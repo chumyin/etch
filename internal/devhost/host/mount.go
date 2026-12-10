@@ -148,7 +148,6 @@ func newMountManager(h *Host) *mountManager {
 		}
 	}
 	st.OnHoverNodeChange = func(*ui.DevNodeInfo) { dirtyOverlay() }
-	st.OnSelectNodeChange = func(*ui.DevNodeInfo) { dirtyOverlay() }
 	st.OnOverlayPinsChange = dirtyOverlay
 	st.OnCopyText = func(txt string) {
 		if h != nil {

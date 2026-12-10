@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -169,173 +170,491 @@ func resolveInspectorNodeBounds(n ui.DevNodeInfo) geom.RectF {
 }
 
 func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pickerActive, devToolsOpen bool) {
-	if st == nil {
+	if c == nil || st == nil || vpW <= 0 || vpH <= 0 {
 		return
 	}
 	hoveredID := st.HoveredNodeID.Get(c)
-	selectedID := st.SelectedNodeID.Get(c)
 	showAudit := st.ShowAuditOverlay.Get(c)
 	_ = st.PinnedFlexRev.Get(c)
 	pinnedNodes := st.PinnedFlexNodes()
-	if !pickerActive && !devToolsOpen && !showAudit && hoveredID == 0 && len(pinnedNodes) == 0 {
+	// Chrome-like hover-only inspector: never keep a sticky box on SelectedNodeID alone.
+	if !pickerActive && !showAudit && len(pinnedNodes) == 0 && (!devToolsOpen || hoveredID == 0) {
 		return
 	}
 
-	if devToolsOpen && selectedID != 0 {
-		if n, ok := st.GetNode(selectedID); ok {
-			b := resolveInspectorNodeBounds(n)
-			if b.W > 0 && b.H > 0 {
-				renderInspectorOutline(c, b, n.Pad, colPickerIce, 1.5, uint64(n.ID) == hoveredID, false)
-			}
-		}
-	}
-
+	var (
+		hoveredNode ui.DevNodeInfo
+		hasHovered  bool
+		issueLabel  string
+		issueRects  []geom.RectF
+		pinnedPaint []pinnedFlexEntry
+	)
 	if hoveredID != 0 {
 		if n, ok := st.GetNode(hoveredID); ok {
-			b := resolveInspectorNodeBounds(n)
-			if b.W > 0 && b.H > 0 {
-				renderInspectorOutline(c, b, n.Pad, colPickerIce, 1.75, true, true)
-				renderNodeTooltip(c, n, b, vpW, vpH)
-				if n.Gap > 0 && (n.FlexDir == "row" || n.FlexDir == "col" || n.FlexDir == "column") {
-					renderFlexGapGuides(c, st, n)
-				}
-			}
+			hoveredNode = n
+			hasHovered = true
 		}
 	}
-
 	for _, pn := range pinnedNodes {
-		if pn.ID == ui.NodeID(hoveredID) {
+		pb := resolveInspectorNodeBounds(pn)
+		if pb.W <= 0 || pb.H <= 0 {
 			continue
 		}
-		renderFlexGapGuides(c, st, pn)
+		pinnedPaint = append(pinnedPaint, pinnedFlexEntry{
+			node:     pn,
+			bounds:   pb,
+			children: collectLiveInspectorChildren(st, pn),
+		})
 	}
-
-	if showAudit {
-		for _, iss := range st.AuditIssuesSnapshot() {
-			if iss.NodeID == 0 {
-				continue
-			}
-			if n, ok := st.GetNode(iss.NodeID); ok {
-				b := resolveInspectorNodeBounds(n)
-				if b.W <= 0 || b.H <= 0 {
+	for _, iss := range st.AuditIssuesSnapshot() {
+		if iss.NodeID == hoveredID && hoveredID != 0 && issueLabel == "" {
+			issueLabel = iss.Kind
+		}
+		if (iss.NodeID == hoveredID && hoveredID != 0) || showAudit {
+			if iss.NodeID != 0 {
+				if in, ok := st.GetNode(iss.NodeID); ok {
+					ib := resolveInspectorNodeBounds(in)
+					if ib.W > 0 && ib.H > 0 {
+						issueRects = append(issueRects, ib)
+					}
 					continue
 				}
-				ui.Key(c, fmt.Sprintf("audit-%d-%s", iss.NodeID, iss.Kind), func() {
-					ui.Box(c).
-						Float().
-						PassThrough().
-						Pos(float32(b.X), float32(b.Y)).
-						Size(ui.Px(float32(b.W)), ui.Px(float32(b.H))).
-						Border(ui.Border{Width: 1.5, Color: colPickerAudit.WithAlpha(0.85), Style: ui.BorderDashed})
+			}
+			if iss.Bounds.W > 0 && iss.Bounds.H > 0 {
+				issueRects = append(issueRects, geom.RectF{
+					X: float64(iss.Bounds.X),
+					Y: float64(iss.Bounds.Y),
+					W: float64(iss.Bounds.W),
+					H: float64(iss.Bounds.H),
 				})
 			}
 		}
 	}
-}
 
-func renderInspectorOutline(c *ui.Ctx, b geom.RectF, pad [4]float32, col ui.Color, width float32, showPad, dashedClip bool) {
-	x, y, w, h := float32(b.X), float32(b.Y), float32(b.W), float32(b.H)
-	ui.Box(c).
+	var hovBounds geom.RectF
+	var hovChildren []ui.DevNodeInfo
+	if hasHovered {
+		hovBounds = resolveInspectorNodeBounds(hoveredNode)
+		if hovBounds.W <= 0 || hovBounds.H <= 0 {
+			hasHovered = false
+		} else if hoveredNode.Gap > 0 {
+			hovChildren = collectLiveInspectorChildren(st, hoveredNode)
+		}
+	}
+
+	canvasBox := ui.Box(c).
 		Float().
-		PassThrough().
-		Pos(x, y).
-		Size(ui.Px(w), ui.Px(h)).
-		Bg(colPickerFill.WithAlpha(0.22)).
-		Border(ui.Stroke(width, col.WithAlpha(0.88)))
-
-	if showPad {
-		pt, pr, pb, pl := pad[0], pad[1], pad[2], pad[3]
-		if pt > 0 && h > pt {
-			ui.Box(c).Float().PassThrough().Pos(x, y).Size(ui.Px(w), ui.Px(min(pt, h))).Bg(colPickerPad.WithAlpha(0.22))
-		}
-		if pb > 0 && h > pb {
-			ui.Box(c).Float().PassThrough().Pos(x, y+max(h-pb, 0)).Size(ui.Px(w), ui.Px(min(pb, h))).Bg(colPickerPad.WithAlpha(0.22))
-		}
-		midH := max(h-pt-pb, 0)
-		if midH > 0 {
-			if pl > 0 && w > pl {
-				ui.Box(c).Float().PassThrough().Pos(x, y+pt).Size(ui.Px(min(pl, w)), ui.Px(midH)).Bg(colPickerPad.WithAlpha(0.22))
-			}
-			if pr > 0 && w > pr {
-				ui.Box(c).Float().PassThrough().Pos(x+max(w-pr, 0), y+pt).Size(ui.Px(min(pr, w)), ui.Px(midH)).Bg(colPickerPad.WithAlpha(0.22))
-			}
-		}
+		Pos(0, 0).
+		Size(ui.Px(vpW), ui.Px(vpH)).
+		Access(ui.Access{
+			Role:   input.RoleGroup,
+			Label:  "DevTools Canvas Inspector",
+			TestID: "dev-picker-canvas",
+		})
+	if !pickerActive {
+		canvasBox = canvasBox.PassThrough()
+	} else {
+		canvasBox = canvasBox.Cursor(input.CursorCrosshair)
 	}
-	if dashedClip {
-		ui.Box(c).
-			Float().
-			PassThrough().
-			Pos(x-1, y-1).
-			Size(ui.Px(w+2), ui.Px(h+2)).
-			Border(ui.Border{Width: 1, Color: colPickerAmber.WithAlpha(0.45), Style: ui.BorderDashed})
+	canvasBox.Draw(func(cv *ui.Canvas, _ geom.RectF) {
+		if cv == nil {
+			return
+		}
+		for i := range pinnedPaint {
+			pf := &pinnedPaint[i]
+			clipped := pf.node.VisibleRect.W > 0 && pf.node.VisibleRect.H > 0
+			if clipped {
+				cv.PushClip(pf.node.VisibleRect)
+			}
+			paintPinnedFlexCanvas(cv, pf.node, pf.bounds, pf.children)
+			if clipped {
+				cv.PopClip()
+			}
+		}
+		if hasHovered {
+			clipped := hoveredNode.VisibleRect.W > 0 && hoveredNode.VisibleRect.H > 0
+			if clipped {
+				cv.PushClip(hoveredNode.VisibleRect)
+			}
+			paintHoveredNodeCanvas(cv, hoveredNode, hovBounds, hovChildren, issueLabel != "")
+			if clipped {
+				cv.PopClip()
+			}
+		}
+		for _, ir := range issueRects {
+			drawCanvasDashedRect(cv, ir, 4, 3, 1.5, colPickerAudit.WithAlpha(0.9))
+		}
+	})
+
+	if hasHovered {
+		anchor := hovBounds
+		if hoveredNode.VisibleRect.W > 0 && hoveredNode.VisibleRect.H > 0 {
+			anchor = intersectInspectorRect(hovBounds, hoveredNode.VisibleRect)
+			if anchor.W <= 0 || anchor.H <= 0 {
+				anchor = hovBounds
+			}
+		}
+		renderInspectorHUDCallout(c, hoveredNode, hovBounds, anchor, issueLabel, vpW, vpH)
 	}
 }
 
-func renderFlexGapGuides(c *ui.Ctx, st *devtools.Store, parent ui.DevNodeInfo) {
-	pb := resolveInspectorNodeBounds(parent)
-	if pb.W <= 0 || pb.H <= 0 {
-		return
+type pinnedFlexEntry struct {
+	node     ui.DevNodeInfo
+	bounds   geom.RectF
+	children []ui.DevNodeInfo
+}
+
+func intersectInspectorRect(a, b geom.RectF) geom.RectF {
+	x0 := max(a.X, b.X)
+	y0 := max(a.Y, b.Y)
+	x1 := min(a.X+a.W, b.X+b.W)
+	y1 := min(a.Y+a.H, b.Y+b.H)
+	if x1 <= x0 || y1 <= y0 {
+		return geom.RectF{}
 	}
-	children := st.NodeChildrenIDs(uint64(parent.ID))
-	if len(children) < 2 {
-		return
+	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func collectLiveInspectorChildren(st *devtools.Store, parent ui.DevNodeInfo) []ui.DevNodeInfo {
+	if parent.FlexDir != "row" && parent.FlexDir != "col" && parent.FlexDir != "column" {
+		return nil
 	}
-	isRow := parent.FlexDir == "row"
-	for i := 0; i+1 < len(children); i++ {
-		c1, ok1 := st.GetNode(children[i])
-		c2, ok2 := st.GetNode(children[i+1])
-		if !ok1 || !ok2 {
+	var children []ui.DevNodeInfo
+	for _, cid := range st.NodeChildrenIDs(uint64(parent.ID)) {
+		ch, ok := st.GetNode(cid)
+		if !ok || !ch.Visible {
 			continue
 		}
-		b1 := resolveInspectorNodeBounds(c1)
-		b2 := resolveInspectorNodeBounds(c2)
+		b := resolveInspectorNodeBounds(ch)
+		if b.W <= 0 || b.H <= 0 {
+			continue
+		}
+		ch.Bounds = b
+		ch.ScreenBounds = b
+		children = append(children, ch)
+	}
+	isRow := parent.FlexDir == "row"
+	slices.SortFunc(children, func(a, b ui.DevNodeInfo) int {
 		if isRow {
-			gx0 := float32(b1.X + b1.W)
-			gx1 := float32(b2.X)
-			if gx1 > gx0+0.5 {
-				ui.Key(c, fmt.Sprintf("gap-r-%d-%d", parent.ID, i), func() {
-					ui.Box(c).Float().PassThrough().Pos(gx0, float32(pb.Y)).Size(ui.Px(gx1-gx0), ui.Px(float32(pb.H))).
-						Bg(colPickerGap.WithAlpha(0.20)).
-						Border(ui.Border{Width: 1, Color: colPickerGap.WithAlpha(0.65), Style: ui.BorderDashed})
-				})
+			if a.Bounds.X < b.Bounds.X {
+				return -1
 			}
-		} else {
-			gy0 := float32(b1.Y + b1.H)
-			gy1 := float32(b2.Y)
+			if a.Bounds.X > b.Bounds.X {
+				return 1
+			}
+			return 0
+		}
+		if a.Bounds.Y < b.Bounds.Y {
+			return -1
+		}
+		if a.Bounds.Y > b.Bounds.Y {
+			return 1
+		}
+		return 0
+	})
+	return children
+}
+
+func paintHoveredNodeCanvas(cv *ui.Canvas, node ui.DevNodeInfo, b geom.RectF, children []ui.DevNodeInfo, hasAudit bool) {
+	padT := float64(max(node.Pad[0], 0))
+	padR := float64(max(node.Pad[1], 0))
+	padB := float64(max(node.Pad[2], 0))
+	padL := float64(max(node.Pad[3], 0))
+
+	padCol := colPickerPad.WithAlpha(0.18)
+	if padT > 0 {
+		cv.FillRect(geom.RectF{X: b.X, Y: b.Y, W: b.W, H: min(padT, b.H)}, padCol)
+	}
+	if padB > 0 {
+		h := min(padB, b.H)
+		cv.FillRect(geom.RectF{X: b.X, Y: b.Y + b.H - h, W: b.W, H: h}, padCol)
+	}
+	midH := max(b.H-padT-padB, 0)
+	if padL > 0 && midH > 0 {
+		cv.FillRect(geom.RectF{X: b.X, Y: b.Y + padT, W: min(padL, b.W), H: midH}, padCol)
+	}
+	if padR > 0 && midH > 0 {
+		w := min(padR, b.W)
+		cv.FillRect(geom.RectF{X: b.X + b.W - w, Y: b.Y + padT, W: w, H: midH}, padCol)
+	}
+
+	contentRect := geom.RectF{
+		X: b.X + padL,
+		Y: b.Y + padT,
+		W: max(b.W-padL-padR, 0),
+		H: max(b.H-padT-padB, 0),
+	}
+	fillCol := colPickerFill.WithAlpha(0.16)
+	lineCol := colPickerIce.WithAlpha(0.84)
+	if contentRect.W > 0 && contentRect.H > 0 {
+		cv.FillRect(contentRect, fillCol)
+		if padT > 0 || padR > 0 || padB > 0 || padL > 0 {
+			cv.Border(contentRect, [4]float32{}, 1, lineCol.WithAlpha(0.55))
+		}
+	} else {
+		cv.FillRect(b, fillCol)
+	}
+	cv.Border(b, [4]float32{}, 1, lineCol)
+
+	// Corner tick handles for crisp Chrome DevTools precision.
+	tick := min(float64(5), min(b.W, b.H)*0.25)
+	if tick >= 1.5 {
+		x0, y0 := float32(b.X), float32(b.Y)
+		x1, y1 := float32(b.X+b.W), float32(b.Y+b.H)
+		tl := float32(tick)
+		tc := colPickerIce
+		cv.Line([2]float32{x0, y0}, [2]float32{x0 + tl, y0}, 1.5, tc)
+		cv.Line([2]float32{x0, y0}, [2]float32{x0, y0 + tl}, 1.5, tc)
+		cv.Line([2]float32{x1 - tl, y0}, [2]float32{x1, y0}, 1.5, tc)
+		cv.Line([2]float32{x1, y0}, [2]float32{x1, y0 + tl}, 1.5, tc)
+		cv.Line([2]float32{x0, y1}, [2]float32{x0 + tl, y1}, 1.5, tc)
+		cv.Line([2]float32{x0, y1 - tl}, [2]float32{x0, y1}, 1.5, tc)
+		cv.Line([2]float32{x1 - tl, y1}, [2]float32{x1, y1}, 1.5, tc)
+		cv.Line([2]float32{x1, y1 - tl}, [2]float32{x1, y1}, 1.5, tc)
+	}
+
+	paintCanvasFlexGuides(cv, node, b, contentRect, children, false)
+
+	if node.Clip != "" {
+		clipRect := geom.RectF{X: b.X - 1, Y: b.Y - 1, W: b.W + 2, H: b.H + 2}
+		drawCanvasDashedRect(cv, clipRect, 4, 3, 1.25, colPickerAmber.WithAlpha(0.85))
+	}
+	if hasAudit {
+		drawCanvasDashedRect(cv, b, 4, 3, 1.5, colPickerAudit)
+	}
+}
+
+func paintPinnedFlexCanvas(cv *ui.Canvas, node ui.DevNodeInfo, b geom.RectF, children []ui.DevNodeInfo) {
+	if b.W <= 0 || b.H <= 0 {
+		return
+	}
+	contentRect := geom.RectF{
+		X: b.X + float64(max(node.Pad[3], 0)),
+		Y: b.Y + float64(max(node.Pad[0], 0)),
+		W: max(b.W-float64(max(node.Pad[3], 0)+max(node.Pad[1], 0)), 0),
+		H: max(b.H-float64(max(node.Pad[0], 0)+max(node.Pad[2], 0)), 0),
+	}
+	drawCanvasDashedRect(cv, b, 4, 3, 1.25, colPickerIce.WithAlpha(0.72))
+	paintCanvasFlexGuides(cv, node, b, contentRect, children, true)
+	for _, ch := range children {
+		drawCanvasDashedRect(cv, ch.Bounds, 3, 3, 1, colPickerIce.WithAlpha(0.42))
+	}
+}
+
+func paintCanvasFlexGuides(cv *ui.Canvas, node ui.DevNodeInfo, bounds, contentRect geom.RectF, children []ui.DevNodeInfo, forceGuide bool) {
+	isRow := node.FlexDir == "row"
+	isCol := node.FlexDir == "col" || node.FlexDir == "column"
+	if (!isRow && !isCol) || (!forceGuide && node.Gap <= 0) {
+		return
+	}
+	guideRect := contentRect
+	if guideRect.W <= 0 || guideRect.H <= 0 {
+		guideRect = bounds
+	}
+	gapFill := colPickerGap.WithAlpha(0.18)
+	gapGuide := colPickerGap.WithAlpha(0.65)
+	if isRow {
+		cy := float32(guideRect.Y + guideRect.H*0.5)
+		drawCanvasDashedLine(cv, [2]float32{float32(guideRect.X), cy}, [2]float32{float32(guideRect.X + guideRect.W), cy}, 4, 4, 1, gapGuide)
+		if node.Gap > 0 {
+			for i := 0; i+1 < len(children); i++ {
+				gx0 := children[i].Bounds.X + children[i].Bounds.W
+				gx1 := children[i+1].Bounds.X
+				if gx1 > gx0+0.5 {
+					gr := geom.RectF{X: gx0, Y: guideRect.Y, W: gx1 - gx0, H: guideRect.H}
+					cv.FillRect(gr, gapFill)
+					drawCanvasDashedRect(cv, gr, 3, 3, 1, gapGuide)
+				}
+			}
+		}
+		return
+	}
+	cx := float32(guideRect.X + guideRect.W*0.5)
+	drawCanvasDashedLine(cv, [2]float32{cx, float32(guideRect.Y)}, [2]float32{cx, float32(guideRect.Y + guideRect.H)}, 4, 4, 1, gapGuide)
+	if node.Gap > 0 {
+		for i := 0; i+1 < len(children); i++ {
+			gy0 := children[i].Bounds.Y + children[i].Bounds.H
+			gy1 := children[i+1].Bounds.Y
 			if gy1 > gy0+0.5 {
-				ui.Key(c, fmt.Sprintf("gap-c-%d-%d", parent.ID, i), func() {
-					ui.Box(c).Float().PassThrough().Pos(float32(pb.X), gy0).Size(ui.Px(float32(pb.W)), ui.Px(gy1-gy0)).
-						Bg(colPickerGap.WithAlpha(0.20)).
-						Border(ui.Border{Width: 1, Color: colPickerGap.WithAlpha(0.65), Style: ui.BorderDashed})
-				})
+				gr := geom.RectF{X: guideRect.X, Y: gy0, W: guideRect.W, H: gy1 - gy0}
+				cv.FillRect(gr, gapFill)
+				drawCanvasDashedRect(cv, gr, 3, 3, 1, gapGuide)
 			}
 		}
 	}
 }
 
-func renderNodeTooltip(c *ui.Ctx, n ui.DevNodeInfo, b geom.RectF, vpW, vpH float32) {
-	tag := devtools.FormatNodeShort(n)
-	dims := fmt.Sprintf("%.0f×%.0f", b.W, b.H)
-	tx := min(max(float32(b.X), 6), max(vpW-220, 6))
-	ty := float32(b.Y) - 24
-	if ty < 6 {
-		ty = min(float32(b.Y+b.H)+4, max(vpH-28, 6))
+func drawCanvasDashedRect(cv *ui.Canvas, r geom.RectF, dash, gap, width float32, col ui.Color) {
+	if r.W <= 0 || r.H <= 0 {
+		return
 	}
-	ui.Row(c).
+	x0, y0 := float32(r.X), float32(r.Y)
+	x1, y1 := float32(r.X+r.W), float32(r.Y+r.H)
+	drawCanvasDashedLine(cv, [2]float32{x0, y0}, [2]float32{x1, y0}, dash, gap, width, col)
+	drawCanvasDashedLine(cv, [2]float32{x1, y0}, [2]float32{x1, y1}, dash, gap, width, col)
+	drawCanvasDashedLine(cv, [2]float32{x1, y1}, [2]float32{x0, y1}, dash, gap, width, col)
+	drawCanvasDashedLine(cv, [2]float32{x0, y1}, [2]float32{x0, y0}, dash, gap, width, col)
+}
+
+func drawCanvasDashedLine(cv *ui.Canvas, a, b [2]float32, dash, gap, width float32, col ui.Color) {
+	dx, dy := b[0]-a[0], b[1]-a[1]
+	total := float32(math.Hypot(float64(dx), float64(dy)))
+	if total <= 0 || dash <= 0 {
+		return
+	}
+	ux, uy := dx/total, dy/total
+	step := dash + max(gap, 1)
+	for dist := float32(0); dist < total; dist += step {
+		end := min(dist+dash, total)
+		cv.Line([2]float32{a[0] + ux*dist, a[1] + uy*dist}, [2]float32{a[0] + ux*end, a[1] + uy*end}, width, col)
+	}
+}
+
+func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, bounds, anchor geom.RectF, issueLabel string, vpW, vpH float32) {
+	hudW := ui.UseState(c, float32(220))
+	hudH := ui.UseState(c, float32(46))
+
+	if anchor.W <= 0 || anchor.H <= 0 {
+		anchor = bounds
+	}
+	hx, hy := computeHUDPosition(anchor, hudW.Get(c), hudH.Get(c), vpW, vpH)
+
+	ui.Col(c).
 		Float().
-		PassThrough().
 		ZOrder(20).
-		Pos(tx, ty).
-		H(ui.Px(20)).
-		PadXY(7, 0).
-		Gap(6).
-		Radius(5).
-		Bg(devtools.ColChrome.WithAlpha(0.96)).
-		Border(ui.Stroke(1, devtools.ColIce.WithAlpha(0.65))).
-		Shadow(ui.Shadow{Blur: 10, OffsetY: 2, Color: ui.RGBA(0, 0, 0, 0.35)}).
-		Cross(ui.AlignCenter).
+		Pos(hx, hy).
+		Size(ui.Hug, ui.Hug).
+		MaxW(ui.Px(max(vpW-16, 160))).
+		Radius(6).
+		PadXY(8, 6).
+		Gap(4).
+		Bg(devtools.ColPillBg).
+		Border(ui.Stroke(1, devtools.ColBorder)).
+		Shadow(ui.Shadow{Blur: 12, OffsetY: 4, Color: ui.RGBA(0, 0, 0, 0.42)}).
+		PassThrough().
+		OnLayout(func(b, _ geom.RectF) {
+			if b.W > 0 {
+				hudW.Set(float32(math.Round(b.W)))
+			}
+			if b.H > 0 {
+				hudH.Set(float32(math.Round(b.H)))
+			}
+		}).
+		Access(ui.Access{
+			Role:   input.RoleStatus,
+			Label:  fmt.Sprintf("%s #%d", node.Kind, node.ID),
+			TestID: "dev-inspector-hud",
+		}).
 		Body(func() {
-			ui.Text(c, trimTextWithEllipsis(tag, 28), devtools.StyleMonoSmall()).Fg(devtools.ColTextStrong).NoWrap()
-			ui.Text(c, dims, devtools.StyleMonoSmall()).Fg(devtools.ColIce).NoWrap()
+			ui.Row(c).
+				Gap(5).
+				Cross(ui.AlignCenter).
+				PassThrough().
+				Body(func() {
+					ui.Text(c, node.Kind, devtools.StyleMono()).Fg(devtools.KindColor(node.Kind)).NoWrap()
+					ui.Text(c, fmt.Sprintf("#%d", node.ID), devtools.StyleMono()).Fg(devtools.ColTextMuted).NoWrap()
+					if node.TestID != "" {
+						ui.Text(c, fmt.Sprintf("%q", node.TestID), devtools.StyleMono()).Fg(devtools.ColIce).NoWrap()
+					}
+					ui.Text(c, fmt.Sprintf("%s×%s", fmtDimHUD(bounds.W), fmtDimHUD(bounds.H)), devtools.StyleMono()).
+						Fg(devtools.ColText).
+						NoWrap()
+				})
+
+			hasPad := node.Pad[0] > 0 || node.Pad[1] > 0 || node.Pad[2] > 0 || node.Pad[3] > 0
+			hasGap := node.Gap > 0
+			hasLayer := node.LayerID > 0
+			hasRebuild := node.RebuildCount > 0
+			hasClip := node.Clip != ""
+			hasIssue := issueLabel != ""
+			if hasPad || hasGap || hasLayer || hasRebuild || hasClip || hasIssue {
+				ui.Key(c, "hud-chips", func() {
+					ui.Row(c).
+						Gap(4).
+						Cross(ui.AlignCenter).
+						PassThrough().
+						Body(func() {
+							if hasPad {
+								ui.Key(c, "pad", func() {
+									devtools.Chip(c, fmtPadCompactHUD(node.Pad), devtools.ColEmerald, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasGap {
+								ui.Key(c, "gap", func() {
+									devtools.Chip(c, "gap "+fmtDimHUD(float64(node.Gap)), devtools.ColViolet, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasLayer {
+								ui.Key(c, "layer", func() {
+									devtools.Chip(c, fmt.Sprintf("L%d", node.LayerID), devtools.ColBlue, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasRebuild {
+								ui.Key(c, "reb", func() {
+									devtools.Chip(c, fmt.Sprintf("rebuild×%d", node.RebuildCount), devtools.ColAmber, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasClip {
+								ui.Key(c, "clip", func() {
+									devtools.Chip(c, "clip:"+node.Clip, devtools.ColAmber, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasIssue {
+								ui.Key(c, "issue", func() {
+									devtools.Chip(c, issueLabel, devtools.ColCoral, devtools.ColCoralFill).PassThrough()
+								})
+							}
+						})
+				})
+			}
 		})
+}
+
+func computeHUDPosition(elem geom.RectF, hudW, hudH, vpW, vpH float32) (x, y float32) {
+	const margin = float32(8)
+	if hudW <= 0 {
+		hudW = 200
+	}
+	if hudH <= 0 {
+		hudH = 44
+	}
+	y = float32(elem.Y) - hudH - margin
+	if y < margin {
+		below := float32(elem.Y+elem.H) + margin
+		if below+hudH <= vpH-margin {
+			y = below
+		} else if vpH-hudH-margin >= margin {
+			y = min(max(below, margin), vpH-hudH-margin)
+		} else {
+			y = margin
+		}
+	}
+	x = float32(elem.X)
+	maxX := max(vpW-hudW-margin, margin)
+	if x > maxX {
+		x = maxX
+	}
+	if x < margin {
+		x = margin
+	}
+	return x, y
+}
+
+func fmtDimHUD(v float64) string {
+	r := math.Round(v)
+	if math.Abs(v-r) < 0.05 {
+		return fmt.Sprintf("%.0f", r)
+	}
+	return fmt.Sprintf("%.1f", v)
+}
+
+func fmtPadCompactHUD(pad [4]float32) string {
+	if pad[0] == pad[1] && pad[1] == pad[2] && pad[2] == pad[3] {
+		return "pad " + fmtDimHUD(float64(pad[0]))
+	}
+	if pad[0] == pad[2] && pad[1] == pad[3] {
+		return fmt.Sprintf("pad %s/%s", fmtDimHUD(float64(pad[0])), fmtDimHUD(float64(pad[1])))
+	}
+	return fmt.Sprintf("pad %s/%s/%s/%s",
+		fmtDimHUD(float64(pad[0])), fmtDimHUD(float64(pad[1])), fmtDimHUD(float64(pad[2])), fmtDimHUD(float64(pad[3])))
 }

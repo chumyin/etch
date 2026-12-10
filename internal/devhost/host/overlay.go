@@ -376,7 +376,7 @@ func (o *Overlay) activeLocked(now time.Time) bool {
 		return true
 	}
 	if o.store != nil {
-		if o.store.HoveredNodeID.Peek() != 0 || o.store.SelectedNodeID.Peek() != 0 ||
+		if o.store.HoveredNodeID.Peek() != 0 ||
 			o.store.ShowAuditOverlay.Peek() || len(o.store.PinnedFlexNodes()) > 0 {
 			return true
 		}
@@ -563,10 +563,16 @@ func (o *Overlay) AppendContentBounds(dst []geom.RectF) []geom.RectF {
 	hasUnion := false
 	for i := range ws.Items {
 		it := ws.Items[i]
-		if it.Geom[2] <= 0 || it.Geom[3] <= 0 {
+		var lr geom.RectF
+		if i < len(ws.Bounds) {
+			b := ws.Bounds[i]
+			lr = geom.RectF{X: float64(b.LX0), Y: float64(b.LY0), W: float64(b.LX1 - b.LX0), H: float64(b.LY1 - b.LY0)}
+		} else {
+			lr = geom.RectF{X: float64(it.Geom[0]), Y: float64(it.Geom[1]), W: float64(it.Geom[2]), H: float64(it.Geom[3])}
+		}
+		if lr.W <= 0 || lr.H <= 0 {
 			continue
 		}
-		lr := geom.RectF{X: float64(it.Geom[0]), Y: float64(it.Geom[1]), W: float64(it.Geom[2]), H: float64(it.Geom[3])}
 		xfIdx, _ := scene.UnpackXFFlags(it.XFFlags)
 		wr := lr
 		if int(xfIdx) < len(ws.Transforms) {

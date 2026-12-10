@@ -425,9 +425,9 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 		scPartial.FullPoolDirty = false
 		scPartial.DirtyItemRanges = []scene.PoolRange{{Start: 0, Count: 1}}
 		scPartial.DirtyRects = []geom.RectF{{X: 10, Y: 10, W: 30, H: 30}}
-		liveHost.buildCompositeSceneOnMain(&scPartial, 240, 160, 1)
+		liveHost.buildCompositeSceneOnMain(&scPartial, 240, 160, 1, 1)
 		scPartial.StoreVersion = 42
-		liveHost.buildCompositeSceneOnMain(&scPartial, 240, 160, 1)
+		liveHost.buildCompositeSceneOnMain(&scPartial, 240, 160, 1, 1)
 	})
 	compOK, _ := runOnMainResult(liveHost, func() bool {
 		return len(liveHost.compositeScene.DirtyRects) > 0 && !liveHost.compositeScene.FullPoolDirty && len(liveHost.compositeScene.DirtyItemRanges) == 2

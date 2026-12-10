@@ -128,8 +128,9 @@ type Host struct {
 	lastCompAppItems      int
 	lastCompOverlayID     uint16
 	lastRenderedComposite bool
-	prevOverlayBounds     []geom.RectF
-	overlayRenderQ     atomic.Bool
+	ovBoundsRing          [3][]geom.RectF
+	ovBoundsCursor        int
+	overlayRenderQ        atomic.Bool
 	mount              *mountManager
 	picker             *HostPicker
 
@@ -267,7 +268,7 @@ func New(cfg Config) (*Host, error) {
 		func(nodeID uint64) {
 			if h.mount != nil && h.mount.Store() != nil {
 				st := h.mount.Store()
-				st.HighlightNode(nodeID)
+				st.SelectNode(nodeID)
 				h.mount.OpenTab(devtools.TabElements)
 			}
 		},
@@ -278,6 +279,17 @@ func New(cfg Config) (*Host, error) {
 			if h.mount != nil && h.mount.Store() != nil {
 				h.mount.Store().PickerActive.Set(active)
 			}
+			cur := driver.CursorDefault
+			if active {
+				cur = driver.CursorCrosshair
+			}
+			h.postMain(func() {
+				if win := h.primaryWindowOnMain(); win != nil {
+					if surf := win.Surface(); surf != nil {
+						surf.SetCursor(cur)
+					}
+				}
+			})
 		},
 	)
 	h.overlay = NewOverlay(h.nowFn)

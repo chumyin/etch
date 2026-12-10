@@ -325,7 +325,10 @@ func (h *Host) resetAppStateForNewClientOnMain() {
 	h.lastCompAppItems = 0
 	h.lastCompOverlayID = 0
 	h.lastRenderedComposite = false
-	h.prevOverlayBounds = h.prevOverlayBounds[:0]
+	for i := range h.ovBoundsRing {
+		h.ovBoundsRing[i] = h.ovBoundsRing[i][:0]
+	}
+	h.ovBoundsCursor = 0
 	h.unrenderedOverwrites.Store(0)
 	h.drawableDeferrals.Store(0)
 	h.renderErrors.Store(0)
@@ -402,22 +405,24 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 						}
 					}
 					if h.overlayTex.ID != 0 {
-						h.buildCompositeSceneOnMain(sc, lw, lh, scale)
+						h.buildCompositeSceneOnMain(sc, lw, lh, scale, bufAge)
 						renderScene = &h.compositeScene
 					}
 				}
 			}
 		}
-	} else if len(h.prevOverlayBounds) > 0 && len(sc.DirtyRects) > 0 {
-		// Overlay just disappeared on a partial-damage frame: union previous overlay bounds.
+	} else if len(sc.DirtyRects) > 0 && h.hasOverlayHistory() {
+		// Overlay just disappeared on a partial-damage frame: union up to 3 prior swapchain overlay frames.
 		h.compositeScene = *sc
 		h.compDirtyRects = append(h.compDirtyRects[:0], sc.DirtyRects...)
-		h.compDirtyRects = append(h.compDirtyRects, h.prevOverlayBounds...)
+		h.compDirtyRects = h.appendOverlayHistoryDamage(h.compDirtyRects, bufAge)
 		h.compositeScene.DirtyRects = h.compDirtyRects
 		h.compositeScene.FullPoolDirty = true
 		h.lastCompAppItems = 0
 		h.lastCompOverlayID = 0
-		h.prevOverlayBounds = h.prevOverlayBounds[:0]
+		for i := range h.ovBoundsRing {
+			h.ovBoundsRing[i] = h.ovBoundsRing[i][:0]
+		}
 		renderScene = &h.compositeScene
 	}
 
@@ -491,7 +496,30 @@ func extTexDescChanged(a, b gpu.ExternalTextureDesc) bool {
 		a.SyncFence != b.SyncFence || a.SyncValue != b.SyncValue
 }
 
-func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale float32) {
+func (h *Host) hasOverlayHistory() bool {
+	for i := range h.ovBoundsRing {
+		if len(h.ovBoundsRing[i]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) appendOverlayHistoryDamage(dst []geom.RectF, bufAge uint32) []geom.RectF {
+	lookback := len(h.ovBoundsRing)
+	if bufAge > 0 && int(bufAge) < lookback {
+		lookback = int(bufAge)
+	}
+	for k := 1; k <= lookback; k++ {
+		idx := (h.ovBoundsCursor - k + len(h.ovBoundsRing)*2) % len(h.ovBoundsRing)
+		if len(h.ovBoundsRing[idx]) > 0 {
+			dst = append(dst, h.ovBoundsRing[idx]...)
+		}
+	}
+	return dst
+}
+
+func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale float32, bufAge uint32) {
 	appItems := len(sc.Items)
 	h.compositeScene = *sc
 	h.compItems = append(h.compItems[:0], sc.Items...)
@@ -539,15 +567,14 @@ func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale f
 	curOvBounds := h.overlay.AppendContentBounds(nil)
 	if len(sc.DirtyRects) > 0 {
 		h.compDirtyRects = append(h.compDirtyRects[:0], sc.DirtyRects...)
-		if ovChanged || len(h.prevOverlayBounds) > 0 && h.lastCompOverlayID != h.overlayTex.ID {
-			h.compDirtyRects = append(h.compDirtyRects, h.prevOverlayBounds...)
-			h.compDirtyRects = append(h.compDirtyRects, curOvBounds...)
-		} else if ovChanged {
+		if ovChanged || (h.hasOverlayHistory() && h.lastCompOverlayID != h.overlayTex.ID) {
+			h.compDirtyRects = h.appendOverlayHistoryDamage(h.compDirtyRects, bufAge)
 			h.compDirtyRects = append(h.compDirtyRects, curOvBounds...)
 		}
 		h.compositeScene.DirtyRects = h.compDirtyRects
 	}
-	h.prevOverlayBounds = append(h.prevOverlayBounds[:0], curOvBounds...)
+	h.ovBoundsRing[h.ovBoundsCursor] = append(h.ovBoundsRing[h.ovBoundsCursor][:0], curOvBounds...)
+	h.ovBoundsCursor = (h.ovBoundsCursor + 1) % len(h.ovBoundsRing)
 
 	if sc.StoreVersion != 0 && !sc.FullPoolDirty && h.lastCompAppItems == appItems && h.lastCompOverlayID == h.overlayTex.ID {
 		h.compDirtyItemRange = append(h.compDirtyItemRange[:0], sc.DirtyItemRanges...)
