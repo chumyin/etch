@@ -314,7 +314,9 @@ type scrollNodeState struct {
 	lastEmitScrollX   float32
 	lastEmitScrollY   float32
 	hasDeferred       bool
+	lastLayoutScrollX float32
 	lastLayoutScrollY float32
+	lastOverscanX     float32
 	lastOverscan      float32
 	vpScrollX         float32
 	vpScrollY         float32
@@ -343,42 +345,43 @@ type scopeSubSlot struct {
 }
 
 type scopeSlot struct {
-	alive            bool
-	dirty            bool
-	forDeferred      bool
-	forHeterogeneous bool
-	unmounting       bool
-	readsViewport    bool
-	readsScale       bool
-	depth            uint16
-	node             NodeID
-	parent           ScopeID
-	key              NodeKey
-	fn               func(*Ctx)
-	forRun           func(*Ctx, any)
-	forBox           any
-	forBoxFree       []any
-	forDeferH        float32
-	forDeferCross    Size
-	inheritedCtx     []contextEntry
-	ctxReads         []uint32
-	ctxSubtreeReads  []uint32
-	unsubs           []scopeSubSlot
-	uses             []useSlot
-	useIndex         map[NodeKey]int
-	useCursor        int
-	motions          []motionSlot
-	motionIndex      map[NodeKey]int
-	motionCursor     int
-	colorScratch     []colorExpr
-	floatScratch     []floatExpr
-	seg              retainedSeg
-	segHasBounds     bool
-	segInsideClip    bool
-	segSkipped       bool
-	segAccessOn      bool
-	segZ             int32
-	segBounds        geom.RectF
+	alive           bool
+	dirty           bool
+	forDeferred     bool
+	forMeasured     bool
+	unmounting      bool
+	readsViewport   bool
+	readsScale      bool
+	depth           uint16
+	node            NodeID
+	parent          ScopeID
+	key             NodeKey
+	fn              func(*Ctx)
+	forRun          func(*Ctx, any)
+	forBox          any
+	forBoxFree      []any
+	forList         *forList
+	forIdx          int32
+	forExt          float32
+	inheritedCtx    []contextEntry
+	ctxReads        []uint32
+	ctxSubtreeReads []uint32
+	unsubs          []scopeSubSlot
+	uses            []useSlot
+	useIndex        map[NodeKey]int
+	useCursor       int
+	motions         []motionSlot
+	motionIndex     map[NodeKey]int
+	motionCursor    int
+	colorScratch    []colorExpr
+	floatScratch    []floatExpr
+	seg             retainedSeg
+	segHasBounds    bool
+	segInsideClip   bool
+	segSkipped      bool
+	segAccessOn     bool
+	segZ            int32
+	segBounds       geom.RectF
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }

@@ -124,26 +124,26 @@ func (h Handle) PassThrough() Handle   { return h.setHitFlag(hit.FlagPassThrough
 func (h Handle) PreserveFocus() Handle { return h.setHitFlag(hit.FlagPreserveFocus) }
 func (h Handle) Focusable() Handle {
 	if h.ok() {
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 	}
 	return h.setHitFlag(hit.FlagFocusable)
 }
 func (h Handle) DragWindow() Handle { return h.setHitFlag(hit.FlagDragWindow) }
 func (h Handle) TabIndex(idx int) Handle {
 	if h.ok() {
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 	}
 	return h.setInteract(0, func(in *interactNodeState) { in.tabIndex, in.hasTabIndex = idx, true })
 }
 func (h Handle) OnFocus(fn func(visible bool)) Handle {
 	if h.ok() {
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 	}
 	return h.setInteract(0, func(in *interactNodeState) { in.onFocus = fn })
 }
 func (h Handle) OnBlur(fn func()) Handle {
 	if h.ok() {
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 	}
 	return h.setInteract(0, func(in *interactNodeState) { in.onBlur = fn })
 }
@@ -159,7 +159,7 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 			addSparseNodeID(&v.focusTrapNodes, h.id)
 		}
 		v.hdr(h.id).HitFlags |= uint16(hit.FlagFocusable)
-		v.focusOrderDirty = true
+		v.markFocusNode(h.id)
 		if v.surf != nil && v.surf.AccessibilityOn() {
 			v.markSemanticEmitDirty(h.id)
 		}
@@ -179,7 +179,7 @@ func (h Handle) Disabled(disabled bool) Handle {
 		} else {
 			h.c.v.hdr(h.id).Flags &^= nodeFlagDisabled
 		}
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
@@ -189,7 +189,7 @@ func (h Handle) FocusTrap() Handle {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFocusTrap
 		h.c.v.hasFocusTraps = true
 		addSparseNodeID(&h.c.v.focusTrapNodes, h.id)
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 	}
 	return h
 }
@@ -224,7 +224,7 @@ func (h Handle) TextInput(opts TextInputOpts) Handle {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseTextInput, &h.c.v.textInputs, opts)
 		h.c.v.hdr(h.id).Flags |= nodeFlagTextInput
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h

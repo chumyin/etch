@@ -3,15 +3,22 @@ package ui
 import "math"
 
 func (v *View) layoutAxisChild(ch NodeID, horizontal bool, mainPos, crossPos, mainAvail, crossAvail float32, fillMain, fillCross, markPos, rtl bool) {
-	if horizontal {
-		v.layoutNodeAt(ch, mainPos, crossPos, mainAvail, crossAvail, fillMain, fillCross, markPos, rtl)
+	if v.deferClipActive {
+		prevL, prevR, prevT, prevB := v.deferWinLeft, v.deferWinRight, v.deferWinTop, v.deferWinBot
+		if horizontal {
+			v.deferWinLeft, v.deferWinRight = prevL-mainPos, prevR-mainPos
+			v.deferWinTop, v.deferWinBot = prevT-crossPos, prevB-crossPos
+			v.layoutNodeAt(ch, mainPos, crossPos, mainAvail, crossAvail, fillMain, fillCross, markPos, rtl)
+		} else {
+			v.deferWinTop, v.deferWinBot = prevT-mainPos, prevB-mainPos
+			v.deferWinLeft, v.deferWinRight = prevL-crossPos, prevR-crossPos
+			v.layoutNodeAt(ch, crossPos, mainPos, crossAvail, mainAvail, fillCross, fillMain, markPos, rtl)
+		}
+		v.deferWinLeft, v.deferWinRight, v.deferWinTop, v.deferWinBot = prevL, prevR, prevT, prevB
 		return
 	}
-	if v.deferClipActive {
-		prevTop, prevBot := v.deferWinTop, v.deferWinBot
-		v.deferWinTop, v.deferWinBot = prevTop-mainPos, prevBot-mainPos
-		v.layoutNodeAt(ch, crossPos, mainPos, crossAvail, mainAvail, fillCross, fillMain, markPos, rtl)
-		v.deferWinTop, v.deferWinBot = prevTop, prevBot
+	if horizontal {
+		v.layoutNodeAt(ch, mainPos, crossPos, mainAvail, crossAvail, fillMain, fillCross, markPos, rtl)
 		return
 	}
 	v.layoutNodeAt(ch, crossPos, mainPos, crossAvail, mainAvail, fillCross, fillMain, markPos, rtl)
@@ -50,8 +57,35 @@ func (v *View) markSubtreeDeferredUp(ch NodeID) {
 	}
 }
 
+func (v *View) deferLinearItem(ch NodeID, horizontal bool, mainPos, crossPos, cMain, cCross float32) {
+	chHdr := v.hdr(ch)
+	wasDeferred := chHdr.Flags&nodeFlagDeferredLayout != 0
+	if horizontal {
+		v.setNodeRectLayout(ch, mainPos, crossPos, cMain, cCross)
+		box := v.box(ch)
+		box.ContentW, box.ContentH, box.Baseline = cMain, cCross, 0
+	} else {
+		v.setNodeRectLayout(ch, crossPos, mainPos, cCross, cMain)
+		box := v.box(ch)
+		box.ContentW, box.ContentH, box.Baseline = cCross, cMain, 0
+	}
+	chHdr.Flags |= nodeFlagDeferredLayout
+	chHdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
+	v.markSubtreeDeferredUp(ch)
+	if !wasDeferred && chHdr.Flags&nodeFlagEmitted != 0 {
+		v.propagateEmitDirtyUp(ch)
+		v.orderEmitDirty = true
+	}
+	if v.deferScrollNode != 0 {
+		if sn := v.scrolls[v.deferScrollNode]; sn != nil {
+			sn.hasDeferred = true
+			v.hasDeferredScroll.Store(true)
+		}
+	}
+}
+
 func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bool, mainAxis, crossAxis Size, pos, startCross, availCross, cMain, cMin, cMax float32, markPos bool) (bool, float32) {
-	if horizontal || !v.deferClipActive || hugCross || (mainAxis.Kind != SizeFixed && mainAxis.Kind != SizePercent) {
+	if !v.deferClipActive || hugCross || (mainAxis.Kind != SizeFixed && mainAxis.Kind != SizePercent) {
 		return false, 0
 	}
 	var cCross float32
@@ -65,25 +99,13 @@ func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bo
 	if cCross = min(max(cCross, cMin), cMax); !v.unwrapDeferTarget(ch) {
 		return false, 0
 	}
+	winStart, winEnd := v.deferWinTop, v.deferWinBot
+	if horizontal {
+		winStart, winEnd = v.deferWinLeft, v.deferWinRight
+	}
 	chHdr := v.hdr(ch)
-	if pos+cMain < v.deferWinTop || pos > v.deferWinBot {
-		wasDeferred := chHdr.Flags&nodeFlagDeferredLayout != 0
-		v.setNodeRectLayout(ch, startCross, pos, cCross, cMain)
-		box := v.box(ch)
-		box.ContentW, box.ContentH, box.Baseline = cCross, cMain, 0
-		chHdr.Flags |= nodeFlagDeferredLayout
-		chHdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
-		v.markSubtreeDeferredUp(ch)
-		if !wasDeferred && chHdr.Flags&nodeFlagEmitted != 0 {
-			v.propagateEmitDirtyUp(ch)
-			v.orderEmitDirty = true
-		}
-		if v.deferScrollNode != 0 {
-			if sn := v.scrolls[v.deferScrollNode]; sn != nil {
-				sn.hasDeferred = true
-				v.hasDeferredScroll.Store(true)
-			}
-		}
+	if pos+cMain < winStart || pos > winEnd {
+		v.deferLinearItem(ch, horizontal, pos, startCross, cMain, cCross)
 		return true, cCross
 	}
 	if chHdr.Flags&nodeFlagDeferredLayout != 0 {
@@ -135,6 +157,17 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			}
 			if v.isEffectiveFloat(ch) {
 				hasFloat = true
+				continue
+			}
+			if fl := v.activeForListAt(parent, ch); fl != nil && fl.horizontal == horizontal && !hugCross {
+				if prefixVis > 0 {
+					prefixPos += gap
+				}
+				var lastCh NodeID
+				prefixPos, maxCross, outBaseline, lastCh = v.layoutForListLinear(fl, parent, horizontal, rtl, prefixPos, startCross, availMain, availCross, hugCross, gap, crossAl, prefixVis, maxCross, outBaseline)
+				prefixVis += len(fl.nodes)
+				startCh = v.hdr(lastCh).NextSibling
+				ch = lastCh
 				continue
 			}
 			ca := crossAl
@@ -444,6 +477,13 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 		}
 		if visCount > 0 {
 			pos += gap
+		}
+		if fl := v.activeForListAt(parent, ch); fl != nil && fl.horizontal == horizontal && !rtl && (!hugCross || crossAl == AlignStart) && !needFixup {
+			var lastCh NodeID
+			pos, maxCross, outBaseline, lastCh = v.layoutForListLinear(fl, parent, horizontal, rtl, pos, startCross, availMain, availCross, hugCross, gap, crossAl, visCount, maxCross, outBaseline)
+			visCount += len(fl.nodes)
+			ch = lastCh
+			continue
 		}
 
 		mainAxis, crossAxis := v.linearChildAxes(ch, horizontal)

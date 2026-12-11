@@ -31,7 +31,9 @@ func (v *View) layoutAll() {
 
 	for sid, sn := range v.scrolls {
 		if sn != nil && sn.hasDeferred && v.nodeAlive(sid) {
-			if _, sy := v.scrollOffsetForLayout(sid); math.Abs(float64(sy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.25) {
+			sx, sy := v.scrollOffsetForLayout(sid)
+			if (sn.lastOverscan > 0 && math.Abs(float64(sy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.25)) ||
+				(sn.lastOverscanX > 0 && math.Abs(float64(sx-sn.lastLayoutScrollX)) > float64(sn.lastOverscanX*0.25)) {
 				v.markNodeDirty(sid, nodeDirtyLayout)
 			}
 		}
@@ -70,10 +72,12 @@ func (v *View) layoutAll() {
 	if v.layoutScratchHint > cap(v.layoutChildScratch) {
 		v.layoutChildScratch = make([]layoutChildItem, 0, v.layoutScratchHint)
 	}
-	overscan := max(h, 512)
+	ovX, ovY := max(w, 512), max(h, 512)
 	v.deferClipActive = true
-	v.deferWinTop = -overscan
-	v.deferWinBot = h + overscan
+	v.deferWinLeft = -ovX
+	v.deferWinRight = w + ovX
+	v.deferWinTop = -ovY
+	v.deferWinBot = h + ovY
 	v.deferScrollNode = 0
 	v.layoutNodeAt(v.rootNode, 0, 0, w, h, true, true, true, rootRTL)
 	v.deferClipActive = false
@@ -186,9 +190,9 @@ func (v *View) sortNodesByDepth(ids []NodeID) {
 	sortByViewDepth(v, ids, (*View).nodeDepth)
 }
 
-func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, winTop, winBot float32, scrollNode NodeID) {
+func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) (active bool, winLeft, winTop, winRight, winBot float32, scrollNode NodeID) {
 	if v == nil {
-		return false, 0, 0, 0
+		return false, 0, 0, 0, 0, 0
 	}
 	var chain [32]NodeID
 	n := 0
@@ -196,24 +200,40 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, w
 		chain[n] = cur
 		n++
 	}
-	ov := max(vpH*2, 1024)
-	active, winTop, winBot, scrollNode = true, -ov, vpH+ov, 0
+	ovX, ovY := max(vpW*2, 1024), max(vpH*2, 1024)
+	active, winLeft, winTop, winRight, winBot, scrollNode = true, -ovX, -ovY, vpW+ovX, vpH+ovY, 0
 	for i := n - 1; i >= 0; i-- {
 		anc := chain[i]
 		hdr, box := v.hdr(anc), v.box(anc)
 		if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(anc).HasTransform {
 			active = false
 		}
+		winLeft -= box.Rect[0]
+		winRight -= box.Rect[0]
 		winTop -= box.Rect[1]
 		winBot -= box.Rect[1]
-		if v.sty(anc).HasScroll && box.Rect[3] > 0 {
-			_, sy := v.scrollOffsetForLayout(anc)
-			sov := max(box.Rect[3]*2, 1024)
-			active, winTop, winBot, scrollNode = true, sy-sov, sy+box.Rect[3]+sov, anc
+		if v.sty(anc).HasScroll && (box.Rect[2] > 0 || box.Rect[3] > 0) {
+			sx, sy := v.scrollOffsetForLayout(anc)
+			var axes ScrollAxes
+			if sn := v.scrolls[anc]; sn != nil {
+				axes = sn.opts.Axes
+			}
+			if axes == ScrollNone {
+				axes = ScrollVertical
+			}
+			active, scrollNode = true, anc
+			if axes&ScrollHorizontal != 0 && box.Rect[2] > 0 {
+				sovX := max(box.Rect[2]*2, 1024)
+				winLeft, winRight = sx-sovX, sx+box.Rect[2]+sovX
+			}
+			if axes&ScrollVertical != 0 && box.Rect[3] > 0 {
+				sovY := max(box.Rect[3]*2, 1024)
+				winTop, winBot = sy-sovY, sy+box.Rect[3]+sovY
+			}
 		}
 	}
-	rY := v.box(id).Rect[1]
-	return active, winTop - rY, winBot - rY, scrollNode
+	r := v.box(id).Rect
+	return active, winLeft - r[0], winTop - r[1], winRight - r[0], winBot - r[1], scrollNode
 }
 
 func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
@@ -236,10 +256,10 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 		return false
 	}
 	v.clearDirtyCaches(bid)
-	prevAct, prevTop, prevBot, prevSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
-	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = v.computeDeferWindowForNode(bid, vpH)
+	prevAct, prevLeft, prevTop, prevRight, prevBot, prevSc := v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode
+	v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode = v.computeDeferWindowForNode(bid, vpW, vpH)
 	v.layoutNodeAt(bid, oldRect[0], oldRect[1], availW, availH, fw, fh, false, rtl)
-	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = prevAct, prevTop, prevBot, prevSc
+	v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode = prevAct, prevLeft, prevTop, prevRight, prevBot, prevSc
 	newRect := v.box(bid).Rect
 	v.box(bid).Rect[0], v.box(bid).Rect[1] = oldRect[0], oldRect[1]
 	if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {

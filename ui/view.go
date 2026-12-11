@@ -130,11 +130,7 @@ type View struct {
 	// Focus, pointer, hover, drag & IME runtime state.
 	focusedNode               NodeID
 	focusVisible              bool
-	focusOrderScratch         []focusCandidate
-	focusOrderCache           []focusCandidate
-	focusOrderIdx             map[NodeID]int
-	focusOrderTrap            NodeID
-	focusOrderDirty           bool
+	focus                     focusOrderIndex
 	trapStack                 []focusTrapEntry
 	portalStack               []portalEntry
 	pendingFocus              pendingFocusReq
@@ -229,7 +225,6 @@ type View struct {
 	pendingEmitDamage    []geom.RectF
 	childScopeCounter    uint64
 
-	encSnap          rt.FrameSnapshot
 	nextSegID        rt.SegmentID
 	chromeSegIDs     []rt.SegmentID
 	dirtySegNodes    []NodeID
@@ -237,10 +232,12 @@ type View struct {
 	orderEmitDirty   bool
 	nonLeafEmitDirty bool
 
-	// Active clip window during vertical layout pass for J2 offscreen deferral.
+	// Active clip window during layout pass for J2 offscreen deferral.
 	deferClipActive   bool
 	deferWinTop       float32
 	deferWinBot       float32
+	deferWinLeft      float32
+	deferWinRight     float32
 	deferScrollNode   NodeID
 	hasDeferredScroll atomic.Bool
 }

@@ -258,7 +258,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 	hdr.Flags &^= nodeFlagSubtreeDeferred
 
-	prevDefAct, prevDefTop, prevDefBot, prevDefSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
+	prevDefAct, prevDefLeft, prevDefTop, prevDefRight, prevDefBot, prevDefSc := v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode
 	if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(id).HasTransform {
 		v.deferClipActive = false
 	}
@@ -339,17 +339,37 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		}
 		if scrollV {
 			childInnerH = scrollUnbounded
-			if !hugH && innerH > 0 && hdr.Flags&nodeFlagViewport == 0 {
-				_, sy := v.scrollOffsetForLayout(id)
-				ov := max(innerH*2, 1024)
+		}
+		if hdr.Flags&nodeFlagViewport == 0 && ((!hugW && scrollH && innerW > 0) || (!hugH && scrollV && innerH > 0)) {
+			sx, sy := v.scrollOffsetForLayout(id)
+			if !prevDefAct {
+				v.deferWinLeft, v.deferWinRight = -1e6, 1e6
+				v.deferWinTop, v.deferWinBot = -1e6, 1e6
+			}
+			sn := v.scrolls[id]
+			if sn != nil {
+				sn.hasDeferred = false
+			}
+			if scrollH && !hugW && innerW > 0 {
+				ovX := max(innerW*2, 1024)
 				v.deferClipActive = true
-				v.deferWinTop = sy - ov
-				v.deferWinBot = sy + innerH + ov
+				v.deferWinLeft = sx - ovX
+				v.deferWinRight = sx + innerW + ovX
 				v.deferScrollNode = id
-				if sn := v.scrolls[id]; sn != nil {
-					sn.hasDeferred = false
+				if sn != nil {
+					sn.lastLayoutScrollX = sx
+					sn.lastOverscanX = ovX
+				}
+			}
+			if scrollV && !hugH && innerH > 0 {
+				ovY := max(innerH*2, 1024)
+				v.deferClipActive = true
+				v.deferWinTop = sy - ovY
+				v.deferWinBot = sy + innerH + ovY
+				v.deferScrollNode = id
+				if sn != nil {
 					sn.lastLayoutScrollY = sy
-					sn.lastOverscan = ov
+					sn.lastOverscan = ovY
 				}
 			}
 		}
@@ -391,7 +411,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			v.setNodeRectLayout(id, x, y, w, h)
 		}
 	}
-	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = prevDefAct, prevDefTop, prevDefBot, prevDefSc
+	v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode = prevDefAct, prevDefLeft, prevDefTop, prevDefRight, prevDefBot, prevDefSc
 
 	if hasFloat {
 		v.layoutFloats(id, v.box(id).Rect[2], v.box(id).Rect[3], rtl)
@@ -400,6 +420,14 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	box.ContentW, box.ContentH, box.Baseline = max(contentW, box.Rect[2]), max(contentH, box.Rect[3]), baseline
 	if scrollAxes != 0 {
 		v.syncScrollLayoutExtents(id, box.ContentW, box.ContentH, box.Rect[2], box.Rect[3])
+		if sn := v.scrolls[id]; sn != nil && sn.hasDeferred {
+			nsx, nsy := v.scrollOffsetForLayout(id)
+			if (sn.lastOverscanX > 0 && math.Abs(float64(nsx-sn.lastLayoutScrollX)) > float64(sn.lastOverscanX*0.25)) ||
+				(sn.lastOverscan > 0 && math.Abs(float64(nsy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.25)) {
+				v.markNodeDirty(id, nodeDirtyLayout)
+				v.markLayoutDirty()
+			}
+		}
 	}
 
 	v.hdr(id).Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
@@ -446,11 +474,12 @@ func (v *View) layoutBoxOrStack(
 		cfw := (!scrollH && effW.Kind == SizeFill) || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
 		cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
 		markPos := !alignBox || chHdr.Flags&nodeFlagExplicitPos != 0
-		if v.deferClipActive && insets.Top != 0 {
-			prevT, prevB := v.deferWinTop, v.deferWinBot
+		if v.deferClipActive && (insets.Top != 0 || insets.Left != 0) {
+			prevL, prevT, prevR, prevB := v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot
+			v.deferWinLeft, v.deferWinRight = prevL-insets.Left, prevR-insets.Left
 			v.deferWinTop, v.deferWinBot = prevT-insets.Top, prevB-insets.Top
 			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
-			v.deferWinTop, v.deferWinBot = prevT, prevB
+			v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot = prevL, prevT, prevR, prevB
 		} else {
 			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
 		}
@@ -575,11 +604,15 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 	for cur != 0 {
 		st, hdr := v.sty(cur), v.hdr(cur)
 		if hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) {
-			if ss := &v.scopes[hdr.OwnedScope]; ss.forDeferred {
-				if axis == 1 {
-					return Size{Kind: SizeFixed, Val: ss.forDeferH}
+			if ss := &v.scopes[hdr.OwnedScope]; ss.forDeferred && ss.forList != nil {
+				mainAxis := 1
+				if ss.forList.horizontal {
+					mainAxis = 0
 				}
-				return ss.forDeferCross
+				if axis == mainAxis {
+					return Size{Kind: SizeFixed, Val: ss.forList.itemExtent(int(ss.forIdx))}
+				}
+				return ss.forList.deferCross
 			}
 		}
 		sz := st.W

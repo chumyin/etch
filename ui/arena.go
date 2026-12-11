@@ -210,7 +210,7 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	*v.vis(id) = VisualFacet{Opacity: 1}
 	*v.cache(id) = measureCacheSlot{}
 	v.liveNodes++
-	v.focusOrderDirty = true
+	v.markFocusNode(id)
 	if v.dev != nil && v.dev.callsitesEnabled.Load() {
 		v.captureNodeCallsite(id)
 	}

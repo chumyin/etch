@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"math"
+
+	"github.com/ekesti/etch/rt/hit"
 )
 
 const sparseVisualCheckMask = sparseBrush | sparseShadow | sparseFilter | sparseTransform
@@ -207,7 +209,7 @@ func (v *View) popParent(c *Ctx) {
 	}
 	if fr.reordered || fr.listChanged || hasOldPrune {
 		v.hitOrderDirty = true
-		v.focusOrderDirty = true
+		v.markFocusParent(fr.parent, fr.reordered)
 		v.orderEmitDirty = true
 		v.markNodeDirty(fr.parent, nodeDirtyLayout)
 	}
@@ -268,7 +270,7 @@ func (v *View) popParent(c *Ctx) {
 		}
 		if curInteract != rc.hadInteract || rn.HitFlags != rc.hitFlags || rn.ZOrder != rc.zorder || curFlags != rc.visFlags {
 			v.hitOrderDirty = true
-			v.focusOrderDirty = true
+			v.markFocusNode(rc.id)
 		}
 		if curFlags != rc.visFlags || rn.ZOrder != rc.zorder {
 			v.orderEmitDirty = true
@@ -397,6 +399,10 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			}
 			if v.hasEmittedOnce {
 				n.Flags |= nodeFlagReusedBuild
+			}
+			if prevFlags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDisabled|nodeFlagTextInput|nodeFlagFocusTrap) != 0 ||
+				n.HitFlags&uint16(hit.FlagFocusable) != 0 || n.InteractIdx != 0 || prevSparse&sparseTextInput != 0 {
+				v.markFocusNode(id)
 			}
 			n.Flags &= nodeFlagsPersistent
 			n.HitFlags, n.ZOrder, n.ClipMode, n.CornerStyle, n.Cursor, n.Dir = 0, 0, ClipNone, CornerCircular, 0, DirAuto

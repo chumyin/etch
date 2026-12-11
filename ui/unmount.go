@@ -11,6 +11,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
+	v.focusUnmountNode(id)
 	h := v.hdr(id)
 	if sc := h.OwnedScope; sc != 0 && int(sc) < len(v.scopes) {
 		v.scopes[sc].unmounting = true
@@ -57,7 +58,6 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
 	v.hoverChainDirty = true
-	v.focusOrderDirty = true
 }
 
 func delSparse[V any](m map[NodeID]V, id NodeID) {
