@@ -417,25 +417,28 @@ func BenchmarkW1Metal3CPUEncode(b *testing.B) {
 }
 
 func BenchmarkStagingRing2048Write(b *testing.B) {
-	patches := make([]scene.PatchRec, 2048)
+	items := make([]scene.Item, 20000)
+	bounds := make([]scene.CullBounds, 20000)
+	patchSlots := make([]uint32, 2048)
+	for i := range patchSlots {
+		patchSlots[i] = uint32(i * 9)
+	}
 	r, err := NewOffscreenRenderer(2560, 1600, 1)
 	if err != nil {
 		b.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer r.Destroy()
 	slot := &r.slots[0]
-	slot.patches.ensure(r.dev.mtlDev, r.resSet, 2048*uint64(unsafe.Sizeof(scene.PatchRec{})))
-	dst := unsafeSlicePatchRecs(slot.patches.ptr, 2048)
+	slot.items.ensure(r.dev.mtlDev, r.resSet, uint64(len(items))*uint64(unsafe.Sizeof(scene.Item{})))
+	slot.bounds.ensure(r.dev.mtlDev, r.resSet, uint64(len(bounds))*uint64(unsafe.Sizeof(scene.CullBounds{})))
+	dstItems := unsafe.Slice((*scene.Item)(slot.items.ptr), len(items))
+	dstBounds := unsafe.Slice((*scene.CullBounds)(slot.bounds.ptr), len(bounds))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		copy(dst, patches)
+		for _, idx := range patchSlots {
+			dstItems[idx] = items[idx]
+			dstBounds[idx] = bounds[idx]
+		}
 	}
-}
-
-func unsafeSlicePatchRecs(ptr unsafe.Pointer, n int) []scene.PatchRec {
-	if ptr == nil || n == 0 {
-		return nil
-	}
-	return unsafe.Slice((*scene.PatchRec)(ptr), n)
 }

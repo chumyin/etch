@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/gpu"
@@ -19,11 +20,12 @@ var (
 )
 
 type (
-	tbdrTier struct {
-		ready                                  bool
-		earlyZ, unified, push, pop, scratchPop [5]id
+	tbdrPSOKind uint8
+	tbdrTier    struct {
+		pso [5][5]atomic.Uintptr
 	}
 	corePSOs struct {
+		colorFmt                                                                                                 uint64
 		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, scratchPopNoFBF, blitBGRA8, blitFmt id
 		tiers                                                                                                    [3]tbdrTier
 	}
@@ -42,7 +44,7 @@ type (
 	Device struct {
 		mtlDev, queue, library, samplerLinear, samplerNearest               id
 		dssDisabled, dssPassAWriteLess, dssPassBTestLE                      id
-		psoScatter, psoCull, psoCullSpans, psoCullScatter, psoROIBlur       id
+		psoCull, psoCullSpans, psoCullScatter, psoROIBlur                   id
 		libMode                                                             librarySourceMode
 		psoMu, customPSOMu                                                  sync.Mutex
 		psoSets                                                             map[uint64]*corePSOs
@@ -115,10 +117,10 @@ func NewDevice() (*Device, error) {
 		}
 		d.samplerLinear, d.samplerNearest = mkSamp(mtlSamplerMinMagFilterLinear), mkSamp(mtlSamplerMinMagFilterNearest)
 		d.dssDisabled, d.dssPassAWriteLess, d.dssPassBTestLE = mkDSS(mtlCompareFunctionAlways, 0), mkDSS(mtlCompareFunctionLess, 1), mkDSS(mtlCompareFunctionLess, 0)
-		for i, name := range [5]string{"cs_scatter_patch", "cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur_fused"} {
+		for i, name := range [4]string{"cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur_fused"} {
 			fn, ferr := d.funcByName(name)
 			var errObj id
-			dst := [5]*id{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i]
+			dst := [4]*id{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i]
 			if ferr == nil {
 				*dst = msg2(mtlDev, selNewComputePipelineStateWithFunctionErr, uintptr(fn), uintptr(unsafe.Pointer(&errObj)))
 			}
@@ -185,81 +187,115 @@ func (d *Device) namedPSO(vsName, fsName string, colorFmt uint64, numAtts, activ
 	return 0, err
 }
 
+const (
+	tbdrPSOEarlyZ tbdrPSOKind = iota
+	tbdrPSOUnified
+	tbdrPSOPush
+	tbdrPSOPop
+	tbdrPSOScratchPop
+)
+
 var tbdrSpec = [3]struct {
 	numAtts      int
 	ezSfx, opSfx string
 }{{2, "_tbdr2", "2"}, {3, "_tbdr3", "3"}, {5, "_tbdr", ""}}
 
-func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) {
-	tier := [4]int{-1, 0, 1, 2}[min(tbdrAtts, 3)]
+func (d *Device) ensurePSOSet(colorFmt uint64, _ int) (*corePSOs, error) {
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
-	s := d.psoSets[colorFmt]
-	if s == nil || (tier >= 0 && !s.tiers[tier].ready) {
-		runtime.LockOSThread()
-		pool := poolPush()
-		defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	if s := d.psoSets[colorFmt]; s != nil {
+		return s, nil
 	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	s := &corePSOs{colorFmt: colorFmt}
 	var err error
-	if s == nil {
-		s = &corePSOs{}
-		for i, sp := range [9]struct {
-			dst          *id
-			vs, fs       string
-			pf           uint64
-			blend, depth bool
-		}{
-			{&s.earlyZ1, "vs_earlyz", "fs_earlyz", colorFmt, false, true}, {&s.unified1, "vs_unified", "fs_unified", colorFmt, true, true},
-			{&s.unifiedNoDepth, "vs_unified", "fs_unified", colorFmt, true, false}, {&s.clear1, "vs_clear", "fs_clear", colorFmt, false, true},
-			{&s.clearNoDepth, "vs_clear", "fs_clear", colorFmt, false, false}, {&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false},
-			{&s.blitFmt, "vs_layer_op", "fs_blit", colorFmt, false, false},
-			{&s.scratchPopNoFBF, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, true},
-			{&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true},
-		} {
-			if i == 8 && !d.supportsFramebufferFetch {
-				continue
-			}
-			if *sp.dst, err = d.namedPSO(sp.vs, sp.fs, sp.pf, 1, 0, sp.blend, sp.depth); err != nil {
-				releasePSOSet(s)
-				return nil, err
-			}
+	for _, sp := range [9]struct {
+		dst          *id
+		vs, fs       string
+		pf           uint64
+		blend, depth bool
+		skip         bool
+	}{
+		{&s.earlyZ1, "vs_earlyz", "fs_earlyz", colorFmt, false, true, false},
+		{&s.unified1, "vs_unified", "fs_unified", colorFmt, true, true, false},
+		{&s.unifiedNoDepth, "vs_unified", "fs_unified", colorFmt, true, false, false},
+		{&s.clear1, "vs_clear", "fs_clear", colorFmt, false, true, false},
+		{&s.clearNoDepth, "vs_clear", "fs_clear", colorFmt, false, false, false},
+		{&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false, false},
+		{&s.blitFmt, "vs_layer_op", "fs_blit", colorFmt, false, false, colorFmt == mtlPixelFormatBGRA8Unorm},
+		{&s.scratchPopNoFBF, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, true, d.supportsFramebufferFetch},
+		{&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true, !d.supportsFramebufferFetch},
+	} {
+		if sp.skip {
+			continue
 		}
-		d.psoSets[colorFmt] = s
-	}
-	if tier >= 0 && !s.tiers[tier].ready {
-		sp, tr := tbdrSpec[tier], &s.tiers[tier]
-		for i := range sp.numAtts {
-			for _, st := range [5]struct {
-				dst    *id
-				vs, fs string
-				blend  bool
-			}{
-				{&tr.earlyZ[i], "vs_earlyz", "fs_earlyz" + sp.ezSfx, false},
-				{&tr.unified[i], "vs_unified", "fs_unified" + sp.ezSfx, true},
-				{&tr.push[i], "vs_layer_op", "fs_layer_push" + sp.opSfx, false},
-				{&tr.pop[i], "vs_layer_op", "fs_layer_pop" + sp.opSfx, false},
-				{&tr.scratchPop[i], "vs_layer_op", "fs_layer_pop_scratch" + sp.ezSfx, false},
-			} {
-				if *st.dst, err = d.namedPSO(st.vs, st.fs, colorFmt, sp.numAtts, i, st.blend, true); err != nil {
-					return nil, err
-				}
-			}
+		if *sp.dst, err = d.namedPSO(sp.vs, sp.fs, sp.pf, 1, 0, sp.blend, sp.depth); err != nil {
+			releasePSOSet(s)
+			return nil, err
 		}
-		tr.ready = true
 	}
+	if colorFmt == mtlPixelFormatBGRA8Unorm {
+		s.blitFmt = s.blitBGRA8
+	}
+	d.psoSets[colorFmt] = s
 	return s, nil
+}
+func (d *Device) tbdrPSO(s *corePSOs, tier int, kind tbdrPSOKind, activeAtt int) id {
+	if s == nil || tier < 0 || tier >= len(s.tiers) || activeAtt < 0 || activeAtt >= tbdrSpec[tier].numAtts {
+		return 0
+	}
+	slot := &s.tiers[tier].pso[kind][activeAtt]
+	if p := id(slot.Load()); p != 0 {
+		return p
+	}
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	if p := id(slot.Load()); p != 0 {
+		return p
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	sp := tbdrSpec[tier]
+	var vs, fs string
+	var blend bool
+	switch kind {
+	case tbdrPSOEarlyZ:
+		vs, fs = "vs_earlyz", "fs_earlyz"+sp.ezSfx
+	case tbdrPSOUnified:
+		vs, fs, blend = "vs_unified", "fs_unified"+sp.ezSfx, true
+	case tbdrPSOPush:
+		vs, fs = "vs_layer_op", "fs_layer_push"+sp.opSfx
+	case tbdrPSOPop:
+		vs, fs = "vs_layer_op", "fs_layer_pop"+sp.opSfx
+	case tbdrPSOScratchPop:
+		vs, fs = "vs_layer_op", "fs_layer_pop_scratch"+sp.ezSfx
+	}
+	p, err := d.namedPSO(vs, fs, s.colorFmt, sp.numAtts, activeAtt, blend, true)
+	if err != nil {
+		return 0
+	}
+	slot.Store(uintptr(p))
+	return p
 }
 func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [9]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.scratchPopNoFBF, s.blitBGRA8, s.blitFmt} {
+	for _, p := range [8]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.scratchPopNoFBF, s.blitBGRA8} {
 		releaseObj(p)
 	}
+	if s.blitFmt != 0 && s.blitFmt != s.blitBGRA8 {
+		releaseObj(s.blitFmt)
+	}
 	for t := range s.tiers {
-		for i := range 5 {
-			for _, p := range [5]id{s.tiers[t].earlyZ[i], s.tiers[t].unified[i], s.tiers[t].push[i], s.tiers[t].pop[i], s.tiers[t].scratchPop[i]} {
-				releaseObj(p)
+		for k := range 5 {
+			for i := range 5 {
+				if p := id(s.tiers[t].pso[k][i].Swap(0)); p != 0 {
+					releaseObj(p)
+				}
 			}
 		}
 	}
@@ -285,7 +321,7 @@ func (d *Device) Close() {
 		releaseObj(f)
 	}
 	clear(d.funcs)
-	for _, p := range [13]*id{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.dssDisabled, &d.dssPassAWriteLess, &d.dssPassBTestLE, &d.samplerLinear, &d.samplerNearest, &d.library, &d.queue, &d.mtlDev} {
+	for _, p := range [12]*id{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.dssDisabled, &d.dssPassAWriteLess, &d.dssPassBTestLE, &d.samplerLinear, &d.samplerNearest, &d.library, &d.queue, &d.mtlDev} {
 		releaseObj(*p)
 		*p = 0
 	}

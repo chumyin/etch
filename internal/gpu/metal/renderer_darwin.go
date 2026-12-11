@@ -48,13 +48,14 @@ type Renderer struct {
 	dirtyItemRing, dirtyGlyphRing                                                                                                         [maxInFlight][]scene.PoolRange
 	slotStoreVer                                                                                                                          [maxInFlight]uint64
 	slotFullDirty                                                                                                                         [maxInFlight]bool
+	poolSync                                                                                                                              gpu.PoolSync
 	store                                                                                                                                 *stagedUploadStore
 	atlasSync                                                                                                                             gpu.AtlasSync
 	cpuCull                                                                                                                               scene.CPUDrawListBuilder
 	drawList                                                                                                                              scene.CPUDrawList
 	memColorTex, memColorAtt, boundMemTex                                                                                                 [4]id
 	offscreenIOSurf                                                                                                                       uintptr
-	readbackBuf                                                                                                                           umaBuffer
+	zeroBuf, readbackBuf                                                                                                                  umaBuffer
 	scratchTex, dstCopyTex, customBackTex                                                                                                 transientTex
 	blurPingTex                                                                                                                           transientTex
 	blurPool                                                                                                                              []transientTex
@@ -140,6 +141,10 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 		store: store, perGroupRTs: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
 		targetSlots: make([]uint8, 64), blurTargetSlot: make([]int32, 64),
 	}
+	r.zeroBuf.ensureExact(dev.mtlDev, rs, 256)
+	if r.zeroBuf.ptr != nil {
+		clear(unsafe.Slice((*byte)(r.zeroBuf.ptr), 256))
+	}
 	for i := range r.slots {
 		r.slots[i].fence = msg0(dev.mtlDev, selNewFence)
 		r.slots[i].computeFence = msg0(dev.mtlDev, selNewFence)
@@ -217,6 +222,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	r.releaseBlurAndGroupTargets()
+	r.releaseTransientTargets()
 	if !r.isOffscreen {
 		return nil
 	}
@@ -257,6 +263,35 @@ func (r *Renderer) releaseBlurAndGroupTargets() {
 	}
 	clear(r.perGroupRTs)
 }
+func (r *Renderer) releaseTransientTargets() {
+	r.resSet.releaseTex(r.scratchTex.tex)
+	r.resSet.releaseTex(r.dstCopyTex.tex)
+	r.resSet.releaseTex(r.customBackTex.tex)
+	r.scratchTex, r.dstCopyTex, r.customBackTex = transientTex{}, transientTex{}, transientTex{}
+	r.readbackBuf.destroy(r.resSet)
+}
+func (r *Renderer) trimIdleTransients(seq uint64) {
+	const idleFrames = 120
+	if seq&63 != 0 {
+		return
+	}
+	for i := range r.blurPool {
+		if bt := &r.blurPool[i]; bt.tex != 0 && seq > bt.frameSeq && seq-bt.frameSeq >= idleFrames {
+			r.store.retireObj(bt.tex)
+			*bt = transientTex{}
+		}
+	}
+	if r.blurPingTex.tex != 0 && seq > r.blurPingTex.frameSeq && seq-r.blurPingTex.frameSeq >= idleFrames {
+		r.store.retireObj(r.blurPingTex.tex)
+		r.blurPingTex = transientTex{}
+	}
+	for k, pgt := range r.perGroupRTs {
+		if pgt.tex != 0 && seq > pgt.frameSeq && seq-pgt.frameSeq >= idleFrames {
+			r.store.retireObj(pgt.tex)
+			delete(r.perGroupRTs, k)
+		}
+	}
+}
 func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	runtime.LockOSThread()
 	pool := poolPush()
@@ -266,6 +301,29 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 			r.fetcher.discardAsync()
 		}
 		r.waitAllInFlight()
+	}
+	if tier >= driver.ResidencyHidden {
+		r.clearPassDescriptorTextures(true)
+		r.releaseBlurAndGroupTargets()
+		r.releaseTransientTargets()
+		if r.depthTex != 0 && r.depthIsPrivate {
+			r.resSet.releaseTex(r.depthTex)
+			r.depthTex, r.depthIsPrivate = 0, false
+		}
+		if r.memIsPrivate {
+			for i := range r.memColorTex {
+				r.resSet.releaseTex(r.memColorTex[i])
+				r.memColorTex[i] = 0
+			}
+			r.memIsPrivate = false
+		}
+		for i := range r.slots {
+			for _, b := range r.slots[i].allBufs() {
+				if b.buf != 0 {
+					setVolatile(b.buf, &b.volatile, true)
+				}
+			}
+		}
 	}
 	if _, needResync := applyResidency(tier, r.frameSeq.Load(), r.store, &r.atlasSync); needResync {
 		r.needFullFrame = true
@@ -292,7 +350,9 @@ func (r *Renderer) ResetSession() {
 	r.seenNext = 0
 	r.lastQueriedSurfID = 0
 	r.lastQueriedAge = 0
+	r.poolSync.Reset()
 	for i := range r.slots {
+		r.slots[i].poolState.Invalidate()
 		r.slots[i].uploadedEpoch = 0
 		r.slots[i].uploadedFrameSeq = 0
 		r.slots[i].uploadedStoreVersion = 0
@@ -322,6 +382,7 @@ func (r *Renderer) ResetSession() {
 	}
 	r.atlasSync.Reset()
 	r.releaseBlurAndGroupTargets()
+	r.releaseTransientTargets()
 	if r.store != nil {
 		for i := range maxInFlight {
 			r.store.drainSlot(i)
@@ -358,10 +419,7 @@ func (r *Renderer) Destroy() {
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	r.releaseBlurAndGroupTargets()
-	r.resSet.releaseTex(r.scratchTex.tex)
-	r.resSet.releaseTex(r.dstCopyTex.tex)
-	r.resSet.releaseTex(r.customBackTex.tex)
-	r.scratchTex, r.dstCopyTex, r.customBackTex = transientTex{}, transientTex{}, transientTex{}
+	r.releaseTransientTargets()
 	for _, ert := range r.exportRTs {
 		r.resSet.releaseTex(ert.tex)
 		cfRelease(ert.iosurf)
@@ -370,7 +428,7 @@ func (r *Renderer) Destroy() {
 	for i := range r.slots {
 		r.slots[i].destroy(r.resSet)
 	}
-	r.readbackBuf.destroy(r.resSet)
+	r.zeroBuf.destroy(r.resSet)
 	if r.store != nil {
 		r.store.destroy()
 	}
@@ -501,7 +559,7 @@ func (r *Renderer) readbackTexture(tex id, w, h int, swapRB bool, dst []byte) (i
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
-	r.readbackBuf.ensure(r.dev.mtlDev, r.resSet, uint64(need))
+	r.readbackBuf.ensureExact(r.dev.mtlDev, r.resSet, uint64(need))
 	cmd := msg0(r.dev.queue, selCommandBuffer)
 	blit := msg0(cmd, selBlitCommandEncoder)
 	blitCopyTextureToBuffer(blit, tex, 0, 0, mtlOrigin{}, mtlSize{uint64(w), uint64(h), 1}, r.readbackBuf.buf, 0, uint64(stride), uint64(need))
@@ -509,6 +567,11 @@ func (r *Renderer) readbackTexture(tex id, w, h int, swapRB bool, dst []byte) (i
 	msg0(cmd, selCommit)
 	msg0(cmd, selWaitUntilCompleted)
 	copy(dst[:need], unsafe.Slice((*byte)(r.readbackBuf.ptr), need))
+	if need > 1<<20 {
+		msg1(r.readbackBuf.buf, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+		r.readbackBuf.destroy(r.resSet)
+		r.resSet.commit()
+	}
 	if swapRB {
 		for i := 0; i+3 < need; i += 4 {
 			dst[i], dst[i+2] = dst[i+2], dst[i]
@@ -584,7 +647,7 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 	if dLoad == mtlLoadActionClear {
 		setClearDepth(r.mainDepthAtt, 1.0)
 	}
-	if tbdrAtts > 0 && r.memIsPrivate != r.tbdrForcePrivate {
+	if (tbdrAtts == 0 && r.memIsPrivate) || (tbdrAtts > 0 && r.memIsPrivate != r.tbdrForcePrivate) {
 		for i := range 4 {
 			if r.memColorTex[i] != 0 {
 				r.store.retireObj(r.memColorTex[i])
@@ -592,7 +655,7 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 				r.boundMemTex[i] = 0
 			}
 		}
-		r.memIsPrivate = r.tbdrForcePrivate
+		r.memIsPrivate = tbdrAtts > 0 && r.tbdrForcePrivate
 	}
 	memSM, memLoad, memStore, memUsage := uint64(mtlStorageModeMemoryless), uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare), uint64(mtlTextureUsageRenderTarget)
 	if r.tbdrForcePrivate {

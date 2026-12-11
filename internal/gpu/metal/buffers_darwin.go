@@ -6,11 +6,12 @@ import (
 	"runtime"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
-	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 2, 8, 48
+	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 3, 8, 48
 	defaultStagingBytes, maxIdleStagingBytes            = 64 << 10, 256 << 10
 )
 
@@ -24,7 +25,7 @@ type (
 	frameUniformsGPU struct {
 		ItemCount, SpanCount                                 uint32
 		VPW, VPH, Scale                                      float32
-		DirtyRectCount, PatchCount, ChunkCount               uint32
+		DirtyRectCount, Pad0, ChunkCount                     uint32
 		OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
 		BackdropCount, SceneFlags                            uint32
 	}
@@ -58,14 +59,21 @@ type (
 		cmd, fence, computeFence                                                                                                                     id
 		uploadedEpoch, uploadedFrameSeq, uploadedStoreVersion, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer                                  uint64
 		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops                              int
+		poolState                                                                                                                                    gpu.PoolSlotState
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices                             umaBuffer
-		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds                             umaBuffer
+		brushes, gradStops, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds                                      umaBuffer
 		visOpqIds, indArgs, texTable                                                                                                                 umaBuffer
 		texSlotClear                                                                                                                                 []uint16
 	}
 )
 
 func (b *umaBuffer) ensure(mtlDev id, rs *residencySet, needBytes uint64) bool {
+	return b.ensureMode(mtlDev, rs, needBytes, false)
+}
+func (b *umaBuffer) ensureExact(mtlDev id, rs *residencySet, needBytes uint64) bool {
+	return b.ensureMode(mtlDev, rs, needBytes, true)
+}
+func (b *umaBuffer) ensureMode(mtlDev id, rs *residencySet, needBytes uint64, exact bool) bool {
 	if needBytes = max(needBytes, 64); b.buf != 0 && !b.volatile && b.capBytes >= needBytes {
 		return false
 	}
@@ -83,8 +91,12 @@ func (b *umaBuffer) ensure(mtlDev id, rs *residencySet, needBytes uint64) bool {
 	if b.buf != 0 && b.capBytes >= needBytes {
 		return realloc
 	}
-	initCap := max(needBytes+max(needBytes/8, 4096), 4096)
-	newCap, opts := max(b.capBytes*2, initCap), mtlResourceStorageModeShared
+	newCap := needBytes
+	if !exact {
+		initCap := max(needBytes+max(needBytes/8, 4096), 4096)
+		newCap = max(b.capBytes*2, initCap)
+	}
+	opts := mtlResourceStorageModeShared
 	if b.writeCombined {
 		opts = mtlResourceSharedWriteCombined
 	}
@@ -103,7 +115,6 @@ func (b *umaBuffer) destroy(rs *residencySet) {
 }
 func uploadSlice[T any](mtlDev id, rs *residencySet, b *umaBuffer, s []T) uint64 {
 	if len(s) == 0 {
-		b.ensure(mtlDev, rs, 64)
 		return 0
 	}
 	var z T
@@ -132,32 +143,36 @@ func uploadRange[T any](b *umaBuffer, s []T, r scene.PoolRange) uint64 {
 	copy(dst[start:end], s[start:end])
 	return uint64(end-start) * elemSz
 }
-func (s *frameSlot) allBufs() [25]*umaBuffer {
-	return [25]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.chunks, &s.texSlotMap, &s.texMetas, &s.texTable, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}
+func (s *frameSlot) allBufs() [24]*umaBuffer {
+	return [24]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.dirtyRects, &s.spans, &s.chunks, &s.texSlotMap, &s.texMetas, &s.texTable, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}
 }
 func (s *frameSlot) initWriteCombined() {
 	for i, b := range s.allBufs() {
-		b.writeCombined = i < 20
+		b.writeCombined = i < 19
+	}
+}
+func (s *frameSlot) ensureTexSlotMap(mtlDev id, rs *residencySet) {
+	if s.texSlotMap.buf == 0 || s.texSlotMap.volatile || s.texSlotMap.capBytes < 65536*2 {
+		realloc := s.texSlotMap.ensureExact(mtlDev, rs, 65536*2)
+		if (realloc || len(s.texSlotClear) == 0) && s.texSlotMap.ptr != nil {
+			clear(unsafe.Slice((*byte)(s.texSlotMap.ptr), 65536*2))
+			s.texSlotClear = s.texSlotClear[:0]
+		}
 	}
 }
 func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {
-	for _, b := range s.allBufs() {
-		if b.buf == 0 {
-			b.ensure(mtlDev, rs, 64)
-		}
+	if s.texMetas.buf == 0 || s.texMetas.volatile || s.texMetas.capBytes < 64*32 {
+		s.texMetas.ensureExact(mtlDev, rs, 64*32)
 	}
-	if s.texSlotMap.capBytes < 65536*2 {
-		s.texSlotMap.ensure(mtlDev, rs, 65536*2)
-		if s.texSlotMap.ptr != nil {
-			clear(unsafe.Slice((*byte)(s.texSlotMap.ptr), 65536*2))
-		}
+	if s.texTable.buf == 0 || s.texTable.volatile || s.texTable.capBytes < 72*8 {
+		s.texTable.ensureExact(mtlDev, rs, 72*8)
 	}
-	if s.texMetas.capBytes < 64*32 {
-		s.texMetas.ensure(mtlDev, rs, 64*32)
+}
+func bufOr(b, fallback id) id {
+	if b != 0 {
+		return b
 	}
-	if s.texTable.capBytes < 72*8 {
-		s.texTable.ensure(mtlDev, rs, 72*8)
-	}
+	return fallback
 }
 func (s *frameSlot) destroy(rs *residencySet) {
 	releaseObj(s.fence)

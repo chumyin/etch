@@ -22,7 +22,7 @@ type (
 	}
 	gpuExtTex struct {
 		kind             gpu.ExternalHandleKind
-		tex, texUV       id
+		tex, texUV, texV id
 		w, h             int
 		fmt              gpu.TextureFormat
 		cs               gpu.YCbCrColorSpace
@@ -96,6 +96,7 @@ func (s *stagedUploadStore) retireCustomPSO(e customPSOEntry) {
 func (s *stagedUploadStore) retireExt(ext gpuExtTex) {
 	s.retireObj(ext.tex)
 	s.retireObj(ext.texUV)
+	s.retireObj(ext.texV)
 	s.retireIOSurface(uintptr(ext.iosurf))
 }
 func (s *stagedUploadStore) drainSlot(slotIdx int) {
@@ -352,10 +353,28 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 		}
 		ioSurfaceRetainUse(surf)
 		nxt.iosurf = uint64(surf)
-		if d.Format == gpu.TexFormatNV12 || planes >= 2 || ioFmt == 0x34323076 || ioFmt == 0x34323066 {
+		if d.Format == gpu.TexFormatI420 || planes >= 3 || ioFmt == 0x79343230 || ioFmt == 0x66343230 {
+			uW, uH := ioSurfacePlaneDims(surf, 1)
+			if uW <= 0 || uH <= 0 {
+				uW, uH = gpu.ChromaSize420(nxt.w, nxt.h)
+			}
+			vW, vH := ioSurfacePlaneDims(surf, 2)
+			if vW <= 0 || vH <= 0 {
+				vW, vH = uW, uH
+			}
+			nxt.tex = createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, nxt.w, nxt.h, surf, 0)
+			nxt.texUV = createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, uW, uH, surf, 1)
+			nxt.texV = createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, vW, vH, surf, 2)
+			nxt.fmt = gpu.TexFormatI420
+			if ioFmt == 0x66343230 {
+				nxt.rng = gpu.YCbCrRangeFull
+			}
+			break
+		}
+		if d.Format == gpu.TexFormatNV12 || planes == 2 || ioFmt == 0x34323076 || ioFmt == 0x34323066 {
 			uvW, uvH := ioSurfacePlaneDims(surf, 1)
 			if uvW <= 0 || uvH <= 0 {
-				uvW, uvH = (nxt.w+1)/2, (nxt.h+1)/2
+				uvW, uvH = gpu.ChromaSize420(nxt.w, nxt.h)
 			}
 			nxt.tex, nxt.texUV, nxt.fmt = createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, nxt.w, nxt.h, surf, 0), createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatRG8Unorm, uvW, uvH, surf, 1), gpu.TexFormatNV12
 			if ioFmt == 0x34323066 {
@@ -370,29 +389,36 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 		}
 		nxt.tex = createIOSurfaceTexture2D(s.mtlDev, pf, nxt.w, nxt.h, surf, 0)
 	case gpu.ExternalHandleSoftwareBuffer:
-		if d.Width <= 0 || d.Height <= 0 || len(d.CPUPixels) == 0 {
+		l, ok := d.CPUPlanes()
+		if !ok {
 			break
 		}
-		if d.Format == gpu.TexFormatNV12 {
-			ys, uvw, uvh := max(d.CPUStride, d.Width), (d.Width+1)/2, (d.Height+1)/2
-			if uvs := max(d.CPUChromaStride, uvw*2); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= (uvh-1)*uvs+uvw*2 {
-				nxt.tex, nxt.texUV = s.uploadNewTex2D(mtlPixelFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width, 0), s.uploadNewTex2D(mtlPixelFormatRG8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw*2, 0)
-			}
-		} else if pf, rb := mtlPixelFormatRGBA8Unorm, d.Width*4; len(d.CPUPixels) >= (d.Height-1)*max(d.CPUStride, rb)+rb {
+		switch d.Format {
+		case gpu.TexFormatI420:
+			nxt.tex = s.uploadNewTex2D(mtlPixelFormatR8Unorm, d.Width, d.Height, d.CPUPixels, l.YStride, d.Width, 0)
+			nxt.texUV = s.uploadNewTex2D(mtlPixelFormatR8Unorm, l.ChromaW, l.ChromaH, d.CPUChroma, l.ChromaStride, l.ChromaW, 0)
+			nxt.texV = s.uploadNewTex2D(mtlPixelFormatR8Unorm, l.ChromaW, l.ChromaH, d.CPUChromaV, l.ChromaStride, l.ChromaW, 0)
+		case gpu.TexFormatNV12:
+			nxt.tex = s.uploadNewTex2D(mtlPixelFormatR8Unorm, d.Width, d.Height, d.CPUPixels, l.YStride, d.Width, 0)
+			nxt.texUV = s.uploadNewTex2D(mtlPixelFormatRG8Unorm, l.ChromaW, l.ChromaH, d.CPUChroma, l.ChromaStride, l.ChromaW*2, 0)
+		default:
+			pf := mtlPixelFormatRGBA8Unorm
 			if d.Format == gpu.TexFormatBGRA8Premul {
 				pf = mtlPixelFormatBGRA8Unorm
 			}
-			nxt.tex = s.uploadNewTex2D(pf, d.Width, d.Height, d.CPUPixels, max(d.CPUStride, rb), rb, 0)
+			nxt.tex = s.uploadNewTex2D(pf, d.Width, d.Height, d.CPUPixels, l.YStride, d.Width*4, 0)
 		}
 	}
-	if nxt.tex == 0 || (nxt.fmt == gpu.TexFormatNV12 && nxt.texUV == 0) {
+	if nxt.tex == 0 || (nxt.fmt == gpu.TexFormatNV12 && nxt.texUV == 0) || (nxt.fmt == gpu.TexFormatI420 && (nxt.texUV == 0 || nxt.texV == 0)) {
 		releaseObj(nxt.tex)
 		releaseObj(nxt.texUV)
+		releaseObj(nxt.texV)
 		ioSurfaceReleaseUse(uintptr(nxt.iosurf))
 		return gpuExtTex{}, false
 	}
 	s.resSet.add(nxt.tex)
 	s.resSet.add(nxt.texUV)
+	s.resSet.add(nxt.texV)
 	if old, exists := s.extImages[texID]; exists {
 		s.retireExt(old)
 	}

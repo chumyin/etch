@@ -452,8 +452,9 @@ func TestMetalStagingRingScatterPatchPartialDamageAndO1Pan(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	// 1,000 items (0.1% = 1 patched item via StagingRing cs_scatter_patch) + O(1) pan.
+	// 1,000 items: warm SnapGen=1, then patch slot 999 in place (single-authority CPU pool + PatchRec) + O(1) pan.
 	sc := testScene(W, H, 1)
+	sc.SnapGen = 1
 	for range 1000 {
 		sc.Items = append(sc.Items, scene.Item{
 			Geom: [4]float32{0, 0, 32, 32}, Color0: [4]float32{0.1, 0.1, 0.8, 1},
@@ -461,18 +462,30 @@ func TestMetalStagingRingScatterPatchPartialDamageAndO1Pan(t *testing.T) {
 		})
 	}
 	addTestBounds(sc)
+	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("Render initial: %v", err)
+	}
+	_ = r.Present()
+
+	patchedItem := scene.Item{
+		Geom: [4]float32{40, 40, 32, 32}, Color0: [4]float32{0, 1, 0, 1},
+		Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
+	}
+	sc.Items[999] = patchedItem
+	sc.Bounds[999] = scene.CullBounds{LX0: 36, LY0: 36, LX1: 76, LY1: 76, XFFlags: patchedItem.XFFlags, GlyphCount: 1}
 	sc.Patches = []scene.PatchRec{{
-		Item: scene.Item{
-			Geom: [4]float32{40, 40, 32, 32}, Color0: [4]float32{0, 1, 0, 1},
-			Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
-		},
+		Item:   patchedItem,
 		Bounds: [4]float32{36, 36, 76, 76},
 		Slot:   999, GlyphCount: 1, Flags: uint32(scene.PatchItem | scene.PatchBounds),
 	}}
-	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, false), gpu.Resources{}); err != nil {
-		t.Fatalf("Render scatter patch: %v", err)
+	stPatch, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, false), gpu.Resources{})
+	if err != nil {
+		t.Fatalf("Render patch: %v", err)
 	}
 	_ = r.Present()
+	if stPatch.UploadedBytes >= uint64(len(sc.Items))*uint64(unsafe.Sizeof(scene.Item{})) {
+		t.Fatalf("expected sparse patch upload, got full upload %d bytes", stPatch.UploadedBytes)
+	}
 	buf := make([]byte, W*H*4)
 	r.Readback(buf)
 	if p := pxAt(buf, W, 56, 56); p[1] < 240 {
@@ -481,11 +494,6 @@ func TestMetalStagingRingScatterPatchPartialDamageAndO1Pan(t *testing.T) {
 
 	// O(1) pan: mutate only TransformGPU[0] without touching Items.
 	sc.Patches = sc.Patches[:0]
-	sc.Items[999] = scene.Item{
-		Geom: [4]float32{40, 40, 32, 32}, Color0: [4]float32{0, 1, 0, 1},
-		Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
-	}
-	addTestBounds(sc)
 	sc.Transforms[0] = scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 20, 20}, 1, false)
 	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, false), gpu.Resources{}); err != nil {
 		t.Fatalf("Render O(1) pan: %v", err)
@@ -1046,4 +1054,304 @@ func TestPurgedMaskAtlasRecoversOnTier1AAndDirectRender(t *testing.T) {
 	}
 	msg1(tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
 	renderAndCheckWhite("after LowMemory -> OS purge -> direct Render")
+}
+
+func TestMetalI420PlanarYUVMatchesNV12AndSoftware(t *testing.T) {
+	const W, H = 64, 64
+	const texW, texH = 16, 16
+	cw, ch := gpu.ChromaSize420(texW, texH)
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+	sw := software.NewRenderer(W, H, 1)
+	defer sw.Destroy()
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+
+	cases := []struct {
+		name string
+		cs   gpu.YCbCrColorSpace
+		rng  gpu.YCbCrRange
+		y    byte
+		u    byte
+		v    byte
+		pad  int
+	}{
+		{"BT709_Limited_Color", gpu.YCbCrBT709, gpu.YCbCrRangeLimited, 140, 80, 200, 0},
+		{"BT601_Limited_Padded", gpu.YCbCrBT601, gpu.YCbCrRangeLimited, 160, 210, 90, 4},
+		{"BT2020_Full_Color", gpu.YCbCrBT2020, gpu.YCbCrRangeFull, 180, 60, 190, 2},
+		{"BT709_Limited_White", gpu.YCbCrBT709, gpu.YCbCrRangeLimited, 235, 128, 128, 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yStride := texW + tc.pad
+			uStride := cw + tc.pad
+			nvStride := cw*2 + tc.pad
+			yBuf := make([]byte, yStride*texH)
+			uBuf := make([]byte, uStride*ch)
+			vBuf := make([]byte, uStride*ch)
+			nvUV := make([]byte, nvStride*ch)
+			for row := range texH {
+				for col := range texW {
+					yBuf[row*yStride+col] = tc.y
+				}
+			}
+			for row := range ch {
+				for col := range cw {
+					uBuf[row*uStride+col] = tc.u
+					vBuf[row*uStride+col] = tc.v
+					nvUV[row*nvStride+col*2] = tc.u
+					nvUV[row*nvStride+col*2+1] = tc.v
+				}
+			}
+
+			hI420, ok := texReg.Register(gpu.ExternalTextureDesc{
+				Kind:            gpu.ExternalHandleSoftwareBuffer,
+				Width:           texW,
+				Height:          texH,
+				Format:          gpu.TexFormatI420,
+				ColorSpace:      tc.cs,
+				Range:           tc.rng,
+				CPUPixels:       yBuf,
+				CPUStride:       yStride,
+				CPUChroma:       uBuf,
+				CPUChromaV:      vBuf,
+				CPUChromaStride: uStride,
+			})
+			if !ok {
+				t.Fatal("Register I420 failed")
+			}
+			hNV12, ok := texReg.Register(gpu.ExternalTextureDesc{
+				Kind:            gpu.ExternalHandleSoftwareBuffer,
+				Width:           texW,
+				Height:          texH,
+				Format:          gpu.TexFormatNV12,
+				ColorSpace:      tc.cs,
+				Range:           tc.rng,
+				CPUPixels:       yBuf,
+				CPUStride:       yStride,
+				CPUChroma:       nvUV,
+				CPUChromaStride: nvStride,
+			})
+			if !ok {
+				t.Fatal("Register NV12 failed")
+			}
+			res := gpu.Resources{Textures: texReg}
+
+			sc := testScene(W, H, 1)
+			sc.SceneFlags = scene.SceneFlagHasImages
+			sc.Items = []scene.Item{
+				{
+					Geom:    [4]float32{4, 4, 24, 24},
+					Color0:  [4]float32{1, 1, 1, 1},
+					Param:   [4]float32{0, 0, 1, 1},
+					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(hI420.ID), 0),
+					ClipIdx: scene.ClipNone,
+					XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+				},
+				{
+					Geom:    [4]float32{36, 4, 24, 24},
+					Color0:  [4]float32{1, 1, 1, 1},
+					Param:   [4]float32{0, 0, 1, 1},
+					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(hNV12.ID), 0),
+					ClipIdx: scene.ClipNone,
+					XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+				},
+			}
+			addTestBounds(sc)
+
+			if _, err := sw.Render(sc, nil, res); err != nil {
+				t.Fatalf("software Render: %v", err)
+			}
+			swI420 := pxAt(sw.Pixels(), W, 16, 16)
+
+			for _, cull := range []scene.CullMode{scene.CullCPU, scene.CullGPU} {
+				if _, err := r.Render(sc, compileTestPlan(r, sc, cull, false), res); err != nil {
+					t.Fatalf("cull=%v Render: %v", cull, err)
+				}
+				_ = r.Present()
+				buf := make([]byte, W*H*4)
+				r.Readback(buf)
+				pI420 := pxAt(buf, W, 16, 16)
+				pNV12 := pxAt(buf, W, 48, 16)
+				for c := range 4 {
+					dNV := int(pI420[c]) - int(pNV12[c])
+					if dNV < 0 {
+						dNV = -dNV
+					}
+					if dNV > 1 {
+						t.Fatalf("cull=%v I420 vs NV12 mismatch ch=%d: i420=%v nv12=%v", cull, c, pI420, pNV12)
+					}
+					dSW := int(pI420[c]) - int(swI420[c])
+					if dSW < 0 {
+						dSW = -dSW
+					}
+					if dSW > 2 {
+						t.Fatalf("cull=%v Metal I420 vs Software I420 mismatch ch=%d: metal=%v sw=%v", cull, c, pI420, swI420)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMetalIncrementalPoolUploadsAndNoFalseBrushReupload(t *testing.T) {
+	const W, H = 128, 128
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	if got := r.Caps().MaxInFlight; got != 3 {
+		t.Fatalf("Caps().MaxInFlight = %d, want 3", got)
+	}
+
+	sc := testScene(W, H, 1)
+	sc.StoreVersion = 1
+	sc.BrushVersion = 1
+	sc.FullPoolDirty = true
+	// Populate large pools so full uploads are unmistakable vs incremental ranges.
+	sc.Transforms = make([]scene.TransformGPU, 64)
+	for i := range sc.Transforms {
+		sc.Transforms[i] = scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)
+	}
+	sc.Clips = make([]scene.ClipNode, 32)
+	for i := range sc.Clips {
+		sc.Clips[i] = scene.ClipNode{Rect: [4]float32{0, 0, W, H}, ParentIdx: -1, Flags: uint32(scene.ClipFlagAxisRect)}
+	}
+	sc.Params = make([]scene.ParamEntry, 64)
+	sc.Params[3] = scene.ParamEntry{Color: [4]float32{1, 0, 0, 1}}
+	sc.Brushes = make([]scene.BrushGPU, 64)
+	sc.Brushes[1] = scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P0:     [2]float32{0, 0},
+		P1:     [2]float32{32, 0},
+		Color0: [4]float32{0, 0, 1, 1},
+		Color1: [4]float32{0, 0, 1, 1},
+	}
+	sc.GradStops = make([]scene.GradientStopGPU, 128)
+	sc.Items = make([]scene.Item, 64)
+	sc.Items[0] = scene.Item{
+		Geom: [4]float32{0, 0, 32, 32}, Kind: scene.PackItemKind(scene.KindGradient, 1, 0),
+		ClipIdx: scene.ClipNone,
+	}
+	sc.Items[1] = scene.Item{
+		Geom: [4]float32{40, 0, 32, 32}, Color0: [4]float32{1, 0, 0, 1},
+		Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone,
+		XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
+	}
+	sc.Items[2] = scene.Item{
+		Geom: [4]float32{80, 0, 32, 32},
+		Kind: scene.PackItemKind(scene.KindRect, 3, 0), ClipIdx: scene.ClipNone,
+		XFFlags: scene.PackXFFlags(0, scene.FlagParamColor),
+	}
+	addTestBounds(sc)
+
+	stepSlot := func() (gpu.FrameStats, []byte) {
+		t.Helper()
+		st, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, false), gpu.Resources{})
+		if err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("Present: %v", err)
+		}
+		buf := make([]byte, W*H*4)
+		r.Readback(buf)
+		r.curSlot = (r.curSlot + 1) % maxInFlight
+		return st, buf
+	}
+
+	// Warm all 3 in-flight slots with epoch 1.
+	sc.BeginPoolEpoch(scene.DirtyTrackAll)
+	sc.MarkPoolDirty(scene.DirtyTrackTransforms, 0, uint32(len(sc.Transforms)))
+	sc.MarkPoolDirty(scene.DirtyTrackClips, 0, uint32(len(sc.Clips)))
+	sc.MarkPoolDirty(scene.DirtyTrackParams, 0, uint32(len(sc.Params)))
+	for range maxInFlight {
+		stepSlot()
+		sc.FullPoolDirty = false
+	}
+
+	// Unrelated StoreVersion bump (item 1 -> green) + 1 dirty param (param 3 -> yellow).
+	// BrushVersion stays 1 -> Brushes/GradStops/Transforms/Clips must NOT re-upload!
+	sc.StoreVersion = 2
+	sc.DirtyItemRanges = []scene.PoolRange{{Start: 1, Count: 1}}
+	sc.Items[1].Color0 = [4]float32{0, 1, 0, 1}
+	sc.Params[3].Color = [4]float32{1, 1, 0, 1}
+	sc.BeginPoolEpoch(scene.DirtyTrackAll)
+	sc.MarkPoolDirty(scene.DirtyTrackParams, 3, 1)
+	st, buf := stepSlot()
+	wantSparse := uint64(unsafe.Sizeof(scene.Item{}) + unsafe.Sizeof(scene.CullBounds{}) + unsafe.Sizeof(scene.ParamEntry{}))
+	if st.UploadedBytes != wantSparse {
+		t.Fatalf("unrelated StoreVersion bump uploaded %d bytes, want exact sparse %d bytes (no Brushes/Stops/Transforms/Clips re-upload)", st.UploadedBytes, wantSparse)
+	}
+	if p := pxAt(buf, W, 56, 16); p[1] < 240 || p[0] > 10 {
+		t.Fatalf("item 1 not green after sparse update: %v", p)
+	}
+	if p := pxAt(buf, W, 96, 16); p[0] < 240 || p[1] < 240 || p[2] > 10 {
+		t.Fatalf("item 2 param color not yellow after sparse DirtyParamRanges update: %v", p)
+	}
+
+	// BrushVersion bump -> uploads Brushes+GradStops without re-uploading all 64 Items/Bounds.
+	sc.DirtyItemRanges = nil
+	sc.StoreVersion = 3
+	sc.BrushVersion = 2
+	sc.Brushes[1].Color0 = [4]float32{0, 1, 1, 1}
+	sc.Brushes[1].Color1 = [4]float32{0, 1, 1, 1}
+	sc.BeginPoolEpoch(scene.DirtyTrackAll)
+	stBrush, buf := stepSlot()
+	fullItemsAndBounds := uint64(len(sc.Items))*(uint64(unsafe.Sizeof(scene.Item{}))+uint64(unsafe.Sizeof(scene.CullBounds{})))
+	brushesAndStops := uint64(len(sc.Brushes))*uint64(unsafe.Sizeof(scene.BrushGPU{})) + uint64(len(sc.GradStops))*uint64(unsafe.Sizeof(scene.GradientStopGPU{}))
+	if stBrush.UploadedBytes >= brushesAndStops+fullItemsAndBounds {
+		t.Fatalf("BrushVersion bump re-uploaded full Items/Bounds: got %d bytes", stBrush.UploadedBytes)
+	}
+	if p := pxAt(buf, W, 16, 16); p[1] < 240 || p[2] < 240 || p[0] > 10 {
+		t.Fatalf("brush 1 gradient not cyan after BrushVersion bump: %v", p)
+	}
+
+	// Single-authority CPU PatchRec across all 3 slots (slot catches up even when another slot applied the patch).
+	sc.Items[1].Color0 = [4]float32{1, 0, 1, 1}
+	sc.Patches = []scene.PatchRec{{Item: sc.Items[1], Slot: 1, GlyphCount: 1, Flags: uint32(scene.PatchItem | scene.PatchBounds)}}
+	sc.BeginPoolEpoch(scene.DirtyTrackAll)
+	for s := range maxInFlight {
+		stP, bufP := stepSlot()
+		sc.Patches = sc.Patches[:0]
+		if s == 2 && stP.UploadedBytes > 256 {
+			t.Fatalf("expected sparse patch catch-up on slot 2, got %d bytes", stP.UploadedBytes)
+		}
+		if p := pxAt(bufP, W, 56, 16); p[0] < 240 || p[2] < 240 || p[1] > 10 {
+			t.Fatalf("slot %d missed CPU PatchRec catch-up: got %v", s, p)
+		}
+	}
+
+	// sameSnap length-change guard: growing Items without bumping SnapGen must still upload the new item.
+	scSnap := testScene(W, H, 1)
+	scSnap.SnapGen = 99
+	scSnap.Items = []scene.Item{{
+		Geom: [4]float32{0, 0, 32, 32}, Color0: [4]float32{1, 0, 0, 1},
+		Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone,
+	}}
+	addTestBounds(scSnap)
+	if _, err := r.Render(scSnap, compileTestPlan(r, scSnap, scene.CullGPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("sameSnap frame 1: %v", err)
+	}
+	_ = r.Present()
+	scSnap.Items = append(scSnap.Items, scene.Item{
+		Geom: [4]float32{48, 48, 32, 32}, Color0: [4]float32{0, 1, 0, 1},
+		Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone,
+	})
+	addTestBounds(scSnap)
+	if _, err := r.Render(scSnap, compileTestPlan(r, scSnap, scene.CullGPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("sameSnap frame 2: %v", err)
+	}
+	_ = r.Present()
+	buf2 := make([]byte, W*H*4)
+	r.Readback(buf2)
+	if p := pxAt(buf2, W, 64, 64); p[1] < 240 {
+		t.Fatalf("sameSnap failed to detect Items growth: got %v", p)
+	}
 }
