@@ -172,7 +172,10 @@ type View struct {
 	activeDrag            activeDragSession
 	dragSeq               uint64
 	portalSeq             uint32
-	vNow                  time.Duration
+	vNow         time.Duration
+	inFrameNow   time.Duration
+	inFrameClock bool
+	imeClient    *viewTextInputClient
 	settleScopes    map[rt.ChannelID]settleScopeEntry
 	settleCallbacks map[rt.ChannelID]settleCallbackEntry
 	settleCBSeq     uint64
@@ -212,6 +215,7 @@ type View struct {
 	// Post queue for asynchronous ui.Post callbacks executed during StepFrame / RebuildFrame.
 	postMu    sync.Mutex
 	postQueue []func()
+	hasPosts  atomic.Bool
 
 	lastFrameNS atomic.Int64
 
@@ -443,6 +447,9 @@ func (v *View) Now() time.Duration {
 	if v == nil {
 		return 0
 	}
+	if v.inFrameClock {
+		return v.inFrameNow
+	}
 	v.timersMu.Lock()
 	vn := v.vNow
 	v.timersMu.Unlock()
@@ -667,6 +674,11 @@ func (v *View) onAttach() {
 	v.armTimerScheduler()
 }
 
+func (v *View) hasPendingFrameWork() bool {
+	return v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() ||
+		v.hasNextFrame.Load() || v.hasPosts.Load() || v.hasAsyncDirtyScopes()
+}
+
 // StepFrame drives one synchronous L2+L1 frame tick on the OS main thread.
 func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
@@ -680,6 +692,14 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if ns := now.Nanoseconds(); ns > v.frameNow.Load() {
 		v.frameNow.Store(ns)
 	}
+	prevClock, prevNow := v.inFrameClock, v.inFrameNow
+	v.inFrameClock, v.inFrameNow = true, now
+	defer func() {
+		v.inFrameClock, v.inFrameNow = prevClock, prevNow
+	}()
+	if v.surf != nil {
+		v.surf.BeginSyncFrame()
+	}
 	if v.surf != nil && !v.surf.HasConn() {
 		v.advanceTimers(now)
 	} else {
@@ -691,8 +711,18 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
 		v.RebuildFrame()
 	}
+	l2FollowUp := v.hasPendingFrameWork()
+	if v.surf != nil {
+		v.surf.SetNextFrameFollowUp(l2FollowUp)
+	}
 	rendered, err := v.surf.StepFrame(dt, now)
 	v.drainSurfaceEvents()
+	if v.surf != nil {
+		v.surf.EndSyncFrame()
+		if !l2FollowUp && v.hasPendingFrameWork() {
+			v.surf.RequestPacedFrame()
+		}
+	}
 	return rendered, err
 }
 
@@ -703,6 +733,9 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	}
 	now := v.Now()
 	if ev.Kind == input.SurfaceFrame {
+		if ev.RefreshPeriod > 0 && v.surf != nil {
+			v.surf.SetRefreshPeriod(ev.RefreshPeriod)
+		}
 		if ev.Paced && v.surf != nil && !v.surf.ReadyForPacedFrame() {
 			return input.OutcomeDeferred
 		}
@@ -783,6 +816,7 @@ func (v *View) Post(fn func()) {
 	}
 	v.postMu.Lock()
 	v.postQueue = append(v.postQueue, fn)
+	v.hasPosts.Store(true)
 	v.postMu.Unlock()
 	if v.surf != nil {
 		v.surf.RequestWake()
@@ -792,11 +826,13 @@ func (v *View) Post(fn func()) {
 func (v *View) drainPosts() {
 	v.postMu.Lock()
 	if len(v.postQueue) == 0 {
+		v.hasPosts.Store(false)
 		v.postMu.Unlock()
 		return
 	}
 	q := append(([]func())(nil), v.postQueue...)
 	v.postQueue = v.postQueue[:0]
+	v.hasPosts.Store(false)
 	v.postMu.Unlock()
 	for _, fn := range q {
 		fn()

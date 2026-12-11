@@ -104,6 +104,7 @@ type surface struct {
 	deferred  bool
 	timing    bool
 	soon      bool
+	inFrame   bool
 	drawn     bool
 	resized   bool
 	lastFrame time.Time

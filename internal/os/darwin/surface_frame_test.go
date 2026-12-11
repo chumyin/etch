@@ -596,3 +596,24 @@ func TestDisplayLinkImmediateWakeStaysPausedAndBypassesCoast(t *testing.T) {
 		t.Fatalf("expected third unpaced immediate event during warm idle coast, got %+v", h.events)
 	}
 }
+
+func TestInFramePacedRequestUsesDisplayLinkEvenAfterSlowFrame(t *testing.T) {
+	h := &frameHandler{}
+	ph := &testPostHandler{}
+	b := &Backend{h: ph, bySurface: map[id]*surface{}}
+	s := &surface{w: &window{b: b, h: h}}
+	b.bySurface[0] = s
+
+	// Simulate being inside a frame whose duration exceeded 2*refresh while CADisplayLink is paused.
+	s.inFrame = true
+	s.lastFrame = time.Now().Add(-50 * time.Millisecond)
+	s.requestFrameDisplayLink(driver.FramePaced, true)
+	s.inFrame = false
+
+	if s.soon || len(ph.queue) != 0 {
+		t.Fatalf("in-frame FramePaced fell back to drawSoon (soon=%v queued=%d), risking main-loop spin", s.soon, len(ph.queue))
+	}
+	if !s.linkRunning || !s.due {
+		t.Fatalf("in-frame FramePaced did not engage CADisplayLink: linkRunning=%v due=%v", s.linkRunning, s.due)
+	}
+}

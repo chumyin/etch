@@ -126,8 +126,11 @@ func (v *View) syncTextInput() {
 		}
 	}
 	v.imeActive, v.imeNode = true, id
-	clientState := &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: !opts.CaretInWindow}
-	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: clientState, NoInputMethod: opts.NoInputMethod})
+	wantTranslate := !opts.CaretInWindow
+	if v.imeClient == nil || v.imeClient.id != id || v.imeClient.TextInputClient != client || v.imeClient.translate != wantTranslate {
+		v.imeClient = &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: wantTranslate}
+	}
+	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: v.imeClient, NoInputMethod: opts.NoInputMethod})
 }
 
 func (v *View) focusedTextClient() (input.TextInputClient, bool) {

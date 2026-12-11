@@ -10,7 +10,10 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/sys/input"
 )
 
 func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
@@ -353,5 +356,135 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 	_, _, rgba = gpu.ReadbackPixels(sr, 120, 200, &pixBuf)
 	if rgba[off] < 40 || rgba[off] > 95 {
 		t.Fatalf("pixel (20,115) after rebase = %v, expected ~25%% white (~64)", rgba[off:off+4])
+	}
+}
+
+type mockFrameSurface struct {
+	driver.Surface
+	requests []input.FrameUrgency
+}
+
+func (m *mockFrameSurface) RequestFrame(u input.FrameUrgency) { m.requests = append(m.requests, u) }
+func (m *mockFrameSurface) FrameNow()                         {}
+func (m *mockFrameSurface) UpdateAccessibility(*driver.AccessTree) {
+}
+
+func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testing.T) {
+	sr := software.NewRenderer(64, 64, 1)
+	defer sr.Destroy()
+
+	drawRef := NewRef()
+	remaining := 2
+	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+		Box(c).Size(Px(64), Px(64)).Body(func() {
+			Box(c).Ref(drawRef).Size(Px(64), Px(64)).Draw(func(cv *Canvas, rect geom.RectF) {
+				cv.FillRect(rect, RGBA(0.2, 0.4, 0.8, 1))
+				if remaining > 0 {
+					remaining--
+					drawRef.RequestDraw()
+				}
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	ms := &mockFrameSurface{}
+	var posted []func()
+	v.Surface().AttachConn(&content.Conn{
+		Surface: ms,
+		Post: func(fn func()) {
+			posted = append(posted, fn)
+		},
+	})
+
+	// Frame 1: Commit happens inside StepFrame and Draw requests a follow-up frame.
+	// Must schedule exactly one FramePaced request (never FrameImmediate / Post spin).
+	if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+	if len(posted) != 0 {
+		t.Fatalf("frame 1 posted %d main-loop wakeups during StepFrame, want 0", len(posted))
+	}
+	if len(ms.requests) != 1 || ms.requests[0] != input.FramePaced {
+		t.Fatalf("frame 1 requests = %v, want [FramePaced]", ms.requests)
+	}
+
+	// Frame 2: second RequestDraw still schedules exactly one FramePaced.
+	ms.requests = ms.requests[:0]
+	if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	if len(posted) != 0 {
+		t.Fatalf("frame 2 posted %d main-loop wakeups during StepFrame, want 0", len(posted))
+	}
+	if len(ms.requests) != 1 || ms.requests[0] != input.FramePaced {
+		t.Fatalf("frame 2 requests = %v, want [FramePaced]", ms.requests)
+	}
+
+	// Frame 3: animation settles (remaining == 0) -> zero follow-up requests!
+	ms.requests = ms.requests[:0]
+	if _, err := v.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 3: %v", err)
+	}
+	if len(posted) != 0 {
+		t.Fatalf("settled frame posted %d wakeups, want 0", len(posted))
+	}
+	if len(ms.requests) != 0 {
+		t.Fatalf("settled frame requests = %v, want empty (zero spurious wakeups)", ms.requests)
+	}
+}
+
+func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing.T) {
+	sr := software.NewRenderer(64, 64, 1)
+	defer sr.Destroy()
+
+	contentRef := NewRef()
+	glideRef := NewRef()
+	var buildCount atomic.Int32
+	var order []string
+	var contentNow, glideNow time.Duration
+
+	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+		buildCount.Add(1)
+		Box(c).Size(Px(64), Px(64)).Access(Access{Role: input.RoleTextField, Label: "Editor"}).Body(func() {
+			Box(c).Ref(contentRef).Fill().Draw(func(cv *Canvas, rect geom.RectF) {
+				order = append(order, "content")
+				contentNow = cv.Now()
+				cv.FillRect(rect, RGBA(0.1, 0.1, 0.1, 1))
+			})
+			Box(c).Ref(glideRef).Float().Fill().ZOrder(1).PassThrough().Draw(func(cv *Canvas, rect geom.RectF) {
+				order = append(order, "glide")
+				glideNow = cv.Now()
+				cv.FillRect(geom.RectF{X: 4, Y: 4, W: 2, H: 16}, RGBA(1, 1, 1, 1))
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	v.Surface().SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAccessibility)
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("initial StepFrame: %v", err)
+	}
+	layoutBefore := v.layoutGen
+	order = order[:0]
+
+	// Request glide BEFORE content; fast path must stay active under AccessibilityOn
+	// and execute Draw callbacks in deterministic paint/tree order (content then glide).
+	glideRef.RequestDraw()
+	contentRef.RequestDraw()
+	if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+		t.Fatalf("fast-path StepFrame: %v", err)
+	}
+	if buildCount.Load() != 1 {
+		t.Fatalf("RequestDraw under AccessibilityOn rebuilt view: buildCount=%d, want 1", buildCount.Load())
+	}
+	if v.layoutGen != layoutBefore {
+		t.Fatalf("RequestDraw under AccessibilityOn ran layout: %d -> %d", layoutBefore, v.layoutGen)
+	}
+	if len(order) != 2 || order[0] != "content" || order[1] != "glide" {
+		t.Fatalf("dirty draw order = %v, want [content glide]", order)
+	}
+	if contentNow != 24*time.Millisecond || glideNow != 24*time.Millisecond {
+		t.Fatalf("latched frame clocks = (%v, %v), want (24ms, 24ms)", contentNow, glideNow)
 	}
 }

@@ -269,6 +269,7 @@ func (sc *segEmitCtx) clipXFInvalid() bool {
 // and validity state across scope, text, and draw retained segments.
 type retainedSeg struct {
 	segID      rt.SegmentID
+	orderIdx   uint32
 	ctx        segEmitCtx
 	absX, absY float32
 	localBnds  geom.RectF

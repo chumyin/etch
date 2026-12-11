@@ -185,6 +185,7 @@ func (v *View) invalidateRetainedSegmentsForAtlasRepack() {
 func (v *View) reuseRetainedSeg(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *NodeHeader) {
 	rs.ctx.xfIdx, rs.ctx.clipIdx = sc.xfIdx, sc.clipIdx
 	v.flushChrome(ws, false)
+	rs.orderIdx = uint32(len(ws.batch.Order))
 	ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: rs.segID, BaseXF: sc.xfIdx, BaseClip: sc.clipIdx})
 	ws.chromeMark = v.enc.MarkSegment()
 	hdr.Flags |= nodeFlagEmitted
@@ -831,6 +832,28 @@ func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, f
 	return dl, totalP, firstBand, lastBand, true
 }
 
+func (v *View) dirtySegOrder(id NodeID) uint32 {
+	if id == 0 || int(id) >= v.nodeLen() {
+		return math.MaxUint32
+	}
+	hdr := v.hdr(id)
+	switch hdr.Kind {
+	case nodeScope:
+		if hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
+			return v.scopes[hdr.OwnedScope].seg.orderIdx
+		}
+	case nodeText:
+		if tx := v.nodeText(id); tx != nil {
+			return tx.seg.orderIdx
+		}
+	case nodeBox:
+		if ds := v.draws[id]; ds != nil {
+			return ds.seg.orderIdx
+		}
+	}
+	return math.MaxUint32
+}
+
 func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32, opaque, accessOn, devOn bool, repackEpoch uint64) bool {
 	for _, id := range v.dirtySegNodes {
 		if id == 0 || int(id) >= v.nodeLen() {
@@ -878,13 +901,25 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			}
 		case nodeBox:
 			ds := v.draws[id]
-			if accessOn || !v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) ||
+			if !v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) ||
 				!ds.seg.active() || ds.seg.devOn != devOn || ds.seg.ctx.scale != scale || ds.seg.ctx.clipXFInvalid() ||
 				box.AbsX != ds.seg.absX || box.AbsY != ds.seg.absY || box.Rect != ds.segRect {
 				return false
 			}
 		default:
 			return false
+		}
+	}
+	if len(v.dirtySegNodes) > 1 {
+		for i := 1; i < len(v.dirtySegNodes); i++ {
+			id := v.dirtySegNodes[i]
+			ord := v.dirtySegOrder(id)
+			j := i - 1
+			for j >= 0 && v.dirtySegOrder(v.dirtySegNodes[j]) > ord {
+				v.dirtySegNodes[j+1] = v.dirtySegNodes[j]
+				j--
+			}
+			v.dirtySegNodes[j+1] = id
 		}
 	}
 
@@ -1290,6 +1325,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				ss.segBounds = shiftedBounds
 				ss.seg.absX, ss.seg.absY = box.AbsX, box.AbsY
 				ss.seg.ctx.xfIdx, ss.seg.ctx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
+				ss.seg.orderIdx = uint32(len(ws.batch.Order))
 				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ss.seg.segID, DX: dx, DY: dy, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 				ws.chromeMark = v.enc.MarkSegment()
 				hdr.Flags |= nodeFlagEmitted
@@ -1332,6 +1368,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ss.segBounds, ss.segHasBounds = nb, hasNB
 			ss.seg.localBnds, ss.seg.hasLocal = lb, hasLB
 			ss.segInsideClip = !scCtx.axisClip || !hasNB || rectContainsRect(clip, nb)
+			ss.seg.orderIdx = uint32(len(ws.batch.Order))
 			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ss.seg.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 			ws.chromeMark = v.enc.MarkSegment()
 		} else {
@@ -1391,6 +1428,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			tx.segCol, tx.seg.absX, tx.seg.absY = col, box.AbsX, box.AbsY
 			tx.seg.localBnds, tx.seg.hasLocal, tx.seg.valid, tx.seg.devOn = nb, hasNB, true, ws.devOn
 			tx.segLayout, tx.segW = tx.layout, box.Rect[2]
+			tx.seg.orderIdx = uint32(len(ws.batch.Order))
 			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: tx.seg.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 			ws.chromeMark = v.enc.MarkSegment()
 			hdr.Flags |= nodeFlagEmitted
@@ -1403,7 +1441,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			tx.seg.retire(&ws.batch.Deletes)
 		}
 	}
-	if !exiting && hdr.Kind == nodeBox && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn {
+	if !exiting && hdr.Kind == nodeBox && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 {
 		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0)
@@ -1418,6 +1456,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 			v.emitDrawLeafSegment(id, hdr, ws.batch, ws.snap, box, vis, ds, !ws.batch.FullDamage && (!clean || ds.seg.absX != box.AbsX || ds.seg.absY != box.AbsY), ws.devOn, false)
 			ds.seg.ctx = scCtx
+			ds.seg.orderIdx = uint32(len(ws.batch.Order))
 			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ds.seg.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 			ws.chromeMark = v.enc.MarkSegment()
 			hdr.Flags |= nodeFlagEmitted
@@ -2827,6 +2866,7 @@ func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState
 		tx.docActiveLast = lastBand
 
 		v.flushChrome(ws, false)
+		tx.seg.orderIdx = uint32(len(ws.batch.Order))
 		for b := firstBand; b <= lastBand; b++ {
 			pStart, pEnd := b*docBandSize, min((b+1)*docBandSize, totalP)
 			hash := docBandHash(dl, pStart, pEnd)

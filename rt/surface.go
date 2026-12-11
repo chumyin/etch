@@ -174,10 +174,12 @@ type Surface struct {
 	postWakeFn     func()
 	postFrameNowFn func()
 	defFn          func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
-	wakePosted     atomic.Bool
-	wakeDiscrete   atomic.Bool
-	frameNowPosted atomic.Bool
-	lastMotionHint bool
+	wakePosted         atomic.Bool
+	wakeDiscrete       atomic.Bool
+	frameNowPosted     atomic.Bool
+	inStepFrame        atomic.Bool
+	nextFrameFollowUp  bool
+	lastMotionHint     bool
 	onEvent        func(Event)
 	onViewportNeed func(ViewportNeed)
 	onEnvHook      func(input.Env, input.EnvMask)
@@ -600,6 +602,47 @@ func (s *Surface) Post(fn func()) {
 func (s *Surface) RequestWake()          { s.wake() }
 func (s *Surface) SetWakeFunc(fn func()) { s.wakeFn = fn }
 
+// BeginSyncFrame marks the start of a synchronous L2+L1 frame tick so in-frame
+// Commits and wakes do not enqueue duplicate immediate frames onto the main loop.
+func (s *Surface) BeginSyncFrame() {
+	if s != nil {
+		s.inStepFrame.Store(true)
+	}
+}
+
+// EndSyncFrame marks the end of a synchronous L2+L1 frame tick.
+func (s *Surface) EndSyncFrame() {
+	if s != nil {
+		s.inStepFrame.Store(false)
+	}
+}
+
+// SetNextFrameFollowUp informs StepFrame whether L2 has already queued follow-up
+// work (such as Ref.RequestDraw or Ctx.RequestFrame) that needs the next VSync tick.
+func (s *Surface) SetNextFrameFollowUp(followUp bool) {
+	if s != nil {
+		s.nextFrameFollowUp = followUp
+	}
+}
+
+// SetRefreshPeriod updates L1's display refresh period estimate when known (> 0).
+func (s *Surface) SetRefreshPeriod(period time.Duration) {
+	if s == nil || period <= 0 {
+		return
+	}
+	s.pacerMu.Lock()
+	s.pacer.SetRefreshPeriod(period)
+	s.pacerMu.Unlock()
+}
+
+// RequestPacedFrame schedules a display-link-aligned follow-up frame on the host surface.
+func (s *Surface) RequestPacedFrame() {
+	if s == nil {
+		return
+	}
+	s.requestMotionFrame(input.FramePaced, true)
+}
+
 // SetDefinitionFunc installs a test/offscreen hook for ShowDefinition.
 func (s *Surface) SetDefinitionFunc(fn func(text string, x, y float64, family string, size float64, weight int, italic bool) bool) {
 	if s != nil {
@@ -797,7 +840,9 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 		s.dirtyAccum = true
 		s.hasCommitted = true
 		s.accessBoundsDirty = true
-		s.wakeWithUrgency(true)
+		if !s.inStepFrame.Load() {
+			s.wakeWithUrgency(true)
+		}
 	}
 	return res
 }
@@ -1200,7 +1245,9 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	}
 	scrollActive := s.pacer.ScrollGestureActive(now)
 	s.pacerMu.Unlock()
-	motionHint := animating || scrollActive
+	l2FollowUp := s.nextFrameFollowUp
+	s.nextFrameFollowUp = false
+	motionHint := animating || scrollActive || l2FollowUp
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 	xfMutated := s.bank.AnyXFMutated()
@@ -1223,7 +1270,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				if !s.motionPaused {
 					animating = animating || anim2
 				}
-				motionHint = animating || scrollActive
+				motionHint = animating || scrollActive || l2FollowUp
 				mutated += mut2
 				if dmg2.W > 0 && dmg2.H > 0 {
 					damage = dmg2
@@ -1242,9 +1289,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.dirtyAccum = false
 		s.IdleSkips++
+		hasPendingCmds := s.cmds.seq.Load() > s.cmdsDrained.Load()
 		s.syncMotionHint(motionHint)
-		if animating {
-			s.requestMotionFrame(input.FramePaced, s.bank.HasImmediateMotion())
+		if animating || l2FollowUp || hasPendingCmds {
+			s.requestMotionFrame(input.FramePaced, l2FollowUp || hasPendingCmds || s.bank.HasImmediateMotion())
 		} else {
 			if s.pendingAccessFlush || !s.accessActive.Load() {
 				s.syncAccess(now, false)
@@ -1300,9 +1348,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		accessDur = time.Since(accessStart)
 		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, cmdChanged, bankChanged, mutated, damage)
 	}
-	if animating || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
+	hasPendingCmds := s.cmds.seq.Load() > s.cmdsDrained.Load()
+	if animating || l2FollowUp || hasPendingCmds || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
 		var u input.FrameUrgency
-		if animating {
+		if animating || l2FollowUp {
 			s.pacerMu.Lock()
 			_ = s.pacer.JITStart(now, now+refreshP)
 			s.pacerMu.Unlock()
@@ -1310,7 +1359,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		} else {
 			u = s.requestUrgency()
 		}
-		s.requestMotionFrame(u, s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
+		s.requestMotionFrame(u, l2FollowUp || hasPendingCmds || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
 	}
 	return true, err
 }
@@ -1664,6 +1713,9 @@ func (s *Surface) wake() {
 }
 
 func (s *Surface) wakeWithUrgency(discrete bool) {
+	if s.inStepFrame.Load() {
+		return
+	}
 	if s.wakeFn != nil {
 		s.wakeFn()
 		return

@@ -231,7 +231,7 @@ func (s *surface) RequestFrame(urgency driver.FrameUrgency) {
 }
 
 func (s *surface) requestFrameDisplayLink(urgency driver.FrameUrgency, visible bool) {
-	cold := time.Since(s.lastFrame) > 2*s.refresh()
+	cold := !s.inFrame && time.Since(s.lastFrame) > 2*s.refresh()
 	switch {
 	case s.linkRunning && !s.due && !s.deferred && urgency == driver.FrameImmediate && (visible || !s.drawn):
 		s.drawSoon()
@@ -456,6 +456,7 @@ func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod t
 	if refreshPeriod > 0 && targetPresent <= ts {
 		targetPresent = ts + refreshPeriod
 	}
+	s.inFrame = true
 	outcome := s.send(driver.SurfaceEvent{
 		Kind:          driver.SurfaceFrame,
 		Paced:         paced,
@@ -463,6 +464,8 @@ func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod t
 		TargetPresent: targetPresent,
 		RefreshPeriod: refreshPeriod,
 	})
+	s.inFrame = false
+	s.lastFrame = time.Now()
 	s.deferred = paced && outcome == driver.OutcomeDeferred
 }
 
