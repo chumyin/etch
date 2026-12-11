@@ -221,7 +221,7 @@ type View struct {
 	onLayoutMemos     map[NodeID]onLayoutMemo
 	svgCurveTbl       *scene.CurveTable
 	lastSentCurveVer  uint64
-	svgItemSlots      []uint32
+	svgEmitCount      uint32
 	pendingSegUpdates []pendingSegUpdate
 	devParamUnsub     func()
 	dev               *viewDevState

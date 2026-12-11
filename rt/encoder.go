@@ -46,7 +46,9 @@ type Encoder struct {
 	clipMeta         []clipMetaEntry
 	spanStack        []encoderSpanFrame
 	metricMap        map[scene.GlyphMetric]uint16
-	metricRemap      []uint16
+	segMetricSeen    []uint32
+	segMetricSlot    []uint16
+	segMetricGen     uint32
 	curveTable       *scene.CurveTable
 	localCurveTbl    *scene.CurveTable
 }
@@ -275,7 +277,22 @@ func (e *Encoder) MarkSegment() SegmentMark {
 	}
 }
 
-// FinishSegment copies all primitives and metadata encoded since m into dst.
+func takeSegSlice[T any](dst, src *[]T, start int, truncate bool) {
+	if start >= len(*src) {
+		return
+	}
+	if start == 0 && truncate {
+		*dst, *src = *src, (*dst)[:0]
+		return
+	}
+	*dst = append((*dst)[:0], (*src)[start:]...)
+	if truncate {
+		*src = (*src)[:start]
+	}
+}
+
+// FinishSegment moves or copies all primitives and metadata encoded since m into dst.
+// When no layer span is open, per-segment slices are swapped out in O(1) without copying elements.
 func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY float32, devOn bool, dst *SegmentDelta) {
 	if e == nil || e.snap == nil || dst == nil {
 		return
@@ -305,40 +322,44 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.SpanStart, dst.LayerOpStart = int32(m.SpanStart), int32(m.LayerOpStart)
 	dst.HasLayerOp = len(sc.LayerOps) > m.LayerOpStart || len(sc.Spans) > m.SpanStart
 
-	dst.Items = append(dst.Items, sc.Items[m.ItemStart:]...)
-	dst.Bounds = append(dst.Bounds, sc.Bounds[m.ItemStart:]...)
-	dst.Transforms = append(dst.Transforms, sc.Transforms[m.XFStart:]...)
-	if int(m.XFStart) <= len(snap.TransformNodes) {
-		dst.TransformNodes = append(dst.TransformNodes, snap.TransformNodes[m.XFStart:]...)
+	canTrunc := len(e.spanStack) == 0 && !dst.HasLayerOp
+	nItems := len(sc.Items) - int(m.ItemStart)
+	if devOn && len(snap.DevItemToNode) > int(m.ItemStart) && nItems > 0 {
+		need := int(m.ItemStart) + nItems
+		for len(snap.DevItemToNode) < need {
+			snap.DevItemToNode = append(snap.DevItemToNode, 0)
+		}
+		takeSegSlice(&dst.DevItemToNode, &snap.DevItemToNode, int(m.ItemStart), canTrunc)
+	} else if canTrunc && len(snap.DevItemToNode) > int(m.ItemStart) {
+		snap.DevItemToNode = snap.DevItemToNode[:m.ItemStart]
 	}
-	dst.Clips = append(dst.Clips, sc.Clips[m.ClipStart:]...)
-	dst.Params = append(dst.Params, sc.Params[m.ParamStart:]...)
-	dst.Brushes = append(dst.Brushes, sc.Brushes[m.BrushStart:]...)
-	dst.GradStops = append(dst.GradStops, sc.GradStops[m.StopStart:]...)
-	if int(cBindStart) < len(sc.CustomBindings) {
-		dst.CustomBindings = append(dst.CustomBindings, sc.CustomBindings[cBindStart:]...)
-	}
-	dst.CurveShapes = append(dst.CurveShapes, sc.CurveShapes[cShapeStart:]...)
-	dst.CurveBands = append(dst.CurveBands, sc.CurveBands[m.CurveBandStart:]...)
-	dst.CurveIndices = append(dst.CurveIndices, sc.CurveIndices[m.CurveIndexStart:]...)
-	dst.CurveSegs = append(dst.CurveSegs, sc.CurveSegs[m.CurveSegStart:]...)
-	dst.Spans = append(dst.Spans, sc.Spans[m.SpanStart:]...)
-	dst.LayerOps = append(dst.LayerOps, sc.LayerOps[m.LayerOpStart:]...)
-	dst.Anchors = append(dst.Anchors, sc.Anchors[m.AnchorStart:]...)
-	dst.Hits = append(dst.Hits, snap.Hits[m.HitStart:]...)
-	dst.DropTargets = append(dst.DropTargets, snap.DropTargets[m.DropStart:]...)
-	dst.ChannelBinds = append(dst.ChannelBinds, snap.ChannelBinds[m.BindStart:]...)
-	dst.AccessNodes = append(dst.AccessNodes, snap.AccessNodes[m.AccessStart:]...)
-	if int(m.AccessStart) < len(snap.AccessGeos) {
-		dst.AccessGeos = append(dst.AccessGeos, snap.AccessGeos[m.AccessStart:]...)
-	}
-	if m.LayerGeoStart < len(snap.LayerGeos) {
-		dst.LayerGeos = append(dst.LayerGeos, snap.LayerGeos[m.LayerGeoStart:]...)
-	}
-	dst.Viewports = append(dst.Viewports, snap.Viewports[m.VPStart:]...)
-	dst.CompositorLayers = append(dst.CompositorLayers, sc.CompositorLayers[m.CompStart:]...)
-	dst.OverlayLayers = append(dst.OverlayLayers, sc.OverlayLayers[m.OvStart:]...)
-	dst.DriverOverlays = append(dst.DriverOverlays, snap.DriverOverlays[m.DrvStart:]...)
+
+	takeSegSlice(&dst.Items, &sc.Items, int(m.ItemStart), canTrunc)
+	takeSegSlice(&dst.Bounds, &sc.Bounds, int(m.ItemStart), canTrunc)
+	takeSegSlice(&dst.Transforms, &sc.Transforms, int(m.XFStart), false)
+	takeSegSlice(&dst.TransformNodes, &snap.TransformNodes, int(m.XFStart), false)
+	takeSegSlice(&dst.Clips, &sc.Clips, int(m.ClipStart), false)
+	takeSegSlice(&dst.Params, &sc.Params, int(m.ParamStart), canTrunc)
+	takeSegSlice(&dst.Brushes, &sc.Brushes, int(m.BrushStart), canTrunc)
+	takeSegSlice(&dst.GradStops, &sc.GradStops, int(m.StopStart), canTrunc)
+	takeSegSlice(&dst.CustomBindings, &sc.CustomBindings, int(cBindStart), canTrunc && m.CustomBindStart > 0)
+	takeSegSlice(&dst.CurveShapes, &sc.CurveShapes, int(cShapeStart), false)
+	takeSegSlice(&dst.CurveBands, &sc.CurveBands, int(m.CurveBandStart), false)
+	takeSegSlice(&dst.CurveIndices, &sc.CurveIndices, int(m.CurveIndexStart), false)
+	takeSegSlice(&dst.CurveSegs, &sc.CurveSegs, int(m.CurveSegStart), false)
+	takeSegSlice(&dst.Spans, &sc.Spans, m.SpanStart, false)
+	takeSegSlice(&dst.LayerOps, &sc.LayerOps, m.LayerOpStart, false)
+	takeSegSlice(&dst.Anchors, &sc.Anchors, m.AnchorStart, canTrunc)
+	takeSegSlice(&dst.Hits, &snap.Hits, m.HitStart, canTrunc)
+	takeSegSlice(&dst.DropTargets, &snap.DropTargets, m.DropStart, canTrunc)
+	takeSegSlice(&dst.ChannelBinds, &snap.ChannelBinds, m.BindStart, canTrunc)
+	takeSegSlice(&dst.AccessNodes, &snap.AccessNodes, m.AccessStart, canTrunc)
+	takeSegSlice(&dst.AccessGeos, &snap.AccessGeos, m.AccessStart, canTrunc)
+	takeSegSlice(&dst.LayerGeos, &snap.LayerGeos, m.LayerGeoStart, canTrunc)
+	takeSegSlice(&dst.Viewports, &snap.Viewports, m.VPStart, canTrunc)
+	takeSegSlice(&dst.CompositorLayers, &sc.CompositorLayers, m.CompStart, canTrunc)
+	takeSegSlice(&dst.OverlayLayers, &sc.OverlayLayers, m.OvStart, canTrunc)
+	takeSegSlice(&dst.DriverOverlays, &snap.DriverOverlays, m.DrvStart, canTrunc)
 
 	canShift := len(dst.Transforms) == 0 && len(dst.Clips) == 0 && !dst.HasLayerOp &&
 		len(dst.CompositorLayers) == 0 && len(dst.OverlayLayers) == 0 && len(dst.DriverOverlays) == 0
@@ -355,32 +376,33 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	}
 	dst.CanShift = canShift
 
-	dst.Glyphs = append(dst.Glyphs, sc.Glyphs[m.GlyphStart:]...)
-	for i := range dst.Glyphs {
-		gm := dst.Glyphs[i].MetricIdx
-		if int(gm) >= len(sc.GlyphMetrics) {
-			continue
+	takeSegSlice(&dst.Glyphs, &sc.Glyphs, int(m.GlyphStart), canTrunc)
+	if len(dst.Glyphs) > 0 && len(sc.GlyphMetrics) > 0 {
+		e.segMetricGen++
+		if e.segMetricGen == 0 {
+			clear(e.segMetricSeen)
+			e.segMetricGen = 1
 		}
-		met := sc.GlyphMetrics[gm]
-		loc := -1
-		for k := range dst.GlyphMetrics {
-			if dst.GlyphMetrics[k] == met {
-				loc = k
-				break
+		if need := len(sc.GlyphMetrics); len(e.segMetricSeen) < need {
+			if cap(e.segMetricSeen) >= need {
+				e.segMetricSeen = e.segMetricSeen[:need]
+				e.segMetricSlot = e.segMetricSlot[:need]
+			} else {
+				e.segMetricSeen = make([]uint32, need)
+				e.segMetricSlot = make([]uint16, need)
 			}
 		}
-		if loc < 0 {
-			loc = len(dst.GlyphMetrics)
-			dst.GlyphMetrics = append(dst.GlyphMetrics, met)
-		}
-		dst.Glyphs[i].MetricIdx = uint16(loc)
-	}
-	if devOn && len(snap.DevItemToNode) > int(m.ItemStart) {
-		n := len(dst.Items)
-		end := min(len(snap.DevItemToNode), int(m.ItemStart)+n)
-		dst.DevItemToNode = append(dst.DevItemToNode, snap.DevItemToNode[m.ItemStart:end]...)
-		for len(dst.DevItemToNode) < n {
-			dst.DevItemToNode = append(dst.DevItemToNode, 0)
+		for i := range dst.Glyphs {
+			gm := dst.Glyphs[i].MetricIdx
+			if int(gm) >= len(sc.GlyphMetrics) {
+				continue
+			}
+			if e.segMetricSeen[gm] != e.segMetricGen {
+				e.segMetricSeen[gm] = e.segMetricGen
+				e.segMetricSlot[gm] = uint16(len(dst.GlyphMetrics))
+				dst.GlyphMetrics = append(dst.GlyphMetrics, sc.GlyphMetrics[gm])
+			}
+			dst.Glyphs[i].MetricIdx = e.segMetricSlot[gm]
 		}
 	}
 }

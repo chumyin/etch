@@ -172,6 +172,7 @@ func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
+func (s *Surface) ActiveSnapshot() *FrameSnapshot { return s.curSnap }
 func (s *Surface) Env() input.Env             { return s.env }
 func (s *Surface) Scale() float32             { return s.scale }
 func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }

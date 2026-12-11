@@ -699,7 +699,7 @@ func (v *View) emitSnapshot() {
 
 		v.enc.Begin(&v.encSnap, v.snapGen, w, h, scale, clearCol, opaque)
 		v.enc.SetCurveTable(v.ensureCurveTable())
-		v.svgItemSlots = v.svgItemSlots[:0]
+		v.svgEmitCount = 0
 		v.childScopeCounter = 0
 
 		ws := emitWalkState{
@@ -744,9 +744,9 @@ func (v *View) emitSnapshot() {
 		}
 
 		batch.HasSharedXFs = true
-		batch.Transforms = append(batch.Transforms, v.encSnap.Scene.Transforms...)
-		batch.TransformNodes = append(batch.TransformNodes, v.encSnap.TransformNodes...)
-		batch.Clips = append(batch.Clips, v.encSnap.Scene.Clips...)
+		batch.Transforms, v.encSnap.Scene.Transforms = v.encSnap.Scene.Transforms, batch.Transforms[:0]
+		batch.TransformNodes, v.encSnap.TransformNodes = v.encSnap.TransformNodes, batch.TransformNodes[:0]
+		batch.Clips, v.encSnap.Scene.Clips = v.encSnap.Scene.Clips, batch.Clips[:0]
 		if v.svgCurveTbl != nil && len(v.svgCurveTbl.Shapes()) > 1 {
 			curveVer := v.svgCurveTbl.Version()
 			batch.CurveTableEpoch = curveVer
@@ -1338,18 +1338,18 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ws.batch.DamageRects = append(ws.batch.DamageRects, ss.segBounds)
 		}
 		v.flushChrome(ws, false)
-		startScopes, startOrder, svgStart, mark := v.childScopeCounter, len(ws.batch.Order), len(v.svgItemSlots), v.enc.MarkSegment()
+		startScopes, startOrder, svgStart, mark := v.childScopeCounter, len(ws.batch.Order), v.svgEmitCount, v.enc.MarkSegment()
 		childSkipped := v.emitChildrenZ(id, ws, effZ, hasClip, clip)
-		canRetainLeaf := v.childScopeCounter == startScopes && len(ws.batch.Order) == startOrder && v.enc.CurrentSpan() == 0 && len(v.svgItemSlots) == svgStart && len(ws.snap.Scene.LayerOps) == mark.LayerOpStart && len(ws.snap.Scene.Spans) == mark.SpanStart
+		canRetainLeaf := v.childScopeCounter == startScopes && len(ws.batch.Order) == startOrder && v.enc.CurrentSpan() == 0 && v.svgEmitCount == svgStart && len(ws.snap.Scene.LayerOps) == mark.LayerOpStart && len(ws.snap.Scene.Spans) == mark.SpanStart
 		if canRetainLeaf {
 			if ss.seg.segID == 0 {
 				ss.seg.segID = v.allocSegID()
 			}
+			nb, hasNB := rt.ComputeRangeScreenBounds(&ws.snap.Scene, int(mark.ItemStart), mark.LayerOpStart)
+			lb, hasLB := rt.ComputeRangeLocalBounds(&ws.snap.Scene, int(mark.ItemStart))
 			delta := ws.batch.AcquireDelta(ss.seg.segID)
 			v.enc.FinishSegment(mark, ss.seg.segID, box.AbsX, box.AbsY, ws.devOn, delta)
 			delta.Dynamic = true
-			nb, hasNB := rt.ComputeRangeScreenBounds(&ws.snap.Scene, int(mark.ItemStart), mark.LayerOpStart)
-			lb, hasLB := rt.ComputeRangeLocalBounds(&ws.snap.Scene, int(mark.ItemStart))
 			if !ws.batch.FullDamage && (hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) != 0 || !ss.segHasBounds || box.AbsX != ss.seg.absX || box.AbsY != ss.seg.absY) {
 				if scCtx.xfIdx != 0 {
 					ss.seg.queueLocalDamage(delta, lb, hasLB)
@@ -1933,8 +1933,21 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	textItemStart, textItemEnd := uint32(0), uint32(0)
 	if hdr.Kind == nodeText {
+		if ws.devOn {
+			itemEndPre := len(ws.snap.Scene.Items)
+			for uint32(len(ws.snap.DevItemToNode)) < uint32(itemEndPre) {
+				ws.snap.DevItemToNode = append(ws.snap.DevItemToNode, 0)
+			}
+			for idx := itemStartNode; idx < itemEndPre; idx++ {
+				ws.snap.DevItemToNode[idx] = uint64(id)
+			}
+			itemStartNode = itemEndPre
+		}
 		var txtSkipped bool
 		textItemStart, textItemEnd, txtSkipped = v.emitTextNode(id, ws, box, st, vis, childHasClip, childClip)
+		if ws.devOn && len(ws.snap.Scene.Items) < itemStartNode {
+			itemStartNode = 0
+		}
 		if txtSkipped {
 			skipped = true
 		}

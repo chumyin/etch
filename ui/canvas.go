@@ -335,8 +335,8 @@ func (c *Canvas) emitCurveSolid(p svg.Path, rule svg.FillRule, premulCol [4]floa
 	}
 	xfFl := scene.PackXFFlags(c.enc.CurrentTransform(), fl)
 	g4 := [4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}
-	h := c.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, premulCol, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
-	c.v.svgItemSlots = append(c.v.svgItemSlots, h.Slot)
+	_ = c.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, premulCol, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
+	c.v.svgEmitCount++
 }
 
 func (c *Canvas) emitCurveBrush(p svg.Path, rule svg.FillRule, br Brush) {
@@ -352,8 +352,8 @@ func (c *Canvas) emitCurveBrush(p svg.Path, rule svg.FillRule, br Brush) {
 	bounds := geom.RectF{X: float64(g4[0]), Y: float64(g4[1]), W: float64(g4[2]), H: float64(g4[3])}
 	c.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: bounds})
 	c.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: bounds})
-	h := c.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
-	c.v.svgItemSlots = append(c.v.svgItemSlots, h.Slot)
+	_ = c.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
+	c.v.svgEmitCount++
 	c.enc.PopLayer()
 	c.v.emitBrushRectOpacity(c.snap, bounds, [4]float32{}, br, c.curOp, 0)
 	c.enc.PopLayer()
