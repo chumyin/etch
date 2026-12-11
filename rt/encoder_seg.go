@@ -21,7 +21,6 @@ func (e *Encoder) BeginScene(txn *SceneTxn, sharedTables bool) {
 	if scale <= 0 {
 		scale = 1
 	}
-	e.snap = nil
 	e.txn = txn
 	e.snapGen = txn.Gen
 	e.scale = scale
@@ -79,30 +78,18 @@ func (e *Encoder) SegmentHasContent() bool {
 
 // SegmentLayerOpCount returns the number of LayerOps encoded into the currently open segment.
 func (e *Encoder) SegmentLayerOpCount() int {
-	if e == nil {
+	if !e.active() {
 		return 0
 	}
-	if e.seg != nil {
-		return len(e.seg.LayerOps)
-	}
-	if e.snap != nil {
-		return len(e.snap.Scene.LayerOps)
-	}
-	return 0
+	return len(e.seg.LayerOps)
 }
 
 // SegmentSpanCount returns the number of Spans encoded into the currently open segment.
 func (e *Encoder) SegmentSpanCount() int {
-	if e == nil {
+	if !e.active() {
 		return 0
 	}
-	if e.seg != nil {
-		return len(e.seg.Spans)
-	}
-	if e.snap != nil {
-		return len(e.snap.Scene.Spans)
-	}
-	return 0
+	return len(e.seg.Spans)
 }
 
 // OpenSegmentBase returns the inherited BaseXF and BaseClip captured when the open segment began.
@@ -204,25 +191,13 @@ func (e *Encoder) AxisClipSnap() (bool, [4]float32) {
 
 // OpenSegmentLocalBounds returns the untransformed local-space bounding box of items in the open segment.
 func (e *Encoder) OpenSegmentLocalBounds() (geom.RectF, bool) {
-	if e == nil || e.seg == nil {
+	if !e.active() {
 		return geom.RectF{}, false
 	}
-	return computeSliceLocalBounds(e.seg.Items, e.seg.Bounds, 0)
-}
-
-// OpenSegmentScreenBounds returns the projected screen-space bounding box of items and LayerOps in the open segment.
-func (e *Encoder) OpenSegmentScreenBounds() (geom.RectF, bool) {
-	if e == nil || e.seg == nil {
-		return geom.RectF{}, false
-	}
-	return computeSliceScreenBounds(e.seg.Items, e.seg.Bounds, e.seg.LayerOps, e.transforms(), 0, 0)
-}
-
-func computeSliceLocalBounds(items []scene.Item, bounds []scene.CullBounds, itemStart int) (geom.RectF, bool) {
 	var out geom.RectF
 	has := false
-	for i := itemStart; i < len(items) && i < len(bounds); i++ {
-		bd := bounds[i]
+	for i := 0; i < len(e.seg.Items) && i < len(e.seg.Bounds); i++ {
+		bd := e.seg.Bounds[i]
 		if bd.LX1 <= bd.LX0 || bd.LY1 <= bd.LY0 {
 			continue
 		}
@@ -236,7 +211,12 @@ func computeSliceLocalBounds(items []scene.Item, bounds []scene.CullBounds, item
 	return out, has
 }
 
-func computeSliceScreenBounds(items []scene.Item, bounds []scene.CullBounds, layerOps []scene.LayerOp, xfs []scene.TransformGPU, itemStart, layerOpStart int) (geom.RectF, bool) {
+// OpenSegmentScreenBounds returns the projected screen-space bounding box of items and LayerOps in the open segment.
+func (e *Encoder) OpenSegmentScreenBounds() (geom.RectF, bool) {
+	if !e.active() {
+		return geom.RectF{}, false
+	}
+	xfs := e.transforms()
 	var out geom.RectF
 	has := false
 	addRect := func(r geom.RectF) {
@@ -249,8 +229,8 @@ func computeSliceScreenBounds(items []scene.Item, bounds []scene.CullBounds, lay
 			out = unionRectF(out, r)
 		}
 	}
-	for i := itemStart; i < len(items) && i < len(bounds); i++ {
-		bd := bounds[i]
+	for i := 0; i < len(e.seg.Items) && i < len(e.seg.Bounds); i++ {
+		bd := e.seg.Bounds[i]
 		if bd.LX1 <= bd.LX0 || bd.LY1 <= bd.LY0 {
 			continue
 		}
@@ -264,24 +244,8 @@ func computeSliceScreenBounds(items []scene.Item, bounds []scene.CullBounds, lay
 		}
 		addRect(lb)
 	}
-	for i := layerOpStart; i < len(layerOps); i++ {
-		addRect(layerOps[i].Bounds)
+	for i := range e.seg.LayerOps {
+		addRect(e.seg.LayerOps[i].Bounds)
 	}
 	return out, has
-}
-
-// ComputeRangeLocalBounds returns the untransformed local-space bounding box of items since itemStart.
-func ComputeRangeLocalBounds(sc *scene.GPUScene, itemStart int) (geom.RectF, bool) {
-	if sc == nil {
-		return geom.RectF{}, false
-	}
-	return computeSliceLocalBounds(sc.Items, sc.Bounds, itemStart)
-}
-
-// ComputeRangeScreenBounds returns the projected screen-space bounding box of items/LayerOps since itemStart.
-func ComputeRangeScreenBounds(sc *scene.GPUScene, itemStart, layerOpStart int) (geom.RectF, bool) {
-	if sc == nil {
-		return geom.RectF{}, false
-	}
-	return computeSliceScreenBounds(sc.Items, sc.Bounds, sc.LayerOps, sc.Transforms, itemStart, layerOpStart)
 }

@@ -351,32 +351,39 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	}
 	surf.SetResources(gpu.Resources{Images: imgCache, Textures: extMgr})
 
-	snap := rt.FrameSnapshot{
-		SnapGen: 1,
-		Scene: scene.GPUScene{
-			SnapGen:      1,
-			SceneFlags:   scene.SceneFlagHasImages,
-			LayoutWidth:  240,
-			LayoutHeight: 160,
-			Scale:        1,
-			ClearColor:   [4]float32{0.9, 0.1, 0.2, 1}, // R≈230, G≈26, B≈51
-			Items: []scene.Item{
-				{
-					Geom:    [4]float32{0, 0, 240, 160},
-					Color0:  [4]float32{1, 0, 0, 1}, // pure red (RGBA: 255,0,0,255 -> BGRA: 0,0,255,255)
-					Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
-					ClipIdx: scene.ClipNone,
-					XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
-				},
+	baseScene := scene.GPUScene{
+		SnapGen:      1,
+		SceneFlags:   scene.SceneFlagHasImages,
+		LayoutWidth:  240,
+		LayoutHeight: 160,
+		Scale:        1,
+		ClearColor:   [4]float32{0.9, 0.1, 0.2, 1}, // R≈230, G≈26, B≈51
+		Items: []scene.Item{
+			{
+				Geom:    [4]float32{0, 0, 240, 160},
+				Color0:  [4]float32{1, 0, 0, 1}, // pure red (RGBA: 255,0,0,255 -> BGRA: 0,0,255,255)
+				Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+				ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
 			},
-			Bounds:     []scene.CullBounds{{LX0: 0, LY0: 0, LX1: 240, LY1: 160, XFFlags: scene.PackXFFlags(0, 0)}},
-			Params:     []scene.ParamEntry{{Color: [4]float32{1, 0, 0, 1}}},
-			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, 1, true)},
-			Clips:      []scene.ClipNode{{Rect: [4]float32{0, 0, 240, 160}, ParentIdx: scene.ClipNone}},
-			Spans:      []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
 		},
+		Bounds:     []scene.CullBounds{{LX0: 0, LY0: 0, LX1: 240, LY1: 160, XFFlags: scene.PackXFFlags(0, 0)}},
+		Params:     []scene.ParamEntry{{Color: [4]float32{1, 0, 0, 1}}},
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, 1, true)},
+		Clips:      []scene.ClipNode{{Rect: [4]float32{0, 0, 240, 160}, ParentIdx: scene.ClipNone}},
+		Spans:      []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
 	}
-	surf.CommitSnapshot(&snap, 1)
+	commitSolid := func(s *rt.Surface, clearCol, fillCol [4]float32) {
+		enc := rt.NewEncoder()
+		txn := s.BeginScene()
+		txn.Gen, txn.LayoutWidth, txn.LayoutHeight, txn.Scale, txn.ClearColor, txn.FullReplace = 1, 240, 160, 1, clearCol, true
+		enc.BeginScene(txn, true)
+		enc.FillRect(geom.RectF{X: 0, Y: 0, W: 240, H: 160}, [4]float32{}, fillCol, 0, scene.KindRect, 0)
+		enc.CommitSegment(1, 0, 0, false, false, nil)
+		enc.EndScene()
+		s.CommitScene(txn)
+	}
+	commitSolid(surf, [4]float32{0.9, 0.1, 0.2, 1}, [4]float32{1, 0, 0, 1})
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #1: rendered=%v err=%v", rendered, err)
 	}
@@ -420,7 +427,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	liveHost.runOnMainSafe(func() {
 		liveHost.overlay.Render(240, 160, 1, true, time.Now())
 		liveHost.overlayTex = gpu.TextureHandle{ID: 99, Gen: 1}
-		scPartial := snap.Scene
+		scPartial := baseScene
 		scPartial.StoreVersion = 41
 		scPartial.FullPoolDirty = false
 		scPartial.DirtyItemRanges = []scene.PoolRange{{Start: 0, Count: 1}}
@@ -469,19 +476,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	}
 	rr2 := client.NewRenderer(w2Reload.Surface().(driver.RenderHost))
 	surf2 := rt.NewSurface(rr2, 240, 160, 1)
-	snap3 := snap
-	snap3.Scene.ClearColor = [4]float32{0, 0, 1, 1}
-	snap3.Scene.Items = []scene.Item{
-		{
-			Geom:    [4]float32{0, 0, 240, 160},
-			Color0:  [4]float32{0, 0, 1, 1},
-			Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
-			ClipIdx: scene.ClipNone,
-			XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
-		},
-	}
-	snap3.Scene.Params = []scene.ParamEntry{{Color: [4]float32{0, 0, 1, 1}}}
-	surf2.CommitSnapshot(&snap3, 1)
+	commitSolid(surf2, [4]float32{0, 0, 1, 1}, [4]float32{0, 0, 1, 1})
 	if rendered, err := surf2.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("cli2 StepFrame: rendered=%v err=%v", rendered, err)
 	}

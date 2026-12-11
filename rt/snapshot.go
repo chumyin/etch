@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -320,74 +319,4 @@ func (m *SceneMeta) Reset() {
 	m.DriverOverlays = m.DriverOverlays[:0]
 	m.Viewports = m.Viewports[:0]
 	m.DevItemToNode = m.DevItemToNode[:0]
-}
-
-// FrameSnapshot is the Encoder scratch / CommitSnapshot payload carrying a full GPUScene + metadata.
-type FrameSnapshot struct {
-	SnapGen           uint64
-	Scene             scene.GPUScene
-	TransformNodes    []TransformNode
-	Hits              []hit.Region
-	DropTargets       []DropTargetDesc
-	ChannelBinds      []ChannelBind
-	AccessNodes       []input.AccessNode
-	AccessGeos        []AccessGeo
-	LayerGeos         []LayerGeo
-	OverlayGeos       []OverlayGeo
-	AccessFocus       uint64
-	DriverOverlays    []scene.DriverOverlayLayer
-	Viewports         []ViewportWindow
-	Resources         gpu.Resources
-	Opaque            bool
-	HasExplicitDamage bool
-	FullDamage        bool
-	DamageRects       []geom.RectF
-
-	// Optional dev metadata (empty/nil in release builds).
-	DevItemToNode []uint64
-}
-
-// Reset clears snapshot slices while retaining backing capacities for L2 reuse across alternating builders.
-func (s *FrameSnapshot) Reset() {
-	if s == nil {
-		return
-	}
-	s.SnapGen = 0
-	s.Scene.Reset()
-	s.TransformNodes = s.TransformNodes[:0]
-	s.Hits = s.Hits[:0]
-	s.DropTargets = s.DropTargets[:0]
-	s.ChannelBinds = s.ChannelBinds[:0]
-	s.AccessNodes = s.AccessNodes[:0]
-	s.AccessGeos = s.AccessGeos[:0]
-	s.LayerGeos = s.LayerGeos[:0]
-	s.OverlayGeos = s.OverlayGeos[:0]
-	s.AccessFocus = 0
-	s.DriverOverlays = s.DriverOverlays[:0]
-	s.Viewports = s.Viewports[:0]
-	s.Resources = gpu.Resources{}
-	s.Opaque = false
-	s.HasExplicitDamage = false
-	s.FullDamage = false
-	s.DamageRects = s.DamageRects[:0]
-	s.DevItemToNode = s.DevItemToNode[:0]
-}
-
-func (s *FrameSnapshot) asMeta() SceneMeta {
-	return SceneMeta{
-		SnapGen:        s.SnapGen,
-		Opaque:         s.Opaque,
-		TransformNodes: s.TransformNodes,
-		Hits:           s.Hits,
-		DropTargets:    s.DropTargets,
-		ChannelBinds:   s.ChannelBinds,
-		AccessNodes:    s.AccessNodes,
-		AccessGeos:     s.AccessGeos,
-		LayerGeos:      s.LayerGeos,
-		OverlayGeos:    s.OverlayGeos,
-		AccessFocus:    s.AccessFocus,
-		DriverOverlays: s.DriverOverlays,
-		Viewports:      s.Viewports,
-		DevItemToNode:  s.DevItemToNode,
-	}
 }

@@ -48,33 +48,24 @@ func (st *SceneStore) recordStagedLocalDamage(txn *SceneTxn) {
 	}
 }
 
-// recordWorkRangeDamage projects the current world bounds of work.Items[start:end] into pendingWorldDmg
-// BEFORE work.Transforms or segment mappings are mutated.
-func (st *SceneStore) recordWorkRangeDamage(work *scene.GPUScene, start, end uint32) {
-	if work == nil || end <= start {
+func (st *SceneStore) appendWorldDamage(work *scene.GPUScene, xf uint16, r geom.RectF) {
+	if r.W <= 0 || r.H <= 0 {
 		return
 	}
-	lim := min(int(end), min(len(work.Items), len(work.Bounds)))
-	for i := int(start); i < lim; i++ {
-		b := &work.Bounds[i]
-		if b.LX1 <= b.LX0 || b.LY1 <= b.LY0 {
-			continue
-		}
-		xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
-		lr := cullBoundsRect(b)
-		if int(xf) < len(work.Transforms) {
-			if sr, ok := scene.ProjectRectH(work.Transforms[xf], lr); ok {
-				if sr.W > 0 && sr.H > 0 {
-					st.pendingWorldDmg = append(st.pendingWorldDmg, sr)
-				}
-				continue
+	if work != nil && int(xf) < len(work.Transforms) {
+		if sr, ok := scene.ProjectRectH(work.Transforms[xf], r); ok {
+			if sr.W > 0 && sr.H > 0 {
+				st.pendingWorldDmg = append(st.pendingWorldDmg, sr)
 			}
+			return
 		}
-		st.pendingWorldDmg = append(st.pendingWorldDmg, lr)
 	}
+	st.pendingWorldDmg = append(st.pendingWorldDmg, r)
 }
 
-func (st *SceneStore) recordLocalRangeDamage(work *scene.GPUScene, start, end uint32) {
+// recordRangeDamage records bounds of work.Items[start:end] as either pre-mutation world
+// damage (world == true) or deferred local damage projected on FlushLocalDamage (world == false).
+func (st *SceneStore) recordRangeDamage(work *scene.GPUScene, start, end uint32, world bool) {
 	if work == nil || end <= start {
 		return
 	}
@@ -85,7 +76,11 @@ func (st *SceneStore) recordLocalRangeDamage(work *scene.GPUScene, start, end ui
 			continue
 		}
 		xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
-		st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xf, rect: cullBoundsRect(b)})
+		if world {
+			st.appendWorldDamage(work, xf, cullBoundsRect(b))
+		} else {
+			st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xf, rect: cullBoundsRect(b)})
+		}
 	}
 }
 
@@ -164,18 +159,9 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 		return remapBaseXF(raw, p.BaseXF, seg.globalBaseXF)
 	}
 	addOldWorldDmg := func(xf uint16, r geom.RectF) {
-		if !recordDamage || r.W <= 0 || r.H <= 0 {
-			return
+		if recordDamage {
+			st.appendWorldDamage(work, xf, r)
 		}
-		if work != nil && int(xf) < len(work.Transforms) {
-			if sr, ok := scene.ProjectRectH(work.Transforms[xf], r); ok {
-				if sr.W > 0 && sr.H > 0 {
-					st.pendingWorldDmg = append(st.pendingWorldDmg, sr)
-				}
-				return
-			}
-		}
-		st.pendingWorldDmg = append(st.pendingWorldDmg, r)
 	}
 	addDmg := func(xf uint16, r geom.RectF) {
 		if recordDamage && r.W > 0 && r.H > 0 {
@@ -284,43 +270,28 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta
 	}
 
 	for _, id := range st.order {
-		seg := st.byID[id]
-		if seg == nil || !seg.inOrder {
-			continue
-		}
-		baseHit := (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
-			(seg.globalBaseClip >= 0 && int(seg.globalBaseClip) < nClips && st.clipDirtyScratch[seg.globalBaseClip])
-		if baseHit {
-			st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
+		if seg := st.byID[id]; seg != nil && seg.inOrder && st.recordSharedSegDamage(work, seg, true) {
 			seg.sharedMoved = true
-			continue
-		}
-		lim := min(int(seg.itemEnd), len(work.Items))
-		for i := int(seg.itemStart); i < lim; i++ {
-			xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
-			cl := work.Items[i].ClipIdx
-			if (int(xf) < nWF && st.xfDirtyScratch[xf]) || (cl >= 0 && int(cl) < nClips && st.clipDirtyScratch[cl]) {
-				st.recordWorkRangeDamage(work, uint32(i), uint32(i+1))
-				seg.sharedMoved = true
-			}
 		}
 	}
 }
 
-func (st *SceneStore) recordSharedXFNewDamage(work *scene.GPUScene, seg *storeSeg) {
+func (st *SceneStore) recordSharedSegDamage(work *scene.GPUScene, seg *storeSeg, world bool) bool {
 	nWF, nClips := len(st.xfDirtyScratch), len(st.clipDirtyScratch)
-	baseHit := (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
-		(seg.globalBaseClip >= 0 && int(seg.globalBaseClip) < nClips && st.clipDirtyScratch[seg.globalBaseClip])
-	if baseHit {
-		st.recordLocalRangeDamage(work, seg.itemStart, seg.itemEnd)
-		return
+	if (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
+		(seg.globalBaseClip >= 0 && int(seg.globalBaseClip) < nClips && st.clipDirtyScratch[seg.globalBaseClip]) {
+		st.recordRangeDamage(work, seg.itemStart, seg.itemEnd, world)
+		return true
 	}
+	moved := false
 	lim := min(int(seg.itemEnd), len(work.Items))
 	for i := int(seg.itemStart); i < lim; i++ {
 		xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
 		cl := work.Items[i].ClipIdx
 		if (int(xf) < nWF && st.xfDirtyScratch[xf]) || (cl >= 0 && int(cl) < nClips && st.clipDirtyScratch[cl]) {
-			st.recordLocalRangeDamage(work, uint32(i), uint32(i+1))
+			st.recordRangeDamage(work, uint32(i), uint32(i+1), world)
+			moved = true
 		}
 	}
+	return moved
 }

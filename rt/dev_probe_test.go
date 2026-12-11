@@ -26,22 +26,20 @@ func TestSurfaceDevBundlesAndZeroAllocWhenProbeDisabled(t *testing.T) {
 	defer surf.DetachDev()
 
 	ch := surf.CreateChannel(ChanSpring, 0)
-	snap := &FrameSnapshot{}
-	enc := NewEncoder()
-	enc.Begin(snap, 1, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true)
-	r := geom.RectF{X: 20, Y: 20, W: 120, H: 60}
-	item := enc.FillRect(r, [4]float32{}, [4]float32{0.2, 0.6, 0.9, 1}, 0, scene.KindRect, 0)
-	enc.AddHit(hit.Region{NodeID: 42, Gen: 1, Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, Cursor: input.CursorPointer})
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetParamColor,
-		EventMask:  EventHover,
-		Channel:    ch,
-		ItemSlot:   item.Slot,
-		FromColor:  [4]float32{0.2, 0.6, 0.9, 1},
-		ToColor:    [4]float32{0.9, 0.6, 0.2, 1},
+	testCommitSurface(surf, 1, 1, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true, func(enc *Encoder) {
+		r := geom.RectF{X: 20, Y: 20, W: 120, H: 60}
+		item := enc.FillRect(r, [4]float32{}, [4]float32{0.2, 0.6, 0.9, 1}, 0, scene.KindRect, 0)
+		enc.AddHit(hit.Region{NodeID: 42, Gen: 1, Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, Cursor: input.CursorPointer})
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetParamColor,
+			EventMask:  EventHover,
+			Channel:    ch,
+			ItemSlot:   item.Slot,
+			FromColor:  [4]float32{0.2, 0.6, 0.9, 1},
+			ToColor:    [4]float32{0.9, 0.6, 0.2, 1},
+		})
+		enc.TagDevItem(item.Slot, 42)
 	})
-	snap.DevItemToNode = append(snap.DevItemToNode, 42)
-	surf.CommitSnapshot(snap, 1)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame failed: rendered=%v err=%v", rendered, err)
 	}
@@ -138,11 +136,9 @@ func TestSurfaceMotionClockControls(t *testing.T) {
 		v, _ := surf.ChannelBank().Value(ch)
 		return v
 	}
-	snap := &FrameSnapshot{}
-	enc := NewEncoder()
-	enc.Begin(snap, 1, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true)
-	enc.FillRect(geom.RectF{X: 10, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, 0)
-	surf.CommitSnapshot(snap, 1)
+	testCommitSurface(surf, 1, 1, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true, func(enc *Encoder) {
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, 0)
+	})
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("initial StepFrame failed: rendered=%v err=%v", rendered, err)
 	}

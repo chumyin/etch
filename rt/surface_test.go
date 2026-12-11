@@ -84,27 +84,25 @@ func TestChaos120HzAndConcurrentChannels(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 2}
 	surf := NewSurface(mr, 1280, 800, 2)
 
-	enc := NewEncoder()
 	ch := surf.CreateChannel(ChanSpring, 0)
 	surf.AnimateChannel(ch, 100, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 120, Damping: 12, Mass: 1}})
 
 	commitGen := func(gen uint64) {
-		s := &FrameSnapshot{}
-		enc.Begin(s, gen, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
-		xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
-		r := geom.RectF{X: 10, Y: 10, W: 200, H: 40}
-		item := enc.FillRect(r, [4]float32{4, 4, 4, 4}, [4]float32{0.2, 0.4, 0.8, 1}, 0, scene.KindRect, 0)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			Channel:       ch,
-			TargetSlot:    uint32(xf),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 10},
-			AxisX:         1.5,
-			Bounds:        r,
+		testCommitSurface(surf, 1, gen, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
+			r := geom.RectF{X: 10, Y: 10, W: 200, H: 40}
+			item := enc.FillRect(r, [4]float32{4, 4, 4, 4}, [4]float32{0.2, 0.4, 0.8, 1}, 0, scene.KindRect, 0)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				Channel:       ch,
+				TargetSlot:    uint32(xf),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 10},
+				AxisX:         1.5,
+				Bounds:        r,
+			})
+			enc.BindTransientHover(item, 1, uint32(gen), 0, [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
+			enc.AddHit(hit.Region{NodeID: 1, Gen: uint32(gen), Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: 1, Cursor: input.CursorPointer})
 		})
-		enc.BindTransientHover(item, 1, uint32(gen), 0, [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
-		enc.AddHit(hit.Region{NodeID: 1, Gen: uint32(gen), Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: 1, Cursor: input.CursorPointer})
-		surf.CommitSnapshot(s, 1)
 	}
 
 	commitGen(1)
@@ -173,20 +171,17 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	}
 	surf.AttachConn(conn)
 
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 50, 75}, false)
-	enc.AddAnchor(77, geom.RectF{X: 10, Y: 20, W: 100, H: 30}, 1, true)
-	enc.PopTransform()
-	enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
-	enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
-	enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
 	vpCh := surf.CreateChannel(ChanScroll, 0)
-	enc.AddHit(hit.Region{NodeID: 99, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(vpCh)})
-	enc.AddViewport(ViewportWindow{ViewportID: 9, ScrollChannelY: vpCh, ViewportW: 800, ViewportH: 600})
-
-	surf.CommitSnapshot(snap, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 50, 75}, false)
+		enc.AddAnchor(77, geom.RectF{X: 10, Y: 20, W: 100, H: 30}, 1, true)
+		enc.PopTransform()
+		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
+		enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
+		enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
+		enc.AddHit(hit.Region{NodeID: 99, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(vpCh)})
+		enc.AddViewport(ViewportWindow{ViewportID: 9, ScrollChannelY: vpCh, ViewportW: 800, ViewportH: 600})
+	})
 	dt := time.Millisecond * 8
 	now := time.Millisecond * 16
 
@@ -245,13 +240,11 @@ func TestSurfaceAccessThrottleDuringMotionAndTrailingFlush(t *testing.T) {
 	surf.AttachConn(&content.Conn{Surface: ms})
 	scCh := surf.CreateChannel(ChanScroll, 0)
 
-	enc := NewEncoder()
 	pushTree := func(gen uint64, label string) {
-		var s FrameSnapshot
-		enc.Begin(&s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-		enc.AddHit(hit.Region{NodeID: 2, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(scCh)})
-		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: label, Bounds: geom.RectF{W: 100, H: 40}})
-		surf.CommitSnapshot(&s, 1)
+		testCommitSurface(surf, 1, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			enc.AddHit(hit.Region{NodeID: 2, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(scCh)})
+			enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: label, Bounds: geom.RectF{W: 100, H: 40}})
+		})
 	}
 
 	dt := 16 * time.Millisecond
@@ -319,11 +312,8 @@ func TestSurfaceFirstFrameHoldAndResizePresent(t *testing.T) {
 	var readyCount int
 	surf.AttachConn(&content.Conn{Surface: &mockDriverSurface{}, Ready: func() { readyCount++ }})
 
-	enc := NewEncoder()
 	pub := func(gen uint64, w, h float32) {
-		var s FrameSnapshot
-		enc.Begin(&s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
-		surf.CommitSnapshot(&s, 1)
+		testCommitSurface(surf, 1, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true, nil)
 	}
 
 	// Mismatched initial snapshot must hold Ready/Present.
@@ -346,9 +336,9 @@ func TestSurfaceFirstFrameHoldAndResizePresent(t *testing.T) {
 
 type mockLiveRenderer struct {
 	mockRenderer
-	busy         atomic.Bool
-	motionHints  []bool
-	waiterWake   func()
+	busy        atomic.Bool
+	motionHints []bool
+	waiterWake  func()
 }
 
 func (m *mockLiveRenderer) SetMotionActive(a bool) {
@@ -381,11 +371,8 @@ func TestSurfaceLiveContinuationMotionHintAndFrameWaiter(t *testing.T) {
 	}
 	surf.AttachConn(conn)
 
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := surf.CreateChannel(ChanTween, 0)
-	surf.CommitSnapshot(&snap, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
 
 	// Start a short 40ms tween and drive paced ticks; each active tick must request FramePaced.
 	surf.AnimateChannel(ch, 100, AnimSpec{Kind: ChanTween, Tween: motion.TweenSpec{Duration: 40 * time.Millisecond}})
@@ -559,10 +546,7 @@ func TestSurfaceDirtyGridPreservedOnErrFrameSkipped(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)
 
-	enc := NewEncoder()
-	var s0 FrameSnapshot
-	enc.Begin(&s0, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	surf.CommitSnapshot(&s0, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
 	}
@@ -593,13 +577,11 @@ func TestPreciseScrollRequestsFramePaced(t *testing.T) {
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
 
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 2000, ViewportSize: 600})
-	enc.AddHit(hit.Region{NodeID: 1, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(ch)})
-	surf.CommitSnapshot(&snap, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.AddHit(hit.Region{NodeID: 1, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(ch)})
+	})
 
 	now := 16 * time.Millisecond
 	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
@@ -663,12 +645,9 @@ func TestConfigureScrollNoOpDoesNotRender(t *testing.T) {
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
 
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 600})
-	surf.CommitSnapshot(&snap, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
 
 	now := 16 * time.Millisecond
 	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
@@ -722,30 +701,30 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	surf.AttachConn(&content.Conn{Surface: ms})
 	surf.SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAll)
 
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
 	chMove := surf.CreateChannel(ChanTween, 0)
 	chHover := surf.CreateChannel(ChanConst, 0)
-	enc.BindChannel(ChannelBind{
-		NodeID: 42, TargetKind: TargetTransform2D, Channel: chMove,
-		AxisX: 1, TargetSlot: uint32(xf),
-		Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
-	})
-	paramID := enc.AllocParam(scene.ParamEntry{Color: [4]float32{0.2, 0.2, 0.2, 1}})
-	item := enc.FillRect(geom.RectF{X: 10, Y: 20, W: 80, H: 24}, [4]float32{}, [4]float32{0.2, 0.2, 0.2, 1}, paramID, scene.KindRect, scene.BucketUnified)
-	enc.BindChannel(ChannelBind{
-		NodeID: 42, TargetKind: TargetParamColor, Channel: chHover,
-		ItemSlot: item.Slot, TargetSlot: uint32(paramID),
-		FromColor: [4]float32{0.2, 0.2, 0.2, 1}, ToColor: [4]float32{0.9, 0.1, 0.1, 1},
-		Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
-	})
-	enc.AddHit(hit.Region{NodeID: 42, Gen: 1, XFIdx: xf, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}, Flags: hit.FlagHoverable})
-	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}})
-	enc.PopTransform()
-
-	surf.CommitSnapshot(&snap, 1)
+	commit := func(segID SegmentID) {
+		testCommitSurface(surf, segID, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+			enc.BindChannel(ChannelBind{
+				NodeID: 42, TargetKind: TargetTransform2D, Channel: chMove,
+				AxisX: 1, TargetSlot: uint32(xf),
+				Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
+			})
+			paramID := enc.AllocParam(scene.ParamEntry{Color: [4]float32{0.2, 0.2, 0.2, 1}})
+			item := enc.FillRect(geom.RectF{X: 10, Y: 20, W: 80, H: 24}, [4]float32{}, [4]float32{0.2, 0.2, 0.2, 1}, paramID, scene.KindRect, scene.BucketUnified)
+			enc.BindChannel(ChannelBind{
+				NodeID: 42, TargetKind: TargetParamColor, Channel: chHover,
+				ItemSlot: item.Slot, TargetSlot: uint32(paramID),
+				FromColor: [4]float32{0.2, 0.2, 0.2, 1}, ToColor: [4]float32{0.9, 0.1, 0.1, 1},
+				Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
+			})
+			enc.AddHit(hit.Region{NodeID: 42, Gen: 1, XFIdx: xf, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}, Flags: hit.FlagHoverable})
+			enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}})
+			enc.PopTransform()
+		})
+	}
+	commit(1)
 
 	now := 100 * time.Millisecond
 	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
@@ -759,7 +738,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	now += 2 * time.Millisecond
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 25, RefreshPeriod: time.Second / 120}, now)
 	reqBefore := len(ms.requests)
-	surf.CommitSnapshot(&snap, 2)
+	commit(2)
 	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FrameImmediate {
 		t.Fatalf("discrete commit wake urgency = %v, want FrameImmediate", ms.requests[reqBefore:])
 	}
@@ -777,7 +756,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	surf.pacer.SetMotionActive(true)
 	surf.pacerMu.Unlock()
 	reqBefore = len(ms.requests)
-	surf.CommitSnapshot(&snap, 3)
+	commit(3)
 	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FramePaced {
 		t.Fatalf("commit wake during active motion = %v, want FramePaced", ms.requests[reqBefore:])
 	}
@@ -802,21 +781,19 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 func TestSurfaceFLIPResizeCancelsInSyncL2(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)
-	enc := NewEncoder()
-
 	commitFLIP := func(gen uint64, w, h, x float32) uint16 {
-		var s FrameSnapshot
-		enc.Begin(&s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
-		xf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x, 20}, false)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			TargetSlot:    uint32(xf),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, x, 20},
-			FLIPKey:       99,
-			Bounds:        geom.RectF{X: float64(x), Y: 20, W: 80, H: 30},
+		var xf uint16
+		testCommitSurface(surf, 1, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			xf = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x, 20}, false)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				TargetSlot:    uint32(xf),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, x, 20},
+				FLIPKey:       99,
+				Bounds:        geom.RectF{X: float64(x), Y: 20, W: 80, H: 30},
+			})
+			enc.PopTransform()
 		})
-		enc.PopTransform()
-		surf.CommitSnapshot(&s, 1)
 		return xf
 	}
 
@@ -859,44 +836,41 @@ func TestSurfaceRefreshHoverPass2PreservesPass1PatchesAndUnionsDamage(t *testing
 	chColor := surf.CreateChannel(ChanConst, 0)
 	chMove := surf.CreateChannel(ChanConst, 0)
 
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	var item0, item1 ItemHandle
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		// Item 0: color-bound rect at (10, 10, 40, 20) — mutated during pass 1.
+		r0 := geom.RectF{X: 10, Y: 10, W: 40, H: 20}
+		base0 := [4]float32{0.1, 0.1, 0.1, 1}
+		target0 := [4]float32{0.9, 0.2, 0.2, 1}
+		item0 = enc.FillRect(r0, [4]float32{}, base0, 0, scene.KindRect, scene.BucketUnified)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetParamColor,
+			Channel:    chColor,
+			ItemSlot:   item0.Slot,
+			FromColor:  base0,
+			ToColor:    target0,
+			Bounds:     r0,
+		})
 
-	// Item 0: color-bound rect at (10, 10, 40, 20) — mutated during pass 1.
-	r0 := geom.RectF{X: 10, Y: 10, W: 40, H: 20}
-	base0 := [4]float32{0.1, 0.1, 0.1, 1}
-	target0 := [4]float32{0.9, 0.2, 0.2, 1}
-	item0 := enc.FillRect(r0, [4]float32{}, base0, 0, scene.KindRect, scene.BucketUnified)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetParamColor,
-		Channel:    chColor,
-		ItemSlot:   item0.Slot,
-		FromColor:  base0,
-		ToColor:    target0,
-		Bounds:     r0,
+		// Item 1: under moving transform xfMove, initially at (200, 200, 60, 30),
+		// with instant transient hover that emits a PatchRec during pass 2.
+		xfMove := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		r1 := geom.RectF{X: 200, Y: 200, W: 60, H: 30}
+		base1 := [4]float32{0.2, 0.2, 0.2, 1}
+		hover1 := [4]float32{0.2, 0.8, 0.3, 1}
+		item1 = enc.FillRect(r1, [4]float32{}, base1, 0, scene.KindRect, scene.BucketUnified)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			Channel:       chMove,
+			TargetSlot:    uint32(xfMove),
+			BaseTransform: scene.IdentityTransform(),
+			AxisX:         1,
+			Bounds:        r1,
+		})
+		enc.BindTransientHover(item1, 200, 1, 0, base1, hover1, r1, 0, 0)
+		enc.AddHit(hit.Region{NodeID: 200, Gen: 1, XFIdx: xfMove, Bounds: r1, Flags: hit.FlagHoverable})
+		enc.PopTransform()
 	})
-
-	// Item 1: under moving transform xfMove, initially at (200, 200, 60, 30),
-	// with instant transient hover that emits a PatchRec during pass 2.
-	xfMove := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	r1 := geom.RectF{X: 200, Y: 200, W: 60, H: 30}
-	base1 := [4]float32{0.2, 0.2, 0.2, 1}
-	hover1 := [4]float32{0.2, 0.8, 0.3, 1}
-	item1 := enc.FillRect(r1, [4]float32{}, base1, 0, scene.KindRect, scene.BucketUnified)
-	enc.BindChannel(ChannelBind{
-		TargetKind:    TargetTransform2D,
-		Channel:       chMove,
-		TargetSlot:    uint32(xfMove),
-		BaseTransform: scene.IdentityTransform(),
-		AxisX:         1,
-		Bounds:        r1,
-	})
-	enc.BindTransientHover(item1, 200, 1, 0, base1, hover1, r1, 0, 0)
-	enc.AddHit(hit.Region{NodeID: 200, Gen: 1, XFIdx: xfMove, Bounds: r1, Flags: hit.FlagHoverable})
-	enc.PopTransform()
-
-	surf.CommitSnapshot(&snap, 1)
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
 	}
@@ -947,12 +921,10 @@ func TestSurfaceNoticesDrainWithoutUnboundedLeak(t *testing.T) {
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
 
-	enc := NewEncoder()
 	commitOnce := func(gen uint64) {
-		var s FrameSnapshot
-		enc.Begin(&s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
-		surf.CommitSnapshot(&s, 1)
+		testCommitSurface(surf, 1, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
+		})
 	}
 
 	// 1. With conn attached and AT off, notices are drained on StepFrame rather than leaking.
@@ -987,10 +959,9 @@ func TestSurfaceNoticesDrainWithoutUnboundedLeak(t *testing.T) {
 	headless := NewSurface(nil, 400, 300, 1)
 	headless.Announce("hello")
 	headless.Alert("warn")
-	var hs FrameSnapshot
-	enc.Begin(&hs, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-	enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
-	headless.CommitSnapshot(&hs, 1)
+	testCommitSurface(headless, 1, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
+	})
 	_, _ = headless.StepFrame(8*time.Millisecond, 16*time.Millisecond)
 	ann, alt := headless.TakeNotices()
 	if len(ann) != 1 || ann[0] != "hello" || len(alt) != 1 || alt[0] != "warn" {
@@ -1012,12 +983,10 @@ func TestSurfaceErrFrameSkippedAndRenderErrorAccounting(t *testing.T) {
 		SyncOverlays:   func([]scene.DriverOverlayLayer) bool { overlayCalls++; return true },
 	})
 
-	enc := NewEncoder()
-	var s0 FrameSnapshot
-	enc.Begin(&s0, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
-	enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
-	surf.CommitSnapshot(&s0, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
+		enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
+	})
 
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)

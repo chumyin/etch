@@ -142,36 +142,17 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 
 	rr := client.NewRenderer(win1.Surface().(driver.RenderHost))
 	surf := rt.NewSurface(rr, 360, 220, 1)
-	snap := rt.FrameSnapshot{
-		SnapGen: 1,
-		Scene: scene.GPUScene{
-			SnapGen:      1,
-			LayoutWidth:  360,
-			LayoutHeight: 220,
-			Scale:        1,
-			ClearColor:   [4]float32{0.08, 0.09, 0.11, 1},
-			Items: []scene.Item{
-				{
-					Geom:    [4]float32{12, 12, 200, 90},
-					Color0:  [4]float32{0.20, 0.22, 0.35, 1},
-					Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
-					ClipIdx: scene.ClipNone,
-					XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
-				},
-			},
-			Bounds: []scene.CullBounds{
-				{LX0: 12, LY0: 12, LX1: 212, LY1: 102, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
-			},
-			Params:     []scene.ParamEntry{{Color: [4]float32{0.20, 0.22, 0.35, 1}}},
-			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, true)},
-			Clips:      []scene.ClipNode{{Rect: [4]float32{0, 0, 360, 220}, ParentIdx: scene.ClipNone}},
-			Spans:      []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, DepthBiasPassA: true}},
-		},
-		DevItemToNode: []uint64{heroID},
-	}
-	rr.SetDevItemToNode(snap.DevItemToNode)
+	enc := rt.NewEncoder()
+	txn := surf.BeginScene()
+	txn.Gen, txn.LayoutWidth, txn.LayoutHeight, txn.Scale, txn.ClearColor, txn.FullReplace = 1, 360, 220, 1, [4]float32{0.08, 0.09, 0.11, 1}, true
+	enc.BeginScene(txn, true)
+	item := enc.FillRect(geom.RectF{X: 12, Y: 12, W: 200, H: 90}, [4]float32{}, [4]float32{0.20, 0.22, 0.35, 1}, 0, scene.KindRect, 0)
+	enc.TagDevItem(item.Slot, heroID)
+	enc.CommitSegment(1, 0, 0, true, false, nil)
+	enc.EndScene()
+	rr.SetDevItemToNode([]uint64{heroID})
 	rr.SetTelemetry(proto.FrameTelemetry{GlyphRunCount: 1, ActiveChannels: 2, ActiveHoverLeases: 1})
-	surf.CommitSnapshot(&snap, 1)
+	surf.CommitScene(txn)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame failed: rendered=%v err=%v", rendered, err)
 	}

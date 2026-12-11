@@ -491,16 +491,6 @@ func sceneLayoutMetrics(work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF
 	return 0, 0, 0
 }
 
-// InstallSnapshot indexes binds once upon FrameSnapshot publish and detects
-// L1-owned FLIP layout transitions (`FLIPKey != 0`) without calling L2.
-func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
-	if snap == nil {
-		return
-	}
-	meta := snap.asMeta()
-	b.InstallMeta(&meta, &snap.Scene)
-}
-
 // InstallMeta indexes live SceneMeta binds against work's layout metrics and detects FLIP transitions.
 func (b *ChannelBank) InstallMeta(meta *SceneMeta, work *scene.GPUScene) {
 	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(work)
@@ -706,17 +696,9 @@ func bindItemXF(work *scene.GPUScene, cb *ChannelBind) uint16 {
 	return cb.ParentXF
 }
 
-// ApplyToScene mutates work in-place via topological TransformNode evaluation,
+// applyMetaToScene mutates work in-place via topological TransformNode evaluation,
 // changed channels, transient hover leases, and 2D L1 FLIP transitions, emitting minimal
 // PatchRecs and marking world-projected bounds on DirtyGrid.
-func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, grid *DirtyGrid) (mutated int, damage geom.RectF) {
-	if snap == nil {
-		return 0, geom.RectF{}
-	}
-	meta := snap.asMeta()
-	return b.applyMetaToScene(&meta, work, grid, true)
-}
-
 func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, resetPatches bool) (mutated int, damage geom.RectF) {
 	if meta == nil || work == nil {
 		return 0, geom.RectF{}
@@ -1093,15 +1075,6 @@ func (b *ChannelBank) reprojectLayerGeos(meta *SceneMeta, work *scene.GPUScene, 
 		}
 	}
 	return mutated, damage
-}
-
-// ViewportNeeds evaluates virtualized scroll windows against current ChanScroll values.
-func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []ViewportNeed {
-	if snap == nil {
-		return dst[:0]
-	}
-	meta := snap.asMeta()
-	return b.ViewportNeedsMeta(&meta, dst)
 }
 
 // ViewportNeedsMeta evaluates virtualized scroll windows from live SceneMeta against current ChanScroll values.

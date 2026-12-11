@@ -175,114 +175,115 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 }
 
 func TestWaveBS4DynamicScopeSuppressesSpeculativeClipAndOpaque(t *testing.T) {
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	var dynItem, stItem ItemHandle
+	work1, _ := testBuildScene(1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.PushClipRect([4]float32{10, 10, 200, 200}, [4]float32{}, 0)
+		// Dynamic scope boundary prevents collapsing/unwinding into an ancestor clip pushed at a shallower dynamicXFDepth.
+		enc.PushDynamicScope(true, false)
+		dynItem = enc.FillRect(geom.RectF{X: 20, Y: 20, W: 50, H: 50}, [4]float32{}, [4]float32{0.2, 0.3, 0.4, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.PopDynamicScope(true, false)
 
-	enc.PushClipRect([4]float32{10, 10, 200, 200}, [4]float32{}, 0)
-	// Dynamic scope boundary prevents collapsing/unwinding into an ancestor clip pushed at a shallower dynamicXFDepth.
-	enc.PushDynamicScope(true, false)
-	dynItem := enc.FillRect(geom.RectF{X: 20, Y: 20, W: 50, H: 50}, [4]float32{}, [4]float32{0.2, 0.3, 0.4, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.PopDynamicScope(true, false)
+		// Static scope afterwards collapses strictly inside axis-rect clip cleanly.
+		stItem = enc.FillRect(geom.RectF{X: 30, Y: 30, W: 50, H: 50}, [4]float32{}, [4]float32{0.2, 0.3, 0.4, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.PopClip()
+	})
 
-	// Static scope afterwards collapses strictly inside axis-rect clip cleanly.
-	stItem := enc.FillRect(geom.RectF{X: 30, Y: 30, W: 50, H: 50}, [4]float32{}, [4]float32{0.2, 0.3, 0.4, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.PopClip()
-
-	if snap.Scene.Items[dynItem.Slot].ClipIdx < 0 {
-		t.Fatalf("expected dynamic scope item to keep explicit ClipIdx, got %d", snap.Scene.Items[dynItem.Slot].ClipIdx)
+	if work1.Items[dynItem.Slot].ClipIdx < 0 {
+		t.Fatalf("expected dynamic scope item to keep explicit ClipIdx, got %d", work1.Items[dynItem.Slot].ClipIdx)
 	}
-	if _, fl := scene.UnpackXFFlags(snap.Scene.Items[dynItem.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
+	if _, fl := scene.UnpackXFFlags(work1.Items[dynItem.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
 		t.Fatalf("expected dynamic scope opaque rect to preserve FlagOpaqueRect for live Early-Z gating, flags=%v", fl)
 	}
-	if snap.Scene.Items[stItem.Slot].ClipIdx != -1 {
-		t.Fatalf("expected static strictly-inside item to collapse ClipIdx=-1, got %d", snap.Scene.Items[stItem.Slot].ClipIdx)
+	if work1.Items[stItem.Slot].ClipIdx != -1 {
+		t.Fatalf("expected static strictly-inside item to collapse ClipIdx=-1, got %d", work1.Items[stItem.Slot].ClipIdx)
 	}
 
 	// Same-xfIdx + same-dynXFDepth plain inner ClipRect inside a scroll transform unwinds to the outer world-space scroll clip.
-	enc.Begin(&snap, 2, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	scrollClip := enc.PushClipRect([4]float32{0, 0, 600, 500}, [4]float32{}, 0)
-	enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.PushDynamicScope(true, false)
-	enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{}, 0)
-	innerRow := enc.FillRect(geom.RectF{X: 20, Y: 20, W: 200, H: 40}, [4]float32{}, [4]float32{0.1, 0.2, 0.3, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.PopClip()
-	if snap.Scene.Items[innerRow.Slot].ClipIdx != scrollClip {
-		t.Fatalf("expected inner scroll-space row to unwind to outer world-space scrollClip=%d, got %d", scrollClip, snap.Scene.Items[innerRow.Slot].ClipIdx)
+	var scrollClip, roundClip int32
+	var innerRow, roundedRow ItemHandle
+	work2, _ := testBuildScene(2, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		scrollClip = enc.PushClipRect([4]float32{0, 0, 600, 500}, [4]float32{}, 0)
+		enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.PushDynamicScope(true, false)
+		enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{}, 0)
+		innerRow = enc.FillRect(geom.RectF{X: 20, Y: 20, W: 200, H: 40}, [4]float32{}, [4]float32{0.1, 0.2, 0.3, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.PopClip()
+
+		// Never unwind past a rounded parent clip (Radii != 0).
+		roundClip = enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{12, 12, 12, 12}, uint32(scene.ClipFlagUniform))
+		enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{}, 0)
+		roundedRow = enc.FillRect(geom.RectF{X: 20, Y: 20, W: 200, H: 40}, [4]float32{}, [4]float32{0.1, 0.2, 0.3, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.PopClip()
+		enc.PopClip()
+		enc.PopDynamicScope(true, false)
+		enc.PopTransform()
+		enc.PopClip()
+	})
+	if work2.Items[innerRow.Slot].ClipIdx != scrollClip {
+		t.Fatalf("expected inner scroll-space row to unwind to outer world-space scrollClip=%d, got %d", scrollClip, work2.Items[innerRow.Slot].ClipIdx)
 	}
-	if _, fl := scene.UnpackXFFlags(snap.Scene.Items[innerRow.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
+	if _, fl := scene.UnpackXFFlags(work2.Items[innerRow.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
 		t.Fatalf("expected scroll-space row to preserve FlagOpaqueRect, flags=%v", fl)
 	}
-
-	// Never unwind past a rounded parent clip (Radii != 0).
-	roundClip := enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{12, 12, 12, 12}, uint32(scene.ClipFlagUniform))
-	enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{}, 0)
-	roundedRow := enc.FillRect(geom.RectF{X: 20, Y: 20, W: 200, H: 40}, [4]float32{}, [4]float32{0.1, 0.2, 0.3, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.PopClip()
-	enc.PopClip()
-	enc.PopDynamicScope(true, false)
-	enc.PopTransform()
-	enc.PopClip()
-	if snap.Scene.Items[roundedRow.Slot].ClipIdx != roundClip {
-		t.Fatalf("expected row inside rounded card + plain clip to stop at roundClip=%d, got %d", roundClip, snap.Scene.Items[roundedRow.Slot].ClipIdx)
+	if work2.Items[roundedRow.Slot].ClipIdx != roundClip {
+		t.Fatalf("expected row inside rounded card + plain clip to stop at roundClip=%d, got %d", roundClip, work2.Items[roundedRow.Slot].ClipIdx)
 	}
 }
 
 func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	bank := NewChannelBank()
-	enc := NewEncoder()
 	scrollCh := bank.Create(ChanScroll, 0)
 
 	// 1. Ancestor scroll change (FLIPRelRect unchanged) must NOT spawn FLIP flight even when window relRect changes.
-	s1 := &FrameSnapshot{}
-	enc.Begin(s1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	sxf1 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, ChannelY: scrollCh, TargetSlot: uint32(sxf1), AxisY: -1, Bounds: geom.RectF{W: 800, H: 600}})
-	cxf1 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, TargetSlot: uint32(cxf1), ParentXF: sxf1,
-		FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
-		Bounds: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+	w1, m1 := testBuildScene(1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		sxf1 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, ChannelY: scrollCh, TargetSlot: uint32(sxf1), AxisY: -1, Bounds: geom.RectF{W: 800, H: 600}})
+		cxf1 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf1), ParentXF: sxf1,
+			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+			Bounds: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
 	})
-	enc.PopTransform()
-	enc.PopTransform()
-	bank.InstallSnapshot(s1)
+	bank.InstallMeta(m1, w1)
 
-	s2 := &FrameSnapshot{}
-	enc.Begin(s2, 2, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	sxf2 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, ChannelY: scrollCh, TargetSlot: uint32(sxf2), AxisY: -1, Bounds: geom.RectF{W: 800, H: 600}})
-	cxf2 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	// Simulate viewport/scroll shift in absolute Bounds while FLIPRelRect is identical!
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, TargetSlot: uint32(cxf2), ParentXF: sxf2,
-		FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
-		Bounds: geom.RectF{X: 16, Y: -60, W: 100, H: 32},
+	w2, m2 := testBuildScene(2, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		sxf2 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, ChannelY: scrollCh, TargetSlot: uint32(sxf2), AxisY: -1, Bounds: geom.RectF{W: 800, H: 600}})
+		cxf2 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		// Simulate viewport/scroll shift in absolute Bounds while FLIPRelRect is identical!
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf2), ParentXF: sxf2,
+			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+			Bounds: geom.RectF{X: 16, Y: -60, W: 100, H: 32},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
 	})
-	enc.PopTransform()
-	enc.PopTransform()
-	bank.InstallSnapshot(s2)
+	bank.InstallMeta(m2, w2)
 	if len(bank.flips) != 0 {
 		t.Fatalf("expected 0 FLIP spawns when ancestor-relative rect is unchanged, got %d", len(bank.flips))
 	}
 
 	// 2. Move FLIPKey=501 X: 16 -> 216, step mid-flight, then retarget 216 -> 60 and verify velocity continuity.
-	s3 := &FrameSnapshot{}
-	enc.Begin(s3, 3, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	pxf3 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, TargetSlot: uint32(pxf3),
-		FLIPKey: 77, FLIPRelRect: geom.RectF{X: 10, Y: 0, W: 300, H: 200}, Bounds: geom.RectF{X: 10, Y: 0, W: 300, H: 200},
+	w3, m3 := testBuildScene(3, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		pxf3 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, TargetSlot: uint32(pxf3),
+			FLIPKey: 77, FLIPRelRect: geom.RectF{X: 10, Y: 0, W: 300, H: 200}, Bounds: geom.RectF{X: 10, Y: 0, W: 300, H: 200},
+		})
+		cxf3 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf3), ParentXF: pxf3,
+			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 216, Y: 40, W: 100, H: 32},
+			Bounds: geom.RectF{X: 226, Y: 40, W: 100, H: 32},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
 	})
-	cxf3 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, TargetSlot: uint32(cxf3), ParentXF: pxf3,
-		FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 216, Y: 40, W: 100, H: 32},
-		Bounds: geom.RectF{X: 226, Y: 40, W: 100, H: 32},
-	})
-	enc.PopTransform()
-	enc.PopTransform()
-	bank.InstallSnapshot(s3)
+	bank.InstallMeta(m3, w3)
 	for range 4 {
 		bank.StepAll(8*time.Millisecond, false)
 	}
@@ -296,22 +297,23 @@ func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 		t.Fatalf("expected non-zero mid-flight FLIP velocity")
 	}
 
-	s4 := &FrameSnapshot{}
-	enc.Begin(s4, 4, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	pxf4 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, TargetSlot: uint32(pxf4),
-		FLIPKey: 77, FLIPRelRect: geom.RectF{X: 40, Y: 0, W: 300, H: 200}, Bounds: geom.RectF{X: 40, Y: 0, W: 300, H: 200},
+	var pxf4, cxf4 uint16
+	work4, m4 := testBuildScene(4, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		pxf4 = enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, TargetSlot: uint32(pxf4),
+			FLIPKey: 77, FLIPRelRect: geom.RectF{X: 40, Y: 0, W: 300, H: 200}, Bounds: geom.RectF{X: 40, Y: 0, W: 300, H: 200},
+		})
+		cxf4 = enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf4), ParentXF: pxf4,
+			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 60, Y: 40, W: 100, H: 32},
+			Bounds: geom.RectF{X: 100, Y: 40, W: 100, H: 32},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
 	})
-	cxf4 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, TargetSlot: uint32(cxf4), ParentXF: pxf4,
-		FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 60, Y: 40, W: 100, H: 32},
-		Bounds: geom.RectF{X: 100, Y: 40, W: 100, H: 32},
-	})
-	enc.PopTransform()
-	enc.PopTransform()
-	bank.InstallSnapshot(s4)
+	bank.InstallMeta(m4, work4)
 	var retargetVelX float64
 	for i := range bank.flips {
 		if bank.flips[i].key == 501 {
@@ -322,8 +324,7 @@ func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 		t.Fatalf("expected mid-flight FLIP retarget to preserve velocity (%v != %v)", retargetVelX, midVelX)
 	}
 	// Verify parent + child FLIP compose down to cxf4 world transform cleanly.
-	work4 := s4.Scene
-	bank.ApplyToScene(s4, &work4, nil)
+	bank.applyMetaToScene(m4, work4, nil, true)
 	if work4.Transforms[pxf4].H[0][3] >= 0 || work4.Transforms[cxf4].H[0][3] == 0 {
 		t.Fatalf("expected nested parent+child FLIP composition, parentTx=%v childTx=%v", work4.Transforms[pxf4].H[0][3], work4.Transforms[cxf4].H[0][3])
 	}
@@ -331,27 +332,26 @@ func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 
 func TestWaveBC2HierarchicalTransformScaleYAndLiveDamage(t *testing.T) {
 	bank := NewChannelBank()
-	enc := NewEncoder()
 	parCh := bank.Create(ChanConst, 25)
 	syCh := bank.Create(ChanConst, 2.0)
 
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	pxf := enc.PushLocalTransform2D(scene.Transform2D{2, 0, 0, 1, 0, 0}, false)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: parCh, TargetSlot: uint32(pxf), BaseTransform: scene.Transform2D{2, 0, 0, 1, 0, 0}, AxisX: 1})
-	cxf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 5}, true)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, ChannelScaleY: syCh, TargetSlot: uint32(cxf), ParentXF: pxf,
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 5}, HasScale: true, ScaleSpan: 1,
-		Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 20},
+	var cxf uint16
+	work, meta := testBuildScene(1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		pxf := enc.PushLocalTransform2D(scene.Transform2D{2, 0, 0, 1, 0, 0}, false)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: parCh, TargetSlot: uint32(pxf), BaseTransform: scene.Transform2D{2, 0, 0, 1, 0, 0}, AxisX: 1})
+		cxf = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 5}, true)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, ChannelScaleY: syCh, TargetSlot: uint32(cxf), ParentXF: pxf,
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 5}, HasScale: true, ScaleSpan: 1,
+			Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 20},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
 	})
-	enc.PopTransform()
-	enc.PopTransform()
 
-	work := snap.Scene
 	grid := &DirtyGrid{}
 	grid.Resize(800, 600)
-	mut, _ := bank.ApplyToScene(snap, &work, grid)
+	mut, _ := bank.applyMetaToScene(meta, work, grid, true)
 	if mut == 0 {
 		t.Fatalf("expected transform mutations")
 	}
@@ -363,7 +363,7 @@ func TestWaveBC2HierarchicalTransformScaleYAndLiveDamage(t *testing.T) {
 	}
 	grid.Commit()
 	bank.Set(syCh, 3.0)
-	bank.ApplyToScene(snap, &work, grid)
+	bank.applyMetaToScene(meta, work, grid, true)
 	rects, _, full := grid.Resolve(1, nil)
 	if full || len(rects) == 0 {
 		t.Fatalf("expected live world-projected damage on child transform mutation, full=%v len=%d", full, len(rects))
@@ -375,12 +375,10 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 
 	// 1. Burst >64 commits without StepFrame must deliver all 80 commits FIFO cleanly.
-	enc := NewEncoder()
 	for i := 1; i <= 80; i++ {
-		var fs FrameSnapshot
-		enc.Begin(&fs, uint64(i), 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-		enc.FillRect(geom.RectF{X: float64(i), Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
-		surf.CommitSnapshot(&fs, SegmentID(i))
+		testCommitSurface(surf, SegmentID(i), uint64(i), 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			enc.FillRect(geom.RectF{X: float64(i), Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+		})
 	}
 	if _, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("burst StepFrame err=%v", err)
@@ -408,10 +406,9 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 	}
 
 	// 3. Dual-axis diagonal PointerScroll updates BOTH ScrollChX and ScrollChY.
-	var sScroll FrameSnapshot
-	enc.Begin(&sScroll, 81, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	enc.AddHit(hit.Region{NodeID: 7, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChX: uint32(chX), ScrollChY: uint32(chY)})
-	surf.CommitSnapshot(&sScroll, 81)
+	testCommitSurface(surf, 81, 81, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.AddHit(hit.Region{NodeID: 7, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChX: uint32(chX), ScrollChY: uint32(chY)})
+	})
 	surf.StepFrame(16*time.Millisecond, 48*time.Millisecond)
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DX: 15, DY: 25, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 64*time.Millisecond)
 	surf.StepFrame(16*time.Millisecond, 64*time.Millisecond)
@@ -446,22 +443,20 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 func TestWaveBC4StationaryHoverRefreshAndConcentricHitSlopExplicitZ(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 400, 400, 1)
-	enc := NewEncoder()
 	moveCh := surf.CreateChannel(ChanConst, 0)
 
-	var fs FrameSnapshot
-	enc.Begin(&fs, 1, 400, 400, 1, [4]float32{0, 0, 0, 1}, true)
-	xf := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: moveCh, TargetSlot: uint32(xf), BaseTransform: scene.IdentityTransform(), AxisX: 1})
-	item := enc.FillRect(geom.RectF{X: 100, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{0.1, 0.1, 0.1, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.AddHit(hit.Region{
-		NodeID: 55, Gen: 1, Bounds: geom.RectF{X: 100, Y: 10, W: 80, H: 40},
-		Radii: [4]float32{10, 10, 10, 10}, HitSlop: [4]float32{4, 4, 4, 4},
-		Flags: hit.FlagHoverable, Cursor: input.CursorPointer,
+	testCommitSurface(surf, 1, 1, 400, 400, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: moveCh, TargetSlot: uint32(xf), BaseTransform: scene.IdentityTransform(), AxisX: 1})
+		item := enc.FillRect(geom.RectF{X: 100, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{0.1, 0.1, 0.1, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.AddHit(hit.Region{
+			NodeID: 55, Gen: 1, Bounds: geom.RectF{X: 100, Y: 10, W: 80, H: 40},
+			Radii: [4]float32{10, 10, 10, 10}, HitSlop: [4]float32{4, 4, 4, 4},
+			Flags: hit.FlagHoverable, Cursor: input.CursorPointer,
+		})
+		enc.BindTransientHover(item, 55, 1, 0, [4]float32{0.1, 0.1, 0.1, 1}, [4]float32{0.9, 0.2, 0.2, 1}, geom.RectF{X: 100, Y: 10, W: 80, H: 40}, 0, 0)
+		enc.PopTransform()
 	})
-	enc.BindTransientHover(item, 55, 1, 0, [4]float32{0.1, 0.1, 0.1, 1}, [4]float32{0.9, 0.2, 0.2, 1}, geom.RectF{X: 100, Y: 10, W: 80, H: 40}, 0, 0)
-	enc.PopTransform()
-	surf.CommitSnapshot(&fs, 1)
 	surf.StepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	// Place stationary cursor at (50, 30) — initially misses [100..180].
@@ -499,20 +494,17 @@ func TestWaveBOS1PacerExecutionCostAndFirstPresentRetry(t *testing.T) {
 	surf.AttachConn(&content.Conn{Surface: ms})
 	anim := surf.CreateChannel(ChanSpring, 0)
 
-	enc := NewEncoder()
-	var fs FrameSnapshot
-	enc.Begin(&fs, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	xf := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: anim, TargetSlot: uint32(xf), BaseTransform: scene.IdentityTransform(), AxisX: 1})
-	enc.PopTransform()
-	surf.CommitSnapshot(&fs, 1)
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: anim, TargetSlot: uint32(xf), BaseTransform: scene.IdentityTransform(), AxisX: 1})
+		enc.PopTransform()
+	})
 
 	// 1. First frame with mismatched layout size -> !firstPresented must schedule wakeup retry!
-	enc.Begin(&fs, 2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
 	surf2 := NewSurface(&mockRenderer{bufferAge: 1}, 800, 600, 1)
 	ms2 := &mockDriverSurface{}
 	surf2.AttachConn(&content.Conn{Surface: ms2})
-	surf2.CommitSnapshot(&fs, 2)
+	testCommitSurface(surf2, 2, 2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, nil)
 	req0 := len(ms2.requests)
 	if rendered, _ := surf2.StepFrame(16*time.Millisecond, 16*time.Millisecond); rendered {
 		t.Fatalf("expected mismatched initial layout to defer present")

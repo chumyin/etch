@@ -48,39 +48,36 @@ func TestEncoderNestedLayerSpansSingle(t *testing.T) {
 		t.Fatalf("nil Encoder.LayerDepth() = %d, want 0", nilEnc.LayerDepth())
 	}
 
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 400, 200, 1, [4]float32{0, 0, 0, 1}, true)
-	if enc.LayerDepth() != 0 {
-		t.Fatalf("initial LayerDepth = %d, want 0", enc.LayerDepth())
-	}
+	sc, _ := testBuildScene(1, 400, 200, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		if enc.LayerDepth() != 0 {
+			t.Fatalf("initial LayerDepth = %d, want 0", enc.LayerDepth())
+		}
 
-	white := [4]float32{1, 1, 1, 1}
-	outerSpan := enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85})
-	if enc.LayerDepth() != 1 || outerSpan != 1 {
-		t.Fatalf("after outer PushLayer: depth=%d span=%d, want 1, 1", enc.LayerDepth(), outerSpan)
-	}
-	enc.FillRect(geom.RectF{X: 10, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item0
+		white := [4]float32{1, 1, 1, 1}
+		outerSpan := enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85})
+		if enc.LayerDepth() != 1 || outerSpan != 1 {
+			t.Fatalf("after outer PushLayer: depth=%d span=%d, want 1, 1", enc.LayerDepth(), outerSpan)
+		}
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item0
 
-	innerSpan := enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
-	if enc.LayerDepth() != 2 || innerSpan != 2 {
-		t.Fatalf("after inner PushLayer: depth=%d span=%d, want 2, 2", enc.LayerDepth(), innerSpan)
-	}
-	enc.FillRect(geom.RectF{X: 40, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item1
+		innerSpan := enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
+		if enc.LayerDepth() != 2 || innerSpan != 2 {
+			t.Fatalf("after inner PushLayer: depth=%d span=%d, want 2, 2", enc.LayerDepth(), innerSpan)
+		}
+		enc.FillRect(geom.RectF{X: 40, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item1
 
-	enc.PopLayer() // Pop Inner -> opens span 3 (Outer continuation)
-	if enc.LayerDepth() != 1 || enc.CurrentSpan() != 3 {
-		t.Fatalf("after inner PopLayer: depth=%d curSpan=%d, want 1, 3", enc.LayerDepth(), enc.CurrentSpan())
-	}
-	enc.FillRect(geom.RectF{X: 70, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item2
+		enc.PopLayer() // Pop Inner -> opens span 3 (Outer continuation)
+		if enc.LayerDepth() != 1 || enc.CurrentSpan() != 3 {
+			t.Fatalf("after inner PopLayer: depth=%d curSpan=%d, want 1, 3", enc.LayerDepth(), enc.CurrentSpan())
+		}
+		enc.FillRect(geom.RectF{X: 70, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item2
 
-	enc.PopLayer() // Pop Outer -> opens span 4 (Root continuation)
-	if enc.LayerDepth() != 0 || enc.CurrentSpan() != 4 {
-		t.Fatalf("after outer PopLayer: depth=%d curSpan=%d, want 0, 4", enc.LayerDepth(), enc.CurrentSpan())
-	}
-	enc.FillRect(geom.RectF{X: 100, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item3
-
-	sc := &snap.Scene
+		enc.PopLayer() // Pop Outer -> opens span 4 (Root continuation)
+		if enc.LayerDepth() != 0 || enc.CurrentSpan() != 4 {
+			t.Fatalf("after outer PopLayer: depth=%d curSpan=%d, want 0, 4", enc.LayerDepth(), enc.CurrentSpan())
+		}
+		enc.FillRect(geom.RectF{X: 100, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // item3
+	})
 	assertDisjointSpans(t, sc)
 
 	want := [][2]uint32{
@@ -105,25 +102,23 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 	rect := func(x float64) geom.RectF { return geom.RectF{X: x, Y: 10, W: 16, H: 16} }
 
 	t.Run("multi_sibling", func(t *testing.T) {
-		enc := NewEncoder()
-		var snap FrameSnapshot
-		enc.Begin(&snap, 1, 600, 200, 1, [4]float32{0, 0, 0, 1}, true)
+		sc, _ := testBuildScene(1, 600, 200, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			// Outer -> item0 -> B1(item1) -> C1(item2) -> B2(item3) -> C2(item4) -> Pop(Outer) -> item5
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9})
+			enc.FillRect(rect(10), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 0: outer A
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
+			enc.FillRect(rect(30), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 1: B1
+			enc.PopLayer()
+			enc.FillRect(rect(50), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 2: C1
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.6})
+			enc.FillRect(rect(70), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 3: B2
+			enc.PopLayer()
+			enc.FillRect(rect(90), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 4: C2
+			enc.PopLayer()
+			enc.FillRect(rect(110), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 5: root cont
+		})
 
-		// Outer -> item0 -> B1(item1) -> C1(item2) -> B2(item3) -> C2(item4) -> Pop(Outer) -> item5
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9})
-		enc.FillRect(rect(10), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 0: outer A
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
-		enc.FillRect(rect(30), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 1: B1
-		enc.PopLayer()
-		enc.FillRect(rect(50), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 2: C1
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.6})
-		enc.FillRect(rect(70), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 3: B2
-		enc.PopLayer()
-		enc.FillRect(rect(90), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 4: C2
-		enc.PopLayer()
-		enc.FillRect(rect(110), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // 5: root cont
-
-		assertDisjointSpans(t, &snap.Scene)
+		assertDisjointSpans(t, sc)
 		want := [][2]uint32{
 			{0, 0}, // root
 			{0, 1}, // A
@@ -133,11 +128,11 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 			{4, 1}, // C2
 			{5, 1}, // root cont
 		}
-		if len(snap.Scene.Spans) != len(want) {
-			t.Fatalf("len(Spans)=%d, want %d", len(snap.Scene.Spans), len(want))
+		if len(sc.Spans) != len(want) {
+			t.Fatalf("len(Spans)=%d, want %d", len(sc.Spans), len(want))
 		}
 		for i, w := range want {
-			sp := snap.Scene.Spans[i]
+			sp := sc.Spans[i]
 			if sp.FirstItem != w[0] || sp.ItemCount != w[1] {
 				t.Fatalf("Spans[%d]={%d,%d}, want {%d,%d}", i, sp.FirstItem, sp.ItemCount, w[0], w[1])
 			}
@@ -145,26 +140,24 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 	})
 
 	t.Run("empty_inner_and_deep_3_levels", func(t *testing.T) {
-		enc := NewEncoder()
-		var snap FrameSnapshot
-		enc.Begin(&snap, 1, 600, 200, 1, [4]float32{0, 0, 0, 1}, true)
+		sc, _ := testBuildScene(1, 600, 200, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9}) // L1
+			enc.FillRect(rect(10), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.8}) // empty inner
+			enc.PopLayer()
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.8}) // L2
+			enc.FillRect(rect(30), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7}) // L3
+			enc.FillRect(rect(50), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
+			enc.PopLayer() // pop L3
+			enc.FillRect(rect(70), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
+			enc.PopLayer() // pop L2
+			enc.FillRect(rect(90), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
+			enc.PopLayer() // pop L1
+			enc.FillRect(rect(110), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
+		})
 
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9}) // L1
-		enc.FillRect(rect(10), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.8}) // empty inner
-		enc.PopLayer()
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.8}) // L2
-		enc.FillRect(rect(30), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7}) // L3
-		enc.FillRect(rect(50), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-		enc.PopLayer() // pop L3
-		enc.FillRect(rect(70), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-		enc.PopLayer() // pop L2
-		enc.FillRect(rect(90), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-		enc.PopLayer() // pop L1
-		enc.FillRect(rect(110), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-
-		assertDisjointSpans(t, &snap.Scene)
+		assertDisjointSpans(t, sc)
 	})
 
 	t.Run("scene_store_materialize_nested", func(t *testing.T) {
@@ -198,46 +191,43 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 }
 
 func TestEncoderNestedBoundsPropagationAndGlyphRunExpansion(t *testing.T) {
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+	var outerOpIdx, innerOpIdx int32
+	sc, meta := testBuildScene(1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		// Push a shared translated transform so LayerGeo tracking is exercised too.
+		xfIdx := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 50, 40}, false)
 
-	// Push a shared translated transform so LayerGeo tracking is exercised too.
-	xfIdx := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 50, 40}, false)
+		// Outer layer starts with a tight box that does NOT cover the nested glyph run.
+		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85, Bounds: geom.RectF{X: 60, Y: 50, W: 20, H: 10}})
+		outerOpIdx = enc.LastLayerOpIdx()
+		enc.AddLayerGeo(uint32(outerOpIdx), xfIdx, geom.RectF{X: 10, Y: 10, W: 20, H: 10})
 
-	// Outer layer starts with a tight box that does NOT cover the nested glyph run.
-	enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85, Bounds: geom.RectF{X: 60, Y: 50, W: 20, H: 10}})
-	outerOpIdx := enc.LastLayerOpIdx()
-	enc.AddLayerGeo(uint32(outerOpIdx), xfIdx, geom.RectF{X: 10, Y: 10, W: 20, H: 10})
+		// Inner layer has empty initial bounds; its children must expand Inner AND propagate to Outer.
+		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
+		innerOpIdx = enc.LastLayerOpIdx()
+		enc.AddLayerGeo(uint32(innerOpIdx), xfIdx, geom.RectF{X: 10, Y: 10, W: 10, H: 10})
 
-	// Inner layer has empty initial bounds; its children must expand Inner AND propagate to Outer.
-	enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
-	innerOpIdx := enc.LastLayerOpIdx()
-	enc.AddLayerGeo(uint32(innerOpIdx), xfIdx, geom.RectF{X: 10, Y: 10, W: 10, H: 10})
+		// Emit a glyph run extending past the layout box (local X in [2, 112], Y in [4, 24], plus SlugEarlyBreakPad).
+		mIdx := enc.ResolveGlyphMetric(scene.GlyphMetric{W: 12, H: 20})
+		glyphs := []scene.GlyphPosInput{
+			{X: 0, Y: 0, MetricIdx: mIdx, LineIdx: 0},
+			{X: 98, Y: 0, MetricIdx: mIdx, LineIdx: 0},
+		}
+		_, chunks := enc.EmitGlyphRun(glyphs, 2, 4, [4]float32{1, 1, 1, 1}, 0, scene.BucketUnified)
+		if chunks == 0 {
+			t.Fatal("expected non-zero glyph chunks")
+		}
 
-	// Emit a glyph run extending past the layout box (local X in [2, 112], Y in [4, 24], plus SlugEarlyBreakPad).
-	mIdx := enc.ResolveGlyphMetric(scene.GlyphMetric{W: 12, H: 20})
-	glyphs := []scene.GlyphPosInput{
-		{X: 0, Y: 0, MetricIdx: mIdx, LineIdx: 0},
-		{X: 98, Y: 0, MetricIdx: mIdx, LineIdx: 0},
-	}
-	_, chunks := enc.EmitGlyphRun(glyphs, 2, 4, [4]float32{1, 1, 1, 1}, 0, scene.BucketUnified)
-	if chunks == 0 {
-		t.Fatal("expected non-zero glyph chunks")
-	}
+		// Also emit a second child under a nested local transform to verify cross-XF localBounds propagation.
+		enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 20}, false)
+		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.5})
+		enc.FillRect(geom.RectF{X: 0, Y: 30, W: 25, H: 15}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.PopLayer()
+		enc.PopTransform()
 
-	// Also emit a second child under a nested local transform to verify cross-XF localBounds propagation.
-	enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 20}, false)
-	enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.5})
-	enc.FillRect(geom.RectF{X: 0, Y: 30, W: 25, H: 15}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.PopLayer()
-	enc.PopTransform()
-
-	enc.PopLayer() // pop Inner
-	enc.PopLayer() // pop Outer
-	enc.PopTransform()
-
-	sc := &snap.Scene
+		enc.PopLayer() // pop Inner
+		enc.PopLayer() // pop Outer
+		enc.PopTransform()
+	})
 	assertDisjointSpans(t, sc)
 
 	pad := float64(scene.SlugEarlyBreakPad)
@@ -261,7 +251,7 @@ func TestEncoderNestedBoundsPropagationAndGlyphRunExpansion(t *testing.T) {
 
 	// Verify Outer's LayerGeo localBounds was expanded by Inner's glyph run and nested transformed child.
 	foundOuterGeo := false
-	for _, lg := range snap.LayerGeos {
+	for _, lg := range meta.LayerGeos {
 		if int32(lg.OpIdx) == outerOpIdx {
 			foundOuterGeo = true
 			checkEncloses("outer LayerGeo.Local", lg.Local, 2-pad, 4-pad, 112+pad, 65)
@@ -274,24 +264,20 @@ func TestEncoderNestedBoundsPropagationAndGlyphRunExpansion(t *testing.T) {
 
 func TestEncoderNestedOpacitySoftwareRender(t *testing.T) {
 	const W, H = 140, 40
-	enc := NewEncoder()
-	var snap FrameSnapshot
-	enc.Begin(&snap, 1, W, H, 1, [4]float32{0, 0, 0, 1}, true)
+	sc, _ := testBuildScene(1, W, H, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		white := [4]float32{1, 1, 1, 1}
+		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85, Blend: scene.BlendNormal})
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // outer only
 
-	white := [4]float32{1, 1, 1, 1}
-	enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85, Blend: scene.BlendNormal})
-	enc.FillRect(geom.RectF{X: 10, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // outer only
+		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.70, Blend: scene.BlendNormal})
+		enc.FillRect(geom.RectF{X: 40, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // nested 0.85 * 0.70 = 0.595
+		enc.PopLayer()
 
-	enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.70, Blend: scene.BlendNormal})
-	enc.FillRect(geom.RectF{X: 40, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // nested 0.85 * 0.70 = 0.595
-	enc.PopLayer()
+		enc.FillRect(geom.RectF{X: 70, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // outer continuation
+		enc.PopLayer()
 
-	enc.FillRect(geom.RectF{X: 70, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // outer continuation
-	enc.PopLayer()
-
-	enc.FillRect(geom.RectF{X: 100, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // root continuation
-
-	sc := &snap.Scene
+		enc.FillRect(geom.RectF{X: 100, Y: 10, W: 20, H: 20}, [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified) // root continuation
+	})
 	assertDisjointSpans(t, sc)
 
 	sr := software.NewRenderer(W, H, 1)

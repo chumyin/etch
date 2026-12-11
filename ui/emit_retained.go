@@ -105,6 +105,49 @@ func (v *View) isPureRetainedDrawLeaf(id NodeID, st *LayoutStyle, vis *VisualFac
 	return v.isPureRetainedLeafBase(id, st, vis, hdr)
 }
 
+func (v *View) invalidateNodeRetainedSeg(id NodeID, ws *emitWalkState) {
+	hdr := v.hdr(id)
+	switch hdr.Kind {
+	case nodeScope:
+		if hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
+			ss := &v.scopes[hdr.OwnedScope]
+			if ws != nil && ss.segHasBounds {
+				if !ws.txn.FullDamage {
+					ws.txn.DamageRects = append(ws.txn.DamageRects, ss.segBounds)
+				}
+				ss.segHasBounds = false
+			}
+			ss.seg.valid = false
+		}
+	case nodeText:
+		if tx := v.nodeText(id); tx != nil {
+			tx.seg.valid = false
+			for j := range tx.docBands {
+				tx.docBands[j].valid = false
+			}
+		}
+	case nodeBox:
+		if ds := v.draws[id]; ds != nil {
+			ds.seg.valid = false
+		}
+	}
+}
+
+func (v *View) commitLeafRetainedSeg(seg *retainedSeg, absX, absY float32, emitLocalDmg, devOn, markValid bool) {
+	lb, hasLB := v.enc.OpenSegmentLocalBounds()
+	var dmgBuf [2]geom.RectF
+	var localDmg []geom.RectF
+	if emitLocalDmg {
+		localDmg = seg.appendLocalDamage(dmgBuf[:0], lb, hasLB)
+	}
+	v.enc.CommitSegment(seg.segID, absX, absY, devOn, true, localDmg)
+	seg.absX, seg.absY = absX, absY
+	seg.localBnds, seg.hasLocal = lb, hasLB
+	if markValid {
+		seg.valid, seg.devOn = true, devOn
+	}
+}
+
 func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn bool) bool {
 	startXFs, startClips := v.enc.TransformCount(), v.enc.ClipCount()
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
@@ -124,16 +167,8 @@ func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, box *LayoutBox, v
 		v.enc.SegmentLayerOpCount() > 0 || v.enc.SegmentSpanCount() > 0 {
 		return false
 	}
-	nb, hasNB := v.enc.OpenSegmentLocalBounds()
-	var dmgBuf [2]geom.RectF
-	var localDmg []geom.RectF
-	if emitDamage {
-		localDmg = ds.seg.appendLocalDamage(dmgBuf[:0], nb, hasNB)
-	}
-	v.enc.CommitSegment(ds.seg.segID, box.AbsX, box.AbsY, devOn, true, localDmg)
-	ds.seg.absX, ds.seg.absY = box.AbsX, box.AbsY
+	v.commitLeafRetainedSeg(&ds.seg, box.AbsX, box.AbsY, emitDamage, devOn, true)
 	ds.segRect = box.Rect
-	ds.seg.localBnds, ds.seg.hasLocal, ds.seg.valid, ds.seg.devOn = nb, hasNB, true, devOn
 	return true
 }
 
@@ -153,16 +188,8 @@ func (v *View) emitTextLeafSegment(id NodeID, box *LayoutBox, st *LayoutStyle, v
 	if devOn {
 		v.enc.TagDevItemRange(0, uint64(id))
 	}
-	nb, hasNB := v.enc.OpenSegmentLocalBounds()
-	var dmgBuf [2]geom.RectF
-	var localDmg []geom.RectF
-	if emitDamage {
-		localDmg = tx.seg.appendLocalDamage(dmgBuf[:0], nb, hasNB)
-	}
-	v.enc.CommitSegment(tx.seg.segID, box.AbsX, box.AbsY, devOn, true, localDmg)
-	tx.segCol, tx.seg.absX, tx.seg.absY = col, box.AbsX, box.AbsY
-	tx.seg.localBnds, tx.seg.hasLocal, tx.seg.valid, tx.seg.devOn = nb, hasNB, true, devOn
-	tx.segLayout, tx.segW = tx.layout, box.Rect[2]
+	v.commitLeafRetainedSeg(&tx.seg, box.AbsX, box.AbsY, emitDamage, devOn, true)
+	tx.segCol, tx.segLayout, tx.segW = col, tx.layout, box.Rect[2]
 }
 
 func (v *View) emitDocBandSegment(id NodeID, dl *text.DocLayout, bc *docBandCache, pStart, pEnd int, hash uint64, ox, oy, width, scale float32, col [4]float32, repackEpoch uint64, inDynScale, emitDamage, devOn bool) {
@@ -219,30 +246,18 @@ func (v *View) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *LayoutBox
 		ss.seg.segID = v.allocSegID()
 	}
 	nb, hasNB := v.enc.OpenSegmentScreenBounds()
-	lb, hasLB := v.enc.OpenSegmentLocalBounds()
-	var dmgBuf [2]geom.RectF
-	var localDmg []geom.RectF
-	if emitDamage {
-		if scCtx.xfIdx != 0 {
-			localDmg = ss.seg.appendLocalDamage(dmgBuf[:0], lb, hasLB)
-		} else {
-			if ss.segHasBounds {
-				ws.txn.DamageRects = append(ws.txn.DamageRects, ss.segBounds)
-			}
-			if hasNB {
-				ws.txn.DamageRects = append(ws.txn.DamageRects, nb)
-			}
+	if emitDamage && scCtx.xfIdx == 0 {
+		if ss.segHasBounds {
+			ws.txn.DamageRects = append(ws.txn.DamageRects, ss.segBounds)
+		}
+		if hasNB {
+			ws.txn.DamageRects = append(ws.txn.DamageRects, nb)
 		}
 	}
-	v.enc.CommitSegment(ss.seg.segID, box.AbsX, box.AbsY, ws.devOn, true, localDmg)
-	ss.segBounds, ss.segHasBounds = nb, hasNB
-	ss.seg.localBnds, ss.seg.hasLocal = lb, hasLB
-	ss.seg.absX, ss.seg.absY = box.AbsX, box.AbsY
-	ss.segSkipped = skipped
+	v.commitLeafRetainedSeg(&ss.seg, box.AbsX, box.AbsY, emitDamage && scCtx.xfIdx != 0, ws.devOn, !ws.inPlaceOnly)
+	ss.segBounds, ss.segHasBounds, ss.segSkipped = nb, hasNB, skipped
 	if !ws.inPlaceOnly {
-		ss.seg.valid = true
-		ss.segZ = effZ
-		ss.segAccessOn, ss.seg.devOn = ws.accessOn, ws.devOn
+		ss.segZ, ss.segAccessOn = effZ, ws.accessOn
 	}
 	return skipped, true
 }
@@ -427,23 +442,7 @@ func (v *View) emitDirtyRetainedSeeds(ws *emitWalkState) bool {
 			v.pendingFullDamage = true
 		}
 		for k := 0; k < processed && k < len(v.dirtySegNodes); k++ {
-			id := v.dirtySegNodes[k]
-			hdr := v.hdr(id)
-			switch hdr.Kind {
-			case nodeScope:
-				v.scopes[hdr.OwnedScope].seg.valid = false
-			case nodeText:
-				if tx := v.nodeText(id); tx != nil {
-					tx.seg.valid = false
-					for j := range tx.docBands {
-						tx.docBands[j].valid = false
-					}
-				}
-			case nodeBox:
-				if ds := v.draws[id]; ds != nil {
-					ds.seg.valid = false
-				}
-			}
+			v.invalidateNodeRetainedSeg(v.dirtySegNodes[k], nil)
 		}
 	}
 

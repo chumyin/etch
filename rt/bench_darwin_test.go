@@ -25,63 +25,61 @@ func medianUS(vals []float64) float64 {
 	return cp[len(cp)/2]
 }
 
-func buildRowsSnapshot(snapGen uint64, w, h float32, rows int, hoverColor [4]float32) *FrameSnapshot {
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, snapGen, w, h, 1, [4]float32{0.05, 0.06, 0.08, 1}, true)
-
-	cols := 25
-	cellW := (w - 40) / float32(cols)
-	cellH := float32(22)
-	for i := range rows {
-		c := i % cols
-		r := i / cols
-		x := 20 + float32(c)*cellW
-		y := 20 + float32(r%65)*24
-		rect := geom.RectF{X: float64(x), Y: float64(y), W: float64(cellW - 4), H: float64(cellH)}
-		base := [4]float32{
-			float32(20+(i*13)%180) / 255.0,
-			float32(30+(i*29)%180) / 255.0,
-			float32(50+(i*47)%180) / 255.0,
-			1,
+func commitRowsScene(surf *Surface, snapGen uint64, w, h float32, rows int, hoverColor [4]float32, extra func(*Encoder)) {
+	testCommitSurface(surf, 1, snapGen, w, h, 1, [4]float32{0.05, 0.06, 0.08, 1}, true, func(enc *Encoder) {
+		cols := 25
+		cellW := (w - 40) / float32(cols)
+		cellH := float32(22)
+		for i := range rows {
+			c := i % cols
+			r := i / cols
+			x := 20 + float32(c)*cellW
+			y := 20 + float32(r%65)*24
+			rect := geom.RectF{X: float64(x), Y: float64(y), W: float64(cellW - 4), H: float64(cellH)}
+			base := [4]float32{
+				float32(20+(i*13)%180) / 255.0,
+				float32(30+(i*29)%180) / 255.0,
+				float32(50+(i*47)%180) / 255.0,
+				1,
+			}
+			item := enc.FillRect(rect, [4]float32{4, 4, 4, 4}, base, 0, scene.KindRect, 0)
+			// Set crisp Item flags matching Exp G/H fast rect path.
+			enc.ItemAt(item.Slot).XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
+			nid := uint64(i + 1)
+			enc.AddHit(hit.Region{NodeID: nid, Gen: 1, Bounds: rect, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
+			enc.BindTransientHover(item, nid, 1, 0, base, hoverColor, rect, 420, 36)
 		}
-		item := enc.FillRect(rect, [4]float32{4, 4, 4, 4}, base, 0, scene.KindRect, 0)
-		// Set crisp Item flags matching Exp G/H fast rect path.
-		snap.Scene.Items[item.Slot].XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
-		nid := uint64(i + 1)
-		enc.AddHit(hit.Region{NodeID: nid, Gen: 1, Bounds: rect, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
-		enc.BindTransientHover(item, nid, 1, 0, base, hoverColor, rect, 420, 36)
-	}
-	return snap
+		if extra != nil {
+			extra(enc)
+		}
+	})
 }
 
 func BenchmarkChannelBank50kIdleHover(b *testing.B) {
 	const rows = 50000
 	bank := NewChannelBank()
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 2560, 1600, 1, [4]float32{0, 0, 0, 1}, true)
-	base := [4]float32{0.1, 0.1, 0.1, 1}
-	hover := [4]float32{0.3, 0.6, 0.9, 1}
-	for i := range rows {
-		r := geom.RectF{X: 0, Y: float64((i % 60) * 24), W: 400, H: 22}
-		item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
-		enc.BindTransientHover(item, uint64(i+1), 1, 0, base, hover, r, 400, 35)
-	}
-	work := snap.Scene
+	work, meta := testBuildScene(1, 2560, 1600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		base := [4]float32{0.1, 0.1, 0.1, 1}
+		hover := [4]float32{0.3, 0.6, 0.9, 1}
+		for i := range rows {
+			r := geom.RectF{X: 0, Y: float64((i % 60) * 24), W: 400, H: 22}
+			item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
+			enc.BindTransientHover(item, uint64(i+1), 1, 0, base, hover, r, 400, 35)
+		}
+	})
 	var grid DirtyGrid
 	grid.Resize(2560, 1600)
-	bank.InstallSnapshot(snap)
-	bank.SetHoverTarget(snap, 100, 1)
+	bank.InstallMeta(meta, work)
+	testSetHoverTarget(bank, meta, 100, 1)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if i%60 == 0 {
-			bank.SetHoverTarget(snap, uint64(100+(i/60)%10), 1)
+			testSetHoverTarget(bank, meta, uint64(100+(i/60)%10), 1)
 		}
 		bank.StepAll(time.Millisecond*8, false)
-		bank.ApplyToScene(snap, &work, &grid)
+		bank.applyMetaToScene(meta, work, &grid, true)
 	}
 }
 
@@ -97,8 +95,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	defer r.Destroy()
 
 	surf := NewSurface(r, W, H, 1)
-	snap := buildRowsSnapshot(1, W, H, 3000, [4]float32{0.8, 0.4, 0.2, 1})
-	surf.CommitSnapshot(snap, 1)
+	commitRowsScene(surf, 1, W, H, 3000, [4]float32{0.8, 0.4, 0.2, 1}, nil)
 
 	now := time.Millisecond * 16
 	dt := time.Millisecond * 8
@@ -137,17 +134,17 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 
 	// 1. SingleCell_3000: mutate a single cell's color at 2560x1600 via L1 channel.
 	ch := surf.CreateChannel(ChanSpring, 0)
-	// Attach direct single-cell channel bind cleanly via new snapshot.
-	snap2 := buildRowsSnapshot(2, W, H, 3000, [4]float32{0.8, 0.4, 0.2, 1})
-	snap2.ChannelBinds = append(snap2.ChannelBinds, ChannelBind{
-		TargetKind: TargetParamColor,
-		Channel:    ch,
-		ItemSlot:   5,
-		FromColor:  [4]float32{0.1, 0.2, 0.3, 1},
-		ToColor:    [4]float32{0.9, 0.8, 0.2, 1},
-		Bounds:     geom.RectF{X: 520, Y: 20, W: 95, H: 22},
+	// Attach direct single-cell channel bind cleanly via new scene commit.
+	commitRowsScene(surf, 2, W, H, 3000, [4]float32{0.8, 0.4, 0.2, 1}, func(enc *Encoder) {
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetParamColor,
+			Channel:    ch,
+			ItemSlot:   5,
+			FromColor:  [4]float32{0.1, 0.2, 0.3, 1},
+			ToColor:    [4]float32{0.9, 0.8, 0.2, 1},
+			Bounds:     geom.RectF{X: 520, Y: 20, W: 95, H: 22},
+		})
 	})
-	surf.CommitSnapshot(snap2, 1)
 	_, _ = surf.StepFrame(dt, now)
 	now += dt
 	for range 10 {
@@ -190,19 +187,19 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	})
 
 	// 4. Studio3: 1500+ scene + active transform animation at 2560x1600.
-	snap3 := buildRowsSnapshot(3, W, H, 1500, [4]float32{0.7, 0.5, 0.9, 1})
 	animCh := surf.CreateChannel(ChanSpring, 0)
-	xfIdx := uint32(1)
-	snap3.Scene.Transforms = append(snap3.Scene.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, 1, false))
-	snap3.ChannelBinds = append(snap3.ChannelBinds, ChannelBind{
-		TargetKind:    TargetTransform2D,
-		Channel:       animCh,
-		TargetSlot:    xfIdx,
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
-		AxisX:         40,
-		Bounds:        geom.RectF{X: 0, Y: 0, W: 300, H: 100},
+	commitRowsScene(surf, 3, W, H, 1500, [4]float32{0.7, 0.5, 0.9, 1}, func(enc *Encoder) {
+		xfIdx := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			Channel:       animCh,
+			TargetSlot:    uint32(xfIdx),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+			AxisX:         40,
+			Bounds:        geom.RectF{X: 0, Y: 0, W: 300, H: 100},
+		})
+		enc.PopTransform()
 	})
-	surf.CommitSnapshot(snap3, 1)
 	_, _ = surf.StepFrame(dt, now)
 	now += dt
 	s3GPU, s3CPU, s3Enc := measureScenario("Studio3", 30, func(i int) {
@@ -256,30 +253,28 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 func BenchmarkChannelBank10kHoverChannel(b *testing.B) {
 	const count = 10000
 	bank := NewChannelBank()
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 1280, 800, 1, [4]float32{0, 0, 0, 1}, true)
-	for i := range count {
-		ch := bank.Create(ChanSpring, 0)
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetHoverChannel, NodeID: uint64(i + 1), NodeGen: 1, Channel: ch,
-			SpringStiffness: 380, SpringDamping: 32, SpringMass: 1,
-		})
-	}
-	work := snap.Scene
+	work, meta := testBuildScene(1, 1280, 800, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		for i := range count {
+			ch := bank.Create(ChanSpring, 0)
+			enc.BindChannel(ChannelBind{
+				TargetKind: TargetHoverChannel, NodeID: uint64(i + 1), NodeGen: 1, Channel: ch,
+				SpringStiffness: 380, SpringDamping: 32, SpringMass: 1,
+			})
+		}
+	})
 	var grid DirtyGrid
 	grid.Resize(1280, 800)
-	bank.InstallSnapshot(snap)
+	bank.InstallMeta(meta, work)
 	chain := [3]uint64{100, 50, 1}
-	bank.SetHoverChain(snap, chain[:])
+	bank.SetHoverChainMeta(meta, chain[:])
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		chain[0] = uint64(100 + (i%50)*3)
-		bank.SetHoverChain(snap, chain[:])
+		bank.SetHoverChainMeta(meta, chain[:])
 		bank.StepAll(8*time.Millisecond, false)
-		bank.ApplyToScene(snap, &work, &grid)
+		bank.applyMetaToScene(meta, work, &grid, true)
 	}
 }
 
@@ -288,26 +283,23 @@ func BenchmarkSurfacePublishAnchorSnap(b *testing.B) {
 	chAnchor := s.CreateChannel(ChanConst, 0)
 	chOther := s.CreateChannel(ChanConst, 0)
 
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	xfA := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, Channel: chAnchor, TargetSlot: uint32(xfA),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
-		Bounds: geom.RectF{X: 10, Y: 10, W: 80, H: 24},
+	testCommitSurface(s, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xfA := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, Channel: chAnchor, TargetSlot: uint32(xfA),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
+			Bounds: geom.RectF{X: 10, Y: 10, W: 80, H: 24},
+		})
+		enc.AddAnchor(101, geom.RectF{X: 10, Y: 10, W: 80, H: 24}, 0, true)
+		enc.PopTransform()
+		xfO := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, Channel: chOther, TargetSlot: uint32(xfO),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
+			Bounds: geom.RectF{X: 200, Y: 10, W: 80, H: 24},
+		})
+		enc.PopTransform()
 	})
-	enc.AddAnchor(101, geom.RectF{X: 10, Y: 10, W: 80, H: 24}, 0, true)
-	enc.PopTransform()
-	xfO := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, Channel: chOther, TargetSlot: uint32(xfO),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
-		Bounds: geom.RectF{X: 200, Y: 10, W: 80, H: 24},
-	})
-	enc.PopTransform()
-
-	s.CommitSnapshot(snap, 1)
 	s.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	b.ReportAllocs()

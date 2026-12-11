@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/client"
 	"github.com/ekesti/etch/internal/devhost/proto"
@@ -125,35 +126,23 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	m3d[13] = 30   // pan Y
 	t1 := scene.TransformGPUFromMat4(m3d, 1, true)
 
-	snap := rt.FrameSnapshot{
-		SnapGen: 1,
-		Scene: scene.GPUScene{
-			SnapGen:      1,
-			LayoutWidth:  320,
-			LayoutHeight: 200,
-			Scale:        1,
-			ClearColor:   [4]float32{0.05, 0.05, 0.05, 1},
-			Items: []scene.Item{
-				{
-					Geom:    [4]float32{10, 10, 140, 100},
-					Color0:  [4]float32{0.15, 0.78, 0.43, 1},
-					Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
-					ClipIdx: scene.ClipNone,
-					XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect),
-				},
-			},
-			Bounds: []scene.CullBounds{
-				{LX0: 10, LY0: 10, LX1: 150, LY1: 110, XFFlags: scene.PackXFFlags(1, 0)},
-			},
-			Params:     []scene.ParamEntry{{Color: [4]float32{0.15, 0.78, 0.43, 1}}},
-			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, 1, true), t1},
-			Clips:      []scene.ClipNode{{Rect: [4]float32{0, 0, 320, 200}, ParentIdx: scene.ClipNone}},
-			Spans:      []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
-		},
-		DevItemToNode: []uint64{777},
+	enc := rt.NewEncoder()
+	commitFrame := func(gen uint64, col [4]float32) {
+		txn := surf.BeginScene()
+		txn.Gen, txn.LayoutWidth, txn.LayoutHeight, txn.Scale, txn.ClearColor, txn.FullReplace = gen, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true
+		enc.BeginScene(txn, true)
+		enc.PushClipRect([4]float32{0, 0, 320, 200}, [4]float32{}, 0)
+		enc.PushLocalTransformMat4(m3d, true)
+		item := enc.FillRect(geom.RectF{X: 10, Y: 10, W: 140, H: 100}, [4]float32{}, col, 0, scene.KindRect, 0)
+		enc.TagDevItem(item.Slot, 777)
+		enc.PopTransform()
+		enc.PopClip()
+		enc.CommitSegment(1, 0, 0, true, false, nil)
+		enc.EndScene()
+		surf.CommitScene(txn)
 	}
 
-	rr.SetDevItemToNode(snap.DevItemToNode)
+	rr.SetDevItemToNode([]uint64{777})
 	rr.SetTelemetry(proto.FrameTelemetry{
 		GlyphRunCount:     2,
 		ActiveChannels:    3,
@@ -164,18 +153,13 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 			{ID: 1, Kind: 1, Active: true, Value: 60},
 		},
 	})
-	surf.CommitSnapshot(&snap, 1)
+	commitFrame(1, [4]float32{0.15, 0.78, 0.43, 1})
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #1 failed: rendered=%v err=%v", rendered, err)
 	}
 
 	// Render a 2nd frame to verify BufferAge > 0 & BufferAgeHits increment + multi-frame .etch-snap.
-	snap2 := snap
-	snap2.SnapGen = 2
-	snap2.Scene.SnapGen = 2
-	snap2.Scene.Items = append([]scene.Item(nil), snap.Scene.Items...)
-	snap2.Scene.Items[0].Color0[1] = 0.80
-	surf.CommitSnapshot(&snap2, 1)
+	commitFrame(2, [4]float32{0.15, 0.80, 0.43, 1})
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #2 failed: rendered=%v err=%v", rendered, err)
 	}
@@ -272,11 +256,11 @@ type dragSpySurface struct {
 }
 
 func (s *dragSpySurface) Size() (float64, float64, float64) { return s.w, s.h, s.sc }
-func (s *dragSpySurface) RefreshRate() float64             { return 60 }
-func (s *dragSpySurface) Caps() driver.HostCaps            { return 0 }
-func (s *dragSpySurface) Occluded() bool                   { return false }
-func (s *dragSpySurface) WideGamut() bool                  { return false }
-func (s *dragSpySurface) ShowsMaterial() bool              { return false }
+func (s *dragSpySurface) RefreshRate() float64              { return 60 }
+func (s *dragSpySurface) Caps() driver.HostCaps             { return 0 }
+func (s *dragSpySurface) Occluded() bool                    { return false }
+func (s *dragSpySurface) WideGamut() bool                   { return false }
+func (s *dragSpySurface) ShowsMaterial() bool               { return false }
 
 type dragSpyWindow struct {
 	driver.Window
@@ -285,12 +269,12 @@ type dragSpyWindow struct {
 	titleDbls  atomic.Int32
 }
 
-func (w *dragSpyWindow) Surface() driver.Surface  { return w.surf }
-func (w *dragSpyWindow) StartDrag()             { w.startDrags.Add(1) }
-func (w *dragSpyWindow) TitleBarDoubleClicked() { w.titleDbls.Add(1) }
-func (w *dragSpyWindow) Close()                 {}
-func (w *dragSpyWindow) SetTitle(string)        {}
-func (w *dragSpyWindow) Bounds() driver.Rect    { return driver.Rect{} }
+func (w *dragSpyWindow) Surface() driver.Surface { return w.surf }
+func (w *dragSpyWindow) StartDrag()              { w.startDrags.Add(1) }
+func (w *dragSpyWindow) TitleBarDoubleClicked()  { w.titleDbls.Add(1) }
+func (w *dragSpyWindow) Close()                  {}
+func (w *dragSpyWindow) SetTitle(string)         {}
+func (w *dragSpyWindow) Bounds() driver.Rect     { return driver.Rect{} }
 func (w *dragSpyWindow) ContentBounds() driver.Rect {
 	return driver.Rect{}
 }

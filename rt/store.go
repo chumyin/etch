@@ -488,33 +488,21 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 			st.sharedClips, txn.Clips = txn.Clips, st.sharedClips[:0]
 		}
 		if sharedInPlace {
-			hasNodes := len(st.sharedXFNodes) == len(st.sharedXFs)
 			for i, xf := range st.sharedXFs {
-				node := TransformNodeFromGPU(xf, false)
-				if hasNodes {
-					node = st.sharedXFNodes[i]
-				}
+				node := st.sharedXFNodeAt(i)
 				if work.Transforms[i] != xf || meta.TransformNodes[i] != node {
 					work.Transforms[i] = xf
 					meta.TransformNodes[i] = node
 					work.MarkPoolDirty(scene.DirtyTrackTransforms, uint32(i), 1)
 				}
 			}
-			hasAxisClip := false
 			for i, cl := range st.sharedClips {
 				if work.Clips[i] != cl {
 					work.Clips[i] = cl
 					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(i), 1)
 				}
-				if cl.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
-					hasAxisClip = true
-				}
 			}
-			if hasAxisClip {
-				work.SceneFlags |= scene.SceneFlagHasAxisRectClips
-			} else {
-				work.SceneFlags &^= scene.SceneFlagHasAxisRectClips
-			}
+			syncAxisRectClipFlag(work)
 		}
 	} else if txn.FullReplace {
 		st.sharedXFs = st.sharedXFs[:0]
@@ -593,7 +581,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	for _, id := range txn.Deletes {
 		if seg := st.byID[id]; seg != nil {
 			if !txn.FullDamage && txn.HasExplicitDamage && seg.inOrder {
-				st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
+				st.recordRangeDamage(work, seg.itemStart, seg.itemEnd, true)
 			}
 			delete(st.byID, id)
 			st.freeSeg(seg)
@@ -725,26 +713,11 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		}
 		explicitLocalDmg := !txn.FullReplace && txn.HasExplicitDamage && !txn.FullDamage
 		if sharedInPlace && explicitLocalDmg {
-			for _, id := range st.order[:prefixLen] {
-				if seg := st.byID[id]; seg != nil && seg.sharedMoved {
-					st.recordSharedXFNewDamage(work, seg)
-				}
-			}
+			st.flushSharedMovedDamage(work, st.order[:prefixLen], true)
 		}
 		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, txn.Gen, work, meta, hitIdx, access, explicitLocalDmg, txn.HasAccessFocus, accumulate)
 		if sharedInPlace && prefixLen > 0 {
-			hasAxisClip := false
-			for i := range work.Clips {
-				if work.Clips[i].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
-					hasAxisClip = true
-					break
-				}
-			}
-			if hasAxisClip {
-				work.SceneFlags |= scene.SceneFlagHasAxisRectClips
-			} else {
-				work.SceneFlags &^= scene.SceneFlagHasAxisRectClips
-			}
+			syncAxisRectClipFlag(work)
 		}
 		st.applyTxnDirty(dirty, txn, true)
 		st.recordStagedLocalDamage(txn)
@@ -758,15 +731,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		return res
 	}
 	if sharedInPlace {
-		explicitLocalDmg := !txn.FullDamage && txn.HasExplicitDamage
-		for _, id := range st.order {
-			if seg := st.byID[id]; seg != nil && seg.sharedMoved {
-				if explicitLocalDmg {
-					st.recordSharedXFNewDamage(work, seg)
-				}
-				seg.sharedMoved = false
-			}
-		}
+		st.flushSharedMovedDamage(work, st.order, !txn.FullDamage && txn.HasExplicitDamage)
 	}
 	st.clearTxnSegFlags(txn, false)
 
@@ -786,10 +751,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	dropsChanged = false
 	bindsChanged = sharedInPlace
 	if txn.HasOSLayers {
-		work.CompositorLayers = append(work.CompositorLayers[:0], st.compositorLayers...)
-		work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
-		meta.OverlayGeos = append(meta.OverlayGeos[:0], st.overlayGeos...)
-		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
+		st.syncOSLayers(work, meta)
 	}
 	if txn.HasAccessFocus && meta.AccessFocus != st.accessFocus {
 		meta.AccessFocus = st.accessFocus
@@ -852,6 +814,41 @@ func (st *SceneStore) clearTxnSegFlags(txn *SceneTxn, clearOrderFlags bool) {
 				seg.sharedMoved = false
 				seg.wasInOrderBefore = false
 			}
+		}
+	}
+}
+
+func (st *SceneStore) sharedXFNodeAt(i int) TransformNode {
+	if len(st.sharedXFNodes) == len(st.sharedXFs) {
+		return st.sharedXFNodes[i]
+	}
+	return TransformNodeFromGPU(st.sharedXFs[i], false)
+}
+
+func (st *SceneStore) syncOSLayers(work *scene.GPUScene, meta *SceneMeta) {
+	work.CompositorLayers = append(work.CompositorLayers[:0], st.compositorLayers...)
+	work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
+	meta.OverlayGeos = append(meta.OverlayGeos[:0], st.overlayGeos...)
+	meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
+}
+
+func syncAxisRectClipFlag(work *scene.GPUScene) {
+	for i := range work.Clips {
+		if work.Clips[i].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+			work.SceneFlags |= scene.SceneFlagHasAxisRectClips
+			return
+		}
+	}
+	work.SceneFlags &^= scene.SceneFlagHasAxisRectClips
+}
+
+func (st *SceneStore) flushSharedMovedDamage(work *scene.GPUScene, ids []SegmentID, recordDmg bool) {
+	for _, id := range ids {
+		if seg := st.byID[id]; seg != nil && seg.sharedMoved {
+			if recordDmg {
+				st.recordSharedSegDamage(work, seg, false)
+			}
+			seg.sharedMoved = false
 		}
 	}
 }

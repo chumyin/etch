@@ -82,21 +82,8 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	hdr := v.hdr(id)
 	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
-		if hdr.isAlive() && hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
-			if ss := &v.scopes[hdr.OwnedScope]; ss.segHasBounds {
-				if !ws.txn.FullDamage {
-					ws.txn.DamageRects = append(ws.txn.DamageRects, ss.segBounds)
-				}
-				ss.segHasBounds, ss.seg.valid = false, false
-			}
-		} else if hdr.isAlive() && hdr.Kind == nodeText && hdr.TextIdx != 0 {
-			if tx := v.nodeText(id); tx != nil && tx.seg.valid {
-				tx.seg.valid = false
-			}
-		} else if hdr.isAlive() && hdr.Kind == nodeBox {
-			if ds := v.draws[id]; ds != nil && ds.seg.valid {
-				ds.seg.valid = false
-			}
+		if hdr.isAlive() {
+			v.invalidateNodeRetainedSeg(id, ws)
 		}
 		return false
 	}

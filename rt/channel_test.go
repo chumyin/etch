@@ -119,29 +119,26 @@ func TestChannelBankImmediateReleaseRecycleAndABA(t *testing.T) {
 func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 	const rows = 50000
 	bank := NewChannelBank()
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
-
 	base := [4]float32{0.1, 0.1, 0.1, 1}
 	hover := [4]float32{0.3, 0.6, 0.9, 1}
-	for i := range rows {
-		y := float64(i * 24)
-		r := geom.RectF{X: 0, Y: y, W: 400, H: 22}
-		item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
-		enc.BindTransientHover(item, uint64(i+1), 1, 0, base, hover, r, 400, 35)
-	}
-	work := snap.Scene
+	work, meta := testBuildScene(1, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		for i := range rows {
+			y := float64(i * 24)
+			r := geom.RectF{X: 0, Y: y, W: 400, H: 22}
+			item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
+			enc.BindTransientHover(item, uint64(i+1), 1, 0, base, hover, r, 400, 35)
+		}
+	})
 	grid := &DirtyGrid{}
 	grid.Resize(1280, 800)
 
-	bank.InstallSnapshot(snap)
+	bank.InstallMeta(meta, work)
 	if bank.ActiveHoverLeases != 0 {
 		t.Fatalf("idle hover leases = %d, want 0", bank.ActiveHoverLeases)
 	}
 
 	// Hover row #42.
-	if !bank.SetHoverTarget(snap, 43, 1) {
+	if !testSetHoverTarget(bank, meta, 43, 1) {
 		t.Fatalf("expected hover target activation")
 	}
 	if bank.ActiveHoverLeases != 1 {
@@ -149,7 +146,7 @@ func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 	}
 	for range 30 {
 		bank.StepAll(time.Millisecond*8, false)
-		mut, _ := bank.ApplyToScene(snap, &work, grid)
+		mut, _ := bank.applyMetaToScene(meta, work, grid, true)
 		if mut > 1 {
 			t.Fatalf("unexpected broad mutation count %d for single hovered row", mut)
 		}
@@ -159,10 +156,10 @@ func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 	}
 
 	// Unhover and settle back -> lease param retires after 3 frames.
-	bank.SetHoverTarget(snap, 0, 0)
+	testSetHoverTarget(bank, meta, 0, 0)
 	for range 120 {
 		active := bank.StepAll(time.Millisecond*8, false)
-		bank.ApplyToScene(snap, &work, grid)
+		bank.applyMetaToScene(meta, work, grid, true)
 		if !active && bank.ActiveHoverLeases == 0 {
 			break
 		}
@@ -174,26 +171,24 @@ func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 
 func TestTransientHoverInstantSnap(t *testing.T) {
 	bank := NewChannelBank()
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
 	base := [4]float32{0.1, 0.1, 0.1, 1}
 	hover := [4]float32{0.2, 0.4, 0.9, 1}
-	r := geom.RectF{X: 0, Y: 0, W: 400, H: 22}
-	item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
-	enc.BindTransientHover(item, 43, 1, 0, base, hover, r, 0, 0)
-	work := snap.Scene
+	work, meta := testBuildScene(1, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		r := geom.RectF{X: 0, Y: 0, W: 400, H: 22}
+		item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
+		enc.BindTransientHover(item, 43, 1, 0, base, hover, r, 0, 0)
+	})
 	grid := &DirtyGrid{}
 	grid.Resize(1280, 800)
 
-	bank.InstallSnapshot(snap)
-	if !bank.SetHoverTarget(snap, 43, 1) {
+	bank.InstallMeta(meta, work)
+	if !testSetHoverTarget(bank, meta, 43, 1) {
 		t.Fatalf("expected instant hover target activation")
 	}
 	if active := bank.StepAll(time.Millisecond*8, false); active {
 		t.Fatalf("expected instant hover snap to require zero ongoing spring steps")
 	}
-	mut, _ := bank.ApplyToScene(snap, &work, grid)
+	mut, _ := bank.applyMetaToScene(meta, work, grid, true)
 	if mut != 1 {
 		t.Fatalf("expected 1 mutation on instant hover, got %d", mut)
 	}
@@ -201,13 +196,13 @@ func TestTransientHoverInstantSnap(t *testing.T) {
 		t.Fatalf("expected immediate snap to %v, got %v", hover, work.Items[0].Color0)
 	}
 
-	if !bank.SetHoverTarget(snap, 0, 0) {
+	if !testSetHoverTarget(bank, meta, 0, 0) {
 		t.Fatalf("expected unhover activation")
 	}
 	if active := bank.StepAll(time.Millisecond*8, false); active {
 		t.Fatalf("expected instant unhover snap to settle immediately")
 	}
-	mut, _ = bank.ApplyToScene(snap, &work, grid)
+	mut, _ = bank.applyMetaToScene(meta, work, grid, true)
 	if mut != 1 {
 		t.Fatalf("expected 1 mutation on instant unhover, got %d", mut)
 	}
@@ -222,23 +217,22 @@ func TestTransientHoverInstantSnap(t *testing.T) {
 func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 	bank := NewChannelBank()
 	scaleCh := bank.Create(ChanConst, 0)
-	enc := NewEncoder()
-	s1 := &FrameSnapshot{}
-	enc.Begin(s1, 1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
-	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10.3, 20}, true)
-	enc.BindChannel(ChannelBind{
-		TargetKind:    TargetTransform2D,
-		Channel:       scaleCh,
-		TargetSlot:    uint32(xf),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10.3, 20},
-		HasScale:      true,
-		ScaleBase:     2.0,
-		ScaleSpan:     1.0,
-		FLIPKey:       99,
-		Bounds:        geom.RectF{X: 10, Y: 20, W: 100, H: 40},
+	var xf uint16
+	work, m1 := testBuildScene(1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10.3, 20}, true)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			Channel:       scaleCh,
+			TargetSlot:    uint32(xf),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 10.3, 20},
+			HasScale:      true,
+			ScaleBase:     2.0,
+			ScaleSpan:     1.0,
+			FLIPKey:       99,
+			Bounds:        geom.RectF{X: 10, Y: 20, W: 100, H: 40},
+		})
 	})
-	work := s1.Scene
-	bank.ApplyToScene(s1, &work, nil)
+	bank.applyMetaToScene(m1, work, nil, true)
 	if got := work.Transforms[xf].H[0][0]; got != 2.0 {
 		t.Fatalf("initial scale = %v, want 2.0", got)
 	}
@@ -247,14 +241,14 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 	}
 	// Dynamic scale updates smoothly to exact live value without quantized hysteresis lock.
 	bank.Set(scaleCh, 0.4)
-	bank.ApplyToScene(s1, &work, nil)
+	bank.applyMetaToScene(m1, work, nil, true)
 	if got := work.Transforms[xf].H[0][0]; math.Abs(float64(got-2.4)) > 1e-4 {
 		t.Fatalf("smooth scale = %v, want 2.4", got)
 	}
 	// During an active spring animation on the channel, SnapText suppresses pixel snapping until settled.
 	bank.Animate(scaleCh, 1.0, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1}})
 	bank.StepAll(time.Millisecond*4, false)
-	bank.ApplyToScene(s1, &work, nil)
+	bank.applyMetaToScene(m1, work, nil, true)
 	if tx := work.Transforms[xf].H[0][3]; math.Abs(float64(tx-10.3)) > 1e-4 {
 		t.Fatalf("animating unsnapped tx = %v, want 10.3", tx)
 	}
@@ -263,7 +257,7 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 			break
 		}
 	}
-	bank.ApplyToScene(s1, &work, nil)
+	bank.applyMetaToScene(m1, work, nil, true)
 	if got := work.Transforms[xf].H[0][0]; math.Abs(float64(got-3.0)) > 1e-2 {
 		t.Fatalf("settled scale = %v, want 3.0", got)
 	}
@@ -271,42 +265,42 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 		t.Fatalf("re-settled snapped tx = %v, want 10.5", tx)
 	}
 
-	// Publish second snapshot moving FLIPKey=99 from X=10 -> X=210.
-	s2 := &FrameSnapshot{}
-	enc.Begin(s2, 2, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
-	xf2 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 20}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind:    TargetTransform2D,
-		TargetSlot:    uint32(xf2),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 20},
-		FLIPKey:       99,
-		Bounds:        geom.RectF{X: 210, Y: 20, W: 100, H: 40},
+	// Publish second scene moving FLIPKey=99 from X=10 -> X=210.
+	var xf2 uint16
+	work2, m2 := testBuildScene(2, 800, 600, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf2 = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 20}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(xf2),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 20},
+			FLIPKey:       99,
+			Bounds:        geom.RectF{X: 210, Y: 20, W: 100, H: 40},
+		})
 	})
-	work2 := s2.Scene
-	bank.InstallSnapshot(s2)
+	bank.InstallMeta(m2, work2)
 	if len(bank.flips) != 1 {
 		t.Fatalf("expected 1 FLIP transition, got %d", len(bank.flips))
 	}
-	mut, _ := bank.ApplyToScene(s2, &work2, nil)
+	mut, _ := bank.applyMetaToScene(m2, work2, nil, true)
 	if mut == 0 || work2.Transforms[xf2].H[0][3] >= 200 {
 		t.Fatalf("expected L1 FLIP offset pulling X back toward 10, got tx=%v", work2.Transforms[xf2].H[0][3])
 	}
 
-	// Third snapshot with custom SpringSpec (Instant: true) suppresses FLIP spawn while updating flipPrev.
-	s3 := &FrameSnapshot{}
-	enc.Begin(s3, 3, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
-	xf3 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 350, 20}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind:    TargetTransform2D,
-		TargetSlot:    uint32(xf3),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 350, 20},
-		FLIPKey:       99,
-		FLIPInstant:   true,
-		HasFLIPSpec:   true,
-		Bounds:        geom.RectF{X: 350, Y: 20, W: 100, H: 40},
+	// Third scene with custom SpringSpec (Instant: true) suppresses FLIP spawn while updating flipPrev.
+	work3, m3 := testBuildScene(3, 800, 600, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf3 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 350, 20}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(xf3),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 350, 20},
+			FLIPKey:       99,
+			FLIPInstant:   true,
+			HasFLIPSpec:   true,
+			Bounds:        geom.RectF{X: 350, Y: 20, W: 100, H: 40},
+		})
 	})
 	bank.flips = bank.flips[:0]
-	bank.InstallSnapshot(s3)
+	bank.InstallMeta(m3, work3)
 	if len(bank.flips) != 0 {
 		t.Fatalf("expected 0 FLIP transitions when FLIPInstant=true, got %d", len(bank.flips))
 	}
@@ -358,15 +352,12 @@ func TestDirtyGridCoalesceAndBufferAgeRing(t *testing.T) {
 
 func TestSurfaceCadenceAmbientSkipsIdleTicks(t *testing.T) {
 	s := NewSurface(nil, 800, 600, 1)
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := s.CreateChannel(ChanTween, 0)
 	s.AnimateChannel(ch, 1, AnimSpec{
 		Kind:  ChanTween,
 		Tween: motion.TweenSpec{Duration: 1200 * time.Millisecond, Repeat: -1, Cadence: motion.CadenceAmbient, CurveKind: motion.CurveCosine},
 	})
-	s.CommitSnapshot(snap, 1)
+	testCommitSurface(s, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
 
 	const dt = 8333 * time.Microsecond
 	renderedCount := 0
@@ -419,44 +410,40 @@ func TestNestedParentXFCompositionScrollFLIPAndDynamicChild(t *testing.T) {
 	scrollCh := bank.Create(ChanScroll, 0)
 	bank.ConfigureScroll(scrollCh, motion.ScrollSpec{MaxOffset: 500, ViewportSize: 200})
 
-	build := func(gen uint64, childX float32) *FrameSnapshot {
-		enc := NewEncoder()
-		snap := &FrameSnapshot{}
-		enc.Begin(snap, gen, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-		scrollXF := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			ChannelY:      scrollCh,
-			TargetSlot:    uint32(scrollXF),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
-			AxisY:         -1,
-			Bounds:        geom.RectF{W: 400, H: 300},
+	build := func(gen uint64, childX float32) (*scene.GPUScene, *SceneMeta) {
+		return testBuildScene(gen, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			scrollXF := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				ChannelY:      scrollCh,
+				TargetSlot:    uint32(scrollXF),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+				AxisY:         -1,
+				Bounds:        geom.RectF{W: 400, H: 300},
+			})
+			childXF := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, childX, 20}, false)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				TargetSlot:    uint32(childXF),
+				ParentXF:      scrollXF,
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, childX, 20},
+				FLIPKey:       777,
+				Bounds:        geom.RectF{X: float64(childX), Y: 20, W: 80, H: 30},
+			})
+			enc.PopTransform()
+			enc.PopTransform()
 		})
-		childXF := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, childX, 20}, false)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			TargetSlot:    uint32(childXF),
-			ParentXF:      scrollXF,
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, childX, 20},
-			FLIPKey:       777,
-			Bounds:        geom.RectF{X: float64(childX), Y: 20, W: 80, H: 30},
-		})
-		enc.PopTransform()
-		enc.PopTransform()
-		return snap
 	}
 
-	s1 := build(1, 10)
-	w1 := s1.Scene
-	bank.InstallSnapshot(s1)
-	bank.ApplyToScene(s1, &w1, nil)
+	w1, m1 := build(1, 10)
+	bank.InstallMeta(m1, w1)
+	bank.applyMetaToScene(m1, w1, nil, true)
 
 	bank.Set(scrollCh, 35)
-	s2 := build(2, 110)
-	w2 := s2.Scene
-	bank.InstallSnapshot(s2)
+	w2, m2 := build(2, 110)
+	bank.InstallMeta(m2, w2)
 	bank.StepAll(16*time.Millisecond, false)
-	bank.ApplyToScene(s2, &w2, nil)
+	bank.applyMetaToScene(m2, w2, nil, true)
 	got := w2.Transforms[2]
 	if got.H[0][3] >= 109.5 || got.H[1][3] != -15 {
 		t.Fatalf("composed child transform = (%v, %v), want X < 109.5 (FLIP pulled left) and Y == -15 (20 - 35 scroll)", got.H[0][3], got.H[1][3])
@@ -465,34 +452,32 @@ func TestNestedParentXFCompositionScrollFLIPAndDynamicChild(t *testing.T) {
 
 func TestActiveFLIPRemapsAndGuardsTargetSlotZero(t *testing.T) {
 	bank := NewChannelBank()
-	enc := NewEncoder()
 
-	s1 := &FrameSnapshot{}
-	enc.Begin(s1, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-	xf1 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf1), BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 10, Y: 10, W: 40, H: 20}})
-	w1 := s1.Scene
-	bank.InstallSnapshot(s1)
-	bank.ApplyToScene(s1, &w1, nil)
+	w1, m1 := testBuildScene(1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf1 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf1), BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 10, Y: 10, W: 40, H: 20}})
+	})
+	bank.InstallMeta(m1, w1)
+	bank.applyMetaToScene(m1, w1, nil, true)
 
-	s2 := &FrameSnapshot{}
-	enc.Begin(s2, 2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-	xf2 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 10}, false)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf2), BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 210, Y: 10, W: 40, H: 20}})
-	bank.InstallSnapshot(s2)
+	w2, m2 := testBuildScene(2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf2 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 10}, false)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf2), BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 210, Y: 10, W: 40, H: 20}})
+	})
+	bank.InstallMeta(m2, w2)
 
-	// Snapshot 3 replaces bind index 0 with TargetHoverChannel (TargetSlot=0) and moves FLIPKey 55 to bind index 1 (xfIdx=2).
-	s3 := &FrameSnapshot{}
-	enc.Begin(s3, 3, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-	enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 99, TargetSlot: 0})
-	_ = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
-	xf3 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 10}, false)
-	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf3), BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 210, Y: 10, W: 40, H: 20}})
-	w3 := s3.Scene
+	// Scene 3 replaces bind index 0 with TargetHoverChannel (TargetSlot=0) and moves FLIPKey 55 to bind index 1 (xfIdx=2).
+	var xf3 uint16
+	w3, m3 := testBuildScene(3, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 99, TargetSlot: 0})
+		_ = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+		xf3 = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 10}, false)
+		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf3), BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 210, Y: 10, W: 40, H: 20}})
+	})
 	ident := w3.Transforms[0]
-	bank.InstallSnapshot(s3)
+	bank.InstallMeta(m3, w3)
 	bank.StepAll(16*time.Millisecond, false)
-	bank.ApplyToScene(s3, &w3, nil)
+	bank.applyMetaToScene(m3, w3, nil, true)
 
 	if w3.Transforms[0] != ident || w3.Transforms[0].FrontFacing == 0 {
 		t.Fatalf("work.Transforms[0] corrupted after ChannelBinds reorder: %+v != %+v", w3.Transforms[0], ident)
@@ -519,25 +504,22 @@ func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
 	s.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, 0)
 	chY := s.CreateChannel(ChanConst, 0)
 
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind:    TargetTransform2D,
-		ChannelY:      chY,
-		TargetSlot:    uint32(xf),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
-		AxisY:         1,
-		Bounds:        geom.RectF{X: 10, Y: 20, W: 80, H: 30},
+	testCommitSurface(s, 1, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			ChannelY:      chY,
+			TargetSlot:    uint32(xf),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+			AxisY:         1,
+			Bounds:        geom.RectF{X: 10, Y: 20, W: 80, H: 30},
+		})
+		enc.AddHit(hit.Region{NodeID: 42, Gen: 1, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}, Flags: hit.FlagPressable, HasHandler: true})
+		enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Label: "Btn", Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}})
+		// Non-hit plain text AccessNode under the same transform must also track live L1 bounds.
+		enc.AddAccessNode(input.AccessNode{ID: 43, Role: input.RoleText, Label: "Txt", Bounds: geom.RectF{X: 15, Y: 25, W: 40, H: 16}})
+		enc.PopTransform()
 	})
-	enc.AddHit(hit.Region{NodeID: 42, Gen: 1, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}, Flags: hit.FlagPressable, HasHandler: true})
-	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Label: "Btn", Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}})
-	// Non-hit plain text AccessNode under the same transform must also track live L1 bounds.
-	enc.AddAccessNode(input.AccessNode{ID: 43, Role: input.RoleText, Label: "Txt", Bounds: geom.RectF{X: 15, Y: 25, W: 40, H: 16}})
-	enc.PopTransform()
-
-	s.CommitSnapshot(snap, 1)
 	if _, err := s.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
@@ -571,46 +553,44 @@ func TestChannelBankPerXFDirtyAndHoverChannelO1(t *testing.T) {
 	chH1 := bank.Create(ChanConst, 0)
 	chH2 := bank.Create(ChanConst, 0)
 
-	enc := NewEncoder()
-	snap := &FrameSnapshot{}
-	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	var xfA, xfB, xfBChild uint16
+	work, meta := testBuildScene(1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		xfA = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, Channel: chA, TargetSlot: uint32(xfA),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
+			Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50},
+		})
+		enc.PopTransform()
 
-	xfA := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, Channel: chA, TargetSlot: uint32(xfA),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
-		Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50},
+		xfB = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 100, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, Channel: chB, TargetSlot: uint32(xfB),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 100, 0}, AxisX: 1,
+			Bounds: geom.RectF{X: 100, Y: 0, W: 50, H: 50},
+		})
+		xfBChild = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 110, 20}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetTransform2D, ParentXF: xfB, TargetSlot: uint32(xfBChild),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 20},
+			Bounds:        geom.RectF{X: 110, Y: 20, W: 20, H: 20},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
+
+		enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 501, Channel: chH1})
+		enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 502, Channel: chH2})
 	})
-	enc.PopTransform()
 
-	xfB := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 100, 0}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, Channel: chB, TargetSlot: uint32(xfB),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 100, 0}, AxisX: 1,
-		Bounds: geom.RectF{X: 100, Y: 0, W: 50, H: 50},
-	})
-	xfBChild := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 110, 20}, false)
-	enc.BindChannel(ChannelBind{
-		TargetKind: TargetTransform2D, ParentXF: xfB, TargetSlot: uint32(xfBChild),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 20},
-		Bounds: geom.RectF{X: 110, Y: 20, W: 20, H: 20},
-	})
-	enc.PopTransform()
-	enc.PopTransform()
-
-	enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 501, Channel: chH1})
-	enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 502, Channel: chH2})
-
-	work := snap.Scene
 	var grid DirtyGrid
 	grid.Resize(800, 600)
-	bank.InstallSnapshot(snap)
-	bank.ApplyToScene(snap, &work, &grid)
+	bank.InstallMeta(meta, work)
+	bank.applyMetaToScene(meta, work, &grid, true)
 
 	// Mutating xfA only must NOT mark xfB or xfBChild dirty.
 	bank.Set(chA, 40)
 	bank.StepAll(16*time.Millisecond, false)
-	bank.ApplyToScene(snap, &work, &grid)
+	bank.applyMetaToScene(meta, work, &grid, true)
 	if !bank.XFWasMutated(xfA) || bank.XFWasMutated(xfB) || bank.XFWasMutated(xfBChild) {
 		t.Fatalf("XFWasMutated mismatch on chA move: A=%v B=%v child=%v", bank.XFWasMutated(xfA), bank.XFWasMutated(xfB), bank.XFWasMutated(xfBChild))
 	}
@@ -618,7 +598,7 @@ func TestChannelBankPerXFDirtyAndHoverChannelO1(t *testing.T) {
 	// Mutating xfB must propagate to xfBChild and mark both dirty.
 	bank.Set(chB, 25)
 	bank.StepAll(16*time.Millisecond, false)
-	bank.ApplyToScene(snap, &work, &grid)
+	bank.applyMetaToScene(meta, work, &grid, true)
 	if !bank.XFWasMutated(xfB) || !bank.XFWasMutated(xfBChild) {
 		t.Fatalf("expected xfBChild to inherit xfB dirty propagation: B=%v child=%v", bank.XFWasMutated(xfB), bank.XFWasMutated(xfBChild))
 	}
@@ -627,17 +607,17 @@ func TestChannelBankPerXFDirtyAndHoverChannelO1(t *testing.T) {
 	}
 
 	// O(1) indexed hover channels: hover chain {502, 501} activates both, switching to {501} clears 502.
-	bank.SetHoverChain(snap, []uint64{502, 501})
+	bank.SetHoverChainMeta(meta, []uint64{502, 501})
 	v1, _ := bank.Value(chH1)
 	v2, _ := bank.Value(chH2)
 	if v1 != 1 || v2 != 1 {
-		t.Fatalf("SetHoverChain({502,501}) -> v1=%v v2=%v, want 1, 1", v1, v2)
+		t.Fatalf("SetHoverChainMeta({502,501}) -> v1=%v v2=%v, want 1, 1", v1, v2)
 	}
-	bank.SetHoverChain(snap, []uint64{501})
+	bank.SetHoverChainMeta(meta, []uint64{501})
 	v1, _ = bank.Value(chH1)
 	v2, _ = bank.Value(chH2)
 	if v1 != 1 || v2 != 0 {
-		t.Fatalf("SetHoverChain({501}) -> v1=%v v2=%v, want 1, 0", v1, v2)
+		t.Fatalf("SetHoverChainMeta({501}) -> v1=%v v2=%v, want 1, 0", v1, v2)
 	}
 }
 
@@ -708,39 +688,36 @@ func TestSurfaceZeroSizeResizeQueriesSurfaceAndPreservesBounds(t *testing.T) {
 }
 
 func TestInstantPreAppliedTransformEmitsOldAndNewDamage(t *testing.T) {
-	enc := NewEncoder()
 	bank := NewChannelBank()
 	_ = bank.Create(ChanConst, 0)
 
-	buildAt := func(gen uint64, tx, ty float32) (*FrameSnapshot, *scene.GPUScene) {
-		var s FrameSnapshot
-		enc.Begin(&s, gen, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-		xf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, tx, ty}, false)
-		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 40, H: 20}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, scene.BucketUnified)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			NodeID:        77,
-			NodeGen:       1,
-			TargetSlot:    uint32(xf),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, tx, ty},
-			Bounds:        geom.RectF{X: 10, Y: 10, W: 40, H: 20},
+	buildAt := func(gen uint64, tx, ty float32) (*scene.GPUScene, *SceneMeta) {
+		return testBuildScene(gen, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			xf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, tx, ty}, false)
+			enc.FillRect(geom.RectF{X: 10, Y: 10, W: 40, H: 20}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, scene.BucketUnified)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				NodeID:        77,
+				NodeGen:       1,
+				TargetSlot:    uint32(xf),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, tx, ty},
+				Bounds:        geom.RectF{X: 10, Y: 10, W: 40, H: 20},
+			})
+			enc.PopTransform()
 		})
-		enc.PopTransform()
-		ws := s.Scene
-		return &s, &ws
 	}
 
-	snap1, work1 := buildAt(1, 0, 0)
-	bank.ApplyToScene(snap1, work1, nil)
+	work1, meta1 := buildAt(1, 0, 0)
+	bank.applyMetaToScene(meta1, work1, nil, true)
 
 	// Frame 2 pre-applies moved transform directly in BaseTransform (work.Transforms == xfGPU),
 	// simulating Instant drag updates (e.g. EdgeDock) where L2 already wrote the moved transform.
-	snap2, work2 := buildAt(2, 150, 80)
+	work2, meta2 := buildAt(2, 150, 80)
 	var grid DirtyGrid
 	grid.Resize(400, 300)
 	grid.MarkFull()
 	grid.CommitAndResolve(1, nil)
-	_, dmg := bank.ApplyToScene(snap2, work2, &grid)
+	_, dmg := bank.applyMetaToScene(meta2, work2, &grid, true)
 	if dmg.W <= 0 || dmg.H <= 0 {
 		t.Fatalf("expected non-empty damage for pre-applied instant transform move, got %+v", dmg)
 	}
@@ -763,23 +740,22 @@ func TestChildScrollTransformPreservesParentSubpixelAnimation(t *testing.T) {
 	scrollCh := bank.Create(ChanScroll, 0)
 	bank.Set(scrollCh, 12.0)
 
-	snap := &FrameSnapshot{}
-	var enc Encoder
-	enc.Begin(snap, 1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
-	parXF := enc.PushLocalTransform2D(scene.Transform2D{0.97, 0, 0, 0.97, 10.23, 20.17}, false)
-	childXF := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
-	enc.BindChannel(ChannelBind{
-		TargetKind:    TargetTransform2D,
-		ChannelY:      scrollCh,
-		TargetSlot:    uint32(childXF),
-		ParentXF:      parXF,
-		BaseTransform: scene.IdentityTransform(),
-		AxisY:         -1,
-		Bounds:        geom.RectF{X: 0, Y: 0, W: 400, H: 300},
+	var childXF uint16
+	work, meta := testBuildScene(1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		parXF := enc.PushLocalTransform2D(scene.Transform2D{0.97, 0, 0, 0.97, 10.23, 20.17}, false)
+		childXF = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			ChannelY:      scrollCh,
+			TargetSlot:    uint32(childXF),
+			ParentXF:      parXF,
+			BaseTransform: scene.IdentityTransform(),
+			AxisY:         -1,
+			Bounds:        geom.RectF{X: 0, Y: 0, W: 400, H: 300},
+		})
 	})
 
-	work := snap.Scene
-	bank.ApplyToScene(snap, &work, nil)
+	bank.applyMetaToScene(meta, work, nil, true)
 
 	gotTX := work.Transforms[childXF].H[0][3]
 	gotTY := work.Transforms[childXF].H[1][3]
@@ -792,55 +768,53 @@ func TestChildScrollTransformPreservesParentSubpixelAnimation(t *testing.T) {
 
 func TestSimultaneousFLIPsDescendingSlotOrderNoAliasing(t *testing.T) {
 	bank := NewChannelBank()
-	enc := NewEncoder()
 
-	build := func(gen uint64, x1, y1, x2, y2, x3, y3 float32) (*FrameSnapshot, uint16, uint16, uint16) {
-		s := &FrameSnapshot{}
-		enc.Begin(s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-		xf1 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x1, y1}, false)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			TargetSlot:    uint32(xf1),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, x1, y1},
-			FLIPKey:       101,
-			Bounds:        geom.RectF{X: float64(x1), Y: float64(y1), W: 40, H: 20},
-		})
-		enc.PopTransform()
+	build := func(gen uint64, x1, y1, x2, y2, x3, y3 float32) (*scene.GPUScene, *SceneMeta, uint16, uint16, uint16) {
+		var xf1, xf2, xf3 uint16
+		w, m := testBuildScene(gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			xf1 = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x1, y1}, false)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				TargetSlot:    uint32(xf1),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, x1, y1},
+				FLIPKey:       101,
+				Bounds:        geom.RectF{X: float64(x1), Y: float64(y1), W: 40, H: 20},
+			})
+			enc.PopTransform()
 
-		xf2 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x2, y2}, false)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			TargetSlot:    uint32(xf2),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, x2, y2},
-			FLIPKey:       102,
-			Bounds:        geom.RectF{X: float64(x2), Y: float64(y2), W: 40, H: 20},
-		})
-		enc.PopTransform()
+			xf2 = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x2, y2}, false)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				TargetSlot:    uint32(xf2),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, x2, y2},
+				FLIPKey:       102,
+				Bounds:        geom.RectF{X: float64(x2), Y: float64(y2), W: 40, H: 20},
+			})
+			enc.PopTransform()
 
-		xf3 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x3, y3}, false)
-		enc.BindChannel(ChannelBind{
-			TargetKind:    TargetTransform2D,
-			TargetSlot:    uint32(xf3),
-			BaseTransform: scene.Transform2D{1, 0, 0, 1, x3, y3},
-			FLIPKey:       103,
-			Bounds:        geom.RectF{X: float64(x3), Y: float64(y3), W: 40, H: 20},
+			xf3 = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x3, y3}, false)
+			enc.BindChannel(ChannelBind{
+				TargetKind:    TargetTransform2D,
+				TargetSlot:    uint32(xf3),
+				BaseTransform: scene.Transform2D{1, 0, 0, 1, x3, y3},
+				FLIPKey:       103,
+				Bounds:        geom.RectF{X: float64(x3), Y: float64(y3), W: 40, H: 20},
+			})
+			enc.PopTransform()
 		})
-		enc.PopTransform()
-		return s, xf1, xf2, xf3
+		return w, m, xf1, xf2, xf3
 	}
 
-	s1, _, _, _ := build(1, 10, 10, 100, 20, 300, 50)
-	w1 := s1.Scene
-	bank.InstallSnapshot(s1)
-	bank.ApplyToScene(s1, &w1, nil)
+	w1, m1, _, _, _ := build(1, 10, 10, 100, 20, 300, 50)
+	bank.InstallMeta(m1, w1)
+	bank.applyMetaToScene(m1, w1, nil, true)
 
 	// Move all 3 simultaneously in orthogonal/opposite directions:
 	// slot 1: X 10 -> 110 (dx = -100, dy = 0)
 	// slot 2: Y 20 -> 220 (dx = 0, dy = -200)
 	// slot 3: X 300 -> 50 (dx = +250, dy = 0)
-	s2, xf1, xf2, xf3 := build(2, 110, 10, 100, 220, 50, 50)
-	w2 := s2.Scene
-	bank.InstallSnapshot(s2)
+	w2, m2, xf1, xf2, xf3 := build(2, 110, 10, 100, 220, 50, 50)
+	bank.InstallMeta(m2, w2)
 	if len(bank.flips) != 3 {
 		t.Fatalf("expected 3 active FLIPs, got %d", len(bank.flips))
 	}
@@ -851,7 +825,7 @@ func TestSimultaneousFLIPsDescendingSlotOrderNoAliasing(t *testing.T) {
 
 	for frame := range 3 {
 		bank.StepAll(8*time.Millisecond, false)
-		bank.ApplyToScene(s2, &w2, nil)
+		bank.applyMetaToScene(m2, w2, nil, true)
 		if len(bank.flips) != 3 {
 			t.Fatalf("frame %d: expected 3 active FLIPs, got %d", frame, len(bank.flips))
 		}

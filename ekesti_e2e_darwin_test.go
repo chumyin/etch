@@ -33,8 +33,9 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 	// 1. 50,000 virtual hoverable items + stale-generation ABA check + ExportLayer + LowMemory residency.
 	surf := rt.NewSurface(r, W, H, 1)
 	enc := rt.NewEncoder()
-	snap := &rt.FrameSnapshot{}
-	enc.Begin(snap, 1, W, H, 1, [4]float32{0.05, 0.06, 0.09, 1}, true)
+	txn := surf.BeginScene()
+	txn.Gen, txn.LayoutWidth, txn.LayoutHeight, txn.Scale, txn.ClearColor, txn.Opaque, txn.FullReplace = 1, W, H, 1, [4]float32{0.05, 0.06, 0.09, 1}, true, true
+	enc.BeginScene(txn, true)
 	baseCol := [4]float32{0.1, 0.2, 0.35, 1}
 	hovCol := [4]float32{0.9, 0.4, 0.2, 1}
 	for i := range 50000 {
@@ -42,7 +43,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 		colX := float64((i / 25) % 8 * 150)
 		rc := geom.RectF{X: colX + 10, Y: rowY + 40, W: 140, H: 24}
 		item := enc.FillRect(rc, [4]float32{4, 4, 4, 4}, baseCol, 0, scene.KindRect, 0)
-		snap.Scene.Items[item.Slot].XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
+		enc.ItemAt(item.Slot).XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
 		nid := uint64(i + 1)
 		enc.AddHit(hit.Region{NodeID: nid, Gen: 2, Bounds: rc, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
 		enc.BindTransientHover(item, nid, 2, 0, baseCol, hovCol, rc, 420, 36)
@@ -51,8 +52,10 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 	enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpExport, ExportOnly: true, ExportID: 99, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 32}})
 	enc.FillRect(geom.RectF{X: 16, Y: 16, W: 64, H: 32}, [4]float32{}, [4]float32{0.2, 0.9, 0.3, 1}, 0, scene.KindRect, 0)
 	enc.PopLayer()
+	enc.CommitSegment(1, 0, 0, false, false, nil)
+	enc.EndScene()
 
-	surf.CommitSnapshot(snap, 1)
+	surf.CommitScene(txn)
 	dt := 8333 * time.Microsecond
 	now := 16 * time.Millisecond
 	if rendered, err := surf.StepFrame(dt, now); err != nil || !rendered {

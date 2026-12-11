@@ -417,13 +417,6 @@ func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
 	return res
 }
 
-// CommitSnapshot commits a complete FrameSnapshot synchronously as a single segment.
-func (s *Surface) CommitSnapshot(snap *FrameSnapshot, segID SegmentID) CommitResult {
-	txn := s.BeginScene()
-	s.store.ingestSnapshot(txn, snap, segID)
-	return s.CommitScene(txn)
-}
-
 // CreateChannel allocates or recycles a channel slot directly in L1's ChannelBank.
 func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
 	if s == nil {

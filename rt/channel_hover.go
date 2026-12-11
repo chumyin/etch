@@ -69,32 +69,6 @@ func (b *ChannelBank) reconcileHoverLeasesLocked(meta *SceneMeta) {
 	}
 }
 
-// SetHoverTarget notifies L1's Transient Hover Leasing of the currently hovered node.
-func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, hoveredGen uint32) bool {
-	if snap == nil {
-		return false
-	}
-	meta := snap.asMeta()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if hoveredNode == 0 {
-		return b.setHoverChainLocked(&meta, nil, hoveredGen)
-	}
-	var one [1]uint64
-	one[0] = hoveredNode
-	return b.setHoverChainLocked(&meta, one[:], hoveredGen)
-}
-
-// SetHoverChain updates Transient Hover Leasing for the top hovered node and drives
-// Group/HoverFloat ChannelBinds for any node present anywhere in hoveredChain.
-func (b *ChannelBank) SetHoverChain(snap *FrameSnapshot, hoveredChain []uint64) bool {
-	if snap == nil {
-		return false
-	}
-	meta := snap.asMeta()
-	return b.SetHoverChainMeta(&meta, hoveredChain)
-}
-
 // SetHoverChainMeta updates Transient Hover Leasing against live SceneMeta binds.
 func (b *ChannelBank) SetHoverChainMeta(meta *SceneMeta, hoveredChain []uint64) bool {
 	b.mu.Lock()
