@@ -76,6 +76,10 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	msg0(cmd, selRetain)
 	r.store.beginFrame(cmd, r.curSlot)
 	whiteTex, zeroTex := r.store.ensureWhiteTex(), r.store.ensureZeroTex()
+	if r.store.hasVolatileAtlas && reclaimVolatileAtlases(r.store, &r.atlasSync) {
+		r.needFullFrame = true
+		canPartial = false
+	}
 	if res.MaskAtlas != nil || res.ShapeAtlas != nil || res.ColorAtlas != nil {
 		ss := r.atlasSync.Sync(res, r.store)
 		stats.UploadedBytes, stats.StagedCopies = stats.UploadedBytes+ss.UploadedBytes, stats.StagedCopies+ss.PartialRects+ss.FullPages

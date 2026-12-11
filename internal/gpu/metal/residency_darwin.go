@@ -92,6 +92,26 @@ func bool2Int(b bool) int {
 	}
 	return 0
 }
+func reclaimVolatileAtlases(store *stagedUploadStore, atlasSync *gpu.AtlasSync) (needResync bool) {
+	if store == nil {
+		return false
+	}
+	store.hasVolatileAtlas = false
+	for k := range store.atlasPages {
+		purged := false
+		for p := range store.atlasPages[k] {
+			if ap := &store.atlasPages[k][p]; ap.tex != 0 && ap.volatile && setVolatile(ap.tex, &ap.volatile, false) {
+				store.retireObj(ap.tex)
+				*ap, purged, needResync = gpuAtlasPage{}, true, true
+			}
+		}
+		if purged && atlasSync != nil {
+			atlasSync.ResetKind(scene.AtlasKind(k))
+		}
+	}
+	return needResync
+}
+
 func applyResidency(tier driver.ResidencyTier, curFrame uint64, store *stagedUploadStore, atlasSync *gpu.AtlasSync) (purgeableBytes uint64, needResync bool) {
 	if store == nil {
 		return 0, false
@@ -105,21 +125,21 @@ func applyResidency(tier driver.ResidencyTier, curFrame uint64, store *stagedUpl
 			store.stageBuf[i].destroy(store.resSet)
 		}
 	}
-	if store.hasVolatileAtlas = hidden; active || hidden {
+	if hidden {
+		store.hasVolatileAtlas = true
 		for k := range store.atlasPages {
-			purged := false
 			for p := range store.atlasPages[k] {
-				if ap := &store.atlasPages[k][p]; active && setVolatile(ap.tex, &ap.volatile, false) {
-					store.retireObj(ap.tex)
-					*ap, purged, needResync = gpuAtlasPage{}, true, true
-				} else if hidden && ap.tex != 0 {
+				if ap := &store.atlasPages[k][p]; ap.tex != 0 {
 					setVolatile(ap.tex, &ap.volatile, true)
 					purgeableBytes += ap.byteSz
 				}
 			}
-			if purged && atlasSync != nil {
-				atlasSync.ResetKind(scene.AtlasKind(k))
-			}
+		}
+	} else {
+		// Un-volatilize atlas textures on ANY visible tier (Active, Tier1A, Tier1B),
+		// not only Active — unoccluding transitions Hidden -> Tier1A without Active.
+		if reclaimVolatileAtlases(store, atlasSync) {
+			needResync = true
 		}
 	}
 	for k, img := range store.images {

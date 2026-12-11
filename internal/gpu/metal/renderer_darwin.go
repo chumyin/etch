@@ -267,7 +267,9 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 		}
 		r.waitAllInFlight()
 	}
-	applyResidency(tier, r.frameSeq.Load(), r.store, &r.atlasSync)
+	if _, needResync := applyResidency(tier, r.frameSeq.Load(), r.store, &r.atlasSync); needResync {
+		r.needFullFrame = true
+	}
 }
 
 // ResetSession implements gpu.SessionResetter for Process B reload transitions

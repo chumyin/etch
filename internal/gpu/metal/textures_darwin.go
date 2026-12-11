@@ -257,9 +257,8 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 	}
 	slot, rw, rh := &s.atlasPages[kind][page], rect.Dx(), rect.Dy()
 	if rb := rw * slot.bpp; slot.tex != 0 && rb > 0 && stride >= rb && len(pix) >= (rh-1)*stride+rb {
-		if slot.volatile {
-			slot.volatile = false
-			msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+		if slot.volatile && setVolatile(slot.tex, &slot.volatile, false) {
+			s.needResync = true
 		}
 		// Avoid pipeline-stalling waitAllInFlight(): when overwriting an already-used page on UMA, stage via GPU blit on the FIFO command buffer.
 		forceBlit := s.useSharedTextures && slot.uploaded && s.activeCmd != 0

@@ -979,3 +979,71 @@ func TestMetalFullPoolDirtySameStoreVersionUploads(t *testing.T) {
 		t.Fatalf("FullPoolDirty with unchanged StoreVersion failed to upload blue: got %v", p)
 	}
 }
+
+func TestPurgedMaskAtlasRecoversOnTier1AAndDirectRender(t *testing.T) {
+	const W, H = 64, 64
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	gSlot, _ := maskAtlas.Alloc(16, 16, 1)
+	gPix := make([]byte, 16*16)
+	for i := range gPix {
+		gPix[i] = 255
+	}
+	maskAtlas.Put(gSlot, gPix, 16)
+	res := gpu.Resources{MaskAtlas: maskAtlas}
+
+	sc := testScene(W, H, 1)
+	sc.ClearColor = [4]float32{0, 0, 0, 1}
+	sc.Items = []scene.Item{{
+		Geom:    [4]float32{16, 16, 16, 16},
+		Color0:  [4]float32{1, 1, 1, 1},
+		Param:   [4]float32{float32(gSlot.X) / 64, float32(gSlot.Y) / 64, 16.0 / 64, 16.0 / 64},
+		Kind:    scene.PackItemKind(scene.KindGlyph, 0, uint8(scene.AtlasMask)),
+		ClipIdx: scene.ClipNone,
+		Extra0:  float32(gSlot.Page),
+	}}
+	addTestBounds(sc)
+
+	renderAndCheckWhite := func(stage string) {
+		t.Helper()
+		if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, false), res); err != nil {
+			t.Fatalf("%s: Render: %v", stage, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("%s: Present: %v", stage, err)
+		}
+		buf := make([]byte, W*H*4)
+		r.Readback(buf)
+		if px := pxAt(buf, W, 24, 24); px[0] < 220 || px[1] < 220 || px[2] < 220 {
+			t.Fatalf("%s: glyph vanished after volatile purge! got pixel=%v, want white", stage, px)
+		}
+	}
+
+	// 1. Initial render populates MaskAtlas GPU texture.
+	renderAndCheckWhite("initial")
+
+	// 2. Simulate hours idle in background: Hidden marks volatile, macOS purges backing store to Empty,
+	//    then unoccluding transitions Hidden -> ResidencyTier1A (without Active!).
+	r.SetResidency(gpu.ResidencyHidden)
+	tex := r.store.atlasTexture(scene.AtlasMask, uint16(gSlot.Page))
+	if tex == 0 {
+		t.Fatal("expected live MaskAtlas texture")
+	}
+	msg1(tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+	r.SetResidency(gpu.ResidencyTier1A)
+	renderAndCheckWhite("after Hidden -> OS purge -> Tier1A")
+
+	// 3. Simulate Render() arriving directly after LowMemory + OS purge before any Active transition.
+	r.SetResidency(gpu.ResidencyLowMemory)
+	tex = r.store.atlasTexture(scene.AtlasMask, uint16(gSlot.Page))
+	if tex == 0 {
+		t.Fatal("expected live MaskAtlas texture before second purge")
+	}
+	msg1(tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+	renderAndCheckWhite("after LowMemory -> OS purge -> direct Render")
+}
