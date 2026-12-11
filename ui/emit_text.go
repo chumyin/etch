@@ -1,0 +1,549 @@
+package ui
+
+import (
+	"math"
+	"unicode/utf8"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/svg"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt"
+)
+
+func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {
+	tx := v.nodeText(id)
+	if tx == nil {
+		return 0, 0, false
+	}
+	col := resolveFgRGBA(vis)
+	var insets Edge
+	if st.Pad != (Edge{}) || vis.HasBorder {
+		insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+	}
+	ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
+	contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
+	if tx.src != nil && tx.doc == nil && v.textSys != nil && len(tx.spans) == 0 && tx.opts.MaxLines == 0 {
+		v.ensureDocLayout(tx, contentW, v.effectiveDir(id) == DirRTL)
+	}
+	if tx.doc != nil {
+		itemStart := uint32(len(ws.snap.Scene.Items))
+		sk := v.emitDocTextLayout(id, ws, tx, tx.doc, ox, oy, contentW, col, hasClip, clip)
+		return itemStart, uint32(len(ws.snap.Scene.Items)), sk
+	}
+	if tx.str == "" {
+		return 0, 0, false
+	}
+	if tx.layout == nil && v.textSys != nil {
+		tx.layout = v.textSys.LayoutFrom(nil, v.textParamsForRTL(tx, contentW, v.effectiveDir(id) == DirRTL))
+	}
+	if tx.layout == nil {
+		return 0, 0, false
+	}
+	if tx.hasSel && tx.selEnd > tx.selStart {
+		sc := tx.selColor
+		if sc == (Color{}) {
+			sc = defaultSelectionColor
+		}
+		selCol := sc.Premul()
+		rects := tx.layout.AppendSelection(v.selRectScratch[:0], tx.selStart, tx.selEnd, false)
+		v.selRectScratch = rects
+		for _, sr := range rects {
+			v.enc.FillRect(geom.RectF{X: float64(ox + sr.X), Y: float64(oy + sr.Y), W: float64(sr.W), H: float64(sr.H)}, [4]float32{}, selCol, 0, scene.KindRect, scene.BucketUnified)
+		}
+	}
+	if len(tx.spans) > 0 {
+		return v.emitRichTextLayout(ws.snap, tx, ox, oy, col, hasClip, clip, ws.dynamicScaleDepth > 0)
+	}
+	itemStart := uint32(len(ws.snap.Scene.Items))
+	sk := v.emitShapedTextLayout(ws.snap, tx.layout, ox, oy, col, hasClip, clip, ws.dynamicScaleDepth > 0)
+	return itemStart, uint32(len(ws.snap.Scene.Items)), sk
+}
+
+func (v *View) resolveGlyphRenderMode(snap *rt.FrameSnapshot, fontSize float32, inDynScale bool) (surfScale, rasterScale float32, vectorMode bool) {
+	surfScale = float32(1)
+	xfScale := float32(1)
+	var curXF scene.TransformGPU
+	hasXF := false
+	if snap != nil {
+		if snap.Scene.Scale > 0 {
+			surfScale = snap.Scene.Scale
+		}
+		if cur := int(v.enc.CurrentTransform()); cur < len(snap.Scene.Transforms) {
+			curXF = snap.Scene.Transforms[cur]
+			hasXF = true
+			if curXF.InvScaleMax > 1e-4 {
+				xfScale = 1.0 / curXF.InvScaleMax
+			}
+		}
+	}
+	rasterScale = surfScale
+	// Keep atlas rasterScale fixed at surfScale during downscale/near-unit transitions
+	// (e.g. 0.85..1.0 card/desk motion) to prevent mid-animation bitmap-swap jitter.
+	if xfScale > 1.05 {
+		rasterScale = min(max(float32(math.Round(float64(surfScale*xfScale)*4))/4, 0.5), 8.0)
+	}
+	if fontSize <= 0 {
+		fontSize = 14
+	}
+	effDIPSize := fontSize * xfScale
+	vectorMode = inDynScale || (hasXF && (curXF.IsAxisAligned == 0 || curXF.IsPersp != 0)) || effDIPSize >= 64
+	return surfScale, rasterScale, vectorMode
+}
+
+func (v *View) cachedGlyphPath(f *text.Font, gid uint32) []text.PathSeg {
+	if f == nil {
+		return nil
+	}
+	if v.glyphPathCache == nil {
+		v.glyphPathCache = make(map[glyphPathKey][]text.PathSeg, 128)
+	}
+	k := glyphPathKey{font: f, id: gid}
+	if segs, ok := v.glyphPathCache[k]; ok {
+		return segs
+	}
+	if len(v.glyphPathCache) >= 4096 {
+		clear(v.glyphPathCache)
+	}
+	segs := text.GlyphPath(f, gid)
+	v.glyphPathCache[k] = segs
+	return segs
+}
+
+func (v *View) appendGlyphOutlineCmds(segs []text.PathSeg, gx, gy float32) {
+	for _, s := range segs {
+		switch s.Op {
+		case text.PathMove:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathMove, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1]})
+		case text.PathLine:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathLine, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1]})
+		case text.PathQuad:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathQuad, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1], X1: gx + s.Pts[1][0], Y1: gy - s.Pts[1][1]})
+		case text.PathCubic:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathCubic, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1], X1: gx + s.Pts[1][0], Y1: gy - s.Pts[1][1], X2: gx + s.Pts[2][0], Y2: gy - s.Pts[2][1]})
+		case text.PathClose:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathClose})
+		}
+	}
+}
+
+func (v *View) flushGlyphCurveCmds(col [4]float32) {
+	if len(v.glyphCurveCmds) == 0 {
+		return
+	}
+	p := svg.WrapPath(v.glyphCurveCmds)
+	v.glyphCurveCmds = v.glyphCurveCmds[:0]
+	if p.Empty() {
+		return
+	}
+	shapeID, bbox, ok := v.ensureCurveTable().Intern(p.Hash, true, p.BuildCurve)
+	if !ok || shapeID == 0 {
+		return
+	}
+	xfFl := scene.PackXFFlags(v.enc.CurrentTransform(), 0)
+	g4 := [4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}
+	v.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
+}
+
+func textShadeForColor(col [4]float32) text.Shade {
+	unpremul := max(col[3], 1e-3)
+	return text.ShadeOf(
+		uint8(min(max(col[0]/unpremul*255+0.5, 0), 255)),
+		uint8(min(max(col[1]/unpremul*255+0.5, 0), 255)),
+		uint8(min(max(col[2]/unpremul*255+0.5, 0), 255)),
+	)
+}
+
+func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
+	img := v.textSys.GlyphRetainedLocked(g.Font, g.ID, rasterScale, shade, false)
+	if !img.OK || img.W == 0 || img.H == 0 {
+		return buf
+	}
+	ak := img.AtlasKind()
+	pa := v.textSys.MaskAtlas
+	if ak == scene.AtlasColor {
+		pa = v.textSys.ColorAtlas
+	} else if ak == scene.AtlasShape {
+		pa = v.textSys.ShapeAtlas
+	}
+	pw, ph := float32(1), float32(1)
+	if pa != nil {
+		if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
+			pw, ph = float32(pg.W), float32(pg.H)
+		}
+	}
+	metric := scene.GlyphMetric{
+		U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
+		DU: float32(img.W) / pw, DV: float32(img.H) / ph,
+		W: float32(img.W) / rasterScale, H: float32(img.H) / rasterScale,
+		Page: uint32(img.Page), AtlasKind: uint32(ak),
+	}
+	mIdx := v.enc.ResolveGlyphMetric(metric)
+	var flags uint16
+	if img.Colored {
+		flags |= uint16(scene.FlagColorEmoji)
+	}
+	localX := g.X + img.Left/rasterScale
+	localY := lineBaseY + line.GlyphY(g) + img.Top/rasterScale
+	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
+}
+
+func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, rasterScale float32, shade text.Shade, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
+	for gi := range line.Glyphs {
+		g := line.Glyphs[gi]
+		if g.Object || g.Font == nil {
+			continue
+		}
+		if vectorMode {
+			if segs := v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
+				v.appendGlyphOutlineCmds(segs, ox+g.X, oy+lineBaseY+line.GlyphY(g))
+				continue
+			}
+		}
+		buf = v.appendGlyphLocked(buf, line, g, lineBaseY, rasterScale, shade, lineSeq)
+	}
+	return buf
+}
+
+type glyphRunSession struct {
+	v           *View
+	buf         []scene.GlyphPosInput
+	ox, oy      float32
+	rasterScale float32
+	col         [4]float32
+	shade       text.Shade
+	vectorMode  bool
+}
+
+func (v *View) beginGlyphRun(snap *rt.FrameSnapshot, fontSize, ox, oy float32, col [4]float32, inDynScale bool) glyphRunSession {
+	_, rasterScale, vectorMode := v.resolveGlyphRenderMode(snap, fontSize, inDynScale)
+	v.glyphCurveCmds = v.glyphCurveCmds[:0]
+	v.textSys.Lock()
+	return glyphRunSession{
+		v:           v,
+		buf:         v.glyphInputScratch[:0],
+		ox:          ox,
+		oy:          oy,
+		rasterScale: rasterScale,
+		col:         col,
+		shade:       textShadeForColor(col),
+		vectorMode:  vectorMode,
+	}
+}
+
+func (g *glyphRunSession) addLine(line *text.Line, lineBaseY float32, lineSeq uint32) {
+	g.buf = g.v.appendLineGlyphsLocked(g.buf, line, g.ox, g.oy, lineBaseY, g.rasterScale, g.shade, g.vectorMode, lineSeq)
+}
+
+func (g *glyphRunSession) finish() {
+	g.v.textSys.Unlock()
+	g.v.glyphInputScratch = g.buf
+	if len(g.buf) > 0 {
+		g.v.enc.EmitGlyphRun(g.buf, g.ox, g.oy, g.col, 0, scene.BucketUnified)
+	}
+	g.v.flushGlyphCurveCmds(g.col)
+}
+
+func docBandHash(dl *text.DocLayout, pStart, pEnd int) uint64 {
+	h := uint64(14695981039346656037)
+	for p := pStart; p < pEnd; p++ {
+		h = (h ^ dl.ParagraphGen(p)) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(dl.ParagraphY(p)))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(dl.ParagraphHeight(p)))) * 1099511628211
+	}
+	return h
+}
+
+func (v *View) encodeDocBandLocked(snap *rt.FrameSnapshot, dl *text.DocLayout, pStart, pEnd int, ox, oy float32, col [4]float32, inDynScale bool) {
+	run := v.beginGlyphRun(snap, dl.Params().Style.Size, ox, oy, col, inDynScale)
+	var lineSeq uint32
+	for p := pStart; p < pEnd; p++ {
+		paraY := dl.ParagraphY(p)
+		lines := dl.ParagraphLines(p)
+		for li := range lines {
+			run.addLine(&lines[li], paraY, lineSeq)
+			lineSeq++
+		}
+	}
+	run.finish()
+}
+
+func (v *View) emitRichTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, ox, oy float32, defaultCol [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (firstItem, endItem uint32, skipped bool) {
+	layout := tx.layout
+	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
+		return 0, 0, false
+	}
+	// Pass 1: emit span backgrounds before glyphs/highlights so foreground color binds only affect glyphs/decorations.
+	spanRanges := make([][2]int, len(tx.spans))
+	off := 0
+	for i := range tx.spans {
+		nR := utf8.RuneCountInString(tx.spans[i].Text)
+		spanRanges[i] = [2]int{off, off + nR}
+		off += nR
+		if tx.spans[i].Bg.A > 0 && nR > 0 {
+			bgCol := tx.spans[i].Bg.Premul()
+			rects := layout.AppendSelection(v.selRectScratch[:0], spanRanges[i][0], spanRanges[i][1], false)
+			v.selRectScratch = rects
+			for _, sr := range rects {
+				v.enc.FillRect(geom.RectF{X: float64(ox + sr.X), Y: float64(oy + sr.Y), W: float64(sr.W), H: float64(sr.H)}, [4]float32{}, bgCol, 0, scene.KindRect, scene.BucketUnified)
+			}
+		}
+	}
+
+	firstItem = uint32(len(snap.Scene.Items))
+	surfScale, rasterScale, vectorMode := v.resolveGlyphRenderMode(snap, layout.Params.Style.Size, inDynScale)
+
+	spanForCluster := func(cl int) int {
+		for i, r := range spanRanges {
+			if cl >= r[0] && cl < r[1] {
+				return i
+			}
+		}
+		return -1
+	}
+	spanColor := func(si int) [4]float32 {
+		if si >= 0 && tx.spans[si].Color != (Color{}) {
+			return tx.spans[si].Color.Premul()
+		}
+		return defaultCol
+	}
+
+	l0, l1 := 0, len(layout.Lines)
+	if hasClip {
+		topCut, botCut := float32(clip.Y)-oy, float32(clip.Y+clip.H)-oy
+		for l0 < l1 && layout.Lines[l0].Y+layout.Lines[l0].Height+4 < topCut {
+			l0++
+		}
+		for l1 > l0 && layout.Lines[l1-1].Y-4 > botCut {
+			l1--
+		}
+		if l0 > 0 || l1 < len(layout.Lines) {
+			skipped = true
+		}
+	}
+
+	if l0 < l1 {
+		buf := v.glyphInputScratch[:0]
+		v.glyphCurveCmds = v.glyphCurveCmds[:0]
+		hasRun := false
+		var runCol [4]float32
+		var runShade text.Shade
+		v.textSys.Lock()
+		for li := l0; li < l1; li++ {
+			line := &layout.Lines[li]
+			for gi := range line.Glyphs {
+				g := line.Glyphs[gi]
+				if g.Object || g.Font == nil {
+					continue
+				}
+				sc := spanColor(spanForCluster(line.GlyphCluster(g)))
+				if !hasRun {
+					runCol, runShade, hasRun = sc, textShadeForColor(sc), true
+				} else if sc != runCol {
+					if len(buf) > 0 {
+						v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)
+						buf = buf[:0]
+					}
+					v.flushGlyphCurveCmds(runCol)
+					runCol, runShade = sc, textShadeForColor(sc)
+				}
+				if vectorMode {
+					if segs := v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
+						v.appendGlyphOutlineCmds(segs, ox+g.X, oy+line.GlyphY(g))
+						continue
+					}
+				}
+				buf = v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, uint32(li))
+			}
+		}
+		v.textSys.Unlock()
+		v.glyphInputScratch = buf
+		if len(buf) > 0 {
+			v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)
+		}
+		v.flushGlyphCurveCmds(runCol)
+
+		// Pass 3: emit underline / strikethrough strokes per span per line.
+		for si, sp := range tx.spans {
+			if (!sp.Underline && !sp.Strikethrough) || spanRanges[si][1] <= spanRanges[si][0] {
+				continue
+			}
+			sc := spanColor(si)
+			sStart, sEnd := spanRanges[si][0], spanRanges[si][1]
+			for li := l0; li < l1; li++ {
+				line := &layout.Lines[li]
+				gFirst, gLast := -1, -1
+				for gi := range line.Glyphs {
+					cl := line.GlyphCluster(line.Glyphs[gi])
+					if cl >= sStart && cl < sEnd {
+						if gFirst < 0 {
+							gFirst = gi
+						}
+						gLast = gi + 1
+					}
+				}
+				if gFirst < 0 {
+					continue
+				}
+				if sp.Underline {
+					for _, st := range v.textSys.Decorate(layout, li, gFirst, gLast, ox, oy, surfScale, text.Underline, text.LineStyle{}) {
+						v.enc.FillRect(geom.RectF{X: float64(st.X0 / surfScale), Y: float64(st.Top / surfScale), W: float64((st.X1 - st.X0) / surfScale), H: float64(max(st.Bottom-st.Top, 1) / surfScale)}, [4]float32{}, sc, 0, scene.KindRect, scene.BucketUnified)
+					}
+				}
+				if sp.Strikethrough {
+					for _, st := range v.textSys.Decorate(layout, li, gFirst, gLast, ox, oy, surfScale, text.Strikethrough, text.LineStyle{}) {
+						v.enc.FillRect(geom.RectF{X: float64(st.X0 / surfScale), Y: float64(st.Top / surfScale), W: float64((st.X1 - st.X0) / surfScale), H: float64(max(st.Bottom-st.Top, 1) / surfScale)}, [4]float32{}, sc, 0, scene.KindRect, scene.BucketUnified)
+					}
+				}
+			}
+		}
+	}
+	return firstItem, uint32(len(snap.Scene.Items)), skipped
+}
+
+func (v *View) emitDocTextInline(snap *rt.FrameSnapshot, dl *text.DocLayout, y0, y1, ox, oy float32, col [4]float32, inDynScale bool) {
+	run := v.beginGlyphRun(snap, dl.Params().Style.Size, ox, oy, col, inDynScale)
+	var lineSeq uint32
+	dl.ForEachVisibleLine(y0, y1, func(_ int, _ int, paraY float32, line *text.Line) bool {
+		run.addLine(line, paraY, lineSeq)
+		lineSeq++
+		return true
+	})
+	run.finish()
+}
+
+func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
+	if dl == nil || v.textSys == nil {
+		return false
+	}
+	totalH := dl.TotalHeight()
+	y0, y1 := float32(0), totalH
+	if hasClip {
+		y0 = max(float32(clip.Y)-oy-4, 0)
+		y1 = min(float32(clip.Y+clip.H)-oy+4, totalH)
+		if y0 > 0 || y1 < totalH {
+			skipped = true
+		}
+		if y1 <= y0 {
+			return skipped
+		}
+	}
+	dl.EnsureWindow(y0, y1)
+	scale := max(ws.scale, 1)
+	inDynScale := ws.dynamicScaleDepth > 0
+
+	totalP := dl.ParagraphCount()
+	// Fallback to inline emit when inside a LayerOp span, Accessibility active, nil tx, or empty.
+	if tx == nil || v.enc.CurrentSpan() != 0 || ws.accessOn || totalP == 0 {
+		v.emitDocTextInline(ws.snap, dl, y0, y1, ox, oy, col, inDynScale)
+		return skipped
+	}
+
+	pFirst := dl.ParagraphAtY(y0)
+	pLast := pFirst
+	for pLast < totalP && dl.ParagraphY(pLast) <= y1 {
+		pLast++
+	}
+	if pLast <= pFirst {
+		return skipped
+	}
+	firstBand := pFirst / docBandSize
+	lastBand := (pLast - 1) / docBandSize
+	numBands := (totalP + docBandSize - 1) / docBandSize
+
+	v.childScopeCounter++
+	if len(tx.docBands) > numBands {
+		for i := numBands; i < len(tx.docBands); i++ {
+			if sid := tx.docBands[i].segID; sid != 0 {
+				ws.batch.Deletes = append(ws.batch.Deletes, sid)
+			}
+		}
+		tx.docBands = tx.docBands[:numBands]
+		ws.batch.FullDamage = true
+	} else if len(tx.docBands) < numBands {
+		for len(tx.docBands) < numBands {
+			tx.docBands = append(tx.docBands, docBandCache{})
+		}
+	}
+
+	// Evict cached segments outside bounded overscan window so SceneStore.byID stays O(viewport).
+	keepFirst := max(0, firstBand-2)
+	keepLast := min(numBands-1, lastBand+2)
+	for b := 0; b < len(tx.docBands); b++ {
+		if b >= keepFirst && b <= keepLast {
+			continue
+		}
+		if bc := &tx.docBands[b]; bc.segID != 0 {
+			ws.batch.Deletes = append(ws.batch.Deletes, bc.segID)
+			bc.segID = 0
+			bc.valid = false
+			bc.bandHash = 0
+		}
+	}
+
+	scCtx := v.captureSegEmitCtx(ws.snap, scale, hasClip, clip, ws.dynamicXFDepth > 0, inDynScale)
+	ctxSame := tx.seg.ctx.scale == scCtx.scale &&
+		tx.seg.ctx.parentXF == scCtx.parentXF &&
+		tx.seg.ctx.hasParClip == scCtx.hasParClip &&
+		(!scCtx.hasParClip || tx.seg.ctx.parClip == scCtx.parClip) &&
+		tx.seg.ctx.inDynamicXF == scCtx.inDynamicXF &&
+		tx.seg.ctx.inDynamicScale == scCtx.inDynamicScale
+	tx.seg.ctx = scCtx
+	tx.segCol, tx.seg.absX, tx.seg.absY, tx.seg.devOn = col, ox, oy, ws.devOn
+	tx.docScrollID = ws.curScrollID
+	tx.docBaseClip = ws.curScrollBaseClip
+	tx.docActiveFirst = firstBand
+	tx.docActiveLast = lastBand
+
+	v.flushChrome(ws, false)
+	tx.seg.orderIdx = uint32(len(ws.batch.Order))
+	for b := firstBand; b <= lastBand; b++ {
+		pStart, pEnd := b*docBandSize, min((b+1)*docBandSize, totalP)
+		hash := docBandHash(dl, pStart, pEnd)
+		bc := &tx.docBands[b]
+		if bc.valid && bc.segID != 0 && bc.startPara == pStart && bc.endPara == pEnd &&
+			bc.bandHash == hash && bc.ox == ox && bc.oy == oy && bc.scale == scale &&
+			bc.col == col && bc.repackEpoch == ws.repackEpoch && bc.devOn == ws.devOn && ctxSame {
+			bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
+			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: bc.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
+			continue
+		}
+		if bc.segID == 0 {
+			bc.segID = v.allocSegID()
+		}
+		v.emitDocBandSegment(id, ws.batch, ws.snap, dl, bc, pStart, pEnd, hash, ox, oy, width, scale, col, ws.repackEpoch, inDynScale, !ws.batch.FullDamage, ws.devOn, false)
+		bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
+		ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: bc.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
+	}
+	ws.chromeMark = v.enc.MarkSegment()
+	return skipped
+}
+
+func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (skipped bool) {
+	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
+		return false
+	}
+	l0, l1 := 0, len(layout.Lines)
+	if hasClip {
+		topCut, botCut := float32(clip.Y)-oy, float32(clip.Y+clip.H)-oy
+		for l0 < l1 && layout.Lines[l0].Y+layout.Lines[l0].Height+4 < topCut {
+			l0++
+		}
+		for l1 > l0 && layout.Lines[l1-1].Y-4 > botCut {
+			l1--
+		}
+		if l0 > 0 || l1 < len(layout.Lines) {
+			skipped = true
+		}
+		if l0 >= l1 {
+			return skipped
+		}
+	}
+	run := v.beginGlyphRun(snap, layout.Params.Style.Size, ox, oy, col, inDynScale)
+	for li := l0; li < l1; li++ {
+		run.addLine(&layout.Lines[li], 0, uint32(li))
+	}
+	run.finish()
+	return skipped
+}

@@ -1,0 +1,398 @@
+package ui
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt"
+)
+
+func cornerStyleFlags(cs CornerStyle) scene.ItemFlags {
+	switch cs {
+	case CornerContinuous:
+		return scene.FlagSquircle
+	case CornerBevel:
+		return scene.FlagBevel
+	default:
+		return 0
+	}
+}
+
+func resolveFilterChain(filters []Filter) (blurR float32, cf [4]float32, hasCF bool) {
+	a, b, g := float32(1), float32(0), float32(0)
+	for _, f := range filters {
+		switch f.Kind {
+		case FilterKindBlur:
+			if f.Value > 0 {
+				blurR = float32(math.Hypot(float64(blurR), float64(f.Value)))
+			}
+		case FilterKindSaturate:
+			k := max(f.Value, 0)
+			a, b = a*k, a*(1-k)+b
+			hasCF = true
+		case FilterKindGrayscale:
+			k := 1 - clamp01(f.Value)
+			a, b = a*k, a*(1-k)+b
+			hasCF = true
+		case FilterKindBrightness:
+			k := max(f.Value, 0)
+			a, b, g = a*k, b*k, g*k
+			hasCF = true
+		case FilterKindContrast:
+			k := max(f.Value, 0)
+			a, b, g = a*k, b*k, g*k+0.5*(1-k)
+			hasCF = true
+		}
+	}
+	if hasCF {
+		cf = [4]float32{a, b, g, 1}
+	}
+	return blurR, cf, hasCF
+}
+
+func composeColorFilters(first, second [4]float32, hasFirst, hasSecond bool) ([4]float32, bool) {
+	if !hasFirst && !hasSecond {
+		return [4]float32{}, false
+	}
+	if !hasFirst {
+		return second, true
+	}
+	if !hasSecond {
+		return first, true
+	}
+	// second(first(rgb)): first = (a1, b1, g1), second = (a2, b2, g2)
+	a := first[0] * second[0]
+	b := first[1]*second[0] + (first[0]+first[1])*second[1]
+	g := first[2]*(second[0]+second[1]) + second[2]
+	return [4]float32{a, b, g, 1}, true
+}
+
+func borderMaxWidth(b Border) float32 {
+	return max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+}
+
+func borderSidesOrUniform(b Border) [4]float32 {
+	if b.Sides != ([4]float32{}) {
+		return [4]float32{max(b.Sides[0], 0), max(b.Sides[1], 0), max(b.Sides[2], 0), max(b.Sides[3], 0)}
+	}
+	w := max(b.Width, 0)
+	return [4]float32{w, w, w, w}
+}
+
+func borderExpandedRectAndRadii(rect geom.RectF, radii [4]float32, w float32, pos BorderPosition) (geom.RectF, [4]float32) {
+	if w <= 0 || pos == BorderInside {
+		return rect, radii
+	}
+	expand := w
+	if pos == BorderCenter {
+		expand = w * 0.5
+	}
+	sr := geom.RectF{X: rect.X - float64(expand), Y: rect.Y - float64(expand), W: rect.W + float64(expand*2), H: rect.H + float64(expand*2)}
+	var r [4]float32
+	for i := range 4 {
+		if radii[i] > 0 {
+			r[i] = radii[i] + expand
+		}
+	}
+	return sr, r
+}
+
+func (v *View) emitBoxShadows(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect geom.RectF, inset bool) {
+	if !vis.HasShadow {
+		return
+	}
+	extra0, rFl := rt.PackRadii4(vis.Radii)
+	flBase := rFl | cornerStyleFlags(hdr.CornerStyle)
+	if inset {
+		flBase |= scene.FlagInsetShadow
+	}
+	for _, sh := range v.shadows[id] {
+		if !sh.active() || sh.Inset != inset {
+			continue
+		}
+		pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
+		sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
+		v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), flBase),
+			[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
+			sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, extra0, 0}, extra0,
+			[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
+			scene.BucketUnified)
+	}
+}
+
+func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
+	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
+	var border Border
+	hasBaseBorder := false
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() {
+			border = b
+			hasBaseBorder = true
+		}
+	}
+	needHoverBorder := hoverBorder != nil && borderMaxWidth(*hoverBorder) > 0
+	if !hasBaseBorder && needHoverBorder {
+		border = *hoverBorder
+		border.Color = Color{}
+	}
+	hasBorder := hasBaseBorder || needHoverBorder
+
+	var sides [4]float32
+	uniformW := float32(0)
+	uniform := true
+	var borderFlags scene.ItemFlags
+	if hasBorder {
+		sides = borderSidesOrUniform(border)
+		uniformW = sides[0]
+		uniform = sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
+		if !uniform {
+			uniformW = max(sides[0], max(sides[1], max(sides[2], sides[3])))
+		}
+		if border.Style == BorderDashed || border.Style == BorderDotted {
+			borderFlags |= scene.FlagBorderDashed
+		}
+	}
+	borderCol := border.Color.Premul()
+
+	// Fast path: solid/empty bg with optional uniform BorderInside solid stroke and no hover border override needing separate item.
+	canFuseBorder := !vis.HasBrush && (!hasBorder || (uniform && !border.Brush.Active() && border.Position == BorderInside))
+	if canFuseBorder {
+		if (vis.HasBg || hasBorder) && rect.W > 0 && rect.H > 0 {
+			col := vis.BgRGBA
+			if !vis.HasBg {
+				col = [4]float32{}
+			}
+			initCol := col
+			if leafOp {
+				a := clamp01(opVal)
+				initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
+			}
+			var bw float32
+			if hasBorder {
+				bw = uniformW
+			}
+			bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, initCol, bw, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+			if devOn && bgItem.Gen != 0 {
+				v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
+			}
+			if hasBorder {
+				borderItem = bgItem
+			}
+		}
+		return bgItem, borderItem
+	}
+
+	// Non-fused path: emit fill first, then positioned / per-side / brush border.
+	if vis.HasBrush {
+		if br, ok := v.brushes[id]; ok && br.Active() && rect.W > 0 && rect.H > 0 {
+			bgItem = v.emitBrushRectOpacity(snap, rect, vis.Radii, br, 1, cornerFlags)
+		}
+	} else if vis.HasBg && rect.W > 0 && rect.H > 0 {
+		initCol := vis.BgRGBA
+		if leafOp {
+			a := clamp01(opVal)
+			initCol = [4]float32{initCol[0] * a, initCol[1] * a, initCol[2] * a, initCol[3] * a}
+		}
+		bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, initCol, 0, [4]float32{}, 0, scene.KindRect, cornerFlags, scene.BucketUnified)
+		if devOn && bgItem.Gen != 0 {
+			v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
+		}
+	}
+
+	if hasBorder && rect.W > 0 && rect.H > 0 {
+		emitStrokeShape := func(sr geom.RectF, sRad [4]float32, w float32) rt.ItemHandle {
+			if w <= 0 {
+				return rt.ItemHandle{}
+			}
+			if border.Brush.Active() {
+				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: sr})
+				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: sr})
+				mItem := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+				v.enc.PopLayer()
+				v.emitBrushRectOpacity(snap, sr, sRad, border.Brush, 1, cornerFlags)
+				v.enc.PopLayer()
+				return mItem
+			}
+			it := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+			if devOn && it.Gen != 0 {
+				v.tagDevItemNode(snap, it.Slot, uint64(id))
+			}
+			return it
+		}
+
+		if uniform {
+			sr, sRad := borderExpandedRectAndRadii(rect, vis.Radii, uniformW, border.Position)
+			borderItem = emitStrokeShape(sr, sRad, uniformW)
+		} else {
+			// Per-side widths [Top, Right, Bottom, Left].
+			for sideIdx, w := range sides {
+				if w <= 0 {
+					continue
+				}
+				sr, sRad := borderExpandedRectAndRadii(rect, vis.Radii, w, border.Position)
+				if !border.Brush.Active() && vis.Radii == ([4]float32{}) && cornerFlags == 0 && borderFlags == 0 && !needHoverBorder {
+					var strip geom.RectF
+					switch sideIdx {
+					case 0: // Top
+						strip = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: min(float64(w), sr.H)}
+					case 1: // Right
+						strip = geom.RectF{X: sr.X + sr.W - min(float64(w), sr.W), Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
+					case 2: // Bottom
+						strip = geom.RectF{X: sr.X, Y: sr.Y + sr.H - min(float64(w), sr.H), W: sr.W, H: min(float64(w), sr.H)}
+					case 3: // Left
+						strip = geom.RectF{X: sr.X, Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
+					}
+					it := v.enc.FillRectBorderFlags(strip, [4]float32{}, borderCol, 0, [4]float32{}, 0, scene.KindRect, 0, scene.BucketUnified)
+					if borderItem.Gen == 0 {
+						borderItem = it
+					}
+				} else {
+					var clipR geom.RectF
+					switch sideIdx {
+					case 0:
+						clipR = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: float64(w)}
+					case 1:
+						clipR = geom.RectF{X: sr.X + sr.W - float64(w), Y: sr.Y, W: float64(w), H: sr.H}
+					case 2:
+						clipR = geom.RectF{X: sr.X, Y: sr.Y + sr.H - float64(w), W: sr.W, H: float64(w)}
+					case 3:
+						clipR = geom.RectF{X: sr.X, Y: sr.Y, W: float64(w), H: sr.H}
+					}
+					v.enc.PushClipRect([4]float32{float32(clipR.X), float32(clipR.Y), float32(clipR.W), float32(clipR.H)}, [4]float32{}, 0)
+					it := emitStrokeShape(sr, sRad, w)
+					v.enc.PopClip()
+					if borderItem.Gen == 0 {
+						borderItem = it
+					}
+				}
+			}
+		}
+	}
+	return bgItem, borderItem
+}
+
+func (v *View) expandVisualDamageBounds(id NodeID, vis *VisualFacet, rect geom.RectF) geom.RectF {
+	out := rect
+	if vis == nil || rect.W <= 0 || rect.H <= 0 {
+		return out
+	}
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() && b.Position != BorderInside {
+			bw := max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+			if bw > 0 {
+				exp := float64(bw)
+				if b.Position == BorderCenter {
+					exp *= 0.5
+				}
+				out.X -= exp
+				out.Y -= exp
+				out.W += exp * 2
+				out.H += exp * 2
+			}
+		}
+	}
+	if vis.HasShadow {
+		for _, sh := range v.shadows[id] {
+			if !sh.active() || sh.Inset {
+				continue
+			}
+			pad := float64(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
+			sx0 := rect.X + float64(sh.OffsetX) - pad
+			sy0 := rect.Y + float64(sh.OffsetY) - pad
+			sx1 := sx0 + rect.W + pad*2
+			sy1 := sy0 + rect.H + pad*2
+			ox1 := max(out.X+out.W, sx1)
+			oy1 := max(out.Y+out.H, sy1)
+			out.X = min(out.X, sx0)
+			out.Y = min(out.Y, sy0)
+			out.W = ox1 - out.X
+			out.H = oy1 - out.Y
+		}
+	}
+	return out
+}
+
+func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush, op float32, cornerFlags scene.ItemFlags) rt.ItemHandle {
+	stopStart := uint32(len(snap.Scene.GradStops))
+	stopCount := uint32(br.StopCount())
+	isOklab := br.Space == MixOklab
+	var c0, c1 [4]float32
+	var t0, t1 float32
+	for i := range int(stopCount) {
+		st := br.StopAt(i)
+		var enc [4]float32
+		if isOklab {
+			ref := st.Color
+			if ref.A <= 1e-6 {
+				bestDist := math.MaxFloat64
+				for j := range int(stopCount) {
+					cand := br.StopAt(j)
+					if cand.Color.A <= 1e-6 {
+						continue
+					}
+					d := math.Abs(float64(cand.Offset - st.Offset))
+					if d < bestDist {
+						bestDist = d
+						ref = cand.Color
+					}
+				}
+			}
+			if ref.A > 1e-6 {
+				inv := 1.0 / ref.A
+				enc = scene.SRGBToOklabPremul(ref.R*inv, ref.G*inv, ref.B*inv, st.Color.A*op)
+			}
+		} else {
+			enc = st.Color.Premul()
+			if op < 1 {
+				enc[0] *= op
+				enc[1] *= op
+				enc[2] *= op
+				enc[3] *= op
+			}
+		}
+		if i == 0 {
+			c0, t0 = enc, st.Offset
+		}
+		if i == int(stopCount-1) {
+			c1, t1 = enc, st.Offset
+		}
+		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: enc, Offset: st.Offset})
+	}
+	spreadAndInterp := uint32(br.Spread)
+	var bKind scene.BrushKind = scene.BrushLinearGradient
+	extra0, fl := rt.PackRadii4(radii)
+	fl |= cornerFlags | scene.FlagGradMultiStop
+	if br.Kind == BrushRadial {
+		bKind = scene.BrushRadialGradient
+		fl |= scene.FlagGradRadial
+	} else if br.Kind == BrushConic {
+		bKind = scene.BrushConicGradient
+		fl |= scene.FlagGradConic
+	}
+	if isOklab {
+		spreadAndInterp |= scene.BrushFlagInterpOKLab
+		fl |= scene.FlagGradOklab
+	}
+	rx, ry, rw, rh := float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)
+	p0 := [2]float32{rx + br.P0[0]*rw, ry + br.P0[1]*rh}
+	p1 := br.P1
+	switch br.Kind {
+	case BrushLinear:
+		p1 = [2]float32{rx + br.P1[0]*rw, ry + br.P1[1]*rh}
+	case BrushRadial:
+		dim := max(rw, rh)
+		p1 = [2]float32{br.P1[0] * dim, br.P1[1] * dim}
+	}
+	if len(snap.Scene.Brushes) == 0 {
+		snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{})
+	}
+	bIdx := uint32(len(snap.Scene.Brushes))
+	snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{
+		Kind: bKind, Flags: scene.PackMultiStopBrushFlags(spreadAndInterp, uint16(stopStart), uint8(stopCount)),
+		P0: p0, P1: p1, Color0: c0, Color1: c1, Stops: [2]float32{t0, t1},
+	})
+	return v.enc.EmitItem(scene.KindGradient, scene.ParamID(bIdx), 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+		[4]float32{rx, ry, rw, rh},
+		c0, [4]float32{}, extra0, [4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
+}

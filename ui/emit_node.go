@@ -1,0 +1,911 @@
+package ui
+
+import (
+	"math"
+	"slices"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/rt/hit"
+)
+
+func (v *View) flipParentAndRelRect(id NodeID, rect geom.RectF) (uint64, geom.RectF) {
+	p := v.hdr(id).Parent
+	for p != 0 && int(p) < v.nodeLen() {
+		ph := v.hdr(p)
+		if !ph.isAlive() {
+			break
+		}
+		if v.vis(p).HasFLIP || v.sty(p).HasScroll || ph.Flags&nodeFlagPortal != 0 || ph.Kind == nodeScope || p == v.rootNode {
+			pb := v.box(p)
+			return uint64(p), geom.RectF{
+				X: rect.X - float64(pb.AbsX),
+				Y: rect.Y - float64(pb.AbsY),
+				W: rect.W,
+				H: rect.H,
+			}
+		}
+		p = ph.Parent
+	}
+	return 0, rect
+}
+
+func rectIntersectClip(a, b geom.RectF) geom.RectF {
+	x0, y0 := max(a.X, b.X), max(a.Y, b.Y)
+	x1, y1 := min(a.X+a.W, b.X+b.W), min(a.Y+a.H, b.Y+b.H)
+	if x1 <= x0 || y1 <= y0 {
+		return geom.RectF{X: x0, Y: y0}
+	}
+	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func (v *View) emitChildrenZ(id NodeID, ws *emitWalkState, effZ int32, hasClip bool, clip geom.RectF) bool {
+	first := v.hdr(id).FirstChild
+	if first == 0 {
+		return false
+	}
+	childSkipped := false
+	if _, hasNegZ := v.negZParents[id]; hasNegZ {
+		var kids []NodeID
+		for ch := first; ch != 0; ch = v.hdr(ch).NextSibling {
+			if v.hdr(ch).Flags&nodeFlagPortal == 0 {
+				kids = append(kids, ch)
+			}
+		}
+		slices.SortStableFunc(kids, func(a, b NodeID) int { return int(v.hdr(a).ZOrder - v.hdr(b).ZOrder) })
+		for _, ch := range kids {
+			if v.emitSubtreeZ(ch, ws, effZ, hasClip, clip) {
+				childSkipped = true
+			}
+		}
+		return childSkipped
+	}
+	for ch := first; ch != 0; {
+		hdr := v.hdr(ch)
+		nxt := hdr.NextSibling
+		if hdr.Flags&nodeFlagPortal == 0 {
+			if hdr.Flags&nodeFlagDeferredLayout != 0 {
+				childSkipped = true
+			} else if v.emitSubtreeZ(ch, ws, effZ, hasClip, clip) {
+				childSkipped = true
+			}
+		}
+		ch = nxt
+	}
+	return childSkipped
+}
+
+func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bool, clip geom.RectF) (skipped bool) {
+	if id == 0 || int(id) >= v.nodeLen() {
+		return false
+	}
+	hdr := v.hdr(id)
+	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
+		if hdr.isAlive() && hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
+			if ss := &v.scopes[hdr.OwnedScope]; ss.segHasBounds {
+				if !ws.batch.FullDamage {
+					ws.batch.DamageRects = append(ws.batch.DamageRects, ss.segBounds)
+				}
+				ss.segHasBounds, ss.seg.valid = false, false
+			}
+		} else if hdr.isAlive() && hdr.Kind == nodeText && hdr.TextIdx != 0 {
+			if tx := v.nodeText(id); tx != nil && tx.seg.valid {
+				tx.seg.valid = false
+			}
+		} else if hdr.isAlive() && hdr.Kind == nodeBox {
+			if ds := v.draws[id]; ds != nil && ds.seg.valid {
+				ds.seg.valid = false
+			}
+		}
+		return false
+	}
+	if hdr.Flags&nodeFlagDeferredLayout != 0 {
+		return true
+	}
+	effZ := max(hdr.ZOrder, minZ)
+	prevExiting := ws.inExiting
+	exiting := prevExiting || hdr.Flags&nodeFlagExiting != 0
+	box, st, vis := v.box(id), v.sty(id), v.vis(id)
+	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
+
+	if handled, sk := v.tryEmitRetainedLeaf(id, ws, hdr, box, st, vis, effZ, exiting, hasClip, clip); handled {
+		return sk
+	}
+	hdr.Flags |= nodeFlagEmitted
+	hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
+
+	// 1. Optional Sticky L1 Transform Clamp + Transform (static 2D/3D, animated Float channels, or FLIP).
+	pushedStickyXF := false
+	if hdr.SparseMask&sparseSticky != 0 {
+		if stickyOpts, okSticky := v.stickies[id]; okSticky {
+			scrollID, hasX, offX, minDX, maxDX, hasY, offY, minDY, maxDY := v.resolveStickyClamp(id, stickyOpts)
+			if scrollID != 0 && (hasX || hasY) {
+				if sNode := v.scrolls[scrollID]; sNode != nil {
+					sChX, sChY := ensureScrollChannels(v, scrollID, sNode)
+					if (hasX && sChX.Valid()) || (hasY && sChY.Valid()) {
+						pushedStickyXF = true
+						parXFIdx := v.enc.CurrentTransform()
+						sOX, sOY := v.scrollOffsetForLayout(scrollID)
+						var initDX, initDY, fX, fY float32
+						if hasX {
+							initDX = min(max(sOX+offX, minDX), maxDX)
+							fX = 1
+						}
+						if hasY {
+							initDY = min(max(sOY+offY, minDY), maxDY)
+							fY = 1
+						}
+						stickyT2 := scene.Transform2D{1, 0, 0, 1, initDX, initDY}
+						sxfIdx := v.enc.PushLocalTransform2D(stickyT2, false)
+						v.enc.PushDynamicScope(true, false)
+						ws.dynamicXFDepth++
+						v.enc.BindChannel(rt.ChannelBind{
+							TargetKind:    rt.TargetTransform2D,
+							HasSticky:     true,
+							Channel:       sChX,
+							ChannelY:      sChY,
+							TargetSlot:    uint32(sxfIdx),
+							ParentXF:      parXFIdx,
+							BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+							FromScalar:    [4]float32{offX, minDX, maxDX, fX},
+							ToScalar:      [4]float32{offY, minDY, maxDY, fY},
+							Bounds:        rect,
+							NodeID:        uint64(id),
+						})
+					}
+				}
+			}
+		}
+	}
+	pushedXF := false
+	pushedXF2 := false
+	pushedDynamicXF := false
+	pushedDynamicScale := false
+	var xfIdx uint16
+	var tr *transformNodeState
+	if vis.HasTransform {
+		tr = v.transforms[id]
+	}
+	var opCh rt.ChannelID
+	opVal, hasOpCh := float32(1), false
+	if tr != nil && tr.chOpacity.handle != 0 {
+		if ch, val, ok := v.resolveFloatChannel(tr.chOpacity, &v.ctx); ok {
+			opCh, opVal, hasOpCh = ch, val, true
+		}
+	}
+	hasXF := tr != nil && (tr.hasMat4 || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot || tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0)
+	childHasClip, childClip := hasClip, clip
+	if hasXF || vis.HasFLIP || pushedStickyXF {
+		childHasClip = false
+	} else if hasClip && !vis.HasExport && !st.HasScroll && hdr.Flags&(nodeFlagFloat|nodeFlagPortal|nodeFlagAnchor|nodeFlagViewport) == 0 && (!ws.accessOn || hdr.Flags&nodeFlagAccess == 0) && box.Rect[2] > 0 && box.Rect[3] > 0 {
+		pw, ph := float64(max(box.Rect[2], box.ContentW)), float64(max(box.Rect[3], box.ContentH))
+		pad := 8.0
+		if vis.HasShadow {
+			pad = 64.0
+		}
+		if rect.X+pw+pad <= clip.X || rect.X-pad >= clip.X+clip.W || rect.Y+ph+pad <= clip.Y || rect.Y-pad >= clip.Y+clip.H {
+			return true
+		}
+	}
+	if hasXF || vis.HasFLIP {
+		pushedXF = true
+		dmgRect := v.expandVisualDamageBounds(id, vis, rect)
+		parXFIdx := v.enc.CurrentTransform()
+		if tr != nil && tr.hasMat4 {
+			m4 := tr.mat4
+			if tr.hasOrigin {
+				ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+				m4 = conjugateMat4Origin(m4, ox, oy)
+			}
+			xfIdx = v.enc.PushLocalTransformMat4(m4, false)
+			ws.dynamicScaleDepth++
+			pushedDynamicScale = true
+			has2DOps := vis.HasFLIP || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot ||
+				tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0
+			if has2DOps {
+				if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: dmgRect, NodeID: uint64(id)})
+				}
+				parXFIdx = xfIdx
+				pushedXF2 = true
+				t2, baseT2 := buildLocalTransform2D(tr, box)
+				xf2 := v.enc.PushLocalTransform2D(t2, false)
+				boundCh, boundScaleRot := v.bindTransformChannels(id, xf2, parXFIdx, baseT2, box, dmgRect, tr)
+				_ = boundScaleRot
+				if vis.HasFLIP {
+					v.bindFLIPChannel(id, xf2, parXFIdx, t2, vis, dmgRect)
+				} else if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xf2), ParentXF: parXFIdx, BaseTransform: t2, Bounds: dmgRect})
+				}
+				if boundCh || vis.HasFLIP {
+					pushedDynamicXF = true
+					ws.dynamicXFDepth++
+					v.enc.PushDynamicScope(true, false)
+				}
+			} else if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: dmgRect, NodeID: uint64(id)})
+			}
+		} else {
+			t2, baseT2 := buildLocalTransform2D(tr, box)
+			xfIdx = v.enc.PushLocalTransform2D(t2, false)
+			boundCh, boundScaleRot := false, false
+			if tr != nil {
+				boundCh, boundScaleRot = v.bindTransformChannels(id, xfIdx, parXFIdx, baseT2, box, dmgRect, tr)
+			}
+			if boundScaleRot {
+				pushedDynamicScale = true
+				ws.dynamicScaleDepth++
+			}
+			if vis.HasFLIP {
+				v.bindFLIPChannel(id, xfIdx, parXFIdx, t2, vis, dmgRect)
+			} else if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2, Bounds: dmgRect})
+			}
+			if boundCh || vis.HasFLIP {
+				pushedDynamicXF = true
+				ws.dynamicXFDepth++
+				v.enc.PushDynamicScope(true, false)
+			}
+		}
+	}
+
+	// 2. Optional Layer Isolation / Blend / Mask / Effect / Filters / Backdrop / Export.
+	in := v.nodeInteractIf(id)
+	var fBlur, bdExtraBlur float32
+	var fCF, bdCF [4]float32
+	var fHasCF, bdHasCF bool
+	if hdr.SparseMask&sparseFilter != 0 {
+		if flt, ok := v.filters[id]; ok {
+			if len(flt.filters) > 0 {
+				fBlur, fCF, fHasCF = resolveFilterChain(flt.filters)
+			}
+			if len(flt.backdrop) > 0 {
+				bdExtraBlur, bdCF, bdHasCF = resolveFilterChain(flt.backdrop)
+			}
+		}
+	}
+	effBlur := vis.BlurRadius
+	if fBlur > 0 {
+		if effBlur > 0 {
+			effBlur = float32(math.Hypot(float64(effBlur), float64(fBlur)))
+		} else {
+			effBlur = fBlur
+		}
+	}
+	effCF, hasEffCF := composeColorFilters(vis.ColorFilter, fCF, vis.HasColorFilter, fHasCF)
+	effBackdropBlur := vis.BackdropBlur
+	if bdExtraBlur > 0 {
+		if effBackdropBlur > 0 {
+			effBackdropBlur = float32(math.Hypot(float64(effBackdropBlur), float64(bdExtraBlur)))
+		} else {
+			effBackdropBlur = bdExtraBlur
+		}
+	}
+	backdropActive := (effBackdropBlur > 0 || bdHasCF) && rect.W > 0 && rect.H > 0
+	hoverOpacity := !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleOpacity != 0
+	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
+		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
+		vis.HasBg && vis.Mask == MaskNone && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
+	pushedExport := vis.HasExport
+	pushedEffectLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh || hoverOpacity)) || effBlur > 0 || hasEffCF || vis.Mask != MaskNone
+	pushedMaskLayer := vis.Mask != MaskNone
+	anyOuterLayer := pushedExport || pushedEffectLayer || pushedMaskLayer
+
+	if backdropActive {
+		backdropBounds := rect
+		curXF := v.enc.CurrentTransform()
+		if curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
+			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+				backdropBounds = pr
+			}
+		}
+		v.enc.PushLayer(scene.LayerOp{
+			Kind:          scene.LayerOpBackdrop,
+			BlurRadius:    effBackdropBlur,
+			EffectPad:     uint16(math.Ceil(float64(effBackdropBlur * 2))),
+			ProgDir:       vis.BackdropProgDir,
+			ProgStartFrac: vis.BackdropProgStart,
+			Bounds:        backdropBounds,
+		})
+		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 {
+			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+		}
+		if anyOuterLayer {
+			v.enc.PopLayer()
+		}
+	}
+	projectLayerBounds := func() (geom.RectF, uint16) {
+		lb := rect
+		curXF := v.enc.CurrentTransform()
+		if curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) && rect.W > 0 && rect.H > 0 {
+			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+				lb = pr
+			}
+		}
+		return lb, curXF
+	}
+	if pushedExport {
+		layerBounds, _ := projectLayerBounds()
+		v.enc.PushLayer(scene.LayerOp{
+			Kind: scene.LayerOpExport, ExportOnly: vis.ExportOnly, ExportID: vis.ExportID, Opacity: 1, Bounds: layerBounds,
+		})
+	}
+	if pushedEffectLayer {
+		layerBounds, curXF := projectLayerBounds()
+		initOpacity := vis.Opacity
+		if hasOpCh {
+			initOpacity = clamp01(opVal)
+		} else if !vis.HasOpacity {
+			initOpacity = 1
+		}
+		op := scene.LayerOp{
+			Kind: scene.LayerOpPush, Blend: vis.Blend,
+			EffectPad: uint16(math.Ceil(float64(effBlur * 2))), Opacity: initOpacity, BlurRadius: effBlur, ColorFilter: effCF, Bounds: layerBounds,
+		}
+		v.enc.PushLayer(op)
+		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 {
+			if curXF != 0 && rect.W > 0 && rect.H > 0 {
+				v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+			}
+			if hasOpCh && !leafOp {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: layerBounds, NodeID: uint64(id)})
+			} else if hoverOpacity {
+				hoverStiff := float32(in.hover.Spring.Stiffness)
+				if in.hover.Spring.Instant {
+					hoverStiff = 0
+				}
+				v.enc.BindChannel(rt.ChannelBind{
+					TargetKind: rt.TargetLayerOpacity, EventMask: rt.EventHover,
+					TargetSlot: uint32(opIdx), NodeID: uint64(id), NodeGen: hdr.Gen,
+					FromScalar: [4]float32{initOpacity}, ToScalar: [4]float32{clamp01(in.hover.Style.opacity)},
+					SpringStiffness: hoverStiff, SpringDamping: float32(in.hover.Spring.Damping), SpringMass: 1, Bounds: layerBounds,
+				})
+			}
+		}
+	}
+	if pushedMaskLayer {
+		layerBounds, curXF := projectLayerBounds()
+		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: vis.Mask, Opacity: 1, Bounds: layerBounds})
+		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 && rect.W > 0 && rect.H > 0 {
+			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+		}
+	}
+	if backdropActive {
+		extra0, rFl := rt.PackRadii4(vis.Radii)
+		fl := rFl | cornerStyleFlags(hdr.CornerStyle)
+		rx, ry, rw, rh := float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)
+		if bdHasCF {
+			bdBounds, curXF := projectLayerBounds()
+			v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, ColorFilter: bdCF, Bounds: bdBounds})
+			if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 {
+				v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+			}
+		}
+		v.enc.EmitItem(scene.KindBackdrop, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{effBackdropBlur, vis.BackdropProgDir[0], vis.BackdropProgDir[1], vis.BackdropProgStart}, extra0,
+			[4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
+		if bdHasCF {
+			v.enc.PopLayer()
+		}
+		if !anyOuterLayer {
+			v.enc.PopLayer()
+		}
+	}
+
+	itemStartNode := len(ws.snap.Scene.Items)
+	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
+	v.emitBoxShadows(id, hdr, vis, rect, false)
+	var hoverBorder *Border
+	if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
+		hoverBorder = &in.hover.Style.border
+	}
+	bgItem, borderItem := v.emitBoxSurface(id, hdr, ws.snap, vis, rect, leafOp, opVal, hoverBorder, ws.devOn)
+	if bgItem.Gen != 0 && !vis.HasBrush && (vis.HasBg || vis.HasBorder) {
+		col := vis.BgRGBA
+		if !vis.HasBg {
+			col = [4]float32{}
+		}
+		if leafOp {
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
+		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
+			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+			}
+		}
+	}
+
+	if !exiting && in != nil && in.hasHover {
+		hoverStiff := float32(in.hover.Spring.Stiffness)
+		if in.hover.Spring.Instant {
+			hoverStiff = 0
+		}
+		hoverDamp := float32(in.hover.Spring.Damping)
+		if in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
+			if bgItem.Gen == 0 {
+				bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
+				if ws.devOn && bgItem.Gen != 0 {
+					v.tagDevItemNode(ws.snap, bgItem.Slot, uint64(id))
+				}
+			}
+			if bgItem.Gen != 0 {
+				baseBg := [4]float32{}
+				if vis.HasBg {
+					baseBg = vis.BgRGBA
+				}
+				v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, baseBg, in.hover.Style.bg.Premul(), rect, hoverStiff, hoverDamp)
+			}
+		}
+		if hoverBorder != nil && borderItem.Gen != 0 {
+			baseBorderCol := [4]float32{}
+			if vis.HasBorder {
+				if b, ok := v.borders[id]; ok && b.active() {
+					baseBorderCol = b.Color.Premul()
+				}
+			}
+			d := hoverDamp
+			if hoverStiff > 0 && d <= 0 {
+				d = 34
+			}
+			v.enc.BindChannel(rt.ChannelBind{
+				TargetKind: rt.TargetBorderColor, EventMask: rt.EventHover, ItemSlot: borderItem.Slot,
+				NodeID: uint64(id), NodeGen: hdr.Gen,
+				FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(),
+				SpringStiffness: hoverStiff, SpringDamping: d, SpringMass: 1, Bounds: rect,
+			})
+		}
+	}
+	if !exiting && tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) && (bgItem.Gen != 0 || borderItem.Gen != 0) {
+		chW, _, okW := v.resolveFloatChannel(tr.chW, &v.ctx)
+		chH, _, okH := v.resolveFloatChannel(tr.chH, &v.ctx)
+		if okW || okH {
+			bindSizeFor := func(it rt.ItemHandle) {
+				if it.Gen == 0 || int(it.Slot) >= len(ws.snap.Scene.Items) {
+					return
+				}
+				si := &ws.snap.Scene.Items[it.Slot]
+				v.enc.BindChannel(rt.ChannelBind{
+					TargetKind: rt.TargetRectSize,
+					NodeID:     uint64(id),
+					NodeGen:    hdr.Gen,
+					Channel:    chW,
+					ChannelY:   chH,
+					ItemSlot:   it.Slot,
+					FromScalar: [4]float32{si.Geom[2] - float32(rect.W), si.Geom[3] - float32(rect.H)},
+					Bounds:     v.expandVisualDamageBounds(id, vis, rect),
+				})
+			}
+			bindSizeFor(bgItem)
+			if borderItem.Gen != 0 && borderItem.Slot != bgItem.Slot {
+				bindSizeFor(borderItem)
+			}
+		}
+	}
+
+	// Register spatial Hit / Scroll regions BEFORE pushing this node's own border-inset
+	// clip or scroll content transform so border pixels and HitSlop work cleanly.
+	hitFlags := hit.NodeFlags(hdr.HitFlags)
+	if hdr.ZOrder != 0 || minZ != 0 {
+		hitFlags |= hit.FlagExplicitZ
+	}
+	if in != nil && in.hasInput && in.input.OnScroll != nil {
+		hitFlags |= hit.FlagScrollHandler
+	}
+	var scrollChX, scrollChY rt.ChannelID
+	var scrollNode *scrollNodeState
+	if st.HasScroll {
+		if scrollNode = v.scrolls[id]; scrollNode != nil {
+			scrollChX, scrollChY = ensureScrollChannels(v, id, scrollNode)
+			if !exiting {
+				v.enc.AddHit(hit.Region{
+					NodeID:     uint64(id),
+					Gen:        hdr.Gen,
+					Bounds:     rect,
+					Radii:      vis.Radii,
+					HitSlop:    box.HitSlop,
+					Cursor:     hdr.Cursor,
+					Flags:      hitFlags | hit.FlagScrollable,
+					ZOrder:     effZ,
+					ScrollChX:  uint32(scrollChX),
+					ScrollChY:  uint32(scrollChY),
+					HasHandler: in != nil,
+				})
+			}
+		}
+	} else if !exiting && (hitFlags != 0 || in != nil) {
+		hasHandler := hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || (in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil))
+		v.enc.AddHit(hit.Region{
+			NodeID:     uint64(id),
+			Gen:        hdr.Gen,
+			Bounds:     rect,
+			Radii:      vis.Radii,
+			HitSlop:    box.HitSlop,
+			Cursor:     hdr.Cursor,
+			Flags:      hitFlags,
+			ZOrder:     effZ,
+			HasHandler: hasHandler,
+		})
+	}
+
+	// 4. Optional Clip (explicit ClipMode or Scroll container viewport clip), inset shadows, Custom Draw, SVG/Image, Text.
+	pushedClip := false
+	if hdr.ClipMode != ClipNone || st.HasScroll {
+		pushedClip = true
+		var clipFlags uint32
+		radii := vis.Radii
+		cx, cy, cw, ch := box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]
+		var bt, br, bb, bl float32
+		if vis.HasBorder {
+			if b, ok := v.borders[id]; ok && b.active() {
+				if b.Sides != ([4]float32{}) {
+					bt, br, bb, bl = max(b.Sides[0], 0), max(b.Sides[1], 0), max(b.Sides[2], 0), max(b.Sides[3], 0)
+				} else if b.Width > 0 {
+					bt, br, bb, bl = b.Width, b.Width, b.Width, b.Width
+				}
+				cx += bl
+				cy += bt
+				cw = max(cw-bl-br, 0)
+				ch = max(ch-bt-bb, 0)
+			}
+		}
+		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
+			radii = [4]float32{}
+		} else {
+			if bl > 0 || bt > 0 || br > 0 || bb > 0 {
+				radii = [4]float32{
+					max(radii[0]-max(bl, bt), 0),
+					max(radii[1]-max(br, bt), 0),
+					max(radii[2]-max(br, bb), 0),
+					max(radii[3]-max(bl, bb), 0),
+				}
+			}
+			if hdr.CornerStyle == CornerContinuous {
+				clipFlags |= uint32(scene.ClipFlagSquircle)
+			} else if hdr.CornerStyle == CornerBevel {
+				clipFlags |= uint32(scene.ClipFlagBevel)
+			}
+			if radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] {
+				clipFlags |= uint32(scene.ClipFlagUniform)
+			}
+		}
+		v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags)
+	}
+
+	v.emitBoxShadows(id, hdr, vis, rect, true)
+
+	textItemStart, textItemEnd := uint32(0), uint32(0)
+	if hdr.Kind == nodeText {
+		if ws.devOn {
+			v.tagDevItemRange(ws.snap, itemStartNode, id)
+			itemStartNode = len(ws.snap.Scene.Items)
+		}
+		var txtSkipped bool
+		textItemStart, textItemEnd, txtSkipped = v.emitTextNode(id, ws, box, st, vis, childHasClip, childClip)
+		if ws.devOn && len(ws.snap.Scene.Items) < itemStartNode {
+			itemStartNode = 0
+		}
+		if txtSkipped {
+			skipped = true
+		}
+		if textItemEnd > textItemStart {
+			if cb, ok := v.colorBinds[id]; ok && cb.fg.handle != 0 {
+				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
+					for slot := textItemStart; slot < textItemEnd; slot++ {
+						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+					}
+				}
+			}
+			if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleFg != 0 {
+				hoverStiff := float32(in.hover.Spring.Stiffness)
+				if in.hover.Spring.Instant {
+					hoverStiff = 0
+				}
+				hoverDamp := float32(in.hover.Spring.Damping)
+				baseFg := resolveFgRGBA(vis)
+				hoverFg := in.hover.Style.fg.Premul()
+				for slot := textItemStart; slot < textItemEnd; slot++ {
+					v.enc.BindTransientHover(rt.ItemHandle{Slot: slot, Gen: uint32(v.snapGen)}, uint64(id), hdr.Gen, 0, baseFg, hoverFg, rect, hoverStiff, hoverDamp)
+				}
+			}
+		}
+	}
+	ds := v.draws[id]
+	if ds != nil && ds.fn != nil {
+		ds.fn(v.prepareCanvas(ws.snap), rect)
+	}
+	if im := v.images[id]; im != nil {
+		v.emitImageNode(id, rect, im)
+	}
+	if sv := v.svgs[id]; sv != nil {
+		v.emitSVGNode(ws.snap, rect, sv)
+	}
+	if ws.devOn {
+		v.tagDevItemRange(ws.snap, itemStartNode, id)
+	}
+
+	// 5. Scroll content transform, DropTarget, HoverChannel, Anchor, Viewport & Lazy Accessibility.
+	prevScrollID, prevScrollBaseClip := ws.curScrollID, ws.curScrollBaseClip
+	var scrollOX, scrollOY, scrollOverscan float32
+	pushedScrollXF := false
+	if st.HasScroll && scrollNode != nil {
+		sn := scrollNode
+		if scrollChX.Valid() || scrollChY.Valid() {
+			pushedScrollXF = true
+			parXFIdx := v.enc.CurrentTransform()
+			baseScroll := scene.Transform2D{1, 0, 0, 1, 0, 0}
+			sxf := v.enc.PushLocalTransform2D(baseScroll, true)
+			v.enc.PushDynamicScope(true, false)
+			var axX, axY float32
+			if scrollChX.Valid() {
+				axX = -1
+			}
+			if scrollChY.Valid() {
+				axY = -1
+			}
+			v.enc.BindChannel(rt.ChannelBind{
+				TargetKind:    rt.TargetTransform2D,
+				Channel:       scrollChX,
+				ChannelY:      scrollChY,
+				TargetSlot:    uint32(sxf),
+				ParentXF:      parXFIdx,
+				BaseTransform: baseScroll,
+				AxisX:         axX,
+				AxisY:         axY,
+				Bounds:        rect,
+			})
+			ws.dynamicXFDepth++
+		}
+		scrollOX, scrollOY = v.scrollOffsetForLayout(id)
+		if !ws.batch.FullDamage && v.hasEmittedOnce && (scrollOX != sn.lastEmitScrollX || scrollOY != sn.lastEmitScrollY) {
+			ws.batch.DamageRects = append(ws.batch.DamageRects, rect)
+		}
+		sn.lastEmitScrollX, sn.lastEmitScrollY = scrollOX, scrollOY
+		scrollBase := rect
+		if childHasClip && rect.W > 0 && rect.H > 0 {
+			scrollBase = rectIntersectClip(childClip, rect)
+		}
+		ws.curScrollID = id
+		ws.curScrollBaseClip = scrollBase
+		if hdr.Flags&nodeFlagViewport != 0 {
+			childHasClip = false
+		} else if childHasClip && rect.W > 0 && rect.H > 0 {
+			axes := sn.opts.Axes
+			if axes == ScrollNone {
+				axes = ScrollVertical
+			}
+			var ovX, ovY float64
+			if axes&ScrollHorizontal != 0 {
+				ovX = max(rect.W*2, 1024)
+			}
+			if axes&ScrollVertical != 0 {
+				ovY = max(rect.H*2, 1024)
+			}
+			scrollOverscan = float32(max(ovX, ovY))
+			childClip = geom.RectF{X: scrollBase.X + float64(scrollOX) - ovX, Y: scrollBase.Y + float64(scrollOY) - ovY, W: scrollBase.W + 2*ovX, H: scrollBase.H + 2*ovY}
+		}
+	} else if hdr.ClipMode != ClipNone && childHasClip && rect.W > 0 && rect.H > 0 {
+		childClip = rectIntersectClip(childClip, rect)
+	}
+	if !exiting && hdr.SparseMask&sparseDropTarget != 0 {
+		if dt, ok := v.dropTargets[id]; ok {
+			v.enc.AddDropTarget(uint64(id), hdr.Gen, dt.AcceptFormats)
+		}
+	}
+	if !exiting && hdr.SparseMask&sparseHoverChannel != 0 {
+		if hc, ok := v.hoverChannels[id]; ok && hc.ch.Valid() {
+			var stiff, damp, mass float32
+			if !hc.spec.Instant {
+				stiff = float32(hc.spec.Stiffness)
+				damp = float32(hc.spec.Damping)
+				mass = float32(hc.spec.Mass)
+				if stiff <= 0 {
+					stiff, damp, mass = 380, 32, 1
+				}
+			}
+			v.enc.BindChannel(rt.ChannelBind{
+				TargetKind:      rt.TargetHoverChannel,
+				NodeID:          uint64(id),
+				NodeGen:         hdr.Gen,
+				Channel:         hc.ch,
+				SpringStiffness: stiff,
+				SpringDamping:   damp,
+				SpringMass:      mass,
+				Bounds:          rect,
+			})
+		}
+	}
+
+	if hdr.Flags&nodeFlagAnchor != 0 {
+		v.enc.AddAnchor(uint64(id), rect, effZ, true)
+	}
+	if hdr.Flags&nodeFlagViewport != 0 {
+		if vpNode := v.viewports[id]; vpNode != nil {
+			ov, trig := vpNode.effOverscan, vpNode.triggerPx
+			if ov <= 0 {
+				ov, trig, _ = viewportPrefetchPolicy(vpNode.opts.Overscan, box.Rect[3])
+			}
+			v.enc.AddViewport(rt.ViewportWindow{
+				ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
+				OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3],
+				OverscanPx: ov, TriggerThresholdPx: trig, ContentW: box.ContentW, ContentH: vpNode.totalH,
+			})
+		}
+	}
+	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
+		bounds := rect
+		if curXF := v.enc.CurrentTransform(); curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
+			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+				bounds = pr
+			}
+		}
+		if an, ok := v.buildAccessNode(id, rect, bounds, true); ok {
+			v.enc.AddAccessNodeAt(an, rect)
+		}
+	}
+
+	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
+	ws.inExiting = exiting
+	childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
+	ws.inExiting = prevExiting
+	ws.curScrollID, ws.curScrollBaseClip = prevScrollID, prevScrollBaseClip
+	if st.HasScroll {
+		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
+			v.enc.AddViewport(rt.ViewportWindow{
+				ViewportID: scrollViewportID(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
+				ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: scrollOverscan,
+				TriggerThresholdPx: scrollPrefetchTrigger(scrollOverscan),
+				OriginX:            scrollOX, OriginY: scrollOY, ContentW: box.ContentW, ContentH: box.ContentH,
+			})
+		}
+	} else if childSkipped {
+		skipped = true
+	}
+
+	if pushedScrollXF {
+		ws.dynamicXFDepth--
+		v.enc.PopDynamicScope(true, false)
+		v.enc.PopTransform()
+	}
+	if ds != nil && ds.overFn != nil {
+		overStart := len(ws.snap.Scene.Items)
+		ds.overFn(v.prepareCanvas(ws.snap), rect)
+		if ws.devOn {
+			v.tagDevItemRange(ws.snap, overStart, id)
+		}
+	}
+	if pushedClip {
+		v.enc.PopClip()
+	}
+	if pushedMaskLayer {
+		v.enc.PopLayer()
+	}
+	if pushedEffectLayer {
+		v.enc.PopLayer()
+	}
+	if pushedExport {
+		v.enc.PopLayer()
+	}
+	if pushedXF {
+		if pushedDynamicXF {
+			ws.dynamicXFDepth--
+			v.enc.PopDynamicScope(true, false)
+		}
+		if pushedDynamicScale && ws.dynamicScaleDepth > 0 {
+			ws.dynamicScaleDepth--
+		}
+		if pushedXF2 {
+			v.enc.PopTransform()
+		}
+		v.enc.PopTransform()
+	}
+	if pushedStickyXF {
+		ws.dynamicXFDepth--
+		v.enc.PopDynamicScope(true, false)
+		v.enc.PopTransform()
+	}
+	return skipped
+}
+
+func mulMat4(a, b [16]float32) [16]float32 {
+	var out [16]float32
+	for col := range 4 {
+		for row := range 4 {
+			out[col*4+row] = a[0*4+row]*b[col*4+0] +
+				a[1*4+row]*b[col*4+1] +
+				a[2*4+row]*b[col*4+2] +
+				a[3*4+row]*b[col*4+3]
+		}
+	}
+	return out
+}
+
+func conjugateMat4Origin(m [16]float32, ox, oy float32) [16]float32 {
+	tPos := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1}
+	tNeg := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -ox, -oy, 0, 1}
+	return mulMat4(tPos, mulMat4(m, tNeg))
+}
+
+func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 scene.Transform2D) {
+	t2, baseT2 = scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
+	if tr == nil {
+		return t2, baseT2
+	}
+	sx, sy := tr.sx, tr.sy
+	if sx == 0 && !tr.hasScale {
+		sx = 1
+	}
+	if sy == 0 && !tr.hasScale {
+		sy = 1
+	}
+	c, s := float32(1), float32(0)
+	if tr.hasRot && tr.rot != 0 {
+		c, s = float32(math.Cos(float64(tr.rot))), float32(math.Sin(float64(tr.rot)))
+	}
+	t2 = scene.Transform2D{c * sx, s * sx, -s * sy, c * sy, tr.tx, tr.ty}
+	baseT2 = t2
+	if tr.chX.handle != 0 {
+		baseT2[4] = 0
+	}
+	if tr.chY.handle != 0 {
+		baseT2[5] = 0
+	}
+	if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
+		ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+		t2[4] += ox - (t2[0]*ox + t2[2]*oy)
+		t2[5] += oy - (t2[1]*ox + t2[3]*oy)
+	}
+	return t2, baseT2
+}
+
+func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Transform2D, vis *VisualFacet, rect geom.RectF) {
+	flipParentKey, flipRelRect := v.flipParentAndRelRect(id, rect)
+	cb := rt.ChannelBind{
+		TargetKind:    rt.TargetTransform2D,
+		TargetSlot:    uint32(xfIdx),
+		ParentXF:      parXFIdx,
+		BaseTransform: t2,
+		FLIPKey:       vis.FLIPKey,
+		FLIPParentKey: flipParentKey,
+		FLIPRelRect:   flipRelRect,
+		HasFLIPSpec:   vis.HasFLIPSpec,
+		Bounds:        rect,
+	}
+	if vis.HasFLIPSpec {
+		sp := v.flipSpecs[id]
+		cb.SpringStiffness = float32(sp.Stiffness)
+		cb.SpringDamping = float32(sp.Damping)
+		cb.SpringMass = float32(sp.Mass)
+		cb.FLIPInstant = sp.Instant
+	}
+	v.enc.BindChannel(cb)
+}
+
+func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
+	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
+	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
+	chSX, _, okSX := v.resolveFloatChannel(tr.chSX, &v.ctx)
+	chSY, _, okSY := v.resolveFloatChannel(tr.chSY, &v.ctx)
+	chRot, _, okRot := v.resolveFloatChannel(tr.chRot, &v.ctx)
+	if !okX && !okY && !okSX && !okSY && !okRot {
+		return false, false
+	}
+	var axX, axY float32
+	if okX {
+		axX = 1
+	}
+	if okY {
+		axY = 1
+	}
+	cb := rt.ChannelBind{
+		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSX, ChannelScaleY: chSY, ChannelRot: chRot,
+		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: axX, AxisY: axY,
+		HasScale: okSX || okSY || tr.hasScale, IndependentScale: okSX != okSY || tr.chSX != tr.chSY,
+		HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
+		ScaleSpan: 1, Bounds: rect, NodeID: uint64(id),
+	}
+	if tr.hasOrigin {
+		cb.OriginX, cb.OriginY = box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+	}
+	v.enc.BindChannel(cb)
+	return true, okSX || okSY || okRot
+}
