@@ -79,3 +79,88 @@ func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context)) {
 	slot.started = true
 	slot.cancel, slot.taskID = c.v.launchTaskMeta(fn, meta)
 }
+
+// ActiveTasks returns the number of currently running ui.Task goroutines.
+func (v *View) ActiveTasks() int { return int(v.activeTasks.Load()) }
+
+// WaitTasks blocks until all ui.Task goroutines exit or ctx ends.
+func (v *View) WaitTasks(ctx context.Context) error {
+	if v == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		v.taskMu.Lock()
+		if v.activeTaskCount == 0 {
+			v.taskMu.Unlock()
+			return nil
+		}
+		ch := v.taskIdleCh
+		if ch == nil {
+			ch = make(chan struct{})
+			v.taskIdleCh = ch
+		}
+		v.taskMu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (context.CancelFunc, uint64) {
+	if v == nil || fn == nil {
+		return nil, 0
+	}
+	v.taskMu.Lock()
+	if v.detached.Load() || v.opts.DisableTasks {
+		v.taskMu.Unlock()
+		return nil, 0
+	}
+	if v.taskCtx == nil {
+		base := v.opts.Context
+		if base == nil {
+			base = context.Background()
+		}
+		v.taskCtx, v.taskCancel = context.WithCancel(base)
+	}
+	ctx, cancel := context.WithCancel(v.taskCtx)
+	v.activeTaskCount++
+	v.activeTasks.Store(int64(v.activeTaskCount))
+	v.taskNextID++
+	id := v.taskNextID
+	v.taskMu.Unlock()
+	if v.dev != nil && meta.tracked {
+		v.recordTaskStart(id, meta)
+	}
+	go func() {
+		defer func() {
+			cancel()
+			if v.dev != nil {
+				v.recordTaskEnd(id, "completed")
+			}
+			v.taskMu.Lock()
+			v.activeTaskCount--
+			v.activeTasks.Store(int64(v.activeTaskCount))
+			if v.activeTaskCount == 0 && v.taskIdleCh != nil {
+				close(v.taskIdleCh)
+				v.taskIdleCh = nil
+			}
+			v.taskMu.Unlock()
+		}()
+		fn(ctx)
+	}()
+	return cancel, id
+}
+
+func (v *View) cancelTaskWithReason(id uint64, cancel context.CancelFunc, reason string) {
+	if cancel != nil {
+		cancel()
+	}
+	if v != nil && v.dev != nil {
+		v.recordTaskEnd(id, reason)
+	}
+}

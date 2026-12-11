@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
@@ -171,31 +170,31 @@ type LayoutBox struct {
 
 // Table 4: VisualFacet holds dense background, foreground, radii, blend/mask/effect, FLIP, and Export metadata.
 type VisualFacet struct {
-	BgRGBA         [4]float32
-	FgRGBA         [4]float32
-	HasBg, HasFg   bool
-	Radii          [4]float32
-	Opacity        float32
-	HasOpacity     bool
-	Blend          BlendMode
-	Isolate        bool
-	Mask           MaskMode
+	BgRGBA            [4]float32
+	FgRGBA            [4]float32
+	HasBg, HasFg      bool
+	Radii             [4]float32
+	Opacity           float32
+	HasOpacity        bool
+	Blend             BlendMode
+	Isolate           bool
+	Mask              MaskMode
 	BlurRadius        float32
 	BackdropBlur      float32
 	BackdropProgDir   [2]float32
 	BackdropProgStart float32
 	ColorFilter       [4]float32
-	HasColorFilter bool
-	FLIPKey        uint64
-	HasFLIP        bool
-	HasFLIPSpec    bool
-	ExportID       uint16
-	ExportOnly     bool
-	HasExport      bool
-	HasShadow      bool
-	HasBorder      bool
-	HasBrush       bool
-	HasTransform   bool
+	HasColorFilter    bool
+	FLIPKey           uint64
+	HasFLIP           bool
+	HasFLIPSpec       bool
+	ExportID          uint16
+	ExportOnly        bool
+	HasExport         bool
+	HasShadow         bool
+	HasBorder         bool
+	HasBrush          bool
+	HasTransform      bool
 }
 
 // Measure cache bits shared with layout_cache.go.
@@ -221,88 +220,6 @@ type measureCacheSlot struct {
 	flags     uint8
 	arrFlags  uint8
 	_         [2]byte
-}
-
-const docBandSize = 4
-
-type docBandCache struct {
-	segID       rt.SegmentID
-	startPara   int
-	endPara     int
-	bandHash    uint64
-	repackEpoch uint64
-	paraGens    [docBandSize]uint64
-	paraY       [docBandSize]float32
-	paraH       [docBandSize]float32
-	ox, oy      float32
-	scale       float32
-	col         [4]float32
-	baseXF      uint16
-	baseClip    int32
-	localBounds geom.RectF
-	valid       bool
-	devOn       bool
-}
-
-type segEmitCtx struct {
-	xfIdx          uint16
-	clipIdx        int32
-	hasParClip     bool
-	axisClip       bool
-	hasClip        bool
-	inDynamicXF    bool
-	inDynamicScale bool
-	scale          float32
-	parentXF       scene.TransformGPU
-	parClip        scene.ClipNode
-	axisRect       [4]float32
-	clip           geom.RectF
-}
-
-func (sc *segEmitCtx) clipXFInvalid() bool {
-	return sc.hasParClip && sc.parClip.XFIdx != 0 && sc.parClip.XFIdx != uint32(sc.xfIdx)
-}
-
-// retainedSeg holds shared L1 segment ownership, capture context, local damage bounds,
-// and validity state across scope, text, and draw retained segments.
-type retainedSeg struct {
-	segID      rt.SegmentID
-	orderIdx   uint32
-	ctx        segEmitCtx
-	absX, absY float32
-	localBnds  geom.RectF
-	hasLocal   bool
-	valid      bool
-	devOn      bool
-}
-
-func (rs *retainedSeg) active() bool {
-	return rs.valid && rs.segID != 0
-}
-
-func (rs *retainedSeg) ctxMatches(sc *segEmitCtx, devOn, hasClip bool, clip geom.RectF) bool {
-	return rs.valid && rs.segID != 0 && rs.devOn == devOn &&
-		rs.ctx.scale == sc.scale && rs.ctx.inDynamicScale == sc.inDynamicScale &&
-		rs.ctx.parentXF == sc.parentXF && rs.ctx.hasParClip == sc.hasParClip &&
-		(!sc.hasParClip || rs.ctx.parClip == sc.parClip) &&
-		(!hasClip || (rs.ctx.hasClip && rs.ctx.clip == clip))
-}
-
-func (rs *retainedSeg) retire(deletes *[]rt.SegmentID) {
-	if rs.segID != 0 {
-		*deletes = append(*deletes, rs.segID)
-		rs.segID = 0
-	}
-	rs.valid, rs.hasLocal = false, false
-}
-
-func (rs *retainedSeg) queueLocalDamage(delta *rt.SegmentDelta, nb geom.RectF, hasNB bool) {
-	if rs.hasLocal {
-		delta.LocalDamage = append(delta.LocalDamage, rs.localBnds)
-	}
-	if hasNB {
-		delta.LocalDamage = append(delta.LocalDamage, nb)
-	}
 }
 
 // Table 5 sparse entries (allocated only on nodes using these features).
@@ -426,42 +343,42 @@ type scopeSubSlot struct {
 }
 
 type scopeSlot struct {
-	alive           bool
-	dirty           bool
+	alive            bool
+	dirty            bool
 	forDeferred      bool
 	forHeterogeneous bool
 	unmounting       bool
-	readsViewport   bool
-	readsScale      bool
-	depth           uint16
-	node            NodeID
-	parent          ScopeID
-	key             NodeKey
-	fn              func(*Ctx)
-	forRun          func(*Ctx, any)
-	forBox          any
-	forBoxFree      []any
-	forDeferH       float32
-	forDeferCross   Size
-	inheritedCtx    []contextEntry
-	ctxReads        []uint32
-	ctxSubtreeReads []uint32
-	unsubs          []scopeSubSlot
-	uses            []useSlot
-	useIndex        map[NodeKey]int
-	useCursor       int
-	motions         []motionSlot
-	motionIndex     map[NodeKey]int
-	motionCursor    int
-	colorScratch  []colorExpr
-	floatScratch  []floatExpr
-	seg           retainedSeg
-	segHasBounds  bool
-	segInsideClip bool
-	segSkipped    bool
-	segAccessOn   bool
-	segZ          int32
-	segBounds     geom.RectF
+	readsViewport    bool
+	readsScale       bool
+	depth            uint16
+	node             NodeID
+	parent           ScopeID
+	key              NodeKey
+	fn               func(*Ctx)
+	forRun           func(*Ctx, any)
+	forBox           any
+	forBoxFree       []any
+	forDeferH        float32
+	forDeferCross    Size
+	inheritedCtx     []contextEntry
+	ctxReads         []uint32
+	ctxSubtreeReads  []uint32
+	unsubs           []scopeSubSlot
+	uses             []useSlot
+	useIndex         map[NodeKey]int
+	useCursor        int
+	motions          []motionSlot
+	motionIndex      map[NodeKey]int
+	motionCursor     int
+	colorScratch     []colorExpr
+	floatScratch     []floatExpr
+	seg              retainedSeg
+	segHasBounds     bool
+	segInsideClip    bool
+	segSkipped       bool
+	segAccessOn      bool
+	segZ             int32
+	segBounds        geom.RectF
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }

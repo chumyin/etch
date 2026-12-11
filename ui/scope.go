@@ -1,0 +1,331 @@
+package ui
+
+import (
+	"fmt"
+
+	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+// Scope isolates reactive rebuilds at the current position in parent's child list.
+// When clean and ancestor Context[T] entries are unchanged, fn is skipped completely.
+func Scope(c *Ctx, fn func(*Ctx)) {
+	ScopeWhen(c, false, fn)
+}
+
+// Boundary isolates reactive rebuilds (State.Get inside fn wakes only this subtree)
+// while still re-running fn whenever the enclosing parent rebuilds with fresh props.
+// Shorthand for ScopeWhen(c, true, fn).
+func Boundary(c *Ctx, fn func(*Ctx)) {
+	ScopeWhen(c, true, fn)
+}
+
+// ScopeWhen behaves like Scope, but forces fn to rebuild synchronously in the
+// current frame when dirty is true even if no reactive subscription fired beforehand.
+func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {
+	if fn == nil {
+		return
+	}
+	if c == nil || c.v == nil {
+		fn(c)
+		return
+	}
+	scopeWithNodeKey(c, 0, dirty, fn)
+}
+
+func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
+	if fn == nil {
+		return Handle{}
+	}
+	if c == nil || c.v == nil {
+		fn(c)
+		return Handle{}
+	}
+	v := c.v
+	parentNode := c.curParent
+	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
+	n := v.hdr(id)
+
+	scID := n.OwnedScope
+	var ss *scopeSlot
+	isNew := false
+	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+		scID = v.allocScope()
+		v.hdr(id).OwnedScope = scID
+		ss = &v.scopes[scID]
+		ss.alive = true
+		ss.dirty = true
+		ss.node = id
+		ss.parent = c.curScope
+		if int(c.curScope) < len(v.scopes) {
+			ss.depth = v.scopes[c.curScope].depth + 1
+		}
+		ss.key = nk
+		isNew = true
+	} else {
+		ss = &v.scopes[scID]
+	}
+	if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
+		v.captureNodeCallsite(id)
+	}
+	ss.fn = fn
+	ss.forRun = nil
+	ss.forBox = nil
+
+	// Check if any Context[T] read by this scope (or its descendants) changed.
+	if !isNew {
+		if contextsChangedForScope(ss, c.ctxStack) {
+			ss.dirty = true
+		}
+		if len(ss.inheritedCtx) > 0 || len(c.ctxStack) > 0 {
+			ss.inheritedCtx = append(ss.inheritedCtx[:0], c.ctxStack...)
+		}
+	} else if len(c.ctxStack) > 0 {
+		ss.inheritedCtx = append(ss.inheritedCtx[:0], c.ctxStack...)
+	}
+
+	if !isNew && !ss.dirty && !dirty && v.takeScopeDirty(scID) {
+		ss.dirty = true
+	}
+
+	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
+		// Clean child scope: preserve its entire retained subtree without executing fn,
+		// while re-bubbling its recorded context dependencies to enclosing scopes.
+		if len(ss.ctxReads) > 0 || len(ss.ctxSubtreeReads) > 0 {
+			for _, kid := range ss.ctxReads {
+				c.recordContextRead(kid)
+			}
+			for _, kid := range ss.ctxSubtreeReads {
+				propagateContextSubtreeRead(c.v, c.curScope, kid)
+			}
+		}
+		return Handle{c: c, id: id}
+	}
+
+	v.runScopeBuild(c, scID, false)
+	return Handle{c: c, id: id}
+}
+
+func findUseSlot(ss *scopeSlot, nk NodeKey) int {
+	if cur := ss.useCursor; cur < len(ss.uses) && ss.uses[cur].key == nk {
+		ss.useCursor = cur + 1
+		return cur
+	}
+	if ss.useIndex != nil {
+		if idx, ok := ss.useIndex[nk]; ok && idx < len(ss.uses) && ss.uses[idx].key == nk {
+			ss.useCursor = idx + 1
+			return idx
+		}
+		return -1
+	}
+	for i := range ss.uses {
+		if ss.uses[i].key == nk {
+			ss.useCursor = i + 1
+			return i
+		}
+	}
+	return -1
+}
+
+func appendUseSlot(ss *scopeSlot, nk NodeKey, val any, dispose func()) {
+	newIdx := len(ss.uses)
+	ss.uses = append(ss.uses, useSlot{
+		key:     nk,
+		val:     val,
+		used:    true,
+		dispose: dispose,
+	})
+	ss.useCursor = newIdx + 1
+	if ss.useIndex != nil {
+		ss.useIndex[nk] = newIdx
+	} else if len(ss.uses) > 8 {
+		ss.useIndex = make(map[NodeKey]int, len(ss.uses))
+		for i := range ss.uses {
+			ss.useIndex[ss.uses[i].key] = i
+		}
+	}
+}
+
+func (c *Ctx) consumeSlotKey(domain uint8) NodeKey {
+	if c == nil || len(c.buildFrames) == 0 {
+		return NodeKey(uint64(1) << 63)
+	}
+	fr := &c.buildFrames[len(c.buildFrames)-1]
+	var ord uint32
+	if domain == 2 {
+		fr.motionOrd++
+		ord = fr.motionOrd
+	} else {
+		fr.useOrd++
+		ord = fr.useOrd
+	}
+	return derivePathSlotKey(fr.pathHash, domain, ord, fr.keyDepth > 0)
+}
+
+func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
+	ss := &c.v.scopes[c.curScope]
+	nk := c.consumeSlotKey(1)
+	matchIdx := findUseSlot(ss, nk)
+	if matchIdx >= 0 && ss.uses[matchIdx].used {
+		if c.v.dev != nil {
+			c.v.emitDevWarning("duplicate_use_key", "warning",
+				fmt.Sprintf("sc=%d:p=%d:k=%d", c.curScope, c.curParent, nk),
+				fmt.Sprintf("duplicate ui.Use key under parent #%d in scope %d — disambiguated to prevent state aliasing", c.curParent, c.curScope),
+				"use distinct ui.Key(...) keys or wrap repeated items in ui.For / ui.Scope",
+				c.curParent, c.curScope, captureCallerLoc(callerSkip))
+		}
+		for occ := uint32(1); ; occ++ {
+			cand := deriveDuplicateSlotKey(nk, occ)
+			idx := findUseSlot(ss, cand)
+			if idx < 0 || !ss.uses[idx].used {
+				nk = cand
+				matchIdx = idx
+				break
+			}
+		}
+	}
+	return ss, nk, matchIdx
+}
+
+func acquireTypedUseSlot[V any](c *Ctx, kindName string) (*scopeSlot, NodeKey, *useSlot, V, bool) {
+	ss, nk, matchIdx := acquireUseSlot(c, 4)
+	if matchIdx >= 0 {
+		u := &ss.uses[matchIdx]
+		u.used = true
+		if typed, ok := u.val.(V); ok {
+			return ss, nk, u, typed, true
+		}
+		if c.v.dev != nil {
+			var zero V
+			c.v.emitDevWarning("hook_type_mismatch", "warning",
+				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
+				fmt.Sprintf("%s slot replaced %T with %T in scope %d", kindName, u.val, zero, c.curScope),
+				"conditional Use/UseState/Task shifted positional slot — guard with ui.Key(...)",
+				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(3))
+		}
+		if u.dispose != nil {
+			u.dispose()
+		}
+		var zero V
+		return ss, nk, u, zero, false
+	}
+	var zero V
+	return ss, nk, nil, zero, false
+}
+
+// UseState pins a reactive *State[T] initialized with initial to the active build position.
+// Steady-state rebuilds incur zero heap allocations.
+func UseState[T any](c *Ctx, initial T) *State[T] {
+	if c == nil || c.v == nil || c.curScope == 0 {
+		return NewState(initial)
+	}
+	ss, nk, slot, existing, ok := acquireTypedUseSlot[*State[T]](c, "UseState")
+	if ok {
+		return existing
+	}
+	val := NewState(initial)
+	if slot != nil {
+		slot.val, slot.dispose = val, nil
+	} else {
+		appendUseSlot(ss, nk, val, nil)
+	}
+	return val
+}
+
+// Use pins a stateful value created by init across rebuilds of the active scope
+// (keyed positionally or by an enclosing ui.Key), and deterministically
+// invokes Dispose() or Close() if T implements either when the slot or scope unmounts.
+func Use[T any](c *Ctx, init func() T) T {
+	if c == nil || c.v == nil || c.curScope == 0 {
+		return callUseInit(nil, init)
+	}
+	ss, nk, slot, existing, ok := acquireTypedUseSlot[T](c, "Use")
+	if ok {
+		return existing
+	}
+	val := callUseInit(c.v, init)
+	disp := extractDisposer(val)
+	if slot != nil {
+		slot.val, slot.dispose = val, disp
+	} else {
+		appendUseSlot(ss, nk, val, disp)
+	}
+	return val
+}
+
+func callUseInit[T any](v *View, init func() T) T {
+	if init == nil {
+		var zero T
+		return zero
+	}
+	if v != nil && v.dev != nil {
+		prev := ctl.SuspendDevParamBuild()
+		val := init()
+		ctl.RestoreDevParamBuild(prev)
+		return val
+	}
+	return init()
+}
+
+func extractDisposer(v any) func() {
+	if d, ok := v.(interface{ Dispose() }); ok {
+		return d.Dispose
+	}
+	if cl, ok := v.(interface{ Close() error }); ok {
+		return func() { _ = cl.Close() }
+	}
+	return nil
+}
+
+func lookupContextInSlice(entries []contextEntry, keyID uint32) (contextEntry, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].keyID == keyID {
+			return entries[i], true
+		}
+	}
+	return contextEntry{}, false
+}
+
+func contextEntryEqual(a, b contextEntry) bool {
+	if a.state != nil || b.state != nil {
+		return a.state == b.state
+	}
+	if a.val == nil && b.val == nil {
+		return true
+	}
+	if a.val == nil || b.val == nil {
+		return false
+	}
+	if a.eq != nil {
+		return a.eq(a.val, b.val)
+	}
+	return false
+}
+
+func contextKeyChanged(prev, cur []contextEntry, keyID uint32) bool {
+	pe, pok := lookupContextInSlice(prev, keyID)
+	ce, cok := lookupContextInSlice(cur, keyID)
+	if pok != cok {
+		return true
+	}
+	if !pok {
+		return false
+	}
+	return !contextEntryEqual(pe, ce)
+}
+
+func contextsChangedForScope(ss *scopeSlot, cur []contextEntry) bool {
+	if len(ss.ctxReads) == 0 && len(ss.ctxSubtreeReads) == 0 {
+		return false
+	}
+	for _, keyID := range ss.ctxReads {
+		if contextKeyChanged(ss.inheritedCtx, cur, keyID) {
+			return true
+		}
+	}
+	for _, keyID := range ss.ctxSubtreeReads {
+		if contextKeyChanged(ss.inheritedCtx, cur, keyID) {
+			return true
+		}
+	}
+	return false
+}

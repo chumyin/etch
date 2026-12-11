@@ -18,7 +18,6 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -129,56 +128,56 @@ type View struct {
 	onLayoutGen     uint64
 
 	// Focus, pointer, hover, drag & IME runtime state.
-	focusedNode           NodeID
-	focusVisible          bool
-	focusOrderScratch     []focusCandidate
-	focusOrderCache       []focusCandidate
-	focusOrderIdx         map[NodeID]int
-	focusOrderTrap        NodeID
-	focusOrderDirty       bool
-	trapStack             []focusTrapEntry
-	portalStack           []portalEntry
-	pendingFocus          pendingFocusReq
-	pendingScrolls        []pendingScrollIntoReq
-	hoverChain            []NodeID
-	hoverChainDirty       bool
-	pressedChain          []NodeID
-	lastPointerX          float32
-	lastPointerY          float32
-	hasPointerPos         bool
-	suppressNextTextInput bool
-	imeActive             bool
-	imeNode               NodeID
-	imeComp               input.InputComposition
-	negZParents           map[NodeID]uint32
-	hitOrderDirty         bool
+	focusedNode               NodeID
+	focusVisible              bool
+	focusOrderScratch         []focusCandidate
+	focusOrderCache           []focusCandidate
+	focusOrderIdx             map[NodeID]int
+	focusOrderTrap            NodeID
+	focusOrderDirty           bool
+	trapStack                 []focusTrapEntry
+	portalStack               []portalEntry
+	pendingFocus              pendingFocusReq
+	pendingScrolls            []pendingScrollIntoReq
+	hoverChain                []NodeID
+	hoverChainDirty           bool
+	pressedChain              []NodeID
+	lastPointerX              float32
+	lastPointerY              float32
+	hasPointerPos             bool
+	suppressNextTextInput     bool
+	imeActive                 bool
+	imeNode                   NodeID
+	imeComp                   input.InputComposition
+	negZParents               map[NodeID]uint32
+	hitOrderDirty             bool
 	shortcutCapCount          int
 	lastShortcutCaptureActive bool
 	layoutHoverCount          int
-	inputAuxState        viewInputAux
-	nodeAnchors          map[NodeID]*nodeAnchorEntry
-	dispatchL2Out        input.EventOutcome
-	dispatchHasL2Out     bool
-	shortcutCaptureNodes []NodeID
-	focusTrapNodes       []NodeID
-	layoutHoverNodes     []NodeID
-	dropTargetNodes      []NodeID
-	osDropTarget          NodeID
-	lastDropFormats       []transfer.Format
-	eventScratch          []InputEvent
-	eventDepth            int
-	pendingDrag           pendingDragReq
-	activeDrag            activeDragSession
-	dragSeq               uint64
-	portalSeq             uint32
-	inFrameClock          bool
-	imeClient       *viewTextInputClient
-	settleScopes    map[rt.ChannelID]settleScopeEntry
-	settleCallbacks map[rt.ChannelID]settleCallbackEntry
-	timersMu        sync.Mutex
-	timerHeap       []*scheduledTimerSlot
-	osTimer         *time.Timer
-	timerGen        uint64
+	inputAuxState             viewInputAux
+	nodeAnchors               map[NodeID]*nodeAnchorEntry
+	dispatchL2Out             input.EventOutcome
+	dispatchHasL2Out          bool
+	shortcutCaptureNodes      []NodeID
+	focusTrapNodes            []NodeID
+	layoutHoverNodes          []NodeID
+	dropTargetNodes           []NodeID
+	osDropTarget              NodeID
+	lastDropFormats           []transfer.Format
+	eventScratch              []InputEvent
+	eventDepth                int
+	pendingDrag               pendingDragReq
+	activeDrag                activeDragSession
+	dragSeq                   uint64
+	portalSeq                 uint32
+	inFrameClock              bool
+	imeClient                 *viewTextInputClient
+	settleScopes              map[rt.ChannelID]settleScopeEntry
+	settleCallbacks           map[rt.ChannelID]settleCallbackEntry
+	timersMu                  sync.Mutex
+	timerHeap                 []*scheduledTimerSlot
+	osTimer                   *time.Timer
+	timerGen                  uint64
 
 	nextFrameMu     sync.Mutex
 	nextFrameScopes []ScopeID
@@ -210,12 +209,12 @@ type View struct {
 
 	lastFrameNS atomic.Int64
 
-	onLayoutMemos     map[NodeID]onLayoutMemo
-	svgCurveTbl       *scene.CurveTable
-	lastSentCurveVer  uint64
-	svgEmitCount      uint32
-	devParamUnsub     func()
-	dev               *viewDevState
+	onLayoutMemos    map[NodeID]onLayoutMemo
+	svgCurveTbl      *scene.CurveTable
+	lastSentCurveVer uint64
+	svgEmitCount     uint32
+	devParamUnsub    func()
+	dev              *viewDevState
 
 	hasEmittedOnce       bool
 	lastEmitVP           geom.RectF
@@ -227,8 +226,8 @@ type View struct {
 	glyphCurveCmds       []svg.PathCmd
 	selRectScratch       []text.Rect
 	pendingFullDamage    bool
-	pendingEmitDamage []geom.RectF
-	childScopeCounter uint64
+	pendingEmitDamage    []geom.RectF
+	childScopeCounter    uint64
 
 	encSnap          rt.FrameSnapshot
 	nextSegID        rt.SegmentID
@@ -255,33 +254,6 @@ type drivenChanEntry struct {
 	ch      rt.ChannelID
 	scope   ScopeID
 	lastVal float32
-}
-
-type leafKind uint8
-
-const (
-	leafText leafKind = iota + 1
-	leafBgColor
-	leafFgColor
-	leafDraw
-)
-
-type pendingLeaf struct {
-	kind leafKind
-	id   NodeID
-	gen  uint32
-	str  string
-	col  Color
-}
-
-type nodeLeafUnsub struct {
-	key uint8 // 1=text, 2=bg, 3=fg
-	fn  func(*View)
-}
-
-type settleCallbackEntry struct {
-	scope ScopeID
-	fn    func()
 }
 
 // Ctx is passed synchronously during UI scope execution.
@@ -375,62 +347,6 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 
 func (v *View) Surface() *rt.Surface  { return v.surf }
 func (v *View) Content() etch.Content { return v.surf }
-func (v *View) ActiveTasks() int      { return int(v.activeTasks.Load()) }
-
-// Env returns the active OS input/environment state for this View's surface.
-func (c *Ctx) Env() input.Env {
-	if c != nil && c.v != nil && c.v.surf != nil {
-		return c.v.surf.Env()
-	}
-	return input.Env{}
-}
-
-// Surface returns the L1 rt.Surface bound to c's View.
-func (c *Ctx) Surface() *rt.Surface {
-	if c != nil && c.v != nil {
-		return c.v.surf
-	}
-	return nil
-}
-
-// TextSystem returns the shared text.System owned by c's View.
-func (c *Ctx) TextSystem() *text.System {
-	if c != nil && c.v != nil {
-		return c.v.textSys
-	}
-	return nil
-}
-
-// Resources returns the L0 GPU resource registries bound to c's Surface.
-func (c *Ctx) Resources() gpu.Resources {
-	if c != nil && c.v != nil && c.v.surf != nil {
-		return c.v.surf.Resources()
-	}
-	return gpu.Resources{}
-}
-
-// PopupMenu presents m as a native context menu at surface DIP coordinates (x, y).
-func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
-	if c == nil || c.v == nil || c.v.surf == nil || m == nil {
-		return false
-	}
-	return m.PopupOnHost(c.v.surf.PopupMenuAt, x, y, c.v.Post)
-}
-
-// CanShowDefinition reports whether the underlying surface can present a
-// native dictionary Look Up popover.
-func (c *Ctx) CanShowDefinition() bool {
-	return c != nil && c.v != nil && c.v.surf != nil && c.v.surf.CanShowDefinition()
-}
-
-// ShowDefinition presents the OS Look Up definition popover for word at
-// surface DIP coordinates (x, y) styled with style.
-func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return false
-	}
-	return c.v.surf.ShowDefinition(word, x, y, style.Family, float64(style.Size), style.Weight, style.Italic)
-}
 
 // advanceClock monotonically advances v's SyncL2 clock to at least now.
 func (v *View) advanceClock(now time.Duration) time.Duration {
@@ -849,88 +765,6 @@ func (v *View) Detach() {
 	clear(v.onLayoutMemos)
 }
 
-// WaitTasks blocks until all ui.Task goroutines exit or ctx ends.
-func (v *View) WaitTasks(ctx context.Context) error {
-	if v == nil {
-		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for {
-		v.taskMu.Lock()
-		if v.activeTaskCount == 0 {
-			v.taskMu.Unlock()
-			return nil
-		}
-		ch := v.taskIdleCh
-		if ch == nil {
-			ch = make(chan struct{})
-			v.taskIdleCh = ch
-		}
-		v.taskMu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-
-func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (context.CancelFunc, uint64) {
-	if v == nil || fn == nil {
-		return nil, 0
-	}
-	v.taskMu.Lock()
-	if v.detached.Load() || v.opts.DisableTasks {
-		v.taskMu.Unlock()
-		return nil, 0
-	}
-	if v.taskCtx == nil {
-		base := v.opts.Context
-		if base == nil {
-			base = context.Background()
-		}
-		v.taskCtx, v.taskCancel = context.WithCancel(base)
-	}
-	ctx, cancel := context.WithCancel(v.taskCtx)
-	v.activeTaskCount++
-	v.activeTasks.Store(int64(v.activeTaskCount))
-	v.taskNextID++
-	id := v.taskNextID
-	v.taskMu.Unlock()
-	if v.dev != nil && meta.tracked {
-		v.recordTaskStart(id, meta)
-	}
-	go func() {
-		defer func() {
-			cancel()
-			if v.dev != nil {
-				v.recordTaskEnd(id, "completed")
-			}
-			v.taskMu.Lock()
-			v.activeTaskCount--
-			v.activeTasks.Store(int64(v.activeTaskCount))
-			if v.activeTaskCount == 0 && v.taskIdleCh != nil {
-				close(v.taskIdleCh)
-				v.taskIdleCh = nil
-			}
-			v.taskMu.Unlock()
-		}()
-		fn(ctx)
-	}()
-	return cancel, id
-}
-
-func (v *View) cancelTaskWithReason(id uint64, cancel context.CancelFunc, reason string) {
-	if cancel != nil {
-		cancel()
-	}
-	if v != nil && v.dev != nil {
-		v.recordTaskEnd(id, reason)
-	}
-}
-
 func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
@@ -1043,173 +877,4 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (geom.RectF, geom.RectF) {
 	}
 	b := v.box(id)
 	return geom.RectF{X: float64(b.AbsX), Y: float64(b.AbsY), W: float64(b.Rect[2]), H: float64(b.Rect[3])}, b.Visible
-}
-func (v *View) setNodeLeafUnsub(id NodeID, key uint8, fn func(*View)) {
-	if v == nil || id == 0 {
-		return
-	}
-	list := v.nodeLeafUnsubs[id]
-	for i := range list {
-		if list[i].key == key {
-			if list[i].fn != nil {
-				list[i].fn(v)
-			}
-			if fn == nil {
-				list = append(list[:i], list[i+1:]...)
-				if len(list) == 0 {
-					delete(v.nodeLeafUnsubs, id)
-				} else {
-					v.nodeLeafUnsubs[id] = list
-				}
-			} else {
-				list[i].fn = fn
-			}
-			return
-		}
-	}
-	if fn == nil {
-		return
-	}
-	if v.nodeLeafUnsubs == nil {
-		v.nodeLeafUnsubs = make(map[NodeID][]nodeLeafUnsub, 16)
-	}
-	v.nodeLeafUnsubs[id] = append(list, nodeLeafUnsub{key: key, fn: fn})
-}
-
-func (v *View) registerSettleCallback(ch rt.ChannelID, sc ScopeID, fn func()) {
-	if v == nil || !ch.Valid() || fn == nil {
-		return
-	}
-	if v.settleCallbacks == nil {
-		v.settleCallbacks = make(map[rt.ChannelID]settleCallbackEntry, 8)
-	}
-	v.settleCallbacks[ch] = settleCallbackEntry{scope: sc, fn: fn}
-}
-
-func (v *View) clearSettleCallback(ch rt.ChannelID) {
-	if v != nil && ch.Valid() && v.settleCallbacks != nil {
-		delete(v.settleCallbacks, ch)
-	}
-}
-
-func (v *View) triggerSettleCallback(ch rt.ChannelID) {
-	if v == nil || !ch.Valid() || len(v.settleCallbacks) == 0 {
-		return
-	}
-	ent, ok := v.settleCallbacks[ch]
-	if !ok {
-		return
-	}
-	delete(v.settleCallbacks, ch)
-	if ent.fn != nil {
-		ent.fn()
-	}
-}
-
-func (v *View) releaseScrollNodeChannels(id NodeID) {
-	if v == nil || id == 0 {
-		return
-	}
-	sn := v.scrolls[id]
-	if sn == nil || sn.state != nil {
-		return
-	}
-	if v.surf != nil {
-		if sn.chX.Valid() {
-			v.surf.ReleaseChannel(sn.chX)
-		}
-		if sn.chY.Valid() {
-			v.surf.ReleaseChannel(sn.chY)
-		}
-	}
-	sn.chX, sn.chY = 0, 0
-}
-
-func (v *View) hasExitingAncestor(id NodeID) bool {
-	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
-		if v.hdr(cur).Flags&nodeFlagExiting != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func (v *View) detachNodeLeaves(id NodeID) {
-	if v == nil || id == 0 || len(v.nodeLeafUnsubs) == 0 {
-		return
-	}
-	list := v.nodeLeafUnsubs[id]
-	if len(list) == 0 {
-		return
-	}
-	delete(v.nodeLeafUnsubs, id)
-	for i := range list {
-		if list[i].fn != nil {
-			list[i].fn(v)
-		}
-	}
-}
-
-func (v *View) enqueueLeaf(entry pendingLeaf) {
-	if v == nil || v.detached.Load() || entry.id == 0 {
-		return
-	}
-	v.dirtyMu.Lock()
-	coalesced := false
-	for i := range v.pendingLeaves {
-		p := &v.pendingLeaves[i]
-		if p.kind == entry.kind && p.id == entry.id && p.gen == entry.gen {
-			p.str, p.col = entry.str, entry.col
-			coalesced = true
-			break
-		}
-	}
-	if !coalesced {
-		v.pendingLeaves = append(v.pendingLeaves, entry)
-	}
-	v.hasPendingLeaves.Store(true)
-	v.dirtyMu.Unlock()
-	if entry.kind == leafText {
-		v.markLayoutDirty()
-	} else {
-		v.markEmitDirty()
-	}
-}
-
-func (v *View) flushPendingLeaves() {
-	if v == nil || v.detached.Load() || !v.hasPendingLeaves.Load() {
-		return
-	}
-	v.dirtyMu.Lock()
-	v.flushLeavesScratch = append(v.flushLeavesScratch[:0], v.pendingLeaves...)
-	clear(v.pendingLeaves)
-	v.pendingLeaves = v.pendingLeaves[:0]
-	v.hasPendingLeaves.Store(false)
-	v.dirtyMu.Unlock()
-
-	for _, lf := range v.flushLeavesScratch {
-		if v.resolveLiveNode(uint64(lf.id), lf.gen) != lf.id {
-			continue
-		}
-		switch lf.kind {
-		case leafText:
-			if tx := v.nodeText(lf.id); tx != nil {
-				tx.str, tx.dirty = lf.str, true
-				v.markNodeDirty(lf.id, nodeDirtyLayout)
-				v.needsLayout.Store(true)
-			}
-		case leafBgColor:
-			vis := v.vis(lf.id)
-			vis.BgRGBA, vis.HasBg = lf.col.Premul(), true
-			v.markNodeDirty(lf.id, nodeDirtySubtreeEmit)
-		case leafFgColor:
-			vis := v.vis(lf.id)
-			vis.FgRGBA, vis.HasFg = lf.col.Premul(), true
-			v.markNodeDirty(lf.id, nodeDirtySubtreeEmit)
-		case leafDraw:
-			v.markNodeDirty(lf.id, nodeDirtySubtreeEmit)
-		}
-	}
-	clear(v.flushLeavesScratch)
-	v.flushLeavesScratch = v.flushLeavesScratch[:0]
 }
