@@ -40,7 +40,6 @@ type Surface struct {
 	plan         gpu.RDGPlan
 	access       *AccessSync
 	renderer     gpu.Renderer
-	conn         *content.Conn
 	connPtr      atomic.Pointer[content.Conn]
 
 	store        SceneStore
@@ -62,7 +61,7 @@ type Surface struct {
 	settledChans  []ChannelID
 	hoverChainTmp []uint64
 
-	wakeFn            func()
+	wakeFn            atomic.Pointer[func()]
 	wakeDrawableFn    func()
 	postWakeFn        func()
 	postFrameNowFn    func()
@@ -73,8 +72,6 @@ type Surface struct {
 	inStepFrame       atomic.Bool
 	nextFrameFollowUp bool
 	lastMotionHint    bool
-	onEvent           func(Event)
-	onViewportNeed    func(ViewportNeed)
 	onEnvHook         func(input.Env, input.EnvMask)
 	onEventHook       func(input.SurfaceEvent) input.EventOutcome
 	onDetachHook      func()
@@ -82,12 +79,9 @@ type Surface struct {
 
 	width, height, scale                     float32
 	env                                      input.Env
-	resMu                                    sync.Mutex
-	resInit                                  atomic.Bool
 	res                                      gpu.Resources
 	cursor                                   input.Cursor
 	textInput                                input.TextInputState
-	announces, alerts                        []string
 	reducedMotion     bool
 	motionPaused      bool
 	motionScale       float64
@@ -134,8 +128,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		}
 	}
 	s.wakeDrawableFn = func() {
-		if s.wakeFn != nil {
-			s.wakeFn()
+		if s.invokeWakeFn() {
 			return
 		}
 		conn := s.connPtr.Load()
@@ -183,55 +176,65 @@ func (s *Surface) HostSurface() any {
 	return nil
 }
 func (s *Surface) StartWindowDrag() bool {
-	if s.conn == nil || s.conn.StartDrag == nil {
+	c := s.connPtr.Load()
+	if c == nil || c.StartDrag == nil {
 		return false
 	}
-	s.conn.StartDrag()
+	c.StartDrag()
 	return true
 }
 func (s *Surface) TitleBarDoubleClick() bool {
-	if s.conn == nil || s.conn.TitleBarDoubleClicked == nil {
+	c := s.connPtr.Load()
+	if c == nil || c.TitleBarDoubleClicked == nil {
 		return false
 	}
-	s.conn.TitleBarDoubleClicked()
+	c.TitleBarDoubleClicked()
 	return true
 }
-func (s *Surface) ResolvedResources() gpu.Resources {
-	var res gpu.Resources
-	if s.curSnap != nil {
-		res = s.curSnap.Resources
+func (s *Surface) mergeResources(src gpu.Resources) {
+	if src.MaskAtlas != nil {
+		s.res.MaskAtlas = src.MaskAtlas
 	}
-	if !s.resInit.Load() {
-		return res
+	if src.ShapeAtlas != nil {
+		s.res.ShapeAtlas = src.ShapeAtlas
 	}
-	s.resMu.Lock()
-	sres := s.res
-	s.resMu.Unlock()
-	if res.MaskAtlas == nil {
-		res.MaskAtlas = sres.MaskAtlas
+	if src.ColorAtlas != nil {
+		s.res.ColorAtlas = src.ColorAtlas
 	}
-	if res.ShapeAtlas == nil {
-		res.ShapeAtlas = sres.ShapeAtlas
+	if src.Images != nil {
+		s.res.Images = src.Images
 	}
-	if res.ColorAtlas == nil {
-		res.ColorAtlas = sres.ColorAtlas
+	if src.Textures != nil {
+		s.res.Textures = src.Textures
 	}
-	if res.Images == nil {
-		res.Images = sres.Images
+	if src.Materials != nil {
+		s.res.Materials = src.Materials
 	}
-	if res.Textures == nil {
-		res.Textures = sres.Textures
+	if src.AtlasLocker != nil {
+		s.res.AtlasLocker = src.AtlasLocker
 	}
-	if res.Materials == nil {
-		res.Materials = sres.Materials
-	}
-	if res.AtlasLocker == nil {
-		res.AtlasLocker = sres.AtlasLocker
-	}
-	return res
 }
 
-func (s *Surface) ensureResourcesLocked() {
+func (s *Surface) ResolvedResources() gpu.Resources {
+	if s == nil {
+		return gpu.Resources{}
+	}
+	return s.res
+}
+
+// ResourcesIfInit returns L0 GPU resource registries if already initialized, without eagerly allocating them.
+func (s *Surface) ResourcesIfInit() gpu.Resources {
+	if s == nil {
+		return gpu.Resources{}
+	}
+	return s.res
+}
+
+// Resources returns the L0 GPU resource registries associated with this Surface.
+func (s *Surface) Resources() gpu.Resources {
+	if s == nil {
+		return gpu.Resources{}
+	}
 	if s.res.Images == nil {
 		s.res.Images = gpu.NewImageCache(0)
 	}
@@ -241,37 +244,13 @@ func (s *Surface) ensureResourcesLocked() {
 	if s.res.Materials == nil {
 		s.res.Materials = gpu.NewMaterialRegistry()
 	}
-	s.resInit.Store(true)
-}
-
-// ResourcesIfInit returns L0 GPU resource registries if already initialized, without eagerly allocating them.
-func (s *Surface) ResourcesIfInit() gpu.Resources {
-	if s == nil || !s.resInit.Load() {
-		return gpu.Resources{}
-	}
-	s.resMu.Lock()
-	r := s.res
-	s.resMu.Unlock()
-	return r
-}
-
-// Resources returns the L0 GPU resource registries associated with this Surface.
-func (s *Surface) Resources() gpu.Resources {
-	if s == nil {
-		return gpu.Resources{}
-	}
-	s.resMu.Lock()
-	s.ensureResourcesLocked()
-	r := s.res
-	s.resMu.Unlock()
-	return r
+	return s.res
 }
 
 func (s *Surface) SetResources(r gpu.Resources) {
 	if s == nil {
 		return
 	}
-	s.resMu.Lock()
 	if r.Images == nil {
 		r.Images = s.res.Images
 	}
@@ -282,10 +261,6 @@ func (s *Surface) SetResources(r gpu.Resources) {
 		r.Materials = s.res.Materials
 	}
 	s.res = r
-	hasAny := r.Images != nil || r.Textures != nil || r.Materials != nil ||
-		r.MaskAtlas != nil || r.ShapeAtlas != nil || r.ColorAtlas != nil || r.AtlasLocker != nil
-	s.resInit.Store(hasAny)
-	s.resMu.Unlock()
 }
 
 // PopupMenuAt presents an opaque driver popup menu (constructed by sys/menu)
@@ -375,44 +350,61 @@ func (s *Surface) HitCursorAtTarget() input.Cursor {
 }
 func (s *Surface) SetTextInput(t input.TextInputState) {
 	s.textInput = t
-	if s.conn != nil && s.conn.Surface != nil {
-		s.conn.Surface.SetTextInput(t)
+	if c := s.connPtr.Load(); c != nil && c.Surface != nil {
+		c.Surface.SetTextInput(t)
 	}
 }
 func (s *Surface) SetCursor(c input.Cursor) {
 	s.cursor = c
-	if s.conn != nil && s.conn.Surface != nil {
-		s.conn.Surface.SetCursor(c)
+	if conn := s.connPtr.Load(); conn != nil && conn.Surface != nil {
+		conn.Surface.SetCursor(c)
 	}
 }
+func (s *Surface) projectWithXF(xfIdx uint16, r geom.RectF) geom.RectF {
+	if int(xfIdx) < len(s.workScene.Transforms) {
+		if pr, ok := scene.ProjectRectH(s.workScene.Transforms[xfIdx], r); ok {
+			return pr
+		}
+	}
+	return r
+}
+
+func (s *Surface) lookupNodeGeo(nodeID uint64, gen uint32, checkGen, preferAccess bool) (geom.RectF, uint16, bool) {
+	if preferAccess && s.access != nil {
+		if g, ok := s.access.LookupGeo(nodeID); ok {
+			return g.Local, g.XFIdx, true
+		}
+	}
+	if s.hitIdx != nil {
+		var reg hit.Region
+		var ok bool
+		if checkGen {
+			reg, ok = s.hitIdx.Lookup(nodeID, gen)
+		} else {
+			reg, ok = s.hitIdx.LookupNode(nodeID)
+		}
+		if ok {
+			return reg.Bounds, reg.XFIdx, true
+		}
+	}
+	if !preferAccess && s.access != nil {
+		if g, ok := s.access.LookupGeo(nodeID); ok {
+			return g.Local, g.XFIdx, true
+		}
+	}
+	return geom.RectF{}, 0, false
+}
+
 func (s *Surface) refreshAccessBounds() {
 	if s == nil || !s.accessActive.Load() || !s.accessBoundsDirty || s.access == nil {
 		return
 	}
 	s.accessBoundsDirty = false
-	xfs := s.workScene.Transforms
 	s.access.UpdateBounds(func(id uint64) (geom.RectF, bool) {
-		if g, ok := s.access.LookupGeo(id); ok {
-			if int(g.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], g.Local); okP {
-					return pr, true
-				}
-			}
-			return g.Local, true
+		if local, xfIdx, ok := s.lookupNodeGeo(id, 0, false, true); ok {
+			return s.projectWithXF(xfIdx, local), true
 		}
-		if s.hitIdx == nil {
-			return geom.RectF{}, false
-		}
-		reg, ok := s.hitIdx.LookupNode(id)
-		if !ok {
-			return geom.RectF{}, false
-		}
-		if int(reg.XFIdx) < len(xfs) {
-			if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], reg.Bounds); okP {
-				return pr, true
-			}
-		}
-		return reg.Bounds, true
+		return geom.RectF{}, false
 	})
 }
 
@@ -424,21 +416,20 @@ func (s *Surface) AccessTree() *input.AccessTree {
 	return s.access.SnapshotTree()
 }
 func (s *Surface) Announce(msg string) {
-	if msg != "" {
-		s.announces = append(s.announces, msg)
+	if s != nil && msg != "" {
 		s.access.Announce(msg)
 	}
 }
 func (s *Surface) Alert(msg string) {
-	if msg != "" {
-		s.alerts = append(s.alerts, msg)
+	if s != nil && msg != "" {
 		s.access.Alert(msg)
 	}
 }
 func (s *Surface) TakeNotices() (announces, alerts []string) {
-	announces, alerts = append([]string(nil), s.announces...), append([]string(nil), s.alerts...)
-	s.announces, s.alerts = s.announces[:0], s.alerts[:0]
-	return announces, alerts
+	if s == nil {
+		return nil, nil
+	}
+	return s.access.TakeNotices()
 }
 func (s *Surface) DIPViewport() geom.RectF {
 	return geom.RectF{
@@ -469,8 +460,21 @@ func (s *Surface) Post(fn func()) {
 	}
 	fn()
 }
-func (s *Surface) RequestWake()          { s.wake() }
-func (s *Surface) SetWakeFunc(fn func()) { s.wakeFn = fn }
+func (s *Surface) RequestWake() { s.wake() }
+func (s *Surface) SetWakeFunc(fn func()) {
+	if fn == nil {
+		s.wakeFn.Store(nil)
+		return
+	}
+	s.wakeFn.Store(&fn)
+}
+func (s *Surface) invokeWakeFn() bool {
+	if p := s.wakeFn.Load(); p != nil {
+		(*p)()
+		return true
+	}
+	return false
+}
 
 // BeginSyncFrame marks the start of a synchronous L2+L1 frame tick so in-frame
 // Commits and wakes do not enqueue duplicate immediate frames onto the main loop.
@@ -510,7 +514,7 @@ func (s *Surface) RequestPacedFrame() {
 	if s == nil {
 		return
 	}
-	s.requestMotionFrame(input.FramePaced, true)
+	s.requestFrame(input.FramePaced, true)
 }
 
 // SetDefinitionFunc installs a test/offscreen hook for ShowDefinition.
@@ -614,7 +618,6 @@ func (s *Surface) HasConn() bool { return s.hasConn.Load() }
 
 // AttachConn wires content.Conn onto this L1 Surface.
 func (s *Surface) AttachConn(conn *content.Conn) {
-	s.conn = conn
 	s.connPtr.Store(conn)
 	s.hasConn.Store(conn != nil)
 	if conn != nil {
@@ -682,6 +685,7 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 	dst := &s.activeSnap
 	res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
 	s.curSnap = dst
+	s.mergeResources(dst.Resources)
 	if len(s.workScene.Anchors) > 0 {
 		if s.anchorIdx == nil {
 			s.anchorIdx = make(map[uint64]int, max(len(s.workScene.Anchors), 8))
@@ -695,7 +699,7 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 		clear(s.anchorIdx)
 	}
 	if res.StructuralBindsDiff && s.curSnap != nil {
-		s.bank.InstallSnapshot(s.curSnap)
+		s.bank.installSnapshotWithScene(s.curSnap, &s.workScene)
 		s.bank.ReapplyActiveLeases()
 	}
 	if res.DropTargetsChanged && s.curSnap != nil {
@@ -834,13 +838,15 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 	switch ev.Kind {
 	case input.SurfaceResize:
 		w, h, sc := float32(ev.Width), float32(ev.Height), float32(ev.Scale)
-		if (w <= 0 || h <= 0) && s.conn != nil && s.conn.Surface != nil {
-			sw, sh, ssc := s.conn.Surface.Size()
-			if sw > 0 && sh > 0 {
-				w, h = float32(sw), float32(sh)
-			}
-			if sc <= 0 && ssc > 0 {
-				sc = float32(ssc)
+		if w <= 0 || h <= 0 {
+			if c := s.connPtr.Load(); c != nil && c.Surface != nil {
+				sw, sh, ssc := c.Surface.Size()
+				if sw > 0 && sh > 0 {
+					w, h = float32(sw), float32(sh)
+				}
+				if sc <= 0 && ssc > 0 {
+					sc = float32(ssc)
+				}
 			}
 		}
 		if sc <= 0 {
@@ -1005,7 +1011,7 @@ func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
 	s.pacerMu.Unlock()
 	s.dirtyRender = true
 	s.syncMotionHint(s.motionActive.Load() || scrollActive)
-	s.requestFrameOnMain(u)
+	s.requestFrame(u, true)
 }
 
 func (s *Surface) pacerNowLocked() time.Duration {
@@ -1032,25 +1038,15 @@ func (s *Surface) requestDiscreteUrgency() input.FrameUrgency {
 	return u
 }
 
-func (s *Surface) requestFrameOnMain(urgency input.FrameUrgency) {
-	if s.wakeFn != nil {
-		s.wakeFn()
-		return
-	}
-	if s.conn != nil && s.conn.Surface != nil {
-		s.conn.Surface.RequestFrame(urgency)
-	}
-}
-
-func (s *Surface) requestMotionFrame(urgency input.FrameUrgency, immediate bool) {
-	if s.wakeFn != nil {
-		if immediate {
-			s.wakeFn()
+func (s *Surface) requestFrame(urgency input.FrameUrgency, triggerWakeFn bool) {
+	if p := s.wakeFn.Load(); p != nil {
+		if triggerWakeFn {
+			(*p)()
 		}
 		return
 	}
-	if s.conn != nil && s.conn.Surface != nil {
-		s.conn.Surface.RequestFrame(urgency)
+	if c := s.connPtr.Load(); c != nil && c.Surface != nil {
+		c.Surface.RequestFrame(urgency)
 	}
 }
 
@@ -1114,7 +1110,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.nextFrameFollowUp = false
 	motionHint := animating || scrollActive || l2FollowUp
 	bankChanged := s.bank.HasPendingChanges()
-	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+	s.workScene.Patches = s.workScene.Patches[:0]
+	mutated, damage := s.bank.applyToScene(s.curSnap, &s.workScene, &s.dirty, false)
 	xfMutated := s.bank.AnyXFMutated()
 	if probeOn {
 		animDur = time.Since(animStart)
@@ -1130,7 +1127,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			if s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp) {
 				s.dirtyRender = true
 				anim2 := s.bank.StepAll(0, s.reducedMotion)
-				mut2, dmg2 := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+				mut2, dmg2 := s.bank.applyToScene(s.curSnap, &s.workScene, &s.dirty, false)
 				xfMutated = xfMutated || s.bank.AnyXFMutated()
 				if !s.motionPaused {
 					animating = animating || anim2
@@ -1138,7 +1135,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				motionHint = animating || scrollActive || l2FollowUp
 				mutated += mut2
 				if dmg2.W > 0 && dmg2.H > 0 {
-					damage = dmg2
+					damage = unionRectF(damage, dmg2)
 				}
 				bankChanged = bankChanged || s.bank.HasPendingChanges()
 			}
@@ -1156,14 +1153,13 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.IdleSkips++
 		s.syncMotionHint(motionHint)
 		if animating || l2FollowUp || s.bank.HasPendingChanges() {
-			s.requestMotionFrame(input.FramePaced, l2FollowUp || s.bank.HasPendingChanges() || s.bank.HasImmediateMotion())
+			s.requestFrame(input.FramePaced, l2FollowUp || s.bank.HasPendingChanges() || s.bank.HasImmediateMotion())
 		} else {
 			if s.pendingAccessFlush || !s.accessActive.Load() {
 				s.syncAccess(now, false)
 			}
 			s.applyResidency(now)
 		}
-		s.bank.RetireFrame()
 		return false, nil
 	}
 
@@ -1173,24 +1169,44 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.syncMotionHint(motionHint)
 	s.dirtyRender, s.forceRender = false, false
 
+	scheduleFollowUp := func(retry bool) {
+		if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry {
+			var u input.FrameUrgency
+			if animating || l2FollowUp {
+				u = input.FramePaced
+			} else {
+				u = s.requestUrgency()
+			}
+			s.requestFrame(u, l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry || s.bank.HasImmediateMotion())
+		}
+	}
+
 	if s.renderer != nil && s.curSnap != nil {
 		if s.hasConn.Load() {
 			if !s.firstPresented && !s.layoutMatchesSurface() {
 				s.dirtyRender = true
-				s.requestFrameOnMain(s.requestUrgency())
+				s.requestFrame(s.requestUrgency(), true)
 				s.pacerMu.Lock()
 				s.pacer.EndFrame(now + time.Since(stepWallStart))
 				s.pacerMu.Unlock()
-				s.bank.RetireFrame()
 				return false, nil
 			}
 		}
 		compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn)
-		if errors.Is(err, gpu.ErrFrameSkipped) {
-			s.dirtyRender = true
-		} else {
-			s.dirtyAccum = false
+		if err != nil {
+			skipped := errors.Is(err, gpu.ErrFrameSkipped)
+			if skipped {
+				s.dirtyRender = true
+			} else {
+				s.dirtyAccum = false
+			}
+			s.pacerMu.Lock()
+			s.pacer.EndFrame(now + time.Since(stepWallStart))
+			s.pacerMu.Unlock()
+			scheduleFollowUp(skipped)
+			return false, err
 		}
+		s.dirtyAccum = false
 	} else {
 		s.dirtyAccum = false
 	}
@@ -1198,7 +1214,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.pacerMu.Lock()
 	s.pacer.EndFrame(now + time.Since(stepWallStart))
 	s.pacerMu.Unlock()
-	s.bank.RetireFrame()
 	var accessStart time.Time
 	if probeOn {
 		accessStart = time.Now()
@@ -1208,16 +1223,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		accessDur = time.Since(accessStart)
 		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, hadCommits, bankChanged, mutated, damage)
 	}
-	if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
-		var u input.FrameUrgency
-		if animating || l2FollowUp {
-			u = input.FramePaced
-		} else {
-			u = s.requestUrgency()
-		}
-		s.requestMotionFrame(u, l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
-	}
-	return true, err
+	scheduleFollowUp(false)
+	return true, nil
 }
 
 func (s *Surface) layoutMatchesSurface() bool {
@@ -1257,6 +1264,21 @@ func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
 	return geom.RectF{}, false
 }
 
+func (s *Surface) findRectSizeBind(nodeID uint64, gen uint32) (bounds geom.RectF, w, h float64, xf uint16, ok bool) {
+	if s.curSnap == nil {
+		return geom.RectF{}, 0, 0, 0, false
+	}
+	for i := range s.curSnap.ChannelBinds {
+		cb := &s.curSnap.ChannelBinds[i]
+		if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
+			it := &s.workScene.Items[cb.ItemSlot]
+			xf, _ = scene.UnpackXFFlags(it.XFFlags)
+			return cb.Bounds, float64(max(it.Geom[2]-cb.FromScalar[0], 0)), float64(max(it.Geom[3]-cb.FromScalar[1], 0)), xf, true
+		}
+	}
+	return geom.RectF{}, 0, 0, 0, false
+}
+
 // ResolveNodeBoundsSync returns nodeID's live L1-transformed surface bounds for synchronous L1/L2 callers.
 func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, bool) {
 	if s == nil || nodeID == 0 {
@@ -1265,68 +1287,17 @@ func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, 
 	if r, ok := s.ResolveAnchor(nodeID); ok {
 		return r, true
 	}
-	xfs := s.workScene.Transforms
-	applySizeBind := func(r geom.RectF) (geom.RectF, uint16, bool) {
-		var xf uint16
-		var matched bool
-		if s.curSnap != nil {
-			for i := range s.curSnap.ChannelBinds {
-				cb := &s.curSnap.ChannelBinds[i]
-				if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
-					it := &s.workScene.Items[cb.ItemSlot]
-					r.W = float64(max(it.Geom[2]-cb.FromScalar[0], 0))
-					r.H = float64(max(it.Geom[3]-cb.FromScalar[1], 0))
-					xf, _ = scene.UnpackXFFlags(it.XFFlags)
-					matched = true
-					break
-				}
-			}
+	b, xfIdx, ok := s.lookupNodeGeo(nodeID, gen, true, false)
+	if cbBounds, w, h, cbXF, hasBind := s.findRectSizeBind(nodeID, gen); hasBind {
+		if !ok {
+			b, xfIdx, ok = cbBounds, cbXF, true
 		}
-		return r, xf, matched
+		b.W, b.H = w, h
 	}
-	if s.hitIdx != nil {
-		if reg, ok := s.hitIdx.Lookup(nodeID, gen); ok {
-			b, _, _ := applySizeBind(reg.Bounds)
-			if int(reg.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], b); okP {
-					return pr, true
-				}
-			}
-			return b, true
-		}
+	if !ok {
+		return geom.RectF{}, false
 	}
-	if s.access != nil {
-		if g, ok := s.access.LookupGeo(nodeID); ok {
-			b, _, _ := applySizeBind(g.Local)
-			if int(g.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], b); okP {
-					return pr, true
-				}
-			}
-			return b, true
-		}
-	}
-	if s.curSnap != nil {
-		for i := range s.curSnap.ChannelBinds {
-			cb := &s.curSnap.ChannelBinds[i]
-			if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
-				it := &s.workScene.Items[cb.ItemSlot]
-				b := geom.RectF{
-					X: cb.Bounds.X, Y: cb.Bounds.Y,
-					W: float64(max(it.Geom[2]-cb.FromScalar[0], 0)),
-					H: float64(max(it.Geom[3]-cb.FromScalar[1], 0)),
-				}
-				xf, _ := scene.UnpackXFFlags(it.XFFlags)
-				if int(xf) < len(xfs) {
-					if pr, okP := scene.ProjectRectH(xfs[xf], b); okP {
-						return pr, true
-					}
-				}
-				return b, true
-			}
-		}
-	}
-	return geom.RectF{}, false
+	return s.projectWithXF(xfIdx, b), true
 }
 
 func (s *Surface) DrainEvents(dst []Event) []Event {
@@ -1406,8 +1377,8 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 	}
 	if !s.firstPresented {
 		s.firstPresented = true
-		if s.conn != nil && s.conn.Ready != nil {
-			s.conn.Ready()
+		if c := s.connPtr.Load(); c != nil && c.Ready != nil {
+			c.Ready()
 		}
 	}
 	return compileDur, renderDur, presentDur, nil
@@ -1420,20 +1391,22 @@ func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion boo
 			s.pushViewportNeed(n)
 		}
 	}
-	if s.conn == nil {
+	c := s.connPtr.Load()
+	if c == nil {
 		return
 	}
-	if s.conn.SyncCompositor != nil && len(s.workScene.CompositorLayers) > 0 {
-		s.conn.SyncCompositor(s.workScene.CompositorLayers)
+	if c.SyncCompositor != nil && len(s.workScene.CompositorLayers) > 0 {
+		c.SyncCompositor(s.workScene.CompositorLayers)
 	}
-	if s.conn.SyncOverlays != nil && s.curSnap != nil && len(s.curSnap.DriverOverlays) > 0 {
-		s.conn.SyncOverlays(s.curSnap.DriverOverlays)
+	if c.SyncOverlays != nil && s.curSnap != nil && len(s.curSnap.DriverOverlays) > 0 {
+		c.SyncOverlays(s.curSnap.DriverOverlays)
 	}
 	s.syncAccess(now, scrollOrMotion)
 }
 
 func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
-	if s.conn == nil || s.conn.Surface == nil {
+	c := s.connPtr.Load()
+	if c == nil || c.Surface == nil {
 		return
 	}
 	const accessThrottleInterval = 100 * time.Millisecond
@@ -1441,7 +1414,7 @@ func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 	if !active {
 		s.hasAccessFlushed = false
 		s.pendingAccessFlush = false
-		s.access.flush(false, s.conn.Surface)
+		s.access.flush(false, c.Surface)
 		return
 	}
 	if scrollOrMotion && s.hasAccessFlushed && now-s.lastAccessFlush < accessThrottleInterval {
@@ -1449,7 +1422,7 @@ func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 		return
 	}
 	s.refreshAccessBounds()
-	s.access.flush(true, s.conn.Surface)
+	s.access.flush(true, c.Surface)
 	s.hasAccessFlushed = true
 	s.pendingAccessFlush = false
 	s.lastAccessFlush = now
@@ -1464,15 +1437,9 @@ func (s *Surface) applyResidency(now time.Duration) {
 	}
 }
 func (s *Surface) pushEvent(ev Event) {
-	if s.onEvent != nil {
-		s.onEvent(ev)
-	}
 	s.events = append(s.events, ev)
 }
 func (s *Surface) pushViewportNeed(vp ViewportNeed) {
-	if s.onViewportNeed != nil {
-		s.onViewportNeed(vp)
-	}
 	s.vpPending = append(s.vpPending, vp)
 }
 
@@ -1484,8 +1451,7 @@ func (s *Surface) wakeWithUrgency(discrete bool) {
 	if s.inStepFrame.Load() {
 		return
 	}
-	if s.wakeFn != nil {
-		s.wakeFn()
+	if s.invokeWakeFn() {
 		return
 	}
 	conn := s.connPtr.Load()
@@ -1555,30 +1521,12 @@ func (s *Surface) ProjectNodeRect(nodeID uint64, gen uint32, local geom.RectF) (
 	if s == nil || nodeID == 0 {
 		return geom.RectF{}, false
 	}
-	xfs := s.workScene.Transforms
-	if s.hitIdx != nil {
-		if reg, ok := s.hitIdx.Lookup(nodeID, gen); ok {
-			xfLocal := geom.RectF{X: reg.Bounds.X + local.X, Y: reg.Bounds.Y + local.Y, W: local.W, H: local.H}
-			if int(reg.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], xfLocal); okP {
-					return pr, true
-				}
-			}
-			return xfLocal, true
-		}
+	base, xfIdx, ok := s.lookupNodeGeo(nodeID, gen, true, false)
+	if !ok {
+		return geom.RectF{}, false
 	}
-	if s.access != nil {
-		if g, ok := s.access.LookupGeo(nodeID); ok {
-			xfLocal := geom.RectF{X: g.Local.X + local.X, Y: g.Local.Y + local.Y, W: local.W, H: local.H}
-			if int(g.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], xfLocal); okP {
-					return pr, true
-				}
-			}
-			return xfLocal, true
-		}
-	}
-	return geom.RectF{}, false
+	xfLocal := geom.RectF{X: base.X + local.X, Y: base.Y + local.Y, W: local.W, H: local.H}
+	return s.projectWithXF(xfIdx, xfLocal), true
 }
 
 // WorldToLocalNode maps surface coordinates into nodeID's local coordinate space using live L1 transforms.

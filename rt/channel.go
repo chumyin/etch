@@ -14,7 +14,7 @@ import (
 
 // channelSlot is 100% Go-pointer-free so ChannelBank.slots triggers zero GC scan work.
 type channelSlot struct {
-	gen, kindVal, exprOpVal, scrollIdx int32
+	gen, scrollIdx                     int32
 	alive, active, dirty, notifySettle bool
 	kind                               ChannelKind
 	exprOp                             ExprOp
@@ -24,18 +24,6 @@ type channelSlot struct {
 	spring                             motion.SpringState
 	tween                              motion.TweenState
 	trans                              motion.TransitionState
-}
-
-type retireKind uint8
-
-const (
-	retireChannel retireKind = iota
-)
-
-type retireEntry struct {
-	frame uint64
-	kind  retireKind
-	val   uint32
 }
 
 type hoverLease struct {
@@ -66,8 +54,7 @@ type activeFLIP struct {
 }
 
 // ChannelBank owns L1's flat pointer-free channel slots, topological ChanExpr graph,
-// Transient Hover Leases, hierarchical TransformNode evaluation, 2D L1 FLIP transitions,
-// and 3-frame swapchain retirement leases.
+// Transient Hover Leases, hierarchical TransformNode evaluation, and 2D L1 FLIP transitions.
 type ChannelBank struct {
 	mu         sync.Mutex
 	slots      []channelSlot // index 0 reserved sentinel; ZERO Go pointers
@@ -108,9 +95,7 @@ type ChannelBank struct {
 	flipCurr                 map[uint64]flipEntry
 	flips                    []activeFLIP
 
-	retireRing      []retireEntry
 	settledChannels []ChannelID
-	frameSeq        uint64
 
 	ActiveChannelCount int
 	ActiveHoverLeases  int
@@ -130,14 +115,6 @@ func NewChannelBank() *ChannelBank {
 		flipPrev:            make(map[uint64]flipEntry, 32),
 		flipCurr:            make(map[uint64]flipEntry, 32),
 	}
-}
-
-// FrameSeq returns the monotonic frame retirement tick.
-func (b *ChannelBank) FrameSeq() uint64 {
-	b.mu.Lock()
-	v := b.frameSeq
-	b.mu.Unlock()
-	return v
 }
 
 // ActiveCounts returns the active channel and hover-lease counts safely under lock.
@@ -206,36 +183,8 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 	return false
 }
 
-// RetireFrame advances the retirement clock and frees slots/params past the 3-frame lease.
-func (b *ChannelBank) RetireFrame() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.frameSeq++
-	keep := b.retireRing[:0]
-	for _, r := range b.retireRing {
-		if b.frameSeq < r.frame {
-			keep = append(keep, r)
-			continue
-		}
-		if r.kind == retireChannel {
-			slot := r.val
-			if int(slot) > 0 && int(slot) < len(b.slots) {
-				s := &b.slots[slot]
-				if s.scrollIdx > 0 {
-					b.scrolls[s.scrollIdx] = motion.ScrollState{}
-					b.freeScrolls = append(b.freeScrolls, s.scrollIdx)
-				}
-				nextGen := (s.gen + 1) & 0xFFF
-				if nextGen == 0 {
-					nextGen = 1
-				}
-				*s = channelSlot{gen: nextGen}
-				b.freeSlots = append(b.freeSlots, slot)
-			}
-		}
-	}
-	b.retireRing = keep
-}
+// RetireFrame is a no-op retained for benchmark compatibility; channel slots are recycled immediately on Release.
+func (b *ChannelBank) RetireFrame() {}
 
 // SetNotifySettle arms or disarms a one-shot settle event when id becomes inactive.
 func (b *ChannelBank) SetNotifySettle(id ChannelID, enable bool) {
@@ -264,17 +213,6 @@ func (b *ChannelBank) TakeSettledChannels(dst []ChannelID) []ChannelID {
 	b.settledChannels = b.settledChannels[:0]
 	b.mu.Unlock()
 	return dst
-}
-
-// HasHoverChannelBinds reports whether the current snapshot declares any Group/HoverFloat bindings.
-func (b *ChannelBank) HasHoverChannelBinds() bool {
-	if b == nil {
-		return false
-	}
-	b.mu.Lock()
-	has := len(b.hoverChanBindByNode) > 0
-	b.mu.Unlock()
-	return has
 }
 
 func (b *ChannelBank) markXFDirty(slot uint32) {
@@ -354,7 +292,7 @@ func (b *ChannelBank) initSlot(slot, gen uint32, kind ChannelKind, initial float
 	}
 }
 
-// Release retires a channel through the 3-frame GPU swapchain RetireRing.
+// Release immediately recycles a channel slot, bumping its 12-bit generation to prevent ABA reuse.
 func (b *ChannelBank) Release(id ChannelID) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -362,11 +300,19 @@ func (b *ChannelBank) Release(id ChannelID) bool {
 	if s == nil {
 		return false
 	}
-	s.alive, s.active, s.notifySettle = false, false, false
 	if s.kind == ChanExpr {
 		b.topoDirty = true
 	}
-	b.retireRing = append(b.retireRing, retireEntry{frame: b.frameSeq + RetireFrames, kind: retireChannel, val: slot})
+	if s.scrollIdx > 0 {
+		b.scrolls[s.scrollIdx] = motion.ScrollState{}
+		b.freeScrolls = append(b.freeScrolls, s.scrollIdx)
+	}
+	nextGen := (s.gen + 1) & 0xFFF
+	if nextGen == 0 {
+		nextGen = 1
+	}
+	*s = channelSlot{gen: nextGen}
+	b.freeSlots = append(b.freeSlots, slot)
 	return true
 }
 
@@ -578,20 +524,43 @@ func removeActiveFLIP(flips []activeFLIP, key uint64) []activeFLIP {
 	return kept
 }
 
+func sceneLayoutMetrics(snap *FrameSnapshot, work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF int) {
+	if work != nil {
+		layoutW, layoutH, nWorkXF = work.LayoutWidth, work.LayoutHeight, len(work.Transforms)
+	}
+	if snap != nil {
+		if layoutW <= 0 {
+			layoutW = snap.Scene.LayoutWidth
+		}
+		if layoutH <= 0 {
+			layoutH = snap.Scene.LayoutHeight
+		}
+		if n := len(snap.Scene.Transforms); n > nWorkXF {
+			nWorkXF = n
+		}
+	}
+	return layoutW, layoutH, nWorkXF
+}
+
 // InstallSnapshot indexes binds once upon L2->L1 FrameSnapshot publish and detects
 // L1-owned FLIP layout transitions (`FLIPKey != 0`) without calling L2.
 func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
+	b.installSnapshotWithScene(snap, nil)
+}
+
+func (b *ChannelBank) installSnapshotWithScene(snap *FrameSnapshot, work *scene.GPUScene) {
+	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(snap, work)
 	b.mu.Lock()
-	b.installSnapshotLocked(snap)
+	b.installSnapshotLocked(snap, layoutW, layoutH, nWorkXF)
 	b.mu.Unlock()
 }
 
-func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot) {
+func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layoutH float32, nWorkXF int) {
 	if snap == nil || (snap.SnapGen == b.boundSnap && b.boundSnap != 0) {
 		return
 	}
-	resized := b.lastLayoutW > 0 && b.lastLayoutH > 0 && (snap.Scene.LayoutWidth != b.lastLayoutW || snap.Scene.LayoutHeight != b.lastLayoutH)
-	b.lastLayoutW, b.lastLayoutH = snap.Scene.LayoutWidth, snap.Scene.LayoutHeight
+	resized := b.lastLayoutW > 0 && b.lastLayoutH > 0 && (layoutW != b.lastLayoutW || layoutH != b.lastLayoutH)
+	b.lastLayoutW, b.lastLayoutH = layoutW, layoutH
 	if resized {
 		b.flips = b.flips[:0]
 	}
@@ -603,7 +572,7 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot) {
 	b.directBinds = b.directBinds[:0]
 	clear(b.hoverChanBindByNode)
 
-	nXF := max(len(snap.TransformNodes), len(snap.Scene.Transforms))
+	nXF := max(len(snap.TransformNodes), nWorkXF)
 	if cap(b.xfBindIdx) < nXF {
 		b.xfBindIdx = make([]int, nXF)
 	} else {
@@ -993,15 +962,22 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 // changed channels, transient hover leases, and 2D L1 FLIP transitions, emitting minimal
 // PatchRecs and marking world-projected bounds on DirtyGrid.
 func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, grid *DirtyGrid) (mutated int, damage geom.RectF) {
+	return b.applyToScene(snap, work, grid, true)
+}
+
+func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, grid *DirtyGrid, resetPatches bool) (mutated int, damage geom.RectF) {
 	if snap == nil || work == nil {
 		return 0, geom.RectF{}
 	}
+	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(snap, work)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.installSnapshotLocked(snap)
+	b.installSnapshotLocked(snap, layoutW, layoutH, nWorkXF)
 	forceAll := !b.boundApplied
 	b.boundApplied = true
-	work.Patches = work.Patches[:0]
+	if resetPatches {
+		work.Patches = work.Patches[:0]
+	}
 	markDamage := func(r geom.RectF) {
 		if r.W > 0 && r.H > 0 {
 			damage = unionRectF(damage, r)
@@ -1065,7 +1041,6 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	}
 
 	// 1. Single topological pass over TransformNodes (evaluates hierarchical parents, binds, & FLIPs in order).
-	keptFlips := b.flips[:0]
 	for i := 1; i < nXFs; i++ {
 		var node TransformNode
 		if i < len(snap.TransformNodes) {
@@ -1239,9 +1214,20 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				recordXFBounds(false)
 			}
 		}
-
-		if fl != nil && (fl.springX.Active || fl.springY.Active || math.Abs(fl.springX.Value) > 1e-4 || math.Abs(fl.springY.Value) > 1e-4) {
-			keptFlips = append(keptFlips, *fl)
+	}
+	// Compact settled/out-of-range FLIPs in a separate forward sweep so slot-order
+	// traversal above never aliases or overwrites unvisited b.flips entries.
+	keptFlips := b.flips[:0]
+	for _, fl := range b.flips {
+		bi := fl.bindIdx
+		if bi < 0 || bi >= len(snap.ChannelBinds) {
+			continue
+		}
+		if slot := int(snap.ChannelBinds[bi].TargetSlot); slot <= 0 || slot >= nXFs {
+			continue
+		}
+		if fl.springX.Active || fl.springY.Active || math.Abs(fl.springX.Value) > 1e-4 || math.Abs(fl.springY.Value) > 1e-4 {
+			keptFlips = append(keptFlips, fl)
 		}
 	}
 	b.flips = keptFlips

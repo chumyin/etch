@@ -1,6 +1,7 @@
 package rt
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,7 @@ type mockRenderer struct {
 	residency      gpu.ResidencyTier
 	failNext       atomic.Bool
 	skipNext       atomic.Bool
+	errNext        error
 	bufferAge      uint32
 	resizedCnt     int
 	lastDirtyRects []geom.RectF
@@ -46,6 +48,12 @@ func (m *mockRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Res
 		return gpu.FrameStats{}, gpu.ErrFrameSkipped
 	}
 	m.mu.Lock()
+	if m.errNext != nil {
+		err := m.errNext
+		m.errNext = nil
+		m.mu.Unlock()
+		return gpu.FrameStats{}, err
+	}
 	m.lastDirtyRects = append(m.lastDirtyRects[:0], sc.DirtyRects...)
 	m.mu.Unlock()
 	m.renders.Add(1)
@@ -793,5 +801,261 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	tree := surf.AccessTree()
 	if tree == nil || len(tree.Nodes) == 0 || tree.Nodes[0].Bounds.X != 35 {
 		t.Fatalf("AccessTree after transform = %+v, want Bounds.X=35", tree)
+	}
+}
+
+func TestSurfaceFLIPResizeCancelsInSyncL2(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	enc := NewEncoder()
+
+	commitFLIP := func(gen uint64, w, h, x float32) uint16 {
+		var s FrameSnapshot
+		enc.Begin(&s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
+		xf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x, 20}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(xf),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, x, 20},
+			FLIPKey:       99,
+			Bounds:        geom.RectF{X: float64(x), Y: 20, W: 80, H: 30},
+		})
+		enc.PopTransform()
+		surf.CommitSnapshot(&s, 1)
+		return xf
+	}
+
+	commitFLIP(1, 800, 600, 10)
+	if _, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("frame 1: %v", err)
+	}
+
+	// Same layout size -> FLIP spawns and pulls X back from 210 toward 10.
+	xf2 := commitFLIP(2, 800, 600, 210)
+	if len(surf.bank.flips) != 1 {
+		t.Fatalf("expected 1 active FLIP on same-size move, got %d", len(surf.bank.flips))
+	}
+	if _, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+		t.Fatalf("frame 2: %v", err)
+	}
+	if tx := surf.WorkScene().Transforms[xf2].H[0][3]; tx >= 200 {
+		t.Fatalf("expected active FLIP offset pulling tx < 200, got %v", tx)
+	}
+
+	// Resize layout to 1000x700 -> active FLIP must be cancelled and no new FLIP spawned
+	// even though activeSnap.Scene is empty in SyncL2!
+	surf.Resize(1000, 700, 1)
+	xf3 := commitFLIP(3, 1000, 700, 320)
+	if len(surf.bank.flips) != 0 {
+		t.Fatalf("expected 0 active FLIPs after layout resize, got %d", len(surf.bank.flips))
+	}
+	if _, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("frame 3: %v", err)
+	}
+	if tx := surf.WorkScene().Transforms[xf3].H[0][3]; tx != 320 {
+		t.Fatalf("expected exact post-resize tx=320 with no FLIP offset, got %v", tx)
+	}
+}
+
+func TestSurfaceRefreshHoverPass2PreservesPass1PatchesAndUnionsDamage(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+
+	chColor := surf.CreateChannel(ChanConst, 0)
+	chMove := surf.CreateChannel(ChanConst, 0)
+
+	enc := NewEncoder()
+	var snap FrameSnapshot
+	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+
+	// Item 0: color-bound rect at (10, 10, 40, 20) — mutated during pass 1.
+	r0 := geom.RectF{X: 10, Y: 10, W: 40, H: 20}
+	base0 := [4]float32{0.1, 0.1, 0.1, 1}
+	target0 := [4]float32{0.9, 0.2, 0.2, 1}
+	item0 := enc.FillRect(r0, [4]float32{}, base0, 0, scene.KindRect, scene.BucketUnified)
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetParamColor,
+		Channel:    chColor,
+		ItemSlot:   item0.Slot,
+		FromColor:  base0,
+		ToColor:    target0,
+		Bounds:     r0,
+	})
+
+	// Item 1: under moving transform xfMove, initially at (200, 200, 60, 30),
+	// with instant transient hover that emits a PatchRec during pass 2.
+	xfMove := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+	r1 := geom.RectF{X: 200, Y: 200, W: 60, H: 30}
+	base1 := [4]float32{0.2, 0.2, 0.2, 1}
+	hover1 := [4]float32{0.2, 0.8, 0.3, 1}
+	item1 := enc.FillRect(r1, [4]float32{}, base1, 0, scene.KindRect, scene.BucketUnified)
+	enc.BindChannel(ChannelBind{
+		TargetKind:    TargetTransform2D,
+		Channel:       chMove,
+		TargetSlot:    uint32(xfMove),
+		BaseTransform: scene.IdentityTransform(),
+		AxisX:         1,
+		Bounds:        r1,
+	})
+	enc.BindTransientHover(item1, 200, 1, 0, base1, hover1, r1, 0, 0)
+	enc.AddHit(hit.Region{NodeID: 200, Gen: 1, XFIdx: xfMove, Bounds: r1, Flags: hit.FlagHoverable})
+	enc.PopTransform()
+
+	surf.CommitSnapshot(&snap, 1)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
+	}
+
+	// Place pointer at (280, 215): outside Item 1 initially (X in 200..260).
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 280, Y: 215}, 20*time.Millisecond)
+	_, _ = surf.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+
+	// Simultaneously mutate Item 0's color (pass 1 patch) and slide Item 1 +50px right under the pointer (pass 2 hover patch).
+	surf.SetChannel(chColor, 1)
+	surf.SetChannel(chMove, 50)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("dual-pass frame: rendered=%v err=%v", rendered, err)
+	}
+
+	var sawSlot0, sawSlot1 bool
+	for _, p := range surf.WorkScene().Patches {
+		if p.Slot == item0.Slot {
+			sawSlot0 = true
+		}
+		if p.Slot == item1.Slot {
+			sawSlot1 = true
+		}
+	}
+	if !sawSlot0 || !sawSlot1 {
+		t.Fatalf("expected workScene.Patches to retain both pass-1 (slot %d) and pass-2 (slot %d) patches, got %+v",
+			item0.Slot, item1.Slot, surf.WorkScene().Patches)
+	}
+	mr.mu.Lock()
+	rects := append([]geom.RectF(nil), mr.lastDirtyRects...)
+	mr.mu.Unlock()
+	covers := func(x, y float64) bool {
+		for _, r := range rects {
+			if x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+				return true
+			}
+		}
+		return false
+	}
+	if !covers(20, 15) || !covers(280, 215) {
+		t.Fatalf("expected unioned damage covering both pass-1 (20,15) and pass-2 (280,215), got %+v", rects)
+	}
+}
+
+func TestSurfaceNoticesDrainWithoutUnboundedLeak(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	surf.AttachConn(&content.Conn{Surface: ms})
+
+	enc := NewEncoder()
+	commitOnce := func(gen uint64) {
+		var s FrameSnapshot
+		enc.Begin(&s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
+		surf.CommitSnapshot(&s, 1)
+	}
+
+	// 1. With conn attached and AT off, notices are drained on StepFrame rather than leaking.
+	commitOnce(1)
+	for range 20 {
+		surf.Announce("polite")
+		surf.Alert("urgent")
+	}
+	if _, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame AT-off: %v", err)
+	}
+	if ann, alt := surf.TakeNotices(); len(ann) != 0 || len(alt) != 0 {
+		t.Fatalf("expected production AT-off flush to drain notices without leak, got ann=%d alt=%d", len(ann), len(alt))
+	}
+
+	// 2. With AT on, notices emitted before Commit survive rebuildAccess and flush to AT.
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, 24*time.Millisecond)
+	surf.Announce("saved")
+	surf.Alert("error")
+	commitOnce(2)
+	if _, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame AT-on: %v", err)
+	}
+	if ms.accessDeltas == 0 {
+		t.Fatalf("expected AT delta flush")
+	}
+	if ann, alt := surf.TakeNotices(); len(ann) != 0 || len(alt) != 0 {
+		t.Fatalf("expected AT-on flush to drain notices, got ann=%v alt=%v", ann, alt)
+	}
+
+	// 3. Headless Surface (no conn, uitest mode) preserves notices across Commit until TakeNotices drains them.
+	headless := NewSurface(nil, 400, 300, 1)
+	headless.Announce("hello")
+	headless.Alert("warn")
+	var hs FrameSnapshot
+	enc.Begin(&hs, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+	enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
+	headless.CommitSnapshot(&hs, 1)
+	_, _ = headless.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	ann, alt := headless.TakeNotices()
+	if len(ann) != 1 || ann[0] != "hello" || len(alt) != 1 || alt[0] != "warn" {
+		t.Fatalf("headless TakeNotices = (%v, %v), want ([hello], [warn])", ann, alt)
+	}
+	if ann2, alt2 := headless.TakeNotices(); len(ann2) != 0 || len(alt2) != 0 {
+		t.Fatalf("second TakeNotices must be empty, got (%v, %v)", ann2, alt2)
+	}
+}
+
+func TestSurfaceErrFrameSkippedAndRenderErrorAccounting(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	var compositorCalls, overlayCalls int
+	surf.AttachConn(&content.Conn{
+		Surface:        ms,
+		SyncCompositor: func([]scene.CompositorLayer) bool { compositorCalls++; return true },
+		SyncOverlays:   func([]scene.DriverOverlayLayer) bool { overlayCalls++; return true },
+	})
+
+	enc := NewEncoder()
+	var s0 FrameSnapshot
+	enc.Begin(&s0, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
+	enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
+	surf.CommitSnapshot(&s0, 1)
+
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
+	}
+	if surf.FramesRendered != 1 || compositorCalls != 1 || overlayCalls != 1 {
+		t.Fatalf("initial counts: frames=%d comp=%d ovl=%d", surf.FramesRendered, compositorCalls, overlayCalls)
+	}
+
+	// ErrFrameSkipped must return rendered=false, not increment FramesRendered, and not run syncPlatformAndViewports.
+	surf.dirtyRender = true
+	mr.skipNext.Store(true)
+	reqBefore := len(ms.requests)
+	rendered, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	if rendered || !errors.Is(err, gpu.ErrFrameSkipped) {
+		t.Fatalf("skipped frame: got rendered=%v err=%v, want false, ErrFrameSkipped", rendered, err)
+	}
+	if surf.FramesRendered != 1 || compositorCalls != 1 || overlayCalls != 1 {
+		t.Fatalf("skipped frame misaccounted: frames=%d comp=%d ovl=%d", surf.FramesRendered, compositorCalls, overlayCalls)
+	}
+	if len(ms.requests) <= reqBefore {
+		t.Fatalf("expected ErrFrameSkipped to schedule retry wakeup")
+	}
+
+	// Generic render error must also return rendered=false without incrementing FramesRendered or syncing platform.
+	boom := errors.New("render boom")
+	mr.mu.Lock()
+	mr.errNext = boom
+	mr.mu.Unlock()
+	rendered, err = surf.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	if rendered || !errors.Is(err, boom) {
+		t.Fatalf("error frame: got rendered=%v err=%v, want false, %v", rendered, err, boom)
+	}
+	if surf.FramesRendered != 1 || compositorCalls != 1 || overlayCalls != 1 {
+		t.Fatalf("error frame misaccounted: frames=%d comp=%d ovl=%d", surf.FramesRendered, compositorCalls, overlayCalls)
 	}
 }

@@ -75,7 +75,7 @@ func TestChannelBankTopologicalExprAndCycleGuard(t *testing.T) {
 	bank.StepAll(time.Millisecond*8, false)
 }
 
-func TestChannelBankRetireRingThreeFramesAndABA(t *testing.T) {
+func TestChannelBankImmediateReleaseRecycleAndABA(t *testing.T) {
 	bank := NewChannelBank()
 	c1 := bank.Create(ChanConst, 10)
 	slot1 := c1.Slot()
@@ -85,25 +85,34 @@ func TestChannelBankRetireRingThreeFramesAndABA(t *testing.T) {
 	if bank.Valid(c1) {
 		t.Fatalf("released channel still Valid")
 	}
-
-	// Slot must stay held for RetireFrames (3) ticks.
-	for i := range RetireFrames - 1 {
-		bank.RetireFrame()
-		cTmp := bank.Create(ChanConst, 1)
-		if cTmp.Slot() == slot1 {
-			t.Fatalf("slot %d recycled prematurely at frame %d", slot1, i+1)
-		}
+	if bank.Release(c1) {
+		t.Fatalf("double Release must return false")
 	}
-	bank.RetireFrame()
+
+	// Slot recycles immediately on Release with incremented 12-bit generation.
 	c2 := bank.Create(ChanConst, 20)
 	if c2.Slot() != slot1 {
-		t.Fatalf("expected recycled slot %d after 3 frames, got %d", slot1, c2.Slot())
+		t.Fatalf("expected immediately recycled slot %d, got %d", slot1, c2.Slot())
 	}
 	if c2.Gen() == c1.Gen() {
 		t.Fatalf("generation failed to increment on reuse: %d", c2.Gen())
 	}
 	if bank.Valid(c1) {
 		t.Fatalf("stale handle c1 must never pass ABA check")
+	}
+
+	// ChanScroll frees and recycles its external scrollIdx immediately on Release.
+	sc1 := bank.Create(ChanScroll, 0)
+	idx1 := bank.slots[sc1.Slot()].scrollIdx
+	if idx1 <= 0 {
+		t.Fatalf("expected valid scrollIdx, got %d", idx1)
+	}
+	if !bank.Release(sc1) {
+		t.Fatalf("scroll Release failed")
+	}
+	sc2 := bank.Create(ChanScroll, 0)
+	if idx2 := bank.slots[sc2.Slot()].scrollIdx; idx2 != idx1 {
+		t.Fatalf("expected recycled scrollIdx %d, got %d", idx1, idx2)
 	}
 }
 
@@ -161,12 +170,6 @@ func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 	if bank.ActiveHoverLeases != 0 {
 		t.Fatalf("expected hover lease to settle and retire, remaining=%d", bank.ActiveHoverLeases)
 	}
-	for range RetireFrames {
-		bank.RetireFrame()
-	}
-	if bank.ActiveHoverLeases != 0 {
-		t.Fatalf("expected 0 active hover leases after retire, got %d", bank.ActiveHoverLeases)
-	}
 }
 
 func TestTransientHoverInstantSnap(t *testing.T) {
@@ -213,12 +216,6 @@ func TestTransientHoverInstantSnap(t *testing.T) {
 	}
 	if bank.ActiveHoverLeases != 0 {
 		t.Fatalf("expected instant hover lease retired in 1 frame, remaining=%d", bank.ActiveHoverLeases)
-	}
-	for range RetireFrames {
-		bank.RetireFrame()
-	}
-	if bank.ActiveHoverLeases != 0 {
-		t.Fatalf("expected 0 active instant hover leases after retire, got %d", bank.ActiveHoverLeases)
 	}
 }
 
@@ -786,5 +783,92 @@ func TestChildScrollTransformPreservesParentSubpixelAnimation(t *testing.T) {
 	wantTY := float32(20.17 - 0.97*12.0)
 	if math.Abs(float64(gotTX-wantTX)) > 1e-3 || math.Abs(float64(gotTY-wantTY)) > 1e-3 {
 		t.Fatalf("child scroll quantized parent animation: got=(%.4f, %.4f), want=(%.4f, %.4f)", gotTX, gotTY, wantTX, wantTY)
+	}
+}
+
+func TestSimultaneousFLIPsDescendingSlotOrderNoAliasing(t *testing.T) {
+	bank := NewChannelBank()
+	enc := NewEncoder()
+
+	build := func(gen uint64, x1, y1, x2, y2, x3, y3 float32) (*FrameSnapshot, uint16, uint16, uint16) {
+		s := &FrameSnapshot{}
+		enc.Begin(s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+		xf1 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x1, y1}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(xf1),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, x1, y1},
+			FLIPKey:       101,
+			Bounds:        geom.RectF{X: float64(x1), Y: float64(y1), W: 40, H: 20},
+		})
+		enc.PopTransform()
+
+		xf2 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x2, y2}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(xf2),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, x2, y2},
+			FLIPKey:       102,
+			Bounds:        geom.RectF{X: float64(x2), Y: float64(y2), W: 40, H: 20},
+		})
+		enc.PopTransform()
+
+		xf3 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x3, y3}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(xf3),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, x3, y3},
+			FLIPKey:       103,
+			Bounds:        geom.RectF{X: float64(x3), Y: float64(y3), W: 40, H: 20},
+		})
+		enc.PopTransform()
+		return s, xf1, xf2, xf3
+	}
+
+	s1, _, _, _ := build(1, 10, 10, 100, 20, 300, 50)
+	w1 := s1.Scene
+	bank.InstallSnapshot(s1)
+	bank.ApplyToScene(s1, &w1, nil)
+
+	// Move all 3 simultaneously in orthogonal/opposite directions:
+	// slot 1: X 10 -> 110 (dx = -100, dy = 0)
+	// slot 2: Y 20 -> 220 (dx = 0, dy = -200)
+	// slot 3: X 300 -> 50 (dx = +250, dy = 0)
+	s2, xf1, xf2, xf3 := build(2, 110, 10, 100, 220, 50, 50)
+	w2 := s2.Scene
+	bank.InstallSnapshot(s2)
+	if len(bank.flips) != 3 {
+		t.Fatalf("expected 3 active FLIPs, got %d", len(bank.flips))
+	}
+	// Confirm descending slot order (the exact trigger for the slice-aliasing bug).
+	if bank.flips[0].key != 103 || bank.flips[1].key != 102 || bank.flips[2].key != 101 {
+		t.Fatalf("expected descending FLIP order [103,102,101], got [%d,%d,%d]", bank.flips[0].key, bank.flips[1].key, bank.flips[2].key)
+	}
+
+	for frame := range 3 {
+		bank.StepAll(8*time.Millisecond, false)
+		bank.ApplyToScene(s2, &w2, nil)
+		if len(bank.flips) != 3 {
+			t.Fatalf("frame %d: expected 3 active FLIPs, got %d", frame, len(bank.flips))
+		}
+		seen := map[uint64]bool{}
+		for _, fl := range bank.flips {
+			seen[fl.key] = true
+		}
+		if len(seen) != 3 {
+			t.Fatalf("frame %d: duplicate/corrupted FLIP keys in %+v", frame, bank.flips)
+		}
+		tx1, ty1 := w2.Transforms[xf1].H[0][3], w2.Transforms[xf1].H[1][3]
+		tx2, ty2 := w2.Transforms[xf2].H[0][3], w2.Transforms[xf2].H[1][3]
+		tx3, ty3 := w2.Transforms[xf3].H[0][3], w2.Transforms[xf3].H[1][3]
+		if tx1 >= 109 || ty1 != 10 {
+			t.Fatalf("frame %d: slot 1 FLIP corrupted: got (%v, %v), want tx < 109, ty == 10", frame, tx1, ty1)
+		}
+		if tx2 != 100 || ty2 >= 219 {
+			t.Fatalf("frame %d: slot 2 FLIP corrupted: got (%v, %v), want tx == 100, ty < 219", frame, tx2, ty2)
+		}
+		if tx3 <= 51 || ty3 != 50 {
+			t.Fatalf("frame %d: slot 3 FLIP corrupted: got (%v, %v), want tx > 51, ty == 50", frame, tx3, ty3)
+		}
 	}
 }
