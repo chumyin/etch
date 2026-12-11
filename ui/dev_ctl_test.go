@@ -2,8 +2,8 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +35,7 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 
 	rootFn := func(c *Ctx) {
 		Col(c).W(Px(320)).H(Px(200)).Bg(Hex(0x1b1b19)).PadAll(12).Gap(8).Body(func() {
-			Box(c).W(Px(160)).H(Px(44)).Bg(Hex(0x2d2c3b)).TestID("target-card").Body(func() {
+			Box(c).W(Px(160)).H(Px(44)).Bg(Hex(0x2d2c3b)).TestID("target-card").FocusNode(FocusNode{}).Body(func() {
 				Text(c, "Hello Lavender", TextStyle{Size: 13}).Fg(Hex(0xd9d7cd))
 			})
 			Task(c, "bg-task", func(ctx context.Context) {
@@ -82,17 +82,26 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	}
 
 	var ovRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(
-		strings.Join([]string{"node override", string(rune('0'+int(cardID/10%10)))}, " "),
-		&ovRes,
-	); err == nil {
-		_ = ovRes
+	if err := cl.DoJSON("node override get", &ovRes); err != nil {
+		t.Fatalf("ctl node override get: %v", err)
 	}
-	if err := v.Dev().SetNodeOverride(cardID, ctl.NodeOverridePatch{
-		NodeID: uint64(cardID),
-		Bg:     strPtr("#DC8789"),
-	}); err != nil {
-		t.Fatalf("SetNodeOverride: %v", err)
+	if len(ovRes.Active) != 0 {
+		t.Fatalf("expected 0 active overrides initially, got %+v", ovRes.Active)
+	}
+	if err := cl.DoJSON(fmt.Sprintf(`node override set {"node_id":%d,"bg":"#DC8789","gap":16}`, cardID), &ovRes); err != nil {
+		t.Fatalf("ctl node override set: %v", err)
+	}
+	if len(ovRes.Active) != 1 || ovRes.Active[0].NodeID != uint64(cardID) {
+		t.Fatalf("unexpected override set result: %+v", ovRes.Active)
+	}
+	if err := cl.DoJSON(fmt.Sprintf("node override get %d", cardID), &ovRes); err != nil {
+		t.Fatalf("ctl node override get <id>: %v", err)
+	}
+	if len(ovRes.Active) != 1 || ovRes.Active[0].Gap == nil || *ovRes.Active[0].Gap != 16 {
+		t.Fatalf("unexpected override get <id> result: %+v", ovRes.Active)
+	}
+	if err := cl.DoJSON(fmt.Sprintf(`node override {"node_id":%d,"opacity":0.5}`, cardID), &ovRes); err != nil {
+		t.Fatalf("ctl node override <json>: %v", err)
 	}
 	snapAfter := v.Dev().TreeSnapshot()
 	var sawOverride bool
@@ -104,15 +113,37 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	if !sawOverride {
 		t.Fatalf("expected override_active + #DC8789FF on card #%d", cardID)
 	}
-	v.Dev().ClearNodeOverride(cardID)
+	if err := cl.DoJSON(fmt.Sprintf("node override clear %d", cardID), &ovRes); err != nil {
+		t.Fatalf("ctl node override clear <id>: %v", err)
+	}
+	if len(ovRes.Active) != 0 {
+		t.Fatalf("expected empty overrides after clear <id>, got %+v", ovRes.Active)
+	}
+	if err := cl.DoJSON(fmt.Sprintf(`node override set {"node_id":%d,"w":120}`, cardID), &ovRes); err != nil {
+		t.Fatalf("ctl node override set before clear all: %v", err)
+	}
+	if err := cl.DoJSON("node override clear", &ovRes); err != nil {
+		t.Fatalf("ctl node override clear: %v", err)
+	}
+	if len(ovRes.Active) != 0 {
+		t.Fatalf("expected empty overrides after clear, got %+v", ovRes.Active)
+	}
+
+	var focusNodeRes ctl.FocusStateResult
+	if err := cl.DoJSON(fmt.Sprintf("node focus %d", cardID), &focusNodeRes); err != nil {
+		t.Fatalf("ctl node focus: %v", err)
+	}
+	if focusNodeRes.FocusedNodeID != uint64(cardID) {
+		t.Fatalf("expected focused_node_id=%d after node focus, got %+v", cardID, focusNodeRes)
+	}
 
 	var auditRes ctl.AuditAllResult
 	if err := cl.DoJSON("audit all", &auditRes); err != nil {
 		t.Fatalf("ctl audit all: %v", err)
 	}
 	var tasksRes ctl.TasksResult
-	if err := cl.DoJSON("tasks", &tasksRes); err != nil {
-		t.Fatalf("ctl tasks: %v", err)
+	if err := cl.DoJSON("tasks --limit 1", &tasksRes); err != nil {
+		t.Fatalf("ctl tasks --limit 1: %v", err)
 	}
 	if tasksRes.ActiveCount == 0 {
 		t.Fatalf("expected >= 1 active ui.Task recorded, got %+v", tasksRes)
@@ -120,6 +151,9 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	var focusRes ctl.FocusStateResult
 	if err := cl.DoJSON("focus", &focusRes); err != nil {
 		t.Fatalf("ctl focus: %v", err)
+	}
+	if focusRes.FocusedNodeID != uint64(cardID) {
+		t.Fatalf("expected focus command to report card #%d, got %+v", cardID, focusRes)
 	}
 	var warnRes ctl.DevWarningsResult
 	if err := cl.DoJSON("warnings", &warnRes); err != nil {

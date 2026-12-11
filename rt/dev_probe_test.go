@@ -249,3 +249,79 @@ func TestSurfaceMotionClockControls(t *testing.T) {
 		t.Fatalf("after ctl reset: (%v, %v), want (false, 1.0)", paused, scale)
 	}
 }
+
+func TestSurfaceCtlEnvAndMotion(t *testing.T) {
+	sr := software.NewRenderer(320, 200, 1)
+	defer sr.Destroy()
+	surf := NewSurface(sr, 320, 200, 1)
+	defer surf.DetachDev()
+
+	surf.SetEnv(input.Env{Locale: "en", Scale: 1}, input.EnvLocale|input.EnvScale)
+
+	rec := probe.Default()
+	t.Setenv("ETCH_PROBE_ADDR", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(rec)
+	if err != nil || srv == nil {
+		t.Fatalf("ctl.StartEnv: srv=%v err=%v", srv, err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+	surf.AttachDevControl()
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer func() { _ = cl.Close() }()
+
+	var env devEnvView
+	if err := cl.DoJSON("env get", &env); err != nil {
+		t.Fatalf("env get: %v", err)
+	}
+	if env.Locale != "en" || env.Scale != 1 || env.Dark || env.ReduceMotion {
+		t.Fatalf("unexpected initial env: %+v", env)
+	}
+
+	if err := cl.DoJSON("env set dark on", &env); err != nil {
+		t.Fatalf("env set dark on: %v", err)
+	}
+	if err := cl.DoJSON("env reduced-motion on", &env); err != nil {
+		t.Fatalf("env reduced-motion on: %v", err)
+	}
+	if err := cl.DoJSON("env locale ja-JP", &env); err != nil {
+		t.Fatalf("env locale ja-JP: %v", err)
+	}
+	if err := cl.DoJSON("env scale=2", &env); err != nil {
+		t.Fatalf("env scale=2: %v", err)
+	}
+	if !env.Dark || !env.ReduceMotion || env.Locale != "ja-JP" || env.Scale != 2 {
+		t.Fatalf("unexpected mutated env: %+v", env)
+	}
+
+	if err := cl.DoJSON("env reduce-motion off", &env); err != nil {
+		t.Fatalf("env reduce-motion off: %v", err)
+	}
+	if env.ReduceMotion {
+		t.Fatalf("expected reduce-motion off to clear ReduceMotion, got %+v", env)
+	}
+
+	if err := cl.DoJSON("env reset", &env); err != nil {
+		t.Fatalf("env reset: %v", err)
+	}
+	if env.Dark || env.ReduceMotion || env.Locale != "en" || env.Scale != 1 {
+		t.Fatalf("expected env reset to restore base env, got %+v", env)
+	}
+
+	var mot devMotionState
+	if err := cl.DoJSON("motion pause scale 0.25", &mot); err != nil {
+		t.Fatalf("motion pause scale 0.25: %v", err)
+	}
+	if !mot.Paused || mot.TimeScale != 0.25 {
+		t.Fatalf("unexpected motion state: %+v", mot)
+	}
+	if err := cl.DoJSON("motion reset", &mot); err != nil {
+		t.Fatalf("motion reset: %v", err)
+	}
+	if mot.Paused || mot.TimeScale != 1.0 {
+		t.Fatalf("expected motion reset to restore (false, 1.0), got %+v", mot)
+	}
+}

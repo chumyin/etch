@@ -73,7 +73,6 @@ type DevNodeInfo struct {
 	RebuildCount   uint64              `json:"rebuild_count,omitempty"`
 	ActiveTasks    int                 `json:"active_tasks,omitempty"`
 	Callsite       string              `json:"callsite,omitempty"`
-	BgColor        Color               `json:"-"`
 }
 
 // DevWarning records a non-fatal runtime invariant warning captured in dev/uitest builds.
@@ -115,19 +114,19 @@ type taskLaunchMeta struct {
 }
 
 type devNodeOverride struct {
-	patch       ctl.NodeOverridePatch
-	origSaved   bool
-	origW       Size
-	origH       Size
-	origPad     Edge
-	origGapRow  float32
-	origGapCol  float32
-	origHasBg   bool
-	origBg      [4]float32
-	origHasOp   bool
-	origOp      float32
-	origRadii   [4]float32
-	origHidden  bool
+	patch      ctl.NodeOverridePatch
+	origSaved  bool
+	origW      Size
+	origH      Size
+	origPad    Edge
+	origGapRow float32
+	origGapCol float32
+	origHasBg  bool
+	origBg     [4]float32
+	origHasOp  bool
+	origOp     float32
+	origRadii  [4]float32
+	origHidden bool
 }
 
 type viewDevState struct {
@@ -135,7 +134,6 @@ type viewDevState struct {
 	headlessCtlMu    sync.Mutex
 	enabled          atomic.Bool
 	ctlAttached      atomic.Bool
-	highlightID      NodeID
 	callsitesEnabled atomic.Bool
 	hasCallsites     atomic.Bool
 	forceFullRebuild atomic.Bool
@@ -238,24 +236,6 @@ func (dv DevView) Diagnostics() DevDiagnostics {
 		Warnings:      warnings,
 		ScopeRebuilds: dv.v.dev.scopeRebuilds.Load(),
 	}
-}
-
-func (dv DevView) Highlight(id NodeID) {
-	if dv.v == nil || dv.v.dev == nil {
-		return
-	}
-	dv.v.dev.mu.Lock()
-	dv.v.dev.highlightID = id
-	dv.v.dev.mu.Unlock()
-}
-
-func (dv DevView) ClearHighlight() {
-	if dv.v == nil || dv.v.dev == nil {
-		return
-	}
-	dv.v.dev.mu.Lock()
-	dv.v.dev.highlightID = 0
-	dv.v.dev.mu.Unlock()
 }
 
 // Pick returns the topmost alive UI NodeID at surface coordinates (x, y).
@@ -668,11 +648,9 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		}
 	}
 
-	var bg Color
 	var bgHex string
 	if vis.HasBg {
 		c := vis.BgRGBA
-		bg = PremulRGBA(c[0], c[1], c[2], c[3])
 		r8 := uint8(min(max(c[0]/max(c[3], 1e-4)*255+0.5, 0), 255))
 		g8 := uint8(min(max(c[1]/max(c[3], 1e-4)*255+0.5, 0), 255))
 		b8 := uint8(min(max(c[2]/max(c[3], 1e-4)*255+0.5, 0), 255))
@@ -811,85 +789,65 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		RebuildCount:   rebCnt,
 		ActiveTasks:    actTasks,
 		Callsite:       callsite,
-		BgColor:        bg,
 	}
+}
+
+var alignNames = [...]string{
+	AlignStart:        "start",
+	AlignCenter:       "center",
+	AlignEnd:          "end",
+	AlignStretch:      "stretch",
+	AlignSpaceBetween: "between",
+	AlignSpaceAround:  "around",
+	AlignSpaceEvenly:  "evenly",
 }
 
 func alignName(a Align) string {
-	switch a {
-	case AlignStart:
-		return "start"
-	case AlignCenter:
-		return "center"
-	case AlignEnd:
-		return "end"
-	case AlignSpaceBetween:
-		return "between"
-	case AlignSpaceAround:
-		return "around"
-	case AlignSpaceEvenly:
-		return "evenly"
-	case AlignStretch:
-		return "stretch"
-	default:
-		return ""
+	if int(a) < len(alignNames) {
+		return alignNames[a]
 	}
+	return ""
+}
+
+var clipModeNames = [...]string{
+	ClipRect:    "rect",
+	ClipRounded: "rounded",
 }
 
 func clipModeName(m ClipMode) string {
-	switch m {
-	case ClipRect:
-		return "rect"
-	case ClipRounded:
-		return "rounded"
-	default:
-		return ""
+	if int(m) < len(clipModeNames) {
+		return clipModeNames[m]
 	}
+	return ""
+}
+
+var accessRoleNames = [...]string{
+	input.RoleGroup:       "group",
+	input.RoleText:        "text",
+	input.RoleButton:      "button",
+	input.RoleLink:        "link",
+	input.RoleCheckBox:    "checkbox",
+	input.RoleRadio:       "radio",
+	input.RoleSwitch:      "switch",
+	input.RoleSlider:      "slider",
+	input.RoleProgress:    "progress",
+	input.RoleTextField:   "textfield",
+	input.RoleImage:       "image",
+	input.RoleList:        "list",
+	input.RoleScroll:      "scrollarea",
+	input.RoleDialog:      "dialog",
+	input.RolePopup:       "popup",
+	input.RoleTooltip:     "tooltip",
+	input.RolePopUpButton: "popupbutton",
+	input.RoleTabList:     "tablist",
+	input.RoleTab:         "tab",
 }
 
 func accessRoleName(r input.AccessRole) string {
-	switch r {
-	case input.RoleGroup:
-		return "group"
-	case input.RoleText:
-		return "text"
-	case input.RoleButton:
-		return "button"
-	case input.RoleLink:
-		return "link"
-	case input.RoleCheckBox:
-		return "checkbox"
-	case input.RoleRadio:
-		return "radio"
-	case input.RoleSwitch:
-		return "switch"
-	case input.RoleSlider:
-		return "slider"
-	case input.RoleProgress:
-		return "progress"
-	case input.RoleTextField:
-		return "textfield"
-	case input.RoleImage:
-		return "image"
-	case input.RoleList:
-		return "list"
-	case input.RoleScroll:
-		return "scrollarea"
-	case input.RoleDialog:
-		return "dialog"
-	case input.RolePopup:
-		return "popup"
-	case input.RoleTooltip:
-		return "tooltip"
-	case input.RolePopUpButton:
-		return "popupbutton"
-	case input.RoleTabList:
-		return "tablist"
-	case input.RoleTab:
-		return "tab"
-	default:
-		return fmt.Sprintf("role(%d)", uint8(r))
+	if int(r) < len(accessRoleNames) && accessRoleNames[r] != "" {
+		return accessRoleNames[r]
 	}
+	return fmt.Sprintf("role(%d)", uint8(r))
 }
 
 func (k nodeKind) String() string {
@@ -1075,6 +1033,3 @@ func captureCallerLoc(skip int) string {
 	}
 	return kitLoc
 }
-
-var _ = rt.ChannelID(0)
-

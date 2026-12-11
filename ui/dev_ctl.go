@@ -3,13 +3,13 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -17,18 +17,6 @@ import (
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 )
-
-var (
-	parityAuditorMu sync.RWMutex
-	parityAuditorFn func(v *View, maxDelta float64) error
-)
-
-// SetParityAuditor installs an optional custom Reference Oracle vs GPU parity hook.
-func SetParityAuditor(fn func(v *View, maxDelta float64) error) {
-	parityAuditorMu.Lock()
-	parityAuditorFn = fn
-	parityAuditorMu.Unlock()
-}
 
 func (v *View) attachDevControl() {
 	if v == nil || v.dev == nil || v.detached.Load() || v.opts.DisableDevControl || ctl.Active() == nil {
@@ -71,22 +59,6 @@ func (v *View) attachDevControl() {
 				return map[string]any{"hit": ok, "node_id": id, "node": info}, nil
 			})
 		}),
-		ctl.RegisterCommand("highlight", func(args []string) (any, error) {
-			if len(args) == 0 || strings.EqualFold(args[0], "off") || strings.EqualFold(args[0], "clear") {
-				return v.runOnViewThread(func() (any, error) {
-					v.Dev().ClearHighlight()
-					return map[string]any{"highlighted": 0}, nil
-				})
-			}
-			id, err := strconv.ParseUint(args[0], 10, 32)
-			if err != nil {
-				return nil, fmt.Errorf("invalid node id %q: %w", args[0], err)
-			}
-			return v.runOnViewThread(func() (any, error) {
-				v.Dev().Highlight(NodeID(id))
-				return map[string]any{"highlighted": id}, nil
-			})
-		}),
 		ctl.RegisterCommand(ctl.CmdAudit, func(args []string) (any, error) {
 			sub := "all"
 			if len(args) > 0 {
@@ -123,43 +95,30 @@ func (v *View) attachDevControl() {
 			})
 		}),
 		ctl.RegisterCommand(ctl.CmdTasks, func(args []string) (any, error) {
-			limit := 0
-			for i := 0; i < len(args); i++ {
-				a := args[i]
-				if strings.EqualFold(a, "clear") {
-					return v.runOnViewThread(func() (any, error) {
-						v.Dev().ClearTaskHistory()
-						return v.Dev().TasksSnapshot(0), nil
-					})
+			if len(args) > 0 && strings.EqualFold(args[0], "clear") {
+				return v.runOnViewThread(func() (any, error) {
+					v.Dev().ClearTaskHistory()
+					return v.Dev().TasksSnapshot(0), nil
+				})
+			}
+			fs := flag.NewFlagSet("tasks", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			limit := fs.Int("limit", 0, "")
+			if err := fs.Parse(args); err != nil {
+				return nil, err
+			}
+			if fs.NArg() > 0 {
+				n, err := strconv.Atoi(fs.Arg(0))
+				if err != nil {
+					return nil, fmt.Errorf("invalid tasks arg %q", fs.Arg(0))
 				}
-				if val, ok := strings.CutPrefix(a, "--limit="); ok {
-					n, err := strconv.Atoi(val)
-					if err != nil || n < 0 {
-						return nil, fmt.Errorf("invalid --limit %q", val)
-					}
-					limit = n
-					continue
-				}
-				if a == "--limit" {
-					if i+1 >= len(args) {
-						return nil, errors.New("--limit requires a value")
-					}
-					i++
-					n, err := strconv.Atoi(args[i])
-					if err != nil || n < 0 {
-						return nil, fmt.Errorf("invalid --limit %q", args[i])
-					}
-					limit = n
-					continue
-				}
-				n, err := strconv.Atoi(a)
-				if err != nil || n < 0 {
-					return nil, fmt.Errorf("invalid tasks arg %q", a)
-				}
-				limit = n
+				*limit = n
+			}
+			if *limit < 0 {
+				return nil, fmt.Errorf("invalid --limit %d", *limit)
 			}
 			return v.runOnViewThread(func() (any, error) {
-				return v.Dev().TasksSnapshot(limit), nil
+				return v.Dev().TasksSnapshot(*limit), nil
 			})
 		}),
 		ctl.RegisterRawCommand(ctl.CmdNode, func(args []string, rawArgs string) (any, error) {
@@ -198,90 +157,6 @@ func (v *View) attachDevControl() {
 			return v.runOnViewThread(func() (any, error) {
 				return v.Dev().FocusState(), nil
 			})
-		}),
-		ctl.RegisterNodeBoundsLookup(func(id uint64) (ctl.Rect, bool, error) {
-			type boundsRes struct {
-				rect ctl.Rect
-				ok   bool
-			}
-			out, err := v.runOnViewThread(func() (any, error) {
-				nid := NodeID(id)
-				if !v.nodeAlive(nid) {
-					return boundsRes{}, nil
-				}
-				sb, _ := v.nodeBoundsAndVisible(nid)
-				return boundsRes{
-					rect: ctl.Rect{X: float32(sb.X), Y: float32(sb.Y), W: float32(sb.W), H: float32(sb.H)},
-					ok:   true,
-				}, nil
-			})
-			if err != nil {
-				return ctl.Rect{}, false, err
-			}
-			res, _ := out.(boundsRes)
-			return res.rect, res.ok, nil
-		}),
-		ctl.RegisterNodeTargetLookup(func(q ctl.NodeTargetQuery) (ctl.NodeTargetMatch, bool, error) {
-			type targetRes struct {
-				match ctl.NodeTargetMatch
-				ok    bool
-			}
-			out, err := v.runOnViewThread(func() (any, error) {
-				toMatch := func(nd DevNodeInfo) ctl.NodeTargetMatch {
-					return ctl.NodeTargetMatch{
-						NodeID:       uint64(nd.ID),
-						TestID:       nd.TestID,
-						Label:        nd.Label,
-						Text:         nd.Text,
-						Bounds:       toCtlRect(nd.Bounds),
-						ScreenBounds: toCtlRect(nd.ScreenBounds),
-					}
-				}
-				if q.NodeID != 0 {
-					nid := NodeID(q.NodeID)
-					if v.nodeAlive(nid) {
-						return targetRes{match: toMatch(v.buildDevNodeInfo(nid)), ok: true}, nil
-					}
-					return targetRes{}, nil
-				}
-				snap := v.Dev().TreeSnapshot()
-				var fallback *DevNodeInfo
-				textQ := strings.ToLower(strings.TrimSpace(q.Text))
-				labelQ := strings.ToLower(strings.TrimSpace(q.Label))
-				for i := len(snap) - 1; i >= 0; i-- {
-					nd := &snap[i]
-					if !nd.Visible || nd.Kind == "Scope" {
-						continue
-					}
-					if q.TestID != "" && nd.TestID == q.TestID {
-						return targetRes{match: toMatch(*nd), ok: true}, nil
-					}
-					if labelQ != "" && strings.EqualFold(strings.TrimSpace(nd.Label), labelQ) {
-						return targetRes{match: toMatch(*nd), ok: true}, nil
-					}
-					if textQ != "" && (strings.EqualFold(strings.TrimSpace(nd.Text), textQ) || strings.EqualFold(strings.TrimSpace(nd.Label), textQ)) {
-						return targetRes{match: toMatch(*nd), ok: true}, nil
-					}
-					if fallback == nil {
-						if labelQ != "" && strings.Contains(strings.ToLower(nd.Label), labelQ) {
-							cp := *nd
-							fallback = &cp
-						} else if textQ != "" && (strings.Contains(strings.ToLower(nd.Text), textQ) || strings.Contains(strings.ToLower(nd.Label), textQ)) {
-							cp := *nd
-							fallback = &cp
-						}
-					}
-				}
-				if fallback != nil {
-					return targetRes{match: toMatch(*fallback), ok: true}, nil
-				}
-				return targetRes{}, nil
-			})
-			if err != nil {
-				return ctl.NodeTargetMatch{}, false, err
-			}
-			res, _ := out.(targetRes)
-			return res.match, res.ok, nil
 		}),
 		ctl.RegisterArenaStatsLookup(func() (uint32, uint32, uint32, uint64, bool) {
 			type arenaRes struct {
@@ -949,11 +824,13 @@ func (dv DevView) ClearAllOverrides() {
 	v.RebuildFrame()
 }
 
-func (dv DevView) overridesResult(snippet string) ctl.NodeOverrideResult {
-	res := ctl.NodeOverrideResult{GoSnippet: snippet}
+func (dv DevView) overridesResult(filterID uint64) ctl.NodeOverrideResult {
+	res := ctl.NodeOverrideResult{Active: []ctl.NodeOverridePatch{}}
 	if dv.v != nil && dv.v.dev != nil {
 		for _, ov := range dv.v.dev.overrides {
-			res.Active = append(res.Active, ov.patch)
+			if filterID == 0 || ov.patch.NodeID == filterID {
+				res.Active = append(res.Active, ov.patch)
+			}
 		}
 	}
 	return res
@@ -961,7 +838,14 @@ func (dv DevView) overridesResult(snippet string) ctl.NodeOverrideResult {
 
 func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 	if len(args) == 0 {
-		return nil, errors.New("usage: node <get <id>|override <json/kv>|reset <id>|clear>")
+		return nil, errors.New("usage: node <get <id>|focus <id>|override [get [id]|set <json>|clear [id]]|reset <id>|clear>")
+	}
+	parseNodeID := func(raw string) (uint64, error) {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("invalid node id %q: %w", raw, err)
+		}
+		return id, nil
 	}
 	sub := strings.ToLower(args[0])
 	switch sub {
@@ -969,9 +853,9 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 		if len(args) < 2 {
 			return nil, errors.New("usage: node get <id>")
 		}
-		id, err := strconv.ParseUint(args[1], 10, 32)
+		id, err := parseNodeID(args[1])
 		if err != nil {
-			return nil, fmt.Errorf("invalid node id %q: %w", args[1], err)
+			return nil, err
 		}
 		return v.runOnViewThread(func() (any, error) {
 			nid := NodeID(id)
@@ -980,46 +864,105 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 			}
 			return v.buildDevNodeInfo(nid), nil
 		})
+	case "focus":
+		if len(args) < 2 {
+			return nil, errors.New("usage: node focus <id>")
+		}
+		id, err := parseNodeID(args[1])
+		if err != nil {
+			return nil, err
+		}
+		return v.runOnViewThread(func() (any, error) {
+			nid := NodeID(id)
+			if nid == 0 {
+				v.setFocusedNode(0, FocusOpts{Quiet: true, PreventScroll: true}, false)
+				v.RebuildFrame()
+				return v.Dev().FocusState(), nil
+			}
+			if !v.nodeAlive(nid) {
+				return nil, fmt.Errorf("node #%d not found", id)
+			}
+			if !v.isNodeFocusable(nid) {
+				return nil, fmt.Errorf("node #%d is not focusable", id)
+			}
+			v.setFocusedNode(nid, FocusOpts{}, true)
+			v.RebuildFrame()
+			return v.Dev().FocusState(), nil
+		})
 	case "clear":
 		return v.runOnViewThread(func() (any, error) {
 			v.Dev().ClearAllOverrides()
-			return v.Dev().overridesResult(""), nil
+			return v.Dev().overridesResult(0), nil
 		})
 	case "reset":
 		if len(args) < 2 {
 			return nil, errors.New("usage: node reset <id>")
 		}
-		id, err := strconv.ParseUint(args[1], 10, 32)
+		id, err := parseNodeID(args[1])
 		if err != nil {
-			return nil, fmt.Errorf("invalid node id %q: %w", args[1], err)
+			return nil, err
 		}
 		return v.runOnViewThread(func() (any, error) {
 			v.Dev().ClearNodeOverride(NodeID(id))
-			return v.Dev().overridesResult(""), nil
+			return v.Dev().overridesResult(0), nil
 		})
 	case "override":
-		rest := strings.TrimSpace(rawArgs)
-		if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
-			rest = strings.TrimSpace(rest[idx+1:])
-		} else {
-			rest = ""
-		}
+		rest := stripFirstToken(rawArgs)
 		if rest == "" {
 			return v.runOnViewThread(func() (any, error) {
-				return v.Dev().overridesResult(""), nil
+				return v.Dev().overridesResult(0), nil
 			})
 		}
-		var patch ctl.NodeOverridePatch
+		var payload string
 		if strings.HasPrefix(rest, "{") {
-			if err := json.Unmarshal([]byte(rest), &patch); err != nil {
-				return nil, fmt.Errorf("invalid override json: %w", err)
-			}
+			payload = rest
 		} else {
-			var err error
-			patch, err = parseOverrideKVArgs(args[1:])
-			if err != nil {
-				return nil, err
+			op := strings.ToLower(args[1])
+			switch op {
+			case "get":
+				if len(args) > 3 {
+					return nil, errors.New("usage: node override get [id]")
+				}
+				var filterID uint64
+				if len(args) == 3 {
+					var err error
+					if filterID, err = parseNodeID(args[2]); err != nil {
+						return nil, err
+					}
+				}
+				return v.runOnViewThread(func() (any, error) {
+					return v.Dev().overridesResult(filterID), nil
+				})
+			case "clear":
+				if len(args) > 3 {
+					return nil, errors.New("usage: node override clear [id]")
+				}
+				if len(args) == 3 {
+					id, err := parseNodeID(args[2])
+					if err != nil {
+						return nil, err
+					}
+					return v.runOnViewThread(func() (any, error) {
+						v.Dev().ClearNodeOverride(NodeID(id))
+						return v.Dev().overridesResult(0), nil
+					})
+				}
+				return v.runOnViewThread(func() (any, error) {
+					v.Dev().ClearAllOverrides()
+					return v.Dev().overridesResult(0), nil
+				})
+			case "set":
+				payload = stripFirstToken(rest)
+				if payload == "" {
+					return nil, errors.New("usage: node override set <json>")
+				}
+			default:
+				return nil, fmt.Errorf("unknown node override op %q (usage: node override [get [id]|set <json>|clear [id]])", args[1])
 			}
+		}
+		var patch ctl.NodeOverridePatch
+		if err := json.Unmarshal([]byte(payload), &patch); err != nil {
+			return nil, fmt.Errorf("invalid override json: %w", err)
 		}
 		if patch.NodeID == 0 {
 			return nil, errors.New("override requires node_id")
@@ -1028,146 +971,26 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 			if err := v.Dev().SetNodeOverride(NodeID(patch.NodeID), patch); err != nil {
 				return nil, err
 			}
-			return v.Dev().overridesResult(formatOverrideSnippet(patch)), nil
+			return v.Dev().overridesResult(0), nil
 		})
 	default:
 		return nil, fmt.Errorf("unknown node subcommand %q", sub)
 	}
 }
 
-func parseOverrideKVArgs(args []string) (ctl.NodeOverridePatch, error) {
-	var p ctl.NodeOverridePatch
-	if len(args) == 0 {
-		return p, errors.New("usage: node override <id> key=val ...")
+func stripFirstToken(s string) string {
+	s = strings.TrimSpace(s)
+	if idx := strings.IndexAny(s, " \t"); idx >= 0 {
+		return strings.TrimSpace(s[idx+1:])
 	}
-	start := 0
-	if !strings.Contains(args[0], "=") {
-		id, err := strconv.ParseUint(args[0], 10, 64)
-		if err != nil {
-			return p, fmt.Errorf("invalid node id %q: %w", args[0], err)
-		}
-		p.NodeID = id
-		start = 1
-	}
-	for i := start; i < len(args); i++ {
-		kv := strings.SplitN(args[i], "=", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		k, val := strings.ToLower(kv[0]), kv[1]
-		switch k {
-		case "node_id", "id":
-			id, err := strconv.ParseUint(val, 10, 64)
-			if err != nil {
-				return p, err
-			}
-			p.NodeID = id
-		case "bg":
-			s := val
-			p.Bg = &s
-		case "opacity":
-			f, err := strconv.ParseFloat(val, 32)
-			if err != nil {
-				return p, err
-			}
-			v32 := float32(f)
-			p.Opacity = &v32
-		case "gap":
-			f, err := strconv.ParseFloat(val, 32)
-			if err != nil {
-				return p, err
-			}
-			v32 := float32(f)
-			p.Gap = &v32
-		case "w":
-			f, err := strconv.ParseFloat(val, 32)
-			if err != nil {
-				return p, err
-			}
-			v32 := float32(f)
-			p.W = &v32
-		case "h":
-			f, err := strconv.ParseFloat(val, 32)
-			if err != nil {
-				return p, err
-			}
-			v32 := float32(f)
-			p.H = &v32
-		case "radius":
-			f, err := strconv.ParseFloat(val, 32)
-			if err != nil {
-				return p, err
-			}
-			v32 := float32(f)
-			p.Radius = &v32
-		case "hidden":
-			b, err := strconv.ParseBool(val)
-			if err != nil {
-				return p, err
-			}
-			p.Hidden = &b
-		case "pad":
-			parts := strings.Split(val, ",")
-			var pad [4]float32
-			for pi := 0; pi < len(parts) && pi < 4; pi++ {
-				f, err := strconv.ParseFloat(parts[pi], 32)
-				if err != nil {
-					return p, err
-				}
-				pad[pi] = float32(f)
-			}
-			if len(parts) == 1 {
-				pad = [4]float32{pad[0], pad[0], pad[0], pad[0]}
-			} else if len(parts) == 2 {
-				pad = [4]float32{pad[1], pad[0], pad[1], pad[0]}
-			}
-			p.Pad = &pad
-		}
-	}
-	return p, nil
+	return ""
 }
 
-func formatOverrideSnippet(p ctl.NodeOverridePatch) string {
-	var parts []string
-	if p.Bg != nil {
-		parts = append(parts, fmt.Sprintf("Bg(ui.HexString(%q))", *p.Bg))
-	}
-	if p.Opacity != nil {
-		parts = append(parts, fmt.Sprintf("Opacity(%.2f)", *p.Opacity))
-	}
-	if p.Pad != nil {
-		parts = append(parts, fmt.Sprintf("PadTRBL(%.1f, %.1f, %.1f, %.1f)", p.Pad[0], p.Pad[1], p.Pad[2], p.Pad[3]))
-	}
-	if p.Gap != nil {
-		parts = append(parts, fmt.Sprintf("Gap(%.1f)", *p.Gap))
-	}
-	if p.W != nil {
-		parts = append(parts, fmt.Sprintf("W(ui.Px(%.1f))", *p.W))
-	}
-	if p.H != nil {
-		parts = append(parts, fmt.Sprintf("H(ui.Px(%.1f))", *p.H))
-	}
-	if p.Radius != nil {
-		parts = append(parts, fmt.Sprintf("Radius(%.1f)", *p.Radius))
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "." + strings.Join(parts, ".")
-}
-
-// AuditParity verifies incremental View output against a fresh offscreen Reference Oracle build
-// (or a custom ParityAuditor when registered).
+// AuditParity verifies incremental View output against a fresh offscreen Reference Oracle build.
 func (dv DevView) AuditParity(maxDelta float64) error {
 	v := dv.v
 	if v == nil || v.surf == nil {
 		return fmt.Errorf("ui.DevView: nil view")
-	}
-	parityAuditorMu.RLock()
-	fn := parityAuditorFn
-	parityAuditorMu.RUnlock()
-	if fn != nil {
-		return fn(v, maxDelta)
 	}
 	v.RebuildFrame()
 	if v.rootFn == nil || v.surf.Renderer() == nil {
@@ -1217,5 +1040,3 @@ func (dv DevView) AuditParity(maxDelta float64) error {
 	}
 	return nil
 }
-
-var _ = unsafe.Sizeof(DevNodeInfo{})

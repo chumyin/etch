@@ -23,7 +23,9 @@ type surfaceDevState struct {
 	lastAreaFrac float32
 	lastWake     probe.WakeReason
 	lastDirty    uint8
-	snapshotNS   int64
+	hasBaseEnv   bool
+	baseEnv      input.Env
+	baseScale    float32
 }
 
 // Renderer returns the L0 gpu.Renderer bound to this Surface (may be nil).
@@ -84,33 +86,6 @@ func (s *Surface) AttachDevControl() {
 					return ms
 				}
 				return out.(probe.MemSample)
-			},
-			L1: func() ctl.L1Bundle {
-				out, err := s.runOnSurfaceCtl(func() (any, error) {
-					return s.DevL1Bundle(), nil
-				})
-				if err != nil {
-					return ctl.L1Bundle{}
-				}
-				return out.(ctl.L1Bundle)
-			},
-			Xray: func() ctl.XrayBundle {
-				out, err := s.runOnSurfaceCtl(func() (any, error) {
-					return s.DevXrayBundle(), nil
-				})
-				if err != nil {
-					return ctl.XrayBundle{}
-				}
-				return out.(ctl.XrayBundle)
-			},
-			Pixel: func(x, y float32) (ctl.ExplainPixelResult, error) {
-				out, err := s.runOnSurfaceCtl(func() (any, error) {
-					return s.DevExplainPixel(x, y), nil
-				})
-				if err != nil {
-					return ctl.ExplainPixelResult{}, err
-				}
-				return out.(ctl.ExplainPixelResult), nil
 			},
 		}),
 		ctl.RegisterCommand(ctl.CmdL1, func(_ []string) (any, error) {
@@ -285,7 +260,6 @@ func (s *Surface) recordProbeStepFrame(
 		CullMode:          uint8(s.plan.CullMode),
 		MemorylessDepth:   boolU8(s.plan.Mode == gpu.RDGLowerTBDRMemoryless),
 		ScratchRTBytes:    uint64(s.plan.ScratchBytesUsed),
-		SnapshotBuildNS:   d.snapshotNS,
 	})
 }
 
@@ -403,10 +377,6 @@ func (b *ChannelBank) inspectTracks() []ctl.L1MotionTrack {
 }
 
 func (s *Surface) collectTelemetry() ctl.LavenderTelemetry {
-	var snapBuildNS int64
-	if s.dev != nil {
-		snapBuildNS = s.dev.snapshotNS
-	}
 	var glyphRuns uint32
 	for i := range s.workScene.Items {
 		k, _, _ := scene.UnpackItemKind(s.workScene.Items[i].Kind)
@@ -427,7 +397,6 @@ func (s *Surface) collectTelemetry() ctl.LavenderTelemetry {
 		CullMode:          uint8(s.plan.CullMode),
 		MemorylessDepth:   boolU8(s.plan.Mode == gpu.RDGLowerTBDRMemoryless),
 		ScratchRTBytes:    uint64(s.plan.ScratchBytesUsed),
-		SnapshotBuildNS:   snapBuildNS,
 	}
 }
 
@@ -590,119 +559,86 @@ func tailRecentInputs(rec *probe.Recorder, limit int) []probe.InputRecord {
 	return in
 }
 
-func cursorName(c input.Cursor) string {
-	switch c {
-	case input.CursorDefault:
-		return "default"
-	case input.CursorPointer:
-		return "pointer"
-	case input.CursorText:
-		return "text"
-	case input.CursorMove:
-		return "move"
-	case input.CursorResizeEW:
-		return "ew-resize"
-	case input.CursorResizeNS:
-		return "ns-resize"
-	case input.CursorResizeNWSE:
-		return "nwse-resize"
-	case input.CursorResizeNESW:
-		return "nesw-resize"
-	case input.CursorNotAllowed:
-		return "not-allowed"
-	case input.CursorCrosshair:
-		return "crosshair"
-	case input.CursorGrab:
-		return "grab"
-	case input.CursorGrabbing:
-		return "grabbing"
-	default:
-		return "custom"
+func lookupName[T ~uint8 | ~uint32](names []string, v T, fallback string) string {
+	if int(v) < len(names) && names[v] != "" {
+		return names[v]
 	}
+	return fallback
+}
+
+var cursorNames = [...]string{
+	input.CursorDefault:    "default",
+	input.CursorPointer:    "pointer",
+	input.CursorText:       "text",
+	input.CursorMove:       "move",
+	input.CursorResizeEW:   "ew-resize",
+	input.CursorResizeNS:   "ns-resize",
+	input.CursorResizeNWSE: "nwse-resize",
+	input.CursorResizeNESW: "nesw-resize",
+	input.CursorNotAllowed: "not-allowed",
+	input.CursorCrosshair:  "crosshair",
+	input.CursorGrab:       "grab",
+	input.CursorGrabbing:   "grabbing",
+}
+
+func cursorName(c input.Cursor) string {
+	return lookupName(cursorNames[:], c, "custom")
+}
+
+var residencyTierNames = [...]string{
+	gpu.ResidencyActive:    "active",
+	gpu.ResidencyTier1A:    "tier1a",
+	gpu.ResidencyTier1B:    "tier1b",
+	gpu.ResidencyHidden:    "hidden",
+	gpu.ResidencyLowMemory: "low_memory",
 }
 
 func residencyTierName(t gpu.ResidencyTier) string {
-	switch t {
-	case gpu.ResidencyActive:
-		return "active"
-	case gpu.ResidencyTier1A:
-		return "tier1a"
-	case gpu.ResidencyTier1B:
-		return "tier1b"
-	case gpu.ResidencyHidden:
-		return "hidden"
-	case gpu.ResidencyLowMemory:
-		return "low_memory"
-	default:
-		return "unknown"
-	}
+	return lookupName(residencyTierNames[:], t, "unknown")
+}
+
+var attributionReasonNames = [...]string{
+	probe.ReasonDirtyScope:      "dirty_scope",
+	probe.ReasonEnvChange:       "env",
+	probe.ReasonStateMutation:   "state",
+	probe.ReasonStructuralWatch: "watch",
+	probe.ReasonRootFallback:    "root",
 }
 
 func attributionReasonName(r probe.AttributionReason) string {
-	switch r {
-	case probe.ReasonDirtyScope:
-		return "dirty_scope"
-	case probe.ReasonEnvChange:
-		return "env"
-	case probe.ReasonStateMutation:
-		return "state"
-	case probe.ReasonStructuralWatch:
-		return "watch"
-	case probe.ReasonRootFallback:
-		return "root"
-	default:
-		return "unknown"
-	}
+	return lookupName(attributionReasonNames[:], r, "unknown")
+}
+
+var rdgPassKindNames = [...]string{
+	gpu.RDGPassScatterPatch:   "scatter_patch",
+	gpu.RDGPassGPUCull:        "gpu_cull",
+	gpu.RDGPassMainRender:     "main_render",
+	gpu.RDGPassLayerPush:      "layer_push",
+	gpu.RDGPassLayerPop:       "layer_pop",
+	gpu.RDGPassScratchGroup:   "scratch_group",
+	gpu.RDGPassComputeROIBlur: "compute_roi_blur",
+	gpu.RDGPassExport:         "export",
 }
 
 func rdgPassKindName(k gpu.RDGPassKind) string {
-	switch k {
-	case gpu.RDGPassScatterPatch:
-		return "scatter_patch"
-	case gpu.RDGPassGPUCull:
-		return "gpu_cull"
-	case gpu.RDGPassMainRender:
-		return "main_render"
-	case gpu.RDGPassLayerPush:
-		return "layer_push"
-	case gpu.RDGPassLayerPop:
-		return "layer_pop"
-	case gpu.RDGPassScratchGroup:
-		return "scratch_group"
-	case gpu.RDGPassComputeROIBlur:
-		return "compute_roi_blur"
-	case gpu.RDGPassExport:
-		return "export"
-	default:
-		return "unknown"
-	}
+	return lookupName(rdgPassKindNames[:], k, "unknown")
+}
+
+var itemKindNames = [...]string{
+	scene.KindRect:     "rect",
+	scene.KindGradient: "gradient",
+	scene.KindShadow:   "shadow",
+	scene.KindGlyph:    "glyph",
+	scene.KindBezier:   "bezier",
+	scene.KindGlyphRun: "glyph_run",
+	scene.KindCurve:    "curve",
+	scene.KindImage:    "image",
+	scene.KindCustom:   "custom",
+	scene.KindBackdrop: "backdrop",
 }
 
 func itemKindName(k scene.ItemKind) string {
-	switch k {
-	case scene.KindRect:
-		return "rect"
-	case scene.KindGradient:
-		return "gradient"
-	case scene.KindShadow:
-		return "shadow"
-	case scene.KindGlyph:
-		return "glyph"
-	case scene.KindBezier:
-		return "bezier"
-	case scene.KindGlyphRun:
-		return "glyph_run"
-	case scene.KindCurve:
-		return "curve"
-	case scene.KindImage:
-		return "image"
-	case scene.KindCustom:
-		return "custom"
-	case scene.KindBackdrop:
-		return "backdrop"
-	default:
-		return "unknown"
-	}
+	return lookupName(itemKindNames[:], k, "unknown")
 }
 
 // DevXrayBundle returns live GPU Scene pool, RDG pass list, and ChannelBank diagnostics.
@@ -892,7 +828,30 @@ type devEnvView struct {
 	HighContrast bool    `json:"high_contrast"`
 	TextScale    float64 `json:"text_scale,omitempty"`
 	Scale        float64 `json:"scale"`
+	Locale       string  `json:"locale,omitempty"`
 	AccessOn     bool    `json:"access_on"`
+}
+
+type devMotionState struct {
+	Paused        bool                `json:"paused"`
+	TimeScale     float64             `json:"time_scale"`
+	ReducedMotion bool                `json:"reduced_motion"`
+	MotionActive  bool                `json:"motion_active"`
+	TotalTracks   int                 `json:"total_tracks"`
+	ActiveTracks  int                 `json:"active_tracks"`
+	HoverLeases   int                 `json:"hover_leases"`
+	Tracks        []ctl.L1MotionTrack `json:"tracks,omitempty"`
+}
+
+func parseDevBool(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "on", "yes":
+		return true, nil
+	case "off", "no":
+		return false, nil
+	default:
+		return strconv.ParseBool(raw)
+	}
 }
 
 func (s *Surface) handleCtlEnv(args []string) (any, error) {
@@ -900,69 +859,136 @@ func (s *Surface) handleCtlEnv(args []string) (any, error) {
 		if len(args) == 0 || strings.EqualFold(args[0], "get") {
 			return s.snapshotEnvView(), nil
 		}
+		d := s.ensureDev()
+		if len(args) == 1 && strings.EqualFold(args[0], "reset") {
+			var resetEnv input.Env
+			if d.hasBaseEnv {
+				resetEnv = d.baseEnv
+				if resetEnv.Scale <= 0 && d.baseScale > 0 {
+					resetEnv.Scale = float64(d.baseScale)
+				}
+				d.hasBaseEnv = false
+			} else if s.scale > 0 {
+				resetEnv.Scale = float64(s.scale)
+			}
+			s.SetEnv(resetEnv, input.EnvAll)
+			s.SetReducedMotion(resetEnv.Preferences.ReduceMotion)
+			s.dirtyRender = true
+			s.wake()
+			return s.snapshotEnvView(), nil
+		}
+		if strings.EqualFold(args[0], "set") {
+			args = args[1:]
+			if len(args) == 0 {
+				return nil, errors.New("usage: env <get|set <k> <v>|set <k=v>|reset>")
+			}
+		}
+		if !d.hasBaseEnv {
+			d.baseEnv = s.env
+			d.baseScale = s.scale
+			d.hasBaseEnv = true
+		}
 		env := s.env
 		var mask input.EnvMask
 		for i := 0; i < len(args); i++ {
-			kv := strings.SplitN(args[i], "=", 2)
-			key := strings.ToLower(kv[0])
-			var val string
-			if len(kv) == 2 {
-				val = kv[1]
-			} else if i+1 < len(args) {
+			k, val, hasEq := strings.Cut(args[i], "=")
+			key := strings.ToLower(k)
+			if !hasEq {
+				if i+1 >= len(args) {
+					return nil, fmt.Errorf("missing value for env key %q", key)
+				}
 				i++
 				val = args[i]
-			} else {
-				return nil, fmt.Errorf("missing value for env key %q", key)
 			}
+			isReset := strings.EqualFold(val, "reset")
 			switch key {
 			case "dark":
-				b, err := strconv.ParseBool(val)
-				if err != nil {
-					return nil, err
+				if isReset {
+					env.Dark = d.baseEnv.Dark
+				} else {
+					b, err := parseDevBool(val)
+					if err != nil {
+						return nil, err
+					}
+					env.Dark = b
 				}
-				env.Dark = b
 				mask |= input.EnvDark
-			case "reduce_motion", "reduced_motion", "motion":
-				b, err := strconv.ParseBool(val)
-				if err != nil {
-					return nil, err
+			case "reduce-motion", "reduced-motion", "reduce_motion", "reduced_motion", "motion":
+				if isReset {
+					env.Preferences.ReduceMotion = d.baseEnv.Preferences.ReduceMotion
+				} else {
+					b, err := parseDevBool(val)
+					if err != nil {
+						return nil, err
+					}
+					env.Preferences.ReduceMotion = b
 				}
-				env.Preferences.ReduceMotion = b
 				mask |= input.EnvPreferences
-			case "high_contrast", "contrast":
-				b, err := strconv.ParseBool(val)
-				if err != nil {
-					return nil, err
+			case "high-contrast", "high_contrast", "contrast":
+				if isReset {
+					env.Preferences.HighContrast = d.baseEnv.Preferences.HighContrast
+				} else {
+					b, err := parseDevBool(val)
+					if err != nil {
+						return nil, err
+					}
+					env.Preferences.HighContrast = b
 				}
-				env.Preferences.HighContrast = b
 				mask |= input.EnvPreferences
-			case "rtl", "right_to_left":
-				b, err := strconv.ParseBool(val)
-				if err != nil {
-					return nil, err
+			case "rtl", "right_to_left", "right-to-left":
+				if isReset {
+					env.RightToLeft = d.baseEnv.RightToLeft
+				} else {
+					b, err := parseDevBool(val)
+					if err != nil {
+						return nil, err
+					}
+					env.RightToLeft = b
 				}
-				env.RightToLeft = b
 				mask |= input.EnvRightToLeft
-			case "text_scale":
-				f, err := strconv.ParseFloat(val, 64)
-				if err != nil || f <= 0 {
-					return nil, fmt.Errorf("invalid text_scale %q", val)
+			case "text_scale", "text-scale":
+				if isReset {
+					env.Preferences.TextScale = d.baseEnv.Preferences.TextScale
+				} else {
+					f, err := strconv.ParseFloat(val, 64)
+					if err != nil || f <= 0 {
+						return nil, fmt.Errorf("invalid text_scale %q", val)
+					}
+					env.Preferences.TextScale = f
 				}
-				env.Preferences.TextScale = f
 				mask |= input.EnvPreferences
 			case "scale":
-				f, err := strconv.ParseFloat(val, 64)
-				if err != nil || f <= 0 {
-					return nil, fmt.Errorf("invalid scale %q", val)
+				if isReset {
+					if d.baseEnv.Scale > 0 {
+						env.Scale = d.baseEnv.Scale
+					} else if d.baseScale > 0 {
+						env.Scale = float64(d.baseScale)
+					}
+				} else {
+					f, err := strconv.ParseFloat(val, 64)
+					if err != nil || f <= 0 {
+						return nil, fmt.Errorf("invalid scale %q", val)
+					}
+					env.Scale = f
 				}
-				env.Scale = f
 				mask |= input.EnvScale
-			case "access", "accessibility":
-				b, err := strconv.ParseBool(val)
-				if err != nil {
-					return nil, err
+			case "locale":
+				if isReset {
+					env.Locale = d.baseEnv.Locale
+				} else {
+					env.Locale = strings.TrimSpace(val)
 				}
-				env.AccessibilityOn = b
+				mask |= input.EnvLocale
+			case "access", "accessibility":
+				if isReset {
+					env.AccessibilityOn = d.baseEnv.AccessibilityOn
+				} else {
+					b, err := parseDevBool(val)
+					if err != nil {
+						return nil, err
+					}
+					env.AccessibilityOn = b
+				}
 				mask |= input.EnvAccessibility
 			default:
 				return nil, fmt.Errorf("unknown env key %q", key)
@@ -985,6 +1011,7 @@ func (s *Surface) snapshotEnvView() devEnvView {
 		HighContrast: s.env.Preferences.HighContrast,
 		TextScale:    s.env.Preferences.TextScale,
 		Scale:        float64(s.scale),
+		Locale:       s.env.Locale,
 		AccessOn:     s.accessActive.Load(),
 	}
 }
@@ -996,9 +1023,18 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 			if raw == "" || strings.EqualFold(raw, "get") || strings.EqualFold(raw, "status") {
 				continue
 			}
-			kv := strings.SplitN(raw, "=", 2)
-			key := strings.ToLower(kv[0])
-			switch key {
+			k, val, hasEq := strings.Cut(raw, "=")
+			nextArg := func() (string, bool) {
+				if hasEq {
+					return val, true
+				}
+				if i+1 < len(args) {
+					i++
+					return args[i], true
+				}
+				return "", false
+			}
+			switch strings.ToLower(k) {
 			case "pause":
 				s.SetMotionPaused(true)
 			case "resume", "play":
@@ -1007,47 +1043,39 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 				s.ResetMotionClock()
 			case "step":
 				stepDur := 16666667 * time.Nanosecond
-				val := ""
-				if len(kv) == 2 {
-					val = kv[1]
+				if hasEq {
+					if d, err := time.ParseDuration(val); err == nil {
+						stepDur = d
+					}
 				} else if i+1 < len(args) {
 					if d, err := time.ParseDuration(args[i+1]); err == nil {
 						stepDur = d
 						i++
 					}
 				}
-				if val != "" {
-					if d, err := time.ParseDuration(val); err == nil {
-						stepDur = d
-					}
-				}
 				s.StepMotion(stepDur)
 			case "scale":
-				val := ""
-				if len(kv) == 2 {
-					val = kv[1]
-				} else if i+1 < len(args) {
-					i++
-					val = args[i]
+				v, ok := nextArg()
+				if !ok {
+					return nil, errors.New("motion scale requires a float value")
 				}
-				f, err := strconv.ParseFloat(val, 64)
+				f, err := strconv.ParseFloat(v, 64)
 				if err != nil {
 					return nil, err
 				}
 				s.SetMotionScale(f)
-			case "reduced", "reduce_motion":
-				val := "true"
-				if len(kv) == 2 {
-					val = kv[1]
-				} else if i+1 < len(args) {
-					i++
-					val = args[i]
+			case "reduced", "reduce_motion", "reduce-motion", "reduced-motion":
+				v, ok := nextArg()
+				if !ok {
+					v = "true"
 				}
-				b, err := strconv.ParseBool(val)
+				b, err := parseDevBool(v)
 				if err != nil {
 					return nil, err
 				}
 				s.SetReducedMotion(b)
+			default:
+				return nil, fmt.Errorf("unknown motion subcommand %q", k)
 			}
 		}
 		tracks := s.bank.inspectTracks()
@@ -1059,15 +1087,15 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 		}
 		_, hoverLeases := s.bank.ActiveCounts()
 		paused, timeScale := s.MotionClockState()
-		return map[string]any{
-			"paused":         paused,
-			"time_scale":     timeScale,
-			"reduced_motion": s.reducedMotion,
-			"motion_active":  s.motionActive.Load(),
-			"total_tracks":   len(tracks),
-			"active_tracks":  active,
-			"hover_leases":   hoverLeases,
-			"tracks":         tracks,
+		return devMotionState{
+			Paused:        paused,
+			TimeScale:     timeScale,
+			ReducedMotion: s.reducedMotion,
+			MotionActive:  s.motionActive.Load(),
+			TotalTracks:   len(tracks),
+			ActiveTracks:  active,
+			HoverLeases:   hoverLeases,
+			Tracks:        tracks,
 		}, nil
 	})
 }
