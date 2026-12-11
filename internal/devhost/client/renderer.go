@@ -46,17 +46,22 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 	}
 	b.frameAckWait[seq] = ackCh
 	b.frameAckMu.Unlock()
-	b.inFlight.Add(1)
+	if winID <= 1 {
+		b.inFlight.Add(1)
+	}
 
 	slotIdx := int32(-1)
-	b.shmMu.RLock()
-	shm := b.shm
-	if shm != nil {
-		candidate := int(seq & 1)
-		slotBuf := shm.SlotBytes(candidate)
-		if payloadLen <= len(slotBuf) {
+	if winID <= 1 {
+		b.shmMu.RLock()
+		shm := b.shm
+		if shm != nil {
+			candidate := int(seq & 1)
 			b.shmSlotMu.Lock()
-			if b.shmSlotSeq[candidate] == 0 {
+			if b.shmSlotSeq[candidate] != 0 && b.shmSlotSeq[candidate^1] == 0 {
+				candidate ^= 1
+			}
+			slotBuf := shm.SlotBytes(candidate)
+			if payloadLen <= len(slotBuf) && b.shmSlotSeq[candidate] == 0 {
 				b.shmSlotSeq[candidate] = seq
 				b.shmSlotMu.Unlock()
 				copy(slotBuf[:payloadLen], b.frameScratch)
@@ -65,8 +70,8 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 				b.shmSlotMu.Unlock()
 			}
 		}
+		b.shmMu.RUnlock()
 	}
-	b.shmMu.RUnlock()
 
 	ready := proto.FrameReady{
 		WinID:    winID,
@@ -98,10 +103,10 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 		_, hadWaiter := b.frameAckWait[seq]
 		delete(b.frameAckWait, seq)
 		b.frameAckMu.Unlock()
-		if hadWaiter {
+		if hadWaiter && winID <= 1 {
 			b.inFlight.Add(-1)
+			b.fireReadyWake()
 		}
-		b.fireReadyWake()
 		return 0, werr
 	}
 	return seq, nil
@@ -401,7 +406,7 @@ func (r *RemoteRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.R
 // Ready implements gpu.FrameWaiter so rt.Surface throttles ahead-of-present frame
 // submission to <= 2 in-flight frames per SHM double buffer.
 func (r *RemoteRenderer) Ready(wake func()) bool {
-	if r == nil || r.b == nil || r.b.closed.Load() {
+	if r == nil || r.b == nil || r.b.closed.Load() || r.winID > 1 {
 		return true
 	}
 	if r.b.inFlight.Load() < 2 {

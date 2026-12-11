@@ -57,6 +57,7 @@ func (h *Host) acceptLoop() {
 			if prev.hadFrame.Load() {
 				h.needReset.Store(true)
 			}
+			h.postMain(h.closeTransientWindowsOnMain)
 			prev.close()
 		} else if h.hasAppFrame.Load() {
 			h.needReset.Store(true)
@@ -74,10 +75,14 @@ func (h *Host) serveClient(cc *clientConn) {
 		}
 		cc.close()
 		h.clientMu.Lock()
-		if h.client == cc {
+		wasActive := h.client == cc
+		if wasActive {
 			h.client = nil
 		}
 		h.clientMu.Unlock()
+		if wasActive {
+			h.postMain(h.closeTransientWindowsOnMain)
+		}
 	}()
 
 	fr := proto.NewFrameReader(cc.conn)
@@ -245,7 +250,7 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		}
 		if h.cfg.Backend == nil {
 			winID := uint32(1)
-			if h.winCreated && h.nextWinID > 1 {
+			if (h.winCreated || cw.Panel || cw.Flyout != nil) && h.nextWinID > 1 {
 				winID = h.nextWinID
 				h.nextWinID++
 			} else if !h.winCreated {
@@ -257,9 +262,9 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 				SurfWidth:  float64(w),
 				SurfHeight: float64(ht),
 				Scale:      1,
-				Visible:    true,
+				Visible:    !cw.Hidden && cw.Flyout == nil,
 			}
-			reused := winID == 1 && h.winCreated
+			reused := winID == 1 && h.winCreated && !cw.Panel && cw.Flyout == nil
 			h.winCreated = true
 			h.winMetrics[winID] = m
 			ch <- winRes{winID: winID, reused: reused, metrics: m}
@@ -267,7 +272,7 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		}
 
 		// Reuse primary persistent host window for Process B #2's first window.
-		if existing := h.wins[1]; existing != nil && !cw.Panel {
+		if existing := h.wins[1]; existing != nil && !cw.Panel && cw.Flyout == nil {
 			opts := cw.ToDriverOptions()
 			reused := !h.standbyCreated
 			h.standbyCreated = false
@@ -281,7 +286,7 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		}
 
 		winID := uint32(1)
-		if h.wins[1] != nil {
+		if h.wins[1] != nil || cw.Panel || cw.Flyout != nil {
 			if h.nextWinID < 2 {
 				h.nextWinID = 2
 			}
@@ -292,6 +297,9 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		}
 
 		opts := cw.ToDriverOptions()
+		if cw.ParentWinID != 0 {
+			opts.Parent = h.wins[cw.ParentWinID]
+		}
 		w, err := h.cfg.Backend.NewWindow(opts, &hostWindowHandler{h: h, winID: winID})
 		if err != nil {
 			ch <- winRes{err: err}
@@ -305,6 +313,9 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		h.wins[winID] = w
 		h.winCreated = true
 		m := snapshotMetrics(w, opts)
+		if cw.Hidden || cw.Flyout != nil {
+			m.Visible = w.IsVisible()
+		}
 		h.winMetrics[winID] = m
 		if winID == 1 && h.mount != nil && h.mount.IsOpen() {
 			h.mount.applyEffectiveOnMain(h.mount.Config())
@@ -322,7 +333,7 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		_ = cc.sendJSON(proto.MsgWindowCreated, proto.WindowCreated{Error: res.err.Error()})
 		return
 	}
-	if cc != nil {
+	if cc != nil && res.winID == 1 {
 		cc.reusedStartup.Store(res.reused)
 	}
 	_ = cc.sendJSON(proto.MsgWindowCreated, proto.WindowCreated{
@@ -386,14 +397,22 @@ func (h *Host) handleWindowOp(cc *clientConn, op proto.WindowOp) {
 		if w == nil {
 			return
 		}
-		reused := cc != nil && cc.reusedStartup.Load()
+		reused := op.WinID <= 1 && cc != nil && cc.reusedStartup.Load()
 		switch op.Kind {
 		case proto.WinOpClose:
 			// Ignore close on persistent WinID == 1 so hot reloads never destroy Process A's window.
 			if op.WinID > 1 {
-				w.Close()
+				h.destroyChildRendererOnMain(op.WinID)
+				h.setWinTextInput(op.WinID, false)
 				delete(h.wins, op.WinID)
 				delete(h.winMetrics, op.WinID)
+				w.Close()
+			}
+			return
+		case proto.WinOpPlaceFlyout:
+			if op.Flyout != nil {
+				w.PlaceFlyout(*op.Flyout.ToDriver(), op.Size)
+				h.winMetrics[op.WinID] = snapshotMetrics(w, nil)
 			}
 			return
 		case proto.WinOpShow:
@@ -522,34 +541,49 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 		}
 		switch op.Kind {
 		case proto.SurfOpRequestFrame:
-			h.clientReqFrame.Store(true)
+			if op.WinID <= 1 {
+				h.clientReqFrame.Store(true)
+			}
 			surf.RequestFrame(op.Urgency)
 		case proto.SurfOpFrameNow:
-			h.clientReqFrame.Store(true)
+			if op.WinID <= 1 {
+				h.clientReqFrame.Store(true)
+			}
 			surf.FrameNow()
 		case proto.SurfOpSetFrameRate:
 			surf.SetFrameRate(op.FPS)
 		case proto.SurfOpSetResidency:
 			tier := op.Residency
-			// Guard visible host surface from being paused into Hidden residency during Process B idle/reload.
-			if !surf.Occluded() {
-				if tier == driver.ResidencyHidden {
-					tier = driver.ResidencyTier1A
-				} else if tier == driver.ResidencyTier1B && h.clientReqFrame.Load() {
-					tier = driver.ResidencyActive
+			if op.WinID <= 1 {
+				// Guard visible host surface from being paused into Hidden residency during Process B idle/reload.
+				if !surf.Occluded() {
+					if tier == driver.ResidencyHidden {
+						tier = driver.ResidencyTier1A
+					} else if tier == driver.ResidencyTier1B && h.clientReqFrame.Load() {
+						tier = driver.ResidencyActive
+					}
 				}
-			}
-			surf.SetResidency(tier)
-			if h.renderer != nil {
-				h.renderer.SetResidency(tier)
+				surf.SetResidency(tier)
+				if h.renderer != nil {
+					h.renderer.SetResidency(tier)
+				}
+			} else {
+				surf.SetResidency(tier)
+				if cr := h.childRenderers[op.WinID]; cr != nil && cr.r != nil {
+					cr.r.SetResidency(tier)
+				}
 			}
 		case proto.SurfOpSetBackground:
 			surf.SetBackground(op.Color)
 		case proto.SurfOpSetOpaque:
 			surf.SetOpaque(op.Bool)
 		case proto.SurfOpFirstFrame:
-			if !h.firstSent {
-				h.firstSent = true
+			if op.WinID <= 1 {
+				if !h.firstSent {
+					h.firstSent = true
+					surf.FirstFrame()
+				}
+			} else {
 				surf.FirstFrame()
 			}
 		case proto.SurfOpSetCursor:
@@ -752,7 +786,7 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 	if c == nil {
 		return driver.OutcomeIgnored
 	}
-	if ev.Kind == driver.SurfaceFrame && h.pendingFrames.Load() >= 2 {
+	if winID <= 1 && ev.Kind == driver.SurfaceFrame && h.pendingFrames.Load() >= 2 {
 		return driver.OutcomeDeferred
 	}
 	if ev.Kind == driver.SurfaceResize && (ev.Width <= 0 || ev.Height <= 0) {
@@ -910,11 +944,16 @@ func (wh *hostWindowHandler) Closed() {
 		if wh.h.hasAppFrame.Load() {
 			wh.h.needReset.Store(true)
 		}
+	} else {
+		wh.h.destroyChildRendererOnMain(wh.winID)
 	}
 	wh.h.setWinTextInput(wh.winID, false)
+	_, had := wh.h.wins[wh.winID]
 	delete(wh.h.wins, wh.winID)
 	delete(wh.h.winMetrics, wh.winID)
-	wh.h.forwardWindowEvent(wh.winID, proto.WinEvClosed)
+	if wh.winID == 1 || had {
+		wh.h.forwardWindowEvent(wh.winID, proto.WinEvClosed)
+	}
 }
 func (wh *hostWindowHandler) Focused() { wh.h.forwardWindowEvent(wh.winID, proto.WinEvFocused) }
 func (wh *hostWindowHandler) Blurred() { wh.h.forwardWindowEvent(wh.winID, proto.WinEvBlurred) }

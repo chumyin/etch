@@ -88,6 +88,11 @@ type Host struct {
 	wins                  map[uint32]driver.Window
 	winMetrics            map[uint32]proto.WindowMetrics
 	winDropFmts           map[uint32][]byte
+	childRenderers        map[uint32]*childRendState
+	childPkt              proto.FramePacket
+	childPlan             gpu.RDGPlan
+	childPix              []byte
+	childBGRA             []byte
 	nextWinID             uint32
 	winCreated            bool
 	standbyCreated        bool
@@ -186,6 +191,12 @@ type Host struct {
 	stagePool sync.Pool
 }
 
+type childRendState struct {
+	r     gpu.Renderer
+	w, h  int
+	scale float32
+}
+
 type clientConn struct {
 	conn          net.Conn
 	fw            *proto.FrameWriter
@@ -239,9 +250,10 @@ func New(cfg Config) (*Host, error) {
 		snapMax:      cfg.MaxSnapFrames,
 		snapMaxBytes: cfg.MaxSnapBytes,
 		pendingSync:  make(map[uint64]chan proto.SyncReply),
-		wins:         make(map[uint32]driver.Window),
-		winMetrics:   make(map[uint32]proto.WindowMetrics),
-		nextWinID:    1,
+		wins:           make(map[uint32]driver.Window),
+		winMetrics:     make(map[uint32]proto.WindowMetrics),
+		childRenderers: make(map[uint32]*childRendState),
+		nextWinID:      1,
 		scrubMaxItem: -1,
 		scrubMaxSpan: -1,
 		res: gpu.Resources{
@@ -777,6 +789,7 @@ func (h *Host) teardownOnMain() {
 		h.renderer.Destroy()
 		h.renderer = nil
 	}
+	h.closeTransientWindowsOnMain()
 	for id, w := range h.wins {
 		if w != nil {
 			w.Close()
@@ -791,6 +804,32 @@ func (h *Host) teardownOnMain() {
 	h.shmMu.Unlock()
 	if shm != nil {
 		shm.Close()
+	}
+}
+
+func (h *Host) destroyChildRendererOnMain(winID uint32) {
+	if cr := h.childRenderers[winID]; cr != nil {
+		if cr.r != nil {
+			cr.r.Destroy()
+		}
+		delete(h.childRenderers, winID)
+	}
+}
+
+func (h *Host) closeTransientWindowsOnMain() {
+	for id := range h.childRenderers {
+		h.destroyChildRendererOnMain(id)
+	}
+	for id, w := range h.wins {
+		if id <= 1 {
+			continue
+		}
+		delete(h.wins, id)
+		delete(h.winMetrics, id)
+		h.setWinTextInput(id, false)
+		if w != nil {
+			w.Close()
+		}
 	}
 }
 

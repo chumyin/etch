@@ -108,8 +108,7 @@ func NewBackend(addr string) *Backend {
 	}
 }
 
-func (b *Backend) Name() string        { return "devhost/remote" }
-func (b *Backend) SupportsFlyout() bool { return false }
+func (b *Backend) Name() string { return "devhost/remote" }
 
 func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	b.h = h
@@ -542,15 +541,17 @@ func (b *Backend) readLoop() {
 			}
 		case proto.MsgFrameAck:
 			if ack, err := proto.DecodeFrameAck(payload); err == nil {
-				b.releaseSHMSlot(ack.FrameSeq)
+				if ack.WinID <= 1 {
+					b.releaseSHMSlot(ack.FrameSeq)
+				}
 				b.frameAckMu.Lock()
 				ch, hadWaiter := b.frameAckWait[ack.FrameSeq]
 				delete(b.frameAckWait, ack.FrameSeq)
 				b.frameAckMu.Unlock()
-				if hadWaiter {
+				if hadWaiter && ack.WinID <= 1 {
 					b.inFlight.Add(-1)
+					b.fireReadyWake()
 				}
-				b.fireReadyWake()
 				if ch != nil {
 					ch <- ack
 				}
@@ -597,7 +598,7 @@ func (b *Backend) fireReadyWake() {
 func (b *Backend) lookupWindow(winID uint32) *remoteWindow {
 	b.winMu.RLock()
 	w := b.wins[winID]
-	if w == nil {
+	if w == nil && winID <= 1 {
 		w = b.single
 	}
 	b.winMu.RUnlock()

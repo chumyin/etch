@@ -351,6 +351,37 @@ type ClipboardReply struct {
 	Err             string            `json:"err,omitempty"`
 }
 
+type FlyoutWire struct {
+	Anchor    driver.Rect  `json:"anchor"`
+	Side      driver.Side  `json:"side,omitempty"`
+	Align     driver.Align `json:"align,omitempty"`
+	Gap       int          `json:"gap,omitempty"`
+	Focusable bool         `json:"focusable,omitempty"`
+	Popover   bool         `json:"popover,omitempty"`
+	Radius    int          `json:"radius,omitempty"`
+	FadeIn    bool         `json:"fade_in,omitempty"`
+}
+
+func FlyoutToWire(f *driver.Flyout) *FlyoutWire {
+	if f == nil {
+		return nil
+	}
+	return &FlyoutWire{
+		Anchor: f.Anchor, Side: f.Side, Align: f.Align, Gap: f.Gap,
+		Focusable: f.Focusable, Popover: f.Popover, Radius: f.Radius, FadeIn: f.FadeIn,
+	}
+}
+
+func (f *FlyoutWire) ToDriver() *driver.Flyout {
+	if f == nil {
+		return nil
+	}
+	return &driver.Flyout{
+		Anchor: f.Anchor, Side: f.Side, Align: f.Align, Gap: f.Gap,
+		Focusable: f.Focusable, Popover: f.Popover, Radius: f.Radius, FadeIn: f.FadeIn,
+	}
+}
+
 type CreateWindow struct {
 	Title                  string        `json:"title"`
 	X                      int           `json:"x"`
@@ -387,6 +418,9 @@ type CreateWindow struct {
 	VibrancyTint           *driver.Color `json:"vibrancy_tint,omitempty"`
 	CornerRadius           int           `json:"corner_radius"`
 	Opacity                float64       `json:"opacity"`
+	ParentWinID            uint32        `json:"parent_win_id,omitempty"`
+	Hidden                 bool          `json:"hidden,omitempty"`
+	Flyout                 *FlyoutWire   `json:"flyout,omitempty"`
 	Panel                  bool          `json:"panel"`
 	Surface                bool          `json:"surface"`
 }
@@ -405,7 +439,8 @@ func CreateWindowFromOptions(opts *driver.WindowOptions) CreateWindow {
 		ConsumeActivationClick: opts.ConsumeActivationClick, BackgroundColor: opts.BackgroundColor,
 		TitleBarStyle: opts.TitleBarStyle, TitleBarHeight: opts.TitleBarHeight, HideWindowButtons: opts.HideWindowButtons,
 		TrafficLightPosition: opts.TrafficLightPosition, Vibrancy: opts.Vibrancy, VibrancyTint: opts.VibrancyTint,
-		CornerRadius: opts.CornerRadius, Opacity: opts.Opacity, Panel: opts.Panel, Surface: opts.Surface,
+		CornerRadius: opts.CornerRadius, Opacity: opts.Opacity, Hidden: opts.Flyout != nil,
+		Flyout: FlyoutToWire(opts.Flyout), Panel: opts.Panel, Surface: opts.Surface,
 	}
 }
 
@@ -420,7 +455,7 @@ func (c CreateWindow) ToDriverOptions() *driver.WindowOptions {
 		ConsumeActivationClick: c.ConsumeActivationClick, BackgroundColor: c.BackgroundColor,
 		TitleBarStyle: c.TitleBarStyle, TitleBarHeight: c.TitleBarHeight, HideWindowButtons: c.HideWindowButtons,
 		TrafficLightPosition: c.TrafficLightPosition, Vibrancy: c.Vibrancy, VibrancyTint: c.VibrancyTint,
-		CornerRadius: c.CornerRadius, Opacity: c.Opacity, Panel: c.Panel, Surface: c.Surface,
+		CornerRadius: c.CornerRadius, Opacity: c.Opacity, Flyout: c.Flyout.ToDriver(), Panel: c.Panel, Surface: c.Surface,
 	}
 }
 
@@ -482,17 +517,19 @@ const (
 	WinOpSetVibrancyTint WindowOpKind = "set_vibrancy_tint"
 	WinOpStartDrag       WindowOpKind = "start_drag"
 	WinOpTitleDouble     WindowOpKind = "title_double"
+	WinOpPlaceFlyout     WindowOpKind = "place_flyout"
 )
 
 type WindowOp struct {
-	WinID uint32        `json:"win_id"`
-	Kind  WindowOpKind  `json:"kind"`
-	Bool  bool          `json:"bool,omitempty"`
-	Text  string        `json:"text,omitempty"`
-	Rect  driver.Rect   `json:"rect,omitempty"`
-	Size  driver.Size   `json:"size,omitempty"`
-	Float float64       `json:"float,omitempty"`
-	Color *driver.Color `json:"color,omitempty"`
+	WinID  uint32        `json:"win_id"`
+	Kind   WindowOpKind  `json:"kind"`
+	Bool   bool          `json:"bool,omitempty"`
+	Text   string        `json:"text,omitempty"`
+	Rect   driver.Rect   `json:"rect,omitempty"`
+	Size   driver.Size   `json:"size,omitempty"`
+	Float  float64       `json:"float,omitempty"`
+	Color  *driver.Color `json:"color,omitempty"`
+	Flyout *FlyoutWire   `json:"flyout,omitempty"`
 }
 
 type SurfaceOpKind string

@@ -40,6 +40,15 @@ type remoteWindow struct {
 
 func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) (driver.Window, error) {
 	req := proto.CreateWindowFromOptions(opts)
+	isFlyout := opts != nil && opts.Flyout != nil
+	if opts != nil {
+		if pw, ok := opts.Parent.(*remoteWindow); ok && pw != nil {
+			req.ParentWinID = pw.id
+		}
+		if isFlyout {
+			req.Hidden = true
+		}
+	}
 	wait := b.armWaiter(proto.MsgWindowCreated)
 	if err := b.writeJSON(proto.MsgCreateWindow, req); err != nil {
 		return nil, err
@@ -99,10 +108,12 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	}
 	b.winMu.Lock()
 	b.wins[w.id] = w
-	if b.single == nil {
-		b.single = w
+	if !isFlyout {
+		if b.single == nil {
+			b.single = w
+		}
+		b.activeWinID.Store(w.id)
 	}
-	b.activeWinID.Store(w.id)
 	b.winMu.Unlock()
 	return w, nil
 }
@@ -304,7 +315,23 @@ func (w *remoteWindow) StartDrag() { w.sendWinOp(proto.WindowOp{Kind: proto.WinO
 func (w *remoteWindow) TitleBarDoubleClicked() {
 	w.sendWinOp(proto.WindowOp{Kind: proto.WinOpTitleDouble})
 }
-func (w *remoteWindow) PlaceFlyout(driver.Flyout, driver.Size) {}
+func (w *remoteWindow) PlaceFlyout(f driver.Flyout, size driver.Size) {
+	if size.Width > 0 && size.Height > 0 {
+		w.mu.Lock()
+		w.metrics.SurfWidth = float64(size.Width)
+		w.metrics.SurfHeight = float64(size.Height)
+		w.metrics.Bounds.Width = size.Width
+		w.metrics.Bounds.Height = size.Height
+		w.metrics.ContentBounds.Width = size.Width
+		w.metrics.ContentBounds.Height = size.Height
+		w.mu.Unlock()
+	}
+	w.sendWinOp(proto.WindowOp{
+		Kind:   proto.WinOpPlaceFlyout,
+		Flyout: proto.FlyoutToWire(&f),
+		Size:   size,
+	})
+}
 func (w *remoteWindow) Close() {
 	w.mu.Lock()
 	already := w.closed
@@ -468,8 +495,12 @@ func (w *remoteWindow) handleWindowEvent(ev proto.WindowEvent) {
 		}
 	case proto.WinEvClosed:
 		w.mu.Lock()
+		already := w.closed
 		w.closed = true
 		w.mu.Unlock()
+		if already {
+			return
+		}
 		if w.b != nil {
 			w.b.winMu.Lock()
 			if w.b.wins[w.id] == w {

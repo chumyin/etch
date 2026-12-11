@@ -87,6 +87,20 @@ func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline [
 		return
 	}
 
+	if ready.WinID > 1 {
+		h.postMain(func() {
+			defer h.releaseStageBuf(stagedBuf)
+			ack, ok := h.processChildFrameOnMain(cc, ready, *stagedBuf, queueWait)
+			if !ok {
+				ack.WinID = ready.WinID
+				ack.FrameSeq = ready.FrameSeq
+				ack.Contended = true
+			}
+			h.sendFrameAck(cc, ack)
+		})
+		return
+	}
+
 	inFlight := h.pendingFrames.Add(1)
 	isFullReset := (proto.FrameFlags2(ready.Flags) & proto.FrameFlagFullReset) != 0
 	earlyAck := !isFullReset && !h.needReset.Load() && h.hasAppFrame.Load() && inFlight == 1
@@ -135,6 +149,10 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 		ok  bool
 	}
 	res, ran := runOnMainResult(h, func() syncRes {
+		if ready.WinID > 1 {
+			ack, ok := h.processChildFrameOnMain(nil, ready, *stagedBuf, queueWait)
+			return syncRes{ack: ack, ok: ok}
+		}
 		ack, ok := h.processStagedFrameOnMain(nil, ready, *stagedBuf, queueWait)
 		return syncRes{ack: ack, ok: ok}
 	})
@@ -266,6 +284,113 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 	return ack, true
 }
 
+func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, rawBytes []byte, queueWait int64) (proto.FrameAck, bool) {
+	if cc != nil && cc != h.activeClient() {
+		return proto.FrameAck{WinID: ready.WinID, FrameSeq: ready.FrameSeq, Contended: true}, false
+	}
+	win := h.wins[ready.WinID]
+	if h.cfg.Backend != nil && win == nil {
+		return proto.FrameAck{WinID: ready.WinID, FrameSeq: ready.FrameSeq, Contended: true}, false
+	}
+
+	tDec0 := driver.MonotonicNow()
+	if err := proto.DecodeETCHFRM2Into(rawBytes, &h.childPkt); err != nil {
+		h.renderErrors.Add(1)
+		return proto.FrameAck{WinID: ready.WinID, FrameSeq: ready.FrameSeq, Contended: true}, false
+	}
+	proto.ApplyResourcesWithOffset(h.res, h.childPkt.Resources, h.genOffset)
+	h.childPkt.Resources.Reset()
+	decodeNS := int64(driver.MonotonicNow() - tDec0)
+
+	sc := &h.childPkt.Scene
+	lw := max(int(sc.LayoutWidth), 1)
+	lh := max(int(sc.LayoutHeight), 1)
+	scale := posScale(sc.Scale)
+	pxW := max(int(float32(lw)*scale+0.5), 1)
+	pxH := max(int(float32(lh)*scale+0.5), 1)
+
+	cr := h.ensureChildRendererOnMain(ready.WinID, win, pxW, pxH, scale)
+	if pxW != cr.w || pxH != cr.h || scale != cr.scale {
+		_ = cr.r.Resize(pxW, pxH, scale)
+		cr.w, cr.h, cr.scale = pxW, pxH, scale
+	}
+
+	tRend0 := driver.MonotonicNow()
+	bufAge := cr.r.BufferAge()
+	if len(sc.DirtyRects) > 0 && bufAge > 0 && h.childPkt.Telemetry.BufferAge < bufAge {
+		sc.DirtyRects = nil
+	}
+	vp := geom.RectF{W: float64(lw), H: float64(lh)}
+	h.rdg.Compile(sc, cr.r.Caps(), scene.CullMode(h.childPkt.Telemetry.CullMode), vp, &h.childPlan)
+	_, rerr := cr.r.Render(sc, &h.childPlan, h.res)
+	renderNS := int64(driver.MonotonicNow() - tRend0)
+	if rerr != nil {
+		return proto.FrameAck{
+			WinID:        ready.WinID,
+			FrameSeq:     ready.FrameSeq,
+			Contended:    true,
+			HostQueueNS:  queueWait,
+			HostDecodeNS: decodeNS,
+			HostRenderNS: renderNS,
+			BufferAge:    bufAge,
+		}, false
+	}
+
+	tPres0 := driver.MonotonicNow()
+	if rr, ok := cr.r.(gpu.ReadbackRenderer); ok && win != nil {
+		if surf := win.Surface(); surf != nil {
+			need := pxW * pxH * 4
+			if cap(h.childPix) < need {
+				h.childPix = make([]byte, need)
+			}
+			h.childPix = h.childPix[:need]
+			if st, w, ht, ok := rr.Readback(h.childPix); ok {
+				h.childBGRA = swizzleRGBAToBGRA(h.childBGRA, h.childPix, st, w, ht)
+				surf.PresentPixels(h.childBGRA, st, w, ht)
+			}
+		}
+	}
+	_ = cr.r.Present()
+	presentNS := int64(driver.MonotonicNow() - tPres0)
+
+	return proto.FrameAck{
+		WinID:          ready.WinID,
+		CullMode:       uint8(h.childPlan.CullMode),
+		RDGMode:        uint8(h.childPlan.Mode),
+		FrameSeq:       ready.FrameSeq,
+		HostQueueNS:    queueWait,
+		HostDecodeNS:   decodeNS,
+		HostRenderNS:   renderNS,
+		HostPresentNS:  presentNS,
+		BufferAge:      bufAge,
+		ScratchRTBytes: h.childPlan.ScratchBytesUsed,
+	}, true
+}
+
+func (h *Host) ensureChildRendererOnMain(winID uint32, win driver.Window, pxW, pxH int, scale float32) *childRendState {
+	if cr := h.childRenderers[winID]; cr != nil && cr.r != nil {
+		return cr
+	}
+	if h.childRenderers == nil {
+		h.childRenderers = make(map[uint32]*childRendState)
+	}
+	var r gpu.Renderer
+	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
+	if (pref == "" || pref == "auto" || pref == "metal") && win != nil {
+		if surf := win.Surface(); surf != nil && surf.Native().MetalLayer != 0 {
+			if mr, err := metal.NewHostRenderer(surf); err == nil {
+				r = mr
+			}
+		}
+	}
+	if r == nil {
+		r = software.NewRenderer(pxW, pxH, scale)
+	}
+	cr := &childRendState{r: r, w: pxW, h: pxH, scale: scale}
+	h.childRenderers[winID] = cr
+	return cr
+}
+
 func (h *Host) recordSnapBytes(blob []byte) {
 	if len(blob) == 0 {
 		return
@@ -286,6 +411,7 @@ func (h *Host) recordSnapBytes(blob []byte) {
 }
 
 func (h *Host) resetAppStateForNewClientOnMain() {
+	h.closeTransientWindowsOnMain()
 	if sr, ok := h.renderer.(gpu.SessionResetter); ok && sr != nil {
 		sr.ResetSession()
 	}
