@@ -3,8 +3,8 @@ package overlay_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/rt"
@@ -15,8 +15,9 @@ import (
 
 type mockFlyout struct {
 	host      *mockFlyoutHost
-	spec      ui.FlyoutSpec
-	view      *ui.View
+	spec      content.FlyoutSpec
+	ct        content.Content
+	conn      *content.Conn
 	shown     bool
 	showFocus bool
 	focused   int
@@ -25,23 +26,29 @@ type mockFlyout struct {
 }
 
 func (f *mockFlyout) Show(takeFocus bool) {
+	if f.conn != nil && f.conn.Fit != nil {
+		f.conn.Fit()
+	}
 	f.shown = true
 	f.showFocus = takeFocus
 	if takeFocus {
 		f.focused++
 	}
-	f.view.RebuildFrame()
 }
 func (f *mockFlyout) Focus() {
 	f.focused++
 }
-func (f *mockFlyout) SetAnchor(a geom.RectF) {
+func (f *mockFlyout) SetAnchor(a [4]float64) {
 	f.spec.Anchor = a
 }
 func (f *mockFlyout) Invalidate() {
-	if !f.closed {
-		f.view.RequestFrame()
-		f.view.StepFrame(0, 0)
+	if !f.closed && f.conn != nil {
+		if f.conn.Changed != nil {
+			f.conn.Changed()
+		}
+		if f.conn.Fit != nil {
+			f.conn.Fit()
+		}
 	}
 }
 func (f *mockFlyout) Close() {
@@ -49,7 +56,6 @@ func (f *mockFlyout) Close() {
 		return
 	}
 	f.closed = true
-	f.view.Detach()
 	cbs := append([]func(){}, f.onClose...)
 	for _, fn := range cbs {
 		fn()
@@ -59,22 +65,30 @@ func (f *mockFlyout) OnClose(fn func()) {
 	f.onClose = append(f.onClose, fn)
 }
 func (f *mockFlyout) sendKey(k input.Key) {
-	f.view.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: k})
-	f.view.StepFrame(0, 0)
+	if f.conn != nil && f.conn.Event != nil {
+		f.conn.Event(input.SurfaceEvent{Kind: input.KeyPressed, Key: k})
+	}
+	if f.conn != nil && f.conn.Fit != nil {
+		f.conn.Fit()
+	}
 }
 
 type mockFlyoutHost struct {
 	opened []*mockFlyout
 }
 
-func (h *mockFlyoutHost) open(spec ui.FlyoutSpec, root func(*ui.Ctx)) ui.FlyoutHandle {
-	surf := rt.NewSurface(nil, 320, 320, 1)
-	if spec.Material {
-		surf.SetEnv(input.Env{Scale: 1, ShowsMaterial: true}, input.EnvVibrancy)
+func (h *mockFlyoutHost) open(spec content.FlyoutSpec, ct content.Content) content.Flyout {
+	mf := &mockFlyout{host: h, spec: spec, ct: ct}
+	mf.conn = &content.Conn{
+		Env:      content.Env{Scale: 1, ShowsMaterial: spec.Material},
+		FitWidth: func() (float64, float64) { return 0, 400 },
+		ContentSize: func(w, h float64) {
+			if surf, ok := ct.(*rt.Surface); ok && w > 0 && h > 0 {
+				surf.Resize(float32(w), float32(h), 1)
+			}
+		},
 	}
-	v := ui.NewView(surf, root, ui.ViewOptions{DisableTasks: true, DisableDevControl: true})
-	v.RebuildFrame()
-	mf := &mockFlyout{host: h, spec: spec, view: v}
+	ct.AttachContent(mf.conn)
 	h.opened = append(h.opened, mf)
 	return mf
 }
@@ -153,7 +167,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.View.SetFlyoutOpener(host.open)
+	tv.View.Surface().AttachContent(&content.Conn{Env: tv.View.Surface().Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Click trigger to open root OS flyout.
@@ -170,7 +184,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 	if rootFl.spec.Placement != "bottom-start" || !rootFl.spec.Material || rootFl.spec.Radius != 10 || !rootFl.spec.FadeIn {
 		t.Fatalf("unexpected root flyout spec: %+v", rootFl.spec)
 	}
-	if rootFl.spec.Anchor.X != 24 || rootFl.spec.Anchor.Y != 16 || rootFl.spec.Anchor.W != 90 || rootFl.spec.Anchor.H != 28 {
+	if rootFl.spec.Anchor != ([4]float64{24, 16, 90, 28}) {
 		t.Fatalf("unexpected root flyout anchor: %+v", rootFl.spec.Anchor)
 	}
 	if !lastContainerSt.InFlyout || !lastContainerSt.HasMaterial || !lastContainerSt.Open {
@@ -195,7 +209,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 		t.Fatalf("expected submenu Placement right-start, got %q", subFl.spec.Placement)
 	}
 	// Parent row is at Y=4+24=28, H=24; with FlyoutSubmenuPad=5 -> Y=23, H=34!
-	if subFl.spec.Anchor.Y != 23 || subFl.spec.Anchor.H != 34 {
+	if subFl.spec.Anchor[1] != 23 || subFl.spec.Anchor[3] != 34 {
 		t.Fatalf("expected submenu anchor shifted by FlyoutSubmenuPad=5 (Y=23, H=34), got %+v", subFl.spec.Anchor)
 	}
 
@@ -275,7 +289,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.Harness.SetAccessibility(true)
-	tv.View.SetFlyoutOpener(host.open)
+	tv.View.Surface().AttachContent(&content.Conn{Env: tv.View.Surface().Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Right-click at (140, 88) opens ContextMenu OS flyout anchored at (140, 88, 0, 0).
@@ -285,7 +299,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 		t.Fatalf("expected ContextMenu flyout open, open=%v active=%d", open.Peek(), len(host.active()))
 	}
 	fl := host.active()[0]
-	if fl.spec.Anchor != (geom.RectF{X: 140, Y: 88, W: 0, H: 0}) || fl.spec.Placement != "bottom-start" {
+	if fl.spec.Anchor != ([4]float64{140, 88, 0, 0}) || fl.spec.Placement != "bottom-start" {
 		t.Fatalf("unexpected context menu flyout anchor/placement: %+v", fl.spec)
 	}
 
@@ -315,7 +329,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 
 	// Disable flyout opener -> seamless fallback to in-window ui.Portal!
-	tv.View.SetFlyoutOpener(nil)
+	tv.View.Surface().AttachContent(&content.Conn{Env: tv.View.Surface().Env()})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
 	tv.StepFrame(0)
 	if !open.Peek() {

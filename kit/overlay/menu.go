@@ -159,13 +159,15 @@ type menuTriggerSlot struct {
 	trigBounds           geom.RectF
 }
 
-type menuPanelSlot struct {
+type menuLevelState struct {
 	hilite          *ui.State[int]
 	openSub         *ui.State[int]
 	pendingSubClose *ui.State[bool]
 	roving          *focus.RovingController
 	ta              focus.Typeahead
 	itemRefs        []*ui.Ref
+	itemBounds      []geom.RectF
+	panelRef        *ui.Ref
 	subInitialFocus int
 	hoverSubPanel   bool
 	subRect         geom.RectF
@@ -173,6 +175,41 @@ type menuPanelSlot struct {
 	lastPtrX        float32
 	lastPtrY        float32
 	hasLastPtr      bool
+}
+
+func newMenuLevelState(loop bool, typeaheadReset time.Duration) *menuLevelState {
+	return &menuLevelState{
+		hilite:          ui.NewState(-1),
+		openSub:         ui.NewState(-1),
+		pendingSubClose: ui.NewState(false),
+		roving: focus.NewRovingController(focus.RovingOpts{
+			Orientation: focus.Vertical,
+			Loop:        loop,
+		}, 0),
+		ta:       focus.Typeahead{ResetDelay: typeaheadReset},
+		panelRef: ui.NewRef(),
+	}
+}
+
+type menuLevelHost struct {
+	cfg            menuPanelCfg
+	label          string
+	active         bool
+	isSubmenu      bool
+	overlayState   OverlayState
+	initFocusDir   int
+	needsFocus     bool
+	recordBounds   bool
+	configurePanel func(ui.Handle) ui.Handle
+	invalidate     func()
+	onPanelHover   func(bool)
+	onItemHover    func()
+	onOpenSubmenu  func(idx int, takeFocus bool, initFocusDir int)
+	onCloseSubmenu func()
+	onCloseSelf    func(focus.DismissReason)
+	onDismissAll   func(focus.DismissReason)
+	onAfterSelect  func(closed bool)
+	renderSubmenu  func(c *ui.Ctx, idx int, item MenuItem, itemRef *ui.Ref, subOpen bool)
 }
 
 type menuPanelCfg struct {
@@ -457,62 +494,74 @@ func renderMenuPanel(c *ui.Ctx, shown bool, transition ui.TransitionSpec, cfg me
 	})
 }
 
-func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCfg) {
+func growSlice[T any](s []T, n int) []T {
+	if cap(s) >= n {
+		return s[:n]
+	}
+	grown := make([]T, n)
+	copy(grown, s)
+	return grown
+}
 
-	items := flattenMenuItems(cfg.items)
-	slot := ui.Use(c, func() *menuPanelSlot {
-		return &menuPanelSlot{
-			hilite:          ui.NewState(-1),
-			openSub:         ui.NewState(-1),
-			pendingSubClose: ui.NewState(false),
-			roving: focus.NewRovingController(focus.RovingOpts{
-				Orientation: focus.Vertical,
-				Loop:        cfg.loop,
-			}, 0),
-			ta: focus.Typeahead{ResetDelay: cfg.typeaheadReset},
+func menuItemAccess(
+	it MenuItem,
+	subOpen bool,
+	posInSet, setSize int,
+	onAction func(input.AccessActionKind, input.SurfaceEvent) bool,
+) ui.Access {
+	var role input.AccessRole
+	var states input.AccessStates
+	var actions input.AccessActions
+	var hasPopup input.AccessPopup
+	if !it.Disabled {
+		states |= input.AccessFocusable
+		actions |= input.ActionPress
+	} else {
+		states |= input.AccessDisabled
+	}
+	switch it.Kind {
+	case MenuCheckbox:
+		role = input.RoleMenuItemCheckBox
+		if it.Checked {
+			states |= input.AccessChecked
 		}
+	case MenuRadio:
+		role = input.RoleMenuItemRadio
+		if it.Checked {
+			states |= input.AccessChecked
+		}
+	case MenuSubmenu:
+		role = input.RoleMenuItem
+		hasPopup = input.PopupMenu
+		states |= input.AccessExpandable
+		if subOpen {
+			states |= input.AccessExpanded
+		}
+		actions |= input.ActionExpand | input.ActionCollapse
+	default:
+		role = input.RoleMenuItem
+	}
+	return ui.Access{
+		Role: role, Label: it.Label, KeyShortcuts: it.Shortcut, TestID: it.ID,
+		States: states, HasPopup: hasPopup, PosInSet: posInSet, SetSize: setSize,
+		Actions: actions, OnAction: onAction,
+	}
+}
+
+func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCfg) {
+	items := flattenMenuItems(cfg.items)
+	state := ui.Use(c, func() *menuLevelState {
+		return newMenuLevelState(cfg.loop, cfg.typeaheadReset)
 	})
-	slot.roving.SetOpts(focus.RovingOpts{
-		Orientation: focus.Vertical,
-		Loop:        cfg.loop,
-	})
-	slot.ta.ResetDelay = cfg.typeaheadReset
 	prevShown := ui.Use(c, func() *bool { b := shown; return &b })
 	if *prevShown != shown {
 		*prevShown = shown
 		if !shown {
-			slot.hilite.Set(-1)
-			slot.openSub.Set(-1)
-			slot.pendingSubClose.Set(false)
-			slot.hoverSubPanel = false
+			state.hilite.Set(-1)
+			state.openSub.Set(-1)
+			state.pendingSubClose.Set(false)
+			state.hoverSubPanel = false
 		}
-	}
-	portalRef := ui.UseRef(c)
-
-	if cap(slot.itemRefs) < len(items) {
-		grown := make([]*ui.Ref, len(items))
-		copy(grown, slot.itemRefs)
-		slot.itemRefs = grown
-	} else {
-		slot.itemRefs = slot.itemRefs[:len(items)]
-	}
-	for i := range items {
-		if slot.itemRefs[i] == nil {
-			slot.itemRefs[i] = ui.NewRef()
-		}
-	}
-
-	// Count actionable items for WAI-ARIA PosInSet / SetSize.
-	setSize := 0
-	for i := range items {
-		if items[i].Kind != MenuSeparator && items[i].Kind != MenuGroup {
-			setSize++
-		}
-	}
-
-	slot.roving.Begin(len(items))
-	for i := range items {
-		slot.roving.Register(i, slot.itemRefs[i], !isMenuNavigable(items[i]))
 	}
 
 	initFocusDir := 0
@@ -521,13 +570,134 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		*cfg.initialFocusDir = 0
 	}
 
+	active := shown && !st.Exiting
+	renderMenuLevelBody(c, items, state, menuLevelHost{
+		cfg:          cfg,
+		label:        cfg.label,
+		active:       active,
+		isSubmenu:    cfg.isSubmenu,
+		overlayState: st,
+		initFocusDir: initFocusDir,
+		needsFocus:   initFocusDir != 0,
+		configurePanel: func(panel ui.Handle) ui.Handle {
+			panel = panel.
+				Float().
+				Portal(ui.PortalOpts{
+					ZOrder:           cfg.zOrder,
+					DismissOnOutside: active,
+					DismissOnEscape:  active,
+					AnchorRef:        cfg.anchorRef,
+					Anchor:           cfg.anchor,
+					OnDismiss: func() {
+						if cfg.onOutsidePortal != nil {
+							cfg.onOutsidePortal()
+						}
+						if cfg.onCloseSelf != nil {
+							cfg.onCloseSelf(focus.DismissOutside)
+						}
+					},
+				})
+			if cfg.onLayoutBounds != nil {
+				panel = panel.OnLayout(func(b, _ geom.RectF) {
+					cfg.onLayoutBounds(b)
+				})
+			}
+			return panel
+		},
+		onPanelHover: cfg.onPanelHover,
+		onCloseSelf: func(r focus.DismissReason) {
+			if cfg.onCloseSelf != nil {
+				cfg.onCloseSelf(r)
+			}
+			if cfg.isSubmenu && cfg.parentItemRef != nil {
+				cfg.parentItemRef.Focus()
+			}
+		},
+		renderSubmenu: func(c *ui.Ctx, _ int, it MenuItem, itemRef *ui.Ref, subOpen bool) {
+			subCfg := cfg
+			if subCfg.zOrder != 0 {
+				subCfg.zOrder++
+			}
+			subCfg.items = it.Children
+			subCfg.anchorRef = itemRef
+			subCfg.anchor = ui.AnchorOpts{Side: cfg.submenuSide, Align: ui.AnchorStart, Offset: 2, Margin: 8}
+			subCfg.label = it.Label
+			subCfg.isSubmenu = true
+			subCfg.flyout = false
+			subCfg.parentItemRef = itemRef
+			subCfg.initialFocusDir = &state.subInitialFocus
+			subCfg.onBarPrev, subCfg.onBarNext, subCfg.onOutsidePortal, subCfg.onMountedRef = nil, nil, nil, nil
+			subCfg.onCloseSelf = func(r focus.DismissReason) {
+				if r == focus.DismissOutside && state.hoverSubPanel {
+					return
+				}
+				state.openSub.Set(-1)
+				state.pendingSubClose.Set(false)
+				if r == focus.DismissEscape {
+					itemRef.Focus()
+				}
+			}
+			subCfg.onLayoutBounds = func(b geom.RectF) {
+				state.subRect, state.hasSubRect = b, true
+			}
+			subCfg.onPanelHover = func(entered bool) {
+				state.hoverSubPanel = entered
+				if entered {
+					state.pendingSubClose.Set(false)
+				}
+			}
+			renderMenuPanel(c, subOpen && active, cfg.transition, subCfg)
+		},
+	})
+}
+
+func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, host menuLevelHost) {
+	cfg := host.cfg
+	state.roving.SetOpts(focus.RovingOpts{Orientation: focus.Vertical, Loop: cfg.loop})
+	state.ta.ResetDelay = cfg.typeaheadReset
+
+	state.itemRefs = growSlice(state.itemRefs, len(items))
+	for i := range items {
+		if state.itemRefs[i] == nil {
+			state.itemRefs[i] = ui.NewRef()
+		}
+	}
+	if host.recordBounds {
+		state.itemBounds = growSlice(state.itemBounds, len(items))
+	}
+
+	// Count actionable items for WAI-ARIA PosInSet / SetSize.
+	setSize := 0
+	state.roving.Begin(len(items))
+	for i := range items {
+		if items[i].Kind != MenuSeparator && items[i].Kind != MenuGroup {
+			setSize++
+		}
+		state.roving.Register(i, state.itemRefs[i], !isMenuNavigable(items[i]))
+	}
+
+	initFocusTarget := -1
+	if host.needsFocus && host.initFocusDir != 0 {
+		var ok bool
+		if host.initFocusDir > 0 {
+			initFocusTarget, ok = state.roving.FirstEnabled()
+		} else {
+			initFocusTarget, ok = state.roving.LastEnabled()
+		}
+		if ok {
+			state.hilite.Set(initFocusTarget)
+		} else {
+			initFocusTarget = -1
+		}
+	}
+
 	currentIdx := func() int {
-		for i, r := range slot.itemRefs {
+		for i, r := range state.itemRefs {
 			if r != nil && r.IsFocused() {
 				return i
 			}
 		}
-		if cur := slot.hilite.Peek(); cur >= 0 && cur < len(items) {
+		if cur := state.hilite.Peek(); cur >= 0 && cur < len(items) {
 			return cur
 		}
 		return -1
@@ -537,8 +707,34 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		if idx < 0 || idx >= len(items) || !isMenuNavigable(items[idx]) {
 			return
 		}
-		slot.hilite.Set(idx)
-		slot.roving.FocusItem(idx)
+		state.hilite.Set(idx)
+		state.roving.FocusItem(idx)
+		if host.invalidate != nil {
+			host.invalidate()
+		}
+	}
+
+	openSubmenu := func(idx int, takeFocus bool, initDir int) {
+		state.subInitialFocus = initDir
+		state.pendingSubClose.Set(false)
+		state.openSub.Set(idx)
+		if host.onOpenSubmenu != nil {
+			host.onOpenSubmenu(idx, takeFocus, initDir)
+		}
+		if host.invalidate != nil {
+			host.invalidate()
+		}
+	}
+
+	closeSubmenu := func() {
+		state.openSub.Set(-1)
+		state.pendingSubClose.Set(false)
+		if host.onCloseSubmenu != nil {
+			host.onCloseSubmenu()
+		}
+		if host.invalidate != nil {
+			host.invalidate()
+		}
 	}
 
 	activateIdx := func(idx int) {
@@ -547,9 +743,8 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		}
 		it := items[idx]
 		if it.Kind == MenuSubmenu {
-			slot.hilite.Set(idx)
-			slot.subInitialFocus = 1
-			slot.openSub.Set(idx)
+			state.hilite.Set(idx)
+			openSubmenu(idx, true, 1)
 			return
 		}
 		closeSel := it.Kind == MenuAction
@@ -559,14 +754,21 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		case MenuCloseNever:
 			closeSel = false
 		}
-		if closeSel && cfg.onCloseAll != nil {
-			cfg.onCloseAll(focus.DismissSelection)
+		if closeSel {
+			if host.onDismissAll != nil {
+				host.onDismissAll(focus.DismissSelection)
+			} else if cfg.onCloseAll != nil {
+				cfg.onCloseAll(focus.DismissSelection)
+			}
 		}
 		if it.OnSelect != nil {
 			it.OnSelect()
 		}
 		if cfg.onSelect != nil {
 			cfg.onSelect(it)
+		}
+		if host.onAfterSelect != nil {
+			host.onAfterSelect(closeSel)
 		}
 	}
 
@@ -575,41 +777,44 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		switch ev.Key {
 		case input.KeyDown:
 			if cur < 0 {
-				if nxt, ok := slot.roving.FirstEnabled(); ok {
+				if nxt, ok := state.roving.FirstEnabled(); ok {
 					moveTo(nxt)
 					ev.StopPropagation()
 				}
 				return
 			}
-			if nxt, ok := slot.roving.Move(cur, 1); ok {
+			if nxt, ok := state.roving.Move(cur, 1); ok {
 				moveTo(nxt)
 				ev.StopPropagation()
 			}
 		case input.KeyUp:
 			if cur < 0 {
-				if nxt, ok := slot.roving.LastEnabled(); ok {
+				if nxt, ok := state.roving.LastEnabled(); ok {
 					moveTo(nxt)
 					ev.StopPropagation()
 				}
 				return
 			}
-			if nxt, ok := slot.roving.Move(cur, -1); ok {
+			if nxt, ok := state.roving.Move(cur, -1); ok {
 				moveTo(nxt)
 				ev.StopPropagation()
 			}
 		case input.KeyHome:
-			if nxt, ok := slot.roving.FirstEnabled(); ok {
+			if nxt, ok := state.roving.FirstEnabled(); ok {
 				moveTo(nxt)
 				ev.StopPropagation()
 			}
 		case input.KeyEnd:
-			if nxt, ok := slot.roving.LastEnabled(); ok {
+			if nxt, ok := state.roving.LastEnabled(); ok {
 				moveTo(nxt)
 				ev.StopPropagation()
 			}
 		case input.KeyPageUp, input.KeyPageDown:
-			if nxt, moved := slot.roving.HandleKey(c, max(cur, 0), ev); moved {
-				slot.hilite.Set(nxt)
+			if nxt, moved := state.roving.HandleKey(c, max(cur, 0), ev); moved {
+				state.hilite.Set(nxt)
+				if host.invalidate != nil {
+					host.invalidate()
+				}
 			}
 		case input.KeyEnter, input.KeySpace:
 			if cur >= 0 {
@@ -618,20 +823,16 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 			}
 		case input.KeyRight:
 			if cur >= 0 && items[cur].Kind == MenuSubmenu && !items[cur].Disabled {
-				slot.subInitialFocus = 1
-				slot.openSub.Set(cur)
+				openSubmenu(cur, true, 1)
 				ev.StopPropagation()
-			} else if !cfg.isSubmenu && cfg.onBarNext != nil {
+			} else if !host.isSubmenu && cfg.onBarNext != nil {
 				cfg.onBarNext()
 				ev.StopPropagation()
 			}
 		case input.KeyLeft:
-			if cfg.isSubmenu {
-				if cfg.onCloseSelf != nil {
-					cfg.onCloseSelf(focus.DismissProgrammatic)
-				}
-				if cfg.parentItemRef != nil {
-					cfg.parentItemRef.Focus()
+			if host.isSubmenu {
+				if host.onCloseSelf != nil {
+					host.onCloseSelf(focus.DismissProgrammatic)
 				}
 				ev.StopPropagation()
 			} else if cfg.onBarPrev != nil {
@@ -639,15 +840,12 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 				ev.StopPropagation()
 			}
 		case input.KeyEscape:
-			if cfg.onCloseSelf != nil {
-				cfg.onCloseSelf(focus.DismissEscape)
-			}
-			if cfg.isSubmenu && cfg.parentItemRef != nil {
-				cfg.parentItemRef.Focus()
+			if host.onCloseSelf != nil {
+				host.onCloseSelf(focus.DismissEscape)
 			}
 			ev.StopPropagation()
 		default:
-			if idx, ok := slot.ta.MatchKey(
+			if idx, ok := state.ta.MatchKey(
 				ev,
 				len(items),
 				max(cur, 0),
@@ -665,7 +863,7 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 			return
 		}
 		cur := currentIdx()
-		if idx, ok := slot.ta.MatchText(
+		if idx, ok := state.ta.MatchText(
 			ev.Text,
 			ev.Timestamp,
 			len(items),
@@ -678,74 +876,53 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		}
 	}
 
-	active := shown && !st.Exiting
-	portal := ui.Col(c).
-		Ref(portalRef).
-		Float().
-		Portal(ui.PortalOpts{
-			ZOrder:           cfg.zOrder,
-			DismissOnOutside: active,
-			DismissOnEscape:  active,
-			AnchorRef:        cfg.anchorRef,
-			Anchor:           cfg.anchor,
-			OnDismiss: func() {
-				if cfg.onOutsidePortal != nil {
-					cfg.onOutsidePortal()
-				}
-				if cfg.onCloseSelf != nil {
-					cfg.onCloseSelf(focus.DismissOutside)
-				}
-			},
-		})
-	if !active {
-		portal = portal.PassThrough()
+	panel := ui.Col(c).Ref(state.panelRef)
+	if host.configurePanel != nil {
+		panel = host.configurePanel(panel)
 	}
-	portal = portal.
+	if !host.active {
+		panel = panel.PassThrough()
+	}
+	panel = panel.
 		Access(ui.Access{
 			Role:   input.RoleMenu,
-			Label:  cfg.label,
+			Label:  host.label,
 			States: input.AccessVertical,
 		}).
 		OnKeyDown(handleKeyDown).
-		OnLayout(func(b, _ geom.RectF) {
-			if cfg.onLayoutBounds != nil {
-				cfg.onLayoutBounds(b)
-			}
-		}).
 		Input(ui.Input{
 			OnTextInput: handleTextInput,
 			OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-				if cfg.onPanelHover != nil {
-					cfg.onPanelHover(entered)
+				if host.onPanelHover != nil {
+					host.onPanelHover(entered)
 				}
 			},
 			OnPointerMove: func(ev *ui.InputEvent) {
 				if ev != nil {
-					slot.lastPtrX = ev.WindowX
-					slot.lastPtrY = ev.WindowY
-					slot.hasLastPtr = true
+					state.lastPtrX = ev.WindowX
+					state.lastPtrY = ev.WindowY
+					state.hasLastPtr = true
 				}
 			},
 		})
 
 	if cfg.renderContainer != nil {
-		cfg.renderContainer(c, portal, st)
+		cfg.renderContainer(c, panel, host.overlayState)
 	}
-	if !active {
-		portal = portal.PassThrough()
+	if !host.active {
+		panel = panel.PassThrough()
 	}
 	if cfg.onMountedRef != nil {
-		cfg.onMountedRef(portalRef)
+		cfg.onMountedRef(state.panelRef)
 	}
 
-	portal.Body(func() {
-		hi := slot.hilite.Get(c)
-		openSub := slot.openSub.Get(c)
-		pendClose := slot.pendingSubClose.Get(c)
+	panel.Body(func() {
+		hi := state.hilite.Get(c)
+		openSub := state.openSub.Get(c)
+		pendClose := state.pendingSubClose.Get(c)
 		ui.After(c, pendClose && openSub >= 0, 220*time.Millisecond, func() {
-			if slot.pendingSubClose.Peek() && !slot.hoverSubPanel {
-				slot.openSub.Set(-1)
-				slot.pendingSubClose.Set(false)
+			if state.pendingSubClose.Peek() && !state.hoverSubPanel {
+				closeSubmenu()
 			}
 		})
 		posInSet := 0
@@ -762,11 +939,16 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 			itemPosInSet := posInSet
 
 			ui.Key(c, idx, func() {
-				if it.Kind == MenuSeparator {
-					h := ui.Row(c).
-						Access(ui.Access{
-							Role: input.RoleSeparator,
-						})
+				if it.Kind == MenuSeparator || it.Kind == MenuGroup {
+					acc := ui.Access{Role: input.RoleSeparator}
+					if it.Kind == MenuGroup {
+						lbl := it.GroupLabel
+						if lbl == "" {
+							lbl = it.Label
+						}
+						acc = ui.Access{Role: input.RoleHeading, Label: lbl}
+					}
+					h := ui.Row(c).Access(acc)
 					if cfg.renderItem != nil {
 						cfg.renderItem(c, h, it, MenuRenderItemState{
 							Disabled: true,
@@ -774,130 +956,78 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 							Count:    len(items),
 						})
 					}
-					if !active {
+					if !host.active {
 						h = h.PassThrough()
 					}
 					return
 				}
 
-				if it.Kind == MenuGroup {
-					lbl := it.GroupLabel
-					if lbl == "" {
-						lbl = it.Label
-					}
-					h := ui.Row(c).
-						Access(ui.Access{
-							Role:  input.RoleHeading,
-							Label: lbl,
-						})
-					if cfg.renderItem != nil {
-						cfg.renderItem(c, h, it, MenuRenderItemState{
-							Disabled: true,
-							Index:    idx,
-							Count:    len(items),
-						})
-					}
-					if !active {
-						h = h.PassThrough()
-					}
-					return
+				itemRef := state.itemRefs[idx]
+				itemH := ui.Row(c).Ref(itemRef)
+				if host.recordBounds {
+					itemH = itemH.OnLayout(func(b, _ geom.RectF) {
+						if idx < len(state.itemBounds) {
+							state.itemBounds[idx] = b
+						}
+					})
 				}
-
-				var role input.AccessRole
-				var states input.AccessStates
-				var actions input.AccessActions
-				var hasPopup input.AccessPopup
-
-				if !it.Disabled {
-					states |= input.AccessFocusable
-					actions |= input.ActionPress
-				} else {
-					states |= input.AccessDisabled
-				}
-
-				switch it.Kind {
-				case MenuCheckbox:
-					role = input.RoleMenuItemCheckBox
-					if it.Checked {
-						states |= input.AccessChecked
-					}
-				case MenuRadio:
-					role = input.RoleMenuItemRadio
-					if it.Checked {
-						states |= input.AccessChecked
-					}
-				case MenuSubmenu:
-					role = input.RoleMenuItem
-					hasPopup = input.PopupMenu
-					states |= input.AccessExpandable
-					if subOpen {
-						states |= input.AccessExpanded
-					}
-					actions |= input.ActionExpand | input.ActionCollapse
-				default:
-					role = input.RoleMenuItem
-				}
-
-				itemH := ui.Row(c).
-					Ref(slot.itemRefs[idx]).
+				itemH = itemH.
 					Focusable().
 					Disabled(it.Disabled).
-					TabIndex(slot.roving.TabIndex(c, idx)).
-					Access(ui.Access{
-						Role:         role,
-						Label:        it.Label,
-						KeyShortcuts: it.Shortcut,
-						TestID:       it.ID,
-						States:       states,
-						HasPopup:     hasPopup,
-						PosInSet:     itemPosInSet,
-						SetSize:      setSize,
-						Actions:      actions,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-							if it.Disabled {
-								return false
-							}
-							switch kind {
-							case input.AccessPress:
-								activateIdx(idx)
-								return true
-							case input.AccessExpand:
-								if it.Kind == MenuSubmenu {
-									slot.subInitialFocus = 1
-									slot.openSub.Set(idx)
-									return true
-								}
-							case input.AccessCollapse:
-								if it.Kind == MenuSubmenu && slot.openSub.Peek() == idx {
-									slot.openSub.Set(-1)
-									return true
-								}
-							}
+					TabIndex(state.roving.TabIndex(c, idx)).
+					Access(menuItemAccess(it, subOpen, itemPosInSet, setSize, func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						if it.Disabled {
 							return false
-						},
-					})
-				itemRef := slot.itemRefs[idx]
-				slot.roving.Register(idx, itemRef, !nav)
+						}
+						switch kind {
+						case input.AccessPress:
+							activateIdx(idx)
+							return true
+						case input.AccessExpand:
+							if it.Kind == MenuSubmenu {
+								openSubmenu(idx, true, 1)
+								return true
+							}
+						case input.AccessCollapse:
+							if it.Kind == MenuSubmenu && state.openSub.Peek() == idx {
+								closeSubmenu()
+								return true
+							}
+						}
+						return false
+					}))
+				state.roving.Register(idx, itemRef, !nav)
 
 				if nav {
 					itemH = itemH.
 						Cursor(input.CursorPointer).
 						Input(ui.Input{
 							OnPointerHover: func(entered bool, ev *ui.InputEvent) {
-								if entered {
-									slot.hilite.Set(idx)
-									slot.roving.SetActive(idx)
-									itemRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
-									if it.Kind == MenuSubmenu {
-										slot.pendingSubClose.Set(false)
-										slot.openSub.Set(idx)
-									} else if slot.openSub.Peek() != -1 {
-										if slot.hoverSubPanel || (ev != nil && slot.hasLastPtr && slot.hasSubRect && pointInSafeTriangle(slot.lastPtrX, slot.lastPtrY, ev.WindowX, ev.WindowY, slot.subRect)) {
-											slot.pendingSubClose.Set(true)
-										} else {
-											slot.pendingSubClose.Set(true)
-										}
+								if !entered {
+									return
+								}
+								changed := state.hilite.Peek() != idx
+								state.hilite.Set(idx)
+								state.roving.SetActive(idx)
+								itemRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
+								if host.onItemHover != nil {
+									host.onItemHover()
+								}
+								if it.Kind == MenuSubmenu {
+									state.pendingSubClose.Set(false)
+									if state.openSub.Peek() != idx {
+										openSubmenu(idx, false, 0)
+										changed = false
 									}
+								} else if state.openSub.Peek() != -1 {
+									if !state.pendingSubClose.Peek() {
+										_ = state.hoverSubPanel || (ev != nil && state.hasLastPtr && state.hasSubRect && pointInSafeTriangle(state.lastPtrX, state.lastPtrY, ev.WindowX, ev.WindowY, state.subRect))
+										state.pendingSubClose.Set(true)
+										changed = true
+									}
+								}
+								if changed && host.invalidate != nil {
+									host.invalidate()
 								}
 							},
 						}).
@@ -917,70 +1047,27 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 						Count:       len(items),
 					})
 				}
-				if !active {
+				if !host.active {
 					itemH = itemH.PassThrough()
 				}
 
-				if it.Kind == MenuSubmenu {
-					subZ := cfg.zOrder
-					if subZ != 0 {
-						subZ++
-					}
-					renderMenuPanel(c, subOpen && active, cfg.transition, menuPanelCfg{
-						items:           it.Children,
-						zOrder:          subZ,
-						anchorRef:       itemRef,
-						anchor:          ui.AnchorOpts{Side: cfg.submenuSide, Align: ui.AnchorStart, Offset: 2, Margin: 8},
-						closeOnSelect:   cfg.closeOnSelect,
-						loop:            cfg.loop,
-						submenuSide:     cfg.submenuSide,
-						typeaheadReset:  cfg.typeaheadReset,
-						label:           it.Label,
-						isSubmenu:       true,
-						parentItemRef:   itemRef,
-						initialFocusDir: &slot.subInitialFocus,
-						onSelect:        cfg.onSelect,
-						onCloseSelf: func(r focus.DismissReason) {
-							if r == focus.DismissOutside && slot.hoverSubPanel {
-								return
-							}
-							slot.openSub.Set(-1)
-							slot.pendingSubClose.Set(false)
-							if r == focus.DismissEscape {
-								itemRef.Focus()
-							}
-						},
-						onCloseAll: cfg.onCloseAll,
-						onLayoutBounds: func(b geom.RectF) {
-							slot.subRect = b
-							slot.hasSubRect = true
-						},
-						onPanelHover: func(entered bool) {
-							slot.hoverSubPanel = entered
-							if entered {
-								slot.pendingSubClose.Set(false)
-							}
-						},
-						transition:      cfg.transition,
-						renderItem:      cfg.renderItem,
-						renderContainer: cfg.renderContainer,
-					})
+				if it.Kind == MenuSubmenu && host.renderSubmenu != nil {
+					host.renderSubmenu(c, idx, it, itemRef, subOpen)
 				}
 			})
 		}
 
-		if initFocusDir != 0 {
-			var target int
-			var ok bool
-			if initFocusDir > 0 {
-				target, ok = slot.roving.FirstEnabled()
-			} else {
-				target, ok = slot.roving.LastEnabled()
+		if host.needsFocus {
+			switch {
+			case initFocusTarget >= 0:
+				state.roving.FocusItem(initFocusTarget)
+			case hi >= 0 && hi < len(state.itemRefs) && state.itemRefs[hi] != nil:
+				state.itemRefs[hi].Focus(ui.FocusOpts{Quiet: true})
+			default:
+				state.panelRef.Focus(ui.FocusOpts{Quiet: true})
 			}
-			if ok {
-				slot.hilite.Set(target)
-				slot.roving.FocusItem(target)
-			}
+		} else if initFocusTarget >= 0 {
+			state.roving.FocusItem(initFocusTarget)
 		}
 	})
 }
