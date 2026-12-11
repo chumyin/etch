@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -45,6 +48,7 @@ type DragSource struct {
 	Threshold   float32
 	OnDragStart func(*InputEvent) (DragPayload, bool)
 	OnDragEnd   func(transfer.Result)
+	Preview     func(*Ctx)
 }
 
 type DropTarget struct {
@@ -76,6 +80,7 @@ type activeDragSession struct {
 	sourceID, hoverTarget NodeID
 	formats               []transfer.Format
 	onEnd                 func(transfer.Result)
+	preview               func(*Ctx)
 }
 
 func (c *Ctx) ActiveDrag() (DragState, bool) {
@@ -132,7 +137,7 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit
 	payload.Operations = cmp.Or(payload.Operations, transfer.Copy)
 	v.dragSeq++
 	seq := v.dragSeq
-	v.activeDrag = activeDragSession{seq: seq, sourceID: srcID, formats: payload.Data.Formats(), onEnd: ds.OnDragEnd, state: DragState{true, nodeKeySafe(v, srcID), float32(ev.X), float32(ev.Y), payload, 0}}
+	v.activeDrag = activeDragSession{seq: seq, sourceID: srcID, formats: payload.Data.Formats(), onEnd: ds.OnDragEnd, preview: ds.Preview, state: DragState{true, nodeKeySafe(v, srcID), float32(ev.X), float32(ev.Y), payload, 0}}
 	v.setCapturedNode(srcID)
 	if payload.Native {
 		req := input.DragRequest{
@@ -154,6 +159,18 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit
 	} else {
 		if v.surf != nil {
 			v.surf.SetInternalDragActive(true)
+			if ds.Preview != nil {
+				tx, ty := float32(ev.X)-float32(payload.HotX), float32(ev.Y)-float32(payload.HotY)
+				if !v.dragChX.Valid() {
+					v.dragChX = v.surf.CreateChannel(rt.ChanConst, tx)
+					v.dragChY = v.surf.CreateChannel(rt.ChanConst, ty)
+				} else {
+					v.surf.SetChannel(v.dragChX, tx)
+					v.surf.SetChannel(v.dragChY, ty)
+				}
+				v.markScopeDirtyFlag(1)
+				v.markBuildDirty()
+			}
 		}
 		v.stepInternalDrag(ev, false, dropHits)
 	}
@@ -245,13 +262,134 @@ func (v *View) stepInternalDrag(ev input.SurfaceEvent, isDrop bool, dropHits []r
 	de := DragEvent{lx, ly, wx, wy, p.Data, p.Local, v.activeDrag.formats, nil, p.Operations.Allowed(), 0}
 	if !isDrop || wx != v.activeDrag.state.WindowX || wy != v.activeDrag.state.WindowY || next != v.activeDrag.hoverTarget {
 		v.activeDrag.state.WindowX, v.activeDrag.state.WindowY = wx, wy
+		if v.activeDrag.preview != nil && v.surf != nil && v.dragChX.Valid() {
+			v.surf.SetChannel(v.dragChX, wx-float32(p.HotX))
+			v.surf.SetChannel(v.dragChY, wy-float32(p.HotY))
+		}
 		v.activeDrag.state.Effect, _ = v.negotiateDrop(&v.activeDrag.hoverTarget, next, &de, false)
 	}
 	if isDrop {
 		eff, _ := v.negotiateDrop(&v.activeDrag.hoverTarget, v.activeDrag.hoverTarget, &de, true)
 		v.endActiveDrag(transfer.Result{Operation: eff}, false)
+	} else if v.surf != nil && v.dragInAutoScrollZone() {
+		v.surf.RequestPacedFrame()
 	}
 }
+
+func (v *View) dragGhostFloat(c *Ctx, ch rt.ChannelID, val float32) Float {
+	if c == nil || !ch.Valid() {
+		return Float{val: val}
+	}
+	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: val})}
+}
+
+func (v *View) markSubtreePassThrough(id NodeID) {
+	if id == 0 || !v.nodeAlive(id) {
+		return
+	}
+	h := v.hdr(id)
+	h.HitFlags = (h.HitFlags &^ uint16(hit.FlagOpaque)) | uint16(hit.FlagPassThrough)
+	for ch := h.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		v.markSubtreePassThrough(ch)
+	}
+}
+
+func (v *View) renderDragPreviewPortal(c *Ctx) {
+	if v == nil || !v.activeDrag.state.Active || v.activeDrag.state.Payload.Native || v.activeDrag.preview == nil {
+		return
+	}
+	p := v.activeDrag.state.Payload
+	tx, ty := v.activeDrag.state.WindowX-float32(p.HotX), v.activeDrag.state.WindowY-float32(p.HotY)
+	h := Portal(c, PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThrough().
+		BindTranslate(v.dragGhostFloat(c, v.dragChX, tx), v.dragGhostFloat(c, v.dragChY, ty)).
+		Body(func() { v.activeDrag.preview(c) })
+	v.markSubtreePassThrough(h.id)
+}
+
+func dragEdgeDelta(pos, start, size, dtSec float32) float32 {
+	if size <= 0 {
+		return 0
+	}
+	zone := min(float32(40), size*0.25)
+	if zone <= 0 {
+		return 0
+	}
+	if d := pos - start; d < zone {
+		t := 1 - max(d, 0)/zone
+		return -600 * t * t * dtSec
+	}
+	if d := (start + size) - pos; d < zone {
+		t := 1 - max(d, 0)/zone
+		return 600 * t * t * dtSec
+	}
+	return 0
+}
+
+func (v *View) stepDragAutoScroll(dt time.Duration, apply bool) bool {
+	if v == nil || !v.activeDrag.state.Active || v.activeDrag.state.Payload.Native || v.surf == nil || len(v.scrolls) == 0 {
+		return false
+	}
+	dtSec := float32(dt.Seconds())
+	if dtSec <= 0 {
+		dtSec = 1.0 / 60.0
+	}
+	wx, wy, topModal, bank := v.activeDrag.state.WindowX, v.activeDrag.state.WindowY, v.topModalPortal(), v.surf.ChannelBank()
+	bestDepth, doX, doY := -1, false, false
+	var bestChX, bestChY rt.ChannelID
+	var bestNX, bestNY float32
+	axisStep := func(ch rt.ChannelID, pos, start, size, content float32) (float32, bool) {
+		if !ch.Valid() {
+			return 0, false
+		}
+		if d := dragEdgeDelta(pos, start, size, dtSec); d != 0 {
+			cur, _ := bank.Value(ch)
+			if nx := min(max(cur+d, 0), max(content-size, 0)); nx != cur {
+				return nx, true
+			}
+		}
+		return 0, false
+	}
+	for id, sn := range v.scrolls {
+		if sn == nil || !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) ||
+			(topModal != nil && !v.isDescendantOrEqual(id, topModal.node) && !v.isInModalExemptPortal(id)) {
+			continue
+		}
+		b := v.box(id)
+		r := geom.RectF{X: float64(b.AbsX), Y: float64(b.AbsY), W: float64(b.Rect[2]), H: float64(b.Rect[3])}
+		if pr, ok := v.surf.ProjectNodeRect(uint64(id), v.hdr(id).Gen, geom.RectF{W: float64(b.Rect[2]), H: float64(b.Rect[3])}); ok {
+			r = pr
+		}
+		if wx < float32(r.X) || wx > float32(r.X+r.W) || wy < float32(r.Y) || wy > float32(r.Y+r.H) {
+			continue
+		}
+		nx, canX := axisStep(sn.chX, wx, float32(r.X), float32(r.W), b.ContentW)
+		ny, canY := axisStep(sn.chY, wy, float32(r.Y), float32(r.H), b.ContentH)
+		if !canX && !canY {
+			continue
+		}
+		depth := 0
+		for cur := v.hdr(id).Parent; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+			depth++
+		}
+		if depth > bestDepth {
+			bestDepth, bestChX, bestChY, bestNX, bestNY, doX, doY = depth, sn.chX, sn.chY, nx, ny, canX, canY
+		}
+	}
+	if bestDepth < 0 {
+		return false
+	}
+	if apply {
+		if doX {
+			v.surf.SetChannel(bestChX, bestNX)
+		}
+		if doY {
+			v.surf.SetChannel(bestChY, bestNY)
+		}
+	}
+	return true
+}
+
+func (v *View) dragInAutoScrollZone() bool { return v.stepDragAutoScroll(16*time.Millisecond, false) }
 
 func (v *View) cancelActiveDrag(escaped bool) {
 	v.clearPendingDrag()
@@ -275,9 +413,13 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 	if res.Canceled {
 		v.callDragLeave(v.activeDrag.hoverTarget)
 	}
-	onEnd := v.activeDrag.onEnd
+	onEnd, hadPreview := v.activeDrag.onEnd, v.activeDrag.preview != nil
 	v.activeDrag = activeDragSession{}
 	v.setCapturedNode(0)
+	if hadPreview {
+		v.markScopeDirtyFlag(1)
+		v.markBuildDirty()
+	}
 	if onEnd != nil {
 		onEnd(res)
 	}

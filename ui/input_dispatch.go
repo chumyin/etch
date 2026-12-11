@@ -122,12 +122,16 @@ func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 }
 
 func (v *View) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target NodeID) {
+	ts := ev.Timestamp
+	if ts == 0 && v != nil {
+		ts = v.Now()
+	}
 	*ie = InputEvent{
 		Target: nodeKeySafe(v, target), Kind: ev.Kind, WindowX: float32(ev.X), WindowY: float32(ev.Y),
 		DX: float32(ev.DX), DY: float32(ev.DY), Button: ev.Button, Buttons: ev.Buttons, Clicks: ev.Clicks,
 		Pointer: ev.Pointer, Key: ev.Key, PhysicalKey: ev.PhysicalKey, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat,
 		Text: ev.Text, ScrollPhase: ev.ScrollPhase, Precise: ev.Precise, Momentum: ev.Momentum,
-		Timestamp: ev.Timestamp, HoverSource: HoverPointer, v: v, targetID: target,
+		Timestamp: ts, HoverSource: HoverPointer, v: v, targetID: target,
 	}
 }
 
@@ -161,6 +165,9 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 		return input.OutcomeIgnored
 	case rt.EventKindChannelSettled:
 		v.onChannelSettled(e.Channel)
+		return input.OutcomeHandled
+	case rt.EventKindHoverRefresh:
+		v.updatePointerHover(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev)
 		return input.OutcomeHandled
 	}
 	suppress := v.suppressNextTextInput
@@ -196,6 +203,7 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
 			return input.OutcomeHandled
 		}
+		v.dispatchOutsidePress(target, ev)
 		v.pressedChain = v.pressedChain[:0]
 		for cur := target; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 			v.pressedChain = append(v.pressedChain, cur)
@@ -208,6 +216,7 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 			}
 			v.armPendingDrag(target, ev)
 		}
+		v.syncTextInputIfFocused()
 		if handled || prevented {
 			return input.OutcomeHandled
 		}
@@ -225,13 +234,30 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 			v.dispatchInputPath(cmp.Or(capTarget, v.resolveEventTarget(0, 0, lh)), ev, false)
 			return input.OutcomeHandled
 		}
+		v.windowFocused = false
 		v.hasPointerPos = false
 		v.clearPendingDrag()
 		v.updatePointerHover(0, input.SurfaceEvent{Kind: input.PointerLeave, Timestamp: ev.Timestamp})
+		v.clearTextInputState()
+		v.syncTextInput()
+		return input.OutcomeHandled
 	case input.SurfaceFocus:
+		wasFocused := v.windowFocused
+		v.windowFocused = true
 		if v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) {
 			v.syncTextInput()
+			if !wasFocused {
+				if in := v.nodeInteractIf(v.focusedNode); in != nil {
+					fid := v.focusedNode
+					for _, fn := range [2]func(bool){in.focusNode.OnFocus, in.onFocus} {
+						if fn != nil && v.focusedNode == fid {
+							fn(v.focusVisible)
+						}
+					}
+				}
+			}
 		}
+		return input.OutcomeHandled
 	case input.PointerScroll:
 		if v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen)) {
 			return input.OutcomeHandled
@@ -253,6 +279,12 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 		}
 		if handled, _ := v.dispatchInputPath(target, ev, false); handled {
 			v.suppressNextTextInput = keyMayProduceTextInput(ev)
+			v.syncTextInputIfFocused()
+			return input.OutcomeHandled
+		}
+		if v.dispatchWindowShortcut(ev) {
+			v.suppressNextTextInput = keyMayProduceTextInput(ev)
+			v.syncTextInputIfFocused()
 			return input.OutcomeHandled
 		}
 		if ev.Key == input.KeyTab && v.handleTabNavigation(ev.Mods&input.ModShift != 0) {
@@ -351,9 +383,85 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 	if ev.Button == 0 {
 		v.updatePointerHover(v.resolveEventTarget(0, 0, lh), ev)
 	}
+	v.syncTextInputIfFocused()
+}
+
+func (v *View) syncTextInputIfFocused() {
+	if v.imeActive || (v.focusedNode != 0 && v.hdr(v.focusedNode).Flags&nodeFlagTextInput != 0) {
+		v.syncTextInput()
+	}
+}
+
+func (v *View) dispatchOutsidePress(target NodeID, ev input.SurfaceEvent) {
+	if len(v.outsidePress) == 0 {
+		return
+	}
+	topModal := v.topModalPortal()
+	type item struct {
+		id NodeID
+		fn func(*InputEvent)
+	}
+	var buf [8]item
+	list := buf[:0]
+	for id, fn := range v.outsidePress {
+		if !v.nodeAlive(id) || v.hdr(id).HitFlags&hitFlagOutsidePress == 0 {
+			delete(v.outsidePress, id)
+			continue
+		}
+		if !v.isNodeVisibleInTree(id) || (topModal != nil && !v.isDescendantOrEqual(id, topModal.node) && !v.isInModalExemptPortal(id)) {
+			continue
+		}
+		if target == 0 || !v.isDescendantOrEqual(target, id) {
+			list = append(list, item{id, fn})
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
+	ie, slot := v.borrowInputEvent()
+	defer v.releaseInputEvent(slot)
+	v.fillInputEventBase(ie, ev, target)
+	ie.Phase = PhaseTarget
+	for _, it := range list {
+		if v.nodeAlive(it.id) {
+			ie.currentID, ie.Current = it.id, nodeKeySafe(v, it.id)
+			ie.LocalX, ie.LocalY = v.nodeLocalCoords(it.id, ie.WindowX, ie.WindowY)
+			it.fn(ie)
+		}
+	}
+}
+
+func (v *View) dispatchWindowShortcut(ev input.SurfaceEvent) bool {
+	if len(v.shortcuts) == 0 || ev.Key == input.KeyUnknown || v.isShortcutCaptureActive() {
+		return false
+	}
+	if v.FocusTakesText() && ev.Mods&(input.ModSuper|input.ModCtrl) == 0 {
+		return false
+	}
+	topModal := v.topModalPortal()
+	for i := len(v.shortcuts) - 1; i >= 0; i-- {
+		s := v.shortcuts[i]
+		if s == nil || !s.active || s.fn == nil || s.key != ev.Key || s.mods != ev.Mods {
+			continue
+		}
+		if s.node != 0 {
+			if !v.nodeAlive(s.node) || !v.isNodeVisibleInTree(s.node) || v.isNodeDisabled(s.node) {
+				continue
+			}
+			if topModal != nil && !v.isDescendantOrEqual(s.node, topModal.node) && !v.isInModalExemptPortal(s.node) {
+				continue
+			}
+		}
+		s.fn()
+		return true
+	}
+	return false
 }
 
 func (v *View) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
+	if ev.Mods&input.ModShift != 0 && ev.DX == 0 && ev.DY != 0 {
+		ev.DX, ev.DY = ev.DY, 0
+	}
 	if lh.ScrollHandled {
 		return true
 	}
@@ -422,12 +530,17 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 	if v.surf == nil {
 		return false
 	}
+	ph, mom := ev.ScrollPhase, input.ScrollPhaseNone
+	if ev.Momentum {
+		ph, mom = input.ScrollPhaseNone, cmp.Or(ev.ScrollPhase, input.ScrollPhaseChanged)
+	}
+	now := cmp.Or(ev.Timestamp, v.Now())
 	for cur := start; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if sn := v.scrolls[cur]; sn != nil {
 			chX, chY := ensureScrollChannels(v, cur, sn)
 			deltas := [2]float32{float32(ev.DX), float32(ev.DY)}
 			for a, ch := range [2]rt.ChannelID{chX, chY} {
-				if ch.Valid() && (deltas[a] != 0 || ev.ScrollPhase != input.ScrollPhaseNone) && v.surf.ApplyWheel(ch, deltas[a], ev.Precise, ev.ScrollPhase) {
+				if ch.Valid() && (deltas[a] != 0 || ph != input.ScrollPhaseNone || mom != input.ScrollPhaseNone) && v.surf.ApplyWheelEvent(ch, deltas[a], ev.Precise, ph, mom, now) {
 					v.surf.RequestWake()
 					return true
 				}

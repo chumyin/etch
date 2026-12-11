@@ -45,205 +45,110 @@ type View struct {
 	boxes   pagedTable[LayoutBox]
 	visuals pagedTable[VisualFacet]
 	caches  pagedTable[measureCacheSlot]
-
 	// Table 5: 256-slot paged free-list pools for text/interact + sparse feature maps.
-	textPool        pagedTable[textNodeState]
-	textFree        []uint32
-	interactPool    pagedTable[interactNodeState]
-	interactFree    []uint32
-	borders         map[NodeID]Border
-	shadows         map[NodeID][]Shadow
-	brushes         map[NodeID]Brush
-	transforms      map[NodeID]*transformNodeState
-	colorBinds      map[NodeID]colorBindNode
-	hoverChannels   map[NodeID]hoverChannelBind
-	filters         map[NodeID]filterNodeState
-	grids           map[NodeID]gridTracksState
-	customs         map[NodeID]CustomLayout
-	draws           map[NodeID]*drawNodeState
-	drawCanvas      *Canvas
-	images          map[NodeID]*imageNodeState
-	svgs            map[NodeID]*svgNodeState
-	scrolls         map[NodeID]*scrollNodeState
-	stickies        map[NodeID]StickyOpts
-	viewports       map[NodeID]*viewportNodeState
-	accesses        map[NodeID]Access
-	accessProviders map[NodeID]AccessProvider
-	testIDs         map[NodeID]string
-	accessRels      map[NodeID]accessRelNode
-	portals         map[NodeID]PortalOpts
-	anchors         map[NodeID]anchorNodeState
-	textInputs      map[NodeID]TextInputOpts
-	dragSources     map[NodeID]DragSource
-	dropTargets     map[NodeID]DropTarget
-	onLayouts       map[NodeID]func(geom.RectF, geom.RectF)
-	flipSpecs       map[NodeID]SpringSpec
-
-	rootNode            NodeID
-	builtOnce           atomic.Bool
-	inScopeBuild        bool
-	nonScopeLayoutDirty bool
-	hasFocusTraps       bool
-	detached            atomic.Bool
-
-	scopes     []scopeSlot
-	freeScopes []ScopeID
-	freeNodes  []NodeID
-	liveNodes  int
-	liveScopes int
-
-	dirtyMu          sync.Mutex
-	asyncDirtyScopes []ScopeID
-	needsBuild       atomic.Bool
-	needsLayout      atomic.Bool
-	needsEmit        atomic.Bool
-	nowNS            atomic.Int64
-	seenKeyPool      []map[NodeKey]NodeID
-
-	dirtyScopes        []ScopeID
-	rebuiltScopes      []ScopeID
-	dirtyBoundaries    []NodeID
-	scopeRunBuf        []ScopeID
-	viewportScopes     []ScopeID
-	scaleScopes        []ScopeID
-	onLayoutNodes      []NodeID
-	layoutChildScratch []layoutChildItem
-	layoutLineScratch  []wrapLineItem
-	gridTrackScratch   []gridTrackState
-	gridItemScratch    []gridItemState
-	gridOccScratch     []uint64
-	customChildScratch []NodeID
-	onLayoutScratch    []NodeID
-	glyphInputScratch  []scene.GlyphPosInput
-	layoutScratchHint  int
-
-	lastResizeVP    geom.RectF
-	lastResizeScale float32
-	viewportResized bool
-	lastTextScale   float32
-	baseTime        time.Time
-	frameSeq        uint64
-	snapGen         uint64
-	layoutGen       uint32
-	onLayoutGen     uint64
-
-	// Focus, pointer, hover, drag & IME runtime state.
-	focusedNode               NodeID
-	focusVisible              bool
-	focus                     focusOrderIndex
-	trapStack                 []focusTrapEntry
-	portalStack               []portalEntry
-	pendingFocus              pendingFocusReq
-	pendingScrolls            []pendingScrollIntoReq
-	hoverChain                []NodeID
-	hoverChainDirty           bool
-	pressedChain              []NodeID
-	lastPointerX              float32
-	lastPointerY              float32
-	hasPointerPos             bool
-	suppressNextTextInput     bool
-	imeActive                 bool
-	imeNode                   NodeID
-	imeComp                   input.InputComposition
-	negZParents               map[NodeID]uint32
-	hitOrderDirty             bool
-	shortcutCapCount          int
-	lastShortcutCaptureActive bool
-	layoutHoverCount          int
-	inputAuxState             viewInputAux
-	nodeAnchors               map[NodeID]*nodeAnchorEntry
-	dispatchL2Out             input.EventOutcome
-	dispatchHasL2Out          bool
-	shortcutCaptureNodes      []NodeID
-	focusTrapNodes            []NodeID
-	layoutHoverNodes          []NodeID
-	dropTargetNodes           []NodeID
-	osDropTarget              NodeID
-	lastDropFormats           []transfer.Format
-	eventScratch              []InputEvent
-	eventDepth                int
-	pendingDrag               pendingDragReq
-	activeDrag                activeDragSession
-	dragSeq                   uint64
-	portalSeq                 uint32
-	inFrameClock              bool
-	imeClient                 *viewTextInputClient
-	settleScopes              map[rt.ChannelID]settleScopeEntry
-	settleCallbacks           map[rt.ChannelID]settleCallbackEntry
-	timersMu                  sync.Mutex
-	timerHeap                 []*scheduledTimerSlot
-	osTimer                   *time.Timer
-	timerGen                  uint64
-
-	nextFrameMu     sync.Mutex
-	nextFrameScopes []ScopeID
-	nextFrameRoot   bool
-	hasNextFrame    atomic.Bool
-
-	drivenMu    sync.Mutex
-	drivenChans []drivenChanEntry
-
-	hasPendingLeaves   atomic.Bool
-	pendingLeaves      []pendingLeaf
-	flushLeavesScratch []pendingLeaf
-	nodeLeafUnsubs     map[NodeID][]nodeLeafUnsub
-
-	// Async ui.Task supervisor.
-	taskMu          sync.Mutex
-	taskCtx         context.Context
-	taskCancel      context.CancelFunc
-	activeTasks     atomic.Int64
-	activeTaskCount int
-	taskNextID      uint64
-	taskActiveRecs  map[uint64]*devTaskRecord
-	taskIdleCh      chan struct{}
-
-	// Post queue for asynchronous ui.Post callbacks executed during StepFrame / RebuildFrame.
-	postMu    sync.Mutex
-	postQueue []func()
-	hasPosts  atomic.Bool
-
-	lastFrameNS atomic.Int64
-
-	onLayoutMemos    map[NodeID]onLayoutMemo
-	svgCurveTbl      *scene.CurveTable
-	lastSentCurveVer uint64
-	svgEmitCount     uint32
-	devParamUnsub    func()
-	dev              *viewDevState
-
-	hasEmittedOnce       bool
-	lastEmitVP           geom.RectF
-	lastEmitScale        float32
-	lastEmitClear        [4]float32
-	lastEmitAccess       bool
-	lastAtlasRepackEpoch uint64
-	glyphPathCache       map[glyphPathKey][]text.PathSeg
-	glyphCurveCmds       []svg.PathCmd
-	selRectScratch       []text.Rect
-	pendingFullDamage    bool
-	pendingEmitDamage    []geom.RectF
-	childScopeCounter    uint64
-
-	nextSegID        rt.SegmentID
-	chromeSegIDs     []rt.SegmentID
-	dirtySegNodes    []NodeID
-	deletedSegIDs    []rt.SegmentID
-	orderEmitDirty   bool
-	nonLeafEmitDirty bool
-
-	// Active clip window during layout pass for J2 offscreen deferral.
-	deferClipActive   bool
-	deferWinTop       float32
-	deferWinBot       float32
-	deferWinLeft      float32
-	deferWinRight     float32
-	deferScrollNode   NodeID
-	hasDeferredScroll atomic.Bool
-
-	lastFitW   float64
-	lastFitH   float64
-	hasLastFit bool
+	textPool                                                                                                             pagedTable[textNodeState]
+	textFree                                                                                                             []uint32
+	interactPool                                                                                                         pagedTable[interactNodeState]
+	interactFree                                                                                                         []uint32
+	borders                                                                                                              map[NodeID]Border
+	shadows                                                                                                              map[NodeID][]Shadow
+	brushes                                                                                                              map[NodeID]Brush
+	transforms                                                                                                           map[NodeID]*transformNodeState
+	colorBinds                                                                                                           map[NodeID]colorBindNode
+	hoverChannels                                                                                                        map[NodeID]hoverChannelBind
+	filters                                                                                                              map[NodeID]filterNodeState
+	grids                                                                                                                map[NodeID]gridTracksState
+	customs                                                                                                              map[NodeID]CustomLayout
+	draws                                                                                                                map[NodeID]*drawNodeState
+	drawCanvas                                                                                                           *Canvas
+	images                                                                                                               map[NodeID]*imageNodeState
+	svgs                                                                                                                 map[NodeID]*svgNodeState
+	scrolls                                                                                                              map[NodeID]*scrollNodeState
+	stickies                                                                                                             map[NodeID]StickyOpts
+	viewports                                                                                                            map[NodeID]*viewportNodeState
+	accesses                                                                                                             map[NodeID]Access
+	accessProviders                                                                                                      map[NodeID]AccessProvider
+	testIDs                                                                                                              map[NodeID]string
+	accessRels                                                                                                           map[NodeID]accessRelNode
+	portals                                                                                                              map[NodeID]PortalOpts
+	anchors                                                                                                              map[NodeID]anchorNodeState
+	textInputs                                                                                                           map[NodeID]TextInputOpts
+	dragSources                                                                                                          map[NodeID]DragSource
+	dropTargets                                                                                                          map[NodeID]DropTarget
+	onLayouts                                                                                                            map[NodeID]func(geom.RectF, geom.RectF)
+	flipSpecs                                                                                                            map[NodeID]SpringSpec
+	rootNode                                                                                                             NodeID
+	builtOnce, detached, needsBuild, needsLayout, needsEmit, hasNextFrame, hasPendingLeaves, hasPosts, hasDeferredScroll atomic.Bool
+	inScopeBuild, nonScopeLayoutDirty, hasFocusTraps, viewportResized, focusVisible, windowFocused, clockSynced          bool
+	hoverChainDirty, hasPointerPos, suppressNextTextInput, imeActive, hitOrderDirty, lastShortcutCaptureActive           bool
+	hasLastTextInput, inFrameClock, nextFrameRoot, hasEmittedOnce, lastEmitAccess, pendingFullDamage                     bool
+	orderEmitDirty, nonLeafEmitDirty, deferClipActive, hasLastFit                                                        bool
+	scopes                                                                                                               []scopeSlot
+	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, nextFrameScopes  []ScopeID
+	freeNodes, dirtyBoundaries, onLayoutNodes, customChildScratch, onLayoutScratch, hoverChain, pressedChain             []NodeID
+	shortcutCaptureNodes, focusTrapNodes, layoutHoverNodes, dropTargetNodes, dirtySegNodes                               []NodeID
+	liveNodes, liveScopes, layoutScratchHint, shortcutCapCount, layoutHoverCount, eventDepth, activeTaskCount            int
+	dirtyMu, timersMu, nextFrameMu, drivenMu, taskMu, postMu                                                             sync.Mutex
+	nowNS, activeTasks, lastFrameNS                                                                                      atomic.Int64
+	seenKeyPool                                                                                                          []map[NodeKey]NodeID
+	layoutChildScratch                                                                                                   []layoutChildItem
+	layoutLineScratch                                                                                                    []wrapLineItem
+	gridTrackScratch                                                                                                     []gridTrackState
+	gridItemScratch                                                                                                      []gridItemState
+	gridOccScratch                                                                                                       []uint64
+	glyphInputScratch                                                                                                    []scene.GlyphPosInput
+	lastResizeVP, lastEmitVP                                                                                             geom.RectF
+	lastResizeScale, lastTextScale, lastPointerX, lastPointerY, lastEmitScale                                            float32
+	deferWinTop, deferWinBot, deferWinLeft, deferWinRight                                                                float32
+	baseTime                                                                                                             time.Time
+	frameSeq, snapGen, onLayoutGen, dragSeq, timerGen, taskNextID, lastSentCurveVer, lastAtlasRepackEpoch                uint64
+	childScopeCounter                                                                                                    uint64
+	layoutGen, portalSeq, svgEmitCount                                                                                   uint32
+	focusedNode, imeNode, osDropTarget, deferScrollNode                                                                  NodeID
+	focus                                                                                                                focusOrderIndex
+	trapStack                                                                                                            []focusTrapEntry
+	portalStack                                                                                                          []portalEntry
+	pendingFocus                                                                                                         pendingFocusReq
+	pendingScrolls                                                                                                       []pendingScrollIntoReq
+	imeComp                                                                                                              input.InputComposition
+	lastTextInput                                                                                                        input.TextInputState
+	outsidePress                                                                                                         map[NodeID]func(*InputEvent)
+	shortcuts                                                                                                            []*shortcutEntry
+	dragChX, dragChY                                                                                                     rt.ChannelID
+	negZParents                                                                                                          map[NodeID]uint32
+	inputAuxState                                                                                                        viewInputAux
+	nodeAnchors                                                                                                          map[NodeID]*nodeAnchorEntry
+	dispatchL2Out                                                                                                        input.EventOutcome
+	dispatchHasL2Out                                                                                                     bool
+	lastDropFormats                                                                                                      []transfer.Format
+	eventScratch                                                                                                         []InputEvent
+	pendingDrag                                                                                                          pendingDragReq
+	activeDrag                                                                                                           activeDragSession
+	imeClient                                                                                                            *viewTextInputClient
+	settleScopes                                                                                                         map[rt.ChannelID]settleScopeEntry
+	settleCallbacks                                                                                                      map[rt.ChannelID]settleCallbackEntry
+	timerHeap                                                                                                            []*scheduledTimerSlot
+	osTimer                                                                                                              *time.Timer
+	drivenChans                                                                                                          []drivenChanEntry
+	pendingLeaves, flushLeavesScratch                                                                                    []pendingLeaf
+	nodeLeafUnsubs                                                                                                       map[NodeID][]nodeLeafUnsub
+	taskCtx                                                                                                              context.Context
+	taskCancel                                                                                                           context.CancelFunc
+	taskActiveRecs                                                                                                       map[uint64]*devTaskRecord
+	taskIdleCh                                                                                                           chan struct{}
+	postQueue                                                                                                            []func()
+	onLayoutMemos                                                                                                        map[NodeID]onLayoutMemo
+	svgCurveTbl                                                                                                          *scene.CurveTable
+	devParamUnsub                                                                                                        func()
+	dev                                                                                                                  *viewDevState
+	lastEmitClear                                                                                                        [4]float32
+	glyphPathCache                                                                                                       map[glyphPathKey][]text.PathSeg
+	glyphCurveCmds                                                                                                       []svg.PathCmd
+	selRectScratch                                                                                                       []text.Rect
+	pendingEmitDamage                                                                                                    []geom.RectF
+	nextSegID                                                                                                            rt.SegmentID
+	chromeSegIDs, deletedSegIDs                                                                                          []rt.SegmentID
+	lastFitW, lastFitH                                                                                                   float64
 }
 
 type glyphPathKey struct {
@@ -311,23 +216,23 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	if sharedText == nil {
 		sharedText = text.New()
 	}
+	wrappedRoot := root
+	if root != nil {
+		wrappedRoot = func(c *Ctx) {
+			root(c)
+			c.v.renderDragPreviewPortal(c)
+		}
+	}
 	v := &View{
-		surf:          surf,
-		enc:           rt.NewEncoder(),
-		textSys:       sharedText,
-		rootFn:        root,
-		opts:          opts,
-		baseTime:      time.Now(),
-		scopes:        make([]scopeSlot, 2, 16),
-		lastTextScale: 1,
+		surf: surf, enc: rt.NewEncoder(), textSys: sharedText, rootFn: wrappedRoot, opts: opts,
+		baseTime: time.Now(), scopes: make([]scopeSlot, 2, 16), lastTextScale: 1, windowFocused: true,
 	}
 	v.headers.ensure(1)
 	v.styles.ensure(1)
 	v.boxes.ensure(1)
 	v.visuals.ensure(1)
 	v.caches.ensure(1)
-	v.ctx.v = v
-	v.lastTextScale = v.textScale()
+	v.ctx.v, v.lastTextScale = v, v.textScale()
 	if r := v.surf.Router(); r != nil {
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
 	}
@@ -354,25 +259,19 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	v.attachDev()
 	return v, nil
 }
-
 func (v *View) Surface() *rt.Surface  { return v.surf }
 func (v *View) Content() etch.Content { return v.surf }
-
-// advanceClock monotonically advances v's SyncL2 clock to at least now.
+func (v *View) WindowFocused() bool   { return v != nil && v.windowFocused }
+func (c *Ctx) WindowFocused() bool    { return c != nil && c.v.WindowFocused() }
 func (v *View) advanceClock(now time.Duration) time.Duration {
-	ns := now.Nanoseconds()
-	for {
-		cur := v.nowNS.Load()
-		if ns <= cur {
+	for ns := now.Nanoseconds(); ; {
+		if cur := v.nowNS.Load(); ns <= cur {
 			return time.Duration(cur)
-		}
-		if v.nowNS.CompareAndSwap(cur, ns) {
+		} else if v.nowNS.CompareAndSwap(cur, ns) {
 			return now
 		}
 	}
 }
-
-// Now returns the monotonic frame timestamp for v.
 func (v *View) Now() time.Duration {
 	if v == nil {
 		return 0
@@ -386,8 +285,6 @@ func (v *View) Now() time.Duration {
 	}
 	return cur
 }
-
-// Now returns the monotonic frame timestamp for c's View.
 func (c *Ctx) Now() time.Duration {
 	if c == nil {
 		return 0
@@ -395,7 +292,6 @@ func (c *Ctx) Now() time.Duration {
 	return c.v.Now()
 }
 
-// RequestFrame schedules v's root scope for the next VSync frame without spinning.
 func (v *View) RequestFrame() {
 	if v == nil || v.detached.Load() {
 		return
@@ -404,12 +300,8 @@ func (v *View) RequestFrame() {
 	v.nextFrameRoot = true
 	v.hasNextFrame.Store(true)
 	v.nextFrameMu.Unlock()
-	if v.surf != nil {
-		v.surf.RequestWake()
-	}
+	v.wakeSurface()
 }
-
-// RequestFrame schedules the enclosing scope (or root) for the next VSync frame.
 func (c *Ctx) RequestFrame() {
 	if c == nil || c.v == nil || c.v.detached.Load() {
 		return
@@ -425,11 +317,8 @@ func (c *Ctx) RequestFrame() {
 	}
 	v.hasNextFrame.Store(true)
 	v.nextFrameMu.Unlock()
-	if v.surf != nil {
-		v.surf.RequestWake()
-	}
+	v.wakeSurface()
 }
-
 func (v *View) registerDrivenChan(ch rt.ChannelID, sc ScopeID, curVal float32) {
 	if v == nil || !ch.Valid() || sc == 0 {
 		return
@@ -445,19 +334,12 @@ func (v *View) registerDrivenChan(ch rt.ChannelID, sc ScopeID, curVal float32) {
 	v.drivenChans = append(v.drivenChans, drivenChanEntry{ch: ch, scope: sc, lastVal: curVal})
 	v.drivenMu.Unlock()
 }
-
 func (v *View) unregisterDrivenChan(ch rt.ChannelID) {
 	if v == nil || !ch.Valid() {
 		return
 	}
 	v.drivenMu.Lock()
-	out := v.drivenChans[:0]
-	for _, e := range v.drivenChans {
-		if e.ch != ch {
-			out = append(out, e)
-		}
-	}
-	v.drivenChans = out
+	v.drivenChans = slices.DeleteFunc(v.drivenChans, func(e drivenChanEntry) bool { return e.ch == ch })
 	v.drivenMu.Unlock()
 }
 
@@ -491,13 +373,16 @@ func (v *View) promoteVSyncScopes() bool {
 			if !ok {
 				continue
 			}
-			if !almostEqual32(val, e.lastVal) {
+			active := bank.IsActive(e.ch)
+			if !almostEqual32(val, e.lastVal) || !active {
 				e.lastVal = val
 				if !slices.Contains(pSlice, e.scope) {
 					pSlice = append(pSlice, e.scope)
 				}
 			}
-			out = append(out, e)
+			if active {
+				out = append(out, e)
+			}
 		}
 		v.drivenChans = out
 		v.drivenMu.Unlock()
@@ -516,8 +401,6 @@ func (v *View) promoteVSyncScopes() bool {
 	return true
 }
 
-// RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,
-// and commits dirty segments synchronously into L1 rt.Surface.
 func (v *View) RebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return
@@ -525,24 +408,17 @@ func (v *View) RebuildFrame() {
 	v.drainPosts()
 	v.flushPendingLeaves()
 	v.drainAsyncDirtyScopes()
-	needBuild := v.needsBuild.Swap(false)
-	needEmit := v.needsEmit.Swap(false)
-	didBuild := false
-	if !v.builtOnce.Load() || needBuild || len(v.dirtyScopes) > 0 {
+	needBuild, needEmit := v.needsBuild.Swap(false), v.needsEmit.Swap(false)
+	didBuild := !v.builtOnce.Load() || needBuild || len(v.dirtyScopes) > 0
+	if didBuild {
 		v.buildDirty()
-		didBuild = true
 	}
-	if didBuild || v.needsLayout.Load() || v.viewportResized || len(v.dirtyBoundaries) > 0 || len(v.rebuiltScopes) > 0 {
+	didLayout := didBuild || v.needsLayout.Load() || v.viewportResized || len(v.dirtyBoundaries) > 0 || len(v.rebuiltScopes) > 0
+	if didLayout {
 		v.layoutPass()
 		v.reportFitContentSize()
-		v.reconcileFocusState()
-		v.flushPendingFocus()
-		v.resolvePendingFocusAndScroll()
-		v.emitSnapshot()
-		v.syncPostFrameLifecycle()
-		return
 	}
-	if needEmit {
+	if didLayout || needEmit {
 		v.reconcileFocusState()
 		v.flushPendingFocus()
 		v.resolvePendingFocusAndScroll()
@@ -550,7 +426,6 @@ func (v *View) RebuildFrame() {
 		v.syncPostFrameLifecycle()
 	}
 }
-
 func (v *View) syncPostFrameLifecycle() {
 	if v == nil || v.detached.Load() {
 		return
@@ -559,8 +434,8 @@ func (v *View) syncPostFrameLifecycle() {
 	v.syncNodeAnchors()
 	v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	v.notifyScrollOffsets()
+	v.syncTextInput()
 }
-
 func (v *View) notifyScrollOffsets() {
 	if len(v.scrolls) == 0 {
 		return
@@ -575,30 +450,23 @@ func (v *View) notifyScrollOffsets() {
 		if sn == nil || sn.opts.OnOffset == nil || !v.nodeAlive(id) {
 			continue
 		}
-		sx, sy := v.scrollOffsetForLayout(id)
-		if !sn.notifiedOnce || sx != sn.lastNotifiedX || sy != sn.lastNotifiedY {
-			sn.notifiedOnce = true
-			sn.lastNotifiedX = sx
-			sn.lastNotifiedY = sy
-			toCall = append(toCall, scrollCB{fn: sn.opts.OnOffset, x: sx, y: sy})
+		if sx, sy := v.scrollOffsetForLayout(id); !sn.notifiedOnce || sx != sn.lastNotifiedX || sy != sn.lastNotifiedY {
+			sn.notifiedOnce, sn.lastNotifiedX, sn.lastNotifiedY = true, sx, sy
+			toCall = append(toCall, scrollCB{sn.opts.OnOffset, sx, sy})
 		}
 	}
 	for _, cb := range toCall {
 		cb.fn(cb.x, cb.y)
 	}
 }
-
 func (v *View) onAttach() {
-	if v == nil || v.detached.Load() {
-		return
+	if v != nil && !v.detached.Load() {
+		v.RebuildFrame()
+		v.armTimerScheduler()
 	}
-	v.RebuildFrame()
-	v.armTimerScheduler()
 }
-
 func (v *View) hasPendingFrameWork() bool {
-	return v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() ||
-		v.hasNextFrame.Load() || v.hasPosts.Load() || v.hasAsyncDirtyScopes()
+	return v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasNextFrame.Load() || v.hasPosts.Load() || v.hasAsyncDirtyScopes()
 }
 
 // StepFrame drives one synchronous L2+L1 frame tick on the OS main thread.
@@ -626,11 +494,21 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || len(v.dirtyScopes) > 0 || v.hasAsyncDirtyScopes() {
 		v.RebuildFrame()
 	}
-	l2FollowUp := v.hasPendingFrameWork()
+	autoScrolled := v.stepDragAutoScroll(dt, true)
+	l2FollowUp := v.hasPendingFrameWork() || autoScrolled
 	if v.surf != nil {
 		v.surf.SetNextFrameFollowUp(l2FollowUp)
 	}
 	rendered, err := v.surf.StepFrame(dt, now)
+	if rendered || (v.surf != nil && v.surf.ChannelBank().AnyXFMutated()) {
+		v.notifyScrollOffsets()
+		if v.imeActive || (v.focusedNode != 0 && v.windowFocused) {
+			v.syncTextInput()
+		}
+		if autoScrolled && v.activeDrag.state.Active {
+			v.stepInternalDrag(input.SurfaceEvent{Kind: input.PointerMove, X: float64(v.activeDrag.state.WindowX), Y: float64(v.activeDrag.state.WindowY), Timestamp: now}, false, nil)
+		}
+	}
 	if v.surf != nil {
 		v.surf.EndSyncFrame()
 		if !l2FollowUp && v.hasPendingFrameWork() {
@@ -645,6 +523,13 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
+	if ev.Timestamp > 0 && v.surf != nil && v.surf.HasConn() {
+		if !v.clockSynced {
+			v.baseTime = time.Now().Add(-ev.Timestamp)
+			v.clockSynced = true
+		}
+		v.advanceClock(ev.Timestamp)
+	}
 	now := v.Now()
 	if ev.Kind == input.SurfaceFrame {
 		if ev.RefreshPeriod > 0 && v.surf != nil {
@@ -653,7 +538,9 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		if ev.Paced && v.surf != nil && !v.surf.ReadyForPacedFrame() {
 			return input.OutcomeDeferred
 		}
-		if wall := time.Since(v.baseTime); wall > now && (v.surf == nil || v.surf.HasConn()) {
+		if ev.Timestamp > now {
+			now = ev.Timestamp
+		} else if wall := time.Since(v.baseTime); wall > now && (v.surf == nil || v.surf.HasConn()) {
 			now = wall
 		}
 		dt := 8333 * time.Microsecond
@@ -673,6 +560,7 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if hasL2 {
 		switch ev.Kind {
 		case input.KeyPressed, input.SurfaceCommand, input.SurfaceCommandEnabled,
+			input.PointerLookUp, input.PointerScroll,
 			input.DataDragOver, input.DataDrop, input.FileDragOver, input.FileDrop:
 			return l2Out
 		}
@@ -688,34 +576,20 @@ func (v *View) onSurfaceEvent(e rt.Event) {
 		v.eventScratch = v.eventScratch[:0]
 	}
 	eo := v.handleL1Event(e)
-	if e.Kind != rt.EventKindChannelSettled {
+	if e.Kind != rt.EventKindChannelSettled && e.Kind != rt.EventKindHoverRefresh {
 		v.dispatchL2Out = eo
 		v.dispatchHasL2Out = true
 	}
 }
 
-func (v *View) markBuildDirty() {
-	v.needsBuild.Store(true)
+func (v *View) markBuildDirty()  { v.needsBuild.Store(true); v.wakeSurface() }
+func (v *View) markLayoutDirty() { v.needsLayout.Store(true); v.wakeSurface() }
+func (v *View) markEmitDirty()   { v.needsEmit.Store(true); v.wakeSurface() }
+func (v *View) wakeSurface() {
 	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
-
-func (v *View) markLayoutDirty() {
-	v.needsLayout.Store(true)
-	if v.surf != nil {
-		v.surf.RequestWake()
-	}
-}
-
-func (v *View) markEmitDirty() {
-	v.needsEmit.Store(true)
-	if v.surf != nil {
-		v.surf.RequestWake()
-	}
-}
-
-// Post schedules fn onto the View's next frame drain on the UI thread.
 func (v *View) Post(fn func()) {
 	if v == nil || fn == nil || v.detached.Load() {
 		return
@@ -724,9 +598,7 @@ func (v *View) Post(fn func()) {
 	v.postQueue = append(v.postQueue, fn)
 	v.hasPosts.Store(true)
 	v.postMu.Unlock()
-	if v.surf != nil {
-		v.surf.RequestWake()
-	}
+	v.wakeSurface()
 }
 
 func (v *View) drainPosts() {
@@ -751,6 +623,13 @@ func (v *View) Detach() {
 		return
 	}
 	if v.surf != nil {
+		if v.dragChX.Valid() {
+			v.surf.ReleaseChannel(v.dragChX)
+		}
+		if v.dragChY.Valid() {
+			v.surf.ReleaseChannel(v.dragChY)
+		}
+		v.dragChX, v.dragChY = 0, 0
 		v.surf.SetEventSink(nil)
 		v.surf.SetViewportNeedSink(nil)
 	}
@@ -774,6 +653,8 @@ func (v *View) Detach() {
 	v.inputAuxState = viewInputAux{}
 	v.detachDev()
 	clear(v.onLayoutMemos)
+	clear(v.outsidePress)
+	v.shortcuts = nil
 }
 
 func (v *View) onHostChanged() {
@@ -785,10 +666,7 @@ func (v *View) onHostChanged() {
 }
 
 func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
-	if v == nil || v.detached.Load() {
-		return
-	}
-	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale|input.EnvActive|input.EnvOccluded|input.EnvVibrancy) != 0 {
+	if v != nil && !v.detached.Load() && v.builtOnce.Load() && mask != 0 {
 		v.markScopeDirtyFlag(1)
 		v.markBuildDirty()
 	}

@@ -82,13 +82,18 @@ func (v *View) SyncTextInput() {
 }
 
 func (v *View) pushSurfaceTextInput(st input.TextInputState) {
-	if v != nil && v.surf != nil {
-		v.surf.SetTextInput(st)
+	if v == nil || v.surf == nil {
+		return
 	}
+	if v.hasLastTextInput && st == v.lastTextInput {
+		return
+	}
+	v.lastTextInput, v.hasLastTextInput = st, true
+	v.surf.SetTextInput(st)
 }
 
 func (v *View) clearTextInputState() {
-	if !v.imeActive {
+	if !v.imeActive && (!v.hasLastTextInput || !v.lastTextInput.Active) {
 		return
 	}
 	v.imeActive, v.imeNode = false, 0
@@ -98,6 +103,10 @@ func (v *View) clearTextInputState() {
 
 func (v *View) syncTextInput() {
 	if v == nil || v.surf == nil || v.detached.Load() {
+		return
+	}
+	if !v.windowFocused {
+		v.clearTextInputState()
 		return
 	}
 	id := v.focusedNode

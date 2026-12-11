@@ -21,94 +21,84 @@ import (
 // ErrDeviceLost mirrors GPU backend device-lost recovery signals.
 var ErrDeviceLost = errors.New("gpu device lost")
 
+// EventKindHoverRefresh notifies L2 when L1 RefreshHover changes the hovered chain without pointer motion.
+const EventKindHoverRefresh EventKind = EventKindChannelSettled + 1
+
 // Surface is the L1 compositor owning ChannelBank, HitIndex, Router, DirtyGrid,
 // Pacer, Residency, RDGCompiler, SceneStore, and L0 gpu.Renderer.
 type Surface struct {
-	bank         *ChannelBank
-	hitIdx       *hit.Index
-	router       *hit.Router
-	dirty        DirtyGrid
-	pacerMu      sync.Mutex // wake() may run on any goroutine and hits the pacer directly when Conn.Post is nil
-	pacer        pacing.Pacer
-	clockZero    time.Time
-	hasClockZero bool
-	lastPacerNow time.Duration
-	residency    pacing.Residency
-	rdg          gpu.RDGCompiler
-	plan         gpu.RDGPlan
-	access       *AccessSync
-	renderer     gpu.Renderer
-	connPtr      atomic.Pointer[content.Conn]
-
-	store        SceneStore
-	txnBuf       SceneTxn
-	dirtyAccum   bool
-	hasCommitted bool
-	sceneMeta    SceneMeta
-	curMeta      *SceneMeta
-	workScene    scene.GPUScene
-	dirtyRects   []geom.RectF
-	vpNeeds      []ViewportNeed
-	compScratch  []scene.CompositorLayer
-	ovScratch    []scene.DriverOverlayLayer
-	hadCompSync  bool
-	hadOvSync    bool
-
-	lastPtrValid bool
-	lastPtrX     float64
-	lastPtrY     float64
-
-	events           []Event
-	vpPending        []ViewportNeed
-	eventSink        func(Event)
-	viewportNeedSink func(ViewportNeed)
-	settledChans     []ChannelID
-	hoverChainTmp    []uint64
-
-	wakeFn            atomic.Pointer[func()]
-	wakeDrawableFn    func()
-	postWakeFn        func()
-	postFrameNowFn    func()
-	defFn             func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
-	wakePosted        atomic.Bool
-	wakeDiscrete      atomic.Bool
-	frameNowPosted    atomic.Bool
-	inStepFrame       atomic.Bool
-	nextFrameFollowUp bool
-	lastMotionHint    bool
-	onEnvHook         func(input.Env, input.EnvMask)
-	onEventHook       func(input.SurfaceEvent) input.EventOutcome
-	onDetachHook      func()
-	onAttachHook      func()
-	onFitHook         func() bool
-	onChangedHook     func()
-
-	width, height, scale                     float32
-	env                                      input.Env
-	res                                      gpu.Resources
-	cursor                                   input.Cursor
-	textInput                                input.TextInputState
-	reducedMotion                            bool
-	motionPaused                             bool
-	motionScale                              float64
-	motionStepPending                        time.Duration
-	lastAccessFlush                          time.Duration
-	accessActive, hasConn, motionActive      atomic.Bool
-	dirtyRender, forceRender, firstPresented bool
-	hasAccessFlushed, pendingAccessFlush     bool
-	accessBoundsDirty                        bool
-
-	FramesRendered  uint64
-	IdleSkips       uint64
-	DeviceLostCount uint64
-	LastStats       gpu.FrameStats
-
-	dev       *surfaceDevState
-	anchorIdx map[uint64]int
-
-	dropTargetByNode   map[uint64]DropTargetDesc
-	dropTargetHitsBuf  []hit.Region
-	internalDragActive atomic.Bool
+	bank                                       *ChannelBank
+	hitIdx                                     *hit.Index
+	router                                     *hit.Router
+	dirty                                      DirtyGrid
+	pacerMu                                    sync.Mutex // wake() may run on any goroutine and hits the pacer directly when Conn.Post is nil
+	pacer                                      pacing.Pacer
+	clockZero                                  time.Time
+	hasClockZero                               bool
+	lastPacerNow                               time.Duration
+	residency                                  pacing.Residency
+	rdg                                        gpu.RDGCompiler
+	plan                                       gpu.RDGPlan
+	access                                     *AccessSync
+	renderer                                   gpu.Renderer
+	connPtr                                    atomic.Pointer[content.Conn]
+	store                                      SceneStore
+	txnBuf                                     SceneTxn
+	dirtyAccum                                 bool
+	hasCommitted                               bool
+	sceneMeta                                  SceneMeta
+	curMeta                                    *SceneMeta
+	workScene                                  scene.GPUScene
+	dirtyRects                                 []geom.RectF
+	vpNeeds                                    []ViewportNeed
+	compScratch                                []scene.CompositorLayer
+	ovScratch                                  []scene.DriverOverlayLayer
+	hadCompSync                                bool
+	hadOvSync                                  bool
+	lastPtrValid                               bool
+	lastPtrX, lastPtrY                         float64
+	events                                     []Event
+	vpPending                                  []ViewportNeed
+	eventSink                                  func(Event)
+	viewportNeedSink                           func(ViewportNeed)
+	settledChans                               []ChannelID
+	hoverChainTmp                              []uint64
+	wakeFn                                     atomic.Pointer[func()]
+	wakeDrawableFn                             func()
+	postWakeFn                                 func()
+	postFrameNowFn                             func()
+	defFn                                      func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
+	wakePosted                                 atomic.Bool
+	wakeDiscrete                               atomic.Bool
+	frameNowPosted                             atomic.Bool
+	inStepFrame                                atomic.Bool
+	nextFrameFollowUp                          bool
+	lastMotionHint                             bool
+	onEnvHook                                  func(input.Env, input.EnvMask)
+	onEventHook                                func(input.SurfaceEvent) input.EventOutcome
+	onDetachHook                               func()
+	onAttachHook                               func()
+	onFitHook                                  func() bool
+	onChangedHook                              func()
+	width, height, scale                       float32
+	env                                        input.Env
+	res                                        gpu.Resources
+	cursor                                     input.Cursor
+	textInput                                  input.TextInputState
+	reducedMotion, motionPaused                bool
+	motionScale                                float64
+	motionStepPending, lastAccessFlush         time.Duration
+	accessActive, hasConn, motionActive        atomic.Bool
+	dirtyRender, forceRender, firstPresented   bool
+	hasAccessFlushed, pendingAccessFlush       bool
+	accessBoundsDirty                          bool
+	FramesRendered, IdleSkips, DeviceLostCount uint64
+	LastStats                                  gpu.FrameStats
+	dev                                        *surfaceDevState
+	anchorIdx                                  map[uint64]int
+	dropTargetByNode                           map[uint64]DropTargetDesc
+	dropTargetHitsBuf                          []hit.Region
+	internalDragActive                         atomic.Bool
 }
 
 func physPixels(v, scale float32) int {
@@ -160,6 +150,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 			c.Surface.RequestFrame(u)
 		}
 	}
+	s.router.SetScrollCanConsume(s.canScrollChannel)
 	s.dirty.Resize(w, h)
 	if r != nil {
 		r.Resize(physPixels(w, scale), physPixels(h, scale), scale)
@@ -213,10 +204,7 @@ func (s *Surface) TakeNotices() (announces, alerts []string) {
 	return s.access.TakeNotices()
 }
 func (s *Surface) DIPViewport() geom.RectF {
-	return geom.RectF{
-		W: float64(s.width),
-		H: float64(s.height),
-	}
+	return geom.RectF{W: float64(s.width), H: float64(s.height)}
 }
 func (s *Surface) RequestWake() { s.wake() }
 func (s *Surface) SetWakeFunc(fn func()) {
@@ -233,69 +221,48 @@ func (s *Surface) invokeWakeFn() bool {
 	}
 	return false
 }
-
-// BeginSyncFrame marks the start of a synchronous L2+L1 frame tick so in-frame
-// Commits and wakes do not enqueue duplicate immediate frames onto the main loop.
 func (s *Surface) BeginSyncFrame() {
 	if s != nil {
 		s.inStepFrame.Store(true)
 	}
 }
-
-// EndSyncFrame marks the end of a synchronous L2+L1 frame tick.
 func (s *Surface) EndSyncFrame() {
 	if s != nil {
 		s.inStepFrame.Store(false)
 	}
 }
-
-// SetNextFrameFollowUp informs StepFrame whether L2 has already queued follow-up
-// work (such as Ref.RequestDraw or Ctx.RequestFrame) that needs the next VSync tick.
-func (s *Surface) SetNextFrameFollowUp(followUp bool) {
+func (s *Surface) SetNextFrameFollowUp(f bool) {
 	if s != nil {
-		s.nextFrameFollowUp = followUp
+		s.nextFrameFollowUp = f
 	}
 }
-
-// SetRefreshPeriod updates L1's display refresh period estimate when known (> 0).
-func (s *Surface) SetRefreshPeriod(period time.Duration) {
-	if s == nil || period <= 0 {
-		return
+func (s *Surface) SetRefreshPeriod(d time.Duration) {
+	if s != nil && d > 0 {
+		s.pacerMu.Lock()
+		s.pacer.SetRefreshPeriod(d)
+		s.pacerMu.Unlock()
 	}
-	s.pacerMu.Lock()
-	s.pacer.SetRefreshPeriod(period)
-	s.pacerMu.Unlock()
 }
-
-// RequestPacedFrame schedules a display-link-aligned follow-up frame on the host surface.
 func (s *Surface) RequestPacedFrame() {
-	if s == nil {
-		return
+	if s != nil {
+		s.requestFrame(input.FramePaced, true)
 	}
-	s.requestFrame(input.FramePaced, true)
 }
-
-// SetDefinitionFunc installs a test/offscreen hook for ShowDefinition.
 func (s *Surface) SetDefinitionFunc(fn func(text string, x, y float64, family string, size float64, weight int, italic bool) bool) {
 	if s != nil {
 		s.defFn = fn
 	}
 }
 func (s *Surface) SetReducedMotion(r bool) { s.reducedMotion = r }
-
-// SetMotionPaused pauses or resumes advancing L1 ChannelBank time on this Surface.
 func (s *Surface) SetMotionPaused(paused bool) {
-	if s == nil {
-		return
-	}
-	s.motionPaused = paused
-	if !paused {
-		s.motionStepPending = 0
-		s.wake()
+	if s != nil {
+		s.motionPaused = paused
+		if !paused {
+			s.motionStepPending = 0
+			s.wake()
+		}
 	}
 }
-
-// SetMotionScale sets the playback timescale for L1 animations (<= 0 resets to 1.0).
 func (s *Surface) SetMotionScale(scale float64) {
 	if s == nil {
 		return
@@ -308,8 +275,6 @@ func (s *Surface) SetMotionScale(scale float64) {
 		s.wake()
 	}
 }
-
-// StepMotion advances L1 motion channels by dt (default 16.67ms) while paused.
 func (s *Surface) StepMotion(dt time.Duration) {
 	if s == nil {
 		return
@@ -317,24 +282,15 @@ func (s *Surface) StepMotion(dt time.Duration) {
 	if dt <= 0 {
 		dt = 16666667 * time.Nanosecond
 	}
-	s.motionPaused = true
-	s.motionStepPending += dt
-	s.dirtyRender = true
+	s.motionPaused, s.motionStepPending, s.dirtyRender = true, s.motionStepPending+dt, true
 	s.wake()
 }
-
-// ResetMotionClock restores normal unpaused 1.0x playback.
 func (s *Surface) ResetMotionClock() {
-	if s == nil {
-		return
+	if s != nil {
+		s.motionPaused, s.motionScale, s.motionStepPending = false, 1, 0
+		s.wake()
 	}
-	s.motionPaused = false
-	s.motionScale = 1
-	s.motionStepPending = 0
-	s.wake()
 }
-
-// MotionClockState returns the current pause flag and playback timescale.
 func (s *Surface) MotionClockState() (paused bool, scale float64) {
 	if s == nil {
 		return false, 1
@@ -346,8 +302,7 @@ func (s *Surface) MotionClockState() (paused bool, scale float64) {
 	return s.motionPaused, sc
 }
 func (s *Surface) SetRenderer(r gpu.Renderer) {
-	s.renderer = r
-	s.lastMotionHint = false
+	s.renderer, s.lastMotionHint = r, false
 	if r != nil {
 		if s.width > 0 && s.height > 0 {
 			r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
@@ -362,14 +317,7 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.dirty.MarkFull()
 	s.dirtyRender = true
 }
-
-// BeginScene returns Surface's reusable synchronous SceneTxn bound to SceneStore,
-// reset for a fresh direct-to-store frame build.
-func (s *Surface) BeginScene() *SceneTxn {
-	return s.store.BeginTxn(&s.txnBuf)
-}
-
-// AbortScene resets an uncommitted SceneTxn, returning any open/staged payloads to SceneStore.
+func (s *Surface) BeginScene() *SceneTxn { return s.store.BeginTxn(&s.txnBuf) }
 func (s *Surface) AbortScene(txn *SceneTxn) {
 	if txn != nil {
 		txn.Reset()
@@ -408,10 +356,7 @@ func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
 		s.rebuildDropTargets(s.curMeta.DropTargets)
 	}
 	if res.AnyChange {
-		s.dirtyRender = true
-		s.dirtyAccum = true
-		s.hasCommitted = true
-		s.accessBoundsDirty = true
+		s.dirtyRender, s.dirtyAccum, s.hasCommitted, s.accessBoundsDirty = true, true, true, true
 		if !s.inStepFrame.Load() {
 			s.wakeWithUrgency(true)
 		}
@@ -419,78 +364,83 @@ func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
 	return res
 }
 
-// CreateChannel allocates or recycles a channel slot directly in L1's ChannelBank.
 func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
 	if s == nil {
 		return 0
 	}
 	return s.bank.Create(kind, initial)
 }
-
 func (s *Surface) SetChannel(id ChannelID, v float32) bool {
-	if s == nil || !id.Valid() {
-		return false
-	}
-	if !s.bank.Set(id, v) {
+	if s == nil || !id.Valid() || !s.bank.Set(id, v) {
 		return false
 	}
 	s.wake()
 	return true
 }
-
 func (s *Surface) AnimateChannel(id ChannelID, target float32, spec AnimSpec) bool {
-	if s == nil || !id.Valid() {
-		return false
-	}
-	if !s.bank.Animate(id, target, spec) {
+	if s == nil || !id.Valid() || !s.bank.Animate(id, target, spec) {
 		return false
 	}
 	s.wake()
 	return true
 }
-
 func (s *Surface) ReleaseChannel(id ChannelID) bool {
-	if s == nil || !id.Valid() {
-		return false
-	}
-	return s.bank.Release(id)
+	return s != nil && id.Valid() && s.bank.Release(id)
 }
-
 func (s *Surface) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelID, valA, valB float32) bool {
-	if s == nil || !id.Valid() {
-		return false
-	}
-	if !s.bank.SetExpr(id, op, argA, argB, argT, valA, valB) {
+	if s == nil || !id.Valid() || !s.bank.SetExpr(id, op, argA, argB, argT, valA, valB) {
 		return false
 	}
 	s.wake()
 	return true
 }
-
 func (s *Surface) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
-	if s == nil || !id.Valid() {
-		return false
-	}
-	return s.bank.ConfigureScroll(id, spec)
+	return s != nil && id.Valid() && s.bank.ConfigureScroll(id, spec)
 }
-
 func (s *Surface) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
-	if s == nil || !id.Valid() {
-		return false
-	}
-	if !s.bank.ApplyWheel(id, delta, precise, phase) {
+	return s.ApplyWheelEvent(id, delta, precise, phase, input.ScrollPhaseNone, 0)
+}
+func (s *Surface) ApplyWheelEvent(id ChannelID, delta float32, precise bool, phase, momentum input.ScrollPhase, now time.Duration) bool {
+	if s == nil || !id.Valid() || !s.bank.ApplyWheelEvent(id, delta, precise, phase, momentum, now) {
 		return false
 	}
 	s.wake()
 	return true
 }
-
 func (s *Surface) SetChannelNotifySettle(id ChannelID, enable bool) bool {
 	if s == nil || !id.Valid() {
 		return false
 	}
 	s.bank.SetNotifySettle(id, enable)
 	return true
+}
+func (s *Surface) canScrollChannel(raw uint32, delta float32) bool {
+	b := s.bank
+	b.mu.Lock()
+	sl, _ := b.resolve(ChannelID(raw))
+	var ok bool
+	if sl != nil && sl.kind == ChanScroll && sl.scrollIdx > 0 {
+		if sc := &b.scrolls[sl.scrollIdx]; sc.Spec.MaxOffset > sc.Spec.MinOffset {
+			if delta == 0 {
+				ok = true
+			} else if delta > 0 {
+				ok = sc.Offset < sc.Spec.MaxOffset-0.5
+			} else {
+				ok = sc.Offset > sc.Spec.MinOffset+0.5
+			}
+		}
+	}
+	b.mu.Unlock()
+	return ok
+}
+func splitScrollPhases(ev input.SurfaceEvent) (phase, momentum input.ScrollPhase) {
+	if ev.Momentum {
+		if ev.ScrollPhase == input.ScrollPhaseNone {
+			return input.ScrollPhaseNone, input.ScrollPhaseChanged
+		}
+		return input.ScrollPhaseNone, ev.ScrollPhase
+	}
+	return ev.ScrollPhase, input.ScrollPhaseNone
 }
 
 // Resize updates surface logical DIP dimensions & scale, forcing a full redraw.
@@ -505,6 +455,7 @@ func (s *Surface) Resize(w, h, scale float32) {
 		return
 	}
 	s.width, s.height, s.scale = w, h, scale
+	s.router.SetScrollCanConsume(s.canScrollChannel)
 	s.dirty.Resize(w, h)
 	if s.renderer != nil {
 		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
@@ -554,13 +505,28 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, false)
 		}
 		return input.OutcomeHandled
-	case input.SurfaceFocus:
-		s.residency.SetFocused(true, now)
+	case input.SurfaceFocus, input.SurfaceBlur:
+		focused := ev.Kind == input.SurfaceFocus
+		if !focused {
+			s.lastPtrValid = false
+		}
+		s.residency.SetFocused(focused, now)
 		s.applyResidency(now)
-	case input.SurfaceBlur:
-		s.lastPtrValid = false
-		s.residency.SetFocused(false, now)
-		s.applyResidency(now)
+		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, s.DIPViewport())
+		if !focused {
+			if s.curMeta != nil && s.bank.SetHoverChainMeta(s.curMeta, nil) {
+				s.dirtyRender = true
+				s.wake()
+			}
+			if res.CursorChanged {
+				s.SetCursor(res.Cursor)
+			}
+		}
+		s.pushEvent(Event{Kind: EventKindInput, Input: ev, RouterRes: res})
+		if wantInput {
+			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, res.HoverChanged, res.PressChanged, res.FocusChanged, true)
+		}
+		return input.OutcomeHandled
 	case input.SurfaceHidden:
 		s.residency.SetHidden(true, now)
 		s.applyResidency(now)
@@ -605,14 +571,17 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		if ev.X == ev.X && ev.Y == ev.Y {
 			s.lastPtrX, s.lastPtrY, s.lastPtrValid = ev.X, ev.Y, true
 		}
-		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
-		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
+		if ev.Mods&input.ModShift != 0 && ev.DX == 0 && ev.DY != 0 {
+			ev.DX, ev.DY = ev.DY, 0
+		}
+		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, s.DIPViewport())
 		if res.ScrollHandled {
-			if chY := ChannelID(res.ScrollChY); chY.Valid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-				s.bank.ApplyWheel(chY, float32(ev.DY), ev.Precise, ev.ScrollPhase)
+			ph, mom := splitScrollPhases(ev)
+			if chY := ChannelID(res.ScrollChY); chY.Valid() && (ev.DY != 0 || ph != input.ScrollPhaseNone || mom != input.ScrollPhaseNone) {
+				s.bank.ApplyWheelEvent(chY, float32(ev.DY), ev.Precise, ph, mom, now)
 			}
-			if chX := ChannelID(res.ScrollChX); chX.Valid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-				s.bank.ApplyWheel(chX, float32(ev.DX), ev.Precise, ev.ScrollPhase)
+			if chX := ChannelID(res.ScrollChX); chX.Valid() && (ev.DX != 0 || ph != input.ScrollPhaseNone || mom != input.ScrollPhaseNone) {
+				s.bank.ApplyWheelEvent(chX, float32(ev.DX), ev.Precise, ph, mom, now)
 			}
 			s.noteScrollFrame(now, ev.ScrollPhase)
 			if wantInput {
@@ -668,6 +637,16 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			}
 			s.pushEvent(outEv)
 		}
+		if ev.Kind == input.PointerLookUp {
+			out := input.OutcomeIgnored
+			if res.NeedsL2 {
+				out = input.OutcomeHandled
+			}
+			if wantInput {
+				s.recordProbeInput(ev, evStart, out, res.Hit.NodeID, res.HoverChanged, res.PressChanged, res.FocusChanged, res.NeedsL2)
+			}
+			return out
+		}
 		if res.HasHit || res.HoverChanged || res.PressChanged || res.FocusChanged || res.CursorChanged || res.NeedsL2 || res.ClickedNode != 0 || internalDrag || res.DragExceeded {
 			if wantInput {
 				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.Hit.NodeID, res.HoverChanged, res.PressChanged, res.FocusChanged, res.NeedsL2)
@@ -693,22 +672,18 @@ func (s *Surface) syncMotionHint(animating bool) {
 		}
 	}
 }
-
 func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
-	active := phase != input.ScrollPhaseEnded && phase != input.ScrollPhaseCancelled
 	s.pacerMu.Lock()
-	s.pacer.NoteScrollGesture(now, active)
+	s.pacer.NoteScrollGesture(now, phase != input.ScrollPhaseEnded && phase != input.ScrollPhaseCancelled)
 	if now > s.lastPacerNow {
 		s.lastPacerNow = now
 	}
-	scrollActive := s.pacer.ScrollGestureActive(now)
-	u := s.pacer.Request(now)
+	scrollActive, u := s.pacer.ScrollGestureActive(now), s.pacer.Request(now)
 	s.pacerMu.Unlock()
 	s.dirtyRender = true
 	s.syncMotionHint(s.motionActive.Load() || scrollActive)
 	s.requestFrame(u, true)
 }
-
 func (s *Surface) pacerNowLocked() time.Duration {
 	now := s.lastPacerNow
 	if s.hasClockZero {
@@ -718,21 +693,18 @@ func (s *Surface) pacerNowLocked() time.Duration {
 	}
 	return now
 }
-
 func (s *Surface) requestUrgency() input.FrameUrgency {
 	s.pacerMu.Lock()
 	u := s.pacer.Request(s.pacerNowLocked())
 	s.pacerMu.Unlock()
 	return u
 }
-
 func (s *Surface) requestDiscreteUrgency() input.FrameUrgency {
 	s.pacerMu.Lock()
 	u := s.pacer.RequestDiscrete(s.pacerNowLocked())
 	s.pacerMu.Unlock()
 	return u
 }
-
 func (s *Surface) requestFrame(urgency input.FrameUrgency, triggerWakeFn bool) {
 	if p := s.wakeFn.Load(); p != nil {
 		if triggerWakeFn {
@@ -744,13 +716,8 @@ func (s *Surface) requestFrame(urgency input.FrameUrgency, triggerWakeFn bool) {
 		c.Surface.RequestFrame(urgency)
 	}
 }
-
-// ReadyForPacedFrame reports whether the renderer swapchain can accept a paced frame without blocking.
 func (s *Surface) ReadyForPacedFrame() bool {
-	if s == nil || s.renderer == nil || !s.hasConn.Load() {
-		return true
-	}
-	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && !s.bank.HasPendingChanges() {
+	if s == nil || s.renderer == nil || !s.hasConn.Load() || (!s.dirtyRender && !s.forceRender && !s.motionActive.Load() && !s.bank.HasPendingChanges()) {
 		return true
 	}
 	if fw, ok := s.renderer.(gpu.FrameWaiter); ok {
@@ -805,8 +772,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if !s.dirtyAccum {
 		s.workScene.BeginPoolEpoch(scene.DirtyTrackAll)
 		s.workScene.FullPoolDirty = false
-		s.workScene.DirtyItemRanges = s.workScene.DirtyItemRanges[:0]
-		s.workScene.DirtyGlyphRanges = s.workScene.DirtyGlyphRanges[:0]
+		s.workScene.DirtyItemRanges, s.workScene.DirtyGlyphRanges = s.workScene.DirtyItemRanges[:0], s.workScene.DirtyGlyphRanges[:0]
 	}
 	s.workScene.Patches = s.workScene.Patches[:0]
 	mutated, damage := s.bank.applyMetaToScene(s.curMeta, &s.workScene, &s.dirty, false)
@@ -818,8 +784,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.store.FlushLocalDamage(&s.workScene, &s.dirty)
 	}
 	if (hadCommits || xfMutated) && s.lastPtrValid && s.curMeta != nil {
-		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
-		hres := s.router.RefreshHover(s.lastPtrX, s.lastPtrY, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
+		hres := s.router.RefreshHover(s.lastPtrX, s.lastPtrY, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, s.DIPViewport())
 		if hres.HoverChanged {
 			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
 			if s.bank.SetHoverChainMeta(s.curMeta, s.hoverChainTmp) {
@@ -830,13 +795,13 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				if !s.motionPaused {
 					animating = animating || anim2
 				}
-				motionHint = animating || scrollActive || l2FollowUp
-				mutated += mut2
+				motionHint, mutated = animating || scrollActive || l2FollowUp, mutated+mut2
 				if dmg2.W > 0 && dmg2.H > 0 {
 					damage = unionRectF(damage, dmg2)
 				}
 				bankChanged = bankChanged || s.bank.HasPendingChanges()
 			}
+			s.pushEvent(Event{Kind: EventKindHoverRefresh, NodeID: hres.Hit.NodeID, NodeGen: hres.Hit.Gen, Input: input.SurfaceEvent{Kind: input.PointerMove, X: s.lastPtrX, Y: s.lastPtrY, Timestamp: now}, RouterRes: hres})
 		}
 		if hres.CursorChanged {
 			s.SetCursor(hres.Cursor)
@@ -845,7 +810,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if hadCommits || xfMutated {
 		s.accessBoundsDirty = true
 	}
-
 	if !s.dirtyRender && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.dirtyAccum = false
 		s.IdleSkips++
@@ -861,39 +825,31 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.flushSettledEvents()
 		return false, nil
 	}
-
 	s.pacerMu.Lock()
 	s.pacer.BeginFrame(now, 0)
 	s.pacerMu.Unlock()
 	s.syncMotionHint(motionHint)
 	s.dirtyRender, s.forceRender = false, false
-
 	scheduleFollowUp := func(retry bool) {
 		if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry {
-			var u input.FrameUrgency
+			u := s.requestUrgency()
 			if animating || l2FollowUp {
 				u = input.FramePaced
-			} else {
-				u = s.requestUrgency()
 			}
 			s.requestFrame(u, l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry || s.bank.HasImmediateMotion())
 		}
 	}
-
 	if s.renderer != nil && s.curMeta != nil {
-		if s.hasConn.Load() {
-			if !s.firstPresented && !s.layoutMatchesSurface() {
-				s.dirtyRender = true
-				s.requestFrame(s.requestUrgency(), true)
-				s.pacerMu.Lock()
-				s.pacer.EndFrame(now + time.Since(stepWallStart))
-				s.pacerMu.Unlock()
-				s.flushSettledEvents()
-				return false, nil
-			}
+		if s.hasConn.Load() && !s.firstPresented && !s.layoutMatchesSurface() {
+			s.dirtyRender = true
+			s.requestFrame(s.requestUrgency(), true)
+			s.pacerMu.Lock()
+			s.pacer.EndFrame(now + time.Since(stepWallStart))
+			s.pacerMu.Unlock()
+			s.flushSettledEvents()
+			return false, nil
 		}
-		compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn)
-		if err != nil {
+		if compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn); err != nil {
 			skipped := errors.Is(err, gpu.ErrFrameSkipped)
 			if skipped {
 				s.dirtyRender = true
@@ -907,10 +863,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			s.flushSettledEvents()
 			return false, err
 		}
-		s.dirtyAccum = false
-	} else {
-		s.dirtyAccum = false
 	}
+	s.dirtyAccum = false
 	s.FramesRendered++
 	s.pacerMu.Lock()
 	s.pacer.EndFrame(now + time.Since(stepWallStart))
@@ -928,7 +882,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	scheduleFollowUp(false)
 	return true, nil
 }
-
 func (s *Surface) layoutMatchesSurface() bool {
 	if s.curMeta == nil {
 		return false
@@ -936,27 +889,19 @@ func (s *Surface) layoutMatchesSurface() bool {
 	if s.workScene.LayoutWidth <= 0 || s.workScene.LayoutHeight <= 0 {
 		return true
 	}
-	return math.Abs(float64(s.workScene.LayoutWidth-s.width)) <= 1 &&
-		math.Abs(float64(s.workScene.LayoutHeight-s.height)) <= 1 &&
-		math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
+	return math.Abs(float64(s.workScene.LayoutWidth-s.width)) <= 1 && math.Abs(float64(s.workScene.LayoutHeight-s.height)) <= 1 && math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
 }
 
-// SetEventSink registers a synchronous L1->L2 event callback.
-// When nil, events fall back to buffering for DrainEvents.
 func (s *Surface) SetEventSink(fn func(Event)) {
 	if s != nil {
 		s.eventSink = fn
 	}
 }
-
-// SetViewportNeedSink registers a synchronous L1->L2 viewport prefetch callback.
-// When nil, viewport needs fall back to buffering for DrainViewportNeeds.
 func (s *Surface) SetViewportNeedSink(fn func(ViewportNeed)) {
 	if s != nil {
 		s.viewportNeedSink = fn
 	}
 }
-
 func (s *Surface) DrainEvents(dst []Event) []Event {
 	if len(s.events) == 0 {
 		return dst
@@ -966,7 +911,6 @@ func (s *Surface) DrainEvents(dst []Event) []Event {
 	s.events = s.events[:0]
 	return dst
 }
-
 func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 	if len(s.vpPending) == 0 {
 		return dst
@@ -975,8 +919,6 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 	s.vpPending = s.vpPending[:0]
 	return dst
 }
-
-// CommitDirtyRects resolves accumulated frame damage for bufferAge using Surface's DirtyGrid.
 func (s *Surface) CommitDirtyRects(bufferAge uint32, dst []geom.RectF) (rects []geom.RectF, areaFrac float32, full bool) {
 	s.store.FlushLocalDamage(&s.workScene, &s.dirty)
 	return s.dirty.CommitAndResolve(bufferAge, dst)
@@ -1075,72 +1017,57 @@ func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion boo
 	s.syncAccess(now, scrollOrMotion)
 }
 
+func (s *Surface) projectRectXF(xfIdx uint16, r geom.RectF) geom.RectF {
+	if xfIdx != 0 && int(xfIdx) < len(s.workScene.Transforms) {
+		if pr, ok := scene.ProjectRectH(s.workScene.Transforms[xfIdx], r); ok {
+			return pr
+		}
+	}
+	return r
+}
 func (s *Surface) projectCompositorLayers(dst []scene.CompositorLayer, src []scene.CompositorLayer) []scene.CompositorLayer {
 	for _, cl := range src {
-		if cl.XFIdx != 0 && int(cl.XFIdx) < len(s.workScene.Transforms) {
-			xf := s.workScene.Transforms[cl.XFIdx]
-			if pr, ok := scene.ProjectRectH(xf, cl.Rect); ok {
-				cl.Rect = pr
-			}
-			if cl.Flags&scene.CompositorFlagClipped != 0 {
-				if pr, ok := scene.ProjectRectH(xf, cl.Clip); ok {
-					cl.Clip = pr
-				}
-			}
+		cl.Rect = s.projectRectXF(cl.XFIdx, cl.Rect)
+		if cl.Flags&scene.CompositorFlagClipped != 0 {
+			cl.Clip = s.projectRectXF(cl.XFIdx, cl.Clip)
 		}
 		dst = append(dst, cl)
 	}
 	return dst
 }
-
 func (s *Surface) projectDriverOverlays(dst []scene.DriverOverlayLayer, src []scene.DriverOverlayLayer) []scene.DriverOverlayLayer {
 	for _, ov := range src {
-		if ov.XFIdx != 0 && int(ov.XFIdx) < len(s.workScene.Transforms) {
-			xf := s.workScene.Transforms[ov.XFIdx]
-			if pr, ok := scene.ProjectRectH(xf, ov.Rect); ok {
-				ov.Rect = pr
-			}
-			if ov.HasClip {
-				if pr, ok := scene.ProjectRectH(xf, ov.ClipRect); ok {
-					ov.ClipRect = pr
-				}
-			}
+		ov.Rect = s.projectRectXF(ov.XFIdx, ov.Rect)
+		if ov.HasClip {
+			ov.ClipRect = s.projectRectXF(ov.XFIdx, ov.ClipRect)
 		}
 		dst = append(dst, ov)
 	}
 	return dst
 }
-
 func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 	c := s.connPtr.Load()
 	if c == nil || c.Surface == nil {
 		return
 	}
-	const accessThrottleInterval = 100 * time.Millisecond
-	active := s.accessActive.Load()
-	if !active {
-		s.hasAccessFlushed = false
-		s.pendingAccessFlush = false
+	if !s.accessActive.Load() {
+		s.hasAccessFlushed, s.pendingAccessFlush = false, false
 		s.access.flush(false, c.Surface)
 		return
 	}
-	if scrollOrMotion && s.hasAccessFlushed && now-s.lastAccessFlush < accessThrottleInterval {
+	if scrollOrMotion && s.hasAccessFlushed && now-s.lastAccessFlush < 100*time.Millisecond {
 		s.pendingAccessFlush = true
 		return
 	}
 	s.refreshAccessBounds()
 	s.access.flush(true, c.Surface)
-	s.hasAccessFlushed = true
-	s.pendingAccessFlush = false
-	s.lastAccessFlush = now
+	s.hasAccessFlushed, s.pendingAccessFlush, s.lastAccessFlush = true, false, now
 }
-
 func (s *Surface) applyResidency(now time.Duration) {
-	if s.renderer == nil {
-		return
-	}
-	if tier, _, changed := s.residency.Eval(now); changed {
-		s.renderer.SetResidency(tier)
+	if s.renderer != nil {
+		if tier, _, changed := s.residency.Eval(now); changed {
+			s.renderer.SetResidency(tier)
+		}
 	}
 }
 func (s *Surface) pushEvent(ev Event) {
@@ -1158,15 +1085,12 @@ func (s *Surface) pushViewportNeed(vp ViewportNeed) {
 	s.vpPending = append(s.vpPending, vp)
 }
 func (s *Surface) flushSettledEvents() {
-	for i := 0; i < len(s.settledChans); i++ {
-		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: s.settledChans[i]})
+	for _, ch := range s.settledChans {
+		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: ch})
 	}
 	s.settledChans = s.settledChans[:0]
 }
-
-func (s *Surface) wake() {
-	s.wakeWithUrgency(false)
-}
+func (s *Surface) wake() { s.wakeWithUrgency(false) }
 
 func (s *Surface) wakeWithUrgency(discrete bool) {
 	if s.inStepFrame.Load() {

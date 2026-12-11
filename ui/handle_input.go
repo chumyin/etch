@@ -24,6 +24,61 @@ func (v *View) markSemanticEmitDirty(id NodeID) {
 	}
 }
 
+const hitFlagOutsidePress uint16 = 1 << 15
+
+func chain1[A any](a, b func(A)) func(A) {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return func(x A) { a(x); b(x) }
+}
+func chain2[A, B any](a, b func(A, B)) func(A, B) {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return func(x A, y B) { a(x, y); b(x, y) }
+}
+func chainVoid(a, b func()) func() {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return func() { a(); b() }
+}
+func mergeInput(a, b Input) Input {
+	out := Input{
+		OnCapture: chain1(a.OnCapture, b.OnCapture), OnPointerDown: chain1(a.OnPointerDown, b.OnPointerDown),
+		OnPointerMove: chain1(a.OnPointerMove, b.OnPointerMove), OnPointerUp: chain1(a.OnPointerUp, b.OnPointerUp),
+		OnPointerCancel: chain1(a.OnPointerCancel, b.OnPointerCancel), OnClick: chain1(a.OnClick, b.OnClick),
+		OnScroll: chain1(a.OnScroll, b.OnScroll), OnPointerLookUp: chain1(a.OnPointerLookUp, b.OnPointerLookUp),
+		OnKeyDown: chain1(a.OnKeyDown, b.OnKeyDown), OnKeyUp: chain1(a.OnKeyUp, b.OnKeyUp),
+		OnTextInput: chain1(a.OnTextInput, b.OnTextInput), OnCommand: chain1(a.OnCommand, b.OnCommand),
+		OnCommandEnabled: chain1(a.OnCommandEnabled, b.OnCommandEnabled),
+		OnPointerHover:   chain2(a.OnPointerHover, b.OnPointerHover), OnLayoutHover: chain2(a.OnLayoutHover, b.OnLayoutHover),
+		HitSlop: a.HitSlop, Opaque: a.Opaque || b.Opaque, PassThrough: a.PassThrough || b.PassThrough, PreserveFocus: a.PreserveFocus || b.PreserveFocus, CustomHit: a.CustomHit,
+	}
+	if b.HitSlop != (Edge{}) {
+		out.HitSlop = b.HitSlop
+	}
+	if b.CustomHit != nil {
+		if a.CustomHit != nil {
+			f1, f2 := a.CustomHit, b.CustomHit
+			out.CustomHit = func(x, y float32) bool { return f1(x, y) || f2(x, y) }
+		} else {
+			out.CustomHit = b.CustomHit
+		}
+	}
+	return out
+}
+
 func (h Handle) Input(inp Input) Handle {
 	if !h.ok() {
 		return h
@@ -31,6 +86,9 @@ func (h Handle) Input(inp Input) Handle {
 	v := h.c.v
 	in := v.ensureInteract(h.id)
 	hadLH := in.hasInput && in.input.OnLayoutHover != nil
+	if in.hasInput {
+		inp = mergeInput(in.input, inp)
+	}
 	hasLH := inp.OnLayoutHover != nil
 	if hadLH != hasLH {
 		if hasLH {
@@ -62,18 +120,16 @@ func (h Handle) Input(inp Input) Handle {
 func (h Handle) Cursor(cur input.Cursor) Handle {
 	if h.ok() {
 		h.c.v.hdr(h.id).Cursor = cur
+		if cur != 0 {
+			h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagHoverable)
+		}
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
 
 func (h Handle) OnClick(fn func(*InputEvent)) Handle {
-	if h.ok() {
-		h.c.v.ensureInteract(h.id).onClick = fn
-		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagPressable)
-		h.c.v.markSemanticEmitDirty(h.id)
-	}
-	return h
+	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onClick = chain1(in.onClick, fn) })
 }
 
 func (h Handle) setHitFlag(f hit.NodeFlags) Handle {
@@ -103,13 +159,54 @@ func (v *View) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) 
 	}
 }
 func (h Handle) OnPointerDown(fn func(*InputEvent)) Handle {
-	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onPointerDown = fn })
+	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onPointerDown = chain1(in.onPointerDown, fn) })
 }
 func (h Handle) OnHover(fn func(entered bool)) Handle {
-	return h.setInteract(hit.FlagHoverable, func(in *interactNodeState) { in.onHover = fn })
+	return h.setInteract(hit.FlagHoverable, func(in *interactNodeState) { in.onHover = chain1(in.onHover, fn) })
 }
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
-	return h.setInteract(0, func(in *interactNodeState) { in.onKeyDown = fn })
+	return h.setInteract(0, func(in *interactNodeState) { in.onKeyDown = chain1(in.onKeyDown, fn) })
+}
+func (h Handle) OnOutsidePress(fn func(*InputEvent)) Handle {
+	if h.ok() && fn != nil {
+		v := h.c.v
+		if v.hdr(h.id).HitFlags&hitFlagOutsidePress != 0 {
+			fn = chain1(v.outsidePress[h.id], fn)
+		}
+		setSparse(&v.outsidePress, h.id, fn)
+		v.hdr(h.id).HitFlags |= hitFlagOutsidePress
+		v.markSemanticEmitDirty(h.id)
+	}
+	return h
+}
+
+type shortcutEntry struct {
+	v      *View
+	key    input.Key
+	mods   input.Modifiers
+	fn     func()
+	node   NodeID
+	active bool
+}
+
+func (s *shortcutEntry) Dispose() {
+	if s != nil && s.v != nil && s.active {
+		s.active = false
+		s.v.shortcuts = slices.DeleteFunc(s.v.shortcuts, func(e *shortcutEntry) bool { return e == s })
+	}
+}
+
+// OnShortcut registers a window-level keyboard shortcut tied to the enclosing scope's lifetime.
+func OnShortcut(c *Ctx, key input.Key, mods input.Modifiers, fn func()) {
+	if c == nil || c.v == nil || key == input.KeyUnknown {
+		return
+	}
+	ent := Use(c, func() *shortcutEntry {
+		e := &shortcutEntry{v: c.v, active: true}
+		c.v.shortcuts = append(c.v.shortcuts, e)
+		return e
+	})
+	ent.key, ent.mods, ent.fn, ent.node = key, mods, fn, c.curParent
 }
 func (h Handle) HitSlop(e Edge) Handle {
 	if h.ok() {
@@ -136,16 +233,18 @@ func (h Handle) TabIndex(idx int) Handle {
 	return h.setInteract(0, func(in *interactNodeState) { in.tabIndex, in.hasTabIndex = idx, true })
 }
 func (h Handle) OnFocus(fn func(visible bool)) Handle {
-	if h.ok() {
+	if h.ok() && fn != nil {
 		h.c.v.markFocusNode(h.id)
+		return h.setInteract(0, func(in *interactNodeState) { in.onFocus = chain1(in.onFocus, fn) })
 	}
-	return h.setInteract(0, func(in *interactNodeState) { in.onFocus = fn })
+	return h
 }
 func (h Handle) OnBlur(fn func()) Handle {
-	if h.ok() {
+	if h.ok() && fn != nil {
 		h.c.v.markFocusNode(h.id)
+		return h.setInteract(0, func(in *interactNodeState) { in.onBlur = chainVoid(in.onBlur, fn) })
 	}
-	return h.setInteract(0, func(in *interactNodeState) { in.onBlur = fn })
+	return h
 }
 func (h Handle) FocusNode(fn FocusNode) Handle {
 	if h.ok() {
@@ -211,7 +310,6 @@ func (h Handle) DragSource(ds DragSource) Handle {
 	}
 	return h
 }
-
 func (h Handle) DropTarget(dt DropTarget) Handle {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseDropTarget, &h.c.v.dropTargets, dt)
@@ -219,17 +317,21 @@ func (h Handle) DropTarget(dt DropTarget) Handle {
 	}
 	return h
 }
-
 func (h Handle) TextInput(opts TextInputOpts) Handle {
 	if h.ok() {
-		setNodeSparse(h.c.v, h.id, sparseTextInput, &h.c.v.textInputs, opts)
-		h.c.v.hdr(h.id).Flags |= nodeFlagTextInput
-		h.c.v.markFocusNode(h.id)
-		h.c.v.markSemanticEmitDirty(h.id)
+		v := h.c.v
+		setNodeSparse(v, h.id, sparseTextInput, &v.textInputs, opts)
+		hdr := v.hdr(h.id)
+		hdr.Flags |= nodeFlagTextInput
+		if hdr.Cursor == 0 {
+			hdr.Cursor = input.CursorText
+		}
+		hdr.HitFlags |= uint16(hit.FlagHoverable)
+		v.markFocusNode(h.id)
+		v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
-
 func (h Handle) Access(a Access) Handle {
 	if h.ok() {
 		v := h.c.v
@@ -244,7 +346,6 @@ func (h Handle) Access(a Access) Handle {
 	}
 	return h
 }
-
 func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	if h.ok() && p != nil {
 		setNodeSparse(h.c.v, h.id, sparseAccessProvider, &h.c.v.accessProviders, p)
@@ -253,7 +354,6 @@ func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	}
 	return h
 }
-
 func (h Handle) AddControls(refs ...*Ref) Handle     { return h.addAccessRel(0, refs) }
 func (h Handle) AddDescribedBy(refs ...*Ref) Handle  { return h.addAccessRel(1, refs) }
 func (h Handle) AddErrorMessage(refs ...*Ref) Handle { return h.addAccessRel(2, refs) }
@@ -270,21 +370,14 @@ func (h Handle) SetInvalid(inv bool) Handle {
 func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
 	if h.ok() {
 		r := h.c.v.accessRels[h.id]
-		switch kind {
-		case 0:
-			r.controls = append(r.controls, refs...)
-		case 1:
-			r.describedBy = append(r.describedBy, refs...)
-		case 2:
-			r.errorMessage = append(r.errorMessage, refs...)
-		}
+		ptrs := [3]*[]*Ref{&r.controls, &r.describedBy, &r.errorMessage}
+		*ptrs[kind] = append(*ptrs[kind], refs...)
 		setNodeSparse(h.c.v, h.id, sparseAccessRel, &h.c.v.accessRels, r)
 		h.c.v.hdr(h.id).Flags |= nodeFlagAccess
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
-
 func (h Handle) TestID(id string) Handle {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseTestID, &h.c.v.testIDs, id)

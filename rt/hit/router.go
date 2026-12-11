@@ -49,37 +49,25 @@ type Router struct {
 	dragSlop                                     bool
 	cursor                                       input.Cursor
 	policy                                       RouterPolicy
+	scrollCanConsume                             func(ch uint32, delta float32) bool
 	hitsBuf                                      []Region
 }
 
 func NewRouter() *Router { return &Router{} }
-func (r *Router) SetPolicy(p RouterPolicy) {
-	r.policy = p
+func (r *Router) SetScrollCanConsume(fn func(ch uint32, delta float32) bool) {
+	if r != nil {
+		r.scrollCanConsume = fn
+	}
 }
-func (r *Router) Policy() RouterPolicy {
-	return r.policy
-}
-func (r *Router) Hovered() uint64 {
-	return r.hoverChain[0].node
-}
-func (r *Router) Pressed() uint64 {
-	return r.pressed.node
-}
-func (r *Router) PressedGen() uint32 {
-	return r.pressed.gen
-}
-func (r *Router) Captured() uint64 {
-	return r.captured.node
-}
-func (r *Router) Focused() uint64 {
-	return r.focused.node
-}
-func (r *Router) ClearModals() {
-	r.modalLen = 0
-}
-func (r *Router) SetFocused(nodeID uint64, gen uint32) {
-	r.focused = pickNG(nodeID != 0, nodeGen{nodeID, gen})
-}
+func (r *Router) SetPolicy(p RouterPolicy)       { r.policy = p }
+func (r *Router) Policy() RouterPolicy           { return r.policy }
+func (r *Router) Hovered() uint64                { return r.hoverChain[0].node }
+func (r *Router) Pressed() uint64                { return r.pressed.node }
+func (r *Router) PressedGen() uint32             { return r.pressed.gen }
+func (r *Router) Captured() uint64               { return r.captured.node }
+func (r *Router) Focused() uint64                { return r.focused.node }
+func (r *Router) ClearModals()                   { r.modalLen = 0 }
+func (r *Router) SetFocused(id uint64, g uint32) { r.focused = pickNG(id != 0, nodeGen{id, g}) }
 func (r *Router) HoveredChain(dst []uint64) []uint64 {
 	out := dst[:0]
 	for i := range r.hoverLen {
@@ -180,6 +168,8 @@ func (r *Router) Handle(ev input.SurfaceEvent, idx *Index, xforms []scene.Transf
 		if hits := r.queryHits(idx, xforms, clips, viewport, ev.X, ev.Y, true); len(hits) > 0 {
 			res.Hit, res.HasHit, res.NeedsL2 = hits[0], true, slices.ContainsFunc(hits, func(h Region) bool { return h.HasHandler })
 		}
+	case input.SurfaceFocus:
+		res.NeedsL2 = true
 	case input.SurfaceBlur:
 		r.clearLive(&res, !r.policy.NoAutoFocusClear)
 		r.setCursor(&res, input.CursorDefault)

@@ -2,15 +2,13 @@ package uitest
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
 // MockFlyoutHost captures OS flyouts opened by a TestView through the real
-// content.Conn.Flyout bridge without exposing test hooks on ui.View.
+// Surface flyout host bridge without exposing test hooks on ui.View.
 type MockFlyoutHost struct {
 	Opened []*MockFlyout
 }
@@ -25,66 +23,65 @@ type MockFlyout struct {
 	Shown   bool
 	Closed  bool
 
-	conn    *content.Conn
-	onClose []func()
+	fit      func() bool
+	changed  func()
+	dispatch func(input.SurfaceEvent)
+	detach   func()
+	onClose  []func()
 }
 
 // EnableFlyouts attaches a mock OS flyout host to tv via its real Surface
-// content.Conn.Flyout bridge so external tests can verify OS flyout menus.
+// flyout host bridge so external tests can verify OS flyout menus.
 func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 	host := &MockFlyoutHost{}
 	surf := tv.Harness.Surface
 	env := surf.Env()
-	surf.AttachContent(&content.Conn{
-		Env: env,
-		Flyout: func(spec content.FlyoutSpec, ct content.Content) content.Flyout {
-			var parent *MockFlyout
-			if p, ok := spec.Parent.(*MockFlyout); ok {
-				parent = p
-			}
-			f := &MockFlyout{
-				Spec: ui.FlyoutSpec{
-					Anchor:    geom.RectF{X: spec.Anchor[0], Y: spec.Anchor[1], W: spec.Anchor[2], H: spec.Anchor[3]},
-					Placement: spec.Placement,
-					Gap:       spec.Gap,
-					Material:  spec.Material,
-					Radius:    float32(spec.Radius),
-					FadeIn:    spec.FadeIn,
-					NoFocus:   spec.NoFocus,
-					Popover:   spec.Popover,
-					NoShadow:  spec.NoShadow,
-					MinWidth:  spec.MinWidth,
-					MinHeight: spec.MinHeight,
-					MaxWidth:  spec.MaxWidth,
-					MaxHeight: spec.MaxHeight,
-				},
-				Parent: parent,
-				Width:  360,
-				Height: 320,
-			}
-			childEnv := env
-			childEnv.ShowsMaterial = spec.Material
-			childEnv.AccessibilityOn = true
-			f.conn = &content.Conn{
-				Env:         childEnv,
-				FitWidth:    func() (float64, float64) { return float64(spec.MinWidth), float64(spec.MaxWidth) },
-				ContentSize: func(w, h float64) { f.Width, f.Height = w, h },
-			}
-			if s, ok := ct.(*rt.Surface); ok {
-				f.Surface = s
-			}
-			ct.AttachContent(f.conn)
-			host.Opened = append(host.Opened, f)
-			return f
-		},
+	surf.AttachFlyoutHost(env, func(spec rt.FlyoutSpec, child *rt.Surface) rt.Flyout {
+		var parent *MockFlyout
+		if p, ok := spec.Parent.(*MockFlyout); ok {
+			parent = p
+		}
+		f := &MockFlyout{
+			Spec: ui.FlyoutSpec{
+				Anchor:    geom.RectF{X: spec.Anchor[0], Y: spec.Anchor[1], W: spec.Anchor[2], H: spec.Anchor[3]},
+				Placement: spec.Placement,
+				Gap:       spec.Gap,
+				Material:  spec.Material,
+				Radius:    float32(spec.Radius),
+				FadeIn:    spec.FadeIn,
+				NoFocus:   spec.NoFocus,
+				Popover:   spec.Popover,
+				NoShadow:  spec.NoShadow,
+				MinWidth:  spec.MinWidth,
+				MinHeight: spec.MinHeight,
+				MaxWidth:  spec.MaxWidth,
+				MaxHeight: spec.MaxHeight,
+			},
+			Parent:  parent,
+			Surface: child,
+			Width:   360,
+			Height:  320,
+		}
+		childEnv := env
+		childEnv.ShowsMaterial = spec.Material
+		childEnv.AccessibilityOn = true
+		if child != nil {
+			f.fit, f.changed, f.dispatch, f.detach = child.AttachFlyoutChild(
+				childEnv,
+				func() (float64, float64) { return float64(spec.MinWidth), float64(spec.MaxWidth) },
+				func(w, h float64) { f.Width, f.Height = w, h },
+			)
+		}
+		host.Opened = append(host.Opened, f)
+		return f
 	})
 	return host
 }
 
 func (f *MockFlyout) Show(focus bool) {
 	f.Shown = true
-	if f.conn != nil && f.conn.Fit != nil {
-		f.conn.Fit()
+	if f.fit != nil {
+		f.fit()
 	}
 	f.StepFrame()
 }
@@ -93,8 +90,8 @@ func (f *MockFlyout) SetAnchor(a [4]float64) {
 	f.Spec.Anchor = geom.RectF{X: a[0], Y: a[1], W: a[2], H: a[3]}
 }
 func (f *MockFlyout) Invalidate() {
-	if f.conn != nil && f.conn.Changed != nil {
-		f.conn.Changed()
+	if f.changed != nil {
+		f.changed()
 	}
 	f.StepFrame()
 }
@@ -103,8 +100,8 @@ func (f *MockFlyout) Close() {
 		return
 	}
 	f.Closed = true
-	if f.conn != nil && f.conn.Detach != nil {
-		f.conn.Detach()
+	if f.detach != nil {
+		f.detach()
 	}
 	for _, fn := range append([]func(){}, f.onClose...) {
 		fn()
@@ -125,8 +122,8 @@ func (f *MockFlyout) StepFrame() {
 
 // DispatchEvent delivers an input event to the flyout's child view.
 func (f *MockFlyout) DispatchEvent(ev input.SurfaceEvent) {
-	if f.conn != nil && f.conn.Event != nil && !f.Closed {
-		f.conn.Event(driver.SurfaceEvent(ev))
+	if f.dispatch != nil && !f.Closed {
+		f.dispatch(ev)
 	}
 }
 

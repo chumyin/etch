@@ -230,17 +230,89 @@ func (s *Surface) Post(fn func()) {
 	fn()
 }
 
+// Flyout controls a child OS flyout window opened via Surface.OpenFlyout.
+type Flyout interface {
+	Show(focus bool)
+	Focus()
+	SetAnchor([4]float64)
+	Invalidate()
+	Close()
+	OnClose(func())
+}
+
+// FlyoutSpec configures a child OS flyout window opened via Surface.OpenFlyout.
+type FlyoutSpec struct {
+	Parent                          Flyout
+	Anchor                          [4]float64
+	Placement                       string
+	Gap                             int
+	Material, FadeIn                bool
+	Radius                          float64
+	NoFocus, Popover, NoShadow      bool
+	MinWidth, MinHeight             int
+	MaxWidth, MaxHeight             int
+}
+
 // OpenFlyout opens a child OS flyout attached to this surface's window (or spec.Parent),
 // returning nil when headless, disconnected, or unsupported by the active backend.
-func (s *Surface) OpenFlyout(spec content.FlyoutSpec, ct content.Content) content.Flyout {
-	if s == nil || ct == nil {
+func (s *Surface) OpenFlyout(spec FlyoutSpec, child *Surface) Flyout {
+	if s == nil || child == nil {
 		return nil
 	}
 	c := s.connPtr.Load()
 	if c == nil || c.Flyout == nil {
 		return nil
 	}
-	return c.Flyout(spec, ct)
+	var parent content.Flyout
+	if spec.Parent != nil {
+		parent = spec.Parent
+	}
+	return c.Flyout(content.FlyoutSpec{
+		Parent: parent, Anchor: spec.Anchor, Placement: spec.Placement, Gap: spec.Gap,
+		Material: spec.Material, Radius: spec.Radius, FadeIn: spec.FadeIn,
+		NoFocus: spec.NoFocus, Popover: spec.Popover, NoShadow: spec.NoShadow,
+		MinWidth: spec.MinWidth, MinHeight: spec.MinHeight, MaxWidth: spec.MaxWidth, MaxHeight: spec.MaxHeight,
+	}, child)
+}
+
+// AttachFlyoutHost binds a synthetic flyout host onto s (used by uitest without importing internal/os/*).
+func (s *Surface) AttachFlyoutHost(env input.Env, open func(FlyoutSpec, *Surface) Flyout) {
+	s.AttachContent(&content.Conn{
+		Env: env,
+		Flyout: func(spec content.FlyoutSpec, ct content.Content) content.Flyout {
+			cs, _ := ct.(*Surface)
+			return open(FlyoutSpec{
+				Parent: spec.Parent, Anchor: spec.Anchor, Placement: spec.Placement, Gap: spec.Gap,
+				Material: spec.Material, Radius: spec.Radius, FadeIn: spec.FadeIn,
+				NoFocus: spec.NoFocus, Popover: spec.Popover, NoShadow: spec.NoShadow,
+				MinWidth: spec.MinWidth, MinHeight: spec.MinHeight, MaxWidth: spec.MaxWidth, MaxHeight: spec.MaxHeight,
+			}, cs)
+		},
+	})
+}
+
+// AttachFlyoutChild binds a synthetic child flyout connection onto s and returns its lifecycle callbacks.
+func (s *Surface) AttachFlyoutChild(env input.Env, fitWidth func() (float64, float64), contentSize func(w, h float64)) (fit func() bool, changed func(), dispatch func(input.SurfaceEvent), detach func()) {
+	conn := &content.Conn{Env: env, FitWidth: fitWidth, ContentSize: contentSize}
+	s.AttachContent(conn)
+	return func() bool {
+			if conn.Fit != nil {
+				return conn.Fit()
+			}
+			return false
+		}, func() {
+			if conn.Changed != nil {
+				conn.Changed()
+			}
+		}, func(ev input.SurfaceEvent) {
+			if conn.Event != nil {
+				conn.Event(driver.SurfaceEvent(ev))
+			}
+		}, func() {
+			if conn.Detach != nil {
+				conn.Detach()
+			}
+		}
 }
 
 // FitWidth returns the min/max DIP width bounds for a FitContent flyout surface.

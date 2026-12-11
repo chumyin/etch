@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
@@ -267,7 +266,7 @@ type FlyoutHandle interface {
 }
 
 type osFlyoutHandle struct {
-	f    content.Flyout
+	f    rt.Flyout
 	view *View
 	once sync.Once
 }
@@ -291,16 +290,16 @@ func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
 	childOpts := v.opts
 	childOpts.DisableDevControl = true
 	childView, _ := bindSurface(root, childOpts, func() (*rt.Surface, error) { return childSurf, nil }, v.textSys)
-	cSpec := content.FlyoutSpec{
+	rSpec := rt.FlyoutSpec{
 		Anchor: [4]float64{spec.Anchor.X, spec.Anchor.Y, spec.Anchor.W, spec.Anchor.H}, Placement: spec.Placement,
 		Gap: spec.Gap, Material: spec.Material, Radius: float64(spec.Radius), FadeIn: spec.FadeIn,
 		NoFocus: spec.NoFocus, Popover: spec.Popover, NoShadow: spec.NoShadow,
 		MinWidth: spec.MinWidth, MinHeight: spec.MinHeight, MaxWidth: spec.MaxWidth, MaxHeight: spec.MaxHeight,
 	}
 	if p, ok := spec.Parent.(*osFlyoutHandle); ok && p != nil {
-		cSpec.Parent = p.f
+		rSpec.Parent = p.f
 	}
-	f := v.surf.OpenFlyout(cSpec, childView.Content())
+	f := v.surf.OpenFlyout(rSpec, childSurf)
 	if f == nil {
 		childView.Detach()
 		return nil

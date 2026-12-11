@@ -47,13 +47,21 @@ func (r *Router) queryHits(idx *Index, xforms []scene.TransformGPU, clips []scen
 	r.hitsBuf = hits
 	return hits
 }
+func resolveHitCursor(hits []Region) input.Cursor {
+	for _, h := range hits {
+		if h.Cursor != 0 {
+			return h.Cursor
+		}
+	}
+	return input.CursorDefault
+}
 func (r *Router) applyHover(hits []Region, res *RouterResult) {
 	if r.setHoverChain(hits, res); len(hits) == 0 {
 		r.setCursor(res, input.CursorDefault)
 		return
 	}
 	res.Hit, res.HasHit = hits[0], true
-	r.setCursor(res, hits[0].Cursor)
+	r.setCursor(res, resolveHitCursor(hits))
 	res.NeedsL2 = res.NeedsL2 || slices.ContainsFunc(hits, func(h Region) bool { return h.HasHandler })
 }
 func (r *Router) handleMove(ev input.SurfaceEvent, idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF, res *RouterResult) {
@@ -147,9 +155,41 @@ func (r *Router) handleUp(ev input.SurfaceEvent, idx *Index, xforms []scene.Tran
 	}
 	res.NeedsL2 = res.NeedsL2 || pr.HasHandler || res.ClickedNode != 0
 }
+func (r *Router) findScrollTarget(hits []Region, dx, dy float64, swipe bool) (Region, bool) {
+	domX, domY := math.Abs(dx) > math.Abs(dy), math.Abs(dy) > math.Abs(dx)
+	var fallback Region
+	hasFallback := false
+	for _, h := range hits {
+		hasCh := h.ScrollChX != 0 || h.ScrollChY != 0
+		if h.Flags&FlagScrollHandler != 0 || (h.HasHandler && !hasCh && h.Flags&FlagScrollable != 0) {
+			return h, true
+		}
+		matchDom := (domX && h.ScrollChX != 0) || (domY && h.ScrollChY != 0) ||
+			(!domX && !domY && ((dx != 0 && h.ScrollChX != 0) || (dy != 0 && h.ScrollChY != 0) || (dx == 0 && dy == 0 && hasCh)))
+		if !matchDom {
+			continue
+		}
+		if r.scrollCanConsume == nil || (dx == 0 && dy == 0) {
+			return h, true
+		}
+		canX := dx != 0 && h.ScrollChX != 0 && r.scrollCanConsume(h.ScrollChX, float32(dx))
+		canY := dy != 0 && h.ScrollChY != 0 && r.scrollCanConsume(h.ScrollChY, float32(dy))
+		if (domX && canX) || (domY && canY) || (!domX && !domY && (canX || canY)) {
+			return h, true
+		}
+		if !hasFallback && !(swipe && domX) {
+			fallback, hasFallback = h, true
+		}
+	}
+	return fallback, hasFallback
+}
 func (r *Router) handleScroll(ev input.SurfaceEvent, idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF, res *RouterResult) {
 	if idx == nil {
 		return
+	}
+	dx, dy := ev.DX, ev.DY
+	if ev.Mods&input.ModShift != 0 && dx == 0 && dy != 0 {
+		dx, dy = dy, 0
 	}
 	var target Region
 	ph, found, slot := ev.ScrollPhase, false, &r.scroll
@@ -162,18 +202,11 @@ func (r *Router) handleScroll(ev input.SurfaceEvent, idx *Index, xforms []scene.
 		}
 	}
 	if !found {
-		for _, h := range r.queryHits(idx, xforms, clips, viewport, ev.X, ev.Y, false) {
-			hasCh := h.ScrollChX != 0 || h.ScrollChY != 0
-			if h.Flags&FlagScrollHandler != 0 || (h.HasHandler && !hasCh && h.Flags&FlagScrollable != 0) ||
-				(ev.DX != 0 && h.ScrollChX != 0) || (ev.DY != 0 && h.ScrollChY != 0) || (ev.DX == 0 && ev.DY == 0 && hasCh) {
-				target, found = h, true
-				break
-			}
-		}
+		target, found = r.findScrollTarget(r.queryHits(idx, xforms, clips, viewport, ev.X, ev.Y, false), dx, dy, ev.Swipe)
 	}
 	hasCh := found && (target.ScrollChX != 0 || target.ScrollChY != 0)
 	needsL2 := found && (target.Flags&FlagScrollHandler != 0 || (target.HasHandler && !hasCh))
-	ng, active := nodeGen{target.NodeID, target.Gen}, found && (ev.DX != 0 || ev.DY != 0 || needsL2)
+	ng, active := nodeGen{target.NodeID, target.Gen}, found && (dx != 0 || dy != 0 || needsL2)
 	if ph == input.ScrollPhaseCancelled {
 		r.scroll, r.momentum = nodeGen{}, nodeGen{}
 	} else if ev.Momentum {
@@ -192,7 +225,7 @@ func (r *Router) handleScroll(ev input.SurfaceEvent, idx *Index, xforms []scene.
 	if found {
 		res.Hit, res.HasHit = target, true
 		res.ScrollTarget, res.ScrollGen, res.ScrollChX, res.ScrollChY = target.NodeID, target.Gen, target.ScrollChX, target.ScrollChY
-		res.ScrollHandled = !needsL2 && ((ev.DX != 0 && target.ScrollChX != 0) || (ev.DY != 0 && target.ScrollChY != 0) || (ph != input.ScrollPhaseNone && hasCh))
+		res.ScrollHandled = !needsL2 && ((dx != 0 && target.ScrollChX != 0) || (dy != 0 && target.ScrollChY != 0) || (ph != input.ScrollPhaseNone && hasCh))
 		res.NeedsL2 = !res.ScrollHandled
 	}
 }
