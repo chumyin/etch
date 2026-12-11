@@ -47,19 +47,9 @@ void main() {
     vec4 grp;
     float mc = 1.0;
     if (isScratch) {
-        vec2 ssz = max(vec2(textureSize(u_srcTex, 0)), vec2(1.0));
-        vec2 rectMin = (g.atlasRect.z > 0.0 && g.atlasRect.w > 0.0) ? g.atlasRect.xy : vec2(0.0);
-        vec2 rectMax = (g.atlasRect.z > 0.0 && g.atlasRect.w > 0.0) ? (g.atlasRect.xy + g.atlasRect.zw) : ssz;
-        vec2 mn = (rectMin + 0.5) / ssz;
-        vec2 mx = max((rectMax - 0.5) / ssz, mn);
-        grp = texture(sampler2D(u_srcTex, u_sampLinear), clamp(v_atlasPx / ssz, mn, mx));
+        grp = sample_rect_clamped(u_srcTex, u_sampLinear, g.atlasRect, v_atlasPx);
         if (g.maskMode != 0u) {
-            vec2 msz = max(vec2(textureSize(u_maskTex, 0)), vec2(1.0));
-            vec2 mMin = (g.maskRect.z > 0.0 && g.maskRect.w > 0.0) ? g.maskRect.xy : vec2(0.0);
-            vec2 mMax = (g.maskRect.z > 0.0 && g.maskRect.w > 0.0) ? (g.maskRect.xy + g.maskRect.zw) : msz;
-            vec2 mmn = (mMin + 0.5) / msz;
-            vec2 mmx = max((mMax - 0.5) / msz, mmn);
-            mc = eval_mask_cov(texture(sampler2D(u_maskTex, u_sampLinear), clamp(v_maskPx / msz, mmn, mmx)), g.maskMode);
+            mc = eval_mask_cov(sample_rect_clamped(u_maskTex, u_sampLinear, g.maskRect, v_maskPx), g.maskMode);
         }
     } else {
         grp = read_tbdr_slot(srcSlot);

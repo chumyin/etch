@@ -1,7 +1,6 @@
 package software
 
 import (
-	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/scene"
@@ -160,30 +159,20 @@ func evalBrushGradient(b scene.BrushGPU, stops []scene.GradientStopGPU, lx, ly f
 
 func (r *Renderer) drawGradient(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, zB, scale float32) {
 	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
-	if bounds.Empty() || flags&scene.FlagParamColor != 0 || paramID == 0 || int(paramID) >= len(sc.Brushes) {
+	if !r.intersectsDirty(tgt, bounds) || flags&scene.FlagParamColor != 0 || paramID == 0 || int(paramID) >= len(sc.Brushes) {
 		return
 	}
-	brush := sc.Brushes[paramID]
-	pxScale, invScale, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
-
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !ok {
-					continue
-				}
-				cov := clamp01(0.5-evalItemBoxSDF(it, flags, lx, ly)*pxScale) * clipCov
-				if cov <= 0 {
-					continue
-				}
-				gc := evalBrushGradient(brush, sc.GradStops, lx, ly)
-				if sr, sg, sb, sa := gc[0]*cov, gc[1]*cov, gc[2]*cov, gc[3]*cov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
-					blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
-				}
-			}
+	brush, pxScale := sc.Brushes[paramID], scale/max(xf.InvScaleMax, 1e-4)
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		cov := clamp01(0.5-evalItemBoxSDF(it, flags, lx, ly)*pxScale) * clipCov
+		if cov <= 0 {
+			return false
 		}
+		gc := evalBrushGradient(brush, sc.GradStops, lx, ly)
+		if sr, sg, sb, sa := gc[0]*cov, gc[1]*cov, gc[2]*cov, gc[3]*cov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
+			blendOverPremul(dst, sr, sg, sb, sa)
+			return true
+		}
+		return false
 	})
 }

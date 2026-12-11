@@ -276,74 +276,14 @@ func exportTargetDesc(rt *renderTarget) (gpu.ExternalTextureDesc, bool) {
 }
 
 func (r *Renderer) buildActiveDirty(sc *scene.GPUScene, scale float32, clearCol [4]float32) bool {
-	r.activeDirtyBuf = r.activeDirtyBuf[:0]
-	r.dirtyPxRects = r.dirtyPxRects[:0]
 	if !r.hasRendered || sc == nil || sc.FullPoolDirty || len(sc.DirtyRects) == 0 || scale != r.lastScale || clearCol != r.lastClearColor {
-		return false
-	}
-	r.activeDirtyBuf = append(r.activeDirtyBuf[:0], sc.DirtyRects...)
-	vpW, vpH := float64(r.width)/float64(scale), float64(r.height)/float64(scale)
-	for i := range sc.LayerOps {
-		op := sc.LayerOps[i]
-		if op.Kind == scene.LayerOpExport && !op.ExportOnly {
-			r.activeDirtyBuf = r.activeDirtyBuf[:0]
-			return false
-		}
-		pad := float64(op.EffectPad)
-		if op.BlurRadius > 0 {
-			pad = max(pad, math.Ceil(float64(op.BlurRadius)*3))
-		}
-		x0, y0 := max(op.Bounds.X-pad, 0), max(op.Bounds.Y-pad, 0)
-		x1, y1 := min(op.Bounds.X+op.Bounds.W+pad, vpW), min(op.Bounds.Y+op.Bounds.H+pad, vpH)
-		if x1 <= x0 || y1 <= y0 {
-			continue
-		}
-		b := geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-		for j := range r.activeDirtyBuf {
-			dr := &r.activeDirtyBuf[j]
-			if dr.X < b.X+b.W && dr.X+dr.W > b.X && dr.Y < b.Y+b.H && dr.Y+dr.H > b.Y {
-				ux0, uy0 := min(dr.X, b.X), min(dr.Y, b.Y)
-				ux1, uy1 := max(dr.X+dr.W, b.X+b.W), max(dr.Y+dr.H, b.Y+b.H)
-				*dr = geom.RectF{X: ux0, Y: uy0, W: ux1 - ux0, H: uy1 - uy0}
-			}
-		}
-	}
-	for _, dr := range r.activeDirtyBuf {
-		px0 := max(int(math.Floor(dr.X*float64(scale))), 0)
-		py0 := max(int(math.Floor(dr.Y*float64(scale))), 0)
-		px1 := min(int(math.Ceil((dr.X+dr.W)*float64(scale))), r.width)
-		py1 := min(int(math.Ceil((dr.Y+dr.H)*float64(scale))), r.height)
-		if px1 > px0 && py1 > py0 {
-			r.dirtyPxRects = append(r.dirtyPxRects, image.Rect(px0, py0, px1, py1))
-		}
-	}
-	// Iteratively merge any overlapping pixel rects so partial-dirty passes never double-blend.
-	for merged := true; merged; {
-		merged = false
-		for i := 0; i < len(r.dirtyPxRects); i++ {
-			for j := i + 1; j < len(r.dirtyPxRects); {
-				if r.dirtyPxRects[i].Overlaps(r.dirtyPxRects[j]) {
-					r.dirtyPxRects[i] = r.dirtyPxRects[i].Union(r.dirtyPxRects[j])
-					last := len(r.dirtyPxRects) - 1
-					r.dirtyPxRects[j] = r.dirtyPxRects[last]
-					r.dirtyPxRects = r.dirtyPxRects[:last]
-					merged = true
-				} else {
-					j++
-				}
-			}
-		}
-	}
-	var areaPx int64
-	for _, rc := range r.dirtyPxRects {
-		areaPx += int64(rc.Dx()) * int64(rc.Dy())
-	}
-	if len(r.dirtyPxRects) == 0 || float64(areaPx) >= float64(r.width)*float64(r.height)*0.55 {
 		r.activeDirtyBuf = r.activeDirtyBuf[:0]
 		r.dirtyPxRects = r.dirtyPxRects[:0]
 		return false
 	}
-	return true
+	var ok bool
+	r.activeDirtyBuf, r.dirtyPxRects, ok = gpu.ResolveActiveDirtyRects(sc, float32(r.width)/scale, float32(r.height)/scale, scale, r.width, r.height, r.activeDirtyBuf, r.dirtyPxRects)
+	return ok
 }
 
 func (r *Renderer) intersectsDirty(tgt *renderTarget, bounds image.Rectangle) bool {
@@ -374,6 +314,31 @@ func (r *Renderer) forEachClippedRect(tgt *renderTarget, bounds image.Rectangle,
 			fn(sub)
 		}
 	}
+}
+
+func (r *Renderer) rasterizeItemPixels(
+	sc *scene.GPUScene, tgt *renderTarget, xf scene.TransformGPU, clipIdx int32,
+	zB, scale float32, bounds image.Rectangle,
+	fn func(px, py int, dst []byte, lx, ly, clipCov float32) bool,
+) {
+	if !r.intersectsDirty(tgt, bounds) {
+		return
+	}
+	invScale, ox := 1.0/scale, tgt.originX
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, clipIdx, zB, px, py, invScale, scale)
+				if !ok {
+					continue
+				}
+				if fn(px, py, row[(px-ox)*4:], lx, ly, clipCov) {
+					tgt.depth[tgt.depthIndex(px, py)] = zB
+				}
+			}
+		}
+	})
 }
 
 // Render executes sc according to plan (compiling an RDGPlan automatically if plan is nil).

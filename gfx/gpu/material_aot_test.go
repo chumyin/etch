@@ -93,3 +93,42 @@ func TestAOTSDRoundedBox4ExtGeometrySanity(t *testing.T) {
 		t.Fatalf("squircle L^4 zero-level corner d=%v, want 0", d)
 	}
 }
+
+func TestBuildPortableCustomShadersEmitExactYCbCrParity(t *testing.T) {
+	t.Parallel()
+	desc := MaterialDesc{
+		Name:           "yuv_parity_mat",
+		PortableSource: "return etch_sample_nv12(frag.uv, 2, false);",
+	}
+	builders := []struct {
+		name string
+		src  string
+	}{
+		{"MSL", BuildPortableCustomMSL(desc)},
+		{"GLSL", BuildPortableCustomGLSL(desc)},
+		{"HLSL", BuildPortableCustomHLSL(desc)},
+	}
+	required := []string{
+		"128.0 / 255.0", // limited-range chroma centering (NOT u - 0.5)
+		"16.0 / 255.0",
+		"255.0 / 219.0",
+		"255.0 / 224.0",
+		"1.402",      // BT.601 Cr->R
+		"0.34413629", // BT.601 Cb->G
+		"1.4746",     // BT.2020 Cr->R
+		"0.16455313", // BT.2020 Cb->G
+		"1.8814",     // BT.2020 Cb->B
+		"1.5748",     // BT.709 Cr->R
+		"0.18732427", // BT.709 Cb->G
+		"1.8556",     // BT.709 Cb->B
+		"int colorSpace",
+		"bool bt709",
+	}
+	for _, b := range builders {
+		for _, tok := range required {
+			if !strings.Contains(b.src, tok) {
+				t.Fatalf("%s missing YCbCr parity token %q", b.name, tok)
+			}
+		}
+	}
+}

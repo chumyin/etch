@@ -1,8 +1,6 @@
 package software
 
 import (
-	"image"
-
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
@@ -84,45 +82,34 @@ func (r *Renderer) drawCustom(sc *scene.GPUScene, tgt *renderTarget, seq uint32,
 	if iw <= 0 || ih <= 0 {
 		return
 	}
-	pxScale, invIW, invIH, invScale, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/iw, 1.0/ih, 1.0/scale, tgt.originX
+	pxScale, invIW, invIH := scale/max(xf.InvScaleMax, 1e-4), 1.0/iw, 1.0/ih
 	in := gpu.CustomFragInput{
 		SizePx: [2]float32{iw * scale, ih * scale}, Color: it.Color0, U0: it.Param, U1: u1, U2: u2,
 		SampleTex0: s0.sampleNormalized, SampleTex1: s1.sampleNormalized, SampleTex2: s2.sampleNormalized, SampleTex3: s3.sampleNormalized,
 	}
 
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !okU {
-					continue
-				}
-				cov := float32(1)
-				if hasRadii {
-					cov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
-				} else if lx < it.Geom[0] || lx >= it.Geom[0]+iw || ly < it.Geom[1] || ly >= it.Geom[1]+ih {
-					cov = 0
-				}
-				cov *= clipCov
-				if cov <= 0 {
-					continue
-				}
-				in.LocalPx = [2]float32{(lx - it.Geom[0]) * scale, (ly - it.Geom[1]) * scale}
-				in.UV = [2]float32{(lx - it.Geom[0]) * invIW, (ly - it.Geom[1]) * invIH}
-				col := mat.SoftwareFrag(in)
-				dst := row[(px-ox)*4:]
-				sr, sg, sb, sa := clamp01(col[0]*cov), clamp01(col[1]*cov), clamp01(col[2]*cov), clamp01(col[3]*cov)
-				switch mat.BlendMode {
-				case gpu.MaterialBlendOpaque:
-					blendLerpPremul(dst, clamp01(col[0]), clamp01(col[1]), clamp01(col[2]), clamp01(col[3]), cov)
-				case gpu.MaterialBlendAdd:
-					dst[0], dst[1], dst[2], dst[3] = toUint8(clamp01(float32(dst[0])*inv255+sr)), toUint8(clamp01(float32(dst[1])*inv255+sg)), toUint8(clamp01(float32(dst[2])*inv255+sb)), toUint8(clamp01(float32(dst[3])*inv255+sa))
-				default:
-					blendOverPremul(dst, sr, sg, sb, sa)
-				}
-				tgt.depth[tgt.depthIndex(px, py)] = zB
-			}
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		cov := float32(1)
+		if hasRadii {
+			cov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
+		} else if lx < it.Geom[0] || lx >= it.Geom[0]+iw || ly < it.Geom[1] || ly >= it.Geom[1]+ih {
+			cov = 0
 		}
+		if cov *= clipCov; cov <= 0 {
+			return false
+		}
+		in.LocalPx = [2]float32{(lx - it.Geom[0]) * scale, (ly - it.Geom[1]) * scale}
+		in.UV = [2]float32{(lx - it.Geom[0]) * invIW, (ly - it.Geom[1]) * invIH}
+		col := mat.SoftwareFrag(in)
+		sr, sg, sb, sa := clamp01(col[0]*cov), clamp01(col[1]*cov), clamp01(col[2]*cov), clamp01(col[3]*cov)
+		switch mat.BlendMode {
+		case gpu.MaterialBlendOpaque:
+			blendLerpPremul(dst, clamp01(col[0]), clamp01(col[1]), clamp01(col[2]), clamp01(col[3]), cov)
+		case gpu.MaterialBlendAdd:
+			dst[0], dst[1], dst[2], dst[3] = toUint8(clamp01(float32(dst[0])*inv255+sr)), toUint8(clamp01(float32(dst[1])*inv255+sg)), toUint8(clamp01(float32(dst[2])*inv255+sb)), toUint8(clamp01(float32(dst[3])*inv255+sa))
+		default:
+			blendOverPremul(dst, sr, sg, sb, sa)
+		}
+		return true
 	})
 }

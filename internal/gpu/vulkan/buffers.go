@@ -53,25 +53,23 @@ type (
 		gen uint32
 	}
 	frameSlot struct {
-		cmdPool                                                                                          vkCommandPool
-		cmd                                                                                              vkCommandBuffer
-		submitVal, stageOff, uploadedEpoch, uploadedFrameSeq                                             uint64
-		uploadedStoreVer, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer                          uint64
-		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes int
-		uploadedStops                                                                                    int
-		sceneDS                                                                                          vkDescriptorSet
-		sceneDirty                                                                                       bool
-		stageBuf                                                                                         vkBufferMem
-		retiredStage                                                                                     []vkBufferMem
-		pendingExtRetires                                                                                []extRetireRec
-		copyRegion                                                                                       vkBufferCopy
-		items, bounds, xforms, clips, params, glyphInsts                                                 vkBufferMem
-		glyphMetrics, curveShapes, curveSegs, curveBands                                                 vkBufferMem
-		curveIndices, brushes, gradStops, dirtyRects                                                     vkBufferMem
-		spans, chunks, texSlotMap, texMetas, cullCounts                                                  vkBufferMem
-		cullOffsets, visAllIds, visOpqIds, indArgs                                                       vkBufferMem
-		texSlotClear                                                                                     []uint16
-		pools                                                                                            gpu.PoolSlotState
+		cmdPool                                          vkCommandPool
+		cmd                                              vkCommandBuffer
+		submitVal                                        uint64
+		stageOff                                         uint64
+		sceneDS                                          vkDescriptorSet
+		sceneDirty                                       bool
+		stageBuf                                         vkBufferMem
+		retiredStage                                     []vkBufferMem
+		pendingExtRetires                                []extRetireRec
+		copyRegion                                       vkBufferCopy
+		items, bounds, xforms, clips, params, glyphInsts vkBufferMem
+		glyphMetrics, curveShapes, curveSegs, curveBands vkBufferMem
+		curveIndices, brushes, gradStops, dirtyRects     vkBufferMem
+		spans, chunks, texSlotMap, texMetas, cullCounts  vkBufferMem
+		cullOffsets, visAllIds, visOpqIds, indArgs       vkBufferMem
+		texSlotClear                                     []uint16
+		upload                                           gpu.SceneSlotState
 	}
 )
 
@@ -181,7 +179,7 @@ func (s *frameSlot) ensureAllStatic(d *Device) {
 			b.ensureDevicePool(d, 64, u)
 		}
 		s.sceneDirty = true
-		s.pools.Invalidate()
+		s.upload.Invalidate()
 	}
 }
 

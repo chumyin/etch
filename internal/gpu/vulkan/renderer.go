@@ -4,6 +4,7 @@ package vulkan
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"sync/atomic"
 	"unsafe"
@@ -84,14 +85,7 @@ type (
 		lastCPUEncodeUS                                                                            float64
 		lastPresentNS                                                                              int64
 		timelineVal, exportVal, frameSeq                                                           atomic.Uint64
-		lastSnapGen, snapEpoch                                                                     uint64
-		patchRing                                                                                  [maxInFlight][]uint32
-		patchSeq                                                                                   [maxInFlight]uint64
-		dirtyItemRing                                                                              [maxInFlight][]scene.PoolRange
-		dirtyGlyphRing                                                                             [maxInFlight][]scene.PoolRange
-		slotStoreVer                                                                               [maxInFlight]uint64
-		slotFullDirty                                                                              [maxInFlight]bool
-		poolSync                                                                                   gpu.PoolSync
+		sceneUpload                                                                                gpu.SceneUploadTracker
 		swap                                                                                       vkSwapchainState
 		acquirer                                                                                   swapchainAcquirer
 		acqSems                                                                                    []vkSemaphore
@@ -121,7 +115,7 @@ type (
 		texMetasHost                                                                               [64]texMetaGPU
 		dirtyHost                                                                                  [][4]float32
 		activeDirtyBuf                                                                             []geom.RectF
-		dirtyPxRects                                                                               []vkRect2D
+		dirtyPxRects                                                                               []image.Rectangle
 		waitSems                                                                                   []waitSemRec
 		retiredPSOs                                                                                []retiredPSORec
 		spansHost                                                                                  []spanDescGPU
@@ -505,31 +499,12 @@ func (r *Renderer) ResetSession() {
 	r.needFullFrame = true
 	r.firstSent = false
 	r.offscreenRendered = false
-	r.lastSnapGen = 0
 	r.lastTexReg = nil
 	clear(r.swap.lastFrames)
+	r.sceneUpload.Reset()
 	for i := range r.slots {
-		r.slots[i].uploadedEpoch = 0
-		r.slots[i].uploadedFrameSeq = 0
-		r.slots[i].uploadedStoreVer = 0
-		r.slots[i].uploadedCurveVer = 0
-		r.slots[i].uploadedMetricVer = 0
-		r.slots[i].uploadedBrushVer = 0
-		r.slots[i].uploadedItems = 0
-		r.slots[i].uploadedBounds = 0
-		r.slots[i].uploadedGlyphs = 0
-		r.slots[i].uploadedGMetrics = 0
-		r.slots[i].uploadedCurves = 0
-		r.slots[i].uploadedBrushes = 0
-		r.slots[i].uploadedStops = 0
+		r.slots[i].upload.Invalidate()
 		r.slots[i].sceneDirty = true
-		r.slots[i].pools.Invalidate()
-		r.slotStoreVer[i] = 0
-		r.slotFullDirty[i] = false
-		r.patchSeq[i] = 0
-		r.patchRing[i] = r.patchRing[i][:0]
-		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
-		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
 		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
 			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
 			for _, k := range r.slots[i].texSlotClear {
@@ -539,7 +514,6 @@ func (r *Renderer) ResetSession() {
 		}
 	}
 	r.atlasSync.Reset()
-	r.poolSync.Reset()
 	for _, p := range [4]*vkTex{&r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
 		r.dev.destroyTexture(p)
 	}

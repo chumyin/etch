@@ -1,7 +1,6 @@
 package software
 
 import (
-	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -159,21 +158,16 @@ func (r *Renderer) drawBezier(sc *scene.GPUScene, tgt *renderTarget, it scene.It
 	lx0, ly0 := min(p0x, min(p1x, p2x))-pad, min(p0y, min(p1y, p2y))-pad
 	lx1, ly1 := max(p0x, max(p1x, p2x))+pad, max(p0y, max(p1y, p2y))+pad
 	bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(lx0), Y: float64(ly0), W: float64(lx1 - lx0), H: float64(ly1 - ly0)}, scale, tgt.rect())
-	pxScale, invScale, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !ok {
-					continue
-				}
-				if m := clamp01(0.5-(sdQuadBezierSoft(lx, ly, p0x, p0y, p1x, p1y, p2x, p2y)-halfW)*pxScale) * clipCov; m > 0 {
-					blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
-				}
-			}
+	if !r.intersectsDirty(tgt, bounds) {
+		return
+	}
+	pxScale := scale / max(xf.InvScaleMax, 1e-4)
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		if m := clamp01(0.5-(sdQuadBezierSoft(lx, ly, p0x, p0y, p1x, p1y, p2x, p2y)-halfW)*pxScale) * clipCov; m > 0 {
+			blendOverPremul(dst, col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+			return true
 		}
+		return false
 	})
 }
 
@@ -189,20 +183,18 @@ func (r *Renderer) drawCurve(sc *scene.GPUScene, tgt *renderTarget, it scene.Ite
 	}
 	pad, bbox := 1.5*xf.InvScaleMax, shape.BBox
 	bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(bbox[0] - pad), Y: float64(bbox[1] - pad), W: float64((bbox[2] - bbox[0]) + 2*pad), H: float64((bbox[3] - bbox[1]) + 2*pad)}, scale, tgt.rect())
-	pxScale, invScale, evenOdd, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, flags&scene.FlagCurveEvenOdd != 0, tgt.originX
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !ok || lx < bbox[0]-pad || lx > bbox[2]+pad || ly < bbox[1]-pad || ly > bbox[3]+pad {
-					continue
-				}
-				if m := evalCurveFillSoft(lx, ly, pxScale, evenOdd, shape, sc.CurveSegs, sc.CurveBands, sc.CurveIndices) * clipCov; m > 0 {
-					blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
-				}
-			}
+	if !r.intersectsDirty(tgt, bounds) {
+		return
+	}
+	pxScale, evenOdd := scale/max(xf.InvScaleMax, 1e-4), flags&scene.FlagCurveEvenOdd != 0
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		if lx < bbox[0]-pad || lx > bbox[2]+pad || ly < bbox[1]-pad || ly > bbox[3]+pad {
+			return false
 		}
+		if m := evalCurveFillSoft(lx, ly, pxScale, evenOdd, shape, sc.CurveSegs, sc.CurveBands, sc.CurveIndices) * clipCov; m > 0 {
+			blendOverPremul(dst, col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+			return true
+		}
+		return false
 	})
 }

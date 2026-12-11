@@ -4,6 +4,7 @@ package d3d12
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"runtime"
@@ -71,56 +72,49 @@ type Renderer struct {
 	store                     *stagedUploadStore
 	lastTexReg                *gpu.TextureRegistry
 	atlasSync                 gpu.AtlasSync
-	poolSync                  gpu.PoolSync
+	sceneUpload               gpu.SceneUploadTracker
 	cpuCull                   scene.CPUDrawListBuilder
 	drawList                  scene.CPUDrawList
 
-	cl, cl4, cl7           uintptr
-	fence, sharedFence     uintptr
-	sharedFenceHandle      uintptr
-	fenceSeq, frameSeq     atomic.Uint64
-	pendingExportSigVal    uint64
-	lastSnapGen, snapEpoch uint64
-	patchRing              [maxInFlight][]uint32
-	patchSeq               [maxInFlight]uint64
-	dirtyItemRing          [maxInFlight][]scene.PoolRange
-	dirtyGlyphRing         [maxInFlight][]scene.PoolRange
-	slotStoreVer           [maxInFlight]uint64
-	slotFullDirty          [maxInFlight]bool
-	slots                  [maxInFlight]frameSlot
-	curSlot                int
-	pixelFmt               uint32
-	width, height          int
-	scale                  float32
-	needFullFrame          bool
-	offscreenRendered      bool
-	firstSent              bool
-	motionActive           bool
-	hasPendingSubmit       bool
-	hasCustomItems         bool
-	scratchCleared         bool
-	mainPassOpen           bool
-	lastCBV                uint64
-	lastSlotHeapBase       uint32
-	backdropCount          uint32
-	nextTexIdx             int
-	nextMetaIdx            int
-	boundTexs              [maxBoundTextures]uint32
-	texMetasHost           [64]texMetaGPU
-	texTableHost           [maxTexTableSlots]uint32
-	targetPerGroup         []bool
-	targetROI              []geom.RectF
-	targetDst              []int32
-	activeDirtyBuf         []geom.RectF
-	dirtyPxRects           []d3d12Rect
-	waitFences             []waitFenceRec
-	retiredPSOs            []retiredPSORec
-	spansHost              []spanDescGPU
-	chunksHost             []spanChunkGPU
-	dirtyHost              [][4]float32
-	lastCPUEncodeUS        float64
-	lastGPUDurationUS      float64
-	residency              gpu.ResidencyTier
+	cl, cl4, cl7        uintptr
+	fence, sharedFence  uintptr
+	sharedFenceHandle   uintptr
+	fenceSeq, frameSeq  atomic.Uint64
+	pendingExportSigVal uint64
+	slots               [maxInFlight]frameSlot
+	curSlot             int
+	pixelFmt            uint32
+	width, height       int
+	scale               float32
+	needFullFrame       bool
+	offscreenRendered   bool
+	firstSent           bool
+	motionActive        bool
+	hasPendingSubmit    bool
+	hasCustomItems      bool
+	scratchCleared      bool
+	mainPassOpen        bool
+	lastCBV             uint64
+	lastSlotHeapBase    uint32
+	backdropCount       uint32
+	nextTexIdx          int
+	nextMetaIdx         int
+	boundTexs           [maxBoundTextures]uint32
+	texMetasHost        [64]texMetaGPU
+	texTableHost        [maxTexTableSlots]uint32
+	targetPerGroup      []bool
+	targetROI           []geom.RectF
+	targetDst           []int32
+	activeDirtyBuf      []geom.RectF
+	dirtyPxRects        []image.Rectangle
+	waitFences          []waitFenceRec
+	retiredPSOs         []retiredPSORec
+	spansHost           []spanDescGPU
+	chunksHost          []spanChunkGPU
+	dirtyHost           [][4]float32
+	lastCPUEncodeUS     float64
+	lastGPUDurationUS   float64
+	residency           gpu.ResidencyTier
 }
 
 func NewHostRenderer(host driver.RenderHost) (*Renderer, error) { return NewRenderer(nil, host) }
@@ -520,25 +514,12 @@ func (r *Renderer) ResetSession() {
 	r.needFullFrame = true
 	r.firstSent = false
 	r.offscreenRendered = false
-	r.lastSnapGen = 0
 	r.lastTexReg = nil
 	r.seenGen = [swapBufferCount]uint64{}
 	r.seenSeq = [swapBufferCount]uint64{}
+	r.sceneUpload.Reset()
 	for i := range r.slots {
-		r.slots[i].uploadedEpoch = 0
-		r.slots[i].uploadedFrameSeq = 0
-		r.slots[i].uploadedStoreVer = 0
-		r.slots[i].uploadedCurveVer = 0
-		r.slots[i].uploadedMetricVer = 0
-		r.slots[i].uploadedBrushVer = 0
-		r.slots[i].uploadedCounts = [7]int{}
-		r.slots[i].pools.Invalidate()
-		r.slotStoreVer[i] = 0
-		r.slotFullDirty[i] = false
-		r.patchSeq[i] = 0
-		r.patchRing[i] = r.patchRing[i][:0]
-		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
-		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
+		r.slots[i].upload.Invalidate()
 		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
 			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
 			for _, k := range r.slots[i].texSlotClear {
@@ -548,7 +529,6 @@ func (r *Renderer) ResetSession() {
 		}
 	}
 	r.atlasSync.Reset()
-	r.poolSync.Reset()
 	if r.store != nil {
 		r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
 		r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}

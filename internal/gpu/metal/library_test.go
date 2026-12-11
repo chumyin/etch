@@ -5,6 +5,8 @@ package metal
 import (
 	"testing"
 	"unsafe"
+
+	"github.com/ekesti/etch/gfx/gpu"
 )
 
 func TestMetalDeviceAndShaderLibraries(t *testing.T) {
@@ -34,6 +36,17 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 		t.Fatalf("expected libraryCompiledFromSource with ETCH_SHADER_SOURCE=1, got %v", modeSrc)
 	}
 	releaseObj(libSrc)
+
+	// 3. Portable AOT MSL custom shader with BT.2020 + bool YCbCr overloads.
+	aotSrc := gpu.BuildPortableCustomMSL(gpu.MaterialDesc{
+		Name:           "aot_yuv_parity",
+		PortableSource: "vec4 a = etch_sample_nv12(frag.uv, 2, false); vec4 b = etch_sample_i420(frag.uv, true, true); return (a + b) * 0.5;",
+	})
+	aotLib, err := compileLibraryFromSource(mtlDev, aotSrc)
+	if err != nil || aotLib == 0 {
+		t.Fatalf("compileLibraryFromSource(BuildPortableCustomMSL YCbCr) failed: err=%v", err)
+	}
+	releaseObj(aotLib)
 }
 
 func TestPuregoStructABIAroundTextureAndBlit(t *testing.T) {

@@ -99,7 +99,7 @@ func itemPixelBounds(it scene.Item, xf scene.TransformGPU, padLocal, scale float
 func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, zB, scale float32) {
 	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
 	fill, bw := resolveItemColor(it, flags, paramID, sc.Params), max(it.Param[0], 0)
-	if bounds.Empty() || (fill[3] <= 0 && bw <= 0) {
+	if !r.intersectsDirty(tgt, bounds) || (fill[3] <= 0 && bw <= 0) {
 		return
 	}
 	var border [4]float32
@@ -108,41 +108,31 @@ func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item
 		ba := scene.UnpackBorderAlpha(aux, fill[3], max(it.Param[1], max(it.Param[2], it.Param[3])))
 		border = [4]float32{it.Param[1], it.Param[2], it.Param[3], ba}
 	}
-	dashed, pxScale, invScale, ox := flags&scene.FlagBorderDashed != 0, scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
+	dashed, pxScale := flags&scene.FlagBorderDashed != 0, scale/max(xf.InvScaleMax, 1e-4)
 	cx, cy := it.Geom[0]+it.Geom[2]*0.5, it.Geom[1]+it.Geom[3]*0.5
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !ok {
-					continue
-				}
-				d := evalItemBoxSDF(it, flags, lx, ly)
-				outerCov := clamp01(0.5 - d*pxScale)
-				if outerCov <= 0 {
-					continue
-				}
-				sr, sg, sb, sa := fill[0]*outerCov, fill[1]*outerCov, fill[2]*outerCov, fill[3]*outerCov
-				if bw > 0 {
-					innerCov := clamp01(0.5 - (d+bw)*pxScale)
-					bc := border
-					if dashed && math.Sin(float64(((lx-cx)+(ly-cy))*0.45)) < 0 {
-						bc = [4]float32{}
-					}
-					invB := 1.0 - bc[3]
-					bOverBg0 := bc[0] + fill[0]*invB
-					bOverBg1 := bc[1] + fill[1]*invB
-					bOverBg2 := bc[2] + fill[2]*invB
-					bOverBg3 := bc[3] + fill[3]*invB
-					invIn := 1.0 - innerCov
-					sr, sg, sb, sa = (bOverBg0*invIn+fill[0]*innerCov)*outerCov, (bOverBg1*invIn+fill[1]*innerCov)*outerCov, (bOverBg2*invIn+fill[2]*innerCov)*outerCov, (bOverBg3*invIn+fill[3]*innerCov)*outerCov
-				}
-				if sr, sg, sb, sa = sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
-					blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
-				}
-			}
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		d := evalItemBoxSDF(it, flags, lx, ly)
+		outerCov := clamp01(0.5 - d*pxScale)
+		if outerCov <= 0 {
+			return false
 		}
+		sr, sg, sb, sa := fill[0]*outerCov, fill[1]*outerCov, fill[2]*outerCov, fill[3]*outerCov
+		if bw > 0 {
+			innerCov := clamp01(0.5 - (d+bw)*pxScale)
+			bc := border
+			if dashed && math.Sin(float64(((lx-cx)+(ly-cy))*0.45)) < 0 {
+				bc = [4]float32{}
+			}
+			invB, invIn := 1.0-bc[3], 1.0-innerCov
+			sr = ((bc[0]+fill[0]*invB)*invIn + fill[0]*innerCov) * outerCov
+			sg = ((bc[1]+fill[1]*invB)*invIn + fill[1]*innerCov) * outerCov
+			sb = ((bc[2]+fill[2]*invB)*invIn + fill[2]*innerCov) * outerCov
+			sa = ((bc[3]+fill[3]*invB)*invIn + fill[3]*innerCov) * outerCov
+		}
+		if sr, sg, sb, sa = sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
+			blendOverPremul(dst, sr, sg, sb, sa)
+			return true
+		}
+		return false
 	})
 }

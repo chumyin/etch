@@ -252,12 +252,10 @@ func (r *cbvRing) destroy() {
 }
 
 type frameSlot struct {
-	alloc                                                                   uintptr
-	fenceVal                                                                uint64
-	uploadedEpoch, uploadedFrameSeq                                         uint64
-	uploadedStoreVer, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer uint64
-	uploadedCounts                                                          [7]int
-	cbv                                                                     cbvRing
+	alloc    uintptr
+	fenceVal uint64
+	upload   gpu.SceneSlotState
+	cbv      cbvRing
 
 	items, bounds, xforms, clips, params, glyphInsts, glyphMetrics gpuBuf
 	curveShapes, curveSegs, curveBands, curveIndices               gpuBuf
@@ -265,7 +263,6 @@ type frameSlot struct {
 	texSlotMap, texMetas, texTable                                 gpuBuf
 	cullCounts, cullOffsets, visAllIds, visOpqIds, indArgs         gpuBuf
 	texSlotClear                                                   []uint16
-	pools                                                          gpu.PoolSlotState
 }
 
 func (s *frameSlot) allBufs() [24]*gpuBuf {
@@ -309,7 +306,7 @@ func (s *frameSlot) ensureAllStatic(dev uintptr) {
 		if b.res == 0 {
 			b.ensure(dev, 256, strides[i])
 			b.elemCount = 1
-			s.pools.Invalidate()
+			s.upload.Invalidate()
 		}
 	}
 	if s.texSlotMap.capBytes < 65536*2 {

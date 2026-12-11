@@ -1,7 +1,6 @@
 package software
 
 import (
-	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -229,44 +228,36 @@ func (r *Renderer) rasterizeGlyphRect(
 	if pg.BPP == 4 {
 		ch = 3
 	}
-	invScale, invGW, invGH, ox := 1.0/scale, 1.0/gw, 1.0/gh, tgt.originX
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, clipIdx, zB, px, py, invScale, scale)
-				if !okU {
-					continue
-				}
-				rx, ry := (lx-gx)*invGW, (ly-gy)*invGH
-				if rx < 0 || rx > 1 || ry < 0 || ry > 1 {
-					continue
-				}
-				su, sv := u0+rx*uw, v0+ry*vh
-				var sr, sg, sbC, sa float32
-				if isEmoji && pg.BPP == 4 {
-					if nearest {
-						sr, sg, sbC, sa = sampleRGBA8Nearest(pix, pStride, sb, su, sv)
-					} else {
-						sr, sg, sbC, sa = sampleRGBA8Box(pix, pStride, sb, su, sv)
-					}
-					a := ink[3] * clipCov
-					sr, sg, sbC, sa = sr*a, sg*a, sbC*a, sa*a
-				} else {
-					cov := sampleChannelBox(pix, pStride, pg.BPP, ch, sb, su, sv, nearest)
-					if cov <= 0 {
-						continue
-					}
-					// Unified stem-darkening grayscale curve (ADR-006 / Exp E2 / VK-5).
-					m := float32(math.Pow(float64(cov), 0.84)) * clipCov
-					sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
-				}
-				if sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
-					blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
-				}
-			}
+	invGW, invGH := 1.0/gw, 1.0/gh
+	r.rasterizeItemPixels(sc, tgt, xf, clipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		rx, ry := (lx-gx)*invGW, (ly-gy)*invGH
+		if rx < 0 || rx > 1 || ry < 0 || ry > 1 {
+			return false
 		}
+		su, sv := u0+rx*uw, v0+ry*vh
+		var sr, sg, sbC, sa float32
+		if isEmoji && pg.BPP == 4 {
+			if nearest {
+				sr, sg, sbC, sa = sampleRGBA8Nearest(pix, pStride, sb, su, sv)
+			} else {
+				sr, sg, sbC, sa = sampleRGBA8Box(pix, pStride, sb, su, sv)
+			}
+			a := ink[3] * clipCov
+			sr, sg, sbC, sa = sr*a, sg*a, sbC*a, sa*a
+		} else {
+			cov := sampleChannelBox(pix, pStride, pg.BPP, ch, sb, su, sv, nearest)
+			if cov <= 0 {
+				return false
+			}
+			// Unified stem-darkening grayscale curve (ADR-006 / Exp E2 / VK-5).
+			m := float32(math.Pow(float64(cov), 0.84)) * clipCov
+			sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
+		}
+		if sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
+			blendOverPremul(dst, sr, sg, sbC, sa)
+			return true
+		}
+		return false
 	})
 }
 
@@ -347,31 +338,23 @@ func (r *Renderer) drawImage(sc *scene.GPUScene, tgt *renderTarget, it scene.Ite
 		return
 	}
 	hasSDF := it.Extra0 != 0 || flags&(scene.FlagRadii4Packed|scene.FlagSquircle|scene.FlagBevel) != 0
-	pxScale, invScale, invW, invH, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, 1.0/max(it.Geom[2], 1e-6), 1.0/max(it.Geom[3], 1e-6), tgt.originX
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !okU {
-					continue
-				}
-				edgeCov := float32(1)
-				if hasSDF {
-					edgeCov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
-				} else if lx < it.Geom[0] || lx >= it.Geom[0]+it.Geom[2] || ly < it.Geom[1] || ly >= it.Geom[1]+it.Geom[3] {
-					edgeCov = 0
-				}
-				if edgeCov <= 0 {
-					continue
-				}
-				c := samp.sampleNormalized((lx-it.Geom[0])*invW, (ly-it.Geom[1])*invH)
-				m := edgeCov * clipCov
-				if sr, sg, sbC, sa := c[0]*tint[0]*m, c[1]*tint[1]*m, c[2]*tint[2]*m, c[3]*tint[3]*m; sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
-					blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
-				}
-			}
+	pxScale, invW, invH := scale/max(xf.InvScaleMax, 1e-4), 1.0/max(it.Geom[2], 1e-6), 1.0/max(it.Geom[3], 1e-6)
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		edgeCov := float32(1)
+		if hasSDF {
+			edgeCov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
+		} else if lx < it.Geom[0] || lx >= it.Geom[0]+it.Geom[2] || ly < it.Geom[1] || ly >= it.Geom[1]+it.Geom[3] {
+			edgeCov = 0
 		}
+		if edgeCov <= 0 {
+			return false
+		}
+		c := samp.sampleNormalized((lx-it.Geom[0])*invW, (ly-it.Geom[1])*invH)
+		m := edgeCov * clipCov
+		if sr, sg, sbC, sa := c[0]*tint[0]*m, c[1]*tint[1]*m, c[2]*tint[2]*m, c[3]*tint[3]*m; sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
+			blendOverPremul(dst, sr, sg, sbC, sa)
+			return true
+		}
+		return false
 	})
 }

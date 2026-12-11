@@ -78,3 +78,12 @@ float eval_mask_cov(vec4 m, uint maskMode) {
     if (maskMode == MASK_INVERTED_ALPHA) return 1.0 - m.a;
     return 1.0;
 }
+
+vec4 sample_rect_clamped(texture2D tex, sampler samp, vec4 rect, vec2 px) {
+    vec2 sz = max(vec2(textureSize(tex, 0)), vec2(1.0));
+    vec2 rMin = (rect.z > 0.0 && rect.w > 0.0) ? rect.xy : vec2(0.0);
+    vec2 rMax = (rect.z > 0.0 && rect.w > 0.0) ? (rect.xy + rect.zw) : sz;
+    vec2 mn = (rMin + 0.5) / sz;
+    vec2 mx = max((rMax - 0.5) / sz, mn);
+    return texture(sampler2D(tex, samp), clamp(px / sz, mn, mx));
+}

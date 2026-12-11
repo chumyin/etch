@@ -56,14 +56,12 @@ type (
 		Pad0                              uint32
 	}
 	frameSlot struct {
-		cmd, fence, computeFence                                                                                                                     id
-		uploadedEpoch, uploadedFrameSeq, uploadedStoreVersion, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer                                  uint64
-		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops                              int
-		poolState                                                                                                                                    gpu.PoolSlotState
-		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices                             umaBuffer
-		brushes, gradStops, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds                                      umaBuffer
-		visOpqIds, indArgs, texTable                                                                                                                 umaBuffer
-		texSlotClear                                                                                                                                 []uint16
+		cmd, fence, computeFence                                                                                         id
+		upload                                                                                                           gpu.SceneSlotState
+		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
+		brushes, gradStops, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds          umaBuffer
+		visOpqIds, indArgs, texTable                                                                                     umaBuffer
+		texSlotClear                                                                                                     []uint16
 	}
 )
 

@@ -3,6 +3,7 @@
 package metal
 
 import (
+	"image"
 	"math"
 	"runtime"
 	"time"
@@ -158,46 +159,15 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.tbdrForcePrivate, r.mainPassStore = tbdrNeedPrivate, mainNeedStore || tbdrNeedPrivate
 
 	var activeDirty []geom.RectF
+	var dirtyPx []image.Rectangle
 	partialDirty := false
 	if canPartial && len(sc.DirtyRects) > 0 && !r.needFullFrame && tbdrAtts == 0 {
-		r.activeDirtyBuf = append(r.activeDirtyBuf[:0], sc.DirtyRects...)
-		partialOK := true
-		for i := range sc.LayerOps {
-			op := sc.LayerOps[i]
-			if op.Kind == scene.LayerOpExport && !op.ExportOnly {
-				partialOK = false
-				break
-			}
-			pad := float64(op.EffectPad)
-			if op.BlurRadius > 0 {
-				pad = max(pad, math.Ceil(float64(op.BlurRadius)*3))
-			}
-			b := geom.RectF{X: max(op.Bounds.X-pad, 0), Y: max(op.Bounds.Y-pad, 0), W: min(op.Bounds.X+op.Bounds.W+pad, float64(vpW)) - max(op.Bounds.X-pad, 0), H: min(op.Bounds.Y+op.Bounds.H+pad, float64(vpH)) - max(op.Bounds.Y-pad, 0)}
-			if b.W <= 0 || b.H <= 0 {
-				continue
-			}
-			for j := range r.activeDirtyBuf {
-				dr := &r.activeDirtyBuf[j]
-				if dr.X < b.X+b.W && dr.X+dr.W > b.X && dr.Y < b.Y+b.H && dr.Y+dr.H > b.Y {
-					x0, y0 := min(dr.X, b.X), min(dr.Y, b.Y)
-					x1, y1 := max(dr.X+dr.W, b.X+b.W), max(dr.Y+dr.H, b.Y+b.H)
-					*dr = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-				}
-			}
+		r.activeDirtyBuf, r.dirtyPxRects, partialDirty = gpu.ResolveActiveDirtyRects(sc, vpW, vpH, scale, r.width, r.height, r.activeDirtyBuf, r.dirtyPxRects)
+		if partialDirty {
+			activeDirty, dirtyPx = r.activeDirtyBuf, r.dirtyPxRects
 		}
-		if partialOK {
-			r.activeDirtyBuf = mergeDirtyRects(r.activeDirtyBuf, scale, r.width, r.height)
-			if len(r.activeDirtyBuf) > 0 {
-				var areaSum float64
-				for _, dr := range r.activeDirtyBuf {
-					areaSum += dr.W * dr.H
-				}
-				if areaSum < float64(vpW)*float64(vpH)*0.55 {
-					partialDirty = true
-					activeDirty = r.activeDirtyBuf
-				}
-			}
-		}
+	} else {
+		r.activeDirtyBuf, r.dirtyPxRects = r.activeDirtyBuf[:0], r.dirtyPxRects[:0]
 	}
 	r.uploadScenePools(sc, activeDirty, slot, seq, &stats)
 	useCPU, nItems, nSpans, dirtyCount := plan.CullMode == scene.CullCPU || r.hasCustomItems, uint32(len(sc.Items)), uint32(len(sc.Spans)), uint32(len(activeDirty))
@@ -242,7 +212,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		case gpu.RDGPassComputeROIBlur:
 			if hasTgt && (p.SecondaryTargetIdx < 0 || (int(p.SecondaryTargetIdx) < len(plan.Targets) && plan.Targets[p.SecondaryTargetIdx].Memoryless)) {
-				r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, activeDirty, vpW, vpH, partialDirty, &stats)
+				r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, dirtyPx, vpW, vpH, partialDirty, &stats)
 			}
 			r.closeMainRE(true)
 			ce := msg0(cmd, selComputeCommandEncoder)
@@ -277,7 +247,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				i = r.renderScratchBatch(cmd, plan, i, sc, useCPU, slot, psos.unifiedNoDepth, vpW, vpH, scale, &stats, res)
 				continue
 			}
-			re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, activeDirty, vpW, vpH, partialDirty, &stats)
+			re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, dirtyPx, vpW, vpH, partialDirty, &stats)
 			ezPSO, uniPSO := psos.earlyZ1, psos.unified1
 			attIdx := 0
 			if tbdrTier >= 0 {
@@ -295,11 +265,11 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				numAtts = tbdrSpec[tbdrTier].numAtts
 			}
 			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount, SceneFlags: sceneFlags}
-			r.encodeSpanRange(cmd, targetTex, tbdrAtts, dLoad, clearPSO, re, sc, useCPU, p, slot, psos, uniPSO, ezPSO, numAtts, attIdx, activeDirty, &stats, res)
+			r.encodeSpanRange(cmd, targetTex, tbdrAtts, dLoad, clearPSO, re, sc, useCPU, p, slot, psos, uniPSO, ezPSO, numAtts, attIdx, dirtyPx, &stats, res)
 		}
 	}
 	if !r.mainOpened {
-		r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, activeDirty, vpW, vpH, partialDirty, &stats)
+		r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, dirtyPx, vpW, vpH, partialDirty, &stats)
 	}
 	r.closeMainRE(false)
 	if res.Textures != nil {
@@ -345,7 +315,7 @@ func (r *Renderer) closeMainRE(sig bool) {
 	msg0(r.mainRE, selEndEncoding)
 	r.mainRE = 0
 }
-func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int, clearPSO id, dLoad uint64, sc *scene.GPUScene, dirtyRects []geom.RectF, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats) id {
+func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int, clearPSO id, dLoad uint64, sc *scene.GPUScene, dirtyRects []image.Rectangle, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats) id {
 	if r.mainRE != 0 {
 		return r.mainRE
 	}
@@ -373,61 +343,21 @@ func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int
 	}
 	return r.mainRE
 }
-func scissorPxBounds(dr geom.RectF, scale float32, maxW, maxH int) (x0, y0, x1, y1 int, ok bool) {
-	x0, y0 = max(int(math.Floor(dr.X*float64(scale))), 0), max(int(math.Floor(dr.Y*float64(scale))), 0)
-	x1, y1 = min(int(math.Ceil((dr.X+dr.W)*float64(scale))), maxW), min(int(math.Ceil((dr.Y+dr.H)*float64(scale))), maxH)
-	return x0, y0, x1, y1, x1 > x0 && y1 > y0
-}
 func setScissorBounds(enc id, x0, y0, x1, y1 int) {
 	if x1 > x0 && y1 > y0 {
 		setScissor(enc, mtlScissorRect{uint64(x0), uint64(y0), uint64(x1 - x0), uint64(y1 - y0)})
 	}
 }
-func mergeDirtyRects(rects []geom.RectF, scale float32, maxW, maxH int) []geom.RectF {
-	if scale <= 0 {
-		scale = 1
-	}
-	n := 0
-	for _, dr := range rects {
-		if _, _, _, _, ok := scissorPxBounds(dr, scale, maxW, maxH); ok {
-			rects[n] = dr
-			n++
-		}
-	}
-	rects = rects[:n]
-	merged := true
-	for merged {
-		merged = false
-		for i := 0; i < len(rects); i++ {
-			ax0, ay0, ax1, ay1, _ := scissorPxBounds(rects[i], scale, maxW, maxH)
-			for j := i + 1; j < len(rects); j++ {
-				bx0, by0, bx1, by1, _ := scissorPxBounds(rects[j], scale, maxW, maxH)
-				if ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0 {
-					a, b := rects[i], rects[j]
-					ux0, uy0 := min(a.X, b.X), min(a.Y, b.Y)
-					ux1, uy1 := max(a.X+a.W, b.X+b.W), max(a.Y+a.H, b.Y+b.H)
-					rects[i] = geom.RectF{X: ux0, Y: uy0, W: ux1 - ux0, H: uy1 - uy0}
-					rects[j] = rects[len(rects)-1]
-					rects = rects[:len(rects)-1]
-					ax0, ay0, ax1, ay1, _ = scissorPxBounds(rects[i], scale, maxW, maxH)
-					merged = true
-					j--
-				}
-			}
-		}
-	}
-	return rects
-}
-func (r *Renderer) clearDirtyRects(re, clearPSO id, sc *scene.GPUScene, dirtyRects []geom.RectF, vpW, vpH float32, stats *gpu.FrameStats) {
+func (r *Renderer) clearDirtyRects(re, clearPSO id, sc *scene.GPUScene, dirtyRects []image.Rectangle, vpW, vpH float32, stats *gpu.FrameStats) {
 	if clearPSO == 0 || len(dirtyRects) == 0 {
 		return
 	}
 	scale := posOr(sc.Scale, max(r.scale, 1))
 	clearVPW, clearVPH := float32(r.width)/scale, float32(r.height)/scale
 	bound := false
-	for _, dr := range dirtyRects {
-		x0, y0, x1, y1, ok := scissorPxBounds(dr, scale, r.width, r.height)
-		if !ok {
+	for _, rc := range dirtyRects {
+		x0, y0, x1, y1 := rc.Min.X, rc.Min.Y, rc.Max.X, rc.Max.Y
+		if x1 <= x0 || y1 <= y0 {
 			continue
 		}
 		if !bound {
@@ -775,233 +705,80 @@ func uploadTrackedPool[T any](d id, rs *residencySet, ps *gpu.PoolSync, st *gpu.
 	}
 	return bytes
 }
+func patchItemsAndBounds(slot *frameSlot, sc *scene.GPUScene, patchSlots []uint32) uint64 {
+	var uploaded uint64
+	for _, idx := range patchSlots {
+		i := int(idx)
+		if i < len(sc.Items) && slot.items.ptr != nil {
+			unsafe.Slice((*scene.Item)(slot.items.ptr), len(sc.Items))[i] = sc.Items[i]
+			uploaded += uint64(unsafe.Sizeof(scene.Item{}))
+		}
+		if i < len(sc.Bounds) && slot.bounds.ptr != nil {
+			unsafe.Slice((*scene.CullBounds)(slot.bounds.ptr), len(sc.Bounds))[i] = sc.Bounds[i]
+			uploaded += uint64(unsafe.Sizeof(scene.CullBounds{}))
+		}
+	}
+	return uploaded
+}
 func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF, slot *frameSlot, seq uint64, stats *gpu.FrameStats) {
 	d, rs := r.dev.mtlDev, r.resSet
-	r.dirtyHost = r.dirtyHost[:0]
-	for _, dr := range dirtyRects {
-		r.dirtyHost = append(r.dirtyHost, [4]float32{float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H)})
-	}
-	pr := r.patchRing[r.curSlot][:0]
-	for i := range sc.Patches {
-		pr = append(pr, sc.Patches[i].Slot)
-	}
-	r.patchRing[r.curSlot] = pr
-	r.patchSeq[r.curSlot] = seq
-	r.dirtyItemRing[r.curSlot] = append(r.dirtyItemRing[r.curSlot][:0], sc.DirtyItemRanges...)
-	r.dirtyGlyphRing[r.curSlot] = append(r.dirtyGlyphRing[r.curSlot][:0], sc.DirtyGlyphRanges...)
-	r.slotStoreVer[r.curSlot] = sc.StoreVersion
-	r.slotFullDirty[r.curSlot] = sc.FullPoolDirty
-	r.poolSync.Record(sc)
-
-	if sc.SnapGen != 0 && sc.SnapGen != r.lastSnapGen {
-		r.lastSnapGen = sc.SnapGen
-		r.snapEpoch++
-	}
-	curveCount := len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices)
+	r.dirtyHost = gpu.PackDirtyRectsF32(r.dirtyHost, dirtyRects)
 	bufFits := func(b *umaBuffer, n int, elemBytes uint64) bool {
-		if n == 0 {
-			return true
-		}
-		return b.buf != 0 && !b.volatile && b.ptr != nil && uint64(n)*elemBytes <= b.capBytes
+		return n == 0 || (b.buf != 0 && !b.volatile && b.ptr != nil && uint64(n)*elemBytes <= b.capBytes)
 	}
-	baseFits := bufFits(&slot.items, len(sc.Items), uint64(unsafe.Sizeof(scene.Item{}))) &&
-		bufFits(&slot.bounds, len(sc.Bounds), uint64(unsafe.Sizeof(scene.CullBounds{}))) &&
-		bufFits(&slot.glyphInsts, len(sc.Glyphs), uint64(unsafe.Sizeof(scene.GlyphInst{})))
-	needFullForVer := sc.FullPoolDirty
-	if !needFullForVer {
-		for k := range maxInFlight {
-			if r.slotFullDirty[k] && (r.slotStoreVer[k] > slot.uploadedStoreVersion || r.patchSeq[k] > slot.uploadedFrameSeq) {
-				needFullForVer = true
-				break
-			}
-		}
+	fits := gpu.SceneSlotFits{
+		BaseOK: bufFits(&slot.items, len(sc.Items), uint64(unsafe.Sizeof(scene.Item{}))) &&
+			bufFits(&slot.bounds, len(sc.Bounds), uint64(unsafe.Sizeof(scene.CullBounds{}))) &&
+			bufFits(&slot.glyphInsts, len(sc.Glyphs), uint64(unsafe.Sizeof(scene.GlyphInst{}))),
+		BrushesOK: bufFits(&slot.brushes, len(sc.Brushes), uint64(unsafe.Sizeof(scene.BrushGPU{}))) &&
+			bufFits(&slot.gradStops, len(sc.GradStops), uint64(unsafe.Sizeof(scene.GradientStopGPU{}))),
+		CurvesOK: bufFits(&slot.curveShapes, len(sc.CurveShapes), uint64(unsafe.Sizeof(scene.CurveShapeGPU{}))) &&
+			bufFits(&slot.curveSegs, len(sc.CurveSegs), uint64(unsafe.Sizeof(scene.CurveSegGPU{}))) &&
+			bufFits(&slot.curveBands, len(sc.CurveBands), uint64(unsafe.Sizeof(scene.CurveBandGPU{}))) &&
+			bufFits(&slot.curveIndices, len(sc.CurveIndices), 4),
+		MetricsOK:     bufFits(&slot.glyphMetrics, len(sc.GlyphMetrics), uint64(unsafe.Sizeof(scene.GlyphMetric{}))),
+		MetricsPrevOK: bufFits(&slot.glyphMetrics, slot.upload.UploadedGlyphMetrics(), uint64(unsafe.Sizeof(scene.GlyphMetric{}))),
 	}
-	storeSynced := sc.StoreVersion != 0 &&
-		!needFullForVer &&
-		slot.uploadedStoreVersion != 0 &&
-		sc.StoreVersion >= slot.uploadedStoreVersion &&
-		sc.StoreVersion-slot.uploadedStoreVersion <= maxInFlight &&
-		seq > slot.uploadedFrameSeq &&
-		seq-slot.uploadedFrameSeq <= maxInFlight &&
-		baseFits &&
-		len(sc.Items) >= slot.uploadedItems &&
-		len(sc.Bounds) >= slot.uploadedBounds &&
-		len(sc.Glyphs) >= slot.uploadedGlyphs &&
-		(len(sc.Items) == 0 || (slot.items.buf != 0 && !slot.items.volatile))
-	sameSnap := !storeSynced &&
-		sc.StoreVersion == 0 &&
-		sc.SnapGen != 0 &&
-		!needFullForVer &&
-		slot.uploadedEpoch == r.snapEpoch &&
-		seq > slot.uploadedFrameSeq &&
-		seq-slot.uploadedFrameSeq <= maxInFlight &&
-		baseFits &&
-		len(sc.Items) == slot.uploadedItems &&
-		len(sc.Bounds) == slot.uploadedBounds &&
-		len(sc.Glyphs) == slot.uploadedGlyphs &&
-		len(sc.GlyphMetrics) == slot.uploadedGMetrics &&
-		len(sc.Brushes) == slot.uploadedBrushes &&
-		len(sc.GradStops) == slot.uploadedStops &&
-		curveCount == slot.uploadedCurves &&
-		bufFits(&slot.glyphMetrics, len(sc.GlyphMetrics), uint64(unsafe.Sizeof(scene.GlyphMetric{}))) &&
-		bufFits(&slot.brushes, len(sc.Brushes), uint64(unsafe.Sizeof(scene.BrushGPU{}))) &&
-		bufFits(&slot.gradStops, len(sc.GradStops), uint64(unsafe.Sizeof(scene.GradientStopGPU{}))) &&
-		bufFits(&slot.curveShapes, len(sc.CurveShapes), uint64(unsafe.Sizeof(scene.CurveShapeGPU{}))) &&
-		bufFits(&slot.curveSegs, len(sc.CurveSegs), uint64(unsafe.Sizeof(scene.CurveSegGPU{}))) &&
-		bufFits(&slot.curveBands, len(sc.CurveBands), uint64(unsafe.Sizeof(scene.CurveBandGPU{}))) &&
-		bufFits(&slot.curveIndices, len(sc.CurveIndices), 4) &&
-		(sc.CurveVersion == 0 || sc.CurveVersion == slot.uploadedCurveVer) &&
-		(sc.MetricVersion == 0 || sc.MetricVersion == slot.uploadedMetricVer) &&
-		(sc.BrushVersion == 0 || sc.BrushVersion == slot.uploadedBrushVer)
-
+	plan := r.sceneUpload.Plan(r.curSlot, maxInFlight, &slot.upload, sc, seq, fits)
 	var uploaded uint64
-	if storeSynced {
-		maxItemEnd, maxGlyphEnd := slot.uploadedItems, slot.uploadedGlyphs
-		for k := range maxInFlight {
-			if r.slotStoreVer[k] > slot.uploadedStoreVersion || (r.patchSeq[k] > slot.uploadedFrameSeq && (len(r.dirtyItemRing[k]) > 0 || len(r.dirtyGlyphRing[k]) > 0)) {
-				for _, rg := range r.dirtyItemRing[k] {
-					uploaded += uploadRange(&slot.items, sc.Items, rg)
-					uploaded += uploadRange(&slot.bounds, sc.Bounds, rg)
-					if end := int(rg.Start + rg.Count); end > maxItemEnd {
-						maxItemEnd = end
-					}
-				}
-				for _, rg := range r.dirtyGlyphRing[k] {
-					uploaded += uploadRange(&slot.glyphInsts, sc.Glyphs, rg)
-					if end := int(rg.Start + rg.Count); end > maxGlyphEnd {
-						maxGlyphEnd = end
-					}
-				}
-			}
-			if r.patchSeq[k] > slot.uploadedFrameSeq {
-				for _, idx := range r.patchRing[k] {
-					i := int(idx)
-					if i < len(sc.Items) && slot.items.ptr != nil {
-						unsafe.Slice((*scene.Item)(slot.items.ptr), len(sc.Items))[i] = sc.Items[i]
-						uploaded += uint64(unsafe.Sizeof(scene.Item{}))
-					}
-					if i < len(sc.Bounds) && slot.bounds.ptr != nil {
-						unsafe.Slice((*scene.CullBounds)(slot.bounds.ptr), len(sc.Bounds))[i] = sc.Bounds[i]
-						uploaded += uint64(unsafe.Sizeof(scene.CullBounds{}))
-					}
-				}
-			}
+	switch plan.Mode {
+	case gpu.SceneUploadDelta:
+		for _, rg := range plan.ItemRanges {
+			uploaded += uploadRange(&slot.items, sc.Items, rg)
 		}
-		if len(sc.Items) > maxItemEnd {
-			tail := scene.PoolRange{Start: uint32(maxItemEnd), Count: uint32(len(sc.Items) - maxItemEnd)}
-			uploaded += uploadRange(&slot.items, sc.Items, tail)
+		for _, rg := range plan.BoundRanges {
+			uploaded += uploadRange(&slot.bounds, sc.Bounds, rg)
 		}
-		if len(sc.Bounds) > max(slot.uploadedBounds, maxItemEnd) {
-			st := max(slot.uploadedBounds, maxItemEnd)
-			uploaded += uploadRange(&slot.bounds, sc.Bounds, scene.PoolRange{Start: uint32(st), Count: uint32(len(sc.Bounds) - st)})
+		for _, rg := range plan.GlyphRanges {
+			uploaded += uploadRange(&slot.glyphInsts, sc.Glyphs, rg)
 		}
-		if len(sc.Glyphs) > maxGlyphEnd {
-			uploaded += uploadRange(&slot.glyphInsts, sc.Glyphs, scene.PoolRange{Start: uint32(maxGlyphEnd), Count: uint32(len(sc.Glyphs) - maxGlyphEnd)})
+		uploaded += patchItemsAndBounds(slot, sc, plan.PatchSlots)
+		if plan.BrushesFull {
+			uploaded += uploadSlice(d, rs, &slot.brushes, sc.Brushes) + uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
 		}
-		brushesDirty := (sc.BrushVersion != 0 && sc.BrushVersion != slot.uploadedBrushVer) ||
-			len(sc.Brushes) != slot.uploadedBrushes ||
-			len(sc.GradStops) != slot.uploadedStops ||
-			!bufFits(&slot.brushes, len(sc.Brushes), uint64(unsafe.Sizeof(scene.BrushGPU{}))) ||
-			!bufFits(&slot.gradStops, len(sc.GradStops), uint64(unsafe.Sizeof(scene.GradientStopGPU{})))
-		if brushesDirty {
-			uploaded += uploadSlice(d, rs, &slot.brushes, sc.Brushes) +
-				uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
+		if plan.CurvesFull {
+			uploaded += uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) + uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) +
+				uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) + uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices)
 		}
-		curvesDirty := (sc.CurveVersion != 0 && sc.CurveVersion != slot.uploadedCurveVer) ||
-			curveCount != slot.uploadedCurves ||
-			!bufFits(&slot.curveShapes, len(sc.CurveShapes), uint64(unsafe.Sizeof(scene.CurveShapeGPU{}))) ||
-			!bufFits(&slot.curveSegs, len(sc.CurveSegs), uint64(unsafe.Sizeof(scene.CurveSegGPU{}))) ||
-			!bufFits(&slot.curveBands, len(sc.CurveBands), uint64(unsafe.Sizeof(scene.CurveBandGPU{}))) ||
-			!bufFits(&slot.curveIndices, len(sc.CurveIndices), 4)
-		if curvesDirty {
-			uploaded += uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) +
-				uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) +
-				uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) +
-				uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices)
-		}
-		metricsFull := (sc.MetricVersion != 0 && sc.MetricVersion != slot.uploadedMetricVer) ||
-			len(sc.GlyphMetrics) < slot.uploadedGMetrics ||
-			!bufFits(&slot.glyphMetrics, slot.uploadedGMetrics, uint64(unsafe.Sizeof(scene.GlyphMetric{})))
-		if metricsFull {
+		if plan.MetricsFull {
 			uploaded += uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics)
-		} else if len(sc.GlyphMetrics) > slot.uploadedGMetrics {
-			start := uint32(slot.uploadedGMetrics)
-			cnt := uint32(len(sc.GlyphMetrics) - slot.uploadedGMetrics)
-			if bufFits(&slot.glyphMetrics, len(sc.GlyphMetrics), uint64(unsafe.Sizeof(scene.GlyphMetric{}))) {
-				uploaded += uploadRange(&slot.glyphMetrics, sc.GlyphMetrics, scene.PoolRange{Start: start, Count: cnt})
-			} else {
-				uploaded += uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics)
-			}
+		} else if plan.MetricsTail.Count > 0 {
+			uploaded += uploadRange(&slot.glyphMetrics, sc.GlyphMetrics, plan.MetricsTail)
 		}
-		slot.uploadedStoreVersion = sc.StoreVersion
-		slot.uploadedFrameSeq = seq
-		slot.uploadedCurveVer = sc.CurveVersion
-		slot.uploadedMetricVer = sc.MetricVersion
-		slot.uploadedBrushVer = sc.BrushVersion
-		slot.uploadedItems = len(sc.Items)
-		slot.uploadedBounds = len(sc.Bounds)
-		slot.uploadedGlyphs = len(sc.Glyphs)
-		slot.uploadedGMetrics = len(sc.GlyphMetrics)
-		slot.uploadedCurves = curveCount
-		slot.uploadedBrushes = len(sc.Brushes)
-		slot.uploadedStops = len(sc.GradStops)
-	} else if sameSnap {
-		// Catch this slot's shared Items and Bounds buffers up with any patches written since slot.uploadedFrameSeq.
-		for k := range maxInFlight {
-			if r.patchSeq[k] <= slot.uploadedFrameSeq {
-				continue
-			}
-			for _, idx := range r.patchRing[k] {
-				i := int(idx)
-				if i < len(sc.Items) && slot.items.ptr != nil {
-					unsafe.Slice((*scene.Item)(slot.items.ptr), len(sc.Items))[i] = sc.Items[i]
-					uploaded += uint64(unsafe.Sizeof(scene.Item{}))
-				}
-				if i < len(sc.Bounds) && slot.bounds.ptr != nil {
-					unsafe.Slice((*scene.CullBounds)(slot.bounds.ptr), len(sc.Bounds))[i] = sc.Bounds[i]
-					uploaded += uint64(unsafe.Sizeof(scene.CullBounds{}))
-				}
-			}
-		}
-		slot.uploadedFrameSeq = seq
-	} else {
-		uploaded += uploadSlice(d, rs, &slot.items, sc.Items) +
-			uploadSlice(d, rs, &slot.bounds, sc.Bounds) +
-			uploadSlice(d, rs, &slot.glyphInsts, sc.Glyphs) +
-			uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics) +
-			uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) +
-			uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) +
-			uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) +
-			uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices) +
-			uploadSlice(d, rs, &slot.brushes, sc.Brushes) +
-			uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
-		if sc.SnapGen != 0 || sc.StoreVersion != 0 {
-			slot.uploadedEpoch = r.snapEpoch
-			slot.uploadedFrameSeq = seq
-			slot.uploadedStoreVersion = sc.StoreVersion
-			slot.uploadedCurveVer = sc.CurveVersion
-			slot.uploadedMetricVer = sc.MetricVersion
-			slot.uploadedBrushVer = sc.BrushVersion
-			slot.uploadedItems = len(sc.Items)
-			slot.uploadedBounds = len(sc.Bounds)
-			slot.uploadedGlyphs = len(sc.Glyphs)
-			slot.uploadedGMetrics = len(sc.GlyphMetrics)
-			slot.uploadedCurves = curveCount
-			slot.uploadedBrushes = len(sc.Brushes)
-			slot.uploadedStops = len(sc.GradStops)
-		} else {
-			slot.uploadedEpoch = 0
-			slot.uploadedStoreVersion = 0
-			slot.uploadedCurveVer = 0
-			slot.uploadedMetricVer = 0
-			slot.uploadedBrushVer = 0
-		}
+	case gpu.SceneUploadPatchOnly:
+		uploaded += patchItemsAndBounds(slot, sc, plan.PatchSlots)
+	default:
+		uploaded += uploadSlice(d, rs, &slot.items, sc.Items) + uploadSlice(d, rs, &slot.bounds, sc.Bounds) +
+			uploadSlice(d, rs, &slot.glyphInsts, sc.Glyphs) + uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics) +
+			uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) + uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) +
+			uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) + uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices) +
+			uploadSlice(d, rs, &slot.brushes, sc.Brushes) + uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
 	}
-	uploaded += uploadTrackedPool(d, rs, &r.poolSync, &slot.poolState, sc, gpu.PoolSyncTransforms, &slot.xforms, sc.Transforms) +
-		uploadTrackedPool(d, rs, &r.poolSync, &slot.poolState, sc, gpu.PoolSyncClips, &slot.clips, sc.Clips) +
-		uploadTrackedPool(d, rs, &r.poolSync, &slot.poolState, sc, gpu.PoolSyncParams, &slot.params, sc.Params) +
+	uploaded += uploadTrackedPool(d, rs, &r.sceneUpload.Pools, &slot.upload.Pools, sc, gpu.PoolSyncTransforms, &slot.xforms, sc.Transforms) +
+		uploadTrackedPool(d, rs, &r.sceneUpload.Pools, &slot.upload.Pools, sc, gpu.PoolSyncClips, &slot.clips, sc.Clips) +
+		uploadTrackedPool(d, rs, &r.sceneUpload.Pools, &slot.upload.Pools, sc, gpu.PoolSyncParams, &slot.params, sc.Params) +
 		uploadSlice(d, rs, &slot.dirtyRects, r.dirtyHost)
-	r.poolSync.Commit(&slot.poolState, sc)
+	r.sceneUpload.Commit(&slot.upload, sc, seq, plan.Mode)
 	stats.UploadedBytes += uploaded
 }
 func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, dirtyRects []geom.RectF, useCPU bool, slot *frameSlot, nItems, nSpans uint32, vpW, vpH float32, stats *gpu.FrameStats) {
@@ -1389,7 +1166,7 @@ func drawSpanPass(enc, indBuf id, useCPU bool, cnt, base uint32, indOff int, sta
 	}
 	stats.Draws++
 }
-func (r *Renderer) encodeSpanRange(cmd, targetTex id, tbdrAtts int, dLoad uint64, clearPSO id, enc id, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, psos *corePSOs, uniPSO, ezPSO id, numAtts, activeAtt int, scissorRects []geom.RectF, stats *gpu.FrameStats, res gpu.Resources) {
+func (r *Renderer) encodeSpanRange(cmd, targetTex id, tbdrAtts int, dLoad uint64, clearPSO id, enc id, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, psos *corePSOs, uniPSO, ezPSO id, numAtts, activeAtt int, scissorRects []image.Rectangle, stats *gpu.FrameStats, res gpu.Resources) {
 	if !r.uniBound || r.lastUni != r.binds.uni {
 		r.bindSpanUniforms(enc)
 		r.uniBound, r.lastUni = true, r.binds.uni
@@ -1399,7 +1176,7 @@ func (r *Renderer) encodeSpanRange(cmd, targetTex id, tbdrAtts int, dLoad uint64
 		endSpan = 1
 	}
 	curEnc := enc
-	drawOne := func(activeDr *geom.RectF) {
+	drawOne := func(activeRc *image.Rectangle) {
 		dsPassB := r.dev.dssDisabled
 		for s := endSpan - 1; ezPSO != 0 && s >= startSpan; s-- {
 			var cnt, base uint32
@@ -1441,7 +1218,7 @@ func (r *Renderer) encodeSpanRange(cmd, targetTex id, tbdrAtts int, dLoad uint64
 				if idx > batchStart {
 					drawSpanPass(curEnc, slot.indArgs.buf, true, uint32(idx-batchStart), uint32(batchStart), 0, stats)
 				}
-				curEnc = r.drawCustomItem(cmd, targetTex, tbdrAtts, dLoad, clearPSO, curEnc, sc, uint32(idx), itemIdx, slot, psos, numAtts, activeAtt, ezPSO != 0, activeDr, stats, res)
+				curEnc = r.drawCustomItem(cmd, targetTex, tbdrAtts, dLoad, clearPSO, curEnc, sc, uint32(idx), itemIdx, slot, psos, numAtts, activeAtt, ezPSO != 0, activeRc, stats, res)
 				r.bindAllMainResources(curEnc, slot)
 				r.bindSpanUniforms(curEnc)
 				setSpanState(curEnc, bufOr(slot.visAllIds.buf, r.zeroBuf.buf), dsPassB, uniPSO)
@@ -1456,12 +1233,11 @@ func (r *Renderer) encodeSpanRange(cmd, targetTex id, tbdrAtts int, dLoad uint64
 		drawOne(nil)
 		return
 	}
-	scissorScale := posOr(sc.Scale, max(r.scale, 1))
 	for i := range scissorRects {
-		dr := scissorRects[i]
-		if x0, y0, x1, y1, ok := scissorPxBounds(dr, scissorScale, r.width, r.height); ok {
-			setScissorBounds(curEnc, x0, y0, x1, y1)
-			drawOne(&dr)
+		rc := scissorRects[i]
+		if !rc.Empty() {
+			setScissorBounds(curEnc, rc.Min.X, rc.Min.Y, rc.Max.X, rc.Max.Y)
+			drawOne(&rc)
 		}
 	}
 	setScissorBounds(curEnc, 0, 0, r.width, r.height)
@@ -1483,7 +1259,7 @@ func (r *Renderer) findBackdropForItem(sc *scene.GPUScene, it scene.Item) id {
 	}
 	return r.boundTexs[r.texMetasHost[min(r.backdropCount, 7)].TexIdx]
 }
-func (r *Renderer) captureCustomBackdrop(cmd, targetTex, enc id, tbdrAtts int, dLoad uint64, clearPSO id, sc *scene.GPUScene, it scene.Item, blurDIP float32, slot *frameSlot, psos *corePSOs, activeDr *geom.RectF, stats *gpu.FrameStats) (newEnc, backTex id) {
+func (r *Renderer) captureCustomBackdrop(cmd, targetTex, enc id, tbdrAtts int, dLoad uint64, clearPSO id, sc *scene.GPUScene, it scene.Item, blurDIP float32, slot *frameSlot, psos *corePSOs, activeRc *image.Rectangle, stats *gpu.FrameStats) (newEnc, backTex id) {
 	if psos == nil && targetTex == r.offscreenTex && r.dev != nil {
 		psos, _ = r.dev.ensurePSOSet(r.pixelFmt, tbdrAtts)
 	}
@@ -1536,14 +1312,12 @@ func (r *Renderer) captureCustomBackdrop(cmd, targetTex, enc id, tbdrAtts int, d
 	} else {
 		newEnc = r.beginSimplePass(cmd, targetTex, max(int(math.Ceil(float64(r.binds.uni.TargetW*scale))), 1), max(int(math.Ceil(float64(r.binds.uni.TargetH*scale))), 1), mtlLoadActionLoad)
 	}
-	if activeDr != nil {
-		if x0, y0, x1, y1, ok := scissorPxBounds(*activeDr, scale, r.width, r.height); ok {
-			setScissorBounds(newEnc, x0, y0, x1, y1)
-		}
+	if activeRc != nil && !activeRc.Empty() {
+		setScissorBounds(newEnc, activeRc.Min.X, activeRc.Min.Y, activeRc.Max.X, activeRc.Max.Y)
 	}
 	return newEnc, backTex
 }
-func (r *Renderer) drawCustomItem(cmd, targetTex id, tbdrAtts int, dLoad uint64, clearPSO id, enc id, sc *scene.GPUScene, drawListIdx, itemIdx uint32, slot *frameSlot, psos *corePSOs, numAtts, activeAtt int, useDepth bool, activeDr *geom.RectF, stats *gpu.FrameStats, res gpu.Resources) id {
+func (r *Renderer) drawCustomItem(cmd, targetTex id, tbdrAtts int, dLoad uint64, clearPSO id, enc id, sc *scene.GPUScene, drawListIdx, itemIdx uint32, slot *frameSlot, psos *corePSOs, numAtts, activeAtt int, useDepth bool, activeRc *image.Rectangle, stats *gpu.FrameStats, res gpu.Resources) id {
 	if int(itemIdx) >= len(sc.Items) {
 		return enc
 	}
@@ -1565,7 +1339,7 @@ func (r *Renderer) drawCustomItem(cmd, targetTex id, tbdrAtts int, dLoad uint64,
 	var backdropTex id
 	if readsBackdrop {
 		if backdropTex = r.findBackdropForItem(sc, it); backdropTex == 0 {
-			enc, backdropTex = r.captureCustomBackdrop(cmd, targetTex, enc, tbdrAtts, dLoad, clearPSO, sc, it, cb.BackdropBlur, slot, psos, activeDr, stats)
+			enc, backdropTex = r.captureCustomBackdrop(cmd, targetTex, enc, tbdrAtts, dLoad, clearPSO, sc, it, cb.BackdropBlur, slot, psos, activeRc, stats)
 		}
 	}
 	zeroTex := r.store.ensureZeroTex()

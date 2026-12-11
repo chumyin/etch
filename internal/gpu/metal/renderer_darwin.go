@@ -4,6 +4,7 @@ package metal
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"runtime"
@@ -26,57 +27,53 @@ type waitEventRec struct {
 
 // Renderer executes GPUScene + RDGPlan on Metal 3.0/3.2 using c0-only FFI.
 type Renderer struct {
-	dev                                                                                                                                   *Device
-	binds                                                                                                                                 bindScratch
+	dev                                                                                                                                           *Device
+	binds                                                                                                                                         bindScratch
 	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, txMode, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
-	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate bool
-	host                                                                                                                                  driver.RenderHost
-	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex id
-	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                id
-	resSet                                                                                                                                *residencySet
-	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                    uint64
-	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx, frameBlurIdx                                                int
-	backdropCount, lastQueriedSurfID, lastQueriedAge                                                                                      uint32
-	scale                                                                                                                                 float32
-	lastCPUEncodeUS, lastGPUDurationUS                                                                                                    float64
-	seenDrawableIDs                                                                                                                       [maxTrackedDrawables]uint32
-	seenDrawableSeq                                                                                                                       [maxTrackedDrawables]uint64
-	eventVal, frameSeq                                                                                                                    atomic.Uint64
-	curFrameSeq, lastSnapGen, snapEpoch                                                                                                   uint64
-	patchRing                                                                                                                             [maxInFlight][]uint32
-	patchSeq                                                                                                                              [maxInFlight]uint64
-	dirtyItemRing, dirtyGlyphRing                                                                                                         [maxInFlight][]scene.PoolRange
-	slotStoreVer                                                                                                                          [maxInFlight]uint64
-	slotFullDirty                                                                                                                         [maxInFlight]bool
-	poolSync                                                                                                                              gpu.PoolSync
-	store                                                                                                                                 *stagedUploadStore
-	atlasSync                                                                                                                             gpu.AtlasSync
-	cpuCull                                                                                                                               scene.CPUDrawListBuilder
-	drawList                                                                                                                              scene.CPUDrawList
-	memColorTex, memColorAtt, boundMemTex                                                                                                 [4]id
-	offscreenIOSurf                                                                                                                       uintptr
-	zeroBuf, readbackBuf                                                                                                                  umaBuffer
-	scratchTex, dstCopyTex, customBackTex                                                                                                 transientTex
-	blurPingTex                                                                                                                           transientTex
-	blurPool                                                                                                                              []transientTex
-	blurTargetSlot                                                                                                                        []int32
-	perGroupRTs                                                                                                                           map[int32]*transientTex
-	exportRTs                                                                                                                             map[uint16]*exportRT
-	boundTexs                                                                                                                             [maxBoundTextures]id
-	texMetasHost                                                                                                                          [64]texMetaGPU
-	lastUni                                                                                                                               frameUniformsGPU
-	spansHost                                                                                                                             []spanDescGPU
-	dirtyHost                                                                                                                             [][4]float32
-	activeDirtyBuf                                                                                                                        []geom.RectF
-	chunksHost                                                                                                                            []spanChunkGPU
-	targetSlots                                                                                                                           []uint8
-	waitEvents                                                                                                                            []waitEventRec
-	lastTexReg                                                                                                                            *gpu.TextureRegistry
-	slotRetireVals                                                                                                                        [maxInFlight]uint64
-	slots                                                                                                                                 [maxInFlight]frameSlot
-	fetcher                                                                                                                               drawableFetcher
-	lastPresentNS                                                                                                                         int64
-	residency                                                                                                                             driver.ResidencyTier
+	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate             bool
+	host                                                                                                                                          driver.RenderHost
+	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex                         id
+	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                        id
+	resSet                                                                                                                                        *residencySet
+	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                            uint64
+	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx, frameBlurIdx                                                        int
+	backdropCount, lastQueriedSurfID, lastQueriedAge                                                                                              uint32
+	scale                                                                                                                                         float32
+	lastCPUEncodeUS, lastGPUDurationUS                                                                                                            float64
+	seenDrawableIDs                                                                                                                               [maxTrackedDrawables]uint32
+	seenDrawableSeq                                                                                                                               [maxTrackedDrawables]uint64
+	eventVal, frameSeq                                                                                                                            atomic.Uint64
+	curFrameSeq                                                                                                                                   uint64
+	sceneUpload                                                                                                                                   gpu.SceneUploadTracker
+	store                                                                                                                                         *stagedUploadStore
+	atlasSync                                                                                                                                     gpu.AtlasSync
+	cpuCull                                                                                                                                       scene.CPUDrawListBuilder
+	drawList                                                                                                                                      scene.CPUDrawList
+	memColorTex, memColorAtt, boundMemTex                                                                                                         [4]id
+	offscreenIOSurf                                                                                                                               uintptr
+	zeroBuf, readbackBuf                                                                                                                          umaBuffer
+	scratchTex, dstCopyTex, customBackTex                                                                                                         transientTex
+	blurPingTex                                                                                                                                   transientTex
+	blurPool                                                                                                                                      []transientTex
+	blurTargetSlot                                                                                                                                []int32
+	perGroupRTs                                                                                                                                   map[int32]*transientTex
+	exportRTs                                                                                                                                     map[uint16]*exportRT
+	boundTexs                                                                                                                                     [maxBoundTextures]id
+	texMetasHost                                                                                                                                  [64]texMetaGPU
+	lastUni                                                                                                                                       frameUniformsGPU
+	spansHost                                                                                                                                     []spanDescGPU
+	dirtyHost                                                                                                                                     [][4]float32
+	activeDirtyBuf                                                                                                                                []geom.RectF
+	dirtyPxRects                                                                                                                                  []image.Rectangle
+	chunksHost                                                                                                                                    []spanChunkGPU
+	targetSlots                                                                                                                                   []uint8
+	waitEvents                                                                                                                                    []waitEventRec
+	lastTexReg                                                                                                                                    *gpu.TextureRegistry
+	slotRetireVals                                                                                                                                [maxInFlight]uint64
+	slots                                                                                                                                         [maxInFlight]frameSlot
+	fetcher                                                                                                                                       drawableFetcher
+	lastPresentNS                                                                                                                                 int64
+	residency                                                                                                                                     driver.ResidencyTier
 }
 
 func NewHostRenderer(host driver.RenderHost) (*Renderer, error) { return NewRenderer(nil, host) }
@@ -343,35 +340,15 @@ func (r *Renderer) ResetSession() {
 	r.needFullFrame = true
 	r.firstSent = false
 	r.offscreenRendered = false
-	r.lastSnapGen = 0
 	r.lastTexReg = nil
 	r.seenDrawableIDs = [maxTrackedDrawables]uint32{}
 	r.seenDrawableSeq = [maxTrackedDrawables]uint64{}
 	r.seenNext = 0
 	r.lastQueriedSurfID = 0
 	r.lastQueriedAge = 0
-	r.poolSync.Reset()
+	r.sceneUpload.Reset()
 	for i := range r.slots {
-		r.slots[i].poolState.Invalidate()
-		r.slots[i].uploadedEpoch = 0
-		r.slots[i].uploadedFrameSeq = 0
-		r.slots[i].uploadedStoreVersion = 0
-		r.slots[i].uploadedCurveVer = 0
-		r.slots[i].uploadedMetricVer = 0
-		r.slots[i].uploadedBrushVer = 0
-		r.slots[i].uploadedItems = 0
-		r.slots[i].uploadedBounds = 0
-		r.slots[i].uploadedGlyphs = 0
-		r.slots[i].uploadedGMetrics = 0
-		r.slots[i].uploadedCurves = 0
-		r.slots[i].uploadedBrushes = 0
-		r.slots[i].uploadedStops = 0
-		r.slotStoreVer[i] = 0
-		r.slotFullDirty[i] = false
-		r.patchSeq[i] = 0
-		r.patchRing[i] = r.patchRing[i][:0]
-		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
-		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
+		r.slots[i].upload.Invalidate()
 		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
 			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
 			for _, k := range r.slots[i].texSlotClear {

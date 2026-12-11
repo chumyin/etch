@@ -1,7 +1,6 @@
 package software
 
 import (
-	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/scene"
@@ -23,10 +22,10 @@ func (r *Renderer) drawShadow(sc *scene.GPUScene, tgt *renderTarget, it scene.It
 		padLocal = max(spread, 0) + 3.0*max(blur, 0.5) + 2.0*xf.InvScaleMax
 	}
 	bounds := itemPixelBounds(it, xf, padLocal, scale, tgt.rect())
-	if bounds.Empty() {
+	if !r.intersectsDirty(tgt, bounds) {
 		return
 	}
-	pxScale, invScale, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
+	pxScale := scale / max(xf.InvScaleMax, 1e-4)
 	hsX, hsY := it.Geom[2]*0.5, it.Geom[3]*0.5
 	cx, cy := it.Geom[0]+hsX, it.Geom[1]+hsY
 	isSquircle, isBevel, hasR4 := flags&scene.FlagSquircle != 0, flags&scene.FlagBevel != 0, flags&scene.FlagRadii4Packed != 0
@@ -47,45 +46,37 @@ func (r *Renderer) drawShadow(sc *scene.GPUScene, tgt *renderTarget, it scene.It
 		}
 	}
 
-	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
-		for py := sub.Min.Y; py < sub.Max.Y; py++ {
-			row := tgt.rowAt(py)
-			for px := sub.Min.X; px < sub.Max.X; px++ {
-				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-				if !ok {
-					continue
-				}
-				var cov float32
-				if isInset {
-					dBox := sdRoundedBoxUniform(lx-cx, ly-cy, hsX, hsY, rad)
-					if hasR4 || isSquircle || isBevel {
-						dBox = evalItemBoxSDF(it, flags, lx, ly)
-					}
-					covOut := clamp01(0.5 - dBox*pxScale)
-					if covOut <= 0 {
-						continue
-					}
-					dIn := max(hsX, hsY)
-					if bX > 0 && bY > 0 {
-						if hasR4 || isSquircle || isBevel {
-							dIn = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
-						} else {
-							dIn = sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
-						}
-					}
-					cov = covOut * (1.0 - evalShadowGauss(dIn, blur, pxScale))
-				} else if bX > 0 && bY > 0 {
-					d := sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
-					if hasR4 || isSquircle || isBevel {
-						d = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
-					}
-					cov = evalShadowGauss(d, blur, pxScale)
-				}
-				if m := cov * clipCov; m > 0 {
-					blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
-					tgt.depth[tgt.depthIndex(px, py)] = zB
+	r.rasterizeItemPixels(sc, tgt, xf, it.ClipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
+		var cov float32
+		if isInset {
+			dBox := sdRoundedBoxUniform(lx-cx, ly-cy, hsX, hsY, rad)
+			if hasR4 || isSquircle || isBevel {
+				dBox = evalItemBoxSDF(it, flags, lx, ly)
+			}
+			covOut := clamp01(0.5 - dBox*pxScale)
+			if covOut <= 0 {
+				return false
+			}
+			dIn := max(hsX, hsY)
+			if bX > 0 && bY > 0 {
+				if hasR4 || isSquircle || isBevel {
+					dIn = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
+				} else {
+					dIn = sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
 				}
 			}
+			cov = covOut * (1.0 - evalShadowGauss(dIn, blur, pxScale))
+		} else if bX > 0 && bY > 0 {
+			d := sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
+			if hasR4 || isSquircle || isBevel {
+				d = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
+			}
+			cov = evalShadowGauss(d, blur, pxScale)
 		}
+		if m := cov * clipCov; m > 0 {
+			blendOverPremul(dst, col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+			return true
+		}
+		return false
 	})
 }
