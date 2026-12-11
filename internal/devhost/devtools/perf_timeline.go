@@ -579,7 +579,6 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 				ui.Text(c, "Waiting for probe frame samples…", StyleMuted()).Fg(ColTextDim)
 			})
 		} else {
-			// Style parts.Canvas & parts.Root WITHOUT calling parts.Root.Body(...) so TimelineChart preserves its internal canvas subtree!
 			control.TimelineChart(c, samples, st.TimelineViewport, func(c *ui.Ctx, parts control.TimelineChartParts) {
 				parts.Root.W(ui.Fill).H(ui.Px(172))
 				parts.Canvas.

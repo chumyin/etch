@@ -263,11 +263,6 @@ const (
 	tlDragMinimapResizeRight
 )
 
-type timelineTickKey struct {
-	label  string
-	accent ui.Color
-}
-
 type timelineMem struct {
 	bounds           geom.RectF
 	hasBounds        bool
@@ -294,18 +289,17 @@ type timelineMem struct {
 	pendingSampleIdx int
 	cursor           input.Cursor
 	textSys          *text.System
-	tickCache        map[timelineTickKey]*text.Layout
+	tickCache        map[string]*text.Layout
 }
 
-func (m *timelineMem) getTickLayout(label string, accent ui.Color) *text.Layout {
+func (m *timelineMem) getTickLayout(label string) *text.Layout {
 	if m.textSys == nil || label == "" {
 		return nil
 	}
 	if m.tickCache == nil {
-		m.tickCache = make(map[timelineTickKey]*text.Layout, 32)
+		m.tickCache = make(map[string]*text.Layout, 32)
 	}
-	key := timelineTickKey{label: label, accent: accent}
-	if lay, ok := m.tickCache[key]; ok {
+	if lay, ok := m.tickCache[label]; ok {
 		return lay
 	}
 	if len(m.tickCache) >= timelineMaxTickCache {
@@ -316,7 +310,7 @@ func (m *timelineMem) getTickLayout(label string, accent ui.Color) *text.Layout 
 		Style:  text.Style{Size: 10},
 		NoWrap: true,
 	})
-	m.tickCache[key] = lay
+	m.tickCache[label] = lay
 	return lay
 }
 

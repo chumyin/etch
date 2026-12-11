@@ -42,7 +42,7 @@ const (
 	resourceSubheaderBytes = 12
 	atlasPageHeaderBytes   = 44
 	imageChunkHeaderBytes  = 32
-	extTexChunkHeaderBytes = 48
+	extTexChunkHeaderBytes = 56
 
 	FrameReadyBytes = 32
 	FrameAckBytes   = 56
@@ -143,7 +143,8 @@ type (
 		CPUStride       int
 		CPUPixels       []byte
 		CPUChromaStride int
-		CPUChroma       []byte
+		CPUChroma       []byte // NV12: interleaved CbCr; I420: Cb (U) plane
+		CPUChromaV      []byte // I420 only: Cr (V) plane
 	}
 	FrameResources struct {
 		Pages    []AtlasPageDelta
@@ -167,7 +168,7 @@ type (
 		SubmitNS int64
 	}
 	FrameAck struct {
-		WinID, BufferAge, ScratchRTBytes uint32
+		WinID, BufferAge, ScratchRTBytes   uint32
 		CullMode, RDGMode, MemorylessDepth uint8
 		Contended                          bool
 		FrameSeq                           uint64
@@ -175,13 +176,13 @@ type (
 		HostRenderNS, HostPresentNS        int64
 	}
 	PickHit struct {
-		Hit            bool    `json:"hit"`
-		ItemIdx        int     `json:"item_idx"`
-		NodeID         uint64  `json:"node_id"`
-		Kind           uint8   `json:"kind"`
-		Transform      uint16  `json:"transform"`
-		LocalX         float32 `json:"local_x"`
-		LocalY         float32 `json:"local_y"`
+		Hit       bool    `json:"hit"`
+		ItemIdx   int     `json:"item_idx"`
+		NodeID    uint64  `json:"node_id"`
+		Kind      uint8   `json:"kind"`
+		Transform uint16  `json:"transform"`
+		LocalX    float32 `json:"local_x"`
+		LocalY    float32 `json:"local_y"`
 	}
 )
 
@@ -198,10 +199,10 @@ func (p *FramePacket) Reset() {
 	p.Release = false
 }
 
-func apU16(b []byte, v uint16) []byte     { return le.AppendUint16(b, v) }
-func apU32(b []byte, v uint32) []byte     { return le.AppendUint32(b, v) }
-func apU64(b []byte, v uint64) []byte     { return le.AppendUint64(b, v) }
-func apF32(b []byte, v float32) []byte    { return le.AppendUint32(b, math.Float32bits(v)) }
+func apU16(b []byte, v uint16) []byte  { return le.AppendUint16(b, v) }
+func apU32(b []byte, v uint32) []byte  { return le.AppendUint32(b, v) }
+func apU64(b []byte, v uint64) []byte  { return le.AppendUint64(b, v) }
+func apF32(b []byte, v float32) []byte { return le.AppendUint32(b, math.Float32bits(v)) }
 func apRect(b []byte, r geom.RectF) []byte {
 	return apU64(apU64(apU64(apU64(b, math.Float64bits(r.X)), math.Float64bits(r.Y)), math.Float64bits(r.W)), math.Float64bits(r.H))
 }
@@ -708,9 +709,11 @@ func appendResources(dst []byte, res *FrameResources) []byte {
 		dst = append(apU16(dst, tx.ID), boolToByte(tx.Deleted), byte(tx.Kind), byte(tx.Format), byte(tx.ColorSpace), byte(tx.Range), boolToByte(tx.Premultiplied))
 		dst = apU32(apU32(apU32(dst, uint32(tx.Width)), uint32(tx.Height)), tx.Gen)
 		dst = apU32(apU32(apU32(apU32(dst, uint32(tx.CPUStride)), uint32(tx.CPUChromaStride)), uint32(len(tx.CPUPixels))), uint32(len(tx.CPUChroma)))
+		dst = apU32(dst, uint32(len(tx.CPUChromaV)))
 		dst = apU64(apU64(dst, tx.Handle), tx.AuxHandle)
 		dst = append(dst, tx.CPUPixels...)
 		dst = append(dst, tx.CPUChroma...)
+		dst = append(dst, tx.CPUChromaV...)
 	}
 	return dst
 }
@@ -779,12 +782,12 @@ func decodeResources(sec []byte, res *FrameResources) error {
 		off += 6
 		w, h, gen := int(int32(rdU32(sec, &off))), int(int32(rdU32(sec, &off))), rdU32(sec, &off)
 		cStride, chStride := int(int32(rdU32(sec, &off))), int(int32(rdU32(sec, &off)))
-		pixLen, chromaLen := int(rdU32(sec, &off)), int(rdU32(sec, &off))
+		pixLen, chromaLen, chromaVLen := int(rdU32(sec, &off)), int(rdU32(sec, &off)), int(rdU32(sec, &off))
 		handle, auxHandle := rdU64(sec, &off), rdU64(sec, &off)
-		if pixLen < 0 || chromaLen < 0 || uint64(off)+uint64(pixLen)+uint64(chromaLen) > uint64(len(sec)) {
+		if pixLen < 0 || chromaLen < 0 || chromaVLen < 0 || uint64(off)+uint64(pixLen)+uint64(chromaLen)+uint64(chromaVLen) > uint64(len(sec)) {
 			return ErrBounds
 		}
-		var pix, chroma []byte
+		var pix, chroma, chromaV []byte
 		if pixLen > 0 {
 			pix = sec[off : off+pixLen]
 			off += pixLen
@@ -793,10 +796,14 @@ func decodeResources(sec []byte, res *FrameResources) error {
 			chroma = sec[off : off+chromaLen]
 			off += chromaLen
 		}
+		if chromaVLen > 0 {
+			chromaV = sec[off : off+chromaVLen]
+			off += chromaVLen
+		}
 		res.Textures[i] = ExternalTextureDelta{
 			ID: id, Deleted: deleted, Kind: kind, Format: fmtKind, ColorSpace: cs, Range: rng, Premultiplied: premul,
 			Width: w, Height: h, Gen: gen, Handle: handle, AuxHandle: auxHandle,
-			CPUStride: cStride, CPUPixels: pix, CPUChromaStride: chStride, CPUChroma: chroma,
+			CPUStride: cStride, CPUPixels: pix, CPUChromaStride: chStride, CPUChroma: chroma, CPUChromaV: chromaV,
 		}
 	}
 	return nil
@@ -841,12 +848,15 @@ func ApplyResourcesWithOffset(dst gpu.Resources, rf FrameResources, genOffset ui
 				dst.Textures.Delete(tx.ID)
 				continue
 			}
-			var pixCopy, chromaCopy []byte
+			var pixCopy, chromaCopy, chromaVCopy []byte
 			if len(tx.CPUPixels) > 0 {
 				pixCopy = append([]byte(nil), tx.CPUPixels...)
 			}
 			if len(tx.CPUChroma) > 0 {
 				chromaCopy = append([]byte(nil), tx.CPUChroma...)
+			}
+			if len(tx.CPUChromaV) > 0 {
+				chromaVCopy = append([]byte(nil), tx.CPUChromaV...)
 			}
 			dst.Textures.PutSnapshot(tx.ID, gpu.ExternalTextureDesc{
 				Kind:            tx.Kind,
@@ -861,6 +871,7 @@ func ApplyResourcesWithOffset(dst gpu.Resources, rf FrameResources, genOffset ui
 				CPUPixels:       pixCopy,
 				CPUStride:       tx.CPUStride,
 				CPUChroma:       chromaCopy,
+				CPUChromaV:      chromaVCopy,
 				CPUChromaStride: tx.CPUChromaStride,
 			})
 		}

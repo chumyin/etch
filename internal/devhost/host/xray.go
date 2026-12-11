@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -13,10 +12,7 @@ import (
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
-const (
-	xrayRingCap        = 12
-	autoJankCooldownNS = int64(250 * time.Millisecond)
-)
+const xrayRingCap = 12
 
 type xrayCapture struct {
 	id      uint64
@@ -29,9 +25,8 @@ type xrayCapture struct {
 // xrayStore keeps a bounded ring buffer of captured L0 GPUScene + RDGPlan frames
 // for zero-overhead on-demand inspection and scrubbing in Process A.
 type xrayStore struct {
-	armed          atomic.Bool
-	userCleared    atomic.Bool
-	lastAutoJankNS atomic.Int64
+	armed       atomic.Bool
+	userCleared atomic.Bool
 
 	mu     sync.RWMutex
 	nextID uint64
@@ -48,22 +43,6 @@ func (x *xrayStore) armCapture() {
 	}
 	x.userCleared.Store(false)
 	x.armed.Store(true)
-}
-
-func (x *xrayStore) autoCaptureJankOnMain(pkt *proto.FramePacket, plan *gpu.RDGPlan, tsNS int64) bool {
-	if x == nil || pkt == nil {
-		return false
-	}
-	prev := x.lastAutoJankNS.Load()
-	if prev != 0 && tsNS >= prev && tsNS-prev < autoJankCooldownNS {
-		return false
-	}
-	if !x.lastAutoJankNS.CompareAndSwap(prev, tsNS) {
-		return false
-	}
-	x.userCleared.Store(false)
-	x.capture(pkt, plan, tsNS)
-	return true
 }
 
 func (x *xrayStore) maybeCaptureOnMain(pkt *proto.FramePacket, plan *gpu.RDGPlan, tsNS int64) bool {
@@ -151,7 +130,6 @@ func (x *xrayStore) resetForReload() {
 	if x == nil {
 		return
 	}
-	x.lastAutoJankNS.Store(0)
 	x.clear()
 	x.userCleared.Store(false)
 }
@@ -427,8 +405,6 @@ func float32to64(v float32) float64 { return float64(v) }
 
 func rdgPassKindName(k gpu.RDGPassKind) string {
 	switch k {
-	case gpu.RDGPassScatterPatch:
-		return "scatter_patch"
 	case gpu.RDGPassGPUCull:
 		return "gpu_cull"
 	case gpu.RDGPassMainRender:

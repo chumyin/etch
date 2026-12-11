@@ -163,7 +163,7 @@ type RemoteRenderer struct {
 	b     *Backend
 	winID uint32
 
-	mu            sync.Mutex
+	mu                   sync.Mutex
 	w                    int
 	h                    int
 	scale                float32
@@ -172,8 +172,8 @@ type RemoteRenderer struct {
 	lastQueriedBufferAge uint32
 	hasQueriedBufferAge  bool
 	telemetry            proto.FrameTelemetry
-	devItemToNode []uint64
-	release       bool
+	devItemToNode        []uint64
+	release              bool
 
 	pkt               proto.FramePacket
 	sentFirst         bool
@@ -608,6 +608,7 @@ func (r *RemoteRenderer) collectTextureDeltas(res gpu.Resources) {
 				CPUPixels:       e.Desc.CPUPixels,
 				CPUChromaStride: e.Desc.CPUChromaStride,
 				CPUChroma:       e.Desc.CPUChroma,
+				CPUChromaV:      e.Desc.CPUChromaV,
 			})
 		}
 		return true

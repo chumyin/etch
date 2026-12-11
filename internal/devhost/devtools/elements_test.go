@@ -70,3 +70,60 @@ func TestElementsWorkbenchAndLensesRenderCleanly(t *testing.T) {
 	st.ActiveLens.Set(LensL2)
 	renderTestViewPass(t, view, "elements-filtered")
 }
+
+func TestElementsTreeViewSelectionExpandAndReveal(t *testing.T) {
+	nodes := []ui.DevNodeInfo{
+		{ID: 1, Kind: "Col", Bounds: geom.RectF{W: 900, H: 600}, Visible: true, FlexDir: "col"},
+		{ID: 2, Parent: 1, Kind: "Row", Bounds: geom.RectF{W: 900, H: 80}, Visible: true},
+		{ID: 3, Parent: 2, Kind: "Box", Bounds: geom.RectF{W: 100, H: 40}, Visible: true},
+		{ID: 4, Parent: 3, Kind: "Text", Text: "NestedLeaf", TestID: "nested-leaf", Bounds: geom.RectF{W: 80, H: 20}, Visible: true},
+	}
+	for i := 5; i <= 40; i++ {
+		nodes = append(nodes, ui.DevNodeInfo{
+			ID: ui.NodeID(i), Parent: 1, Kind: "Box", Bounds: geom.RectF{W: 100, H: 20}, Visible: true,
+		})
+	}
+	nodes = append(nodes, ui.DevNodeInfo{
+		ID: 41, Parent: 40, Kind: "Text", Text: "DeepTarget", TestID: "deep-leaf", Bounds: geom.RectF{W: 80, H: 20}, Visible: true,
+	})
+
+	cli := &mockDevClient{
+		caps: ctl.Capabilities{LiveHost: true, AttachedPanel: true},
+		resp: map[string]any{
+			"tree":                   nodes,
+			ctl.CmdAudit + " layout": ctl.AuditLayoutResult{NodeCount: len(nodes), Issues: []ctl.LayoutIssue{{NodeID: 3, Kind: "clip"}}},
+		},
+	}
+
+	st := NewStore(cli)
+	if err := st.RefreshForTabSync(TabElements); err != nil {
+		t.Fatalf("RefreshForTabSync: %v", err)
+	}
+
+	sr, err := rt.NewOffscreenRenderer("software", 960, 640, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	view := ui.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, ui.ViewOptions{})
+	defer view.Detach()
+
+	renderTestViewPass(t, view, "initial-tree")
+
+	// Default 2 levels expanded: 1 -> 2 -> 3 should be mounted, 4 (depth 3) collapsed until selected.
+	st.SelectNode(41)
+	renderTestViewPass(t, view, "reveal-deep-node")
+
+	if got := st.SelectedNodeID.Peek(); got != 41 {
+		t.Fatalf("SelectedNodeID = %d, want 41", got)
+	}
+	// Node 41's ancestor (40) should now be expanded and breadcrumb visible.
+	st.SelectNode(3)
+	renderTestViewPass(t, view, "select-node-3")
+	if got := st.SelectedNodeID.Peek(); got != 3 {
+		t.Fatalf("SelectedNodeID = %d, want 3", got)
+	}
+}

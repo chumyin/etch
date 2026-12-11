@@ -66,13 +66,14 @@ type Host struct {
 	backendReady chan struct{}
 	backendOnce  sync.Once
 
-	quitCh      chan struct{}
-	quitOnce    sync.Once
-	cleanupOnce sync.Once
-	runDone     chan struct{}
-	runDoneOnce sync.Once
-	runStarted  atomic.Bool
-	wg          sync.WaitGroup
+	quitCh       chan struct{}
+	quitOnce     sync.Once
+	cleanupOnce  sync.Once
+	runDone      chan struct{}
+	runDoneOnce  sync.Once
+	teardownOnce sync.Once
+	runState     atomic.Uint32 // 0=idle, 1=Run active, 2=Quit claimed pre-Run
+	wg           sync.WaitGroup
 
 	// Leaf-only lock for active client connection state (never held across OS/GPU/I/O).
 	clientMu     sync.Mutex
@@ -84,55 +85,55 @@ type Host struct {
 	winTextInput map[uint32]bool
 
 	// Main-thread-owned window, GPU, scene, overlay & mount state (ZERO locks held over OS/GPU/UI).
-	wins               map[uint32]driver.Window
-	winMetrics         map[uint32]proto.WindowMetrics
-	winDropFmts        map[uint32][]byte
-	nextWinID          uint32
-	winCreated         bool
-	standbyCreated     bool
-	firstSent          bool
-	renderer           gpu.Renderer
-	hasCachedCaps      bool
-	cachedCaps         gpu.Caps
-	rdg                gpu.RDGCompiler
-	rdgPlan            gpu.RDGPlan
-	res                gpu.Resources
-	curPkt             proto.FramePacket
-	hasPkt             bool
-	genOffset          uint64
-	lastPix            []byte
-	bgraScratch        []byte
-	lastStride         int
-	lastW              int
-	lastH              int
-	lastScale          float32
-	bufferAgeCount     uint32
-	lastFrameAtNS      int64
-	scrubActive        bool
-	scrubCaptureID     uint64
-	scrubMaxItem       int
-	scrubMaxSpan       int
-	scrubPkt           proto.FramePacket
-	scrubScene         scene.GPUScene
-	overlay            *Overlay
-	overlayTex         gpu.TextureHandle
-	lastOverlayDesc    gpu.ExternalTextureDesc
-	overlayPixBuf      []byte
-	compositeScene     scene.GPUScene
-	compItems          []scene.Item
-	compBounds         []scene.CullBounds
-	compTransforms     []scene.TransformGPU
-	compSpans          []scene.SpanDesc
-	compDirtyRects     []geom.RectF
-	compDirtyItemRange []scene.PoolRange
+	wins                  map[uint32]driver.Window
+	winMetrics            map[uint32]proto.WindowMetrics
+	winDropFmts           map[uint32][]byte
+	nextWinID             uint32
+	winCreated            bool
+	standbyCreated        bool
+	firstSent             bool
+	renderer              gpu.Renderer
+	hasCachedCaps         bool
+	cachedCaps            gpu.Caps
+	rdg                   gpu.RDGCompiler
+	rdgPlan               gpu.RDGPlan
+	res                   gpu.Resources
+	curPkt                proto.FramePacket
+	hasPkt                bool
+	genOffset             uint64
+	lastPix               []byte
+	bgraScratch           []byte
+	lastStride            int
+	lastW                 int
+	lastH                 int
+	lastScale             float32
+	bufferAgeCount        uint32
+	lastFrameAtNS         int64
+	scrubActive           bool
+	scrubCaptureID        uint64
+	scrubMaxItem          int
+	scrubMaxSpan          int
+	scrubPkt              proto.FramePacket
+	scrubScene            scene.GPUScene
+	overlay               *Overlay
+	overlayTex            gpu.TextureHandle
+	lastOverlayDesc       gpu.ExternalTextureDesc
+	overlayPixBuf         []byte
+	compositeScene        scene.GPUScene
+	compItems             []scene.Item
+	compBounds            []scene.CullBounds
+	compTransforms        []scene.TransformGPU
+	compSpans             []scene.SpanDesc
+	compDirtyRects        []geom.RectF
+	compDirtyItemRange    []scene.PoolRange
 	lastCompAppItems      int
 	lastCompOverlayID     uint16
 	lastRenderedComposite bool
 	ovBoundsRing          [3][]geom.RectF
 	ovBoundsCursor        int
 	overlayRenderQ        atomic.Bool
-	mount              *mountManager
-	picker             *HostPicker
+	mount                 *mountManager
+	picker                *HostPicker
 
 	// Leaf-only lock for .etch-snap ring buffer.
 	snapMu       sync.Mutex
@@ -297,7 +298,7 @@ func New(cfg Config) (*Host, error) {
 	h.overlay.SetAlwaysShowPill(cfg.AlwaysShowPill)
 	h.overlay.SetDiffEnabled(cfg.ShowDiff)
 	h.overlay.SetCallbacks(OverlayCallbacks{
-		OnCopy:  func(txt string) { h.copyToClipboard(txt) },
+		OnCopy: func(txt string) { h.copyToClipboard(txt) },
 		OnToggleDevTools: func() {
 			if h.mount != nil {
 				h.mount.Toggle()
@@ -414,8 +415,8 @@ func (h *Host) ctlHooks() ctl.Hooks {
 	}
 }
 
-func (h *Host) Addr() string             { return h.addr }
-func (h *Host) CtlAddr() string          { return h.ctlAddr }
+func (h *Host) Addr() string              { return h.addr }
+func (h *Host) CtlAddr() string           { return h.ctlAddr }
 func (h *Host) Recorder() *probe.Recorder { return h.rec }
 
 func (h *Host) activeClient() *clientConn {
@@ -711,9 +712,17 @@ func (h *Host) WriteSnapBundle(path string) error {
 	return f.Close()
 }
 
+const (
+	hostRunIdle    uint32 = 0
+	hostRunActive  uint32 = 1
+	hostRunAborted uint32 = 2
+)
+
 // Run runs the host driver backend event loop strictly on the OS main thread until Quit is called.
 func (h *Host) Run() error {
-	h.runStarted.Store(true)
+	if !h.runState.CompareAndSwap(hostRunIdle, hostRunActive) {
+		return nil
+	}
 	defer h.runDoneOnce.Do(func() { close(h.runDone) })
 	defer h.cleanupTransport()
 
@@ -721,10 +730,8 @@ func (h *Host) Run() error {
 		h.markBackendReady()
 		<-h.quitCh
 		h.wg.Wait()
-		if !h.runOnMainSafe(h.teardownOnMain) {
-			h.stopHeadlessMainLoop()
-			h.teardownOnMain()
-		}
+		h.stopHeadlessMainLoop()
+		h.teardownOnce.Do(h.teardownOnMain)
 		return nil
 	}
 
@@ -733,7 +740,7 @@ func (h *Host) Run() error {
 		h.quitOnce.Do(func() { close(h.quitCh) })
 		h.cleanupTransport()
 		h.wg.Wait()
-		h.teardownOnMain()
+		h.teardownOnce.Do(h.teardownOnMain)
 		return err
 	}
 	_ = h.probeHostCapsOnMain()
@@ -749,7 +756,7 @@ func (h *Host) Run() error {
 	h.cleanupTransport()
 	h.wg.Wait()
 	h.Dispatch()
-	h.teardownOnMain()
+	h.teardownOnce.Do(h.teardownOnMain)
 	return err
 }
 
@@ -803,12 +810,12 @@ func (h *Host) Quit() {
 	})
 	h.cleanupTransport()
 
+	preRun := h.runState.CompareAndSwap(hostRunIdle, hostRunAborted)
 	if h.cfg.Backend == nil {
-		h.wg.Wait()
-		if !h.runStarted.Load() {
-			// Headless host without Run() (e.g. unit test): drain and tear down on main loop, then stop.
-			_ = h.runOnMainSafe(h.teardownOnMain)
+		if preRun {
+			h.wg.Wait()
 			h.stopHeadlessMainLoop()
+			h.teardownOnce.Do(h.teardownOnMain)
 			h.runDoneOnce.Do(func() { close(h.runDone) })
 		} else {
 			<-h.runDone
@@ -817,9 +824,9 @@ func (h *Host) Quit() {
 		return
 	}
 
-	if !h.runStarted.Load() {
+	if preRun {
 		h.wg.Wait()
-		h.teardownOnMain()
+		h.teardownOnce.Do(h.teardownOnMain)
 		h.runDoneOnce.Do(func() { close(h.runDone) })
 		return
 	}
@@ -1093,7 +1100,7 @@ func runOnMainResult[T any](h *Host, fn func() T) (T, bool) {
 	if h.isMainThread() {
 		return fn(), true
 	}
-	if h.cfg.Backend != nil && !h.runStarted.Load() {
+	if h.cfg.Backend != nil && h.runState.Load() != hostRunActive {
 		return zero, false
 	}
 	resCh := make(chan T, 1)
@@ -1105,22 +1112,11 @@ func runOnMainResult[T any](h *Host, fn func() T) (T, bool) {
 		return v, true
 	case <-h.runDone:
 		return zero, false
+	case <-h.headlessDone:
+		return zero, false
 	case <-time.After(1500 * time.Millisecond):
 		return zero, false
 	}
-}
-
-func (h *Host) ctlFallback(rawLine string) (ctl.Response, bool, error) {
-	if h.cfg.UpstreamCtlAddr == "" {
-		return ctl.Response{}, false, nil
-	}
-	cl, err := ctl.Dial(h.cfg.UpstreamCtlAddr)
-	if err != nil {
-		return ctl.Response{}, false, err
-	}
-	defer cl.Close()
-	resp, err := cl.Command(rawLine)
-	return resp, true, err
 }
 
 // --- driver.AppHandler ---

@@ -2,10 +2,8 @@ package host
 
 import (
 	"encoding/json"
-	"image"
 	"net"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/gfx/gpu"
@@ -918,8 +916,8 @@ func (wh *hostWindowHandler) Closed() {
 	delete(wh.h.winMetrics, wh.winID)
 	wh.h.forwardWindowEvent(wh.winID, proto.WinEvClosed)
 }
-func (wh *hostWindowHandler) Focused()            { wh.h.forwardWindowEvent(wh.winID, proto.WinEvFocused) }
-func (wh *hostWindowHandler) Blurred()            { wh.h.forwardWindowEvent(wh.winID, proto.WinEvBlurred) }
+func (wh *hostWindowHandler) Focused() { wh.h.forwardWindowEvent(wh.winID, proto.WinEvFocused) }
+func (wh *hostWindowHandler) Blurred() { wh.h.forwardWindowEvent(wh.winID, proto.WinEvBlurred) }
 func (wh *hostWindowHandler) MenuItemClicked(id int) {
 	if c := wh.h.activeClient(); c != nil {
 		_ = c.sendJSON(proto.MsgMenuClick, proto.MenuClickMsg{WinID: wh.winID, ItemID: id})
@@ -953,7 +951,9 @@ func (wh *hostWindowHandler) LeftFullScreen() {
 	}
 	wh.h.forwardWindowEvent(wh.winID, proto.WinEvLeftFS)
 }
-func (wh *hostWindowHandler) TitleBarChanged() { wh.h.forwardWindowEvent(wh.winID, proto.WinEvTitleBar) }
+func (wh *hostWindowHandler) TitleBarChanged() {
+	wh.h.forwardWindowEvent(wh.winID, proto.WinEvTitleBar)
+}
 func (wh *hostWindowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	if wh.winID == 1 {
 		return wh.h.handleHostSurfaceEvent(ev)
@@ -962,23 +962,19 @@ func (wh *hostWindowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOu
 }
 
 // Keep direct Host implementations of WindowHandler for backwards compatibility with callers/tests.
-func (h *Host) ShouldClose() bool     { return (&hostWindowHandler{h: h, winID: 1}).ShouldClose() }
-func (h *Host) Closed()               { (&hostWindowHandler{h: h, winID: 1}).Closed() }
-func (h *Host) Focused()              { (&hostWindowHandler{h: h, winID: 1}).Focused() }
-func (h *Host) Blurred()              { (&hostWindowHandler{h: h, winID: 1}).Blurred() }
-func (h *Host) Resized()              { (&hostWindowHandler{h: h, winID: 1}).Resized() }
-func (h *Host) Moved()                { (&hostWindowHandler{h: h, winID: 1}).Moved() }
-func (h *Host) Minimized()            { (&hostWindowHandler{h: h, winID: 1}).Minimized() }
-func (h *Host) Restored()             { (&hostWindowHandler{h: h, winID: 1}).Restored() }
-func (h *Host) Maximized()            { (&hostWindowHandler{h: h, winID: 1}).Maximized() }
-func (h *Host) Unmaximized()          { (&hostWindowHandler{h: h, winID: 1}).Unmaximized() }
-func (h *Host) EnteredFullScreen()    { (&hostWindowHandler{h: h, winID: 1}).EnteredFullScreen() }
-func (h *Host) LeftFullScreen()       { (&hostWindowHandler{h: h, winID: 1}).LeftFullScreen() }
-func (h *Host) TitleBarChanged()      { (&hostWindowHandler{h: h, winID: 1}).TitleBarChanged() }
+func (h *Host) ShouldClose() bool  { return (&hostWindowHandler{h: h, winID: 1}).ShouldClose() }
+func (h *Host) Closed()            { (&hostWindowHandler{h: h, winID: 1}).Closed() }
+func (h *Host) Focused()           { (&hostWindowHandler{h: h, winID: 1}).Focused() }
+func (h *Host) Blurred()           { (&hostWindowHandler{h: h, winID: 1}).Blurred() }
+func (h *Host) Resized()           { (&hostWindowHandler{h: h, winID: 1}).Resized() }
+func (h *Host) Moved()             { (&hostWindowHandler{h: h, winID: 1}).Moved() }
+func (h *Host) Minimized()         { (&hostWindowHandler{h: h, winID: 1}).Minimized() }
+func (h *Host) Restored()          { (&hostWindowHandler{h: h, winID: 1}).Restored() }
+func (h *Host) Maximized()         { (&hostWindowHandler{h: h, winID: 1}).Maximized() }
+func (h *Host) Unmaximized()       { (&hostWindowHandler{h: h, winID: 1}).Unmaximized() }
+func (h *Host) EnteredFullScreen() { (&hostWindowHandler{h: h, winID: 1}).EnteredFullScreen() }
+func (h *Host) LeftFullScreen()    { (&hostWindowHandler{h: h, winID: 1}).LeftFullScreen() }
+func (h *Host) TitleBarChanged()   { (&hostWindowHandler{h: h, winID: 1}).TitleBarChanged() }
 func (h *Host) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	return h.handleHostSurfaceEvent(ev)
 }
-
-type atomicBoolAlias = atomic.Bool
-
-var _ = image.Pt

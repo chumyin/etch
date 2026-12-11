@@ -310,7 +310,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				ui.Text(c, "}", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 			})
 
-		// Interactive Sliders card using proper SliderParts styling (never calling sp.Root.Body).
+		// Interactive Sliders card.
 		DevCard(c, "LIVE SLIDERS", icon.Sliders, true, nil, func() {
 			renderOverrideSlider(c, "Opacity", effOpacity, 0, 1, 0.05, "devtools-slider-opacity", func(v float64) {
 				f := float32(v)
@@ -322,7 +322,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 			})
 		})
 
-		// Collapsible inline ColorPicker using proper ColorPickerParts styling (never calling parts.Root.Body).
+		// Collapsible inline ColorPicker.
 		if isPickerOpen {
 			ui.Key(c, "picker-popover", func() {
 				ui.Col(c).

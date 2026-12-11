@@ -90,150 +90,153 @@ func Slider(
 			Dragging: dragging,
 			Disabled: o.Disabled,
 		}
+		// Root's body declares the internal parts first and then runs the caller's
+		// render callback inside the same body, so caller-added children append after
+		// Track/Thumb and a caller's parts.Root.Body(...) composes rather than replaces.
 		parts.Root.Body(func() {
 			parts.Track = ui.Box(c)
 			parts.Thumb = ui.Box(c).Ref(thumbRef)
-		})
 
-		commitVal := func(next float64, fireEnd bool) {
-			next = snapAndClampSlider(next, minVal, maxVal, step)
-			prev := clampFloat64(valState.Peek(), minVal, maxVal)
-			if next != prev {
-				valState.Set(next)
-				if o.OnChange != nil {
-					o.OnChange(next)
+			commitVal := func(next float64, fireEnd bool) {
+				next = snapAndClampSlider(next, minVal, maxVal, step)
+				prev := clampFloat64(valState.Peek(), minVal, maxVal)
+				if next != prev {
+					valState.Set(next)
+					if o.OnChange != nil {
+						o.OnChange(next)
+					}
+				}
+				if fireEnd && o.OnChangeEnd != nil {
+					o.OnChangeEnd(next)
 				}
 			}
-			if fireEnd && o.OnChangeEnd != nil {
-				o.OnChangeEnd(next)
-			}
-		}
 
-		valueFromEvent := func(ev *ui.InputEvent) (float64, bool) {
-			if !mem.hasTrack {
-				return 0, false
-			}
-			u, ok := trackFractionFromPoint(mem.trackBounds, ev.WindowX, ev.WindowY, vertical, o.Inverted)
-			if !ok {
-				return 0, false
-			}
-			return minVal + float64(u)*(maxVal-minVal), true
-		}
-
-		onDown := func(ev *ui.InputEvent) {
-			if o.Disabled || o.ReadOnly || ev.Button != 0 {
-				return
-			}
-			ev.SetCapture()
-			ev.StopPropagation()
-			ev.PreventDefault()
-			thumbRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
-			mem.dragging.Set(true)
-			if v, ok := valueFromEvent(ev); ok {
-				commitVal(v, false)
-			}
-		}
-		onMove := func(ev *ui.InputEvent) {
-			if !mem.dragging.Peek() {
-				return
-			}
-			ev.StopPropagation()
-			if v, ok := valueFromEvent(ev); ok {
-				commitVal(v, false)
-			}
-		}
-		onUp := func(ev *ui.InputEvent) {
-			if !mem.dragging.Peek() || ev.Button != 0 {
-				return
-			}
-			ev.ReleaseCapture()
-			ev.StopPropagation()
-			mem.dragging.Set(false)
-			if v, ok := valueFromEvent(ev); ok {
-				commitVal(v, true)
-			} else if o.OnChangeEnd != nil {
-				endVal := curVal
-				if value != nil {
-					endVal = clampFloat64(value.Peek(), minVal, maxVal)
+			valueFromEvent := func(ev *ui.InputEvent) (float64, bool) {
+				if !mem.hasTrack {
+					return 0, false
 				}
-				o.OnChangeEnd(endVal)
-			}
-		}
-		onCancel := func(ev *ui.InputEvent) {
-			if !mem.dragging.Peek() {
-				return
-			}
-			ev.ReleaseCapture()
-			ev.StopPropagation()
-			mem.dragging.Set(false)
-			if o.OnChangeEnd != nil {
-				endVal := curVal
-				if value != nil {
-					endVal = clampFloat64(value.Peek(), minVal, maxVal)
+				u, ok := trackFractionFromPoint(mem.trackBounds, ev.WindowX, ev.WindowY, vertical, o.Inverted)
+				if !ok {
+					return 0, false
 				}
-				o.OnChangeEnd(endVal)
+				return minVal + float64(u)*(maxVal-minVal), true
 			}
-		}
 
-		parts.Root = parts.Root.Input(ui.Input{
-			Opaque:          true,
-			OnPointerDown:   onDown,
-			OnPointerMove:   onMove,
-			OnPointerUp:     onUp,
-			OnPointerCancel: onCancel,
-		})
-		if !o.Disabled {
-			parts.Root = parts.Root.Cursor(input.CursorPointer)
-		}
+			onDown := func(ev *ui.InputEvent) {
+				if o.Disabled || o.ReadOnly || ev.Button != 0 {
+					return
+				}
+				ev.SetCapture()
+				ev.StopPropagation()
+				ev.PreventDefault()
+				thumbRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
+				mem.dragging.Set(true)
+				if v, ok := valueFromEvent(ev); ok {
+					commitVal(v, false)
+				}
+			}
+			onMove := func(ev *ui.InputEvent) {
+				if !mem.dragging.Peek() {
+					return
+				}
+				ev.StopPropagation()
+				if v, ok := valueFromEvent(ev); ok {
+					commitVal(v, false)
+				}
+			}
+			onUp := func(ev *ui.InputEvent) {
+				if !mem.dragging.Peek() || ev.Button != 0 {
+					return
+				}
+				ev.ReleaseCapture()
+				ev.StopPropagation()
+				mem.dragging.Set(false)
+				if v, ok := valueFromEvent(ev); ok {
+					commitVal(v, true)
+				} else if o.OnChangeEnd != nil {
+					endVal := curVal
+					if value != nil {
+						endVal = clampFloat64(value.Peek(), minVal, maxVal)
+					}
+					o.OnChangeEnd(endVal)
+				}
+			}
+			onCancel := func(ev *ui.InputEvent) {
+				if !mem.dragging.Peek() {
+					return
+				}
+				ev.ReleaseCapture()
+				ev.StopPropagation()
+				mem.dragging.Set(false)
+				if o.OnChangeEnd != nil {
+					endVal := curVal
+					if value != nil {
+						endVal = clampFloat64(value.Peek(), minVal, maxVal)
+					}
+					o.OnChangeEnd(endVal)
+				}
+			}
 
-		parts.Track = parts.Track.
-			OnLayout(func(bounds, _ geom.RectF) {
-				mem.trackBounds = bounds
-				mem.hasTrack = bounds.W > 0 || bounds.H > 0
-			}).
-			Input(ui.Input{
+			parts.Root = parts.Root.Input(ui.Input{
 				Opaque:          true,
 				OnPointerDown:   onDown,
 				OnPointerMove:   onMove,
 				OnPointerUp:     onUp,
 				OnPointerCancel: onCancel,
 			})
-		if !o.Disabled {
-			parts.Track = parts.Track.Cursor(input.CursorPointer)
-		}
+			if !o.Disabled {
+				parts.Root = parts.Root.Cursor(input.CursorPointer)
+			}
 
-		parts.Thumb = wireSliderThumb(parts.Thumb, sliderThumbConfig{
-			label:        o.Label,
-			description:  o.Description,
-			testID:       o.TestID,
-			invalid:      o.Invalid,
-			describedBy:  o.DescribedBy,
-			errorMessage: o.ErrorMessage,
-			valueText:    o.ValueText,
-			minVal:       minVal,
-			maxVal:       maxVal,
-			curVal:       curVal,
-			step:         step,
-			largeStep:    largeStep,
-			vertical:     vertical,
-			inverted:     o.Inverted,
-			disabled:     o.Disabled,
-			readOnly:     o.ReadOnly,
-			onDown:       onDown,
-			onMove:       onMove,
-			onUp:         onUp,
-			onCancel:     onCancel,
-			setVal: func(next float64) {
-				commitVal(next, true)
-			},
-			peekVal: func() float64 {
-				return clampFloat64(valState.Peek(), minVal, maxVal)
-			},
+			parts.Track = parts.Track.
+				OnLayout(func(bounds, _ geom.RectF) {
+					mem.trackBounds = bounds
+					mem.hasTrack = bounds.W > 0 || bounds.H > 0
+				}).
+				Input(ui.Input{
+					Opaque:          true,
+					OnPointerDown:   onDown,
+					OnPointerMove:   onMove,
+					OnPointerUp:     onUp,
+					OnPointerCancel: onCancel,
+				})
+			if !o.Disabled {
+				parts.Track = parts.Track.Cursor(input.CursorPointer)
+			}
+
+			parts.Thumb = wireSliderThumb(parts.Thumb, sliderThumbConfig{
+				label:        o.Label,
+				description:  o.Description,
+				testID:       o.TestID,
+				invalid:      o.Invalid,
+				describedBy:  o.DescribedBy,
+				errorMessage: o.ErrorMessage,
+				valueText:    o.ValueText,
+				minVal:       minVal,
+				maxVal:       maxVal,
+				curVal:       curVal,
+				step:         step,
+				largeStep:    largeStep,
+				vertical:     vertical,
+				inverted:     o.Inverted,
+				disabled:     o.Disabled,
+				readOnly:     o.ReadOnly,
+				onDown:       onDown,
+				onMove:       onMove,
+				onUp:         onUp,
+				onCancel:     onCancel,
+				setVal: func(next float64) {
+					commitVal(next, true)
+				},
+				peekVal: func() float64 {
+					return clampFloat64(valState.Peek(), minVal, maxVal)
+				},
+			})
+
+			if render != nil {
+				render(c, parts)
+			}
 		})
-
-		if render != nil {
-			render(c, parts)
-		}
 		root = parts.Root
 	})
 	return root
@@ -376,219 +379,219 @@ func RangeSlider(
 			parts.Track = ui.Box(c)
 			parts.LowThumb = ui.Box(c).Ref(lowRef)
 			parts.HighThumb = ui.Box(c).Ref(highRef)
-		})
 
-		peekBounds := func() (float64, float64) {
-			l, h := curLow, curHigh
-			if low != nil {
-				l = clampFloat64(low.Peek(), minVal, maxVal-minGap)
-			}
-			if high != nil {
-				h = clampFloat64(high.Peek(), l+minGap, maxVal)
-			}
-			return l, h
-		}
-
-		commitLow := func(next float64, fireEnd bool) {
-			prevL, curH := peekBounds()
-			next = snapAndClampSlider(next, minVal, curH-minGap, step)
-			if next != prevL {
+			peekBounds := func() (float64, float64) {
+				l, h := curLow, curHigh
 				if low != nil {
-					low.Set(next)
+					l = clampFloat64(low.Peek(), minVal, maxVal-minGap)
 				}
-				if o.OnChange != nil {
-					o.OnChange(next, curH)
-				}
-			}
-			if fireEnd && o.OnChangeEnd != nil {
-				o.OnChangeEnd(next, curH)
-			}
-		}
-
-		commitHigh := func(next float64, fireEnd bool) {
-			curL, prevH := peekBounds()
-			next = snapAndClampSlider(next, curL+minGap, maxVal, step)
-			if next != prevH {
 				if high != nil {
-					high.Set(next)
+					h = clampFloat64(high.Peek(), l+minGap, maxVal)
 				}
-				if o.OnChange != nil {
-					o.OnChange(curL, next)
+				return l, h
+			}
+
+			commitLow := func(next float64, fireEnd bool) {
+				prevL, curH := peekBounds()
+				next = snapAndClampSlider(next, minVal, curH-minGap, step)
+				if next != prevL {
+					if low != nil {
+						low.Set(next)
+					}
+					if o.OnChange != nil {
+						o.OnChange(next, curH)
+					}
+				}
+				if fireEnd && o.OnChangeEnd != nil {
+					o.OnChangeEnd(next, curH)
 				}
 			}
-			if fireEnd && o.OnChangeEnd != nil {
-				o.OnChangeEnd(curL, next)
-			}
-		}
 
-		valueFromEvent := func(ev *ui.InputEvent) (float64, bool) {
-			if !mem.hasTrack {
-				return 0, false
+			commitHigh := func(next float64, fireEnd bool) {
+				curL, prevH := peekBounds()
+				next = snapAndClampSlider(next, curL+minGap, maxVal, step)
+				if next != prevH {
+					if high != nil {
+						high.Set(next)
+					}
+					if o.OnChange != nil {
+						o.OnChange(curL, next)
+					}
+				}
+				if fireEnd && o.OnChangeEnd != nil {
+					o.OnChangeEnd(curL, next)
+				}
 			}
-			u, ok := trackFractionFromPoint(mem.trackBounds, ev.WindowX, ev.WindowY, vertical, o.Inverted)
-			if !ok {
-				return 0, false
-			}
-			return minVal + float64(u)*(maxVal-minVal), true
-		}
 
-		beginDrag := func(target rangeDragTarget, ev *ui.InputEvent) {
-			if o.Disabled || o.ReadOnly || ev.Button != 0 {
-				return
+			valueFromEvent := func(ev *ui.InputEvent) (float64, bool) {
+				if !mem.hasTrack {
+					return 0, false
+				}
+				u, ok := trackFractionFromPoint(mem.trackBounds, ev.WindowX, ev.WindowY, vertical, o.Inverted)
+				if !ok {
+					return 0, false
+				}
+				return minVal + float64(u)*(maxVal-minVal), true
 			}
-			ev.SetCapture()
-			ev.StopPropagation()
-			ev.PreventDefault()
-			v, hasVal := valueFromEvent(ev)
-			if target == rangeDragNone {
-				if !hasVal {
+
+			beginDrag := func(target rangeDragTarget, ev *ui.InputEvent) {
+				if o.Disabled || o.ReadOnly || ev.Button != 0 {
 					return
 				}
-				curL, curH := peekBounds()
-				dLow := math.Abs(v - curL)
-				dHigh := math.Abs(v - curH)
-				if dHigh < dLow || (dHigh == dLow && v >= curH) {
-					target = rangeDragHigh
+				ev.SetCapture()
+				ev.StopPropagation()
+				ev.PreventDefault()
+				v, hasVal := valueFromEvent(ev)
+				if target == rangeDragNone {
+					if !hasVal {
+						return
+					}
+					curL, curH := peekBounds()
+					dLow := math.Abs(v - curL)
+					dHigh := math.Abs(v - curH)
+					if dHigh < dLow || (dHigh == dLow && v >= curH) {
+						target = rangeDragHigh
+					} else {
+						target = rangeDragLow
+					}
+				}
+				mem.activeThumb = target
+				if target == rangeDragLow {
+					mem.draggingLow.Set(true)
+					lowRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
+					if hasVal {
+						commitLow(v, false)
+					}
 				} else {
-					target = rangeDragLow
+					mem.draggingHigh.Set(true)
+					highRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
+					if hasVal {
+						commitHigh(v, false)
+					}
 				}
 			}
-			mem.activeThumb = target
-			if target == rangeDragLow {
-				mem.draggingLow.Set(true)
-				lowRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
-				if hasVal {
-					commitLow(v, false)
+
+			onMove := func(ev *ui.InputEvent) {
+				if mem.activeThumb == rangeDragNone {
+					return
 				}
-			} else {
-				mem.draggingHigh.Set(true)
-				highRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
-				if hasVal {
+				ev.StopPropagation()
+				v, ok := valueFromEvent(ev)
+				if !ok {
+					return
+				}
+				if mem.activeThumb == rangeDragLow {
+					commitLow(v, false)
+				} else {
 					commitHigh(v, false)
 				}
 			}
-		}
 
-		onMove := func(ev *ui.InputEvent) {
-			if mem.activeThumb == rangeDragNone {
-				return
-			}
-			ev.StopPropagation()
-			v, ok := valueFromEvent(ev)
-			if !ok {
-				return
-			}
-			if mem.activeThumb == rangeDragLow {
-				commitLow(v, false)
-			} else {
-				commitHigh(v, false)
-			}
-		}
-
-		endDrag := func(ev *ui.InputEvent, applyPoint bool) {
-			if mem.activeThumb == rangeDragNone || (applyPoint && ev.Button != 0) {
-				return
-			}
-			target := mem.activeThumb
-			mem.activeThumb = rangeDragNone
-			ev.ReleaseCapture()
-			ev.StopPropagation()
-			mem.draggingLow.Set(false)
-			mem.draggingHigh.Set(false)
-			if applyPoint {
-				if v, ok := valueFromEvent(ev); ok {
-					if target == rangeDragLow {
-						commitLow(v, true)
-					} else {
-						commitHigh(v, true)
-					}
+			endDrag := func(ev *ui.InputEvent, applyPoint bool) {
+				if mem.activeThumb == rangeDragNone || (applyPoint && ev.Button != 0) {
 					return
 				}
+				target := mem.activeThumb
+				mem.activeThumb = rangeDragNone
+				ev.ReleaseCapture()
+				ev.StopPropagation()
+				mem.draggingLow.Set(false)
+				mem.draggingHigh.Set(false)
+				if applyPoint {
+					if v, ok := valueFromEvent(ev); ok {
+						if target == rangeDragLow {
+							commitLow(v, true)
+						} else {
+							commitHigh(v, true)
+						}
+						return
+					}
+				}
+				if o.OnChangeEnd != nil {
+					curL, curH := peekBounds()
+					o.OnChangeEnd(curL, curH)
+				}
 			}
-			if o.OnChangeEnd != nil {
-				curL, curH := peekBounds()
-				o.OnChangeEnd(curL, curH)
-			}
-		}
 
-		parts.Root = parts.Root.Input(ui.Input{
-			Opaque:          true,
-			OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(rangeDragNone, ev) },
-			OnPointerMove:   onMove,
-			OnPointerUp:     func(ev *ui.InputEvent) { endDrag(ev, true) },
-			OnPointerCancel: func(ev *ui.InputEvent) { endDrag(ev, false) },
-		})
-		if !o.Disabled {
-			parts.Root = parts.Root.Cursor(input.CursorPointer)
-		}
-
-		parts.Track = parts.Track.
-			OnLayout(func(bounds, _ geom.RectF) {
-				mem.trackBounds = bounds
-				mem.hasTrack = bounds.W > 0 || bounds.H > 0
-			}).
-			Input(ui.Input{
+			parts.Root = parts.Root.Input(ui.Input{
 				Opaque:          true,
 				OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(rangeDragNone, ev) },
 				OnPointerMove:   onMove,
 				OnPointerUp:     func(ev *ui.InputEvent) { endDrag(ev, true) },
 				OnPointerCancel: func(ev *ui.InputEvent) { endDrag(ev, false) },
 			})
-		if !o.Disabled {
-			parts.Track = parts.Track.Cursor(input.CursorPointer)
-		}
+			if !o.Disabled {
+				parts.Root = parts.Root.Cursor(input.CursorPointer)
+			}
 
-		parts.LowThumb = wireSliderThumb(parts.LowThumb, sliderThumbConfig{
-			label:        lowLabel,
-			description:  o.Description,
-			invalid:      o.Invalid,
-			describedBy:  o.DescribedBy,
-			errorMessage: o.ErrorMessage,
-			valueText:    o.ValueText,
-			minVal:       minVal,
-			maxVal:       curHigh - minGap,
-			curVal:       curLow,
-			step:         step,
-			largeStep:    largeStep,
-			vertical:     vertical,
-			inverted:     o.Inverted,
-			disabled:     o.Disabled,
-			readOnly:     o.ReadOnly,
-			onDown:       func(ev *ui.InputEvent) { beginDrag(rangeDragLow, ev) },
-			onMove:       onMove,
-			onUp:         func(ev *ui.InputEvent) { endDrag(ev, true) },
-			onCancel:     func(ev *ui.InputEvent) { endDrag(ev, false) },
-			setVal:       func(next float64) { commitLow(next, true) },
-			peekVal:      func() float64 { l, _ := peekBounds(); return l },
+			parts.Track = parts.Track.
+				OnLayout(func(bounds, _ geom.RectF) {
+					mem.trackBounds = bounds
+					mem.hasTrack = bounds.W > 0 || bounds.H > 0
+				}).
+				Input(ui.Input{
+					Opaque:          true,
+					OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(rangeDragNone, ev) },
+					OnPointerMove:   onMove,
+					OnPointerUp:     func(ev *ui.InputEvent) { endDrag(ev, true) },
+					OnPointerCancel: func(ev *ui.InputEvent) { endDrag(ev, false) },
+				})
+			if !o.Disabled {
+				parts.Track = parts.Track.Cursor(input.CursorPointer)
+			}
+
+			parts.LowThumb = wireSliderThumb(parts.LowThumb, sliderThumbConfig{
+				label:        lowLabel,
+				description:  o.Description,
+				invalid:      o.Invalid,
+				describedBy:  o.DescribedBy,
+				errorMessage: o.ErrorMessage,
+				valueText:    o.ValueText,
+				minVal:       minVal,
+				maxVal:       curHigh - minGap,
+				curVal:       curLow,
+				step:         step,
+				largeStep:    largeStep,
+				vertical:     vertical,
+				inverted:     o.Inverted,
+				disabled:     o.Disabled,
+				readOnly:     o.ReadOnly,
+				onDown:       func(ev *ui.InputEvent) { beginDrag(rangeDragLow, ev) },
+				onMove:       onMove,
+				onUp:         func(ev *ui.InputEvent) { endDrag(ev, true) },
+				onCancel:     func(ev *ui.InputEvent) { endDrag(ev, false) },
+				setVal:       func(next float64) { commitLow(next, true) },
+				peekVal:      func() float64 { l, _ := peekBounds(); return l },
+			})
+
+			parts.HighThumb = wireSliderThumb(parts.HighThumb, sliderThumbConfig{
+				label:        highLabel,
+				description:  o.Description,
+				invalid:      o.Invalid,
+				describedBy:  o.DescribedBy,
+				errorMessage: o.ErrorMessage,
+				valueText:    o.ValueText,
+				minVal:       curLow + minGap,
+				maxVal:       maxVal,
+				curVal:       curHigh,
+				step:         step,
+				largeStep:    largeStep,
+				vertical:     vertical,
+				inverted:     o.Inverted,
+				disabled:     o.Disabled,
+				readOnly:     o.ReadOnly,
+				onDown:       func(ev *ui.InputEvent) { beginDrag(rangeDragHigh, ev) },
+				onMove:       onMove,
+				onUp:         func(ev *ui.InputEvent) { endDrag(ev, true) },
+				onCancel:     func(ev *ui.InputEvent) { endDrag(ev, false) },
+				setVal:       func(next float64) { commitHigh(next, true) },
+				peekVal:      func() float64 { _, h := peekBounds(); return h },
+			})
+
+			if render != nil {
+				render(c, parts)
+			}
 		})
-
-		parts.HighThumb = wireSliderThumb(parts.HighThumb, sliderThumbConfig{
-			label:        highLabel,
-			description:  o.Description,
-			invalid:      o.Invalid,
-			describedBy:  o.DescribedBy,
-			errorMessage: o.ErrorMessage,
-			valueText:    o.ValueText,
-			minVal:       curLow + minGap,
-			maxVal:       maxVal,
-			curVal:       curHigh,
-			step:         step,
-			largeStep:    largeStep,
-			vertical:     vertical,
-			inverted:     o.Inverted,
-			disabled:     o.Disabled,
-			readOnly:     o.ReadOnly,
-			onDown:       func(ev *ui.InputEvent) { beginDrag(rangeDragHigh, ev) },
-			onMove:       onMove,
-			onUp:         func(ev *ui.InputEvent) { endDrag(ev, true) },
-			onCancel:     func(ev *ui.InputEvent) { endDrag(ev, false) },
-			setVal:       func(next float64) { commitHigh(next, true) },
-			peekVal:      func() float64 { _, h := peekBounds(); return h },
-		})
-
-		if render != nil {
-			render(c, parts)
-		}
 		root = parts.Root
 	})
 	return root

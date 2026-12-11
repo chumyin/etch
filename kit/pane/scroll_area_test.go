@@ -307,7 +307,6 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 	assertNear32(t, "horizontal bar right of left corner gap scrolls X in RTL", sx, 200, 2.5)
 }
 
-
 func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 	t.Parallel()
 	scroll := ui.NewScrollState()
@@ -334,4 +333,45 @@ func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 	if len(audit.Issues) > 0 {
 		t.Fatalf("non-overflow ScrollArea reported layout audit issues: %+v", audit.Issues)
 	}
+}
+
+func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T) {
+	t.Parallel()
+	scroll := ui.NewScrollState()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Px(200), ui.Px(1000)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			MinThumbSize:  24,
+			ScrollbarSize: 10,
+			Label:         "Feed",
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				// Calling Track.Body from the renderer must append to the thumb, not replace it.
+				bar.Track.Bg(ui.Hex(0x334155)).Body(func() {
+					bar.Thumb.Bg(ui.Hex(0x94A3B8)).Radius(4)
+					ui.Box(c).TestID("bar-extra").Size(ui.Px(2), ui.Px(2))
+				})
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if _, ok := tv.FindByTestID("bar-extra"); !ok {
+		t.Fatal("caller-appended scrollbar child missing")
+	}
+	// The thumb must still be draggable: drag +80px along the 160px travel -> offset 400.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 20, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 100})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy := scroll.Offset()
+	assertNear32(t, "scroll Y after thumb drag through Track.Body", sy, 400, 1.0)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 100})
 }

@@ -20,12 +20,12 @@ const (
 )
 
 var (
-	colPickerIce     = devtools.ColIce
-	colPickerFill    = devtools.ColIceSoft
-	colPickerPad     = devtools.ColEmerald
-	colPickerGap     = devtools.ColViolet
-	colPickerAmber   = devtools.ColAmber
-	colPickerAudit   = devtools.ColCoral
+	colPickerIce   = devtools.ColIce
+	colPickerFill  = devtools.ColIceSoft
+	colPickerPad   = devtools.ColEmerald
+	colPickerGap   = devtools.ColViolet
+	colPickerAmber = devtools.ColAmber
+	colPickerAudit = devtools.ColCoral
 )
 
 // HostPicker handles interactive canvas inspection (throttled hover highlight +
@@ -645,10 +645,6 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, bounds, anchor ge
 				})
 			}
 		})
-}
-
-func computeHUDPosition(elem geom.RectF, hudW, hudH, vpW, vpH float32) (x, y float32) {
-	return computeHUDPositionInRect(elem, hudW, hudH, geom.RectF{W: float64(vpW), H: float64(vpH)})
 }
 
 func computeHUDPositionInRect(elem geom.RectF, hudW, hudH float32, vp geom.RectF) (x, y float32) {

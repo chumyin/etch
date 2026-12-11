@@ -407,6 +407,23 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 
 	var thumb ui.Handle
 	track.Body(func() {
+		// The custom renderer runs inside Track's body (on every exit path, including the
+		// collapsed-thumb one) so Track.Body(...) from the renderer composes with the thumb
+		// instead of replacing it, and extra children append after it.
+		defer func() {
+			cfg.render(c, ScrollbarParts{
+				Orientation: cfg.orient,
+				Track:       track,
+				Thumb:       thumb,
+				Progress:    prog,
+				ThumbSize:   thumbSize,
+				ThumbOffset: thumbOffset,
+				MaxOffset:   cfg.maxOffset,
+				Visible:     cfg.visible,
+				Dragging:    cfg.dragging,
+				Hovered:     cfg.hovered,
+			})
+		}()
 		thumb = ui.Box(c).
 			Pos(0, 0).
 			PreserveFocus().
@@ -470,18 +487,5 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 			OnPointerUp:     endDrag,
 			OnPointerCancel: endDrag,
 		})
-	})
-
-	cfg.render(c, ScrollbarParts{
-		Orientation: cfg.orient,
-		Track:       track,
-		Thumb:       thumb,
-		Progress:    prog,
-		ThumbSize:   thumbSize,
-		ThumbOffset: thumbOffset,
-		MaxOffset:   cfg.maxOffset,
-		Visible:     cfg.visible,
-		Dragging:    cfg.dragging,
-		Hovered:     cfg.hovered,
 	})
 }

@@ -3,7 +3,6 @@ package host
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/devtools"
@@ -407,11 +406,4 @@ func renderPillStatusDot(c *ui.Ctx, snap overlayRenderSnap, label string, isBuil
 				})
 			}
 		})
-}
-
-func trimTextWithEllipsis(s string, maxChars int) string {
-	if maxChars <= 0 || len(s) <= maxChars {
-		return s
-	}
-	return strings.TrimSpace(s[:maxChars]) + "…"
 }

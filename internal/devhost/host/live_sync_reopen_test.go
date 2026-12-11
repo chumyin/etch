@@ -1,7 +1,6 @@
 package host
 
 import (
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,21 +156,21 @@ type reopenAppHandler struct {
 	activatedCh chan bool
 }
 
-func (a *reopenAppHandler) Ready()                     {}
-func (a *reopenAppHandler) Dispatch()                  {}
-func (a *reopenAppHandler) Post(fn func()) bool        { return false }
-func (a *reopenAppHandler) QuitRequested() bool        { return true }
-func (a *reopenAppHandler) Terminating()               {}
-func (a *reopenAppHandler) Activated(hasVisible bool)  { a.activatedCh <- hasVisible }
-func (a *reopenAppHandler) DidBecomeActive()           {}
-func (a *reopenAppHandler) DidResignActive()           {}
-func (a *reopenAppHandler) OpenURLs([]string)          {}
-func (a *reopenAppHandler) OpenFiles([]string)         {}
-func (a *reopenAppHandler) MenuItemClicked(int)        {}
-func (a *reopenAppHandler) ThemeChanged()              {}
-func (a *reopenAppHandler) DisplaysChanged()           {}
-func (a *reopenAppHandler) LocaleChanged()             {}
-func (a *reopenAppHandler) PowerEvent(string)          {}
+func (a *reopenAppHandler) Ready()                    {}
+func (a *reopenAppHandler) Dispatch()                 {}
+func (a *reopenAppHandler) Post(fn func()) bool       { return false }
+func (a *reopenAppHandler) QuitRequested() bool       { return true }
+func (a *reopenAppHandler) Terminating()              {}
+func (a *reopenAppHandler) Activated(hasVisible bool) { a.activatedCh <- hasVisible }
+func (a *reopenAppHandler) DidBecomeActive()          {}
+func (a *reopenAppHandler) DidResignActive()          {}
+func (a *reopenAppHandler) OpenURLs([]string)         {}
+func (a *reopenAppHandler) OpenFiles([]string)        {}
+func (a *reopenAppHandler) MenuItemClicked(int)       {}
+func (a *reopenAppHandler) ThemeChanged()             {}
+func (a *reopenAppHandler) DisplaysChanged()          {}
+func (a *reopenAppHandler) LocaleChanged()            {}
+func (a *reopenAppHandler) PowerEvent(string)         {}
 func (a *reopenAppHandler) NetworkChanged(driver.NetworkStatus) {
 }
 func (a *reopenAppHandler) HotkeyPressed(int)          {}
@@ -183,21 +182,23 @@ type reopenWinHandler struct {
 	closedCh chan struct{}
 }
 
-func (w *reopenWinHandler) ShouldClose() bool                                  { return true }
-func (w *reopenWinHandler) Closed()                                            { close(w.closedCh) }
-func (w *reopenWinHandler) Focused()                                           {}
-func (w *reopenWinHandler) Blurred()                                           {}
-func (w *reopenWinHandler) MenuItemClicked(int)                                {}
-func (w *reopenWinHandler) Resized()                                           {}
-func (w *reopenWinHandler) Moved()                                             {}
-func (w *reopenWinHandler) Minimized()                                         {}
-func (w *reopenWinHandler) Restored()                                          {}
-func (w *reopenWinHandler) Maximized()                                         {}
-func (w *reopenWinHandler) Unmaximized()                                       {}
-func (w *reopenWinHandler) EnteredFullScreen()                                 {}
-func (w *reopenWinHandler) LeftFullScreen()                                    {}
-func (w *reopenWinHandler) TitleBarChanged()                                   {}
-func (w *reopenWinHandler) SurfaceEvent(driver.SurfaceEvent) driver.EventOutcome { return driver.OutcomeHandled }
+func (w *reopenWinHandler) ShouldClose() bool   { return true }
+func (w *reopenWinHandler) Closed()             { close(w.closedCh) }
+func (w *reopenWinHandler) Focused()            {}
+func (w *reopenWinHandler) Blurred()            {}
+func (w *reopenWinHandler) MenuItemClicked(int) {}
+func (w *reopenWinHandler) Resized()            {}
+func (w *reopenWinHandler) Moved()              {}
+func (w *reopenWinHandler) Minimized()          {}
+func (w *reopenWinHandler) Restored()           {}
+func (w *reopenWinHandler) Maximized()          {}
+func (w *reopenWinHandler) Unmaximized()        {}
+func (w *reopenWinHandler) EnteredFullScreen()  {}
+func (w *reopenWinHandler) LeftFullScreen()     {}
+func (w *reopenWinHandler) TitleBarChanged()    {}
+func (w *reopenWinHandler) SurfaceEvent(driver.SurfaceEvent) driver.EventOutcome {
+	return driver.OutcomeHandled
+}
 
 func TestLiveHost_ClosePrimaryWindowAndReopenFromDock(t *testing.T) {
 	t.Parallel()
@@ -260,14 +261,12 @@ func TestLiveHost_ClosePrimaryWindowAndReopenFromDock(t *testing.T) {
 	}
 
 	// Capture renderer pointer after window #1 rendered.
-	var destroyedCount atomic.Int32
 	origRenderer, ok := runOnMainResult(liveHost, func() gpu.Renderer {
 		return liveHost.renderer
 	})
 	if !ok || origRenderer == nil {
 		t.Fatalf("expected non-nil host renderer after first frame")
 	}
-	_ = destroyedCount
 
 	// 2. Simulate macOS user clicking the red close button on WinID == 1.
 	if !liveHost.runOnMainSafe(func() {

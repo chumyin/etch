@@ -73,22 +73,22 @@ func buildRichTestPacket(seq uint64, tsNS int64, panX, panY float32, release boo
 			Clips: []scene.ClipNode{
 				{Rect: [4]float32{0, 0, 1000, 700}, ParentIdx: scene.ClipNone, XFIdx: 0},
 			},
-			Glyphs:         []scene.GlyphInst{{DXQ4: 16, DYQ4: -32, MetricIdx: 0, Flags: 1}},
-			GlyphMetrics:   []scene.GlyphMetric{{U0: 0.1, V0: 0.2, DU: 0.05, DV: 0.08, W: 12, H: 16, Page: 0, AtlasKind: uint32(scene.AtlasMask)}},
-			CurveShapes:    []scene.CurveShapeGPU{{}},
-			CurveBands:     []scene.CurveBandGPU{{}},
-			CurveIndices:   []uint32{0, 1, 2}, // intentional odd count to verify 8B alignment padding
-			CurveSegs:      []scene.CurveSegGPU{{}},
-			Brushes:        []scene.BrushGPU{{}},
-			GradStops:      []scene.GradientStopGPU{{}},
+			Glyphs:           []scene.GlyphInst{{DXQ4: 16, DYQ4: -32, MetricIdx: 0, Flags: 1}},
+			GlyphMetrics:     []scene.GlyphMetric{{U0: 0.1, V0: 0.2, DU: 0.05, DV: 0.08, W: 12, H: 16, Page: 0, AtlasKind: uint32(scene.AtlasMask)}},
+			CurveShapes:      []scene.CurveShapeGPU{{}},
+			CurveBands:       []scene.CurveBandGPU{{}},
+			CurveIndices:     []uint32{0, 1, 2}, // intentional odd count to verify 8B alignment padding
+			CurveSegs:        []scene.CurveSegGPU{{}},
+			Brushes:          []scene.BrushGPU{{}},
+			GradStops:        []scene.GradientStopGPU{{}},
 			CustomBindings:   []scene.CustomTexBinding{{Tex: [4]uint16{3, 4, 0, 0}, BackdropBlur: 8.5, Flags: scene.CustomBindBackdrop}},
 			Patches:          []scene.PatchRec{{Slot: 1, SpanID: 0, Flags: uint32(scene.PatchItem)}},
 			DirtyItemRanges:  []scene.PoolRange{{Start: 0, Count: 2}},
 			DirtyGlyphRanges: []scene.PoolRange{{Start: 0, Count: 1}},
 			DirtyParamRanges: []scene.PoolRange{{Start: 0, Count: 1}},
 			Spans:            []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: 0, Bounds: geom.RectF{W: 1280, H: 800}, DepthBiasPassA: true}},
-			LayerOps:       []scene.LayerOp{{Kind: scene.LayerOpPush, Blend: scene.BlendNormal, Mask: scene.MaskAlpha, Opacity: 0.9, Bounds: geom.RectF{X: 1, Y: 2, W: 300, H: 200}}},
-			DirtyRects:     []geom.RectF{{X: 10, Y: 20, W: 200, H: 100}},
+			LayerOps:         []scene.LayerOp{{Kind: scene.LayerOpPush, Blend: scene.BlendNormal, Mask: scene.MaskAlpha, Opacity: 0.9, Bounds: geom.RectF{X: 1, Y: 2, W: 300, H: 200}}},
+			DirtyRects:       []geom.RectF{{X: 10, Y: 20, W: 200, H: 100}},
 			CompositorLayers: []driver.CompositorLayer{
 				{ID: 7, Kind: driver.CompositorVibrancy, Flags: driver.CompositorFlagClipped, ZOrder: 2, Opacity: 0.85, ClipRadius: 12, Material: 3, Handle: 0xdeadbeef, Rect: geom.RectF{W: 200, H: 100}},
 			},
@@ -387,5 +387,35 @@ func BenchmarkSnapScrubZeroAlloc(b *testing.B) {
 		if err := scrubber.Scrub(1, &dst); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestETCHFRM2I420TextureForwardsChromaV(t *testing.T) {
+	t.Parallel()
+	pkt := buildRichTestPacket(12, 1_000_000, 3, 1, false)
+	pkt.Resources.Textures = []ExternalTextureDelta{{
+		ID: 21, Kind: gpu.ExternalHandleSoftwareBuffer, Format: gpu.TexFormatI420,
+		Width: 2, Height: 2, Gen: 1,
+		CPUStride: 2, CPUPixels: []byte{16, 32, 48, 64},
+		CPUChromaStride: 1, CPUChroma: []byte{100}, CPUChromaV: []byte{200},
+	}}
+	got, err := DecodeETCHFRM2(EncodeETCHFRM2(pkt))
+	if err != nil {
+		t.Fatalf("DecodeETCHFRM2: %v", err)
+	}
+	if len(got.Resources.Textures) != 1 {
+		t.Fatalf("textures = %d, want 1", len(got.Resources.Textures))
+	}
+	tx := got.Resources.Textures[0]
+	if !bytes.Equal(tx.CPUChroma, []byte{100}) || !bytes.Equal(tx.CPUChromaV, []byte{200}) || !bytes.Equal(tx.CPUPixels, []byte{16, 32, 48, 64}) {
+		t.Fatalf("I420 planes lost on wire: %+v", tx)
+	}
+
+	res := gpu.Resources{Textures: gpu.NewTextureRegistry()}
+	defer res.Textures.Close()
+	ApplyResources(res, got.Resources)
+	e, ok := res.Textures.Get(21)
+	if !ok || !bytes.Equal(e.Desc.CPUChroma, []byte{100}) || !bytes.Equal(e.Desc.CPUChromaV, []byte{200}) {
+		t.Fatalf("ApplyResources dropped CPUChromaV: ok=%v %+v", ok, e.Desc)
 	}
 }

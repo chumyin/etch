@@ -6,7 +6,6 @@ import (
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -669,15 +668,4 @@ func devScrollVBar(c *ui.Ctx, bar pane.ScrollbarParts) {
 		thumbCol = ColBorderHi
 	}
 	bar.Thumb.Bg(thumbCol).Radius(3)
-}
-
-var copyClipboardFunc = func(text string) {
-	defer func() { _ = recover() }()
-	clipboard.WriteText(text)
-}
-
-func devCopyClipboard(text string) {
-	if copyClipboardFunc != nil {
-		copyClipboardFunc(text)
-	}
 }

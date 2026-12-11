@@ -186,206 +186,209 @@ func ColorPicker(
 				TestID: o.TestID,
 				States: rootStates,
 			}).
+			// The caller's render callback runs inside Root's body, after the internal
+			// SVPlane/HueBar/AlphaBar are declared: extra children append after them
+			// and a caller's parts.Root.Body(...) composes instead of replacing them.
 			Body(func() {
 				parts.SVPlane = ui.Box(c)
 				parts.HueBar = ui.Box(c)
 				if o.ShowAlpha {
 					parts.AlphaBar = ui.Box(c)
 				}
-			})
 
-		svAccessStates := sliderAccessStates(o.Disabled, false)
-		parts.SVPlane = parts.SVPlane.
-			Focusable().
-			Disabled(o.Disabled).
-			Access(ui.Access{
-				Role:   input.RoleGroup,
-				Label:  rootLabel + " saturation and brightness",
-				Value:  curHex,
-				States: svAccessStates,
-			}).
-			OnLayout(func(bounds, _ geom.RectF) {
-				mem.svBounds = bounds
-				mem.hasSV = bounds.W > 0 && bounds.H > 0
-			}).
-			OnPan(ui.PanOpts{
-				Slop:       -1,
-				Disabled:   o.Disabled,
-				Cursor:     input.CursorCrosshair,
-				DragCursor: input.CursorCrosshair,
-				OnPan: func(ev *ui.PanEvent) {
-					if ev != nil && ev.Phase != ui.PanCancel {
-						applySVPoint(ev.WindowX, ev.WindowY)
-					}
-				},
-				OnClick: func(ev *ui.InputEvent) {
-					if ev != nil {
-						applySVPoint(ev.WindowX, ev.WindowY)
-					}
-				},
-			}).
-			OnKeyDown(func(ev *ui.InputEvent) {
-				if mem.opts.Disabled || ev == nil {
-					return
-				}
-				step := float32(0.05)
-				if ev.Mods&input.ModShift != 0 {
-					step = 0.01
-				}
-				switch ev.Key {
-				case input.KeyLeft:
-					commitHSVA(mem.h, mem.s-step, mem.v, mem.a)
-					ev.StopPropagation()
-				case input.KeyRight:
-					commitHSVA(mem.h, mem.s+step, mem.v, mem.a)
-					ev.StopPropagation()
-				case input.KeyUp:
-					commitHSVA(mem.h, mem.s, mem.v+step, mem.a)
-					ev.StopPropagation()
-				case input.KeyDown:
-					commitHSVA(mem.h, mem.s, mem.v-step, mem.a)
-					ev.StopPropagation()
-				}
-			}).
-			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-				drawSVPlane(cv, bounds, curH, curS, curV)
-			})
-
-		parts.HueBar = parts.HueBar.
-			Focusable().
-			Disabled(o.Disabled).
-			Access(ui.Access{
-				Role:    input.RoleSlider,
-				Label:   rootLabel + " hue",
-				Value:   fmt.Sprintf("%.0f deg", curH),
-				States:  sliderAccessStates(o.Disabled, false) | input.AccessHorizontal,
-				Actions: sliderAccessActions(o.Disabled),
-				Min:     0,
-				Max:     360,
-				Now:     float64(curH),
-				Step:    1,
-				OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
-					return handleBarAccessAction(kind, ev, o.Disabled, 0, 360, 5, mem.h, func(next float32) {
-						commitHSVA(next, mem.s, mem.v, mem.a)
+				svAccessStates := sliderAccessStates(o.Disabled, false)
+				parts.SVPlane = parts.SVPlane.
+					Focusable().
+					Disabled(o.Disabled).
+					Access(ui.Access{
+						Role:   input.RoleGroup,
+						Label:  rootLabel + " saturation and brightness",
+						Value:  curHex,
+						States: svAccessStates,
+					}).
+					OnLayout(func(bounds, _ geom.RectF) {
+						mem.svBounds = bounds
+						mem.hasSV = bounds.W > 0 && bounds.H > 0
+					}).
+					OnPan(ui.PanOpts{
+						Slop:       -1,
+						Disabled:   o.Disabled,
+						Cursor:     input.CursorCrosshair,
+						DragCursor: input.CursorCrosshair,
+						OnPan: func(ev *ui.PanEvent) {
+							if ev != nil && ev.Phase != ui.PanCancel {
+								applySVPoint(ev.WindowX, ev.WindowY)
+							}
+						},
+						OnClick: func(ev *ui.InputEvent) {
+							if ev != nil {
+								applySVPoint(ev.WindowX, ev.WindowY)
+							}
+						},
+					}).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if mem.opts.Disabled || ev == nil {
+							return
+						}
+						step := float32(0.05)
+						if ev.Mods&input.ModShift != 0 {
+							step = 0.01
+						}
+						switch ev.Key {
+						case input.KeyLeft:
+							commitHSVA(mem.h, mem.s-step, mem.v, mem.a)
+							ev.StopPropagation()
+						case input.KeyRight:
+							commitHSVA(mem.h, mem.s+step, mem.v, mem.a)
+							ev.StopPropagation()
+						case input.KeyUp:
+							commitHSVA(mem.h, mem.s, mem.v+step, mem.a)
+							ev.StopPropagation()
+						case input.KeyDown:
+							commitHSVA(mem.h, mem.s, mem.v-step, mem.a)
+							ev.StopPropagation()
+						}
+					}).
+					Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+						drawSVPlane(cv, bounds, curH, curS, curV)
 					})
-				},
-			}).
-			OnLayout(func(bounds, _ geom.RectF) {
-				mem.hueBounds = bounds
-				mem.hasHue = bounds.W > 0 && bounds.H > 0
-			}).
-			OnPan(ui.PanOpts{
-				Slop:       -1,
-				Disabled:   o.Disabled,
-				Cursor:     input.CursorPointer,
-				DragCursor: input.CursorPointer,
-				OnPan: func(ev *ui.PanEvent) {
-					if ev != nil && ev.Phase != ui.PanCancel {
-						applyHuePoint(ev.WindowX)
-					}
-				},
-				OnClick: func(ev *ui.InputEvent) {
-					if ev != nil {
-						applyHuePoint(ev.WindowX)
-					}
-				},
-			}).
-			OnKeyDown(func(ev *ui.InputEvent) {
-				if mem.opts.Disabled || ev == nil {
-					return
-				}
-				step := float32(5)
-				if ev.Mods&input.ModShift != 0 {
-					step = 1
-				}
-				switch ev.Key {
-				case input.KeyLeft, input.KeyDown:
-					commitHSVA(mem.h-step, mem.s, mem.v, mem.a)
-					ev.StopPropagation()
-				case input.KeyRight, input.KeyUp:
-					commitHSVA(mem.h+step, mem.s, mem.v, mem.a)
-					ev.StopPropagation()
-				case input.KeyHome:
-					commitHSVA(0, mem.s, mem.v, mem.a)
-					ev.StopPropagation()
-				case input.KeyEnd:
-					commitHSVA(360, mem.s, mem.v, mem.a)
-					ev.StopPropagation()
-				}
-			}).
-			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-				drawHueBar(cv, bounds, curH)
-			})
 
-		if o.ShowAlpha {
-			parts.AlphaBar = parts.AlphaBar.
-				Focusable().
-				Disabled(o.Disabled).
-				Access(ui.Access{
-					Role:    input.RoleSlider,
-					Label:   rootLabel + " alpha",
-					Value:   fmt.Sprintf("%.0f%%", curA*100),
-					States:  sliderAccessStates(o.Disabled, false) | input.AccessHorizontal,
-					Actions: sliderAccessActions(o.Disabled),
-					Min:     0,
-					Max:     100,
-					Now:     float64(curA * 100),
-					Step:    1,
-					OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
-						return handleBarAccessAction(kind, ev, o.Disabled, 0, 100, 5, mem.a*100, func(next float32) {
-							commitHSVA(mem.h, mem.s, mem.v, next/100)
+				parts.HueBar = parts.HueBar.
+					Focusable().
+					Disabled(o.Disabled).
+					Access(ui.Access{
+						Role:    input.RoleSlider,
+						Label:   rootLabel + " hue",
+						Value:   fmt.Sprintf("%.0f deg", curH),
+						States:  sliderAccessStates(o.Disabled, false) | input.AccessHorizontal,
+						Actions: sliderAccessActions(o.Disabled),
+						Min:     0,
+						Max:     360,
+						Now:     float64(curH),
+						Step:    1,
+						OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+							return handleBarAccessAction(kind, ev, o.Disabled, 0, 360, 5, mem.h, func(next float32) {
+								commitHSVA(next, mem.s, mem.v, mem.a)
+							})
+						},
+					}).
+					OnLayout(func(bounds, _ geom.RectF) {
+						mem.hueBounds = bounds
+						mem.hasHue = bounds.W > 0 && bounds.H > 0
+					}).
+					OnPan(ui.PanOpts{
+						Slop:       -1,
+						Disabled:   o.Disabled,
+						Cursor:     input.CursorPointer,
+						DragCursor: input.CursorPointer,
+						OnPan: func(ev *ui.PanEvent) {
+							if ev != nil && ev.Phase != ui.PanCancel {
+								applyHuePoint(ev.WindowX)
+							}
+						},
+						OnClick: func(ev *ui.InputEvent) {
+							if ev != nil {
+								applyHuePoint(ev.WindowX)
+							}
+						},
+					}).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if mem.opts.Disabled || ev == nil {
+							return
+						}
+						step := float32(5)
+						if ev.Mods&input.ModShift != 0 {
+							step = 1
+						}
+						switch ev.Key {
+						case input.KeyLeft, input.KeyDown:
+							commitHSVA(mem.h-step, mem.s, mem.v, mem.a)
+							ev.StopPropagation()
+						case input.KeyRight, input.KeyUp:
+							commitHSVA(mem.h+step, mem.s, mem.v, mem.a)
+							ev.StopPropagation()
+						case input.KeyHome:
+							commitHSVA(0, mem.s, mem.v, mem.a)
+							ev.StopPropagation()
+						case input.KeyEnd:
+							commitHSVA(360, mem.s, mem.v, mem.a)
+							ev.StopPropagation()
+						}
+					}).
+					Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+						drawHueBar(cv, bounds, curH)
+					})
+
+				if o.ShowAlpha {
+					parts.AlphaBar = parts.AlphaBar.
+						Focusable().
+						Disabled(o.Disabled).
+						Access(ui.Access{
+							Role:    input.RoleSlider,
+							Label:   rootLabel + " alpha",
+							Value:   fmt.Sprintf("%.0f%%", curA*100),
+							States:  sliderAccessStates(o.Disabled, false) | input.AccessHorizontal,
+							Actions: sliderAccessActions(o.Disabled),
+							Min:     0,
+							Max:     100,
+							Now:     float64(curA * 100),
+							Step:    1,
+							OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+								return handleBarAccessAction(kind, ev, o.Disabled, 0, 100, 5, mem.a*100, func(next float32) {
+									commitHSVA(mem.h, mem.s, mem.v, next/100)
+								})
+							},
+						}).
+						OnLayout(func(bounds, _ geom.RectF) {
+							mem.alphaBounds = bounds
+							mem.hasAlpha = bounds.W > 0 && bounds.H > 0
+						}).
+						OnPan(ui.PanOpts{
+							Slop:       -1,
+							Disabled:   o.Disabled,
+							Cursor:     input.CursorPointer,
+							DragCursor: input.CursorPointer,
+							OnPan: func(ev *ui.PanEvent) {
+								if ev != nil && ev.Phase != ui.PanCancel {
+									applyAlphaPoint(ev.WindowX)
+								}
+							},
+							OnClick: func(ev *ui.InputEvent) {
+								if ev != nil {
+									applyAlphaPoint(ev.WindowX)
+								}
+							},
+						}).
+						OnKeyDown(func(ev *ui.InputEvent) {
+							if mem.opts.Disabled || ev == nil {
+								return
+							}
+							step := float32(0.05)
+							if ev.Mods&input.ModShift != 0 {
+								step = 0.01
+							}
+							switch ev.Key {
+							case input.KeyLeft, input.KeyDown:
+								commitHSVA(mem.h, mem.s, mem.v, mem.a-step)
+								ev.StopPropagation()
+							case input.KeyRight, input.KeyUp:
+								commitHSVA(mem.h, mem.s, mem.v, mem.a+step)
+								ev.StopPropagation()
+							case input.KeyHome:
+								commitHSVA(mem.h, mem.s, mem.v, 0)
+								ev.StopPropagation()
+							case input.KeyEnd:
+								commitHSVA(mem.h, mem.s, mem.v, 1)
+								ev.StopPropagation()
+							}
+						}).
+						Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+							drawAlphaBar(cv, bounds, curH, curS, curV, curA)
 						})
-					},
-				}).
-				OnLayout(func(bounds, _ geom.RectF) {
-					mem.alphaBounds = bounds
-					mem.hasAlpha = bounds.W > 0 && bounds.H > 0
-				}).
-				OnPan(ui.PanOpts{
-					Slop:       -1,
-					Disabled:   o.Disabled,
-					Cursor:     input.CursorPointer,
-					DragCursor: input.CursorPointer,
-					OnPan: func(ev *ui.PanEvent) {
-						if ev != nil && ev.Phase != ui.PanCancel {
-							applyAlphaPoint(ev.WindowX)
-						}
-					},
-					OnClick: func(ev *ui.InputEvent) {
-						if ev != nil {
-							applyAlphaPoint(ev.WindowX)
-						}
-					},
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if mem.opts.Disabled || ev == nil {
-						return
-					}
-					step := float32(0.05)
-					if ev.Mods&input.ModShift != 0 {
-						step = 0.01
-					}
-					switch ev.Key {
-					case input.KeyLeft, input.KeyDown:
-						commitHSVA(mem.h, mem.s, mem.v, mem.a-step)
-						ev.StopPropagation()
-					case input.KeyRight, input.KeyUp:
-						commitHSVA(mem.h, mem.s, mem.v, mem.a+step)
-						ev.StopPropagation()
-					case input.KeyHome:
-						commitHSVA(mem.h, mem.s, mem.v, 0)
-						ev.StopPropagation()
-					case input.KeyEnd:
-						commitHSVA(mem.h, mem.s, mem.v, 1)
-						ev.StopPropagation()
-					}
-				}).
-				Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-					drawAlphaBar(cv, bounds, curH, curS, curV, curA)
-				})
-		}
+				}
 
-		render(c, parts)
+				render(c, parts)
+			})
 	})
 }
 

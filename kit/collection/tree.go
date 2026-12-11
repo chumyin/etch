@@ -3,6 +3,7 @@ package collection
 import (
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -30,6 +31,9 @@ type TreeState[T comparable] struct {
 	Roving    *focus.RovingController
 	Typeahead focus.Typeahead
 	ver       *ui.State[uint64]
+
+	reveal    T
+	hasReveal bool
 }
 
 // NewTreeState constructs a reactive TreeState with the given selection mode
@@ -51,6 +55,19 @@ func (s *TreeState[T]) bump() {
 	if s != nil && s.ver != nil {
 		s.ver.Set(s.ver.Peek() + 1)
 	}
+}
+
+// Reveal asks the next TreeView build to scroll item into view (virtualized trees
+// adjust the ScrollState offset; plain trees reveal the row through its scroll
+// ancestors). Ancestors of item must already be expanded. The request stays pending
+// until item is part of the visible projection and, for virtualized trees without a
+// fixed ViewportHeight, until the viewport has been measured. It schedules a rebuild.
+func (s *TreeState[T]) Reveal(item T) {
+	if s == nil {
+		return
+	}
+	s.reveal, s.hasReveal = item, true
+	s.bump()
 }
 
 // Version subscribes the current ui.Scope to tree expansion changes.
@@ -189,13 +206,17 @@ type flatTreeNode[T comparable] struct {
 	hasKids    bool
 }
 
+var treeSyncKey = ui.NewContext[uint64](0)
+
 type treeController[T comparable] struct {
-	fallbackState   *TreeState[T]
-	focusedRef      *ui.State[*ui.Ref]
-	flatBuf         []flatTreeNode[T]
-	orderedBuf      []T
-	mountedRefs     map[int]*ui.Ref
-	pendingFocusIdx int
+	fallbackState    *TreeState[T]
+	focusedRef       *ui.State[*ui.Ref]
+	flatBuf          []flatTreeNode[T]
+	orderedBuf       []T
+	mountedRefs      map[int]*ui.Ref
+	pendingFocusIdx  int
+	pendingRevealIdx int
+	rowGen           uint64
 }
 
 func flattenVisibleTree[T comparable](
@@ -293,9 +314,10 @@ func TreeView[T comparable](
 		ui.Boundary(c, func(c *ui.Ctx) {
 			ctrl := ui.Use(c, func() *treeController[T] {
 				return &treeController[T]{
-					focusedRef:      ui.NewState[*ui.Ref](nil),
-					mountedRefs:     make(map[int]*ui.Ref, 32),
-					pendingFocusIdx: -1,
+					focusedRef:       ui.NewState[*ui.Ref](nil),
+					mountedRefs:      make(map[int]*ui.Ref, 32),
+					pendingFocusIdx:  -1,
+					pendingRevealIdx: -1,
 				}
 			})
 
@@ -336,6 +358,28 @@ func TreeView[T comparable](
 				ordered = append(ordered, flat[i].item)
 			}
 			ctrl.orderedBuf = ordered
+
+			revealIdx := -1
+			if st.hasReveal {
+				for i := range flat {
+					if flat[i].item == st.reveal {
+						revealIdx = i
+						break
+					}
+				}
+				if revealIdx >= 0 {
+					st.hasReveal = false
+					if virtualized {
+						if _, vpH := o.Scroll.ViewportSize(); o.ViewportHeight > 0 || vpH > 0 {
+							scrollRowIntoView(o.Scroll, revealIdx, o.RowHeight, o.ViewportHeight)
+							ctrl.pendingRevealIdx = -1
+						} else {
+							ctrl.pendingRevealIdx = revealIdx
+						}
+						revealIdx = -1
+					}
+				}
+			}
 
 			labelAt := func(i int) string {
 				if i < 0 || i >= count {
@@ -381,6 +425,9 @@ func TreeView[T comparable](
 			buildTreeRow := func(tc *ui.Ctx, idx int) {
 				if renderNode == nil {
 					return
+				}
+				if virtualized {
+					_ = ui.Read(tc, treeSyncKey)
 				}
 				nd := flat[idx]
 				lbl := labelAt(idx)
@@ -667,15 +714,27 @@ func TreeView[T comparable](
 				return
 			}
 			if virtualized {
+				ctrl.rowGen++
 				var vpOpts ui.ViewportOpts
 				if o.Overscan > 0 {
 					vpOpts.Overscan = float32(o.Overscan) * o.RowHeight
 				}
 				src := ui.FixedViewportSource(count, o.RowHeight, buildTreeRow)
-				vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
-				if o.ViewportHeight > 0 {
-					vpH = vpH.MinH(ui.Px(o.ViewportHeight))
-				}
+				ui.Provide(c, treeSyncKey, ctrl.rowGen, func() {
+					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+					if o.ViewportHeight > 0 {
+						vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+					}
+					if ctrl.pendingRevealIdx >= 0 {
+						target := ctrl.pendingRevealIdx
+						vpH = vpH.OnLayout(func(bounds, _ geom.RectF) {
+							if bounds.H > 0 && ctrl.pendingRevealIdx == target {
+								ctrl.pendingRevealIdx = -1
+								scrollRowIntoView(o.Scroll, target, o.RowHeight, float32(bounds.H))
+							}
+						})
+					}
+				})
 				return
 			}
 			ui.Col(c).Size(ui.Fill, ui.Hug).Body(func() {
@@ -683,6 +742,9 @@ func TreeView[T comparable](
 					buildTreeRow(c, i)
 				}
 			})
+			if revealIdx >= 0 {
+				st.Roving.RefAt(revealIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+			}
 		})
 	})
 

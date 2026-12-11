@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
@@ -14,29 +15,24 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-type flatElemRow struct {
-	id       uint64
-	depth    int
-	hasKids  bool
-	expanded bool
-	hasIssue bool
-}
-
-type treeExpandMem struct {
-	expanded     map[uint64]bool
-	expVer       *ui.State[uint64]
-	initDone     bool
-	lastSel      uint64
-	lastScrollID uint64
-	lastRootCnt  int
+// l2TreeMem is the persistent state of the L2 element-tree lens: the generic
+// collection.TreeState (expansion, selection, roving focus, typeahead) plus caches of
+// data derived from the Store snapshot that only change when the snapshot does.
+type l2TreeMem struct {
+	tree        *collection.TreeState[uint64]
+	initDone    bool
+	lastSel     uint64
+	lastRootCnt int
 
 	cachedRev    uint64
 	cachedQ      string
-	cachedExp    uint64
 	cachedNodes  int
 	cachedIssues int
-	rows         []flatElemRow
+	filterRoots  []uint64        // flat match list while a filter is active
+	issueSet     map[uint64]bool // node ids carrying layout-audit issues
 }
+
+const l2TreeRowH = 20
 
 func renderElementsTab(c *ui.Ctx, st *Store) {
 	splitRatioH := ui.Use(c, func() *ui.State[float32] { return ui.NewState[float32](0.50) })
@@ -250,19 +246,17 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 }
 
 func renderL2TreeLens(c *ui.Ctx, st *Store) {
-	mem := ui.Use(c, func() *treeExpandMem {
-		return &treeExpandMem{
-			expanded: make(map[uint64]bool),
-			expVer:   ui.NewState[uint64](0),
+	mem := ui.Use(c, func() *l2TreeMem {
+		return &l2TreeMem{
+			tree:     collection.NewTreeState[uint64](focus.SelectionSingle),
+			issueSet: make(map[uint64]bool),
 		}
 	})
 	scrollSt := ui.UseScrollState(c)
 	_ = st.Rev.Get(c)
-	expVer := mem.expVer.Get(c)
 	selID := st.SelectedNodeID.Get(c)
-	var pinnedFlexRev uint64
 	if st.PinnedFlexRev != nil {
-		pinnedFlexRev = st.PinnedFlexRev.Get(c)
+		_ = st.PinnedFlexRev.Get(c) // subscribe badge rebuilds when flex pins toggle
 	}
 	var jumpFocus JumpFocus
 	if st.JumpFocus != nil {
@@ -282,99 +276,53 @@ func renderL2TreeLens(c *ui.Ctx, st *Store) {
 	rev := st.Rev.Peek()
 
 	if len(st.RootIDs) > 0 && (!mem.initDone || mem.lastRootCnt == 0) {
-		expandDefaultLevels(mem.expanded, st.RootIDs, st.NodeChildren, 2)
-		expandAncestors(mem.expanded, st.NodeByID, selID)
+		expandDefaultLevels(mem.tree, st.RootIDs, st.NodeChildren, 2)
+		expandAncestors(mem.tree, st.NodeByID, selID)
 		mem.initDone = true
 		mem.lastRootCnt = len(st.RootIDs)
-		mem.cachedRev = ^uint64(0)
 	} else if len(st.RootIDs) == 0 {
 		mem.lastRootCnt = 0
 	}
-
 	if selID != 0 && selID != mem.lastSel {
-		if expandAncestors(mem.expanded, st.NodeByID, selID) {
-			expVer++
-			mem.expVer.Set(expVer)
-		}
+		expandAncestors(mem.tree, st.NodeByID, selID)
+		mem.tree.Reveal(selID)
 		mem.lastSel = selID
 	} else if selID == 0 {
 		mem.lastSel = 0
 	}
 
-	if mem.cachedRev != rev || mem.cachedQ != filter || mem.cachedExp != expVer || mem.cachedNodes != nodeLen || mem.cachedIssues != issueCount {
-		issueSet := make(map[uint64]bool, issueCount)
+	if mem.cachedRev != rev || mem.cachedQ != filter || mem.cachedNodes != nodeLen || mem.cachedIssues != issueCount {
+		clear(mem.issueSet)
 		for _, iss := range st.AuditLayout.Issues {
-			issueSet[uint64(iss.NodeID)] = true
+			mem.issueSet[uint64(iss.NodeID)] = true
 		}
-		mem.rows = mem.rows[:0]
+		mem.filterRoots = mem.filterRoots[:0]
 		if filter != "" {
 			for _, n := range st.Nodes {
-				id := uint64(n.ID)
 				if nodeMatchesFilter(n, filter) {
-					mem.rows = append(mem.rows, flatElemRow{
-						id:       id,
-						depth:    0,
-						hasKids:  len(st.NodeChildren[id]) > 0,
-						expanded: mem.expanded[id],
-						hasIssue: issueSet[id],
-					})
+					mem.filterRoots = append(mem.filterRoots, uint64(n.ID))
 				}
-			}
-		} else {
-			seen := make(map[uint64]bool, len(st.Nodes))
-			var walk func(id uint64, depth int)
-			walk = func(id uint64, depth int) {
-				if depth > 64 || seen[id] {
-					return
-				}
-				if _, ok := st.NodeByID[id]; !ok {
-					return
-				}
-				seen[id] = true
-				kids := st.NodeChildren[id]
-				exp := len(kids) > 0 && mem.expanded[id]
-				mem.rows = append(mem.rows, flatElemRow{
-					id:       id,
-					depth:    depth,
-					hasKids:  len(kids) > 0,
-					expanded: exp,
-					hasIssue: issueSet[id],
-				})
-				if exp {
-					for _, k := range kids {
-						walk(k, depth+1)
-					}
-				}
-			}
-			for _, r := range st.RootIDs {
-				walk(r, 0)
 			}
 		}
-		mem.cachedRev = rev
-		mem.cachedQ = filter
-		mem.cachedExp = expVer
-		mem.cachedNodes = nodeLen
-		mem.cachedIssues = issueCount
+		mem.cachedRev, mem.cachedQ, mem.cachedNodes, mem.cachedIssues = rev, filter, nodeLen, issueCount
 	}
-	rows := mem.rows
+	roots := st.RootIDs
+	if filter != "" {
+		roots = mem.filterRoots
+	}
 	st.mu.RUnlock()
 
-	if selID != 0 && selID != mem.lastScrollID {
-		mem.lastScrollID = selID
-		for idx, r := range rows {
-			if r.id == selID {
-				ensureRowVisible(scrollSt, idx, 20)
-				break
-			}
+	// The tree's selection model mirrors the Store's selected node.
+	if sel := mem.tree.Selection; selID != 0 {
+		if !sel.IsSelected(selID) {
+			sel.Select(selID)
 		}
-	} else if selID == 0 {
-		mem.lastScrollID = 0
+	} else {
+		sel.Clear()
 	}
 
-	_ = pinnedFlexRev // subscribe badge rebuilds when flex pins toggle
-
 	ui.Col(c).Fill().Body(func() {
-		if len(rows) == 0 {
+		if len(roots) == 0 {
 			ui.Col(c).W(ui.Fill).H(ui.Flex(1)).MinH(ui.Px(0)).Center().Gap(8).PadAll(12).Body(func() {
 				msg := "No L2 nodes captured yet"
 				if filter != "" {
@@ -405,64 +353,42 @@ func renderL2TreeLens(c *ui.Ctx, st *Store) {
 					}
 				}).
 				Body(func() {
-					ui.Viewport(c, scrollSt, ui.FixedViewportSource(len(rows), 20, func(c *ui.Ctx, i int) {
-						row := rows[i]
-						nd, ok := st.GetNode(row.id)
-						if !ok {
-							return
-						}
-						rowID := row.id
-						isSel := selID == rowID
-						isSpot := spotlightNodeID != 0 && rowID == spotlightNodeID
-
-						bg := ColPlate
-						if isSpot {
-							bg = ColIceFill.WithAlpha(0.75)
-						} else if isSel {
-							bg = ColActive
-						}
-						indent := float32(min(row.depth, 12)) * 12
-
-						h := ui.Row(c).
-							W(ui.Fill).
-							H(ui.Px(20)).
-							Pad(ui.PadTRBL(0, 6, 0, 4+indent)).
-							Gap(4).
-							Bg(bg).
-							Cross(ui.AlignCenter).
-							Cursor(input.CursorPointer).
-							OnHover(func(entered bool) {
-								if entered {
-									st.HoverNode(rowID)
-								} else if st.HoveredNodeID.Peek() == rowID {
-									st.HoverNode(0)
+					collection.TreeView(c, roots, mem.tree,
+						func(c *ui.Ctx, h ui.Handle, id uint64, ns collection.TreeNodeState[uint64]) {
+							renderL2TreeRow(c, st, mem, h, id, ns, id == spotlightNodeID)
+						},
+						collection.TreeOpts[uint64]{
+							GetChildren: func(id uint64) []uint64 {
+								if filter != "" {
+									return nil // filtered results are a flat match list
 								}
-							}).
-							OnClick(func(*ui.InputEvent) {
-								st.SelectNode(rowID)
-							}).
-							Access(ui.Access{
-								Role:   input.RoleTreeItem,
-								Label:  FormatNodeShort(nd),
-								TestID: fmt.Sprintf("devtools-tree-node-%d", rowID),
-							})
-						if isSpot {
-							h = h.Border(ui.StrokeSides(0, 0, 0, 2.5, ColIce))
-						} else if !isSel {
-							h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
-						}
-						h.Body(func() {
-							renderTreeRowLeft(c, nd, row, mem)
-							renderTreeRowBadges(c, st, nd, row)
-						})
-					}), ui.ViewportOpts{Overscan: 160}).
-						W(ui.Fill).
-						H(ui.Fill).
-						Access(ui.Access{
-							Role:   input.RoleTree,
-							Label:  "L2 UI Node Tree",
-							TestID: "devtools-node-tree",
-						})
+								st.mu.RLock()
+								kids := st.NodeChildren[id]
+								st.mu.RUnlock()
+								return kids
+							},
+							ItemLabel: func(id uint64) string {
+								if nd, ok := st.GetNode(id); ok {
+									return FormatNodeShort(nd)
+								}
+								return ""
+							},
+							ItemTestID: func(id uint64) string {
+								return fmt.Sprintf("devtools-tree-node-%d", id)
+							},
+							Scroll:        scrollSt,
+							RowHeight:     l2TreeRowH,
+							Overscan:      8,
+							SelectionMode: focus.SelectionSingle,
+							Label:         "L2 UI Node Tree",
+							TestID:        "devtools-node-tree",
+							OnChange: func(items []uint64) {
+								if len(items) > 0 {
+									st.SelectNode(items[0])
+								}
+							},
+						},
+					).Fill()
 				})
 		}
 
@@ -476,19 +402,61 @@ func renderL2TreeLens(c *ui.Ctx, st *Store) {
 	})
 }
 
-func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeExpandMem) {
+// renderL2TreeRow styles one collection.TreeView row (h is the focusable, accessible,
+// click/keyboard-wired row handle) with the inspector's node line and badges.
+func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Handle, id uint64, ns collection.TreeNodeState[uint64], isSpot bool) {
+	nd, ok := st.GetNode(id)
+	if !ok {
+		return
+	}
+	bg := ColPlate
+	switch {
+	case isSpot:
+		bg = ColIceFill.WithAlpha(0.75)
+	case ns.Selected:
+		bg = ColActive
+	case ns.Focused:
+		bg = ColHover
+	}
+	indent := float32(min(ns.Level-1, 12)) * 12
+	h = h.
+		W(ui.Fill).
+		H(ui.Px(l2TreeRowH)).
+		Pad(ui.PadTRBL(0, 6, 0, 4+indent)).
+		Gap(4).
+		Bg(bg).
+		Cross(ui.AlignCenter).
+		OnHover(func(entered bool) {
+			if entered {
+				st.HoverNode(id)
+			} else if st.HoveredNodeID.Peek() == id {
+				st.HoverNode(0)
+			}
+		})
+	if isSpot {
+		h = h.Border(ui.StrokeSides(0, 0, 0, 2.5, ColIce))
+	} else if !ns.Selected {
+		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+	}
+	h.Body(func() {
+		renderTreeRowLeft(c, mem.tree, nd, ns)
+		renderTreeRowBadges(c, st, nd, mem.issueSet[id])
+	})
+}
+
+func renderTreeRowLeft(c *ui.Ctx, tree *collection.TreeState[uint64], nd ui.DevNodeInfo, ns collection.TreeNodeState[uint64]) {
 	ui.Row(c).
 		W(ui.Flex(1)).
 		Shrink(1).
 		Gap(2).
 		Cross(ui.AlignCenter).
 		Body(func() {
-			if row.hasKids {
+			if ns.Expandable {
 				chevIco := icon.ChevronRight
-				if row.expanded {
+				if ns.Expanded {
 					chevIco = icon.ChevronDown
 				}
-				rowID := row.id
+				rowID := uint64(nd.ID)
 				ui.Key(c, "chev", func() {
 					ui.Box(c).
 						Size(ui.Px(14), ui.Px(16)).
@@ -500,12 +468,7 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 								ev.StopPropagation()
 							},
 							OnClick: func(ev *ui.InputEvent) {
-								if mem.expanded[rowID] {
-									delete(mem.expanded, rowID)
-								} else {
-									mem.expanded[rowID] = true
-								}
-								mem.expVer.Set(mem.expVer.Peek() + 1)
+								tree.Toggle(rowID)
 								ev.StopPropagation()
 							},
 						}).
@@ -552,11 +515,11 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 		})
 }
 
-func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRow) {
+func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, hasIssue bool) {
 	hasFlex := nd.FlexDir != ""
 	hasScroll := nd.Kind == "Scroll" || nd.ContentW > 0 || nd.ContentH > 0
 	hasTasks := nd.ActiveTasks > 0
-	if !hasFlex && !hasScroll && !hasTasks && !row.hasIssue && !nd.Deferred {
+	if !hasFlex && !hasScroll && !hasTasks && !hasIssue && !nd.Deferred {
 		return
 	}
 	ui.Row(c).Gap(3).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
@@ -580,7 +543,7 @@ func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRo
 				renderMiniBadge(c, "scroll", ColUnripe, ColUnripeSurface)
 			})
 		}
-		if row.hasIssue {
+		if hasIssue {
 			ui.Key(c, "iss", func() {
 				renderMiniBadge(c, "!", ColCoral, ColCoralFill)
 			})
@@ -1006,7 +969,8 @@ func ancestorChain(st *Store, targetID uint64) []ui.DevNodeInfo {
 	return revChain
 }
 
-func expandDefaultLevels(expanded map[uint64]bool, rootIDs []uint64, children map[uint64][]uint64, maxDepth int) {
+// expandDefaultLevels expands every node with children in the first maxDepth levels below rootIDs.
+func expandDefaultLevels(tree *collection.TreeState[uint64], rootIDs []uint64, children map[uint64][]uint64, maxDepth int) {
 	seen := make(map[uint64]bool, 64)
 	var walk func(ids []uint64, depth int)
 	walk = func(ids []uint64, depth int) {
@@ -1019,7 +983,7 @@ func expandDefaultLevels(expanded map[uint64]bool, rootIDs []uint64, children ma
 			}
 			seen[id] = true
 			if len(children[id]) > 0 {
-				expanded[id] = true
+				tree.Expand(id)
 				walk(children[id], depth+1)
 			}
 		}
@@ -1027,7 +991,8 @@ func expandDefaultLevels(expanded map[uint64]bool, rootIDs []uint64, children ma
 	walk(rootIDs, 0)
 }
 
-func expandAncestors(expanded map[uint64]bool, nodeByID map[uint64]ui.DevNodeInfo, targetID uint64) bool {
+// expandAncestors expands every ancestor of targetID and reports whether anything changed.
+func expandAncestors(tree *collection.TreeState[uint64], nodeByID map[uint64]ui.DevNodeInfo, targetID uint64) bool {
 	changed := false
 	cur := targetID
 	for steps := 0; cur != 0 && steps < 64; steps++ {
@@ -1036,31 +1001,12 @@ func expandAncestors(expanded map[uint64]bool, nodeByID map[uint64]ui.DevNodeInf
 			break
 		}
 		pid := uint64(nd.Parent)
-		if pid != 0 && !expanded[pid] {
-			expanded[pid] = true
+		if pid != 0 && tree.Expand(pid) {
 			changed = true
 		}
 		cur = pid
 	}
 	return changed
-}
-
-func ensureRowVisible(scroll *ui.ScrollState, idx int, rowH float32) {
-	if scroll == nil || idx < 0 || rowH <= 0 {
-		return
-	}
-	sx, sy := scroll.Offset()
-	_, vpH := scroll.ViewportSize()
-	if vpH <= 0 {
-		return
-	}
-	top := float32(idx) * rowH
-	bot := top + rowH
-	if top < sy {
-		scroll.ScrollTo(sx, top)
-	} else if bot > sy+vpH {
-		scroll.ScrollTo(sx, bot-vpH)
-	}
 }
 
 func nodeMatchesFilter(n ui.DevNodeInfo, q string) bool {

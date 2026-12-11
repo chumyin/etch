@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -503,7 +502,7 @@ func TimelineChart(
 					}
 				}).
 				Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-					drawTimelineChart(cv.Encoder(), bounds, mem, samples, curVP, curSel, maxVal, curHover, curSelected, o)
+					drawTimelineChart(cv, bounds, mem, samples, curVP, curSel, maxVal, curHover, curSelected, o)
 				})
 
 			if mem.cursor != 0 {
@@ -511,64 +510,21 @@ func TimelineChart(
 			} else if n > 0 {
 				canvas = canvas.Cursor(input.CursorCrosshair)
 			}
-		})
 
-		render(c, TimelineChartParts{
-			Root:          root,
-			Canvas:        canvas,
-			Viewport:      curVP,
-			Selection:     curSel,
-			HoveredIndex:  curHover,
-			SelectedIndex: curSelected,
-			MaxValue:      maxVal,
+			// render runs inside Root's body, after the canvas is declared, so extra
+			// children append after it and a caller's parts.Root.Body(...) composes
+			// instead of replacing the canvas.
+			render(c, TimelineChartParts{
+				Root:          root,
+				Canvas:        canvas,
+				Viewport:      curVP,
+				Selection:     curSel,
+				HoveredIndex:  curHover,
+				SelectedIndex: curSelected,
+				MaxValue:      maxVal,
+			})
 		})
 	})
-}
-
-func emitTimelineText(e *rt.Encoder, lay *text.Layout, originX, originY float32, color [4]float32) {
-	if e == nil || lay == nil {
-		return
-	}
-	snap := e.Snapshot()
-	if snap == nil {
-		return
-	}
-	var glyphInputs [64]scene.GlyphPosInput
-	buf := glyphInputs[:0]
-	for li := range lay.Lines {
-		line := &lay.Lines[li]
-		for gi := range line.Glyphs {
-			g := line.Glyphs[gi]
-			if g.Object {
-				continue
-			}
-			gw, gh := max(g.Advance, 1), max(g.Size, 1)
-			var mIdx uint16
-			found := false
-			for mi := range snap.Scene.GlyphMetrics {
-				gm := snap.Scene.GlyphMetrics[mi]
-				if gm.W == gw && gm.H == gh {
-					mIdx = uint16(mi)
-					found = true
-					break
-				}
-			}
-			if !found {
-				mIdx = uint16(len(snap.Scene.GlyphMetrics))
-				snap.Scene.GlyphMetrics = append(snap.Scene.GlyphMetrics, scene.GlyphMetric{W: gw, H: gh})
-			}
-			buf = append(buf, scene.GlyphPosInput{
-				X:         g.X,
-				Y:         line.GlyphY(g),
-				MetricIdx: mIdx,
-				Flags:     uint16(scene.FlagSnapText),
-				LineIdx:   uint32(li),
-			})
-		}
-	}
-	if len(buf) > 0 {
-		e.EmitGlyphRun(buf, originX, originY, color, 0, scene.BucketUnified)
-	}
 }
 
 func emitTimelineDiamond(e *rt.Encoder, cx, cy, r float32, col [4]float32) {
@@ -608,7 +564,7 @@ func emitStrokeRect(e *rt.Encoder, r geom.RectF, thickness float32, col [4]float
 }
 
 func drawTimelineChart(
-	e *rt.Encoder,
+	cv *ui.Canvas,
 	bounds geom.RectF,
 	mem *timelineMem,
 	samples []BarSample,
@@ -618,6 +574,7 @@ func drawTimelineChart(
 	hoveredIdx, selectedIdx int,
 	o TimelineChartOpts,
 ) {
+	e := cv.Encoder()
 	if e == nil || bounds.W <= 0 || bounds.H <= 0 || vp.Span <= 0 {
 		return
 	}
@@ -655,7 +612,6 @@ func drawTimelineChart(
 
 		step := niceTimelineTickStep(vp.Span, b.w)
 		firstTick := max(int(math.Ceil(vp.Start/float64(step)))*step, 0)
-		textRGBA := textCol.Premul()
 		for idx := firstTick; float64(idx) <= vp.Start+vp.Span && (n == 0 || idx < n); idx += step {
 			tx := float32(((float64(idx) - vp.Start) / vp.Span) * float64(b.w))
 			if tx < -1 || tx > b.w+1 {
@@ -669,9 +625,9 @@ func drawTimelineChart(
 				} else {
 					lbl = "#" + strconv.Itoa(idx)
 				}
-				if lay := mem.getTickLayout(lbl, accentCol); lay != nil && tx+3+lay.Width <= b.w {
+				if lay := mem.getTickLayout(lbl); lay != nil && tx+3+lay.Width <= b.w {
 					ly := max((b.rulerH-1-lay.Height)*0.5, 0)
-					emitTimelineText(e, lay, bx+tx+3, by+ly, textRGBA)
+					cv.DrawText(bx+tx+3, by+ly, lay, textCol)
 				}
 			}
 		}
