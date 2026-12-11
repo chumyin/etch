@@ -2,7 +2,6 @@ package rt
 
 import (
 	"math"
-	"slices"
 	"sync"
 	"time"
 
@@ -24,33 +23,6 @@ type channelSlot struct {
 	spring                             motion.SpringState
 	tween                              motion.TweenState
 	trans                              motion.TransitionState
-}
-
-type hoverLease struct {
-	nodeID     uint64
-	nodeGen    uint32
-	bindIdx    int
-	subIdx     uint16
-	targetKind TargetKind
-	spring     motion.SpringState
-	target     float32
-	lastColor  [4]float32
-	hasApplied bool
-}
-
-type flipEntry struct {
-	key       uint64
-	parentKey uint64
-	bounds    geom.RectF
-	bindIdx   int
-}
-
-type activeFLIP struct {
-	key       uint64
-	parentKey uint64
-	bindIdx   int
-	springX   motion.SpringState
-	springY   motion.SpringState
 }
 
 // ChannelBank owns L1's flat pointer-free channel slots, topological ChanExpr graph,
@@ -511,16 +483,6 @@ func bindStableKey(cb *ChannelBind) uint64 {
 	return uint64(cb.TargetSlot) | (uint64(1) << 61)
 }
 
-func removeActiveFLIP(flips []activeFLIP, key uint64) []activeFLIP {
-	kept := flips[:0]
-	for _, fl := range flips {
-		if fl.key != key {
-			kept = append(kept, fl)
-		}
-	}
-	return kept
-}
-
 func sceneLayoutMetrics(work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF int) {
 	if work != nil {
 		return work.LayoutWidth, work.LayoutHeight, len(work.Transforms)
@@ -552,13 +514,10 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 	}
 	resized := b.lastLayoutW > 0 && b.lastLayoutH > 0 && (layoutW != b.lastLayoutW || layoutH != b.lastLayoutH)
 	b.lastLayoutW, b.lastLayoutH = layoutW, layoutH
-	if resized {
-		b.flips = b.flips[:0]
-	}
+	b.beginFLIPInstallLocked(resized)
 
 	b.boundSnap, b.boundApplied = meta.SnapGen, false
 	clear(b.hoverBindByNode)
-	clear(b.flipCurr)
 	clear(b.activeXFKeys)
 	b.directBinds = b.directBinds[:0]
 	clear(b.hoverChanBindByNode)
@@ -606,45 +565,7 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 			b.directBinds = append(b.directBinds, i)
 		}
 		if cb.FLIPKey != 0 && cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
-			relRect := cb.FLIPRelRect
-			if relRect.W <= 0 && relRect.H <= 0 {
-				relRect = cb.Bounds
-			}
-			b.flipCurr[cb.FLIPKey] = flipEntry{key: cb.FLIPKey, parentKey: cb.FLIPParentKey, bounds: relRect, bindIdx: i}
-			if (cb.HasFLIPSpec && cb.FLIPInstant) || resized {
-				b.flips = removeActiveFLIP(b.flips, cb.FLIPKey)
-			} else if prev, ok := b.flipPrev[cb.FLIPKey]; ok && prev.parentKey == cb.FLIPParentKey {
-				dx, dy := float32(prev.bounds.X-relRect.X), float32(prev.bounds.Y-relRect.Y)
-				spec := motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}
-				if cb.HasFLIPSpec {
-					spec = motion.SpringSpec{
-						Stiffness: float64(cb.SpringStiffness),
-						Damping:   float64(cb.SpringDamping),
-						Mass:      float64(cb.SpringMass),
-					}
-				}
-				foundActive := false
-				for fi := range b.flips {
-					if b.flips[fi].key == cb.FLIPKey {
-						fl := &b.flips[fi]
-						fl.bindIdx = i
-						fl.parentKey = cb.FLIPParentKey
-						fl.springX.Value += float64(dx)
-						fl.springY.Value += float64(dy)
-						fl.springX.SetTarget(0, spec)
-						fl.springY.SetTarget(0, spec)
-						foundActive = true
-						break
-					}
-				}
-				if !foundActive && (math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5) {
-					sx := motion.NewSpringState(float64(dx), spec)
-					sx.SetTarget(0, spec)
-					sy := motion.NewSpringState(float64(dy), spec)
-					sy.SetTarget(0, spec)
-					b.flips = append(b.flips, activeFLIP{key: cb.FLIPKey, parentKey: cb.FLIPParentKey, bindIdx: i, springX: sx, springY: sy})
-				}
-			}
+			b.recordFLIPBindLocked(cb, i, resized)
 		}
 	}
 	for k := range b.prevXFBounds {
@@ -652,196 +573,8 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 			delete(b.prevXFBounds, k)
 		}
 	}
-	keptFlips := b.flips[:0]
-	for _, fl := range b.flips {
-		entry, ok := b.flipCurr[fl.key]
-		if !ok || entry.bindIdx < 0 || entry.bindIdx >= len(meta.ChannelBinds) {
-			continue
-		}
-		cb := &meta.ChannelBinds[entry.bindIdx]
-		if cb.TargetKind != TargetTransform2D || cb.TargetSlot == 0 || cb.FLIPKey != fl.key {
-			continue
-		}
-		fl.bindIdx = entry.bindIdx
-		keptFlips = append(keptFlips, fl)
-	}
-	b.flips = keptFlips
-	kept := b.hoverLeases[:0]
-	for _, hl := range b.hoverLeases {
-		head, ok := b.hoverBindByNode[hl.nodeID]
-		if !ok {
-			continue
-		}
-		matchedIdx := -1
-		var sub uint16
-		for bi := head; bi >= 0 && bi < len(meta.ChannelBinds); bi = b.hoverBindNext[bi] {
-			if meta.ChannelBinds[bi].NodeGen == hl.nodeGen {
-				if sub == hl.subIdx && meta.ChannelBinds[bi].TargetKind == hl.targetKind {
-					matchedIdx = bi
-					break
-				}
-				sub++
-			}
-		}
-		if matchedIdx < 0 {
-			continue
-		}
-		hl.bindIdx = matchedIdx
-		kept = append(kept, hl)
-	}
-	b.hoverLeases = kept
-	if len(b.hoverChanBindByNode) == 0 {
-		b.activeHoverChans = b.activeHoverChans[:0]
-	} else if len(b.activeHoverChans) > 0 {
-		keptActiveHover := b.activeHoverChans[:0]
-		for _, nid := range b.activeHoverChans {
-			if _, alive := b.hoverChanBindByNode[nid]; alive {
-				keptActiveHover = append(keptActiveHover, nid)
-			}
-		}
-		b.activeHoverChans = keptActiveHover
-	}
-	b.flipPrev, b.flipCurr = b.flipCurr, b.flipPrev
-}
-
-// SetHoverTarget notifies L1's Transient Hover Leasing of the currently hovered node.
-func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, hoveredGen uint32) bool {
-	if snap == nil {
-		return false
-	}
-	meta := snap.asMeta()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if hoveredNode == 0 {
-		return b.setHoverChainLocked(&meta, nil, hoveredGen)
-	}
-	var one [1]uint64
-	one[0] = hoveredNode
-	return b.setHoverChainLocked(&meta, one[:], hoveredGen)
-}
-
-// SetHoverChain updates Transient Hover Leasing for the top hovered node and drives
-// Group/HoverFloat ChannelBinds for any node present anywhere in hoveredChain.
-func (b *ChannelBank) SetHoverChain(snap *FrameSnapshot, hoveredChain []uint64) bool {
-	if snap == nil {
-		return false
-	}
-	meta := snap.asMeta()
-	return b.SetHoverChainMeta(&meta, hoveredChain)
-}
-
-// SetHoverChainMeta updates Transient Hover Leasing against live SceneMeta binds.
-func (b *ChannelBank) SetHoverChainMeta(meta *SceneMeta, hoveredChain []uint64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.setHoverChainLocked(meta, hoveredChain, 0)
-}
-
-func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64, hoveredGen uint32) bool {
-	if meta == nil {
-		return false
-	}
-	woke := false
-	for i := range b.hoverLeases {
-		hl := &b.hoverLeases[i]
-		target := float32(0)
-		for _, nid := range hoveredChain {
-			if nid != 0 && hl.nodeID == nid {
-				target = 1
-				break
-			}
-		}
-		if hl.target != target {
-			hl.target = target
-			hl.spring.SetTarget(float64(target), hl.spring.Spec)
-			woke = true
-		}
-	}
-	for i, nid := range hoveredChain {
-		if nid == 0 {
-			continue
-		}
-		head, ok := b.hoverBindByNode[nid]
-		if !ok || head < 0 || head >= len(meta.ChannelBinds) {
-			continue
-		}
-		already := false
-		for j := range b.hoverLeases {
-			if b.hoverLeases[j].nodeID == nid {
-				already = true
-				break
-			}
-		}
-		if already {
-			continue
-		}
-		var sub uint16
-		for bi := head; bi >= 0 && bi < len(meta.ChannelBinds); bi = b.hoverBindNext[bi] {
-			cb := meta.ChannelBinds[bi]
-			if i == 0 && hoveredGen != 0 && cb.NodeGen != hoveredGen {
-				b.DroppedStaleBinds++
-				continue
-			}
-			spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
-			if spec.Stiffness <= 0 {
-				spec = motion.SpringSpec{Instant: true}
-			}
-			sp := motion.NewSpringState(0, spec)
-			sp.SetTarget(1, spec)
-			b.hoverLeases = append(b.hoverLeases, hoverLease{
-				nodeID: nid, nodeGen: cb.NodeGen, bindIdx: bi, subIdx: sub, targetKind: cb.TargetKind,
-				spring: sp, target: 1, lastColor: cb.FromColor,
-			})
-			sub++
-			woke = true
-		}
-	}
-	b.ActiveHoverLeases = len(b.hoverLeases)
-
-	if len(b.hoverChanBindByNode) > 0 {
-		keptActive := b.activeHoverChans[:0]
-		for _, nid := range b.activeHoverChans {
-			if slices.Contains(hoveredChain, nid) {
-				keptActive = append(keptActive, nid)
-				continue
-			}
-			if bindIdx, ok := b.hoverChanBindByNode[nid]; ok && bindIdx < len(meta.ChannelBinds) {
-				b.driveHoverChannel(&meta.ChannelBinds[bindIdx], false)
-				woke = true
-			}
-		}
-		b.activeHoverChans = keptActive
-		for _, nid := range hoveredChain {
-			if nid == 0 {
-				continue
-			}
-			bindIdx, ok := b.hoverChanBindByNode[nid]
-			if !ok || bindIdx >= len(meta.ChannelBinds) {
-				continue
-			}
-			if !slices.Contains(b.activeHoverChans, nid) {
-				b.activeHoverChans = append(b.activeHoverChans, nid)
-				b.driveHoverChannel(&meta.ChannelBinds[bindIdx], true)
-				woke = true
-			}
-		}
-	}
-	return woke
-}
-
-func (b *ChannelBank) driveHoverChannel(cb *ChannelBind, hovered bool) {
-	target := float32(0)
-	if hovered {
-		target = 1
-	}
-	if cb.SpringStiffness <= 0 {
-		b.setLocked(cb.Channel, target)
-		return
-	}
-	b.animateLocked(cb.Channel, target, AnimSpec{
-		Kind:   ChanSpring,
-		Spring: motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)},
-	})
+	b.finishFLIPInstallLocked(meta)
+	b.reconcileHoverLeasesLocked(meta)
 }
 
 // StepAll advances active channels, topological ChanExpr nodes, transient hover leases,
@@ -933,31 +666,43 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 	}
 
-	keptHover := b.hoverLeases[:0]
-	for i := range b.hoverLeases {
-		hl := b.hoverLeases[i]
-		if hl.spring.Active {
-			hl.spring.Step(dtSec, reducedMotion)
-		}
-		if hl.target == 0 && !hl.spring.Active && hl.spring.Value <= 1e-4 && !hl.hasApplied {
-			continue
-		}
-		if hl.spring.Active {
-			stillActive = true
-		}
-		keptHover = append(keptHover, hl)
+	if b.stepHoverLeasesLocked(dtSec, reducedMotion) {
+		stillActive = true
 	}
-	b.hoverLeases = keptHover
-	b.ActiveHoverLeases = len(b.hoverLeases)
-
-	for i := range b.flips {
-		ax := b.flips[i].springX.Step(dtSec, reducedMotion)
-		ay := b.flips[i].springY.Step(dtSec, reducedMotion)
-		if ax || ay {
-			stillActive = true
-		}
+	if b.stepFLIPLocked(dtSec, reducedMotion) {
+		stillActive = true
 	}
 	return stillActive
+}
+
+func markSceneDamage(grid *DirtyGrid, damage, r geom.RectF) geom.RectF {
+	if r.W > 0 && r.H > 0 {
+		damage = unionRectF(damage, r)
+		if grid != nil {
+			grid.MarkRect(r)
+		}
+	}
+	return damage
+}
+
+func projectSceneDamage(work *scene.GPUScene, grid *DirtyGrid, damage geom.RectF, xfIdx uint16, r geom.RectF) geom.RectF {
+	if r.W <= 0 || r.H <= 0 {
+		return damage
+	}
+	if int(xfIdx) < len(work.Transforms) {
+		if pr, ok := scene.ProjectRectH(work.Transforms[xfIdx], r); ok {
+			return markSceneDamage(grid, damage, pr)
+		}
+	}
+	return markSceneDamage(grid, damage, r)
+}
+
+func bindItemXF(work *scene.GPUScene, cb *ChannelBind) uint16 {
+	if int(cb.ItemSlot) < len(work.Items) {
+		xf, _ := scene.UnpackXFFlags(work.Items[cb.ItemSlot].XFFlags)
+		return xf
+	}
+	return cb.ParentXF
 }
 
 // ApplyToScene mutates work in-place via topological TransformNode evaluation,
@@ -984,33 +729,6 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	if resetPatches {
 		work.Patches = work.Patches[:0]
 	}
-	markDamage := func(r geom.RectF) {
-		if r.W > 0 && r.H > 0 {
-			damage = unionRectF(damage, r)
-			if grid != nil {
-				grid.MarkRect(r)
-			}
-		}
-	}
-	projectDamage := func(xfIdx uint16, r geom.RectF) {
-		if r.W <= 0 || r.H <= 0 {
-			return
-		}
-		if int(xfIdx) < len(work.Transforms) {
-			if pr, ok := scene.ProjectRectH(work.Transforms[xfIdx], r); ok {
-				markDamage(pr)
-				return
-			}
-		}
-		markDamage(r)
-	}
-	itemXF := func(cb *ChannelBind) uint16 {
-		if int(cb.ItemSlot) < len(work.Items) {
-			xf, _ := scene.UnpackXFFlags(work.Items[cb.ItemSlot].XFFlags)
-			return xf
-		}
-		return cb.ParentXF
-	}
 
 	b.anyXFMutated = false
 	b.xfStepGen++
@@ -1018,35 +736,47 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 		clear(b.xfDirtyGen)
 		b.xfStepGen = 1
 	}
-	if need := len(work.Transforms); len(b.xfDirtyGen) < need {
-		b.xfDirtyGen = append(b.xfDirtyGen, make([]uint32, need-len(b.xfDirtyGen))...)
+	nXFs := len(work.Transforms)
+	if len(b.xfDirtyGen) < nXFs {
+		b.xfDirtyGen = append(b.xfDirtyGen, make([]uint32, nXFs-len(b.xfDirtyGen))...)
 	}
 
-	nXFs := len(work.Transforms)
-	if cap(b.xfFlipIdx) < nXFs {
-		b.xfFlipIdx = make([]int, nXFs)
-	} else {
-		b.xfFlipIdx = b.xfFlipIdx[:nXFs]
-	}
-	if cap(b.xfAnimating) < nXFs {
-		b.xfAnimating = make([]bool, nXFs)
-	} else {
-		b.xfAnimating = b.xfAnimating[:nXFs]
-	}
-	for i := range b.xfFlipIdx {
-		b.xfFlipIdx[i] = -1
-		b.xfAnimating[i] = false
-	}
-	for fi := range b.flips {
-		bi := b.flips[fi].bindIdx
-		if bi >= 0 && bi < len(meta.ChannelBinds) {
-			if slot := int(meta.ChannelBinds[bi].TargetSlot); slot > 0 && slot < len(b.xfFlipIdx) {
-				b.xfFlipIdx[slot] = fi
-			}
-		}
-	}
+	b.prepareXFFlipIdxLocked(meta, nXFs)
 
 	// 1. Single topological pass over TransformNodes (evaluates hierarchical parents, binds, & FLIPs in order).
+	m1, d1 := b.applyTransforms(meta, work, grid, forceAll)
+	mutated += m1
+	damage = unionRectF(damage, d1)
+	b.compactSettledFLIPLocked(meta, nXFs)
+
+	// 2. Apply non-transform direct ChannelBinds with world-projected damage.
+	m2, d2 := b.applyDirectBinds(meta, work, grid, forceAll)
+	mutated += m2
+	damage = unionRectF(damage, d2)
+
+	// 3. Apply Transient Hover Leases with live item transform-projected damage.
+	m3, d3 := b.applyHoverLeases(meta, work, grid)
+	mutated += m3
+	damage = unionRectF(damage, d3)
+
+	// 4. Reproject active LayerOp bounding boxes through updated live transforms.
+	if len(meta.LayerGeos) > 0 && (forceAll || mutated > 0) {
+		m4, d4 := b.reprojectLayerGeos(meta, work, grid, forceAll)
+		mutated += m4
+		damage = unionRectF(damage, d4)
+	}
+
+	for _, slot := range b.changed {
+		if int(slot) < len(b.slots) {
+			b.slots[slot].dirty = false
+		}
+	}
+	b.changed = b.changed[:0]
+	return mutated, damage
+}
+
+func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, forceAll bool) (mutated int, damage geom.RectF) {
+	nXFs := len(work.Transforms)
 	for i := 1; i < nXFs; i++ {
 		var node TransformNode
 		if i < len(meta.TransformNodes) {
@@ -1092,153 +822,142 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 		b.xfAnimating[i] = isAnimating
 
 		parentDirty := b.isXFDirty(node.Parent)
-		if forceAll || parentDirty || chanDirty || fl != nil {
-			evalNode := node
-			if cb != nil && cb.TargetKind == TargetTransform2D && !evalNode.Is3D {
-				xf2d := cb.BaseTransform
-				if xf2d == (scene.Transform2D{}) && evalNode.Local2D != (scene.Transform2D{}) {
-					xf2d = evalNode.Local2D
+		if !forceAll && !parentDirty && !chanDirty && fl == nil {
+			continue
+		}
+		evalNode := node
+		if cb != nil && cb.TargetKind == TargetTransform2D && !evalNode.Is3D {
+			xf2d := cb.BaseTransform
+			if xf2d == (scene.Transform2D{}) && evalNode.Local2D != (scene.Transform2D{}) {
+				xf2d = evalNode.Local2D
+			}
+			scaleValCh := sScale
+			if scaleValCh == nil && cb.HasScale && sScaleY == nil && !cb.IndependentScale {
+				scaleValCh = s
+			}
+			if scaleValCh != nil || sScaleY != nil || sRot != nil {
+				baseSX := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
+				if baseSX <= 1e-4 {
+					baseSX = 1
 				}
-				scaleValCh := sScale
-				if scaleValCh == nil && cb.HasScale && sScaleY == nil && !cb.IndependentScale {
-					scaleValCh = s
+				baseSY := float32(math.Hypot(float64(xf2d[2]), float64(xf2d[3])))
+				if baseSY <= 1e-4 {
+					baseSY = 1
 				}
-				if scaleValCh != nil || sScaleY != nil || sRot != nil {
-					baseSX := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
-					if baseSX <= 1e-4 {
-						baseSX = 1
+				evalScale := func(v float32) float32 {
+					sp := cb.ScaleSpan
+					if sp == 0 && cb.ScaleBase == 0 {
+						sp = 1
 					}
-					baseSY := float32(math.Hypot(float64(xf2d[2]), float64(xf2d[3])))
-					if baseSY <= 1e-4 {
-						baseSY = 1
-					}
-					evalScale := func(v float32) float32 {
-						sp := cb.ScaleSpan
-						if sp == 0 && cb.ScaleBase == 0 {
-							sp = 1
-						}
-						return max(cb.ScaleBase+sp*v, 1e-4)
-					}
-					sx, sy := baseSX, baseSY
-					if scaleValCh != nil {
-						sx = evalScale(scaleValCh.value)
-						if !cb.IndependentScale && sScaleY == nil {
-							sy = baseSY * (sx / baseSX)
-						}
-					}
-					if sScaleY != nil {
-						sy = evalScale(sScaleY.value)
-					}
-					c, sn := float32(1), float32(0)
-					if sRot != nil {
-						c = float32(math.Cos(float64(sRot.value)))
-						sn = float32(math.Sin(float64(sRot.value)))
-					} else if baseSX > 1e-4 {
-						c, sn = xf2d[0]/baseSX, xf2d[1]/baseSX
-					}
-					xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sx, sn*sx, -sn*sy, c*sy
+					return max(cb.ScaleBase+sp*v, 1e-4)
 				}
-				tx, ty := xf2d[4], xf2d[5]
-				if cb.HasSticky {
-					if cb.FromScalar[3] != 0 {
-						sxVal := float32(0)
-						if s != nil {
-							sxVal = s.value
-						}
-						tx += min(max(sxVal+cb.FromScalar[0], cb.FromScalar[1]), cb.FromScalar[2])
+				sx, sy := baseSX, baseSY
+				if scaleValCh != nil {
+					sx = evalScale(scaleValCh.value)
+					if !cb.IndependentScale && sScaleY == nil {
+						sy = baseSY * (sx / baseSX)
 					}
-					if cb.ToScalar[3] != 0 {
-						syVal := float32(0)
-						if sY != nil {
-							syVal = sY.value
-						}
-						ty += min(max(syVal+cb.ToScalar[0], cb.ToScalar[1]), cb.ToScalar[2])
-					}
-				} else {
+				}
+				if sScaleY != nil {
+					sy = evalScale(sScaleY.value)
+				}
+				c, sn := float32(1), float32(0)
+				if sRot != nil {
+					c = float32(math.Cos(float64(sRot.value)))
+					sn = float32(math.Sin(float64(sRot.value)))
+				} else if baseSX > 1e-4 {
+					c, sn = xf2d[0]/baseSX, xf2d[1]/baseSX
+				}
+				xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sx, sn*sx, -sn*sy, c*sy
+			}
+			tx, ty := xf2d[4], xf2d[5]
+			if cb.HasSticky {
+				if cb.FromScalar[3] != 0 {
+					sxVal := float32(0)
 					if s != nil {
-						tx += cb.AxisX * s.value
-						if sY == nil {
-							ty += cb.AxisY * s.value
-						}
+						sxVal = s.value
 					}
+					tx += min(max(sxVal+cb.FromScalar[0], cb.FromScalar[1]), cb.FromScalar[2])
+				}
+				if cb.ToScalar[3] != 0 {
+					syVal := float32(0)
 					if sY != nil {
-						ty += cb.AxisY * sY.value
+						syVal = sY.value
 					}
+					ty += min(max(syVal+cb.ToScalar[0], cb.ToScalar[1]), cb.ToScalar[2])
 				}
-				if fl != nil {
-					tx += float32(fl.springX.Value)
-					ty += float32(fl.springY.Value)
-				}
-				xf2d[4], xf2d[5] = tx, ty
-				if cb.HasOrigin && (sScale != nil || sScaleY != nil || sRot != nil || cb.HasScale || cb.HasRot) {
-					xf2d[4] += cb.OriginX - (xf2d[0]*cb.OriginX + xf2d[2]*cb.OriginY)
-					xf2d[5] += cb.OriginY - (xf2d[1]*cb.OriginX + xf2d[3]*cb.OriginY)
-				}
-				evalNode.Local2D = xf2d
-			} else if fl != nil && !evalNode.Is3D {
-				evalNode.Local2D[4] += float32(fl.springX.Value)
-				evalNode.Local2D[5] += float32(fl.springY.Value)
-			}
-
-			var parGPU scene.TransformGPU
-			if int(evalNode.Parent) < len(work.Transforms) {
-				parGPU = work.Transforms[evalNode.Parent]
 			} else {
-				parGPU = scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
-			}
-			// Gate pixel snapping strictly when settled (!isAnimating).
-			snapPermitted := evalNode.SnapPixels && !isAnimating
-			xfGPU := ComposeTransformGPU(parGPU, evalNode, work.Scale, snapPermitted)
-			recordXFBounds := func(alwaysDamage bool) {
-				if cb == nil || cb.Bounds.W <= 0 || cb.Bounds.H <= 0 {
-					return
-				}
-				key := bindStableKey(cb)
-				prevB, hasPrev := b.prevXFBounds[key]
-				projXF := xfGPU
-				if isScroll && !cb.HasSticky {
-					projXF = parGPU
-				}
-				curBounds := cb.Bounds
-				if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {
-					curBounds = pr
-				}
-				b.prevXFBounds[key] = curBounds
-				if alwaysDamage || (hasPrev && prevB != curBounds) {
-					if hasPrev {
-						markDamage(prevB)
+				if s != nil {
+					tx += cb.AxisX * s.value
+					if sY == nil {
+						ty += cb.AxisY * s.value
 					}
-					markDamage(curBounds)
+				}
+				if sY != nil {
+					ty += cb.AxisY * sY.value
 				}
 			}
-			if work.Transforms[i] != xfGPU {
-				work.Transforms[i] = xfGPU
-				b.markXFDirty(uint32(i))
-				mutated++
-				recordXFBounds(true)
-			} else if forceAll {
-				recordXFBounds(false)
+			if fl != nil {
+				tx += float32(fl.springX.Value)
+				ty += float32(fl.springY.Value)
 			}
+			xf2d[4], xf2d[5] = tx, ty
+			if cb.HasOrigin && (sScale != nil || sScaleY != nil || sRot != nil || cb.HasScale || cb.HasRot) {
+				xf2d[4] += cb.OriginX - (xf2d[0]*cb.OriginX + xf2d[2]*cb.OriginY)
+				xf2d[5] += cb.OriginY - (xf2d[1]*cb.OriginX + xf2d[3]*cb.OriginY)
+			}
+			evalNode.Local2D = xf2d
+		} else if fl != nil && !evalNode.Is3D {
+			evalNode.Local2D[4] += float32(fl.springX.Value)
+			evalNode.Local2D[5] += float32(fl.springY.Value)
 		}
-	}
-	// Compact settled/out-of-range FLIPs in a separate forward sweep so slot-order
-	// traversal above never aliases or overwrites unvisited b.flips entries.
-	keptFlips := b.flips[:0]
-	for _, fl := range b.flips {
-		bi := fl.bindIdx
-		if bi < 0 || bi >= len(meta.ChannelBinds) {
-			continue
-		}
-		if slot := int(meta.ChannelBinds[bi].TargetSlot); slot <= 0 || slot >= nXFs {
-			continue
-		}
-		if fl.springX.Active || fl.springY.Active || math.Abs(fl.springX.Value) > 1e-4 || math.Abs(fl.springY.Value) > 1e-4 {
-			keptFlips = append(keptFlips, fl)
-		}
-	}
-	b.flips = keptFlips
 
-	// 2. Apply non-transform direct ChannelBinds with world-projected damage.
+		var parGPU scene.TransformGPU
+		if int(evalNode.Parent) < len(work.Transforms) {
+			parGPU = work.Transforms[evalNode.Parent]
+		} else {
+			parGPU = scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
+		}
+		// Gate pixel snapping strictly when settled (!isAnimating).
+		snapPermitted := evalNode.SnapPixels && !isAnimating
+		xfGPU := ComposeTransformGPU(parGPU, evalNode, work.Scale, snapPermitted)
+		if work.Transforms[i] != xfGPU {
+			work.Transforms[i] = xfGPU
+			b.markXFDirty(uint32(i))
+			mutated++
+			damage = b.recordXFBoundsDamage(cb, xfGPU, parGPU, isScroll, true, grid, damage)
+		} else if forceAll {
+			damage = b.recordXFBoundsDamage(cb, xfGPU, parGPU, isScroll, false, grid, damage)
+		}
+	}
+	return mutated, damage
+}
+
+func (b *ChannelBank) recordXFBoundsDamage(cb *ChannelBind, xfGPU, parGPU scene.TransformGPU, isScroll, alwaysDamage bool, grid *DirtyGrid, damage geom.RectF) geom.RectF {
+	if cb == nil || cb.Bounds.W <= 0 || cb.Bounds.H <= 0 {
+		return damage
+	}
+	key := bindStableKey(cb)
+	prevB, hasPrev := b.prevXFBounds[key]
+	projXF := xfGPU
+	if isScroll && !cb.HasSticky {
+		projXF = parGPU
+	}
+	curBounds := cb.Bounds
+	if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {
+		curBounds = pr
+	}
+	b.prevXFBounds[key] = curBounds
+	if alwaysDamage || (hasPrev && prevB != curBounds) {
+		if hasPrev {
+			damage = markSceneDamage(grid, damage, prevB)
+		}
+		damage = markSceneDamage(grid, damage, curBounds)
+	}
+	return damage
+}
+
+func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, forceAll bool) (mutated int, damage geom.RectF) {
 	for _, bindIdx := range b.directBinds {
 		if bindIdx >= len(meta.ChannelBinds) {
 			continue
@@ -1279,9 +998,9 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 					bd.LY1 = it.Geom[1] + newH + padB
 					b.emitItemPatch(work, cb.ItemSlot)
 					mutated++
-					xfIdx := itemXF(&cb)
-					projectDamage(xfIdx, oldLocal)
-					projectDamage(xfIdx, cullBoundsRect(bd))
+					xfIdx := bindItemXF(work, &cb)
+					damage = projectSceneDamage(work, grid, damage, xfIdx, oldLocal)
+					damage = projectSceneDamage(work, grid, damage, xfIdx, cullBoundsRect(bd))
 				}
 			}
 			continue
@@ -1298,17 +1017,17 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 		switch cb.TargetKind {
 		case TargetParamColor:
 			col := mix4(cb.FromColor, cb.ToColor, val)
-			xfIdx := itemXF(&cb)
+			xfIdx := bindItemXF(work, &cb)
 			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != col {
 				work.Params[pid].Color = col
 				mutated++
-				projectDamage(xfIdx, cb.Bounds)
+				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
 			}
 			if int(cb.ItemSlot) < len(work.Items) && work.Items[cb.ItemSlot].Color0 != col {
 				work.Items[cb.ItemSlot].Color0 = col
 				b.emitItemPatch(work, cb.ItemSlot)
 				mutated++
-				projectDamage(xfIdx, cb.Bounds)
+				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
 			}
 		case TargetLayerOpacity:
 			if int(cb.TargetSlot) < len(work.LayerOps) {
@@ -1318,109 +1037,38 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 					mutated++
 					dmg := work.LayerOps[cb.TargetSlot].Bounds
 					if dmg.W <= 0 || dmg.H <= 0 {
-						dmg = cb.Bounds
-						projectDamage(cb.ParentXF, dmg)
+						damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
 					} else {
-						markDamage(dmg)
+						damage = markSceneDamage(grid, damage, dmg)
 					}
 				}
 			}
 		}
 	}
+	return mutated, damage
+}
 
-	// 3. Apply Transient Hover Leases with live item transform-projected damage.
-	keptHover := b.hoverLeases[:0]
-	for i := range b.hoverLeases {
-		hl := b.hoverLeases[i]
-		if hl.bindIdx < len(meta.ChannelBinds) {
-			cb := meta.ChannelBinds[hl.bindIdx]
-			if hl.nodeGen != cb.NodeGen {
-				b.DroppedStaleBinds++
-			} else {
-				hv := float32(min(max(hl.spring.Value, 0), 1))
-				switch cb.TargetKind {
-				case TargetBorderColor:
-					col := mix4(cb.FromColor, cb.ToColor, hv)
-					if !hl.hasApplied || col != hl.lastColor {
-						hl.lastColor, hl.hasApplied = col, true
-						if int(cb.ItemSlot) < len(work.Items) {
-							it := &work.Items[cb.ItemSlot]
-							it.Param[1], it.Param[2], it.Param[3] = col[0], col[1], col[2]
-							k, pid, _ := scene.UnpackItemKind(it.Kind)
-							it.Kind = scene.PackItemKind(k, pid, scene.PackBorderAlpha(col[3]))
-							b.emitItemPatch(work, cb.ItemSlot)
-							mutated++
-							projectDamage(itemXF(&cb), cb.Bounds)
-						}
-					}
-				case TargetLayerOpacity:
-					opVal := min(max(cb.FromScalar[0]+(cb.ToScalar[0]-cb.FromScalar[0])*hv, 0), 1)
-					valVec := [4]float32{opVal}
-					if !hl.hasApplied || valVec != hl.lastColor {
-						hl.lastColor, hl.hasApplied = valVec, true
-						if int(cb.TargetSlot) < len(work.LayerOps) && work.LayerOps[cb.TargetSlot].Opacity != opVal {
-							work.LayerOps[cb.TargetSlot].Opacity = opVal
-							mutated++
-							dmg := work.LayerOps[cb.TargetSlot].Bounds
-							if dmg.W <= 0 || dmg.H <= 0 {
-								projectDamage(cb.ParentXF, cb.Bounds)
-							} else {
-								markDamage(dmg)
-							}
-						}
-					}
-				default:
-					col := mix4(cb.FromColor, cb.ToColor, hv)
-					if !hl.hasApplied || col != hl.lastColor {
-						hl.lastColor, hl.hasApplied = col, true
-						if int(cb.ItemSlot) < len(work.Items) {
-							work.Items[cb.ItemSlot].Color0 = col
-							b.emitItemPatch(work, cb.ItemSlot)
-							mutated++
-							projectDamage(itemXF(&cb), cb.Bounds)
-						}
-					}
-				}
-			}
-		}
-		if hl.target == 0 && !hl.spring.Active && hl.spring.Value <= 1e-4 {
+func (b *ChannelBank) reprojectLayerGeos(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, forceAll bool) (mutated int, damage geom.RectF) {
+	for _, lg := range meta.LayerGeos {
+		if !forceAll && !b.isXFDirty(lg.XFIdx) {
 			continue
 		}
-		keptHover = append(keptHover, hl)
-	}
-	b.hoverLeases = keptHover
-	b.ActiveHoverLeases = len(b.hoverLeases)
-
-	// 4. Reproject active LayerOp bounding boxes through updated live transforms.
-	if len(meta.LayerGeos) > 0 && (forceAll || mutated > 0) {
-		for _, lg := range meta.LayerGeos {
-			if !forceAll && !b.isXFDirty(lg.XFIdx) {
-				continue
-			}
-			if lg.Local.W <= 0 || lg.Local.H <= 0 || int(lg.OpIdx) >= len(work.LayerOps) || int(lg.XFIdx) >= len(work.Transforms) {
-				continue
-			}
-			if pr, okProj := scene.ProjectRectH(work.Transforms[lg.XFIdx], lg.Local); okProj {
-				op := &work.LayerOps[lg.OpIdx]
-				if op.Bounds != pr {
-					markDamage(op.Bounds)
-					markDamage(pr)
-					op.Bounds = pr
-					if int(op.SpanIdx) < len(work.Spans) {
-						work.Spans[op.SpanIdx].Bounds = pr
-					}
-					mutated++
+		if lg.Local.W <= 0 || lg.Local.H <= 0 || int(lg.OpIdx) >= len(work.LayerOps) || int(lg.XFIdx) >= len(work.Transforms) {
+			continue
+		}
+		if pr, okProj := scene.ProjectRectH(work.Transforms[lg.XFIdx], lg.Local); okProj {
+			op := &work.LayerOps[lg.OpIdx]
+			if op.Bounds != pr {
+				damage = markSceneDamage(grid, damage, op.Bounds)
+				damage = markSceneDamage(grid, damage, pr)
+				op.Bounds = pr
+				if int(op.SpanIdx) < len(work.Spans) {
+					work.Spans[op.SpanIdx].Bounds = pr
 				}
+				mutated++
 			}
 		}
 	}
-
-	for _, slot := range b.changed {
-		if int(slot) < len(b.slots) {
-			b.slots[slot].dirty = false
-		}
-	}
-	b.changed = b.changed[:0]
 	return mutated, damage
 }
 
@@ -1453,16 +1101,6 @@ func (b *ChannelBank) ViewportNeedsMeta(meta *SceneMeta, dst []ViewportNeed) []V
 		dst = append(dst, ViewportNeed{ViewportID: vp.ViewportID, OffsetX: ox, OffsetY: oy, ViewportW: vp.ViewportW, ViewportH: vp.ViewportH})
 	}
 	return dst
-}
-
-// ReapplyActiveLeases marks active hover/direct binds to re-apply over freshly patched scene items.
-func (b *ChannelBank) ReapplyActiveLeases() {
-	b.mu.Lock()
-	for i := range b.hoverLeases {
-		b.hoverLeases[i].hasApplied = false
-	}
-	b.boundApplied = false
-	b.mu.Unlock()
 }
 
 func (b *ChannelBank) emitItemPatch(work *scene.GPUScene, slot uint32) {

@@ -11,13 +11,11 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/transfer"
 )
 
 // ErrDeviceLost mirrors GPU backend device-lost recovery signals.
@@ -84,11 +82,11 @@ type Surface struct {
 	res                                      gpu.Resources
 	cursor                                   input.Cursor
 	textInput                                input.TextInputState
-	reducedMotion     bool
-	motionPaused      bool
-	motionScale       float64
-	motionStepPending time.Duration
-	lastAccessFlush   time.Duration
+	reducedMotion                            bool
+	motionPaused                             bool
+	motionScale                              float64
+	motionStepPending                        time.Duration
+	lastAccessFlush                          time.Duration
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
 	hasAccessFlushed, pendingAccessFlush     bool
@@ -120,7 +118,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		bank: NewChannelBank(), hitIdx: hit.NewIndex(), router: hit.NewRouter(),
 		pacer: pacing.NewPacer(pacing.Config{}), clockZero: time.Now(), hasClockZero: true,
 		residency: pacing.NewResidency(pacing.ResidencyConfig{}),
-		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
+		access:    NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
 		width: w, height: h, scale: scale,
 	}
 	s.postFrameNowFn = func() {
@@ -167,235 +165,10 @@ func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
-func (s *Surface) ActiveMeta() *SceneMeta { return s.curMeta }
+func (s *Surface) ActiveMeta() *SceneMeta     { return s.curMeta }
 func (s *Surface) Env() input.Env             { return s.env }
 func (s *Surface) Scale() float32             { return s.scale }
 func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }
-func (s *Surface) HostSurface() any {
-	if c := s.connPtr.Load(); c != nil {
-		return c.Surface
-	}
-	return nil
-}
-func (s *Surface) StartWindowDrag() bool {
-	c := s.connPtr.Load()
-	if c == nil || c.StartDrag == nil {
-		return false
-	}
-	c.StartDrag()
-	return true
-}
-func (s *Surface) TitleBarDoubleClick() bool {
-	c := s.connPtr.Load()
-	if c == nil || c.TitleBarDoubleClicked == nil {
-		return false
-	}
-	c.TitleBarDoubleClicked()
-	return true
-}
-func (s *Surface) mergeResources(src gpu.Resources) {
-	if src.MaskAtlas != nil {
-		s.res.MaskAtlas = src.MaskAtlas
-	}
-	if src.ShapeAtlas != nil {
-		s.res.ShapeAtlas = src.ShapeAtlas
-	}
-	if src.ColorAtlas != nil {
-		s.res.ColorAtlas = src.ColorAtlas
-	}
-	if src.Images != nil {
-		s.res.Images = src.Images
-	}
-	if src.Textures != nil {
-		s.res.Textures = src.Textures
-	}
-	if src.Materials != nil {
-		s.res.Materials = src.Materials
-	}
-	if src.AtlasLocker != nil {
-		s.res.AtlasLocker = src.AtlasLocker
-	}
-}
-
-func (s *Surface) ResolvedResources() gpu.Resources {
-	if s == nil {
-		return gpu.Resources{}
-	}
-	return s.res
-}
-
-// ResourcesIfInit returns L0 GPU resource registries if already initialized, without eagerly allocating them.
-func (s *Surface) ResourcesIfInit() gpu.Resources {
-	if s == nil {
-		return gpu.Resources{}
-	}
-	return s.res
-}
-
-// Resources returns the L0 GPU resource registries associated with this Surface.
-func (s *Surface) Resources() gpu.Resources {
-	if s == nil {
-		return gpu.Resources{}
-	}
-	if s.res.Images == nil {
-		s.res.Images = gpu.NewImageCache(0)
-	}
-	if s.res.Textures == nil {
-		s.res.Textures = gpu.NewTextureRegistry()
-	}
-	if s.res.Materials == nil {
-		s.res.Materials = gpu.NewMaterialRegistry()
-	}
-	return s.res
-}
-
-func (s *Surface) SetResources(r gpu.Resources) {
-	if s == nil {
-		return
-	}
-	if r.Images == nil {
-		r.Images = s.res.Images
-	}
-	if r.Textures == nil {
-		r.Textures = s.res.Textures
-	}
-	if r.Materials == nil {
-		r.Materials = s.res.Materials
-	}
-	s.res = r
-}
-
-// PopupMenuAt presents an opaque driver popup menu (constructed by sys/menu)
-// at surface DIP coordinates (x, y).
-func (s *Surface) PopupMenuAt(driverMenu any, x, y float64, chosen func(id int)) bool {
-	if s == nil {
-		return false
-	}
-	m, ok := driverMenu.(*driver.Menu)
-	if !ok || m == nil {
-		return false
-	}
-	c := s.connPtr.Load()
-	if c == nil || c.PopupMenu == nil {
-		return false
-	}
-	c.PopupMenu(m, x, y, chosen)
-	return true
-}
-
-// CanShowDefinition reports whether the surface or its test hook can present
-// native dictionary Look Up definitions.
-func (s *Surface) CanShowDefinition() bool {
-	if s == nil {
-		return false
-	}
-	if s.defFn != nil {
-		return true
-	}
-	c := s.connPtr.Load()
-	if c == nil || c.Surface == nil {
-		return false
-	}
-	_, ok := c.Surface.(driver.DefinitionSurface)
-	return ok
-}
-
-// ShowDefinition presents a native dictionary Look Up definition for word at
-// surface DIP coordinates (x, y) styled with the given font metadata.
-func (s *Surface) ShowDefinition(word string, x, y float64, family string, size float64, weight int, italic bool) bool {
-	if s == nil || word == "" {
-		return false
-	}
-	if s.defFn != nil {
-		return s.defFn(word, x, y, family, size, weight, italic)
-	}
-	c := s.connPtr.Load()
-	if c == nil || c.Surface == nil {
-		return false
-	}
-	ds, ok := c.Surface.(driver.DefinitionSurface)
-	if !ok {
-		return false
-	}
-	font := driver.DefinitionFont{
-		Family: family,
-		Size:   size,
-		Weight: weight,
-		Italic: italic,
-	}
-	if c.Post != nil {
-		c.Post(func() {
-			_ = ds.ShowDefinition(word, x, y, font)
-		})
-		return true
-	}
-	return ds.ShowDefinition(word, x, y, font)
-}
-func (s *Surface) TextInputState() input.TextInputState { return s.textInput }
-func (s *Surface) Cursor() input.Cursor                 { return s.cursor }
-
-// HitCursorAtTarget returns the cursor shape of the captured or hovered hit region.
-func (s *Surface) HitCursorAtTarget() input.Cursor {
-	if s == nil || s.router == nil || s.hitIdx == nil {
-		return input.CursorDefault
-	}
-	tid := s.router.Captured()
-	if tid == 0 {
-		tid = s.router.Hovered()
-	}
-	if tid != 0 {
-		if reg, ok := s.hitIdx.LookupNode(tid); ok {
-			return reg.Cursor
-		}
-	}
-	return input.CursorDefault
-}
-func (s *Surface) SetTextInput(t input.TextInputState) {
-	s.textInput = t
-	if c := s.connPtr.Load(); c != nil && c.Surface != nil {
-		c.Surface.SetTextInput(t)
-	}
-}
-func (s *Surface) SetCursor(c input.Cursor) {
-	s.cursor = c
-	if conn := s.connPtr.Load(); conn != nil && conn.Surface != nil {
-		conn.Surface.SetCursor(c)
-	}
-}
-func (s *Surface) projectWithXF(xfIdx uint16, r geom.RectF) geom.RectF {
-	if int(xfIdx) < len(s.workScene.Transforms) {
-		if pr, ok := scene.ProjectRectH(s.workScene.Transforms[xfIdx], r); ok {
-			return pr
-		}
-	}
-	return r
-}
-
-func (s *Surface) lookupNodeGeo(nodeID uint64, gen uint32, checkGen, preferAccess bool) (geom.RectF, uint16, bool) {
-	if preferAccess && s.access != nil {
-		if g, ok := s.access.LookupGeo(nodeID); ok {
-			return g.Local, g.XFIdx, true
-		}
-	}
-	if s.hitIdx != nil {
-		var reg hit.Region
-		var ok bool
-		if checkGen {
-			reg, ok = s.hitIdx.Lookup(nodeID, gen)
-		} else {
-			reg, ok = s.hitIdx.LookupNode(nodeID)
-		}
-		if ok {
-			return reg.Bounds, reg.XFIdx, true
-		}
-	}
-	if !preferAccess && s.access != nil {
-		if g, ok := s.access.LookupGeo(nodeID); ok {
-			return g.Local, g.XFIdx, true
-		}
-	}
-	return geom.RectF{}, 0, false
-}
 
 func (s *Surface) refreshAccessBounds() {
 	if s == nil || !s.accessActive.Load() || !s.accessBoundsDirty || s.access == nil {
@@ -438,29 +211,6 @@ func (s *Surface) DIPViewport() geom.RectF {
 		W: float64(s.width),
 		H: float64(s.height),
 	}
-}
-func (s *Surface) SetEnv(env input.Env, mask input.EnvMask) {
-	s.env = env
-	s.accessActive.Store(env.AccessibilityOn)
-	if env.Scale > 0 && float32(env.Scale) != s.scale {
-		s.Resize(s.width, s.height, float32(env.Scale))
-	}
-	if env.Preferences.ReduceMotion != s.reducedMotion {
-		s.reducedMotion = env.Preferences.ReduceMotion
-	}
-	if s.onEnvHook != nil {
-		s.onEnvHook(env, mask)
-	}
-}
-func (s *Surface) Post(fn func()) {
-	if fn == nil {
-		return
-	}
-	if c := s.connPtr.Load(); c != nil && c.Post != nil {
-		c.Post(fn)
-		return
-	}
-	fn()
 }
 func (s *Surface) RequestWake() { s.wake() }
 func (s *Surface) SetWakeFunc(fn func()) {
@@ -605,65 +355,6 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 	}
 	s.dirty.MarkFull()
 	s.dirtyRender = true
-}
-
-// SetContentHooks binds L2 content lifecycle callbacks onto L1 Surface without importing internal/*.
-func (s *Surface) SetContentHooks(onAttach func(), onEnv func(input.Env, input.EnvMask), onEvent func(input.SurfaceEvent) input.EventOutcome, onDetach func()) {
-	s.onAttachHook = onAttach
-	s.onEnvHook = onEnv
-	s.onEventHook = onEvent
-	s.onDetachHook = onDetach
-}
-
-// HasConn reports whether this Surface is attached to an OS platform window Conn.
-func (s *Surface) HasConn() bool { return s.hasConn.Load() }
-
-// AttachConn wires content.Conn onto this L1 Surface.
-func (s *Surface) AttachConn(conn *content.Conn) {
-	s.connPtr.Store(conn)
-	s.hasConn.Store(conn != nil)
-	if conn != nil {
-		s.env = conn.Env
-		s.accessActive.Store(conn.Env.AccessibilityOn)
-		s.reducedMotion = conn.Env.Preferences.ReduceMotion
-		conn.Invalidate = s.wake
-	}
-}
-
-// AttachContent implements etch.Content so *rt.Surface attaches directly to etch.Window.
-func (s *Surface) AttachContent(conn *content.Conn) {
-	if s == nil || conn == nil {
-		return
-	}
-	s.AttachConn(conn)
-	if conn.Surface != nil {
-		if s.renderer == nil {
-			if r := attachDefaultHostRenderer(conn.Surface); r != nil {
-				s.SetRenderer(r)
-			}
-		}
-		if w, h, sc := conn.Surface.Size(); w > 0 && h > 0 {
-			s.Resize(float32(w), float32(h), float32(sc))
-		}
-	}
-	if s.onEnvHook != nil {
-		conn.EnvChanged = s.SetEnv
-	}
-	if s.onEventHook != nil {
-		conn.Event = s.onEventHook
-	}
-	if s.onDetachHook != nil {
-		conn.Detach = func() {
-			s.DetachDev()
-			s.onDetachHook()
-		}
-	} else {
-		conn.Detach = s.DetachDev
-	}
-	s.AttachDevControl()
-	if s.onAttachHook != nil {
-		s.onAttachHook()
-	}
 }
 
 // BeginCommit returns Surface's reusable synchronous CommitBatch, reset for a fresh frame build.
@@ -1242,67 +933,6 @@ func (s *Surface) layoutMatchesSurface() bool {
 		math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
 }
 
-// ResolveAnchor projects nodeID's layout anchor through live L1 transforms into surface DIPs.
-func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
-	if s == nil || nodeID == 0 {
-		return geom.RectF{}, false
-	}
-	anchors := s.workScene.Anchors
-	xfs := s.workScene.Transforms
-	if idx, ok := s.anchorIdx[nodeID]; ok && idx < len(anchors) && anchors[idx].NodeID == nodeID {
-		a := anchors[idx]
-		if a.Visible && int(a.XFIdx) < len(xfs) {
-			return scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect)
-		}
-		return geom.RectF{}, false
-	}
-	for _, a := range anchors {
-		if a.NodeID == nodeID {
-			if a.Visible && int(a.XFIdx) < len(xfs) {
-				return scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect)
-			}
-			return geom.RectF{}, false
-		}
-	}
-	return geom.RectF{}, false
-}
-
-func (s *Surface) findRectSizeBind(nodeID uint64, gen uint32) (bounds geom.RectF, w, h float64, xf uint16, ok bool) {
-	if s.curMeta == nil {
-		return geom.RectF{}, 0, 0, 0, false
-	}
-	for i := range s.curMeta.ChannelBinds {
-		cb := &s.curMeta.ChannelBinds[i]
-		if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
-			it := &s.workScene.Items[cb.ItemSlot]
-			xf, _ = scene.UnpackXFFlags(it.XFFlags)
-			return cb.Bounds, float64(max(it.Geom[2]-cb.FromScalar[0], 0)), float64(max(it.Geom[3]-cb.FromScalar[1], 0)), xf, true
-		}
-	}
-	return geom.RectF{}, 0, 0, 0, false
-}
-
-// ResolveNodeBoundsSync returns nodeID's live L1-transformed surface bounds for synchronous L1/L2 callers.
-func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, bool) {
-	if s == nil || nodeID == 0 {
-		return geom.RectF{}, false
-	}
-	if r, ok := s.ResolveAnchor(nodeID); ok {
-		return r, true
-	}
-	b, xfIdx, ok := s.lookupNodeGeo(nodeID, gen, true, false)
-	if cbBounds, w, h, cbXF, hasBind := s.findRectSizeBind(nodeID, gen); hasBind {
-		if !ok {
-			b, xfIdx, ok = cbBounds, cbXF, true
-		}
-		b.W, b.H = w, h
-	}
-	if !ok {
-		return geom.RectF{}, false
-	}
-	return s.projectWithXF(xfIdx, b), true
-}
-
 // SetEventSink registers a synchronous L1->L2 event callback.
 // When nil, events fall back to buffering for DrainEvents.
 func (s *Surface) SetEventSink(fn func(Event)) {
@@ -1520,166 +1150,4 @@ func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
 		return true
 	}
 	return (ev.Key >= input.Key0 && ev.Key <= input.Key9) || (ev.Key >= input.KeyA && ev.Key <= input.KeyZ)
-}
-
-func (s *Surface) rebuildDropTargets(targets []DropTargetDesc) {
-	if len(targets) == 0 {
-		if s.dropTargetByNode != nil {
-			clear(s.dropTargetByNode)
-		}
-		return
-	}
-	if s.dropTargetByNode == nil {
-		s.dropTargetByNode = make(map[uint64]DropTargetDesc, max(len(targets), 8))
-	} else {
-		clear(s.dropTargetByNode)
-	}
-	for _, dt := range targets {
-		if dt.NodeID != 0 {
-			s.dropTargetByNode[dt.NodeID] = dt
-		}
-	}
-}
-
-// SetInternalDragActive informs L1 whether an internal L2 pointer drag is in progress
-// so PointerMove/PointerUp events carry L1-resolved DropHits without extra L2 queries.
-func (s *Surface) SetInternalDragActive(active bool) {
-	if s != nil {
-		s.internalDragActive.Store(active)
-	}
-}
-
-// ProjectNodeRect transforms node-local bounds through live L1 transforms into surface DIPs.
-func (s *Surface) ProjectNodeRect(nodeID uint64, gen uint32, local geom.RectF) (geom.RectF, bool) {
-	if s == nil || nodeID == 0 {
-		return geom.RectF{}, false
-	}
-	base, xfIdx, ok := s.lookupNodeGeo(nodeID, gen, true, false)
-	if !ok {
-		return geom.RectF{}, false
-	}
-	xfLocal := geom.RectF{X: base.X + local.X, Y: base.Y + local.Y, W: local.W, H: local.H}
-	return s.projectWithXF(xfIdx, xfLocal), true
-}
-
-// WorldToLocalNode maps surface coordinates into nodeID's local coordinate space using live L1 transforms.
-func (s *Surface) WorldToLocalNode(nodeID uint64, wx, wy float64) (float64, float64, bool) {
-	if s == nil || nodeID == 0 || s.hitIdx == nil || wx != wx || wy != wy {
-		return 0, 0, false
-	}
-	return s.hitIdx.WorldToLocal(nodeID, wx, wy, s.workScene.Transforms)
-}
-
-func dropTargetAccepts(desc DropTargetDesc, formats []transfer.Format, isLocal bool) bool {
-	if len(desc.AcceptFormats) == 0 {
-		return isLocal || len(formats) > 0
-	}
-	if len(formats) == 0 {
-		return isLocal
-	}
-	_, ok := transfer.PreferredFormat(formats, desc.AcceptFormats...)
-	return ok
-}
-
-// QueryDropTargets queries matching drop targets at (wx, wy) in front-to-back hit order.
-func (s *Surface) QueryDropTargets(wx, wy float64, formats []transfer.Format, isLocal bool, dst []DropHit) []DropHit {
-	return s.HitDropTargets(wx, wy, formats, isLocal, dst)
-}
-
-// HitDropTargets queries live L1 hit geometry at (wx, wy) and returns matching DropHits front-to-back.
-func (s *Surface) HitDropTargets(wx, wy float64, formats []transfer.Format, isLocal bool, dst []DropHit) []DropHit {
-	out := dst[:0]
-	if s == nil || s.hitIdx == nil || len(s.dropTargetByNode) == 0 {
-		return out
-	}
-	vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
-	s.dropTargetHitsBuf = s.router.QueryHits(s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp, wx, wy, false, s.dropTargetHitsBuf[:0])
-	for _, h := range s.dropTargetHitsBuf {
-		desc, ok := s.dropTargetByNode[h.NodeID]
-		if !ok {
-			if h.Flags&hit.FlagOpaque != 0 && h.ZOrder > 0 {
-				break
-			}
-			continue
-		}
-		if !dropTargetAccepts(desc, formats, isLocal) {
-			continue
-		}
-		lx, ly, okL := s.hitIdx.WorldToLocal(h.NodeID, wx, wy, s.workScene.Transforms)
-		if !okL {
-			lx, ly = wx-h.Bounds.X, wy-h.Bounds.Y
-		}
-		out = append(out, DropHit{
-			NodeID: h.NodeID,
-			Gen:    desc.Gen,
-			LocalX: float32(lx),
-			LocalY: float32(ly),
-		})
-	}
-	return out
-}
-
-func (s *Surface) handleDragEventL1(ev input.SurfaceEvent) input.EventOutcome {
-	if ev.Kind == input.DataDragLeave || ev.Kind == input.FileDragLeave {
-		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
-		return input.OutcomeHandled
-	}
-
-	var formats []transfer.Format
-	var offered transfer.Offer
-	isLocal := false
-	if ev.Kind == input.FileDragOver || ev.Kind == input.FileDrop {
-		formats = []transfer.Format{transfer.FileList, transfer.URIList}
-		if ev.Drag != nil {
-			offered = ev.Drag.Offer
-			isLocal = ev.Drag.Local != nil || ev.Drag.Session != ""
-		}
-	} else if ev.Drag != nil {
-		offered = ev.Drag.Offer
-		formats = offered.Formats
-		if len(formats) == 0 {
-			formats = ev.Drag.Formats
-		}
-		isLocal = ev.Drag.Local != nil || ev.Drag.Session != ""
-	}
-
-	var hitsTmp [4]DropHit
-	hits := s.HitDropTargets(ev.X, ev.Y, formats, isLocal, hitsTmp[:0])
-	outEv := Event{Kind: EventKindInput, Input: ev}
-	outEv.DropHitCount = uint8(min(len(hits), len(outEv.DropHits)))
-	copy(outEv.DropHits[:], hits[:outEv.DropHitCount])
-
-	if len(hits) > 0 {
-		desc := s.dropTargetByNode[hits[0].NodeID]
-		srcOps := offered.Operations.Allowed()
-		op := transfer.Negotiate(srcOps, transfer.None, offered.Suggested)
-		if ev.Drag != nil {
-			ev.Drag.Resolved = true
-			ev.Drag.Operation = op
-			if len(desc.AcceptFormats) == 0 {
-				ev.Drag.Formats = offered.Formats
-			} else if len(offered.Formats) > 0 {
-				var matched []transfer.Format
-				for _, want := range desc.AcceptFormats {
-					for _, have := range offered.Formats {
-						if want == have {
-							matched = append(matched, want)
-							break
-						}
-					}
-				}
-				ev.Drag.Formats = matched
-			}
-		}
-		s.pushEvent(outEv)
-		return input.OutcomeHandled
-	}
-
-	if ev.Drag != nil {
-		ev.Drag.Resolved = true
-		ev.Drag.Operation = transfer.None
-		ev.Drag.Formats = nil
-	}
-	s.pushEvent(outEv)
-	return input.OutcomeIgnored
 }
