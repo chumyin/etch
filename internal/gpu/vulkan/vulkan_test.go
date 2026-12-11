@@ -171,8 +171,11 @@ func TestVulkanLifecycleCapsExportResidencyAndVVL(t *testing.T) {
 		t.Fatalf("expected BufferAge=0 before render, got %d", r.BufferAge())
 	}
 	caps := r.Caps()
-	if caps.Backend != gpu.BackendVulkan || !caps.BackdropBlur || !caps.SupportsComputeROIBlur || !caps.ExternalYCbCr || !caps.SubtreeExport || !caps.CustomShaders || caps.MaxMemorylessDepth != 0 {
+	if caps.Backend != gpu.BackendVulkan || !caps.BackdropBlur || !caps.SupportsComputeROIBlur || !caps.ExternalYCbCr || !caps.SubtreeExport || !caps.CustomShaders {
 		t.Fatalf("unexpected caps: %+v", caps)
+	}
+	if caps.HasLazilyAllocated != (caps.MaxMemorylessDepth > 0) {
+		t.Fatalf("inconsistent TBDR caps: HasLazilyAllocated=%v MaxMemorylessDepth=%d", caps.HasLazilyAllocated, caps.MaxMemorylessDepth)
 	}
 	if err := r.Resize(48, 32, 2); err != nil {
 		t.Fatalf("Resize: %v", err)
@@ -386,7 +389,7 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 	vkPix, swPix, r := renderBothParity(t, 256, 192, 1, sc, res, scene.CullCPU)
 	defer r.Destroy()
 	if me, ok := matReg.Get(matH.ID); ok {
-		if pso, err := r.dev.customPipeline(me, r.colorFmt, true, r.retirePipeline); err != nil || pso == 0 {
+		if pso, err := r.dev.customPipeline(me, r.colorFmt, true, 1, 0, r.retirePipeline); err != nil || pso == 0 {
 			t.Fatalf("customPipeline error=%v pso=%d", err, pso)
 		}
 	}
@@ -499,7 +502,9 @@ func TestVulkan21BlendsMasksColorFilterExportPassAnd3DEarlyZ(t *testing.T) {
 	patched := sc.Items[0]
 	patched.Kind = scene.PackItemKind(scene.KindRect, 1, 0)
 	patched.XFFlags = scene.PackXFFlags(0, scene.FlagParamColor)
-	sc.Patches = []scene.PatchRec{{Item: patched, Bounds: [4]float32{0, 0, float32(w), 64}, Slot: 0, SpanID: 0, GlyphCount: 1}}
+	sc.Items[0] = patched
+	sc.Bounds[0].LX0, sc.Bounds[0].LY0, sc.Bounds[0].LX1, sc.Bounds[0].LY1 = 0, 0, float32(w), 64
+	sc.Patches = []scene.PatchRec{{Item: patched, Bounds: [4]float32{0, 0, float32(w), 64}, Slot: 0, SpanID: 0, GlyphCount: 1, Flags: uint32(scene.PatchItem | scene.PatchBounds)}}
 	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, true), gpu.Resources{}); err != nil {
 		t.Fatalf("ScatterPatch Render: %v", err)
 	}
@@ -786,6 +791,387 @@ func TestVulkanPartialDirtyOverlapAndFullPoolDirtySameVersion(t *testing.T) {
 		if got := pxAt(pix, W, 40, 40); got[1] < 190 || got[0] > 15 {
 			t.Fatalf("Frame 3.%d FullPoolDirty same-StoreVersion upload skipped! pixel=%v", frame, got)
 		}
+	}
+}
+
+func TestVulkanTBDRMemorylessLayersMasksBlendsAndMixedBlur(t *testing.T) {
+	const w, h = 352, 128
+	r, err := NewOffscreenRenderer(w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer func() {
+		r.Destroy()
+		if v := r.dev.ValidationErrors(); v != 0 {
+			t.Fatalf("VVL reported %d errors", v)
+		}
+	}()
+	caps := r.Caps()
+	if !caps.HasLazilyAllocated || caps.MaxMemorylessDepth == 0 {
+		t.Skipf("Vulkan device lacks TBDR local_read + LAZILY_ALLOCATED: %+v", caps)
+	}
+	sw := software.NewRenderer(w, h, 1)
+
+	// Scene A: pure memoryless TBDR (all 21 W3C blend modes + alpha mask + colorFilter + 4-level nested push/pop).
+	sc := testScene(w, h, 1)
+	sc.ClearColor = [4]float32{0.08, 0.1, 0.14, 1}
+	sc.Items = append(sc.Items,
+		scene.Item{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect), ClipIdx: -1, Geom: [4]float32{0, 0, float32(w), float32(h)}, Color0: [4]float32{0.25, 0.45, 0.72, 1}},
+	)
+	sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: float64(w), H: float64(h)}, DepthBiasPassA: true})
+	for m := range 21 {
+		x := float32(m*16 + 2)
+		spIdx := uint32(len(sc.Spans))
+		opIdx := int32(len(sc.LayerOps))
+		sc.LayerOps = append(sc.LayerOps,
+			scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendMode(m), SpanIdx: spIdx, Opacity: 0.85, Bounds: geom.RectF{X: float64(x), Y: 4, W: 12, H: 12}},
+			scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: spIdx + 1},
+		)
+		base := uint32(len(sc.Items))
+		sc.Items = append(sc.Items, scene.Item{
+			Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1,
+			Geom: [4]float32{x, 4, 12, 12}, Color0: [4]float32{0.92, 0.35, 0.18, 1},
+		})
+		sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: base, ItemCount: 1, LayerOpIdx: opIdx, Bounds: geom.RectF{X: float64(x), Y: 4, W: 12, H: 12}})
+	}
+	// Masked + ColorFilter TBDR layer (depth 2).
+	mSp := uint32(len(sc.Spans))
+	mOp := int32(len(sc.LayerOps))
+	sc.LayerOps = append(sc.LayerOps,
+		scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendNormal, SpanIdx: mSp, Opacity: 0.9, ColorFilter: [4]float32{0.5, 0.5, 0.05, 1}, Bounds: geom.RectF{X: 16, Y: 28, W: 40, H: 36}},
+		scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, SpanIdx: mSp + 1, Opacity: 1, Bounds: geom.RectF{X: 16, Y: 28, W: 40, H: 36}},
+		scene.LayerOp{Kind: scene.LayerOpMaskEnd, SpanIdx: mSp + 2},
+		scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: mSp + 2},
+	)
+	baseM := uint32(len(sc.Items))
+	sc.Items = append(sc.Items,
+		scene.Item{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{16, 28, 40, 36}, Color0: [4]float32{0.95, 0.25, 0.15, 1}},
+		scene.Item{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{16, 28, 20, 36}, Color0: [4]float32{1, 1, 1, 0.7}},
+	)
+	sc.Spans = append(sc.Spans,
+		scene.SpanDesc{FirstItem: baseM, ItemCount: 1, LayerOpIdx: mOp, Bounds: geom.RectF{X: 16, Y: 28, W: 40, H: 36}},
+		scene.SpanDesc{FirstItem: baseM + 1, ItemCount: 1, LayerOpIdx: mOp + 1, Bounds: geom.RectF{X: 16, Y: 28, W: 40, H: 36}},
+	)
+	// 4-level nested TBDR layers (exercises Tier 2 / 5-attachment local_read!).
+	nestRects := [4]geom.RectF{
+		{X: 80, Y: 28, W: 80, H: 80},
+		{X: 90, Y: 38, W: 60, H: 60},
+		{X: 100, Y: 48, W: 40, H: 40},
+		{X: 110, Y: 58, W: 20, H: 20},
+	}
+	nestColors := [4][4]float32{
+		{0.9, 0.2, 0.2, 0.85},
+		{0.2, 0.85, 0.3, 0.85},
+		{0.2, 0.3, 0.95, 0.85},
+		{0.95, 0.9, 0.15, 0.9},
+	}
+	for lv := range 4 {
+		spIdx := uint32(len(sc.Spans))
+		opIdx := int32(len(sc.LayerOps))
+		sc.LayerOps = append(sc.LayerOps, scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendNormal, SpanIdx: spIdx, Opacity: 0.8, Bounds: nestRects[lv]})
+		base := uint32(len(sc.Items))
+		r0 := nestRects[lv]
+		sc.Items = append(sc.Items, scene.Item{
+			Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1,
+			Geom: [4]float32{float32(r0.X), float32(r0.Y), float32(r0.W), float32(r0.H)}, Color0: nestColors[lv],
+		})
+		sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: base, ItemCount: 1, LayerOpIdx: opIdx, Bounds: r0})
+	}
+	endNestSp := uint32(len(sc.Spans))
+	for range 4 {
+		sc.LayerOps = append(sc.LayerOps, scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: endNestSp})
+	}
+	addTestBounds(sc)
+
+	plan := compileTestPlan(r, sc, scene.CullGPU, false)
+	if plan.Mode != gpu.RDGLowerTBDRMemoryless {
+		t.Fatalf("expected RDGLowerTBDRMemoryless plan, got %v", plan.Mode)
+	}
+	hasPush, hasPop := false, false
+	for _, p := range plan.Passes {
+		if p.Kind == gpu.RDGPassLayerPush {
+			hasPush = true
+		}
+		if p.Kind == gpu.RDGPassLayerPop {
+			hasPop = true
+		}
+	}
+	if !hasPush || !hasPop {
+		t.Fatalf("expected RDGPassLayerPush and RDGPassLayerPop in TBDR plan")
+	}
+
+	if _, err := r.Render(sc, plan, gpu.Resources{}); err != nil {
+		t.Fatalf("TBDR Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("TBDR Present: %v", err)
+	}
+	if r.curTBDRTier != 2 || r.tbdrNeedPrivate {
+		t.Fatalf("expected pure lazily-allocated tier 2 TBDR, got tier=%d needPrivate=%v", r.curTBDRTier, r.tbdrNeedPrivate)
+	}
+	vkPix := make([]byte, w*h*4)
+	if _, rw, rh, ok := r.Readback(vkPix); !ok || rw != w || rh != h {
+		t.Fatalf("TBDR Readback failed: ok=%v %dx%d", ok, rw, rh)
+	}
+	if _, err := sw.Render(sc, compileTestPlan(sw, sc, scene.CullCPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("Software Render: %v", err)
+	}
+	swPix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+
+	for m := range 21 {
+		cx := m*16 + 8
+		assertRegionParity(t, "tbdr_blend_mode", vkPix, swPix, w, cx-2, 6, cx+2, 12, 3)
+	}
+	assertRegionParity(t, "tbdr_mask_cf_left", vkPix, swPix, w, 18, 32, 34, 60, 3)
+	assertRegionParity(t, "tbdr_mask_cf_right", vkPix, swPix, w, 38, 32, 54, 60, 3)
+	assertRegionParity(t, "tbdr_nested_4_deep", vkPix, swPix, w, 82, 30, 158, 106, 4)
+
+	// Scene B: Mixed TBDR + blurred child layer popping into TBDR parent (tbdrNeedPrivate = true + encodeTBDRScratchPop).
+	sc2 := testScene(w, h, 1)
+	sc2.ClearColor = [4]float32{0.1, 0.15, 0.25, 1}
+	sc2.Items = append(sc2.Items,
+		scene.Item{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect), ClipIdx: -1, Geom: [4]float32{0, 0, float32(w), float32(h)}, Color0: [4]float32{0.15, 0.25, 0.4, 1}},
+		scene.Item{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{40, 20, 80, 60}, Color0: [4]float32{0.9, 0.4, 0.2, 1}},
+		scene.Item{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{56, 32, 48, 36}, Color0: [4]float32{0.2, 0.95, 0.4, 1}},
+	)
+	sc2.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: float64(w), H: float64(h)}},
+		{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0, Bounds: geom.RectF{X: 30, Y: 10, W: 100, H: 80}},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: 1, Bounds: geom.RectF{X: 48, Y: 24, W: 64, H: 52}},
+	}
+	sc2.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpPush, Blend: scene.BlendNormal, SpanIdx: 1, Opacity: 0.9, Bounds: geom.RectF{X: 30, Y: 10, W: 100, H: 80}},
+		{Kind: scene.LayerOpEffect, Blend: scene.BlendNormal, SpanIdx: 2, Opacity: 0.85, BlurRadius: 3, EffectPad: 10, Bounds: geom.RectF{X: 48, Y: 24, W: 64, H: 52}},
+		{Kind: scene.LayerOpPop, SpanIdx: 3},
+		{Kind: scene.LayerOpPop, SpanIdx: 3},
+	}
+	addTestBounds(sc2)
+	plan2 := compileTestPlan(r, sc2, scene.CullCPU, false)
+	if _, err := r.Render(sc2, plan2, gpu.Resources{}); err != nil {
+		t.Fatalf("TBDR+Blur Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("TBDR+Blur Present: %v", err)
+	}
+	if !r.tbdrNeedPrivate {
+		t.Fatalf("expected tbdrNeedPrivate=true when blurred child pops inside TBDR layer")
+	}
+	if _, _, _, ok := r.Readback(vkPix); !ok {
+		t.Fatal("TBDR+Blur Readback failed")
+	}
+	if _, err := sw.Render(sc2, compileTestPlan(sw, sc2, scene.CullCPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("Software Render sc2: %v", err)
+	}
+	sw.Readback(swPix)
+	assertRegionParity(t, "tbdr_mixed_blur_child", vkPix, swPix, w, 64, 40, 96, 60, 8)
+}
+
+func TestVulkanI420ExternalTextureParity(t *testing.T) {
+	const w, h = 128, 64
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+
+	// 16x16 YCbCr planes with non-tight strides: Y=18, U/V=10 (> 8).
+	const tw, th, yStride, uvStride = 16, 16, 18, 10
+	cw, ch := gpu.ChromaSize420(tw, th)
+	yPlane := make([]byte, th*yStride)
+	uPlane := make([]byte, ch*uvStride)
+	vPlane := make([]byte, ch*uvStride)
+	uvInterleaved := make([]byte, ch*cw*2)
+	for y := range th {
+		for x := range tw {
+			yPlane[y*yStride+x] = byte(60 + x*10)
+		}
+	}
+	for y := range ch {
+		for x := range cw {
+			u := byte(90 + x*12)
+			v := byte(210 - y*12)
+			uPlane[y*uvStride+x] = u
+			vPlane[y*uvStride+x] = v
+			uvInterleaved[y*cw*2+x*2] = u
+			uvInterleaved[y*cw*2+x*2+1] = v
+		}
+	}
+
+	hI420, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: tw, Height: th,
+		Format: gpu.TexFormatI420, ColorSpace: gpu.YCbCrBT709, Range: gpu.YCbCrRangeLimited,
+		CPUPixels: yPlane, CPUStride: yStride, CPUChroma: uPlane, CPUChromaV: vPlane, CPUChromaStride: uvStride,
+	})
+	if !ok {
+		t.Fatal("Register I420 failed")
+	}
+	hNV12, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: tw, Height: th,
+		Format: gpu.TexFormatNV12, ColorSpace: gpu.YCbCrBT709, Range: gpu.YCbCrRangeLimited,
+		CPUPixels: yPlane, CPUStride: yStride, CPUChroma: uvInterleaved, CPUChromaStride: cw * 2,
+	})
+	if !ok {
+		t.Fatal("Register NV12 failed")
+	}
+
+	sc := testScene(w, h, 1)
+	sc.SceneFlags = scene.SceneFlagHasImages
+	sc.Items = []scene.Item{
+		{Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hI420.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex), ClipIdx: -1, Geom: [4]float32{8, 8, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}},
+		{Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hNV12.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex), ClipIdx: -1, Geom: [4]float32{72, 8, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}}}
+	addTestBounds(sc)
+
+	vkPix, swPix, r := renderBothParity(t, w, h, 1, sc, gpu.Resources{Textures: texReg}, scene.CullCPU)
+	defer r.Destroy()
+	assertRegionParity(t, "vk_i420_vs_sw", vkPix, swPix, w, 12, 12, 52, 52, 4)
+	assertRegionParity(t, "vk_nv12_vs_sw", vkPix, swPix, w, 76, 12, 116, 52, 4)
+	// Also compare Vulkan I420 region directly against Vulkan NV12 region.
+	for y := 12; y < 52; y++ {
+		for x := 0; x < 40; x++ {
+			a := pxAt(vkPix, w, 12+x, y)
+			b := pxAt(vkPix, w, 76+x, y)
+			for c := range 4 {
+				d := int(a[c]) - int(b[c])
+				if d < 0 {
+					d = -d
+				}
+				if d > 2 {
+					t.Fatalf("I420 vs NV12 mismatch at (%d,%d) ch %d: i420=%v nv12=%v", x, y, c, a, b)
+				}
+			}
+		}
+	}
+	if r.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
+	}
+}
+
+func TestVulkanPoolSyncSparseUploadsAndSinglePatchAuthority(t *testing.T) {
+	const w, h = 128, 128
+	r, err := NewOffscreenRenderer(w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer func() {
+		r.Destroy()
+		if v := r.dev.ValidationErrors(); v != 0 {
+			t.Fatalf("VVL reported %d errors", v)
+		}
+	}()
+
+	const nPool = 256
+	sc := testScene(w, h, 1)
+	sc.StoreVersion = 1
+	sc.FullPoolDirty = true
+	sc.Transforms = make([]scene.TransformGPU, nPool)
+	for i := range sc.Transforms {
+		sc.Transforms[i] = scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, 1, false)
+	}
+	sc.Clips = make([]scene.ClipNode, nPool)
+	for i := range sc.Clips {
+		sc.Clips[i] = scene.ClipNode{Rect: [4]float32{0, 0, w, h}, ParentIdx: -1, Flags: uint32(scene.ClipFlagAxisRect)}
+	}
+	sc.Params = make([]scene.ParamEntry, nPool)
+	sc.Params[1] = scene.ParamEntry{Color: [4]float32{0.9, 0.1, 0.1, 1}}
+	sc.Items = []scene.Item{
+		{Kind: scene.PackItemKind(scene.KindRect, 1, 0), XFFlags: scene.PackXFFlags(2, scene.FlagParamColor), ClipIdx: 3, Geom: [4]float32{10, 10, 40, 40}},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}}}
+	addTestBounds(sc)
+
+	// Warm all maxInFlight slots with full pool upload.
+	sc.BeginPoolEpoch(scene.DirtyTrackAll)
+	sc.MarkPoolDirty(scene.DirtyTrackTransforms, 0, nPool)
+	sc.MarkPoolDirty(scene.DirtyTrackClips, 0, nPool)
+	sc.MarkPoolDirty(scene.DirtyTrackParams, 0, nPool)
+	var fullBytes uint64
+	for f := range maxInFlight {
+		if f > 0 {
+			sc.FullPoolDirty = false
+		}
+		st, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, true), gpu.Resources{})
+		if err != nil {
+			t.Fatalf("warm %d Render: %v", f, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("warm %d Present: %v", f, err)
+		}
+		if f == 0 {
+			fullBytes = st.UploadedBytes
+		}
+	}
+
+	// Mutate 1 Transform (slot 2), 1 Clip (slot 3), 1 Param (slot 1), and 1 Item via PatchRec (single authority = CPU pool).
+	sc.BeginPoolEpoch(scene.DirtyTrackAll)
+	sc.Transforms[2] = scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 30, 30}, 1, false)
+	sc.MarkPoolDirty(scene.DirtyTrackTransforms, 2, 1)
+	sc.Clips[3] = scene.ClipNode{Rect: [4]float32{35, 35, 60, 60}, ParentIdx: -1, Flags: uint32(scene.ClipFlagAxisRect)}
+	sc.MarkPoolDirty(scene.DirtyTrackClips, 3, 1)
+	sc.Params[1] = scene.ParamEntry{Color: [4]float32{0.1, 0.9, 0.2, 1}}
+	sc.MarkPoolDirty(scene.DirtyTrackParams, 1, 1)
+	sc.Items[0].Geom = [4]float32{10, 10, 44, 44}
+	sc.Bounds[0].LX1, sc.Bounds[0].LY1 = 54, 54
+	sc.Patches = []scene.PatchRec{{Item: sc.Items[0], Bounds: [4]float32{10, 10, 54, 54}, Slot: 0, Flags: uint32(scene.PatchItem | scene.PatchBounds)}}
+
+	pix := make([]byte, w*h*4)
+	for f := range maxInFlight {
+		if f > 0 {
+			sc.Patches = sc.Patches[:0]
+		}
+		st, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, true), gpu.Resources{})
+		if err != nil {
+			t.Fatalf("sparse %d Render: %v", f, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("sparse %d Present: %v", f, err)
+		}
+		if st.UploadedBytes >= fullBytes/4 {
+			t.Fatalf("sparse %d uploaded %d B, expected << full %d B", f, st.UploadedBytes, fullBytes)
+		}
+		if _, _, _, ok := r.Readback(pix); !ok {
+			t.Fatalf("sparse %d Readback failed", f)
+		}
+		// Rect translated to (40,40)-(84,84) with green param color; old (20,20) must be clear.
+		if g := pxAt(pix, w, 60, 60); g[1] < 210 || g[0] > 40 {
+			t.Fatalf("sparse %d moved/recolored rect pixel wrong at (60,60): %v", f, g)
+		}
+		if old := pxAt(pix, w, 20, 20); old[0] > 20 || old[1] > 20 {
+			t.Fatalf("sparse %d old rect still visible at (20,20): %v", f, old)
+		}
+	}
+}
+
+func TestVulkanGlyphNoSnapParity(t *testing.T) {
+	const w, h = 64, 48
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 2})
+	alpha := make([]byte, 8*8)
+	for i := range alpha {
+		alpha[i] = 255
+	}
+	slot, ok := maskAtlas.Alloc(8, 8, 1)
+	if !ok {
+		t.Fatal("MaskAtlas.Alloc failed")
+	}
+	maskAtlas.Put(slot, alpha, 8)
+	sc := testScene(w, h, 1)
+	sc.Items = []scene.Item{
+		{
+			Kind:    scene.PackItemKind(scene.KindGlyph, 0, 0),
+			XFFlags: scene.PackXFFlags(0, scene.ItemFlags(1<<13)), // reserved bit 13 (formerly FlagSnapText)
+			ClipIdx: -1,
+			Geom:    [4]float32{10.35, 12.45, 8, 8},
+			Color0:  [4]float32{1, 1, 1, 1},
+			Param:   [4]float32{float32(slot.X) / 64, float32(slot.Y) / 64, 8.0 / 64, 8.0 / 64},
+			Extra0:  float32(slot.Page),
+		},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}}}
+	addTestBounds(sc)
+	vkPix, swPix, r := renderBothParity(t, w, h, 1, sc, gpu.Resources{MaskAtlas: maskAtlas}, scene.CullCPU)
+	defer r.Destroy()
+	assertRegionParity(t, "glyph_nosnap", vkPix, swPix, w, 8, 10, 22, 24, 4)
+	if r.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
 	}
 }
 

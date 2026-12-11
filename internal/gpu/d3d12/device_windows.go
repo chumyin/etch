@@ -40,8 +40,8 @@ type Device struct {
 	cmdSig                       uintptr
 	dxc                          *dxcCompiler
 
-	psoScatter, psoCull, psoCullSpans, psoCullScatter, psoROIBlur uintptr
-	dxil                                                          map[string][]byte
+	psoCull, psoCullSpans, psoCullScatter, psoROIBlur uintptr
+	dxil                                              map[string][]byte
 
 	psoMu, customPSOMu sync.Mutex
 	psoSets            map[uint32]*corePSOSet
@@ -282,7 +282,7 @@ func (d *Device) initRootSigAndShaders() error {
 	d.dxc = dxc
 
 	specs := []struct{ name, prof string }{
-		{"cs_scatter_patch", "cs_6_6"}, {"cs_cull", "cs_6_6"}, {"cs_cull_spans", "cs_6_6"},
+		{"cs_cull", "cs_6_6"}, {"cs_cull_spans", "cs_6_6"},
 		{"cs_cull_scatter", "cs_6_6"}, {"cs_roi_blur", "cs_6_6"},
 		{"vs_earlyz", "vs_6_6"}, {"ps_earlyz", "ps_6_6"},
 		{"vs_unified", "vs_6_6"}, {"ps_unified", "ps_6_6"},
@@ -297,12 +297,12 @@ func (d *Device) initRootSigAndShaders() error {
 		}
 		d.dxil[sp.name] = bc
 	}
-	for i, name := range [5]string{"cs_scatter_patch", "cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur"} {
+	for i, name := range [4]string{"cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur"} {
 		pso, perr := d.createComputePSO(d.dxil[name])
 		if perr != nil {
 			return perr
 		}
-		*[5]*uintptr{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i] = pso
+		*[4]*uintptr{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i] = pso
 	}
 	return nil
 }
@@ -535,7 +535,7 @@ func (d *Device) Close() {
 	}
 	clear(d.psoSets)
 	d.psoMu.Unlock()
-	for _, p := range [12]*uintptr{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.cmdSig, &d.rootSig, &d.uploadFence, &d.uploadCL, &d.uploadAlloc, &d.queue, &d.dev} {
+	for _, p := range [11]*uintptr{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.cmdSig, &d.rootSig, &d.uploadFence, &d.uploadCL, &d.uploadAlloc, &d.queue, &d.dev} {
 		releaseCOM(*p)
 		*p = 0
 	}

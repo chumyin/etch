@@ -91,6 +91,19 @@ func TestSceneABISizesAndOffsets(t *testing.T) {
 	if got := unsafe.Sizeof(frameUniformsGPU{}); got != 64 {
 		t.Fatalf("sizeof(frameUniformsGPU) = %d, want 64", got)
 	}
+	var fu frameUniformsGPU
+	if off := unsafe.Offsetof(fu.Reserved0); off != 24 {
+		t.Fatalf("offsetof(frameUniformsGPU.Reserved0) = %d, want 24", off)
+	}
+	if off := unsafe.Offsetof(fu.ChunkCount); off != 28 {
+		t.Fatalf("offsetof(frameUniformsGPU.ChunkCount) = %d, want 28", off)
+	}
+	if off := unsafe.Offsetof(fu.SceneFlags); off != 60 {
+		t.Fatalf("offsetof(frameUniformsGPU.SceneFlags) = %d, want 60", off)
+	}
+	if heapOffCullCountsUAV != 21 || heapOffIndArgsUAV != 25 || heapOffCountPerSlot != 26 {
+		t.Fatalf("unexpected heap offsets: cullCounts=%d indArgs=%d count=%d", heapOffCullCountsUAV, heapOffIndArgsUAV, heapOffCountPerSlot)
+	}
 	if got := unsafe.Sizeof(spanDescGPU{}); got != 16 {
 		t.Fatalf("sizeof(spanDescGPU) = %d, want 16", got)
 	}
@@ -189,7 +202,6 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"kLinSampler",
 		"kNearSampler",
 		"apply_blend_21",
-		"cs_scatter_patch",
 		"cs_cull",
 		"cs_cull_spans",
 		"cs_cull_scatter",
@@ -210,6 +222,11 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"ps_clear",
 		"vs_custom",
 		"CustomOut",
+		"TEX_FLAG_NV12",
+		"TEX_FLAG_BT601",
+		"TEX_FLAG_BT2020",
+		"TEX_FLAG_FULL_RANGE",
+		"TEX_FLAG_I420",
 		"1.25",
 		"1.5",
 		"1e-3",
@@ -217,6 +234,23 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 	for _, sym := range required {
 		if !strings.Contains(src, sym) {
 			t.Errorf("shaders.hlsl missing required symbol %q", sym)
+		}
+	}
+	forbidden := []string{
+		"cs_scatter_patch",
+		"is_unit_snap_glyph",
+		"FLAG_SNAP_TEXT",
+		"PatchRec",
+		"HEAP_PATCHES",
+		"HEAP_ITEMS_UAV",
+		"HEAP_BOUNDS_UAV",
+		"PATCH_ITEM",
+		"PATCH_BOUNDS",
+		"PATCH_CLEAR",
+	}
+	for _, sym := range forbidden {
+		if strings.Contains(src, sym) {
+			t.Errorf("shaders.hlsl still contains removed symbol %q", sym)
 		}
 	}
 	// Verify all 21 W3C blend / Porter-Duff modes (0u, 1u..15u, 16u..20u).

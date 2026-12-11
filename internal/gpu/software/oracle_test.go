@@ -1,6 +1,7 @@
 package software
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
@@ -605,9 +606,12 @@ func TestOracleEffectPadBackdropScatterExportAndCustom(t *testing.T) {
 		{LX0: 40, LY0: 16, LX1: 80, LY1: 80},
 		{LX0: 88, LY0: 16, LX1: 120, LY1: 80, PSOBucket: scene.PackCustomRef(matH.ID, 0)},
 	}
+	patched0 := scene.Item{Geom: [4]float32{0, 0, 32, 96}, Color0: [4]float32{0, 0, 0.5, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone}
+	sc.Items[0] = patched0
+	sc.Bounds[0] = scene.CullBounds{LX0: 0, LY0: 0, LX1: 32, LY1: 96}
 	sc.Patches = []scene.PatchRec{{
 		Slot: 0, Flags: uint32(scene.PatchItem),
-		Item: scene.Item{Geom: [4]float32{0, 0, 32, 96}, Color0: [4]float32{0, 0, 0.5, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		Item: patched0,
 	}}
 	sc.Spans = []scene.SpanDesc{
 		{FirstItem: 0, ItemCount: 2},
@@ -626,9 +630,8 @@ func TestOracleEffectPadBackdropScatterExportAndCustom(t *testing.T) {
 	if stats.BlurPasses != 1 || stats.CustomDraws != 1 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
-	// Item 0 patched to blue (not mutated on sc.Items!)
-	if sc.Items[0].Color0[2] != 0 {
-		t.Fatal("Render mutated caller's sc.Items")
+	if sc.Items[0].Color0[2] != 0.5 {
+		t.Fatal("Render unexpectedly mutated caller's sc.Items")
 	}
 	if p := rgbaAt(r.Pixels(), W, 10, 10); p[2] < 120 {
 		t.Fatalf("ScatterPatch blue rect expected at (10,10), got %v", p)
@@ -660,4 +663,423 @@ func absInt(v int) int {
 		return -v
 	}
 	return v
+}
+
+func TestOracleSinglePatchAuthorityDoesNotReapplyPatches(t *testing.T) {
+	t.Parallel()
+	const W, H = 32, 32
+	r := NewRenderer(W, H, 1)
+	sc := makeTestScene(W, H, 1)
+	sc.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, 32, 32}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	// Stale/mirror PatchRec with red; CPU pool sc.Items (green) must remain authoritative.
+	sc.Patches = []scene.PatchRec{{
+		Slot:  0,
+		Flags: uint32(scene.PatchItem),
+		Item:  scene.Item{Geom: [4]float32{0, 0, 32, 32}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+	}}
+	if _, err := r.Render(sc, nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if p := rgbaAt(r.Pixels(), W, 16, 16); p != [4]uint8{0, 255, 0, 255} {
+		t.Fatalf("expected authoritative sc.Items green pixel, got %v", p)
+	}
+}
+
+func TestOracleGlyphNoUnitSnapWithReservedBit13(t *testing.T) {
+	t.Parallel()
+	const W, H = 48, 32
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 1})
+	ms, ok := maskAtlas.Alloc(6, 6, 1)
+	if !ok {
+		t.Fatal("maskAtlas.Alloc failed")
+	}
+	pix := make([]byte, 6*6)
+	for i := range pix {
+		pix[i] = 255
+	}
+	maskAtlas.Put(ms, pix, 6)
+	res := gpu.Resources{MaskAtlas: maskAtlas}
+
+	renderWithFlag := func(flags scene.ItemFlags) []byte {
+		r := NewRenderer(W, H, 1)
+		sc := makeTestScene(W, H, 1)
+		sc.GlyphMetrics = []scene.GlyphMetric{
+			{U0: float32(ms.X) / 32, V0: float32(ms.Y) / 32, DU: 6.0 / 32, DV: 6.0 / 32, W: 6, H: 6, Page: uint32(ms.Page), AtlasKind: uint32(scene.AtlasMask)},
+		}
+		sc.Items = []scene.Item{
+			{
+				Geom: [4]float32{4.5, 4.5, 6, 6}, Color0: [4]float32{1, 1, 1, 1},
+				Param:   [4]float32{sc.GlyphMetrics[0].U0, sc.GlyphMetrics[0].V0, sc.GlyphMetrics[0].DU, sc.GlyphMetrics[0].DV},
+				Kind:    scene.PackItemKind(scene.KindGlyph, 0, uint8(scene.AtlasMask)),
+				ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, flags),
+			},
+		}
+		scene.EmitGlyphRunChunks(sc, []scene.GlyphPosInput{{X: 0.25, Y: 0.25, MetricIdx: 0}}, 20.5, 10.5, [4]float32{1, 1, 1, 1}, 0, 0, scene.ClipNone, uint32(flags), scene.BucketUnified)
+		if _, err := r.Render(sc, nil, res); err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Clone(r.Pixels())
+	}
+
+	unsnapped := renderWithFlag(0)
+	withReservedBit := renderWithFlag(scene.ItemFlags(1 << 13))
+	if !bytes.Equal(unsnapped, withReservedBit) {
+		t.Fatal("reserved bit 13 altered glyph rasterization; software must not snap glyphs for GPU parity")
+	}
+}
+
+func TestOracleI420MatchesNV12AndColorMatrices(t *testing.T) {
+	t.Parallel()
+	const W, H = 64, 48
+	const texW, texH = 9, 7
+	cw, ch := gpu.ChromaSize420(texW, texH) // 5x4
+
+	yStride := texW + 3
+	uvStrideI420 := cw + 2
+	uvStrideNV12 := cw*2 + 4
+
+	yPlane := make([]byte, texH*yStride)
+	uPlane := make([]byte, ch*uvStrideI420)
+	vPlane := make([]byte, ch*uvStrideI420)
+	nv12UV := make([]byte, ch*uvStrideNV12)
+	for y := range texH {
+		for x := range texW {
+			yPlane[y*yStride+x] = uint8(32 + (x*19+y*23)%180)
+		}
+	}
+	for y := range ch {
+		for x := range cw {
+			u := uint8(80 + (x*29+y*17)%110)
+			v := uint8(90 + (x*13+y*31)%120)
+			uPlane[y*uvStrideI420+x] = u
+			vPlane[y*uvStrideI420+x] = v
+			nv12UV[y*uvStrideNV12+x*2+0] = u
+			nv12UV[y*uvStrideNV12+x*2+1] = v
+		}
+	}
+
+	for _, nearest := range []bool{false, true} {
+		tr := gpu.NewTextureRegistry()
+		hNV12, ok := tr.Register(gpu.ExternalTextureDesc{
+			Kind: gpu.ExternalHandleSoftwareBuffer, Width: texW, Height: texH,
+			Format: gpu.TexFormatNV12, ColorSpace: gpu.YCbCrBT709, Range: gpu.YCbCrRangeLimited,
+			CPUPixels: yPlane, CPUStride: yStride, CPUChroma: nv12UV, CPUChromaStride: uvStrideNV12,
+		})
+		if !ok {
+			t.Fatal("Register NV12 failed")
+		}
+		hI420, ok := tr.Register(gpu.ExternalTextureDesc{
+			Kind: gpu.ExternalHandleSoftwareBuffer, Width: texW, Height: texH,
+			Format: gpu.TexFormatI420, ColorSpace: gpu.YCbCrBT709, Range: gpu.YCbCrRangeLimited,
+			CPUPixels: yPlane, CPUStride: yStride, CPUChroma: uPlane, CPUChromaV: vPlane, CPUChromaStride: uvStrideI420,
+		})
+		if !ok {
+			t.Fatal("Register I420 failed")
+		}
+		var flags scene.ItemFlags = scene.FlagExternalTex
+		if nearest {
+			flags |= scene.FlagFilterNearest
+		}
+		renderTex := func(id uint16) []byte {
+			r := NewRenderer(W, H, 1)
+			sc := makeTestScene(W, H, 1)
+			sc.Items = []scene.Item{{
+				Geom: [4]float32{4, 4, 54, 40}, Color0: [4]float32{1, 1, 1, 1},
+				Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(id), 0), ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, flags),
+			}}
+			if _, err := r.Render(sc, nil, gpu.Resources{Textures: tr}); err != nil {
+				t.Fatal(err)
+			}
+			return bytes.Clone(r.Pixels())
+		}
+		nvPix := renderTex(hNV12.ID)
+		i420Pix := renderTex(hI420.ID)
+		if !bytes.Equal(nvPix, i420Pix) {
+			t.Fatalf("nearest=%v: I420 output differs from equivalent NV12", nearest)
+		}
+	}
+
+	// Sanity check BT601/BT709/BT2020 x Limited/Full and short CPUChromaV validation.
+	for _, cs := range []gpu.YCbCrColorSpace{gpu.YCbCrBT601, gpu.YCbCrBT709, gpu.YCbCrBT2020} {
+		for _, rng := range []gpu.YCbCrRange{gpu.YCbCrRangeLimited, gpu.YCbCrRangeFull} {
+			tr := gpu.NewTextureRegistry()
+			// Y=16, U=128, V=128 -> black in limited, ~16 dark grey in full.
+			yP := make([]byte, 4*4)
+			uP := make([]byte, 2*2)
+			vP := make([]byte, 2*2)
+			for i := range yP {
+				yP[i] = 16
+			}
+			for i := range uP {
+				uP[i], vP[i] = 128, 128
+			}
+			h, _ := tr.Register(gpu.ExternalTextureDesc{
+				Kind: gpu.ExternalHandleSoftwareBuffer, Width: 4, Height: 4,
+				Format: gpu.TexFormatI420, ColorSpace: cs, Range: rng,
+				CPUPixels: yP, CPUChroma: uP, CPUChromaV: vP,
+			})
+			r := NewRenderer(16, 16, 1)
+			sc := makeTestScene(16, 16, 1)
+			sc.Items = []scene.Item{{
+				Geom: [4]float32{0, 0, 16, 16}, Color0: [4]float32{1, 1, 1, 1},
+				Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(h.ID), 0), ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+			}}
+			if _, err := r.Render(sc, nil, gpu.Resources{Textures: tr}); err != nil {
+				t.Fatal(err)
+			}
+			px := rgbaAt(r.Pixels(), 16, 8, 8)
+			if rng == gpu.YCbCrRangeLimited {
+				if px != [4]uint8{0, 0, 0, 255} {
+					t.Fatalf("cs=%v limited Y=16 got %v, want black", cs, px)
+				}
+			} else if absInt(int(px[0])-16) > 2 || absInt(int(px[1])-16) > 2 || absInt(int(px[2])-16) > 2 || px[3] != 255 {
+				t.Fatalf("cs=%v full Y=16 got %v, want ~16 grey", cs, px)
+			}
+		}
+	}
+	// Verify BT601 / BT709 / BT2020 color matrices produce distinct, expected saturated pixels.
+	sampleSolidI420 := func(yV, uV, vV uint8, cs gpu.YCbCrColorSpace, rng gpu.YCbCrRange) [4]uint8 {
+		tr := gpu.NewTextureRegistry()
+		yP := make([]byte, 4*4)
+		uP := make([]byte, 2*2)
+		vP := make([]byte, 2*2)
+		for i := range yP {
+			yP[i] = yV
+		}
+		for i := range uP {
+			uP[i], vP[i] = uV, vV
+		}
+		h, _ := tr.Register(gpu.ExternalTextureDesc{
+			Kind: gpu.ExternalHandleSoftwareBuffer, Width: 4, Height: 4,
+			Format: gpu.TexFormatI420, ColorSpace: cs, Range: rng,
+			CPUPixels: yP, CPUChroma: uP, CPUChromaV: vP,
+		})
+		r := NewRenderer(16, 16, 1)
+		sc := makeTestScene(16, 16, 1)
+		sc.Items = []scene.Item{{
+			Geom: [4]float32{0, 0, 16, 16}, Color0: [4]float32{1, 1, 1, 1},
+			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(h.ID), 0), ClipIdx: scene.ClipNone,
+			XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+		}}
+		if _, err := r.Render(sc, nil, gpu.Resources{Textures: tr}); err != nil {
+			t.Fatal(err)
+		}
+		return rgbaAt(r.Pixels(), 16, 8, 8)
+	}
+	p601 := sampleSolidI420(140, 80, 200, gpu.YCbCrBT601, gpu.YCbCrRangeLimited)
+	p709 := sampleSolidI420(140, 80, 200, gpu.YCbCrBT709, gpu.YCbCrRangeLimited)
+	p2020 := sampleSolidI420(140, 80, 200, gpu.YCbCrBT2020, gpu.YCbCrRangeLimited)
+	if p601 == p709 || p709 == p2020 || p601 == p2020 {
+		t.Fatalf("expected distinct BT601/BT709/BT2020 outputs, got 601=%v 709=%v 2020=%v", p601, p709, p2020)
+	}
+
+	// Short CPUChromaV must fail validation cleanly without drawing or panicking.
+	trShort := gpu.NewTextureRegistry()
+	hBad, _ := trShort.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 4, Height: 4,
+		Format: gpu.TexFormatI420, CPUPixels: make([]byte, 16), CPUChroma: make([]byte, 4), CPUChromaV: make([]byte, 2),
+	})
+	rBad := NewRenderer(16, 16, 1)
+	scBad := makeTestScene(16, 16, 1)
+	scBad.Items = []scene.Item{{
+		Geom: [4]float32{0, 0, 16, 16}, Color0: [4]float32{1, 1, 1, 1},
+		Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hBad.ID), 0), ClipIdx: scene.ClipNone,
+		XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+	}}
+	if _, err := rBad.Render(scBad, nil, gpu.Resources{Textures: trShort}); err != nil {
+		t.Fatal(err)
+	}
+	if px := rgbaAt(rBad.Pixels(), 16, 8, 8); px != [4]uint8{0, 0, 0, 0} {
+		t.Fatalf("expected invalid I420 to skip sampling, got %v", px)
+	}
+}
+
+func TestOracleSDFAOTParity(t *testing.T) {
+	t.Parallel()
+	// Reference Go evaluation of material_aot.go's _etch_sd_rounded_box4_ext.
+	evalAOT := func(px, py, bx, by float32, r [4]float32, isSquircle, isBevel bool) float32 {
+		rx0, rx1 := r[0], r[3]
+		if px >= 0 {
+			rx0, rx1 = r[1], r[2]
+		}
+		rad := rx0
+		if py >= 0 {
+			rad = rx1
+		}
+		rad = min(max(rad, 0), min(bx, by))
+		qx, qy := abs32(px)-bx+rad, abs32(py)-by+rad
+		mx, my := max(qx, 0), max(qy, 0)
+		if rad <= 0.001 {
+			return float32(math.Sqrt(float64(mx*mx+my*my))) + min(max(qx, qy), 0)
+		}
+		boxD := min(max(qx, qy), 0)
+		if isBevel {
+			if qx > 0 && qy > 0 {
+				return (mx + my - rad) * 0.70710678
+			}
+			return float32(math.Sqrt(float64(mx*mx+my*my))) + boxD - rad
+		}
+		if isSquircle {
+			if qx > 0 && qy > 0 {
+				ux, uy := mx/rad, my/rad
+				u2x, u2y := ux*ux, uy*uy
+				return float32(math.Pow(float64(u2x*u2x+u2y*u2y), 0.25))*rad + boxD - rad
+			}
+			return float32(math.Sqrt(float64(mx*mx+my*my))) + boxD - rad
+		}
+		return float32(math.Sqrt(float64(mx*mx+my*my))) + boxD - rad
+	}
+
+	radiiCases := [][4]float32{
+		{0, 0, 0, 0},
+		{12, 12, 12, 12},
+		{18, 4, 14, 0},
+		{0.0005, 8, 0, 20},
+	}
+	modes := []struct{ sq, bv bool }{{false, false}, {true, false}, {false, true}}
+	samples := [][2]float32{
+		{0, 0}, {15, 0}, {0, 19}, {20, 0}, {0, 20},
+		{-25, -18}, {25, -18}, {25, 18}, {-25, 18},
+		{-29, -19}, {29, 19}, {-35, -25}, {32, 22},
+	}
+	const hx, hy = float32(30), float32(20)
+	for _, r4 := range radiiCases {
+		for _, m := range modes {
+			for _, pt := range samples {
+				got := sdBoxExt(pt[0], pt[1], hx, hy, r4, m.sq, m.bv)
+				want := evalAOT(pt[0], pt[1], hx, hy, r4, m.sq, m.bv)
+				if diff := math.Abs(float64(got - want)); diff > 1e-5 {
+					t.Fatalf("r4=%v sq=%v bv=%v pt=%v: sdBoxExt=%v != AOT=%v (diff=%v)", r4, m.sq, m.bv, pt, got, want, diff)
+				}
+			}
+		}
+	}
+}
+
+func TestOraclePartialDamagePixelParity(t *testing.T) {
+	t.Parallel()
+	const W, H = 128, 96
+
+	buildFrame1 := func() *scene.GPUScene {
+		sc := makeTestScene(W, H, 1)
+		sc.ClearColor = [4]float32{0.05, 0.1, 0.15, 1}
+		sc.Brushes = []scene.BrushGPU{
+			{},
+			{
+				Kind: scene.BrushLinearGradient, P0: [2]float32{4, 4}, P1: [2]float32{44, 44},
+				Color0: [4]float32{0.8, 0.2, 0.1, 1}, Color1: [4]float32{0.1, 0.3, 0.9, 1},
+			},
+		}
+		sc.Items = []scene.Item{
+			// Static gradient rect at top-left (outside Frame 2 dirty rects)
+			{Geom: [4]float32{4, 4, 40, 40}, Kind: scene.PackItemKind(scene.KindGradient, 1, 0), ClipIdx: scene.ClipNone, Extra0: 6},
+			// Moving/changing rect initially at [60..80, 12..32]
+			{Geom: [4]float32{60, 12, 20, 20}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, Extra0: 4},
+			// Static overlapping shadow+rect at bottom-right
+			{Geom: [4]float32{84, 52, 32, 32}, Color0: [4]float32{0.2, 0.8, 0.3, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+			// Half-transparent overlay spanning across dirty boundary [20..90, 50..70]
+			{Geom: [4]float32{20, 50, 70, 20}, Color0: [4]float32{0.5, 0.5, 0.0, 0.5}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		}
+		return sc
+	}
+	buildFrame2 := func(dirty []geom.RectF) *scene.GPUScene {
+		sc := buildFrame1()
+		// Move item 1 to [14..34, 62..82] and recolor to cyan; touches old [60..80,12..32] and new [14..34,62..82].
+		sc.Items[1].Geom = [4]float32{14, 62, 20, 20}
+		sc.Items[1].Color0 = [4]float32{0, 0.9, 0.9, 1}
+		sc.DirtyRects = dirty
+		return sc
+	}
+
+	rPartial := NewRenderer(W, H, 1)
+	if st1, err := rPartial.Render(buildFrame1(), nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if !st1.FullDamage || st1.DamageRects != 1 {
+		t.Fatalf("first frame must be FullDamage=true DamageRects=1, got %+v", st1)
+	}
+
+	// Frame 2 with 2 overlapping + 1 disjoint dirty rects (covering old & new positions of item 1).
+	dirty := []geom.RectF{
+		{X: 58, Y: 10, W: 24, H: 24},
+		{X: 12, Y: 60, W: 16, H: 24},
+		{X: 20, Y: 60, W: 16, H: 24}, // overlaps previous rect -> merges into 2 disjoint rects
+	}
+	st2, err := rPartial.Render(buildFrame2(dirty), nil, gpu.Resources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.FullDamage || st2.DamageRects != 2 {
+		t.Fatalf("expected partial damage with 2 merged rects, got %+v", st2)
+	}
+
+	rFull := NewRenderer(W, H, 1)
+	if stFull, err := rFull.Render(buildFrame2(nil), nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if !stFull.FullDamage || stFull.DamageRects != 1 {
+		t.Fatalf("empty DirtyRects must fall back to full damage, got %+v", stFull)
+	}
+
+	if !bytes.Equal(rPartial.Pixels(), rFull.Pixels()) {
+		for y := range H {
+			for x := range W {
+				gp := rgbaAt(rPartial.Pixels(), W, x, y)
+				wp := rgbaAt(rFull.Pixels(), W, x, y)
+				if gp != wp {
+					t.Fatalf("partial vs full mismatch at (%d,%d): partial=%v full=%v", x, y, gp, wp)
+				}
+			}
+		}
+	}
+
+	// Verify outside-dirty retention: render a frame omitting static rect 0 while dirty rect is elsewhere.
+	scRetain := buildFrame2([]geom.RectF{{X: 84, Y: 52, W: 16, H: 16}})
+	scRetain.Items = scRetain.Items[1:] // remove rect 0 at (4..44, 4..44)
+	if st3, err := rPartial.Render(scRetain, nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if st3.FullDamage {
+		t.Fatalf("expected partial damage, got FullDamage=true")
+	}
+	if retained, fullRef := rgbaAt(rPartial.Pixels(), W, 20, 20), rgbaAt(rFull.Pixels(), W, 20, 20); retained != fullRef {
+		t.Fatalf("expected retained pixel outside dirty rect at (20,20): got %v want %v", retained, fullRef)
+	}
+
+	// FullPoolDirty must force full damage even when DirtyRects is non-empty.
+	scFullPool := buildFrame2([]geom.RectF{{X: 4, Y: 4, W: 10, H: 10}})
+	scFullPool.FullPoolDirty = true
+	if stFP, err := rPartial.Render(scFullPool, nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if !stFP.FullDamage {
+		t.Fatalf("FullPoolDirty must force FullDamage=true, got %+v", stFP)
+	}
+
+	// Empty DirtyRects forces full damage.
+	if stEmpty, err := rPartial.Render(buildFrame2(nil), nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if !stEmpty.FullDamage {
+		t.Fatalf("empty DirtyRects must force FullDamage=true, got %+v", stEmpty)
+	}
+
+	// >= 55% dirty area forces full damage.
+	if stBig, err := rPartial.Render(buildFrame2([]geom.RectF{{X: 0, Y: 0, W: 100, H: 80}}), nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if !stBig.FullDamage {
+		t.Fatalf(">=55%% dirty area must force FullDamage=true, got %+v", stBig)
+	}
+
+	// Resize forces BufferAge=0 and FullDamage=true on next frame.
+	if err := rPartial.Resize(W+8, H, 1); err != nil {
+		t.Fatal(err)
+	}
+	if rPartial.BufferAge() != 0 {
+		t.Fatalf("expected BufferAge=0 after Resize, got %d", rPartial.BufferAge())
+	}
+	if stResize, err := rPartial.Render(buildFrame2([]geom.RectF{{X: 4, Y: 4, W: 10, H: 10}}), nil, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	} else if !stResize.FullDamage {
+		t.Fatalf("first render after Resize must be FullDamage=true, got %+v", stResize)
+	}
 }

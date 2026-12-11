@@ -1,6 +1,7 @@
 package software
 
 import (
+	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -230,7 +231,7 @@ func (r *Renderer) findROITarget(xf scene.TransformGPU, it scene.Item, aux uint8
 
 func (r *Renderer) drawBackdrop(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB, scale float32) {
 	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
-	if bounds.Empty() {
+	if !r.intersectsDirty(tgt, bounds) {
 		return
 	}
 	roiTgt := r.findROITarget(xf, it, aux)
@@ -272,37 +273,39 @@ func (r *Renderer) drawBackdrop(sc *scene.GPUScene, tgt *renderTarget, it scene.
 	geomX, geomY := it.Geom[0], it.Geom[1]
 	invGeomW, invGeomH := 1.0/max(it.Geom[2], 1e-4), 1.0/max(it.Geom[3], 1e-4)
 
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		row := tgt.rowAt(py)
-		sv := clamp01(((float32(py)+0.5)*invScale-roiY)*invROIH) * float32(srcH)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-			if !okU {
-				continue
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			sv := clamp01(((float32(py)+0.5)*invScale-roiY)*invROIH) * float32(srcH)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+				if !okU {
+					continue
+				}
+				cov := clamp01(0.5-evalItemBoxSDF(it, flags, lx, ly)*pxScale) * clipCov
+				if hasProg {
+					uvx := clamp01((lx - geomX) * invGeomW)
+					uvy := clamp01((ly - geomY) * invGeomH)
+					progFrac := evalProgressiveFrac(uvx, uvy, progDX, progDY, progStart)
+					cov *= smoothstep01(progFrac / 0.25)
+				}
+				if cov <= 0 {
+					continue
+				}
+				su := clamp01(((float32(px)+0.5)*invScale-roiX)*invROIW) * float32(srcW)
+				var br, bg, bb, ba float32
+				if nearest {
+					br, bg, bb, ba = sampleRGBA8Nearest(srcBuf, srcStride, sb, su, sv)
+				} else {
+					br, bg, bb, ba = sampleRGBA8Box(srcBuf, srcStride, sb, su, sv)
+				}
+				if hasTint {
+					invTA := 1.0 - tint[3]
+					br, bg, bb, ba = tint[0]+br*invTA, tint[1]+bg*invTA, tint[2]+bb*invTA, tint[3]+ba*invTA
+				}
+				blendLerpPremul(row[(px-ox)*4:], br, bg, bb, ba, cov)
+				tgt.depth[tgt.depthIndex(px, py)] = zB
 			}
-			cov := clamp01(0.5-evalItemBoxSDF(it, flags, lx, ly)*pxScale) * clipCov
-			if hasProg {
-				uvx := clamp01((lx - geomX) * invGeomW)
-				uvy := clamp01((ly - geomY) * invGeomH)
-				progFrac := evalProgressiveFrac(uvx, uvy, progDX, progDY, progStart)
-				cov *= smoothstep01(progFrac / 0.25)
-			}
-			if cov <= 0 {
-				continue
-			}
-			su := clamp01(((float32(px)+0.5)*invScale-roiX)*invROIW) * float32(srcW)
-			var br, bg, bb, ba float32
-			if nearest {
-				br, bg, bb, ba = sampleRGBA8Nearest(srcBuf, srcStride, sb, su, sv)
-			} else {
-				br, bg, bb, ba = sampleRGBA8Box(srcBuf, srcStride, sb, su, sv)
-			}
-			if hasTint {
-				invTA := 1.0 - tint[3]
-				br, bg, bb, ba = tint[0]+br*invTA, tint[1]+bg*invTA, tint[2]+bb*invTA, tint[3]+ba*invTA
-			}
-			blendLerpPremul(row[(px-ox)*4:], br, bg, bb, ba, cov)
-			tgt.depth[tgt.depthIndex(px, py)] = zB
 		}
-	}
+	})
 }

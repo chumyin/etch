@@ -13,10 +13,6 @@ layout(std430, set = 0, binding = 21) readonly buffer VisAllBuf { uint visAllIds
 
 layout(location = 0) flat out uint v_rawId;
 
-bool is_unit_snap_glyph(TransformGPU xf, uint flags) {
-    return false;
-}
-
 vec4 item_bbox(Item it, uint subIdx, TransformGPU xf, float padLocal) {
     uint kind = it.kind & 0xFFu, flags = it.xfFlags >> 16u;
     if (kind == KIND_GLYPH_RUN) {
@@ -27,16 +23,9 @@ vec4 item_bbox(Item it, uint subIdx, TransformGPU xf, float padLocal) {
         float sc = it.param.z > 0.0 ? it.param.z : 1.0;
         float gx = it.geom.x + dxQ4 * 0.0625 * sc;
         float gy = it.geom.y + dyQ4 * 0.0625 * sc;
-        if (is_unit_snap_glyph(xf, flags)) {
-            gx = floor(gx * u.scale + 0.5) / u.scale;
-            gy = floor(gy * u.scale + 0.5) / u.scale;
-        }
         return vec4(gx - padLocal, gy - padLocal, gm.w * sc + 2.0 * padLocal, gm.h * sc + 2.0 * padLocal);
     } else if (kind == KIND_GLYPH) {
         vec2 gPos = it.geom.xy;
-        if (is_unit_snap_glyph(xf, flags)) {
-            gPos = floor(gPos * u.scale + 0.5) / u.scale;
-        }
         return vec4(gPos.x - padLocal, gPos.y - padLocal, it.geom.z + 2.0 * padLocal, it.geom.w + 2.0 * padLocal);
     } else if (kind == KIND_SHADOW) {
         bool isInset = (flags & FLAG_INSET_SHADOW) != 0u;

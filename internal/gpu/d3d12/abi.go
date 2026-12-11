@@ -35,14 +35,11 @@ const (
 	heapOffDirtyRectsSRV
 	heapOffSpansSRV
 	heapOffChunksSRV
-	heapOffPatchesSRV
 	heapOffCullCountsUAV
 	heapOffCullOffsetsUAV
 	heapOffVisAllUAV
 	heapOffVisOpqUAV
 	heapOffIndArgsUAV
-	heapOffItemsUAV
-	heapOffBoundsUAV
 	heapOffCountPerSlot
 )
 
@@ -50,7 +47,7 @@ type frameUniformsGPU struct {
 	_                                                    structs.HostLayout
 	ItemCount, SpanCount                                 uint32
 	VPW, VPH, Scale                                      float32
-	DirtyRectCount, PatchCount, ChunkCount               uint32
+	DirtyRectCount, Reserved0, ChunkCount                uint32
 	OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
 	BackdropCount, SceneFlags                            uint32
 }

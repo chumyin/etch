@@ -29,8 +29,31 @@ type TextureFormat uint8
 const (
 	TexFormatRGBA8Premul TextureFormat = iota
 	TexFormatBGRA8Premul
+	// TexFormatNV12 is bi-planar 4:2:0 YCbCr: plane 0 = Y (W x H, 1 byte/px),
+	// plane 1 = interleaved CbCr (ChromaSize420, 2 bytes/px).
 	TexFormatNV12
+	// TexFormatI420 is tri-planar 4:2:0 YCbCr: plane 0 = Y (W x H), plane 1 = Cb (U),
+	// plane 2 = Cr (V); both chroma planes are ChromaSize420 at 1 byte/px.
+	TexFormatI420
 )
+
+// IsYCbCr reports whether f is a YCbCr format sampled through ColorSpace/Range.
+func (f TextureFormat) IsYCbCr() bool { return f == TexFormatNV12 || f == TexFormatI420 }
+
+// Planes returns the number of image planes of f (1 RGBA, 2 NV12, 3 I420).
+func (f TextureFormat) Planes() int {
+	switch f {
+	case TexFormatNV12:
+		return 2
+	case TexFormatI420:
+		return 3
+	default:
+		return 1
+	}
+}
+
+// ChromaSize420 returns the chroma plane size of a 4:2:0 image of w x h luma samples.
+func ChromaSize420(w, h int) (cw, ch int) { return (w + 1) / 2, (h + 1) / 2 }
 
 func (f TextureFormat) String() string {
 	switch f {
@@ -40,6 +63,8 @@ func (f TextureFormat) String() string {
 		return "bgra8"
 	case TexFormatNV12:
 		return "nv12"
+	case TexFormatI420:
+		return "i420"
 	default:
 		return fmt.Sprintf("format(%d)", f)
 	}
@@ -147,15 +172,60 @@ type ExternalTextureDesc struct {
 	SyncFence     uintptr
 	SyncValue     uint64
 
-	// Software / CPU buffer fallback (for TexFormatNV12: CPUPixels=Y, CPUChroma=interleaved UV).
+	// Software / CPU buffer fallback planes:
+	//   RGBA8/BGRA8: CPUPixels (CPUStride bytes/row, >= 4*Width).
+	//   NV12: CPUPixels = Y (CPUStride >= Width); CPUChroma = interleaved CbCr
+	//         (CPUChromaStride >= 2*cw).
+	//   I420: CPUPixels = Y (CPUStride >= Width); CPUChroma = Cb/U and
+	//         CPUChromaV = Cr/V, both cw x ch at CPUChromaStride >= cw,
+	//   where (cw, ch) = ChromaSize420(Width, Height). Strides <= 0 mean tight rows.
 	CPUPixels       []byte
 	CPUStride       int
 	CPUChroma       []byte
 	CPUChromaStride int
+	CPUChromaV      []byte
 
 	// OnRelease is invoked strictly after in-flight GPU frames referencing this
 	// generation have retired (or on Delete/Close).
 	OnRelease func()
+}
+
+// CPUPlaneLayout is the validated geometry of an ExternalTextureDesc's CPU planes.
+type CPUPlaneLayout struct {
+	YStride      int // bytes per luma (or RGBA) row
+	ChromaW      int // chroma samples per row (YCbCr formats)
+	ChromaH      int // chroma rows (YCbCr formats)
+	ChromaStride int // bytes per chroma row (NV12: interleaved CbCr; I420: per plane)
+}
+
+// CPUPlanes resolves default strides and validates that the CPU fallback buffers
+// of d are large enough for its Format and size. ok is false when any required
+// plane is missing or short.
+func (d *ExternalTextureDesc) CPUPlanes() (l CPUPlaneLayout, ok bool) {
+	if d.Width <= 0 || d.Height <= 0 {
+		return l, false
+	}
+	need := func(buf []byte, stride, rowBytes, rows int) bool {
+		return len(buf) >= (rows-1)*stride+rowBytes
+	}
+	switch d.Format {
+	case TexFormatNV12, TexFormatI420:
+		l.YStride = max(d.CPUStride, d.Width)
+		l.ChromaW, l.ChromaH = ChromaSize420(d.Width, d.Height)
+		rowBytes := l.ChromaW
+		if d.Format == TexFormatNV12 {
+			rowBytes = 2 * l.ChromaW
+		}
+		l.ChromaStride = max(d.CPUChromaStride, rowBytes)
+		ok = need(d.CPUPixels, l.YStride, d.Width, d.Height) && need(d.CPUChroma, l.ChromaStride, rowBytes, l.ChromaH)
+		if d.Format == TexFormatI420 {
+			ok = ok && need(d.CPUChromaV, l.ChromaStride, rowBytes, l.ChromaH)
+		}
+		return l, ok
+	default:
+		l.YStride = max(d.CPUStride, 4*d.Width)
+		return l, need(d.CPUPixels, l.YStride, 4*d.Width, d.Height)
+	}
 }
 
 // TextureEntry is a thread-safe snapshot of a live TextureRegistry slot.
@@ -619,6 +689,9 @@ func (r *TextureRegistry) CloneCPU() *TextureRegistry {
 		if len(d.CPUChroma) > 0 {
 			d.CPUChroma = append([]byte(nil), d.CPUChroma...)
 		}
+		if len(d.CPUChromaV) > 0 {
+			d.CPUChromaV = append([]byte(nil), d.CPUChromaV...)
+		}
 		out.slots[id] = &regSlot{
 			id:     sl.id,
 			gen:    sl.gen,
@@ -731,7 +804,7 @@ func (r *TextureRegistry) Snapshot() TextureRegistrySnapshot {
 			HasSyncFence: sl.desc.SyncFence != 0,
 			KeyedMutex:   sl.desc.HasKeyedMutex,
 		}
-		if sl.desc.Format == TexFormatNV12 {
+		if sl.desc.Format.IsYCbCr() {
 			info.ColorSpace = sl.desc.ColorSpace.String()
 			info.Range = sl.desc.Range.String()
 		}

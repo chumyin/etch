@@ -19,8 +19,7 @@ const (
 type RDGPassKind uint8
 
 const (
-	RDGPassScatterPatch RDGPassKind = iota
-	RDGPassGPUCull
+	RDGPassGPUCull RDGPassKind = iota
 	RDGPassMainRender
 	RDGPassLayerPush
 	RDGPassLayerPop
@@ -137,9 +136,8 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 			}
 		}
 	}
-	if len(sc.Patches) > 0 {
-		dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassScatterPatch, LayerOpIdx: -1, TargetIdx: -1, SecondaryTargetIdx: -1, DstTargetIdx: -1})
-	}
+	// No scatter pass: per the GPUScene pool upload contract the CPU pools are the
+	// single PatchRec authority and backends upload patched slots directly.
 	if cullMode == scene.CullGPU {
 		dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassGPUCull, LayerOpIdx: -1, TargetIdx: -1, SecondaryTargetIdx: -1, DstTargetIdx: -1})
 	}
@@ -333,7 +331,7 @@ func (c *RDGCompiler) coalesceScratchPasses(dst *RDGPlan) {
 func (c *RDGCompiler) hoistScratchPrePasses(dst *RDGPlan) {
 	ps := dst.Passes
 	firstRender := 0
-	for firstRender < len(ps) && (ps[firstRender].Kind == RDGPassScatterPatch || ps[firstRender].Kind == RDGPassGPUCull) {
+	for firstRender < len(ps) && ps[firstRender].Kind == RDGPassGPUCull {
 		firstRender++
 	}
 	batchStart := firstRender

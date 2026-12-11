@@ -192,9 +192,6 @@ func TestRDGIMRL2ScratchBudgetAndOverflowScissored(t *testing.T) {
 	if plan.Mode != RDGLowerIMRL2Scratch {
 		t.Fatalf("Mode = %v, want RDGLowerIMRL2Scratch", plan.Mode)
 	}
-	if plan.Passes[0].Kind != RDGPassScatterPatch {
-		t.Fatalf("expected RDGPassScatterPatch first, got %v", plan.Passes[0].Kind)
-	}
 	if plan.ScratchBytesUsed != 4*400*256*4 || plan.ScratchBytesUsed > DefaultIMRScratchBudgetBytes {
 		t.Fatalf("ScratchBytesUsed = %d, want %d <= %d", plan.ScratchBytesUsed, 4*400*256*4, DefaultIMRScratchBudgetBytes)
 	}

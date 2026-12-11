@@ -14,7 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-const initLayerDSPerSlot, initBlurDSPerSlot, initCustomDSPerSlot, initTexDSPerSlot = 64, 16, 32, 8
+const initLayerDSPerSlot, initTBDRDSPerSlot, initBlurDSPerSlot, initCustomDSPerSlot, initTexDSPerSlot = 64, 32, 16, 32, 8
 
 type (
 	exportRT struct {
@@ -35,95 +35,104 @@ type (
 		used int
 	}
 	dsPoolSlot struct {
-		pools  []vkDescriptorPool
-		layer  dsBank
-		blur   dsBank
-		custom dsBank
-		tex    dsBank
+		pools     []vkDescriptorPool
+		layer     dsBank
+		tbdrLayer dsBank
+		blur      dsBank
+		custom    dsBank
+		tex       dsBank
 	}
 	vkScratch struct {
-		cbi    vkCommandBufferBeginInfo
-		cAtt   vkRenderingAttachmentInfo
-		dAtt   vkRenderingAttachmentInfo
-		ri     vkRenderingInfo
-		vp     vkViewport
-		scRect vkRect2D
-		clrAtt vkClearAttachment
-		ic     vkImageCopy
-		gop    groupOpUniformsGPU
-		bp     blurParamsGPU
-		uni    frameUniformsGPU
-		sets   [2]vkDescriptorSet
-		wSet   vkWriteDescriptorSet
-		cbInfo vkCommandBufferSubmitInfo
-		sub    vkSubmitInfo2
-		pi     vkPresentInfoKHR
-		wi     vkSemaphoreWaitInfo
-		wiSem  vkSemaphore
-		wiVal  uint64
-		imgBar vkImageMemoryBarrier2
-		memBar vkMemoryBarrier2
-		dep    vkDependencyInfo
+		cbi        vkCommandBufferBeginInfo
+		cAtt       vkRenderingAttachmentInfo
+		cAtts      [5]vkRenderingAttachmentInfo
+		dAtt       vkRenderingAttachmentInfo
+		ri         vkRenderingInfo
+		vp         vkViewport
+		scRect     vkRect2D
+		clrAtt     vkClearAttachment
+		attLocs    [5]uint32
+		attLocInfo vkRenderingAttachmentLocationInfo
+		ic         vkImageCopy
+		gop        groupOpUniformsGPU
+		bp         blurParamsGPU
+		uni        frameUniformsGPU
+		sets       [2]vkDescriptorSet
+		wSet       vkWriteDescriptorSet
+		cbInfo     vkCommandBufferSubmitInfo
+		sub        vkSubmitInfo2
+		pi         vkPresentInfoKHR
+		wi         vkSemaphoreWaitInfo
+		wiSem      vkSemaphore
+		wiVal      uint64
+		imgBar     vkImageMemoryBarrier2
+		memBar     vkMemoryBarrier2
+		dep        vkDependencyInfo
 	}
 	Renderer struct {
-		dev                                                                              *Device
-		host                                                                             driver.RenderHost
-		isOffscreen, needFullFrame, offscreenRendered                                    bool
-		firstSent, motionActive, mainOpened, scratchCleared, hasCustomItems, exportDirty bool
-		colorFmt                                                                         uint32
-		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                      int
-		curImgIdx, backdropCount                                                         uint32
-		curAcquireSem, timelineSem, exportSem                                            vkSemaphore
-		scale                                                                            float32
-		lastCPUEncodeUS                                                                  float64
-		lastPresentNS                                                                    int64
-		timelineVal, exportVal, frameSeq                                                 atomic.Uint64
-		lastSnapGen, snapEpoch                                                           uint64
-		patchRing                                                                        [maxInFlight][]uint32
-		patchSeq                                                                         [maxInFlight]uint64
-		dirtyItemRing                                                                    [maxInFlight][]scene.PoolRange
-		dirtyGlyphRing                                                                   [maxInFlight][]scene.PoolRange
-		slotStoreVer                                                                     [maxInFlight]uint64
-		slotFullDirty                                                                    [maxInFlight]bool
-		swap                                                                             vkSwapchainState
-		acquirer                                                                         swapchainAcquirer
-		acqSems                                                                          []vkSemaphore
-		store                                                                            *vkUploadStore
-		lastTexReg                                                                       *gpu.TextureRegistry
-		atlasSync                                                                        gpu.AtlasSync
-		cpuCull                                                                          scene.CPUDrawListBuilder
-		drawList                                                                         scene.CPUDrawList
-		offscreenTex, depthTex, scratchTex, dstCopyTex, blurPingTex, customBackTex       vkTex
-		readbackBuf                                                                      vkBufferMem
-		perGroupPool, blurPool                                                           []*vkTex
-		perGroupSlot, blurTargetSlot                                                     []int32
-		framePerGroupIdx, frameBlurIdx                                                   int
-		exportRTs                                                                        map[uint16]*exportRT
-		residency                                                                        gpu.ResidencyTier
-		slots                                                                            [maxInFlight]frameSlot
-		dsSlots                                                                          [maxInFlight]dsPoolSlot
-		activeSlot                                                                       *frameSlot
-		activeDS                                                                         *dsPoolSlot
-		activeTex                                                                        *vkTex
-		targetPerGroup                                                                   []bool
-		targetROI                                                                        []geom.RectF
-		targetDst                                                                        []int32
-		boundTexs                                                                        [maxBoundTextures]vkImageView
-		texMetasHost                                                                     [64]texMetaGPU
-		dirtyHost                                                                        [][4]float32
-		activeDirtyBuf                                                                   []geom.RectF
-		dirtyPxRects                                                                     []vkRect2D
-		waitSems                                                                         []waitSemRec
-		retiredPSOs                                                                      []retiredPSORec
-		spansHost                                                                        []spanDescGPU
-		chunksHost                                                                       []spanChunkGPU
-		clearRects                                                                       []vkClearRect
-		scImgInfos                                                                       [maxTexSlots]vkDescriptorImageInfo
-		scBufInfos                                                                       [24]vkDescriptorBufferInfo
-		scWrites                                                                         [24]vkWriteDescriptorSet
-		waitSemInfos                                                                     []vkSemaphoreSubmitInfo
-		sigSemInfos                                                                      [4]vkSemaphoreSubmitInfo
-		sc                                                                               vkScratch
+		dev                                                                                        *Device
+		host                                                                                       driver.RenderHost
+		isOffscreen, needFullFrame, offscreenRendered                                              bool
+		firstSent, motionActive, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
+		colorFmt                                                                                   uint32
+		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                                int
+		curTBDRTier, curTBDRNumAtts, curTBDRWriteSlot, curLayerDepth                               int
+		tbdrNeedPrivate, tbdrPrivate                                                               bool
+		curImgIdx, backdropCount                                                                   uint32
+		curAcquireSem, timelineSem, exportSem                                                      vkSemaphore
+		scale                                                                                      float32
+		lastCPUEncodeUS                                                                            float64
+		lastPresentNS                                                                              int64
+		timelineVal, exportVal, frameSeq                                                           atomic.Uint64
+		lastSnapGen, snapEpoch                                                                     uint64
+		patchRing                                                                                  [maxInFlight][]uint32
+		patchSeq                                                                                   [maxInFlight]uint64
+		dirtyItemRing                                                                              [maxInFlight][]scene.PoolRange
+		dirtyGlyphRing                                                                             [maxInFlight][]scene.PoolRange
+		slotStoreVer                                                                               [maxInFlight]uint64
+		slotFullDirty                                                                              [maxInFlight]bool
+		poolSync                                                                                   gpu.PoolSync
+		swap                                                                                       vkSwapchainState
+		acquirer                                                                                   swapchainAcquirer
+		acqSems                                                                                    []vkSemaphore
+		store                                                                                      *vkUploadStore
+		lastTexReg                                                                                 *gpu.TextureRegistry
+		atlasSync                                                                                  gpu.AtlasSync
+		cpuCull                                                                                    scene.CPUDrawListBuilder
+		drawList                                                                                   scene.CPUDrawList
+		offscreenTex, depthTex, scratchTex, dstCopyTex, blurPingTex, customBackTex                 vkTex
+		tbdrTex                                                                                    [4]vkTex
+		targetSlots                                                                                []uint8
+		readbackBuf                                                                                vkBufferMem
+		perGroupPool, blurPool                                                                     []*vkTex
+		perGroupSlot, blurTargetSlot                                                               []int32
+		framePerGroupIdx, frameBlurIdx                                                             int
+		exportRTs                                                                                  map[uint16]*exportRT
+		residency                                                                                  gpu.ResidencyTier
+		slots                                                                                      [maxInFlight]frameSlot
+		dsSlots                                                                                    [maxInFlight]dsPoolSlot
+		activeSlot                                                                                 *frameSlot
+		activeDS                                                                                   *dsPoolSlot
+		activeTex                                                                                  *vkTex
+		targetPerGroup                                                                             []bool
+		targetROI                                                                                  []geom.RectF
+		targetDst                                                                                  []int32
+		boundTexs                                                                                  [maxBoundTextures]vkImageView
+		texMetasHost                                                                               [64]texMetaGPU
+		dirtyHost                                                                                  [][4]float32
+		activeDirtyBuf                                                                             []geom.RectF
+		dirtyPxRects                                                                               []vkRect2D
+		waitSems                                                                                   []waitSemRec
+		retiredPSOs                                                                                []retiredPSORec
+		spansHost                                                                                  []spanDescGPU
+		chunksHost                                                                                 []spanChunkGPU
+		clearRects                                                                                 []vkClearRect
+		scImgInfos                                                                                 [maxTexSlots]vkDescriptorImageInfo
+		scBufInfos                                                                                 [24]vkDescriptorBufferInfo
+		scWrites                                                                                   [24]vkWriteDescriptorSet
+		waitSemInfos                                                                               []vkSemaphoreSubmitInfo
+		sigSemInfos                                                                                [4]vkSemaphoreSubmitInfo
+		sc                                                                                         vkScratch
 	}
 )
 
@@ -256,12 +265,16 @@ func (r *Renderer) drainRetiredPSOs(completedVal uint64, all bool) {
 }
 
 func (r *Renderer) allocDSChunk(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptorSetLayout, count int, sampledPerSet, storagePerSet, samplerPerSet uint32) (vkDescriptorSet, error) {
+	return r.allocDSChunkEx(ds, bank, dsl, count, sampledPerSet, storagePerSet, samplerPerSet, 0)
+}
+
+func (r *Renderer) allocDSChunkEx(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptorSetLayout, count int, sampledPerSet, storagePerSet, samplerPerSet, inputAttPerSet uint32) (vkDescriptorSet, error) {
 	if bank.used < len(bank.sets) {
 		out := bank.sets[bank.used]
 		bank.used++
 		return out, nil
 	}
-	var sizes [3]vkDescriptorPoolSize
+	var sizes [4]vkDescriptorPoolSize
 	nSizes := 0
 	if sampledPerSet > 0 {
 		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeSampledImage, sampledPerSet * uint32(count)}
@@ -273,6 +286,10 @@ func (r *Renderer) allocDSChunk(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptorSe
 	}
 	if samplerPerSet > 0 {
 		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeSampler, samplerPerSet * uint32(count)}
+		nSizes++
+	}
+	if inputAttPerSet > 0 {
+		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeInputAttachment, inputAttPerSet * uint32(count)}
 		nSizes++
 	}
 	pf := uint32(bool2Int(r.dev.hasBindless && dsl == r.dev.dslSceneTex)) * vkDescriptorPoolCreateUpdateAfterBindBit
@@ -299,14 +316,15 @@ func (r *Renderer) allocDSChunk(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptorSe
 
 func (r *Renderer) initSlotDescriptors(slotIdx int) error {
 	d, ds := r.dev, &r.dsSlots[slotIdx]
-	sizes := [4]vkDescriptorPoolSize{
-		{vkDescriptorTypeStorageBuffer, 24},
-		{vkDescriptorTypeSampledImage, maxTexSlots*initTexDSPerSlot + 3*initLayerDSPerSlot + initBlurDSPerSlot + 4*initCustomDSPerSlot},
+	sizes := [5]vkDescriptorPoolSize{
+		{vkDescriptorTypeStorageBuffer, sceneBufCount},
+		{vkDescriptorTypeSampledImage, maxTexSlots*initTexDSPerSlot + 3*initLayerDSPerSlot + 2*initTBDRDSPerSlot + initBlurDSPerSlot + 4*initCustomDSPerSlot},
 		{vkDescriptorTypeStorageImage, initBlurDSPerSlot},
-		{vkDescriptorTypeSampler, 2*initTexDSPerSlot + initLayerDSPerSlot + initBlurDSPerSlot + 2*initCustomDSPerSlot},
+		{vkDescriptorTypeSampler, 2*initTexDSPerSlot + initLayerDSPerSlot + initTBDRDSPerSlot + initBlurDSPerSlot + 2*initCustomDSPerSlot},
+		{vkDescriptorTypeInputAttachment, 5 * initTBDRDSPerSlot},
 	}
 	pf := uint32(bool2Int(d.hasBindless)) * vkDescriptorPoolCreateUpdateAfterBindBit
-	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, 1+initTexDSPerSlot+initLayerDSPerSlot+initBlurDSPerSlot+initCustomDSPerSlot), 4, uint64(uintptr(unsafe.Pointer(&sizes[0])))}
+	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, 1+initTexDSPerSlot+initLayerDSPerSlot+initTBDRDSPerSlot+initBlurDSPerSlot+initCustomDSPerSlot), 5, uint64(uintptr(unsafe.Pointer(&sizes[0])))}
 	var pool vkDescriptorPool
 	if err := d.vkErr("vkCreateDescriptorPool", vkCall4(d.dp.createDescriptorPool, d.dev, uintptr(unsafe.Pointer(&dpci)), 0, uintptr(unsafe.Pointer(&pool)))); err != nil {
 		return err
@@ -315,13 +333,14 @@ func (r *Renderer) initSlotDescriptors(slotIdx int) error {
 	var sceneOut [1]vkDescriptorSet
 	ds.tex.sets = make([]vkDescriptorSet, initTexDSPerSlot)
 	ds.layer.sets = make([]vkDescriptorSet, initLayerDSPerSlot)
+	ds.tbdrLayer.sets = make([]vkDescriptorSet, initTBDRDSPerSlot)
 	ds.blur.sets = make([]vkDescriptorSet, initBlurDSPerSlot)
 	ds.custom.sets = make([]vkDescriptorSet, initCustomDSPerSlot)
 	var layouts [initLayerDSPerSlot]vkDescriptorSetLayout
-	for _, g := range [5]struct {
+	for _, g := range [6]struct {
 		dsl vkDescriptorSetLayout
 		dst []vkDescriptorSet
-	}{{d.dslScene, sceneOut[:]}, {d.dslSceneTex, ds.tex.sets}, {d.dslLayer, ds.layer.sets}, {d.dslBlur, ds.blur.sets}, {d.dslCustomTex, ds.custom.sets}} {
+	}{{d.dslScene, sceneOut[:]}, {d.dslSceneTex, ds.tex.sets}, {d.dslLayer, ds.layer.sets}, {d.dslLayerTBDR, ds.tbdrLayer.sets}, {d.dslBlur, ds.blur.sets}, {d.dslCustomTex, ds.custom.sets}} {
 		for i := range g.dst {
 			layouts[i] = g.dsl
 		}
@@ -365,7 +384,20 @@ func (r *Renderer) Caps() gpu.Caps {
 	if d != nil && d.pdProps.Limits.MaxImageDimension2D > 0 {
 		maxTex = int(d.pdProps.Limits.MaxImageDimension2D)
 	}
-	return gpu.Caps{Backend: gpu.BackendVulkan, UnifiedMemory: d != nil && d.unifiedMemory, PartialDamage: true, BackdropBlur: true, NativeCompositor: true, ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true, SupportsComputeROIBlur: true, IMRScratchBudgetBytes: gpu.DefaultIMRScratchBudgetBytes, MaxTextureSize: maxTex, MaxInFlight: maxInFlight, HardwareMSAA: 1}
+	hasTBDR := d != nil && d.hasLazilyAllocated && d.hasLocalRead && (r.isOffscreen || r.swap.canInputAttachment)
+	var maxMemDepth uint8
+	if hasTBDR {
+		maxMemDepth = gpu.DefaultMaxMemorylessDepth
+		if mc := d.pdProps.Limits.MaxColorAttachments; mc > 1 && mc-1 < uint32(maxMemDepth) {
+			maxMemDepth = uint8(mc - 1)
+		}
+	}
+	return gpu.Caps{
+		Backend: gpu.BackendVulkan, UnifiedMemory: d != nil && d.unifiedMemory, PartialDamage: true, BackdropBlur: true,
+		NativeCompositor: true, ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true,
+		SupportsComputeROIBlur: true, HasLazilyAllocated: hasTBDR, MaxMemorylessDepth: maxMemDepth,
+		IMRScratchBudgetBytes: gpu.DefaultIMRScratchBudgetBytes, MaxTextureSize: maxTex, MaxInFlight: maxInFlight, HardwareMSAA: 1,
+	}
 }
 
 func (r *Renderer) LastCPUEncodeUS() float64 { return r.lastCPUEncodeUS }
@@ -424,6 +456,11 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
 	r.retireTex(r.depthTex, r.blurPingTex, r.dstCopyTex, r.customBackTex)
 	r.depthTex, r.blurPingTex, r.dstCopyTex, r.customBackTex = vkTex{}, vkTex{}, vkTex{}, vkTex{}
+	for i := range r.tbdrTex {
+		r.retireTex(r.tbdrTex[i])
+		r.tbdrTex[i] = vkTex{}
+	}
+	r.tbdrPrivate = false
 	for _, t := range r.blurPool {
 		if t != nil && t.img != 0 {
 			r.retireTex(*t)
@@ -442,7 +479,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.retireTex(r.offscreenTex)
 	r.offscreenTex = vkTex{}
 	var ok bool
-	if r.offscreenTex, ok = r.dev.createTexture2D(uint32(width), uint32(height), r.colorFmt, vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit, vkComponentMapping{}); !ok {
+	if r.offscreenTex, ok = r.dev.createTexture2D(uint32(width), uint32(height), r.colorFmt, vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit|vkImageUsageInputAttachmentBit, vkComponentMapping{}); !ok {
 		return fmt.Errorf("vulkan: offscreen color %dx%d failed", width, height)
 	}
 	return nil
@@ -486,6 +523,7 @@ func (r *Renderer) ResetSession() {
 		r.slots[i].uploadedBrushes = 0
 		r.slots[i].uploadedStops = 0
 		r.slots[i].sceneDirty = true
+		r.slots[i].pools.Invalidate()
 		r.slotStoreVer[i] = 0
 		r.slotFullDirty[i] = false
 		r.patchSeq[i] = 0
@@ -501,9 +539,14 @@ func (r *Renderer) ResetSession() {
 		}
 	}
 	r.atlasSync.Reset()
+	r.poolSync.Reset()
 	for _, p := range [4]*vkTex{&r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
 		r.dev.destroyTexture(p)
 	}
+	for i := range r.tbdrTex {
+		r.dev.destroyTexture(&r.tbdrTex[i])
+	}
+	r.tbdrPrivate = false
 	for _, t := range r.blurPool {
 		if t != nil {
 			r.dev.destroyTexture(t)
@@ -557,6 +600,9 @@ func (r *Renderer) Destroy() {
 	r.acqSems = nil
 	for _, p := range [6]*vkTex{&r.offscreenTex, &r.depthTex, &r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
 		r.dev.destroyTexture(p)
+	}
+	for i := range r.tbdrTex {
+		r.dev.destroyTexture(&r.tbdrTex[i])
 	}
 	for _, t := range r.perGroupPool {
 		if t != nil {

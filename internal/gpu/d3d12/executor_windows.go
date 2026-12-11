@@ -335,9 +335,9 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		p := &plan.Passes[i]
 		hasTgt := p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets
 		switch p.Kind {
-		case gpu.RDGPassScatterPatch, gpu.RDGPassGPUCull:
-			if p.Kind == gpu.RDGPassScatterPatch || (!useCPU && nItems > 0) {
-				r.encodeComputeCullOrPatch(slot, p.Kind == gpu.RDGPassScatterPatch, nItems, nSpans, dirtyCount, uint32(len(sc.Patches)), vpW, vpH, scale, sceneFlags)
+		case gpu.RDGPassGPUCull:
+			if !useCPU && nItems > 0 {
+				r.encodeComputeCull(slot, nItems, nSpans, dirtyCount, vpW, vpH, scale, sceneFlags)
 			}
 		case gpu.RDGPassComputeROIBlur:
 			needMain := false
@@ -944,25 +944,14 @@ func (r *Renderer) encodeROIBlur(mainSRV *gpuTex, sc *scene.GPUScene, plan *gpu.
 	}
 }
 
-func (r *Renderer) encodeComputeCullOrPatch(slot *frameSlot, isPatch bool, nItems, nSpans, dirtyCount, nPatches uint32, vpW, vpH, scale float32, sceneFlags uint32) {
+func (r *Renderer) encodeComputeCull(slot *frameSlot, nItems, nSpans, dirtyCount uint32, vpW, vpH, scale float32, sceneFlags uint32) {
 	nChunks := uint32(len(r.chunksHost))
-	uni := frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, PatchCount: nPatches, ChunkCount: nChunks, SceneFlags: sceneFlags}
+	uni := frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, ChunkCount: nChunks, SceneFlags: sceneFlags}
 	va := slot.cbv.allocWrite(r.dev.dev, unsafe.Pointer(&uni), unsafe.Sizeof(uni))
 	com2(r.cl, slotCLSetComputeRootSignature, r.dev.rootSig)
 	com3(r.cl, slotCLSetComputeRootCBV, 0, uintptr(va))
 	idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV}
 	com5(r.cl, slotCLSetComputeRoot32BitConsts, 1, 8, uintptr(unsafe.Pointer(&idxVals[0])), 0)
-	if isPatch {
-		if tgX := (nPatches + 63) / 64; tgX > 0 {
-			r.transitionBuf(&slot.items, d3d12ResStateUnorderedAccess)
-			r.transitionBuf(&slot.bounds, d3d12ResStateUnorderedAccess)
-			com2(r.cl, slotCLSetPipelineState, r.dev.psoScatter)
-			com4(r.cl, slotCLDispatch, uintptr(tgX), 1, 1)
-			r.transitionBuf(&slot.items, d3d12ResStateAllShaderRes)
-			r.transitionBuf(&slot.bounds, d3d12ResStateAllShaderRes)
-		}
-		return
-	}
 	gx := uintptr(max(nChunks, 1))
 	r.transitionBuf(&slot.cullCounts, d3d12ResStateUnorderedAccess)
 	com2(r.cl, slotCLSetPipelineState, r.dev.psoCull)
@@ -1239,20 +1228,24 @@ func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, s
 			tex, texUV, texV = ext.tex, ext.texUV, ext.texV
 			r.addWaitFence(ext.syncFence, ext.syncVal)
 			res.Textures.RetireOnFence(pid, retireVal)
-			if ext.fmt == gpu.TexFormatNV12 && texUV.res != 0 {
-				tf = (1 << 2) | [3]uint32{0, 1 << 3, 1 << 4}[min(int(ext.cs), 2)] | uint32(bool2Int(ext.rng == gpu.YCbCrRangeFull))<<5 | uint32(bool2Int(texV.res != 0))<<6
+			csFlags := [3]uint32{0, 1 << 3, 1 << 4}[min(int(ext.cs), 2)] | uint32(bool2Int(ext.rng == gpu.YCbCrRangeFull))<<5
+			if ext.fmt == gpu.TexFormatI420 && texUV.res != 0 && texV.res != 0 {
+				tf = (1 << 6) | csFlags
+			} else if ext.fmt == gpu.TexFormatNV12 && texUV.res != 0 {
+				tf = (1 << 2) | csFlags
 			}
 		}
-		if tex.res == 0 {
+		needSlots := 1 + bool2Int(texUV.res != 0) + bool2Int(texV.res != 0)
+		if tex.res == 0 || r.nextTexIdx+needSlots > maxBoundTextures {
 			continue
 		}
 		tIdx, mIdx, uvIdx, vIdx := r.nextTexIdx, r.nextMetaIdx, uint32(0), uint32(0)
 		r.nextTexIdx, r.nextMetaIdx, r.boundTexs[tIdx] = tIdx+1, mIdx+1, tex.srvIdx
-		if texUV.res != 0 && r.nextTexIdx < maxBoundTextures {
+		if texUV.res != 0 {
 			uvIdx, r.boundTexs[r.nextTexIdx] = uint32(r.nextTexIdx), texUV.srvIdx
 			r.nextTexIdx++
 		}
-		if texV.res != 0 && r.nextTexIdx < maxBoundTextures {
+		if texV.res != 0 {
 			vIdx, r.boundTexs[r.nextTexIdx] = uint32(r.nextTexIdx), texV.srvIdx
 			r.nextTexIdx++
 		}
@@ -1397,9 +1390,26 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF,
 			slot.uploadedEpoch, slot.uploadedStoreVer, slot.uploadedCurveVer, slot.uploadedMetricVer, slot.uploadedBrushVer = 0, 0, 0, 0, 0
 		}
 	}
-	uploaded += uploadSlice(d, &slot.xforms, 112, sc.Transforms) + uploadSlice(d, &slot.clips, 48, sc.Clips) +
-		uploadSlice(d, &slot.params, 32, sc.Params) + uploadSlice(d, &slot.patches, 96, sc.Patches) + uploadSlice(d, &slot.dirtyRects, 16, r.dirtyHost)
+	// Transforms / Clips / Params: epoch dirty-range contract (gfx/scene/gpuscene.go).
+	// PatchRec is never uploaded: patched Items/Bounds slots were copied above.
+	r.poolSync.Record(sc)
+	uploaded += uploadPool(r, d, slot, &slot.xforms, sc, gpu.PoolSyncTransforms, 112, sc.Transforms) +
+		uploadPool(r, d, slot, &slot.clips, sc, gpu.PoolSyncClips, 48, sc.Clips) +
+		uploadPool(r, d, slot, &slot.params, sc, gpu.PoolSyncParams, 32, sc.Params)
+	r.poolSync.Commit(&slot.pools, sc)
+	uploaded += uploadSlice(d, &slot.dirtyRects, 16, r.dirtyHost)
 	stats.UploadedBytes += uploaded
+}
+
+// uploadPool uploads one epoch-tracked pool into slot buffer b: only the union of
+// the dirty ranges this slot missed, or the whole pool when PoolSync requires it.
+func uploadPool[T any](r *Renderer, d uintptr, slot *frameSlot, b *gpuBuf, sc *scene.GPUScene, k gpu.PoolSyncKind, stride uint32, s []T) uint64 {
+	var z T
+	bufReset := b.res == 0 || b.ptr == nil || b.capBytes < uint64(len(s))*uint64(unsafe.Sizeof(z))
+	if full, rgs := r.poolSync.Plan(&slot.pools, sc, k, bufReset); !full {
+		return uploadSliceRanges(d, b, stride, s, rgs)
+	}
+	return uploadSlice(d, b, stride, s)
 }
 
 func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, dirtyRects []geom.RectF, useCPU bool, slot *frameSlot, nItems, nSpans uint32, vpW, vpH float32, stats *gpu.FrameStats) {

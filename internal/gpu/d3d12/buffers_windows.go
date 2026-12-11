@@ -6,6 +6,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
@@ -251,26 +252,27 @@ func (r *cbvRing) destroy() {
 }
 
 type frameSlot struct {
-	alloc                                                            uintptr
-	fenceVal                                                         uint64
-	uploadedEpoch, uploadedFrameSeq                                  uint64
+	alloc                                                                   uintptr
+	fenceVal                                                                uint64
+	uploadedEpoch, uploadedFrameSeq                                         uint64
 	uploadedStoreVer, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer uint64
-	uploadedCounts                                                   [7]int
-	cbv                                                              cbvRing
+	uploadedCounts                                                          [7]int
+	cbv                                                                     cbvRing
 
 	items, bounds, xforms, clips, params, glyphInsts, glyphMetrics gpuBuf
 	curveShapes, curveSegs, curveBands, curveIndices               gpuBuf
-	brushes, gradStops, patches, dirtyRects, spans, chunks         gpuBuf
+	brushes, gradStops, dirtyRects, spans, chunks                  gpuBuf
 	texSlotMap, texMetas, texTable                                 gpuBuf
 	cullCounts, cullOffsets, visAllIds, visOpqIds, indArgs         gpuBuf
 	texSlotClear                                                   []uint16
+	pools                                                          gpu.PoolSlotState
 }
 
-func (s *frameSlot) allBufs() [25]*gpuBuf {
-	return [25]*gpuBuf{
+func (s *frameSlot) allBufs() [24]*gpuBuf {
+	return [24]*gpuBuf{
 		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics,
 		&s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices,
-		&s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.chunks,
+		&s.brushes, &s.gradStops, &s.dirtyRects, &s.spans, &s.chunks,
 		&s.texSlotMap, &s.texMetas, &s.texTable,
 		&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs,
 	}
@@ -280,17 +282,15 @@ func (s *frameSlot) init(dev uintptr, isUMA bool) error {
 	if hr := com4(dev, slotDevCreateCommandAllocator, d3d12CmdListTypeDirect, uintptr(unsafe.Pointer(&iidID3D12CommandAllocator)), uintptr(unsafe.Pointer(&s.alloc))); failed(hr) {
 		return hrErr("CreateCommandAllocator", hr)
 	}
-	s.items.isUAV = true
-	s.bounds.isUAV = true
 	s.cullCounts.isUAV = true
 	s.cullOffsets.isUAV = true
 	s.visAllIds.isUAV = true
 	s.visOpqIds.isUAV = true
 	s.indArgs.isUAV = true
 	for i, b := range s.allBufs() {
-		if i >= 20 { // GPU-written pools live in DEFAULT VRAM
+		if i >= 19 { // GPU-written pools live in DEFAULT VRAM
 			b.needDefault = true
-		} else if !isUMA && (i == 0 || i == 1) { // items & bounds are GPU-patched on discrete GPUs
+		} else if !isUMA && (i == 0 || i == 1) { // items & bounds live in DEFAULT VRAM on discrete GPUs and are sparsely staged
 			b.needDefault = true
 		}
 	}
@@ -298,10 +298,10 @@ func (s *frameSlot) init(dev uintptr, isUMA bool) error {
 }
 
 func (s *frameSlot) ensureAllStatic(dev uintptr) {
-	strides := [25]uint32{
+	strides := [24]uint32{
 		64, 32, 112, 48, 32, 8, 32,
 		32, 32, 8, 4,
-		64, 32, 96, 16, 16, 16,
+		64, 32, 16, 16, 16,
 		4, 32, 4,
 		4, 4, 4, 4, uint32(unsafe.Sizeof(indirectCmdArgsGPU{})),
 	}
@@ -309,6 +309,7 @@ func (s *frameSlot) ensureAllStatic(dev uintptr) {
 		if b.res == 0 {
 			b.ensure(dev, 256, strides[i])
 			b.elemCount = 1
+			s.pools.Invalidate()
 		}
 	}
 	if s.texSlotMap.capBytes < 65536*2 {
@@ -374,15 +375,12 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 	srvBuf(heapOffDirtyRectsSRV, &s.dirtyRects)
 	srvBuf(heapOffSpansSRV, &s.spans)
 	srvBuf(heapOffChunksSRV, &s.chunks)
-	srvBuf(heapOffPatchesSRV, &s.patches)
 
 	uavBuf(heapOffCullCountsUAV, &s.cullCounts)
 	uavBuf(heapOffCullOffsetsUAV, &s.cullOffsets)
 	uavBuf(heapOffVisAllUAV, &s.visAllIds)
 	uavBuf(heapOffVisOpqUAV, &s.visOpqIds)
 	uavBuf(heapOffIndArgsUAV, &s.indArgs)
-	uavBuf(heapOffItemsUAV, &s.items)
-	uavBuf(heapOffBoundsUAV, &s.bounds)
 }
 
 func (s *frameSlot) destroy() {
@@ -395,18 +393,18 @@ func (s *frameSlot) destroy() {
 }
 
 type descPool struct {
-	heap                 uintptr
-	cpuStart, gpuStart   uint64
-	inc                  uint32
-	cap                  uint32
-	staticStart          uint32
-	staticEnd            uint32
-	staticNext           uint32
-	dynStart             uint32
-	dynPerSlot           uint32
-	dyn                  uint32
-	dynLimit             uint32
-	freeStatics          []uint32
+	heap               uintptr
+	cpuStart, gpuStart uint64
+	inc                uint32
+	cap                uint32
+	staticStart        uint32
+	staticEnd          uint32
+	staticNext         uint32
+	dynStart           uint32
+	dynPerSlot         uint32
+	dyn                uint32
+	dynLimit           uint32
+	freeStatics        []uint32
 }
 
 func newDescPool(dev uintptr, heapType, count uint32, shaderVis bool, staticStart, staticEnd, dynSlots uint32) (*descPool, error) {

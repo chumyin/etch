@@ -376,7 +376,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	}
 	switch d.Kind {
 	case gpu.ExternalHandleDXGIShared:
-		if d.Handle == 0 {
+		if d.Handle == 0 || d.Format == gpu.TexFormatI420 {
 			return gpuExtTex{}, false
 		}
 		var res uintptr
@@ -401,58 +401,65 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 			nxt.tex = gpuTex{res: res, srvIdx: srv, w: nxt.w, h: nxt.h, fmt: pf}
 		}
 	case gpu.ExternalHandleSoftwareBuffer:
-		if d.Width <= 0 || d.Height <= 0 || len(d.CPUPixels) == 0 {
+		planes, pok := d.CPUPlanes()
+		if !pok {
 			return gpuExtTex{}, false
 		}
 		nxt.ownedRes = true
-		if d.Format == gpu.TexFormatNV12 {
-			ys, uvw, uvh := max(d.CPUStride, d.Width), (d.Width+1)/2, (d.Height+1)/2
-			if d.PlaneCount == 3 {
-				if uvs := max(d.CPUChromaStride, uvw); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= uvh*uvs*2 {
-					nxt.tex = s.uploadNewTex2D(dxgiFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width, d3d12DefaultCompMap4)
-					nxt.texUV = s.uploadNewTex2D(dxgiFormatR8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw, d3d12DefaultCompMap4)
-					nxt.texV = s.uploadNewTex2D(dxgiFormatR8Unorm, uvw, uvh, d.CPUChroma[uvh*uvs:], uvs, uvw, d3d12DefaultCompMap4)
-				}
-			} else if uvs := max(d.CPUChromaStride, uvw*2); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= (uvh-1)*uvs+uvw*2 {
-				nxt.tex = s.uploadNewTex2D(dxgiFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width, d3d12DefaultCompMap4)
-				nxt.texUV = s.uploadNewTex2D(dxgiFormatR8G8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw*2, d3d12DefaultCompMap4)
-			}
-		} else if pf, rb := uint32(dxgiFormatR8G8B8A8Unorm), d.Width*4; len(d.CPUPixels) >= (d.Height-1)*max(d.CPUStride, rb)+rb {
+		switch d.Format {
+		case gpu.TexFormatI420:
+			nxt.tex = s.uploadNewTex2D(dxgiFormatR8Unorm, d.Width, d.Height, d.CPUPixels, planes.YStride, d.Width, d3d12DefaultCompMap4)
+			nxt.texUV = s.uploadNewTex2D(dxgiFormatR8Unorm, planes.ChromaW, planes.ChromaH, d.CPUChroma, planes.ChromaStride, planes.ChromaW, d3d12DefaultCompMap4)
+			nxt.texV = s.uploadNewTex2D(dxgiFormatR8Unorm, planes.ChromaW, planes.ChromaH, d.CPUChromaV, planes.ChromaStride, planes.ChromaW, d3d12DefaultCompMap4)
+		case gpu.TexFormatNV12:
+			nxt.tex = s.uploadNewTex2D(dxgiFormatR8Unorm, d.Width, d.Height, d.CPUPixels, planes.YStride, d.Width, d3d12DefaultCompMap4)
+			nxt.texUV = s.uploadNewTex2D(dxgiFormatR8G8Unorm, planes.ChromaW, planes.ChromaH, d.CPUChroma, planes.ChromaStride, planes.ChromaW*2, d3d12DefaultCompMap4)
+		default:
+			pf := uint32(dxgiFormatR8G8B8A8Unorm)
 			if d.Format == gpu.TexFormatBGRA8Premul {
 				pf = dxgiFormatB8G8R8A8Unorm
 			}
-			nxt.tex = s.uploadNewTex2D(pf, d.Width, d.Height, d.CPUPixels, max(d.CPUStride, rb), rb, d3d12DefaultCompMap4)
+			nxt.tex = s.uploadNewTex2D(pf, d.Width, d.Height, d.CPUPixels, planes.YStride, d.Width*4, d3d12DefaultCompMap4)
 		}
 	}
-	if nxt.tex.res == 0 || (nxt.fmt == gpu.TexFormatNV12 && nxt.texUV.res == 0) {
+	if nxt.tex.res == 0 || (nxt.fmt.IsYCbCr() && nxt.texUV.res == 0) || (nxt.fmt == gpu.TexFormatI420 && nxt.texV.res == 0) {
 		releaseCOM(nxt.tex.res)
+		s.srvPool.freeStatic(nxt.tex.srvIdx)
 		if nxt.texUV.res != nxt.tex.res {
 			releaseCOM(nxt.texUV.res)
 		}
+		s.srvPool.freeStatic(nxt.texUV.srvIdx)
 		if nxt.texV.res != 0 && nxt.texV.res != nxt.tex.res {
 			releaseCOM(nxt.texV.res)
 		}
+		s.srvPool.freeStatic(nxt.texV.srvIdx)
 		if nxt.ownedFence {
 			releaseCOM(uintptr(nxt.syncFence))
 		}
 		return gpuExtTex{}, false
 	}
 	if old, exists := s.extImages[texID]; exists {
-		if old.ownedRes {
-			s.retireTex(old.tex)
-			if old.texUV.res != old.tex.res {
-				s.retireTex(old.texUV)
-			}
-			if old.texV.res != 0 && old.texV.res != old.tex.res {
-				s.retireTex(old.texV)
-			}
-		}
-		if old.ownedFence {
-			s.retireAt(s.curFenceVal, uintptr(old.syncFence), 0, 0, 0, 0)
-		}
+		s.retireExtTex(old)
 	}
 	s.extImages[texID] = nxt
 	return nxt, true
+}
+
+func (s *stagedUploadStore) retireExtTex(ext gpuExtTex) {
+	if ext.ownedRes {
+		s.retireTex(ext.tex)
+		if ext.texUV.res != ext.tex.res {
+			s.retireTex(ext.texUV)
+		} else {
+			s.retireAt(s.curFenceVal, 0, 0, ext.texUV.srvIdx, 0, 0)
+		}
+		if ext.texV.res != 0 && ext.texV.res != ext.tex.res {
+			s.retireTex(ext.texV)
+		}
+	}
+	if ext.ownedFence {
+		s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
+	}
 }
 
 func (s *stagedUploadStore) sweepEvicted(cache *gpu.ImageCache, reg *gpu.TextureRegistry) {
@@ -469,18 +476,7 @@ func (s *stagedUploadStore) sweepEvicted(cache *gpu.ImageCache, reg *gpu.Texture
 		s.lastExtEvictEpoch = reg.EvictEpoch()
 		for k, ext := range s.extImages {
 			if _, ok := reg.Get(k); !ok {
-				if ext.ownedRes {
-					s.retireTex(ext.tex)
-					if ext.texUV.res != ext.tex.res {
-						s.retireTex(ext.texUV)
-					}
-					if ext.texV.res != 0 && ext.texV.res != ext.tex.res {
-						s.retireTex(ext.texV)
-					}
-				}
-				if ext.ownedFence {
-					s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
-				}
+				s.retireExtTex(ext)
 				delete(s.extImages, k)
 			}
 		}
@@ -489,18 +485,7 @@ func (s *stagedUploadStore) sweepEvicted(cache *gpu.ImageCache, reg *gpu.Texture
 
 func (s *stagedUploadStore) destroy() {
 	for _, ext := range s.extImages {
-		if ext.ownedRes {
-			s.retireTex(ext.tex)
-			if ext.texUV.res != ext.tex.res {
-				s.retireTex(ext.texUV)
-			}
-			if ext.texV.res != 0 && ext.texV.res != ext.tex.res {
-				s.retireTex(ext.texV)
-			}
-		}
-		if ext.ownedFence {
-			s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
-		}
+		s.retireExtTex(ext)
 	}
 	for i := range s.stageBuf {
 		s.stageBuf[i].destroy()

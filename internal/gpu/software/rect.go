@@ -110,37 +110,39 @@ func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item
 	}
 	dashed, pxScale, invScale, ox := flags&scene.FlagBorderDashed != 0, scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
 	cx, cy := it.Geom[0]+it.Geom[2]*0.5, it.Geom[1]+it.Geom[3]*0.5
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		row := tgt.rowAt(py)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-			if !ok {
-				continue
-			}
-			d := evalItemBoxSDF(it, flags, lx, ly)
-			outerCov := clamp01(0.5 - d*pxScale)
-			if outerCov <= 0 {
-				continue
-			}
-			sr, sg, sb, sa := fill[0]*outerCov, fill[1]*outerCov, fill[2]*outerCov, fill[3]*outerCov
-			if bw > 0 {
-				innerCov := clamp01(0.5 - (d+bw)*pxScale)
-				bc := border
-				if dashed && math.Sin(float64(((lx-cx)+(ly-cy))*0.45)) < 0 {
-					bc = [4]float32{}
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+				if !ok {
+					continue
 				}
-				invB := 1.0 - bc[3]
-				bOverBg0 := bc[0] + fill[0]*invB
-				bOverBg1 := bc[1] + fill[1]*invB
-				bOverBg2 := bc[2] + fill[2]*invB
-				bOverBg3 := bc[3] + fill[3]*invB
-				invIn := 1.0 - innerCov
-				sr, sg, sb, sa = (bOverBg0*invIn+fill[0]*innerCov)*outerCov, (bOverBg1*invIn+fill[1]*innerCov)*outerCov, (bOverBg2*invIn+fill[2]*innerCov)*outerCov, (bOverBg3*invIn+fill[3]*innerCov)*outerCov
-			}
-			if sr, sg, sb, sa = sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
-				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
-				tgt.depth[tgt.depthIndex(px, py)] = zB
+				d := evalItemBoxSDF(it, flags, lx, ly)
+				outerCov := clamp01(0.5 - d*pxScale)
+				if outerCov <= 0 {
+					continue
+				}
+				sr, sg, sb, sa := fill[0]*outerCov, fill[1]*outerCov, fill[2]*outerCov, fill[3]*outerCov
+				if bw > 0 {
+					innerCov := clamp01(0.5 - (d+bw)*pxScale)
+					bc := border
+					if dashed && math.Sin(float64(((lx-cx)+(ly-cy))*0.45)) < 0 {
+						bc = [4]float32{}
+					}
+					invB := 1.0 - bc[3]
+					bOverBg0 := bc[0] + fill[0]*invB
+					bOverBg1 := bc[1] + fill[1]*invB
+					bOverBg2 := bc[2] + fill[2]*invB
+					bOverBg3 := bc[3] + fill[3]*invB
+					invIn := 1.0 - innerCov
+					sr, sg, sb, sa = (bOverBg0*invIn+fill[0]*innerCov)*outerCov, (bOverBg1*invIn+fill[1]*innerCov)*outerCov, (bOverBg2*invIn+fill[2]*innerCov)*outerCov, (bOverBg3*invIn+fill[3]*innerCov)*outerCov
+				}
+				if sr, sg, sb, sa = sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
+					blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
+					tgt.depth[tgt.depthIndex(px, py)] = zB
+				}
 			}
 		}
-	}
+	})
 }

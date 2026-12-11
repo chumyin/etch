@@ -1,6 +1,7 @@
 package software
 
 import (
+	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -19,7 +20,7 @@ type texSampler struct {
 	u0, v0, uw, vh     float32
 	yStride, uvStride  int
 	uvScaleX, uvScaleY float32
-	isNV12, nearest    bool
+	isYCbCr, nearest   bool
 }
 
 func makeSampleBox(w, h int, u0, v0, uw, vh float32) (sampleBox, bool) {
@@ -56,7 +57,11 @@ func makeExternalTexSampler(reg *gpu.TextureRegistry, texID uint16, uv [4]float3
 	}
 	entry, ok := reg.Get(texID)
 	d := entry.Desc
-	if !ok || !entry.HasCur || d.Width <= 0 || d.Height <= 0 || len(d.CPUPixels) == 0 {
+	if !ok || !entry.HasCur {
+		return texSampler{}
+	}
+	planes, ok := d.CPUPlanes()
+	if !ok {
 		return texSampler{}
 	}
 	u0, v0, uw, vh := normalizeUVRect(uv[0], uv[1], uv[2], uv[3], d.Width, d.Height, false)
@@ -65,35 +70,17 @@ func makeExternalTexSampler(reg *gpu.TextureRegistry, texID uint16, uv [4]float3
 		return texSampler{}
 	}
 	s := texSampler{ready: true, desc: d, sb: sb, u0: u0, v0: v0, uw: uw, vh: vh, nearest: nearest}
-	if d.Format == gpu.TexFormatNV12 {
-		ys, uvw, uvh := d.CPUStride, (d.Width+1)/2, (d.Height+1)/2
-		if ys <= 0 {
-			ys = d.Width
-		}
-		uvs := d.CPUChromaStride
-		if uvs <= 0 {
-			uvs = uvw * 2
-		}
-		if len(d.CPUPixels) < (d.Height-1)*ys+d.Width || len(d.CPUChroma) < (uvh-1)*uvs+uvw*2 {
-			return texSampler{}
-		}
-		s.isNV12, s.yStride, s.uvStride = true, ys, uvs
-		s.uvSB = sampleBox{minX: 0, minY: 0, maxX: uvw - 1, maxY: uvh - 1}
-		s.uvScaleX, s.uvScaleY = float32(uvw)/float32(d.Width), float32(uvh)/float32(d.Height)
+	if d.Format.IsYCbCr() {
+		s.isYCbCr, s.yStride, s.uvStride = true, planes.YStride, planes.ChromaStride
+		s.uvSB = sampleBox{minX: 0, minY: 0, maxX: planes.ChromaW - 1, maxY: planes.ChromaH - 1}
+		s.uvScaleX, s.uvScaleY = float32(planes.ChromaW)/float32(d.Width), float32(planes.ChromaH)/float32(d.Height)
 		return s
-	}
-	ys := d.CPUStride
-	if ys <= 0 {
-		ys = d.Width * 4
-	}
-	if len(d.CPUPixels) < (d.Height-1)*ys+d.Width*4 {
-		return texSampler{}
 	}
 	fmt := gpu.FormatRGBA8Premul
 	if d.Format == gpu.TexFormatBGRA8Premul {
 		fmt = gpu.FormatBGRA8Premul
 	}
-	s.img = gpu.ImageEntry{Pix: d.CPUPixels, Width: d.Width, Height: d.Height, Stride: ys, Format: fmt}
+	s.img = gpu.ImageEntry{Pix: d.CPUPixels, Width: d.Width, Height: d.Height, Stride: planes.YStride, Format: fmt}
 	return s
 }
 
@@ -102,8 +89,8 @@ func (s *texSampler) sampleNormalized(u, v float32) [4]float32 {
 		return [4]float32{}
 	}
 	su, sv := s.u0+clamp01(u)*s.uw, s.v0+clamp01(v)*s.vh
-	if s.isNV12 {
-		r, g, b, a := sampleNV12(s.desc.CPUPixels, s.yStride, s.desc.CPUChroma, s.uvStride, s.sb, s.uvSB, su, sv, s.uvScaleX, s.uvScaleY, s.nearest, s.desc.ColorSpace, s.desc.Range)
+	if s.isYCbCr {
+		r, g, b, a := sampleYCbCr(&s.desc, s.yStride, s.uvStride, s.sb, s.uvSB, su, sv, s.uvScaleX, s.uvScaleY, s.nearest)
 		return [4]float32{r, g, b, a}
 	}
 	r, g, b, a := sampleImage(s.img, s.sb, su, sv, s.nearest)
@@ -163,14 +150,7 @@ func sampleImage(img gpu.ImageEntry, sb sampleBox, su, sv float32, nearest bool)
 	return r, g, b, a
 }
 
-func sampleNV12(
-	yPix []byte, yStride int, uvPix []byte, uvStride int,
-	ySB, uvSB sampleBox, su, sv, uvScaleX, uvScaleY float32,
-	nearest bool, cs gpu.YCbCrColorSpace, rng gpu.YCbCrRange,
-) (r, g, b, a float32) {
-	yVal := sampleChannelBox(yPix, yStride, 1, 0, ySB, su, sv, nearest)
-	cbVal := sampleChannelBox(uvPix, uvStride, 2, 0, uvSB, su*uvScaleX, sv*uvScaleY, nearest)
-	crVal := sampleChannelBox(uvPix, uvStride, 2, 1, uvSB, su*uvScaleX, sv*uvScaleY, nearest)
+func ycbcrToRGB(yVal, cbVal, crVal float32, cs gpu.YCbCrColorSpace, rng gpu.YCbCrRange) (r, g, b, a float32) {
 	y, cb, cr := yVal, cbVal-0.5, crVal-0.5
 	if rng != gpu.YCbCrRangeFull {
 		y = clamp01((yVal - 16.0/255.0) * (255.0 / 219.0))
@@ -185,6 +165,23 @@ func sampleNV12(
 		r, g, b = y+1.5748*cr, y-0.18732427*cb-0.46812427*cr, y+1.8556*cb
 	}
 	return clamp01(r), clamp01(g), clamp01(b), 1
+}
+
+func sampleYCbCr(
+	d *gpu.ExternalTextureDesc, yStride, uvStride int,
+	ySB, uvSB sampleBox, su, sv, uvScaleX, uvScaleY float32, nearest bool,
+) (r, g, b, a float32) {
+	yVal := sampleChannelBox(d.CPUPixels, yStride, 1, 0, ySB, su, sv, nearest)
+	csu, csv := su*uvScaleX, sv*uvScaleY
+	var cbVal, crVal float32
+	if d.Format == gpu.TexFormatI420 {
+		cbVal = sampleChannelBox(d.CPUChroma, uvStride, 1, 0, uvSB, csu, csv, nearest)
+		crVal = sampleChannelBox(d.CPUChromaV, uvStride, 1, 0, uvSB, csu, csv, nearest)
+	} else {
+		cbVal = sampleChannelBox(d.CPUChroma, uvStride, 2, 0, uvSB, csu, csv, nearest)
+		crVal = sampleChannelBox(d.CPUChroma, uvStride, 2, 1, uvSB, csu, csv, nearest)
+	}
+	return ycbcrToRGB(yVal, cbVal, crVal, d.ColorSpace, d.Range)
 }
 
 func resolveAtlasPage(pa *atlas.PagedAtlas, pageID uint16) (*atlas.Page, []byte, bool) {
@@ -202,12 +199,15 @@ func (r *Renderer) rasterizeGlyphRect(
 	sc *scene.GPUScene, tgt *renderTarget, res gpu.Resources,
 	xf scene.TransformGPU, clipIdx int32, zB, scale float32,
 	gx, gy, gw, gh float32, uvRect [4]float32,
-	page uint16, atlasKind scene.AtlasKind, ink [4]float32, isEmoji, snapText, nearest bool,
+	page uint16, atlasKind scene.AtlasKind, ink [4]float32, isEmoji, nearest bool,
 ) {
 	if gw <= 0 || gh <= 0 || uvRect[2] <= 0 || uvRect[3] <= 0 {
 		return
 	}
-	_ = snapText
+	bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(gx - xf.InvScaleMax), Y: float64(gy - xf.InvScaleMax), W: float64(gw + 2*xf.InvScaleMax), H: float64(gh + 2*xf.InvScaleMax)}, scale, tgt.rect())
+	if !r.intersectsDirty(tgt, bounds) {
+		return
+	}
 	if res.AtlasLocker != nil {
 		res.AtlasLocker.Lock()
 		defer res.AtlasLocker.Unlock()
@@ -225,48 +225,49 @@ func (r *Renderer) rasterizeGlyphRect(
 	if !sbOK {
 		return
 	}
-	bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(gx - xf.InvScaleMax), Y: float64(gy - xf.InvScaleMax), W: float64(gw + 2*xf.InvScaleMax), H: float64(gh + 2*xf.InvScaleMax)}, scale, tgt.rect())
 	pStride, ch := pg.W*pg.BPP, 0
 	if pg.BPP == 4 {
 		ch = 3
 	}
 	invScale, invGW, invGH, ox := 1.0/scale, 1.0/gw, 1.0/gh, tgt.originX
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		row := tgt.rowAt(py)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, clipIdx, zB, px, py, invScale, scale)
-			if !okU {
-				continue
-			}
-			rx, ry := (lx-gx)*invGW, (ly-gy)*invGH
-			if rx < 0 || rx > 1 || ry < 0 || ry > 1 {
-				continue
-			}
-			su, sv := u0+rx*uw, v0+ry*vh
-			var sr, sg, sbC, sa float32
-			if isEmoji && pg.BPP == 4 {
-				if nearest {
-					sr, sg, sbC, sa = sampleRGBA8Nearest(pix, pStride, sb, su, sv)
-				} else {
-					sr, sg, sbC, sa = sampleRGBA8Box(pix, pStride, sb, su, sv)
-				}
-				a := ink[3] * clipCov
-				sr, sg, sbC, sa = sr*a, sg*a, sbC*a, sa*a
-			} else {
-				cov := sampleChannelBox(pix, pStride, pg.BPP, ch, sb, su, sv, nearest)
-				if cov <= 0 {
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, clipIdx, zB, px, py, invScale, scale)
+				if !okU {
 					continue
 				}
-				// Unified stem-darkening grayscale curve (ADR-006 / Exp E2 / VK-5).
-				m := float32(math.Pow(float64(cov), 0.84)) * clipCov
-				sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
-			}
-			if sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
-				blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
-				tgt.depth[tgt.depthIndex(px, py)] = zB
+				rx, ry := (lx-gx)*invGW, (ly-gy)*invGH
+				if rx < 0 || rx > 1 || ry < 0 || ry > 1 {
+					continue
+				}
+				su, sv := u0+rx*uw, v0+ry*vh
+				var sr, sg, sbC, sa float32
+				if isEmoji && pg.BPP == 4 {
+					if nearest {
+						sr, sg, sbC, sa = sampleRGBA8Nearest(pix, pStride, sb, su, sv)
+					} else {
+						sr, sg, sbC, sa = sampleRGBA8Box(pix, pStride, sb, su, sv)
+					}
+					a := ink[3] * clipCov
+					sr, sg, sbC, sa = sr*a, sg*a, sbC*a, sa*a
+				} else {
+					cov := sampleChannelBox(pix, pStride, pg.BPP, ch, sb, su, sv, nearest)
+					if cov <= 0 {
+						continue
+					}
+					// Unified stem-darkening grayscale curve (ADR-006 / Exp E2 / VK-5).
+					m := float32(math.Pow(float64(cov), 0.84)) * clipCov
+					sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
+				}
+				if sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
+					blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
+					tgt.depth[tgt.depthIndex(px, py)] = zB
+				}
 			}
 		}
-	}
+	})
 }
 
 func (r *Renderer) drawGlyph(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB float32, res gpu.Resources, scale float32) {
@@ -278,7 +279,7 @@ func (r *Renderer) drawGlyph(sc *scene.GPUScene, tgt *renderTarget, it scene.Ite
 	}
 	r.rasterizeGlyphRect(sc, tgt, res, xf, it.ClipIdx, zB, scale,
 		it.Geom[0], it.Geom[1], it.Geom[2], it.Geom[3], it.Param,
-		uint16(max(it.Extra0, 0)), ak, ink, isEmoji, flags&scene.FlagSnapText != 0, flags&scene.FlagFilterNearest != 0)
+		uint16(max(it.Extra0, 0)), ak, ink, isEmoji, flags&scene.FlagFilterNearest != 0)
 }
 
 func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, zB float32, res gpu.Resources, scale float32, stats *gpu.FrameStats) {
@@ -292,7 +293,7 @@ func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.
 	if gScale <= 0 {
 		gScale = 1
 	}
-	ink, snapText, nearest := resolveItemColor(it, flags, paramID, sc.Params), flags&scene.FlagSnapText != 0, flags&scene.FlagFilterNearest != 0
+	ink, nearest := resolveItemColor(it, flags, paramID, sc.Params), flags&scene.FlagFilterNearest != 0
 	for sub := range chunkLen {
 		gi := sc.Glyphs[glyphStart+sub]
 		if int(gi.MetricIdx) >= len(sc.GlyphMetrics) {
@@ -311,14 +312,14 @@ func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.
 		}
 		r.rasterizeGlyphRect(sc, tgt, res, xf, it.ClipIdx, zB, scale,
 			it.Geom[0]+float32(gi.DXQ4)*0.0625*gScale, it.Geom[1]+float32(gi.DYQ4)*0.0625*gScale,
-			gm.W*gScale, gm.H*gScale, [4]float32{gm.U0, gm.V0, gm.DU, gm.DV}, page, ak, ink, isEmoji, snapText, nearest)
+			gm.W*gScale, gm.H*gScale, [4]float32{gm.U0, gm.V0, gm.DU, gm.DV}, page, ak, ink, isEmoji, nearest)
 	}
 }
 
 func (r *Renderer) drawImage(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB float32, res gpu.Resources, scale float32) {
 	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
 	tint := resolveItemColor(it, flags, paramID, sc.Params)
-	if bounds.Empty() || (tint[3] <= 0 && tint[0] <= 0 && tint[1] <= 0 && tint[2] <= 0) {
+	if !r.intersectsDirty(tgt, bounds) || (tint[3] <= 0 && tint[0] <= 0 && tint[1] <= 0 && tint[2] <= 0) {
 		return
 	}
 	assetID := uint16(paramID)
@@ -347,28 +348,30 @@ func (r *Renderer) drawImage(sc *scene.GPUScene, tgt *renderTarget, it scene.Ite
 	}
 	hasSDF := it.Extra0 != 0 || flags&(scene.FlagRadii4Packed|scene.FlagSquircle|scene.FlagBevel) != 0
 	pxScale, invScale, invW, invH, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, 1.0/max(it.Geom[2], 1e-6), 1.0/max(it.Geom[3], 1e-6), tgt.originX
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		row := tgt.rowAt(py)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-			if !okU {
-				continue
-			}
-			edgeCov := float32(1)
-			if hasSDF {
-				edgeCov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
-			} else if lx < it.Geom[0] || lx >= it.Geom[0]+it.Geom[2] || ly < it.Geom[1] || ly >= it.Geom[1]+it.Geom[3] {
-				edgeCov = 0
-			}
-			if edgeCov <= 0 {
-				continue
-			}
-			c := samp.sampleNormalized((lx-it.Geom[0])*invW, (ly-it.Geom[1])*invH)
-			m := edgeCov * clipCov
-			if sr, sg, sbC, sa := c[0]*tint[0]*m, c[1]*tint[1]*m, c[2]*tint[2]*m, c[3]*tint[3]*m; sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
-				blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
-				tgt.depth[tgt.depthIndex(px, py)] = zB
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+				if !okU {
+					continue
+				}
+				edgeCov := float32(1)
+				if hasSDF {
+					edgeCov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
+				} else if lx < it.Geom[0] || lx >= it.Geom[0]+it.Geom[2] || ly < it.Geom[1] || ly >= it.Geom[1]+it.Geom[3] {
+					edgeCov = 0
+				}
+				if edgeCov <= 0 {
+					continue
+				}
+				c := samp.sampleNormalized((lx-it.Geom[0])*invW, (ly-it.Geom[1])*invH)
+				m := edgeCov * clipCov
+				if sr, sg, sbC, sa := c[0]*tint[0]*m, c[1]*tint[1]*m, c[2]*tint[2]*m, c[3]*tint[3]*m; sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
+					blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
+					tgt.depth[tgt.depthIndex(px, py)] = zB
+				}
 			}
 		}
-	}
+	})
 }

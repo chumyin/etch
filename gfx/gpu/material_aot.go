@@ -13,12 +13,24 @@ struct CustomOut { float4 position [[position]]; float2 uv, local_px, size_px, s
 struct EtchFrag { float2 uv, local_px, size_px; float4 color, u0, u1, u2; };
 static inline float _etch_sd_rounded_box(float2 p, float2 b, float4 r) { float rad = clamp((p.x >= 0.0f) ? ((p.y < 0.0f) ? r.y : r.z) : ((p.y < 0.0f) ? r.x : r.w), 0.0f, min(b.x, b.y)); float2 q = abs(p) - b + rad; return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - rad; }
 static inline float _etch_sd_rounded_box4_ext(float2 p, float2 b, float4 r, bool isSquircle, bool isBevel) {
-    float2 rx = (p.x > 0.0f) ? r.yz : r.xw;
-    float rad = clamp((p.y > 0.0f) ? rx.y : rx.x, 0.0f, min(b.x, b.y));
+    float2 rx = (p.x >= 0.0f) ? r.yz : r.xw;
+    float rad = clamp((p.y >= 0.0f) ? rx.y : rx.x, 0.0f, min(b.x, b.y));
     float2 q = abs(p) - b + rad;
-    if (isBevel && rad > 0.0f) { return max(max(q.x, q.y), (max(q.x, 0.0f) + max(q.y, 0.0f) - rad) * 0.70710678f); }
-    if (isSquircle && rad > 0.0f && q.x > 0.0f && q.y > 0.0f) { return (pow(pow(q.x, 2.6f) + pow(q.y, 2.6f), 1.0f / 2.6f) - rad); }
-    return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - rad;
+    if (rad <= 0.001f) return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f);
+    float2 m = max(q, 0.0f);
+    if (isBevel) {
+        if (q.x > 0.0f && q.y > 0.0f) return (m.x + m.y - rad) * 0.70710678f;
+        return length(m) + min(max(q.x, q.y), 0.0f) - rad;
+    }
+    if (isSquircle) {
+        if (q.x > 0.0f && q.y > 0.0f) {
+            float2 u = m / rad;
+            float u2x = u.x * u.x, u2y = u.y * u.y;
+            return pow(u2x * u2x + u2y * u2y, 0.25f) * rad + min(max(q.x, q.y), 0.0f) - rad;
+        }
+        return length(m) + min(max(q.x, q.y), 0.0f) - rad;
+    }
+    return length(m) + min(max(q.x, q.y), 0.0f) - rad;
 }
 static inline float2 _etch_xform_inv(_EtchTransform xf, float2 sp) {
     if (xf.isAxisAligned != 0u) return float2(xf.InvH[0].x * sp.x + xf.InvH[0].w, xf.InvH[1].y * sp.y + xf.InvH[1].w);
@@ -118,12 +130,24 @@ float _etch_sd_rounded_box(vec2 p, vec2 b, vec4 r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
 }
 float _etch_sd_rounded_box4_ext(vec2 p, vec2 b, vec4 r, bool isSquircle, bool isBevel) {
-    vec2 rx = (p.x > 0.0) ? r.yz : r.xw;
-    float rad = clamp((p.y > 0.0) ? rx.y : rx.x, 0.0, min(b.x, b.y));
+    vec2 rx = (p.x >= 0.0) ? r.yz : r.xw;
+    float rad = clamp((p.y >= 0.0) ? rx.y : rx.x, 0.0, min(b.x, b.y));
     vec2 q = abs(p) - b + rad;
-    if (isBevel && rad > 0.0) return max(max(q.x, q.y), (max(q.x, 0.0) + max(q.y, 0.0) - rad) * 0.70710678);
-    if (isSquircle && rad > 0.0 && q.x > 0.0 && q.y > 0.0) return pow(pow(q.x, 2.6) + pow(q.y, 2.6), 1.0 / 2.6) - rad;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+    if (rad <= 0.001) return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+    vec2 m = max(q, 0.0);
+    if (isBevel) {
+        if (q.x > 0.0 && q.y > 0.0) return (m.x + m.y - rad) * 0.70710678;
+        return length(m) + min(max(q.x, q.y), 0.0) - rad;
+    }
+    if (isSquircle) {
+        if (q.x > 0.0 && q.y > 0.0) {
+            vec2 u = m / rad;
+            vec2 u2 = u * u;
+            return pow(u2.x * u2.x + u2.y * u2.y, 0.25) * rad + min(max(q.x, q.y), 0.0) - rad;
+        }
+        return length(m) + min(max(q.x, q.y), 0.0) - rad;
+    }
+    return length(m) + min(max(q.x, q.y), 0.0) - rad;
 }
 vec2 _etch_xform_inv(_EtchTransform xf, vec2 sp) {
     if (xf.isAxisAligned != 0u) return vec2(xf.InvH[0].x * sp.x + xf.InvH[0].w, xf.InvH[1].y * sp.y + xf.InvH[1].w);
@@ -193,12 +217,25 @@ float _etch_sd_rounded_box(float2 p, float2 b, float4 r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
 }
 float _etch_sd_rounded_box4_ext(float2 p, float2 b, float4 r, bool isSquircle, bool isBevel) {
-    float2 rx = (p.x > 0.0) ? r.yz : r.xw;
-    float rad = clamp((p.y > 0.0) ? rx.y : rx.x, 0.0, min(b.x, b.y));
+    float2 rx = (p.x >= 0.0) ? r.yz : r.xw;
+    float rad = clamp((p.y >= 0.0) ? rx.y : rx.x, 0.0, min(b.x, b.y));
     float2 q = abs(p) - b + rad;
-    if (isBevel && rad > 0.0) return max(max(q.x, q.y), (max(q.x, 0.0) + max(q.y, 0.0) - rad) * 0.70710678);
-    if (isSquircle && rad > 0.0 && q.x > 0.0 && q.y > 0.0) return pow(pow(q.x, 2.6) + pow(q.y, 2.6), 1.0 / 2.6) - rad;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+    if (rad <= 0.001) return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+    float2 m = max(q, 0.0);
+    if (isBevel) {
+        if (q.x > 0.0 && q.y > 0.0) return (m.x + m.y - rad) * 0.70710678;
+        return length(m) + min(max(q.x, q.y), 0.0) - rad;
+    }
+    if (isSquircle) {
+        if (q.x > 0.0 && q.y > 0.0) {
+            float2 u = m / rad;
+            float u2x = u.x * u.x, u2y = u.y * u.y;
+            float s = u2x * u2x + u2y * u2y;
+            return ((s > 0.0) ? pow(s, 0.25) : 0.0) * rad + min(max(q.x, q.y), 0.0) - rad;
+        }
+        return length(m) + min(max(q.x, q.y), 0.0) - rad;
+    }
+    return length(m) + min(max(q.x, q.y), 0.0) - rad;
 }
 float2 _etch_xform_inv(_EtchTransform xf, float2 sp) {
     if (xf.isAxisAligned != 0u) return float2(xf.InvH[0].x * sp.x + xf.InvH[0].w, xf.InvH[1].y * sp.y + xf.InvH[1].w);
@@ -265,7 +302,10 @@ func BuildPortableCustomMSL(desc MaterialDesc) string {
 	return portableMSLHeader + body + fmt.Sprintf(`
 fragment float4 _etch_custom_fs(CustomOut in [[stage_in]], texture2d<float> tex0 [[texture(0)]], texture2d<float> tex1 [[texture(1)]], texture2d<float> tex2 [[texture(2)]], texture2d<float> tex3 [[texture(3)]], sampler sampLinear [[sampler(0)]], sampler sampNearest [[sampler(1)]], const device _EtchTransform* _xforms [[buffer(1)]], const device _EtchClipNode* _clips [[buffer(2)]]) {
     float4 r = in.radii_px;
-    float cov = (r.x > 0.0f || r.y > 0.0f || r.z > 0.0f || r.w > 0.0f) ? clamp(0.5f - _etch_sd_rounded_box(in.local_px - in.size_px * 0.5f, in.size_px * 0.5f, r), 0.0f, 1.0f) : ((any(in.uv < 0.0f) || any(in.uv >= 1.0f)) ? 0.0f : 1.0f);
+    bool hasExt = (in.pflags & 24u) != 0u;
+    float cov = (r.x > 0.0f || r.y > 0.0f || r.z > 0.0f || r.w > 0.0f || hasExt)
+        ? clamp(0.5f - (hasExt ? _etch_sd_rounded_box4_ext(in.local_px - in.size_px * 0.5f, in.size_px * 0.5f, r, (in.pflags & 8u) != 0u, (in.pflags & 16u) != 0u) : _etch_sd_rounded_box(in.local_px - in.size_px * 0.5f, in.size_px * 0.5f, r)), 0.0f, 1.0f)
+        : ((any(in.uv < 0.0f) || any(in.uv >= 1.0f)) ? 0.0f : 1.0f);
     if (in.clipIdx >= 0) cov *= _etch_eval_clip_chain(in.screen_dip, in.clipIdx, in.scale, _clips, _xforms);
     if (cov <= 0.0f) discard_fragment();
     EtchFrag frag{in.uv, in.local_px, in.size_px, in.color, in.u0, in.u1, in.u2};
@@ -293,7 +333,10 @@ func BuildPortableCustomGLSL(desc MaterialDesc) string {
 }
 void main() {
     vec4 r = v_radii_px;
-    float cov = (r.x > 0.0 || r.y > 0.0 || r.z > 0.0 || r.w > 0.0) ? clamp(0.5 - _etch_sd_rounded_box(v_local_px - v_size_px * 0.5, v_size_px * 0.5, r), 0.0, 1.0) : ((any(lessThan(v_uv, vec2(0.0))) || any(greaterThanEqual(v_uv, vec2(1.0)))) ? 0.0 : 1.0);
+    bool hasExt = (v_pflags & 24u) != 0u;
+    float cov = (r.x > 0.0 || r.y > 0.0 || r.z > 0.0 || r.w > 0.0 || hasExt)
+        ? clamp(0.5 - (hasExt ? _etch_sd_rounded_box4_ext(v_local_px - v_size_px * 0.5, v_size_px * 0.5, r, (v_pflags & 8u) != 0u, (v_pflags & 16u) != 0u) : _etch_sd_rounded_box(v_local_px - v_size_px * 0.5, v_size_px * 0.5, r)), 0.0, 1.0)
+        : ((any(lessThan(v_uv, vec2(0.0))) || any(greaterThanEqual(v_uv, vec2(1.0)))) ? 0.0 : 1.0);
     if (v_clip_idx >= 0) cov *= _etch_eval_clip_chain(v_screen_dip, v_clip_idx, v_scale);
     if (cov <= 0.0) discard;
     EtchFrag frag = EtchFrag(v_uv, v_local_px, v_size_px, v_color, v_u0, v_u1, v_u2);
@@ -317,7 +360,10 @@ func BuildPortableCustomHLSL(desc MaterialDesc) string {
 	return portableHLSLHeader + body + fmt.Sprintf(`
 float4 _etch_custom_ps(CustomOut inp) : SV_Target {
     float4 r = inp.radii_px;
-    float cov = (r.x > 0.0 || r.y > 0.0 || r.z > 0.0 || r.w > 0.0) ? saturate(0.5 - _etch_sd_rounded_box(inp.local_px - inp.size_px * 0.5, inp.size_px * 0.5, r)) : ((any(inp.uv < 0.0) || any(inp.uv >= 1.0)) ? 0.0 : 1.0);
+    bool hasExt = (inp.pflags & 24u) != 0u;
+    float cov = (r.x > 0.0 || r.y > 0.0 || r.z > 0.0 || r.w > 0.0 || hasExt)
+        ? saturate(0.5 - (hasExt ? _etch_sd_rounded_box4_ext(inp.local_px - inp.size_px * 0.5, inp.size_px * 0.5, r, (inp.pflags & 8u) != 0u, (inp.pflags & 16u) != 0u) : _etch_sd_rounded_box(inp.local_px - inp.size_px * 0.5, inp.size_px * 0.5, r)))
+        : ((any(inp.uv < 0.0) || any(inp.uv >= 1.0)) ? 0.0 : 1.0);
     if (inp.clipIdx >= 0) cov *= _etch_eval_clip_chain(inp.screen_dip, inp.clipIdx, inp.scale);
     if (cov <= 0.0) discard;
     EtchFrag frag;

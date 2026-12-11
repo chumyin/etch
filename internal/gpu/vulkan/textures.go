@@ -69,6 +69,10 @@ func (d *Device) newImageView(img vkImage, vkFmt, aspect uint32) (vkImageView, b
 }
 
 func (d *Device) createTexture2D(w, h, vkFmt, usage uint32, _ vkComponentMapping) (vkTex, bool) {
+	return d.createTexture2DMem(w, h, vkFmt, usage, vkMemoryPropertyDeviceLocalBit, 0, true)
+}
+
+func (d *Device) createTexture2DMem(w, h, vkFmt, usage, reqMem, prefMem uint32, allowPool bool) (vkTex, bool) {
 	if maxDim := d.pdProps.Limits.MaxImageDimension2D; maxDim > 0 && (w > maxDim || h > maxDim) {
 		return vkTex{}, false
 	}
@@ -79,12 +83,15 @@ func (d *Device) createTexture2D(w, h, vkFmt, usage uint32, _ vkComponentMapping
 	}
 	var req vkMemoryRequirements
 	vkCall3(d.dp.getImageMemoryReqs, d.dev, uintptr(t.img), uintptr(unsafe.Pointer(&req)))
-	memIdx, _, ok := d.findMemoryType(req.MemoryTypeBits, vkMemoryPropertyDeviceLocalBit, 0)
+	memIdx, _, ok := d.findMemoryType(req.MemoryTypeBits, reqMem, prefMem)
+	if !ok {
+		memIdx, _, ok = d.findMemoryType(req.MemoryTypeBits, vkMemoryPropertyDeviceLocalBit, 0)
+	}
 	if !ok {
 		memIdx, _, ok = d.findMemoryType(req.MemoryTypeBits, 0, 0)
 	}
 	var bindOff uint64
-	if ok && req.Size <= vkImagePoolMaxSuballoc {
+	if ok && allowPool && req.Size <= vkImagePoolMaxSuballoc {
 		if pa, pok := d.imgPool.alloc(d, req, memIdx, false); pok {
 			t.poolAlloc, t.mem, bindOff = pa, pa.mem, pa.offset
 		}
@@ -386,25 +393,21 @@ func (s *vkUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint16, c
 			nxt.tex = s.importDMABuf(d, vkFmt)
 		}
 	case gpu.ExternalHandleSoftwareBuffer:
-		if d.Width > 0 && d.Height > 0 && len(d.CPUPixels) > 0 {
-			if d.Format == gpu.TexFormatNV12 {
-				ys, uvw, uvh := max(d.CPUStride, d.Width), (d.Width+1)/2, (d.Height+1)/2
-				if d.PlaneCount == 3 {
-					if uvs := max(d.CPUChromaStride, uvw); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= uvh*uvs*2 {
-						nxt.tex, _ = s.uploadNewTex2D(vkFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width)
-						nxt.texUV, _ = s.uploadNewTex2D(vkFormatR8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw)
-						nxt.texV, _ = s.uploadNewTex2D(vkFormatR8Unorm, uvw, uvh, d.CPUChroma[uvh*uvs:], uvs, uvw)
-					}
-				} else if uvs := max(d.CPUChromaStride, uvw*2); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= (uvh-1)*uvs+uvw*2 {
-					nxt.tex, _ = s.uploadNewTex2D(vkFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width)
-					nxt.texUV, _ = s.uploadNewTex2D(vkFormatR8G8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw*2)
-				}
-			} else if rb := d.Width * 4; len(d.CPUPixels) >= (d.Height-1)*max(d.CPUStride, rb)+rb {
-				nxt.tex, _ = s.uploadNewTex2D(vkFmt, d.Width, d.Height, d.CPUPixels, max(d.CPUStride, rb), rb)
+		if pl, ok := d.CPUPlanes(); ok {
+			switch d.Format {
+			case gpu.TexFormatI420:
+				nxt.tex, _ = s.uploadNewTex2D(vkFormatR8Unorm, d.Width, d.Height, d.CPUPixels, pl.YStride, d.Width)
+				nxt.texUV, _ = s.uploadNewTex2D(vkFormatR8Unorm, pl.ChromaW, pl.ChromaH, d.CPUChroma, pl.ChromaStride, pl.ChromaW)
+				nxt.texV, _ = s.uploadNewTex2D(vkFormatR8Unorm, pl.ChromaW, pl.ChromaH, d.CPUChromaV, pl.ChromaStride, pl.ChromaW)
+			case gpu.TexFormatNV12:
+				nxt.tex, _ = s.uploadNewTex2D(vkFormatR8Unorm, d.Width, d.Height, d.CPUPixels, pl.YStride, d.Width)
+				nxt.texUV, _ = s.uploadNewTex2D(vkFormatR8G8Unorm, pl.ChromaW, pl.ChromaH, d.CPUChroma, pl.ChromaStride, pl.ChromaW*2)
+			default:
+				nxt.tex, _ = s.uploadNewTex2D(vkFmt, d.Width, d.Height, d.CPUPixels, pl.YStride, d.Width*4)
 			}
 		}
 	}
-	if nxt.tex.view == 0 || (nxt.fmt == gpu.TexFormatNV12 && nxt.texUV.view == 0) {
+	if nxt.tex.view == 0 || (nxt.fmt.IsYCbCr() && nxt.texUV.view == 0) || (nxt.fmt == gpu.TexFormatI420 && nxt.texV.view == 0) {
 		s.destroyTexs(&nxt.tex, &nxt.texUV, &nxt.texV)
 		return gpuExtTex{}, false
 	}

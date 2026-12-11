@@ -186,22 +186,23 @@ func resolveInstanceProcs(inst vkInstance) instanceProcs {
 }
 
 type deviceProcs struct {
-	destroyDevice, deviceWaitIdle, getDeviceQueue, queueSubmit2                                          uintptr
-	createCommandPool, destroyCommandPool, resetCommandPool, allocateCommandBuffers                      uintptr
-	beginCommandBuffer, endCommandBuffer                                                                 uintptr
-	createBuffer, destroyBuffer, getBufferMemoryReqs, bindBufferMemory                                   uintptr
-	createImage, destroyImage, getImageMemoryReqs, bindImageMemory                                       uintptr
-	allocateMemory, freeMemory, mapMemory, unmapMemory                                                   uintptr
-	createImageView, destroyImageView, createSampler, destroySampler                                     uintptr
+	destroyDevice, deviceWaitIdle, getDeviceQueue, queueSubmit2                                              uintptr
+	createCommandPool, destroyCommandPool, resetCommandPool, allocateCommandBuffers                          uintptr
+	beginCommandBuffer, endCommandBuffer                                                                     uintptr
+	createBuffer, destroyBuffer, getBufferMemoryReqs, bindBufferMemory                                       uintptr
+	createImage, destroyImage, getImageMemoryReqs, bindImageMemory                                           uintptr
+	allocateMemory, freeMemory, mapMemory, unmapMemory                                                       uintptr
+	createImageView, destroyImageView, createSampler, destroySampler                                         uintptr
 	createShaderModule, destroyShaderModule, createPipelineCache, destroyPipelineCache, getPipelineCacheData uintptr
-	createDescriptorSetLayout, destroyDescriptorSetLayout, createDescriptorPool, destroyDescriptorPool   uintptr
-	allocateDescriptorSets, updateDescriptorSets, createPipelineLayout, destroyPipelineLayout            uintptr
-	createGraphicsPipelines, createComputePipelines, destroyPipeline                                     uintptr
-	createSemaphore, destroySemaphore, waitSemaphores, getSemaphoreCounterValue                          uintptr
-	cmdBeginRendering, cmdEndRendering, cmdBindPipeline, cmdSetViewport, cmdSetScissor                   uintptr
-	cmdBindDescriptorSets, cmdPushConstants, cmdDraw, cmdDrawIndirect, cmdDispatch, cmdClearAttachments  uintptr
-	cmdPipelineBarrier2, cmdCopyBuffer, cmdCopyBufferToImage, cmdCopyImageToBuffer, cmdCopyImage         uintptr
-	createSwapchainKHR, destroySwapchainKHR, getSwapchainImagesKHR, acquireNextImageKHR, queuePresentKHR uintptr
+	createDescriptorSetLayout, destroyDescriptorSetLayout, createDescriptorPool, destroyDescriptorPool       uintptr
+	allocateDescriptorSets, updateDescriptorSets, createPipelineLayout, destroyPipelineLayout                uintptr
+	createGraphicsPipelines, createComputePipelines, destroyPipeline                                         uintptr
+	createSemaphore, destroySemaphore, waitSemaphores, getSemaphoreCounterValue                              uintptr
+	cmdBeginRendering, cmdEndRendering, cmdBindPipeline, cmdSetViewport, cmdSetScissor                       uintptr
+	cmdSetRenderingAttachmentLocations, cmdSetRenderingInputAttachmentIndices                                uintptr
+	cmdBindDescriptorSets, cmdPushConstants, cmdDraw, cmdDrawIndirect, cmdDispatch, cmdClearAttachments      uintptr
+	cmdPipelineBarrier2, cmdCopyBuffer, cmdCopyBufferToImage, cmdCopyImageToBuffer, cmdCopyImage             uintptr
+	createSwapchainKHR, destroySwapchainKHR, getSwapchainImagesKHR, acquireNextImageKHR, queuePresentKHR     uintptr
 }
 
 func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
@@ -226,6 +227,7 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		p("vkCreateGraphicsPipelines\x00"), p("vkCreateComputePipelines\x00"), p("vkDestroyPipeline\x00"),
 		p("vkCreateSemaphore\x00"), p("vkDestroySemaphore\x00"), first("vkWaitSemaphores\x00", "vkWaitSemaphoresKHR\x00"), first("vkGetSemaphoreCounterValue\x00", "vkGetSemaphoreCounterValueKHR\x00"),
 		first("vkCmdBeginRendering\x00", "vkCmdBeginRenderingKHR\x00"), first("vkCmdEndRendering\x00", "vkCmdEndRenderingKHR\x00"), p("vkCmdBindPipeline\x00"), p("vkCmdSetViewport\x00"), p("vkCmdSetScissor\x00"),
+		first("vkCmdSetRenderingAttachmentLocationsKHR\x00", "vkCmdSetRenderingAttachmentLocations\x00"), first("vkCmdSetRenderingInputAttachmentIndicesKHR\x00", "vkCmdSetRenderingInputAttachmentIndices\x00"),
 		p("vkCmdBindDescriptorSets\x00"), p("vkCmdPushConstants\x00"), p("vkCmdDraw\x00"), p("vkCmdDrawIndirect\x00"), p("vkCmdDispatch\x00"), p("vkCmdClearAttachments\x00"),
 		first("vkCmdPipelineBarrier2\x00", "vkCmdPipelineBarrier2KHR\x00"), p("vkCmdCopyBuffer\x00"), p("vkCmdCopyBufferToImage\x00"), p("vkCmdCopyImageToBuffer\x00"), p("vkCmdCopyImage\x00"),
 		p("vkCreateSwapchainKHR\x00"), p("vkDestroySwapchainKHR\x00"), p("vkGetSwapchainImagesKHR\x00"), p("vkAcquireNextImageKHR\x00"), p("vkQueuePresentKHR\x00"),

@@ -18,9 +18,9 @@ func buildStripedProgressiveBackdropScene(w, h int, layerRect geom.RectF, blurRa
 			c = 1
 		}
 		sc.Items = append(sc.Items, scene.Item{
-			Geom:   [4]float32{float32(x), 0, stripeW, float32(h)},
-			Color0: [4]float32{c, c, c, 1},
-			Kind:   scene.PackItemKind(scene.KindRect, 0, 0),
+			Geom:    [4]float32{float32(x), 0, stripeW, float32(h)},
+			Color0:  [4]float32{c, c, c, 1},
+			Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
 			ClipIdx: scene.ClipNone,
 		})
 	}
@@ -77,9 +77,9 @@ func TestSoftwareProgressiveBackdropBlurDirectionsAndStartFrac(t *testing.T) {
 		if _, err := r.Render(sc, nil, gpu.Resources{}); err != nil {
 			t.Fatal(err)
 		}
-		topC := stripeContrastAtRow(r.Pixels(), W, 26)    // v ≈ 0.02 -> t ≈ 0.98 -> full blur
-		midC := stripeContrastAtRow(r.Pixels(), W, 74)    // v ≈ 0.50 -> t ≈ 0.50 -> medium blur
-		botC := stripeContrastAtRow(r.Pixels(), W, 121)   // v ≈ 0.97 -> t ≈ 0.03 -> sharp unblurred
+		topC := stripeContrastAtRow(r.Pixels(), W, 26)  // v ≈ 0.02 -> t ≈ 0.98 -> full blur
+		midC := stripeContrastAtRow(r.Pixels(), W, 74)  // v ≈ 0.50 -> t ≈ 0.50 -> medium blur
+		botC := stripeContrastAtRow(r.Pixels(), W, 121) // v ≈ 0.97 -> t ≈ 0.03 -> sharp unblurred
 		if topC > 40 {
 			t.Fatalf("expected strong blur near top (DirY=-1), got contrast=%d", topC)
 		}
@@ -119,9 +119,9 @@ func TestSoftwareProgressiveBackdropBlurDirectionsAndStartFrac(t *testing.T) {
 		if _, err := r.Render(sc, nil, gpu.Resources{}); err != nil {
 			t.Fatal(err)
 		}
-		topC := stripeContrastAtRow(r.Pixels(), W, 26)   // v ≈ 0.02 -> t ≈ 0.98 -> progFrac ≈ 0.96 -> full blur
-		midC := stripeContrastAtRow(r.Pixels(), W, 78)   // v ≈ 0.54 -> t ≈ 0.46 <= 0.5 -> progFrac = 0 -> sharp!
-		botC := stripeContrastAtRow(r.Pixels(), W, 121)  // v ≈ 0.97 -> t ≈ 0.03 <= 0.5 -> progFrac = 0 -> sharp!
+		topC := stripeContrastAtRow(r.Pixels(), W, 26)  // v ≈ 0.02 -> t ≈ 0.98 -> progFrac ≈ 0.96 -> full blur
+		midC := stripeContrastAtRow(r.Pixels(), W, 78)  // v ≈ 0.54 -> t ≈ 0.46 <= 0.5 -> progFrac = 0 -> sharp!
+		botC := stripeContrastAtRow(r.Pixels(), W, 121) // v ≈ 0.97 -> t ≈ 0.03 <= 0.5 -> progFrac = 0 -> sharp!
 		if topC > 40 {
 			t.Fatalf("expected strong blur near top with StartFrac=0.5, got contrast=%d", topC)
 		}

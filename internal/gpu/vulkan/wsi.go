@@ -16,19 +16,19 @@ type (
 		retireVal uint64
 	}
 	vkSwapchainState struct {
-		surface, swapchain                       vkSurfaceKHR
-		gen                                      uint64
-		format, colorSpace, presentMode          uint32
-		width, height, fallbackMode              uint32
-		canSample, canTransferSrc, surfaceProbed bool
-		chosenFormat                             vkSurfaceFormatKHR
-		supportedModes                           uint8
-		images                                   []vkImage
-		views                                    []vkImageView
-		layouts                                  []uint32
-		lastFrames                               []uint64
-		renderDoneSems                           []vkSemaphore
-		retired                                  []retiredSwapchain
+		surface, swapchain                                           vkSurfaceKHR
+		gen                                                          uint64
+		format, colorSpace, presentMode                              uint32
+		width, height, fallbackMode                                  uint32
+		canSample, canTransferSrc, canInputAttachment, surfaceProbed bool
+		chosenFormat                                                 vkSurfaceFormatKHR
+		supportedModes                                               uint8
+		images                                                       []vkImage
+		views                                                        []vkImageView
+		layouts                                                      []uint32
+		lastFrames                                                   []uint64
+		renderDoneSems                                               []vkSemaphore
+		retired                                                      []retiredSwapchain
 	}
 )
 
@@ -147,7 +147,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	if caps.MaxImageCount > 0 {
 		minImg = min(minImg, caps.MaxImageCount)
 	}
-	usage := uint32(vkImageUsageColorAttachmentBit) | (caps.SupportedUsageFlags & (vkImageUsageSampledBit | vkImageUsageTransferSrcBit | vkImageUsageTransferDstBit))
+	usage := uint32(vkImageUsageColorAttachmentBit) | (caps.SupportedUsageFlags & (vkImageUsageSampledBit | vkImageUsageTransferSrcBit | vkImageUsageTransferDstBit | vkImageUsageInputAttachmentBit))
 	compAlpha := uint32(vkCompositeAlphaOpaqueBitKHR)
 	if (!opaque || caps.SupportedCompositeAlpha&vkCompositeAlphaOpaqueBitKHR == 0) && caps.SupportedCompositeAlpha&vkCompositeAlphaPreMultipliedBitKHR != 0 {
 		compAlpha = vkCompositeAlphaPreMultipliedBitKHR
@@ -167,7 +167,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 		return d.vkErr("vkCreateSwapchainKHR", res)
 	}
 	s.swapchain, s.format, s.colorSpace, s.presentMode, s.width, s.height = newSC, chosen.Format, chosen.ColorSpace, pm, ext.Width, ext.Height
-	s.canSample, s.canTransferSrc = usage&vkImageUsageSampledBit != 0, usage&vkImageUsageTransferSrcBit != 0
+	s.canSample, s.canTransferSrc, s.canInputAttachment = usage&vkImageUsageSampledBit != 0, usage&vkImageUsageTransferSrcBit != 0, usage&vkImageUsageInputAttachmentBit != 0
 	s.gen++
 	imgs, res := vkEnum[vkImage](d.dp.getSwapchainImagesKHR, 4, d.dev, uintptr(newSC))
 	if res < 0 || len(imgs) == 0 {

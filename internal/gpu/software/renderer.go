@@ -74,12 +74,48 @@ func (t *renderTarget) clear(clearCol [4]float32, clearDepth bool) {
 	}
 }
 
+func (t *renderTarget) clearRects(clearCol [4]float32, clearDepth bool, rects []image.Rectangle) {
+	var cr, cg, cb, ca uint8
+	hasCol := clearCol != [4]float32{}
+	if hasCol {
+		cr, cg, cb, ca = toUint8(clearCol[0]), toUint8(clearCol[1]), toUint8(clearCol[2]), toUint8(clearCol[3])
+	}
+	tRect := t.rect()
+	for _, rc := range rects {
+		rc = rc.Intersect(tRect)
+		if rc.Empty() {
+			continue
+		}
+		x0, x1 := (rc.Min.X-t.originX)*4, (rc.Max.X-t.originX)*4
+		for py := rc.Min.Y; py < rc.Max.Y; py++ {
+			row := t.rowAt(py)[x0:x1]
+			if !hasCol {
+				clear(row)
+			} else {
+				for i := 0; i < len(row); i += 4 {
+					row[i+0], row[i+1], row[i+2], row[i+3] = cr, cg, cb, ca
+				}
+			}
+			if clearDepth {
+				dOff := (py-t.originY)*t.width + (rc.Min.X - t.originX)
+				dRow := t.depth[dOff : dOff+rc.Dx()]
+				for i := range dRow {
+					dRow[i] = 1.0
+				}
+			}
+		}
+	}
+}
+
 // Renderer is the deterministic CPU Reference Oracle implementing gpu.Renderer,
 // gpu.ReadbackRenderer, gpu.OffscreenTargetExporter, and gpu.ExportPassReader.
 type Renderer struct {
-	width, height int
-	scale         float32
-	hasRendered   bool
+	width, height  int
+	scale          float32
+	lastScale      float32
+	lastClearColor [4]float32
+	hasRendered    bool
+	partialDirty   bool
 
 	buf, customBack []byte
 	depthBuf        []float32
@@ -88,7 +124,8 @@ type Renderer struct {
 	layerStack      []int32
 	roiTargets      []int32
 	exportRTs       map[uint16]*renderTarget
-	itemsBuf        []scene.Item
+	activeDirtyBuf  []geom.RectF
+	dirtyPxRects    []image.Rectangle
 	blurTmp         []float32
 	blurKernel      []float32
 	compiler        gpu.RDGCompiler
@@ -174,7 +211,7 @@ func (r *Renderer) Present() error { return nil }
 // SetResidency releases transient scratch allocations under hidden or low-memory pressure.
 func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	if tier == gpu.ResidencyHidden || tier == gpu.ResidencyLowMemory {
-		r.blurTmp, r.blurKernel, r.customBack, r.targets, r.itemsBuf = nil, nil, nil, nil, nil
+		r.blurTmp, r.blurKernel, r.customBack, r.targets, r.activeDirtyBuf, r.dirtyPxRects = nil, nil, nil, nil, nil, nil
 	}
 }
 
@@ -238,6 +275,107 @@ func exportTargetDesc(rt *renderTarget) (gpu.ExternalTextureDesc, bool) {
 	}, true
 }
 
+func (r *Renderer) buildActiveDirty(sc *scene.GPUScene, scale float32, clearCol [4]float32) bool {
+	r.activeDirtyBuf = r.activeDirtyBuf[:0]
+	r.dirtyPxRects = r.dirtyPxRects[:0]
+	if !r.hasRendered || sc == nil || sc.FullPoolDirty || len(sc.DirtyRects) == 0 || scale != r.lastScale || clearCol != r.lastClearColor {
+		return false
+	}
+	r.activeDirtyBuf = append(r.activeDirtyBuf[:0], sc.DirtyRects...)
+	vpW, vpH := float64(r.width)/float64(scale), float64(r.height)/float64(scale)
+	for i := range sc.LayerOps {
+		op := sc.LayerOps[i]
+		if op.Kind == scene.LayerOpExport && !op.ExportOnly {
+			r.activeDirtyBuf = r.activeDirtyBuf[:0]
+			return false
+		}
+		pad := float64(op.EffectPad)
+		if op.BlurRadius > 0 {
+			pad = max(pad, math.Ceil(float64(op.BlurRadius)*3))
+		}
+		x0, y0 := max(op.Bounds.X-pad, 0), max(op.Bounds.Y-pad, 0)
+		x1, y1 := min(op.Bounds.X+op.Bounds.W+pad, vpW), min(op.Bounds.Y+op.Bounds.H+pad, vpH)
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		b := geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+		for j := range r.activeDirtyBuf {
+			dr := &r.activeDirtyBuf[j]
+			if dr.X < b.X+b.W && dr.X+dr.W > b.X && dr.Y < b.Y+b.H && dr.Y+dr.H > b.Y {
+				ux0, uy0 := min(dr.X, b.X), min(dr.Y, b.Y)
+				ux1, uy1 := max(dr.X+dr.W, b.X+b.W), max(dr.Y+dr.H, b.Y+b.H)
+				*dr = geom.RectF{X: ux0, Y: uy0, W: ux1 - ux0, H: uy1 - uy0}
+			}
+		}
+	}
+	for _, dr := range r.activeDirtyBuf {
+		px0 := max(int(math.Floor(dr.X*float64(scale))), 0)
+		py0 := max(int(math.Floor(dr.Y*float64(scale))), 0)
+		px1 := min(int(math.Ceil((dr.X+dr.W)*float64(scale))), r.width)
+		py1 := min(int(math.Ceil((dr.Y+dr.H)*float64(scale))), r.height)
+		if px1 > px0 && py1 > py0 {
+			r.dirtyPxRects = append(r.dirtyPxRects, image.Rect(px0, py0, px1, py1))
+		}
+	}
+	// Iteratively merge any overlapping pixel rects so partial-dirty passes never double-blend.
+	for merged := true; merged; {
+		merged = false
+		for i := 0; i < len(r.dirtyPxRects); i++ {
+			for j := i + 1; j < len(r.dirtyPxRects); {
+				if r.dirtyPxRects[i].Overlaps(r.dirtyPxRects[j]) {
+					r.dirtyPxRects[i] = r.dirtyPxRects[i].Union(r.dirtyPxRects[j])
+					last := len(r.dirtyPxRects) - 1
+					r.dirtyPxRects[j] = r.dirtyPxRects[last]
+					r.dirtyPxRects = r.dirtyPxRects[:last]
+					merged = true
+				} else {
+					j++
+				}
+			}
+		}
+	}
+	var areaPx int64
+	for _, rc := range r.dirtyPxRects {
+		areaPx += int64(rc.Dx()) * int64(rc.Dy())
+	}
+	if len(r.dirtyPxRects) == 0 || float64(areaPx) >= float64(r.width)*float64(r.height)*0.55 {
+		r.activeDirtyBuf = r.activeDirtyBuf[:0]
+		r.dirtyPxRects = r.dirtyPxRects[:0]
+		return false
+	}
+	return true
+}
+
+func (r *Renderer) intersectsDirty(tgt *renderTarget, bounds image.Rectangle) bool {
+	if bounds.Empty() {
+		return false
+	}
+	if !r.partialDirty || tgt != &r.mainTarget {
+		return true
+	}
+	for _, dr := range r.dirtyPxRects {
+		if bounds.Overlaps(dr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Renderer) forEachClippedRect(tgt *renderTarget, bounds image.Rectangle, fn func(sub image.Rectangle)) {
+	if bounds.Empty() {
+		return
+	}
+	if !r.partialDirty || tgt != &r.mainTarget {
+		fn(bounds)
+		return
+	}
+	for _, dr := range r.dirtyPxRects {
+		if sub := bounds.Intersect(dr); !sub.Empty() {
+			fn(sub)
+		}
+	}
+}
+
 // Render executes sc according to plan (compiling an RDGPlan automatically if plan is nil).
 func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources) (gpu.FrameStats, error) {
 	var stats gpu.FrameStats
@@ -260,9 +398,16 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	if sc != nil {
 		clearCol = sc.ClearColor
 	}
-	r.mainTarget.clear(clearCol, true)
+	r.partialDirty = r.buildActiveDirty(sc, scale, clearCol)
+	if r.partialDirty {
+		r.mainTarget.clearRects(clearCol, true, r.dirtyPxRects)
+	} else {
+		r.mainTarget.clear(clearCol, true)
+	}
 	if sc == nil {
-		r.hasRendered = true
+		r.hasRendered, r.lastScale, r.lastClearColor = true, scale, clearCol
+		r.partialDirty = false
+		stats.FullDamage, stats.DamageRects = true, 1
 		stats.EncodeNS = time.Since(t0).Nanoseconds()
 		return stats, nil
 	}
@@ -271,7 +416,13 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		plan = &r.fallbackPlan
 	}
 	r.executePlan(sc, plan, res, scale, &stats)
-	r.hasRendered, stats.FullDamage, stats.DamageRects = true, true, 1
+	r.hasRendered, r.lastScale, r.lastClearColor = true, scale, clearCol
+	if r.partialDirty {
+		stats.FullDamage, stats.DamageRects = false, uint32(len(r.dirtyPxRects))
+	} else {
+		stats.FullDamage, stats.DamageRects = true, 1
+	}
+	r.partialDirty = false
 	stats.EncodeNS = time.Since(t0).Nanoseconds()
 	return stats, nil
 }

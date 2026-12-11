@@ -13,13 +13,16 @@ import (
 )
 
 var shaderJobs = []struct{ src, out, def string }{
-	{"cull.comp", "cs_scatter_patch.spv", "-DENTRY_SCATTER_PATCH"},
 	{"cull.comp", "cs_cull.spv", "-DENTRY_CULL"},
 	{"cull.comp", "cs_cull_spans.spv", "-DENTRY_CULL_SPANS"},
 	{"cull.comp", "cs_cull_scatter.spv", "-DENTRY_CULL_SCATTER"},
 	{"earlyz.vert", "earlyz.vert.spv", ""}, {"earlyz.frag", "earlyz.frag.spv", ""},
 	{"unified.vert", "unified.vert.spv", ""}, {"unified.frag", "unified.frag.spv", ""},
 	{"layer.vert", "layer.vert.spv", ""}, {"layer.frag", "layer.frag.spv", ""},
+	{"layer_push.frag", "layer_push.frag.spv", ""},
+	{"layer_tbdr.frag", "layer_tbdr2.frag.spv", "-DTBDR_ATTS=2"},
+	{"layer_tbdr.frag", "layer_tbdr3.frag.spv", "-DTBDR_ATTS=3"},
+	{"layer_tbdr.frag", "layer_tbdr5.frag.spv", "-DTBDR_ATTS=5"},
 	{"blur.comp", "blur.comp.spv", ""}, {"custom.vert", "custom.vert.spv", ""},
 }
 

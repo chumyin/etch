@@ -189,10 +189,11 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		return stats, err
 	}
 	r.activeSlot, r.activeDS = slot, &r.dsSlots[r.curSlot]
-	r.activeDS.layer.used, r.activeDS.blur.used, r.activeDS.custom.used, r.activeDS.tex.used = 0, 0, 0, 0
+	r.activeDS.layer.used, r.activeDS.tbdrLayer.used, r.activeDS.blur.used, r.activeDS.custom.used, r.activeDS.tex.used = 0, 0, 0, 0, 0
 	r.nextTexIdx, r.nextMetaIdx, r.backdropCount = 0, 8, 0
 	r.frameBlurIdx, r.framePerGroupIdx = 0, 0
-	r.hasCustomItems, r.mainOpened, r.scratchCleared = false, false, false
+	r.hasCustomItems, r.mainOpened, r.mainOpen, r.scratchCleared = false, false, false, false
+	r.curTBDRTier, r.curTBDRNumAtts, r.curTBDRWriteSlot, r.curLayerDepth, r.tbdrNeedPrivate = -1, 1, 0, 0, false
 	r.store.beginFrame(slot.cmd, r.curSlot, completedVal, r.timelineVal.Load()+1)
 	whiteTex, zeroTex := r.store.ensureFallbacks()
 	if res.MaskAtlas != nil || res.ShapeAtlas != nil || res.ColorAtlas != nil {
@@ -237,15 +238,18 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		r.targetDst = make([]int32, nTargets)
 		r.blurTargetSlot = make([]int32, nTargets)
 		r.perGroupSlot = make([]int32, nTargets)
+		r.targetSlots = make([]uint8, nTargets)
 	} else {
 		r.targetPerGroup = r.targetPerGroup[:nTargets]
 		r.targetROI = r.targetROI[:nTargets]
 		r.targetDst = r.targetDst[:nTargets]
 		r.blurTargetSlot = r.blurTargetSlot[:nTargets]
 		r.perGroupSlot = r.perGroupSlot[:nTargets]
+		r.targetSlots = r.targetSlots[:nTargets]
 	}
 	clear(r.targetPerGroup)
 	clear(r.targetROI)
+	clear(r.targetSlots)
 	for i := range r.targetDst {
 		r.targetDst[i] = -1
 		r.blurTargetSlot[i] = -1
@@ -260,6 +264,41 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			if p.Kind == gpu.RDGPassMainRender {
 				r.targetROI[p.TargetIdx] = p.CopyROI
 				r.targetDst[p.TargetIdx] = p.DstTargetIdx
+			}
+		}
+	}
+	if caps := r.Caps(); plan.Mode == gpu.RDGLowerTBDRMemoryless && len(sc.LayerOps) > 0 && caps.HasLazilyAllocated && caps.MaxMemorylessDepth > 0 {
+		d, maxD := 0, 0
+		for i := range plan.Passes {
+			switch plan.Passes[i].Kind {
+			case gpu.RDGPassLayerPush:
+				d++
+				maxD = max(maxD, d)
+			case gpu.RDGPassLayerPop:
+				if d > 0 {
+					d--
+				}
+			case gpu.RDGPassComputeROIBlur, gpu.RDGPassExport, gpu.RDGPassScratchGroup:
+				if d > 0 {
+					r.tbdrNeedPrivate = true
+				}
+			case gpu.RDGPassMainRender:
+				if tIdx := plan.Passes[i].TargetIdx; tIdx >= 0 && int(tIdx) < nTargets && !plan.Targets[tIdx].Memoryless && d > 0 {
+					r.tbdrNeedPrivate = true
+				}
+				if r.hasCustomItems && d > 0 {
+					r.tbdrNeedPrivate = true
+				}
+			}
+		}
+		if maxD > 0 && maxD <= min(int(caps.MaxMemorylessDepth), 4) {
+			tier := [5]int{-1, 0, 1, 2, 2}[min(maxD, 4)]
+			if _, err = r.dev.ensureTBDRTier(psos, r.colorFmt, tier); err != nil {
+				return stats, err
+			}
+			if r.ensureTBDRTexs(tbdrTierSpec[tier].extraAtts, r.tbdrNeedPrivate) {
+				r.curTBDRTier = tier
+				r.curTBDRNumAtts = tbdrTierSpec[tier].numAtts
 			}
 		}
 	}
@@ -279,12 +318,6 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		p := &plan.Passes[i]
 		hasTgt := p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets
 		switch p.Kind {
-		case gpu.RDGPassScatterPatch:
-			if nPat := uint32(len(sc.Patches)); nPat > 0 {
-				u := baseU
-				u.PatchCount = nPat
-				r.dispatchCull(slot, curTexDS, r.dev.psoScatterPatch, (nPat+63)/64, u, vkPipelineStage2ComputeShaderBit|vkPipelineStage2VertexShaderBit|vkPipelineStage2FragmentShaderBit, vkAccess2ShaderStorageReadBit)
-			}
 		case gpu.RDGPassGPUCull:
 			if !useCPU && nItems > 0 {
 				gx := max(baseU.ChunkCount, 1)
@@ -295,14 +328,18 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		case gpu.RDGPassComputeROIBlur:
 			needMain := false
 			for j := i; j < len(plan.Passes) && plan.Passes[j].Kind == gpu.RDGPassComputeROIBlur; j++ {
-				if plan.Passes[j].SecondaryTargetIdx < 0 {
+				sec := plan.Passes[j].SecondaryTargetIdx
+				if sec < 0 || (int(sec) < nTargets && plan.Targets[sec].Memoryless) {
 					needMain = true
 					break
 				}
 			}
 			if needMain {
-				r.openMainTarget(mainTex, sc, partialDirty, &stats, true)
+				r.ensureMainTarget(mainTex, sc, partialDirty, &stats)
+				r.closeMainTarget()
 				r.transitionTex(mainTex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2ComputeShaderBit, vkAccess2ShaderSampledReadBit)
+			} else {
+				r.closeMainTarget()
 			}
 			for ; i < len(plan.Passes) && plan.Passes[i].Kind == gpu.RDGPassComputeROIBlur; i++ {
 				if bp := &plan.Passes[i]; bp.TargetIdx >= 0 && int(bp.TargetIdx) < nTargets && plan.Targets[bp.TargetIdx].Width > 0 && plan.Targets[bp.TargetIdx].Height > 0 {
@@ -314,12 +351,21 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			curTexDS = r.updateSceneTexDescriptorSet(whiteTex, zeroTex)
 		case gpu.RDGPassExport:
 			if hasTgt && plan.Targets[p.TargetIdx].ExportID != 0 && plan.Targets[p.TargetIdx].Width > 0 && plan.Targets[p.TargetIdx].Height > 0 {
+				r.closeMainTarget()
 				r.encodeExportPass(mainTex, p, plan.Targets[p.TargetIdx], sc, slot, psos, curTexDS, baseU, useCPU, partialDirty, &stats, res)
 			}
+		case gpu.RDGPassLayerPush, gpu.RDGPassLayerPop:
+			r.encodeTBDRLayerOp(mainTex, p, sc, plan, psos, scale, partialDirty, &stats)
 		case gpu.RDGPassScratchGroup:
-			r.encodeScratchGroupPop(mainTex, p, sc, plan, psos, scale, seq, &stats)
+			if r.curTBDRTier >= 0 && (p.DstTargetIdx < 0 || (int(p.DstTargetIdx) < nTargets && plan.Targets[p.DstTargetIdx].Memoryless)) {
+				r.encodeTBDRScratchPop(mainTex, p, sc, plan, psos, scale, seq, partialDirty, &stats)
+			} else {
+				r.closeMainTarget()
+				r.encodeScratchGroupPop(mainTex, p, sc, plan, psos, scale, seq, &stats)
+			}
 		case gpu.RDGPassMainRender:
-			if hasTgt {
+			if hasTgt && !plan.Targets[p.TargetIdx].Memoryless {
+				r.closeMainTarget()
 				if r.targetPerGroup[p.TargetIdx] {
 					td := plan.Targets[p.TargetIdx]
 					if rt := r.allocPerGroupTex(p.TargetIdx, int(max(td.Width, 1)), int(max(td.Height, 1)), seq); rt != nil && rt.img != 0 {
@@ -330,14 +376,25 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				}
 				continue
 			}
-			r.openMainTarget(mainTex, sc, partialDirty, &stats, false)
+			r.ensureMainTarget(mainTex, sc, partialDirty, &stats)
+			uniPSO, ezPSO, activeSlot := psos.unified, psos.earlyZ, 0
+			if r.curTBDRTier >= 0 {
+				if hasTgt {
+					activeSlot = int(r.slotAt(p.TargetIdx, uint32(min(r.curLayerDepth, r.curTBDRNumAtts-1))))
+				}
+				t := &psos.tbdr[r.curTBDRTier]
+				uniPSO, ezPSO = t.unified[activeSlot], t.earlyZ[activeSlot]
+				r.setTBDRWriteSlot(slot.cmd, activeSlot)
+			}
 			u := baseU
 			u.BackdropCount = r.backdropCount
-			r.encodeSpanRange(mainTex, nil, mainTex, sc, useCPU, p, slot, psos.unified, psos.earlyZ, curTexDS, u, true, partialDirty, &stats, res)
-			vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
+			r.encodeSpanRange(mainTex, nil, mainTex, sc, useCPU, p, slot, uniPSO, ezPSO, curTexDS, u, true, partialDirty && activeSlot == 0, r.curTBDRNumAtts, activeSlot, &stats, res)
 		}
 	}
-	r.openMainTarget(mainTex, sc, partialDirty, &stats, true)
+	if !r.mainOpened {
+		r.ensureMainTarget(mainTex, sc, partialDirty, &stats)
+	}
+	r.closeMainTarget()
 	if r.isOffscreen {
 		r.transitionTex(mainTex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
 	} else {
@@ -429,7 +486,23 @@ func (r *Renderer) transitionTex(t *vkTex, newLayout uint32, dstStage, dstAccess
 		return
 	}
 	src := [2]vkFlags64{vkPipelineStage2BottomOfPipeBit, vkAccess2None}
-	if int(t.layout) < len(layoutSync) && layoutSync[t.layout][0] != 0 {
+	if t.layout == vkImageLayoutRenderingLocalRead {
+		src = [2]vkFlags64{vkPipelineStage2ColorAttOutputBit | vkPipelineStage2FragmentShaderBit, vkAccess2ColorAttachmentReadBit | vkAccess2ColorAttachmentWriteBit | vkAccess2InputAttachmentReadBit}
+	} else if int(t.layout) < len(layoutSync) && layoutSync[t.layout][0] != 0 {
+		src = layoutSync[t.layout]
+	}
+	cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, r.activeSlot.cmd, t.img, vkImageAspectColorBit, t.layout, newLayout, src[0], src[1], dstStage, dstAccess)
+	t.layout = newLayout
+}
+
+func (r *Renderer) barrierTexLayout(t *vkTex, newLayout uint32, dstStage, dstAccess vkFlags64) {
+	if t == nil || t.img == 0 {
+		return
+	}
+	src := [2]vkFlags64{vkPipelineStage2BottomOfPipeBit, vkAccess2None}
+	if t.layout == vkImageLayoutRenderingLocalRead {
+		src = [2]vkFlags64{vkPipelineStage2ColorAttOutputBit | vkPipelineStage2FragmentShaderBit, vkAccess2ColorAttachmentReadBit | vkAccess2ColorAttachmentWriteBit | vkAccess2InputAttachmentReadBit}
+	} else if int(t.layout) < len(layoutSync) && layoutSync[t.layout][0] != 0 {
 		src = layoutSync[t.layout]
 	}
 	cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, r.activeSlot.cmd, t.img, vkImageAspectColorBit, t.layout, newLayout, src[0], src[1], dstStage, dstAccess)
@@ -467,8 +540,72 @@ func (r *Renderer) openDynamicRender(t, depth *vkTex, loadOp, depthLoadOp uint32
 	r.setScissor(cmd, 0, 0, uint32(w), uint32(h))
 }
 
-func (r *Renderer) openMainTarget(mainTex *vkTex, sc *scene.GPUScene, partialDirty bool, stats *gpu.FrameStats, endImmediately bool) {
-	if endImmediately && r.mainOpened {
+func (r *Renderer) ensureTBDRTexs(extraAtts int, needPrivate bool) bool {
+	if extraAtts <= 0 || extraAtts > len(r.tbdrTex) {
+		return false
+	}
+	usage := uint32(vkImageUsageColorAttachmentBit | vkImageUsageInputAttachmentBit | vkImageUsageTransientAttachmentBit)
+	reqMem := uint32(vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyLazilyAllocatedBit)
+	if needPrivate {
+		usage = vkImageUsageColorAttachmentBit | vkImageUsageInputAttachmentBit | vkImageUsageSampledBit
+		reqMem = vkMemoryPropertyDeviceLocalBit
+	}
+	if r.tbdrPrivate != needPrivate {
+		for i := range r.tbdrTex {
+			r.retireTex(r.tbdrTex[i])
+			r.tbdrTex[i] = vkTex{}
+		}
+		r.tbdrPrivate = needPrivate
+	}
+	for i := range extraAtts {
+		t := &r.tbdrTex[i]
+		if t.img != 0 && t.w == r.width && t.h == r.height && t.fmt == r.colorFmt {
+			continue
+		}
+		r.retireTex(*t)
+		var ok bool
+		if *t, ok = r.dev.createTexture2DMem(uint32(r.width), uint32(r.height), r.colorFmt, usage, reqMem, 0, false); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Renderer) slotAt(idx int32, fb uint32) uint32 {
+	if idx >= 0 && int(idx) < len(r.targetSlots) && r.targetSlots[idx] != 0 {
+		return uint32(r.targetSlots[idx])
+	}
+	return fb
+}
+
+func (r *Renderer) setTBDRWriteSlot(cmd vkCommandBuffer, activeSlot int) {
+	if r.curTBDRTier < 0 || r.curTBDRWriteSlot == activeSlot {
+		return
+	}
+	for i := range r.curTBDRNumAtts {
+		r.sc.attLocs[i] = vkAttachmentUnused
+	}
+	r.sc.attLocs[activeSlot] = 0
+	r.sc.attLocInfo = vkRenderingAttachmentLocationInfo{SType: vkStructureTypeRenderingAttachmentLocationInfo, ColorAttachmentCount: uint32(r.curTBDRNumAtts), PColorAttachmentLocations: &r.sc.attLocs[0]}
+	vkCall2(r.dev.dp.cmdSetRenderingAttachmentLocations, cmd, uintptr(unsafe.Pointer(&r.sc.attLocInfo)))
+	r.curTBDRWriteSlot = activeSlot
+}
+
+func (r *Renderer) emitTBDRSelfBarrier(cmd vkCommandBuffer, srcStage, srcAccess, dstStage, dstAccess vkFlags64) {
+	r.sc.memBar = vkMemoryBarrier2{vkStructureTypeMemoryBarrier2, 0, srcStage, srcAccess, dstStage, dstAccess}
+	r.sc.dep = vkDependencyInfo{vkStructureTypeDependencyInfo, 0, u64(vkDependencyByRegionBit, 1), uint64(uintptr(unsafe.Pointer(&r.sc.memBar)))}
+	vkCall2(r.dev.dp.cmdPipelineBarrier2, cmd, uintptr(unsafe.Pointer(&r.sc.dep)))
+}
+
+func (r *Renderer) closeMainTarget() {
+	if r.mainOpen {
+		vkCall1(r.dev.dp.cmdEndRendering, r.activeSlot.cmd)
+		r.mainOpen = false
+	}
+}
+
+func (r *Renderer) ensureMainTarget(mainTex *vkTex, sc *scene.GPUScene, partialDirty bool, stats *gpu.FrameStats) {
+	if r.mainOpen {
 		return
 	}
 	if r.depthTex.img == 0 || r.depthTex.w != r.width || r.depthTex.h != r.height {
@@ -483,8 +620,43 @@ func (r *Renderer) openMainTarget(mainTex *vkTex, sc *scene.GPUScene, partialDir
 			loadOp = vkAttachmentLoadOpClear
 		}
 	}
-	r.openDynamicRender(mainTex, &r.depthTex, loadOp, depthLoadOp, sc.ClearColor, r.width, r.height)
+	if r.curTBDRTier < 0 {
+		r.openDynamicRender(mainTex, &r.depthTex, loadOp, depthLoadOp, sc.ClearColor, r.width, r.height)
+	} else {
+		cmd := r.activeSlot.cmd
+		localStage := vkFlags64(vkPipelineStage2ColorAttOutputBit | vkPipelineStage2FragmentShaderBit)
+		localAcc := vkFlags64(vkAccess2ColorAttachmentReadBit | vkAccess2ColorAttachmentWriteBit | vkAccess2InputAttachmentReadBit)
+		r.barrierTexLayout(mainTex, vkImageLayoutRenderingLocalRead, localStage, localAcc)
+		r.sc.cAtts[0] = vkRenderingAttachmentInfo{vkStructureTypeRenderingAttachmentInfo, 0, mainTex.view, vkImageLayoutRenderingLocalRead, 0, u64(0, loadOp), vkAttachmentStoreOpStore}
+		*(*[4]float32)(unsafe.Add(unsafe.Pointer(&r.sc.cAtts[0]), 52)) = sc.ClearColor
+		memLoad, memStore := uint32(vkAttachmentLoadOpDontCare), uint32(vkAttachmentStoreOpDontCare)
+		if r.tbdrNeedPrivate {
+			memStore = vkAttachmentStoreOpStore
+			if !firstOpen {
+				memLoad = vkAttachmentLoadOpLoad
+			}
+		}
+		for k := 1; k < r.curTBDRNumAtts; k++ {
+			t := &r.tbdrTex[k-1]
+			r.barrierTexLayout(t, vkImageLayoutRenderingLocalRead, localStage, localAcc)
+			r.sc.cAtts[k] = vkRenderingAttachmentInfo{vkStructureTypeRenderingAttachmentInfo, 0, t.view, vkImageLayoutRenderingLocalRead, 0, u64(0, memLoad), uint64(memStore)}
+		}
+		cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, cmd, r.depthTex.img, vkImageAspectDepthBit, r.depthTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
+			vkPipelineStage2EarlyFragmentTestsBit|vkPipelineStage2LateFragmentTestsBit, vkAccess2DepthStencilAttWriteBit, vkPipelineStage2EarlyFragmentTestsBit|vkPipelineStage2LateFragmentTestsBit, vkAccess2DepthStencilAttReadBit|vkAccess2DepthStencilAttWriteBit)
+		r.depthTex.layout = vkImageLayoutDepthStencilAttachmentOptimal
+		r.sc.dAtt = vkRenderingAttachmentInfo{vkStructureTypeRenderingAttachmentInfo, 0, r.depthTex.view, vkImageLayoutDepthStencilAttachmentOptimal, 0, u64(0, depthLoadOp), vkAttachmentStoreOpStore | (uint64(math.Float32bits(1)) << 32)}
+		r.sc.ri = vkRenderingInfo{SType: vkStructureTypeRenderingInfo, RenderArea: vkRect2D{Extent: vkExtent2D{uint32(r.width), uint32(r.height)}}, LayerCount: 1, ColorAttachmentCount: uint32(r.curTBDRNumAtts), PColorAttachments: &r.sc.cAtts[0], PDepthAttachment: &r.sc.dAtt}
+		vkCall2(r.dev.dp.cmdBeginRendering, cmd, uintptr(unsafe.Pointer(&r.sc.ri)))
+		r.sc.vp = vkViewport{Width: float32(r.width), Height: float32(r.height), MaxDepth: 1.0}
+		vkCall4(r.dev.dp.cmdSetViewport, cmd, 0, 1, uintptr(unsafe.Pointer(&r.sc.vp)))
+		r.setScissor(cmd, 0, 0, uint32(r.width), uint32(r.height))
+		r.curTBDRWriteSlot = -1
+	}
+	r.mainOpen = true
 	if firstOpen && partialDirty && len(r.dirtyPxRects) > 0 {
+		if r.curTBDRTier >= 0 {
+			r.setTBDRWriteSlot(r.activeSlot.cmd, 0)
+		}
 		r.clearRects = r.clearRects[:0]
 		for _, dr := range r.dirtyPxRects {
 			r.clearRects = append(r.clearRects, vkClearRect{dr, 0, 1})
@@ -496,15 +668,197 @@ func (r *Renderer) openMainTarget(mainTex *vkTex, sc *scene.GPUScene, partialDir
 			stats.Draws++
 		}
 	}
-	if endImmediately {
-		vkCall1(r.dev.dp.cmdEndRendering, r.activeSlot.cmd)
+}
+
+func (r *Renderer) writeTBDRLayerDS(mainTex *vkTex, srcView, maskView vkImageView) (vkDescriptorSet, error) {
+	ds, err := r.allocDSChunkEx(r.activeDS, &r.activeDS.tbdrLayer, r.dev.dslLayerTBDR, 16, 2, 0, 1, 5)
+	if err != nil {
+		return 0, err
 	}
+	for i := range 5 {
+		v := mainTex.view
+		if i > 0 && i < r.curTBDRNumAtts && r.tbdrTex[i-1].view != 0 {
+			v = r.tbdrTex[i-1].view
+		}
+		r.scImgInfos[i] = vkDescriptorImageInfo{ImageView: v, ImageLayout: vkImageLayoutRenderingLocalRead}
+		r.scWrites[i] = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, ds, u64(uint32(i), 0), u64(1, vkDescriptorTypeInputAttachment), uint64(uintptr(unsafe.Pointer(&r.scImgInfos[i])))}
+	}
+	r.scImgInfos[5] = vkDescriptorImageInfo{ImageView: srcView, ImageLayout: vkImageLayoutShaderReadOnlyOptimal}
+	r.scWrites[5] = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, ds, u64(5, 0), u64(1, vkDescriptorTypeSampledImage), uint64(uintptr(unsafe.Pointer(&r.scImgInfos[5])))}
+	r.scImgInfos[6] = vkDescriptorImageInfo{ImageView: maskView, ImageLayout: vkImageLayoutShaderReadOnlyOptimal}
+	r.scWrites[6] = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, ds, u64(6, 0), u64(1, vkDescriptorTypeSampledImage), uint64(uintptr(unsafe.Pointer(&r.scImgInfos[6])))}
+	vkCall5(r.dev.dp.updateDescriptorSets, r.dev.dev, 7, uintptr(unsafe.Pointer(&r.scWrites[0])), 0, 0)
+	return ds, nil
+}
+
+func (r *Renderer) encodeTBDRLayerOp(mainTex *vkTex, p *gpu.RDGPass, sc *scene.GPUScene, plan *gpu.RDGPlan, psos *corePSOs, scale float32, partialDirty bool, stats *gpu.FrameStats) {
+	if r.curTBDRTier < 0 {
+		return
+	}
+	alpha, cf, isMask := float32(1), [4]float32{}, false
+	if p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) {
+		op := sc.LayerOps[p.LayerOpIdx]
+		alpha, cf, isMask = min(max(op.Opacity, 0), 1), op.ColorFilter, op.Kind == scene.LayerOpMaskBegin
+	}
+	cmd := r.activeSlot.cmd
+	_, zt := r.store.ensureFallbacks()
+	if p.Kind == gpu.RDGPassLayerPush {
+		r.ensureMainTarget(mainTex, sc, partialDirty, stats)
+		r.curLayerDepth++
+		ds := min(r.curLayerDepth, r.curTBDRNumAtts-1)
+		if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSlots) {
+			r.targetSlots[p.TargetIdx] = uint8(ds)
+		}
+		ox, oy := max(int(math.Floor(p.CopyROI.X*float64(scale))), 0), max(int(math.Floor(p.CopyROI.Y*float64(scale))), 0)
+		cw := min(max(int(math.Ceil(p.CopyROI.W*float64(scale))), 1), mainTex.w-ox)
+		ch := min(max(int(math.Ceil(p.CopyROI.H*float64(scale))), 1), mainTex.h-oy)
+		if cw <= 0 || ch <= 0 {
+			return
+		}
+		r.emitTBDRSelfBarrier(cmd, vkPipelineStage2FragmentShaderBit|vkPipelineStage2ColorAttOutputBit, vkAccess2InputAttachmentReadBit|vkAccess2ColorAttachmentWriteBit, vkPipelineStage2ColorAttOutputBit, vkAccess2ColorAttachmentReadBit|vkAccess2ColorAttachmentWriteBit)
+		tbdrDS, err := r.writeTBDRLayerDS(mainTex, zt.view, zt.view)
+		if err != nil {
+			return
+		}
+		r.setTBDRWriteSlot(cmd, ds)
+		r.setScissor(cmd, int32(ox), int32(oy), uint32(cw), uint32(ch))
+		r.sc.sets[0] = tbdrDS
+		r.sc.gop = groupOpUniformsGPU{Rect: [4]float32{float32(ox), float32(oy), float32(cw), float32(ch)}, VPW: float32(mainTex.w), VPH: float32(mainTex.h)}
+		r.bindAndPush(cmd, vkPipelineBindPointGraphics, r.dev.plLayerTBDR, psos.tbdr[r.curTBDRTier].push[ds], 1, vkShaderStageVertexBit|vkShaderStageFragmentBit, unsafe.Pointer(&r.sc.gop), unsafe.Sizeof(r.sc.gop))
+		vkCall5NoPtr(r.dev.dp.cmdDraw, cmd, 4, 1, 0, 0)
+		r.setScissor(cmd, 0, 0, uint32(r.width), uint32(r.height))
+		stats.Draws++
+		return
+	}
+	if p.Kind == gpu.RDGPassLayerPop && r.curLayerDepth > 0 {
+		r.curLayerDepth--
+	}
+	if isMask {
+		return
+	}
+	r.ensureMainTarget(mainTex, sc, partialDirty, stats)
+	ox, oy := max(int(math.Floor(p.CopyROI.X*float64(scale))), 0), max(int(math.Floor(p.CopyROI.Y*float64(scale))), 0)
+	cw := min(max(int(math.Ceil(p.CopyROI.W*float64(scale))), 1), mainTex.w-ox)
+	ch := min(max(int(math.Ceil(p.CopyROI.H*float64(scale))), 1), mainTex.h-oy)
+	if cw <= 0 || ch <= 0 {
+		return
+	}
+	dstSlot := uint32(0)
+	if p.DstTargetIdx >= 0 && int(p.DstTargetIdx) < len(plan.Targets) && plan.Targets[p.DstTargetIdx].Memoryless {
+		dstSlot = r.slotAt(p.DstTargetIdx, uint32(min(r.curLayerDepth, r.curTBDRNumAtts-1)))
+	}
+	srcSlot := r.slotAt(p.TargetIdx, uint32(min(r.curLayerDepth+1, r.curTBDRNumAtts-1)))
+	var maskSlot uint32
+	if p.Mask != scene.MaskNone {
+		maskSlot = r.slotAt(p.SecondaryTargetIdx, 0)
+	}
+	r.emitTBDRSelfBarrier(cmd, vkPipelineStage2ColorAttOutputBit, vkAccess2ColorAttachmentWriteBit, vkPipelineStage2FragmentShaderBit|vkPipelineStage2ColorAttOutputBit, vkAccess2InputAttachmentReadBit|vkAccess2ColorAttachmentReadBit|vkAccess2ColorAttachmentWriteBit)
+	tbdrDS, err := r.writeTBDRLayerDS(mainTex, zt.view, zt.view)
+	if err != nil {
+		return
+	}
+	r.setTBDRWriteSlot(cmd, int(dstSlot))
+	r.setScissor(cmd, int32(ox), int32(oy), uint32(cw), uint32(ch))
+	r.sc.sets[0] = tbdrDS
+	r.sc.gop = groupOpUniformsGPU{
+		Rect:        [4]float32{float32(ox), float32(oy), float32(cw), float32(ch)},
+		ColorFilter: cf,
+		VPW:         float32(mainTex.w), VPH: float32(mainTex.h), Alpha: alpha,
+		BlendMode: uint32(p.Blend), MaskMode: uint32(p.Mask),
+		DstOffX: dstSlot, DstOffY: srcSlot, PadU: maskSlot,
+	}
+	r.bindAndPush(cmd, vkPipelineBindPointGraphics, r.dev.plLayerTBDR, psos.tbdr[r.curTBDRTier].pop[dstSlot], 1, vkShaderStageVertexBit|vkShaderStageFragmentBit, unsafe.Pointer(&r.sc.gop), unsafe.Sizeof(r.sc.gop))
+	vkCall5NoPtr(r.dev.dp.cmdDraw, cmd, 4, 1, 0, 0)
+	r.setScissor(cmd, 0, 0, uint32(r.width), uint32(r.height))
+	stats.Draws++
+}
+
+func (r *Renderer) encodeTBDRScratchPop(mainTex *vkTex, p *gpu.RDGPass, sc *scene.GPUScene, plan *gpu.RDGPlan, psos *corePSOs, scale float32, seq uint64, partialDirty bool, stats *gpu.FrameStats) {
+	alpha, cf := float32(1), [4]float32{}
+	if p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) {
+		if op := sc.LayerOps[p.LayerOpIdx]; op.Kind == scene.LayerOpMaskBegin {
+			return
+		} else {
+			alpha, cf = min(max(op.Opacity, 0), 1), op.ColorFilter
+		}
+	}
+	var srcTex *vkTex
+	atlasRect := p.AtlasSlotRect
+	if bt := r.blurTexForTarget(p.TargetIdx, seq); bt != nil {
+		vw, vh := bt.validW, bt.validH
+		if vw <= 0 || vh <= 0 {
+			vw, vh = bt.w, bt.h
+		}
+		srcTex, atlasRect = bt, geom.RectF{W: float64(vw), H: float64(vh)}
+	} else if rt := r.perGroupTexForTarget(p.TargetIdx, seq); p.UseScissoredPerGroup && rt != nil {
+		vw, vh := rt.validW, rt.validH
+		if vw <= 0 || vh <= 0 {
+			vw, vh = int(plan.Targets[p.TargetIdx].Width), int(plan.Targets[p.TargetIdx].Height)
+		}
+		srcTex, atlasRect = rt, geom.RectF{W: float64(vw), H: float64(vh)}
+	} else {
+		srcTex = &r.scratchTex
+	}
+	if srcTex == nil || srcTex.img == 0 {
+		return
+	}
+	_, zt := r.store.ensureFallbacks()
+	maskTex, maskRect := &zt, p.MaskSlotRect
+	if p.Mask != scene.MaskNone && p.SecondaryTargetIdx >= 0 {
+		if mt := r.perGroupTexForTarget(p.SecondaryTargetIdx, seq); int(p.SecondaryTargetIdx) < len(r.targetPerGroup) && r.targetPerGroup[p.SecondaryTargetIdx] && mt != nil {
+			vw, vh := mt.validW, mt.validH
+			if vw <= 0 || vh <= 0 {
+				vw, vh = int(plan.Targets[p.SecondaryTargetIdx].Width), int(plan.Targets[p.SecondaryTargetIdx].Height)
+			}
+			maskTex, maskRect = mt, geom.RectF{W: float64(vw), H: float64(vh)}
+		} else if r.scratchTex.img != 0 {
+			maskTex = &r.scratchTex
+		}
+	}
+	if srcTex.layout != vkImageLayoutShaderReadOnlyOptimal || (maskTex != &zt && maskTex.layout != vkImageLayoutShaderReadOnlyOptimal) {
+		r.closeMainTarget()
+		r.transitionTex(srcTex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
+		if maskTex != &zt {
+			r.transitionTex(maskTex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
+		}
+	}
+	r.ensureMainTarget(mainTex, sc, partialDirty, stats)
+	dstOffPxX, dstOffPxY := p.CopyROI.X*float64(scale), p.CopyROI.Y*float64(scale)
+	roiPxW, roiPxH := max(int(math.Ceil(p.CopyROI.W*float64(scale))), 1), max(int(math.Ceil(p.CopyROI.H*float64(scale))), 1)
+	ox, oy := max(int(math.Floor(dstOffPxX)), 0), max(int(math.Floor(dstOffPxY)), 0)
+	cw, ch := min(roiPxW, mainTex.w-ox), min(roiPxH, mainTex.h-oy)
+	if cw <= 0 || ch <= 0 {
+		return
+	}
+	dstSlot := uint32(0)
+	if p.DstTargetIdx >= 0 && int(p.DstTargetIdx) < len(plan.Targets) && plan.Targets[p.DstTargetIdx].Memoryless {
+		dstSlot = r.slotAt(p.DstTargetIdx, uint32(min(r.curLayerDepth, r.curTBDRNumAtts-1)))
+	}
+	cmd := r.activeSlot.cmd
+	r.emitTBDRSelfBarrier(cmd, vkPipelineStage2ColorAttOutputBit, vkAccess2ColorAttachmentWriteBit, vkPipelineStage2FragmentShaderBit|vkPipelineStage2ColorAttOutputBit, vkAccess2InputAttachmentReadBit|vkAccess2ColorAttachmentReadBit|vkAccess2ColorAttachmentWriteBit)
+	tbdrDS, err := r.writeTBDRLayerDS(mainTex, srcTex.view, maskTex.view)
+	if err != nil {
+		return
+	}
+	r.setTBDRWriteSlot(cmd, int(dstSlot))
+	r.setScissor(cmd, int32(ox), int32(oy), uint32(cw), uint32(ch))
+	r.sc.sets[0] = tbdrDS
+	r.sc.gop = groupOpUniformsGPU{
+		[4]float32{float32(dstOffPxX), float32(dstOffPxY), float32(roiPxW), float32(roiPxH)},
+		[4]float32{float32(atlasRect.X), float32(atlasRect.Y), float32(atlasRect.W), float32(atlasRect.H)},
+		[4]float32{float32(maskRect.X), float32(maskRect.Y), float32(maskRect.W), float32(maskRect.H)},
+		cf, float32(mainTex.w), float32(mainTex.h), alpha, uint32(p.Blend), uint32(p.Mask), dstSlot, 0, 1 << 8, 0, 0, float32(p.EffectPad), 0,
+	}
+	r.bindAndPush(cmd, vkPipelineBindPointGraphics, r.dev.plLayerTBDR, psos.tbdr[r.curTBDRTier].pop[dstSlot], 1, vkShaderStageVertexBit|vkShaderStageFragmentBit, unsafe.Pointer(&r.sc.gop), unsafe.Sizeof(r.sc.gop))
+	vkCall5NoPtr(r.dev.dp.cmdDraw, cmd, 4, 1, 0, 0)
+	r.setScissor(cmd, 0, 0, uint32(r.width), uint32(r.height))
+	stats.Draws++
 }
 
 func (r *Renderer) renderTargetPass(t *vkTex, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, pso vkPipeline, texDS vkDescriptorSet, u frameUniformsGPU, ox, oy, tw, th float32, stats *gpu.FrameStats, res gpu.Resources) {
 	u.OriginX, u.OriginY, u.TargetW, u.TargetH, u.BackdropCount = ox, oy, tw, th, r.backdropCount
 	r.openDynamicRender(t, nil, vkAttachmentLoadOpClear, 0, [4]float32{}, t.w, t.h)
-	r.encodeSpanRange(t, nil, nil, sc, useCPU, p, slot, pso, 0, texDS, u, false, false, stats, res)
+	r.encodeSpanRange(t, nil, nil, sc, useCPU, p, slot, pso, 0, texDS, u, false, false, 1, 0, stats, res)
 	vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
 }
 
@@ -544,7 +898,7 @@ func (r *Renderer) renderScratchBatch(plan *gpu.RDGPlan, start int, sc *scene.GP
 			}
 		}
 		u.OriginX, u.OriginY, u.DstOffX, u.DstOffY = float32(p.CopyROI.X), float32(p.CopyROI.Y), float32(sr.X)/scale, float32(sr.Y)/scale
-		r.encodeSpanRange(sTex, sciss, nil, sc, useCPU, p, slot, psos.unifiedNoDepth, 0, texDS, u, false, false, stats, res)
+		r.encodeSpanRange(sTex, sciss, nil, sc, useCPU, p, slot, psos.unifiedNoDepth, 0, texDS, u, false, false, 1, 0, stats, res)
 	}
 	vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
 	return end - 1
@@ -575,7 +929,10 @@ func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *sce
 	}
 	dstTex, parentROI := r.resolveTargetTex(p.DstTargetIdx, mainTex, seq)
 	if dstTex == mainTex {
-		r.openMainTarget(mainTex, sc, false, stats, true)
+		if !r.mainOpened {
+			r.ensureMainTarget(mainTex, sc, false, stats)
+		}
+		r.closeMainTarget()
 	}
 	var srcTex *vkTex
 	atlasRect := p.AtlasSlotRect
@@ -692,7 +1049,11 @@ func (r *Renderer) encodeROIBlur(mainTex *vkTex, sc *scene.GPUScene, plan *gpu.R
 	srcW, srcH := max(int32(td.Width), 1), max(int32(td.Height), 1)
 	isPopBlur := false
 	if p.SecondaryTargetIdx >= 0 && int(p.SecondaryTargetIdx) < len(plan.Targets) {
-		if b2 := r.blurTexForTarget(p.SecondaryTargetIdx, seq); b2 != nil {
+		if plan.Targets[p.SecondaryTargetIdx].Memoryless {
+			if sl := int(r.slotAt(p.SecondaryTargetIdx, 0)); sl > 0 && sl-1 < len(r.tbdrTex) && r.tbdrTex[sl-1].img != 0 {
+				srcTex = &r.tbdrTex[sl-1]
+			}
+		} else if b2 := r.blurTexForTarget(p.SecondaryTargetIdx, seq); b2 != nil {
 			srcTex, ox, oy = b2, 0, 0
 			if b2.validW > 0 && b2.validH > 0 {
 				srcW, srcH = int32(b2.validW), int32(b2.validH)
@@ -758,7 +1119,10 @@ func (r *Renderer) encodeExportPass(mainTex *vkTex, p *gpu.RDGPass, td gpu.RDGTa
 	if exportOnly := p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[p.LayerOpIdx].ExportOnly; exportOnly && p.SpanCount > 0 {
 		r.renderTargetPass(&ert.tex, sc, useCPU, p, slot, psos.unifiedNoDepth, texDS, u, float32(p.CopyROI.X), float32(p.CopyROI.Y), float32(w)/u.Scale, float32(h)/u.Scale, stats, res)
 	} else if r.isOffscreen || r.swap.canTransferSrc {
-		r.openMainTarget(mainTex, sc, partialDirty, stats, true)
+		if !r.mainOpened {
+			r.ensureMainTarget(mainTex, sc, partialDirty, stats)
+		}
+		r.closeMainTarget()
 		ox, oy := max(int32(math.Floor(p.CopyROI.X*float64(u.Scale))), 0), max(int32(math.Floor(p.CopyROI.Y*float64(u.Scale))), 0)
 		if cw, ch := min(int32(w), int32(mainTex.w)-ox), min(int32(h), int32(mainTex.h)-oy); cw > 0 && ch > 0 {
 			r.copyTexRect(mainTex, &ert.tex, ox, oy, cw, ch)
@@ -817,8 +1181,10 @@ func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, s
 			tex, texUV, texV = ext.tex, ext.texUV, ext.texV
 			r.addWaitSem(ext.syncSem, ext.syncVal)
 			res.Textures.RetireOnFence(pid, retireVal)
-			if ext.fmt == gpu.TexFormatNV12 && texUV.view != 0 {
-				tf = (1 << 2) | [3]uint32{0, 1 << 3, 1 << 4}[min(int(ext.cs), 2)] | uint32(bool2Int(ext.rng == gpu.YCbCrRangeFull))<<5 | uint32(bool2Int(texV.view != 0))<<6
+			if ext.fmt == gpu.TexFormatI420 && texUV.view != 0 && texV.view != 0 {
+				tf = (1 << 6) | [3]uint32{0, 1 << 3, 1 << 4}[min(int(ext.cs), 2)] | uint32(bool2Int(ext.rng == gpu.YCbCrRangeFull))<<5
+			} else if ext.fmt == gpu.TexFormatNV12 && texUV.view != 0 {
+				tf = (1 << 2) | [3]uint32{0, 1 << 3, 1 << 4}[min(int(ext.cs), 2)] | uint32(bool2Int(ext.rng == gpu.YCbCrRangeFull))<<5
 			}
 		}
 		if tex.view == 0 {
@@ -969,12 +1335,26 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF,
 			slot.uploadedEpoch, slot.uploadedStoreVer, slot.uploadedCurveVer, slot.uploadedMetricVer, slot.uploadedBrushVer = 0, 0, 0, 0, 0
 		}
 	}
-	uploaded += uploadHostSlice(d, cmd, slot, &slot.xforms, sc.Transforms) +
-		uploadHostSlice(d, cmd, slot, &slot.clips, sc.Clips) +
-		uploadHostSlice(d, cmd, slot, &slot.params, sc.Params) +
-		uploadHostSlice(d, cmd, slot, &slot.patches, sc.Patches) +
-		uploadHostSlice(d, cmd, slot, &slot.dirtyRects, r.dirtyHost)
+	// Transforms / Clips / Params: epoch dirty-range contract (gfx/scene/gpuscene.go).
+	// PatchRec is never uploaded: patched Items/Bounds slots were copied above.
+	r.poolSync.Record(sc)
+	uploaded += uploadPool(r, d, cmd, slot, &slot.xforms, sc, gpu.PoolSyncTransforms, sc.Transforms) +
+		uploadPool(r, d, cmd, slot, &slot.clips, sc, gpu.PoolSyncClips, sc.Clips) +
+		uploadPool(r, d, cmd, slot, &slot.params, sc, gpu.PoolSyncParams, sc.Params)
+	r.poolSync.Commit(&slot.pools, sc)
+	uploaded += uploadHostSlice(d, cmd, slot, &slot.dirtyRects, r.dirtyHost)
 	stats.UploadedBytes += uploaded
+}
+
+// uploadPool uploads one epoch-tracked pool into slot buffer b: only the union of
+// the dirty ranges this slot missed, or the whole pool when PoolSync requires it.
+func uploadPool[T any](r *Renderer, d *Device, cmd vkCommandBuffer, slot *frameSlot, b *vkBufferMem, sc *scene.GPUScene, k gpu.PoolSyncKind, s []T) uint64 {
+	var z T
+	bufReset := b.buf == 0 || b.capBytes < uint64(len(s))*uint64(unsafe.Sizeof(z))
+	if full, rgs := r.poolSync.Plan(&slot.pools, sc, k, bufReset); !full {
+		return uploadHostSliceRanges(d, cmd, slot, b, s, rgs)
+	}
+	return uploadHostSlice(d, cmd, slot, b, s)
 }
 
 func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, dirtyRects []geom.RectF, useCPU bool, slot *frameSlot, nItems, nSpans uint32, vpW, vpH float32, stats *gpu.FrameStats) {
@@ -1032,7 +1412,7 @@ func (r *Renderer) dispatchCull(slot *frameSlot, texDS vkDescriptorSet, pso vkPi
 	cmdMemBarrier2With(&r.sc.memBar, &r.sc.dep, r.dev, slot.cmd, vkPipelineStage2ComputeShaderBit, vkAccess2ShaderStorageWriteBit, dstStage, dstAcc)
 }
 
-func (r *Renderer) encodeSpanRange(targetTex *vkTex, targetScissor *vkRect2D, mainTex *vkTex, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, uniPSO, ezPSO vkPipeline, texDS vkDescriptorSet, uni frameUniformsGPU, useDepth, partialDirty bool, stats *gpu.FrameStats, res gpu.Resources) {
+func (r *Renderer) encodeSpanRange(targetTex *vkTex, targetScissor *vkRect2D, mainTex *vkTex, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, uniPSO, ezPSO vkPipeline, texDS vkDescriptorSet, uni frameUniformsGPU, useDepth, partialDirty bool, numAtts, activeSlot int, stats *gpu.FrameStats, res gpu.Resources) {
 	bindMain := func(pso vkPipeline) {
 		r.sc.sets[0], r.sc.sets[1], r.sc.uni = slot.sceneDS, texDS, uni
 		r.bindAndPush(slot.cmd, vkPipelineBindPointGraphics, r.dev.plScene, pso, 2, vkShaderStageVertexBit|vkShaderStageFragmentBit|vkShaderStageComputeBit, unsafe.Pointer(&r.sc.uni), unsafe.Sizeof(r.sc.uni))
@@ -1104,7 +1484,7 @@ func (r *Renderer) encodeSpanRange(targetTex *vkTex, targetScissor *vkRect2D, ma
 						vkCall5NoPtr(r.dev.dp.cmdDraw, slot.cmd, 4, uintptr(idx-batchStart), 0, uintptr(batchStart))
 						stats.Draws++
 					}
-					r.drawCustomItem(targetTex, activeScissor, mainTex, sc, uint32(idx), itemIdx, slot, uni, useDepth, stats, res)
+					r.drawCustomItem(targetTex, activeScissor, mainTex, sc, uint32(idx), itemIdx, slot, uni, useDepth, numAtts, activeSlot, stats, res)
 					bindMain(uniPSO)
 					batchStart = idx + 1
 				}
@@ -1145,7 +1525,7 @@ func (r *Renderer) findBackdropForItem(sc *scene.GPUScene, it scene.Item) vkImag
 	return r.boundTexs[r.texMetasHost[min(r.backdropCount, 7)].TexIdx]
 }
 
-func (r *Renderer) captureCustomBackdrop(targetTex *vkTex, activeScissor *vkRect2D, mainTex *vkTex, sc *scene.GPUScene, it scene.Item, slot *frameSlot, uni frameUniformsGPU, useDepth bool) vkImageView {
+func (r *Renderer) captureCustomBackdrop(targetTex *vkTex, activeScissor *vkRect2D, mainTex *vkTex, sc *scene.GPUScene, it scene.Item, slot *frameSlot, uni frameUniformsGPU, useDepth bool, activeSlot int) vkImageView {
 	if targetTex == nil || targetTex.img == 0 || (targetTex == mainTex && !r.isOffscreen && !r.swap.canTransferSrc) {
 		return 0
 	}
@@ -1165,22 +1545,35 @@ func (r *Renderer) captureCustomBackdrop(targetTex *vkTex, activeScissor *vkRect
 	if cw <= 0 || ch <= 0 {
 		return 0
 	}
-	vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
+	if targetTex == mainTex && r.mainOpen {
+		r.closeMainTarget()
+	} else {
+		vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
+	}
 	cbTex, _ := r.ensureTransientTex(&r.customBackTex, cw, ch, r.colorFmt, vkImageUsageTransferDstBit|vkImageUsageSampledBit)
 	r.copyTexRect(targetTex, cbTex, int32(bx), int32(by), int32(cw), int32(ch))
 	r.transitionTex(cbTex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
-	var depthPtr *vkTex
-	if useDepth && targetTex == mainTex && r.depthTex.img != 0 {
-		depthPtr = &r.depthTex
+	if targetTex == mainTex && r.curTBDRTier >= 0 {
+		var dummy gpu.FrameStats
+		r.ensureMainTarget(mainTex, sc, false, &dummy)
+		r.setTBDRWriteSlot(slot.cmd, activeSlot)
+	} else {
+		var depthPtr *vkTex
+		if useDepth && targetTex == mainTex && r.depthTex.img != 0 {
+			depthPtr = &r.depthTex
+		}
+		r.openDynamicRender(targetTex, depthPtr, vkAttachmentLoadOpLoad, vkAttachmentLoadOpLoad, sc.ClearColor, targetTex.w, targetTex.h)
+		if targetTex == mainTex {
+			r.mainOpen = true
+		}
 	}
-	r.openDynamicRender(targetTex, depthPtr, vkAttachmentLoadOpLoad, vkAttachmentLoadOpLoad, sc.ClearColor, targetTex.w, targetTex.h)
 	if activeScissor != nil {
 		r.setScissor(slot.cmd, activeScissor.Offset.X, activeScissor.Offset.Y, activeScissor.Extent.Width, activeScissor.Extent.Height)
 	}
 	return cbTex.view
 }
 
-func (r *Renderer) drawCustomItem(targetTex *vkTex, activeScissor *vkRect2D, mainTex *vkTex, sc *scene.GPUScene, drawListIdx, itemIdx uint32, slot *frameSlot, uni frameUniformsGPU, useDepth bool, stats *gpu.FrameStats, res gpu.Resources) {
+func (r *Renderer) drawCustomItem(targetTex *vkTex, activeScissor *vkRect2D, mainTex *vkTex, sc *scene.GPUScene, drawListIdx, itemIdx uint32, slot *frameSlot, uni frameUniformsGPU, useDepth bool, numAtts, activeSlot int, stats *gpu.FrameStats, res gpu.Resources) {
 	if int(itemIdx) >= len(sc.Items) {
 		return
 	}
@@ -1190,7 +1583,7 @@ func (r *Renderer) drawCustomItem(targetTex *vkTex, activeScissor *vkRect2D, mai
 	if matID == 0 || !ok {
 		return
 	}
-	pso, err := r.dev.customPipeline(entry, r.colorFmt, useDepth, r.retirePipeline)
+	pso, err := r.dev.customPipeline(entry, r.colorFmt, useDepth, numAtts, activeSlot, r.retirePipeline)
 	if err != nil || pso == 0 {
 		return
 	}
@@ -1202,7 +1595,7 @@ func (r *Renderer) drawCustomItem(targetTex *vkTex, activeScissor *vkRect2D, mai
 	var backdropView vkImageView
 	if readsBackdrop {
 		if backdropView = r.findBackdropForItem(sc, it); backdropView == 0 {
-			backdropView = r.captureCustomBackdrop(targetTex, activeScissor, mainTex, sc, it, slot, uni, useDepth)
+			backdropView = r.captureCustomBackdrop(targetTex, activeScissor, mainTex, sc, it, slot, uni, useDepth, activeSlot)
 		}
 	}
 	_, zeroTex := r.store.ensureFallbacks()
@@ -1317,7 +1710,7 @@ func (r *Renderer) updateSceneDescriptorSet(slot *frameSlot) {
 	bufs := slot.allBufs()
 	for i, b := range bufs {
 		r.scBufInfos[i] = vkDescriptorBufferInfo{b.buf, 0, vkWholeSize}
-		r.scWrites[i] = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, slot.sceneDS, u64(uint32(i), 0), u64(1, vkDescriptorTypeStorageBuffer), 0, uint64(uintptr(unsafe.Pointer(&r.scBufInfos[i])))}
+		r.scWrites[i] = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, slot.sceneDS, u64(sceneBindings[i], 0), u64(1, vkDescriptorTypeStorageBuffer), 0, uint64(uintptr(unsafe.Pointer(&r.scBufInfos[i])))}
 	}
 	vkCall5(r.dev.dp.updateDescriptorSets, r.dev.dev, uintptr(len(bufs)), uintptr(unsafe.Pointer(&r.scWrites[0])), 0, 0)
 }

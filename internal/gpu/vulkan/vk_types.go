@@ -42,7 +42,7 @@ func u64(lo, hi uint32) uint64 { return uint64(lo) | uint64(hi)<<32 }
 
 const (
 	vkSuccess, vkNotReady, vkTimeout, vkErrorDeviceLost, vkSuboptimalKHR, vkErrorOutOfDateKHR, vkErrorSurfaceLostKHR vkResult = 0, 1, 2, -4, 1000001003, -1000001004, -1000000000
-	vkTrue, vkFalse, vkQueueFamilyIgnored                                                                            uint32   = 1, 0, ^uint32(0)
+	vkTrue, vkFalse, vkQueueFamilyIgnored, vkAttachmentUnused                                                        uint32   = 1, 0, ^uint32(0), ^uint32(0)
 	vkWholeSize                                                                                                      uint64   = ^uint64(0)
 
 	vkStructureTypeApplicationInfo, vkStructureTypeInstanceCreateInfo, vkStructureTypeDeviceQueueCreateInfo, vkStructureTypeDeviceCreateInfo                                      = 0, 1, 2, 3
@@ -61,24 +61,26 @@ const (
 	vkStructureTypeSemaphoreTypeCreateInfo, vkStructureTypeSemaphoreWaitInfo, vkStructureTypeMetalSurfaceCreateInfoEXT                                                            = 1000207002, 1000207004, 1000217000
 	vkStructureTypeMemoryBarrier2, vkStructureTypeImageMemoryBarrier2, vkStructureTypeDependencyInfo, vkStructureTypeSubmitInfo2                                                  = 1000314000, 1000314002, 1000314003, 1000314004
 	vkStructureTypeSemaphoreSubmitInfo, vkStructureTypeCommandBufferSubmitInfo                                                                                                    = 1000314005, 1000314006
+	vkStructureTypePhysicalDeviceDynamicRenderingLocalReadFeatures, vkStructureTypeRenderingAttachmentLocationInfo, vkStructureTypeRenderingInputAttachmentIndexInfo              = 1000232000, 1000232001, 1000232002
 
-	vkInstanceCreateEnumeratePortabilityBitKHR, vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit, vkDescriptorPoolCreateUpdateAfterBindBit, vkDescriptorBindingUpdateAfterBindBit, vkDescriptorBindingPartiallyBoundBit, vkQueueGraphicsBit                        = 1, 2, 2, 1, 4, 1
-	vkDebugUtilsMessageSeverityWarningBitEXT, vkDebugUtilsMessageSeverityErrorBitEXT, vkDebugUtilsMessageTypeGeneralBitEXT, vkDebugUtilsMessageTypeValidationBitEXT, vkDebugUtilsMessageTypePerformanceBitEXT                                                       = 0x100, 0x1000, 1, 2, 4
-	vkMemoryPropertyDeviceLocalBit, vkMemoryPropertyHostVisibleBit, vkMemoryPropertyHostCoherentBit, vkMemoryPropertyLazilyAllocatedBit                                                                                                                             = 1, 2, 4, 16
-	vkCommandPoolCreateResetCommandBufferBit, vkCommandBufferLevelPrimary, vkCommandBufferUsageOneTimeSubmitBit, vkSemaphoreTypeTimeline, vkSharingModeExclusive                                                                                                    = 2, 0, 1, 1, 0
-	vkBufferUsageTransferSrcBit, vkBufferUsageTransferDstBit, vkBufferUsageStorageBufferBit, vkBufferUsageIndirectBufferBit                                                                                                                                         = 1, 2, 32, 256
-	vkFormatR8Unorm, vkFormatR8G8Unorm, vkFormatR8G8B8A8Unorm, vkFormatB8G8R8A8Unorm, vkFormatD32Sfloat, vkFormatD24UnormS8Uint, vkFormatD32SfloatS8Uint, vkFormatFeatureDepthStencilAttachmentBit, vkColorSpaceSRGBNonlinearKHR                                    = 9, 16, 37, 44, 126, 129, 130, 0x200, 0
-	vkImageType2D, vkImageViewType2D, vkImageTilingOptimal, vkImageTilingDrmFormatModifierEXT, vkExternalMemoryHandleTypeDmaBufBit, vkSampleCount1Bit, vkImageAspectColorBit, vkImageAspectDepthBit                                                                 = 1, 1, 0, 1000158000, 0x200, 1, 1, 2
-	vkImageUsageTransferSrcBit, vkImageUsageTransferDstBit, vkImageUsageSampledBit, vkImageUsageStorageBit, vkImageUsageColorAttachmentBit, vkImageUsageDepthStencilAttachmentBit                                                                                   = 1, 2, 4, 8, 16, 32
-	vkImageLayoutUndefined, vkImageLayoutGeneral, vkImageLayoutColorAttachmentOptimal, vkImageLayoutDepthStencilAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutTransferSrcOptimal, vkImageLayoutTransferDstOptimal, vkImageLayoutPresentSrcKHR = 0, 1, 2, 3, 5, 6, 7, 1000001002
-	vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear, vkAttachmentStoreOpStore, vkAttachmentStoreOpDontCare, vkShaderStageVertexBit, vkShaderStageFragmentBit, vkShaderStageComputeBit                                                                               = 0, 1, 0, 1, 1, 16, 32
-	vkDescriptorTypeSampler, vkDescriptorTypeSampledImage, vkDescriptorTypeStorageImage, vkDescriptorTypeStorageBuffer, vkPrimitiveTopologyTriangleStrip, vkPolygonModeFill, vkCullModeNone, vkFrontFaceCounterClockwise                                            = 0, 2, 3, 7, 4, 0, 0, 0
-	vkCompareOpLess, vkCompareOpAlways, vkLogicOpCopy, vkBlendFactorOne, vkBlendFactorOneMinusSrcAlpha, vkBlendOpAdd, vkColorComponentAll, vkDynamicStateViewport, vkDynamicStateScissor                                                                            = 1, 7, 3, 1, 7, 0, 0xF, 0, 1
-	vkFilterNearest, vkFilterLinear, vkSamplerMipmapModeNearest, vkSamplerMipmapModeLinear, vkSamplerAddressClampEdge, vkPipelineBindPointGraphics, vkPipelineBindPointCompute                                                                                      = 0, 1, 0, 1, 2, 0, 1
-	vkCompositeAlphaOpaqueBitKHR, vkCompositeAlphaPreMultipliedBitKHR, vkCompositeAlphaInheritBitKHR, vkPresentModeImmediateKHR, vkPresentModeMailboxKHR, vkPresentModeFIFOKHR                                                                                      = 1, 2, 8, 0, 1, 2
+	vkInstanceCreateEnumeratePortabilityBitKHR, vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit, vkDescriptorPoolCreateUpdateAfterBindBit, vkDescriptorBindingUpdateAfterBindBit, vkDescriptorBindingPartiallyBoundBit, vkQueueGraphicsBit                                                         = 1, 2, 2, 1, 4, 1
+	vkDebugUtilsMessageSeverityWarningBitEXT, vkDebugUtilsMessageSeverityErrorBitEXT, vkDebugUtilsMessageTypeGeneralBitEXT, vkDebugUtilsMessageTypeValidationBitEXT, vkDebugUtilsMessageTypePerformanceBitEXT                                                                                        = 0x100, 0x1000, 1, 2, 4
+	vkMemoryPropertyDeviceLocalBit, vkMemoryPropertyHostVisibleBit, vkMemoryPropertyHostCoherentBit, vkMemoryPropertyLazilyAllocatedBit                                                                                                                                                              = 1, 2, 4, 16
+	vkCommandPoolCreateResetCommandBufferBit, vkCommandBufferLevelPrimary, vkCommandBufferUsageOneTimeSubmitBit, vkSemaphoreTypeTimeline, vkSharingModeExclusive                                                                                                                                     = 2, 0, 1, 1, 0
+	vkBufferUsageTransferSrcBit, vkBufferUsageTransferDstBit, vkBufferUsageStorageBufferBit, vkBufferUsageIndirectBufferBit                                                                                                                                                                          = 1, 2, 32, 256
+	vkFormatR8Unorm, vkFormatR8G8Unorm, vkFormatR8G8B8A8Unorm, vkFormatB8G8R8A8Unorm, vkFormatD32Sfloat, vkFormatD24UnormS8Uint, vkFormatD32SfloatS8Uint, vkFormatFeatureDepthStencilAttachmentBit, vkColorSpaceSRGBNonlinearKHR                                                                     = 9, 16, 37, 44, 126, 129, 130, 0x200, 0
+	vkImageType2D, vkImageViewType2D, vkImageTilingOptimal, vkImageTilingDrmFormatModifierEXT, vkExternalMemoryHandleTypeDmaBufBit, vkSampleCount1Bit, vkImageAspectColorBit, vkImageAspectDepthBit                                                                                                  = 1, 1, 0, 1000158000, 0x200, 1, 1, 2
+	vkImageUsageTransferSrcBit, vkImageUsageTransferDstBit, vkImageUsageSampledBit, vkImageUsageStorageBit, vkImageUsageColorAttachmentBit, vkImageUsageDepthStencilAttachmentBit, vkImageUsageTransientAttachmentBit, vkImageUsageInputAttachmentBit                                                = 1, 2, 4, 8, 16, 32, 64, 128
+	vkImageLayoutUndefined, vkImageLayoutGeneral, vkImageLayoutColorAttachmentOptimal, vkImageLayoutDepthStencilAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutTransferSrcOptimal, vkImageLayoutTransferDstOptimal, vkImageLayoutPresentSrcKHR, vkImageLayoutRenderingLocalRead = 0, 1, 2, 3, 5, 6, 7, 1000001002, 1000232000
+	vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear, vkAttachmentLoadOpDontCare, vkAttachmentStoreOpStore, vkAttachmentStoreOpDontCare, vkShaderStageVertexBit, vkShaderStageFragmentBit, vkShaderStageComputeBit                                                                                    = 0, 1, 2, 0, 1, 1, 16, 32
+	vkDescriptorTypeSampler, vkDescriptorTypeSampledImage, vkDescriptorTypeStorageImage, vkDescriptorTypeStorageBuffer, vkDescriptorTypeInputAttachment, vkPrimitiveTopologyTriangleStrip, vkPolygonModeFill, vkCullModeNone, vkFrontFaceCounterClockwise                                            = 0, 2, 3, 7, 10, 4, 0, 0, 0
+	vkDependencyByRegionBit                                                                                                                                                                                                                                                                          = 1
+	vkCompareOpLess, vkCompareOpAlways, vkLogicOpCopy, vkBlendFactorOne, vkBlendFactorOneMinusSrcAlpha, vkBlendOpAdd, vkColorComponentAll, vkDynamicStateViewport, vkDynamicStateScissor                                                                                                             = 1, 7, 3, 1, 7, 0, 0xF, 0, 1
+	vkFilterNearest, vkFilterLinear, vkSamplerMipmapModeNearest, vkSamplerMipmapModeLinear, vkSamplerAddressClampEdge, vkPipelineBindPointGraphics, vkPipelineBindPointCompute                                                                                                                       = 0, 1, 0, 1, 2, 0, 1
+	vkCompositeAlphaOpaqueBitKHR, vkCompositeAlphaPreMultipliedBitKHR, vkCompositeAlphaInheritBitKHR, vkPresentModeImmediateKHR, vkPresentModeMailboxKHR, vkPresentModeFIFOKHR                                                                                                                       = 1, 2, 8, 0, 1, 2
 
-	vkPipelineStage2TopOfPipeBit, vkPipelineStage2DrawIndirectBit, vkPipelineStage2VertexShaderBit, vkPipelineStage2FragmentShaderBit, vkPipelineStage2EarlyFragmentTestsBit, vkPipelineStage2LateFragmentTestsBit, vkPipelineStage2ColorAttOutputBit, vkPipelineStage2ComputeShaderBit, vkPipelineStage2AllTransferBit, vkPipelineStage2BottomOfPipeBit, vkPipelineStage2AllCommandsBit vkFlags64 = 1, 2, 8, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x10000
-	vkAccess2None, vkAccess2IndirectCommandReadBit, vkAccess2ShaderWriteBit, vkAccess2ColorAttachmentReadBit, vkAccess2ColorAttachmentWriteBit, vkAccess2DepthStencilAttReadBit, vkAccess2DepthStencilAttWriteBit, vkAccess2TransferReadBit, vkAccess2TransferWriteBit, vkAccess2ShaderSampledReadBit, vkAccess2ShaderStorageReadBit, vkAccess2ShaderStorageWriteBit                     vkFlags64 = 0, 1, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x100000000, 0x200000000, 0x400000000
+	vkPipelineStage2TopOfPipeBit, vkPipelineStage2DrawIndirectBit, vkPipelineStage2VertexShaderBit, vkPipelineStage2FragmentShaderBit, vkPipelineStage2EarlyFragmentTestsBit, vkPipelineStage2LateFragmentTestsBit, vkPipelineStage2ColorAttOutputBit, vkPipelineStage2ComputeShaderBit, vkPipelineStage2AllTransferBit, vkPipelineStage2BottomOfPipeBit, vkPipelineStage2AllCommandsBit              vkFlags64 = 1, 2, 8, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x10000
+	vkAccess2None, vkAccess2IndirectCommandReadBit, vkAccess2InputAttachmentReadBit, vkAccess2ShaderWriteBit, vkAccess2ColorAttachmentReadBit, vkAccess2ColorAttachmentWriteBit, vkAccess2DepthStencilAttReadBit, vkAccess2DepthStencilAttWriteBit, vkAccess2TransferReadBit, vkAccess2TransferWriteBit, vkAccess2ShaderSampledReadBit, vkAccess2ShaderStorageReadBit, vkAccess2ShaderStorageWriteBit vkFlags64 = 0, 1, 0x10, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x100000000, 0x200000000, 0x400000000
 
 	vkKHRPortabilityEnumerationExt, vkEXTDebugUtilsExt, vkValidationLayerName = "VK_KHR_portability_enumeration\x00", "VK_EXT_debug_utils\x00", "VK_LAYER_KHRONOS_validation\x00"
 )
@@ -175,6 +177,18 @@ type (
 		SType, _ uint32
 		PNext    uintptr
 		B        [16]vkBool32
+	}
+	vkPhysicalDeviceDynamicRenderingLocalReadFeatures struct {
+		SType, _                  uint32
+		PNext                     uintptr
+		DynamicRenderingLocalRead vkBool32
+		_                         uint32
+	}
+	vkRenderingAttachmentLocationInfo struct {
+		SType, _                  uint32
+		PNext                     uintptr
+		ColorAttachmentCount, _   uint32
+		PColorAttachmentLocations *uint32
 	}
 	vkApplicationInfo                           [6]uint64
 	vkInstanceCreateInfo                        [8]uint64
@@ -279,7 +293,9 @@ type (
 		BufferImageGranularity                   uint64
 		_b                                       [34]uint64
 		MinStorageBufferOffsetAlignment          uint64
-		_e                                       [18]uint64
+		_e0                                      [7]uint64
+		MaxColorAttachments, _e1                 uint32
+		_e2                                      [10]uint64
 		OptimalBufferCopyOffsetAlignment         uint64
 		_f                                       [2]uint64
 	}

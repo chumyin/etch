@@ -16,6 +16,8 @@ type customPSOKey struct {
 	colorFmt      uint32
 	blendMode     gpu.MaterialBlendMode
 	useDepth      bool
+	numAtts       uint8
+	activeSlot    uint8
 }
 
 func (d *Device) releaseCustomPSOs() {
@@ -32,11 +34,11 @@ func (d *Device) releaseCustomPSOs() {
 	d.customPSOMu.Unlock()
 }
 
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, retireFn func(vkPipeline)) (vkPipeline, error) {
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, numAtts, activeSlot int, retireFn func(vkPipeline)) (vkPipeline, error) {
 	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("vulkan: invalid custom pipeline device or material")
 	}
-	key := customPSOKey{entry.RegistryID, uint64(entry.Gen), entry.ID, colorFmt, entry.Desc.BlendMode, useDepth}
+	key := customPSOKey{entry.RegistryID, uint64(entry.Gen), entry.ID, colorFmt, entry.Desc.BlendMode, useDepth, uint8(max(numAtts, 1)), uint8(max(activeSlot, 0))}
 	d.customPSOMu.Lock()
 	defer d.customPSOMu.Unlock()
 	if p := d.customPSOs[key]; p != 0 {
@@ -76,8 +78,8 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 	if fsEp == "" || fsEp == "etch_main" {
 		fsEp = "main"
 	}
-	out, err := d.buildGraphicsPSOFromModules(d.vsCustomMod, fsMod, "main", fsEp, d.plCustom, colorFmt, uint32(bool2Int(useDepth))*vkFormatD32Sfloat,
-		entry.Desc.BlendMode != gpu.MaterialBlendOpaque, entry.Desc.BlendMode == gpu.MaterialBlendAdd, useDepth, false, "custom:"+entry.Desc.Name)
+	out, err := d.buildGraphicsPSOEx(d.vsCustomMod, fsMod, "main", fsEp, d.plCustom, colorFmt, uint32(bool2Int(useDepth))*vkFormatD32Sfloat,
+		entry.Desc.BlendMode != gpu.MaterialBlendOpaque, entry.Desc.BlendMode == gpu.MaterialBlendAdd, useDepth, false, max(numAtts, 1), max(activeSlot, 0), "custom:"+entry.Desc.Name)
 	if err == nil {
 		d.customPSOs[key] = out
 	}

@@ -20,7 +20,6 @@ const uint FLAG_RADII4_PACKED  = 1u << 5;
 const uint FLAG_INSET_SHADOW   = 1u << 6;
 const uint FLAG_BORDER_DASHED  = 1u << 7;
 const uint FLAG_CURVE_EVENODD  = 1u << 12;
-const uint FLAG_SNAP_TEXT      = 1u << 13;
 const uint FLAG_FILTER_NEAREST = 1u << 14;
 const uint FLAG_EXTERNAL_TEX   = 1u << 15;
 
@@ -30,10 +29,6 @@ const uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
 const uint CLIP_FLAG_BEVEL     = 1u << 1;
 const uint CLIP_FLAG_UNIFORM   = 1u << 2;
 const uint CLIP_FLAG_AXIS_RECT = 1u << 3;
-
-const uint PATCH_ITEM   = 1u << 0;
-const uint PATCH_BOUNDS = 1u << 1;
-const uint PATCH_CLEAR  = 1u << 2;
 
 const uint MASK_ALPHA          = 1u;
 const uint MASK_LUMINANCE      = 2u;
@@ -89,12 +84,6 @@ struct GlyphMetric {
     uint  page, atlasKind;
 };
 
-struct PatchRec {
-    Item  item;
-    vec4  bounds;
-    uint  slot, spanId, glyphCount, flags;
-};
-
 // BrushGPU matches Go 64B layout (color0 at byte offset 24 via scalar float arrays).
 struct BrushGPU {
     uint  kind, flags;
@@ -117,7 +106,7 @@ struct CurveShapeGPU { vec4 bbox; uint hBandStart, vBandStart, segStart, counts;
 struct FrameUniforms {
     uint  itemCount, spanCount;
     float vpW, vpH, scale;
-    uint  dirtyRectCount, patchCount, chunkCount;
+    uint  dirtyRectCount, reserved0, chunkCount;
     float originX, originY, targetW, targetH, dstOffX, dstOffY;
     uint  backdropCount, sceneFlags;
 };

@@ -19,7 +19,6 @@ static const uint FLAG_RADII4_PACKED  = 1u << 5;
 static const uint FLAG_INSET_SHADOW   = 1u << 6;
 static const uint FLAG_BORDER_DASHED  = 1u << 7;
 static const uint FLAG_CURVE_EVENODD  = 1u << 12;
-static const uint FLAG_SNAP_TEXT      = 1u << 13;
 static const uint FLAG_FILTER_NEAREST = 1u << 14;
 static const uint FLAG_EXTERNAL_TEX   = 1u << 15;
 
@@ -29,10 +28,6 @@ static const uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
 static const uint CLIP_FLAG_BEVEL     = 1u << 1;
 static const uint CLIP_FLAG_UNIFORM   = 1u << 2;
 static const uint CLIP_FLAG_AXIS_RECT = 1u << 3;
-
-static const uint PATCH_ITEM   = 1u << 0;
-static const uint PATCH_BOUNDS = 1u << 1;
-static const uint PATCH_CLEAR  = 1u << 2;
 
 static const uint MASK_ALPHA          = 1u;
 static const uint MASK_LUMINANCE      = 2u;
@@ -70,14 +65,11 @@ static const uint HEAP_VIS_OPQ       = 17u;
 static const uint HEAP_DIRTY_RECTS   = 18u;
 static const uint HEAP_SPANS         = 19u;
 static const uint HEAP_CHUNKS        = 20u;
-static const uint HEAP_PATCHES       = 21u;
-static const uint HEAP_CULL_COUNTS   = 22u;
-static const uint HEAP_CULL_OFFSETS  = 23u;
-static const uint HEAP_VIS_ALL_UAV   = 24u;
-static const uint HEAP_VIS_OPQ_UAV   = 25u;
-static const uint HEAP_IND_ARGS_UAV  = 26u;
-static const uint HEAP_ITEMS_UAV     = 27u;
-static const uint HEAP_BOUNDS_UAV    = 28u;
+static const uint HEAP_CULL_COUNTS   = 21u;
+static const uint HEAP_CULL_OFFSETS  = 22u;
+static const uint HEAP_VIS_ALL_UAV   = 23u;
+static const uint HEAP_VIS_OPQ_UAV   = 24u;
+static const uint HEAP_IND_ARGS_UAV  = 25u;
 
 struct Item {
     float4 geom;
@@ -122,12 +114,6 @@ struct GlyphInst {
 struct GlyphMetric {
     float u0, v0, du, dv, w, h;
     uint  page, atlasKind;
-};
-
-struct PatchRec {
-    Item   item;
-    float4 bounds;
-    uint   slot, spanId, glyphCount, flags;
 };
 
 struct BrushGPU {
@@ -181,7 +167,7 @@ struct TexMeta {
 struct FrameUniforms {
     uint  itemCount, spanCount;
     float vpW, vpH, scale;
-    uint  dirtyRectCount, patchCount, chunkCount;
+    uint  dirtyRectCount, reserved0, chunkCount;
     float originX, originY, targetW, targetH, dstOffX, dstOffY;
     uint  backdropCount, sceneFlags;
 };
@@ -226,7 +212,7 @@ FrameUniforms get_frame_uni() {
     u.vpH            = g_cb[0].w;
     u.scale          = g_cb[1].x;
     u.dirtyRectCount = asuint(g_cb[1].y);
-    u.patchCount     = asuint(g_cb[1].z);
+    u.reserved0      = asuint(g_cb[1].z);
     u.chunkCount     = asuint(g_cb[1].w);
     u.originX        = g_cb[2].x;
     u.originY        = g_cb[2].y;
@@ -668,33 +654,7 @@ float4 sample_tex_item(TexMeta meta, float2 uv, bool nearest, StructuredBuffer<u
     return float4(saturate(rgb), 1.0);
 }
 
-// ---- Compute Kernels: ScatterPatch, Cull, ROI Blur ----
-
-[numthreads(64, 1, 1)]
-void cs_scatter_patch(uint3 tid : SV_DispatchThreadID) {
-    FrameUniforms uni = get_frame_uni();
-    if (tid.x >= uni.patchCount) return;
-    uint hb = g_idx[0].y;
-    StructuredBuffer<PatchRec> patches = ResourceDescriptorHeap[hb + HEAP_PATCHES];
-    RWStructuredBuffer<Item> items = ResourceDescriptorHeap[hb + HEAP_ITEMS_UAV];
-    RWStructuredBuffer<CullBounds> bounds = ResourceDescriptorHeap[hb + HEAP_BOUNDS_UAV];
-    PatchRec p = patches[tid.x];
-    if ((p.flags & PATCH_CLEAR) != 0u) {
-        Item zi = (Item)0;
-        zi.clipIdx = -1;
-        items[p.slot] = zi;
-        CullBounds zb = (CullBounds)0;
-        bounds[p.slot] = zb;
-        return;
-    }
-    if ((p.flags & PATCH_ITEM) != 0u) items[p.slot] = p.item;
-    if ((p.flags & PATCH_BOUNDS) != 0u) {
-        CullBounds cb;
-        cb.lx0 = p.bounds.x; cb.ly0 = p.bounds.y; cb.lx1 = p.bounds.z; cb.ly1 = p.bounds.w;
-        cb.xfFlags = p.item.xfFlags; cb.glyphCount = p.glyphCount; cb.spanId = p.spanId; cb.psoBucket = 0u;
-        bounds[p.slot] = cb;
-    }
-}
+// ---- Compute Kernels: Cull, ROI Blur ----
 
 bool cull_project_hit(CullBounds b, Item it, StructuredBuffer<TransformGPU> xforms,
                       StructuredBuffer<ClipNode> clips, StructuredBuffer<float4> dirtyRects, FrameUniforms uni) {
@@ -1051,12 +1011,8 @@ float2 dip_to_ndc_xy(float2 homXY, float ww, FrameUniforms uni) {
                   ww - (tgt.y / max(uni.targetH, 1.0)) * 2.0);
 }
 
-bool is_unit_snap_glyph(TransformGPU xf, uint flags) {
-    return false;
-}
-
-float4 item_bbox(Item it, uint subIdx, TransformGPU xf, StructuredBuffer<GlyphInst> glyphInsts,
-                 StructuredBuffer<GlyphMetric> glyphMetrics, StructuredBuffer<CurveShapeGPU> curveShapes, float padLocal, float scale) {
+float4 item_bbox(Item it, uint subIdx, StructuredBuffer<GlyphInst> glyphInsts,
+                 StructuredBuffer<GlyphMetric> glyphMetrics, StructuredBuffer<CurveShapeGPU> curveShapes, float padLocal) {
     uint kind = it.kind & 0xFFu, flags = it.xfFlags >> 16u;
     if (kind == KIND_GLYPH_RUN) {
         GlyphInst gi = glyphInsts[asuint(it.param.x) + subIdx];
@@ -1067,17 +1023,9 @@ float4 item_bbox(Item it, uint subIdx, TransformGPU xf, StructuredBuffer<GlyphIn
         float sc = it.param.z > 0.0 ? it.param.z : 1.0;
         float gx = it.geom.x + float(dxQ4) * 0.0625 * sc;
         float gy = it.geom.y + float(dyQ4) * 0.0625 * sc;
-        if (is_unit_snap_glyph(xf, flags)) {
-            gx = floor(gx * scale + 0.5) / scale;
-            gy = floor(gy * scale + 0.5) / scale;
-        }
         return float4(gx - padLocal, gy - padLocal, gm.w * sc + 2.0 * padLocal, gm.h * sc + 2.0 * padLocal);
     } else if (kind == KIND_GLYPH) {
-        float2 gPos = it.geom.xy;
-        if (is_unit_snap_glyph(xf, flags)) {
-            gPos = floor(gPos * scale + 0.5) / scale;
-        }
-        return float4(gPos.x - padLocal, gPos.y - padLocal, it.geom.z + 2.0 * padLocal, it.geom.w + 2.0 * padLocal);
+        return float4(it.geom.x - padLocal, it.geom.y - padLocal, it.geom.z + 2.0 * padLocal, it.geom.w + 2.0 * padLocal);
     } else if (kind == KIND_SHADOW) {
         bool isInset = (flags & FLAG_INSET_SHADOW) != 0u;
         float pad = isInset ? padLocal : (max(it.param.y, 0.0) + 3.0 * max(it.param.x, 0.5) + 2.0 + padLocal);
@@ -1157,7 +1105,7 @@ VSOut vs_unified(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint raw = drawIndices[g_idx[0].x + iid], itemIdx = raw & 0xFFFFFu;
     Item it = items[itemIdx];
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
-    float4 bb = item_bbox(it, (raw >> 20u) & 0x7FFu, xf, glyphInsts, glyphMetrics, curveShapes, 1.5 * xf.invScaleMax / max(uni.scale, 1e-4), uni.scale);
+    float4 bb = item_bbox(it, (raw >> 20u) & 0x7FFu, glyphInsts, glyphMetrics, curveShapes, 1.5 * xf.invScaleMax / max(uni.scale, 1e-4));
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
     VSOut o;
     float3 w;
@@ -1259,9 +1207,6 @@ float4 ps_unified(VSOut inp) : SV_Target {
             page = gm.page;
             aKind = gm.atlasKind;
             isEmoji = ((giFlags & FLAG_COLOR_EMOJI) != 0u) || (gm.atlasKind == 2u);
-        }
-        if (is_unit_snap_glyph(xf, flags)) {
-            gPos = floor(gPos * uni.scale + 0.5) / uni.scale;
         }
         float2 rel = (px - gPos) / max(gSize, float2(1e-4, 1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {

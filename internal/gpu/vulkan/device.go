@@ -19,7 +19,14 @@ import (
 
 type (
 	DeviceOptions struct{ Validation bool }
-	corePSOs      struct{ earlyZ, unified, unifiedNoDepth, layerNormal, layerBlend vkPipeline }
+	tbdrTierPSOs  struct {
+		ready                      bool
+		earlyZ, unified, push, pop [5]vkPipeline
+	}
+	corePSOs struct {
+		earlyZ, unified, unifiedNoDepth, layerNormal, layerBlend vkPipeline
+		tbdr                                                     [3]tbdrTierPSOs
+	}
 	//c0:callback target=vkDebugMessengerCallback
 	vkDebugMessengerCB func(severity, msgType vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32
 
@@ -38,14 +45,15 @@ type (
 		hasBindless, hasDynSampledIdx, hasStorageExtFmts                     bool
 		hasExtMemoryFD, hasDMABuf, hasDRMModifiers, hasExtSemFD              bool
 		hasSync2, hasTimeline, hasDemote, hasMaint4, hasReBAR, unifiedMemory bool
+		hasLazilyAllocated, hasLocalRead                                     bool
 		debugMessenger                                                       vkDebugUtilsMessengerEXT
 		validationOn                                                         bool
 		validationErrs                                                       atomic.Uint64
 		samplerLinear, samplerNearest                                        vkSampler
-		dslScene, dslSceneTex, dslCustomTex, dslLayer, dslBlur               vkDescriptorSetLayout
-		plScene, plCustom, plLayer, plBlur                                   vkPipelineLayout
+		dslScene, dslSceneTex, dslCustomTex, dslLayer, dslLayerTBDR, dslBlur vkDescriptorSetLayout
+		plScene, plCustom, plLayer, plLayerTBDR, plBlur                      vkPipelineLayout
 		pipelineCache                                                        vkPipelineCache
-		psoScatterPatch, psoCull, psoCullSpans, psoCullScatter, psoROIBlur   vkPipeline
+		psoCull, psoCullSpans, psoCullScatter, psoROIBlur                    vkPipeline
 		psoSets                                                              map[uint32]*corePSOs
 		shaders                                                              map[string]vkShaderModule
 		imgPool                                                              vkImageMemPool
@@ -240,18 +248,24 @@ func (d *Device) pickPhysicalDevice() error {
 		return fmt.Errorf("vulkan: no Vulkan 1.3 graphics device found")
 	}
 	if d.ip.getPhysicalDeviceFeatures2 != 0 {
-		vk13 := vkPhysicalDeviceVulkan13Features{SType: vkStructureTypePhysicalDeviceVulkan13Features}
+		lrFeat := vkPhysicalDeviceDynamicRenderingLocalReadFeatures{SType: vkStructureTypePhysicalDeviceDynamicRenderingLocalReadFeatures}
+		vk13 := vkPhysicalDeviceVulkan13Features{SType: vkStructureTypePhysicalDeviceVulkan13Features, PNext: uintptr(unsafe.Pointer(&lrFeat))}
 		vk12 := vkPhysicalDeviceVulkan12Features{SType: vkStructureTypePhysicalDeviceVulkan12Features, PNext: uintptr(unsafe.Pointer(&vk13))}
 		f2 := vkPhysicalDeviceFeatures2{SType: vkStructureTypePhysicalDeviceFeatures2, PNext: uintptr(unsafe.Pointer(&vk12))}
 		vkCall2(d.ip.getPhysicalDeviceFeatures2, d.pd, uintptr(unsafe.Pointer(&f2)))
 		d.hasDynSampledIdx, d.hasStorageExtFmts = f2.Features.B[26] != 0, f2.Features.B[21] != 0
 		d.hasSync2, d.hasDemote, d.hasMaint4, d.hasTimeline = vk13.B[9] != 0, vk13.B[5] != 0, vk13.B[14] != 0, vk12.B[37] != 0
 		d.hasBindless = vk12.B[14] != 0 && vk12.B[21] != 0 && vk12.B[27] != 0
+		d.hasLocalRead = lrFeat.DynamicRenderingLocalRead != 0
 	}
 	vkCall2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
 	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
-		if f := d.memProps.MemoryTypes[i].PropertyFlags; f&(vkMemoryPropertyDeviceLocalBit|vkMemoryPropertyHostVisibleBit|vkMemoryPropertyHostCoherentBit) == (vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyHostVisibleBit | vkMemoryPropertyHostCoherentBit) {
+		f := d.memProps.MemoryTypes[i].PropertyFlags
+		if f&(vkMemoryPropertyDeviceLocalBit|vkMemoryPropertyHostVisibleBit|vkMemoryPropertyHostCoherentBit) == (vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyHostVisibleBit | vkMemoryPropertyHostCoherentBit) {
 			d.hasReBAR = true
+		}
+		if f&(vkMemoryPropertyDeviceLocalBit|vkMemoryPropertyLazilyAllocatedBit) == (vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyLazilyAllocatedBit) {
+			d.hasLazilyAllocated = true
 		}
 	}
 	d.unifiedMemory = d.hasReBAR && d.pdProps.DeviceType != 2
@@ -269,9 +283,16 @@ func (d *Device) createLogicalDevice() error {
 	d.hasSwapchain = addExt("VK_KHR_swapchain\x00")
 	addExt("VK_KHR_portability_subset\x00")
 	d.hasExtMemoryFD, d.hasDMABuf, d.hasDRMModifiers, d.hasExtSemFD = addExt("VK_KHR_external_memory_fd\x00"), addExt("VK_EXT_external_memory_dma_buf\x00"), addExt("VK_EXT_image_drm_format_modifier\x00"), addExt("VK_KHR_external_semaphore_fd\x00")
+	if d.hasLocalRead {
+		d.hasLocalRead = addExt("VK_KHR_dynamic_rendering_local_read\x00")
+	}
 	prio := float32(1.0)
 	qci := vkDeviceQueueCreateInfo{vkStructureTypeDeviceQueueCreateInfo, 0, u64(0, d.qFamily), 1, uint64(uintptr(unsafe.Pointer(&prio)))}
+	lrFeat := vkPhysicalDeviceDynamicRenderingLocalReadFeatures{SType: vkStructureTypePhysicalDeviceDynamicRenderingLocalReadFeatures, DynamicRenderingLocalRead: boolU32(d.hasLocalRead)}
 	vk13 := vkPhysicalDeviceVulkan13Features{SType: vkStructureTypePhysicalDeviceVulkan13Features}
+	if d.hasLocalRead {
+		vk13.PNext = uintptr(unsafe.Pointer(&lrFeat))
+	}
 	vk13.B[5], vk13.B[9], vk13.B[12], vk13.B[14] = boolU32(d.hasDemote), boolU32(d.hasSync2), vkTrue, boolU32(d.hasMaint4)
 	vk12 := vkPhysicalDeviceVulkan12Features{SType: vkStructureTypePhysicalDeviceVulkan12Features, PNext: uintptr(unsafe.Pointer(&vk13))}
 	bl := boolU32(d.hasBindless)
@@ -289,6 +310,9 @@ func (d *Device) createLogicalDevice() error {
 	d.dev, d.dp = dev, resolveDeviceProcs(dev, d.inst)
 	if d.dp.cmdBeginRendering == 0 || d.dp.cmdEndRendering == 0 || d.dp.cmdPipelineBarrier2 == 0 || d.dp.queueSubmit2 == 0 {
 		return fmt.Errorf("vulkan: device lacks Vulkan 1.3 dynamic_rendering/sync2 procs")
+	}
+	if d.dp.cmdSetRenderingAttachmentLocations == 0 {
+		d.hasLocalRead = false
 	}
 	vkCall4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
 	return nil
@@ -325,17 +349,17 @@ func (d *Device) initPipelineResources() error {
 	csSt := vkFlags(vkShaderStageComputeBit)
 	fsSt := vkFlags(vkShaderStageFragmentBit)
 	csVS := vkFlags(vkShaderStageComputeBit | vkShaderStageVertexBit)
-	stMasks := [24]vkFlags{allSt, csSt, allSt, allSt, allSt, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
-	var sceneB [24]vkDescriptorSetLayoutBinding
+	stMasks := [sceneBufCount]vkFlags{allSt, csSt, allSt, allSt, allSt, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
+	var sceneB [sceneBufCount]vkDescriptorSetLayoutBinding
 	for i := range sceneB {
-		sceneB[i] = vkDescriptorSetLayoutBinding{uint32(i), vkDescriptorTypeStorageBuffer, 1, stMasks[i], 0}
+		sceneB[i] = vkDescriptorSetLayoutBinding{sceneBindings[i], vkDescriptorTypeStorageBuffer, 1, stMasks[i], 0}
 	}
 	var texDSLFlags vkFlags
 	var texFlags [3]vkFlags
 	if d.hasBindless {
 		texFlags[0], texDSLFlags = vkDescriptorBindingPartiallyBoundBit|vkDescriptorBindingUpdateAfterBindBit, vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit
 	}
-	for _, s := range [5]struct {
+	for _, s := range [6]struct {
 		dst *vkDescriptorSetLayout
 		b   []vkDescriptorSetLayoutBinding
 		fl  vkFlags
@@ -345,6 +369,13 @@ func (d *Device) initPipelineResources() error {
 		{&d.dslSceneTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, maxTexSlots, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, texDSLFlags, texFlags[:]},
 		{&d.dslCustomTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 4, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, 0, nil},
 		{&d.dslLayer, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {1, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {2, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {3, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}}, 0, nil},
+		{&d.dslLayerTBDR, []vkDescriptorSetLayoutBinding{
+			{0, vkDescriptorTypeInputAttachment, 1, fsSt, 0}, {1, vkDescriptorTypeInputAttachment, 1, fsSt, 0},
+			{2, vkDescriptorTypeInputAttachment, 1, fsSt, 0}, {3, vkDescriptorTypeInputAttachment, 1, fsSt, 0},
+			{4, vkDescriptorTypeInputAttachment, 1, fsSt, 0},
+			{5, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {6, vkDescriptorTypeSampledImage, 1, fsSt, 0},
+			{7, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))},
+		}, 0, nil},
 		{&d.dslBlur, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, csSt, 0}, {1, vkDescriptorTypeStorageImage, 1, csSt, 0}, {2, vkDescriptorTypeSampler, 1, csSt, uintptr(unsafe.Pointer(&d.samplerLinear))}}, 0, nil},
 	} {
 		ci := vkDescriptorSetLayoutCreateInfo{vkStructureTypeDescriptorSetLayoutCreateInfo, 0, u64(s.fl, uint32(len(s.b))), uint64(uintptr(unsafe.Pointer(&s.b[0])))}
@@ -357,12 +388,12 @@ func (d *Device) initPipelineResources() error {
 			return err
 		}
 	}
-	for _, p := range [4]struct {
+	for _, p := range [5]struct {
 		dst  *vkPipelineLayout
 		dsls []vkDescriptorSetLayout
 		st   vkFlags
 		sz   uint32
-	}{{&d.plScene, []vkDescriptorSetLayout{d.dslScene, d.dslSceneTex}, allSt, 64}, {&d.plCustom, []vkDescriptorSetLayout{d.dslScene, d.dslCustomTex}, allSt, 64}, {&d.plLayer, []vkDescriptorSetLayout{d.dslLayer}, allVF, 112}, {&d.plBlur, []vkDescriptorSetLayout{d.dslBlur}, csSt, uint32(unsafe.Sizeof(blurParamsGPU{}))}} {
+	}{{&d.plScene, []vkDescriptorSetLayout{d.dslScene, d.dslSceneTex}, allSt, 64}, {&d.plCustom, []vkDescriptorSetLayout{d.dslScene, d.dslCustomTex}, allSt, 64}, {&d.plLayer, []vkDescriptorSetLayout{d.dslLayer}, allVF, 112}, {&d.plLayerTBDR, []vkDescriptorSetLayout{d.dslLayerTBDR}, allVF, 112}, {&d.plBlur, []vkDescriptorSetLayout{d.dslBlur}, csSt, uint32(unsafe.Sizeof(blurParamsGPU{}))}} {
 		pc := vkPushConstantRange{StageFlags: p.st, Size: p.sz}
 		ci := vkPipelineLayoutCreateInfo{vkStructureTypePipelineLayoutCreateInfo, 0, u64(0, uint32(len(p.dsls))), uint64(uintptr(unsafe.Pointer(&p.dsls[0]))), 1, uint64(uintptr(unsafe.Pointer(&pc)))}
 		if err := d.vkErr("vkCreatePipelineLayout", vkCall4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(p.dst)))); err != nil {
@@ -370,11 +401,11 @@ func (d *Device) initPipelineResources() error {
 		}
 	}
 	ep := cstr("main")
-	for _, c := range [5]struct {
+	for _, c := range [4]struct {
 		dst *vkPipeline
 		spv string
 		pl  vkPipelineLayout
-	}{{&d.psoScatterPatch, "cs_scatter_patch.spv", d.plScene}, {&d.psoCull, "cs_cull.spv", d.plScene}, {&d.psoCullSpans, "cs_cull_spans.spv", d.plScene}, {&d.psoCullScatter, "cs_cull_scatter.spv", d.plScene}, {&d.psoROIBlur, "blur.comp.spv", d.plBlur}} {
+	}{{&d.psoCull, "cs_cull.spv", d.plScene}, {&d.psoCullSpans, "cs_cull_spans.spv", d.plScene}, {&d.psoCullScatter, "cs_cull_scatter.spv", d.plScene}, {&d.psoROIBlur, "blur.comp.spv", d.plBlur}} {
 		mod, err := d.loadShaderModule(c.spv)
 		if err != nil {
 			return err
@@ -405,7 +436,20 @@ func (d *Device) loadShaderModule(name string) (vkShaderModule, error) {
 	return mod, nil
 }
 
+var tbdrTierSpec = [3]struct {
+	extraAtts, numAtts int
+	popSPV             string
+}{
+	{1, 2, "layer_tbdr2.frag.spv"},
+	{2, 3, "layer_tbdr3.frag.spv"},
+	{4, 5, "layer_tbdr5.frag.spv"},
+}
+
 func (d *Device) buildGraphicsPSOFromModules(vs, fs vkShaderModule, vsEpName, fsEpName string, pl vkPipelineLayout, colorFmt, depthFmt uint32, blend, addBlend, depthTest, depthWrite bool, label string) (vkPipeline, error) {
+	return d.buildGraphicsPSOEx(vs, fs, vsEpName, fsEpName, pl, colorFmt, depthFmt, blend, addBlend, depthTest, depthWrite, 1, 0, label)
+}
+
+func (d *Device) buildGraphicsPSOEx(vs, fs vkShaderModule, vsEpName, fsEpName string, pl vkPipelineLayout, colorFmt, depthFmt uint32, blend, addBlend, depthTest, depthWrite bool, numAtts, activeSlot int, label string) (vkPipeline, error) {
 	vsEp, fsEp := cstr(vsEpName), cstr(fsEpName)
 	stages := [2]vkPipelineShaderStageCreateInfo{{SType: vkStructureTypePipelineShaderStageCreateInfo, Stage: vkShaderStageVertexBit, Module: vs, PName: &vsEp[0]}, {SType: vkStructureTypePipelineShaderStageCreateInfo, Stage: vkShaderStageFragmentBit, Module: fs, PName: &fsEp[0]}}
 	vi := vkPipelineVertexInputStateCreateInfo{vkStructureTypePipelineVertexInputStateCreateInfo}
@@ -414,27 +458,115 @@ func (d *Device) buildGraphicsPSOFromModules(vs, fs vkShaderModule, vsEpName, fs
 	rs := vkPipelineRasterizationStateCreateInfo{vkStructureTypePipelineRasterizationStateCreateInfo, 0, 0, 0, 0, 0, 0, uint64(math.Float32bits(1))}
 	ms := vkPipelineMultisampleStateCreateInfo{vkStructureTypePipelineMultisampleStateCreateInfo, 0, u64(0, vkSampleCount1Bit)}
 	ds := vkPipelineDepthStencilStateCreateInfo{vkStructureTypePipelineDepthStencilStateCreateInfo, 0, u64(0, boolU32(depthTest)), u64(boolU32(depthWrite), [2]uint32{vkCompareOpAlways, vkCompareOpLess}[bool2Int(depthTest)])}
-	cbAtt := vkPipelineColorBlendAttachmentState{ColorWriteMask: vkColorComponentAll}
+	numAtts = max(min(numAtts, 5), 1)
+	activeSlot = max(min(activeSlot, numAtts-1), 0)
+	var cbAtts [5]vkPipelineColorBlendAttachmentState
+	var colorFmts [5]uint32
+	baseAtt := vkPipelineColorBlendAttachmentState{ColorWriteMask: vkColorComponentAll}
 	if blend {
 		dstF := [2]uint32{vkBlendFactorOneMinusSrcAlpha, vkBlendFactorOne}[bool2Int(addBlend)]
-		cbAtt = vkPipelineColorBlendAttachmentState{vkTrue, vkBlendFactorOne, dstF, vkBlendOpAdd, vkBlendFactorOne, dstF, vkBlendOpAdd, vkColorComponentAll}
+		baseAtt = vkPipelineColorBlendAttachmentState{vkTrue, vkBlendFactorOne, dstF, vkBlendOpAdd, vkBlendFactorOne, dstF, vkBlendOpAdd, vkColorComponentAll}
 	}
-	cb := vkPipelineColorBlendStateCreateInfo{vkStructureTypePipelineColorBlendStateCreateInfo, 0, 0, u64(vkLogicOpCopy, 1), uint64(uintptr(unsafe.Pointer(&cbAtt)))}
+	for i := range numAtts {
+		colorFmts[i] = colorFmt
+		cbAtts[i] = baseAtt
+	}
+	cb := vkPipelineColorBlendStateCreateInfo{vkStructureTypePipelineColorBlendStateCreateInfo, 0, 0, u64(vkLogicOpCopy, uint32(numAtts)), uint64(uintptr(unsafe.Pointer(&cbAtts[0])))}
 	dyn := [2]uint32{vkDynamicStateViewport, vkDynamicStateScissor}
 	dynI := vkPipelineDynamicStateCreateInfo{vkStructureTypePipelineDynamicStateCreateInfo, 0, u64(0, 2), uint64(uintptr(unsafe.Pointer(&dyn[0])))}
-	rend := vkPipelineRenderingCreateInfo{vkStructureTypePipelineRenderingCreateInfo, 0, u64(0, 1), uint64(uintptr(unsafe.Pointer(&colorFmt))), uint64(depthFmt)}
+	var attLocs [5]uint32
+	var attLocInfo vkRenderingAttachmentLocationInfo
+	var rendNext uint64
+	if numAtts > 1 {
+		for i := range numAtts {
+			attLocs[i] = vkAttachmentUnused
+		}
+		attLocs[activeSlot] = 0
+		attLocInfo = vkRenderingAttachmentLocationInfo{SType: vkStructureTypeRenderingAttachmentLocationInfo, ColorAttachmentCount: uint32(numAtts), PColorAttachmentLocations: &attLocs[0]}
+		rendNext = uint64(uintptr(unsafe.Pointer(&attLocInfo)))
+	}
+	rend := vkPipelineRenderingCreateInfo{vkStructureTypePipelineRenderingCreateInfo, rendNext, u64(0, uint32(numAtts)), uint64(uintptr(unsafe.Pointer(&colorFmts[0]))), uint64(depthFmt)}
 	gp := vkGraphicsPipelineCreateInfo{vkStructureTypeGraphicsPipelineCreateInfo, uint64(uintptr(unsafe.Pointer(&rend))), u64(0, 2),
 		uint64(uintptr(unsafe.Pointer(&stages[0]))), uint64(uintptr(unsafe.Pointer(&vi))), uint64(uintptr(unsafe.Pointer(&ia))), 0,
 		uint64(uintptr(unsafe.Pointer(&vp))), uint64(uintptr(unsafe.Pointer(&rs))), uint64(uintptr(unsafe.Pointer(&ms))),
 		uint64(uintptr(unsafe.Pointer(&ds))), uint64(uintptr(unsafe.Pointer(&cb))), uint64(uintptr(unsafe.Pointer(&dynI))), pl}
 	var out vkPipeline
-	return out, d.vkErr("vkCreateGraphicsPipelines("+label+")", vkCall6(d.dp.createGraphicsPipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&gp)), 0, uintptr(unsafe.Pointer(&out))))
+	err := d.vkErr("vkCreateGraphicsPipelines("+label+")", vkCall6(d.dp.createGraphicsPipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&gp)), 0, uintptr(unsafe.Pointer(&out))))
+	runtime.KeepAlive(vsEp)
+	runtime.KeepAlive(fsEp)
+	runtime.KeepAlive(&attLocs)
+	runtime.KeepAlive(&attLocInfo)
+	return out, err
 }
 
 func (s *corePSOs) destroy(d *Device) {
 	if s != nil {
 		d.destroyHandles(d.dp.destroyPipeline, s.earlyZ, s.unified, s.unifiedNoDepth, s.layerNormal, s.layerBlend)
+		for t := range s.tbdr {
+			for i := range 5 {
+				d.destroyHandles(d.dp.destroyPipeline, s.tbdr[t].earlyZ[i], s.tbdr[t].unified[i], s.tbdr[t].push[i], s.tbdr[t].pop[i])
+			}
+		}
 	}
+}
+
+func (d *Device) ensureTBDRTier(s *corePSOs, colorFmt uint32, tier int) (*tbdrTierPSOs, error) {
+	if tier < 0 || tier >= len(tbdrTierSpec) {
+		return nil, fmt.Errorf("vulkan: invalid TBDR tier %d", tier)
+	}
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	t := &s.tbdr[tier]
+	if t.ready {
+		return t, nil
+	}
+	spec := tbdrTierSpec[tier]
+	ezVS, err := d.loadShaderModule("earlyz.vert.spv")
+	if err != nil {
+		return nil, err
+	}
+	ezFS, err := d.loadShaderModule("earlyz.frag.spv")
+	if err != nil {
+		return nil, err
+	}
+	uniVS, err := d.loadShaderModule("unified.vert.spv")
+	if err != nil {
+		return nil, err
+	}
+	uniFS, err := d.loadShaderModule("unified.frag.spv")
+	if err != nil {
+		return nil, err
+	}
+	layVS, err := d.loadShaderModule("layer.vert.spv")
+	if err != nil {
+		return nil, err
+	}
+	pushFS, err := d.loadShaderModule("layer_push.frag.spv")
+	if err != nil {
+		return nil, err
+	}
+	popFS, err := d.loadShaderModule(spec.popSPV)
+	if err != nil {
+		return nil, err
+	}
+	for slot := range spec.numAtts {
+		if t.earlyZ[slot], err = d.buildGraphicsPSOEx(ezVS, ezFS, "main", "main", d.plScene, colorFmt, vkFormatD32Sfloat, false, false, true, true, spec.numAtts, slot, "tbdr_earlyz"); err != nil {
+			return nil, err
+		}
+		if t.unified[slot], err = d.buildGraphicsPSOEx(uniVS, uniFS, "main", "main", d.plScene, colorFmt, vkFormatD32Sfloat, true, false, true, false, spec.numAtts, slot, "tbdr_unified"); err != nil {
+			return nil, err
+		}
+		if slot > 0 {
+			if t.push[slot], err = d.buildGraphicsPSOEx(layVS, pushFS, "main", "main", d.plLayerTBDR, colorFmt, vkFormatD32Sfloat, false, false, false, false, spec.numAtts, slot, "tbdr_push"); err != nil {
+				return nil, err
+			}
+		}
+		if t.pop[slot], err = d.buildGraphicsPSOEx(layVS, popFS, "main", "main", d.plLayerTBDR, colorFmt, vkFormatD32Sfloat, false, false, false, false, spec.numAtts, slot, "tbdr_pop"); err != nil {
+			return nil, err
+		}
+	}
+	t.ready = true
+	return t, nil
 }
 
 func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOs, error) {
@@ -506,15 +638,15 @@ func (d *Device) closeInternal(detach bool) {
 	}
 	clear(d.psoSets)
 	d.psoMu.Unlock()
-	d.destroyHandles(d.dp.destroyPipeline, d.psoScatterPatch, d.psoCull, d.psoCullSpans, d.psoCullScatter, d.psoROIBlur)
+	d.destroyHandles(d.dp.destroyPipeline, d.psoCull, d.psoCullSpans, d.psoCullScatter, d.psoROIBlur)
 	for _, m := range d.shaders {
 		d.destroyHandles(d.dp.destroyShaderModule, m)
 	}
 	clear(d.shaders)
 	d.savePipelineCache()
 	d.destroyHandles(d.dp.destroyPipelineCache, d.pipelineCache)
-	d.destroyHandles(d.dp.destroyPipelineLayout, d.plScene, d.plCustom, d.plLayer, d.plBlur)
-	d.destroyHandles(d.dp.destroyDescriptorSetLayout, d.dslScene, d.dslSceneTex, d.dslCustomTex, d.dslLayer, d.dslBlur)
+	d.destroyHandles(d.dp.destroyPipelineLayout, d.plScene, d.plCustom, d.plLayer, d.plLayerTBDR, d.plBlur)
+	d.destroyHandles(d.dp.destroyDescriptorSetLayout, d.dslScene, d.dslSceneTex, d.dslCustomTex, d.dslLayer, d.dslLayerTBDR, d.dslBlur)
 	d.destroyHandles(d.dp.destroySampler, d.samplerLinear, d.samplerNearest)
 	d.imgPool.close(d)
 	if d.dev != 0 && d.dp.destroyDevice != 0 {

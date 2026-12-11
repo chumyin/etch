@@ -5,13 +5,12 @@
 
 layout(push_constant) uniform PC { FrameUniforms u; };
 
-layout(std430, set = 0, binding = 0)  buffer ItemsBuf       { Item items[]; };
-layout(std430, set = 0, binding = 1)  buffer BoundsBuf      { CullBounds bounds[]; };
-layout(std430, set = 0, binding = 2)  readonly buffer XfBuf { TransformGPU xforms[]; };
-layout(std430, set = 0, binding = 3)  readonly buffer ClipB { ClipNode clips[]; };
-layout(std430, set = 0, binding = 4)  readonly buffer ParBuf{ ParamEntry params[]; };
-layout(std430, set = 0, binding = 13) readonly buffer PatBuf{ PatchRec patches[]; };
-layout(std430, set = 0, binding = 14) readonly buffer DrBuf { vec4 dirtyRects[]; };
+layout(std430, set = 0, binding = 0)  readonly buffer ItemsBuf  { Item items[]; };
+layout(std430, set = 0, binding = 1)  readonly buffer BoundsBuf { CullBounds bounds[]; };
+layout(std430, set = 0, binding = 2)  readonly buffer XfBuf     { TransformGPU xforms[]; };
+layout(std430, set = 0, binding = 3)  readonly buffer ClipB     { ClipNode clips[]; };
+layout(std430, set = 0, binding = 4)  readonly buffer ParBuf    { ParamEntry params[]; };
+layout(std430, set = 0, binding = 14) readonly buffer DrBuf     { vec4 dirtyRects[]; };
 layout(std430, set = 0, binding = 15) readonly buffer SpBuf { SpanDescGPU spans[]; };
 layout(std430, set = 0, binding = 16) readonly buffer CkBuf { SpanChunkGPU chunks[]; };
 layout(std430, set = 0, binding = 19) buffer CntBuf         { uint cullCounts[]; };
@@ -88,23 +87,7 @@ bool is_earlyz_opaque(Item it, uint xfFlags) {
     return xf.isAxisAligned != 0u && xf.isPersp == 0u && cn.parentIdx < 0 && (cn.flags & CLIP_FLAG_AXIS_RECT) != 0u;
 }
 
-#if defined(ENTRY_SCATTER_PATCH)
-layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
-void main() {
-    uint tid = gl_GlobalInvocationID.x;
-    if (tid >= u.patchCount) return;
-    PatchRec p = patches[tid];
-    if ((p.flags & PATCH_CLEAR) != 0u) {
-        items[p.slot] = Item(vec4(0.0), vec4(0.0), vec4(0.0), 0u, -1, 0.0, 0u);
-        bounds[p.slot] = CullBounds(0.0, 0.0, 0.0, 0.0, 0u, 0u, 0u, 0u);
-        return;
-    }
-    if ((p.flags & PATCH_ITEM) != 0u) items[p.slot] = p.item;
-    if ((p.flags & PATCH_BOUNDS) != 0u) {
-        bounds[p.slot] = CullBounds(p.bounds.x, p.bounds.y, p.bounds.z, p.bounds.w, p.item.xfFlags, p.glyphCount, p.spanId, 0u);
-    }
-}
-#elif defined(ENTRY_CULL)
+#if defined(ENTRY_CULL)
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 shared uint sgAll[64];
 shared uint sgOpq[64];

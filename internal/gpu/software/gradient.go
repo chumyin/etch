@@ -1,6 +1,7 @@
 package software
 
 import (
+	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/scene"
@@ -165,22 +166,24 @@ func (r *Renderer) drawGradient(sc *scene.GPUScene, tgt *renderTarget, it scene.
 	brush := sc.Brushes[paramID]
 	pxScale, invScale, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
 
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		row := tgt.rowAt(py)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-			if !ok {
-				continue
-			}
-			cov := clamp01(0.5-evalItemBoxSDF(it, flags, lx, ly)*pxScale) * clipCov
-			if cov <= 0 {
-				continue
-			}
-			gc := evalBrushGradient(brush, sc.GradStops, lx, ly)
-			if sr, sg, sb, sa := gc[0]*cov, gc[1]*cov, gc[2]*cov, gc[3]*cov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
-				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
-				tgt.depth[tgt.depthIndex(px, py)] = zB
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+				if !ok {
+					continue
+				}
+				cov := clamp01(0.5-evalItemBoxSDF(it, flags, lx, ly)*pxScale) * clipCov
+				if cov <= 0 {
+					continue
+				}
+				gc := evalBrushGradient(brush, sc.GradStops, lx, ly)
+				if sr, sg, sb, sa := gc[0]*cov, gc[1]*cov, gc[2]*cov, gc[3]*cov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
+					blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
+					tgt.depth[tgt.depthIndex(px, py)] = zB
+				}
 			}
 		}
-	}
+	})
 }

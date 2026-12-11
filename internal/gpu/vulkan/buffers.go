@@ -5,6 +5,7 @@ package vulkan
 import (
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
@@ -23,7 +24,7 @@ type (
 	frameUniformsGPU struct {
 		ItemCount, SpanCount                                 uint32
 		VPW, VPH, Scale                                      float32
-		DirtyRectCount, PatchCount, ChunkCount               uint32
+		DirtyRectCount, Reserved0, ChunkCount                uint32
 		OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
 		BackdropCount, SceneFlags                            uint32
 	}
@@ -66,10 +67,11 @@ type (
 		copyRegion                                                                                       vkBufferCopy
 		items, bounds, xforms, clips, params, glyphInsts                                                 vkBufferMem
 		glyphMetrics, curveShapes, curveSegs, curveBands                                                 vkBufferMem
-		curveIndices, brushes, gradStops, patches, dirtyRects                                            vkBufferMem
+		curveIndices, brushes, gradStops, dirtyRects                                                     vkBufferMem
 		spans, chunks, texSlotMap, texMetas, cullCounts                                                  vkBufferMem
 		cullOffsets, visAllIds, visOpqIds, indArgs                                                       vkBufferMem
 		texSlotClear                                                                                     []uint16
+		pools                                                                                            gpu.PoolSlotState
 	}
 )
 
@@ -128,10 +130,29 @@ func (b *vkBufferMem) destroy(d *Device) {
 	*b = vkBufferMem{}
 }
 
-func (s *frameSlot) allBufs() [24]*vkBufferMem {
-	return [24]*vkBufferMem{
+// Scene storage-buffer bindings (set 0). Binding 13 is retired: the GPU
+// cs_scatter_patch kernel and its PatchRec buffer were removed when the CPU
+// pools became the single PatchRec authority (gfx/scene/gpuscene.go contract).
+const (
+	bindItems, bindBounds, bindXforms, bindClips, bindParams, bindGlyphInsts       = 0, 1, 2, 3, 4, 5
+	bindGlyphMetrics, bindCurveShapes, bindCurveSegs, bindCurveBands, bindCurveIdx = 6, 7, 8, 9, 10
+	bindBrushes, bindGradStops, bindDirtyRects, bindSpans, bindChunks              = 11, 12, 14, 15, 16
+	bindTexSlotMap, bindTexMetas, bindCullCounts, bindCullOffsets                  = 17, 18, 19, 20
+	bindVisAll, bindVisOpq, bindIndArgs                                            = 21, 22, 23
+	sceneBufCount                                                                  = 23
+)
+
+// sceneBindings lists the binding index of each allBufs() entry, in order.
+var sceneBindings = [sceneBufCount]uint32{
+	bindItems, bindBounds, bindXforms, bindClips, bindParams, bindGlyphInsts, bindGlyphMetrics, bindCurveShapes,
+	bindCurveSegs, bindCurveBands, bindCurveIdx, bindBrushes, bindGradStops, bindDirtyRects, bindSpans,
+	bindChunks, bindTexSlotMap, bindTexMetas, bindCullCounts, bindCullOffsets, bindVisAll, bindVisOpq, bindIndArgs,
+}
+
+func (s *frameSlot) allBufs() [sceneBufCount]*vkBufferMem {
+	return [sceneBufCount]*vkBufferMem{
 		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes,
-		&s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans,
+		&s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.dirtyRects, &s.spans,
 		&s.chunks, &s.texSlotMap, &s.texMetas, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs,
 	}
 }
@@ -146,18 +167,21 @@ func (s *frameSlot) ensureAllStatic(d *Device) {
 		if b.buf != 0 {
 			continue
 		}
-		u := uint32(vkBufferUsageStorageBufferBit) | uint32(bool2Int(i == 23))*vkBufferUsageIndirectBufferBit
-		if i == 19 || i == 20 || i == 23 {
+		bind := sceneBindings[i]
+		u := uint32(vkBufferUsageStorageBufferBit) | uint32(bool2Int(bind == bindIndArgs))*vkBufferUsageIndirectBufferBit
+		switch bind {
+		case bindCullCounts, bindCullOffsets, bindIndArgs:
 			b.ensureDeviceLocal(d, 64, u|vkBufferUsageTransferDstBit)
-		} else if i == 13 || i == 17 || i == 18 {
-			sz := [3]uint64{64, 65536 * 2, 64 * 32}[bool2Int(i == 17)+2*bool2Int(i == 18)]
-			if b.ensure(d, sz, u, vkMemoryPropertyDeviceLocalBit) && i == 17 && b.ptr != nil {
+		case bindTexSlotMap, bindTexMetas:
+			sz := [2]uint64{65536 * 2, 64 * 32}[bool2Int(bind == bindTexMetas)]
+			if b.ensure(d, sz, u, vkMemoryPropertyDeviceLocalBit) && bind == bindTexSlotMap && b.ptr != nil {
 				clear(unsafe.Slice((*byte)(b.ptr), sz))
 			}
-		} else {
+		default:
 			b.ensureDevicePool(d, 64, u)
 		}
 		s.sceneDirty = true
+		s.pools.Invalidate()
 	}
 }
 

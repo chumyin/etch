@@ -1,6 +1,7 @@
 package software
 
 import (
+	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/scene"
@@ -46,43 +47,45 @@ func (r *Renderer) drawShadow(sc *scene.GPUScene, tgt *renderTarget, it scene.It
 		}
 	}
 
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		row := tgt.rowAt(py)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
-			if !ok {
-				continue
-			}
-			var cov float32
-			if isInset {
-				dBox := sdRoundedBoxUniform(lx-cx, ly-cy, hsX, hsY, rad)
-				if hasR4 || isSquircle || isBevel {
-					dBox = evalItemBoxSDF(it, flags, lx, ly)
-				}
-				covOut := clamp01(0.5 - dBox*pxScale)
-				if covOut <= 0 {
+	r.forEachClippedRect(tgt, bounds, func(sub image.Rectangle) {
+		for py := sub.Min.Y; py < sub.Max.Y; py++ {
+			row := tgt.rowAt(py)
+			for px := sub.Min.X; px < sub.Max.X; px++ {
+				lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+				if !ok {
 					continue
 				}
-				dIn := max(hsX, hsY)
-				if bX > 0 && bY > 0 {
+				var cov float32
+				if isInset {
+					dBox := sdRoundedBoxUniform(lx-cx, ly-cy, hsX, hsY, rad)
 					if hasR4 || isSquircle || isBevel {
-						dIn = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
-					} else {
-						dIn = sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
+						dBox = evalItemBoxSDF(it, flags, lx, ly)
 					}
+					covOut := clamp01(0.5 - dBox*pxScale)
+					if covOut <= 0 {
+						continue
+					}
+					dIn := max(hsX, hsY)
+					if bX > 0 && bY > 0 {
+						if hasR4 || isSquircle || isBevel {
+							dIn = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
+						} else {
+							dIn = sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
+						}
+					}
+					cov = covOut * (1.0 - evalShadowGauss(dIn, blur, pxScale))
+				} else if bX > 0 && bY > 0 {
+					d := sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
+					if hasR4 || isSquircle || isBevel {
+						d = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
+					}
+					cov = evalShadowGauss(d, blur, pxScale)
 				}
-				cov = covOut * (1.0 - evalShadowGauss(dIn, blur, pxScale))
-			} else if bX > 0 && bY > 0 {
-				d := sdRoundedBoxUniform(lx-cx, ly-cy, bX, bY, rr)
-				if hasR4 || isSquircle || isBevel {
-					d = sdBoxExt(lx-cx, ly-cy, bX, bY, sRadii, isSquircle, isBevel)
+				if m := cov * clipCov; m > 0 {
+					blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+					tgt.depth[tgt.depthIndex(px, py)] = zB
 				}
-				cov = evalShadowGauss(d, blur, pxScale)
-			}
-			if m := cov * clipCov; m > 0 {
-				blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
-				tgt.depth[tgt.depthIndex(px, py)] = zB
 			}
 		}
-	}
+	})
 }
