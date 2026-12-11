@@ -186,6 +186,7 @@ type VisualFacet struct {
 	ColorFilter       [4]float32
 	HasColorFilter    bool
 	FLIPKey           uint64
+	FLIPFlags         uint8
 	HasFLIP           bool
 	HasFLIPSpec       bool
 	ExportID          uint16

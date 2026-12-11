@@ -415,11 +415,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				if vis.HasBg {
 					baseBg = vis.BgRGBA
 				}
-				v.enc.BindChannel(makeHoverBind(rt.ChannelBind{
-					TargetKind: rt.TargetParamColor, ItemSlot: bgItem.Slot,
-					NodeID: uint64(id), NodeGen: hdr.Gen,
-					FromColor: baseBg, ToColor: in.hover.Style.bg.Premul(), Bounds: rect,
-				}, in.hover))
+				v.enc.BindChannel(makeHoverBind(rt.ChannelBind{TargetKind: rt.TargetParamColor, ItemSlot: bgItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, FromColor: baseBg, ToColor: in.hover.Style.bg.Premul(), Bounds: rect}, in.hover))
 			}
 		}
 		if hoverBorder != nil && borderItem.Gen != 0 {
@@ -429,36 +425,32 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					baseBorderCol = b.Color.Premul()
 				}
 			}
-			v.enc.BindChannel(makeHoverBind(rt.ChannelBind{
-				TargetKind: rt.TargetBorderColor, ItemSlot: borderItem.Slot,
-				NodeID: uint64(id), NodeGen: hdr.Gen,
-				FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(), Bounds: rect,
-			}, in.hover))
+			v.enc.BindChannel(makeHoverBind(rt.ChannelBind{TargetKind: rt.TargetBorderColor, ItemSlot: borderItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(), Bounds: rect}, in.hover))
 		}
 	}
-	if !exiting && tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) && (bgItem.Gen != 0 || borderItem.Gen != 0) {
-		chW, _, okW := v.resolveFloatChannel(tr.chW, &v.ctx)
-		chH, _, okH := v.resolveFloatChannel(tr.chH, &v.ctx)
-		if okW || okH {
-			bindSizeFor := func(it rt.ItemHandle) {
-				if it.Gen == 0 {
-					return
-				}
-				si := v.enc.ItemAt(it.Slot)
-				if si == nil {
-					return
-				}
-				v.enc.BindChannel(rt.ChannelBind{
-					TargetKind: rt.TargetRectSize,
-					NodeID:     uint64(id),
-					NodeGen:    hdr.Gen,
-					Channel:    chW,
-					ChannelY:   chH,
-					ItemSlot:   it.Slot,
-					FromScalar: [4]float32{si.Geom[2] - float32(rect.W), si.Geom[3] - float32(rect.H)},
-					Bounds:     v.expandVisualDamageBounds(id, vis, rect),
-				})
+	flipSize := !exiting && vis.HasFLIP && vis.FLIPFlags&rt.FLIPFlagSize != 0
+	if !exiting && (bgItem.Gen != 0 || borderItem.Gen != 0) && ((tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0)) || flipSize) {
+		var chW, chH rt.ChannelID
+		var okW, okH bool
+		if tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) {
+			chW, _, okW = v.resolveFloatChannel(tr.chW, &v.ctx)
+			chH, _, okH = v.resolveFloatChannel(tr.chH, &v.ctx)
+		}
+		bindSizeFor := func(it rt.ItemHandle) {
+			si := v.enc.ItemAt(it.Slot)
+			if it.Gen == 0 || si == nil {
+				return
 			}
+			cb := rt.ChannelBind{TargetKind: rt.TargetRectSize, NodeID: uint64(id), NodeGen: hdr.Gen, ItemSlot: it.Slot, Bounds: v.expandVisualDamageBounds(id, vis, rect)}
+			if okW || okH {
+				cb.Channel, cb.ChannelY = chW, chH
+				cb.FromScalar = [4]float32{si.Geom[2] - float32(rect.W), si.Geom[3] - float32(rect.H)}
+			} else {
+				cb.FLIPKey, cb.FromScalar = vis.FLIPKey, [4]float32{si.Geom[2], si.Geom[3]}
+			}
+			v.enc.BindChannel(cb)
+		}
+		if okW || okH || flipSize {
 			bindSizeFor(bgItem)
 			if borderItem.Gen != 0 && borderItem.Slot != bgItem.Slot {
 				bindSizeFor(borderItem)
@@ -482,32 +474,17 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			scrollChX, scrollChY = ensureScrollChannels(v, id, scrollNode)
 			if !exiting {
 				v.enc.AddHit(hit.Region{
-					NodeID:     uint64(id),
-					Gen:        hdr.Gen,
-					Bounds:     rect,
-					Radii:      vis.Radii,
-					HitSlop:    box.HitSlop,
-					Cursor:     hdr.Cursor,
-					Flags:      hitFlags | hit.FlagScrollable,
-					ZOrder:     effZ,
-					ScrollChX:  uint32(scrollChX),
-					ScrollChY:  uint32(scrollChY),
-					HasHandler: in != nil,
+					NodeID: uint64(id), Gen: hdr.Gen, Bounds: rect, Radii: vis.Radii, HitSlop: box.HitSlop,
+					Cursor: hdr.Cursor, Flags: hitFlags | hit.FlagScrollable, ZOrder: effZ,
+					ScrollChX: uint32(scrollChX), ScrollChY: uint32(scrollChY), HasHandler: in != nil,
 				})
 			}
 		}
 	} else if !exiting && (hitFlags != 0 || in != nil) {
 		hasHandler := hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || (in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil))
 		v.enc.AddHit(hit.Region{
-			NodeID:     uint64(id),
-			Gen:        hdr.Gen,
-			Bounds:     rect,
-			Radii:      vis.Radii,
-			HitSlop:    box.HitSlop,
-			Cursor:     hdr.Cursor,
-			Flags:      hitFlags,
-			ZOrder:     effZ,
-			HasHandler: hasHandler,
+			NodeID: uint64(id), Gen: hdr.Gen, Bounds: rect, Radii: vis.Radii, HitSlop: box.HitSlop,
+			Cursor: hdr.Cursor, Flags: hitFlags, ZOrder: effZ, HasHandler: hasHandler,
 		})
 	}
 
@@ -526,22 +503,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				} else if b.Width > 0 {
 					bt, br, bb, bl = b.Width, b.Width, b.Width, b.Width
 				}
-				cx += bl
-				cy += bt
-				cw = max(cw-bl-br, 0)
-				ch = max(ch-bt-bb, 0)
+				cx, cy, cw, ch = cx+bl, cy+bt, max(cw-bl-br, 0), max(ch-bt-bb, 0)
 			}
 		}
 		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
 			radii = [4]float32{}
 		} else {
 			if bl > 0 || bt > 0 || br > 0 || bb > 0 {
-				radii = [4]float32{
-					max(radii[0]-max(bl, bt), 0),
-					max(radii[1]-max(br, bt), 0),
-					max(radii[2]-max(br, bb), 0),
-					max(radii[3]-max(bl, bb), 0),
-				}
+				radii = [4]float32{max(radii[0]-max(bl, bt), 0), max(radii[1]-max(br, bt), 0), max(radii[2]-max(br, bb), 0), max(radii[3]-max(bl, bb), 0)}
 			}
 			if hdr.CornerStyle == CornerContinuous {
 				clipFlags |= uint32(scene.ClipFlagSquircle)
@@ -552,7 +521,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				clipFlags |= uint32(scene.ClipFlagUniform)
 			}
 		}
-		v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags)
+		if clipIdx := v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags); flipSize && clipIdx >= 0 {
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetClipSize, TargetSlot: uint32(clipIdx), ParentXF: v.enc.CurrentTransform(), FLIPKey: vis.FLIPKey, FromScalar: [4]float32{cw, ch}, Bounds: rect})
+		}
 	}
 
 	v.emitBoxShadows(id, hdr, vis, rect, true)
@@ -849,6 +820,7 @@ func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Trans
 		ParentXF:      parXFIdx,
 		BaseTransform: t2,
 		FLIPKey:       vis.FLIPKey,
+		FLIPFlags:     vis.FLIPFlags,
 		FLIPParentKey: flipParentKey,
 		FLIPRelRect:   flipRelRect,
 		HasFLIPSpec:   vis.HasFLIPSpec,

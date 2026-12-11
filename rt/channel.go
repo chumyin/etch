@@ -557,7 +557,7 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 		if isXF && cb.TargetSlot != 0 && int(cb.TargetSlot) < len(b.xfBindIdx) {
 			b.xfBindIdx[cb.TargetSlot] = i
 			b.activeXFKeys[bindStableKey(cb)] = struct{}{}
-		} else if hasCh {
+		} else if hasCh || cb.FLIPKey != 0 {
 			b.directBinds = append(b.directBinds, i)
 		}
 		if cb.FLIPKey != 0 && cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
@@ -731,27 +731,15 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 
 	b.prepareXFFlipIdxLocked(meta, nXFs)
 
-	// 1. Single topological pass over TransformNodes (evaluates hierarchical parents, binds, & FLIPs in order).
+	// 1. Single topological pass over TransformNodes, then non-transform direct binds (incl. FLIP size/clip).
 	m1, d1 := b.applyTransforms(meta, work, grid, forceAll)
-	mutated += m1
-	damage = unionRectF(damage, d1)
-	b.compactSettledFLIPLocked(meta, nXFs)
-
-	// 2. Apply non-transform direct ChannelBinds with world-projected damage.
 	m2, d2 := b.applyDirectBinds(meta, work, grid, forceAll)
-	mutated += m2
-	damage = unionRectF(damage, d2)
-
-	// 3. Apply Transient Hover Leases with live item transform-projected damage.
+	b.compactSettledFLIPLocked(meta, nXFs)
 	m3, d3 := b.applyHoverLeases(meta, work, grid)
-	mutated += m3
-	damage = unionRectF(damage, d3)
-
-	// 4. Reproject active LayerOp & OverlayLayer bounding boxes through updated live transforms.
+	mutated, damage = mutated+m1+m2+m3, unionRectF(unionRectF(unionRectF(damage, d1), d2), d3)
 	if (len(meta.LayerGeos) > 0 || len(meta.OverlayGeos) > 0) && (forceAll || mutated > 0) {
 		m4, d4 := b.reprojectLayerGeos(meta, work, grid, forceAll)
-		mutated += m4
-		damage = unionRectF(damage, d4)
+		mutated, damage = mutated+m4, unionRectF(damage, d4)
 	}
 
 	for _, slot := range b.changed {
@@ -801,7 +789,7 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 			isAnimating = (s != nil && s.active) || (sY != nil && sY.active) || (sScale != nil && sScale.active) || (sScaleY != nil && sScaleY.active) || (sRot != nil && sRot.active)
 			isScroll = (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
 		}
-		if fl != nil && (fl.springX.Active || fl.springY.Active) {
+		if fl != nil && (fl.springX.Active || fl.springY.Active || fl.springW.Active || fl.springH.Active) {
 			isAnimating = true
 		}
 		if int(node.Parent) < len(b.xfAnimating) && b.xfAnimating[node.Parent] {
@@ -952,44 +940,62 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 			continue
 		}
 		cb := meta.ChannelBinds[bindIdx]
-		if cb.TargetKind == TargetRectSize {
-			var sW, sH *channelSlot
-			if cb.Channel != 0 {
-				sW, _ = b.resolve(cb.Channel)
-			}
-			if cb.ChannelY != 0 {
-				sH, _ = b.resolve(cb.ChannelY)
-			}
-			if sW == nil && sH == nil {
-				b.DroppedStaleBinds++
-				continue
-			}
-			if !forceAll && (sW == nil || !sW.dirty) && (sH == nil || !sH.dirty) {
-				continue
-			}
-			if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
-				it := &work.Items[cb.ItemSlot]
-				bd := &work.Bounds[cb.ItemSlot]
-				oldW, oldH := it.Geom[2], it.Geom[3]
-				newW, newH := oldW, oldH
+		if cb.TargetKind == TargetRectSize || cb.TargetKind == TargetClipSize {
+			var newW, newH float32
+			haveW, haveH := false, false
+			if cb.FLIPKey != 0 {
+				fl := b.findActiveFLIP(cb.FLIPKey)
+				if fl == nil {
+					continue
+				}
+				newW, newH, haveW, haveH = max(cb.FromScalar[0]+float32(fl.springW.Value), 0), max(cb.FromScalar[1]+float32(fl.springH.Value), 0), true, true
+			} else {
+				sW, _ := b.resolve(cb.Channel)
+				sH, _ := b.resolve(cb.ChannelY)
+				if sW == nil && sH == nil {
+					b.DroppedStaleBinds++
+					continue
+				}
+				if !forceAll && (sW == nil || !sW.dirty) && (sH == nil || !sH.dirty) {
+					continue
+				}
 				if sW != nil {
-					newW = max(sW.value+cb.FromScalar[0], 0)
+					newW, haveW = max(sW.value+cb.FromScalar[0], 0), true
 				}
 				if sH != nil {
-					newH = max(sH.value+cb.FromScalar[1], 0)
+					newH, haveH = max(sH.value+cb.FromScalar[1], 0), true
 				}
-				if newW != oldW || newH != oldH {
-					oldLocal := cullBoundsRect(bd)
-					padR := max(bd.LX1-(it.Geom[0]+oldW), 0)
-					padB := max(bd.LY1-(it.Geom[1]+oldH), 0)
-					it.Geom[2], it.Geom[3] = newW, newH
-					bd.LX1 = it.Geom[0] + newW + padR
-					bd.LY1 = it.Geom[1] + newH + padB
+			}
+			pickWH := func(oldW, oldH float32) (float32, float32) {
+				w, h := oldW, oldH
+				if haveW {
+					w = newW
+				}
+				if haveH {
+					h = newH
+				}
+				return w, h
+			}
+			if cb.TargetKind == TargetClipSize {
+				if ci := int(cb.TargetSlot); ci >= 0 && ci < len(work.Clips) {
+					cl := &work.Clips[ci]
+					if w, h := pickWH(cl.Rect[2], cl.Rect[3]); w != cl.Rect[2] || h != cl.Rect[3] {
+						oldR := geom.RectF{X: float64(cl.Rect[0]), Y: float64(cl.Rect[1]), W: float64(cl.Rect[2]), H: float64(cl.Rect[3])}
+						cl.Rect[2], cl.Rect[3] = w, h
+						work.MarkPoolDirty(scene.DirtyTrackClips, uint32(ci), 1)
+						mutated++
+						damage = projectSceneDamage(work, grid, projectSceneDamage(work, grid, damage, cb.ParentXF, oldR), cb.ParentXF, geom.RectF{X: oldR.X, Y: oldR.Y, W: float64(w), H: float64(h)})
+					}
+				}
+			} else if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
+				it, bd := &work.Items[cb.ItemSlot], &work.Bounds[cb.ItemSlot]
+				if w, h := pickWH(it.Geom[2], it.Geom[3]); w != it.Geom[2] || h != it.Geom[3] {
+					oldLocal, padR, padB := cullBoundsRect(bd), max(bd.LX1-(it.Geom[0]+it.Geom[2]), 0), max(bd.LY1-(it.Geom[1]+it.Geom[3]), 0)
+					it.Geom[2], it.Geom[3], bd.LX1, bd.LY1 = w, h, it.Geom[0]+w+padR, it.Geom[1]+h+padB
 					b.emitItemPatch(work, cb.ItemSlot)
 					mutated++
 					xfIdx := bindItemXF(work, &cb)
-					damage = projectSceneDamage(work, grid, damage, xfIdx, oldLocal)
-					damage = projectSceneDamage(work, grid, damage, xfIdx, cullBoundsRect(bd))
+					damage = projectSceneDamage(work, grid, projectSceneDamage(work, grid, damage, xfIdx, oldLocal), xfIdx, cullBoundsRect(bd))
 				}
 			}
 			continue
@@ -1040,17 +1046,12 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 
 func (b *ChannelBank) reprojectLayerGeos(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, forceAll bool) (mutated int, damage geom.RectF) {
 	for _, lg := range meta.LayerGeos {
-		if !forceAll && !b.isXFDirty(lg.XFIdx) {
+		if (!forceAll && !b.isXFDirty(lg.XFIdx)) || lg.Local.W <= 0 || lg.Local.H <= 0 || int(lg.OpIdx) >= len(work.LayerOps) || int(lg.XFIdx) >= len(work.Transforms) {
 			continue
 		}
-		if lg.Local.W <= 0 || lg.Local.H <= 0 || int(lg.OpIdx) >= len(work.LayerOps) || int(lg.XFIdx) >= len(work.Transforms) {
-			continue
-		}
-		if pr, okProj := scene.ProjectRectH(work.Transforms[lg.XFIdx], lg.Local); okProj {
-			op := &work.LayerOps[lg.OpIdx]
-			if op.Bounds != pr {
-				damage = markSceneDamage(grid, damage, op.Bounds)
-				damage = markSceneDamage(grid, damage, pr)
+		if pr, ok := scene.ProjectRectH(work.Transforms[lg.XFIdx], lg.Local); ok {
+			if op := &work.LayerOps[lg.OpIdx]; op.Bounds != pr {
+				damage = markSceneDamage(grid, markSceneDamage(grid, damage, op.Bounds), pr)
 				op.Bounds = pr
 				if int(op.SpanIdx) < len(work.Spans) {
 					work.Spans[op.SpanIdx].Bounds = pr
@@ -1060,22 +1061,16 @@ func (b *ChannelBank) reprojectLayerGeos(meta *SceneMeta, work *scene.GPUScene, 
 		}
 	}
 	for _, og := range meta.OverlayGeos {
-		if !forceAll && !b.isXFDirty(og.XFIdx) {
+		if (!forceAll && !b.isXFDirty(og.XFIdx)) || int(og.LayerIdx) >= len(work.OverlayLayers) || int(og.XFIdx) >= len(work.Transforms) {
 			continue
 		}
-		if int(og.LayerIdx) >= len(work.OverlayLayers) || int(og.XFIdx) >= len(work.Transforms) {
-			continue
-		}
-		xf := work.Transforms[og.XFIdx]
-		ol := &work.OverlayLayers[og.LayerIdx]
-		if pr, okProj := scene.ProjectRectH(xf, og.LocalRect); okProj && ol.Rect != pr {
-			ol.Rect = pr
-			mutated++
+		xf, ol := work.Transforms[og.XFIdx], &work.OverlayLayers[og.LayerIdx]
+		if pr, ok := scene.ProjectRectH(xf, og.LocalRect); ok && ol.Rect != pr {
+			ol.Rect, mutated = pr, mutated+1
 		}
 		if og.LocalClip.W > 0 && og.LocalClip.H > 0 {
-			if pr, okProj := scene.ProjectRectH(xf, og.LocalClip); okProj && ol.Clip != pr {
-				ol.Clip = pr
-				mutated++
+			if pr, ok := scene.ProjectRectH(xf, og.LocalClip); ok && ol.Clip != pr {
+				ol.Clip, mutated = pr, mutated+1
 			}
 		}
 	}

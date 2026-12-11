@@ -55,6 +55,12 @@ const (
 	TargetHoverChannel
 	TargetBorderColor
 	TargetRectSize
+	TargetClipSize
+)
+
+const (
+	FLIPFlagPosition uint8 = 1 << iota
+	FLIPFlagSize
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.
@@ -109,6 +115,7 @@ type ChannelBind struct {
 	HasOutSpring, OutSpringInstant, SuppressHover      bool
 
 	FLIPKey, FLIPParentKey   uint64
+	FLIPFlags                uint8
 	HasFLIPSpec, FLIPInstant bool
 	Bounds, FLIPRelRect      geom.RectF
 }

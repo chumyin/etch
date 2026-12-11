@@ -142,3 +142,77 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 		t.Fatalf("expected instant ScrollIntoView near 344, got %v", ySnap)
 	}
 }
+
+func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
+	wSt := NewState[float32](120)
+	builds := 0
+	surf := rt.NewSurface(nil, 400, 120, 1)
+	v := NewView(surf, func(c *Ctx) {
+		builds++
+		w := wSt.Get(c)
+		Row(c).Size(Px(400), Px(120)).Align(AlignCenter, AlignCenter).Body(func() {
+			Key(c, "pill", func() {
+				Box(c).
+					Size(Px(w), Px(36)).
+					Bg(Hex(0x222222)).
+					Border(Border{Width: 1, Color: Hex(0x555555)}).
+					Radius(10).
+					Clip(ClipRounded).
+					LayoutTransition(LayoutTransitionOpts{
+						Position: true,
+						Size:     true,
+						Spring:   SpringSpec{Stiffness: 240, Damping: 26, Mass: 1},
+					})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	now := time.Duration(0)
+	_, _ = v.StepFrame(0, now)
+	if builds != 1 {
+		t.Fatalf("expected 1 initial build, got %d", builds)
+	}
+
+	// Grow pill from 120 -> 240: frame 0 after commit must start near 120 (zero flash) and glide to 240 with 0 L2 rebuilds.
+	wSt.Set(240)
+	now += 16 * time.Millisecond
+	_, _ = v.StepFrame(16*time.Millisecond, now)
+	buildsAfterCommit := builds
+
+	findPillWidths := func() (itemW, clipW float32) {
+		ws := surf.WorkScene()
+		for i := range ws.Items {
+			if ws.Items[i].Geom[3] >= 35 && ws.Items[i].Geom[3] <= 37 {
+				itemW = ws.Items[i].Geom[2]
+				break
+			}
+		}
+		if len(ws.Clips) > 0 {
+			clipW = ws.Clips[len(ws.Clips)-1].Rect[2]
+		}
+		return itemW, clipW
+	}
+
+	w0, c0 := findPillWidths()
+	if w0 > 180 || c0 > 180 {
+		t.Fatalf("expected FLIP size start without snap to 240, got itemW=%v clipW=%v", w0, c0)
+	}
+	now += 16 * time.Millisecond
+	_, _ = v.StepFrame(16*time.Millisecond, now)
+	wMid, cMid := findPillWidths()
+	if wMid <= w0 || wMid >= 239 || cMid <= c0 || cMid >= 237 {
+		t.Fatalf("expected mid-flight size+clip glide in (%v, 240), got itemW=%v clipW=%v", w0, wMid, cMid)
+	}
+	for range 120 {
+		now += 8333 * time.Microsecond
+		_, _ = v.StepFrame(8333*time.Microsecond, now)
+	}
+	wEnd, cEnd := findPillWidths()
+	if wEnd < 239.5 || wEnd > 240.5 || cEnd < 237.5 || cEnd > 238.5 {
+		t.Fatalf("expected settled itemW=240 clipW=238, got itemW=%v clipW=%v", wEnd, cEnd)
+	}
+	if builds != buildsAfterCommit {
+		t.Fatalf("expected 0 L2 rebuilds during L1 LayoutTransition flight, got %d -> %d", buildsAfterCommit, builds)
+	}
+}

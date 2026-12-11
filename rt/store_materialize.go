@@ -34,6 +34,7 @@ const (
 	domainParam
 	domainTransform
 	domainLayerOp
+	domainClip
 )
 
 type bindSlotSpec struct {
@@ -45,6 +46,7 @@ var targetKindSlotSpec = [...]bindSlotSpec{
 	TargetParamColor:   {hasItem: true, target: domainParam},
 	TargetBorderColor:  {hasItem: true, target: domainNone},
 	TargetRectSize:     {hasItem: true, target: domainNone},
+	TargetClipSize:     {target: domainClip},
 	TargetTransform2D:  {target: domainTransform},
 	TargetTransform3D:  {target: domainTransform},
 	TargetLayerOpacity: {target: domainLayerOp},
@@ -68,6 +70,8 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 			if len(seg.LayerOps) > 0 && int32(cb.TargetSlot) >= seg.LayerOpStart {
 				cb.TargetSlot = uint32(int32(seg.layerOpOff) + (int32(cb.TargetSlot) - seg.LayerOpStart))
 			}
+		case domainClip:
+			cb.TargetSlot = uint32(remapBaseClip(int32(cb.TargetSlot), seg.BaseClip, seg.globalBaseClip))
 		}
 	}
 	if cb.ParentXF != 0 {
