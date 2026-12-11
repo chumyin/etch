@@ -780,17 +780,21 @@ func conjugateMat4Origin(m [16]float32, ox, oy float32) [16]float32 {
 	return mulMat4(tPos, mulMat4(m, tNeg))
 }
 
+func transformOriginXY(tr *transformNodeState, box *LayoutBox) (float32, float32) {
+	if tr.hasOrigin {
+		return box.AbsX + box.Rect[2]*tr.ox, box.AbsY + box.Rect[3]*tr.oy
+	}
+	return box.AbsX + box.Rect[2]*0.5, box.AbsY + box.Rect[3]*0.5
+}
+
 func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 scene.Transform2D) {
 	t2, baseT2 = scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
 	if tr == nil {
 		return t2, baseT2
 	}
 	sx, sy := tr.sx, tr.sy
-	if sx == 0 && !tr.hasScale {
-		sx = 1
-	}
-	if sy == 0 && !tr.hasScale {
-		sy = 1
+	if !tr.hasScale {
+		sx, sy = 1, 1
 	}
 	c, s := float32(1), float32(0)
 	if tr.hasRot && tr.rot != 0 {
@@ -804,8 +808,8 @@ func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 s
 	if tr.chY.handle != 0 {
 		baseT2[5] = 0
 	}
-	if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
-		ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+	if tr.hasScale || tr.hasRot {
+		ox, oy := transformOriginXY(tr, box)
 		t2[4] += ox - (t2[0]*ox + t2[2]*oy)
 		t2[5] += oy - (t2[1]*ox + t2[3]*oy)
 	}
@@ -815,16 +819,9 @@ func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 s
 func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Transform2D, vis *VisualFacet, rect geom.RectF) {
 	flipParentKey, flipRelRect := v.flipParentAndRelRect(id, rect)
 	cb := rt.ChannelBind{
-		TargetKind:    rt.TargetTransform2D,
-		TargetSlot:    uint32(xfIdx),
-		ParentXF:      parXFIdx,
-		BaseTransform: t2,
-		FLIPKey:       vis.FLIPKey,
-		FLIPFlags:     vis.FLIPFlags,
-		FLIPParentKey: flipParentKey,
-		FLIPRelRect:   flipRelRect,
-		HasFLIPSpec:   vis.HasFLIPSpec,
-		Bounds:        rect,
+		TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2,
+		FLIPKey: vis.FLIPKey, FLIPFlags: vis.FLIPFlags, FLIPParentKey: flipParentKey, FLIPRelRect: flipRelRect,
+		HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect,
 	}
 	if vis.HasFLIPSpec {
 		sp := v.flipSpecs[id]
@@ -875,15 +872,16 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base sce
 	if okY {
 		axY = 1
 	}
+	hasScale, hasRot := okSX || okSY || tr.hasScale, okRot || tr.hasRot
 	cb := rt.ChannelBind{
 		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSX, ChannelScaleY: chSY, ChannelRot: chRot,
 		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: axX, AxisY: axY,
-		HasScale: okSX || okSY || tr.hasScale, IndependentScale: okSX != okSY || tr.chSX != tr.chSY,
-		HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
+		HasScale: hasScale, IndependentScale: okSX != okSY || tr.chSX != tr.chSY,
+		HasRot: hasRot, HasOrigin: tr.hasOrigin || hasScale || hasRot,
 		ScaleSpan: 1, Bounds: rect, NodeID: uint64(id),
 	}
-	if tr.hasOrigin {
-		cb.OriginX, cb.OriginY = box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+	if cb.HasOrigin {
+		cb.OriginX, cb.OriginY = transformOriginXY(tr, box)
 	}
 	v.enc.BindChannel(cb)
 	return true, okSX || okSY || okRot

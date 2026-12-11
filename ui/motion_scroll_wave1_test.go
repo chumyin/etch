@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -214,5 +215,77 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 	}
 	if builds != buildsAfterCommit {
 		t.Fatalf("expected 0 L2 rebuilds during L1 LayoutTransition flight, got %d -> %d", buildsAfterCommit, builds)
+	}
+}
+
+func TestLayoutTransitionIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
+	posX := NewState(float32(40))
+	surf := rt.NewSurface(nil, 400, 120, 1)
+	v := NewView(surf, func(c *Ctx) {
+		Box(c).Size(Px(400), Px(120)).Body(func() {
+			Key(c, "pill", func() {
+				Box(c).Float().Pos(posX.Get(c), 20).Size(Px(80), Px(32)).Bg(Hex(0x333333)).
+					LayoutTransition(LayoutTransitionOpts{Position: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	_, _ = v.StepFrame(0, 0)
+	var reqCount int
+	surf.SetWakeFunc(func() { reqCount++ })
+
+	posX.Set(200)
+	reqCount = 0
+	// Idle wake delivers dt=0 on the commit frame; active FLIP MUST still schedule a paced follow-up frame.
+	_, _ = v.StepFrame(0, 100*time.Millisecond)
+	if reqCount == 0 {
+		t.Fatalf("expected active FLIP on dt=0 idle wake to request a follow-up frame, got reqCount=0")
+	}
+}
+
+func TestScaleDefaultsToCenterOrigin(t *testing.T) {
+	dynScale := NewState(float32(0.5))
+	v := NewHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
+		Box(c).Size(Px(400), Px(200)).Body(func() {
+			Box(c).Float().Pos(200, 100).Size(Px(40), Px(20)).Scale(0.5).Bg(Hex(0x112233))
+			Box(c).Float().Pos(300, 100).Size(Px(40), Px(20)).BindScale(StateFloat(c, dynScale)).Bg(Hex(0x223344))
+			Box(c).Float().Pos(100, 100).Size(Px(40), Px(20)).TransformOrigin(0, 0).Scale(0.5).Bg(Hex(0x334455))
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	ws := v.surf.WorkScene()
+	var got [][2]float32
+	for _, it := range ws.Items {
+		xfIdx, _ := scene.UnpackXFFlags(it.XFFlags)
+		if xfIdx == 0 || int(xfIdx) >= len(ws.Transforms) {
+			continue
+		}
+		m := ws.Transforms[xfIdx]
+		// Project box center (cx, cy) through transform (row0/row1 in DIPs).
+		cx := it.Geom[0] + it.Geom[2]*0.5
+		cy := it.Geom[1] + it.Geom[3]*0.5
+		px, py, _, ok := scene.ProjectPointH(m, cx, cy)
+		if !ok {
+			t.Fatalf("failed to project point (%v, %v)", cx, cy)
+		}
+		got = append(got, [2]float32{px, py})
+	}
+	if len(got) != 3 {
+		t.Fatalf("expected 3 scaled items, got %d", len(got))
+	}
+	// Static Scale(0.5) at (200,100,40,20): center must remain (220, 110).
+	if got[0][0] < 219.5 || got[0][0] > 220.5 || got[0][1] < 109.5 || got[0][1] > 110.5 {
+		t.Fatalf("static Scale(0.5) center shifted: got %v, want (220, 110)", got[0])
+	}
+	// BindScale(0.5) at (300,100,40,20): center must remain (320, 110).
+	if got[1][0] < 319.5 || got[1][0] > 320.5 || got[1][1] < 109.5 || got[1][1] > 110.5 {
+		t.Fatalf("BindScale(0.5) center shifted: got %v, want (320, 110)", got[1])
+	}
+	// Explicit TransformOrigin(0,0).Scale(0.5) at (100,100,40,20): center moves to (110, 105).
+	if got[2][0] < 109.5 || got[2][0] > 110.5 || got[2][1] < 104.5 || got[2][1] > 105.5 {
+		t.Fatalf("TransformOrigin(0,0).Scale(0.5) center: got %v, want (110, 105)", got[2])
 	}
 }

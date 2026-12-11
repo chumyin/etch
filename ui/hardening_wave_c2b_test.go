@@ -304,8 +304,8 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 				})
 			hoverBoxID = hb.id
 
-			// 4. Independent BindScaleX + Transform3D chained under ScaleX.
-			Box(c).Size(Px(80), Px(30)).BindScaleX(StateFloat(c, scaleX)).Body(func() {
+			// 4. Independent BindScaleX + Transform3D chained under ScaleX (explicit origin (0,0) for raw matrix check).
+			Box(c).Size(Px(80), Px(30)).TransformOrigin(0, 0).BindScaleX(StateFloat(c, scaleX)).Body(func() {
 				Box(c).Size(Px(40), Px(20)).Transform3D(mat3D).Bg(Hex(0x556677))
 			})
 		})

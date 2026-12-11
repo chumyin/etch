@@ -91,7 +91,11 @@ func (b *ChannelBank) recordFLIPBindLocked(cb *ChannelBind, bindIdx int, resized
 		return
 	}
 	if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 || math.Abs(float64(dw)) > 0.5 || math.Abs(float64(dh)) > 0.5 {
-		mk := func(d float32) motion.SpringState { sp := motion.NewSpringState(float64(d), spec); sp.SetTarget(0, spec); return sp }
+		mk := func(d float32) motion.SpringState {
+			sp := motion.NewSpringState(float64(d), spec)
+			sp.SetTarget(0, spec)
+			return sp
+		}
 		b.flips = append(b.flips, activeFLIP{key: cb.FLIPKey, parentKey: cb.FLIPParentKey, bindIdx: bindIdx, springX: mk(dx), springY: mk(dy), springW: mk(dw), springH: mk(dh)})
 	}
 }
@@ -117,9 +121,11 @@ func (b *ChannelBank) stepFLIPLocked(dtSec float64, reducedMotion bool) bool {
 	stillActive := false
 	for i := range b.flips {
 		fl := &b.flips[i]
-		ax, ay := fl.springX.Step(dtSec, reducedMotion), fl.springY.Step(dtSec, reducedMotion)
-		aw, ah := fl.springW.Step(dtSec, reducedMotion), fl.springH.Step(dtSec, reducedMotion)
-		stillActive = stillActive || ax || ay || aw || ah
+		fl.springX.Step(dtSec, reducedMotion)
+		fl.springY.Step(dtSec, reducedMotion)
+		fl.springW.Step(dtSec, reducedMotion)
+		fl.springH.Step(dtSec, reducedMotion)
+		stillActive = stillActive || fl.springX.Active || fl.springY.Active || fl.springW.Active || fl.springH.Active
 	}
 	return stillActive
 }
