@@ -3,7 +3,7 @@ package rt
 import (
 	"math"
 	"slices"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -69,8 +69,8 @@ type activeFLIP struct {
 // Transient Hover Leases, hierarchical TransformNode evaluation, 2D L1 FLIP transitions,
 // and 3-frame swapchain retirement leases.
 type ChannelBank struct {
+	mu         sync.Mutex
 	slots      []channelSlot // index 0 reserved sentinel; ZERO Go pointers
-	pubVals    atomic.Pointer[[]atomic.Uint64]
 	freeSlots  []uint32
 	activeList []uint32
 	inActive   []bool
@@ -109,7 +109,6 @@ type ChannelBank struct {
 	flips                    []activeFLIP
 
 	retireRing      []retireEntry
-	retiredChannels []ChannelID
 	settledChannels []ChannelID
 	frameSeq        uint64
 
@@ -120,7 +119,7 @@ type ChannelBank struct {
 
 // NewChannelBank creates a ChannelBank with reserved slot 0.
 func NewChannelBank() *ChannelBank {
-	b := &ChannelBank{
+	return &ChannelBank{
 		slots:               make([]channelSlot, 1, 64),
 		inActive:            make([]bool, 1, 64),
 		scrolls:             make([]motion.ScrollState, 1, 8),
@@ -131,48 +130,49 @@ func NewChannelBank() *ChannelBank {
 		flipPrev:            make(map[uint64]flipEntry, 32),
 		flipCurr:            make(map[uint64]flipEntry, 32),
 	}
-	pub := make([]atomic.Uint64, 256)
-	b.pubVals.Store(&pub)
-	return b
-}
-
-func (b *ChannelBank) ensurePubVals(minLen int) {
-	pv := b.pubVals.Load()
-	if pv != nil && minLen <= len(*pv) {
-		return
-	}
-	oldLen := 0
-	if pv != nil {
-		oldLen = len(*pv)
-	}
-	next := make([]atomic.Uint64, max(minLen, oldLen*2, 256))
-	if pv != nil {
-		for i := range *pv {
-			next[i].Store((*pv)[i].Load())
-		}
-	}
-	b.pubVals.Store(&next)
-}
-
-func (b *ChannelBank) publishSlot(slot uint32) {
-	if int(slot) >= len(b.slots) {
-		return
-	}
-	s := &b.slots[slot]
-	var v uint64
-	if s.alive && s.gen > 0 {
-		v = (uint64(uint32(s.gen)) << 32) | uint64(math.Float32bits(s.value))
-	}
-	if pv := b.pubVals.Load(); pv != nil && int(slot) < len(*pv) {
-		(*pv)[slot].Store(v)
-	}
 }
 
 // FrameSeq returns the monotonic frame retirement tick.
-func (b *ChannelBank) FrameSeq() uint64 { return b.frameSeq }
+func (b *ChannelBank) FrameSeq() uint64 {
+	b.mu.Lock()
+	v := b.frameSeq
+	b.mu.Unlock()
+	return v
+}
+
+// ActiveCounts returns the active channel and hover-lease counts safely under lock.
+func (b *ChannelBank) ActiveCounts() (activeChannels, activeHoverLeases int) {
+	if b == nil {
+		return 0, 0
+	}
+	b.mu.Lock()
+	ac, hl := b.ActiveChannelCount, b.ActiveHoverLeases
+	b.mu.Unlock()
+	return ac, hl
+}
+
+// IsActive reports whether id currently resolves to an actively animating channel slot.
+func (b *ChannelBank) IsActive(id ChannelID) bool {
+	if b == nil || !id.Valid() {
+		return false
+	}
+	b.mu.Lock()
+	s, _ := b.resolve(id)
+	active := s != nil && s.active
+	b.mu.Unlock()
+	return active
+}
 
 // HasPendingChanges reports whether any channel slot or expression mutated its value in the current step.
-func (b *ChannelBank) HasPendingChanges() bool { return b != nil && len(b.changed) > 0 }
+func (b *ChannelBank) HasPendingChanges() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	changed := len(b.changed) > 0
+	b.mu.Unlock()
+	return changed
+}
 
 // HasImmediateMotion reports whether any active animation requires display-rate ticks
 // (excludes ambient-paced Tween tracks so headless/test loops can rest between samples).
@@ -180,6 +180,8 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 	if b == nil {
 		return false
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if len(b.flips) > 0 {
 		return true
 	}
@@ -206,6 +208,8 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 
 // RetireFrame advances the retirement clock and frees slots/params past the 3-frame lease.
 func (b *ChannelBank) RetireFrame() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.frameSeq++
 	keep := b.retireRing[:0]
 	for _, r := range b.retireRing {
@@ -226,24 +230,17 @@ func (b *ChannelBank) RetireFrame() {
 					nextGen = 1
 				}
 				*s = channelSlot{gen: nextGen}
-				b.publishSlot(slot)
 				b.freeSlots = append(b.freeSlots, slot)
-				b.retiredChannels = append(b.retiredChannels, MakeChannelID(slot, uint32(nextGen)))
 			}
 		}
 	}
 	b.retireRing = keep
 }
 
-// TakeRetiredChannels appends newly recycled ChannelIDs to dst and clears the buffer.
-func (b *ChannelBank) TakeRetiredChannels(dst []ChannelID) []ChannelID {
-	dst = append(dst, b.retiredChannels...)
-	b.retiredChannels = b.retiredChannels[:0]
-	return dst
-}
-
 // SetNotifySettle arms or disarms a one-shot settle event when id becomes inactive.
 func (b *ChannelBank) SetNotifySettle(id ChannelID, enable bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	s, _ := b.resolve(id)
 	if s == nil {
 		return
@@ -262,14 +259,22 @@ func (b *ChannelBank) SetNotifySettle(id ChannelID, enable bool) {
 
 // TakeSettledChannels appends channels that settled since the last drain to dst and clears the buffer.
 func (b *ChannelBank) TakeSettledChannels(dst []ChannelID) []ChannelID {
+	b.mu.Lock()
 	dst = append(dst, b.settledChannels...)
 	b.settledChannels = b.settledChannels[:0]
+	b.mu.Unlock()
 	return dst
 }
 
 // HasHoverChannelBinds reports whether the current snapshot declares any Group/HoverFloat bindings.
 func (b *ChannelBank) HasHoverChannelBinds() bool {
-	return b != nil && len(b.hoverChanBindByNode) > 0
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	has := len(b.hoverChanBindByNode) > 0
+	b.mu.Unlock()
+	return has
 }
 
 func (b *ChannelBank) markXFDirty(slot uint32) {
@@ -285,38 +290,30 @@ func (b *ChannelBank) isXFDirty(slot uint16) bool {
 
 // AnyXFMutated reports whether any transform slot mutated during the most recent ApplyToScene call.
 func (b *ChannelBank) AnyXFMutated() bool {
-	return b != nil && b.anyXFMutated
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	v := b.anyXFMutated
+	b.mu.Unlock()
+	return v
 }
 
 // XFWasMutated reports whether transform slot changed during the most recent ApplyToScene call.
 func (b *ChannelBank) XFWasMutated(slot uint16) bool {
-	return b != nil && b.xfStepGen != 0 && b.isXFDirty(slot)
-}
-
-// EnsureSlot registers a pre-assigned ChannelID allocated wait-free by L2.
-func (b *ChannelBank) EnsureSlot(id ChannelID, kind ChannelKind, initial float32) {
-	if !id.Valid() {
-		return
+	if b == nil {
+		return false
 	}
-	slot := int(id.Slot())
-	if slot >= len(b.slots) {
-		grow := make([]channelSlot, slot+1)
-		copy(grow, b.slots)
-		b.slots = grow
-		growAct := make([]bool, slot+1)
-		copy(growAct, b.inActive)
-		b.inActive = growAct
-	}
-	b.ensurePubVals(len(b.slots))
-	s := &b.slots[slot]
-	if s.alive && uint32(s.gen) == id.Gen() {
-		return
-	}
-	b.initSlot(uint32(slot), id.Gen(), kind, initial)
+	b.mu.Lock()
+	v := b.xfStepGen != 0 && b.isXFDirty(slot)
+	b.mu.Unlock()
+	return v
 }
 
 // Create allocates or recycles a channel slot with initial value and returns its ChannelID.
 func (b *ChannelBank) Create(kind ChannelKind, initial float32) ChannelID {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	var slot uint32
 	if n := len(b.freeSlots); n > 0 {
 		slot = b.freeSlots[n-1]
@@ -326,7 +323,6 @@ func (b *ChannelBank) Create(kind ChannelKind, initial float32) ChannelID {
 		b.slots = append(b.slots, channelSlot{gen: 1})
 		b.inActive = append(b.inActive, false)
 	}
-	b.ensurePubVals(len(b.slots))
 	gen := uint32(b.slots[slot].gen)
 	if gen == 0 {
 		gen = 1
@@ -356,17 +352,17 @@ func (b *ChannelBank) initSlot(slot, gen uint32, kind ChannelKind, initial float
 	if kind == ChanExpr {
 		b.topoDirty = true
 	}
-	b.publishSlot(slot)
 }
 
 // Release retires a channel through the 3-frame GPU swapchain RetireRing.
 func (b *ChannelBank) Release(id ChannelID) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	s, slot := b.resolve(id)
 	if s == nil {
 		return false
 	}
 	s.alive, s.active, s.notifySettle = false, false, false
-	b.publishSlot(slot)
 	if s.kind == ChanExpr {
 		b.topoDirty = true
 	}
@@ -376,29 +372,44 @@ func (b *ChannelBank) Release(id ChannelID) bool {
 
 // Valid reports whether id currently resolves to a live generation-matching slot.
 func (b *ChannelBank) Valid(id ChannelID) bool {
-	_, ok := b.Value(id)
+	if b == nil || !id.Valid() {
+		return false
+	}
+	b.mu.Lock()
+	s, _ := b.resolve(id)
+	ok := s != nil
+	b.mu.Unlock()
 	return ok
 }
 
-// Value returns the current scalar value and validity of id wait-free.
+// Value returns the current scalar value and validity of id.
 func (b *ChannelBank) Value(id ChannelID) (float32, bool) {
 	if b == nil || !id.Valid() {
 		return 0, false
 	}
-	pv := b.pubVals.Load()
-	slot := int(id.Slot())
-	if pv == nil || slot >= len(*pv) {
+	b.mu.Lock()
+	v, ok := b.valueLocked(id)
+	b.mu.Unlock()
+	return v, ok
+}
+
+func (b *ChannelBank) valueLocked(id ChannelID) (float32, bool) {
+	s, _ := b.resolve(id)
+	if s == nil {
 		return 0, false
 	}
-	packed := (*pv)[slot].Load()
-	if packed>>32 != uint64(id.Gen()) {
-		return 0, false
-	}
-	return math.Float32frombits(uint32(packed)), true
+	return s.value, true
 }
 
 // Set assigns an immediate scalar value on a channel, stopping active motion.
 func (b *ChannelBank) Set(id ChannelID, v float32) bool {
+	b.mu.Lock()
+	ok := b.setLocked(id, v)
+	b.mu.Unlock()
+	return ok
+}
+
+func (b *ChannelBank) setLocked(id ChannelID, v float32) bool {
 	s, slot := b.resolve(id)
 	if s == nil {
 		return false
@@ -413,7 +424,6 @@ func (b *ChannelBank) Set(id ChannelID, v float32) bool {
 	}
 	if s.value != v {
 		s.prevValue, s.value, s.dirty = s.value, v, true
-		b.publishSlot(slot)
 		b.markChanged(slot)
 	}
 	return true
@@ -421,6 +431,13 @@ func (b *ChannelBank) Set(id ChannelID, v float32) bool {
 
 // Animate starts a zero-allocation Spring, Tween, or Transition on id.
 func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool {
+	b.mu.Lock()
+	ok := b.animateLocked(id, target, spec)
+	b.mu.Unlock()
+	return ok
+}
+
+func (b *ChannelBank) animateLocked(id ChannelID, target float32, spec AnimSpec) bool {
 	s, slot := b.resolve(id)
 	if s == nil {
 		return false
@@ -432,7 +449,6 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 		s.active = sc.Active()
 		if sc.Offset != prev {
 			s.prevValue, s.value, s.dirty = prev, sc.Offset, true
-			b.publishSlot(slot)
 			b.markChanged(slot)
 		}
 		if s.active {
@@ -453,7 +469,6 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 		if !s.active {
 			if nv := float32(s.spring.Value); nv != s.value {
 				s.prevValue, s.value = s.value, nv
-				b.publishSlot(slot)
 			}
 		}
 	case ChanTween:
@@ -462,7 +477,6 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 		s.active = s.tween.Active
 		if !s.active && s.tween.Value != s.value {
 			s.prevValue, s.value = s.value, s.tween.Value
-			b.publishSlot(slot)
 		}
 	case ChanTransition:
 		s.kind = ChanTransition
@@ -473,10 +487,9 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 		s.active = s.trans.Active
 		if !s.active && s.trans.Value != s.value {
 			s.prevValue, s.value = s.value, s.trans.Value
-			b.publishSlot(slot)
 		}
 	default:
-		return b.Set(id, target)
+		return b.setLocked(id, target)
 	}
 	s.dirty = true
 	b.markChanged(slot)
@@ -486,6 +499,8 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 
 // ConfigureScroll configures a ChanScroll channel's bounds and spec.
 func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	s, slot := b.resolve(id)
 	if s == nil || s.kind != ChanScroll || s.scrollIdx <= 0 {
 		return false
@@ -495,7 +510,6 @@ func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool
 	sc.Configure(spec)
 	if sc.Offset != prev {
 		s.prevValue, s.value, s.dirty = prev, sc.Offset, true
-		b.publishSlot(slot)
 		b.markChanged(slot)
 		return true
 	}
@@ -504,6 +518,8 @@ func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool
 
 // ApplyWheel feeds a wheel event delta into a ChanScroll slot.
 func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	s, slot := b.resolve(id)
 	if s == nil || s.kind != ChanScroll || s.scrollIdx <= 0 {
 		return false
@@ -512,7 +528,6 @@ func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phas
 	active := sc.ApplyWheel(delta, precise, phase)
 	if sc.Offset != s.value || active {
 		s.prevValue, s.value, s.dirty, s.active = s.value, sc.Offset, true, active
-		b.publishSlot(slot)
 		b.markChanged(slot)
 		if active {
 			b.markActive(slot)
@@ -523,6 +538,8 @@ func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phas
 
 // SetExpr binds a topological ChanExpr slot (`value = op(argA, argB, argT)`).
 func (b *ChannelBank) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelID, valA, valB float32) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	s, slot := b.resolve(id)
 	if s == nil {
 		return false
@@ -564,6 +581,12 @@ func removeActiveFLIP(flips []activeFLIP, key uint64) []activeFLIP {
 // InstallSnapshot indexes binds once upon L2->L1 FrameSnapshot publish and detects
 // L1-owned FLIP layout transitions (`FLIPKey != 0`) without calling L2.
 func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
+	b.mu.Lock()
+	b.installSnapshotLocked(snap)
+	b.mu.Unlock()
+}
+
+func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot) {
 	if snap == nil || (snap.SnapGen == b.boundSnap && b.boundSnap != 0) {
 		return
 	}
@@ -723,21 +746,25 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 
 // SetHoverTarget notifies L1's Transient Hover Leasing of the currently hovered node.
 func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, hoveredGen uint32) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if hoveredNode == 0 {
-		return b.setHoverChainWithGen(snap, nil, hoveredGen)
+		return b.setHoverChainLocked(snap, nil, hoveredGen)
 	}
 	var one [1]uint64
 	one[0] = hoveredNode
-	return b.setHoverChainWithGen(snap, one[:], hoveredGen)
+	return b.setHoverChainLocked(snap, one[:], hoveredGen)
 }
 
 // SetHoverChain updates Transient Hover Leasing for the top hovered node and drives
 // Group/HoverFloat ChannelBinds for any node present anywhere in hoveredChain.
 func (b *ChannelBank) SetHoverChain(snap *FrameSnapshot, hoveredChain []uint64) bool {
-	return b.setHoverChainWithGen(snap, hoveredChain, 0)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.setHoverChainLocked(snap, hoveredChain, 0)
 }
 
-func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []uint64, hoveredGen uint32) bool {
+func (b *ChannelBank) setHoverChainLocked(snap *FrameSnapshot, hoveredChain []uint64, hoveredGen uint32) bool {
 	if snap == nil {
 		return false
 	}
@@ -835,10 +862,10 @@ func (b *ChannelBank) driveHoverChannel(cb *ChannelBind, hovered bool) {
 		target = 1
 	}
 	if cb.SpringStiffness <= 0 {
-		b.Set(cb.Channel, target)
+		b.setLocked(cb.Channel, target)
 		return
 	}
-	b.Animate(cb.Channel, target, AnimSpec{
+	b.animateLocked(cb.Channel, target, AnimSpec{
 		Kind:   ChanSpring,
 		Spring: motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)},
 	})
@@ -847,6 +874,8 @@ func (b *ChannelBank) driveHoverChannel(cb *ChannelBind, hovered bool) {
 // StepAll advances active channels, topological ChanExpr nodes, transient hover leases,
 // and L1 FLIP springs, returning whether another animation frame is active.
 func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.topoDirty {
 		b.rebuildTopo()
 	}
@@ -886,7 +915,6 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 		if s.value != prev {
 			s.prevValue, s.dirty = prev, true
-			b.publishSlot(slot)
 			b.markChanged(slot)
 		}
 		if s.active {
@@ -930,7 +958,6 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 		if out != s.value {
 			s.prevValue, s.value, s.dirty = s.value, out, true
-			b.publishSlot(slot)
 			b.markChanged(slot)
 		}
 	}
@@ -969,7 +996,9 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	if snap == nil || work == nil {
 		return 0, geom.RectF{}
 	}
-	b.InstallSnapshot(snap)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.installSnapshotLocked(snap)
 	forceAll := !b.boundApplied
 	b.boundApplied = true
 	work.Patches = work.Patches[:0]
@@ -1422,9 +1451,11 @@ func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []V
 	if snap == nil {
 		return dst
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	for _, vp := range snap.Viewports {
-		ox, _ := b.Value(vp.ScrollChannelX)
-		oy, _ := b.Value(vp.ScrollChannelY)
+		ox, _ := b.valueLocked(vp.ScrollChannelX)
+		oy, _ := b.valueLocked(vp.ScrollChannelY)
 		if vp.TriggerThresholdPx > 0 {
 			thresh := float64(vp.TriggerThresholdPx)
 			if math.Abs(float64(ox-vp.OriginX)) <= thresh && math.Abs(float64(oy-vp.OriginY)) <= thresh {
@@ -1438,10 +1469,12 @@ func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []V
 
 // ReapplyActiveLeases marks active hover/direct binds to re-apply over freshly patched scene items.
 func (b *ChannelBank) ReapplyActiveLeases() {
+	b.mu.Lock()
 	for i := range b.hoverLeases {
 		b.hoverLeases[i].hasApplied = false
 	}
 	b.boundApplied = false
+	b.mu.Unlock()
 }
 
 func (b *ChannelBank) emitItemPatch(work *scene.GPUScene, slot uint32) {

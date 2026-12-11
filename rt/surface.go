@@ -3,7 +3,6 @@ package rt
 import (
 	"errors"
 	"math"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,123 +20,28 @@ import (
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-const (
-	eventRingSize    = 1024
-	eventRingMask    = eventRingSize - 1
-	viewportRingSize = 256
-	viewportRingMask = viewportRingSize - 1
-	freeIDRingSize   = 4096
-	freeIDRingMask   = freeIDRingSize - 1
-)
-
 // ErrDeviceLost mirrors GPU backend device-lost recovery signals.
 var ErrDeviceLost = errors.New("gpu device lost")
 
-type chanCmdOp uint8
-
-const (
-	cmdCreate chanCmdOp = iota
-	cmdSet
-	cmdAnimate
-	cmdRelease
-	cmdSetExpr
-	cmdConfigScroll
-	cmdApplyWheel
-	cmdSetNotifySettle
-)
-
-type chanCmd struct {
-	op         chanCmdOp
-	id         ChannelID
-	kind       ChannelKind
-	val, valB  float32
-	exprOp     ExprOp
-	argA, argB ChannelID
-	argT       ChannelID
-	spec       AnimSpec
-	scrollSpec motion.ScrollSpec
-	precise    bool
-	phase      input.ScrollPhase
-}
-
-type freeIDSlot struct {
-	seq atomic.Uint64
-	id  atomic.Uint32
-}
-
-type cmdQueue struct {
-	mu    sync.Mutex
-	buf   []chanCmd
-	head  int
-	count int
-	seq   atomic.Uint64
-}
-
-func (q *cmdQueue) init(capHint int) {
-	q.buf = make([]chanCmd, capHint)
-}
-
-func (q *cmdQueue) push(c chanCmd) uint64 {
-	q.mu.Lock()
-	if q.count == len(q.buf) {
-		newCap := max(len(q.buf)*2, 64)
-		nb := make([]chanCmd, newCap)
-		if q.count > 0 {
-			first := min(q.count, len(q.buf)-q.head)
-			copy(nb, q.buf[q.head:q.head+first])
-			if first < q.count {
-				copy(nb[first:], q.buf[:q.count-first])
-			}
-		}
-		q.buf = nb
-		q.head = 0
-	}
-	tail := (q.head + q.count) % len(q.buf)
-	q.buf[tail] = c
-	q.count++
-	seq := q.seq.Add(1)
-	q.mu.Unlock()
-	return seq
-}
-
-func (q *cmdQueue) drainInto(dst []chanCmd) ([]chanCmd, uint64) {
-	q.mu.Lock()
-	dst = dst[:0]
-	if q.count > 0 {
-		first := min(q.count, len(q.buf)-q.head)
-		dst = append(dst, q.buf[q.head:q.head+first]...)
-		if first < q.count {
-			dst = append(dst, q.buf[:q.count-first]...)
-		}
-		clear(q.buf)
-		q.head = 0
-		q.count = 0
-	}
-	seq := q.seq.Load()
-	q.mu.Unlock()
-	return dst, seq
-}
-
-// Surface is the always-on lock-free L1 compositor owning ChannelBank, HitIndex,
-// Router, 16x10 DirtyGrid, Pacer, Residency, RDGCompiler, and L0 gpu.Renderer.
-// L2 communicates solely via atomic FrameSnapshot swaps and wait-free ring buffers.
+// Surface is the L1 compositor owning ChannelBank, HitIndex, Router, 16x10 DirtyGrid,
+// Pacer, Residency, RDGCompiler, SceneStore, and L0 gpu.Renderer.
 type Surface struct {
-	bank      *ChannelBank
-	hitIdx    *hit.Index
-	router    *hit.Router
-	dirty     DirtyGrid
+	bank         *ChannelBank
+	hitIdx       *hit.Index
+	router       *hit.Router
+	dirty        DirtyGrid
 	pacerMu      sync.Mutex
 	pacer        pacing.Pacer
 	clockZero    time.Time
 	hasClockZero bool
 	lastPacerNow time.Duration
-	residency pacing.Residency
-	rdg       gpu.RDGCompiler
-	plan      gpu.RDGPlan
-	access    *AccessSync
-	renderer  gpu.Renderer
-	conn      *content.Conn
-	connPtr   atomic.Pointer[content.Conn]
+	residency    pacing.Residency
+	rdg          gpu.RDGCompiler
+	plan         gpu.RDGPlan
+	access       *AccessSync
+	renderer     gpu.Renderer
+	conn         *content.Conn
+	connPtr      atomic.Pointer[content.Conn]
 
 	store        SceneStore
 	commitBuf    CommitBatch
@@ -149,48 +53,35 @@ type Surface struct {
 	dirtyRects   []geom.RectF
 	vpNeeds      []ViewportNeed
 
-	nextChanSlot atomic.Uint32
-	freeIDs      [freeIDRingSize]freeIDSlot
-	freeHead     atomic.Uint64
-	freeTail     atomic.Uint64
-	cmds         cmdQueue
-	cmdScratch   []chanCmd
-	cmdsDrained  atomic.Uint64
-
 	lastPtrValid bool
 	lastPtrX     float64
 	lastPtrY     float64
 
-	events         [eventRingSize]Event
-	evHead, evTail atomic.Uint64
-	vpRing         [viewportRingSize]ViewportNeed
-	vpHead, vpTail atomic.Uint64
-	retiredID      []ChannelID
-	settledChans   []ChannelID
-	hoverChainTmp  []uint64
+	events        []Event
+	vpPending     []ViewportNeed
+	settledChans  []ChannelID
+	hoverChainTmp []uint64
 
-	wakeFn         func()
-	wakeDrawableFn func()
-	postWakeFn     func()
-	postFrameNowFn func()
-	defFn          func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
-	wakePosted         atomic.Bool
-	wakeDiscrete       atomic.Bool
-	frameNowPosted     atomic.Bool
-	inStepFrame        atomic.Bool
-	nextFrameFollowUp  bool
-	lastMotionHint     bool
-	onEvent        func(Event)
-	onViewportNeed func(ViewportNeed)
-	onEnvHook      func(input.Env, input.EnvMask)
-	onEventHook    func(input.SurfaceEvent) input.EventOutcome
-	onDetachHook   func()
-	onAttachHook   func()
+	wakeFn            func()
+	wakeDrawableFn    func()
+	postWakeFn        func()
+	postFrameNowFn    func()
+	defFn             func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
+	wakePosted        atomic.Bool
+	wakeDiscrete      atomic.Bool
+	frameNowPosted    atomic.Bool
+	inStepFrame       atomic.Bool
+	nextFrameFollowUp bool
+	lastMotionHint    bool
+	onEvent           func(Event)
+	onViewportNeed    func(ViewportNeed)
+	onEnvHook         func(input.Env, input.EnvMask)
+	onEventHook       func(input.SurfaceEvent) input.EventOutcome
+	onDetachHook      func()
+	onAttachHook      func()
 
 	width, height, scale                     float32
-	widthBits, heightBits, scaleBits         atomic.Uint32
 	env                                      input.Env
-	envPtr                                   atomic.Pointer[input.Env]
 	resMu                                    sync.Mutex
 	resInit                                  atomic.Bool
 	res                                      gpu.Resources
@@ -236,10 +127,6 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
 		width: w, height: h, scale: scale,
 	}
-	s.cmds.init(64)
-	for i := range s.freeIDs {
-		s.freeIDs[i].seq.Store(uint64(i))
-	}
 	s.postFrameNowFn = func() {
 		s.frameNowPosted.Store(false)
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
@@ -274,7 +161,6 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 			c.Surface.RequestFrame(u)
 		}
 	}
-	s.syncMetaAtomics()
 	s.dirty.Resize(w, h)
 	if r != nil {
 		r.Resize(physPixels(w, scale), physPixels(h, scale), scale)
@@ -282,27 +168,12 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	return s
 }
 
-func (s *Surface) syncMetaAtomics() {
-	s.widthBits.Store(math.Float32bits(s.width))
-	s.heightBits.Store(math.Float32bits(s.height))
-	s.scaleBits.Store(math.Float32bits(s.scale))
-	envCopy := s.env
-	s.envPtr.Store(&envCopy)
-}
-
 func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
-func (s *Surface) CmdHeadSeq() uint64         { return s.cmds.seq.Load() }
-func (s *Surface) CmdDrainedSeq() uint64      { return s.cmdsDrained.Load() }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
-func (s *Surface) Env() input.Env {
-	if p := s.envPtr.Load(); p != nil {
-		return *p
-	}
-	return input.Env{}
-}
-func (s *Surface) Scale() float32             { return math.Float32frombits(s.scaleBits.Load()) }
+func (s *Surface) Env() input.Env             { return s.env }
+func (s *Surface) Scale() float32             { return s.scale }
 func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }
 func (s *Surface) HostSurface() any {
 	if c := s.connPtr.Load(); c != nil {
@@ -570,15 +441,13 @@ func (s *Surface) TakeNotices() (announces, alerts []string) {
 }
 func (s *Surface) DIPViewport() geom.RectF {
 	return geom.RectF{
-		W: float64(math.Float32frombits(s.widthBits.Load())),
-		H: float64(math.Float32frombits(s.heightBits.Load())),
+		W: float64(s.width),
+		H: float64(s.height),
 	}
 }
 func (s *Surface) SetEnv(env input.Env, mask input.EnvMask) {
 	s.env = env
 	s.accessActive.Store(env.AccessibilityOn)
-	envCopy := env
-	s.envPtr.Store(&envCopy)
 	if env.Scale > 0 && float32(env.Scale) != s.scale {
 		s.Resize(s.width, s.height, float32(env.Scale))
 	}
@@ -750,7 +619,6 @@ func (s *Surface) AttachConn(conn *content.Conn) {
 	if conn != nil {
 		s.env = conn.Env
 		s.accessActive.Store(conn.Env.AccessibilityOn)
-		s.syncMetaAtomics()
 		s.reducedMotion = conn.Env.Preferences.ReduceMotion
 		conn.Invalidate = s.wake
 	}
@@ -810,9 +678,6 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 	if s == nil || b == nil {
 		return CommitResult{}
 	}
-	if s.drainCmds() {
-		s.dirtyRender = true
-	}
 	dst := &s.activeSnap
 	res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
 	s.curSnap = dst
@@ -854,75 +719,78 @@ func (s *Surface) CommitSnapshot(snap *FrameSnapshot, segID SegmentID) CommitRes
 	return s.Commit(b)
 }
 
-// CreateChannel wait-free issues a unique ChannelID and schedules slot init on L1.
+// CreateChannel allocates or recycles a channel slot directly in L1's ChannelBank.
 func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
-	id, _ := s.CreateChannelSeq(kind, initial)
-	return id
-}
-
-// CreateChannelSeq issues a unique ChannelID and returns its command queue sequence number.
-func (s *Surface) CreateChannelSeq(kind ChannelKind, initial float32) (ChannelID, uint64) {
-	id := s.popFreeChannelID()
-	if !id.Valid() {
-		id = MakeChannelID(s.nextChanSlot.Add(1), 1)
-	}
-	seq := s.cmds.push(chanCmd{op: cmdCreate, id: id, kind: kind, val: initial})
-	return id, seq
-}
-
-func (s *Surface) pushCmdSeq(c chanCmd, wake bool) uint64 {
-	if !c.id.Valid() {
+	if s == nil {
 		return 0
 	}
-	seq := s.cmds.push(c)
-	if wake {
-		s.wake()
-	}
-	return seq
-}
-
-func (s *Surface) SetChannelSeq(id ChannelID, v float32) uint64 {
-	return s.pushCmdSeq(chanCmd{op: cmdSet, id: id, val: v}, true)
+	return s.bank.Create(kind, initial)
 }
 
 func (s *Surface) SetChannel(id ChannelID, v float32) bool {
-	return s.SetChannelSeq(id, v) != 0
-}
-
-func (s *Surface) AnimateChannelSeq(id ChannelID, target float32, spec AnimSpec) uint64 {
-	return s.pushCmdSeq(chanCmd{op: cmdAnimate, id: id, val: target, spec: spec}, true)
+	if s == nil || !id.Valid() {
+		return false
+	}
+	if !s.bank.Set(id, v) {
+		return false
+	}
+	s.wake()
+	return true
 }
 
 func (s *Surface) AnimateChannel(id ChannelID, target float32, spec AnimSpec) bool {
-	return s.AnimateChannelSeq(id, target, spec) != 0
+	if s == nil || !id.Valid() {
+		return false
+	}
+	if !s.bank.Animate(id, target, spec) {
+		return false
+	}
+	s.wake()
+	return true
 }
 
 func (s *Surface) ReleaseChannel(id ChannelID) bool {
-	return s.pushCmdSeq(chanCmd{op: cmdRelease, id: id}, false) != 0
+	if s == nil || !id.Valid() {
+		return false
+	}
+	return s.bank.Release(id)
 }
 
 func (s *Surface) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelID, valA, valB float32) bool {
-	return s.pushCmdSeq(chanCmd{op: cmdSetExpr, id: id, exprOp: op, argA: argA, argB: argB, argT: argT, val: valA, valB: valB}, true) != 0
-}
-
-func (s *Surface) ConfigureScrollSeq(id ChannelID, spec motion.ScrollSpec) uint64 {
-	return s.pushCmdSeq(chanCmd{op: cmdConfigScroll, id: id, scrollSpec: spec}, false)
+	if s == nil || !id.Valid() {
+		return false
+	}
+	if !s.bank.SetExpr(id, op, argA, argB, argT, valA, valB) {
+		return false
+	}
+	s.wake()
+	return true
 }
 
 func (s *Surface) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
-	return s.ConfigureScrollSeq(id, spec) != 0
+	if s == nil || !id.Valid() {
+		return false
+	}
+	return s.bank.ConfigureScroll(id, spec)
 }
 
 func (s *Surface) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
-	return s.pushCmdSeq(chanCmd{op: cmdApplyWheel, id: id, val: delta, precise: precise, phase: phase}, true) != 0
-}
-
-func (s *Surface) SetNotifySettleSeq(id ChannelID, enable bool) uint64 {
-	return s.pushCmdSeq(chanCmd{op: cmdSetNotifySettle, id: id, precise: enable}, false)
+	if s == nil || !id.Valid() {
+		return false
+	}
+	if !s.bank.ApplyWheel(id, delta, precise, phase) {
+		return false
+	}
+	s.wake()
+	return true
 }
 
 func (s *Surface) SetChannelNotifySettle(id ChannelID, enable bool) bool {
-	return s.SetNotifySettleSeq(id, enable) != 0
+	if s == nil || !id.Valid() {
+		return false
+	}
+	s.bank.SetNotifySettle(id, enable)
+	return true
 }
 
 // Resize updates surface logical DIP dimensions & scale, forcing a full redraw.
@@ -937,7 +805,6 @@ func (s *Surface) Resize(w, h, scale float32) {
 		return
 	}
 	s.width, s.height, s.scale = w, h, scale
-	s.syncMetaAtomics()
 	s.dirty.Resize(w, h)
 	if s.renderer != nil {
 		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
@@ -1005,8 +872,6 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		on := ev.Kind == input.AccessibilityOn
 		s.accessActive.Store(on)
 		s.env.AccessibilityOn = on
-		envCopy := s.env
-		s.envPtr.Store(&envCopy)
 		if s.onEnvHook != nil {
 			s.onEnvHook(s.env, input.EnvAccessibility)
 		}
@@ -1042,10 +907,10 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if res.ScrollHandled {
 			if chY := ChannelID(res.ScrollChY); chY.Valid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-				s.cmds.push(chanCmd{op: cmdApplyWheel, id: chY, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
+				s.bank.ApplyWheel(chY, float32(ev.DY), ev.Precise, ev.ScrollPhase)
 			}
 			if chX := ChannelID(res.ScrollChX); chX.Valid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-				s.cmds.push(chanCmd{op: cmdApplyWheel, id: chX, val: float32(ev.DX), precise: ev.Precise, phase: ev.ScrollPhase})
+				s.bank.ApplyWheel(chX, float32(ev.DX), ev.Precise, ev.ScrollPhase)
 			}
 			s.noteScrollFrame(now, ev.ScrollPhase)
 			if wantInput {
@@ -1213,7 +1078,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		frameStart = stepWallStart
 	}
 
-	cmdChanged := s.drainCmds()
 	hadCommits := s.hasCommitted
 	s.hasCommitted = false
 	var animStart time.Time
@@ -1286,13 +1150,12 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.accessBoundsDirty = true
 	}
 
-	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
+	if !s.dirtyRender && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.dirtyAccum = false
 		s.IdleSkips++
-		hasPendingCmds := s.cmds.seq.Load() > s.cmdsDrained.Load()
 		s.syncMotionHint(motionHint)
-		if animating || l2FollowUp || hasPendingCmds {
-			s.requestMotionFrame(input.FramePaced, l2FollowUp || hasPendingCmds || s.bank.HasImmediateMotion())
+		if animating || l2FollowUp || s.bank.HasPendingChanges() {
+			s.requestMotionFrame(input.FramePaced, l2FollowUp || s.bank.HasPendingChanges() || s.bank.HasImmediateMotion())
 		} else {
 			if s.pendingAccessFlush || !s.accessActive.Load() {
 				s.syncAccess(now, false)
@@ -1300,7 +1163,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			s.applyResidency(now)
 		}
 		s.bank.RetireFrame()
-		s.recycleRetiredChannelIDs()
 		return false, nil
 	}
 
@@ -1319,7 +1181,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				s.pacer.EndFrame(now + time.Since(stepWallStart))
 				s.pacerMu.Unlock()
 				s.bank.RetireFrame()
-				s.recycleRetiredChannelIDs()
 				return false, nil
 			}
 		}
@@ -1335,10 +1196,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.FramesRendered++
 	s.pacerMu.Lock()
 	s.pacer.EndFrame(now + time.Since(stepWallStart))
-	refreshP := s.pacer.RefreshPeriod()
 	s.pacerMu.Unlock()
 	s.bank.RetireFrame()
-	s.recycleRetiredChannelIDs()
 	var accessStart time.Time
 	if probeOn {
 		accessStart = time.Now()
@@ -1346,20 +1205,16 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.syncPlatformAndViewports(now, motionHint)
 	if probeOn {
 		accessDur = time.Since(accessStart)
-		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, cmdChanged, bankChanged, mutated, damage)
+		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, hadCommits, bankChanged, mutated, damage)
 	}
-	hasPendingCmds := s.cmds.seq.Load() > s.cmdsDrained.Load()
-	if animating || l2FollowUp || hasPendingCmds || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
+	if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
 		var u input.FrameUrgency
 		if animating || l2FollowUp {
-			s.pacerMu.Lock()
-			_ = s.pacer.JITStart(now, now+refreshP)
-			s.pacerMu.Unlock()
 			u = input.FramePaced
 		} else {
 			u = s.requestUrgency()
 		}
-		s.requestMotionFrame(u, l2FollowUp || hasPendingCmds || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
+		s.requestMotionFrame(u, l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
 	}
 	return true, err
 }
@@ -1474,55 +1329,22 @@ func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, 
 }
 
 func (s *Surface) DrainEvents(dst []Event) []Event {
-	for tail := s.evTail.Load(); tail != s.evHead.Load(); tail++ {
-		dst = append(dst, s.events[tail&eventRingMask])
-		s.evTail.Store(tail + 1)
+	if len(s.events) == 0 {
+		return dst
 	}
+	dst = append(dst, s.events...)
+	clear(s.events)
+	s.events = s.events[:0]
 	return dst
 }
 
 func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
-	for tail := s.vpTail.Load(); tail != s.vpHead.Load(); tail++ {
-		dst = append(dst, s.vpRing[tail&viewportRingMask])
-		s.vpTail.Store(tail + 1)
+	if len(s.vpPending) == 0 {
+		return dst
 	}
+	dst = append(dst, s.vpPending...)
+	s.vpPending = s.vpPending[:0]
 	return dst
-}
-
-func (s *Surface) drainCmds() bool {
-	var drainedSeq uint64
-	s.cmdScratch, drainedSeq = s.cmds.drainInto(s.cmdScratch)
-	if len(s.cmdScratch) == 0 {
-		if drainedSeq > s.cmdsDrained.Load() {
-			s.cmdsDrained.Store(drainedSeq)
-		}
-		return false
-	}
-	changed := false
-	for _, cmd := range s.cmdScratch {
-		switch cmd.op {
-		case cmdCreate:
-			s.bank.EnsureSlot(cmd.id, cmd.kind, cmd.val)
-		case cmdSet:
-			changed = s.bank.Set(cmd.id, cmd.val) || changed
-		case cmdAnimate:
-			changed = s.bank.Animate(cmd.id, cmd.val, cmd.spec) || changed
-		case cmdRelease:
-			s.bank.Release(cmd.id)
-		case cmdSetExpr:
-			changed = s.bank.SetExpr(cmd.id, cmd.exprOp, cmd.argA, cmd.argB, cmd.argT, cmd.val, cmd.valB) || changed
-		case cmdConfigScroll:
-			changed = s.bank.ConfigureScroll(cmd.id, cmd.scrollSpec) || changed
-		case cmdApplyWheel:
-			changed = s.bank.ApplyWheel(cmd.id, cmd.val, cmd.precise, cmd.phase) || changed
-		case cmdSetNotifySettle:
-			s.bank.SetNotifySettle(cmd.id, cmd.precise)
-		}
-	}
-	clear(s.cmdScratch)
-	s.cmdScratch = s.cmdScratch[:0]
-	s.cmdsDrained.Store(drainedSeq)
-	return changed
 }
 
 // CommitDirtyRects resolves accumulated frame damage for bufferAge using Surface's DirtyGrid.
@@ -1644,68 +1466,13 @@ func (s *Surface) pushEvent(ev Event) {
 	if s.onEvent != nil {
 		s.onEvent(ev)
 	}
-	if head := s.evHead.Load(); head-s.evTail.Load() < eventRingSize {
-		s.events[head&eventRingMask] = ev
-		s.evHead.Store(head + 1)
-	}
+	s.events = append(s.events, ev)
 }
 func (s *Surface) pushViewportNeed(vp ViewportNeed) {
 	if s.onViewportNeed != nil {
 		s.onViewportNeed(vp)
 	}
-	if head := s.vpHead.Load(); head-s.vpTail.Load() < viewportRingSize {
-		s.vpRing[head&viewportRingMask] = vp
-		s.vpHead.Store(head + 1)
-	}
-}
-
-func (s *Surface) popFreeChannelID() ChannelID {
-	for {
-		pos := s.freeTail.Load()
-		slot := &s.freeIDs[pos&freeIDRingMask]
-		seq := slot.seq.Load()
-		diff := int64(seq) - int64(pos+1)
-		if diff == 0 {
-			if s.freeTail.CompareAndSwap(pos, pos+1) {
-				id := ChannelID(slot.id.Load())
-				slot.seq.Store(pos + freeIDRingSize)
-				return id
-			}
-		} else if diff < 0 {
-			return 0
-		} else {
-			runtime.Gosched()
-		}
-	}
-}
-
-func (s *Surface) pushFreeChannelID(id ChannelID) bool {
-	for {
-		pos := s.freeHead.Load()
-		slot := &s.freeIDs[pos&freeIDRingMask]
-		seq := slot.seq.Load()
-		diff := int64(seq) - int64(pos)
-		if diff == 0 {
-			if s.freeHead.CompareAndSwap(pos, pos+1) {
-				slot.id.Store(uint32(id))
-				slot.seq.Store(pos + 1)
-				return true
-			}
-		} else if diff < 0 {
-			return false
-		} else {
-			runtime.Gosched()
-		}
-	}
-}
-
-func (s *Surface) recycleRetiredChannelIDs() {
-	s.retiredID = s.bank.TakeRetiredChannels(s.retiredID[:0])
-	for _, id := range s.retiredID {
-		if !s.pushFreeChannelID(id) {
-			break
-		}
-	}
+	s.vpPending = append(s.vpPending, vp)
 }
 
 func (s *Surface) wake() {

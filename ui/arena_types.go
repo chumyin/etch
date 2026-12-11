@@ -494,14 +494,12 @@ type useSlot struct {
 }
 
 type motionSlot struct {
-	key           NodeKey
-	kind          rt.ChannelKind
-	ch            rt.ChannelID
-	target        float32
-	curVal        float32
-	pendingCmdSeq uint64
-	pendingVal    float32
-	used          bool
+	key         NodeKey
+	kind        rt.ChannelKind
+	ch          rt.ChannelID
+	target      float32
+	curVal      float32
+	used        bool
 	drivesScope bool
 	snapped     bool
 	tweenDur    time.Duration

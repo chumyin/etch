@@ -38,7 +38,6 @@ type presenceMem struct {
 	v                   *View
 	ch                  rt.ChannelID
 	gen                 uint64
-	pendingCmdSeq       uint64
 	curVal              float32
 	hasRendered         bool
 	mounted             bool
@@ -79,7 +78,7 @@ func (v *View) setSettleScope(ch rt.ChannelID, sc ScopeID, mem *presenceMem, gen
 		v.settleScopes = make(map[rt.ChannelID]settleScopeEntry)
 	}
 	v.settleScopes[ch] = settleScopeEntry{scope: sc, mem: mem, gen: gen}
-	v.surf.SetNotifySettleSeq(ch, true)
+	v.surf.SetChannelNotifySettle(ch, true)
 }
 
 func (v *View) clearSettleScope(ch rt.ChannelID) {
@@ -91,7 +90,7 @@ func (v *View) clearSettleScope(ch rt.ChannelID) {
 	}
 	if v.surf != nil {
 		if _, hasCB := v.settleCallbacks[ch]; !hasCB {
-			v.surf.SetNotifySettleSeq(ch, false)
+			v.surf.SetChannelNotifySettle(ch, false)
 		}
 	}
 }
@@ -180,15 +179,10 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 
 		ensureCh := func() bool {
 			if !mem.ch.Valid() {
-				var seq uint64
-				mem.ch, seq = v.surf.CreateChannelSeq(enterKind, initVal)
-				mem.pendingCmdSeq = seq
+				mem.ch = v.surf.CreateChannel(enterKind, initVal)
 				mem.curVal = initVal
-			} else if mem.pendingCmdSeq == 0 || v.surf.CmdDrainedSeq() >= mem.pendingCmdSeq {
-				mem.pendingCmdSeq = 0
-				if val, ok := v.surf.ChannelBank().Value(mem.ch); ok {
-					mem.curVal = val
-				}
+			} else if val, ok := v.surf.ChannelBank().Value(mem.ch); ok {
+				mem.curVal = val
 			}
 			return mem.ch.Valid()
 		}
@@ -197,7 +191,6 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 				v.clearSettleScope(mem.ch)
 				v.surf.ReleaseChannel(mem.ch)
 				mem.ch = 0
-				mem.pendingCmdSeq = 0
 				mem.curVal = 0
 			}
 		}
@@ -214,11 +207,11 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 					return
 				}
 				if enterInstant || snapInitialEnter {
-					mem.pendingCmdSeq = v.surf.SetChannelSeq(mem.ch, 1)
+					v.surf.SetChannel(mem.ch, 1)
 					mem.curVal = 1
 				} else {
-					mem.pendingCmdSeq = v.surf.SetChannelSeq(mem.ch, 0)
-					mem.pendingCmdSeq = v.surf.AnimateChannelSeq(mem.ch, 1, enterAnim)
+					v.surf.SetChannel(mem.ch, 0)
+					v.surf.AnimateChannel(mem.ch, 1, enterAnim)
 					mem.curVal = 0
 				}
 			} else if mem.exiting {
@@ -231,10 +224,10 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 					return
 				}
 				if enterInstant || snapInitialEnter {
-					mem.pendingCmdSeq = v.surf.SetChannelSeq(mem.ch, 1)
+					v.surf.SetChannel(mem.ch, 1)
 					mem.curVal = 1
 				} else {
-					mem.pendingCmdSeq = v.surf.AnimateChannelSeq(mem.ch, 1, enterAnim)
+					v.surf.AnimateChannel(mem.ch, 1, enterAnim)
 				}
 			} else {
 				_ = ensureCh()
@@ -257,7 +250,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 				mem.settled = false
 				mem.gen++
 				_ = ensureCh()
-				mem.pendingCmdSeq = v.surf.AnimateChannelSeq(mem.ch, 0, exitAnim)
+				v.surf.AnimateChannel(mem.ch, 0, exitAnim)
 				v.setSettleScope(mem.ch, c.curScope, mem, mem.gen)
 			} else if mem.settled {
 				mem.mounted = false

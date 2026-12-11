@@ -317,7 +317,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 			t.Fatal("stale settle generation should have been ignored")
 		}
 		v.settleScopes[ch] = settleScopeEntry{scope: ent.scope, mem: ent.mem, gen: origGen}
-		v.surf.SetNotifySettleSeq(ch, true)
+		v.surf.SetChannelNotifySettle(ch, true)
 	}
 
 	// Advance until settled -> channel is released completely.
@@ -371,7 +371,7 @@ func TestWaveC1_MotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 		t.Fatalf("invalid channels chA=%v chB=%v", chA, chB)
 	}
 
-	// Spec change re-sends AnimateChannelSeq cleanly.
+	// Spec change re-triggers AnimateChannel cleanly.
 	tgt.Set(100)
 	stiff.Set(600)
 	now += 16 * time.Millisecond
@@ -416,17 +416,22 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	now := 16 * time.Millisecond
 	_, _ = v.StepFrame(16*time.Millisecond, now)
 
+	// ScrollTo applies synchronously so Offset() reflects it immediately without waiting for StepFrame.
+	sc.ScrollTo(0, 40)
+	if _, gotY := sc.Offset(); gotY != 40 {
+		t.Fatalf("after synchronous ScrollTo Offset().y = %v, want 40", gotY)
+	}
+
 	// AnimateTo triggers spring rather than snapping immediately.
 	sc.AnimateTo(0, 200)
-	_, gotY := sc.Offset()
-	if gotY != 200 {
-		t.Fatalf("before drain Offset().y = %v, want pending target 200", gotY)
+	if _, gotY := sc.Offset(); gotY != 40 {
+		t.Fatalf("before StepFrame AnimateTo Offset().y = %v, want starting offset 40", gotY)
 	}
 	now += 16 * time.Millisecond
 	_, _ = v.StepFrame(16*time.Millisecond, now)
 	_, midY := sc.Offset()
-	if midY <= 0 || midY >= 200 {
-		t.Fatalf("expected AnimateTo spring mid-flight offset in (0,200), got %v", midY)
+	if midY <= 40 || midY >= 200 {
+		t.Fatalf("expected AnimateTo spring mid-flight offset in (40,200), got %v", midY)
 	}
 	if onOffCalls == 0 {
 		t.Fatalf("expected ScrollOpts.OnOffset to fire during post-frame lifecycle, lastOffY=%v", lastOffY)

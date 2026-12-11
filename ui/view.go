@@ -31,8 +31,7 @@ type ViewOptions struct {
 	DisableDevControl bool
 }
 
-// View hosts L2's 5-table retained UI arena and publishes immutable FrameSnapshots
-// lock-free into an L1 rt.Surface via rt.Encoder.
+// View hosts L2's 5-table retained UI arena and commits synchronously into an L1 rt.Surface.
 type View struct {
 	surf    *rt.Surface
 	enc     *rt.Encoder
@@ -595,7 +594,7 @@ func (v *View) promoteVSyncScopes() bool {
 }
 
 // RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,
-// encodes a fresh FrameSnapshot, and publishes it wait-free to L1 rt.Surface.
+// and commits dirty segments synchronously into L1 rt.Surface.
 func (v *View) RebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return

@@ -372,21 +372,22 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 		t.Fatalf("expected final SnapGen=80 after lossless 80-commit burst, got %d", surf.WorkScene().SnapGen)
 	}
 
-	// 2. Burst >1024 commands with exact SetChannelSeq.
+	// 2. Burst >1024 direct SetChannel writes apply synchronously and losslessly.
 	chX := surf.CreateChannel(ChanScroll, 0)
 	chY := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(chX, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 800})
 	surf.ConfigureScroll(chY, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 600})
 	chT := surf.CreateChannel(ChanConst, 0)
-	var lastSeq uint64
 	for i := 1; i <= 1200; i++ {
-		lastSeq = surf.SetChannelSeq(chT, float32(i))
+		if !surf.SetChannel(chT, float32(i)) {
+			t.Fatalf("SetChannel(%d) returned false", i)
+		}
+	}
+	if v, ok := surf.bank.Value(chT); !ok || v != 1200 {
+		t.Fatalf("expected immediate synchronous SetChannel value 1200, got %v ok=%v", v, ok)
 	}
 	if _, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("cmd burst StepFrame err=%v", err)
-	}
-	if surf.CmdDrainedSeq() < lastSeq {
-		t.Fatalf("expected CmdDrainedSeq >= %d, got %d", lastSeq, surf.CmdDrainedSeq())
 	}
 
 	// 3. Dual-axis diagonal PointerScroll updates BOTH ScrollChX and ScrollChY.

@@ -24,7 +24,6 @@ type ScrollState struct {
 	contentW, contentH   float32
 	viewportW, viewportH float32
 	pendPos, pendDelta   bool
-	pendingCmdSeq        [2]uint64
 	pendP, pendD         [2]float32
 }
 
@@ -129,7 +128,6 @@ func (s *ScrollState) Offset() (x, y float32) {
 	defer s.mu.Unlock()
 	out := s.offset
 	if s.v != nil && s.v.surf != nil && !s.v.detached.Load() {
-		drained := s.v.surf.CmdDrainedSeq()
 		bank := s.v.surf.ChannelBank()
 		masks := [2]ScrollAxes{ScrollHorizontal, ScrollVertical}
 		for a := range 2 {
@@ -139,11 +137,6 @@ func (s *ScrollState) Offset() (x, y float32) {
 			if !s.ch[a].Valid() {
 				continue
 			}
-			if s.pendingCmdSeq[a] != 0 && drained < s.pendingCmdSeq[a] {
-				out[a] = s.offset[a]
-				continue
-			}
-			s.pendingCmdSeq[a] = 0
 			if val, ok := bank.Value(s.ch[a]); ok {
 				out[a] = val
 				s.offset[a] = val
@@ -198,12 +191,12 @@ func (s *ScrollState) move(x, y float32, delta, animate bool) {
 			s.offset[a] = cXY[a]
 			if s.v.surf != nil && !s.v.detached.Load() && s.ch[a].Valid() {
 				if animate {
-					s.pendingCmdSeq[a] = s.v.surf.AnimateChannelSeq(s.ch[a], cXY[a], rt.AnimSpec{
+					s.v.surf.AnimateChannel(s.ch[a], cXY[a], rt.AnimSpec{
 						Kind:   rt.ChanSpring,
 						Spring: motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1},
 					})
 				} else {
-					s.pendingCmdSeq[a] = s.v.surf.SetChannelSeq(s.ch[a], cXY[a])
+					s.v.surf.SetChannel(s.ch[a], cXY[a])
 				}
 			}
 		}
@@ -220,7 +213,6 @@ func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, preci
 		return
 	}
 	s.mu.Lock()
-	s.pendingCmdSeq = [2]uint64{}
 	defer s.mu.Unlock()
 	if s.v == nil || s.v.surf == nil || s.v.detached.Load() {
 		return
@@ -287,7 +279,6 @@ func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32
 		}
 		if clamped := min(max(st.offset[a], 0), maxXY[a]); clamped != st.offset[a] {
 			st.offset[a] = clamped
-			st.pendingCmdSeq[a] = 0
 		}
 	}
 	st.contentW, st.contentH, st.viewportW, st.viewportH = contentW, contentH, vpW, vpH

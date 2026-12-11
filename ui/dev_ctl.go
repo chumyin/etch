@@ -532,20 +532,20 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 	}
 	var out ctl.AuditIdleResult
 	if v.surf != nil && v.surf.ChannelBank() != nil {
-		b := v.surf.ChannelBank()
-		out.ActiveChannels = b.ActiveChannelCount
-		out.ActiveHoverLeases = b.ActiveHoverLeases
-		if b.ActiveChannelCount > 0 {
+		activeCh, hoverLeases := v.surf.ChannelBank().ActiveCounts()
+		out.ActiveChannels = activeCh
+		out.ActiveHoverLeases = hoverLeases
+		if activeCh > 0 {
 			out.Blockers = append(out.Blockers, ctl.IdleBlocker{
 				Kind:   "channels",
-				ID:     fmt.Sprintf("%d", b.ActiveChannelCount),
+				ID:     fmt.Sprintf("%d", activeCh),
 				Detail: "active motion/scroll channels stepping",
 			})
 		}
-		if b.ActiveHoverLeases > 0 {
+		if hoverLeases > 0 {
 			out.Blockers = append(out.Blockers, ctl.IdleBlocker{
 				Kind:   "hover_leases",
-				ID:     fmt.Sprintf("%d", b.ActiveHoverLeases),
+				ID:     fmt.Sprintf("%d", hoverLeases),
 				Detail: "active GPU hover lease springs",
 			})
 		}

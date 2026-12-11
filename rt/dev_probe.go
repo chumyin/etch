@@ -216,7 +216,7 @@ func (s *Surface) recordProbeStepFrame(
 	now time.Duration,
 	totalStart time.Time,
 	animDur, compileDur, renderDur, presentDur, accessDur time.Duration,
-	cmdChanged, bankChanged bool,
+	hadCommits, bankChanged bool,
 	mutated int,
 	damage geom.RectF,
 ) {
@@ -232,13 +232,14 @@ func (s *Surface) recordProbeStepFrame(
 	phases[probe.PhaseGPUPresent] = presentDur
 	phases[probe.PhaseAccess] = accessDur
 
+	activeCh, hoverLeases := s.bank.ActiveCounts()
 	var wake probe.WakeReason
 	var dirtyMask uint8
-	if bankChanged || mutated > 0 || s.bank.ActiveChannelCount > 0 {
+	if bankChanged || mutated > 0 || activeCh > 0 {
 		wake = probe.WakeMotion
 		dirtyMask |= 1 << 0
 	}
-	if cmdChanged || damage.W > 0 {
+	if hadCommits || damage.W > 0 {
 		if wake == probe.WakeNone {
 			wake = probe.WakeDirty
 		}
@@ -279,8 +280,8 @@ func (s *Surface) recordProbeStepFrame(
 		ParamCount:        uint32(len(s.workScene.Params)),
 		TransformCount:    uint32(len(s.workScene.Transforms)),
 		ClipCount:         uint32(len(s.workScene.Clips)),
-		ActiveChannels:    uint32(s.bank.ActiveChannelCount),
-		ActiveHoverLeases: uint32(s.bank.ActiveHoverLeases),
+		ActiveChannels:    uint32(activeCh),
+		ActiveHoverLeases: uint32(hoverLeases),
 		CullMode:          uint8(s.plan.CullMode),
 		MemorylessDepth:   boolU8(s.plan.Mode == gpu.RDGLowerTBDRMemoryless),
 		ScratchRTBytes:    uint64(s.plan.ScratchBytesUsed),
@@ -357,7 +358,12 @@ func channelKindName(k ChannelKind) string {
 }
 
 func (b *ChannelBank) inspectTracks() []ctl.L1MotionTrack {
-	if b == nil || len(b.slots) <= 1 {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.slots) <= 1 {
 		return nil
 	}
 	var out []ctl.L1MotionTrack
@@ -408,11 +414,8 @@ func (s *Surface) collectTelemetry() ctl.LavenderTelemetry {
 			glyphRuns++
 		}
 	}
-	var activeCh, leases uint32
-	if s.bank != nil {
-		activeCh = uint32(s.bank.ActiveChannelCount)
-		leases = uint32(s.bank.ActiveHoverLeases)
-	}
+	ac, hl := s.bank.ActiveCounts()
+	activeCh, leases := uint32(ac), uint32(hl)
 	return ctl.LavenderTelemetry{
 		ItemCount:         uint32(len(s.workScene.Items)),
 		ParamCount:        uint32(len(s.workScene.Params)),
@@ -447,7 +450,9 @@ func (s *Surface) DevL1Bundle() ctl.L1Bundle {
 	}
 	now := s.now()
 	resStats := s.residency.Stats(now)
+	s.pacerMu.Lock()
 	pacerStats := s.pacer.Stats()
+	s.pacerMu.Unlock()
 
 	var dirtyBits []string
 	var lastWake string
@@ -1052,6 +1057,7 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 				active++
 			}
 		}
+		_, hoverLeases := s.bank.ActiveCounts()
 		paused, timeScale := s.MotionClockState()
 		return map[string]any{
 			"paused":         paused,
@@ -1060,7 +1066,7 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 			"motion_active":  s.motionActive.Load(),
 			"total_tracks":   len(tracks),
 			"active_tracks":  active,
-			"hover_leases":   s.bank.ActiveHoverLeases,
+			"hover_leases":   hoverLeases,
 			"tracks":         tracks,
 		}, nil
 	})
