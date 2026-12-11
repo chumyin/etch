@@ -241,10 +241,9 @@ type View struct {
 	deferScrollNode   NodeID
 	hasDeferredScroll atomic.Bool
 
-	flyoutOpener func(FlyoutSpec, func(*Ctx)) FlyoutHandle
-	lastFitW     float64
-	lastFitH     float64
-	hasLastFit   bool
+	lastFitW   float64
+	lastFitH   float64
+	hasLastFit bool
 }
 
 type glyphPathKey struct {

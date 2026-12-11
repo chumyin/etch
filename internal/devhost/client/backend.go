@@ -108,7 +108,8 @@ func NewBackend(addr string) *Backend {
 	}
 }
 
-func (b *Backend) Name() string { return "devhost/remote" }
+func (b *Backend) Name() string        { return "devhost/remote" }
+func (b *Backend) SupportsFlyout() bool { return false }
 
 func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	b.h = h

@@ -41,18 +41,6 @@ func (g *DirtyGrid) Resize(w, h float32) {
 	}
 }
 
-func unionDamageRect(a, b geom.RectF) geom.RectF {
-	if a.W <= 0 || a.H <= 0 {
-		return b
-	}
-	if b.W <= 0 || b.H <= 0 {
-		return a
-	}
-	x0, y0 := min(a.X, b.X), min(a.Y, b.Y)
-	x1, y1 := max(a.X+a.W, b.X+b.W), max(a.Y+a.H, b.Y+b.H)
-	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-}
-
 func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 	if s.full || cr.W <= 0 || cr.H <= 0 {
 		return
@@ -61,7 +49,7 @@ func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 		for i := 0; i < s.count; i++ {
 			a := s.rects[i]
 			if a.X-dirtyMergePadDIP <= cr.X+cr.W && cr.X-dirtyMergePadDIP <= a.X+a.W && a.Y-dirtyMergePadDIP <= cr.Y+cr.H && cr.Y-dirtyMergePadDIP <= a.Y+a.H {
-				cr = unionDamageRect(a, cr)
+				cr = unionRectF(a, cr)
 				s.count--
 				s.rects[i], s.rects[s.count] = s.rects[s.count], geom.RectF{}
 				i = -1
@@ -78,13 +66,13 @@ func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 		bestI, bestJ, bestCost := 0, 1, 1e30
 		for i := 0; i < len(all); i++ {
 			for j := i + 1; j < len(all); j++ {
-				u := unionDamageRect(all[i], all[j])
+				u := unionRectF(all[i], all[j])
 				if cost := u.W*u.H - all[i].W*all[i].H - all[j].W*all[j].H; cost < bestCost {
 					bestCost, bestI, bestJ = cost, i, j
 				}
 			}
 		}
-		cr = unionDamageRect(all[bestI], all[bestJ])
+		cr = unionRectF(all[bestI], all[bestJ])
 		s.count = 0
 		for k := 0; k < len(all); k++ {
 			if k != bestI && k != bestJ {
@@ -154,7 +142,9 @@ func (g *DirtyGrid) Resolve(bufferAge uint32, dst []geom.RectF) (rects []geom.Re
 
 // Commit advances pending damage into the ring history after a successful render.
 func (g *DirtyGrid) Commit() {
-	g.pushPending()
+	g.ringCursor = (g.ringCursor + 1) % dirtyRingLen
+	g.slots[g.ringCursor] = g.pending
+	g.pending = dirtySlot{}
 }
 
 // CommitAndResolve commits current-frame damage into the history ring and resolves
@@ -163,12 +153,6 @@ func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects 
 	rects, areaFrac, full = g.Resolve(bufferAge, dst)
 	g.Commit()
 	return rects, areaFrac, full
-}
-
-func (g *DirtyGrid) pushPending() {
-	g.ringCursor = (g.ringCursor + 1) % dirtyRingLen
-	g.slots[g.ringCursor] = g.pending
-	g.pending = dirtySlot{}
 }
 
 // SelectSceneCullMode selects CPU_DrawList vs GPU_Cull based on hardware Caps and dirty area.

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt"
@@ -281,23 +280,10 @@ func (h *osFlyoutHandle) OnClose(fn func())      { h.f.OnClose(fn) }
 func (h *osFlyoutHandle) SetAnchor(a geom.RectF) { h.f.SetAnchor([4]float64{a.X, a.Y, a.W, a.H}) }
 func (h *osFlyoutHandle) Close()                 { h.f.Close(); h.detach() }
 
-// SetFlyoutOpener installs a custom/mock flyout host hook on v (primarily for testing).
-func (v *View) SetFlyoutOpener(fn func(FlyoutSpec, func(*Ctx)) FlyoutHandle) {
-	if v != nil {
-		v.flyoutOpener = fn
-	}
-}
-
 // OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
 // sharing text and GPU resources. Returns nil when headless or unsupported.
 func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
-	if v == nil || v.detached.Load() || root == nil {
-		return nil
-	}
-	if v.flyoutOpener != nil {
-		return v.flyoutOpener(spec, root)
-	}
-	if v.surf == nil {
+	if v == nil || v.detached.Load() || root == nil || v.surf == nil {
 		return nil
 	}
 	childSurf := rt.NewSurface(nil, 200, 200, v.surf.Scale())
@@ -330,42 +316,4 @@ func (c *Ctx) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
 		return nil
 	}
 	return c.v.OpenFlyout(spec, root)
-}
-
-type Flyout struct {
-	Window *etch.Window
-	View   *View
-}
-
-func NewFlyout(surf *rt.Surface, opts etch.FlyoutOptions, root func(*Ctx), viewOpts ...ViewOptions) *Flyout {
-	var vo ViewOptions
-	if len(viewOpts) > 0 {
-		vo = viewOpts[0]
-	}
-	v := NewView(surf, root, vo)
-	opts.Content = v.Content()
-	return &Flyout{Window: etch.NewFlyout(opts), View: v}
-}
-func (f *Flyout) Show() {
-	if f != nil && f.Window != nil {
-		f.Window.Show()
-	}
-}
-func (f *Flyout) Hide() {
-	if f != nil && f.Window != nil {
-		f.Window.Hide()
-	}
-}
-func (f *Flyout) SetAnchor(r etch.Rectangle) {
-	if f != nil && f.Window != nil {
-		f.Window.SetAnchor(r)
-	}
-}
-func (f *Flyout) Close() {
-	if f != nil {
-		f.View.Detach()
-		if f.Window != nil {
-			f.Window.Close()
-		}
-	}
 }

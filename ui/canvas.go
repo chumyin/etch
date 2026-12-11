@@ -359,7 +359,7 @@ func (c *Canvas) emitCurveBrush(p svg.Path, rule svg.FillRule, br Brush) {
 
 // DrawSVG renders doc directly into dst using this Canvas's curve, transform, clip, and opacity state.
 func (c *Canvas) DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions) {
-	if c == nil || c.v == nil || doc == nil || dst.W <= 0 || dst.H <= 0 || c.curOp <= 0 {
+	if c == nil || c.v == nil || c.enc == nil || doc == nil || dst.W <= 0 || dst.H <= 0 || c.curOp <= 0 {
 		return
 	}
 	var o svg.DrawOptions
@@ -369,8 +369,10 @@ func (c *Canvas) DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions) 
 	if o.TextShaper == nil && c.v.textSys != nil {
 		o.TextShaper = svg.NewTextSystemShaper(c.v.textSys)
 	}
-	sink := svgCanvasAdapter{c: c}
-	doc.Emit(&sink, dst, o)
+	c.enc.SetCurveTable(c.CurveTable())
+	c.v.svgEmitCount += rt.EmitSVG(c.enc, doc, dst, c.curOp, o, func(x, y float32, layout *text.Layout, col [4]float32) {
+		c.v.emitShapedTextLayout(layout, x, y, col, false, geom.RectF{}, false)
+	})
 }
 
 // DrawText renders a shaped text.Layout at origin (x, y) with solid color col.

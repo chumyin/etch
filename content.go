@@ -138,11 +138,18 @@ func (w *Window) attachContent(ct Content) {
 	ct.AttachContent(conn)
 }
 
+type flyoutSupporter interface {
+	SupportsFlyout() bool
+}
+
 // contentFlyout opens a flyout for the window's Content (content.Conn.Flyout):
 // a focusable flyout of the window, or of the flyout spec.Parent, that fits
 // its content and casts the system's shadow, hidden until shown.
 func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) content.Flyout {
-	if w.native == nil || backend().Name() == "devhost/remote" {
+	if w.native == nil {
+		return nil
+	}
+	if fs, ok := backend().(flyoutSupporter); ok && !fs.SupportsFlyout() {
 		return nil
 	}
 	parent := w

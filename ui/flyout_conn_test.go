@@ -101,7 +101,7 @@ func TestViewFlyoutConnFitEscapeMaterialAndLifecycle(t *testing.T) {
 	}, ui.ViewOptions{DisableTasks: true, DisableDevControl: true})
 	defer parentView.Detach()
 
-	parentView.Content().AttachContent(parentConn)
+	parentView.Surface().AttachContent(parentConn)
 
 	if opened == nil || childFlyout == nil {
 		t.Fatal("expected OpenFlyout to return a non-nil handle wired through Conn.Flyout")
