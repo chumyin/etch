@@ -536,6 +536,66 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 	assertFocusOrderMatchesRef(t, v, "edge-root-uncollapsed")
 }
 
+func TestFocusOrderMultiBlockTrap(t *testing.T) {
+	t.Parallel()
+
+	// Exercise partial-block boundaries ([segStart, segEnd) spanning multiple 64-entry blocks)
+	// inside a single scope with mixed TabIndex > 0, TabIndex == 0, and nested scopes.
+	trapOn := NewState(true)
+	toggleDisable := NewState(false)
+	surf := rt.NewSurface(nil, 400, 300, 1)
+	v := NewView(surf, func(c *Ctx) {
+		Col(c).Size(Px(400), Px(300)).Body(func() {
+			for i := 0; i < 5; i++ {
+				Key(c, i, func() {
+					h := Box(c).Size(Px(10), Px(10)).Focusable()
+					if i == 1 {
+						h = h.TabIndex(4)
+					}
+				})
+			}
+			trap := Box(c).Size(Px(200), Px(200))
+			if trapOn.Get(c) {
+				trap = trap.FocusTrap()
+			}
+			trap.Body(func() {
+				for i := 0; i < 140; i++ {
+					idx := i
+					Key(c, 100+idx, func() {
+						h := Box(c).Size(Px(10), Px(10)).Focusable()
+						if idx == 5 || idx == 70 || idx == 130 {
+							h = h.TabIndex(1 + (idx % 3))
+						}
+						if idx == 65 && toggleDisable.Get(c) {
+							h = h.Disabled(true)
+						}
+					})
+				}
+				Scope(c, func(sc *Ctx) {
+					Box(sc).Size(Px(10), Px(10)).Focusable().TabIndex(1)
+					Box(sc).Size(Px(10), Px(10)).Focusable()
+				})
+			})
+			for i := 0; i < 10; i++ {
+				Key(c, 500+i, func() {
+					Box(c).Size(Px(10), Px(10)).Focusable()
+				})
+			}
+		})
+	}, ViewOptions{DisableTasks: true})
+
+	v.RebuildFrame()
+	assertFocusOrderMatchesRef(t, v, "multiblock-trap-on")
+
+	toggleDisable.Set(true)
+	v.RebuildFrame()
+	assertFocusOrderMatchesRef(t, v, "multiblock-trap-disable-mid")
+
+	trapOn.Set(false)
+	v.RebuildFrame()
+	assertFocusOrderMatchesRef(t, v, "multiblock-trap-off")
+}
+
 func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*View, *State[bool], NodeID, NodeID) {
 	mutToggle := NewState(false)
 	var targetNode, secondNode NodeID

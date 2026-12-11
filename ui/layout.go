@@ -258,7 +258,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 	hdr.Flags &^= nodeFlagSubtreeDeferred
 
-	prevDefAct, prevDefLeft, prevDefTop, prevDefRight, prevDefBot, prevDefSc := v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode
+	prevDef := v.saveDeferWindow()
 	if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(id).HasTransform {
 		v.deferClipActive = false
 	}
@@ -342,7 +342,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		}
 		if hdr.Flags&nodeFlagViewport == 0 && ((!hugW && scrollH && innerW > 0) || (!hugH && scrollV && innerH > 0)) {
 			sx, sy := v.scrollOffsetForLayout(id)
-			if !prevDefAct {
+			if !prevDef.active {
 				v.deferWinLeft, v.deferWinRight = -1e6, 1e6
 				v.deferWinTop, v.deferWinBot = -1e6, 1e6
 			}
@@ -350,27 +350,11 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			if sn != nil {
 				sn.hasDeferred = false
 			}
-			if scrollH && !hugW && innerW > 0 {
-				ovX := max(innerW*2, 1024)
-				v.deferClipActive = true
-				v.deferWinLeft = sx - ovX
-				v.deferWinRight = sx + innerW + ovX
-				v.deferScrollNode = id
-				if sn != nil {
-					sn.lastLayoutScrollX = sx
-					sn.lastOverscanX = ovX
-				}
+			if scrollH && !hugW {
+				v.setScrollDeferAxis(id, sn, true, sx, innerW)
 			}
-			if scrollV && !hugH && innerH > 0 {
-				ovY := max(innerH*2, 1024)
-				v.deferClipActive = true
-				v.deferWinTop = sy - ovY
-				v.deferWinBot = sy + innerH + ovY
-				v.deferScrollNode = id
-				if sn != nil {
-					sn.lastLayoutScrollY = sy
-					sn.lastOverscan = ovY
-				}
+			if scrollV && !hugH {
+				v.setScrollDeferAxis(id, sn, false, sy, innerH)
 			}
 		}
 
@@ -381,11 +365,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			horizontal := hdr.Kind == nodeRow
 			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
 			hasFloat, childBase = hf, cb
-			if horizontal {
-				usedW, usedH = usedMain, maxCross
-			} else {
-				usedW, usedH = maxCross, usedMain
-			}
+			usedW, usedH = axisSplit(horizontal, usedMain, maxCross)
 		case nodeWrap:
 			usedW, usedH, childBase, hasFloat = v.layoutWrap(id, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
 		case nodeGrid:
@@ -411,7 +391,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			v.setNodeRectLayout(id, x, y, w, h)
 		}
 	}
-	v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode = prevDefAct, prevDefLeft, prevDefTop, prevDefRight, prevDefBot, prevDefSc
+	v.restoreDeferWindow(prevDef)
 
 	if hasFloat {
 		v.layoutFloats(id, v.box(id).Rect[2], v.box(id).Rect[3], rtl)
@@ -420,13 +400,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	box.ContentW, box.ContentH, box.Baseline = max(contentW, box.Rect[2]), max(contentH, box.Rect[3]), baseline
 	if scrollAxes != 0 {
 		v.syncScrollLayoutExtents(id, box.ContentW, box.ContentH, box.Rect[2], box.Rect[3])
-		if sn := v.scrolls[id]; sn != nil && sn.hasDeferred {
-			nsx, nsy := v.scrollOffsetForLayout(id)
-			if (sn.lastOverscanX > 0 && math.Abs(float64(nsx-sn.lastLayoutScrollX)) > float64(sn.lastOverscanX*0.25)) ||
-				(sn.lastOverscan > 0 && math.Abs(float64(nsy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.25)) {
-				v.markNodeDirty(id, nodeDirtyLayout)
-				v.markLayoutDirty()
-			}
+		if v.scrollOverscanDirty(id, v.scrolls[id]) {
+			v.markNodeDirty(id, nodeDirtyLayout)
+			v.markLayoutDirty()
 		}
 	}
 
@@ -475,11 +451,10 @@ func (v *View) layoutBoxOrStack(
 		cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
 		markPos := !alignBox || chHdr.Flags&nodeFlagExplicitPos != 0
 		if v.deferClipActive && (insets.Top != 0 || insets.Left != 0) {
-			prevL, prevT, prevR, prevB := v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot
-			v.deferWinLeft, v.deferWinRight = prevL-insets.Left, prevR-insets.Left
-			v.deferWinTop, v.deferWinBot = prevT-insets.Top, prevB-insets.Top
+			prev := v.saveDeferWindow()
+			v.shiftDeferWindow(insets.Left, insets.Top)
 			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
-			v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot = prevL, prevT, prevR, prevB
+			v.restoreDeferWindow(prev)
 		} else {
 			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
 		}

@@ -208,7 +208,7 @@ func (v *View) realizeDeferredAncestors(id NodeID) {
 		vp := v.surf.DIPViewport()
 		vpW, vpH = max(float32(vp.W), 1), max(float32(vp.H), 1)
 	}
-	prevAct, prevTop, prevBot, prevSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
+	prev := v.saveDeferWindow()
 	v.deferClipActive = false
 	if hdr := v.hdr(topDef); hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred {
 		v.realizeDeferredForScope(hdr.OwnedScope)
@@ -218,5 +218,5 @@ func (v *View) realizeDeferredAncestors(id NodeID) {
 	v.hdr(topDef).Dirty |= nodeDirtyLayout
 	v.layoutNodeAt(topDef, r[0], r[1], r[2], r[3], true, true, false, v.parentRTL(topDef))
 	v.updateNodeSubtreeAbsAndVisible(topDef, vpW, vpH)
-	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = prevAct, prevTop, prevBot, prevSc
+	v.restoreDeferWindow(prev)
 }

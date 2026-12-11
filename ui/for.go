@@ -1,7 +1,5 @@
 package ui
 
-import "math"
-
 type forBoxClearer interface {
 	clearItem()
 }
@@ -218,6 +216,27 @@ func (fl *forList) totalExtent(gap float32) float32 {
 	return float32(tot)
 }
 
+func (fl *forList) lowerBound(maxPow int, target, est, g float64) int {
+	n := len(fl.nodes)
+	pos := 0
+	var accSum float64
+	var accUnmeas int32
+	for bit := maxPow; bit > 0; bit >>= 1 {
+		nxt := pos + bit
+		if nxt <= n {
+			candSum := accSum + fl.bit[nxt].sum
+			candUnmeas := accUnmeas + fl.bit[nxt].unmeas
+			candOff := candSum + float64(candUnmeas)*est + float64(nxt)*g
+			if candOff <= target {
+				pos = nxt
+				accSum = candSum
+				accUnmeas = candUnmeas
+			}
+		}
+	}
+	return pos
+}
+
 // windowRange binary-searches the Fenwick prefix tree in O(log N) for the inclusive
 // range [first, last] of items intersecting [winStart, winEnd] in list-local coordinates.
 func (fl *forList) windowRange(winStart, winEnd, gap float32) (first, last int) {
@@ -232,49 +251,13 @@ func (fl *forList) windowRange(winStart, winEnd, gap float32) (first, last int) 
 		maxPow <<= 1
 	}
 
-	first = 0
 	if winStart > 0 {
-		pos := 0
-		var accSum float64
-		var accUnmeas int32
-		target := float64(winStart)
-		for bit := maxPow; bit > 0; bit >>= 1 {
-			nxt := pos + bit
-			if nxt <= n {
-				candSum := accSum + fl.bit[nxt].sum
-				candUnmeas := accUnmeas + fl.bit[nxt].unmeas
-				candOff := candSum + float64(candUnmeas)*est + float64(nxt)*g
-				if candOff <= target {
-					pos = nxt
-					accSum = candSum
-					accUnmeas = candUnmeas
-				}
-			}
-		}
-		first = pos
+		first = fl.lowerBound(maxPow, float64(winStart), est, g)
 		if first >= n {
 			return n, n - 1
 		}
 	}
-
-	pos := 0
-	var accSum float64
-	var accUnmeas int32
-	target := float64(winEnd)
-	for bit := maxPow; bit > 0; bit >>= 1 {
-		nxt := pos + bit
-		if nxt <= n {
-			candSum := accSum + fl.bit[nxt].sum
-			candUnmeas := accUnmeas + fl.bit[nxt].unmeas
-			candOff := candSum + float64(candUnmeas)*est + float64(nxt)*g
-			if candOff <= target {
-				pos = nxt
-				accSum = candSum
-				accUnmeas = candUnmeas
-			}
-		}
-	}
-	last = min(pos, n-1)
+	last = min(fl.lowerBound(maxPow, float64(winEnd), est, g), n-1)
 	if last < first {
 		return first, first - 1
 	}
@@ -299,10 +282,8 @@ func (v *View) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizonta
 	if horizontal && v.effectiveDir(parentNode) == DirRTL {
 		return 0, false, false
 	}
-	crossSz := pst.W
-	if horizontal {
-		crossSz = pst.H
-	}
+	_, crossIdx := axisIndices(horizontal)
+	crossSz := axisSizeStyle(pst, crossIdx)
 	hugCross := crossSz.Kind == SizeAuto || crossSz.Kind == SizeHug
 	switch pst.CrossAlign {
 	case AlignStart:
@@ -336,97 +317,58 @@ func (v *View) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizonta
 	return 0, false, false
 }
 
-func axisSizeStyle(st *LayoutStyle, horizontal bool) Size {
-	if horizontal {
-		return st.W
-	}
-	return st.H
-}
-
 func (v *View) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) (vpMain, crossAvail, gap float32) {
-	if horizontal {
-		gap = v.sty(parentNode).GapCol
-	} else {
-		gap = v.sty(parentNode).GapRow
-	}
-	mainIdx := 1
-	crossIdx := 0
-	if horizontal {
-		mainIdx, crossIdx = 0, 1
-	}
-	var mainPad, crossPad float32
+	mainIdx, crossIdx := axisIndices(horizontal)
+	pst := v.sty(parentNode)
+	gap = axisGap(pst, horizontal)
+	var pad [2]float32
 	if scrollNode != 0 {
 		ins := v.nodeContentInsets(scrollNode, false)
-		if horizontal {
-			mainPad = ins.Left + ins.Right
-			crossPad = ins.Top + ins.Bottom
-		} else {
-			mainPad = ins.Top + ins.Bottom
-			crossPad = ins.Left + ins.Right
-		}
+		pad = [2]float32{ins.Left + ins.Right, ins.Top + ins.Bottom}
 		if r := v.box(scrollNode).Rect; r[2+mainIdx] > 0 {
-			vpMain = max(r[2+mainIdx]-mainPad, 1)
-		} else if stMain := axisSizeStyle(v.sty(scrollNode), horizontal); stMain.Kind == SizeFixed && stMain.Val > 0 {
-			vpMain = max(stMain.Val-mainPad, 1)
+			vpMain = max(r[2+mainIdx]-pad[mainIdx], 1)
+		} else if stMain := axisSizeStyle(v.sty(scrollNode), mainIdx); stMain.Kind == SizeFixed && stMain.Val > 0 {
+			vpMain = max(stMain.Val-pad[mainIdx], 1)
 		}
 	}
-	if vpMain <= 0 && v.surf != nil {
-		vp := v.surf.DIPViewport()
-		if horizontal {
-			vpMain = max(float32(vp.W)-mainPad, 1)
-		} else {
-			vpMain = max(float32(vp.H)-mainPad, 1)
-		}
+	var vp [2]float32
+	if v.surf != nil {
+		dv := v.surf.DIPViewport()
+		vp = [2]float32{float32(dv.W), float32(dv.H)}
 	}
+	if vpMain <= 0 && vp[mainIdx] > 0 {
+		vpMain = max(vp[mainIdx]-pad[mainIdx], 1)
+	}
+	defaults := [2]float32{800, 600}
 	if vpMain <= 0 {
-		if horizontal {
-			vpMain = 800
-		} else {
-			vpMain = 600
-		}
+		vpMain = defaults[mainIdx]
 	}
 
 	if pr := v.box(parentNode).Rect; pr[2+crossIdx] > 0 {
 		pins := v.nodeContentInsets(parentNode, false)
-		if horizontal {
-			crossAvail = max(pr[3]-pins.Top-pins.Bottom, 0)
-		} else {
-			crossAvail = max(pr[2]-pins.Left-pins.Right, 0)
-		}
-	} else if stCross := axisSizeStyle(v.sty(parentNode), !horizontal); stCross.Kind == SizeFixed && stCross.Val > 0 {
+		ppad := [2]float32{pins.Left + pins.Right, pins.Top + pins.Bottom}
+		crossAvail = max(pr[2+crossIdx]-ppad[crossIdx], 0)
+	} else if stCross := axisSizeStyle(pst, crossIdx); stCross.Kind == SizeFixed && stCross.Val > 0 {
 		crossAvail = stCross.Val
 	} else if scrollNode != 0 {
 		if sr := v.box(scrollNode).Rect; sr[2+crossIdx] > 0 {
-			crossAvail = max(sr[2+crossIdx]-crossPad, 0)
-		} else if scCross := axisSizeStyle(v.sty(scrollNode), !horizontal); scCross.Kind == SizeFixed && scCross.Val > 0 {
-			crossAvail = max(scCross.Val-crossPad, 0)
+			crossAvail = max(sr[2+crossIdx]-pad[crossIdx], 0)
+		} else if scCross := axisSizeStyle(v.sty(scrollNode), crossIdx); scCross.Kind == SizeFixed && scCross.Val > 0 {
+			crossAvail = max(scCross.Val-pad[crossIdx], 0)
 		}
 	}
-	if crossAvail <= 0 && v.surf != nil {
-		vp := v.surf.DIPViewport()
-		if horizontal {
-			crossAvail = max(float32(vp.H)-crossPad, 0)
-		} else {
-			crossAvail = max(float32(vp.W)-crossPad, 0)
-		}
+	if crossAvail <= 0 && vp[crossIdx] > 0 {
+		crossAvail = max(vp[crossIdx]-pad[crossIdx], 0)
 	}
 	if crossAvail <= 0 {
-		if horizontal {
-			crossAvail = 600
-		} else {
-			crossAvail = 800
-		}
+		crossAvail = defaults[crossIdx]
 	}
 	return vpMain, crossAvail, gap
 }
 
 func (v *View) probeForItemExtent(scopeNode NodeID, horizontal bool, crossAvail float32, rtl bool) (ext float32, cross Size) {
-	mainIdx, crossIdx := 1, 0
-	if horizontal {
-		mainIdx, crossIdx = 0, 1
-	}
-	mainAxis := v.effectiveAxis(scopeNode, mainIdx)
-	crossAxis := v.effectiveAxis(scopeNode, crossIdx)
+	mainIdx, crossIdx := axisIndices(horizontal)
+	mainAxis, crossAxis := v.effectiveAxis(scopeNode, mainIdx), v.effectiveAxis(scopeNode, crossIdx)
 	if mainAxis.Kind == SizeFixed && mainAxis.Val > 0 {
 		return mainAxis.Val, crossAxis
 	}
@@ -434,12 +376,10 @@ func (v *View) probeForItemExtent(scopeNode NodeID, horizontal bool, crossAvail 
 		crossAvail = crossAxis.Val
 	}
 	fillCross := crossAxis.Kind == SizeFill
-	if horizontal {
-		mw, _, _ := v.measureNode(scopeNode, 1e6, crossAvail, false, fillCross, rtl)
-		return mw, crossAxis
-	}
-	_, mh, _ := v.measureNode(scopeNode, crossAvail, 1e6, fillCross, false, rtl)
-	return mh, crossAxis
+	availW, availH := axisSplit(horizontal, 1e6, crossAvail)
+	mw, mh, _ := v.measureNode(scopeNode, availW, availH, !horizontal && fillCross, horizontal && fillCross, rtl)
+	ext, _ = axisSplit(horizontal, mw, mh)
+	return ext, crossAxis
 }
 
 func (v *View) activeForListAt(parentNode, ch NodeID) *forList {
@@ -501,23 +441,18 @@ func (v *View) realizeDeferredForScope(scID ScopeID) {
 		}
 		crossSz := fl.availCross
 		if crossSz <= 0 && fl.parentNode != 0 && int(fl.parentNode) < v.nodeLen() {
-			if fl.horizontal {
-				crossSz = v.box(fl.parentNode).Rect[3]
-			} else {
-				crossSz = v.box(fl.parentNode).Rect[2]
-			}
+			_, crossIdx := axisIndices(fl.horizontal)
+			crossSz = v.box(fl.parentNode).Rect[2+crossIdx]
 		}
 		itemPos := fl.baseMain + fl.prefixOffset(idx, fl.lastGap)
-		if fl.horizontal {
-			v.setNodeRectLayout(id, itemPos, fl.startCross, ext, crossSz)
-		} else {
-			v.setNodeRectLayout(id, fl.startCross, itemPos, crossSz, ext)
-		}
+		x, y := axisSplit(fl.horizontal, itemPos, fl.startCross)
+		w, h := axisSplit(fl.horizontal, ext, crossSz)
+		v.setNodeRectLayout(id, x, y, w, h)
 		fl.extraRealized = append(fl.extraRealized, int32(idx))
 	}
 }
 
-func (v *View) deferCrossExtent(ch NodeID, availCross float32, hugCross bool, deferCross Size) float32 {
+func (v *View) deferCrossExtent(ch NodeID, horizontal bool, availCross float32, hugCross bool, deferCross Size) float32 {
 	if !hugCross && availCross > 0 {
 		return availCross
 	}
@@ -525,9 +460,27 @@ func (v *View) deferCrossExtent(ch NodeID, availCross float32, hugCross bool, de
 		return deferCross.Val
 	}
 	if r := v.box(ch).Rect; r[2] > 0 || r[3] > 0 {
-		return max(r[2], r[3])
+		_, crossIdx := axisIndices(horizontal)
+		return r[2+crossIdx]
 	}
 	return availCross
+}
+
+func (v *View) deferForItem(fl *forList, k int, horizontal bool, kPos, startCross, availCross float32, hugCross bool) float32 {
+	kExt := fl.itemExtent(k)
+	kCross := v.deferCrossExtent(fl.nodes[k], horizontal, availCross, hugCross, fl.deferCross)
+	v.deferLinearItem(fl.nodes[k], horizontal, kPos, startCross, kExt, kCross)
+	return kExt
+}
+
+func (v *View) deferForRange(fl *forList, lo, hi int, horizontal bool, basePos, gap, startCross, availCross float32, hugCross bool) {
+	if lo > hi {
+		return
+	}
+	kPos := basePos + fl.prefixOffset(lo, gap)
+	for k := lo; k <= hi; k++ {
+		kPos += v.deferForItem(fl, k, horizontal, kPos, startCross, availCross, hugCross) + gap
+	}
 }
 
 func (v *View) layoutForListLinear(
@@ -545,21 +498,15 @@ func (v *View) layoutForListLinear(
 
 	winStart, winEnd := float32(-1e9), float32(1e9)
 	if v.deferClipActive {
-		if horizontal {
-			winStart, winEnd = v.deferWinLeft, v.deferWinRight
-		} else {
-			winStart, winEnd = v.deferWinTop, v.deferWinBot
-		}
+		winStart, winEnd = v.deferAxisWindow(horizontal)
 	}
 	first, last := fl.windowRange(winStart-pos, winEnd-pos, gap)
 	curPos := pos + fl.prefixOffset(first, gap)
 	actualLast := first - 1
+	_, crossIdx := axisIndices(horizontal)
 
 	for i := first; i < n; i++ {
-		if i > last && curPos > winEnd {
-			break
-		}
-		if i > first && curPos > winEnd {
+		if (i > first || i > last) && curPos > winEnd {
 			break
 		}
 		ch := fl.nodes[i]
@@ -580,12 +527,7 @@ func (v *View) layoutForListLinear(
 				chHdr = v.hdr(ch)
 			}
 		}
-		if chHdr.Flags&nodeFlagDeferredLayout != 0 {
-			chHdr.Flags &^= nodeFlagDeferredLayout
-			chHdr.Dirty |= nodeDirtyLayout | nodeDirtyEmitSelf
-			v.propagateEmitDirtyUp(ch)
-			v.orderEmitDirty = true
-		}
+		v.clearDeferredLayoutFlag(ch)
 
 		chSt := v.sty(ch)
 		ca := crossAl
@@ -593,58 +535,16 @@ func (v *View) layoutForListLinear(
 			ca = chSt.AlignSelf
 		}
 		mainAxis, crossAxis := v.linearChildAxes(ch, horizontal)
-
-		hasExtra := hasSizeLimits(chSt)
-		var cMinW, cMinH, cAspect float32
-		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		if hasExtra {
-			limW, limH := availCross, availMain
-			if horizontal {
-				limW, limH = availMain, availCross
-			}
-			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, limW, limH)
-		}
-		mMin, mMax, cMin, cMax := cMinH, cMaxH, cMinW, cMaxW
-		if horizontal {
-			mMin, mMax, cMin, cMax = cMinW, cMaxW, cMinH, cMaxH
-		}
-
-		mainSz := availMain
-		fillMain := false
-		if mainAxis.Kind == SizeFixed || mainAxis.Kind == SizePercent {
-			mainSz, fillMain = min(max(resolveAxis(mainAxis, availMain, false), mMin), mMax), true
-		} else if mainAxis.Kind == SizeFill {
-			mainSz, fillMain = mMin, true
-		} else if hasExtra && cAspect > 0 && (crossAxis.Kind == SizeFixed || crossAxis.Kind == SizePercent) {
-			cv := min(max(resolveAxis(crossAxis, availCross, false), cMin), cMax)
-			if horizontal {
-				mainSz = min(max(cv*cAspect, mMin), mMax)
-			} else {
-				mainSz = min(max(cv/cAspect, mMin), mMax)
-			}
-			fillMain = true
-		}
-		wantCrossStretch := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
-		crossFill := !hugCross && wantCrossStretch
-		pass1CrossAvail := availCross
-		if hugCross && crossAxis.Kind == SizeFill {
-			pass1CrossAvail = 0
-		}
+		mMin, mMax, cMin, cMax, cAspect, _ := v.axisSizeLimits(ch, horizontal, availMain, availCross)
+		mainSz, fillMain := resolveLinearMainSize(mainAxis, crossAxis, horizontal, availMain, availCross, mMin, mMax, cMin, cMax, cAspect)
+		_, crossFill, pass1CrossAvail := linearCrossParams(crossAxis, ca, hugCross, availCross)
 
 		v.layoutAxisChild(ch, horizontal, curPos, startCross, mainSz, pass1CrossAvail, fillMain, crossFill, true, rtl)
 
 		cr := v.box(ch).Rect
-		cMain, cCross := cr[3], cr[2]
-		if horizontal {
-			cMain, cCross = cr[2], cr[3]
-		}
+		cMain, cCross := axisSplit(horizontal, cr[2], cr[3])
 		if !hugCross && ca != AlignStart && ca != AlignStretch {
-			crossOff := crossAlignOffset(ca, cCross, availCross)
-			if horizontal {
-				v.box(ch).Rect[1] = startCross + crossOff
-			} else {
-				v.box(ch).Rect[0] = startCross + crossOff
-			}
+			v.box(ch).Rect[crossIdx] = startCross + crossAlignOffset(ca, cCross, availCross)
 		}
 		fl.setMeasured(i, cMain)
 		if scID := chHdr.OwnedScope; scID != 0 && int(scID) < len(v.scopes) {
@@ -669,21 +569,9 @@ func (v *View) layoutForListLinear(
 		}
 	}
 
-	deferRange := func(lo, hi int) {
-		if lo > hi {
-			return
-		}
-		kPos := pos + fl.prefixOffset(lo, gap)
-		for k := lo; k <= hi; k++ {
-			kExt := fl.itemExtent(k)
-			kCross := v.deferCrossExtent(fl.nodes[k], availCross, hugCross, fl.deferCross)
-			v.deferLinearItem(fl.nodes[k], horizontal, kPos, startCross, kExt, kCross)
-			kPos += kExt + gap
-		}
-	}
 	if fl.realizedLo <= fl.realizedHi {
-		deferRange(int(fl.realizedLo), min(int(fl.realizedHi), first-1))
-		deferRange(max(int(fl.realizedLo), actualLast+1), int(fl.realizedHi))
+		v.deferForRange(fl, int(fl.realizedLo), min(int(fl.realizedHi), first-1), horizontal, pos, gap, startCross, availCross, hugCross)
+		v.deferForRange(fl, max(int(fl.realizedLo), actualLast+1), int(fl.realizedHi), horizontal, pos, gap, startCross, availCross, hugCross)
 	}
 	for _, ek := range fl.extraRealized {
 		k := int(ek)
@@ -693,10 +581,7 @@ func (v *View) layoutForListLinear(
 		if fl.realizedLo <= fl.realizedHi && k >= int(fl.realizedLo) && k <= int(fl.realizedHi) {
 			continue
 		}
-		kPos := pos + fl.prefixOffset(k, gap)
-		kExt := fl.itemExtent(k)
-		kCross := v.deferCrossExtent(fl.nodes[k], availCross, hugCross, fl.deferCross)
-		v.deferLinearItem(fl.nodes[k], horizontal, kPos, startCross, kExt, kCross)
+		v.deferForItem(fl, k, horizontal, pos+fl.prefixOffset(k, gap), startCross, availCross, hugCross)
 	}
 	fl.extraRealized = fl.extraRealized[:0]
 
@@ -817,10 +702,7 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 		vpMain, crossAvail, gap = v.forScrollMetrics(parentNode, scrollNode, horizontal)
 		ov = max(vpMain*2, 1024)
 		sx, sy := v.scrollOffsetForLayout(scrollNode)
-		scrollMain := sy
-		if horizontal {
-			scrollMain = sx
-		}
+		scrollMain, _ := axisSplit(horizontal, sx, sy)
 		winStart = scrollMain - ov
 		winEnd = scrollMain + vpMain + ov
 	}
@@ -878,115 +760,7 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 		scID := hdr.OwnedScope
 		var ss *scopeSlot
 		isNew := scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive
-		if !isNew {
-			ss = &v.scopes[scID]
-			ss.key = resolvedKey
-			box, ok := ss.forBox.(*forItemBox[T])
-			if !ok {
-				box = allocBox(n-i, item)
-				ss.forBox = box
-			} else {
-				box.item = item
-			}
-			ss.forRun = getForRun()
-			ss.fn = nil
-			ss.forList = fl
-			ss.forIdx = int32(i)
-			fl.nodes[i] = id
-
-			if ss.forDeferred {
-				ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
-				if !shouldVirtKnown && i < probeNeed {
-					ss.forDeferred = false
-					ss.dirty = true
-					hdr.Flags &^= nodeFlagDeferredLayout
-					v.runScopeBuild(c, scID, false)
-					pe, pc := v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
-					if pe > 0 {
-						probeSum += pe
-						probeCount++
-						probeCross = pc
-					}
-					fl.extents[i] = pe
-					fl.measured[i] = pe > 0
-					ss.forExt = pe
-					ss.forMeasured = pe > 0
-					fl.extraRealized = append(fl.extraRealized, int32(i))
-				} else if canVirt && (!shouldVirtKnown || shouldVirt) {
-					ss.dirty = true
-					hdr.Flags |= nodeFlagDeferredLayout
-					fl.extents[i] = 0
-					fl.measured[i] = false
-					ss.forExt = 0
-					ss.forMeasured = false
-				} else {
-					ss.forDeferred = false
-					ss.dirty = true
-					hdr.Flags &^= nodeFlagDeferredLayout
-					v.runScopeBuild(c, scID, false)
-					fl.extents[i] = 0
-					fl.measured[i] = false
-					ss.forExt = 0
-					ss.forMeasured = false
-				}
-			} else {
-				if !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
-					if len(ss.ctxReads) > 0 || len(ss.ctxSubtreeReads) > 0 {
-						for _, kid := range ss.ctxReads {
-							c.recordContextRead(kid)
-						}
-						for _, kid := range ss.ctxSubtreeReads {
-							propagateContextSubtreeRead(v, c.curScope, kid)
-						}
-					}
-					if len(ss.inheritedCtx) > 0 || len(ctxStack) > 0 {
-						ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
-					}
-					fl.extents[i] = ss.forExt
-					fl.measured[i] = ss.forMeasured
-					if !shouldVirtKnown && i < probeNeed {
-						pe := ss.forExt
-						var pc Size
-						if !ss.forMeasured || pe <= 0 {
-							pe, pc = v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
-						}
-						if pe > 0 {
-							probeSum += pe
-							probeCount++
-							probeCross = pc
-						}
-					}
-					if v.hdr(id).Flags&nodeFlagDeferredLayout == 0 {
-						fl.extraRealized = append(fl.extraRealized, int32(i))
-					}
-				} else {
-					if contextsChangedForScope(ss, ctxStack) {
-						ss.dirty = true
-					}
-					ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
-					v.runScopeBuild(c, scID, false)
-					ss.forExt = 0
-					ss.forMeasured = false
-					fl.extents[i] = 0
-					fl.measured[i] = false
-					if !shouldVirtKnown && i < probeNeed {
-						pe, pc := v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
-						if pe > 0 {
-							probeSum += pe
-							probeCount++
-							probeCross = pc
-							fl.extents[i] = pe
-							fl.measured[i] = true
-							ss.forExt = pe
-							ss.forMeasured = true
-						}
-					}
-					if v.hdr(id).Flags&nodeFlagDeferredLayout == 0 {
-						fl.extraRealized = append(fl.extraRealized, int32(i))
-					}
-				}
-			}
-		} else {
+		if isNew {
 			scID = v.allocScope()
 			v.hdr(id).OwnedScope = scID
 			ss = &v.scopes[scID]
@@ -997,41 +771,62 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 			if int(parentScope) < len(v.scopes) {
 				ss.depth = v.scopes[parentScope].depth + 1
 			}
-			ss.key = resolvedKey
-			if len(ctxStack) > 0 {
-				ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
-			}
 			ss.forBox = allocBox(n-i, item)
-			ss.forRun = getForRun()
-			ss.fn = nil
-			ss.forList = fl
-			ss.forIdx = int32(i)
-			fl.nodes[i] = id
+		} else {
+			ss = &v.scopes[scID]
+			if box, ok := ss.forBox.(*forItemBox[T]); !ok {
+				ss.forBox = allocBox(n-i, item)
+			} else {
+				box.item = item
+			}
+		}
+		ss.key = resolvedKey
+		ss.forRun = getForRun()
+		ss.fn = nil
+		ss.forList = fl
+		ss.forIdx = int32(i)
+		fl.nodes[i] = id
 
-			if shouldVirtKnown && shouldVirt {
-				ss.forDeferred = true
-				v.hdr(id).Flags |= nodeFlagDeferredLayout
-				fl.extents[i] = 0
-				fl.measured[i] = false
+		if len(ss.inheritedCtx) > 0 || len(ctxStack) > 0 {
+			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
+		}
+		canDeferHere := (isNew || ss.forDeferred) && canVirt && (!shouldVirtKnown || shouldVirt) && (shouldVirtKnown || i >= probeNeed)
+		if canDeferHere {
+			ss.forDeferred = true
+			ss.dirty = true
+			v.hdr(id).Flags |= nodeFlagDeferredLayout
+			ss.forExt, ss.forMeasured = 0, false
+			fl.extents[i], fl.measured[i] = 0, false
+		} else {
+			if !isNew && !ss.forDeferred && !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
+				for _, kid := range ss.ctxReads {
+					c.recordContextRead(kid)
+				}
+				for _, kid := range ss.ctxSubtreeReads {
+					propagateContextSubtreeRead(v, c.curScope, kid)
+				}
+				fl.extents[i], fl.measured[i] = ss.forExt, ss.forMeasured
 			} else {
 				v.runScopeBuild(c, scID, false)
-				fl.extents[i] = 0
-				fl.measured[i] = false
-				if !shouldVirtKnown && i < probeNeed {
-					pe, pc := v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
-					if pe > 0 {
-						probeSum += pe
-						probeCount++
-						probeCross = pc
-						fl.extents[i] = pe
-						fl.measured[i] = true
-						ss.forExt = pe
-						ss.forMeasured = true
-					}
+				ss = &v.scopes[scID]
+				ss.forExt, ss.forMeasured = 0, false
+				fl.extents[i], fl.measured[i] = 0, false
+			}
+			if !shouldVirtKnown && i < probeNeed {
+				pe, pc := ss.forExt, Size{}
+				if !ss.forMeasured || pe <= 0 {
+					pe, pc = v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
 				}
-				if v.hdr(id).Flags&nodeFlagDeferredLayout == 0 {
-					fl.extraRealized = append(fl.extraRealized, int32(i))
+				if pe > 0 {
+					probeSum += pe
+					probeCount++
+					probeCross = pc
+					fl.extents[i], fl.measured[i] = pe, true
+					ss.forExt, ss.forMeasured = pe, true
 				}
+			}
+			if v.hdr(id).Flags&nodeFlagDeferredLayout == 0 {
+				fl.extraRealized = append(fl.extraRealized, int32(i))
 			}
 		}
 

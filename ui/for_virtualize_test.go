@@ -525,3 +525,150 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 		t.Fatalf("horizontal steady scroll StepFrame allocs = %.1f, want 0", allocsH)
 	}
 }
+
+func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
+	type hItem struct {
+		id  int
+		w   float32
+		ref *Ref
+	}
+	items := make([]hItem, 300)
+	for i := range items {
+		items[i] = hItem{
+			id:  i + 1,
+			w:   float32(50 + (i%4)*20),
+			ref: NewRef(),
+		}
+	}
+
+	sc := NewScrollState()
+	v := NewHeadlessView(&software.Renderer{}, 640, 200, 1, func(c *Ctx) {
+		Row(c).Size(Fill, Fill).Clip(ClipRect).Scroll(ScrollOpts{State: sc, Axes: ScrollHorizontal}).Body(func() {
+			Row(c).Size(Hug, Fill).PadXY(12, 8).Gap(6).Body(func() {
+				For(c, items, func(it hItem) int { return it.id }, func(rc *Ctx, it hItem) {
+					Col(rc).Ref(it.ref).Size(Px(it.w), Fill).Body(func() {
+						Text(rc, fmt.Sprintf("H%d", it.id), text.Style{Size: 12}).NoWrap()
+					})
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+
+	// Scroll far right so item[2]'s scope ancestor is layout-deferred offscreen to the left.
+	sc.ScrollTo(14000, 0)
+	v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+
+	item2ID := items[2].ref.nodeID()
+	item2Scope := v.hdr(item2ID).Parent
+	if h := v.hdr(item2Scope); h.Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("expected offscreen item[2] scope to be layout-deferred after scrolling right")
+	}
+	wantX2 := float32(12) + items[0].w + 6 + items[1].w + 6
+	b2, ok := items[2].ref.Bounds()
+	if !ok || float32(b2.X) != wantX2 || float32(b2.W) != items[2].w {
+		t.Fatalf("offscreen horizontal item[2].Bounds() = %+v ok=%v, want X=%.1f W=%.1f", b2, ok, wantX2, items[2].w)
+	}
+
+	// Verify realizeDeferredAncestors preserves horizontal deferWinLeft/deferWinRight alongside top/bot.
+	item3ID := items[3].ref.nodeID()
+	item3Scope := v.hdr(item3ID).Parent
+	if h := v.hdr(item3Scope); h.Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("expected item[3] scope to still be layout-deferred")
+	}
+	v.deferClipActive = true
+	v.deferWinLeft, v.deferWinRight = -111, 777
+	v.deferWinTop, v.deferWinBot = -222, 888
+	v.deferScrollNode = 42
+	v.realizeDeferredAncestors(item3ID)
+	if !v.deferClipActive || v.deferWinLeft != -111 || v.deferWinRight != 777 || v.deferWinTop != -222 || v.deferWinBot != 888 || v.deferScrollNode != 42 {
+		t.Fatalf("realizeDeferredAncestors clobbered defer window: active=%v L=%.0f R=%.0f T=%.0f B=%.0f sc=%d",
+			v.deferClipActive, v.deferWinLeft, v.deferWinRight, v.deferWinTop, v.deferWinBot, v.deferScrollNode)
+	}
+	v.deferClipActive = false
+	v.deferScrollNode = 0
+	if box3 := v.box(item3ID); box3.Rect[2] != items[3].w {
+		t.Fatalf("realized item[3] width = %.1f, want %.1f", box3.Rect[2], items[3].w)
+	}
+}
+
+func TestForDeferCrossExtentAsymmetric(t *testing.T) {
+	boxRef := NewRef()
+	v := NewHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
+		Box(c).Ref(boxRef).Size(Px(40), Px(200))
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	boxID := boxRef.nodeID()
+
+	if got := v.deferCrossExtent(boxID, false, 0, true, Hug); got != 40 {
+		t.Fatalf("vertical deferCrossExtent on 40x200 rect = %.1f, want 40", got)
+	}
+	if got := v.deferCrossExtent(boxID, true, 0, true, Hug); got != 200 {
+		t.Fatalf("horizontal deferCrossExtent on 40x200 rect = %.1f, want 200", got)
+	}
+
+	// End-to-end verification in hugging vertical and horizontal For lists with asymmetric items.
+	items := makeVirtItems(200, 160)
+	refsV := make([]*Ref, len(items))
+	for i := range refsV {
+		refsV[i] = NewRef()
+	}
+	scV := NewScrollState()
+	vV := NewHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
+		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scV, Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Hug, Hug).Body(func() {
+				For(c, items, func(it virtTestItem) int { return it.id }, func(rc *Ctx, it virtTestItem) {
+					idx := it.id - 1
+					Row(rc).Ref(refsV[idx]).Size(Hug, Px(it.ext)).Body(func() {
+						Box(rc).Size(Px(40), Px(it.ext))
+					})
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer vV.Detach()
+	vV.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	scV.ScrollTo(0, 12000)
+	vV.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	vV.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	scopeV0 := vV.hdr(refsV[0].nodeID()).Parent
+	if vV.hdr(scopeV0).Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("expected vertical scope[0] to be layout-deferred after scroll")
+	}
+	if r := vV.box(scopeV0).Rect; r[2] != 40 {
+		t.Fatalf("vertical deferred asymmetric scope width = %.1f, want 40 (rect=%v)", r[2], r)
+	}
+
+	refsH := make([]*Ref, len(items))
+	for i := range refsH {
+		refsH[i] = NewRef()
+	}
+	scH := NewScrollState()
+	vH := NewHeadlessView(&software.Renderer{}, 300, 400, 1, func(c *Ctx) {
+		Row(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scH, Axes: ScrollHorizontal}).Body(func() {
+			Row(c).Size(Hug, Hug).Body(func() {
+				For(c, items, func(it virtTestItem) int { return it.id }, func(rc *Ctx, it virtTestItem) {
+					idx := it.id - 1
+					Col(rc).Ref(refsH[idx]).Size(Px(it.ext), Hug).Body(func() {
+						Box(rc).Size(Px(it.ext), Px(40))
+					})
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer vH.Detach()
+	vH.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	scH.ScrollTo(12000, 0)
+	vH.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	vH.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	scopeH0 := vH.hdr(refsH[0].nodeID()).Parent
+	if vH.hdr(scopeH0).Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("expected horizontal scope[0] to be layout-deferred after scroll")
+	}
+	if r := vH.box(scopeH0).Rect; r[3] != 40 {
+		t.Fatalf("horizontal deferred asymmetric scope height = %.1f, want 40 (rect=%v)", r[3], r)
+	}
+}

@@ -30,12 +30,8 @@ func (v *View) layoutAll() {
 	tsChanged := ts != v.lastTextScale
 
 	for sid, sn := range v.scrolls {
-		if sn != nil && sn.hasDeferred && v.nodeAlive(sid) {
-			sx, sy := v.scrollOffsetForLayout(sid)
-			if (sn.lastOverscan > 0 && math.Abs(float64(sy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.25)) ||
-				(sn.lastOverscanX > 0 && math.Abs(float64(sx-sn.lastLayoutScrollX)) > float64(sn.lastOverscanX*0.25)) {
-				v.markNodeDirty(sid, nodeDirtyLayout)
-			}
+		if v.nodeAlive(sid) && v.scrollOverscanDirty(sid, sn) {
+			v.markNodeDirty(sid, nodeDirtyLayout)
 		}
 	}
 
@@ -190,9 +186,78 @@ func (v *View) sortNodesByDepth(ids []NodeID) {
 	sortByViewDepth(v, ids, (*View).nodeDepth)
 }
 
-func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) (active bool, winLeft, winTop, winRight, winBot float32, scrollNode NodeID) {
+type deferWindowState struct {
+	active     bool
+	left, top  float32
+	right, bot float32
+	scrollNode NodeID
+}
+
+func (v *View) saveDeferWindow() deferWindowState {
+	return deferWindowState{
+		active:     v.deferClipActive,
+		left:       v.deferWinLeft,
+		top:        v.deferWinTop,
+		right:      v.deferWinRight,
+		bot:        v.deferWinBot,
+		scrollNode: v.deferScrollNode,
+	}
+}
+
+func (v *View) restoreDeferWindow(s deferWindowState) {
+	v.deferClipActive = s.active
+	v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot = s.left, s.top, s.right, s.bot
+	v.deferScrollNode = s.scrollNode
+}
+
+func (v *View) shiftDeferWindow(dx, dy float32) {
+	v.deferWinLeft -= dx
+	v.deferWinRight -= dx
+	v.deferWinTop -= dy
+	v.deferWinBot -= dy
+}
+
+func overscanAxisWindow(s, ext float32) (lo, hi, ov float32) {
+	ov = max(ext*2, 1024)
+	return s - ov, s + ext + ov, ov
+}
+
+func axisOverscanDirty(s, lastS, ov float32) bool {
+	return ov > 0 && math.Abs(float64(s-lastS)) > float64(ov*0.25)
+}
+
+func (v *View) scrollOverscanDirty(sid NodeID, sn *scrollNodeState) bool {
+	if sn == nil || !sn.hasDeferred {
+		return false
+	}
+	sx, sy := v.scrollOffsetForLayout(sid)
+	return axisOverscanDirty(sx, sn.lastLayoutScrollX, sn.lastOverscanX) ||
+		axisOverscanDirty(sy, sn.lastLayoutScrollY, sn.lastOverscan)
+}
+
+func (v *View) setScrollDeferAxis(id NodeID, sn *scrollNodeState, horizontal bool, s, ext float32) {
+	if ext <= 0 {
+		return
+	}
+	lo, hi, ov := overscanAxisWindow(s, ext)
+	v.deferClipActive = true
+	v.deferScrollNode = id
+	if horizontal {
+		v.deferWinLeft, v.deferWinRight = lo, hi
+		if sn != nil {
+			sn.lastLayoutScrollX, sn.lastOverscanX = s, ov
+		}
+	} else {
+		v.deferWinTop, v.deferWinBot = lo, hi
+		if sn != nil {
+			sn.lastLayoutScrollY, sn.lastOverscan = s, ov
+		}
+	}
+}
+
+func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) deferWindowState {
 	if v == nil {
-		return false, 0, 0, 0, 0, 0
+		return deferWindowState{}
 	}
 	var chain [32]NodeID
 	n := 0
@@ -201,17 +266,17 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) (active bo
 		n++
 	}
 	ovX, ovY := max(vpW*2, 1024), max(vpH*2, 1024)
-	active, winLeft, winTop, winRight, winBot, scrollNode = true, -ovX, -ovY, vpW+ovX, vpH+ovY, 0
+	win := deferWindowState{active: true, left: -ovX, top: -ovY, right: vpW + ovX, bot: vpH + ovY}
 	for i := n - 1; i >= 0; i-- {
 		anc := chain[i]
 		hdr, box := v.hdr(anc), v.box(anc)
 		if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(anc).HasTransform {
-			active = false
+			win.active = false
 		}
-		winLeft -= box.Rect[0]
-		winRight -= box.Rect[0]
-		winTop -= box.Rect[1]
-		winBot -= box.Rect[1]
+		win.left -= box.Rect[0]
+		win.right -= box.Rect[0]
+		win.top -= box.Rect[1]
+		win.bot -= box.Rect[1]
 		if v.sty(anc).HasScroll && (box.Rect[2] > 0 || box.Rect[3] > 0) {
 			sx, sy := v.scrollOffsetForLayout(anc)
 			var axes ScrollAxes
@@ -221,19 +286,21 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) (active bo
 			if axes == ScrollNone {
 				axes = ScrollVertical
 			}
-			active, scrollNode = true, anc
+			win.active, win.scrollNode = true, anc
 			if axes&ScrollHorizontal != 0 && box.Rect[2] > 0 {
-				sovX := max(box.Rect[2]*2, 1024)
-				winLeft, winRight = sx-sovX, sx+box.Rect[2]+sovX
+				win.left, win.right, _ = overscanAxisWindow(sx, box.Rect[2])
 			}
 			if axes&ScrollVertical != 0 && box.Rect[3] > 0 {
-				sovY := max(box.Rect[3]*2, 1024)
-				winTop, winBot = sy-sovY, sy+box.Rect[3]+sovY
+				win.top, win.bot, _ = overscanAxisWindow(sy, box.Rect[3])
 			}
 		}
 	}
 	r := v.box(id).Rect
-	return active, winLeft - r[0], winTop - r[1], winRight - r[0], winBot - r[1], scrollNode
+	win.left -= r[0]
+	win.top -= r[1]
+	win.right -= r[0]
+	win.bot -= r[1]
+	return win
 }
 
 func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
@@ -256,10 +323,10 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 		return false
 	}
 	v.clearDirtyCaches(bid)
-	prevAct, prevLeft, prevTop, prevRight, prevBot, prevSc := v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode
-	v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode = v.computeDeferWindowForNode(bid, vpW, vpH)
+	prev := v.saveDeferWindow()
+	v.restoreDeferWindow(v.computeDeferWindowForNode(bid, vpW, vpH))
 	v.layoutNodeAt(bid, oldRect[0], oldRect[1], availW, availH, fw, fh, false, rtl)
-	v.deferClipActive, v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot, v.deferScrollNode = prevAct, prevLeft, prevTop, prevRight, prevBot, prevSc
+	v.restoreDeferWindow(prev)
 	newRect := v.box(bid).Rect
 	v.box(bid).Rect[0], v.box(bid).Rect[1] = oldRect[0], oldRect[1]
 	if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
