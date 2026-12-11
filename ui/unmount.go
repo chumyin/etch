@@ -85,12 +85,7 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 		delSparse(v.borders, id)
 	}
 	if mask&sparseShadow != 0 {
-		if s := v.shadows[id]; s != nil {
-			if cap(s) <= 8 && len(v.freeShadowSlices) < 4096 {
-				v.freeShadowSlices = append(v.freeShadowSlices, s[:0])
-			}
-			delete(v.shadows, id)
-		}
+		delSparse(v.shadows, id)
 	}
 	if mask&sparseBrush != 0 {
 		delSparse(v.brushes, id)
@@ -169,6 +164,47 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	if mask&sparseFLIPSpec != 0 {
 		delSparse(v.flipSpecs, id)
 	}
+}
+
+func (v *View) resetSparseForReuse(id NodeID, prevSparse uint32) {
+	if prevSparse == 0 {
+		return
+	}
+	if prevSparse&sparseTransform != 0 {
+		if tr := v.transforms[id]; tr != nil {
+			*tr = transformNodeState{sx: 1, sy: 1}
+		}
+	}
+	if prevSparse&sparseDraw != 0 {
+		if ds := v.draws[id]; ds != nil {
+			ds.fn, ds.overFn = nil, nil
+		}
+	}
+	if prevSparse&sparseFilter != 0 {
+		if f, ok := v.filters[id]; ok {
+			f.filters, f.backdrop = f.filters[:0], f.backdrop[:0]
+			v.filters[id] = f
+		}
+	}
+	if prevSparse&sparseColorBind != 0 {
+		v.colorBinds[id] = colorBindNode{}
+	}
+	if prevSparse&sparseAccessRel != 0 {
+		if r, ok := v.accessRels[id]; ok {
+			r.controls = r.controls[:0]
+			r.describedBy = r.describedBy[:0]
+			r.errorMessage = r.errorMessage[:0]
+			r.invalid = false
+			v.accessRels[id] = r
+		}
+	}
+	if prevSparse&sparseGrid != 0 {
+		if g, ok := v.grids[id]; ok {
+			g.cols, g.rows, g.autoCol, g.autoRow = g.cols[:0], g.rows[:0], Track{}, Track{}
+			v.grids[id] = g
+		}
+	}
+	v.hdr(id).SparseMask &= sparseNegZParent
 }
 
 func (v *View) freeScope(scID ScopeID) {

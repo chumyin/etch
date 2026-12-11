@@ -53,8 +53,7 @@ type View struct {
 	interactPool    pagedTable[interactNodeState]
 	interactFree    []uint32
 	borders         map[NodeID]Border
-	shadows          map[NodeID][]Shadow
-	freeShadowSlices [][]Shadow
+	shadows         map[NodeID][]Shadow
 	brushes         map[NodeID]Brush
 	transforms      map[NodeID]*transformNodeState
 	colorBinds      map[NodeID]colorBindNode
@@ -174,15 +173,13 @@ type View struct {
 	vNow         time.Duration
 	inFrameNow   time.Duration
 	inFrameClock bool
-	imeClient    *viewTextInputClient
+	imeClient       *viewTextInputClient
 	settleScopes    map[rt.ChannelID]settleScopeEntry
 	settleCallbacks map[rt.ChannelID]settleCallbackEntry
-	settleCBSeq     uint64
 	timersMu        sync.Mutex
 	timerHeap       []*scheduledTimerSlot
 	osTimer         *time.Timer
 	timerGen        uint64
-	framePassDepth  int
 
 	nextFrameMu     sync.Mutex
 	nextFrameScopes []ScopeID
@@ -192,13 +189,9 @@ type View struct {
 	drivenMu    sync.Mutex
 	drivenChans []drivenChanEntry
 
-	leafMu             sync.Mutex
-	pendingTextLeaves  []pendingTextLeaf
-	pendingColorLeaves []pendingColorLeaf
-	pendingDrawLeaves  []pendingDrawLeaf
-	flushTextScratch   []pendingTextLeaf
-	flushColorScratch  []pendingColorLeaf
-	flushDrawScratch   []pendingDrawLeaf
+	hasPendingLeaves   atomic.Bool
+	pendingLeaves      []pendingLeaf
+	flushLeavesScratch []pendingLeaf
 	nodeLeafUnsubs     map[NodeID][]nodeLeafUnsub
 
 	// Async ui.Task supervisor.
@@ -265,22 +258,21 @@ type drivenChanEntry struct {
 	lastVal float32
 }
 
-type pendingTextLeaf struct {
-	id  NodeID
-	gen uint32
-	val string
-}
+type leafKind uint8
 
-type pendingColorLeaf struct {
+const (
+	leafText leafKind = iota + 1
+	leafBgColor
+	leafFgColor
+	leafDraw
+)
+
+type pendingLeaf struct {
+	kind leafKind
 	id   NodeID
 	gen  uint32
-	isBg bool
-	val  Color
-}
-
-type pendingDrawLeaf struct {
-	id  NodeID
-	gen uint32
+	str  string
+	col  Color
 }
 
 type nodeLeafUnsub struct {
@@ -289,7 +281,6 @@ type nodeLeafUnsub struct {
 }
 
 type settleCallbackEntry struct {
-	seq   uint64
 	scope ScopeID
 	fn    func()
 }
@@ -451,9 +442,6 @@ func (v *View) Now() time.Duration {
 	v.timersMu.Lock()
 	vn := v.vNow
 	v.timersMu.Unlock()
-	if ns := time.Duration(v.frameNow.Load()); ns > vn {
-		vn = ns
-	}
 	if v.surf != nil && !v.surf.HasConn() {
 		return vn
 	}
@@ -582,12 +570,12 @@ func (v *View) promoteVSyncScopes() bool {
 	if !promotedRoot && len(pSlice) == 0 {
 		return false
 	}
-	if promotedRoot && !slices.Contains(pSlice, ScopeID(1)) {
-		pSlice = append(pSlice, ScopeID(1))
+	if promotedRoot {
+		v.markScopeDirtyFlag(1)
 	}
-	v.dirtyMu.Lock()
-	v.asyncDirtyScopes = append(v.asyncDirtyScopes, pSlice...)
-	v.dirtyMu.Unlock()
+	for _, scID := range pSlice {
+		v.markScopeDirtyFlag(scID)
+	}
 	v.needsBuild.Store(true)
 	return true
 }
@@ -598,9 +586,8 @@ func (v *View) RebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
-	v.enterFramePass()
-	defer v.exitFramePass()
 	v.drainPosts()
+	v.flushPendingLeaves()
 	v.drainAsyncDirtyScopes()
 	needBuild := v.needsBuild.Swap(false)
 	needEmit := v.needsEmit.Swap(false)
@@ -706,7 +693,7 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	v.promoteVSyncScopes()
 	v.notifyViewportAndScaleScopes()
 	v.drainPosts()
-	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
+	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || len(v.dirtyScopes) > 0 || v.hasAsyncDirtyScopes() {
 		v.RebuildFrame()
 	}
 	l2FollowUp := v.hasPendingFrameWork()
@@ -951,7 +938,8 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 		return
 	}
 	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale|input.EnvActive|input.EnvOccluded) != 0 {
-		v.enqueueDirtyScope(1)
+		v.markScopeDirtyFlag(1)
+		v.markBuildDirty()
 	}
 }
 
@@ -1011,19 +999,6 @@ func (c *Ctx) allocFloatExpr(e floatExpr) uint32 {
 }
 func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
 	return scopedExprAt(c.v, c.floatScratch, scopeFloatBuf, h)
-}
-
-func (v *View) enterFramePass() {
-	v.framePassDepth++
-	if v.framePassDepth == 1 {
-		v.flushTextLeaves()
-	}
-}
-
-func (v *View) exitFramePass() {
-	if v.framePassDepth > 0 {
-		v.framePassDepth--
-	}
 }
 func (v *View) adjustNegZParent(parent NodeID, inc bool) {
 	if v.negZParents == nil {
@@ -1110,8 +1085,7 @@ func (v *View) registerSettleCallback(ch rt.ChannelID, sc ScopeID, fn func()) {
 	if v.settleCallbacks == nil {
 		v.settleCallbacks = make(map[rt.ChannelID]settleCallbackEntry, 8)
 	}
-	v.settleCBSeq++
-	v.settleCallbacks[ch] = settleCallbackEntry{seq: v.settleCBSeq, scope: sc, fn: fn}
+	v.settleCallbacks[ch] = settleCallbackEntry{scope: sc, fn: fn}
 }
 
 func (v *View) clearSettleCallback(ch rt.ChannelID) {
@@ -1178,94 +1152,66 @@ func (v *View) detachNodeLeaves(id NodeID) {
 	}
 }
 
-func (v *View) enqueueColorLeaf(id NodeID, gen uint32, isBg bool, val Color) {
-	if v == nil || v.detached.Load() || id == 0 {
+func (v *View) enqueueLeaf(entry pendingLeaf) {
+	if v == nil || v.detached.Load() || entry.id == 0 {
 		return
 	}
-	v.leafMu.Lock()
+	v.dirtyMu.Lock()
 	coalesced := false
-	for i := range v.pendingColorLeaves {
-		p := &v.pendingColorLeaves[i]
-		if p.id == id && p.gen == gen && p.isBg == isBg {
-			p.val = val
+	for i := range v.pendingLeaves {
+		p := &v.pendingLeaves[i]
+		if p.kind == entry.kind && p.id == entry.id && p.gen == entry.gen {
+			p.str, p.col = entry.str, entry.col
 			coalesced = true
 			break
 		}
 	}
 	if !coalesced {
-		v.pendingColorLeaves = append(v.pendingColorLeaves, pendingColorLeaf{id: id, gen: gen, isBg: isBg, val: val})
+		v.pendingLeaves = append(v.pendingLeaves, entry)
 	}
-	v.leafMu.Unlock()
-	v.markEmitDirty()
+	v.hasPendingLeaves.Store(true)
+	v.dirtyMu.Unlock()
+	if entry.kind == leafText {
+		v.markLayoutDirty()
+	} else {
+		v.markEmitDirty()
+	}
 }
 
-func (v *View) enqueueScalarLeaf(_ uint64, _ float32) { v.markLayoutDirty() }
-
-func (v *View) enqueueTextLeaf(id NodeID, gen uint32, val string) {
-	if v == nil || v.detached.Load() || id == 0 {
+func (v *View) flushPendingLeaves() {
+	if v == nil || v.detached.Load() || !v.hasPendingLeaves.Load() {
 		return
 	}
-	v.leafMu.Lock()
-	coalesced := false
-	for i := range v.pendingTextLeaves {
-		p := &v.pendingTextLeaves[i]
-		if p.id == id && p.gen == gen {
-			p.val = val
-			coalesced = true
-			break
-		}
-	}
-	if !coalesced {
-		v.pendingTextLeaves = append(v.pendingTextLeaves, pendingTextLeaf{id: id, gen: gen, val: val})
-	}
-	v.leafMu.Unlock()
-	v.markLayoutDirty()
-}
+	v.dirtyMu.Lock()
+	v.flushLeavesScratch = append(v.flushLeavesScratch[:0], v.pendingLeaves...)
+	clear(v.pendingLeaves)
+	v.pendingLeaves = v.pendingLeaves[:0]
+	v.hasPendingLeaves.Store(false)
+	v.dirtyMu.Unlock()
 
-func (v *View) flushTextLeaves() {
-	if v == nil || v.detached.Load() {
-		return
-	}
-	v.leafMu.Lock()
-	v.flushTextScratch = append(v.flushTextScratch[:0], v.pendingTextLeaves...)
-	clear(v.pendingTextLeaves)
-	v.pendingTextLeaves = v.pendingTextLeaves[:0]
-	v.flushColorScratch = append(v.flushColorScratch[:0], v.pendingColorLeaves...)
-	v.pendingColorLeaves = v.pendingColorLeaves[:0]
-	v.flushDrawScratch = append(v.flushDrawScratch[:0], v.pendingDrawLeaves...)
-	v.pendingDrawLeaves = v.pendingDrawLeaves[:0]
-	v.leafMu.Unlock()
-
-	for _, t := range v.flushTextScratch {
-		if v.resolveLiveNode(uint64(t.id), t.gen) != t.id {
+	for _, lf := range v.flushLeavesScratch {
+		if v.resolveLiveNode(uint64(lf.id), lf.gen) != lf.id {
 			continue
 		}
-		if tx := v.nodeText(t.id); tx != nil {
-			tx.str, tx.dirty = t.val, true
-			v.markNodeDirty(t.id, nodeDirtyLayout)
-			v.needsLayout.Store(true)
+		switch lf.kind {
+		case leafText:
+			if tx := v.nodeText(lf.id); tx != nil {
+				tx.str, tx.dirty = lf.str, true
+				v.markNodeDirty(lf.id, nodeDirtyLayout)
+				v.needsLayout.Store(true)
+			}
+		case leafBgColor:
+			vis := v.vis(lf.id)
+			vis.BgRGBA, vis.HasBg = lf.col.Premul(), true
+			v.markNodeDirty(lf.id, nodeDirtySubtreeEmit)
+		case leafFgColor:
+			vis := v.vis(lf.id)
+			vis.FgRGBA, vis.HasFg = lf.col.Premul(), true
+			v.markNodeDirty(lf.id, nodeDirtySubtreeEmit)
+		case leafDraw:
+			v.markNodeDirty(lf.id, nodeDirtySubtreeEmit)
 		}
 	}
-	for _, c := range v.flushColorScratch {
-		if v.resolveLiveNode(uint64(c.id), c.gen) != c.id {
-			continue
-		}
-		vis := v.vis(c.id)
-		if c.isBg {
-			vis.BgRGBA, vis.HasBg = c.val.Premul(), true
-		} else {
-			vis.FgRGBA, vis.HasFg = c.val.Premul(), true
-		}
-		v.markNodeDirty(c.id, nodeDirtySubtreeEmit)
-	}
-	for _, d := range v.flushDrawScratch {
-		if v.resolveLiveNode(uint64(d.id), d.gen) != d.id {
-			continue
-		}
-		v.markNodeDirty(d.id, nodeDirtySubtreeEmit)
-	}
-	clear(v.flushTextScratch)
-	v.flushTextScratch = v.flushTextScratch[:0]
-	v.flushColorScratch = v.flushColorScratch[:0]
-	v.flushDrawScratch = v.flushDrawScratch[:0]
+	clear(v.flushLeavesScratch)
+	v.flushLeavesScratch = v.flushLeavesScratch[:0]
 }

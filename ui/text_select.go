@@ -55,9 +55,8 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	h = h.Cursor(input.CursorText).Focusable()
 	in := v.ensureInteract(h.id)
 	selState := Use(h.c, func() *selectableState { return &selectableState{} })
-	in.input.Opaque, in.opaque, in.hasInput = true, true, true
+	in.input.Opaque, in.hasInput = true, true
 	v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque)
-	v.hdr(h.id).Flags |= nodeFlagInteractive
 
 	endDrag := func(ev *InputEvent) {
 		if selState.dragging {

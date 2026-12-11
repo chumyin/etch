@@ -42,7 +42,7 @@ func (v *View) markSemanticEmitDirty(id NodeID) {
 }
 
 func (h Handle) Input(inp Input) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
+	if !h.ok() {
 		return h
 	}
 	v := h.c.v
@@ -58,9 +58,6 @@ func (h Handle) Input(inp Input) Handle {
 		}
 	}
 	in.input, in.hasInput = inp, true
-	in.preserveFocus = inp.PreserveFocus
-	in.opaque = inp.Opaque
-	in.passThrough = inp.PassThrough
 	hf := uint16(hit.FlagHoverable | hit.FlagPressable)
 	if inp.PassThrough {
 		hf |= uint16(hit.FlagPassThrough)
@@ -80,7 +77,7 @@ func (h Handle) Input(inp Input) Handle {
 }
 
 func (h Handle) Cursor(cur input.Cursor) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.hdr(h.id).Cursor = cur
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
@@ -88,7 +85,7 @@ func (h Handle) Cursor(cur input.Cursor) Handle {
 }
 
 func (h Handle) OnClick(fn func(*InputEvent)) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.ensureInteract(h.id).onClick = fn
 		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagPressable)
 		h.c.v.markSemanticEmitDirty(h.id)
@@ -245,7 +242,7 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparsePortal, &v.portals, opts)
 		v.hdr(h.id).Flags |= nodeFlagPortal | nodeFlagFloat
-		v.markNodeDirty(h.id, nodeDirtyLayout)
+		v.markLayoutFacetDirty(h.id)
 		if opts.FocusTrap {
 			h = h.FocusTrap()
 		}
@@ -261,21 +258,23 @@ func (h Handle) BgBrush(b Brush) Handle {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparseBrush, &v.brushes, b.detached())
 		v.vis(h.id).HasBrush = b.Active()
-		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
 
-func (v *View) markVisualFacetDirty(id NodeID) {
+func (v *View) markFacetDirty(id NodeID, bits uint8) {
 	if !v.inScopeBuild || v.hdr(id).Flags&nodeFlagReusedBuild == 0 {
-		v.markNodeDirty(id, nodeDirtySubtreeEmit)
+		v.markNodeDirty(id, bits)
 	}
 }
 
+func (v *View) markVisualFacetDirty(id NodeID) {
+	v.markFacetDirty(id, nodeDirtySubtreeEmit)
+}
+
 func (v *View) markLayoutFacetDirty(id NodeID) {
-	if !v.inScopeBuild || v.hdr(id).Flags&nodeFlagReusedBuild == 0 {
-		v.markNodeDirty(id, nodeDirtyLayout)
-	}
+	v.markFacetDirty(id, nodeDirtyLayout)
 }
 
 func (h Handle) setColorFacet(col Color, isBg bool) Handle {
@@ -326,7 +325,7 @@ func (h Handle) Bg(col Color) Handle { return h.setColorFacet(col, true) }
 func (h Handle) Fg(col Color) Handle { return h.setColorFacet(col, false) }
 
 func (h Handle) Opacity(alpha float32) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.vis(h.id).Opacity = clamp01(alpha)
 		h.c.v.vis(h.id).HasOpacity = true
 		h.c.v.markVisualFacetDirty(h.id)
@@ -336,7 +335,7 @@ func (h Handle) Opacity(alpha float32) Handle {
 
 func (h Handle) BindOpacity(alpha Float) Handle {
 	h = h.Opacity(alpha.val)
-	if h.id != 0 && h.c != nil && h.c.v != nil && alpha.handle != 0 {
+	if h.ok() && alpha.handle != 0 {
 		h.c.v.ensureTransform(h.id).chOpacity = alpha
 	}
 	return h
@@ -345,7 +344,7 @@ func (h Handle) BindOpacity(alpha Float) Handle {
 func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
 
 func (h Handle) Corners(tl, tr, br, bl float32) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.vis(h.id).Radii = [4]float32{max(tl, 0), max(tr, 0), max(br, 0), max(bl, 0)}
 		h.c.v.markVisualFacetDirty(h.id)
 	}
@@ -353,7 +352,7 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 }
 
 func (h Handle) CornerStyle(cs CornerStyle) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.hdr(h.id).CornerStyle = cs
 		h.c.v.markVisualFacetDirty(h.id)
 	}
@@ -365,7 +364,7 @@ func (h Handle) Border(b Border) Handle {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparseBorder, &v.borders, b)
 		v.vis(h.id).HasBorder = b.active()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtySubtreeEmit)
+		v.markFacetDirty(h.id, nodeDirtyLayout|nodeDirtySubtreeEmit)
 	}
 	return h
 }
@@ -374,27 +373,14 @@ func (h Handle) Shadow(shadows ...Shadow) Handle {
 	if h.ok() {
 		v := h.c.v
 		if len(shadows) == 0 {
-			if s := v.shadows[h.id]; s != nil {
-				if cap(s) <= 8 && len(v.freeShadowSlices) < 4096 {
-					v.freeShadowSlices = append(v.freeShadowSlices, s[:0])
-				}
-				delete(v.shadows, h.id)
-			}
+			delSparse(v.shadows, h.id)
 			v.hdr(h.id).SparseMask &^= sparseShadow
 			v.vis(h.id).HasShadow = false
 		} else {
-			dst := v.shadows[h.id][:0]
-			if cap(dst) < len(shadows) {
-				if n := len(v.freeShadowSlices); n > 0 && cap(v.freeShadowSlices[n-1]) >= len(shadows) {
-					dst = v.freeShadowSlices[n-1][:0]
-					v.freeShadowSlices[n-1] = nil
-					v.freeShadowSlices = v.freeShadowSlices[:n-1]
-				}
-			}
-			setNodeSparse(v, h.id, sparseShadow, &v.shadows, append(dst, shadows...))
+			setNodeSparse(v, h.id, sparseShadow, &v.shadows, append(v.shadows[h.id][:0], shadows...))
 			v.vis(h.id).HasShadow = true
 		}
-		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -425,7 +411,7 @@ func (h Handle) Blur(b Blur) Handle {
 		} else {
 			vis.BlurRadius, vis.Isolate = max(b.Radius, 0), true
 		}
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -436,7 +422,7 @@ func (h Handle) Filters(filters ...Filter) Handle {
 		f.filters = append(f.filters[:0], filters...)
 		setNodeSparse(h.c.v, h.id, sparseFilter, &h.c.v.filters, f)
 		h.c.v.vis(h.id).Isolate = true
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -446,7 +432,7 @@ func (h Handle) BackdropFilters(filters ...Filter) Handle {
 		f := h.c.v.filters[h.id]
 		f.backdrop = append(f.backdrop[:0], filters...)
 		setNodeSparse(h.c.v, h.id, sparseFilter, &h.c.v.filters, f)
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -470,7 +456,7 @@ func (h Handle) Isolate(blend BlendMode) Handle {
 func (h Handle) setXF(fn func(*transformNodeState)) Handle {
 	if h.ok() {
 		fn(h.c.v.ensureTransform(h.id))
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }

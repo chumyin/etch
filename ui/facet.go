@@ -164,47 +164,10 @@ func StrokeSides(top, right, bottom, left float32, col Color) Border {
 	return Border{Sides: [4]float32{top, right, bottom, left}, Color: col}
 }
 
-// borderSpec stores only pointer-free border scalar fields inside noscan cold slabs.
-type borderSpec struct {
-	Width      float32
-	Sides      [4]float32
-	Color      Color
-	Style      BorderStyle
-	Position   BorderPosition
-	DashPeriod float32
-	DashLen    float32
-	DashPhase  float32
-}
+// borderSpec aliases Border until Wave 2 removes the remaining references in emit.go.
+type borderSpec = Border
 
-func (b Border) spec() borderSpec {
-	return borderSpec{
-		Width:      b.Width,
-		Sides:      b.Sides,
-		Color:      b.Color,
-		Style:      b.Style,
-		Position:   b.Position,
-		DashPeriod: b.DashPeriod,
-		DashLen:    b.DashLen,
-		DashPhase:  b.DashPhase,
-	}
-}
-
-func (b borderSpec) toBorder() Border {
-	return Border{
-		Width:      b.Width,
-		Sides:      b.Sides,
-		Color:      b.Color,
-		Style:      b.Style,
-		Position:   b.Position,
-		DashPeriod: b.DashPeriod,
-		DashLen:    b.DashLen,
-		DashPhase:  b.DashPhase,
-	}
-}
-
-func (b borderSpec) active() bool {
-	return b.Width > 0 || b.Sides[0] > 0 || b.Sides[1] > 0 || b.Sides[2] > 0 || b.Sides[3] > 0
-}
+func (b Border) toBorder() Border { return b }
 
 // active reports whether b paints any visible stroke.
 func (b Border) active() bool {
@@ -277,7 +240,7 @@ func LinearGradient(angleDeg float32, stops ...GradientStop) Brush {
 	rad := float64(angleDeg) * (math.Pi / 180.0)
 	ux := float32(math.Sin(rad))
 	uy := float32(-math.Cos(rad))
-	span := (absF32(ux) + absF32(uy)) * 0.5
+	span := float32((math.Abs(float64(ux)) + math.Abs(float64(uy))) * 0.5)
 	dx := ux * span
 	dy := uy * span
 	return Brush{
@@ -356,13 +319,6 @@ func brushEqual(a, b Brush) bool {
 		}
 	}
 	return true
-}
-
-func absF32(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }
 
 // Shadow configures an analytic outer or inner box shadow.
@@ -585,13 +541,18 @@ type Style struct {
 	mask    uint8
 	bg, fg  Color
 	opacity float32
-	border  borderSpec
+	border  Border
 }
 
 func (s Style) Bg(c Color) Style        { s.mask |= styleBg; s.bg = c; return s }
 func (s Style) Fg(c Color) Style        { s.mask |= styleFg; s.fg = c; return s }
 func (s Style) Opacity(a float32) Style { s.mask |= styleOpacity; s.opacity = a; return s }
-func (s Style) Border(b Border) Style   { s.mask |= styleBorder; s.border = b.spec(); return s }
+func (s Style) Border(b Border) Style {
+	s.mask |= styleBorder
+	b.Brush = Brush{}
+	s.border = b
+	return s
+}
 
 // Merge overlays all fields set in over onto s and returns the combined Style.
 func (s Style) Merge(over Style) Style {

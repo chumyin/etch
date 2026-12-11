@@ -88,9 +88,8 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 	h = h.Cursor(cur)
 	v := h.c.v
 	in := v.ensureInteract(h.id)
-	in.opaque, in.hasInput, in.input.Opaque = true, true, true
+	in.hasInput, in.input.Opaque = true, true
 	v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque | hit.FlagCapturable | hit.FlagPressable)
-	v.hdr(h.id).Flags |= nodeFlagInteractive
 
 	end := func(ev *InputEvent, phase PanPhase, stepX, stepY float32) {
 		ev.ReleaseCapture()

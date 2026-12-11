@@ -68,7 +68,7 @@ func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bo
 	chHdr := v.hdr(ch)
 	if pos+cMain < v.deferWinTop || pos > v.deferWinBot {
 		wasDeferred := chHdr.Flags&nodeFlagDeferredLayout != 0
-		v.setNodeRectLayout(ch, startCross, pos, cCross, cMain, markPos)
+		v.setNodeRectLayout(ch, startCross, pos, cCross, cMain)
 		box := v.box(ch)
 		box.ContentW, box.ContentH, box.Baseline = cCross, cMain, 0
 		chHdr.Flags |= nodeFlagDeferredLayout

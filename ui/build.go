@@ -12,8 +12,7 @@ func (v *View) buildDirty() {
 	}
 	ctl.EnterDevParamBuild()
 	defer ctl.ExitDevParamBuild()
-	v.enterFramePass()
-	defer v.exitFramePass()
+	v.flushPendingLeaves()
 	v.frameSeq++
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 
@@ -71,16 +70,7 @@ func (v *View) buildDirty() {
 		if len(v.scopeRunBuf) == 0 {
 			break
 		}
-		for i := 1; i < len(v.scopeRunBuf); i++ {
-			cur := v.scopeRunBuf[i]
-			curD := v.scopes[cur].depth
-			j := i - 1
-			for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
-				v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
-				j--
-			}
-			v.scopeRunBuf[j+1] = cur
-		}
+		sortByViewDepth(v, v.scopeRunBuf, (*View).scopeDepth)
 		for _, scID := range v.scopeRunBuf {
 			ss := &v.scopes[scID]
 			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
@@ -237,12 +227,16 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 }
 
+func (v *View) scopeDepth(sc ScopeID) int {
+	return int(v.scopes[sc].depth)
+}
+
 func (v *View) layoutPass() {
 	if v == nil || v.detached.Load() {
 		return
 	}
 	v.applyDevOverridesBeforeLayout()
-	v.flushTextLeaves()
+	v.flushPendingLeaves()
 	v.layoutAll()
 	for pass := 0; pass < 3; pass++ {
 		v.onLayoutGen++
@@ -252,7 +246,7 @@ func (v *View) layoutPass() {
 		if !v.rebuildDirtyScopesInPlace() {
 			break
 		}
-		v.flushTextLeaves()
+		v.flushPendingLeaves()
 		v.layoutAll()
 		if pass == 2 && v.dev != nil {
 			v.onLayoutGen++

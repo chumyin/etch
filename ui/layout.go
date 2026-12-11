@@ -200,7 +200,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	if hdr.Flags&nodeFlagCollapsed != 0 {
 		hdr.Flags &^= nodeFlagDeferredLayout
-		v.setNodeRectLayout(id, x, y, 0, 0, markPosDirty)
+		v.setNodeRectLayout(id, x, y, 0, 0)
 		v.box(id).ContentW, v.box(id).ContentH, v.box(id).Baseline = 0, 0, 0
 		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		return
@@ -222,7 +222,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		!hasInsets && !hasLimits && !st.HasScroll && !st.HasCustom {
 		w := resolveFixedSize(st.W, availW, forceW)
 		h := resolveFixedSize(st.H, availH, forceH)
-		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+		v.setNodeRectLayout(id, x, y, w, h)
 		v.box(id).ContentW, v.box(id).ContentH, v.box(id).Baseline = w, h, 0
 		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		return
@@ -251,7 +251,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				}
 			}
 			if textSynced {
-				v.setNodeRectLayout(id, x, y, v.box(id).Rect[2], v.box(id).Rect[3], markPosDirty)
+				v.setNodeRectLayout(id, x, y, v.box(id).Rect[2], v.box(id).Rect[3])
 				return
 			}
 		}
@@ -323,7 +323,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			baseline = insets.Top + tBase
 		}
 		contentW, contentH = w, h
-		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+		v.setNodeRectLayout(id, x, y, w, h)
 	} else {
 		hugW, hugH := !wFixed, !hFixed
 		innerW, innerH := max(w-insets.Left-insets.Right, 0), max(h-insets.Top-insets.Bottom, 0)
@@ -388,7 +388,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			}
 			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 			baseline = childBase
-			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+			v.setNodeRectLayout(id, x, y, w, h)
 		}
 	}
 	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = prevDefAct, prevDefTop, prevDefBot, prevDefSc
@@ -502,7 +502,7 @@ func (v *View) layoutBoxOrStack(
 	if firstBase >= 0 {
 		baseline = firstBase
 	}
-	v.setNodeRectLayout(id, x, y, *w, *h, markPosDirty)
+	v.setNodeRectLayout(id, x, y, *w, *h)
 	return contentW, contentH, baseline, hasFloat
 }
 

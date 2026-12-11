@@ -159,16 +159,33 @@ func (v *View) nodeDepth(id NodeID) int {
 	return d
 }
 
-func (v *View) sortNodesByDepth(ids []NodeID) {
-	for i := 1; i < len(ids); i++ {
-		cur, curD := ids[i], v.nodeDepth(ids[i])
+func sortByViewDepth[T any](v *View, items []T, depthOf func(*View, T) int) {
+	if len(items) < 2 {
+		return
+	}
+	var stack [32]int
+	depths := stack[:0]
+	if len(items) > len(stack) {
+		depths = make([]int, 0, len(items))
+	}
+	for _, it := range items {
+		depths = append(depths, depthOf(v, it))
+	}
+	for i := 1; i < len(items); i++ {
+		cur, curD := items[i], depths[i]
 		j := i - 1
-		for j >= 0 && v.nodeDepth(ids[j]) > curD {
-			ids[j+1] = ids[j]
+		for j >= 0 && depths[j] > curD {
+			items[j+1] = items[j]
+			depths[j+1] = depths[j]
 			j--
 		}
-		ids[j+1] = cur
+		items[j+1] = cur
+		depths[j+1] = curD
 	}
+}
+
+func (v *View) sortNodesByDepth(ids []NodeID) {
+	sortByViewDepth(v, ids, (*View).nodeDepth)
 }
 
 func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, winTop, winBot float32, scrollNode NodeID) {
@@ -229,7 +246,7 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 	v.box(bid).Rect[0], v.box(bid).Rect[1] = oldRect[0], oldRect[1]
 	if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
 		v.hdr(bid).Dirty |= nodeDirtyLayout
-		c := v.cache(bid)
+		c = v.cache(bid)
 		c.flags, c.arrFlags = 0, 0
 		for p := v.hdr(bid).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 			v.hdr(p).Dirty |= nodeDirtySubtreeLayout
@@ -260,6 +277,29 @@ func (v *View) clearCleanSubtreeLayoutUp(id NodeID) {
 	}
 }
 
+func (v *View) tryLocalRelayoutNodes(nodes []NodeID, vpW, vpH float32, allowFixed, clearUp, clearBoundary bool) bool {
+	v.sortNodesByDepth(nodes)
+	for _, id := range nodes {
+		if id == 0 || int(id) >= v.nodeLen() {
+			continue
+		}
+		h := v.hdr(id)
+		if clearBoundary {
+			h.Dirty &^= nodeDirtyBoundary
+		}
+		if !h.isAlive() || h.Dirty&nodeDirtyAnyLayout == 0 {
+			continue
+		}
+		if !v.relayoutLocalSubtree(id, vpW, vpH, allowFixed) {
+			return false
+		}
+		if clearUp {
+			v.clearCleanSubtreeLayoutUp(id)
+		}
+	}
+	return true
+}
+
 func (v *View) tryScopeLocalRelayout(vpW, vpH float32) bool {
 	var buf [16]NodeID
 	nodes := buf[:0]
@@ -282,33 +322,12 @@ func (v *View) tryScopeLocalRelayout(vpW, vpH float32) bool {
 	if len(nodes) == 0 {
 		return true
 	}
-	v.sortNodesByDepth(nodes)
-	for _, sid := range nodes {
-		if v.hdr(sid).Dirty&nodeDirtyAnyLayout == 0 {
-			continue
-		}
-		if !v.relayoutLocalSubtree(sid, vpW, vpH, false) {
-			return false
-		}
-		v.clearCleanSubtreeLayoutUp(sid)
-	}
-	return true
+	return v.tryLocalRelayoutNodes(nodes, vpW, vpH, false, true, false)
 }
 
 func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
-	v.sortNodesByDepth(v.dirtyBoundaries)
-	for _, bid := range v.dirtyBoundaries {
-		if bid == 0 || int(bid) >= v.nodeLen() {
-			continue
-		}
-		bh := v.hdr(bid)
-		bh.Dirty &^= nodeDirtyBoundary
-		if !bh.isAlive() || bh.Dirty&nodeDirtyAnyLayout == 0 {
-			continue
-		}
-		if !v.relayoutLocalSubtree(bid, vpW, vpH, true) {
-			return false
-		}
+	if !v.tryLocalRelayoutNodes(v.dirtyBoundaries, vpW, vpH, true, false, true) {
+		return false
 	}
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
 	return true
@@ -336,7 +355,7 @@ func (v *View) isEmptyLayoutSpacer(id NodeID) bool {
 		v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil
 }
 
-func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, _ bool) {
+func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32) {
 	old := v.box(id).Rect
 	if v.hasEmittedOnce && (old[2] != w || old[3] != h) && !v.isEmptyLayoutSpacer(id) {
 		v.propagateEmitDirtyUp(id)
@@ -405,14 +424,22 @@ func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
 	return sx, sy
 }
 
-func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
-	p := v.hdr(id).Parent
-	if p == 0 {
-		v.walkAbsAndVisible(id, 0, 0, 0, 0, 0, 0, vpW, vpH, vpW, vpH)
-		return
+func initialVPClipBounds(vpW, vpH float32) (clipX0, clipY0, clipX1, clipY1 float32) {
+	if vpW > 0 {
+		clipX1 = vpW
+	} else {
+		clipX0, clipX1 = -1e30, 1e30
 	}
-	var pAbsX, pAbsY, pWorldX, pWorldY float32
-	clipX0, clipY0, clipX1, clipY1 := float32(0), float32(0), vpW, vpH
+	if vpH > 0 {
+		clipY1 = vpH
+	} else {
+		clipY0, clipY1 = -1e30, 1e30
+	}
+	return clipX0, clipY0, clipX1, clipY1
+}
+
+func (v *View) resolveAncestorFrame(p NodeID, vpW, vpH float32) (pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1 float32) {
+	clipX0, clipY0, clipX1, clipY1 = initialVPClipBounds(vpW, vpH)
 	var chainBuf [32]NodeID
 	chain := chainBuf[:0]
 	for cur := p; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
@@ -424,7 +451,7 @@ func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
 		if hdr.Flags&nodeFlagPortal != 0 {
 			pAbsX, pAbsY = pWorldX+r[0], pWorldY+r[1]
 			pWorldX, pWorldY = pAbsX, pAbsY
-			clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
+			clipX0, clipY0, clipX1, clipY1 = initialVPClipBounds(vpW, vpH)
 		} else {
 			pAbsX, pAbsY = pAbsX+r[0], pAbsY+r[1]
 			pWorldX, pWorldY = pWorldX+r[0], pWorldY+r[1]
@@ -438,6 +465,16 @@ func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
 			pWorldX, pWorldY = pWorldX-sx, pWorldY-sy
 		}
 	}
+	return pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1
+}
+
+func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
+	p := v.hdr(id).Parent
+	if p == 0 {
+		v.walkAbsAndVisible(id, 0, 0, 0, 0, 0, 0, vpW, vpH, vpW, vpH)
+		return
+	}
+	pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1 := v.resolveAncestorFrame(p, vpW, vpH)
 	v.walkAbsAndVisible(id, pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH)
 }
 
@@ -491,45 +528,24 @@ func (v *View) computeNodeVisibleRect(id NodeID) geom.RectF {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return geom.RectF{}
 	}
-	r := v.box(id).Rect
-	visX0, visY0, visX1, visY1 := float32(0), float32(0), r[2], r[3]
-	var accX, accY float32
-	for cur := id; cur != 0 && int(cur) < v.nodeLen(); {
-		cr := v.box(cur).Rect
-		visX0, visX1, accX = visX0+cr[0], visX1+cr[0], accX+cr[0]
-		visY0, visY1, accY = visY0+cr[1], visY1+cr[1], accY+cr[1]
-		p := v.hdr(cur).Parent
-		if v.hdr(cur).Flags&nodeFlagPortal != 0 {
-			break
-		}
-		if p != 0 && int(p) < v.nodeLen() {
-			if v.sty(p).HasScroll {
-				sx, sy := v.scrollOffsetForLayout(p)
-				visX0, visX1, accX = visX0-sx, visX1-sx, accX-sx
-				visY0, visY1, accY = visY0-sy, visY1-sy, accY-sy
-			}
-			if v.hdr(p).ClipMode != ClipNone || v.sty(p).HasScroll {
-				pr := v.box(p).Rect
-				visX0, visY0, visX1, visY1 = max(visX0, 0), max(visY0, 0), min(visX1, pr[2]), min(visY1, pr[3])
-			}
-		}
-		cur = p
-	}
 	vpW, vpH := float32(v.lastResizeVP.W), float32(v.lastResizeVP.H)
 	if vpW <= 0 && v.surf != nil {
 		vp := v.surf.DIPViewport()
 		vpW, vpH = float32(vp.W), float32(vp.H)
 	}
-	if vpW > 0 {
-		visX0, visX1 = max(visX0, 0), min(visX1, vpW)
+	r := v.box(id).Rect
+	var pWorldX, pWorldY float32
+	clipX0, clipY0, clipX1, clipY1 := initialVPClipBounds(vpW, vpH)
+	if v.hdr(id).Flags&nodeFlagPortal == 0 && v.hdr(id).Parent != 0 {
+		_, _, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1 = v.resolveAncestorFrame(v.hdr(id).Parent, vpW, vpH)
 	}
-	if vpH > 0 {
-		visY0, visY1 = max(visY0, 0), min(visY1, vpH)
-	}
-	if visX1 <= visX0 || visY1 <= visY0 {
+	worldX, worldY := pWorldX+r[0], pWorldY+r[1]
+	vx0, vy0 := max(worldX, clipX0), max(worldY, clipY0)
+	vx1, vy1 := min(worldX+r[2], clipX1), min(worldY+r[3], clipY1)
+	if vx1 <= vx0 || vy1 <= vy0 {
 		return geom.RectF{}
 	}
-	return geom.RectF{X: float64(visX0 - accX), Y: float64(visY0 - accY), W: float64(visX1 - visX0), H: float64(visY1 - visY0)}
+	return geom.RectF{X: float64(vx0 - worldX), Y: float64(vy0 - worldY), W: float64(vx1 - vx0), H: float64(vy1 - vy0)}
 }
 
 func (v *View) realizeDeferredAncestors(id NodeID) {

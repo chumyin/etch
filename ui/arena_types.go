@@ -37,7 +37,6 @@ const (
 const (
 	nodeFlagAlive uint32 = 1 << iota
 	nodeFlagExplicitPos
-	nodeFlagHasBg
 	nodeFlagHidden
 	nodeFlagExplicitKey
 	nodeFlagCollapsed
@@ -49,7 +48,6 @@ const (
 	nodeFlagDisabled
 	nodeFlagTextInput
 	nodeFlagAccess
-	nodeFlagInteractive
 	nodeFlagViewport
 	nodeFlagReusedBuild
 	nodeFlagEmitted
@@ -367,10 +365,6 @@ type interactNodeState struct {
 	focusNode        FocusNode
 	hasFocusNode     bool
 	focusable        bool
-	preserveFocus    bool
-	opaque           bool
-	passThrough      bool
-	dragWindow       bool
 	tabIndex         int
 	hasTabIndex      bool
 	captureShortcuts bool
@@ -385,8 +379,7 @@ type interactNodeState struct {
 }
 
 func (in *interactNodeState) isEmpty() bool {
-	return !in.hasInput && !in.hasFocusNode && !in.focusable && !in.preserveFocus &&
-		!in.opaque && !in.passThrough && !in.dragWindow && !in.hasTabIndex &&
+	return !in.hasInput && !in.hasFocusNode && !in.focusable && !in.hasTabIndex &&
 		!in.captureShortcuts && !in.hasHover && in.onClick == nil &&
 		in.onPointerDown == nil && in.onHover == nil && in.onKeyDown == nil &&
 		in.onFocus == nil && in.onBlur == nil
@@ -519,11 +512,4 @@ type DevArenaStats struct {
 	TotalBytes    int
 	BytesPerNode  float64
 	HotNodeSizeOf int
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 0
-	}
-	return 2
 }

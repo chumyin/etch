@@ -311,7 +311,7 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	}
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		in := v.nodeInteractIf(cur)
-		if v.hdr(cur).HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
+		if v.hdr(cur).HitFlags&uint16(hit.FlagDragWindow) != 0 {
 			if clicks >= 2 {
 				v.surf.TitleBarDoubleClick()
 			} else {

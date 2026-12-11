@@ -35,7 +35,6 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 			for i := range spans {
 				if spans[i].OnClick != nil {
 					h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagPressable)
-					h.c.v.hdr(h.id).Flags |= nodeFlagInteractive
 					break
 				}
 			}

@@ -88,21 +88,5 @@ func (v *View) RequestDraw(key NodeKey) {
 }
 
 func (v *View) requestDrawRef(id NodeID, gen uint32) {
-	if v == nil || v.detached.Load() || id == 0 {
-		return
-	}
-	v.leafMu.Lock()
-	coalesced := false
-	for i := range v.pendingDrawLeaves {
-		p := &v.pendingDrawLeaves[i]
-		if p.id == id && p.gen == gen {
-			coalesced = true
-			break
-		}
-	}
-	if !coalesced {
-		v.pendingDrawLeaves = append(v.pendingDrawLeaves, pendingDrawLeaf{id: id, gen: gen})
-	}
-	v.leafMu.Unlock()
-	v.markEmitDirty()
+	v.enqueueLeaf(pendingLeaf{kind: leafDraw, id: id, gen: gen})
 }

@@ -92,7 +92,6 @@ func (h Handle) Interactive(spec Style, spring ...SpringSpec) Handle {
 	v := h.c.v
 	in := v.ensureInteract(h.id)
 	in.hover, in.hasHover = HoverSpec{Style: spec, Spring: sp}, true
-	v.hdr(h.id).Flags |= nodeFlagInteractive
 	v.hdr(h.id).HitFlags |= 1 // hit.FlagHoverable
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h

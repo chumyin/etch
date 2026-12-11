@@ -269,7 +269,7 @@ func notifyColorBgLeaf(v *View, target uint64, val Color) {
 		return
 	}
 	id, gen := unpackLeafTarget(target)
-	v.enqueueColorLeaf(id, gen, true, val)
+	v.enqueueLeaf(pendingLeaf{kind: leafBgColor, id: id, gen: gen, col: val})
 }
 
 func notifyColorFgLeaf(v *View, target uint64, val Color) {
@@ -277,14 +277,7 @@ func notifyColorFgLeaf(v *View, target uint64, val Color) {
 		return
 	}
 	id, gen := unpackLeafTarget(target)
-	v.enqueueColorLeaf(id, gen, false, val)
-}
-
-func notifyScalarLeaf(v *View, target uint64, val float32) {
-	if v == nil {
-		return
-	}
-	v.enqueueScalarLeaf(target, val)
+	v.enqueueLeaf(pendingLeaf{kind: leafFgColor, id: id, gen: gen, col: val})
 }
 
 func notifyTextLeaf(v *View, target uint64, val string) {
@@ -292,5 +285,5 @@ func notifyTextLeaf(v *View, target uint64, val string) {
 		return
 	}
 	id, gen := unpackLeafTarget(target)
-	v.enqueueTextLeaf(id, gen, val)
+	v.enqueueLeaf(pendingLeaf{kind: leafText, id: id, gen: gen, str: val})
 }

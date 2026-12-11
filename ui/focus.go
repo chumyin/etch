@@ -181,8 +181,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 
 func (v *View) handlePointerDownFocus(target NodeID) bool {
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
-		in := v.nodeInteractIf(cur)
-		if v.hdr(cur).HitFlags&uint16(hit.FlagPreserveFocus) != 0 || (in != nil && in.preserveFocus) {
+		if v.hdr(cur).HitFlags&uint16(hit.FlagPreserveFocus) != 0 {
 			return false
 		}
 		if v.isNodeFocusable(cur) {

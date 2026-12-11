@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -163,12 +164,7 @@ func (c *Ctx) consumeSlotKey(domain uint8) NodeKey {
 }
 
 func deriveDuplicateSlotKey(nk NodeKey, occ uint32) NodeKey {
-	h := fnvMixU32(fnvMixByte(uint64(nk), 0x7f), occ)
-	h = (h &^ (uint64(1) << 63)) | (uint64(nk) & (uint64(1) << 63))
-	if h == 0 {
-		h = 1
-	}
-	return NodeKey(h)
+	return maskNodeKey(fnvMixU32(fnvMixByte(uint64(nk), 0x7f), occ), uint64(nk)&(uint64(1)<<63) == 0)
 }
 
 func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
@@ -196,37 +192,48 @@ func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
 	return ss, nk, matchIdx
 }
 
+func acquireTypedUseSlot[V any](c *Ctx, kindName string) (*scopeSlot, NodeKey, *useSlot, V, bool) {
+	ss, nk, matchIdx := acquireUseSlot(c, 4)
+	if matchIdx >= 0 {
+		u := &ss.uses[matchIdx]
+		u.used = true
+		if typed, ok := u.val.(V); ok {
+			return ss, nk, u, typed, true
+		}
+		if c.v.dev != nil {
+			var zero V
+			c.v.emitDevWarning("hook_type_mismatch", "warning",
+				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
+				fmt.Sprintf("%s slot replaced %T with %T in scope %d", kindName, u.val, zero, c.curScope),
+				"conditional Use/UseState/Task shifted positional slot — guard with ui.Key(...)",
+				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(3))
+		}
+		if u.dispose != nil {
+			u.dispose()
+		}
+		var zero V
+		return ss, nk, u, zero, false
+	}
+	var zero V
+	return ss, nk, nil, zero, false
+}
+
 // UseState pins a reactive *State[T] initialized with initial to the active build position.
 // Steady-state rebuilds incur zero heap allocations.
 func UseState[T any](c *Ctx, initial T) *State[T] {
 	if c == nil || c.v == nil || c.curScope == 0 {
 		return NewState(initial)
 	}
-	ss, nk, matchIdx := acquireUseSlot(c, 3)
-	if matchIdx >= 0 {
-		u := &ss.uses[matchIdx]
-		u.used = true
-		if typed, ok := u.val.(*State[T]); ok {
-			return typed
-		}
-		if c.v.dev != nil {
-			var zero *State[T]
-			c.v.emitDevWarning("hook_type_mismatch", "warning",
-				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
-				fmt.Sprintf("UseState slot replaced %T with %T in scope %d", u.val, zero, c.curScope),
-				"conditional Use/UseState/Task shifted positional slot — guard with ui.Key(...)",
-				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(2))
-		}
-		if u.dispose != nil {
-			u.dispose()
-		}
-		val := NewState(initial)
-		u.val = val
-		u.dispose = nil
-		return val
+	ss, nk, slot, existing, ok := acquireTypedUseSlot[*State[T]](c, "UseState")
+	if ok {
+		return existing
 	}
 	val := NewState(initial)
-	appendUseSlot(ss, nk, val, nil)
+	if slot != nil {
+		slot.val, slot.dispose = val, nil
+	} else {
+		appendUseSlot(ss, nk, val, nil)
+	}
 	return val
 }
 
@@ -269,37 +276,19 @@ func Key[K comparable](c *Ctx, k K, fn func()) {
 // invokes Dispose() or Close() if T implements either when the slot or scope unmounts.
 func Use[T any](c *Ctx, init func() T) T {
 	if c == nil || c.v == nil || c.curScope == 0 {
-		if init != nil {
-			return init()
-		}
-		var zero T
-		return zero
+		return callUseInit(nil, init)
 	}
-	ss, nk, matchIdx := acquireUseSlot(c, 3)
-	if matchIdx >= 0 {
-		u := &ss.uses[matchIdx]
-		u.used = true
-		if typed, ok := u.val.(T); ok {
-			return typed
-		}
-		if c.v.dev != nil {
-			var zero T
-			c.v.emitDevWarning("hook_type_mismatch", "warning",
-				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
-				fmt.Sprintf("Use slot replaced %T with %T in scope %d", u.val, zero, c.curScope),
-				"conditional Use/State/Task shifted positional slot — guard with ui.Key(...)",
-				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(2))
-		}
-		if u.dispose != nil {
-			u.dispose()
-		}
-		val := callUseInit(c.v, init)
-		u.val = val
-		u.dispose = extractDisposer(val)
-		return val
+	ss, nk, slot, existing, ok := acquireTypedUseSlot[T](c, "Use")
+	if ok {
+		return existing
 	}
 	val := callUseInit(c.v, init)
-	appendUseSlot(ss, nk, val, extractDisposer(val))
+	disp := extractDisposer(val)
+	if slot != nil {
+		slot.val, slot.dispose = val, disp
+	} else {
+		appendUseSlot(ss, nk, val, disp)
+	}
 	return val
 }
 
@@ -469,8 +458,7 @@ func mixComparableHash[K comparable](base uint64, key K) uint64 {
 	}
 }
 
-func derivePathKey(pathHash uint64, kind uint8, ord uint32, keyed bool) NodeKey {
-	h := fnvMixU32(fnvMixByte(pathHash, kind), ord)
+func maskNodeKey(h uint64, keyed bool) NodeKey {
 	if keyed {
 		h &^= uint64(1) << 63
 		if h == 0 {
@@ -480,47 +468,135 @@ func derivePathKey(pathHash uint64, kind uint8, ord uint32, keyed bool) NodeKey 
 		h |= uint64(1) << 63
 	}
 	return NodeKey(h)
+}
+
+func derivePathKey(pathHash uint64, kind uint8, ord uint32, keyed bool) NodeKey {
+	return maskNodeKey(fnvMixU32(fnvMixByte(pathHash, kind), ord), keyed)
 }
 
 func derivePathSlotKey(pathHash uint64, domain uint8, ord uint32, keyed bool) NodeKey {
-	h := fnvMixU32(fnvMixByte(pathHash, 0x80|domain), ord)
-	if keyed {
-		h &^= uint64(1) << 63
-		if h == 0 {
-			h = 1
-		}
-	} else {
-		h |= uint64(1) << 63
-	}
-	return NodeKey(h)
+	return derivePathKey(pathHash, 0x80|domain, ord, keyed)
 }
 
 func derivePathComparableKey[K comparable](pathHash uint64, key K) NodeKey {
-	h := mixComparableHash(pathHash, key)
-	h &^= uint64(1) << 63
-	if h == 0 {
-		h = 1
+	return maskNodeKey(mixComparableHash(pathHash, key), true)
+}
+
+const sparseVisualCheckMask = sparseBrush | sparseShadow | sparseFilter | sparseTransform
+
+func fnvMixF32(h uint64, v float32) uint64 {
+	if v == 0 {
+		return fnvMixU32(h, 0)
 	}
-	return NodeKey(h)
+	return fnvMixU32(h, math.Float32bits(v))
+}
+
+func fnvMixColor(h uint64, c Color) uint64 {
+	h = fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(h, c.R), c.G), c.B), c.A)
+	return fnvMixU32(h, c.handle)
+}
+
+func fnvMixFloat(h uint64, f Float) uint64 {
+	return fnvMixU32(fnvMixF32(h, f.val), f.handle)
+}
+
+func hashBrush(h uint64, b Brush) uint64 {
+	h = fnvMixByte(fnvMixByte(fnvMixByte(fnvMixByte(h, byte(b.Kind)), byte(b.Spread)), byte(b.Space)), b.stopCount)
+	h = fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(h, b.P0[0]), b.P0[1]), b.P1[0]), b.P1[1])
+	for i := range int(b.stopCount) {
+		st := b.StopAt(i)
+		h = fnvMixColor(fnvMixF32(h, st.Offset), st.Color)
+	}
+	return h
+}
+
+func hashBorder(b Border) uint64 {
+	h := fnvMixF32(fnvOffset64, b.Width)
+	for i := range 4 {
+		h = fnvMixF32(h, b.Sides[i])
+	}
+	h = fnvMixColor(h, b.Color)
+	h = hashBrush(h, b.Brush)
+	h = fnvMixByte(fnvMixByte(h, byte(b.Style)), byte(b.Position))
+	return fnvMixF32(fnvMixF32(fnvMixF32(h, b.DashPeriod), b.DashLen), b.DashPhase)
+}
+
+func (v *View) hashSparseVisuals(id NodeID, mask uint32) uint64 {
+	h := fnvOffset64
+	if mask&sparseBrush != 0 {
+		h = hashBrush(fnvMixByte(h, 1), v.brushes[id])
+	}
+	if mask&sparseShadow != 0 {
+		sh := v.shadows[id]
+		h = fnvMixU32(fnvMixByte(h, 2), uint32(len(sh)))
+		for i := range sh {
+			s := sh[i]
+			h = fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(fnvMixColor(h, s.Color), s.Blur), s.Spread), s.OffsetX), s.OffsetY)
+			if s.Inset {
+				h = fnvMixByte(h, 1)
+			} else {
+				h = fnvMixByte(h, 0)
+			}
+		}
+	}
+	if mask&sparseFilter != 0 {
+		f := v.filters[id]
+		h = fnvMixU32(fnvMixByte(h, 3), uint32(len(f.filters)))
+		for _, fl := range f.filters {
+			h = fnvMixF32(fnvMixByte(h, byte(fl.Kind)), fl.Value)
+		}
+		h = fnvMixU32(fnvMixByte(h, 4), uint32(len(f.backdrop)))
+		for _, fl := range f.backdrop {
+			h = fnvMixF32(fnvMixByte(h, byte(fl.Kind)), fl.Value)
+		}
+	}
+	if mask&sparseTransform != 0 {
+		if tr := v.transforms[id]; tr != nil {
+			h = fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(fnvMixByte(h, 5), tr.tx), tr.ty), tr.sx), tr.sy), tr.rot), tr.ox), tr.oy)
+			var flags byte
+			if tr.hasScale {
+				flags |= 1
+			}
+			if tr.hasRot {
+				flags |= 2
+			}
+			if tr.hasOrigin {
+				flags |= 4
+			}
+			if tr.hasMat4 {
+				flags |= 8
+			}
+			h = fnvMixByte(h, flags)
+			if tr.hasMat4 {
+				for i := range 16 {
+					h = fnvMixF32(h, tr.mat4[i])
+				}
+			}
+			h = fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(h, tr.chX), tr.chY), tr.chSX), tr.chSY), tr.chRot), tr.chW), tr.chH), tr.chOpacity)
+		}
+	}
+	return h
 }
 
 type reusedVisCheck struct {
-	id          NodeID
-	vis         VisualFacet
-	sty         LayoutStyle
-	colorBind   colorBindNode
-	clip        ClipMode
-	corner      CornerStyle
-	dir         Dir
-	zorder      int32
-	visFlags    uint32
-	layoutFlags uint32
-	prevSparse  uint32
-	hitFlags    uint16
-	hadInteract bool
-	hadImage    bool
-	hadSVG      bool
-	hadDraw     bool
+	id               NodeID
+	vis              VisualFacet
+	sty              LayoutStyle
+	colorBind        colorBindNode
+	clip             ClipMode
+	corner           CornerStyle
+	dir              Dir
+	zorder           int32
+	visFlags         uint32
+	layoutFlags      uint32
+	prevSparse       uint32
+	hitFlags         uint16
+	hadInteract      bool
+	hadImage         bool
+	hadSVG           bool
+	hadDraw          bool
+	sparseVisHash    uint64
+	sparseBorderHash uint64
 }
 
 type buildFrame struct {
@@ -654,10 +730,15 @@ func (v *View) popParent(c *Ctx) {
 		curFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor)
 		curLayoutFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor)
 		curInteract := rn.InteractIdx != 0
-		if *curSty != rc.sty || rn.Dir != rc.dir || curLayoutFlags != rc.layoutFlags {
+		borderChanged := curVis.HasBorder != rc.vis.HasBorder ||
+			(curSparse&sparseBorder != 0 && rc.prevSparse&sparseBorder != 0 && hashBorder(v.borders[rc.id]) != rc.sparseBorderHash)
+		if *curSty != rc.sty || rn.Dir != rc.dir || curLayoutFlags != rc.layoutFlags || borderChanged {
 			v.markNodeDirty(rc.id, nodeDirtyLayout)
 		}
-		if *curVis != rc.vis || curCB != rc.colorBind || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags ||
+		sparseVisChanged := (curSparse^rc.prevSparse)&sparseVisualCheckMask != 0 ||
+			(curSparse&sparseVisualCheckMask != 0 && v.hashSparseVisuals(rc.id, curSparse) != rc.sparseVisHash)
+		if *curVis != rc.vis || curCB != rc.colorBind || borderChanged || sparseVisChanged ||
+			rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags ||
 			curInteract != rc.hadInteract || rn.HitFlags != rc.hitFlags ||
 			rc.hadImage != (rn.SparseMask&sparseImage != 0) || rc.hadSVG != (rn.SparseMask&sparseSVG != 0) || rc.hadDraw != (rn.SparseMask&sparseDraw != 0) {
 			v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
@@ -705,12 +786,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	var explicit bool
 	if key != 0 {
 		explicit = true
-		h := fnvMixU64(fr.pathHash, uint64(key))
-		h &^= uint64(1) << 63
-		if h == 0 {
-			h = 1
-		}
-		key = NodeKey(h)
+		key = maskNodeKey(fnvMixU64(fr.pathHash, uint64(key)), true)
 	} else if fr.keyDepth > 0 {
 		explicit = true
 		fr.keyOrd++
@@ -766,23 +842,34 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			hadSVG := prevSparse&sparseSVG != 0
 			hadDraw := prevSparse&sparseDraw != 0
 			if v.hasEmittedOnce || prevSparse != 0 || n.InteractIdx != 0 || prevFlags&nodeFlagAnchor != 0 {
+				var visHash, brdHash uint64
+				if v.hasEmittedOnce {
+					if prevSparse&sparseVisualCheckMask != 0 {
+						visHash = v.hashSparseVisuals(id, prevSparse)
+					}
+					if prevSparse&sparseBorder != 0 {
+						brdHash = hashBorder(v.borders[id])
+					}
+				}
 				c.reusedChecks = append(c.reusedChecks, reusedVisCheck{
-					id:          id,
-					vis:         *v.vis(id),
-					sty:         *v.sty(id),
-					colorBind:   prevCB,
-					clip:        n.ClipMode,
-					corner:      n.CornerStyle,
-					dir:         n.Dir,
-					zorder:      n.ZOrder,
-					visFlags:    prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
-					layoutFlags: prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
-					prevSparse:  prevSparse,
-					hitFlags:    n.HitFlags,
-					hadInteract: n.InteractIdx != 0,
-					hadImage:    hadImage,
-					hadSVG:      hadSVG,
-					hadDraw:     hadDraw,
+					id:               id,
+					vis:              *v.vis(id),
+					sty:              *v.sty(id),
+					colorBind:        prevCB,
+					clip:             n.ClipMode,
+					corner:           n.CornerStyle,
+					dir:              n.Dir,
+					zorder:           n.ZOrder,
+					visFlags:         prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
+					layoutFlags:      prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
+					prevSparse:       prevSparse,
+					hitFlags:         n.HitFlags,
+					hadInteract:      n.InteractIdx != 0,
+					hadImage:         hadImage,
+					hadSVG:           hadSVG,
+					hadDraw:          hadDraw,
+					sparseVisHash:    visHash,
+					sparseBorderHash: brdHash,
 				})
 			}
 			if v.hasEmittedOnce {
@@ -796,43 +883,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if n.InteractIdx != 0 {
 				v.resetInteractForReuse(id)
 			}
-			if prevSparse != 0 {
-				if prevSparse&sparseTransform != 0 {
-					if tr := v.transforms[id]; tr != nil {
-						*tr = transformNodeState{sx: 1, sy: 1}
-					}
-				}
-				if prevSparse&sparseDraw != 0 {
-					if ds := v.draws[id]; ds != nil {
-						ds.fn, ds.overFn = nil, nil
-					}
-				}
-				if prevSparse&sparseFilter != 0 {
-					if f, ok := v.filters[id]; ok {
-						f.filters, f.backdrop = f.filters[:0], f.backdrop[:0]
-						v.filters[id] = f
-					}
-				}
-				if prevSparse&sparseColorBind != 0 {
-					v.colorBinds[id] = colorBindNode{}
-				}
-				if prevSparse&sparseAccessRel != 0 {
-					if r, ok := v.accessRels[id]; ok {
-						r.controls = r.controls[:0]
-						r.describedBy = r.describedBy[:0]
-						r.errorMessage = r.errorMessage[:0]
-						r.invalid = false
-						v.accessRels[id] = r
-					}
-				}
-				if prevSparse&sparseGrid != 0 {
-					if g, ok := v.grids[id]; ok {
-						g.cols, g.rows, g.autoCol, g.autoRow = g.cols[:0], g.rows[:0], Track{}, Track{}
-						v.grids[id] = g
-					}
-				}
-				n.SparseMask &= sparseNegZParent
-			}
+			v.resetSparseForReuse(id, prevSparse)
 			if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
 				v.captureNodeCallsite(id)
 			}
