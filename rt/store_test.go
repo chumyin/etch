@@ -86,18 +86,16 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 		t.Fatalf("expected Frame 4 to stay in-place using headroom, got FullPoolDirty=true")
 	}
 
-	// Frame 5: Reorder & Shift via OrderEntry DX/DY without re-encoding segment 103.
+	// Frame 5: Reorder & Delete without re-encoding segments 103 and 101.
 	b = surf.BeginCommit()
 	b.Gen = 5
-	b.OrderChanged = true
 	b.FullDamage = true
-	b.Order = append(b.Order, OrderEntry{ID: 103, DX: 100, DY: 20}, OrderEntry{ID: 101})
+	b.Order = append(b.Order, OrderEntry{ID: 103, BaseClip: scene.ClipNone}, OrderEntry{ID: 101, BaseClip: scene.ClipNone})
 	b.Deletes = append(b.Deletes, 102)
 	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 5*time.Millisecond)
-	xfIdx, _ := scene.UnpackXFFlags(ws.Items[0].XFFlags)
-	if len(ws.Items) != 4 || ws.Items[0].Geom[0] != 10 || ws.Items[0].Geom[1] != 70 || int(xfIdx) >= len(ws.Transforms) || ws.Transforms[xfIdx].H[0][3] != 100 || ws.Transforms[xfIdx].H[1][3] != 20 {
-		t.Fatalf("shift/delete materialize mismatch: items=%d firstGeom=%v xfIdx=%d", len(ws.Items), ws.Items[0].Geom, xfIdx)
+	if len(ws.Items) != 4 || ws.Items[0].Geom[0] != 10 || ws.Items[0].Geom[1] != 70 || ws.Items[2].Geom[1] != 10 {
+		t.Fatalf("reorder/delete materialize mismatch: items=%d firstGeom=%v thirdGeom=%v", len(ws.Items), ws.Items[0].Geom, ws.Items[2].Geom)
 	}
 
 	// Warm zero-alloc check for in-place CommitBatch Apply.
@@ -237,7 +235,6 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 	// Tail append (portal mount) + in-place prefix patch on segment 10.
 	b = surf.BeginCommit()
 	b.Gen = 2
-	b.OrderChanged = true
 	b.HasExplicitDamage = true
 	b.DamageRects = append(b.DamageRects, geom.RectF{X: 100, Y: 100, W: 60, H: 40})
 	b.Order = append(b.Order, OrderEntry{ID: 10, BaseClip: scene.ClipNone}, OrderEntry{ID: 20, BaseClip: scene.ClipNone}, OrderEntry{ID: 30, BaseClip: scene.ClipNone})
@@ -258,7 +255,6 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 	surf.dirty.CommitAndResolve(0, nil)
 	b = surf.BeginCommit()
 	b.Gen = 3
-	b.OrderChanged = true
 	b.HasExplicitDamage = true
 	b.Deletes = append(b.Deletes, 30)
 	b.Order = append(b.Order, OrderEntry{ID: 10, BaseClip: scene.ClipNone}, OrderEntry{ID: 20, BaseClip: scene.ClipNone})
@@ -305,7 +301,6 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	b = surf.BeginCommit()
 	b.Gen = 2
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
-	b.OrderChanged = true
 	b.HasExplicitDamage = true
 	b.Order = []OrderEntry{{ID: 10, BaseClip: scene.ClipNone}, {ID: 20, BaseClip: scene.ClipNone}, {ID: 30, BaseClip: scene.ClipNone}}
 	d20 := b.AcquireDelta(20)

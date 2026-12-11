@@ -14,12 +14,10 @@ import (
 // SegmentID identifies a persistent segment owned by L1's SceneStore.
 type SegmentID uint64
 
-// OrderEntry references an ordered segment in a CommitBatch with optional
-// layout translation (DX, DY) and inherited parent transform/clip slots.
+// OrderEntry references an ordered segment in a CommitBatch with inherited
+// parent transform and clip slots.
 type OrderEntry struct {
 	ID       SegmentID
-	DX       float32
-	DY       float32
 	BaseXF   uint16
 	BaseClip int32
 }
@@ -47,7 +45,6 @@ type segPayload struct {
 	HasImages        bool
 	HasCustom        bool
 	DevOn            bool
-	CanShift         bool
 	HasLayerOp       bool
 
 	Items            []scene.Item
@@ -120,7 +117,6 @@ func (p *segPayload) reset() {
 // records for one SegmentID committed synchronously into SceneStore.
 type SegmentDelta struct {
 	ID          SegmentID
-	Delete      bool
 	Dynamic     bool
 	Standalone  bool
 	segPayload
@@ -129,7 +125,6 @@ type SegmentDelta struct {
 
 func (d *SegmentDelta) Reset() {
 	d.ID = 0
-	d.Delete = false
 	d.Dynamic = false
 	d.Standalone = false
 	d.segPayload.reset()
@@ -148,7 +143,6 @@ type CommitBatch struct {
 	HasExplicitDamage bool
 	FullDamage        bool
 	FullReplace       bool
-	OrderChanged      bool
 	HasSharedXFs      bool
 	HasCurveTable     bool
 	CurveTableEpoch   uint64
@@ -183,7 +177,6 @@ func (b *CommitBatch) Reset() {
 	b.HasExplicitDamage = false
 	b.FullDamage = false
 	b.FullReplace = false
-	b.OrderChanged = false
 	b.HasSharedXFs = false
 	b.HasCurveTable = false
 	b.CurveTableEpoch = 0
@@ -224,8 +217,6 @@ type storeSeg struct {
 	id SegmentID
 	segPayload
 
-	offsetX, offsetY float32
-	offsetXF         uint16
 	customBindOff    uint16
 	curveShapeOff    uint32
 	activeSpan       uint32
@@ -293,7 +284,6 @@ type storeSeg struct {
 // takeFromDelta transfers d's encoded payload into s in O(1) by swapping slice headers,
 // returning s's previous backing slices into d so CommitBatch.Reset reuses their capacities.
 func (s *storeSeg) takeFromDelta(d *SegmentDelta) {
-	d.CanShift = d.CanShift && len(d.Brushes) == 0
 	s.segPayload, d.segPayload = d.segPayload, s.segPayload
 	if d.Dynamic {
 		s.needsHeadroom = true
@@ -415,7 +405,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		} else {
 			for i, oe := range batch.Order {
 				seg := st.byID[oe.ID]
-				if oe.ID != st.order[i] || seg == nil || oe.DX != seg.offsetX || oe.DY != seg.offsetY || oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip {
+				if oe.ID != st.order[i] || seg == nil || oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip {
 					orderSame = false
 					break
 				}
@@ -493,7 +483,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		st.resetAll()
 		for i := range batch.Deltas {
 			d := &batch.Deltas[i]
-			if d.Delete || d.ID == 0 {
+			if d.ID == 0 {
 				continue
 			}
 			seg := st.allocSeg(d.ID)
@@ -503,7 +493,6 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		if len(batch.Order) > 0 {
 			for _, oe := range batch.Order {
 				if seg := st.byID[oe.ID]; seg != nil {
-					seg.offsetX, seg.offsetY = oe.DX, oe.DY
 					seg.globalBaseXF, seg.globalBaseClip = oe.BaseXF, oe.BaseClip
 					st.order = append(st.order, oe.ID)
 				}
@@ -511,7 +500,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		} else {
 			for i := range batch.Deltas {
 				d := &batch.Deltas[i]
-				if !d.Delete && d.ID != 0 {
+				if d.ID != 0 {
 					if seg := st.byID[d.ID]; seg != nil {
 						seg.globalBaseXF, seg.globalBaseClip = seg.BaseXF, seg.BaseClip
 					}
@@ -545,17 +534,6 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			continue
 		}
 		pendingNewMetrics += len(d.GlyphMetrics)
-		if d.Delete {
-			if seg := st.byID[d.ID]; seg != nil {
-				if !batch.FullDamage && batch.HasExplicitDamage && seg.inOrder {
-					st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
-				}
-				delete(st.byID, d.ID)
-				st.freeSeg(seg)
-				needMaterialize = true
-			}
-			continue
-		}
 		seg := st.byID[d.ID]
 		if seg == nil {
 			seg = st.allocSeg(d.ID)
@@ -619,17 +597,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 						break
 					}
 					seg := st.byID[oe.ID]
-					if seg == nil || !seg.inOrder || !seg.endCursorsValid || oe.DX != seg.offsetX || oe.DY != seg.offsetY ||
+					if seg == nil || !seg.inOrder || !seg.endCursorsValid ||
 						oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip ||
 						(seg.touchedInBatch && !seg.canPrefixPatch) {
-						break
-					}
-					prefixLen++
-				}
-			case len(batch.Deletes) > 0:
-				for prefixLen < len(st.order) {
-					seg := st.byID[st.order[prefixLen]]
-					if seg == nil || !seg.inOrder || !seg.endCursorsValid || (seg.touchedInBatch && !seg.canPrefixPatch) {
 						break
 					}
 					prefixLen++
@@ -651,8 +621,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			for _, oe := range batch.Order {
 				if seg := st.byID[oe.ID]; seg != nil {
 					seg.inNewOrder = true
-					seg.tailMoved = oe.DX != seg.offsetX || oe.DY != seg.offsetY || oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip
-					seg.offsetX, seg.offsetY = oe.DX, oe.DY
+					seg.tailMoved = oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip
 					seg.globalBaseXF, seg.globalBaseClip = oe.BaseXF, oe.BaseClip
 					newOrder = append(newOrder, oe.ID)
 				}
@@ -697,7 +666,6 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 	if !accumulate {
 		work.DirtyItemRanges = work.DirtyItemRanges[:0]
 		work.DirtyGlyphRanges = work.DirtyGlyphRanges[:0]
-		work.DirtyParamRanges = work.DirtyParamRanges[:0]
 		work.FullPoolDirty = false
 		work.Patches = work.Patches[:0]
 	}
@@ -717,7 +685,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 
 	for i := range batch.Deltas {
 		d := &batch.Deltas[i]
-		if d.Delete || d.ID == 0 {
+		if d.ID == 0 {
 			continue
 		}
 		seg := st.byID[d.ID]
@@ -797,12 +765,12 @@ func (st *SceneStore) recordDeltaLocalDamage(batch *CommitBatch) {
 	}
 	for i := range batch.Deltas {
 		d := &batch.Deltas[i]
-		if d.Delete || d.ID == 0 || len(d.LocalDamage) == 0 {
+		if d.ID == 0 || len(d.LocalDamage) == 0 {
 			continue
 		}
 		var xfIdx uint16
 		if seg := st.byID[d.ID]; seg != nil {
-			xfIdx = segEffectiveBaseXF(seg)
+			xfIdx = seg.globalBaseXF
 		}
 		for _, lr := range d.LocalDamage {
 			st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xfIdx, rect: lr})
@@ -878,13 +846,6 @@ func (st *SceneStore) FlushLocalDamage(work *scene.GPUScene, dirty *DirtyGrid) {
 	st.pendingLocalDmg = st.pendingLocalDmg[:0]
 }
 
-func segEffectiveBaseXF(seg *storeSeg) uint16 {
-	if seg.offsetXF != 0 {
-		return seg.offsetXF
-	}
-	return seg.globalBaseXF
-}
-
 func maxItemRadius(it *scene.Item) float32 {
 	if _, fl := scene.UnpackXFFlags(it.XFFlags); fl&scene.FlagRadii4Packed != 0 {
 		bits := math.Float32bits(it.Extra0)
@@ -941,14 +902,13 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 		}
 		return false
 	}
-	effBaseXF := segEffectiveBaseXF(seg)
 	resolveOldXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return rebaseSegXF(raw, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
+		return rebaseSegXF(raw, seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart)
 	}
 	resolveNewXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return rebaseSegXF(raw, d.BaseXF, effBaseXF, seg.xfOff, d.XFStart)
+		return rebaseSegXF(raw, d.BaseXF, seg.globalBaseXF, seg.xfOff, d.XFStart)
 	}
 	addOldWorldDmg := func(xf uint16, r geom.RectF) {
 		if !recordDamage || r.W <= 0 || r.H <= 0 {
@@ -1108,7 +1068,6 @@ func rebaseSegHit(h *hit.Region, seg *storeSeg, effBaseXF uint16) {
 func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
 	if n := len(seg.Params); n > 0 && int(seg.paramStartPool)+n <= len(work.Params) {
 		copy(work.Params[seg.paramStartPool:seg.paramStartPool+uint32(n)], seg.Params)
-		work.DirtyParamRanges = append(work.DirtyParamRanges, scene.PoolRange{Start: seg.paramStartPool, Count: uint32(n)})
 	}
 	if n := len(seg.GradStops); n > 0 && int(seg.stopStartPool)+n <= len(work.GradStops) {
 		copy(work.GradStops[seg.stopStartPool:seg.stopStartPool+uint32(n)], seg.GradStops)
@@ -1142,7 +1101,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		if n > 0 {
 			copy(dstItems[:n], seg.Items)
 			copy(dstBounds[:n], seg.Bounds)
-			st.rebaseItemsRange(dstItems[:n], dstBounds[:n], seg, segEffectiveBaseXF(seg), seg.globalBaseClip, seg.activeSpan, 0, st.sharedCurveOff, false)
+			st.rebaseItemsRange(dstItems[:n], dstBounds[:n], seg, seg.globalBaseXF, seg.globalBaseClip, seg.activeSpan, 0, st.sharedCurveOff, false)
 		}
 		if n < int(seg.itemCap) {
 			clear(dstItems[n:])
@@ -1167,12 +1126,11 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 	}
 
-	effBaseXF := segEffectiveBaseXF(seg)
 	if seg.hitCount > 0 && int(seg.hitStart+seg.hitCount) <= len(snap.Hits) {
 		dstH := snap.Hits[seg.hitStart : seg.hitStart+seg.hitCount]
 		for i := range seg.Hits {
 			h := seg.Hits[i]
-			rebaseSegHit(&h, seg, effBaseXF)
+			rebaseSegHit(&h, seg, seg.globalBaseXF)
 			if hitRegionDiff(&dstH[i], &h) {
 				hitsChanged = true
 			}
@@ -1211,10 +1169,9 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 		if len(seg.AccessGeos) == len(seg.AccessNodes) && int(seg.accessStart+seg.accessCount) <= len(snap.AccessGeos) {
 			dstG := snap.AccessGeos[seg.accessStart : seg.accessStart+seg.accessCount]
-			effBaseXF := segEffectiveBaseXF(seg)
 			for i := range seg.AccessGeos {
 				g := seg.AccessGeos[i]
-				g.XFIdx = rebaseSegXF(g.XFIdx, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
+				g.XFIdx = rebaseSegXF(g.XFIdx, seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart)
 				if dstG[i] != g {
 					dstG[i] = g
 					accessChanged = true
@@ -1328,7 +1285,6 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, snap *FrameSnap
 			continue
 		}
 		hit := (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
-			(seg.offsetXF != 0 && int(seg.offsetXF) < nWF && st.xfDirtyScratch[seg.offsetXF]) ||
 			(seg.globalBaseClip >= 0 && int(seg.globalBaseClip) < nClips && st.clipDirtyScratch[seg.globalBaseClip])
 		if !hit {
 			lim := min(int(seg.itemEnd), len(work.Items))
@@ -1349,7 +1305,6 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, snap *FrameSnap
 }
 
 func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
-	effBaseXF := segEffectiveBaseXF(seg)
 	// Domain 1: ItemSlot for any item-targeting bind.
 	switch cb.TargetKind {
 	case TargetParamColor, TargetBorderColor, TargetRectSize:
@@ -1367,7 +1322,7 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 			cb.BaseParamID = scene.ParamID(seg.paramStartPool + (uint32(cb.BaseParamID) - seg.ParamStart))
 		}
 	case TargetTransform2D, TargetTransform3D:
-		cb.TargetSlot = uint32(rebaseSegXF(uint16(cb.TargetSlot), seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart))
+		cb.TargetSlot = uint32(rebaseSegXF(uint16(cb.TargetSlot), seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart))
 	case TargetClipRect, TargetClipRadii:
 		cb.TargetSlot = uint32(rebaseSegClip(int32(cb.TargetSlot), seg.BaseClip, seg.globalBaseClip, seg.clipOff, seg.ClipStart))
 	case TargetLayerOpacity:
@@ -1377,7 +1332,7 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	}
 	// Domain 3: Optional ParentXF transform reference on any bind.
 	if cb.ParentXF != 0 {
-		cb.ParentXF = rebaseSegXF(cb.ParentXF, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
+		cb.ParentXF = rebaseSegXF(cb.ParentXF, seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart)
 	}
 }
 
@@ -1526,7 +1481,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if !accumulate {
 			work.DirtyItemRanges = work.DirtyItemRanges[:0]
 			work.DirtyGlyphRanges = work.DirtyGlyphRanges[:0]
-			work.DirtyParamRanges = work.DirtyParamRanges[:0]
 			work.FullPoolDirty = false
 			work.Patches = work.Patches[:0]
 		}
@@ -1630,20 +1584,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if seg.globalBaseClip >= int32(len(work.Clips)) {
 			seg.globalBaseClip = scene.ClipNone
 		}
-		seg.offsetXF = 0
 		effBaseXF := seg.globalBaseXF
-		if seg.offsetX != 0 || seg.offsetY != 0 {
-			seg.offsetXF = uint16(len(work.Transforms))
-			offNode := TransformNode{
-				Parent:  seg.globalBaseXF,
-				Local2D: scene.Transform2D{1, 0, 0, 1, seg.offsetX, seg.offsetY},
-			}
-			parGPU := work.Transforms[seg.globalBaseXF]
-			work.Transforms = append(work.Transforms, ComposeTransformGPU(parGPU, offNode, work.Scale, false))
-			snap.TransformNodes = append(snap.TransformNodes, offNode)
-			seg.xfOff = uint16(len(work.Transforms))
-			effBaseXF = seg.offsetXF
-		}
 
 		if len(seg.Transforms) > 0 {
 			xfBase := len(work.Transforms)
@@ -1917,9 +1858,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 		if n := len(work.Glyphs) - int(prev.glyphEnd); n > 0 {
 			work.DirtyGlyphRanges = append(work.DirtyGlyphRanges, scene.PoolRange{Start: prev.glyphEnd, Count: uint32(n)})
-		}
-		if n := len(work.Params) - int(prev.paramEnd); n > 0 {
-			work.DirtyParamRanges = append(work.DirtyParamRanges, scene.PoolRange{Start: prev.paramEnd, Count: uint32(n)})
 		}
 		if len(snap.Hits) > int(prev.hitEnd) {
 			hitsChanged = true

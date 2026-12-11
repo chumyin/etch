@@ -42,7 +42,7 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	// Segment 1 (two spans: root + layer span) and Segment 2.
 	b1 := buildSpanSeg(1, 10, [4]float32{1, 0, 0, 1}, 10)
 	b2 := buildSpanSeg(1, 20, [4]float32{0, 1, 0, 1}, 200)
-	bInit := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true, OrderChanged: true}
+	bInit := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true}
 	bInit.Order = []OrderEntry{{ID: 10}, {ID: 20}}
 	bInit.Deltas = append(bInit.Deltas, b1.Deltas[0], b2.Deltas[0])
 	store.ApplyBatch(bInit, work, snap, nil, nil, dirty, false)
@@ -63,7 +63,7 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	}
 
 	// Reorder [20, 10] -> materialization must rebase all SpanIDs cleanly in single pass.
-	bReorder := &CommitBatch{Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, HasExplicitDamage: true, OrderChanged: true}
+	bReorder := &CommitBatch{Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, HasExplicitDamage: true}
 	bReorder.Order = []OrderEntry{{ID: 20}, {ID: 10}}
 	store.ApplyBatch(bReorder, work, snap, nil, nil, dirty, false)
 	for i := range work.Items {
@@ -78,40 +78,59 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	}
 }
 
-func TestWaveBS2OffsetShiftUntouchedGeomAndProjectedDamage(t *testing.T) {
+func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
 	snap := &FrameSnapshot{}
 	dirty := &DirtyGrid{}
 	dirty.Resize(800, 600)
 
+	sharedXFs := []scene.TransformGPU{
+		scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false),
+		scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 120, 60}, 1, false),
+	}
+	sharedNodes := []TransformNode{
+		{Local2D: scene.IdentityTransform()},
+		{Parent: 0, Local2D: scene.Transform2D{1, 0, 0, 1, 120, 60}},
+	}
+
 	enc := NewEncoder()
 	var fs FrameSnapshot
 	enc.Begin(&fs, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	mark := enc.MarkSegment()
 	enc.FillRect(geom.RectF{X: 20, Y: 30, W: 80, H: 40}, [4]float32{}, [4]float32{0.3, 0.5, 0.9, 1}, 0, scene.KindRect, scene.BucketUnified)
-	b1 := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true, OrderChanged: true}
-	b1.Order = []OrderEntry{{ID: 1}}
+	b1 := &CommitBatch{
+		Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1,
+		FullReplace: true, HasExplicitDamage: true, HasSharedXFs: true,
+		Transforms:     append([]scene.TransformGPU(nil), sharedXFs...),
+		TransformNodes: append([]TransformNode(nil), sharedNodes...),
+	}
+	b1.Order = []OrderEntry{{ID: 1, BaseXF: 0, BaseClip: scene.ClipNone}}
 	enc.FinishSegment(mark, 1, 20, 30, false, b1.AcquireDelta(1))
 	store.ApplyBatch(b1, work, snap, nil, nil, dirty, false)
 	origGeom := work.Items[0].Geom
 
-	// Shift OrderEntry by (+120, +60) -> items' Geom stays untouched while offsetXF encodes translation.
+	// Retarget OrderEntry BaseXF 0 -> 1 (+120, +60) -> item Geom stays untouched while XFFlags rebases to slot 1.
 	dirty.Commit()
-	b2 := &CommitBatch{Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, HasExplicitDamage: true, OrderChanged: true}
-	b2.Order = []OrderEntry{{ID: 1, DX: 120, DY: 60}}
+	b2 := &CommitBatch{
+		Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1,
+		HasExplicitDamage: true, HasSharedXFs: true,
+		Transforms:     append([]scene.TransformGPU(nil), sharedXFs...),
+		TransformNodes: append([]TransformNode(nil), sharedNodes...),
+	}
+	b2.Order = []OrderEntry{{ID: 1, BaseXF: 1, BaseClip: scene.ClipNone}}
 	store.ApplyBatch(b2, work, snap, nil, nil, dirty, false)
 	store.FlushLocalDamage(work, dirty)
 	if work.Items[0].Geom != origGeom {
-		t.Fatalf("expected item Geom immutable across OrderEntry shift, got %v want %v", work.Items[0].Geom, origGeom)
+		t.Fatalf("expected item Geom immutable across OrderEntry BaseXF change, got %v want %v", work.Items[0].Geom, origGeom)
 	}
 	xf, _ := scene.UnpackXFFlags(work.Items[0].XFFlags)
-	if xf == 0 || work.Transforms[xf].H[0][3] != 120 || work.Transforms[xf].H[1][3] != 60 {
-		t.Fatalf("expected offsetXF translation (120, 60), got xf=%d tx=%v ty=%v", xf, work.Transforms[xf].H[0][3], work.Transforms[xf].H[1][3])
+	if xf != 1 || work.Transforms[xf].H[0][3] != 120 || work.Transforms[xf].H[1][3] != 60 {
+		t.Fatalf("expected BaseXF translation (120, 60) at slot 1, got xf=%d tx=%v ty=%v", xf, work.Transforms[xf].H[0][3], work.Transforms[xf].H[1][3])
 	}
 	rects, _, full := dirty.Resolve(1, nil)
 	if full || len(rects) == 0 {
-		t.Fatalf("expected partial projected world damage on shift, got full=%v len=%d", full, len(rects))
+		t.Fatalf("expected partial projected world damage on BaseXF change, got full=%v len=%d", full, len(rects))
 	}
 }
 
@@ -131,7 +150,7 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 		fs.Scene.GlyphMetrics = append(fs.Scene.GlyphMetrics, scene.GlyphMetric{W: float32(i + 1)})
 	}
 	fs.Scene.Glyphs = append(fs.Scene.Glyphs, scene.GlyphInst{MetricIdx: 60049})
-	b1 := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true, OrderChanged: true}
+	b1 := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true}
 	b1.Order = []OrderEntry{{ID: 1}, {ID: 2}}
 	enc.FinishSegment(m, 1, 0, 0, false, b1.AcquireDelta(1))
 
@@ -144,7 +163,7 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 	// Second batch drops segment 2 (tail truncation) and sends CurveTableEpoch -> FullPoolDirty must be set.
 	b2 := &CommitBatch{
 		Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1,
-		HasExplicitDamage: true, OrderChanged: true, HasCurveTable: true, CurveTableEpoch: 1,
+		HasExplicitDamage: true, HasCurveTable: true, CurveTableEpoch: 1,
 	}
 	b2.Order = []OrderEntry{{ID: 1}}
 	b2.Deletes = []SegmentID{2}

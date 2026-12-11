@@ -361,8 +361,6 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	takeSegSlice(&dst.OverlayLayers, &sc.OverlayLayers, m.OvStart, canTrunc)
 	takeSegSlice(&dst.DriverOverlays, &snap.DriverOverlays, m.DrvStart, canTrunc)
 
-	canShift := len(dst.Transforms) == 0 && len(dst.Clips) == 0 && !dst.HasLayerOp &&
-		len(dst.CompositorLayers) == 0 && len(dst.OverlayLayers) == 0 && len(dst.DriverOverlays) == 0
 	for i := range dst.Items {
 		k, _, _ := scene.UnpackItemKind(dst.Items[i].Kind)
 		if k == scene.KindImage {
@@ -370,11 +368,7 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 		} else if k == scene.KindCustom {
 			dst.HasCustom = true
 		}
-		if k == scene.KindBezier || k == scene.KindCurve {
-			canShift = false
-		}
 	}
-	dst.CanShift = canShift
 
 	takeSegSlice(&dst.Glyphs, &sc.Glyphs, int(m.GlyphStart), canTrunc)
 	if len(dst.Glyphs) > 0 && len(sc.GlyphMetrics) > 0 {
@@ -404,19 +398,6 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 			}
 			dst.Glyphs[i].MetricIdx = e.segMetricSlot[gm]
 		}
-	}
-}
-
-// SetSegmentContext sets active transform and clip state for standalone dirty-segment encoding.
-func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, hasAxisClip bool, axisClip [4]float32) {
-	if e == nil {
-		return
-	}
-	e.curTransform = xfIdx
-	e.curClip = clipIdx
-	e.clipMeta = e.clipMeta[:0]
-	if hasAxisClip {
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: xfIdx, dynXFDepth: e.dynamicXFDepth, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
 	}
 }
 
@@ -577,15 +558,6 @@ func (e *Encoder) PushLocalTransform2D(local scene.Transform2D, snapPixels bool)
 	return e.pushTransformWithNode(xf, node)
 }
 
-// PushTransformMat4 appends a world-space planar-projected 3D transform and activates it.
-func (e *Encoder) PushTransformMat4(m [16]float32, backfaceCull bool) uint16 {
-	if e.snap == nil {
-		return 0
-	}
-	xf := scene.TransformGPUFromMat4(m, e.snap.Scene.Scale, backfaceCull)
-	return e.pushTransformWithNode(xf, TransformNode{Parent: 0, Is3D: true, BackfaceCull: backfaceCull, LocalMat4: m})
-}
-
 // PushLocalTransformMat4 appends a parent-relative 3D TransformNode composed onto CurrentTransform.
 func (e *Encoder) PushLocalTransformMat4(m [16]float32, backfaceCull bool) uint16 {
 	if e.snap == nil {
@@ -596,14 +568,6 @@ func (e *Encoder) PushLocalTransformMat4(m [16]float32, backfaceCull bool) uint1
 	node := TransformNode{Parent: parIdx, Is3D: true, BackfaceCull: backfaceCull, LocalMat4: m}
 	xf := ComposeTransformGPU(parGPU, node, e.snap.Scene.Scale, false)
 	return e.pushTransformWithNode(xf, node)
-}
-
-// PushTransformGPU appends xf directly and returns the newly allocated transform index.
-func (e *Encoder) PushTransformGPU(xf scene.TransformGPU) uint16 {
-	if e.snap == nil {
-		return 0
-	}
-	return e.pushTransformWithNode(xf, TransformNodeFromGPU(xf, false))
 }
 
 func (e *Encoder) pushTransformWithNode(xf scene.TransformGPU, node TransformNode) uint16 {
@@ -639,14 +603,6 @@ func (e *Encoder) PopDynamicScope(dynXF, dynClip bool) {
 	if dynClip && e.dynamicClipDepth > 0 {
 		e.dynamicClipDepth--
 	}
-}
-
-// DynamicXFDepth returns active dynamic transform nesting depth.
-func (e *Encoder) DynamicXFDepth() int {
-	if e == nil {
-		return 0
-	}
-	return e.dynamicXFDepth
 }
 
 // PopTransform restores the previous transform index from PushTransform*.
@@ -1100,11 +1056,6 @@ func (e *Encoder) AddAccessNodeAt(n input.AccessNode, local geom.RectF) {
 	if e.snap != nil {
 		e.snap.AccessNodes = append(e.snap.AccessNodes, n)
 		e.snap.AccessGeos = append(e.snap.AccessGeos, AccessGeo{NodeID: n.ID, XFIdx: e.curTransform, Local: local})
-	}
-}
-func (e *Encoder) SetAccessFocus(id uint64) {
-	if e.snap != nil {
-		e.snap.AccessFocus = id
 	}
 }
 func (e *Encoder) AddViewport(vp ViewportWindow) {

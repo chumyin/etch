@@ -575,58 +575,17 @@ func emitTimelineDiamond(e *rt.Encoder, cx, cy, r float32, col [4]float32) {
 	if e == nil || r <= 0 || col[3] <= 0 {
 		return
 	}
-	snap := e.Snapshot()
-	if snap == nil {
-		return
-	}
-	ct := scene.NewCurveTable()
-	shapeID, bbox, ok := ct.Intern(0, true, func(cb *scene.CurveBuilder) {
+	shapeID, bbox, shared, ok := e.InternCurve(0, true, func(cb *scene.CurveBuilder) {
 		cb.MoveTo(cx, cy-r)
 		cb.LineTo(cx+r, cy)
 		cb.LineTo(cx, cy+r)
 		cb.LineTo(cx-r, cy)
 		cb.Close()
 	})
-	if !ok || int(shapeID) >= len(ct.Shapes()) {
+	if !ok {
 		return
 	}
-	sc := &snap.Scene
-	if len(sc.CurveShapes) == 0 {
-		sc.CurveShapes = append(sc.CurveShapes, scene.CurveShapeGPU{})
-	}
-	segOff := uint32(len(sc.CurveSegs))
-	bandOff := uint32(len(sc.CurveBands))
-	idxOff := uint32(len(sc.CurveIndices))
-	outIdx := uint32(len(sc.CurveShapes))
-
-	sc.CurveSegs = append(sc.CurveSegs, ct.Segs()...)
-	for _, ix := range ct.Indices() {
-		sc.CurveIndices = append(sc.CurveIndices, ix+segOff)
-	}
-	for _, b := range ct.Bands() {
-		sc.CurveBands = append(sc.CurveBands, scene.CurveBandGPU{
-			Start: b.Start + idxOff,
-			Count: b.Count,
-		})
-	}
-	sh := ct.Shapes()[shapeID]
-	sh.SegStart += segOff
-	sh.HBandStart += bandOff
-	sh.VBandStart += bandOff
-	sc.CurveShapes = append(sc.CurveShapes, sh)
-
-	e.EmitItem(
-		scene.KindCurve,
-		0,
-		0,
-		scene.PackXFFlags(e.CurrentTransform(), 0),
-		[4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]},
-		col,
-		[4]float32{math.Float32frombits(outIdx), bbox[0], bbox[1], 0},
-		0,
-		bbox,
-		scene.BucketUnified,
-	)
+	e.EmitCurve(shapeID, bbox, shared, 0, col)
 }
 
 func emitStrokeRect(e *rt.Encoder, r geom.RectF, thickness float32, col [4]float32) {

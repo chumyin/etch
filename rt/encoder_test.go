@@ -189,7 +189,7 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 
 		batch := &CommitBatch{
 			Gen: 1, LayoutWidth: 600, LayoutHeight: 200, Scale: 1,
-			FullReplace: true, HasExplicitDamage: true, OrderChanged: true,
+			FullReplace: true, HasExplicitDamage: true,
 			Order: []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}},
 		}
 		enc.FinishSegment(mark, 1, 0, 0, false, batch.AcquireDelta(1))
