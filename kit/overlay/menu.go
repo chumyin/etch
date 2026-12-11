@@ -20,6 +20,7 @@ const (
 	MenuSeparator
 	MenuGroup
 	MenuSubmenu
+	MenuPalette
 )
 
 // MenuItem describes a single entry in a headless Menu, ContextMenu, or MenuBar.
@@ -30,6 +31,7 @@ type MenuItem struct {
 	Shortcut   string
 	Disabled   bool
 	Checked    bool
+	Swatch     ui.Color
 	GroupLabel string
 	Children   []MenuItem
 	Data       any
@@ -38,13 +40,15 @@ type MenuItem struct {
 
 // MenuRenderItemState passes live interaction and hierarchy state to renderItem.
 type MenuRenderItemState struct {
-	Highlighted bool
-	Focused     bool
-	Disabled    bool
-	Checked     bool
-	SubmenuOpen bool
-	Index       int
-	Count       int
+	Highlighted  bool
+	Focused      bool
+	Disabled     bool
+	Checked      bool
+	SubmenuOpen  bool
+	PaletteIndex int
+	SelectSwatch func(swatchIndex int)
+	Index        int
+	Count        int
 }
 
 // MenuCloseMode controls whether activating a menu item dismisses the menu.
@@ -163,6 +167,8 @@ type menuLevelState struct {
 	hilite          *ui.State[int]
 	openSub         *ui.State[int]
 	pendingSubClose *ui.State[bool]
+	paletteTick     *ui.State[uint64]
+	paletteCursors  map[int]int
 	roving          *focus.RovingController
 	ta              focus.Typeahead
 	itemRefs        []*ui.Ref
@@ -175,6 +181,9 @@ type menuLevelState struct {
 	lastPtrX        float32
 	lastPtrY        float32
 	hasLastPtr      bool
+	closePtrX       float32
+	closePtrY       float32
+	hasClosePtr     bool
 }
 
 func newMenuLevelState(loop bool, typeaheadReset time.Duration) *menuLevelState {
@@ -182,6 +191,8 @@ func newMenuLevelState(loop bool, typeaheadReset time.Duration) *menuLevelState 
 		hilite:          ui.NewState(-1),
 		openSub:         ui.NewState(-1),
 		pendingSubClose: ui.NewState(false),
+		paletteTick:     ui.NewState[uint64](0),
+		paletteCursors:  make(map[int]int),
 		roving: focus.NewRovingController(focus.RovingOpts{
 			Orientation: focus.Vertical,
 			Loop:        loop,
@@ -247,9 +258,72 @@ type menuPanelCfg struct {
 	onMountedRef     func(*ui.Ref)
 }
 
+func isPaletteSwatchNavigable(it MenuItem) bool {
+	return !it.Disabled && it.Kind != MenuSeparator && it.Kind != MenuGroup
+}
+
+func defaultPaletteSwatch(children []MenuItem) int {
+	first := -1
+	for i, ch := range children {
+		if !isPaletteSwatchNavigable(ch) {
+			continue
+		}
+		if ch.Checked {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
+}
+
+func stepPaletteSwatch(children []MenuItem, cur, delta int, loop bool) int {
+	n := len(children)
+	if n == 0 {
+		return -1
+	}
+	if cur < 0 || cur >= n || !isPaletteSwatchNavigable(children[cur]) {
+		return defaultPaletteSwatch(children)
+	}
+	dir := 1
+	if delta < 0 {
+		dir = -1
+	}
+	for step := 1; step <= n; step++ {
+		nxt := cur + dir*step
+		if loop {
+			nxt = ((nxt % n) + n) % n
+		} else if nxt < 0 || nxt >= n {
+			return cur
+		}
+		if isPaletteSwatchNavigable(children[nxt]) {
+			return nxt
+		}
+	}
+	return cur
+}
+
+func ensurePaletteSwatch(state *menuLevelState, itemIdx int, it MenuItem) int {
+	if it.Kind != MenuPalette || it.Disabled {
+		return -1
+	}
+	if cur, ok := state.paletteCursors[itemIdx]; ok && cur >= 0 && cur < len(it.Children) && isPaletteSwatchNavigable(it.Children[cur]) {
+		return cur
+	}
+	def := defaultPaletteSwatch(it.Children)
+	if def >= 0 {
+		state.paletteCursors[itemIdx] = def
+	}
+	return def
+}
+
 func isMenuNavigable(it MenuItem) bool {
 	if it.Disabled {
 		return false
+	}
+	if it.Kind == MenuPalette {
+		return defaultPaletteSwatch(it.Children) >= 0
 	}
 	return it.Kind != MenuSeparator && it.Kind != MenuGroup
 }
@@ -561,6 +635,12 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 			state.openSub.Set(-1)
 			state.pendingSubClose.Set(false)
 			state.hoverSubPanel = false
+			clear(state.paletteCursors)
+			if state.hasLastPtr {
+				state.closePtrX = state.lastPtrX
+				state.closePtrY = state.lastPtrY
+				state.hasClosePtr = true
+			}
 		}
 	}
 
@@ -707,6 +787,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		if idx < 0 || idx >= len(items) || !isMenuNavigable(items[idx]) {
 			return
 		}
+		if items[idx].Kind == MenuPalette {
+			ensurePaletteSwatch(state, idx, items[idx])
+		}
 		state.hilite.Set(idx)
 		state.roving.FocusItem(idx)
 		if host.invalidate != nil {
@@ -737,11 +820,58 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		}
 	}
 
+	activateSwatch := func(itemIdx, swatchIdx int) {
+		if itemIdx < 0 || itemIdx >= len(items) {
+			return
+		}
+		it := items[itemIdx]
+		if it.Kind != MenuPalette || it.Disabled || swatchIdx < 0 || swatchIdx >= len(it.Children) {
+			return
+		}
+		sw := it.Children[swatchIdx]
+		if !isPaletteSwatchNavigable(sw) {
+			return
+		}
+		state.paletteCursors[itemIdx] = swatchIdx
+		state.paletteTick.Set(state.paletteTick.Peek() + 1)
+
+		closeSel := sw.Kind != MenuCheckbox
+		switch cfg.closeOnSelect {
+		case MenuCloseAlways:
+			closeSel = true
+		case MenuCloseNever:
+			closeSel = false
+		}
+		if closeSel {
+			if host.onDismissAll != nil {
+				host.onDismissAll(focus.DismissSelection)
+			} else if cfg.onCloseAll != nil {
+				cfg.onCloseAll(focus.DismissSelection)
+			}
+		}
+		if sw.OnSelect != nil {
+			sw.OnSelect()
+		}
+		if cfg.onSelect != nil {
+			cfg.onSelect(sw)
+		}
+		if host.onAfterSelect != nil {
+			host.onAfterSelect(closeSel)
+		}
+	}
+
 	activateIdx := func(idx int) {
 		if idx < 0 || idx >= len(items) || !isMenuNavigable(items[idx]) {
 			return
 		}
 		it := items[idx]
+		if it.Kind == MenuPalette {
+			swIdx := ensurePaletteSwatch(state, idx, it)
+			if swIdx >= 0 {
+				activateSwatch(idx, swIdx)
+			}
+			return
+		}
 		if it.Kind == MenuSubmenu {
 			state.hilite.Set(idx)
 			openSubmenu(idx, true, 1)
@@ -822,7 +952,18 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 				ev.StopPropagation()
 			}
 		case input.KeyRight:
-			if cur >= 0 && items[cur].Kind == MenuSubmenu && !items[cur].Disabled {
+			if cur >= 0 && items[cur].Kind == MenuPalette && !items[cur].Disabled {
+				swIdx := ensurePaletteSwatch(state, cur, items[cur])
+				nxt := stepPaletteSwatch(items[cur].Children, swIdx, 1, cfg.loop)
+				if nxt >= 0 {
+					state.paletteCursors[cur] = nxt
+					state.paletteTick.Set(state.paletteTick.Peek() + 1)
+					if host.invalidate != nil {
+						host.invalidate()
+					}
+				}
+				ev.StopPropagation()
+			} else if cur >= 0 && items[cur].Kind == MenuSubmenu && !items[cur].Disabled {
 				openSubmenu(cur, true, 1)
 				ev.StopPropagation()
 			} else if !host.isSubmenu && cfg.onBarNext != nil {
@@ -830,7 +971,18 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 				ev.StopPropagation()
 			}
 		case input.KeyLeft:
-			if host.isSubmenu {
+			if cur >= 0 && items[cur].Kind == MenuPalette && !items[cur].Disabled {
+				swIdx := ensurePaletteSwatch(state, cur, items[cur])
+				nxt := stepPaletteSwatch(items[cur].Children, swIdx, -1, cfg.loop)
+				if nxt >= 0 {
+					state.paletteCursors[cur] = nxt
+					state.paletteTick.Set(state.paletteTick.Peek() + 1)
+					if host.invalidate != nil {
+						host.invalidate()
+					}
+				}
+				ev.StopPropagation()
+			} else if host.isSubmenu {
 				if host.onCloseSelf != nil {
 					host.onCloseSelf(focus.DismissProgrammatic)
 				}
@@ -891,7 +1043,17 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		}).
 		OnKeyDown(handleKeyDown).
 		Input(ui.Input{
+			Opaque:      true,
 			OnTextInput: handleTextInput,
+			OnPointerDown: func(ev *ui.InputEvent) {
+				ev.StopPropagation()
+			},
+			OnPointerUp: func(ev *ui.InputEvent) {
+				ev.StopPropagation()
+			},
+			OnClick: func(ev *ui.InputEvent) {
+				ev.StopPropagation()
+			},
 			OnPointerHover: func(entered bool, _ *ui.InputEvent) {
 				if host.onPanelHover != nil {
 					host.onPanelHover(entered)
@@ -902,6 +1064,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 					state.lastPtrX = ev.WindowX
 					state.lastPtrY = ev.WindowY
 					state.hasLastPtr = true
+					state.hasClosePtr = false
 				}
 			},
 		})
@@ -920,6 +1083,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		hi := state.hilite.Get(c)
 		openSub := state.openSub.Get(c)
 		pendClose := state.pendingSubClose.Get(c)
+		_ = state.paletteTick.Get(c)
 		ui.After(c, pendClose && openSub >= 0, 220*time.Millisecond, func() {
 			if state.pendingSubClose.Peek() && !state.hoverSubPanel {
 				closeSubmenu()
@@ -1006,6 +1170,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 								if !entered {
 									return
 								}
+								if state.hasClosePtr && ev != nil && ev.WindowX == state.closePtrX && ev.WindowY == state.closePtrY {
+									return
+								}
 								changed := state.hilite.Peek() != idx
 								state.hilite.Set(idx)
 								state.roving.SetActive(idx)
@@ -1032,19 +1199,33 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 							},
 						}).
 						OnClick(func(*ui.InputEvent) {
-							activateIdx(idx)
+							if it.Kind != MenuPalette {
+								activateIdx(idx)
+							}
 						})
 				}
 
 				if cfg.renderItem != nil {
+					palIdx := -1
+					var selectSwatch func(int)
+					if it.Kind == MenuPalette {
+						if idx == hi || itemRef.IsFocused() {
+							palIdx = ensurePaletteSwatch(state, idx, it)
+						}
+						selectSwatch = func(swIdx int) {
+							activateSwatch(idx, swIdx)
+						}
+					}
 					cfg.renderItem(c, itemH, it, MenuRenderItemState{
-						Highlighted: idx == hi,
-						Focused:     itemRef.IsFocused(),
-						Disabled:    it.Disabled,
-						Checked:     it.Checked,
-						SubmenuOpen: subOpen,
-						Index:       idx,
-						Count:       len(items),
+						Highlighted:  idx == hi,
+						Focused:      itemRef.IsFocused(),
+						Disabled:     it.Disabled,
+						Checked:      it.Checked,
+						SubmenuOpen:  subOpen,
+						PaletteIndex: palIdx,
+						SelectSwatch: selectSwatch,
+						Index:        idx,
+						Count:        len(items),
 					})
 				}
 				if !host.active {

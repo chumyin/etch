@@ -856,3 +856,118 @@ func TestMenuSubmenuResetsOnRapidCloseReopen(t *testing.T) {
 		t.Fatal("submenu CSV remained open after closing and reopening menu")
 	}
 }
+
+func TestMenuPaletteLeftRightArrowAndEnterSpaceSelection(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(true)
+	var picked []string
+	var lastPaletteIdx int
+	items := []overlay.MenuItem{
+		{ID: "rename", Label: "Rename"},
+		{
+			ID:    "color",
+			Kind:  overlay.MenuPalette,
+			Label: "Color",
+			Children: []overlay.MenuItem{
+				{ID: "red", Kind: overlay.MenuRadio, Label: "Red", Swatch: ui.Hex(0xEF4444), OnSelect: func() { picked = append(picked, "red") }},
+				{ID: "disabled-gold", Kind: overlay.MenuRadio, Label: "Gold", Disabled: true, Swatch: ui.Hex(0xF59E0B), OnSelect: func() { picked = append(picked, "gold") }},
+				{ID: "blue", Kind: overlay.MenuRadio, Label: "Blue", Checked: true, Swatch: ui.Hex(0x3B82F6), OnSelect: func() { picked = append(picked, "blue") }},
+				{ID: "green", Kind: overlay.MenuRadio, Label: "Green", Swatch: ui.Hex(0x10B981), OnSelect: func() { picked = append(picked, "green") }},
+			},
+		},
+		{ID: "delete", Label: "Delete"},
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Fill().Body(func() {
+			overlay.Menu(c, open, items,
+				func(c *ui.Ctx, h ui.Handle, _ bool) {
+					h.Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Body(func() {
+						ui.Text(c, "Menu", text.Style{Size: 13})
+					})
+				},
+				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+					if item.Kind == overlay.MenuPalette {
+						lastPaletteIdx = st.PaletteIndex
+					}
+					h.Size(ui.Px(140), ui.Px(26)).Body(func() {
+						ui.Text(c, item.Label, text.Style{Size: 13})
+					})
+				},
+				overlay.MenuOpts{
+					OnSelect: func(it overlay.MenuItem) { picked = append(picked, "menu:"+it.ID) },
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Hover Color palette row -> initializes PaletteIndex to checked swatch (index 2: Blue).
+	colorRow, ok := tv.FindByRole(input.RoleMenuItem, "Color")
+	if !ok {
+		t.Fatal("expected Color palette row")
+	}
+	tv.Hover(colorRow)
+	tv.StepFrame(16 * time.Millisecond)
+	if lastPaletteIdx != 2 {
+		t.Fatalf("initial PaletteIndex = %d, want 2 (checked Blue)", lastPaletteIdx)
+	}
+
+	// ArrowRight -> Green (3), ArrowRight wraps -> Red (0), ArrowRight skips disabled Gold (1) -> Blue (2).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.StepFrame(16 * time.Millisecond)
+	if lastPaletteIdx != 3 {
+		t.Fatalf("after Right, PaletteIndex = %d, want 3 (Green)", lastPaletteIdx)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.StepFrame(16 * time.Millisecond)
+	if lastPaletteIdx != 0 {
+		t.Fatalf("after wrap Right, PaletteIndex = %d, want 0 (Red)", lastPaletteIdx)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.StepFrame(16 * time.Millisecond)
+	if lastPaletteIdx != 2 {
+		t.Fatalf("after Right skipping disabled Gold, PaletteIndex = %d, want 2 (Blue)", lastPaletteIdx)
+	}
+
+	// ArrowLeft skips disabled Gold (1) -> Red (0), Enter selects Red and closes menu.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.StepFrame(16 * time.Millisecond)
+	if lastPaletteIdx != 0 {
+		t.Fatalf("after Left skipping disabled Gold, PaletteIndex = %d, want 0 (Red)", lastPaletteIdx)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("expected Enter on palette swatch to close menu")
+	}
+	if len(picked) != 2 || picked[0] != "red" || picked[1] != "menu:red" {
+		t.Fatalf("picked after Enter = %v, want [red menu:red]", picked)
+	}
+
+	// Reopen, move down to Color, Right to Green, Space selects Green.
+	picked = nil
+	open.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	colorRow, ok = tv.FindByRole(input.RoleMenuItem, "Color")
+	if !ok {
+		t.Fatal("expected Color palette row on reopen")
+	}
+	tv.Hover(colorRow)
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("expected Space on palette swatch to close menu")
+	}
+	if len(picked) != 2 || picked[0] != "green" || picked[1] != "menu:green" {
+		t.Fatalf("picked after Space = %v, want [green menu:green]", picked)
+	}
+}

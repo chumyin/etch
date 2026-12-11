@@ -1,12 +1,19 @@
 package edit
 
 import (
+	"runtime"
+	"time"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/ui"
 )
+
+const caretBlinkInterval = 530 * time.Millisecond
 
 // TextInputRenderState supplies live editing, geometry, and focus state to a
 // custom TextInput Render callback.
@@ -17,6 +24,7 @@ type TextInputRenderState struct {
 	Placeholder    string
 	Empty          bool
 	Focused        bool
+	CaretVisible   bool
 	Selection      input.TextRange
 	RuneSelection  [2]int
 	CaretRect      geom.RectF
@@ -76,34 +84,111 @@ const (
 )
 
 type textFieldCtrl struct {
-	buf             *TextBuffer
-	rev             *ui.State[uint64]
-	rootBounds      geom.RectF
-	hasRootBounds   bool
-	textBounds      geom.RectF
-	hasTextBounds   bool
-	accessOn        bool
-	dragActive      bool
-	dragMode        dragSelectMode
-	dragAnchorOrig  input.TextRange
-	lastWrapW       float32
-	lastTextScale   float32
-	lastBuildScale  float32
-	lastBuildAccess bool
-	lastNoWrap      bool
-	lastRTL         bool
-	lastMask        rune
-	lastStyle       text.Style
-	shapeInit       bool
-	onLayoutChange  func()
+	buf               *TextBuffer
+	rev               *ui.State[uint64]
+	caretVisible      *ui.State[bool]
+	blinkSlot         uint8
+	blinkResetPending bool
+	lastBlinkRev      uint64
+	ctxMenuOpen       *ui.State[bool]
+	ctxMenuPos        [2]float32
+	rootBounds        geom.RectF
+	hasRootBounds     bool
+	textBounds        geom.RectF
+	hasTextBounds     bool
+	accessOn          bool
+	dragActive        bool
+	dragMode          dragSelectMode
+	dragAnchorOrig    input.TextRange
+	lastWrapW         float32
+	lastTextScale     float32
+	lastBuildScale    float32
+	lastBuildAccess   bool
+	lastNoWrap        bool
+	lastRTL           bool
+	lastMask          rune
+	lastStyle         text.Style
+	shapeInit         bool
+	optsInit          bool
+	lastOptsKey       textFieldOptsKey
+	onLayoutChange    func()
+}
+
+type textFieldOptsKey struct {
+	dir              ui.Dir
+	purpose          input.TextInputPurpose
+	placeholder      string
+	style            text.Style
+	textColor        ui.Color
+	placeholderColor ui.Color
+	caretColor       ui.Color
+	selectionColor   ui.Color
+	disabled         bool
+	readOnly         bool
+	invalid          bool
+	noWrap           bool
+	maxLength        int
+	maskChar         rune
+	hasRender        bool
 }
 
 func newTextFieldCtrl(initial string) *textFieldCtrl {
 	buf := NewTextBuffer(initial)
 	return &textFieldCtrl{
-		buf: buf,
-		rev: buf.rev,
+		buf:          buf,
+		rev:          buf.rev,
+		caretVisible: ui.NewState(true),
+		ctxMenuOpen:  ui.NewState(false),
 	}
+}
+
+func (fc *textFieldCtrl) resetCaretBlink(bump bool) {
+	fc.blinkResetPending = true
+	if fc.caretVisible != nil && !fc.caretVisible.Peek() {
+		fc.caretVisible.Set(true)
+	}
+	if bump && fc.rev != nil {
+		fc.rev.Set(fc.rev.Peek() + 1)
+	}
+}
+
+func (fc *textFieldCtrl) syncCaretBlink(c *ui.Ctx, focused, disabled bool) bool {
+	if fc.caretVisible == nil {
+		fc.caretVisible = ui.NewState(true)
+	}
+	curRev := uint64(0)
+	if fc.rev != nil {
+		curRev = fc.rev.Peek()
+	}
+	if curRev != fc.lastBlinkRev {
+		fc.lastBlinkRev = curRev
+		fc.blinkResetPending = true
+		if !fc.caretVisible.Peek() {
+			fc.caretVisible.Set(true)
+		}
+	}
+	reduceMotion := c != nil && c.Env().Preferences.ReduceMotion
+	activeBlink := focused && !disabled && !fc.buf.HasSelection() && !fc.dragActive && !reduceMotion
+	if !activeBlink {
+		fc.blinkResetPending = false
+		if !fc.caretVisible.Peek() {
+			fc.caretVisible.Set(true)
+		}
+	} else if fc.blinkResetPending {
+		fc.blinkResetPending = false
+		fc.blinkSlot ^= 1
+		if !fc.caretVisible.Peek() {
+			fc.caretVisible.Set(true)
+		}
+	}
+	visible := fc.caretVisible.Get(c)
+	ui.Key(c, fc.blinkSlot, func() {
+		ui.After(c, activeBlink, caretBlinkInterval, func() {
+			fc.caretVisible.Set(!fc.caretVisible.Peek())
+			fc.blinkSlot ^= 1
+		})
+	})
+	return focused && !disabled && (!activeBlink || visible)
 }
 
 func (fc *textFieldCtrl) updateOrigin() {
@@ -163,6 +248,7 @@ func (fc *textFieldCtrl) handlePointerDown(ev *ui.InputEvent, disabled, multilin
 	if disabled || ev.Button != 0 {
 		return
 	}
+	fc.resetCaretBlink(true)
 	lx := ev.LocalX - fc.buf.originX
 	ly := ev.LocalY - fc.buf.originY
 	switch {
@@ -246,7 +332,186 @@ func (fc *textFieldCtrl) handlePointerUpOrCancel(ev *ui.InputEvent) {
 		fc.dragActive = false
 		fc.dragMode = dragSelectNone
 		ev.ReleaseCapture()
+		fc.resetCaretBlink(true)
 	}
+}
+
+func isSecondaryContextTrigger(ev *ui.InputEvent) bool {
+	if ev == nil {
+		return false
+	}
+	if ev.Button == input.ButtonSecondary {
+		return true
+	}
+	return runtime.GOOS == "darwin" && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0
+}
+
+func canEditCommand(cmd string, buf *TextBuffer, disabled, readOnly, masked bool, readClip func() string) bool {
+	if disabled || buf == nil {
+		return false
+	}
+	switch cmd {
+	case "cut":
+		return !readOnly && !masked && buf.HasSelection()
+	case "copy":
+		return !masked && buf.HasSelection()
+	case "paste", "pasteAndMatchStyle":
+		return !readOnly && readClip != nil && readClip() != ""
+	case "selectAll":
+		return buf.Len() > 0
+	case "undo":
+		return !readOnly && buf.CanUndo()
+	case "redo":
+		return !readOnly && buf.CanRedo()
+	case "delete":
+		return !readOnly && (buf.HasSelection() || buf.caret < buf.Len())
+	default:
+		return false
+	}
+}
+
+func execEditCommand(cmd string, buf *TextBuffer, disabled, readOnly, masked bool, readClip func() string, writeClip func(string)) bool {
+	if disabled || buf == nil {
+		return false
+	}
+	switch cmd {
+	case "cut":
+		if readOnly || masked {
+			return false
+		}
+		if sel := buf.SelectedText(); sel != "" {
+			if writeClip != nil {
+				writeClip(sel)
+			}
+			buf.ReplaceText(nil, "")
+			return true
+		}
+	case "copy":
+		if masked {
+			return false
+		}
+		if sel := buf.SelectedText(); sel != "" {
+			if writeClip != nil {
+				writeClip(sel)
+			}
+			return true
+		}
+	case "paste", "pasteAndMatchStyle":
+		if readOnly || readClip == nil {
+			return false
+		}
+		if clip := readClip(); clip != "" {
+			buf.ReplaceText(nil, clip)
+			return true
+		}
+	case "selectAll":
+		if buf.Len() > 0 {
+			buf.SelectAll()
+			return true
+		}
+	case "undo":
+		if !readOnly {
+			return buf.Undo()
+		}
+	case "redo":
+		if !readOnly {
+			return buf.Redo()
+		}
+	case "delete":
+		if !readOnly {
+			if buf.HasSelection() {
+				buf.ReplaceText(nil, "")
+				return true
+			}
+			if buf.caret < buf.Len() {
+				buf.DeleteForward()
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (fc *textFieldCtrl) openContextMenu(c *ui.Ctx, x, y float32, canCmd func(string) bool) {
+	if runtime.GOOS == "darwin" && c != nil {
+		m := menu.NewMenu([]*menu.MenuItem{
+			{Role: menu.RoleCut, Disabled: !canCmd("cut")},
+			{Role: menu.RoleCopy, Disabled: !canCmd("copy")},
+			{Role: menu.RolePaste, Disabled: !canCmd("paste")},
+			menu.Separator(),
+			{Role: menu.RoleSelectAll, Disabled: !canCmd("selectAll")},
+		})
+		if c.PopupMenu(m, float64(x), float64(y)) {
+			return
+		}
+	}
+	fc.ctxMenuPos = [2]float32{x, y}
+	if fc.ctxMenuOpen != nil {
+		fc.ctxMenuOpen.Set(true)
+	}
+}
+
+func renderEditContextMenuFallback(c *ui.Ctx, fc *textFieldCtrl, fieldRef *ui.Ref, canCmd func(string) bool, runCmd func(string)) {
+	if fc.ctxMenuOpen == nil {
+		return
+	}
+	ui.Boundary(c, func(c *ui.Ctx) {
+		isOpen := fc.ctxMenuOpen.Get(c)
+		if !isOpen {
+			overlay.PopupContextMenu(c, fc.ctxMenuOpen, fc.ctxMenuPos[0], fc.ctxMenuPos[1], fieldRef, fc.rootBounds, nil, nil, overlay.ContextMenuOpts{ZOrder: 30000})
+			return
+		}
+		dark := c != nil && c.Env().Dark
+		bg := ui.Hex(0xFFFFFF)
+		border := ui.Hex(0xCBD5E1)
+		fg := ui.Hex(0x0F172A)
+		muted := ui.Hex(0x64748B)
+		disabledFg := ui.Hex(0x94A3B8)
+		hiBg := ui.Hex(0xE2E8F0)
+		if dark {
+			bg = ui.Hex(0x1E293B)
+			border = ui.Hex(0x334155)
+			fg = ui.Hex(0xF1F5F9)
+			muted = ui.Hex(0x94A3B8)
+			disabledFg = ui.Hex(0x64748B)
+			hiBg = ui.Hex(0x334155)
+		}
+		items := overlay.EditMenuItems(canCmd, runCmd)
+		overlay.PopupContextMenu(
+			c,
+			fc.ctxMenuOpen,
+			fc.ctxMenuPos[0],
+			fc.ctxMenuPos[1],
+			fieldRef,
+			fc.rootBounds,
+			items,
+			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+				row := h.MinW(ui.Px(150)).PadXY(10, 5).Radius(4).Justify(ui.AlignSpaceBetween).Gap(16)
+				if st.Highlighted && !st.Disabled {
+					row = row.Bg(hiBg)
+				}
+				labelCol := fg
+				shortCol := muted
+				if st.Disabled {
+					labelCol = disabledFg
+					shortCol = disabledFg
+				}
+				row.Body(func() {
+					ui.Text(c, it.Label, text.Style{Size: 13}).Fg(labelCol)
+					if it.Shortcut != "" {
+						ui.Text(c, it.Shortcut, text.Style{Size: 12}).Fg(shortCol)
+					}
+				})
+			},
+			overlay.ContextMenuOpts{
+				ZOrder: 30000,
+				Label:  "Edit context menu",
+				RenderContainer: func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					h.Bg(bg).Border(ui.Border{Width: 1, Color: border}).Radius(6).PadAll(4)
+				},
+			},
+		)
+	})
 }
 
 func handleCommonEditKeyDown(
@@ -636,10 +901,21 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 	}
 
 	masked := maskChar != 0 || purpose == input.TextPurposePassword
+	canCmd := func(cmd string) bool {
+		return canEditCommand(cmd, buf, o.Disabled, o.ReadOnly, masked, readClip)
+	}
+	runCmd := func(cmd string) {
+		if execEditCommand(cmd, buf, o.Disabled, o.ReadOnly, masked, readClip, writeClip) {
+			ctrl.resetCaretBlink(true)
+			ctrl.ensureSingleLineCaretVisible()
+			syncIME()
+		}
+	}
 
 	h = h.
 		Disabled(o.Disabled).
 		OnFocus(func(visible bool) {
+			ctrl.resetCaretBlink(false)
 			ctrl.rev.Set(ctrl.rev.Peek() + 1)
 			if o.OnFocus != nil {
 				o.OnFocus(visible)
@@ -668,6 +944,16 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		Input(ui.Input{
 			Opaque: true,
 			OnPointerDown: func(ev *ui.InputEvent) {
+				if isSecondaryContextTrigger(ev) {
+					if !o.Disabled {
+						fieldRef.Focus(ui.FocusOpts{PreventScroll: true})
+						ctrl.resetCaretBlink(true)
+						ctrl.openContextMenu(c, ev.WindowX, ev.WindowY, canCmd)
+					}
+					ev.PreventDefault()
+					ev.StopPropagation()
+					return
+				}
 				ctrl.handlePointerDown(ev, o.Disabled, false, syncIME)
 			},
 			OnPointerMove: func(ev *ui.InputEvent) {
@@ -679,8 +965,33 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 			OnPointerCancel: func(ev *ui.InputEvent) {
 				ctrl.handlePointerUpOrCancel(ev)
 			},
+			OnTextInput: func(ev *ui.InputEvent) {
+				ctrl.resetCaretBlink(false)
+			},
+			OnCommandEnabled: func(ev *ui.InputEvent) {
+				if canCmd(ev.Text) {
+					ev.StopPropagation()
+				}
+			},
+			OnCommand: func(ev *ui.InputEvent) {
+				if execEditCommand(ev.Text, buf, o.Disabled, o.ReadOnly, masked, readClip, writeClip) {
+					ctrl.resetCaretBlink(true)
+					ctrl.ensureSingleLineCaretVisible()
+					syncIME()
+					ev.StopPropagation()
+				}
+			},
 			OnKeyDown: func(ev *ui.InputEvent) {
 				if o.Disabled {
+					return
+				}
+				ctrl.resetCaretBlink(true)
+				if ev.Key == input.KeyContextMenu || (ev.Key == input.KeyF10 && ev.Mods&input.ModShift != 0) {
+					cr := buf.CaretRect()
+					px := float32(ctrl.rootBounds.X) + buf.originX + float32(cr.X)
+					py := float32(ctrl.rootBounds.Y) + buf.originY + float32(cr.Y+cr.H)
+					ctrl.openContextMenu(c, px, py, canCmd)
+					ev.StopPropagation()
 					return
 				}
 				if o.OnKeyDown != nil {
@@ -695,8 +1006,8 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				case input.KeyEnter:
 					if o.OnSubmit != nil {
 						o.OnSubmit(buf.Text())
+						ev.StopPropagation()
 					}
-					ev.StopPropagation()
 					return
 				case input.KeyUp:
 					if ev.Mods&input.ModSuper != 0 {
@@ -727,8 +1038,28 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		}).
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
-			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn
+			optsKey := textFieldOptsKey{
+				dir:              o.Dir,
+				purpose:          purpose,
+				placeholder:      o.Placeholder,
+				style:            o.Style,
+				textColor:        o.TextColor,
+				placeholderColor: o.PlaceholderColor,
+				caretColor:       o.CaretColor,
+				selectionColor:   o.SelectionColor,
+				disabled:         o.Disabled,
+				readOnly:         o.ReadOnly,
+				invalid:          o.Invalid,
+				maxLength:        o.MaxLength,
+				maskChar:         maskChar,
+				hasRender:        o.Render != nil,
+			}
+			extDirty := value != nil && value.Peek() != buf.lastSynced
+			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn ||
+				!ctrl.optsInit || ctrl.lastOptsKey != optsKey || o.Render != nil || extDirty
 			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
+				ctrl.optsInit = true
+				ctrl.lastOptsKey = optsKey
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -748,6 +1079,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0
 				focused := fieldRef.IsFocused()
+				caretShown := ctrl.syncCaretBlink(c, focused, o.Disabled)
 
 				if o.Render != nil {
 					marked, hasMarked := buf.MarkedRange()
@@ -758,6 +1090,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 						Placeholder:    o.Placeholder,
 						Empty:          empty,
 						Focused:        focused,
+						CaretVisible:   caretShown,
 						Selection:      buf.Selection().Range,
 						RuneSelection:  buf.RuneSelection(),
 						CaretRect:      buf.CaretRect(),
@@ -794,10 +1127,11 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				}
 				if focused && buf.HasSelection() {
 					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+						ox, oy := float64(buf.originX), float64(buf.originY)
 						for _, sr := range buf.SelectionRects() {
 							cv.FillRect(geom.RectF{
-								X: rect.X + sr.X,
-								Y: rect.Y + sr.Y,
+								X: rect.X + ox + sr.X,
+								Y: rect.Y + oy + sr.Y,
 								W: sr.W,
 								H: sr.H,
 							}, selCol)
@@ -820,26 +1154,27 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				} else if o.TextColor != (ui.Color{}) {
 					th = th.Fg(o.TextColor)
 				}
-				if (focused && !o.Disabled) || hasMarked {
+				if caretShown || hasMarked {
 					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+						ox, oy := float64(buf.originX), float64(buf.originY)
 						if hasMarked {
 							markCol := caretCol.WithAlpha(0.85)
 							for _, mr := range buf.MarkedRects() {
 								cv.FillRect(geom.RectF{
-									X: rect.X + mr.X,
-									Y: rect.Y + mr.Y + max(mr.H-1.5, 0),
+									X: rect.X + ox + mr.X,
+									Y: rect.Y + oy + mr.Y + max(mr.H-1.5, 0),
 									W: mr.W,
 									H: 1.5,
 								}, markCol)
 							}
 						}
-						if focused && !o.Disabled {
+						if caretShown {
 							cr := buf.CaretRect()
 							cw := max(cr.W, 1.5)
 							ch := max(cr.H, 12)
 							cv.FillRect(geom.RectF{
-								X: rect.X + cr.X,
-								Y: rect.Y + cr.Y,
+								X: rect.X + ox + cr.X,
+								Y: rect.Y + oy + cr.Y,
 								W: cw,
 								H: ch,
 							}, caretCol)
@@ -847,6 +1182,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					})
 				}
 			})
+			renderEditContextMenuFallback(c, ctrl, fieldRef, canCmd, runCmd)
 		})
 
 	return h

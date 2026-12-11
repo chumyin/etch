@@ -456,3 +456,97 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 	}
 	_ = tipBuilt
 }
+
+func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
+	t.Parallel()
+	openDelay := 120 * time.Millisecond
+	warmupWindow := 250 * time.Millisecond
+	var keyA, keyB ui.NodeKey
+	callerHovers := 0
+	callerFocus := 0
+	callerBlur := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
+			OpenDelay: openDelay,
+			SkipDelay: warmupWindow,
+		}, func() {
+			ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+				elA := ui.Box(c).Pos(10, 10).Size(ui.Px(60), ui.Px(28)).Focusable().
+					Input(ui.Input{
+						OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+							if entered {
+								callerHovers++
+							}
+						},
+					}).
+					OnFocus(func(bool) { callerFocus++ }).
+					OnBlur(func() { callerBlur++ }).
+					Body(func() {
+						ui.Text(c, "Copy", text.Style{Size: 13})
+					})
+				elA = overlay.AttachTooltip(c, elA, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					h.Size(ui.Px(90), ui.Px(24)).Body(func() { ui.Text(c, "Copy item", text.Style{Size: 12}) })
+				}, overlay.TooltipOpts{Label: "Copy item"})
+				keyA = elA.Key()
+
+				elB := ui.Box(c).Pos(90, 10).Size(ui.Px(60), ui.Px(28)).Focusable().Body(func() {
+					ui.Text(c, "Paste", text.Style{Size: 13})
+				})
+				elB = overlay.AttachTooltip(c, elB, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					h.Size(ui.Px(90), ui.Px(24)).Body(func() { ui.Text(c, "Paste item", text.Style{Size: 12}) })
+				}, overlay.TooltipOpts{Label: "Paste item"})
+				keyB = elB.Key()
+			})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 180, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Hover elA -> opens after OpenDelay.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 20, Timestamp: 10 * time.Millisecond})
+	stepDuration(tv, 150*time.Millisecond)
+	tv.Settle(20)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Copy item"); !ok {
+		t.Fatal("expected AttachTooltip Copy item to open after OpenDelay")
+	}
+
+	// Move to sibling elB -> warm handoff opens immediately without waiting OpenDelay.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 20, Timestamp: 170 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Paste item"); !ok {
+		t.Fatal("expected AttachTooltip warm handoff to Paste item immediately")
+	}
+
+	// PointerDown dismisses immediately.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 20, Button: 0, Timestamp: 190 * time.Millisecond})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 20, Button: 0, Timestamp: 195 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
+		t.Fatalf("expected AttachTooltip closed on PointerDown, got %d", countTooltipNodes(tree))
+	}
+
+	// Keyboard focus opens elA tooltip immediately; Blur closes it.
+	tv.View.Focus(keyA)
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Copy item"); !ok {
+		t.Fatal("expected AttachTooltip Copy item to open on Focus")
+	}
+	tv.View.Focus(keyB)
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Paste item"); !ok {
+		t.Fatal("expected AttachTooltip Paste item to open on Focus")
+	}
+	tv.View.Blur()
+	tv.StepFrame(16 * time.Millisecond)
+	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
+		t.Fatalf("expected AttachTooltip closed on Blur, got %d", countTooltipNodes(tree))
+	}
+	if callerHovers != 1 || callerFocus != 1 || callerBlur != 1 {
+		t.Fatalf("expected caller Input/OnFocus/OnBlur preserved: hovers=%d focus=%d blur=%d", callerHovers, callerFocus, callerBlur)
+	}
+}

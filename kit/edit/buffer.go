@@ -769,34 +769,74 @@ func (b *TextBuffer) SyncFromState(placeholder string) {
 	if b.bound != nil {
 		ext := b.bound.Peek()
 		if !b.hasSynced || ext != b.lastSynced {
-			changedExt = true
 			norm := b.normalizeInput(ext)
 			if b.MaxLength > 0 {
 				norm = truncateRunes(norm, b.MaxLength)
 			}
-			b.units = utf16.Encode([]rune(norm))
-			b.rebuildRunes()
-			if b.docSrc != nil {
-				b.docSrc.EditUTF16(0, b.docSrc.UTF16Len(), norm)
+			if norm == b.Text() {
+				b.lastSynced = ext
+				b.hasSynced = true
+			} else {
+				changedExt = true
+				b.units = utf16.Encode([]rune(norm))
+				b.rebuildRunes()
+				if b.docSrc != nil {
+					b.docSrc.EditUTF16(0, b.docSrc.UTF16Len(), norm)
+				}
+				b.doc = nil
+				n := len(b.units)
+				b.anchor = n
+				b.caret = n
+				b.affinity = text.Downstream
+				b.hasMarked = false
+				b.marked = input.TextRange{}
+				b.clearPreMark()
+				b.hasPreferredX = false
+				b.preferredCol = -1
+				b.lastEditKind = editNone
+				b.lastSynced = ext
+				b.hasSynced = true
 			}
-			b.doc = nil
-			n := len(b.units)
-			b.anchor = n
-			b.caret = n
-			b.affinity = text.Downstream
-			b.hasMarked = false
-			b.marked = input.TextRange{}
-			b.clearPreMark()
-			b.hasPreferredX = false
-			b.preferredCol = -1
-			b.lastEditKind = editNone
-			b.lastSynced = ext
-			b.hasSynced = true
 		}
 	}
 	if !b.useSourceView || changedExt {
 		b.syncDisplayState()
 	}
+}
+
+// SetTextSilent replaces the buffer contents without pushing an undo entry or
+// firing OnChange. If the normalized value already matches the buffer text,
+// cursor and selection are preserved.
+func (b *TextBuffer) SetTextSilent(v string) {
+	norm := b.normalizeInput(v)
+	if b.MaxLength > 0 {
+		norm = truncateRunes(norm, b.MaxLength)
+	}
+	if norm == b.Text() {
+		b.lastSynced = v
+		b.hasSynced = true
+		if b.bound != nil && b.bound.Peek() != norm {
+			b.bound.Set(norm)
+		}
+		return
+	}
+	b.units = utf16.Encode([]rune(norm))
+	b.rebuildRunes()
+	if b.docSrc != nil {
+		b.docSrc.EditUTF16(0, b.docSrc.UTF16Len(), norm)
+	}
+	b.doc = nil
+	n := len(b.units)
+	b.anchor = n
+	b.caret = n
+	b.affinity = text.Downstream
+	b.hasMarked = false
+	b.marked = input.TextRange{}
+	b.clearPreMark()
+	b.hasPreferredX = false
+	b.preferredCol = -1
+	b.lastEditKind = editNone
+	b.publish(false)
 }
 
 // SetText replaces the buffer contents programmatically and resets selection to end.

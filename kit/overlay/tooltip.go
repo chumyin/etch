@@ -77,6 +77,45 @@ func Tooltip(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	attachTooltipCore(c, ui.Handle{}, func(c *ui.Ctx, trigRef *ui.Ref) ui.Handle {
+		trigH := ui.Box(c).
+			Ref(trigRef).
+			Focusable().
+			Disabled(o.Disabled)
+		if renderTrigger != nil {
+			renderTrigger(c, trigH)
+		}
+		return trigH
+	}, renderTip, o, true)
+}
+
+// AttachTooltip attaches virtual-clock hover and keyboard-focus tooltip behavior
+// to an already-created trigger handle el and renders content inside a
+// pass-through, anchored portal with RoleTooltip and DescribedBy linkage.
+func AttachTooltip(
+	c *ui.Ctx,
+	el ui.Handle,
+	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
+	opts ...TooltipOpts,
+) ui.Handle {
+	if c == nil || el.Key() == 0 {
+		return el
+	}
+	var o TooltipOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return attachTooltipCore(c, el, nil, renderTip, o, false)
+}
+
+func attachTooltipCore(
+	c *ui.Ctx,
+	existing ui.Handle,
+	buildTrigger func(c *ui.Ctx, trigRef *ui.Ref) ui.Handle,
+	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
+	o TooltipOpts,
+	ownsTrigger bool,
+) ui.Handle {
 	anchor := o.Anchor
 	if anchor == (ui.AnchorOpts{}) {
 		anchor = ui.AnchorOpts{
@@ -87,6 +126,7 @@ func Tooltip(
 		}
 	}
 
+	out := existing
 	ui.Boundary(c, func(c *ui.Ctx) {
 		grp := o.Group
 		if grp == nil {
@@ -303,10 +343,13 @@ func Tooltip(
 			})
 		})
 
-		trigH := ui.Box(c).
-			Ref(trigRef).
-			Focusable().
-			Disabled(o.Disabled).
+		trigH := existing
+		if ownsTrigger {
+			trigH = buildTrigger(c, trigRef)
+		} else {
+			trigH = trigH.Ref(trigRef)
+		}
+		trigH = trigH.
 			Input(ui.Input{
 				OnPointerHover: onHoverChange,
 				OnPointerDown: func(ev *ui.InputEvent) {
@@ -337,12 +380,10 @@ func Tooltip(
 				closeImmediate(slot.lastTS)
 			})
 
-		if renderTrigger != nil {
-			renderTrigger(c, trigH)
-		}
 		if isOpen && !o.Disabled {
-			trigH.AddDescribedBy(tipRef)
+			trigH = trigH.AddDescribedBy(tipRef)
 		}
+		out = trigH
 
 		zOrder := o.ZOrder
 		if zOrder == 0 {
@@ -378,4 +419,5 @@ func Tooltip(
 			}
 		})
 	})
+	return out
 }

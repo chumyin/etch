@@ -1,6 +1,8 @@
 package pane
 
 import (
+	"time"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -21,12 +23,32 @@ type ScrollbarParts struct {
 	Track       ui.Handle
 	Thumb       ui.Handle
 	Progress    ui.Float
+	Opacity     ui.Float
 	ThumbSize   float32
 	ThumbOffset float32
 	MaxOffset   float32
 	Visible     bool
 	Dragging    bool
 	Hovered     bool
+	Active      bool
+}
+
+// ScrollbarStyle configures built-in overlay scrollbar styling, hover-fading,
+// and optional gutter reservation when RenderVBar/RenderHBar are omitted.
+type ScrollbarStyle struct {
+	Enabled        bool
+	ThumbColor     ui.Color
+	HoverColor     ui.Color
+	TrackColor     ui.Color
+	Thickness      float32
+	HoverThickness float32
+	Inset          float32
+	EndInset       float32
+	Radius         float32
+	AutoHide       bool
+	IdleDelay      time.Duration
+	FadeDuration   time.Duration
+	ReserveGutter  bool
 }
 
 // ScrollAreaOpts configures a headless ScrollArea viewport and optional custom scrollbars.
@@ -35,6 +57,8 @@ type ScrollAreaOpts struct {
 	Dir           ui.Dir
 	MinThumbSize  float32
 	ScrollbarSize float32
+	ScrollOpts    ui.ScrollOpts
+	Scrollbar     ScrollbarStyle
 	Label         string
 	Description   string
 	TestID        string
@@ -45,6 +69,9 @@ type ScrollAreaOpts struct {
 type scrollAxisState struct {
 	dragState    *ui.State[bool]
 	hover        *ui.State[bool]
+	active       *ui.State[bool]
+	fadeTick     *ui.State[uint64]
+	fadeSlot     uint8
 	trackLen     *ui.State[float32]
 	trackLenVal  float32
 	trackForVP   float32
@@ -60,7 +87,21 @@ func newScrollAxisState() scrollAxisState {
 	return scrollAxisState{
 		dragState: ui.NewState(false),
 		hover:     ui.NewState(false),
+		active:    ui.NewState(false),
+		fadeTick:  ui.NewState[uint64](0),
 		trackLen:  ui.NewState[float32](0),
+	}
+}
+
+func (ax *scrollAxisState) wakeOnScroll() {
+	if ax == nil || ax.active == nil {
+		return
+	}
+	ax.fadeSlot ^= 1
+	if !ax.active.Peek() {
+		ax.active.Set(true)
+	} else if ax.fadeTick != nil {
+		ax.fadeTick.Set(ax.fadeTick.Peek() + 1)
 	}
 }
 
@@ -69,6 +110,9 @@ type scrollAreaState struct {
 	layoutTick     *ui.State[int]
 	vpW, vpH       float32
 	cw, ch         float32
+	lastOffX       float32
+	lastOffY       float32
+	offInit        bool
 	vAxis, hAxis   scrollAxisState
 }
 
@@ -97,6 +141,9 @@ func ScrollArea(
 	}
 	axes := o.Axes
 	if axes == ui.ScrollNone {
+		axes = o.ScrollOpts.Axes
+	}
+	if axes == ui.ScrollNone {
 		axes = ui.ScrollVertical
 	}
 	minThumbSize := o.MinThumbSize
@@ -105,7 +152,35 @@ func ScrollArea(
 	}
 	barSize := o.ScrollbarSize
 	if barSize <= 0 {
-		barSize = 8
+		maxThick := max(o.Scrollbar.Thickness, o.Scrollbar.HoverThickness)
+		if maxThick > 0 {
+			inset := o.Scrollbar.Inset
+			if inset <= 0 {
+				inset = 2
+			}
+			barSize = max(maxThick+inset*2, 10)
+		} else {
+			barSize = 8
+		}
+	}
+	renderV := o.RenderVBar
+	renderH := o.RenderHBar
+	if o.Scrollbar != (ScrollbarStyle{}) {
+		defRender := defaultScrollbarRenderer(o.Scrollbar, isRTL, c.Env().Dark)
+		if renderV == nil && axes&ui.ScrollVertical != 0 {
+			renderV = defRender
+		}
+		if renderH == nil && axes&ui.ScrollHorizontal != 0 {
+			renderH = defRender
+		}
+	}
+	idleDelay := o.Scrollbar.IdleDelay
+	if idleDelay <= 0 {
+		idleDelay = 800 * time.Millisecond
+	}
+	fadeDur := o.Scrollbar.FadeDuration
+	if fadeDur <= 0 {
+		fadeDur = 200 * time.Millisecond
 	}
 
 	root.Body(func() {
@@ -120,7 +195,14 @@ func ScrollArea(
 
 		sc := scroll
 		if sc == nil {
+			sc = o.ScrollOpts.State
+		}
+		if sc == nil {
 			sc = st.fallbackScroll
+		}
+		if !st.offInit {
+			st.lastOffX, st.lastOffY = sc.Offset()
+			st.offInit = true
 		}
 
 		syncBounds := func(vw, vh, cw, ch float32) {
@@ -131,10 +213,28 @@ func ScrollArea(
 			}
 		}
 
+		scrollOpts := o.ScrollOpts
+		scrollOpts.State = sc
+		scrollOpts.Axes = axes
+		userOnOffset := o.ScrollOpts.OnOffset
+		scrollOpts.OnOffset = func(x, y float32) {
+			if x != st.lastOffX {
+				st.lastOffX = x
+				st.hAxis.wakeOnScroll()
+			}
+			if y != st.lastOffY {
+				st.lastOffY = y
+				st.vAxis.wakeOnScroll()
+			}
+			if userOnOffset != nil {
+				userOnOffset(x, y)
+			}
+		}
+
 		viewport := ui.Box(c).
 			Fill().
 			Clip(ui.ClipRect).
-			Scroll(ui.ScrollOpts{State: sc, Axes: axes}).
+			Scroll(scrollOpts).
 			Access(ui.Access{
 				Role:        input.RoleScroll,
 				Label:       o.Label,
@@ -163,6 +263,20 @@ func ScrollArea(
 			if axes&ui.ScrollVertical == 0 {
 				cwBox = cwBox.H(ui.Fill)
 			}
+			if o.Scrollbar.ReserveGutter {
+				var gPad ui.Edge
+				if renderV != nil && axes&ui.ScrollVertical != 0 {
+					if isRTL {
+						gPad.Left = barSize
+					} else {
+						gPad.Right = barSize
+					}
+				}
+				if renderH != nil && axes&ui.ScrollHorizontal != 0 {
+					gPad.Bottom = barSize
+				}
+				cwBox = cwBox.Pad(gPad)
+			}
 			cwBox.OnLayout(func(bounds, _ geom.RectF) {
 				vw, vh := sc.ViewportSize()
 				if vw <= 0 {
@@ -177,7 +291,7 @@ func ScrollArea(
 			})
 		})
 
-		if o.RenderVBar == nil && o.RenderHBar == nil {
+		if renderV == nil && renderH == nil {
 			return
 		}
 
@@ -187,6 +301,10 @@ func ScrollArea(
 			hDragging := st.hAxis.dragState.Get(c)
 			vHovered := st.vAxis.hover.Get(c)
 			hHovered := st.hAxis.hover.Get(c)
+			vActive := st.vAxis.active.Get(c)
+			hActive := st.hAxis.active.Get(c)
+			_ = st.vAxis.fadeTick.Get(c)
+			_ = st.hAxis.fadeTick.Get(c)
 			measuredVTrack := st.vAxis.trackLen.Get(c)
 			measuredHTrack := st.hAxis.trackLen.Get(c)
 
@@ -207,8 +325,8 @@ func ScrollArea(
 
 			maxX := max(cw-vpW, 0)
 			maxY := max(ch-vpH, 0)
-			vVisible := o.RenderVBar != nil && axes&ui.ScrollVertical != 0 && vpH > 0 && ch > vpH+0.01
-			hVisible := o.RenderHBar != nil && axes&ui.ScrollHorizontal != 0 && vpW > 0 && cw > vpW+0.01
+			vVisible := renderV != nil && axes&ui.ScrollVertical != 0 && vpH > 0 && ch > vpH+0.01
+			hVisible := renderH != nil && axes&ui.ScrollHorizontal != 0 && vpW > 0 && cw > vpW+0.01
 
 			if !vVisible && st.vAxis.dragging {
 				st.vAxis.dragging = false
@@ -233,7 +351,7 @@ func ScrollArea(
 			curX, curY := sc.Offset()
 
 			ui.Box(c).Fill().PassThrough().Clip(ui.ClipRect).Body(func() {
-				if o.RenderVBar != nil {
+				if renderV != nil {
 					buildScrollbar(c, scrollbarConfig{
 						orient:        ScrollVertical,
 						sc:            sc,
@@ -246,14 +364,19 @@ func ScrollArea(
 						otherGap:      bottomGap,
 						barSize:       barSize,
 						minThumbSize:  minThumbSize,
+						endInset:      o.Scrollbar.EndInset,
+						autoHide:      o.Scrollbar.AutoHide,
+						idleDelay:     idleDelay,
+						fadeDur:       fadeDur,
 						measuredTrack: measuredVTrack,
 						visible:       vVisible,
 						dragging:      vDragging,
 						hovered:       vHovered,
-						render:        o.RenderVBar,
+						active:        vActive,
+						render:        renderV,
 					})
 				}
-				if o.RenderHBar != nil {
+				if renderH != nil {
 					buildScrollbar(c, scrollbarConfig{
 						orient:        ScrollHorizontal,
 						sc:            sc,
@@ -266,11 +389,16 @@ func ScrollArea(
 						otherGap:      rightGap,
 						barSize:       barSize,
 						minThumbSize:  minThumbSize,
+						endInset:      o.Scrollbar.EndInset,
+						autoHide:      o.Scrollbar.AutoHide,
+						idleDelay:     idleDelay,
+						fadeDur:       fadeDur,
 						measuredTrack: measuredHTrack,
 						visible:       hVisible,
 						dragging:      hDragging,
 						hovered:       hHovered,
-						render:        o.RenderHBar,
+						active:        hActive,
+						render:        renderH,
 					})
 				}
 			})
@@ -278,6 +406,75 @@ func ScrollArea(
 	})
 
 	return root
+}
+
+func defaultScrollbarRenderer(style ScrollbarStyle, isRTL, dark bool) func(c *ui.Ctx, bar ScrollbarParts) {
+	thumbCol := style.ThumbColor
+	if thumbCol == (ui.Color{}) {
+		if dark {
+			thumbCol = ui.RGBA(1, 1, 1, 0.28)
+		} else {
+			thumbCol = ui.RGBA(0, 0, 0, 0.26)
+		}
+	}
+	hoverCol := style.HoverColor
+	if hoverCol == (ui.Color{}) {
+		if dark {
+			hoverCol = ui.RGBA(1, 1, 1, 0.50)
+		} else {
+			hoverCol = ui.RGBA(0, 0, 0, 0.48)
+		}
+	}
+	baseThick := style.Thickness
+	if baseThick <= 0 {
+		baseThick = 6
+	}
+	hoverThick := style.HoverThickness
+	if hoverThick <= 0 {
+		hoverThick = baseThick
+	}
+	inset := style.Inset
+	if inset < 0 {
+		inset = 0
+	} else if inset == 0 && style.Thickness == 0 {
+		inset = 2
+	}
+
+	return func(c *ui.Ctx, bar ScrollbarParts) {
+		if style.TrackColor != (ui.Color{}) && bar.Visible {
+			bar.Track.Bg(style.TrackColor)
+		}
+		if !bar.Visible {
+			return
+		}
+		col := thumbCol
+		thick := baseThick
+		if bar.Hovered || bar.Dragging {
+			col = hoverCol
+			thick = hoverThick
+		}
+		rad := style.Radius
+		if rad <= 0 {
+			rad = thick * 0.5
+		}
+		isVert := bar.Orientation == ScrollVertical
+		bar.Thumb.Draw(func(cv *ui.Canvas, rect geom.RectF) {
+			var r geom.RectF
+			if isVert {
+				w := min(float64(thick), max(rect.W-float64(inset), 1))
+				x := rect.X + rect.W - float64(inset) - w
+				if isRTL {
+					x = rect.X + float64(inset)
+				}
+				r = geom.RectF{X: x, Y: rect.Y, W: w, H: rect.H}
+			} else {
+				h := min(float64(thick), max(rect.H-float64(inset), 1))
+				y := rect.Y + rect.H - float64(inset) - h
+				r = geom.RectF{X: rect.X, Y: y, W: rect.W, H: h}
+			}
+			cv.FillRoundedRect(r, [4]float32{rad, rad, rad, rad}, col)
+		})
+	}
 }
 
 type scrollbarConfig struct {
@@ -292,16 +489,22 @@ type scrollbarConfig struct {
 	otherGap      float32
 	barSize       float32
 	minThumbSize  float32
+	endInset      float32
+	autoHide      bool
+	idleDelay     time.Duration
+	fadeDur       time.Duration
 	measuredTrack float32
 	visible       bool
 	dragging      bool
 	hovered       bool
+	active        bool
 	render        func(c *ui.Ctx, bar ScrollbarParts)
 }
 
 func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 	isVert := cfg.orient == ScrollVertical
-	trackLen := max(cfg.vpExtent-cfg.otherGap, 0)
+	endInset := max(cfg.endInset, 0)
+	trackLen := max(cfg.vpExtent-cfg.otherGap-endInset*2, 0)
 	if cfg.measuredTrack > 0 && cfg.ax.trackForVP == cfg.vpExtent && cfg.ax.trackForGap == cfg.otherGap {
 		trackLen = cfg.measuredTrack
 	}
@@ -323,14 +526,38 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 		prog = cfg.sc.ProgressX(c)
 	}
 
+	armIdle := cfg.autoHide && cfg.visible && cfg.active && !cfg.hovered && !cfg.dragging
+	ui.Key(c, cfg.ax.fadeSlot, func() {
+		ui.After(c, armIdle, cfg.idleDelay, func() {
+			if cfg.ax.active != nil {
+				cfg.ax.active.Set(false)
+			}
+		})
+	})
+	stayVisible := !cfg.autoHide || cfg.active || cfg.hovered || cfg.dragging
+	targetAlpha := float32(0)
+	if stayVisible {
+		targetAlpha = 1
+	}
+	opacity := ui.Float{}
+	if cfg.autoHide {
+		opacity = ui.Transition(c, targetAlpha, ui.TransitionSpec{
+			Duration: cfg.fadeDur,
+			Instant:  c.Env().Preferences.ReduceMotion,
+		})
+	}
+
 	track := ui.Box(c).
 		Float().
 		PreserveFocus().
 		Cursor(input.CursorDefault)
+	if cfg.autoHide {
+		track = track.BindOpacity(opacity)
+	}
 	if isVert {
 		track = track.
-			InsetTop(0).
-			InsetBottom(cfg.otherGap).
+			InsetTop(endInset).
+			InsetBottom(cfg.otherGap + endInset).
 			W(ui.Px(cfg.barSize))
 		if cfg.isRTL {
 			track = track.InsetLeft(0)
@@ -339,12 +566,12 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 		}
 	} else {
 		track = track.
-			InsetBottom(0).
+			InsetBottom(endInset).
 			H(ui.Px(cfg.barSize))
 		if cfg.isRTL {
-			track = track.InsetLeft(cfg.otherGap).InsetRight(0)
+			track = track.InsetLeft(cfg.otherGap + endInset).InsetRight(endInset)
 		} else {
-			track = track.InsetLeft(0).InsetRight(cfg.otherGap)
+			track = track.InsetLeft(endInset).InsetRight(cfg.otherGap + endInset)
 		}
 	}
 
@@ -392,12 +619,17 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 				PreserveFocus: true,
 				OnPointerHover: func(entered bool, _ *ui.InputEvent) {
 					cfg.ax.trackHovered = entered
-					cfg.ax.hover.Set(cfg.ax.trackHovered || cfg.ax.thumbHovered)
+					hovered := cfg.ax.trackHovered || cfg.ax.thumbHovered
+					cfg.ax.hover.Set(hovered)
+					if hovered {
+						cfg.ax.wakeOnScroll()
+					}
 				},
 				OnPointerDown: func(ev *ui.InputEvent) {
 					if ev.Button != 0 || !cfg.visible || travel <= 0 || cfg.maxOffset <= 0 {
 						return
 					}
+					cfg.ax.wakeOnScroll()
 					targetPos := clampRange(localPos(ev)-thumbSize*0.5, 0, travel)
 					scrollToAxis((targetPos / travel) * cfg.maxOffset)
 					ev.StopPropagation()
@@ -416,12 +648,14 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 				Track:       track,
 				Thumb:       thumb,
 				Progress:    prog,
+				Opacity:     opacity,
 				ThumbSize:   thumbSize,
 				ThumbOffset: thumbOffset,
 				MaxOffset:   cfg.maxOffset,
 				Visible:     cfg.visible,
 				Dragging:    cfg.dragging,
 				Hovered:     cfg.hovered,
+				Active:      stayVisible,
 			})
 		}()
 		thumb = ui.Box(c).
@@ -457,7 +691,11 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 			PreserveFocus: true,
 			OnPointerHover: func(entered bool, _ *ui.InputEvent) {
 				cfg.ax.thumbHovered = entered
-				cfg.ax.hover.Set(cfg.ax.trackHovered || cfg.ax.thumbHovered)
+				hovered := cfg.ax.trackHovered || cfg.ax.thumbHovered
+				cfg.ax.hover.Set(hovered)
+				if hovered {
+					cfg.ax.wakeOnScroll()
+				}
 			},
 			OnPointerDown: func(ev *ui.InputEvent) {
 				if ev.Button != 0 || !cfg.visible {
@@ -466,6 +704,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 				ev.SetCapture()
 				cfg.ax.dragging = true
 				cfg.ax.dragState.Set(true)
+				cfg.ax.wakeOnScroll()
 				cfg.ax.dragStartPos = pointerPos(ev)
 				sx, sy := cfg.sc.Offset()
 				if isVert {

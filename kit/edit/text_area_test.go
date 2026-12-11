@@ -232,3 +232,68 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 		t.Fatalf("expected AX LineBox[0].Bounds.H scaled >= %.2f, got %.2f", baseCaretH*1.3, taNode.LineBoxes[0].Bounds.H)
 	}
 }
+
+func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("alpha\nbeta")
+	caretCol := ui.RGBA(0.9, 0.1, 0.5, 1)
+	selCol := ui.RGBA(0.2, 0.6, 0.9, 0.4)
+	clipBuf := "gamma"
+	var areaKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		areaKey = edit.TextArea(c, val, edit.TextAreaOpts{
+			Style:          text.Style{Size: 14},
+			CaretColor:     caretCol,
+			SelectionColor: selCol,
+			ReadClipboard:  func() string { return clipBuf },
+			WriteClipboard: func(s string) { clipBuf = s },
+		}).Size(ui.Px(200), ui.Px(100)).PadAll(6).Key()
+	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if _, ok := findSceneRectByColor(tv, caretCol); ok {
+		t.Fatal("unfocused default TextArea must not paint caret")
+	}
+
+	tv.View.Focus(areaKey)
+	tv.StepFrame(0)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("focused default TextArea should paint caret")
+	}
+
+	// Caret blinks off after 530ms and resets on command.
+	tv.StepFrame(540 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); ok {
+		t.Fatal("expected TextArea caret to blink off after 530ms")
+	}
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "selectAll"})
+	tv.StepFrame(0)
+	if _, ok := findSceneRectByColor(tv, selCol); !ok {
+		t.Fatal("expected TextArea selection highlight after selectAll command")
+	}
+	if out := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "copy"}); out != input.OutcomeHandled {
+		t.Fatalf("SurfaceCommandEnabled(copy) = %v, want OutcomeHandled", out)
+	}
+
+	// Right-click context menu Copy works on TextArea.
+	clipBuf = ""
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 30, Button: input.ButtonSecondary})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 30, Y: 30, Button: input.ButtonSecondary})
+	tv.StepFrame(16 * time.Millisecond)
+	copyItem, ok := tv.FindByRole(input.RoleMenuItem, "Copy")
+	if !ok {
+		t.Fatal("expected TextArea right-click context menu with Copy item")
+	}
+	tv.Click(copyItem)
+	tv.StepFrame(16 * time.Millisecond)
+	if clipBuf != "alpha\nbeta" {
+		t.Fatalf("after context menu Copy, clipBuf=%q, want %q", clipBuf, "alpha\nbeta")
+	}
+}

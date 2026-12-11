@@ -16,6 +16,7 @@ type TextAreaRenderState struct {
 	Placeholder    string
 	Empty          bool
 	Focused        bool
+	CaretVisible   bool
 	Selection      input.TextRange
 	RuneSelection  [2]int
 	CaretRect      geom.RectF
@@ -39,6 +40,8 @@ type TextAreaOpts struct {
 	Style            text.Style
 	TextColor        ui.Color
 	PlaceholderColor ui.Color
+	CaretColor       ui.Color
+	SelectionColor   ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -57,6 +60,7 @@ type TextAreaOpts struct {
 	OnCancel         func()
 	OnFocus          func(visible bool)
 	OnBlur           func()
+	OnKeyDown        func(*ui.InputEvent)
 	ReadClipboard    func() string
 	WriteClipboard   func(string)
 	Render           func(c *ui.Ctx, st TextAreaRenderState)
@@ -260,9 +264,21 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		})
 	}
 
+	canCmd := func(cmd string) bool {
+		return canEditCommand(cmd, buf, o.Disabled, o.ReadOnly, false, readClip)
+	}
+	runCmd := func(cmd string) {
+		if execEditCommand(cmd, buf, o.Disabled, o.ReadOnly, false, readClip, writeClip) {
+			ctrl.resetCaretBlink(true)
+			ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+			syncIME()
+		}
+	}
+
 	h = h.
 		Disabled(o.Disabled).
 		OnFocus(func(visible bool) {
+			ctrl.resetCaretBlink(false)
 			ctrl.rev.Set(ctrl.rev.Peek() + 1)
 			if o.OnFocus != nil {
 				o.OnFocus(visible)
@@ -299,6 +315,16 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				if o.Scroll != nil {
 					buf.scrollX, buf.scrollY = o.Scroll.Offset()
 				}
+				if isSecondaryContextTrigger(ev) {
+					if !o.Disabled {
+						fieldRef.Focus(ui.FocusOpts{PreventScroll: true})
+						ctrl.resetCaretBlink(true)
+						ctrl.openContextMenu(c, ev.WindowX, ev.WindowY, canCmd)
+					}
+					ev.PreventDefault()
+					ev.StopPropagation()
+					return
+				}
 				ctrl.handlePointerDown(ev, o.Disabled, true, syncIME)
 			},
 			OnPointerMove: func(ev *ui.InputEvent) {
@@ -313,9 +339,42 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			OnPointerCancel: func(ev *ui.InputEvent) {
 				ctrl.handlePointerUpOrCancel(ev)
 			},
+			OnTextInput: func(ev *ui.InputEvent) {
+				ctrl.resetCaretBlink(false)
+			},
+			OnCommandEnabled: func(ev *ui.InputEvent) {
+				if canCmd(ev.Text) {
+					ev.StopPropagation()
+				}
+			},
+			OnCommand: func(ev *ui.InputEvent) {
+				if execEditCommand(ev.Text, buf, o.Disabled, o.ReadOnly, false, readClip, writeClip) {
+					ctrl.resetCaretBlink(true)
+					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+					syncIME()
+					ev.StopPropagation()
+				}
+			},
 			OnKeyDown: func(ev *ui.InputEvent) {
 				if o.Disabled {
 					return
+				}
+				ctrl.resetCaretBlink(true)
+				if ev.Key == input.KeyContextMenu || (ev.Key == input.KeyF10 && ev.Mods&input.ModShift != 0) {
+					cr := buf.CaretRect()
+					px := float32(ctrl.rootBounds.X) + buf.originX + float32(cr.X)
+					py := float32(ctrl.rootBounds.Y) + buf.originY + float32(cr.Y+cr.H)
+					ctrl.openContextMenu(c, px, py, canCmd)
+					ev.StopPropagation()
+					return
+				}
+				if o.OnKeyDown != nil {
+					o.OnKeyDown(ev)
+					if ev.Handled() {
+						ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+						syncIME()
+						return
+					}
 				}
 				shift := ev.Mods&input.ModShift != 0
 				cmd := ev.Mods&(input.ModSuper|input.ModCtrl) != 0
@@ -389,8 +448,28 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		}).
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
-			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn
+			optsKey := textFieldOptsKey{
+				dir:              o.Dir,
+				purpose:          input.TextPurposeMultiline,
+				placeholder:      o.Placeholder,
+				style:            o.Style,
+				textColor:        o.TextColor,
+				placeholderColor: o.PlaceholderColor,
+				caretColor:       o.CaretColor,
+				selectionColor:   o.SelectionColor,
+				disabled:         o.Disabled,
+				readOnly:         o.ReadOnly,
+				invalid:          o.Invalid,
+				noWrap:           o.NoWrap,
+				maxLength:        o.MaxLength,
+				hasRender:        o.Render != nil,
+			}
+			extDirty := value != nil && value.Peek() != buf.lastSynced
+			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn ||
+				!ctrl.optsInit || ctrl.lastOptsKey != optsKey || o.Render != nil || extDirty
 			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
+				ctrl.optsInit = true
+				ctrl.lastOptsKey = optsKey
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -409,6 +488,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 
 				empty := buf.RuneCount() == 0
 				focused := fieldRef.IsFocused()
+				caretShown := ctrl.syncCaretBlink(c, focused, o.Disabled)
 
 				if o.Render != nil {
 					disp := buf.DisplayText()
@@ -421,6 +501,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						Placeholder:    o.Placeholder,
 						Empty:          empty,
 						Focused:        focused,
+						CaretVisible:   caretShown,
 						Selection:      buf.Selection().Range,
 						RuneSelection:  buf.RuneSelection(),
 						CaretRect:      buf.CaretRect(),
@@ -436,6 +517,40 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						Buffer:         buf,
 					})
 					return
+				}
+
+				_, hasMarked := buf.MarkedRange()
+				selCol := o.SelectionColor
+				if selCol == (ui.Color{}) {
+					selCol = ui.RGBA(0.35, 0.58, 0.98, 0.35)
+				}
+				caretCol := o.CaretColor
+				if caretCol == (ui.Color{}) {
+					if o.TextColor != (ui.Color{}) {
+						caretCol = o.TextColor
+					} else {
+						caretCol = ui.Hex(0x60A5FA)
+					}
+				}
+				scrollCompensation := func() (float64, float64) {
+					if o.Scroll == nil {
+						return 0, 0
+					}
+					return float64(buf.scrollX), float64(buf.scrollY)
+				}
+				if focused && buf.HasSelection() {
+					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+						ox, oy := float64(buf.originX), float64(buf.originY)
+						sx, sy := scrollCompensation()
+						for _, sr := range buf.SelectionRects() {
+							cv.FillRect(geom.RectF{
+								X: rect.X + ox + sx + sr.X,
+								Y: rect.Y + oy + sy + sr.Y,
+								W: sr.W,
+								H: sr.H,
+							}, selCol)
+						}
+					})
 				}
 
 				var th ui.Handle
@@ -462,7 +577,36 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				} else if o.TextColor != (ui.Color{}) {
 					th = th.Fg(o.TextColor)
 				}
+				if caretShown || hasMarked {
+					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+						ox, oy := float64(buf.originX), float64(buf.originY)
+						sx, sy := scrollCompensation()
+						if hasMarked {
+							markCol := caretCol.WithAlpha(0.85)
+							for _, mr := range buf.MarkedRects() {
+								cv.FillRect(geom.RectF{
+									X: rect.X + ox + sx + mr.X,
+									Y: rect.Y + oy + sy + mr.Y + max(mr.H-1.5, 0),
+									W: mr.W,
+									H: 1.5,
+								}, markCol)
+							}
+						}
+						if caretShown {
+							cr := buf.CaretRect()
+							cw := max(cr.W, 1.5)
+							ch := max(cr.H, 12)
+							cv.FillRect(geom.RectF{
+								X: rect.X + ox + sx + cr.X,
+								Y: rect.Y + oy + sy + cr.Y,
+								W: cw,
+								H: ch,
+							}, caretCol)
+						}
+					})
+				}
 			})
+			renderEditContextMenuFallback(c, ctrl, fieldRef, canCmd, runCmd)
 		})
 
 	return h

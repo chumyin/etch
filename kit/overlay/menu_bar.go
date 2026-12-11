@@ -134,48 +134,114 @@ func ContextMenu(
 			NoFlip:      false,
 		}
 
-		renderMenuPanel(c, isOpen, o.Transition, menuPanelCfg{
-			items:            items,
-			zOrder:           o.ZOrder,
-			anchorRef:        targetRef,
-			anchor:           anchor,
-			closeOnSelect:    o.CloseOnSelect,
-			loop:             loop,
-			submenuSide:      subSide,
-			typeaheadReset:   o.TypeaheadReset,
-			label:            o.Label,
-			transition:       o.Transition,
-			flyout:           o.Flyout,
-			flyoutMaterial:   o.FlyoutMaterial,
-			flyoutRadius:     o.FlyoutRadius,
-			flyoutFadeIn:     o.FlyoutFadeIn,
-			flyoutSubmenuPad: o.FlyoutSubmenuPad,
-			flyoutAnchor:     geom.RectF{X: float64(px), Y: float64(py)},
-			flyoutHasAnchor:  true,
-			flyoutIsContext:  true,
-			initialFocusDir:  &slot.pendingFocus,
-			onSelect:        o.OnSelect,
-			onCloseSelf: func(r focus.DismissReason) {
-				setOpen(false)
-				if o.OnDismiss != nil {
-					o.OnDismiss(r)
+		renderContextMenuPanel(c, isOpen, px, py, targetRef, anchor, &slot.pendingFocus, setOpen, items, renderItem, o, loop, subSide)
+	})
+}
+
+// PopupContextMenu renders a controlled context-menu overlay anchored at
+// window DIP coordinates (px, py) relative to targetRef when open is true,
+// without wrapping the caller's target node.
+func PopupContextMenu(
+	c *ui.Ctx,
+	open *ui.State[bool],
+	px, py float32,
+	targetRef *ui.Ref,
+	targetBounds geom.RectF,
+	items []MenuItem,
+	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	opts ...ContextMenuOpts,
+) {
+	var o ContextMenuOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	loop := !o.NoLoop
+	subSide := submenuSideOrDefault(o.SubmenuSide)
+
+	ui.Boundary(c, func(c *ui.Ctx) {
+		isOpen := false
+		if open != nil {
+			isOpen = open.Get(c)
+		}
+		pendingFocus := ui.Use(c, func() *int { v := 0; return &v })
+		setOpen := func(next bool) {
+			if open != nil {
+				if open.Peek() == next {
+					return
 				}
-				if r == focus.DismissEscape || r == focus.DismissSelection {
-					targetRef.Focus()
-				}
-			},
-			onCloseAll: func(r focus.DismissReason) {
-				setOpen(false)
-				if o.OnDismiss != nil {
-					o.OnDismiss(r)
-				}
-				if r == focus.DismissEscape || r == focus.DismissSelection {
-					targetRef.Focus()
-				}
-			},
-			renderItem:      renderItem,
-			renderContainer: o.RenderContainer,
-		})
+				open.Set(next)
+			}
+			if o.OnOpenChange != nil {
+				o.OnOpenChange(next)
+			}
+		}
+		anchor := ui.AnchorOpts{
+			Side:        ui.AnchorBottom,
+			Align:       ui.AnchorStart,
+			Offset:      py - float32(targetBounds.Y+targetBounds.H),
+			CrossOffset: px - float32(targetBounds.X),
+			Margin:      8,
+			NoFlip:      false,
+		}
+		renderContextMenuPanel(c, isOpen, px, py, targetRef, anchor, pendingFocus, setOpen, items, renderItem, o, loop, subSide)
+	})
+}
+
+func renderContextMenuPanel(
+	c *ui.Ctx,
+	isOpen bool,
+	px, py float32,
+	targetRef *ui.Ref,
+	anchor ui.AnchorOpts,
+	pendingFocus *int,
+	setOpen func(bool),
+	items []MenuItem,
+	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	o ContextMenuOpts,
+	loop bool,
+	subSide ui.AnchorSide,
+) {
+	renderMenuPanel(c, isOpen, o.Transition, menuPanelCfg{
+		items:            items,
+		zOrder:           o.ZOrder,
+		anchorRef:        targetRef,
+		anchor:           anchor,
+		closeOnSelect:    o.CloseOnSelect,
+		loop:             loop,
+		submenuSide:      subSide,
+		typeaheadReset:   o.TypeaheadReset,
+		label:            o.Label,
+		transition:       o.Transition,
+		flyout:           o.Flyout,
+		flyoutMaterial:   o.FlyoutMaterial,
+		flyoutRadius:     o.FlyoutRadius,
+		flyoutFadeIn:     o.FlyoutFadeIn,
+		flyoutSubmenuPad: o.FlyoutSubmenuPad,
+		flyoutAnchor:     geom.RectF{X: float64(px), Y: float64(py)},
+		flyoutHasAnchor:  true,
+		flyoutIsContext:  true,
+		initialFocusDir:  pendingFocus,
+		onSelect:         o.OnSelect,
+		onCloseSelf: func(r focus.DismissReason) {
+			setOpen(false)
+			if o.OnDismiss != nil {
+				o.OnDismiss(r)
+			}
+			if targetRef != nil && (r == focus.DismissEscape || r == focus.DismissSelection) {
+				targetRef.Focus()
+			}
+		},
+		onCloseAll: func(r focus.DismissReason) {
+			setOpen(false)
+			if o.OnDismiss != nil {
+				o.OnDismiss(r)
+			}
+			if targetRef != nil && (r == focus.DismissEscape || r == focus.DismissSelection) {
+				targetRef.Focus()
+			}
+		},
+		renderItem:      renderItem,
+		renderContainer: o.RenderContainer,
 	})
 }
 

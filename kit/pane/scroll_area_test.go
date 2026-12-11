@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -374,4 +375,157 @@ func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T
 	_, sy := scroll.Offset()
 	assertNear32(t, "scroll Y after thumb drag through Track.Body", sy, 400, 1.0)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 100})
+}
+
+func hasRectWithColor(tv *uitest.TestView, col ui.Color) (scene.Item, bool) {
+	want := col.Premul()
+	abs := func(v float32) float32 {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	for _, it := range tv.View.Surface().WorkScene().Items {
+		k, _, _ := scene.UnpackItemKind(it.Kind)
+		if k != scene.KindRect {
+			continue
+		}
+		if abs(it.Color0[0]-want[0]) < 0.02 && abs(it.Color0[1]-want[1]) < 0.02 &&
+			abs(it.Color0[2]-want[2]) < 0.02 && abs(it.Color0[3]-want[3]) < 0.02 {
+			return it, true
+		}
+	}
+	return scene.Item{}, false
+}
+
+func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
+	t.Parallel()
+	thumbCol := ui.RGBA(0.2, 0.7, 0.9, 1)
+	hoverCol := ui.RGBA(0.95, 0.4, 0.2, 1)
+	scroll := ui.NewScrollState()
+	var contentW float32
+	var onOffsetCalls int
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
+			ui.Box(c).W(ui.Fill).H(ui.Px(800)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			ScrollbarSize: 12,
+			ScrollOpts: ui.ScrollOpts{
+				OnOffset: func(_, _ float32) { onOffsetCalls++ },
+			},
+			Scrollbar: pane.ScrollbarStyle{
+				Enabled:        true,
+				ThumbColor:     thumbCol,
+				HoverColor:     hoverCol,
+				Thickness:      4,
+				HoverThickness: 8,
+				Inset:          2,
+				EndInset:       4,
+				Radius:         4,
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	_ = contentW
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Zero layout disruption: overlay scrollbar does not shrink content width.
+	cw, _ := scroll.ContentSize()
+	assertNear32(t, "overlay content width", cw, 200, 0.5)
+
+	// Resting thumb painted with ThumbColor and Thickness=4.
+	it, ok := hasRectWithColor(tv, thumbCol)
+	if !ok {
+		t.Fatal("expected built-in ScrollbarStyle thumb rect with ThumbColor")
+	}
+	assertNear32(t, "resting thumb thickness", it.Geom[2], 4, 0.5)
+
+	// Hovering scrollbar track switches to HoverColor & HoverThickness=8.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 194, Y: 20})
+	tv.StepFrame(16 * time.Millisecond)
+	it, ok = hasRectWithColor(tv, hoverCol)
+	if !ok {
+		t.Fatal("expected built-in ScrollbarStyle hover rect with HoverColor")
+	}
+	assertNear32(t, "hovered thumb thickness", it.Geom[2], 8, 0.5)
+
+	// Dragging built-in thumb scrolls and invokes ScrollOpts.OnOffset passthrough.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 194, Y: 20, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 194, Y: 80})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy := scroll.Offset()
+	if sy <= 0 || onOffsetCalls == 0 {
+		t.Fatalf("expected built-in thumb drag scroll > 0 and OnOffset calls > 0, got sy=%.2f calls=%d", sy, onOffsetCalls)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 194, Y: 80})
+}
+
+func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
+	t.Parallel()
+	scroll := ui.NewScrollState()
+	var lastBar pane.ScrollbarParts
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
+			ui.Box(c).W(ui.Fill).H(ui.Px(800)).TestID("gutter-content").Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			ScrollbarSize: 10,
+			Scrollbar: pane.ScrollbarStyle{
+				AutoHide:      true,
+				IdleDelay:     120 * time.Millisecond,
+				FadeDuration:  80 * time.Millisecond,
+				ReserveGutter: true,
+			},
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				lastBar = bar
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// ReserveGutter reserves ScrollbarSize (10px) from content box width (200 - 10 = 190).
+	if n, ok := tv.FindByTestID("gutter-content"); !ok || n.Bounds.W < 189 || n.Bounds.W > 191 {
+		t.Fatalf("expected ReserveGutter content width ~190, got ok=%v node=%+v", ok, n)
+	}
+
+	// AutoHide starts inactive (hidden).
+	if lastBar.Active {
+		t.Fatal("expected AutoHide scrollbar initially inactive")
+	}
+
+	// Wheel scroll wakes scrollbar active=true.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 80})
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           80,
+		Y:           80,
+		DY:          60,
+		Precise:     true,
+		ScrollPhase: input.ScrollPhaseChanged,
+		Timestamp:   10 * time.Millisecond,
+	})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.StepFrame(16 * time.Millisecond)
+	if !lastBar.Active {
+		t.Fatal("expected AutoHide scrollbar active after scroll")
+	}
+
+	// After IdleDelay elapses, scrollbar returns to inactive (fades out).
+	tv.StepFrame(150 * time.Millisecond)
+	tv.StepFrame(100 * time.Millisecond)
+	if lastBar.Active {
+		t.Fatal("expected AutoHide scrollbar to become inactive after IdleDelay")
+	}
 }

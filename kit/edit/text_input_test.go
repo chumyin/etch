@@ -493,3 +493,272 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 		t.Fatalf("expected selection highlight rect on Shift+Left, got ok=%v item=%+v", ok, selItem)
 	}
 }
+
+func findSceneRectByColor(tv *uitest.TestView, target ui.Color) (scene.Item, bool) {
+	want := target.Premul()
+	ws := tv.View.Surface().WorkScene()
+	abs := func(v float32) float32 {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	for _, it := range ws.Items {
+		k, _, _ := scene.UnpackItemKind(it.Kind)
+		if k != scene.KindRect {
+			continue
+		}
+		if abs(it.Color0[0]-want[0]) < 0.01 && abs(it.Color0[1]-want[1]) < 0.01 &&
+			abs(it.Color0[2]-want[2]) < 0.01 && abs(it.Color0[3]-want[3]) < 0.01 {
+			return it, true
+		}
+	}
+	return scene.Item{}, false
+}
+
+func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("hello")
+	caretCol := ui.RGBA(0.95, 0.2, 0.3, 1)
+	var fieldKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
+			Style:      text.Style{Size: 14},
+			CaretColor: caretCol,
+		}).Size(ui.Px(180), ui.Px(32)).PadXY(8, 4).Key()
+	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(fieldKey)
+	tv.StepFrame(0)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("expected caret visible immediately on Focus")
+	}
+
+	// Still visible before 530ms, blinks off after 530ms.
+	tv.StepFrame(300 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("caret blinked off before 530ms")
+	}
+	tv.StepFrame(250 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); ok {
+		t.Fatal("expected caret to blink off after 530ms")
+	}
+
+	// Blinks back on after another 530ms.
+	tv.StepFrame(540 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("expected caret to blink back on after second 530ms")
+	}
+
+	// Blink off, then typing resets immediately to solid visible for a full 530ms.
+	tv.StepFrame(540 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); ok {
+		t.Fatal("expected caret off before typing reset")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "!"})
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("expected typing to reset caret immediately to solid visible")
+	}
+	tv.StepFrame(300 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("expected caret to stay solid for full 530ms after typing")
+	}
+
+	// Active selection pauses blink solid.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft, Mods: input.ModShift})
+	tv.StepFrame(600 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
+		t.Fatal("expected caret to stay solid when selection is non-empty")
+	}
+
+	// Blur hides caret.
+	tv.View.Blur()
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tv, caretCol); ok {
+		t.Fatal("expected caret hidden when unfocused")
+	}
+
+	// ReducedMotion keeps caret solid past 530ms.
+	rm := true
+	valRM := ui.NewState("abc")
+	var keyRM ui.NodeKey
+	tvRM, err := uitest.NewTestView(func(c *ui.Ctx) {
+		keyRM = edit.TextInput(c, valRM, edit.TextInputOpts{
+			Style:      text.Style{Size: 14},
+			CaretColor: caretCol,
+		}).Size(ui.Px(180), ui.Px(32)).Key()
+	}, uitest.TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software", ReducedMotion: &rm})
+	if err != nil {
+		t.Fatalf("NewTestView RM: %v", err)
+	}
+	defer tvRM.Close()
+	tvRM.StepFrame(0)
+	tvRM.View.Focus(keyRM)
+	tvRM.StepFrame(700 * time.Millisecond)
+	if _, ok := findSceneRectByColor(tvRM, caretCol); !ok {
+		t.Fatal("expected ReducedMotion caret to stay solid past 530ms")
+	}
+}
+
+func TestTextInputOriginYAlignmentEnterPropagationCommandsAndContextMenu(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("hello")
+	caretCol := ui.RGBA(0.2, 0.8, 0.9, 1)
+	selCol := ui.RGBA(0.9, 0.4, 0.1, 0.4)
+	clipBuf := "world"
+	parentEnters := 0
+	var fieldKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).OnKeyDown(func(ev *ui.InputEvent) {
+			if ev.Key == input.KeyEnter {
+				parentEnters++
+				ev.StopPropagation()
+			}
+		}).Body(func() {
+			fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
+				Style:          text.Style{Size: 14},
+				CaretColor:     caretCol,
+				SelectionColor: selCol,
+				ReadClipboard:  func() string { return clipBuf },
+				WriteClipboard: func(s string) { clipBuf = s },
+			}).Size(ui.Px(200), ui.Px(44)).PadXY(12, 4).Key()
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	tv.View.Focus(fieldKey)
+	tv.StepFrame(0)
+
+	// OriginX/Y alignment: PadX=12 and vertically centered inside 44px height -> caret Y > 10, X > 12.
+	caretIt, ok := findSceneRectByColor(tv, caretCol)
+	if !ok {
+		t.Fatal("expected caret rect")
+	}
+	if caretIt.Geom[0] <= 12 || caretIt.Geom[1] <= 10 {
+		t.Fatalf("expected caret shifted by originX/originY, got x=%.2f y=%.2f", caretIt.Geom[0], caretIt.Geom[1])
+	}
+
+	// KeyEnter with OnSubmit==nil propagates to parent handler.
+	if out := tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter}); out != input.OutcomeHandled || parentEnters != 1 {
+		t.Fatalf("expected KeyEnter to propagate to parent when OnSubmit==nil: out=%v parentEnters=%d", out, parentEnters)
+	}
+
+	// Command validation & execution when selection is collapsed vs selected.
+	checkEnabled := func(cmd string, want bool) {
+		t.Helper()
+		got := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: cmd}) == input.OutcomeHandled
+		if got != want {
+			t.Fatalf("SurfaceCommandEnabled(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+	checkEnabled("copy", false)
+	checkEnabled("cut", false)
+	checkEnabled("paste", true)
+	checkEnabled("selectAll", true)
+	checkEnabled("undo", false)
+	checkEnabled("delete", false)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "selectAll"})
+	tv.StepFrame(0)
+	selIt, ok := findSceneRectByColor(tv, selCol)
+	if !ok || selIt.Geom[0] < 11.5 || selIt.Geom[1] <= 10 {
+		t.Fatalf("expected selection rect shifted by originX/originY, got ok=%v item=%+v", ok, selIt)
+	}
+	checkEnabled("copy", true)
+	checkEnabled("cut", true)
+	checkEnabled("delete", true)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "cut"})
+	if val.Peek() != "" || clipBuf != "hello" {
+		t.Fatalf("after cut: val=%q clip=%q", val.Peek(), clipBuf)
+	}
+	checkEnabled("undo", true)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "undo"})
+	if val.Peek() != "hello" {
+		t.Fatalf("after undo: val=%q, want hello", val.Peek())
+	}
+	checkEnabled("redo", true)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "redo"})
+	if val.Peek() != "" {
+		t.Fatalf("after redo: val=%q, want empty", val.Peek())
+	}
+
+	// Right-click opens context menu with Cut/Copy/Paste/Select All.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 22, Button: input.ButtonSecondary})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 30, Y: 22, Button: input.ButtonSecondary})
+	tv.StepFrame(16 * time.Millisecond)
+	pasteItem, ok := tv.FindByRole(input.RoleMenuItem, "Paste")
+	if !ok {
+		t.Fatal("expected right-click context menu with Paste item")
+	}
+	tv.Click(pasteItem)
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != "hello" {
+		t.Fatalf("after context menu Paste, val=%q, want hello", val.Peek())
+	}
+}
+
+func TestTextInputSilentExternalSyncAndOnChangeParentReactivity(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("")
+	buf := edit.NewTextBuffer("")
+	var changes []string
+	var fieldKey ui.NodeKey
+	parentShownClear := false
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		cur := val.Get(c)
+		parentShownClear = cur != ""
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
+			Buffer:   buf,
+			Style:    text.Style{Size: 14},
+			OnChange: func(s string) { changes = append(changes, s) },
+		}).Size(ui.Px(180), ui.Px(32)).Key()
+	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// SetTextSilent updates buffer & bound state without undo or OnChange.
+	buf.SetTextSilent("synced")
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != "synced" || !parentShownClear || buf.CanUndo() || len(changes) != 0 {
+		t.Fatalf("SetTextSilent: val=%q clear=%v canUndo=%v changes=%v", val.Peek(), parentShownClear, buf.CanUndo(), changes)
+	}
+
+	// External val.Set updates buffer silently without undo or OnChange.
+	val.Set("ext2")
+	tv.StepFrame(16 * time.Millisecond)
+	if buf.Text() != "ext2" || buf.CanUndo() || len(changes) != 0 {
+		t.Fatalf("external val.Set: buf=%q canUndo=%v changes=%v", buf.Text(), buf.CanUndo(), changes)
+	}
+
+	// User typing and clearing fires OnChange reliably and updates parent scope.
+	tv.View.Focus(fieldKey)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "!"})
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != "ext2!" || len(changes) != 1 || changes[0] != "ext2!" {
+		t.Fatalf("after typing: val=%q changes=%v", val.Peek(), changes)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyBackspace})
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != "" || parentShownClear || len(changes) != 2 || changes[1] != "" {
+		t.Fatalf("after clearing: val=%q clear=%v changes=%v", val.Peek(), parentShownClear, changes)
+	}
+}
