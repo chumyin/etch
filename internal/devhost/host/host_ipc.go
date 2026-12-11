@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"strings"
 	"time"
@@ -149,9 +150,9 @@ func (h *Host) serveClient(cc *clientConn) {
 					}
 				})
 			}
-		case proto.MsgClipboardReq:
-			if req, err := proto.DecodeJSON[proto.ClipboardReq](payload); err == nil {
-				h.handleClipboardReq(cc, req)
+		case proto.MsgHostRPCReq:
+			if req, err := proto.DecodeJSON[proto.HostRPCReq](payload); err == nil {
+				h.handleHostRPC(cc, req)
 			}
 		case proto.MsgSyncReply:
 			if sr, err := proto.DecodeSyncReply(payload); err == nil {
@@ -207,6 +208,9 @@ func (h *Host) handleHello(cc *clientConn) error {
 			out.Displays = disps
 			if len(disps) > 0 && disps[0].ScaleFactor > 0 {
 				out.Scale = disps[0].ScaleFactor
+			}
+			if sp, ok := h.cfg.Backend.(driver.SpellingProvider); ok && sp.Spelling() != nil {
+				out.Spelling = true
 			}
 		}
 		return out
@@ -609,29 +613,14 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 			}
 		case proto.SurfOpStartDataDrag:
 			if op.Drag != nil {
-				items := make([]transfer.Item, 0, len(op.Drag.Items))
-				for _, wi := range op.Drag.Items {
-					reps := make([]transfer.Representation, 0, len(wi.Formats))
-					for fk, data := range wi.Formats {
-						reps = append(reps, transfer.Bytes(fk, data))
-					}
-					items = append(items, transfer.NewItem(reps...))
-				}
 				winID := op.WinID
 				if winID == 0 {
 					winID = 1
 				}
 				surf.StartDataDrag(driver.DragRequest{
-					Data:       transfer.New(items...),
-					Operations: op.Drag.Operations,
-					Session:    op.Drag.Session,
-					X:          op.Drag.X,
-					Y:          op.Drag.Y,
-					Preview:    op.Drag.Preview,
-					Width:      op.Drag.Width,
-					Height:     op.Drag.Height,
-					HotX:       op.Drag.HotX,
-					HotY:       op.Drag.HotY,
+					Data: wireToTransfer(op.Drag.Items), Operations: op.Drag.Operations, Session: op.Drag.Session,
+					X: op.Drag.X, Y: op.Drag.Y, Preview: op.Drag.Preview,
+					Width: op.Drag.Width, Height: op.Drag.Height, HotX: op.Drag.HotX, HotY: op.Drag.HotY,
 					Done: func(res transfer.Result) {
 						errText := ""
 						if res.Err != nil {
@@ -639,13 +628,8 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 						}
 						if c := h.activeClient(); c != nil {
 							_ = c.sendJSON(proto.MsgDragDone, proto.DragDone{
-								WinID:     winID,
-								Operation: res.Operation,
-								Canceled:  res.Canceled,
-								Escaped:   res.Escaped,
-								PointX:    res.Point.X,
-								PointY:    res.Point.Y,
-								Err:       errText,
+								WinID: winID, Operation: res.Operation, Canceled: res.Canceled, Escaped: res.Escaped,
+								PointX: res.Point.X, PointY: res.Point.Y, Err: errText,
 							})
 						}
 					},
@@ -657,77 +641,287 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 	})
 }
 
-func (h *Host) handleClipboardReq(cc *clientConn, req proto.ClipboardReq) {
+func setRPCErr(rep *proto.HostRPCReply, err error) {
+	if err == nil {
+		return
+	}
+	rep.Err = err.Error()
+	if errors.Is(err, driver.ErrUnsupported) {
+		rep.Unsupported = true
+	}
+}
+
+func rawJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+func transferToWire(data transfer.Data) []proto.DragItemWire {
+	var out []proto.DragItemWire
+	for _, it := range data.Items() {
+		fmap := make(map[transfer.Format][]byte)
+		for _, f := range it.Formats() {
+			if raw, err := it.Read(f); err == nil {
+				fmap[f] = raw
+			}
+		}
+		out = append(out, proto.DragItemWire{Formats: fmap})
+	}
+	return out
+}
+
+func wireToTransfer(wire []proto.DragItemWire) transfer.Data {
+	items := make([]transfer.Item, 0, len(wire))
+	for _, wi := range wire {
+		reps := make([]transfer.Representation, 0, len(wi.Formats))
+		for fk, raw := range wi.Formats {
+			reps = append(reps, transfer.Bytes(fk, raw))
+		}
+		items = append(items, transfer.NewItem(reps...))
+	}
+	return transfer.New(items...)
+}
+
+func (h *Host) handleClipboardSubRPC(b driver.Backend, req proto.HostRPCReq, rep *proto.HostRPCReply) {
+	cb := b.Clipboard()
+	if cb == nil {
+		rep.Err = "clipboard unavailable"
+		return
+	}
+	switch req.Op {
+	case "clip.read_text":
+		rep.Text = cb.ReadText()
+	case "clip.write_text":
+		cb.WriteText(req.Text)
+	case "clip.read_html":
+		rep.Text = cb.ReadHTML()
+	case "clip.write_html":
+		cb.WriteHTML(req.Text)
+	case "clip.read_image":
+		rep.Bytes = cb.ReadImage()
+	case "clip.write_image":
+		setRPCErr(rep, cb.WriteImage(req.Bytes))
+	case "clip.clear":
+		cb.Clear()
+	case "clip.available_formats":
+		rep.Strings = cb.AvailableFormats()
+	case "clip.transfer_formats":
+		rep.Data = rawJSON(cb.Formats())
+	case "clip.flush":
+		setRPCErr(rep, cb.Flush())
+	case "clip.close":
+		cb.Close()
+	case "clip.read_data":
+		var fmts []transfer.Format
+		_ = json.Unmarshal(req.Arg, &fmts)
+		if data, err := cb.ReadData(fmts); err != nil {
+			setRPCErr(rep, err)
+		} else {
+			rep.Data = rawJSON(transferToWire(data))
+		}
+	case "clip.write_data":
+		var wire []proto.DragItemWire
+		_ = json.Unmarshal(req.Arg, &wire)
+		setRPCErr(rep, cb.WriteData(wireToTransfer(wire), req.Bool, nil))
+	}
+}
+
+func (h *Host) handleHostRPC(cc *clientConn, req proto.HostRPCReq) {
 	h.postMain(func() {
-		rep := proto.ClipboardReply{ReqID: req.ReqID}
-		if h.cfg.Backend == nil {
-			rep.Err = "clipboard unavailable"
-			_ = cc.sendJSON(proto.MsgClipboardReply, rep)
+		rep := proto.HostRPCReply{ReqID: req.ReqID}
+		b := h.cfg.Backend
+		if b == nil {
+			rep.Err, rep.Unsupported = "host backend unavailable", true
+			_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
 			return
 		}
-		cb := h.cfg.Backend.Clipboard()
-		if cb == nil {
-			rep.Err = "clipboard unavailable"
-			_ = cc.sendJSON(proto.MsgClipboardReply, rep)
-			return
+		var pw driver.Window
+		if req.WinID != 0 {
+			pw = h.wins[req.WinID]
 		}
 		switch req.Op {
-		case "read_text":
-			rep.Text = cb.ReadText()
-		case "write_text":
-			cb.WriteText(req.Text)
-		case "read_html":
-			rep.Text = cb.ReadHTML()
-		case "write_html":
-			cb.WriteHTML(req.Text)
-		case "read_image":
-			rep.Bytes = cb.ReadImage()
-		case "write_image":
-			if err := cb.WriteImage(req.Bytes); err != nil {
-				rep.Err = err.Error()
+		case "theme.set_source":
+			b.Theme().SetSource(req.Text)
+			rep.Bool = b.Theme().IsDark()
+		case "def.show":
+			if pw == nil && req.WinID <= 1 {
+				pw = h.primaryWindowOnMain()
 			}
-		case "clear":
-			cb.Clear()
-		case "available_formats":
-			rep.Formats = cb.AvailableFormats()
-		case "transfer_formats":
-			rep.TransferFormats = cb.Formats()
-		case "flush":
-			if err := cb.Flush(); err != nil {
-				rep.Err = err.Error()
-			}
-		case "close":
-			cb.Close()
-		case "read_data":
-			data, err := cb.ReadData(req.Formats)
-			if err != nil {
-				rep.Err = err.Error()
-				break
-			}
-			for _, it := range data.Items() {
-				fmap := make(map[transfer.Format][]byte)
-				for _, f := range it.Formats() {
-					if b, rerr := it.Read(f); rerr == nil {
-						fmap[f] = b
-					}
+			if pw != nil {
+				if ds, ok := pw.Surface().(driver.DefinitionSurface); ok {
+					var f driver.DefinitionFont
+					_ = json.Unmarshal(req.Arg, &f)
+					rep.Bool = ds.ShowDefinition(req.Text, req.X, req.Y, f)
 				}
-				rep.Items = append(rep.Items, proto.DragItemWire{Formats: fmap})
 			}
-		case "write_data":
-			items := make([]transfer.Item, 0, len(req.Items))
-			for _, wi := range req.Items {
-				reps := make([]transfer.Representation, 0, len(wi.Formats))
-				for fk, data := range wi.Formats {
-					reps = append(reps, transfer.Bytes(fk, data))
-				}
-				items = append(items, transfer.NewItem(reps...))
-			}
-			if err := cb.WriteData(transfer.New(items...), req.Concealed, nil); err != nil {
-				rep.Err = err.Error()
+		case "dialog.open":
+			var o driver.OpenDialogOptions
+			_ = json.Unmarshal(req.Arg, &o)
+			b.Dialogs().ShowOpenDialog(pw, &o, func(paths []string, err error) {
+				rep.Strings = paths
+				setRPCErr(&rep, err)
+				_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
+			})
+			return
+		case "dialog.save":
+			var o driver.SaveDialogOptions
+			_ = json.Unmarshal(req.Arg, &o)
+			b.Dialogs().ShowSaveDialog(pw, &o, func(path string, err error) {
+				rep.Text = path
+				setRPCErr(&rep, err)
+				_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
+			})
+			return
+		case "dialog.message":
+			var o driver.MessageBoxOptions
+			_ = json.Unmarshal(req.Arg, &o)
+			b.Dialogs().ShowMessageBox(pw, &o, func(res driver.MessageBoxResult, err error) {
+				rep.Data = rawJSON(res)
+				setRPCErr(&rep, err)
+				_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
+			})
+			return
+		case "shell.open_external":
+			setRPCErr(&rep, b.Shell().OpenExternal(req.Text))
+		case "shell.open_path":
+			setRPCErr(&rep, b.Shell().OpenPath(req.Text))
+		case "shell.show_in_folder":
+			b.Shell().ShowItemInFolder(req.Text)
+		case "shell.trash":
+			setRPCErr(&rep, b.Shell().TrashItem(req.Text))
+		case "shell.trash_result":
+			var err error
+			rep.Text, err = b.Shell().TrashItemResult(req.Text)
+			setRPCErr(&rep, err)
+		case "shell.preview":
+			setRPCErr(&rep, b.Shell().PreviewItem(req.Text))
+		case "shell.beep":
+			b.Shell().Beep()
+		case "shell.file_icon":
+			var err error
+			rep.Bytes, err = b.Shell().FileIcon(req.Text, req.Int)
+			setRPCErr(&rep, err)
+		case "shell.type_icon":
+			var err error
+			rep.Bytes, err = b.Shell().TypeIcon(req.Text, req.Int)
+			setRPCErr(&rep, err)
+		case "shell.open_app":
+			setRPCErr(&rep, b.Shell().OpenApplication(req.Text))
+		case "shell.default_app":
+			app, err := b.Shell().DefaultApp(req.Text)
+			rep.Data = rawJSON(app)
+			setRPCErr(&rep, err)
+		case "app.set_policy":
+			b.App().SetActivationPolicy(req.Text)
+		case "app.activate":
+			b.App().Activate()
+		case "app.allow_fg":
+			b.App().AllowForeground()
+		case "app.hide":
+			b.App().Hide()
+		case "app.unhide":
+			b.App().Unhide()
+		case "app.is_hidden":
+			rep.Bool = b.App().IsHidden()
+		case "app.is_active":
+			rep.Bool = b.App().IsActive()
+		case "app.set_badge":
+			b.App().SetBadge(req.Text)
+		case "app.badge":
+			rep.Text = b.App().Badge()
+		case "app.bounce":
+			rep.Int = b.App().Bounce(req.Bool)
+		case "app.cancel_bounce":
+			b.App().CancelBounce(req.Int)
+		case "app.set_dock_icon":
+			setRPCErr(&rep, b.App().SetDockIcon(req.Bytes))
+		case "app.set_dock_menu":
+			var m *driver.Menu
+			_ = json.Unmarshal(req.Arg, &m)
+			b.App().SetDockMenu(m)
+		case "app.show_about":
+			var o driver.AboutPanelOptions
+			_ = json.Unmarshal(req.Arg, &o)
+			b.App().ShowAboutPanel(o)
+		case "app.pref_langs":
+			rep.Strings = b.App().PreferredLanguages()
+		case "app.region":
+			rep.Data = rawJSON(b.App().Region())
+		case "app.saved_locale":
+			rep.Text, rep.Bool = b.App().SavedLocale()
+		case "app.save_locale":
+			rep.Bool = b.App().SaveLocale(req.Text)
+		case "app.set_langs":
+			b.App().SetLanguages(req.Strings, req.Bool)
+		case "app.reg_scheme":
+			setRPCErr(&rep, b.App().RegisterURLScheme(req.Text, req.Text2, req.Text3))
+		case "app.unreg_scheme":
+			setRPCErr(&rep, b.App().UnregisterURLScheme(req.Text, req.Text2, req.Text3))
+		case "app.is_scheme":
+			rep.Bool = b.App().IsURLSchemeRegistered(req.Text, req.Text2, req.Text3)
+		case "app.set_login":
+			setRPCErr(&rep, b.App().SetOpenAtLogin(req.Bool, req.Text, req.Text2, req.Text3))
+		case "app.open_login":
+			rep.Bool = b.App().OpenAtLogin(req.Text, req.Text2, req.Text3)
+		case "app.opened_login":
+			rep.Bool = b.App().OpenedAtLogin()
+		case "app.package":
+			info, ok := b.App().Package()
+			rep.Bool, rep.Data = ok, rawJSON(info)
+		case "app.add_recent":
+			setRPCErr(&rep, b.App().AddRecentDocument(req.Text))
+		case "app.clear_recent":
+			setRPCErr(&rep, b.App().ClearRecentDocuments())
+		case "app.set_jumplist":
+			var jl driver.JumpList
+			_ = json.Unmarshal(req.Arg, &jl)
+			setRPCErr(&rep, b.App().SetJumpList(jl))
+		default:
+			if strings.HasPrefix(req.Op, "clip.") {
+				h.handleClipboardSubRPC(b, req, &rep)
+			} else if strings.HasPrefix(req.Op, "spell.") {
+				h.handleSpellingRPC(cc, b, req, rep)
+				return
 			}
 		}
-		_ = cc.sendJSON(proto.MsgClipboardReply, rep)
+		_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
 	})
+}
+
+func (h *Host) handleSpellingRPC(cc *clientConn, b driver.Backend, req proto.HostRPCReq, rep proto.HostRPCReply) bool {
+	spProv, ok := b.(driver.SpellingProvider)
+	var sp driver.Spelling
+	if ok {
+		sp = spProv.Spelling()
+	}
+	if sp == nil {
+		rep.Unsupported = true
+		_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
+		return true
+	}
+	switch req.Op {
+	case "spell.check":
+		rep.Data = rawJSON(sp.CheckText(req.Text, req.Bool))
+	case "spell.guesses":
+		rep.Strings = sp.Guesses(req.Text, req.Int, req.Int2)
+	case "spell.correction":
+		rep.Text = sp.Correction(req.Text, req.Int, req.Int2)
+	case "spell.learn":
+		sp.LearnWord(req.Text)
+	case "spell.unlearn":
+		sp.UnlearnWord(req.Text)
+	case "spell.has_learned":
+		rep.Bool = sp.HasLearnedWord(req.Text)
+	case "spell.auto_correct":
+		rep.Bool = sp.CorrectsAutomatically()
+	case "spell.predicts_inline":
+		rep.Bool = sp.PredictsInline()
+	case "spell.predict":
+		sp.Predict(req.Text, req.Int, func(s string) {
+			rep.Text = s
+			_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
+		})
+		return true
+	}
+	_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
+	return true
 }
 
 func (h *Host) allocSyncWaiter() (uint64, chan proto.SyncReply) {
@@ -781,6 +975,39 @@ func (h *Host) forwardWindowEvent(winID uint32, kind proto.WindowEventKind) {
 	})
 }
 
+func (h *Host) forwardWindowEventSync(winID uint32, kind proto.WindowEventKind, defaultVal bool) bool {
+	c := h.activeClient()
+	if c == nil {
+		return defaultVal
+	}
+	var m proto.WindowMetrics
+	if w := h.wins[winID]; w != nil {
+		m = snapshotMetrics(w, nil)
+	}
+	reqID, waitCh := h.allocSyncWaiter()
+	if err := c.sendJSON(proto.MsgWindowEvent, proto.WindowEvent{
+		WinID: winID, ReqID: reqID, Kind: kind, Metrics: m,
+	}); err != nil {
+		h.dropSyncWaiter(reqID)
+		return defaultVal
+	}
+	t := time.NewTimer(500 * time.Millisecond)
+	defer t.Stop()
+	select {
+	case rep, ok := <-waitCh:
+		if !ok {
+			return defaultVal
+		}
+		return rep.Bool
+	case <-h.quitCh:
+		h.dropSyncWaiter(reqID)
+		return defaultVal
+	case <-t.C:
+		h.dropSyncWaiter(reqID)
+		return defaultVal
+	}
+}
+
 func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.EventOutcome {
 	c := h.activeClient()
 	if c == nil {
@@ -803,7 +1030,7 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		}
 	}
 
-	needSync := ev.Kind == driver.DataDragOver || ev.Kind == driver.DataDrop || ev.Kind == driver.FileDragOver || ev.Kind == driver.FileDrop
+	needSync := ev.Kind == driver.DataDragOver || ev.Kind == driver.DataDrop || ev.Kind == driver.FileDragOver || ev.Kind == driver.FileDrop || ev.Kind == driver.SurfaceCommandEnabled
 	var reqID uint64
 	var waitCh chan proto.SyncReply
 	if needSync {
@@ -816,15 +1043,7 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		Event: ev,
 	}
 	if ev.Drag != nil && len(ev.Drag.Data.Items()) > 0 {
-		for _, it := range ev.Drag.Data.Items() {
-			fmap := make(map[transfer.Format][]byte)
-			for _, f := range it.Formats() {
-				if b, err := it.Read(f); err == nil {
-					fmap[f] = b
-				}
-			}
-			msg.DragItems = append(msg.DragItems, proto.DragItemWire{Formats: fmap})
-		}
+		msg.DragItems = transferToWire(ev.Drag.Data)
 	}
 	raw := proto.AppendSurfaceEvent(nil, msg)
 	if err := c.sendMsg(proto.MsgSurfaceEvent, raw); err != nil {
@@ -918,8 +1137,7 @@ type hostWindowHandler struct {
 }
 
 func (wh *hostWindowHandler) ShouldClose() bool {
-	wh.h.forwardWindowEvent(wh.winID, proto.WinEvShouldClose)
-	return true
+	return wh.h.forwardWindowEventSync(wh.winID, proto.WinEvShouldClose, true)
 }
 func (wh *hostWindowHandler) Closed() {
 	if wh.winID == 1 {

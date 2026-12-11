@@ -68,8 +68,8 @@ const (
 	MsgDevCmd
 	MsgDevReply
 	MsgAppEvent
-	MsgClipboardReq
-	MsgClipboardReply
+	MsgHostRPCReq
+	MsgHostRPCReply
 )
 
 // Listen opens a local IPC listener for addr (Unix socket path on Unix, TCP on Windows or tcp://).
@@ -313,6 +313,7 @@ type HelloAck struct {
 	SHMPath     string             `json:"shm_path,omitempty"`
 	SHMSlotSize int                `json:"shm_slot_size,omitempty"`
 	HostMonoNS  int64              `json:"host_mono_ns,omitempty"`
+	Spelling    bool               `json:"spelling,omitempty"`
 }
 
 // AppEventMsg forwards host driver.AppHandler lifecycle and desktop events to Process B.
@@ -329,26 +330,35 @@ type AppEventMsg struct {
 	Scale    float64              `json:"scale,omitempty"`
 }
 
-// ClipboardReq forwards Process B driver.Clipboard calls to Process A's native clipboard.
-type ClipboardReq struct {
-	ReqID     uint64            `json:"req_id"`
-	Op        string            `json:"op"`
-	Text      string            `json:"text,omitempty"`
-	Bytes     []byte            `json:"bytes,omitempty"`
-	Formats   []transfer.Format `json:"formats,omitempty"`
-	Concealed bool              `json:"concealed,omitempty"`
-	Items     []DragItemWire    `json:"items,omitempty"`
+// HostRPCReq forwards Process B Clipboard/Dialogs/Shell/App/Theme/Definition/Spelling calls to Process A.
+type HostRPCReq struct {
+	ReqID   uint64          `json:"req_id"`
+	WinID   uint32          `json:"win_id,omitempty"`
+	Op      string          `json:"op"`
+	Text    string          `json:"text,omitempty"`
+	Text2   string          `json:"text2,omitempty"`
+	Text3   string          `json:"text3,omitempty"`
+	Bool    bool            `json:"bool,omitempty"`
+	Int     int             `json:"int,omitempty"`
+	Int2    int             `json:"int2,omitempty"`
+	X       float64         `json:"x,omitempty"`
+	Y       float64         `json:"y,omitempty"`
+	Strings []string        `json:"strings,omitempty"`
+	Bytes   []byte          `json:"bytes,omitempty"`
+	Arg     json.RawMessage `json:"arg,omitempty"`
 }
 
-// ClipboardReply returns the Process A native clipboard result for ReqID.
-type ClipboardReply struct {
-	ReqID           uint64            `json:"req_id"`
-	Text            string            `json:"text,omitempty"`
-	Bytes           []byte            `json:"bytes,omitempty"`
-	Formats         []string          `json:"formats,omitempty"`
-	TransferFormats []transfer.Format `json:"transfer_formats,omitempty"`
-	Items           []DragItemWire    `json:"items,omitempty"`
-	Err             string            `json:"err,omitempty"`
+// HostRPCReply returns the Process A result for HostRPCReq.ReqID.
+type HostRPCReply struct {
+	ReqID       uint64          `json:"req_id"`
+	Text        string          `json:"text,omitempty"`
+	Bool        bool            `json:"bool,omitempty"`
+	Int         int             `json:"int,omitempty"`
+	Strings     []string        `json:"strings,omitempty"`
+	Bytes       []byte          `json:"bytes,omitempty"`
+	Data        json.RawMessage `json:"data,omitempty"`
+	Err         string          `json:"err,omitempty"`
+	Unsupported bool            `json:"unsupported,omitempty"`
 }
 
 type FlyoutWire struct {

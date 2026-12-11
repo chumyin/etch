@@ -283,9 +283,8 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, appV
 			Label:  "DevTools Canvas Inspector",
 			TestID: "dev-picker-canvas",
 		})
-	if !pickerActive {
-		canvasBox = canvasBox.PassThrough()
-	} else {
+	canvasBox = canvasBox.PassThrough()
+	if pickerActive {
 		canvasBox = canvasBox.Cursor(input.CursorCrosshair)
 	}
 	canvasBox.Draw(func(cv *ui.Canvas, _ geom.RectF) {

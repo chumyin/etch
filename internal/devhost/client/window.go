@@ -442,28 +442,10 @@ func (w *remoteWindow) StartDataDrag(req driver.DragRequest) {
 	}
 	w.mu.Unlock()
 
-	items := req.Data.Items()
-	wireItems := make([]proto.DragItemWire, 0, len(items))
-	for _, it := range items {
-		fmap := make(map[transfer.Format][]byte)
-		for _, f := range it.Formats() {
-			if b, err := it.Read(f); err == nil {
-				fmap[f] = b
-			}
-		}
-		wireItems = append(wireItems, proto.DragItemWire{Formats: fmap})
-	}
 	wire := &proto.DragStartWire{
-		Session:    req.Session,
-		Operations: req.Operations,
-		X:          req.X,
-		Y:          req.Y,
-		Width:      req.Width,
-		Height:     req.Height,
-		HotX:       req.HotX,
-		HotY:       req.HotY,
-		Preview:    req.Preview,
-		Items:      wireItems,
+		Session: req.Session, Operations: req.Operations,
+		X: req.X, Y: req.Y, Width: req.Width, Height: req.Height, HotX: req.HotX, HotY: req.HotY,
+		Preview: req.Preview, Items: transferToWire(req.Data),
 	}
 	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpStartDataDrag, Drag: wire})
 }
@@ -482,6 +464,9 @@ func (w *remoteWindow) applyMetrics(m proto.WindowMetrics) {
 func (w *remoteWindow) handleWindowEvent(ev proto.WindowEvent) {
 	w.applyMetrics(ev.Metrics)
 	if w.h == nil {
+		if ev.ReqID != 0 && w.b != nil {
+			_ = w.b.writeSyncReply(proto.SyncReply{ReqID: ev.ReqID, Bool: true})
+		}
 		return
 	}
 	switch ev.Kind {

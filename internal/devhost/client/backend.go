@@ -62,9 +62,10 @@ type Backend struct {
 	stateMu      sync.Mutex
 	nextStateReq uint64
 	stateWait    map[uint64]chan proto.StateReply
-	clipMu       sync.Mutex
-	nextClipReq  uint64
-	clipWait     map[uint64]chan proto.ClipboardReply
+	rpcMu        sync.Mutex
+	nextRPCReq   uint64
+	rpcWait      map[uint64]chan proto.HostRPCReply
+	rpcAsync     map[uint64]asyncRPCWaiter
 
 	frameMu      sync.Mutex
 	frameScratch []byte
@@ -99,7 +100,8 @@ func NewBackend(addr string) *Backend {
 		wins:         make(map[uint32]*remoteWindow),
 		pendingWait:  make(map[proto.MsgKind]chan rpcResult),
 		stateWait:    make(map[uint64]chan proto.StateReply),
-		clipWait:     make(map[uint64]chan proto.ClipboardReply),
+		rpcWait:      make(map[uint64]chan proto.HostRPCReply),
+		rpcAsync:     make(map[uint64]asyncRPCWaiter),
 		frameAckWait: make(map[uint64]chan proto.FrameAck),
 		signalCh:     make(chan struct{}, 1),
 		wakeCh:       make(chan struct{}, 1),
@@ -480,12 +482,7 @@ func (b *Backend) readLoop() {
 		}
 		b.stateMu.Unlock()
 
-		b.clipMu.Lock()
-		for id, ch := range b.clipWait {
-			delete(b.clipWait, id)
-			close(ch)
-		}
-		b.clipMu.Unlock()
+		b.failPendingRPCs()
 
 		b.shmSlotMu.Lock()
 		b.shmSlotSeq = [2]uint64{}
@@ -556,15 +553,9 @@ func (b *Backend) readLoop() {
 					ch <- ack
 				}
 			}
-		case proto.MsgClipboardReply:
-			if rep, err := proto.DecodeJSON[proto.ClipboardReply](payload); err == nil {
-				b.clipMu.Lock()
-				ch := b.clipWait[rep.ReqID]
-				delete(b.clipWait, rep.ReqID)
-				b.clipMu.Unlock()
-				if ch != nil {
-					ch <- rep
-				}
+		case proto.MsgHostRPCReply:
+			if !b.deliverHostRPCReply(payload) {
+				return
 			}
 		case proto.MsgQuit:
 			b.quitOnce.Do(func() {
@@ -699,6 +690,8 @@ func (b *Backend) handleIncoming(msg incomingMsg) {
 			return
 		}
 		b.handleAppEvent(ae)
+	case proto.MsgHostRPCReply:
+		b.dispatchAsyncHostRPCReply(msg.payload)
 	}
 }
 
@@ -783,8 +776,14 @@ func (remoteScreen) CursorPoint() driver.Point { return driver.Point{} }
 
 type remoteTheme struct{ b *Backend }
 
-func (t remoteTheme) IsDark() bool                      { return t.b.snapshotAck().Dark }
-func (remoteTheme) SetSource(string)                    {}
+func (t remoteTheme) IsDark() bool { return t.b.snapshotAck().Dark }
+func (t remoteTheme) SetSource(source string) {
+	if rep, err := t.b.callRPC(proto.HostRPCReq{Op: "theme.set_source", Text: source}); err == nil {
+		t.b.ackMu.Lock()
+		t.b.ack.Dark = rep.Bool
+		t.b.ackMu.Unlock()
+	}
+}
 func (remoteTheme) UIFont() string                      { return "" }
 func (remoteTheme) FontRendering() driver.FontRendering { return driver.FontRendering{} }
 func (t remoteTheme) Preferences() driver.Preferences   { return t.b.snapshotAck().Prefs }
