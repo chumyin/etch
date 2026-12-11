@@ -310,8 +310,9 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 	t.Logf("EKESTI_LOC: scene=%d gpu=%d metal=%d vulkan=%d d3d12=%d sw=%d rt!probe=%d ui_root=%d ui_all=%d | CoreSlice=%d (cut=%.2f%% vs 110040) | DevHost=%d DevTools=%d",
 		locScene, locGPU, locMetal, locVulkan, locD3D12, locSW, locRT, locUIRoot, locUIAll, coreSlice, cutPct, locDevHost, locDevTools)
 
-	// Post-ADR-022 tight LOC guardrails (reflecting Vulkan TBDR local_read, I420,
-	// PoolSync, Software DirtyRects, Euler-Tour ui/focus.go, and Fenwick ui/for.go).
+	// Post-ADR-022 A-D unification tight LOC guardrails (DirtyRects + SceneUploadTracker
+	// lifted to gfx/gpu, FrameSnapshot retired from Encoder, block-cached ui/focus.go,
+	// unified 2-axis ui/for.go + ui/layout*).
 	checks := []struct {
 		name string
 		got  int
@@ -319,15 +320,15 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 	}{
 		{"gfx/paint", locPaint, 0},
 		{"gfx/scene", locScene, 3000},
-		{"gfx/gpu", locGPU, 3650},
-		{"internal/gpu/metal", locMetal, 4550},
-		{"internal/gpu/vulkan", locVulkan, 5700},
-		{"internal/gpu/d3d12", locD3D12, 5300},
-		{"internal/gpu/software", locSW, 2650},
-		{"rt(!probe)", locRT, 11800},
-		{"ui(root)", locUIRoot, 23900},
-		{"ui(all)", locUIAll, 26350},
-		{"CoreEngineSlice", coreSlice, 60200},
+		{"gfx/gpu", locGPU, 3850},
+		{"internal/gpu/metal", locMetal, 4300},
+		{"internal/gpu/vulkan", locVulkan, 5450},
+		{"internal/gpu/d3d12", locD3D12, 5200},
+		{"internal/gpu/software", locSW, 2550},
+		{"rt(!probe)", locRT, 11250},
+		{"ui(root)", locUIRoot, 23100},
+		{"ui(all)", locUIAll, 25550},
+		{"CoreEngineSlice", coreSlice, 58000},
 		{"internal/devhost", locDevHost, 24500},
 	}
 	for _, c := range checks {
