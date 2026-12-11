@@ -147,45 +147,57 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 
 	switch hdr.Kind {
 	case nodeWrap:
-		var lineW, lineH, wrapMaxW, wrapTotH float32
-		lineCnt, lineCount := 0, 0
+		type wrapMItem struct {
+			id                      NodeID
+			w, h, base, flexW, maxW float32
+		}
+		var itemBuf [8]wrapMItem
+		items := itemBuf[:0]
 		allIndepW, allIndepH := true, true
 		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
-			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
-			allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
-			if firstBase < 0 && cb > 0 {
-				firstBase = insets.Top + cb
-			}
-			addW := cw
-			if lineCnt > 0 {
-				addW += gapCol
-			}
-			if lineCnt > 0 && lineW+addW > innerAvailW+1e-4 {
-				wrapMaxW = max(wrapMaxW, lineW)
-				if wrapTotH > 0 {
-					wrapTotH += gapRow
+			if cst := v.sty(ch); cst.W.Kind == SizeFill && innerAvailW < 1e8 {
+				cMinW, cMaxW := float32(0), float32(math.MaxFloat32)
+				if hasSizeLimits(cst) {
+					cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerAvailW, innerAvailH)
 				}
-				wrapTotH += lineH
-				lineW, lineH, lineCnt = cw, chSz, 1
-				lineCount++
+				items = append(items, wrapMItem{id: ch, w: min(max(0, cMinW), cMaxW), flexW: max(cst.W.Val, 1), maxW: cMaxW})
+				allIndepW, allIndepH = false, false
 			} else {
-				lineW += addW
-				lineH = max(lineH, chSz)
-				lineCnt++
-				if lineCount == 0 {
-					lineCount = 1
-				}
+				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
+				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
+				items = append(items, wrapMItem{id: ch, w: cw, h: chSz, base: cb})
 			}
 		}
-		if lineCnt > 0 {
+		var wrapMaxW, wrapTotH float32
+		lineCount := 0
+		for start := 0; start < len(items); {
+			lineW, end, totalFlex := items[start].w, start+1, items[start].flexW
+			for end < len(items) && lineW+gapCol+items[end].w <= innerAvailW+1e-4 {
+				lineW, totalFlex, end = lineW+gapCol+items[end].w, totalFlex+items[end].flexW, end+1
+			}
+			rem := max(innerAvailW-lineW, 0)
+			var lineH float32
+			for i := start; i < end; i++ {
+				if it := &items[i]; it.flexW > 0 {
+					if totalFlex > 0 && rem > 0 {
+						next := min(it.w+rem*(it.flexW/totalFlex), it.maxW)
+						lineW, it.w = lineW+(next-it.w), next
+					}
+					_, it.h, it.base, _, _ = v.measureNodeIndep(it.id, it.w, innerAvailH, true, false, rtl)
+				}
+				if firstBase < 0 && items[i].base > 0 {
+					firstBase = insets.Top + items[i].base
+				}
+				lineH = max(lineH, items[i].h)
+			}
 			wrapMaxW = max(wrapMaxW, lineW)
-			if wrapTotH > 0 {
+			if lineCount > 0 {
 				wrapTotH += gapRow
 			}
-			wrapTotH += lineH
+			wrapTotH, lineCount, start = wrapTotH+lineH, lineCount+1, end
 		}
 		if w < 0 {
 			w = wrapMaxW + insets.Left + insets.Right
@@ -194,8 +206,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			h = wrapTotH + insets.Top + insets.Bottom
 		}
 		if !wFixedOwn {
-			fitW = lineCount <= 1 && allIndepW && wrapMaxW < innerAvailW-0.5 && w < maxW-0.5
-			indepW = false
+			fitW, indepW = lineCount <= 1 && allIndepW && wrapMaxW < innerAvailW-0.5 && w < maxW-0.5, false
 		}
 		if !hFixedOwn {
 			indepH = indepH && allIndepH && lineCount <= 1 && allIndepW

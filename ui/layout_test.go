@@ -240,5 +240,42 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 	}
 }
 
+func TestLayoutWrapFlexMinWidthSingleAndWrapped(t *testing.T) {
+	run := func(width float32) (labelB, ctrlB geom.RectF) {
+		var lRef, cRef *Ref
+		v := NewView(rt.NewSurface(nil, width, 200, 1), func(c *Ctx) {
+			Col(c).W(Px(width)).Body(func() {
+				Wrap(c).W(Pct(1)).Gap(12).Align(AlignStart, AlignCenter).Body(func() {
+					lRef = UseRef(c)
+					Col(c).Ref(lRef).W(Flex(1)).MinW(Px(180)).MaxW(Pct(1)).Body(func() {
+						Text(c, "A reasonably long setting description that would exceed 400 pixels unconstrained", TextStyle{Size: 13})
+					})
+					cRef = UseRef(c)
+					Box(c).Ref(cRef).Size(Px(44), Px(24))
+				})
+			})
+		}, ViewOptions{DisableTasks: true})
+		v.RebuildFrame()
+		labelB, _ = lRef.Bounds()
+		ctrlB, _ = cRef.Bounds()
+		return labelB, ctrlB
+	}
+
+	// Wide container (560px >= 180 + 12 + 44): stays on one line, flex label fills remaining width (504px), control flush right.
+	wideL, wideC := run(560)
+	if wideC.X < 510 || wideC.Y > wideL.Y+wideL.H {
+		t.Fatalf("wide wrap should stay on 1 line: label=%+v ctrl=%+v", wideL, wideC)
+	}
+	if wideL.W < 495 || wideL.W > 510 {
+		t.Fatalf("wide flex label width = %v, want ~504", wideL.W)
+	}
+
+	// Narrow container (210px < 180 + 12 + 44): wraps control onto second line.
+	narL, narC := run(210)
+	if narC.Y < narL.Y+narL.H+7 {
+		t.Fatalf("narrow wrap should place control on second line: label=%+v ctrl=%+v", narL, narC)
+	}
+}
+
 var _ = geom.RectF{}
 var _ = input.DirtyLayout

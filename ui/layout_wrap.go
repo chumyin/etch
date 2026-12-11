@@ -3,11 +3,8 @@ package ui
 import "math"
 
 type wrapLineItem struct {
-	start     int
-	end       int
-	mainUsed  float32
-	crossSize float32
-	maxBase   float32
+	start, end                 int
+	mainUsed, crossSize, maxBase float32
 }
 
 func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
@@ -27,14 +24,20 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			hasFloat = true
 			continue
 		}
-		var cMinW, cMinH float32
+		var cMinW, cMinH, flexW, mainSz, crossSz float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		if hasSizeLimits(v.sty(ch)) {
+		cst := v.sty(ch)
+		if hasSizeLimits(cst) {
 			cMinW, cMaxW, cMinH, cMaxH, _ = v.sizeLimits(ch, innerW, innerH)
 		}
-		mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
+		if !hugW && cst.W.Kind == SizeFill {
+			flexW, mainSz = max(cst.W.Val, 1), min(max(0, cMinW), cMaxW)
+		} else {
+			mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
+			mainSz, crossSz = min(max(mw, cMinW), cMaxW), min(max(mh, cMinH), cMaxH)
+		}
 		v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{
-			id: ch, mainSize: min(max(mw, cMinW), cMaxW), crossSz: min(max(mh, cMinH), cMaxH),
+			id: ch, mainSize: mainSz, crossSz: crossSz, mainMin: cMinW, mainMax: cMaxW, flexW: flexW,
 		})
 	}
 	items := v.layoutChildScratch[childBase:]
@@ -50,26 +53,31 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 		}
 	}
 
-	lineStart := 0
-	var lineW float32
-	for i := range items {
-		addW := items[i].mainSize
-		if i > lineStart {
-			addW += colGap
+	for start := 0; start < len(items); {
+		lineW, end := items[start].mainSize, start+1
+		for end < len(items) && lineW+colGap+items[end].mainSize <= wrapLimit+1e-4 {
+			lineW, end = lineW+colGap+items[end].mainSize, end+1
 		}
-		if i > lineStart && lineW+addW > wrapLimit+1e-4 {
-			v.layoutLineScratch = append(v.layoutLineScratch, wrapLineItem{start: lineStart, end: i, mainUsed: lineW})
-			lineStart, lineW = i, items[i].mainSize
-		} else {
-			lineW += addW
-		}
+		v.layoutLineScratch = append(v.layoutLineScratch, wrapLineItem{start: start, end: end, mainUsed: lineW})
+		start = end
 	}
-	v.layoutLineScratch = append(v.layoutLineScratch, wrapLineItem{start: lineStart, end: len(items), mainUsed: lineW})
 	lines := v.layoutLineScratch[lineBase:]
 
 	var maxLineW, totalLinesH float32
 	for li := range lines {
 		ln := &lines[li]
+		if !hugW && wrapLimit > ln.mainUsed {
+			var totalFlex float32
+			for i := ln.start; i < ln.end; i++ {
+				totalFlex += items[i].flexW
+			}
+			for i, rem := ln.start, wrapLimit-ln.mainUsed; totalFlex > 0 && i < ln.end; i++ {
+				if it := &items[i]; it.flexW > 0 {
+					next := min(it.mainSize+rem*(it.flexW/totalFlex), it.mainMax)
+					ln.mainUsed, it.mainSize = ln.mainUsed+(next-it.mainSize), next
+				}
+			}
+		}
 		maxLineW = max(maxLineW, ln.mainUsed)
 		var maxBase, maxDesc float32
 		hasBase := false
@@ -79,8 +87,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			it.x, it.y = prevRect[0], prevRect[1]
 			v.layoutNodeAt(it.id, 0, 0, it.mainSize, innerH, true, false, false, rtl)
 			cr := v.box(it.id).Rect
-			it.mainSize, it.crossSz = cr[2], cr[3]
-			it.baseline = v.nodeBaseline(it.id)
+			it.mainSize, it.crossSz, it.baseline = cr[2], cr[3], v.nodeBaseline(it.id)
 			if it.baseline <= 0 {
 				it.baseline = cr[3]
 			}
@@ -90,16 +97,13 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 				ca = v.sty(it.id).AlignSelf
 			}
 			if ca == AlignBaseline {
-				hasBase = true
-				maxBase = max(maxBase, it.baseline)
-				maxDesc = max(maxDesc, it.crossSz-it.baseline)
+				hasBase, maxBase, maxDesc = true, max(maxBase, it.baseline), max(maxDesc, it.crossSz-it.baseline)
 			} else {
 				ln.crossSize = max(ln.crossSize, it.crossSz)
 			}
 		}
 		if hasBase {
-			ln.maxBase = maxBase
-			ln.crossSize = max(ln.crossSize, maxBase+maxDesc)
+			ln.maxBase, ln.crossSize = maxBase, max(ln.crossSize, maxBase+maxDesc)
 		}
 		if li > 0 {
 			totalLinesH += rowGap
