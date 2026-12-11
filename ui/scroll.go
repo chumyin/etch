@@ -16,15 +16,16 @@ type pendingScrollIntoReq struct {
 }
 
 type ScrollState struct {
-	mu                   sync.Mutex
-	v                    *View
-	ch, normCh, progCh   [2]rt.ChannelID
-	axes                 ScrollAxes
-	offset, max          [2]float32
-	contentW, contentH   float32
-	viewportW, viewportH float32
-	pendPos, pendDelta   bool
-	pendP, pendD         [2]float32
+	mu                           sync.Mutex
+	v                            *View
+	ch, normCh, progCh           [2]rt.ChannelID
+	axes                         ScrollAxes
+	offset, max                  [2]float32
+	contentW, contentH           float32
+	viewportW, viewportH         float32
+	pendPos, pendDelta, pendAnim bool
+	pendP, pendD                 [2]float32
+	pendSpec                     SpringSpec
 }
 
 func NewScrollState() *ScrollState       { return &ScrollState{} }
@@ -162,7 +163,7 @@ func (s *ScrollState) ViewportSize() (float32, float32) {
 	return s.viewportW, s.viewportH
 }
 
-func (s *ScrollState) move(x, y float32, delta, animate bool) {
+func (s *ScrollState) move(x, y float32, delta, animate bool, spec SpringSpec) {
 	if s == nil {
 		return
 	}
@@ -172,7 +173,7 @@ func (s *ScrollState) move(x, y float32, delta, animate bool) {
 		if delta {
 			s.pendDelta, s.pendD[0], s.pendD[1] = true, s.pendD[0]+x, s.pendD[1]+y
 		} else {
-			s.pendPos, s.pendP = true, [2]float32{max(x, 0), max(y, 0)}
+			s.pendPos, s.pendAnim, s.pendP, s.pendSpec = true, animate, [2]float32{max(x, 0), max(y, 0)}, spec
 		}
 		return
 	}
@@ -191,10 +192,7 @@ func (s *ScrollState) move(x, y float32, delta, animate bool) {
 			s.offset[a] = cXY[a]
 			if s.v.surf != nil && !s.v.detached.Load() && s.ch[a].Valid() {
 				if animate {
-					s.v.surf.AnimateChannel(s.ch[a], cXY[a], rt.AnimSpec{
-						Kind:   rt.ChanSpring,
-						Spring: motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1},
-					})
+					s.v.surf.AnimateChannel(s.ch[a], cXY[a], rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec})
 				} else {
 					s.v.surf.SetChannel(s.ch[a], cXY[a])
 				}
@@ -205,9 +203,15 @@ func (s *ScrollState) move(x, y float32, delta, animate bool) {
 		s.v.markLayoutDirty()
 	}
 }
-func (s *ScrollState) ScrollTo(x, y float32)   { s.move(x, y, false, false) }
-func (s *ScrollState) AnimateTo(x, y float32)  { s.move(x, y, false, true) }
-func (s *ScrollState) ScrollBy(dx, dy float32) { s.move(dx, dy, true, false) }
+func (s *ScrollState) ScrollTo(x, y float32) { s.move(x, y, false, false, SpringSpec{}) }
+func (s *ScrollState) AnimateTo(x, y float32, opts ...SpringSpec) {
+	var sp SpringSpec
+	if len(opts) > 0 {
+		sp = opts[0]
+	}
+	s.move(x, y, false, true, sp)
+}
+func (s *ScrollState) ScrollBy(dx, dy float32) { s.move(dx, dy, true, false, SpringSpec{}) }
 func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool, _ float64) {
 	if s == nil {
 		return
@@ -262,9 +266,19 @@ func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32
 	maxXY, vpXY := [2]float32{max(contentW-vpW, 0), max(contentH-vpH, 0)}, [2]float32{vpW, vpH}
 	snaps, pts := [2]float32{sn.opts.SnapIntervalX, sn.opts.SnapIntervalY}, [2][]float32{sn.opts.SnapPointsX, sn.opts.SnapPointsY}
 	chs := [2]rt.ChannelID{sn.chX, sn.chY}
+	stiff, damp, mass, sEps, vEps := sn.opts.BounceStiffness, sn.opts.BounceDamping, 0.0, 0.0, 0.0
+	if sn.opts.Spring.Stiffness > 0 {
+		stiff, damp, mass, sEps, vEps = sn.opts.Spring.Stiffness, sn.opts.Spring.Damping, sn.opts.Spring.Mass, sn.opts.Spring.SettleEps, sn.opts.Spring.VelocityEps
+	}
 	for a := range 2 {
 		if chs[a].Valid() {
-			v.surf.ConfigureScroll(chs[a], motion.ScrollSpec{MaxOffset: maxXY[a], ViewportSize: vpXY[a], Friction: sn.opts.Friction, BounceStiffness: sn.opts.BounceStiffness, BounceDamping: sn.opts.BounceDamping, SnapInterval: snaps[a], SnapPoints: pts[a]})
+			v.surf.ConfigureScroll(chs[a], motion.ScrollSpec{
+				MaxOffset: maxXY[a], ViewportSize: vpXY[a], Friction: sn.opts.Friction,
+				BounceStiffness: stiff, BounceDamping: damp, BounceMass: mass,
+				BounceSettleEps: sEps, BounceVelEps: vEps,
+				OverscrollResist: sn.opts.OverscrollResist, OverscrollLimit: sn.opts.OverscrollLimit,
+				SnapInterval: snaps[a], SnapPoints: pts[a],
+			})
 		}
 	}
 	st := sn.state
@@ -282,15 +296,19 @@ func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32
 		}
 	}
 	st.contentW, st.contentH, st.viewportW, st.viewportH = contentW, contentH, vpW, vpH
-	hasPos, p, hasDlt, d := st.pendPos, st.pendP, st.pendDelta, st.pendD
-	st.pendPos, st.pendDelta, st.pendD = false, false, [2]float32{}
+	hasPos, hasAnim, p, pSpec, hasDlt, d := st.pendPos, st.pendAnim, st.pendP, st.pendSpec, st.pendDelta, st.pendD
+	st.pendPos, st.pendAnim, st.pendDelta, st.pendD, st.pendSpec = false, false, false, [2]float32{}, SpringSpec{}
 	hasProg := st.progCh[0].Valid() || st.progCh[1].Valid()
 	st.mu.Unlock()
 	if hasProg {
 		st.ensureChannels(v, true)
 	}
 	if hasPos {
-		st.ScrollTo(p[0], p[1])
+		if hasAnim {
+			st.AnimateTo(p[0], p[1], pSpec)
+		} else {
+			st.ScrollTo(p[0], p[1])
+		}
 	}
 	if hasDlt {
 		st.ScrollBy(d[0], d[1])
@@ -349,7 +367,15 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 						nxt = r1[a] - vp[a]
 					}
 					if nxt = min(max(nxt, 0), max(cw[a]-vp[a], 0)); nxt != offs[a] {
-						v.surf.SetChannel(chs[a], nxt)
+						if opts.Animate {
+							sp := opts.Spring
+							if sp.Stiffness <= 0 && !sp.Instant {
+								sp = sn.opts.Spring
+							}
+							v.surf.AnimateChannel(chs[a], nxt, rt.AnimSpec{Kind: rt.ChanSpring, Spring: sp})
+						} else {
+							v.surf.SetChannel(chs[a], nxt)
+						}
 						offs[a] = nxt
 					}
 				}

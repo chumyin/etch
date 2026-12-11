@@ -167,7 +167,7 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 	sl.springSpec = spec.Spring
 	sl.transSpec = spec.Transition
 	if drivesScope {
-		if !instant && !almostEqual32(sl.curVal, target) {
+		if !instant && (c.v.surf.ChannelBank().IsActive(sl.ch) || !almostEqual32(sl.curVal, target)) {
 			c.v.registerDrivenChan(sl.ch, c.curScope, sl.curVal)
 			c.v.surf.RequestWake()
 		} else {

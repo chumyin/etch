@@ -399,7 +399,9 @@ type FocusOpts struct {
 
 // ScrollIntoOpts configures programmatic scroll-into-view requests.
 type ScrollIntoOpts struct {
-	Margin Edge
+	Margin  Edge
+	Animate bool
+	Spring  SpringSpec
 }
 
 // ScrollAxes selects which axes of a Scroll container can scroll.
@@ -416,18 +418,15 @@ const (
 // and an optional external *ScrollState controller on GPU-bound Scroll containers.
 // Zero Axes defaults to ScrollVertical.
 type ScrollOpts struct {
-	State           *ScrollState
-	Axes            ScrollAxes
-	Friction        float64
-	BounceStiffness float64
-	BounceDamping   float64
-	SnapIntervalX   float32
-	SnapIntervalY   float32
-	SnapPointsX     []float32
-	SnapPointsY     []float32
-	// OnOffset fires in OnAnimate after scroll physics steps and before OnBuild
-	// whenever the resolved scroll offset (x, y) changes.
-	OnOffset func(x, y float32)
+	State                             *ScrollState
+	Axes                              ScrollAxes
+	Friction                          float64
+	BounceStiffness, BounceDamping    float64
+	Spring                            SpringSpec
+	OverscrollResist, OverscrollLimit float64
+	SnapIntervalX, SnapIntervalY      float32
+	SnapPointsX, SnapPointsY          []float32
+	OnOffset                          func(x, y float32)
 }
 
 // StickyOpts configures GPU-linked sticky positioning inside an enclosing Scroll container.
@@ -522,21 +521,24 @@ const (
 	styleFg
 	styleOpacity
 	styleBorder
+	styleSuppressHover
 )
 
 // Style is a compact, pointer-free value bundle of GPU-animated interactive
-// visual overrides (Bg, Fg, Border, Opacity) passed to Handle.Hover, Press,
-// Focus, and DisabledStyle. Build fluently from ui.Style{}.
+// visual overrides (Bg, Fg, Border, Opacity) passed to Handle.Interactive /
+// Handle.InteractiveOpts. Build fluently from ui.Style{}.
 //
 // Note: Style captures build-time RGBA values (reactive StateColor/Mix inputs
 // snapshot their current color, and Border.Brush is not carried inside Style).
 // For reusable multi-property component styling, prefer an ordinary Go function
 // taking and returning ui.Handle (e.g. func card(h ui.Handle) ui.Handle).
 type Style struct {
-	mask    uint8
-	bg, fg  Color
-	opacity float32
-	border  Border
+	mask         uint8
+	bg, fg       Color
+	opacity      float32
+	border       Border
+	outSpring    SpringSpec
+	hasOutSpring bool
 }
 
 func (s Style) Bg(c Color) Style        { s.mask |= styleBg; s.bg = c; return s }
@@ -547,6 +549,35 @@ func (s Style) Border(b Border) Style {
 	b.Brush = Brush{}
 	s.border = b
 	return s
+}
+
+func (s Style) HoverOut(sp SpringSpec) Style { s.outSpring, s.hasOutSpring = sp, true; return s }
+func (s Style) SuppressHover(on bool) Style {
+	if on {
+		s.mask |= styleSuppressHover
+	} else {
+		s.mask &^= styleSuppressHover
+	}
+	return s
+}
+
+// InteractiveOpts configures L1 Transient Hover Leasing with optional asymmetric
+// HoverIn/HoverOut springs and press-aware hover suppression.
+type InteractiveOpts struct {
+	Hover             Style
+	HoverIn, HoverOut SpringSpec
+	Pressed           bool
+}
+
+func (h Handle) InteractiveOpts(opts InteractiveOpts) Handle {
+	st := opts.Hover
+	if opts.HoverOut != (SpringSpec{}) {
+		st = st.HoverOut(opts.HoverOut)
+	}
+	if opts.Pressed {
+		st = st.SuppressHover(true)
+	}
+	return h.Interactive(st, opts.HoverIn)
 }
 
 // Merge overlays all fields set in over onto s and returns the combined Style.
@@ -563,6 +594,9 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleBorder != 0 {
 		s.border = over.border
+	}
+	if over.hasOutSpring {
+		s.outSpring, s.hasOutSpring = over.outSpring, true
 	}
 	s.mask |= m
 	return s

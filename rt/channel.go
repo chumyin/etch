@@ -361,7 +361,7 @@ func (b *ChannelBank) animateLocked(id ChannelID, target float32, spec AnimSpec)
 	if s.kind == ChanScroll && s.scrollIdx > 0 {
 		sc := &b.scrolls[s.scrollIdx]
 		prev := sc.Offset
-		active := sc.AnimateTo(target)
+		active := sc.AnimateToSpec(target, spec.Spring)
 		s.active = sc.Active()
 		if sc.Offset != prev {
 			s.prevValue, s.value, s.dirty = prev, sc.Offset, true
@@ -434,6 +434,11 @@ func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool
 
 // ApplyWheel feeds a wheel event delta into a ChanScroll slot.
 func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
+	return b.ApplyWheelEvent(id, delta, precise, phase, input.ScrollPhaseNone, 0)
+}
+
+// ApplyWheelEvent feeds a scroll event with momentum phase and timestamp into a ChanScroll slot.
+func (b *ChannelBank) ApplyWheelEvent(id ChannelID, delta float32, precise bool, phase, momentum input.ScrollPhase, now time.Duration) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s, slot := b.resolve(id)
@@ -441,7 +446,7 @@ func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phas
 		return false
 	}
 	sc := &b.scrolls[s.scrollIdx]
-	active := sc.ApplyWheel(delta, precise, phase)
+	active := sc.ApplyWheelEvent(delta, precise, phase, momentum, now)
 	if sc.Offset != s.value || active {
 		s.prevValue, s.value, s.dirty, s.active = s.value, sc.Offset, true, active
 		b.markChanged(slot)

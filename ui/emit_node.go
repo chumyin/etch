@@ -342,16 +342,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			if hasOpCh && !leafOp {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: layerBounds, NodeID: uint64(id)})
 			} else if hoverOpacity {
-				hoverStiff := float32(in.hover.Spring.Stiffness)
-				if in.hover.Spring.Instant {
-					hoverStiff = 0
-				}
-				v.enc.BindChannel(rt.ChannelBind{
-					TargetKind: rt.TargetLayerOpacity, EventMask: rt.EventHover,
-					TargetSlot: uint32(opIdx), NodeID: uint64(id), NodeGen: hdr.Gen,
+				v.enc.BindChannel(makeHoverBind(rt.ChannelBind{
+					TargetKind: rt.TargetLayerOpacity, TargetSlot: uint32(opIdx),
+					NodeID: uint64(id), NodeGen: hdr.Gen,
 					FromScalar: [4]float32{initOpacity}, ToScalar: [4]float32{clamp01(in.hover.Style.opacity)},
-					SpringStiffness: hoverStiff, SpringDamping: float32(in.hover.Spring.Damping), SpringMass: 1, Bounds: layerBounds,
-				})
+					Bounds: layerBounds,
+				}, in.hover))
 			}
 		}
 	}
@@ -407,11 +403,6 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	if !exiting && in != nil && in.hasHover {
-		hoverStiff := float32(in.hover.Spring.Stiffness)
-		if in.hover.Spring.Instant {
-			hoverStiff = 0
-		}
-		hoverDamp := float32(in.hover.Spring.Damping)
 		if in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
 			if bgItem.Gen == 0 {
 				bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
@@ -424,7 +415,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				if vis.HasBg {
 					baseBg = vis.BgRGBA
 				}
-				v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, baseBg, in.hover.Style.bg.Premul(), rect, hoverStiff, hoverDamp)
+				v.enc.BindChannel(makeHoverBind(rt.ChannelBind{
+					TargetKind: rt.TargetParamColor, ItemSlot: bgItem.Slot,
+					NodeID: uint64(id), NodeGen: hdr.Gen,
+					FromColor: baseBg, ToColor: in.hover.Style.bg.Premul(), Bounds: rect,
+				}, in.hover))
 			}
 		}
 		if hoverBorder != nil && borderItem.Gen != 0 {
@@ -434,16 +429,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					baseBorderCol = b.Color.Premul()
 				}
 			}
-			d := hoverDamp
-			if hoverStiff > 0 && d <= 0 {
-				d = 34
-			}
-			v.enc.BindChannel(rt.ChannelBind{
-				TargetKind: rt.TargetBorderColor, EventMask: rt.EventHover, ItemSlot: borderItem.Slot,
+			v.enc.BindChannel(makeHoverBind(rt.ChannelBind{
+				TargetKind: rt.TargetBorderColor, ItemSlot: borderItem.Slot,
 				NodeID: uint64(id), NodeGen: hdr.Gen,
-				FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(),
-				SpringStiffness: hoverStiff, SpringDamping: d, SpringMass: 1, Bounds: rect,
-			})
+				FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(), Bounds: rect,
+			}, in.hover))
 		}
 	}
 	if !exiting && tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) && (bgItem.Gen != 0 || borderItem.Gen != 0) {
@@ -590,15 +580,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				}
 			}
 			if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleFg != 0 {
-				hoverStiff := float32(in.hover.Spring.Stiffness)
-				if in.hover.Spring.Instant {
-					hoverStiff = 0
-				}
-				hoverDamp := float32(in.hover.Spring.Damping)
 				baseFg := resolveFgRGBA(vis)
 				hoverFg := in.hover.Style.fg.Premul()
 				for slot := textItemStart; slot < textItemEnd; slot++ {
-					v.enc.BindTransientHover(rt.ItemHandle{Slot: slot, Gen: uint32(v.snapGen)}, uint64(id), hdr.Gen, 0, baseFg, hoverFg, rect, hoverStiff, hoverDamp)
+					v.enc.BindChannel(makeHoverBind(rt.ChannelBind{
+						TargetKind: rt.TargetParamColor, ItemSlot: slot,
+						NodeID: uint64(id), NodeGen: hdr.Gen,
+						FromColor: baseFg, ToColor: hoverFg, Bounds: rect,
+					}, in.hover))
 				}
 			}
 		}
@@ -700,14 +689,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				}
 			}
 			v.enc.BindChannel(rt.ChannelBind{
-				TargetKind:      rt.TargetHoverChannel,
-				NodeID:          uint64(id),
-				NodeGen:         hdr.Gen,
-				Channel:         hc.ch,
-				SpringStiffness: stiff,
-				SpringDamping:   damp,
-				SpringMass:      mass,
-				Bounds:          rect,
+				TargetKind: rt.TargetHoverChannel, NodeID: uint64(id), NodeGen: hdr.Gen, Channel: hc.ch,
+				SpringStiffness: stiff, SpringDamping: damp, SpringMass: mass,
+				SpringSettleEps: float32(hc.spec.SettleEps), SpringVelocityEps: float32(hc.spec.VelocityEps),
+				Bounds: rect,
 			})
 		}
 	}
@@ -871,12 +856,35 @@ func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Trans
 	}
 	if vis.HasFLIPSpec {
 		sp := v.flipSpecs[id]
-		cb.SpringStiffness = float32(sp.Stiffness)
-		cb.SpringDamping = float32(sp.Damping)
-		cb.SpringMass = float32(sp.Mass)
-		cb.FLIPInstant = sp.Instant
+		cb.SpringStiffness, cb.SpringDamping, cb.SpringMass = float32(sp.Stiffness), float32(sp.Damping), float32(sp.Mass)
+		cb.SpringSettleEps, cb.SpringVelocityEps, cb.FLIPInstant = float32(sp.SettleEps), float32(sp.VelocityEps), sp.Instant
 	}
 	v.enc.BindChannel(cb)
+}
+
+func packHoverSpring(sp SpringSpec) (stiff, damp, mass, sEps, vEps float32) {
+	if sp.Instant || sp.Stiffness <= 0 {
+		return 0, 0, 0, 0, 0
+	}
+	stiff, damp, mass = float32(sp.Stiffness), float32(sp.Damping), float32(sp.Mass)
+	if damp <= 0 {
+		damp = 34
+	}
+	if mass <= 0 {
+		mass = 1
+	}
+	return stiff, damp, mass, float32(sp.SettleEps), float32(sp.VelocityEps)
+}
+
+func makeHoverBind(cb rt.ChannelBind, h HoverSpec) rt.ChannelBind {
+	cb.EventMask, cb.SuppressHover = rt.EventHover, h.Style.mask&styleSuppressHover != 0
+	cb.SpringStiffness, cb.SpringDamping, cb.SpringMass, cb.SpringSettleEps, cb.SpringVelocityEps = packHoverSpring(h.Spring)
+	if h.Style.hasOutSpring {
+		cb.HasOutSpring = true
+		cb.OutSpringStiffness, cb.OutSpringDamping, cb.OutSpringMass, cb.OutSpringSettleEps, cb.OutSpringVelEps = packHoverSpring(h.Style.outSpring)
+		cb.OutSpringInstant = cb.OutSpringStiffness <= 0
+	}
+	return cb
 }
 
 func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {

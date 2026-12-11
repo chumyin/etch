@@ -149,3 +149,43 @@ func TestTweenCadenceAmbientPacing(t *testing.T) {
 		t.Fatalf("Elapsed drifted under ambient cadence: got %v", tw.Elapsed)
 	}
 }
+
+func TestTransitionSpecPreservesBezierAndCustomCurve(t *testing.T) {
+	// CubicBezier (EaseOutCubic) must evaluate non-linearly at midpoint u=0.5.
+	var tr TransitionState
+	tr.SetTarget(0, DefaultTransitionSpec)
+	tr.SetTarget(100, TransitionSpec{Duration: 200 * time.Millisecond, Bezier: EaseOutCubic})
+	tr.Step(100*time.Millisecond, false)
+	wantBezier := float32(solveCubicBezier(float64(EaseOutCubic[0]), float64(EaseOutCubic[1]), float64(EaseOutCubic[2]), float64(EaseOutCubic[3]), 0.5)) * 100
+	if math.Abs(float64(tr.Value-wantBezier)) > 0.05 || math.Abs(float64(tr.Value-50)) < 10 {
+		t.Fatalf("Bezier EaseOutCubic midpoint = %v, want ~%v (non-linear != 50)", tr.Value, wantBezier)
+	}
+
+	// Custom Curve func(u)=u^3 must be preserved without degrading to linear (0.5^3 = 0.125 -> 12.5).
+	var trCurve TransitionState
+	trCurve.SetTarget(0, TransitionSpec{})
+	trCurve.SetTarget(100, TransitionSpec{
+		Duration: 200 * time.Millisecond,
+		Curve:    func(u float32) float32 { return u * u * u },
+	})
+	trCurve.Step(100*time.Millisecond, false)
+	if math.Abs(float64(trCurve.Value-12.5)) > 0.05 {
+		t.Fatalf("custom Curve midpoint = %v, want 12.5", trCurve.Value)
+	}
+	trCurve.Step(100*time.Millisecond, false)
+	if trCurve.Active || trCurve.Value != 100 {
+		t.Fatalf("expected settled custom curve at 100, got val=%v active=%v", trCurve.Value, trCurve.Active)
+	}
+}
+
+func TestSpringVelocityEpsScalesWithOmegaAndForDIP(t *testing.T) {
+	dip := SpringSnappy.ForDIP()
+	if dip.SettleEps != 0.25 || dip.VelocityEps != 1.0 {
+		t.Fatalf("ForDIP = (%v, %v), want (0.25, 1.0)", dip.SettleEps, dip.VelocityEps)
+	}
+	resolved := resolveSpringSpec(SpringSpec{Stiffness: 400, Damping: 40, Mass: 1, SettleEps: 0.25})
+	// omega = sqrt(400/1) = 20 -> VelocityEps = 0.25 * 20 = 5.0
+	if math.Abs(resolved.VelocityEps-5.0) > 1e-6 {
+		t.Fatalf("omega-scaled VelocityEps = %v, want 5.0", resolved.VelocityEps)
+	}
+}

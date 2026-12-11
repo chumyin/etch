@@ -6,57 +6,37 @@ import "math"
 type RetargetMode uint8
 
 const (
-	// RetargetPreserveVelocity continues seamlessly from current position & velocity.
 	RetargetPreserveVelocity RetargetMode = iota
-	// RetargetLateTurn restarts with its impulse when target flips direction late
-	// past LateTurnRatio (matching Neverland's late-turn feel).
 	RetargetLateTurn
-	// RetargetResetVelocity zeroes velocity when changing target.
 	RetargetResetVelocity
 )
 
 // SpringSpec configures a parameterized spring track (no core-locked presets).
 type SpringSpec struct {
-	Stiffness       float64
-	Damping         float64
-	Mass            float64
-	InitialVelocity float64
-	RetargetMode    RetargetMode
-	// LateTurnRatio is the fraction of prior span above which an opposing
-	// retarget triggers late-turn impulse preservation/restart (default 0.65).
-	LateTurnRatio float64
-	SettleEps     float64
-	VelocityEps   float64
-	Instant       bool // snap immediately to target on start/retarget
+	Stiffness, Damping, Mass       float64
+	InitialVelocity, LateTurnRatio float64
+	SettleEps, VelocityEps         float64
+	RetargetMode                   RetargetMode
+	Instant                        bool
 }
 
 // ForDIP returns a copy tuned for DIP coordinate/translation springs instead of unit [0..1] channels.
 func (s SpringSpec) ForDIP() SpringSpec {
-	s.SettleEps = 0.25
-	s.VelocityEps = 1.0
+	s.SettleEps, s.VelocityEps = 0.25, 1.0
 	return s
 }
 
 var (
-	// SpringSnappy is a crisp UI interaction spring spec.
-	SpringSnappy = SpringSpec{Stiffness: 420, Damping: 36, Mass: 1, RetargetMode: RetargetLateTurn, LateTurnRatio: 0.65, SettleEps: 0.001, VelocityEps: 0.001}
-	// SpringGentle is a softer panel/card movement spring spec.
-	SpringGentle = SpringSpec{Stiffness: 220, Damping: 28, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
-	// SpringBouncy adds intentional overshoot before settling.
-	SpringBouncy = SpringSpec{Stiffness: 340, Damping: 18, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
-	// SpringCritical is a critically damped spring (Damping = 2*sqrt(Stiffness*Mass)) with zero overshoot.
+	SpringSnappy   = SpringSpec{Stiffness: 420, Damping: 36, Mass: 1, RetargetMode: RetargetLateTurn, LateTurnRatio: 0.65, SettleEps: 0.001, VelocityEps: 0.001}
+	SpringGentle   = SpringSpec{Stiffness: 220, Damping: 28, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
+	SpringBouncy   = SpringSpec{Stiffness: 340, Damping: 18, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
 	SpringCritical = SpringSpec{Stiffness: 400, Damping: 40, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
 )
 
 func resolveSpringSpec(s SpringSpec) SpringSpec {
-	s.Stiffness = sanitizeFloat64(s.Stiffness)
-	s.Damping = sanitizeFloat64(s.Damping)
-	s.Mass = sanitizeFloat64(s.Mass)
-	s.InitialVelocity = sanitizeFloat64(s.InitialVelocity)
-	s.LateTurnRatio = sanitizeFloat64(s.LateTurnRatio)
-	s.SettleEps = sanitizeFloat64(s.SettleEps)
-	s.VelocityEps = sanitizeFloat64(s.VelocityEps)
-
+	s.Stiffness, s.Damping, s.Mass = sanitizeFloat64(s.Stiffness), sanitizeFloat64(s.Damping), sanitizeFloat64(s.Mass)
+	s.InitialVelocity, s.LateTurnRatio = sanitizeFloat64(s.InitialVelocity), sanitizeFloat64(s.LateTurnRatio)
+	s.SettleEps, s.VelocityEps = sanitizeFloat64(s.SettleEps), sanitizeFloat64(s.VelocityEps)
 	if s.Stiffness <= 0 {
 		s.Stiffness = 300
 		if s.Damping <= 0 {
@@ -75,7 +55,7 @@ func resolveSpringSpec(s SpringSpec) SpringSpec {
 		s.SettleEps = 0.0005
 	}
 	if s.VelocityEps <= 0 {
-		s.VelocityEps = 0.001
+		s.VelocityEps = max(0.001, s.SettleEps*math.Sqrt(s.Stiffness/s.Mass))
 	}
 	return s
 }
@@ -89,75 +69,38 @@ type springSlot struct {
 func (s *springSlot) step(dt float64, reducedMotion bool) bool {
 	if reducedMotion {
 		changed := s.value != s.target
-		s.value = s.target
-		s.velocity = 0
-		s.active = false
+		s.value, s.velocity, s.active = s.target, 0, false
 		return changed
 	}
 	if dt <= 0 {
 		return false
 	}
-	prev := s.value
-	invM := 1.0 / s.spec.Mass
-	k := s.spec.Stiffness
-	c := s.spec.Damping
-	targ := s.target
-
-	// Adaptive substepping keeps RK4 well inside its stability region even for very
-	// stiff or light-mass springs without losing frame-rate independence.
-	const maxStep = 1.0 / 240.0
-	needStep := maxStep
+	prev, invM, k, c, targ := s.value, 1.0/s.spec.Mass, s.spec.Stiffness, s.spec.Damping, s.target
+	needStep := 1.0 / 240.0
 	if omega := math.Sqrt(k * invM); omega > 0 {
-		if lim := 1.8 / omega; lim < needStep {
-			needStep = lim
-		}
+		needStep = min(needStep, 1.8/omega)
 	}
 	if dampRate := c * invM; dampRate > 0 {
-		if lim := 1.8 / dampRate; lim < needStep {
-			needStep = lim
-		}
+		needStep = min(needStep, 1.8/dampRate)
 	}
-	steps := int(math.Ceil(dt / needStep))
-	if steps < 1 {
-		steps = 1
-	} else if steps > 256 {
-		steps = 256
-	}
-	h := dt / float64(steps)
-
-	x := s.value
-	v := s.velocity
+	steps := min(max(int(math.Ceil(dt/needStep)), 1), 256)
+	h, x, v := dt/float64(steps), s.value, s.velocity
 	for range steps {
-		k1x := v
-		k1v := (-k*(x-targ) - c*v) * invM
-
-		x2 := x + 0.5*h*k1x
-		v2 := v + 0.5*h*k1v
-		k2x := v2
-		k2v := (-k*(x2-targ) - c*v2) * invM
-
-		x3 := x + 0.5*h*k2x
-		v3 := v + 0.5*h*k2v
-		k3x := v3
-		k3v := (-k*(x3-targ) - c*v3) * invM
-
-		x4 := x + h*k3x
-		v4 := v + h*k3v
-		k4x := v4
-		k4v := (-k*(x4-targ) - c*v4) * invM
-
+		k1x, k1v := v, (-k*(x-targ)-c*v)*invM
+		x2, v2 := x+0.5*h*k1x, v+0.5*h*k1v
+		k2x, k2v := v2, (-k*(x2-targ)-c*v2)*invM
+		x3, v3 := x+0.5*h*k2x, v+0.5*h*k2v
+		k3x, k3v := v3, (-k*(x3-targ)-c*v3)*invM
+		x4, v4 := x+h*k3x, v+h*k3v
+		k4x, k4v := v4, (-k*(x4-targ)-c*v4)*invM
 		x += (h / 6.0) * (k1x + 2*k2x + 2*k3x + k4x)
 		v += (h / 6.0) * (k1v + 2*k2v + 2*k3v + k4v)
 	}
-
 	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(v) || math.IsInf(v, 0) ||
 		(math.Abs(x-targ) <= s.spec.SettleEps && math.Abs(v) <= s.spec.VelocityEps) {
-		s.value = targ
-		s.velocity = 0
-		s.active = false
+		s.value, s.velocity, s.active = targ, 0, false
 	} else {
-		s.value = x
-		s.velocity = v
+		s.value, s.velocity = x, v
 	}
 	return s.value != prev
 }

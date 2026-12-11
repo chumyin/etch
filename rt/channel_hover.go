@@ -1,14 +1,4 @@
 // Isolated transient hover leasing fast path for ChannelBank.
-//
-// Invariants:
-//   - Zero-allocation L1 hover transitions: pointer hover chains drive color, border,
-//     and opacity springs directly inside GPUScene/SceneMeta without L2 re-layout or
-//     channel slot allocation.
-//   - Frame-stable lease matching: across SceneMeta commits, active hover leases
-//     rebind by (nodeID, nodeGen, subIdx, targetKind) so ongoing springs survive
-//     non-structural scene updates; stale generation mismatches are dropped and counted.
-//   - Group/ancestor hover channels (TargetHoverChannel) drive L2-owned ChannelIDs via
-//     hoverChanBindByNode and activeHoverChans.
 package rt
 
 import (
@@ -49,23 +39,22 @@ func (b *ChannelBank) reconcileHoverLeasesLocked(meta *SceneMeta) {
 				sub++
 			}
 		}
-		if matchedIdx < 0 {
-			continue
+		if matchedIdx >= 0 {
+			hl.bindIdx = matchedIdx
+			kept = append(kept, hl)
 		}
-		hl.bindIdx = matchedIdx
-		kept = append(kept, hl)
 	}
 	b.hoverLeases = kept
 	if len(b.hoverChanBindByNode) == 0 {
 		b.activeHoverChans = b.activeHoverChans[:0]
 	} else if len(b.activeHoverChans) > 0 {
-		keptActiveHover := b.activeHoverChans[:0]
+		keptActive := b.activeHoverChans[:0]
 		for _, nid := range b.activeHoverChans {
 			if _, alive := b.hoverChanBindByNode[nid]; alive {
-				keptActiveHover = append(keptActiveHover, nid)
+				keptActive = append(keptActive, nid)
 			}
 		}
-		b.activeHoverChans = keptActiveHover
+		b.activeHoverChans = keptActive
 	}
 }
 
@@ -74,6 +63,25 @@ func (b *ChannelBank) SetHoverChainMeta(meta *SceneMeta, hoveredChain []uint64) 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.setHoverChainLocked(meta, hoveredChain, 0)
+}
+
+func hoverSpringSpec(cb *ChannelBind, entering bool) motion.SpringSpec {
+	if !entering && cb.HasOutSpring {
+		if cb.OutSpringInstant || cb.OutSpringStiffness <= 0 {
+			return motion.SpringSpec{Instant: true}
+		}
+		return motion.SpringSpec{
+			Stiffness: float64(cb.OutSpringStiffness), Damping: float64(cb.OutSpringDamping),
+			Mass: float64(cb.OutSpringMass), SettleEps: float64(cb.OutSpringSettleEps), VelocityEps: float64(cb.OutSpringVelEps),
+		}
+	}
+	if cb.SpringStiffness <= 0 {
+		return motion.SpringSpec{Instant: true}
+	}
+	return motion.SpringSpec{
+		Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping),
+		Mass: float64(cb.SpringMass), SettleEps: float64(cb.SpringSettleEps), VelocityEps: float64(cb.SpringVelocityEps),
+	}
 }
 
 func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64, hoveredGen uint32) bool {
@@ -92,7 +100,11 @@ func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64
 		}
 		if hl.target != target {
 			hl.target = target
-			hl.spring.SetTarget(float64(target), hl.spring.Spec)
+			sp := hl.spring.Spec
+			if hl.bindIdx >= 0 && hl.bindIdx < len(meta.ChannelBinds) {
+				sp = hoverSpringSpec(&meta.ChannelBinds[hl.bindIdx], target > 0)
+			}
+			hl.spring.SetTarget(float64(target), sp)
 			woke = true
 		}
 	}
@@ -104,14 +116,7 @@ func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64
 		if !ok || head < 0 || head >= len(meta.ChannelBinds) {
 			continue
 		}
-		already := false
-		for j := range b.hoverLeases {
-			if b.hoverLeases[j].nodeID == nid {
-				already = true
-				break
-			}
-		}
-		if already {
+		if slices.ContainsFunc(b.hoverLeases, func(hl hoverLease) bool { return hl.nodeID == nid }) {
 			continue
 		}
 		var sub uint16
@@ -121,10 +126,7 @@ func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64
 				b.DroppedStaleBinds++
 				continue
 			}
-			spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
-			if spec.Stiffness <= 0 {
-				spec = motion.SpringSpec{Instant: true}
-			}
+			spec := hoverSpringSpec(&cb, true)
 			sp := motion.NewSpringState(0, spec)
 			sp.SetTarget(1, spec)
 			b.hoverLeases = append(b.hoverLeases, hoverLease{
@@ -154,11 +156,7 @@ func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64
 			if nid == 0 {
 				continue
 			}
-			bindIdx, ok := b.hoverChanBindByNode[nid]
-			if !ok || bindIdx >= len(meta.ChannelBinds) {
-				continue
-			}
-			if !slices.Contains(b.activeHoverChans, nid) {
+			if bindIdx, ok := b.hoverChanBindByNode[nid]; ok && bindIdx < len(meta.ChannelBinds) && !slices.Contains(b.activeHoverChans, nid) {
 				b.activeHoverChans = append(b.activeHoverChans, nid)
 				b.driveHoverChannel(&meta.ChannelBinds[bindIdx], true)
 				woke = true
@@ -173,14 +171,11 @@ func (b *ChannelBank) driveHoverChannel(cb *ChannelBind, hovered bool) {
 	if hovered {
 		target = 1
 	}
-	if cb.SpringStiffness <= 0 {
+	if spec := hoverSpringSpec(cb, hovered); spec.Instant {
 		b.setLocked(cb.Channel, target)
-		return
+	} else {
+		b.animateLocked(cb.Channel, target, AnimSpec{Kind: ChanSpring, Spring: spec})
 	}
-	b.animateLocked(cb.Channel, target, AnimSpec{
-		Kind:   ChanSpring,
-		Spring: motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)},
-	})
 }
 
 func (b *ChannelBank) stepHoverLeasesLocked(dtSec float64, reducedMotion bool) bool {
@@ -194,9 +189,7 @@ func (b *ChannelBank) stepHoverLeasesLocked(dtSec float64, reducedMotion bool) b
 		if hl.target == 0 && !hl.spring.Active && hl.spring.Value <= 1e-4 && !hl.hasApplied {
 			continue
 		}
-		if hl.spring.Active {
-			stillActive = true
-		}
+		stillActive = stillActive || hl.spring.Active
 		keptHover = append(keptHover, hl)
 	}
 	b.hoverLeases = keptHover
@@ -212,6 +205,8 @@ func (b *ChannelBank) applyHoverLeases(meta *SceneMeta, work *scene.GPUScene, gr
 			cb := meta.ChannelBinds[hl.bindIdx]
 			if hl.nodeGen != cb.NodeGen {
 				b.DroppedStaleBinds++
+			} else if cb.SuppressHover {
+				hl.hasApplied = false
 			} else {
 				hv := float32(min(max(hl.spring.Value, 0), 1))
 				switch cb.TargetKind {
@@ -231,17 +226,15 @@ func (b *ChannelBank) applyHoverLeases(meta *SceneMeta, work *scene.GPUScene, gr
 					}
 				case TargetLayerOpacity:
 					opVal := min(max(cb.FromScalar[0]+(cb.ToScalar[0]-cb.FromScalar[0])*hv, 0), 1)
-					valVec := [4]float32{opVal}
-					if !hl.hasApplied || valVec != hl.lastColor {
+					if valVec := [4]float32{opVal}; !hl.hasApplied || valVec != hl.lastColor {
 						hl.lastColor, hl.hasApplied = valVec, true
 						if int(cb.TargetSlot) < len(work.LayerOps) && work.LayerOps[cb.TargetSlot].Opacity != opVal {
 							work.LayerOps[cb.TargetSlot].Opacity = opVal
 							mutated++
-							dmg := work.LayerOps[cb.TargetSlot].Bounds
-							if dmg.W <= 0 || dmg.H <= 0 {
-								damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
-							} else {
+							if dmg := work.LayerOps[cb.TargetSlot].Bounds; dmg.W > 0 && dmg.H > 0 {
 								damage = markSceneDamage(grid, damage, dmg)
+							} else {
+								damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
 							}
 						}
 					}
