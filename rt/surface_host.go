@@ -230,6 +230,81 @@ func (s *Surface) Post(fn func()) {
 	fn()
 }
 
+// OpenFlyout opens a child OS flyout attached to this surface's window (or spec.Parent),
+// returning nil when headless, disconnected, or unsupported by the active backend.
+func (s *Surface) OpenFlyout(spec content.FlyoutSpec, ct content.Content) content.Flyout {
+	if s == nil || ct == nil {
+		return nil
+	}
+	c := s.connPtr.Load()
+	if c == nil || c.Flyout == nil {
+		return nil
+	}
+	return c.Flyout(spec, ct)
+}
+
+// FitWidth returns the min/max DIP width bounds for a FitContent flyout surface.
+func (s *Surface) FitWidth() (minW, maxW float64) {
+	if s != nil {
+		if c := s.connPtr.Load(); c != nil && c.FitWidth != nil {
+			return c.FitWidth()
+		}
+	}
+	return 0, 0
+}
+
+// HasContentSize reports whether the host window tracks content-fit sizing.
+func (s *Surface) HasContentSize() bool {
+	if s == nil {
+		return false
+	}
+	c := s.connPtr.Load()
+	return c != nil && c.ContentSize != nil
+}
+
+// ReportContentSize informs a FitContent host window of its measured content DIP size.
+func (s *Surface) ReportContentSize(w, h float64) {
+	if s != nil {
+		if c := s.connPtr.Load(); c != nil && c.ContentSize != nil {
+			c.ContentSize(w, h)
+		}
+	}
+}
+
+// Escape forwards an unhandled Escape key press to the host window (closing flyouts/panels).
+func (s *Surface) Escape() bool {
+	if s == nil {
+		return false
+	}
+	if c := s.connPtr.Load(); c != nil && c.Escape != nil {
+		c.Escape()
+		return true
+	}
+	return false
+}
+
+// SetFitHook registers the synchronous FitContent callback wired to Conn.Fit.
+func (s *Surface) SetFitHook(fn func() bool) {
+	if s == nil {
+		return
+	}
+	s.onFitHook = fn
+	if c := s.connPtr.Load(); c != nil && c.ContentSize != nil {
+		c.Fit = fn
+	}
+}
+
+// SetChangedHook registers the host invalidation callback wired to Conn.Changed.
+func (s *Surface) SetChangedHook(fn func()) {
+	if s == nil {
+		return
+	}
+	s.onChangedHook = fn
+	if c := s.connPtr.Load(); c != nil {
+		c.Changed = fn
+	}
+}
+
 // SetContentHooks binds L2 content lifecycle callbacks onto L1 Surface without importing internal/*.
 func (s *Surface) SetContentHooks(onAttach func(), onEnv func(input.Env, input.EnvMask), onEvent func(input.SurfaceEvent) input.EventOutcome, onDetach func()) {
 	s.onAttachHook = onAttach
@@ -274,6 +349,12 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	}
 	if s.onEventHook != nil {
 		conn.Event = s.onEventHook
+	}
+	if s.onFitHook != nil && conn.ContentSize != nil {
+		conn.Fit = s.onFitHook
+	}
+	if s.onChangedHook != nil {
+		conn.Changed = s.onChangedHook
 	}
 	if s.onDetachHook != nil {
 		conn.Detach = func() {

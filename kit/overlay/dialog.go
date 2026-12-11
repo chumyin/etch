@@ -9,10 +9,12 @@ import (
 // OverlayState reports the visibility and ChannelBank-driven transition progress
 // of a portal overlay (Dialog, Popover, Toast, Tooltip, Menu).
 type OverlayState struct {
-	Open     bool
-	Entering bool
-	Exiting  bool
-	Progress ui.Float
+	Open        bool
+	Entering    bool
+	Exiting     bool
+	Progress    ui.Float
+	InFlyout    bool
+	HasMaterial bool
 }
 
 func runOverlayTransition(

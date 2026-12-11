@@ -179,7 +179,7 @@ func (v *View) emitSnapshot() {
 	}
 	var clearCol [4]float32
 	opaque := false
-	if v.vis(v.rootNode).HasBg {
+	if !v.surf.Env().ShowsMaterial && v.vis(v.rootNode).HasBg {
 		clearCol = v.vis(v.rootNode).BgRGBA
 		opaque = clearCol[3] >= 0.999
 	}

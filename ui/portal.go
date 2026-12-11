@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
@@ -211,6 +214,122 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 	}
 	w, h, _ = v.measureNode(target, maxW, maxH, false, false, v.surf != nil && v.surf.Env().RightToLeft)
 	return w, h
+}
+
+func (v *View) reportFitContentSize() {
+	if v == nil || v.surf == nil || !v.surf.HasContentSize() {
+		return
+	}
+	_, maxW := v.surf.FitWidth()
+	w, h := v.MeasureFitContent(float32(maxW), 0)
+	fw, fh := float64(w), float64(h)
+	if !v.hasLastFit || math.Abs(fw-v.lastFitW) > 0.25 || math.Abs(fh-v.lastFitH) > 0.25 {
+		v.hasLastFit, v.lastFitW, v.lastFitH = true, fw, fh
+		v.surf.ReportContentSize(fw, fh)
+	}
+}
+
+func (v *View) fitContentFrame() bool {
+	if v == nil || v.detached.Load() {
+		return false
+	}
+	if !v.builtOnce.Load() || v.hasPendingFrameWork() || len(v.dirtyScopes) > 0 {
+		v.RebuildFrame()
+		return true
+	}
+	if v.surf != nil && v.surf.HasContentSize() {
+		v.reportFitContentSize()
+		return true
+	}
+	return false
+}
+
+// FlyoutSpec configures a child OS flyout window opened via Ctx.OpenFlyout.
+type FlyoutSpec struct {
+	Parent                          FlyoutHandle
+	Anchor                          geom.RectF
+	Placement                       string
+	Gap                             int
+	Material, FadeIn                bool
+	Radius                          float32
+	NoFocus, Popover, NoShadow      bool
+	MinWidth, MinHeight             int
+	MaxWidth, MaxHeight             int
+}
+
+// FlyoutHandle controls a child OS flyout window opened via Ctx.OpenFlyout.
+type FlyoutHandle interface {
+	Show(focus bool)
+	Focus()
+	SetAnchor(anchor geom.RectF)
+	Invalidate()
+	Close()
+	OnClose(fn func())
+}
+
+type osFlyoutHandle struct {
+	f    content.Flyout
+	view *View
+	once sync.Once
+}
+
+func (h *osFlyoutHandle) detach()                { h.once.Do(func() { h.view.Detach() }) }
+func (h *osFlyoutHandle) Show(focus bool)        { h.f.Show(focus) }
+func (h *osFlyoutHandle) Focus()                 { h.f.Focus() }
+func (h *osFlyoutHandle) Invalidate()            { h.f.Invalidate() }
+func (h *osFlyoutHandle) OnClose(fn func())      { h.f.OnClose(fn) }
+func (h *osFlyoutHandle) SetAnchor(a geom.RectF) { h.f.SetAnchor([4]float64{a.X, a.Y, a.W, a.H}) }
+func (h *osFlyoutHandle) Close()                 { h.f.Close(); h.detach() }
+
+// SetFlyoutOpener installs a custom/mock flyout host hook on v (primarily for testing).
+func (v *View) SetFlyoutOpener(fn func(FlyoutSpec, func(*Ctx)) FlyoutHandle) {
+	if v != nil {
+		v.flyoutOpener = fn
+	}
+}
+
+// OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
+// sharing text and GPU resources. Returns nil when headless or unsupported.
+func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
+	if v == nil || v.detached.Load() || root == nil {
+		return nil
+	}
+	if v.flyoutOpener != nil {
+		return v.flyoutOpener(spec, root)
+	}
+	if v.surf == nil {
+		return nil
+	}
+	childSurf := rt.NewSurface(nil, 200, 200, v.surf.Scale())
+	childSurf.SetResources(v.surf.ResourcesIfInit())
+	childOpts := v.opts
+	childOpts.DisableDevControl = true
+	childView, _ := bindSurface(root, childOpts, func() (*rt.Surface, error) { return childSurf, nil }, v.textSys)
+	cSpec := content.FlyoutSpec{
+		Anchor: [4]float64{spec.Anchor.X, spec.Anchor.Y, spec.Anchor.W, spec.Anchor.H}, Placement: spec.Placement,
+		Gap: spec.Gap, Material: spec.Material, Radius: float64(spec.Radius), FadeIn: spec.FadeIn,
+		NoFocus: spec.NoFocus, Popover: spec.Popover, NoShadow: spec.NoShadow,
+		MinWidth: spec.MinWidth, MinHeight: spec.MinHeight, MaxWidth: spec.MaxWidth, MaxHeight: spec.MaxHeight,
+	}
+	if p, ok := spec.Parent.(*osFlyoutHandle); ok && p != nil {
+		cSpec.Parent = p.f
+	}
+	f := v.surf.OpenFlyout(cSpec, childView.Content())
+	if f == nil {
+		childView.Detach()
+		return nil
+	}
+	h := &osFlyoutHandle{f: f, view: childView}
+	f.OnClose(h.detach)
+	return h
+}
+
+// OpenFlyout opens a child OS flyout anchored to c's window (or spec.Parent).
+func (c *Ctx) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
+	if c == nil || c.v == nil {
+		return nil
+	}
+	return c.v.OpenFlyout(spec, root)
 }
 
 type Flyout struct {

@@ -261,6 +261,9 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 		if ev.Key == input.KeyEscape && v.dismissTopPortalOnEscape() {
 			return input.OutcomeHandled
 		}
+		if ev.Key == input.KeyEscape && v.surf != nil && v.surf.Escape() {
+			return input.OutcomeHandled
+		}
 		if v.imeActive && keyMayProduceTextInput(ev) {
 			return input.OutcomeTextInput
 		}

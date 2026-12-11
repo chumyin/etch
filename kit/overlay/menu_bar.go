@@ -135,17 +135,25 @@ func ContextMenu(
 		}
 
 		renderMenuPanel(c, isOpen, o.Transition, menuPanelCfg{
-			items:           items,
-			zOrder:          o.ZOrder,
-			anchorRef:       targetRef,
-			anchor:          anchor,
-			closeOnSelect:   o.CloseOnSelect,
-			loop:            loop,
-			submenuSide:     subSide,
-			typeaheadReset:  o.TypeaheadReset,
-			label:           o.Label,
-			transition:      o.Transition,
-			initialFocusDir: &slot.pendingFocus,
+			items:            items,
+			zOrder:           o.ZOrder,
+			anchorRef:        targetRef,
+			anchor:           anchor,
+			closeOnSelect:    o.CloseOnSelect,
+			loop:             loop,
+			submenuSide:      subSide,
+			typeaheadReset:   o.TypeaheadReset,
+			label:            o.Label,
+			transition:       o.Transition,
+			flyout:           o.Flyout,
+			flyoutMaterial:   o.FlyoutMaterial,
+			flyoutRadius:     o.FlyoutRadius,
+			flyoutFadeIn:     o.FlyoutFadeIn,
+			flyoutSubmenuPad: o.FlyoutSubmenuPad,
+			flyoutAnchor:     geom.RectF{X: float64(px), Y: float64(py)},
+			flyoutHasAnchor:  true,
+			flyoutIsContext:  true,
+			initialFocusDir:  &slot.pendingFocus,
 			onSelect:        o.OnSelect,
 			onCloseSelf: func(r focus.DismissReason) {
 				setOpen(false)
@@ -399,18 +407,26 @@ func MenuBar(
 					trigRef := slot.triggerRefs[idx]
 
 					ui.Key(c, idx, func() {
+						barTrigBounds, _ := trigRef.Bounds()
 						renderMenuPanel(c, secOpen, o.Transition, menuPanelCfg{
-							items:           sec.Items,
-							zOrder:          o.ZOrder,
-							anchorRef:       trigRef,
-							anchor:          ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorStart, Margin: 8},
-							closeOnSelect:   o.CloseOnSelect,
-							loop:            loop,
-							submenuSide:     subSide,
-							typeaheadReset:  o.TypeaheadReset,
-							label:           sec.Label,
-							transition:      o.Transition,
-							initialFocusDir: &slot.pendingMenuFocus,
+							items:            sec.Items,
+							zOrder:           o.ZOrder,
+							anchorRef:        trigRef,
+							anchor:           ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorStart, Margin: 8},
+							closeOnSelect:    o.CloseOnSelect,
+							loop:             loop,
+							submenuSide:      subSide,
+							typeaheadReset:   o.TypeaheadReset,
+							label:            sec.Label,
+							transition:       o.Transition,
+							flyout:           o.Flyout,
+							flyoutMaterial:   o.FlyoutMaterial,
+							flyoutRadius:     o.FlyoutRadius,
+							flyoutFadeIn:     o.FlyoutFadeIn,
+							flyoutSubmenuPad: o.FlyoutSubmenuPad,
+							flyoutAnchor:     barTrigBounds,
+							flyoutHasAnchor:  true,
+							initialFocusDir:  &slot.pendingMenuFocus,
 							onSelect: func(it MenuItem) {
 								if o.OnSelect != nil {
 									o.OnSelect(sec, it)

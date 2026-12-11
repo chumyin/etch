@@ -73,37 +73,47 @@ const (
 
 // MenuOpts configures a headless Menu overlay.
 type MenuOpts struct {
-	Anchor          ui.AnchorOpts
-	ZOrder          int32
-	CloseOnSelect   MenuCloseMode
-	NoLoop          bool
-	SubmenuSide     ui.AnchorSide
-	TypeaheadReset  time.Duration
-	Label           string
-	Description     string
-	TestID          string
-	Transition      ui.TransitionSpec
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
-	OnSelect        func(MenuItem)
-	OnOpenChange    func(bool)
-	OnDismiss       func(focus.DismissReason)
+	Anchor           ui.AnchorOpts
+	ZOrder           int32
+	CloseOnSelect    MenuCloseMode
+	NoLoop           bool
+	SubmenuSide      ui.AnchorSide
+	TypeaheadReset   time.Duration
+	Label            string
+	Description      string
+	TestID           string
+	Transition       ui.TransitionSpec
+	Flyout           bool
+	FlyoutMaterial   bool
+	FlyoutRadius     float32
+	FlyoutFadeIn     bool
+	FlyoutSubmenuPad float32
+	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	OnSelect         func(MenuItem)
+	OnOpenChange     func(bool)
+	OnDismiss        func(focus.DismissReason)
 }
 
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
 type ContextMenuOpts struct {
-	Open            *ui.State[bool]
-	NonFocusable    bool
-	ZOrder          int32
-	CloseOnSelect   MenuCloseMode
-	NoLoop          bool
-	SubmenuSide     ui.AnchorSide
-	TypeaheadReset  time.Duration
-	Label           string
-	Description     string
-	TestID          string
-	CtrlClick       CtrlClickMode
-	Transition      ui.TransitionSpec
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	Open             *ui.State[bool]
+	NonFocusable     bool
+	ZOrder           int32
+	CloseOnSelect    MenuCloseMode
+	NoLoop           bool
+	SubmenuSide      ui.AnchorSide
+	TypeaheadReset   time.Duration
+	Label            string
+	Description      string
+	TestID           string
+	CtrlClick        CtrlClickMode
+	Transition       ui.TransitionSpec
+	Flyout           bool
+	FlyoutMaterial   bool
+	FlyoutRadius     float32
+	FlyoutFadeIn     bool
+	FlyoutSubmenuPad float32
+	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
 	// the drawn portal. Return true if handled natively; return false to fall back
 	// to the drawn menu.
@@ -123,24 +133,30 @@ type MenuBarSection struct {
 
 // MenuBarOpts configures a horizontal MenuBar with roving focus and hover-switch.
 type MenuBarOpts struct {
-	ZOrder          int32
-	CloseOnSelect   MenuCloseMode
-	NoLoop          bool
-	SubmenuSide     ui.AnchorSide
-	TypeaheadReset  time.Duration
-	Label           string
-	Description     string
-	TestID          string
-	Transition      ui.TransitionSpec
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
-	OnSelect        func(section MenuBarSection, item MenuItem)
-	OnOpenChange    func(activeIndex int)
+	ZOrder           int32
+	CloseOnSelect    MenuCloseMode
+	NoLoop           bool
+	SubmenuSide      ui.AnchorSide
+	TypeaheadReset   time.Duration
+	Label            string
+	Description      string
+	TestID           string
+	Transition       ui.TransitionSpec
+	Flyout           bool
+	FlyoutMaterial   bool
+	FlyoutRadius     float32
+	FlyoutFadeIn     bool
+	FlyoutSubmenuPad float32
+	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	OnSelect         func(section MenuBarSection, item MenuItem)
+	OnOpenChange     func(activeIndex int)
 }
 
 type menuTriggerSlot struct {
 	justDismissedOutside bool
 	suppressNextClick    bool
 	pendingFocus         int
+	trigBounds           geom.RectF
 }
 
 type menuPanelSlot struct {
@@ -180,10 +196,18 @@ type menuPanelCfg struct {
 	onOutsidePortal func()
 	onLayoutBounds  func(geom.RectF)
 	onPanelHover    func(bool)
-	transition      ui.TransitionSpec
-	renderItem      func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
-	renderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
-	onMountedRef    func(*ui.Ref)
+	transition       ui.TransitionSpec
+	flyout           bool
+	flyoutMaterial   bool
+	flyoutRadius     float32
+	flyoutFadeIn     bool
+	flyoutSubmenuPad float32
+	flyoutAnchor     geom.RectF
+	flyoutHasAnchor  bool
+	flyoutIsContext  bool
+	renderItem       func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
+	renderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	onMountedRef     func(*ui.Ref)
 }
 
 func isMenuNavigable(it MenuItem) bool {
@@ -294,6 +318,9 @@ func Menu(
 
 		trigH := ui.Box(c).
 			Ref(trigRef).
+			OnLayout(func(b, _ geom.RectF) {
+				slot.trigBounds = b
+			}).
 			Focusable().
 			Cursor(input.CursorPointer).
 			Access(ui.Access{
@@ -370,18 +397,30 @@ func Menu(
 			renderTrigger(c, trigH, isOpen)
 		}
 
+		trigAnchor, ok := trigRef.Bounds()
+		if !ok || (trigAnchor.W <= 0 && trigAnchor.H <= 0) {
+			trigAnchor = slot.trigBounds
+		}
+
 		renderMenuPanel(c, isOpen, o.Transition, menuPanelCfg{
-			items:           items,
-			zOrder:          o.ZOrder,
-			anchorRef:       trigRef,
-			anchor:          anchor,
-			closeOnSelect:   o.CloseOnSelect,
-			loop:            loop,
-			submenuSide:     subSide,
-			typeaheadReset:  o.TypeaheadReset,
-			label:           o.Label,
-			transition:      o.Transition,
-			initialFocusDir: &slot.pendingFocus,
+			items:            items,
+			zOrder:           o.ZOrder,
+			anchorRef:        trigRef,
+			anchor:           anchor,
+			closeOnSelect:    o.CloseOnSelect,
+			loop:             loop,
+			submenuSide:      subSide,
+			typeaheadReset:   o.TypeaheadReset,
+			label:            o.Label,
+			transition:       o.Transition,
+			flyout:           o.Flyout,
+			flyoutMaterial:   o.FlyoutMaterial,
+			flyoutRadius:     o.FlyoutRadius,
+			flyoutFadeIn:     o.FlyoutFadeIn,
+			flyoutSubmenuPad: o.FlyoutSubmenuPad,
+			flyoutAnchor:     trigAnchor,
+			flyoutHasAnchor:  true,
+			initialFocusDir:  &slot.pendingFocus,
 			onSelect:        o.OnSelect,
 			onCloseSelf: func(r focus.DismissReason) {
 				setOpen(false, r)
@@ -410,6 +449,9 @@ func Menu(
 }
 
 func renderMenuPanel(c *ui.Ctx, shown bool, transition ui.TransitionSpec, cfg menuPanelCfg) {
+	if cfg.flyout && !cfg.isSubmenu && renderMenuFlyout(c, shown, cfg) {
+		return
+	}
 	runOverlayTransition(c, shown, transition, func(c *ui.Ctx, st OverlayState) {
 		renderMenuPanelBody(c, shown, st, cfg)
 	})

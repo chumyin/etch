@@ -80,6 +80,8 @@ type Surface struct {
 	onEventHook       func(input.SurfaceEvent) input.EventOutcome
 	onDetachHook      func()
 	onAttachHook      func()
+	onFitHook         func() bool
+	onChangedHook     func()
 
 	width, height, scale                     float32
 	env                                      input.Env

@@ -240,6 +240,11 @@ type View struct {
 	deferWinRight     float32
 	deferScrollNode   NodeID
 	hasDeferredScroll atomic.Bool
+
+	flyoutOpener func(FlyoutSpec, func(*Ctx)) FlyoutHandle
+	lastFitW     float64
+	lastFitH     float64
+	hasLastFit   bool
 }
 
 type glyphPathKey struct {
@@ -293,6 +298,10 @@ func NewHeadlessView(r gpu.Renderer, w, h, scale float32, root func(*Ctx), opts 
 
 // BindSurface constructs a View around the rt.Surface produced by makeSurf.
 func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface, error)) (*View, error) {
+	return bindSurface(root, opts, makeSurf, nil)
+}
+
+func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface, error), sharedText *text.System) (*View, error) {
 	surf, err := makeSurf()
 	if err != nil {
 		return nil, err
@@ -300,10 +309,13 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	if surf == nil {
 		surf = rt.NewSurface(nil, 800, 600, 1)
 	}
+	if sharedText == nil {
+		sharedText = text.New()
+	}
 	v := &View{
 		surf:          surf,
 		enc:           rt.NewEncoder(),
-		textSys:       text.New(),
+		textSys:       sharedText,
 		rootFn:        root,
 		opts:          opts,
 		baseTime:      time.Now(),
@@ -321,6 +333,8 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
 	}
 	v.surf.SetContentHooks(v.onAttach, v.onEnvChanged, v.DispatchEvent, v.Detach)
+	v.surf.SetFitHook(v.fitContentFrame)
+	v.surf.SetChangedHook(v.onHostChanged)
 	v.surf.SetEventSink(v.onSurfaceEvent)
 	v.surf.SetViewportNeedSink(v.onViewportNeed)
 	v.needsBuild.Store(true)
@@ -521,6 +535,7 @@ func (v *View) RebuildFrame() {
 	}
 	if didBuild || v.needsLayout.Load() || v.viewportResized || len(v.dirtyBoundaries) > 0 || len(v.rebuiltScopes) > 0 {
 		v.layoutPass()
+		v.reportFitContentSize()
 		v.reconcileFocusState()
 		v.flushPendingFocus()
 		v.resolvePendingFocusAndScroll()
@@ -762,11 +777,19 @@ func (v *View) Detach() {
 	clear(v.onLayoutMemos)
 }
 
+func (v *View) onHostChanged() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	v.markScopeDirtyFlag(1)
+	v.markBuildDirty()
+}
+
 func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
-	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale|input.EnvActive|input.EnvOccluded) != 0 {
+	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale|input.EnvActive|input.EnvOccluded|input.EnvVibrancy) != 0 {
 		v.markScopeDirtyFlag(1)
 		v.markBuildDirty()
 	}

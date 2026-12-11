@@ -1,0 +1,339 @@
+package overlay_test
+
+import (
+	"testing"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/kit/overlay"
+	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+type mockFlyout struct {
+	host      *mockFlyoutHost
+	spec      ui.FlyoutSpec
+	view      *ui.View
+	shown     bool
+	showFocus bool
+	focused   int
+	closed    bool
+	onClose   []func()
+}
+
+func (f *mockFlyout) Show(takeFocus bool) {
+	f.shown = true
+	f.showFocus = takeFocus
+	if takeFocus {
+		f.focused++
+	}
+	f.view.RebuildFrame()
+}
+func (f *mockFlyout) Focus() {
+	f.focused++
+}
+func (f *mockFlyout) SetAnchor(a geom.RectF) {
+	f.spec.Anchor = a
+}
+func (f *mockFlyout) Invalidate() {
+	if !f.closed {
+		f.view.RequestFrame()
+		f.view.StepFrame(0, 0)
+	}
+}
+func (f *mockFlyout) Close() {
+	if f.closed {
+		return
+	}
+	f.closed = true
+	f.view.Detach()
+	cbs := append([]func(){}, f.onClose...)
+	for _, fn := range cbs {
+		fn()
+	}
+}
+func (f *mockFlyout) OnClose(fn func()) {
+	f.onClose = append(f.onClose, fn)
+}
+func (f *mockFlyout) sendKey(k input.Key) {
+	f.view.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: k})
+	f.view.StepFrame(0, 0)
+}
+
+type mockFlyoutHost struct {
+	opened []*mockFlyout
+}
+
+func (h *mockFlyoutHost) open(spec ui.FlyoutSpec, root func(*ui.Ctx)) ui.FlyoutHandle {
+	surf := rt.NewSurface(nil, 320, 320, 1)
+	if spec.Material {
+		surf.SetEnv(input.Env{Scale: 1, ShowsMaterial: true}, input.EnvVibrancy)
+	}
+	v := ui.NewView(surf, root, ui.ViewOptions{DisableTasks: true, DisableDevControl: true})
+	v.RebuildFrame()
+	mf := &mockFlyout{host: h, spec: spec, view: v}
+	h.opened = append(h.opened, mf)
+	return mf
+}
+
+func (h *mockFlyoutHost) active() []*mockFlyout {
+	var out []*mockFlyout
+	for _, f := range h.opened {
+		if !f.closed {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(false)
+	var picked []string
+	var lastContainerSt overlay.OverlayState
+	var exportSubOpen bool
+	var dismissReasons []focus.DismissReason
+
+	host := &mockFlyoutHost{}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		items := []overlay.MenuItem{
+			{ID: "open", Kind: overlay.MenuAction, Label: "Open"},
+			{
+				ID:    "export",
+				Kind:  overlay.MenuSubmenu,
+				Label: "Export",
+				Children: []overlay.MenuItem{
+					{ID: "csv", Kind: overlay.MenuAction, Label: "CSV"},
+					{ID: "pdf", Kind: overlay.MenuAction, Label: "PDF"},
+				},
+			},
+			{ID: "quit", Kind: overlay.MenuAction, Label: "Quit"},
+		}
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.Menu(c, open, items,
+				func(c *ui.Ctx, h ui.Handle, _ bool) {
+					h.Pos(24, 16).Size(ui.Px(90), ui.Px(28)).Body(func() {
+						ui.Text(c, "File", text.Style{Size: 13})
+					})
+				},
+				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+					if item.ID == "export" {
+						exportSubOpen = st.SubmenuOpen
+					}
+					h.Size(ui.Px(160), ui.Px(24)).Body(func() {
+						ui.Text(c, item.Label, text.Style{Size: 13})
+					})
+				},
+				overlay.MenuOpts{
+					Label:            "FileMenu",
+					Flyout:           true,
+					FlyoutMaterial:   true,
+					FlyoutRadius:     10,
+					FlyoutFadeIn:     true,
+					FlyoutSubmenuPad: 5,
+					RenderContainer: func(_ *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+						lastContainerSt = st
+						h.PadAll(4)
+					},
+					OnSelect: func(it overlay.MenuItem) {
+						picked = append(picked, it.ID)
+					},
+					OnDismiss: func(r focus.DismissReason) {
+						dismissReasons = append(dismissReasons, r)
+					},
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.View.SetFlyoutOpener(host.open)
+	tv.StepFrame(0)
+
+	// Click trigger to open root OS flyout.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonPrimary, X: 40, Y: 26})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: input.ButtonPrimary, X: 40, Y: 26})
+	tv.StepFrame(0)
+	if !open.Peek() {
+		t.Fatal("expected menu open after clicking trigger")
+	}
+	if len(host.active()) != 1 {
+		t.Fatalf("expected 1 active flyout, got %d", len(host.active()))
+	}
+	rootFl := host.active()[0]
+	if rootFl.spec.Placement != "bottom-start" || !rootFl.spec.Material || rootFl.spec.Radius != 10 || !rootFl.spec.FadeIn {
+		t.Fatalf("unexpected root flyout spec: %+v", rootFl.spec)
+	}
+	if rootFl.spec.Anchor.X != 24 || rootFl.spec.Anchor.Y != 16 || rootFl.spec.Anchor.W != 90 || rootFl.spec.Anchor.H != 28 {
+		t.Fatalf("unexpected root flyout anchor: %+v", rootFl.spec.Anchor)
+	}
+	if !lastContainerSt.InFlyout || !lastContainerSt.HasMaterial || !lastContainerSt.Open {
+		t.Fatalf("expected OverlayState{Open:true, InFlyout:true, HasMaterial:true}, got %+v", lastContainerSt)
+	}
+
+	// ArrowDown to "Open" (idx 0), ArrowDown to "Export" (idx 1), ArrowRight opens cascading submenu flyout.
+	rootFl.sendKey(input.KeyDown)
+	rootFl.sendKey(input.KeyDown)
+	rootFl.sendKey(input.KeyRight)
+	if len(host.active()) != 2 {
+		t.Fatalf("expected 2 active flyouts after ArrowRight on submenu, got %d", len(host.active()))
+	}
+	if !exportSubOpen {
+		t.Fatal("expected parent submenu row to receive SubmenuOpen=true")
+	}
+	subFl := host.active()[1]
+	if subFl.spec.Parent != rootFl {
+		t.Fatalf("expected submenu flyout Parent == rootFl")
+	}
+	if subFl.spec.Placement != "right-start" {
+		t.Fatalf("expected submenu Placement right-start, got %q", subFl.spec.Placement)
+	}
+	// Parent row is at Y=4+24=28, H=24; with FlyoutSubmenuPad=5 -> Y=23, H=34!
+	if subFl.spec.Anchor.Y != 23 || subFl.spec.Anchor.H != 34 {
+		t.Fatalf("expected submenu anchor shifted by FlyoutSubmenuPad=5 (Y=23, H=34), got %+v", subFl.spec.Anchor)
+	}
+
+	// ArrowLeft in submenu closes submenu flyout and returns focus to rootFl.
+	prevFocus := rootFl.focused
+	subFl.sendKey(input.KeyLeft)
+	if len(host.active()) != 1 || !subFl.closed {
+		t.Fatalf("expected ArrowLeft to close submenu flyout, active=%d", len(host.active()))
+	}
+	if rootFl.focused <= prevFocus {
+		t.Fatalf("expected ArrowLeft to refocus parent flyout")
+	}
+
+	// Reopen submenu with ArrowRight, ArrowDown to PDF, Enter selects PDF and closes all flyouts.
+	rootFl.sendKey(input.KeyRight)
+	if len(host.active()) != 2 {
+		t.Fatalf("expected 2 active flyouts on reopen, got %d", len(host.active()))
+	}
+	subFl2 := host.active()[1]
+	subFl2.sendKey(input.KeyDown)
+	subFl2.sendKey(input.KeyEnter)
+	tv.StepFrame(0)
+
+	if len(picked) != 1 || picked[0] != "pdf" {
+		t.Fatalf("expected picked=[pdf], got %v", picked)
+	}
+	if open.Peek() || len(host.active()) != 0 {
+		t.Fatalf("expected all flyouts closed after selection, open=%v active=%d", open.Peek(), len(host.active()))
+	}
+	if len(dismissReasons) == 0 || dismissReasons[len(dismissReasons)-1] != focus.DismissSelection {
+		t.Fatalf("expected DismissSelection, got %v", dismissReasons)
+	}
+}
+
+func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(false)
+	var dismissReasons []focus.DismissReason
+	var containerSt overlay.OverlayState
+	host := &mockFlyoutHost{}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		items := []overlay.MenuItem{
+			{ID: "cut", Kind: overlay.MenuAction, Label: "Cut"},
+			{ID: "copy", Kind: overlay.MenuAction, Label: "Copy"},
+		}
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.ContextMenu(c, items,
+				func(c *ui.Ctx, h ui.Handle) {
+					h.Pos(10, 10).Size(ui.Px(300), ui.Px(200))
+				},
+				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Px(140), ui.Px(24)).Body(func() {
+						ui.Text(c, item.Label, text.Style{Size: 13})
+					})
+				},
+				overlay.ContextMenuOpts{
+					Open:           open,
+					Label:          "CtxFlyout",
+					Flyout:         true,
+					FlyoutMaterial: true,
+					FlyoutRadius:   8,
+					FlyoutFadeIn:   true,
+					RenderContainer: func(_ *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+						containerSt = st
+						h.PadAll(4)
+					},
+					OnDismiss: func(r focus.DismissReason) {
+						dismissReasons = append(dismissReasons, r)
+					},
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.View.SetFlyoutOpener(host.open)
+	tv.StepFrame(0)
+
+	// Right-click at (140, 88) opens ContextMenu OS flyout anchored at (140, 88, 0, 0).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 140, Y: 88})
+	tv.StepFrame(0)
+	if !open.Peek() || len(host.active()) != 1 {
+		t.Fatalf("expected ContextMenu flyout open, open=%v active=%d", open.Peek(), len(host.active()))
+	}
+	fl := host.active()[0]
+	if fl.spec.Anchor != (geom.RectF{X: 140, Y: 88, W: 0, H: 0}) || fl.spec.Placement != "bottom-start" {
+		t.Fatalf("unexpected context menu flyout anchor/placement: %+v", fl.spec)
+	}
+
+	// Simulate OS outside-click dismissal.
+	fl.Close()
+	tv.StepFrame(0)
+	if open.Peek() || len(host.active()) != 0 {
+		t.Fatalf("expected outside OS dismissal to close ContextMenu, open=%v active=%d", open.Peek(), len(host.active()))
+	}
+	if len(dismissReasons) != 1 || dismissReasons[0] != focus.DismissOutside {
+		t.Fatalf("expected DismissOutside, got %v", dismissReasons)
+	}
+
+	// Reopen and dismiss via Escape key inside flyout.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 120, Y: 70})
+	tv.StepFrame(0)
+	if len(host.active()) != 1 {
+		t.Fatalf("expected reopened flyout, got %d", len(host.active()))
+	}
+	host.active()[0].sendKey(input.KeyEscape)
+	tv.StepFrame(0)
+	if open.Peek() || len(host.active()) != 0 {
+		t.Fatalf("expected Escape to dismiss ContextMenu flyout, open=%v active=%d", open.Peek(), len(host.active()))
+	}
+	if len(dismissReasons) != 2 || dismissReasons[1] != focus.DismissEscape {
+		t.Fatalf("expected DismissEscape, got %v", dismissReasons)
+	}
+
+	// Disable flyout opener -> seamless fallback to in-window ui.Portal!
+	tv.View.SetFlyoutOpener(nil)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
+	tv.StepFrame(0)
+	if !open.Peek() {
+		t.Fatal("expected fallback ContextMenu to open")
+	}
+	if containerSt.InFlyout || containerSt.HasMaterial {
+		t.Fatalf("expected in-window fallback OverlayState{InFlyout:false, HasMaterial:false}, got %+v", containerSt)
+	}
+	hasMenuRole := false
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		for _, n := range tree.Nodes {
+			if n.Role == input.RoleMenu {
+				hasMenuRole = true
+				break
+			}
+		}
+	}
+	if !hasMenuRole {
+		t.Fatal("expected RoleMenu rendered in-window portal during fallback")
+	}
+}
