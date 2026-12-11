@@ -50,7 +50,6 @@ type Encoder struct {
 	segMetricSlot    []uint16
 	segMetricGen     uint32
 	curveTable       *scene.CurveTable
-	localCurveTbl    *scene.CurveTable
 }
 
 // NewEncoder allocates a reusable Encoder for L2 frame building.
@@ -101,9 +100,6 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	e.spanStack = e.spanStack[:0]
 	clear(e.metricMap)
 	e.curveTable = nil
-	if e.localCurveTbl != nil {
-		e.localCurveTbl.Clear()
-	}
 }
 
 // SetCurveTable attaches an external shared GPU curve table (such as View.svgCurveTbl)
@@ -116,54 +112,13 @@ func (e *Encoder) SetCurveTable(tbl *scene.CurveTable) {
 }
 
 // InternCurve interns a quadratic Bezier contour into the active shared CurveTable
-// (or a per-frame deduplicating fallback table copied incrementally into the current
-// GPUScene) and returns (shapeID, bbox, shared, ok).
+// and returns (shapeID, bbox, shared, ok). Requires SetCurveTable.
 func (e *Encoder) InternCurve(callerKey uint64, autoClose bool, build func(*scene.CurveBuilder)) (shapeID uint16, bbox [4]float32, shared bool, ok bool) {
-	if e == nil || e.snap == nil || build == nil {
+	if e == nil || e.snap == nil || build == nil || e.curveTable == nil {
 		return 0, [4]float32{}, false, false
 	}
-	if e.curveTable != nil {
-		id, bb, ok := e.curveTable.Intern(callerKey, autoClose, build)
-		return id, bb, true, ok
-	}
-	if e.localCurveTbl == nil {
-		e.localCurveTbl = scene.NewCurveTable()
-	}
-	tbl := e.localCurveTbl
-	prevShapes := len(tbl.Shapes())
-	prevSegs := len(tbl.Segs())
-	prevBands := len(tbl.Bands())
-	prevIdx := len(tbl.Indices())
-	id, bb, ok := tbl.Intern(callerKey, autoClose, build)
-	if !ok || id == 0 {
-		return 0, [4]float32{}, false, false
-	}
-	sc := &e.snap.Scene
-	if shapes := tbl.Shapes(); len(shapes) > prevShapes {
-		if len(sc.CurveShapes) == 0 {
-			sc.CurveShapes = append(sc.CurveShapes, scene.CurveShapeGPU{})
-		}
-		shapeOff := uint16(len(sc.CurveShapes) - 1)
-		segOff := uint32(len(sc.CurveSegs))
-		bandOff := uint32(len(sc.CurveBands))
-		idxOff := uint32(len(sc.CurveIndices))
-		for _, sh := range shapes[max(prevShapes, 1):] {
-			sh.SegStart += segOff - uint32(prevSegs)
-			sh.HBandStart += bandOff - uint32(prevBands)
-			sh.VBandStart += bandOff - uint32(prevBands)
-			sc.CurveShapes = append(sc.CurveShapes, sh)
-		}
-		sc.CurveSegs = append(sc.CurveSegs, tbl.Segs()[prevSegs:]...)
-		for _, b := range tbl.Bands()[prevBands:] {
-			b.Start += idxOff - uint32(prevIdx)
-			sc.CurveBands = append(sc.CurveBands, b)
-		}
-		for _, ix := range tbl.Indices()[prevIdx:] {
-			sc.CurveIndices = append(sc.CurveIndices, segOff+ix-uint32(prevSegs))
-		}
-		return id + shapeOff, bb, false, true
-	}
-	return id, bb, false, true
+	id, bb, ok := e.curveTable.Intern(callerKey, autoClose, build)
+	return id, bb, true, ok
 }
 
 // EmitCurve emits a KindCurve item referencing a shape ID returned by InternCurve.
@@ -211,33 +166,24 @@ func (e *Encoder) ResolveGlyphMetric(m scene.GlyphMetric) uint16 {
 
 // SegmentMark captures Encoder and snapshot slice cursors at the start of a segment.
 type SegmentMark struct {
-	BaseXF       uint16
-	BaseClip     int32
-	BaseSpan     uint32
-	XFStart      uint16
-	ClipStart    int32
-	ParamStart   uint32
-	GlyphStart   uint32
-	BrushStart       uint32
-	StopStart        uint32
-	ItemStart        uint32
-	CustomBindStart  uint16
-	CurveShapeStart  uint32
-	CurveBandStart   uint32
-	CurveIndexStart  uint32
-	CurveSegStart    uint32
-	SpanStart        int
-	LayerOpStart int
-	AnchorStart  int
-	HitStart     int
-	DropStart    int
-	BindStart    int
-	AccessStart   int
-	LayerGeoStart int
-	VPStart       int
-	CompStart    int
-	OvStart      int
-	DrvStart     int
+	BaseXF          uint16
+	BaseClip        int32
+	BaseSpan        uint32
+	ParamStart      uint32
+	GlyphStart      uint32
+	BrushStart      uint32
+	StopStart       uint32
+	ItemStart       uint32
+	CustomBindStart uint16
+	SpanStart       int
+	LayerOpStart    int
+	AnchorStart     int
+	HitStart        int
+	DropStart       int
+	BindStart       int
+	AccessStart     int
+	LayerGeoStart   int
+	VPStart         int
 }
 
 // MarkSegment records all slice cursors before encoding a segment.
@@ -247,33 +193,24 @@ func (e *Encoder) MarkSegment() SegmentMark {
 	}
 	sc := &e.snap.Scene
 	return SegmentMark{
-		BaseXF:       e.curTransform,
-		BaseClip:     e.curClip,
-		BaseSpan:     e.curSpan,
-		XFStart:      uint16(len(sc.Transforms)),
-		ClipStart:    int32(len(sc.Clips)),
-		ParamStart:   uint32(len(sc.Params)),
-		GlyphStart:   uint32(len(sc.Glyphs)),
+		BaseXF:          e.curTransform,
+		BaseClip:        e.curClip,
+		BaseSpan:        e.curSpan,
+		ParamStart:      uint32(len(sc.Params)),
+		GlyphStart:      uint32(len(sc.Glyphs)),
 		BrushStart:      uint32(len(sc.Brushes)),
 		StopStart:       uint32(len(sc.GradStops)),
 		ItemStart:       uint32(len(sc.Items)),
 		CustomBindStart: uint16(len(sc.CustomBindings)),
-		CurveShapeStart: uint32(len(sc.CurveShapes)),
-		CurveBandStart:  uint32(len(sc.CurveBands)),
-		CurveIndexStart: uint32(len(sc.CurveIndices)),
-		CurveSegStart:   uint32(len(sc.CurveSegs)),
 		SpanStart:       len(sc.Spans),
-		LayerOpStart: len(sc.LayerOps),
-		AnchorStart:  len(sc.Anchors),
-		HitStart:     len(e.snap.Hits),
-		DropStart:    len(e.snap.DropTargets),
-		BindStart:    len(e.snap.ChannelBinds),
-		AccessStart:   len(e.snap.AccessNodes),
-		LayerGeoStart: len(e.snap.LayerGeos),
-		VPStart:       len(e.snap.Viewports),
-		CompStart:    len(sc.CompositorLayers),
-		OvStart:      len(sc.OverlayLayers),
-		DrvStart:     len(e.snap.DriverOverlays),
+		LayerOpStart:    len(sc.LayerOps),
+		AnchorStart:     len(sc.Anchors),
+		HitStart:        len(e.snap.Hits),
+		DropStart:       len(e.snap.DropTargets),
+		BindStart:       len(e.snap.ChannelBinds),
+		AccessStart:     len(e.snap.AccessNodes),
+		LayerGeoStart:   len(e.snap.LayerGeos),
+		VPStart:         len(e.snap.Viewports),
 	}
 }
 
@@ -303,22 +240,13 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.DevOn = devOn
 	dst.OriginX, dst.OriginY = originX, originY
 	dst.BaseXF, dst.BaseClip = m.BaseXF, m.BaseClip
-	dst.XFStart, dst.ClipStart = m.XFStart, m.ClipStart
 	dst.ParamStart, dst.GlyphStart = m.ParamStart, m.GlyphStart
 	dst.BrushStart, dst.StopStart, dst.ItemStart = m.BrushStart, m.StopStart, m.ItemStart
-	cShapeStart := m.CurveShapeStart
-	if cShapeStart == 0 && len(sc.CurveShapes) > 0 {
-		cShapeStart = 1
-	}
 	cBindStart := m.CustomBindStart
 	if cBindStart == 0 && len(sc.CustomBindings) > 0 {
 		cBindStart = 1
 	}
-	dst.CurveShapeStart = cShapeStart
 	dst.CustomBindStart = cBindStart
-	dst.CurveBandStart = m.CurveBandStart
-	dst.CurveIndexStart = m.CurveIndexStart
-	dst.CurveSegStart = m.CurveSegStart
 	dst.SpanStart, dst.LayerOpStart = int32(m.SpanStart), int32(m.LayerOpStart)
 	dst.HasLayerOp = len(sc.LayerOps) > m.LayerOpStart || len(sc.Spans) > m.SpanStart
 
@@ -336,17 +264,10 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 
 	takeSegSlice(&dst.Items, &sc.Items, int(m.ItemStart), canTrunc)
 	takeSegSlice(&dst.Bounds, &sc.Bounds, int(m.ItemStart), canTrunc)
-	takeSegSlice(&dst.Transforms, &sc.Transforms, int(m.XFStart), false)
-	takeSegSlice(&dst.TransformNodes, &snap.TransformNodes, int(m.XFStart), false)
-	takeSegSlice(&dst.Clips, &sc.Clips, int(m.ClipStart), false)
 	takeSegSlice(&dst.Params, &sc.Params, int(m.ParamStart), canTrunc)
 	takeSegSlice(&dst.Brushes, &sc.Brushes, int(m.BrushStart), canTrunc)
 	takeSegSlice(&dst.GradStops, &sc.GradStops, int(m.StopStart), canTrunc)
 	takeSegSlice(&dst.CustomBindings, &sc.CustomBindings, int(cBindStart), canTrunc && m.CustomBindStart > 0)
-	takeSegSlice(&dst.CurveShapes, &sc.CurveShapes, int(cShapeStart), false)
-	takeSegSlice(&dst.CurveBands, &sc.CurveBands, int(m.CurveBandStart), false)
-	takeSegSlice(&dst.CurveIndices, &sc.CurveIndices, int(m.CurveIndexStart), false)
-	takeSegSlice(&dst.CurveSegs, &sc.CurveSegs, int(m.CurveSegStart), false)
 	takeSegSlice(&dst.Spans, &sc.Spans, m.SpanStart, false)
 	takeSegSlice(&dst.LayerOps, &sc.LayerOps, m.LayerOpStart, false)
 	takeSegSlice(&dst.Anchors, &sc.Anchors, m.AnchorStart, canTrunc)
@@ -357,9 +278,6 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	takeSegSlice(&dst.AccessGeos, &snap.AccessGeos, m.AccessStart, canTrunc)
 	takeSegSlice(&dst.LayerGeos, &snap.LayerGeos, m.LayerGeoStart, canTrunc)
 	takeSegSlice(&dst.Viewports, &snap.Viewports, m.VPStart, canTrunc)
-	takeSegSlice(&dst.CompositorLayers, &sc.CompositorLayers, m.CompStart, canTrunc)
-	takeSegSlice(&dst.OverlayLayers, &sc.OverlayLayers, m.OvStart, canTrunc)
-	takeSegSlice(&dst.DriverOverlays, &snap.DriverOverlays, m.DrvStart, canTrunc)
 
 	for i := range dst.Items {
 		k, _, _ := scene.UnpackItemKind(dst.Items[i].Kind)
@@ -1019,7 +937,7 @@ func (e *Encoder) BindChannel(bind ChannelBind) {
 
 // BindTransientHover declares a zero-idle-cost transient hover/press color lease.
 // Idle rows allocate neither a ChannelBank slot nor a GPU ParamID until hovered.
-func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uint32, baseParam scene.ParamID, baseColor, hoverColor [4]float32, bounds geom.RectF, stiffness, damping float32) {
+func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uint32, _ scene.ParamID, baseColor, hoverColor [4]float32, bounds geom.RectF, stiffness, damping float32) {
 	if e.snap == nil || nodeID == 0 {
 		return
 	}
@@ -1028,7 +946,7 @@ func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uin
 	}
 	e.snap.ChannelBinds = append(e.snap.ChannelBinds, ChannelBind{
 		TargetKind: TargetParamColor, EventMask: EventHover, ItemSlot: item.Slot,
-		BaseParamID: baseParam, NodeID: nodeID, NodeGen: nodeGen,
+		NodeID: nodeID, NodeGen: nodeGen,
 		FromColor: baseColor, ToColor: hoverColor,
 		SpringStiffness: stiffness, SpringDamping: damping, SpringMass: 1, Bounds: bounds,
 	})

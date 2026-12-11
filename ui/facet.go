@@ -164,11 +164,6 @@ func StrokeSides(top, right, bottom, left float32, col Color) Border {
 	return Border{Sides: [4]float32{top, right, bottom, left}, Color: col}
 }
 
-// borderSpec aliases Border until Wave 2 removes the remaining references in emit.go.
-type borderSpec = Border
-
-func (b Border) toBorder() Border { return b }
-
 // active reports whether b paints any visible stroke.
 func (b Border) active() bool {
 	return b.Width > 0 || b.Sides[0] > 0 || b.Sides[1] > 0 || b.Sides[2] > 0 || b.Sides[3] > 0

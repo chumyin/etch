@@ -364,7 +364,6 @@ type interactNodeState struct {
 	hasInput         bool
 	focusNode        FocusNode
 	hasFocusNode     bool
-	focusable        bool
 	tabIndex         int
 	hasTabIndex      bool
 	captureShortcuts bool
@@ -379,7 +378,7 @@ type interactNodeState struct {
 }
 
 func (in *interactNodeState) isEmpty() bool {
-	return !in.hasInput && !in.hasFocusNode && !in.focusable && !in.hasTabIndex &&
+	return !in.hasInput && !in.hasFocusNode && !in.hasTabIndex &&
 		!in.captureShortcuts && !in.hasHover && in.onClick == nil &&
 		in.onPointerDown == nil && in.onHover == nil && in.onKeyDown == nil &&
 		in.onFocus == nil && in.onBlur == nil
@@ -461,9 +460,6 @@ type scopeSlot struct {
 	segInsideClip bool
 	segSkipped    bool
 	segAccessOn   bool
-	segCanShift   bool
-	segOriginX    float32
-	segOriginY    float32
 	segZ          int32
 	segBounds     geom.RectF
 }

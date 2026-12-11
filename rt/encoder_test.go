@@ -170,7 +170,7 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 	t.Run("scene_store_materialize_nested", func(t *testing.T) {
 		store := &SceneStore{}
 		work := &scene.GPUScene{}
-		snap := &FrameSnapshot{}
+		meta := &SceneMeta{}
 		dirty := &DirtyGrid{}
 		dirty.Resize(600, 200)
 
@@ -193,7 +193,7 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 			Order: []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}},
 		}
 		enc.FinishSegment(mark, 1, 0, 0, false, batch.AcquireDelta(1))
-		store.ApplyBatch(batch, work, snap, nil, nil, dirty, false)
+		store.ApplyBatch(batch, work, meta, nil, nil, dirty, false)
 
 		assertDisjointSpans(t, work)
 	})

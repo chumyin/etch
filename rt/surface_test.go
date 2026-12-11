@@ -742,7 +742,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	item := enc.FillRect(geom.RectF{X: 10, Y: 20, W: 80, H: 24}, [4]float32{}, [4]float32{0.2, 0.2, 0.2, 1}, paramID, scene.KindRect, scene.BucketUnified)
 	enc.BindChannel(ChannelBind{
 		NodeID: 42, TargetKind: TargetParamColor, Channel: chHover,
-		ItemSlot: item.Slot, BaseParamID: paramID, TargetSlot: uint32(paramID),
+		ItemSlot: item.Slot, TargetSlot: uint32(paramID),
 		FromColor: [4]float32{0.2, 0.2, 0.2, 1}, ToColor: [4]float32{0.9, 0.1, 0.1, 1},
 		Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
 	})

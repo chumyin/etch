@@ -99,7 +99,6 @@ func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) 
 
 	// Collect first glyph run items for "Invariance" (run 0) and "Static2X" (run 1).
 	var runs0 []scene.Item
-	binds0 := append([]rt.ChannelBind(nil), v.surf.ActiveSnapshot().ChannelBinds...)
 	for _, it := range ws0.Items {
 		if k, _, _ := scene.UnpackItemKind(it.Kind); k == scene.KindGlyphRun {
 			runs0 = append(runs0, it)
@@ -107,11 +106,6 @@ func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) 
 	}
 	if len(runs0) < 2 {
 		t.Fatalf("expected at least 2 glyph runs (unit + Static2X), got %d", len(runs0))
-	}
-	for _, cb := range binds0 {
-		if cb.SnapText {
-			t.Fatalf("inverted ChannelBind.SnapText must remain false, got true on bind %+v", cb)
-		}
 	}
 
 	// Verify Static2X has FlagSnapText cleared.
@@ -403,7 +397,7 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 
 	// Verify multi-property hover binds exist for hoverBoxID (TargetParamColor + TargetBorderColor + TargetLayerOpacity).
 	var gotHBg, gotHBorder, gotHOpacity, gotHFg bool
-	for _, cb := range v.surf.ActiveSnapshot().ChannelBinds {
+	for _, cb := range v.surf.ActiveMeta().ChannelBinds {
 		if cb.NodeID == uint64(hoverBoxID) && cb.EventMask == rt.EventHover {
 			switch cb.TargetKind {
 			case rt.TargetParamColor:

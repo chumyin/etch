@@ -98,7 +98,8 @@ type View struct {
 	needsBuild       atomic.Bool
 	needsLayout      atomic.Bool
 	needsEmit        atomic.Bool
-	frameNow         atomic.Int64
+	nowNS            atomic.Int64
+	seenKeyPool      []map[NodeKey]NodeID
 
 	dirtyScopes        []ScopeID
 	rebuiltScopes      []ScopeID
@@ -156,8 +157,8 @@ type View struct {
 	layoutHoverCount          int
 	inputAuxState        viewInputAux
 	nodeAnchors          map[NodeID]*nodeAnchorEntry
-	surfEventScratch     []rt.Event
-	vpNeedScratch        []rt.ViewportNeed
+	dispatchL2Out        input.EventOutcome
+	dispatchHasL2Out     bool
 	shortcutCaptureNodes []NodeID
 	focusTrapNodes       []NodeID
 	layoutHoverNodes     []NodeID
@@ -170,9 +171,7 @@ type View struct {
 	activeDrag            activeDragSession
 	dragSeq               uint64
 	portalSeq             uint32
-	vNow         time.Duration
-	inFrameNow   time.Duration
-	inFrameClock bool
+	inFrameClock          bool
 	imeClient       *viewTextInputClient
 	settleScopes    map[rt.ChannelID]settleScopeEntry
 	settleCallbacks map[rt.ChannelID]settleCallbackEntry
@@ -353,6 +352,8 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
 	}
 	v.surf.SetContentHooks(v.onAttach, v.onEnvChanged, v.DispatchEvent, v.Detach)
+	v.surf.SetEventSink(v.onSurfaceEvent)
+	v.surf.SetViewportNeedSink(v.onViewportNeed)
 	v.needsBuild.Store(true)
 	v.needsLayout.Store(true)
 	v.devParamUnsub = ctl.OnDevParamChange(func() {
@@ -431,24 +432,33 @@ func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool {
 	return c.v.surf.ShowDefinition(word, x, y, style.Family, float64(style.Size), style.Weight, style.Italic)
 }
 
+// advanceClock monotonically advances v's SyncL2 clock to at least now.
+func (v *View) advanceClock(now time.Duration) time.Duration {
+	ns := now.Nanoseconds()
+	for {
+		cur := v.nowNS.Load()
+		if ns <= cur {
+			return time.Duration(cur)
+		}
+		if v.nowNS.CompareAndSwap(cur, ns) {
+			return now
+		}
+	}
+}
+
 // Now returns the monotonic frame timestamp for v.
 func (v *View) Now() time.Duration {
 	if v == nil {
 		return 0
 	}
-	if v.inFrameClock {
-		return v.inFrameNow
+	cur := time.Duration(v.nowNS.Load())
+	if v.inFrameClock || (v.surf != nil && !v.surf.HasConn()) {
+		return cur
 	}
-	v.timersMu.Lock()
-	vn := v.vNow
-	v.timersMu.Unlock()
-	if v.surf != nil && !v.surf.HasConn() {
-		return vn
-	}
-	if wall := time.Since(v.baseTime); wall > vn {
+	if wall := time.Since(v.baseTime); wall > cur {
 		return wall
 	}
-	return vn
+	return cur
 }
 
 // Now returns the monotonic frame timestamp for c's View.
@@ -669,18 +679,11 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
-	v.timersMu.Lock()
-	if now > v.vNow {
-		v.vNow = now
-	}
-	v.timersMu.Unlock()
-	if ns := now.Nanoseconds(); ns > v.frameNow.Load() {
-		v.frameNow.Store(ns)
-	}
-	prevClock, prevNow := v.inFrameClock, v.inFrameNow
-	v.inFrameClock, v.inFrameNow = true, now
+	now = v.advanceClock(now)
+	prevClock := v.inFrameClock
+	v.inFrameClock = true
 	defer func() {
-		v.inFrameClock, v.inFrameNow = prevClock, prevNow
+		v.inFrameClock = prevClock
 	}()
 	if v.surf != nil {
 		v.surf.BeginSyncFrame()
@@ -701,7 +704,6 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 		v.surf.SetNextFrameFollowUp(l2FollowUp)
 	}
 	rendered, err := v.surf.StepFrame(dt, now)
-	v.drainSurfaceEvents()
 	if v.surf != nil {
 		v.surf.EndSyncFrame()
 		if !l2FollowUp && v.hasPendingFrameWork() {
@@ -736,8 +738,11 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		}
 		return input.OutcomeHandled
 	}
+	prevOut, prevHas := v.dispatchL2Out, v.dispatchHasL2Out
+	v.dispatchL2Out, v.dispatchHasL2Out = input.OutcomeIgnored, false
 	out := v.surf.HandleEvent(ev, now)
-	l2Out, hasL2 := v.drainSurfaceEvents()
+	l2Out, hasL2 := v.dispatchL2Out, v.dispatchHasL2Out
+	v.dispatchL2Out, v.dispatchHasL2Out = prevOut, prevHas
 	if hasL2 {
 		switch ev.Kind {
 		case input.KeyPressed, input.SurfaceCommand, input.SurfaceCommandEnabled,
@@ -748,29 +753,18 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	return out
 }
 
-func (v *View) drainSurfaceEvents() (input.EventOutcome, bool) {
-	if v.surf == nil {
-		return input.OutcomeIgnored, false
+func (v *View) onSurfaceEvent(e rt.Event) {
+	if v == nil || v.detached.Load() {
+		return
 	}
-	v.eventScratch = v.eventScratch[:0]
-	v.surfEventScratch = v.surf.DrainEvents(v.surfEventScratch[:0])
-	lastOut := input.OutcomeIgnored
-	hasOut := false
-	for _, e := range v.surfEventScratch {
-		eo := v.handleL1Event(e)
-		if e.Kind != rt.EventKindChannelSettled {
-			lastOut = eo
-			hasOut = true
-		}
+	if v.eventDepth == 0 {
+		v.eventScratch = v.eventScratch[:0]
 	}
-	clear(v.surfEventScratch)
-	v.surfEventScratch = v.surfEventScratch[:0]
-	v.vpNeedScratch = v.surf.DrainViewportNeeds(v.vpNeedScratch[:0])
-	for _, need := range v.vpNeedScratch {
-		v.onViewportNeed(need)
+	eo := v.handleL1Event(e)
+	if e.Kind != rt.EventKindChannelSettled {
+		v.dispatchL2Out = eo
+		v.dispatchHasL2Out = true
 	}
-	v.vpNeedScratch = v.vpNeedScratch[:0]
-	return lastOut, hasOut
 }
 
 func (v *View) markBuildDirty() {
@@ -828,6 +822,10 @@ func (v *View) drainPosts() {
 func (v *View) Detach() {
 	if v == nil || v.detached.Swap(true) {
 		return
+	}
+	if v.surf != nil {
+		v.surf.SetEventSink(nil)
+		v.surf.SetViewportNeedSink(nil)
 	}
 	if v.devParamUnsub != nil {
 		v.devParamUnsub()

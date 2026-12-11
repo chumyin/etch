@@ -137,7 +137,6 @@ type viewDevState struct {
 	callsitesEnabled atomic.Bool
 	hasCallsites     atomic.Bool
 	forceFullRebuild atomic.Bool
-	seenKeyPool      []map[NodeKey]NodeID
 	callsites        map[NodeID]string
 	scopeTriggers    map[ScopeID]string
 	scopeRebuildsMap map[ScopeID]uint64
@@ -148,9 +147,8 @@ type viewDevState struct {
 	scopeRebuilds    atomic.Uint64
 	unsubs           []func()
 
-	hasOverrides    atomic.Bool
-	overrides       map[NodeID]*devNodeOverride
-	nodeWorldBounds map[NodeID]geom.RectF
+	hasOverrides atomic.Bool
+	overrides    map[NodeID]*devNodeOverride
 
 	tasksMu   sync.Mutex
 	tasks     map[uint64]*devTaskRecord
@@ -311,43 +309,6 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	}
 }
 
-func (v *View) devRecordNodeWorldBounds(id NodeID, xfIdx uint16, xfs []scene.TransformGPU, local geom.RectF) {
-	if v == nil || v.dev == nil {
-		return
-	}
-	b := local
-	if xfIdx != 0 && int(xfIdx) < len(xfs) {
-		if pr, ok := scene.ProjectRectH(xfs[xfIdx], local); ok {
-			b = pr
-		}
-	}
-	v.dev.mu.Lock()
-	if v.dev.nodeWorldBounds == nil {
-		v.dev.nodeWorldBounds = make(map[NodeID]geom.RectF, 64)
-	}
-	v.dev.nodeWorldBounds[id] = b
-	v.dev.mu.Unlock()
-}
-
-func (v *View) devLookupNodeWorldBounds(id NodeID) (geom.RectF, bool) {
-	if v == nil || v.dev == nil {
-		return geom.RectF{}, false
-	}
-	v.dev.mu.Lock()
-	b, ok := v.dev.nodeWorldBounds[id]
-	v.dev.mu.Unlock()
-	return b, ok
-}
-
-func (v *View) deleteNodeWorldBounds(id NodeID) {
-	if v == nil || v.dev == nil {
-		return
-	}
-	v.dev.mu.Lock()
-	delete(v.dev.nodeWorldBounds, id)
-	v.dev.mu.Unlock()
-}
-
 func (v *View) buildLiveLocalTransform2D(tr *transformNodeState, box *LayoutBox, bank *rt.ChannelBank) scene.Transform2D {
 	if tr == nil {
 		return scene.Transform2D{1, 0, 0, 1, 0, 0}
@@ -450,9 +411,6 @@ func (v *View) resolveDevNodeBounds(id NodeID, local geom.RectF) geom.RectF {
 		return local
 	}
 	if v.surf == nil {
-		if wb, okW := v.devLookupNodeWorldBounds(id); okW {
-			return wb
-		}
 		cur := v.applyDevNodeLocalTransform(id, local, nil)
 		if v.hdr(id).Flags&nodeFlagPortal == 0 {
 			for anc := v.hdr(id).Parent; anc != 0 && v.nodeAlive(anc); anc = v.hdr(anc).Parent {
@@ -475,11 +433,6 @@ func (v *View) resolveDevNodeBounds(id NodeID, local geom.RectF) geom.RectF {
 	}
 	if r, ok := v.surf.ResolveNodeBoundsSync(uint64(id), h.Gen); ok {
 		return r
-	}
-	if v.vis(id).HasFLIP {
-		if wb, okW := v.devLookupNodeWorldBounds(id); okW {
-			return wb
-		}
 	}
 	bank := v.surf.ChannelBank()
 	cur := v.applyDevNodeLocalTransform(id, local, bank)
@@ -508,22 +461,11 @@ func (v *View) resolveDevNodeBounds(id NodeID, local geom.RectF) geom.RectF {
 			if r, ok := v.surf.ProjectNodeRect(uint64(anc), ah.Gen, rel); ok {
 				return r
 			}
-			if v.vis(anc).HasFLIP {
-				if wb, okW := v.devLookupNodeWorldBounds(id); okW {
-					return wb
-				}
-			}
 			cur = v.applyDevNodeLocalTransform(anc, cur, bank)
 			if ah.Flags&nodeFlagPortal != 0 {
 				break
 			}
 		}
-	}
-	if cur != local {
-		return cur
-	}
-	if wb, okW := v.devLookupNodeWorldBounds(id); okW {
-		return wb
 	}
 	return cur
 }

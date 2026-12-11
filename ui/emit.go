@@ -196,10 +196,7 @@ func (v *View) markHasSegmentContent(m rt.SegmentMark) bool {
 		len(snap.Hits) > m.HitStart ||
 		len(snap.ChannelBinds) > m.BindStart ||
 		len(snap.AccessNodes) > m.AccessStart ||
-		len(snap.Viewports) > m.VPStart ||
-		len(sc.CompositorLayers) > m.CompStart ||
-		len(sc.OverlayLayers) > m.OvStart ||
-		len(snap.DriverOverlays) > m.DrvStart
+		len(snap.Viewports) > m.VPStart
 }
 
 func (v *View) flushChrome(w *emitWalkState, force bool) {
@@ -210,10 +207,6 @@ func (v *View) flushChrome(w *emitWalkState, force bool) {
 	w.chromeIdx++
 	delta := w.batch.AcquireDelta(segID)
 	v.enc.FinishSegment(w.chromeMark, segID, 0, 0, w.devOn, delta)
-	delta.Transforms = delta.Transforms[:0]
-	delta.XFStart = 0xFFFF
-	delta.Clips = delta.Clips[:0]
-	delta.ClipStart = math.MaxInt32
 	w.batch.Order = append(w.batch.Order, rt.OrderEntry{
 		ID:       segID,
 		BaseXF:   w.chromeMark.BaseXF,
@@ -333,7 +326,7 @@ func composeColorFilters(first, second [4]float32, hasFirst, hasSecond bool) ([4
 	return [4]float32{a, b, g, 1}, true
 }
 
-func borderMaxWidth(b borderSpec) float32 {
+func borderMaxWidth(b Border) float32 {
 	return max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
 }
 
@@ -386,7 +379,7 @@ func (v *View) emitBoxShadows(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect
 	}
 }
 
-func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *borderSpec, devOn bool) (bgItem, borderItem rt.ItemHandle) {
+func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
 	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
 	var border Border
 	hasBaseBorder := false
@@ -398,8 +391,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot
 	}
 	needHoverBorder := hoverBorder != nil && borderMaxWidth(*hoverBorder) > 0
 	if !hasBaseBorder && needHoverBorder {
-		hs := *hoverBorder
-		border = hs.toBorder()
+		border = *hoverBorder
 		border.Color = Color{}
 	}
 	hasBorder := hasBaseBorder || needHoverBorder
@@ -574,7 +566,8 @@ func (v *View) syncCurveTableToBatch(batch *rt.CommitBatch) {
 	}
 }
 
-func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitBatch, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn, standalone bool) {
+func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitBatch, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn, standalone bool) bool {
+	startXFs, startClips := len(snap.Scene.Transforms), len(snap.Scene.Clips)
 	mark := v.enc.MarkSegment()
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 	v.emitBoxShadows(id, hdr, vis, rect, false)
@@ -589,6 +582,10 @@ func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitB
 	if devOn {
 		v.tagDevItemRange(snap, int(mark.ItemStart), id)
 	}
+	if len(snap.Scene.Transforms) > startXFs || len(snap.Scene.Clips) > startClips ||
+		len(snap.Scene.LayerOps) > mark.LayerOpStart || len(snap.Scene.Spans) > mark.SpanStart {
+		return false
+	}
 	nb, hasNB := rt.ComputeRangeLocalBounds(&snap.Scene, int(mark.ItemStart))
 	delta := batch.AcquireDelta(ds.seg.segID)
 	v.enc.FinishSegment(mark, ds.seg.segID, box.AbsX, box.AbsY, devOn, delta)
@@ -600,6 +597,7 @@ func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitB
 	ds.seg.absX, ds.seg.absY = box.AbsX, box.AbsY
 	ds.segRect = box.Rect
 	ds.seg.localBnds, ds.seg.hasLocal, ds.seg.valid, ds.seg.devOn = nb, hasNB, true, devOn
+	return true
 }
 
 func (v *View) emitTextLeafSegment(id NodeID, batch *rt.CommitBatch, snap *rt.FrameSnapshot, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, tx *textNodeState, col [4]float32, hasClip bool, clip geom.RectF, inDynScale, emitDamage, devOn, standalone bool) {
@@ -673,14 +671,14 @@ func (v *View) emitDocBandSegment(id NodeID, batch *rt.CommitBatch, snap *rt.Fra
 }
 
 func (v *View) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *LayoutBox, ss *scopeSlot, scCtx *segEmitCtx, effZ int32, emitDamage, standalone bool) (skipped, retained bool) {
-	startScopes, startOrder, svgStart, mark := v.childScopeCounter, len(ws.batch.Order), v.svgEmitCount, v.enc.MarkSegment()
+	startScopes, startOrder, svgStart := v.childScopeCounter, len(ws.batch.Order), v.svgEmitCount
+	startXFs, startClips := len(ws.snap.Scene.Transforms), len(ws.snap.Scene.Clips)
+	mark := v.enc.MarkSegment()
 	skipped = v.emitChildrenZ(id, ws, effZ, scCtx.hasClip, scCtx.clip)
 	canRetainLeaf := v.childScopeCounter == startScopes && len(ws.batch.Order) == startOrder &&
 		v.enc.CurrentSpan() == 0 && v.svgEmitCount == svgStart &&
-		len(ws.snap.Scene.LayerOps) == mark.LayerOpStart && len(ws.snap.Scene.Spans) == mark.SpanStart
-	if standalone && (len(ws.snap.Scene.Transforms) > int(mark.XFStart) || len(ws.snap.Scene.Clips) > int(mark.ClipStart)) {
-		canRetainLeaf = false
-	}
+		len(ws.snap.Scene.LayerOps) == mark.LayerOpStart && len(ws.snap.Scene.Spans) == mark.SpanStart &&
+		len(ws.snap.Scene.Transforms) == startXFs && len(ws.snap.Scene.Clips) == startClips
 	if !canRetainLeaf {
 		return skipped, false
 	}
@@ -878,6 +876,12 @@ func (v *View) emitSnapshot() {
 		batch.Transforms, v.encSnap.Scene.Transforms = v.encSnap.Scene.Transforms, batch.Transforms[:0]
 		batch.TransformNodes, v.encSnap.TransformNodes = v.encSnap.TransformNodes, batch.TransformNodes[:0]
 		batch.Clips, v.encSnap.Scene.Clips = v.encSnap.Scene.Clips, batch.Clips[:0]
+		if len(v.encSnap.Scene.CompositorLayers) > 0 || len(v.encSnap.Scene.OverlayLayers) > 0 || len(v.encSnap.DriverOverlays) > 0 {
+			batch.HasOSLayers = true
+			batch.CompositorLayers, v.encSnap.Scene.CompositorLayers = v.encSnap.Scene.CompositorLayers, batch.CompositorLayers[:0]
+			batch.OverlayLayers, v.encSnap.Scene.OverlayLayers = v.encSnap.Scene.OverlayLayers, batch.OverlayLayers[:0]
+			batch.DriverOverlays, v.encSnap.DriverOverlays = v.encSnap.DriverOverlays, batch.DriverOverlays[:0]
+		}
 		v.syncCurveTableToBatch(batch)
 		batch.Resources = v.resolvedTextResources()
 
@@ -1127,8 +1131,11 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 		case nodeBox:
 			ds := v.draws[id]
 			pushedDyn := v.beginStandaloneSeg(w, h, scale, &ds.seg.ctx)
-			v.emitDrawLeafSegment(id, hdr, batch, &v.encSnap, box, vis, ds, true, devOn, true)
+			retained := v.emitDrawLeafSegment(id, hdr, batch, &v.encSnap, box, vis, ds, true, devOn, true)
 			v.endStandaloneSeg(pushedDyn)
+			if !retained {
+				return abortFast(idx)
+			}
 		}
 	}
 
@@ -1273,8 +1280,13 @@ func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *NodeHeader
 			}
 			v.prepareRetainedSegEmit(&ds.seg, ws)
 			emitDmg := !ws.batch.FullDamage && (!clean || ds.seg.absX != box.AbsX || ds.seg.absY != box.AbsY)
-			v.emitDrawLeafSegment(id, hdr, ws.batch, ws.snap, box, vis, ds, emitDmg, ws.devOn, false)
-			v.commitRetainedSeg(&ds.seg, ws, &scCtx, hdr)
+			if v.emitDrawLeafSegment(id, hdr, ws.batch, ws.snap, box, vis, ds, emitDmg, ws.devOn, false) {
+				v.commitRetainedSeg(&ds.seg, ws, &scCtx, hdr)
+			} else {
+				ds.seg.retire(&ws.batch.Deletes)
+				hdr.Flags |= nodeFlagEmitted
+				hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
+			}
 			return true, false
 		}
 		if ds != nil && (ds.seg.valid || ds.seg.segID != 0) {
@@ -1645,7 +1657,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	itemStartNode := len(ws.snap.Scene.Items)
 	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
 	v.emitBoxShadows(id, hdr, vis, rect, false)
-	var hoverBorder *borderSpec
+	var hoverBorder *Border
 	if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
 		hoverBorder = &in.hover.Style.border
 	}
@@ -1762,7 +1774,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 		}
 	} else if !exiting && (hitFlags != 0 || in != nil) {
-		hasHandler := in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil || in.focusable)
+		hasHandler := hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || (in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil))
 		v.enc.AddHit(hit.Region{
 			NodeID:     uint64(id),
 			Gen:        hdr.Gen,
@@ -1873,9 +1885,6 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	// 5. Scroll content transform, DropTarget, HoverChannel, Anchor, Viewport & Lazy Accessibility.
-	if ws.devOn {
-		v.devRecordNodeWorldBounds(id, v.enc.CurrentTransform(), ws.snap.Scene.Transforms, rect)
-	}
 	prevScrollID, prevScrollBaseClip := ws.curScrollID, ws.curScrollBaseClip
 	var scrollOX, scrollOY, scrollOverscan float32
 	pushedScrollXF := false

@@ -90,10 +90,7 @@ func (s *scheduledTimerSlot) sync(active bool, v *View, delay, repeat time.Durat
 }
 
 func (v *View) currentTimerNowLocked() time.Duration {
-	now := v.vNow
-	if ns := time.Duration(v.frameNow.Load()); ns > now {
-		now = ns
-	}
+	now := time.Duration(v.nowNS.Load())
 	if v.surf != nil && v.surf.HasConn() {
 		if wall := time.Since(v.baseTime); wall > now {
 			now = wall
@@ -232,11 +229,7 @@ func (v *View) advanceTimers(now time.Duration) {
 	cbList := cbs[:0]
 
 	v.timersMu.Lock()
-	if now > v.vNow {
-		v.vNow = now
-	} else {
-		now = v.vNow
-	}
+	now = v.advanceClock(now)
 	for len(v.timerHeap) > 0 {
 		top := v.timerHeap[0]
 		if top.disposed || top.fn == nil {

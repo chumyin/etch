@@ -143,7 +143,7 @@ func (h Handle) Focusable() Handle {
 	if h.ok() {
 		h.c.v.focusOrderDirty = true
 	}
-	return h.setInteract(hit.FlagFocusable, func(in *interactNodeState) { in.focusable = true })
+	return h.setHitFlag(hit.FlagFocusable)
 }
 func (h Handle) DragWindow() Handle    { return h.setHitFlag(hit.FlagDragWindow) }
 func (h Handle) TabIndex(idx int) Handle {
@@ -169,7 +169,7 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 		v := h.c.v
 		in := v.ensureInteract(h.id)
 		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
-		in.focusNode, in.hasFocusNode, in.focusable = fn, true, true
+		in.focusNode, in.hasFocusNode = fn, true
 		v.syncShortcutDelta(h.id, in, wasCap)
 		if fn.Trap {
 			v.hasFocusTraps = true

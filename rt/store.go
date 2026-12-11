@@ -28,18 +28,12 @@ type segPayload struct {
 	OriginX, OriginY float32
 	BaseXF           uint16
 	BaseClip         int32
-	XFStart          uint16
-	ClipStart        int32
 	ParamStart       uint32
 	GlyphStart       uint32
 	BrushStart       uint32
 	StopStart        uint32
 	ItemStart        uint32
 	CustomBindStart  uint16
-	CurveShapeStart  uint32
-	CurveBandStart   uint32
-	CurveIndexStart  uint32
-	CurveSegStart    uint32
 	SpanStart        int32
 	LayerOpStart     int32
 	HasImages        bool
@@ -47,69 +41,49 @@ type segPayload struct {
 	DevOn            bool
 	HasLayerOp       bool
 
-	Items            []scene.Item
-	Bounds           []scene.CullBounds
-	Params           []scene.ParamEntry
-	Transforms       []scene.TransformGPU
-	TransformNodes   []TransformNode
-	Clips            []scene.ClipNode
-	Glyphs           []scene.GlyphInst
-	GlyphMetrics     []scene.GlyphMetric
-	Brushes          []scene.BrushGPU
-	GradStops        []scene.GradientStopGPU
-	CustomBindings   []scene.CustomTexBinding
-	CurveShapes      []scene.CurveShapeGPU
-	CurveBands       []scene.CurveBandGPU
-	CurveIndices     []uint32
-	CurveSegs        []scene.CurveSegGPU
-	Spans            []scene.SpanDesc
-	LayerOps         []scene.LayerOp
-	Hits             []hit.Region
-	DropTargets      []DropTargetDesc
-	ChannelBinds     []ChannelBind
-	AccessNodes      []input.AccessNode
-	AccessGeos       []AccessGeo
-	LayerGeos        []LayerGeo
-	Anchors          []scene.AnchorDesc
-	Viewports        []ViewportWindow
-	CompositorLayers []scene.CompositorLayer
-	OverlayLayers    []scene.OverlayLayer
-	DriverOverlays   []scene.DriverOverlayLayer
-	DevItemToNode    []uint64
+	Items          []scene.Item
+	Bounds         []scene.CullBounds
+	Params         []scene.ParamEntry
+	Glyphs         []scene.GlyphInst
+	GlyphMetrics   []scene.GlyphMetric
+	Brushes        []scene.BrushGPU
+	GradStops      []scene.GradientStopGPU
+	CustomBindings []scene.CustomTexBinding
+	Spans          []scene.SpanDesc
+	LayerOps       []scene.LayerOp
+	Hits           []hit.Region
+	DropTargets    []DropTargetDesc
+	ChannelBinds   []ChannelBind
+	AccessNodes    []input.AccessNode
+	AccessGeos     []AccessGeo
+	LayerGeos      []LayerGeo
+	Anchors        []scene.AnchorDesc
+	Viewports      []ViewportWindow
+	DevItemToNode  []uint64
 }
 
 func (p *segPayload) reset() {
 	*p = segPayload{
-		BaseClip:         scene.ClipNone,
-		Items:            p.Items[:0],
-		Bounds:           p.Bounds[:0],
-		Params:           p.Params[:0],
-		Transforms:       p.Transforms[:0],
-		TransformNodes:   p.TransformNodes[:0],
-		Clips:            p.Clips[:0],
-		Glyphs:           p.Glyphs[:0],
-		GlyphMetrics:     p.GlyphMetrics[:0],
-		Brushes:          p.Brushes[:0],
-		GradStops:        p.GradStops[:0],
-		CustomBindings:   p.CustomBindings[:0],
-		CurveShapes:      p.CurveShapes[:0],
-		CurveBands:       p.CurveBands[:0],
-		CurveIndices:     p.CurveIndices[:0],
-		CurveSegs:        p.CurveSegs[:0],
-		Spans:            p.Spans[:0],
-		LayerOps:         p.LayerOps[:0],
-		Hits:             p.Hits[:0],
-		DropTargets:      p.DropTargets[:0],
-		ChannelBinds:     p.ChannelBinds[:0],
-		AccessNodes:      p.AccessNodes[:0],
-		AccessGeos:       p.AccessGeos[:0],
-		LayerGeos:        p.LayerGeos[:0],
-		Anchors:          p.Anchors[:0],
-		Viewports:        p.Viewports[:0],
-		CompositorLayers: p.CompositorLayers[:0],
-		OverlayLayers:    p.OverlayLayers[:0],
-		DriverOverlays:   p.DriverOverlays[:0],
-		DevItemToNode:    p.DevItemToNode[:0],
+		BaseClip:       scene.ClipNone,
+		Items:          p.Items[:0],
+		Bounds:         p.Bounds[:0],
+		Params:         p.Params[:0],
+		Glyphs:         p.Glyphs[:0],
+		GlyphMetrics:   p.GlyphMetrics[:0],
+		Brushes:        p.Brushes[:0],
+		GradStops:      p.GradStops[:0],
+		CustomBindings: p.CustomBindings[:0],
+		Spans:          p.Spans[:0],
+		LayerOps:       p.LayerOps[:0],
+		Hits:           p.Hits[:0],
+		DropTargets:    p.DropTargets[:0],
+		ChannelBinds:   p.ChannelBinds[:0],
+		AccessNodes:    p.AccessNodes[:0],
+		AccessGeos:     p.AccessGeos[:0],
+		LayerGeos:      p.LayerGeos[:0],
+		Anchors:        p.Anchors[:0],
+		Viewports:      p.Viewports[:0],
+		DevItemToNode:  p.DevItemToNode[:0],
 	}
 }
 
@@ -145,6 +119,7 @@ type CommitBatch struct {
 	FullReplace       bool
 	HasSharedXFs      bool
 	HasCurveTable     bool
+	HasOSLayers       bool
 	CurveTableEpoch   uint64
 	HasAccessFocus    bool
 	AccessFocus       uint64
@@ -163,6 +138,11 @@ type CommitBatch struct {
 	CurveBands   []scene.CurveBandGPU
 	CurveIndices []uint32
 	CurveSegs    []scene.CurveSegGPU
+
+	// Frame-level OS promotion layers when HasOSLayers is true.
+	CompositorLayers []scene.CompositorLayer
+	OverlayLayers    []scene.OverlayLayer
+	DriverOverlays   []scene.DriverOverlayLayer
 }
 
 // Reset clears CommitBatch slices while preserving backing allocations for zero-alloc reuse.
@@ -179,6 +159,7 @@ func (b *CommitBatch) Reset() {
 	b.FullReplace = false
 	b.HasSharedXFs = false
 	b.HasCurveTable = false
+	b.HasOSLayers = false
 	b.CurveTableEpoch = 0
 	b.HasAccessFocus = false
 	b.AccessFocus = 0
@@ -197,6 +178,9 @@ func (b *CommitBatch) Reset() {
 	b.CurveBands = b.CurveBands[:0]
 	b.CurveIndices = b.CurveIndices[:0]
 	b.CurveSegs = b.CurveSegs[:0]
+	b.CompositorLayers = b.CompositorLayers[:0]
+	b.OverlayLayers = b.OverlayLayers[:0]
+	b.DriverOverlays = b.DriverOverlays[:0]
 }
 
 // AcquireDelta returns a reset SegmentDelta slot appended to b.Deltas, reusing prior slice caps.
@@ -217,42 +201,32 @@ type storeSeg struct {
 	id SegmentID
 	segPayload
 
-	customBindOff    uint16
-	curveShapeOff    uint32
-	activeSpan       uint32
-	inOrder          bool
-	touchedInBatch   bool
-	canPrefixPatch   bool
-	endCursorsValid  bool
-	endSceneFlags    uint8
-	endCurSpan       uint32
-	xfEnd            uint32
-	clipEnd          uint32
-	paramEnd         uint32
-	glyphEnd         uint32
-	brushEnd         uint32
-	stopEnd          uint32
-	customBindEnd    uint32
-	itemEnd          uint32
-	spanEnd          uint32
-	layerOpEnd       uint32
-	curveShapeEnd    uint32
-	curveSegEnd      uint32
-	curveBandEnd     uint32
-	curveIdxEnd      uint32
-	anchorEnd        uint32
-	hitEnd           uint32
-	dropEnd          uint32
-	bindEnd          uint32
-	accessEnd        uint32
-	layerGeoEnd      uint32
-	vpEnd            uint32
-	compEnd          uint32
-	overlayEnd       uint32
-	drvOvEnd         uint32
-	devNodeEnd       uint32
+	customBindOff   uint16
+	activeSpan      uint32
+	inOrder         bool
+	touchedInBatch  bool
+	canPrefixPatch  bool
+	endCursorsValid bool
+	endSceneFlags   uint8
+	endCurSpan      uint32
+	paramEnd        uint32
+	glyphEnd        uint32
+	brushEnd        uint32
+	stopEnd         uint32
+	customBindEnd   uint32
+	itemEnd         uint32
+	spanEnd         uint32
+	layerOpEnd      uint32
+	anchorEnd       uint32
+	hitEnd          uint32
+	dropEnd         uint32
+	bindEnd         uint32
+	accessEnd       uint32
+	layerGeoEnd     uint32
+	vpEnd           uint32
+	devNodeEnd      uint32
 
-	// Live pool coordinates in materialized FrameSnapshot / GPUScene.
+	// Live pool coordinates in materialized SceneMeta / GPUScene.
 	itemStart, itemCap       uint32
 	layerOpOff               uint32
 	glyphStartPool           uint32
@@ -263,8 +237,6 @@ type storeSeg struct {
 	brushCap                 uint32
 	stopStartPool            uint32
 	stopCap                  uint32
-	xfOff                    uint16
-	clipOff                  int32
 	globalBaseXF             uint16
 	globalBaseClip           int32
 	hitStart, hitCount       uint32
@@ -313,15 +285,16 @@ type SceneStore struct {
 	sharedXFs       []scene.TransformGPU
 	sharedXFNodes   []TransformNode
 	sharedClips     []scene.ClipNode
-	curveShapes     []scene.CurveShapeGPU
-	curveBands      []scene.CurveBandGPU
-	curveIndices    []uint32
-	curveSegs       []scene.CurveSegGPU
-	curveTableEpoch uint64
-	sharedCurveOff  uint16
-	hasCurveTable   bool
-	resources       gpu.Resources
-	layoutW         float32
+	curveShapes      []scene.CurveShapeGPU
+	curveBands       []scene.CurveBandGPU
+	curveIndices     []uint32
+	curveSegs        []scene.CurveSegGPU
+	curveTableEpoch  uint64
+	hasCurveTable    bool
+	compositorLayers []scene.CompositorLayer
+	overlayLayers    []scene.OverlayLayer
+	driverOverlays   []scene.DriverOverlayLayer
+	layoutW          float32
 	layoutH         float32
 	scale           float32
 	clearColor      [4]float32
@@ -379,17 +352,17 @@ type CommitResult struct {
 	AccessChanged       bool
 }
 
-// Apply merges batch into SceneStore, patching work and snap in-place when possible
+// Apply merges batch into SceneStore, patching work and meta in-place when possible
 // or re-materializing ordered pools when layout order, resources, or segment capacities change.
-func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid) CommitResult {
-	return st.ApplyBatch(batch, work, snap, hitIdx, access, dirty, false)
+func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid) CommitResult {
+	return st.ApplyBatch(batch, work, meta, hitIdx, access, dirty, false)
 }
 
 // ApplyBatch merges batch into SceneStore; when accumulate is true, previously recorded
 // Dirty*Ranges, FullPoolDirty, and pendingLocalDmg from earlier batches in the same frame are preserved.
-func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, accumulate bool) CommitResult {
+func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, accumulate bool) CommitResult {
 	var res CommitResult
-	if batch == nil || work == nil || snap == nil {
+	if batch == nil || work == nil || meta == nil {
 		return res
 	}
 	st.ensureInit()
@@ -444,7 +417,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		st.curveTableEpoch = 0
 	}
 	if !sharedSame && work.StoreVersion != 0 && !batch.FullDamage && batch.HasExplicitDamage && batch.HasSharedXFs {
-		st.recordSharedXFDamage(work, snap, batch)
+		st.recordSharedXFDamage(work, meta, batch)
 	}
 	if batch.HasSharedXFs {
 		if !sharedSame {
@@ -456,6 +429,15 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		st.sharedXFs = st.sharedXFs[:0]
 		st.sharedXFNodes = st.sharedXFNodes[:0]
 		st.sharedClips = st.sharedClips[:0]
+	}
+	if batch.HasOSLayers {
+		st.compositorLayers, batch.CompositorLayers = batch.CompositorLayers, st.compositorLayers[:0]
+		st.overlayLayers, batch.OverlayLayers = batch.OverlayLayers, st.overlayLayers[:0]
+		st.driverOverlays, batch.DriverOverlays = batch.DriverOverlays, st.driverOverlays[:0]
+	} else if batch.FullReplace {
+		st.compositorLayers = st.compositorLayers[:0]
+		st.overlayLayers = st.overlayLayers[:0]
+		st.driverOverlays = st.driverOverlays[:0]
 	}
 	if batch.HasAccessFocus {
 		st.accessFocus = batch.AccessFocus
@@ -472,11 +454,6 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 	if batch.FullReplace || len(st.order) == 0 {
 		st.clearColor = batch.ClearColor
 		st.opaque = batch.Opaque
-		if batch.Resources != (gpu.Resources{}) {
-			st.resources = batch.Resources
-		}
-	} else if batch.Resources != (gpu.Resources{}) {
-		st.resources = batch.Resources
 	}
 
 	if batch.FullReplace {
@@ -508,7 +485,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 				}
 			}
 		}
-		st.materializeFrom(0, batch.Gen, work, snap, hitIdx, access, false, batch.HasAccessFocus, false)
+		st.materializeFrom(0, batch.Gen, work, meta, hitIdx, access, false, batch.HasAccessFocus, false)
 		st.applyBatchDirty(dirty, batch, true)
 		st.recordDeltaLocalDamage(batch)
 		res.AnyChange, res.FullMaterialize, res.StructuralBindsDiff, res.HitsChanged, res.DropTargetsChanged, res.AccessChanged = true, true, true, true, true, true
@@ -648,16 +625,16 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			prefixLen = len(st.order)
 		}
 		explicitLocalDmg := !batch.FullReplace && batch.HasExplicitDamage && !batch.FullDamage
-		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, batch.Gen, work, snap, hitIdx, access, explicitLocalDmg, batch.HasAccessFocus, accumulate)
+		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, batch.Gen, work, meta, hitIdx, access, explicitLocalDmg, batch.HasAccessFocus, accumulate)
 		st.applyBatchDirty(dirty, batch, true)
 		st.recordDeltaLocalDamage(batch)
 		st.clearBatchSegFlags(batch, true)
 		res.AnyChange = true
 		res.FullMaterialize = prefixLen == 0
 		res.StructuralBindsDiff = prefixLen == 0 || bindsDiff || len(st.order) != len(st.oldOrderScratch) || len(st.order) > prefixLen
-		res.HitsChanged = hitsDiff || (prefixLen == 0 && len(snap.Hits) > 0) || hitsChanged || len(st.order) != len(st.oldOrderScratch)
+		res.HitsChanged = hitsDiff || (prefixLen == 0 && len(meta.Hits) > 0) || hitsChanged || len(st.order) != len(st.oldOrderScratch)
 		res.DropTargetsChanged = dropsDiff || prefixLen == 0 || dropsChanged || len(st.order) != len(st.oldOrderScratch)
-		res.AccessChanged = accessDiff || (prefixLen == 0 && len(snap.AccessNodes) > 0) || accessChanged || len(st.order) != len(st.oldOrderScratch)
+		res.AccessChanged = accessDiff || (prefixLen == 0 && len(meta.AccessNodes) > 0) || accessChanged || len(st.order) != len(st.oldOrderScratch)
 		return res
 	}
 	st.clearBatchSegFlags(batch, false)
@@ -669,17 +646,21 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		work.FullPoolDirty = false
 		work.Patches = work.Patches[:0]
 	}
-	snap.SnapGen = batch.Gen
+	meta.SnapGen = batch.Gen
 	work.SnapGen = batch.Gen
 	work.LayoutWidth = st.layoutW
 	work.LayoutHeight = st.layoutH
 	work.Scale = max(st.scale, 1)
-	snap.Resources = st.resources
 	hitsChanged = false
 	dropsChanged = false
 	bindsChanged = false
-	if batch.HasAccessFocus && snap.AccessFocus != st.accessFocus {
-		snap.AccessFocus = st.accessFocus
+	if batch.HasOSLayers {
+		work.CompositorLayers = append(work.CompositorLayers[:0], st.compositorLayers...)
+		work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
+		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
+	}
+	if batch.HasAccessFocus && meta.AccessFocus != st.accessFocus {
+		meta.AccessFocus = st.accessFocus
 		accessChanged = true
 	}
 
@@ -692,7 +673,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		if seg == nil || !seg.inOrder {
 			continue
 		}
-		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.patchSegmentInPlace(seg, work, snap)
+		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.patchSegmentInPlace(seg, work, meta)
 		bindsChanged = bindsChanged || bindsDiff
 		hitsChanged = hitsChanged || hitsDiff
 		dropsChanged = dropsChanged || dropsDiff
@@ -707,12 +688,12 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 
 	st.applyBatchDirty(dirty, batch, false)
 	if hitsChanged && hitIdx != nil {
-		hitIdx.Load(snap.Hits)
+		hitIdx.Load(meta.Hits)
 	}
 	if accessChanged && access != nil {
-		st.rebuildAccess(snap, access)
+		st.rebuildAccess(meta, access)
 	}
-	res.AnyChange = len(batch.Deltas) > 0 || batch.FullDamage
+	res.AnyChange = len(batch.Deltas) > 0 || batch.FullDamage || batch.HasOSLayers
 	st.recordDeltaLocalDamage(batch)
 	res.StructuralBindsDiff = bindsChanged
 	res.HitsChanged = hitsChanged
@@ -878,8 +859,6 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 	paramsDiff := (len(seg.Params) > 0 || len(d.Params) > 0) && !slices.Equal(seg.Params, d.Params)
 	brushesDiff := (len(seg.Brushes) > 0 || len(d.Brushes) > 0 || len(seg.GradStops) > 0 || len(d.GradStops) > 0) &&
 		(!slices.Equal(seg.Brushes, d.Brushes) || !slices.Equal(seg.GradStops, d.GradStops))
-	xfsDiff := (len(seg.Transforms) > 0 || len(d.Transforms) > 0) && !slices.Equal(seg.Transforms, d.Transforms)
-	clipsDiff := (len(seg.Clips) > 0 || len(d.Clips) > 0) && !slices.Equal(seg.Clips, d.Clips)
 
 	itemPayloadDiff := func(it *scene.Item) bool {
 		kind, pid, _ := scene.UnpackItemKind(it.Kind)
@@ -887,28 +866,13 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 			(brushesDiff && kind == scene.KindGradient) ||
 			(paramsDiff && pid != 0)
 	}
-	itemXFsOrClipsDiff := func(oi, ni *scene.Item) bool {
-		if xfsDiff {
-			oxf, _ := scene.UnpackXFFlags(oi.XFFlags)
-			nxf, _ := scene.UnpackXFFlags(ni.XFFlags)
-			if (oxf != seg.BaseXF && oxf >= seg.XFStart) || (nxf != d.BaseXF && nxf >= d.XFStart) {
-				return true
-			}
-		}
-		if clipsDiff {
-			if (oi.ClipIdx != seg.BaseClip && oi.ClipIdx >= seg.ClipStart) || (ni.ClipIdx != d.BaseClip && ni.ClipIdx >= d.ClipStart) {
-				return true
-			}
-		}
-		return false
-	}
 	resolveOldXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return rebaseSegXF(raw, seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart)
+		return remapBaseXF(raw, seg.BaseXF, seg.globalBaseXF)
 	}
 	resolveNewXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return rebaseSegXF(raw, d.BaseXF, seg.globalBaseXF, seg.xfOff, d.XFStart)
+		return remapBaseXF(raw, d.BaseXF, seg.globalBaseXF)
 	}
 	addOldWorldDmg := func(xf uint16, r geom.RectF) {
 		if !recordDamage || r.W <= 0 || r.H <= 0 {
@@ -937,10 +901,6 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 			ob, nb := &seg.Bounds[i], &d.Bounds[i]
 			pDiff := itemPayloadDiff(ni)
 			if *oi == *ni && *ob == *nb && !pDiff {
-				if itemXFsOrClipsDiff(oi, ni) {
-					addOldWorldDmg(resolveOldXF(oi.XFFlags), cullBoundsRect(ob))
-					addDmg(resolveNewXF(ni.XFFlags), cullBoundsRect(nb))
-				}
 				continue
 			}
 			itemsChanged = true
@@ -986,10 +946,6 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.Brushes) > int(seg.brushCap) ||
 		len(d.GradStops) > int(seg.stopCap) ||
 		len(d.CustomBindings) != len(seg.CustomBindings) ||
-		len(d.CurveShapes) != len(seg.CurveShapes) ||
-		len(d.CurveSegs) != len(seg.CurveSegs) ||
-		len(d.Transforms) != len(seg.Transforms) ||
-		len(d.Clips) != len(seg.Clips) ||
 		len(d.LayerOps) != len(seg.LayerOps) ||
 		len(d.Spans) != len(seg.Spans) ||
 		len(d.ChannelBinds) != int(seg.bindCount) ||
@@ -998,11 +954,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.AccessNodes) != int(seg.accessCount) ||
 		!slices.Equal(d.Anchors, seg.Anchors) ||
 		len(d.Viewports) != int(seg.vpCount) ||
-		!slices.Equal(d.CompositorLayers, seg.CompositorLayers) ||
-		!slices.Equal(d.OverlayLayers, seg.OverlayLayers) ||
-		len(d.DriverOverlays) > 0 || len(seg.DriverOverlays) > 0 ||
-		seg.HasLayerOp || d.HasLayerOp ||
-		len(d.Transforms) > 0 || len(d.Clips) > 0 {
+		seg.HasLayerOp || d.HasLayerOp {
 		return false
 	}
 	return (d.Standalone || d.BaseXF == seg.BaseXF || d.BaseXF == seg.globalBaseXF) &&
@@ -1061,11 +1013,11 @@ func (st *SceneStore) remapSegGlyphs(dst []scene.GlyphInst, seg *storeSeg, work 
 }
 
 func rebaseSegHit(h *hit.Region, seg *storeSeg, effBaseXF uint16) {
-	h.XFIdx = rebaseSegXF(h.XFIdx, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
-	h.ClipIdx = rebaseSegClip(h.ClipIdx, seg.BaseClip, seg.globalBaseClip, seg.clipOff, seg.ClipStart)
+	h.XFIdx = remapBaseXF(h.XFIdx, seg.BaseXF, effBaseXF)
+	h.ClipIdx = remapBaseClip(h.ClipIdx, seg.BaseClip, seg.globalBaseClip)
 }
 
-func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
+func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, meta *SceneMeta) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
 	if n := len(seg.Params); n > 0 && int(seg.paramStartPool)+n <= len(work.Params) {
 		copy(work.Params[seg.paramStartPool:seg.paramStartPool+uint32(n)], seg.Params)
 	}
@@ -1101,7 +1053,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		if n > 0 {
 			copy(dstItems[:n], seg.Items)
 			copy(dstBounds[:n], seg.Bounds)
-			st.rebaseItemsRange(dstItems[:n], dstBounds[:n], seg, seg.globalBaseXF, seg.globalBaseClip, seg.activeSpan, 0, st.sharedCurveOff, false)
+			st.rebaseItemsRange(dstItems[:n], dstBounds[:n], seg, seg.globalBaseXF, seg.globalBaseClip, seg.activeSpan, 0, false)
 		}
 		if n < int(seg.itemCap) {
 			clear(dstItems[n:])
@@ -1115,9 +1067,9 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 		work.DirtyItemRanges = append(work.DirtyItemRanges, scene.PoolRange{Start: seg.itemStart, Count: seg.itemCap})
 	}
-	if seg.itemCap > 0 && seg.DevOn && len(seg.DevItemToNode) == len(seg.Items) && int(seg.itemStart+seg.itemCap) <= len(snap.DevItemToNode) {
+	if seg.itemCap > 0 && seg.DevOn && len(seg.DevItemToNode) == len(seg.Items) && int(seg.itemStart+seg.itemCap) <= len(meta.DevItemToNode) {
 		n := len(seg.Items)
-		dstDev := snap.DevItemToNode[seg.itemStart : seg.itemStart+seg.itemCap]
+		dstDev := meta.DevItemToNode[seg.itemStart : seg.itemStart+seg.itemCap]
 		if n > 0 && (seg.itemsChanged || !slices.Equal(dstDev[:n], seg.DevItemToNode)) {
 			copy(dstDev[:n], seg.DevItemToNode)
 		}
@@ -1126,8 +1078,8 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 	}
 
-	if seg.hitCount > 0 && int(seg.hitStart+seg.hitCount) <= len(snap.Hits) {
-		dstH := snap.Hits[seg.hitStart : seg.hitStart+seg.hitCount]
+	if seg.hitCount > 0 && int(seg.hitStart+seg.hitCount) <= len(meta.Hits) {
+		dstH := meta.Hits[seg.hitStart : seg.hitStart+seg.hitCount]
 		for i := range seg.Hits {
 			h := seg.Hits[i]
 			rebaseSegHit(&h, seg, seg.globalBaseXF)
@@ -1137,8 +1089,8 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 			dstH[i] = h
 		}
 	}
-	if seg.dropCount > 0 && int(seg.dropStart+seg.dropCount) <= len(snap.DropTargets) {
-		dstD := snap.DropTargets[seg.dropStart : seg.dropStart+seg.dropCount]
+	if seg.dropCount > 0 && int(seg.dropStart+seg.dropCount) <= len(meta.DropTargets) {
+		dstD := meta.DropTargets[seg.dropStart : seg.dropStart+seg.dropCount]
 		for i := range seg.DropTargets {
 			dt := seg.DropTargets[i]
 			if !dropTargetDescEqual(&dstD[i], &dt) {
@@ -1148,8 +1100,8 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 	}
 
-	if seg.bindCount > 0 && int(seg.bindStart+seg.bindCount) <= len(snap.ChannelBinds) {
-		dstB := snap.ChannelBinds[seg.bindStart : seg.bindStart+seg.bindCount]
+	if seg.bindCount > 0 && int(seg.bindStart+seg.bindCount) <= len(meta.ChannelBinds) {
+		dstB := meta.ChannelBinds[seg.bindStart : seg.bindStart+seg.bindCount]
 		for i := range seg.ChannelBinds {
 			cb := seg.ChannelBinds[i]
 			rebaseSegBind(&cb, seg)
@@ -1159,19 +1111,19 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 			}
 		}
 	}
-	if seg.accessCount > 0 && int(seg.accessStart+seg.accessCount) <= len(snap.AccessNodes) {
-		dstA := snap.AccessNodes[seg.accessStart : seg.accessStart+seg.accessCount]
+	if seg.accessCount > 0 && int(seg.accessStart+seg.accessCount) <= len(meta.AccessNodes) {
+		dstA := meta.AccessNodes[seg.accessStart : seg.accessStart+seg.accessCount]
 		for i := range seg.AccessNodes {
 			if !dstA[i].Equal(seg.AccessNodes[i]) {
 				dstA[i] = seg.AccessNodes[i]
 				accessChanged = true
 			}
 		}
-		if len(seg.AccessGeos) == len(seg.AccessNodes) && int(seg.accessStart+seg.accessCount) <= len(snap.AccessGeos) {
-			dstG := snap.AccessGeos[seg.accessStart : seg.accessStart+seg.accessCount]
+		if len(seg.AccessGeos) == len(seg.AccessNodes) && int(seg.accessStart+seg.accessCount) <= len(meta.AccessGeos) {
+			dstG := meta.AccessGeos[seg.accessStart : seg.accessStart+seg.accessCount]
 			for i := range seg.AccessGeos {
 				g := seg.AccessGeos[i]
-				g.XFIdx = rebaseSegXF(g.XFIdx, seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart)
+				g.XFIdx = remapBaseXF(g.XFIdx, seg.BaseXF, seg.globalBaseXF)
 				if dstG[i] != g {
 					dstG[i] = g
 					accessChanged = true
@@ -1179,8 +1131,8 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 			}
 		}
 	}
-	if seg.vpCount > 0 && int(seg.vpStart+seg.vpCount) <= len(snap.Viewports) {
-		copy(snap.Viewports[seg.vpStart:seg.vpStart+seg.vpCount], seg.Viewports)
+	if seg.vpCount > 0 && int(seg.vpStart+seg.vpCount) <= len(meta.Viewports) {
+		copy(meta.Viewports[seg.vpStart:seg.vpStart+seg.vpCount], seg.Viewports)
 	}
 	return bindsChanged, hitsChanged, dropsChanged, accessChanged
 }
@@ -1199,30 +1151,24 @@ func (st *SceneStore) internMetric(work *scene.GPUScene, m scene.GlyphMetric) ui
 	return idx
 }
 
-func rebaseSegXF(xf, baseXF, globalBaseXF, xfOff, xfStart uint16) uint16 {
+func remapBaseXF(xf, baseXF, globalBaseXF uint16) uint16 {
 	if xf == baseXF {
 		return globalBaseXF
 	}
-	if xf < xfStart {
-		return xf
-	}
-	return xfOff + (xf - xfStart)
+	return xf
 }
 
-func rebaseSegClip(clip, baseClip, globalBaseClip, clipOff, clipStart int32) int32 {
+func remapBaseClip(clip, baseClip, globalBaseClip int32) int32 {
 	if clip == scene.ClipNone {
 		return scene.ClipNone
 	}
 	if clip == baseClip {
 		return globalBaseClip
 	}
-	if clip < clipStart {
-		return clip
-	}
-	return clipOff + (clip - clipStart)
+	return clip
 }
 
-func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, snap *FrameSnapshot, batch *CommitBatch) {
+func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta, batch *CommitBatch) {
 	nWF := len(work.Transforms)
 	if nWF == 0 {
 		return
@@ -1246,8 +1192,8 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, snap *FrameSnap
 		st.xfDirtyScratch[i] = true
 		anyXFDirty = true
 	}
-	for i := 1; i < len(snap.TransformNodes) && i < nWF; i++ {
-		if par := int(snap.TransformNodes[i].Parent); par < nWF && st.xfDirtyScratch[par] {
+	for i := 1; i < len(meta.TransformNodes) && i < nWF; i++ {
+		if par := int(meta.TransformNodes[i].Parent); par < nWF && st.xfDirtyScratch[par] {
 			st.xfDirtyScratch[i] = true
 			anyXFDirty = true
 		}
@@ -1314,17 +1260,12 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	}
 	// Domain 2: TargetSlot & companion pool slots by target domain.
 	switch cb.TargetKind {
-	case TargetParamColor, TargetParamScalar:
+	case TargetParamColor:
 		if cb.TargetSlot != 0 && len(seg.Params) > 0 && cb.TargetSlot >= seg.ParamStart {
 			cb.TargetSlot = seg.paramStartPool + (cb.TargetSlot - seg.ParamStart)
 		}
-		if cb.BaseParamID != 0 && len(seg.Params) > 0 && uint32(cb.BaseParamID) >= seg.ParamStart {
-			cb.BaseParamID = scene.ParamID(seg.paramStartPool + (uint32(cb.BaseParamID) - seg.ParamStart))
-		}
 	case TargetTransform2D, TargetTransform3D:
-		cb.TargetSlot = uint32(rebaseSegXF(uint16(cb.TargetSlot), seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart))
-	case TargetClipRect, TargetClipRadii:
-		cb.TargetSlot = uint32(rebaseSegClip(int32(cb.TargetSlot), seg.BaseClip, seg.globalBaseClip, seg.clipOff, seg.ClipStart))
+		cb.TargetSlot = uint32(remapBaseXF(uint16(cb.TargetSlot), seg.BaseXF, seg.globalBaseXF))
 	case TargetLayerOpacity:
 		if len(seg.LayerOps) > 0 && int32(cb.TargetSlot) >= seg.LayerOpStart {
 			cb.TargetSlot = uint32(int32(seg.layerOpOff) + (int32(cb.TargetSlot) - seg.LayerOpStart))
@@ -1332,19 +1273,19 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	}
 	// Domain 3: Optional ParentXF transform reference on any bind.
 	if cb.ParentXF != 0 {
-		cb.ParentXF = rebaseSegXF(cb.ParentXF, seg.BaseXF, seg.globalBaseXF, seg.xfOff, seg.XFStart)
+		cb.ParentXF = remapBaseXF(cb.ParentXF, seg.BaseXF, seg.globalBaseXF)
 	}
 }
 
-func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBounds, seg *storeSeg, effBaseXF uint16, globalBaseClip int32, curSpan, spanOff uint32, sharedCurveOff uint16, hasMultiSpan bool) {
+func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBounds, seg *storeSeg, effBaseXF uint16, globalBaseClip int32, curSpan, spanOff uint32, hasMultiSpan bool) {
 	for i := range items {
 		it, bd := &items[i], &bounds[i]
 		origSpan := bd.SpanID
 		oldXF, fl := scene.UnpackXFFlags(it.XFFlags)
-		newXF := rebaseSegXF(oldXF, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
+		newXF := remapBaseXF(oldXF, seg.BaseXF, effBaseXF)
 		newXFFlags := scene.PackXFFlags(newXF, fl)
 		it.XFFlags = newXFFlags
-		it.ClipIdx = rebaseSegClip(it.ClipIdx, seg.BaseClip, globalBaseClip, seg.clipOff, seg.ClipStart)
+		it.ClipIdx = remapBaseClip(it.ClipIdx, seg.BaseClip, globalBaseClip)
 		bd.XFFlags = newXFFlags
 		if !hasMultiSpan || int32(origSpan) < seg.SpanStart {
 			bd.SpanID = curSpan
@@ -1368,16 +1309,6 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 				bindID = seg.customBindOff + (bindID - seg.CustomBindStart)
 				bd.PSOBucket = scene.PackCustomRef(matID, bindID)
 			}
-		} else if kind == scene.KindCurve {
-			if aux == 0 && len(seg.CurveShapes) > 0 {
-				oldSID := math.Float32bits(it.Param[0])
-				if oldSID >= seg.CurveShapeStart {
-					it.Param[0] = math.Float32frombits(seg.curveShapeOff + (oldSID - seg.CurveShapeStart))
-				}
-			} else if aux == 1 && sharedCurveOff > 0 {
-				oldSID := math.Float32bits(it.Param[0])
-				it.Param[0] = math.Float32frombits(oldSID + uint32(sharedCurveOff))
-			}
 		}
 		if kind != scene.KindImage && (kind != scene.KindGradient || fl&scene.FlagParamColor != 0) && pid != 0 && len(seg.Params) > 0 && uint32(pid) >= seg.ParamStart {
 			pid = scene.ParamID(seg.paramStartPool + (uint32(pid) - seg.ParamStart))
@@ -1386,7 +1317,7 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 	}
 }
 
-func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, explicitLocalDmg, hasAccessFocus, accumulate bool) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
+func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, explicitLocalDmg, hasAccessFocus, accumulate bool) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
 	var prev *storeSeg
 	if prefixLen > 0 && prefixLen <= len(st.order) {
 		cand := st.byID[st.order[prefixLen-1]]
@@ -1400,7 +1331,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 	}
 
 	prevItemLen, prevGlyphLen, prevParamLen, prevCustomBindLen := len(work.Items), len(work.Glyphs), len(work.Params), len(work.CustomBindings)
-	prevSharedCurveOff := st.sharedCurveOff
 	if len(st.oldOrderScratch) > prefixLen {
 		for _, id := range st.oldOrderScratch[prefixLen:] {
 			if seg := st.byID[id]; seg != nil {
@@ -1424,19 +1354,19 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 
 		// Reserved sentinel entries at slot 0, plus shared parent transforms/clips when provided.
 		work.Params = append(work.Params, scene.ParamEntry{})
-		snap.TransformNodes = snap.TransformNodes[:0]
+		meta.TransformNodes = meta.TransformNodes[:0]
 		if len(st.sharedXFs) > 0 {
 			work.Transforms = append(work.Transforms, st.sharedXFs...)
 			if len(st.sharedXFNodes) == len(st.sharedXFs) {
-				snap.TransformNodes = append(snap.TransformNodes, st.sharedXFNodes...)
+				meta.TransformNodes = append(meta.TransformNodes, st.sharedXFNodes...)
 			} else {
 				for _, xf := range st.sharedXFs {
-					snap.TransformNodes = append(snap.TransformNodes, TransformNodeFromGPU(xf, false))
+					meta.TransformNodes = append(meta.TransformNodes, TransformNodeFromGPU(xf, false))
 				}
 			}
 		} else {
 			work.Transforms = append(work.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, work.Scale, false))
-			snap.TransformNodes = append(snap.TransformNodes, TransformNode{Local2D: scene.IdentityTransform()})
+			meta.TransformNodes = append(meta.TransformNodes, TransformNode{Local2D: scene.IdentityTransform()})
 		}
 		if len(st.sharedClips) > 0 {
 			work.Clips = append(work.Clips, st.sharedClips...)
@@ -1452,24 +1382,27 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		st.metricVersion++
 		st.brushVersion++
 
-		st.sharedCurveOff = 0
 		if st.hasCurveTable && len(st.curveShapes) > 1 {
-			st.sharedCurveOff = mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
+			work.CurveShapes = append(work.CurveShapes, st.curveShapes...)
+			work.CurveSegs = append(work.CurveSegs, st.curveSegs...)
+			work.CurveBands = append(work.CurveBands, st.curveBands...)
+			work.CurveIndices = append(work.CurveIndices, st.curveIndices...)
 		}
+		work.CompositorLayers = append(work.CompositorLayers[:0], st.compositorLayers...)
+		work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
 
-		snap.SnapGen = gen
-		snap.Opaque = st.opaque
-		snap.Resources = st.resources
-		snap.Hits = snap.Hits[:0]
-		snap.DropTargets = snap.DropTargets[:0]
-		snap.ChannelBinds = snap.ChannelBinds[:0]
-		snap.AccessNodes = snap.AccessNodes[:0]
-		snap.AccessGeos = snap.AccessGeos[:0]
-		snap.LayerGeos = snap.LayerGeos[:0]
-		snap.AccessFocus = st.accessFocus
-		snap.DriverOverlays = snap.DriverOverlays[:0]
-		snap.Viewports = snap.Viewports[:0]
-		snap.DevItemToNode = snap.DevItemToNode[:0]
+		meta.SnapGen = gen
+		meta.Opaque = st.opaque
+		meta.Hits = meta.Hits[:0]
+		meta.DropTargets = meta.DropTargets[:0]
+		meta.ChannelBinds = meta.ChannelBinds[:0]
+		meta.AccessNodes = meta.AccessNodes[:0]
+		meta.AccessGeos = meta.AccessGeos[:0]
+		meta.LayerGeos = meta.LayerGeos[:0]
+		meta.AccessFocus = st.accessFocus
+		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
+		meta.Viewports = meta.Viewports[:0]
+		meta.DevItemToNode = meta.DevItemToNode[:0]
 
 		for _, seg := range st.byID {
 			if seg != nil {
@@ -1485,19 +1418,18 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			work.Patches = work.Patches[:0]
 		}
 		work.SnapGen = gen
-		snap.SnapGen = gen
+		meta.SnapGen = gen
 		work.LayoutWidth = st.layoutW
 		work.LayoutHeight = st.layoutH
 		work.Scale = max(st.scale, 1)
-		snap.Opaque = st.opaque
-		snap.Resources = st.resources
-		if hasAccessFocus && snap.AccessFocus != st.accessFocus {
-			snap.AccessFocus = st.accessFocus
+		meta.Opaque = st.opaque
+		if hasAccessFocus && meta.AccessFocus != st.accessFocus {
+			meta.AccessFocus = st.accessFocus
 			accessChanged = true
 		}
 		for _, id := range st.order[:prefixLen] {
 			if seg := st.byID[id]; seg != nil && seg.touchedInBatch {
-				bDiff, hDiff, dDiff, aDiff := st.patchSegmentInPlace(seg, work, snap)
+				bDiff, hDiff, dDiff, aDiff := st.patchSegmentInPlace(seg, work, meta)
 				bindsChanged = bindsChanged || bDiff
 				hitsChanged = hitsChanged || hDiff
 				dropsChanged = dropsChanged || dDiff
@@ -1511,20 +1443,15 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 					seg.endCursorsValid = false
 				}
 			}
-			hitsChanged = hitsChanged || len(snap.Hits) != int(prev.hitEnd)
-			dropsChanged = dropsChanged || len(snap.DropTargets) != int(prev.dropEnd)
-			accessChanged = accessChanged || len(snap.AccessNodes) != int(prev.accessEnd)
-			bindsChanged = bindsChanged || len(snap.ChannelBinds) != int(prev.bindEnd)
+			hitsChanged = hitsChanged || len(meta.Hits) != int(prev.hitEnd)
+			dropsChanged = dropsChanged || len(meta.DropTargets) != int(prev.dropEnd)
+			accessChanged = accessChanged || len(meta.AccessNodes) != int(prev.accessEnd)
+			bindsChanged = bindsChanged || len(meta.ChannelBinds) != int(prev.bindEnd)
 		}
 		if len(work.Items) > int(prev.itemEnd) {
 			clear(work.Items[prev.itemEnd:])
 			clear(work.Bounds[prev.itemEnd:])
 		}
-		work.Transforms = work.Transforms[:prev.xfEnd]
-		if int(prev.xfEnd) <= len(snap.TransformNodes) {
-			snap.TransformNodes = snap.TransformNodes[:prev.xfEnd]
-		}
-		work.Clips = work.Clips[:prev.clipEnd]
 		work.Params = work.Params[:prev.paramEnd]
 		work.Glyphs = work.Glyphs[:prev.glyphEnd]
 		work.Brushes = work.Brushes[:prev.brushEnd]
@@ -1534,31 +1461,27 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.Bounds = work.Bounds[:prev.itemEnd]
 		work.Spans = work.Spans[:prev.spanEnd]
 		work.LayerOps = work.LayerOps[:prev.layerOpEnd]
-		work.CurveShapes = work.CurveShapes[:prev.curveShapeEnd]
-		work.CurveSegs = work.CurveSegs[:prev.curveSegEnd]
-		work.CurveBands = work.CurveBands[:prev.curveBandEnd]
-		work.CurveIndices = work.CurveIndices[:prev.curveIdxEnd]
 		work.Anchors = work.Anchors[:prev.anchorEnd]
-		work.CompositorLayers = work.CompositorLayers[:prev.compEnd]
-		work.OverlayLayers = work.OverlayLayers[:prev.overlayEnd]
+		work.CompositorLayers = append(work.CompositorLayers[:0], st.compositorLayers...)
+		work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
 		work.SceneFlags = prev.endSceneFlags
 		curSpan = prev.endCurSpan
 		if int(curSpan) < len(work.Spans) {
 			work.Spans[curSpan].ItemCount = uint32(len(work.Items)) - work.Spans[curSpan].FirstItem
 		}
-		snap.Hits = snap.Hits[:prev.hitEnd]
-		snap.DropTargets = snap.DropTargets[:prev.dropEnd]
-		snap.ChannelBinds = snap.ChannelBinds[:prev.bindEnd]
-		snap.AccessNodes = snap.AccessNodes[:prev.accessEnd]
-		if int(prev.accessEnd) <= len(snap.AccessGeos) {
-			snap.AccessGeos = snap.AccessGeos[:prev.accessEnd]
+		meta.Hits = meta.Hits[:prev.hitEnd]
+		meta.DropTargets = meta.DropTargets[:prev.dropEnd]
+		meta.ChannelBinds = meta.ChannelBinds[:prev.bindEnd]
+		meta.AccessNodes = meta.AccessNodes[:prev.accessEnd]
+		if int(prev.accessEnd) <= len(meta.AccessGeos) {
+			meta.AccessGeos = meta.AccessGeos[:prev.accessEnd]
 		}
-		if int(prev.layerGeoEnd) <= len(snap.LayerGeos) {
-			snap.LayerGeos = snap.LayerGeos[:prev.layerGeoEnd]
+		if int(prev.layerGeoEnd) <= len(meta.LayerGeos) {
+			meta.LayerGeos = meta.LayerGeos[:prev.layerGeoEnd]
 		}
-		snap.Viewports = snap.Viewports[:prev.vpEnd]
-		snap.DriverOverlays = snap.DriverOverlays[:prev.drvOvEnd]
-		snap.DevItemToNode = snap.DevItemToNode[:prev.devNodeEnd]
+		meta.Viewports = meta.Viewports[:prev.vpEnd]
+		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
+		meta.DevItemToNode = meta.DevItemToNode[:prev.devNodeEnd]
 	}
 
 	for _, id := range st.order[prefixLen:] {
@@ -1567,16 +1490,14 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			continue
 		}
 		seg.inOrder = true
-		seg.xfOff = uint16(len(work.Transforms))
-		seg.clipOff = int32(len(work.Clips))
 		seg.paramStartPool = uint32(len(work.Params))
 		seg.glyphStartPool = uint32(len(work.Glyphs))
 		seg.stopStartPool = uint32(len(work.GradStops))
 		seg.itemStart = uint32(len(work.Items))
 		seg.layerOpOff = uint32(len(work.LayerOps))
-		seg.hitStart = uint32(len(snap.Hits))
-		seg.dropStart = uint32(len(snap.DropTargets))
-		seg.bindStart = uint32(len(snap.ChannelBinds))
+		seg.hitStart = uint32(len(meta.Hits))
+		seg.dropStart = uint32(len(meta.DropTargets))
+		seg.bindStart = uint32(len(meta.ChannelBinds))
 
 		if seg.globalBaseXF >= uint16(len(work.Transforms)) {
 			seg.globalBaseXF = 0
@@ -1585,33 +1506,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			seg.globalBaseClip = scene.ClipNone
 		}
 		effBaseXF := seg.globalBaseXF
-
-		if len(seg.Transforms) > 0 {
-			xfBase := len(work.Transforms)
-			work.Transforms = append(work.Transforms, seg.Transforms...)
-			if len(seg.TransformNodes) == len(seg.Transforms) {
-				snap.TransformNodes = append(snap.TransformNodes, seg.TransformNodes...)
-			} else {
-				for _, xf := range seg.Transforms {
-					snap.TransformNodes = append(snap.TransformNodes, TransformNodeFromGPU(xf, false))
-				}
-			}
-			for i := xfBase; i < len(work.Transforms); i++ {
-				n := &snap.TransformNodes[i]
-				n.Parent = rebaseSegXF(n.Parent, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
-				if n.Parent != 0 && int(n.Parent) < len(work.Transforms) {
-					work.Transforms[i] = ComposeTransformGPU(work.Transforms[n.Parent], *n, work.Scale, false)
-				}
-			}
-		}
-		if len(seg.Clips) > 0 {
-			cBase := len(work.Clips)
-			work.Clips = append(work.Clips, seg.Clips...)
-			for i := cBase; i < len(work.Clips); i++ {
-				work.Clips[i].ParentIdx = rebaseSegClip(work.Clips[i].ParentIdx, seg.BaseClip, seg.globalBaseClip, seg.clipOff, seg.ClipStart)
-				work.Clips[i].XFIdx = uint32(rebaseSegXF(uint16(work.Clips[i].XFIdx), seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart))
-			}
-		}
 
 		pSlack := segPoolSlack(len(seg.Params), seg.needsHeadroom, 2)
 		seg.paramCap = uint32(pSlack)
@@ -1654,34 +1548,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 
 		iSlack := segPoolSlack(len(seg.Items), seg.needsHeadroom, 2)
 		seg.activeSpan = curSpan
-		seg.curveShapeOff = 0
-		if len(seg.CurveShapes) > 0 {
-			st.curveVersion++
-			if len(work.CurveShapes) == 0 {
-				work.CurveShapes = append(work.CurveShapes, scene.CurveShapeGPU{})
-			}
-			shOff := uint32(len(work.CurveShapes))
-			segOff := uint32(len(work.CurveSegs))
-			bandOff := uint32(len(work.CurveBands))
-			idxOff := uint32(len(work.CurveIndices))
-			seg.curveShapeOff = shOff
-			work.CurveSegs = append(work.CurveSegs, seg.CurveSegs...)
-			for _, ci := range seg.CurveIndices {
-				work.CurveIndices = append(work.CurveIndices, segOff+(ci-seg.CurveSegStart))
-			}
-			for _, cb := range seg.CurveBands {
-				work.CurveBands = append(work.CurveBands, scene.CurveBandGPU{
-					Start: idxOff + (cb.Start - seg.CurveIndexStart),
-					Count: cb.Count,
-				})
-			}
-			for _, sh := range seg.CurveShapes {
-				sh.SegStart = segOff + (sh.SegStart - seg.CurveSegStart)
-				sh.HBandStart = bandOff + (sh.HBandStart - seg.CurveBandStart)
-				sh.VBandStart = bandOff + (sh.VBandStart - seg.CurveBandStart)
-				work.CurveShapes = append(work.CurveShapes, sh)
-			}
-		}
 
 		hasMultiSpan := len(seg.Spans) > 0 || len(seg.LayerOps) > 0
 		spanOff := uint32(len(work.Spans))
@@ -1690,7 +1556,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			iBase := len(work.Items)
 			work.Items = append(work.Items, seg.Items...)
 			work.Bounds = append(work.Bounds, seg.Bounds...)
-			st.rebaseItemsRange(work.Items[iBase:iBase+len(seg.Items)], work.Bounds[iBase:iBase+len(seg.Items)], seg, effBaseXF, seg.globalBaseClip, curSpan, spanOff, 0, hasMultiSpan)
+			st.rebaseItemsRange(work.Items[iBase:iBase+len(seg.Items)], work.Bounds[iBase:iBase+len(seg.Items)], seg, effBaseXF, seg.globalBaseClip, curSpan, spanOff, hasMultiSpan)
 		}
 		work.Items = appendZeroPad(work.Items, iSlack-len(seg.Items))
 		work.Bounds = appendZeroPad(work.Bounds, iSlack-len(seg.Items))
@@ -1730,12 +1596,12 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 
 		if seg.DevOn && len(seg.DevItemToNode) == len(seg.Items) {
-			for len(snap.DevItemToNode) < int(seg.itemStart) {
-				snap.DevItemToNode = append(snap.DevItemToNode, 0)
+			for len(meta.DevItemToNode) < int(seg.itemStart) {
+				meta.DevItemToNode = append(meta.DevItemToNode, 0)
 			}
-			snap.DevItemToNode = append(snap.DevItemToNode, seg.DevItemToNode...)
+			meta.DevItemToNode = append(meta.DevItemToNode, seg.DevItemToNode...)
 			for i := len(seg.Items); i < iSlack; i++ {
-				snap.DevItemToNode = append(snap.DevItemToNode, 0)
+				meta.DevItemToNode = append(meta.DevItemToNode, 0)
 			}
 		}
 
@@ -1743,67 +1609,62 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			aBase := len(work.Anchors)
 			work.Anchors = append(work.Anchors, seg.Anchors...)
 			for i := aBase; i < len(work.Anchors); i++ {
-				work.Anchors[i].XFIdx = rebaseSegXF(work.Anchors[i].XFIdx, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
-				work.Anchors[i].ClipIdx = rebaseSegClip(work.Anchors[i].ClipIdx, seg.BaseClip, seg.globalBaseClip, seg.clipOff, seg.ClipStart)
+				work.Anchors[i].XFIdx = remapBaseXF(work.Anchors[i].XFIdx, seg.BaseXF, effBaseXF)
+				work.Anchors[i].ClipIdx = remapBaseClip(work.Anchors[i].ClipIdx, seg.BaseClip, seg.globalBaseClip)
 			}
 		}
 
 		seg.hitCount = uint32(len(seg.Hits))
 		if len(seg.Hits) > 0 {
-			hBase := len(snap.Hits)
-			snap.Hits = append(snap.Hits, seg.Hits...)
-			for i := hBase; i < len(snap.Hits); i++ {
-				rebaseSegHit(&snap.Hits[i], seg, effBaseXF)
+			hBase := len(meta.Hits)
+			meta.Hits = append(meta.Hits, seg.Hits...)
+			for i := hBase; i < len(meta.Hits); i++ {
+				rebaseSegHit(&meta.Hits[i], seg, effBaseXF)
 			}
 		}
 
 		seg.dropCount = uint32(len(seg.DropTargets))
 		if len(seg.DropTargets) > 0 {
-			snap.DropTargets = append(snap.DropTargets, seg.DropTargets...)
+			meta.DropTargets = append(meta.DropTargets, seg.DropTargets...)
 		}
 
 		seg.bindCount = uint32(len(seg.ChannelBinds))
 		if len(seg.ChannelBinds) > 0 {
-			bBase := len(snap.ChannelBinds)
-			snap.ChannelBinds = append(snap.ChannelBinds, seg.ChannelBinds...)
-			for i := bBase; i < len(snap.ChannelBinds); i++ {
-				rebaseSegBind(&snap.ChannelBinds[i], seg)
+			bBase := len(meta.ChannelBinds)
+			meta.ChannelBinds = append(meta.ChannelBinds, seg.ChannelBinds...)
+			for i := bBase; i < len(meta.ChannelBinds); i++ {
+				rebaseSegBind(&meta.ChannelBinds[i], seg)
 			}
 		}
 
-		seg.accessStart = uint32(len(snap.AccessNodes))
+		seg.accessStart = uint32(len(meta.AccessNodes))
 		seg.accessCount = uint32(len(seg.AccessNodes))
-		snap.AccessNodes = append(snap.AccessNodes, seg.AccessNodes...)
+		meta.AccessNodes = append(meta.AccessNodes, seg.AccessNodes...)
 		if len(seg.AccessGeos) == len(seg.AccessNodes) && len(seg.AccessNodes) > 0 {
-			gBase := len(snap.AccessGeos)
-			snap.AccessGeos = append(snap.AccessGeos, seg.AccessGeos...)
-			for i := gBase; i < len(snap.AccessGeos); i++ {
-				snap.AccessGeos[i].XFIdx = rebaseSegXF(snap.AccessGeos[i].XFIdx, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
+			gBase := len(meta.AccessGeos)
+			meta.AccessGeos = append(meta.AccessGeos, seg.AccessGeos...)
+			for i := gBase; i < len(meta.AccessGeos); i++ {
+				meta.AccessGeos[i].XFIdx = remapBaseXF(meta.AccessGeos[i].XFIdx, seg.BaseXF, effBaseXF)
 			}
 		} else if len(seg.AccessNodes) > 0 {
 			for _, an := range seg.AccessNodes {
-				snap.AccessGeos = append(snap.AccessGeos, AccessGeo{NodeID: an.ID, XFIdx: effBaseXF, Local: an.Bounds})
+				meta.AccessGeos = append(meta.AccessGeos, AccessGeo{NodeID: an.ID, XFIdx: effBaseXF, Local: an.Bounds})
 			}
 		}
 		if len(seg.LayerGeos) > 0 {
-			lgBase := len(snap.LayerGeos)
-			snap.LayerGeos = append(snap.LayerGeos, seg.LayerGeos...)
-			for i := lgBase; i < len(snap.LayerGeos); i++ {
-				snap.LayerGeos[i].OpIdx = seg.layerOpOff + uint32(int32(snap.LayerGeos[i].OpIdx)-seg.LayerOpStart)
-				snap.LayerGeos[i].XFIdx = rebaseSegXF(snap.LayerGeos[i].XFIdx, seg.BaseXF, effBaseXF, seg.xfOff, seg.XFStart)
+			lgBase := len(meta.LayerGeos)
+			meta.LayerGeos = append(meta.LayerGeos, seg.LayerGeos...)
+			for i := lgBase; i < len(meta.LayerGeos); i++ {
+				meta.LayerGeos[i].OpIdx = seg.layerOpOff + uint32(int32(meta.LayerGeos[i].OpIdx)-seg.LayerOpStart)
+				meta.LayerGeos[i].XFIdx = remapBaseXF(meta.LayerGeos[i].XFIdx, seg.BaseXF, effBaseXF)
 			}
 		}
-		seg.vpStart = uint32(len(snap.Viewports))
+		seg.vpStart = uint32(len(meta.Viewports))
 		seg.vpCount = uint32(len(seg.Viewports))
-		snap.Viewports = append(snap.Viewports, seg.Viewports...)
-		work.CompositorLayers = append(work.CompositorLayers, seg.CompositorLayers...)
-		work.OverlayLayers = append(work.OverlayLayers, seg.OverlayLayers...)
-		snap.DriverOverlays = append(snap.DriverOverlays, seg.DriverOverlays...)
+		meta.Viewports = append(meta.Viewports, seg.Viewports...)
 
 		seg.endSceneFlags = work.SceneFlags
 		seg.endCurSpan = curSpan
-		seg.xfEnd = uint32(len(work.Transforms))
-		seg.clipEnd = uint32(len(work.Clips))
 		seg.paramEnd = uint32(len(work.Params))
 		seg.glyphEnd = uint32(len(work.Glyphs))
 		seg.brushEnd = uint32(len(work.Brushes))
@@ -1812,21 +1673,14 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.itemEnd = uint32(len(work.Items))
 		seg.spanEnd = uint32(len(work.Spans))
 		seg.layerOpEnd = uint32(len(work.LayerOps))
-		seg.curveShapeEnd = uint32(len(work.CurveShapes))
-		seg.curveSegEnd = uint32(len(work.CurveSegs))
-		seg.curveBandEnd = uint32(len(work.CurveBands))
-		seg.curveIdxEnd = uint32(len(work.CurveIndices))
 		seg.anchorEnd = uint32(len(work.Anchors))
-		seg.hitEnd = uint32(len(snap.Hits))
-		seg.dropEnd = uint32(len(snap.DropTargets))
-		seg.bindEnd = uint32(len(snap.ChannelBinds))
-		seg.accessEnd = uint32(len(snap.AccessNodes))
-		seg.layerGeoEnd = uint32(len(snap.LayerGeos))
-		seg.vpEnd = uint32(len(snap.Viewports))
-		seg.compEnd = uint32(len(work.CompositorLayers))
-		seg.overlayEnd = uint32(len(work.OverlayLayers))
-		seg.drvOvEnd = uint32(len(snap.DriverOverlays))
-		seg.devNodeEnd = uint32(len(snap.DevItemToNode))
+		seg.hitEnd = uint32(len(meta.Hits))
+		seg.dropEnd = uint32(len(meta.DropTargets))
+		seg.bindEnd = uint32(len(meta.ChannelBinds))
+		seg.accessEnd = uint32(len(meta.AccessNodes))
+		seg.layerGeoEnd = uint32(len(meta.LayerGeos))
+		seg.vpEnd = uint32(len(meta.Viewports))
+		seg.devNodeEnd = uint32(len(meta.DevItemToNode))
 		seg.endCursorsValid = true
 		if explicitLocalDmg && (!seg.wasInOrderBefore || seg.tailMoved || seg.sharedMoved) {
 			st.recordLocalRangeDamage(work, seg.itemStart, seg.itemEnd)
@@ -1837,19 +1691,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.Spans[0].ItemCount = uint32(len(work.Items))
 	}
 	if prefixLen > 0 && prev != nil {
-		st.sharedCurveOff = 0
-		if st.hasCurveTable && len(st.curveShapes) > 1 {
-			for i := 0; i < int(prev.itemEnd) && i < len(work.Items); i++ {
-				k, _, aux := scene.UnpackItemKind(work.Items[i].Kind)
-				if k == scene.KindCurve && aux == 1 && prevSharedCurveOff > 0 {
-					curID := math.Float32bits(work.Items[i].Param[0])
-					if curID > uint32(prevSharedCurveOff) {
-						work.Items[i].Param[0] = math.Float32frombits(curID - uint32(prevSharedCurveOff))
-					}
-				}
-			}
-			st.sharedCurveOff = mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
-		}
 		if len(work.Items) < prevItemLen || len(work.Glyphs) < prevGlyphLen || len(work.Params) < prevParamLen || len(work.CustomBindings) < prevCustomBindLen {
 			work.FullPoolDirty = true
 		}
@@ -1859,23 +1700,23 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if n := len(work.Glyphs) - int(prev.glyphEnd); n > 0 {
 			work.DirtyGlyphRanges = append(work.DirtyGlyphRanges, scene.PoolRange{Start: prev.glyphEnd, Count: uint32(n)})
 		}
-		if len(snap.Hits) > int(prev.hitEnd) {
+		if len(meta.Hits) > int(prev.hitEnd) {
 			hitsChanged = true
 		}
-		if len(snap.DropTargets) > int(prev.dropEnd) {
+		if len(meta.DropTargets) > int(prev.dropEnd) {
 			dropsChanged = true
 		}
-		if len(snap.AccessNodes) > int(prev.accessEnd) {
+		if len(meta.AccessNodes) > int(prev.accessEnd) {
 			accessChanged = true
 		}
-		if len(snap.ChannelBinds) > int(prev.bindEnd) {
+		if len(meta.ChannelBinds) > int(prev.bindEnd) {
 			bindsChanged = true
 		}
 	} else {
-		hitsChanged = len(snap.Hits) > 0
-		dropsChanged = len(snap.DropTargets) > 0
-		accessChanged = len(snap.AccessNodes) > 0
-		bindsChanged = len(snap.ChannelBinds) > 0
+		hitsChanged = len(meta.Hits) > 0
+		dropsChanged = len(meta.DropTargets) > 0
+		accessChanged = len(meta.AccessNodes) > 0
+		bindsChanged = len(meta.ChannelBinds) > 0
 	}
 
 	st.version++
@@ -1885,62 +1726,16 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 	work.BrushVersion = st.brushVersion
 
 	if hitIdx != nil && (prefixLen == 0 || hitsChanged) {
-		hitIdx.Load(snap.Hits)
+		hitIdx.Load(meta.Hits)
 	}
 	if access != nil && (prefixLen == 0 || accessChanged) {
-		st.rebuildAccess(snap, access)
+		st.rebuildAccess(meta, access)
 	}
 	return bindsChanged, hitsChanged, dropsChanged, accessChanged
 }
 
-func (st *SceneStore) rebuildAccess(snap *FrameSnapshot, access *AccessSync) {
-	access.Reset()
-	for _, an := range snap.AccessNodes {
-		access.Upsert(an)
-	}
-	for _, g := range snap.AccessGeos {
-		access.UpsertGeo(g)
-	}
-	if snap.AccessFocus != 0 || len(snap.AccessNodes) > 0 {
-		access.SetFocus(snap.AccessFocus)
-	}
-}
-
-func mergeCurveTable(sc *scene.GPUScene, shapes []scene.CurveShapeGPU, segs []scene.CurveSegGPU, bands []scene.CurveBandGPU, indices []uint32) uint16 {
-	if len(shapes) <= 1 {
-		return 0
-	}
-	if len(sc.CurveShapes) == 0 {
-		sc.CurveShapes = append(sc.CurveShapes, shapes...)
-		sc.CurveSegs = append(sc.CurveSegs, segs...)
-		sc.CurveBands = append(sc.CurveBands, bands...)
-		sc.CurveIndices = append(sc.CurveIndices, indices...)
-		return 0
-	}
-	shapeOff := uint16(len(sc.CurveShapes) - 1)
-	segOff := uint32(len(sc.CurveSegs))
-	bandOff := uint32(len(sc.CurveBands))
-	idxOff := uint32(len(sc.CurveIndices))
-	for _, sh := range shapes[1:] {
-		sh.SegStart += segOff
-		sh.HBandStart += bandOff
-		sh.VBandStart += bandOff
-		sc.CurveShapes = append(sc.CurveShapes, sh)
-	}
-	sc.CurveSegs = append(sc.CurveSegs, segs...)
-	for _, b := range bands {
-		b.Start += idxOff
-		sc.CurveBands = append(sc.CurveBands, b)
-	}
-	sc.CurveIndices = append(sc.CurveIndices, indices...)
-	for i := range sc.Items {
-		k, _, aux := scene.UnpackItemKind(sc.Items[i].Kind)
-		if k == scene.KindCurve && aux == 1 && shapeOff > 0 {
-			curID := math.Float32bits(sc.Items[i].Param[0])
-			sc.Items[i].Param[0] = math.Float32frombits(curID + uint32(shapeOff))
-		}
-	}
-	return shapeOff
+func (st *SceneStore) rebuildAccess(meta *SceneMeta, access *AccessSync) {
+	access.Sync(meta.AccessNodes, meta.AccessGeos, meta.AccessFocus)
 }
 
 func dropTargetDescEqual(a, b *DropTargetDesc) bool {
@@ -1973,18 +1768,10 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 	}
 	sc := &snap.Scene
 	b.Reset()
-	b.Gen = snap.SnapGen
-	b.LayoutWidth = sc.LayoutWidth
-	b.LayoutHeight = sc.LayoutHeight
-	b.Scale = sc.Scale
-	b.ClearColor = sc.ClearColor
-	b.Opaque = snap.Opaque
-	b.HasExplicitDamage = snap.HasExplicitDamage
-	b.FullDamage = snap.FullDamage || !snap.HasExplicitDamage
-	b.FullReplace = true
-	b.HasAccessFocus = snap.AccessFocus != 0 || len(snap.AccessNodes) > 0
-	b.AccessFocus = snap.AccessFocus
-	b.Resources = snap.Resources
+	b.Gen, b.Opaque, b.Resources = snap.SnapGen, snap.Opaque, snap.Resources
+	b.LayoutWidth, b.LayoutHeight, b.Scale, b.ClearColor = sc.LayoutWidth, sc.LayoutHeight, sc.Scale, sc.ClearColor
+	b.HasExplicitDamage, b.FullDamage, b.FullReplace = snap.HasExplicitDamage, snap.FullDamage || !snap.HasExplicitDamage, true
+	b.HasAccessFocus, b.AccessFocus = snap.AccessFocus != 0 || len(snap.AccessNodes) > 0, snap.AccessFocus
 	b.DamageRects = append(b.DamageRects, snap.DamageRects...)
 	if len(sc.Transforms) > 0 || len(sc.Clips) > 0 {
 		b.HasSharedXFs = true
@@ -1999,28 +1786,28 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 		b.CurveIndices = append(b.CurveIndices, sc.CurveIndices...)
 		b.CurveSegs = append(b.CurveSegs, sc.CurveSegs...)
 	}
+	if len(sc.CompositorLayers) > 0 || len(sc.OverlayLayers) > 0 || len(snap.DriverOverlays) > 0 {
+		b.HasOSLayers = true
+		b.CompositorLayers = append(b.CompositorLayers, sc.CompositorLayers...)
+		b.OverlayLayers = append(b.OverlayLayers, sc.OverlayLayers...)
+		b.DriverOverlays = append(b.DriverOverlays, snap.DriverOverlays...)
+	}
 	d := b.AcquireDelta(segID)
-	d.BaseXF = 0
 	d.BaseClip = scene.ClipNone
-	d.XFStart = uint16(len(sc.Transforms))
-	d.ClipStart = int32(len(sc.Clips))
 	d.Items = append(d.Items, sc.Items...)
 	d.Bounds = append(d.Bounds, sc.Bounds...)
 	if len(sc.Params) > 1 {
-		d.ParamStart = 1
-		d.Params = append(d.Params, sc.Params[1:]...)
+		d.ParamStart, d.Params = 1, append(d.Params, sc.Params[1:]...)
 	}
 	d.Glyphs = append(d.Glyphs, sc.Glyphs...)
 	d.GlyphMetrics = append(d.GlyphMetrics, sc.GlyphMetrics...)
 	d.Brushes = append(d.Brushes, sc.Brushes...)
 	d.GradStops = append(d.GradStops, sc.GradStops...)
 	if len(sc.CustomBindings) > 1 {
-		d.CustomBindStart = 1
-		d.CustomBindings = append(d.CustomBindings, sc.CustomBindings[1:]...)
+		d.CustomBindStart, d.CustomBindings = 1, append(d.CustomBindings, sc.CustomBindings[1:]...)
 	}
 	if len(sc.Spans) > 1 {
-		d.SpanStart = 1
-		d.Spans = append(d.Spans, sc.Spans[1:]...)
+		d.SpanStart, d.Spans = 1, append(d.Spans, sc.Spans[1:]...)
 	}
 	d.LayerOps = append(d.LayerOps, sc.LayerOps...)
 	d.HasLayerOp = len(d.LayerOps) > 0 || len(d.Spans) > 0
@@ -2032,16 +1819,11 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 	d.LayerGeos = append(d.LayerGeos, snap.LayerGeos...)
 	d.Anchors = append(d.Anchors, sc.Anchors...)
 	d.Viewports = append(d.Viewports, snap.Viewports...)
-	d.CompositorLayers = append(d.CompositorLayers, sc.CompositorLayers...)
-	d.OverlayLayers = append(d.OverlayLayers, sc.OverlayLayers...)
-	d.DriverOverlays = append(d.DriverOverlays, snap.DriverOverlays...)
 	if len(snap.DevItemToNode) > 0 {
-		d.DevOn = true
-		d.DevItemToNode = append(d.DevItemToNode, snap.DevItemToNode...)
+		d.DevOn, d.DevItemToNode = true, append(d.DevItemToNode, snap.DevItemToNode...)
 	}
 	for i := range d.Items {
-		k, _, _ := scene.UnpackItemKind(d.Items[i].Kind)
-		if k == scene.KindImage {
+		if k, _, _ := scene.UnpackItemKind(d.Items[i].Kind); k == scene.KindImage {
 			d.HasImages = true
 		} else if k == scene.KindCustom {
 			d.HasCustom = true

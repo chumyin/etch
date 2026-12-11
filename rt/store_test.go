@@ -106,7 +106,7 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 	encodeSeg(101, 10, 10, 40, 20, 2, [4]float32{0.9, 0.1, 0.1, 1}, batch.AcquireDelta(101))
 	allocs := testing.AllocsPerRun(20, func() {
 		batch.Gen++
-		surf.store.Apply(&batch, &surf.workScene, &surf.activeSnap, surf.hitIdx, surf.access, &surf.dirty)
+		surf.store.Apply(&batch, &surf.workScene, &surf.sceneMeta, surf.hitIdx, surf.access, &surf.dirty)
 	})
 	if allocs > 0 {
 		t.Fatalf("expected 0 allocs on warm in-place SceneStore.Apply, got %v", allocs)
@@ -400,7 +400,7 @@ func TestRebaseSegBindBorderColorAfterDynamicTextHeadroom(t *testing.T) {
 	}
 
 	// Trigger hover on NodeID 200 and advance one frame so TargetBorderColor mutates target item.
-	surf.bank.SetHoverChain(surf.curSnap, []uint64{200})
+	surf.bank.SetHoverChainMeta(surf.curMeta, []uint64{200})
 	if _, err := surf.StepFrame(16*time.Millisecond, 17*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)
 	}
@@ -439,7 +439,6 @@ func TestSceneStoreSharedXFsChangeEmitsOldAndNewDamage(t *testing.T) {
 		b.Order = []OrderEntry{{ID: 1, BaseXF: 1, BaseClip: scene.ClipNone}}
 		d1 := b.AcquireDelta(1)
 		d1.BaseXF = 1
-		d1.XFStart = 2
 		d1.Items = []scene.Item{
 			{
 				Kind:    scene.PackItemKind(scene.KindRect, 0, 0),

@@ -82,7 +82,6 @@ func BenchmarkChannelBank50kIdleHover(b *testing.B) {
 		}
 		bank.StepAll(time.Millisecond*8, false)
 		bank.ApplyToScene(snap, &work, &grid)
-		bank.RetireFrame()
 	}
 }
 

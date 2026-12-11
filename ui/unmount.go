@@ -53,7 +53,6 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	*v.cache(id) = measureCacheSlot{}
 	if v.dev != nil {
 		v.deleteNodeCallsite(id)
-		v.deleteNodeWorldBounds(id)
 	}
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--

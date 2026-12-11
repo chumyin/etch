@@ -13,8 +13,6 @@ import (
 )
 
 const (
-	// RetireFrames enforces Day-1 Invariants #1 and #2 (3-frame GPU swapchain lease).
-	RetireFrames = 3
 	// ScaleHysteresisRatio enforces Day-1 Invariant #1 (1.25x glyph scale-lock hysteresis).
 	ScaleHysteresisRatio = float32(1.25)
 )
@@ -48,7 +46,6 @@ type ChannelKind uint8
 
 const (
 	ChanConst ChannelKind = iota
-	ChanThemeToken
 	ChanSpring
 	ChanTween
 	ChanTransition
@@ -62,11 +59,8 @@ type TargetKind uint8
 const (
 	TargetNone TargetKind = iota
 	TargetParamColor
-	TargetParamScalar
 	TargetTransform2D
 	TargetTransform3D
-	TargetClipRect
-	TargetClipRadii
 	TargetLayerOpacity
 	TargetHoverChannel
 	TargetBorderColor
@@ -80,19 +74,16 @@ const (
 	ExprLerp ExprOp = iota
 	ExprClamp
 	ExprSmoothstep
-	ExprMixColor
 	ExprAdd
 	ExprMul
 )
 
-// EventMask declares pointer/focus triggers for Transient Hover Leasing & ChannelBinds.
+// EventMask declares pointer triggers for Transient Hover Leasing & ChannelBinds.
 type EventMask uint8
 
 const (
 	EventDirect EventMask = 0
 	EventHover  EventMask = 1 << 0
-	EventPress  EventMask = 1 << 1
-	EventFocus  EventMask = 1 << 2
 )
 
 // AnimSpec configures an imperative or declarative L1 channel animation (zero interface boxing).
@@ -106,20 +97,17 @@ type AnimSpec struct {
 // ChannelBind is a pointer-free L2->L1 edge connecting an L1 Channel or EventMask
 // to an L0 GPU pool target or transient hover/press lease. Never read by GPU shaders.
 type ChannelBind struct {
-	TargetKind  TargetKind
-	EventMask                                 EventMask
-	SnapText                                  bool
-	HasScale, HasOrigin, HasRot, HasSticky    bool
-	IndependentScale                          bool
+	TargetKind                                                 TargetKind
+	EventMask                                                  EventMask
+	HasScale, HasOrigin, HasRot, HasSticky                     bool
+	IndependentScale                                           bool
 	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot ChannelID
-	ItemSlot                                                 uint32
-	TargetSlot                                uint32 // ParamID, Transform idx, LayerOp idx, or Clip idx
-	ParentXF                                  uint16 // optional live parent transform slot composed in L1
-	BaseParamID                               scene.ParamID
-	NodeID                                    uint64
-	NodeGen                                   uint32
-	ExprOp                                    ExprOp
-	AuxChannel                                ChannelID
+	ItemSlot                                                   uint32
+	TargetSlot                                                 uint32 // ParamID, Transform idx, or LayerOp idx
+	ParentXF                                                   uint16 // optional live parent transform slot composed in L1
+	NodeID                                                     uint64
+	NodeGen                                                    uint32
+	ExprOp                                                     ExprOp
 
 	FromColor, ToColor   [4]float32
 	FromScalar, ToScalar [4]float32
@@ -250,9 +238,6 @@ type EventKind uint8
 const (
 	EventKindInput EventKind = iota
 	EventKindClick
-	EventKindHover
-	EventKindPress
-	EventKindFocus
 	EventKindScroll
 	EventKindModalDismiss
 	EventKindChannelSettled
@@ -286,7 +271,47 @@ type LayerGeo struct {
 	Local geom.RectF
 }
 
-// FrameSnapshot is the immutable L2->L1 boundary payload published atomically via Surface.Publish.
+// SceneMeta holds live L1 non-GPU scene metadata materialized by SceneStore
+// alongside Surface.workScene (without embedding a redundant scene.GPUScene).
+type SceneMeta struct {
+	SnapGen        uint64
+	Opaque         bool
+	TransformNodes []TransformNode
+	Hits           []hit.Region
+	DropTargets    []DropTargetDesc
+	ChannelBinds   []ChannelBind
+	AccessNodes    []input.AccessNode
+	AccessGeos     []AccessGeo
+	LayerGeos      []LayerGeo
+	AccessFocus    uint64
+	DriverOverlays []scene.DriverOverlayLayer
+	Viewports      []ViewportWindow
+
+	// Optional dev metadata (empty/nil in release builds).
+	DevItemToNode []uint64
+}
+
+// Reset clears metadata slices while retaining backing capacities.
+func (m *SceneMeta) Reset() {
+	if m == nil {
+		return
+	}
+	m.SnapGen = 0
+	m.Opaque = false
+	m.TransformNodes = m.TransformNodes[:0]
+	m.Hits = m.Hits[:0]
+	m.DropTargets = m.DropTargets[:0]
+	m.ChannelBinds = m.ChannelBinds[:0]
+	m.AccessNodes = m.AccessNodes[:0]
+	m.AccessGeos = m.AccessGeos[:0]
+	m.LayerGeos = m.LayerGeos[:0]
+	m.AccessFocus = 0
+	m.DriverOverlays = m.DriverOverlays[:0]
+	m.Viewports = m.Viewports[:0]
+	m.DevItemToNode = m.DevItemToNode[:0]
+}
+
+// FrameSnapshot is the Encoder scratch / CommitSnapshot payload carrying a full GPUScene + metadata.
 type FrameSnapshot struct {
 	SnapGen           uint64
 	Scene             scene.GPUScene
@@ -333,4 +358,22 @@ func (s *FrameSnapshot) Reset() {
 	s.FullDamage = false
 	s.DamageRects = s.DamageRects[:0]
 	s.DevItemToNode = s.DevItemToNode[:0]
+}
+
+func (s *FrameSnapshot) asMeta() SceneMeta {
+	return SceneMeta{
+		SnapGen:        s.SnapGen,
+		Opaque:         s.Opaque,
+		TransformNodes: s.TransformNodes,
+		Hits:           s.Hits,
+		DropTargets:    s.DropTargets,
+		ChannelBinds:   s.ChannelBinds,
+		AccessNodes:    s.AccessNodes,
+		AccessGeos:     s.AccessGeos,
+		LayerGeos:      s.LayerGeos,
+		AccessFocus:    s.AccessFocus,
+		DriverOverlays: s.DriverOverlays,
+		Viewports:      s.Viewports,
+		DevItemToNode:  s.DevItemToNode,
+	}
 }

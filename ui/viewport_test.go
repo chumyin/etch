@@ -96,7 +96,6 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 		if err != nil {
 			t.Fatalf("scroll StepFrame %d: %v", i, err)
 		}
-		v.drainSurfaceEvents()
 		if v.needsBuild.Load() || v.needsLayout.Load() {
 			v.RebuildFrame()
 		}
@@ -190,8 +189,13 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 		t.Fatalf("expected realized visible KindGlyphRun items in [3500..] after deep scroll")
 	}
 
-	// Drain any prior signal and verify small in-overscan scroll deltas emit 0 ViewportNeeds (proving OriginY updated).
-	_ = surf.DrainViewportNeeds(nil)
+	// Verify small in-overscan scroll deltas emit 0 ViewportNeeds (proving OriginY updated).
+	var needs []rt.ViewportNeed
+	surf.SetViewportNeedSink(func(n rt.ViewportNeed) {
+		needs = append(needs, n)
+		v.onViewportNeed(n)
+	})
+	defer surf.SetViewportNeedSink(v.onViewportNeed)
 	now += 8 * time.Millisecond
 	surf.HandleEvent(input.SurfaceEvent{
 		Kind: input.PointerScroll, X: 400, Y: 400, DY: 10, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
@@ -199,7 +203,6 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
 		t.Fatalf("in-overscan StepFrame: %v", err)
 	}
-	needs := surf.DrainViewportNeeds(nil)
 	if len(needs) != 0 {
 		t.Fatalf("expected 0 ViewportNeeds on small in-overscan scroll (OriginY should have updated), got %+v", needs)
 	}

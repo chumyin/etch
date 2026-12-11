@@ -17,7 +17,7 @@ import (
 func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
-	snap := &FrameSnapshot{}
+	meta := &SceneMeta{}
 	dirty := &DirtyGrid{}
 	dirty.Resize(800, 600)
 
@@ -45,7 +45,7 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	bInit := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true}
 	bInit.Order = []OrderEntry{{ID: 10}, {ID: 20}}
 	bInit.Deltas = append(bInit.Deltas, b1.Deltas[0], b2.Deltas[0])
-	store.ApplyBatch(bInit, work, snap, nil, nil, dirty, false)
+	store.ApplyBatch(bInit, work, meta, nil, nil, dirty, false)
 
 	if len(work.Spans) < 3 || len(work.Bounds) < 2 {
 		t.Fatalf("expected >= 3 spans across 2 layer segments, got spans=%d bounds=%d", len(work.Spans), len(work.Bounds))
@@ -65,7 +65,7 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	// Reorder [20, 10] -> materialization must rebase all SpanIDs cleanly in single pass.
 	bReorder := &CommitBatch{Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, HasExplicitDamage: true}
 	bReorder.Order = []OrderEntry{{ID: 20}, {ID: 10}}
-	store.ApplyBatch(bReorder, work, snap, nil, nil, dirty, false)
+	store.ApplyBatch(bReorder, work, meta, nil, nil, dirty, false)
 	for i := range work.Items {
 		sid := work.Bounds[i].SpanID
 		if sid == 0 || int(sid) >= len(work.Spans) {
@@ -81,7 +81,7 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
-	snap := &FrameSnapshot{}
+	meta := &SceneMeta{}
 	dirty := &DirtyGrid{}
 	dirty.Resize(800, 600)
 
@@ -107,7 +107,7 @@ func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 	}
 	b1.Order = []OrderEntry{{ID: 1, BaseXF: 0, BaseClip: scene.ClipNone}}
 	enc.FinishSegment(mark, 1, 20, 30, false, b1.AcquireDelta(1))
-	store.ApplyBatch(b1, work, snap, nil, nil, dirty, false)
+	store.ApplyBatch(b1, work, meta, nil, nil, dirty, false)
 	origGeom := work.Items[0].Geom
 
 	// Retarget OrderEntry BaseXF 0 -> 1 (+120, +60) -> item Geom stays untouched while XFFlags rebases to slot 1.
@@ -119,7 +119,7 @@ func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 		TransformNodes: append([]TransformNode(nil), sharedNodes...),
 	}
 	b2.Order = []OrderEntry{{ID: 1, BaseXF: 1, BaseClip: scene.ClipNone}}
-	store.ApplyBatch(b2, work, snap, nil, nil, dirty, false)
+	store.ApplyBatch(b2, work, meta, nil, nil, dirty, false)
 	store.FlushLocalDamage(work, dirty)
 	if work.Items[0].Geom != origGeom {
 		t.Fatalf("expected item Geom immutable across OrderEntry BaseXF change, got %v want %v", work.Items[0].Geom, origGeom)
@@ -137,7 +137,7 @@ func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
-	snap := &FrameSnapshot{}
+	meta := &SceneMeta{}
 	dirty := &DirtyGrid{}
 	dirty.Resize(800, 600)
 
@@ -158,7 +158,7 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 	m2 := enc.MarkSegment()
 	enc.FillRect(geom.RectF{X: 10, Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
 	enc.FinishSegment(m2, 2, 0, 0, false, b1.AcquireDelta(2))
-	store.ApplyBatch(b1, work, snap, nil, nil, dirty, false)
+	store.ApplyBatch(b1, work, meta, nil, nil, dirty, false)
 
 	// Second batch drops segment 2 (tail truncation) and sends CurveTableEpoch -> FullPoolDirty must be set.
 	b2 := &CommitBatch{
@@ -167,7 +167,7 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 	}
 	b2.Order = []OrderEntry{{ID: 1}}
 	b2.Deletes = []SegmentID{2}
-	store.ApplyBatch(b2, work, snap, nil, nil, dirty, false)
+	store.ApplyBatch(b2, work, meta, nil, nil, dirty, false)
 	if !work.FullPoolDirty {
 		t.Fatalf("expected tail truncation to set FullPoolDirty=true")
 	}

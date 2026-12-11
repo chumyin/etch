@@ -760,8 +760,8 @@ func (v *View) popParent(c *Ctx) {
 	}
 	if fr.seenKeys != nil {
 		clear(fr.seenKeys)
-		if v.dev != nil && len(v.dev.seenKeyPool) < 8 {
-			v.dev.seenKeyPool = append(v.dev.seenKeyPool, fr.seenKeys)
+		if len(v.seenKeyPool) < 8 {
+			v.seenKeyPool = append(v.seenKeyPool, fr.seenKeys)
 		}
 	}
 	if fr.oldEnd > fr.oldStart {
@@ -915,9 +915,9 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	}
 	if v.dev != nil && explicit {
 		if fr.seenKeys == nil {
-			if np := len(v.dev.seenKeyPool); np > 0 {
-				fr.seenKeys = v.dev.seenKeyPool[np-1]
-				v.dev.seenKeyPool = v.dev.seenKeyPool[:np-1]
+			if np := len(v.seenKeyPool); np > 0 {
+				fr.seenKeys = v.seenKeyPool[np-1]
+				v.seenKeyPool = v.seenKeyPool[:np-1]
 			} else {
 				fr.seenKeys = make(map[NodeKey]NodeID, 8)
 			}

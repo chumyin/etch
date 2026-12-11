@@ -159,14 +159,6 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 			return input.OutcomeHandled
 		}
 		return input.OutcomeIgnored
-	case rt.EventKindHover:
-		v.updatePointerHover(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev)
-		return input.OutcomeHandled
-	case rt.EventKindFocus:
-		if target := v.resolveLiveNode(e.NodeID, e.NodeGen); target != 0 {
-			v.setFocusedNode(target, FocusOpts{Quiet: true, PreventScroll: true}, false)
-		}
-		return input.OutcomeHandled
 	case rt.EventKindChannelSettled:
 		v.onChannelSettled(e.Channel)
 		return input.OutcomeHandled

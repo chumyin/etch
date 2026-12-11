@@ -46,8 +46,8 @@ type Surface struct {
 	commitBuf    CommitBatch
 	dirtyAccum   bool
 	hasCommitted bool
-	activeSnap   FrameSnapshot
-	curSnap      *FrameSnapshot
+	sceneMeta    SceneMeta
+	curMeta      *SceneMeta
 	workScene    scene.GPUScene
 	dirtyRects   []geom.RectF
 	vpNeeds      []ViewportNeed
@@ -56,10 +56,12 @@ type Surface struct {
 	lastPtrX     float64
 	lastPtrY     float64
 
-	events        []Event
-	vpPending     []ViewportNeed
-	settledChans  []ChannelID
-	hoverChainTmp []uint64
+	events           []Event
+	vpPending        []ViewportNeed
+	eventSink        func(Event)
+	viewportNeedSink func(ViewportNeed)
+	settledChans     []ChannelID
+	hoverChainTmp    []uint64
 
 	wakeFn            atomic.Pointer[func()]
 	wakeDrawableFn    func()
@@ -165,7 +167,7 @@ func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
-func (s *Surface) ActiveSnapshot() *FrameSnapshot { return s.curSnap }
+func (s *Surface) ActiveMeta() *SceneMeta { return s.curMeta }
 func (s *Surface) Env() input.Env             { return s.env }
 func (s *Surface) Scale() float32             { return s.scale }
 func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }
@@ -682,10 +684,10 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 	if s == nil || b == nil {
 		return CommitResult{}
 	}
-	dst := &s.activeSnap
+	dst := &s.sceneMeta
 	res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
-	s.curSnap = dst
-	s.mergeResources(dst.Resources)
+	s.curMeta = dst
+	s.mergeResources(b.Resources)
 	if len(s.workScene.Anchors) > 0 {
 		if s.anchorIdx == nil {
 			s.anchorIdx = make(map[uint64]int, max(len(s.workScene.Anchors), 8))
@@ -698,12 +700,12 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 	} else if len(s.anchorIdx) > 0 {
 		clear(s.anchorIdx)
 	}
-	if res.StructuralBindsDiff && s.curSnap != nil {
-		s.bank.installSnapshotWithScene(s.curSnap, &s.workScene)
+	if res.StructuralBindsDiff && s.curMeta != nil {
+		s.bank.InstallMeta(s.curMeta, &s.workScene)
 		s.bank.ReapplyActiveLeases()
 	}
-	if res.DropTargetsChanged && s.curSnap != nil {
-		s.rebuildDropTargets(s.curSnap.DropTargets)
+	if res.DropTargetsChanged && s.curMeta != nil {
+		s.rebuildDropTargets(s.curMeta.DropTargets)
 	}
 	if res.AnyChange {
 		s.dirtyRender = true
@@ -944,9 +946,9 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		}
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
-		if s.curSnap != nil && res.HoverChanged {
+		if s.curMeta != nil && res.HoverChanged {
 			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
-			if s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp) {
+			if s.bank.SetHoverChainMeta(s.curMeta, s.hoverChainTmp) {
 				s.dirtyRender = true
 				s.wake()
 			}
@@ -1097,9 +1099,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		animating = false
 	}
 	s.settledChans = s.bank.TakeSettledChannels(s.settledChans[:0])
-	for _, ch := range s.settledChans {
-		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: ch})
-	}
 	s.pacerMu.Lock()
 	if now > s.lastPacerNow {
 		s.lastPacerNow = now
@@ -1111,7 +1110,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	motionHint := animating || scrollActive || l2FollowUp
 	bankChanged := s.bank.HasPendingChanges()
 	s.workScene.Patches = s.workScene.Patches[:0]
-	mutated, damage := s.bank.applyToScene(s.curSnap, &s.workScene, &s.dirty, false)
+	mutated, damage := s.bank.applyMetaToScene(s.curMeta, &s.workScene, &s.dirty, false)
 	xfMutated := s.bank.AnyXFMutated()
 	if probeOn {
 		animDur = time.Since(animStart)
@@ -1119,15 +1118,15 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if hadCommits {
 		s.store.FlushLocalDamage(&s.workScene, &s.dirty)
 	}
-	if (hadCommits || xfMutated) && s.lastPtrValid && s.curSnap != nil {
+	if (hadCommits || xfMutated) && s.lastPtrValid && s.curMeta != nil {
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		hres := s.router.RefreshHover(s.lastPtrX, s.lastPtrY, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if hres.HoverChanged {
 			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
-			if s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp) {
+			if s.bank.SetHoverChainMeta(s.curMeta, s.hoverChainTmp) {
 				s.dirtyRender = true
 				anim2 := s.bank.StepAll(0, s.reducedMotion)
-				mut2, dmg2 := s.bank.applyToScene(s.curSnap, &s.workScene, &s.dirty, false)
+				mut2, dmg2 := s.bank.applyMetaToScene(s.curMeta, &s.workScene, &s.dirty, false)
 				xfMutated = xfMutated || s.bank.AnyXFMutated()
 				if !s.motionPaused {
 					animating = animating || anim2
@@ -1160,6 +1159,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			}
 			s.applyResidency(now)
 		}
+		s.flushSettledEvents()
 		return false, nil
 	}
 
@@ -1181,7 +1181,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		}
 	}
 
-	if s.renderer != nil && s.curSnap != nil {
+	if s.renderer != nil && s.curMeta != nil {
 		if s.hasConn.Load() {
 			if !s.firstPresented && !s.layoutMatchesSurface() {
 				s.dirtyRender = true
@@ -1189,6 +1189,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				s.pacerMu.Lock()
 				s.pacer.EndFrame(now + time.Since(stepWallStart))
 				s.pacerMu.Unlock()
+				s.flushSettledEvents()
 				return false, nil
 			}
 		}
@@ -1204,6 +1205,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			s.pacer.EndFrame(now + time.Since(stepWallStart))
 			s.pacerMu.Unlock()
 			scheduleFollowUp(skipped)
+			s.flushSettledEvents()
 			return false, err
 		}
 		s.dirtyAccum = false
@@ -1219,6 +1221,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		accessStart = time.Now()
 	}
 	s.syncPlatformAndViewports(now, motionHint)
+	s.flushSettledEvents()
 	if probeOn {
 		accessDur = time.Since(accessStart)
 		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, hadCommits, bankChanged, mutated, damage)
@@ -1228,7 +1231,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 }
 
 func (s *Surface) layoutMatchesSurface() bool {
-	if s.curSnap == nil {
+	if s.curMeta == nil {
 		return false
 	}
 	if s.workScene.LayoutWidth <= 0 || s.workScene.LayoutHeight <= 0 {
@@ -1265,11 +1268,11 @@ func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
 }
 
 func (s *Surface) findRectSizeBind(nodeID uint64, gen uint32) (bounds geom.RectF, w, h float64, xf uint16, ok bool) {
-	if s.curSnap == nil {
+	if s.curMeta == nil {
 		return geom.RectF{}, 0, 0, 0, false
 	}
-	for i := range s.curSnap.ChannelBinds {
-		cb := &s.curSnap.ChannelBinds[i]
+	for i := range s.curMeta.ChannelBinds {
+		cb := &s.curMeta.ChannelBinds[i]
 		if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
 			it := &s.workScene.Items[cb.ItemSlot]
 			xf, _ = scene.UnpackXFFlags(it.XFFlags)
@@ -1298,6 +1301,22 @@ func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, 
 		return geom.RectF{}, false
 	}
 	return s.projectWithXF(xfIdx, b), true
+}
+
+// SetEventSink registers a synchronous L1->L2 event callback.
+// When nil, events fall back to buffering for DrainEvents.
+func (s *Surface) SetEventSink(fn func(Event)) {
+	if s != nil {
+		s.eventSink = fn
+	}
+}
+
+// SetViewportNeedSink registers a synchronous L1->L2 viewport prefetch callback.
+// When nil, viewport needs fall back to buffering for DrainViewportNeeds.
+func (s *Surface) SetViewportNeedSink(fn func(ViewportNeed)) {
+	if s != nil {
+		s.viewportNeedSink = fn
+	}
 }
 
 func (s *Surface) DrainEvents(dst []Event) []Event {
@@ -1348,8 +1367,8 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 	}
 
 	res := s.ResolvedResources()
-	if devR, ok := s.renderer.(interface{ SetDevItemToNode([]uint64) }); ok && s.curSnap != nil {
-		devR.SetDevItemToNode(s.curSnap.DevItemToNode)
+	if devR, ok := s.renderer.(interface{ SetDevItemToNode([]uint64) }); ok && s.curMeta != nil {
+		devR.SetDevItemToNode(s.curMeta.DevItemToNode)
 	}
 	stats, err := s.renderer.Render(&s.workScene, &s.plan, res)
 	if err != nil {
@@ -1385,8 +1404,8 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 }
 
 func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion bool) {
-	if s.curSnap != nil {
-		s.vpNeeds = s.bank.ViewportNeeds(s.curSnap, s.vpNeeds[:0])
+	if s.curMeta != nil {
+		s.vpNeeds = s.bank.ViewportNeedsMeta(s.curMeta, s.vpNeeds[:0])
 		for _, n := range s.vpNeeds {
 			s.pushViewportNeed(n)
 		}
@@ -1398,8 +1417,8 @@ func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion boo
 	if c.SyncCompositor != nil && len(s.workScene.CompositorLayers) > 0 {
 		c.SyncCompositor(s.workScene.CompositorLayers)
 	}
-	if c.SyncOverlays != nil && s.curSnap != nil && len(s.curSnap.DriverOverlays) > 0 {
-		c.SyncOverlays(s.curSnap.DriverOverlays)
+	if c.SyncOverlays != nil && s.curMeta != nil && len(s.curMeta.DriverOverlays) > 0 {
+		c.SyncOverlays(s.curMeta.DriverOverlays)
 	}
 	s.syncAccess(now, scrollOrMotion)
 }
@@ -1437,10 +1456,24 @@ func (s *Surface) applyResidency(now time.Duration) {
 	}
 }
 func (s *Surface) pushEvent(ev Event) {
+	if s.eventSink != nil {
+		s.eventSink(ev)
+		return
+	}
 	s.events = append(s.events, ev)
 }
 func (s *Surface) pushViewportNeed(vp ViewportNeed) {
+	if s.viewportNeedSink != nil {
+		s.viewportNeedSink(vp)
+		return
+	}
 	s.vpPending = append(s.vpPending, vp)
+}
+func (s *Surface) flushSettledEvents() {
+	for i := 0; i < len(s.settledChans); i++ {
+		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: s.settledChans[i]})
+	}
+	s.settledChans = s.settledChans[:0]
 }
 
 func (s *Surface) wake() {

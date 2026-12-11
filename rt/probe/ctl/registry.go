@@ -30,8 +30,6 @@ var (
 	regNextID   uint64
 	regCommands map[string][]registeredCmd
 
-	regBounds    regList[NodeBoundsLookup]
-	regTargets   regList[NodeTargetLookup]
 	regArenas    regList[ArenaStatsLookup]
 	regScopeMeta regList[ScopeMetaLookup]
 	regHookList  regList[Hooks]
@@ -82,8 +80,6 @@ func (l *regList[T]) snapshotRev() []T {
 }
 
 type (
-	NodeBoundsLookup func(id uint64) (Rect, bool, error)
-	NodeTargetLookup func(q NodeTargetQuery) (NodeTargetMatch, bool, error)
 	ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
 	ScopeMetaLookup  func(scopeID uint32) (ScopeMeta, bool)
 )
@@ -616,52 +612,6 @@ func registerCommandEntry(name string, entry registeredCmd) func() {
 			regMu.Unlock()
 		})
 	}
-}
-
-// RegisterNodeBoundsLookup registers an O(1) node bounds resolver for screenshot --node.
-func RegisterNodeBoundsLookup(fn NodeBoundsLookup) func() {
-	if fn == nil {
-		return func() {}
-	}
-	return regBounds.add(fn)
-}
-
-// ResolveNodeBounds resolves node bounds using registered standalone UI lookups.
-func ResolveNodeBounds(id uint64) (Rect, bool, error) {
-	for _, fn := range regBounds.snapshotRev() {
-		if fn == nil {
-			continue
-		}
-		if rect, ok, err := fn(id); err != nil {
-			return Rect{}, false, err
-		} else if ok {
-			return rect, true, nil
-		}
-	}
-	return Rect{}, false, nil
-}
-
-// RegisterNodeTargetLookup registers a node target resolver used by input click/hover/scroll.
-func RegisterNodeTargetLookup(fn NodeTargetLookup) func() {
-	if fn == nil {
-		return func() {}
-	}
-	return regTargets.add(fn)
-}
-
-// ResolveNodeTarget resolves a UI node target across registered standalone UI lookups.
-func ResolveNodeTarget(q NodeTargetQuery) (NodeTargetMatch, bool, error) {
-	for _, fn := range regTargets.snapshotRev() {
-		if fn == nil {
-			continue
-		}
-		if m, ok, err := fn(q); err != nil {
-			return NodeTargetMatch{}, false, err
-		} else if ok {
-			return m, true, nil
-		}
-	}
-	return NodeTargetMatch{}, false, nil
 }
 
 // RegisterArenaStatsLookup registers a retained UI arena stats lookup used by `ctl memory`.

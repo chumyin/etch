@@ -338,26 +338,17 @@ func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline
 	c.availW, c.availH, c.outW, c.outH, c.baseline, c.flags = availW, availH, outW, outH, baseline, flags
 }
 
-func (v *View) isEmptyLayoutSpacer(id NodeID) bool {
-	hdr, st, vis := v.hdr(id), v.sty(id), v.vis(id)
-	return (hdr.Kind == nodeBox || hdr.Kind == nodeSpacer) &&
-		hdr.FirstChild == 0 &&
+func (v *View) isEmitNoopSpacer(id NodeID) bool {
+	hdr := v.hdr(id)
+	return (hdr.Kind == nodeBox || hdr.Kind == nodeSpacer) && hdr.FirstChild == 0 &&
 		hdr.Flags&(nodeFlagAnchor|nodeFlagViewport|nodeFlagAccess|nodeFlagPortal) == 0 &&
-		hdr.HitFlags == 0 &&
-		hdr.TextIdx == 0 &&
-		hdr.ClipMode == ClipNone &&
-		!st.HasScroll &&
-		v.nodeInteractIf(id) == nil &&
-		!vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
-		!vis.HasTransform && !vis.HasFLIP && !vis.HasOpacity && !vis.Isolate &&
-		vis.Mask == MaskNone && vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
-		!vis.HasColorFilter && !vis.HasExport &&
-		v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil
+		hdr.TextIdx == 0 && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
+		v.nodeHasNoChrome(id, v.sty(id), v.vis(id), hdr)
 }
 
 func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32) {
 	old := v.box(id).Rect
-	if v.hasEmittedOnce && (old[2] != w || old[3] != h) && !v.isEmptyLayoutSpacer(id) {
+	if v.hasEmittedOnce && (old[2] != w || old[3] != h) && !v.isEmitNoopSpacer(id) {
 		v.propagateEmitDirtyUp(id)
 		v.trackNodeEmitDirty(id, false)
 	}
@@ -493,7 +484,7 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 		absX, absY = worldX, worldY
 		clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
 	}
-	if v.hasEmittedOnce && (box.AbsX != absX || box.AbsY != absY) && !v.isEmptyLayoutSpacer(id) {
+	if v.hasEmittedOnce && (box.AbsX != absX || box.AbsY != absY) && !v.isEmitNoopSpacer(id) {
 		hdr.Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
 		if !v.orderEmitDirty && (!v.nonLeafEmitDirty || hdr.Parent == 0) {

@@ -359,11 +359,11 @@ func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T)
 	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
-	snap := v.Surface().ActiveSnapshot()
+	meta := v.Surface().ActiveMeta()
 	ws := v.Surface().WorkScene()
 	var found *rt.ChannelBind
-	for i := range snap.ChannelBinds {
-		cb := &snap.ChannelBinds[i]
+	for i := range meta.ChannelBinds {
+		cb := &meta.ChannelBinds[i]
 		if cb.TargetKind == rt.TargetTransform2D {
 			found = cb
 			break

@@ -183,9 +183,6 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 	return false
 }
 
-// RetireFrame is a no-op retained for benchmark compatibility; channel slots are recycled immediately on Release.
-func (b *ChannelBank) RetireFrame() {}
-
 // SetNotifySettle arms or disarms a one-shot settle event when id becomes inactive.
 func (b *ChannelBank) SetNotifySettle(id ChannelID, enable bool) {
 	b.mu.Lock()
@@ -524,39 +521,33 @@ func removeActiveFLIP(flips []activeFLIP, key uint64) []activeFLIP {
 	return kept
 }
 
-func sceneLayoutMetrics(snap *FrameSnapshot, work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF int) {
+func sceneLayoutMetrics(work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF int) {
 	if work != nil {
-		layoutW, layoutH, nWorkXF = work.LayoutWidth, work.LayoutHeight, len(work.Transforms)
+		return work.LayoutWidth, work.LayoutHeight, len(work.Transforms)
 	}
-	if snap != nil {
-		if layoutW <= 0 {
-			layoutW = snap.Scene.LayoutWidth
-		}
-		if layoutH <= 0 {
-			layoutH = snap.Scene.LayoutHeight
-		}
-		if n := len(snap.Scene.Transforms); n > nWorkXF {
-			nWorkXF = n
-		}
-	}
-	return layoutW, layoutH, nWorkXF
+	return 0, 0, 0
 }
 
-// InstallSnapshot indexes binds once upon L2->L1 FrameSnapshot publish and detects
+// InstallSnapshot indexes binds once upon FrameSnapshot publish and detects
 // L1-owned FLIP layout transitions (`FLIPKey != 0`) without calling L2.
 func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
-	b.installSnapshotWithScene(snap, nil)
+	if snap == nil {
+		return
+	}
+	meta := snap.asMeta()
+	b.InstallMeta(&meta, &snap.Scene)
 }
 
-func (b *ChannelBank) installSnapshotWithScene(snap *FrameSnapshot, work *scene.GPUScene) {
-	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(snap, work)
+// InstallMeta indexes live SceneMeta binds against work's layout metrics and detects FLIP transitions.
+func (b *ChannelBank) InstallMeta(meta *SceneMeta, work *scene.GPUScene) {
+	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(work)
 	b.mu.Lock()
-	b.installSnapshotLocked(snap, layoutW, layoutH, nWorkXF)
+	b.installMetaLocked(meta, layoutW, layoutH, nWorkXF)
 	b.mu.Unlock()
 }
 
-func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layoutH float32, nWorkXF int) {
-	if snap == nil || (snap.SnapGen == b.boundSnap && b.boundSnap != 0) {
+func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float32, nWorkXF int) {
+	if meta == nil || (meta.SnapGen == b.boundSnap && b.boundSnap != 0) {
 		return
 	}
 	resized := b.lastLayoutW > 0 && b.lastLayoutH > 0 && (layoutW != b.lastLayoutW || layoutH != b.lastLayoutH)
@@ -565,14 +556,14 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layout
 		b.flips = b.flips[:0]
 	}
 
-	b.boundSnap, b.boundApplied = snap.SnapGen, false
+	b.boundSnap, b.boundApplied = meta.SnapGen, false
 	clear(b.hoverBindByNode)
 	clear(b.flipCurr)
 	clear(b.activeXFKeys)
 	b.directBinds = b.directBinds[:0]
 	clear(b.hoverChanBindByNode)
 
-	nXF := max(len(snap.TransformNodes), nWorkXF)
+	nXF := max(len(meta.TransformNodes), nWorkXF)
 	if cap(b.xfBindIdx) < nXF {
 		b.xfBindIdx = make([]int, nXF)
 	} else {
@@ -582,7 +573,7 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layout
 		b.xfBindIdx[i] = -1
 	}
 
-	nBinds := len(snap.ChannelBinds)
+	nBinds := len(meta.ChannelBinds)
 	if cap(b.hoverBindNext) < nBinds {
 		b.hoverBindNext = make([]int, nBinds)
 	} else {
@@ -593,7 +584,7 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layout
 	}
 
 	for i := nBinds - 1; i >= 0; i-- {
-		cb := &snap.ChannelBinds[i]
+		cb := &meta.ChannelBinds[i]
 		if cb.TargetKind == TargetHoverChannel {
 			if cb.NodeID != 0 && cb.Channel.Valid() {
 				b.hoverChanBindByNode[cb.NodeID] = i
@@ -664,10 +655,10 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layout
 	keptFlips := b.flips[:0]
 	for _, fl := range b.flips {
 		entry, ok := b.flipCurr[fl.key]
-		if !ok || entry.bindIdx < 0 || entry.bindIdx >= len(snap.ChannelBinds) {
+		if !ok || entry.bindIdx < 0 || entry.bindIdx >= len(meta.ChannelBinds) {
 			continue
 		}
-		cb := &snap.ChannelBinds[entry.bindIdx]
+		cb := &meta.ChannelBinds[entry.bindIdx]
 		if cb.TargetKind != TargetTransform2D || cb.TargetSlot == 0 || cb.FLIPKey != fl.key {
 			continue
 		}
@@ -683,9 +674,9 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layout
 		}
 		matchedIdx := -1
 		var sub uint16
-		for bi := head; bi >= 0 && bi < len(snap.ChannelBinds); bi = b.hoverBindNext[bi] {
-			if snap.ChannelBinds[bi].NodeGen == hl.nodeGen {
-				if sub == hl.subIdx && snap.ChannelBinds[bi].TargetKind == hl.targetKind {
+		for bi := head; bi >= 0 && bi < len(meta.ChannelBinds); bi = b.hoverBindNext[bi] {
+			if meta.ChannelBinds[bi].NodeGen == hl.nodeGen {
+				if sub == hl.subIdx && meta.ChannelBinds[bi].TargetKind == hl.targetKind {
 					matchedIdx = bi
 					break
 				}
@@ -715,26 +706,39 @@ func (b *ChannelBank) installSnapshotLocked(snap *FrameSnapshot, layoutW, layout
 
 // SetHoverTarget notifies L1's Transient Hover Leasing of the currently hovered node.
 func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, hoveredGen uint32) bool {
+	if snap == nil {
+		return false
+	}
+	meta := snap.asMeta()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if hoveredNode == 0 {
-		return b.setHoverChainLocked(snap, nil, hoveredGen)
+		return b.setHoverChainLocked(&meta, nil, hoveredGen)
 	}
 	var one [1]uint64
 	one[0] = hoveredNode
-	return b.setHoverChainLocked(snap, one[:], hoveredGen)
+	return b.setHoverChainLocked(&meta, one[:], hoveredGen)
 }
 
 // SetHoverChain updates Transient Hover Leasing for the top hovered node and drives
 // Group/HoverFloat ChannelBinds for any node present anywhere in hoveredChain.
 func (b *ChannelBank) SetHoverChain(snap *FrameSnapshot, hoveredChain []uint64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.setHoverChainLocked(snap, hoveredChain, 0)
+	if snap == nil {
+		return false
+	}
+	meta := snap.asMeta()
+	return b.SetHoverChainMeta(&meta, hoveredChain)
 }
 
-func (b *ChannelBank) setHoverChainLocked(snap *FrameSnapshot, hoveredChain []uint64, hoveredGen uint32) bool {
-	if snap == nil {
+// SetHoverChainMeta updates Transient Hover Leasing against live SceneMeta binds.
+func (b *ChannelBank) SetHoverChainMeta(meta *SceneMeta, hoveredChain []uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.setHoverChainLocked(meta, hoveredChain, 0)
+}
+
+func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64, hoveredGen uint32) bool {
+	if meta == nil {
 		return false
 	}
 	woke := false
@@ -758,7 +762,7 @@ func (b *ChannelBank) setHoverChainLocked(snap *FrameSnapshot, hoveredChain []ui
 			continue
 		}
 		head, ok := b.hoverBindByNode[nid]
-		if !ok || head < 0 || head >= len(snap.ChannelBinds) {
+		if !ok || head < 0 || head >= len(meta.ChannelBinds) {
 			continue
 		}
 		already := false
@@ -772,8 +776,8 @@ func (b *ChannelBank) setHoverChainLocked(snap *FrameSnapshot, hoveredChain []ui
 			continue
 		}
 		var sub uint16
-		for bi := head; bi >= 0 && bi < len(snap.ChannelBinds); bi = b.hoverBindNext[bi] {
-			cb := snap.ChannelBinds[bi]
+		for bi := head; bi >= 0 && bi < len(meta.ChannelBinds); bi = b.hoverBindNext[bi] {
+			cb := meta.ChannelBinds[bi]
 			if i == 0 && hoveredGen != 0 && cb.NodeGen != hoveredGen {
 				b.DroppedStaleBinds++
 				continue
@@ -801,8 +805,8 @@ func (b *ChannelBank) setHoverChainLocked(snap *FrameSnapshot, hoveredChain []ui
 				keptActive = append(keptActive, nid)
 				continue
 			}
-			if bindIdx, ok := b.hoverChanBindByNode[nid]; ok && bindIdx < len(snap.ChannelBinds) {
-				b.driveHoverChannel(&snap.ChannelBinds[bindIdx], false)
+			if bindIdx, ok := b.hoverChanBindByNode[nid]; ok && bindIdx < len(meta.ChannelBinds) {
+				b.driveHoverChannel(&meta.ChannelBinds[bindIdx], false)
 				woke = true
 			}
 		}
@@ -812,12 +816,12 @@ func (b *ChannelBank) setHoverChainLocked(snap *FrameSnapshot, hoveredChain []ui
 				continue
 			}
 			bindIdx, ok := b.hoverChanBindByNode[nid]
-			if !ok || bindIdx >= len(snap.ChannelBinds) {
+			if !ok || bindIdx >= len(meta.ChannelBinds) {
 				continue
 			}
 			if !slices.Contains(b.activeHoverChans, nid) {
 				b.activeHoverChans = append(b.activeHoverChans, nid)
-				b.driveHoverChannel(&snap.ChannelBinds[bindIdx], true)
+				b.driveHoverChannel(&meta.ChannelBinds[bindIdx], true)
 				woke = true
 			}
 		}
@@ -918,8 +922,6 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 				u = min(max((t-a)/(bv-a), 0), 1)
 			}
 			out = u * u * (3 - 2*u)
-		case ExprMixColor:
-			out = min(max(t, 0), 1)
 		case ExprAdd:
 			out = a + bv
 		case ExprMul:
@@ -962,17 +964,21 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 // changed channels, transient hover leases, and 2D L1 FLIP transitions, emitting minimal
 // PatchRecs and marking world-projected bounds on DirtyGrid.
 func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, grid *DirtyGrid) (mutated int, damage geom.RectF) {
-	return b.applyToScene(snap, work, grid, true)
-}
-
-func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, grid *DirtyGrid, resetPatches bool) (mutated int, damage geom.RectF) {
-	if snap == nil || work == nil {
+	if snap == nil {
 		return 0, geom.RectF{}
 	}
-	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(snap, work)
+	meta := snap.asMeta()
+	return b.applyMetaToScene(&meta, work, grid, true)
+}
+
+func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid, resetPatches bool) (mutated int, damage geom.RectF) {
+	if meta == nil || work == nil {
+		return 0, geom.RectF{}
+	}
+	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(work)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.installSnapshotLocked(snap, layoutW, layoutH, nWorkXF)
+	b.installMetaLocked(meta, layoutW, layoutH, nWorkXF)
 	forceAll := !b.boundApplied
 	b.boundApplied = true
 	if resetPatches {
@@ -1033,8 +1039,8 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	}
 	for fi := range b.flips {
 		bi := b.flips[fi].bindIdx
-		if bi >= 0 && bi < len(snap.ChannelBinds) {
-			if slot := int(snap.ChannelBinds[bi].TargetSlot); slot > 0 && slot < len(b.xfFlipIdx) {
+		if bi >= 0 && bi < len(meta.ChannelBinds) {
+			if slot := int(meta.ChannelBinds[bi].TargetSlot); slot > 0 && slot < len(b.xfFlipIdx) {
 				b.xfFlipIdx[slot] = fi
 			}
 		}
@@ -1043,8 +1049,8 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	// 1. Single topological pass over TransformNodes (evaluates hierarchical parents, binds, & FLIPs in order).
 	for i := 1; i < nXFs; i++ {
 		var node TransformNode
-		if i < len(snap.TransformNodes) {
-			node = snap.TransformNodes[i]
+		if i < len(meta.TransformNodes) {
+			node = meta.TransformNodes[i]
 		} else {
 			node = TransformNodeFromGPU(work.Transforms[i], false)
 		}
@@ -1053,8 +1059,8 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			bindIdx = b.xfBindIdx[i]
 		}
 		var cb *ChannelBind
-		if bindIdx >= 0 && bindIdx < len(snap.ChannelBinds) {
-			cb = &snap.ChannelBinds[bindIdx]
+		if bindIdx >= 0 && bindIdx < len(meta.ChannelBinds) {
+			cb = &meta.ChannelBinds[bindIdx]
 			if node.Parent == 0 && cb.ParentXF != 0 {
 				node.Parent = cb.ParentXF
 			}
@@ -1220,10 +1226,10 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	keptFlips := b.flips[:0]
 	for _, fl := range b.flips {
 		bi := fl.bindIdx
-		if bi < 0 || bi >= len(snap.ChannelBinds) {
+		if bi < 0 || bi >= len(meta.ChannelBinds) {
 			continue
 		}
-		if slot := int(snap.ChannelBinds[bi].TargetSlot); slot <= 0 || slot >= nXFs {
+		if slot := int(meta.ChannelBinds[bi].TargetSlot); slot <= 0 || slot >= nXFs {
 			continue
 		}
 		if fl.springX.Active || fl.springY.Active || math.Abs(fl.springX.Value) > 1e-4 || math.Abs(fl.springY.Value) > 1e-4 {
@@ -1234,10 +1240,10 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 
 	// 2. Apply non-transform direct ChannelBinds with world-projected damage.
 	for _, bindIdx := range b.directBinds {
-		if bindIdx >= len(snap.ChannelBinds) {
+		if bindIdx >= len(meta.ChannelBinds) {
 			continue
 		}
-		cb := snap.ChannelBinds[bindIdx]
+		cb := meta.ChannelBinds[bindIdx]
 		if cb.TargetKind == TargetRectSize {
 			var sW, sH *channelSlot
 			if cb.Channel != 0 {
@@ -1304,13 +1310,6 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				mutated++
 				projectDamage(xfIdx, cb.Bounds)
 			}
-		case TargetParamScalar:
-			sc := mix4(cb.FromScalar, cb.ToScalar, val)
-			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Scalars != sc {
-				work.Params[pid].Scalars = sc
-				mutated++
-				projectDamage(cb.ParentXF, cb.Bounds)
-			}
 		case TargetLayerOpacity:
 			if int(cb.TargetSlot) < len(work.LayerOps) {
 				opVal := min(max(val, 0), 1)
@@ -1326,12 +1325,6 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 					}
 				}
 			}
-		case TargetClipRect:
-			if int(cb.TargetSlot) < len(work.Clips) {
-				work.Clips[cb.TargetSlot].Rect = mix4(cb.FromScalar, cb.ToScalar, val)
-				mutated++
-				projectDamage(uint16(work.Clips[cb.TargetSlot].XFIdx), cb.Bounds)
-			}
 		}
 	}
 
@@ -1339,8 +1332,8 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	keptHover := b.hoverLeases[:0]
 	for i := range b.hoverLeases {
 		hl := b.hoverLeases[i]
-		if hl.bindIdx < len(snap.ChannelBinds) {
-			cb := snap.ChannelBinds[hl.bindIdx]
+		if hl.bindIdx < len(meta.ChannelBinds) {
+			cb := meta.ChannelBinds[hl.bindIdx]
 			if hl.nodeGen != cb.NodeGen {
 				b.DroppedStaleBinds++
 			} else {
@@ -1399,8 +1392,8 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	b.ActiveHoverLeases = len(b.hoverLeases)
 
 	// 4. Reproject active LayerOp bounding boxes through updated live transforms.
-	if len(snap.LayerGeos) > 0 && (forceAll || mutated > 0) {
-		for _, lg := range snap.LayerGeos {
+	if len(meta.LayerGeos) > 0 && (forceAll || mutated > 0) {
+		for _, lg := range meta.LayerGeos {
 			if !forceAll && !b.isXFDirty(lg.XFIdx) {
 				continue
 			}
@@ -1433,13 +1426,22 @@ func (b *ChannelBank) applyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 
 // ViewportNeeds evaluates virtualized scroll windows against current ChanScroll values.
 func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []ViewportNeed {
-	dst = dst[:0]
 	if snap == nil {
+		return dst[:0]
+	}
+	meta := snap.asMeta()
+	return b.ViewportNeedsMeta(&meta, dst)
+}
+
+// ViewportNeedsMeta evaluates virtualized scroll windows from live SceneMeta against current ChanScroll values.
+func (b *ChannelBank) ViewportNeedsMeta(meta *SceneMeta, dst []ViewportNeed) []ViewportNeed {
+	dst = dst[:0]
+	if meta == nil {
 		return dst
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for _, vp := range snap.Viewports {
+	for _, vp := range meta.Viewports {
 		ox, _ := b.valueLocked(vp.ScrollChannelX)
 		oy, _ := b.valueLocked(vp.ScrollChannelY)
 		if vp.TriggerThresholdPx > 0 {

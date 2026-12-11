@@ -314,8 +314,6 @@ func channelKindName(k ChannelKind) string {
 	switch k {
 	case ChanConst:
 		return "const"
-	case ChanThemeToken:
-		return "theme"
 	case ChanSpring:
 		return "spring"
 	case ChanTween:

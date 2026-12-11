@@ -49,8 +49,11 @@ func (v *View) isNodeFocusable(id NodeID) bool {
 		return true
 	}
 	in := v.nodeInteractIf(id)
-	return in != nil && !(in.hasFocusNode && in.focusNode.Disabled) &&
-		(in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil)
+	if in != nil && in.hasFocusNode && in.focusNode.Disabled {
+		return false
+	}
+	return v.hdr(id).HitFlags&uint16(hit.FlagFocusable) != 0 ||
+		(in != nil && (in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil))
 }
 
 func (v *View) nodeTabIndex(id NodeID) int {
@@ -286,13 +289,13 @@ func (v *View) handleTabNavigation(reverse bool) bool {
 			if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 				return
 			}
-			if (hdr.InteractIdx != 0 || hdr.Flags&nodeFlagTextInput != 0) && hdr.Flags&nodeFlagDisabled == 0 {
+			if (hdr.InteractIdx != 0 || hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || hdr.Flags&nodeFlagTextInput != 0) && hdr.Flags&nodeFlagDisabled == 0 {
 				ti := 0
-				focusable := hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil
+				focusable := hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || (hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil)
 				if idx := hdr.InteractIdx; idx != 0 {
 					in := v.interactSlot(idx)
 					disabled := in.hasFocusNode && in.focusNode.Disabled
-					if !disabled && (focusable || in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil) {
+					if !disabled && (focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil) {
 						focusable = true
 						if in.hasTabIndex {
 							ti = in.tabIndex
