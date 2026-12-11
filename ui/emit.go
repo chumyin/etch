@@ -83,14 +83,13 @@ func (v *View) resolvedTextResources() gpu.Resources {
 }
 
 type emitWalkState struct {
-	batch             *rt.CommitBatch
-	snap              *rt.FrameSnapshot
+	txn               *rt.SceneTxn
 	scale             float32
 	repackEpoch       uint64
 	accessOn          bool
 	devOn             bool
 	inExiting         bool
-	chromeMark        rt.SegmentMark
+	inPlaceOnly       bool
 	chromeIdx         int
 	dynamicXFDepth    int
 	dynamicScaleDepth int
@@ -112,32 +111,22 @@ func (v *View) ensureChromeSegID(idx int) rt.SegmentID {
 	return v.chromeSegIDs[idx]
 }
 
-func (v *View) markHasSegmentContent(m rt.SegmentMark) bool {
-	sc, snap := &v.encSnap.Scene, &v.encSnap
-	return len(sc.Items) > int(m.ItemStart) ||
-		len(sc.LayerOps) > m.LayerOpStart ||
-		len(sc.Spans) > m.SpanStart ||
-		len(sc.Anchors) > m.AnchorStart ||
-		len(snap.Hits) > m.HitStart ||
-		len(snap.ChannelBinds) > m.BindStart ||
-		len(snap.AccessNodes) > m.AccessStart ||
-		len(snap.Viewports) > m.VPStart
-}
-
 func (v *View) flushChrome(w *emitWalkState, force bool) {
-	if !force && !v.markHasSegmentContent(w.chromeMark) {
+	if w.inPlaceOnly {
+		return
+	}
+	if !force && !v.enc.SegmentHasContent() {
 		return
 	}
 	segID := v.ensureChromeSegID(w.chromeIdx)
 	w.chromeIdx++
-	delta := w.batch.AcquireDelta(segID)
-	v.enc.FinishSegment(w.chromeMark, segID, 0, 0, w.devOn, delta)
-	w.batch.Order = append(w.batch.Order, rt.OrderEntry{
+	baseXF, baseClip := v.enc.OpenSegmentBase()
+	v.enc.CommitSegment(segID, 0, 0, w.devOn, false, nil)
+	w.txn.Order = append(w.txn.Order, rt.OrderEntry{
 		ID:       segID,
-		BaseXF:   w.chromeMark.BaseXF,
-		BaseClip: w.chromeMark.BaseClip,
+		BaseXF:   baseXF,
+		BaseClip: baseClip,
 	})
-	w.chromeMark = v.enc.MarkSegment()
 }
 
 func (v *View) resetDirtyTrackingLists() {
@@ -152,38 +141,18 @@ func (v *View) resetDirtyTrackingLists() {
 	v.nonLeafEmitDirty = false
 }
 
-func (v *View) tagDevItemNode(snap *rt.FrameSnapshot, slot uint32, nodeID uint64) {
-	for uint32(len(snap.DevItemToNode)) <= slot {
-		snap.DevItemToNode = append(snap.DevItemToNode, 0)
-	}
-	snap.DevItemToNode[slot] = nodeID
-}
-
-func (v *View) tagDevItemRange(snap *rt.FrameSnapshot, start int, nodeID NodeID) {
-	end := len(snap.Scene.Items)
-	if start >= end {
-		return
-	}
-	for len(snap.DevItemToNode) < end {
-		snap.DevItemToNode = append(snap.DevItemToNode, 0)
-	}
-	for idx := start; idx < end; idx++ {
-		snap.DevItemToNode[idx] = uint64(nodeID)
-	}
-}
-
-func (v *View) syncCurveTableToBatch(batch *rt.CommitBatch) {
+func (v *View) syncCurveTableToTxn(txn *rt.SceneTxn) {
 	if v.svgCurveTbl == nil || len(v.svgCurveTbl.Shapes()) <= 1 {
 		return
 	}
 	curveVer := v.svgCurveTbl.Version()
-	batch.CurveTableEpoch = curveVer
-	if batch.FullReplace || curveVer != v.lastSentCurveVer {
-		batch.HasCurveTable = true
-		batch.CurveShapes = append(batch.CurveShapes, v.svgCurveTbl.Shapes()...)
-		batch.CurveSegs = append(batch.CurveSegs, v.svgCurveTbl.Segs()...)
-		batch.CurveBands = append(batch.CurveBands, v.svgCurveTbl.Bands()...)
-		batch.CurveIndices = append(batch.CurveIndices, v.svgCurveTbl.Indices()...)
+	txn.CurveTableEpoch = curveVer
+	if txn.FullReplace || curveVer != v.lastSentCurveVer {
+		txn.HasCurveTable = true
+		txn.CurveShapes = append(txn.CurveShapes, v.svgCurveTbl.Shapes()...)
+		txn.CurveSegs = append(txn.CurveSegs, v.svgCurveTbl.Segs()...)
+		txn.CurveBands = append(txn.CurveBands, v.svgCurveTbl.Bands()...)
+		txn.CurveIndices = append(txn.CurveIndices, v.svgCurveTbl.Indices()...)
 		v.lastSentCurveVer = curveVer
 	}
 }
@@ -195,7 +164,10 @@ func resolveFgRGBA(vis *VisualFacet) [4]float32 {
 	return [4]float32{1, 1, 1, 1}
 }
 
-// emitSnapshot serializes View's retained UI tree deltas into an L1 CommitBatch via rt.Encoder.
+// emitSnapshot encodes View's retained UI tree directly into L1's SceneStore via a single
+// unified SceneTxn + Encoder model. When only retained leaf/scope segments are dirty and
+// frame order/shared transforms are unchanged, emitSceneWalk seeds directly at the dirty
+// retained nodes in O(dirty); otherwise it walks from the root reusing clean segments in O(1).
 func (v *View) emitSnapshot() {
 	if v == nil || v.surf == nil || v.rootNode == 0 || int(v.rootNode) >= v.nodeLen() {
 		return
@@ -231,106 +203,126 @@ func (v *View) emitSnapshot() {
 	}
 
 	fullDamage := !v.hasEmittedOnce || v.pendingFullDamage || atlasRepacked || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess
+	inPlaceOnly := !fullDamage && !v.orderEmitDirty && !v.nonLeafEmitDirty &&
+		len(v.deletedSegIDs) == 0 && len(v.dirtySegNodes) > 0 &&
+		v.canEmitRetainedSeedsInPlace(scale, accessOn, devOn)
 
-	if !fullDamage && !v.orderEmitDirty && !v.nonLeafEmitDirty && len(v.deletedSegIDs) == 0 && len(v.dirtySegNodes) > 0 {
-		if v.tryEmitDirtySegmentsFast(w, h, scale, clearCol, opaque, accessOn, devOn, repackEpoch) {
-			return
-		}
-	}
-
-	// Case B: Ordered walk reusing clean segments via OrderEntry and emitting only chrome/dirty segments.
-	// Bounded retry loop handles mid-frame glyph/shape atlas exhaustion via MakeRoom + repack invalidation.
+	// Unified bounded-retry emit loop handles both O(dirty) in-place updates and ordered tree
+	// walks (plus automatic fallback if a dirty segment escapes retained leaf constraints or
+	// triggers a mid-frame glyph/shape atlas repack).
 	for attempt := 0; attempt < 3; attempt++ {
-		batch := v.surf.BeginCommit()
+		txn := v.surf.BeginScene()
 		v.snapGen++
-		batch.Gen = v.snapGen
-		batch.LayoutWidth = w
-		batch.LayoutHeight = h
-		batch.Scale = scale
-		batch.ClearColor = clearCol
-		batch.Opaque = opaque
-		batch.HasExplicitDamage = true
-		batch.FullDamage = fullDamage
-		batch.FullReplace = !v.hasEmittedOnce || atlasRepacked
-		batch.HasAccessFocus = accessOn
-		if accessOn {
-			batch.AccessFocus = uint64(v.focusedNode)
-		}
-		if len(v.deletedSegIDs) > 0 {
-			batch.Deletes = append(batch.Deletes, v.deletedSegIDs...)
+		txn.Gen = v.snapGen
+		txn.LayoutWidth = w
+		txn.LayoutHeight = h
+		txn.Scale = scale
+		txn.ClearColor = clearCol
+		txn.Opaque = opaque
+		txn.HasExplicitDamage = true
+		txn.FullDamage = fullDamage
+		txn.FullReplace = !inPlaceOnly && (!v.hasEmittedOnce || atlasRepacked)
+		if !inPlaceOnly {
+			txn.HasAccessFocus = accessOn
+			if accessOn {
+				txn.AccessFocus = uint64(v.focusedNode)
+			}
+			if len(v.deletedSegIDs) > 0 {
+				txn.Deletes = append(txn.Deletes, v.deletedSegIDs...)
+			}
 		}
 		if !fullDamage && len(v.pendingEmitDamage) > 0 {
-			batch.DamageRects = append(batch.DamageRects, v.pendingEmitDamage...)
+			txn.DamageRects = append(txn.DamageRects, v.pendingEmitDamage...)
 		}
 
-		v.enc.Begin(&v.encSnap, v.snapGen, w, h, scale, clearCol, opaque)
+		v.enc.BeginScene(txn, !inPlaceOnly)
 		v.enc.SetCurveTable(v.ensureCurveTable())
 		v.svgEmitCount = 0
 		v.childScopeCounter = 0
 
 		ws := emitWalkState{
-			batch:       batch,
-			snap:        &v.encSnap,
+			txn:         txn,
 			scale:       scale,
 			repackEpoch: repackEpoch,
 			accessOn:    accessOn,
 			devOn:       devOn,
-			chromeMark:  v.enc.MarkSegment(),
+			inPlaceOnly: inPlaceOnly,
 		}
 
-		vpRect := geom.RectF{W: float64(w), H: float64(h)}
-		v.emitSubtreeZ(v.rootNode, &ws, 0, true, vpRect)
+		var ok bool
+		if inPlaceOnly {
+			ok = v.emitDirtyRetainedSeeds(&ws)
+		} else {
+			vpRect := geom.RectF{W: float64(w), H: float64(h)}
+			v.emitSubtreeZ(v.rootNode, &ws, 0, true, vpRect)
 
-		// Emit floating portal nodes after normal content flow.
-		v.syncPortalStack()
-		for _, pe := range v.portalStack {
-			if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).isAlive() {
-				v.emitSubtreeZ(pe.node, &ws, pe.zOrder, true, vpRect)
+			// Emit floating portal nodes after normal content flow.
+			v.syncPortalStack()
+			for _, pe := range v.portalStack {
+				if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).isAlive() {
+					v.emitSubtreeZ(pe.node, &ws, pe.zOrder, true, vpRect)
+				}
 			}
-		}
 
-		v.flushChrome(&ws, len(batch.Order) == 0 && len(batch.Deltas) == 0)
-		if ws.chromeIdx < len(v.chromeSegIDs) {
-			for _, id := range v.chromeSegIDs[ws.chromeIdx:] {
-				batch.Deletes = append(batch.Deletes, id)
+			v.flushChrome(&ws, len(txn.Order) == 0 && txn.StagedCount() == 0)
+			if ws.chromeIdx < len(v.chromeSegIDs) {
+				for _, id := range v.chromeSegIDs[ws.chromeIdx:] {
+					txn.Deletes = append(txn.Deletes, id)
+				}
+				v.chromeSegIDs = v.chromeSegIDs[:ws.chromeIdx]
 			}
-			v.chromeSegIDs = v.chromeSegIDs[:ws.chromeIdx]
+			ok = true
 		}
 
-		if v.textSys != nil && v.textSys.Full() && attempt < 2 {
-			v.surf.AbortCommit(batch)
-			v.textSys.MakeRoom()
-			v.invalidateRetainedSegmentsForAtlasRepack()
-			repackEpoch = v.textSys.RepackEpoch()
-			v.lastAtlasRepackEpoch = repackEpoch
-			fullDamage = true
-			atlasRepacked = true
-			v.nonLeafEmitDirty = true
+		atlasFull := v.textSys != nil && v.textSys.Full()
+		if !ok || (atlasFull && attempt < 2) {
+			v.enc.EndScene()
+			v.surf.AbortScene(txn)
+			if atlasFull {
+				v.textSys.MakeRoom()
+				v.invalidateRetainedSegmentsForAtlasRepack()
+				repackEpoch = v.textSys.RepackEpoch()
+				v.lastAtlasRepackEpoch = repackEpoch
+				fullDamage = true
+				atlasRepacked = true
+				v.nonLeafEmitDirty = true
+			}
+			if inPlaceOnly {
+				inPlaceOnly = false
+				if v.pendingFullDamage {
+					fullDamage = true
+				}
+			}
 			continue
 		}
 
-		batch.HasSharedXFs = true
-		batch.Transforms, v.encSnap.Scene.Transforms = v.encSnap.Scene.Transforms, batch.Transforms[:0]
-		batch.TransformNodes, v.encSnap.TransformNodes = v.encSnap.TransformNodes, batch.TransformNodes[:0]
-		batch.Clips, v.encSnap.Scene.Clips = v.encSnap.Scene.Clips, batch.Clips[:0]
-		if len(v.encSnap.Scene.CompositorLayers) > 0 || len(v.encSnap.Scene.OverlayLayers) > 0 || len(v.encSnap.DriverOverlays) > 0 {
-			batch.HasOSLayers = true
-			batch.CompositorLayers, v.encSnap.Scene.CompositorLayers = v.encSnap.Scene.CompositorLayers, batch.CompositorLayers[:0]
-			batch.OverlayLayers, v.encSnap.Scene.OverlayLayers = v.encSnap.Scene.OverlayLayers, batch.OverlayLayers[:0]
-			batch.DriverOverlays, v.encSnap.DriverOverlays = v.encSnap.DriverOverlays, batch.DriverOverlays[:0]
+		v.enc.EndScene()
+		v.syncCurveTableToTxn(txn)
+		txn.Resources = v.resolvedTextResources()
+
+		if inPlaceOnly {
+			for _, id := range v.dirtySegNodes {
+				if v.hdr(id).Kind == nodeScope {
+					v.clearSubtreeEmitDirty(id)
+				} else {
+					v.hdr(id).Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
+				}
+			}
+			for _, id := range v.dirtySegNodes {
+				v.clearEmitDirtyUpIfClean(id)
+			}
+		} else {
+			v.hasEmittedOnce = true
+			v.lastEmitVP = vp
+			v.lastEmitScale = scale
+			v.lastEmitClear = clearCol
+			v.lastEmitAccess = accessOn
 		}
-		v.syncCurveTableToBatch(batch)
-		batch.Resources = v.resolvedTextResources()
 
 		v.pendingEmitDamage = v.pendingEmitDamage[:0]
 		v.pendingFullDamage = false
 		v.resetDirtyTrackingLists()
-		v.hasEmittedOnce = true
-		v.lastEmitVP = vp
-		v.lastEmitScale = scale
-		v.lastEmitClear = clearCol
-		v.lastEmitAccess = accessOn
-		v.surf.Commit(batch)
+		v.surf.CommitScene(txn)
 		if v.textSys != nil {
 			v.textSys.EndFrame()
 			v.lastAtlasRepackEpoch = v.textSys.RepackEpoch()

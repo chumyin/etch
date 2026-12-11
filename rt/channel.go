@@ -28,6 +28,7 @@ type channelSlot struct {
 // ChannelBank owns L1's flat pointer-free channel slots, topological ChanExpr graph,
 // Transient Hover Leases, hierarchical TransformNode evaluation, and 2D L1 FLIP transitions.
 type ChannelBank struct {
+	// mu: Surface.Create/Set/Animate/ReleaseChannel (+ui SpringState/ScrollState) may run off-main, concurrent with StepFrame.
 	mu         sync.Mutex
 	slots      []channelSlot // index 0 reserved sentinel; ZERO Go pointers
 	freeSlots  []uint32
@@ -759,8 +760,8 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	mutated += m3
 	damage = unionRectF(damage, d3)
 
-	// 4. Reproject active LayerOp bounding boxes through updated live transforms.
-	if len(meta.LayerGeos) > 0 && (forceAll || mutated > 0) {
+	// 4. Reproject active LayerOp & OverlayLayer bounding boxes through updated live transforms.
+	if (len(meta.LayerGeos) > 0 || len(meta.OverlayGeos) > 0) && (forceAll || mutated > 0) {
 		m4, d4 := b.reprojectLayerGeos(meta, work, grid, forceAll)
 		mutated += m4
 		damage = unionRectF(damage, d4)
@@ -923,6 +924,7 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 		xfGPU := ComposeTransformGPU(parGPU, evalNode, work.Scale, snapPermitted)
 		if work.Transforms[i] != xfGPU {
 			work.Transforms[i] = xfGPU
+			work.MarkPoolDirty(scene.DirtyTrackTransforms, uint32(i), 1)
 			b.markXFDirty(uint32(i))
 			mutated++
 			damage = b.recordXFBoundsDamage(cb, xfGPU, parGPU, isScroll, true, grid, damage)
@@ -1020,6 +1022,7 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 			xfIdx := bindItemXF(work, &cb)
 			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != col {
 				work.Params[pid].Color = col
+				work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
 				mutated++
 				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
 			}
@@ -1065,6 +1068,26 @@ func (b *ChannelBank) reprojectLayerGeos(meta *SceneMeta, work *scene.GPUScene, 
 				if int(op.SpanIdx) < len(work.Spans) {
 					work.Spans[op.SpanIdx].Bounds = pr
 				}
+				mutated++
+			}
+		}
+	}
+	for _, og := range meta.OverlayGeos {
+		if !forceAll && !b.isXFDirty(og.XFIdx) {
+			continue
+		}
+		if int(og.LayerIdx) >= len(work.OverlayLayers) || int(og.XFIdx) >= len(work.Transforms) {
+			continue
+		}
+		xf := work.Transforms[og.XFIdx]
+		ol := &work.OverlayLayers[og.LayerIdx]
+		if pr, okProj := scene.ProjectRectH(xf, og.LocalRect); okProj && ol.Rect != pr {
+			ol.Rect = pr
+			mutated++
+		}
+		if og.LocalClip.W > 0 && og.LocalClip.H > 0 {
+			if pr, okProj := scene.ProjectRectH(xf, og.LocalClip); okProj && ol.Clip != pr {
+				ol.Clip = pr
 				mutated++
 			}
 		}

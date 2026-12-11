@@ -14,10 +14,9 @@ import (
 )
 
 // TestStandaloneLeafInPlacePatchHighXFAndClipSlot regresses Bug #1:
-// BeginStandaloneSegment remaps parent xfIdx != 0 -> 1 and clipIdx >= 0 -> 0.
-// Without delta.Standalone = true, any dirty text/draw/scope leaf under xfIdx >= 2
-// or clipIdx >= 1 failed SceneStore.canPatchInPlace and fell back to materializeFrom,
-// dirtying all trailing segments instead of patching only its own item range in-place.
+// Direct-to-store incremental leaf updates under xfIdx >= 2 or clipIdx >= 1
+// must preserve their exact global transform/clip slots and pass SceneStore.canPatchInPlace
+// without falling back to materializeFrom or dirtying trailing segments.
 func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 	label := NewState("Alpha 01")
 	scopeColor := NewState(Hex(0xEF4444))

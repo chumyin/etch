@@ -271,6 +271,15 @@ type LayerGeo struct {
 	Local geom.RectF
 }
 
+// OverlayGeo binds a promoted OverlayLayer to its layout-local rect/clip and active transform slot
+// so L1 can re-project workScene.OverlayLayers through live TransformBuf[] on scroll/animation.
+type OverlayGeo struct {
+	LayerIdx  uint32
+	XFIdx     uint16
+	LocalRect geom.RectF
+	LocalClip geom.RectF
+}
+
 // SceneMeta holds live L1 non-GPU scene metadata materialized by SceneStore
 // alongside Surface.workScene (without embedding a redundant scene.GPUScene).
 type SceneMeta struct {
@@ -283,6 +292,7 @@ type SceneMeta struct {
 	AccessNodes    []input.AccessNode
 	AccessGeos     []AccessGeo
 	LayerGeos      []LayerGeo
+	OverlayGeos    []OverlayGeo
 	AccessFocus    uint64
 	DriverOverlays []scene.DriverOverlayLayer
 	Viewports      []ViewportWindow
@@ -305,6 +315,7 @@ func (m *SceneMeta) Reset() {
 	m.AccessNodes = m.AccessNodes[:0]
 	m.AccessGeos = m.AccessGeos[:0]
 	m.LayerGeos = m.LayerGeos[:0]
+	m.OverlayGeos = m.OverlayGeos[:0]
 	m.AccessFocus = 0
 	m.DriverOverlays = m.DriverOverlays[:0]
 	m.Viewports = m.Viewports[:0]
@@ -322,6 +333,7 @@ type FrameSnapshot struct {
 	AccessNodes       []input.AccessNode
 	AccessGeos        []AccessGeo
 	LayerGeos         []LayerGeo
+	OverlayGeos       []OverlayGeo
 	AccessFocus       uint64
 	DriverOverlays    []scene.DriverOverlayLayer
 	Viewports         []ViewportWindow
@@ -349,6 +361,7 @@ func (s *FrameSnapshot) Reset() {
 	s.AccessNodes = s.AccessNodes[:0]
 	s.AccessGeos = s.AccessGeos[:0]
 	s.LayerGeos = s.LayerGeos[:0]
+	s.OverlayGeos = s.OverlayGeos[:0]
 	s.AccessFocus = 0
 	s.DriverOverlays = s.DriverOverlays[:0]
 	s.Viewports = s.Viewports[:0]
@@ -371,6 +384,7 @@ func (s *FrameSnapshot) asMeta() SceneMeta {
 		AccessNodes:    s.AccessNodes,
 		AccessGeos:     s.AccessGeos,
 		LayerGeos:      s.LayerGeos,
+		OverlayGeos:    s.OverlayGeos,
 		AccessFocus:    s.AccessFocus,
 		DriverOverlays: s.DriverOverlays,
 		Viewports:      s.Viewports,

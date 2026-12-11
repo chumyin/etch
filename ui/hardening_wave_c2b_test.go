@@ -108,11 +108,11 @@ func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) 
 		t.Fatalf("expected at least 2 glyph runs (unit + Static2X), got %d", len(runs0))
 	}
 
-	// Verify Static2X has FlagSnapText cleared.
+	// Verify Static2X keeps reserved bit 13 (formerly FlagSnapText) cleared.
 	staticItem := runs0[1]
 	_, staticFlags := scene.UnpackXFFlags(staticItem.XFFlags)
-	if staticFlags&scene.FlagSnapText != 0 {
-		t.Fatalf("scaled text must not set FlagSnapText")
+	if staticFlags&(1<<13) != 0 {
+		t.Fatalf("scaled text must not set reserved bit 13")
 	}
 
 	// Verify dynamic-scaled "AnimScale" emitted Slug KindCurve (on darwin where GlyphPath is supported) or fallback raster.

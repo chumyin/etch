@@ -314,7 +314,7 @@ func (h Handle) Span(cols, rows int) Handle {
 func (h Handle) Collapsed() Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.hdr(h.id).Flags |= nodeFlagCollapsed
-		h.c.v.focusOrderDirty = true
+		h.c.v.markFocusNode(h.id)
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
@@ -497,6 +497,14 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 
 func (h Handle) Body(fn func()) Handle {
 	if h.ok() && fn != nil {
+		// Re-entrant: when already declaring this node's children (e.g. a kit
+		// control declared internal parts and then invokes a caller render
+		// callback that calls parts.Root.Body), append into the open frame
+		// instead of re-opening it, which would detach the earlier children.
+		if n := len(h.c.buildFrames); n > 0 && h.c.buildFrames[n-1].parent == h.id {
+			fn()
+			return h
+		}
 		h.c.v.pushParent(h.c, h.id)
 		fn()
 		h.c.v.popParent(h.c)

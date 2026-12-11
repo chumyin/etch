@@ -213,7 +213,6 @@ func attributionReasonName(r probe.AttributionReason) string {
 }
 
 var rdgPassKindNames = [...]string{
-	gpu.RDGPassScatterPatch:   "scatter_patch",
 	gpu.RDGPassGPUCull:        "gpu_cull",
 	gpu.RDGPassMainRender:     "main_render",
 	gpu.RDGPassLayerPush:      "layer_push",

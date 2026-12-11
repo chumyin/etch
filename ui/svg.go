@@ -5,7 +5,6 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -118,7 +117,7 @@ func (s *svgCanvasAdapter) DrawText(x, y float32, layout *text.Layout, paint svg
 	for i := range 4 {
 		col[i] *= s.c.curOp
 	}
-	s.c.v.emitShapedTextLayout(s.c.snap, layout, x, y, col, false, geom.RectF{}, false)
+	s.c.v.emitShapedTextLayout(layout, x, y, col, false, geom.RectF{}, false)
 }
 
 func svgPaintToBrush(paint svg.Paint, g4 [4]float32) Brush {
@@ -148,11 +147,11 @@ func svgPaintToBrush(paint svg.Paint, g4 [4]float32) Brush {
 	return br
 }
 
-func (v *View) emitSVGNode(snap *rt.FrameSnapshot, rect geom.RectF, sv *svgNodeState) {
+func (v *View) emitSVGNode(rect geom.RectF, sv *svgNodeState) {
 	if sv == nil || sv.doc == nil {
 		return
 	}
-	v.prepareCanvas(snap).DrawSVG(sv.doc, rect, svg.DrawOptions{
+	v.prepareCanvas().DrawSVG(sv.doc, rect, svg.DrawOptions{
 		CurrentColor:  sv.opts.CurrentColor.Premul(),
 		OverrideColor: sv.opts.Tint.Premul(),
 		HasOverride:   sv.opts.Tint.A > 0,

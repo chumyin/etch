@@ -502,44 +502,39 @@ func TestSurfaceSequentialCommitsAccumulateAllDeltas(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 
 	enc := NewEncoder()
-	var initSnap FrameSnapshot
-	enc.Begin(&initSnap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	b0 := surf.BeginCommit()
-	b0.Gen = 1
-	b0.LayoutWidth, b0.LayoutHeight, b0.Scale = 800, 600, 1
-	b0.FullReplace, b0.FullDamage = true, true
+	t0 := surf.BeginScene()
+	t0.Gen = 1
+	t0.LayoutWidth, t0.LayoutHeight, t0.Scale = 800, 600, 1
+	t0.FullReplace, t0.FullDamage = true, true
+	enc.BeginScene(t0, true)
 	for i := range 3 {
 		sid := SegmentID(i + 1)
-		mark := enc.MarkSegment()
 		y := float64(i * 40)
 		enc.FillRect(geom.RectF{X: 10, Y: y, W: 80, H: 20}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, 0)
-		delta := b0.AcquireDelta(sid)
-		enc.FinishSegment(mark, sid, 0, 0, false, delta)
-		b0.Order = append(b0.Order, OrderEntry{ID: sid})
+		enc.CommitSegment(sid, 0, 0, false, false, nil)
+		t0.Order = append(t0.Order, OrderEntry{ID: sid, BaseClip: scene.ClipNone})
 	}
-	surf.Commit(b0)
+	enc.EndScene()
+	surf.CommitScene(t0)
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
 	}
 
-	// Commit 3 consecutive single-segment deltas before a single StepFrame.
+	// Commit 3 consecutive single-segment updates directly to store before a single StepFrame.
 	for i := range 3 {
-		var segSnap FrameSnapshot
-		enc.BeginStandaloneSegment(&segSnap, 800, 600, 1, 0, scene.TransformGPU{}, scene.ClipNone, false, scene.ClipNode{}, false, [4]float32{})
-		mark := enc.MarkSegment()
+		txn := surf.BeginScene()
+		txn.Gen = uint64(i + 2)
+		txn.LayoutWidth, txn.LayoutHeight, txn.Scale = 800, 600, 1
+		txn.HasExplicitDamage = true
+		enc.BeginScene(txn, false)
+		enc.SetSegmentContext(0, scene.ClipNone, false, [4]float32{}, false)
 		y := float64(i * 40)
 		enc.FillRect(geom.RectF{X: 10, Y: y, W: 80, H: 20}, [4]float32{}, [4]float32{0, float32(i+1) * 0.25, 1, 1}, 0, scene.KindRect, 0)
-		nb, _ := ComputeRangeScreenBounds(&segSnap.Scene, int(mark.ItemStart), mark.LayerOpStart)
-		b := surf.BeginCommit()
-		b.Gen = uint64(i + 2)
-		b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
-		b.HasExplicitDamage = true
+		nb, _ := enc.OpenSegmentScreenBounds()
 		sid := SegmentID(i + 1)
-		delta := b.AcquireDelta(sid)
-		enc.FinishSegment(mark, sid, 0, 0, false, delta)
-		delta.Dynamic = true
-		delta.LocalDamage = append(delta.LocalDamage, nb)
-		surf.Commit(b)
+		enc.CommitSegment(sid, 0, 0, false, true, []geom.RectF{nb})
+		enc.EndScene()
+		surf.CommitScene(txn)
 	}
 
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil || !rendered {

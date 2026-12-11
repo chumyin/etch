@@ -25,28 +25,51 @@ func remapBaseClip(clip, baseClip, globalBaseClip int32) int32 {
 	return clip
 }
 
+// targetSlotDomain classifies which materialized pool a ChannelBind's ItemSlot
+// and TargetSlot address so rebaseSegBind rebases strictly by slot domain.
+type targetSlotDomain uint8
+
+const (
+	domainNone targetSlotDomain = iota
+	domainParam
+	domainTransform
+	domainLayerOp
+)
+
+type bindSlotSpec struct {
+	hasItem bool
+	target  targetSlotDomain
+}
+
+var targetKindSlotSpec = [...]bindSlotSpec{
+	TargetParamColor:   {hasItem: true, target: domainParam},
+	TargetBorderColor:  {hasItem: true, target: domainNone},
+	TargetRectSize:     {hasItem: true, target: domainNone},
+	TargetTransform2D:  {target: domainTransform},
+	TargetTransform3D:  {target: domainTransform},
+	TargetLayerOpacity: {target: domainLayerOp},
+	TargetHoverChannel: {},
+}
+
 func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
-	// Domain 1: ItemSlot for any item-targeting bind.
-	switch cb.TargetKind {
-	case TargetParamColor, TargetBorderColor, TargetRectSize:
-		if len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
+	if int(cb.TargetKind) < len(targetKindSlotSpec) {
+		spec := targetKindSlotSpec[cb.TargetKind]
+		if spec.hasItem && len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
 			cb.ItemSlot = seg.itemStart + (cb.ItemSlot - seg.ItemStart)
 		}
-	}
-	// Domain 2: TargetSlot & companion pool slots by target domain.
-	switch cb.TargetKind {
-	case TargetParamColor:
-		if cb.TargetSlot != 0 && len(seg.Params) > 0 && cb.TargetSlot >= seg.ParamStart {
-			cb.TargetSlot = seg.paramStartPool + (cb.TargetSlot - seg.ParamStart)
+		switch spec.target {
+		case domainParam:
+			if cb.TargetSlot != 0 && len(seg.Params) > 0 && cb.TargetSlot >= seg.ParamStart {
+				cb.TargetSlot = seg.paramStartPool + (cb.TargetSlot - seg.ParamStart)
+			}
+		case domainTransform:
+			cb.TargetSlot = uint32(remapBaseXF(uint16(cb.TargetSlot), seg.BaseXF, seg.globalBaseXF))
+		case domainLayerOp:
+			if len(seg.LayerOps) > 0 && int32(cb.TargetSlot) >= seg.LayerOpStart {
+				cb.TargetSlot = uint32(int32(seg.layerOpOff) + (int32(cb.TargetSlot) - seg.LayerOpStart))
+			}
 		}
-	case TargetTransform2D, TargetTransform3D:
-		cb.TargetSlot = uint32(remapBaseXF(uint16(cb.TargetSlot), seg.BaseXF, seg.globalBaseXF))
-	case TargetLayerOpacity:
-		if len(seg.LayerOps) > 0 && int32(cb.TargetSlot) >= seg.LayerOpStart {
-			cb.TargetSlot = uint32(int32(seg.layerOpOff) + (int32(cb.TargetSlot) - seg.LayerOpStart))
-		}
 	}
-	// Domain 3: Optional ParentXF transform reference on any bind.
 	if cb.ParentXF != 0 {
 		cb.ParentXF = remapBaseXF(cb.ParentXF, seg.BaseXF, seg.globalBaseXF)
 	}
@@ -126,6 +149,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.Scale = max(st.scale, 1)
 		work.ClearColor = st.clearColor
 		work.FullPoolDirty = true
+		work.BeginPoolEpoch(scene.DirtyTrackAll)
 
 		// Reserved sentinel entries at slot 0, plus shared parent transforms/clips when provided.
 		work.Params = append(work.Params, scene.ParamEntry{})
@@ -174,6 +198,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		meta.AccessNodes = meta.AccessNodes[:0]
 		meta.AccessGeos = meta.AccessGeos[:0]
 		meta.LayerGeos = meta.LayerGeos[:0]
+		meta.OverlayGeos = append(meta.OverlayGeos[:0], st.overlayGeos...)
 		meta.AccessFocus = st.accessFocus
 		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
 		meta.Viewports = meta.Viewports[:0]
@@ -255,6 +280,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			meta.LayerGeos = meta.LayerGeos[:prev.layerGeoEnd]
 		}
 		meta.Viewports = meta.Viewports[:prev.vpEnd]
+		meta.OverlayGeos = append(meta.OverlayGeos[:0], st.overlayGeos...)
 		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
 		meta.DevItemToNode = meta.DevItemToNode[:prev.devNodeEnd]
 	}
@@ -475,6 +501,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if n := len(work.Glyphs) - int(prev.glyphEnd); n > 0 {
 			work.DirtyGlyphRanges = append(work.DirtyGlyphRanges, scene.PoolRange{Start: prev.glyphEnd, Count: uint32(n)})
 		}
+		if n := len(work.Params) - int(prev.paramEnd); n > 0 {
+			work.MarkPoolDirty(scene.DirtyTrackParams, prev.paramEnd, uint32(n))
+		}
 		if len(meta.Hits) > int(prev.hitEnd) {
 			hitsChanged = true
 		}
@@ -492,6 +521,15 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		dropsChanged = len(meta.DropTargets) > 0
 		accessChanged = len(meta.AccessNodes) > 0
 		bindsChanged = len(meta.ChannelBinds) > 0
+		if len(work.Transforms) > 0 {
+			work.MarkPoolDirty(scene.DirtyTrackTransforms, 0, uint32(len(work.Transforms)))
+		}
+		if len(work.Clips) > 0 {
+			work.MarkPoolDirty(scene.DirtyTrackClips, 0, uint32(len(work.Clips)))
+		}
+		if len(work.Params) > 0 {
+			work.MarkPoolDirty(scene.DirtyTrackParams, 0, uint32(len(work.Params)))
+		}
 	}
 
 	st.version++
@@ -509,72 +547,74 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 	return bindsChanged, hitsChanged, dropsChanged, accessChanged
 }
 
-// CommitFromSnapshot populates a FullReplace CommitBatch from a complete FrameSnapshot.
-func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
-	if b == nil || snap == nil {
+// ingestSnapshot loads a standalone FrameSnapshot directly into txn as a single FullReplace segment.
+func (st *SceneStore) ingestSnapshot(txn *SceneTxn, snap *FrameSnapshot, segID SegmentID) {
+	if txn == nil || snap == nil {
 		return
 	}
 	sc := &snap.Scene
-	b.Reset()
-	b.Gen, b.Opaque, b.Resources = snap.SnapGen, snap.Opaque, snap.Resources
-	b.LayoutWidth, b.LayoutHeight, b.Scale, b.ClearColor = sc.LayoutWidth, sc.LayoutHeight, sc.Scale, sc.ClearColor
-	b.HasExplicitDamage, b.FullDamage, b.FullReplace = snap.HasExplicitDamage, snap.FullDamage || !snap.HasExplicitDamage, true
-	b.HasAccessFocus, b.AccessFocus = snap.AccessFocus != 0 || len(snap.AccessNodes) > 0, snap.AccessFocus
-	b.DamageRects = append(b.DamageRects, snap.DamageRects...)
+	txn.store = st
+	txn.Reset()
+	txn.Gen, txn.Opaque, txn.Resources = snap.SnapGen, snap.Opaque, snap.Resources
+	txn.LayoutWidth, txn.LayoutHeight, txn.Scale, txn.ClearColor = sc.LayoutWidth, sc.LayoutHeight, sc.Scale, sc.ClearColor
+	txn.HasExplicitDamage, txn.FullDamage, txn.FullReplace = snap.HasExplicitDamage, snap.FullDamage || !snap.HasExplicitDamage, true
+	txn.HasAccessFocus, txn.AccessFocus = snap.AccessFocus != 0 || len(snap.AccessNodes) > 0, snap.AccessFocus
+	txn.DamageRects = append(txn.DamageRects, snap.DamageRects...)
 	if len(sc.Transforms) > 0 || len(sc.Clips) > 0 {
-		b.HasSharedXFs = true
-		b.Transforms = append(b.Transforms, sc.Transforms...)
-		b.TransformNodes = append(b.TransformNodes, snap.TransformNodes...)
-		b.Clips = append(b.Clips, sc.Clips...)
+		txn.HasSharedXFs = true
+		txn.Transforms = append(txn.Transforms, sc.Transforms...)
+		txn.TransformNodes = append(txn.TransformNodes, snap.TransformNodes...)
+		txn.Clips = append(txn.Clips, sc.Clips...)
 	}
 	if len(sc.CurveShapes) > 1 {
-		b.HasCurveTable = true
-		b.CurveShapes = append(b.CurveShapes, sc.CurveShapes...)
-		b.CurveBands = append(b.CurveBands, sc.CurveBands...)
-		b.CurveIndices = append(b.CurveIndices, sc.CurveIndices...)
-		b.CurveSegs = append(b.CurveSegs, sc.CurveSegs...)
+		txn.HasCurveTable = true
+		txn.CurveShapes = append(txn.CurveShapes, sc.CurveShapes...)
+		txn.CurveBands = append(txn.CurveBands, sc.CurveBands...)
+		txn.CurveIndices = append(txn.CurveIndices, sc.CurveIndices...)
+		txn.CurveSegs = append(txn.CurveSegs, sc.CurveSegs...)
 	}
-	if len(sc.CompositorLayers) > 0 || len(sc.OverlayLayers) > 0 || len(snap.DriverOverlays) > 0 {
-		b.HasOSLayers = true
-		b.CompositorLayers = append(b.CompositorLayers, sc.CompositorLayers...)
-		b.OverlayLayers = append(b.OverlayLayers, sc.OverlayLayers...)
-		b.DriverOverlays = append(b.DriverOverlays, snap.DriverOverlays...)
-	}
-	d := b.AcquireDelta(segID)
-	d.BaseClip = scene.ClipNone
-	d.Items = append(d.Items, sc.Items...)
-	d.Bounds = append(d.Bounds, sc.Bounds...)
+	txn.HasOSLayers = true
+	txn.CompositorLayers = append(txn.CompositorLayers, sc.CompositorLayers...)
+	txn.OverlayLayers = append(txn.OverlayLayers, sc.OverlayLayers...)
+	txn.OverlayGeos = append(txn.OverlayGeos, snap.OverlayGeos...)
+	txn.DriverOverlays = append(txn.DriverOverlays, snap.DriverOverlays...)
+
+	p := txn.acquireOpenPayload()
+	p.BaseClip = scene.ClipNone
+	p.Items = append(p.Items, sc.Items...)
+	p.Bounds = append(p.Bounds, sc.Bounds...)
 	if len(sc.Params) > 1 {
-		d.ParamStart, d.Params = 1, append(d.Params, sc.Params[1:]...)
+		p.ParamStart, p.Params = 1, append(p.Params, sc.Params[1:]...)
 	}
-	d.Glyphs = append(d.Glyphs, sc.Glyphs...)
-	d.GlyphMetrics = append(d.GlyphMetrics, sc.GlyphMetrics...)
-	d.Brushes = append(d.Brushes, sc.Brushes...)
-	d.GradStops = append(d.GradStops, sc.GradStops...)
+	p.Glyphs = append(p.Glyphs, sc.Glyphs...)
+	p.GlyphMetrics = append(p.GlyphMetrics, sc.GlyphMetrics...)
+	p.Brushes = append(p.Brushes, sc.Brushes...)
+	p.GradStops = append(p.GradStops, sc.GradStops...)
 	if len(sc.CustomBindings) > 1 {
-		d.CustomBindStart, d.CustomBindings = 1, append(d.CustomBindings, sc.CustomBindings[1:]...)
+		p.CustomBindStart, p.CustomBindings = 1, append(p.CustomBindings, sc.CustomBindings[1:]...)
 	}
 	if len(sc.Spans) > 1 {
-		d.SpanStart, d.Spans = 1, append(d.Spans, sc.Spans[1:]...)
+		p.SpanStart, p.Spans = 1, append(p.Spans, sc.Spans[1:]...)
 	}
-	d.LayerOps = append(d.LayerOps, sc.LayerOps...)
-	d.HasLayerOp = len(d.LayerOps) > 0 || len(d.Spans) > 0
-	d.Hits = append(d.Hits, snap.Hits...)
-	d.DropTargets = append(d.DropTargets, snap.DropTargets...)
-	d.ChannelBinds = append(d.ChannelBinds, snap.ChannelBinds...)
-	d.AccessNodes = append(d.AccessNodes, snap.AccessNodes...)
-	d.AccessGeos = append(d.AccessGeos, snap.AccessGeos...)
-	d.LayerGeos = append(d.LayerGeos, snap.LayerGeos...)
-	d.Anchors = append(d.Anchors, sc.Anchors...)
-	d.Viewports = append(d.Viewports, snap.Viewports...)
+	p.LayerOps = append(p.LayerOps, sc.LayerOps...)
+	p.HasLayerOp = len(p.LayerOps) > 0 || len(p.Spans) > 0
+	p.Hits = append(p.Hits, snap.Hits...)
+	p.DropTargets = append(p.DropTargets, snap.DropTargets...)
+	p.ChannelBinds = append(p.ChannelBinds, snap.ChannelBinds...)
+	p.AccessNodes = append(p.AccessNodes, snap.AccessNodes...)
+	p.AccessGeos = append(p.AccessGeos, snap.AccessGeos...)
+	p.LayerGeos = append(p.LayerGeos, snap.LayerGeos...)
+	p.Anchors = append(p.Anchors, sc.Anchors...)
+	p.Viewports = append(p.Viewports, snap.Viewports...)
 	if len(snap.DevItemToNode) > 0 {
-		d.DevOn, d.DevItemToNode = true, append(d.DevItemToNode, snap.DevItemToNode...)
+		p.DevOn, p.DevItemToNode = true, append(p.DevItemToNode, snap.DevItemToNode...)
 	}
-	for i := range d.Items {
-		if k, _, _ := scene.UnpackItemKind(d.Items[i].Kind); k == scene.KindImage {
-			d.HasImages = true
+	for i := range p.Items {
+		if k, _, _ := scene.UnpackItemKind(p.Items[i].Kind); k == scene.KindImage {
+			p.HasImages = true
 		} else if k == scene.KindCustom {
-			d.HasCustom = true
+			p.HasCustom = true
 		}
 	}
+	txn.commitOpenPayload(segID, p, false, nil)
 }

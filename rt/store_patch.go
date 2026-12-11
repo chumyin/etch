@@ -7,7 +7,7 @@
 //   - Capacity headroom: segments that fail in-place patching (or are flagged Dynamic)
 //     set needsHeadroom so the next materialization allocates slack via segPoolSlack
 //     (2x or +minPad), letting subsequent edits stay in-place.
-//   - Dirty ranges only: item and glyph edits emit minimal scene.PoolRange entries
+//   - Dirty ranges only: item, glyph, and param edits emit minimal scene.PoolRange entries
 //     rather than marking FullPoolDirty (except custom bindings changes), and shared
 //     transforms/clips/layerOps are immutable along this path.
 package rt
@@ -19,28 +19,28 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 )
 
-func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
+func (st *SceneStore) canPatchInPlace(seg *storeSeg, p *segPayload) bool {
 	if !seg.inOrder ||
-		seg.DevOn != d.DevOn ||
-		len(d.Items) > int(seg.itemCap) ||
-		len(d.Glyphs) > int(seg.glyphCap) ||
-		len(d.Params) > int(seg.paramCap) ||
-		len(d.Brushes) > int(seg.brushCap) ||
-		len(d.GradStops) > int(seg.stopCap) ||
-		len(d.CustomBindings) != len(seg.CustomBindings) ||
-		len(d.LayerOps) != len(seg.LayerOps) ||
-		len(d.Spans) != len(seg.Spans) ||
-		len(d.ChannelBinds) != int(seg.bindCount) ||
-		len(d.Hits) != int(seg.hitCount) ||
-		len(d.DropTargets) != int(seg.dropCount) ||
-		len(d.AccessNodes) != int(seg.accessCount) ||
-		!slices.Equal(d.Anchors, seg.Anchors) ||
-		len(d.Viewports) != int(seg.vpCount) ||
-		seg.HasLayerOp || d.HasLayerOp {
+		seg.DevOn != p.DevOn ||
+		len(p.Items) > int(seg.itemCap) ||
+		len(p.Glyphs) > int(seg.glyphCap) ||
+		len(p.Params) > int(seg.paramCap) ||
+		len(p.Brushes) > int(seg.brushCap) ||
+		len(p.GradStops) > int(seg.stopCap) ||
+		len(p.CustomBindings) != len(seg.CustomBindings) ||
+		len(p.LayerOps) != len(seg.LayerOps) ||
+		len(p.Spans) != len(seg.Spans) ||
+		len(p.ChannelBinds) != int(seg.bindCount) ||
+		len(p.Hits) != int(seg.hitCount) ||
+		len(p.DropTargets) != int(seg.dropCount) ||
+		len(p.AccessNodes) != int(seg.accessCount) ||
+		!slices.Equal(p.Anchors, seg.Anchors) ||
+		len(p.Viewports) != int(seg.vpCount) ||
+		seg.HasLayerOp || p.HasLayerOp {
 		return false
 	}
-	return (d.Standalone || d.BaseXF == seg.BaseXF || d.BaseXF == seg.globalBaseXF) &&
-		(d.Standalone || d.BaseClip == seg.BaseClip || d.BaseClip == seg.globalBaseClip)
+	return (p.BaseXF == seg.BaseXF || p.BaseXF == seg.globalBaseXF) &&
+		(p.BaseClip == seg.BaseClip || p.BaseClip == seg.globalBaseClip)
 }
 
 func segPoolSlack(n int, headroom bool, minPad int) int {
@@ -102,6 +102,10 @@ func rebaseSegHit(h *hit.Region, seg *storeSeg, effBaseXF uint16) {
 func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, meta *SceneMeta) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
 	if n := len(seg.Params); n > 0 && int(seg.paramStartPool)+n <= len(work.Params) {
 		copy(work.Params[seg.paramStartPool:seg.paramStartPool+uint32(n)], seg.Params)
+		work.MarkPoolDirty(scene.DirtyTrackParams, seg.paramStartPool, uint32(n))
+	} else if seg.paramsChanged && seg.paramCap > 0 && int(seg.paramStartPool+seg.paramCap) <= len(work.Params) {
+		clear(work.Params[seg.paramStartPool : seg.paramStartPool+seg.paramCap])
+		work.MarkPoolDirty(scene.DirtyTrackParams, seg.paramStartPool, seg.paramCap)
 	}
 	if n := len(seg.GradStops); n > 0 && int(seg.stopStartPool)+n <= len(work.GradStops) {
 		copy(work.GradStops[seg.stopStartPool:seg.stopStartPool+uint32(n)], seg.GradStops)

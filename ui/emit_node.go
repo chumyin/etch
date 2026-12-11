@@ -84,8 +84,8 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 		if hdr.isAlive() && hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
 			if ss := &v.scopes[hdr.OwnedScope]; ss.segHasBounds {
-				if !ws.batch.FullDamage {
-					ws.batch.DamageRects = append(ws.batch.DamageRects, ss.segBounds)
+				if !ws.txn.FullDamage {
+					ws.txn.DamageRects = append(ws.txn.DamageRects, ss.segBounds)
 				}
 				ss.segHasBounds, ss.seg.valid = false, false
 			}
@@ -295,9 +295,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if backdropActive {
 		backdropBounds := rect
 		curXF := v.enc.CurrentTransform()
-		if curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
-			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
-				backdropBounds = pr
+		if curXF != 0 {
+			if xf, okXF := v.enc.TransformAt(curXF); okXF {
+				if pr, okP := scene.ProjectRectH(xf, rect); okP {
+					backdropBounds = pr
+				}
 			}
 		}
 		v.enc.PushLayer(scene.LayerOp{
@@ -318,9 +320,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	projectLayerBounds := func() (geom.RectF, uint16) {
 		lb := rect
 		curXF := v.enc.CurrentTransform()
-		if curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) && rect.W > 0 && rect.H > 0 {
-			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
-				lb = pr
+		if curXF != 0 && rect.W > 0 && rect.H > 0 {
+			if xf, okXF := v.enc.TransformAt(curXF); okXF {
+				if pr, okP := scene.ProjectRectH(xf, rect); okP {
+					lb = pr
+				}
 			}
 		}
 		return lb, curXF
@@ -393,14 +397,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 
-	itemStartNode := len(ws.snap.Scene.Items)
+	itemStartNode := v.enc.ItemCount()
 	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
 	v.emitBoxShadows(id, hdr, vis, rect, false)
 	var hoverBorder *Border
 	if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
 		hoverBorder = &in.hover.Style.border
 	}
-	bgItem, borderItem := v.emitBoxSurface(id, hdr, ws.snap, vis, rect, leafOp, opVal, hoverBorder, ws.devOn)
+	bgItem, borderItem := v.emitBoxSurface(id, hdr, vis, rect, leafOp, opVal, hoverBorder, ws.devOn)
 	if bgItem.Gen != 0 && !vis.HasBrush && (vis.HasBg || vis.HasBorder) {
 		col := vis.BgRGBA
 		if !vis.HasBg {
@@ -425,7 +429,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			if bgItem.Gen == 0 {
 				bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
 				if ws.devOn && bgItem.Gen != 0 {
-					v.tagDevItemNode(ws.snap, bgItem.Slot, uint64(id))
+					v.enc.TagDevItem(bgItem.Slot, uint64(id))
 				}
 			}
 			if bgItem.Gen != 0 {
@@ -460,10 +464,13 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		chH, _, okH := v.resolveFloatChannel(tr.chH, &v.ctx)
 		if okW || okH {
 			bindSizeFor := func(it rt.ItemHandle) {
-				if it.Gen == 0 || int(it.Slot) >= len(ws.snap.Scene.Items) {
+				if it.Gen == 0 {
 					return
 				}
-				si := &ws.snap.Scene.Items[it.Slot]
+				si := v.enc.ItemAt(it.Slot)
+				if si == nil {
+					return
+				}
 				v.enc.BindChannel(rt.ChannelBind{
 					TargetKind: rt.TargetRectSize,
 					NodeID:     uint64(id),
@@ -576,12 +583,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	textItemStart, textItemEnd := uint32(0), uint32(0)
 	if hdr.Kind == nodeText {
 		if ws.devOn {
-			v.tagDevItemRange(ws.snap, itemStartNode, id)
-			itemStartNode = len(ws.snap.Scene.Items)
+			v.enc.TagDevItemRange(itemStartNode, uint64(id))
+			itemStartNode = v.enc.ItemCount()
 		}
 		var txtSkipped bool
 		textItemStart, textItemEnd, txtSkipped = v.emitTextNode(id, ws, box, st, vis, childHasClip, childClip)
-		if ws.devOn && len(ws.snap.Scene.Items) < itemStartNode {
+		if ws.devOn && v.enc.ItemCount() < itemStartNode {
 			itemStartNode = 0
 		}
 		if txtSkipped {
@@ -611,16 +618,16 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	ds := v.draws[id]
 	if ds != nil && ds.fn != nil {
-		ds.fn(v.prepareCanvas(ws.snap), rect)
+		ds.fn(v.prepareCanvas(), rect)
 	}
 	if im := v.images[id]; im != nil {
 		v.emitImageNode(id, rect, im)
 	}
 	if sv := v.svgs[id]; sv != nil {
-		v.emitSVGNode(ws.snap, rect, sv)
+		v.emitSVGNode(rect, sv)
 	}
 	if ws.devOn {
-		v.tagDevItemRange(ws.snap, itemStartNode, id)
+		v.enc.TagDevItemRange(itemStartNode, uint64(id))
 	}
 
 	// 5. Scroll content transform, DropTarget, HoverChannel, Anchor, Viewport & Lazy Accessibility.
@@ -656,8 +663,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ws.dynamicXFDepth++
 		}
 		scrollOX, scrollOY = v.scrollOffsetForLayout(id)
-		if !ws.batch.FullDamage && v.hasEmittedOnce && (scrollOX != sn.lastEmitScrollX || scrollOY != sn.lastEmitScrollY) {
-			ws.batch.DamageRects = append(ws.batch.DamageRects, rect)
+		// When scroll is driven by an L1 transform channel, L1 ChannelBank already records
+		// exact scroll-container damage when the channel mutates; only mark explicit damage
+		// here when no L1 scroll transform was bound.
+		if !pushedScrollXF && !ws.txn.FullDamage && v.hasEmittedOnce && (scrollOX != sn.lastEmitScrollX || scrollOY != sn.lastEmitScrollY) {
+			ws.txn.DamageRects = append(ws.txn.DamageRects, rect)
 		}
 		sn.lastEmitScrollX, sn.lastEmitScrollY = scrollOX, scrollOY
 		scrollBase := rect
@@ -733,9 +743,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
 		bounds := rect
-		if curXF := v.enc.CurrentTransform(); curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
-			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
-				bounds = pr
+		if curXF := v.enc.CurrentTransform(); curXF != 0 {
+			if xf, okXF := v.enc.TransformAt(curXF); okXF {
+				if pr, okP := scene.ProjectRectH(xf, rect); okP {
+					bounds = pr
+				}
 			}
 		}
 		if an, ok := v.buildAccessNode(id, rect, bounds, true); ok {
@@ -767,10 +779,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.enc.PopTransform()
 	}
 	if ds != nil && ds.overFn != nil {
-		overStart := len(ws.snap.Scene.Items)
-		ds.overFn(v.prepareCanvas(ws.snap), rect)
+		overStart := v.enc.ItemCount()
+		ds.overFn(v.prepareCanvas(), rect)
 		if ws.devOn {
-			v.tagDevItemRange(ws.snap, overStart, id)
+			v.enc.TagDevItemRange(overStart, uint64(id))
 		}
 	}
 	if pushedClip {

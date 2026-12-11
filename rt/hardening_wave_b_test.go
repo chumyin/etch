@@ -22,30 +22,27 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	dirty.Resize(800, 600)
 
 	enc := NewEncoder()
-	buildSpanSeg := func(gen uint64, segID SegmentID, col [4]float32, x float64) *CommitBatch {
-		var fs FrameSnapshot
-		enc.Begin(&fs, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-		mark := enc.MarkSegment()
-		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9, Bounds: geom.RectF{X: x, Y: 10, W: 100, H: 60}})
-		enc.FillRect(geom.RectF{X: x + 4, Y: 14, W: 40, H: 20}, [4]float32{}, col, 0, scene.KindRect, scene.BucketUnified)
+	txn := store.BeginTxn(nil)
+	txn.Gen = 1
+	txn.LayoutWidth, txn.LayoutHeight, txn.Scale = 800, 600, 1
+	txn.FullReplace, txn.HasExplicitDamage = true, true
+	txn.Order = []OrderEntry{{ID: 10, BaseClip: scene.ClipNone}, {ID: 20, BaseClip: scene.ClipNone}}
+	enc.BeginScene(txn, true)
+	for _, s := range []struct {
+		id  SegmentID
+		col [4]float32
+		x   float64
+	}{
+		{10, [4]float32{1, 0, 0, 1}, 10},
+		{20, [4]float32{0, 1, 0, 1}, 200},
+	} {
+		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9, Bounds: geom.RectF{X: s.x, Y: 10, W: 100, H: 60}})
+		enc.FillRect(geom.RectF{X: s.x + 4, Y: 14, W: 40, H: 20}, [4]float32{}, s.col, 0, scene.KindRect, scene.BucketUnified)
 		enc.PopLayer()
-		var b CommitBatch
-		b.Reset()
-		b.Gen = gen
-		b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
-		b.HasExplicitDamage = true
-		d := b.AcquireDelta(segID)
-		enc.FinishSegment(mark, segID, 0, 0, false, d)
-		return &b
+		enc.CommitSegment(s.id, 0, 0, false, false, nil)
 	}
-
-	// Segment 1 (two spans: root + layer span) and Segment 2.
-	b1 := buildSpanSeg(1, 10, [4]float32{1, 0, 0, 1}, 10)
-	b2 := buildSpanSeg(1, 20, [4]float32{0, 1, 0, 1}, 200)
-	bInit := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true}
-	bInit.Order = []OrderEntry{{ID: 10}, {ID: 20}}
-	bInit.Deltas = append(bInit.Deltas, b1.Deltas[0], b2.Deltas[0])
-	store.ApplyBatch(bInit, work, meta, nil, nil, dirty, false)
+	enc.EndScene()
+	store.ApplyTxn(txn, work, meta, nil, nil, dirty, false)
 
 	if len(work.Spans) < 3 || len(work.Bounds) < 2 {
 		t.Fatalf("expected >= 3 spans across 2 layer segments, got spans=%d bounds=%d", len(work.Spans), len(work.Bounds))
@@ -63,9 +60,12 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	}
 
 	// Reorder [20, 10] -> materialization must rebase all SpanIDs cleanly in single pass.
-	bReorder := &CommitBatch{Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, HasExplicitDamage: true}
-	bReorder.Order = []OrderEntry{{ID: 20}, {ID: 10}}
-	store.ApplyBatch(bReorder, work, meta, nil, nil, dirty, false)
+	tReorder := store.BeginTxn(nil)
+	tReorder.Gen = 2
+	tReorder.LayoutWidth, tReorder.LayoutHeight, tReorder.Scale = 800, 600, 1
+	tReorder.HasExplicitDamage = true
+	tReorder.Order = []OrderEntry{{ID: 20, BaseClip: scene.ClipNone}, {ID: 10, BaseClip: scene.ClipNone}}
+	store.ApplyTxn(tReorder, work, meta, nil, nil, dirty, false)
 	for i := range work.Items {
 		sid := work.Bounds[i].SpanID
 		if sid == 0 || int(sid) >= len(work.Spans) {
@@ -95,31 +95,30 @@ func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 	}
 
 	enc := NewEncoder()
-	var fs FrameSnapshot
-	enc.Begin(&fs, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	mark := enc.MarkSegment()
+	t1 := store.BeginTxn(nil)
+	t1.Gen = 1
+	t1.LayoutWidth, t1.LayoutHeight, t1.Scale = 800, 600, 1
+	t1.FullReplace, t1.HasExplicitDamage, t1.HasSharedXFs = true, true, true
+	t1.Transforms = append([]scene.TransformGPU(nil), sharedXFs...)
+	t1.TransformNodes = append([]TransformNode(nil), sharedNodes...)
+	t1.Order = []OrderEntry{{ID: 1, BaseXF: 0, BaseClip: scene.ClipNone}}
+	enc.BeginScene(t1, false)
 	enc.FillRect(geom.RectF{X: 20, Y: 30, W: 80, H: 40}, [4]float32{}, [4]float32{0.3, 0.5, 0.9, 1}, 0, scene.KindRect, scene.BucketUnified)
-	b1 := &CommitBatch{
-		Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1,
-		FullReplace: true, HasExplicitDamage: true, HasSharedXFs: true,
-		Transforms:     append([]scene.TransformGPU(nil), sharedXFs...),
-		TransformNodes: append([]TransformNode(nil), sharedNodes...),
-	}
-	b1.Order = []OrderEntry{{ID: 1, BaseXF: 0, BaseClip: scene.ClipNone}}
-	enc.FinishSegment(mark, 1, 20, 30, false, b1.AcquireDelta(1))
-	store.ApplyBatch(b1, work, meta, nil, nil, dirty, false)
+	enc.CommitSegment(1, 20, 30, false, false, nil)
+	enc.EndScene()
+	store.ApplyTxn(t1, work, meta, nil, nil, dirty, false)
 	origGeom := work.Items[0].Geom
 
 	// Retarget OrderEntry BaseXF 0 -> 1 (+120, +60) -> item Geom stays untouched while XFFlags rebases to slot 1.
 	dirty.Commit()
-	b2 := &CommitBatch{
-		Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1,
-		HasExplicitDamage: true, HasSharedXFs: true,
-		Transforms:     append([]scene.TransformGPU(nil), sharedXFs...),
-		TransformNodes: append([]TransformNode(nil), sharedNodes...),
-	}
-	b2.Order = []OrderEntry{{ID: 1, BaseXF: 1, BaseClip: scene.ClipNone}}
-	store.ApplyBatch(b2, work, meta, nil, nil, dirty, false)
+	t2 := store.BeginTxn(nil)
+	t2.Gen = 2
+	t2.LayoutWidth, t2.LayoutHeight, t2.Scale = 800, 600, 1
+	t2.HasExplicitDamage, t2.HasSharedXFs = true, true
+	t2.Transforms = append([]scene.TransformGPU(nil), sharedXFs...)
+	t2.TransformNodes = append([]TransformNode(nil), sharedNodes...)
+	t2.Order = []OrderEntry{{ID: 1, BaseXF: 1, BaseClip: scene.ClipNone}}
+	store.ApplyTxn(t2, work, meta, nil, nil, dirty, false)
 	store.FlushLocalDamage(work, dirty)
 	if work.Items[0].Geom != origGeom {
 		t.Fatalf("expected item Geom immutable across OrderEntry BaseXF change, got %v want %v", work.Items[0].Geom, origGeom)
@@ -143,31 +142,30 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 
 	// Push 60,000+ unique GlyphMetrics across segments so compaction triggers before 0xFFFF overflow.
 	enc := NewEncoder()
-	var fs FrameSnapshot
-	enc.Begin(&fs, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	m := enc.MarkSegment()
+	t1 := store.BeginTxn(nil)
+	t1.Gen = 1
+	t1.LayoutWidth, t1.LayoutHeight, t1.Scale = 800, 600, 1
+	t1.FullReplace, t1.HasExplicitDamage = true, true
+	t1.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+	enc.BeginScene(t1, true)
 	for i := range 60050 {
-		fs.Scene.GlyphMetrics = append(fs.Scene.GlyphMetrics, scene.GlyphMetric{W: float32(i + 1)})
+		enc.ResolveGlyphMetric(scene.GlyphMetric{W: float32(i + 1)})
 	}
-	fs.Scene.Glyphs = append(fs.Scene.Glyphs, scene.GlyphInst{MetricIdx: 60049})
-	b1 := &CommitBatch{Gen: 1, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, FullReplace: true, HasExplicitDamage: true}
-	b1.Order = []OrderEntry{{ID: 1}, {ID: 2}}
-	enc.FinishSegment(m, 1, 0, 0, false, b1.AcquireDelta(1))
-
-	enc.Begin(&fs, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	m2 := enc.MarkSegment()
+	enc.EmitGlyphRun([]scene.GlyphPosInput{{MetricIdx: 60049}}, 0, 0, [4]float32{1, 1, 1, 1}, 0, scene.BucketUnified)
+	enc.CommitSegment(1, 0, 0, false, false, nil)
 	enc.FillRect(geom.RectF{X: 10, Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
-	enc.FinishSegment(m2, 2, 0, 0, false, b1.AcquireDelta(2))
-	store.ApplyBatch(b1, work, meta, nil, nil, dirty, false)
+	enc.CommitSegment(2, 0, 0, false, false, nil)
+	enc.EndScene()
+	store.ApplyTxn(t1, work, meta, nil, nil, dirty, false)
 
-	// Second batch drops segment 2 (tail truncation) and sends CurveTableEpoch -> FullPoolDirty must be set.
-	b2 := &CommitBatch{
-		Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1,
-		HasExplicitDamage: true, HasCurveTable: true, CurveTableEpoch: 1,
-	}
-	b2.Order = []OrderEntry{{ID: 1}}
-	b2.Deletes = []SegmentID{2}
-	store.ApplyBatch(b2, work, meta, nil, nil, dirty, false)
+	// Second txn drops segment 2 (tail truncation) and sends CurveTableEpoch -> FullPoolDirty must be set.
+	t2 := store.BeginTxn(nil)
+	t2.Gen = 2
+	t2.LayoutWidth, t2.LayoutHeight, t2.Scale = 800, 600, 1
+	t2.HasExplicitDamage, t2.HasCurveTable, t2.CurveTableEpoch = true, true, 1
+	t2.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}}
+	t2.Deletes = []SegmentID{2}
+	store.ApplyTxn(t2, work, meta, nil, nil, dirty, false)
 	if !work.FullPoolDirty {
 		t.Fatalf("expected tail truncation to set FullPoolDirty=true")
 	}
@@ -514,10 +512,7 @@ func TestWaveBOS1PacerExecutionCostAndFirstPresentRetry(t *testing.T) {
 	surf2 := NewSurface(&mockRenderer{bufferAge: 1}, 800, 600, 1)
 	ms2 := &mockDriverSurface{}
 	surf2.AttachConn(&content.Conn{Surface: ms2})
-	bBad := surf2.BeginCommit()
-	CommitFromSnapshot(bBad, &fs, 2)
-	bBad.FullReplace = true
-	surf2.Commit(bBad)
+	surf2.CommitSnapshot(&fs, 2)
 	req0 := len(ms2.requests)
 	if rendered, _ := surf2.StepFrame(16*time.Millisecond, 16*time.Millisecond); rendered {
 		t.Fatalf("expected mismatched initial layout to defer present")

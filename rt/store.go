@@ -13,7 +13,7 @@ import (
 // SegmentID identifies a persistent segment owned by L1's SceneStore.
 type SegmentID uint64
 
-// OrderEntry references an ordered segment in a CommitBatch with inherited
+// OrderEntry references an ordered segment in a SceneTxn with inherited
 // parent transform and clip slots.
 type OrderEntry struct {
 	ID       SegmentID
@@ -21,8 +21,11 @@ type OrderEntry struct {
 	BaseClip int32
 }
 
-// segPayload holds the canonical segment-local scene primitives and metadata shared
-// identically between SegmentDelta (encode staging) and storeSeg (L1 persistent store).
+// segPayload holds segment-local scene primitives and metadata encoded directly
+// into SceneStore-owned backing buffers without intermediate FrameSnapshot staging.
+//
+// All per-segment pools are 0-based (or 1-based for sentinel-headed Params and
+// CustomBindings) so rebasing into materialized GPUScene pools is uniform addition.
 type segPayload struct {
 	OriginX, OriginY float32
 	BaseXF           uint16
@@ -86,27 +89,37 @@ func (p *segPayload) reset() {
 	}
 }
 
-// SegmentDelta carries incremental scene primitives, binds, hits, and accessibility
-// records for one SegmentID committed synchronously into SceneStore.
-type SegmentDelta struct {
-	ID         SegmentID
-	Dynamic    bool
-	Standalone bool
-	segPayload
-	LocalDamage []geom.RectF
+func (p *segPayload) hasContent() bool {
+	return len(p.Items) > 0 ||
+		len(p.LayerOps) > 0 ||
+		len(p.Spans) > 0 ||
+		len(p.Anchors) > 0 ||
+		len(p.Hits) > 0 ||
+		len(p.ChannelBinds) > 0 ||
+		len(p.AccessNodes) > 0 ||
+		len(p.Viewports) > 0
 }
 
-func (d *SegmentDelta) Reset() {
-	d.ID = 0
-	d.Dynamic = false
-	d.Standalone = false
-	d.segPayload.reset()
-	d.LocalDamage = d.LocalDamage[:0]
+type stagedSeg struct {
+	id          SegmentID
+	payload     *segPayload
+	dynamic     bool
+	localDamage []geom.RectF
 }
 
-// CommitBatch is a reusable synchronous L2->L1 commit transaction owning segment deltas
-// and optional frame order replacement.
-type CommitBatch struct {
+func (s *stagedSeg) reset() {
+	s.id = 0
+	s.payload = nil
+	s.dynamic = false
+	s.localDamage = s.localDamage[:0]
+}
+
+// SceneTxn is a synchronous, reusable direct-to-store commit transaction owned by
+// SceneStore / Surface. L2 encodes frame-global tables (Transforms, Clips, OS layers)
+// into SceneTxn and encodes each dirty segment directly into a store-owned segPayload.
+type SceneTxn struct {
+	store *SceneStore
+
 	Gen               uint64
 	LayoutWidth       float32
 	LayoutHeight      float32
@@ -127,12 +140,12 @@ type CommitBatch struct {
 	DamageRects    []geom.RectF
 	Deletes        []SegmentID
 	Order          []OrderEntry
-	Deltas         []SegmentDelta
 	Transforms     []scene.TransformGPU
 	TransformNodes []TransformNode
 	Clips          []scene.ClipNode
+	SceneFlags     uint8
 
-	// Shared curves merged from L2 vector SVG table when HasCurveTable is true.
+	// Shared curves synced from L2 vector SVG table when HasCurveTable is true.
 	CurveShapes  []scene.CurveShapeGPU
 	CurveBands   []scene.CurveBandGPU
 	CurveIndices []uint32
@@ -141,59 +154,97 @@ type CommitBatch struct {
 	// Frame-level OS promotion layers when HasOSLayers is true.
 	CompositorLayers []scene.CompositorLayer
 	OverlayLayers    []scene.OverlayLayer
+	OverlayGeos      []OverlayGeo
 	DriverOverlays   []scene.DriverOverlayLayer
+
+	staged []stagedSeg
 }
 
-// Reset clears CommitBatch slices while preserving backing allocations for zero-alloc reuse.
-func (b *CommitBatch) Reset() {
-	if b == nil {
+// Reset clears SceneTxn slices while preserving per-slot segPayload backing capacities
+// across frames so segment slot i always reuses warmed capacities for that emit position.
+func (t *SceneTxn) Reset() {
+	if t == nil {
 		return
 	}
-	b.Gen = 0
-	b.LayoutWidth, b.LayoutHeight, b.Scale = 0, 0, 0
-	b.ClearColor = [4]float32{}
-	b.Opaque = false
-	b.HasExplicitDamage = false
-	b.FullDamage = false
-	b.FullReplace = false
-	b.HasSharedXFs = false
-	b.HasCurveTable = false
-	b.HasOSLayers = false
-	b.CurveTableEpoch = 0
-	b.HasAccessFocus = false
-	b.AccessFocus = 0
-	b.Resources = gpu.Resources{}
-	b.DamageRects = b.DamageRects[:0]
-	b.Deletes = b.Deletes[:0]
-	b.Order = b.Order[:0]
-	b.Transforms = b.Transforms[:0]
-	b.TransformNodes = b.TransformNodes[:0]
-	b.Clips = b.Clips[:0]
-	for i := range b.Deltas {
-		b.Deltas[i].Reset()
+	for i := range t.staged {
+		t.staged[i].id = 0
+		t.staged[i].dynamic = false
+		t.staged[i].localDamage = t.staged[i].localDamage[:0]
+		if t.staged[i].payload != nil {
+			t.staged[i].payload.reset()
+		}
 	}
-	b.Deltas = b.Deltas[:0]
-	b.CurveShapes = b.CurveShapes[:0]
-	b.CurveBands = b.CurveBands[:0]
-	b.CurveIndices = b.CurveIndices[:0]
-	b.CurveSegs = b.CurveSegs[:0]
-	b.CompositorLayers = b.CompositorLayers[:0]
-	b.OverlayLayers = b.OverlayLayers[:0]
-	b.DriverOverlays = b.DriverOverlays[:0]
+	t.staged = t.staged[:0]
+	t.Gen = 0
+	t.LayoutWidth, t.LayoutHeight, t.Scale = 0, 0, 0
+	t.ClearColor = [4]float32{}
+	t.Opaque = false
+	t.HasExplicitDamage = false
+	t.FullDamage = false
+	t.FullReplace = false
+	t.HasSharedXFs = false
+	t.HasCurveTable = false
+	t.HasOSLayers = false
+	t.CurveTableEpoch = 0
+	t.HasAccessFocus = false
+	t.AccessFocus = 0
+	t.Resources = gpu.Resources{}
+	t.SceneFlags = 0
+	t.DamageRects = t.DamageRects[:0]
+	t.Deletes = t.Deletes[:0]
+	t.Order = t.Order[:0]
+	t.Transforms = t.Transforms[:0]
+	t.TransformNodes = t.TransformNodes[:0]
+	t.Clips = t.Clips[:0]
+	t.CurveShapes = t.CurveShapes[:0]
+	t.CurveBands = t.CurveBands[:0]
+	t.CurveIndices = t.CurveIndices[:0]
+	t.CurveSegs = t.CurveSegs[:0]
+	t.CompositorLayers = t.CompositorLayers[:0]
+	t.OverlayLayers = t.OverlayLayers[:0]
+	t.OverlayGeos = t.OverlayGeos[:0]
+	t.DriverOverlays = t.DriverOverlays[:0]
 }
 
-// AcquireDelta returns a reset SegmentDelta slot appended to b.Deltas, reusing prior slice caps.
-func (b *CommitBatch) AcquireDelta(id SegmentID) *SegmentDelta {
-	n := len(b.Deltas)
-	if cap(b.Deltas) > n {
-		b.Deltas = b.Deltas[:n+1]
-		d := &b.Deltas[n]
-		d.Reset()
-		d.ID = id
-		return d
+// StagedCount returns the number of segments encoded into this transaction so far.
+func (t *SceneTxn) StagedCount() int {
+	if t == nil {
+		return 0
 	}
-	b.Deltas = append(b.Deltas, SegmentDelta{ID: id})
-	return &b.Deltas[n]
+	return len(t.staged)
+}
+
+// acquireOpenPayload returns the warmed segPayload for the next segment slot (index len(t.staged))
+// without advancing len(t.staged) until commitOpenPayload seals it.
+func (t *SceneTxn) acquireOpenPayload() *segPayload {
+	n := len(t.staged)
+	if cap(t.staged) > n {
+		slot := &t.staged[:n+1][n]
+		if slot.payload == nil {
+			slot.payload = &segPayload{BaseClip: scene.ClipNone}
+		} else {
+			slot.payload.reset()
+		}
+		return slot.payload
+	}
+	p := &segPayload{BaseClip: scene.ClipNone}
+	t.staged = append(t.staged, stagedSeg{payload: p})
+	t.staged = t.staged[:n]
+	return p
+}
+
+func (t *SceneTxn) commitOpenPayload(id SegmentID, p *segPayload, dynamic bool, localDmg []geom.RectF) {
+	n := len(t.staged)
+	t.staged = t.staged[:n+1]
+	ss := &t.staged[n]
+	ss.id = id
+	ss.payload = p
+	ss.dynamic = dynamic
+	if len(localDmg) > 0 {
+		ss.localDamage = append(ss.localDamage[:0], localDmg...)
+	} else {
+		ss.localDamage = ss.localDamage[:0]
+	}
 }
 
 type storeSeg struct {
@@ -246,25 +297,27 @@ type storeSeg struct {
 	needsHeadroom            bool
 	itemsChanged             bool
 	glyphsChanged            bool
+	paramsChanged            bool
 	inNewOrder               bool
 	tailMoved                bool
 	sharedMoved              bool
 	wasInOrderBefore         bool
 }
 
-// takeFromDelta transfers d's encoded payload into s in O(1) by swapping slice headers,
-// returning s's previous backing slices into d so CommitBatch.Reset reuses their capacities.
-func (s *storeSeg) takeFromDelta(d *SegmentDelta) {
-	s.segPayload, d.segPayload = d.segPayload, s.segPayload
-	if d.Dynamic {
+// takePayload transfers p into s in O(1) by swapping payload contents and returning
+// s's previous backing slices in p for recycling into SceneStore.freePayloads.
+func (s *storeSeg) takePayload(p *segPayload, dynamic bool) {
+	s.segPayload, *p = *p, s.segPayload
+	if dynamic {
 		s.needsHeadroom = true
 	}
 }
 
 // SceneStore is the L1-owned persistent retained segment store.
-// It applies L2 CommitBatch deltas in-place into GPUScene pools when capacities fit,
-// emitting minimal Dirty*Ranges for L0 partial UMA sync, and deterministically
-// re-materializes ordered pools when segments reorder, insert, delete, or overflow.
+// L2 encodes segments directly into store-owned payloads via SceneTxn + Encoder;
+// SceneStore patches GPUScene pools in-place when capacities fit (emitting minimal
+// Dirty*Ranges for L0 partial UMA sync) and re-materializes ordered pools when
+// segments reorder, insert, delete, or overflow.
 type SceneStore struct {
 	version          uint64
 	curveVersion     uint64
@@ -287,6 +340,7 @@ type SceneStore struct {
 	hasCurveTable    bool
 	compositorLayers []scene.CompositorLayer
 	overlayLayers    []scene.OverlayLayer
+	overlayGeos      []OverlayGeo
 	driverOverlays   []scene.DriverOverlayLayer
 	layoutW          float32
 	layoutH          float32
@@ -336,6 +390,16 @@ func (st *SceneStore) resetAll() {
 	st.order = st.order[:0]
 }
 
+// BeginTxn initializes dst for a direct-to-store commit transaction bound to st.
+func (st *SceneStore) BeginTxn(dst *SceneTxn) *SceneTxn {
+	if dst == nil {
+		dst = &SceneTxn{}
+	}
+	dst.store = st
+	dst.Reset()
+	return dst
+}
+
 // CommitResult summarizes an L1 SceneStore.Apply step.
 type CommitResult struct {
 	AnyChange           bool
@@ -346,31 +410,32 @@ type CommitResult struct {
 	AccessChanged       bool
 }
 
-// Apply merges batch into SceneStore, patching work and meta in-place when possible
+// Apply merges txn into SceneStore, patching work and meta in-place when possible
 // or re-materializing ordered pools when layout order, resources, or segment capacities change.
-func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid) CommitResult {
-	return st.ApplyBatch(batch, work, meta, hitIdx, access, dirty, false)
+func (st *SceneStore) Apply(txn *SceneTxn, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid) CommitResult {
+	return st.ApplyTxn(txn, work, meta, hitIdx, access, dirty, false)
 }
 
-// ApplyBatch merges batch into SceneStore; when accumulate is true, previously recorded
-// Dirty*Ranges, FullPoolDirty, and pendingLocalDmg from earlier batches in the same frame are preserved.
-func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, accumulate bool) CommitResult {
+// ApplyTxn merges txn into SceneStore; when accumulate is true, previously recorded
+// Dirty*Ranges, FullPoolDirty, and pendingLocalDmg from earlier commits in the same frame are preserved.
+func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneMeta, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, accumulate bool) CommitResult {
 	var res CommitResult
-	if batch == nil || work == nil || meta == nil {
+	if txn == nil || work == nil || meta == nil {
 		return res
 	}
 	st.ensureInit()
+	txn.store = st
 	if !accumulate {
 		st.pendingLocalDmg = st.pendingLocalDmg[:0]
 		st.pendingWorldDmg = st.pendingWorldDmg[:0]
 	}
 
-	orderSame := !batch.FullReplace && len(st.order) > 0 && len(batch.Deletes) == 0 && work.StoreVersion != 0
-	if orderSame && len(batch.Order) > 0 {
-		if len(batch.Order) != len(st.order) {
+	orderSame := !txn.FullReplace && len(st.order) > 0 && len(txn.Deletes) == 0 && work.StoreVersion != 0
+	if orderSame && len(txn.Order) > 0 {
+		if len(txn.Order) != len(st.order) {
 			orderSame = false
 		} else {
-			for i, oe := range batch.Order {
+			for i, oe := range txn.Order {
 				seg := st.byID[oe.ID]
 				if oe.ID != st.order[i] || seg == nil || oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip {
 					orderSame = false
@@ -380,115 +445,154 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 		}
 	}
 	sharedSame := true
-	if batch.HasSharedXFs {
-		sharedSame = slices.Equal(st.sharedXFs, batch.Transforms) && slices.Equal(st.sharedXFNodes, batch.TransformNodes) && slices.Equal(st.sharedClips, batch.Clips)
+	if txn.HasSharedXFs {
+		sharedSame = slices.Equal(st.sharedXFs, txn.Transforms) && slices.Equal(st.sharedXFNodes, txn.TransformNodes) && slices.Equal(st.sharedClips, txn.Clips)
 	}
+	sharedInPlace := !sharedSame && txn.HasSharedXFs && !txn.FullReplace && work.StoreVersion != 0 &&
+		len(txn.Transforms) > 0 && len(txn.Transforms) == len(st.sharedXFs) && len(txn.Transforms) == len(work.Transforms) && len(meta.TransformNodes) == len(work.Transforms) &&
+		len(txn.Clips) == len(st.sharedClips) && len(txn.Clips) == len(work.Clips)
 	curveSame := true
-	if batch.HasCurveTable {
-		if batch.CurveTableEpoch != 0 && st.curveTableEpoch != 0 {
-			curveSame = st.hasCurveTable && batch.CurveTableEpoch == st.curveTableEpoch
+	if txn.HasCurveTable {
+		if txn.CurveTableEpoch != 0 && st.curveTableEpoch != 0 {
+			curveSame = st.hasCurveTable && txn.CurveTableEpoch == st.curveTableEpoch
 		} else {
 			curveSame = st.hasCurveTable &&
-				slices.Equal(st.curveShapes, batch.CurveShapes) &&
-				slices.Equal(st.curveBands, batch.CurveBands) &&
-				slices.Equal(st.curveIndices, batch.CurveIndices) &&
-				slices.Equal(st.curveSegs, batch.CurveSegs)
+				slices.Equal(st.curveShapes, txn.CurveShapes) &&
+				slices.Equal(st.curveBands, txn.CurveBands) &&
+				slices.Equal(st.curveIndices, txn.CurveIndices) &&
+				slices.Equal(st.curveSegs, txn.CurveSegs)
 		}
 	}
-	needMaterialize := !orderSame || !sharedSame || !curveSame
+	needMaterialize := !orderSame || (!sharedSame && !sharedInPlace) || !curveSame
 
-	if batch.HasCurveTable {
+	if txn.HasCurveTable {
 		if !curveSame {
-			st.curveShapes = append(st.curveShapes[:0], batch.CurveShapes...)
-			st.curveBands = append(st.curveBands[:0], batch.CurveBands...)
-			st.curveIndices = append(st.curveIndices[:0], batch.CurveIndices...)
-			st.curveSegs = append(st.curveSegs[:0], batch.CurveSegs...)
+			st.curveShapes = append(st.curveShapes[:0], txn.CurveShapes...)
+			st.curveBands = append(st.curveBands[:0], txn.CurveBands...)
+			st.curveIndices = append(st.curveIndices[:0], txn.CurveIndices...)
+			st.curveSegs = append(st.curveSegs[:0], txn.CurveSegs...)
 		}
-		st.curveTableEpoch = batch.CurveTableEpoch
+		st.curveTableEpoch = txn.CurveTableEpoch
 		st.hasCurveTable = len(st.curveShapes) > 0
-	} else if batch.FullReplace {
+	} else if txn.FullReplace {
 		st.hasCurveTable = false
 		st.curveTableEpoch = 0
 	}
-	if !sharedSame && work.StoreVersion != 0 && !batch.FullDamage && batch.HasExplicitDamage && batch.HasSharedXFs {
-		st.recordSharedXFDamage(work, meta, batch)
+	if !sharedSame && work.StoreVersion != 0 && !txn.FullDamage && txn.HasExplicitDamage && txn.HasSharedXFs {
+		st.recordSharedXFDamage(work, meta, txn)
 	}
-	if batch.HasSharedXFs {
+	if txn.HasSharedXFs {
 		if !sharedSame {
-			st.sharedXFs, batch.Transforms = batch.Transforms, st.sharedXFs[:0]
-			st.sharedXFNodes, batch.TransformNodes = batch.TransformNodes, st.sharedXFNodes[:0]
-			st.sharedClips, batch.Clips = batch.Clips, st.sharedClips[:0]
+			st.sharedXFs, txn.Transforms = txn.Transforms, st.sharedXFs[:0]
+			st.sharedXFNodes, txn.TransformNodes = txn.TransformNodes, st.sharedXFNodes[:0]
+			st.sharedClips, txn.Clips = txn.Clips, st.sharedClips[:0]
 		}
-	} else if batch.FullReplace {
+		if sharedInPlace {
+			hasNodes := len(st.sharedXFNodes) == len(st.sharedXFs)
+			for i, xf := range st.sharedXFs {
+				node := TransformNodeFromGPU(xf, false)
+				if hasNodes {
+					node = st.sharedXFNodes[i]
+				}
+				if work.Transforms[i] != xf || meta.TransformNodes[i] != node {
+					work.Transforms[i] = xf
+					meta.TransformNodes[i] = node
+					work.MarkPoolDirty(scene.DirtyTrackTransforms, uint32(i), 1)
+				}
+			}
+			hasAxisClip := false
+			for i, cl := range st.sharedClips {
+				if work.Clips[i] != cl {
+					work.Clips[i] = cl
+					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(i), 1)
+				}
+				if cl.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+					hasAxisClip = true
+				}
+			}
+			if hasAxisClip {
+				work.SceneFlags |= scene.SceneFlagHasAxisRectClips
+			} else {
+				work.SceneFlags &^= scene.SceneFlagHasAxisRectClips
+			}
+		}
+	} else if txn.FullReplace {
 		st.sharedXFs = st.sharedXFs[:0]
 		st.sharedXFNodes = st.sharedXFNodes[:0]
 		st.sharedClips = st.sharedClips[:0]
 	}
-	if batch.HasOSLayers {
-		st.compositorLayers, batch.CompositorLayers = batch.CompositorLayers, st.compositorLayers[:0]
-		st.overlayLayers, batch.OverlayLayers = batch.OverlayLayers, st.overlayLayers[:0]
-		st.driverOverlays, batch.DriverOverlays = batch.DriverOverlays, st.driverOverlays[:0]
-	} else if batch.FullReplace {
+	osLayersChanged := false
+	if txn.HasOSLayers {
+		osLayersChanged = !slices.Equal(st.compositorLayers, txn.CompositorLayers) ||
+			!slices.Equal(st.overlayLayers, txn.OverlayLayers) ||
+			!driverOverlaysEqual(st.driverOverlays, txn.DriverOverlays)
+		st.compositorLayers, txn.CompositorLayers = txn.CompositorLayers, st.compositorLayers[:0]
+		st.overlayLayers, txn.OverlayLayers = txn.OverlayLayers, st.overlayLayers[:0]
+		st.overlayGeos, txn.OverlayGeos = txn.OverlayGeos, st.overlayGeos[:0]
+		st.driverOverlays, txn.DriverOverlays = txn.DriverOverlays, st.driverOverlays[:0]
+	} else if txn.FullReplace {
+		osLayersChanged = len(st.compositorLayers) > 0 || len(st.overlayLayers) > 0 || len(st.driverOverlays) > 0
 		st.compositorLayers = st.compositorLayers[:0]
 		st.overlayLayers = st.overlayLayers[:0]
+		st.overlayGeos = st.overlayGeos[:0]
 		st.driverOverlays = st.driverOverlays[:0]
 	}
-	if batch.HasAccessFocus {
-		st.accessFocus = batch.AccessFocus
+	if txn.HasAccessFocus {
+		st.accessFocus = txn.AccessFocus
 	}
-	if batch.LayoutWidth > 0 {
-		st.layoutW = batch.LayoutWidth
+	if txn.LayoutWidth > 0 {
+		st.layoutW = txn.LayoutWidth
 	}
-	if batch.LayoutHeight > 0 {
-		st.layoutH = batch.LayoutHeight
+	if txn.LayoutHeight > 0 {
+		st.layoutH = txn.LayoutHeight
 	}
-	if batch.Scale > 0 {
-		st.scale = batch.Scale
+	if txn.Scale > 0 {
+		st.scale = txn.Scale
 	}
-	if batch.FullReplace || len(st.order) == 0 {
-		st.clearColor = batch.ClearColor
-		st.opaque = batch.Opaque
+	if txn.FullReplace || len(st.order) == 0 {
+		st.clearColor = txn.ClearColor
+		st.opaque = txn.Opaque
 	}
 
-	if batch.FullReplace {
+	if txn.FullReplace {
 		st.resetAll()
-		for i := range batch.Deltas {
-			d := &batch.Deltas[i]
-			if d.ID == 0 {
+		for i := range txn.staged {
+			ss := &txn.staged[i]
+			if ss.id == 0 || ss.payload == nil {
 				continue
 			}
-			seg := st.allocSeg(d.ID)
-			seg.takeFromDelta(d)
-			st.byID[d.ID] = seg
+			seg := st.allocSeg(ss.id)
+			seg.takePayload(ss.payload, ss.dynamic)
+			st.byID[ss.id] = seg
 		}
-		if len(batch.Order) > 0 {
-			for _, oe := range batch.Order {
+		if len(txn.Order) > 0 {
+			for _, oe := range txn.Order {
 				if seg := st.byID[oe.ID]; seg != nil {
 					seg.globalBaseXF, seg.globalBaseClip = oe.BaseXF, oe.BaseClip
 					st.order = append(st.order, oe.ID)
 				}
 			}
 		} else {
-			for i := range batch.Deltas {
-				d := &batch.Deltas[i]
-				if d.ID != 0 {
-					if seg := st.byID[d.ID]; seg != nil {
+			for i := range txn.staged {
+				ss := &txn.staged[i]
+				if ss.id != 0 {
+					if seg := st.byID[ss.id]; seg != nil {
 						seg.globalBaseXF, seg.globalBaseClip = seg.BaseXF, seg.BaseClip
 					}
-					st.order = append(st.order, d.ID)
+					st.order = append(st.order, ss.id)
 				}
 			}
 		}
-		st.materializeFrom(0, batch.Gen, work, meta, hitIdx, access, false, batch.HasAccessFocus, false)
-		st.applyBatchDirty(dirty, batch, true)
-		st.recordDeltaLocalDamage(batch)
+		st.materializeFrom(0, txn.Gen, work, meta, hitIdx, access, false, txn.HasAccessFocus, false)
+		st.applyTxnDirty(dirty, txn, true)
+		st.recordStagedLocalDamage(txn)
 		res.AnyChange, res.FullMaterialize, res.StructuralBindsDiff, res.HitsChanged, res.DropTargetsChanged, res.AccessChanged = true, true, true, true, true, true
 		return res
 	}
 
-	for _, id := range batch.Deletes {
+	for _, id := range txn.Deletes {
 		if seg := st.byID[id]; seg != nil {
-			if !batch.FullDamage && batch.HasExplicitDamage && seg.inOrder {
+			if !txn.FullDamage && txn.HasExplicitDamage && seg.inOrder {
 				st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
 			}
 			delete(st.byID, id)
@@ -499,35 +603,36 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 
 	var accessChanged, hitsChanged, dropsChanged, bindsChanged bool
 	pendingNewMetrics := 0
-	for i := range batch.Deltas {
-		d := &batch.Deltas[i]
-		if d.ID == 0 {
+	for i := range txn.staged {
+		ss := &txn.staged[i]
+		if ss.id == 0 || ss.payload == nil {
 			continue
 		}
-		pendingNewMetrics += len(d.GlyphMetrics)
-		seg := st.byID[d.ID]
+		p := ss.payload
+		pendingNewMetrics += len(p.GlyphMetrics)
+		seg := st.byID[ss.id]
 		if seg == nil {
-			seg = st.allocSeg(d.ID)
-			st.byID[d.ID] = seg
+			seg = st.allocSeg(ss.id)
+			st.byID[ss.id] = seg
 			needMaterialize = true
-			if len(d.AccessNodes) > 0 {
+			if len(p.AccessNodes) > 0 {
 				accessChanged = true
 			}
-			if len(d.Hits) > 0 {
+			if len(p.Hits) > 0 {
 				hitsChanged = true
 			}
-			if len(d.DropTargets) > 0 {
+			if len(p.DropTargets) > 0 {
 				dropsChanged = true
 			}
-			if len(d.ChannelBinds) > 0 {
+			if len(p.ChannelBinds) > 0 {
 				bindsChanged = true
 			}
 		} else {
 			if seg.inOrder {
-				recordItemDmg := !batch.FullDamage && batch.HasExplicitDamage && len(d.LocalDamage) == 0
-				ic, gc := st.collectSegItemDamage(work, seg, d, recordItemDmg)
-				seg.itemsChanged, seg.glyphsChanged = ic, gc
-				canPatch := st.canPatchInPlace(seg, d)
+				recordItemDmg := !txn.FullDamage && txn.HasExplicitDamage && len(ss.localDamage) == 0
+				ic, gc, pc := st.collectSegItemDamage(work, seg, p, recordItemDmg)
+				seg.itemsChanged, seg.glyphsChanged, seg.paramsChanged = ic, gc, pc
+				canPatch := st.canPatchInPlace(seg, p)
 				seg.touchedInBatch = true
 				seg.canPrefixPatch = canPatch
 				if !canPatch {
@@ -535,20 +640,20 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 					needMaterialize = true
 				}
 			}
-			if len(seg.AccessNodes) != len(d.AccessNodes) {
+			if len(seg.AccessNodes) != len(p.AccessNodes) {
 				accessChanged = true
 			}
-			if len(seg.Hits) > 0 || len(d.Hits) > 0 {
+			if len(seg.Hits) > 0 || len(p.Hits) > 0 {
 				hitsChanged = true
 			}
-			if len(seg.DropTargets) > 0 || len(d.DropTargets) > 0 {
+			if len(seg.DropTargets) > 0 || len(p.DropTargets) > 0 {
 				dropsChanged = true
 			}
-			if len(seg.ChannelBinds) > 0 || len(d.ChannelBinds) > 0 {
+			if len(seg.ChannelBinds) > 0 || len(p.ChannelBinds) > 0 {
 				bindsChanged = true
 			}
 		}
-		seg.takeFromDelta(d)
+		seg.takePayload(p, ss.dynamic)
 	}
 
 	forceMetricCompact := len(work.GlyphMetrics) >= 60000 || len(work.GlyphMetrics)+pendingNewMetrics >= 65500
@@ -558,12 +663,12 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 
 	if needMaterialize {
 		prefixLen := 0
-		if !batch.FullReplace && !forceMetricCompact && work.StoreVersion != 0 && sharedSame && curveSame && len(st.order) > 0 {
+		if !txn.FullReplace && !forceMetricCompact && work.StoreVersion != 0 && (sharedSame || sharedInPlace) && curveSame && len(st.order) > 0 {
 			switch {
-			case len(batch.Order) > 0:
-				limit := min(len(st.order), len(batch.Order))
+			case len(txn.Order) > 0:
+				limit := min(len(st.order), len(txn.Order))
 				for prefixLen < limit {
-					oe := batch.Order[prefixLen]
+					oe := txn.Order[prefixLen]
 					if oe.ID != st.order[prefixLen] {
 						break
 					}
@@ -587,9 +692,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 		}
 
 		st.oldOrderScratch = append(st.oldOrderScratch[:0], st.order...)
-		if len(batch.Order) > 0 {
+		if len(txn.Order) > 0 {
 			newOrder := st.order[:0]
-			for _, oe := range batch.Order {
+			for _, oe := range txn.Order {
 				if seg := st.byID[oe.ID]; seg != nil {
 					seg.inNewOrder = true
 					seg.tailMoved = oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip
@@ -599,7 +704,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 			}
 			st.order = newOrder
 		} else {
-			if len(batch.Deletes) > 0 {
+			if len(txn.Deletes) > 0 {
 				kept := st.order[:0]
 				for _, id := range st.order {
 					if st.byID[id] != nil {
@@ -618,20 +723,52 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 		if prefixLen > len(st.order) {
 			prefixLen = len(st.order)
 		}
-		explicitLocalDmg := !batch.FullReplace && batch.HasExplicitDamage && !batch.FullDamage
-		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, batch.Gen, work, meta, hitIdx, access, explicitLocalDmg, batch.HasAccessFocus, accumulate)
-		st.applyBatchDirty(dirty, batch, true)
-		st.recordDeltaLocalDamage(batch)
-		st.clearBatchSegFlags(batch, true)
+		explicitLocalDmg := !txn.FullReplace && txn.HasExplicitDamage && !txn.FullDamage
+		if sharedInPlace && explicitLocalDmg {
+			for _, id := range st.order[:prefixLen] {
+				if seg := st.byID[id]; seg != nil && seg.sharedMoved {
+					st.recordSharedXFNewDamage(work, seg)
+				}
+			}
+		}
+		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, txn.Gen, work, meta, hitIdx, access, explicitLocalDmg, txn.HasAccessFocus, accumulate)
+		if sharedInPlace && prefixLen > 0 {
+			hasAxisClip := false
+			for i := range work.Clips {
+				if work.Clips[i].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+					hasAxisClip = true
+					break
+				}
+			}
+			if hasAxisClip {
+				work.SceneFlags |= scene.SceneFlagHasAxisRectClips
+			} else {
+				work.SceneFlags &^= scene.SceneFlagHasAxisRectClips
+			}
+		}
+		st.applyTxnDirty(dirty, txn, true)
+		st.recordStagedLocalDamage(txn)
+		st.clearTxnSegFlags(txn, true)
 		res.AnyChange = true
 		res.FullMaterialize = prefixLen == 0
-		res.StructuralBindsDiff = prefixLen == 0 || bindsDiff || len(st.order) != len(st.oldOrderScratch) || len(st.order) > prefixLen
+		res.StructuralBindsDiff = prefixLen == 0 || bindsDiff || sharedInPlace || len(st.order) != len(st.oldOrderScratch) || len(st.order) > prefixLen
 		res.HitsChanged = hitsDiff || (prefixLen == 0 && len(meta.Hits) > 0) || hitsChanged || len(st.order) != len(st.oldOrderScratch)
 		res.DropTargetsChanged = dropsDiff || prefixLen == 0 || dropsChanged || len(st.order) != len(st.oldOrderScratch)
 		res.AccessChanged = accessDiff || (prefixLen == 0 && len(meta.AccessNodes) > 0) || accessChanged || len(st.order) != len(st.oldOrderScratch)
 		return res
 	}
-	st.clearBatchSegFlags(batch, false)
+	if sharedInPlace {
+		explicitLocalDmg := !txn.FullDamage && txn.HasExplicitDamage
+		for _, id := range st.order {
+			if seg := st.byID[id]; seg != nil && seg.sharedMoved {
+				if explicitLocalDmg {
+					st.recordSharedXFNewDamage(work, seg)
+				}
+				seg.sharedMoved = false
+			}
+		}
+	}
+	st.clearTxnSegFlags(txn, false)
 
 	// In-place patch fast path: mutate only dirty segment slot ranges.
 	if !accumulate {
@@ -640,30 +777,31 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 		work.FullPoolDirty = false
 		work.Patches = work.Patches[:0]
 	}
-	meta.SnapGen = batch.Gen
-	work.SnapGen = batch.Gen
+	meta.SnapGen = txn.Gen
+	work.SnapGen = txn.Gen
 	work.LayoutWidth = st.layoutW
 	work.LayoutHeight = st.layoutH
 	work.Scale = max(st.scale, 1)
 	hitsChanged = false
 	dropsChanged = false
-	bindsChanged = false
-	if batch.HasOSLayers {
+	bindsChanged = sharedInPlace
+	if txn.HasOSLayers {
 		work.CompositorLayers = append(work.CompositorLayers[:0], st.compositorLayers...)
 		work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
+		meta.OverlayGeos = append(meta.OverlayGeos[:0], st.overlayGeos...)
 		meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
 	}
-	if batch.HasAccessFocus && meta.AccessFocus != st.accessFocus {
+	if txn.HasAccessFocus && meta.AccessFocus != st.accessFocus {
 		meta.AccessFocus = st.accessFocus
 		accessChanged = true
 	}
 
-	for i := range batch.Deltas {
-		d := &batch.Deltas[i]
-		if d.ID == 0 {
+	for i := range txn.staged {
+		ss := &txn.staged[i]
+		if ss.id == 0 {
 			continue
 		}
-		seg := st.byID[d.ID]
+		seg := st.byID[ss.id]
 		if seg == nil || !seg.inOrder {
 			continue
 		}
@@ -680,15 +818,15 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 	work.MetricVersion = st.metricVersion
 	work.BrushVersion = st.brushVersion
 
-	st.applyBatchDirty(dirty, batch, false)
+	st.applyTxnDirty(dirty, txn, false)
 	if hitsChanged && hitIdx != nil {
 		hitIdx.Load(meta.Hits)
 	}
 	if accessChanged && access != nil {
 		st.rebuildAccess(meta, access)
 	}
-	res.AnyChange = len(batch.Deltas) > 0 || batch.FullDamage || batch.HasOSLayers
-	st.recordDeltaLocalDamage(batch)
+	res.AnyChange = len(txn.staged) > 0 || txn.FullDamage || osLayersChanged || sharedInPlace
+	st.recordStagedLocalDamage(txn)
 	res.StructuralBindsDiff = bindsChanged
 	res.HitsChanged = hitsChanged
 	res.DropTargetsChanged = dropsChanged
@@ -696,9 +834,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, meta 
 	return res
 }
 
-func (st *SceneStore) clearBatchSegFlags(batch *CommitBatch, clearOrderFlags bool) {
-	for i := range batch.Deltas {
-		if seg := st.byID[batch.Deltas[i].ID]; seg != nil {
+func (st *SceneStore) clearTxnSegFlags(txn *SceneTxn, clearOrderFlags bool) {
+	for i := range txn.staged {
+		if seg := st.byID[txn.staged[i].id]; seg != nil {
 			seg.touchedInBatch = false
 			seg.canPrefixPatch = false
 		}
@@ -720,4 +858,23 @@ func (st *SceneStore) clearBatchSegFlags(batch *CommitBatch, clearOrderFlags boo
 
 func (st *SceneStore) rebuildAccess(meta *SceneMeta, access *AccessSync) {
 	access.Sync(meta.AccessNodes, meta.AccessGeos, meta.AccessFocus)
+}
+
+func driverOverlaysEqual(a, b []scene.DriverOverlayLayer) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Rect != b[i].Rect || a[i].CornerRadius != b[i].CornerRadius ||
+			a[i].Color != b[i].Color || a[i].Opacity != b[i].Opacity ||
+			a[i].AnchorX != b[i].AnchorX || a[i].AnchorY != b[i].AnchorY ||
+			a[i].TranslateX != b[i].TranslateX || a[i].TranslateY != b[i].TranslateY ||
+			a[i].ScaleX != b[i].ScaleX || a[i].ScaleY != b[i].ScaleY || a[i].Rotate != b[i].Rotate ||
+			a[i].ZOrder != b[i].ZOrder || a[i].XFIdx != b[i].XFIdx ||
+			a[i].HasClip != b[i].HasClip || a[i].ClipRect != b[i].ClipRect || a[i].ClipRadius != b[i].ClipRadius ||
+			!slices.Equal(a[i].Anims, b[i].Anims) {
+			return false
+		}
+	}
+	return true
 }

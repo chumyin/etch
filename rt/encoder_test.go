@@ -175,9 +175,12 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 		dirty.Resize(600, 200)
 
 		enc := NewEncoder()
-		var fs FrameSnapshot
-		enc.Begin(&fs, 1, 600, 200, 1, [4]float32{0, 0, 0, 1}, true)
-		mark := enc.MarkSegment()
+		txn := store.BeginTxn(nil)
+		txn.Gen = 1
+		txn.LayoutWidth, txn.LayoutHeight, txn.Scale = 600, 200, 1
+		txn.FullReplace, txn.HasExplicitDamage = true, true
+		txn.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}}
+		enc.BeginScene(txn, true)
 		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.85})
 		enc.FillRect(rect(10), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
 		enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.7})
@@ -186,14 +189,9 @@ func TestEncoderNestedLayerSpansMultiSiblingAndDeep(t *testing.T) {
 		enc.FillRect(rect(70), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
 		enc.PopLayer()
 		enc.FillRect(rect(100), [4]float32{}, white, 0, scene.KindRect, scene.BucketUnified)
-
-		batch := &CommitBatch{
-			Gen: 1, LayoutWidth: 600, LayoutHeight: 200, Scale: 1,
-			FullReplace: true, HasExplicitDamage: true,
-			Order: []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}},
-		}
-		enc.FinishSegment(mark, 1, 0, 0, false, batch.AcquireDelta(1))
-		store.ApplyBatch(batch, work, meta, nil, nil, dirty, false)
+		enc.CommitSegment(1, 0, 0, false, false, nil)
+		enc.EndScene()
+		store.ApplyTxn(txn, work, meta, nil, nil, dirty, false)
 
 		assertDisjointSpans(t, work)
 	})

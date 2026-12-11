@@ -23,20 +23,18 @@ type TextColorSpan struct {
 type Canvas struct {
 	v     *View
 	enc   *rt.Encoder
-	snap  *rt.FrameSnapshot
 	now   time.Duration
 	curOp float32
 	opStk []float32
 }
 
-func (v *View) prepareCanvas(snap *rt.FrameSnapshot) *Canvas {
+func (v *View) prepareCanvas() *Canvas {
 	if v.drawCanvas == nil {
 		v.drawCanvas = &Canvas{v: v, curOp: 1}
 	}
 	c := v.drawCanvas
 	c.v = v
 	c.enc = v.enc
-	c.snap = snap
 	c.now = v.Now()
 	c.curOp = 1
 	c.opStk = c.opStk[:0]
@@ -67,8 +65,8 @@ func (c *Canvas) Encoder() *rt.Encoder {
 
 // Scale returns the active device pixel scale factor (>= 1).
 func (c *Canvas) Scale() float32 {
-	if c != nil && c.snap != nil && c.snap.Scene.Scale > 0 {
-		return c.snap.Scene.Scale
+	if c != nil && c.enc != nil && c.enc.Scale() > 0 {
+		return c.enc.Scale()
 	}
 	if c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Scale() > 0 {
 		return c.v.surf.Scale()
@@ -196,10 +194,10 @@ func (c *Canvas) FillRoundedRect(r geom.RectF, radii [4]float32, col Color) {
 
 // FillBrush fills a rounded rectangle with a linear, radial, or conic Brush.
 func (c *Canvas) FillBrush(r geom.RectF, radii [4]float32, br Brush) {
-	if c == nil || c.v == nil || c.snap == nil || c.enc == nil || r.W <= 0 || r.H <= 0 || !br.Active() || c.curOp <= 0 {
+	if c == nil || c.v == nil || c.enc == nil || r.W <= 0 || r.H <= 0 || !br.Active() || c.curOp <= 0 {
 		return
 	}
-	c.v.emitBrushRectOpacity(c.snap, r, radii, br, c.curOp, 0)
+	c.v.emitBrushRectOpacity(r, radii, br, c.curOp, 0)
 }
 
 // Border strokes the inner perimeter of a rectangle with per-corner radii and uniform width.
@@ -340,7 +338,7 @@ func (c *Canvas) emitCurveSolid(p svg.Path, rule svg.FillRule, premulCol [4]floa
 }
 
 func (c *Canvas) emitCurveBrush(p svg.Path, rule svg.FillRule, br Brush) {
-	if c.snap == nil {
+	if c.enc == nil {
 		return
 	}
 	shapeID, bbox, fl, ok := c.internCurve(p, rule)
@@ -355,7 +353,7 @@ func (c *Canvas) emitCurveBrush(p svg.Path, rule svg.FillRule, br Brush) {
 	_ = c.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
 	c.v.svgEmitCount++
 	c.enc.PopLayer()
-	c.v.emitBrushRectOpacity(c.snap, bounds, [4]float32{}, br, c.curOp, 0)
+	c.v.emitBrushRectOpacity(bounds, [4]float32{}, br, c.curOp, 0)
 	c.enc.PopLayer()
 }
 
@@ -377,14 +375,14 @@ func (c *Canvas) DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions) 
 
 // DrawText renders a shaped text.Layout at origin (x, y) with solid color col.
 func (c *Canvas) DrawText(x, y float32, layout *text.Layout, col Color) {
-	if c == nil || c.v == nil || c.snap == nil || layout == nil || c.curOp <= 0 {
+	if c == nil || c.v == nil || c.enc == nil || layout == nil || c.curOp <= 0 {
 		return
 	}
 	p := c.premulColor(col)
 	if p[3] <= 0 {
 		return
 	}
-	c.v.emitShapedTextLayout(c.snap, layout, x, y, p, false, geom.RectF{}, false)
+	c.v.emitShapedTextLayout(layout, x, y, p, false, geom.RectF{}, false)
 }
 
 // DrawTextColored renders a shaped text.Layout with per-rune foreground color spans.
@@ -393,10 +391,10 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 		c.DrawText(x, y, layout, defaultCol)
 		return
 	}
-	if c == nil || c.v == nil || c.snap == nil || c.enc == nil || c.v.textSys == nil || layout == nil || len(layout.Lines) == 0 || c.curOp <= 0 {
+	if c == nil || c.v == nil || c.enc == nil || c.v.textSys == nil || layout == nil || len(layout.Lines) == 0 || c.curOp <= 0 {
 		return
 	}
-	_, rasterScale, vectorMode := c.v.resolveGlyphRenderMode(c.snap, layout.Params.Style.Size, false)
+	_, rasterScale, vectorMode := c.v.resolveGlyphRenderMode(layout.Params.Style.Size, false)
 	buf := c.v.glyphInputScratch[:0]
 	c.v.glyphCurveCmds = c.v.glyphCurveCmds[:0]
 	hasRun := false

@@ -13,14 +13,14 @@ type localDamageRec struct {
 	rect  geom.RectF
 }
 
-func (st *SceneStore) applyBatchDirty(dirty *DirtyGrid, batch *CommitBatch, trackFirst bool) {
-	if dirty == nil || batch == nil {
+func (st *SceneStore) applyTxnDirty(dirty *DirtyGrid, txn *SceneTxn, trackFirst bool) {
+	if dirty == nil || txn == nil {
 		return
 	}
-	if !batch.HasExplicitDamage || batch.FullDamage || (trackFirst && !st.dirtyApplied) {
+	if !txn.HasExplicitDamage || txn.FullDamage || (trackFirst && !st.dirtyApplied) {
 		dirty.MarkFull()
 	} else {
-		for _, dr := range batch.DamageRects {
+		for _, dr := range txn.DamageRects {
 			dirty.MarkRect(dr)
 		}
 	}
@@ -29,20 +29,20 @@ func (st *SceneStore) applyBatchDirty(dirty *DirtyGrid, batch *CommitBatch, trac
 	}
 }
 
-func (st *SceneStore) recordDeltaLocalDamage(batch *CommitBatch) {
-	if batch == nil || !batch.HasExplicitDamage || batch.FullDamage {
+func (st *SceneStore) recordStagedLocalDamage(txn *SceneTxn) {
+	if txn == nil || !txn.HasExplicitDamage || txn.FullDamage {
 		return
 	}
-	for i := range batch.Deltas {
-		d := &batch.Deltas[i]
-		if d.ID == 0 || len(d.LocalDamage) == 0 {
+	for i := range txn.staged {
+		ss := &txn.staged[i]
+		if ss.id == 0 || len(ss.localDamage) == 0 {
 			continue
 		}
 		var xfIdx uint16
-		if seg := st.byID[d.ID]; seg != nil {
+		if seg := st.byID[ss.id]; seg != nil {
 			xfIdx = seg.globalBaseXF
 		}
-		for _, lr := range d.LocalDamage {
+		for _, lr := range ss.localDamage {
 			st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xfIdx, rect: lr})
 		}
 	}
@@ -143,17 +143,17 @@ func cullBoundsRect(b *scene.CullBounds) geom.RectF {
 	return geom.RectF{X: float64(b.LX0), Y: float64(b.LY0), W: float64(b.LX1 - b.LX0), H: float64(b.LY1 - b.LY0)}
 }
 
-func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, d *SegmentDelta, recordDamage bool) (itemsChanged, glyphsChanged bool) {
-	glyphsChanged = !slices.Equal(seg.Glyphs, d.Glyphs) || !slices.Equal(seg.GlyphMetrics, d.GlyphMetrics)
-	paramsDiff := (len(seg.Params) > 0 || len(d.Params) > 0) && !slices.Equal(seg.Params, d.Params)
-	brushesDiff := (len(seg.Brushes) > 0 || len(d.Brushes) > 0 || len(seg.GradStops) > 0 || len(d.GradStops) > 0) &&
-		(!slices.Equal(seg.Brushes, d.Brushes) || !slices.Equal(seg.GradStops, d.GradStops))
+func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, p *segPayload, recordDamage bool) (itemsChanged, glyphsChanged, paramsChanged bool) {
+	glyphsChanged = !slices.Equal(seg.Glyphs, p.Glyphs) || !slices.Equal(seg.GlyphMetrics, p.GlyphMetrics)
+	paramsChanged = (len(seg.Params) > 0 || len(p.Params) > 0) && !slices.Equal(seg.Params, p.Params)
+	brushesDiff := (len(seg.Brushes) > 0 || len(p.Brushes) > 0 || len(seg.GradStops) > 0 || len(p.GradStops) > 0) &&
+		(!slices.Equal(seg.Brushes, p.Brushes) || !slices.Equal(seg.GradStops, p.GradStops))
 
 	itemPayloadDiff := func(it *scene.Item) bool {
 		kind, pid, _ := scene.UnpackItemKind(it.Kind)
 		return (glyphsChanged && (kind == scene.KindGlyphRun || kind == scene.KindGlyph)) ||
 			(brushesDiff && kind == scene.KindGradient) ||
-			(paramsDiff && pid != 0)
+			(paramsChanged && pid != 0)
 	}
 	resolveOldXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
@@ -161,7 +161,7 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 	}
 	resolveNewXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return remapBaseXF(raw, d.BaseXF, seg.globalBaseXF)
+		return remapBaseXF(raw, p.BaseXF, seg.globalBaseXF)
 	}
 	addOldWorldDmg := func(xf uint16, r geom.RectF) {
 		if !recordDamage || r.W <= 0 || r.H <= 0 {
@@ -183,11 +183,11 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 		}
 	}
 
-	oldN, newN := len(seg.Items), len(d.Items)
-	if oldN == newN && oldN == len(seg.Bounds) && newN == len(d.Bounds) {
+	oldN, newN := len(seg.Items), len(p.Items)
+	if oldN == newN && oldN == len(seg.Bounds) && newN == len(p.Bounds) {
 		for i := range oldN {
-			oi, ni := &seg.Items[i], &d.Items[i]
-			ob, nb := &seg.Bounds[i], &d.Bounds[i]
+			oi, ni := &seg.Items[i], &p.Items[i]
+			ob, nb := &seg.Bounds[i], &p.Bounds[i]
 			pDiff := itemPayloadDiff(ni)
 			if *oi == *ni && *ob == *nb && !pDiff {
 				continue
@@ -202,31 +202,31 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 			addOldWorldDmg(resolveOldXF(oi.XFFlags), cullBoundsRect(ob))
 			addDmg(resolveNewXF(ni.XFFlags), cullBoundsRect(nb))
 		}
-		return itemsChanged, glyphsChanged
+		return itemsChanged, glyphsChanged, paramsChanged
 	}
 
 	itemsChanged = true
 	prefix := 0
-	for prefix < oldN && prefix < newN && prefix < len(seg.Bounds) && prefix < len(d.Bounds) &&
-		seg.Items[prefix] == d.Items[prefix] && seg.Bounds[prefix] == d.Bounds[prefix] && !itemPayloadDiff(&d.Items[prefix]) {
+	for prefix < oldN && prefix < newN && prefix < len(seg.Bounds) && prefix < len(p.Bounds) &&
+		seg.Items[prefix] == p.Items[prefix] && seg.Bounds[prefix] == p.Bounds[prefix] && !itemPayloadDiff(&p.Items[prefix]) {
 		prefix++
 	}
 	oldEnd, newEnd := oldN, newN
-	for oldEnd > prefix && newEnd > prefix && oldEnd-1 < len(seg.Bounds) && newEnd-1 < len(d.Bounds) &&
-		seg.Items[oldEnd-1] == d.Items[newEnd-1] && seg.Bounds[oldEnd-1] == d.Bounds[newEnd-1] && !itemPayloadDiff(&d.Items[newEnd-1]) {
+	for oldEnd > prefix && newEnd > prefix && oldEnd-1 < len(seg.Bounds) && newEnd-1 < len(p.Bounds) &&
+		seg.Items[oldEnd-1] == p.Items[newEnd-1] && seg.Bounds[oldEnd-1] == p.Bounds[newEnd-1] && !itemPayloadDiff(&p.Items[newEnd-1]) {
 		oldEnd--
 		newEnd--
 	}
 	for i := prefix; i < oldEnd && i < len(seg.Bounds); i++ {
 		addOldWorldDmg(resolveOldXF(seg.Items[i].XFFlags), cullBoundsRect(&seg.Bounds[i]))
 	}
-	for i := prefix; i < newEnd && i < len(d.Bounds); i++ {
-		addDmg(resolveNewXF(d.Items[i].XFFlags), cullBoundsRect(&d.Bounds[i]))
+	for i := prefix; i < newEnd && i < len(p.Bounds); i++ {
+		addDmg(resolveNewXF(p.Items[i].XFFlags), cullBoundsRect(&p.Bounds[i]))
 	}
-	return itemsChanged, glyphsChanged
+	return itemsChanged, glyphsChanged, paramsChanged
 }
 
-func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta, batch *CommitBatch) {
+func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta, txn *SceneTxn) {
 	nWF := len(work.Transforms)
 	if nWF == 0 {
 		return
@@ -238,10 +238,10 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta
 		clear(st.xfDirtyScratch)
 	}
 	anyXFDirty := false
-	limitXF := min(len(st.sharedXFs), len(batch.Transforms))
-	hasNodeCmp := len(st.sharedXFNodes) == len(st.sharedXFs) && len(batch.TransformNodes) == len(batch.Transforms)
+	limitXF := min(len(st.sharedXFs), len(txn.Transforms))
+	hasNodeCmp := len(st.sharedXFNodes) == len(st.sharedXFs) && len(txn.TransformNodes) == len(txn.Transforms)
 	for i := 0; i < limitXF && i < nWF; i++ {
-		if st.sharedXFs[i] != batch.Transforms[i] || (hasNodeCmp && st.sharedXFNodes[i] != batch.TransformNodes[i]) {
+		if st.sharedXFs[i] != txn.Transforms[i] || (hasNodeCmp && st.sharedXFNodes[i] != txn.TransformNodes[i]) {
 			st.xfDirtyScratch[i] = true
 			anyXFDirty = true
 		}
@@ -266,7 +266,7 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta
 	}
 	anyClipDirty := false
 	for i := 0; i < len(st.sharedClips) && i < nClips; i++ {
-		if i >= len(batch.Clips) || st.sharedClips[i] != batch.Clips[i] {
+		if i >= len(txn.Clips) || st.sharedClips[i] != txn.Clips[i] {
 			st.clipDirtyScratch[i] = true
 			anyClipDirty = true
 		}
@@ -288,22 +288,39 @@ func (st *SceneStore) recordSharedXFDamage(work *scene.GPUScene, meta *SceneMeta
 		if seg == nil || !seg.inOrder {
 			continue
 		}
-		hit := (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
+		baseHit := (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
 			(seg.globalBaseClip >= 0 && int(seg.globalBaseClip) < nClips && st.clipDirtyScratch[seg.globalBaseClip])
-		if !hit {
-			lim := min(int(seg.itemEnd), len(work.Items))
-			for i := int(seg.itemStart); i < lim; i++ {
-				xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
-				cl := work.Items[i].ClipIdx
-				if (int(xf) < nWF && st.xfDirtyScratch[xf]) || (cl >= 0 && int(cl) < nClips && st.clipDirtyScratch[cl]) {
-					hit = true
-					break
-				}
-			}
-		}
-		if hit {
+		if baseHit {
 			st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
 			seg.sharedMoved = true
+			continue
+		}
+		lim := min(int(seg.itemEnd), len(work.Items))
+		for i := int(seg.itemStart); i < lim; i++ {
+			xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
+			cl := work.Items[i].ClipIdx
+			if (int(xf) < nWF && st.xfDirtyScratch[xf]) || (cl >= 0 && int(cl) < nClips && st.clipDirtyScratch[cl]) {
+				st.recordWorkRangeDamage(work, uint32(i), uint32(i+1))
+				seg.sharedMoved = true
+			}
+		}
+	}
+}
+
+func (st *SceneStore) recordSharedXFNewDamage(work *scene.GPUScene, seg *storeSeg) {
+	nWF, nClips := len(st.xfDirtyScratch), len(st.clipDirtyScratch)
+	baseHit := (int(seg.globalBaseXF) < nWF && st.xfDirtyScratch[seg.globalBaseXF]) ||
+		(seg.globalBaseClip >= 0 && int(seg.globalBaseClip) < nClips && st.clipDirtyScratch[seg.globalBaseClip])
+	if baseHit {
+		st.recordLocalRangeDamage(work, seg.itemStart, seg.itemEnd)
+		return
+	}
+	lim := min(int(seg.itemEnd), len(work.Items))
+	for i := int(seg.itemStart); i < lim; i++ {
+		xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
+		cl := work.Items[i].ClipIdx
+		if (int(xf) < nWF && st.xfDirtyScratch[xf]) || (cl >= 0 && int(cl) < nClips && st.clipDirtyScratch[cl]) {
+			st.recordLocalRangeDamage(work, uint32(i), uint32(i+1))
 		}
 	}
 }

@@ -79,11 +79,12 @@ func (rs *retainedSeg) retire(deletes *[]rt.SegmentID) {
 	rs.valid, rs.hasLocal = false, false
 }
 
-func (rs *retainedSeg) queueLocalDamage(delta *rt.SegmentDelta, nb geom.RectF, hasNB bool) {
+func (rs *retainedSeg) appendLocalDamage(dst []geom.RectF, nb geom.RectF, hasNB bool) []geom.RectF {
 	if rs.hasLocal {
-		delta.LocalDamage = append(delta.LocalDamage, rs.localBnds)
+		dst = append(dst, rs.localBnds)
 	}
 	if hasNB {
-		delta.LocalDamage = append(delta.LocalDamage, nb)
+		dst = append(dst, nb)
 	}
+	return dst
 }

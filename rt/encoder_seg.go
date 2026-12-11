@@ -5,167 +5,189 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 )
 
-// SegmentMark captures Encoder and snapshot slice cursors at the start of a segment.
-type SegmentMark struct {
-	BaseXF          uint16
-	BaseClip        int32
-	BaseSpan        uint32
-	ParamStart      uint32
-	GlyphStart      uint32
-	BrushStart      uint32
-	StopStart       uint32
-	ItemStart       uint32
-	CustomBindStart uint16
-	SpanStart       int
-	LayerOpStart    int
-	AnchorStart     int
-	HitStart        int
-	DropStart       int
-	BindStart       int
-	AccessStart     int
-	LayerGeoStart   int
-	VPStart         int
-}
-
-// MarkSegment records all slice cursors before encoding a segment.
-func (e *Encoder) MarkSegment() SegmentMark {
-	if e == nil || e.snap == nil {
-		return SegmentMark{BaseClip: scene.ClipNone}
-	}
-	sc := &e.snap.Scene
-	return SegmentMark{
-		BaseXF:          e.curTransform,
-		BaseClip:        e.curClip,
-		BaseSpan:        e.curSpan,
-		ParamStart:      uint32(len(sc.Params)),
-		GlyphStart:      uint32(len(sc.Glyphs)),
-		BrushStart:      uint32(len(sc.Brushes)),
-		StopStart:       uint32(len(sc.GradStops)),
-		ItemStart:       uint32(len(sc.Items)),
-		CustomBindStart: uint16(len(sc.CustomBindings)),
-		SpanStart:       len(sc.Spans),
-		LayerOpStart:    len(sc.LayerOps),
-		AnchorStart:     len(sc.Anchors),
-		HitStart:        len(e.snap.Hits),
-		DropStart:       len(e.snap.DropTargets),
-		BindStart:       len(e.snap.ChannelBinds),
-		AccessStart:     len(e.snap.AccessNodes),
-		LayerGeoStart:   len(e.snap.LayerGeos),
-		VPStart:         len(e.snap.Viewports),
-	}
-}
-
-func takeSegSlice[T any](dst, src *[]T, start int, truncate bool) {
-	if start >= len(*src) {
+// BeginScene binds Encoder directly to txn (and its owning SceneStore) for direct-to-store
+// segment encoding with zero intermediate FrameSnapshot staging.
+//
+// When sharedTables is true (full/ordered walk), txn owns fresh Transforms, TransformNodes,
+// Clips, and OS layer slices, initialized with the identity root transform at slot 0.
+// When sharedTables is false (incremental dirty-segment update), Encoder reads the store's
+// committed shared transform and clip tables directly so items keep their exact global slots.
+func (e *Encoder) BeginScene(txn *SceneTxn, sharedTables bool) {
+	if e == nil || txn == nil {
 		return
 	}
-	if start == 0 && truncate {
-		*dst, *src = *src, (*dst)[:0]
-		return
+	e.seg = nil
+	scale := txn.Scale
+	if scale <= 0 {
+		scale = 1
 	}
-	*dst = append((*dst)[:0], (*src)[start:]...)
-	if truncate {
-		*src = (*src)[:start]
+	e.snap = nil
+	e.txn = txn
+	e.snapGen = txn.Gen
+	e.scale = scale
+	e.resetStacks()
+
+	if sharedTables {
+		txn.HasSharedXFs = true
+		txn.HasOSLayers = true
+		txn.Transforms = append(txn.Transforms[:0], scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, scale, false))
+		txn.TransformNodes = append(txn.TransformNodes[:0], TransformNode{Local2D: scene.IdentityTransform()})
+		txn.Clips = txn.Clips[:0]
+		e.readXFs = nil
+		e.readClips = nil
+	} else if txn.store != nil {
+		e.readXFs = txn.store.sharedXFs
+		e.readClips = txn.store.sharedClips
+	} else {
+		e.readXFs = nil
+		e.readClips = nil
 	}
+	e.openNextSegment()
 }
 
-// FinishSegment moves or copies all primitives and metadata encoded since m into dst.
-// When no layer span is open, per-segment slices are swapped out in O(1) without copying elements.
-func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY float32, devOn bool, dst *SegmentDelta) {
-	if e == nil || e.snap == nil || dst == nil {
+// EndScene detaches Encoder from the active SceneTxn.
+func (e *Encoder) EndScene() {
+	if e == nil {
 		return
 	}
-	sc, snap := &e.snap.Scene, e.snap
-	dst.Reset()
-	dst.ID = id
-	dst.DevOn = devOn
-	dst.OriginX, dst.OriginY = originX, originY
-	dst.BaseXF, dst.BaseClip = m.BaseXF, m.BaseClip
-	dst.ParamStart, dst.GlyphStart = m.ParamStart, m.GlyphStart
-	dst.BrushStart, dst.StopStart, dst.ItemStart = m.BrushStart, m.StopStart, m.ItemStart
-	cBindStart := m.CustomBindStart
-	if cBindStart == 0 && len(sc.CustomBindings) > 0 {
-		cBindStart = 1
+	e.seg = nil
+	e.txn = nil
+	e.readXFs = nil
+	e.readClips = nil
+}
+
+func (e *Encoder) openNextSegment() {
+	if e == nil || e.txn == nil {
+		return
 	}
-	dst.CustomBindStart = cBindStart
-	dst.SpanStart, dst.LayerOpStart = int32(m.SpanStart), int32(m.LayerOpStart)
-	dst.HasLayerOp = len(sc.LayerOps) > m.LayerOpStart || len(sc.Spans) > m.SpanStart
+	p := e.txn.acquireOpenPayload()
+	p.BaseXF = e.curTransform
+	p.BaseClip = e.curClip
+	e.seg = p
+	e.curSpan = 0
+	clear(e.metricMap)
+}
 
-	canTrunc := len(e.spanStack) == 0 && !dst.HasLayerOp
-	nItems := len(sc.Items) - int(m.ItemStart)
-	if devOn && len(snap.DevItemToNode) > int(m.ItemStart) && nItems > 0 {
-		need := int(m.ItemStart) + nItems
-		for len(snap.DevItemToNode) < need {
-			snap.DevItemToNode = append(snap.DevItemToNode, 0)
-		}
-		takeSegSlice(&dst.DevItemToNode, &snap.DevItemToNode, int(m.ItemStart), canTrunc)
-	} else if canTrunc && len(snap.DevItemToNode) > int(m.ItemStart) {
-		snap.DevItemToNode = snap.DevItemToNode[:m.ItemStart]
+// SegmentHasContent reports whether any primitive, layer op, hit, bind, anchor,
+// accessibility node, or viewport has been encoded into the currently open segment.
+func (e *Encoder) SegmentHasContent() bool {
+	if e == nil || e.seg == nil {
+		return false
 	}
+	return e.seg.hasContent()
+}
 
-	takeSegSlice(&dst.Items, &sc.Items, int(m.ItemStart), canTrunc)
-	takeSegSlice(&dst.Bounds, &sc.Bounds, int(m.ItemStart), canTrunc)
-	takeSegSlice(&dst.Params, &sc.Params, int(m.ParamStart), canTrunc)
-	takeSegSlice(&dst.Brushes, &sc.Brushes, int(m.BrushStart), canTrunc)
-	takeSegSlice(&dst.GradStops, &sc.GradStops, int(m.StopStart), canTrunc)
-	takeSegSlice(&dst.CustomBindings, &sc.CustomBindings, int(cBindStart), canTrunc && m.CustomBindStart > 0)
-	takeSegSlice(&dst.Spans, &sc.Spans, m.SpanStart, false)
-	takeSegSlice(&dst.LayerOps, &sc.LayerOps, m.LayerOpStart, false)
-	takeSegSlice(&dst.Anchors, &sc.Anchors, m.AnchorStart, canTrunc)
-	takeSegSlice(&dst.Hits, &snap.Hits, m.HitStart, canTrunc)
-	takeSegSlice(&dst.DropTargets, &snap.DropTargets, m.DropStart, canTrunc)
-	takeSegSlice(&dst.ChannelBinds, &snap.ChannelBinds, m.BindStart, canTrunc)
-	takeSegSlice(&dst.AccessNodes, &snap.AccessNodes, m.AccessStart, canTrunc)
-	takeSegSlice(&dst.AccessGeos, &snap.AccessGeos, m.AccessStart, canTrunc)
-	takeSegSlice(&dst.LayerGeos, &snap.LayerGeos, m.LayerGeoStart, canTrunc)
-	takeSegSlice(&dst.Viewports, &snap.Viewports, m.VPStart, canTrunc)
+// SegmentLayerOpCount returns the number of LayerOps encoded into the currently open segment.
+func (e *Encoder) SegmentLayerOpCount() int {
+	if e == nil {
+		return 0
+	}
+	if e.seg != nil {
+		return len(e.seg.LayerOps)
+	}
+	if e.snap != nil {
+		return len(e.snap.Scene.LayerOps)
+	}
+	return 0
+}
 
-	for i := range dst.Items {
-		k, _, _ := scene.UnpackItemKind(dst.Items[i].Kind)
-		if k == scene.KindImage {
-			dst.HasImages = true
-		} else if k == scene.KindCustom {
-			dst.HasCustom = true
+// SegmentSpanCount returns the number of Spans encoded into the currently open segment.
+func (e *Encoder) SegmentSpanCount() int {
+	if e == nil {
+		return 0
+	}
+	if e.seg != nil {
+		return len(e.seg.Spans)
+	}
+	if e.snap != nil {
+		return len(e.snap.Scene.Spans)
+	}
+	return 0
+}
+
+// OpenSegmentBase returns the inherited BaseXF and BaseClip captured when the open segment began.
+func (e *Encoder) OpenSegmentBase() (uint16, int32) {
+	if e == nil || e.seg == nil {
+		return 0, scene.ClipNone
+	}
+	return e.seg.BaseXF, e.seg.BaseClip
+}
+
+// ResetOpenSegmentBase discards the open segment's base XF/clip capture when it is still empty
+// (used after reusing a retained segment so the next chrome segment inherits current state).
+func (e *Encoder) ResetOpenSegmentBase() {
+	if e == nil || e.seg == nil || e.seg.hasContent() {
+		return
+	}
+	e.seg.BaseXF = e.curTransform
+	e.seg.BaseClip = e.curClip
+}
+
+// CommitSegment seals the currently open store-owned segment payload, attaches it to the
+// active SceneTxn under id (with optional dynamic headroom and local damage), and opens
+// a fresh pooled segment payload for subsequent emissions. Zero slice copies occur.
+func (e *Encoder) CommitSegment(id SegmentID, originX, originY float32, devOn, dynamic bool, localDmg []geom.RectF) {
+	if e == nil || e.txn == nil || e.seg == nil {
+		return
+	}
+	p := e.seg
+	p.OriginX, p.OriginY = originX, originY
+	p.DevOn = devOn
+	if devOn && len(p.Items) > 0 && len(p.DevItemToNode) < len(p.Items) {
+		for len(p.DevItemToNode) < len(p.Items) {
+			p.DevItemToNode = append(p.DevItemToNode, 0)
 		}
 	}
+	e.txn.commitOpenPayload(id, p, dynamic, localDmg)
+	e.seg = nil
+	e.openNextSegment()
+}
 
-	takeSegSlice(&dst.Glyphs, &sc.Glyphs, int(m.GlyphStart), canTrunc)
-	if len(dst.Glyphs) > 0 && len(sc.GlyphMetrics) > 0 {
-		e.segMetricGen++
-		if e.segMetricGen == 0 {
-			clear(e.segMetricSeen)
-			e.segMetricGen = 1
-		}
-		if need := len(sc.GlyphMetrics); len(e.segMetricSeen) < need {
-			if cap(e.segMetricSeen) >= need {
-				e.segMetricSeen = e.segMetricSeen[:need]
-				e.segMetricSlot = e.segMetricSlot[:need]
-			} else {
-				e.segMetricSeen = make([]uint32, need)
-				e.segMetricSlot = make([]uint16, need)
-			}
-		}
-		for i := range dst.Glyphs {
-			gm := dst.Glyphs[i].MetricIdx
-			if int(gm) >= len(sc.GlyphMetrics) {
-				continue
-			}
-			if e.segMetricSeen[gm] != e.segMetricGen {
-				e.segMetricSeen[gm] = e.segMetricGen
-				e.segMetricSlot[gm] = uint16(len(dst.GlyphMetrics))
-				dst.GlyphMetrics = append(dst.GlyphMetrics, sc.GlyphMetrics[gm])
-			}
-			dst.Glyphs[i].MetricIdx = e.segMetricSlot[gm]
-		}
+// SetSegmentContext sets the encoder's active transform/clip/axis-clip context directly
+// for re-encoding an existing retained segment in place against the store's shared tables.
+func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, axisRect bool, axisClip [4]float32, inDynamicXF bool) {
+	if e == nil {
+		return
+	}
+	e.xfStack = e.xfStack[:0]
+	e.clipStack = e.clipStack[:0]
+	e.clipMeta = e.clipMeta[:0]
+	e.spanStack = e.spanStack[:0]
+	e.curTransform = xfIdx
+	e.curClip = clipIdx
+	e.curSpan = 0
+	e.dynamicClipDepth = 0
+	if inDynamicXF {
+		e.dynamicXFDepth = 1
+	} else {
+		e.dynamicXFDepth = 0
+	}
+	if axisRect && clipIdx >= 0 {
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{
+			axisRect:   true,
+			xfIdx:      xfIdx,
+			dynXFDepth: e.dynamicXFDepth,
+			rect:       axisClip,
+			parentIdx:  scene.ClipNone,
+			parentMeta: -1,
+		})
+	}
+	if e.seg != nil {
+		e.seg.BaseXF = xfIdx
+		e.seg.BaseClip = clipIdx
 	}
 }
 
 // CurrentClipSnap returns the active ClipNode if curClip >= 0.
 func (e *Encoder) CurrentClipSnap() (has bool, node scene.ClipNode) {
-	if e == nil || e.snap == nil || e.curClip < 0 || int(e.curClip) >= len(e.snap.Scene.Clips) {
+	if e == nil || e.curClip < 0 {
 		return false, scene.ClipNode{}
 	}
-	return true, e.snap.Scene.Clips[e.curClip]
+	clips := e.clips()
+	if int(e.curClip) >= len(clips) {
+		return false, scene.ClipNode{}
+	}
+	return true, clips[e.curClip]
 }
 
 // AxisClipSnap reports whether the top of the clip stack is a collapsed axis-aligned rect clip at the active transform.
@@ -180,43 +202,27 @@ func (e *Encoder) AxisClipSnap() (bool, [4]float32) {
 	return true, top.rect
 }
 
-// BeginStandaloneSegment prepares e to re-encode a single dirty segment with its captured parent XF/Clip
-// using canonical local slots (without inserting empty placeholder transforms or clips).
-func (e *Encoder) BeginStandaloneSegment(snap *FrameSnapshot, w, h, scale float32, xfIdx uint16, parentXF scene.TransformGPU, clipIdx int32, hasParentClip bool, parentClip scene.ClipNode, axisRect bool, axisClip [4]float32) {
-	e.Begin(snap, 0, w, h, scale, [4]float32{}, false)
-	if xfIdx != 0 {
-		snap.Scene.Transforms = append(snap.Scene.Transforms, parentXF)
-		snap.TransformNodes = append(snap.TransformNodes, TransformNodeFromGPU(parentXF, false))
-		e.curTransform = 1
-	}
-	if hasParentClip && clipIdx >= 0 {
-		c := parentClip
-		c.ParentIdx = scene.ClipNone
-		if xfIdx != 0 && c.XFIdx == uint32(xfIdx) {
-			c.XFIdx = uint32(e.curTransform)
-		} else if c.XFIdx != 0 {
-			c.XFIdx = uint32(e.curTransform)
-		}
-		snap.Scene.Clips = append(snap.Scene.Clips, c)
-		e.curClip = 0
-		if c.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
-			snap.Scene.SceneFlags |= scene.SceneFlagHasAxisRectClips
-		}
-	}
-	if axisRect {
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
-	}
-}
-
-// ComputeRangeLocalBounds returns the untransformed local-space bounding box of items since itemStart.
-func ComputeRangeLocalBounds(sc *scene.GPUScene, itemStart int) (geom.RectF, bool) {
-	if sc == nil {
+// OpenSegmentLocalBounds returns the untransformed local-space bounding box of items in the open segment.
+func (e *Encoder) OpenSegmentLocalBounds() (geom.RectF, bool) {
+	if e == nil || e.seg == nil {
 		return geom.RectF{}, false
 	}
+	return computeSliceLocalBounds(e.seg.Items, e.seg.Bounds, 0)
+}
+
+// OpenSegmentScreenBounds returns the projected screen-space bounding box of items and LayerOps in the open segment.
+func (e *Encoder) OpenSegmentScreenBounds() (geom.RectF, bool) {
+	if e == nil || e.seg == nil {
+		return geom.RectF{}, false
+	}
+	return computeSliceScreenBounds(e.seg.Items, e.seg.Bounds, e.seg.LayerOps, e.transforms(), 0, 0)
+}
+
+func computeSliceLocalBounds(items []scene.Item, bounds []scene.CullBounds, itemStart int) (geom.RectF, bool) {
 	var out geom.RectF
 	has := false
-	for i := itemStart; i < len(sc.Items) && i < len(sc.Bounds); i++ {
-		bd := sc.Bounds[i]
+	for i := itemStart; i < len(items) && i < len(bounds); i++ {
+		bd := bounds[i]
 		if bd.LX1 <= bd.LX0 || bd.LY1 <= bd.LY0 {
 			continue
 		}
@@ -230,11 +236,7 @@ func ComputeRangeLocalBounds(sc *scene.GPUScene, itemStart int) (geom.RectF, boo
 	return out, has
 }
 
-// ComputeRangeScreenBounds returns the projected screen-space bounding box of items/LayerOps since itemStart.
-func ComputeRangeScreenBounds(sc *scene.GPUScene, itemStart, layerOpStart int) (geom.RectF, bool) {
-	if sc == nil {
-		return geom.RectF{}, false
-	}
+func computeSliceScreenBounds(items []scene.Item, bounds []scene.CullBounds, layerOps []scene.LayerOp, xfs []scene.TransformGPU, itemStart, layerOpStart int) (geom.RectF, bool) {
 	var out geom.RectF
 	has := false
 	addRect := func(r geom.RectF) {
@@ -247,23 +249,39 @@ func ComputeRangeScreenBounds(sc *scene.GPUScene, itemStart, layerOpStart int) (
 			out = unionRectF(out, r)
 		}
 	}
-	for i := itemStart; i < len(sc.Items) && i < len(sc.Bounds); i++ {
-		bd := sc.Bounds[i]
+	for i := itemStart; i < len(items) && i < len(bounds); i++ {
+		bd := bounds[i]
 		if bd.LX1 <= bd.LX0 || bd.LY1 <= bd.LY0 {
 			continue
 		}
 		xfIdx, _ := scene.UnpackXFFlags(bd.XFFlags)
 		lb := geom.RectF{X: float64(bd.LX0), Y: float64(bd.LY0), W: float64(bd.LX1 - bd.LX0), H: float64(bd.LY1 - bd.LY0)}
-		if int(xfIdx) < len(sc.Transforms) {
-			if pr, ok := scene.ProjectRectH(sc.Transforms[xfIdx], lb); ok {
+		if int(xfIdx) < len(xfs) {
+			if pr, ok := scene.ProjectRectH(xfs[xfIdx], lb); ok {
 				addRect(pr)
 				continue
 			}
 		}
 		addRect(lb)
 	}
-	for i := layerOpStart; i < len(sc.LayerOps); i++ {
-		addRect(sc.LayerOps[i].Bounds)
+	for i := layerOpStart; i < len(layerOps); i++ {
+		addRect(layerOps[i].Bounds)
 	}
 	return out, has
+}
+
+// ComputeRangeLocalBounds returns the untransformed local-space bounding box of items since itemStart.
+func ComputeRangeLocalBounds(sc *scene.GPUScene, itemStart int) (geom.RectF, bool) {
+	if sc == nil {
+		return geom.RectF{}, false
+	}
+	return computeSliceLocalBounds(sc.Items, sc.Bounds, itemStart)
+}
+
+// ComputeRangeScreenBounds returns the projected screen-space bounding box of items/LayerOps since itemStart.
+func ComputeRangeScreenBounds(sc *scene.GPUScene, itemStart, layerOpStart int) (geom.RectF, bool) {
+	if sc == nil {
+		return geom.RectF{}, false
+	}
+	return computeSliceScreenBounds(sc.Items, sc.Bounds, sc.LayerOps, sc.Transforms, itemStart, layerOpStart)
 }

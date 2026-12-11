@@ -45,7 +45,7 @@ type CompositorLayer struct {
 	Opacity    float32
 	ClipRadius float32
 	Material   uint16
-	_          uint16
+	XFIdx      uint16
 	Handle     uintptr
 	Rect       geom.RectF
 	Clip       geom.RectF
@@ -102,6 +102,7 @@ type DriverOverlayLayer struct {
 	ScaleY       float32
 	Rotate       float32
 	ZOrder       int32
+	XFIdx        uint16
 	HasClip      bool
 	ClipRect     geom.RectF
 	ClipRadius   float32

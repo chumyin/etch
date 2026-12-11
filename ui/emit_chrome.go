@@ -121,7 +121,7 @@ func (v *View) emitBoxShadows(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect
 	}
 }
 
-func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
+func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
 	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
 	var border Border
 	hasBaseBorder := false
@@ -174,7 +174,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot
 			}
 			bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, initCol, bw, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
 			if devOn && bgItem.Gen != 0 {
-				v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
+				v.enc.TagDevItem(bgItem.Slot, uint64(id))
 			}
 			if hasBorder {
 				borderItem = bgItem
@@ -186,7 +186,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot
 	// Non-fused path: emit fill first, then positioned / per-side / brush border.
 	if vis.HasBrush {
 		if br, ok := v.brushes[id]; ok && br.Active() && rect.W > 0 && rect.H > 0 {
-			bgItem = v.emitBrushRectOpacity(snap, rect, vis.Radii, br, 1, cornerFlags)
+			bgItem = v.emitBrushRectOpacity(rect, vis.Radii, br, 1, cornerFlags)
 		}
 	} else if vis.HasBg && rect.W > 0 && rect.H > 0 {
 		initCol := vis.BgRGBA
@@ -196,7 +196,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot
 		}
 		bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, initCol, 0, [4]float32{}, 0, scene.KindRect, cornerFlags, scene.BucketUnified)
 		if devOn && bgItem.Gen != 0 {
-			v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
+			v.enc.TagDevItem(bgItem.Slot, uint64(id))
 		}
 	}
 
@@ -210,13 +210,13 @@ func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot
 				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: sr})
 				mItem := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
 				v.enc.PopLayer()
-				v.emitBrushRectOpacity(snap, sr, sRad, border.Brush, 1, cornerFlags)
+				v.emitBrushRectOpacity(sr, sRad, border.Brush, 1, cornerFlags)
 				v.enc.PopLayer()
 				return mItem
 			}
 			it := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
 			if devOn && it.Gen != 0 {
-				v.tagDevItemNode(snap, it.Slot, uint64(id))
+				v.enc.TagDevItem(it.Slot, uint64(id))
 			}
 			return it
 		}
@@ -313,8 +313,8 @@ func (v *View) expandVisualDamageBounds(id NodeID, vis *VisualFacet, rect geom.R
 	return out
 }
 
-func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush, op float32, cornerFlags scene.ItemFlags) rt.ItemHandle {
-	stopStart := uint32(len(snap.Scene.GradStops))
+func (v *View) emitBrushRectOpacity(rect geom.RectF, radii [4]float32, br Brush, op float32, cornerFlags scene.ItemFlags) rt.ItemHandle {
+	stopStart := v.enc.GradStopCount()
 	stopCount := uint32(br.StopCount())
 	isOklab := br.Space == MixOklab
 	var c0, c1 [4]float32
@@ -357,7 +357,7 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 		if i == int(stopCount-1) {
 			c1, t1 = enc, st.Offset
 		}
-		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: enc, Offset: st.Offset})
+		v.enc.AppendGradStop(scene.GradientStopGPU{Color: enc, Offset: st.Offset})
 	}
 	spreadAndInterp := uint32(br.Spread)
 	var bKind scene.BrushKind = scene.BrushLinearGradient
@@ -384,15 +384,11 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 		dim := max(rw, rh)
 		p1 = [2]float32{br.P1[0] * dim, br.P1[1] * dim}
 	}
-	if len(snap.Scene.Brushes) == 0 {
-		snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{})
-	}
-	bIdx := uint32(len(snap.Scene.Brushes))
-	snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{
+	bIdx := v.enc.AppendBrush(scene.BrushGPU{
 		Kind: bKind, Flags: scene.PackMultiStopBrushFlags(spreadAndInterp, uint16(stopStart), uint8(stopCount)),
 		P0: p0, P1: p1, Color0: c0, Color1: c1, Stops: [2]float32{t0, t1},
 	})
-	return v.enc.EmitItem(scene.KindGradient, scene.ParamID(bIdx), 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+	return v.enc.EmitItem(scene.KindGradient, bIdx, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
 		[4]float32{rx, ry, rw, rh},
 		c0, [4]float32{}, extra0, [4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
 }

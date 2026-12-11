@@ -21,14 +21,14 @@ import (
 // ErrDeviceLost mirrors GPU backend device-lost recovery signals.
 var ErrDeviceLost = errors.New("gpu device lost")
 
-// Surface is the L1 compositor owning ChannelBank, HitIndex, Router, 16x10 DirtyGrid,
+// Surface is the L1 compositor owning ChannelBank, HitIndex, Router, DirtyGrid,
 // Pacer, Residency, RDGCompiler, SceneStore, and L0 gpu.Renderer.
 type Surface struct {
 	bank         *ChannelBank
 	hitIdx       *hit.Index
 	router       *hit.Router
 	dirty        DirtyGrid
-	pacerMu      sync.Mutex
+	pacerMu      sync.Mutex // wake() may run on any goroutine and hits the pacer directly when Conn.Post is nil
 	pacer        pacing.Pacer
 	clockZero    time.Time
 	hasClockZero bool
@@ -41,7 +41,7 @@ type Surface struct {
 	connPtr      atomic.Pointer[content.Conn]
 
 	store        SceneStore
-	commitBuf    CommitBatch
+	txnBuf       SceneTxn
 	dirtyAccum   bool
 	hasCommitted bool
 	sceneMeta    SceneMeta
@@ -49,6 +49,10 @@ type Surface struct {
 	workScene    scene.GPUScene
 	dirtyRects   []geom.RectF
 	vpNeeds      []ViewportNeed
+	compScratch  []scene.CompositorLayer
+	ovScratch    []scene.DriverOverlayLayer
+	hadCompSync  bool
+	hadOvSync    bool
 
 	lastPtrValid bool
 	lastPtrX     float64
@@ -357,28 +361,31 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.dirtyRender = true
 }
 
-// BeginCommit returns Surface's reusable synchronous CommitBatch, reset for a fresh frame build.
-func (s *Surface) BeginCommit() *CommitBatch {
-	s.commitBuf.Reset()
-	return &s.commitBuf
+// BeginScene returns Surface's reusable synchronous SceneTxn bound to SceneStore,
+// reset for a fresh direct-to-store frame build.
+func (s *Surface) BeginScene() *SceneTxn {
+	return s.store.BeginTxn(&s.txnBuf)
 }
 
-// AbortCommit resets an uncommitted batch (for instance on mid-frame atlas repack retry).
-func (s *Surface) AbortCommit(b *CommitBatch) {
-	if b != nil {
-		b.Reset()
+// AbortScene resets an uncommitted SceneTxn, returning any open/staged payloads to SceneStore.
+func (s *Surface) AbortScene(txn *SceneTxn) {
+	if txn != nil {
+		txn.Reset()
 	}
 }
 
-// Commit synchronously applies b into L1 SceneStore, HitIndex, AccessSync, and ChannelBank.
-func (s *Surface) Commit(b *CommitBatch) CommitResult {
-	if s == nil || b == nil {
+// CommitScene synchronously applies txn into L1 SceneStore, HitIndex, AccessSync, and ChannelBank.
+func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
+	if s == nil || txn == nil {
 		return CommitResult{}
 	}
+	if !s.dirtyAccum {
+		s.workScene.BeginPoolEpoch(scene.DirtyTrackAll)
+	}
 	dst := &s.sceneMeta
-	res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
+	res := s.store.ApplyTxn(txn, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
 	s.curMeta = dst
-	s.mergeResources(b.Resources)
+	s.mergeResources(txn.Resources)
 	if len(s.workScene.Anchors) > 0 {
 		if s.anchorIdx == nil {
 			s.anchorIdx = make(map[uint64]int, max(len(s.workScene.Anchors), 8))
@@ -412,9 +419,9 @@ func (s *Surface) Commit(b *CommitBatch) CommitResult {
 
 // CommitSnapshot commits a complete FrameSnapshot synchronously as a single segment.
 func (s *Surface) CommitSnapshot(snap *FrameSnapshot, segID SegmentID) CommitResult {
-	b := s.BeginCommit()
-	CommitFromSnapshot(b, snap, segID)
-	return s.Commit(b)
+	txn := s.BeginScene()
+	s.store.ingestSnapshot(txn, snap, segID)
+	return s.CommitScene(txn)
 }
 
 // CreateChannel allocates or recycles a channel slot directly in L1's ChannelBank.
@@ -800,6 +807,12 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.nextFrameFollowUp = false
 	motionHint := animating || scrollActive || l2FollowUp
 	bankChanged := s.bank.HasPendingChanges()
+	if !s.dirtyAccum {
+		s.workScene.BeginPoolEpoch(scene.DirtyTrackAll)
+		s.workScene.FullPoolDirty = false
+		s.workScene.DirtyItemRanges = s.workScene.DirtyItemRanges[:0]
+		s.workScene.DirtyGlyphRanges = s.workScene.DirtyGlyphRanges[:0]
+	}
 	s.workScene.Patches = s.workScene.Patches[:0]
 	mutated, damage := s.bank.applyMetaToScene(s.curMeta, &s.workScene, &s.dirty, false)
 	xfMutated := s.bank.AnyXFMutated()
@@ -1044,13 +1057,63 @@ func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion boo
 	if c == nil {
 		return
 	}
-	if c.SyncCompositor != nil && len(s.workScene.CompositorLayers) > 0 {
-		c.SyncCompositor(s.workScene.CompositorLayers)
+	if c.SyncCompositor != nil {
+		if len(s.workScene.CompositorLayers) > 0 {
+			s.compScratch = s.projectCompositorLayers(s.compScratch[:0], s.workScene.CompositorLayers)
+			c.SyncCompositor(s.compScratch)
+			s.hadCompSync = true
+		} else if s.hadCompSync {
+			c.SyncCompositor(nil)
+			s.hadCompSync = false
+		}
 	}
-	if c.SyncOverlays != nil && s.curMeta != nil && len(s.curMeta.DriverOverlays) > 0 {
-		c.SyncOverlays(s.curMeta.DriverOverlays)
+	if c.SyncOverlays != nil && s.curMeta != nil {
+		if len(s.curMeta.DriverOverlays) > 0 {
+			s.ovScratch = s.projectDriverOverlays(s.ovScratch[:0], s.curMeta.DriverOverlays)
+			c.SyncOverlays(s.ovScratch)
+			s.hadOvSync = true
+		} else if s.hadOvSync {
+			c.SyncOverlays(nil)
+			s.hadOvSync = false
+		}
 	}
 	s.syncAccess(now, scrollOrMotion)
+}
+
+func (s *Surface) projectCompositorLayers(dst []scene.CompositorLayer, src []scene.CompositorLayer) []scene.CompositorLayer {
+	for _, cl := range src {
+		if cl.XFIdx != 0 && int(cl.XFIdx) < len(s.workScene.Transforms) {
+			xf := s.workScene.Transforms[cl.XFIdx]
+			if pr, ok := scene.ProjectRectH(xf, cl.Rect); ok {
+				cl.Rect = pr
+			}
+			if cl.Flags&scene.CompositorFlagClipped != 0 {
+				if pr, ok := scene.ProjectRectH(xf, cl.Clip); ok {
+					cl.Clip = pr
+				}
+			}
+		}
+		dst = append(dst, cl)
+	}
+	return dst
+}
+
+func (s *Surface) projectDriverOverlays(dst []scene.DriverOverlayLayer, src []scene.DriverOverlayLayer) []scene.DriverOverlayLayer {
+	for _, ov := range src {
+		if ov.XFIdx != 0 && int(ov.XFIdx) < len(s.workScene.Transforms) {
+			xf := s.workScene.Transforms[ov.XFIdx]
+			if pr, ok := scene.ProjectRectH(xf, ov.Rect); ok {
+				ov.Rect = pr
+			}
+			if ov.HasClip {
+				if pr, ok := scene.ProjectRectH(xf, ov.ClipRect); ok {
+					ov.ClipRect = pr
+				}
+			}
+		}
+		dst = append(dst, ov)
+	}
+	return dst
 }
 
 func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
