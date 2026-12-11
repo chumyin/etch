@@ -339,12 +339,12 @@ func (w *window) Close() {
 		w.shm.Close()
 		w.shm = nil
 	}
-	w.destroyWaylandObjects()
-	w.b.flush()
-
 	if w.h != nil {
 		w.h.Closed()
 	}
+	w.destroyWaylandObjects()
+	w.b.flush()
+
 	if wasFocused && w.b.h != nil && !w.b.hasFocusedWindow() {
 		w.b.h.DidResignActive()
 	}

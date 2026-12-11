@@ -1062,3 +1062,51 @@ func TestProtocolMessageBoxModalWireConfirm(t *testing.T) {
 	}
 	fc.assertNoViolations(t)
 }
+
+type closeOrderWindowHandler struct {
+	testWindowHandler
+	onClosed func()
+}
+
+func (h *closeOrderWindowHandler) Closed() {
+	h.closed = true
+	if h.onClosed != nil {
+		h.onClosed()
+	}
+}
+
+// TestProtocolWindowClosedRunsBeforeWaylandSurfaceDestroy verifies that
+// WindowHandler.Closed() runs while wl_surface is still alive so GPU renderers
+// (e.g. Vulkan swapchain/surface) can tear down before wl_surface.destroy.
+func TestProtocolWindowClosedRunsBeforeWaylandSurfaceDestroy(t *testing.T) {
+	fc := startFakeCompositor(t)
+	b := withFakeBackend(t, fc, nil)
+
+	var w *window
+	var surfAliveInClosed bool
+	wh := &closeOrderWindowHandler{
+		onClosed: func() {
+			surfAliveInClosed = w != nil && !w.surface.IsZero()
+		},
+	}
+	wIface, err := b.NewWindow(&driver.WindowOptions{Title: "CloseOrder", Width: 320, Height: 240, Surface: true}, wh)
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
+	w = wIface.(*window)
+	roundtripOrFail(t, b)
+
+	w.Close()
+	roundtripOrFail(t, b)
+
+	if !wh.closed {
+		t.Fatal("expected Closed() callback to fire")
+	}
+	if !surfAliveInClosed {
+		t.Fatal("wl_surface was already destroyed before WindowHandler.Closed() ran")
+	}
+	if !w.surface.IsZero() {
+		t.Fatal("expected wl_surface destroyed after Close() returns")
+	}
+	fc.assertNoViolations(t)
+}
