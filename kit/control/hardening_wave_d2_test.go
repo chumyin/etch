@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/internal/uibridge"
+	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -16,8 +16,8 @@ func TestWaveD2_ColorPickerUsesGPUGradientsLowItemCount(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.ColorPicker(c, col, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			ui.Col(c).Size(ui.Px(220), ui.Px(220)).Gap(8).Body(func() {
-				parts.SVPlane.Size(ui.Px(200), ui.Px(160))
-				parts.HueBar.Size(ui.Px(200), ui.Px(18))
+				parts.SVPlane().Size(ui.Px(200), ui.Px(160))
+				parts.HueBar().Size(ui.Px(200), ui.Px(18))
 			})
 		}, control.ColorPickerOpts{ShowAlpha: false})
 	}, uitest.TestViewOptions{Width: 240, Height: 240, Scale: 1, Backend: "software"})

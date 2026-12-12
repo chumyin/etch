@@ -23,6 +23,12 @@ type ComboboxItemState struct {
 // ComboboxOpts configures a headless filterable Combobox composing
 // edit.TextInput and an anchored option popup with RoleComboBox semantics and
 // optional pull-based ui.Viewport virtualization.
+//
+// ItemKey identifies items of non-comparable T; comparable T is compared by
+// value when ItemKey is nil. Style feeds the text input's metrics. RenderInput
+// draws the input contents (default: the plain text or placeholder) and
+// RenderPopup styles the popup panel (default: the bare RoleList container).
+// MaxHeight caps the virtualized option viewport height.
 type ComboboxOpts[T any] struct {
 	Placeholder      string
 	AutoComplete     input.AccessAutoComplete
@@ -33,8 +39,6 @@ type ComboboxOpts[T any] struct {
 	MaxHeight        float32
 	Overscan         int
 	Style            text.Style
-	TextColor        ui.Color
-	PlaceholderColor ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -42,6 +46,7 @@ type ComboboxOpts[T any] struct {
 	OpenOnFocus      bool
 	AllowCustomValue bool
 	ClearOnEscape    bool
+	ItemKey          func(T) string
 	ItemLabel        func(T) string
 	ItemDisabled     func(T) bool
 	ItemTestID       func(T) string
@@ -54,9 +59,30 @@ type ComboboxOpts[T any] struct {
 	OnChange         func(T, bool)
 	OnInputChange    func(string)
 	OnDismiss        func(focus.DismissReason)
+	RenderInput      func(c *ui.Ctx, p ComboboxInputParts)
+	RenderPopup      func(c *ui.Ctx, p ComboboxPopupParts)
 }
 
-type comboboxController[T comparable] struct {
+// ComboboxInputParts passes the live edit.TextInput render state (with the
+// RoleComboBox accessibility already attached to Handle) to
+// ComboboxOpts.RenderInput.
+type ComboboxInputParts struct {
+	edit.TextInputRenderState
+	Open bool
+}
+
+// ComboboxPopupParts passes the pre-wired option list to
+// ComboboxOpts.RenderPopup. List is the RoleList container (ref +
+// accessibility attached): style it and call List.Body(Options).
+type ComboboxPopupParts struct {
+	List    ui.Handle
+	Options func()
+	Count   int
+	Inline  bool
+}
+
+type comboboxController[T any] struct {
+	comparable     bool
 	open           *ui.State[bool]
 	hilite         *ui.State[int]
 	fallbackVal    *ui.State[T]
@@ -78,7 +104,7 @@ func defaultComboboxFilter[T any](query string, item T, itemLabel func(T) string
 // Scroll and ItemHeight are provided). The input keeps keyboard focus while
 // typing filters options, ArrowUp/ArrowDown navigate highlighted options,
 // Enter commits, and Escape dismisses.
-func Combobox[T comparable](
+func Combobox[T any](
 	c *ui.Ctx,
 	value *ui.State[T],
 	query *ui.State[string],
@@ -109,6 +135,7 @@ func Combobox[T comparable](
 		ctrl := ui.Use(c, func() *comboboxController[T] {
 			var zero T
 			return &comboboxController[T]{
+				comparable:    isComparable[T](),
 				open:          ui.NewState(false),
 				hilite:        ui.NewState(-1),
 				fallbackVal:   ui.NewState(zero),
@@ -131,7 +158,8 @@ func Combobox[T comparable](
 		curQuery := qState.Get(c)
 		isOpen := o.Inline || ctrl.open.Get(c)
 		curHilite := ctrl.hilite.Get(c)
-		hasVal := indexOfItem(items, curVal) >= 0
+		keys := newItemKeys("Combobox", "ComboboxOpts.ItemKey", ctrl.comparable, o.ItemKey)
+		hasVal := keys.indexOf(items, curVal) >= 0
 
 		matchesQuery := func(q string, item T) bool {
 			if o.Filter != nil {
@@ -361,21 +389,20 @@ func Combobox[T comparable](
 						openNow = true
 					}
 					st.Handle.Access(buildComboAccess(st, openNow))
-					shown := st.DisplayText
-					if st.Empty {
-						shown = st.Placeholder
-					}
-					th := ui.Text(c, shown, o.Style).NoWrap()
-					if st.Empty && o.PlaceholderColor != (ui.Color{}) {
-						th = th.Fg(o.PlaceholderColor)
-					} else if o.TextColor != (ui.Color{}) {
-						th = th.Fg(o.TextColor)
-					}
 					if o.Inline {
 						st.Handle.W(ui.Fill)
 					} else {
 						st.Handle.Fill()
 					}
+					if o.RenderInput != nil {
+						o.RenderInput(c, ComboboxInputParts{TextInputRenderState: st, Open: openNow})
+						return
+					}
+					shown := st.DisplayText
+					if st.Empty {
+						shown = st.Placeholder
+					}
+					ui.Text(c, shown, o.Style).NoWrap()
 				},
 			}).
 				OnKeyDown(func(ev *ui.InputEvent) {
@@ -475,7 +502,7 @@ func Combobox[T comparable](
 					origIdx := filtered[fIdx]
 					item := items[origIdx]
 					dis := isItemDisabled(origIdx)
-					selected := hasVal && item == curVal
+					selected := hasVal && keys.eq(item, curVal)
 					highlighted := !dis && fIdx == effHilite
 					lbl := resolveItemLabel(item, o.ItemLabel)
 					var itemTestID string
@@ -541,7 +568,7 @@ func Combobox[T comparable](
 					ui.Key(oc, origIdx, buildRow)
 				}
 
-				optCol.Body(func() {
+				buildOptions := func() {
 					if renderOption == nil {
 						return
 					}
@@ -553,14 +580,19 @@ func Combobox[T comparable](
 						src := ui.FixedViewportSource(len(filtered), o.ItemHeight, buildOption)
 						vpH := ui.Viewport(lc, o.Scroll, src, vpOpts)
 						if o.MaxHeight > 0 {
-							vpH = vpH.MinH(ui.Px(o.MaxHeight))
+							vpH.H(ui.Px(min(o.MaxHeight, float32(len(filtered))*o.ItemHeight)))
 						}
 						return
 					}
 					for fi := range filtered {
 						buildOption(lc, fi)
 					}
-				})
+				}
+				if o.RenderPopup != nil {
+					o.RenderPopup(lc, ComboboxPopupParts{List: optCol, Options: buildOptions, Count: len(filtered), Inline: o.Inline})
+				} else {
+					optCol.Body(buildOptions)
+				}
 			}
 
 			if o.Inline {

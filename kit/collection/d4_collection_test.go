@@ -14,7 +14,7 @@ import (
 
 func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 	t.Parallel()
-	cols := []collection.TableColumn[string]{
+	cols := []collection.TableColumn{
 		{ID: "name", Label: "Name", Width: 100, MinWidth: 60, MaxWidth: 200, Resizable: true},
 		{ID: "val", Label: "Val", Width: 100, MinWidth: 60, MaxWidth: 200},
 	}
@@ -29,11 +29,12 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		collection.Table(c, rows, cols, tblState,
-			func(c *ui.Ctx, p collection.TableHeaderCellParts[string]) {
+			func(c *ui.Ctx, p collection.TableHeaderCellParts) {
 				p.Handle.Size(ui.Px(p.Width-6), ui.Px(24))
 				p.ResizeHandle.TestID("resize-" + p.Column.ID)
 			},
-			func(c *ui.Ctx, h ui.Handle, row string, rowIdx int, _ collection.TableColumn[string], colIdx int) {
+			func(c *ui.Ctx, p collection.TableCellParts[string]) {
+				h, row, rowIdx, colIdx := p.Handle, p.Row, p.RowIndex, p.ColIndex
 				h.TestID(fmt.Sprintf("cell-%d-%d", rowIdx, colIdx)).Size(ui.Fill, ui.Px(24)).Body(func() {
 					ui.Text(c, row, text.Style{Size: 12})
 				})
@@ -66,12 +67,12 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 		t.Fatalf("focus mismatch: fk=%v spl=%+v", fk, spl)
 	}
 	tv.PressKey(input.KeyRight)
-	if tblState.ColWidths.Peek()[0] != 110 {
-		t.Fatalf("expected width 110 after Right, got %v", tblState.ColWidths.Peek()[0])
+	if tblState.ColWidths()[0] != 110 {
+		t.Fatalf("expected width 110 after Right, got %v", tblState.ColWidths()[0])
 	}
 	tv.PressKey(input.KeyLeft, input.ModShift)
-	if tblState.ColWidths.Peek()[0] != 85 {
-		t.Fatalf("expected width 85 after Shift+Left, got %v", tblState.ColWidths.Peek()[0])
+	if tblState.ColWidths()[0] != 85 {
+		t.Fatalf("expected width 85 after Shift+Left, got %v", tblState.ColWidths()[0])
 	}
 	if len(resizeEvents) != 2 || len(resizeEnds) != 2 {
 		t.Fatalf("expected OnResize/OnResizeEnd counts 2/2, got %d/%d", len(resizeEvents), len(resizeEnds))

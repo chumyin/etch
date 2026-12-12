@@ -1,6 +1,8 @@
 package collection
 
 import (
+	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -11,7 +13,7 @@ import (
 
 // TreeNodeState describes the live hierarchy and interaction state of a visible
 // node passed to TreeView's renderNode callback.
-type TreeNodeState[T any] struct {
+type TreeNodeState struct {
 	Level       int // 1-based ARIA level
 	PosInSet    int // 1-based position within sibling set
 	SetSize     int // number of siblings at this level
@@ -24,13 +26,19 @@ type TreeNodeState[T any] struct {
 }
 
 // TreeState holds reactive expansion, selection, roving focus, and typeahead
-// state for a TreeView.
-type TreeState[T comparable] struct {
-	Expanded  map[T]bool
-	Selection *focus.SelectionModel[T]
-	Roving    *focus.RovingController
-	Typeahead focus.Typeahead
-	ver       *ui.State[uint64]
+// state for a TreeView. Expansion is only reachable through its methods.
+//
+// Comparable T is keyed by value. Non-comparable T must install a key with
+// SetItemKey (or TreeOpts.ItemKey, which TreeView installs on first build)
+// before expanding or selecting items.
+type TreeState[T any] struct {
+	keyFn      func(T) string
+	comparable bool
+	expanded   map[any]T
+	selection  *focus.SelectionModel[T]
+	roving     *focus.RovingController
+	typeahead  focus.Typeahead
+	ver        *ui.State[uint64]
 
 	reveal    T
 	hasReveal bool
@@ -38,17 +46,72 @@ type TreeState[T comparable] struct {
 
 // NewTreeState constructs a reactive TreeState with the given selection mode
 // and optional initially expanded items.
-func NewTreeState[T comparable](mode focus.SelectionMode, initialExpanded ...T) *TreeState[T] {
-	exp := make(map[T]bool, len(initialExpanded))
+func NewTreeState[T any](mode focus.SelectionMode, initialExpanded ...T) *TreeState[T] {
+	s := &TreeState[T]{}
+	s.init(mode)
 	for _, item := range initialExpanded {
-		exp[item] = true
+		s.expanded[s.mapKey(item)] = item
 	}
-	return &TreeState[T]{
-		Expanded:  exp,
-		Selection: focus.NewSelectionModel[T](mode),
-		Roving:    focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical}),
-		ver:       ui.NewState(uint64(0)),
+	return s
+}
+
+// init lazily completes a zero-value TreeState; comparability of T is decided
+// here exactly once.
+func (s *TreeState[T]) init(mode focus.SelectionMode) {
+	if s.ver == nil {
+		s.ver = ui.NewState(uint64(0))
+		s.comparable = reflect.TypeFor[T]().Comparable()
 	}
+	if s.expanded == nil {
+		s.expanded = make(map[any]T)
+	}
+	if s.selection == nil {
+		s.selection = focus.NewKeyedSelectionModel(mode, s.keyFn)
+	}
+	if s.roving == nil {
+		s.roving = focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical})
+	}
+}
+
+// SetItemKey installs the stable key function identifying items of T for both
+// expansion and selection. Calling it again with an equivalent function is cheap.
+func (s *TreeState[T]) SetItemKey(key func(T) string) {
+	if s == nil {
+		return
+	}
+	s.init(focus.SelectionSingle)
+	rekey := (s.keyFn == nil) != (key == nil)
+	s.keyFn = key
+	s.selection.SetKey(key)
+	if rekey && len(s.expanded) > 0 {
+		old := s.expanded
+		s.expanded = make(map[any]T, len(old))
+		for _, item := range old {
+			s.expanded[s.mapKey(item)] = item
+		}
+	}
+}
+
+// Selection returns the tree's selection model.
+func (s *TreeState[T]) Selection() *focus.SelectionModel[T] {
+	if s == nil {
+		return nil
+	}
+	return s.selection
+}
+
+func (s *TreeState[T]) checkKeyable() {
+	if s.keyFn == nil && !s.comparable {
+		panic(fmt.Sprintf("collection.TreeState[%v]: item type is not comparable; set TreeOpts.ItemKey or call SetItemKey", reflect.TypeFor[T]()))
+	}
+}
+
+func (s *TreeState[T]) mapKey(item T) any {
+	if s.keyFn != nil {
+		return s.keyFn(item)
+	}
+	s.checkKeyable()
+	return item
 }
 
 func (s *TreeState[T]) bump() {
@@ -81,36 +144,49 @@ func (s *TreeState[T]) Version(c *ui.Ctx) uint64 {
 	return s.ver.Get(c)
 }
 
-// IsExpanded reports whether item is currently expanded.
+// IsExpanded reports whether item is currently expanded. It never allocates.
 func (s *TreeState[T]) IsExpanded(item T) bool {
-	if s == nil || s.Expanded == nil {
+	if s == nil || len(s.expanded) == 0 {
 		return false
 	}
-	return s.Expanded[item]
+	if s.keyFn != nil {
+		_, ok := s.expanded[s.keyFn(item)]
+		return ok
+	}
+	s.checkKeyable()
+	_, ok := s.expanded[any(item)]
+	return ok
+}
+
+// ExpandedItems returns a snapshot of the expanded items in unspecified order.
+func (s *TreeState[T]) ExpandedItems() []T {
+	if s == nil || len(s.expanded) == 0 {
+		return nil
+	}
+	out := make([]T, 0, len(s.expanded))
+	for _, item := range s.expanded {
+		out = append(out, item)
+	}
+	return out
 }
 
 // Expand marks item expanded if not already expanded.
 func (s *TreeState[T]) Expand(item T) bool {
-	if s == nil {
+	if s == nil || s.IsExpanded(item) {
 		return false
 	}
-	if s.Expanded == nil {
-		s.Expanded = make(map[T]bool)
-	}
-	if s.Expanded[item] {
-		return false
-	}
-	s.Expanded[item] = true
+	s.init(focus.SelectionSingle)
+	s.expanded[s.mapKey(item)] = item
 	s.bump()
 	return true
 }
 
 // Collapse marks item collapsed if currently expanded.
 func (s *TreeState[T]) Collapse(item T) bool {
-	if s == nil || s.Expanded == nil || !s.Expanded[item] {
+	if s == nil || !s.IsExpanded(item) {
 		return false
 	}
-	delete(s.Expanded, item)
+	delete(s.expanded, s.mapKey(item))
 	s.bump()
 	return true
 }
@@ -133,22 +209,21 @@ func (s *TreeState[T]) ExpandAll(roots []T, getChildren func(T) []T) {
 	if s == nil || getChildren == nil {
 		return
 	}
-	if s.Expanded == nil {
-		s.Expanded = make(map[T]bool)
-	}
-	seen := make(map[T]bool)
+	s.init(focus.SelectionSingle)
+	seen := make(map[any]struct{})
 	changed := false
 	var walk func(items []T)
 	walk = func(items []T) {
 		for _, it := range items {
-			if seen[it] {
+			k := s.mapKey(it)
+			if _, ok := seen[k]; ok {
 				continue
 			}
-			seen[it] = true
+			seen[k] = struct{}{}
 			kids := getChildren(it)
 			if len(kids) > 0 {
-				if !s.Expanded[it] {
-					s.Expanded[it] = true
+				if _, ok := s.expanded[k]; !ok {
+					s.expanded[k] = it
 					changed = true
 				}
 				walk(kids)
@@ -163,16 +238,21 @@ func (s *TreeState[T]) ExpandAll(roots []T, getChildren func(T) []T) {
 
 // CollapseAll collapses all expanded nodes.
 func (s *TreeState[T]) CollapseAll() {
-	if s == nil || len(s.Expanded) == 0 {
+	if s == nil || len(s.expanded) == 0 {
 		return
 	}
-	clear(s.Expanded)
+	clear(s.expanded)
 	s.bump()
 }
 
 // TreeOpts configures a headless WAI-ARIA TreeView with optional pull-based
 // ui.Viewport virtualization when Scroll and RowHeight are provided.
-type TreeOpts[T comparable] struct {
+//
+// ItemKey identifies items of non-comparable T and is installed on the
+// TreeState (expansion + selection); comparable T is keyed by value when nil.
+// ViewportHeight fixes the virtualized viewport height in DIPs.
+type TreeOpts[T any] struct {
+	ItemKey        func(T) string
 	GetChildren    func(T) []T
 	IsExpandable   func(T) bool
 	ItemLabel      func(T) string
@@ -194,8 +274,9 @@ type TreeOpts[T comparable] struct {
 	OnExpandChange func(T, bool)
 }
 
-type flatTreeNode[T comparable] struct {
+type flatTreeNode[T any] struct {
 	item       T
+	id         uint64
 	parentFlat int
 	level      int
 	posInSet   int
@@ -208,7 +289,8 @@ type flatTreeNode[T comparable] struct {
 
 var treeSyncKey = ui.NewContext[uint64](0)
 
-type treeController[T comparable] struct {
+type treeController[T any] struct {
+	comparable       bool
 	fallbackState    *TreeState[T]
 	focusedRef       *ui.State[*ui.Ref]
 	flatBuf          []flatTreeNode[T]
@@ -217,16 +299,62 @@ type treeController[T comparable] struct {
 	pendingFocusIdx  int
 	pendingRevealIdx int
 	rowGen           uint64
+
+	// ids interns item identities to stable uint64 row keys so ui.Key takes its
+	// integer fast path for any T; seen dedupes items within one projection.
+	ids    map[any]uint64
+	nextID uint64
+	seen   map[uint64]struct{}
 }
 
-func flattenVisibleTree[T comparable](
+// visit returns item's stable row id and whether it is the first visit in the
+// current projection. Lookups of known items never allocate.
+func (t *treeController[T]) visit(keys itemKeys[T], item T) (uint64, bool) {
+	var id uint64
+	var ok bool
+	if keys.key != nil {
+		k := keys.key(item)
+		if id, ok = t.ids[k]; !ok {
+			t.nextID++
+			id = t.nextID
+			t.ids[k] = id
+		}
+	} else {
+		if id, ok = t.ids[any(item)]; !ok {
+			t.nextID++
+			id = t.nextID
+			t.ids[any(item)] = id
+		}
+	}
+	if _, dup := t.seen[id]; dup {
+		return id, false
+	}
+	t.seen[id] = struct{}{}
+	return id, true
+}
+
+// pruneIDs drops interned ids of items absent from the current projection once
+// they dominate the table, keeping memory bounded by the visible tree.
+func (t *treeController[T]) pruneIDs() {
+	if len(t.ids) <= 2*len(t.seen)+256 {
+		return
+	}
+	for k, id := range t.ids {
+		if _, live := t.seen[id]; !live {
+			delete(t.ids, k)
+		}
+	}
+}
+
+func flattenVisibleTree[T any](
 	roots []T,
 	st *TreeState[T],
 	o TreeOpts[T],
-	dst []flatTreeNode[T],
+	keys itemKeys[T],
+	ctrl *treeController[T],
 ) []flatTreeNode[T] {
-	dst = dst[:0]
-	seen := make(map[T]bool, len(roots)*2)
+	dst := ctrl.flatBuf[:0]
+	clear(ctrl.seen)
 	var walk func(nodes []T, parentFlat int, level int)
 	walk = func(nodes []T, parentFlat int, level int) {
 		if level > 256 || len(nodes) == 0 {
@@ -234,10 +362,10 @@ func flattenVisibleTree[T comparable](
 		}
 		setSize := len(nodes)
 		for i, item := range nodes {
-			if seen[item] {
+			id, fresh := ctrl.visit(keys, item)
+			if !fresh {
 				continue
 			}
-			seen[item] = true
 			var kids []T
 			if o.GetChildren != nil {
 				kids = o.GetChildren(item)
@@ -249,6 +377,7 @@ func flattenVisibleTree[T comparable](
 			myIdx := len(dst)
 			dst = append(dst, flatTreeNode[T]{
 				item:       item,
+				id:         id,
 				parentFlat: parentFlat,
 				level:      level,
 				posInSet:   i + 1,
@@ -264,6 +393,7 @@ func flattenVisibleTree[T comparable](
 		}
 	}
 	walk(roots, -1, 1)
+	ctrl.pruneIDs()
 	return dst
 }
 
@@ -271,11 +401,11 @@ func flattenVisibleTree[T comparable](
 // projection, roving focus, typeahead search, full keyboard navigation
 // (ArrowUp/Down/Left/Right, Home/End, PageUp/PageDown, *, Enter/Space), and
 // pull-based ui.Viewport virtualization when Scroll and RowHeight are provided.
-func TreeView[T comparable](
+func TreeView[T any](
 	c *ui.Ctx,
 	roots []T,
 	state *TreeState[T],
-	renderNode func(c *ui.Ctx, h ui.Handle, item T, st TreeNodeState[T]),
+	renderNode func(c *ui.Ctx, h ui.Handle, item T, st TreeNodeState),
 	opts ...TreeOpts[T],
 ) ui.Handle {
 	var o TreeOpts[T]
@@ -285,8 +415,8 @@ func TreeView[T comparable](
 
 	virtualized := o.Scroll != nil && o.RowHeight > 0
 	selMode := o.SelectionMode
-	if state != nil && state.Selection != nil {
-		selMode = state.Selection.Mode()
+	if state != nil && state.selection != nil {
+		selMode = state.selection.Mode()
 	}
 	treeStates := input.AccessVertical
 	if selMode == focus.SelectionMultiple {
@@ -314,10 +444,13 @@ func TreeView[T comparable](
 		ui.Boundary(c, func(c *ui.Ctx) {
 			ctrl := ui.Use(c, func() *treeController[T] {
 				return &treeController[T]{
+					comparable:       isComparable[T](),
 					focusedRef:       ui.NewState[*ui.Ref](nil),
 					mountedRefs:      make(map[int]*ui.Ref, 32),
 					pendingFocusIdx:  -1,
 					pendingRevealIdx: -1,
+					ids:              make(map[any]uint64, 64),
+					seen:             make(map[uint64]struct{}, 64),
 				}
 			})
 
@@ -328,28 +461,27 @@ func TreeView[T comparable](
 				}
 				st = ctrl.fallbackState
 			}
-			if st.Roving == nil {
-				st.Roving = focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical})
+			st.init(o.SelectionMode)
+			if o.ItemKey != nil {
+				st.SetItemKey(o.ItemKey)
 			}
-			if st.Selection == nil {
-				st.Selection = focus.NewSelectionModel[T](o.SelectionMode)
-			}
+			keys := newItemKeys("TreeView", "TreeOpts.ItemKey", ctrl.comparable, st.keyFn)
 			if o.TypeaheadReset > 0 {
-				st.Typeahead.ResetDelay = o.TypeaheadReset
+				st.typeahead.ResetDelay = o.TypeaheadReset
 			}
 
 			rovingOpts := focus.RovingOpts{
 				Orientation: focus.Vertical,
 				Loop:        o.Loop,
 			}
-			st.Roving.SetOpts(rovingOpts)
+			st.roving.SetOpts(rovingOpts)
 
 			_ = st.Version(c)
 
-			sel := st.Selection
+			sel := st.selection
 			selMode = sel.Mode()
 
-			flat := flattenVisibleTree(roots, st, o, ctrl.flatBuf)
+			flat := flattenVisibleTree(roots, st, o, keys, ctrl)
 			ctrl.flatBuf = flat
 			count := len(flat)
 
@@ -362,7 +494,7 @@ func TreeView[T comparable](
 			revealIdx := -1
 			if st.hasReveal {
 				for i := range flat {
-					if flat[i].item == st.reveal {
+					if keys.eq(flat[i].item, st.reveal) {
 						revealIdx = i
 						break
 					}
@@ -394,11 +526,11 @@ func TreeView[T comparable](
 				return flat[i].disabled
 			}
 			if virtualized {
-				st.Roving.BeginVirtual(count, disabledAt)
+				st.roving.BeginVirtual(count, disabledAt)
 			} else {
-				st.Roving.Begin(count)
+				st.roving.Begin(count)
 				for i := range count {
-					st.Roving.Register(i, nil, flat[i].disabled)
+					st.roving.Register(i, nil, flat[i].disabled)
 				}
 			}
 			notifySelection := func() {
@@ -409,12 +541,12 @@ func TreeView[T comparable](
 
 			focusAndScrollNode := func(targetIdx int) {
 				if !virtualized {
-					st.Roving.FocusItem(targetIdx)
-					st.Roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+					st.roving.FocusItem(targetIdx)
+					st.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 					return
 				}
 				scrollRowIntoView(o.Scroll, targetIdx, o.RowHeight, o.ViewportHeight)
-				st.Roving.SetActive(targetIdx)
+				st.roving.SetActive(targetIdx)
 				if ref := ctrl.mountedRefs[targetIdx]; ref != nil && ref.Key() != 0 {
 					ref.Focus()
 				} else {
@@ -475,11 +607,11 @@ func TreeView[T comparable](
 					}
 				}
 
-				ui.Key(tc, nd.item, func() {
+				ui.Key(tc, nd.id, func() {
 					buildRowScope := func(tc *ui.Ctx) {
 						var selected bool
 						if selMode != focus.SelectionNone {
-							_ = st.Selection.Version(tc)
+							_ = sel.Version(tc)
 							selected = sel.IsSelected(nd.item)
 						}
 						states := baseStates
@@ -495,13 +627,13 @@ func TreeView[T comparable](
 								itemRef.Focus()
 							}
 						} else {
-							st.Roving.Register(idx, itemRef, nd.disabled)
+							st.roving.Register(idx, itemRef, nd.disabled)
 						}
 						focusedRef := ctrl.focusedRef.Get(tc)
 						focused := focusedRef != nil && focusedRef == itemRef
 						h = h.
 							Focusable().
-							TabIndex(st.Roving.TabIndex(tc, idx)).
+							TabIndex(st.roving.TabIndex(tc, idx)).
 							Disabled(nd.disabled).
 							Access(ui.Access{
 								Role:     input.RoleTreeItem,
@@ -542,7 +674,7 @@ func TreeView[T comparable](
 								},
 							}).
 							OnFocus(func(bool) {
-								st.Roving.SetActive(idx)
+								st.roving.SetActive(idx)
 								ctrl.focusedRef.Set(itemRef)
 							}).
 							OnBlur(func() {
@@ -628,10 +760,10 @@ func TreeView[T comparable](
 									return
 								}
 
-								if nxt, moved := st.Roving.HandleKey(tc, idx, ev); moved {
+								if nxt, moved := st.roving.HandleKey(tc, idx, ev); moved {
 									focusAndScrollNode(nxt)
 									if shift && selMode == focus.SelectionMultiple {
-										sel.SelectRange(ordered, flat[nxt].item, o.ItemDisabled)
+										sel.SelectFromAnchor(ordered, flat[nxt].item, o.ItemDisabled)
 										notifySelection()
 									}
 									return
@@ -647,7 +779,7 @@ func TreeView[T comparable](
 								case input.KeySpace:
 									if selMode == focus.SelectionMultiple {
 										if shift {
-											sel.SelectRange(ordered, nd.item, o.ItemDisabled)
+											sel.SelectFromAnchor(ordered, nd.item, o.ItemDisabled)
 										} else {
 											sel.Toggle(nd.item)
 										}
@@ -663,7 +795,7 @@ func TreeView[T comparable](
 								case input.KeyEnter:
 									if selMode == focus.SelectionMultiple {
 										if shift {
-											sel.SelectRange(ordered, nd.item, o.ItemDisabled)
+											sel.SelectFromAnchor(ordered, nd.item, o.ItemDisabled)
 										} else if cmd {
 											sel.Toggle(nd.item)
 										} else {
@@ -679,7 +811,7 @@ func TreeView[T comparable](
 									}
 									ev.StopPropagation()
 								default:
-									if match, ok := st.Typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
+									if match, ok := st.typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
 										focusAndScrollNode(match)
 										ev.StopPropagation()
 									}
@@ -690,7 +822,7 @@ func TreeView[T comparable](
 							h = h.Cursor(input.CursorPointer)
 						}
 
-						renderNode(tc, h, nd.item, TreeNodeState[T]{
+						renderNode(tc, h, nd.item, TreeNodeState{
 							Level:       nd.level,
 							PosInSet:    nd.posInSet,
 							SetSize:     nd.setSize,
@@ -723,7 +855,7 @@ func TreeView[T comparable](
 				ui.Provide(c, treeSyncKey, ctrl.rowGen, func() {
 					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
 					if o.ViewportHeight > 0 {
-						vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+						vpH = vpH.H(ui.Px(o.ViewportHeight))
 					}
 					if ctrl.pendingRevealIdx >= 0 {
 						target := ctrl.pendingRevealIdx
@@ -743,7 +875,7 @@ func TreeView[T comparable](
 				}
 			})
 			if revealIdx >= 0 {
-				st.Roving.RefAt(revealIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+				st.roving.RefAt(revealIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 			}
 		})
 	})

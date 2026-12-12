@@ -124,8 +124,8 @@ func Root(c *ui.Ctx, m *Model) {
 						})
 						control.Slider(c, m.SliderVal, func(c *ui.Ctx, sp control.SliderParts) {
 							sp.Root.Size(ui.Px(260), ui.Px(28)).Body(func() {
-								sp.Track.Size(ui.Px(260), ui.Px(8)).Bg(bg).Radius(4).Body(func() {
-									sp.Thumb.Size(ui.Px(16), ui.Px(16)).Bg(accent).Radius(8)
+								sp.Track().Size(ui.Px(260), ui.Px(8)).Bg(bg).Radius(4).Body(func() {
+									sp.Thumb().Size(ui.Px(16), ui.Px(16)).Bg(accent).Radius(8)
 								})
 							})
 						}, control.SliderOpts{Min: 0, Max: 100, Label: "Opacity"})

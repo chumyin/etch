@@ -89,6 +89,30 @@ func (s *ToastStore) Push(spec ToastSpec) uint64 {
 	return id
 }
 
+// Update replaces the spec of active toast id (defaulting Duration == 0 to 4s)
+// and restarts its countdown, e.g. to turn a "Saving…" toast into "Saved".
+// The Toaster re-announces the toast when its title/description changed.
+// It reports whether id was active.
+func (s *ToastStore) Update(id uint64, spec ToastSpec) bool {
+	if s == nil || id == 0 {
+		return false
+	}
+	if spec.Duration == 0 {
+		spec.Duration = 4 * time.Second
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.items {
+		if s.items[i].ID == id {
+			s.items[i].Spec = spec
+			s.items[i].Elapsed = 0
+			s.bumpLocked()
+			return true
+		}
+	}
+	return false
+}
+
 // Dismiss removes toast id if present and invokes its OnDismiss callback.
 func (s *ToastStore) Dismiss(id uint64) {
 	if s == nil || id == 0 {
@@ -218,6 +242,8 @@ func (s *ToastStore) Items(c *ui.Ctx) []ToastItem {
 }
 
 // ToasterOpts configures the headless Toaster portal viewport and behavior.
+// TestID is applied to the toast stack container (a RoleGroup node labeled
+// Label, default "Notifications").
 type ToasterOpts struct {
 	MaxVisible     int
 	ZOrder         int32
@@ -227,8 +253,20 @@ type ToasterOpts struct {
 	Position       ToastPosition
 	Margin         ui.Edge
 	Gap            float32
+	Label          string
 	TestID         string
 	Transition     ui.TransitionSpec
+}
+
+// ToastParts is passed to Toaster's renderToast for each toast: the pre-wired
+// focusable Handle (live-region role, hover/focus pause, Escape dismissal), the
+// toast Item, its transition State, and a Dismiss callback (no-op for
+// NonDismissible toasts).
+type ToastParts struct {
+	Handle  ui.Handle
+	Item    ToastItem
+	State   OverlayState
+	Dismiss func()
 }
 
 type toastRenderEntry struct {
@@ -241,7 +279,7 @@ type toastRenderEntry struct {
 
 type toasterSlot struct {
 	entries    []toastRenderEntry
-	announced  map[uint64]struct{}
+	announced  map[uint64]string
 	pruneTick  *ui.State[int]
 	lastClock  time.Duration
 	wasRunning bool
@@ -253,7 +291,7 @@ type toasterSlot struct {
 func Toaster(
 	c *ui.Ctx,
 	store *ToastStore,
-	renderToast func(c *ui.Ctx, h ui.Handle, item ToastItem, st OverlayState, dismiss func()),
+	renderToast func(c *ui.Ctx, p ToastParts),
 	opts ...ToasterOpts,
 ) {
 	if store == nil {
@@ -281,7 +319,7 @@ func Toaster(
 	ui.Boundary(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *toasterSlot {
 			return &toasterSlot{
-				announced: make(map[uint64]struct{}, 8),
+				announced: make(map[uint64]string, 8),
 				pruneTick: ui.NewState(0),
 			}
 		})
@@ -390,8 +428,12 @@ func Toaster(
 			p = p.InsetBottom(margin.Bottom).InsetRight(margin.Right)
 		}
 
+		label := o.Label
+		if label == "" {
+			label = "Notifications"
+		}
 		p.Body(func() {
-			ui.Col(c).Size(ui.Hug, ui.Hug).Gap(gap).Body(func() {
+			ui.Col(c).Size(ui.Hug, ui.Hug).Gap(gap).Access(ui.Access{Label: label, TestID: o.TestID}).Body(func() {
 				for i := range slot.entries {
 					ent := &slot.entries[i]
 					id := ent.item.ID
@@ -406,9 +448,8 @@ func Toaster(
 								role = input.RoleAlert
 							}
 							if shown {
-								if _, ok := slot.announced[id]; !ok {
-									slot.announced[id] = struct{}{}
-									msg := toastAnnouncementText(it.Spec)
+								if msg := toastAnnouncementText(it.Spec); slot.announced[id] != msg {
+									slot.announced[id] = msg
 									if role == input.RoleAlert {
 										c.Alert(msg)
 									} else {
@@ -474,7 +515,7 @@ func Toaster(
 								})
 
 							if renderToast != nil {
-								renderToast(c, h, it, st, dismiss)
+								renderToast(c, ToastParts{Handle: h, Item: it, State: st, Dismiss: dismiss})
 							}
 						})
 					})

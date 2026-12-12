@@ -11,7 +11,7 @@ import (
 
 // ListboxItemState describes the live per-item state passed to Listbox and
 // Select option render callbacks.
-type ListboxItemState[T any] struct {
+type ListboxItemState struct {
 	Selected bool
 	Focused  bool
 	Disabled bool
@@ -21,10 +21,16 @@ type ListboxItemState[T any] struct {
 
 // ListboxOpts configures a headless Listbox with roving focus, typeahead,
 // single or multi-item selection, and optional pull-based ui.Viewport virtualization.
-type ListboxOpts[T comparable] struct {
+//
+// ItemKey identifies items of non-comparable T (e.g. structs holding slices);
+// comparable T is identified by value when ItemKey is nil. When set, ItemKey is
+// also installed on Selection so selection follows keys, not values.
+// ViewportHeight fixes the virtualized viewport height in DIPs.
+type ListboxOpts[T any] struct {
 	Orientation    focus.Orientation
 	SelectionMode  focus.SelectionMode
 	Selection      *focus.SelectionModel[T]
+	ItemKey        func(T) string
 	Scroll         *ui.ScrollState
 	ItemHeight     float32
 	ViewportHeight float32
@@ -45,7 +51,8 @@ type ListboxOpts[T comparable] struct {
 	OnActivate     func(T)
 }
 
-type listboxController[T comparable] struct {
+type listboxController[T any] struct {
+	comparable      bool
 	roving          *focus.RovingController
 	ta              focus.Typeahead
 	focusedIdx      *ui.State[int]
@@ -66,24 +73,15 @@ func resolveItemLabel[T any](item T, fn func(T) string) string {
 	return fmt.Sprint(item)
 }
 
-func indexOfItem[T comparable](items []T, target T) int {
-	for i, it := range items {
-		if it == target {
-			return i
-		}
-	}
-	return -1
-}
-
 // Listbox renders a headless, WAI-ARIA compliant single- or multi-select list
 // inside an isolated ui.Boundary with roving focus, typeahead search, Shift-range,
 // Ctrl/Cmd-toggle, Arrow/Home/End/PageUp/PageDown/Enter/Space keyboarding, and
 // pull-based ui.Viewport virtualization when Scroll and ItemHeight are provided.
-func Listbox[T comparable](
+func Listbox[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState[T]),
+	render func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState),
 	opts ...ListboxOpts[T],
 ) ui.Handle {
 	var o ListboxOpts[T]
@@ -161,26 +159,23 @@ func Listbox[T comparable](
 			}
 
 			ctrl := ui.Use(c, func() *listboxController[T] {
-				initIdx := 0
+				cmp := isComparable[T]()
+				keys := newItemKeys("Listbox", "ListboxOpts.ItemKey", cmp, o.ItemKey)
+				initIdx := -1
 				if active != nil {
-					if idx := indexOfItem(items, active.Peek()); idx >= 0 {
-						initIdx = idx
-					}
+					initIdx = keys.indexOf(items, active.Peek())
 				}
 				var own *focus.SelectionModel[T]
 				if o.Selection == nil {
-					if active != nil {
-						if idx := indexOfItem(items, active.Peek()); idx >= 0 {
-							own = focus.NewSelectionModel[T](o.SelectionMode, items[idx])
-						} else {
-							own = focus.NewSelectionModel[T](o.SelectionMode)
-						}
+					if initIdx >= 0 {
+						own = focus.NewKeyedSelectionModel(o.SelectionMode, o.ItemKey, items[initIdx])
 					} else {
-						own = focus.NewSelectionModel[T](o.SelectionMode)
+						own = focus.NewKeyedSelectionModel[T](o.SelectionMode, o.ItemKey)
 					}
 				}
 				return &listboxController[T]{
-					roving:          focus.NewRovingController(rovingOpts, initIdx),
+					comparable:      cmp,
+					roving:          focus.NewRovingController(rovingOpts, max(initIdx, 0)),
 					focusedIdx:      ui.NewState(-1),
 					ownSel:          own,
 					mountedRefs:     make(map[int]*ui.Ref, 32),
@@ -192,20 +187,24 @@ func Listbox[T comparable](
 				ctrl.ta.ResetDelay = o.TypeaheadReset
 			}
 
+			keys := newItemKeys("Listbox", "ListboxOpts.ItemKey", ctrl.comparable, o.ItemKey)
 			sel := o.Selection
 			if sel == nil {
 				sel = ctrl.ownSel
 				sel.SetMode(o.SelectionMode)
 				sel.SetOnChange(o.OnChange)
 			}
+			if o.ItemKey != nil {
+				sel.SetKey(o.ItemKey)
+			}
 			selMode = sel.Mode()
 
 			if active != nil {
 				curActive := active.Get(c)
-				if !ctrl.hasActive || ctrl.prevActive != curActive {
+				if !ctrl.hasActive || !keys.eq(ctrl.prevActive, curActive) {
 					ctrl.prevActive = curActive
 					ctrl.hasActive = true
-					if idx := indexOfItem(items, curActive); idx >= 0 {
+					if idx := keys.indexOf(items, curActive); idx >= 0 {
 						if selMode == focus.SelectionSingle && !sel.IsSelected(curActive) {
 							sel.Select(curActive)
 						}
@@ -393,7 +392,7 @@ func Listbox[T comparable](
 						if nxt, moved := ctrl.roving.HandleKey(ic, idx, ev); moved {
 							focusAndScrollItem(nxt)
 							if shift && selMode == focus.SelectionMultiple {
-								sel.SelectRange(items, items[nxt], o.ItemDisabled)
+								sel.SelectFromAnchor(items, items[nxt], o.ItemDisabled)
 								syncActiveFromSel()
 							}
 							return
@@ -410,7 +409,7 @@ func Listbox[T comparable](
 							if !dis {
 								if selMode == focus.SelectionMultiple {
 									if shift {
-										sel.SelectRange(items, item, o.ItemDisabled)
+										sel.SelectFromAnchor(items, item, o.ItemDisabled)
 									} else {
 										sel.Toggle(item)
 									}
@@ -428,7 +427,7 @@ func Listbox[T comparable](
 							if !dis {
 								if selMode == focus.SelectionMultiple {
 									if shift {
-										sel.SelectRange(items, item, o.ItemDisabled)
+										sel.SelectFromAnchor(items, item, o.ItemDisabled)
 									} else if cmd {
 										sel.Toggle(item)
 									} else {
@@ -456,7 +455,7 @@ func Listbox[T comparable](
 					h = h.Cursor(input.CursorPointer)
 				}
 
-				render(ic, h, item, ListboxItemState[T]{
+				render(ic, h, item, ListboxItemState{
 					Selected: selected,
 					Focused:  focused,
 					Disabled: dis,
@@ -476,7 +475,7 @@ func Listbox[T comparable](
 				src := ui.FixedViewportSource(count, o.ItemHeight, buildItem)
 				vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
 				if o.ViewportHeight > 0 {
-					vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+					vpH.H(ui.Px(o.ViewportHeight))
 				}
 				return
 			}
@@ -501,6 +500,11 @@ func Listbox[T comparable](
 }
 
 // SelectOpts configures a headless dropdown Select trigger + listbox popup.
+//
+// ItemKey identifies items of non-comparable T; comparable T is compared by
+// value when ItemKey is nil. MaxHeight caps the virtualized popup viewport
+// height (the viewport shrinks to fit shorter lists). RenderPopup styles the
+// popup panel; when nil the options render inside the bare RoleList container.
 type SelectOpts[T any] struct {
 	Placeholder    string
 	Anchor         ui.AnchorOpts
@@ -512,6 +516,7 @@ type SelectOpts[T any] struct {
 	Disabled       bool
 	ReadOnly       bool
 	Invalid        bool
+	ItemKey        func(T) string
 	ItemDisabled   func(T) bool
 	ItemLabel      func(T) string
 	ItemTestID     func(T) string
@@ -523,9 +528,34 @@ type SelectOpts[T any] struct {
 	TypeaheadReset time.Duration
 	OnChange       func(T)
 	OnDismiss      func(focus.DismissReason)
+	RenderPopup    func(c *ui.Ctx, p SelectPopupParts)
 }
 
-type selectController[T comparable] struct {
+// SelectTriggerParts passes the pre-wired RolePopUpButton trigger handle and
+// the current value state to Select's renderTrigger callback.
+type SelectTriggerParts[T any] struct {
+	Handle      ui.Handle
+	Value       T
+	HasValue    bool
+	Label       string // resolved label of Value; empty when !HasValue
+	Placeholder string
+	Open        bool
+	Disabled    bool
+	ReadOnly    bool
+	Invalid     bool
+}
+
+// SelectPopupParts passes the pre-wired popup list to SelectOpts.RenderPopup.
+// List is the RoleList container (ref + accessibility already attached): style
+// it and call List.Body(Options) to build the option rows inside it.
+type SelectPopupParts struct {
+	List    ui.Handle
+	Options func()
+	Count   int
+}
+
+type selectController[T any] struct {
+	comparable           bool
 	open                 *ui.State[bool]
 	fallbackVal          *ui.State[T]
 	roving               *focus.RovingController
@@ -541,12 +571,12 @@ type selectController[T comparable] struct {
 // Listbox popup portal (optionally virtualized via ui.Viewport when Scroll and
 // ItemHeight are provided). Supports closed-trigger typeahead, Up/Down/Enter/Space
 // opening, option selection, Escape dismissal, and trigger focus restoration.
-func Select[T comparable](
+func Select[T any](
 	c *ui.Ctx,
 	value *ui.State[T],
 	items []T,
-	renderTrigger func(c *ui.Ctx, h ui.Handle, cur T, hasVal bool, open bool),
-	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState[T]),
+	renderTrigger func(c *ui.Ctx, p SelectTriggerParts[T]),
+	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState),
 	opts ...SelectOpts[T],
 ) ui.Handle {
 	var o SelectOpts[T]
@@ -568,6 +598,7 @@ func Select[T comparable](
 		ctrl := ui.Use(c, func() *selectController[T] {
 			var zero T
 			return &selectController[T]{
+				comparable:   isComparable[T](),
 				open:         ui.NewState(false),
 				fallbackVal:  ui.NewState(zero),
 				roving:       focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical, Loop: true}),
@@ -594,7 +625,8 @@ func Select[T comparable](
 		}
 
 		count := len(items)
-		curIdx := indexOfItem(items, curVal)
+		keys := newItemKeys("Select", "SelectOpts.ItemKey", ctrl.comparable, o.ItemKey)
+		curIdx := keys.indexOf(items, curVal)
 		hasVal := curIdx >= 0
 		curLabel := ""
 		if hasVal {
@@ -668,7 +700,7 @@ func Select[T comparable](
 				return
 			}
 			next := items[idx]
-			changed := !hasVal || valState.Peek() != next
+			changed := !hasVal || !keys.eq(valState.Peek(), next)
 			valState.Set(next)
 			if changed && o.OnChange != nil {
 				o.OnChange(next)
@@ -800,7 +832,7 @@ func Select[T comparable](
 						start := max(curIdx, 0)
 						if match, ok := ctrl.ta.MatchKey(ev, count, start, itemLabelAt, isItemDisabled); ok {
 							next := items[match]
-							changed := !hasVal || valState.Peek() != next
+							changed := !hasVal || !keys.eq(valState.Peek(), next)
 							valState.Set(next)
 							if changed && o.OnChange != nil {
 								o.OnChange(next)
@@ -816,7 +848,17 @@ func Select[T comparable](
 		}
 
 		if renderTrigger != nil {
-			renderTrigger(c, trigH, curVal, hasVal, isOpen)
+			renderTrigger(c, SelectTriggerParts[T]{
+				Handle:      trigH,
+				Value:       curVal,
+				HasValue:    hasVal,
+				Label:       curLabel,
+				Placeholder: o.Placeholder,
+				Open:        isOpen,
+				Disabled:    o.Disabled,
+				ReadOnly:    o.ReadOnly,
+				Invalid:     o.Invalid,
+			})
 		}
 
 		if !isOpen {
@@ -854,7 +896,7 @@ func Select[T comparable](
 			}
 			item := items[idx]
 			dis := isItemDisabled(idx)
-			selected := hasVal && item == curVal
+			selected := hasVal && keys.eq(item, curVal)
 			focused := ctrl.focusedIdx.Get(oc) == idx
 			lbl := itemLabelAt(idx)
 			var itemTestID string
@@ -952,7 +994,7 @@ func Select[T comparable](
 				h = h.Cursor(input.CursorPointer)
 			}
 
-			renderOption(oc, h, item, ListboxItemState[T]{
+			renderOption(oc, h, item, ListboxItemState{
 				Selected: selected,
 				Focused:  focused,
 				Disabled: dis,
@@ -983,7 +1025,7 @@ func Select[T comparable](
 					Label:  o.Label,
 					States: input.AccessVertical,
 				})
-			optCol.Body(func() {
+			buildOptions := func() {
 				if renderOption == nil {
 					return
 				}
@@ -995,7 +1037,7 @@ func Select[T comparable](
 					src := ui.FixedViewportSource(count, o.ItemHeight, buildOption)
 					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
 					if o.MaxHeight > 0 {
-						vpH = vpH.MinH(ui.Px(o.MaxHeight))
+						vpH.H(ui.Px(min(o.MaxHeight, float32(count)*o.ItemHeight)))
 					}
 					return
 				}
@@ -1005,7 +1047,12 @@ func Select[T comparable](
 						buildOption(c, idx)
 					})
 				}
-			})
+			}
+			if o.RenderPopup != nil {
+				o.RenderPopup(c, SelectPopupParts{List: optCol, Options: buildOptions, Count: count})
+			} else {
+				optCol.Body(buildOptions)
+			}
 		})
 	})
 

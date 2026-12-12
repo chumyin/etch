@@ -24,18 +24,18 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 		builds++
 		h := edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
-			inpKey = parts.Input.Key()
-			incKey = parts.IncrementBtn.Key()
-			decKey = parts.DecrementBtn.Key()
 
 			parts.Root.Size(ui.Px(200), ui.Px(36)).Gap(4)
-			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32)).Body(func() {
+			parts.DecrementBtn().Size(ui.Px(28), ui.Px(32)).Body(func() {
 				ui.Text(c, "-", text.Style{Size: 14})
 			})
-			parts.Input.Size(ui.Px(120), ui.Px(32))
-			parts.IncrementBtn.Size(ui.Px(28), ui.Px(32)).Body(func() {
+			parts.Input().Size(ui.Px(120), ui.Px(32))
+			parts.IncrementBtn().Size(ui.Px(28), ui.Px(32)).Body(func() {
 				ui.Text(c, "+", text.Style{Size: 14})
 			})
+			inpKey = parts.Input().Key()
+			incKey = parts.IncrementBtn().Key()
+			decKey = parts.DecrementBtn().Key()
 		}, edit.NumberInputOpts{
 			Min:        0,
 			Max:        10,
@@ -137,7 +137,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	}
 
 	// Typing out-of-range "99" then blurring commits and clamps to Max (10).
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "99"})
 	tv.View().Blur()
 	tv.StepFrame(16 * time.Millisecond)
@@ -147,7 +147,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 
 	// Typing invalid text "abc" then Enter reverts to current value ("10").
 	tv.View().Focus(inpKey)
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "abc"})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
@@ -182,10 +182,10 @@ func TestNumberInputPrecisionAndNoFloatNoise(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
-			inpKey = parts.Input.Key()
+			inpKey = parts.Input().Key()
 			textState = parts.Text
 			parts.Root.Size(ui.Px(160), ui.Px(32))
-			parts.Input.Size(ui.Px(100), ui.Px(32))
+			parts.Input().Size(ui.Px(100), ui.Px(32))
 		}, edit.NumberInputOpts{
 			Step:      0.1,
 			Precision: 2,

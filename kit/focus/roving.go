@@ -1,5 +1,3 @@
-// Package focus provides headless keyboard navigation, roving focus, typeahead
-// matching, selection models, and shared hover-delay coordination for L3 kits.
 package focus
 
 import (

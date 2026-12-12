@@ -31,27 +31,51 @@ type SliderOpts struct {
 	OnChangeEnd  func(float64)
 }
 
-// SliderParts exposes live, pre-wired handles and state for a headless Slider.
+// SliderParts exposes the pre-wired Root and lazy slot builders for a headless
+// Slider. Track and Thumb create their nodes where they are called, so the
+// caller owns nesting and child order (e.g. Thumb inside Track's Body). Each
+// builder is idempotent and must be called during render; calls after render
+// return the already-built (or zero) Handle. When Track is never built,
+// pointer positions map onto Root's bounds instead.
 type SliderParts struct {
-	Root     ui.Handle
-	Track    ui.Handle
-	Thumb    ui.Handle
+	Root ui.Handle
+	// Track builds the measured, pointer-capturing track.
+	Track func() ui.Handle
+	// Thumb builds the focusable RoleSlider thumb with keyboard stepping.
+	Thumb    func() ui.Handle
 	Value    float64
 	Fraction float32
 	Dragging bool
 	Disabled bool
 }
 
-type sliderDragMem struct {
+// sliderGeom records the layout bounds used to map pointer positions to values.
+type sliderGeom struct {
 	trackBounds geom.RectF
+	rootBounds  geom.RectF
 	hasTrack    bool
+	hasRoot     bool
+	trackLive   bool
+}
+
+func (g *sliderGeom) bounds() (geom.RectF, bool) {
+	if g.trackLive && g.hasTrack {
+		return g.trackBounds, true
+	}
+	return g.rootBounds, g.hasRoot
+}
+
+type sliderDragMem struct {
+	sliderGeom
 	dragging    *ui.State[bool]
 	fallbackVal *ui.State[float64]
 }
 
 // Slider binds a continuous or stepped numeric value inside an isolated ui.Scope,
-// returning the root ui.Handle. Track receives layout measurement and pointer capture/drag
-// handling; Thumb receives focus, keyboard stepping, cursor, and RoleSlider accessibility.
+// returning the root ui.Handle. Root and Track receive pointer capture/drag
+// handling; Thumb receives focus, keyboard stepping, cursor, and RoleSlider
+// accessibility. A nil value uses internal state. With a nil render, a bare
+// Track and Thumb are built.
 func Slider(
 	c *ui.Ctx,
 	value *ui.State[float64],
@@ -77,6 +101,9 @@ func Slider(
 		if valState == nil {
 			valState = mem.fallbackVal
 		}
+		peekVal := func() float64 {
+			return clampFloat64(valState.Peek(), minVal, maxVal)
+		}
 
 		curVal := clampFloat64(valState.Get(c), minVal, maxVal)
 		dragging := mem.dragging.Get(c)
@@ -90,17 +117,13 @@ func Slider(
 			Dragging: dragging,
 			Disabled: o.Disabled,
 		}
-		// Root's body declares the internal parts first and then runs the caller's
-		// render callback inside the same body, so caller-added children append after
-		// Track/Thumb and a caller's parts.Root.Body(...) composes rather than replaces.
+		// Root's body runs the caller's render callback, so slot builders create
+		// their nodes wherever the caller invokes them and a caller's
+		// parts.Root.Body(...) composes rather than replaces.
 		parts.Root.Body(func() {
-			parts.Track = ui.Box(c)
-			parts.Thumb = ui.Box(c).Ref(thumbRef)
-
 			commitVal := func(next float64, fireEnd bool) {
 				next = snapAndClampSlider(next, minVal, maxVal, step)
-				prev := clampFloat64(valState.Peek(), minVal, maxVal)
-				if next != prev {
+				if next != peekVal() {
 					valState.Set(next)
 					if o.OnChange != nil {
 						o.OnChange(next)
@@ -112,10 +135,11 @@ func Slider(
 			}
 
 			valueFromEvent := func(ev *ui.InputEvent) (float64, bool) {
-				if !mem.hasTrack {
+				b, ok := mem.bounds()
+				if !ok {
 					return 0, false
 				}
-				u, ok := trackFractionFromPoint(mem.trackBounds, ev.WindowX, ev.WindowY, vertical, o.Inverted)
+				u, ok := trackFractionFromPoint(b, ev.WindowX, ev.WindowY, vertical, o.Inverted)
 				if !ok {
 					return 0, false
 				}
@@ -154,11 +178,7 @@ func Slider(
 				if v, ok := valueFromEvent(ev); ok {
 					commitVal(v, true)
 				} else if o.OnChangeEnd != nil {
-					endVal := curVal
-					if value != nil {
-						endVal = clampFloat64(value.Peek(), minVal, maxVal)
-					}
-					o.OnChangeEnd(endVal)
+					o.OnChangeEnd(peekVal())
 				}
 			}
 			onCancel := func(ev *ui.InputEvent) {
@@ -169,73 +189,82 @@ func Slider(
 				ev.StopPropagation()
 				mem.dragging.Set(false)
 				if o.OnChangeEnd != nil {
-					endVal := curVal
-					if value != nil {
-						endVal = clampFloat64(value.Peek(), minVal, maxVal)
-					}
-					o.OnChangeEnd(endVal)
+					o.OnChangeEnd(peekVal())
 				}
 			}
-
-			parts.Root = parts.Root.Input(ui.Input{
+			pointer := ui.Input{
 				Opaque:          true,
 				OnPointerDown:   onDown,
 				OnPointerMove:   onMove,
 				OnPointerUp:     onUp,
 				OnPointerCancel: onCancel,
-			})
+			}
+
+			parts.Root = parts.Root.
+				OnLayout(func(bounds, _ geom.RectF) {
+					mem.rootBounds = bounds
+					mem.hasRoot = bounds.W > 0 || bounds.H > 0
+				}).
+				Input(pointer)
 			if !o.Disabled {
 				parts.Root = parts.Root.Cursor(input.CursorPointer)
 			}
 
-			parts.Track = parts.Track.
-				OnLayout(func(bounds, _ geom.RectF) {
-					mem.trackBounds = bounds
-					mem.hasTrack = bounds.W > 0 || bounds.H > 0
-				}).
-				Input(ui.Input{
-					Opaque:          true,
-					OnPointerDown:   onDown,
-					OnPointerMove:   onMove,
-					OnPointerUp:     onUp,
-					OnPointerCancel: onCancel,
-				})
-			if !o.Disabled {
-				parts.Track = parts.Track.Cursor(input.CursorPointer)
+			var track, thumb ui.Handle
+			var trackBuilt, thumbBuilt, sealed bool
+			parts.Track = func() ui.Handle {
+				if trackBuilt || sealed {
+					return track
+				}
+				trackBuilt = true
+				track = ui.Box(c).
+					OnLayout(func(bounds, _ geom.RectF) {
+						mem.trackBounds = bounds
+						mem.hasTrack = bounds.W > 0 || bounds.H > 0
+					}).
+					Input(pointer)
+				if !o.Disabled {
+					track = track.Cursor(input.CursorPointer)
+				}
+				return track
 			}
-
-			parts.Thumb = wireSliderThumb(parts.Thumb, sliderThumbConfig{
-				label:        o.Label,
-				description:  o.Description,
-				testID:       o.TestID,
-				invalid:      o.Invalid,
-				describedBy:  o.DescribedBy,
-				errorMessage: o.ErrorMessage,
-				valueText:    o.ValueText,
-				minVal:       minVal,
-				maxVal:       maxVal,
-				curVal:       curVal,
-				step:         step,
-				largeStep:    largeStep,
-				vertical:     vertical,
-				inverted:     o.Inverted,
-				disabled:     o.Disabled,
-				readOnly:     o.ReadOnly,
-				onDown:       onDown,
-				onMove:       onMove,
-				onUp:         onUp,
-				onCancel:     onCancel,
-				setVal: func(next float64) {
-					commitVal(next, true)
-				},
-				peekVal: func() float64 {
-					return clampFloat64(valState.Peek(), minVal, maxVal)
-				},
-			})
+			parts.Thumb = func() ui.Handle {
+				if thumbBuilt || sealed {
+					return thumb
+				}
+				thumbBuilt = true
+				thumb = wireSliderThumb(ui.Box(c).Ref(thumbRef), sliderThumbConfig{
+					label:        o.Label,
+					description:  o.Description,
+					testID:       o.TestID,
+					invalid:      o.Invalid,
+					describedBy:  o.DescribedBy,
+					errorMessage: o.ErrorMessage,
+					valueText:    o.ValueText,
+					minVal:       minVal,
+					maxVal:       maxVal,
+					curVal:       curVal,
+					step:         step,
+					largeStep:    largeStep,
+					vertical:     vertical,
+					inverted:     o.Inverted,
+					disabled:     o.Disabled,
+					readOnly:     o.ReadOnly,
+					pointer:      pointer,
+					setVal:       func(next float64) { commitVal(next, true) },
+					peekVal:      peekVal,
+				})
+				return thumb
+			}
 
 			if render != nil {
 				render(c, parts)
+			} else {
+				parts.Track()
+				parts.Thumb()
 			}
+			sealed = true
+			mem.trackLive = trackBuilt
 		})
 		root = parts.Root
 	})
@@ -266,12 +295,15 @@ type RangeSliderOpts struct {
 	OnChangeEnd  func(low, high float64)
 }
 
-// RangeSliderParts exposes live, pre-wired handles and values for a headless RangeSlider.
+// RangeSliderParts exposes the pre-wired Root and lazy slot builders for a
+// headless RangeSlider. Track, LowThumb, and HighThumb create their nodes
+// where they are called (idempotent within a build), so the caller owns
+// nesting and child order.
 type RangeSliderParts struct {
 	Root         ui.Handle
-	Track        ui.Handle
-	LowThumb     ui.Handle
-	HighThumb    ui.Handle
+	Track        func() ui.Handle
+	LowThumb     func() ui.Handle
+	HighThumb    func() ui.Handle
 	Low          float64
 	High         float64
 	LowFraction  float32
@@ -290,8 +322,7 @@ const (
 )
 
 type rangeSliderMem struct {
-	trackBounds  geom.RectF
-	hasTrack     bool
+	sliderGeom
 	activeThumb  rangeDragTarget
 	draggingLow  *ui.State[bool]
 	draggingHigh *ui.State[bool]
@@ -302,7 +333,8 @@ type rangeSliderMem struct {
 // RangeSlider binds dual lower/upper bounds inside an isolated ui.Scope, returning
 // the root ui.Handle. Track clicks jump the nearest thumb; dragging clamps each
 // thumb against Min, Max, and MinGap; LowThumb and HighThumb expose independent
-// RoleSlider accessibility and keyboard controls.
+// RoleSlider accessibility and keyboard controls. Nil low/high states use
+// internal state. With a nil render, a bare Track and both thumbs are built.
 func RangeSlider(
 	c *ui.Ctx,
 	low, high *ui.State[float64],
@@ -376,18 +408,9 @@ func RangeSlider(
 			Description: o.Description,
 			TestID:      o.TestID,
 		}).Body(func() {
-			parts.Track = ui.Box(c)
-			parts.LowThumb = ui.Box(c).Ref(lowRef)
-			parts.HighThumb = ui.Box(c).Ref(highRef)
-
 			peekBounds := func() (float64, float64) {
-				l, h := curLow, curHigh
-				if low != nil {
-					l = clampFloat64(low.Peek(), minVal, maxVal-minGap)
-				}
-				if high != nil {
-					h = clampFloat64(high.Peek(), l+minGap, maxVal)
-				}
+				l := clampFloat64(lowSt.Peek(), minVal, maxVal-minGap)
+				h := clampFloat64(highSt.Peek(), l+minGap, maxVal)
 				return l, h
 			}
 
@@ -395,9 +418,7 @@ func RangeSlider(
 				prevL, curH := peekBounds()
 				next = snapAndClampSlider(next, minVal, curH-minGap, step)
 				if next != prevL {
-					if low != nil {
-						low.Set(next)
-					}
+					lowSt.Set(next)
 					if o.OnChange != nil {
 						o.OnChange(next, curH)
 					}
@@ -411,9 +432,7 @@ func RangeSlider(
 				curL, prevH := peekBounds()
 				next = snapAndClampSlider(next, curL+minGap, maxVal, step)
 				if next != prevH {
-					if high != nil {
-						high.Set(next)
-					}
+					highSt.Set(next)
 					if o.OnChange != nil {
 						o.OnChange(curL, next)
 					}
@@ -424,10 +443,11 @@ func RangeSlider(
 			}
 
 			valueFromEvent := func(ev *ui.InputEvent) (float64, bool) {
-				if !mem.hasTrack {
+				b, ok := mem.bounds()
+				if !ok {
 					return 0, false
 				}
-				u, ok := trackFractionFromPoint(mem.trackBounds, ev.WindowX, ev.WindowY, vertical, o.Inverted)
+				u, ok := trackFractionFromPoint(b, ev.WindowX, ev.WindowY, vertical, o.Inverted)
 				if !ok {
 					return 0, false
 				}
@@ -512,85 +532,111 @@ func RangeSlider(
 					o.OnChangeEnd(curL, curH)
 				}
 			}
+			onUp := func(ev *ui.InputEvent) { endDrag(ev, true) }
+			onCancel := func(ev *ui.InputEvent) { endDrag(ev, false) }
+			pointerFor := func(target rangeDragTarget) ui.Input {
+				return ui.Input{
+					Opaque:          true,
+					OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(target, ev) },
+					OnPointerMove:   onMove,
+					OnPointerUp:     onUp,
+					OnPointerCancel: onCancel,
+				}
+			}
+			trackPointer := pointerFor(rangeDragNone)
 
-			parts.Root = parts.Root.Input(ui.Input{
-				Opaque:          true,
-				OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(rangeDragNone, ev) },
-				OnPointerMove:   onMove,
-				OnPointerUp:     func(ev *ui.InputEvent) { endDrag(ev, true) },
-				OnPointerCancel: func(ev *ui.InputEvent) { endDrag(ev, false) },
-			})
+			parts.Root = parts.Root.
+				OnLayout(func(bounds, _ geom.RectF) {
+					mem.rootBounds = bounds
+					mem.hasRoot = bounds.W > 0 || bounds.H > 0
+				}).
+				Input(trackPointer)
 			if !o.Disabled {
 				parts.Root = parts.Root.Cursor(input.CursorPointer)
 			}
 
-			parts.Track = parts.Track.
-				OnLayout(func(bounds, _ geom.RectF) {
-					mem.trackBounds = bounds
-					mem.hasTrack = bounds.W > 0 || bounds.H > 0
-				}).
-				Input(ui.Input{
-					Opaque:          true,
-					OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(rangeDragNone, ev) },
-					OnPointerMove:   onMove,
-					OnPointerUp:     func(ev *ui.InputEvent) { endDrag(ev, true) },
-					OnPointerCancel: func(ev *ui.InputEvent) { endDrag(ev, false) },
-				})
-			if !o.Disabled {
-				parts.Track = parts.Track.Cursor(input.CursorPointer)
+			var track, lowThumb, highThumb ui.Handle
+			var trackBuilt, lowBuilt, highBuilt, sealed bool
+			parts.Track = func() ui.Handle {
+				if trackBuilt || sealed {
+					return track
+				}
+				trackBuilt = true
+				track = ui.Box(c).
+					OnLayout(func(bounds, _ geom.RectF) {
+						mem.trackBounds = bounds
+						mem.hasTrack = bounds.W > 0 || bounds.H > 0
+					}).
+					Input(trackPointer)
+				if !o.Disabled {
+					track = track.Cursor(input.CursorPointer)
+				}
+				return track
 			}
-
-			parts.LowThumb = wireSliderThumb(parts.LowThumb, sliderThumbConfig{
-				label:        lowLabel,
-				description:  o.Description,
-				invalid:      o.Invalid,
-				describedBy:  o.DescribedBy,
-				errorMessage: o.ErrorMessage,
-				valueText:    o.ValueText,
-				minVal:       minVal,
-				maxVal:       curHigh - minGap,
-				curVal:       curLow,
-				step:         step,
-				largeStep:    largeStep,
-				vertical:     vertical,
-				inverted:     o.Inverted,
-				disabled:     o.Disabled,
-				readOnly:     o.ReadOnly,
-				onDown:       func(ev *ui.InputEvent) { beginDrag(rangeDragLow, ev) },
-				onMove:       onMove,
-				onUp:         func(ev *ui.InputEvent) { endDrag(ev, true) },
-				onCancel:     func(ev *ui.InputEvent) { endDrag(ev, false) },
-				setVal:       func(next float64) { commitLow(next, true) },
-				peekVal:      func() float64 { l, _ := peekBounds(); return l },
-			})
-
-			parts.HighThumb = wireSliderThumb(parts.HighThumb, sliderThumbConfig{
-				label:        highLabel,
-				description:  o.Description,
-				invalid:      o.Invalid,
-				describedBy:  o.DescribedBy,
-				errorMessage: o.ErrorMessage,
-				valueText:    o.ValueText,
-				minVal:       curLow + minGap,
-				maxVal:       maxVal,
-				curVal:       curHigh,
-				step:         step,
-				largeStep:    largeStep,
-				vertical:     vertical,
-				inverted:     o.Inverted,
-				disabled:     o.Disabled,
-				readOnly:     o.ReadOnly,
-				onDown:       func(ev *ui.InputEvent) { beginDrag(rangeDragHigh, ev) },
-				onMove:       onMove,
-				onUp:         func(ev *ui.InputEvent) { endDrag(ev, true) },
-				onCancel:     func(ev *ui.InputEvent) { endDrag(ev, false) },
-				setVal:       func(next float64) { commitHigh(next, true) },
-				peekVal:      func() float64 { _, h := peekBounds(); return h },
-			})
+			parts.LowThumb = func() ui.Handle {
+				if lowBuilt || sealed {
+					return lowThumb
+				}
+				lowBuilt = true
+				lowThumb = wireSliderThumb(ui.Box(c).Ref(lowRef), sliderThumbConfig{
+					label:        lowLabel,
+					description:  o.Description,
+					invalid:      o.Invalid,
+					describedBy:  o.DescribedBy,
+					errorMessage: o.ErrorMessage,
+					valueText:    o.ValueText,
+					minVal:       minVal,
+					maxVal:       curHigh - minGap,
+					curVal:       curLow,
+					step:         step,
+					largeStep:    largeStep,
+					vertical:     vertical,
+					inverted:     o.Inverted,
+					disabled:     o.Disabled,
+					readOnly:     o.ReadOnly,
+					pointer:      pointerFor(rangeDragLow),
+					setVal:       func(next float64) { commitLow(next, true) },
+					peekVal:      func() float64 { l, _ := peekBounds(); return l },
+				})
+				return lowThumb
+			}
+			parts.HighThumb = func() ui.Handle {
+				if highBuilt || sealed {
+					return highThumb
+				}
+				highBuilt = true
+				highThumb = wireSliderThumb(ui.Box(c).Ref(highRef), sliderThumbConfig{
+					label:        highLabel,
+					description:  o.Description,
+					invalid:      o.Invalid,
+					describedBy:  o.DescribedBy,
+					errorMessage: o.ErrorMessage,
+					valueText:    o.ValueText,
+					minVal:       curLow + minGap,
+					maxVal:       maxVal,
+					curVal:       curHigh,
+					step:         step,
+					largeStep:    largeStep,
+					vertical:     vertical,
+					inverted:     o.Inverted,
+					disabled:     o.Disabled,
+					readOnly:     o.ReadOnly,
+					pointer:      pointerFor(rangeDragHigh),
+					setVal:       func(next float64) { commitHigh(next, true) },
+					peekVal:      func() float64 { _, h := peekBounds(); return h },
+				})
+				return highThumb
+			}
 
 			if render != nil {
 				render(c, parts)
+			} else {
+				parts.Track()
+				parts.LowThumb()
+				parts.HighThumb()
 			}
+			sealed = true
+			mem.trackLive = trackBuilt
 		})
 		root = parts.Root
 	})
@@ -614,10 +660,7 @@ type sliderThumbConfig struct {
 	inverted     bool
 	disabled     bool
 	readOnly     bool
-	onDown       func(*ui.InputEvent)
-	onMove       func(*ui.InputEvent)
-	onUp         func(*ui.InputEvent)
-	onCancel     func(*ui.InputEvent)
+	pointer      ui.Input
 	setVal       func(float64)
 	peekVal      func() float64
 }
@@ -697,13 +740,7 @@ func wireSliderThumb(h ui.Handle, cfg sliderThumbConfig) ui.Handle {
 				return false
 			},
 		}).
-		Input(ui.Input{
-			Opaque:          true,
-			OnPointerDown:   cfg.onDown,
-			OnPointerMove:   cfg.onMove,
-			OnPointerUp:     cfg.onUp,
-			OnPointerCancel: cfg.onCancel,
-		}).
+		Input(cfg.pointer).
 		OnKeyDown(func(ev *ui.InputEvent) {
 			if cfg.disabled || cfg.readOnly {
 				return

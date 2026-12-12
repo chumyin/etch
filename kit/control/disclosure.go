@@ -145,14 +145,17 @@ func Disclosure(
 
 // AccordionOpts configures a headless multi-section Accordion control.
 type AccordionOpts[T any] struct {
-	Multiple     bool
-	Collapsible  bool
-	Orientation  focus.Orientation
-	NoLoop       bool
-	Disabled     bool
-	Label        string
-	Description  string
-	TestID       string
+	Multiple    bool
+	Collapsible bool
+	Orientation focus.Orientation
+	NoLoop      bool
+	Disabled    bool
+	Label       string
+	Description string
+	TestID      string
+	// ItemKey identifies items by a stable string. It is required when T is
+	// not comparable; comparable T uses == when ItemKey is nil.
+	ItemKey      func(T) string
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
@@ -177,11 +180,13 @@ type accordionState struct {
 	roving     *focus.RovingController
 	focusedIdx *ui.State[int]
 	panelRefs  []*ui.Ref
+	comparable bool
 }
 
 // Accordion builds a keyboard-navigable (ArrowUp/ArrowDown/Home/End across headers)
-// collapsible section group inside an isolated ui.Scope.
-func Accordion[T comparable](
+// collapsible section group inside an isolated ui.Scope. Items of a
+// non-comparable T must supply AccordionOpts.ItemKey.
+func Accordion[T any](
 	c *ui.Ctx,
 	openItems *ui.State[[]T],
 	items []T,
@@ -227,8 +232,10 @@ func Accordion[T comparable](
 				return &accordionState{
 					roving:     focus.NewRovingController(rovingOpts),
 					focusedIdx: ui.NewState(-1),
+					comparable: itemComparable[T]("Accordion", o.ItemKey != nil),
 				}
 			})
+			match := itemMatcher[T]{key: o.ItemKey, comparable: st.comparable}
 			st.roving.SetOpts(rovingOpts)
 			if cap(st.panelRefs) < len(items) {
 				grown := make([]*ui.Ref, len(items))
@@ -257,7 +264,7 @@ func Accordion[T comparable](
 				if openItems != nil {
 					cur = openItems.Peek()
 				}
-				currentlyOpen := slices.Contains(cur, v)
+				currentlyOpen := match.index(cur, v) >= 0
 				if currentlyOpen == wantOpen {
 					return
 				}
@@ -268,7 +275,7 @@ func Accordion[T comparable](
 					} else {
 						next = make([]T, 0, len(cur))
 						for _, x := range cur {
-							if x != v {
+							if !match.equal(x, v) {
 								next = append(next, x)
 							}
 						}
@@ -295,7 +302,7 @@ func Accordion[T comparable](
 				if openItems != nil {
 					cur = openItems.Peek()
 				}
-				setItemOpen(v, !slices.Contains(cur, v))
+				setItemOpen(v, match.index(cur, v) < 0)
 			}
 
 			if renderItem == nil {
@@ -314,7 +321,7 @@ func Accordion[T comparable](
 						}
 						curFocused := st.focusedIdx.Get(c)
 						itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
-						itemOpen := slices.Contains(curOpen, v)
+						itemOpen := match.index(curOpen, v) >= 0
 						var itemLabel, itemTestID string
 						if o.ItemLabel != nil {
 							itemLabel = o.ItemLabel(v)

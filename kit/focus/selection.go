@@ -1,6 +1,8 @@
 package focus
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/ekesti/etch/sys/input"
@@ -18,14 +20,25 @@ const (
 
 // SelectionModel manages reactive single- or multi-item selection with range
 // anchor tracking for listboxes, tables, virtual lists, checkbox groups, and trees.
-type SelectionModel[T comparable] struct {
-	mode          SelectionMode
-	selected      map[T]struct{}
-	order         []T
-	anchor        T
-	hasAnchor     bool
-	ver           *ui.State[uint64]
-	onChange      func([]T)
+//
+// Items are identified by key. Comparable T is keyed by value with no extra
+// setup. Non-comparable T (structs holding slices, maps, or funcs) must supply a
+// stable string key via NewKeyedSelectionModel or SetKey; using such a model
+// without a key panics with a descriptive message. Whether T is comparable is
+// decided once at construction, never per item.
+type SelectionModel[T any] struct {
+	mode       SelectionMode
+	keyFn      func(T) string
+	comparable bool
+	isInt      bool
+	selected   map[any]struct{}
+	order      []T
+	anchor     T
+	hasAnchor  bool
+	ver        *ui.State[uint64]
+	onChange   func([]T)
+
+	// Dense integer range fast path (SelectionModel[int] without a key only).
 	hasIntRange   bool
 	intRangeStart int
 	intRangeEnd   int
@@ -33,30 +46,64 @@ type SelectionModel[T comparable] struct {
 }
 
 // NewSelectionModel creates a reactive SelectionModel seeded with initial items.
-func NewSelectionModel[T comparable](mode SelectionMode, initial ...T) *SelectionModel[T] {
+// T is keyed by value; for non-comparable T use NewKeyedSelectionModel or call
+// SetKey before the first mutation.
+func NewSelectionModel[T any](mode SelectionMode, initial ...T) *SelectionModel[T] {
+	return NewKeyedSelectionModel(mode, nil, initial...)
+}
+
+// NewKeyedSelectionModel creates a reactive SelectionModel whose items are
+// identified by key(item) instead of by value. A nil key keys comparable T by
+// value.
+func NewKeyedSelectionModel[T any](mode SelectionMode, key func(T) string, initial ...T) *SelectionModel[T] {
+	rt := reflect.TypeFor[T]()
 	m := &SelectionModel[T]{
-		mode:     mode,
-		selected: make(map[T]struct{}, len(initial)),
-		ver:      ui.NewState(uint64(0)),
+		mode:       mode,
+		keyFn:      key,
+		comparable: rt.Comparable(),
+		isInt:      rt == reflect.TypeFor[int](),
+		selected:   make(map[any]struct{}, len(initial)),
+		ver:        ui.NewState(uint64(0)),
 	}
 	if mode != SelectionNone && len(initial) > 0 {
+		m.checkKeyable()
 		if mode == SelectionSingle {
-			m.selected[initial[0]] = struct{}{}
-			m.order = append(m.order, initial[0])
-			m.anchor = initial[0]
-			m.hasAnchor = true
-		} else {
-			for _, v := range initial {
-				if _, exists := m.selected[v]; !exists {
-					m.selected[v] = struct{}{}
-					m.order = append(m.order, v)
-				}
-			}
-			m.anchor = initial[0]
-			m.hasAnchor = true
+			initial = initial[:1]
 		}
+		for _, v := range initial {
+			m.insert(v)
+		}
+		m.anchor = initial[0]
+		m.hasAnchor = true
 	}
 	return m
+}
+
+// SetKey installs (or replaces) the function that identifies items. The key
+// must be stable: equal items must always produce equal keys. Selected items
+// are re-keyed only when switching between value keys and function keys, so
+// calling SetKey every frame with an equivalent closure is cheap.
+func (m *SelectionModel[T]) SetKey(key func(T) string) {
+	if m == nil {
+		return
+	}
+	rekey := (m.keyFn == nil) != (key == nil)
+	m.keyFn = key
+	if !rekey {
+		return
+	}
+	if m.hasIntRange {
+		m.materializeIntRange()
+	}
+	clear(m.selected)
+	for _, v := range m.order {
+		m.selected[m.key(v)] = struct{}{}
+	}
+}
+
+// HasKey reports whether the model identifies items through a key function.
+func (m *SelectionModel[T]) HasKey() bool {
+	return m != nil && m.keyFn != nil
 }
 
 // SetOnChange registers an optional callback invoked whenever selection mutates.
@@ -84,25 +131,17 @@ func (m *SelectionModel[T]) SetMode(mode SelectionMode) {
 	switch mode {
 	case SelectionNone:
 		if len(m.order) > 0 || m.hasIntRange {
-			m.clearIntRange()
-			clear(m.selected)
-			m.order = m.order[:0]
-			m.hasAnchor = false
+			m.reset()
 			m.bump()
 		}
 	case SelectionSingle:
 		if m.Count() > 1 {
 			first, ok := m.First()
-			m.clearIntRange()
-			clear(m.selected)
-			m.order = m.order[:0]
+			m.reset()
 			if ok {
-				m.selected[first] = struct{}{}
-				m.order = append(m.order, first)
+				m.insert(first)
 				m.anchor = first
 				m.hasAnchor = true
-			} else {
-				m.hasAnchor = false
 			}
 			m.bump()
 		}
@@ -121,18 +160,18 @@ func (m *SelectionModel[T]) Version(c *ui.Ctx) uint64 {
 	return m.ver.Get(c)
 }
 
-// IsSelected reports whether item is currently selected.
+// IsSelected reports whether item is currently selected. It never allocates.
 func (m *SelectionModel[T]) IsSelected(item T) bool {
 	if m == nil {
 		return false
 	}
-	if m.inIntRange(item) {
-		idx := any(item).(int)
-		_, excl := m.intRangeExcl[idx]
-		return !excl
+	if m.hasIntRange {
+		if idx, ok := any(item).(int); ok && idx >= m.intRangeStart && idx <= m.intRangeEnd {
+			_, excl := m.intRangeExcl[idx]
+			return !excl
+		}
 	}
-	_, ok := m.selected[item]
-	return ok
+	return m.has(item)
 }
 
 // Count returns the number of selected items.
@@ -149,22 +188,18 @@ func (m *SelectionModel[T]) Count() int {
 
 // First returns the first selected item, if any.
 func (m *SelectionModel[T]) First() (T, bool) {
+	var zero T
 	if m == nil {
-		var zero T
 		return zero, false
 	}
-	if m.hasIntRange && m.intRangeEnd >= m.intRangeStart {
+	if m.hasIntRange {
 		for idx := m.intRangeStart; idx <= m.intRangeEnd; idx++ {
 			if _, excl := m.intRangeExcl[idx]; !excl {
-				if v, ok := any(idx).(T); ok {
-					return v, true
-				}
-				break
+				return any(idx).(T), true
 			}
 		}
 	}
 	if len(m.order) == 0 {
-		var zero T
 		return zero, false
 	}
 	return m.order[0], true
@@ -185,13 +220,10 @@ func (m *SelectionModel[T]) Items() []T {
 	out := make([]T, 0, cnt)
 	for idx := m.intRangeStart; idx <= m.intRangeEnd; idx++ {
 		if _, excl := m.intRangeExcl[idx]; !excl {
-			if v, ok := any(idx).(T); ok {
-				out = append(out, v)
-			}
+			out = append(out, any(idx).(T))
 		}
 	}
-	out = append(out, m.order...)
-	return out
+	return append(out, m.order...)
 }
 
 // Select replaces the selection with item alone and moves the range anchor to item.
@@ -199,15 +231,14 @@ func (m *SelectionModel[T]) Select(item T) {
 	if m == nil || m.mode == SelectionNone {
 		return
 	}
-	if !m.hasIntRange && len(m.order) == 1 && m.order[0] == item {
+	if !m.hasIntRange && len(m.order) == 1 && m.eq(m.order[0], item) {
+		m.order[0] = item
 		m.anchor = item
 		m.hasAnchor = true
 		return
 	}
-	m.clearIntRange()
-	clear(m.selected)
-	m.selected[item] = struct{}{}
-	m.order = append(m.order[:0], item)
+	m.reset()
+	m.insert(item)
 	m.anchor = item
 	m.hasAnchor = true
 	m.bump()
@@ -227,37 +258,21 @@ func (m *SelectionModel[T]) Deselect(item T) {
 			m.intRangeExcl = make(map[int]struct{})
 		}
 		m.intRangeExcl[idx] = struct{}{}
-		if m.hasAnchor && m.anchor == item {
-			if len(m.order) > 0 {
-				m.anchor = m.order[len(m.order)-1]
-			} else if first, ok := m.First(); ok {
-				m.anchor = first
-			} else {
-				m.hasAnchor = false
-			}
-		}
+		m.fixAnchorAfterRemove(item)
 		m.bump()
 		return
 	}
-	if _, ok := m.selected[item]; !ok {
+	if !m.has(item) {
 		return
 	}
-	delete(m.selected, item)
+	delete(m.selected, m.key(item))
 	for i, v := range m.order {
-		if v == item {
-			m.order = append(m.order[:i], m.order[i+1:]...)
+		if m.eq(v, item) {
+			m.order = slices.Delete(m.order, i, i+1)
 			break
 		}
 	}
-	if m.hasAnchor && m.anchor == item {
-		if len(m.order) > 0 {
-			m.anchor = m.order[len(m.order)-1]
-		} else if first, ok := m.First(); ok {
-			m.anchor = first
-		} else {
-			m.hasAnchor = false
-		}
-	}
+	m.fixAnchorAfterRemove(item)
 	m.bump()
 }
 
@@ -278,7 +293,7 @@ func (m *SelectionModel[T]) Toggle(item T) {
 		m.Deselect(item)
 		return
 	}
-	if _, ok := m.selected[item]; ok {
+	if m.has(item) {
 		m.Deselect(item)
 		return
 	}
@@ -286,8 +301,7 @@ func (m *SelectionModel[T]) Toggle(item T) {
 		m.Select(item)
 		return
 	}
-	m.selected[item] = struct{}{}
-	m.order = append(m.order, item)
+	m.insert(item)
 	m.anchor = item
 	m.hasAnchor = true
 	m.bump()
@@ -306,20 +320,13 @@ func (m *SelectionModel[T]) SetSelected(items ...T) {
 		}
 		return
 	}
-	m.clearIntRange()
-	clear(m.selected)
-	m.order = m.order[:0]
+	m.reset()
 	for _, it := range items {
-		if _, exists := m.selected[it]; !exists {
-			m.selected[it] = struct{}{}
-			m.order = append(m.order, it)
-		}
+		m.insert(it)
 	}
 	if len(m.order) > 0 {
 		m.anchor = m.order[0]
 		m.hasAnchor = true
-	} else {
-		m.hasAnchor = false
 	}
 	m.bump()
 }
@@ -329,17 +336,12 @@ func (m *SelectionModel[T]) SelectAll(ordered []T, disabled func(T) bool) {
 	if m == nil || m.mode != SelectionMultiple {
 		return
 	}
-	m.clearIntRange()
-	clear(m.selected)
-	m.order = m.order[:0]
+	m.reset()
 	for _, it := range ordered {
 		if disabled != nil && disabled(it) {
 			continue
 		}
-		if _, exists := m.selected[it]; !exists {
-			m.selected[it] = struct{}{}
-			m.order = append(m.order, it)
-		}
+		m.insert(it)
 	}
 	if len(m.order) > 0 {
 		m.anchor = m.order[0]
@@ -348,9 +350,45 @@ func (m *SelectionModel[T]) SelectAll(ordered []T, disabled func(T) bool) {
 	m.bump()
 }
 
-// SelectRange selects every non-disabled item in ordered between anchor and target.
-// Falls back to Select(target) when Mode is SelectionSingle or no anchor exists.
-func (m *SelectionModel[T]) SelectRange(ordered []T, target T, disabled func(T) bool) {
+// SelectRange replaces the selection with every item of ordered between from
+// and to (inclusive, in either direction) and anchors the range at from. It
+// reports false, leaving the selection untouched, when Mode is not
+// SelectionMultiple or from/to are not present in ordered.
+//
+// On a SelectionModel[int] without a key, a nil ordered selects the dense
+// integer range [from, to] in O(1) memory (e.g. row indices of a million-row
+// virtual list).
+func (m *SelectionModel[T]) SelectRange(ordered []T, from, to T) bool {
+	if m == nil || m.mode != SelectionMultiple {
+		return false
+	}
+	if ordered == nil {
+		if !m.isInt || m.keyFn != nil {
+			return false
+		}
+		m.selectIntRange(any(from).(int), any(to).(int))
+		return true
+	}
+	aIdx, bIdx := m.indexOf(ordered, from), m.indexOf(ordered, to)
+	if aIdx < 0 || bIdx < 0 {
+		return false
+	}
+	lo, hi := min(aIdx, bIdx), max(aIdx, bIdx)
+	m.reset()
+	for _, it := range ordered[lo : hi+1] {
+		m.insert(it)
+	}
+	m.anchor = from
+	m.hasAnchor = true
+	m.bump()
+	return true
+}
+
+// SelectFromAnchor selects every non-disabled item in ordered between the
+// current range anchor and target (Shift+Click / Shift+Arrow semantics) while
+// keeping the anchor. Falls back to Select(target) when Mode is
+// SelectionSingle, no anchor exists, or the anchor is not in ordered.
+func (m *SelectionModel[T]) SelectFromAnchor(ordered []T, target T, disabled func(T) bool) {
 	if m == nil || m.mode == SelectionNone {
 		return
 	}
@@ -358,34 +396,18 @@ func (m *SelectionModel[T]) SelectRange(ordered []T, target T, disabled func(T) 
 		m.Select(target)
 		return
 	}
-	aIdx, bIdx := -1, -1
-	for i, v := range ordered {
-		if v == m.anchor && aIdx < 0 {
-			aIdx = i
-		}
-		if v == target {
-			bIdx = i
-		}
-	}
+	aIdx, bIdx := m.indexOf(ordered, m.anchor), m.indexOf(ordered, target)
 	if aIdx < 0 || bIdx < 0 {
 		m.Select(target)
 		return
 	}
-	if aIdx > bIdx {
-		aIdx, bIdx = bIdx, aIdx
-	}
-	m.clearIntRange()
-	clear(m.selected)
-	m.order = m.order[:0]
-	for i := aIdx; i <= bIdx; i++ {
-		it := ordered[i]
+	lo, hi := min(aIdx, bIdx), max(aIdx, bIdx)
+	m.reset()
+	for _, it := range ordered[lo : hi+1] {
 		if disabled != nil && disabled(it) {
 			continue
 		}
-		if _, exists := m.selected[it]; !exists {
-			m.selected[it] = struct{}{}
-			m.order = append(m.order, it)
-		}
+		m.insert(it)
 	}
 	m.bump()
 }
@@ -395,70 +417,8 @@ func (m *SelectionModel[T]) Clear() {
 	if m == nil || (len(m.order) == 0 && !m.hasIntRange) {
 		return
 	}
-	m.clearIntRange()
-	clear(m.selected)
-	m.order = m.order[:0]
+	m.reset()
 	m.hasAnchor = false
-	m.bump()
-}
-
-func (m *SelectionModel[T]) clearIntRange() {
-	m.hasIntRange = false
-	m.intRangeStart = 0
-	m.intRangeEnd = 0
-	if len(m.intRangeExcl) > 0 {
-		clear(m.intRangeExcl)
-	}
-}
-
-func (m *SelectionModel[T]) inIntRange(item T) bool {
-	if !m.hasIntRange || m.intRangeEnd < m.intRangeStart {
-		return false
-	}
-	idx, ok := any(item).(int)
-	return ok && idx >= m.intRangeStart && idx <= m.intRangeEnd
-}
-
-// SelectIntRange selects the dense integer range [from, to] in O(1) memory when
-// m is a SelectionModel[int] in SelectionMultiple mode.
-func (m *SelectionModel[T]) SelectIntRange(from, to int) bool {
-	if m == nil || m.mode != SelectionMultiple {
-		return false
-	}
-	var zero T
-	if _, isInt := any(zero).(int); !isInt {
-		return false
-	}
-	m.selectIntRange(from, to)
-	return true
-}
-
-func (m *SelectionModel[T]) selectIntRange(from, to int) {
-	if m == nil || m.mode != SelectionMultiple {
-		return
-	}
-	if from > to {
-		from, to = to, from
-	}
-	if from < 0 {
-		from = 0
-	}
-	if to < from {
-		m.Clear()
-		return
-	}
-	clear(m.selected)
-	m.order = m.order[:0]
-	m.hasIntRange = true
-	m.intRangeStart = from
-	m.intRangeEnd = to
-	if len(m.intRangeExcl) > 0 {
-		clear(m.intRangeExcl)
-	}
-	if anc, ok := any(from).(T); ok {
-		m.anchor = anc
-		m.hasAnchor = true
-	}
 	m.bump()
 }
 
@@ -473,13 +433,139 @@ func (m *SelectionModel[T]) HandleClick(ordered []T, target T, mods input.Modifi
 	}
 	switch {
 	case mods&input.ModShift != 0 && m.mode == SelectionMultiple:
-		m.SelectRange(ordered, target, disabled)
+		m.SelectFromAnchor(ordered, target, disabled)
 	case mods&(input.ModCtrl|input.ModSuper) != 0 && m.mode == SelectionMultiple:
 		m.Toggle(target)
 	default:
 		m.Select(target)
 	}
 	return true
+}
+
+// checkKeyable panics when items of T cannot be identified.
+func (m *SelectionModel[T]) checkKeyable() {
+	if m.keyFn == nil && !m.comparable {
+		panic(fmt.Sprintf("focus.SelectionModel[%v]: T is not comparable; supply a key via NewKeyedSelectionModel, SetKey, or the widget's ItemKey/RowKey option", reflect.TypeFor[T]()))
+	}
+}
+
+// has reports membership without allocating: the value-key conversion stays on
+// the stack because the interface never escapes the map lookup.
+func (m *SelectionModel[T]) has(item T) bool {
+	if m.keyFn != nil {
+		_, ok := m.selected[m.keyFn(item)]
+		return ok
+	}
+	if len(m.selected) == 0 {
+		return false
+	}
+	m.checkKeyable()
+	_, ok := m.selected[any(item)]
+	return ok
+}
+
+func (m *SelectionModel[T]) key(item T) any {
+	if m.keyFn != nil {
+		return m.keyFn(item)
+	}
+	m.checkKeyable()
+	return item
+}
+
+func (m *SelectionModel[T]) eq(a, b T) bool {
+	if m.keyFn != nil {
+		return m.keyFn(a) == m.keyFn(b)
+	}
+	m.checkKeyable()
+	return any(a) == any(b)
+}
+
+func (m *SelectionModel[T]) indexOf(ordered []T, target T) int {
+	for i := range ordered {
+		if m.eq(ordered[i], target) {
+			return i
+		}
+	}
+	return -1
+}
+
+// insert adds item if not yet selected.
+func (m *SelectionModel[T]) insert(item T) {
+	k := m.key(item)
+	if _, exists := m.selected[k]; exists {
+		return
+	}
+	m.selected[k] = struct{}{}
+	m.order = append(m.order, item)
+}
+
+// reset empties the selection storage (keeping capacity) without bumping.
+func (m *SelectionModel[T]) reset() {
+	m.clearIntRange()
+	clear(m.selected)
+	clear(m.order)
+	m.order = m.order[:0]
+}
+
+func (m *SelectionModel[T]) fixAnchorAfterRemove(item T) {
+	if !m.hasAnchor || !m.eq(m.anchor, item) {
+		return
+	}
+	if len(m.order) > 0 {
+		m.anchor = m.order[len(m.order)-1]
+	} else if first, ok := m.First(); ok {
+		m.anchor = first
+	} else {
+		m.hasAnchor = false
+	}
+}
+
+func (m *SelectionModel[T]) clearIntRange() {
+	m.hasIntRange = false
+	m.intRangeStart = 0
+	m.intRangeEnd = 0
+	if len(m.intRangeExcl) > 0 {
+		clear(m.intRangeExcl)
+	}
+}
+
+func (m *SelectionModel[T]) inIntRange(item T) bool {
+	if !m.hasIntRange {
+		return false
+	}
+	idx, ok := any(item).(int)
+	return ok && idx >= m.intRangeStart && idx <= m.intRangeEnd
+}
+
+func (m *SelectionModel[T]) materializeIntRange() {
+	start, end := m.intRangeStart, m.intRangeEnd
+	excl := m.intRangeExcl
+	m.hasIntRange = false
+	for idx := start; idx <= end; idx++ {
+		if _, skip := excl[idx]; !skip {
+			m.order = append(m.order, any(idx).(T))
+		}
+	}
+	clear(m.intRangeExcl)
+}
+
+func (m *SelectionModel[T]) selectIntRange(from, to int) {
+	anchor := max(from, 0)
+	if from > to {
+		from, to = to, from
+	}
+	from = max(from, 0)
+	if to < from {
+		m.Clear()
+		return
+	}
+	m.reset()
+	m.hasIntRange = true
+	m.intRangeStart = from
+	m.intRangeEnd = to
+	m.anchor = any(min(max(anchor, from), to)).(T)
+	m.hasAnchor = true
+	m.bump()
 }
 
 func (m *SelectionModel[T]) bump() {

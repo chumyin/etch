@@ -37,7 +37,7 @@ type ToolbarScope struct {
 // Item registers h as a roving-focusable toolbar item and attaches Focusable,
 // Disabled, and roving TabIndex semantics before returning h for further
 // caller chaining.
-func (tb *ToolbarScope) Item(c *ui.Ctx, h ui.Handle, disabled ...bool) ui.Handle {
+func (tb *ToolbarScope) Item(h ui.Handle, disabled ...bool) ui.Handle {
 	if tb == nil || tb.st == nil {
 		return h
 	}
@@ -82,16 +82,20 @@ func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Handle {
 // (preserving caller key binding), attaches RoleToolbar + orientation ARIA
 // metadata and roving keyboard navigation, isolates roving state via ui.Use,
 // and returns the root ui.Handle for caller styling.
-func Toolbar(c *ui.Ctx, opts ToolbarOpts, body func(tb *ToolbarScope)) ui.Handle {
+func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Handle {
+	var o ToolbarOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
 	var root ui.Handle
-	if opts.Orientation == focus.Vertical {
+	if o.Orientation == focus.Vertical {
 		root = ui.Col(c)
 	} else {
 		root = ui.Row(c)
 	}
 
 	var orientState input.AccessStates
-	switch opts.Orientation {
+	switch o.Orientation {
 	case focus.Vertical:
 		orientState = input.AccessVertical
 	case focus.Horizontal:
@@ -102,17 +106,17 @@ func Toolbar(c *ui.Ctx, opts ToolbarOpts, body func(tb *ToolbarScope)) ui.Handle
 
 	root = root.Access(ui.Access{
 		Role:   input.RoleToolbar,
-		Label:  opts.Label,
-		TestID: opts.TestID,
+		Label:  o.Label,
+		TestID: o.TestID,
 		States: orientState,
 	})
 
 	return root.Body(func() {
-		loop := !opts.NoLoop
+		loop := !o.NoLoop
 		rovingOpts := focus.RovingOpts{
-			Orientation: opts.Orientation,
+			Orientation: o.Orientation,
 			Loop:        loop,
-			RTL:         opts.RTL,
+			RTL:         o.RTL,
 		}
 
 		st := ui.Use(c, func() *toolbarState {
@@ -127,7 +131,7 @@ func Toolbar(c *ui.Ctx, opts ToolbarOpts, body func(tb *ToolbarScope)) ui.Handle
 		tb := &ToolbarScope{
 			c:           c,
 			st:          st,
-			orientation: opts.Orientation,
+			orientation: o.Orientation,
 		}
 		if body != nil {
 			body(tb)

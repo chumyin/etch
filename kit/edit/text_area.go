@@ -20,6 +20,8 @@ type TextAreaRenderState struct {
 	Selection      input.TextRange
 	RuneSelection  [2]int
 	CaretRect      geom.RectF
+	ScrollX        float32
+	ScrollY        float32
 	SelectionRects []geom.RectF
 	MarkedRange    input.TextRange
 	MarkedRects    []geom.RectF
@@ -30,6 +32,10 @@ type TextAreaRenderState struct {
 	LineCount      int
 	LineBoxes      []input.AccessLineBox
 	Buffer         *TextBuffer
+	// OnTextLayout must be attached to the node that renders the text (e.g.
+	// via Handle.OnLayout) so caret, selection, and hit-testing geometry
+	// align with it.
+	OnTextLayout func(bounds geom.RectF)
 }
 
 // TextAreaOpts configures a pure headless, multiline, IME-aware edit.TextArea.
@@ -64,6 +70,9 @@ type TextAreaOpts struct {
 	ReadClipboard    func() string
 	WriteClipboard   func(string)
 	Render           func(c *ui.Ctx, st TextAreaRenderState)
+	// RenderContextMenu replaces the default in-app edit context menu; see
+	// TextInputOpts.RenderContextMenu.
+	RenderContextMenu func(c *ui.Ctx, p TextContextMenuParts)
 }
 
 func (fc *textFieldCtrl) wrapWidth(noWrap bool) float32 {
@@ -131,11 +140,9 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 	}
 	buf := ctrl.buf
 	buf.Multiline = true
-	buf.ReadOnly = o.ReadOnly
-	buf.MaxLength = o.MaxLength
-	buf.MaskChar = 0
-	buf.Filter = o.Filter
-	buf.OnChange = o.OnChange
+	ctrl.applyBufferConfig(o.Buffer != nil, o.ReadOnly, o.MaxLength, 0, o.Buffer == nil, o.Filter, o.OnChange)
+	// Effective config: an external buffer may carry its own settings.
+	o.ReadOnly, o.MaxLength = buf.ReadOnly, buf.MaxLength
 	buf.BindState(value)
 
 	scaledStyle := o.Style
@@ -319,7 +326,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					if !o.Disabled {
 						fieldRef.Focus(ui.FocusOpts{PreventScroll: true})
 						ctrl.resetCaretBlink(true)
-						ctrl.openContextMenu(c, ev.WindowX, ev.WindowY, canCmd)
+						ctrl.openContextMenu(c, ev.WindowX, ev.WindowY, canCmd, o.RenderContextMenu != nil)
 					}
 					ev.PreventDefault()
 					ev.StopPropagation()
@@ -364,7 +371,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					cr := buf.CaretRect()
 					px := float32(ctrl.rootBounds.X) + buf.originX + float32(cr.X)
 					py := float32(ctrl.rootBounds.Y) + buf.originY + float32(cr.Y+cr.H)
-					ctrl.openContextMenu(c, px, py, canCmd)
+					ctrl.openContextMenu(c, px, py, canCmd, o.RenderContextMenu != nil)
 					ev.StopPropagation()
 					return
 				}
@@ -376,9 +383,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						return
 					}
 				}
-				shift := ev.Mods&input.ModShift != 0
-				cmd := ev.Mods&(input.ModSuper|input.ModCtrl) != 0
-				super := ev.Mods&input.ModSuper != 0
+				em := editModsOf(macKeys, ev.Mods)
+				shift, cmd, super := em.shift, em.primary, em.line
 
 				switch ev.Key {
 				case input.KeyEnter:
@@ -440,7 +446,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					ev.StopPropagation()
 					return
 				}
-				if handleCommonEditKeyDown(ev, buf, o.ReadOnly, false, readClip, writeClip, o.OnCancel) {
+				if handleCommonEditKeyDown(ev, buf, o.ReadOnly, false, true, macKeys, readClip, writeClip, o.OnCancel) {
 					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
 					syncIME()
 				}
@@ -505,6 +511,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						Selection:      buf.Selection().Range,
 						RuneSelection:  buf.RuneSelection(),
 						CaretRect:      buf.CaretRect(),
+						ScrollX:        buf.scrollX,
+						ScrollY:        buf.scrollY,
 						SelectionRects: buf.SelectionRects(),
 						MarkedRange:    marked,
 						MarkedRects:    buf.MarkedRects(),
@@ -515,6 +523,11 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						LineCount:      buf.LineCount(),
 						LineBoxes:      buf.LineBoxes(ox, oy),
 						Buffer:         buf,
+						OnTextLayout: func(bounds geom.RectF) {
+							ctrl.textBounds = bounds
+							ctrl.hasTextBounds = true
+							ctrl.updateOrigin()
+						},
 					})
 					return
 				}
@@ -606,7 +619,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					})
 				}
 			})
-			renderEditContextMenuFallback(c, ctrl, fieldRef, canCmd, runCmd)
+			renderEditContextMenu(c, ctrl, fieldRef, canCmd, runCmd, o.RenderContextMenu)
 		})
 
 	return h

@@ -233,12 +233,12 @@ func TestSelectionModelDenseIntRangeZeroAlloc(t *testing.T) {
 	sel := focus.NewSelectionModel[int](focus.SelectionMultiple)
 
 	allocs := testing.AllocsPerRun(5, func() {
-		if !sel.SelectIntRange(0, 999_999) {
-			t.Fatal("SelectIntRange returned false")
+		if !sel.SelectRange(nil, 0, 999_999) {
+			t.Fatal("SelectRange(nil, 0, 999_999) returned false")
 		}
 	})
 	if allocs > 1 {
-		t.Fatalf("expected O(1) SelectIntRange allocations, got %.1f allocs/run", allocs)
+		t.Fatalf("expected O(1) dense SelectRange allocations, got %.1f allocs/run", allocs)
 	}
 	if sel.Count() != 1_000_000 {
 		t.Fatalf("Count = %d, want 1000000", sel.Count())

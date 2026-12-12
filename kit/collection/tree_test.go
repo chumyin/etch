@@ -28,7 +28,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.TreeView(c, roots, treeSt,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState) {
 					itemKeys[item] = h.Key()
 					h.Size(ui.Px(220), ui.Px(24)).Pad(ui.Edge{Left: float32(st.Level-1) * 16}).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
@@ -126,8 +126,8 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyR, Text: "r", Timestamp: 100 * time.Millisecond})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
-	if !treeSt.Selection.IsSelected("readme.md") {
-		t.Fatalf("expected 'readme.md' selected, got %v", treeSt.Selection.Items())
+	if !treeSt.Selection().IsSelected("readme.md") {
+		t.Fatalf("expected 'readme.md' selected, got %v", treeSt.Selection().Items())
 	}
 	if len(activated) != 1 || activated[0] != "readme.md" {
 		t.Fatalf("expected activated [readme.md], got %v", activated)
@@ -176,7 +176,7 @@ func TestTreeViewVirtualizedExpandCollapseAndReveal(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(260), ui.Px(120)).Body(func() {
 			collection.TreeView(c, roots, treeSt,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState) {
 					h.Size(ui.Fill, ui.Px(24)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 12})
 					})

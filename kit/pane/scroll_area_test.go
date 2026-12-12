@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -528,5 +528,31 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 	tv.StepFrame(100 * time.Millisecond)
 	if lastBar.Active {
 		t.Fatal("expected AutoHide scrollbar to become inactive after IdleDelay")
+	}
+}
+
+// Regression: any non-zero ScrollbarStyle (e.g. AutoHide or ReserveGutter
+// alone) activated the built-in styled renderer; only Enabled may.
+func TestScrollAreaBuiltinRendererRequiresEnabled(t *testing.T) {
+	t.Parallel()
+	thumbCol := ui.RGBA(0.1, 0.8, 0.3, 1)
+	for _, enabled := range []bool{false, true} {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			pane.ScrollArea(c, ui.NewScrollState(), func(c *ui.Ctx) {
+				ui.Box(c).W(ui.Fill).H(ui.Px(800))
+			}, pane.ScrollAreaOpts{
+				Axes:      ui.ScrollVertical,
+				Scrollbar: pane.ScrollbarStyle{Enabled: enabled, ThumbColor: thumbCol, Thickness: 4, ReserveGutter: true},
+			}).Size(ui.Px(200), ui.Px(200))
+		}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+		if err != nil {
+			t.Fatalf("NewTestView: %v", err)
+		}
+		tv.StepFrame(0)
+		_, drawn := hasRectWithColor(tv, thumbCol)
+		tv.Close()
+		if drawn != enabled {
+			t.Fatalf("Enabled=%v: built-in thumb drawn=%v", enabled, drawn)
+		}
 	}
 }

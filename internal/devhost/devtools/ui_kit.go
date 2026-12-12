@@ -1,9 +1,9 @@
 package devtools
 
 import (
+	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
@@ -209,7 +209,7 @@ func DevSegmented[T comparable](
 			Border(ui.Stroke(1, ColHairline)).
 			Cross(ui.AlignCenter)
 
-		parts.Indicator.
+		parts.Indicator().
 			Bg(ColActive).
 			Radius(CtrlRadius - 1).
 			Border(ui.Stroke(1, ColBorder))
@@ -597,22 +597,16 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 			Cross(ui.AlignCenter).
 			Interactive(ui.Style{}.Border(ui.Stroke(1, ColBorder)), ui.SpringSnappy())
 
-		parts.Input.
-			W(ui.Flex(1)).
-			H(ui.Fill).
-			PadXY(6, 0).
-			Align(ui.AlignStart, ui.AlignCenter)
-
+		decCol := ColTextDim
+		if parts.CanDecrement {
+			decCol = ColTextMuted
+		}
+		incCol := ColTextDim
+		if parts.CanIncrement {
+			incCol = ColTextMuted
+		}
 		if showSteppers {
-			decCol := ColTextDim
-			if parts.CanDecrement {
-				decCol = ColTextMuted
-			}
-			incCol := ColTextDim
-			if parts.CanIncrement {
-				incCol = ColTextMuted
-			}
-			parts.DecrementBtn.
+			parts.DecrementBtn().
 				W(ui.Px(18)).
 				H(ui.Fill).
 				Bg(ColChrome).
@@ -621,7 +615,14 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 				Body(func() {
 					ui.Text(c, "-", StyleMonoSmall()).Fg(decCol).NoWrap()
 				})
-			parts.IncrementBtn.
+		}
+		parts.Input().
+			W(ui.Flex(1)).
+			H(ui.Fill).
+			PadXY(6, 0).
+			Align(ui.AlignStart, ui.AlignCenter)
+		if showSteppers {
+			parts.IncrementBtn().
 				W(ui.Px(18)).
 				H(ui.Fill).
 				Bg(ColChrome).
@@ -630,13 +631,10 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 				Body(func() {
 					ui.Text(c, "+", StyleMonoSmall()).Fg(incCol).NoWrap()
 				})
-		} else {
-			parts.DecrementBtn.Collapsed()
-			parts.IncrementBtn.Collapsed()
 		}
 
 		if opts.AllowScrub {
-			parts.ScrubHandle.
+			parts.ScrubHandle().
 				W(ui.Px(14)).
 				H(ui.Fill).
 				Bg(ColChrome).

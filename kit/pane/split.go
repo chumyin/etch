@@ -1,5 +1,5 @@
-// Package pane provides pure headless layout-splitting and scrollable-viewport
-// primitives built strictly on top of Etch's L2 ui and L0/sys APIs.
+// Package pane provides headless layout-splitting (SplitPane) and scrollable
+// viewport (ScrollArea) primitives built on ui and sys/input.
 package pane
 
 import (
@@ -247,198 +247,198 @@ func SplitPane(
 							}
 						}
 						if !o.Disabled {
-					if isVert {
-						sash = sash.Cursor(input.CursorResizeNS)
-					} else {
-						sash = sash.Cursor(input.CursorResizeEW)
-					}
-				}
+							if isVert {
+								sash = sash.Cursor(input.CursorResizeNS)
+							} else {
+								sash = sash.Cursor(input.CursorResizeEW)
+							}
+						}
 
-				orientState := input.AccessHorizontal
-				if isVert {
-					orientState = input.AccessVertical
-				}
-				states := orientState
-				if o.Disabled {
-					states |= input.AccessDisabled
-				} else {
-					states |= input.AccessFocusable
-				}
-				var actions input.AccessActions
-				if !o.Disabled {
-					actions = input.ActionIncrement | input.ActionDecrement | input.ActionSetValue
-					if o.Collapsible {
-						actions |= input.ActionExpand | input.ActionCollapse
-					}
-				}
+						orientState := input.AccessHorizontal
+						if isVert {
+							orientState = input.AccessVertical
+						}
+						states := orientState
+						if o.Disabled {
+							states |= input.AccessDisabled
+						} else {
+							states |= input.AccessFocusable
+						}
+						var actions input.AccessActions
+						if !o.Disabled {
+							actions = input.ActionIncrement | input.ActionDecrement | input.ActionSetValue
+							if o.Collapsible {
+								actions |= input.ActionExpand | input.ActionCollapse
+							}
+						}
 
-				endDrag := func(ev *ui.InputEvent) {
-					if !st.dragging {
-						return
-					}
-					st.dragging = false
-					st.dragState.Set(false)
-					ev.ReleaseCapture()
-					if o.OnDragEnd != nil {
-						curAvail := max(st.extentVal-sashSize, 0)
-						cLo, cHi := splitRatioBounds(curAvail, o)
-						o.OnDragEnd(clampRange(ratioState.Peek(), cLo, cHi))
-					}
-					ev.StopPropagation()
-				}
-
-				sash = sash.
-					FocusNode(ui.FocusNode{
-						Disabled: o.Disabled,
-						OnFocus:  func(bool) { st.focused.Set(true) },
-						OnBlur:   func() { st.focused.Set(false) },
-					}).
-					Access(ui.Access{
-						Role:        input.RoleSplitter,
-						Label:       o.Label,
-						Description: o.Description,
-						TestID:      o.TestID,
-						States:      states,
-						Actions:     actions,
-						Min:         float64(lo * 100),
-						Max:         float64(hi * 100),
-						Now:         float64(effRatio * 100),
-						Step:        float64(step * 100),
-						OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
-							if o.Disabled {
-								return false
-							}
-							curAvail := max(st.extentVal-sashSize, 0)
-							cLo, cHi := splitRatioBounds(curAvail, o)
-							cur := clampRange(ratioState.Peek(), cLo, cHi)
-							if st.collapsed.Peek() && o.Collapsible {
-								cur = 0
-							}
-							switch kind {
-							case input.AccessIncrement:
-								st.collapsed.Set(false)
-								applyRatio(clampRange(cur+step, cLo, cHi))
-								return true
-							case input.AccessDecrement:
-								st.collapsed.Set(false)
-								applyRatio(clampRange(cur-step, cLo, cHi))
-								return true
-							case input.AccessSetValue:
-								txt := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(ev.Text), "%"))
-								pct, err := strconv.ParseFloat(txt, 64)
-								if err != nil || math.IsNaN(pct) || math.IsInf(pct, 0) {
-									return false
-								}
-								st.collapsed.Set(false)
-								applyRatio(clampRange(float32(pct/100), cLo, cHi))
-								return true
-							case input.AccessExpand:
-								if o.Collapsible && st.collapsed.Peek() {
-									return toggleCollapse()
-								}
-							case input.AccessCollapse:
-								if o.Collapsible && !st.collapsed.Peek() {
-									return toggleCollapse()
-								}
-							}
-							return false
-						},
-					}).
-					Input(ui.Input{
-						Opaque: true,
-						OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-							if !o.Disabled {
-								st.hovered.Set(entered)
-							}
-						},
-						OnPointerDown: func(ev *ui.InputEvent) {
-							if o.Disabled || ev.Button != 0 {
+						endDrag := func(ev *ui.InputEvent) {
+							if !st.dragging {
 								return
 							}
-							if ev.Clicks == 2 && o.DefaultRatio > 0 {
+							st.dragging = false
+							st.dragState.Set(false)
+							ev.ReleaseCapture()
+							if o.OnDragEnd != nil {
 								curAvail := max(st.extentVal-sashSize, 0)
 								cLo, cHi := splitRatioBounds(curAvail, o)
-								next := clampRange(o.DefaultRatio, cLo, cHi)
-								st.collapsed.Set(false)
-								applyRatio(next)
-								ev.StopPropagation()
-								return
+								o.OnDragEnd(clampRange(ratioState.Peek(), cLo, cHi))
 							}
-							ev.SetCapture()
-							st.dragging = true
-							st.dragState.Set(true)
-							if isVert {
-								st.startPos = ev.WindowY
-							} else {
-								st.startPos = ev.WindowX
-							}
-							st.startRatio = effRatio
 							ev.StopPropagation()
-						},
-						OnPointerMove: func(ev *ui.InputEvent) {
-							if !st.dragging || o.Disabled {
-								return
-							}
-							curAvail := max(st.extentVal-sashSize, 0)
-							if curAvail <= 0 {
-								return
-							}
-							pos := ev.WindowX
-							if isVert {
-								pos = ev.WindowY
-							}
-							cLo, cHi := splitRatioBounds(curAvail, o)
-							next := clampRange(st.startRatio+(pos-st.startPos)/curAvail, cLo, cHi)
-							if st.collapsed.Peek() {
-								st.collapsed.Set(false)
-							}
-							applyRatio(next)
-							ev.StopPropagation()
-						},
-						OnPointerUp:     endDrag,
-						OnPointerCancel: endDrag,
-						OnKeyDown: func(ev *ui.InputEvent) {
-							if o.Disabled {
-								return
-							}
-							curAvail := max(st.extentVal-sashSize, 0)
-							cLo, cHi := splitRatioBounds(curAvail, o)
-							cur := clampRange(ratioState.Peek(), cLo, cHi)
-							if st.collapsed.Peek() && o.Collapsible {
-								cur = 0
-							}
-							d := step
-							if ev.Mods&input.ModShift != 0 {
-								d = largeStep
-							}
-							decKey, incKey := input.KeyLeft, input.KeyRight
-							if isVert {
-								decKey, incKey = input.KeyUp, input.KeyDown
-							}
-							switch ev.Key {
-							case decKey:
-								st.collapsed.Set(false)
-								applyRatio(clampRange(cur-d, cLo, cHi))
-								ev.StopPropagation()
-							case incKey:
-								st.collapsed.Set(false)
-								applyRatio(clampRange(cur+d, cLo, cHi))
-								ev.StopPropagation()
-							case input.KeyHome:
-								st.collapsed.Set(false)
-								applyRatio(cLo)
-								ev.StopPropagation()
-							case input.KeyEnd:
-								st.collapsed.Set(false)
-								applyRatio(cHi)
-								ev.StopPropagation()
-							case input.KeyEnter:
-								if toggleCollapse() {
+						}
+
+						sash = sash.
+							FocusNode(ui.FocusNode{
+								Disabled: o.Disabled,
+								OnFocus:  func(bool) { st.focused.Set(true) },
+								OnBlur:   func() { st.focused.Set(false) },
+							}).
+							Access(ui.Access{
+								Role:        input.RoleSplitter,
+								Label:       o.Label,
+								Description: o.Description,
+								TestID:      o.TestID,
+								States:      states,
+								Actions:     actions,
+								Min:         float64(lo * 100),
+								Max:         float64(hi * 100),
+								Now:         float64(effRatio * 100),
+								Step:        float64(step * 100),
+								OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
+									if o.Disabled {
+										return false
+									}
+									curAvail := max(st.extentVal-sashSize, 0)
+									cLo, cHi := splitRatioBounds(curAvail, o)
+									cur := clampRange(ratioState.Peek(), cLo, cHi)
+									if st.collapsed.Peek() && o.Collapsible {
+										cur = 0
+									}
+									switch kind {
+									case input.AccessIncrement:
+										st.collapsed.Set(false)
+										applyRatio(clampRange(cur+step, cLo, cHi))
+										return true
+									case input.AccessDecrement:
+										st.collapsed.Set(false)
+										applyRatio(clampRange(cur-step, cLo, cHi))
+										return true
+									case input.AccessSetValue:
+										txt := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(ev.Text), "%"))
+										pct, err := strconv.ParseFloat(txt, 64)
+										if err != nil || math.IsNaN(pct) || math.IsInf(pct, 0) {
+											return false
+										}
+										st.collapsed.Set(false)
+										applyRatio(clampRange(float32(pct/100), cLo, cHi))
+										return true
+									case input.AccessExpand:
+										if o.Collapsible && st.collapsed.Peek() {
+											return toggleCollapse()
+										}
+									case input.AccessCollapse:
+										if o.Collapsible && !st.collapsed.Peek() {
+											return toggleCollapse()
+										}
+									}
+									return false
+								},
+							}).
+							Input(ui.Input{
+								Opaque: true,
+								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+									if !o.Disabled {
+										st.hovered.Set(entered)
+									}
+								},
+								OnPointerDown: func(ev *ui.InputEvent) {
+									if o.Disabled || ev.Button != 0 {
+										return
+									}
+									if ev.Clicks == 2 && o.DefaultRatio > 0 {
+										curAvail := max(st.extentVal-sashSize, 0)
+										cLo, cHi := splitRatioBounds(curAvail, o)
+										next := clampRange(o.DefaultRatio, cLo, cHi)
+										st.collapsed.Set(false)
+										applyRatio(next)
+										ev.StopPropagation()
+										return
+									}
+									ev.SetCapture()
+									st.dragging = true
+									st.dragState.Set(true)
+									if isVert {
+										st.startPos = ev.WindowY
+									} else {
+										st.startPos = ev.WindowX
+									}
+									st.startRatio = effRatio
 									ev.StopPropagation()
-								}
-							}
-						},
-					})
+								},
+								OnPointerMove: func(ev *ui.InputEvent) {
+									if !st.dragging || o.Disabled {
+										return
+									}
+									curAvail := max(st.extentVal-sashSize, 0)
+									if curAvail <= 0 {
+										return
+									}
+									pos := ev.WindowX
+									if isVert {
+										pos = ev.WindowY
+									}
+									cLo, cHi := splitRatioBounds(curAvail, o)
+									next := clampRange(st.startRatio+(pos-st.startPos)/curAvail, cLo, cHi)
+									if st.collapsed.Peek() {
+										st.collapsed.Set(false)
+									}
+									applyRatio(next)
+									ev.StopPropagation()
+								},
+								OnPointerUp:     endDrag,
+								OnPointerCancel: endDrag,
+								OnKeyDown: func(ev *ui.InputEvent) {
+									if o.Disabled {
+										return
+									}
+									curAvail := max(st.extentVal-sashSize, 0)
+									cLo, cHi := splitRatioBounds(curAvail, o)
+									cur := clampRange(ratioState.Peek(), cLo, cHi)
+									if st.collapsed.Peek() && o.Collapsible {
+										cur = 0
+									}
+									d := step
+									if ev.Mods&input.ModShift != 0 {
+										d = largeStep
+									}
+									decKey, incKey := input.KeyLeft, input.KeyRight
+									if isVert {
+										decKey, incKey = input.KeyUp, input.KeyDown
+									}
+									switch ev.Key {
+									case decKey:
+										st.collapsed.Set(false)
+										applyRatio(clampRange(cur-d, cLo, cHi))
+										ev.StopPropagation()
+									case incKey:
+										st.collapsed.Set(false)
+										applyRatio(clampRange(cur+d, cLo, cHi))
+										ev.StopPropagation()
+									case input.KeyHome:
+										st.collapsed.Set(false)
+										applyRatio(cLo)
+										ev.StopPropagation()
+									case input.KeyEnd:
+										st.collapsed.Set(false)
+										applyRatio(cHi)
+										ev.StopPropagation()
+									case input.KeyEnter:
+										if toggleCollapse() {
+											ev.StopPropagation()
+										}
+									}
+								},
+							})
 
 						if renderSash != nil {
 							renderSash(c, sash, SashState{

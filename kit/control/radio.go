@@ -29,6 +29,9 @@ type RadioGroupOpts[T any] struct {
 	TestID       string
 	DescribedBy  []*ui.Ref
 	ErrorMessage []*ui.Ref
+	// ItemKey identifies items by a stable string. It is required when T is
+	// not comparable; comparable T uses == when ItemKey is nil.
+	ItemKey      func(T) string
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
 	ItemTestID   func(T) string
@@ -41,12 +44,14 @@ type radioGroupState[T any] struct {
 	focusedIdx *ui.State[int]
 	lastActive T
 	hasLast    bool
+	comparable bool
 }
 
 // RadioGroup binds a slice of mutually exclusive options to active inside an
 // isolated ui.Scope using focus.RovingController for Arrow/Home/End navigation
-// and WAI-ARIA RoleRadioGroup / RoleRadio semantics.
-func RadioGroup[T comparable](
+// and WAI-ARIA RoleRadioGroup / RoleRadio semantics. Items of a non-comparable
+// T must supply RadioGroupOpts.ItemKey.
+func RadioGroup[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
@@ -109,8 +114,10 @@ func RadioGroup[T comparable](
 				return &radioGroupState[T]{
 					roving:     focus.NewRovingController(rovingOpts),
 					focusedIdx: ui.NewState(-1),
+					comparable: itemComparable[T]("RadioGroup", o.ItemKey != nil),
 				}
 			})
+			match := itemMatcher[T]{key: o.ItemKey, comparable: st.comparable}
 			st.roving.SetOpts(rovingOpts)
 			st.roving.Begin(len(items))
 			for i, itemVal := range items {
@@ -130,7 +137,7 @@ func RadioGroup[T comparable](
 				if o.ItemDisabled != nil && o.ItemDisabled(v) {
 					return
 				}
-				changed := active == nil || active.Peek() != v
+				changed := active == nil || !match.equal(active.Peek(), v)
 				if active != nil {
 					active.Set(v)
 				}
@@ -155,13 +162,10 @@ func RadioGroup[T comparable](
 							curVal = active.Get(c)
 						}
 						selectedIdx := -1
-						for j, cand := range items {
-							if cand == curVal {
-								selectedIdx = j
-								break
-							}
+						if active != nil {
+							selectedIdx = match.index(items, curVal)
 						}
-						if !st.hasLast || curVal != st.lastActive {
+						if !st.hasLast || !match.equal(curVal, st.lastActive) {
 							st.lastActive = curVal
 							st.hasLast = true
 							if selectedIdx >= 0 {

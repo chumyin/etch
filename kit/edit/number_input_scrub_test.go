@@ -23,14 +23,14 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
 			parts.Root.Size(ui.Px(260), ui.Px(36)).Gap(4)
-			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32)).Body(func() {
+			parts.DecrementBtn().Size(ui.Px(28), ui.Px(32)).Body(func() {
 				ui.Text(c, "-", text.Style{Size: 14})
 			})
-			parts.Input.Size(ui.Px(100), ui.Px(32))
-			parts.IncrementBtn.Size(ui.Px(28), ui.Px(32)).Body(func() {
+			parts.Input().Size(ui.Px(100), ui.Px(32))
+			parts.IncrementBtn().Size(ui.Px(28), ui.Px(32)).Body(func() {
 				ui.Text(c, "+", text.Style{Size: 14})
 			})
-			parts.ScrubHandle.Size(ui.Px(60), ui.Px(32)).Body(func() {
+			parts.ScrubHandle().Size(ui.Px(60), ui.Px(32)).Body(func() {
 				ui.Text(c, "W", text.Style{Size: 14})
 			})
 		}, edit.NumberInputOpts{
@@ -156,10 +156,10 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
 			parts.Root.Size(ui.Px(220), ui.Px(36)).Gap(4)
-			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32))
-			parts.Input.Size(ui.Px(80), ui.Px(32))
-			parts.IncrementBtn.Size(ui.Px(28), ui.Px(32))
-			parts.ScrubHandle.Size(ui.Px(50), ui.Px(32))
+			parts.DecrementBtn().Size(ui.Px(28), ui.Px(32))
+			parts.Input().Size(ui.Px(80), ui.Px(32))
+			parts.IncrementBtn().Size(ui.Px(28), ui.Px(32))
+			parts.ScrubHandle().Size(ui.Px(50), ui.Px(32))
 		}, edit.NumberInputOpts{
 			ReadOnly:   readOnly.Get(c),
 			AllowScrub: true,
@@ -203,9 +203,9 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 		edit.NumberInput(c, val2, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			parts2 = parts
 			parts.Root.Size(ui.Px(220), ui.Px(36)).Gap(4)
-			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32))
-			parts.Input.Size(ui.Px(100), ui.Px(32))
-			parts.IncrementBtn.Size(ui.Px(28), ui.Px(32))
+			parts.DecrementBtn().Size(ui.Px(28), ui.Px(32))
+			parts.Input().Size(ui.Px(100), ui.Px(32))
+			parts.IncrementBtn().Size(ui.Px(28), ui.Px(32))
 		}, edit.NumberInputOpts{AllowScrub: false})
 	}, uitest.TestViewOptions{Width: 260, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {

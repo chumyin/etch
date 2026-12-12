@@ -2,6 +2,7 @@ package collection
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
@@ -18,7 +19,7 @@ const (
 )
 
 // TableColumn describes a column definition for a headless Table.
-type TableColumn[T any] struct {
+type TableColumn struct {
 	ID        string
 	Label     string
 	Width     float32
@@ -29,36 +30,76 @@ type TableColumn[T any] struct {
 }
 
 // TableState holds reactive sort, column width, row selection, and data version
-// state for a Table.
+// state for a Table. Row selection is keyed by TableOpts.RowKey, so it follows
+// rows through sorting and filtering.
 type TableState struct {
-	SortColumn *ui.State[string]
-	SortDir    *ui.State[SortDir]
-	ColWidths  *ui.State[[]float32]
-	Selection  *focus.SelectionModel[int]
-	Version    *ui.State[uint64]
+	sortCol   *ui.State[string]
+	sortDir   *ui.State[SortDir]
+	colWidths *ui.State[[]float32]
+	selection *focus.SelectionModel[string]
+	version   *ui.State[uint64]
 
 	colWidthSigs []*ui.State[float32]
 }
 
 // NewTableState creates a reactive TableState seeded from cols and selection mode.
-func NewTableState[T any](cols []TableColumn[T], mode focus.SelectionMode) *TableState {
+func NewTableState(cols []TableColumn, mode focus.SelectionMode) *TableState {
 	widths := make([]float32, len(cols))
 	for i, col := range cols {
 		widths[i] = clampColWidth(defaultColWidth(col.Width), col)
 	}
 	return &TableState{
-		SortColumn: ui.NewState(""),
-		SortDir:    ui.NewState(SortNone),
-		ColWidths:  ui.NewState(widths),
-		Selection:  focus.NewSelectionModel[int](mode),
-		Version:    ui.NewState(uint64(0)),
+		sortCol:   ui.NewState(""),
+		sortDir:   ui.NewState(SortNone),
+		colWidths: ui.NewState(widths),
+		selection: focus.NewSelectionModel[string](mode),
+		version:   ui.NewState(uint64(0)),
 	}
+}
+
+// Selection returns the row selection, keyed by TableOpts.RowKey.
+func (s *TableState) Selection() *focus.SelectionModel[string] {
+	if s == nil {
+		return nil
+	}
+	return s.selection
+}
+
+// Sort returns the active sort column ID and direction. A non-nil c subscribes
+// the current scope to sort changes.
+func (s *TableState) Sort(c *ui.Ctx) (colID string, dir SortDir) {
+	if s == nil {
+		return "", SortNone
+	}
+	if c == nil {
+		return s.sortCol.Peek(), s.sortDir.Peek()
+	}
+	return s.sortCol.Get(c), s.sortDir.Get(c)
+}
+
+// ColWidths returns a copy of the current column widths in DIPs.
+func (s *TableState) ColWidths() []float32 {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.colWidths.Peek())
+}
+
+// Version returns the data version; a non-nil c subscribes the current scope.
+func (s *TableState) Version(c *ui.Ctx) uint64 {
+	if s == nil {
+		return 0
+	}
+	if c == nil {
+		return s.version.Peek()
+	}
+	return s.version.Get(c)
 }
 
 // BumpVersion increments Version so virtualized table rows refresh cleanly.
 func (s *TableState) BumpVersion() {
-	if s != nil && s.Version != nil {
-		s.Version.Set(s.Version.Peek() + 1)
+	if s != nil {
+		s.version.Set(s.version.Peek() + 1)
 	}
 }
 
@@ -92,28 +133,37 @@ func (s *TableState) snapshotWidths(n int) []float32 {
 	return out
 }
 
-// SetSort updates SortColumn and SortDir and bumps Version.
+// SetSort updates the sort column and direction and bumps Version.
 func (s *TableState) SetSort(colID string, dir SortDir) {
 	if s == nil {
 		return
 	}
-	if s.SortColumn != nil {
-		s.SortColumn.Set(colID)
-	}
-	if s.SortDir != nil {
-		s.SortDir.Set(dir)
-	}
+	s.sortCol.Set(colID)
+	s.sortDir.Set(dir)
 	s.BumpVersion()
 }
 
 // TableHeaderCellParts passes pre-wired header cell and resize handles to renderHeader.
-type TableHeaderCellParts[T any] struct {
+type TableHeaderCellParts struct {
 	Handle       ui.Handle
-	Column       TableColumn[T]
+	Column       TableColumn
 	ColIndex     int
 	SortDir      SortDir
 	Width        float32
 	ResizeHandle ui.Handle
+}
+
+// TableCellParts passes a pre-wired body cell handle (RoleCell, sized to the
+// column width; focusable in GridMode) and its row/column context to renderCell.
+type TableCellParts[T any] struct {
+	Handle   ui.Handle
+	Row      T
+	RowIndex int
+	RowKey   string
+	Column   TableColumn
+	ColIndex int
+	Width    float32
+	Selected bool
 }
 
 // TableRowParts exposes live row handle, data, selection, and column widths.
@@ -121,12 +171,19 @@ type TableRowParts[T any] struct {
 	Handle    ui.Handle
 	Row       T
 	RowIndex  int
+	RowKey    string
 	Selected  bool
 	ColWidths []float32
 }
 
 // TableOpts configures a headless Table or interactive Grid.
+//
+// RowKey identifies rows for selection so it survives sorting and filtering.
+// Without RowKey, string rows are keyed by value and other rows by position
+// (selection then stays with the position when rows are reordered).
+// ViewportHeight fixes the virtualized body viewport height in DIPs.
 type TableOpts[T any] struct {
+	RowKey         func(T) string
 	Scroll         *ui.ScrollState
 	RowHeight      float32
 	ViewportHeight float32
@@ -145,18 +202,28 @@ type TableOpts[T any] struct {
 	RenderRow      func(c *ui.Ctx, p TableRowParts[T], renderCells func())
 }
 
-type tableController[T any] struct {
+type tableController struct {
 	fallbackState   *TableState
+	rowIsString     bool
+	idxKeys         []string
+	keyBuf          []string
 	resizeActive    bool
 	resizeCol       int
 	resizeStartX    float32
 	resizeStartW    float32
-	anchorRow       int
-	hasAnchor       bool
 	cellRefs        []*ui.Ref
 	mountedCells    map[uint64]*ui.Ref
 	pendingFocusRow int
 	pendingFocusCol int
+}
+
+// indexKey returns the cached decimal key for row position i so position-keyed
+// selection never formats strings on the per-frame path.
+func (t *tableController) indexKey(i int) string {
+	for len(t.idxKeys) <= i {
+		t.idxKeys = append(t.idxKeys, strconv.Itoa(len(t.idxKeys)))
+	}
+	return t.idxKeys[i]
 }
 
 func defaultColWidth(w float32) float32 {
@@ -166,7 +233,7 @@ func defaultColWidth(w float32) float32 {
 	return w
 }
 
-func clampColWidth[T any](w float32, col TableColumn[T]) float32 {
+func clampColWidth(w float32, col TableColumn) float32 {
 	minW := col.MinWidth
 	if minW <= 0 {
 		minW = 32
@@ -223,10 +290,10 @@ func scrollRowIntoView(scroll *ui.ScrollState, rowIdx int, rowHeight, viewportHe
 func Table[T any](
 	c *ui.Ctx,
 	rows []T,
-	cols []TableColumn[T],
+	cols []TableColumn,
 	state *TableState,
-	renderHeader func(c *ui.Ctx, p TableHeaderCellParts[T]),
-	renderCell func(c *ui.Ctx, h ui.Handle, row T, rowIdx int, col TableColumn[T], colIdx int),
+	renderHeader func(c *ui.Ctx, p TableHeaderCellParts),
+	renderCell func(c *ui.Ctx, p TableCellParts[T]),
 	opts ...TableOpts[T],
 ) ui.Handle {
 	var o TableOpts[T]
@@ -240,7 +307,7 @@ func Table[T any](
 		role = input.RoleGrid
 	}
 	var tableStates input.AccessStates
-	if state != nil && state.Selection != nil && state.Selection.Mode() == focus.SelectionMultiple {
+	if state != nil && state.selection.Mode() == focus.SelectionMultiple {
 		tableStates |= input.AccessMultiselectable
 	}
 
@@ -257,9 +324,10 @@ func Table[T any](
 
 	root.Body(func() {
 		ui.Boundary(c, func(c *ui.Ctx) {
-			ctrl := ui.Use(c, func() *tableController[T] {
-				return &tableController[T]{
-					anchorRow:       -1,
+			ctrl := ui.Use(c, func() *tableController {
+				_, isStr := any(*new(T)).(string)
+				return &tableController{
+					rowIsString:     isStr,
 					mountedCells:    make(map[uint64]*ui.Ref, 64),
 					pendingFocusRow: -1,
 					pendingFocusCol: -1,
@@ -274,25 +342,21 @@ func Table[T any](
 				st = ctrl.fallbackState
 			}
 
-			var sortCol string
-			if st.SortColumn != nil {
-				sortCol = st.SortColumn.Get(c)
-			}
-			var sortDir SortDir
-			if st.SortDir != nil {
-				sortDir = st.SortDir.Get(c)
-			}
-			var colWidths []float32
-			if st.ColWidths != nil {
-				// Peek rather than Get so column drags update only the resized column's
-				// header and cells via per-column signals without rebuilding the table.
-				colWidths = st.ColWidths.Peek()
-			}
-			if st.Version != nil {
-				_ = st.Version.Get(c)
-			}
-			if st.Selection != nil {
-				_ = st.Selection.Version(c)
+			sortCol, sortDir := st.Sort(c)
+			// Peek rather than Get so column drags update only the resized column's
+			// header and cells via per-column signals without rebuilding the table.
+			colWidths := st.colWidths.Peek()
+			_ = st.version.Get(c)
+			sel := st.selection
+			_ = sel.Version(c)
+			rowKey := func(i int) string {
+				if o.RowKey != nil {
+					return o.RowKey(rows[i])
+				}
+				if ctrl.rowIsString {
+					return any(rows[i]).(string)
+				}
+				return ctrl.indexKey(i)
 			}
 
 			widths := make([]float32, len(cols))
@@ -305,18 +369,11 @@ func Table[T any](
 			}
 			colSigs := st.ensureColWidthSigs(len(cols), widths)
 
-			toggleSort := func(col TableColumn[T]) {
+			toggleSort := func(col TableColumn) {
 				if !col.Sortable {
 					return
 				}
-				curCol := ""
-				if st.SortColumn != nil {
-					curCol = st.SortColumn.Peek()
-				}
-				curDir := SortNone
-				if st.SortDir != nil {
-					curDir = st.SortDir.Peek()
-				}
+				curCol, curDir := st.Sort(nil)
 				nextDir := nextSortDir(curCol, curDir, col.ID)
 				nextCol := col.ID
 				if nextDir == SortNone {
@@ -415,11 +472,9 @@ func Table[T any](
 											applyColWidth := func(nw float32, ended bool) {
 												nw = clampColWidth(nw, col)
 												colSig.Set(nw)
-												if st.ColWidths != nil {
-													next := slices.Clone(st.snapshotWidths(len(cols)))
-													next[colIdx] = nw
-													st.ColWidths.Set(next)
-												}
+												next := slices.Clone(st.snapshotWidths(len(cols)))
+												next[colIdx] = nw
+												st.colWidths.Set(next)
 												if o.OnResize != nil {
 													o.OnResize(col.ID, nw)
 												}
@@ -491,7 +546,7 @@ func Table[T any](
 										}
 
 										if renderHeader != nil {
-											renderHeader(hc, TableHeaderCellParts[T]{
+											renderHeader(hc, TableHeaderCellParts{
 												Handle:       hdrH,
 												Column:       col,
 												ColIndex:     colIdx,
@@ -508,32 +563,17 @@ func Table[T any](
 
 				selectRow := func(rowIdx int, mods input.Modifiers, clicks int) {
 					row := rows[rowIdx]
-					if st.Selection != nil && st.Selection.Mode() != focus.SelectionNone {
-						switch {
-						case mods&input.ModShift != 0 && st.Selection.Mode() == focus.SelectionMultiple:
-							anc := rowIdx
-							if ctrl.hasAnchor {
-								anc = ctrl.anchorRow
-							} else {
-								ctrl.anchorRow = rowIdx
-								ctrl.hasAnchor = true
+					if mode := sel.Mode(); mode != focus.SelectionNone {
+						// Shift-range needs the full ordered key list; build it only then.
+						var ordered []string
+						if mods&input.ModShift != 0 && mode == focus.SelectionMultiple {
+							ordered = ctrl.keyBuf[:0]
+							for i := range rows {
+								ordered = append(ordered, rowKey(i))
 							}
-							lo, hi := anc, rowIdx
-							if lo > hi {
-								lo, hi = hi, lo
-							}
-							if !st.Selection.SelectIntRange(lo, hi) {
-								st.Selection.Select(rowIdx)
-							}
-						case mods&(input.ModCtrl|input.ModSuper) != 0 && st.Selection.Mode() == focus.SelectionMultiple:
-							st.Selection.Toggle(rowIdx)
-							ctrl.anchorRow = rowIdx
-							ctrl.hasAnchor = true
-						default:
-							st.Selection.Select(rowIdx)
-							ctrl.anchorRow = rowIdx
-							ctrl.hasAnchor = true
+							ctrl.keyBuf = ordered
 						}
+						sel.HandleClick(ordered, rowKey(rowIdx), mods, nil)
 					}
 					if o.OnRowClick != nil {
 						o.OnRowClick(rowIdx, row)
@@ -545,9 +585,10 @@ func Table[T any](
 
 				renderBodyRow := func(rc *ui.Ctx, rowH ui.Handle, rowIdx int) {
 					row := rows[rowIdx]
-					selected := st.Selection != nil && st.Selection.IsSelected(rowIdx)
+					key := rowKey(rowIdx)
+					selected := sel.IsSelected(key)
 					var rowStates input.AccessStates
-					if st.Selection != nil && st.Selection.Mode() != focus.SelectionNone {
+					if sel.Mode() != focus.SelectionNone {
 						rowStates |= input.AccessSelectable
 						if selected {
 							rowStates |= input.AccessSelected | input.AccessChecked
@@ -574,8 +615,8 @@ func Table[T any](
 								if kind != input.AccessPress {
 									return false
 								}
-								if st.Selection != nil {
-									st.Selection.Select(rowIdx)
+								if sel.Mode() != focus.SelectionNone {
+									sel.Select(key)
 								}
 								if o.OnRowClick != nil {
 									o.OnRowClick(rowIdx, row)
@@ -709,7 +750,16 @@ func Table[T any](
 									}
 
 									if renderCell != nil {
-										renderCell(cc, cellH, row, rowIdx, col, colIdx)
+										renderCell(cc, TableCellParts[T]{
+											Handle:   cellH,
+											Row:      row,
+											RowIndex: rowIdx,
+											RowKey:   key,
+											Column:   col,
+											ColIndex: colIdx,
+											Width:    cw,
+											Selected: selected,
+										})
 									}
 								})
 							})
@@ -720,6 +770,7 @@ func Table[T any](
 							Handle:    rowH,
 							Row:       row,
 							RowIndex:  rowIdx,
+							RowKey:    key,
 							Selected:  selected,
 							ColWidths: st.snapshotWidths(len(cols)),
 						}, renderCells)
@@ -739,7 +790,7 @@ func Table[T any](
 					})
 					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
 					if o.ViewportHeight > 0 {
-						vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+						vpH.H(ui.Px(o.ViewportHeight))
 					}
 					return
 				}

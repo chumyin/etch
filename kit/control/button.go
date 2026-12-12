@@ -1,6 +1,9 @@
-// Package control provides pure headless, accessible, composable interactive
-// primitives (buttons, toggles, radios, sliders, progress/meter, disclosures,
-// and accordions) built on L2 ui and kit/focus with zero hardcoded visual styling.
+// Package control provides headless, accessible, composable interactive
+// primitives (buttons, links, toggles, checkboxes, radios, sliders, color
+// pickers, progress/meter, form fields, disclosures, and accordions) built on
+// ui and kit/focus. Controls attach behavior and accessibility only; callers
+// own all visual styling and, through lazy *Parts slot builders, the exact
+// child hierarchy.
 package control
 
 import (
@@ -21,10 +24,15 @@ type ButtonOpts struct {
 	StopPropagation bool
 	DescribedBy     []*ui.Ref
 	OnAction        func(input.AccessActionKind)
+	// OnPress receives the activating event (primary click, middle click,
+	// Enter/Space, or a zero InputEvent for assistive-technology presses) so
+	// callers can read modifiers and the pointer button. It runs before onClick.
+	OnPress func(*ui.InputEvent)
 }
 
 // Button creates a focusable, keyboard-activated (Enter/Space), ARIA-labeled
 // button handle. Visual styling can be chained directly on the returned Handle.
+// onClick may be nil when ButtonOpts.OnPress handles activation.
 func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 	h := ui.Row(c)
 	var o ButtonOpts
@@ -53,6 +61,7 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 	} else {
 		h = h.Focusable().Disabled(o.Disabled)
 	}
+	press := o.OnPress
 	h = h.
 		Access(ui.Access{
 			Role:         role,
@@ -74,10 +83,13 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 					if o.OnAction != nil {
 						o.OnAction(kind)
 					}
+					if press != nil {
+						press(&ui.InputEvent{})
+					}
 					if onClick != nil {
 						onClick()
 					}
-					return onClick != nil || o.OnAction != nil
+					return onClick != nil || press != nil || o.OnAction != nil
 				default:
 					if o.OnAction != nil {
 						o.OnAction(kind)
@@ -91,24 +103,27 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 	if !o.Disabled {
 		h = h.Cursor(input.CursorPointer)
 	}
-	if onClick != nil {
+	if onClick != nil || press != nil {
 		h = h.
 			OnClick(func(ev *ui.InputEvent) {
 				if o.StopPropagation && ev != nil {
 					ev.StopPropagation()
 				}
 				if !o.Disabled {
-					onClick()
+					firePress(press, onClick, ev)
 				}
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
 				if !o.Disabled && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-					onClick()
+					firePress(press, onClick, ev)
 					ev.StopPropagation()
 				} else if o.StopPropagation && ev != nil {
 					ev.StopPropagation()
 				}
 			})
+		if press != nil {
+			h = h.Input(middlePressInput(press, o.Disabled))
+		}
 	} else if o.StopPropagation {
 		h = h.
 			OnClick(func(ev *ui.InputEvent) {
@@ -254,6 +269,11 @@ type LinkOpts struct {
 	Disabled     bool
 	Current      input.AccessCurrent
 	DescribedBy  []*ui.Ref
+	// OnPress receives the activating event (primary click, middle click,
+	// Enter, or a zero InputEvent for assistive-technology presses), e.g. to
+	// open in a new window on ModPrimary or middle click. It runs before
+	// onNavigate.
+	OnPress func(*ui.InputEvent)
 }
 
 // Link creates a focusable, WAI-ARIA compliant hyperlink handle (RoleLink)
@@ -264,6 +284,7 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	press := o.OnPress
 	var states input.AccessStates
 	if o.Disabled {
 		states |= input.AccessDisabled
@@ -285,8 +306,8 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 			Current:      o.Current,
 			DescribedBy:  o.DescribedBy,
 			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
-				if !o.Disabled && kind == input.AccessPress && onNavigate != nil {
-					onNavigate()
+				if !o.Disabled && kind == input.AccessPress && (onNavigate != nil || press != nil) {
+					firePress(press, onNavigate, &ui.InputEvent{})
 					return true
 				}
 				return false
@@ -295,19 +316,45 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 	if !o.Disabled {
 		h = h.Cursor(input.CursorPointer)
 	}
-	if onNavigate != nil {
+	if onNavigate != nil || press != nil {
 		h = h.
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func(ev *ui.InputEvent) {
 				if !o.Disabled {
-					onNavigate()
+					firePress(press, onNavigate, ev)
 				}
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
 				if !o.Disabled && ev.Key == input.KeyEnter {
-					onNavigate()
+					firePress(press, onNavigate, ev)
 					ev.StopPropagation()
 				}
 			})
+		if press != nil {
+			h = h.Input(middlePressInput(press, o.Disabled))
+		}
 	}
 	return h
+}
+
+func firePress(press func(*ui.InputEvent), fn func(), ev *ui.InputEvent) {
+	if press != nil {
+		press(ev)
+	}
+	if fn != nil {
+		fn()
+	}
+}
+
+// middlePressInput reports middle-button releases over the control to press;
+// ui dispatches OnClick for the primary button only.
+func middlePressInput(press func(*ui.InputEvent), disabled bool) ui.Input {
+	return ui.Input{
+		OnPointerUp: func(ev *ui.InputEvent) {
+			if disabled || ev == nil || ev.Button != input.ButtonMiddle {
+				return
+			}
+			press(ev)
+			ev.StopPropagation()
+		},
+	}
 }

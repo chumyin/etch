@@ -75,9 +75,9 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 			lastParts = parts
 			svRef = ui.UseRef(c)
 			parts.Root.Gap(8).Pos(10, 10)
-			parts.SVPlane.Ref(svRef).Size(ui.Px(200), ui.Px(100))
-			parts.HueBar.Size(ui.Px(200), ui.Px(20))
-			parts.AlphaBar.Size(ui.Px(200), ui.Px(20))
+			parts.SVPlane().Ref(svRef).Size(ui.Px(200), ui.Px(100))
+			parts.HueBar().Size(ui.Px(200), ui.Px(20))
+			parts.AlphaBar().Size(ui.Px(200), ui.Px(20))
 		}, control.ColorPickerOpts{
 			ShowAlpha: true,
 			Disabled:  disabled.Get(c),
@@ -241,9 +241,9 @@ func TestColorPickerWithoutAlpha(t *testing.T) {
 		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			partsOut = parts
 			parts.Root.Gap(6)
-			parts.SVPlane.Size(ui.Px(120), ui.Px(80))
-			parts.HueBar.Size(ui.Px(120), ui.Px(16))
-			parts.AlphaBar.Size(ui.Px(120), ui.Px(16)) // safe no-op when ShowAlpha=false
+			parts.SVPlane().Size(ui.Px(120), ui.Px(80))
+			parts.HueBar().Size(ui.Px(120), ui.Px(16))
+			parts.AlphaBar().Size(ui.Px(120), ui.Px(16)) // safe no-op when ShowAlpha=false
 		}, control.ColorPickerOpts{
 			ShowAlpha: false,
 			Label:     "Solid",
@@ -256,8 +256,8 @@ func TestColorPickerWithoutAlpha(t *testing.T) {
 	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if partsOut.AlphaBar.Key() != 0 {
-		t.Fatalf("expected zero AlphaBar handle when ShowAlpha=false, got %v", partsOut.AlphaBar.Key())
+	if partsOut.AlphaBar().Key() != 0 {
+		t.Fatalf("expected zero AlphaBar handle when ShowAlpha=false, got %v", partsOut.AlphaBar().Key())
 	}
 	tree, _ := tv.Harness().AccessTree()
 	if _, ok := findAccessByLabel(tree, "Solid alpha"); ok {

@@ -28,8 +28,8 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 			thumbRef = ui.UseRef(c)
 			lastDragging = parts.Dragging
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20)
-			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
-			parts.Thumb.Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(parts.Fraction*184, 4)
+			parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
+			parts.Thumb().Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(parts.Fraction*184, 4)
 		}, control.SliderOpts{
 			Min:         0,
 			Max:         100,
@@ -132,8 +132,8 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 			frac = parts.Fraction
 			thumbRef = ui.UseRef(c)
 			parts.Root.Size(ui.Px(24), ui.Px(100)).Pos(10, 10)
-			parts.Track.Size(ui.Px(6), ui.Px(100)).Pos(9, 0)
-			parts.Thumb.Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(4, parts.Fraction*84)
+			parts.Track().Size(ui.Px(6), ui.Px(100)).Pos(9, 0)
+			parts.Thumb().Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(4, parts.Fraction*84)
 		}, control.SliderOpts{
 			Min:         0,
 			Max:         100,
@@ -191,9 +191,9 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 			dragLow = parts.DraggingLow
 			dragHigh = parts.DraggingHigh
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(0, 0)
-			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
-			parts.LowThumb.Ref(lowRef).Size(ui.Px(14), ui.Px(14)).Pos(parts.LowFraction*186, 5)
-			parts.HighThumb.Ref(highRef).Size(ui.Px(14), ui.Px(14)).Pos(parts.HighFraction*186, 5)
+			parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
+			parts.LowThumb().Ref(lowRef).Size(ui.Px(14), ui.Px(14)).Pos(parts.LowFraction*186, 5)
+			parts.HighThumb().Ref(highRef).Size(ui.Px(14), ui.Px(14)).Pos(parts.HighFraction*186, 5)
 		}, control.RangeSliderOpts{
 			Min:         0,
 			Max:         100,
@@ -265,8 +265,8 @@ func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(28)).Pos(20, 20)
-			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 11)
-			parts.Thumb.Size(ui.Px(14), ui.Px(14)).Pos(parts.Fraction*186, 7)
+			parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 11)
+			parts.Thumb().Size(ui.Px(14), ui.Px(14)).Pos(parts.Fraction*186, 7)
 		}, control.SliderOpts{
 			Min:   0,
 			Max:   100,

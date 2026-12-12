@@ -5,10 +5,10 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/kit/control"
+	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -360,7 +360,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 				tw := max(rw, 48)
 				control.Slider(c, sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
 					parts.Root.Size(ui.Px(tw), ui.Px(22))
-					parts.Track.Float().Pos(0, 8).Size(ui.Px(tw), ui.Px(6)).
+					parts.Track().Float().Pos(0, 8).Size(ui.Px(tw), ui.Px(6)).
 						Radius(3).
 						Bg(ColTrackBg).
 						Border(ui.Stroke(1, ColHairline)).
@@ -375,7 +375,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 						thumbCol = cfg.accent
 					}
 					thumbX := parts.Fraction * max(tw-14, 0)
-					parts.Thumb.Float().Pos(thumbX, 4).Size(ui.Px(14), ui.Px(14)).Radius(7).
+					parts.Thumb().Float().Pos(thumbX, 4).Size(ui.Px(14), ui.Px(14)).Radius(7).
 						Bg(thumbCol).Border(ui.Stroke(1.5, cfg.accent))
 				}, control.SliderOpts{
 					Min:      0,

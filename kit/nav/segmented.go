@@ -17,12 +17,15 @@ type SegmentedOpts[T any] struct {
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
-	Label        string
-	Description  string
-	TestID       string
-	DescribedBy  []*ui.Ref
-	Spring       ui.SpringSpec
-	OnChange     func(T)
+	// ItemKey returns a stable identity for item. Required when T is not
+	// comparable; when set it is used instead of == for all item matching.
+	ItemKey     func(T) string
+	Label       string
+	Description string
+	TestID      string
+	DescribedBy []*ui.Ref
+	Spring      ui.SpringSpec
+	OnChange    func(T)
 }
 
 // SegmentedItemState describes the live per-item state passed to the item
@@ -35,25 +38,28 @@ type SegmentedItemState struct {
 	Count    int
 }
 
-// SegmentedParts exposes the pre-wired Root, floating spring-animated
-// Indicator handle and coordinates, active value, and RenderItems builder.
+// SegmentedParts exposes the pre-wired Root, the spring-animated indicator
+// coordinates, the active value, and lazy slot builders: Indicator builds the
+// floating indicator Box only when called, and RenderItems emits the items.
+// Call p.Indicator() before p.RenderItems(...) to paint it beneath the items.
 type SegmentedParts[T any] struct {
 	Root         ui.Handle
-	Indicator    ui.Handle
 	IndicatorX   float32
 	IndicatorY   float32
 	IndicatorW   float32
 	IndicatorH   float32
 	HasIndicator bool
 	Active       T
-	RenderItems  func(func(c *ui.Ctx, h ui.Handle, item T, st SegmentedItemState))
+
+	ctrl *segmentedCtrl[T]
 }
 
 type segmentedRect struct {
 	x, y, w, h float32
 }
 
-type segmentedCtrl[T comparable] struct {
+type segmentedCtrl[T any] struct {
+	comparable    bool
 	roving        *focus.RovingController
 	focusedIdx    *ui.State[int]
 	fallbackState *ui.State[T]
@@ -68,6 +74,44 @@ type segmentedCtrl[T comparable] struct {
 	indInit       bool
 	prevActive    T
 	hasPrevActive bool
+
+	// Latest-frame inputs, read by SegmentedParts slot methods during the build
+	// and by item event handlers between frames.
+	c          *ui.Ctx
+	items      []T
+	opts       SegmentedOpts[T]
+	eq         itemEq[T]
+	active     *ui.State[T]
+	focusedVal int
+	hasTarget  bool
+	targetW    float32
+	targetH    float32
+	indX       ui.Float
+	indY       ui.Float
+	indW       ui.Float
+	indH       ui.Float
+	ind        ui.Handle
+	indBuilt   bool
+}
+
+func (c *segmentedCtrl[T]) itemDisabled(i int) bool {
+	if i < 0 || i >= len(c.items) {
+		return true
+	}
+	return c.opts.Disabled || (c.opts.ItemDisabled != nil && c.opts.ItemDisabled(c.items[i]))
+}
+
+func (c *segmentedCtrl[T]) selectIndex(idx int) {
+	if c.itemDisabled(idx) {
+		return
+	}
+	next := c.items[idx]
+	changed := !c.eq.equal(next, c.active.Peek())
+	c.active.Set(next)
+	c.roving.SetActive(idx)
+	if changed && c.opts.OnChange != nil {
+		c.opts.OnChange(next)
+	}
 }
 
 func (c *segmentedCtrl[T]) ensureItemCap(n int) {
@@ -117,9 +161,10 @@ func (c *segmentedCtrl[T]) syncTarget() {
 
 // Segmented builds a headless WAI-ARIA segmented control (RoleRadioGroup root,
 // RoleRadio item handles with AccessChecked and AccessSegment, roving keyboard
-// navigation, and a spring-animated floating Indicator handle) inside an
-// isolated ui.Scope.
-func Segmented[T comparable](
+// navigation, and a spring-animated floating indicator built lazily via
+// SegmentedParts.Indicator) inside an isolated ui.Scope. Non-comparable T
+// requires SegmentedOpts.ItemKey.
+func Segmented[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
@@ -142,17 +187,20 @@ func Segmented[T comparable](
 	var root ui.Handle
 	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *segmentedCtrl[T] {
+			eq := itemEq[T]{key: o.ItemKey, comparable: itemComparable[T]()}
+			eq.check("Segmented", "SegmentedOpts")
 			var initVal T
 			if len(items) > 0 {
 				initVal = items[0]
 			}
 			initIdx := 0
 			if active != nil {
-				if idx := indexOfTab(items, active.Peek()); idx >= 0 {
+				if idx := eq.indexOf(items, active.Peek()); idx >= 0 {
 					initIdx = idx
 				}
 			}
 			return &segmentedCtrl[T]{
+				comparable:    eq.comparable,
 				roving:        focus.NewRovingController(rovingOpts, initIdx),
 				focusedIdx:    ui.NewState(-1),
 				fallbackState: ui.NewState(initVal),
@@ -160,6 +208,8 @@ func Segmented[T comparable](
 				curActiveIdx:  -1,
 			}
 		})
+		eq := itemEq[T]{key: o.ItemKey, comparable: ctrl.comparable}
+		eq.check("Segmented", "SegmentedOpts")
 		ctrl.roving.SetOpts(rovingOpts)
 		ctrl.ensureItemCap(len(items))
 
@@ -171,21 +221,22 @@ func Segmented[T comparable](
 		_ = ctrl.layoutGen.Get(c)
 		focusedIdx := ctrl.focusedIdx.Get(c)
 
-		activeIdx := indexOfTab(items, activeVal)
+		activeIdx := eq.indexOf(items, activeVal)
 		ctrl.curActiveIdx = activeIdx
 
-		count := len(items)
-		isItemDisabled := func(i int) bool {
-			if i < 0 || i >= count {
-				return true
-			}
-			return o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[i]))
-		}
+		ctrl.c = c
+		ctrl.items = items
+		ctrl.opts = o
+		ctrl.eq = eq
+		ctrl.active = activeState
+		ctrl.focusedVal = focusedIdx
+		ctrl.ind = ui.Handle{}
+		ctrl.indBuilt = false
 
-		if !ctrl.hasPrevActive || ctrl.prevActive != activeVal {
+		if !ctrl.hasPrevActive || !eq.equal(ctrl.prevActive, activeVal) {
 			ctrl.prevActive = activeVal
 			ctrl.hasPrevActive = true
-			if activeIdx >= 0 && !isItemDisabled(activeIdx) {
+			if activeIdx >= 0 && !ctrl.itemDisabled(activeIdx) {
 				ctrl.roving.SetActive(activeIdx)
 			}
 		}
@@ -226,7 +277,9 @@ func Segmented[T comparable](
 			indWCh = ui.Spring(c, targetW, sp)
 			indHCh = ui.Spring(c, targetH, sp)
 		}
-		indX, indY, indW, indH := indXCh.Value(), indYCh.Value(), indWCh.Value(), indHCh.Value()
+		ctrl.hasTarget = hasTarget
+		ctrl.targetW, ctrl.targetH = targetW, targetH
+		ctrl.indX, ctrl.indY, ctrl.indW, ctrl.indH = indXCh, indYCh, indWCh, indHCh
 
 		if o.Orientation == focus.Vertical {
 			root = ui.Col(c)
@@ -264,159 +317,178 @@ func Segmented[T comparable](
 			})
 
 		root.Body(func() {
-			ind := ui.Box(c).
-				Float().
-				PassThrough()
-			if hasTarget {
-				ind = ind.Pos(0, 0).Size(ui.Px(targetW), ui.Px(targetH)).
-					BindTranslate(indXCh, indYCh).
-					BindSize(indWCh, indHCh)
-			} else {
-				ind = ind.Pos(0, 0).Size(ui.Px(0), ui.Px(0)).Collapsed()
-			}
-
 			roving := ctrl.roving
-			roving.Begin(count)
-			for i := 0; i < count; i++ {
-				roving.Register(i, nil, isItemDisabled(i))
+			roving.Begin(len(items))
+			for i := range items {
+				roving.Register(i, nil, ctrl.itemDisabled(i))
 			}
 
-			selectIndex := func(idx int) {
-				if isItemDisabled(idx) {
-					return
-				}
-				next := items[idx]
-				changed := next != activeState.Peek()
-				activeState.Set(next)
-				roving.SetActive(idx)
-				if changed && o.OnChange != nil {
-					o.OnChange(next)
-				}
+			parts := SegmentedParts[T]{
+				Root:         root,
+				IndicatorX:   indXCh.Value(),
+				IndicatorY:   indYCh.Value(),
+				IndicatorW:   indWCh.Value(),
+				IndicatorH:   indHCh.Value(),
+				HasIndicator: hasTarget,
+				Active:       activeVal,
+				ctrl:         ctrl,
 			}
-
-			renderItems := func(itemRender func(c *ui.Ctx, h ui.Handle, item T, st SegmentedItemState)) {
-				if itemRender == nil {
-					return
-				}
-				for i, itemVal := range items {
-					idx := i
-					item := itemVal
-					dis := isItemDisabled(idx)
-					sel := idx == activeIdx
-					foc := idx == focusedIdx
-					lbl := resolveTabLabel(item, o.ItemLabel)
-					var testID string
-					if o.ItemTestID != nil {
-						testID = o.ItemTestID(item)
-					}
-
-					var states input.AccessStates
-					if dis {
-						states |= input.AccessDisabled
-					} else {
-						states |= input.AccessFocusable
-					}
-					states |= input.AccessSegment
-					if sel {
-						states |= input.AccessChecked
-					}
-
-					ui.Key(c, idx, func() {
-						itemRef := ui.UseRef(c)
-						h := ui.Row(c).Ref(itemRef)
-						roving.Register(idx, itemRef, dis)
-
-						h = h.
-							Focusable().
-							Disabled(dis).
-							TabIndex(roving.TabIndex(c, idx)).
-							OnFocus(func(bool) {
-								roving.SetActive(idx)
-								ctrl.focusedIdx.Set(idx)
-							}).
-							OnBlur(func() {
-								if ctrl.focusedIdx.Peek() == idx {
-									ctrl.focusedIdx.Set(-1)
-								}
-							}).
-							Access(ui.Access{
-								Role:     input.RoleRadio,
-								Label:    lbl,
-								TestID:   testID,
-								States:   states,
-								Actions:  input.ActionPress,
-								PosInSet: idx + 1,
-								SetSize:  count,
-								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
-									if !dis && kind == input.AccessPress {
-										roving.FocusItem(idx)
-										selectIndex(idx)
-										return true
-									}
-									return false
-								},
-							}).
-							OnClick(func(*ui.InputEvent) {
-								if !dis {
-									roving.FocusItem(idx)
-									selectIndex(idx)
-								}
-							}).
-							OnKeyDown(func(ev *ui.InputEvent) {
-								if o.Disabled {
-									return
-								}
-								if nxt, moved := roving.HandleKey(c, idx, ev); moved {
-									selectIndex(nxt)
-									return
-								}
-								if !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-									selectIndex(idx)
-									ev.StopPropagation()
-									return
-								}
-							}).
-							OnLayout(func(bounds, _ geom.RectF) {
-								if idx < len(ctrl.itemBounds) {
-									ctrl.itemBounds[idx] = bounds
-									ctrl.hasItemBounds[idx] = true
-									if idx == ctrl.curActiveIdx {
-										ctrl.syncTarget()
-									}
-								}
-							})
-						if !dis {
-							h = h.Cursor(input.CursorPointer)
-						}
-
-						itemRender(c, h, item, SegmentedItemState{
-							Selected: sel,
-							Focused:  foc,
-							Disabled: dis,
-							Index:    idx,
-							Count:    count,
-						})
-					})
-				}
-			}
-
 			if render != nil {
-				render(c, SegmentedParts[T]{
-					Root:         root,
-					Indicator:    ind,
-					IndicatorX:   indX,
-					IndicatorY:   indY,
-					IndicatorW:   indW,
-					IndicatorH:   indH,
-					HasIndicator: hasTarget,
-					Active:       activeVal,
-					RenderItems:  renderItems,
-				})
+				render(c, parts)
 			} else {
-				renderItems(func(c *ui.Ctx, h ui.Handle, item T, _ SegmentedItemState) {})
+				parts.RenderItems(func(*ui.Ctx, ui.Handle, T, SegmentedItemState) {})
 			}
 		})
+		// Slot builders are only valid during this build pass.
+		ctrl.c = nil
 	})
 
 	return root
+}
+
+// Indicator lazily builds the floating, pass-through indicator Box inside
+// Root, pre-wired with BindTranslate/BindSize to the spring-animated active
+// item rect (or Collapsed while no item rect is known), and returns it for
+// styling. Repeated calls in the same build return the same handle; the Box
+// is not built at all unless Indicator is called.
+func (p SegmentedParts[T]) Indicator() ui.Handle {
+	s := p.ctrl
+	if s == nil || s.c == nil {
+		return ui.Handle{}
+	}
+	if s.indBuilt {
+		return s.ind
+	}
+	s.indBuilt = true
+	c := s.c
+	ui.Key(c, "nav.segmented.indicator", func() {
+		ind := ui.Box(c).
+			Float().
+			PassThrough().
+			Pos(0, 0)
+		if s.hasTarget {
+			ind = ind.Size(ui.Px(s.targetW), ui.Px(s.targetH)).
+				BindTranslate(s.indX, s.indY).
+				BindSize(s.indW, s.indH)
+		} else {
+			ind = ind.Size(ui.Px(0), ui.Px(0)).Collapsed()
+		}
+		s.ind = ind
+	})
+	return s.ind
+}
+
+// RenderItems emits one pre-wired RoleRadio item handle per item (keyed by
+// index) and calls itemRender with it so the caller can style and fill it.
+func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, item T, st SegmentedItemState)) {
+	ctrl := p.ctrl
+	if itemRender == nil || ctrl == nil || ctrl.c == nil {
+		return
+	}
+	c := ctrl.c
+	roving := ctrl.roving
+	items := ctrl.items
+	count := len(items)
+	activeIdx := ctrl.curActiveIdx
+	focusedIdx := ctrl.focusedVal
+	for i, itemVal := range items {
+		idx := i
+		item := itemVal
+		dis := ctrl.itemDisabled(idx)
+		sel := idx == activeIdx
+		foc := idx == focusedIdx
+		lbl := resolveTabLabel(item, ctrl.opts.ItemLabel)
+		var testID string
+		if ctrl.opts.ItemTestID != nil {
+			testID = ctrl.opts.ItemTestID(item)
+		}
+
+		var states input.AccessStates
+		if dis {
+			states |= input.AccessDisabled
+		} else {
+			states |= input.AccessFocusable
+		}
+		states |= input.AccessSegment
+		if sel {
+			states |= input.AccessChecked
+		}
+
+		ui.Key(c, idx, func() {
+			itemRef := ui.UseRef(c)
+			h := ui.Row(c).Ref(itemRef)
+			roving.Register(idx, itemRef, dis)
+
+			h = h.
+				Focusable().
+				Disabled(dis).
+				TabIndex(roving.TabIndex(c, idx)).
+				OnFocus(func(bool) {
+					roving.SetActive(idx)
+					ctrl.focusedIdx.Set(idx)
+				}).
+				OnBlur(func() {
+					if ctrl.focusedIdx.Peek() == idx {
+						ctrl.focusedIdx.Set(-1)
+					}
+				}).
+				Access(ui.Access{
+					Role:     input.RoleRadio,
+					Label:    lbl,
+					TestID:   testID,
+					States:   states,
+					Actions:  input.ActionPress,
+					PosInSet: idx + 1,
+					SetSize:  count,
+					OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
+						if !dis && kind == input.AccessPress {
+							roving.FocusItem(idx)
+							ctrl.selectIndex(idx)
+							return true
+						}
+						return false
+					},
+				}).
+				OnClick(func(*ui.InputEvent) {
+					if !dis {
+						roving.FocusItem(idx)
+						ctrl.selectIndex(idx)
+					}
+				}).
+				OnKeyDown(func(ev *ui.InputEvent) {
+					if ctrl.opts.Disabled {
+						return
+					}
+					if nxt, moved := roving.HandleKey(c, idx, ev); moved {
+						ctrl.selectIndex(nxt)
+						return
+					}
+					if !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+						ctrl.selectIndex(idx)
+						ev.StopPropagation()
+						return
+					}
+				}).
+				OnLayout(func(bounds, _ geom.RectF) {
+					if idx < len(ctrl.itemBounds) {
+						ctrl.itemBounds[idx] = bounds
+						ctrl.hasItemBounds[idx] = true
+						if idx == ctrl.curActiveIdx {
+							ctrl.syncTarget()
+						}
+					}
+				})
+			if !dis {
+				h = h.Cursor(input.CursorPointer)
+			}
+
+			itemRender(c, h, item, SegmentedItemState{
+				Selected: sel,
+				Focused:  foc,
+				Disabled: dis,
+				Index:    idx,
+				Count:    count,
+			})
+		})
+	}
 }

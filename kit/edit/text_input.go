@@ -72,6 +72,174 @@ type TextInputOpts struct {
 	ReadClipboard    func() string
 	WriteClipboard   func(string)
 	Render           func(c *ui.Ctx, st TextInputRenderState)
+	// RenderContextMenu replaces the built-in edit context menu (including the
+	// native popup menu on macOS). It runs on every build of the menu scope,
+	// open or closed; see TextContextMenuParts.MenuOpts.
+	RenderContextMenu func(c *ui.Ctx, p TextContextMenuParts)
+}
+
+// TextContextMenuParts supplies a custom TextInput/TextArea context-menu
+// renderer with the menu's open state, anchor, and edit items wired to the
+// field.
+type TextContextMenuParts struct {
+	Open         *ui.State[bool]
+	IsOpen       bool
+	X, Y         float32
+	Target       *ui.Ref
+	TargetBounds geom.RectF
+	// Items holds the Cut/Copy/Paste/Select All entries; nil while closed.
+	Items      []overlay.MenuItem
+	CanCommand func(cmd string) bool
+	RunCommand func(cmd string)
+}
+
+// MenuOpts returns overlay.PopupContextMenuOpts pre-filled with the menu's
+// state, anchor, and items. Set RenderItem / RenderContainer on the result and
+// pass it to overlay.PopupContextMenu.
+func (p TextContextMenuParts) MenuOpts() overlay.PopupContextMenuOpts {
+	return overlay.PopupContextMenuOpts{
+		ContextMenuOpts: overlay.ContextMenuOpts{
+			Open:   p.Open,
+			ZOrder: 30000,
+			Label:  "Edit context menu",
+		},
+		X:            p.X,
+		Y:            p.Y,
+		Target:       p.Target,
+		TargetBounds: p.TargetBounds,
+		Items:        p.Items,
+	}
+}
+
+// macKeys selects the Mac editing conventions: Command (ModSuper) for
+// shortcuts and, with the arrows, line/document ends; Option (ModAlt) for word
+// moves; Control for the Emacs keys. Elsewhere Control is both the shortcut
+// and the word modifier.
+const macKeys = runtime.GOOS == "darwin" || runtime.GOOS == "ios"
+
+// editMods classifies an event's modifiers under one platform's conventions.
+type editMods struct {
+	primary bool // Cmd on Mac, Ctrl elsewhere: clipboard, undo, select all, doc ends
+	word    bool // Option on Mac, Ctrl elsewhere: word moves/deletes
+	line    bool // Cmd on Mac only: arrows/backspace to line ends
+	emacs   bool // bare Ctrl on Mac only: Emacs bindings
+	shift   bool
+}
+
+func editModsOf(mac bool, m input.Modifiers) editMods {
+	em := editMods{shift: m&input.ModShift != 0}
+	if mac {
+		super := m&input.ModSuper != 0
+		em.primary = super
+		em.line = super
+		em.word = m&input.ModAlt != 0 && !super
+		em.emacs = m&input.ModCtrl != 0 && m&(input.ModSuper|input.ModAlt) == 0
+		return em
+	}
+	ctrl := m&input.ModCtrl != 0
+	em.primary = ctrl
+	em.word = ctrl
+	return em
+}
+
+// handleEmacsKey applies the Mac Control-key text bindings (A/E line ends,
+// B/F/P/N moves, D/H deletes, K kill to line end).
+func handleEmacsKey(key input.Key, shift bool, buf *TextBuffer, readOnly, multiline bool) bool {
+	switch key {
+	case input.KeyA:
+		buf.MoveHome(shift)
+	case input.KeyE:
+		buf.MoveEnd(shift)
+	case input.KeyB:
+		buf.MoveLeft(shift)
+	case input.KeyF:
+		buf.MoveRight(shift)
+	case input.KeyP:
+		if multiline {
+			buf.MoveUp(shift)
+		} else {
+			buf.MoveHome(shift)
+		}
+	case input.KeyN:
+		if multiline {
+			buf.MoveDown(shift)
+		} else {
+			buf.MoveEnd(shift)
+		}
+	case input.KeyD:
+		if !readOnly {
+			buf.DeleteForward()
+		}
+	case input.KeyH:
+		if !readOnly {
+			buf.Backspace()
+		}
+	case input.KeyK:
+		if !readOnly {
+			if !buf.HasSelection() {
+				buf.MoveEnd(true)
+			}
+			if buf.HasSelection() {
+				buf.ReplaceText(nil, "")
+			} else {
+				buf.DeleteForward()
+			}
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// bufOwnership records which TextBuffer config fields a TextInput/TextArea
+// wrote into an externally supplied buffer, with the buffer's prior values, so
+// unset opts never clobber caller configuration and fields the opts stop
+// setting are restored.
+type bufOwnership struct {
+	buf                                         *TextBuffer
+	readOnly, maxLength, mask, filter, onChange bool
+	prevReadOnly                                bool
+	prevMaxLength                               int
+	prevMask                                    rune
+	prevFilter                                  func(string) string
+	prevOnChange                                func(string)
+}
+
+func ownBufField[T any](field *T, val T, set bool, owned *bool, prev *T) {
+	if set {
+		if !*owned {
+			*prev, *owned = *field, true
+		}
+		*field = val
+		return
+	}
+	if *owned {
+		*field, *owned = *prev, false
+	}
+}
+
+// applyBufferConfig writes opts-derived config into fc.buf. An internal buffer
+// mirrors opts exactly; an external one only takes the fields opts set.
+func (fc *textFieldCtrl) applyBufferConfig(external, readOnly bool, maxLen int, mask rune, setMask bool, filter func(string) string, onChange func(string)) {
+	b := fc.buf
+	if !external {
+		b.ReadOnly, b.MaxLength, b.Filter, b.OnChange = readOnly, maxLen, filter, onChange
+		if setMask {
+			b.MaskChar = mask
+		}
+		return
+	}
+	ow := &fc.owned
+	if ow.buf != b {
+		*ow = bufOwnership{buf: b}
+	}
+	ownBufField(&b.ReadOnly, true, readOnly, &ow.readOnly, &ow.prevReadOnly)
+	ownBufField(&b.MaxLength, maxLen, maxLen > 0, &ow.maxLength, &ow.prevMaxLength)
+	if setMask {
+		ownBufField(&b.MaskChar, mask, mask != 0, &ow.mask, &ow.prevMask)
+	}
+	ownBufField(&b.Filter, filter, filter != nil, &ow.filter, &ow.prevFilter)
+	ownBufField(&b.OnChange, onChange, onChange != nil, &ow.onChange, &ow.prevOnChange)
 }
 
 type dragSelectMode uint8
@@ -112,6 +280,7 @@ type textFieldCtrl struct {
 	optsInit          bool
 	lastOptsKey       textFieldOptsKey
 	onLayoutChange    func()
+	owned             bufOwnership
 }
 
 type textFieldOptsKey struct {
@@ -432,8 +601,8 @@ func execEditCommand(cmd string, buf *TextBuffer, disabled, readOnly, masked boo
 	return false
 }
 
-func (fc *textFieldCtrl) openContextMenu(c *ui.Ctx, x, y float32, canCmd func(string) bool) {
-	if runtime.GOOS == "darwin" && c != nil {
+func (fc *textFieldCtrl) openContextMenu(c *ui.Ctx, x, y float32, canCmd func(string) bool, custom bool) {
+	if !custom && runtime.GOOS == "darwin" && c != nil {
 		m := menu.NewMenu([]*menu.MenuItem{
 			{Role: menu.RoleCut, Disabled: !canCmd("cut")},
 			{Role: menu.RoleCopy, Disabled: !canCmd("copy")},
@@ -451,67 +620,81 @@ func (fc *textFieldCtrl) openContextMenu(c *ui.Ctx, x, y float32, canCmd func(st
 	}
 }
 
-func renderEditContextMenuFallback(c *ui.Ctx, fc *textFieldCtrl, fieldRef *ui.Ref, canCmd func(string) bool, runCmd func(string)) {
+func renderEditContextMenu(
+	c *ui.Ctx,
+	fc *textFieldCtrl,
+	fieldRef *ui.Ref,
+	canCmd func(string) bool,
+	runCmd func(string),
+	custom func(c *ui.Ctx, p TextContextMenuParts),
+) {
 	if fc.ctxMenuOpen == nil {
 		return
 	}
 	ui.Boundary(c, func(c *ui.Ctx) {
-		isOpen := fc.ctxMenuOpen.Get(c)
-		if !isOpen {
-			overlay.PopupContextMenu(c, fc.ctxMenuOpen, fc.ctxMenuPos[0], fc.ctxMenuPos[1], fieldRef, fc.rootBounds, nil, nil, overlay.ContextMenuOpts{ZOrder: 30000})
+		p := TextContextMenuParts{
+			Open:         fc.ctxMenuOpen,
+			IsOpen:       fc.ctxMenuOpen.Get(c),
+			X:            fc.ctxMenuPos[0],
+			Y:            fc.ctxMenuPos[1],
+			Target:       fieldRef,
+			TargetBounds: fc.rootBounds,
+			CanCommand:   canCmd,
+			RunCommand:   runCmd,
+		}
+		if p.IsOpen {
+			p.Items = overlay.EditMenuItems(canCmd, runCmd)
+		}
+		if custom != nil {
+			custom(c, p)
 			return
 		}
-		dark := c != nil && c.Env().Dark
-		bg := ui.Hex(0xFFFFFF)
-		border := ui.Hex(0xCBD5E1)
-		fg := ui.Hex(0x0F172A)
-		muted := ui.Hex(0x64748B)
-		disabledFg := ui.Hex(0x94A3B8)
-		hiBg := ui.Hex(0xE2E8F0)
-		if dark {
-			bg = ui.Hex(0x1E293B)
-			border = ui.Hex(0x334155)
-			fg = ui.Hex(0xF1F5F9)
-			muted = ui.Hex(0x94A3B8)
-			disabledFg = ui.Hex(0x64748B)
-			hiBg = ui.Hex(0x334155)
-		}
-		items := overlay.EditMenuItems(canCmd, runCmd)
-		overlay.PopupContextMenu(
-			c,
-			fc.ctxMenuOpen,
-			fc.ctxMenuPos[0],
-			fc.ctxMenuPos[1],
-			fieldRef,
-			fc.rootBounds,
-			items,
-			func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
-				row := h.MinW(ui.Px(150)).PadXY(10, 5).Radius(4).Justify(ui.AlignSpaceBetween).Gap(16)
-				if st.Highlighted && !st.Disabled {
-					row = row.Bg(hiBg)
-				}
-				labelCol := fg
-				shortCol := muted
-				if st.Disabled {
-					labelCol = disabledFg
-					shortCol = disabledFg
-				}
-				row.Body(func() {
-					ui.Text(c, it.Label, text.Style{Size: 13}).Fg(labelCol)
-					if it.Shortcut != "" {
-						ui.Text(c, it.Shortcut, text.Style{Size: 12}).Fg(shortCol)
-					}
-				})
-			},
-			overlay.ContextMenuOpts{
-				ZOrder: 30000,
-				Label:  "Edit context menu",
-				RenderContainer: func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
-					h.Bg(bg).Border(ui.Border{Width: 1, Color: border}).Radius(6).PadAll(4)
-				},
-			},
-		)
+		renderEditContextMenuDefault(c, p)
 	})
+}
+
+// renderEditContextMenuDefault is a minimal neutral menu derived from the
+// inherited foreground color (ui.EnvFg) and the environment's light/dark mode.
+func renderEditContextMenuDefault(c *ui.Ctx, p TextContextMenuParts) {
+	opts := p.MenuOpts()
+	if !p.IsOpen {
+		overlay.PopupContextMenu(c, opts)
+		return
+	}
+	dark := c.Env().Dark
+	fg := ui.Read(c, ui.EnvFg())
+	bg := ui.RGBA(1, 1, 1, 1)
+	if dark {
+		bg = ui.RGBA(0.1, 0.1, 0.1, 1)
+	}
+	if fg.IsZero() {
+		fg = ui.RGBA(0, 0, 0, 1)
+		if dark {
+			fg = ui.RGBA(1, 1, 1, 1)
+		}
+	}
+	muted, disabledFg := fg.ScaleAlpha(0.6), fg.ScaleAlpha(0.4)
+	hiBg, border := fg.ScaleAlpha(0.1), fg.ScaleAlpha(0.2)
+	opts.RenderItem = func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+		row := h.MinW(ui.Px(150)).PadXY(10, 5).Radius(4).Justify(ui.AlignSpaceBetween).Gap(16)
+		if st.Highlighted && !st.Disabled {
+			row = row.Bg(hiBg)
+		}
+		labelCol, shortCol := fg, muted
+		if st.Disabled {
+			labelCol, shortCol = disabledFg, disabledFg
+		}
+		row.Body(func() {
+			ui.Text(c, it.Label, text.Style{Size: 13}).Fg(labelCol)
+			if it.Shortcut != "" {
+				ui.Text(c, it.Shortcut, text.Style{Size: 12}).Fg(shortCol)
+			}
+		})
+	}
+	opts.RenderContainer = func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+		h.Bg(bg).Border(ui.Border{Width: 1, Color: border}).Radius(6).PadAll(4)
+	}
+	overlay.PopupContextMenu(c, opts)
 }
 
 func handleCommonEditKeyDown(
@@ -519,14 +702,18 @@ func handleCommonEditKeyDown(
 	buf *TextBuffer,
 	readOnly bool,
 	masked bool,
+	multiline bool,
+	mac bool,
 	readClip func() string,
 	writeClip func(string),
 	onCancel func(),
 ) bool {
-	cmd := ev.Mods&(input.ModSuper|input.ModCtrl) != 0
-	super := ev.Mods&input.ModSuper != 0
-	wordMod := ev.Mods&(input.ModAlt|input.ModCtrl) != 0 && !super
-	shift := ev.Mods&input.ModShift != 0
+	m := editModsOf(mac, ev.Mods)
+	if m.emacs && handleEmacsKey(ev.Key, m.shift, buf, readOnly, multiline) {
+		ev.StopPropagation()
+		return true
+	}
+	cmd, super, wordMod, shift := m.primary, m.line, m.word, m.shift
 
 	switch ev.Key {
 	case input.KeyBackspace:
@@ -649,7 +836,7 @@ func handleCommonEditKeyDown(
 			return true
 		}
 	case input.KeyY:
-		if (ev.Mods&input.ModCtrl != 0) && !readOnly {
+		if !mac && cmd && !readOnly {
 			buf.Redo()
 			ev.StopPropagation()
 			return true
@@ -804,11 +991,9 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 	}
 	buf := ctrl.buf
 	buf.Multiline = false
-	buf.ReadOnly = o.ReadOnly
-	buf.MaxLength = o.MaxLength
-	buf.MaskChar = maskChar
-	buf.Filter = o.Filter
-	buf.OnChange = o.OnChange
+	ctrl.applyBufferConfig(o.Buffer != nil, o.ReadOnly, o.MaxLength, maskChar, true, o.Filter, o.OnChange)
+	// Effective config: an external buffer may carry its own settings.
+	o.ReadOnly, o.MaxLength, maskChar = buf.ReadOnly, buf.MaxLength, buf.MaskChar
 	buf.BindState(value)
 
 	scaledStyle := o.Style
@@ -948,7 +1133,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					if !o.Disabled {
 						fieldRef.Focus(ui.FocusOpts{PreventScroll: true})
 						ctrl.resetCaretBlink(true)
-						ctrl.openContextMenu(c, ev.WindowX, ev.WindowY, canCmd)
+						ctrl.openContextMenu(c, ev.WindowX, ev.WindowY, canCmd, o.RenderContextMenu != nil)
 					}
 					ev.PreventDefault()
 					ev.StopPropagation()
@@ -990,7 +1175,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					cr := buf.CaretRect()
 					px := float32(ctrl.rootBounds.X) + buf.originX + float32(cr.X)
 					py := float32(ctrl.rootBounds.Y) + buf.originY + float32(cr.Y+cr.H)
-					ctrl.openContextMenu(c, px, py, canCmd)
+					ctrl.openContextMenu(c, px, py, canCmd, o.RenderContextMenu != nil)
 					ev.StopPropagation()
 					return
 				}
@@ -1010,7 +1195,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					}
 					return
 				case input.KeyUp:
-					if ev.Mods&input.ModSuper != 0 {
+					if editModsOf(macKeys, ev.Mods).line {
 						buf.MoveDocStart(ev.Mods&input.ModShift != 0)
 					} else {
 						buf.MoveHome(ev.Mods&input.ModShift != 0)
@@ -1020,7 +1205,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					ev.StopPropagation()
 					return
 				case input.KeyDown:
-					if ev.Mods&input.ModSuper != 0 {
+					if editModsOf(macKeys, ev.Mods).line {
 						buf.MoveDocEnd(ev.Mods&input.ModShift != 0)
 					} else {
 						buf.MoveEnd(ev.Mods&input.ModShift != 0)
@@ -1030,7 +1215,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					ev.StopPropagation()
 					return
 				}
-				if handleCommonEditKeyDown(ev, buf, o.ReadOnly, masked, readClip, writeClip, o.OnCancel) {
+				if handleCommonEditKeyDown(ev, buf, o.ReadOnly, masked, false, macKeys, readClip, writeClip, o.OnCancel) {
 					ctrl.ensureSingleLineCaretVisible()
 					syncIME()
 				}
@@ -1182,7 +1367,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					})
 				}
 			})
-			renderEditContextMenuFallback(c, ctrl, fieldRef, canCmd, runCmd)
+			renderEditContextMenu(c, ctrl, fieldRef, canCmd, runCmd, o.RenderContextMenu)
 		})
 
 	return h

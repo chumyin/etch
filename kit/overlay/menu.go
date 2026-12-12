@@ -24,18 +24,23 @@ const (
 )
 
 // MenuItem describes a single entry in a headless Menu, ContextMenu, or MenuBar.
+//
+// OnSelect runs on activation. OnSelectEvent runs alongside it and receives the
+// activating pointer/key event (modifiers, button, position); it is nil when
+// the item was activated by assistive technology or MenuRenderItemState.SelectSwatch.
 type MenuItem struct {
-	ID         string
-	Kind       MenuItemKind
-	Label      string
-	Shortcut   string
-	Disabled   bool
-	Checked    bool
-	Swatch     ui.Color
-	GroupLabel string
-	Children   []MenuItem
-	Data       any
-	OnSelect   func()
+	ID            string
+	Kind          MenuItemKind
+	Label         string
+	Shortcut      string
+	Disabled      bool
+	Checked       bool
+	Swatch        ui.Color
+	GroupLabel    string
+	Children      []MenuItem
+	Data          any
+	OnSelect      func()
+	OnSelectEvent func(*ui.InputEvent)
 }
 
 // MenuRenderItemState passes live interaction and hierarchy state to renderItem.
@@ -76,9 +81,17 @@ const (
 )
 
 // MenuOpts configures a headless Menu overlay.
+//
+// Disabled marks the trigger disabled, ignores activation, and closes an open
+// menu. OnBeforeDismiss is consulted before the menu closes (Escape, outside
+// click, trigger toggle, or item selection); returning false vetoes it. A
+// vetoed selection still runs the item's OnSelect. Menus report the richer
+// focus.DismissReason (which adds DismissSelection) rather than ui.DismissReason;
+// the shared values have identical numbering.
 type MenuOpts struct {
 	Anchor           ui.AnchorOpts
 	ZOrder           int32
+	Disabled         bool
 	CloseOnSelect    MenuCloseMode
 	NoLoop           bool
 	SubmenuSide      ui.AnchorSide
@@ -95,13 +108,16 @@ type MenuOpts struct {
 	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	OnSelect         func(MenuItem)
 	OnOpenChange     func(bool)
+	OnBeforeDismiss  func(focus.DismissReason) bool
 	OnDismiss        func(focus.DismissReason)
 }
 
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
+// Disabled suppresses opening; OnBeforeDismiss behaves as in MenuOpts.
 type ContextMenuOpts struct {
 	Open             *ui.State[bool]
 	NonFocusable     bool
+	Disabled         bool
 	ZOrder           int32
 	CloseOnSelect    MenuCloseMode
 	NoLoop           bool
@@ -121,10 +137,11 @@ type ContextMenuOpts struct {
 	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
 	// the drawn portal. Return true if handled natively; return false to fall back
 	// to the drawn menu.
-	OnNativeOpen func(x, y float32) bool
-	OnSelect     func(MenuItem)
-	OnOpenChange func(bool)
-	OnDismiss    func(focus.DismissReason)
+	OnNativeOpen    func(x, y float32) bool
+	OnSelect        func(MenuItem)
+	OnOpenChange    func(bool)
+	OnBeforeDismiss func(focus.DismissReason) bool
+	OnDismiss       func(focus.DismissReason)
 }
 
 // MenuBarSection describes one top-level menu trigger and its items inside MenuBar.
@@ -159,6 +176,7 @@ type MenuBarOpts struct {
 type menuTriggerSlot struct {
 	justDismissedOutside bool
 	suppressNextClick    bool
+	wasDisabled          bool
 	pendingFocus         int
 	trigBounds           geom.RectF
 }
@@ -174,16 +192,20 @@ type menuLevelState struct {
 	itemRefs        []*ui.Ref
 	itemBounds      []geom.RectF
 	panelRef        *ui.Ref
-	subInitialFocus int
-	hoverSubPanel   bool
 	subRect         geom.RectF
-	hasSubRect      bool
+	subInitialFocus int
 	lastPtrX        float32
 	lastPtrY        float32
-	hasLastPtr      bool
+	prevPtrX        float32
+	prevPtrY        float32
 	closePtrX       float32
 	closePtrY       float32
+	hoverSubPanel   bool
+	hasSubRect      bool
+	hasLastPtr      bool
+	hasPrevPtr      bool
 	hasClosePtr     bool
+	graceSubClose   bool
 }
 
 func newMenuLevelState(loop bool, typeaheadReset time.Duration) *menuLevelState {
@@ -224,26 +246,27 @@ type menuLevelHost struct {
 }
 
 type menuPanelCfg struct {
-	items           []MenuItem
-	zOrder          int32
-	anchorRef       *ui.Ref
-	anchor          ui.AnchorOpts
-	closeOnSelect   MenuCloseMode
-	loop            bool
-	submenuSide     ui.AnchorSide
-	typeaheadReset  time.Duration
-	label           string
-	isSubmenu       bool
-	parentItemRef   *ui.Ref
-	initialFocusDir *int
-	onSelect        func(MenuItem)
-	onCloseSelf     func(focus.DismissReason)
-	onCloseAll      func(focus.DismissReason)
-	onBarPrev       func()
-	onBarNext       func()
-	onOutsidePortal func()
-	onLayoutBounds  func(geom.RectF)
-	onPanelHover    func(bool)
+	items            []MenuItem
+	zOrder           int32
+	anchorRef        *ui.Ref
+	anchor           ui.AnchorOpts
+	closeOnSelect    MenuCloseMode
+	loop             bool
+	submenuSide      ui.AnchorSide
+	typeaheadReset   time.Duration
+	label            string
+	isSubmenu        bool
+	parentItemRef    *ui.Ref
+	initialFocusDir  *int
+	onSelect         func(MenuItem)
+	beforeDismiss    func(focus.DismissReason) bool
+	onCloseSelf      func(focus.DismissReason)
+	onCloseAll       func(focus.DismissReason)
+	onBarPrev        func()
+	onBarNext        func()
+	onOutsidePortal  func()
+	onLayoutBounds   func(geom.RectF)
+	onPanelHover     func(bool)
 	transition       ui.TransitionSpec
 	flyout           bool
 	flyoutMaterial   bool
@@ -256,6 +279,12 @@ type menuPanelCfg struct {
 	renderItem       func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
 	renderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	onMountedRef     func(*ui.Ref)
+}
+
+// allowDismiss reports whether the whole menu may close for reason r
+// (consulting the caller's OnBeforeDismiss veto hook).
+func (cfg *menuPanelCfg) allowDismiss(r focus.DismissReason) bool {
+	return cfg.beforeDismiss == nil || cfg.beforeDismiss(r)
 }
 
 func isPaletteSwatchNavigable(it MenuItem) bool {
@@ -375,7 +404,8 @@ func submenuSideOrDefault(s ui.AnchorSide) ui.AnchorSide {
 
 // Menu renders a trigger button and a headless keyboard-navigable dropdown menu
 // supporting actions, checkboxes, radio items, separators, group headers,
-// typeahead search, and nested submenus.
+// typeahead search, and nested submenus. It returns the trigger handle (style
+// it inside renderTrigger; the returned handle is for keys and composition).
 func Menu(
 	c *ui.Ctx,
 	open *ui.State[bool],
@@ -383,7 +413,7 @@ func Menu(
 	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
 	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
 	opts ...MenuOpts,
-) {
+) ui.Handle {
 	var o MenuOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -392,6 +422,7 @@ func Menu(
 	anchor := menuAnchorOrDefault(o.Anchor)
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
+	var out ui.Handle
 	ui.Boundary(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *menuTriggerSlot {
 			return &menuTriggerSlot{}
@@ -402,16 +433,29 @@ func Menu(
 		if open != nil {
 			isOpen = open.Get(c)
 		}
+		if o.Disabled && isOpen {
+			open.Set(false)
+			isOpen = false
+		}
 		if !isOpen {
 			slot.justDismissedOutside = false
 			slot.pendingFocus = 0
 		}
 
-		setOpen := func(next bool, reason focus.DismissReason) {
+		// setOpen applies an open/close transition. Trigger-driven changes pass
+		// vet=true to honor Disabled and the OnBeforeDismiss veto; panel-driven
+		// closes arrive already vetted by the panel (menuPanelCfg.allowDismiss).
+		setOpen := func(next bool, reason focus.DismissReason, vet bool) {
+			if vet && o.Disabled {
+				return
+			}
+			if open != nil && open.Peek() == next {
+				return
+			}
+			if vet && !next && o.OnBeforeDismiss != nil && !o.OnBeforeDismiss(reason) {
+				return
+			}
 			if open != nil {
-				if open.Peek() == next {
-					return
-				}
 				open.Set(next)
 			}
 			if o.OnOpenChange != nil {
@@ -426,14 +470,21 @@ func Menu(
 		if isOpen {
 			trigStates |= input.AccessExpanded
 		}
+		if o.Disabled {
+			trigStates = input.AccessDisabled
+		}
 
 		trigH := ui.Box(c).
 			Ref(trigRef).
 			OnLayout(func(b, _ geom.RectF) {
 				slot.trigBounds = b
 			}).
-			Focusable().
-			Cursor(input.CursorPointer).
+			Focusable()
+		trigH = applyDisabled(trigH, o.Disabled, &slot.wasDisabled)
+		if !o.Disabled {
+			trigH = trigH.Cursor(input.CursorPointer)
+		}
+		trigH = trigH.
 			Access(ui.Access{
 				Role:        input.RoleButton,
 				Label:       o.Label,
@@ -443,13 +494,13 @@ func Menu(
 				HasPopup:    input.PopupMenu,
 				Actions:     input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
-					if kind == input.AccessPress {
+					if kind == input.AccessPress && !o.Disabled {
 						slot.suppressNextClick = false
 						if isOpen {
-							setOpen(false, focus.DismissProgrammatic)
+							setOpen(false, focus.DismissProgrammatic, true)
 						} else {
 							slot.pendingFocus = 1
-							setOpen(true, focus.DismissProgrammatic)
+							setOpen(true, focus.DismissProgrammatic, true)
 						}
 						return true
 					}
@@ -478,27 +529,30 @@ func Menu(
 					return
 				}
 				if open != nil && open.Peek() {
-					setOpen(false, focus.DismissProgrammatic)
+					setOpen(false, focus.DismissProgrammatic, true)
 				} else {
-					setOpen(true, focus.DismissProgrammatic)
+					setOpen(true, focus.DismissProgrammatic, true)
 				}
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
+				if o.Disabled {
+					return
+				}
 				switch ev.Key {
 				case input.KeyEnter, input.KeySpace, input.KeyDown:
 					slot.suppressNextClick = false
 					slot.pendingFocus = 1
-					setOpen(true, focus.DismissProgrammatic)
+					setOpen(true, focus.DismissProgrammatic, true)
 					ev.StopPropagation()
 				case input.KeyUp:
 					slot.suppressNextClick = false
 					slot.pendingFocus = -1
-					setOpen(true, focus.DismissProgrammatic)
+					setOpen(true, focus.DismissProgrammatic, true)
 					ev.StopPropagation()
 				case input.KeyEscape:
 					if isOpen {
 						slot.suppressNextClick = false
-						setOpen(false, focus.DismissEscape)
+						setOpen(false, focus.DismissEscape, true)
 						ev.StopPropagation()
 					}
 				}
@@ -507,6 +561,7 @@ func Menu(
 		if renderTrigger != nil {
 			renderTrigger(c, trigH, isOpen)
 		}
+		out = trigH
 
 		trigAnchor, ok := trigRef.Bounds()
 		if !ok || (trigAnchor.W <= 0 && trigAnchor.H <= 0) {
@@ -532,15 +587,16 @@ func Menu(
 			flyoutAnchor:     trigAnchor,
 			flyoutHasAnchor:  true,
 			initialFocusDir:  &slot.pendingFocus,
-			onSelect:        o.OnSelect,
+			onSelect:         o.OnSelect,
+			beforeDismiss:    o.OnBeforeDismiss,
 			onCloseSelf: func(r focus.DismissReason) {
-				setOpen(false, r)
+				setOpen(false, r, false)
 				if r == focus.DismissEscape || r == focus.DismissSelection {
 					trigRef.Focus()
 				}
 			},
 			onCloseAll: func(r focus.DismissReason) {
-				setOpen(false, r)
+				setOpen(false, r, false)
 				if r == focus.DismissEscape || r == focus.DismissSelection {
 					trigRef.Focus()
 				}
@@ -557,6 +613,7 @@ func Menu(
 			},
 		})
 	})
+	return out
 }
 
 func renderMenuPanel(c *ui.Ctx, shown bool, transition ui.TransitionSpec, cfg menuPanelCfg) {
@@ -635,6 +692,8 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 			state.openSub.Set(-1)
 			state.pendingSubClose.Set(false)
 			state.hoverSubPanel = false
+			state.graceSubClose = false
+			state.hasPrevPtr = false
 			clear(state.paletteCursors)
 			if state.hasLastPtr {
 				state.closePtrX = state.lastPtrX
@@ -669,18 +728,16 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 					AnchorRef:        cfg.anchorRef,
 					Anchor:           cfg.anchor,
 					OnDismiss: func(r ui.DismissReason) {
+						// ui.DismissReason and focus.DismissReason share numbering.
+						fr := focus.DismissReason(r)
+						if !cfg.isSubmenu && !cfg.allowDismiss(fr) {
+							return
+						}
 						if r == ui.DismissOutside && cfg.onOutsidePortal != nil {
 							cfg.onOutsidePortal()
 						}
 						if cfg.onCloseSelf != nil {
-							switch r {
-							case ui.DismissEscape:
-								cfg.onCloseSelf(focus.DismissEscape)
-							case ui.DismissOutside:
-								cfg.onCloseSelf(focus.DismissOutside)
-							default:
-								cfg.onCloseSelf(focus.DismissProgrammatic)
-							}
+							cfg.onCloseSelf(fr)
 						}
 					},
 				})
@@ -827,7 +884,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		}
 	}
 
-	activateSwatch := func(itemIdx, swatchIdx int) {
+	activateSwatch := func(itemIdx, swatchIdx int, ev *ui.InputEvent) {
 		if itemIdx < 0 || itemIdx >= len(items) {
 			return
 		}
@@ -849,6 +906,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		case MenuCloseNever:
 			closeSel = false
 		}
+		closeSel = closeSel && cfg.allowDismiss(focus.DismissSelection)
 		if closeSel {
 			if host.onDismissAll != nil {
 				host.onDismissAll(focus.DismissSelection)
@@ -859,6 +917,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		if sw.OnSelect != nil {
 			sw.OnSelect()
 		}
+		if sw.OnSelectEvent != nil {
+			sw.OnSelectEvent(ev)
+		}
 		if cfg.onSelect != nil {
 			cfg.onSelect(sw)
 		}
@@ -867,7 +928,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		}
 	}
 
-	activateIdx := func(idx int) {
+	activateIdx := func(idx int, ev *ui.InputEvent) {
 		if idx < 0 || idx >= len(items) || !isMenuNavigable(items[idx]) {
 			return
 		}
@@ -875,7 +936,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		if it.Kind == MenuPalette {
 			swIdx := ensurePaletteSwatch(state, idx, it)
 			if swIdx >= 0 {
-				activateSwatch(idx, swIdx)
+				activateSwatch(idx, swIdx, ev)
 			}
 			return
 		}
@@ -891,6 +952,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		case MenuCloseNever:
 			closeSel = false
 		}
+		closeSel = closeSel && cfg.allowDismiss(focus.DismissSelection)
 		if closeSel {
 			if host.onDismissAll != nil {
 				host.onDismissAll(focus.DismissSelection)
@@ -900,6 +962,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		}
 		if it.OnSelect != nil {
 			it.OnSelect()
+		}
+		if it.OnSelectEvent != nil {
+			it.OnSelectEvent(ev)
 		}
 		if cfg.onSelect != nil {
 			cfg.onSelect(it)
@@ -955,7 +1020,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 			}
 		case input.KeyEnter, input.KeySpace:
 			if cur >= 0 {
-				activateIdx(cur)
+				activateIdx(cur, ev)
 				ev.StopPropagation()
 			}
 		case input.KeyRight:
@@ -999,7 +1064,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 				ev.StopPropagation()
 			}
 		case input.KeyEscape:
-			if host.onCloseSelf != nil {
+			if host.onCloseSelf != nil && (host.isSubmenu || cfg.allowDismiss(focus.DismissEscape)) {
 				host.onCloseSelf(focus.DismissEscape)
 			}
 			ev.StopPropagation()
@@ -1068,6 +1133,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 			},
 			OnPointerMove: func(ev *ui.InputEvent) {
 				if ev != nil {
+					if state.hasLastPtr && (state.lastPtrX != ev.WindowX || state.lastPtrY != ev.WindowY) {
+						state.prevPtrX, state.prevPtrY, state.hasPrevPtr = state.lastPtrX, state.lastPtrY, true
+					}
 					state.lastPtrX = ev.WindowX
 					state.lastPtrY = ev.WindowY
 					state.hasLastPtr = true
@@ -1091,7 +1159,11 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		openSub := state.openSub.Get(c)
 		pendClose := state.pendingSubClose.Get(c)
 		_ = state.paletteTick.Get(c)
-		ui.After(c, pendClose && openSub >= 0, 220*time.Millisecond, func() {
+		subCloseDelay := submenuCloseDelay
+		if state.graceSubClose {
+			subCloseDelay = submenuSafeTriangleDelay
+		}
+		ui.After(c, pendClose && openSub >= 0, subCloseDelay, func() {
 			if state.pendingSubClose.Peek() && !state.hoverSubPanel {
 				closeSubmenu()
 			}
@@ -1152,7 +1224,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 						}
 						switch kind {
 						case input.AccessPress:
-							activateIdx(idx)
+							activateIdx(idx, nil)
 							return true
 						case input.AccessExpand:
 							if it.Kind == MenuSubmenu {
@@ -1195,7 +1267,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 									}
 								} else if state.openSub.Peek() != -1 {
 									if !state.pendingSubClose.Peek() {
-										_ = state.hoverSubPanel || (ev != nil && state.hasLastPtr && state.hasSubRect && pointInSafeTriangle(state.lastPtrX, state.lastPtrY, ev.WindowX, ev.WindowY, state.subRect))
+										// Pointer heading toward the open submenu (inside the safe
+										// triangle) gets a longer grace before the submenu closes.
+										state.graceSubClose = headingToSubmenu(state, ev)
 										state.pendingSubClose.Set(true)
 										changed = true
 									}
@@ -1205,9 +1279,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 								}
 							},
 						}).
-						OnClick(func(*ui.InputEvent) {
+						OnClick(func(ev *ui.InputEvent) {
 							if it.Kind != MenuPalette {
-								activateIdx(idx)
+								activateIdx(idx, ev)
 							}
 						})
 				}
@@ -1220,7 +1294,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 							palIdx = ensurePaletteSwatch(state, idx, it)
 						}
 						selectSwatch = func(swIdx int) {
-							activateSwatch(idx, swIdx)
+							activateSwatch(idx, swIdx, nil)
 						}
 					}
 					cfg.renderItem(c, itemH, it, MenuRenderItemState{
@@ -1258,6 +1332,29 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 			state.roving.FocusItem(initFocusTarget)
 		}
 	})
+}
+
+const (
+	// submenuCloseDelay is the hover-intent delay before an open submenu closes
+	// when the pointer moves onto a sibling item.
+	submenuCloseDelay = 220 * time.Millisecond
+	// submenuSafeTriangleDelay is the extended grace used while the pointer is
+	// travelling inside the safe triangle toward the open submenu.
+	submenuSafeTriangleDelay = 600 * time.Millisecond
+)
+
+// headingToSubmenu reports whether the pointer event ev lies inside the safe
+// triangle spanned by the previous pointer sample and the open submenu's near
+// edge, i.e. the pointer is moving toward the submenu.
+func headingToSubmenu(state *menuLevelState, ev *ui.InputEvent) bool {
+	if ev == nil || !state.hasSubRect || state.hoverSubPanel {
+		return state.hoverSubPanel
+	}
+	ax, ay, ok := state.lastPtrX, state.lastPtrY, state.hasLastPtr
+	if ok && ax == ev.WindowX && ay == ev.WindowY {
+		ax, ay, ok = state.prevPtrX, state.prevPtrY, state.hasPrevPtr
+	}
+	return ok && pointInSafeTriangle(ax, ay, ev.WindowX, ev.WindowY, state.subRect)
 }
 
 func pointInSafeTriangle(ax, ay, px, py float32, rect geom.RectF) bool {

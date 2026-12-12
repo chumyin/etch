@@ -6,12 +6,11 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/devtools"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/kit/control"
-	kitfocus "github.com/ekesti/etch/kit/focus"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -504,7 +503,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 		Label:      title,
 		TestID:     "dev-overlay-error-card",
 		Transition: ui.TransitionSpec{Instant: true},
-		OnDismiss: func(kitfocus.DismissReason) {
+		OnDismiss: func(ui.DismissReason) {
 			o.triggerDismiss()
 		},
 	})

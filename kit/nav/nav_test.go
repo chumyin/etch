@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -375,22 +375,22 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(360), ui.Px(120)).Body(func() {
-			tb := nav.Toolbar(c, nav.ToolbarOpts{
-				Label: "Formatting",
-			}, func(tb *nav.ToolbarScope) {
+			tb := nav.Toolbar(c, func(tb *nav.ToolbarScope) {
 				rBold = ui.UseRef(c)
-				tb.Item(c, control.Button(c, func() { boldClicks++ })).Ref(rBold).Size(ui.Px(60), ui.Px(30))
+				tb.Item(control.Button(c, func() { boldClicks++ })).Ref(rBold).Size(ui.Px(60), ui.Px(30))
 
 				// Disabled button must be skipped by roving navigation.
-				tb.Item(c, control.Button(c, nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
+				tb.Item(control.Button(c, nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
 
 				rItalic = ui.UseRef(c)
-				tb.Item(c, control.Button(c, func() {})).Ref(rItalic).Size(ui.Px(60), ui.Px(30))
+				tb.Item(control.Button(c, func() {})).Ref(rItalic).Size(ui.Px(60), ui.Px(30))
 
 				tb.Separator(c).Size(ui.Px(1), ui.Px(20))
 
 				rCustom = ui.UseRef(c)
-				tb.Item(c, ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Ref(rCustom).Size(ui.Px(60), ui.Px(30))
+				tb.Item(ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Ref(rCustom).Size(ui.Px(60), ui.Px(30))
+			}, nav.ToolbarOpts{
+				Label: "Formatting",
 			}).Gap(4).PadAll(4)
 			kRoot = tb.Key()
 
@@ -481,11 +481,11 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 
 	// Vertical toolbar + horizontal separator ARIA check.
 	tvV, err := uitest.NewTestView(func(c *ui.Ctx) {
-		nav.Toolbar(c, nav.ToolbarOpts{Orientation: focus.Vertical, Label: "Tools"}, func(tb *nav.ToolbarScope) {
-			tb.Item(c, ui.Box(c)).Size(ui.Px(30), ui.Px(30))
+		nav.Toolbar(c, func(tb *nav.ToolbarScope) {
+			tb.Item(ui.Box(c)).Size(ui.Px(30), ui.Px(30))
 			tb.Separator(c).Size(ui.Px(20), ui.Px(1))
-			tb.Item(c, ui.Box(c)).Size(ui.Px(30), ui.Px(30))
-		})
+			tb.Item(ui.Box(c)).Size(ui.Px(30), ui.Px(30))
+		}, nav.ToolbarOpts{Orientation: focus.Vertical, Label: "Tools"})
 	}, uitest.TestViewOptions{Width: 100, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView vertical toolbar: %v", err)

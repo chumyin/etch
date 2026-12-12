@@ -27,7 +27,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 		rootBuilds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
 			collection.Listbox(c, active, items,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
 					itemKeys[st.Index] = h.Key()
 					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
@@ -42,7 +42,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 			).Size(ui.Px(150), ui.Hug)
 
 			collection.Listbox(c, nil, items,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
 					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
 					})
@@ -167,7 +167,8 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			h := collection.Select(c, val, items,
-				func(c *ui.Ctx, h ui.Handle, cur string, hasVal bool, open bool) {
+				func(c *ui.Ctx, p collection.SelectTriggerParts[string]) {
+					h, cur, hasVal := p.Handle, p.Value, p.HasValue
 					h.Pos(20, 20).Size(ui.Px(140), ui.Px(32)).Body(func() {
 						lbl := "Pick..."
 						if hasVal {
@@ -176,7 +177,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 						ui.Text(c, lbl, text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
 					h.Size(ui.Px(140), ui.Px(26)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
 					})
@@ -279,10 +280,10 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(220)).Body(func() {
 			collection.Select(c, val, items,
-				func(c *ui.Ctx, h ui.Handle, cur string, _ bool, isOpen bool) {
-					h.Pos(10, 10).Size(ui.Px(140), ui.Px(30)).Bg(ui.Hex(0xe2e8f0))
+				func(c *ui.Ctx, p collection.SelectTriggerParts[string]) {
+					p.Handle.Pos(10, 10).Size(ui.Px(140), ui.Px(30)).Bg(ui.Hex(0xe2e8f0))
 				},
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
 					h.Size(ui.Px(140), ui.Px(24)).Bg(ui.Hex(0xffffff))
 				},
 				collection.SelectOpts[string]{Label: "Greek"},

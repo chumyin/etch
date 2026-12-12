@@ -8,12 +8,16 @@ import (
 // FormFieldOpts configures a headless FormField coordinator linking Label,
 // Control, Description, and Error nodes with A11y relationships and focus forwarding.
 type FormFieldOpts struct {
-	Label       string
+	// Label is the field's accessible name, exposed on the field root
+	// (RoleGroup). When empty, the Label() slot's subtree is linked to the bound
+	// control through DescribedBy so assistive technology still reads it.
+	Label string
+	// Description and Error enable the Description() / Error() slots; a
+	// non-empty Error also marks the bound control invalid.
 	Description string
 	Error       string
 	Required    bool
 	Disabled    bool
-	ReadOnly    bool
 	Invalid     bool
 	TestID      string
 	NoLiveError bool // disables c.Alert announcements on non-empty Error transitions
@@ -26,6 +30,7 @@ type FormFieldParts struct {
 	Label          func() ui.Handle
 	Description    func() ui.Handle
 	Error          func() ui.Handle
+	LabelRef       *ui.Ref
 	DescRef        *ui.Ref
 	ErrorRef       *ui.Ref
 	ControlRef     *ui.Ref
@@ -38,6 +43,7 @@ type FormFieldParts struct {
 }
 
 type formFieldCtrl struct {
+	labelRef   *ui.Ref
 	controlRef *ui.Ref
 	descRef    *ui.Ref
 	errorRef   *ui.Ref
@@ -49,7 +55,8 @@ type formFieldCtrl struct {
 // container: clicking Label focuses the bound control, Description links via
 // DescribedBy, Error links via ErrorMessage + AccessInvalid, and error transitions
 // emit alerts unless NoLiveError is set. Call p.Label(), p.BindControl(...),
-// p.Description(), and p.Error() in the desired layout order.
+// p.Description(), and p.Error() in the desired layout order; call p.Label()
+// before p.BindControl(...) so the label link is wired when Opts.Label is empty.
 func FormField(
 	c *ui.Ctx,
 	render func(c *ui.Ctx, p FormFieldParts),
@@ -68,6 +75,7 @@ func FormField(
 	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *formFieldCtrl {
 			return &formFieldCtrl{
+				labelRef:   ui.NewRef(),
 				controlRef: ui.NewRef(),
 				descRef:    ui.NewRef(),
 				errorRef:   ui.NewRef(),
@@ -86,9 +94,21 @@ func FormField(
 		}
 
 		root = ui.Col(c).Disabled(o.Disabled)
-		if o.TestID != "" {
+		if o.Label != "" {
+			var states input.AccessStates
+			if o.Disabled {
+				states |= input.AccessDisabled
+			}
+			root = root.Access(ui.Access{
+				Role:   input.RoleGroup,
+				Label:  o.Label,
+				TestID: o.TestID,
+				States: states,
+			})
+		} else if o.TestID != "" {
 			root = root.TestID(o.TestID)
 		}
+		labelBuilt := false
 
 		var descRef *ui.Ref
 		if hasDesc {
@@ -103,7 +123,9 @@ func FormField(
 			parts := FormFieldParts{
 				Root: root,
 				Label: func() ui.Handle {
+					labelBuilt = true
 					lblH := ui.Row(c).
+						Ref(ctrl.labelRef).
 						OnClick(func(*ui.InputEvent) {
 							if !o.Disabled {
 								ctrl.controlRef.Focus()
@@ -139,6 +161,7 @@ func FormField(
 					})
 					return errH
 				},
+				LabelRef:       ctrl.labelRef,
 				DescRef:        descRef,
 				ErrorRef:       errRef,
 				ControlRef:     ctrl.controlRef,
@@ -149,6 +172,9 @@ func FormField(
 				Disabled:       o.Disabled,
 				BindControl: func(h ui.Handle) ui.Handle {
 					h = h.Ref(ctrl.controlRef)
+					if o.Label == "" && labelBuilt {
+						h = h.AddDescribedBy(ctrl.labelRef)
+					}
 					if hasDesc {
 						h = h.AddDescribedBy(ctrl.descRef)
 					}

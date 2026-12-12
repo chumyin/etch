@@ -1,7 +1,6 @@
-// Package edit provides pure headless text-editing primitives and components
-// (`TextBuffer`, `TextInput`, `TextArea`, `NumberInput`) built on Etch's L1/L2
-// text shaping, UTF-16 IME, pointer capture, and accessibility pipelines with
-// zero hardcoded visual styling.
+// Package edit provides headless text-editing primitives and components
+// (TextBuffer, TextInput, TextArea, NumberInput) built on Etch's text shaping,
+// UTF-16 IME, pointer capture, and accessibility pipelines.
 package edit
 
 import (

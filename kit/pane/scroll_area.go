@@ -34,8 +34,12 @@ type ScrollbarParts struct {
 }
 
 // ScrollbarStyle configures built-in overlay scrollbar styling, hover-fading,
-// and optional gutter reservation when RenderVBar/RenderHBar are omitted.
+// and optional gutter reservation. The built-in styled renderer is used for an
+// axis only when Enabled is set and the matching RenderVBar/RenderHBar is nil;
+// AutoHide, IdleDelay, FadeDuration, ReserveGutter, and EndInset also apply to
+// custom renderers.
 type ScrollbarStyle struct {
+	// Enabled opts into the built-in styled scrollbar renderer.
 	Enabled        bool
 	ThumbColor     ui.Color
 	HoverColor     ui.Color
@@ -165,7 +169,7 @@ func ScrollArea(
 	}
 	renderV := o.RenderVBar
 	renderH := o.RenderHBar
-	if o.Scrollbar != (ScrollbarStyle{}) {
+	if o.Scrollbar.Enabled {
 		defRender := defaultScrollbarRenderer(o.Scrollbar, isRTL, c.Env().Dark)
 		if renderV == nil && axes&ui.ScrollVertical != 0 {
 			renderV = defRender

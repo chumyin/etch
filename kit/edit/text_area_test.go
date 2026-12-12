@@ -100,7 +100,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 		t.Fatalf("after Enter+Tab+text, val = %q, want %q", val.Peek(), want)
 	}
 
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: primaryMod()})
 	if submitted != want {
 		t.Fatalf("Cmd+Enter OnSubmit = %q, want %q", submitted, want)
 	}
@@ -145,10 +145,10 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	}
 
 	// PageDown from start scrolls viewport to keep bottom lines visible.
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyPageDown})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyPageDown})
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd, Mods: primaryMod()})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy := sc.Offset()
 	if sy <= 0 {

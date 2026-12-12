@@ -1,5 +1,3 @@
-// Package nav provides pure headless L3 navigation components (Tabs, Toolbar,
-// sys/input APIs with zero style lock-in and full WAI-ARIA accessibility.
 package nav
 
 import (
@@ -29,12 +27,15 @@ type TabsOpts[T any] struct {
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
-	KeepMounted  bool
-	Transition   ui.TransitionSpec
-	Label        string
-	Description  string
-	TestID       string
-	OnChange     func(T)
+	// ItemKey returns a stable identity for item. Required when T is not
+	// comparable; when set it is used instead of == for all item matching.
+	ItemKey     func(T) string
+	KeepMounted bool
+	Transition  ui.TransitionSpec
+	Label       string
+	Description string
+	TestID      string
+	OnChange    func(T)
 }
 
 // TabPanelState describes the visibility and ChannelBank-driven transition
@@ -56,7 +57,8 @@ type TabState struct {
 	Count    int
 }
 
-type tabsController[T comparable] struct {
+type tabsController[T any] struct {
+	comparable    bool
 	roving        *focus.RovingController
 	ta            focus.Typeahead
 	focusedIdx    *ui.State[int]
@@ -67,8 +69,9 @@ type tabsController[T comparable] struct {
 }
 
 // TabsAPI provides composable TabList and Panel builders inside a Tabs scope.
-type TabsAPI[T comparable] struct {
+type TabsAPI[T any] struct {
 	ctrl       *tabsController[T]
+	eq         itemEq[T]
 	active     *ui.State[T]
 	activeVal  T
 	activeIdx  int
@@ -84,7 +87,7 @@ func (a TabsAPI[T]) Active() T {
 
 // Tabs binds a slice of tab items to active inside an isolated ui.Scope so
 // switching tabs rebuilds only the Tabs subtree without rebuilding its parent.
-func Tabs[T comparable](
+func Tabs[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
@@ -108,6 +111,8 @@ func Tabs[T comparable](
 		}
 
 		ctrl := ui.Use(c, func() *tabsController[T] {
+			eq := itemEq[T]{key: o.ItemKey, comparable: itemComparable[T]()}
+			eq.check("Tabs", "TabsOpts")
 			var initVal T
 			if len(items) > 0 {
 				initVal = items[0]
@@ -115,26 +120,29 @@ func Tabs[T comparable](
 			initIdx := 0
 			if active != nil {
 				cur := active.Peek()
-				if idx := indexOfTab(items, cur); idx >= 0 {
+				if idx := eq.indexOf(items, cur); idx >= 0 {
 					initIdx = idx
 				}
 			}
 			return &tabsController[T]{
+				comparable:    eq.comparable,
 				roving:        focus.NewRovingController(rovingOpts, initIdx),
 				focusedIdx:    ui.NewState(-1),
 				fallbackState: ui.NewState(initVal),
 			}
 		})
 		ctrl.roving.SetOpts(rovingOpts)
+		eq := itemEq[T]{key: o.ItemKey, comparable: ctrl.comparable}
+		eq.check("Tabs", "TabsOpts")
 
 		activeState := active
 		if activeState == nil {
 			activeState = ctrl.fallbackState
 		}
 		activeVal := activeState.Get(c)
-		activeIdx := indexOfTab(items, activeVal)
+		activeIdx := eq.indexOf(items, activeVal)
 
-		if !ctrl.hasPrevActive || ctrl.prevActive != activeVal {
+		if !ctrl.hasPrevActive || !eq.equal(ctrl.prevActive, activeVal) {
 			ctrl.prevActive = activeVal
 			ctrl.hasPrevActive = true
 			if activeIdx >= 0 {
@@ -153,6 +161,7 @@ func Tabs[T comparable](
 
 		api := TabsAPI[T]{
 			ctrl:       ctrl,
+			eq:         eq,
 			active:     activeState,
 			activeVal:  activeVal,
 			activeIdx:  activeIdx,
@@ -238,7 +247,7 @@ func (a TabsAPI[T]) TabList(
 					return
 				}
 				next := a.items[idx]
-				changed := next != a.active.Peek()
+				changed := !a.eq.equal(next, a.active.Peek())
 				a.active.Set(next)
 				if changed && a.opts.OnChange != nil {
 					a.opts.OnChange(next)
@@ -358,7 +367,7 @@ func (a TabsAPI[T]) TabList(
 // Panel renders the tab panel for item inside an isolated ui.Boundary with
 // optional ChannelBank-driven enter/exit transitions or KeepMounted collapsing.
 func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, st TabPanelState)) {
-	idx := indexOfTab(a.items, item)
+	idx := a.eq.indexOf(a.items, item)
 	if idx < 0 {
 		return
 	}
@@ -397,15 +406,6 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 			})
 		})
 	})
-}
-
-func indexOfTab[T comparable](items []T, target T) int {
-	for i := range items {
-		if items[i] == target {
-			return i
-		}
-	}
-	return -1
 }
 
 func resolveTabLabel[T any](item T, fn func(T) string) string {

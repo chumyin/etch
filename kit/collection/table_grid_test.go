@@ -20,7 +20,7 @@ type tableRow struct {
 
 func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	t.Parallel()
-	cols := []collection.TableColumn[tableRow]{
+	cols := []collection.TableColumn{
 		{ID: "name", Label: "Name", Width: 120, MinWidth: 60, MaxWidth: 220, Sortable: true, Resizable: true},
 		{ID: "score", Label: "Score", Width: 80, Sortable: true},
 	}
@@ -37,13 +37,14 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Table(c, rows, cols, st,
-				func(c *ui.Ctx, p collection.TableHeaderCellParts[tableRow]) {
+				func(c *ui.Ctx, p collection.TableHeaderCellParts) {
 					p.Handle.Size(ui.Fill, ui.Px(28)).Body(func() {
 						ui.Text(c, p.Column.Label, text.Style{Size: 13})
 					})
 					p.ResizeHandle.Bg(ui.Hex(0xCBD5E1))
 				},
-				func(c *ui.Ctx, h ui.Handle, row tableRow, rowIdx int, col collection.TableColumn[tableRow], colIdx int) {
+				func(c *ui.Ctx, p collection.TableCellParts[tableRow]) {
+					h, row, colIdx := p.Handle, p.Row, p.ColIndex
 					txt := row.Name
 					if colIdx == 1 {
 						txt = fmt.Sprintf("%d", row.Score)
@@ -96,8 +97,8 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 14, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
-	if st.SortColumn.Peek() != "name" || st.SortDir.Peek() != collection.SortAsc {
-		t.Fatalf("after 1st click sort=%q dir=%d", st.SortColumn.Peek(), st.SortDir.Peek())
+	if col, dir := st.Sort(nil); col != "name" || dir != collection.SortAsc {
+		t.Fatalf("after 1st click sort=%q dir=%d", col, dir)
 	}
 	tree, _ = tv.Harness().AccessTree()
 	for _, n := range tree.Nodes {
@@ -109,8 +110,8 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 14, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
-	if st.SortDir.Peek() != collection.SortDesc {
-		t.Fatalf("after 2nd click sort dir=%d, want SortDesc", st.SortDir.Peek())
+	if _, dir := st.Sort(nil); dir != collection.SortDesc {
+		t.Fatalf("after 2nd click sort dir=%d, want SortDesc", dir)
 	}
 	tree, _ = tv.Harness().AccessTree()
 	for _, n := range tree.Nodes {
@@ -125,7 +126,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 157, Y: 14})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 157, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
-	widths := st.ColWidths.Peek()
+	widths := st.ColWidths()
 	if widths[0] != 160 {
 		t.Fatalf("after resize drag col0 width = %v, want 160", widths[0])
 	}
@@ -138,9 +139,9 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 96, Mods: input.ModShift, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 96})
 	tv.StepFrame(16 * time.Millisecond)
-	selItems := st.Selection.Items()
-	if len(selItems) != 3 || selItems[0] != 0 || selItems[2] != 2 {
-		t.Fatalf("expected multi-selection [0 1 2], got %v", selItems)
+	selItems := st.Selection().Items()
+	if len(selItems) != 3 || selItems[0] != "0" || selItems[2] != "2" {
+		t.Fatalf("expected position-keyed multi-selection [0 1 2], got %v", selItems)
 	}
 	if len(sortEvents) != 2 || len(clickedRows) < 2 {
 		t.Fatalf("expected sortEvents=%v clickedRows=%v", sortEvents, clickedRows)
@@ -149,7 +150,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 
 func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	t.Parallel()
-	cols := []collection.TableColumn[tableRow]{
+	cols := []collection.TableColumn{
 		{ID: "a", Label: "A", Width: 80},
 		{ID: "b", Label: "B", Width: 80},
 		{ID: "c", Label: "C", Width: 80},
@@ -163,12 +164,13 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Table(c, rows, cols, nil,
-				func(c *ui.Ctx, p collection.TableHeaderCellParts[tableRow]) {
+				func(c *ui.Ctx, p collection.TableHeaderCellParts) {
 					p.Handle.Size(ui.Fill, ui.Px(24)).Body(func() {
 						ui.Text(c, p.Column.Label, text.Style{Size: 12})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, row tableRow, rowIdx int, col collection.TableColumn[tableRow], colIdx int) {
+				func(c *ui.Ctx, p collection.TableCellParts[tableRow]) {
+					h, rowIdx, col, colIdx := p.Handle, p.RowIndex, p.Column, p.ColIndex
 					cellKeys[rowIdx][colIdx] = h.Key()
 					h.Size(ui.Px(col.Width), ui.Px(24)).Body(func() {
 						ui.Text(c, fmt.Sprintf("%d:%d", rowIdx, colIdx), text.Style{Size: 12})

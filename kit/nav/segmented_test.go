@@ -7,10 +7,10 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -33,9 +33,13 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 			h := nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 				segBuilds++
 				lastParts = parts
-				indKey = parts.Indicator.Key()
 				parts.Root.PadAll(4).Gap(6)
-				parts.Indicator.Bg(ui.Hex(0x3366FF)).Radius(6)
+				ind := parts.Indicator()
+				if again := parts.Indicator(); again.Key() != ind.Key() {
+					t.Errorf("Indicator() not idempotent within a build: %d vs %d", ind.Key(), again.Key())
+				}
+				indKey = ind.Key()
+				ind.Bg(ui.Hex(0x3366FF)).Radius(6)
 				parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
 					itemRefs[st.Index] = ui.UseRef(c)
 					ih.Ref(itemRefs[st.Index])

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -16,7 +15,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	t.Parallel()
 	open := ui.NewState(false)
 	bgClicks := 0
-	var reasons []focus.DismissReason
+	var reasons []ui.DismissReason
 	var trigKey, btn1Key, btn2Key ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -35,7 +34,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 			}, overlay.DialogOpts{
 				Label:       "Confirm",
 				Description: "Proceed with action?",
-				OnDismiss: func(r focus.DismissReason) {
+				OnDismiss: func(r ui.DismissReason) {
 					reasons = append(reasons, r)
 				},
 			})
@@ -96,7 +95,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	if open.Peek() || bgClicks != 0 {
 		t.Fatalf("open=%v bgClicks=%d, want false, 0", open.Peek(), bgClicks)
 	}
-	if len(reasons) == 0 || reasons[len(reasons)-1] != focus.DismissOutside {
+	if len(reasons) == 0 || reasons[len(reasons)-1] != ui.DismissOutside {
 		t.Fatalf("reasons=%v, want DismissOutside", reasons)
 	}
 	// Focus restored to trigKey and Presence settled to 1 layer / 0 tracks.
@@ -109,7 +108,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	tv.Settle(30)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(30)
-	if open.Peek() || reasons[len(reasons)-1] != focus.DismissEscape {
+	if open.Peek() || reasons[len(reasons)-1] != ui.DismissEscape {
 		t.Fatalf("expected Escape dismissal, open=%v reasons=%v", open.Peek(), reasons)
 	}
 }
@@ -259,7 +258,7 @@ func TestModalDialogStopsEscapeBubbleToRoot(t *testing.T) {
 				})
 			}, overlay.DialogOpts{
 				Label: "Modal",
-				OnDismiss: func(focus.DismissReason) {
+				OnDismiss: func(ui.DismissReason) {
 					dismissed++
 				},
 			})

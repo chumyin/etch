@@ -19,7 +19,8 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
-				func(c *ui.Ctx, h ui.Handle, item overlay.ToastItem, _ overlay.OverlayState, dismiss func()) {
+				func(c *ui.Ctx, p overlay.ToastParts) {
+					h, item, dismiss := p.Handle, p.Item, p.Dismiss
 					h.Size(ui.Px(180), ui.Px(40)).Body(func() {
 						ui.Text(c, item.Spec.Title, text.Style{Size: 13})
 					})
@@ -99,7 +100,8 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
-				func(c *ui.Ctx, h ui.Handle, item overlay.ToastItem, _ overlay.OverlayState, dismiss func()) {
+				func(c *ui.Ctx, p overlay.ToastParts) {
+					h, item, dismiss := p.Handle, p.Item, p.Dismiss
 					h.Size(ui.Hug, ui.Hug).Body(func() {
 						if item.ID == firstToastID {
 							dismissFn = dismiss

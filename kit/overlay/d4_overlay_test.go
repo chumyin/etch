@@ -143,7 +143,8 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 			)
 
 			overlay.Toaster(c, store,
-				func(c *ui.Ctx, h ui.Handle, _ overlay.ToastItem, _ overlay.OverlayState, dismiss func()) {
+				func(c *ui.Ctx, p overlay.ToastParts) {
+					h, dismiss := p.Handle, p.Dismiss
 					h.TestID("toast-card").Size(ui.Px(180), ui.Px(40)).Body(func() {
 						ui.Row(c).TestID("toast-dismiss").Focusable().Size(ui.Px(60), ui.Px(24)).OnClick(func(*ui.InputEvent) {
 							dismissClicks++

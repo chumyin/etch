@@ -12,19 +12,99 @@ import (
 type contextMenuSlot struct {
 	open         *ui.State[bool]
 	posX, posY   *ui.State[float32]
+	targetRef    *ui.Ref
+	o            ContextMenuOpts
+	ctrlClick    bool
 	targetBounds geom.RectF
 	pendingFocus int
 }
 
+func (s *contextMenuSlot) openState() *ui.State[bool] {
+	if s.o.Open != nil {
+		return s.o.Open
+	}
+	return s.open
+}
+
+func (s *contextMenuSlot) setOpen(next bool) {
+	openState := s.openState()
+	if openState.Peek() == next {
+		return
+	}
+	openState.Set(next)
+	if s.o.OnOpenChange != nil {
+		s.o.OnOpenChange(next)
+	}
+}
+
+func (s *contextMenuSlot) openAt(x, y float32, focusFirst bool) {
+	if s.o.Disabled {
+		return
+	}
+	if s.o.OnNativeOpen != nil && s.o.OnNativeOpen(x, y) {
+		return
+	}
+	s.posX.Set(x)
+	s.posY.Set(y)
+	if focusFirst {
+		s.pendingFocus = 1
+	} else {
+		s.pendingFocus = 0
+	}
+	if !s.openState().Peek() {
+		s.setOpen(true)
+	}
+}
+
+func (s *contextMenuSlot) onLayout(bounds, _ geom.RectF) { s.targetBounds = bounds }
+
+func (s *contextMenuSlot) onPointerDown(ev *ui.InputEvent) {
+	secondary := ev.Button == input.ButtonSecondary || (s.ctrlClick && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
+	if secondary {
+		s.openAt(ev.WindowX, ev.WindowY, false)
+		ev.PreventDefault()
+		ev.StopPropagation()
+	}
+}
+
+func (s *contextMenuSlot) onKeyDown(ev *ui.InputEvent) {
+	if ev.Key == input.KeyContextMenu || (ev.Key == input.KeyF10 && ev.Mods&input.ModShift != 0) {
+		s.openAt(float32(s.targetBounds.X), float32(s.targetBounds.Y+s.targetBounds.H), true)
+		ev.StopPropagation()
+	}
+}
+
+func useContextMenuSlot(c *ui.Ctx, o ContextMenuOpts) *contextMenuSlot {
+	slot := ui.Use(c, func() *contextMenuSlot {
+		return &contextMenuSlot{
+			open: ui.NewState(false),
+			posX: ui.NewState(float32(0)),
+			posY: ui.NewState(float32(0)),
+		}
+	})
+	slot.targetRef = ui.UseRef(c)
+	slot.o = o
+	ctrlClick := runtime.GOOS == "darwin"
+	switch o.CtrlClick {
+	case CtrlClickEnable:
+		ctrlClick = true
+	case CtrlClickDisable:
+		ctrlClick = false
+	}
+	slot.ctrlClick = ctrlClick
+	return slot
+}
+
 // ContextMenu wraps a target region and opens a positioned menu on secondary
 // pointer click (button 2 or optional Ctrl+click) and KeyContextMenu / Shift+F10.
+// It returns the target handle (style it inside renderTarget).
 func ContextMenu(
 	c *ui.Ctx,
 	items []MenuItem,
 	renderTarget func(c *ui.Ctx, h ui.Handle),
 	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
 	opts ...ContextMenuOpts,
-) {
+) ui.Handle {
 	var o ContextMenuOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -32,75 +112,37 @@ func ContextMenu(
 	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
+	var out ui.Handle
 	ui.Boundary(c, func(c *ui.Ctx) {
-		ctrlClick := runtime.GOOS == "darwin"
-		switch o.CtrlClick {
-		case CtrlClickEnable:
-			ctrlClick = true
-		case CtrlClickDisable:
-			ctrlClick = false
-		}
-
-		slot := ui.Use(c, func() *contextMenuSlot {
-			return &contextMenuSlot{
-				open: ui.NewState(false),
-				posX: ui.NewState(float32(0)),
-				posY: ui.NewState(float32(0)),
-			}
-		})
-		targetRef := ui.UseRef(c)
-		openState := slot.open
-		if o.Open != nil {
-			openState = o.Open
-		}
-
+		slot := useContextMenuSlot(c, o)
+		openState := slot.openState()
 		isOpen := openState.Get(c)
 		px := slot.posX.Get(c)
 		py := slot.posY.Get(c)
-
-		setOpen := func(next bool) {
-			if openState.Peek() == next {
-				return
-			}
-			openState.Set(next)
-			if o.OnOpenChange != nil {
-				o.OnOpenChange(next)
-			}
+		if o.Disabled && isOpen {
+			openState.Set(false)
+			isOpen = false
 		}
 
-		openAt := func(x, y float32, focusFirst bool) {
-			if o.OnNativeOpen != nil && o.OnNativeOpen(x, y) {
-				return
-			}
-			slot.posX.Set(x)
-			slot.posY.Set(y)
-			if focusFirst {
-				slot.pendingFocus = 1
-			} else {
-				slot.pendingFocus = 0
-			}
-			if !openState.Peek() {
-				setOpen(true)
-			}
-		}
-
-		targetH := ui.Box(c).Ref(targetRef)
+		targetH := ui.Box(c).Ref(slot.targetRef)
 		if !o.NonFocusable {
 			targetH = targetH.Focusable()
 		}
+		var actions input.AccessActions
+		if !o.Disabled {
+			actions = input.ActionShowMenu
+		}
 		targetH = targetH.
-			OnLayout(func(bounds, _ geom.RectF) {
-				slot.targetBounds = bounds
-			}).
+			OnLayout(slot.onLayout).
 			Access(ui.Access{
 				Role:        input.RoleGroup,
 				Label:       o.Label,
 				Description: o.Description,
 				TestID:      o.TestID,
-				Actions:     input.ActionShowMenu,
+				Actions:     actions,
 				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
-					if kind == input.AccessShowMenu {
-						openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
+					if kind == input.AccessShowMenu && !o.Disabled {
+						slot.openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
 						return true
 					}
 					return false
@@ -109,21 +151,10 @@ func ContextMenu(
 		if renderTarget != nil {
 			renderTarget(c, targetH)
 		}
-		targetH.
-			OnPointerDown(func(ev *ui.InputEvent) {
-				secondary := ev.Button == input.ButtonSecondary || (ctrlClick && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
-				if secondary {
-					openAt(ev.WindowX, ev.WindowY, false)
-					ev.PreventDefault()
-					ev.StopPropagation()
-				}
-			}).
-			OnKeyDown(func(ev *ui.InputEvent) {
-				if ev.Key == input.KeyContextMenu || (ev.Key == input.KeyF10 && ev.Mods&input.ModShift != 0) {
-					openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
-					ev.StopPropagation()
-				}
-			})
+		targetH = targetH.
+			OnPointerDown(slot.onPointerDown).
+			OnKeyDown(slot.onKeyDown)
+		out = targetH
 
 		anchor := ui.AnchorOpts{
 			Side:        ui.AnchorBottom,
@@ -133,24 +164,27 @@ func ContextMenu(
 			Margin:      8,
 			NoFlip:      false,
 		}
-
-		renderContextMenuPanel(c, isOpen, px, py, targetRef, anchor, &slot.pendingFocus, setOpen, items, renderItem, o, loop, subSide)
+		renderContextMenuPanel(c, isOpen, px, py, slot.targetRef, anchor, &slot.pendingFocus, slot.setOpen, items, renderItem, o, loop, subSide)
 	})
+	return out
 }
 
-// PopupContextMenu renders a controlled context-menu overlay anchored at
-// window DIP coordinates (px, py) relative to targetRef when open is true,
-// without wrapping the caller's target node.
-func PopupContextMenu(
+// AttachContextMenu attaches ContextMenu behavior (secondary click, optional
+// Ctrl+click, KeyContextMenu / Shift+F10) to an already-created handle el and
+// renders the positioned menu. Unlike ContextMenu it leaves el's accessibility
+// semantics untouched (no Role/Label/ActionShowMenu override) and does not
+// make el focusable; it must be called in the same build that created el.
+// It returns el.
+func AttachContextMenu(
 	c *ui.Ctx,
-	open *ui.State[bool],
-	px, py float32,
-	targetRef *ui.Ref,
-	targetBounds geom.RectF,
+	el ui.Handle,
 	items []MenuItem,
 	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
 	opts ...ContextMenuOpts,
-) {
+) ui.Handle {
+	if c == nil || el.Key() == 0 {
+		return el
+	}
 	var o ContextMenuOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -158,10 +192,68 @@ func PopupContextMenu(
 	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
+	// Handlers are registered in the caller's scope (which owns el) so a
+	// context-menu-only rebuild never chains duplicate handlers onto el.
+	slot := useContextMenuSlot(c, o)
+	el = el.
+		Ref(slot.targetRef).
+		OnLayout(slot.onLayout).
+		OnPointerDown(slot.onPointerDown).
+		OnKeyDown(slot.onKeyDown)
+
+	ui.Boundary(c, func(c *ui.Ctx) {
+		openState := slot.openState()
+		isOpen := openState.Get(c)
+		px := slot.posX.Get(c)
+		py := slot.posY.Get(c)
+		if o.Disabled && isOpen {
+			openState.Set(false)
+			isOpen = false
+		}
+
+		anchor := ui.AnchorOpts{
+			Side:        ui.AnchorBottom,
+			Align:       ui.AnchorStart,
+			Offset:      py - float32(slot.targetBounds.Y+slot.targetBounds.H),
+			CrossOffset: px - float32(slot.targetBounds.X),
+			Margin:      8,
+			NoFlip:      false,
+		}
+		renderContextMenuPanel(c, isOpen, px, py, slot.targetRef, anchor, &slot.pendingFocus, slot.setOpen, items, renderItem, o, loop, subSide)
+	})
+	return el
+}
+
+// PopupContextMenuOpts configures PopupContextMenu. The embedded
+// ContextMenuOpts carries the controlled Open state and shared menu options.
+type PopupContextMenuOpts struct {
+	ContextMenuOpts
+	// X, Y are the window DIP coordinates where the menu opens.
+	X, Y float32
+	// Target is the node the menu is logically attached to (focus return,
+	// outside-dismiss exclusion). TargetBounds is its window-space rect.
+	Target       *ui.Ref
+	TargetBounds geom.RectF
+	Items        []MenuItem
+	RenderItem   func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
+}
+
+// PopupContextMenu renders a controlled context-menu overlay anchored at
+// window DIP coordinates (opts.X, opts.Y) relative to opts.Target when
+// opts.Open is true, without wrapping the caller's target node.
+func PopupContextMenu(c *ui.Ctx, opts PopupContextMenuOpts) {
+	o := opts.ContextMenuOpts
+	open := o.Open
+	px, py := opts.X, opts.Y
+	targetRef, targetBounds := opts.Target, opts.TargetBounds
+	items, renderItem := opts.Items, opts.RenderItem
+	loop := !o.NoLoop
+	subSide := submenuSideOrDefault(o.SubmenuSide)
+
 	ui.Boundary(c, func(c *ui.Ctx) {
 		isOpen := false
 		if open != nil {
-			isOpen = open.Get(c)
+			isOpen = open.Get(c) && !o.Disabled
 		}
 		pendingFocus := ui.Use(c, func() *int { v := 0; return &v })
 		setOpen := func(next bool) {
@@ -222,6 +314,7 @@ func renderContextMenuPanel(
 		flyoutIsContext:  true,
 		initialFocusDir:  pendingFocus,
 		onSelect:         o.OnSelect,
+		beforeDismiss:    o.OnBeforeDismiss,
 		onCloseSelf: func(r focus.DismissReason) {
 			setOpen(false)
 			if o.OnDismiss != nil {
@@ -245,6 +338,16 @@ func renderContextMenuPanel(
 	})
 }
 
+// MenuBarTriggerParts is passed to MenuBar's renderTrigger for each section:
+// the pre-wired trigger Handle (RoleMenuItem, roving focus, hover-switch), the
+// section, its index, and whether its menu is open.
+type MenuBarTriggerParts struct {
+	Handle  ui.Handle
+	Section MenuBarSection
+	Index   int
+	Open    bool
+}
+
 type menuBarSlot struct {
 	activeIdx            *ui.State[int]
 	roving               *focus.RovingController
@@ -260,7 +363,7 @@ type menuBarSlot struct {
 func MenuBar(
 	c *ui.Ctx,
 	sections []MenuBarSection,
-	renderTrigger func(c *ui.Ctx, h ui.Handle, sec MenuBarSection, open bool, index int),
+	renderTrigger func(c *ui.Ctx, p MenuBarTriggerParts),
 	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
 	opts ...MenuBarOpts,
 ) ui.Handle {
@@ -458,7 +561,7 @@ func MenuBar(
 				}
 
 				if renderTrigger != nil {
-					renderTrigger(c, trigH, sec, secOpen, idx)
+					renderTrigger(c, MenuBarTriggerParts{Handle: trigH, Section: sec, Index: idx, Open: secOpen})
 				}
 			})
 		}

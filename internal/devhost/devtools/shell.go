@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -467,14 +467,10 @@ func renderWorkbenchHeader(
 							})
 
 						// Right cluster inside L3 nav.Toolbar: RTL | Mount cycle | Refresh | Close.
-						nav.Toolbar(c, nav.ToolbarOpts{
-							Orientation: focus.Horizontal,
-							Label:       "Workbench actions",
-							TestID:      "devtools-header-actions",
-						}, func(tb *nav.ToolbarScope) {
+						nav.Toolbar(c, func(tb *nav.ToolbarScope) {
 							if showRTL {
 								ui.Key(c, "rtl", func() {
-									tb.Item(c, DevButton(c, "RTL", BtnToggle, DevButtonOpts{
+									tb.Item(DevButton(c, "RTL", BtnToggle, DevButtonOpts{
 										Compact:   true,
 										Active:    env.RightToLeft,
 										Accent:    ColIce,
@@ -495,7 +491,7 @@ func renderWorkbenchHeader(
 							if ultraCompact {
 								mLbl = ""
 							}
-							tb.Item(c, DevButton(c, mLbl, BtnSecondary, DevButtonOpts{
+							tb.Item(DevButton(c, mLbl, BtnSecondary, DevButtonOpts{
 								Icon:      mountIcon(mMode),
 								HasIcon:   true,
 								Compact:   true,
@@ -514,7 +510,7 @@ func renderWorkbenchHeader(
 
 							tb.Separator(c).W(ui.Px(1)).H(ui.Px(16)).Bg(ColHairline)
 
-							tb.Item(c, DevIconButton(c, icon.Refresh, BtnQuiet, DevButtonOpts{
+							tb.Item(DevIconButton(c, icon.Refresh, BtnQuiet, DevButtonOpts{
 								Compact:   true,
 								TestID:    "devtools-refresh-btn",
 								AriaLabel: "Refresh telemetry",
@@ -522,7 +518,7 @@ func renderWorkbenchHeader(
 								_ = st.RefreshForTab(activeTab)
 							}))
 
-							tb.Item(c, DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
+							tb.Item(DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 								Compact:   true,
 								TestID:    "devtools-close",
 								AriaLabel: "Close DevTools",
@@ -534,12 +530,15 @@ func renderWorkbenchHeader(
 								cfg.Open = false
 								st.SetMountMode(cfg)
 							}))
+						}, nav.ToolbarOpts{
+							Orientation: focus.Horizontal,
+							Label:       "Workbench actions",
+							TestID:      "devtools-header-actions",
 						}).H(ui.Fill).Gap(rightGap).Align(ui.AlignEnd, ui.AlignCenter).Clip(ui.ClipRect)
 					})
 			})
 		})
 }
-
 
 var (
 	renderControlsTab = func(c *ui.Ctx, st *Store) {

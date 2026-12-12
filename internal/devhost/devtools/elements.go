@@ -5,12 +5,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ekesti/etch/internal/devhost/icon"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -313,7 +313,7 @@ func renderL2TreeLens(c *ui.Ctx, st *Store) {
 	st.mu.RUnlock()
 
 	// The tree's selection model mirrors the Store's selected node.
-	if sel := mem.tree.Selection; selID != 0 {
+	if sel := mem.tree.Selection(); selID != 0 {
 		if !sel.IsSelected(selID) {
 			sel.Select(selID)
 		}
@@ -354,7 +354,7 @@ func renderL2TreeLens(c *ui.Ctx, st *Store) {
 				}).
 				Body(func() {
 					collection.TreeView(c, roots, mem.tree,
-						func(c *ui.Ctx, h ui.Handle, id uint64, ns collection.TreeNodeState[uint64]) {
+						func(c *ui.Ctx, h ui.Handle, id uint64, ns collection.TreeNodeState) {
 							renderL2TreeRow(c, st, mem, h, id, ns, id == spotlightNodeID)
 						},
 						collection.TreeOpts[uint64]{
@@ -404,7 +404,7 @@ func renderL2TreeLens(c *ui.Ctx, st *Store) {
 
 // renderL2TreeRow styles one collection.TreeView row (h is the focusable, accessible,
 // click/keyboard-wired row handle) with the inspector's node line and badges.
-func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Handle, id uint64, ns collection.TreeNodeState[uint64], isSpot bool) {
+func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Handle, id uint64, ns collection.TreeNodeState, isSpot bool) {
 	nd, ok := st.GetNode(id)
 	if !ok {
 		return
@@ -444,7 +444,7 @@ func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Handle, id uint6
 	})
 }
 
-func renderTreeRowLeft(c *ui.Ctx, tree *collection.TreeState[uint64], nd ui.DevNodeInfo, ns collection.TreeNodeState[uint64]) {
+func renderTreeRowLeft(c *ui.Ctx, tree *collection.TreeState[uint64], nd ui.DevNodeInfo, ns collection.TreeNodeState) {
 	ui.Row(c).
 		W(ui.Flex(1)).
 		Shrink(1).

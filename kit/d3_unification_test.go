@@ -7,7 +7,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -19,7 +18,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 	popOpen := ui.NewState(false)
 	selectVal := ui.NewState("One")
 	var popContainerSeen, rowHookSeen bool
-	var popDismiss []focus.DismissReason
+	var popDismiss []ui.DismissReason
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(6).Body(func() {
@@ -50,12 +49,12 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 
 			// Select with ItemTestID
 			collection.Select(c, selectVal, []string{"One", "Two"},
-				func(c *ui.Ctx, h ui.Handle, cur string, _ bool, _ bool) {
-					h.TestID("sel-trig").Size(ui.Px(100), ui.Px(24)).Body(func() {
-						ui.Text(c, cur, text.Style{Size: 12})
+				func(c *ui.Ctx, p collection.SelectTriggerParts[string]) {
+					p.Handle.TestID("sel-trig").Size(ui.Px(100), ui.Px(24)).Body(func() {
+						ui.Text(c, p.Value, text.Style{Size: 12})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item string, _ collection.ListboxItemState[string]) {
+				func(c *ui.Ctx, h ui.Handle, item string, _ collection.ListboxItemState) {
 					h.Size(ui.Px(100), ui.Px(22)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 12})
 					})
@@ -67,13 +66,13 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 
 			// Table with RenderRow using TableRowParts[T]
 			type rowT struct{ Name string }
-			collection.Table(c, []rowT{{Name: "Alice"}}, []collection.TableColumn[rowT]{{ID: "n", Label: "Name", Width: 100}}, nil,
-				func(c *ui.Ctx, p collection.TableHeaderCellParts[rowT]) {
+			collection.Table(c, []rowT{{Name: "Alice"}}, []collection.TableColumn{{ID: "n", Label: "Name", Width: 100}}, nil,
+				func(c *ui.Ctx, p collection.TableHeaderCellParts) {
 					p.Handle.Size(ui.Px(p.Width), ui.Px(24))
 				},
-				func(c *ui.Ctx, h ui.Handle, row rowT, _ int, _ collection.TableColumn[rowT], _ int) {
-					h.Size(ui.Px(100), ui.Px(24)).Body(func() {
-						ui.Text(c, row.Name, text.Style{Size: 12})
+				func(c *ui.Ctx, p collection.TableCellParts[rowT]) {
+					p.Handle.Size(ui.Px(100), ui.Px(24)).Body(func() {
+						ui.Text(c, p.Row.Name, text.Style{Size: 12})
 					})
 				},
 				collection.TableOpts[rowT]{
@@ -98,7 +97,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 					})
 				},
 				overlay.PopoverOpts{
-					OnDismiss: func(r focus.DismissReason) { popDismiss = append(popDismiss, r) },
+					OnDismiss: func(r ui.DismissReason) { popDismiss = append(popDismiss, r) },
 				},
 			)
 		})
@@ -135,7 +134,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 	if popOpen.Peek() {
 		t.Fatal("expected Popover closed after Escape")
 	}
-	if len(popDismiss) == 0 || popDismiss[len(popDismiss)-1] != focus.DismissEscape {
+	if len(popDismiss) == 0 || popDismiss[len(popDismiss)-1] != ui.DismissEscape {
 		t.Fatalf("expected DismissEscape, got %v", popDismiss)
 	}
 	trig := tv.MustFindByTestID(t, "pop-trig")

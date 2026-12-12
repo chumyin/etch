@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -16,7 +15,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	t.Parallel()
 	open := ui.NewState(false)
 	rootBuilds := 0
-	var reasons []focus.DismissReason
+	var reasons []ui.DismissReason
 	var trigKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -42,7 +41,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 				},
 				overlay.PopoverOpts{
 					Label: "Options",
-					OnDismiss: func(r focus.DismissReason) {
+					OnDismiss: func(r ui.DismissReason) {
 						reasons = append(reasons, r)
 					},
 				},
@@ -134,7 +133,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("expected Escape to dismiss Popover")
 	}
-	if len(reasons) == 0 || reasons[len(reasons)-1] != focus.DismissEscape {
+	if len(reasons) == 0 || reasons[len(reasons)-1] != ui.DismissEscape {
 		t.Fatalf("reasons=%v, expected last DismissEscape", reasons)
 	}
 
@@ -148,7 +147,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("expected outside click to dismiss Popover")
 	}
-	if len(reasons) == 0 || reasons[len(reasons)-1] != focus.DismissOutside {
+	if len(reasons) == 0 || reasons[len(reasons)-1] != ui.DismissOutside {
 		t.Fatalf("reasons=%v, expected last DismissOutside", reasons)
 	}
 }

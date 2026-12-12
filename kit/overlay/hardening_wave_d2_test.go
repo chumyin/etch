@@ -16,7 +16,8 @@ func TestWaveD2_ToasterZero60HzPollingAndEdgeDockL1Translate(t *testing.T) {
 	var renderCount int
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Body(func() {
-			overlay.Toaster(c, store, func(c *ui.Ctx, h ui.Handle, _ overlay.ToastItem, _ overlay.OverlayState, _ func()) {
+			overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
+				h := p.Handle
 				renderCount++
 				h.Size(ui.Px(160), ui.Px(36))
 			})

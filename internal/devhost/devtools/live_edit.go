@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -351,9 +351,9 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 
 						control.ColorPicker(c, colMem.state, func(c *ui.Ctx, parts control.ColorPickerParts) {
 							parts.Root.W(ui.Fill).H(ui.Hug).Gap(5)
-							parts.SVPlane.W(ui.Fill).H(ui.Px(76)).Radius(3)
-							parts.HueBar.W(ui.Fill).H(ui.Px(10)).Radius(3)
-							parts.AlphaBar.W(ui.Fill).H(ui.Px(10)).Radius(3)
+							parts.SVPlane().W(ui.Fill).H(ui.Px(76)).Radius(3)
+							parts.HueBar().W(ui.Fill).H(ui.Px(10)).Radius(3)
+							parts.AlphaBar().W(ui.Fill).H(ui.Px(10)).Radius(3)
 						}, control.ColorPickerOpts{
 							ShowAlpha: true,
 							Label:     "Live edit background color",
@@ -453,7 +453,7 @@ func renderOverrideSlider(c *ui.Ctx, label string, cur, minV, maxV, step float32
 				trackW := max(rw, 32)
 				control.Slider(c, valSt, func(c *ui.Ctx, sp control.SliderParts) {
 					sp.Root.Size(ui.Px(trackW), ui.Px(18))
-					sp.Track.
+					sp.Track().
 						Float().
 						Pos(0, 7).
 						Size(ui.Px(trackW), ui.Px(4)).
@@ -463,7 +463,7 @@ func renderOverrideSlider(c *ui.Ctx, label string, cur, minV, maxV, step float32
 						Body(func() {
 							ui.Box(c).W(ui.Pct(sp.Fraction)).H(ui.Fill).Radius(2).Bg(ColIce)
 						})
-					sp.Thumb.
+					sp.Thumb().
 						Float().
 						Pos(sp.Fraction*max(trackW-12, 0), 3).
 						Size(ui.Px(12), ui.Px(12)).

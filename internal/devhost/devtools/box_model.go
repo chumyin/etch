@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -232,21 +232,18 @@ func renderInlineScrubToken(
 			PadXY(2, 0).
 			Cross(ui.AlignCenter)
 
-		parts.DecrementBtn.Collapsed()
-		parts.IncrementBtn.Collapsed()
+		parts.Input().
+			W(ui.Flex(1)).
+			H(ui.Px(16)).
+			Cross(ui.AlignCenter)
 
-		parts.ScrubHandle.
+		parts.ScrubHandle().
 			Size(ui.Px(6), ui.Px(14)).
 			Cursor(input.CursorResizeEW).
 			Center().
 			Body(func() {
 				ui.Box(c).Size(ui.Px(2), ui.Px(8)).Radius(1).Bg(accent.WithAlpha(0.5))
 			})
-
-		parts.Input.
-			W(ui.Flex(1)).
-			H(ui.Px(16)).
-			Cross(ui.AlignCenter)
 	}, opts)
 }
 

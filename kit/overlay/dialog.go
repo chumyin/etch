@@ -1,7 +1,6 @@
 package overlay
 
 import (
-	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -38,6 +37,10 @@ func runOverlayTransition(
 	return mounted
 }
 
+func transitionIsInstant(spec ui.TransitionSpec) bool {
+	return spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
+}
+
 // DialogParts exposes the backdrop, content panel, transition state, and Close /
 // SetInitialFocus callbacks for Dialog, AlertDialog, and Sheet builders.
 type DialogParts struct {
@@ -49,6 +52,17 @@ type DialogParts struct {
 }
 
 // DialogOpts configures a headless Dialog, AlertDialog, or Sheet overlay.
+//
+// Focus: on open the panel (or InitialFocus) is focused. On close, focus
+// returns to ReturnFocus when set; otherwise the element that was focused
+// before the dialog opened is restored by the focus trap (requires the default
+// focus trap, i.e. NoFocusTrap == false). Focus is only moved on close when it
+// is still inside the dialog, so a non-modal dialog dismissed by clicking
+// another control does not steal focus back.
+//
+// OnBeforeDismiss is consulted before every dismissal (Escape, outside click,
+// DialogParts.Close); returning false vetoes it and keeps the dialog open.
+// OnDismiss reports the exact ui.DismissReason after the dialog closed.
 type DialogOpts struct {
 	Label              string
 	Description        string
@@ -59,9 +73,11 @@ type DialogOpts struct {
 	NoDismissOnEscape  bool
 	NoFocusTrap        bool
 	InitialFocus       *ui.Ref
+	ReturnFocus        *ui.Ref
 	ZOrder             int32
 	Transition         ui.TransitionSpec
-	OnDismiss          func(focus.DismissReason)
+	OnBeforeDismiss    func(ui.DismissReason) bool
+	OnDismiss          func(ui.DismissReason)
 }
 
 // SheetSide selects which viewport edge a Sheet docks against.
@@ -75,10 +91,17 @@ const (
 )
 
 type dialogSlot struct {
-	wasOpen bool
+	wasOpen  bool
+	heldPrev bool
+	// hold keeps an instant (untransitioned) dialog mounted, invisible and
+	// untrapped, for exactly one frame after it closes so the focus trap can
+	// restore the previously focused element before the subtree is freed.
+	hold *ui.State[bool]
 }
 
-// Dialog renders a centered modal/non-modal dialog overlay with backdrop,
+// Dialog renders a centered modal (or NonModal) dialog overlay: a full-viewport
+// backdrop portal plus a RoleDialog panel, with focus trapping, Escape/outside
+// dismissal, and focus restore on close.
 func Dialog(
 	c *ui.Ctx,
 	open *ui.State[bool],
@@ -136,27 +159,47 @@ func renderDialog(
 	dismissOutside := !o.NoDismissOnOutside && !o.Alert
 	dismissEscape := !o.NoDismissOnEscape
 	focusTrap := !o.NoFocusTrap
+	instant := transitionIsInstant(o.Transition)
 	role := input.RoleDialog
 	if o.Alert {
 		role = input.RoleAlertDialog
 	}
 
 	ui.Boundary(c, func(c *ui.Ctx) {
-		slot := ui.Use(c, func() *dialogSlot { return &dialogSlot{} })
+		slot := ui.Use(c, func() *dialogSlot { return &dialogSlot{hold: ui.NewState(false)} })
 		panelRef := ui.UseRef(c)
 		isOpen := false
 		if open != nil {
 			isOpen = open.Get(c)
 		}
-		if !isOpen {
-			slot.wasOpen = false
+		hold := slot.hold.Get(c)
+		if isOpen && hold {
+			slot.hold.Set(false)
+			hold = false
 		}
-
-		dismissWith := func(reason focus.DismissReason) {
-			if open != nil {
-				if !open.Peek() {
-					return
+		if !isOpen && slot.wasOpen {
+			// Just closed: return focus only if it is still inside the dialog.
+			slot.wasOpen = false
+			if panelRef.FocusWithin() {
+				switch {
+				case o.ReturnFocus != nil:
+					o.ReturnFocus.Focus()
+				case focusTrap && instant:
+					slot.hold.Set(true)
+					hold = true
 				}
+			}
+		}
+		ui.After(c, hold, 0, func() { slot.hold.Set(false) })
+
+		dismissWith := func(reason ui.DismissReason) {
+			if open != nil && !open.Peek() {
+				return
+			}
+			if o.OnBeforeDismiss != nil && !o.OnBeforeDismiss(reason) {
+				return
+			}
+			if open != nil {
 				open.Set(false)
 			}
 			if o.OnDismiss != nil {
@@ -164,28 +207,27 @@ func renderDialog(
 			}
 		}
 
-		runOverlayTransition(c, isOpen, o.Transition, func(c *ui.Ctx, st OverlayState) {
-			if !isOpen {
-				// Disable modality/trapping while exiting.
+		runOverlayTransition(c, isOpen || hold, o.Transition, func(c *ui.Ctx, st OverlayState) {
+			if hold {
+				st.Open, st.Exiting = false, true
 			}
 			portalModal := modal && isOpen
 			portal := ui.Portal(c, ui.PortalOpts{
 				ZOrder:           o.ZOrder,
 				Modal:            portalModal,
-				DismissOnOutside: !portalModal && dismissOutside,
-				DismissOnEscape:  dismissEscape,
+				DismissOnOutside: !portalModal && dismissOutside && isOpen,
+				DismissOnEscape:  dismissEscape && isOpen,
 				FocusTrap:        focusTrap && isOpen,
-				OnDismiss: func(r ui.DismissReason) {
-					switch r {
-					case ui.DismissEscape:
-						dismissWith(focus.DismissEscape)
-					case ui.DismissOutside:
-						dismissWith(focus.DismissOutside)
-					default:
-						dismissWith(focus.DismissProgrammatic)
-					}
-				},
+				OnDismiss:        dismissWith,
 			}).Inset(ui.Edge{})
+			switch {
+			case hold:
+				portal = portal.Opacity(0)
+				slot.heldPrev = true
+			case slot.heldPrev:
+				portal = portal.Opacity(1)
+				slot.heldPrev = false
+			}
 			if !portalModal {
 				portal = portal.PassThrough()
 			} else {
@@ -202,7 +244,7 @@ func renderDialog(
 			if portalModal {
 				portal = portal.OnClick(func(ev *ui.InputEvent) {
 					if dismissOutside && ev.Target == backdropKey {
-						dismissWith(focus.DismissOutside)
+						dismissWith(ui.DismissOutside)
 					}
 				})
 			}
@@ -238,7 +280,7 @@ func renderDialog(
 					Backdrop: portal,
 					Panel:    panel,
 					State:    st,
-					Close:    func() { dismissWith(focus.DismissProgrammatic) },
+					Close:    func() { dismissWith(ui.DismissProgrammatic) },
 					SetInitialFocus: func(r *ui.Ref) {
 						if r != nil {
 							initFocus = r

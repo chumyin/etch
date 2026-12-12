@@ -24,7 +24,7 @@ func TestWaveD2_VirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(260), ui.Px(200)).Body(func() {
-			Listbox(c, active, items, func(c *ui.Ctx, h ui.Handle, item string, st ListboxItemState[string]) {
+			Listbox(c, active, items, func(c *ui.Ctx, h ui.Handle, item string, st ListboxItemState) {
 				r := ui.UseRef(c)
 				trackMountedRef(c, mounted, st.Index, r)
 				h.Size(ui.Fill, ui.Px(20)).Body(func() {
@@ -91,7 +91,7 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 	treeState := NewTreeState[string](focus.SelectionSingle, "Root")
 
 	tvTree, err := uitest.NewTestView(func(c *ui.Ctx) {
-		TreeView(c, roots, treeState, func(c *ui.Ctx, h ui.Handle, item string, _ TreeNodeState[string]) {
+		TreeView(c, roots, treeState, func(c *ui.Ctx, h ui.Handle, item string, _ TreeNodeState) {
 			h.Size(ui.Px(160), ui.Px(24))
 		}, TreeOpts[string]{
 			GetChildren: func(k string) []string {
@@ -107,16 +107,16 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 	tvTree.StepFrame(0)
 	baseCalls := getChildrenCalls
 
-	treeState.Selection.Select("B")
+	treeState.Selection().Select("B")
 	tvTree.StepFrame(16 * time.Millisecond)
-	treeState.Selection.Select("C")
+	treeState.Selection().Select("C")
 	tvTree.StepFrame(16 * time.Millisecond)
 	if getChildrenCalls != baseCalls {
 		t.Fatalf("TreeView selection triggered flatten/GetChildren rebuild: %d -> %d", baseCalls, getChildrenCalls)
 	}
 
 	// 2. Table resizing column 0 must NOT rebuild untouched column 1 header or cells!
-	cols := []TableColumn[int]{
+	cols := []TableColumn{
 		{ID: "c0", Label: "C0", Width: 100, Resizable: true},
 		{ID: "c1", Label: "C1", Width: 120, Resizable: true},
 	}
@@ -126,7 +126,7 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 
 	tvTbl, err := uitest.NewTestView(func(c *ui.Ctx) {
 		Table(c, rows, cols, tblState,
-			func(c *ui.Ctx, p TableHeaderCellParts[int]) {
+			func(c *ui.Ctx, p TableHeaderCellParts) {
 				if p.ColIndex == 0 {
 					c0HdrBuilds++
 				} else {
@@ -137,8 +137,9 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 					p.ResizeHandle.Size(ui.Px(6), ui.Px(24))
 				})
 			},
-			func(c *ui.Ctx, h ui.Handle, row int, rowIdx int, col TableColumn[int], colIdx int) {
-				if colIdx == 1 {
+			func(c *ui.Ctx, p TableCellParts[int]) {
+				h := p.Handle
+				if p.ColIndex == 1 {
 					c1CellBuilds++
 				}
 				h.Size(ui.Fill, ui.Px(24))

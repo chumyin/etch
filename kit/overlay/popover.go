@@ -1,16 +1,21 @@
 package overlay
 
 import (
-	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
 // PopoverOpts configures a headless Popover anchored to its trigger.
+//
+// Disabled marks the trigger disabled, ignores activation, and closes an open
+// popover. OnBeforeDismiss is consulted before every dismissal (Escape,
+// outside click, trigger toggle, PopoverContent.Close); returning false vetoes
+// it. OnDismiss reports the exact ui.DismissReason after the popover closed.
 type PopoverOpts struct {
 	Anchor             ui.AnchorOpts
 	ZOrder             int32
 	Modal              bool
+	Disabled           bool
 	NoDismissOnOutside bool
 	NoDismissOnEscape  bool
 	FocusTrap          bool
@@ -19,7 +24,8 @@ type PopoverOpts struct {
 	Description        string
 	TestID             string
 	Transition         ui.TransitionSpec
-	OnDismiss          func(focus.DismissReason)
+	OnBeforeDismiss    func(ui.DismissReason) bool
+	OnDismiss          func(ui.DismissReason)
 }
 
 // PopoverContent exposes the live overlay portal handle, transition lifecycle,
@@ -31,9 +37,128 @@ type PopoverContent struct {
 	Close      func()
 }
 
+// popoverSlot is the retained per-popover controller. Trigger handlers are
+// methods reading the latest open state/options at event time, so they can be
+// registered from whichever scope owns the trigger node.
 type popoverSlot struct {
+	open                 *ui.State[bool]
+	o                    PopoverOpts
+	trigRef, portalRef   *ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
+	wasDisabled          bool
+}
+
+// applyDisabled sets the disabled flag only when it is (or was) set, keeping the
+// common enabled path free of per-build focus/semantic invalidation.
+func applyDisabled(h ui.Handle, disabled bool, was *bool) ui.Handle {
+	if disabled || *was {
+		h = h.Disabled(disabled)
+		*was = disabled
+	}
+	return h
+}
+
+func (s *popoverSlot) isOpen() bool { return s.open != nil && s.open.Peek() }
+
+// dismiss closes the popover for reason r unless vetoed; it reports whether the
+// popover was closed.
+func (s *popoverSlot) dismiss(r ui.DismissReason) bool {
+	if s.open != nil && !s.open.Peek() {
+		return false
+	}
+	if s.o.OnBeforeDismiss != nil && !s.o.OnBeforeDismiss(r) {
+		return false
+	}
+	if s.open != nil {
+		s.open.Set(false)
+	}
+	if r == ui.DismissEscape {
+		s.trigRef.Focus()
+	}
+	if s.o.OnDismiss != nil {
+		s.o.OnDismiss(r)
+	}
+	return true
+}
+
+func (s *popoverSlot) close() { s.dismiss(ui.DismissProgrammatic) }
+
+func (s *popoverSlot) toggle() {
+	if s.open == nil || s.o.Disabled {
+		return
+	}
+	if s.open.Peek() {
+		s.dismiss(ui.DismissProgrammatic)
+	} else {
+		s.open.Set(true)
+	}
+}
+
+func (s *popoverSlot) onPointerDown(ev *ui.InputEvent) {
+	if ev.Button != 0 {
+		return
+	}
+	s.suppressNextClick = s.justDismissedOutside
+	s.justDismissedOutside = false
+}
+
+func (s *popoverSlot) onPointerCancel(*ui.InputEvent) { s.suppressNextClick = false }
+
+func (s *popoverSlot) onClick(*ui.InputEvent) {
+	if s.suppressNextClick {
+		s.suppressNextClick = false
+		return
+	}
+	s.toggle()
+}
+
+func (s *popoverSlot) onTriggerKey(ev *ui.InputEvent) {
+	if s.o.Disabled {
+		return
+	}
+	switch ev.Key {
+	case input.KeyEnter, input.KeySpace:
+		s.suppressNextClick = false
+		s.toggle()
+		ev.StopPropagation()
+	case input.KeyEscape:
+		s.onContentKey(ev)
+	}
+}
+
+func (s *popoverSlot) onContentKey(ev *ui.InputEvent) {
+	if ev.Key == input.KeyEscape && !s.o.NoDismissOnEscape && s.isOpen() {
+		s.suppressNextClick = false
+		s.dismiss(ui.DismissEscape)
+		ev.StopPropagation()
+	}
+}
+
+func (s *popoverSlot) onAction(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
+	if kind == input.AccessPress && !s.o.Disabled {
+		s.suppressNextClick = false
+		s.toggle()
+		return true
+	}
+	return false
+}
+
+func (s *popoverSlot) onPortalDismiss(r ui.DismissReason) {
+	if s.dismiss(r) && r == ui.DismissOutside {
+		s.justDismissedOutside = true
+	}
+}
+
+// wire registers the trigger's event handlers on h. Handlers chain in ui, so
+// wire must run in the scope that owns h's node (once per build of that node).
+func (s *popoverSlot) wire(h ui.Handle) ui.Handle {
+	return h.
+		Ref(s.trigRef).
+		Focusable().
+		Input(ui.Input{OnPointerDown: s.onPointerDown, OnPointerCancel: s.onPointerCancel}).
+		OnClick(s.onClick).
+		OnKeyDown(s.onTriggerKey)
 }
 
 func popoverContentRole(popup input.AccessPopup) input.AccessRole {
@@ -53,18 +178,79 @@ func popoverContentRole(popup input.AccessPopup) input.AccessRole {
 	}
 }
 
-// Popover renders an accessible trigger and an anchored portal overlay whose
+func usePopoverSlot(c *ui.Ctx, open *ui.State[bool], o PopoverOpts) *popoverSlot {
+	slot := ui.Use(c, func() *popoverSlot { return &popoverSlot{} })
+	slot.trigRef = ui.UseRef(c)
+	slot.portalRef = ui.UseRef(c)
+	slot.open, slot.o = open, o
+	return slot
+}
+
+// Popover renders an accessible trigger button and an anchored portal overlay
+// whose visibility is controlled by open. The trigger toggles on click,
+// Enter/Space, and AT press; Escape and outside clicks dismiss. It returns the
+// trigger handle (style it inside renderTrigger; the returned handle is for
+// keys and composition such as AttachTooltip).
 func Popover(
 	c *ui.Ctx,
 	open *ui.State[bool],
 	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
 	renderContent func(c *ui.Ctx, p PopoverContent),
 	opts ...PopoverOpts,
-) {
+) ui.Handle {
 	var o PopoverOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	var out ui.Handle
+	ui.Boundary(c, func(c *ui.Ctx) {
+		slot := usePopoverSlot(c, open, o)
+		trigH := slot.wire(ui.Box(c))
+		out = renderPopover(c, slot, trigH, false, renderTrigger, renderContent)
+	})
+	return out
+}
+
+// AttachPopover attaches Popover trigger behavior (toggle on click,
+// Enter/Space, and AT press; Escape/outside dismissal; button role with
+// expanded/has-popup/controls semantics taken from opts) to an already-created
+// handle el, and renders the anchored overlay. AttachPopover owns el's Ref and
+// accessibility Role/Label/States; it must be called in the same build that
+// created el. It returns el.
+func AttachPopover(
+	c *ui.Ctx,
+	el ui.Handle,
+	open *ui.State[bool],
+	renderContent func(c *ui.Ctx, p PopoverContent),
+	opts ...PopoverOpts,
+) ui.Handle {
+	if c == nil || el.Key() == 0 {
+		return el
+	}
+	var o PopoverOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	// Handlers are registered in the caller's scope (which owns el) so a
+	// popover-only rebuild never chains duplicate handlers onto el.
+	slot := usePopoverSlot(c, open, o)
+	el = slot.wire(el).AddControls(slot.portalRef)
+	ui.Boundary(c, func(c *ui.Ctx) {
+		renderPopover(c, slot, el, true, nil, renderContent)
+	})
+	return el
+}
+
+func renderPopover(
+	c *ui.Ctx,
+	slot *popoverSlot,
+	trigH ui.Handle,
+	attached bool,
+	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
+	renderContent func(c *ui.Ctx, p PopoverContent),
+) ui.Handle {
+	o := slot.o
+	open := slot.open
 	dismissOutside := !o.NoDismissOnOutside
 	dismissEscape := !o.NoDismissOnEscape
 	hasPopup := o.HasPopup
@@ -81,163 +267,75 @@ func Popover(
 		}
 	}
 
-	ui.Boundary(c, func(c *ui.Ctx) {
-		slot := ui.Use(c, func() *popoverSlot {
-			return &popoverSlot{}
+	isOpen := false
+	if open != nil {
+		isOpen = open.Get(c)
+	}
+	if o.Disabled && isOpen {
+		open.Set(false)
+		isOpen = false
+	}
+	if !isOpen {
+		slot.justDismissedOutside = false
+	}
+
+	trigStates := input.AccessFocusable
+	if isOpen {
+		trigStates |= input.AccessExpanded
+	}
+	if o.Disabled {
+		trigStates = input.AccessDisabled
+	}
+	trigH = applyDisabled(trigH, o.Disabled, &slot.wasDisabled).
+		Access(ui.Access{
+			Role:        input.RoleButton,
+			Label:       o.Label,
+			Description: o.Description,
+			TestID:      o.TestID,
+			States:      trigStates,
+			HasPopup:    hasPopup,
+			Actions:     input.ActionPress,
+			OnAction:    slot.onAction,
 		})
-		trigRef := ui.UseRef(c)
-		portalRef := ui.UseRef(c)
+	if !o.Disabled {
+		trigH = trigH.Cursor(input.CursorPointer)
+	}
+	if renderTrigger != nil {
+		renderTrigger(c, trigH, isOpen)
+	}
+	if isOpen && !attached {
+		trigH.AddControls(slot.portalRef)
+	}
+	trigKey := trigH.Key()
+	contentRole := popoverContentRole(hasPopup)
 
-		isOpen := false
-		if open != nil {
-			isOpen = open.Get(c)
-		}
-		if !isOpen {
-			slot.justDismissedOutside = false
-		}
-
-		dismissWith := func(reason focus.DismissReason) {
-			if open != nil {
-				if !open.Peek() {
-					return
-				}
-				open.Set(false)
-			}
-			if reason == focus.DismissEscape {
-				trigRef.Focus()
-			}
-			if o.OnDismiss != nil {
-				o.OnDismiss(reason)
-			}
-		}
-
-		toggle := func() {
-			if open == nil {
-				return
-			}
-			if open.Peek() {
-				dismissWith(focus.DismissProgrammatic)
-			} else {
-				open.Set(true)
-			}
-		}
-		trigStates := input.AccessFocusable
-		if isOpen {
-			trigStates |= input.AccessExpanded
-		}
-
-		trigH := ui.Box(c).
-			Ref(trigRef).
-			Focusable().
-			Cursor(input.CursorPointer).
+	runOverlayTransition(c, isOpen, o.Transition, func(c *ui.Ctx, st OverlayState) {
+		portal := ui.Portal(c, ui.PortalOpts{
+			ZOrder:           o.ZOrder,
+			Modal:            o.Modal && isOpen,
+			DismissOnOutside: dismissOutside && isOpen,
+			DismissOnEscape:  dismissEscape && isOpen,
+			FocusTrap:        o.FocusTrap && isOpen,
+			AnchorRef:        slot.trigRef,
+			Anchor:           anchor,
+			OnDismiss:        slot.onPortalDismiss,
+		}).
+			Ref(slot.portalRef).
 			Access(ui.Access{
-				Role:        input.RoleButton,
+				Role:        contentRole,
 				Label:       o.Label,
 				Description: o.Description,
-				TestID:      o.TestID,
-				States:      trigStates,
-				HasPopup:    hasPopup,
-				Actions:     input.ActionPress,
-				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
-					if kind == input.AccessPress {
-						slot.suppressNextClick = false
-						toggle()
-						return true
-					}
-					return false
-				},
 			}).
-			Input(ui.Input{
-				OnPointerDown: func(ev *ui.InputEvent) {
-					if ev.Button != 0 {
-						return
-					}
-					if slot.justDismissedOutside {
-						slot.suppressNextClick = true
-						slot.justDismissedOutside = false
-					} else {
-						slot.suppressNextClick = false
-					}
-				},
-				OnPointerCancel: func(*ui.InputEvent) {
-					slot.suppressNextClick = false
-				},
-			}).
-			OnClick(func(*ui.InputEvent) {
-				if slot.suppressNextClick {
-					slot.suppressNextClick = false
-					return
-				}
-				toggle()
-			}).
-			OnKeyDown(func(ev *ui.InputEvent) {
-				switch ev.Key {
-				case input.KeyEnter, input.KeySpace:
-					slot.suppressNextClick = false
-					toggle()
-					ev.StopPropagation()
-				case input.KeyEscape:
-					if isOpen && dismissEscape {
-						slot.suppressNextClick = false
-						dismissWith(focus.DismissEscape)
-						ev.StopPropagation()
-					}
-				}
+			OnKeyDown(slot.onContentKey)
+
+		if renderContent != nil {
+			renderContent(c, PopoverContent{
+				Handle:     portal,
+				State:      st,
+				TriggerKey: trigKey,
+				Close:      slot.close,
 			})
-
-		if renderTrigger != nil {
-			renderTrigger(c, trigH, isOpen)
 		}
-		trigKey := trigH.Key()
-
-		contentRole := popoverContentRole(hasPopup)
-		if isOpen {
-			trigH.AddControls(portalRef)
-		}
-
-		runOverlayTransition(c, isOpen, o.Transition, func(c *ui.Ctx, st OverlayState) {
-			portal := ui.Portal(c, ui.PortalOpts{
-				ZOrder:           o.ZOrder,
-				Modal:            o.Modal && isOpen,
-				DismissOnOutside: dismissOutside,
-				DismissOnEscape:  dismissEscape,
-				FocusTrap:        o.FocusTrap && isOpen,
-				AnchorRef:        trigRef,
-				Anchor:           anchor,
-				OnDismiss: func(r ui.DismissReason) {
-					switch r {
-					case ui.DismissEscape:
-						dismissWith(focus.DismissEscape)
-					case ui.DismissOutside:
-						slot.justDismissedOutside = true
-						dismissWith(focus.DismissOutside)
-					default:
-						dismissWith(focus.DismissProgrammatic)
-					}
-				},
-			}).
-				Ref(portalRef).
-				Access(ui.Access{
-					Role:        contentRole,
-					Label:       o.Label,
-					Description: o.Description,
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if ev.Key == input.KeyEscape && dismissEscape && isOpen {
-						slot.suppressNextClick = false
-						dismissWith(focus.DismissEscape)
-						ev.StopPropagation()
-					}
-				})
-
-			if renderContent != nil {
-				renderContent(c, PopoverContent{
-					Handle:     portal,
-					State:      st,
-					TriggerKey: trigKey,
-					Close:      func() { dismissWith(focus.DismissProgrammatic) },
-				})
-			}
-		})
 	})
+	return trigH
 }

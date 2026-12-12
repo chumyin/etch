@@ -297,7 +297,8 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.MenuBar(c, sections,
-				func(c *ui.Ctx, h ui.Handle, sec overlay.MenuBarSection, _ bool, idx int) {
+				func(c *ui.Ctx, p overlay.MenuBarTriggerParts) {
+					h, sec, idx := p.Handle, p.Section, p.Index
 					secKeys[idx] = h.Key()
 					h.Size(ui.Px(70), ui.Px(28)).Body(func() {
 						ui.Text(c, sec.Label, text.Style{Size: 13})
@@ -477,8 +478,8 @@ func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(320), ui.Px(220)).Body(func() {
 			overlay.MenuBar(c, sections,
-				func(c *ui.Ctx, h ui.Handle, sec overlay.MenuBarSection, isOpen bool, idx int) {
-					h.Size(ui.Px(60), ui.Px(28)).Bg(ui.Hex(0x1e293b))
+				func(c *ui.Ctx, p overlay.MenuBarTriggerParts) {
+					p.Handle.Size(ui.Px(60), ui.Px(28)).Bg(ui.Hex(0x1e293b))
 				},
 				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(100), ui.Px(24)).Bg(ui.Hex(0xffffff))

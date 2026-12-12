@@ -66,18 +66,19 @@ func (s *tooltipSlot) Dispose() {
 
 // Tooltip attaches virtual-clock hover and keyboard-focus tooltip behavior to
 // a trigger handle and renders content inside a pass-through, anchored portal
-// with RoleTooltip and DescribedBy linkage.
+// with RoleTooltip and DescribedBy linkage. It returns the trigger handle
+// (style it inside renderTrigger).
 func Tooltip(
 	c *ui.Ctx,
 	renderTrigger func(c *ui.Ctx, h ui.Handle),
 	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
 	opts ...TooltipOpts,
-) {
+) ui.Handle {
 	var o TooltipOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	attachTooltipCore(c, ui.Handle{}, func(c *ui.Ctx, trigRef *ui.Ref) ui.Handle {
+	return attachTooltipCore(c, ui.Handle{}, func(c *ui.Ctx, trigRef *ui.Ref) ui.Handle {
 		trigH := ui.Box(c).
 			Ref(trigRef).
 			Focusable().

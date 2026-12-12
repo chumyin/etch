@@ -5,11 +5,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -89,7 +89,7 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 	// Shift+Left selection & copy
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft, Mods: input.ModShift})
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyC, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyC, Mods: primaryMod()})
 	if clipBuf != "h" {
 		t.Fatalf("clipboard copy = %q, want %q", clipBuf, "h")
 	}
@@ -102,7 +102,7 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 	}
 
 	// Paste + Submit + Cancel
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyV, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyV, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	if submitted != "hhi" {
 		t.Fatalf("OnSubmit = %q, want %q", submitted, "hhi")
@@ -122,20 +122,20 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 
 	// Undo / Redo via Cmd+Z / Cmd+Shift+Z.
 	// Caret after Paste("h") at Home was at index 1 ("h|hi"), so "abc" made "habchi".
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyZ, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyZ, Mods: primaryMod()})
 	if val.Peek() != "hhi" {
 		t.Fatalf("after Cmd+Z, val = %q, want %q", val.Peek(), "hhi")
 	}
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyZ, Mods: input.ModSuper | input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyZ, Mods: primaryMod() | input.ModShift})
 	if val.Peek() != "habchi" {
 		t.Fatalf("after Cmd+Shift+Z, val = %q, want %q", val.Peek(), "habchi")
 	}
 
 	// Word navigation & Alt+Backspace word delete.
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	st.Client.ReplaceText(nil, "one two three")
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft, Mods: input.ModAlt})
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyBackspace, Mods: input.ModAlt})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft, Mods: wordMod()})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyBackspace, Mods: wordMod()})
 	if val.Peek() != "one three" {
 		t.Fatalf("after Alt+Left + Alt+Backspace, val = %q, want %q", val.Peek(), "one three")
 	}
@@ -303,8 +303,8 @@ func TestTextInputPasswordAndAccessActions(t *testing.T) {
 
 	// Copy on password field must not leak plaintext to clipboard.
 	tv.View().Focus(fieldKey)
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyC, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyC, Mods: primaryMod()})
 	if clipBuf != "" {
 		t.Fatalf("password copy leaked %q", clipBuf)
 	}
@@ -756,7 +756,7 @@ func TestTextInputSilentExternalSyncAndOnChangeParentReactivity(t *testing.T) {
 	if val.Peek() != "ext2!" || len(changes) != 1 || changes[0] != "ext2!" {
 		t.Fatalf("after typing: val=%q changes=%v", val.Peek(), changes)
 	}
-	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyBackspace})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "" || parentShownClear || len(changes) != 2 || changes[1] != "" {

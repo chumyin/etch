@@ -30,10 +30,10 @@ func TestSliderRootBodyPreservesTrackThumbAndAppendsCaller(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20).Body(func() {
-				parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 9).Body(func() {
+				parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9).Body(func() {
 					ui.Box(c).TestID("slider-fill").W(ui.Pct(parts.Fraction)).H(ui.Fill)
 				})
-				parts.Thumb.Size(ui.Px(16), ui.Px(16)).Pos(parts.Fraction*184, 4)
+				parts.Thumb().Size(ui.Px(16), ui.Px(16)).Pos(parts.Fraction*184, 4)
 				ui.Box(c).TestID("slider-extra").Size(ui.Px(8), ui.Px(8)).Pos(0, 0)
 			})
 		}, control.SliderOpts{Min: 0, Max: 100, Step: 5, Label: "Volume", TestID: "slider-thumb"})
@@ -83,9 +83,9 @@ func TestRangeSliderRootBodyPreservesTrackAndBothThumbs(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.RangeSlider(c, low, high, func(c *ui.Ctx, parts control.RangeSliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20).Body(func() {
-				parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
-				parts.LowThumb.Size(ui.Px(16), ui.Px(16)).Pos(parts.LowFraction*184, 4)
-				parts.HighThumb.Size(ui.Px(16), ui.Px(16)).Pos(parts.HighFraction*184, 4)
+				parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
+				parts.LowThumb().Size(ui.Px(16), ui.Px(16)).Pos(parts.LowFraction*184, 4)
+				parts.HighThumb().Size(ui.Px(16), ui.Px(16)).Pos(parts.HighFraction*184, 4)
 				ui.Box(c).TestID("range-extra").Size(ui.Px(8), ui.Px(8)).Pos(0, 0)
 			})
 		}, control.RangeSliderOpts{Min: 0, Max: 100, Step: 5, Label: "Range"})
@@ -121,9 +121,9 @@ func TestColorPickerRootBodyPreservesInternalPartsAndAppendsCaller(t *testing.T)
 		control.ColorPicker(c, col, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			last = parts
 			parts.Root.Gap(8).Pos(10, 10).Body(func() {
-				parts.SVPlane.Size(ui.Px(200), ui.Px(100))
-				parts.HueBar.Size(ui.Px(200), ui.Px(20))
-				parts.AlphaBar.Size(ui.Px(200), ui.Px(20))
+				parts.SVPlane().Size(ui.Px(200), ui.Px(100))
+				parts.HueBar().Size(ui.Px(200), ui.Px(20))
+				parts.AlphaBar().Size(ui.Px(200), ui.Px(20))
 				ui.Box(c).TestID("picker-extra").Size(ui.Px(200), ui.Px(10))
 			})
 		}, control.ColorPickerOpts{ShowAlpha: true, Label: "Accent", TestID: "picker"})
