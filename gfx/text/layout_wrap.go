@@ -10,8 +10,12 @@ import (
 )
 
 func (s *System) layout(p Params) *cached {
+	eng := s.engine()
+	if eng == nil {
+		return &cached{layout: Layout{Params: p, validUTF8: utf8.ValidString(p.Text)}}
+	}
 	s.made++
-	s.engine().resetScratch()
+	eng.resetScratch()
 	m := metricsOf(s.font(p.Style), p.Style)
 	runes := []rune(p.Text)
 	spans := p.Spans
@@ -180,8 +184,10 @@ func (s *System) tabStop(style Style) float32 {
 	key := markKey{style: style, space: true}
 	space, ok := s.marks[key]
 	if !ok {
-		for _, l := range s.engine().shape([]rune{' '}, style, nil, 0, false, false) {
-			space += advance(l)
+		if eng := s.engine(); eng != nil {
+			for _, l := range eng.shape([]rune{' '}, style, nil, 0, false, false) {
+				space += advance(l)
+			}
 		}
 		if len(s.marks) >= 256 {
 			clear(s.marks)
@@ -208,7 +214,9 @@ func (s *System) paragraph(out []Line, p Params, spans []Span, runes []rune, sta
 	spans = spansIn(spans, start, start+len(text))
 	var hy *hyphens
 	if slices.Contains(text, softHyphen) {
-		hy = &hyphens{e: s.engine(), style: p.Style, spans: spans}
+		if eng := s.engine(); eng != nil {
+			hy = &hyphens{e: eng, style: p.Style, spans: spans}
+		}
 	}
 	var shaped []shapedLine
 	indent := float32(0)

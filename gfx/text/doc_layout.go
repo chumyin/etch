@@ -481,12 +481,44 @@ func (d *DocLayout) EnsureWindow(y0, y1 float32) {
 		curY = d.fenwickSum(p0)
 	}
 
-	locked := false
-	defer func() {
-		if locked {
-			d.sys.mu.Unlock()
+	if d.styler == nil {
+		locked := false
+		defer func() {
+			if locked {
+				d.sys.mu.Unlock()
+			}
+		}()
+
+		for p := p0; p < len(d.paras); p++ {
+			if float32(curY) >= y1 {
+				break
+			}
+			pl := &d.paras[p]
+			if curY+pl.height <= float64(y0) {
+				curY += pl.height
+				continue
+			}
+			if !pl.shaped || pl.dirty {
+				if !locked {
+					d.sys.mu.Lock()
+					if d.sys.closed.Load() {
+						d.sys.mu.Unlock()
+						return
+					}
+					locked = true
+					d.sys.takeAppFonts()
+					eng := d.sys.engine()
+					if eng == nil {
+						return
+					}
+					eng.resetScratch()
+				}
+				d.shapeParaLocked(p, d.src.Paragraph(p), ParagraphStyle{}, false)
+			}
+			curY += d.paras[p].height
 		}
-	}()
+		return
+	}
 
 	for p := p0; p < len(d.paras); p++ {
 		if float32(curY) >= y1 {
@@ -498,20 +530,32 @@ func (d *DocLayout) EnsureWindow(y0, y1 float32) {
 			continue
 		}
 		if !pl.shaped || pl.dirty {
-			if !locked {
-				d.sys.mu.Lock()
-				locked = true
-				d.sys.takeAppFonts()
-				d.sys.engine().resetScratch()
+			if d.sys.closed.Load() {
+				return
 			}
-			d.shapeParaLocked(p)
+			paraText := d.src.Paragraph(p)
+			ps := d.styler(p, paraText)
+			d.sys.mu.Lock()
+			if d.sys.closed.Load() {
+				d.sys.mu.Unlock()
+				return
+			}
+			d.sys.takeAppFonts()
+			eng := d.sys.engine()
+			if eng == nil {
+				d.sys.mu.Unlock()
+				return
+			}
+			eng.resetScratch()
+			d.shapeParaLocked(p, paraText, ps, true)
+			d.sys.mu.Unlock()
 		}
 		curY += d.paras[p].height
 	}
 }
 
 func (d *DocLayout) ensurePara(p int) {
-	if d == nil || d.sys == nil || d.src == nil || p < 0 || p >= len(d.paras) {
+	if d == nil || d.sys == nil || d.src == nil || p < 0 || p >= len(d.paras) || d.sys.closed.Load() {
 		return
 	}
 	if d.src.Version() != d.srcVersion || d.src.hasDirty {
@@ -528,10 +572,25 @@ func (d *DocLayout) ensurePara(p int) {
 	if pl.shaped && !pl.dirty {
 		return
 	}
+	paraText := d.src.Paragraph(p)
+	var ps ParagraphStyle
+	hasStyler := d.styler != nil
+	if hasStyler {
+		ps = d.styler(p, paraText)
+	}
 	d.sys.mu.Lock()
+	if d.sys.closed.Load() {
+		d.sys.mu.Unlock()
+		return
+	}
 	d.sys.takeAppFonts()
-	d.sys.engine().resetScratch()
-	d.shapeParaLocked(p)
+	eng := d.sys.engine()
+	if eng == nil {
+		d.sys.mu.Unlock()
+		return
+	}
+	eng.resetScratch()
+	d.shapeParaLocked(p, paraText, ps, hasStyler)
 	d.sys.mu.Unlock()
 }
 
@@ -620,13 +679,12 @@ func shiftStyledLines(lines []Line, ps ParagraphStyle, rawH, rawW float32) (h, w
 	return ps.SpaceBefore + rawH + ps.SpaceAfter, ps.MarginLeft + rawW
 }
 
-func (d *DocLayout) shapeParaLocked(p int) {
+func (d *DocLayout) shapeParaLocked(p int, paraText string, ps ParagraphStyle, hasStyler bool) {
 	pl := &d.paras[p]
 	oldH := pl.height
 	oldEst := pl.lineEst
 	wasShaped := pl.shaped
 
-	paraText := d.src.Paragraph(p)
 	d.runeScratch = d.runeScratch[:0]
 	for _, r := range paraText {
 		d.runeScratch = append(d.runeScratch, r)
@@ -637,8 +695,6 @@ func (d *DocLayout) shapeParaLocked(p int) {
 		workP      Params
 		m          lineMetrics
 		paraSpans  []Span
-		ps         ParagraphStyle
-		hasStyler  = d.styler != nil
 		hasMetrics bool
 	)
 	if !hasStyler {
@@ -656,7 +712,6 @@ func (d *DocLayout) shapeParaLocked(p int) {
 			paraSpans = spansIn(d.spans, rStart, rEnd)
 		}
 	} else {
-		ps = d.styler(p, paraText)
 		workP, hasMetrics = applyParagraphStyle(d.params, p, ps, d.sys.lang)
 		if hasMetrics {
 			m = metricsOf(d.sys.font(workP.Style), workP.Style)

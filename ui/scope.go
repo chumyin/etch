@@ -98,11 +98,11 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
 				propagateContextSubtreeRead(c.v, c.curScope, kid)
 			}
 		}
-		return Handle{c: c, id: id}
+		return Handle{c: c, id: id, gen: v.hdr(id).Gen}
 	}
 
 	v.runScopeBuild(c, scID, false)
-	return Handle{c: c, id: id}
+	return Handle{c: c, id: id, gen: v.hdr(id).Gen}
 }
 
 func findUseSlot(ss *scopeSlot, nk NodeKey) int {
@@ -161,7 +161,7 @@ func (c *Ctx) consumeSlotKey(domain uint8) NodeKey {
 	return derivePathSlotKey(fr.pathHash, domain, ord, fr.keyDepth > 0)
 }
 
-func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
+func acquireUseSlot(c *Ctx, callerSkip int) (NodeKey, int) {
 	ss := &c.v.scopes[c.curScope]
 	nk := c.consumeSlotKey(1)
 	matchIdx := findUseSlot(ss, nk)
@@ -183,16 +183,16 @@ func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
 			}
 		}
 	}
-	return ss, nk, matchIdx
+	return nk, matchIdx
 }
 
-func acquireTypedUseSlot[V any](c *Ctx, kindName string) (*scopeSlot, NodeKey, *useSlot, V, bool) {
-	ss, nk, matchIdx := acquireUseSlot(c, 4)
+func acquireTypedUseSlot[V any](c *Ctx, kindName string) (NodeKey, int, V, bool) {
+	nk, matchIdx := acquireUseSlot(c, 4)
 	if matchIdx >= 0 {
-		u := &ss.uses[matchIdx]
+		u := &c.v.scopes[c.curScope].uses[matchIdx]
 		u.used = true
 		if typed, ok := u.val.(V); ok {
-			return ss, nk, u, typed, true
+			return nk, matchIdx, typed, true
 		}
 		if c.v.dev != nil {
 			var zero V
@@ -202,14 +202,25 @@ func acquireTypedUseSlot[V any](c *Ctx, kindName string) (*scopeSlot, NodeKey, *
 				"conditional Use/UseState/Task shifted positional slot — guard with ui.Key(...)",
 				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(3))
 		}
-		if u.dispose != nil {
-			u.dispose()
+		disp := u.dispose
+		u.dispose = nil
+		if disp != nil {
+			disp()
 		}
 		var zero V
-		return ss, nk, u, zero, false
+		return nk, matchIdx, zero, false
 	}
 	var zero V
-	return ss, nk, nil, zero, false
+	return nk, -1, zero, false
+}
+
+func storeUseSlot(v *View, sc scopeID, nk NodeKey, idx int, val any, disp func()) {
+	ss := &v.scopes[sc]
+	if idx >= 0 && idx < len(ss.uses) && ss.uses[idx].key == nk {
+		ss.uses[idx].val, ss.uses[idx].dispose, ss.uses[idx].used = val, disp, true
+		return
+	}
+	appendUseSlot(ss, nk, val, disp)
 }
 
 // UseState pins a reactive *State[T] initialized with initial to the active build position.
@@ -218,16 +229,13 @@ func UseState[T any](c *Ctx, initial T) *State[T] {
 	if c == nil || c.v == nil || c.curScope == 0 {
 		return NewState(initial)
 	}
-	ss, nk, slot, existing, ok := acquireTypedUseSlot[*State[T]](c, "UseState")
+	sc := c.curScope
+	nk, idx, existing, ok := acquireTypedUseSlot[*State[T]](c, "UseState")
 	if ok {
 		return existing
 	}
 	val := NewState(initial)
-	if slot != nil {
-		slot.val, slot.dispose = val, nil
-	} else {
-		appendUseSlot(ss, nk, val, nil)
-	}
+	storeUseSlot(c.v, sc, nk, idx, val, nil)
 	return val
 }
 
@@ -238,17 +246,13 @@ func Use[T any](c *Ctx, init func() T) T {
 	if c == nil || c.v == nil || c.curScope == 0 {
 		return callUseInit(nil, init)
 	}
-	ss, nk, slot, existing, ok := acquireTypedUseSlot[T](c, "Use")
+	sc := c.curScope
+	nk, idx, existing, ok := acquireTypedUseSlot[T](c, "Use")
 	if ok {
 		return existing
 	}
 	val := callUseInit(c.v, init)
-	disp := extractDisposer(val)
-	if slot != nil {
-		slot.val, slot.dispose = val, disp
-	} else {
-		appendUseSlot(ss, nk, val, disp)
-	}
+	storeUseSlot(c.v, sc, nk, idx, val, extractDisposer(val))
 	return val
 }
 

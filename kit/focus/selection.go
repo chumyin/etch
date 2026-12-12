@@ -52,6 +52,27 @@ func NewSelectionModel[T any](mode SelectionMode, initial ...T) *SelectionModel[
 	return NewKeyedSelectionModel(mode, nil, initial...)
 }
 
+func isStrictlyComparable(t reflect.Type) bool {
+	if t == nil || !t.Comparable() {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return false
+	case reflect.Array:
+		return isStrictlyComparable(t.Elem())
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if !isStrictlyComparable(t.Field(i).Type) {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
+}
+
 // NewKeyedSelectionModel creates a reactive SelectionModel whose items are
 // identified by key(item) instead of by value. A nil key keys comparable T by
 // value.
@@ -60,7 +81,7 @@ func NewKeyedSelectionModel[T any](mode SelectionMode, key func(T) string, initi
 	m := &SelectionModel[T]{
 		mode:       mode,
 		keyFn:      key,
-		comparable: rt.Comparable(),
+		comparable: isStrictlyComparable(rt),
 		isInt:      rt == reflect.TypeFor[int](),
 		selected:   make(map[any]struct{}, len(initial)),
 		ver:        ui.NewState(uint64(0)),

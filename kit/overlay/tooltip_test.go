@@ -59,7 +59,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 					})
 				},
 				overlay.TooltipOpts{
-					OpenDelay:  &openDelay,
+					OpenDelay:  openDelay,
 					CloseDelay: closeDelay,
 					Label:      "Save changes",
 				},
@@ -280,7 +280,8 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 						},
 						overlay.TooltipOpts{
 							Group:       grp,
-							OpenDelay:   &openDelay,
+							OpenDelay:    openDelay,
+							HasOpenDelay: true,
 							Interactive: true,
 							BridgeGrace: 100 * time.Millisecond,
 							Anchor: ui.AnchorOpts{
@@ -388,7 +389,8 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 						})
 					},
 					overlay.TooltipOpts{
-						OpenDelay: &openDelay,
+						OpenDelay:    openDelay,
+						HasOpenDelay: true,
 						Anchor: ui.AnchorOpts{
 							Side:   ui.AnchorBottom,
 							Align:  ui.AnchorStart,

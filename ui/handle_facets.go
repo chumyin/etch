@@ -6,7 +6,9 @@ import (
 	"github.com/ekesti/etch/internal/rt/hit"
 )
 
-func (h Handle) ok() bool { return h.id != 0 && h.c != nil && h.c.v != nil }
+func (h Handle) ok() bool {
+	return h.id != 0 && h.c != nil && h.c.v != nil && h.c.v.nodeAlive(h.id) && h.c.v.hdr(h.id).Gen == h.gen
+}
 
 func (v *View) ensureTransform(id NodeID) *transformNodeState {
 	if v.transforms == nil {

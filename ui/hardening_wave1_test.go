@@ -1,0 +1,452 @@
+package ui
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt"
+)
+
+// U1: switching a scheduledTimerSlot to a different *View must not unlock an unlocked mutex.
+func TestWave1TimerSyncSwitchViewNoUnlockCrash(t *testing.T) {
+	t.Parallel()
+	v1 := New(func(*Ctx) {})
+	v2 := New(func(*Ctx) {})
+	defer v1.Detach()
+	defer v2.Detach()
+
+	firedV1 := 0
+	firedV2 := 0
+	slot := &scheduledTimerSlot{heapIdx: -1}
+	slot.sync(true, v1, 0, 50*time.Millisecond, 0, true, func() { firedV1++ })
+	// Switching to v2 previously unlocked v1.timersMu without locking it (fatal runtime error).
+	slot.sync(true, v2, 1, 50*time.Millisecond, 0, true, func() { firedV2++ })
+
+	v1.advanceTimers(100 * time.Millisecond)
+	v2.advanceTimers(100 * time.Millisecond)
+	if firedV1 != 0 || firedV2 != 1 {
+		t.Fatalf("firedV1=%d firedV2=%d, want 0 and 1", firedV1, firedV2)
+	}
+	slot.Dispose()
+}
+
+// U2: syncTrapStack must not panic on re-entrant shrink when multiple traps close,
+// and must not hijack focus onto a recycled NodeID with a different generation.
+func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
+	t.Parallel()
+	showOuter := NewState(true)
+	showInner := NewState(true)
+	var trigKey NodeKey
+	var innerBtnKey NodeKey
+
+	v := New(func(c *Ctx) {
+		Key(c, "trigger", func() {
+			trig := Box(c).Focusable()
+			trigKey = trig.Key()
+		})
+		if showOuter.Get(c) {
+			Key(c, "trap-outer", func() {
+				Box(c).FocusTrap().Body(func() {
+					Key(c, "outer-btn", func() { Box(c).Focusable() })
+					if showInner.Get(c) {
+						Key(c, "trap-inner", func() {
+							Box(c).FocusTrap().Body(func() {
+								Key(c, "inner-btn", func() {
+									b := Box(c).Focusable()
+									innerBtnKey = b.Key()
+								})
+							})
+						})
+					}
+				})
+			})
+		}
+	})
+	defer v.Detach()
+	v.RebuildFrame()
+
+	v.Focus(trigKey)
+	// Rebuild while traps are open; focus inside inner trap.
+	v.Focus(innerBtnKey)
+	// Force trapStack to hold both outer (restore->trigger) and inner (restore->outer-btn).
+	v.trapStack = v.trapStack[:0]
+	outerID := v.hdr(v.resolveNodeKey(innerBtnKey)).Parent
+	outerTrapID := v.hdr(outerID).Parent
+	trigID := v.resolveNodeKey(trigKey)
+	v.trapStack = append(v.trapStack,
+		focusTrapEntry{trapID: outerTrapID, restoreID: trigID, restoreGen: v.hdr(trigID).Gen, restoreKey: trigKey, restoreVis: true, restoreFocus: true},
+		focusTrapEntry{trapID: outerID, restoreID: outerTrapID, restoreGen: v.hdr(outerTrapID).Gen, restoreVis: true, restoreFocus: true},
+	)
+
+	// Close BOTH traps simultaneously: previously popped inner, called setFocusedNode -> re-entrant
+	// syncTrapStack shrank v.trapStack -> OOB panic on next loop iteration!
+	showInner.Set(false)
+	showOuter.Set(false)
+	v.RebuildFrame()
+	v.reconcileFocusState()
+
+	gotKey, ok := v.FocusedKey()
+	if !ok || gotKey != trigKey {
+		t.Fatalf("expected focus restored to trigger (%d), got (%d, ok=%v)", trigKey, gotKey, ok)
+	}
+
+	// Part B: recycled restoreID with mismatched generation must NOT hijack focus.
+	showRecycled := NewState(false)
+	showTrap2 := NewState(false)
+	var origID, recycledID NodeID
+	var origGen uint32
+
+	var v2 *View
+	v2 = New(func(c *Ctx) {
+		if !showRecycled.Get(c) {
+			h := Box(c).Focusable()
+			origID = h.id
+			origGen = c.v.hdr(h.id).Gen
+		} else {
+			h := Box(c).Focusable()
+			recycledID = h.id
+		}
+		if showTrap2.Get(c) {
+			Key(c, "trap2", func() {
+				Box(c).FocusTrap().Body(func() {
+					Key(c, "t2-btn", func() { Box(c).Focusable() })
+				})
+			})
+		}
+	})
+	defer v2.Detach()
+	v2.RebuildFrame()
+	v2.setFocusedNode(origID, FocusOpts{}, true)
+
+	// Open trap2: records origID + origGen (with no restoreKey to test ID/gen check directly).
+	showTrap2.Set(true)
+	v2.RebuildFrame()
+	v2.reconcileFocusState()
+	if len(v2.trapStack) != 1 {
+		t.Fatalf("expected 1 trap on stack, got %d", len(v2.trapStack))
+	}
+	v2.trapStack[0].restoreKey = 0
+
+	// Replace orig node so its NodeID slot is recycled with a new Gen, then close trap2.
+	showRecycled.Set(true)
+	showTrap2.Set(false)
+	v2.RebuildFrame()
+	v2.reconcileFocusState()
+	if recycledID == origID && v2.hdr(recycledID).Gen != origGen && v2.focusedNode == recycledID {
+		t.Fatalf("recycled node %d (gen %d != %d) hijacked restored focus", recycledID, v2.hdr(recycledID).Gen, origGen)
+	}
+}
+
+// U3: State[T] with interface-containing struct must not panic on Set, and State.Update must unlock on panic.
+func TestWave1StateStrictComparableAndUpdatePanicUnlock(t *testing.T) {
+	t.Parallel()
+	type box struct{ V any }
+	st := NewState(box{V: []int{1, 2}})
+	// Must not panic comparing uncomparable dynamic slice inside interface field.
+	st.Set(box{V: []int{1, 2}})
+	st.Set(box{V: map[string]int{"a": 1}})
+
+	stAny := NewState[any]([]string{"x"})
+	stAny.Set([]string{"x"})
+	stAny.Set(func() {})
+
+	stNum := NewState(10)
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		stNum.Update(func(v *int) {
+			*v = 20
+			panic("boom")
+		})
+	}()
+	if !panicked {
+		t.Fatal("expected panic from Update callback")
+	}
+	// Mutex must have been unlocked by defer; Peek and Set must not deadlock.
+	if got := stNum.Peek(); got != 20 {
+		t.Fatalf("Peek after recovered Update panic = %d, want 20", got)
+	}
+	stNum.Set(30)
+	if got := stNum.Peek(); got != 30 {
+		t.Fatalf("Peek after Set = %d, want 30", got)
+	}
+}
+
+type wave1TrackedDisposer struct {
+	id       int
+	disposed *int
+}
+
+func (d *wave1TrackedDisposer) Dispose() { *d.disposed++ }
+
+// U4: Use init that reallocates v.scopes and ss.uses must not write into a dead backing array.
+func TestWave1UseInitReallocatesScopesAndUses(t *testing.T) {
+	t.Parallel()
+	tick := NewState(0)
+	show := NewState(true)
+	initCalls := 0
+	disposed := 0
+	var lastGot *wave1TrackedDisposer
+
+	v := New(func(c *Ctx) {
+		_ = tick.Get(c)
+		if !show.Get(c) {
+			return
+		}
+		lastGot = Use(c, func() *wave1TrackedDisposer {
+			initCalls++
+			// Force c.v.scopes and ss.uses reallocation during init().
+			for i := range 32 {
+				Key(c, i, func() {
+					_ = Use(c, func() int { return i })
+					Boundary(c, func(c *Ctx) {
+						Box(c)
+					})
+				})
+			}
+			return &wave1TrackedDisposer{id: 777, disposed: &disposed}
+		})
+	})
+	defer v.Detach()
+	v.RebuildFrame()
+	if initCalls != 1 || lastGot == nil || lastGot.id != 777 {
+		t.Fatalf("initial Use failed: initCalls=%d got=%v", initCalls, lastGot)
+	}
+
+	// Rebuild must find the stored slot (init must NOT run again).
+	tick.Set(1)
+	v.RebuildFrame()
+	if initCalls != 1 {
+		t.Fatalf("Use slot was lost after reallocation: initCalls=%d, want 1", initCalls)
+	}
+
+	// Unmount must dispose the stored value.
+	show.Set(false)
+	v.RebuildFrame()
+	if disposed != 1 {
+		t.Fatalf("Use disposer was lost after reallocation: disposed=%d, want 1", disposed)
+	}
+}
+
+// U5: StopPropagation between same-node .OnKeyDown/.OnPointerDown/.OnClick and Input.* handlers.
+func TestWave1SameNodeStopPropagation(t *testing.T) {
+	t.Parallel()
+	var keyOuter, keyInner int
+	var downInner, downOuter int
+	var clickOuter, clickInner int
+	var targetKey NodeKey
+
+	v := New(func(c *Ctx) {
+		Key(c, "target", func() {
+			h := Box(c).Pos(0, 0).Size(Px(100), Px(100)).Focusable().
+				Input(Input{
+					Opaque: true,
+					OnKeyDown: func(*InputEvent) {
+						keyInner++
+					},
+					OnPointerDown: func(ev *InputEvent) {
+						downInner++
+						ev.StopPropagation()
+					},
+					OnClick: func(*InputEvent) {
+						clickInner++
+					},
+				}).
+				OnKeyDown(func(ev *InputEvent) {
+					keyOuter++
+					ev.StopPropagation()
+				}).
+				OnPointerDown(func(*InputEvent) {
+					downOuter++
+				}).
+				OnClick(func(ev *InputEvent) {
+					clickOuter++
+					ev.StopPropagation()
+				})
+			targetKey = h.Key()
+		})
+	})
+	defer v.Detach()
+	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.Focus(targetKey)
+
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0})
+
+	if keyOuter != 1 || keyInner != 0 {
+		t.Fatalf("KeyDown StopPropagation leaked: outer=%d inner=%d, want 1/0", keyOuter, keyInner)
+	}
+	if downInner != 1 || downOuter != 0 {
+		t.Fatalf("PointerDown StopPropagation leaked: inner=%d outer=%d, want 1/0", downInner, downOuter)
+	}
+	if clickOuter != 1 || clickInner != 0 {
+		t.Fatalf("Click StopPropagation leaked: outer=%d inner=%d, want 1/0", clickOuter, clickInner)
+	}
+}
+
+// U7b: AfterKeyed re-arms with identical delay when key changes; After stays one-shot.
+func TestWave1AfterKeyedRearmsSameDelay(t *testing.T) {
+	t.Parallel()
+	epoch := NewState(uint64(1))
+	fired := 0
+	v := New(func(c *Ctx) {
+		AfterKeyed(c, true, epoch.Get(c), 50*time.Millisecond, func() {
+			fired++
+		})
+	})
+	defer v.Detach()
+	v.StepFrame(0, 0)
+	v.StepFrame(60*time.Millisecond, 60*time.Millisecond)
+	if fired != 1 {
+		t.Fatalf("first fire = %d, want 1", fired)
+	}
+	// Same delay, bumped epoch -> must re-arm and fire again!
+	epoch.Set(2)
+	v.StepFrame(10*time.Millisecond, 70*time.Millisecond)
+	v.StepFrame(60*time.Millisecond, 130*time.Millisecond)
+	if fired != 2 {
+		t.Fatalf("second fire after key bump = %d, want 2", fired)
+	}
+}
+
+// U8: ScrollBoth diagonal scroll must apply BOTH DX and DY without short-circuiting.
+func TestWave1ScrollBothDiagonalAppliesBothAxes(t *testing.T) {
+	t.Parallel()
+	st := NewScrollState()
+	v := New(func(c *Ctx) {
+		Box(c).Pos(0, 0).Size(Px(100), Px(100)).Scroll(ScrollOpts{State: st, Axes: ScrollBoth}).Body(func() {
+			Box(c).Size(Px(400), Px(400))
+		})
+	})
+	defer v.Detach()
+	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	// 1. Direct ScrollState.ApplyScroll with both dx and dy.
+	st.ApplyScroll(20, 30, input.ScrollPhaseChanged, true)
+	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	x1, y1 := st.Offset()
+	if x1 <= 0 || y1 <= 0 {
+		t.Fatalf("ApplyScroll diagonal dropped axis: offset=(%v, %v), want both > 0", x1, y1)
+	}
+
+	// 2. Fallback PointerScroll event with both DX and DY.
+	v.dispatchEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           50,
+		Y:           50,
+		DX:          15,
+		DY:          25,
+		Precise:     true,
+		ScrollPhase: input.ScrollPhaseChanged,
+		Timestamp:   48 * time.Millisecond,
+	})
+	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	x2, y2 := st.Offset()
+	if x2 <= x1 || y2 <= y1 {
+		t.Fatalf("PointerScroll diagonal dropped axis: before=(%v,%v) after=(%v,%v)", x1, y1, x2, y2)
+	}
+}
+
+// U9: Stale Handle must check node liveness & generation and never mutate a recycled node.
+func TestWave1StaleHandleGenGuard(t *testing.T) {
+	t.Parallel()
+	phase := NewState(0)
+	var staleH, freshH Handle
+
+	v := New(func(c *Ctx) {
+		if phase.Get(c) == 0 {
+			Key(c, "a", func() { staleH = Box(c).Bg(Hex(0x112233)) })
+		} else {
+			Key(c, "b", func() { freshH = Box(c).Bg(Hex(0x445566)) })
+		}
+	})
+	defer v.Detach()
+	v.RebuildFrame()
+	if !staleH.Valid() {
+		t.Fatal("expected initial handle Valid")
+	}
+
+	phase.Set(1)
+	v.RebuildFrame()
+	if staleH.Valid() {
+		t.Fatal("expected unmounted/recycled handle Valid() == false")
+	}
+	wantBg := v.vis(freshH.id).BgRGBA
+	staleH.Bg(Hex(0xFF0000)).Disabled(true)
+	if v.vis(freshH.id).BgRGBA != wantBg || v.isNodeDisabled(freshH.id) {
+		t.Fatalf("stale Handle mutated recycled node %d", freshH.id)
+	}
+}
+
+// 10a: Wide-gamut PremulRGBA, IsZero consistency, and scoped scratch gen/scope safety.
+func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
+	t.Parallel()
+	wg := PremulRGBA(1.25, -0.15, 0.5, 1.5)
+	p := wg.Premul()
+	if p[0] != 1.25 || p[1] != -0.15 || p[2] != 0.5 || p[3] != 1.0 {
+		t.Fatalf("PremulRGBA clamped wide-gamut RGB or failed to clamp A: %v", p)
+	}
+	if !DisplayP3(0, 0, 0, 0).IsZero() || !Oklch(0, 0, 0, 0).IsZero() || !Transparent().IsZero() {
+		t.Fatal("expected zero-alpha DisplayP3/Oklch/Transparent to report IsZero()==true")
+	}
+
+	colSt := NewState(Transparent())
+	valSt := NewState(float32(0.25))
+	tickA := NewState(0)
+	tickB := NewState(0)
+	var staleCol Color
+	var staleFloat Float
+	var leakedFromSiblingFloat Float
+	var siblingLookupOK bool
+	var siblingColOK bool
+	var reactiveTransparentIsZero bool
+
+	v := New(func(c *Ctx) {
+		Boundary(c, func(c *Ctx) {
+			_ = tickA.Get(c)
+			rc := StateColor(c, colSt)
+			reactiveTransparentIsZero = rc.IsZero()
+			rf := StateFloat(c, valSt)
+			if tickA.Peek() == 0 {
+				staleCol = rc
+				staleFloat = rf
+			}
+			leakedFromSiblingFloat = rf
+		})
+		Boundary(c, func(c *Ctx) {
+			_ = tickB.Get(c)
+			_, _, siblingLookupOK = c.v.resolveFloatChannel(leakedFromSiblingFloat, c)
+			_, siblingColOK = c.colorExprAt(staleCol.exprHandle())
+		})
+	})
+	defer v.Detach()
+	v.RebuildFrame()
+
+	if reactiveTransparentIsZero {
+		t.Fatal("reactive transparent StateColor must not report IsZero()==true")
+	}
+	if siblingLookupOK || siblingColOK {
+		t.Fatalf("cross-sibling scratch handle must be rejected: floatOK=%v colOK=%v", siblingLookupOK, siblingColOK)
+	}
+
+	// Rebuild scope A -> stale handles from build 0 must be rejected even when slot 1 exists in build 1!
+	tickA.Set(1)
+	v.RebuildFrame()
+	if _, ok := v.ctx.colorExprAt(staleCol.exprHandle()); ok {
+		t.Fatal("stale Color handle from previous scope build was accepted")
+	}
+	if _, _, ok := v.resolveFloatChannel(staleFloat, &v.ctx); ok {
+		t.Fatal("stale Float handle from previous scope build was accepted")
+	}
+	// Verify static fallback values remain intact.
+	ch, fb, ok := v.resolveFloatChannel(staleFloat, &v.ctx)
+	if ok || ch != (rt.ChannelID(0)) || fb != 0.25 {
+		t.Fatalf("stale Float fallback = (ch=%v, val=%v, ok=%v), want (0, 0.25, false)", ch, fb, ok)
+	}
+}

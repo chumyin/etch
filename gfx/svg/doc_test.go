@@ -332,3 +332,82 @@ func TestPaintOrderMarkersClipAndNonScalingStroke(t *testing.T) {
 		t.Fatalf("visibility inheritance failed: hidden=%v visibleChild=%v", sawHiddenSibling, sawVisibleChild)
 	}
 }
+
+func TestDrawOptionsHasCurrentColorTransparent(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+		<defs>
+			<linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+				<stop offset="0%" stop-color="currentColor"/>
+				<stop offset="100%" stop-color="#ff0000"/>
+			</linearGradient>
+		</defs>
+		<rect x="0" y="0" width="8" height="8" fill="currentColor"/>
+		<path d="M2 12h20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+		<rect x="8" y="0" width="8" height="8" fill="url(#g)"/>
+		<rect x="16" y="0" width="8" height="8" fill="#00ff00"/>
+	</svg>`)
+	doc, err := svg.Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	// Zero-value DrawOptions{} still defaults currentColor to opaque black [0,0,0,1].
+	black := [4]float32{0, 0, 0, 1}
+	opsDefault := collectOps(doc, geom.RectF{W: 24, H: 24}, svg.DrawOptions{})
+	var defFills, defStrokes []svg.Op
+	for _, op := range opsDefault {
+		switch op.Kind {
+		case svg.OpFillPath:
+			defFills = append(defFills, op)
+		case svg.OpStrokePath:
+			defStrokes = append(defStrokes, op)
+		}
+	}
+	if len(defFills) != 3 || len(defStrokes) != 1 {
+		t.Fatalf("default DrawOptions: expected 3 fills and 1 stroke, got %d fills and %d strokes", len(defFills), len(defStrokes))
+	}
+	if defFills[0].Paint.Color != black {
+		t.Fatalf("default DrawOptions: expected solid currentColor fill=%v, got %v", black, defFills[0].Paint.Color)
+	}
+	if defStrokes[0].Paint.Color != black {
+		t.Fatalf("default DrawOptions: expected currentColor stroke=%v, got %v", black, defStrokes[0].Paint.Color)
+	}
+	if defFills[1].Paint.StopAt(0).Color != black {
+		t.Fatalf("default DrawOptions: expected gradient currentColor stop=%v, got %v", black, defFills[1].Paint.StopAt(0).Color)
+	}
+
+	// Transparent CurrentColor with HasCurrentColor: true renders transparent currentColor (not opaque black).
+	transparent := [4]float32{0, 0, 0, 0}
+	opsTrans := collectOps(doc, geom.RectF{W: 24, H: 24}, svg.DrawOptions{
+		CurrentColor:    transparent,
+		HasCurrentColor: true,
+	})
+	var transFills, transStrokes []svg.Op
+	for _, op := range opsTrans {
+		switch op.Kind {
+		case svg.OpFillPath:
+			transFills = append(transFills, op)
+		case svg.OpStrokePath:
+			transStrokes = append(transStrokes, op)
+		}
+	}
+	if len(transStrokes) != 0 {
+		t.Fatalf("HasCurrentColor transparent: expected 0 strokes (transparent omitted), got %d (%+v)", len(transStrokes), transStrokes)
+	}
+	if len(transFills) != 2 {
+		t.Fatalf("HasCurrentColor transparent: expected 2 fills (gradient + green rect, solid currentColor omitted), got %d", len(transFills))
+	}
+	if transFills[0].Paint.Kind != svg.PaintLinearGradient {
+		t.Fatalf("HasCurrentColor transparent: expected first fill to be linear gradient, got %+v", transFills[0].Paint)
+	}
+	if transFills[0].Paint.StopAt(0).Color != transparent {
+		t.Fatalf("HasCurrentColor transparent: expected gradient stop[0]=%v, got %v", transparent, transFills[0].Paint.StopAt(0).Color)
+	}
+	if transFills[0].Paint.StopAt(1).Color != ([4]float32{1, 0, 0, 1}) {
+		t.Fatalf("HasCurrentColor transparent: expected gradient stop[1]=red, got %v", transFills[0].Paint.StopAt(1).Color)
+	}
+	if transFills[1].Paint.Color != ([4]float32{0, 1, 0, 1}) {
+		t.Fatalf("HasCurrentColor transparent: expected control green rect, got %v", transFills[1].Paint.Color)
+	}
+}

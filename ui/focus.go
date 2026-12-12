@@ -17,6 +17,7 @@ type FocusNode struct {
 
 type focusTrapEntry struct {
 	trapID, restoreID        NodeID
+	restoreGen               uint32
 	restoreKey               NodeKey
 	restoreVis, restoreFocus bool
 }
@@ -224,20 +225,30 @@ func (v *View) syncTrapStack(allowRestore bool) {
 	if !v.hasFocusTraps && len(v.trapStack) == 0 {
 		return
 	}
-	for i := len(v.trapStack) - 1; i >= 0; i-- {
-		ent := v.trapStack[i]
+	var restoreBuf [4]focusTrapEntry
+	restores, kept := restoreBuf[:0], v.trapStack[:0]
+	for _, ent := range v.trapStack {
 		if ok, restore := v.isTrapNode(ent.trapID); ok {
-			v.trapStack[i].restoreFocus = restore
+			ent.restoreFocus = restore
+			kept = append(kept, ent)
+		} else if allowRestore && ent.restoreFocus {
+			restores = append(restores, ent)
+		}
+	}
+	v.trapStack = kept
+	for i := len(restores) - 1; i >= 0; i-- {
+		ent := restores[i]
+		if v.focusedNode != 0 && v.nodeAlive(v.focusedNode) && !v.isDescendantOrEqual(v.focusedNode, ent.trapID) {
 			continue
 		}
-		v.trapStack = append(v.trapStack[:i], v.trapStack[i+1:]...)
-		if allowRestore && ent.restoreFocus && (v.focusedNode == 0 || v.isDescendantOrEqual(v.focusedNode, ent.trapID)) {
-			target := ent.restoreID
-			if !v.isNodeFocusable(target) && ent.restoreKey != 0 {
-				target = v.resolveNodeKey(ent.restoreKey)
-			}
-			v.setFocusedNode(target, FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true}, ent.restoreVis)
+		target := ent.restoreID
+		if target != 0 && (!v.nodeAlive(target) || v.hdr(target).Gen != ent.restoreGen || !v.isNodeFocusable(target)) {
+			target = 0
 		}
+		if target == 0 && ent.restoreKey != 0 {
+			target = v.resolveNodeKey(ent.restoreKey)
+		}
+		v.setFocusedNode(target, FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true}, ent.restoreVis)
 	}
 	outTraps := v.focusTrapNodes[:0]
 	for _, id := range v.focusTrapNodes {
@@ -255,7 +266,11 @@ func (v *View) syncTrapStack(allowRestore bool) {
 		if j := slices.IndexFunc(v.trapStack, func(e focusTrapEntry) bool { return e.trapID == id }); j >= 0 {
 			v.trapStack[j].restoreFocus = restore
 		} else {
-			v.trapStack = append(v.trapStack, focusTrapEntry{id, v.focusedNode, nodeKeySafe(v, v.focusedNode), v.focusVisible, restore})
+			var rGen uint32
+			if v.nodeAlive(v.focusedNode) {
+				rGen = v.hdr(v.focusedNode).Gen
+			}
+			v.trapStack = append(v.trapStack, focusTrapEntry{id, v.focusedNode, rGen, nodeKeySafe(v, v.focusedNode), v.focusVisible, restore})
 		}
 	}
 	v.focusTrapNodes = outTraps

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"math"
-	"reflect"
 	"sync"
 	"unsafe"
 )
@@ -108,20 +107,14 @@ func stateValueEqual[T any](a, b *T) bool {
 	case *uintptr:
 		return *ap == *any(b).(*uintptr)
 	case *float32:
-		bp := any(b).(*float32)
-		return math.Float32bits(*ap) == math.Float32bits(*bp)
+		return math.Float32bits(*ap) == math.Float32bits(*any(b).(*float32))
 	case *float64:
-		bp := any(b).(*float64)
-		return math.Float64bits(*ap) == math.Float64bits(*bp)
+		return math.Float64bits(*ap) == math.Float64bits(*any(b).(*float64))
 	case *string:
 		return *ap == *any(b).(*string)
 	case *Color:
 		bp := any(b).(*Color)
-		return ap.meta == bp.meta &&
-			math.Float32bits(ap.r) == math.Float32bits(bp.r) &&
-			math.Float32bits(ap.g) == math.Float32bits(bp.g) &&
-			math.Float32bits(ap.b) == math.Float32bits(bp.b) &&
-			math.Float32bits(ap.a) == math.Float32bits(bp.a)
+		return ap.meta == bp.meta && math.Float32bits(ap.r) == math.Float32bits(bp.r) && math.Float32bits(ap.g) == math.Float32bits(bp.g) && math.Float32bits(ap.b) == math.Float32bits(bp.b) && math.Float32bits(ap.a) == math.Float32bits(bp.a)
 	case *NodeKey:
 		return *ap == *any(b).(*NodeKey)
 	case *NodeID:
@@ -129,10 +122,7 @@ func stateValueEqual[T any](a, b *T) bool {
 	case *scopeID:
 		return *ap == *any(b).(*scopeID)
 	default:
-		if rt := reflect.TypeOf(*a); rt != nil && rt.Comparable() {
-			return any(*a) == any(*b)
-		}
-		return false
+		return safeDynamicContextEqual(any(*a), any(*b))
 	}
 }
 
@@ -143,9 +133,16 @@ func (s *State[T]) Update(fn func(*T)) {
 		return
 	}
 	s.mu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			s.mu.Unlock()
+		}
+	}()
 	fn(&s.val)
 	s.gen++
 	v := s.val
+	unlocked = true
 	s.notifyLocked(v)
 }
 
@@ -162,28 +159,20 @@ func (s *State[T]) Touch() {
 	s.notifyLocked(v)
 }
 
+func copySubSlice[S any](stack, src []S) []S {
+	if len(src) <= len(stack) {
+		return stack[:copy(stack, src)]
+	}
+	return append([]S(nil), src...)
+}
+
 // notifyLocked releases s.mu and dispatches coalesced wakeups to all subscribers
 // using stack-allocated scratch when fan-out is <= 8.
 func (s *State[T]) notifyLocked(v T) {
 	var scopeStack [8]stateScopeSub
-	var scopes []stateScopeSub
-	if len(s.scopeSubs) <= len(scopeStack) {
-		n := copy(scopeStack[:], s.scopeSubs)
-		scopes = scopeStack[:n]
-	} else {
-		scopes = make([]stateScopeSub, len(s.scopeSubs))
-		copy(scopes, s.scopeSubs)
-	}
-
 	var leafStack [8]stateLeafSub[T]
-	var leaves []stateLeafSub[T]
-	if len(s.leafSubs) <= len(leafStack) {
-		n := copy(leafStack[:], s.leafSubs)
-		leaves = leafStack[:n]
-	} else {
-		leaves = make([]stateLeafSub[T], len(s.leafSubs))
-		copy(leaves, s.leafSubs)
-	}
+	scopes := copySubSlice(scopeStack[:], s.scopeSubs)
+	leaves := copySubSlice(leafStack[:], s.leafSubs)
 	s.mu.Unlock()
 
 	for _, sub := range scopes {

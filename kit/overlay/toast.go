@@ -278,11 +278,12 @@ type toastRenderEntry struct {
 }
 
 type toasterSlot struct {
-	entries    []toastRenderEntry
+	entries    []*toastRenderEntry
 	announced  map[uint64]string
 	pruneTick  *ui.State[int]
 	lastClock  time.Duration
 	wasRunning bool
+	timerEpoch uint64
 }
 
 // Toaster renders active toasts from store inside a pass-through portal corner,
@@ -348,7 +349,7 @@ func Toaster(
 		}
 		for _, it := range active {
 			if _, remaining := activeMap[it.ID]; remaining {
-				slot.entries = append(slot.entries, toastRenderEntry{
+				slot.entries = append(slot.entries, &toastRenderEntry{
 					item:  it,
 					shown: true,
 				})
@@ -395,7 +396,10 @@ func Toaster(
 		}
 
 		ui.Key(c, "deadline", func() {
-			ui.After(c, hasRunningTimer, minRem, flushElapsed)
+			ui.AfterKeyed(c, hasRunningTimer, slot.timerEpoch, minRem, func() {
+				slot.timerEpoch++
+				flushElapsed()
+			})
 		})
 
 		if len(slot.entries) == 0 {
@@ -435,7 +439,7 @@ func Toaster(
 		p.Body(func() {
 			ui.Col(c).Size(ui.Hug, ui.Hug).Gap(gap).Access(ui.Access{Label: label, TestID: o.TestID}).Body(func() {
 				for i := range slot.entries {
-					ent := &slot.entries[i]
+					ent := slot.entries[i]
 					id := ent.item.ID
 					it := ent.item
 					shown := ent.shown

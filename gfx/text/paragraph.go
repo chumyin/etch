@@ -24,6 +24,9 @@ const softHyphen = '\u00AD'
 // text without soft hyphens.
 func (s *System) breakLines(text []rune, style Style, spans []Span, width, indent float32, rtl, wholeWords bool, hy *hyphens) []shapedLine {
 	e := s.engine()
+	if e == nil {
+		return nil
+	}
 	if width <= 0 {
 		return e.shape(text, style, spans, 0, rtl, wholeWords)
 	}

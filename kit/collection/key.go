@@ -18,8 +18,29 @@ type itemKeys[T any] struct {
 	key func(T) string
 }
 
+func isStrictlyComparable(t reflect.Type) bool {
+	if t == nil || !t.Comparable() {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return false
+	case reflect.Array:
+		return isStrictlyComparable(t.Elem())
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if !isStrictlyComparable(t.Field(i).Type) {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
+}
+
 func isComparable[T any]() bool {
-	return reflect.TypeFor[T]().Comparable()
+	return isStrictlyComparable(reflect.TypeFor[T]())
 }
 
 func newItemKeys[T any](widget, option string, comparable bool, key func(T) string) itemKeys[T] {

@@ -13,8 +13,9 @@ import (
 // SliderOpts configures a headless single-thumb Slider.
 type SliderOpts struct {
 	Min          float64
-	Max          float64
-	Step         float64
+	Max          float64 // defaults to 100 when Min == 0 && Max == 0 && !HasMax
+	HasMax       bool    // set true to explicitly pass Max: 0 when Min == 0
+	Step         float64 // defaults to 1 when span > 1, or span/100 when 0 < span <= 1
 	LargeStep    float64
 	Orientation  focus.Orientation
 	Inverted     bool
@@ -86,7 +87,7 @@ func Slider(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	minVal, maxVal, step, largeStep := normalizeSliderRange(o.Min, o.Max, o.Step, o.LargeStep)
+	minVal, maxVal, step, largeStep := normalizeSliderRange(o.Min, o.Max, o.HasMax, o.Step, o.LargeStep)
 	vertical := o.Orientation == focus.Vertical
 
 	var root ui.Handle
@@ -274,8 +275,9 @@ func Slider(
 // RangeSliderOpts configures a headless dual-thumb RangeSlider.
 type RangeSliderOpts struct {
 	Min          float64
-	Max          float64
-	Step         float64
+	Max          float64 // defaults to 100 when Min == 0 && Max == 0 && !HasMax
+	HasMax       bool    // set true to explicitly pass Max: 0 when Min == 0
+	Step         float64 // defaults to 1 when span > 1, or span/100 when 0 < span <= 1
 	LargeStep    float64
 	MinGap       float64
 	Orientation  focus.Orientation
@@ -345,7 +347,7 @@ func RangeSlider(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	minVal, maxVal, step, largeStep := normalizeSliderRange(o.Min, o.Max, o.Step, o.LargeStep)
+	minVal, maxVal, step, largeStep := normalizeSliderRange(o.Min, o.Max, o.HasMax, o.Step, o.LargeStep)
 	minGap := clampFloat64(o.MinGap, 0, maxVal-minVal)
 	vertical := o.Orientation == focus.Vertical
 
@@ -791,17 +793,21 @@ func wireSliderThumb(h ui.Handle, cfg sliderThumbConfig) ui.Handle {
 	return h
 }
 
-func normalizeSliderRange(minVal, maxVal, step, largeStep float64) (outMin, outMax, outStep, outLarge float64) {
-	if minVal == 0 && maxVal == 0 {
+func normalizeSliderRange(minVal, maxVal float64, hasMax bool, step, largeStep float64) (outMin, outMax, outStep, outLarge float64) {
+	if minVal == 0 && maxVal == 0 && !hasMax {
 		maxVal = 100
 	}
 	if maxVal < minVal {
 		maxVal = minVal
 	}
-	if step <= 0 {
-		step = 1
-	}
 	span := maxVal - minVal
+	if step <= 0 {
+		if span > 0 && span <= 1 {
+			step = span / 100
+		} else {
+			step = 1
+		}
+	}
 	if largeStep <= 0 {
 		if span <= 0 {
 			largeStep = step

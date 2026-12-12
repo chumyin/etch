@@ -364,7 +364,14 @@ type fastSimpleShaper interface {
 // fits on at most one line, using a zero-alloc fast path when possible and
 // falling back to Layout when full shaping is required.
 func (s *System) Measure(p Params) (width, height, baseline float32, singleLine bool) {
+	if s == nil || s.closed.Load() {
+		return 0, 0, 0, true
+	}
 	s.mu.Lock()
+	if s.closed.Load() {
+		s.mu.Unlock()
+		return 0, 0, 0, true
+	}
 	s.takeAppFonts()
 	if c, ok := s.layouts[paramsKey(&p)]; ok {
 		s.useLayout(c)
@@ -378,7 +385,12 @@ func (s *System) Measure(p Params) (width, height, baseline float32, singleLine 
 		s.mu.Unlock()
 		return w, h, base, single
 	}
-	if fm, ok := s.engine().(fastMeasurer); ok {
+	eng := s.engine()
+	if eng == nil {
+		s.mu.Unlock()
+		return 0, 0, 0, true
+	}
+	if fm, ok := eng.(fastMeasurer); ok {
 		style := p.Style
 		if style.Lang == "" {
 			style.Lang = s.lang
@@ -430,9 +442,18 @@ func realignCached(l *Layout, p Params) *cached {
 // left of their box, it shares them. So does the text's layout without a
 // width, once made.
 func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
 	s.takeAppFonts()
+	if s.engine() == nil {
+		return nil
+	}
 	if l != nil && l.gen == s.gen && len(p.Text) > largeIncrementalBypassBytes {
 		if l.Params.Equal(p) {
 			return l
@@ -715,6 +736,9 @@ func (s *System) clearLayouts() {
 // LayoutsMade returns how many layouts the system has made, those Layout
 // found in its cache left out.
 func (s *System) LayoutsMade() uint64 {
+	if s == nil {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.made
@@ -725,6 +749,9 @@ func (s *System) LayoutsMade() uint64 {
 // the layouts it returned before are then to be made anew. Until then they
 // still draw, with the fonts they were made with.
 func (s *System) Generation() uint64 {
+	if s == nil {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.gen
@@ -734,8 +761,17 @@ func (s *System) Generation() uint64 {
 // its caller keeps or rarely draws twice. The result belongs to the
 // caller.
 func (s *System) Shape(p Params) *Layout {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
 	s.takeAppFonts()
+	if s.engine() == nil {
+		return nil
+	}
 	return &s.layout(p).layout
 }

@@ -10,7 +10,7 @@ import (
 // IntrinsicWidths computes p's min-content and max-content widths (in DIPs) in a
 // single shaping pass cached in s for subsequent Layout / LayoutFrom calls.
 func (s *System) IntrinsicWidths(p Params) (minW, maxW float32) {
-	if s == nil || p.Text == "" {
+	if s == nil || s.closed.Load() || p.Text == "" {
 		return 0, 0
 	}
 	up := unwrappedParams(p)
@@ -85,9 +85,18 @@ func (s *System) IntrinsicWidths(p Params) (minW, maxW float32) {
 
 // Metrics returns the ascent, descent and default line height of a style.
 func (s *System) Metrics(style Style) (ascent, descent, lineHeight float32) {
+	if s == nil || s.closed.Load() {
+		return 0, 0, 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return 0, 0, 0
+	}
 	s.takeAppFonts()
+	if s.engine() == nil {
+		return 0, 0, 0
+	}
 	m := metricsOf(s.font(style), style)
 	return m.ascent, m.descent, m.lineHeight
 }
@@ -95,10 +104,20 @@ func (s *System) Metrics(style Style) (ascent, descent, lineHeight float32) {
 // CapHeight returns the cap height of a style's font, 0 where its engine
 // gives none.
 func (s *System) CapHeight(style Style) float32 {
+	if s == nil || s.closed.Load() {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return 0
+	}
 	s.takeAppFonts()
-	return s.font(style).CapHeight
+	f := s.font(style)
+	if f == nil {
+		return 0
+	}
+	return f.CapHeight
 }
 
 // font returns the font of a style.
@@ -110,8 +129,12 @@ func (s *System) font(style Style) *Font {
 		}
 		return f
 	}
+	eng := s.engine()
+	if eng == nil {
+		return nil
+	}
 	key.Family = strings.Clone(style.Family)
-	f := s.engine().font(key)
+	f := eng.font(key)
 	rend := s.rendering
 	var priv uint64
 	if s.hasPrivateFonts {

@@ -24,8 +24,14 @@ func markMaskOutLocked(p *atlasPool, key uint64, w, h int) {
 }
 
 func (s *System) maskWithAsk(key uint64, draw func() (w, h int, pix []byte), ask bool) glyphImg {
+	if s == nil || s.pool == nil || s.closed.Load() {
+		return glyphImg{}
+	}
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
+	if s.closed.Load() {
+		return glyphImg{}
+	}
 	p := s.pool
 	frame := p.frame.Load()
 	if e, ok := p.masks[key]; ok {
@@ -103,8 +109,14 @@ func (s *System) maskRetained(key uint64, draw func() (w, h int, pix []byte)) gl
 // retains its logical origin [Left, Top] inside the cached GlyphImage so callers
 // never need to recompute bounds on cache hit.
 func (s *System) maskRetainedOrigin(key uint64, draw func() (origin [2]float32, w, h int, pix []byte)) glyphImg {
+	if s == nil || s.pool == nil || s.closed.Load() {
+		return glyphImg{}
+	}
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
+	if s.closed.Load() {
+		return glyphImg{}
+	}
 	p := s.pool
 	frame := p.frame.Load()
 	if e, ok := p.masks[key]; ok {
@@ -140,6 +152,9 @@ func (s *System) maskRetainedOrigin(key uint64, draw func() (origin [2]float32, 
 // Unkeep lets the masks cached under keys go as the atlas makes room for
 // the frame being painted (MakeRoom), unless it draws them again first.
 func (s *System) unkeep(keys []uint64) {
+	if s == nil || s.pool == nil || s.closed.Load() {
+		return
+	}
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
 	p := s.pool

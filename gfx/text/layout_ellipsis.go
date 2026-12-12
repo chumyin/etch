@@ -29,6 +29,9 @@ func (s *System) ellipsize(text []rune, spans []Span, start int, p Params, width
 		}
 	}
 	e := s.engine()
+	if e == nil {
+		return shapedLine{start: start, end: start, mark: start}
+	}
 	rest := text[start:]
 	restSpans := spansIn(spans, start, len(text))
 	cut := len(rest)
@@ -217,17 +220,19 @@ func (s *System) ellipsizeInside(text []rune, spans []Span, start int, p Params,
 			}
 			return start + resume + max(i-shift, 0)
 		}
-		for _, l := range s.engine().shape(t, p.Style, tSpans, 0, rtl, false) {
-			for _, run := range l.runs {
-				run.start, run.end = at(run.start), at(run.end)
-				for i := range run.glyphs {
-					if g := &run.glyphs[i]; g.Cluster >= cut && g.Cluster < shift {
-						g.Cluster = -1
-					} else {
-						g.Cluster = at(g.Cluster)
+		if eng := s.engine(); eng != nil {
+			for _, l := range eng.shape(t, p.Style, tSpans, 0, rtl, false) {
+				for _, run := range l.runs {
+					run.start, run.end = at(run.start), at(run.end)
+					for i := range run.glyphs {
+						if g := &run.glyphs[i]; g.Cluster >= cut && g.Cluster < shift {
+							g.Cluster = -1
+						} else {
+							g.Cluster = at(g.Cluster)
+						}
 					}
+					out.runs = append(out.runs, run)
 				}
-				out.runs = append(out.runs, run)
 			}
 		}
 		return out, true
@@ -269,8 +274,10 @@ func (s *System) markWidth(p Params, mark []rune, rtl bool) float32 {
 	key := markKey{style: p.Style, mark: p.Ellipsis, rtl: rtl}
 	w, ok := s.marks[key]
 	if !ok {
-		for _, l := range s.engine().shape(mark, p.Style, nil, 0, rtl, false) {
-			w = max(w, advance(l))
+		if eng := s.engine(); eng != nil {
+			for _, l := range eng.shape(mark, p.Style, nil, 0, rtl, false) {
+				w = max(w, advance(l))
+			}
 		}
 		if len(s.marks) >= 256 {
 			clear(s.marks)
@@ -286,7 +293,11 @@ func (s *System) clusterAdvances(text []rune, spans []Span, p Params, rtl bool) 
 	s.advances = slices.Grow(s.advances[:0], len(text))[:len(text)]
 	advances := s.advances
 	clear(advances)
-	for _, l := range s.engine().shape(text, p.Style, spans, 0, rtl, false) {
+	eng := s.engine()
+	if eng == nil {
+		return advances
+	}
+	for _, l := range eng.shape(text, p.Style, spans, 0, rtl, false) {
 		for _, run := range l.runs {
 			for _, g := range run.glyphs {
 				if g.Cluster >= 0 && g.Cluster < len(text) {

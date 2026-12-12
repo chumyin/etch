@@ -40,7 +40,7 @@ func RGBA(r, g, b, a float32) Color {
 	return Color{r: clamp01(r) * a, g: clamp01(g) * a, b: clamp01(b) * a, a: a}
 }
 func PremulRGBA(r, g, b, a float32) Color {
-	return Color{r: clamp01(r), g: clamp01(g), b: clamp01(b), a: clamp01(a)}
+	return Color{r: r, g: g, b: b, a: clamp01(a)}
 }
 func Hex(rgb uint32) Color {
 	return Color{r: float32((rgb>>16)&0xff) / 255, g: float32((rgb>>8)&0xff) / 255, b: float32(rgb&0xff) / 255, a: 1}
@@ -105,7 +105,7 @@ func linearToExtSRGB(lin float64) float32 {
 
 func (c Color) exprHandle() uint32  { return c.meta & colorHandleMask }
 func (c Color) Space() ColorSpace   { return ColorSpace(c.meta >> colorSpaceShift) }
-func (c Color) IsZero() bool        { return c == (Color{}) }
+func (c Color) IsZero() bool        { return c.r == 0 && c.g == 0 && c.b == 0 && c.a == 0 && c.exprHandle() == 0 }
 func (c Color) Premul() [4]float32  { return [4]float32{c.r, c.g, c.b, c.a} }
 func (c Color) RGBA() (r, g, b, a float32) {
 	if c.a <= 0 {
@@ -117,6 +117,7 @@ func (c Color) RGBA() (r, g, b, a float32) {
 	inv := 1 / c.a
 	return c.r * inv, c.g * inv, c.b * inv, c.a
 }
+// WithAlpha returns a static literal Color with alpha set to a; use ui.WithAlpha for reactive Colors.
 func (c Color) WithAlpha(a float32) Color {
 	if a = clamp01(a); a <= 0 || c.a <= 0 {
 		return Color{}
@@ -131,6 +132,7 @@ func (c Color) WithAlpha(a float32) Color {
 	}
 	return Color{r: c.r * s, g: c.g * s, b: c.b * s, a: a, meta: uint32(sp) << colorSpaceShift}
 }
+// ScaleAlpha returns a static literal Color with alpha scaled by factor; use ui.ScaleAlpha for reactive Colors.
 func (c Color) ScaleAlpha(factor float32) Color {
 	f := clamp01(factor)
 	if f <= 0 || c.a <= 0 {
@@ -148,6 +150,7 @@ func (c Color) PackRGBA8() uint32 {
 	}
 	return scene.PackRGBA8(uint8(math.Round(float64(clamp01(c.r)*255))), uint8(math.Round(float64(clamp01(c.g)*255))), uint8(math.Round(float64(clamp01(c.b)*255))), uint8(math.Round(float64(clamp01(c.a)*255))))
 }
+// Mix returns a static literal blend of c and other; use ui.Mix for reactive Colors.
 func (c Color) Mix(other Color, t float32, space ...MixSpace) Color {
 	sp := MixOklab
 	if len(space) > 0 {

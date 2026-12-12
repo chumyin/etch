@@ -107,9 +107,34 @@ type Event struct {
 	RefreshPeriod       time.Duration
 }
 
+var osEventKindMap = [...]osinput.SurfaceEventKind{
+	SurfaceFrame: osinput.SurfaceFrame, SurfaceResize: osinput.SurfaceResize,
+	PointerMove: osinput.PointerMove, PointerDown: osinput.PointerDown, PointerUp: osinput.PointerUp,
+	PointerCancel: osinput.PointerCancel, PointerLeave: osinput.PointerLeave, PointerScroll: osinput.PointerScroll, PointerZoom: osinput.PointerZoom,
+	KeyPressed: osinput.KeyPressed, KeyReleased: osinput.KeyReleased, ModifiersChanged: osinput.ModifiersChanged,
+	RawKeyPressed: osinput.RawKeyPressed, RawKeyReleased: osinput.RawKeyReleased, TextInput: osinput.TextInput, TextComposition: osinput.TextComposition,
+	SurfaceFocus: osinput.SurfaceFocus, SurfaceBlur: osinput.SurfaceBlur,
+	SurfaceCommand: osinput.SurfaceCommand, SurfaceCommandEnabled: osinput.SurfaceCommandEnabled,
+	FileDragOver: osinput.FileDragOver, FileDragLeave: osinput.FileDragLeave, FileDrop: osinput.FileDrop,
+	AccessibilityOn: osinput.AccessibilityOn, AccessibilityOff: osinput.AccessibilityOff, AccessAction: osinput.AccessAction,
+	SurfaceShown: osinput.SurfaceShown, SurfaceHidden: osinput.SurfaceHidden,
+	DataDragOver: osinput.DataDragOver, DataDragLeave: osinput.DataDragLeave, DataDrop: osinput.DataDrop,
+	SurfaceRenew: osinput.SurfaceRenew, ViewPress: osinput.ViewPress, ViewTabOut: osinput.ViewTabOut,
+	SurfaceLowMemory: osinput.SurfaceLowMemory, ViewKey: osinput.ViewKey,
+	TouchDown: osinput.TouchDown, TouchMove: osinput.TouchMove, TouchUp: osinput.TouchUp, TouchCancel: osinput.TouchCancel,
+	DragRegionAt: osinput.DragRegionAt, PointerLookUp: osinput.PointerLookUp,
+}
+
+func toOSSurfaceEventKind(k EventKind) osinput.SurfaceEventKind {
+	if int(k) < len(osEventKindMap) {
+		return osEventKindMap[k]
+	}
+	return osinput.SurfaceEventKind(k)
+}
+
 func toOSSurfaceEvent(ev Event) osinput.SurfaceEvent {
 	return osinput.SurfaceEvent{
-		Kind:                osinput.SurfaceEventKind(ev.Kind),
+		Kind:                toOSSurfaceEventKind(ev.Kind),
 		X:                   ev.X,
 		Y:                   ev.Y,
 		Button:              ev.Button,

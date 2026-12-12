@@ -112,44 +112,27 @@ func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 	if f1 == nil && f2 == nil {
 		return isClick
 	}
-	if f1 != nil {
+	if f1 != nil && !ie.stopProp {
 		f1(ie)
 	}
-	if f2 != nil {
+	if f2 != nil && !ie.stopProp {
 		f2(ie)
 	}
 	return true
 }
 
+var surfaceEventKindMap = [...]EventKind{
+	input.PointerMove: EventPointerMove, input.PointerDown: EventPointerDown, input.PointerUp: EventPointerUp,
+	input.PointerCancel: EventPointerCancel, input.PointerLeave: EventPointerLeave, input.PointerScroll: EventPointerScroll,
+	input.KeyPressed: EventKeyDown, input.KeyReleased: EventKeyUp, input.TextInput: EventTextInput,
+	input.SurfaceCommand: EventCommand, input.SurfaceCommandEnabled: EventCommandEnabled, input.PointerLookUp: EventPointerLookUp,
+}
+
 func eventKindFromSurface(k input.SurfaceEventKind) EventKind {
-	switch k {
-	case input.PointerMove:
-		return EventPointerMove
-	case input.PointerDown:
-		return EventPointerDown
-	case input.PointerUp:
-		return EventPointerUp
-	case input.PointerCancel:
-		return EventPointerCancel
-	case input.PointerLeave:
-		return EventPointerLeave
-	case input.PointerScroll:
-		return EventPointerScroll
-	case input.KeyPressed:
-		return EventKeyDown
-	case input.KeyReleased:
-		return EventKeyUp
-	case input.TextInput:
-		return EventTextInput
-	case input.SurfaceCommand:
-		return EventCommand
-	case input.SurfaceCommandEnabled:
-		return EventCommandEnabled
-	case input.PointerLookUp:
-		return EventPointerLookUp
-	default:
-		return 0
+	if int(k) < len(surfaceEventKindMap) {
+		return surfaceEventKindMap[k]
 	}
+	return 0
 }
 
 func (v *View) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target NodeID) {
@@ -573,11 +556,15 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 		if sn := v.scrolls[cur]; sn != nil {
 			chX, chY := ensureScrollChannels(v, cur, sn)
 			deltas := [2]float32{float32(ev.DX), float32(ev.DY)}
+			applied := false
 			for a, ch := range [2]rt.ChannelID{chX, chY} {
 				if ch.Valid() && (deltas[a] != 0 || ph != input.ScrollPhaseNone || mom != input.ScrollPhaseNone) && v.surf.ApplyWheelEvent(ch, deltas[a], ev.Precise, ph, mom, now) {
-					v.surf.RequestWake()
-					return true
+					applied = true
 				}
+			}
+			if applied {
+				v.surf.RequestWake()
+				return true
 			}
 		}
 		if v.isPortalNode(cur) {

@@ -672,16 +672,12 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 
 	var fl *forList
 	if parentScope != 0 && int(parentScope) < len(v.scopes) {
-		pSS, nk, u, existing, ok := acquireTypedUseSlot[*forList](c, "For")
+		nk, idx, existing, ok := acquireTypedUseSlot[*forList](c, "For")
 		if ok && existing != nil {
 			fl = existing
 		} else {
 			fl = &forList{realizedLo: 0, realizedHi: -1}
-			if u != nil {
-				u.val, u.dispose = fl, fl.reset
-			} else {
-				appendUseSlot(pSS, nk, fl, fl.reset)
-			}
+			storeUseSlot(v, parentScope, nk, idx, fl, fl.reset)
 		}
 	} else {
 		fl = &forList{realizedLo: 0, realizedHi: -1}

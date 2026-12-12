@@ -86,6 +86,53 @@ func (s *System) batchWorkerCount() int {
 	return n
 }
 
+func (w *System) syncWorkerConfig(uiFamily string, hasRen bool, renCopy FontRendering, lang string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed.Load() {
+		return
+	}
+	if w.lang != lang {
+		w.lang = lang
+		w.gen++
+		w.clearLayouts()
+		clear(w.marks)
+	}
+	changedEngine := false
+	if w.uiFamily != uiFamily {
+		w.uiFamily = uiFamily
+		if u, ok := w.eng.(uiFamilySetter); ok {
+			u.setUIFamily(uiFamily)
+		}
+		w.gen++
+		clear(w.fonts)
+		w.clearLayouts()
+		clear(w.marks)
+		changedEngine = true
+	}
+	if w.hasRendering != hasRen || (hasRen && w.rendering != renCopy) {
+		w.hasRendering = hasRen
+		w.rendering = renCopy
+		if f, ok := w.eng.(fontRenderer); ok {
+			if hasRen {
+				f.setFontRendering(renCopy)
+			} else {
+				f.setFontRendering(FontRendering{})
+			}
+		}
+		w.gen++
+		clear(w.fonts)
+		w.clearLayouts()
+		clear(w.marks)
+		changedEngine = true
+	}
+	if changedEngine {
+		if k, ok := w.eng.(shapingKeeper); ok {
+			k.releaseShaping()
+		}
+	}
+}
+
 func (s *System) acquireAffinityWorkers(n int, uiFamily string, hasRen bool, renCopy FontRendering, lang string) []*System {
 	s.workerMu.Lock()
 	defer s.workerMu.Unlock()
@@ -93,9 +140,12 @@ func (s *System) acquireAffinityWorkers(n int, uiFamily string, hasRen bool, ren
 		s.workers = append(s.workers, s.newWorkerSystem(uiFamily, hasRen, renCopy, lang))
 	}
 	for i := range n {
-		if s.workers[i] == nil || s.workers[i].closed.Load() {
+		w := s.workers[i]
+		if w == nil || w.closed.Load() {
 			s.workers[i] = s.newWorkerSystem(uiFamily, hasRen, renCopy, lang)
+			continue
 		}
+		w.syncWorkerConfig(uiFamily, hasRen, renCopy, lang)
 	}
 	s.batchWorkers = append(s.batchWorkers[:0], s.workers[:n]...)
 	return s.batchWorkers
@@ -286,6 +336,7 @@ func (s *System) PreLayoutBatch(params []Params) {
 				for s.oldest != nil && (s.overLayoutBudget(c.bytes) || len(s.layouts) >= maxLayouts) {
 					s.removeLayout(s.oldest)
 				}
+				c.layout.gen = gen
 				c.layout.inCache = true
 				s.layouts[ck] = c
 				s.layoutBytes += c.bytes
@@ -323,18 +374,12 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 	if len(todo) < docParaMinBatch || d.sys == nil || d.sys.closed.Load() || !d.sys.ConcurrentShaping() {
 		return
 	}
-	d.sys.batchRunMu.Lock()
-	defer d.sys.batchRunMu.Unlock()
 	d.sys.mu.Lock()
 	if d.sys.closed.Load() || d.sys.hasPrivateFonts {
 		d.sys.mu.Unlock()
 		return
 	}
 	d.sys.takeAppFonts()
-	uiFamily := d.sys.uiFamily
-	hasRen := d.sys.hasRendering
-	renCopy := d.sys.rendering
-	lang := d.sys.lang
 	d.sys.mu.Unlock()
 
 	jobs := make([]docParaJob, len(todo))
@@ -362,6 +407,20 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 			continues: p < len(d.paras)-1,
 		}
 	}
+
+	d.sys.batchRunMu.Lock()
+	defer d.sys.batchRunMu.Unlock()
+	d.sys.mu.Lock()
+	if d.sys.closed.Load() || d.sys.hasPrivateFonts {
+		d.sys.mu.Unlock()
+		return
+	}
+	d.sys.takeAppFonts()
+	uiFamily := d.sys.uiFamily
+	hasRen := d.sys.hasRendering
+	renCopy := d.sys.rendering
+	lang := d.sys.lang
+	d.sys.mu.Unlock()
 
 	nWorkers := min(d.sys.batchWorkerCount(), max((len(jobs)+15)/16, 1))
 	if nWorkers < 2 {

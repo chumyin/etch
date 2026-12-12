@@ -387,6 +387,7 @@ type scopeSlot struct {
 	motions         []motionSlot
 	motionIndex     map[NodeKey]int
 	motionCursor    int
+	scratchGen      uint32
 	colorScratch    []colorExpr
 	floatScratch    []floatExpr
 	seg             retainedSeg

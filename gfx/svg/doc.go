@@ -37,8 +37,9 @@ type TextShaper interface {
 
 // DrawOptions configures runtime SVG emission parameters on Doc.Emit / Doc.EmitWith.
 type DrawOptions struct {
-	// CurrentColor resolves SVG `currentColor` values (premultiplied RGBA; defaults to opaque black when zero).
-	CurrentColor [4]float32
+	// CurrentColor resolves SVG `currentColor` values (premultiplied RGBA; defaults to opaque black when zero and HasCurrentColor is false).
+	CurrentColor    [4]float32
+	HasCurrentColor bool
 	// OverrideColor replaces all drawn paints with a monochrome tint (premultiplied RGBA, preserving relative alpha) when HasOverride is true.
 	OverrideColor [4]float32
 	HasOverride   bool

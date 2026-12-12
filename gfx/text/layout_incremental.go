@@ -232,8 +232,12 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 		return nil
 	}
 
+	eng := s.engine()
+	if eng == nil {
+		return nil
+	}
 	s.made++
-	s.engine().resetScratch()
+	eng.resetScratch()
 	m := metricsOf(s.font(p.Style), p.Style)
 
 	workP := p

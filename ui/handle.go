@@ -9,14 +9,14 @@ import (
 
 // Handle is a 16 B pointer-free value identifying a reconciled node during build.
 type Handle struct {
-	c  *Ctx
-	id NodeID
-	_  uint32
+	c   *Ctx
+	id  NodeID
+	gen uint32
 }
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Handle{})-16]
 
-func (h Handle) Valid() bool { return h.id != 0 }
+func (h Handle) Valid() bool { return h.ok() }
 
 func newHandle(c *Ctx, kind nodeKind) Handle {
 	h, _ := newHandleFlag(c, kind)
@@ -28,7 +28,7 @@ func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
 		return Handle{}, false
 	}
 	id, reused := c.v.reconcileChild(c.curParent, 0, kind)
-	return Handle{c: c, id: id}, reused
+	return Handle{c: c, id: id, gen: c.v.hdr(id).Gen}, reused
 }
 
 func Box(c *Ctx) Handle                    { return newHandle(c, nodeBox) }

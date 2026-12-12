@@ -1299,12 +1299,12 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 
 				_, hasMarked := buf.MarkedRange()
 				selCol := o.SelectionColor
-				if selCol == (ui.Color{}) {
+				if selCol.IsZero() {
 					selCol = ui.RGBA(0.35, 0.58, 0.98, 0.35)
 				}
 				caretCol := o.CaretColor
-				if caretCol == (ui.Color{}) {
-					if o.TextColor != (ui.Color{}) {
+				if caretCol.IsZero() {
+					if !o.TextColor.IsZero() {
 						caretCol = o.TextColor
 					} else {
 						caretCol = ui.Hex(0x60A5FA)
@@ -1334,9 +1334,9 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				if buf.scrollX != 0 {
 					th = th.TranslateX(-buf.scrollX)
 				}
-				if empty && o.PlaceholderColor != (ui.Color{}) {
+				if empty && !o.PlaceholderColor.IsZero() {
 					th = th.Fg(o.PlaceholderColor)
-				} else if o.TextColor != (ui.Color{}) {
+				} else if !o.TextColor.IsZero() {
 					th = th.Fg(o.TextColor)
 				}
 				if caretShown || hasMarked {

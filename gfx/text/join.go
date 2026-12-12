@@ -16,13 +16,20 @@ import (
 // their coverage added before blending (cairo, GTK), rather than blended
 // each in turn as renderers do (Core Graphics, Direct2D).
 func (s *System) joinsGlyphs() bool {
-	return s.ensureEngine().join()
+	if s == nil || s.closed.Load() {
+		return false
+	}
+	box := s.ensureEngineBox()
+	if box == nil || box.e == nil {
+		return false
+	}
+	return box.e.join()
 }
 
 // Shares reports whether glyphs a and b, their bitmaps' top-left corners
 // at (ax, ay) and (bx, by) device pixels, both cover a pixel.
 func (s *System) shares(a glyphImg, ax, ay float32, b glyphImg, bx, by float32) bool {
-	if !a.OK || !b.OK || a.Colored || b.Colored || a.Subpixel != b.Subpixel {
+	if s == nil || s.pool == nil || s.closed.Load() || !a.OK || !b.OK || a.Colored || b.Colored || a.Subpixel != b.Subpixel {
 		return false
 	}
 	ra := image.Rect(int(ax), int(ay), int(ax)+int(a.W), int(ay)+int(a.H))
@@ -71,7 +78,7 @@ func (s *System) shares(a glyphImg, ax, ay float32, b glyphImg, bx, by float32) 
 // clamped. The glyphs are for text of a shade, on an opaque background or
 // not, as for Glyph. Left is relative to the pixel the first pen is in.
 func (s *System) glyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade glyphShade, opaque bool) glyphImg {
-	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) {
+	if s == nil || s.pool == nil || f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
 		return glyphImg{}
 	}
 	var gsBuf [64]glyphImg
@@ -84,6 +91,10 @@ func (s *System) glyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	}
 	s.lock()
 	defer s.unlock()
+	eng := s.activeEngineLocked()
+	if eng == nil {
+		return glyphImg{}
+	}
 	p := s.pool
 	shade = f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
@@ -95,7 +106,7 @@ func (s *System) glyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		key.WriteByte('s')
 	}
 	for i, id := range ids {
-		q, _, carry := s.place(f, scale, subpixel, xs[i])
+		q, _, carry := s.placeWith(eng, f, scale, subpixel, xs[i])
 		key.WriteByte(' ')
 		key.WriteString(strconv.FormatUint(uint64(id), 10))
 		key.WriteByte('@')
@@ -119,7 +130,7 @@ type runFaceKey struct {
 // GPU text layers, quantizing glyph offsets relative to xs[0] while preserving
 // font-smoothing shade and subpixel parity.
 func (s *System) glyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade glyphShade, opaque bool) glyphImg {
-	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
+	if s == nil || s.pool == nil || f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
 		return glyphImg{}
 	}
 	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
@@ -186,6 +197,9 @@ func (s *System) glyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 }
 
 func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, ids []uint32, gs []glyphImg, xs []float32, origin float64, scale float32, shade glyphShade, opaque, retained bool) (glyphImg, bool) {
+	if s.closed.Load() {
+		return glyphImg{}, false
+	}
 	p := s.pool
 	frame := p.frame.Load()
 	if e, ok := p.runs[fk][keyStr]; ok {
@@ -195,7 +209,6 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 	if _, out := p.outRuns[fk][keyStr]; out {
 		return glyphImg{}, false
 	}
-	eng := s.eng
 	for i, g := range gs {
 		if !g.OK {
 			continue
@@ -204,9 +217,17 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 		if pg != nil && pg.Active() && pg.Generation() == g.Gen {
 			continue
 		}
-		if retained && !s.concurrentRaster && !s.lockedLayout {
-			return glyphImg{}, true
+		if s.closed.Load() {
+			return glyphImg{}, false
 		}
+		box := s.engBox.Load()
+		if box == nil || (retained && !box.concurrent && !s.lockedLayout) {
+			if retained && !s.lockedLayout {
+				return glyphImg{}, true
+			}
+			return glyphImg{}, false
+		}
+		eng := box.e
 		if eng == nil {
 			return glyphImg{}, false
 		}
@@ -293,6 +314,9 @@ func (s *System) addGlyphs(gs []glyphImg, xs []float32, origin float64) bitmap {
 			continue
 		}
 		page := at.Page(atlas.PageID(g.Page))
+		if page == nil {
+			continue
+		}
 		srcPix := page.Pixels()
 		if srcPix == nil || page.Generation() != g.Gen {
 			continue

@@ -70,3 +70,129 @@ func TestPreLayoutBatchAndDocLayoutParallel(t *testing.T) {
 		t.Fatalf("DocLayout TotalHeight mismatch: par=%.3f seq=%.3f", docPar.TotalHeight(), docSeq.TotalHeight())
 	}
 }
+
+func TestPreLayoutBatchWorkerConfigRefreshAndParaShimRace(t *testing.T) {
+	t.Parallel()
+	sys := New()
+	defer sys.CloseEngine()
+
+	// Warm affinity workers under initial language ("zh-Hans").
+	sys.SetLanguage("zh-Hans")
+	batch1 := make([]Params, 24)
+	for i := range batch1 {
+		batch1[i] = Params{
+			Text:  fmt.Sprintf("直骨 %02d sample text", i),
+			Style: Style{Size: 24},
+		}
+	}
+	sys.PreLayoutBatch(batch1)
+
+	seqHans := New()
+	defer seqHans.CloseEngine()
+	seqHans.SetLanguage("zh-Hans")
+	wantHans := seqHans.Layout(batch1[0])
+
+	gotHans := sys.Layout(batch1[0])
+	if len(gotHans.Lines) != len(wantHans.Lines) || gotHans.Width != wantHans.Width {
+		t.Fatalf("initial zh-Hans batch mismatch: got %.3f want %.3f", gotHans.Width, wantHans.Width)
+	}
+
+	// Change language, UI family, and font rendering on the parent System.
+	sys.SetLanguage("ja")
+	sys.SetUIFamily("EtchTestUIFamily")
+	sys.SetFontRendering(AntialiasGray, HintingSlight, SubpixelRGB)
+
+	// Re-run PreLayoutBatch on the same params (cleared by SetLanguage) and verify workers immediately pick up new config.
+	sys.PreLayoutBatch(batch1)
+
+	seqJa := New()
+	defer seqJa.CloseEngine()
+	seqJa.SetLanguage("ja")
+	seqJa.SetUIFamily("EtchTestUIFamily")
+	seqJa.SetFontRendering(AntialiasGray, HintingSlight, SubpixelRGB)
+	wantJa := seqJa.Layout(batch1[0])
+
+	gotJa := sys.Layout(batch1[0])
+	if len(gotJa.Lines) != len(wantJa.Lines) || len(gotJa.Lines[0].Glyphs) != len(wantJa.Lines[0].Glyphs) {
+		t.Fatalf("post-SetLanguage ja batch glyph count mismatch: got %d want %d", len(gotJa.Lines[0].Glyphs), len(wantJa.Lines[0].Glyphs))
+	}
+	for i := range wantJa.Lines[0].Glyphs {
+		if gotJa.Lines[0].Glyphs[i].ID != wantJa.Lines[0].Glyphs[i].ID {
+			t.Fatalf("post-SetLanguage ja glyph[%d] ID mismatch: got %d want %d (stale worker config?)",
+				i, gotJa.Lines[0].Glyphs[i].ID, wantJa.Lines[0].Glyphs[i].ID)
+		}
+	}
+
+	// Verify all allocated affinity workers reflect the updated configuration.
+	sys.workerMu.Lock()
+	for i, w := range sys.workers {
+		if w == nil {
+			continue
+		}
+		w.mu.Lock()
+		wLang, wUI, wHasRen, wRen := w.lang, w.uiFamily, w.hasRendering, w.rendering
+		w.mu.Unlock()
+		if wLang != "ja" || wUI != "EtchTestUIFamily" || !wHasRen ||
+			wRen != (FontRendering{Antialias: AntialiasGray, Hinting: HintingSlight, Subpixels: SubpixelRGB}) {
+			sys.workerMu.Unlock()
+			t.Fatalf("worker[%d] stale config: lang=%q uiFamily=%q hasRen=%v ren=%+v", i, wLang, wUI, wHasRen, wRen)
+		}
+	}
+	sys.workerMu.Unlock()
+
+	// Verify DocLayout parallel preShapeParagraphs picks up SetLanguage immediately as well.
+	var sb strings.Builder
+	for i := range 72 {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		fmt.Fprintf(&sb, "直骨 %02d paragraph text", i)
+	}
+	docText := sb.String()
+	docPar := NewDocLayout(sys, Params{Style: Style{Size: 24}}, NewSource(docText))
+	docSeq := NewDocLayout(seqJa, Params{Style: Style{Size: 24}}, NewSource(docText))
+	docPar.EnsureWindow(0, 8000)
+	docSeq.EnsureWindow(0, 8000)
+	lp0 := docPar.ParagraphLines(0)
+	ls0 := docSeq.ParagraphLines(0)
+	if len(lp0) == 0 || len(ls0) == 0 || len(lp0[0].Glyphs) != len(ls0[0].Glyphs) {
+		t.Fatalf("DocLayout post-SetLanguage line mismatch: par=%d seq=%d", len(lp0), len(ls0))
+	}
+	for i := range ls0[0].Glyphs {
+		if lp0[0].Glyphs[i].ID != ls0[0].Glyphs[i].ID {
+			t.Fatalf("DocLayout post-SetLanguage glyph[%d] mismatch: got %d want %d", i, lp0[0].Glyphs[i].ID, ls0[0].Glyphs[i].ID)
+		}
+	}
+
+	// Verify concurrent SetLanguage + DocLayout.paraShim (with ParagraphStyler) + PreLayoutBatch is race-free under -race.
+	dl := NewDocLayout(sys, Params{Style: Style{Size: 14}, Width: 300}, NewSource("Line one\nLine two\nLine three"))
+	dl.SetParagraphStyler(func(paraIdx int, paraText string) ParagraphStyle {
+		return ParagraphStyle{Style: Style{Size: 14}}
+	})
+	dl.EnsureWindow(0, 200)
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		langs := []string{"ja", "zh-Hans", "ko", ""}
+		for i := range 40 {
+			sys.SetLanguage(langs[i%len(langs)])
+			sys.SetUIFamily(fmt.Sprintf("UI-%d", i%3))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 40 {
+			dl.InvalidateParagraphs(0, 1)
+			_, _, _ = dl.CaretAt(CaretPosition{Index: i % 5})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 10 {
+			sys.PreLayoutBatch(batch1)
+		}
+	}()
+	wg.Wait()
+}

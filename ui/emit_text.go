@@ -44,7 +44,7 @@ func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *la
 	}
 	if tx.hasSel && tx.selEnd > tx.selStart {
 		sc := tx.selColor
-		if sc == (Color{}) {
+		if sc.IsZero() {
 			sc = defaultSelectionColor
 		}
 		selCol := sc.Premul()
@@ -296,7 +296,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 		return -1
 	}
 	spanColor := func(si int) [4]float32 {
-		if si >= 0 && tx.spans[si].Color != (Color{}) {
+		if si >= 0 && !tx.spans[si].Color.IsZero() {
 			return tx.spans[si].Color.Premul()
 		}
 		return defaultCol

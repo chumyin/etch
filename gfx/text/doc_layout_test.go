@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -706,5 +707,69 @@ func TestDocLayoutParagraphGenAndCachedSize(t *testing.T) {
 	dl.SetParagraphStyler(func(int, string) ParagraphStyle { return ParagraphStyle{} })
 	if dl.ParagraphGen(0) != 0 {
 		t.Fatalf("expected SetParagraphStyler to reset ParagraphGen to 0")
+	}
+}
+
+func TestDocLayoutStylerReentrantSystemCalls(t *testing.T) {
+	t.Parallel()
+	sys := newSystem()
+	defer sys.CloseEngine()
+
+	var sb strings.Builder
+	for i := range 96 {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		fmt.Fprintf(&sb, "Paragraph %03d: Reentrant styler calls into System must never self-deadlock.", i)
+	}
+	src := NewSource(sb.String())
+
+	var stylerCalls int
+	styler := func(paraIdx int, paraText string) ParagraphStyle {
+		stylerCalls++
+		_ = sys.Generation()
+		_ = sys.Language()
+		_, _, _ = sys.Metrics(Style{Size: 12})
+		l := sys.Layout(Params{Text: "probe", Style: Style{Size: 12}})
+		if l == nil || len(l.Lines) == 0 {
+			panic("expected non-empty layout from reentrant sys.Layout inside ParagraphStyler")
+		}
+		return ParagraphStyle{
+			Style:       Style{Size: 14, LineHeight: 1.3},
+			SpaceBefore: 2,
+			SpaceAfter:  2,
+		}
+	}
+
+	dl := NewDocLayout(sys, Params{Style: Style{Size: 14, LineHeight: 1.3}, Width: 320}, src)
+	dl.SetParagraphStyler(styler)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// 1. Sequential EnsureWindow (< docParaMinBatch unshaped paragraphs).
+		dl.EnsureWindow(0, 120)
+		// 2. Direct single-paragraph ensurePara (via ParagraphLines and CaretAt).
+		if lines := dl.ParagraphLines(20); len(lines) == 0 {
+			panic("expected ParagraphLines(20) to shape paragraph")
+		}
+		rStart, _ := src.ParagraphRuneRange(21)
+		_, _, _ = dl.CaretAt(CaretPosition{Index: rStart})
+		// 3. Parallel EnsureWindow (>= docParaMinBatch unshaped paragraphs).
+		dl.EnsureWindow(0, 5000)
+		// 4. MaterializeLayout on fresh unshaped paragraphs.
+		dl.InvalidateParagraphs(0, dl.ParagraphCount())
+		if mat := dl.MaterializeLayout(); mat == nil || len(mat.Lines) < 96 {
+			panic("expected MaterializeLayout to shape all paragraphs")
+		}
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("deadlock detected when ParagraphStyler called System methods")
+	}
+	if stylerCalls == 0 {
+		t.Fatal("expected ParagraphStyler to be invoked")
 	}
 }

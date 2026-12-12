@@ -60,7 +60,7 @@ func NewTreeState[T any](mode focus.SelectionMode, initialExpanded ...T) *TreeSt
 func (s *TreeState[T]) init(mode focus.SelectionMode) {
 	if s.ver == nil {
 		s.ver = ui.NewState(uint64(0))
-		s.comparable = reflect.TypeFor[T]().Comparable()
+		s.comparable = isComparable[T]()
 	}
 	if s.expanded == nil {
 		s.expanded = make(map[any]T)

@@ -176,6 +176,7 @@ type Ctx struct {
 	reusedChecks      []reusedVisCheck
 	keyCachePool      []map[NodeKey]int
 	ctxStack          []contextEntry
+	scratchGen        uint32
 	colorScratch      []colorExpr
 	floatScratch      []floatExpr
 	envDisabled       bool
@@ -695,57 +696,64 @@ func (v *View) textScale() float32 {
 	return float32(min(max(ts, 0.5), 3.0))
 }
 
-func allocScopedExpr[T any](v *View, sc scopeID, fallback *[]T, slotFn func(*scopeSlot) *[]T, e T, idxBits uint) uint32 {
-	idxMax, scMax := (1<<idxBits)-1, uint32(1)<<(28-idxBits)
-	if idxBits == 14 {
-		scMax = 1 << 18
+var nextScratchGen atomic.Uint32
+
+func (v *View) isScopeAncestorOrEqual(child, ancestor scopeID) bool {
+	for cur := child; cur != 0 && int(cur) < len(v.scopes); cur = v.scopes[cur].parent {
+		if cur == ancestor {
+			return true
+		}
 	}
-	if v != nil && sc > 0 && uint32(sc) < scMax && int(sc) < len(v.scopes) {
-		if sl := slotFn(&v.scopes[sc]); len(*sl) < idxMax {
+	return false
+}
+func allocScopedExpr[T any](c *Ctx, fallback *[]T, slotFn func(*scopeSlot) *[]T, e T, idxBits, scBits, genBits uint) uint32 {
+	idxMax, scMax, genMask := (1<<idxBits)-1, uint32(1)<<scBits, (uint32(1)<<genBits)-1
+	if c.v != nil && c.curScope > 0 && uint32(c.curScope) < scMax && int(c.curScope) < len(c.v.scopes) {
+		ss := &c.v.scopes[c.curScope]
+		if sl := slotFn(ss); len(*sl) < idxMax {
 			*sl = append(*sl, e)
-			return (uint32(sc) << idxBits) | uint32(len(*sl))
+			return ((ss.scratchGen & genMask) << (idxBits + scBits)) | (uint32(c.curScope) << idxBits) | uint32(len(*sl))
 		}
 	}
 	if len(*fallback) < idxMax {
+		if c.scratchGen == 0 {
+			c.scratchGen = nextScratchGen.Add(1)
+		}
 		*fallback = append(*fallback, e)
-		return uint32(len(*fallback))
+		return ((c.scratchGen & genMask) << (idxBits + scBits)) | uint32(len(*fallback))
 	}
 	return 0
 }
-func scopedExprAt[T any](v *View, fallback []T, slotFn func(*scopeSlot) *[]T, h uint32, idxBits uint) (T, bool) {
+func scopedExprAt[T any](c *Ctx, fallback []T, slotFn func(*scopeSlot) *[]T, h uint32, idxBits, scBits, genBits uint) (T, bool) {
 	var zero T
 	idx := int(h & ((1 << idxBits) - 1))
 	if idx == 0 {
 		return zero, false
 	}
-	if sc := scopeID(h >> idxBits); sc != 0 {
-		if v == nil || int(sc) >= len(v.scopes) {
-			return zero, false
-		}
-		if sl := *slotFn(&v.scopes[sc]); idx <= len(sl) {
-			return sl[idx-1], true
+	genMask := (uint32(1) << genBits) - 1
+	gen := (h >> (idxBits + scBits)) & genMask
+	if sc := scopeID((h >> idxBits) & ((1 << scBits) - 1)); sc != 0 {
+		if c.v != nil && int(sc) < len(c.v.scopes) {
+			ss := &c.v.scopes[sc]
+			if ss.alive && (ss.scratchGen&genMask) == gen && (c.curScope == 0 || c.v.isScopeAncestorOrEqual(c.curScope, sc)) {
+				if sl := *slotFn(ss); idx <= len(sl) {
+					return sl[idx-1], true
+				}
+			}
 		}
 		return zero, false
 	}
-	if idx > len(fallback) {
+	if (c.scratchGen&genMask) != gen || idx > len(fallback) {
 		return zero, false
 	}
 	return fallback[idx-1], true
 }
-func scopeColorBuf(ss *scopeSlot) *[]colorExpr { return &ss.colorScratch }
-func scopeFloatBuf(ss *scopeSlot) *[]floatExpr { return &ss.floatScratch }
-func (c *Ctx) allocColorExpr(e colorExpr) uint32 {
-	return allocScopedExpr(c.v, c.curScope, &c.colorScratch, scopeColorBuf, e, 12)
-}
-func (c *Ctx) colorExprAt(h uint32) (colorExpr, bool) {
-	return scopedExprAt(c.v, c.colorScratch, scopeColorBuf, h&colorHandleMask, 12)
-}
-func (c *Ctx) allocFloatExpr(e floatExpr) uint32 {
-	return allocScopedExpr(c.v, c.curScope, &c.floatScratch, scopeFloatBuf, e, 14)
-}
-func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
-	return scopedExprAt(c.v, c.floatScratch, scopeFloatBuf, h, 14)
-}
+func scopeColorBuf(ss *scopeSlot) *[]colorExpr     { return &ss.colorScratch }
+func scopeFloatBuf(ss *scopeSlot) *[]floatExpr     { return &ss.floatScratch }
+func (c *Ctx) allocColorExpr(e colorExpr) uint32   { return allocScopedExpr(c, &c.colorScratch, scopeColorBuf, e, 9, 12, 7) }
+func (c *Ctx) colorExprAt(h uint32) (colorExpr, bool) { return scopedExprAt(c, c.colorScratch, scopeColorBuf, h&colorHandleMask, 9, 12, 7) }
+func (c *Ctx) allocFloatExpr(e floatExpr) uint32   { return allocScopedExpr(c, &c.floatScratch, scopeFloatBuf, e, 10, 13, 9) }
+func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) { return scopedExprAt(c, c.floatScratch, scopeFloatBuf, h, 10, 13, 9) }
 func (v *View) adjustNegZParent(parent NodeID, inc bool) {
 	if v.negZParents == nil {
 		v.negZParents = make(map[NodeID]uint32, 4)

@@ -162,7 +162,7 @@ func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...Shad
 		o = opts[0]
 	}
 	tint := [4]float32{c.curOp, c.curOp, c.curOp, c.curOp}
-	if o.Tint != (Color{}) {
+	if !o.Tint.IsZero() {
 		tint = c.premulColor(o.Tint)
 	}
 	if tint[3] <= 0 {
@@ -462,7 +462,7 @@ func (c *Canvas) drawImageItem(dst geom.RectF, id uint16, uv geom.RectF, tint Co
 	if uv.W <= 0 || uv.H <= 0 {
 		uv = geom.RectF{W: 1, H: 1}
 	}
-	if tint == (Color{}) {
+	if tint.IsZero() {
 		tint = RGBA(1, 1, 1, 1)
 	}
 	if col := c.premulColor(tint); col[3] > 0 {

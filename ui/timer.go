@@ -8,6 +8,7 @@ type scheduledTimerSlot struct {
 	delay    time.Duration
 	interval time.Duration
 	deadline time.Duration
+	resetKey uint64
 	fn       func()
 	oneShot  bool
 	fired    bool
@@ -49,32 +50,27 @@ func (s *scheduledTimerSlot) Dispose() {
 	v.timersMu.Unlock()
 }
 
-func (s *scheduledTimerSlot) sync(active bool, v *View, delay, repeat time.Duration, oneShot bool, fn func()) {
+func (s *scheduledTimerSlot) sync(active bool, v *View, resetKey uint64, delay, repeat time.Duration, oneShot bool, fn func()) {
 	if !active || fn == nil || v == nil || v.detached.Load() {
 		s.disarm()
 		return
 	}
-	v.timersMu.Lock()
 	if s.view != nil && s.view != v {
-		s.view.timersMu.Unlock()
 		s.disarm()
-		v.timersMu.Lock()
 	}
+	v.timersMu.Lock()
 	s.view = v
 	s.disposed = false
 	s.oneShot = oneShot
 	s.fn = fn
-	if oneShot && s.fired && s.delay == delay {
+	if oneShot && s.fired && s.delay == delay && s.resetKey == resetKey {
 		v.timersMu.Unlock()
 		return
 	}
-	needArm := !s.inHeap || s.delay != delay || s.interval != repeat || (oneShot && s.fired) || s.deadline == 0
+	needArm := !s.inHeap || s.delay != delay || s.interval != repeat || s.resetKey != resetKey || (oneShot && s.fired) || s.deadline == 0
 	if needArm {
 		now := v.currentTimerNowLocked()
-		s.delay = delay
-		s.interval = repeat
-		s.deadline = now + delay
-		s.fired = false
+		s.delay, s.interval, s.deadline, s.resetKey, s.fired = delay, repeat, now+delay, resetKey, false
 		if s.inHeap {
 			v.siftUpTimerLocked(s.heapIdx)
 			v.siftDownTimerLocked(s.heapIdx)
@@ -152,16 +148,14 @@ func (v *View) removeTimerHeapLocked(s *scheduledTimerSlot) {
 	if idx != last {
 		v.timerHeap[idx] = v.timerHeap[last]
 		v.timerHeap[idx].heapIdx = idx
-		v.timerHeap[last] = nil
-		v.timerHeap = v.timerHeap[:last]
+	}
+	v.timerHeap[last] = nil
+	v.timerHeap = v.timerHeap[:last]
+	if idx != last {
 		v.siftUpTimerLocked(idx)
 		v.siftDownTimerLocked(idx)
-	} else {
-		v.timerHeap[last] = nil
-		v.timerHeap = v.timerHeap[:last]
 	}
-	s.inHeap = false
-	s.heapIdx = -1
+	s.inHeap, s.heapIdx = false, -1
 }
 
 func (v *View) armTimerScheduler() {
@@ -268,11 +262,16 @@ func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
 		slot.disarm()
 		return
 	}
-	slot.sync(true, c.v, interval, interval, false, onTick)
+	slot.sync(true, c.v, 0, interval, interval, false, onTick)
 }
 
 // After invokes onDone once after delay via the single-timer View scheduler while active is true.
 func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
+	AfterKeyed(c, active, 0, delay, onDone)
+}
+
+// AfterKeyed invokes onDone once after delay while active is true, re-arming whenever key or delay changes.
+func AfterKeyed(c *Ctx, active bool, key uint64, delay time.Duration, onDone func()) {
 	if c == nil {
 		return
 	}
@@ -281,8 +280,5 @@ func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
 		slot.disarm()
 		return
 	}
-	if delay < 0 {
-		delay = 0
-	}
-	slot.sync(true, c.v, delay, 0, true, onDone)
+	slot.sync(true, c.v, key, max(delay, 0), 0, true, onDone)
 }

@@ -403,7 +403,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 			if len(st.items) > 0 {
 				sp := st.items[rng.Intn(len(st.items))]
 				if id, ok := nodeMaps[si][sp.key]; ok && v.nodeAlive(id) {
-					h := Handle{c: &v.ctx, id: id}
+					h := Handle{c: &v.ctx, id: id, gen: v.hdr(id).Gen}
 					switch rng.Intn(4) {
 					case 0:
 						h.Disabled(rng.Intn(2) == 0)
@@ -665,7 +665,7 @@ func TestFocusOrderZeroAllocs(t *testing.T) {
 	disabled := false
 	allocsNodeToggle := testing.AllocsPerRun(100, func() {
 		disabled = !disabled
-		Handle{c: &v.ctx, id: targetNode}.Disabled(disabled)
+		Handle{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
 		v.handleTabNavigation(false)
 	})
 	if allocsNodeToggle != 0 {
@@ -746,7 +746,7 @@ func BenchmarkFocusOrderSingleSubtreeMutation(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				disabled = !disabled
-				Handle{c: &v.ctx, id: targetNode}.Disabled(disabled)
+				Handle{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
 				v.handleTabNavigation(false)
 			}
 		})
@@ -759,7 +759,7 @@ func BenchmarkFocusOrderSingleSubtreeMutation(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				disabled = !disabled
-				Handle{c: &v.ctx, id: targetNode}.Disabled(disabled)
+				Handle{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
 				cands, _ := referenceBuildFocusOrder(v, v.activeTrapRoot())
 				if len(cands) == 0 {
 					b.Fatal("empty")

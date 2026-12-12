@@ -139,7 +139,7 @@ func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op
 	}
 
 	curCol := opts.CurrentColor
-	if curCol == ([4]float32{}) {
+	if !opts.HasCurrentColor && curCol == ([4]float32{}) {
 		curCol = [4]float32{0, 0, 0, 1}
 	}
 

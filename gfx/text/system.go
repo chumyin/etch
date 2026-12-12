@@ -3,6 +3,7 @@ package text
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
+
+var errEngineClosed = errors.New("text: system engine closed")
 
 // Antialias selects font antialiasing for engines that accept desktop rendering settings.
 type Antialias uint8
@@ -177,14 +180,29 @@ func newSystemWithPool(pool *atlasPool) *System {
 }
 
 // Pool returns the atlasPool backing this System's glyph, shape, and color sheets.
-func (s *System) poolPtr() *atlasPool { return s.pool }
+func (s *System) poolPtr() *atlasPool {
+	if s == nil {
+		return nil
+	}
+	return s.pool
+}
 
 // Pin pins the page holding g against eviction and shrink until Unpin is called
 // a matching number of times.
-func (s *System) pin(g glyphImg) bool { return s.pool.Pin(g) }
+func (s *System) pin(g glyphImg) bool {
+	if s == nil || s.pool == nil {
+		return false
+	}
+	return s.pool.Pin(g)
+}
 
 // Unpin decrements the pin count on the page holding g.
-func (s *System) unpin(g glyphImg) bool { return s.pool.Unpin(g) }
+func (s *System) unpin(g glyphImg) bool {
+	if s == nil || s.pool == nil {
+		return false
+	}
+	return s.pool.Unpin(g)
+}
 
 // Shared returns the process-wide text system.
 func Shared() *System { return shared() }
@@ -217,8 +235,14 @@ func newWithPool(pool *atlasPool) *System {
 
 // Reuse readies an isolated System created by New for reuse by another window or test.
 func (s *System) Reuse() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	if s.lang != "" {
 		s.lang = ""
 		s.gen++
@@ -289,7 +313,7 @@ func hasAppFont(data []byte, family string) bool {
 // takeAppFonts registers in a System New made the app's fonts registered
 // since it last looked (RegisterAppFont). s.mu is held.
 func (s *System) takeAppFonts() {
-	if !s.apart {
+	if !s.apart || s.closed.Load() {
 		return
 	}
 	appFonts.mu.Lock()
@@ -299,15 +323,23 @@ func (s *System) takeAppFonts() {
 	if len(fonts) == 0 {
 		return
 	}
+	eng := s.engine()
+	if eng == nil {
+		return
+	}
 	for _, f := range fonts {
 		// Shared's engine read it already.
-		_ = s.engine().register(f.data, f.family)
+		_ = eng.register(f.data, f.family)
 	}
 	s.fontsChanged()
 }
 
 // engine starts the system's text engine on first use. s.mu must be held.
+// Returns nil after CloseEngine.
 func (s *System) engine() engine {
+	if s.closed.Load() {
+		return nil
+	}
 	if s.eng == nil {
 		s.start(newEngine())
 	} else if !s.engReady.Load() {
@@ -318,21 +350,46 @@ func (s *System) engine() engine {
 	return s.eng
 }
 
-// ensureEngine initializes s.eng if needed without requiring callers to hold s.mu.
+// ensureEngineBox initializes s.eng if needed without requiring callers to hold s.mu.
 // Returns nil after CloseEngine. Must never be called while holding pool.mu.
-func (s *System) ensureEngine() engine {
-	if s.closed.Load() {
+func (s *System) ensureEngineBox() *engineBox {
+	if s == nil || s.closed.Load() {
 		return nil
 	}
 	if box := s.engBox.Load(); box != nil {
-		return box.e
+		return box
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed.Load() {
 		return nil
 	}
-	return s.engine()
+	if s.engine() == nil {
+		return nil
+	}
+	return s.engBox.Load()
+}
+
+// ensureEngine initializes s.eng if needed without requiring callers to hold s.mu.
+// Returns nil after CloseEngine. Must never be called while holding pool.mu.
+func (s *System) ensureEngine() engine {
+	box := s.ensureEngineBox()
+	if box == nil {
+		return nil
+	}
+	return box.e
+}
+
+// activeEngineLocked returns the live engine while the caller holds s.mu or s.pool.mu.
+// Returns nil if s is closed or no engine is active.
+func (s *System) activeEngineLocked() engine {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
+	if box := s.engBox.Load(); box != nil {
+		return box.e
+	}
+	return nil
 }
 
 // start makes e the system's engine. The engine of a System New made
@@ -391,8 +448,13 @@ func closeWhenUnreachable(s *System) {
 // immediately on the caller's goroutine instead of waiting for garbage
 // collection cleanup. Nothing may use the System after.
 func (s *System) CloseEngine() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
-	s.pool.mu.Lock()
+	if s.pool != nil {
+		s.pool.mu.Lock()
+	}
 	s.closed.Store(true)
 	s.engBox.Store(nil)
 	s.engReady.Store(false)
@@ -402,7 +464,9 @@ func (s *System) CloseEngine() {
 		f()
 	}
 	s.eng = nil
-	s.pool.mu.Unlock()
+	if s.pool != nil {
+		s.pool.mu.Unlock()
+	}
 	s.mu.Unlock()
 	s.closeWorkers()
 }
@@ -437,8 +501,14 @@ type fontRenderer interface {
 // stack does not know the desktop's settings (such as Pango on Linux).
 // Zero values select the engine default. Other engines ignore it.
 func (s *System) SetFontRendering(antialias Antialias, hinting Hinting, subpixels SubpixelOrder) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	r := FontRendering{Antialias: antialias, Hinting: hinting, Subpixels: subpixels}
 	if s.hasRendering && s.rendering == r {
 		return
@@ -476,9 +546,12 @@ func (s *System) SetFontRendering(antialias Antialias, hinting Hinting, subpixel
 // Linux, which finds fontconfig's default sans-serif. Other engines ignore
 // it.
 func (s *System) SetUIFamily(family string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if family == s.uiFamily {
+	if s.closed.Load() || family == s.uiFamily {
 		return
 	}
 	s.uiFamily = family
@@ -498,9 +571,12 @@ func (s *System) SetUIFamily(family string) {
 // ui package sets the language the app shows. The layouts made before are
 // made anew (Generation).
 func (s *System) SetLanguage(tag string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if tag == s.lang {
+	if s.closed.Load() || tag == s.lang {
 		return
 	}
 	s.lang = tag
@@ -511,6 +587,9 @@ func (s *System) SetLanguage(tag string) {
 
 // Language returns the language SetLanguage set.
 func (s *System) Language() string {
+	if s == nil {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lang
@@ -520,6 +599,9 @@ func (s *System) Language() string {
 // Zero (the default) disables frame-count expiry so retained layouts rely on
 // memory budgets and explicit ReleaseShaping/Forget calls.
 func (s *System) SetLayoutTTL(frames uint64) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.layoutTTL = frames
@@ -529,9 +611,16 @@ func (s *System) SetLayoutTTL(frames uint64) {
 // fonts text can use, under family, or the font's own family name when
 // family is empty.
 func (s *System) RegisterFont(data []byte, family string) error {
+	if s == nil {
+		return errEngineClosed
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.engine().register(data, family); err != nil {
+	eng := s.engine()
+	if eng == nil {
+		return errEngineClosed
+	}
+	if err := eng.register(data, family); err != nil {
 		return err
 	}
 	s.hasPrivateFonts = true
@@ -566,13 +655,25 @@ type FontFamily struct {
 // then the system's, each once and sorted without regard to case. The
 // system's are listed once, outside the lock, and kept until RegisterFont.
 func (s *System) FontFamilies() []FontFamily {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
 	s.mu.Lock()
+	if s.closed.Load() {
+		s.mu.Unlock()
+		return nil
+	}
 	s.takeAppFonts()
-	app := s.engine().appFamilies()
+	eng := s.engine()
+	if eng == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	app := eng.appFamilies()
 	system, listed, gen := s.families, s.listed, s.familiesGen
 	var list func() []FontFamily
 	if !listed {
-		list = s.eng.systemFamilies()
+		list = eng.systemFamilies()
 	}
 	s.mu.Unlock()
 	if !listed {
@@ -616,8 +717,14 @@ func (s *System) FontFamilies() []FontFamily {
 // Preload starts the text engine and finds the system UI font, which the
 // first layout otherwise waits for.
 func (s *System) Preload() {
+	if s == nil || s.closed.Load() {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	s.font(Style{})
 }
 
@@ -641,8 +748,14 @@ func (s *System) forgetAll(f fontForgetter) {
 // Forget lets go of what the System can make again: layouts, fonts, glyphs,
 // as the system runs short of memory.
 func (s *System) Forget() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	if f, ok := s.eng.(fontForgetter); ok {
 		s.forgetAll(f)
 		f.releaseFonts()
@@ -653,8 +766,14 @@ func (s *System) Forget() {
 // entries after each frame. Shared atlasPool frame counters are stepped once by
 // the pool owner via atlasPool.EndFrame.
 func (s *System) EndFrame() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	if !s.sharedPool {
 		s.pool.EndFrame()
 	}
@@ -704,23 +823,37 @@ func (s *System) EndFrame() {
 // ReleaseShaping lets go of what the engine keeps of text shaped lately, and
 // shrinks oversized transient shape atlases while keeping glyph atlases warm.
 func (s *System) ReleaseShaping() {
+	if s == nil {
+		return
+	}
 	s.releaseWorkerShaping()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
 	}
-	s.pool.mu.Lock()
-	s.pool.shrinkShapeAtlasLocked()
-	s.pool.mu.Unlock()
+	if s.pool != nil {
+		s.pool.mu.Lock()
+		s.pool.shrinkShapeAtlasLocked()
+		s.pool.mu.Unlock()
+	}
 }
 
 // TrimMemory releases shaping state, cached layouts/marks, transient placement
 // entries, and shrinks unpinned cold glyph, shape, and color atlas pages under memory pressure.
 func (s *System) TrimMemory() {
+	if s == nil {
+		return
+	}
 	s.releaseWorkerShaping()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return
+	}
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
 	}
@@ -728,10 +861,12 @@ func (s *System) TrimMemory() {
 	if len(s.marks) > 0 {
 		s.marks = map[markKey]float32{}
 	}
-	s.pool.mu.Lock()
-	if len(s.pool.places) > 0 {
-		s.pool.places = map[placeKey]placement{}
+	if s.pool != nil {
+		s.pool.mu.Lock()
+		if len(s.pool.places) > 0 {
+			s.pool.places = map[placeKey]placement{}
+		}
+		s.pool.shrinkAtlasesLocked()
+		s.pool.mu.Unlock()
 	}
-	s.pool.shrinkAtlasesLocked()
-	s.pool.mu.Unlock()
 }

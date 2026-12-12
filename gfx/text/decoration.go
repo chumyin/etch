@@ -82,8 +82,18 @@ type decoRange struct {
 // AppKit, Direct2D or GTK place underlines and strikethroughs, with their
 // thickness, but for what ls sets.
 func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decoration, ls LineStyle) []Stroke {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
+	eng := s.engine()
+	if eng == nil {
+		return nil
+	}
 	solid := d == SolidUnderline
 	if solid {
 		d = Underline
@@ -113,7 +123,7 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 	}
 	r := decoRange{l: l, line: line, i: i, j: j, font: f, x: x, y: y, shift: shift, scale: scale, d: d, solid: solid,
 		offset: ls.Offset, hasOffset: ls.HasOffset && d == Underline}
-	strokes := s.engine().decorate(r)
+	strokes := eng.decorate(r)
 	if ls.Thick > 0 {
 		h := max(float32(math.Round(float64(ls.Thick*scale))), 1)
 		for k := range strokes {
@@ -124,7 +134,7 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 	}
 	if r.hasOffset {
 		// From the baseline the engine draws the glyphs on, a whole pixel.
-		top := s.engine().baseline(r.baseline()*scale) + float32(math.Round(float64(ls.Offset*scale)))
+		top := eng.baseline(r.baseline()*scale) + float32(math.Round(float64(ls.Offset*scale)))
 		for k := range strokes {
 			st := &strokes[k]
 			st.Top, st.Bottom = top, top+st.Bottom-st.Top
@@ -134,7 +144,7 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 }
 
 func (s *System) decoratedLocal(l *Layout, li, i, j int, scale float32, d Decoration, ls LineStyle) []Stroke {
-	if l == nil || li < 0 || li >= len(l.Lines) || !(scale > 0) || math.IsInf(float64(scale), 0) {
+	if s == nil || s.closed.Load() || l == nil || li < 0 || li >= len(l.Lines) || !(scale > 0) || math.IsInf(float64(scale), 0) {
 		return nil
 	}
 	line := &l.Lines[li]

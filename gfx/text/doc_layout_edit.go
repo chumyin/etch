@@ -182,7 +182,7 @@ func (d *DocLayout) paraShim(paraIdx int) *Layout {
 		ps := d.styler(paraIdx, paraText)
 		defaultLang := ""
 		if d.sys != nil {
-			defaultLang = d.sys.lang
+			defaultLang = d.sys.Language()
 		}
 		p, _ = applyParagraphStyle(d.params, paraIdx, ps, defaultLang)
 		if ps.Spans != nil {
@@ -375,20 +375,58 @@ func (d *DocLayout) MaterializeLayout() *Layout {
 	}
 
 	// Ensure every paragraph is shaped (reusing already-shaped paragraphs).
-	if d.shapedCount < len(d.paras) || d.sys.Generation() != d.gen {
+	if (d.shapedCount < len(d.paras) || d.sys.Generation() != d.gen) && !d.sys.closed.Load() {
 		if d.sys.Generation() != d.gen {
 			d.refreshMetrics()
 			d.reestimateAll()
 		}
-		d.sys.mu.Lock()
-		d.sys.takeAppFonts()
-		d.sys.engine().resetScratch()
-		for p := range d.paras {
-			if !d.paras[p].shaped || d.paras[p].dirty {
-				d.shapeParaLocked(p)
+		if d.styler == nil {
+			d.sys.mu.Lock()
+			if !d.sys.closed.Load() {
+				d.sys.takeAppFonts()
+				if eng := d.sys.engine(); eng != nil {
+					eng.resetScratch()
+					for p := range d.paras {
+						if !d.paras[p].shaped || d.paras[p].dirty {
+							d.shapeParaLocked(p, d.src.Paragraph(p), ParagraphStyle{}, false)
+						}
+					}
+				}
+			}
+			d.sys.mu.Unlock()
+		} else {
+			type pendingPara struct {
+				idx  int
+				text string
+				ps   ParagraphStyle
+			}
+			var pending []pendingPara
+			for p := range d.paras {
+				if !d.paras[p].shaped || d.paras[p].dirty {
+					paraText := d.src.Paragraph(p)
+					pending = append(pending, pendingPara{
+						idx:  p,
+						text: paraText,
+						ps:   d.styler(p, paraText),
+					})
+				}
+			}
+			if len(pending) > 0 {
+				d.sys.mu.Lock()
+				if !d.sys.closed.Load() {
+					d.sys.takeAppFonts()
+					if eng := d.sys.engine(); eng != nil {
+						eng.resetScratch()
+						for _, item := range pending {
+							if item.idx < len(d.paras) && (!d.paras[item.idx].shaped || d.paras[item.idx].dirty) {
+								d.shapeParaLocked(item.idx, item.text, item.ps, true)
+							}
+						}
+					}
+				}
+				d.sys.mu.Unlock()
 			}
 		}
-		d.sys.mu.Unlock()
 	}
 
 	totalRunes := d.src.RuneLen()

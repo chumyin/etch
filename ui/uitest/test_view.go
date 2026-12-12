@@ -21,7 +21,6 @@ type TestViewOptions struct {
 	Width              int
 	Height             int
 	Scale              float64
-	RefreshHz          float64
 	Backend            string
 	ReducedMotion      *bool
 	RespectTextScale   *bool
@@ -558,7 +557,6 @@ func (tv *TestView) AuditParity(maxDelta float64) error {
 		Width:              dipW,
 		Height:             dipH,
 		Scale:              sc,
-		RefreshHz:          tv.opts.RefreshHz,
 		Backend:            tv.backend,
 		ReducedMotion:      tv.opts.ReducedMotion,
 		RespectTextScale:   tv.opts.RespectTextScale,
