@@ -318,14 +318,14 @@ func TestATSPIActionsTextEditableRelationsAndHitTest(t *testing.T) {
 
 	// Multi-action list & DoAction dispatch.
 	acts, _ := sub.GetActions(msg2)
-	if len(acts) != 4 || acts[1].Name != "expand" || acts[2].Name != "collapse" || acts[3].Name != "menu" {
+	if len(acts) != 4 || acts[0].Name != "click" || acts[1].Name != "expand" || acts[2].Name != "collapse" || acts[3].Name != "show-menu" {
 		t.Fatalf("GetActions = %+v", acts)
 	}
 	if ok, _ := sub.DoAction(msg2, 1); !ok {
 		t.Fatal("DoAction(expand) returned false")
 	}
 	if ok, _ := sub.DoAction(msg2, 3); !ok {
-		t.Fatal("DoAction(menu) returned false")
+		t.Fatal("DoAction(show-menu) returned false")
 	}
 
 	// Text selection, caret, LineBoxes range extents across UTF-8/UTF-16 surrogate pair, and EditableText.

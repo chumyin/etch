@@ -796,6 +796,7 @@ func TestBusSignalSubPartialFilterAndATSPISubtreeExport(t *testing.T) {
 	a.UpdateTree(77, "AT-SPI Test", &driver.AccessTree{
 		Nodes: []driver.AccessNode{
 			{ID: 10, Parent: -1, Role: driver.RoleSlider, Label: "Volume", Now: 25, Min: 0, Max: 100, Actions: driver.ActionSetValue},
+			{ID: 11, Parent: -1, Role: driver.RoleButton, Label: "Mute", Actions: driver.ActionPress},
 		},
 	})
 	if err := a.exportRoot(conn); err != nil {
@@ -824,12 +825,20 @@ func TestBusSignalSubPartialFilterAndATSPISubtreeExport(t *testing.T) {
 	if got, _ := toString(nameVar); got != "Volume" {
 		t.Fatalf("AT-SPI Name = %q, want Volume", got)
 	}
-	var actName string
-	if err := obj.Call(atspiActionIface+".GetName", 0, int32(0)).Store(&actName); err != nil {
-		t.Fatalf("AT-SPI Action.GetName failed: %v", err)
+	// RoleSlider with only ActionSetValue exposes values via org.a11y.atspi.Value and 0 AT-SPI Actions.
+	var sliderNActionsVar dbus.Variant
+	if err := obj.Call("org.freedesktop.DBus.Properties.Get", 0, atspiActionIface, "NActions").Store(&sliderNActionsVar); err != nil {
+		t.Fatalf("AT-SPI slider Properties.Get(NActions) failed: %v", err)
 	}
-	if actName != "click" {
-		t.Fatalf("AT-SPI Action.GetName = %q, want click", actName)
+	if got, ok := sliderNActionsVar.Value().(int32); !ok || got != 0 {
+		t.Fatalf("AT-SPI slider NActions = %v (ok=%v), want 0", sliderNActionsVar.Value(), ok)
+	}
+	var sliderActName string
+	if err := obj.Call(atspiActionIface+".GetName", 0, int32(0)).Store(&sliderActName); err != nil {
+		t.Fatalf("AT-SPI slider Action.GetName failed: %v", err)
+	}
+	if sliderActName != "" {
+		t.Fatalf("AT-SPI slider Action.GetName(0) = %q, want empty", sliderActName)
 	}
 	if err := obj.Call("org.freedesktop.DBus.Properties.Set", 0, atspiValueIface, "CurrentValue", dbus.MakeVariant(float64(75))).Err; err != nil {
 		t.Fatalf("AT-SPI Properties.Set(CurrentValue) failed: %v", err)
@@ -837,5 +846,22 @@ func TestBusSignalSubPartialFilterAndATSPISubtreeExport(t *testing.T) {
 	gotAction := <-gotActionCh
 	if gotAction.Action != driver.AccessSetValue || gotAction.Text != "75" {
 		t.Fatalf("CurrentValue Set dispatched %+v, want AccessSetValue Text=75", gotAction)
+	}
+
+	// Verify RoleButton exposes AT-SPI Action.NActions == 1 and Action.GetName(0) == "click" over D-Bus.
+	btnObj := client.Object(a.busName, a.nodePath(77, 11))
+	var btnNActionsVar dbus.Variant
+	if err := btnObj.Call("org.freedesktop.DBus.Properties.Get", 0, atspiActionIface, "NActions").Store(&btnNActionsVar); err != nil {
+		t.Fatalf("AT-SPI button Properties.Get(NActions) failed: %v", err)
+	}
+	if got, ok := btnNActionsVar.Value().(int32); !ok || got != 1 {
+		t.Fatalf("AT-SPI button NActions = %v (ok=%v), want 1", btnNActionsVar.Value(), ok)
+	}
+	var btnActName string
+	if err := btnObj.Call(atspiActionIface+".GetName", 0, int32(0)).Store(&btnActName); err != nil {
+		t.Fatalf("AT-SPI button Action.GetName failed: %v", err)
+	}
+	if btnActName != "click" {
+		t.Fatalf("AT-SPI button Action.GetName(0) = %q, want click", btnActName)
 	}
 }

@@ -20,23 +20,35 @@ func tier0RepoRootDir(t testing.TB) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", ".."))
 }
 
+func buildTier0TestGoMod(t testing.TB, repoRoot string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
+	if err != nil {
+		t.Fatalf("read repo go.mod: %v", err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	replacedModule := false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "module ") {
+			lines[i] = "module tier0testapp"
+			replacedModule = true
+			break
+		}
+	}
+	if !replacedModule {
+		t.Fatalf("repo go.mod missing module directive")
+	}
+	var sb strings.Builder
+	sb.WriteString(strings.TrimRight(strings.Join(lines, "\n"), "\n"))
+	sb.WriteString("\n\nrequire github.com/ekesti/etch v0.0.0\n\nreplace github.com/ekesti/etch => ")
+	sb.WriteString(repoRoot)
+	sb.WriteByte('\n')
+	return sb.String()
+}
+
 func writeTier0TestApp(t testing.TB, dir, repoRoot, src string) string {
 	t.Helper()
-	goMod := `module tier0testapp
-
-go 1.27.3
-
-require (
-	github.com/ekesti/etch v0.0.0
-	github.com/ebitengine/purego v0.11.1
-	github.com/ekesti/c0 v0.0.0-20261204153020-a69716da5f2c
-	github.com/go-text/typesetting v0.3.5
-	golang.org/x/image v0.46.0
-	golang.org/x/sys v0.48.0
-	golang.org/x/text v0.43.0
-)
-
-replace github.com/ekesti/etch => ` + repoRoot + "\n"
+	goMod := buildTier0TestGoMod(t, repoRoot)
 
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)

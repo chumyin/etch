@@ -91,9 +91,9 @@ type WindowOptions struct {
 	// TitleBarStyle hides the title bar but keeps the window controls, so
 	// content fills the window and draws its own title bar under them:
 	// the traffic lights on macOS, and minimize, maximize and close at the
-	// top corner on Linux and Windows. On Linux they are GTK's own title
-	// buttons, and the desktop's button layout decides which show and on
-	// which side, possibly none.
+	// top corner on Linux and Windows. On Linux Etch renders client-side
+	// title buttons following the desktop's button layout, which decides
+	// which show and on which side, possibly none.
 	TitleBarStyle TitleBarStyle
 	// TrafficLightPosition moves the window controls of a window with a
 	// hidden title bar (macOS): the top-left corner of the close button

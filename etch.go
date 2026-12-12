@@ -8,11 +8,12 @@
 //
 // # Threading
 //
-// The system's UI toolkits (AppKit, GTK, Win32) must be driven from the
-// process' main thread. Etch locks the main goroutine to the main thread during
-// package initialization, so App.Run must be called from main(). Every other
-// function and method is safe to call from any goroutine: calls made off the
-// main thread are forwarded to it and wait for the result.
+// The platform windowing backends (AppKit on macOS, Wayland/X11 on Linux,
+// Win32 on Windows) must be driven from the process' main thread. Etch locks
+// the main goroutine to the main thread during package initialization, so
+// App.Run must be called from main(). Every other function and method is safe
+// to call from any goroutine: calls made off the main thread are forwarded to
+// it and wait for the result.
 package etch
 
 import (
@@ -39,8 +40,8 @@ var (
 )
 
 func init() {
-	// Cocoa, GTK and Win32 all require the UI to live on the thread that
-	// started the process. Keep the main goroutine there.
+	// AppKit, Linux Wayland/X11, and Win32 require the UI loop to live on the
+	// thread that started the process. Keep the main goroutine there.
 	runtime.LockOSThread()
 
 	host.Backend = backend

@@ -556,8 +556,8 @@ func (w *Window) SetAutoHideMenuBar(v bool) {
 	w.do(func(n driver.Window) { n.SetAutoHideMenu(v) })
 }
 
-// NativeHandle returns the native window: NSWindow* on macOS, GtkWindow* on
-// Linux and HWND on Windows.
+// NativeHandle returns the native window handle: NSWindow* on macOS,
+// the Wayland wl_surface* / surface ID on Linux, and HWND on Windows.
 func (w *Window) NativeHandle() uintptr { return get(w, driver.Window.Handle) }
 
 // Capture returns a PNG screenshot of the window's rendered UI content.

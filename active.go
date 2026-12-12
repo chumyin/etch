@@ -5,8 +5,8 @@ import "github.com/ekesti/etch/internal/os/content"
 // A window is drawn as active while the user's input goes to it, as native
 // apps tell which of their windows has it: macOS fades a sidebar's
 // material and the accent of selections and controls to gray in the
-// others, Windows draws their Mica as a solid fill, GTK styles them
-// :backdrop. A window is active while it has the keyboard, or one of its
+// others, Windows draws their Mica as a solid fill, and Linux desktops
+// style inactive windows as backdrop. A window is active while it has the
 // flyouts does (a menu or popover of a window belongs to it), and while
 // kept active for a companion window. Panels and flyouts without a
 // parent float over whatever app is in front, never active as the system
