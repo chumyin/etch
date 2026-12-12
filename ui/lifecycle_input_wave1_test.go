@@ -101,12 +101,12 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 func TestWave1ScaleAlpha(t *testing.T) {
 	base := RGBA(1, 0.5, 0.25, 0.5) // premul: (0.5, 0.25, 0.125, 0.5)
 	scaled := base.ScaleAlpha(0.5)
-	if math.Abs(float64(scaled.A-0.25)) > 1e-5 || math.Abs(float64(scaled.R-0.25)) > 1e-5 || math.Abs(float64(scaled.G-0.125)) > 1e-5 {
+	if sp := scaled.Premul(); math.Abs(float64(sp[3]-0.25)) > 1e-5 || math.Abs(float64(sp[0]-0.25)) > 1e-5 || math.Abs(float64(sp[1]-0.125)) > 1e-5 {
 		t.Fatalf("ScaleAlpha(0.5) = %+v, want premul (0.25, 0.125, 0.0625, 0.25)", scaled)
 	}
 	replaced := base.WithAlpha(0.5)
-	if math.Abs(float64(replaced.A-0.5)) > 1e-5 {
-		t.Fatalf("WithAlpha(0.5) must keep replace semantics, got A=%v", replaced.A)
+	if rp := replaced.Premul(); math.Abs(float64(rp[3]-0.5)) > 1e-5 {
+		t.Fatalf("WithAlpha(0.5) must keep replace semantics, got A=%v", rp[3])
 	}
 
 	// Reactive ScaleAlpha binds L1 channel multiplying base premul color.
@@ -468,8 +468,8 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 				TextInput(TextInputOpts{Client: client})
 			if showScope.Get(c) {
 				Scope(c, func(c *Ctx) {
-					OnShortcut(c, input.KeyK, 0, func() { shortcutHits++ })
-					OnShortcut(c, input.KeyS, input.ModSuper, func() { cmdShortcutHits++ })
+					OnWindowShortcut(c, input.KeyK, 0, func() { shortcutHits++ })
+					OnWindowShortcut(c, input.KeyS, input.ModSuper, func() { cmdShortcutHits++ }, ShortcutOpts{AllowInTextInput: true})
 				})
 			}
 		})

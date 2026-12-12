@@ -19,9 +19,9 @@ type GoldenOptions struct {
 	ChannelTolerance uint8
 }
 
-// Snapshot reads back the current rendered framebuffer into an unpremultiplied *image.NRGBA.
-func (tv *TestView) Snapshot() *image.NRGBA {
-	if tv == nil || tv.Harness == nil {
+// Screenshot reads back the current rendered framebuffer into an unpremultiplied *image.NRGBA.
+func (tv *TestView) Screenshot() *image.NRGBA {
+	if tv == nil || tv.harness == nil {
 		return nil
 	}
 	w, h, rgba := tv.Readback()
@@ -48,9 +48,6 @@ func (tv *TestView) Snapshot() *image.NRGBA {
 	}
 	return img
 }
-
-// Screenshot is an alias for Snapshot.
-func (tv *TestView) Screenshot() *image.NRGBA { return tv.Snapshot() }
 
 func maxPixelDelta(got, want []byte, gi, wi int) uint8 {
 	return max(
@@ -83,7 +80,7 @@ func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, m
 	return diffCount, maxDelta, firstX, firstY
 }
 
-// AssertGolden compares tv.Snapshot() against the PNG file at path, failing t if the
+// AssertGolden compares tv.Screenshot() against the PNG file at path, failing t if the
 // fraction of differing pixels exceeds optional maxDiff (default 0) or on dimension mismatch.
 // Set ETCH_UPDATE_GOLDENS=1 to write/update the golden PNG, and ETCH_GOLDEN_DIFF_DIR to save
 // actual/expected/diff PNGs on mismatch.
@@ -96,10 +93,10 @@ func (tv *TestView) AssertGolden(t testing.TB, path string, maxDiff ...float64) 
 	tv.AssertGoldenWithOpts(t, path, opts)
 }
 
-// AssertGoldenWithOpts compares tv.Snapshot() against path using GoldenOptions.
+// AssertGoldenWithOpts compares tv.Screenshot() against path using GoldenOptions.
 func (tv *TestView) AssertGoldenWithOpts(t testing.TB, path string, opts GoldenOptions) {
 	t.Helper()
-	snap := tv.Snapshot()
+	snap := tv.Screenshot()
 	if snap == nil {
 		t.Fatalf("uitest.AssertGolden(%s): empty framebuffer readback", path)
 	}

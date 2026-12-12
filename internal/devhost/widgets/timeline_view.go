@@ -659,7 +659,7 @@ func drawTimelineChart(
 			barW := max(float32(pxPerSample)-max(o.BarGap, 0), 1)
 			chartBottom := b.chartY + b.chartH
 
-			if selectedIdx >= firstIdx && selectedIdx < lastIdx && o.SelectedColor.A > 0 {
+			if selectedIdx >= firstIdx && selectedIdx < lastIdx && o.SelectedColor.Premul()[3] > 0 {
 				sx := float32(((float64(selectedIdx) - vp.Start) / vp.Span) * float64(b.w))
 				e.FillRect(geom.RectF{X: bounds.X + float64(sx), Y: bounds.Y + float64(b.chartY), W: float64(barW), H: float64(b.chartH)}, [4]float32{}, o.SelectedColor.Premul(), 0, scene.KindRect, scene.BucketUnified)
 			}
@@ -696,7 +696,7 @@ func drawTimelineChart(
 
 				topSegIdx := -1
 				for j := len(segs) - 1; j >= 0; j-- {
-					if segs[j].Value > 0 && segs[j].Color.A > 0 {
+					if segs[j].Value > 0 && segs[j].Color.Premul()[3] > 0 {
 						topSegIdx = j
 						break
 					}
@@ -711,7 +711,7 @@ func drawTimelineChart(
 					segH := (seg.Value / maxVal) * b.chartH
 					segTop := max(curY-segH, b.chartY)
 					drawH := curY - segTop
-					if drawH > 0 && seg.Color.A > 0 {
+					if drawH > 0 && seg.Color.Premul()[3] > 0 {
 						r := geom.RectF{
 							X: bounds.X + float64(x0),
 							Y: bounds.Y + float64(segTop),
@@ -735,7 +735,7 @@ func drawTimelineChart(
 
 		for i := range o.Thresholds {
 			th := o.Thresholds[i]
-			if th.Value < 0 || th.Color.A <= 0 {
+			if th.Value < 0 || th.Color.Premul()[3] <= 0 {
 				continue
 			}
 			ty := b.chartY + b.chartH - (th.Value/maxVal)*b.chartH
@@ -759,7 +759,7 @@ func drawTimelineChart(
 			innerY := b.minimapY + 2
 			innerH := max(b.minimapH-3, 1)
 			cols := int(math.Ceil(float64(b.w)))
-			barRGBA := accentCol.WithAlpha(accentCol.A * 0.55).Premul()
+			barRGBA := accentCol.WithAlpha(accentCol.Premul()[3] * 0.55).Premul()
 			denom := max(float64(n), vp.Span)
 			for px := 0; px < cols; px++ {
 				s0 := int(math.Floor((float64(px) / float64(b.w)) * denom))
@@ -839,7 +839,7 @@ func drawTimelineChart(
 			W: float64(winW),
 			H: float64(max(b.minimapH-1, 1)),
 		}
-		e.FillRect(winRect, [4]float32{}, accentCol.WithAlpha(accentCol.A*0.12).Premul(), 0, scene.KindRect, scene.BucketUnified)
+		e.FillRect(winRect, [4]float32{}, accentCol.WithAlpha(accentCol.Premul()[3]*0.12).Premul(), 0, scene.KindRect, scene.BucketUnified)
 		emitStrokeRect(e, winRect, 1.5, accentCol.Premul())
 
 		handleW := min(float32(4), float32(winRect.W)*0.35)

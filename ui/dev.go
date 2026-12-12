@@ -78,10 +78,10 @@ type viewDevState struct {
 	hasCallsites     atomic.Bool
 	forceFullRebuild atomic.Bool
 	callsites        map[NodeID]string
-	scopeTriggers    map[ScopeID]string
-	scopeRebuildsMap map[ScopeID]uint64
+	scopeTriggers    map[scopeID]string
+	scopeRebuildsMap map[scopeID]uint64
 	scopeMetaMu      sync.RWMutex
-	scopeMeta        map[ScopeID]ctl.ScopeMeta
+	scopeMeta        map[scopeID]ctl.ScopeMeta
 	warnings         []DevWarning
 	warnSeen         map[string]struct{}
 	scopeRebuilds    atomic.Uint64

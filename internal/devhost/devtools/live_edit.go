@@ -40,7 +40,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 		curBgHex = *nodePatch.Bg
 	}
 	curColor := ColChrome
-	if parsed, ok := ui.ParseHexColor(curBgHex); ok {
+	if parsed, ok := ui.ParseHex(curBgHex); ok {
 		curColor = parsed
 	}
 	colMem := ui.Use(c, func() *colorSyncMem {

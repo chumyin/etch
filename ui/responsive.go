@@ -45,7 +45,7 @@ func (c *Ctx) HighContrast() bool {
 	return c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Env().Preferences.HighContrast
 }
 
-func (v *View) filterDirtyScopes(ids []ScopeID, pred func(*scopeSlot) bool) []ScopeID {
+func (v *View) filterDirtyScopes(ids []scopeID, pred func(*scopeSlot) bool) []scopeID {
 	kept := ids[:0]
 	for _, sc := range ids {
 		if int(sc) < len(v.scopes) && v.scopes[sc].alive && pred(&v.scopes[sc]) {

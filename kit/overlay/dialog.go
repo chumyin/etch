@@ -175,11 +175,14 @@ func renderDialog(
 				DismissOnOutside: !portalModal && dismissOutside,
 				DismissOnEscape:  dismissEscape,
 				FocusTrap:        focusTrap && isOpen,
-				OnDismiss: func() {
-					if dismissEscape && (!portalModal && dismissOutside) {
-						dismissWith(focus.DismissOutside)
-					} else {
+				OnDismiss: func(r ui.DismissReason) {
+					switch r {
+					case ui.DismissEscape:
 						dismissWith(focus.DismissEscape)
+					case ui.DismissOutside:
+						dismissWith(focus.DismissOutside)
+					default:
+						dismissWith(focus.DismissProgrammatic)
 					}
 				},
 			}).Inset(ui.Edge{})

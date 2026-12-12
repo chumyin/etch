@@ -33,7 +33,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 						h.Ref(tabRefs[st.Index]).Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
 							if st.Selected {
-								ui.Box(c).FLIP(1).Size(ui.Px(20), ui.Px(2))
+								ui.Box(c).LayoutTransition(ui.LayoutTransitionOpts{Key: 1}).Size(ui.Px(20), ui.Px(2))
 							}
 						})
 					})
@@ -58,11 +58,11 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify ARIA RoleTabList, RoleTab (Selected/Checked/PosInSet/SetSize/Controls), RoleTabPanel.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree")
 	}
@@ -189,11 +189,11 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify RoleTabList has AccessVertical.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		found := false
 		for _, n := range tree.Nodes {
 			if n.Role == input.RoleTabList && n.States&input.AccessVertical != 0 {
@@ -277,7 +277,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 		t.Fatalf("NewTestView KeepMounted: %v", err)
 	}
 	defer tvKM.Close()
-	tvKM.Harness.SetAccessibility(true)
+	tvKM.Harness().SetAccessibility(true)
 	tvKM.StepFrame(0)
 
 	// Click inside Panel A (y=50) to increment Panel A's local state.
@@ -292,7 +292,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	// Switch to B, verify only Panel B is in AccessTree, click Panel B at y=50, switch back to A.
 	activeKM.Set("B")
 	tvKM.StepFrame(16 * time.Millisecond)
-	if tree, _ := tvKM.Harness.AccessTree(); tree != nil {
+	if tree, _ := tvKM.Harness().AccessTree(); tree != nil {
 		var panels []string
 		for _, n := range tree.Nodes {
 			if n.Role == input.RoleTabPanel {
@@ -349,7 +349,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	}
 	defer tvTr.Close()
 	tvTr.StepFrame(0)
-	if n := uibridge.Surface(tvTr.View).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tvTr.View()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("initial Tabs transition ActiveChannelCount = %d, want 0", n)
 	}
 	activeTr.Set("Two")
@@ -357,11 +357,11 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	if !lastExiting {
 		t.Fatalf("expected One Exiting=true during switch to Two, prog=%v", lastProg.Value())
 	}
-	if n := uibridge.Surface(tvTr.View).ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tvTr.View()).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active ChannelBank channels during Tabs panel switch")
 	}
 	tvTr.Settle(60)
-	if n := uibridge.Surface(tvTr.View).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tvTr.View()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("after settle Tabs ActiveChannelCount = %d, want 0", n)
 	}
 }
@@ -403,7 +403,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if kRoot == 0 || kRoot == kSibling {
@@ -411,7 +411,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	}
 
 	// Verify RoleToolbar (AccessHorizontal) + RoleSeparator (AccessVertical).
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
@@ -491,10 +491,10 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 		t.Fatalf("NewTestView vertical toolbar: %v", err)
 	}
 	defer tvV.Close()
-	tvV.Harness.SetAccessibility(true)
+	tvV.Harness().SetAccessibility(true)
 	tvV.StepFrame(0)
 
-	if treeV, _ := tvV.Harness.AccessTree(); treeV != nil {
+	if treeV, _ := tvV.Harness().AccessTree(); treeV != nil {
 		var tbV, sepH bool
 		for _, n := range treeV.Nodes {
 			if n.Role == input.RoleToolbar && n.States&input.AccessVertical != 0 {
@@ -546,7 +546,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if sepCalls != len(crumbs)-1 {
@@ -557,7 +557,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	}
 
 	// Verify ARIA: RoleNavigation("Breadcrumb"), RoleLink on items, CurrentPage on last item only.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}

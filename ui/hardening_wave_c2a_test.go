@@ -260,7 +260,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer vU.Detach()
 	_, _ = vU.StepFrame(16*time.Millisecond, 16*time.Millisecond)
-	if stats := vU.Dev().ArenaStats(); stats.LiveNodes >= 250 {
+	if stats := vU.Dev().arenaStats(); stats.LiveNodes >= 250 {
 		t.Fatalf("expected ForUniform to defer offscreen items (<250 live nodes for 100 rows), got %d", stats.LiveNodes)
 	}
 

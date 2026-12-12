@@ -62,14 +62,14 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if btnRef.Key() == 0 {
 		t.Fatal("expected non-zero Button key")
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	an, ok := findAccessByLabel(tree, "Save")
 	if !ok {
 		t.Fatal("expected Save button in AccessTree")
@@ -121,7 +121,7 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	if clicks != 5 {
 		t.Fatalf("disabled button still activated, clicks=%d", clicks)
 	}
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	an, _ = findAccessByLabel(tree, "Save")
 	if an.States&input.AccessDisabled == 0 {
 		t.Fatalf("expected AccessDisabled on disabled button, got %v", an.States)
@@ -149,7 +149,7 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 15})
@@ -161,7 +161,7 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 		t.Fatalf("pressed=%v rootBuilds=%d, want true and 1", pressed.Peek(), rootBuilds)
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	an, ok := findAccessByLabel(tree, "Mute")
 	if !ok || an.Role != input.RoleToggleButton || an.States&input.AccessChecked == 0 {
 		t.Fatalf("unexpected ToggleButton AccessNode: ok=%v %+v", ok, an)
@@ -191,14 +191,14 @@ func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if linkRef.Key() == 0 {
 		t.Fatal("expected non-zero Link key")
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	an, ok := findAccessByLabel(tree, "Docs")
 	if !ok || an.Role != input.RoleLink || an.Current != input.CurrentPage {
 		t.Fatalf("unexpected Link AccessNode: ok=%v %+v", ok, an)
@@ -259,7 +259,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Tri-state cycle: Unchecked -> Checked -> Mixed -> Unchecked
@@ -274,7 +274,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	if cbState.Peek() != control.CheckMixed {
 		t.Fatalf("after 2nd Space = %v, want CheckMixed", cbState.Peek())
 	}
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	an, ok := findAccessByLabel(tree, "Agree")
 	if !ok || an.Role != input.RoleCheckBox || an.States&input.AccessMixed == 0 ||
 		an.States&input.AccessInvalid == 0 || len(an.ErrorMessage) != 1 {
@@ -310,7 +310,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	if rootBuilds != buildsBefore {
 		t.Fatalf("Switch rebuilt parent scope: before=%d after=%d", buildsBefore, rootBuilds)
 	}
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	swNode, ok := findAccessByLabel(tree, "Notifications")
 	if !ok || swNode.Role != input.RoleSwitch {
 		t.Fatalf("expected RoleSwitch, got ok=%v %+v", ok, swNode)
@@ -411,14 +411,14 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if segRef.Key() == 0 {
 		t.Fatal("expected non-zero Segmented key")
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	rgNode, ok := findAccessByLabel(tree, "Range")
 	if !ok || rgNode.Role != input.RoleRadioGroup {
 		t.Fatalf("expected RoleRadioGroup, got ok=%v %+v", ok, rgNode)
@@ -560,14 +560,14 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if pRef.Key() == 0 || mRef.Key() == 0 {
 		t.Fatalf("expected non-zero Progress/Meter keys, got %d / %d", pRef.Key(), mRef.Key())
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	pNode, ok := findAccessByLabel(tree, "Upload")
 	if !ok || pNode.Role != input.RoleProgress || pNode.Min != 10 || pNode.Max != 90 || pNode.Now != 42 || pNode.Value != "42 of 90" || pNode.TestID != "upload-prog" {
 		t.Fatalf("unexpected Progress AccessNode: ok=%v %+v", ok, pNode)

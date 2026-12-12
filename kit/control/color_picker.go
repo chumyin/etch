@@ -76,11 +76,12 @@ func ColorPicker(
 
 		mem := ui.Use(c, func() *colorPickerMem {
 			h, s, v := RGBToHSV(ext)
+			_, _, _, ea := ext.RGBA()
 			return &colorPickerMem{
 				h:       h,
 				s:       s,
 				v:       v,
-				a:       clamp01f32(ext.A),
+				a:       clamp01f32(ea),
 				lastExt: ext,
 				rev:     ui.NewState(uint64(0)),
 			}
@@ -91,7 +92,8 @@ func ColorPicker(
 
 		if hasExt && !sameColorRGBA(ext, mem.lastExt) {
 			nh, ns, nv := RGBToHSV(ext)
-			na := clamp01f32(ext.A)
+			_, _, _, ea := ext.RGBA()
+			na := clamp01f32(ea)
 			if na > 0 {
 				if nv > 0 {
 					if ns > 0 {
@@ -391,11 +393,12 @@ func ColorPicker(
 }
 
 func colorToStraightRGBA(c ui.Color) (r, g, b, a float32) {
-	a = clamp01f32(c.A)
+	sr, sg, sb, sa := c.RGBA()
+	a = clamp01f32(sa)
 	if a <= 0 {
 		return 0, 0, 0, 0
 	}
-	return clamp01f32(c.R / a), clamp01f32(c.G / a), clamp01f32(c.B / a), a
+	return clamp01f32(sr), clamp01f32(sg), clamp01f32(sb), a
 }
 
 // RGBToHSV converts a ui.Color (premultiplied RGBA) into HSV where h is in
@@ -641,7 +644,7 @@ func barFractionFromPoint(bounds geom.RectF, wx float32) float32 {
 }
 
 func sameColorRGBA(a, b ui.Color) bool {
-	return a.R == b.R && a.G == b.G && a.B == b.B && a.A == b.A
+	return a.Premul() == b.Premul()
 }
 
 func clamp01f32(v float32) float32 {

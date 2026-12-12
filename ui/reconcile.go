@@ -17,8 +17,8 @@ func fnvMixF32(h uint64, v float32) uint64 {
 }
 
 func fnvMixColor(h uint64, c Color) uint64 {
-	h = fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(h, c.R), c.G), c.B), c.A)
-	return fnvMixU32(h, c.handle)
+	h = fnvMixF32(fnvMixF32(fnvMixF32(fnvMixF32(h, c.r), c.g), c.b), c.a)
+	return fnvMixU32(h, c.meta)
 }
 
 func fnvMixFloat(h uint64, f Float) uint64 {
@@ -105,8 +105,8 @@ func (v *View) hashSparseVisuals(id NodeID, mask uint32) uint64 {
 
 type reusedVisCheck struct {
 	id               NodeID
-	vis              VisualFacet
-	sty              LayoutStyle
+	vis              visualFacet
+	sty              layoutStyle
 	colorBind        colorBindNode
 	clip             ClipMode
 	corner           CornerStyle
@@ -406,8 +406,8 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			}
 			n.Flags &= nodeFlagsPersistent
 			n.HitFlags, n.ZOrder, n.ClipMode, n.CornerStyle, n.Cursor, n.Dir = 0, 0, ClipNone, CornerCircular, 0, DirAuto
-			*v.vis(id) = VisualFacet{Opacity: 1}
-			*v.sty(id) = LayoutStyle{}
+			*v.vis(id) = visualFacet{Opacity: 1}
+			*v.sty(id) = layoutStyle{}
 			v.box(id).HasHitSlop = false
 			if n.InteractIdx != 0 {
 				v.resetInteractForReuse(id)

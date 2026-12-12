@@ -46,10 +46,10 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	var comboNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RoleComboBox {
@@ -73,7 +73,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 60, Y: 36})
 	tv.StepFrame(16 * time.Millisecond)
 
-	st := tv.Harness.TextInputState()
+	st := tv.Harness().TextInputState()
 	if !st.Active {
 		t.Fatal("expected Combobox TextInput active on click")
 	}
@@ -84,7 +84,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	}
 
 	// Popup should now be open and expanded in AX tree, Controls pointing to RoleList.
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	comboNode = nil
 	var popupList *uitest.AccessNode
 	for i := range tree.Nodes {
@@ -108,7 +108,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	if val.Peek() != "Seattle" || query.Peek() != "Seattle" {
 		t.Fatalf("after Enter val=%q query=%q, want Seattle/Seattle", val.Peek(), query.Peek())
 	}
-	if !tv.Harness.TextInputState().Active {
+	if !tv.Harness().TextInputState().Active {
 		t.Fatal("expected TextInput to retain focus after selection")
 	}
 
@@ -125,7 +125,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	// Escape closes popup cleanly.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(16 * time.Millisecond)
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleComboBox && n.States&input.AccessExpanded != 0 {
 			t.Fatal("expected Combobox collapsed after Escape")

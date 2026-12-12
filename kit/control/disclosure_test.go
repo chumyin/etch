@@ -44,13 +44,13 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if contentBuilds != 0 {
 		t.Fatalf("closed Disclosure should not mount content initially, contentBuilds=%d", contentBuilds)
 	}
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	trig, ok := findAccessByLabel(tree, "Details")
 	if !ok || trig.Role != input.RoleDisclosure || trig.States&input.AccessExpanded != 0 || len(trig.Controls) != 0 {
 		t.Fatalf("unexpected closed Disclosure trigger: ok=%v %+v", ok, trig)
@@ -63,7 +63,7 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	if !open.Peek() || contentBuilds == 0 {
 		t.Fatalf("open=%v contentBuilds=%d", open.Peek(), contentBuilds)
 	}
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	trig, ok = findAccessByLabel(tree, "Details")
 	if !ok || trig.States&input.AccessExpanded == 0 || len(trig.Controls) != 1 {
 		t.Fatalf("expected AccessExpanded and 1 Controls ID when open, got ok=%v %+v", ok, trig)
@@ -72,8 +72,8 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	for range 8 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	if uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount != 0 {
-		t.Fatalf("expected enter transition settled, active=%d", uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount)
+	if uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected enter transition settled, active=%d", uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount)
 	}
 
 	// Collapse via AccessCollapse -> stays mounted during Exiting, then unmounts cleanly
@@ -82,16 +82,16 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("AccessCollapse did not close Disclosure")
 	}
-	if uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount == 0 {
+	if uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount == 0 {
 		t.Fatal("expected active exit transition on close")
 	}
 	for range 8 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	if uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount != 0 {
-		t.Fatalf("expected 0 active tracks after exit settle, got %d", uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount)
+	if uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected 0 active tracks after exit settle, got %d", uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount)
 	}
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	trig, _ = findAccessByLabel(tree, "Details")
 	if len(trig.Controls) != 0 {
 		t.Fatalf("expected empty resolved Controls after unmount, got %v", trig.Controls)
@@ -175,7 +175,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Non-collapsible single mode: pressing Space on open "General" keeps it open
@@ -213,7 +213,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	}
 
 	// Verify ARIA RoleDisclosure + Controls on Security
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	secNode, ok := findAccessByLabel(tree, "Security")
 	if !ok || secNode.Role != input.RoleDisclosure || secNode.States&input.AccessExpanded == 0 || len(secNode.Controls) != 1 {
 		t.Fatalf("unexpected open Accordion header AccessNode: ok=%v %+v", ok, secNode)

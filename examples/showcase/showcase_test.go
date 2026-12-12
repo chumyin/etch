@@ -54,11 +54,7 @@ func TestShowcaseEndToEndAllPagesAndControls(t *testing.T) {
 	m.PopOpen.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 
-	arena := tv.View.Dev().ArenaStats()
-	if arena.LiveNodes == 0 {
-		t.Fatal("expected non-zero live nodes in showcase Dev ArenaStats")
-	}
-	if devSnap := tv.View.Dev().TreeSnapshot(); len(devSnap) == 0 {
+	if devSnap := tv.View().Dev().TreeSnapshot(); len(devSnap) == 0 {
 		t.Fatal("expected populated DevView.TreeSnapshot for showcase")
 	}
 }

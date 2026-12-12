@@ -37,14 +37,14 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if editorKey == 0 {
 		t.Fatal("returned Handle key = 0, want non-zero")
 	}
 
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		found := false
 		for _, n := range tree.Nodes {
 			if n.Role == input.RoleTextField && n.Label == "Notes" && n.States&input.AccessMultiline != 0 {
@@ -60,8 +60,8 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 		t.Fatalf("LineBoxes count = %d, want 3", len(lastRender.LineBoxes))
 	}
 
-	tv.View.Focus(editorKey)
-	st := tv.Harness.TextInputState()
+	tv.View().Focus(editorKey)
+	st := tv.Harness().TextInputState()
 	if !st.Active {
 		t.Fatal("expected TextArea TextInput active on Focus")
 	}
@@ -129,8 +129,8 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View.Focus(editorKey)
-	st := tv.Harness.TextInputState()
+	tv.View().Focus(editorKey)
+	st := tv.Harness().TextInputState()
 
 	// Triple-click on line 1 ("line one", starting at rune/UTF-16 offset 10) selects only line 1.
 	r, _, ok := st.Client.BoundsForRange(input.TextRange{Start: 12, End: 12})
@@ -156,9 +156,9 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	}
 
 	// Accessibility LineBoxes are populated on TextArea when AT is active.
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(16 * time.Millisecond)
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
@@ -204,7 +204,7 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 20, Button: 0})
 	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "x"})
 	tv.StepFrame(16 * time.Millisecond)
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		t.Fatalf("expected nil AccessTree while AT is off, got %+v", tree)
 	}
 
@@ -214,7 +214,7 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	if lastRender.CaretRect.H <= baseCaretH*1.3 {
 		t.Fatalf("expected CaretRect.H to scale with TextScale=1.5: base=%.2f scaled=%.2f", baseCaretH, lastRender.CaretRect.H)
 	}
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree after SetAccessibility(true)")
 	}
@@ -254,14 +254,14 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if _, ok := findSceneRectByColor(tv, caretCol); ok {
 		t.Fatal("unfocused default TextArea must not paint caret")
 	}
 
-	tv.View.Focus(areaKey)
+	tv.View().Focus(areaKey)
 	tv.StepFrame(0)
 	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
 		t.Fatal("focused default TextArea should paint caret")

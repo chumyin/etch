@@ -224,10 +224,10 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tv.View.Focus(sashKey)
+	tv.View().Focus(sashKey)
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastSash.Focused {
 		t.Fatal("expected SashState.Focused to be true when sash focused")
@@ -269,7 +269,7 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 	assertNear32(t, "restored first width", float32(firstBounds.W), 180, 0.5)
 
 	// Verify RoleSplitter ARIA node and actions.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree")
 	}
@@ -337,14 +337,14 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 103, Y: 50})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 103, Y: 50, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 150, Y: 50})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 150, Y: 50})
-	tv.View.Focus(sashKey)
+	tv.View().Focus(sashKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 

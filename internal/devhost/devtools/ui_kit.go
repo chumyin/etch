@@ -92,18 +92,18 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 	} else {
 		b = b.PadXY(padX, 0)
 	}
-	if bg.A > 0 {
+	if bg.Premul()[3] > 0 {
 		b = b.Bg(bg)
 	}
-	if borderCol.A > 0 {
+	if borderCol.Premul()[3] > 0 {
 		b = b.Border(ui.Stroke(1, borderCol))
 	}
 	if !opts.Disabled {
 		var hSt ui.Style
-		if hoverBg.A > 0 {
+		if hoverBg.Premul()[3] > 0 {
 			hSt = hSt.Bg(hoverBg)
 		}
-		if hoverBorder.A > 0 {
+		if hoverBorder.Premul()[3] > 0 {
 			hSt = hSt.Border(ui.Stroke(1, hoverBorder))
 		}
 		b = b.Interactive(hSt, ui.SpringSnappy())
@@ -147,11 +147,11 @@ func resolveButtonColors(variant ButtonVariant, opts DevButtonOpts) (fg, bg, bor
 	case BtnQuiet:
 		if opts.Active {
 			accent := opts.Accent
-			if accent.A <= 0 {
+			if accent.Premul()[3] <= 0 {
 				accent = ColIce
 			}
 			fill := opts.Fill
-			if fill.A <= 0 {
+			if fill.Premul()[3] <= 0 {
 				fill = ColIceFill
 			}
 			return accent, fill, accent.WithAlpha(0.45), fill.WithAlpha(0.95), accent.WithAlpha(0.75)
@@ -160,11 +160,11 @@ func resolveButtonColors(variant ButtonVariant, opts DevButtonOpts) (fg, bg, bor
 	case BtnToggle:
 		if opts.Active {
 			accent := opts.Accent
-			if accent.A <= 0 {
+			if accent.Premul()[3] <= 0 {
 				accent = ColIce
 			}
 			fill := opts.Fill
-			if fill.A <= 0 {
+			if fill.Premul()[3] <= 0 {
 				fill = ColIceFill
 			}
 			return accent, fill, accent.WithAlpha(0.60), fill.WithAlpha(0.95), accent.WithAlpha(0.88)
@@ -325,7 +325,7 @@ func DevStatusBanner(
 	onDismiss func(),
 ) ui.Handle {
 	borderCol := accent.WithAlpha(0.65)
-	if borderCol.A <= 0 {
+	if borderCol.Premul()[3] <= 0 {
 		borderCol = ColBorderHi
 	}
 	h := ui.Row(c).
@@ -379,7 +379,7 @@ func DevStatusBanner(
 
 // DevSwitch renders an L3 control.Switch synchronized with external bool state.
 func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, onToggle func()) ui.Handle {
-	if accent.A <= 0 {
+	if accent.Premul()[3] <= 0 {
 		accent = ColIce
 	}
 	var root ui.Handle
@@ -450,7 +450,7 @@ func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Handle {
 
 // DevStatusLight renders a fixed-slot status indicator whose dot & fill animate smoothly without reflow.
 func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testID string) ui.Handle {
-	if accent.A <= 0 {
+	if accent.Premul()[3] <= 0 {
 		accent = ColIce
 	}
 	target := float32(0)
@@ -485,7 +485,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 
 // DevMetricCell renders an equal-width flex KPI cell intended for fixed-column rows without wrap reflow.
 func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
-	if accent.A <= 0 {
+	if accent.Premul()[3] <= 0 {
 		accent = ColTextStrong
 	}
 	return ui.Col(c).
@@ -504,7 +504,7 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 
 // DevKVRow renders a fixed-height 22px key-value row with clear visual hierarchy.
 func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
-	if valCol.A <= 0 {
+	if valCol.Premul()[3] <= 0 {
 		valCol = ColTextStrong
 	}
 	return ui.Row(c).
@@ -520,7 +520,7 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 
 // DevMetricTile renders a KPI tile with uppercase micro-label and crisp tabular figure.
 func DevMetricTile(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
-	if accent.A <= 0 {
+	if accent.Premul()[3] <= 0 {
 		accent = ColTextStrong
 	}
 	return ui.Col(c).
@@ -538,11 +538,11 @@ func DevMetricTile(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 
 // DevBadge renders a compact status pill with optional hollow outline styling.
 func DevBadge(c *ui.Ctx, label string, fg, bg, borderCol ui.Color) ui.Handle {
-	if borderCol.A <= 0 {
+	if borderCol.Premul()[3] <= 0 {
 		borderCol = ColHairline
 	}
 	h := ui.Box(c).H(ui.Px(18)).PadXY(6, 0).Radius(4).Border(ui.Stroke(1, borderCol)).Center()
-	if bg.A > 0 {
+	if bg.Premul()[3] > 0 {
 		h = h.Bg(bg)
 	}
 	return h.Body(func() {

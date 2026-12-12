@@ -45,30 +45,30 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Focus trigger and open dialog.
-	tv.View.Focus(trigKey)
+	tv.View().Focus(trigKey)
 	open.Set(true)
 	tv.Settle(30)
 
 	// Tab inside dialog wraps btn1 -> btn2 -> btn1 (skipping panel TabIndex=-1).
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(btn1Key) {
+	if !tv.View().IsFocused(btn1Key) {
 		t.Fatal("expected first Tab inside Dialog to focus ok button")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(btn2Key) {
+	if !tv.View().IsFocused(btn2Key) {
 		t.Fatal("expected second Tab to focus cancel button")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(btn1Key) {
+	if !tv.View().IsFocused(btn1Key) {
 		t.Fatal("expected Tab to wrap back to ok button inside FocusTrap")
 	}
 
 	// Verify centered RoleDialog bounds and Label/Description.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		var dlgNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleDialog {
@@ -100,7 +100,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 		t.Fatalf("reasons=%v, want DismissOutside", reasons)
 	}
 	// Focus restored to trigKey and Presence settled to 1 layer / 0 tracks.
-	if !tv.View.IsFocused(trigKey) {
+	if !tv.View().IsFocused(trigKey) {
 		t.Fatal("expected FocusTrap to restore focus to trigger on Dialog close")
 	}
 
@@ -136,10 +136,10 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		foundAlert := false
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleAlertDialog {
@@ -215,10 +215,10 @@ func TestSheetDockingEdges(t *testing.T) {
 				t.Fatalf("NewTestView: %v", err)
 			}
 			defer tv.Close()
-			tv.Harness.SetAccessibility(true)
+			tv.Harness().SetAccessibility(true)
 			tv.StepFrame(0)
 
-			tree, _ := tv.Harness.AccessTree()
+			tree, _ := tv.Harness().AccessTree()
 			if tree == nil {
 				t.Fatal("nil AccessTree")
 			}

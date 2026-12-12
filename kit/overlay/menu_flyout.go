@@ -84,17 +84,17 @@ func (s *menuFlyoutSession) resolveRootAnchor() geom.RectF {
 	return s.cfg.flyoutAnchor
 }
 
-func (s *menuFlyoutSession) rootPlacement() (string, int) {
+func (s *menuFlyoutSession) rootPlacement() (ui.Placement, int) {
 	if s.cfg.flyoutIsContext {
 		if s.rtl {
-			return "bottom-end", 0
+			return ui.PlacementBottomEnd, 0
 		}
-		return "bottom-start", 0
+		return ui.PlacementBottomStart, 0
 	}
 	return flyoutPlacementFromAnchor(s.cfg.anchor, s.rtl), int(math.Round(float64(s.cfg.anchor.Offset)))
 }
 
-func flyoutPlacementFromAnchor(a ui.AnchorOpts, rtl bool) string {
+func flyoutPlacementFromAnchor(a ui.AnchorOpts, rtl bool) ui.Placement {
 	side := "bottom"
 	switch a.Side {
 	case ui.AnchorTop:
@@ -105,16 +105,16 @@ func flyoutPlacementFromAnchor(a ui.AnchorOpts, rtl bool) string {
 		side = "right"
 	}
 	if a.Align == ui.AnchorCenter {
-		return side
+		return ui.Placement(side)
 	}
 	end := a.Align == ui.AnchorEnd
 	if (side == "bottom" || side == "top") && rtl {
 		end = !end
 	}
 	if end {
-		return side + "-end"
+		return ui.Placement(side + "-end")
 	}
-	return side + "-start"
+	return ui.Placement(side + "-start")
 }
 
 func (s *menuFlyoutSession) mountLevel(subIdx, initFocusDir int, takeFocus bool, spec ui.FlyoutSpec) bool {
@@ -183,9 +183,9 @@ func (s *menuFlyoutSession) openSubmenu(parentLevelIdx, itemIdx int, takeFocus b
 		}
 	}
 	pad := float64(s.cfg.flyoutSubmenuPad)
-	placement := "right-start"
+	placement := ui.PlacementRightStart
 	if s.cfg.submenuSide == ui.AnchorLeft || (s.cfg.submenuSide == 0 && s.rtl) {
-		placement = "left-start"
+		placement = ui.PlacementLeftStart
 	}
 	return s.mountLevel(itemIdx, initFocusDir, takeFocus, ui.FlyoutSpec{
 		Parent:    above.handle,

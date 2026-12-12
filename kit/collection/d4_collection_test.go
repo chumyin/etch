@@ -62,7 +62,7 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 		t.Fatalf("expected RoleSplitter on resize handle, got %v", spl.Role)
 	}
 	tv.FocusTestID(t, "resize-name")
-	if fk, _ := tv.View.FocusedKey(); fk != spl.Key {
+	if fk, _ := tv.View().FocusedKey(); fk != spl.Key {
 		t.Fatalf("focus mismatch: fk=%v spl=%+v", fk, spl)
 	}
 	tv.PressKey(input.KeyRight)
@@ -82,14 +82,14 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 	tv.Focus(c00.Key)
 	tv.PressKey(input.KeyRight)
 	c01 := tv.MustFindByTestID(t, "cell-0-1")
-	if fk, _ := tv.View.FocusedKey(); fk != c01.Key {
+	if fk, _ := tv.View().FocusedKey(); fk != c01.Key {
 		t.Fatalf("after Right in virtual grid focused=%v want (0,1)=%v", fk, c01.Key)
 	}
 	for range 8 {
 		tv.PressKey(input.KeyDown)
 	}
 	c81 := tv.MustFindByTestID(t, "cell-8-1")
-	if fk, _ := tv.View.FocusedKey(); fk != c81.Key {
+	if fk, _ := tv.View().FocusedKey(); fk != c81.Key {
 		t.Fatalf("expected focused cell (8,1)=%v after scrolling down in virtual grid, got %v", c81.Key, fk)
 	}
 }

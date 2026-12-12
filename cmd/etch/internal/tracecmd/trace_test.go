@@ -81,7 +81,7 @@ func TestTraceExportPerfettoAndGenUITest(t *testing.T) {
 		"func replayTrace(t testing.TB, tv *uitest.TestView)",
 		"tv.MoveTo(25, 40)",
 		"tv.ClickAt(25, 40)",
-		"tv.Wheel(25, 40, 0, 18)",
+		"tv.Scroll(25, 40, 0, 18)",
 		`tv.TypeText("hi")`,
 		"sys/input",
 	} {

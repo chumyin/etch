@@ -167,13 +167,13 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootBuilds != 1 {
 		t.Fatalf("initial rootBuilds = %d, want 1", rootBuilds)
 	}
-	if nodes := tv.View.Dev().TreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.View().Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("expected single-canvas tree without per-bar nodes, got len(DevTreeSnapshot)=%d", len(nodes))
 	}
 
@@ -361,7 +361,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	assertClose(t, "FollowLive tracks new tail Start", lastParts.Viewport.Start, 110, 1e-4)
 
 	// 11. Accessibility check.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if an, ok := findAccessByLabel(tree, "Frame Timeline"); !ok || an.Role != input.RoleGroup || an.TestID != "frame-timeline" {
 		t.Fatalf("unexpected TimelineChart AccessNode: ok=%v %+v", ok, an)
 	}

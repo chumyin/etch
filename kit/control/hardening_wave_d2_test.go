@@ -27,7 +27,7 @@ func TestWaveD2_ColorPickerUsesGPUGradientsLowItemCount(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	ws := uibridge.Surface(tv.View).WorkScene()
+	ws := uibridge.Surface(tv.View()).WorkScene()
 	var gradCount, activeCount int
 	for _, it := range ws.Items {
 		if it.Geom[2] <= 0 || it.Geom[3] <= 0 {

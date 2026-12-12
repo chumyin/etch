@@ -668,12 +668,19 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 					DismissOnEscape:  active,
 					AnchorRef:        cfg.anchorRef,
 					Anchor:           cfg.anchor,
-					OnDismiss: func() {
-						if cfg.onOutsidePortal != nil {
+					OnDismiss: func(r ui.DismissReason) {
+						if r == ui.DismissOutside && cfg.onOutsidePortal != nil {
 							cfg.onOutsidePortal()
 						}
 						if cfg.onCloseSelf != nil {
-							cfg.onCloseSelf(focus.DismissOutside)
+							switch r {
+							case ui.DismissEscape:
+								cfg.onCloseSelf(focus.DismissEscape)
+							case ui.DismissOutside:
+								cfg.onCloseSelf(focus.DismissOutside)
+							default:
+								cfg.onCloseSelf(focus.DismissProgrammatic)
+							}
 						}
 					},
 				})

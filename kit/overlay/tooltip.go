@@ -397,7 +397,7 @@ func attachTooltipCore(
 				DismissOnEscape: true,
 				AnchorRef:       trigRef,
 				Anchor:          anchor,
-				OnDismiss: func() {
+				OnDismiss: func(ui.DismissReason) {
 					closeImmediate(slot.lastTS)
 				},
 			}).

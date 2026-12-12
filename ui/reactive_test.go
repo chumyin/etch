@@ -78,7 +78,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		if flipKey.Get(c) {
 			x = 200
 		}
-		Box(c).Pos(x, 10).Size(Px(80), Px(40)).FLIP(42).ExportLayer(7, false).MaskLayer(MaskAlpha).LayerEffect(4, [4]float32{1, 1, 1, 0}).BackdropBlur(6).Bg(Hex(0x3B82F6))
+		Box(c).Pos(x, 10).Size(Px(80), Px(40)).LayoutTransition(LayoutTransitionOpts{Key: 42}).ExportLayer(7, false).MaskLayer(MaskAlpha).Filters(FilterBlur(4), FilterSaturate(1)).BackdropBlur(6).Bg(Hex(0x3B82F6))
 	}, ViewOptions{DisableTasks: true})
 	v2.RebuildFrame()
 	_, _ = v2.StepFrame(8*time.Millisecond, 16*time.Millisecond)

@@ -261,17 +261,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 	effCF, hasEffCF := composeColorFilters(vis.ColorFilter, fCF, vis.HasColorFilter, fHasCF)
-	effBackdropBlur := vis.BackdropBlur
-	if bdExtraBlur > 0 {
-		if effBackdropBlur > 0 {
-			effBackdropBlur = float32(math.Hypot(float64(effBackdropBlur), float64(bdExtraBlur)))
-		} else {
-			effBackdropBlur = bdExtraBlur
-		}
+	mat, hasMat, matBlur, matCF, matHasCF, matTint, matHasTint := v.resolveMaterialEffects(id, hdr)
+	effBackdropBlur := combineBlur(combineBlur(vis.BackdropBlur, bdExtraBlur), matBlur)
+	if matHasCF {
+		bdCF, bdHasCF = composeColorFilters(bdCF, matCF, bdHasCF, true)
 	}
 	backdropActive := (effBackdropBlur > 0 || bdHasCF) && rect.W > 0 && rect.H > 0
 	hoverOpacity := !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleOpacity != 0
-	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
+	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && !hasMat &&
 		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
 		vis.HasBg && vis.Mask == MaskNone && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
 	pushedExport := vis.HasExport
@@ -381,8 +378,18 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	itemStartNode := v.enc.ItemCount()
-	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
+	// 3. Node own outer chrome (outer drop shadows, Material, Fill, Brush, Border, Hover).
 	v.emitBoxShadows(id, hdr, vis, rect, false)
+	if hasMat {
+		if mat.Kind == MaterialKindShader {
+			v.emitMaterialShader(id, hdr, vis, rect, mat, ws.devOn)
+		} else if matHasTint && matTint[3] > 0 && rect.W > 0 && rect.H > 0 {
+			mtItem := v.enc.FillRectBorderFlags(rect, vis.Radii, matTint, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
+			if ws.devOn && mtItem.Gen != 0 {
+				v.enc.TagDevItem(mtItem.Slot, uint64(id))
+			}
+		}
+	}
 	var hoverBorder *Border
 	if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
 		hoverBorder = &in.hover.Style.border
@@ -395,7 +402,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 		if leafOp {
 			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
-		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
+		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.exprHandle() != 0 {
 			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
 			}
@@ -543,7 +550,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			skipped = true
 		}
 		if textItemEnd > textItemStart {
-			if cb, ok := v.colorBinds[id]; ok && cb.fg.handle != 0 {
+			if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
 				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
 					for slot := textItemStart; slot < textItemEnd; slot++ {
 						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
@@ -780,14 +787,14 @@ func conjugateMat4Origin(m [16]float32, ox, oy float32) [16]float32 {
 	return mulMat4(tPos, mulMat4(m, tNeg))
 }
 
-func transformOriginXY(tr *transformNodeState, box *LayoutBox) (float32, float32) {
+func transformOriginXY(tr *transformNodeState, box *layoutBox) (float32, float32) {
 	if tr.hasOrigin {
 		return box.AbsX + box.Rect[2]*tr.ox, box.AbsY + box.Rect[3]*tr.oy
 	}
 	return box.AbsX + box.Rect[2]*0.5, box.AbsY + box.Rect[3]*0.5
 }
 
-func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 scene.Transform2D) {
+func buildLocalTransform2D(tr *transformNodeState, box *layoutBox) (t2, baseT2 scene.Transform2D) {
 	t2, baseT2 = scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
 	if tr == nil {
 		return t2, baseT2
@@ -816,7 +823,7 @@ func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 s
 	return t2, baseT2
 }
 
-func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Transform2D, vis *VisualFacet, rect geom.RectF) {
+func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Transform2D, vis *visualFacet, rect geom.RectF) {
 	flipParentKey, flipRelRect := v.flipParentAndRelRect(id, rect)
 	cb := rt.ChannelBind{
 		TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2,
@@ -845,7 +852,7 @@ func packHoverSpring(sp SpringSpec) (stiff, damp, mass, sEps, vEps float32) {
 	return stiff, damp, mass, float32(sp.SettleEps), float32(sp.VelocityEps)
 }
 
-func makeHoverBind(cb rt.ChannelBind, h HoverSpec) rt.ChannelBind {
+func makeHoverBind(cb rt.ChannelBind, h hoverSpec) rt.ChannelBind {
 	cb.EventMask, cb.SuppressHover = rt.EventHover, h.Style.mask&styleSuppressHover != 0
 	cb.SpringStiffness, cb.SpringDamping, cb.SpringMass, cb.SpringSettleEps, cb.SpringVelocityEps = packHoverSpring(h.Spring)
 	if h.Style.hasOutSpring {
@@ -856,7 +863,7 @@ func makeHoverBind(cb rt.ChannelBind, h HoverSpec) rt.ChannelBind {
 	return cb
 }
 
-func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
+func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *layoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
 	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
 	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
 	chSX, _, okSX := v.resolveFloatChannel(tr.chSX, &v.ctx)

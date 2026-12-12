@@ -2,6 +2,8 @@ package ui
 
 import (
 	"math"
+
+	"github.com/ekesti/etch/internal/rt/hit"
 )
 
 func (h Handle) ok() bool { return h.id != 0 && h.c != nil && h.c.v != nil }
@@ -24,7 +26,9 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 	if h.ok() {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparsePortal, &v.portals, opts)
-		v.hdr(h.id).Flags |= nodeFlagPortal | nodeFlagFloat
+		hdr := v.hdr(h.id)
+		hdr.Flags |= nodeFlagPortal | nodeFlagFloat
+		hdr.HitFlags |= uint16(hit.FlagOpaque)
 		v.markLayoutFacetDirty(h.id)
 		if opts.FocusTrap {
 			h = h.FocusTrap()
@@ -32,6 +36,8 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 		if opts.AnchorRef != nil {
 			h = h.AnchorTo(opts.AnchorRef, opts.Anchor)
 		}
+		v.upsertPortalStack(h.id, opts)
+		v.syncPortalStack()
 	}
 	return h
 }
@@ -75,8 +81,8 @@ func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 		leafKey = 2
 	}
 	attachedLeaf := false
-	if col.handle != 0 {
-		if expr, ok := h.c.colorExprAt(col.handle); ok && expr.kind == colorExprState && expr.baseState != nil {
+	if col.exprHandle() != 0 {
+		if expr, ok := h.c.colorExprAt(col.exprHandle()); ok && expr.kind == colorExprState && expr.baseState != nil {
 			st := expr.baseState
 			target := packLeafTarget(h.id, v.hdr(h.id).Gen)
 			notifyFn := notifyColorFgLeaf
@@ -249,10 +255,10 @@ func (h Handle) Translate(x, y float32) Handle {
 func (h Handle) BindTranslate(x, y Float) Handle {
 	return h.setXF(func(t *transformNodeState) { t.tx, t.ty, t.chX, t.chY = x.val, y.val, x, y })
 }
-func (h Handle) TranslateX(x float32) Handle   { return h.Translate(x, 0) }
-func (h Handle) TranslateY(y float32) Handle   { return h.Translate(0, y) }
-func (h Handle) BindTranslateX(x Float) Handle { return h.BindTranslate(x, Float{}) }
-func (h Handle) BindTranslateY(y Float) Handle { return h.BindTranslate(Float{}, y) }
+func (h Handle) TranslateX(x float32) Handle   { return h.setXF(func(t *transformNodeState) { t.tx = x }) }
+func (h Handle) TranslateY(y float32) Handle   { return h.setXF(func(t *transformNodeState) { t.ty = y }) }
+func (h Handle) BindTranslateX(x Float) Handle { return h.setXF(func(t *transformNodeState) { t.tx, t.chX = x.val, x }) }
+func (h Handle) BindTranslateY(y Float) Handle { return h.setXF(func(t *transformNodeState) { t.ty, t.chY = y.val, y }) }
 func (h Handle) Scale(s float32) Handle        { return h.ScaleXY(s, s) }
 func (h Handle) BindScale(s Float) Handle      { return h.BindScaleXY(s, s) }
 func (h Handle) ScaleXY(sx, sy float32) Handle {
@@ -261,19 +267,15 @@ func (h Handle) ScaleXY(sx, sy float32) Handle {
 func (h Handle) BindScaleXY(sx, sy Float) Handle {
 	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale, t.chSX, t.chSY = sx.val, sy.val, true, sx, sy })
 }
-func (h Handle) BindScaleX(sx Float) Handle { return h.BindScaleXY(sx, ConstFloat(1)) }
-func (h Handle) BindScaleY(sy Float) Handle { return h.BindScaleXY(ConstFloat(1), sy) }
-func (h Handle) Rotate(rad float32) Handle {
-	return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot = rad, true })
-}
+func (h Handle) BindScaleX(sx Float) Handle { return h.setXF(func(t *transformNodeState) { t.sx, t.hasScale, t.chSX = sx.val, true, sx }) }
+func (h Handle) BindScaleY(sy Float) Handle { return h.setXF(func(t *transformNodeState) { t.sy, t.hasScale, t.chSY = sy.val, true, sy }) }
+func (h Handle) Rotate(rad float32) Handle  { return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot = rad, true }) }
 func (h Handle) BindRotate(rad Float) Handle {
 	return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot, t.chRot = rad.val, true, rad })
 }
-func (h Handle) BindSize(w, hF Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.chW, t.chH = w, hF })
-}
-func (h Handle) BindWidth(w Float) Handle   { return h.BindSize(w, Float{}) }
-func (h Handle) BindHeight(hF Float) Handle { return h.BindSize(Float{}, hF) }
+func (h Handle) BindSize(w, hF Float) Handle { return h.setXF(func(t *transformNodeState) { t.chW, t.chH = w, hF }) }
+func (h Handle) BindWidth(w Float) Handle    { return h.setXF(func(t *transformNodeState) { t.chW = w }) }
+func (h Handle) BindHeight(hF Float) Handle  { return h.setXF(func(t *transformNodeState) { t.chH = hF }) }
 func (h Handle) TransformOrigin(ox, oy float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.ox, t.oy, t.hasOrigin = ox, oy, true })
 }

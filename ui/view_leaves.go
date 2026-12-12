@@ -25,7 +25,7 @@ type nodeLeafUnsub struct {
 }
 
 type settleCallbackEntry struct {
-	scope ScopeID
+	scope scopeID
 	fn    func()
 }
 
@@ -61,7 +61,7 @@ func (v *View) setNodeLeafUnsub(id NodeID, key uint8, fn func(*View)) {
 	v.nodeLeafUnsubs[id] = append(list, nodeLeafUnsub{key: key, fn: fn})
 }
 
-func (v *View) registerSettleCallback(ch rt.ChannelID, sc ScopeID, fn func()) {
+func (v *View) registerSettleCallback(ch rt.ChannelID, sc scopeID, fn func()) {
 	if v == nil || !ch.Valid() || fn == nil {
 		return
 	}

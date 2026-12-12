@@ -9,7 +9,7 @@ import (
 
 type stateScopeSub struct {
 	view  *View
-	scope ScopeID
+	scope scopeID
 }
 
 type stateLeafSub[T any] struct {
@@ -117,17 +117,17 @@ func stateValueEqual[T any](a, b *T) bool {
 		return *ap == *any(b).(*string)
 	case *Color:
 		bp := any(b).(*Color)
-		return ap.handle == bp.handle &&
-			math.Float32bits(ap.R) == math.Float32bits(bp.R) &&
-			math.Float32bits(ap.G) == math.Float32bits(bp.G) &&
-			math.Float32bits(ap.B) == math.Float32bits(bp.B) &&
-			math.Float32bits(ap.A) == math.Float32bits(bp.A)
+		return ap.meta == bp.meta &&
+			math.Float32bits(ap.r) == math.Float32bits(bp.r) &&
+			math.Float32bits(ap.g) == math.Float32bits(bp.g) &&
+			math.Float32bits(ap.b) == math.Float32bits(bp.b) &&
+			math.Float32bits(ap.a) == math.Float32bits(bp.a)
 	case *NodeKey:
 		return *ap == *any(b).(*NodeKey)
 	case *NodeID:
 		return *ap == *any(b).(*NodeID)
-	case *ScopeID:
-		return *ap == *any(b).(*ScopeID)
+	case *scopeID:
+		return *ap == *any(b).(*scopeID)
 	default:
 		if rt := reflect.TypeOf(*a); rt != nil && rt.Comparable() {
 			return any(*a) == any(*b)
@@ -194,7 +194,7 @@ func (s *State[T]) notifyLocked(v T) {
 	}
 }
 
-func (s *State[T]) attachScope(v *View, scope ScopeID, ptr uintptr) {
+func (s *State[T]) attachScope(v *View, scope scopeID, ptr uintptr) {
 	if v == nil || scope == 0 {
 		return
 	}
@@ -210,12 +210,12 @@ func (s *State[T]) attachScope(v *View, scope ScopeID, ptr uintptr) {
 		s.scopeSubs = append(s.scopeSubs, stateScopeSub{view: v, scope: scope})
 	}
 	s.mu.Unlock()
-	v.registerScopeUnsub(scope, ptr, func(view *View, sc ScopeID) {
+	v.registerScopeUnsub(scope, ptr, func(view *View, sc scopeID) {
 		s.detachScope(view, sc)
 	})
 }
 
-func (s *State[T]) detachScope(v *View, scope ScopeID) {
+func (s *State[T]) detachScope(v *View, scope scopeID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := 0; i < len(s.scopeSubs); i++ {

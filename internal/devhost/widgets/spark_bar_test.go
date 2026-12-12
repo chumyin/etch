@@ -75,7 +75,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootBuilds != 1 {
@@ -87,7 +87,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 
 	// Verify single-canvas rendering (zero per-bar ui.Box tree nodes):
 	// View has only root + scope + single canvas (<= 4 nodes total for 120 bars!).
-	if nodes := tv.View.Dev().TreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.View().Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("expected single-canvas tree without per-bar nodes, got len(DevTreeSnapshot)=%d", len(nodes))
 	}
 
@@ -168,7 +168,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	}
 
 	// 6. Accessibility metadata present.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if an, ok := findAccessByLabel(tree, "Frame Times"); !ok || an.Role != input.RoleGroup || an.TestID != "fps-chart" {
 		t.Fatalf("unexpected StackedBarChart AccessNode: ok=%v %+v", ok, an)
 	}
@@ -180,7 +180,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 		samplesState.Set(next)
 		tv.StepFrame(8 * time.Millisecond)
 	}
-	if nodes := tv.View.Dev().TreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.View().Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("node leak after 120Hz updates: len(DevTreeSnapshot)=%d", len(nodes))
 	}
 

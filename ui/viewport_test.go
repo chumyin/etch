@@ -33,7 +33,7 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 	v.RebuildFrame()
 	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
 
-	stats := v.Dev().ArenaStats()
+	stats := v.Dev().arenaStats()
 	if stats.LiveNodes > 150 {
 		t.Fatalf("List1M realized %d live nodes, expected O(visible) <= 150", stats.LiveNodes)
 	}
@@ -65,7 +65,7 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 	// Far scroll jumps cleanly to deep item window without allocating 1M nodes.
 	scroll.ScrollTo(0, 12_000_000)
 	v.RebuildFrame()
-	if stats2 := v.Dev().ArenaStats(); stats2.LiveNodes > 150 {
+	if stats2 := v.Dev().arenaStats(); stats2.LiveNodes > 150 {
 		t.Fatalf("List1M deep scroll realized %d live nodes, want <= 150", stats2.LiveNodes)
 	}
 }

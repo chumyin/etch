@@ -233,7 +233,7 @@ func applySingleToken(name, val string) (int, error) {
 	hasFloat := len(floatTokens[name]) > 0
 	tokenMu.RUnlock()
 
-	if c, ok := ui.ParseHexColor(val); ok && hasColor {
+	if c, ok := ui.ParseHex(val); ok && hasColor {
 		tokenMu.RLock()
 		list := append([]tokenEntry(nil), colorTokens[name]...)
 		tokenMu.RUnlock()

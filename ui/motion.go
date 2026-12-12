@@ -123,11 +123,17 @@ func StateFloat(c *Ctx, st *State[float32]) Float {
 	var ch rt.ChannelID
 	if sl, _ := c.acquireMotionSlot(rt.ChanConst, val); sl != nil && sl.ch.Valid() {
 		ch = sl.ch
+		if sl.leafState != st {
+			if sl.leafState != nil {
+				sl.leafState.detachLeaf(c.v, uint64(ch))
+			}
+			sl.leafState = st
+			st.attachLeaf(c.v, uint64(ch), notifyFloatChannelLeaf)
+		}
 		if !almostEqual32(sl.curVal, val) {
 			c.v.surf.SetChannel(ch, val)
 			sl.curVal = val
 		}
-		st.attachLeaf(c.v, uint64(ch), notifyFloatChannelLeaf)
 	}
 	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprState, state: st, ch: ch, val: val})}
 }
@@ -503,22 +509,37 @@ func (v *View) resolveFloatChannel(f Float, ctx *Ctx) (rt.ChannelID, float32, bo
 }
 
 func (v *View) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, [4]float32, bool) {
-	if col.handle == 0 || ctx == nil || v == nil || v.surf == nil {
+	chHandle := col.exprHandle()
+	if chHandle == 0 || ctx == nil || v == nil || v.surf == nil {
 		p := col.Premul()
 		return 0, p, p, false
 	}
-	ce, ok := ctx.colorExprAt(col.handle)
+	ce, ok := ctx.colorExprAt(chHandle)
 	if !ok {
 		p := col.Premul()
 		return 0, p, p, false
 	}
-	if ce.kind == colorExprMix {
+	switch ce.kind {
+	case colorExprMix:
 		if ch, _, okCh := v.resolveFloatChannel(ce.mixFloat, ctx); okCh {
 			return ch, ce.baseLit, ce.mixLit, true
 		}
-	} else if ce.kind == colorExprAlpha {
+	case colorExprScaleAlpha:
 		if ch, _, okCh := v.resolveFloatChannel(ce.alphaFloat, ctx); okCh {
 			return ch, [4]float32{}, ce.baseLit, true
+		}
+	case colorExprWithAlpha:
+		if ch, _, okCh := v.resolveFloatChannel(ce.alphaFloat, ctx); okCh {
+			var fullAlpha [4]float32
+			if ce.baseLit[3] > 0 {
+				if ce.baseLit[3] == 1 {
+					fullAlpha = ce.baseLit
+				} else {
+					inv := 1 / ce.baseLit[3]
+					fullAlpha = [4]float32{ce.baseLit[0] * inv, ce.baseLit[1] * inv, ce.baseLit[2] * inv, 1}
+				}
+			}
+			return ch, [4]float32{}, fullAlpha, true
 		}
 	}
 	return 0, ce.baseLit, ce.baseLit, false

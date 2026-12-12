@@ -50,7 +50,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// ScrubHandle is positioned after incBtn: [0..28] +4 + [32..132] +4 + [136..164] +4 + [168..228].
@@ -59,7 +59,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 
 	// 1. Hover sets CursorResizeEW; sub-slop click does NOT start scrubbing or alter value.
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: scrubX, Y: scrubY, Timestamp: 10 * time.Millisecond})
-	if got := tv.Harness.Cursor(); got != input.CursorResizeEW {
+	if got := tv.Harness().Cursor(); got != input.CursorResizeEW {
 		t.Fatalf("ScrubHandle hover cursor = %v, want CursorResizeEW", got)
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: scrubX, Y: scrubY, Button: 0, Timestamp: 20 * time.Millisecond})
@@ -103,7 +103,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 	}
 
 	// 5. Verify Accessibility tree Value reflects live scrubbed value ("72.3").
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	var stepper uitest.AccessNode
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleStepper && n.Label == "Width" {

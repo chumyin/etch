@@ -143,7 +143,7 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 	}
 	defer tv.Close()
 
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	w, h, pix := tv.Readback()
@@ -187,7 +187,7 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 	}
 
 	// Verify Accessibility nodes emitted for labeled icons.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree")
 	}
@@ -229,7 +229,7 @@ func TestSVGAndIconFromSVG(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.Settle(30)
 
 	w, _, pix := tv.Readback()
@@ -244,7 +244,7 @@ func TestSVGAndIconFromSVG(t *testing.T) {
 		t.Fatalf("expected green tinted IconFromSVG at (48,16), got RGBA=%v", pix[c2:c2+4])
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}

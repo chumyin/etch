@@ -16,14 +16,14 @@ func axisSplit(horizontal bool, a, b float32) (float32, float32) {
 	return b, a
 }
 
-func axisGap(st *LayoutStyle, horizontal bool) float32 {
+func axisGap(st *layoutStyle, horizontal bool) float32 {
 	if horizontal {
 		return st.GapCol
 	}
 	return st.GapRow
 }
 
-func axisSizeStyle(st *LayoutStyle, axisIdx int) Size {
+func axisSizeStyle(st *layoutStyle, axisIdx int) Size {
 	if axisIdx == 0 {
 		return st.W
 	}
@@ -60,7 +60,7 @@ func (v *View) axisSizeLimits(ch NodeID, horizontal bool, availMain, availCross 
 }
 
 func aspectMainSize(crossAxis Size, horizontal bool, availCross, mMin, mMax, cMin, cMax, aspect float32) (float32, bool) {
-	if aspect <= 0 || (crossAxis.Kind != SizeFixed && crossAxis.Kind != SizePercent) {
+	if aspect <= 0 || (crossAxis.Kind() != SizeFixed && crossAxis.Kind() != SizePercent) {
 		return 0, false
 	}
 	cv := min(max(resolveAxis(crossAxis, availCross, false), cMin), cMax)
@@ -71,10 +71,10 @@ func aspectMainSize(crossAxis Size, horizontal bool, availCross, mMin, mMax, cMi
 }
 
 func resolveLinearMainSize(mainAxis, crossAxis Size, horizontal bool, availMain, availCross, mMin, mMax, cMin, cMax, aspect float32) (mainSz float32, fillMain bool) {
-	if mainAxis.Kind == SizeFixed || mainAxis.Kind == SizePercent {
+	if mainAxis.Kind() == SizeFixed || mainAxis.Kind() == SizePercent {
 		return min(max(resolveAxis(mainAxis, availMain, false), mMin), mMax), true
 	}
-	if mainAxis.Kind == SizeFill {
+	if mainAxis.Kind() == SizeFill {
 		return mMin, true
 	}
 	if ams, ok := aspectMainSize(crossAxis, horizontal, availCross, mMin, mMax, cMin, cMax, aspect); ok {
@@ -84,10 +84,10 @@ func resolveLinearMainSize(mainAxis, crossAxis Size, horizontal bool, availMain,
 }
 
 func linearCrossParams(crossAxis Size, ca Align, hugCross bool, availCross float32) (wantStretch, crossFill bool, pass1CrossAvail float32) {
-	wantStretch = crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+	wantStretch = crossAxis.Kind() == SizeFill || (ca == AlignStretch && crossAxis.Kind() == SizeAuto)
 	crossFill = !hugCross && wantStretch
 	pass1CrossAvail = availCross
-	if hugCross && crossAxis.Kind == SizeFill {
+	if hugCross && crossAxis.Kind() == SizeFill {
 		pass1CrossAvail = 0
 	}
 	return wantStretch, crossFill, pass1CrossAvail
@@ -167,11 +167,11 @@ func (v *View) deferLinearItem(ch NodeID, horizontal bool, mainPos, crossPos, cM
 }
 
 func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bool, mainAxis, crossAxis Size, pos, startCross, availCross, cMain, cMin, cMax float32, markPos bool) (bool, float32) {
-	if !v.deferClipActive || hugCross || (mainAxis.Kind != SizeFixed && mainAxis.Kind != SizePercent) {
+	if !v.deferClipActive || hugCross || (mainAxis.Kind() != SizeFixed && mainAxis.Kind() != SizePercent) {
 		return false, 0
 	}
 	var cCross float32
-	if crossAxis.Kind == SizeFixed || crossAxis.Kind == SizePercent {
+	if crossAxis.Kind() == SizeFixed || crossAxis.Kind() == SizePercent {
 		cCross = resolveAxis(crossAxis, availCross, false)
 	} else if crossFill {
 		cCross = availCross
@@ -249,17 +249,17 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 				break
 			}
 			mainAxis, crossAxis := v.linearChildAxes(ch, horizontal)
-			if mainAxis.Kind == SizeFill {
+			if mainAxis.Kind() == SizeFill {
 				break
 			}
-			fixedMain := mainAxis.Kind == SizeFixed || mainAxis.Kind == SizePercent
+			fixedMain := mainAxis.Kind() == SizeFixed || mainAxis.Kind() == SizePercent
 			if !fixedMain && (chHdr.FirstChild != 0 || chHdr.Kind == nodeScope) {
 				break
 			}
 			if prefixVis > 0 {
 				prefixPos += gap
 			}
-			crossFill := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+			crossFill := crossAxis.Kind() == SizeFill || (ca == AlignStretch && crossAxis.Kind() == SizeAuto)
 			mainArg := availMain
 			if fixedMain {
 				mainArg = resolveAxis(mainAxis, availMain, false)
@@ -317,11 +317,11 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			id: ch, mainMin: mMin, mainMax: mMax, crossMin: cMin, crossMax: cMax,
 			shrinkW: v.effectiveShrinkWeight(ch, horizontal),
 		}
-		switch mainAxis.Kind {
+		switch mainAxis.Kind() {
 		case SizeFill:
-			it.flexW = mainAxis.Val
+			it.flexW = mainAxis.Value()
 			if it.shrinkW == 0 {
-				it.shrinkW = mainAxis.Val
+				it.shrinkW = mainAxis.Value()
 			}
 			it.mainSize = mMin
 			totalFlex += it.flexW
@@ -462,7 +462,7 @@ func (v *View) finalizeLinearFixup(
 
 		_, crossAxis := v.linearChildAxes(it.id, horizontal)
 		wantCrossStretch := hugCross && finalCrossAvail > 0 &&
-			(crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)) &&
+			(crossAxis.Kind() == SizeFill || (ca == AlignStretch && crossAxis.Kind() == SizeAuto)) &&
 			it.crossSz != finalCrossAvail
 		effCross := it.crossSz
 		if wantCrossStretch {

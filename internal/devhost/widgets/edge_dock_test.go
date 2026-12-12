@@ -53,7 +53,7 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	defer tv.Close()
 
 	pillBounds := func() geom.RectF {
-		for _, n := range tv.View.Dev().TreeSnapshot() {
+		for _, n := range tv.View().Dev().TreeSnapshot() {
 			if n.TestID == "dock-pill" {
 				return n.Bounds
 			}
@@ -169,11 +169,11 @@ func TestWaveD2_EdgeDockL1Translate(t *testing.T) {
 	if dockBuilds != buildsAfterStart {
 		t.Fatalf("expected 0 L2 EdgeDock rebuilds during L1 BindTranslate flight, got %d -> %d", buildsAfterStart, dockBuilds)
 	}
-	if n := uibridge.Surface(tvDock.View).ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tvDock.View()).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active L1 BindTranslate spring channels on EdgeDock")
 	}
 	tvDock.Settle(180)
-	if n := uibridge.Surface(tvDock.View).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tvDock.View()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("expected EdgeDock spring channels settled, got %d", n)
 	}
 }

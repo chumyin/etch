@@ -59,7 +59,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	vLazy := newView(surfLazy, makeApp(lazyRows, lazyScroll), ViewOptions{DisableTasks: true})
 	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
-	stats0 := vLazy.Dev().ArenaStats()
+	stats0 := vLazy.Dev().arenaStats()
 	if stats0.LiveNodes >= 4500 {
 		t.Fatalf("expected lazy initial LiveNodes < 4500 for 3000 rows, got %d", stats0.LiveNodes)
 	}
@@ -78,7 +78,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	vEager.Dev().SetDiagnostics(true)
 	vEager.RebuildFrame()
 	vEager.StepFrame(8*time.Millisecond, 8*time.Millisecond)
-	eagerStats := vEager.Dev().ArenaStats()
+	eagerStats := vEager.Dev().arenaStats()
 	if eagerStats.LiveNodes <= 20000 {
 		t.Fatalf("expected eager reference LiveNodes > 20000, got %d", eagerStats.LiveNodes)
 	}
@@ -124,14 +124,14 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	vEager.StepFrame(8*time.Millisecond, 40*time.Millisecond)
 	checkParity("reverse-sorted-mid", 78000)
 
-	if statsAfter := vLazy.Dev().ArenaStats(); statsAfter.LiveNodes >= 10000 {
+	if statsAfter := vLazy.Dev().arenaStats(); statsAfter.LiveNodes >= 10000 {
 		t.Fatalf("expected lazy LiveNodes after scroll/filter/sort < 10000, got %d", statsAfter.LiveNodes)
 	}
 
 	// Toggling AccessibilityOn must preserve bounded lazy For realization while exposing visible AX nodes.
 	surfLazy.SetEnv(input.Env{AccessibilityOn: true}, input.EnvAccessibility)
 	vLazy.StepFrame(8*time.Millisecond, 48*time.Millisecond)
-	if statsAcc := vLazy.Dev().ArenaStats(); statsAcc.LiveNodes >= 10000 {
+	if statsAcc := vLazy.Dev().arenaStats(); statsAcc.LiveNodes >= 10000 {
 		t.Fatalf("expected AccessibilityOn to keep lazy LiveNodes < 10000, got %d", statsAcc.LiveNodes)
 	}
 	if tree := surfLazy.AccessTree(); tree == nil || len(tree.Nodes) == 0 {

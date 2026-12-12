@@ -61,7 +61,7 @@ func (v *View) emitSVGNode(rect geom.RectF, sv *svgNodeState) {
 	v.prepareCanvas().DrawSVG(sv.doc, rect, svg.DrawOptions{
 		CurrentColor:  sv.opts.CurrentColor.Premul(),
 		OverrideColor: sv.opts.Tint.Premul(),
-		HasOverride:   sv.opts.Tint.A > 0,
+		HasOverride:   sv.opts.Tint.a > 0,
 		Dark:          sv.opts.Dark,
 		Fit:           sv.opts.Fit,
 	})

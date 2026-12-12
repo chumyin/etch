@@ -40,10 +40,10 @@ type View struct {
 	ctx     Ctx
 
 	// Tables 1–4: 256-slot paged parallel slabs (index 0 = sentinel).
-	headers pagedTable[NodeHeader]
-	styles  pagedTable[LayoutStyle]
-	boxes   pagedTable[LayoutBox]
-	visuals pagedTable[VisualFacet]
+	headers pagedTable[nodeHeader]
+	styles  pagedTable[layoutStyle]
+	boxes   pagedTable[layoutBox]
+	visuals pagedTable[visualFacet]
 	caches  pagedTable[measureCacheSlot]
 	// Table 5: 256-slot paged free-list pools for text/interact + sparse feature maps.
 	textPool                                                                                                             pagedTable[textNodeState]
@@ -77,6 +77,7 @@ type View struct {
 	dropTargets                                                                                                          map[NodeID]DropTarget
 	onLayouts                                                                                                            map[NodeID]func(geom.RectF, geom.RectF)
 	flipSpecs                                                                                                            map[NodeID]SpringSpec
+	materials                                                                                                            map[NodeID]Material
 	rootNode                                                                                                             NodeID
 	builtOnce, detached, needsBuild, needsLayout, needsEmit, hasNextFrame, hasPendingLeaves, hasPosts, hasDeferredScroll atomic.Bool
 	inScopeBuild, nonScopeLayoutDirty, hasFocusTraps, viewportResized, focusVisible, windowFocused, clockSynced          bool
@@ -84,7 +85,7 @@ type View struct {
 	hasLastTextInput, inFrameClock, nextFrameRoot, hasEmittedOnce, lastEmitAccess, pendingFullDamage                     bool
 	orderEmitDirty, nonLeafEmitDirty, deferClipActive, hasLastFit                                                        bool
 	scopes                                                                                                               []scopeSlot
-	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, nextFrameScopes  []ScopeID
+	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, nextFrameScopes  []scopeID
 	freeNodes, dirtyBoundaries, onLayoutNodes, customChildScratch, onLayoutScratch, hoverChain, pressedChain             []NodeID
 	shortcutCaptureNodes, focusTrapNodes, layoutHoverNodes, dropTargetNodes, dirtySegNodes                               []NodeID
 	liveNodes, liveScopes, layoutScratchHint, shortcutCapCount, layoutHoverCount, eventDepth, activeTaskCount            int
@@ -158,14 +159,14 @@ type glyphPathKey struct {
 
 type drivenChanEntry struct {
 	ch      rt.ChannelID
-	scope   ScopeID
+	scope   scopeID
 	lastVal float32
 }
 
 // Ctx is passed synchronously during UI scope execution.
 type Ctx struct {
 	v                 *View
-	curScope          ScopeID
+	curScope          scopeID
 	curParent         NodeID
 	forceRebuild      bool
 	exitingDepth      int
@@ -253,7 +254,7 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 			}
 			for i := 1; i < len(v.scopes); i++ {
 				if v.scopes[i].alive {
-					v.markScopeDirtyFlag(ScopeID(i))
+					v.markScopeDirtyFlag(scopeID(i))
 				}
 			}
 			v.markBuildDirty()
@@ -329,7 +330,7 @@ func (c *Ctx) RequestFrame() {
 	v.nextFrameMu.Unlock()
 	v.wakeSurface()
 }
-func (v *View) registerDrivenChan(ch rt.ChannelID, sc ScopeID, curVal float32) {
+func (v *View) registerDrivenChan(ch rt.ChannelID, sc scopeID, curVal float32) {
 	if v == nil || !ch.Valid() || sc == 0 {
 		return
 	}
@@ -358,7 +359,7 @@ func (v *View) promoteVSyncScopes() bool {
 		return false
 	}
 	var promotedRoot bool
-	var promotedScopes [16]ScopeID
+	var promotedScopes [16]scopeID
 	pSlice := promotedScopes[:0]
 
 	if v.hasNextFrame.Swap(false) {
@@ -693,32 +694,37 @@ func (v *View) textScale() float32 {
 	return float32(min(max(ts, 0.5), 3.0))
 }
 
-func allocScopedExpr[T any](v *View, sc ScopeID, fallback *[]T, slotFn func(*scopeSlot) *[]T, e T) uint32 {
-	if v != nil && sc > 0 && uint32(sc) < (1<<18) && int(sc) < len(v.scopes) {
-		sl := slotFn(&v.scopes[sc])
-		if len(*sl) < 0x3FFF {
+func allocScopedExpr[T any](v *View, sc scopeID, fallback *[]T, slotFn func(*scopeSlot) *[]T, e T, idxBits uint) uint32 {
+	idxMax, scMax := (1<<idxBits)-1, uint32(1)<<(28-idxBits)
+	if idxBits == 14 {
+		scMax = 1 << 18
+	}
+	if v != nil && sc > 0 && uint32(sc) < scMax && int(sc) < len(v.scopes) {
+		if sl := slotFn(&v.scopes[sc]); len(*sl) < idxMax {
 			*sl = append(*sl, e)
-			return (uint32(sc) << 14) | uint32(len(*sl))
+			return (uint32(sc) << idxBits) | uint32(len(*sl))
 		}
 	}
-	*fallback = append(*fallback, e)
-	return uint32(len(*fallback))
+	if len(*fallback) < idxMax {
+		*fallback = append(*fallback, e)
+		return uint32(len(*fallback))
+	}
+	return 0
 }
-func scopedExprAt[T any](v *View, fallback []T, slotFn func(*scopeSlot) *[]T, h uint32) (T, bool) {
+func scopedExprAt[T any](v *View, fallback []T, slotFn func(*scopeSlot) *[]T, h uint32, idxBits uint) (T, bool) {
 	var zero T
-	idx := int(h & 0x3FFF)
+	idx := int(h & ((1 << idxBits) - 1))
 	if idx == 0 {
 		return zero, false
 	}
-	if sc := ScopeID(h >> 14); sc != 0 {
+	if sc := scopeID(h >> idxBits); sc != 0 {
 		if v == nil || int(sc) >= len(v.scopes) {
 			return zero, false
 		}
-		sl := *slotFn(&v.scopes[sc])
-		if idx > len(sl) {
-			return zero, false
+		if sl := *slotFn(&v.scopes[sc]); idx <= len(sl) {
+			return sl[idx-1], true
 		}
-		return sl[idx-1], true
+		return zero, false
 	}
 	if idx > len(fallback) {
 		return zero, false
@@ -728,16 +734,16 @@ func scopedExprAt[T any](v *View, fallback []T, slotFn func(*scopeSlot) *[]T, h 
 func scopeColorBuf(ss *scopeSlot) *[]colorExpr { return &ss.colorScratch }
 func scopeFloatBuf(ss *scopeSlot) *[]floatExpr { return &ss.floatScratch }
 func (c *Ctx) allocColorExpr(e colorExpr) uint32 {
-	return allocScopedExpr(c.v, c.curScope, &c.colorScratch, scopeColorBuf, e)
+	return allocScopedExpr(c.v, c.curScope, &c.colorScratch, scopeColorBuf, e, 12)
 }
 func (c *Ctx) colorExprAt(h uint32) (colorExpr, bool) {
-	return scopedExprAt(c.v, c.colorScratch, scopeColorBuf, h)
+	return scopedExprAt(c.v, c.colorScratch, scopeColorBuf, h&colorHandleMask, 12)
 }
 func (c *Ctx) allocFloatExpr(e floatExpr) uint32 {
-	return allocScopedExpr(c.v, c.curScope, &c.floatScratch, scopeFloatBuf, e)
+	return allocScopedExpr(c.v, c.curScope, &c.floatScratch, scopeFloatBuf, e, 14)
 }
 func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
-	return scopedExprAt(c.v, c.floatScratch, scopeFloatBuf, h)
+	return scopedExprAt(c.v, c.floatScratch, scopeFloatBuf, h, 14)
 }
 func (v *View) adjustNegZParent(parent NodeID, inc bool) {
 	if v.negZParents == nil {

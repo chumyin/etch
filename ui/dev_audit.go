@@ -21,7 +21,7 @@ type devTaskRecord struct {
 }
 
 type taskLaunchMeta struct {
-	scopeID  ScopeID
+	scopeID  scopeID
 	nodeID   NodeID
 	slotKey  uint64
 	key      string
@@ -250,7 +250,7 @@ func (v *View) recordTaskEnd(id uint64, reason string) {
 	d.tasksMu.Unlock()
 }
 
-func (v *View) activeTaskCountForScope(sc ScopeID) int {
+func (v *View) activeTaskCountForScope(sc scopeID) int {
 	if v == nil || v.dev == nil || sc == 0 {
 		return 0
 	}

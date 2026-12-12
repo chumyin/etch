@@ -3,6 +3,7 @@ package ui
 import (
 	"math"
 	"slices"
+	"unsafe"
 
 	"github.com/ekesti/etch/gfx/text"
 )
@@ -18,34 +19,41 @@ const (
 	SizeFill
 )
 
-// Size specifies one axis sizing constraint in DIPs or weight/fraction.
-type Size struct {
-	Kind SizeKind
-	Val  float32
-}
+// Size is a pointer-free 8 B packed axis sizing constraint (high 32 bits = SizeKind,
+// low 32 bits = IEEE-754 float32 bits of DIPs, fraction, or flex weight).
+// The zero value is Auto.
+type Size uint64
 
-// Common value constraints so typical layouts avoid extra constructor parens.
-var (
+var _ = [1]struct{}{}[unsafe.Sizeof(Size(0))-8]
+
+// Common immutable sizing constants so typical layouts avoid extra constructor parens.
+const (
 	// Auto leaves sizing to container defaults (hugging content unless stretched by parent).
-	Auto = Size{Kind: SizeAuto}
+	Auto Size = Size(SizeAuto) << 32
 	// Hug shrinks an axis to fit its content.
-	Hug = Size{Kind: SizeHug}
+	Hug Size = Size(SizeHug) << 32
 	// Fill expands an axis to claim available space with weight 1.
-	Fill = Size{Kind: SizeFill, Val: 1}
+	Fill Size = (Size(SizeFill) << 32) | 0x3f800000
 )
 
+// Kind returns the sizing mode encoded in s.
+func (s Size) Kind() SizeKind { return SizeKind(s >> 32) }
+
+// Value returns the numeric DIPs, fraction, or flex weight encoded in s.
+func (s Size) Value() float32 { return math.Float32frombits(uint32(s)) }
+
 // Px sizes an axis to an exact DIP length.
-func Px(dp float32) Size { return Size{Kind: SizeFixed, Val: dp} }
+func Px(dp float32) Size { return (Size(SizeFixed) << 32) | Size(math.Float32bits(dp)) }
 
 // Pct sizes an axis to frac (0..1) of its parent's available inner extent.
-func Pct(frac float32) Size { return Size{Kind: SizePercent, Val: frac} }
+func Pct(frac float32) Size { return (Size(SizePercent) << 32) | Size(math.Float32bits(frac)) }
 
 // Flex expands an axis to claim available space weighted by weight (<= 0 defaults to 1).
 func Flex(weight float32) Size {
 	if weight <= 0 {
 		weight = 1
 	}
-	return Size{Kind: SizeFill, Val: weight}
+	return (Size(SizeFill) << 32) | Size(math.Float32bits(weight))
 }
 
 // Edge holds per-side padding/margin insets in DIPs.
@@ -349,7 +357,7 @@ type Shadow struct {
 
 func (s Shadow) active() bool {
 	return (s.Blur > 0 || s.Spread != 0 || s.OffsetX != 0 || s.OffsetY != 0) &&
-		(s.Color.PackRGBA8() != 0 || s.Color.handle != 0)
+		(s.Color.PackRGBA8() != 0 || s.Color.exprHandle() != 0)
 }
 
 // Blur configures element blur (Backdrop: false) or backdrop blur (Backdrop: true)

@@ -13,7 +13,7 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 )
 
-func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {
+func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *layoutStyle, vis *visualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {
 	tx := v.nodeText(id)
 	if tx == nil {
 		return 0, 0, false
@@ -269,7 +269,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 		nR := utf8.RuneCountInString(tx.spans[i].Text)
 		spanRanges[i] = [2]int{off, off + nR}
 		off += nR
-		if tx.spans[i].Bg.A > 0 && nR > 0 {
+		if tx.spans[i].Bg.a > 0 && nR > 0 {
 			bgCol := tx.spans[i].Bg.Premul()
 			rects := layout.AppendSelection(v.selRectScratch[:0], spanRanges[i][0], spanRanges[i][1], false)
 			v.selRectScratch = rects

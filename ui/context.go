@@ -183,7 +183,7 @@ func (c *Ctx) recordContextRead(keyID uint32) {
 	propagateContextSubtreeRead(c.v, c.curScope, keyID)
 }
 
-func propagateContextSubtreeRead(v *View, from ScopeID, keyID uint32) {
+func propagateContextSubtreeRead(v *View, from scopeID, keyID uint32) {
 	if v == nil || from == 0 || int(from) >= len(v.scopes) {
 		return
 	}

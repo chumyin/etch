@@ -83,12 +83,34 @@ func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeSt
 	return h
 }
 
+func mediaIntrinsicSize(v *View, isTex bool, imgID, texID uint16, fbW, fbH float32) (float64, float64) {
+	w, h := float64(fbW), float64(fbH)
+	if v != nil && v.surf != nil {
+		res := v.surf.ResourcesIfInit()
+		if isTex && texID != 0 && res.Textures != nil {
+			if ent, ok := res.Textures.Get(texID); ok {
+				return float64(ent.Desc.Width), float64(ent.Desc.Height)
+			}
+		} else if !isTex && imgID != 0 && res.Images != nil {
+			if ent, ok := res.Images.Get(imgID, res.Images.Frame()); ok {
+				return float64(ent.Width), float64(ent.Height)
+			}
+		}
+	}
+	return w, h
+}
+
 func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	var o ImageOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{img: img, fit: o.Fit, tint: o.Tint, srcW: float64(o.Width), srcH: float64(o.Height)})
+	var v *View
+	if c != nil {
+		v = c.v
+	}
+	srcW, srcH := mediaIntrinsicSize(v, false, img.ID, 0, o.Width, o.Height)
+	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{img: img, fit: o.Fit, tint: o.Tint, srcW: srcW, srcH: srcH})
 }
 
 func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle {
@@ -96,7 +118,12 @@ func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{tex: tex, fit: o.Fit, tint: o.Tint, srcW: float64(o.Width), srcH: float64(o.Height), filterNearest: o.FilterNearest, isTex: true})
+	var v *View
+	if c != nil {
+		v = c.v
+	}
+	srcW, srcH := mediaIntrinsicSize(v, true, 0, tex.ID, o.Width, o.Height)
+	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{tex: tex, fit: o.Fit, tint: o.Tint, srcW: srcW, srcH: srcH, filterNearest: o.FilterNearest, isTex: true})
 }
 
 func (v *View) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
@@ -113,7 +140,11 @@ func (v *View) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
 	if im.tint != (Color{}) {
 		tint = im.tint.Premul()
 	}
-	dst, uv := computeImageFitRects(rect, im.srcW, im.srcH, im.fit)
+	srcW, srcH := im.srcW, im.srcH
+	if srcW <= 0 || srcH <= 0 {
+		srcW, srcH = mediaIntrinsicSize(v, im.isTex, im.img.ID, im.tex.ID, float32(srcW), float32(srcH))
+	}
+	dst, uv := computeImageFitRects(rect, srcW, srcH, im.fit)
 	v.enc.EmitItem(scene.KindImage, scene.ParamID(itemID), 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags),
 		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)}, tint,
 		[4]float32{float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H)}, 0,

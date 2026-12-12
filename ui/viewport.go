@@ -56,7 +56,7 @@ type viewportNodeState struct {
 	scroll     *ScrollState
 	src        ViewportSource
 	opts       ViewportOpts
-	scopeID    ScopeID
+	scopeID    scopeID
 	vpID       uint64
 	start, end int
 	prefixH    float32

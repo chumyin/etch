@@ -65,7 +65,7 @@ func (v *View) applyOverrideToNode(id NodeID, ov *devNodeOverride) {
 		st.GapCol = ov.origGapCol
 	}
 	if p.Bg != nil {
-		if col, ok := ParseHexColor(*p.Bg); ok {
+		if col, ok := ParseHex(*p.Bg); ok {
 			vis.BgRGBA = col.Premul()
 			vis.HasBg = true
 		}
@@ -120,7 +120,7 @@ func (dv DevView) setNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error 
 		return fmt.Errorf("node #%d not found", id)
 	}
 	if patch.Bg != nil {
-		if _, ok := ParseHexColor(*patch.Bg); !ok {
+		if _, ok := ParseHex(*patch.Bg); !ok {
 			return fmt.Errorf("invalid hex color %q", *patch.Bg)
 		}
 	}

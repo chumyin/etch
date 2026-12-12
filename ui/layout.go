@@ -71,8 +71,11 @@ func borderInwardFactor(pos BorderPosition) float32 {
 	return 1
 }
 
-func (v *View) nodeContentInsets(id NodeID, _ bool) Edge {
+func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
 	e := v.sty(id).Pad
+	if rtl && v.hdr(id).Flags&nodeFlagPadLogical != 0 {
+		e.Left, e.Right = e.Right, e.Left
+	}
 	if v.vis(id).HasBorder {
 		if b, ok := v.borders[id]; ok && b.active() {
 			if f := borderInwardFactor(b.Position); f > 0 {
@@ -88,17 +91,17 @@ func (v *View) nodeContentInsets(id NodeID, _ bool) Edge {
 	return e
 }
 
-func hasSizeLimits(st *LayoutStyle) bool {
-	return st.MinW.Kind != SizeAuto || st.MaxW.Kind != SizeAuto ||
-		st.MinH.Kind != SizeAuto || st.MaxH.Kind != SizeAuto || st.Aspect > 0
+func hasSizeLimits(st *layoutStyle) bool {
+	return st.MinW.Kind() != SizeAuto || st.MaxW.Kind() != SizeAuto ||
+		st.MinH.Kind() != SizeAuto || st.MaxH.Kind() != SizeAuto || st.Aspect > 0
 }
 
 func resolveLimitBound(sz Size, avail, defVal float32) float32 {
-	if sz.Kind == SizeFixed {
-		return max(sz.Val, 0)
+	if sz.Kind() == SizeFixed {
+		return max(sz.Value(), 0)
 	}
-	if sz.Kind == SizePercent {
-		return max(avail*sz.Val, 0)
+	if sz.Kind() == SizePercent {
+		return max(avail*sz.Value(), 0)
 	}
 	return defVal
 }
@@ -110,7 +113,7 @@ func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, 
 	maxW = resolveLimitBound(st.MaxW, availW, math.MaxFloat32)
 	maxH = resolveLimitBound(st.MaxH, availH, math.MaxFloat32)
 	if v.dev != nil {
-		badMinMax := (st.MaxW.Kind != SizeAuto && maxW < minW) || (st.MaxH.Kind != SizeAuto && maxH < minH)
+		badMinMax := (st.MaxW.Kind() != SizeAuto && maxW < minW) || (st.MaxH.Kind() != SizeAuto && maxH < minH)
 		badFloat := math.IsNaN(float64(minW)) || math.IsNaN(float64(maxW)) ||
 			math.IsNaN(float64(minH)) || math.IsNaN(float64(maxH)) ||
 			math.IsInf(float64(minW), 0) || math.IsInf(float64(minH), 0)
@@ -273,8 +276,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 
 	szW, szH := st.W, st.H
-	wFixed := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent || szW.Kind == SizeFill
-	hFixed := forceH || szH.Kind == SizeFixed || szH.Kind == SizePercent || szH.Kind == SizeFill
+	wFixed := forceW || szW.Kind() == SizeFixed || szW.Kind() == SizePercent || szW.Kind() == SizeFill
+	hFixed := forceH || szH.Kind() == SizeFixed || szH.Kind() == SizePercent || szH.Kind() == SizeFill
 	w, h := resolveFixedSize(szW, availW, forceW), resolveFixedSize(szH, availH, forceH)
 	if wFixed {
 		w = min(max(w, minW), maxW)
@@ -447,8 +450,8 @@ func (v *View) layoutBoxOrStack(
 			continue
 		}
 		effW, effH := v.effectiveAxis(ch, 0), v.effectiveAxis(ch, 1)
-		cfw := (!scrollH && effW.Kind == SizeFill) || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
-		cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
+		cfw := (!scrollH && effW.Kind() == SizeFill) || (isScope && forceW && (effW.Kind() == SizeAuto || effW.Kind() == SizeFill))
+		cfh := (!scrollV && effH.Kind() == SizeFill) || (isScope && forceH && (effH.Kind() == SizeAuto || effH.Kind() == SizeFill))
 		markPos := !alignBox || chHdr.Flags&nodeFlagExplicitPos != 0
 		if v.deferClipActive && (insets.Top != 0 || insets.Left != 0) {
 			prev := v.saveDeferWindow()
@@ -549,7 +552,7 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 	hdr, st := v.hdr(id), v.sty(id)
 	if hdr.Kind != nodeScope || hdr.Flags&nodeFlagCollapsed != 0 ||
 		(hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred) ||
-		st.W.Kind != SizeAuto || st.H.Kind != SizeAuto ||
+		st.W.Kind() != SizeAuto || st.H.Kind() != SizeAuto ||
 		st.Pad != (Edge{}) || v.vis(id).HasBorder || hasSizeLimits(st) ||
 		st.HasScroll || st.HasCustom || st.HasOnLayout ||
 		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagFloat) != 0 {
@@ -569,7 +572,7 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 	if axis == 1 {
 		sz = st.H
 	}
-	if sz.Kind != SizeAuto || v.hdr(id).Kind != nodeScope {
+	if sz.Kind() != SizeAuto || v.hdr(id).Kind != nodeScope {
 		return sz
 	}
 	return v.effectiveAxisSlow(id, axis)
@@ -585,7 +588,7 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 					mainAxis = 0
 				}
 				if axis == mainAxis {
-					return Size{Kind: SizeFixed, Val: ss.forList.itemExtent(int(ss.forIdx))}
+					return Px(ss.forList.itemExtent(int(ss.forIdx)))
 				}
 				return ss.forList.deferCross
 			}
@@ -594,7 +597,7 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 		if axis == 1 {
 			sz = st.H
 		}
-		if sz.Kind != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 {
+		if sz.Kind() != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 {
 			return sz
 		}
 		var sole NodeID
@@ -612,7 +615,7 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 		}
 		cur = sole
 	}
-	return Size{}
+	return Auto
 }
 
 func (v *View) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
@@ -629,11 +632,11 @@ func (v *View) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
 }
 
 func resolveAxis(sz Size, avail float32, forceFill bool) float32 {
-	switch sz.Kind {
+	switch sz.Kind() {
 	case SizeFixed:
-		return max(sz.Val, 0)
+		return max(sz.Value(), 0)
 	case SizePercent:
-		return max(avail*sz.Val, 0)
+		return max(avail*sz.Value(), 0)
 	case SizeFill:
 		return max(avail, 0)
 	case SizeHug, SizeAuto:

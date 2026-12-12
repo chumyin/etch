@@ -153,7 +153,7 @@ func (v *View) syncCurveTableToTxn(txn *rt.SceneTxn) {
 	}
 }
 
-func resolveFgRGBA(vis *VisualFacet) [4]float32 {
+func resolveFgRGBA(vis *visualFacet) [4]float32 {
 	if vis.HasFg {
 		return vis.FgRGBA
 	}

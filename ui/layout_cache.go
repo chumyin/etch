@@ -316,8 +316,8 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 		if !v.hdr(bid).isRelayoutBoundary() && v.isTransparentEmptyScope(bid) && (oldRect[2] > 0 || oldRect[3] > 0) {
 			return false
 		}
-	} else if allowFixed && st.W.Kind == SizeFixed && st.H.Kind == SizeFixed && st.Aspect == 0 &&
-		(st.W.Val == 0 || oldRect[2] > 0) && (st.H.Val == 0 || oldRect[3] > 0) {
+	} else if allowFixed && st.W.Kind() == SizeFixed && st.H.Kind() == SizeFixed && st.Aspect == 0 &&
+		(st.W.Value() == 0 || oldRect[2] > 0) && (st.H.Value() == 0 || oldRect[3] > 0) {
 		availW, availH, fw, fh, rtl = oldRect[2], oldRect[3], true, true, v.parentRTL(bid)
 	} else {
 		return false

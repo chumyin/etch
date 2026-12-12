@@ -160,7 +160,7 @@ func (v *View) attachDevControl() {
 				ok                         bool
 			}
 			out, err := v.runOnViewThread(func() (any, error) {
-				st := v.Dev().ArenaStats()
+				st := v.Dev().arenaStats()
 				return arenaRes{
 					nodeCap:  uint32(len(v.headers.pages) * arenaPageSize),
 					nodeLive: uint32(max(st.LiveNodes, 0)),
@@ -175,17 +175,17 @@ func (v *View) attachDevControl() {
 			res, _ := out.(arenaRes)
 			return res.nodeCap, res.nodeLive, res.textCap, res.bytes, res.ok
 		}),
-		ctl.RegisterScopeMetaLookup(func(scopeID uint32) (ctl.ScopeMeta, bool) {
-			if scopeID == 0 || v.dev == nil {
+		ctl.RegisterScopeMetaLookup(func(scID uint32) (ctl.ScopeMeta, bool) {
+			if scID == 0 || v.dev == nil {
 				return ctl.ScopeMeta{}, false
 			}
 			v.dev.scopeMetaMu.RLock()
-			meta, ok := v.dev.scopeMeta[ScopeID(scopeID)]
+			meta, ok := v.dev.scopeMeta[scopeID(scID)]
 			v.dev.scopeMetaMu.RUnlock()
 			if ok {
 				return meta, true
 			}
-			if scopeID == 1 {
+			if scID == 1 {
 				return ctl.ScopeMeta{ScopeID: 1, Label: "root"}, true
 			}
 			return ctl.ScopeMeta{}, false

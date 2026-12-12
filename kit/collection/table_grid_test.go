@@ -69,11 +69,11 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify RoleTable, RowCount = 201 (1 header + 200 rows), ColCount = 2, RoleColumnHeader.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	var tblNode, nameHdr *uitest.AccessNode
 	for i := range tree.Nodes {
 		n := &tree.Nodes[i]
@@ -99,7 +99,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	if st.SortColumn.Peek() != "name" || st.SortDir.Peek() != collection.SortAsc {
 		t.Fatalf("after 1st click sort=%q dir=%d", st.SortColumn.Peek(), st.SortDir.Peek())
 	}
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleColumnHeader && n.Label == "Name" && n.States&input.AccessSortAscending == 0 {
 			t.Fatal("expected AccessSortAscending on Name header")
@@ -112,7 +112,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	if st.SortDir.Peek() != collection.SortDesc {
 		t.Fatalf("after 2nd click sort dir=%d, want SortDesc", st.SortDir.Peek())
 	}
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleColumnHeader && n.Label == "Name" && n.States&input.AccessSortDescending == 0 {
 			t.Fatal("expected AccessSortDescending on Name header")
@@ -185,10 +185,10 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	foundGrid := false
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleGrid && n.Label == "Data Grid" {
@@ -201,25 +201,25 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	}
 
 	// Focus cell (0,0), move Right -> (0,1), Down -> (1,1), End -> (1,2), Left -> (1,1), Up -> (0,1).
-	tv.View.Focus(cellKeys[0][0])
+	tv.View().Focus(cellKeys[0][0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
-	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[0][1] {
+	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Right focused=%d, want (0,1)=%d", fk, cellKeys[0][1])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
-	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[1][1] {
+	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[1][1] {
 		t.Fatalf("after Down focused=%d, want (1,1)=%d", fk, cellKeys[1][1])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
-	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[1][2] {
+	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[1][2] {
 		t.Fatalf("after End focused=%d, want (1,2)=%d", fk, cellKeys[1][2])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
-	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[1][1] {
+	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[1][1] {
 		t.Fatalf("after Left focused=%d, want (1,1)=%d", fk, cellKeys[1][1])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
-	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[0][1] {
+	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Up focused=%d, want (0,1)=%d", fk, cellKeys[0][1])
 	}
 }

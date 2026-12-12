@@ -169,7 +169,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env(), Flyout: host.open})
+	uibridge.Surface(tv.View()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View()).Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Click trigger to open root OS flyout.
@@ -290,8 +290,8 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
-	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env(), Flyout: host.open})
+	tv.Harness().SetAccessibility(true)
+	uibridge.Surface(tv.View()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View()).Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Right-click at (140, 88) opens ContextMenu OS flyout anchored at (140, 88, 0, 0).
@@ -331,7 +331,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 
 	// Disable flyout opener -> seamless fallback to in-window ui.Portal!
-	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env()})
+	uibridge.Surface(tv.View()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View()).Env()})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
 	tv.StepFrame(0)
 	if !open.Peek() {
@@ -341,7 +341,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 		t.Fatalf("expected in-window fallback OverlayState{InFlyout:false, HasMaterial:false}, got %+v", containerSt)
 	}
 	hasMenuRole := false
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		for _, n := range tree.Nodes {
 			if n.Role == input.RoleMenu {
 				hasMenuRole = true

@@ -6,10 +6,39 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/internal/os/input"
+)
+
+// Placement aliases etch.Placement so packages below root etch (e.g. kit/overlay)
+// can specify FlyoutSpec.Placement with zero root-etch import.
+type Placement = etch.Placement
+
+const (
+	PlacementBottomStart = etch.PlacementBottomStart
+	PlacementBottom      = etch.PlacementBottom
+	PlacementBottomEnd   = etch.PlacementBottomEnd
+	PlacementTopStart    = etch.PlacementTopStart
+	PlacementTop         = etch.PlacementTop
+	PlacementTopEnd      = etch.PlacementTopEnd
+	PlacementRightStart  = etch.PlacementRightStart
+	PlacementRight       = etch.PlacementRight
+	PlacementRightEnd    = etch.PlacementRightEnd
+	PlacementLeftStart   = etch.PlacementLeftStart
+	PlacementLeft        = etch.PlacementLeft
+	PlacementLeftEnd     = etch.PlacementLeftEnd
+)
+
+// DismissReason identifies why a Portal or overlay was dismissed.
+type DismissReason uint8
+
+const (
+	DismissProgrammatic DismissReason = iota
+	DismissEscape
+	DismissOutside
 )
 
 type PortalOpts struct {
@@ -18,7 +47,7 @@ type PortalOpts struct {
 	DismissOnOutside, DismissOnEscape, FocusTrap bool
 	AnchorRef                                    *Ref
 	Anchor                                       AnchorOpts
-	OnDismiss                                    func()
+	OnDismiss                                    func(DismissReason)
 }
 
 type portalEntry struct {
@@ -30,20 +59,7 @@ type portalEntry struct {
 }
 
 func Portal(c *Ctx, opts PortalOpts) Handle {
-	h := Box(c).Float().Portal(opts)
-	if h.id == 0 || c == nil || c.v == nil {
-		return h
-	}
-	c.v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque)
-	if opts.FocusTrap {
-		h = h.FocusTrap()
-	}
-	if opts.AnchorRef != nil {
-		h = h.AnchorTo(opts.AnchorRef, opts.Anchor)
-	}
-	c.v.upsertPortalStack(h.id, opts)
-	c.v.syncPortalStack()
-	return h
+	return Box(c).Float().Portal(opts)
 }
 
 func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
@@ -142,7 +158,7 @@ func (v *View) dismissModalByID(id NodeID) {
 	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		if p := v.portalStack[i]; p.node == id && p.opts.DismissOnOutside && p.opts.OnDismiss != nil {
-			p.opts.OnDismiss()
+			p.opts.OnDismiss(DismissOutside)
 			return
 		}
 	}
@@ -159,7 +175,7 @@ func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, _ hit.RouterR
 				continue
 			}
 			if p.opts.DismissOnOutside && p.opts.OnDismiss != nil {
-				p.opts.OnDismiss()
+				p.opts.OnDismiss(DismissOutside)
 			}
 			if p.opts.Modal {
 				return true
@@ -178,7 +194,7 @@ func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 				return false
 			}
 			if p.opts.DismissOnEscape && p.opts.OnDismiss != nil {
-				p.opts.OnDismiss()
+				p.opts.OnDismiss(DismissEscape)
 				return true
 			}
 			if p.opts.Modal {
@@ -244,15 +260,15 @@ func (v *View) fitContentFrame() bool {
 
 // FlyoutSpec configures a child OS flyout window opened via Ctx.OpenFlyout.
 type FlyoutSpec struct {
-	Parent                          FlyoutHandle
-	Anchor                          geom.RectF
-	Placement                       string
-	Gap                             int
-	Material, FadeIn                bool
-	Radius                          float32
-	NoFocus, Popover, NoShadow      bool
-	MinWidth, MinHeight             int
-	MaxWidth, MaxHeight             int
+	Parent                     FlyoutHandle
+	Anchor                     geom.RectF
+	Placement                  etch.Placement
+	Gap                        int
+	Material, FadeIn           bool
+	Radius                     float32
+	NoFocus, Popover, NoShadow bool
+	MinWidth, MinHeight        int
+	MaxWidth, MaxHeight        int
 }
 
 // FlyoutHandle controls a child OS flyout window opened via Ctx.OpenFlyout.
@@ -291,7 +307,7 @@ func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
 	childOpts.DisableDevControl = true
 	childView, _ := bindSurface(root, childOpts, func() (*rt.Surface, error) { return childSurf, nil }, v.textSys)
 	rSpec := rt.FlyoutSpec{
-		Anchor: [4]float64{spec.Anchor.X, spec.Anchor.Y, spec.Anchor.W, spec.Anchor.H}, Placement: spec.Placement,
+		Anchor: [4]float64{spec.Anchor.X, spec.Anchor.Y, spec.Anchor.W, spec.Anchor.H}, Placement: string(spec.Placement),
 		Gap: spec.Gap, Material: spec.Material, Radius: float64(spec.Radius), FadeIn: spec.FadeIn,
 		NoFocus: spec.NoFocus, Popover: spec.Popover, NoShadow: spec.NoShadow,
 		MinWidth: spec.MinWidth, MinHeight: spec.MinHeight, MaxWidth: spec.MaxWidth, MaxHeight: spec.MaxHeight,

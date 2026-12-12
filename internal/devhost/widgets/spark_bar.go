@@ -337,7 +337,7 @@ func drawStackedBarChart(
 		stride := barW + gap
 
 		hoverRGBA := hoverCol.Premul()
-		if hoverCol.A <= 0 {
+		if hoverCol.Premul()[3] <= 0 {
 			hoverRGBA = ui.RGBA(1, 1, 1, 0.12).Premul()
 		}
 		selRGBA := selCol.Premul()
@@ -345,7 +345,7 @@ func drawStackedBarChart(
 		for i := range samples {
 			x0 := float32(i) * stride
 			colRect := geom.RectF{X: bounds.X + float64(x0), Y: bounds.Y, W: float64(barW), H: float64(h)}
-			if i == selectedIdx && selCol.A > 0 {
+			if i == selectedIdx && selCol.Premul()[3] > 0 {
 				e.FillRect(colRect, [4]float32{}, selRGBA, 0, scene.KindRect, scene.BucketUnified)
 			}
 			if i == hoveredIdx {
@@ -359,7 +359,7 @@ func drawStackedBarChart(
 
 			topSegIdx := -1
 			for j := len(segs) - 1; j >= 0; j-- {
-				if segs[j].Value > 0 && segs[j].Color.A > 0 {
+				if segs[j].Value > 0 && segs[j].Color.Premul()[3] > 0 {
 					topSegIdx = j
 					break
 				}
@@ -374,7 +374,7 @@ func drawStackedBarChart(
 				segH := (seg.Value / maxVal) * h
 				segTop := max(curY-segH, 0)
 				drawH := curY - segTop
-				if drawH > 0 && seg.Color.A > 0 {
+				if drawH > 0 && seg.Color.Premul()[3] > 0 {
 					r := geom.RectF{
 						X: bounds.X + float64(x0),
 						Y: bounds.Y + float64(segTop),
@@ -398,7 +398,7 @@ func drawStackedBarChart(
 
 	for i := range thresholds {
 		th := thresholds[i]
-		if th.Value < 0 || th.Color.A <= 0 {
+		if th.Value < 0 || th.Color.Premul()[3] <= 0 {
 			continue
 		}
 		ty := h - (th.Value/maxVal)*h

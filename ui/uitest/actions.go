@@ -28,7 +28,7 @@ type timedEvent struct {
 }
 
 func (tv *TestView) sendTimed(steps ...timedEvent) EventOutcome {
-	if tv == nil || tv.Harness == nil {
+	if tv == nil || tv.harness == nil {
 		return 0
 	}
 	var out EventOutcome
@@ -50,9 +50,6 @@ func (tv *TestView) sendAndStep(evs ...Event) EventOutcome {
 
 // MoveTo moves the synthetic pointer to (x, y) in DIPs and steps one frame.
 func (tv *TestView) MoveTo(x, y float64) { tv.sendAndStep(Event{Kind: PointerMove, X: x, Y: y}) }
-
-// Move is an alias for MoveTo.
-func (tv *TestView) Move(x, y float64) { tv.MoveTo(x, y) }
 
 func firstBtn(b []int) int {
 	if len(b) > 0 {
@@ -117,7 +114,7 @@ func (tv *TestView) DoubleClick(n Node) { cx, cy := n.Center(); tv.DoubleClickAt
 
 // Drag presses at (fromX, fromY), interpolates pointer motion to (toX, toY), releases, and steps a frame.
 func (tv *TestView) Drag(fromX, fromY, toX, toY float64) {
-	if tv == nil || tv.Harness == nil {
+	if tv == nil || tv.harness == nil {
 		return
 	}
 	steps := []timedEvent{{time.Millisecond, Event{Kind: PointerMove, X: fromX, Y: fromY}}, {0, Event{Kind: PointerDown, X: fromX, Y: fromY, Clicks: 1}}}
@@ -128,13 +125,10 @@ func (tv *TestView) Drag(fromX, fromY, toX, toY float64) {
 	tv.sendTimed(append(steps, timedEvent{time.Millisecond, Event{Kind: PointerUp, X: toX, Y: toY, Clicks: 1}})...)
 }
 
-// Wheel dispatches a smooth scroll wheel event at (x, y) and steps one frame.
-func (tv *TestView) Wheel(x, y, dx, dy float64) {
+// Scroll dispatches a smooth scroll wheel event at (x, y) and steps one frame.
+func (tv *TestView) Scroll(x, y, dx, dy float64) {
 	tv.sendAndStep(Event{Kind: PointerMove, X: x, Y: y}, Event{Kind: PointerScroll, X: x, Y: y, DX: dx, DY: dy, Precise: true})
 }
-
-// Scroll is an alias for Wheel.
-func (tv *TestView) Scroll(x, y, dx, dy float64) { tv.Wheel(x, y, dx, dy) }
 
 func combineMods(mods []input.Modifiers) (m input.Modifiers) {
 	for _, mod := range mods {
@@ -190,9 +184,6 @@ func (tv *TestView) TypeText(s string) {
 	tv.sendAndStep(Event{Kind: TextInput, Text: s})
 }
 
-// Text is an alias for TypeText.
-func (tv *TestView) Text(s string) { tv.TypeText(s) }
-
 // TypeInto clicks the node matching testID to focus it and types s.
 func (tv *TestView) TypeInto(t testing.TB, testID, s string) {
 	t.Helper()
@@ -202,8 +193,8 @@ func (tv *TestView) TypeInto(t testing.TB, testID, s string) {
 }
 
 func (tv *TestView) Focus(key ui.NodeKey) {
-	if tv != nil && tv.View != nil {
-		tv.View.Focus(key)
+	if tv != nil && tv.view != nil {
+		tv.view.Focus(key)
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }
@@ -219,8 +210,8 @@ func (tv *TestView) Tab(shift bool) {
 	tv.PressKey(input.KeyTab)
 }
 func (tv *TestView) SetAccessibility(on bool) {
-	if tv != nil && tv.Harness != nil {
-		tv.Harness.SetAccessibility(on)
+	if tv != nil && tv.harness != nil {
+		tv.harness.SetAccessibility(on)
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }
@@ -229,17 +220,17 @@ func (tv *TestView) Announcements() []string {
 	if tv == nil {
 		return nil
 	}
-	return tv.Harness.Announcements()
+	return tv.harness.Announcements()
 }
 func (tv *TestView) Alerts() []string {
 	if tv == nil {
 		return nil
 	}
-	return tv.Harness.Alerts()
+	return tv.harness.Alerts()
 }
 func (tv *TestView) ClearAnnouncements() {
-	if tv != nil && tv.Harness != nil {
-		tv.Harness.ClearAnnouncements()
+	if tv != nil && tv.harness != nil {
+		tv.harness.ClearAnnouncements()
 	}
 }
 func (tv *TestView) DispatchAccessAction(id uint64, action input.AccessActionKind) EventOutcome {
@@ -258,10 +249,10 @@ func applyEnvField[T any](ovVal *T, saved **T, dst *T, mask *osinput.EnvMask, bi
 
 // OverrideEnv applies dev environment overrides to the surface and steps one frame.
 func (tv *TestView) OverrideEnv(ov EnvOverride) {
-	if tv == nil || tv.Harness == nil || tv.Harness.surface == nil {
+	if tv == nil || tv.harness == nil || tv.harness.surface == nil {
 		return
 	}
-	h := tv.Harness
+	h := tv.harness
 	if !h.hasBaseEnv {
 		h.baseEnv = h.surface.Env()
 		h.hasBaseEnv = true
@@ -293,10 +284,10 @@ func (tv *TestView) SetHighContrast(hc bool) { tv.OverrideEnv(EnvOverride{HighCo
 
 // ResetEnvOverrides clears all surface environment overrides and steps one frame.
 func (tv *TestView) ResetEnvOverrides() {
-	if tv == nil || tv.Harness == nil || tv.Harness.surface == nil {
+	if tv == nil || tv.harness == nil || tv.harness.surface == nil {
 		return
 	}
-	h := tv.Harness
+	h := tv.harness
 	h.override = EnvOverride{}
 	if h.hasBaseEnv {
 		h.surface.SetEnv(h.baseEnv, osinput.EnvAll)
@@ -307,7 +298,7 @@ func (tv *TestView) ResetEnvOverrides() {
 
 // WaitTasksCtx drives frames until all ui.Task goroutines on tv finish and animations settle, or ctx expires.
 func (tv *TestView) WaitTasksCtx(ctx context.Context) error {
-	if tv == nil || tv.View == nil {
+	if tv == nil || tv.view == nil {
 		return nil
 	}
 	if ctx == nil {
@@ -317,15 +308,15 @@ func (tv *TestView) WaitTasksCtx(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		tv.StepFrame(16 * time.Millisecond)
-		if tv.View.ActiveTasks() == 0 {
+		if tv.view.ActiveTasks() == 0 {
 			tv.Settle(30)
-			if tv.View.ActiveTasks() == 0 {
+			if tv.view.ActiveTasks() == 0 {
 				return nil
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("uitest WaitTasksCtx (%d active tasks): %w", tv.View.ActiveTasks(), ctx.Err())
+			return fmt.Errorf("uitest WaitTasksCtx (%d active tasks): %w", tv.view.ActiveTasks(), ctx.Err())
 		case <-ticker.C:
 		}
 	}

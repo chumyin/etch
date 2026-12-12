@@ -47,10 +47,10 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if gen == 0 {
 		gen = 1
 	}
-	*h = NodeHeader{Gen: gen}
-	*v.sty(id) = LayoutStyle{}
-	*v.box(id) = LayoutBox{}
-	*v.vis(id) = VisualFacet{}
+	*h = nodeHeader{Gen: gen}
+	*v.sty(id) = layoutStyle{}
+	*v.box(id) = layoutBox{}
+	*v.vis(id) = visualFacet{}
 	*v.cache(id) = measureCacheSlot{}
 	if v.dev != nil {
 		v.deleteNodeCallsite(id)
@@ -163,6 +163,9 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	if mask&sparseFLIPSpec != 0 {
 		delSparse(v.flipSpecs, id)
 	}
+	if mask&sparseMaterial != 0 {
+		delSparse(v.materials, id)
+	}
 }
 
 func (v *View) resetSparseForReuse(id NodeID, prevSparse uint32) {
@@ -206,7 +209,7 @@ func (v *View) resetSparseForReuse(id NodeID, prevSparse uint32) {
 	v.hdr(id).SparseMask &= sparseNegZParent
 }
 
-func (v *View) freeScope(scID ScopeID) {
+func (v *View) freeScope(scID scopeID) {
 	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		return
 	}
@@ -228,12 +231,17 @@ func (v *View) freeScope(scID ScopeID) {
 			ss.uses[i].dispose()
 		}
 	}
-	if v.surf != nil {
-		for i := range ss.motions {
-			if ch := ss.motions[i].ch; ch.Valid() {
-				v.clearSettleScope(ch)
-				v.clearSettleCallback(ch)
-				v.unregisterDrivenChan(ch)
+	for i := range ss.motions {
+		ch := ss.motions[i].ch
+		if ss.motions[i].leafState != nil && ch.Valid() {
+			ss.motions[i].leafState.detachLeaf(v, uint64(ch))
+			ss.motions[i].leafState = nil
+		}
+		if ch.Valid() {
+			v.clearSettleScope(ch)
+			v.clearSettleCallback(ch)
+			v.unregisterDrivenChan(ch)
+			if v.surf != nil {
 				v.surf.ReleaseChannel(ch)
 			}
 		}

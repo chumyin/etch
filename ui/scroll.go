@@ -212,7 +212,7 @@ func (s *ScrollState) AnimateTo(x, y float32, opts ...SpringSpec) {
 	s.move(x, y, false, true, sp)
 }
 func (s *ScrollState) ScrollBy(dx, dy float32) { s.move(dx, dy, true, false, SpringSpec{}) }
-func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool, _ float64) {
+func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool) {
 	if s == nil {
 		return
 	}

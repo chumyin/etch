@@ -8,7 +8,7 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 )
 
-func (v *View) buildLiveLocalTransform2D(tr *transformNodeState, box *LayoutBox, bank *rt.ChannelBank) scene.Transform2D {
+func (v *View) buildLiveLocalTransform2D(tr *transformNodeState, box *layoutBox, bank *rt.ChannelBank) scene.Transform2D {
 	if tr == nil {
 		return scene.Transform2D{1, 0, 0, 1, 0, 0}
 	}

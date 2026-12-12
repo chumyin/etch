@@ -36,7 +36,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Idle Toaster holds zero active motion tracks.
@@ -54,7 +54,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	}
 
 	// Verify RoleStatus + polite Announcement emitted once.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		hasStatus := false
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleStatus && tree.Nodes[i].Label == "Saved" {
@@ -120,7 +120,7 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Push 1 persistent Error toast + 2 timed toasts (MaxVisible=2).
@@ -142,7 +142,7 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Check RoleAlert + assertive Alert emitted, and only 2 toasts rendered (MaxVisible=2).
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		alerts, statuses := 0, 0
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleAlert {
@@ -171,7 +171,7 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	}
 
 	// Blur -> "Uploading" expires, "Queued third" becomes visible, persistent "Disk full" remains!
-	tv.View.Blur()
+	tv.View().Blur()
 	for range 16 {
 		tv.StepFrame(16 * time.Millisecond)
 	}

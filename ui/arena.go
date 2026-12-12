@@ -60,10 +60,10 @@ func (p *pagedTable[T]) capBytes() int {
 }
 
 func (v *View) nodeLen() int                  { return v.headers.n }
-func (v *View) hdr(id NodeID) *NodeHeader     { return &v.headers.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) sty(id NodeID) *LayoutStyle    { return &v.styles.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) box(id NodeID) *LayoutBox      { return &v.boxes.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) vis(id NodeID) *VisualFacet    { return &v.visuals.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) hdr(id NodeID) *nodeHeader     { return &v.headers.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) sty(id NodeID) *layoutStyle    { return &v.styles.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) box(id NodeID) *layoutBox      { return &v.boxes.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) vis(id NodeID) *visualFacet    { return &v.visuals.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
 func (v *View) cache(id NodeID) *measureCacheSlot { return &v.caches.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
 func (v *View) textSlot(idx uint32) *textNodeState { return &v.textPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
 func (v *View) interactSlot(idx uint32) *interactNodeState { return &v.interactPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
@@ -72,7 +72,7 @@ func (v *View) nodeAlive(id NodeID) bool {
 	return v != nil && id != 0 && int(id) < v.headers.n && v.hdr(id).isAlive()
 }
 
-func (v *View) markScopeDirtyFlag(scID ScopeID) {
+func (v *View) markScopeDirtyFlag(scID scopeID) {
 	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		return
 	}
@@ -177,7 +177,7 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	}
 }
 
-func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
+func (v *View) allocNode(scope scopeID, key NodeKey, kind nodeKind) NodeID {
 	var id NodeID
 	if n := len(v.freeNodes); n > 0 {
 		id = v.freeNodes[n-1]
@@ -197,7 +197,7 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	if v.hasEmittedOnce {
 		dirtyInit = nodeDirtyEmitSelf
 	}
-	*v.hdr(id) = NodeHeader{
+	*v.hdr(id) = nodeHeader{
 		Key:   key,
 		Scope: scope,
 		Gen:   gen,
@@ -205,9 +205,9 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		Dirty: dirtyInit,
 		Flags: nodeFlagAlive,
 	}
-	*v.sty(id) = LayoutStyle{}
-	*v.box(id) = LayoutBox{}
-	*v.vis(id) = VisualFacet{Opacity: 1}
+	*v.sty(id) = layoutStyle{}
+	*v.box(id) = layoutBox{}
+	*v.vis(id) = visualFacet{Opacity: 1}
 	*v.cache(id) = measureCacheSlot{}
 	v.liveNodes++
 	v.markFocusNode(id)
@@ -238,13 +238,13 @@ func (v *View) reserveNodesAndScopes(newItems, estNodesPerItem int) {
 	}
 }
 
-func (v *View) allocScope() ScopeID {
-	var id ScopeID
+func (v *View) allocScope() scopeID {
+	var id scopeID
 	if n := len(v.freeScopes); n > 0 {
 		id = v.freeScopes[n-1]
 		v.freeScopes = v.freeScopes[:n-1]
 	} else {
-		id = ScopeID(len(v.scopes))
+		id = scopeID(len(v.scopes))
 		v.scopes = append(v.scopes, scopeSlot{})
 	}
 	v.scopes[id] = scopeSlot{alive: true, dirty: true}
@@ -252,13 +252,13 @@ func (v *View) allocScope() ScopeID {
 	return id
 }
 
-// DevArenaStats computes live memory footprint across the 5 core Lavender tables.
-func (dv DevView) ArenaStats() DevArenaStats {
+// arenaStats computes live memory footprint across the 5 core Lavender tables.
+func (dv DevView) arenaStats() devArenaStats {
 	v := dv.v
 	if v == nil {
-		return DevArenaStats{}
+		return devArenaStats{}
 	}
-	hotPer := int(unsafe.Sizeof(NodeHeader{}) + unsafe.Sizeof(LayoutStyle{}) + unsafe.Sizeof(LayoutBox{}) + unsafe.Sizeof(VisualFacet{}) + unsafe.Sizeof(measureCacheSlot{}))
+	hotPer := int(unsafe.Sizeof(nodeHeader{}) + unsafe.Sizeof(layoutStyle{}) + unsafe.Sizeof(layoutBox{}) + unsafe.Sizeof(visualFacet{}) + unsafe.Sizeof(measureCacheSlot{}))
 	hot := len(v.headers.pages) * arenaPageSize * hotPer
 	liveText := max(v.textPool.n-1-len(v.textFree), 0)
 	liveInteract := max(v.interactPool.n-1-len(v.interactFree), 0)
@@ -271,14 +271,14 @@ func (dv DevView) ArenaStats() DevArenaStats {
 	if v.liveNodes > 0 {
 		bpn = float64(hot+cold) / float64(v.liveNodes)
 	}
-	return DevArenaStats{
+	return devArenaStats{
 		LiveNodes:     v.liveNodes,
 		LiveScopes:    v.liveScopes,
 		HotBytes:      hot,
 		ColdBytes:     cold,
 		TotalBytes:    hot + cold,
 		BytesPerNode:  bpn,
-		HotNodeSizeOf: int(unsafe.Sizeof(NodeHeader{})),
+		HotNodeSizeOf: int(unsafe.Sizeof(nodeHeader{})),
 	}
 }
 

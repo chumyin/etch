@@ -967,9 +967,13 @@ func Select[T comparable](
 			Anchor:           anchor,
 			DismissOnOutside: true,
 			DismissOnEscape:  true,
-			OnDismiss: func() {
-				ctrl.justDismissedOutside = true
-				closePopup(false, focus.DismissOutside)
+			OnDismiss: func(r ui.DismissReason) {
+				if r == ui.DismissEscape {
+					closePopup(false, focus.DismissEscape)
+				} else {
+					ctrl.justDismissedOutside = true
+					closePopup(false, focus.DismissOutside)
+				}
 			},
 		}).Body(func() {
 			optCol := ui.Col(c).

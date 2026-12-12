@@ -92,7 +92,7 @@ func (v *View) buildDirty() {
 	v.syncPortalStack()
 }
 
-func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
+func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
 	ss.forDeferred = false
@@ -194,12 +194,19 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 		for i := range ss.motions {
 			if ss.motions[i].used {
 				out = append(out, ss.motions[i])
-			} else if ss.motions[i].ch.Valid() {
-				v.clearSettleScope(ss.motions[i].ch)
-				v.unregisterDrivenChan(ss.motions[i].ch)
-				v.clearSettleCallback(ss.motions[i].ch)
-				if v.surf != nil {
-					v.surf.ReleaseChannel(ss.motions[i].ch)
+			} else {
+				ch := ss.motions[i].ch
+				if ss.motions[i].leafState != nil && ch.Valid() {
+					ss.motions[i].leafState.detachLeaf(v, uint64(ch))
+					ss.motions[i].leafState = nil
+				}
+				if ch.Valid() {
+					v.clearSettleScope(ch)
+					v.unregisterDrivenChan(ch)
+					v.clearSettleCallback(ch)
+					if v.surf != nil {
+						v.surf.ReleaseChannel(ch)
+					}
 				}
 			}
 		}
@@ -227,7 +234,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 }
 
-func (v *View) scopeDepth(sc ScopeID) int {
+func (v *View) scopeDepth(sc scopeID) int {
 	return int(v.scopes[sc].depth)
 }
 
@@ -273,7 +280,7 @@ func (v *View) drainAsyncDirtyScopes() {
 	v.dirtyMu.Unlock()
 }
 
-func (v *View) takeScopeDirty(scID ScopeID) bool {
+func (v *View) takeScopeDirty(scID scopeID) bool {
 	if int(scID) < len(v.scopes) && v.scopes[scID].dirty {
 		return true
 	}
@@ -287,7 +294,7 @@ func (v *View) hasAsyncDirtyScopes() bool {
 	return has
 }
 
-func (v *View) enqueueDirtyScope(scope ScopeID) {
+func (v *View) enqueueDirtyScope(scope scopeID) {
 	if v == nil || v.detached.Load() || scope == 0 {
 		return
 	}
@@ -300,7 +307,7 @@ func (v *View) enqueueDirtyScope(scope ScopeID) {
 	}
 }
 
-func (v *View) enqueueDirtyScopeWithTrigger(scope ScopeID, trigger string) {
+func (v *View) enqueueDirtyScopeWithTrigger(scope scopeID, trigger string) {
 	if v == nil || v.detached.Load() || scope == 0 {
 		return
 	}
@@ -310,7 +317,7 @@ func (v *View) enqueueDirtyScopeWithTrigger(scope ScopeID, trigger string) {
 	v.enqueueDirtyScope(scope)
 }
 
-func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {
+func (v *View) touchScopeSub(scope scopeID, ptr uintptr) bool {
 	if int(scope) >= len(v.scopes) || !v.scopes[scope].alive {
 		return false
 	}
@@ -324,7 +331,7 @@ func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {
 	return false
 }
 
-func (v *View) registerScopeUnsub(scope ScopeID, ptr uintptr, fn func(*View, ScopeID)) {
+func (v *View) registerScopeUnsub(scope scopeID, ptr uintptr, fn func(*View, scopeID)) {
 	if int(scope) < len(v.scopes) && v.scopes[scope].alive {
 		v.scopes[scope].unsubs = append(v.scopes[scope].unsubs, scopeSubSlot{
 			ptr:   ptr,

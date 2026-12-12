@@ -53,7 +53,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootBuilds != 1 {
@@ -61,7 +61,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	}
 
 	// Verify initial trigger accessibility: HasPopup=PopupDialog, not Expanded, no Controls.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		var trigNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].HasPopup == input.PopupDialog {
@@ -93,7 +93,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	}
 
 	// Verify AccessExpanded + Controls pointing to RoleDialog portal.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		var trigNode, popNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].HasPopup == input.PopupDialog {
@@ -123,7 +123,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	}
 
 	// Open via keyboard Enter on trigger, then close via Escape.
-	tv.View.Focus(trigKey)
+	tv.View().Focus(trigKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.Settle(60)
 	if !open.Peek() {
@@ -187,11 +187,11 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify popover flipped above trigger (Y < 195).
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		var popBounds *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleDialog {
@@ -208,13 +208,13 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 	}
 
 	// FocusTrap keeps Tab cycling b1 <-> b2.
-	tv.View.Focus(b1)
+	tv.View().Focus(b1)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(b2) {
+	if !tv.View().IsFocused(b2) {
 		t.Fatal("expected Tab to move to b2")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(b1) {
+	if !tv.View().IsFocused(b1) {
 		t.Fatal("expected Tab to wrap back to b1 inside FocusTrap")
 	}
 

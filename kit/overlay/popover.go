@@ -204,9 +204,16 @@ func Popover(
 				FocusTrap:        o.FocusTrap && isOpen,
 				AnchorRef:        trigRef,
 				Anchor:           anchor,
-				OnDismiss: func() {
-					slot.justDismissedOutside = true
-					dismissWith(focus.DismissOutside)
+				OnDismiss: func(r ui.DismissReason) {
+					switch r {
+					case ui.DismissEscape:
+						dismissWith(focus.DismissEscape)
+					case ui.DismissOutside:
+						slot.justDismissedOutside = true
+						dismissWith(focus.DismissOutside)
+					default:
+						dismissWith(focus.DismissProgrammatic)
+					}
 				},
 			}).
 				Ref(portalRef).

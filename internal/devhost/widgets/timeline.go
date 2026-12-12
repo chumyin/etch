@@ -616,7 +616,7 @@ func niceTimelineTickStep(span float64, width float32) int {
 }
 
 func resolveColorOr(c, fallback ui.Color) ui.Color {
-	if c.A > 0 {
+	if c.Premul()[3] > 0 {
 		return c
 	}
 	return fallback

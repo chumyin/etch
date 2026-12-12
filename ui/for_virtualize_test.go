@@ -62,7 +62,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	defer vLazy.Detach()
 	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
-	if stats := vLazy.Dev().ArenaStats(); stats.LiveNodes >= 1800 {
+	if stats := vLazy.Dev().arenaStats(); stats.LiveNodes >= 1800 {
 		t.Fatalf("expected horizontal lazy For LiveNodes < 1800 for 1200 items, got %d", stats.LiveNodes)
 	}
 
@@ -150,7 +150,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 	defer v.Detach()
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
-	if stats := v.Dev().ArenaStats(); stats.LiveNodes >= 700 {
+	if stats := v.Dev().arenaStats(); stats.LiveNodes >= 700 {
 		t.Fatalf("expected variable-height For to defer offscreen items (<700 live nodes), got %d", stats.LiveNodes)
 	}
 
@@ -262,7 +262,7 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 		if sy == 0 && !bytes.Equal(rLazy.Pixels(), rEager.Pixels()) {
 			t.Fatalf("jump back to y=0: pixel mismatch vs eager")
 		}
-		if stats := vLazy.Dev().ArenaStats(); stats.LiveNodes >= 1200 {
+		if stats := vLazy.Dev().arenaStats(); stats.LiveNodes >= 1200 {
 			t.Fatalf("jump %d: LiveNodes = %d, expected bounded < 1200", idx, stats.LiveNodes)
 		}
 	}

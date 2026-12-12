@@ -73,13 +73,13 @@ func TestUITestQueriesInputWaitTasksAndGolden(t *testing.T) {
 	if btn.Bounds.W != 120 || btn.Bounds.H != 32 {
 		t.Fatalf("FindByTestID(inc-btn) = %+v", btn)
 	}
-	if _, ok := tv.QueryByTestID("status-lbl"); !ok {
+	if _, ok := tv.FindByTestID("status-lbl"); !ok {
 		t.Fatal("QueryByTestID(status-lbl) failed")
 	}
 	if _, ok := tv.FindByText("Status: idle"); !ok {
 		t.Fatal("FindByText failed")
 	}
-	if _, ok := tv.QueryByLabel("Increment"); !ok {
+	if _, ok := tv.FindByText("Increment"); !ok {
 		t.Fatal("QueryByLabel failed")
 	}
 
@@ -169,7 +169,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	if len(allDup) != 2 {
 		t.Fatalf("FindAllByTestID(dup) len = %d, want 2", len(allDup))
 	}
-	if uibridge.Surface(tv.View).AccessibilityOn() {
+	if uibridge.Surface(tv.View()).AccessibilityOn() {
 		t.Fatal("FindByTestID/FindAllByTestID must not silently enable AccessibilityOn()")
 	}
 	items := tv.FindAllByText("Item ")
@@ -181,7 +181,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	}
 
 	// Snapshot unpremultiplies translucent pixels instead of keeping darkened premultiplied RGB.
-	snap := tv.Snapshot()
+	snap := tv.Screenshot()
 	if snap == nil {
 		t.Fatal("nil Snapshot")
 	}
@@ -228,7 +228,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	t.Setenv("ETCH_UPDATE_GOLDENS", "")
 	dark.Set(true)
 	tv.WaitFor(t, time.Second, func() bool { return dark.Peek() })
-	snapDark := tv.Snapshot()
+	snapDark := tv.Screenshot()
 	if dCnt, _, _, _ := uitest.CompareGolden(snapDark, snap, uitest.GoldenOptions{}); dCnt == 0 {
 		t.Fatal("expected Snapshot to differ after dark.Set(true)")
 	}
@@ -330,7 +330,7 @@ func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	btn, ok := tv.FindByRole(input.RoleButton, "Translated")
@@ -341,7 +341,7 @@ func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 	if !okTxt || txt.Bounds.Y < 200 {
 		t.Fatalf("FindByText child bounds = %+v (ok=%v), want Y >= 200", txt.Bounds, okTxt)
 	}
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("nil AccessTree")
 	}
@@ -398,18 +398,18 @@ func TestReusedNodeFacetResetAndInputFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Focus BG first, then click FG (PreserveFocus + Opaque): BG stays focused, fgClicks=1, bgClicks=0.
 	bgNode, _ := tv.FindByRole(input.RoleButton, "BG")
-	tv.View.Focus(bgNode.Key)
+	tv.View().Focus(bgNode.Key)
 	tv.StepFrame(0)
 	tv.ClickAt(45, 45)
 	if fgClicks != 1 || bgClicks != 0 {
 		t.Fatalf("mode=true opaque click: fg=%d bg=%d, want fg=1 bg=0", fgClicks, bgClicks)
 	}
-	if !tv.View.IsFocused(bgNode.Key) {
+	if !tv.View().IsFocused(bgNode.Key) {
 		t.Fatal("PreserveFocus on FG cleared BG focus")
 	}
 

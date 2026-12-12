@@ -181,8 +181,8 @@ func BenchmarkEditTextInputTyping(b *testing.B) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	tv.View.Focus(fieldKey)
-	cl := tv.Harness.TextInputState().Client
+	tv.View().Focus(fieldKey)
+	cl := tv.Harness().TextInputState().Client
 
 	chars := []string{"a", "b", "c", "d", "e"}
 	b.ReportAllocs()

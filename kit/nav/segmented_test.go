@@ -60,7 +60,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootKey == 0 || rootKey != lastParts.Root.Key() || indKey == 0 {
@@ -68,7 +68,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 1. Initial frame must snap cleanly with ZERO active spring tracks.
-	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("initial ActiveChannelCount = %d, want 0", n)
 	}
 	if !lastParts.HasIndicator {
@@ -81,7 +81,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 2. Verify WAI-ARIA RoleRadioGroup + RoleRadio (AccessSegment, AccessChecked, AccessDisabled).
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree")
 	}
@@ -123,7 +123,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		t.Fatal("expected Day Focused=true")
 	}
 	indBounds := func() geom.RectF {
-		for _, n := range tv.View.Dev().TreeSnapshot() {
+		for _, n := range tv.View().Dev().TreeSnapshot() {
 			if n.Key == uint64(indKey) {
 				return n.Bounds
 			}
@@ -148,7 +148,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !itemRefs[2].IsFocused() {
 		t.Fatal("expected focus on Month (index 2)")
 	}
-	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active spring channels mid-flight")
 	}
 	mid := indBounds()
@@ -158,7 +158,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !(mid.W > 60 && mid.W < 90) {
 		t.Fatalf("expected mid-flight indicator W in (60, 90), got %+v", mid)
 	}
-	for i, xf := range uibridge.Surface(tv.View).WorkScene().Transforms {
+	for i, xf := range uibridge.Surface(tv.View()).WorkScene().Transforms {
 		if xf.H[0][0] != 1 || xf.H[1][1] != 1 {
 			t.Fatalf("expected unit transform scale on Segmented indicator (no border/radius distortion), got transform[%d]=(%.3f, %.3f)", i, xf.H[0][0], xf.H[1][1])
 		}
@@ -166,7 +166,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 
 	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveChannelCount == 0.
 	tv.Settle(120)
-	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("after settle ActiveChannelCount = %d, want 0", n)
 	}
 	if sb := indBounds(); sb != (geom.RectF{X: 151, Y: 4, W: 90, H: 32}) {
@@ -260,11 +260,11 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify AccessVertical on root.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	var found bool
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleRadioGroup && n.Label == "VerticalSeg" {
@@ -285,7 +285,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	if active.Peek() != "B" {
 		t.Fatalf("ArrowDown = %q, want B", active.Peek())
 	}
-	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("instant spring ActiveChannelCount = %d, want 0", n)
 	}
 	if lastParts.IndicatorY != 34 || lastParts.IndicatorX != 2 {

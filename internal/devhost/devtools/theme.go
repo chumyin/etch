@@ -175,7 +175,7 @@ func StyleUnderlineTabHandle(
 	countBadge string,
 	compact bool,
 ) ui.Handle {
-	if accent.A <= 0 {
+	if accent.Premul()[3] <= 0 {
 		accent = ColIce
 	}
 	fg := ColTextMuted

@@ -12,8 +12,8 @@ import (
 // NodeID identifies a retained slot inside View's dense 5-table arena (0 is invalid).
 type NodeID uint32
 
-// ScopeID identifies an incremental rebuild boundary inside View (0 is invalid; 1 is root).
-type ScopeID uint32
+// scopeID identifies an incremental rebuild boundary inside View (0 is invalid; 1 is root).
+type scopeID uint32
 
 // NodeKey uniquely identifies a node or resource within its parent scope.
 type NodeKey uint64
@@ -54,6 +54,7 @@ const (
 	nodeFlagSubtreeDeferred
 	nodeFlagDirtySeg
 	nodeFlagExiting
+	nodeFlagPadLogical
 
 	// nodeFlagsPersistent lists node header flags owned by node lifetime, layout deferral,
 	// or emit scheduling rather than declarative builder calls. Every other flag resets on reuse.
@@ -99,17 +100,18 @@ const (
 	sparseHoverChannel
 	sparseFLIPSpec
 	sparseSticky
+	sparseMaterial
 	sparsePaintMask = sparseDraw | sparseImage | sparseSVG
 )
 
-// Table 1: NodeHeader holds dense tree topology, scope ownership, generation, and flags (0 Go pointers).
-type NodeHeader struct {
+// Table 1: nodeHeader holds dense tree topology, scope ownership, generation, and flags (0 Go pointers).
+type nodeHeader struct {
 	Key         NodeKey
 	Parent      NodeID
 	FirstChild  NodeID
 	NextSibling NodeID
-	Scope       ScopeID
-	OwnedScope  ScopeID
+	Scope       scopeID
+	OwnedScope  scopeID
 	Gen         uint32
 	TextIdx     uint32
 	InteractIdx uint32
@@ -125,11 +127,11 @@ type NodeHeader struct {
 	HitFlags    uint16 // hit.NodeFlags
 }
 
-func (n *NodeHeader) isAlive() bool            { return n.Flags&nodeFlagAlive != 0 }
-func (n *NodeHeader) isRelayoutBoundary() bool { return n.Flags&nodeFlagRelayoutBound != 0 }
+func (n *nodeHeader) isAlive() bool            { return n.Flags&nodeFlagAlive != 0 }
+func (n *nodeHeader) isRelayoutBoundary() bool { return n.Flags&nodeFlagRelayoutBound != 0 }
 
-// Table 2: LayoutStyle holds dense layout constraints & grid placement (0 Go pointers).
-type LayoutStyle struct {
+// Table 2: layoutStyle holds dense layout constraints & grid placement (0 Go pointers).
+type layoutStyle struct {
 	W, H           Size
 	MinW, MaxW     Size
 	MinH, MaxH     Size
@@ -157,8 +159,8 @@ type LayoutStyle struct {
 	HasOnLayout    bool
 }
 
-// Table 3: LayoutBox holds dense resolved layout geometry, visible clip bounds, and hit slop (0 Go pointers).
-type LayoutBox struct {
+// Table 3: layoutBox holds dense resolved layout geometry, visible clip bounds, and hit slop (0 Go pointers).
+type layoutBox struct {
 	Rect               [4]float32 // parent-relative x, y, w, h DIPs
 	AbsX, AbsY         float32    // surface-space x, y DIPs
 	ContentW, ContentH float32
@@ -168,8 +170,8 @@ type LayoutBox struct {
 	HasHitSlop         bool
 }
 
-// Table 4: VisualFacet holds dense background, foreground, radii, blend/mask/effect, FLIP, and Export metadata.
-type VisualFacet struct {
+// Table 4: visualFacet holds dense background, foreground, radii, blend/mask/effect, FLIP, and Export metadata.
+type visualFacet struct {
 	BgRGBA            [4]float32
 	FgRGBA            [4]float32
 	HasBg, HasFg      bool
@@ -286,7 +288,7 @@ type interactNodeState struct {
 	hasTabIndex      bool
 	captureShortcuts bool
 	hasHover         bool
-	hover            HoverSpec
+	hover            hoverSpec
 	onClick          func(*InputEvent)
 	onPointerDown    func(*InputEvent)
 	onHover          func(bool)
@@ -302,8 +304,8 @@ func (in *interactNodeState) isEmpty() bool {
 		in.onFocus == nil && in.onBlur == nil
 }
 
-// HoverSpec configures GPU-accelerated Transient Hover Leasing on interactive nodes.
-type HoverSpec struct {
+// hoverSpec configures GPU-accelerated Transient Hover Leasing on interactive nodes.
+type hoverSpec struct {
 	Style  Style
 	Spring SpringSpec
 }
@@ -341,7 +343,7 @@ type accessRelNode struct {
 
 type scopeSubSlot struct {
 	ptr   uintptr
-	unsub func(*View, ScopeID)
+	unsub func(*View, scopeID)
 	used  bool
 }
 
@@ -355,7 +357,7 @@ type scopeSlot struct {
 	readsScale      bool
 	depth           uint16
 	node            NodeID
-	parent          ScopeID
+	parent          scopeID
 	key             NodeKey
 	fn              func(*Ctx)
 	forRun          func(*Ctx, any)
@@ -407,6 +409,7 @@ type motionSlot struct {
 	key         NodeKey
 	kind        rt.ChannelKind
 	ch          rt.ChannelID
+	leafState   *State[float32]
 	target      float32
 	curVal      float32
 	used        bool
@@ -420,8 +423,8 @@ type motionSlot struct {
 	transSpec   TransitionSpec
 }
 
-// DevArenaStats reports 5-table node/scope occupancy and average bytes per node.
-type DevArenaStats struct {
+// devArenaStats reports 5-table node/scope occupancy and average bytes per node.
+type devArenaStats struct {
 	LiveNodes     int
 	LiveScopes    int
 	HotBytes      int

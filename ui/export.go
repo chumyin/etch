@@ -27,18 +27,6 @@ func (h Handle) MaskLayer(mode MaskMode) Handle {
 	return h
 }
 
-// LayerEffect applies combined GPU Gaussian blur and color filter `[sat, contrast, brightness, gray]`
-// onto an isolated layer without spilling scratch memory beyond EffectPad ROI.
-func (h Handle) LayerEffect(blurRadius float32, cf [4]float32) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
-		return h
-	}
-	vis := h.c.v.vis(h.id)
-	vis.BlurRadius, vis.ColorFilter, vis.HasColorFilter, vis.Isolate = max(blurRadius, 0), cf, cf != ([4]float32{}), true
-	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
-	return h
-}
-
 // BackdropBlur samples and blurs content strictly behind this node using coalesced RDG ROI passes.
 func (h Handle) BackdropBlur(radius float32) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
@@ -80,19 +68,6 @@ func (h Handle) LayoutTransition(opts LayoutTransitionOpts) Handle {
 	return h.setFLIP(key, flags, opts.Spring != (SpringSpec{}), opts.Spring)
 }
 
-// FLIP binds a stable L1 layout-transition identity so L1 ChannelBank smoothly
-// interpolates position shifts across FrameSnapshot publishes without L2 rebuilds.
-func (h Handle) FLIP(key uint64, spec ...SpringSpec) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil || key == 0 {
-		return h
-	}
-	var sp SpringSpec
-	if len(spec) > 0 {
-		sp = spec[0]
-	}
-	return h.setFLIP(key, rt.FLIPFlagPosition, len(spec) > 0, sp)
-}
-
 func (h Handle) setFLIP(key uint64, flags uint8, hasSpec bool, sp SpringSpec) Handle {
 	v, vis := h.c.v, h.c.v.vis(h.id)
 	vis.FLIPKey, vis.FLIPFlags, vis.HasFLIP, vis.HasFLIPSpec = key, flags, true, hasSpec
@@ -117,7 +92,7 @@ func (h Handle) Interactive(spec Style, spring ...SpringSpec) Handle {
 	}
 	v := h.c.v
 	in := v.ensureInteract(h.id)
-	in.hover, in.hasHover = HoverSpec{Style: spec, Spring: sp}, true
+	in.hover, in.hasHover = hoverSpec{Style: spec, Spring: sp}, true
 	v.hdr(h.id).HitFlags |= 1 // hit.FlagHoverable
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h

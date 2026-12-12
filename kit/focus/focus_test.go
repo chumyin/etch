@@ -107,7 +107,7 @@ func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	keyRoot, _ := tv.View.FocusedKey()
+	keyRoot, _ := tv.View().FocusedKey()
 	_ = keyRoot
 	// Click to focus root box.
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20})

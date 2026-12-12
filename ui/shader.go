@@ -16,14 +16,6 @@ type ShaderOpts struct {
 	Alt                                 string
 }
 
-type LayerEffectOpts struct {
-	Pad              float32
-	Tint             Color
-	U0, U1, U2       [4]float32
-	Tex1, Tex2, Tex3 gpu.TextureHandle
-	FilterNearest    bool
-}
-
 func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 	var o ShaderOpts
 	if len(opts) > 0 {

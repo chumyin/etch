@@ -19,6 +19,16 @@ func cornerStyleFlags(cs CornerStyle) scene.ItemFlags {
 	}
 }
 
+func combineBlur(a, b float32) float32 {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 {
+		return a
+	}
+	return float32(math.Hypot(float64(a), float64(b)))
+}
+
 func resolveFilterChain(filters []Filter) (blurR float32, cf [4]float32, hasCF bool) {
 	a, b, g := float32(1), float32(0), float32(0)
 	for _, f := range filters {
@@ -98,7 +108,7 @@ func borderExpandedRectAndRadii(rect geom.RectF, radii [4]float32, w float32, po
 	return sr, r
 }
 
-func (v *View) emitBoxShadows(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect geom.RectF, inset bool) {
+func (v *View) emitBoxShadows(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, inset bool) {
 	if !vis.HasShadow {
 		return
 	}
@@ -121,7 +131,7 @@ func (v *View) emitBoxShadows(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect
 	}
 }
 
-func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
+func (v *View) emitBoxSurface(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
 	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
 	var border Border
 	hasBaseBorder := false
@@ -272,7 +282,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect
 	return bgItem, borderItem
 }
 
-func (v *View) expandVisualDamageBounds(id NodeID, vis *VisualFacet, rect geom.RectF) geom.RectF {
+func (v *View) expandVisualDamageBounds(id NodeID, vis *visualFacet, rect geom.RectF) geom.RectF {
 	out := rect
 	if vis == nil || rect.W <= 0 || rect.H <= 0 {
 		return out
@@ -324,11 +334,11 @@ func (v *View) emitBrushRectOpacity(rect geom.RectF, radii [4]float32, br Brush,
 		var enc [4]float32
 		if isOklab {
 			ref := st.Color
-			if ref.A <= 1e-6 {
+			if ref.a <= 1e-6 {
 				bestDist := math.MaxFloat64
 				for j := range int(stopCount) {
 					cand := br.StopAt(j)
-					if cand.Color.A <= 1e-6 {
+					if cand.Color.a <= 1e-6 {
 						continue
 					}
 					d := math.Abs(float64(cand.Offset - st.Offset))
@@ -338,9 +348,9 @@ func (v *View) emitBrushRectOpacity(rect geom.RectF, radii [4]float32, br Brush,
 					}
 				}
 			}
-			if ref.A > 1e-6 {
-				inv := 1.0 / ref.A
-				enc = scene.SRGBToOklab(ref.R*inv, ref.G*inv, ref.B*inv, st.Color.A*op)
+			if ref.a > 1e-6 {
+				inv := 1.0 / ref.a
+				enc = scene.SRGBToOklab(ref.r*inv, ref.g*inv, ref.b*inv, st.Color.a*op)
 			}
 		} else {
 			enc = st.Color.Premul()

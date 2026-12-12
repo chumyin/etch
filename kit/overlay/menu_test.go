@@ -77,11 +77,11 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Open via keyboard ArrowDown on trigger -> focuses first enabled item ("Show Grid", skipping Group header).
-	tv.View.Focus(trigKey)
+	tv.View().Focus(trigKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if !open.Peek() {
@@ -89,7 +89,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	}
 
 	// Verify Accessibility roles: RoleMenu, RoleHeading, RoleSeparator, RoleMenuItemCheckBox, RoleMenuItemRadio, RoleMenuItem.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		var hasMenu, hasCheckbox, hasRadio, hasSep, hasSubTrigger bool
 		for i := range tree.Nodes {
 			n := tree.Nodes[i]
@@ -141,7 +141,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Verify 2 RoleMenu nodes exist (parent + submenu).
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		menus := 0
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleMenu {
@@ -156,7 +156,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	// ArrowLeft closes ONLY submenu, returning focus to "Export" in parent menu.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		menus := 0
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleMenu {
@@ -181,7 +181,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	if len(picked) == 0 || picked[len(picked)-1] != "pdf" {
 		t.Fatalf("picked=%v, want last 'pdf'", picked)
 	}
-	if !tv.View.IsFocused(trigKey) {
+	if !tv.View().IsFocused(trigKey) {
 		t.Fatal("expected focus restored to Menu trigger on selection close")
 	}
 }
@@ -222,7 +222,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Right-click (ButtonSecondary) at (120, 90) opens context menu at (120, 90).
@@ -231,7 +231,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 120, Y: 90, Button: input.ButtonSecondary})
 	tv.Settle(30)
 
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		var menuNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleMenu {
@@ -257,10 +257,10 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	}
 
 	// Shift+F10 on focused target opens ContextMenu via keyboard.
-	tv.View.Focus(targetKey)
+	tv.View().Focus(targetKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyF10, Mods: input.ModShift})
 	tv.Settle(30)
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		found := false
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleMenu {
@@ -273,7 +273,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(30)
-	if !tv.View.IsFocused(targetKey) {
+	if !tv.View().IsFocused(targetKey) {
 		t.Fatal("expected Escape on ContextMenu to restore focus to target")
 	}
 }
@@ -320,11 +320,11 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify RoleMenuBar exists.
-	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+	if tree, _ := tv.Harness().AccessTree(); tree != nil {
 		foundBar := false
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleMenuBar {
@@ -369,15 +369,15 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 	}
 
 	// Roving ArrowRight on closed bar from File skips disabled Help? From File -> Edit; from Edit -> loops to File (skipping disabled Help).
-	tv.View.Focus(secKeys[0])
+	tv.View().Focus(secKeys[0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(secKeys[1]) {
+	if !tv.View().IsFocused(secKeys[1]) {
 		t.Fatal("expected ArrowRight to focus Edit")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(secKeys[0]) {
+	if !tv.View().IsFocused(secKeys[0]) {
 		t.Fatal("expected ArrowRight from Edit to skip disabled Help and loop to File")
 	}
 }
@@ -581,12 +581,12 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View.Focus(otherKey)
+	tv.View().Focus(otherKey)
 	// Clicking non-focusable ContextMenu target does not steal focus.
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 60})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 60, Button: 0, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 60, Button: 0})
-	if tv.View.IsFocused(targetKey) {
+	if tv.View().IsFocused(targetKey) {
 		t.Fatal("non-focusable ContextMenu target must not become focused")
 	}
 
@@ -761,7 +761,7 @@ func TestContextMenuReopensDuringExitTransition(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	tv.RightClickAt(50, 35)
@@ -825,7 +825,7 @@ func TestMenuSubmenuResetsOnRapidCloseReopen(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	open.Set(true)
@@ -904,7 +904,7 @@ func TestMenuPaletteLeftRightArrowAndEnterSpaceSelection(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Hover Color palette row -> initializes PaletteIndex to checked swatch (index 2: Blue).

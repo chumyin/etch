@@ -61,7 +61,7 @@ func (m *presenceMem) Dispose() {
 }
 
 type settleScopeEntry struct {
-	scope ScopeID
+	scope scopeID
 	mem   *presenceMem
 	gen   uint64
 }
@@ -70,7 +70,7 @@ func defaultPresenceSpring() SpringSpec {
 	return SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}
 }
 
-func (v *View) setSettleScope(ch rt.ChannelID, sc ScopeID, mem *presenceMem, gen uint64) {
+func (v *View) setSettleScope(ch rt.ChannelID, sc scopeID, mem *presenceMem, gen uint64) {
 	if v == nil || v.surf == nil || !ch.Valid() || sc == 0 {
 		return
 	}

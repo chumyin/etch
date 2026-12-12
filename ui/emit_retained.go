@@ -40,7 +40,7 @@ func (v *View) invalidateRetainedSegmentsForAtlasRepack() {
 	clear(v.glyphPathCache)
 }
 
-func (v *View) reuseRetainedSeg(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *NodeHeader) {
+func (v *View) reuseRetainedSeg(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *nodeHeader) {
 	rs.ctx.xfIdx, rs.ctx.clipIdx = sc.xfIdx, sc.clipIdx
 	v.flushChrome(ws, false)
 	rs.orderIdx = uint32(len(ws.txn.Order))
@@ -57,7 +57,7 @@ func (v *View) prepareRetainedSegEmit(rs *retainedSeg, ws *emitWalkState) {
 	v.enc.ResetOpenSegmentBase()
 }
 
-func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *NodeHeader) {
+func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *nodeHeader) {
 	rs.ctx = *sc
 	rs.orderIdx = uint32(len(ws.txn.Order))
 	ws.txn.Order = append(ws.txn.Order, rt.OrderEntry{ID: rs.segID, BaseXF: sc.xfIdx, BaseClip: sc.clipIdx})
@@ -66,28 +66,28 @@ func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *se
 	hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 }
 
-func (v *View) nodeHasNoChrome(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader) bool {
+func (v *View) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
 	return !st.HasScroll && !vis.HasTransform && !vis.HasFLIP && !vis.HasBg && !vis.HasBorder &&
 		!vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate &&
 		vis.Mask == MaskNone && vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
-		hdr.SparseMask&sparseFilter == 0 &&
+		hdr.SparseMask&(sparseFilter|sparseMaterial) == 0 &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0
 }
 
-func (v *View) isPureRetainedLeafBase(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader) bool {
+func (v *View) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
 	return hdr.FirstChild == 0 &&
 		!st.HasScroll && !vis.HasTransform && !vis.HasFLIP &&
 		!vis.HasOpacity && !vis.Isolate && vis.Mask == MaskNone &&
 		vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
-		hdr.SparseMask&(sparseFilter|sparseSticky) == 0 &&
+		hdr.SparseMask&(sparseFilter|sparseSticky|sparseMaterial) == 0 &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 &&
 		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagAccess) == 0 &&
 		v.images[id] == nil && v.svgs[id] == nil
 }
 
-func (v *View) isPureRetainedTextLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, tx *textNodeState) bool {
+func (v *View) isPureRetainedTextLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, tx *textNodeState) bool {
 	return tx != nil && tx.st != nil && tx.doc == nil && tx.src == nil && len(tx.spans) == 0 &&
 		!tx.selectable && !tx.hasSel &&
 		!vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
@@ -95,7 +95,7 @@ func (v *View) isPureRetainedTextLeaf(id NodeID, st *LayoutStyle, vis *VisualFac
 		v.draws[id] == nil && v.isPureRetainedLeafBase(id, st, vis, hdr)
 }
 
-func (v *View) isPureRetainedDrawLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, ds *drawNodeState) bool {
+func (v *View) isPureRetainedDrawLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, ds *drawNodeState) bool {
 	if ds == nil || (ds.fn == nil && ds.overFn == nil) || hdr.Kind != nodeBox {
 		return false
 	}
@@ -148,7 +148,7 @@ func (v *View) commitLeafRetainedSeg(seg *retainedSeg, absX, absY float32, emitL
 	}
 }
 
-func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn bool) bool {
+func (v *View) emitDrawLeafSegment(id NodeID, hdr *nodeHeader, box *layoutBox, vis *visualFacet, ds *drawNodeState, emitDamage, devOn bool) bool {
 	startXFs, startClips := v.enc.TransformCount(), v.enc.ClipCount()
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 	v.emitBoxShadows(id, hdr, vis, rect, false)
@@ -172,7 +172,7 @@ func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, box *LayoutBox, v
 	return true
 }
 
-func (v *View) emitTextLeafSegment(id NodeID, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, tx *textNodeState, col [4]float32, hasClip bool, clip geom.RectF, inDynScale, emitDamage, devOn bool) {
+func (v *View) emitTextLeafSegment(id NodeID, box *layoutBox, st *layoutStyle, vis *visualFacet, tx *textNodeState, col [4]float32, hasClip bool, clip geom.RectF, inDynScale, emitDamage, devOn bool) {
 	var insets Edge
 	if st.Pad != (Edge{}) || vis.HasBorder {
 		insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
@@ -230,7 +230,7 @@ func (v *View) emitDocBandSegment(id NodeID, dl *text.DocLayout, bc *docBandCach
 	bc.valid, bc.devOn = true, devOn
 }
 
-func (v *View) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *LayoutBox, ss *scopeSlot, scCtx *segEmitCtx, effZ int32, emitDamage bool) (skipped, retained bool) {
+func (v *View) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *layoutBox, ss *scopeSlot, scCtx *segEmitCtx, effZ int32, emitDamage bool) (skipped, retained bool) {
 	startScopes, startOrder, svgStart := v.childScopeCounter, len(ws.txn.Order), v.svgEmitCount
 	startXFs, startClips := v.enc.TransformCount(), v.enc.ClipCount()
 	v.enc.ResetOpenSegmentBase()
@@ -539,7 +539,7 @@ func appendDocParaLocalDamage(dst []geom.RectF, ox, oy, width float32, bc *docBa
 
 // tryEmitRetainedLeaf is called by emitSubtreeZ to reuse a clean retained segment in O(1)
 // or re-encode a dirty retained segment directly into the store-backed SceneTxn.
-func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *NodeHeader, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, effZ int32, exiting, hasClip bool, clip geom.RectF) (handled, skipped bool) {
+func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *nodeHeader, box *layoutBox, st *layoutStyle, vis *visualFacet, effZ int32, exiting, hasClip bool, clip geom.RectF) (handled, skipped bool) {
 	if ws.inPlaceOnly {
 		// Inside a scope leaf re-emit during seed-only mode: nested scopes/retained leaves
 		// cannot split order cleanly without a root walk; bump childScopeCounter to force fallback.

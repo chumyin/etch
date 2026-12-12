@@ -352,7 +352,7 @@ const (
 
 type focusSeg struct {
 	nodeID     NodeID
-	childScope ScopeID
+	childScope scopeID
 	tabIndex   int32
 }
 type focusBlock struct {
@@ -368,7 +368,7 @@ type focusScope struct {
 	blocks           []focusBlock
 	traps            []focusTrapSpan
 	count0, countPos int32
-	parent           ScopeID
+	parent           scopeID
 	parentSegIdx     uint32
 	dirty, built     bool
 }
@@ -383,7 +383,7 @@ type focusPosEntry struct {
 }
 type focusOrderIndex struct {
 	scopes                   []focusScope
-	dirtyScopes              []ScopeID
+	dirtyScopes              []scopeID
 	walkStack                []focusWalkFrame
 	posCheckScratch          []focusSeg
 	posCache                 []focusPosEntry
@@ -402,14 +402,14 @@ func (f *focusOrderIndex) reset() {
 	f.dirtyScopes, f.walkStack, f.posCheckScratch, f.posCache = f.dirtyScopes[:0], f.walkStack[:0], f.posCheckScratch[:0], f.posCache[:0]
 	f.rootNode, f.posEpoch, f.cachedTrapRoot, f.lastPosIdx, f.initialized = 0, f.posEpoch+1, 0, -1, false
 }
-func (f *focusOrderIndex) ensureScope(scID ScopeID) {
+func (f *focusOrderIndex) ensureScope(scID scopeID) {
 	if int(scID) >= len(f.scopes) {
 		grown := make([]focusScope, max(int(scID)+1, len(f.scopes)*2))
 		copy(grown, f.scopes)
 		f.scopes = grown
 	}
 }
-func (f *focusOrderIndex) markScopeDirty(scID ScopeID) {
+func (f *focusOrderIndex) markScopeDirty(scID scopeID) {
 	if scID == 0 {
 		return
 	}
@@ -419,7 +419,7 @@ func (f *focusOrderIndex) markScopeDirty(scID ScopeID) {
 		f.dirtyScopes = append(f.dirtyScopes, scID)
 	}
 }
-func (v *View) focusScopeForNode(id NodeID) ScopeID {
+func (v *View) focusScopeForNode(id NodeID) scopeID {
 	if id == 0 || !v.nodeAlive(id) {
 		return 0
 	}
@@ -510,7 +510,7 @@ func sameScopePosSegs(sc *focusScope, prev []focusSeg) bool {
 	return k == len(prev)
 }
 
-func (f *focusOrderIndex) rebuildScope(v *View, scID ScopeID) {
+func (f *focusOrderIndex) rebuildScope(v *View, scID scopeID) {
 	if scID == 0 || int(scID) >= len(v.scopes) {
 		return
 	}
@@ -680,7 +680,7 @@ func (f *focusOrderIndex) scopeSegRangeCounts(sc *focusScope, segStart, segEnd u
 	return c0, cPos
 }
 
-func (f *focusOrderIndex) rank0InRange(v *View, focused NodeID, trapSc ScopeID, trapStart, trapEnd uint32) (int, bool) {
+func (f *focusOrderIndex) rank0InRange(v *View, focused NodeID, trapSc scopeID, trapStart, trapEnd uint32) (int, bool) {
 	curSc := v.focusScopeForNode(focused)
 	if curSc == 0 || int(curSc) >= len(f.scopes) || !f.scopes[curSc].built {
 		return 0, false
@@ -722,7 +722,7 @@ func (f *focusOrderIndex) rank0InRange(v *View, focused NodeID, trapSc ScopeID, 
 	return int(r0), true
 }
 
-func (f *focusOrderIndex) select0InRange(scID ScopeID, segStart, segEnd uint32, k0 int32) NodeID {
+func (f *focusOrderIndex) select0InRange(scID scopeID, segStart, segEnd uint32, k0 int32) NodeID {
 	for segStart < segEnd {
 		sc := &f.scopes[scID]
 		bEnd := (segEnd - 1) >> focusBlockShift
@@ -760,7 +760,7 @@ func (f *focusOrderIndex) select0InRange(scID ScopeID, segStart, segEnd uint32, 
 	return 0
 }
 
-func (f *focusOrderIndex) collectPosRange(scID ScopeID, segStart, segEnd uint32) {
+func (f *focusOrderIndex) collectPosRange(scID scopeID, segStart, segEnd uint32) {
 	if segStart >= segEnd {
 		return
 	}
@@ -791,7 +791,7 @@ func (f *focusOrderIndex) collectPosRange(scID ScopeID, segStart, segEnd uint32)
 		}
 	}
 }
-func (f *focusOrderIndex) ensurePosCache(trapRoot NodeID, trapSc ScopeID, trapStart, trapEnd uint32) {
+func (f *focusOrderIndex) ensurePosCache(trapRoot NodeID, trapSc scopeID, trapStart, trapEnd uint32) {
 	if f.cachedPosEpoch == f.posEpoch && f.cachedTrapRoot == trapRoot {
 		return
 	}
@@ -821,7 +821,7 @@ func (f *focusOrderIndex) nextFocusNode(v *View, trapRoot, focused NodeID, rever
 		return 0
 	}
 
-	var trapSc ScopeID
+	var trapSc scopeID
 	var trapStart, trapEnd uint32
 	if owned := v.hdr(trapRoot).OwnedScope; owned != 0 {
 		if int(owned) >= len(f.scopes) || !f.scopes[owned].built {

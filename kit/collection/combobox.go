@@ -577,11 +577,15 @@ func Combobox[T comparable](
 					Anchor:           anchor,
 					DismissOnOutside: true,
 					DismissOnEscape:  true,
-					OnDismiss: func() {
+					OnDismiss: func(r ui.DismissReason) {
 						if ctrl.open.Peek() {
 							ctrl.open.Set(false)
 							if o.OnDismiss != nil {
-								o.OnDismiss(focus.DismissOutside)
+								if r == ui.DismissEscape {
+									o.OnDismiss(focus.DismissEscape)
+								} else {
+									o.OnDismiss(focus.DismissOutside)
+								}
 							}
 						}
 					},

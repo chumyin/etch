@@ -112,10 +112,10 @@ func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 	if f1 == nil && f2 == nil {
 		return isClick
 	}
-	if f1 != nil && !ie.stopProp {
+	if f1 != nil {
 		f1(ie)
 	}
-	if f2 != nil && !ie.stopProp {
+	if f2 != nil {
 		f2(ie)
 	}
 	return true
@@ -466,22 +466,25 @@ func (v *View) dispatchWindowShortcut(ev input.SurfaceEvent) bool {
 	if len(v.shortcuts) == 0 || ev.Key == input.KeyUnknown || v.isShortcutCaptureActive() {
 		return false
 	}
-	if v.FocusTakesText() && ev.Mods&(input.ModSuper|input.ModCtrl) == 0 {
-		return false
-	}
+	takesText := v.FocusTakesText()
 	topModal := v.topModalPortal()
 	for i := len(v.shortcuts) - 1; i >= 0; i-- {
 		s := v.shortcuts[i]
 		if s == nil || !s.active || s.fn == nil || s.key != ev.Key || s.mods != ev.Mods {
 			continue
 		}
+		if takesText && !s.opts.AllowInTextInput {
+			continue
+		}
 		if s.node != 0 {
 			if !v.nodeAlive(s.node) || !v.isNodeVisibleInTree(s.node) || v.isNodeDisabled(s.node) {
 				continue
 			}
-			if topModal != nil && !v.isDescendantOrEqual(s.node, topModal.node) && !v.isInModalExemptPortal(s.node) {
+			if topModal != nil && !s.opts.ModalExempt && !v.isDescendantOrEqual(s.node, topModal.node) && !v.isInModalExemptPortal(s.node) {
 				continue
 			}
+		} else if topModal != nil && !s.opts.ModalExempt {
+			continue
 		}
 		s.fn()
 		return true

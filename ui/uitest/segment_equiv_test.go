@@ -74,7 +74,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 
 	checkEquiv := func(name string, maxFrac float64) {
 		t.Helper()
-		drs := uibridge.Surface(tvInc.View).WorkScene().DirtyRects
+		drs := uibridge.Surface(tvInc.View()).WorkScene().DirtyRects
 		if len(drs) == 0 {
 			t.Fatalf("%s: expected partial DirtyRects, got 0 (full redraw)", name)
 		}
@@ -93,14 +93,14 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 		if frac := (u.W * u.H) / (640.0 * 480.0); frac > maxFrac {
 			t.Fatalf("%s: partial dirty area frac=%.3f > %.3f (%+v)", name, frac, maxFrac, u)
 		}
-		got := tvInc.Snapshot()
+		got := tvInc.Screenshot()
 		tvRef, err := uitest.NewTestView(app, uitest.TestViewOptions{Width: 640, Height: 480, Scale: 1, Backend: "metal", DisableTasks: true})
 		if err != nil {
 			t.Fatalf("NewTestView ref: %v", err)
 		}
 		defer tvRef.Close()
 		tvRef.Settle()
-		want := tvRef.Snapshot()
+		want := tvRef.Screenshot()
 		diffs, maxDelta, fx, fy := uitest.CompareGolden(got, want, uitest.GoldenOptions{})
 		if diffs > 0 {
 			t.Fatalf("%s: incremental Segment pixels differ from fresh rebuild: diffs=%d maxDelta=%d at (%d,%d)", name, diffs, maxDelta, fx, fy)

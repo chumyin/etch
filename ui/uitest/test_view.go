@@ -35,7 +35,7 @@ type TestViewOptions struct {
 type Harness struct {
 	surface  *rt.Surface
 	renderer gpu.Renderer
-	View     *ui.View
+	view     *ui.View
 
 	resources         gpu.Resources
 	rdg               gpu.RDGCompiler
@@ -65,11 +65,27 @@ type Harness struct {
 
 // TestView pairs a ui.View with a deterministic virtual-clock Harness.
 type TestView struct {
-	View    *ui.View
-	Harness *Harness
+	view    *ui.View
+	harness *Harness
 	backend string
 	rootFn  func(*ui.Ctx)
 	opts    TestViewOptions
+}
+
+// View returns the underlying *ui.View driven by tv.
+func (tv *TestView) View() *ui.View {
+	if tv == nil {
+		return nil
+	}
+	return tv.view
+}
+
+// Harness returns the underlying virtual-clock *Harness backing tv.
+func (tv *TestView) Harness() *Harness {
+	if tv == nil {
+		return nil
+	}
+	return tv.harness
 }
 
 // NewTestView constructs an isolated virtual-clock L2 TestView backed by
@@ -149,23 +165,31 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 		DisableTasks:     opts.DisableTasks,
 	}
 	v := uibridge.NewView(surf, root, &vOpts).(*ui.View)
-	harness.View = v
+	harness.view = v
 	if !opts.DisableDiagnostics {
 		v.Dev().SetDiagnostics(true)
 	}
 	return &TestView{
-		View:    v,
-		Harness: harness,
+		view:    v,
+		harness: harness,
 		backend: backend,
 		rootFn:  root,
 		opts:    opts,
 	}, nil
 }
 
+// View returns the *ui.View owned by h.
+func (h *Harness) View() *ui.View {
+	if h == nil {
+		return nil
+	}
+	return h.view
+}
+
 // StepFrame advances the virtual clock by dt, runs L2/L1 frame stepping, and
 // renders to the offscreen gpu.Renderer when dirty or on initial frame.
 func (h *Harness) StepFrame(dt time.Duration) bool {
-	if h == nil || h.View == nil || h.surface == nil {
+	if h == nil || h.view == nil || h.surface == nil {
 		return false
 	}
 	if dt < 0 {
@@ -173,7 +197,7 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 	}
 	h.pending.Store(false)
 	h.now += dt
-	rendered, _ := h.View.StepFrame(dt, h.now)
+	rendered, _ := h.view.StepFrame(dt, h.now)
 	ann, alt := h.surface.TakeNotices()
 	h.announces = append(h.announces, ann...)
 	h.alerts = append(h.alerts, alt...)
@@ -284,14 +308,14 @@ func (h *Harness) Resize(w, height int, scale float64) {
 
 // SendEvent dispatches a synthesized Event synchronously to the View.
 func (h *Harness) SendEvent(ev Event) EventOutcome {
-	if h == nil || h.View == nil {
+	if h == nil || h.view == nil {
 		return OutcomeIgnored
 	}
 	osEv := toOSSurfaceEvent(ev)
 	if osEv.Timestamp == 0 {
 		osEv.Timestamp = h.now
 	}
-	out := uibridge.DispatchEvent(h.View, osEv)
+	out := uibridge.DispatchEvent(h.view, osEv)
 	h.syncCursorAfterEvent(osEv)
 	return EventOutcome(out)
 }
@@ -339,14 +363,14 @@ func (h *Harness) Readback() (w, height int, rgba []byte) {
 
 // SetAccessibility enables or disables accessibility emission on the surface.
 func (h *Harness) SetAccessibility(on bool) {
-	if h == nil || h.View == nil {
+	if h == nil || h.view == nil {
 		return
 	}
 	kind := osinput.AccessibilityOff
 	if on {
 		kind = osinput.AccessibilityOn
 	}
-	uibridge.DispatchEvent(h.View, osinput.SurfaceEvent{Kind: kind, Timestamp: h.now})
+	uibridge.DispatchEvent(h.view, osinput.SurfaceEvent{Kind: kind, Timestamp: h.now})
 	h.pending.Store(true)
 }
 
@@ -432,7 +456,7 @@ func (h *Harness) FramePending() bool {
 	if h == nil {
 		return false
 	}
-	return h.pending.Load() || (h.View != nil && h.View.ActiveTasks() > 0)
+	return h.pending.Load() || (h.view != nil && h.view.ActiveTasks() > 0)
 }
 
 // Close destroys the offscreen renderer.
@@ -443,12 +467,12 @@ func (h *Harness) Close() {
 	}
 }
 
-func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.Harness.StepFrame(dt) }
+func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.harness.StepFrame(dt) }
 
 // Settle steps frames until idle or maxFrames (default 60) is reached, returning
 // the number of frames stepped.
 func (tv *TestView) Settle(maxFrames ...int) int {
-	if tv == nil || tv.Harness == nil {
+	if tv == nil || tv.harness == nil {
 		return 0
 	}
 	limit := 60
@@ -466,34 +490,34 @@ func (tv *TestView) Settle(maxFrames ...int) int {
 }
 
 func (tv *TestView) Advance(dt time.Duration) time.Duration {
-	return tv.Harness.Advance(dt)
+	return tv.harness.Advance(dt)
 }
-func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, scale) }
+func (tv *TestView) Resize(w, h int, scale float64) { tv.harness.Resize(w, h, scale) }
 func (tv *TestView) SendEvent(ev Event) EventOutcome {
-	return tv.Harness.SendEvent(ev)
+	return tv.harness.SendEvent(ev)
 }
-func (tv *TestView) Readback() (w, h int, rgba []byte) { return tv.Harness.Readback() }
+func (tv *TestView) Readback() (w, h int, rgba []byte) { return tv.harness.Readback() }
 
 func (tv *TestView) Close() {
 	if tv == nil {
 		return
 	}
-	if tv.View != nil {
-		tv.View.Detach()
+	if tv.view != nil {
+		tv.view.Detach()
 	}
-	if tv.Harness != nil {
-		tv.Harness.Close()
+	if tv.harness != nil {
+		tv.harness.Close()
 	}
 }
 
 // AuditParity renders a fresh full rebuild from scratch at current state and compares
-// pixel output against tv's incremental state.
-func (tv *TestView) AuditParity(maxDelta int) error {
+// pixel output against tv's incremental state, allowing per-channel deltas up to maxDelta.
+func (tv *TestView) AuditParity(maxDelta float64) error {
 	w, hPx, got := tv.Readback()
 	if w <= 0 || hPx <= 0 || len(got) == 0 {
-		return tv.View.Dev().AuditParity(float64(maxDelta))
+		return tv.view.Dev().AuditParity(maxDelta)
 	}
-	sc := float64(tv.Harness.surface.Scale())
+	sc := float64(tv.harness.surface.Scale())
 	if sc <= 0 {
 		sc = 1
 	}
@@ -514,10 +538,11 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 		return err
 	}
 	defer fresh.Close()
-	fresh.Harness.surface.SetEnv(tv.Harness.surface.Env(), osinput.EnvAll)
+	fresh.harness.surface.SetEnv(tv.harness.surface.Env(), osinput.EnvAll)
 	fresh.StepFrame(0)
 	_, _, want := fresh.Readback()
-	return comparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
+	tol := int(math.Max(math.Round(maxDelta), 0))
+	return comparePixels("ui-incremental-vs-full", got, want, w, hPx, tol)
 }
 
 func comparePixels(label string, got, want []byte, w, h, maxDelta int) error {

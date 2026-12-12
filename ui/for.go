@@ -284,7 +284,7 @@ func (v *View) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizonta
 	}
 	_, crossIdx := axisIndices(horizontal)
 	crossSz := axisSizeStyle(pst, crossIdx)
-	hugCross := crossSz.Kind == SizeAuto || crossSz.Kind == SizeHug
+	hugCross := crossSz.Kind() == SizeAuto || crossSz.Kind() == SizeHug
 	switch pst.CrossAlign {
 	case AlignStart:
 	case AlignStretch, AlignCenter, AlignEnd:
@@ -327,8 +327,8 @@ func (v *View) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) 
 		pad = [2]float32{ins.Left + ins.Right, ins.Top + ins.Bottom}
 		if r := v.box(scrollNode).Rect; r[2+mainIdx] > 0 {
 			vpMain = max(r[2+mainIdx]-pad[mainIdx], 1)
-		} else if stMain := axisSizeStyle(v.sty(scrollNode), mainIdx); stMain.Kind == SizeFixed && stMain.Val > 0 {
-			vpMain = max(stMain.Val-pad[mainIdx], 1)
+		} else if stMain := axisSizeStyle(v.sty(scrollNode), mainIdx); stMain.Kind() == SizeFixed && stMain.Value() > 0 {
+			vpMain = max(stMain.Value()-pad[mainIdx], 1)
 		}
 	}
 	var vp [2]float32
@@ -348,13 +348,13 @@ func (v *View) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) 
 		pins := v.nodeContentInsets(parentNode, false)
 		ppad := [2]float32{pins.Left + pins.Right, pins.Top + pins.Bottom}
 		crossAvail = max(pr[2+crossIdx]-ppad[crossIdx], 0)
-	} else if stCross := axisSizeStyle(pst, crossIdx); stCross.Kind == SizeFixed && stCross.Val > 0 {
-		crossAvail = stCross.Val
+	} else if stCross := axisSizeStyle(pst, crossIdx); stCross.Kind() == SizeFixed && stCross.Value() > 0 {
+		crossAvail = stCross.Value()
 	} else if scrollNode != 0 {
 		if sr := v.box(scrollNode).Rect; sr[2+crossIdx] > 0 {
 			crossAvail = max(sr[2+crossIdx]-pad[crossIdx], 0)
-		} else if scCross := axisSizeStyle(v.sty(scrollNode), crossIdx); scCross.Kind == SizeFixed && scCross.Val > 0 {
-			crossAvail = max(scCross.Val-pad[crossIdx], 0)
+		} else if scCross := axisSizeStyle(v.sty(scrollNode), crossIdx); scCross.Kind() == SizeFixed && scCross.Value() > 0 {
+			crossAvail = max(scCross.Value()-pad[crossIdx], 0)
 		}
 	}
 	if crossAvail <= 0 && vp[crossIdx] > 0 {
@@ -369,13 +369,13 @@ func (v *View) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) 
 func (v *View) probeForItemExtent(scopeNode NodeID, horizontal bool, crossAvail float32, rtl bool) (ext float32, cross Size) {
 	mainIdx, crossIdx := axisIndices(horizontal)
 	mainAxis, crossAxis := v.effectiveAxis(scopeNode, mainIdx), v.effectiveAxis(scopeNode, crossIdx)
-	if mainAxis.Kind == SizeFixed && mainAxis.Val > 0 {
-		return mainAxis.Val, crossAxis
+	if mainAxis.Kind() == SizeFixed && mainAxis.Value() > 0 {
+		return mainAxis.Value(), crossAxis
 	}
-	if crossAxis.Kind == SizeFixed && crossAxis.Val > 0 {
-		crossAvail = crossAxis.Val
+	if crossAxis.Kind() == SizeFixed && crossAxis.Value() > 0 {
+		crossAvail = crossAxis.Value()
 	}
-	fillCross := crossAxis.Kind == SizeFill
+	fillCross := crossAxis.Kind() == SizeFill
 	availW, availH := axisSplit(horizontal, 1e6, crossAvail)
 	mw, mh, _ := v.measureNode(scopeNode, availW, availH, !horizontal && fillCross, horizontal && fillCross, rtl)
 	ext, _ = axisSplit(horizontal, mw, mh)
@@ -394,7 +394,7 @@ func (v *View) activeForListAt(parentNode, ch NodeID) *forList {
 	return ss.forList
 }
 
-func (v *View) realizeDeferredForScope(scID ScopeID) {
+func (v *View) realizeDeferredForScope(scID scopeID) {
 	if v == nil || scID == 0 || int(scID) >= len(v.scopes) {
 		return
 	}
@@ -456,8 +456,8 @@ func (v *View) deferCrossExtent(ch NodeID, horizontal bool, availCross float32, 
 	if !hugCross && availCross > 0 {
 		return availCross
 	}
-	if deferCross.Kind == SizeFixed && deferCross.Val > 0 {
-		return deferCross.Val
+	if deferCross.Kind() == SizeFixed && deferCross.Value() > 0 {
+		return deferCross.Value()
 	}
 	if r := v.box(ch).Rect; r[2] > 0 || r[3] > 0 {
 		_, crossIdx := axisIndices(horizontal)
@@ -813,7 +813,7 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 				fl.extents[i], fl.measured[i] = 0, false
 			}
 			if !shouldVirtKnown && i < probeNeed {
-				pe, pc := ss.forExt, Size{}
+				pe, pc := ss.forExt, Auto
 				if !ss.forMeasured || pe <= 0 {
 					pe, pc = v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
 				}

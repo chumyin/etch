@@ -25,13 +25,13 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	hasInsets := st.Pad != (Edge{}) || v.vis(id).HasBorder
 	hasLimits := hasSizeLimits(st)
 	if hdr.FirstChild == 0 && !hasInsets && !hasLimits && !st.HasCustom && hdr.Kind != nodeText && hdr.Kind != nodeScope {
-		if forceW || st.W.Kind != SizeFill {
+		if forceW || st.W.Kind() != SizeFill {
 			w = resolveFixedSize(st.W, availW, forceW)
 		}
-		if forceH || st.H.Kind != SizeFill {
+		if forceH || st.H.Kind() != SizeFill {
 			h = resolveFixedSize(st.H, availH, forceH)
 		}
-		return w, h, 0, !forceW && st.W.Kind != SizePercent && st.W.Kind != SizeFill, !forceH && st.H.Kind != SizePercent && st.H.Kind != SizeFill
+		return w, h, 0, !forceW && st.W.Kind() != SizePercent && st.W.Kind() != SizeFill, !forceH && st.H.Kind() != SizePercent && st.H.Kind() != SizeFill
 	}
 
 	rtl := v.resolveRTL(id, parentRTL)
@@ -66,19 +66,19 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	maxW, maxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
 	var hasPctLimitW, hasPctLimitH bool
 	if hasLimits {
-		hasPctLimitW = st.MinW.Kind == SizePercent || st.MaxW.Kind == SizePercent
-		hasPctLimitH = st.MinH.Kind == SizePercent || st.MaxH.Kind == SizePercent
+		hasPctLimitW = st.MinW.Kind() == SizePercent || st.MaxW.Kind() == SizePercent
+		hasPctLimitH = st.MinH.Kind() == SizePercent || st.MaxH.Kind() == SizePercent
 		minW, maxW, minH, maxH, aspect = v.sizeLimits(id, availW, availH)
 	}
 
 	szW, szH := st.W, st.H
-	indepW = !forceW && szW.Kind != SizePercent && szW.Kind != SizeFill && !hasPctLimitW
-	indepH = !forceH && szH.Kind != SizePercent && szH.Kind != SizeFill && !hasPctLimitH
+	indepW = !forceW && szW.Kind() != SizePercent && szW.Kind() != SizeFill && !hasPctLimitW
+	indepH = !forceH && szH.Kind() != SizePercent && szH.Kind() != SizeFill && !hasPctLimitH
 	fitW := false
 
 	if hdr.Kind == nodeText {
-		wFixed := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent
-		hFixed := forceH || szH.Kind == SizeFixed || szH.Kind == SizePercent
+		wFixed := forceW || szW.Kind() == SizeFixed || szW.Kind() == SizePercent
+		hFixed := forceH || szH.Kind() == SizeFixed || szH.Kind() == SizePercent
 		textAvailW := max(availW, 0)
 		if wFixed {
 			textAvailW = min(max(resolveFixedSize(szW, availW, forceW), minW), maxW)
@@ -113,8 +113,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		return w, h, baseline, indepW, indepH
 	}
 
-	wKnown := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent
-	hKnown := forceH || szH.Kind == SizeFixed || szH.Kind == SizePercent
+	wKnown := forceW || szW.Kind() == SizeFixed || szW.Kind() == SizePercent
+	hKnown := forceH || szH.Kind() == SizeFixed || szH.Kind() == SizePercent
 	w, h = -1, -1
 	if wKnown {
 		w = min(max(resolveFixedSize(szW, availW, forceW), minW), maxW)
@@ -142,8 +142,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	var cwSum, chSum, cwMax, chMax float32
 	firstBase := float32(-1)
 	cnt := 0
-	wFixedOwn := szW.Kind == SizeFixed && !forceW && !hasPctLimitW
-	hFixedOwn := szH.Kind == SizeFixed && !forceH && !hasPctLimitH
+	wFixedOwn := szW.Kind() == SizeFixed && !forceW && !hasPctLimitW
+	hFixedOwn := szH.Kind() == SizeFixed && !forceH && !hasPctLimitH
 
 	switch hdr.Kind {
 	case nodeWrap:
@@ -158,12 +158,12 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
-			if cst := v.sty(ch); cst.W.Kind == SizeFill && innerAvailW < 1e8 {
+			if cst := v.sty(ch); cst.W.Kind() == SizeFill && innerAvailW < 1e8 {
 				cMinW, cMaxW := float32(0), float32(math.MaxFloat32)
 				if hasSizeLimits(cst) {
 					cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerAvailW, innerAvailH)
 				}
-				items = append(items, wrapMItem{id: ch, w: min(max(0, cMinW), cMaxW), flexW: max(cst.W.Val, 1), maxW: cMaxW})
+				items = append(items, wrapMItem{id: ch, w: min(max(0, cMinW), cMaxW), flexW: max(cst.W.Value(), 1), maxW: cMaxW})
 				allIndepW, allIndepH = false, false
 			} else {
 				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -253,7 +253,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 					continue
 				}
-				if v.effectiveAxis(ch, axis).Kind == SizeFill {
+				if v.effectiveAxis(ch, axis).Kind() == SizeFill {
 					hasFlexMain = true
 					break
 				}
@@ -276,8 +276,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 				}
 				cnt++
 				ma := v.effectiveAxis(ch, axis)
-				if ma.Kind == SizeFill {
-					flexWeightSum += max(ma.Val, 0)
+				if ma.Kind() == SizeFill {
+					flexWeightSum += max(ma.Value(), 0)
 					continue
 				}
 				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -304,12 +304,12 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 					continue
 				}
 				ma := v.effectiveAxis(ch, axis)
-				if ma.Kind != SizeFill {
+				if ma.Kind() != SizeFill {
 					continue
 				}
 				share := float32(0)
 				if flexWeightSum > 0 && availMain < 1e8 {
-					share = remMain * (max(ma.Val, 0) / flexWeightSum)
+					share = remMain * (max(ma.Value(), 0) / flexWeightSum)
 				}
 				if hasSizeLimits(v.sty(ch)) {
 					cMinW, cMaxW, cMinH, cMaxH, _ := v.sizeLimits(ch, innerAvailW, innerAvailH)
@@ -436,8 +436,8 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	}
 
 	if hdr.Kind == nodeText {
-		if szW := v.sty(id).W; szW.Kind == SizeFixed {
-			fw := min(max(szW.Val, cMinW), cMaxW)
+		if szW := v.sty(id).W; szW.Kind() == SizeFixed {
+			fw := min(max(szW.Value(), cMinW), cMaxW)
 			return fw, fw
 		}
 		if tx := v.nodeText(id); tx != nil && v.textSys != nil {

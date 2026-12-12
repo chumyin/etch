@@ -34,7 +34,7 @@ type MockFlyout struct {
 // flyout host bridge so external tests can verify OS flyout menus.
 func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 	host := &MockFlyoutHost{}
-	surf := tv.Harness.surface
+	surf := tv.harness.surface
 	env := surf.Env()
 	surf.AttachFlyoutHost(env, func(spec rt.FlyoutSpec, child *rt.Surface) rt.Flyout {
 		var parent *MockFlyout
@@ -44,7 +44,7 @@ func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 		f := &MockFlyout{
 			Spec: ui.FlyoutSpec{
 				Anchor:    geom.RectF{X: spec.Anchor[0], Y: spec.Anchor[1], W: spec.Anchor[2], H: spec.Anchor[3]},
-				Placement: spec.Placement,
+				Placement: ui.Placement(spec.Placement),
 				Gap:       spec.Gap,
 				Material:  spec.Material,
 				Radius:    float32(spec.Radius),

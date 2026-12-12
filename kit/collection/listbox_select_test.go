@@ -61,7 +61,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootBuilds != 1 {
@@ -69,7 +69,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	}
 
 	// Verify ARIA: RoleList, AccessMultiselectable, RoleListItem, AccessSelectable/Selected/Checked, PosInSet/SetSize.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
@@ -106,7 +106,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	}
 
 	// Single Listbox keyboard: ArrowDown skips disabled "Banana" -> lands on "Cherry", Enter selects & activates.
-	tv.View.Focus(itemKeys[0])
+	tv.View().Focus(itemKeys[0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
@@ -194,11 +194,11 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Verify RolePopUpButton & PopupListBox.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
@@ -214,7 +214,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	}
 
 	// Closed-trigger typeahead 'g' -> jumps straight to "Gamma".
-	tv.View.Focus(trigKey)
+	tv.View().Focus(trigKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyG, Text: "g", Timestamp: 50 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "Gamma" {
@@ -225,7 +225,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.Settle(30)
 
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	trigNode = nil
 	var listNode *uitest.AccessNode
 	for i := range tree.Nodes {
@@ -251,7 +251,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	if val.Peek() != "Delta" {
 		t.Fatalf("after ArrowDown+Enter val = %q, want Delta", val.Peek())
 	}
-	if fk, ok := tv.View.FocusedKey(); !ok || fk != trigKey {
+	if fk, ok := tv.View().FocusedKey(); !ok || fk != trigKey {
 		t.Fatalf("expected focus restored to trigger %d, got %d (ok=%v)", trigKey, fk, ok)
 	}
 
@@ -263,7 +263,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	if val.Peek() != "Delta" {
 		t.Fatalf("Escape changed value unexpectedly to %q", val.Peek())
 	}
-	if fk, ok := tv.View.FocusedKey(); !ok || fk != trigKey {
+	if fk, ok := tv.View().FocusedKey(); !ok || fk != trigKey {
 		t.Fatalf("expected focus restored to trigger after Escape, got %d (ok=%v)", fk, ok)
 	}
 	if len(changes) < 2 {
@@ -293,11 +293,11 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	isSelectOpen := func() bool {
-		tree, _ := tv.Harness.AccessTree()
+		tree, _ := tv.Harness().AccessTree()
 		if tree == nil {
 			return false
 		}

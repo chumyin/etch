@@ -167,6 +167,22 @@ func (h Handle) OnHover(fn func(entered bool)) Handle {
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
 	return h.setInteract(0, func(in *interactNodeState) { in.onKeyDown = chain1(in.onKeyDown, fn) })
 }
+
+// OnShortcut registers a subtree-scoped keyboard shortcut on h that fires when
+// focus is within h's subtree (bubbling via OnKeyDown) and key+mods match.
+// Multiple OnShortcut / OnKeyDown calls on the same Handle chain cleanly.
+func (h Handle) OnShortcut(key input.Key, mods input.Modifiers, fn func(*InputEvent)) Handle {
+	if !h.ok() || fn == nil || key == input.KeyUnknown {
+		return h
+	}
+	return h.OnKeyDown(func(ev *InputEvent) {
+		if ev != nil && ev.Key == key && ev.Mods == mods && (ev.v == nil || !ev.v.isNodeDisabled(ev.currentID)) {
+			ev.handled = true
+			fn(ev)
+		}
+	})
+}
+
 func (h Handle) OnOutsidePress(fn func(*InputEvent)) Handle {
 	if h.ok() && fn != nil {
 		v := h.c.v
@@ -180,12 +196,19 @@ func (h Handle) OnOutsidePress(fn func(*InputEvent)) Handle {
 	return h
 }
 
+// ShortcutOpts configures suppression rules for OnWindowShortcut.
+type ShortcutOpts struct {
+	AllowInTextInput bool
+	ModalExempt      bool
+}
+
 type shortcutEntry struct {
 	v      *View
 	key    input.Key
 	mods   input.Modifiers
 	fn     func()
 	node   NodeID
+	opts   ShortcutOpts
 	active bool
 }
 
@@ -196,17 +219,24 @@ func (s *shortcutEntry) Dispose() {
 	}
 }
 
-// OnShortcut registers a window-level keyboard shortcut tied to the enclosing scope's lifetime.
-func OnShortcut(c *Ctx, key input.Key, mods input.Modifiers, fn func()) {
+// OnWindowShortcut registers a modal- and text-input-aware window-level keyboard
+// shortcut tied to the enclosing scope's lifetime. It is automatically suppressed
+// when a modal portal is active above the registering scope (unless opts.ModalExempt)
+// or when a text input is focused (unless opts.AllowInTextInput).
+func OnWindowShortcut(c *Ctx, key input.Key, mods input.Modifiers, fn func(), opts ...ShortcutOpts) {
 	if c == nil || c.v == nil || key == input.KeyUnknown {
 		return
+	}
+	var o ShortcutOpts
+	if len(opts) > 0 {
+		o = opts[0]
 	}
 	ent := Use(c, func() *shortcutEntry {
 		e := &shortcutEntry{v: c.v, active: true}
 		c.v.shortcuts = append(c.v.shortcuts, e)
 		return e
 	})
-	ent.key, ent.mods, ent.fn, ent.node = key, mods, fn, c.curParent
+	ent.key, ent.mods, ent.fn, ent.node, ent.opts = key, mods, fn, c.curParent, o
 }
 func (h Handle) HitSlop(e Edge) Handle {
 	if h.ok() {

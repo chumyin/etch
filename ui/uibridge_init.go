@@ -8,6 +8,19 @@ import (
 	"github.com/ekesti/etch/internal/uibridge"
 )
 
+func unpackBridgeViewArgs(root, opts any) (fn func(*Ctx), o ViewOptions) {
+	fn, _ = root.(func(*Ctx))
+	switch v := opts.(type) {
+	case ViewOptions:
+		o = v
+	case *ViewOptions:
+		if v != nil {
+			o = *v
+		}
+	}
+	return fn, o
+}
+
 func init() {
 	uibridge.DispatchEvent = func(view any, ev osinput.SurfaceEvent) osinput.EventOutcome {
 		if v, ok := view.(*View); ok && v != nil {
@@ -15,37 +28,13 @@ func init() {
 		}
 		return osinput.OutcomeIgnored
 	}
-	uibridge.NewView = func(surf *rt.Surface, root any, opts any) any {
-		var rootFn func(*Ctx)
-		if fn, ok := root.(func(*Ctx)); ok {
-			rootFn = fn
-		}
-		var o ViewOptions
-		switch v := opts.(type) {
-		case ViewOptions:
-			o = v
-		case *ViewOptions:
-			if v != nil {
-				o = *v
-			}
-		}
-		return newView(surf, rootFn, o)
+	uibridge.NewView = func(surf *rt.Surface, root, opts any) any {
+		fn, o := unpackBridgeViewArgs(root, opts)
+		return newView(surf, fn, o)
 	}
-	uibridge.NewHeadlessView = func(r igpu.Renderer, w, h, scale float32, root any, opts any) any {
-		var rootFn func(*Ctx)
-		if fn, ok := root.(func(*Ctx)); ok {
-			rootFn = fn
-		}
-		var o ViewOptions
-		switch v := opts.(type) {
-		case ViewOptions:
-			o = v
-		case *ViewOptions:
-			if v != nil {
-				o = *v
-			}
-		}
-		return newHeadlessView(r, w, h, scale, rootFn, o)
+	uibridge.NewHeadlessView = func(r igpu.Renderer, w, h, scale float32, root, opts any) any {
+		fn, o := unpackBridgeViewArgs(root, opts)
+		return newHeadlessView(r, w, h, scale, fn, o)
 	}
 	uibridge.Surface = func(view any) *rt.Surface {
 		if v, ok := view.(*View); ok && v != nil {

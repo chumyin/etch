@@ -226,7 +226,7 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 		strokeW = 1.75
 	}
 	color := o.Color
-	if color.A <= 0 {
+	if color.Premul()[3] <= 0 {
 		color = ui.RGBA(1, 1, 1, 1)
 	}
 	col := color.Premul()
@@ -333,7 +333,7 @@ func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
 	}
 
 	tintColor := o.Tint
-	if tintColor.A <= 0 {
+	if tintColor.Premul()[3] <= 0 {
 		tintColor = ui.RGBA(1, 1, 1, 1)
 	}
 
@@ -370,7 +370,7 @@ func IconFromSVG(c *ui.Ctx, doc *svg.Doc, opts ...IconOpts) ui.Handle {
 		sz = 16
 	}
 	col := o.Color
-	if col.A <= 0 {
+	if col.Premul()[3] <= 0 {
 		col = ui.RGBA(1, 1, 1, 1)
 	}
 	return ui.SVG(c, doc, ui.SVGOpts{

@@ -139,7 +139,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 		t.Fatalf("expected DismissEscape, got %v", popDismiss)
 	}
 	trig := tv.MustFindByTestID(t, "pop-trig")
-	if fk, _ := tv.View.FocusedKey(); fk != trig.Key {
+	if fk, _ := tv.View().FocusedKey(); fk != trig.Key {
 		t.Fatalf("expected Popover Escape to restore focus to trigger %v, got %v", trig.Key, fk)
 	}
 }

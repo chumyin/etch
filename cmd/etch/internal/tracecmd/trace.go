@@ -197,7 +197,7 @@ func GenerateUITest(events []probe.TraceEvent, pkgName, funcName string) ([]byte
 			}
 		case input.PointerScroll:
 			if te.Event.Mods == 0 {
-				fmt.Fprintf(&body, "\ttv.Wheel(%s, %s, %s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y), fmtFloat(te.Event.DX), fmtFloat(te.Event.DY))
+				fmt.Fprintf(&body, "\ttv.Scroll(%s, %s, %s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y), fmtFloat(te.Event.DX), fmtFloat(te.Event.DY))
 				continue
 			}
 		case input.TextInput:

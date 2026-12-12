@@ -189,7 +189,7 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 }
 
 func resolvePixelColor(hex string, rgba [4]uint8) ui.Color {
-	if col, ok := ui.ParseHexColor(hex); ok {
+	if col, ok := ui.ParseHex(hex); ok {
 		return col
 	}
 	return ui.RGBA(

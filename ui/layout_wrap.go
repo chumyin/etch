@@ -30,8 +30,8 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 		if hasSizeLimits(cst) {
 			cMinW, cMaxW, cMinH, cMaxH, _ = v.sizeLimits(ch, innerW, innerH)
 		}
-		if !hugW && cst.W.Kind == SizeFill {
-			flexW, mainSz = max(cst.W.Val, 1), min(max(0, cMinW), cMaxW)
+		if !hugW && cst.W.Kind() == SizeFill {
+			flexW, mainSz = max(cst.W.Value(), 1), min(max(0, cMinW), cMaxW)
 		} else {
 			mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
 			mainSz, crossSz = min(max(mw, cMinW), cMaxW), min(max(mh, cMinH), cMaxH)
@@ -47,7 +47,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 	}
 
 	wrapLimit := innerW
-	if hugW && st.W.Kind != SizePercent {
+	if hugW && st.W.Kind() != SizePercent {
 		if _, mW, _, _, _ := v.sizeLimits(parent, innerW+insets.Left+insets.Right, innerH+insets.Top+insets.Bottom); mW < math.MaxFloat32 {
 			wrapLimit = max(mW-insets.Left-insets.Right, 0)
 		}

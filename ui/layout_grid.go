@@ -434,7 +434,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		maxColSpan = max(maxColSpan, int(it.colSpan))
 		if trCol := v.gridTrackScratch[trackBase+int(it.col)]; it.colSpan == 1 && trCol.kind != TrackKindFixed && (hugW || trCol.kind != TrackKindFr) {
 			minW, maxW := v.intrinsicWidths(it.id, innerH, rtl)
-			if szW := v.sty(it.id).W; szW.Kind == SizePercent && !hugW {
+			if szW := v.sty(it.id).W; szW.Kind() == SizePercent && !hugW {
 				pw := resolveAxis(szW, innerW, false)
 				minW, maxW = pw, pw
 			}
@@ -506,7 +506,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		if chSt.HasAlignSelf {
 			caH = chSt.AlignSelf
 		}
-		fillW := szW.Kind == SizeFill || (caH == AlignStretch && szW.Kind == SizeAuto)
+		fillW := szW.Kind() == SizeFill || (caH == AlignStretch && szW.Kind() == SizeAuto)
 
 		var cw, chSz, cBase float32
 		if measureOnly {
@@ -516,7 +516,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			if chSt.HasAlignSelf {
 				caV = chSt.AlignSelf
 			}
-			fillH := szH.Kind == SizeFill || (caV == AlignStretch && szH.Kind == SizeAuto)
+			fillH := szH.Kind() == SizeFill || (caV == AlignStretch && szH.Kind() == SizeAuto)
 			rowHAvail, forceRowH := innerH, false
 			if it.rowSpan == 1 && v.gridTrackScratch[rowTrackOff+int(it.row)].kind == TrackKindFixed {
 				rowHAvail = v.gridTrackScratch[rowTrackOff+int(it.row)].size
@@ -628,8 +628,8 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		axH = flipRTLAlign(axH, rtl)
 
 		szW, szH := v.effectiveAxis(it.id, 0), v.effectiveAxis(it.id, 1)
-		fillW := szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto)
-		fillH := szH.Kind == SizeFill || (axV == AlignStretch && szH.Kind == SizeAuto)
+		fillW := szW.Kind() == SizeFill || (axH == AlignStretch && szW.Kind() == SizeAuto)
+		fillH := szH.Kind() == SizeFill || (axV == AlignStretch && szH.Kind() == SizeAuto)
 		cr := v.box(it.id).Rect
 		if (fillH && cr[3] != spanH) || (fillW && cr[2] != spanW) {
 			v.layoutNodeAt(it.id, cellX, cellY, spanW, spanH, fillW, fillH, false, rtl)

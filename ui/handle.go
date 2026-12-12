@@ -145,24 +145,33 @@ func (h Handle) H(s Size) Handle {
 	}
 	return h
 }
-func (h Handle) Pad(e Edge) Handle {
+func (h Handle) setPad(e Edge, logical bool) Handle {
 	if h.ok() {
-		if st := h.c.v.sty(h.id); st.Pad != e {
+		st := h.c.v.sty(h.id)
+		hdr := h.c.v.hdr(h.id)
+		wasLogical := hdr.Flags&nodeFlagPadLogical != 0
+		if st.Pad != e || wasLogical != logical {
 			st.Pad = e
+			if logical {
+				hdr.Flags |= nodeFlagPadLogical
+			} else {
+				hdr.Flags &^= nodeFlagPadLogical
+			}
 			h.c.v.markLayoutFacetDirty(h.id)
 		}
 	}
 	return h
 }
-func (h Handle) PadAll(dp float32) Handle          { return h.Pad(PadAll(dp)) }
-func (h Handle) PadXY(x, y float32) Handle         { return h.Pad(PadXY(x, y)) }
-func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
-func (h Handle) PadLogical(e Edge) Handle          { return h.Pad(e) }
+func (h Handle) Pad(e Edge) Handle                  { return h.setPad(e, false) }
+func (h Handle) PadAll(dp float32) Handle           { return h.Pad(PadAll(dp)) }
+func (h Handle) PadXY(x, y float32) Handle          { return h.Pad(PadXY(x, y)) }
+func (h Handle) PadTRBL(t, r, b, l float32) Handle  { return h.Pad(PadTRBL(t, r, b, l)) }
+func (h Handle) PadLogical(e Edge) Handle           { return h.setPad(e, true) }
 func (h Handle) PadStart(dp float32) Handle {
 	if h.ok() {
 		e := h.c.v.sty(h.id).Pad
 		e.Left = dp
-		return h.Pad(e)
+		return h.setPad(e, true)
 	}
 	return h
 }
@@ -170,7 +179,7 @@ func (h Handle) PadEnd(dp float32) Handle {
 	if h.ok() {
 		e := h.c.v.sty(h.id).Pad
 		e.Right = dp
-		return h.Pad(e)
+		return h.setPad(e, true)
 	}
 	return h
 }
@@ -395,11 +404,16 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 }
 func (h Handle) Ellipsis() Handle {
 	return h.modText(func(tx *textNodeState) bool {
-		if tx.opts.MaxLines != 0 {
-			return false
+		changed := false
+		if tx.opts.Truncate != TruncateEnd {
+			tx.opts.Truncate = TruncateEnd
+			changed = true
 		}
-		tx.opts.MaxLines = 1
-		return true
+		if tx.opts.MaxLines == 0 {
+			tx.opts.MaxLines = 1
+			changed = true
+		}
+		return changed
 	})
 }
 func (h Handle) curText() *textNodeState {

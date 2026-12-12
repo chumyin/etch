@@ -17,9 +17,9 @@ type DevWarning struct {
 	Key        string  `json:"key"`
 	Message    string  `json:"message"`
 	Suggestion string  `json:"suggestion,omitempty"`
-	NodeID     NodeID  `json:"node_id,omitempty"`
-	ScopeID    ScopeID `json:"scope_id,omitempty"`
-	Callsite   string  `json:"callsite,omitempty"`
+	NodeID     NodeID `json:"node_id,omitempty"`
+	ScopeID    uint32 `json:"scope_id,omitempty"`
+	Callsite   string `json:"callsite,omitempty"`
 }
 
 // DevDiagnostics holds captured runtime warnings and build metrics.
@@ -123,7 +123,7 @@ func (v *View) devCallsiteSafe(id NodeID) string {
 	return loc
 }
 
-func (v *View) devRecordScopeRebuild(sc ScopeID) {
+func (v *View) devRecordScopeRebuild(sc scopeID) {
 	if v.dev == nil {
 		return
 	}
@@ -137,7 +137,7 @@ func (v *View) devRecordScopeRebuild(sc ScopeID) {
 	v.dev.mu.Lock()
 	if devActive {
 		if v.dev.scopeRebuildsMap == nil {
-			v.dev.scopeRebuildsMap = make(map[ScopeID]uint64, 16)
+			v.dev.scopeRebuildsMap = make(map[scopeID]uint64, 16)
 		}
 		v.dev.scopeRebuildsMap[sc]++
 	}
@@ -157,7 +157,7 @@ func (v *View) devRecordScopeRebuild(sc ScopeID) {
 		}
 		v.dev.scopeMetaMu.Lock()
 		if v.dev.scopeMeta == nil {
-			v.dev.scopeMeta = make(map[ScopeID]ctl.ScopeMeta, 16)
+			v.dev.scopeMeta = make(map[scopeID]ctl.ScopeMeta, 16)
 		}
 		v.dev.scopeMeta[sc] = meta
 		v.dev.scopeMetaMu.Unlock()
@@ -173,7 +173,7 @@ func (v *View) devRecordScopeRebuild(sc ScopeID) {
 	}
 }
 
-func (v *View) devSetScopeTrigger(sc ScopeID, trigger string) {
+func (v *View) devSetScopeTrigger(sc scopeID, trigger string) {
 	if v.dev == nil {
 		return
 	}
@@ -184,7 +184,7 @@ func (v *View) devSetScopeTrigger(sc ScopeID, trigger string) {
 	}
 	v.dev.mu.Lock()
 	if v.dev.scopeTriggers == nil {
-		v.dev.scopeTriggers = make(map[ScopeID]string, 16)
+		v.dev.scopeTriggers = make(map[scopeID]string, 16)
 	}
 	v.dev.scopeTriggers[sc] = trigger
 	v.dev.mu.Unlock()
@@ -225,7 +225,7 @@ func (v *View) deleteNodeCallsite(id NodeID) {
 	}
 }
 
-func (v *View) emitDevWarning(kind, severity, key, msg, suggestion string, nid NodeID, scID ScopeID, callsite string) {
+func (v *View) emitDevWarning(kind, severity, key, msg, suggestion string, nid NodeID, scID scopeID, callsite string) {
 	if v == nil || v.dev == nil {
 		return
 	}
@@ -242,7 +242,7 @@ func (v *View) emitDevWarning(kind, severity, key, msg, suggestion string, nid N
 			Message:    msg,
 			Suggestion: suggestion,
 			NodeID:     nid,
-			ScopeID:    scID,
+			ScopeID:    uint32(scID),
 			Callsite:   callsite,
 		})
 	}

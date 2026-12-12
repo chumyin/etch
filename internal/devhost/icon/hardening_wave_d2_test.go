@@ -30,14 +30,14 @@ func TestWaveD2_IconSharedCurveInterningAndStrokeCache(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	ws := uibridge.Surface(tv.View).WorkScene()
+	ws := uibridge.Surface(tv.View()).WorkScene()
 	if got := len(ws.CurveShapes); got != 2 {
 		t.Fatalf("expected 50 identical icons to intern into 1 shared CurveShapeGPU (+ sentinel 0 = len 2), got %d", got)
 	}
 	// Trigger a second emit with same custom StrokeWidth and confirm shape count stays deduplicated.
 	rev.Set(1)
 	tv.StepFrame(0)
-	if got := len(uibridge.Surface(tv.View).WorkScene().CurveShapes); got != 2 {
+	if got := len(uibridge.Surface(tv.View()).WorkScene().CurveShapes); got != 2 {
 		t.Fatalf("expected stable shared CurveShapes len 2 after re-emit, got %d", got)
 	}
 }

@@ -45,7 +45,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Track starts at X=20, W=200 -> X=120 is 50%, X=160 is 70%, X=300 clamps to 100%.
@@ -97,7 +97,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 
 	// Accessibility tree + AccessIncrement / AccessDecrement / AccessSetValue
 	tv.StepFrame(16 * time.Millisecond)
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	an, ok := findAccessByLabel(tree, "Volume")
 	if !ok || an.Role != input.RoleSlider || an.Min != 0 || an.Max != 100 || an.Now != 100 || an.Step != 5 ||
 		an.Value != "100%" || an.States&input.AccessHorizontal == 0 ||
@@ -147,14 +147,14 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if math.Abs(float64(frac-0.8)) > 1e-4 {
 		t.Fatalf("inverted Fraction for 20/100 = %.4f, want 0.8", frac)
 	}
 
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	an, ok := findAccessByLabel(tree, "Fader")
 	if !ok || an.States&input.AccessVertical == 0 {
 		t.Fatalf("expected AccessVertical on vertical slider, got ok=%v %+v", ok, an)
@@ -207,7 +207,7 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// Click at X=60 (30% -> 30): closer to Low(20) than High(80), so Low jumps to 30
@@ -250,7 +250,7 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Verify independent RoleSlider nodes in AccessTree
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	lowNode, okL := findAccessByLabel(tree, "Price minimum")
 	highNode, okH := findAccessByLabel(tree, "Price maximum")
 	if !okL || !okH || lowNode.Role != input.RoleSlider || highNode.Role != input.RoleSlider ||

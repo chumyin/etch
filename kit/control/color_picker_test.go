@@ -39,11 +39,13 @@ func TestColorPickerHSVHelpers(t *testing.T) {
 		if gotHex := control.FormatHexRGBA(tc.col); gotHex != tc.hex {
 			t.Fatalf("%s: FormatHexRGBA = %q, want %q", tc.name, gotHex, tc.hex)
 		}
-		rt := control.HSVToRGB(h, s, v, tc.col.A)
-		if math.Abs(float64(rt.R-tc.col.R)) > 1e-3 ||
-			math.Abs(float64(rt.G-tc.col.G)) > 1e-3 ||
-			math.Abs(float64(rt.B-tc.col.B)) > 1e-3 ||
-			math.Abs(float64(rt.A-tc.col.A)) > 1e-3 {
+		tp := tc.col.Premul()
+		rt := control.HSVToRGB(h, s, v, tp[3])
+		rp := rt.Premul()
+		if math.Abs(float64(rp[0]-tp[0])) > 1e-3 ||
+			math.Abs(float64(rp[1]-tp[1])) > 1e-3 ||
+			math.Abs(float64(rp[2]-tp[2])) > 1e-3 ||
+			math.Abs(float64(rp[3]-tp[3])) > 1e-3 {
 			t.Fatalf("%s: HSVToRGB round-trip = %+v, want %+v", tc.name, rt, tc.col)
 		}
 	}
@@ -88,7 +90,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootBuilds != 1 {
@@ -187,7 +189,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	}
 
 	// 7. Accessibility tree has Root, HueBar, and AlphaBar sliders.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if an, ok := findAccessByLabel(tree, "Accent"); !ok || an.TestID != "accent-picker" {
 		t.Fatalf("missing ColorPicker root AccessNode: ok=%v %+v", ok, an)
 	}
@@ -212,7 +214,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	// 9. Re-enable and test keyboard + AccessAction stepping + incremental pixel parity.
 	disabled.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
-	tree, _ = tv.Harness.AccessTree()
+	tree, _ = tv.Harness().AccessTree()
 	hueAn, _ := findAccessByLabel(tree, "Accent hue")
 	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: hueAn.ID, Action: input.AccessIncrement})
 	tv.StepFrame(16 * time.Millisecond)
@@ -251,13 +253,13 @@ func TestColorPickerWithoutAlpha(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if partsOut.AlphaBar.Key() != 0 {
 		t.Fatalf("expected zero AlphaBar handle when ShowAlpha=false, got %v", partsOut.AlphaBar.Key())
 	}
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if _, ok := findAccessByLabel(tree, "Solid alpha"); ok {
 		t.Fatal("unexpected AlphaBar AccessNode when ShowAlpha=false")
 	}

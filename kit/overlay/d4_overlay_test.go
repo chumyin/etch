@@ -165,7 +165,7 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 	dlgOpen.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 	field := tv.MustFindByTestID(t, "dlg-field")
-	if fk, _ := tv.View.FocusedKey(); fk != field.Key {
+	if fk, _ := tv.View().FocusedKey(); fk != field.Key {
 		t.Fatalf("InitialFocus failed: focused=%v, want %v", fk, field.Key)
 	}
 

@@ -44,7 +44,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	if rootKey == 0 {
@@ -65,7 +65,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	assertNear32(t, "MaxOffset", lastVBar.MaxOffset, 800, 0.5)
 
 	// Verify RoleScroll ARIA node.
-	tree, _ := tv.Harness.AccessTree()
+	tree, _ := tv.Harness().AccessTree()
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree")
 	}
@@ -331,7 +331,7 @@ func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	audit := uibridge.AuditLayout(tv.View)
+	audit := uibridge.AuditLayout(tv.View())
 	if len(audit.Issues) > 0 {
 		t.Fatalf("non-overflow ScrollArea reported layout audit issues: %+v", audit.Issues)
 	}
@@ -386,7 +386,7 @@ func hasRectWithColor(tv *uitest.TestView, col ui.Color) (scene.Item, bool) {
 		}
 		return v
 	}
-	for _, it := range uibridge.Surface(tv.View).WorkScene().Items {
+	for _, it := range uibridge.Surface(tv.View()).WorkScene().Items {
 		k, _, _ := scene.UnpackItemKind(it.Kind)
 		if k != scene.KindRect {
 			continue
@@ -493,7 +493,7 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
+	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
 	// ReserveGutter reserves ScrollbarSize (10px) from content box width (200 - 10 = 190).
