@@ -474,6 +474,32 @@ func (h *Harness) Close() {
 
 func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.harness.StepFrame(dt) }
 
+// IdleStatus summarizes active work preventing a view from settling idle.
+type IdleStatus struct {
+	Idle              bool
+	ActiveChannels    int
+	ActiveHoverLeases int
+	PendingScopes     int
+	ActiveTasks       int
+	ActiveTimers      int
+}
+
+// IdleStatus returns the view's current idle/activity counters.
+func (tv *TestView) IdleStatus() IdleStatus {
+	if tv == nil || tv.view == nil || uibridge.AuditIdle == nil {
+		return IdleStatus{Idle: true}
+	}
+	r := uibridge.AuditIdle(tv.view)
+	return IdleStatus{
+		Idle:              r.Idle,
+		ActiveChannels:    r.ActiveChannels,
+		ActiveHoverLeases: r.ActiveHoverLeases,
+		PendingScopes:     r.PendingScopes,
+		ActiveTasks:       r.ActiveTasks,
+		ActiveTimers:      r.ActiveTimers,
+	}
+}
+
 // Settle steps frames until idle or maxFrames (default 60) is reached, returning
 // the number of frames stepped.
 func (tv *TestView) Settle(maxFrames ...int) int {

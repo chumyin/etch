@@ -53,11 +53,8 @@ func runOnMainValue[T any](call string, fn func() T) T {
 }
 
 // Available reports whether the active OS backend supports native spelling.
-func Available() bool {
-	return runOnMainValue("spelling.Available", func() bool {
-		return provider() != nil
-	})
-}
+// It is safe to call before App.Run and from any goroutine.
+func Available() bool { return provider() != nil }
 
 // Check reports spelling issues in text and, when grammar is true, grammar
 // issues as well.

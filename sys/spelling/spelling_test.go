@@ -41,11 +41,11 @@ func (f *fakeSpelling) Correction(text string, from, to int) string {
 	return ""
 }
 
-func (f *fakeSpelling) LearnWord(word string)        { f.learned[word] = true }
-func (f *fakeSpelling) UnlearnWord(word string)      { delete(f.learned, word) }
+func (f *fakeSpelling) LearnWord(word string)           { f.learned[word] = true }
+func (f *fakeSpelling) UnlearnWord(word string)         { delete(f.learned, word) }
 func (f *fakeSpelling) HasLearnedWord(word string) bool { return f.learned[word] }
-func (f *fakeSpelling) CorrectsAutomatically() bool  { return f.auto }
-func (f *fakeSpelling) PredictsInline() bool         { return f.inline }
+func (f *fakeSpelling) CorrectsAutomatically() bool     { return f.auto }
+func (f *fakeSpelling) PredictsInline() bool            { return f.inline }
 func (f *fakeSpelling) Predict(text string, at int, cb func(string)) {
 	cb(f.prediction)
 }
@@ -161,7 +161,12 @@ func TestSpellingDispatchesToMainThreadAndChecksNeedsApp(t *testing.T) {
 		fn()
 	}
 
-	_ = Available()
+	if !Available() {
+		t.Fatal("expected Available() == true")
+	}
+	if len(needsCalls) != 0 || mainDispatches != 0 {
+		t.Fatalf("Available() should not require NeedsApp/OnMain, got needs=%d main=%d", len(needsCalls), mainDispatches)
+	}
 	_ = Check("teh cat", true)
 	_ = Guesses("teh cat", 0, 3)
 	_ = Correction("teh cat", 0, 3)
@@ -172,10 +177,10 @@ func TestSpellingDispatchesToMainThreadAndChecksNeedsApp(t *testing.T) {
 	_ = PredictsInline()
 	Predict("hi", 2, func(string) {})
 
-	if len(needsCalls) != 10 {
-		t.Fatalf("NeedsApp called %d times (%v), want 10", len(needsCalls), needsCalls)
+	if len(needsCalls) != 9 {
+		t.Fatalf("NeedsApp called %d times (%v), want 9", len(needsCalls), needsCalls)
 	}
-	if mainDispatches != 10 {
-		t.Fatalf("OnMain called %d times, want 10", mainDispatches)
+	if mainDispatches != 9 {
+		t.Fatalf("OnMain called %d times, want 9", mainDispatches)
 	}
 }

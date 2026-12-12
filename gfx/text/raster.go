@@ -655,3 +655,22 @@ func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (lef
 	}
 	return b.left, b.top, b.w, b.h, cov
 }
+
+// ColorGlyphBitmap rasterizes a color glyph (such as an emoji) at scale pixels
+// per DIP without modifying the GPU atlas, returning premultiplied RGBA pixels
+// (4 bytes per pixel) placed left and top pixels from the glyph's origin.
+// Returns ok=false if the glyph is not colored or cannot be rasterized.
+func (s *System) ColorGlyphBitmap(f *Font, id uint32, scale float32) (left, top, w, h int, pix []byte, ok bool) {
+	if f == nil || !f.color {
+		return 0, 0, 0, 0, nil, false
+	}
+	s.lock()
+	defer s.unlock()
+	b := s.eng.glyph(f, id, scale, 0, f.shadeFor(shadeFlat), false)
+	if !b.color || b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 || len(b.pix) < b.w*b.h*4 {
+		return 0, 0, 0, 0, nil, false
+	}
+	rgba := make([]byte, b.w*b.h*4)
+	copy(rgba, b.pix[:len(rgba)])
+	return b.left, b.top, b.w, b.h, rgba, true
+}

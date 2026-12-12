@@ -16,6 +16,9 @@ type EnvPreferences struct {
 	TextScale          float64
 }
 
+// TitleBar describes the window titlebar and traffic-light/control insets in DIPs.
+type TitleBar struct{ Height, Left, Right, Bottom int }
+
 // Env captures the active reactive window and desktop environment state for a View.
 type Env struct {
 	Dark              bool
@@ -33,6 +36,7 @@ type Env struct {
 	RefreshPeriod     time.Duration
 	ContentCorners    float64
 	ShowsMaterial     bool
+	TitleBar          TitleBar
 }
 
 // Env returns the active OS input/environment state for this View's surface.
@@ -60,6 +64,7 @@ func (c *Ctx) Env() Env {
 			RefreshPeriod:     e.RefreshPeriod,
 			ContentCorners:    e.ContentCorners,
 			ShowsMaterial:     e.ShowsMaterial,
+			TitleBar:          TitleBar{Height: e.TitleBar.Height, Left: e.TitleBar.Left, Right: e.TitleBar.Right, Bottom: e.TitleBar.Bottom},
 		}
 	}
 	return Env{}

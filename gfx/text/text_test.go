@@ -1444,6 +1444,9 @@ func TestColorEmoji(t *testing.T) {
 	if img := s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false); !img.OK || !img.Colored || img.W < 16 {
 		t.Errorf("%+v", img)
 	}
+	if _, _, w, h, pix, ok := s.ColorGlyphBitmap(g.Font, g.ID, 1); !ok || w < 16 || h < 16 || len(pix) != w*h*4 {
+		t.Errorf("ColorGlyphBitmap: ok=%v w=%d h=%d len=%d", ok, w, h, len(pix))
+	}
 }
 
 // TestTextPresentation checks that symbols with text presentation, such as

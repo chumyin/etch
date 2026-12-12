@@ -18,6 +18,10 @@ type EnvOverride struct {
 	RightToLeft  *bool
 	HighContrast *bool
 	ReduceMotion *bool
+	Active       *bool
+	Focused      *bool
+	Occluded     *bool
+	TitleBar     *ui.TitleBar
 	TextScale    *float64
 	Scale        *float64
 }
@@ -263,6 +267,18 @@ func (tv *TestView) OverrideEnv(ov EnvOverride) {
 	applyEnvField(ov.RightToLeft, &h.override.RightToLeft, &env.RightToLeft, &mask, osinput.EnvRightToLeft)
 	applyEnvField(ov.HighContrast, &h.override.HighContrast, &env.Preferences.HighContrast, &mask, osinput.EnvPreferences)
 	applyEnvField(ov.ReduceMotion, &h.override.ReduceMotion, &env.Preferences.ReduceMotion, &mask, osinput.EnvPreferences)
+	applyEnvField(ov.Active, &h.override.Active, &env.Active, &mask, osinput.EnvActive)
+	applyEnvField(ov.Focused, &h.override.Focused, &env.Focused, &mask, osinput.EnvFocused)
+	applyEnvField(ov.Occluded, &h.override.Occluded, &env.Occluded, &mask, osinput.EnvOccluded)
+	if ov.TitleBar != nil {
+		tb := *ov.TitleBar
+		h.override.TitleBar = &tb
+	}
+	if h.override.TitleBar != nil {
+		tb := *h.override.TitleBar
+		env.TitleBar = osinput.TitleBar{Height: tb.Height, Left: tb.Left, Right: tb.Right, Bottom: tb.Bottom}
+		mask |= osinput.EnvTitleBar
+	}
 	applyEnvField(ov.TextScale, &h.override.TextScale, &env.Preferences.TextScale, &mask, osinput.EnvPreferences)
 	applyEnvField(ov.Scale, &h.override.Scale, &env.Scale, &mask, osinput.EnvScale)
 	h.surface.SetEnv(env, mask)
