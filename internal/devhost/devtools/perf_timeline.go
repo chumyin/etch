@@ -116,11 +116,11 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 	}
 	st.mu.RUnlock()
 
-	ui.Col(c).Fill().Bg(ColPlate).Body(func() {
-		ui.Responsive(c, func(c *ui.Ctx, vpW, _ float32) {
-			compact := vpW < 560
-			showIcons := vpW >= 640
+	ui.Responsive(c, func(c *ui.Ctx, vpW, _ float32) {
+		compact := vpW < 560
+		showIcons := vpW >= 640
 
+		ui.Col(c).Fill().Bg(ColPlate).Body(func() {
 			ui.Row(c).
 				W(ui.Fill).
 				H(ui.Px(SubbarH)).

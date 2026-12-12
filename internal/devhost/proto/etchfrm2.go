@@ -820,7 +820,8 @@ func ApplyResourcesWithOffset(dst gpu.Resources, rf FrameResources, genOffset ui
 			continue
 		}
 		gen := pg.Gen + genOffset
-		if pg.FullReset || pa.Page(pg.PageID) == nil {
+		cur := pa.Page(pg.PageID)
+		if pg.FullReset || cur == nil || cur.Generation() != gen || cur.W != pg.W || cur.H != pg.H || cur.BPP != int(pg.BPP) {
 			pa.EnsurePageSnapshot(pg.PageID, pg.W, pg.H, int(pg.BPP), gen)
 		}
 		if len(pg.Pix) > 0 && !pg.Rect.Empty() {

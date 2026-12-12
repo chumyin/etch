@@ -463,13 +463,19 @@ func (r *RemoteRenderer) collectAtlasDeltas(res gpu.Resources) {
 			continue
 		}
 		n := pa.PageCount()
+		for k := range r.sentPage {
+			if k.kind == kind && int(k.page) >= n {
+				delete(r.sentPage, k)
+			}
+		}
 		for i := range n {
 			pid := atlas.PageID(i)
 			pg := pa.Page(pid)
+			key := sentPageKey{kind: kind, page: pid}
 			if pg == nil || pg.W <= 0 || pg.H <= 0 || len(pg.Pix) == 0 {
+				delete(r.sentPage, key)
 				continue
 			}
-			key := sentPageKey{kind: kind, page: pid}
 			st := r.sentPage[key]
 			r.rectBuf = r.rectBuf[:0]
 			var nextGen, nextVer uint64

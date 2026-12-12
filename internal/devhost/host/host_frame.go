@@ -178,7 +178,9 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 
 	isFullReset := (proto.FrameFlags2(ready.Flags) & proto.FrameFlagFullReset) != 0
 	if h.needReset.CompareAndSwap(true, false) || (isFullReset && h.hasAppFrame.Load() && cc != nil && !cc.hadFrame.Load()) {
-		h.resetAppStateForNewClientOnMain()
+		h.resetAppStateForNewClientOnMain(true)
+	} else if isFullReset && h.hasAppFrame.Load() {
+		h.resetAppStateForNewClientOnMain(false)
 	}
 
 	tDec0 := driver.MonotonicNow()
@@ -298,9 +300,6 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 		h.renderErrors.Add(1)
 		return proto.FrameAck{WinID: ready.WinID, FrameSeq: ready.FrameSeq, Contended: true}, false
 	}
-	proto.ApplyResourcesWithOffset(h.res, h.childPkt.Resources, h.genOffset)
-	h.childPkt.Resources.Reset()
-	decodeNS := int64(driver.MonotonicNow() - tDec0)
 
 	sc := &h.childPkt.Scene
 	lw := max(int(sc.LayoutWidth), 1)
@@ -310,6 +309,17 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	pxH := max(int(float32(lh)*scale+0.5), 1)
 
 	cr := h.ensureChildRendererOnMain(ready.WinID, win, pxW, pxH, scale)
+	if (proto.FrameFlags2(ready.Flags)&proto.FrameFlagFullReset) != 0 && cr.hasFrame {
+		if sr, ok := cr.r.(gpu.SessionResetter); ok && sr != nil {
+			sr.ResetSession()
+		}
+		cr.genOffset += 1 << 32
+		resetHostResources(cr.res, 0)
+	}
+	cr.hasFrame = true
+	proto.ApplyResourcesWithOffset(cr.res, h.childPkt.Resources, cr.genOffset)
+	h.childPkt.Resources.Reset()
+	decodeNS := int64(driver.MonotonicNow() - tDec0)
 	if pxW != cr.w || pxH != cr.h || scale != cr.scale {
 		_ = cr.r.Resize(pxW, pxH, scale)
 		cr.w, cr.h, cr.scale = pxW, pxH, scale
@@ -322,7 +332,7 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	}
 	vp := geom.RectF{W: float64(lw), H: float64(lh)}
 	h.rdg.Compile(sc, cr.r.Caps(), scene.CullMode(h.childPkt.Telemetry.CullMode), vp, &h.childPlan)
-	_, rerr := cr.r.Render(sc, &h.childPlan, h.res)
+	_, rerr := cr.r.Render(sc, &h.childPlan, cr.res)
 	renderNS := int64(driver.MonotonicNow() - tRend0)
 	if rerr != nil {
 		return proto.FrameAck{
@@ -386,7 +396,7 @@ func (h *Host) ensureChildRendererOnMain(winID uint32, win driver.Window, pxW, p
 	if r == nil {
 		r = software.NewRenderer(pxW, pxH, scale)
 	}
-	cr := &childRendState{r: r, w: pxW, h: pxH, scale: scale}
+	cr := &childRendState{r: r, res: newHostResources(), w: pxW, h: pxH, scale: scale}
 	h.childRenderers[winID] = cr
 	return cr
 }
@@ -410,13 +420,8 @@ func (h *Host) recordSnapBytes(blob []byte) {
 	h.snapBytes += int64(len(blob))
 }
 
-func (h *Host) resetAppStateForNewClientOnMain() {
-	h.closeTransientWindowsOnMain()
-	if sr, ok := h.renderer.(gpu.SessionResetter); ok && sr != nil {
-		sr.ResetSession()
-	}
-	h.genOffset += 1 << 32
-	for _, pa := range []*atlas.PagedAtlas{h.res.MaskAtlas, h.res.ShapeAtlas, h.res.ColorAtlas} {
+func resetHostResources(res gpu.Resources, keepTexID uint16) {
+	for _, pa := range []*atlas.PagedAtlas{res.MaskAtlas, res.ShapeAtlas, res.ColorAtlas} {
 		if pa == nil {
 			continue
 		}
@@ -424,21 +429,32 @@ func (h *Host) resetAppStateForNewClientOnMain() {
 			pa.ReleasePageSnapshot(id)
 		}
 	}
-	if h.res.Images != nil {
-		_, _ = h.res.Images.TrimTo(0)
+	if res.Images != nil {
+		_, _ = res.Images.TrimTo(0)
 	}
-	if h.res.Textures != nil {
+	if res.Textures != nil {
 		var toDelete []uint16
-		h.res.Textures.ForEach(func(e gpu.TextureEntry) bool {
-			if e.ID != 0 && e.ID != h.overlayTex.ID {
+		res.Textures.ForEach(func(e gpu.TextureEntry) bool {
+			if e.ID != 0 && e.ID != keepTexID {
 				toDelete = append(toDelete, e.ID)
 			}
 			return true
 		})
 		for _, id := range toDelete {
-			h.res.Textures.Delete(id)
+			res.Textures.Delete(id)
 		}
 	}
+}
+
+func (h *Host) resetAppStateForNewClientOnMain(closeTransient bool) {
+	if closeTransient {
+		h.closeTransientWindowsOnMain()
+	}
+	if sr, ok := h.renderer.(gpu.SessionResetter); ok && sr != nil {
+		sr.ResetSession()
+	}
+	h.genOffset += 1 << 32
+	resetHostResources(h.res, h.overlayTex.ID)
 	h.firstSent = false
 	h.hasPkt = false
 	h.curPkt.Reset()

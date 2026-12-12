@@ -196,9 +196,22 @@ type Host struct {
 }
 
 type childRendState struct {
-	r     gpu.Renderer
-	w, h  int
-	scale float32
+	r         gpu.Renderer
+	res       gpu.Resources
+	genOffset uint64
+	hasFrame  bool
+	w, h      int
+	scale     float32
+}
+
+func newHostResources() gpu.Resources {
+	return gpu.Resources{
+		Images:     gpu.NewImageCache(0),
+		Textures:   gpu.NewTextureRegistry(),
+		MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
+		ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
+		ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
+	}
 }
 
 type clientConn struct {
@@ -296,13 +309,7 @@ func New(cfg Config) (*Host, error) {
 		nextWinID:         1,
 		scrubMaxItem: -1,
 		scrubMaxSpan: -1,
-		res: gpu.Resources{
-			Images:     gpu.NewImageCache(0),
-			Textures:   gpu.NewTextureRegistry(),
-			MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
-			ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
-			ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
-		},
+		res:          newHostResources(),
 	}
 	h.mount = newMountManager(h)
 	h.picker = NewHostPicker(
@@ -851,6 +858,9 @@ func (h *Host) destroyChildRendererOnMain(winID uint32) {
 	if cr := h.childRenderers[winID]; cr != nil {
 		if cr.r != nil {
 			cr.r.Destroy()
+		}
+		if cr.res.Textures != nil {
+			cr.res.Textures.Close()
 		}
 		delete(h.childRenderers, winID)
 	}
