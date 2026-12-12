@@ -1,6 +1,11 @@
 package ui
 
-import "math"
+import (
+	"math"
+	"slices"
+
+	"github.com/ekesti/etch/gfx/text"
+)
 
 // SizeKind selects how an axis dimension is resolved during layout.
 type SizeKind uint8
@@ -102,7 +107,21 @@ type TextOpts struct {
 	Balance      bool
 	Pretty       bool
 	Indent       float32
-	Spans        string
+	Spans        []text.Span
+}
+
+func (a TextOpts) equal(b TextOpts) bool {
+	return a.MaxLines == b.MaxLines &&
+		a.Ellipsis == b.Ellipsis &&
+		a.Truncate == b.Truncate &&
+		a.NoWrap == b.NoWrap &&
+		a.NoBreakWords == b.NoBreakWords &&
+		a.Align == b.Align &&
+		a.Justify == b.Justify &&
+		a.Balance == b.Balance &&
+		a.Pretty == b.Pretty &&
+		a.Indent == b.Indent &&
+		slices.Equal(a.Spans, b.Spans)
 }
 
 // ClipMode selects how a layered node clips descendants.

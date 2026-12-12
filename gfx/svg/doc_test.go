@@ -12,50 +12,12 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 )
 
-type recordedOp struct {
-	kind    string
-	xf      geom.Transform2D
-	rect    geom.RectF
-	radii   [4]float32
-	opacity float32
-	path    svg.Path
-	rule    svg.FillRule
-	stroke  svg.StrokeStyle
-	paint   svg.Paint
-	textPos [2]float32
-	layout  *text.Layout
-}
-
-type recordSink struct {
-	ops []recordedOp
-}
-
-func (s *recordSink) PushTransform(m geom.Transform2D) {
-	s.ops = append(s.ops, recordedOp{kind: "pushXF", xf: m})
-}
-func (s *recordSink) PopTransform() {
-	s.ops = append(s.ops, recordedOp{kind: "popXF"})
-}
-func (s *recordSink) PushClipRect(rect geom.RectF, radii [4]float32) {
-	s.ops = append(s.ops, recordedOp{kind: "pushClip", rect: rect, radii: radii})
-}
-func (s *recordSink) PopClip() {
-	s.ops = append(s.ops, recordedOp{kind: "popClip"})
-}
-func (s *recordSink) PushOpacity(opacity float32) {
-	s.ops = append(s.ops, recordedOp{kind: "pushOpacity", opacity: opacity})
-}
-func (s *recordSink) PopOpacity() {
-	s.ops = append(s.ops, recordedOp{kind: "popOpacity"})
-}
-func (s *recordSink) FillPath(path svg.Path, rule svg.FillRule, paint svg.Paint) {
-	s.ops = append(s.ops, recordedOp{kind: "fill", path: path, rule: rule, paint: paint})
-}
-func (s *recordSink) StrokePath(path svg.Path, stroke svg.StrokeStyle, paint svg.Paint) {
-	s.ops = append(s.ops, recordedOp{kind: "stroke", path: path, stroke: stroke, paint: paint})
-}
-func (s *recordSink) DrawText(x, y float32, layout *text.Layout, paint svg.Paint) {
-	s.ops = append(s.ops, recordedOp{kind: "text", textPos: [2]float32{x, y}, layout: layout, paint: paint})
+func collectOps(doc *svg.Doc, dst geom.RectF, opts svg.DrawOptions) []svg.Op {
+	var ops []svg.Op
+	doc.Emit(dst, opts, func(op *svg.Op) {
+		ops = append(ops, *op)
+	})
+	return ops
 }
 
 func TestParseAndBasicEmit(t *testing.T) {
@@ -76,33 +38,31 @@ func TestParseAndBasicEmit(t *testing.T) {
 		t.Fatalf("expected 2 path ops, got %d", doc.PathCount())
 	}
 
-	var rec recordSink
 	sky := [4]float32{0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 1}
-	doc.Emit(&rec, geom.RectF{X: 0, Y: 0, W: 48, H: 48}, svg.DrawOptions{
+	ops := collectOps(doc, geom.RectF{X: 0, Y: 0, W: 48, H: 48}, svg.DrawOptions{
 		CurrentColor: sky,
 	})
-	var strokes []recordedOp
-	for _, op := range rec.ops {
-		if op.kind == "stroke" {
+	var strokes []svg.Op
+	for _, op := range ops {
+		if op.Kind == svg.OpStrokePath {
 			strokes = append(strokes, op)
 		}
 	}
 	if len(strokes) != 2 {
 		t.Fatalf("expected 2 stroke ops, got %d", len(strokes))
 	}
-	if strokes[0].paint.Color != sky {
-		t.Fatalf("expected CurrentColor resolved to %v, got %v", sky, strokes[0].paint.Color)
+	if strokes[0].Paint.Color != sky {
+		t.Fatalf("expected CurrentColor resolved to %v, got %v", sky, strokes[0].Paint.Color)
 	}
 
 	// OverrideColor tints regardless of fill colors.
-	rec.ops = rec.ops[:0]
 	green := [4]float32{0x22 / 255.0, 0xC5 / 255.0, 0x5E / 255.0, 1}
-	doc.Emit(&rec, geom.RectF{W: 24, H: 24}, svg.DrawOptions{
+	ops = collectOps(doc, geom.RectF{W: 24, H: 24}, svg.DrawOptions{
 		OverrideColor: green,
 		HasOverride:   true,
 	})
-	if rec.ops[0].paint.Color != green {
-		t.Fatalf("expected OverrideColor=%v, got %v", green, rec.ops[0].paint.Color)
+	if ops[0].Paint.Color != green {
+		t.Fatalf("expected OverrideColor=%v, got %v", green, ops[0].Paint.Color)
 	}
 }
 
@@ -126,16 +86,15 @@ func TestTextSystemShaperAndUnsupportedReport(t *testing.T) {
 	}
 
 	sys := text.Shared()
-	var rec recordSink
-	doc.Emit(&rec, geom.RectF{W: 120, H: 40}, svg.DrawOptions{
+	ops := collectOps(doc, geom.RectF{W: 120, H: 40}, svg.DrawOptions{
 		TextShaper: svg.NewTextSystemShaper(sys),
 	})
 	sawText := false
-	for _, op := range rec.ops {
-		if op.kind == "text" && op.layout != nil {
+	for _, op := range ops {
+		if op.Kind == svg.OpDrawText && op.TextLayout != nil {
 			sawText = true
-			if op.textPos[0] >= 60 {
-				t.Fatalf("expected middle anchor to shift X < 60, got %v", op.textPos[0])
+			if op.TextX >= 60 {
+				t.Fatalf("expected middle anchor to shift X < 60, got %v", op.TextX)
 			}
 		}
 	}
@@ -147,37 +106,27 @@ func TestTextSystemShaperAndUnsupportedReport(t *testing.T) {
 func TestBuildCurveAndCurveTableIntegration(t *testing.T) {
 	t.Parallel()
 	doc := svg.MustParseBasic([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12 C2 6 18 6 18 12 Z" fill="#ff0000"/></svg>`))
-	var rec recordSink
-	doc.Emit(&rec, geom.RectF{W: 24, H: 24}, svg.DrawOptions{})
-	if len(rec.ops) != 1 || rec.ops[0].kind != "fill" {
-		t.Fatalf("expected 1 fill op, got %+v", rec.ops)
+	ops := collectOps(doc, geom.RectF{W: 24, H: 24}, svg.DrawOptions{})
+	if len(ops) != 1 || ops[0].Kind != svg.OpFillPath {
+		t.Fatalf("expected 1 fill op, got %+v", ops)
 	}
-	p := rec.ops[0].path
-	if p.Hash == 0 {
+	p := ops[0].Path
+	if p.Hash() == 0 {
 		t.Fatal("expected non-zero path Hash")
 	}
+	if p.Len() == 0 || p.Bounds().W <= 0 {
+		t.Fatalf("expected non-empty path with bounds, got len=%d bounds=%+v", p.Len(), p.Bounds())
+	}
 	ct := scene.NewCurveTable()
-	id1, bbox, ok := ct.Intern(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
+	id1, bbox, ok := ct.Intern(p.Hash(), true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || id1 == 0 || bbox[2] <= bbox[0] {
 		t.Fatalf("CurveTable.Intern failed: ok=%v id=%d bbox=%v", ok, id1, bbox)
 	}
-	id2, _, ok2 := ct.Lookup(p.Hash, true)
+	id2, _, ok2 := ct.Lookup(p.Hash(), true)
 	if !ok2 || id2 != id1 {
 		t.Fatalf("expected O(1) Lookup hit with id=%d, got id=%d ok=%v", id1, id2, ok2)
 	}
 }
-
-type noopEmitSink struct{}
-
-func (noopEmitSink) PushTransform(geom.Transform2D)                    {}
-func (noopEmitSink) PopTransform()                                      {}
-func (noopEmitSink) PushClipRect(geom.RectF, [4]float32)                {}
-func (noopEmitSink) PopClip()                                           {}
-func (noopEmitSink) PushOpacity(float32)                                {}
-func (noopEmitSink) PopOpacity()                                        {}
-func (noopEmitSink) FillPath(svg.Path, svg.FillRule, svg.Paint)         {}
-func (noopEmitSink) StrokePath(svg.Path, svg.StrokeStyle, svg.Paint)    {}
-func (noopEmitSink) DrawText(float32, float32, *text.Layout, svg.Paint) {}
 
 func TestDocEmitGradientZeroAlloc(t *testing.T) {
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -192,11 +141,11 @@ func TestDocEmitGradientZeroAlloc(t *testing.T) {
 		<path d="M6 12l4 4 8-8" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 	</svg>`)
 	doc := svg.MustParse(raw)
-	var sink noopEmitSink
 	opts := svg.DrawOptions{CurrentColor: [4]float32{1, 1, 1, 1}}
 	bounds := geom.RectF{W: 24, H: 24}
+	noop := func(*svg.Op) {}
 	allocs := testing.AllocsPerRun(100, func() {
-		doc.Emit(sink, bounds, opts)
+		doc.Emit(bounds, opts, noop)
 	})
 	if allocs > 0 {
 		t.Fatalf("Doc.Emit allocated %.2f times/call, want 0", allocs)
@@ -216,14 +165,14 @@ func BenchmarkDocEmitGradientZeroAlloc(b *testing.B) {
 		<path d="M6 12l4 4 8-8" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 	</svg>`)
 	doc := svg.MustParse(raw)
-	var sink noopEmitSink
 	opts := svg.DrawOptions{CurrentColor: [4]float32{1, 1, 1, 1}}
 	bounds := geom.RectF{W: 24, H: 24}
+	noop := func(*svg.Op) {}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		doc.Emit(sink, bounds, opts)
+		doc.Emit(bounds, opts, noop)
 	}
 }
 
@@ -266,22 +215,21 @@ func TestGradientsUseNestedSVGAndColorScheme(t *testing.T) {
 		t.Fatal("expected UsesColorScheme=true")
 	}
 
-	var rec recordSink
 	green := [4]float32{0x10 / 255.0, 0xB9 / 255.0, 0x81 / 255.0, 1}
-	doc.Emit(&rec, geom.RectF{W: 100, H: 100}, svg.DrawOptions{
+	ops := collectOps(doc, geom.RectF{W: 100, H: 100}, svg.DrawOptions{
 		CurrentColor: green,
 	})
 
-	var fills []recordedOp
-	for _, op := range rec.ops {
-		if op.kind == "fill" {
+	var fills []svg.Op
+	for _, op := range ops {
+		if op.Kind == svg.OpFillPath {
 			fills = append(fills, op)
 		}
 	}
 	if len(fills) != 4 {
 		t.Fatalf("expected 4 filled ops, got %d", len(fills))
 	}
-	b0 := fills[0].paint
+	b0 := fills[0].Paint
 	if b0.Kind != svg.PaintLinearGradient || b0.Spread != svg.SpreadReflect || b0.Interp != svg.InterpLinearRGB {
 		t.Fatalf("unexpected inherited linear gradient paint: %+v", b0)
 	}
@@ -296,7 +244,7 @@ func TestGradientsUseNestedSVGAndColorScheme(t *testing.T) {
 		t.Fatalf("unexpected LinearEndpoints: %v -> %v, want (70,20)->(70,50)", ep0, ep1)
 	}
 
-	b1 := fills[1].paint
+	b1 := fills[1].Paint
 	if b1.Kind != svg.PaintRadialGradient || b1.Spread != svg.SpreadRepeat || b1.InnerRadius != 10 || b1.Radius != 40 {
 		t.Fatalf("unexpected radial gradient paint: %+v", b1)
 	}
@@ -305,10 +253,9 @@ func TestGradientsUseNestedSVGAndColorScheme(t *testing.T) {
 	}
 
 	// Dark scheme check: .box fill becomes white!
-	rec.ops = rec.ops[:0]
-	doc.Emit(&rec, geom.RectF{W: 100, H: 100}, svg.DrawOptions{Dark: true})
-	lastFill := rec.ops[len(rec.ops)-2] // before popOpacity
-	if lastFill.kind != "fill" || lastFill.paint.Color != ([4]float32{1, 1, 1, 1}) {
+	ops = collectOps(doc, geom.RectF{W: 100, H: 100}, svg.DrawOptions{Dark: true})
+	lastFill := ops[len(ops)-2] // before popOpacity
+	if lastFill.Kind != svg.OpFillPath || lastFill.Paint.Color != ([4]float32{1, 1, 1, 1}) {
 		t.Fatalf("expected dark scheme .box fill=white, got %+v", lastFill)
 	}
 }
@@ -342,37 +289,36 @@ func TestPaintOrderMarkersClipAndNonScalingStroke(t *testing.T) {
 		t.Fatalf("expected clip-path-shape reported for polygon clipPath, got %v", doc.Unsupported())
 	}
 
-	var rec recordSink
 	// Draw into 80x80 (scale=2) -> non-scaling stroke of 2 must emit Width 1 in local coords!
-	doc.Emit(&rec, geom.RectF{W: 80, H: 80}, svg.DrawOptions{})
+	ops := collectOps(doc, geom.RectF{W: 80, H: 80}, svg.DrawOptions{})
 
-	if len(rec.ops) < 5 {
-		t.Fatalf("expected >=5 ops, got %d", len(rec.ops))
+	if len(ops) < 5 {
+		t.Fatalf("expected >=5 ops, got %d", len(ops))
 	}
 	// op[0] is pushXF(scale=2), op[1] is pushClip(4,4,32,32, radii=6)
-	if rec.ops[1].kind != "pushClip" || rec.ops[1].radii != ([4]float32{6, 6, 6, 6}) {
-		t.Fatalf("expected rounded clip radius 6 in local coords, got %+v", rec.ops[1])
+	if ops[1].Kind != svg.OpPushClip || ops[1].Radii != ([4]float32{6, 6, 6, 6}) {
+		t.Fatalf("expected rounded clip radius 6 in local coords, got %+v", ops[1])
 	}
 	// First rect had paint-order="stroke fill" and StrokeWidth=2 with JoinMiter -> expanded FillPath BEFORE red fill!
-	if rec.ops[2].paint.Color != ([4]float32{0, 0, 0, 1}) || rec.ops[3].paint.Color != ([4]float32{1, 0, 0, 1}) {
-		t.Fatalf("expected stroke before fill via paint-order: op2=%v op3=%v", rec.ops[2].paint.Color, rec.ops[3].paint.Color)
+	if ops[2].Paint.Color != ([4]float32{0, 0, 0, 1}) || ops[3].Paint.Color != ([4]float32{1, 0, 0, 1}) {
+		t.Fatalf("expected stroke before fill via paint-order: op2=%v op3=%v", ops[2].Paint.Color, ops[3].Paint.Color)
 	}
 
 	sawScaledLine := false
 	sawVisibleChild := false
 	sawHiddenSibling := false
 	markerArrows := 0
-	for _, op := range rec.ops {
-		if op.kind == "stroke" && math.Abs(float64(op.stroke.Width-1)) < 1e-4 {
+	for _, op := range ops {
+		if op.Kind == svg.OpStrokePath && math.Abs(float64(op.Stroke.Width-1)) < 1e-4 {
 			sawScaledLine = true
 		}
-		if op.kind == "fill" && op.paint.Color == ([4]float32{0, 0, 1, 1}) {
+		if op.Kind == svg.OpFillPath && op.Paint.Color == ([4]float32{0, 0, 1, 1}) {
 			markerArrows++
 		}
-		if op.paint.Color == ([4]float32{1, 1, 0, 1}) {
+		if op.Paint.Color == ([4]float32{1, 1, 0, 1}) {
 			sawHiddenSibling = true
 		}
-		if op.paint.Color == ([4]float32{1, 0xA5 / 255.0, 0, 1}) {
+		if op.Paint.Color == ([4]float32{1, 0xA5 / 255.0, 0, 1}) {
 			sawVisibleChild = true
 		}
 	}

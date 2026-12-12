@@ -31,7 +31,7 @@ func init() {
 		}
 	}
 	textbridge.ShadeOf = func(r, g, b uint8) uint8 {
-		return uint8(ShadeOf(r, g, b))
+		return uint8(shadeOf(r, g, b))
 	}
 	textbridge.GlyphRetainedLocked = func(sys any, font any, id uint32, scale float32, shade uint8, opaque bool) textbridge.GlyphRaster {
 		s, _ := sys.(*System)
@@ -39,7 +39,7 @@ func init() {
 		if s == nil || f == nil {
 			return textbridge.GlyphRaster{}
 		}
-		img := s.glyphRetainedBatchLocked(f, id, scale, Shade(shade), opaque)
+		img := s.glyphRetainedBatchLocked(f, id, scale, glyphShade(shade), opaque)
 		if !img.OK || img.W == 0 || img.H == 0 {
 			return textbridge.GlyphRaster{}
 		}

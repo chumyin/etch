@@ -219,7 +219,7 @@ func renderNoSelectionSummary(c *ui.Ctx, st *Store, roots []uint64) {
 								Bg(ColCoralFill).
 								Cross(ui.AlignCenter).
 								Cursor(input.CursorPointer).
-								Interactive(ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), ui.SpringSnappy).
+								Interactive(ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), ui.SpringSnappy()).
 								OnClick(func(*ui.InputEvent) { st.SelectNode(nid) }).
 								Body(func() {
 									Chip(c, issue.Kind, ColCoral, ColWell)

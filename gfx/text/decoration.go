@@ -107,9 +107,9 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 	}
 	style := l.Params.Style
 	var shift float32
-	if l.Params.Spans != "" {
+	if len(l.Params.Spans) > 0 {
 		r := line.GlyphCluster(line.Glyphs[i])
-		for _, sp := range DecodeSpans(l.Params.Spans) {
+		for _, sp := range l.Params.Spans {
 			if r < sp.End {
 				style, shift = sp.style(style), sp.BaselineShift
 				break

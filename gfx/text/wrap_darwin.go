@@ -33,7 +33,7 @@ func (e *coreText) shapeWhole(typesetter uintptr, text []rune, italic bool) *sha
 	}
 	attrs := ctRunGetAttributes(run)
 	w := &shapedWhole{
-		font:     e.runFont(cfDictionaryGetValue(attrs, ct.fontAttributeName), italic || cfDictionaryGetValue(attrs, e.italic) != 0),
+		font:     e.runFont(cfDictionaryGetValue(attrs, ct.fontAttributeName), e.runItalic(attrs, italic)),
 		ids:      make([]uint32, n),
 		advances: make([]float32, n),
 		pens:     make([]float64, n+1),

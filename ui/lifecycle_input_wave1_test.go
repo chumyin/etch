@@ -111,7 +111,7 @@ func TestWave1ScaleAlpha(t *testing.T) {
 
 	// Reactive ScaleAlpha binds L1 channel multiplying base premul color.
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
-		f := Spring(c, 0.5, SpringSnappy)
+		f := Spring(c, 0.5, SpringSnappy())
 		Box(c).Size(Px(100), Px(50)).Bg(ScaleAlpha(c, base, f))
 	}, ViewOptions{})
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)

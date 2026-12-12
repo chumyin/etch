@@ -34,11 +34,11 @@ func (e *stubEngine) shape(text []rune, style Style, spans []Span, width float32
 	return []shapedLine{{end: len(text), runs: []shapedRun{run}}}
 }
 
-func (e *stubEngine) glyph(f *Font, id uint32, scale, dx float32, _ Shade, _ bool) bitmap {
+func (e *stubEngine) glyph(f *Font, id uint32, scale, dx float32, _ glyphShade, _ bool) bitmap {
 	return bitmap{}
 }
 
-func (e *stubEngine) textParams() (TextParams, bool) { return TextParams{}, false }
+func (e *stubEngine) textParams() (textParams, bool) { return textParams{}, false }
 
 func (e *stubEngine) positions(*Font, float32, bool) (int, bool) { return 1, true }
 

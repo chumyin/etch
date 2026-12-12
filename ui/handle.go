@@ -350,7 +350,7 @@ func (h Handle) modText(fn func(*textNodeState) bool) Handle {
 }
 func (h Handle) TextOpts(o TextOpts) Handle {
 	return h.modText(func(tx *textNodeState) bool {
-		if tx.opts == o {
+		if tx.opts.equal(o) {
 			return false
 		}
 		tx.opts = o

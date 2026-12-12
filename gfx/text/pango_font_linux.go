@@ -378,9 +378,9 @@ func (e *pangoEngine) register(data []byte, family string) error {
 
 // fcAppFonts is what engines share of the app's fonts in fontconfig: its
 // current configuration belongs to the process, not to an engine, so an
-// engine (as each Tester has one) finds a file another added there rather
-// than adding it again, which grew the configuration with every engine
-// (#1944). files are the own families of each file added; given the
+// isolated engine finds a file another added there rather than adding it
+// again, which would grow the configuration with every engine. files are
+// the own families of each file added; given the
 // families the app gave each, their own when it gave none, by any engine,
 // as the faces they are found under are the process's; ownOf the own
 // families of each face that a family the app gives other files is taken
@@ -465,8 +465,8 @@ func addFamily(config uintptr, path, family string) bool {
 
 // giveFamilies notes families the app gives a file of its fonts, and takes
 // them from the own families of the files it gave others (takeFamilies).
-// An engine registering the app's fonts after another, as each Tester's
-// does, gives none the other did not, and edits no face: were the
+// An engine registering the app's fonts after another gives none the other
+// did not, and edits no face: were the
 // families given an engine's, it would give the faces their own families
 // back until it registered the files that take them, as another engine
 // may be matching fonts against them. fcAppFonts.mu is held.
@@ -660,8 +660,8 @@ func (e *pangoEngine) releaseFonts() { e.releaseDead(gObjectUnref) }
 
 // close releases what the engine holds of Pango and cairo once its System
 // is unreachable (engineCloser): its cairo fonts, its Pango fonts, its
-// font descriptions, its context and its font map, and with it the
-// thread fontconfig started for the font map (#1902). The PangoLanguages
+// font descriptions, its context and its font map, along with fontconfig's
+// font-map thread. The PangoLanguages
 // are Pango's, which keeps them for good, and the app's fonts are in
 // fontconfig's configuration, which every engine shares.
 func (e *pangoEngine) close() {

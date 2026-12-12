@@ -340,7 +340,7 @@ func (v *View) emitBrushRectOpacity(rect geom.RectF, radii [4]float32, br Brush,
 			}
 			if ref.A > 1e-6 {
 				inv := 1.0 / ref.A
-				enc = scene.SRGBToOklabPremul(ref.R*inv, ref.G*inv, ref.B*inv, st.Color.A*op)
+				enc = scene.SRGBToOklab(ref.R*inv, ref.G*inv, ref.B*inv, st.Color.A*op)
 			}
 		} else {
 			enc = st.Color.Premul()

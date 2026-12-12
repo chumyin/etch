@@ -386,17 +386,34 @@ func (t *BrushTable) DrainDirtyRanges() []ParamRange {
 	return out
 }
 
-// SRGBToOklabPremul converts straight sRGB [r, g, b, a] in [0, 1] into CPU-preconverted
-// Oklab color [L, a_lab, b_lab, alpha] for FlagGradOklab gradient stops.
-func SRGBToOklabPremul(r, g, b, a float32) [4]float32 {
-	lin := func(c float32) float64 {
-		v := float64(c)
-		if v <= 0.04045 {
-			return v / 12.92
-		}
-		return math.Pow((v+0.055)/1.055, 2.4)
+func extendedSRGBToLinear(c float32) float64 {
+	v := float64(c)
+	av := math.Abs(v)
+	var lin float64
+	if av <= 0.04045 {
+		lin = av / 12.92
+	} else {
+		lin = math.Pow((av+0.055)/1.055, 2.4)
 	}
-	lr, lg, lb := lin(r), lin(g), lin(b)
+	return math.Copysign(lin, v)
+}
+
+func linearToExtendedSRGB(lin float64) float32 {
+	al := math.Abs(lin)
+	var s float64
+	if al <= 0.0031308 {
+		s = 12.92 * al
+	} else {
+		s = 1.055*math.Pow(al, 1.0/2.4) - 0.055
+	}
+	return float32(math.Copysign(s, lin))
+}
+
+// SRGBToOklab converts straight extended-sRGB [r, g, b] and alpha a into
+// Oklab [L, a_lab, b_lab, alpha] (unpremultiplied Lab with straight alpha)
+// for FlagGradOklab gradient stops and perceptual interpolation.
+func SRGBToOklab(r, g, b, a float32) [4]float32 {
+	lr, lg, lb := extendedSRGBToLinear(r), extendedSRGBToLinear(g), extendedSRGBToLinear(b)
 	l := math.Cbrt(0.4122214708*lr + 0.5363325363*lg + 0.0514459929*lb)
 	m := math.Cbrt(0.2119034982*lr + 0.6806995451*lg + 0.1073969566*lb)
 	s := math.Cbrt(0.0883024619*lr + 0.2817188376*lg + 0.6299787005*lb)
@@ -406,7 +423,8 @@ func SRGBToOklabPremul(r, g, b, a float32) [4]float32 {
 	return [4]float32{float32(L), float32(A), float32(B), a}
 }
 
-// OklabPremulLerp interpolates two premultiplied sRGB colors a, b in perceptual Oklab space.
+// OklabPremulLerp interpolates two premultiplied extended-sRGB colors a, b in perceptual Oklab space
+// without [0, 1] gamut clamping so wide-gamut colors (e.g. Display-P3) pass through cleanly.
 func OklabPremulLerp(a, b [4]float32, t float32) [4]float32 {
 	if t <= 0 {
 		return a
@@ -419,7 +437,7 @@ func OklabPremulLerp(a, b [4]float32, t float32) [4]float32 {
 			return 0, 0, 0, 0
 		}
 		inv := 1 / p[3]
-		return min(max(p[0]*inv, 0), 1), min(max(p[1]*inv, 0), 1), min(max(p[2]*inv, 0), 1), p[3]
+		return p[0] * inv, p[1] * inv, p[2] * inv, p[3]
 	}
 	ra, ga, ba, aa := unpremul(a)
 	rb, gb, bb, ab := unpremul(b)
@@ -428,8 +446,8 @@ func OklabPremulLerp(a, b [4]float32, t float32) [4]float32 {
 	} else if ab <= 1e-6 {
 		rb, gb, bb = ra, ga, ba
 	}
-	oa := SRGBToOklabPremul(ra, ga, ba, aa)
-	ob := SRGBToOklabPremul(rb, gb, bb, ab)
+	oa := SRGBToOklab(ra, ga, ba, aa)
+	ob := SRGBToOklab(rb, gb, bb, ab)
 	L := float64(oa[0] + (ob[0]-oa[0])*t)
 	A := float64(oa[1] + (ob[1]-oa[1])*t)
 	B := float64(oa[2] + (ob[2]-oa[2])*t)
@@ -446,17 +464,5 @@ func OklabPremulLerp(a, b [4]float32, t float32) [4]float32 {
 	lr := +4.0767416621*l - 3.3077115913*m + 0.2309699292*s
 	lg := -1.2684380046*l + 2.6097574011*m - 0.3413193965*s
 	lb := -0.0041960863*l - 0.7034186147*m + 1.7076147010*s
-	toSRGB := func(lin float64) float32 {
-		if lin <= 0 {
-			return 0
-		}
-		if lin >= 1 {
-			return 1
-		}
-		if lin <= 0.0031308 {
-			return float32(12.92 * lin)
-		}
-		return float32(1.055*math.Pow(lin, 1.0/2.4) - 0.055)
-	}
-	return [4]float32{toSRGB(lr) * alpha, toSRGB(lg) * alpha, toSRGB(lb) * alpha, alpha}
+	return [4]float32{linearToExtendedSRGB(lr) * alpha, linearToExtendedSRGB(lg) * alpha, linearToExtendedSRGB(lb) * alpha, alpha}
 }

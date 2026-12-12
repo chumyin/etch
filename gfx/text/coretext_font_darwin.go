@@ -637,7 +637,8 @@ func (e *coreText) close() {
 	e.maskBuf, e.colorBuf, e.glyphOut = nil, nil, nil
 	release(e.srgb)
 	release(e.italic)
-	e.srgb, e.italic = 0, 0
+	release(e.upright)
+	e.srgb, e.italic, e.upright = 0, 0, 0
 	// Each face is in gaveFaces once, retained once; ownFaces and
 	// registered hold the same faces.
 	for _, faces := range e.gaveFaces {

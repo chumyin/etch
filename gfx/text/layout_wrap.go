@@ -14,10 +14,7 @@ func (s *System) layout(p Params) *cached {
 	s.engine().resetScratch()
 	m := metricsOf(s.font(p.Style), p.Style)
 	runes := []rune(p.Text)
-	var spans []Span
-	if p.Spans != "" {
-		spans = DecodeSpans(p.Spans)
-	}
+	spans := p.Spans
 	c := &cached{layout: Layout{Params: p, Runes: runes, gen: s.gen, validUTF8: utf8.ValidString(p.Text)}}
 	l := &c.layout
 	// The layout keeps its parameters as they came; the engine shapes in
@@ -155,10 +152,7 @@ func (s *System) touchLayoutFonts(fonts []*Font) {
 	if s.hasPrivateFonts {
 		priv = s.id
 	}
-	var rend [3]string
-	if s.rendering != nil {
-		rend = *s.rendering
-	}
+	rend := s.rendering
 	for _, f := range fonts {
 		atomic.StoreUint64(&f.lastUsed, useSeq)
 		if f.face.valid {
@@ -167,7 +161,7 @@ func (s *System) touchLayoutFonts(fonts []*Font) {
 				f.face.privateSys = priv
 				changed = true
 			}
-			if s.rendering != nil && f.face.rendering != rend {
+			if s.hasRendering && f.face.rendering != rend {
 				f.face.rendering = rend
 				changed = true
 			}

@@ -46,18 +46,18 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		if springVal == nil {
 			springVal = UseState(c, float32(0))
 		}
-		tx := Spring(c, springVal.Get(c), SpringSnappy)
+		tx := Spring(c, springVal.Get(c), SpringSnappy())
 		Col(c).Size(Px(W), Px(H)).Bg(bg).Body(func() {
 			Box(c).Float().Pos(10, 10).Size(Px(120), Px(30)).Bg(Hex(0x3B82F6)).BindTranslateX(tx)
 			Grid(c).W(Px(W)).GridCols(TrackFr(1), TrackFr(1), TrackFr(1), TrackFr(1), TrackFr(1)).Body(func() {
 				for i := range 3000 {
 					idx := i
 					if idx == 0 {
-						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155)), SpringSnappy).Body(func() {
+						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155)), SpringSnappy()).Body(func() {
 							TextState(c, cellText)
 						})
 					} else {
-						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155)), SpringSnappy).Body(func() {
+						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155)), SpringSnappy()).Body(func() {
 							Text(c, fmt.Sprintf("Row %d", idx))
 						})
 					}
@@ -245,7 +245,7 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 		if panVal == nil {
 			panVal = UseState(c, float32(0))
 		}
-		px := Spring(c, panVal.Get(c), SpringSnappy)
+		px := Spring(c, panVal.Get(c), SpringSnappy())
 		Col(c).Size(Px(W), Px(H)).Bg(Hex(0x0B1020)).Body(func() {
 			// 2,400 spread spatial cards (60 cols x 40 rows, ~1k+ visible) panned via O(1) TransformBuf.
 			Box(c).Float().Pos(0, 0).Size(Px(3840), Px(1600)).BindTranslateX(px).Body(func() {

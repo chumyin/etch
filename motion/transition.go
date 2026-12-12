@@ -14,8 +14,10 @@ type TransitionSpec struct {
 	NoProportionalReverse bool
 }
 
-// DefaultTransitionSpec provides a crisp 180ms desktop UI choreography curve.
-var DefaultTransitionSpec = TransitionSpec{Duration: 180 * time.Millisecond, Bezier: EaseStandard}
+// DefaultTransitionSpec returns a crisp 180ms desktop UI choreography curve.
+func DefaultTransitionSpec() TransitionSpec {
+	return TransitionSpec{Duration: 180 * time.Millisecond, Bezier: EaseStandard()}
+}
 
 func evalTransitionCurve(spec TransitionSpec, u float64) float32 {
 	if u <= 0 {

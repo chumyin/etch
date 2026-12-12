@@ -960,7 +960,7 @@ func (b *TextBuffer) usableDocLayout() *text.DocLayout {
 		return nil
 	}
 	p := b.docParamsFn()
-	if b.doc == nil || b.docParams != p {
+	if b.doc == nil || !b.docParams.Equal(p) {
 		pInit := p
 		pInit.Text = b.Text()
 		b.doc = text.NewDocLayout(b.docSys, pInit, nil)

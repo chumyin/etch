@@ -206,7 +206,7 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 										st.SetScrubLimit(spanEnd, span.Index)
 									})
 								if !selected {
-									h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+									h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 								}
 								h.Body(func() {
 									Chip(c, fmt.Sprintf("Span %d", span.Index), ColIce, ColIceFill)
@@ -274,7 +274,7 @@ func renderScrubItemRow(c *ui.Ctx, st *Store, it ctl.FrameCaptureItem, scrubItem
 			}
 		})
 	if !selected {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 	}
 	h.Body(func() {
 		ui.Text(c, fmt.Sprintf("#%d", it.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap()

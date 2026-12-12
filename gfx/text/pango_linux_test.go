@@ -309,7 +309,7 @@ func TestLCDFilterRule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.setFontRendering("subpixel", "slight", "rgb")
+		e.setFontRendering(FontRendering{Antialias: AntialiasSubpixel, Hinting: HintingSlight, Subpixels: SubpixelRGB})
 		var out []byte
 		for _, r := range e.shape([]rune("Illumination 测试"), Style{Family: "sans-serif", Size: 13}, nil, 0, false, false)[0].runs {
 			for _, g := range r.glyphs {
@@ -373,12 +373,17 @@ func TestGrayGlyphsWhereFontconfigAsksForSubpixels(t *testing.T) {
 	if l.fcConfigParseFromMemory(l.fcConfigGetCurrent(), rgba, int32(gTrue)) == 0 {
 		t.Fatalf("fontconfig refused %s", rgba)
 	}
-	for _, r := range [][3]string{{"", "", ""}, {"gray", "slight", ""}, {"subpixel", "slight", "rgb"}, {"none", "full", "rgb"}} {
+	for _, r := range []FontRendering{
+		{},
+		{Antialias: AntialiasGray, Hinting: HintingSlight},
+		{Antialias: AntialiasSubpixel, Hinting: HintingSlight, Subpixels: SubpixelRGB},
+		{Antialias: AntialiasNone, Hinting: HintingFull, Subpixels: SubpixelRGB},
+	} {
 		e, err := newPango()
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.setFontRendering(r[0], r[1], r[2])
+		e.setFontRendering(r)
 		_, subpixel := e.textParams()
 		drawn := 0
 		for _, run := range e.shape([]rune("Candle 显示右侧边栏"), Style{Family: "sans-serif", Size: 13}, nil, 0, false, false)[0].runs {
@@ -389,10 +394,10 @@ func TestGrayGlyphsWhereFontconfigAsksForSubpixels(t *testing.T) {
 				}
 				drawn++
 				if b.color {
-					t.Errorf("settings %q: glyph %d drawn as a color glyph", r, g.ID)
+					t.Errorf("settings %+v: glyph %d drawn as a color glyph", r, g.ID)
 				}
 				if b.subpixel != subpixel {
-					t.Errorf("settings %q: glyph %d drawn with subpixels %v, want %v", r, g.ID, b.subpixel, subpixel)
+					t.Errorf("settings %+v: glyph %d drawn with subpixels %v, want %v", r, g.ID, b.subpixel, subpixel)
 				}
 			}
 		}
@@ -418,7 +423,7 @@ func TestGrayscaleFontPreservesColorGlyphs(t *testing.T) {
 	if !found {
 		t.Skip("needs Noto Color Emoji")
 	}
-	e.setFontRendering("gray", "slight", "rgb")
+	e.setFontRendering(FontRendering{Antialias: AntialiasGray, Hinting: HintingSlight, Subpixels: SubpixelRGB})
 	drawn := 0
 	for _, run := range e.shape([]rune("😀"), Style{Family: "Noto Color Emoji", Size: 20}, nil, 0, false, false)[0].runs {
 		for _, g := range run.glyphs {

@@ -4,17 +4,30 @@ import (
 	"encoding/binary"
 	"math"
 	"slices"
+	"strings"
+)
+
+// FontStyle overrides italic slant on a Span without losing the ability to
+// reset an italic base Style back to upright.
+type FontStyle uint8
+
+const (
+	// StyleInherit keeps the base Style's Italic setting.
+	StyleInherit FontStyle = iota
+	// StyleNormal forces upright (non-italic) text even when the base Style is italic.
+	StyleNormal
+	// StyleItalic forces italic text.
+	StyleItalic
 )
 
 // Span styles the runes of a text before End, after those of the spans
-// before it. What it sets replaces the Style of the layout; Italic only
-// turns italics on.
+// before it. Non-zero fields override the layout's base Style.
 type Span struct {
 	End           int
 	Family        string
 	Size          float32
 	Weight        int
-	Italic        bool
+	FontStyle     FontStyle
 	LetterSpacing float32
 	// SpacingSet makes LetterSpacing the span's when zero too, rather
 	// than the text's, as CSS's letter-spacing: 0 on an inline box.
@@ -59,7 +72,10 @@ func (sp Span) style(base Style) Style {
 	if sp.Weight > 0 {
 		s.Weight = sp.Weight
 	}
-	if sp.Italic {
+	switch sp.FontStyle {
+	case StyleNormal:
+		s.Italic = false
+	case StyleItalic:
 		s.Italic = true
 	}
 	if sp.LetterSpacing != 0 || sp.SpacingSet {
@@ -74,9 +90,25 @@ func (sp Span) style(base Style) Style {
 	return s
 }
 
-// EncodeSpans writes spans for Params.Spans, which, as a string, keeps
-// Params a value layouts are cached by.
-func EncodeSpans(spans []Span) string {
+func cloneSpans(spans []Span) []Span {
+	if len(spans) == 0 {
+		return nil
+	}
+	out := make([]Span, len(spans))
+	for i, sp := range spans {
+		sp.Family = strings.Clone(sp.Family)
+		sp.Features = strings.Clone(sp.Features)
+		sp.Lang = strings.Clone(sp.Lang)
+		out[i] = sp
+	}
+	return out
+}
+
+// encodeSpansKey writes a canonical binary cache key for non-empty spans.
+func encodeSpansKey(spans []Span) string {
+	if len(spans) == 0 {
+		return ""
+	}
 	var b []byte
 	str := func(s string) {
 		b = binary.AppendUvarint(b, uint64(len(s)))
@@ -87,23 +119,19 @@ func EncodeSpans(spans []Span) string {
 		str(sp.Family)
 		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(sp.Size))
 		b = binary.AppendUvarint(b, uint64(max(sp.Weight, 0)))
-		// Italics, a letter spacing set, and whether a baseline shift and
-		// a padding follow: other spans' keys stay short.
 		var flags byte
-		if sp.Italic {
-			flags |= 1
-		}
+		flags |= byte(sp.FontStyle & 0x3)
 		if sp.BaselineShift != 0 {
-			flags |= 2
+			flags |= 1 << 2
 		}
 		if sp.SpacingSet {
-			flags |= 4
+			flags |= 1 << 3
 		}
 		if sp.PaddingX != 0 {
-			flags |= 8
+			flags |= 1 << 4
 		}
 		if sp.PaddingStart != 0 {
-			flags |= 16
+			flags |= 1 << 5
 		}
 		b = append(b, flags)
 		if sp.BaselineShift != 0 {
@@ -120,85 +148,11 @@ func EncodeSpans(spans []Span) string {
 		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(sp.ObjectWidth))
 		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(sp.ObjectHeight))
 		if sp.ObjectWidth != 0 {
-			// Only objects have a descent: other spans' keys stay short.
 			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(sp.ObjectDescent))
 		}
 		str(sp.Lang)
 	}
 	return string(b)
-}
-
-// DecodeSpans reads what EncodeSpans wrote.
-func DecodeSpans(s string) []Span {
-	if s == "" {
-		return nil
-	}
-	b := []byte(s)
-	var out []Span
-	uvarint := func() int {
-		v, n := binary.Uvarint(b)
-		if n <= 0 {
-			b = nil
-			return 0
-		}
-		b = b[n:]
-		return int(v)
-	}
-	str := func() string {
-		n := uvarint()
-		if n > len(b) {
-			b = nil
-			return ""
-		}
-		s := string(b[:n])
-		b = b[n:]
-		return s
-	}
-	f32 := func() float32 {
-		if len(b) < 4 {
-			b = nil
-			return 0
-		}
-		v := math.Float32frombits(binary.LittleEndian.Uint32(b))
-		b = b[4:]
-		return v
-	}
-	for len(b) > 0 {
-		var sp Span
-		sp.End = uvarint()
-		sp.Family = str()
-		sp.Size = f32()
-		sp.Weight = uvarint()
-		var flags byte
-		if len(b) > 0 {
-			flags = b[0]
-			b = b[1:]
-		}
-		sp.Italic = flags&1 != 0
-		sp.SpacingSet = flags&4 != 0
-		if flags&2 != 0 {
-			sp.BaselineShift = f32()
-		}
-		if flags&8 != 0 {
-			sp.PaddingX = f32()
-		}
-		if flags&16 != 0 {
-			sp.PaddingStart = f32()
-		}
-		sp.LetterSpacing = f32()
-		sp.Features = str()
-		sp.ObjectWidth = f32()
-		sp.ObjectHeight = f32()
-		if sp.ObjectWidth != 0 {
-			sp.ObjectDescent = f32()
-		}
-		sp.Lang = str()
-		if b == nil {
-			break
-		}
-		out = append(out, sp)
-	}
-	return out
 }
 
 // spansIn returns the spans of runes start to end of a text, with their

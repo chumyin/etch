@@ -13,7 +13,7 @@ func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	var samples []float32
 	v := newView(surf, func(c *Ctx) {
-		val := AnimateFloatFrom(c, 0, 100, SpringBouncy.ForDIP())
+		val := AnimateFloatFrom(c, 0, 100, SpringBouncy().ForDIP())
 		samples = append(samples, val)
 		Box(c).Size(Px(100), Px(40))
 	}, ViewOptions{DisableTasks: true})

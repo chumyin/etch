@@ -12,42 +12,42 @@ import (
 // (light). Core Text's font smoothing, which AppKit draws text with,
 // emboldens glyphs more the lighter their color is, in four steps of its
 // relative luminance: the glyphs of its fonts are rasterized for each.
-type Shade uint8
+type glyphShade uint8
 
 // Shades is the number of shades of text.
-const Shades = 4
+const shadesCount = 4
 
 // Thick is a shade beyond the others, for text drawn thicker: with Core
 // Text's font smoothing at its strongest, whatever the text's color and
 // the user's setting, as Ghostty's font-thicken draws it. Engines that do
 // not thicken glyphs draw them as for other text.
-const Thick Shade = Shades
+const shadeThick glyphShade = shadesCount
 
 // Flat is a shade beyond the others, for text drawn without font
 // smoothing, whatever its color: thinner, as browsers draw text styled
 // -webkit-font-smoothing: antialiased on macOS. Engines that do not
 // smooth fonts draw it as other text.
-const Flat Shade = Shades + 1
+const shadeFlat glyphShade = shadesCount + 1
 
 // shadeFor returns the shade that glyphs of f for text of shade are drawn
 // for.
-func (f *Font) shadeFor(shade Shade) Shade {
+func (f *Font) shadeFor(shade glyphShade) glyphShade {
 	switch {
-	case shade == Thick && f.thickens:
-		return Thick
+	case shade == shadeThick && f.thickens:
+		return shadeThick
 	case !f.shaded:
 		return 0
-	case shade == Flat:
-		return Flat
+	case shade == shadeFlat:
+		return shadeFlat
 	}
-	return min(shade, Shades-1)
+	return min(shade, shadesCount-1)
 }
 
 // ShadeOf returns the shade of text of an sRGB color: its relative
 // luminance rounded to a quarter, as Core Text rounds it, and at most 3/4.
-func ShadeOf(r, g, b uint8) Shade {
+func shadeOf(r, g, b uint8) glyphShade {
 	y := 0.2126*linear[r] + 0.7152*linear[g] + 0.0722*linear[b]
-	return Shade(min(y*Shades+0.5, Shades-1))
+	return glyphShade(min(y*shadesCount+0.5, shadesCount-1))
 }
 
 // linear maps sRGB values to linear light.
@@ -71,7 +71,7 @@ type glyphKey struct {
 	stroke    uint16
 	shadow    uint16
 	subX      uint8 // the position within a pixel, of placement.n
-	shade     Shade
+	shade     glyphShade
 	subpixel  bool
 	faceFlags uint8 // bit 0: shaded, bit 1: thickens, bit 2: color
 	font      *Font // non-nil only when faceID == 0 (!f.face.valid)
@@ -94,7 +94,7 @@ type placeKey struct {
 }
 
 // GlyphImage is a rasterized glyph or shape mask stored in a paged atlas.
-type GlyphImage struct {
+type glyphImg struct {
 	// Gen is the page generation when this entry was placed, allowing retained
 	// GPU buffers to detect reclaimed pages in O(1).
 	Gen uint64
@@ -116,7 +116,7 @@ type GlyphImage struct {
 }
 
 // AtlasKind returns the atlasPool sheet containing g.
-func (g GlyphImage) atlasKind() scene.AtlasKind {
+func (g glyphImg) atlasKind() scene.AtlasKind {
 	if g.Shape {
 		return scene.AtlasShape
 	}
@@ -127,16 +127,16 @@ func (g GlyphImage) atlasKind() scene.AtlasKind {
 }
 
 // inColor reports whether the glyph is in the color atlas.
-func (g GlyphImage) inColor() bool { return g.Colored || g.Subpixel }
+func (g glyphImg) inColor() bool { return g.Colored || g.Subpixel }
 
 // atlasEntry is a cached glyph or mask.
 type atlasEntry struct {
-	GlyphImage
+	glyphImg
 	used atomic.Uint64 // the last frame that drew it
 }
 
-func newAtlasEntry(g GlyphImage, frame uint64) *atlasEntry {
-	e := &atlasEntry{GlyphImage: g}
+func newAtlasEntry(g glyphImg, frame uint64) *atlasEntry {
+	e := &atlasEntry{glyphImg: g}
 	e.used.Store(frame)
 	return e
 }
@@ -149,7 +149,7 @@ func touchEntry(p *atlasPool, e *atlasEntry, frame uint64) {
 		}
 		if e.used.CompareAndSwap(prev, frame) {
 			if e.OK {
-				p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), frame)
+				p.atlasForImage(e.glyphImg).Touch(atlas.PageID(e.Page), frame)
 			}
 			return
 		}
@@ -189,13 +189,13 @@ func (s *System) Full() bool {
 
 // MaskFull reports whether the glyph or shape coverage atlas left out a
 // glyph or mask, as distinct from the color atlas.
-func (s *System) MaskFull() bool {
+func (s *System) maskFull() bool {
 	return s.pool.MaskFull()
 }
 
 // ShapeFull reports whether the shape atlas left out a mask during the
 // frame being painted.
-func (s *System) ShapeFull() bool {
+func (s *System) shapeFull() bool {
 	return s.pool.ShapeFull()
 }
 
@@ -211,7 +211,7 @@ func (s *System) MakeRoom() {
 // pixel it draws them at. Left is relative to the pixel x is in. Glyphs on
 // opaque backgrounds may be subpixel ones, when the system's settings
 // (TextParams) ask for subpixel antialiasing.
-func (s *System) Glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) rasterGlyph(f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool) glyphImg {
 	return s.glyph(f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
@@ -221,7 +221,7 @@ func (s *System) Glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 // glyph is: a mask glyph, for color glyphs too, which strokes the edge of
 // their pixels. Text stroked under its fill (CSS's paint-order: stroke
 // fill) shows the half outside the glyph.
-func (s *System) StrokeGlyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, width float32) GlyphImage {
+func (s *System) strokeGlyph(f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool, width float32) glyphImg {
 	w := min(max(width*16+0.5, 1), 128*16) // at most 128 pixels
 	return s.glyph(f, id, scale, x, shade, opaque, uint16(w), 0, (*System).rasterizeStroke)
 }
@@ -231,7 +231,7 @@ func (s *System) StrokeGlyph(f *Font, id uint32, scale, x float32, shade Shade, 
 // pixels, placed as that glyph is, wider by the blur: a mask glyph, for
 // color glyphs too, of their pixels' alpha, which a text's shadow (CSS's
 // text-shadow) paints in its color.
-func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, sigma float32) GlyphImage {
+func (s *System) shadowGlyph(f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool, sigma float32) glyphImg {
 	b := min(max(sigma*16+0.5, 0), 64*16) // at most 64 pixels
 	return s.glyph(f, id, scale, x, shade, opaque, 0, 1+uint16(b), (*System).rasterizeShadow)
 }
@@ -263,14 +263,14 @@ func (s *System) unlock() {
 }
 
 // GlyphLocked is Glyph with lock already held by Lock.
-func (s *System) glyphBatchLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphBatchLocked(f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool) glyphImg {
 	if s.eng == nil || s.closed.Load() {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	return s.glyphLocked(s.eng, f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
-func recordGlyphEntryLocked(p *atlasPool, key glyphKey, g GlyphImage, frame uint64, failedBefore int) GlyphImage {
+func recordGlyphEntryLocked(p *atlasPool, key glyphKey, g glyphImg, frame uint64, failedBefore int) glyphImg {
 	e := newAtlasEntry(g, frame)
 	if p.failed == failedBefore { // not left out of a full atlas
 		if !g.OK && g.W == 0 {
@@ -291,15 +291,15 @@ func recordGlyphEntryLocked(p *atlasPool, key glyphKey, g GlyphImage, frame uint
 		}
 		p.outGlyphs[key] = struct{}{}
 	}
-	return e.GlyphImage
+	return e.glyphImg
 }
 
 // GlyphRetained returns a translation-invariant glyph entry for retained GPU
 // text layers, keyed by font, glyph ID, scale, font-smoothing shade, and
 // subpixel mode (dx = 0).
-func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphRetained(f *Font, id uint32, scale float32, shade glyphShade, opaque bool) glyphImg {
 	if f == nil || s.closed.Load() {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
 	p := s.pool
@@ -312,25 +312,25 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	p.mu.RLock()
 	if entry, ok := p.glyphs[key]; ok {
 		touchEntry(p, entry, p.frame.Load())
-		g := entry.GlyphImage
+		g := entry.glyphImg
 		p.mu.RUnlock()
 		return g
 	}
 	if _, out := p.outGlyphs[key]; out {
 		p.mu.RUnlock()
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	p.mu.RUnlock()
 
 	e := s.ensureEngine()
 	if e == nil {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	if s.concurrentRaster {
 		p.mu.Lock()
 		if s.closed.Load() {
 			p.mu.Unlock()
-			return GlyphImage{}
+			return glyphImg{}
 		}
 		img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
 		p.mu.Unlock()
@@ -342,7 +342,7 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	if s.closed.Load() {
 		p.mu.Unlock()
 		s.mu.Unlock()
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
 	p.mu.Unlock()
@@ -351,16 +351,16 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 }
 
 // GlyphRetainedLocked is GlyphRetained with lock already held by Lock.
-func (s *System) glyphRetainedBatchLocked(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphRetainedBatchLocked(f *Font, id uint32, scale float32, shade glyphShade, opaque bool) glyphImg {
 	if s.eng == nil || s.closed.Load() {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	return s.glyphRetainedLocked(s.eng, f, id, scale, shade, opaque)
 }
 
-func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float32, shade glyphShade, opaque bool) glyphImg {
 	if f == nil {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	p := s.pool
 	frame := p.frame.Load()
@@ -370,19 +370,19 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 	key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel, faceFlags: faceFlags, font: fallbackFont}
 	if e, ok := p.glyphs[key]; ok {
 		touchEntry(p, e, frame)
-		return e.GlyphImage
+		return e.glyphImg
 	}
 	if _, out := p.outGlyphs[key]; out {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	failed := p.failed
 	g := s.rasterizeWith(eng, f, id, scale, 0, key.shade, key.subpixel)
 	return recordGlyphEntryLocked(p, key, g, frame, failed)
 }
 
-func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
+func (s *System) glyph(f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade glyphShade, amount float32) glyphImg) glyphImg {
 	if f == nil || s.closed.Load() {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
 	// Fast shared read path on glyph cache hits (zero write-lock contention).
@@ -397,14 +397,14 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 			key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: sh, subpixel: subpixel, faceFlags: faceFlags, font: fallbackFont}
 			if e, ok := p.glyphs[key]; ok {
 				touchEntry(p, e, frame)
-				g := e.GlyphImage
+				g := e.glyphImg
 				g.Left += carry
 				p.mu.RUnlock()
 				return g
 			}
 			if _, out := p.outGlyphs[key]; out {
 				p.mu.RUnlock()
-				return GlyphImage{}
+				return glyphImg{}
 			}
 		}
 		p.mu.RUnlock()
@@ -412,7 +412,7 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 
 	eng := s.ensureEngine()
 	if eng == nil {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	if s.concurrentRaster {
 		s.pool.mu.Lock()
@@ -429,9 +429,9 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 	return img
 }
 
-func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
+func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade glyphShade, amount float32) glyphImg) glyphImg {
 	if f == nil {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	p := s.pool
 	frame := p.frame.Load()
@@ -440,13 +440,13 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 	q, n, carry := s.placeWith(eng, f, scale, subpixel, x)
 	faceID, faceFlags, fallbackFont := p.faceKey(f)
 	key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow, faceFlags: faceFlags, font: fallbackFont}
-	var g GlyphImage
+	var g glyphImg
 	if e, ok := p.glyphs[key]; ok {
 		touchEntry(p, e, frame)
-		g = e.GlyphImage
+		g = e.glyphImg
 	} else {
 		if _, out := p.outGlyphs[key]; out {
-			return GlyphImage{}
+			return glyphImg{}
 		}
 		failed := p.failed
 		switch {
@@ -533,10 +533,10 @@ func (s *System) baselineLocked(y float32) float32 {
 	return s.eng.baseline(y)
 }
 
-func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) GlyphImage {
+func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32, shade glyphShade, subpixel bool) glyphImg {
 	b := eng.glyph(f, id, scale, dx, shade, subpixel)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	kind := scene.AtlasMask
 	if b.color || b.subpixel {
@@ -544,7 +544,7 @@ func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32
 	}
 	slot, ok := s.alloc(kind, b.w, b.h)
 	if !ok {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	a := s.pool.atlasFor(kind)
 	if kind == scene.AtlasColor {
@@ -554,25 +554,25 @@ func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32
 	}
 	s.pool.glyphsRasterized.Add(1)
 	s.pool.atlasUploadBytes.Add(uint64(len(b.pix)))
-	return GlyphImage{
+	return glyphImg{
 		OK: true, Colored: b.color, Subpixel: b.subpixel, Thin: f.thin && !b.color,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
 	}
 }
 
-func (s *System) uploadMaskBitmap(b bitmap) GlyphImage {
+func (s *System) uploadMaskBitmap(b bitmap) glyphImg {
 	if b.w > 2048 || b.h > 2048 {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	slot, ok := s.alloc(scene.AtlasMask, b.w, b.h)
 	if !ok {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	s.pool.Mask.Put(slot, b.pix, b.w)
 	s.pool.glyphsRasterized.Add(1)
 	s.pool.atlasUploadBytes.Add(uint64(len(b.pix)))
-	return GlyphImage{
+	return glyphImg{
 		OK:   true,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
@@ -581,20 +581,20 @@ func (s *System) uploadMaskBitmap(b bitmap) GlyphImage {
 
 // rasterizeStroke puts the mask of a stroke width pixels wide along the
 // outline of a glyph into the mask atlas (StrokeGlyph).
-func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Shade, width float32) GlyphImage {
+func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade glyphShade, width float32) glyphImg {
 	b := s.eng.glyph(f, id, scale, dx, shade, false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	return s.uploadMaskBitmap(strokeBitmap(b, width/2))
 }
 
 // rasterizeShadow puts the mask of a glyph blurred by sigma pixels into
 // the mask atlas (ShadowGlyph).
-func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Shade, sigma float32) GlyphImage {
+func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade glyphShade, sigma float32) glyphImg {
 	b := s.eng.glyph(f, id, scale, dx, shade, false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	return s.uploadMaskBitmap(blurBitmap(b, sigma))
 }
@@ -602,7 +602,7 @@ func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Sh
 // TextParams returns how renderers correct the coverage of glyphs, as
 // the system's settings say, for the frame being painted, and has glyphs
 // on opaque backgrounds take subpixel antialiasing if they ask for it.
-func (s *System) TextParams() TextParams {
+func (s *System) textParams() textParams {
 	s.lock()
 	defer s.unlock()
 	p, subpixel := s.eng.textParams()
@@ -633,7 +633,7 @@ func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (lef
 	}
 	s.lock()
 	defer s.unlock()
-	b := s.eng.glyph(f, id, scale, dx, f.shadeFor(Flat), false)
+	b := s.eng.glyph(f, id, scale, dx, f.shadeFor(shadeFlat), false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return
 	}

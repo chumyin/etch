@@ -498,25 +498,28 @@ func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.
 		((!rtl && tx.opts.Align == text.Start) || tx.opts.Align == text.Left) {
 		maxW = 0
 	}
-	style, spansStr := tx.style, tx.opts.Spans
-	if spansStr == "" && len(tx.spans) > 0 {
-		var spBuf [16]text.Span
-		spList := spBuf[:0]
+	style, spans := tx.style, tx.opts.Spans
+	if len(spans) == 0 && len(tx.spans) > 0 {
+		spList := make([]text.Span, 0, len(tx.spans))
 		off := 0
 		for i := range tx.spans {
 			sp := &tx.spans[i]
 			off += utf8.RuneCountInString(sp.Text)
+			fs := text.StyleInherit
+			if sp.Italic {
+				fs = text.StyleItalic
+			}
 			spList = append(spList, text.Span{
 				End:           off,
 				Family:        sp.Font,
 				Size:          sp.FontSize,
 				Weight:        sp.Weight,
-				Italic:        sp.Italic,
+				FontStyle:     fs,
 				LetterSpacing: sp.LetterSpacing,
 				SpacingSet:    sp.LetterSpacing != 0,
 			})
 		}
-		spansStr = text.EncodeSpans(spList)
+		spans = spList
 	}
 	if ts := v.textScale(); ts != 1 {
 		base := style.Size
@@ -524,18 +527,19 @@ func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.
 			base = 14
 		}
 		style.Size = base * ts
-		if spansStr != "" {
-			if spans := text.DecodeSpans(spansStr); len(spans) > 0 {
-				changed := false
-				for i := range spans {
-					if spans[i].Size > 0 {
-						spans[i].Size *= ts
-						changed = true
+		if len(spans) > 0 {
+			var scaled []text.Span
+			for i := range spans {
+				if spans[i].Size > 0 {
+					if scaled == nil {
+						scaled = make([]text.Span, len(spans))
+						copy(scaled, spans)
 					}
+					scaled[i].Size *= ts
 				}
-				if changed {
-					spansStr = text.EncodeSpans(spans)
-				}
+			}
+			if scaled != nil {
+				spans = scaled
 			}
 		}
 	}
@@ -545,7 +549,7 @@ func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.
 		TruncateStart: tx.opts.Truncate == TruncateStart, NoWrap: tx.opts.NoWrap,
 		NoBreakWords: tx.opts.NoBreakWords, Align: tx.opts.Align, Justify: tx.opts.Justify,
 		Balance: tx.opts.Balance, Pretty: tx.opts.Pretty, Indent: tx.opts.Indent,
-		RTL: rtl, Spans: spansStr,
+		RTL: rtl, Spans: spans,
 	}
 }
 
@@ -589,7 +593,7 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		}
 	}
 	params := v.textParamsForRTL(tx, maxW, rtl)
-	if tx.layout == nil || tx.dirty || tx.layout.Params != params {
+	if tx.layout == nil || tx.dirty || !tx.layout.Params.Equal(params) {
 		tx.layout = v.textSys.LayoutFrom(tx.layout, params)
 		tx.dirty = false
 	}

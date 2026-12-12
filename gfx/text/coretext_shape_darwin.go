@@ -60,6 +60,8 @@ func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, tex
 		}
 		if s.Italic && !style.Italic {
 			cfAttributedSet(styled, r, e.italic, e.italic)
+		} else if !s.Italic && style.Italic {
+			cfAttributedSet(styled, r, e.italic, e.upright)
 		}
 		if s.LetterSpacing != style.LetterSpacing && ct.trackingName != 0 {
 			tracking := cfFloat(float64(s.LetterSpacing))
@@ -78,6 +80,17 @@ func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, tex
 		}
 	}
 	return styled
+}
+
+func (e *coreText) runItalic(attrs uintptr, base bool) bool {
+	switch cfDictionaryGetValue(attrs, e.italic) {
+	case e.italic:
+		return true
+	case e.upright:
+		return false
+	default:
+		return base
+	}
 }
 
 func (e *coreText) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
@@ -530,7 +543,7 @@ func (e *coreText) line(line uintptr, index []int, n int, italic bool) shapedLin
 		run := cfArrayGetValueAtIndex(runs, i)
 		rr := ctRunGetStringRange(run)
 		attrs := ctRunGetAttributes(run)
-		f := e.runFont(cfDictionaryGetValue(attrs, ct.fontAttributeName), italic || cfDictionaryGetValue(attrs, e.italic) != 0)
+		f := e.runFont(cfDictionaryGetValue(attrs, ct.fontAttributeName), e.runItalic(attrs, italic))
 		sr := shapedRun{font: f, start: at(rr.location), end: at(rr.location + rr.length)}
 		if count := ctRunGetGlyphCount(run); count > 0 {
 			e.runIDs = slices.Grow(e.runIDs[:0], count)[:count]

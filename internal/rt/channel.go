@@ -136,7 +136,7 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 		return true
 	}
 	for i := range b.hoverLeases {
-		if b.hoverLeases[i].spring.Active {
+		if b.hoverLeases[i].spring.Active() {
 			return true
 		}
 	}
@@ -330,13 +330,12 @@ func (b *ChannelBank) setLocked(id ChannelID, v float32) bool {
 	if s == nil {
 		return false
 	}
-	s.active, s.spring.Active, s.tween.Active, s.trans.Active = false, false, false, false
-	s.spring.Value, s.spring.Target, s.spring.Velocity = float64(v), float64(v), 0
-	s.trans.From, s.trans.Target, s.trans.Value, s.trans.Elapsed, s.trans.Initialized = v, v, v, 0, true
+	s.active = false
+	s.spring.Snap(float64(v))
+	s.tween.Snap(v)
+	s.trans.Snap(v)
 	if s.kind == ChanScroll && s.scrollIdx > 0 {
-		sc := &b.scrolls[s.scrollIdx]
-		sc.Offset, sc.Target, sc.Velocity = v, v, 0
-		sc.WheelSmoothing, sc.Bouncing, sc.Flinging = false, false, false
+		b.scrolls[s.scrollIdx].Snap(v)
 	}
 	if s.value != v {
 		s.prevValue, s.value, s.dirty = s.value, v, true
@@ -360,11 +359,11 @@ func (b *ChannelBank) animateLocked(id ChannelID, target float32, spec AnimSpec)
 	}
 	if s.kind == ChanScroll && s.scrollIdx > 0 {
 		sc := &b.scrolls[s.scrollIdx]
-		prev := sc.Offset
+		prev := sc.Offset()
 		active := sc.AnimateToSpec(target, spec.Spring)
 		s.active = sc.Active()
-		if sc.Offset != prev {
-			s.prevValue, s.value, s.dirty = prev, sc.Offset, true
+		if cur := sc.Offset(); cur != prev {
+			s.prevValue, s.value, s.dirty = prev, cur, true
 			b.markChanged(slot)
 		}
 		if s.active {
@@ -372,37 +371,37 @@ func (b *ChannelBank) animateLocked(id ChannelID, target float32, spec AnimSpec)
 			b.markChanged(slot)
 			b.markActive(slot)
 		}
-		return active || sc.Offset != prev
+		return active || sc.Offset() != prev
 	}
 	switch spec.Kind {
 	case ChanSpring:
 		s.kind = ChanSpring
-		if !s.spring.Active {
+		if !s.spring.Active() {
 			s.spring = motion.NewSpringState(float64(s.value), spec.Spring)
 		}
 		s.spring.SetTarget(float64(target), spec.Spring)
-		s.active = s.spring.Active
+		s.active = s.spring.Active()
 		if !s.active {
-			if nv := float32(s.spring.Value); nv != s.value {
+			if nv := float32(s.spring.Value()); nv != s.value {
 				s.prevValue, s.value = s.value, nv
 			}
 		}
 	case ChanTween:
 		s.kind = ChanTween
 		s.tween.Start(s.value, target, spec.Tween)
-		s.active = s.tween.Active
-		if !s.active && s.tween.Value != s.value {
-			s.prevValue, s.value = s.value, s.tween.Value
+		s.active = s.tween.Active()
+		if !s.active && s.tween.Value() != s.value {
+			s.prevValue, s.value = s.value, s.tween.Value()
 		}
 	case ChanTransition:
 		s.kind = ChanTransition
-		if !s.trans.Initialized {
-			s.trans = motion.TransitionState{From: s.value, Target: s.value, Value: s.value, Initialized: true}
+		if !s.trans.Initialized() {
+			s.trans = motion.NewTransitionState(s.value)
 		}
 		s.trans.SetTarget(target, spec.Transition)
-		s.active = s.trans.Active
-		if !s.active && s.trans.Value != s.value {
-			s.prevValue, s.value = s.value, s.trans.Value
+		s.active = s.trans.Active()
+		if !s.active && s.trans.Value() != s.value {
+			s.prevValue, s.value = s.value, s.trans.Value()
 		}
 	default:
 		return b.setLocked(id, target)
@@ -422,10 +421,10 @@ func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool
 		return false
 	}
 	sc := &b.scrolls[s.scrollIdx]
-	prev := sc.Offset
+	prev := sc.Offset()
 	sc.Configure(spec)
-	if sc.Offset != prev {
-		s.prevValue, s.value, s.dirty = prev, sc.Offset, true
+	if cur := sc.Offset(); cur != prev {
+		s.prevValue, s.value, s.dirty = prev, cur, true
 		b.markChanged(slot)
 		return true
 	}
@@ -447,8 +446,8 @@ func (b *ChannelBank) ApplyWheelEvent(id ChannelID, delta float32, precise bool,
 	}
 	sc := &b.scrolls[s.scrollIdx]
 	active := sc.ApplyWheelEvent(delta, precise, phase, momentum, now)
-	if sc.Offset != s.value || active {
-		s.prevValue, s.value, s.dirty, s.active = s.value, sc.Offset, true, active
+	if cur := sc.Offset(); cur != s.value || active {
+		s.prevValue, s.value, s.dirty, s.active = s.value, cur, true, active
 		b.markChanged(slot)
 		if active {
 			b.markActive(slot)
@@ -581,7 +580,6 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 	if b.topoDirty {
 		b.rebuildTopo()
 	}
-	dtSec := dt.Seconds()
 	stillActive := false
 	keptActive := b.activeList[:0]
 	for _, slot := range b.activeList {
@@ -596,19 +594,19 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		prev := s.value
 		switch s.kind {
 		case ChanSpring:
-			s.spring.Step(dtSec, reducedMotion)
-			s.active, s.value = s.spring.Active, float32(s.spring.Value)
+			s.spring.Step(dt, reducedMotion)
+			s.active, s.value = s.spring.Active(), float32(s.spring.Value())
 		case ChanTween:
 			s.tween.Step(dt, reducedMotion)
-			s.active, s.value = s.tween.Active, s.tween.Value
+			s.active, s.value = s.tween.Active(), s.tween.Value()
 		case ChanTransition:
 			s.trans.Step(dt, reducedMotion)
-			s.active, s.value = s.trans.Active, s.trans.Value
+			s.active, s.value = s.trans.Active(), s.trans.Value()
 		case ChanScroll:
 			if s.scrollIdx > 0 {
 				sc := &b.scrolls[s.scrollIdx]
-				sc.Step(dtSec, reducedMotion)
-				s.active, s.value = sc.Active(), sc.Offset
+				sc.Step(dt, reducedMotion)
+				s.active, s.value = sc.Active(), sc.Offset()
 			} else {
 				s.active = false
 			}
@@ -662,10 +660,10 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 	}
 
-	if b.stepHoverLeasesLocked(dtSec, reducedMotion) {
+	if b.stepHoverLeasesLocked(dt, reducedMotion) {
 		stillActive = true
 	}
-	if b.stepFLIPLocked(dtSec, reducedMotion) {
+	if b.stepFLIPLocked(dt, reducedMotion) {
 		stillActive = true
 	}
 	return stillActive
@@ -789,7 +787,7 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 			isAnimating = (s != nil && s.active) || (sY != nil && sY.active) || (sScale != nil && sScale.active) || (sScaleY != nil && sScaleY.active) || (sRot != nil && sRot.active)
 			isScroll = (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
 		}
-		if fl != nil && (fl.springX.Active || fl.springY.Active || fl.springW.Active || fl.springH.Active) {
+		if fl != nil && (fl.springX.Active() || fl.springY.Active() || fl.springW.Active() || fl.springH.Active()) {
 			isAnimating = true
 		}
 		if int(node.Parent) < len(b.xfAnimating) && b.xfAnimating[node.Parent] {
@@ -874,8 +872,8 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 				}
 			}
 			if fl != nil {
-				tx += float32(fl.springX.Value)
-				ty += float32(fl.springY.Value)
+				tx += float32(fl.springX.Value())
+				ty += float32(fl.springY.Value())
 			}
 			xf2d[4], xf2d[5] = tx, ty
 			if cb.HasOrigin && (sScale != nil || sScaleY != nil || sRot != nil || cb.HasScale || cb.HasRot) {
@@ -884,8 +882,8 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 			}
 			evalNode.Local2D = xf2d
 		} else if fl != nil && !evalNode.Is3D {
-			evalNode.Local2D[4] += float32(fl.springX.Value)
-			evalNode.Local2D[5] += float32(fl.springY.Value)
+			evalNode.Local2D[4] += float32(fl.springX.Value())
+			evalNode.Local2D[5] += float32(fl.springY.Value())
 		}
 
 		var parGPU scene.TransformGPU
@@ -948,7 +946,7 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 				if fl == nil {
 					continue
 				}
-				newW, newH, haveW, haveH = max(cb.FromScalar[0]+float32(fl.springW.Value), 0), max(cb.FromScalar[1]+float32(fl.springH.Value), 0), true, true
+				newW, newH, haveW, haveH = max(cb.FromScalar[0]+float32(fl.springW.Value()), 0), max(cb.FromScalar[1]+float32(fl.springH.Value()), 0), true, true
 			} else {
 				sW, _ := b.resolve(cb.Channel)
 				sH, _ := b.resolve(cb.ChannelY)

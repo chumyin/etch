@@ -126,9 +126,9 @@ func TestOracleGradientsLinearRadialConicOklab(t *testing.T) {
 	r := NewRenderer(W, H, 1)
 	sc := makeTestScene(W, H, 1)
 	sc.GradStops = []scene.GradientStopGPU{
-		{Color: scene.SRGBToOklabPremul(1, 0, 0, 1), Offset: 0},
-		{Color: scene.SRGBToOklabPremul(0, 1, 0, 1), Offset: 0.5},
-		{Color: scene.SRGBToOklabPremul(0, 0, 1, 1), Offset: 1},
+		{Color: scene.SRGBToOklab(1, 0, 0, 1), Offset: 0},
+		{Color: scene.SRGBToOklab(0, 1, 0, 1), Offset: 0.5},
+		{Color: scene.SRGBToOklab(0, 0, 1, 1), Offset: 1},
 	}
 	sc.Brushes = []scene.BrushGPU{
 		{},

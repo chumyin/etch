@@ -104,7 +104,7 @@ func Root(c *ui.Ctx, m *Model) {
 				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(16).BindOpacity(st.Progress).Body(func() {
 					ui.Col(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
 						clicks := m.Clicks.Get(c)
-						shift := ui.Spring(c, float32(clicks*8), ui.SpringSnappy)
+						shift := ui.Spring(c, float32(clicks*8), ui.SpringSnappy())
 						ui.Row(c).Gap(10).Body(func() {
 							control.Button(c, func() {
 								m.Clicks.Set(m.Clicks.Peek() + 1)

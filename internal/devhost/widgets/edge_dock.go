@@ -167,11 +167,11 @@ func EdgeDock(
 
 			sizeSpring := o.SizeSpring.ForDIP()
 			if sizeSpring == (ui.SpringSpec{}) {
-				sizeSpring = ui.SpringSnappy.ForDIP()
+				sizeSpring = ui.SpringSnappy().ForDIP()
 			}
 			posSpring := o.Spring.ForDIP()
 			if posSpring == (ui.SpringSpec{}) {
-				posSpring = ui.SpringSnappy.ForDIP()
+				posSpring = ui.SpringSnappy().ForDIP()
 			}
 			var curW, curH float32
 			if measured {

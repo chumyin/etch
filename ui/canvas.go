@@ -294,12 +294,12 @@ func (c *Canvas) FillPathBrush(p svg.Path, rule svg.FillRule, br Brush) {
 	}
 }
 func (c *Canvas) StrokePath(p svg.Path, st svg.StrokeStyle, col Color) {
-	if c == nil || c.curOp <= 0 || len(p.Cmds) == 0 {
+	if c == nil || c.curOp <= 0 || p.Empty() {
 		return
 	}
 	if colPrem := c.premulColor(col); colPrem[3] > 0 {
-		if cmds := svg.ExpandStroke(p.Cmds, st); len(cmds) > 0 {
-			c.emitCurveSolid(svg.Path{Cmds: cmds}, svg.FillNonZero, colPrem)
+		if exp := p.ExpandStroke(st); !exp.Empty() {
+			c.emitCurveSolid(exp, svg.FillNonZero, colPrem)
 		}
 	}
 }
@@ -307,7 +307,7 @@ func (c *Canvas) internCurve(p svg.Path, rule svg.FillRule) (uint16, [4]float32,
 	if c == nil || c.v == nil || c.enc == nil || p.Empty() {
 		return 0, [4]float32{}, 0, false
 	}
-	shapeID, bbox, ok := c.curveTable().Intern(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
+	shapeID, bbox, ok := c.curveTable().Intern(p.Hash(), true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || shapeID == 0 {
 		return 0, [4]float32{}, 0, false
 	}
@@ -375,7 +375,7 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 	c.v.glyphCurveCmds = c.v.glyphCurveCmds[:0]
 	hasRun := false
 	var runCol [4]float32
-	var runShade text.Shade
+	var runShade uint8
 
 	disjointSorted := spans[0].Start < spans[0].End
 	for i := 1; disjointSorted && i < len(spans); i++ {

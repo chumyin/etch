@@ -120,12 +120,11 @@ func (e *dwrite) register(data []byte, family string) error {
 
 // fontData keeps the data of the fonts engines register for the process,
 // as the app's fonts last, for their in-memory loaders to read in place:
-// without an owner, a loader copies the data, and each engine has a
-// loader of its own, as each Tester's has, so a font took its size again
-// in every Tester (#1902). The data stays where it is, pinned, and owner
-// is the IUnknown each loader holds while it reads it: a COM object of Go
-// whose methods are created once (callbacks are never freed), which counts
-// its references but never lets go of the data.
+// without an owner, each isolated engine's loader would copy the font data
+// again. The data stays where it is, pinned, and owner is the IUnknown
+// each loader holds while it reads it: a COM object of Go whose methods
+// are created once (callbacks are never freed), which counts its references
+// but never lets go of the data.
 var fontData struct {
 	mu     sync.Mutex
 	pinner runtime.Pinner

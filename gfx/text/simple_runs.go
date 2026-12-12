@@ -332,7 +332,7 @@ func isPlainASCIIWord(word string) bool {
 }
 
 func canFastMeasureParams(p Params, style Style) bool {
-	if p.Spans != "" || p.RTL || style.LetterSpacing != 0 || style.Features != "" ||
+	if len(p.Spans) > 0 || p.RTL || style.LetterSpacing != 0 || style.Features != "" ||
 		p.KeepSpaces || p.Balance || p.Pretty || p.Indent > 0 || p.TruncateStart || p.TruncateMiddle {
 		return false
 	}
@@ -676,7 +676,7 @@ func nextSimpleRune(s string) (r rune, sz int, ok bool) {
 }
 
 func canFastSimpleLineParams(p Params, style Style) bool {
-	if p.Spans != "" || p.RTL || p.Justify || p.KeepSpaces || p.Balance || p.Pretty ||
+	if len(p.Spans) > 0 || p.RTL || p.Justify || p.KeepSpaces || p.Balance || p.Pretty ||
 		p.Indent > 0 || p.TruncateStart || p.TruncateMiddle ||
 		style.LetterSpacing != 0 || style.Features != "" || style.tabStop > 0 {
 		return false

@@ -112,10 +112,7 @@ func (s *System) font(style Style) *Font {
 	}
 	key.Family = strings.Clone(style.Family)
 	f := s.engine().font(key)
-	var rend [3]string
-	if s.rendering != nil {
-		rend = *s.rendering
-	}
+	rend := s.rendering
 	var priv uint64
 	if s.hasPrivateFonts {
 		priv = s.id
@@ -139,7 +136,7 @@ func (s *System) font(style Style) *Font {
 				f.face.privateSys = priv
 				changed = true
 			}
-			if s.rendering != nil && f.face.rendering != rend {
+			if s.hasRendering && f.face.rendering != rend {
 				f.face.rendering = rend
 				changed = true
 			}

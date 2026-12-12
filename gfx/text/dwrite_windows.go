@@ -429,7 +429,7 @@ type dwrite struct {
 	// level, and whether it does not smooth them.
 	settingsRead bool
 	params       uintptr // IDWriteRenderingParams
-	text         TextParams
+	text         textParams
 	clearType    bool
 	bgr          bool
 	clearLevel   float32

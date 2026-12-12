@@ -32,7 +32,7 @@ func (e *dwrite) settings() {
 	}
 	e.clearLevel = dwParamsGetClearTypeLevel(e.params)
 	geometry := call(e.params, paramsGetPixelGeometry)
-	e.text = TextParams{GammaRatios: GammaRatios(gamma), Contrast: gray, SubpixelContrast: contrast}
+	e.text = textParams{GammaRatios: gammaRatios(gamma), Contrast: gray, SubpixelContrast: contrast}
 	e.bgr = geometry == pixelGeometryBGR
 	var smooth int32
 	var kind uint32
@@ -42,10 +42,10 @@ func (e *dwrite) settings() {
 	e.clearType = !e.aliased && kind == feFontSmoothingClearType && geometry != pixelGeometryFlat
 }
 
-func (e *dwrite) textParams() (TextParams, bool) {
+func (e *dwrite) textParams() (textParams, bool) {
 	e.settings()
 	if e.aliased {
-		return TextParams{}, false
+		return textParams{}, false
 	}
 	return e.text, e.clearType
 }
@@ -141,7 +141,7 @@ func eighths(v float32) float32 { return float32(math.Ceil(float64(v)*8-0.5)) / 
 // baseline is the nearest whole pixel, where DirectWrite snaps baselines.
 func (e *dwrite) baseline(y float32) float32 { return float32(math.Round(float64(y))) }
 
-func (e *dwrite) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subpixel bool) bitmap {
+func (e *dwrite) glyph(f *Font, id uint32, scale, dx float32, _ glyphShade, subpixel bool) bitmap {
 	e.settings()
 	index := uint16(id)
 	var advance float32

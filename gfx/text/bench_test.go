@@ -139,14 +139,14 @@ func BenchmarkGlyphCache(b *testing.B) {
 		glyphs = append(glyphs, ln.Glyphs...)
 	}
 	for _, g := range glyphs {
-		s.Glyph(g.Font, g.ID, 2, g.X*2, 0, false)
+		s.rasterGlyph(g.Font, g.ID, 2, g.X*2, 0, false)
 	}
 
 	b.Run("hit", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			for _, g := range glyphs {
-				s.Glyph(g.Font, g.ID, 2, g.X*2, 0, false)
+				s.rasterGlyph(g.Font, g.ID, 2, g.X*2, 0, false)
 			}
 		}
 	})
@@ -333,12 +333,12 @@ func BenchmarkGlyphRetained(b *testing.B) {
 		l := s.Layout(Params{Text: "Retained GPU glyph batch benchmarks for steady frames", Style: Style{Size: 14}})
 		gs := l.Lines[0].Glyphs
 		for _, g := range gs {
-			_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+			_ = s.glyphRetained(g.Font, g.ID, 2, 0, false)
 		}
 		b.ReportAllocs()
 		for b.Loop() {
 			for _, g := range gs {
-				_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+				_ = s.glyphRetained(g.Font, g.ID, 2, 0, false)
 			}
 		}
 	})
@@ -348,7 +348,7 @@ func BenchmarkGlyphRetained(b *testing.B) {
 		l := s.Layout(Params{Text: "Retained GPU glyph batch benchmarks for steady frames", Style: Style{Size: 14}})
 		gs := l.Lines[0].Glyphs
 		for _, g := range gs {
-			_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+			_ = s.glyphRetained(g.Font, g.ID, 2, 0, false)
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -367,7 +367,7 @@ func BenchmarkGlyphRetained(b *testing.B) {
 		l := s1.Layout(Params{Text: "Shared multi-window atlasPool glyphs", Style: Style{Size: 14}})
 		gs := l.Lines[0].Glyphs
 		for _, g := range gs {
-			_ = s1.GlyphRetained(g.Font, g.ID, 2, 0, false)
+			_ = s1.glyphRetained(g.Font, g.ID, 2, 0, false)
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -386,7 +386,7 @@ func BenchmarkConcurrentLayoutAndRaster(b *testing.B) {
 	l := s.Layout(p)
 	gs := l.Lines[0].Glyphs
 	for _, g := range gs {
-		_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+		_ = s.glyphRetained(g.Font, g.ID, 2, 0, false)
 	}
 	var role atomic.Uint32
 	b.ReportAllocs()
@@ -417,8 +417,8 @@ func BenchmarkGlyphRetainedParallel(b *testing.B) {
 	l := s1.Layout(Params{Text: "The quick brown fox jumps over the lazy dog", Style: Style{Size: 14}, Width: 300})
 	gs := l.Lines[0].Glyphs
 	for _, g := range gs {
-		_ = s1.GlyphRetained(g.Font, g.ID, 2, 0, false)
-		_ = s2.GlyphRetained(g.Font, g.ID, 2, 0, false)
+		_ = s1.glyphRetained(g.Font, g.ID, 2, 0, false)
+		_ = s2.glyphRetained(g.Font, g.ID, 2, 0, false)
 	}
 	var role atomic.Uint32
 	b.ReportAllocs()
@@ -429,7 +429,7 @@ func BenchmarkGlyphRetainedParallel(b *testing.B) {
 		}
 		for pb.Next() {
 			for _, g := range gs {
-				_ = sys.GlyphRetained(g.Font, g.ID, 2, 0, false)
+				_ = sys.glyphRetained(g.Font, g.ID, 2, 0, false)
 			}
 		}
 	})

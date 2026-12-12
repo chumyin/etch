@@ -63,7 +63,7 @@ type atlasPool struct {
 	places        map[placeKey]placement
 	runs          map[runFaceKey]map[string]*atlasEntry
 	masks         map[uint64]*atlasEntry
-	transient     map[uint64]GlyphImage
+	transient     map[uint64]glyphImg
 	recent        map[uint64]uint64
 	transientUses uint64
 
@@ -114,7 +114,7 @@ func newAtlasPool(opts atlasPoolOptions) *atlasPool {
 		places:    map[placeKey]placement{},
 		runs:      map[runFaceKey]map[string]*atlasEntry{},
 		masks:     map[uint64]*atlasEntry{},
-		transient: map[uint64]GlyphImage{},
+		transient: map[uint64]glyphImg{},
 		recent:    map[uint64]uint64{},
 	}
 	p.frame.Store(1)
@@ -377,7 +377,7 @@ func (p *atlasPool) atlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
 	}
 }
 
-func (p *atlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
+func (p *atlasPool) atlasForImage(g glyphImg) *atlas.PagedAtlas {
 	if g.Shape {
 		return p.Shape
 	}
@@ -457,7 +457,7 @@ func (p *atlasPool) UnpinPage(kind scene.AtlasKind, page atlas.PageID, gen uint6
 
 // Pin pins the page holding g against eviction and shrink until Unpin is called
 // a matching number of times, rejecting stale page generations.
-func (p *atlasPool) Pin(g GlyphImage) bool {
+func (p *atlasPool) Pin(g glyphImg) bool {
 	if !g.OK {
 		return false
 	}
@@ -467,7 +467,7 @@ func (p *atlasPool) Pin(g GlyphImage) bool {
 }
 
 // Unpin decrements the pin count on the page holding g when its generation matches.
-func (p *atlasPool) Unpin(g GlyphImage) bool {
+func (p *atlasPool) Unpin(g glyphImg) bool {
 	if !g.OK {
 		return false
 	}

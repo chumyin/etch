@@ -467,11 +467,10 @@ type coreText struct {
 	// delegates size the inline objects of the text being laid out.
 	delegates delegates
 	// italic names an attribute that marks the runes of italic spans in a
-	// text that is not italic, owned, so that Core Text ends a run where
-	// italics start or stop even when both sides are in one font, as a
-	// CJK font without an italic face. Any value marks them; it is its
-	// own.
-	italic uintptr
+	// italic and upright are CFString markers set under key e.italic so Core Text
+	// splits runs where a Span toggles italic on or off relative to the base style.
+	italic  uintptr
+	upright uintptr
 	// attrs are the attributes of strings in a font of primary, in each
 	// direction, without tracking or kerning, owned.
 	attrs map[attrsKey]uintptr
@@ -571,6 +570,7 @@ func newCoreText() (*coreText, error) {
 		ownFaces:    map[string][]registeredFace{},
 		bands:       map[bandKey][2]float32{},
 		italic:      cfString("EtchItalic"),
+		upright:     cfString("EtchUpright"),
 	}
 	for i, dir := range [2]int8{0, 1} { // kCTWritingDirectionLeftToRight, RightToLeft
 		d := dir

@@ -138,7 +138,7 @@ func (v *View) flushGlyphCurveCmds(col [4]float32) {
 	if p.Empty() {
 		return
 	}
-	shapeID, bbox, ok := v.ensureCurveTable().Intern(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
+	shapeID, bbox, ok := v.ensureCurveTable().Intern(p.Hash(), true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || shapeID == 0 {
 		return
 	}
@@ -147,17 +147,17 @@ func (v *View) flushGlyphCurveCmds(col [4]float32) {
 	v.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
 }
 
-func textShadeForColor(col [4]float32) text.Shade {
+func textShadeForColor(col [4]float32) uint8 {
 	unpremul := max(col[3], 1e-3)
-	return text.ShadeOf(
+	return textbridge.ShadeOf(
 		uint8(min(max(col[0]/unpremul*255+0.5, 0), 255)),
 		uint8(min(max(col[1]/unpremul*255+0.5, 0), 255)),
 		uint8(min(max(col[2]/unpremul*255+0.5, 0), 255)),
 	)
 }
 
-func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
-	img := textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, uint8(shade), false)
+func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade uint8, lineSeq uint32) []scene.GlyphPosInput {
+	img := textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, shade, false)
 	if !img.OK || img.W == 0 || img.H == 0 {
 		return buf
 	}
@@ -177,7 +177,7 @@ func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
 }
 
-func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, rasterScale float32, shade text.Shade, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
+func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, rasterScale float32, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
 	for gi := range line.Glyphs {
 		g := line.Glyphs[gi]
 		if g.Object || g.Font == nil {
@@ -200,7 +200,7 @@ type glyphRunSession struct {
 	ox, oy      float32
 	rasterScale float32
 	col         [4]float32
-	shade       text.Shade
+	shade       uint8
 	vectorMode  bool
 }
 
@@ -316,7 +316,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 		v.glyphCurveCmds = v.glyphCurveCmds[:0]
 		hasRun := false
 		var runCol [4]float32
-		var runShade text.Shade
+		var runShade uint8
 		textbridge.Lock(v.textSys)
 		for li := l0; li < l1; li++ {
 			line := &layout.Lines[li]

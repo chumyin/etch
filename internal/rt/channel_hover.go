@@ -3,6 +3,7 @@ package rt
 
 import (
 	"slices"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/scene"
@@ -100,7 +101,7 @@ func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64
 		}
 		if hl.target != target {
 			hl.target = target
-			sp := hl.spring.Spec
+			sp := hl.spring.Spec()
 			if hl.bindIdx >= 0 && hl.bindIdx < len(meta.ChannelBinds) {
 				sp = hoverSpringSpec(&meta.ChannelBinds[hl.bindIdx], target > 0)
 			}
@@ -178,18 +179,18 @@ func (b *ChannelBank) driveHoverChannel(cb *ChannelBind, hovered bool) {
 	}
 }
 
-func (b *ChannelBank) stepHoverLeasesLocked(dtSec float64, reducedMotion bool) bool {
+func (b *ChannelBank) stepHoverLeasesLocked(dt time.Duration, reducedMotion bool) bool {
 	stillActive := false
 	keptHover := b.hoverLeases[:0]
 	for i := range b.hoverLeases {
 		hl := b.hoverLeases[i]
-		if hl.spring.Active {
-			hl.spring.Step(dtSec, reducedMotion)
+		if hl.spring.Active() {
+			hl.spring.Step(dt, reducedMotion)
 		}
-		if hl.target == 0 && !hl.spring.Active && hl.spring.Value <= 1e-4 && !hl.hasApplied {
+		if hl.target == 0 && !hl.spring.Active() && hl.spring.Value() <= 1e-4 && !hl.hasApplied {
 			continue
 		}
-		stillActive = stillActive || hl.spring.Active
+		stillActive = stillActive || hl.spring.Active()
 		keptHover = append(keptHover, hl)
 	}
 	b.hoverLeases = keptHover
@@ -208,7 +209,7 @@ func (b *ChannelBank) applyHoverLeases(meta *SceneMeta, work *scene.GPUScene, gr
 			} else if cb.SuppressHover {
 				hl.hasApplied = false
 			} else {
-				hv := float32(min(max(hl.spring.Value, 0), 1))
+				hv := float32(min(max(hl.spring.Value(), 0), 1))
 				switch cb.TargetKind {
 				case TargetBorderColor:
 					col := mix4(cb.FromColor, cb.ToColor, hv)
@@ -252,7 +253,7 @@ func (b *ChannelBank) applyHoverLeases(meta *SceneMeta, work *scene.GPUScene, gr
 				}
 			}
 		}
-		if hl.target == 0 && !hl.spring.Active && hl.spring.Value <= 1e-4 {
+		if hl.target == 0 && !hl.spring.Active() && hl.spring.Value() <= 1e-4 {
 			continue
 		}
 		keptHover = append(keptHover, hl)

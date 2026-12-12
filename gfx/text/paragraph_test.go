@@ -362,7 +362,7 @@ func TestBaselineShift(t *testing.T) {
 	s := Shared()
 	plain := s.Layout(Params{Text: "x2 H2O", Style: Style{Size: 16}})
 	spans := []Span{{End: 1}, {End: 2, Size: 10, BaselineShift: 7}, {End: 4}, {End: 5, Size: 10, BaselineShift: -4}}
-	l := s.Layout(Params{Text: "x2 H2O", Style: Style{Size: 16}, Spans: EncodeSpans(spans)})
+	l := s.Layout(Params{Text: "x2 H2O", Style: Style{Size: 16}, Spans: spans})
 	line := l.Lines[0]
 	sup, sub, x := glyphsOf(line, 1)[0], glyphsOf(line, 4)[0], glyphsOf(line, 0)[0]
 	if x.Y != line.Baseline || sup.Y != line.Baseline-7 || sub.Y != line.Baseline+4 {
@@ -382,14 +382,14 @@ func TestBaselineShift(t *testing.T) {
 		}
 		return st[0].Top
 	}
-	flat := s.Layout(Params{Text: "x2 H2O", Style: Style{Size: 16}, Spans: EncodeSpans([]Span{{End: 1}, {End: 2, Size: 10}, {End: 4}, {End: 5, Size: 10}})})
+	flat := s.Layout(Params{Text: "x2 H2O", Style: Style{Size: 16}, Spans: []Span{{End: 1}, {End: 2, Size: 10}, {End: 4}, {End: 5, Size: 10}}})
 	k := slices.IndexFunc(line.Glyphs, func(g Glyph) bool { return g.Cluster == 1 })
 	kf := slices.IndexFunc(flat.Lines[0].Glyphs, func(g Glyph) bool { return g.Cluster == 1 })
 	if d := (under(flat, kf) - flat.Lines[0].Baseline) - (under(l, k) - line.Baseline); d < 6 || d > 8 {
 		t.Errorf("the superscript's underline is %v above where it would be", d)
 	}
 	// Objects shift too.
-	obj := s.Layout(Params{Text: "a\uFFFC", Style: Style{Size: 16}, Spans: EncodeSpans([]Span{{End: 1}, {End: 2, ObjectWidth: 5, ObjectHeight: 30, BaselineShift: 10}})})
+	obj := s.Layout(Params{Text: "a\uFFFC", Style: Style{Size: 16}, Spans: []Span{{End: 1}, {End: 2, ObjectWidth: 5, ObjectHeight: 30, BaselineShift: 10}}})
 	if obj.Lines[0].Ascent < 40 {
 		t.Errorf("a raised object leaves an ascent of %v", obj.Lines[0].Ascent)
 	}

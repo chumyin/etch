@@ -457,7 +457,7 @@ func (c *compiler) compileShape(n *xmlNode, vp geom.RectF, fontPx float64, overr
 		return
 	}
 	compiledPath := WrapPath(cmds)
-	bbox := compiledPath.Bounds
+	bbox := compiledPath.bounds
 
 	fillRule := FillNonZero
 	if strings.EqualFold(c.resolveProp(n, override, "fill-rule"), "evenodd") {

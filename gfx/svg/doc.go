@@ -24,7 +24,7 @@ const (
 type TextStyle struct {
 	Family        string
 	Size          float32
-	Weight        float32
+	Weight        int
 	Italic        bool
 	LetterSpacing float32
 }
@@ -88,7 +88,7 @@ type PaintStop struct {
 
 const maxInlinePaintStops = 8
 
-// Paint describes a resolved solid or gradient fill/stroke paint passed to EmitSink.
+// Paint describes a resolved solid or gradient fill/stroke paint delivered in an Op.
 // All colors are premultiplied RGBA.
 type Paint struct {
 	Kind        PaintKind
@@ -100,7 +100,7 @@ type Paint struct {
 	InnerRadius float32
 	Radius      float32
 	Transform   geom.Transform2D
-	Stops       []PaintStop
+	stops       []PaintStop
 	inlineStops [maxInlinePaintStops]PaintStop
 	numStops    uint8
 }
@@ -110,7 +110,7 @@ func (p Paint) StopCount() int {
 	if p.numStops > 0 {
 		return int(p.numStops)
 	}
-	return len(p.Stops)
+	return len(p.stops)
 }
 
 // StopAt returns the i-th gradient stop on p without heap allocation.
@@ -118,7 +118,7 @@ func (p Paint) StopAt(i int) PaintStop {
 	if p.numStops > 0 {
 		return p.inlineStops[i]
 	}
-	return p.Stops[i]
+	return p.stops[i]
 }
 
 // LinearEndpoints returns the gradient vector (p0, p1) mapped into shape-local DIPs,
@@ -156,21 +156,41 @@ func (p Paint) RadialCircle() (center [2]float32, innerR, outerR float32) {
 	return [2]float32{cx, cy}, p.InnerRadius * s, p.Radius * s
 }
 
-// EmitSink receives compiled L0 vector and text operations during Doc.Emit / Doc.EmitWith.
-type EmitSink interface {
-	PushTransform(m geom.Transform2D)
-	PopTransform()
-	PushClipRect(rect geom.RectF, radii [4]float32)
-	PopClip()
-	PushOpacity(opacity float32)
-	PopOpacity()
-	FillPath(path Path, rule FillRule, paint Paint)
-	StrokePath(path Path, stroke StrokeStyle, paint Paint)
-	DrawText(x, y float32, layout *text.Layout, paint Paint)
+// OpKind identifies a compiled vector or text operation delivered during Doc.Emit / Doc.EmitWith.
+type OpKind uint8
+
+const (
+	OpPushTransform OpKind = iota
+	OpPopTransform
+	OpPushClip
+	OpPopClip
+	OpPushOpacity
+	OpPopOpacity
+	OpFillPath
+	OpStrokePath
+	OpDrawText
+)
+
+// Op is a single resolved vector or text operation passed to Doc.Emit / Doc.EmitWith visitors.
+// The *Op pointer is reused across callback invocations and must not be retained after the
+// callback returns.
+type Op struct {
+	Kind       OpKind
+	Transform  geom.Transform2D
+	Rect       geom.RectF
+	Radii      [4]float32
+	Opacity    float32
+	Path       Path
+	FillRule   FillRule
+	Stroke     StrokeStyle
+	Paint      Paint
+	TextX      float32
+	TextY      float32
+	TextLayout *text.Layout
 }
 
 // Doc is a compiled, immutable, goroutine-safe SVG document ready for zero-allocation
-// emission onto any L0 EmitSink.
+// emission via Doc.Emit or Doc.EmitWith.
 type Doc struct {
 	viewBox          geom.RectF
 	w, h             float32

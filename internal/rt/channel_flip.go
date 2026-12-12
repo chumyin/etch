@@ -3,6 +3,7 @@ package rt
 
 import (
 	"math"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/motion"
@@ -83,7 +84,7 @@ func (b *ChannelBank) recordFLIPBindLocked(cb *ChannelBind, bindIdx int, resized
 	}
 	if fl := b.findActiveFLIP(cb.FLIPKey); fl != nil {
 		fl.bindIdx, fl.parentKey = bindIdx, cb.FLIPParentKey
-		retarget := func(sp *motion.SpringState, d float32) { sp.Value += float64(d); sp.SetTarget(0, spec) }
+		retarget := func(sp *motion.SpringState, d float32) { sp.OffsetValue(float64(d)); sp.SetTarget(0, spec) }
 		retarget(&fl.springX, dx)
 		retarget(&fl.springY, dy)
 		retarget(&fl.springW, dw)
@@ -117,15 +118,15 @@ func (b *ChannelBank) finishFLIPInstallLocked(meta *SceneMeta) {
 	b.flipPrev, b.flipCurr = b.flipCurr, b.flipPrev
 }
 
-func (b *ChannelBank) stepFLIPLocked(dtSec float64, reducedMotion bool) bool {
+func (b *ChannelBank) stepFLIPLocked(dt time.Duration, reducedMotion bool) bool {
 	stillActive := false
 	for i := range b.flips {
 		fl := &b.flips[i]
-		fl.springX.Step(dtSec, reducedMotion)
-		fl.springY.Step(dtSec, reducedMotion)
-		fl.springW.Step(dtSec, reducedMotion)
-		fl.springH.Step(dtSec, reducedMotion)
-		stillActive = stillActive || fl.springX.Active || fl.springY.Active || fl.springW.Active || fl.springH.Active
+		fl.springX.Step(dt, reducedMotion)
+		fl.springY.Step(dt, reducedMotion)
+		fl.springW.Step(dt, reducedMotion)
+		fl.springH.Step(dt, reducedMotion)
+		stillActive = stillActive || fl.springX.Active() || fl.springY.Active() || fl.springW.Active() || fl.springH.Active()
 	}
 	return stillActive
 }
@@ -159,9 +160,9 @@ func (b *ChannelBank) compactSettledFLIPLocked(meta *SceneMeta, nXFs int) {
 		if slot := int(meta.ChannelBinds[fl.bindIdx].TargetSlot); slot <= 0 || slot >= nXFs {
 			continue
 		}
-		if fl.springX.Active || fl.springY.Active || fl.springW.Active || fl.springH.Active ||
-			math.Abs(fl.springX.Value) > 1e-4 || math.Abs(fl.springY.Value) > 1e-4 ||
-			math.Abs(fl.springW.Value) > 1e-4 || math.Abs(fl.springH.Value) > 1e-4 {
+		if fl.springX.Active() || fl.springY.Active() || fl.springW.Active() || fl.springH.Active() ||
+			math.Abs(fl.springX.Value()) > 1e-4 || math.Abs(fl.springY.Value()) > 1e-4 ||
+			math.Abs(fl.springW.Value()) > 1e-4 || math.Abs(fl.springH.Value()) > 1e-4 {
 			kept = append(kept, fl)
 		}
 	}

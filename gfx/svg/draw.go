@@ -1,8 +1,19 @@
 package svg
 
 import (
+	"sync"
+
 	"github.com/ekesti/etch/gfx/geom"
 )
+
+var emitOpPool = sync.Pool{
+	New: func() any { return new(Op) },
+}
+
+func releaseEmitOp(op *Op) {
+	*op = Op{}
+	emitOpPool.Put(op)
+}
 
 // FitTransform computes the 2D affine matrix that fits d's viewBox into bounds
 // according to opts.Fit and opts.AlignX/AlignY.
@@ -13,20 +24,25 @@ func (d *Doc) FitTransform(bounds geom.RectF, opts DrawOptions) geom.Transform2D
 	return fitTransform(d.viewBox, float64(d.w), float64(d.h), d.align, d.meetOrSlice, bounds, opts)
 }
 
-// Emit fits the compiled SVG into bounds using opts and emits all primitives to sink
+// Emit fits the compiled SVG into dst using opts and invokes fn for each operation
 // with zero heap allocations on standard paths and gradients.
-func (d *Doc) Emit(sink EmitSink, bounds geom.RectF, opts DrawOptions) {
-	if d == nil || sink == nil || bounds.W <= 0 || bounds.H <= 0 {
+// The *Op passed to fn is reused across calls and must not be retained after fn returns.
+func (d *Doc) Emit(dst geom.RectF, opts DrawOptions, fn func(op *Op)) {
+	if d == nil || fn == nil || dst.W <= 0 || dst.H <= 0 {
 		return
 	}
-	m := d.FitTransform(bounds, opts)
+	m := d.FitTransform(dst, opts)
 	needsClip := opts.Fit == FitCover || d.meetOrSlice == AspectSlice
+	out := emitOpPool.Get().(*Op)
+	defer releaseEmitOp(out)
 	if needsClip {
-		sink.PushClipRect(bounds, [4]float32{})
+		*out = Op{Kind: OpPushClip, Rect: dst}
+		fn(out)
 	}
-	d.EmitWith(sink, m, opts)
+	d.emitWith(m, opts, out, fn)
 	if needsClip {
-		sink.PopClip()
+		*out = Op{Kind: OpPopClip}
+		fn(out)
 	}
 }
 
@@ -101,12 +117,19 @@ func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlic
 	}
 }
 
-// EmitWith emits the compiled SVG using explicit root transform m onto sink
-// with zero heap allocations on standard paths and gradients.
-func (d *Doc) EmitWith(sink EmitSink, m geom.Transform2D, opts DrawOptions) {
-	if d == nil || sink == nil {
+// EmitWith emits the compiled SVG using explicit root transform m and invokes fn for each
+// operation with zero heap allocations on standard paths and gradients.
+// The *Op passed to fn is reused across calls and must not be retained after fn returns.
+func (d *Doc) EmitWith(m geom.Transform2D, opts DrawOptions, fn func(op *Op)) {
+	if d == nil || fn == nil {
 		return
 	}
+	out := emitOpPool.Get().(*Op)
+	defer releaseEmitOp(out)
+	d.emitWith(m, opts, out, fn)
+}
+
+func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op *Op)) {
 	ops := d.ops
 	if opts.Dark && len(d.darkOps) > 0 {
 		ops = d.darkOps
@@ -123,7 +146,8 @@ func (d *Doc) EmitWith(sink EmitSink, m geom.Transform2D, opts DrawOptions) {
 	curMat := geom.Identity()
 	pushedRoot := false
 	if !isIdentityTransform(m) {
-		sink.PushTransform(m)
+		*out = Op{Kind: OpPushTransform, Transform: m}
+		fn(out)
 		curMat = m
 		pushedRoot = true
 	}
@@ -132,50 +156,50 @@ func (d *Doc) EmitWith(sink EmitSink, m geom.Transform2D, opts DrawOptions) {
 	xfDepth := 0
 	var xfOverflow []geom.Transform2D
 
-	pushXF := func(mat geom.Transform2D) {
-		if xfDepth < len(xfStack) {
-			xfStack[xfDepth] = curMat
-		} else {
-			xfOverflow = append(xfOverflow, curMat)
-		}
-		xfDepth++
-		curMat = curMat.Mul(mat)
-		sink.PushTransform(mat)
-	}
-	popXF := func() {
-		if xfDepth > 0 {
-			xfDepth--
-			if xfDepth < len(xfStack) {
-				curMat = xfStack[xfDepth]
-			} else {
-				curMat = xfOverflow[len(xfOverflow)-1]
-				xfOverflow = xfOverflow[:len(xfOverflow)-1]
-			}
-		}
-		sink.PopTransform()
-	}
-
 	for i := range ops {
 		op := &ops[i]
 		switch op.kind {
 		case opPushTransform:
-			pushXF(op.mat)
+			if xfDepth < len(xfStack) {
+				xfStack[xfDepth] = curMat
+			} else {
+				xfOverflow = append(xfOverflow, curMat)
+			}
+			xfDepth++
+			curMat = curMat.Mul(op.mat)
+			*out = Op{Kind: OpPushTransform, Transform: op.mat}
+			fn(out)
 		case opPopTransform:
-			popXF()
+			if xfDepth > 0 {
+				xfDepth--
+				if xfDepth < len(xfStack) {
+					curMat = xfStack[xfDepth]
+				} else {
+					curMat = xfOverflow[len(xfOverflow)-1]
+					xfOverflow = xfOverflow[:len(xfOverflow)-1]
+				}
+			}
+			*out = Op{Kind: OpPopTransform}
+			fn(out)
 		case opPushClipRect:
-			sink.PushClipRect(op.rect, [4]float32{})
+			*out = Op{Kind: OpPushClip, Rect: op.rect}
+			fn(out)
 		case opPushClipRounded:
-			sink.PushClipRect(op.rect, op.radii)
+			*out = Op{Kind: OpPushClip, Rect: op.rect, Radii: op.radii}
+			fn(out)
 		case opPopClip:
-			sink.PopClip()
+			*out = Op{Kind: OpPopClip}
+			fn(out)
 		case opPushOpacity:
-			sink.PushOpacity(op.opacity)
+			*out = Op{Kind: OpPushOpacity, Opacity: op.opacity}
+			fn(out)
 		case opPopOpacity:
-			sink.PopOpacity()
+			*out = Op{Kind: OpPopOpacity}
+			fn(out)
 		case opFillPath:
-			d.emitFillOp(sink, op, curCol, opts)
+			d.emitFillOp(out, fn, op, curCol, opts)
 		case opStrokePath:
-			d.emitStrokeOp(sink, op, curMat, curCol, opts)
+			d.emitStrokeOp(out, fn, op, curMat, curCol, opts)
 		case opText:
 			if opts.TextShaper != nil && op.textStr != "" {
 				lay := opts.TextShaper.Layout(op.textStr, op.textStyle)
@@ -190,7 +214,14 @@ func (d *Doc) EmitWith(sink EmitSink, m geom.Transform2D, opts DrawOptions) {
 					y := op.textPos[1] - lay.Lines[0].Baseline
 					col := resolveSolidPaint(op.paint, curCol, opts)
 					if col[3] > 0 || col[0] > 0 || col[1] > 0 || col[2] > 0 {
-						sink.DrawText(x, y, lay, Paint{Kind: PaintSolid, Color: col})
+						*out = Op{
+							Kind:       OpDrawText,
+							TextX:      x,
+							TextY:      y,
+							TextLayout: lay,
+							Paint:      Paint{Kind: PaintSolid, Color: col},
+						}
+						fn(out)
 					}
 				}
 			}
@@ -198,7 +229,8 @@ func (d *Doc) EmitWith(sink EmitSink, m geom.Transform2D, opts DrawOptions) {
 	}
 
 	if pushedRoot {
-		sink.PopTransform()
+		*out = Op{Kind: OpPopTransform}
+		fn(out)
 	}
 }
 
@@ -247,7 +279,7 @@ func resolvePaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (Paint, bo
 		Transform:   cp.gradMat,
 	}
 	if !cp.hasCurrentStop {
-		p.Stops = cp.staticStops
+		p.stops = cp.staticStops
 		return p, true
 	}
 	n := len(cp.stops)
@@ -272,17 +304,23 @@ func resolvePaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (Paint, bo
 		}
 		stops[i] = PaintStop{Offset: s.offset, Color: col}
 	}
-	p.Stops = stops
+	p.stops = stops
 	return p, true
 }
 
-func (d *Doc) emitFillOp(sink EmitSink, op *drawOp, curCol [4]float32, o DrawOptions) {
+func (d *Doc) emitFillOp(out *Op, fn func(*Op), op *drawOp, curCol [4]float32, o DrawOptions) {
 	if p, ok := resolvePaint(op.paint, curCol, o); ok {
-		sink.FillPath(op.path, op.fillRule, p)
+		*out = Op{
+			Kind:     OpFillPath,
+			Path:     op.path,
+			FillRule: op.fillRule,
+			Paint:    p,
+		}
+		fn(out)
 	}
 }
 
-func (d *Doc) emitStrokeOp(sink EmitSink, op *drawOp, curMat geom.Transform2D, curCol [4]float32, o DrawOptions) {
+func (d *Doc) emitStrokeOp(out *Op, fn func(*Op), op *drawOp, curMat geom.Transform2D, curCol [4]float32, o DrawOptions) {
 	st := op.stroke
 	if op.nonScaling {
 		sc := transformScale(curMat)
@@ -292,6 +330,12 @@ func (d *Doc) emitStrokeOp(sink EmitSink, op *drawOp, curMat geom.Transform2D, c
 		return
 	}
 	if p, ok := resolvePaint(op.paint, curCol, o); ok {
-		sink.StrokePath(op.path, st, p)
+		*out = Op{
+			Kind:   OpStrokePath,
+			Path:   op.path,
+			Stroke: st,
+			Paint:  p,
+		}
+		fn(out)
 	}
 }

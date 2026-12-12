@@ -186,11 +186,11 @@ func (d *DocLayout) paraShim(paraIdx int) *Layout {
 		}
 		p, _ = applyParagraphStyle(d.params, paraIdx, ps, defaultLang)
 		if ps.Spans != nil {
-			p.Spans = EncodeSpans(ps.Spans)
+			p.Spans = ps.Spans
 		} else if len(d.spans) > 0 {
 			rStart, rEnd := d.src.ParagraphRuneRange(paraIdx)
 			if localSpans := spansIn(d.spans, rStart, rEnd); len(localSpans) > 0 {
-				p.Spans = EncodeSpans(localSpans)
+				p.Spans = localSpans
 			}
 		}
 	} else {
@@ -200,14 +200,9 @@ func (d *DocLayout) paraShim(paraIdx int) *Layout {
 		}
 		if len(d.spans) > 0 {
 			rStart, rEnd := d.src.ParagraphRuneRange(paraIdx)
-			localSpans := spansIn(d.spans, rStart, rEnd)
-			if len(localSpans) > 0 {
-				p.Spans = EncodeSpans(localSpans)
-			} else {
-				p.Spans = ""
-			}
+			p.Spans = spansIn(d.spans, rStart, rEnd)
 		} else {
-			p.Spans = ""
+			p.Spans = nil
 		}
 	}
 	p.Text = paraText

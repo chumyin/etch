@@ -351,7 +351,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 				ui.Key(c, i, func() {
 					row := ui.Row(c).W(ui.Fill).H(ui.Px(24)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if hasNode {
-						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							st.JumpToElement(nid)
 						})
 					}
@@ -475,7 +475,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Access(ui.Access{Role: input.RoleListItem, Label: w.Code + " " + w.Message, TestID: fmt.Sprintf("devtools-warning-row-%d", i)})
 					if nid != 0 || sid != 0 {
-						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							if nid != 0 {
 								st.JumpToElement(nid)
 							} else if sid != 0 {
@@ -542,7 +542,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 			ui.Key(c, i, func() {
 				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if nid != 0 {
-					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(nid)
 					})
 				}
@@ -599,7 +599,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 			ui.Key(c, i, func() {
 				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if targetID != 0 {
-					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(targetID)
 					})
 				}

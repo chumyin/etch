@@ -143,11 +143,11 @@ func TestLayoutFromMultiParagraphIncrementalParity(t *testing.T) {
 
 	// Styled Spans + CRLF incremental parity.
 	crlfBase := "Alpha paragraph\r\nBeta bold word here\r\nGamma final paragraph"
-	spansBase := EncodeSpans([]Span{
+	spansBase := []Span{
 		{End: 22},
 		{End: 26, Weight: 700},
 		{End: len([]rune(crlfBase))},
-	})
+	}
 	spPrev := sys.LayoutFrom(nil, Params{
 		Text:  crlfBase,
 		Spans: spansBase,
@@ -155,11 +155,11 @@ func TestLayoutFromMultiParagraphIncrementalParity(t *testing.T) {
 		Width: 260,
 	})
 	editedCRLF := "Alpha paragraph\r\nBeta bold 汉字 expanded word here\r\nGamma final paragraph"
-	editedSpans := EncodeSpans([]Span{
+	editedSpans := []Span{
 		{End: 22},
 		{End: 26, Weight: 700},
 		{End: len([]rune(editedCRLF))},
-	})
+	}
 	spNext := Params{
 		Text:  editedCRLF,
 		Spans: editedSpans,

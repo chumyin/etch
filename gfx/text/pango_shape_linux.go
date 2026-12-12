@@ -370,8 +370,11 @@ func (e *pangoEngine) attributes(style Style, spans []Span, text []rune, kept []
 		if sp.Weight > 0 {
 			add(l.attrWeightNew(int32(min(sp.Weight, 999))), b0, b1)
 		}
-		if sp.Italic {
+		switch sp.FontStyle {
+		case StyleItalic:
 			add(l.attrStyleNew(pangoStyleItalic), b0, b1)
+		case StyleNormal:
+			add(l.attrStyleNew(pangoStyleNormal), b0, b1)
 		}
 		add(spacing(sp.LetterSpacing, sp.SpacingSet), b0, b1)
 		add(features(sp.Features), b0, b1)
