@@ -1188,10 +1188,12 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, dirtyRects []geom.Rec
 	}
 	visAllCap := max(uint64(len(sc.Items)+len(sc.Glyphs)), spanSum+uint64(len(sc.Glyphs)))
 	visOpqCap := max(uint64(nItems), spanSum)
-	if slot.cullCounts.ensureDeviceLocal(d, nChunks*8, vkBufferUsageStorageBufferBit) || slot.cullOffsets.ensureDeviceLocal(d, nChunks*8, vkBufferUsageStorageBufferBit) ||
-		slot.visAllIds.ensureDeviceLocal(d, max(visAllCap*4, 64), vkBufferUsageStorageBufferBit) ||
-		slot.visOpqIds.ensureDeviceLocal(d, max(visOpqCap*4, 64), vkBufferUsageStorageBufferBit) ||
-		slot.indArgs.ensureDeviceLocal(d, max(uint64(max(nSpans, 1))*2*16, 64), vkBufferUsageStorageBufferBit|vkBufferUsageIndirectBufferBit) {
+	grew := slot.cullCounts.ensureDeviceLocal(d, nChunks*8, vkBufferUsageStorageBufferBit|vkBufferUsageTransferDstBit)
+	grew = slot.cullOffsets.ensureDeviceLocal(d, nChunks*8, vkBufferUsageStorageBufferBit|vkBufferUsageTransferDstBit) || grew
+	grew = slot.visAllIds.ensureDevicePool(d, max(visAllCap*4, 64), vkBufferUsageStorageBufferBit) || grew
+	grew = slot.visOpqIds.ensureDevicePool(d, max(visOpqCap*4, 64), vkBufferUsageStorageBufferBit) || grew
+	grew = slot.indArgs.ensureDeviceLocal(d, max(uint64(max(nSpans, 1))*2*16, 64), vkBufferUsageStorageBufferBit|vkBufferUsageIndirectBufferBit|vkBufferUsageTransferDstBit) || grew
+	if grew {
 		slot.sceneDirty = true
 	}
 	stats.Instances = nItems

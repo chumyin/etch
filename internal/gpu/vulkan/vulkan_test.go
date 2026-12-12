@@ -1175,6 +1175,72 @@ func TestVulkanGlyphNoSnapParity(t *testing.T) {
 	}
 }
 
+func TestVulkanGPUCullToCPUDrawListTransitionVVL(t *testing.T) {
+	const w, h = 256, 256
+	r, err := NewOffscreenRenderer(w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer func() {
+		r.Destroy()
+		if v := r.dev.ValidationErrors(); v != 0 {
+			t.Fatalf("VVL reported %d errors", v)
+		}
+	}()
+
+	// > 1024 items so visAllIds / visOpqIds grow past the initial 4 KiB capacity under CullGPU,
+	// and > 8 chunks (512 items) so cullCounts also grows on the same frame.
+	sc := testScene(w, h, 1)
+	const nItems = 1536
+	sc.Items = make([]scene.Item, nItems)
+	for i := range nItems {
+		x, y := float32((i%32)*8), float32(((i/32)%32)*8)
+		sc.Items[i] = scene.Item{
+			Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+			XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
+			ClipIdx: -1,
+			Geom:    [4]float32{x, y, 8, 8},
+			Color0:  [4]float32{0.2, 0.7, 0.4, 1},
+		}
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: nItems, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}, DepthBiasPassA: true}}
+	addTestBounds(sc)
+
+	// Grow all in-flight slots under CullGPU first.
+	for f := range maxInFlight {
+		if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullGPU, true), gpu.Resources{}); err != nil {
+			t.Fatalf("CullGPU %d Render: %v", f, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("CullGPU %d Present: %v", f, err)
+		}
+	}
+	for i := range maxInFlight {
+		s := &r.slots[i]
+		if s.visAllIds.capBytes < nItems*4 || s.visOpqIds.capBytes < nItems*4 || s.cullOffsets.capBytes < (nItems/64)*8 {
+			t.Fatalf("slot %d cull buffers under-allocated after CullGPU grow: visAll=%d visOpq=%d cullOff=%d",
+				i, s.visAllIds.capBytes, s.visOpqIds.capBytes, s.cullOffsets.capBytes)
+		}
+	}
+
+	// Switch to CullCPU on the same grown slots; uploadHostSlice must not violate VUID-vkCmdCopyBuffer-dstBuffer-00120.
+	for f := range maxInFlight {
+		if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, true), gpu.Resources{}); err != nil {
+			t.Fatalf("CullCPU %d Render: %v", f, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("CullCPU %d Present: %v", f, err)
+		}
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := r.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	if px := pxAt(pix, w, 12, 12); px[1] < 150 {
+		t.Fatalf("expected rendered green rect after CullGPU->CullCPU transition, got %v", px)
+	}
+}
+
 func BenchmarkVulkanCPUEncode(b *testing.B) {
 	r, err := NewOffscreenRenderer(1280, 720, 1)
 	if err != nil {
