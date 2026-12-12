@@ -602,8 +602,14 @@ func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 	for p := 400; p < 485; p++ {
 		dlSeq.ensurePara(p)
 	}
-	dlPar.EnsureWindow(dlPar.ParagraphY(400), dlPar.ParagraphY(485))
+	// Cover both the estimated and shaped end of [400, 485) so wider fonts
+	// wrapping earlier paragraphs to multiple lines still shape through para 484
+	// while exercising parallel preShapeParagraphs (>= 64 unshaped paragraphs).
+	dlPar.EnsureWindow(dlPar.ParagraphY(400), max(dlPar.ParagraphY(485), dlSeq.ParagraphY(485))+1)
 	for p := 400; p < 485; p++ {
+		if !dlPar.ParagraphShaped(p) {
+			t.Fatalf("expected EnsureWindow to shape para %d", p)
+		}
 		if abs(dlSeq.ParagraphHeight(p)-dlPar.ParagraphHeight(p)) > 0.05 {
 			t.Fatalf("parallel vs sequential height mismatch at para %d: par=%v seq=%v", p, dlPar.ParagraphHeight(p), dlSeq.ParagraphHeight(p))
 		}

@@ -59,7 +59,7 @@ func TestGlyphRetainedShadeParity(t *testing.T) {
 func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	l := s.Layout(Params{Text: "fi", Style: Style{Size: 16}})
+	l := s.Layout(Params{Text: "ab", Style: Style{Size: 16}})
 	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) < 2 {
 		t.Fatal("need two glyphs")
 	}
@@ -77,8 +77,8 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	sharedPool := newAtlasPool(atlasPoolOptions{})
 	sysA := newWithPool(sharedPool)
 	sysB := newWithPool(sharedPool)
-	l2 := sysA.Layout(Params{Text: "fi", Style: Style{Size: 16}})
-	l3 := sysB.Layout(Params{Text: "fi", Style: Style{Size: 16}})
+	l2 := sysA.Layout(Params{Text: "ab", Style: Style{Size: 16}})
+	l3 := sysB.Layout(Params{Text: "ab", Style: Style{Size: 16}})
 	g0 := l2.Lines[0].Glyphs[0]
 	gB := l3.Lines[0].Glyphs[0]
 	sysA.BeginFrame()

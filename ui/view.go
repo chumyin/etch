@@ -146,6 +146,7 @@ type View struct {
 	glyphPathCache                                                                                                       map[glyphPathKey][]text.PathSeg
 	glyphCurveCmds                                                                                                       []svg.PathCmd
 	selRectScratch                                                                                                       []text.Rect
+	docInlineScratch                                                                                                     []docEmitLine
 	pendingEmitDamage                                                                                                    []geom.RectF
 	nextSegID                                                                                                            rt.SegmentID
 	chromeSegIDs, deletedSegIDs                                                                                          []rt.SegmentID

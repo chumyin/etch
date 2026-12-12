@@ -646,6 +646,8 @@ const lcdFilterRule = `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.d
 	`<test qual="all" name="lcdfilter" compare="more"><int>3</int></test>` +
 	`<edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit></match></fontconfig>`
 
+var pinLCDFilterOnce sync.Once
+
 // pinLCDFilter has subpixel glyphs drawn with FreeType's LCD filter on
 // cairo before 1.17 (as on Ubuntu 18.04) where fontconfig names none
 // (#1025). Font options there have no public setter for the filter, and
@@ -653,9 +655,11 @@ const lcdFilterRule = `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.d
 // pale with colored fringes; cairo takes the filter of a font's pattern
 // over that default.
 func pinLCDFilter() {
-	l := &pangoLib
-	if l.cairoVersion() >= 11700 || l.fcConfigGetCurrent == nil || l.fcConfigParseFromMemory == nil {
-		return
-	}
-	l.fcConfigParseFromMemory(l.fcConfigGetCurrent(), lcdFilterRule, int32(gTrue))
+	pinLCDFilterOnce.Do(func() {
+		l := &pangoLib
+		if l.cairoVersion() >= 11700 || l.fcConfigGetCurrent == nil || l.fcConfigParseFromMemory == nil {
+			return
+		}
+		l.fcConfigParseFromMemory(l.fcConfigGetCurrent(), lcdFilterRule, int32(gTrue))
+	})
 }

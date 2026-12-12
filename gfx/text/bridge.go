@@ -67,6 +67,15 @@ func init() {
 	textbridge.NewSystemWithPool = func(maxMaskPages, maxPageSize int) any {
 		return newWithOptions(atlasPoolOptions{MaxMaskPages: maxMaskPages, MaxPageSize: maxPageSize})
 	}
+	textbridge.NewNonConcurrentSystem = func() any {
+		s := New()
+		s.mu.Lock()
+		e := s.engine()
+		s.concurrentRaster = false
+		s.engBox.Store(&engineBox{e: e, concurrent: false})
+		s.mu.Unlock()
+		return s
+	}
 	textbridge.BeginPoolFrame = func(sys any) {
 		if s, _ := sys.(*System); s != nil && s.pool != nil {
 			s.pool.BeginFrame()

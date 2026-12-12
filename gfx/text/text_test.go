@@ -1494,7 +1494,7 @@ func TestRegisterFont(t *testing.T) {
 // next layout, one made after before its first. Go Mono is monospaced, so
 // "iiiiiiii" is as wide as "mmmmmmmm" only in it.
 func TestRegisterAppFontReachesSystemsNewMakes(t *testing.T) {
-	const family = "Etch Test App Mono"
+	const family = "Etch Test App Typeface"
 	monospaced := func(s *System) bool {
 		width := func(text string) float32 {
 			return s.Layout(Params{Text: text, Style: Style{Size: 20, Family: family}}).Lines[0].Width

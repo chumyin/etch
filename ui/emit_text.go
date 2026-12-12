@@ -162,10 +162,8 @@ func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 		return buf
 	}
 	metric := scene.GlyphMetric{
-		U0: float32(img.X) / img.PageW, V0: float32(img.Y) / img.PageH,
-		DU: float32(img.W) / img.PageW, DV: float32(img.H) / img.PageH,
-		W: float32(img.W) / rasterScale, H: float32(img.H) / rasterScale,
-		Page: uint32(img.Page), AtlasKind: uint32(img.AtlasKind),
+		U0: float32(img.X) / img.PageW, V0: float32(img.Y) / img.PageH, DU: float32(img.W) / img.PageW, DV: float32(img.H) / img.PageH,
+		W: float32(img.W) / rasterScale, H: float32(img.H) / rasterScale, Page: uint32(img.Page), AtlasKind: uint32(img.AtlasKind),
 	}
 	mIdx := v.enc.ResolveGlyphMetric(metric)
 	var flags uint16
@@ -195,29 +193,19 @@ func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line
 }
 
 type glyphRunSession struct {
-	v           *View
-	buf         []scene.GlyphPosInput
-	ox, oy      float32
-	rasterScale float32
-	col         [4]float32
-	shade       uint8
-	vectorMode  bool
+	v                   *View
+	buf                 []scene.GlyphPosInput
+	ox, oy, rasterScale float32
+	col                 [4]float32
+	shade               uint8
+	vectorMode          bool
 }
 
 func (v *View) beginGlyphRun(fontSize, ox, oy float32, col [4]float32, inDynScale bool) glyphRunSession {
 	_, rasterScale, vectorMode := v.resolveGlyphRenderMode(fontSize, inDynScale)
 	v.glyphCurveCmds = v.glyphCurveCmds[:0]
 	textbridge.Lock(v.textSys)
-	return glyphRunSession{
-		v:           v,
-		buf:         v.glyphInputScratch[:0],
-		ox:          ox,
-		oy:          oy,
-		rasterScale: rasterScale,
-		col:         col,
-		shade:       textShadeForColor(col),
-		vectorMode:  vectorMode,
-	}
+	return glyphRunSession{v: v, buf: v.glyphInputScratch[:0], ox: ox, oy: oy, rasterScale: rasterScale, col: col, shade: textShadeForColor(col), vectorMode: vectorMode}
 }
 
 func (g *glyphRunSession) addLine(line *text.Line, lineBaseY float32, lineSeq uint32) {
@@ -243,18 +231,35 @@ func docBandHash(dl *text.DocLayout, pStart, pEnd int) uint64 {
 	return h
 }
 
+type docEmitLine struct {
+	paraY float32
+	line  *text.Line
+}
+
+func (v *View) emitDocLines(lines []docEmitLine, fontSize, ox, oy float32, col [4]float32, inDynScale bool) {
+	if len(lines) > 0 {
+		run := v.beginGlyphRun(fontSize, ox, oy, col, inDynScale)
+		for li, it := range lines {
+			run.addLine(it.line, it.paraY, uint32(li))
+		}
+		run.finish()
+		clear(lines)
+	}
+	v.docInlineScratch = lines[:0]
+}
+
 func (v *View) encodeDocBandLocked(dl *text.DocLayout, pStart, pEnd int, ox, oy float32, col [4]float32, inDynScale bool) {
-	run := v.beginGlyphRun(dl.Params().Style.Size, ox, oy, col, inDynScale)
-	var lineSeq uint32
 	for p := pStart; p < pEnd; p++ {
-		paraY := dl.ParagraphY(p)
-		lines := dl.ParagraphLines(p)
-		for li := range lines {
-			run.addLine(&lines[li], paraY, lineSeq)
-			lineSeq++
+		dl.ParagraphLines(p)
+	}
+	lines := v.docInlineScratch[:0]
+	for p := pStart; p < pEnd; p++ {
+		paraY, pl := dl.ParagraphY(p), dl.ParagraphLines(p)
+		for li := range pl {
+			lines = append(lines, docEmitLine{paraY, &pl[li]})
 		}
 	}
-	run.finish()
+	v.emitDocLines(lines, dl.Params().Style.Size, ox, oy, col, inDynScale)
 }
 
 func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (firstItem, endItem uint32, skipped bool) {
@@ -391,14 +396,12 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 }
 
 func (v *View) emitDocTextInline(dl *text.DocLayout, y0, y1, ox, oy float32, col [4]float32, inDynScale bool) {
-	run := v.beginGlyphRun(dl.Params().Style.Size, ox, oy, col, inDynScale)
-	var lineSeq uint32
+	lines := v.docInlineScratch[:0]
 	dl.ForEachVisibleLine(y0, y1, func(_ int, _ int, paraY float32, line *text.Line) bool {
-		run.addLine(line, paraY, lineSeq)
-		lineSeq++
+		lines = append(lines, docEmitLine{paraY, line})
 		return true
 	})
-	run.finish()
+	v.emitDocLines(lines, dl.Params().Style.Size, ox, oy, col, inDynScale)
 }
 
 func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
@@ -471,12 +474,9 @@ func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState
 	}
 
 	scCtx := v.captureSegEmitCtx(scale, hasClip, clip, ws.dynamicXFDepth > 0, inDynScale)
-	ctxSame := tx.seg.ctx.scale == scCtx.scale &&
-		tx.seg.ctx.parentXF == scCtx.parentXF &&
-		tx.seg.ctx.hasParClip == scCtx.hasParClip &&
-		(!scCtx.hasParClip || tx.seg.ctx.parClip == scCtx.parClip) &&
-		tx.seg.ctx.inDynamicXF == scCtx.inDynamicXF &&
-		tx.seg.ctx.inDynamicScale == scCtx.inDynamicScale
+	ctxSame := tx.seg.ctx.scale == scCtx.scale && tx.seg.ctx.parentXF == scCtx.parentXF &&
+		tx.seg.ctx.hasParClip == scCtx.hasParClip && (!scCtx.hasParClip || tx.seg.ctx.parClip == scCtx.parClip) &&
+		tx.seg.ctx.inDynamicXF == scCtx.inDynamicXF && tx.seg.ctx.inDynamicScale == scCtx.inDynamicScale
 	tx.seg.ctx = scCtx
 	tx.segCol, tx.seg.absX, tx.seg.absY, tx.seg.devOn = col, ox, oy, ws.devOn
 	tx.docScrollID = ws.curScrollID

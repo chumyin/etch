@@ -75,7 +75,6 @@ func TestFcHanLang(t *testing.T) {
 // With the system's fonts, an ideographic comma between Latin words in
 // Chinese is drawn with the font fontconfig picks for Chinese (#595).
 func TestPangoHanPunctBetweenLatin(t *testing.T) {
-	t.Parallel()
 	e, err := newPango()
 	if err != nil {
 		t.Skip(err)
@@ -296,7 +295,6 @@ func TestPangoRegisterLeavesEditedFacesAlone(t *testing.T) {
 // fontconfig names no filter, as cairo 1.17 and later do by default, and
 // keeps a filter fontconfig names (#1025).
 func TestLCDFilterRule(t *testing.T) {
-	t.Parallel()
 	if _, err := newPango(); err != nil {
 		t.Skip(err)
 	}
@@ -360,7 +358,6 @@ func TestLCDFilterRule(t *testing.T) {
 // subpixels, which made them color glyphs, white whatever the text's
 // color (#1426).
 func TestGrayGlyphsWhereFontconfigAsksForSubpixels(t *testing.T) {
-	t.Parallel()
 	if _, err := newPango(); err != nil {
 		t.Skip(err)
 	}
