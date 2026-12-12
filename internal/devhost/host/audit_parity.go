@@ -13,7 +13,7 @@ import (
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 const maxIntegrityIssues = 32

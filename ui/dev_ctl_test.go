@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 )
 

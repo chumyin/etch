@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/kit/icon"
+	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/ui"
 )

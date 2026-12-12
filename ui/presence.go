@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/ekesti/etch/rt"
+import "github.com/ekesti/etch/internal/rt"
 
 // PresenceSpec configures enter and exit springs (or tween transitions when
 // EnterTransition/ExitTransition are non-nil) for ui.Presence.

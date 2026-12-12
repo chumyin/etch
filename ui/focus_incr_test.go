@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -288,7 +288,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 	modalNodeMap := make(map[int]NodeID)
 
 	surf := rt.NewSurface(nil, 800, 600, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(800), Px(600)).Body(func() {
 			for i := range numScopes {
 				idx := i
@@ -474,7 +474,7 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 	var negNode, rootID NodeID
 
 	surf := rt.NewSurface(nil, 400, 300, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		root := Col(c).Size(Px(400), Px(300))
 		rootID = root.id
 		root.Body(func() {
@@ -544,7 +544,7 @@ func TestFocusOrderMultiBlockTrap(t *testing.T) {
 	trapOn := NewState(true)
 	toggleDisable := NewState(false)
 	surf := rt.NewSurface(nil, 400, 300, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Body(func() {
 			for i := 0; i < 5; i++ {
 				Key(c, i, func() {
@@ -600,7 +600,7 @@ func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*View, *
 	mutToggle := NewState(false)
 	var targetNode, secondNode NodeID
 	surf := rt.NewSurface(nil, 800, 600, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		root := Col(c).Size(Px(800), Px(600))
 		if withTraps {
 			root = root.FocusTrap()

@@ -7,8 +7,9 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -167,7 +168,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	tv.View.Surface().AttachContent(&content.Conn{Env: tv.View.Surface().Env(), Flyout: host.open})
+	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Click trigger to open root OS flyout.
@@ -289,7 +290,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.Harness.SetAccessibility(true)
-	tv.View.Surface().AttachContent(&content.Conn{Env: tv.View.Surface().Env(), Flyout: host.open})
+	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Right-click at (140, 88) opens ContextMenu OS flyout anchored at (140, 88, 0, 0).
@@ -329,7 +330,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 
 	// Disable flyout opener -> seamless fallback to in-window ui.Portal!
-	tv.View.Surface().AttachContent(&content.Conn{Env: tv.View.Surface().Env()})
+	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env()})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
 	tv.StepFrame(0)
 	if !open.Peek() {

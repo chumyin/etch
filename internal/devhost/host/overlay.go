@@ -12,10 +12,11 @@ import (
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
-	kitoverlay "github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/hit"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/hit"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/devhost/widgets"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -133,7 +134,7 @@ type Overlay struct {
 	view         *ui.View
 	rev          *ui.State[uint64]
 	errScroll    *ui.ScrollState
-	dockState    *ui.State[kitoverlay.DockState]
+	dockState    *ui.State[widgets.DockState]
 
 	// Main-thread-only overlay render/dispatch state (zero locking required).
 	renderSnap      overlayRenderSnap
@@ -154,7 +155,7 @@ func NewOverlay(nowFn func() time.Time) *Overlay {
 	return &Overlay{
 		nowFn:     nowFn,
 		baseTime:  nowFn(),
-		dockState: ui.NewState(kitoverlay.DockState{Edge: kitoverlay.DockBottom, Offset: 0.5}),
+		dockState: ui.NewState(widgets.DockState{Edge: widgets.DockBottom, Offset: 0.5}),
 		errScroll: ui.NewScrollState(),
 		rev:       ui.NewState[uint64](1),
 	}
@@ -494,8 +495,8 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal boo
 	if pxW != o.offW || pxH != o.offH || scale != o.offScale {
 		o.offW, o.offH, o.offScale = pxW, pxH, scale
 		_ = o.offscreenR.Resize(pxW, pxH, scale)
-		if o.view != nil && o.view.Surface() != nil {
-			o.view.Surface().Resize(float32(max(lw, 1)), float32(max(lh, 1)), scale)
+		if o.view != nil && uibridge.Surface(o.view) != nil {
+			uibridge.Surface(o.view).Resize(float32(max(lw, 1)), float32(max(lh, 1)), scale)
 		}
 		o.hasLastSnap = false
 	}
@@ -552,10 +553,10 @@ func (o *Overlay) LastRenderChanged() bool {
 // AppendContentBounds appends conservative DIP damage rectangles covering visible overlay
 // widgets/highlights so Host compositing preserves Process B partial damage. Main thread only.
 func (o *Overlay) AppendContentBounds(dst []geom.RectF) []geom.RectF {
-	if o == nil || o.view == nil || o.view.Surface() == nil {
+	if o == nil || o.view == nil || uibridge.Surface(o.view) == nil {
 		return dst
 	}
-	ws := o.view.Surface().WorkScene()
+	ws := uibridge.Surface(o.view).WorkScene()
 	if len(ws.Items) == 0 {
 		return dst
 	}
@@ -699,7 +700,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 
 	switch ev.Kind {
 	case input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll:
-		surf := view.Surface()
+		surf := uibridge.Surface(view)
 		if surf == nil {
 			return false
 		}
@@ -732,7 +733,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		if !inWindowOpen {
 			return false
 		}
-		surf := view.Surface()
+		surf := uibridge.Surface(view)
 		if surf == nil || (surf.Router().Focused() == 0 && !view.FocusTakesText()) {
 			return false
 		}

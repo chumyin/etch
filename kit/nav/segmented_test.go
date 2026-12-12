@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -67,7 +68,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 1. Initial frame must snap cleanly with ZERO active spring tracks.
-	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("initial ActiveChannelCount = %d, want 0", n)
 	}
 	if !lastParts.HasIndicator {
@@ -147,7 +148,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !itemRefs[2].IsFocused() {
 		t.Fatal("expected focus on Month (index 2)")
 	}
-	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active spring channels mid-flight")
 	}
 	mid := indBounds()
@@ -157,7 +158,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !(mid.W > 60 && mid.W < 90) {
 		t.Fatalf("expected mid-flight indicator W in (60, 90), got %+v", mid)
 	}
-	for i, xf := range tv.View.Surface().WorkScene().Transforms {
+	for i, xf := range uibridge.Surface(tv.View).WorkScene().Transforms {
 		if xf.H[0][0] != 1 || xf.H[1][1] != 1 {
 			t.Fatalf("expected unit transform scale on Segmented indicator (no border/radius distortion), got transform[%d]=(%.3f, %.3f)", i, xf.H[0][0], xf.H[1][1])
 		}
@@ -165,7 +166,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 
 	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveChannelCount == 0.
 	tv.Settle(120)
-	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("after settle ActiveChannelCount = %d, want 0", n)
 	}
 	if sb := indBounds(); sb != (geom.RectF{X: 151, Y: 4, W: 90, H: 32}) {
@@ -284,7 +285,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	if active.Peek() != "B" {
 		t.Fatalf("ArrowDown = %q, want B", active.Peek())
 	}
-	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("instant spring ActiveChannelCount = %d, want 0", n)
 	}
 	if lastParts.IndicatorY != 34 || lastParts.IndicatorX != 2 {

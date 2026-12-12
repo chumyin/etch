@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -26,7 +26,7 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 		})
 	})
 
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		scroll = UseScrollState(c)
 		Viewport(c, scroll, src)
 	}, ViewOptions{DisableTasks: true})
@@ -51,11 +51,11 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 
 	// Steady scroll within overscan must trigger zero L2 rebuilds.
 	scroll.ScrollBy(0, 12)
-	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -12, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 32*time.Millisecond)
+	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -12, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 32*time.Millisecond)
 	_, _ = v.StepFrame(8*time.Millisecond, 32*time.Millisecond)
 	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
 	for i := range 20 {
-		v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -2, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, time.Duration(40+i*8)*time.Millisecond)
+		v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -2, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, time.Duration(40+i*8)*time.Millisecond)
 		_, _ = v.StepFrame(8*time.Millisecond, time.Duration(40+i*8)*time.Millisecond)
 	}
 	if got := v.Dev().Diagnostics().ScopeRebuilds; got != rebuildsBefore {
@@ -80,7 +80,7 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 			Text(c, fmt.Sprintf("VPRow %d", i))
 		})
 	})
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		scroll = UseScrollState(c)
 		vpNodeID = Viewport(c, scroll, src).id
 	}, ViewOptions{DisableTasks: true})
@@ -89,7 +89,7 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 
 	now := 32 * time.Millisecond
 	for i := range 12 {
-		v.Surface().HandleEvent(input.SurfaceEvent{
+		v.surf.HandleEvent(input.SurfaceEvent{
 			Kind: input.PointerScroll, X: 400, Y: 300, DY: 200, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
 		}, now)
 		_, err := v.StepFrame(16*time.Millisecond, now)
@@ -129,7 +129,7 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 			Text(c, fmt.Sprintf("Order #%d", i)).Fg(Hex(0x111827))
 		})
 	})
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		scroll = UseScrollState(c)
 		Viewport(c, scroll, src, ViewportOpts{Overscan: 2 * rowH})
 	}, ViewOptions{DisableTasks: true})
@@ -217,7 +217,7 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 			Text(c, fmt.Sprintf("Item %d-%d", i, tick.Get(c))).Fg(Hex(0xffffff))
 		})
 	})
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		_ = tick.Get(c)
 		scroll = UseScrollState(c)
 		Col(c).Size(Px(300), Px(240)).Body(func() {
@@ -265,7 +265,7 @@ func TestReusedNodeClearsViewportFlagViaPersistentMask(t *testing.T) {
 		Box(c).H(Px(20))
 	})
 	var colID NodeID
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		scroll := UseScrollState(c)
 		if showVP.Get(c) {
 			colID = Viewport(c, scroll, src).id

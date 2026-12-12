@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 type tableRow struct {
@@ -29,7 +29,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 	var focusedRef *Ref
 	var countBuilds int
 
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		countBuilds++
 		Provide(c, themeCtx, "dark", func() {
 			Scope(c, func(sc *Ctx) {
@@ -73,7 +73,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 	// FLIP + ExportLayer + MaskLayer + LayerEffect emit clean RDG Scene ops.
 	flipKey := NewState(false)
 	surf2 := rt.NewSurface(nil, 400, 300, 1)
-	v2 := NewView(surf2, func(c *Ctx) {
+	v2 := newView(surf2, func(c *Ctx) {
 		x := float32(10)
 		if flipKey.Get(c) {
 			x = 200

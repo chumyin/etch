@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/i18n"
+	"github.com/ekesti/etch/internal/i18nicu"
 )
 
 // GenOptions configures Go catalog compilation in Generate.
@@ -33,8 +34,8 @@ type compiledEntry struct {
 	Ident     string
 	TextIdent string
 	Doc       string
-	Source    *i18n.ParsedMessage
-	Parsed    []*i18n.ParsedMessage // index 0 is source, 1..N are targets
+	Source    *i18nicu.ParsedMessage
+	Parsed    []*i18nicu.ParsedMessage // index 0 is source, 1..N are targets
 	Raw       []string
 }
 
@@ -82,11 +83,11 @@ func Generate(opts GenOptions) (GenResult, error) {
 	entries := make([]compiledEntry, 0, len(srcCat.Keys))
 	for _, key := range srcCat.Keys {
 		rawSrc := srcCat.Messages[key]
-		pmSrc, perr := i18n.ParseMessage(rawSrc)
+		pmSrc, perr := i18nicu.ParseMessage(rawSrc)
 		if perr != nil {
 			return GenResult{}, fmt.Errorf("%s.json key %q: %w", opts.Source, key, perr)
 		}
-		parsed := make([]*i18n.ParsedMessage, 1+len(targetOrder))
+		parsed := make([]*i18nicu.ParsedMessage, 1+len(targetOrder))
 		raws := make([]string, 1+len(targetOrder))
 		parsed[0] = pmSrc
 		raws[0] = rawSrc
@@ -97,7 +98,7 @@ func Generate(opts GenOptions) (GenResult, error) {
 			if !ok {
 				rawTarget = rawSrc
 			}
-			pmTarget, terr := i18n.ParseMessage(rawTarget)
+			pmTarget, terr := i18nicu.ParseMessage(rawTarget)
 			if terr != nil {
 				return GenResult{}, fmt.Errorf("%s.json key %q: %w", lang, key, terr)
 			}
@@ -221,12 +222,12 @@ func catalogNeedsHelpers(entries []compiledEntry, enableLookup bool) (needStrcon
 	return needStrconv, needStrings
 }
 
-func hasPluralNode(nodes []i18n.ICUNode) bool {
+func hasPluralNode(nodes []i18nicu.ICUNode) bool {
 	for _, n := range nodes {
 		switch n.Kind {
-		case i18n.NodePlural:
+		case i18nicu.NodePlural:
 			return true
-		case i18n.NodeSelect:
+		case i18nicu.NodeSelect:
 			for _, br := range n.Branches {
 				if hasPluralNode(br.Nodes) {
 					return true
@@ -260,12 +261,12 @@ func writeEntryCode(b *strings.Builder, e *compiledEntry, langs []string) {
 	used := make(map[string]int, len(e.Source.Args))
 	paramDecls := make([]string, len(e.Source.Args))
 	argVars := make(map[string]string, len(e.Source.Args))
-	argTypes := make(map[string]i18n.ArgType, len(e.Source.Args))
+	argTypes := make(map[string]i18nicu.ArgType, len(e.Source.Args))
 	callArgs := make([]string, len(e.Source.Args))
 	for ai, arg := range e.Source.Args {
 		pName := paramIdent(arg.Name, used)
 		goType := "string"
-		if arg.Type == i18n.ArgInt {
+		if arg.Type == i18nicu.ArgInt {
 			goType = "int"
 		}
 		paramDecls[ai] = pName + " " + goType
@@ -300,28 +301,28 @@ func writeEntryCode(b *strings.Builder, e *compiledEntry, langs []string) {
 	b.WriteString("}\n\n")
 }
 
-func writePatternEmit(b *strings.Builder, indent string, nodes []i18n.ICUNode, argVars map[string]string, argTypes map[string]i18n.ArgType, poundVar string, inPlural bool) {
+func writePatternEmit(b *strings.Builder, indent string, nodes []i18nicu.ICUNode, argVars map[string]string, argTypes map[string]i18nicu.ArgType, poundVar string, inPlural bool) {
 	for _, n := range nodes {
 		switch n.Kind {
-		case i18n.NodeLiteral:
+		case i18nicu.NodeLiteral:
 			fmt.Fprintf(b, "%s_b.WriteString(%s)\n", indent, strconv.Quote(n.Text))
-		case i18n.NodePound:
+		case i18nicu.NodePound:
 			if inPlural && poundVar != "" {
 				fmt.Fprintf(b, "%s_b.WriteString(i18n.FormatInt(msgs.locale, int64(%s)))\n", indent, poundVar)
 			} else {
 				fmt.Fprintf(b, "%s_b.WriteByte('#')\n", indent)
 			}
-		case i18n.NodeArg:
+		case i18nicu.NodeArg:
 			v, ok := argVars[n.Name]
 			if !ok {
 				continue
 			}
-			if argTypes[n.Name] == i18n.ArgInt {
+			if argTypes[n.Name] == i18nicu.ArgInt {
 				fmt.Fprintf(b, "%s_b.WriteString(i18n.FormatInt(msgs.locale, int64(%s)))\n", indent, v)
 			} else {
 				fmt.Fprintf(b, "%s_b.WriteString(%s)\n", indent, v)
 			}
-		case i18n.NodePlural:
+		case i18nicu.NodePlural:
 			v, ok := argVars[n.Name]
 			if !ok {
 				continue
@@ -331,9 +332,9 @@ func writePatternEmit(b *strings.Builder, indent string, nodes []i18n.ICUNode, a
 				pv = "_p_" + v
 				fmt.Fprintf(b, "%s%s := %s - %d\n", indent, pv, v, n.Offset)
 			}
-			var exacts []i18n.ICUBranch
-			var cats []i18n.ICUBranch
-			var otherBranch *i18n.ICUBranch
+			var exacts []i18nicu.ICUBranch
+			var cats []i18nicu.ICUBranch
+			var otherBranch *i18nicu.ICUBranch
 			for bi := range n.Branches {
 				br := &n.Branches[bi]
 				switch {
@@ -358,13 +359,13 @@ func writePatternEmit(b *strings.Builder, indent string, nodes []i18n.ICUNode, a
 			} else {
 				writePluralCategorySwitch(b, indent, pv, cats, otherBranch, argVars, argTypes)
 			}
-		case i18n.NodeSelect:
+		case i18nicu.NodeSelect:
 			v, ok := argVars[n.Name]
 			if !ok {
 				continue
 			}
 			fmt.Fprintf(b, "%sswitch %s {\n", indent, v)
-			var otherBranch *i18n.ICUBranch
+			var otherBranch *i18nicu.ICUBranch
 			for bi := range n.Branches {
 				br := &n.Branches[bi]
 				if br.Selector == "other" {
@@ -383,7 +384,7 @@ func writePatternEmit(b *strings.Builder, indent string, nodes []i18n.ICUNode, a
 	}
 }
 
-func writePluralCategorySwitch(b *strings.Builder, indent, pv string, cats []i18n.ICUBranch, otherBranch *i18n.ICUBranch, argVars map[string]string, argTypes map[string]i18n.ArgType) {
+func writePluralCategorySwitch(b *strings.Builder, indent, pv string, cats []i18nicu.ICUBranch, otherBranch *i18nicu.ICUBranch, argVars map[string]string, argTypes map[string]i18nicu.ArgType) {
 	if len(cats) == 0 {
 		if otherBranch != nil {
 			writePatternEmit(b, indent, otherBranch.Nodes, argVars, argTypes, pv, true)
@@ -503,17 +504,17 @@ func writeLookupHelpers(b *strings.Builder, entries []compiledEntry, langs []str
 	b.WriteString("}\n\n")
 }
 
-func writeDynamicEmit(b *strings.Builder, indent string, nodes []i18n.ICUNode) {
+func writeDynamicEmit(b *strings.Builder, indent string, nodes []i18nicu.ICUNode) {
 	for _, n := range nodes {
 		switch n.Kind {
-		case i18n.NodeLiteral:
+		case i18nicu.NodeLiteral:
 			fmt.Fprintf(b, "%s_b.WriteString(%s)\n", indent, strconv.Quote(n.Text))
-		case i18n.NodeArg:
+		case i18nicu.NodeArg:
 			fmt.Fprintf(b, "%s_b.WriteString(resolve(%q))\n", indent, n.Name)
-		case i18n.NodePound:
+		case i18nicu.NodePound:
 			fmt.Fprintf(b, "%s_b.WriteByte('#')\n", indent)
-		case i18n.NodePlural, i18n.NodeSelect:
-			var chosen *i18n.ICUBranch
+		case i18nicu.NodePlural, i18nicu.NodeSelect:
+			var chosen *i18nicu.ICUBranch
 			for bi := range n.Branches {
 				if n.Branches[bi].Selector == "other" {
 					chosen = &n.Branches[bi]

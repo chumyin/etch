@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/i18n"
+	"github.com/ekesti/etch/internal/i18nicu"
 )
 
 // SyncOptions configures `etch i18n sync`.
@@ -149,7 +150,7 @@ func Sync(opts SyncOptions) (SyncResult, error) {
 
 			val, exists := tCat.Messages[key]
 			if !exists {
-				trimmed, err := i18n.TrimPluralBranches(srcVal, lang)
+				trimmed, err := i18nicu.TrimPluralBranches(srcVal, lang)
 				if err != nil {
 					return SyncResult{}, fmt.Errorf("%s key %q: %w", opts.Source, key, err)
 				}
@@ -250,9 +251,9 @@ func Check(opts CheckOptions) (CheckResult, error) {
 		Messages:  len(src.Keys),
 	}
 
-	srcParsed := make(map[string]*i18n.ParsedMessage, len(src.Keys))
+	srcParsed := make(map[string]*i18nicu.ParsedMessage, len(src.Keys))
 	for _, key := range src.Keys {
-		pm, perr := i18n.ParseMessage(src.Messages[key])
+		pm, perr := i18nicu.ParseMessage(src.Messages[key])
 		if perr != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s.json %q: invalid ICU: %v", opts.Source, key, perr))
 			continue
@@ -277,7 +278,7 @@ func Check(opts CheckOptions) (CheckResult, error) {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s.json missing key %q", lang, key))
 				continue
 			}
-			pm, perr := i18n.ParseMessage(tRaw)
+			pm, perr := i18nicu.ParseMessage(tRaw)
 			if perr != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s.json %q: invalid ICU: %v", lang, key, perr))
 				continue
@@ -319,12 +320,12 @@ func Check(opts CheckOptions) (CheckResult, error) {
 	return res, nil
 }
 
-func checkArgParity(lang string, want, got []i18n.MessageArg) string {
-	wm := make(map[string]i18n.ArgType, len(want))
+func checkArgParity(lang string, want, got []i18nicu.MessageArg) string {
+	wm := make(map[string]i18nicu.ArgType, len(want))
 	for _, a := range want {
 		wm[a.Name] = a.Type
 	}
-	gm := make(map[string]i18n.ArgType, len(got))
+	gm := make(map[string]i18nicu.ArgType, len(got))
 	for _, a := range got {
 		gm[a.Name] = a.Type
 	}
@@ -334,7 +335,7 @@ func checkArgParity(lang string, want, got []i18n.MessageArg) string {
 		if !ok {
 			return fmt.Sprintf("missing placeholder {%s}", name)
 		}
-		if gt != wt && !(singlePlural && wt == i18n.ArgInt && gt == i18n.ArgString) {
+		if gt != wt && !(singlePlural && wt == i18nicu.ArgInt && gt == i18nicu.ArgString) {
 			return fmt.Sprintf("placeholder {%s} type mismatch", name)
 		}
 	}
@@ -346,14 +347,14 @@ func checkArgParity(lang string, want, got []i18n.MessageArg) string {
 	return ""
 }
 
-func checkPluralSelectors(nodes []i18n.ICUNode, locale string) string {
+func checkPluralSelectors(nodes []i18nicu.ICUNode, locale string) string {
 	allowed := make(map[string]bool, 6)
 	for _, c := range i18n.PluralCategories(locale) {
 		allowed[c.String()] = true
 	}
 	for _, n := range nodes {
 		switch n.Kind {
-		case i18n.NodePlural:
+		case i18nicu.NodePlural:
 			for _, br := range n.Branches {
 				if strings.HasPrefix(br.Selector, "=") {
 					continue
@@ -365,7 +366,7 @@ func checkPluralSelectors(nodes []i18n.ICUNode, locale string) string {
 					return msg
 				}
 			}
-		case i18n.NodeSelect:
+		case i18nicu.NodeSelect:
 			for _, br := range n.Branches {
 				if msg := checkPluralSelectors(br.Nodes, locale); msg != "" {
 					return msg

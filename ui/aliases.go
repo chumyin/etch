@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/motion"
 )
 
 // Zero-cost type and preset aliases so everyday apps need only import ui.

@@ -9,8 +9,8 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func newTestLiveHost(t *testing.T, upstream string) (*Host, *ctl.Client) {

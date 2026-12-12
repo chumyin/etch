@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/internal/version"
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 )
 
@@ -85,7 +85,7 @@ func (u *devTerminalUI) formatBanner(st devUIStatus) string {
 	s := u.st
 	var b strings.Builder
 
-	badge := s.BadgeCyan("ETCH v" + etch.Version)
+	badge := s.BadgeCyan("ETCH v" + version.Version)
 	mode := s.Bold("dev mode")
 	if st.LiveMode {
 		mode = s.BoldCyan("live mode")

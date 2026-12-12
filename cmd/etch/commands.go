@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/internal/version"
 	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
@@ -377,7 +377,7 @@ func newVersionCmd() *cobra.Command {
 			st := stylerFor(cmd.OutOrStdout(), cmd)
 			fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n",
 				st.BoldCyan("etch"),
-				st.Bold("v"+etch.Version),
+				st.Bold("v"+version.Version),
 				st.Dim(fmt.Sprintf("(%s/%s)", runtime.GOOS, runtime.GOARCH)),
 			)
 		},

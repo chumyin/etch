@@ -18,8 +18,8 @@ import (
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 const (

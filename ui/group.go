@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/hit"
 )
 
 type hoverChannelBind struct {

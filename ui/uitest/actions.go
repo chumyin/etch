@@ -257,12 +257,12 @@ func applyEnvField[T any](ovVal *T, saved **T, dst *T, mask *input.EnvMask, bit 
 
 // OverrideEnv applies dev environment overrides to the surface and steps one frame.
 func (tv *TestView) OverrideEnv(ov EnvOverride) {
-	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
+	if tv == nil || tv.Harness == nil || tv.Harness.surface == nil {
 		return
 	}
 	h := tv.Harness
 	if !h.hasBaseEnv {
-		h.baseEnv = h.Surface.Env()
+		h.baseEnv = h.surface.Env()
 		h.hasBaseEnv = true
 	}
 	env := h.baseEnv
@@ -273,7 +273,7 @@ func (tv *TestView) OverrideEnv(ov EnvOverride) {
 	applyEnvField(ov.ReduceMotion, &h.override.ReduceMotion, &env.Preferences.ReduceMotion, &mask, input.EnvPreferences)
 	applyEnvField(ov.TextScale, &h.override.TextScale, &env.Preferences.TextScale, &mask, input.EnvPreferences)
 	applyEnvField(ov.Scale, &h.override.Scale, &env.Scale, &mask, input.EnvScale)
-	h.Surface.SetEnv(env, mask)
+	h.surface.SetEnv(env, mask)
 	h.pending.Store(true)
 	tv.StepFrame(16 * time.Millisecond)
 }
@@ -292,13 +292,13 @@ func (tv *TestView) SetHighContrast(hc bool) { tv.OverrideEnv(EnvOverride{HighCo
 
 // ResetEnvOverrides clears all surface environment overrides and steps one frame.
 func (tv *TestView) ResetEnvOverrides() {
-	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
+	if tv == nil || tv.Harness == nil || tv.Harness.surface == nil {
 		return
 	}
 	h := tv.Harness
 	h.override = EnvOverride{}
 	if h.hasBaseEnv {
-		h.Surface.SetEnv(h.baseEnv, input.EnvAll)
+		h.surface.SetEnv(h.baseEnv, input.EnvAll)
 	}
 	h.pending.Store(true)
 	tv.StepFrame(16 * time.Millisecond)

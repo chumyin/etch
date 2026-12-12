@@ -3,12 +3,10 @@
 package pane
 
 import (
-	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
@@ -41,93 +39,22 @@ type SplitPaneOpts struct {
 	Label        string
 	Description  string
 	TestID       string
-	DevStateKey  string
 	OnChange     func(float32)
 	OnDragEnd    func(float32)
 }
 
-type splitPaneDevSnapshot struct {
-	Ratio      float32 `json:"ratio"`
-	Collapsed  bool    `json:"collapsed,omitempty"`
-	SavedRatio float32 `json:"saved_ratio,omitempty"`
-}
-
 type splitPaneState struct {
-	extent         *ui.State[float32]
-	extentVal      float32
-	hovered        *ui.State[bool]
-	focused        *ui.State[bool]
-	dragState      *ui.State[bool]
-	collapsed      *ui.State[bool]
-	fallbackRatio  *ui.State[float32]
-	savedRatio     float32
-	dragging       bool
-	startPos       float32
-	startRatio     float32
-	devKey         string
-	devRatio       *ui.State[float32]
-	devCollapsible bool
-	devUnsub       func()
-}
-
-func (s *splitPaneState) Dispose() {
-	if s.devUnsub != nil {
-		s.devUnsub()
-		s.devUnsub = nil
-	}
-	s.devKey = ""
-	s.devRatio = nil
-}
-
-func (s *splitPaneState) syncDevState(key string, ratioState *ui.State[float32], collapsible bool) {
-	s.devCollapsible = collapsible
-	if key == "" && s.devUnsub == nil {
-		return
-	}
-	if !etch.IsDev() {
-		return
-	}
-	if s.devKey == key && s.devRatio == ratioState {
-		return
-	}
-	if s.devUnsub != nil {
-		s.devUnsub()
-		s.devUnsub = nil
-	}
-	s.devKey = key
-	s.devRatio = ratioState
-	if key == "" || ratioState == nil {
-		return
-	}
-	s.devUnsub = etch.OnReload("kit.split."+key,
-		func() ([]byte, error) {
-			return json.Marshal(splitPaneDevSnapshot{
-				Ratio:      ratioState.Peek(),
-				Collapsed:  s.collapsed.Peek(),
-				SavedRatio: s.savedRatio,
-			})
-		},
-		func(b []byte) error {
-			var snap splitPaneDevSnapshot
-			if err := json.Unmarshal(b, &snap); err != nil {
-				return err
-			}
-			if math.IsNaN(float64(snap.Ratio)) || math.IsInf(float64(snap.Ratio), 0) {
-				return nil
-			}
-			if !math.IsNaN(float64(snap.SavedRatio)) && !math.IsInf(float64(snap.SavedRatio), 0) && snap.SavedRatio > 0 {
-				s.savedRatio = clamp01(snap.SavedRatio)
-			}
-			collapsed := snap.Collapsed && s.devCollapsible
-			s.collapsed.Set(collapsed)
-			if collapsed {
-				ratioState.Set(0)
-			} else {
-				ratioState.Set(clamp01(snap.Ratio))
-			}
-			return nil
-		},
-	)
+	extent        *ui.State[float32]
+	extentVal     float32
+	hovered       *ui.State[bool]
+	focused       *ui.State[bool]
+	dragState     *ui.State[bool]
+	collapsed     *ui.State[bool]
+	fallbackRatio *ui.State[float32]
+	savedRatio    float32
+	dragging      bool
+	startPos      float32
+	startRatio    float32
 }
 
 // SplitPane builds a two-pane resizable split container with a focusable,
@@ -189,7 +116,6 @@ func SplitPane(
 			if ratioState == nil {
 				ratioState = st.fallbackRatio
 			}
-			st.syncDevState(o.DevStateKey, ratioState, o.Collapsible)
 
 			rawRatio := ratioState.Get(c)
 			ext := st.extent.Get(c)

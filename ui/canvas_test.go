@@ -320,7 +320,7 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 		t.Fatalf("StepFrame initial: %v", err)
 	}
 
-	sc := v.Surface().WorkScene()
+	sc := v.surf.WorkScene()
 	var shiftedOp *scene.LayerOp
 	for i := range sc.LayerOps {
 		op := &sc.LayerOps[i]
@@ -390,7 +390,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 
 	ms := &mockFrameSurface{}
 	var posted []func()
-	v.Surface().AttachConn(&content.Conn{
+	v.surf.AttachConn(&content.Conn{
 		Surface: ms,
 		Post: func(fn func()) {
 			posted = append(posted, fn)
@@ -461,7 +461,7 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	v.Surface().SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAccessibility)
+	v.surf.SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAccessibility)
 	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}

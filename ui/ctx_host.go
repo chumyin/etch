@@ -3,7 +3,6 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/menu"
 )
@@ -14,14 +13,6 @@ func (c *Ctx) Env() input.Env {
 		return c.v.surf.Env()
 	}
 	return input.Env{}
-}
-
-// Surface returns the L1 rt.Surface bound to c's View.
-func (c *Ctx) Surface() *rt.Surface {
-	if c != nil && c.v != nil {
-		return c.v.surf
-	}
-	return nil
 }
 
 // TextSystem returns the shared text.System owned by c's View.

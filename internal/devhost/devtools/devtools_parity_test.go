@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -358,14 +359,14 @@ func TestKitChartsColorPickerAndSlidersRenderItems(t *testing.T) {
 	if !ok || histNode.Bounds.W <= 0 || histNode.Bounds.H <= 0 {
 		t.Fatalf("TimelineChart perf-frame-histogram missing or zero-sized: found=%v node=%+v", ok, histNode)
 	}
-	if items := view.Surface().DevXrayBundle().Telemetry.ItemCount; items == 0 {
+	if items := uibridge.Surface(view).DevXrayBundle().Telemetry.ItemCount; items == 0 {
 		t.Fatal("expected non-zero GPUScene items on TimelineChart view")
 	}
 
 	// 2. Dual Sliders in PerfSubScrubber.
 	st.PerfSubView.Set("scrubber")
 	renderTestViewPass(t, view, "kit-scrubber")
-	scrubItems := view.Surface().DevXrayBundle().Telemetry.ItemCount
+	scrubItems := uibridge.Surface(view).DevXrayBundle().Telemetry.ItemCount
 	if scrubItems == 0 {
 		t.Fatal("expected non-zero GPUScene items on PerfScrubber sliders")
 	}
@@ -383,7 +384,7 @@ func TestKitChartsColorPickerAndSlidersRenderItems(t *testing.T) {
 	if radNode, ok := findTreeNodeByTestID(view, "devtools-slider-radius"); !ok || radNode.Bounds.W <= 0 {
 		t.Fatalf("expected visible Radius slider, ok=%v node=%+v", ok, radNode)
 	}
-	baseItems := view.Surface().DevXrayBundle().Telemetry.ItemCount
+	baseItems := uibridge.Surface(view).DevXrayBundle().Telemetry.ItemCount
 
 	// Open the inline ColorPicker by clicking the registered color token swatch button.
 	tokBtn, ok := findTreeNodeByTestID(view, "devtools-token-color-bg.accent")
@@ -397,7 +398,7 @@ func TestKitChartsColorPickerAndSlidersRenderItems(t *testing.T) {
 	if !ok || pickerNode.Bounds.W <= 0 || pickerNode.Bounds.H <= 0 {
 		t.Fatalf("ColorPicker devtools-color-picker missing or collapsed when opened: ok=%v bounds=%+v", ok, pickerNode.Bounds)
 	}
-	openItems := view.Surface().DevXrayBundle().Telemetry.ItemCount
+	openItems := uibridge.Surface(view).DevXrayBundle().Telemetry.ItemCount
 	if openItems <= baseItems {
 		t.Fatalf("expected open ColorPicker to add rendered GPUScene items: closed=%d open=%d", baseItems, openItems)
 	}

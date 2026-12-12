@@ -16,7 +16,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 func (v *View) invalidateRetainedSegmentsForAtlasRepack() {

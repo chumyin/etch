@@ -13,7 +13,7 @@ import (
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/ui"
 )
 

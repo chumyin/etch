@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/devhost/widgets"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func (s *Store) ExitScrub() {
@@ -267,7 +267,7 @@ func (s *Store) JumpToL1() {
 
 var _ = strings.TrimSpace
 
-func (s *Store) SyncTimelineViewport(vp control.TimelineViewport) {
+func (s *Store) SyncTimelineViewport(vp widgets.TimelineViewport) {
 	if s == nil {
 		return
 	}
@@ -294,7 +294,7 @@ func (s *Store) ClearPerf() {
 		s.SelectedJankSeq.Set(0)
 	}
 	if s.TimelineSelection != nil {
-		s.TimelineSelection.Set(control.TimelineSelection{})
+		s.TimelineSelection.Set(widgets.TimelineSelection{})
 	}
 	s.bump()
 }

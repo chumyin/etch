@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 // ExportLayer marks this subtree as a persistent zero-copy GPU export target

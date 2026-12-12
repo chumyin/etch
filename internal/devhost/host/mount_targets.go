@@ -12,8 +12,9 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/uibridge"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -181,9 +182,9 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	pxH := max(int(math.Round(float64(ht)*float64(scale))), 1)
 
 	rtSurf := rt.NewSurface(nil, float32(w), float32(ht), scale)
-	devView := ui.NewView(rtSurf, func(c *ui.Ctx) {
+	devView := uibridge.NewView(rtSurf, func(c *ui.Ctx) {
 		devtools.RenderView(c, m.st)
-	}, ui.ViewOptions{DisableDevControl: true})
+	}, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
 
 	conn := &content.Conn{
 		Surface:               surf,
@@ -279,8 +280,8 @@ func (m *mountManager) closeExternalWindowOnMain() {
 	view := m.devView
 	m.devView = nil
 	var devRenderer gpu.Renderer
-	if view != nil && view.Surface() != nil {
-		devRenderer = view.Surface().Renderer()
+	if view != nil && uibridge.Surface(view) != nil {
+		devRenderer = uibridge.Surface(view).Renderer()
 	}
 	if devRenderer == nil {
 		devRenderer = m.devSW

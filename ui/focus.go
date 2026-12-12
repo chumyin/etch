@@ -5,7 +5,7 @@ import (
 	"math/bits"
 	"slices"
 
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/internal/rt/hit"
 )
 
 type FocusNode struct {

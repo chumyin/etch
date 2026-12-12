@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/internal/rt/hit"
 )
 
 type TextSpan struct {

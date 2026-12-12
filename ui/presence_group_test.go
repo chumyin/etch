@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 

@@ -1,8 +1,6 @@
 package scene
 
 import (
-	"math"
-
 	"github.com/ekesti/etch/gfx/geom"
 )
 
@@ -36,57 +34,36 @@ func PackRGBA8(r, g, b, a uint8) uint32 {
 
 // Transform2D stores a row-vector 2D affine matrix [a, b, c, d, tx, ty] mapping
 // (x, y) -> (a*x + c*y + tx, b*x + d*y + ty).
-type Transform2D = [6]float32
+type Transform2D = geom.Transform2D
 
 // IdentityTransform returns the identity 2D affine matrix.
-func IdentityTransform() Transform2D { return Transform2D{1, 0, 0, 1, 0, 0} }
+func IdentityTransform() Transform2D { return geom.Identity() }
 
 // TranslateTransform returns a pure translation matrix.
-func TranslateTransform(tx, ty float32) Transform2D { return Transform2D{1, 0, 0, 1, tx, ty} }
+func TranslateTransform(tx, ty float32) Transform2D { return geom.Translate(tx, ty) }
 
 // MulTransform multiplies parent * child.
 func MulTransform(parent, child Transform2D) Transform2D {
-	return Transform2D{
-		parent[0]*child[0] + parent[2]*child[1],
-		parent[1]*child[0] + parent[3]*child[1],
-		parent[0]*child[2] + parent[2]*child[3],
-		parent[1]*child[2] + parent[3]*child[3],
-		parent[0]*child[4] + parent[2]*child[5] + parent[4],
-		parent[1]*child[4] + parent[3]*child[5] + parent[5],
-	}
+	return parent.Mul(child)
 }
 
 // IsAxisAligned reports whether t has no rotation or skew (b == 0 && c == 0)
 // and non-negative axis scales (a >= 0 && d >= 0).
 func IsAxisAligned(t Transform2D) bool {
-	return t[1] == 0 && t[2] == 0 && t[0] >= 0 && t[3] >= 0
+	return t.IsAxisAligned()
 }
 
 // IsUnitTranslation reports whether t has unit scale and no rotation/skew
 // (within 1e-4), meaning text pixel-snapping will not introduce per-glyph
 // spacing jitter during scale or rotation motion.
 func IsUnitTranslation(t Transform2D) bool {
-	return math.Abs(float64(t[0]-1)) <= 1e-4 &&
-		math.Abs(float64(t[1])) <= 1e-4 &&
-		math.Abs(float64(t[2])) <= 1e-4 &&
-		math.Abs(float64(t[3]-1)) <= 1e-4
+	return t.IsUnitTranslation()
 }
 
 // InvertTransform computes the exact inverse of 2D affine matrix t, returning
 // false when t is singular.
 func InvertTransform(t Transform2D) (Transform2D, bool) {
-	det := float64(t[0])*float64(t[3]) - float64(t[1])*float64(t[2])
-	if !(math.Abs(det) >= 1e-12) || math.IsInf(det, 0) {
-		return Transform2D{}, false
-	}
-	invDet := 1.0 / det
-	a := float64(t[3]) * invDet
-	b := -float64(t[1]) * invDet
-	c := -float64(t[2]) * invDet
-	d := float64(t[0]) * invDet
-	tx := -(a*float64(t[4]) + c*float64(t[5]))
-	ty := -(b*float64(t[4]) + d*float64(t[5]))
-	return Transform2D{float32(a), float32(b), float32(c), float32(d), float32(tx), float32(ty)}, true
+	return t.Invert()
 }
 
 // TransformRect computes the tight axis-aligned bounding box of r under t.

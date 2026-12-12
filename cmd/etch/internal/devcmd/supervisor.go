@@ -21,7 +21,7 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 	"github.com/ekesti/etch/cmd/etch/internal/tier0"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type stringSliceFlag []string

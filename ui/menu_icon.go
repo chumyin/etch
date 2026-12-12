@@ -5,7 +5,7 @@ import (
 	"image/png"
 
 	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/menu"
 )
 

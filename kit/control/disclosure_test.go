@@ -7,6 +7,7 @@ import (
 
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -71,8 +72,8 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	for range 8 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	if tv.View.Surface().ChannelBank().ActiveChannelCount != 0 {
-		t.Fatalf("expected enter transition settled, active=%d", tv.View.Surface().ChannelBank().ActiveChannelCount)
+	if uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected enter transition settled, active=%d", uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount)
 	}
 
 	// Collapse via AccessCollapse -> stays mounted during Exiting, then unmounts cleanly
@@ -81,14 +82,14 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("AccessCollapse did not close Disclosure")
 	}
-	if tv.View.Surface().ChannelBank().ActiveChannelCount == 0 {
+	if uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount == 0 {
 		t.Fatal("expected active exit transition on close")
 	}
 	for range 8 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	if tv.View.Surface().ChannelBank().ActiveChannelCount != 0 {
-		t.Fatalf("expected 0 active tracks after exit settle, got %d", tv.View.Surface().ChannelBank().ActiveChannelCount)
+	if uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected 0 active tracks after exit settle, got %d", uibridge.Surface(tv.View).ChannelBank().ActiveChannelCount)
 	}
 	tree, _ = tv.Harness.AccessTree()
 	trig, _ = findAccessByLabel(tree, "Details")

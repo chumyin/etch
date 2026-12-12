@@ -6,7 +6,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/menu"
 )
 
@@ -78,7 +78,7 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 	if rendered, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame: rendered=%v err=%v", rendered, err)
 	}
-	ws := v.Surface().WorkScene()
+	ws := v.surf.WorkScene()
 	if len(ws.CustomBindings) < 2 || ws.CustomBindings[1].Tex[0] != tex.ID {
 		t.Fatalf("expected propagated CustomBindings[1].Tex[0]=%d, got %+v", tex.ID, ws.CustomBindings)
 	}

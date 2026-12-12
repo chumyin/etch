@@ -10,7 +10,7 @@ import (
 	kitfocus "github.com/ekesti/etch/kit/focus"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )

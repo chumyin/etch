@@ -2,7 +2,7 @@ package uitest
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -17,7 +17,7 @@ type MockFlyoutHost struct {
 type MockFlyout struct {
 	Spec    ui.FlyoutSpec
 	Parent  *MockFlyout
-	Surface *rt.Surface
+	surface *rt.Surface
 	Width   float64
 	Height  float64
 	Shown   bool
@@ -34,7 +34,7 @@ type MockFlyout struct {
 // flyout host bridge so external tests can verify OS flyout menus.
 func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 	host := &MockFlyoutHost{}
-	surf := tv.Harness.Surface
+	surf := tv.Harness.surface
 	env := surf.Env()
 	surf.AttachFlyoutHost(env, func(spec rt.FlyoutSpec, child *rt.Surface) rt.Flyout {
 		var parent *MockFlyout
@@ -58,7 +58,7 @@ func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 				MaxHeight: spec.MaxHeight,
 			},
 			Parent:  parent,
-			Surface: child,
+			surface: child,
 			Width:   360,
 			Height:  320,
 		}
@@ -111,13 +111,13 @@ func (f *MockFlyout) OnClose(fn func()) { f.onClose = append(f.onClose, fn) }
 
 // StepFrame drives a layout/emit/render tick on the flyout's child surface.
 func (f *MockFlyout) StepFrame() {
-	if f.Surface == nil || f.Closed {
+	if f.surface == nil || f.Closed {
 		return
 	}
 	if f.Width > 0 && f.Height > 0 {
-		f.Surface.Resize(float32(f.Width), float32(f.Height), f.Surface.Scale())
+		f.surface.Resize(float32(f.Width), float32(f.Height), f.surface.Scale())
 	}
-	f.Surface.StepFrame(0, 0)
+	f.surface.StepFrame(0, 0)
 }
 
 // DispatchEvent delivers an input event to the flyout's child view.
@@ -129,8 +129,8 @@ func (f *MockFlyout) DispatchEvent(ev input.SurfaceEvent) {
 
 // AccessTree returns the flyout's current accessibility tree snapshot.
 func (f *MockFlyout) AccessTree() *input.AccessTree {
-	if f.Surface == nil {
+	if f.surface == nil {
 		return nil
 	}
-	return f.Surface.AccessTree()
+	return f.surface.AccessTree()
 }

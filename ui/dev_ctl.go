@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func (v *View) attachDevControl() {
@@ -62,9 +62,9 @@ func (v *View) attachDevControl() {
 			return v.runOnViewThread(func() (any, error) {
 				switch sub {
 				case "layout":
-					return v.Dev().AuditLayout(), nil
+					return v.Dev().auditLayout(), nil
 				case "idle":
-					return v.Dev().AuditIdle(), nil
+					return v.Dev().auditIdle(), nil
 				case "parity":
 					err := v.Dev().AuditParity(2)
 					res := ctl.AuditParityResult{
@@ -81,8 +81,8 @@ func (v *View) attachDevControl() {
 					}
 					return res, nil
 				case "all":
-					l := v.Dev().AuditLayout()
-					id := v.Dev().AuditIdle()
+					l := v.Dev().auditLayout()
+					id := v.Dev().auditIdle()
 					return ctl.AuditAllResult{Layout: &l, Idle: &id}, nil
 				default:
 					return nil, fmt.Errorf("unknown audit subcommand %q (usage: audit <layout|idle|parity|all>)", sub)
@@ -93,7 +93,7 @@ func (v *View) attachDevControl() {
 			if len(args) > 0 && strings.EqualFold(args[0], "clear") {
 				return v.runOnViewThread(func() (any, error) {
 					v.Dev().ClearTaskHistory()
-					return v.Dev().TasksSnapshot(0), nil
+					return v.Dev().tasksSnapshot(0), nil
 				})
 			}
 			fs := flag.NewFlagSet("tasks", flag.ContinueOnError)
@@ -113,7 +113,7 @@ func (v *View) attachDevControl() {
 				return nil, fmt.Errorf("invalid --limit %d", *limit)
 			}
 			return v.runOnViewThread(func() (any, error) {
-				return v.Dev().TasksSnapshot(*limit), nil
+				return v.Dev().tasksSnapshot(*limit), nil
 			})
 		}),
 		ctl.RegisterRawCommand(ctl.CmdNode, func(args []string, rawArgs string) (any, error) {
@@ -141,16 +141,16 @@ func (v *View) attachDevControl() {
 			if len(args) > 0 && strings.EqualFold(args[0], "clear") {
 				return v.runOnViewThread(func() (any, error) {
 					v.Dev().ClearDiagnostics()
-					return v.Dev().WarningsSnapshot(), nil
+					return v.Dev().warningsSnapshot(), nil
 				})
 			}
 			return v.runOnViewThread(func() (any, error) {
-				return v.Dev().WarningsSnapshot(), nil
+				return v.Dev().warningsSnapshot(), nil
 			})
 		}),
 		ctl.RegisterCommand(ctl.CmdFocus, func(_ []string) (any, error) {
 			return v.runOnViewThread(func() (any, error) {
-				return v.Dev().FocusState(), nil
+				return v.Dev().focusState(), nil
 			})
 		}),
 		ctl.RegisterArenaStatsLookup(func() (uint32, uint32, uint32, uint64, bool) {
@@ -263,7 +263,7 @@ func toCtlRect(r geom.RectF) ctl.Rect {
 }
 
 // FocusState returns detailed focus & IME state for `etch ctl focus`.
-func (dv DevView) FocusState() ctl.FocusStateResult {
+func (dv DevView) focusState() ctl.FocusStateResult {
 	v := dv.v
 	if v == nil || v.detached.Load() {
 		return ctl.FocusStateResult{}

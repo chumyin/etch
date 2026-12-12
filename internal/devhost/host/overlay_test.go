@@ -10,9 +10,10 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -69,7 +70,7 @@ func TestOverlayPillErrorDiffScrubInspectorAndPassThrough(t *testing.T) {
 	if ov.view == nil {
 		t.Fatal("expected Overlay headless view initialized")
 	}
-	if rep := ov.view.Dev().AuditLayout(); len(rep.Issues) > 0 {
+	if rep := uibridge.AuditLayout(ov.view); len(rep.Issues) > 0 {
 		t.Fatalf("unexpected Overlay AuditLayout issues: %+v", rep.Issues)
 	}
 
@@ -230,7 +231,7 @@ func TestOverlayAppendContentBoundsUsesWorkSceneBounds(t *testing.T) {
 		t.Fatal("expected non-empty AppendContentBounds for pill with shadow")
 	}
 	// WorkScene contains blurred drop shadow on the pill; ws.Bounds must be included cleanly.
-	ws := ov.view.Surface().WorkScene()
+	ws := uibridge.Surface(ov.view).WorkScene()
 	var maxShadowW float64
 	for i, it := range ws.Items {
 		k, _, _ := scene.UnpackItemKind(it.Kind)

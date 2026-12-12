@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/internal/devparam"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func TestDevParamCtlPatchAndClearReset(t *testing.T) {

@@ -5,8 +5,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -479,14 +477,6 @@ func FormatHexRGBA(c ui.Color) string {
 	return fmt.Sprintf("#%02X%02X%02X%02X", r, g, b, a)
 }
 
-func fillCircle(e *rt.Encoder, cx, cy, r float32, col [4]float32) {
-	if r <= 0 || col[3] <= 0 {
-		return
-	}
-	rect := geom.RectF{X: float64(cx - r), Y: float64(cy - r), W: float64(r * 2), H: float64(r * 2)}
-	e.FillRect(rect, [4]float32{r, r, r, r}, col, 0, scene.KindRect, scene.BucketUnified)
-}
-
 func drawSVPlane(cv *ui.Canvas, bounds geom.RectF, hue, sat, val float32) {
 	if cv == nil || bounds.W <= 0 || bounds.H <= 0 {
 		return
@@ -502,17 +492,13 @@ func drawSVPlane(cv *ui.Canvas, bounds geom.RectF, hue, sat, val float32) {
 		ui.ColorStop(1, ui.RGBA(0, 0, 0, 1)),
 	))
 
-	e := cv.Encoder()
-	if e == nil {
-		return
-	}
-	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
+	cv.PushClip(bounds)
 	cx := float32(bounds.X) + clamp01f32(sat)*float32(bounds.W)
 	cy := float32(bounds.Y) + (1-clamp01f32(val))*float32(bounds.H)
-	fillCircle(e, cx, cy, 7, [4]float32{0, 0, 0, 0.72})
-	fillCircle(e, cx, cy, 5.5, [4]float32{1, 1, 1, 1})
-	fillCircle(e, cx, cy, 3.5, HSVToRGB(hue, sat, val, 1).Premul())
-	e.PopClip()
+	cv.FillCircle(cx, cy, 7, ui.RGBA(0, 0, 0, 0.72))
+	cv.FillCircle(cx, cy, 5.5, ui.RGBA(1, 1, 1, 1))
+	cv.FillCircle(cx, cy, 3.5, HSVToRGB(hue, sat, val, 1))
+	cv.PopClip()
 }
 
 func drawHueBar(cv *ui.Canvas, bounds geom.RectF, hue float32) {
@@ -530,49 +516,41 @@ func drawHueBar(cv *ui.Canvas, bounds geom.RectF, hue float32) {
 		ui.ColorStop(6.0/6.0, ui.RGBA(1, 0, 0, 1)),
 	))
 
-	e := cv.Encoder()
-	if e == nil {
-		return
-	}
-	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
+	cv.PushClip(bounds)
 	cx := float32(bounds.X) + (clampHueDeg(hue)/360)*float32(bounds.W)
 	cy := float32(bounds.Y) + float32(bounds.H)*0.5
 	r := min(float32(bounds.H)*0.45, 7)
 	if r < 3 {
 		r = 3
 	}
-	fillCircle(e, cx, cy, r+1.5, [4]float32{0, 0, 0, 0.72})
-	fillCircle(e, cx, cy, r, [4]float32{1, 1, 1, 1})
-	fillCircle(e, cx, cy, max(r-2, 1.5), HSVToRGB(hue, 1, 1, 1).Premul())
-	e.PopClip()
+	cv.FillCircle(cx, cy, r+1.5, ui.RGBA(0, 0, 0, 0.72))
+	cv.FillCircle(cx, cy, r, ui.RGBA(1, 1, 1, 1))
+	cv.FillCircle(cx, cy, max(r-2, 1.5), HSVToRGB(hue, 1, 1, 1))
+	cv.PopClip()
 }
 
 func drawAlphaBar(cv *ui.Canvas, bounds geom.RectF, hue, sat, val, alpha float32) {
 	if cv == nil || bounds.W <= 0 || bounds.H <= 0 {
 		return
 	}
-	e := cv.Encoder()
-	if e == nil {
-		return
-	}
-	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
+	cv.PushClip(bounds)
 	cell := max(float32(bounds.H)*0.5, 4)
 	cols := int(math.Ceil(bounds.W / float64(cell)))
 	rows := int(math.Ceil(bounds.H / float64(cell)))
-	light := ui.Hex(0xD4D4D8).Premul()
-	dark := ui.Hex(0x8A8A94).Premul()
+	light := ui.Hex(0xD4D4D8)
+	dark := ui.Hex(0x8A8A94)
 	for r := range rows {
 		for c := range cols {
 			col := light
 			if (r+c)&1 != 0 {
 				col = dark
 			}
-			e.FillRect(geom.RectF{
+			cv.FillRect(geom.RectF{
 				X: bounds.X + float64(c)*float64(cell),
 				Y: bounds.Y + float64(r)*float64(cell),
 				W: float64(cell),
 				H: float64(cell),
-			}, [4]float32{}, col, 0, scene.KindRect, scene.BucketUnified)
+			}, col)
 		}
 	}
 
@@ -588,10 +566,10 @@ func drawAlphaBar(cv *ui.Canvas, bounds geom.RectF, hue, sat, val, alpha float32
 	if r < 3 {
 		r = 3
 	}
-	fillCircle(e, cx, cy, r+1.5, [4]float32{0, 0, 0, 0.72})
-	fillCircle(e, cx, cy, r, [4]float32{1, 1, 1, 1})
-	fillCircle(e, cx, cy, max(r-2, 1.5), base.WithAlpha(clamp01f32(alpha)).Premul())
-	e.PopClip()
+	cv.FillCircle(cx, cy, r+1.5, ui.RGBA(0, 0, 0, 0.72))
+	cv.FillCircle(cx, cy, r, ui.RGBA(1, 1, 1, 1))
+	cv.FillCircle(cx, cy, max(r-2, 1.5), base.WithAlpha(clamp01f32(alpha)))
+	cv.PopClip()
 }
 
 func sliderAccessStates(disabled, readOnly bool) input.AccessStates {

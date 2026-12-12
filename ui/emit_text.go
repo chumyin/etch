@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {

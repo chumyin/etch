@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 // Scope isolates reactive rebuilds at the current position in parent's child list.

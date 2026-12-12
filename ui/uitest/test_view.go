@@ -9,7 +9,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -32,7 +33,7 @@ type TestViewOptions struct {
 // Harness owns the headless L1 rt.Surface, virtual clock, and L0 gpu.Renderer
 // backing a TestView with zero rt/engine or internal/* dependencies.
 type Harness struct {
-	Surface  *rt.Surface
+	surface  *rt.Surface
 	Renderer gpu.Renderer
 	View     *ui.View
 
@@ -118,7 +119,7 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	surf.SetEnv(env, input.EnvAll)
 
 	harness := &Harness{
-		Surface:    surf,
+		surface:    surf,
 		Renderer:   r,
 		resources:  opts.Resources,
 		width:      float32(w),
@@ -143,12 +144,13 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 		return true
 	})
 
-	v := ui.NewView(surf, root, ui.ViewOptions{
+	vOpts := ui.ViewOptions{
 		ReducedMotion:    opts.ReducedMotion,
 		RespectTextScale: opts.RespectTextScale,
 		Context:          opts.Context,
 		DisableTasks:     opts.DisableTasks,
-	})
+	}
+	v := uibridge.NewView(surf, root, &vOpts).(*ui.View)
 	harness.View = v
 	if !opts.DisableDiagnostics {
 		v.Dev().SetDiagnostics(true)
@@ -165,7 +167,7 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 // StepFrame advances the virtual clock by dt, runs L2/L1 frame stepping, and
 // renders to the offscreen gpu.Renderer when dirty or on initial frame.
 func (h *Harness) StepFrame(dt time.Duration) bool {
-	if h == nil || h.View == nil || h.Surface == nil {
+	if h == nil || h.View == nil || h.surface == nil {
 		return false
 	}
 	if dt < 0 {
@@ -174,13 +176,13 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 	h.pending.Store(false)
 	h.now += dt
 	rendered, _ := h.View.StepFrame(dt, h.now)
-	ann, alt := h.Surface.TakeNotices()
+	ann, alt := h.surface.TakeNotices()
 	h.announces = append(h.announces, ann...)
 	h.alerts = append(h.alerts, alt...)
 	h.lastAnnouncements = append(h.lastAnnouncements[:0], ann...)
 	h.lastAlerts = append(h.lastAlerts[:0], alt...)
-	if h.Surface.AccessibilityOn() {
-		tree := h.Surface.AccessTree()
+	if h.surface.AccessibilityOn() {
+		tree := h.surface.AccessTree()
 		if tree == nil {
 			tree = &input.AccessTree{}
 		}
@@ -203,8 +205,8 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 
 func (h *Harness) activeResources() gpu.Resources {
 	res := h.resources
-	if h.Surface != nil {
-		sres := h.Surface.ResolvedResources()
+	if h.surface != nil {
+		sres := h.surface.ResolvedResources()
 		if sres.MaskAtlas != nil {
 			res.MaskAtlas = sres.MaskAtlas
 		}
@@ -231,12 +233,12 @@ func (h *Harness) activeResources() gpu.Resources {
 }
 
 func (h *Harness) renderScene() {
-	if h.Renderer == nil || h.Surface == nil {
+	if h.Renderer == nil || h.surface == nil {
 		return
 	}
-	ws := h.Surface.WorkScene()
+	ws := h.surface.WorkScene()
 	age := h.Renderer.BufferAge()
-	rects, areaFrac, full := h.Surface.CommitDirtyRects(age, h.dirtyRects[:0])
+	rects, areaFrac, full := h.surface.CommitDirtyRects(age, h.dirtyRects[:0])
 	h.dirtyRects = rects
 	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
 	cull := rt.SelectSceneCullMode(h.Renderer.Caps(), ws, areaFrac, full)
@@ -247,7 +249,7 @@ func (h *Harness) renderScene() {
 	if err != nil {
 		return
 	}
-	h.Surface.LastStats = stats
+	h.surface.LastStats = stats
 	_ = h.Renderer.Present()
 	h.renderedAny = true
 }
@@ -265,7 +267,7 @@ func (h *Harness) Advance(dt time.Duration) time.Duration {
 
 // Resize updates logical DIP dimensions and DPI scale on both Surface and Renderer.
 func (h *Harness) Resize(w, height int, scale float64) {
-	if h == nil || h.Surface == nil {
+	if h == nil || h.surface == nil {
 		return
 	}
 	sc := float32(scale)
@@ -275,7 +277,7 @@ func (h *Harness) Resize(w, height int, scale float64) {
 	h.width, h.height, h.scale = float32(w), float32(height), sc
 	h.pxW = max(int(math.Round(float64(w)*float64(sc))), 1)
 	h.pxH = max(int(math.Round(float64(height)*float64(sc))), 1)
-	h.Surface.Resize(h.width, h.height, h.scale)
+	h.surface.Resize(h.width, h.height, h.scale)
 	if h.Renderer != nil {
 		_ = h.Renderer.Resize(h.pxW, h.pxH, h.scale)
 	}
@@ -296,12 +298,12 @@ func (h *Harness) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
 }
 
 func (h *Harness) syncCursorAfterEvent(ev input.SurfaceEvent) {
-	if h == nil || h.Surface == nil {
+	if h == nil || h.surface == nil {
 		return
 	}
 	switch ev.Kind {
 	case input.PointerMove, input.PointerDown, input.PointerUp, input.PointerLeave, input.PointerCancel, input.SurfaceBlur:
-		h.cursor = h.Surface.HitCursorAtTarget()
+		h.cursor = h.surface.HitCursorAtTarget()
 	}
 }
 
@@ -311,13 +313,13 @@ func (h *Harness) Readback() (w, height int, rgba []byte) {
 		return 0, 0, nil
 	}
 	r := h.Renderer
-	if r == nil && h.Surface != nil {
+	if r == nil && h.surface != nil {
 		tmp, err := rt.NewOffscreenRenderer("software", h.pxW, h.pxH, h.scale)
 		if err != nil {
 			return 0, 0, nil
 		}
 		defer tmp.Destroy()
-		ws := h.Surface.WorkScene()
+		ws := h.surface.WorkScene()
 		vp := geom.RectF{W: float64(h.width), H: float64(h.height)}
 		cull := rt.SelectSceneCullMode(tmp.Caps(), ws, 1, true)
 		var plan gpu.RDGPlan
@@ -354,8 +356,8 @@ func (h *Harness) AccessTree() (*input.AccessTree, bool) {
 	if h == nil {
 		return nil, false
 	}
-	if h.Surface != nil && h.Surface.AccessibilityOn() {
-		tree := h.Surface.AccessTree()
+	if h.surface != nil && h.surface.AccessibilityOn() {
+		tree := h.surface.AccessTree()
 		if tree == nil {
 			tree = &input.AccessTree{}
 		}
@@ -399,8 +401,8 @@ func (h *Harness) TextInputState() input.TextInputState {
 	if h == nil {
 		return input.TextInputState{}
 	}
-	if h.Surface != nil {
-		if ti := h.Surface.TextInputState(); ti.Active || ti.Text != "" {
+	if h.surface != nil {
+		if ti := h.surface.TextInputState(); ti.Active || ti.Text != "" {
 			return ti
 		}
 	}
@@ -412,8 +414,8 @@ func (h *Harness) Cursor() input.Cursor {
 	if h == nil {
 		return 0
 	}
-	if h.Surface != nil && h.Surface.Cursor() != 0 {
-		return h.Surface.Cursor()
+	if h.surface != nil && h.surface.Cursor() != 0 {
+		return h.surface.Cursor()
 	}
 	return h.cursor
 }
@@ -469,12 +471,12 @@ func (tv *TestView) Advance(dt time.Duration) time.Duration {
 }
 func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, scale) }
 func (tv *TestView) SetEnv(env input.Env, mask input.EnvMask) {
-	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
+	if tv == nil || tv.Harness == nil || tv.Harness.surface == nil {
 		return
 	}
 	tv.Harness.baseEnv = env
 	tv.Harness.hasBaseEnv = true
-	tv.Harness.Surface.SetEnv(env, mask)
+	tv.Harness.surface.SetEnv(env, mask)
 	tv.Harness.pending.Store(true)
 }
 func (tv *TestView) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
@@ -501,7 +503,7 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 	if w <= 0 || hPx <= 0 || len(got) == 0 {
 		return tv.View.Dev().AuditParity(float64(maxDelta))
 	}
-	sc := float64(tv.View.Surface().Scale())
+	sc := float64(tv.Harness.surface.Scale())
 	if sc <= 0 {
 		sc = 1
 	}
@@ -523,7 +525,7 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 		return err
 	}
 	defer fresh.Close()
-	fresh.View.Surface().SetEnv(tv.View.Surface().Env(), input.EnvAll)
+	fresh.Harness.surface.SetEnv(tv.Harness.surface.Env(), input.EnvAll)
 	fresh.StepFrame(0)
 	_, _, want := fresh.Readback()
 	return comparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)

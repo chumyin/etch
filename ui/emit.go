@@ -4,7 +4,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 func (v *View) allocSegID() rt.SegmentID {

@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func newCtlCmd() *cobra.Command {

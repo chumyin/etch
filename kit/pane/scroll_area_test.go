@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -330,7 +331,7 @@ func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	audit := tv.View.Dev().AuditLayout()
+	audit := uibridge.AuditLayout(tv.View)
 	if len(audit.Issues) > 0 {
 		t.Fatalf("non-overflow ScrollArea reported layout audit issues: %+v", audit.Issues)
 	}
@@ -385,7 +386,7 @@ func hasRectWithColor(tv *uitest.TestView, col ui.Color) (scene.Item, bool) {
 		}
 		return v
 	}
-	for _, it := range tv.View.Surface().WorkScene().Items {
+	for _, it := range uibridge.Surface(tv.View).WorkScene().Items {
 		k, _, _ := scene.UnpackItemKind(it.Kind)
 		if k != scene.KindRect {
 			continue

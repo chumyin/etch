@@ -3,10 +3,8 @@
 package nav
 
 import (
-	"encoding/json"
 	"fmt"
 
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -36,7 +34,6 @@ type TabsOpts[T any] struct {
 	Label        string
 	Description  string
 	TestID       string
-	DevStateKey  string
 	OnChange     func(T)
 }
 
@@ -67,57 +64,6 @@ type tabsController[T comparable] struct {
 	tabHandles    []ui.Handle
 	prevActive    T
 	hasPrevActive bool
-	items         []T
-	devKey        string
-	devTarget     *ui.State[T]
-	devUnsub      func()
-}
-
-func (c *tabsController[T]) Dispose() {
-	if c.devUnsub != nil {
-		c.devUnsub()
-		c.devUnsub = nil
-	}
-	c.devKey = ""
-	c.devTarget = nil
-}
-
-func (c *tabsController[T]) syncDevState(key string, target *ui.State[T], items []T) {
-	c.items = items
-	if key == "" && c.devUnsub == nil {
-		return
-	}
-	if !etch.IsDev() {
-		return
-	}
-	if c.devKey == key && c.devTarget == target {
-		return
-	}
-	if c.devUnsub != nil {
-		c.devUnsub()
-		c.devUnsub = nil
-	}
-	c.devKey = key
-	c.devTarget = target
-	if key == "" || target == nil {
-		return
-	}
-	c.devUnsub = etch.OnReload("kit.tabs."+key,
-		func() ([]byte, error) {
-			return json.Marshal(target.Peek())
-		},
-		func(b []byte) error {
-			var v T
-			if err := json.Unmarshal(b, &v); err != nil {
-				return err
-			}
-			if indexOfTab(c.items, v) < 0 {
-				return nil
-			}
-			target.Set(v)
-			return nil
-		},
-	)
 }
 
 // TabsAPI provides composable TabList and Panel builders inside a Tabs scope.
@@ -185,7 +131,6 @@ func Tabs[T comparable](
 		if activeState == nil {
 			activeState = ctrl.fallbackState
 		}
-		ctrl.syncDevState(o.DevStateKey, activeState, items)
 		activeVal := activeState.Get(c)
 		activeIdx := indexOfTab(items, activeVal)
 

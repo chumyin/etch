@@ -9,6 +9,7 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -444,7 +445,7 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 
 	findItemWithColor := func(target ui.Color) (scene.Item, bool) {
 		want := target.Premul()
-		ws := tv.View.Surface().WorkScene()
+		ws := uibridge.Surface(tv.View).WorkScene()
 		for _, it := range ws.Items {
 			k, _, _ := scene.UnpackItemKind(it.Kind)
 			if k != scene.KindRect {
@@ -496,7 +497,7 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 
 func findSceneRectByColor(tv *uitest.TestView, target ui.Color) (scene.Item, bool) {
 	want := target.Premul()
-	ws := tv.View.Surface().WorkScene()
+	ws := uibridge.Surface(tv.View).WorkScene()
 	abs := func(v float32) float32 {
 		if v < 0 {
 			return -v

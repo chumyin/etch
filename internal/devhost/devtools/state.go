@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/devhost/widgets"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -135,9 +135,9 @@ type Store struct {
 	PerfRecording      *ui.State[bool]
 	PerfZoomWindow     *ui.State[int]
 	PerfPanOffset      *ui.State[int]
-	TimelineViewport   *ui.State[control.TimelineViewport]
-	TimelineTool       *ui.State[control.TimelineDragTool]
-	TimelineSelection  *ui.State[control.TimelineSelection]
+	TimelineViewport   *ui.State[widgets.TimelineViewport]
+	TimelineTool       *ui.State[widgets.TimelineDragTool]
+	TimelineSelection  *ui.State[widgets.TimelineSelection]
 	PerfSubView        *ui.State[string]
 	JumpFocus          *ui.State[JumpFocus]
 	ToastMessage       *ui.State[string]
@@ -208,9 +208,9 @@ func NewStore(client ctl.DevClient) *Store {
 		PerfRecording:      ui.NewState(true),
 		PerfZoomWindow:     ui.NewState(120),
 		PerfPanOffset:      ui.NewState(0),
-		TimelineViewport:   ui.NewState(control.TimelineViewport{Span: 120, FollowLive: true}),
-		TimelineTool:       ui.NewState(control.TimelineDragPan),
-		TimelineSelection:  ui.NewState(control.TimelineSelection{}),
+		TimelineViewport:   ui.NewState(widgets.TimelineViewport{Span: 120, FollowLive: true}),
+		TimelineTool:       ui.NewState(widgets.TimelineDragPan),
+		TimelineSelection:  ui.NewState(widgets.TimelineSelection{}),
 		PerfSubView:        ui.NewState("timeline"),
 		JumpFocus:          ui.NewState(JumpFocus{}),
 		ToastMessage:       ui.NewState(""),

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func ResetDevStateForTest(t *testing.T) { resetDevStateForTest(t) }

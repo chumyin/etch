@@ -12,7 +12,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )

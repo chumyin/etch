@@ -16,9 +16,10 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -143,9 +144,9 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 	bgRenders := 0
 	for i := range 8 {
 		now += dt
-		v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(40 + i*10), Y: 60}, now)
+		uibridge.Surface(v).HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(40 + i*10), Y: 60}, now)
 		if i == 3 {
-			v.Surface().Resize(1440, 900, 1)
+			uibridge.Surface(v).Resize(1440, 900, 1)
 		}
 		rendered, err := v.StepFrame(dt, now)
 		if err != nil {
@@ -190,7 +191,7 @@ func TestEkestiColdStartSuite(t *testing.T) {
 		t.Fatalf("cold first StepFrame: rendered=%v err=%v", rendered, err)
 	}
 	firstFrameDur := time.Since(t1)
-	ws := v.Surface().WorkScene()
+	ws := uibridge.Surface(v).WorkScene()
 	if math.Abs(float64(ws.LayoutWidth-W)) > 0.5 || math.Abs(float64(ws.LayoutHeight-H)) > 0.5 {
 		t.Fatalf("cold LayoutSize = %.1fx%.1f, want %dx%d", ws.LayoutWidth, ws.LayoutHeight, W, H)
 	}
@@ -299,11 +300,11 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 	locD3D12 := countProdGo("internal/gpu/d3d12", true)
 	locSW := countProdGo("internal/gpu/software", true)
 	locInternalGPU := countProdGo("internal/gpu", true)
-	locRT := countProdGo("rt", true, "rt/probe")
+	locRT := countProdGo("internal/rt", true, "internal/rt/probe")
 	locUIRoot := countProdGo("ui", false)
 	locUIAll := countProdGo("ui", true)
 	locDevHost := countProdGo("internal/devhost", true)
-	locDevTools := locDevHost + countProdGo("rt/probe", true) + countProdGo("cmd/etch/internal/ctlcmd", true)
+	locDevTools := locDevHost + countProdGo("internal/rt/probe", true) + countProdGo("cmd/etch/internal/ctlcmd", true)
 
 	coreSlice := locScene + locGPU + locPaint + locInternalGPU + locRT + locUIRoot
 	cutPct := (1.0 - float64(coreSlice)/110040.0) * 100.0
@@ -329,7 +330,7 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		{"ui(root)", locUIRoot, 23100},
 		{"ui(all)", locUIAll, 25550},
 		{"CoreEngineSlice", coreSlice, 58000},
-		{"internal/devhost", locDevHost, 24500},
+		{"internal/devhost", locDevHost, 28500},
 	}
 	for _, c := range checks {
 		if c.got > c.max {

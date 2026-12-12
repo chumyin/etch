@@ -7,14 +7,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/icon"
+	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/devhost/widgets"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -229,7 +229,7 @@ func renderTimelineSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selFrameIdx 
 	hoveredHistIdx := ui.UseState(c, -1)
 	hoveredAllIdx := hoveredHistIdx.Get(c)
 
-	vp := control.TimelineViewport{Span: 120, FollowLive: true}
+	vp := widgets.TimelineViewport{Span: 120, FollowLive: true}
 	if st.TimelineViewport != nil {
 		vp = st.TimelineViewport.Peek()
 	}
@@ -274,9 +274,9 @@ func renderTimelineSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selFrameIdx 
 	})
 }
 
-func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, totalFrames, zoomWin, panOff int, vp control.TimelineViewport, vpW float32) {
+func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, totalFrames, zoomWin, panOff int, vp widgets.TimelineViewport, vpW float32) {
 	perfLive := st.PerfLive != nil && st.PerfLive.Peek()
-	curTool := control.TimelineDragPan
+	curTool := widgets.TimelineDragPan
 	if st.TimelineTool != nil {
 		curTool = st.TimelineTool.Peek()
 	}
@@ -312,23 +312,23 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, totalFrames, zoomWin, panOf
 				})
 				DevButton(c, panLbl, BtnToggle, DevButtonOpts{
 					Compact:   true,
-					Active:    curTool == control.TimelineDragPan,
+					Active:    curTool == widgets.TimelineDragPan,
 					Accent:    ColIce,
 					Fill:      ColIceFill,
 					TestID:    "perf-tool-pan",
 					AriaLabel: "Pan Timeline Drag Tool",
 				}, func() {
-					st.TimelineTool.Set(control.TimelineDragPan)
+					st.TimelineTool.Set(widgets.TimelineDragPan)
 				})
 				DevButton(c, selLbl, BtnToggle, DevButtonOpts{
 					Compact:   true,
-					Active:    curTool == control.TimelineDragSelect,
+					Active:    curTool == widgets.TimelineDragSelect,
 					Accent:    ColIce,
 					Fill:      ColIceFill,
 					TestID:    "perf-tool-range",
 					AriaLabel: "Range Select Timeline Tool",
 				}, func() {
-					st.TimelineTool.Set(control.TimelineDragSelect)
+					st.TimelineTool.Set(widgets.TimelineDragSelect)
 				})
 			})
 
@@ -507,8 +507,8 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 }
 
 func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, selFrameIdx int, hoveredHistIdx *ui.State[int]) {
-	samples := make([]control.BarSample, len(snap.frames))
-	var markers []control.TimelineMarker
+	samples := make([]widgets.BarSample, len(snap.frames))
+	var markers []widgets.TimelineMarker
 	jankSeqByIdx := make(map[int]uint64, len(snap.janks.Frames))
 	for _, jf := range snap.janks.Frames {
 		if jf.Seq == 0 {
@@ -540,10 +540,10 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 		if id == 0 {
 			id = rec.Seq
 		}
-		samples[i] = control.BarSample{
+		samples[i] = widgets.BarSample{
 			ID:    id,
 			Label: fmt.Sprintf("F%d", id),
-			Segments: []control.BarSegment{
+			Segments: []widgets.BarSegment{
 				{Value: bMS, Color: ColIce, Label: "Build"},
 				{Value: lMS, Color: ColViolet, Label: "Layout"},
 				{Value: anMS, Color: ColBlue, Label: "Animate"},
@@ -553,7 +553,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 			},
 		}
 		if rec.Flags&probe.FrameFlagJank != 0 || jankSeqByIdx[i] != 0 {
-			markers = append(markers, control.TimelineMarker{
+			markers = append(markers, widgets.TimelineMarker{
 				Index: i,
 				Color: ColCoral,
 				Label: fmt.Sprintf("Jank F%d", id),
@@ -564,11 +564,11 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 	chartMax := max(float32(20.0), peakMS*1.15)
 	minSpan := 8.0
 	maxSpan := float64(max(len(samples), 8))
-	dragTool := control.TimelineDragPan
+	dragTool := widgets.TimelineDragPan
 	if st.TimelineTool != nil {
 		dragTool = st.TimelineTool.Peek()
 	}
-	var activeSel control.TimelineSelection
+	var activeSel widgets.TimelineSelection
 	if st.TimelineSelection != nil {
 		activeSel = st.TimelineSelection.Peek().Normalized(len(snap.frames))
 	}
@@ -579,14 +579,14 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 				ui.Text(c, "Waiting for probe frame samples…", StyleMuted()).Fg(ColTextDim)
 			})
 		} else {
-			control.TimelineChart(c, samples, st.TimelineViewport, func(c *ui.Ctx, parts control.TimelineChartParts) {
+			widgets.TimelineChart(c, samples, st.TimelineViewport, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
 				parts.Root.W(ui.Fill).H(ui.Px(172))
 				parts.Canvas.
 					Fill().
 					Bg(ColWell).
 					Radius(CtrlRadius).
 					Border(ui.Stroke(1, ColHairline))
-			}, control.TimelineChartOpts{
+			}, widgets.TimelineChartOpts{
 				MaxValue:       chartMax,
 				MinSpan:        minSpan,
 				MaxSpan:        maxSpan,
@@ -605,7 +605,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 				AccentColor:    ColIce,
 				ShowRuler:      true,
 				ShowMinimap:    true,
-				Thresholds: []control.ThresholdLine{
+				Thresholds: []widgets.ThresholdLine{
 					{Value: 16.6, Color: ColCoral, Label: "16.6ms (60Hz)"},
 					{Value: 8.3, Color: ColAmber, Label: "8.3ms (120Hz)"},
 				},
@@ -623,7 +623,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 						st.SelectJank(seq)
 					}
 				},
-				OnSelectionChange: func(sel control.TimelineSelection) {
+				OnSelectionChange: func(sel widgets.TimelineSelection) {
 					st.TimelineSelection.Set(sel)
 				},
 				OnMarkerClick: func(_ int, sampleIdx int) {
@@ -632,7 +632,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 						st.SelectJank(seq)
 					}
 				},
-				OnViewportChange: func(vp control.TimelineViewport) {
+				OnViewportChange: func(vp widgets.TimelineViewport) {
 					st.SyncTimelineViewport(vp)
 				},
 			})
@@ -649,7 +649,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 	})
 }
 
-func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord, sel control.TimelineSelection) {
+func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord, sel widgets.TimelineSelection) {
 	slice := frames[sel.Start : sel.End+1]
 	if len(slice) == 0 {
 		return
@@ -701,7 +701,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 					TestID:    "perf-sel-zoom",
 					AriaLabel: "Zoom Timeline to Selected Range",
 				}, func() {
-					st.SyncTimelineViewport(control.TimelineViewport{
+					st.SyncTimelineViewport(widgets.TimelineViewport{
 						Start:      float64(sel.Start),
 						Span:       max(float64(sel.Count()), 8),
 						FollowLive: false,
@@ -721,7 +721,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 					TestID:    "perf-sel-clear",
 					AriaLabel: "Clear Timeline Selection",
 				}, func() {
-					st.TimelineSelection.Set(control.TimelineSelection{})
+					st.TimelineSelection.Set(widgets.TimelineSelection{})
 				})
 			})
 		})

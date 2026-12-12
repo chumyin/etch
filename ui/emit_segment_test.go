@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -81,7 +81,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 	}
 
 	surf := rt.NewSurface(nil, 800, 600, 1)
-	v := NewView(surf, buildApp, ViewOptions{DisableTasks: true})
+	v := newView(surf, buildApp, ViewOptions{DisableTasks: true})
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	assertEquiv := func(step string, expectInPlace bool) {
@@ -94,7 +94,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 			t.Fatalf("%s: expected non-empty DirtyItemRanges on in-place patch", step)
 		}
 		surfRef := rt.NewSurface(nil, 800, 600, 1)
-		vRef := NewView(surfRef, buildApp, ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, buildApp, ViewOptions{DisableTasks: true})
 		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 		wsRef := surfRef.WorkScene()
 
@@ -147,7 +147,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 		})
 	}
 	docSurf := rt.NewSurface(&software.Renderer{}, 800, 600, 1)
-	docView := NewView(docSurf, docApp, ViewOptions{DisableTasks: true})
+	docView := newView(docSurf, docApp, ViewOptions{DisableTasks: true})
 	docView.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Mutate 1 character in paragraph 10 -> stays in band 2, small damage.
@@ -195,7 +195,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	}
 	r1 := &software.Renderer{}
 	surf1 := rt.NewSurface(r1, 800, 600, 1)
-	v1 := NewView(surf1, app1, ViewOptions{DisableTasks: true})
+	v1 := newView(surf1, app1, ViewOptions{DisableTasks: true})
 	v1.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	for step, nextVal := range []string{"$654,321", "$1,234,567,890"} {
@@ -213,7 +213,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 		}
 		rRef := &software.Renderer{}
 		surfRef := rt.NewSurface(rRef, 800, 600, 1)
-		vRef := NewView(surfRef, app1, ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, app1, ViewOptions{DisableTasks: true})
 		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r1.Pixels(), rRef.Pixels()) {
 			t.Fatalf("TextState step %d (%q): pixel mismatch vs fresh rebuild", step, nextVal)
@@ -242,7 +242,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	}
 	r2 := &software.Renderer{}
 	surf2 := rt.NewSurface(r2, 800, 600, 1)
-	v2 := NewView(surf2, mkDocApp(scSt), ViewOptions{DisableTasks: true})
+	v2 := newView(surf2, mkDocApp(scSt), ViewOptions{DisableTasks: true})
 	v2.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 	_, ch := scSt.ContentSize()
 	_, vh := scSt.ViewportSize()
@@ -281,7 +281,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	scRef := NewScrollState()
 	rDocRef := &software.Renderer{}
 	surfDocRef := rt.NewSurface(rDocRef, 800, 600, 1)
-	vDocRef := NewView(surfDocRef, mkDocApp(scRef), ViewOptions{DisableTasks: true})
+	vDocRef := newView(surfDocRef, mkDocApp(scRef), ViewOptions{DisableTasks: true})
 	vDocRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scRef.ScrollTo(0, scrollTarget)
 	vDocRef.StepFrame(8*time.Millisecond, 16*time.Millisecond)
@@ -294,7 +294,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 	hovered := false
 	surf := rt.NewSurface(software.NewRenderer(300, 300, 1), 300, 300, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(300), Px(300)).Body(func() {
 			Box(c).Float().Pos(0, 0).Size(Px(200), Px(200)).TranslateY(120).Body(func() {
 				Box(c).Float().Pos(20, 10).Size(Px(60), Px(30)).

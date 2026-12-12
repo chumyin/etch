@@ -16,10 +16,11 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/mock"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -233,7 +234,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 				st.PerfSubView.Set(sub)
 				wbView.RebuildFrame()
 				_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
-				if rep := wbView.Dev().AuditLayout(); len(rep.Issues) > 0 {
+				if rep := uibridge.AuditLayout(wbView); len(rep.Issues) > 0 {
 					t.Fatalf("Perf/%s AuditLayout issues: %+v", sub, rep.Issues)
 				}
 			}
@@ -244,7 +245,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 				st.ActiveLens.Set(lens)
 				wbView.RebuildFrame()
 				_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
-				if rep := wbView.Dev().AuditLayout(); len(rep.Issues) > 0 {
+				if rep := uibridge.AuditLayout(wbView); len(rep.Issues) > 0 {
 					t.Fatalf("Elements/lens=%v AuditLayout issues: %+v", lens, rep.Issues)
 				}
 			}
@@ -252,7 +253,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 		}
 		wbView.RebuildFrame()
 		_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
-		if rep := wbView.Dev().AuditLayout(); len(rep.Issues) > 0 {
+		if rep := uibridge.AuditLayout(wbView); len(rep.Issues) > 0 {
 			t.Fatalf("Tab=%v AuditLayout issues: %+v", tab, rep.Issues)
 		}
 	}
@@ -482,7 +483,7 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 	cardColor := ui.NewState(ui.Hex(0x223344))
 	var drawRef *ui.Ref
 	var drawTick atomic.Int32
-	v := ui.NewView(surf, func(c *ui.Ctx) {
+	v := uibridge.NewView(surf, func(c *ui.Ctx) {
 		if drawRef == nil {
 			drawRef = ui.UseRef(c)
 		}
@@ -498,7 +499,7 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 				cv.FillRect(geom.RectF{X: r.X, Y: r.Y, W: r.W, H: r.H}, ui.RGBA(0.2, 0.7, 0.4, alpha))
 			}).Ref(drawRef).TestID("live-draw").Pos(20, 140).Size(ui.Px(120), ui.Px(60))
 		})
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
 	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {

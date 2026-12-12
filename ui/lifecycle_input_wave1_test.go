@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -40,7 +40,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	dragCanceled := false
 	var inputRef Ref
 
-	v := NewView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		Col(c).Fill().Body(func() {
 			Box(c).Ref(&inputRef).Size(Px(200), Px(32)).
 				Focusable().
@@ -57,21 +57,21 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 
 	// E23: Handle.TextInput defaults cursor to CursorText.
 	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 10})
-	if v.Surface().Cursor() != input.CursorText {
-		t.Fatalf("TextInput default cursor = %v, want CursorText", v.Surface().Cursor())
+	if v.surf.Cursor() != input.CursorText {
+		t.Fatalf("TextInput default cursor = %v, want CursorText", v.surf.Cursor())
 	}
 
 	// Focus text input -> IME becomes active.
 	inputRef.Focus(FocusOpts{Quiet: true})
 	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
-	if !v.Surface().TextInputState().Active || v.Surface().TextInputState().NoInputMethod {
-		t.Fatalf("initial TextInputState = %+v, want Active=true NoInputMethod=false", v.Surface().TextInputState())
+	if !v.surf.TextInputState().Active || v.surf.TextInputState().NoInputMethod {
+		t.Fatalf("initial TextInputState = %+v, want Active=true NoInputMethod=false", v.surf.TextInputState())
 	}
 
 	// E2: toggling NoInputMethod syncs automatically after frame commit.
 	noIME.Set(true)
 	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
-	if !v.Surface().TextInputState().NoInputMethod {
+	if !v.surf.TextInputState().NoInputMethod {
 		t.Fatalf("expected NoInputMethod=true after RebuildFrame commit")
 	}
 
@@ -85,16 +85,16 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceBlur}); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceBlur outcome = %v, want OutcomeHandled", out)
 	}
-	if v.WindowFocused() || !dragCanceled || v.Surface().TextInputState().Active {
-		t.Fatalf("after blur: WindowFocused=%v dragCanceled=%v imeActive=%v", v.WindowFocused(), dragCanceled, v.Surface().TextInputState().Active)
+	if v.WindowFocused() || !dragCanceled || v.surf.TextInputState().Active {
+		t.Fatalf("after blur: WindowFocused=%v dragCanceled=%v imeActive=%v", v.WindowFocused(), dragCanceled, v.surf.TextInputState().Active)
 	}
 
 	// E1: SurfaceFocus restores WindowFocused, re-syncs IME, and fires OnFocus.
 	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceFocus}); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceFocus outcome = %v, want OutcomeHandled", out)
 	}
-	if !v.WindowFocused() || !v.Surface().TextInputState().Active || focusCount != prevFocus+1 {
-		t.Fatalf("after focus: WindowFocused=%v imeActive=%v focusCount=%d (prev %d)", v.WindowFocused(), v.Surface().TextInputState().Active, focusCount, prevFocus)
+	if !v.WindowFocused() || !v.surf.TextInputState().Active || focusCount != prevFocus+1 {
+		t.Fatalf("after focus: WindowFocused=%v imeActive=%v focusCount=%d (prev %d)", v.WindowFocused(), v.surf.TextInputState().Active, focusCount, prevFocus)
 	}
 }
 
@@ -110,12 +110,12 @@ func TestWave1ScaleAlpha(t *testing.T) {
 	}
 
 	// Reactive ScaleAlpha binds L1 channel multiplying base premul color.
-	v := NewView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		f := Spring(c, 0.5, SpringSnappy)
 		Box(c).Size(Px(100), Px(50)).Bg(ScaleAlpha(c, base, f))
 	}, ViewOptions{})
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
-	meta := v.Surface().ActiveMeta()
+	meta := v.surf.ActiveMeta()
 	found := false
 	for _, cb := range meta.ChannelBinds {
 		if cb.TargetKind == rt.TargetParamColor && math.Abs(float64(cb.ToColor[3]-0.5)) < 1e-5 && cb.FromColor == ([4]float32{}) {
@@ -131,7 +131,7 @@ func TestWave1StickyHoverRefreshL1ToL2(t *testing.T) {
 	showPopup := NewState(true)
 	var log []string
 
-	v := NewView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
 		ZStack(c).Fill().Body(func() {
 			Box(c).Size(Px(200), Px(200)).OnHover(func(entered bool) {
 				if entered {
@@ -172,7 +172,7 @@ func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 	client := &stubTextClient{text: "abc", caret: geom.RectF{X: 5, Y: 5, W: 1, H: 14}}
 	var inputRef Ref
 	var lastY float32
-	v := NewView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
 		Col(c).Fill().Scroll(ScrollOpts{
 			Axes:     ScrollVertical,
 			OnOffset: func(_, y float32) { lastY = y },
@@ -184,7 +184,7 @@ func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 	inputRef.Focus(FocusOpts{Quiet: true})
 	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
-	y0 := v.Surface().TextInputState().Caret.Y
+	y0 := v.surf.TextInputState().Caret.Y
 
 	// Pure L1 scroll without L2 rebuild!
 	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 50, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
@@ -192,7 +192,7 @@ func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 	if lastY <= 0 {
 		t.Fatalf("expected L1 scroll to invoke OnOffset, got lastY=%v", lastY)
 	}
-	y1 := v.Surface().TextInputState().Caret.Y
+	y1 := v.surf.TextInputState().Caret.Y
 	if !(y1 < y0) {
 		t.Fatalf("expected TextInputState.Caret.Y to shift upward on L1 scroll: before=%v after=%v", y0, y1)
 	}
@@ -202,7 +202,7 @@ func TestWave1DrivenChanSettleRebuild(t *testing.T) {
 	builds := 0
 	var lastVal float32
 	target := NewState[float32](0)
-	v := NewView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		builds++
 		// Underdamped spring that oscillates across target before settling.
 		lastVal = AnimateFloat(c, target.Get(c), SpringSpec{Stiffness: 200, Damping: 12, Mass: 1})
@@ -231,7 +231,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 	allowLookUp := false
 	allowScroll := false
 	builds := 0
-	v := NewView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
 		builds++
 		Box(c).Fill().Input(Input{
 			OnPointerLookUp: func(ev *InputEvent) {
@@ -267,7 +267,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 	// E10: all Env* flags trigger root invalidation.
 	for _, m := range []input.EnvMask{input.EnvTitleBar, input.EnvRegion, input.EnvLocale, input.EnvFocused, input.EnvContentCorners, input.EnvWideGamut} {
 		before := builds
-		v.Surface().SetEnv(v.Surface().Env(), m)
+		v.surf.SetEnv(v.surf.Env(), m)
 		v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
 		if builds <= before {
 			t.Fatalf("EnvMask %v did not invalidate root scope", m)
@@ -291,7 +291,7 @@ func TestWave1DrawTextColoredBiDiRTL(t *testing.T) {
 
 	// Verify every color run (including RTL Arabic/Hebrew glyphs whose visual clusters decrease!) is emitted.
 	var sawNonMonotonic bool
-	v := NewView(rt.NewSurface(nil, 400, 100, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 400, 100, 1), func(c *Ctx) {
 		Box(c).Fill().Draw(func(cv *Canvas, b geom.RectF) {
 			lay := c.TextSystem().LayoutFrom(nil, text.Params{
 				Text:  sample,
@@ -312,7 +312,7 @@ func TestWave1DrawTextColoredBiDiRTL(t *testing.T) {
 	}, ViewOptions{})
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
-	ws := v.Surface().WorkScene()
+	ws := v.surf.WorkScene()
 	sawRed, sawBlue, sawGreen := false, false, false
 	for _, it := range ws.Items {
 		if scene.ItemKind(it.Kind) != scene.KindGlyphRun && scene.ItemKind(it.Kind) != scene.KindGlyph && scene.ItemKind(it.Kind) != scene.KindCurve {
@@ -346,7 +346,7 @@ func TestWave1ChainableHandlersAndOnLayout(t *testing.T) {
 	tick := NewState(0)
 	var order []string
 	var layoutOrder []string
-	v := NewView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
 		_ = tick.Get(c)
 		Box(c).Size(Px(120), Px(60)).
 			Focusable().
@@ -404,7 +404,7 @@ func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
 	dropped := false
 	scrollSt := NewScrollState()
 
-	v := NewView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		Col(c).Fill().Scroll(ScrollOpts{Axes: ScrollVertical, State: scrollSt}).Body(func() {
 			Box(c).Size(Px(300), Px(60)).DragSource(DragSource{
 				Threshold: 4,
@@ -456,7 +456,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	var inputRef Ref
 	client := &stubTextClient{text: "abc"}
 
-	v := NewView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		Col(c).Fill().Body(func() {
 			Box(c).Size(Px(100), Px(40)).OnOutsidePress(func(ev *InputEvent) {
 				outsideHits++

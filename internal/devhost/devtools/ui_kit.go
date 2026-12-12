@@ -3,7 +3,7 @@ package devtools
 import (
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/kit/icon"
+	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"

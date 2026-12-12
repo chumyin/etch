@@ -5,14 +5,14 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
 func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	var samples []float32
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		val := AnimateFloatFrom(c, 0, 100, SpringBouncy.ForDIP())
 		samples = append(samples, val)
 		Box(c).Size(Px(100), Px(40))
@@ -46,7 +46,7 @@ func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
 	hoverCol := RGBA(0.9, 0.9, 0.9, 1)
 	pressCol := RGBA(0.2, 0.3, 0.8, 1)
 
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		isPressed := pressed.Get(c)
 		bg := baseCol
 		if isPressed {
@@ -98,7 +98,7 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 	sc := NewScrollState()
 	targetRef := NewRef()
 
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(200), Px(100)).Scroll(ScrollOpts{
 			State:  sc,
 			Axes:   ScrollVertical,
@@ -148,7 +148,7 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 	wSt := NewState[float32](120)
 	builds := 0
 	surf := rt.NewSurface(nil, 400, 120, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		builds++
 		w := wSt.Get(c)
 		Row(c).Size(Px(400), Px(120)).Align(AlignCenter, AlignCenter).Body(func() {
@@ -221,7 +221,7 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 func TestLayoutTransitionIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
 	posX := NewState(float32(40))
 	surf := rt.NewSurface(nil, 400, 120, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Box(c).Size(Px(400), Px(120)).Body(func() {
 			Key(c, "pill", func() {
 				Box(c).Float().Pos(posX.Get(c), 20).Size(Px(80), Px(32)).Bg(Hex(0x333333)).

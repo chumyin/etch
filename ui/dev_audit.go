@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -33,7 +33,7 @@ type taskLaunchMeta struct {
 
 // AuditLayout inspects the live UI tree for zero-size interactive boxes, NaN/negative geometry,
 // parent overflow (unclipped non-scroll containers), and clipped-to-empty visible boxes.
-func (dv DevView) AuditLayout() ctl.AuditLayoutResult {
+func (dv DevView) auditLayout() ctl.AuditLayoutResult {
 	v := dv.v
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
 		return ctl.AuditLayoutResult{}
@@ -135,7 +135,7 @@ func (dv DevView) AuditLayout() ctl.AuditLayoutResult {
 }
 
 // AuditIdle reports active channels, hover leases, pending scopes, active tasks, and timers blocking idle settle.
-func (dv DevView) AuditIdle() ctl.AuditIdleResult {
+func (dv DevView) auditIdle() ctl.AuditIdleResult {
 	v := dv.v
 	if v == nil || v.detached.Load() {
 		return ctl.AuditIdleResult{Idle: true}
@@ -286,7 +286,7 @@ func (dv DevView) ClearTaskHistory() {
 }
 
 // TasksSnapshot returns active and historical scope-bound ui.Task records.
-func (dv DevView) TasksSnapshot(limit int) ctl.TasksResult {
+func (dv DevView) tasksSnapshot(limit int) ctl.TasksResult {
 	v := dv.v
 	if v == nil || v.dev == nil {
 		return ctl.TasksResult{}

@@ -4,7 +4,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -42,7 +42,7 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 	}
 	if h.id != 0 && c != nil && c.v != nil && mat.Valid() {
 		h = h.Draw(func(cv *Canvas, rect geom.RectF) {
-			enc := cv.Encoder()
+			enc := cv.enc
 			if enc == nil || rect.W <= 0 || rect.H <= 0 {
 				return
 			}

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {
@@ -64,7 +64,7 @@ func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {
 	// 2. Resize viewport without changing outer label -> Responsive isolates size rebuild to inner scope without extra outer builds beyond initial resize check.
 	outerBeforeResize := outerBuilds
 	innerBeforeResize := innerBuilds
-	view.Surface().Resize(280, 200, 1)
+	view.surf.Resize(280, 200, 1)
 	view.RebuildFrame()
 	if _, err := view.StepFrame(16*time.Millisecond, 64*time.Millisecond); err != nil {
 		t.Fatalf("resize StepFrame 1: %v", err)

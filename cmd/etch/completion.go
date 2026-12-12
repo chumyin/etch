@@ -12,7 +12,7 @@ import (
 
 	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func newCompletionCmd(root *cobra.Command) *cobra.Command {

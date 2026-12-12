@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/ekesti/etch/rt"
+import "github.com/ekesti/etch/internal/rt"
 
 type leafKind uint8
 

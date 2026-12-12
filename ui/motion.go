@@ -7,8 +7,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/motion"
 )
 
 type Float struct {

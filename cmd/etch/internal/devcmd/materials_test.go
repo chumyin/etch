@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func TestWatcherAndTierMaterialChanges(t *testing.T) {
@@ -82,9 +82,9 @@ import (
 	"syscall"
 	"time"
 
-	"example.com/devharness/materials"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/devharness/materials"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type matStatus struct {

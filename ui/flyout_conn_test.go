@@ -6,7 +6,8 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -84,7 +85,7 @@ func TestViewFlyoutConnFitEscapeMaterialAndLifecycle(t *testing.T) {
 	var childBuilds int
 	boxH := ui.NewState(float32(96))
 	var parentView *ui.View
-	parentView = ui.NewView(parentSurf, func(c *ui.Ctx) {
+	parentView = uibridge.NewView(parentSurf, func(c *ui.Ctx) {
 		if opened == nil {
 			opened = c.OpenFlyout(ui.FlyoutSpec{
 				Anchor:    geom.RectF{X: 20, Y: 30, W: 80, H: 24},
@@ -98,10 +99,10 @@ func TestViewFlyoutConnFitEscapeMaterialAndLifecycle(t *testing.T) {
 				ui.Box(fc).Size(ui.Px(180), ui.Px(boxH.Get(fc))).Bg(ui.RGBA(0.2, 0.2, 0.2, 0.85))
 			})
 		}
-	}, ui.ViewOptions{DisableTasks: true, DisableDevControl: true})
+	}, ui.ViewOptions{DisableTasks: true, DisableDevControl: true}).(*ui.View)
 	defer parentView.Detach()
 
-	parentView.Surface().AttachContent(parentConn)
+	uibridge.Surface(parentView).AttachContent(parentConn)
 
 	if opened == nil || childFlyout == nil {
 		t.Fatal("expected OpenFlyout to return a non-nil handle wired through Conn.Flyout")

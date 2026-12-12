@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 // ViewportSource supplies item counts, estimated extents, and lazy builders for pull-based ui.Viewport.

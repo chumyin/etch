@@ -29,11 +29,11 @@ func TestUITextMaskAtlasRenderParityMetal3(t *testing.T) {
 		t.Fatalf("StepFrame: %v", err)
 	}
 
-	res := v.Surface().ResolvedResources()
+	res := v.surf.ResolvedResources()
 	if res.MaskAtlas == nil {
 		t.Fatalf("expected non-nil MaskAtlas in ResolvedResources")
 	}
-	sc := v.Surface().WorkScene()
+	sc := v.surf.WorkScene()
 	if len(sc.Glyphs) == 0 || len(sc.GlyphMetrics) == 0 {
 		t.Fatalf("expected emitted Glyphs and GlyphMetrics, got %d glyphs / %d metrics", len(sc.Glyphs), len(sc.GlyphMetrics))
 	}

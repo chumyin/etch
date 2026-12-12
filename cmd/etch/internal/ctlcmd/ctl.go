@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 )

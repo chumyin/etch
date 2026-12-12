@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 )
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/kit/control"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -26,7 +27,7 @@ func TestWaveD2_ColorPickerUsesGPUGradientsLowItemCount(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	ws := tv.View.Surface().WorkScene()
+	ws := uibridge.Surface(tv.View).WorkScene()
 	var gradCount, activeCount int
 	for _, it := range ws.Items {
 		if it.Geom[2] <= 0 || it.Geom[3] <= 0 {

@@ -5,8 +5,9 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -16,7 +17,7 @@ func renderTestViewPass(t *testing.T, v *ui.View, label string) {
 	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("%s: StepFrame: %v", label, err)
 	}
-	audit := v.Dev().AuditLayout()
+	audit := uibridge.AuditLayout(v)
 	if len(audit.Issues) > 0 {
 		t.Fatalf("%s: unexpected layout audit issues: %+v", label, audit.Issues)
 	}

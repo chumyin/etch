@@ -12,6 +12,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -168,7 +169,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	if len(allDup) != 2 {
 		t.Fatalf("FindAllByTestID(dup) len = %d, want 2", len(allDup))
 	}
-	if tv.View.Surface().AccessibilityOn() {
+	if uibridge.Surface(tv.View).AccessibilityOn() {
 		t.Fatal("FindByTestID/FindAllByTestID must not silently enable AccessibilityOn()")
 	}
 	items := tv.FindAllByText("Item ")

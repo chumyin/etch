@@ -14,9 +14,9 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
-	"github.com/ekesti/etch/rt/hit"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt"
+	"github.com/ekesti/etch/internal/rt/hit"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -186,23 +186,26 @@ type Ctx struct {
 	envFgState        *State[Color]
 }
 
-// NewView constructs a View bound to surf (creating a headless 800x600 Surface if nil).
-func NewView(surf *rt.Surface, root func(*Ctx), opts ViewOptions) *View {
+// New constructs a retained View driven by root with optional ViewOptions.
+func New(root func(*Ctx), opts ...ViewOptions) *View {
+	var o ViewOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return newView(nil, root, o)
+}
+
+func newView(surf *rt.Surface, root func(*Ctx), opts ViewOptions) *View {
 	if surf == nil {
 		surf = rt.NewSurface(nil, 800, 600, 1)
 	}
-	v, _ := BindSurface(root, opts, func() (*rt.Surface, error) { return surf, nil })
+	v, _ := bindSurface(root, opts, func() (*rt.Surface, error) { return surf, nil }, nil)
 	return v
 }
 
 // NewHeadlessView constructs a View bound to a headless GPU/software renderer.
 func NewHeadlessView(r gpu.Renderer, w, h, scale float32, root func(*Ctx), opts ViewOptions) *View {
-	return NewView(rt.NewSurface(r, w, h, scale), root, opts)
-}
-
-// BindSurface constructs a View around the rt.Surface produced by makeSurf.
-func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface, error)) (*View, error) {
-	return bindSurface(root, opts, makeSurf, nil)
+	return newView(rt.NewSurface(r, w, h, scale), root, opts)
 }
 
 func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface, error), sharedText *text.System) (*View, error) {
@@ -259,7 +262,6 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	v.attachDev()
 	return v, nil
 }
-func (v *View) Surface() *rt.Surface  { return v.surf }
 func (v *View) Content() etch.Content { return v.surf }
 func (v *View) WindowFocused() bool   { return v != nil && v.windowFocused }
 func (c *Ctx) WindowFocused() bool    { return c != nil && c.v.WindowFocused() }

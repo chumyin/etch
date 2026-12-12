@@ -2,11 +2,11 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 type NodeAnchor struct {
-	Surface             *rt.Surface
+	surface             *rt.Surface
 	OnUnmount           func()
 	Bounds, VisibleRect geom.RectF
 	AtlasEpoch          uint64
@@ -37,7 +37,7 @@ func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 		ent = &nodeAnchorEntry{}
 		v.nodeAnchors[h.id] = ent
 	}
-	ent.fn, ent.anchor.Surface = fn, v.surf
+	ent.fn, ent.anchor.surface = fn, v.surf
 	v.hdr(h.id).Flags |= nodeFlagAnchor
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
@@ -89,7 +89,7 @@ func (v *View) syncNodeAnchors() {
 			}
 			ent.anchor.Scale = v.surf.Scale()
 		}
-		ent.anchor.Surface, ent.anchor.Bounds, ent.anchor.VisibleRect = v.surf, b, vis
+		ent.anchor.surface, ent.anchor.Bounds, ent.anchor.VisibleRect = v.surf, b, vis
 		ent.anchor.Visible = v.isNodeVisibleInTree(id) && vis.W > 0 && vis.H > 0
 		if ent.fn != nil {
 			toRun = append(toRun, ent)

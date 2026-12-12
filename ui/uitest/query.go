@@ -52,14 +52,14 @@ type DefinitionRecord struct {
 }
 
 func (tv *TestView) accessEnabled() bool {
-	return tv != nil && tv.View != nil && tv.View.Surface() != nil && tv.View.Surface().AccessibilityOn()
+	return tv != nil && tv.Harness != nil && tv.Harness.surface != nil && tv.Harness.surface.AccessibilityOn()
 }
 
 func (tv *TestView) ensureAccessSynced() *input.AccessTree {
 	if tv == nil || tv.Harness == nil {
 		return nil
 	}
-	if tv.View != nil && tv.View.Surface() != nil && !tv.View.Surface().AccessibilityOn() {
+	if tv.Harness.surface != nil && !tv.Harness.surface.AccessibilityOn() {
 		tv.Harness.SetAccessibility(true)
 		tv.StepFrame(0)
 	}

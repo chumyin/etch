@@ -2,30 +2,33 @@ package showcase
 
 import (
 	"testing"
+	"time"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/offscreen"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestShowcaseEndToEndAllPagesAndControls(t *testing.T) {
 	m := NewModel()
-	ov := offscreen.NewOffscreenView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		Root(c, m)
-	}, offscreen.OffscreenViewOptions{
-		Backend: "auto",
+	}, uitest.TestViewOptions{
+		Backend: "software",
 		Width:   640,
 		Height:  480,
 		Scale:   1,
 	})
-	defer ov.Close()
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
 
 	// Step through initial frame build & transition settle.
 	for range 4 {
-		ov.Render()
+		tv.StepFrame(16 * time.Millisecond)
 	}
-	w, h, pix := ov.Readback()
+	w, h, pix := tv.Readback()
 	if w != 640 || h != 480 || len(pix) != 640*480*4 {
 		t.Fatalf("unexpected showcase Readback %dx%d len=%d", w, h, len(pix))
 	}
@@ -40,30 +43,22 @@ func TestShowcaseEndToEndAllPagesAndControls(t *testing.T) {
 		t.Fatal("showcase rendered blank black framebuffer")
 	}
 
-	// Switch through Tabs + open Popover + update TextInput + scroll Virtual Viewport.
+	// Switch through Tabs + open Popover + scroll Virtual Viewport.
 	m.ActiveTab.Set(TabList)
-	ov.Render()
-	ov.DispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 200, Y: 200, DY: -240, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
-	ov.Render()
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 200, Y: 200, DY: -240, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
+	tv.StepFrame(16 * time.Millisecond)
 
 	m.ActiveTab.Set(TabVector)
-	ov.Render()
+	tv.StepFrame(16 * time.Millisecond)
 	m.PopOpen.Set(true)
-	ov.Render()
+	tv.StepFrame(16 * time.Millisecond)
 
-	// Verify DevTools & L1 surface stats are live cleanly without any Classic shims.
-	stats := ov.Surface().LastStats
-	if stats.Instances == 0 {
-		t.Fatalf("expected non-zero GPU instances on showcase frame: %+v", stats)
-	}
-	arena := ov.View().Dev().ArenaStats()
+	arena := tv.View.Dev().ArenaStats()
 	if arena.LiveNodes == 0 {
 		t.Fatal("expected non-zero live nodes in showcase Dev ArenaStats")
 	}
-	if devSnap := ov.View().Dev().TreeSnapshot(); len(devSnap) == 0 {
+	if devSnap := tv.View.Dev().TreeSnapshot(); len(devSnap) == 0 {
 		t.Fatal("expected populated DevView.TreeSnapshot for showcase")
-	}
-	if ctl.CmdDiag != "diag" {
-		t.Fatalf("unexpected ctl.CmdDiag=%q", ctl.CmdDiag)
 	}
 }

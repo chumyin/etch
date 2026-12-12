@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 // TestHandleBodyReentrantAppendsAndReusesPositionally verifies that calling
@@ -28,7 +28,7 @@ func TestHandleBodyReentrantAppendsAndReusesPositionally(t *testing.T) {
 		})
 	}
 	surf := rt.NewSurface(&software.Renderer{}, 400, 400, 1)
-	v := NewView(surf, app, ViewOptions{DisableTasks: true})
+	v := newView(surf, app, ViewOptions{DisableTasks: true})
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	children := func() []NodeID {

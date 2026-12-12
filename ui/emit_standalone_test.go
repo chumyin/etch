@@ -10,7 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 // TestStandaloneLeafInPlacePatchHighXFAndClipSlot regresses Bug #1:
@@ -66,7 +66,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 
 	r := &software.Renderer{}
 	surf := rt.NewSurface(r, 420, 300, 1)
-	v := NewView(surf, mkApp(drawRef), ViewOptions{DisableTasks: true})
+	v := newView(surf, mkApp(drawRef), ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
@@ -147,7 +147,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 		// Pixel-exact parity against a fresh rebuild.
 		rRef := &software.Renderer{}
 		surfRef := rt.NewSurface(rRef, 420, 300, 1)
-		vRef := NewView(surfRef, mkApp(NewRef()), ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, mkApp(NewRef()), ViewOptions{DisableTasks: true})
 		defer vRef.Detach()
 		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r.Pixels(), rRef.Pixels()) {

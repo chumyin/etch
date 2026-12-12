@@ -7,9 +7,9 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/icon"
-	kitoverlay "github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/internal/devhost/icon"
+	"github.com/ekesti/etch/motion"
+	"github.com/ekesti/etch/internal/devhost/widgets"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -51,7 +51,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 		RetargetMode: motion.RetargetPreserveVelocity,
 	}.ForDIP()
 
-	kitoverlay.EdgeDock(c, o.dockState, func(c *ui.Ctx, d kitoverlay.EdgeDockParts) {
+	widgets.EdgeDock(c, o.dockState, func(c *ui.Ctx, d widgets.EdgeDockParts) {
 		rowLen := ui.UseState[float32](c, 0)
 		maxPillLen := max(snap.vpW-edgeMargin*2, 112)
 		if d.Vertical {
@@ -332,7 +332,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					})
 				})
 			})
-	}, kitoverlay.EdgeDockOpts{
+	}, widgets.EdgeDockOpts{
 		Margin:     edgeMargin,
 		Spring:     pillSpring,
 		SizeSpring: pillSpring,

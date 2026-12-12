@@ -7,7 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -121,7 +121,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected anchorBounds populated")
 	}
-	surf := v.Surface()
+	surf := v.surf
 	ws := surf.WorkScene()
 	if len(ws.Anchors) == 0 {
 		t.Fatalf("expected emitted AnchorDesc on L1")
@@ -229,7 +229,7 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 	imeRef.Focus()
 	v.resolvePendingFocusAndScroll()
 	v.SyncTextInput()
-	st := v.Surface().TextInputState()
+	st := v.surf.TextInputState()
 	if !st.Active || st.Client == nil {
 		t.Fatalf("expected active TextInputClient")
 	}
@@ -300,7 +300,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 	defer v.Detach()
 
 	var wakes atomic.Int32
-	v.Surface().SetWakeFunc(func() { wakes.Add(1) })
+	v.surf.SetWakeFunc(func() { wakes.Add(1) })
 	if _, err := v.StepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
@@ -359,8 +359,8 @@ func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T)
 	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
-	meta := v.Surface().ActiveMeta()
-	ws := v.Surface().WorkScene()
+	meta := v.surf.ActiveMeta()
+	ws := v.surf.WorkScene()
 	var found *rt.ChannelBind
 	for i := range meta.ChannelBinds {
 		cb := &meta.ChannelBinds[i]

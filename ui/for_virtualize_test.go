@@ -9,7 +9,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 type virtTestItem struct {
@@ -58,7 +58,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	lazyScroll := NewScrollState()
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 800, 240, 1)
-	vLazy := NewView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -79,7 +79,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	eagerScroll := NewScrollState()
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 800, 240, 1)
-	vEager := NewView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
 	vEager.RebuildFrame()
@@ -146,7 +146,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 	sc := NewScrollState()
 	rLazy := &software.Renderer{}
 	surf := rt.NewSurface(rLazy, 640, 480, 1)
-	v := NewView(surf, makeApp(sc), ViewOptions{DisableTasks: true})
+	v := newView(surf, makeApp(sc), ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -230,14 +230,14 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 	scLazy := NewScrollState()
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 600, 400, 1)
-	vLazy := NewView(surfLazy, makeApp(scLazy), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(scLazy), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	scEager := NewScrollState()
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 600, 400, 1)
-	vEager := NewView(surfEager, makeApp(scEager), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(scEager), ViewOptions{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
 	vEager.RebuildFrame()
@@ -298,7 +298,7 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	lazyScroll := NewScrollState()
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 640, 400, 1)
-	vLazy := NewView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -312,7 +312,7 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	eagerScroll := NewScrollState()
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 640, 400, 1)
-	vEager := NewView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
 	vEager.RebuildFrame()
@@ -438,7 +438,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	sc := NewScrollState()
 	sr := &software.Renderer{}
 	surf := rt.NewSurface(sr, 640, 480, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Bg(Hex(0xF8FAFC)).
 			Clip(ClipRect).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).
 			Body(func() {
@@ -484,7 +484,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	scH := NewScrollState()
 	srH := &software.Renderer{}
 	surfH := rt.NewSurface(srH, 640, 200, 1)
-	vH := NewView(surfH, func(c *Ctx) {
+	vH := newView(surfH, func(c *Ctx) {
 		Row(c).Size(Fill, Fill).Bg(Hex(0xF8FAFC)).
 			Clip(ClipRect).Scroll(ScrollOpts{State: scH, Axes: ScrollHorizontal}).
 			Body(func() {

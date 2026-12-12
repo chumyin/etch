@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 )
 

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -62,7 +62,7 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 	if _, err := v.StepFrame(dt, now); err != nil {
 		t.Fatalf("update StepFrame: %v", err)
 	}
-	ws := v.Surface().WorkScene()
+	ws := v.surf.WorkScene()
 	foundGlyphRun := false
 	for _, it := range ws.Items {
 		k, _, _ := scene.UnpackItemKind(it.Kind)
@@ -127,7 +127,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 
 	assertKpiGlyphRuns := func(phase string, wantTexts [4]string) {
 		t.Helper()
-		ws := v.Surface().WorkScene()
+		ws := v.surf.WorkScene()
 		var kpiRuns [4][]scene.Item
 		for _, it := range ws.Items {
 			k, _, _ := scene.UnpackItemKind(it.Kind)
@@ -152,7 +152,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 	}
 
 	// Frame 2: OS Accessibility becomes active (simulating _AXXMIGCopyAttributeValue) + spinner mounts.
-	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
+	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
 	showSpin.Set(true)
 	now += dt
 	if _, err := v.StepFrame(dt, now); err != nil {
@@ -178,7 +178,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 	assertKpiGlyphRuns("accessOn", latest)
 
 	// Toggle AccessibilityOff and update again with different lengths; retained fast path must resume cleanly.
-	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOff}, now)
+	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOff}, now)
 	now += dt
 	if _, err := v.StepFrame(dt, now); err != nil {
 		t.Fatalf("ax off StepFrame: %v", err)
@@ -214,14 +214,14 @@ func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 
 	dt := 16 * time.Millisecond
 	now := 16 * time.Millisecond
-	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
+	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
 	if _, err := v.StepFrame(dt, now); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 
 	assertStepper := func(wantNow float64, wantVal string) {
 		t.Helper()
-		tree := v.Surface().AccessTree()
+		tree := v.surf.AccessTree()
 		if tree == nil {
 			t.Fatal("AccessTree returned nil")
 		}

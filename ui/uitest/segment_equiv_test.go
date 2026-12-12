@@ -8,6 +8,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -73,7 +74,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 
 	checkEquiv := func(name string, maxFrac float64) {
 		t.Helper()
-		drs := tvInc.Harness.Surface.WorkScene().DirtyRects
+		drs := uibridge.Surface(tvInc.View).WorkScene().DirtyRects
 		if len(drs) == 0 {
 			t.Fatalf("%s: expected partial DirtyRects, got 0 (full redraw)", name)
 		}

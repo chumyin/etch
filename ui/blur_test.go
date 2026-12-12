@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 func TestHandleBlurProgressiveBackdropEmit(t *testing.T) {
@@ -18,7 +18,7 @@ func TestHandleBlurProgressiveBackdropEmit(t *testing.T) {
 	startFrac := NewState(float32(0.35))
 
 	surf := rt.NewSurface(nil, 400, 300, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Box(c).Pos(20, 40).Size(Px(200), Px(80)).Blur(Blur{
 			Radius:      14,
 			Backdrop:    true,

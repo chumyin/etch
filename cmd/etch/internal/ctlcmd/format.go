@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type ctlFormatOpts struct {

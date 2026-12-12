@@ -23,10 +23,11 @@ import (
 	"github.com/ekesti/etch/internal/os/bootstrap"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/version"
 )
 
 // Version is the Etch framework version.
-const Version = "0.10.0"
+const Version = version.Version
 
 func init() {
 	// Cocoa, GTK and Win32 all require the UI to live on the thread that

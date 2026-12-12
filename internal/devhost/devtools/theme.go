@@ -1,7 +1,7 @@
 package devtools
 
 import (
-	"github.com/ekesti/etch/kit/icon"
+	"github.com/ekesti/etch/internal/devhost/icon"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )

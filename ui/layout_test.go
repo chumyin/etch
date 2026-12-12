@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -35,7 +35,7 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 	surf := rt.NewSurface(nil, 800, 600, 1)
 	var rowA, rowB, gridItem, aspectBox, customBox, rtlBox, floatBox *Ref
 
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		rowA, rowB = UseRef(c), UseRef(c)
 		gridItem, aspectBox = UseRef(c), UseRef(c)
 		customBox, rtlBox, floatBox = UseRef(c), UseRef(c), UseRef(c)
@@ -101,7 +101,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 	row0, rowMid, rowFar := NewRef(), NewRef(), NewRef()
 	txtMid, txtFar := NewRef(), NewRef()
 
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{State: ss, Axes: ScrollVertical}).Body(func() {
 			for i := range 2000 {
 				h := Row(c).Size(Fill, Px(30))
@@ -176,7 +176,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 		rows[i] = i
 	}
 	txtOff := NewRef()
-	v2 := NewView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+	v2 := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{Axes: ScrollVertical}).Body(func() {
 			Scope(c, func(c *Ctx) {
 				off := rev.Get(c)
@@ -208,7 +208,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 
 func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 	var bandRef, closeRef *Ref
-	v := NewView(rt.NewSurface(nil, 520, 80, 1), func(c *Ctx) {
+	v := newView(rt.NewSurface(nil, 520, 80, 1), func(c *Ctx) {
 		Col(c).Fill().Body(func() {
 			Box(c).H(Px(60)).W(Fill).Bg(Hex(0x111827))
 			Boundary(c, func(c *Ctx) {
@@ -243,7 +243,7 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 func TestLayoutWrapFlexMinWidthSingleAndWrapped(t *testing.T) {
 	run := func(width float32) (labelB, ctrlB geom.RectF) {
 		var lRef, cRef *Ref
-		v := NewView(rt.NewSurface(nil, width, 200, 1), func(c *Ctx) {
+		v := newView(rt.NewSurface(nil, width, 200, 1), func(c *Ctx) {
 			Col(c).W(Px(width)).Body(func() {
 				Wrap(c).W(Pct(1)).Gap(12).Align(AlignStart, AlignCenter).Body(func() {
 					lRef = UseRef(c)

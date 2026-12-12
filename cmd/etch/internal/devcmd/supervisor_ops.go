@@ -16,7 +16,7 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 	"github.com/ekesti/etch/internal/devparam"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func (s *devSupervisor) cancelInFlightBuild() {

@@ -12,11 +12,14 @@ import (
 	"testing"
 )
 
-const modulePrefix = "github.com/ekesti/etch/"
+const (
+	modulePath   = "github.com/ekesti/etch"
+	modulePrefix = modulePath + "/"
+)
 
 func TestSemanticTierImportDAG(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{"gfx", "rt", "ui", "kit", "sys", "native", "internal", "examples"} {
+	for _, tier := range []string{".", "gfx", "motion", "i18n", "ui", "kit", "sys", "native", "internal", "cmd", "examples"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if d == nil && os.IsNotExist(walkErr) {
@@ -25,7 +28,12 @@ func TestSemanticTierImportDAG(t *testing.T) {
 				return walkErr
 			}
 			if d.IsDir() {
-				if d.Name() == "testdata" {
+				base := d.Name()
+				if p != "." && (strings.HasPrefix(base, ".") || base == "testdata" || base == "references") {
+					return filepath.SkipDir
+				}
+				// Root walk inspects only root *.go files; sub-tiers have their own walks.
+				if tier == "." && p != "." {
 					return filepath.SkipDir
 				}
 				return nil
@@ -40,52 +48,85 @@ func TestSemanticTierImportDAG(t *testing.T) {
 			relPkg := filepath.ToSlash(filepath.Dir(p))
 			for _, imp := range file.Imports {
 				impPath := strings.Trim(imp.Path.Value, `"`)
-				if !strings.HasPrefix(impPath, modulePrefix) {
+				var relImp string
+				if impPath == modulePath {
+					relImp = "."
+				} else if strings.HasPrefix(impPath, modulePrefix) {
+					relImp = strings.TrimPrefix(impPath, modulePrefix)
+				} else {
 					continue
 				}
-				relImp := strings.TrimPrefix(impPath, modulePrefix)
 
-				isCoreTier := tier != "internal" || hasPkgPrefix(relPkg, "internal/os") || hasPkgPrefix(relPkg, "internal/gpu")
+				if relImp == "." && !isAllowedRootEtchImporter(relPkg) {
+					t.Errorf("%s (%s): package must not import root %s", p, relPkg, impPath)
+				}
+
+				isCoreTier := (tier != "internal" && tier != "cmd") ||
+					hasPkgPrefix(relPkg, "internal/os") ||
+					hasPkgPrefix(relPkg, "internal/gpu") ||
+					hasPkgPrefix(relPkg, "internal/rt")
 				if isCoreTier && (hasPkgPrefix(relImp, "internal/devhost") || hasPkgPrefix(relImp, "cmd")) {
-					t.Errorf("%s (%s): core tier must not import %s", p, relPkg, impPath)
+					// Root dev.go legitimately bridges the thin devhost/client transport until Wave 2 moves dev.go out of root.
+					if !(relPkg == "." && relImp == "internal/devhost/client") {
+						t.Errorf("%s (%s): core tier must not import %s", p, relPkg, impPath)
+					}
 				}
 
 				switch {
+				case relPkg == ".":
+					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
+						hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "examples") ||
+						hasPkgPrefix(relImp, "internal/gpu") || hasPkgPrefix(relImp, "internal/os/mock") ||
+						isOSBackendImport(relImp) {
+						t.Errorf("%s (%s): root etch package must not import %s", p, relPkg, impPath)
+					}
 				case relPkg == "gfx/geom":
 					t.Errorf("%s (%s): gfx/geom must not import any module package (%s)", p, relPkg, impPath)
 				case tier == "gfx":
-					if !hasPkgPrefix(relImp, "gfx") {
-						t.Errorf("%s (%s): gfx tier must only import gfx/* (not %s)", p, relPkg, impPath)
+					if !hasPkgPrefix(relImp, "gfx") && !hasPkgPrefix(relImp, "internal/gfx") {
+						t.Errorf("%s (%s): gfx tier must only import gfx/* or internal/gfx/* (not %s)", p, relPkg, impPath)
+					}
+				case tier == "motion":
+					if relImp != "sys/input" && relImp != "gfx/geom" {
+						t.Errorf("%s (%s): motion tier must only import gfx/geom or sys/input (not %s)", p, relPkg, impPath)
+					}
+				case tier == "i18n":
+					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
+						hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "internal/rt") ||
+						hasPkgPrefix(relImp, "internal/gpu") || hasPkgPrefix(relImp, "internal/os/mock") ||
+						isOSBackendImport(relImp) {
+						t.Errorf("%s (%s): i18n tier must not import %s", p, relPkg, impPath)
 					}
 				case relPkg == "sys/transfer":
 					t.Errorf("%s (%s): sys/transfer must not import any module package (%s)", p, relPkg, impPath)
 				case relPkg == "sys/input":
-					if relImp != "gfx/geom" && relImp != "sys/transfer" {
-						t.Errorf("%s (%s): sys/input must only import gfx/geom or sys/transfer (not %s)", p, relPkg, impPath)
+					if relImp != "gfx/geom" && relImp != "sys/transfer" && !hasPkgPrefix(relImp, "internal/os/input") {
+						t.Errorf("%s (%s): sys/input must only import gfx/geom, sys/transfer, or internal/os/input (not %s)", p, relPkg, impPath)
 					}
 				case tier == "sys":
-					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+					if hasPkgPrefix(relImp, "internal/rt") || hasPkgPrefix(relImp, "ui") ||
 						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
 						hasPkgPrefix(relImp, "internal/gpu") || hasPkgPrefix(relImp, "internal/os/mock") ||
 						isOSBackendImport(relImp) {
 						t.Errorf("%s (%s): sys tier must not import %s", p, relPkg, impPath)
 					}
-				case tier == "rt":
+				case tier == "internal" && hasPkgPrefix(relPkg, "internal/rt"):
 					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
 						hasPkgPrefix(relImp, "native") || isOSBackendImport(relImp) {
-						t.Errorf("%s (%s): rt tier must not import %s", p, relPkg, impPath)
+						t.Errorf("%s (%s): internal/rt tier must not import %s", p, relPkg, impPath)
 					}
-					if !strings.HasSuffix(p, "_test.go") && hasPkgPrefix(relImp, "internal/os/mock") {
-						t.Errorf("%s (%s): production rt package must not import %s", p, relPkg, impPath)
+					if hasPkgPrefix(relImp, "internal/os/mock") {
+						t.Errorf("%s (%s): production internal/rt package must not import %s", p, relPkg, impPath)
 					}
 				case relPkg == "ui":
-					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "kit") ||
-						hasPkgPrefix(relImp, "native") {
+					if hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
+						(hasPkgPrefix(relImp, "internal") && !isAllowedUIInternalImport(relImp)) {
 						t.Errorf("%s (%s): ui tier must not import %s", p, relPkg, impPath)
 					}
 				case relPkg == "ui/uitest":
 					if hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
-						hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "cmd") {
+						hasPkgPrefix(relImp, "cmd") ||
+						(hasPkgPrefix(relImp, "internal") && !isAllowedUIInternalImport(relImp)) {
 						t.Errorf("%s (%s): ui/uitest must not import %s", p, relPkg, impPath)
 					}
 				case tier == "kit":
@@ -93,7 +134,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						t.Errorf("%s (%s): kit tier must not import %s", p, relPkg, impPath)
 					}
 				case tier == "native":
-					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+					if hasPkgPrefix(relImp, "internal/rt") || hasPkgPrefix(relImp, "ui") ||
 						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "internal/os/mock") ||
 						isOSBackendImport(relImp) {
 						t.Errorf("%s (%s): native tier must not import %s", p, relPkg, impPath)
@@ -103,13 +144,13 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						t.Errorf("%s (%s): examples must only import public APIs (not %s)", p, relPkg, impPath)
 					}
 				case tier == "internal" && hasPkgPrefix(relPkg, "internal/os"):
-					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+					if hasPkgPrefix(relImp, "internal/rt") || hasPkgPrefix(relImp, "ui") ||
 						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") {
 						t.Errorf("%s (%s): internal/os package must not import %s", p, relPkg, impPath)
 					}
 				case tier == "internal" && hasPkgPrefix(relPkg, "internal/gpu"):
 					// internal/gpu backends legitimately depend on internal/os/driver for surface/window types.
-					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+					if hasPkgPrefix(relImp, "internal/rt") || hasPkgPrefix(relImp, "ui") ||
 						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
 						hasPkgPrefix(relImp, "internal/devhost") ||
 						(hasPkgPrefix(relImp, "internal/os") && relImp != "internal/os/driver") {
@@ -117,7 +158,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 					}
 				case hasPkgPrefix(relPkg, "internal/devhost/proto"):
 					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
-						hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "internal/gpu") ||
+						hasPkgPrefix(relImp, "internal/rt") || hasPkgPrefix(relImp, "internal/gpu") ||
 						hasPkgPrefix(relImp, "internal/devhost/host") ||
 						hasPkgPrefix(relImp, "internal/devhost/devtools") ||
 						hasPkgPrefix(relImp, "internal/devhost/client") {
@@ -140,9 +181,9 @@ func TestSemanticTierImportDAG(t *testing.T) {
 			}
 			return nil
 		})
-			if err != nil {
-				t.Fatalf("walk %s: %v", tier, err)
-			}
+		if err != nil {
+			t.Fatalf("walk %s: %v", tier, err)
+		}
 	}
 	// Also ensure example *_test.go files do not reach into internal/* or native/*.
 	_ = filepath.WalkDir("examples", func(p string, d fs.DirEntry, walkErr error) error {
@@ -169,7 +210,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 
 func TestNoExportedInternalTypeLeaks(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{".", "gfx", "rt", "ui", "kit", "sys", "native"} {
+	for _, tier := range []string{".", "gfx", "motion", "i18n", "ui", "kit", "sys", "native"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if d == nil && os.IsNotExist(walkErr) {
@@ -295,10 +336,23 @@ func isAllowlistedInternalType(relPkg, typeName string) bool {
 }
 
 func isAllowlistedInternalFunc(relPkg, recvName, funcName string) bool {
-	if relPkg == "rt" && recvName == "Surface" && (funcName == "AttachConn" || funcName == "AttachContent") {
+	return false
+}
+
+func isAllowedRootEtchImporter(relPkg string) bool {
+	switch relPkg {
+	case "ui", "sys/dialog", "sys/menu", "sys/shell", "native/macos", "native/windows":
 		return true
 	}
-	return false
+	return hasPkgPrefix(relPkg, "internal/devhost") || hasPkgPrefix(relPkg, "examples")
+}
+
+func isAllowedUIInternalImport(relImp string) bool {
+	return hasPkgPrefix(relImp, "internal/gfx") ||
+		hasPkgPrefix(relImp, "internal/rt") ||
+		hasPkgPrefix(relImp, "internal/probe") ||
+		hasPkgPrefix(relImp, "internal/os/input") ||
+		hasPkgPrefix(relImp, "internal/uibridge")
 }
 
 func hasPkgPrefix(rel, prefix string) bool {

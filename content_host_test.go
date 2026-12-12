@@ -8,7 +8,7 @@ import (
 
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt/pacing"
+	"github.com/ekesti/etch/internal/rt/pacing"
 )
 
 type hostTestContent struct {

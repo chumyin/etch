@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func buildScreenshotCommand(rest []string, opts ctlCLIOpts) (string, error) {

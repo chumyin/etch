@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 // DevWarning records a non-fatal runtime invariant warning captured in dev/uitest builds.
@@ -94,8 +94,8 @@ func (dv DevView) Diagnostics() DevDiagnostics {
 	}
 }
 
-// WarningsSnapshot converts View.Dev().Diagnostics() into ctl.DevWarningsResult.
-func (dv DevView) WarningsSnapshot() ctl.DevWarningsResult {
+// warningsSnapshot converts View.Dev().Diagnostics() into ctl.DevWarningsResult.
+func (dv DevView) warningsSnapshot() ctl.DevWarningsResult {
 	diag := dv.Diagnostics()
 	out := ctl.DevWarningsResult{Total: uint64(len(diag.Warnings))}
 	for _, w := range diag.Warnings {

@@ -19,7 +19,7 @@ import (
 	igpu "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type hostScreenshotCapture struct {

@@ -83,9 +83,9 @@ func main() {
 	fmt.Printf("BOOT=%%s\n", stateVal)
 
 	etch.App.WhenReady(func() {
-		view := ui.NewView(nil, func(c *ui.Ctx) {
+		view := ui.New(func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(320), ui.Px(200)).Bg(ui.Hex(0x%06x))
-		}, ui.ViewOptions{})
+		})
 		_ = etch.NewWindow(etch.WindowOptions{
 			Title:   "LiveChild-" + tagLabel,
 			Width:   320,
@@ -286,9 +286,9 @@ func main() {
 			_, _ = f.WriteString(stateVal + "\n")
 			_ = f.Close()
 		}
-		view := ui.NewView(nil, func(c *ui.Ctx) {
+		view := ui.New(func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(320), ui.Px(200)).Bg(ui.Hex(0x%06x))
-		}, ui.ViewOptions{})
+		})
 		_ = etch.NewWindow(etch.WindowOptions{
 			Title:   %q,
 			Width:   320,

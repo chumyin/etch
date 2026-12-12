@@ -72,7 +72,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	for i := range 25 {
 		if i%5 == 0 {
 			x := 20.0 + float64(((i/5)%5)*500)
-			v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
+			v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
 		}
 		_, err := v.StepFrame(dt, now)
 		now += dt
@@ -88,7 +88,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	for i := range 30 {
 		if i%6 == 0 {
 			x := 20.0 + float64(((i/6)%5)*500)
-			v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
+			v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
 		}
 		t0 := time.Now()
 		rendered, err := v.StepFrame(dt, now)
@@ -149,7 +149,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	}()
 	stallRenders := 0
 	for range 8 {
-		v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 25, Y: 18}, now)
+		v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 25, Y: 18}, now)
 		rendered, err := v.StepFrame(dt, now)
 		now += dt
 		if err != nil {
@@ -187,11 +187,11 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	}
 
 	// Studio4: Settled idle -> 0 wakeups / renders.
-	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, now)
+	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, now)
 	for range 120 {
 		rendered, _ := v.StepFrame(dt, now)
 		now += dt
-		if !rendered && v.Surface().ChannelBank().ActiveChannelCount == 0 && v.Surface().ChannelBank().ActiveHoverLeases == 0 {
+		if !rendered && v.surf.ChannelBank().ActiveChannelCount == 0 && v.surf.ChannelBank().ActiveHoverLeases == 0 {
 			break
 		}
 	}

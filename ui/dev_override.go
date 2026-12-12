@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type devNodeOverride struct {
@@ -114,7 +114,7 @@ func (v *View) applyDevOverridesBeforeLayout() {
 }
 
 // SetNodeOverride applies a non-destructive transient layout/visual override onto nodeID.
-func (dv DevView) SetNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error {
+func (dv DevView) setNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error {
 	v := dv.v
 	if v == nil || !v.nodeAlive(id) {
 		return fmt.Errorf("node #%d not found", id)
@@ -259,7 +259,7 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 			if nid == 0 {
 				v.setFocusedNode(0, FocusOpts{Quiet: true, PreventScroll: true}, false)
 				v.RebuildFrame()
-				return v.Dev().FocusState(), nil
+				return v.Dev().focusState(), nil
 			}
 			if !v.nodeAlive(nid) {
 				return nil, fmt.Errorf("node #%d not found", id)
@@ -269,7 +269,7 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 			}
 			v.setFocusedNode(nid, FocusOpts{}, true)
 			v.RebuildFrame()
-			return v.Dev().FocusState(), nil
+			return v.Dev().focusState(), nil
 		})
 	case "clear":
 		return v.runOnViewThread(func() (any, error) {
@@ -350,7 +350,7 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 			return nil, errors.New("override requires node_id")
 		}
 		return v.runOnViewThread(func() (any, error) {
-			if err := v.Dev().SetNodeOverride(NodeID(patch.NodeID), patch); err != nil {
+			if err := v.Dev().setNodeOverride(NodeID(patch.NodeID), patch); err != nil {
 				return nil, err
 			}
 			return v.Dev().overridesResult(0), nil

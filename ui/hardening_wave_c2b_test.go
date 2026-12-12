@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -20,7 +20,7 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	var txtID NodeID
 
 	surf := rt.NewSurface(nil, 600, 300, 1)
-	v := NewView(surf, func(c *Ctx) {
+	v := newView(surf, func(c *Ctx) {
 		h := TextState(c, label, text.Style{Size: 28})
 		txtID = h.id
 	}, ViewOptions{DisableTasks: true})

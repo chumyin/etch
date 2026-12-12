@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/rt/probe"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type devtoolsTestHarness struct {

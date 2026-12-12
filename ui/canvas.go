@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/internal/rt"
 )
 
 // TextColorSpan overrides the text foreground color for rune offsets [Start, End).
@@ -52,12 +52,6 @@ func (c *Canvas) Now() time.Duration {
 		return c.v.Now()
 	}
 	return 0
-}
-func (c *Canvas) Encoder() *rt.Encoder {
-	if c == nil {
-		return nil
-	}
-	return c.enc
 }
 func (c *Canvas) Scale() float32 {
 	if c != nil && c.enc != nil && c.enc.Scale() > 0 {
@@ -141,6 +135,13 @@ func (c *Canvas) FillRoundedRect(r geom.RectF, radii [4]float32, col Color) {
 	if p := c.premulColor(col); p[3] > 0 {
 		c.enc.FillRect(r, radii, p, 0, scene.KindRect, scene.BucketUnified)
 	}
+}
+func (c *Canvas) FillCircle(cx, cy, radius float32, col Color) {
+	if radius <= 0 {
+		return
+	}
+	r := geom.RectF{X: float64(cx - radius), Y: float64(cy - radius), W: float64(radius * 2), H: float64(radius * 2)}
+	c.FillRoundedRect(r, [4]float32{radius, radius, radius, radius}, col)
 }
 func (c *Canvas) FillBrush(r geom.RectF, radii [4]float32, br Brush) {
 	if c != nil && c.v != nil && c.enc != nil && r.W > 0 && r.H > 0 && br.Active() && c.curOp > 0 {
