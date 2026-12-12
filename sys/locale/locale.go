@@ -223,6 +223,10 @@ func isReady() bool {
 // which the main thread runs in turn; before Run it waits for Run, as
 // Locale does.
 func ChosenLocale() string {
+	if host.OnMain == nil || host.Initialized == nil || !host.Initialized() {
+		loadLocale()
+		return chosenLocale()
+	}
 	tag, ran := "", false
 	host.OnMain(func() {
 		loadLocale()
@@ -384,7 +388,11 @@ func startLocale() {
 	}
 	locales.mu.Unlock()
 	updateLocale(false)
-	host.Backend().App().SetLanguages(webLanguages(locales.shown.Load()), IsRTL())
+	if host.Backend != nil {
+		if b := host.Backend(); b != nil {
+			b.App().SetLanguages(webLanguages(locales.shown.Load()), IsRTL())
+		}
+	}
 	// Menus made before the app knew its language took their roles'
 	// labels in its own language.
 	if host.RefreshMenus != nil {
@@ -395,7 +403,9 @@ func startLocale() {
 // localeChangedFromSystem tells the app that the user's languages or
 // formats may have changed.
 func localeChangedFromSystem() {
-	host.PostMain(func() { updateLocale(true) })
+	if host.PostMain != nil {
+		host.PostMain(func() { updateLocale(true) })
+	}
 }
 
 // updateLocale works out what the app shows and, when tell is set and it
@@ -403,8 +413,17 @@ func localeChangedFromSystem() {
 // Main thread only.
 func updateLocale(tell bool) {
 	loadLocale()
-	ctl := host.Backend().App()
-	next := &shownLocale{preferred: normalizeTags(ctl.PreferredLanguages())}
+	var ctl driver.AppController
+	var preferred []string
+	var rawRegion driver.Region
+	if host.Backend != nil {
+		if b := host.Backend(); b != nil {
+			ctl = b.App()
+			preferred = normalizeTags(ctl.PreferredLanguages())
+			rawRegion = ctl.Region()
+		}
+	}
+	next := &shownLocale{preferred: preferred}
 	locales.mu.Lock()
 	eff := locales.devOverride
 	if eff == "" {
@@ -412,7 +431,7 @@ func updateLocale(tell bool) {
 	}
 	next.locale = resolveLocale(eff, next.preferred, appLanguages(locales.languages))
 	locales.mu.Unlock()
-	next.region = regionOf(ctl.Region(), next.preferred)
+	next.region = regionOf(rawRegion, next.preferred)
 	before := locales.shown.Swap(next)
 	if before == nil || before.locale != next.locale {
 		driver.SetTexts(platformTexts(next.locale))
@@ -421,7 +440,7 @@ func updateLocale(tell bool) {
 		return // nothing heard of a language before
 	}
 	localeChanged := before.locale != next.locale
-	if (localeChanged || !slices.Equal(before.preferred, next.preferred)) && host.Initialized != nil && host.Initialized() {
+	if ctl != nil && (localeChanged || !slices.Equal(before.preferred, next.preferred)) && host.Initialized != nil && host.Initialized() {
 		ctl.SetLanguages(webLanguages(next), IsRTL())
 	}
 	regionChanged := before.region != next.region
@@ -517,20 +536,26 @@ func loadLocale() {
 }
 
 // savedLocale returns the language the app saved, where the system keeps
-// it or in the file. Main thread only.
+// it or in the file.
 func savedLocale() string {
-	if tag, kept := host.Backend().App().SavedLocale(); kept {
-		return tag
+	if host.Backend != nil && host.Initialized != nil && host.Initialized() {
+		if b := host.Backend(); b != nil {
+			if tag, kept := b.App().SavedLocale(); kept {
+				return tag
+			}
+		}
 	}
 	return readLocaleFile()
 }
 
-// saveLocale keeps the language the app chose, "" for none. Main thread
-// only.
+// saveLocale keeps the language the app chose, "" for none.
 func saveLocale(tag string) {
-	if !host.Backend().App().SaveLocale(tag) {
-		writeLocaleFile(tag)
+	if host.Backend != nil && host.Initialized != nil && host.Initialized() {
+		if b := host.Backend(); b != nil && b.App().SaveLocale(tag) {
+			return
+		}
 	}
+	writeLocaleFile(tag)
 }
 
 const localeFile = "locale"

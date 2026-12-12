@@ -20,6 +20,9 @@ type ThumbButton struct {
 
 // SetThumbBar sets win's taskbar thumbnail toolbar (Windows).
 func SetThumbBar(win *etch.Window, buttons []ThumbButton) error {
+	if win == nil || win.IsDestroyed() {
+		return etch.ErrWindowClosed
+	}
 	if len(buttons) == 0 {
 		return errors.New("etch: a thumbnail toolbar takes one or more buttons")
 	}

@@ -44,7 +44,10 @@ func TestMain(m *testing.M) {
 
 func testWindow(t *testing.T, opts etch.WindowOptions) (*etch.Window, *mock.Window) {
 	t.Helper()
-	w := etch.NewWindow(opts)
+	w, err := etch.NewWindow(opts)
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
 	t.Cleanup(w.Destroy)
 	wins := fb.Windows()
 	return w, wins[len(wins)-1]

@@ -59,7 +59,10 @@ func TestMain(m *testing.M) {
 // testWindow creates a window and returns it with its fake native window.
 func testWindow(t *testing.T, opts WindowOptions) (*Window, *mock.Window) {
 	t.Helper()
-	w := NewWindow(opts)
+	w, err := NewWindow(opts)
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
 	t.Cleanup(w.Destroy)
 	wins := fb.Windows()
 	return w, wins[len(wins)-1]

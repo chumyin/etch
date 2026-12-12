@@ -17,6 +17,7 @@
 package etch
 
 import (
+	"errors"
 	"runtime"
 	"sync"
 	"time"
@@ -37,6 +38,8 @@ var (
 	ErrLoopStopped error = host.ErrLoopStopped
 	// ErrUnsupported reports that an operation is not supported on this platform or backend.
 	ErrUnsupported error = driver.ErrUnsupported
+	// ErrWindowClosed reports that the window has been closed or destroyed.
+	ErrWindowClosed = errors.New("etch: window has been destroyed")
 )
 
 func init() {

@@ -1,23 +1,56 @@
 package client
 
 import (
+	"sync"
+
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func (b *Backend) PopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Point) {
-	if b == nil || m == nil {
+	if b == nil || m == nil || b.closed.Load() {
 		return
 	}
 	var winID uint32
 	if w, ok := pw.(*remoteWindow); ok && w != nil {
 		winID = w.id
 	}
-	_ = b.writeJSON(proto.MsgPopupMenu, proto.PopupMenuReq{
+	done := make(chan struct{})
+	var doneOnce sync.Once
+	markDone := func() {
+		doneOnce.Do(func() { close(done) })
+		b.Wake()
+	}
+	// Route the completion reply through onMain=true (evCh FIFO) so any MsgMenuClick
+	// emitted by the host before PopupMenu returns is dispatched on Process B's main
+	// thread BEFORE PopupMenu returns and releases caller runtime.KeepAlive(m).
+	b.callRPCAsync(proto.HostRPCReq{
+		Op:    "menu.popup",
 		WinID: winID,
-		Menu:  m,
-		Pos:   pos,
+		Arg: mustRawJSON(proto.PopupMenuReq{
+			WinID: winID,
+			Menu:  m,
+			Pos:   pos,
+		}),
+	}, true, func(proto.HostRPCReply, error) {
+		markDone()
 	})
+	if b.IsMainThread() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-b.quitCh:
+				return
+			default:
+			}
+			b.Step()
+		}
+	}
+	select {
+	case <-done:
+	case <-b.quitCh:
+	}
 }
 
 func (b *Backend) SetApplicationMenu(m *driver.Menu) {

@@ -17,7 +17,10 @@ var clipboardChanges clipboardChangeWatch
 
 // WatchSupported reports whether the platform backend can observe system clipboard changes.
 func WatchSupported() bool {
-	host.NeedsApp("clipboard.WatchSupported")
+	needsApp("clipboard.WatchSupported")
+	if !hostReady() {
+		return false
+	}
 	return host.OnMainValue(func() bool {
 		if cb, ok := host.Backend().(driver.CapabilityBackend); ok {
 			return cb.Capabilities()&driver.CapClipboardWatch != 0
@@ -39,6 +42,9 @@ func Watch(fn func()) (off func()) {
 }
 
 func (w *clipboardChangeWatch) update() {
+	if host.IsReady == nil || host.WhenReady == nil || host.OnMain == nil || host.Backend == nil {
+		return
+	}
 	if !host.IsReady() {
 		host.WhenReady(w.sync)
 		return
@@ -47,12 +53,14 @@ func (w *clipboardChangeWatch) update() {
 }
 
 func (w *clipboardChangeWatch) sync() {
-	if clipboardBusy() {
+	if clipboardBusy() || host.Backend == nil || host.Backend() == nil {
 		return
 	}
 	if !w.hooked {
 		w.hooked = true
-		host.OnQuit(w.close)
+		if host.OnQuit != nil {
+			host.OnQuit(w.close)
+		}
 	}
 	switch n := w.listeners.Len(); {
 	case n == 0 && w.stop != nil:
@@ -78,7 +86,7 @@ func (w *clipboardChangeWatch) afterOperation() {
 }
 
 func (w *clipboardChangeWatch) schedule() {
-	if !w.dirty || w.queued || w.firing || clipboardBusy() || w.stop == nil {
+	if !w.dirty || w.queued || w.firing || clipboardBusy() || w.stop == nil || host.PostMain == nil {
 		return
 	}
 	w.queued = true

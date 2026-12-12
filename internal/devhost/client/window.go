@@ -109,7 +109,7 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	b.winMu.Lock()
 	b.wins[w.id] = w
 	if !isFlyout {
-		if b.single == nil {
+		if w.id <= 1 {
 			b.single = w
 		}
 		b.activeWinID.Store(w.id)
@@ -434,6 +434,13 @@ func (w *remoteWindow) SetDropFormats(fmts []transfer.Format) {
 	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpSetDropFormats, DropFormats: cp})
 }
 func (w *remoteWindow) StartDataDrag(req driver.DragRequest) {
+	items, err := transferToWire(req.Data)
+	if err != nil {
+		if req.Done != nil {
+			req.Done(transfer.Result{Canceled: true, Err: err})
+		}
+		return
+	}
 	w.mu.Lock()
 	w.dragDone = req.Done
 	if req.Session != "" && req.Data.Formats() != nil {
@@ -445,7 +452,7 @@ func (w *remoteWindow) StartDataDrag(req driver.DragRequest) {
 	wire := &proto.DragStartWire{
 		Session: req.Session, Operations: req.Operations,
 		X: req.X, Y: req.Y, Width: req.Width, Height: req.Height, HotX: req.HotX, HotY: req.HotY,
-		Preview: req.Preview, Items: transferToWire(req.Data),
+		Preview: req.Preview, Items: items,
 	}
 	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpStartDataDrag, Drag: wire})
 }

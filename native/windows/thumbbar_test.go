@@ -109,4 +109,11 @@ func TestThumbBarCount(t *testing.T) {
 	if err := SetThumbBar(w, buttons[:1]); err == nil {
 		t.Error("SetThumbBar changed the number of buttons")
 	}
+	w.Destroy()
+	if err := SetThumbBar(w, buttons); err != etch.ErrWindowClosed {
+		t.Errorf("SetThumbBar on destroyed window = %v, want ErrWindowClosed", err)
+	}
+	if err := SetThumbBar(nil, buttons); err != etch.ErrWindowClosed {
+		t.Errorf("SetThumbBar on nil window = %v, want ErrWindowClosed", err)
+	}
 }

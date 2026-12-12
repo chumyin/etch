@@ -45,9 +45,19 @@ func (s *ScreenModule) loadSnapshot() *screenSnapshot {
 	return onMainValue(s.readDisplays)
 }
 
-func (s *ScreenModule) snapshot() []Display { return s.loadSnapshot().public }
+func (s *ScreenModule) snapshot() []Display {
+	if ds := s.loadSnapshot(); ds != nil {
+		return ds.public
+	}
+	return nil
+}
 
-func (s *ScreenModule) rawSnapshot() []driver.Display { return s.loadSnapshot().raw }
+func (s *ScreenModule) rawSnapshot() []driver.Display {
+	if ds := s.loadSnapshot(); ds != nil {
+		return ds.raw
+	}
+	return nil
+}
 
 func (s *ScreenModule) readDisplays() *screenSnapshot {
 	if ds := s.displays.Load(); ds != nil {

@@ -46,7 +46,11 @@ func BenchmarkWindowsSnapshot(b *testing.B) {
 		b.Run(fmt.Sprintf("n_%d", count), func(b *testing.B) {
 			wins := make([]*Window, count)
 			for i := range count {
-				wins[i] = NewWindow(WindowOptions{Hidden: true})
+				var err error
+				wins[i], err = NewWindow(WindowOptions{Hidden: true})
+				if err != nil {
+					b.Fatal(err)
+				}
 			}
 			b.Cleanup(func() {
 				for _, w := range wins {
@@ -67,7 +71,10 @@ func BenchmarkWindowsSnapshot(b *testing.B) {
 
 // BenchmarkWindowTitle measures w.Title() read overhead on a live Window.
 func BenchmarkWindowTitle(b *testing.B) {
-	w := NewWindow(WindowOptions{Title: "Etch Window", Hidden: true})
+	w, err := NewWindow(WindowOptions{Title: "Etch Window", Hidden: true})
+	if err != nil {
+		b.Fatal(err)
+	}
 	b.Cleanup(w.Destroy)
 	var sum int
 	b.ReportAllocs()
@@ -82,7 +89,10 @@ func BenchmarkWindowTitle(b *testing.B) {
 // BenchmarkWindowQueries measures main-thread native property getters routed
 // through window.get and onMainValue.
 func BenchmarkWindowQueries(b *testing.B) {
-	w := NewWindow(WindowOptions{Title: "Etch Window", Hidden: true})
+	w, err := NewWindow(WindowOptions{Title: "Etch Window", Hidden: true})
+	if err != nil {
+		b.Fatal(err)
+	}
 	b.Cleanup(w.Destroy)
 
 	b.Run("is_visible/main_thread", func(b *testing.B) {
@@ -233,7 +243,10 @@ func BenchmarkMainLoopPostWait(b *testing.B) {
 // windowHandler.SurfaceEvent at 60-120 Hz.
 func BenchmarkSurfaceFrameEvent(b *testing.B) {
 	ct := &benchFrameContent{}
-	w := NewWindow(WindowOptions{Hidden: true, Content: Content{attach: ct.AttachContent}})
+	w, err := NewWindow(WindowOptions{Hidden: true, Content: Content{attach: ct.AttachContent}})
+	if err != nil {
+		b.Fatal(err)
+	}
 	b.Cleanup(w.Destroy)
 	h := &windowHandler{w: w}
 	ev := driver.SurfaceEvent{Kind: driver.SurfaceFrame}

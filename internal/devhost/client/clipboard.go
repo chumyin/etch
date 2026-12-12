@@ -8,19 +8,21 @@ import (
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-func transferToWire(data transfer.Data) []proto.DragItemWire {
+func transferToWire(data transfer.Data) ([]proto.DragItemWire, error) {
 	src := data.Items()
 	wire := make([]proto.DragItemWire, 0, len(src))
 	for _, it := range src {
 		fmap := make(map[transfer.Format][]byte)
 		for _, f := range it.Formats() {
-			if b, err := it.Read(f); err == nil {
-				fmap[f] = b
+			b, err := it.Read(f)
+			if err != nil {
+				return nil, err
 			}
+			fmap[f] = b
 		}
 		wire = append(wire, proto.DragItemWire{Formats: fmap})
 	}
-	return wire
+	return wire, nil
 }
 
 type remoteClipboard struct{ b *Backend }
@@ -47,7 +49,11 @@ func (c remoteClipboard) ReadData(formats []transfer.Format) (transfer.Data, err
 }
 
 func (c remoteClipboard) WriteData(data transfer.Data, concealed bool, released func()) error {
-	if err := c.b.rpcErr("clip.write_data", proto.HostRPCReq{Bool: concealed, Arg: mustRawJSON(transferToWire(data))}); err != nil {
+	wire, err := transferToWire(data)
+	if err != nil {
+		return err
+	}
+	if err := c.b.rpcErr("clip.write_data", proto.HostRPCReq{Bool: concealed, Arg: mustRawJSON(wire)}); err != nil {
 		return err
 	}
 	if released != nil {

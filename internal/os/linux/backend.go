@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/wlx"
@@ -96,6 +97,7 @@ type Backend struct {
 	activePopup          *popupMenu
 	activeModal          *messageBox
 	loopErr              error
+	quitting             atomic.Bool
 	frameTimerArmed      bool
 	xdgInitWG            sync.WaitGroup
 
@@ -418,11 +420,12 @@ func (b *Backend) stepLoop() error {
 	if b.loopErr != nil {
 		return b.loopErr
 	}
-	if b.loop == nil {
+	if b.loop == nil || b.loop.Quitting() {
 		return nil
 	}
 	if err := b.loop.Step(); err != nil {
 		b.loopErr = err
+		b.quitting.Store(true)
 		return err
 	}
 	return nil
@@ -451,7 +454,15 @@ func (b *Backend) Run() error {
 }
 
 func (b *Backend) Quit() {
-	b.loop.Quit()
+	b.quitting.Store(true)
+	if b.loop != nil {
+		b.loop.Quit()
+	}
+}
+
+// Stopping reports whether the Wayland event loop is quitting or has failed.
+func (b *Backend) Stopping() bool {
+	return b.quitting.Load() || (b.loop != nil && b.loop.Quitting())
 }
 
 func (b *Backend) cleanup() {
@@ -524,6 +535,9 @@ func (b *Backend) Signal() {
 }
 
 func (b *Backend) Step() {
+	if b.Stopping() {
+		return
+	}
 	_ = b.stepLoop()
 }
 

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
@@ -58,6 +58,7 @@ func (h *Host) acceptLoop() {
 			if prev.hadFrame.Load() {
 				h.needReset.Store(true)
 			}
+			h.failAllSyncWaiters()
 			h.postMain(h.closeTransientWindowsOnMain)
 			prev.close()
 		} else if h.hasAppFrame.Load() {
@@ -82,6 +83,7 @@ func (h *Host) serveClient(cc *clientConn) {
 		}
 		h.clientMu.Unlock()
 		if wasActive {
+			h.failAllSyncWaiters()
 			h.postMain(h.closeTransientWindowsOnMain)
 		}
 	}()
@@ -204,6 +206,13 @@ func (h *Host) handleHello(cc *clientConn) error {
 		if h.cfg.Backend != nil {
 			out.Dark = h.cfg.Backend.Theme().IsDark()
 			out.Prefs = h.cfg.Backend.Theme().Preferences()
+			out.UIFont = h.cfg.Backend.Theme().UIFont()
+			out.FontRendering = h.cfg.Backend.Theme().FontRendering()
+			if cb, ok := h.cfg.Backend.(driver.CapabilityBackend); ok {
+				out.Capabilities = cb.Capabilities()
+			} else {
+				out.Capabilities = driver.CapAll
+			}
 			disps := h.cfg.Backend.Screen().Displays()
 			out.Displays = disps
 			if len(disps) > 0 && disps[0].ScaleFactor > 0 {
@@ -253,11 +262,19 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 			return
 		}
 		if h.cfg.Backend == nil {
+			canReusePrimary := h.winCreated && !cc.ownsWin(1) && !cw.Panel && cw.Flyout == nil
 			winID := uint32(1)
-			if (h.winCreated || cw.Panel || cw.Flyout != nil) && h.nextWinID > 1 {
+			reused := false
+			if canReusePrimary {
+				winID = 1
+				reused = true
+			} else if h.winCreated || cw.Panel || cw.Flyout != nil {
+				if h.nextWinID < 2 {
+					h.nextWinID = 2
+				}
 				winID = h.nextWinID
 				h.nextWinID++
-			} else if !h.winCreated {
+			} else if h.nextWinID < 2 {
 				h.nextWinID = 2
 			}
 			w := max(cw.Width, 1)
@@ -268,21 +285,23 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 				Scale:      1,
 				Visible:    !cw.Hidden && cw.Flyout == nil,
 			}
-			reused := winID == 1 && h.winCreated && !cw.Panel && cw.Flyout == nil
 			h.winCreated = true
+			cc.claimWin(winID)
 			h.winMetrics[winID] = m
 			ch <- winRes{winID: winID, reused: reused, metrics: m}
 			return
 		}
 
-		// Reuse primary persistent host window for Process B #2's first window.
-		if existing := h.wins[1]; existing != nil && !cw.Panel && cw.Flyout == nil {
+		// Reuse primary persistent host window ONLY during hot-reload/standby handover
+		// when this connection does not already own WinID == 1.
+		if existing := h.wins[1]; existing != nil && !cc.ownsWin(1) && !cw.Panel && cw.Flyout == nil {
 			opts := cw.ToDriverOptions()
 			reused := !h.standbyCreated
 			h.standbyCreated = false
 			if opts != nil && opts.Title != "" {
 				existing.SetTitle(opts.Title)
 			}
+			cc.claimWin(1)
 			m := snapshotMetrics(existing, opts)
 			h.winMetrics[1] = m
 			ch <- winRes{winID: 1, reused: reused, metrics: m}
@@ -316,6 +335,7 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		}
 		h.wins[winID] = w
 		h.winCreated = true
+		cc.claimWin(winID)
 		m := snapshotMetrics(w, opts)
 		if cw.Hidden || cw.Flyout != nil {
 			m.Visible = w.IsVisible()
@@ -394,6 +414,38 @@ func snapshotMetrics(w driver.Window, opts *driver.WindowOptions) proto.WindowMe
 
 func (h *Host) handleWindowOp(cc *clientConn, op proto.WindowOp) {
 	h.postMain(func() {
+		if op.Kind == proto.WinOpClose {
+			cc.releaseWin(op.WinID)
+			w := h.wins[op.WinID]
+			if w == nil && op.WinID == 1 {
+				w = h.primaryWindowOnMain()
+			}
+			if op.WinID > 1 {
+				h.destroyChildRendererOnMain(op.WinID)
+				h.setWinTextInput(op.WinID, false)
+				delete(h.wins, op.WinID)
+				delete(h.winMetrics, op.WinID)
+				if w != nil {
+					w.Close()
+				}
+				return
+			}
+			// During hot-reload transitions, preserve Process A's persistent primary window
+			// so Process B #2 takes over without flicker; for explicit Window.Close() during
+			// normal execution, close the primary window so host and client stay in sync.
+			if h.isReloadTransition() {
+				return
+			}
+			h.teardownPrimaryWindowOnMain()
+			h.setWinTextInput(1, false)
+			delete(h.wins, 1)
+			delete(h.winMetrics, 1)
+			h.winCreated = len(h.wins) > 0
+			if w != nil {
+				w.Close()
+			}
+			return
+		}
 		w := h.wins[op.WinID]
 		if w == nil && op.WinID == 1 {
 			w = h.primaryWindowOnMain()
@@ -403,16 +455,6 @@ func (h *Host) handleWindowOp(cc *clientConn, op proto.WindowOp) {
 		}
 		reused := op.WinID <= 1 && cc != nil && cc.reusedStartup.Load()
 		switch op.Kind {
-		case proto.WinOpClose:
-			// Ignore close on persistent WinID == 1 so hot reloads never destroy Process A's window.
-			if op.WinID > 1 {
-				h.destroyChildRendererOnMain(op.WinID)
-				h.setWinTextInput(op.WinID, false)
-				delete(h.wins, op.WinID)
-				delete(h.winMetrics, op.WinID)
-				w.Close()
-			}
-			return
 		case proto.WinOpPlaceFlyout:
 			if op.Flyout != nil {
 				w.PlaceFlyout(*op.Flyout.ToDriver(), op.Size)
@@ -740,6 +782,19 @@ func (h *Host) handleHostRPC(cc *clientConn, req proto.HostRPCReq) {
 		case "theme.set_source":
 			b.Theme().SetSource(req.Text)
 			rep.Bool = b.Theme().IsDark()
+		case "screen.cursor_point":
+			rep.Data = rawJSON(b.Screen().CursorPoint())
+		case "menu.popup":
+			var pm proto.PopupMenuReq
+			_ = json.Unmarshal(req.Arg, &pm)
+			if pm.Menu != nil {
+				if pw == nil && pm.WinID != 0 {
+					pw = h.wins[pm.WinID]
+				}
+				h.activeModalRPCs.Add(1)
+				b.PopupMenu(pm.Menu, pw, pm.Pos)
+				h.activeModalRPCs.Add(-1)
+			}
 		case "def.show":
 			if pw == nil && req.WinID <= 1 {
 				pw = h.primaryWindowOnMain()
@@ -754,7 +809,10 @@ func (h *Host) handleHostRPC(cc *clientConn, req proto.HostRPCReq) {
 		case "dialog.open":
 			var o driver.OpenDialogOptions
 			_ = json.Unmarshal(req.Arg, &o)
+			h.activeModalRPCs.Add(1)
+			var doneOnce sync.Once
 			b.Dialogs().ShowOpenDialog(pw, &o, func(paths []string, err error) {
+				doneOnce.Do(func() { h.activeModalRPCs.Add(-1) })
 				rep.Strings = paths
 				setRPCErr(&rep, err)
 				_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
@@ -763,7 +821,10 @@ func (h *Host) handleHostRPC(cc *clientConn, req proto.HostRPCReq) {
 		case "dialog.save":
 			var o driver.SaveDialogOptions
 			_ = json.Unmarshal(req.Arg, &o)
+			h.activeModalRPCs.Add(1)
+			var doneOnce sync.Once
 			b.Dialogs().ShowSaveDialog(pw, &o, func(path string, err error) {
+				doneOnce.Do(func() { h.activeModalRPCs.Add(-1) })
 				rep.Text = path
 				setRPCErr(&rep, err)
 				_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
@@ -772,7 +833,10 @@ func (h *Host) handleHostRPC(cc *clientConn, req proto.HostRPCReq) {
 		case "dialog.message":
 			var o driver.MessageBoxOptions
 			_ = json.Unmarshal(req.Arg, &o)
+			h.activeModalRPCs.Add(1)
+			var doneOnce sync.Once
 			b.Dialogs().ShowMessageBox(pw, &o, func(res driver.MessageBoxResult, err error) {
+				doneOnce.Do(func() { h.activeModalRPCs.Add(-1) })
 				rep.Data = rawJSON(res)
 				setRPCErr(&rep, err)
 				_ = cc.sendJSON(proto.MsgHostRPCReply, rep)
@@ -934,6 +998,19 @@ func (h *Host) allocSyncWaiter() (uint64, chan proto.SyncReply) {
 	return id, ch
 }
 
+func (h *Host) wakeSyncWaiters() {
+	if h == nil || h.syncWaitDepth.Load() <= 0 {
+		return
+	}
+	if h.cfg.Backend != nil {
+		select {
+		case <-h.backendReady:
+			h.cfg.Backend.Wake()
+		default:
+		}
+	}
+}
+
 func (h *Host) resolveSyncWaiter(sr proto.SyncReply) {
 	h.syncMu.Lock()
 	ch := h.pendingSync[sr.ReqID]
@@ -941,6 +1018,7 @@ func (h *Host) resolveSyncWaiter(sr proto.SyncReply) {
 	h.syncMu.Unlock()
 	if ch != nil {
 		ch <- sr
+		h.wakeSyncWaiters()
 	}
 }
 
@@ -952,11 +1030,126 @@ func (h *Host) dropSyncWaiter(id uint64) {
 
 func (h *Host) failAllSyncWaiters() {
 	h.syncMu.Lock()
+	had := len(h.pendingSync) > 0
 	for id, ch := range h.pendingSync {
 		delete(h.pendingSync, id)
 		close(ch)
 	}
 	h.syncMu.Unlock()
+	if had {
+		h.wakeSyncWaiters()
+	}
+}
+
+const (
+	maxSyncWaitDepth = 4
+	maxModalSyncWait = 5 * time.Minute
+)
+
+// waitSyncReply waits for a synchronous IPC reply from Process B.
+// When called on Host's main thread, it re-entrantly pumps h.Dispatch() and
+// Backend.Step() so HostRPCs made by Process B inside ShouldClose/DataDrop
+// (such as unsaved-changes dialogs, clipboard reads, or NewWindow) execute
+// without AB-BA deadlock.
+func (h *Host) waitSyncReply(reqID uint64, waitCh chan proto.SyncReply, timeout time.Duration) (proto.SyncReply, bool) {
+	if !h.isMainThread() {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		select {
+		case rep, ok := <-waitCh:
+			return rep, ok
+		case <-h.quitCh:
+			h.dropSyncWaiter(reqID)
+			return proto.SyncReply{}, false
+		case <-t.C:
+			h.dropSyncWaiter(reqID)
+			return proto.SyncReply{}, false
+		}
+	}
+
+	depth := h.syncWaitDepth.Add(1)
+	defer h.syncWaitDepth.Add(-1)
+	if depth > maxSyncWaitDepth {
+		h.dropSyncWaiter(reqID)
+		return proto.SyncReply{}, false
+	}
+
+	deadline := time.Now().Add(timeout)
+	modalDeadline := time.Now().Add(maxModalSyncWait)
+
+	if h.cfg.Backend == nil {
+		for {
+			h.Dispatch()
+			select {
+			case rep, ok := <-waitCh:
+				return rep, ok
+			case <-h.quitCh:
+				h.dropSyncWaiter(reqID)
+				return proto.SyncReply{}, false
+			default:
+			}
+			now := time.Now()
+			if h.activeModalRPCs.Load() > 0 {
+				if !now.Before(modalDeadline) {
+					h.dropSyncWaiter(reqID)
+					return proto.SyncReply{}, false
+				}
+				deadline = now.Add(timeout)
+			} else if !now.Before(deadline) {
+				h.dropSyncWaiter(reqID)
+				return proto.SyncReply{}, false
+			}
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				rem = time.Millisecond
+			}
+			t := time.NewTimer(rem)
+			select {
+			case rep, ok := <-waitCh:
+				t.Stop()
+				return rep, ok
+			case <-h.postWake:
+				t.Stop()
+			case <-h.quitCh:
+				t.Stop()
+				h.dropSyncWaiter(reqID)
+				return proto.SyncReply{}, false
+			case <-t.C:
+			}
+		}
+	}
+
+	for {
+		h.Dispatch()
+		select {
+		case rep, ok := <-waitCh:
+			return rep, ok
+		case <-h.quitCh:
+			h.dropSyncWaiter(reqID)
+			return proto.SyncReply{}, false
+		default:
+		}
+		now := time.Now()
+		if h.activeModalRPCs.Load() > 0 {
+			if !now.Before(modalDeadline) {
+				h.dropSyncWaiter(reqID)
+				return proto.SyncReply{}, false
+			}
+			deadline = now.Add(timeout)
+		} else if !now.Before(deadline) {
+			h.dropSyncWaiter(reqID)
+			return proto.SyncReply{}, false
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			rem = time.Millisecond
+		}
+		wakeTimer := time.AfterFunc(rem, func() {
+			h.cfg.Backend.Wake()
+		})
+		h.cfg.Backend.Step()
+		wakeTimer.Stop()
+	}
 }
 
 func (h *Host) forwardWindowEvent(winID uint32, kind proto.WindowEventKind) {
@@ -980,6 +1173,13 @@ func (h *Host) forwardWindowEventSync(winID uint32, kind proto.WindowEventKind, 
 	if c == nil {
 		return defaultVal
 	}
+	if kind == proto.WinEvShouldClose && h.isMainThread() {
+		if h.activeShouldClose[winID] {
+			return false
+		}
+		h.activeShouldClose[winID] = true
+		defer delete(h.activeShouldClose, winID)
+	}
 	var m proto.WindowMetrics
 	if w := h.wins[winID]; w != nil {
 		m = snapshotMetrics(w, nil)
@@ -991,21 +1191,11 @@ func (h *Host) forwardWindowEventSync(winID uint32, kind proto.WindowEventKind, 
 		h.dropSyncWaiter(reqID)
 		return defaultVal
 	}
-	t := time.NewTimer(500 * time.Millisecond)
-	defer t.Stop()
-	select {
-	case rep, ok := <-waitCh:
-		if !ok {
-			return defaultVal
-		}
-		return rep.Bool
-	case <-h.quitCh:
-		h.dropSyncWaiter(reqID)
-		return defaultVal
-	case <-t.C:
-		h.dropSyncWaiter(reqID)
+	rep, ok := h.waitSyncReply(reqID, waitCh, 500*time.Millisecond)
+	if !ok {
 		return defaultVal
 	}
+	return rep.Bool
 }
 
 func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.EventOutcome {
@@ -1059,24 +1249,14 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		return driver.OutcomeHandled
 	}
 
-	t := time.NewTimer(250 * time.Millisecond)
-	defer t.Stop()
-	select {
-	case rep, ok := <-waitCh:
-		if !ok {
-			return driver.OutcomeIgnored
-		}
-		if ev.Drag != nil && rep.DragOp != 0 {
-			ev.Drag.Operation = rep.DragOp
-		}
-		return rep.Outcome
-	case <-h.quitCh:
-		h.dropSyncWaiter(reqID)
-		return driver.OutcomeIgnored
-	case <-t.C:
-		h.dropSyncWaiter(reqID)
+	rep, ok := h.waitSyncReply(reqID, waitCh, 250*time.Millisecond)
+	if !ok {
 		return driver.OutcomeIgnored
 	}
+	if ev.Drag != nil && rep.DragOp != 0 {
+		ev.Drag.Operation = rep.DragOp
+	}
+	return rep.Outcome
 }
 
 func (h *Host) setWinTextInput(winID uint32, active bool) {
@@ -1140,28 +1320,11 @@ func (wh *hostWindowHandler) ShouldClose() bool {
 	return wh.h.forwardWindowEventSync(wh.winID, proto.WinEvShouldClose, true)
 }
 func (wh *hostWindowHandler) Closed() {
+	if c := wh.h.activeClient(); c != nil {
+		c.releaseWin(wh.winID)
+	}
 	if wh.winID == 1 {
-		if wh.h.mount != nil {
-			wh.h.mount.OnParentClosed()
-		}
-		// Tear down the primary window's GPU renderer before its native surface/CAMetalLayer
-		// is gone so reopening a window (e.g. macOS Dock click) binds a fresh renderer instead
-		// of rendering into a freed layer.
-		if wh.h.renderer != nil {
-			wh.h.renderer.Destroy()
-			wh.h.renderer = nil
-		}
-		wh.h.lastW = 0
-		wh.h.lastH = 0
-		wh.h.lastScale = 0
-		wh.h.firstSent = false
-		wh.h.lastOverlayDesc = gpu.ExternalTextureDesc{}
-		wh.h.lastCompAppItems = 0
-		wh.h.lastCompOverlayID = 0
-		wh.h.lastRenderedComposite = false
-		if wh.h.hasAppFrame.Load() {
-			wh.h.needReset.Store(true)
-		}
+		wh.h.teardownPrimaryWindowOnMain()
 	} else {
 		wh.h.destroyChildRendererOnMain(wh.winID)
 	}
@@ -1169,7 +1332,8 @@ func (wh *hostWindowHandler) Closed() {
 	_, had := wh.h.wins[wh.winID]
 	delete(wh.h.wins, wh.winID)
 	delete(wh.h.winMetrics, wh.winID)
-	if wh.winID == 1 || had {
+	wh.h.winCreated = len(wh.h.wins) > 0
+	if had {
 		wh.h.forwardWindowEvent(wh.winID, proto.WinEvClosed)
 	}
 }

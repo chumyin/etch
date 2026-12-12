@@ -194,7 +194,7 @@ func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) cont
 	if spec.Material {
 		material = VibrancyMenu
 	}
-	f := NewFlyout(FlyoutOptions{
+	f, err := NewFlyout(FlyoutOptions{
 		Parent: parent,
 		Anchor: Rectangle{
 			X: int(math.Round(a[0])), Y: int(math.Round(a[1])),
@@ -216,6 +216,9 @@ func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) cont
 		FadeIn:       spec.FadeIn,
 		Content:      Content{attach: ct.AttachContent},
 	})
+	if err != nil {
+		return nil
+	}
 	return &flyoutOfContent{f}
 }
 

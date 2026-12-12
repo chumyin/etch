@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/internal/os/mock"
@@ -28,6 +30,10 @@ func singleInstanceTestHelper(helper *mock.Backend) {
 	if os.Getenv("ETCH_TEST_INSTANCE_WAIT") == "1" {
 		singleInstanceWait = testutil.Guard
 		singleInstanceWaiting = func() { fmt.Println("waiting") }
+	}
+	if os.Getenv("ETCH_TEST_INSTANCE_TIMEOUT") == "1" {
+		singleInstanceWait = 50 * time.Millisecond
+		singleInstanceTimeout = 80 * time.Millisecond
 	}
 	if ok, err := RequestSingleInstanceLock(); err != nil {
 		fmt.Println("error:", err)
@@ -327,4 +333,33 @@ func TestReadSecondInstanceWithoutEOF(t *testing.T) {
 	if !slices.Equal(msg.Args, []string{"--open", "a.txt"}) || msg.WorkingDir != "/work" {
 		t.Errorf("read %+v", msg)
 	}
+}
+
+func TestSingleInstanceWindowsLongTempDir(t *testing.T) {
+	t.Parallel()
+	longDir := `C:\Users\AVeryLongWindowsUserAccountNameHere\AppData\Local\Temp\NestedSubdirForApp`
+	sock := singleInstanceSocketFor("windows", "", longDir, -1, "com.example.App")
+	if filepath.Dir(sock) == "/tmp" || sock == "/tmp" {
+		t.Fatalf("Windows socket fell back to /tmp: %q", sock)
+	}
+	if len(sock) >= 100 {
+		t.Fatalf("Windows socket path len %d >= 100: %q", len(sock), sock)
+	}
+}
+
+func TestSingleInstanceTimeoutOnDeadSocket(t *testing.T) {
+	t.Parallel()
+	name := "EtchTest-" + t.Name()
+	_, lockPath := testInstancePaths(t, name)
+	lock, err := openSingleInstanceLock(lockPath)
+	if err != nil || lock == nil {
+		t.Fatalf("lock: %v, %v", lock, err)
+	}
+	defer lock.Close()
+	next := startInstance(t, name, "", "ETCH_TEST_INSTANCE_TIMEOUT=1")
+	got := testutil.For(t, "timeout error from second instance", next.lines)
+	if !strings.HasPrefix(got, "error:") {
+		t.Fatalf("second instance printed %q, want error: ...", got)
+	}
+	next.exit(t)
 }

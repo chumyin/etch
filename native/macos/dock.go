@@ -64,8 +64,12 @@ func (d *DockController) SetMenu(m *menu.Menu) {
 	d.mu.Lock()
 	d.menu = m // its items must stay reachable for clicks
 	d.mu.Unlock()
+	if host.Initialized == nil || !host.Initialized() || host.OnMain == nil {
+		// App.Run installs it via host.DockMenuSnapshot once initialized.
+		return
+	}
 	host.OnMain(func() {
-		if host.Initialized() { // else App.Run installs it via host.DockMenuSnapshot
+		if host.Initialized != nil && host.Initialized() {
 			// The menu set last: calls may reach the main thread in
 			// another order.
 			var snap *driver.Menu

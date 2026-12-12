@@ -110,7 +110,23 @@ func NewBackend(addr string) *Backend {
 	}
 }
 
+var (
+	_ driver.CapabilityBackend = (*Backend)(nil)
+)
+
+const proxiedCapabilities = driver.CapLoginItem | driver.CapPreviewItem | driver.CapTrash | driver.CapRecentDocuments
+
 func (b *Backend) Name() string { return "devhost/remote" }
+
+// Capabilities reports only optional desktop capabilities supported by the host
+// AND proxied over the devhost IPC boundary. Unproxied capabilities (tray,
+// global shortcuts, secrets, clipboard watch, jump list) truthfully report false.
+func (b *Backend) Capabilities() driver.Capability {
+	if b == nil {
+		return 0
+	}
+	return b.snapshotAck().Capabilities & proxiedCapabilities
+}
 
 func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	b.h = h
@@ -589,7 +605,7 @@ func (b *Backend) fireReadyWake() {
 func (b *Backend) lookupWindow(winID uint32) *remoteWindow {
 	b.winMu.RLock()
 	w := b.wins[winID]
-	if w == nil && winID <= 1 {
+	if w == nil && (winID == 0 || (winID == 1 && b.single != nil && b.single.id <= 1)) {
 		w = b.single
 	}
 	b.winMu.RUnlock()
@@ -696,13 +712,19 @@ func (b *Backend) handleIncoming(msg incomingMsg) {
 }
 
 func (b *Backend) handleAppEvent(ae proto.AppEventMsg) {
-	if ae.Dark != nil || ae.Prefs != nil || ae.Displays != nil || ae.Scale > 0 {
+	if ae.Dark != nil || ae.Prefs != nil || ae.UIFont != nil || ae.FontRendering != nil || ae.Displays != nil || ae.Scale > 0 {
 		b.ackMu.Lock()
 		if ae.Dark != nil {
 			b.ack.Dark = *ae.Dark
 		}
 		if ae.Prefs != nil {
 			b.ack.Prefs = *ae.Prefs
+		}
+		if ae.UIFont != nil {
+			b.ack.UIFont = *ae.UIFont
+		}
+		if ae.FontRendering != nil {
+			b.ack.FontRendering = *ae.FontRendering
 		}
 		if ae.Displays != nil {
 			b.ack.Displays = append([]driver.Display(nil), ae.Displays...)
@@ -726,8 +748,6 @@ func (b *Backend) handleAppEvent(ae proto.AppEventMsg) {
 		b.h.OpenURLs(ae.Strings)
 	case "open_files":
 		b.h.OpenFiles(ae.Strings)
-	case "menu_item_clicked":
-		b.h.MenuItemClicked(ae.Int)
 	case "theme_changed":
 		b.h.ThemeChanged()
 	case "displays_changed":
@@ -772,7 +792,13 @@ func (s remoteScreen) Displays() []driver.Display {
 	}}
 }
 
-func (remoteScreen) CursorPoint() driver.Point { return driver.Point{} }
+func (s remoteScreen) CursorPoint() driver.Point {
+	var pt driver.Point
+	if rep, err := s.b.callRPC(proto.HostRPCReq{Op: "screen.cursor_point"}); err == nil && len(rep.Data) > 0 {
+		_ = json.Unmarshal(rep.Data, &pt)
+	}
+	return pt
+}
 
 type remoteTheme struct{ b *Backend }
 
@@ -784,8 +810,8 @@ func (t remoteTheme) SetSource(source string) {
 		t.b.ackMu.Unlock()
 	}
 }
-func (remoteTheme) UIFont() string                      { return "" }
-func (remoteTheme) FontRendering() driver.FontRendering { return driver.FontRendering{} }
+func (t remoteTheme) UIFont() string                      { return t.b.snapshotAck().UIFont }
+func (t remoteTheme) FontRendering() driver.FontRendering { return t.b.snapshotAck().FontRendering }
 func (t remoteTheme) Preferences() driver.Preferences   { return t.b.snapshotAck().Prefs }
 
 func goroutineID() uint64 {

@@ -263,9 +263,17 @@ func TestWindowAllClosedOnce(t *testing.T) {
 	var count atomic.Int32
 	off := App.OnWindowAllClosed(func() { count.Add(1) })
 	defer off()
-	parent := NewWindow(WindowOptions{})
-	child := NewWindow(WindowOptions{Parent: parent})
-	NewWindow(WindowOptions{Parent: child})
+	parent, err := NewWindow(WindowOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := NewWindow(WindowOptions{Parent: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewWindow(WindowOptions{Parent: child}); err != nil {
+		t.Fatal(err)
+	}
 	parent.Close()
 	onMain(func() {})
 	if n := len(Windows()); n != 0 {

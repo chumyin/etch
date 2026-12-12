@@ -36,7 +36,12 @@ func (g *GlobalShortcutModule) Register(acc string, fn func()) error {
 
 // RegisterWith registers a global shortcut with portal description and binding feedback.
 func (g *GlobalShortcutModule) RegisterWith(acc string, opts GlobalShortcutOptions, fn func()) error {
-	host.NeedsApp("GlobalShortcut.Register")
+	if host.NeedsApp != nil {
+		host.NeedsApp("GlobalShortcut.Register")
+	}
+	if host.Initialized == nil || !host.Initialized() || host.Backend == nil || host.OnMain == nil {
+		return errors.New("etch: GlobalShortcut.Register called before App.Run")
+	}
 	a, err := accel.Parse(acc, runtime.GOOS)
 	if err != nil {
 		return err
@@ -106,7 +111,7 @@ func (g *GlobalShortcutModule) Unregister(acc string) {
 		g.forgetKeys(id)
 	}
 	g.mu.Unlock()
-	if ok {
+	if ok && host.Initialized != nil && host.Initialized() && host.OnMain != nil && host.Backend != nil {
 		host.OnMain(func() { host.Backend().UnregisterHotkey(id) })
 	}
 }
@@ -121,6 +126,9 @@ func (g *GlobalShortcutModule) UnregisterAll() {
 	g.byKey, g.byID, g.keyByID = map[string]int{}, map[int]func(){}, map[int]string{}
 	g.onKeys, g.keys = map[int]func(string){}, map[int]string{}
 	g.mu.Unlock()
+	if len(ids) == 0 || host.Initialized == nil || !host.Initialized() || host.OnMain == nil || host.Backend == nil {
+		return
+	}
 	host.OnMain(func() {
 		for _, id := range ids {
 			host.Backend().UnregisterHotkey(id)

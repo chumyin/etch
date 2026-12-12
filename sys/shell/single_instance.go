@@ -5,11 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +29,10 @@ var singleInstance struct {
 	handlers host.Listeners[func([]string, string)]
 }
 
-var singleInstanceWait = 10 * time.Second
+var (
+	singleInstanceWait    = 10 * time.Second
+	singleInstanceTimeout = 30 * time.Second
+)
 
 var singleInstanceWaiting func()
 
@@ -80,6 +85,9 @@ func RequestSingleInstanceLock() (bool, error) {
 			log.Printf("etch: waiting for the other instance of %s to exit (RequestSingleInstanceLock)", host.AppName())
 			said = true
 		}
+		if singleInstanceTimeout > 0 && time.Since(start) >= singleInstanceTimeout {
+			return false, fmt.Errorf("etch: timed out waiting for the other instance of %s (RequestSingleInstanceLock)", host.AppName())
+		}
 		time.Sleep(delay)
 	}
 }
@@ -104,10 +112,12 @@ func forwardToFirstInstance(path string, msg []byte) bool {
 	if err != nil {
 		return false
 	}
-	if !host.Initialized() || host.IsMainThread() {
-		host.Backend().App().AllowForeground()
-	} else {
-		host.OnMain(func() { host.Backend().App().AllowForeground() })
+	if host.Backend != nil && host.Backend() != nil {
+		if host.Initialized == nil || !host.Initialized() || host.OnMain == nil || (host.IsMainThread != nil && host.IsMainThread()) {
+			host.Backend().App().AllowForeground()
+		} else {
+			host.OnMain(func() { host.Backend().App().AllowForeground() })
+		}
 	}
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 	_, _ = conn.Write(msg)
@@ -195,9 +205,29 @@ func singleInstanceKey(name string) string {
 }
 
 func singleInstanceSocket(name string) string {
+	return singleInstanceSocketFor(runtime.GOOS, os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), os.Getuid(), name)
+}
+
+func singleInstanceSocketFor(goos, xdgRuntime, tempDir string, uid int, name string) string {
 	sum := sha256.Sum256([]byte(name))
-	file := "etch-" + strconv.Itoa(os.Getuid()) + "-" + hex.EncodeToString(sum[:6]) + ".sock"
-	for _, dir := range []string{os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), "/tmp"} {
+	if goos == "windows" {
+		dir := tempDir
+		if dir == "" {
+			dir = "."
+		}
+		for _, file := range []string{
+			"etch-" + hex.EncodeToString(sum[:6]) + ".sock",
+			"e" + hex.EncodeToString(sum[:4]) + ".s",
+			hex.EncodeToString(sum[:3]) + ".s",
+		} {
+			if p := filepath.Join(dir, file); len(p) < 100 {
+				return p
+			}
+		}
+		return filepath.Join(dir, hex.EncodeToString(sum[:3])+".s")
+	}
+	file := "etch-" + strconv.Itoa(uid) + "-" + hex.EncodeToString(sum[:6]) + ".sock"
+	for _, dir := range []string{xdgRuntime, tempDir, "/tmp"} {
 		if dir != "" && len(filepath.Join(dir, file)) < 100 {
 			return filepath.Join(dir, file)
 		}

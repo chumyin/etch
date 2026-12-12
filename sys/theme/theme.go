@@ -52,11 +52,24 @@ func init() {
 	host.ThemeCachePreferences = func(raw driver.Preferences) { defaultTheme.cachePreferences(raw) }
 }
 
+func needsApp(call string) {
+	if host.NeedsApp != nil {
+		host.NeedsApp(call)
+	}
+}
+
+func hostReady() bool {
+	return host.Backend != nil && host.OnMain != nil && host.IsMainThread != nil && host.Backend() != nil
+}
+
 // IsDark reports whether the app currently uses a dark appearance.
 func IsDark() bool {
-	host.NeedsApp("theme.IsDark")
+	needsApp("theme.IsDark")
 	if v := defaultTheme.dark.Load(); v != 0 {
 		return v == 2
+	}
+	if !hostReady() {
+		return false
 	}
 	return host.OnMainValue(defaultTheme.readDark)
 }
@@ -64,6 +77,9 @@ func IsDark() bool {
 func (t *module) readDark() bool {
 	if v := t.dark.Load(); v != 0 {
 		return v == 2
+	}
+	if host.Backend == nil || host.Backend() == nil {
+		return false
 	}
 	dark := host.Backend().Theme().IsDark()
 	if dark {
@@ -77,9 +93,12 @@ func (t *module) readDark() bool {
 // Preferences returns the accent color and accessibility settings of the
 // desktop, all read at once.
 func Preferences() Prefs {
-	host.NeedsApp("theme.Preferences")
+	needsApp("theme.Preferences")
 	if p := defaultTheme.prefs.Load(); p != nil {
 		return *p
+	}
+	if !hostReady() {
+		return Prefs{TextScale: 1}
 	}
 	return host.OnMainValue(defaultTheme.readPreferences)
 }
@@ -87,6 +106,9 @@ func Preferences() Prefs {
 func (t *module) readPreferences() Prefs {
 	if p := t.prefs.Load(); p != nil {
 		return *p
+	}
+	if host.Backend == nil || host.Backend() == nil {
+		return Prefs{TextScale: 1}
 	}
 	return t.cachePreferences(host.Backend().Theme().Preferences())
 }
@@ -136,6 +158,9 @@ func SetSource(m Mode) {
 	t.mu.Lock()
 	t.source = m
 	t.mu.Unlock()
+	if host.Initialized == nil || !host.Initialized() || host.OnMain == nil {
+		return
+	}
 	host.OnMain(func() {
 		if host.Initialized == nil || !host.Initialized() {
 			return
@@ -155,8 +180,10 @@ func (t *module) apply() {
 	t.mu.Lock()
 	s := t.source
 	t.mu.Unlock()
-	if s != "" {
-		host.Backend().Theme().SetSource(string(s))
+	if s != "" && host.Backend != nil {
+		if b := host.Backend(); b != nil {
+			b.Theme().SetSource(string(s))
+		}
 	}
 }
 
@@ -197,7 +224,10 @@ func toWindowButtons(raw []string) []WindowButton {
 
 // WindowButtons returns the window controls the desktop's title bars have.
 func WindowButtons() ButtonLayout {
-	host.NeedsApp("theme.WindowButtons")
+	needsApp("theme.WindowButtons")
+	if !hostReady() {
+		return defaultWindowButtons(runtime.GOOS)
+	}
 	if wb, ok := host.Backend().(driver.WindowButtonsBackend); ok {
 		return host.OnMainValue(func() ButtonLayout {
 			start, end := wb.WindowButtons()

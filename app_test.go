@@ -233,7 +233,11 @@ func endSession(mode string) {
 	})
 	App.OnQuit(func() { fmt.Println("quit") })
 	App.WhenReady(func() {
-		w := NewWindow(WindowOptions{})
+		w, err := NewWindow(WindowOptions{})
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
 		w.OnClose(func(e *CloseEvent) {
 			fmt.Println("close")
 			if mode == "fresh" {

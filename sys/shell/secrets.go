@@ -100,10 +100,13 @@ func wrapSecretErr(err error) error {
 }
 
 func offMain[T any](fn func() T) T {
-	if !host.IsMainThread() || !host.Initialized() || host.Stopped() {
+	if host.IsMainThread == nil || !host.IsMainThread() || host.Initialized == nil || !host.Initialized() || (host.Stopped != nil && host.Stopped()) {
 		return fn()
 	}
 	ch := make(chan T, 1)
 	go func() { host.Deliver(ch, fn()) }()
-	return host.Await(ch)
+	if v, ok := host.AwaitOK(ch); ok {
+		return v
+	}
+	return <-ch
 }

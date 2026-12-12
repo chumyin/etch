@@ -11,8 +11,12 @@ import (
 type NumberOptions struct {
 	MinFractionDigits int
 	MaxFractionDigits int
-	UseGrouping       *bool
-	Compact           bool
+	// HasMaxFractionDigits forces MaxFractionDigits to be honored even when
+	// it is zero (so 0 fractional digits can be expressed distinctly from the
+	// default).
+	HasMaxFractionDigits bool
+	UseGrouping          *bool
+	Compact              bool
 }
 
 type numberSymbols struct {
@@ -117,7 +121,7 @@ func appendFormattedNumber(dst []byte, locale string, v float64, opts NumberOpti
 
 	minFrac := max(opts.MinFractionDigits, 0)
 	maxFrac := opts.MaxFractionDigits
-	if maxFrac <= 0 && opts.MaxFractionDigits == 0 && minFrac == 0 {
+	if !opts.HasMaxFractionDigits && maxFrac <= 0 && minFrac == 0 {
 		maxFrac = 3
 	}
 	if maxFrac < minFrac {
@@ -156,7 +160,7 @@ func formatCompactNumber(locale string, v float64, opts NumberOptions) string {
 	case "ja", "zh":
 		if abs >= 1e8 {
 			opts.Compact = false
-			if opts.MaxFractionDigits == 0 && opts.MinFractionDigits == 0 {
+			if !opts.HasMaxFractionDigits && opts.MaxFractionDigits == 0 && opts.MinFractionDigits == 0 {
 				opts.MaxFractionDigits = 1
 			}
 			unit := "億"
@@ -170,7 +174,7 @@ func formatCompactNumber(locale string, v float64, opts NumberOptions) string {
 		}
 		if abs >= 1e4 {
 			opts.Compact = false
-			if opts.MaxFractionDigits == 0 && opts.MinFractionDigits == 0 {
+			if !opts.HasMaxFractionDigits && opts.MaxFractionDigits == 0 && opts.MinFractionDigits == 0 {
 				opts.MaxFractionDigits = 1
 			}
 			unit := "万"
@@ -187,7 +191,7 @@ func formatCompactNumber(locale string, v float64, opts NumberOptions) string {
 		for _, s := range []scale{{1e9, "B"}, {1e6, "M"}, {1e3, "K"}} {
 			if abs >= s.div {
 				opts.Compact = false
-				if opts.MaxFractionDigits == 0 && opts.MinFractionDigits == 0 {
+				if !opts.HasMaxFractionDigits && opts.MaxFractionDigits == 0 && opts.MinFractionDigits == 0 {
 					opts.MaxFractionDigits = 1
 				}
 				return FormatNumber(locale, v/s.div, opts) + s.suffix

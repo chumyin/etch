@@ -428,3 +428,36 @@ func TestMenuRelabelOnLocaleChange(t *testing.T) {
 		t.Errorf("relabeled Copy label = %q, want コピー", got)
 	}
 }
+
+func TestMenuNilSafetyAndLockedGetters(t *testing.T) {
+	m := NewMenu([]*MenuItem{nil, {ID: "a", Label: "Alpha", Subtitle: "Sub", Badge: "3", Submenu: []*MenuItem{nil, {ID: "c", Label: "Child"}}}})
+	m.Append(nil, &MenuItem{ID: "b", Label: "Beta"})
+	m.Insert(0, nil)
+	m.Insert(1, &MenuItem{ID: "mid", Label: "Mid"})
+	if got := len(m.Items()); got != 3 {
+		t.Fatalf("len(Items) = %d, want 3", got)
+	}
+	it := m.ItemByID("a")
+	if it.GetLabel() != "Alpha" || it.GetSubtitle() != "Sub" || it.GetBadge() != "3" {
+		t.Errorf("getters = (%q, %q, %q)", it.GetLabel(), it.GetSubtitle(), it.GetBadge())
+	}
+	it.SetLabel("Alpha2")
+	it.SetSubtitle("Sub2")
+	it.SetBadge("4")
+	if it.GetLabel() != "Alpha2" || it.GetSubtitle() != "Sub2" || it.GetBadge() != "4" {
+		t.Errorf("updated getters = (%q, %q, %q)", it.GetLabel(), it.GetSubtitle(), it.GetBadge())
+	}
+	var nilItem *MenuItem
+	if nilItem.GetLabel() != "" || nilItem.GetSubtitle() != "" || nilItem.GetBadge() != "" {
+		t.Error("nil MenuItem getters should return empty strings")
+	}
+	var nilMenu *Menu
+	nilMenu.Append(&MenuItem{Label: "x"})
+	nilMenu.Insert(0, &MenuItem{Label: "x"})
+	nilMenu.Remove("x")
+	nilMenu.Popup(nil)
+	nilMenu.PopupAt(nil, 0, 0)
+	if nilMenu.Items() != nil || nilMenu.ItemByID("x") != nil {
+		t.Error("nil Menu queries should return nil")
+	}
+}

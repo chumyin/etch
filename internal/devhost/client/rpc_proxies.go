@@ -32,9 +32,16 @@ func (b *Backend) failPendingRPCs() {
 	}
 	b.rpcMu.Unlock()
 	for _, w := range async {
-		if w.fn != nil {
-			w.fn(proto.HostRPCReply{}, errClosed)
+		if w.fn == nil {
+			continue
 		}
+		if w.onMain && b.h != nil && !b.IsMainThread() {
+			fn := w.fn
+			if b.h.Post(func() { fn(proto.HostRPCReply{}, errClosed) }) {
+				continue
+			}
+		}
+		w.fn(proto.HostRPCReply{}, errClosed)
 	}
 }
 
@@ -329,7 +336,7 @@ func (s remoteSpelling) Predict(text string, at int, cb func(string)) {
 	if cb == nil {
 		return
 	}
-	s.b.callRPCAsync(proto.HostRPCReq{Op: "spell.predict", Text: text, Int: at}, false, func(rep proto.HostRPCReply, _ error) {
+	s.b.callRPCAsync(proto.HostRPCReq{Op: "spell.predict", Text: text, Int: at}, true, func(rep proto.HostRPCReply, _ error) {
 		cb(rep.Text)
 	})
 }

@@ -9,7 +9,10 @@ import (
 
 func testFlyout(t *testing.T, opts FlyoutOptions) (*Window, *mock.Window) {
 	t.Helper()
-	fl := NewFlyout(opts)
+	fl, err := NewFlyout(opts)
+	if err != nil {
+		t.Fatalf("NewFlyout: %v", err)
+	}
 	t.Cleanup(fl.Destroy)
 	wins := fb.Windows()
 	return fl, wins[len(wins)-1]

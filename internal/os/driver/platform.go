@@ -173,6 +173,13 @@ type CapabilityBackend interface {
 	Capabilities() Capability
 }
 
+// StoppingBackend is an optional interface implemented by backends that track
+// whether their event loop is stopping or has failed, so nested Await loops
+// can exit cleanly without spinning.
+type StoppingBackend interface {
+	Stopping() bool
+}
+
 // ThumbButton is a button of a thumbnail toolbar (ThumbBarWindow): the core
 // resolves the buttons of the public SetThumbBar into these, in the order
 // the shell reports a click by (the button's index). Icon is always the

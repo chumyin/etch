@@ -234,8 +234,19 @@ func (b *Backend) Signal() {
 	}
 }
 
+func (b *Backend) Stopping() bool {
+	select {
+	case <-b.quit:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *Backend) Step() {
 	select {
+	case <-b.quit:
+		return
 	case <-b.signal:
 		b.h.Dispatch()
 	case <-b.wake:

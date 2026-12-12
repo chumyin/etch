@@ -32,7 +32,7 @@ func RegisterURLScheme(scheme string) error {
 	registeredSchemes.set[scheme] = true
 	registeredSchemes.Unlock()
 	id, name := appID(), host.AppName()
-	return host.OnMainValue(func() error { return host.Backend().App().RegisterURLScheme(scheme, id, name) })
+	return runAppCall(func() error { return host.Backend().App().RegisterURLScheme(scheme, id, name) })
 }
 
 // UnregisterURLScheme unregisters scheme for this app (Linux, Windows).
@@ -45,7 +45,7 @@ func UnregisterURLScheme(scheme string) error {
 	delete(registeredSchemes.set, scheme)
 	registeredSchemes.Unlock()
 	id, name := appID(), host.AppName()
-	return host.OnMainValue(func() error { return host.Backend().App().UnregisterURLScheme(scheme, id, name) })
+	return runAppCall(func() error { return host.Backend().App().UnregisterURLScheme(scheme, id, name) })
 }
 
 // IsURLSchemeRegistered reports whether the system opens scheme URLs with this app.
@@ -55,5 +55,16 @@ func IsURLSchemeRegistered(scheme string) bool {
 	}
 	scheme = strings.ToLower(scheme)
 	id, name := appID(), host.AppName()
-	return host.OnMainValue(func() bool { return host.Backend().App().IsURLSchemeRegistered(scheme, id, name) })
+	return runAppCall(func() bool { return host.Backend().App().IsURLSchemeRegistered(scheme, id, name) })
+}
+
+func runAppCall[T any](fn func() T) T {
+	if host.Backend == nil || host.Backend() == nil {
+		var zero T
+		return zero
+	}
+	if host.Initialized == nil || !host.Initialized() || host.OnMain == nil || (host.IsMainThread != nil && host.IsMainThread()) {
+		return fn()
+	}
+	return host.OnMainValue(fn)
 }

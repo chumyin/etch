@@ -470,6 +470,26 @@ func TestMemoryPressureMonitorAndBroadcast(t *testing.T) {
 	}
 	// Second stop is a safe no-op.
 	b.stopMemoryPressureMonitor()
+
+	// When AppHandler is attached, broadcastLowMemory dispatches MemoryWarning.
+	var warned int
+	bh := &memoryWarningHandler{onWarn: func() { warned++ }}
+	b.h = bh
+	b.broadcastLowMemory()
+	if warned != 1 {
+		t.Fatalf("broadcastLowMemory with AppHandler called MemoryWarning %d times, want 1", warned)
+	}
+}
+
+type memoryWarningHandler struct {
+	driver.AppHandler
+	onWarn func()
+}
+
+func (h *memoryWarningHandler) MemoryWarning() {
+	if h.onWarn != nil {
+		h.onWarn()
+	}
 }
 
 type eventFuncHandler struct {

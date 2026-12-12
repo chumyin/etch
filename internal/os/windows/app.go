@@ -23,7 +23,8 @@ type Backend struct {
 	// window (behindForeground).
 	background bool
 	appHwnd    uintptr // hidden window receiving app level messages
-	running    bool
+	running  bool
+	quitting atomic.Bool
 	// exiting is set by Exiting: the windows get only the default
 	// window procedure while they are destroyed.
 	exiting bool
@@ -152,6 +153,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 }
 
 func (b *Backend) Run() error {
+	b.quitting.Store(false)
 	b.running = true
 	postMessage(b.appHwnd, wmAppReady, 0, 0)
 	var m msg
@@ -169,7 +171,13 @@ func (b *Backend) Run() error {
 
 // Quit ends the event loop. Modal loops (dialogs, menus) end too: they
 // forward WM_QUIT to the loop they run in.
-func (b *Backend) Quit() { procPostQuitMessage.Call(0) }
+func (b *Backend) Quit() {
+	b.quitting.Store(true)
+	procPostQuitMessage.Call(0)
+}
+
+// Stopping reports whether Quit or WM_QUIT has been received.
+func (b *Backend) Stopping() bool { return b.quitting.Load() }
 
 func (b *Backend) Signal() {
 	if b.appHwnd == 0 || !b.signaled.CompareAndSwap(false, true) {
@@ -186,6 +194,9 @@ func (b *Backend) post(fn func()) {
 }
 
 func (b *Backend) Step() {
+	if b.quitting.Load() {
+		return
+	}
 	procMsgWaitForMultipleObjectsEx.Call(0, 0, 500, qsAllInput, mwmoInputAvailable)
 	var m msg
 	for {
@@ -194,6 +205,7 @@ func (b *Backend) Step() {
 			return
 		}
 		if m.Message == wmQuit {
+			b.quitting.Store(true)
 			procPostQuitMessage.Call(m.WParam) // for the loop running outside
 			return
 		}

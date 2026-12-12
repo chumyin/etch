@@ -2,6 +2,7 @@ package etch
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -155,13 +156,13 @@ type FlyoutOptions struct {
 // rectangle of it, which may extend beyond the parent but stays in the
 // work area of a display. Its native UI draws all of it. Like NewWindow, it must
 // be called after the application is ready.
-func NewFlyout(opts FlyoutOptions) *Window {
+func NewFlyout(opts FlyoutOptions) (*Window, error) {
 	if (opts.Parent == nil) == (opts.Tray == nil) {
-		panic("etch: NewFlyout needs a Parent or a Tray")
+		return nil, errors.New("etch: NewFlyout needs a Parent or a Tray")
 	}
 	fo, err := opts.platform()
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	var fit *fitContent
 	if opts.FitContent {

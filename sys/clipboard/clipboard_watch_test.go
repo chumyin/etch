@@ -349,3 +349,9 @@ func TestClipboardWatchSupported(t *testing.T) {
 		t.Fatal("WatchSupported = true with CapClipboardWatch disabled, want false")
 	}
 }
+
+func TestClipboardWriteMultipleOptionsReturnsError(t *testing.T) {
+	if err := Write(transfer.TextData("hi"), Options{}, Options{Concealed: true}); err == nil {
+		t.Fatal("expected error when passing more than one Options to clipboard.Write")
+	}
+}

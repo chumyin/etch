@@ -138,7 +138,10 @@ func (n *Notification) ShowContext(ctx context.Context) error {
 	} else if !host.PostMain(show) {
 		complete(host.ErrLoopStopped, false)
 	}
-	err := host.Await(ch)
+	err, ok := host.AwaitOK(ch)
+	if !ok {
+		err = host.ErrLoopStopped
+	}
 	if err != nil {
 		notifications.Lock()
 		if notifications.byID[n.id] == n {
@@ -155,17 +158,32 @@ func (n *Notification) ShowContext(ctx context.Context) error {
 
 // Close removes the notification.
 func (n *Notification) Close() {
+	if n == nil {
+		return
+	}
+	if host.NeedsApp != nil {
+		host.NeedsApp("Notification.Close")
+	}
 	notifications.Lock()
 	delete(notifications.byID, n.id)
 	notifications.Unlock()
+	if host.Initialized == nil || !host.Initialized() || host.OnMain == nil || host.Backend == nil {
+		return
+	}
 	host.OnMain(func() { host.Backend().RemoveNotification(n.id) })
 }
 
 // ClearNotifications removes the app's notifications.
 func ClearNotifications() {
+	if host.NeedsApp != nil {
+		host.NeedsApp("ClearNotifications")
+	}
 	notifications.Lock()
 	clear(notifications.byID)
 	notifications.Unlock()
+	if host.Initialized == nil || !host.Initialized() || host.OnMain == nil || host.Backend == nil {
+		return
+	}
 	host.OnMain(func() { host.Backend().RemoveAllNotifications() })
 }
 

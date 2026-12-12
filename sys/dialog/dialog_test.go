@@ -222,4 +222,12 @@ func TestDialogLocalizedDefaultsAndError(t *testing.T) {
 	if seen[1].CancelID != 1 {
 		t.Errorf("CancelID for localized Cancel = %d, want 1", seen[1].CancelID)
 	}
+
+	_, err = Message(MessageOptions{Buttons: []string{"Abort", "Cancel"}, CancelButton: 0, HasCancelButton: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen[2].CancelID != 0 {
+		t.Errorf("CancelID with HasCancelButton=true = %d, want 0", seen[2].CancelID)
+	}
 }

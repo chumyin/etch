@@ -2,6 +2,7 @@ package etch
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -276,7 +277,12 @@ func (a *Application) SetWindowStateStore(s WindowStateStore) {
 // OnWillQuit and OnQuit listeners too, which run before the quit's last
 // save, and before Run. It returns the store's error; the next save, when
 // a window closes or the app quits, tries again.
-func (a *Application) ClearWindowStates() error { return onMainValue(clearWindowStates) }
+func (a *Application) ClearWindowStates() error {
+	if !a.initialized.Load() || isMainThread() {
+		return clearWindowStates()
+	}
+	return onMainValue(clearWindowStates)
+}
 
 // Window is a native window hosting Content. Create windows with
 // NewWindow once the application is ready.
@@ -316,6 +322,7 @@ type Window struct {
 	// native is only accessed on the main thread; nil once destroyed.
 	native    driver.Window
 	destroyed atomic.Bool
+	closing   bool // re-entrancy guard in close(); main thread only.
 	shown     bool
 	readyShow bool
 	// showLater tells that NewWindow left showing the window of native UI
@@ -393,44 +400,53 @@ var focusCount uint64
 // NewWindow creates a window. It must be called after the application is
 // ready (see Application.WhenReady); when called from another goroutine it
 // waits for that.
-func NewWindow(opts WindowOptions) *Window {
+func NewWindow(opts WindowOptions) (*Window, error) {
 	// Validate in the caller's goroutine so mistakes point at the call.
 	bg, err := backgroundOption(opts.BackgroundColor)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	tint, err := backgroundOption(opts.VibrancyTint)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	return createWindow("NewWindow", opts, bg, tint, nil)
 }
 
 // createWindow creates a window, or a flyout, once the application is
 // ready.
-func createWindow(caller string, opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOptions) *Window {
+func createWindow(caller string, opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOptions) (*Window, error) {
 	main := isMainThread()
 	if !main {
 		App.waitReady()
+		if loop.stopped() {
+			return nil, ErrLoopStopped
+		}
 	} else if !App.IsReady() {
-		panic("etch: " + caller + " called before the application is ready; create windows in App.WhenReady")
+		if loop.stopped() {
+			return nil, ErrLoopStopped
+		}
+		return nil, errors.New("etch: " + caller + " called before the application is ready; create windows in App.WhenReady")
 	}
-	var w *Window
+	var (
+		w   *Window
+		err error
+		ran bool
+	)
 	onMain(func() {
-		w = newWindow(opts, bg, tint, flyout)
-		if !main {
+		ran = true
+		w, err = newWindow(opts, bg, tint, flyout)
+		if err == nil && !main {
 			// Called from another goroutine, NewWindow returns while the
 			// main thread goes on drawing: the window of native UI shows
 			// before it does.
 			w.settleShow()
 		}
 	})
-	if w == nil {
-		// The event loop has already stopped.
-		w = &Window{}
-		w.destroyed.Store(true)
+	if !ran {
+		return nil, ErrLoopStopped
 	}
-	return w
+	return w, err
 }
 
 func backgroundOption(s string) (*driver.Background, error) {
@@ -492,7 +508,10 @@ func updateBackgrounds() {
 	})
 }
 
-func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOptions) *Window {
+func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOptions) (*Window, error) {
+	if opts.Parent != nil && (opts.Parent.native == nil || opts.Parent.IsDestroyed()) {
+		return nil, fmt.Errorf("etch: parent window: %w", ErrWindowClosed)
+	}
 	windows.Lock()
 	windows.nextID++
 	id := windows.nextID
@@ -516,7 +535,7 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 		if t := flyout.tray; t != nil {
 			nt, ok := t.get()
 			if !ok || nt == nil {
-				panic("etch: NewFlyout: the tray was destroyed")
+				return nil, errors.New("etch: NewFlyout: the tray was destroyed")
 			}
 			w.flyout.Tray = nt
 		}
@@ -534,7 +553,7 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 	w.title = popts.Title
 	nw, err := backend().NewWindow(popts, &windowHandler{w})
 	if err != nil {
-		panic(fmt.Sprintf("etch: cannot create window: %v", err))
+		return nil, fmt.Errorf("etch: cannot create window: %w", err)
 	}
 	w.native = nw
 	if opts.IgnoreMouseEvents {
@@ -573,7 +592,7 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 	default:
 		w.Show()
 	}
-	return w
+	return w, nil
 }
 
 func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
@@ -754,6 +773,11 @@ func (w *Window) close() bool {
 	if w.native == nil {
 		return true
 	}
+	if w.closing {
+		return false
+	}
+	w.closing = true
+	defer func() { w.closing = false }()
 	e := &CloseEvent{Window: w}
 	fire1(&w.onClose, e)
 	if e.prevented {

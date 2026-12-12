@@ -24,12 +24,12 @@ func TestThemeSourceAndUpdated(t *testing.T) {
 }
 
 func TestInvalidBackgroundColor(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("expected panic for invalid color")
+	if w, err := etch.NewWindow(etch.WindowOptions{BackgroundColor: "nope"}); err == nil {
+		if w != nil {
+			w.Destroy()
 		}
-	}()
-	etch.NewWindow(etch.WindowOptions{BackgroundColor: "nope"})
+		t.Error("expected error for invalid color")
+	}
 }
 
 func TestBackgroundFollowsTheme(t *testing.T) {

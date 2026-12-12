@@ -32,16 +32,16 @@ func appID() string {
 // SetOpenAtLogin configures whether the app launches automatically at user login.
 func SetOpenAtLogin(open bool) error {
 	id, name := appID(), host.AppName()
-	return host.OnMainValue(func() error { return host.Backend().App().SetOpenAtLogin(open, id, name, loginArg) })
+	return runAppCall(func() error { return host.Backend().App().SetOpenAtLogin(open, id, name, loginArg) })
 }
 
 // OpenAtLogin reports whether the app launches automatically at user login.
 func OpenAtLogin() bool {
 	id, name := appID(), host.AppName()
-	return host.OnMainValue(func() bool { return host.Backend().App().OpenAtLogin(id, name, loginArg) })
+	return runAppCall(func() bool { return host.Backend().App().OpenAtLogin(id, name, loginArg) })
 }
 
 // WasOpenedAtLogin reports whether the app was started automatically at user login.
 func WasOpenedAtLogin() bool {
-	return openedAtLogin || host.OnMainValue(func() bool { return host.Backend().App().OpenedAtLogin() })
+	return openedAtLogin || runAppCall(func() bool { return host.Backend().App().OpenedAtLogin() })
 }

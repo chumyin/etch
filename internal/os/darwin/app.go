@@ -58,6 +58,7 @@ type Backend struct {
 	stepping       int
 	quitAfterModal bool
 	running        atomic.Bool
+	quitting       atomic.Bool
 	signaled       atomic.Bool
 
 	// orderingChildren tells that child windows are being ordered above
@@ -285,6 +286,10 @@ func (b *Backend) broadcastLowMemory() {
 	if b == nil {
 		return
 	}
+	if b.h != nil {
+		b.h.MemoryWarning()
+		return
+	}
 	for _, s := range b.bySurface {
 		if s != nil {
 			s.send(driver.SurfaceEvent{Kind: driver.SurfaceLowMemory})
@@ -302,6 +307,7 @@ var dispatchCallback = purego.NewCallback(func(info uintptr) {
 })
 
 func (b *Backend) Run() error {
+	b.quitting.Store(false)
 	b.running.Store(true)
 	defer b.running.Store(false)
 	defer b.stopMemoryPressureMonitor()
@@ -310,6 +316,7 @@ func (b *Backend) Run() error {
 }
 
 func (b *Backend) Quit() {
+	b.quitting.Store(true)
 	if send(b.app, "modalWindow") != 0 {
 		// stop: would end the modal session (an app-modal dialog) rather
 		// than the event loop: abort the session, and stop once it has
@@ -323,6 +330,9 @@ func (b *Backend) Quit() {
 	// stop: takes effect after the next event; make sure there is one.
 	b.postEvent(0)
 }
+
+// Stopping reports whether Quit has been called on the macOS event loop.
+func (b *Backend) Stopping() bool { return b.quitting.Load() }
 
 func (b *Backend) Signal() {
 	if b.source != 0 && b.signaled.CompareAndSwap(false, true) {
@@ -356,6 +366,9 @@ var stepRefs struct {
 }
 
 func (b *Backend) Step() {
+	if b.quitting.Load() {
+		return
+	}
 	b.stepping++
 	defer func() { b.stepping-- }()
 	stepRefs.once.Do(func() {

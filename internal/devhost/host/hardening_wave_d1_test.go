@@ -264,9 +264,11 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cli1.NewWindow w2: %v", err)
 	}
+	if w1.Handle() != 1 || w2.Handle() != 2 {
+		t.Fatalf("expected distinct WinIDs (1, 2), got (%d, %d)", w1.Handle(), w2.Handle())
+	}
 
-	// Primary WinID == 1 must ignore WinOpClose; Secondary WinID == 2 must close.
-	w1.Close()
+	// Secondary WinID == 2 must close while keeping primary WinID == 1 open.
 	w2.Close()
 	waitUntil(t, 2*time.Second, func() bool {
 		winCount, ok := runOnMainResult(liveHost, func() int { return len(liveHost.wins) })

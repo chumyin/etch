@@ -100,6 +100,9 @@ func NewNotifications(bus *Bus, onClicked func(id string)) *Notifications {
 // Supported reports whether a FreeDesktop notifications service is running or
 // D-Bus-activatable on the session bus.
 func (n *Notifications) Supported() bool {
+	if n == nil || n.bus == nil {
+		return false
+	}
 	conn, err := n.bus.Session()
 	if err != nil {
 		return false
@@ -119,6 +122,9 @@ func (n *Notifications) Supported() bool {
 func (n *Notifications) Show(notif *driver.Notification) error {
 	if notif == nil {
 		return nil
+	}
+	if n == nil || n.bus == nil {
+		return driver.ErrUnsupported
 	}
 	conn, err := n.bus.Session()
 	if err != nil {
@@ -190,6 +196,9 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 
 // Remove closes the notification with id if active.
 func (n *Notifications) Remove(id string) {
+	if n == nil {
+		return
+	}
 	n.mu.Lock()
 	dbusID, ok := n.byAppID[id]
 	if ok {
@@ -207,6 +216,9 @@ func (n *Notifications) Remove(id string) {
 
 // RemoveAll closes all active notifications tracked by this app.
 func (n *Notifications) RemoveAll() {
+	if n == nil {
+		return
+	}
 	n.mu.Lock()
 	dbusIDs := make([]uint32, 0, len(n.byDBusID))
 	for dbusID := range n.byDBusID {

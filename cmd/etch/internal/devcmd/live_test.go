@@ -87,7 +87,7 @@ func main() {
 		view := ui.New(func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(320), ui.Px(200)).Bg(ui.Hex(0x%06x))
 		})
-		_ = etch.NewWindow(etch.WindowOptions{
+		_, _ = etch.NewWindow(etch.WindowOptions{
 			Title:   "LiveChild-" + tagLabel,
 			Width:   320,
 			Height:  200,
@@ -291,7 +291,7 @@ func main() {
 		view := ui.New(func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(320), ui.Px(200)).Bg(ui.Hex(0x%06x))
 		})
-		_ = etch.NewWindow(etch.WindowOptions{
+		_, _ = etch.NewWindow(etch.WindowOptions{
 			Title:   %q,
 			Width:   320,
 			Height:  200,

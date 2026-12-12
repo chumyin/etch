@@ -250,6 +250,21 @@ func TestFormattingEdgeCasesAndAllocs(t *testing.T) {
 	if got := FormatNumber("fr", 123456.5, NumberOptions{}); got != "123\u202f456,5" {
 		t.Errorf("FormatNumber(fr) = %q", got)
 	}
+	if got := FormatNumber("en", 12.7, NumberOptions{MaxFractionDigits: 0, HasMaxFractionDigits: true}); got != "13" {
+		t.Errorf("FormatNumber(HasMaxFractionDigits=true, 0) = %q, want 13", got)
+	}
+	if got := FormatNumber("en", 1600, NumberOptions{MaxFractionDigits: 0, HasMaxFractionDigits: true, Compact: true}); got != "2K" {
+		t.Errorf("FormatNumber(compact, HasMaxFractionDigits=true, 0) = %q, want 2K", got)
+	}
+	if got := FormatRelativeTime("en", math.NaN(), RelativeDay, RelativeTimeOptions{}); got != "NaN" {
+		t.Errorf("FormatRelativeTime(NaN) = %q, want NaN", got)
+	}
+	if got := FormatRelativeTime("en", math.Inf(1), RelativeDay, RelativeTimeOptions{}); got != "∞" {
+		t.Errorf("FormatRelativeTime(+Inf) = %q, want ∞", got)
+	}
+	if got := FormatRelativeTime("en", math.Inf(-1), RelativeDay, RelativeTimeOptions{}); got != "-∞" {
+		t.Errorf("FormatRelativeTime(-Inf) = %q, want -∞", got)
+	}
 
 	// Match with BCP-47 extensions.
 	if got := Match([]string{"zh-TW-u-ca-roc"}, []string{"en", "ja", "zh-Hans", "zh-Hant"}); got != "zh-Hant" {

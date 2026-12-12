@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/ekesti/etch/internal/os/appfile"
@@ -29,9 +30,9 @@ const windowStateFile = "window-state.json"
 // How long a window's state must stay unchanged to be captured.
 var windowStateDelay = 300 * time.Millisecond
 
-// windowStates are the states of the store, loaded on first use. Main
-// thread only.
+// windowStates are the states of the store, loaded on first use. Guarded by mu.
 var windowStates struct {
+	mu     sync.Mutex
 	loaded bool
 	byKey  map[string]WindowState
 	dirty  bool
@@ -41,35 +42,70 @@ var windowStates struct {
 	deferSave int
 }
 
+func beginDeferWindowStateSave() {
+	windowStates.mu.Lock()
+	windowStates.deferSave++
+	windowStates.mu.Unlock()
+}
+
+func endDeferWindowStateSave() {
+	windowStates.mu.Lock()
+	windowStates.deferSave--
+	windowStates.mu.Unlock()
+}
+
 func loadWindowStates() {
+	windowStates.mu.Lock()
 	if windowStates.loaded {
+		windowStates.mu.Unlock()
 		return
 	}
 	windowStates.loaded = true
+	windowStates.mu.Unlock()
+
 	states, err := App.windowStateStore().LoadWindowStates()
 	if err != nil || states == nil { // without states, windows get their options
 		states = map[string]WindowState{}
 	}
-	windowStates.byKey = states
+	windowStates.mu.Lock()
+	if !windowStates.cleared {
+		windowStates.byKey = states
+	} else if windowStates.byKey == nil {
+		windowStates.byKey = map[string]WindowState{}
+	}
+	windowStates.mu.Unlock()
 }
 
 // saveWindowStates saves the states if they changed. A save that fails
 // keeps them for the next one, at the latest when the app quits.
 func saveWindowStates() {
+	windowStates.mu.Lock()
 	if !windowStates.dirty {
+		windowStates.mu.Unlock()
 		return
 	}
-	windowStates.dirty = App.windowStateStore().SaveWindowStates(maps.Clone(windowStates.byKey)) != nil
+	snap := maps.Clone(windowStates.byKey)
+	windowStates.mu.Unlock()
+
+	err := App.windowStateStore().SaveWindowStates(snap)
+	windowStates.mu.Lock()
+	windowStates.dirty = err != nil
+	windowStates.mu.Unlock()
 }
 
 // clearWindowStates drops the states, in the store too, and keeps the
 // windows from capturing theirs again (App.ClearWindowStates). A save
-// that fails is tried again by the next one. Main thread only.
+// that fails is tried again by the next one.
 func clearWindowStates() error {
+	windowStates.mu.Lock()
 	windowStates.loaded, windowStates.cleared = true, true
 	windowStates.byKey = map[string]WindowState{}
+	windowStates.mu.Unlock()
+
 	err := App.windowStateStore().SaveWindowStates(map[string]WindowState{})
+	windowStates.mu.Lock()
 	windowStates.dirty = err != nil
+	windowStates.mu.Unlock()
 	return err
 }
 
@@ -134,7 +170,9 @@ func (f stateFile) SaveWindowStates(states map[string]WindowState) error {
 // display allows, and is centered.
 func restoreWindowState(key string, p *driver.WindowOptions) {
 	loadWindowStates()
+	windowStates.mu.Lock()
 	st, ok := windowStates.byKey[key]
+	windowStates.mu.Unlock()
 	if !ok || st.Width <= 0 || st.Height <= 0 {
 		return
 	}
@@ -208,12 +246,27 @@ func displayOf(r Rectangle, displays []driver.Display) (driver.Rect, bool) {
 // p. A window that starts maximized or full screen has not shown its normal
 // bounds yet, so they are the requested ones.
 func (w *Window) initState(p *driver.WindowOptions) {
-	if w.stateKey == "" || windowStates.cleared {
+	if w.stateKey == "" {
 		return
 	}
-	if _, ok := windowStates.byKey[w.stateKey]; !ok && (p.Maximized || p.FullScreen) {
-		windowStates.byKey[w.stateKey] = requestedState(p)
-		windowStates.dirty = true
+	windowStates.mu.Lock()
+	if windowStates.cleared {
+		windowStates.mu.Unlock()
+		return
+	}
+	_, ok := windowStates.byKey[w.stateKey]
+	windowStates.mu.Unlock()
+	if !ok && (p.Maximized || p.FullScreen) {
+		st := requestedState(p)
+		windowStates.mu.Lock()
+		if !windowStates.cleared {
+			if windowStates.byKey == nil {
+				windowStates.byKey = map[string]WindowState{}
+			}
+			windowStates.byKey[w.stateKey] = st
+			windowStates.dirty = true
+		}
+		windowStates.mu.Unlock()
 		return
 	}
 	w.captureState()
@@ -249,18 +302,38 @@ func (w *Window) stateChanged() {
 // captureState records the window's current state under its key.
 func (w *Window) captureState() {
 	n := w.native
-	if w.stateKey == "" || n == nil || windowStates.cleared {
+	if w.stateKey == "" || n == nil {
+		return
+	}
+	windowStates.mu.Lock()
+	cleared := windowStates.cleared
+	windowStates.mu.Unlock()
+	if cleared {
 		return
 	}
 	loadWindowStates()
-	st := captureWindowState(windowStates.byKey[w.stateKey], n)
+	windowStates.mu.Lock()
+	if windowStates.cleared {
+		windowStates.mu.Unlock()
+		return
+	}
+	prev, ok := windowStates.byKey[w.stateKey]
+	windowStates.mu.Unlock()
+	st := captureWindowState(prev, n)
 	if st.Width <= 0 || st.Height <= 0 {
 		return
 	}
-	if prev, ok := windowStates.byKey[w.stateKey]; !ok || prev != st {
-		windowStates.byKey[w.stateKey] = st
-		windowStates.dirty = true
+	windowStates.mu.Lock()
+	if !windowStates.cleared {
+		if cur, has := windowStates.byKey[w.stateKey]; !has || !ok || cur != st {
+			if windowStates.byKey == nil {
+				windowStates.byKey = map[string]WindowState{}
+			}
+			windowStates.byKey[w.stateKey] = st
+			windowStates.dirty = true
+		}
 	}
+	windowStates.mu.Unlock()
 }
 
 // captureWindowState takes the current state from n into st. A maximized,
@@ -294,7 +367,10 @@ func (w *Window) closeState() {
 		w.stateTimer = nil
 	}
 	w.captureState()
-	if windowStates.deferSave == 0 {
+	windowStates.mu.Lock()
+	deferred := windowStates.deferSave
+	windowStates.mu.Unlock()
+	if deferred == 0 {
 		saveWindowStates()
 	}
 }

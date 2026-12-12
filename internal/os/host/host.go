@@ -131,6 +131,10 @@ func IsURLScheme(s string) bool {
 
 // OnMainValue runs fn on the main thread and returns its result.
 func OnMainValue[T any](fn func() T) T {
+	if IsMainThread == nil || OnMain == nil {
+		var zero T
+		return zero
+	}
 	if IsMainThread() {
 		return fn()
 	}
@@ -139,17 +143,47 @@ func OnMainValue[T any](fn func() T) T {
 	return v
 }
 
+func backendStopping(b driver.Backend) bool {
+	if b == nil {
+		return false
+	}
+	sb, ok := b.(driver.StoppingBackend)
+	return ok && sb.Stopping()
+}
+
 // Await blocks until a value arrives on ch while pumping native events on the main thread.
 func Await[T any](ch <-chan T) T {
-	if !IsMainThread() {
-		return <-ch
+	v, _ := AwaitOK(ch)
+	return v
+}
+
+// AwaitOK blocks until a value arrives on ch while pumping native events on the
+// main thread. It returns (zero, false) if the event loop stops before ch delivers.
+func AwaitOK[T any](ch <-chan T) (T, bool) {
+	if IsMainThread == nil || !IsMainThread() {
+		return <-ch, true
 	}
-	b := Backend()
+	var b driver.Backend
+	if Backend != nil {
+		b = Backend()
+	}
 	for {
 		select {
 		case v := <-ch:
-			return v
+			return v, true
 		default:
+		}
+		if (Stopped != nil && Stopped()) || backendStopping(b) {
+			select {
+			case v := <-ch:
+				return v, true
+			default:
+				var zero T
+				return zero, false
+			}
+		}
+		if b == nil {
+			return <-ch, true
 		}
 		b.Step()
 	}
@@ -158,7 +192,11 @@ func Await[T any](ch <-chan T) T {
 // Deliver sends v on ch and wakes the main thread in case Await is waiting.
 func Deliver[T any](ch chan<- T, v T) {
 	ch <- v
-	Backend().Wake()
+	if Backend != nil {
+		if b := Backend(); b != nil {
+			b.Wake()
+		}
+	}
 }
 
 // Listeners is a goroutine-safe event listener list with cached non-once snapshots.

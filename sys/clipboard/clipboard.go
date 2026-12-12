@@ -48,6 +48,18 @@ var ErrChanged = driver.ErrClipboardChanged
 // after the owning application exits. Providers have still been materialized.
 var ErrPersistence = driver.ErrClipboardPersistence
 
+var errNotInitialized = errors.New("etch: clipboard requires package etch to be initialized")
+
+func needsApp(call string) {
+	if host.NeedsApp != nil {
+		host.NeedsApp(call)
+	}
+}
+
+func hostReady() bool {
+	return host.Backend != nil && host.OnMain != nil && host.IsMainThread != nil && host.Backend() != nil
+}
+
 func init() {
 	host.ClipboardFlush = Flush
 	host.ClipboardStop = func() { clipboardStopped = true }
@@ -85,7 +97,7 @@ var clipboardReleases []func()
 func clipboardBusy() bool { return clipboardStopped || clipboardOperations != 0 }
 
 func queueClipboardRelease(fn func()) {
-	if !host.PostMain(fn) {
+	if host.PostMain == nil || !host.PostMain(fn) {
 		// Native shutdown can end a nested operation before it unwinds.
 		// The loop can no longer deliver hooks, but their resources still
 		// need cleanup. Clipboard methods already reject stopped-loop work.
@@ -113,6 +125,10 @@ func withClipboardOperation(fn func()) {
 }
 
 func clipboardNativeValue[T any](fn func() T) T {
+	if !hostReady() {
+		var zero T
+		return zero
+	}
 	return host.OnMainValue(func() T {
 		var value T
 		if !clipboardProviding && !clipboardStopped {
@@ -123,6 +139,9 @@ func clipboardNativeValue[T any](fn func() T) T {
 }
 
 func clipboardOnMain(fn func() error) error {
+	if !hostReady() {
+		return errNotInitialized
+	}
 	err := host.ErrLoopStopped
 	host.OnMain(func() {
 		if clipboardStopped {
@@ -134,9 +153,9 @@ func clipboardOnMain(fn func() error) error {
 }
 
 func Write(data transfer.Data, options ...Options) error {
-	host.NeedsApp("clipboard.Write")
+	needsApp("clipboard.Write")
 	if len(options) > 1 {
-		panic("etch: clipboard.Write accepts at most one options value")
+		return errors.New("etch: clipboard.Write accepts at most one options value")
 	}
 	if slices.Contains(data.Formats(), driver.DragSessionFormat) {
 		return errors.New("etch: clipboard cannot contain a process-local drag session")
@@ -188,7 +207,7 @@ func Write(data transfer.Data, options ...Options) error {
 // any goroutine, or offer in a later drag. Ownership changes during a native
 // read return an error, rather than mixing contents from different owners.
 func Read(formats ...transfer.Format) (transfer.Data, error) {
-	host.NeedsApp("clipboard.Read")
+	needsApp("clipboard.Read")
 	var data transfer.Data
 	err := clipboardOnMain(func() error {
 		if clipboardProviding {
@@ -204,14 +223,14 @@ func Read(formats ...transfer.Format) (transfer.Data, error) {
 // Formats discovers portable format names without requesting provider data.
 // Use transfer.PreferredFormat to negotiate in receiver preference order.
 func Formats() []transfer.Format {
-	host.NeedsApp("clipboard.Formats")
+	needsApp("clipboard.Formats")
 	return clipboardNativeValue(func() []transfer.Format { return host.Backend().Clipboard().Formats() })
 }
 
 // ReadFormat copies one representation, coalescing text/file items as
 // Data.Read does. It returns transfer.ErrFormat when it is unavailable.
 func ReadFormat(format transfer.Format) ([]byte, error) {
-	host.NeedsApp("clipboard.ReadFormat")
+	needsApp("clipboard.ReadFormat")
 	d, err := Read(format)
 	if err != nil {
 		return nil, err
@@ -222,7 +241,7 @@ func ReadFormat(format transfer.Format) ([]byte, error) {
 // ReadFiles returns local paths from the clipboard's file/URI list.
 // Remote URLs are ignored. No file is opened, created, moved or deleted.
 func ReadFiles() ([]string, error) {
-	host.NeedsApp("clipboard.ReadFiles")
+	needsApp("clipboard.ReadFiles")
 	d, err := Read(transfer.FileList, transfer.URIList)
 	if err != nil {
 		return nil, err
@@ -232,7 +251,7 @@ func ReadFiles() ([]string, error) {
 
 // WriteFiles copies absolute paths to the clipboard as native file URLs/lists.
 func WriteFiles(paths ...string) error {
-	host.NeedsApp("clipboard.WriteFiles")
+	needsApp("clipboard.WriteFiles")
 	d, err := transfer.FileData(paths...)
 	if err != nil {
 		return err
@@ -248,7 +267,7 @@ func WriteFiles(paths ...string) error {
 // ErrPersistence after materializing providers. Window closure needs
 // no flush.
 func Flush() error {
-	host.NeedsApp("clipboard.Flush")
+	needsApp("clipboard.Flush")
 	return clipboardOnMain(func() error {
 		if clipboardProviding {
 			return ErrReentrant
@@ -261,38 +280,38 @@ func Flush() error {
 // On Windows it converts CRLF line endings to LF. Read(transfer.Text)
 // preserves the original bytes of a registered text/plain representation.
 func ReadText() string {
-	host.NeedsApp("clipboard.ReadText")
+	needsApp("clipboard.ReadText")
 	return clipboardNativeValue(func() string { return host.Backend().Clipboard().ReadText() })
 }
 
 // WriteText puts plain text on the clipboard.
 func WriteText(text string) error {
-	host.NeedsApp("clipboard.WriteText")
+	needsApp("clipboard.WriteText")
 	return Write(transfer.TextData(text))
 }
 
 // ReadHTML returns the HTML on the clipboard.
 func ReadHTML() string {
-	host.NeedsApp("clipboard.ReadHTML")
+	needsApp("clipboard.ReadHTML")
 	return clipboardNativeValue(func() string { return host.Backend().Clipboard().ReadHTML() })
 }
 
 // WriteHTML puts HTML on the clipboard. To also supply a plain-text fallback
 // alongside HTML, use Write with both transfer.HTML and transfer.Text items.
 func WriteHTML(markup string) error {
-	host.NeedsApp("clipboard.WriteHTML")
+	needsApp("clipboard.WriteHTML")
 	return Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.HTML, []byte(markup)))))
 }
 
 // ReadImage returns the image on the clipboard as PNG, or nil.
 func ReadImage() []byte {
-	host.NeedsApp("clipboard.ReadImage")
+	needsApp("clipboard.ReadImage")
 	return clipboardNativeValue(func() []byte { return host.Backend().Clipboard().ReadImage() })
 }
 
 // WriteImage puts a PNG image on the clipboard.
 func WriteImage(data []byte) error {
-	host.NeedsApp("clipboard.WriteImage")
+	needsApp("clipboard.WriteImage")
 	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
 		return err
 	}
@@ -301,7 +320,10 @@ func WriteImage(data []byte) error {
 
 // Clear empties the clipboard.
 func Clear() {
-	host.NeedsApp("clipboard.Clear")
+	needsApp("clipboard.Clear")
+	if !hostReady() {
+		return
+	}
 	host.OnMain(func() {
 		if !clipboardProviding && !clipboardStopped {
 			withClipboardOperation(func() { host.Backend().Clipboard().Clear() })

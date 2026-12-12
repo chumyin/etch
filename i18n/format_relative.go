@@ -127,11 +127,17 @@ var (
 // positive = future). When Auto is true, values -1, 0, +1 return natural words
 // such as "yesterday", "today", "last week", "now", etc.
 func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit, opts RelativeTimeOptions) string {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		panic("etch/i18n: FormatRelativeTime value must be finite")
+	if math.IsNaN(value) {
+		return "NaN"
+	}
+	if math.IsInf(value, 1) {
+		return "∞"
+	}
+	if math.IsInf(value, -1) {
+		return "-∞"
 	}
 	if unit > RelativeYear {
-		panic("etch/i18n: unknown RelativeTimeUnit")
+		return ""
 	}
 	kind := dateKindFor(locale)
 	if opts.Auto && value >= -1.001 && value <= 1.001 {

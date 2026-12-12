@@ -89,6 +89,7 @@ type Host struct {
 	winMetrics            map[uint32]proto.WindowMetrics
 	winDropFmts           map[uint32][]byte
 	childRenderers        map[uint32]*childRendState
+	activeShouldClose     map[uint32]bool
 	childPkt              proto.FramePacket
 	childPlan             gpu.RDGPlan
 	childPix              []byte
@@ -180,8 +181,11 @@ type Host struct {
 	diffBoxes        []DiffBox
 	diffShownUntil   time.Time
 
-	postMu sync.Mutex
-	postQ  []func()
+	postMu          sync.Mutex
+	postQ           []func()
+	postWake        chan struct{}
+	syncWaitDepth   atomic.Int32
+	activeModalRPCs atomic.Int32
 
 	// Headless main-thread pump when cfg.Backend == nil.
 	headlessMainGID atomic.Uint64
@@ -204,6 +208,40 @@ type clientConn struct {
 	closed        atomic.Bool
 	reusedStartup atomic.Bool
 	hadFrame      atomic.Bool
+
+	winMu sync.Mutex
+	wins  map[uint32]bool
+}
+
+func (c *clientConn) ownsWin(id uint32) bool {
+	if c == nil || id == 0 {
+		return false
+	}
+	c.winMu.Lock()
+	ok := c.wins[id]
+	c.winMu.Unlock()
+	return ok
+}
+
+func (c *clientConn) claimWin(id uint32) {
+	if c == nil || id == 0 {
+		return
+	}
+	c.winMu.Lock()
+	if c.wins == nil {
+		c.wins = make(map[uint32]bool, 4)
+	}
+	c.wins[id] = true
+	c.winMu.Unlock()
+}
+
+func (c *clientConn) releaseWin(id uint32) {
+	if c == nil || id == 0 {
+		return
+	}
+	c.winMu.Lock()
+	delete(c.wins, id)
+	c.winMu.Unlock()
 }
 
 // New constructs and binds a persistent Scene Host listener, SHM ring, and optional ctl server.
@@ -249,11 +287,13 @@ func New(cfg Config) (*Host, error) {
 		runDone:      make(chan struct{}),
 		snapMax:      cfg.MaxSnapFrames,
 		snapMaxBytes: cfg.MaxSnapBytes,
-		pendingSync:  make(map[uint64]chan proto.SyncReply),
-		wins:           make(map[uint32]driver.Window),
-		winMetrics:     make(map[uint32]proto.WindowMetrics),
-		childRenderers: make(map[uint32]*childRendState),
-		nextWinID:      1,
+		pendingSync:       make(map[uint64]chan proto.SyncReply),
+		wins:              make(map[uint32]driver.Window),
+		winMetrics:        make(map[uint32]proto.WindowMetrics),
+		childRenderers:    make(map[uint32]*childRendState),
+		activeShouldClose: make(map[uint32]bool),
+		postWake:          make(chan struct{}, 1),
+		nextWinID:         1,
 		scrubMaxItem: -1,
 		scrubMaxSpan: -1,
 		res: gpu.Resources{
@@ -1100,6 +1140,40 @@ func (h *Host) recentHostTimings(limit int) []ctl.HostFrameTiming {
 	return out
 }
 
+func (h *Host) isReloadTransition() bool {
+	if h == nil {
+		return false
+	}
+	if h.hotPatching.Load() {
+		return true
+	}
+	h.statusMu.Lock()
+	building := h.statusState == "building"
+	h.statusMu.Unlock()
+	return building
+}
+
+func (h *Host) teardownPrimaryWindowOnMain() {
+	if h.mount != nil {
+		h.mount.OnParentClosed()
+	}
+	if h.renderer != nil {
+		h.renderer.Destroy()
+		h.renderer = nil
+	}
+	h.lastW = 0
+	h.lastH = 0
+	h.lastScale = 0
+	h.firstSent = false
+	h.lastOverlayDesc = gpu.ExternalTextureDesc{}
+	h.lastCompAppItems = 0
+	h.lastCompOverlayID = 0
+	h.lastRenderedComposite = false
+	if h.hasAppFrame.Load() {
+		h.needReset.Store(true)
+	}
+}
+
 func (h *Host) postMain(fn func()) {
 	if h == nil || fn == nil {
 		return
@@ -1107,6 +1181,12 @@ func (h *Host) postMain(fn func()) {
 	h.postMu.Lock()
 	h.postQ = append(h.postQ, fn)
 	h.postMu.Unlock()
+	if h.postWake != nil {
+		select {
+		case h.postWake <- struct{}{}:
+		default:
+		}
+	}
 	if h.cfg.Backend == nil {
 		select {
 		case h.headlessWake <- struct{}{}:
@@ -1211,7 +1291,6 @@ func (h *Host) MenuItemClicked(id int) {
 	if c := h.activeClient(); c != nil {
 		_ = c.sendJSON(proto.MsgMenuClick, proto.MenuClickMsg{ItemID: id})
 	}
-	h.forwardAppEvent(proto.AppEventMsg{Kind: "menu_item_clicked", Int: id})
 }
 func (h *Host) ThemeChanged() {
 	var ae proto.AppEventMsg
@@ -1219,8 +1298,12 @@ func (h *Host) ThemeChanged() {
 	if h.cfg.Backend != nil {
 		dark := h.cfg.Backend.Theme().IsDark()
 		prefs := h.cfg.Backend.Theme().Preferences()
+		uiFont := h.cfg.Backend.Theme().UIFont()
+		fr := h.cfg.Backend.Theme().FontRendering()
 		ae.Dark = &dark
 		ae.Prefs = &prefs
+		ae.UIFont = &uiFont
+		ae.FontRendering = &fr
 	}
 	h.forwardAppEvent(ae)
 }

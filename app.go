@@ -83,6 +83,10 @@ func (a *Application) Run() error {
 		Name:             a.Name(),
 		ActivationPolicy: activationPolicyString(),
 	}); err != nil {
+		a.mu.Lock()
+		a.running = false
+		a.mu.Unlock()
+		loop.shutdown()
 		return err
 	}
 	a.initialized.Store(true)
@@ -200,13 +204,13 @@ func (a *Application) forceStop() {
 // without emitting quit events or asking windows.
 func (a *Application) Exit(code int) {
 	onMain(func() {
-		windowStates.deferSave++
+		beginDeferWindowStateSave()
 		withWindowsSnapshot(func(list []*Window) {
 			for _, w := range list {
 				w.destroy()
 			}
 		})
-		windowStates.deferSave--
+		endDeferWindowStateSave()
 		saveWindowStates()
 		backendExiting()
 	})
@@ -235,7 +239,7 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 		return false
 	}
 	aborted := false
-	windowStates.deferSave++
+	beginDeferWindowStateSave()
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if a.sessionEnding || a.stopping || a.ended {
@@ -247,7 +251,7 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 			}
 		}
 	})
-	windowStates.deferSave--
+	endDeferWindowStateSave()
 	saveWindowStates()
 	if a.sessionEnding || a.stopping || a.ended {
 		return false
@@ -289,7 +293,7 @@ func (a *Application) endSession() {
 	a.quitting = true // the windows closing below do not quit
 	a.stopping = true // a Quit from a listener only asks the loop to stop
 	fire1(&a.onBeforeQuit, &QuitEvent{SessionEnding: true})
-	windowStates.deferSave++
+	beginDeferWindowStateSave()
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if w.native != nil {
@@ -298,7 +302,7 @@ func (a *Application) endSession() {
 			}
 		}
 	})
-	windowStates.deferSave--
+	endDeferWindowStateSave()
 	saveWindowStates()
 	fire1(&a.onWillQuit, &QuitEvent{SessionEnding: true})
 	if host.ClipboardFlush != nil {
@@ -375,8 +379,13 @@ func (a *Application) handleReady() {
 }
 
 // waitReady blocks a goroutine other than the main one until the
-// application is ready.
-func (a *Application) waitReady() { <-a.readyCh }
+// application is ready, or returns early if the event loop shuts down first.
+func (a *Application) waitReady() {
+	select {
+	case <-a.readyCh:
+	case <-loop.done():
+	}
+}
 
 // Name returns the application name. It defaults to the bundle name of a
 // packaged app, else to the executable name.

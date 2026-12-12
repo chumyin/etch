@@ -2,6 +2,8 @@ package etch
 
 import (
 	"sync"
+
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // mainLoop is a FIFO of functions waiting to run on the main thread. The
@@ -13,6 +15,7 @@ type mainLoop struct {
 	n        int
 	signaled bool
 	closed   bool
+	closedCh chan struct{}
 	signalFn func() // nil uses backend().Signal()
 }
 
@@ -112,6 +115,19 @@ func (l *mainLoop) stopped() bool {
 	return l.closed
 }
 
+// done returns a channel that is closed once the loop has shut down.
+func (l *mainLoop) done() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closedCh == nil {
+		l.closedCh = make(chan struct{})
+		if l.closed {
+			close(l.closedCh)
+		}
+	}
+	return l.closedCh
+}
+
 // shutdown runs whatever is still queued and rejects later posts. The
 // queue is closed in the same critical section that finds it empty, so no
 // post is accepted without running.
@@ -120,9 +136,13 @@ func (l *mainLoop) shutdown() {
 		l.drain()
 		l.mu.Lock()
 		if l.n == 0 {
+			alreadyClosed := l.closed
 			l.closed = true
 			l.buf = nil
 			l.head = 0
+			if !alreadyClosed && l.closedCh != nil {
+				close(l.closedCh)
+			}
 			l.mu.Unlock()
 			return
 		}
@@ -184,13 +204,24 @@ func await[T any](ch <-chan T) T {
 	if !isMainThread() {
 		return <-ch
 	}
+	b := backend()
+	sb, _ := b.(driver.StoppingBackend)
 	for {
 		select {
 		case v := <-ch:
 			return v
 		default:
 		}
-		backend().Step()
+		if loop.stopped() || (sb != nil && sb.Stopping()) {
+			select {
+			case v := <-ch:
+				return v
+			default:
+				var zero T
+				return zero
+			}
+		}
+		b.Step()
 	}
 }
 

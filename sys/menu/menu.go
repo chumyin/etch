@@ -344,6 +344,9 @@ func NewMenu(items []*MenuItem) *Menu {
 	m := &Menu{}
 	menuMu.Lock()
 	for _, it := range items {
+		if it == nil {
+			continue
+		}
 		m.items = append(m.items, prepareItem(it, m))
 	}
 	menuMu.Unlock()
@@ -352,6 +355,9 @@ func NewMenu(items []*MenuItem) *Menu {
 
 // Items returns the items of the menu.
 func (m *Menu) Items() []*MenuItem {
+	if m == nil {
+		return nil
+	}
 	menuMu.Lock()
 	defer menuMu.Unlock()
 	return append([]*MenuItem(nil), m.items...)
@@ -359,16 +365,29 @@ func (m *Menu) Items() []*MenuItem {
 
 // Append adds items at the end of the menu.
 func (m *Menu) Append(items ...*MenuItem) {
+	if m == nil {
+		return
+	}
 	menuMu.Lock()
+	added := false
 	for _, it := range items {
+		if it == nil {
+			continue
+		}
 		m.items = append(m.items, prepareItem(it, m))
+		added = true
 	}
 	menuMu.Unlock()
-	m.refresh()
+	if added {
+		m.refresh()
+	}
 }
 
 // Insert adds item at position pos.
 func (m *Menu) Insert(pos int, item *MenuItem) {
+	if m == nil || item == nil {
+		return
+	}
 	menuMu.Lock()
 	pos = min(max(pos, 0), len(m.items))
 	m.items = append(m.items[:pos], append([]*MenuItem{prepareItem(item, m)}, m.items[pos:]...)...)
@@ -378,6 +397,9 @@ func (m *Menu) Insert(pos int, item *MenuItem) {
 
 // Remove removes the items with these IDs from the menu and its submenus.
 func (m *Menu) Remove(ids ...string) {
+	if m == nil {
+		return
+	}
 	menuMu.Lock()
 	m.remove(ids)
 	menuMu.Unlock()
@@ -402,6 +424,9 @@ func (m *Menu) refresh() {
 
 // ItemByID finds an item by ID in the menu and its submenus.
 func (m *Menu) ItemByID(id string) *MenuItem {
+	if m == nil {
+		return nil
+	}
 	menuMu.Lock()
 	defer menuMu.Unlock()
 	return m.itemByID(id)
@@ -424,6 +449,9 @@ func (m *Menu) itemByID(id string) *MenuItem {
 // Popup shows the menu as a context menu at the mouse position over win.
 // It returns once the menu is closed.
 func (m *Menu) Popup(win *etch.Window) {
+	if m == nil {
+		return
+	}
 	host.NeedsApp("Menu.Popup")
 	m.popup(win, nil, false)
 }
@@ -431,13 +459,22 @@ func (m *Menu) Popup(win *etch.Window) {
 // PopupAt shows the menu as a context menu at a position relative to the
 // top-left corner of win's page area.
 func (m *Menu) PopupAt(win *etch.Window, x, y int) {
+	if m == nil {
+		return
+	}
 	host.NeedsApp("Menu.PopupAt")
 	m.popup(win, &driver.Point{X: x, Y: y}, false)
 }
 
 // popup shows the menu at pos, laid out right to left when rtl is set.
 func (m *Menu) popup(win *etch.Window, pos *driver.Point, rtl bool) {
+	if m == nil {
+		return
+	}
 	snap := m.snapshot()
+	if snap == nil {
+		return
+	}
 	snap.RightToLeft = rtl
 	host.OnMain(func() {
 		host.Backend().PopupMenu(snap, host.WindowNative(win), pos)
@@ -522,8 +559,28 @@ func (it *MenuItem) IsChecked() bool { return it.get(func() bool { return it.Che
 // SetLabel changes the label of the item.
 func (it *MenuItem) SetLabel(label string) { it.update(func() { it.Label = label }) }
 
+// GetLabel returns the item's label safely under the menu lock.
+func (it *MenuItem) GetLabel() string {
+	if it == nil {
+		return ""
+	}
+	menuMu.Lock()
+	defer menuMu.Unlock()
+	return it.Label
+}
+
 // SetBadge changes the badge of the item, empty to remove it.
 func (it *MenuItem) SetBadge(badge string) { it.update(func() { it.Badge = badge }) }
+
+// GetBadge returns the item's badge safely under the menu lock.
+func (it *MenuItem) GetBadge() string {
+	if it == nil {
+		return ""
+	}
+	menuMu.Lock()
+	defer menuMu.Unlock()
+	return it.Badge
+}
 
 // SetBadgeAlign changes where the badge sits in the menu's badge column:
 // BadgeAlignLeft, BadgeAlignCenter or BadgeAlignRight (the default).
@@ -554,6 +611,16 @@ func (it *MenuItem) SetAccelerator(acc string) { it.update(func() { it.Accelerat
 
 // SetSubtitle changes the second line of the item; "" removes it.
 func (it *MenuItem) SetSubtitle(subtitle string) { it.update(func() { it.Subtitle = subtitle }) }
+
+// GetSubtitle returns the item's subtitle safely under the menu lock.
+func (it *MenuItem) GetSubtitle() string {
+	if it == nil {
+		return ""
+	}
+	menuMu.Lock()
+	defer menuMu.Unlock()
+	return it.Subtitle
+}
 
 // SetIcon replaces the image beside the label; nil removes it.
 func (it *MenuItem) SetIcon(icon *MenuIcon) { it.update(func() { it.Icon = icon }) }
@@ -665,6 +732,9 @@ func prepareItem(it *MenuItem, parent *Menu) *MenuItem {
 	if it.Submenu != nil {
 		sub := &Menu{}
 		for _, child := range it.Submenu {
+			if child == nil {
+				continue
+			}
 			sub.items = append(sub.items, prepareItem(child, sub))
 		}
 		it.sub = sub

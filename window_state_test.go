@@ -303,7 +303,11 @@ func TestClearWindowStatesOnQuit(t *testing.T) {
 func clearWindowStatesOnQuit(dir string) {
 	host.AppPath = func(string) (string, error) { return dir, nil }
 	App.WhenReady(func() {
-		w := NewWindow(WindowOptions{StateKey: "main", Position: &Point{X: 10, Y: 20}, Width: 500, Height: 400})
+		w, err := NewWindow(WindowOptions{StateKey: "main", Position: &Point{X: 10, Y: 20}, Width: 500, Height: 400})
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
 		w.closeState()
 		if _, err := os.Stat(filepath.Join(dir, windowStateFile)); err != nil {
 			fmt.Println("not saved:", err)

@@ -392,11 +392,18 @@ func TestDevHostLiveIPCProxies(t *testing.T) {
 		t.Fatal("expected auto/inline flags true")
 	}
 	predCh := make(chan string, 1)
-	sp.Predict("hello", 5, func(s string) { predCh <- s })
+	predOnMain := make(chan bool, 1)
+	sp.Predict("hello", 5, func(s string) {
+		predOnMain <- cli.IsMainThread()
+		predCh <- s
+	})
 	select {
 	case got := <-predCh:
 		if got != " world" {
 			t.Fatalf("unexpected Predict result: %q", got)
+		}
+		if !<-predOnMain {
+			t.Fatal("expected Predict callback to run on client main thread")
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Predict timed out")

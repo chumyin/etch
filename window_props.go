@@ -516,19 +516,34 @@ func (w *Window) SetVisibleOnAllWorkspaces(v bool) {
 // button (Linux, Windows), from a PNG image; nil restores the application
 // icon. macOS windows show no icon of their own.
 func (w *Window) SetIcon(png []byte) error {
-	var err error
-	w.do(func(n driver.Window) { err = n.SetIcon(png) })
+	if w == nil || w.IsDestroyed() {
+		return ErrWindowClosed
+	}
+	err := ErrLoopStopped
+	onMain(func() {
+		w.settleShow()
+		if w.native == nil {
+			err = ErrWindowClosed
+			return
+		}
+		err = w.native.SetIcon(png)
+	})
 	return err
 }
 
 func setWindowThumbBar(win any, buttons []driver.ThumbButton, onClick func(int)) error {
 	w, ok := win.(*Window)
-	if !ok || w == nil {
-		return errDestroyed
+	if !ok || w == nil || w.IsDestroyed() {
+		return ErrWindowClosed
 	}
-	var err error
-	w.do(func(n driver.Window) {
-		tb, ok := n.(driver.ThumbBarWindow)
+	err := ErrLoopStopped
+	onMain(func() {
+		w.settleShow()
+		if w.native == nil {
+			err = ErrWindowClosed
+			return
+		}
+		tb, ok := w.native.(driver.ThumbBarWindow)
 		if !ok {
 			err = driver.ErrUnsupported
 			return
@@ -563,7 +578,7 @@ func (w *Window) NativeHandle() uintptr { return get(w, driver.Window.Handle) }
 // Capture returns a PNG screenshot of the window's rendered UI content.
 func (w *Window) Capture() ([]byte, error) {
 	if w.IsDestroyed() {
-		return nil, errDestroyed
+		return nil, ErrWindowClosed
 	}
 	if !w.content {
 		return nil, errNoContent
@@ -572,6 +587,6 @@ func (w *Window) Capture() ([]byte, error) {
 }
 
 var (
-	errDestroyed = errors.New("etch: window has been destroyed")
+	errDestroyed = ErrWindowClosed
 	errNoContent = errors.New("etch: the window has no Content")
 )

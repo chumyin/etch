@@ -174,6 +174,7 @@ type rawCandidate struct {
 }
 
 type predictReq struct {
+	b        *Backend
 	text     string
 	caretU16 int
 	offs     []offset
@@ -187,6 +188,18 @@ var (
 	predictPending = map[int]predictReq{}
 	predictEarly   = map[int][]rawCandidate{}
 )
+
+func deliverPredict(b *Backend, cb func(string), res string) {
+	if cb == nil {
+		return
+	}
+	if b != nil && b.h != nil && b.running.Load() && !b.IsMainThread() {
+		if b.h.Post(func() { cb(res) }) {
+			return
+		}
+	}
+	cb(res)
+}
 
 func initPredictBlock() {
 	predictOnce.Do(func() {
@@ -210,20 +223,20 @@ func initPredictBlock() {
 			}
 			predictMu.Unlock()
 			if ok {
-				req.cb(pickPrediction(req, cands))
+				deliverPredict(req.b, req.cb, pickPrediction(req, cands))
 			}
 		})
 	})
 }
 
 // Predict requests inline text prediction candidates asynchronously at byte
-// offset at of text and invokes cb with the predicted suffix, or "".
+// offset at of text and invokes cb on the main thread with the predicted suffix, or "".
 func (s darwinSpelling) Predict(text string, at int, cb func(string)) {
 	if cb == nil {
 		return
 	}
 	if text == "" || at < 0 || at > len(text) {
-		cb("")
+		deliverPredict(s.b, cb, "")
 		return
 	}
 	if s.b != nil && s.b.running.Load() && !s.b.IsMainThread() {
@@ -249,7 +262,7 @@ func (s darwinSpelling) predictNow(text string, at int, cb func(string)) {
 		initPredictBlock()
 		offs := utf16Offsets(text)
 		caretU16 := unitAt(offs, at)
-		req = predictReq{text: text, caretU16: caretU16, offs: offs, cb: cb}
+		req = predictReq{b: s.b, text: text, caretU16: caretU16, offs: offs, cb: cb}
 		opts := send(class("NSDictionary"), "dictionaryWithObject:forKey:", uintptr(nsBool(true)), uintptr(key))
 		seq := sendInt(spellChecker(), "requestCandidatesForSelectedRange:inString:types:options:inSpellDocumentWithTag:completionHandler:",
 			uintptr(caretU16), 0, uintptr(nsString(text)), uintptr(nsTextCheckingTypeCorrection), uintptr(opts), 0, uintptr(predictBlk))

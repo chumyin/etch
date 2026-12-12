@@ -312,22 +312,27 @@ type HelloAck struct {
 	GPUCaps     gpu.Caps           `json:"gpu_caps"`
 	SHMPath     string             `json:"shm_path,omitempty"`
 	SHMSlotSize int                `json:"shm_slot_size,omitempty"`
-	HostMonoNS  int64              `json:"host_mono_ns,omitempty"`
-	Spelling    bool               `json:"spelling,omitempty"`
+	HostMonoNS    int64                `json:"host_mono_ns,omitempty"`
+	Spelling      bool                 `json:"spelling,omitempty"`
+	UIFont        string               `json:"ui_font,omitempty"`
+	FontRendering driver.FontRendering `json:"font_rendering,omitempty"`
+	Capabilities  driver.Capability    `json:"capabilities,omitempty"`
 }
 
 // AppEventMsg forwards host driver.AppHandler lifecycle and desktop events to Process B.
 type AppEventMsg struct {
-	Kind     string               `json:"kind"`
-	Bool     bool                 `json:"bool,omitempty"`
-	Int      int                  `json:"int,omitempty"`
-	Text     string               `json:"text,omitempty"`
-	Strings  []string             `json:"strings,omitempty"`
-	Network  driver.NetworkStatus `json:"network,omitempty"`
-	Dark     *bool                `json:"dark,omitempty"`
-	Prefs    *driver.Preferences  `json:"prefs,omitempty"`
-	Displays []driver.Display     `json:"displays,omitempty"`
-	Scale    float64              `json:"scale,omitempty"`
+	Kind          string                `json:"kind"`
+	Bool          bool                  `json:"bool,omitempty"`
+	Int           int                   `json:"int,omitempty"`
+	Text          string                `json:"text,omitempty"`
+	Strings       []string              `json:"strings,omitempty"`
+	Network       driver.NetworkStatus  `json:"network,omitempty"`
+	Dark          *bool                 `json:"dark,omitempty"`
+	Prefs         *driver.Preferences   `json:"prefs,omitempty"`
+	UIFont        *string               `json:"ui_font,omitempty"`
+	FontRendering *driver.FontRendering `json:"font_rendering,omitempty"`
+	Displays      []driver.Display      `json:"displays,omitempty"`
+	Scale         float64               `json:"scale,omitempty"`
 }
 
 // HostRPCReq forwards Process B Clipboard/Dialogs/Shell/App/Theme/Definition/Spelling calls to Process A.
