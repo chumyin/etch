@@ -2,30 +2,44 @@
 
 package linux
 
-import "github.com/ekesti/etch/internal/gpu/vulkan"
+import (
+	"github.com/ekesti/etch/internal/gpu/vulkan"
+	"github.com/ekesti/etch/internal/os/driver"
+)
 
 // VulkanHandles returns Etch's shared VkInstance, VkPhysicalDevice, VkDevice,
 // graphics VkQueue, and queue family index for native Vulkan/DMA-BUF interop.
-func VulkanHandles() (instance, physicalDevice, device, queue uintptr, queueFamily uint32, ok bool) {
+func VulkanHandles() (VulkanContext, bool) {
 	dev, err := vulkan.SharedDevice()
 	if err != nil || dev == nil {
-		return 0, 0, 0, 0, 0, false
+		return VulkanContext{}, false
 	}
-	return dev.VkInstance(), dev.VkPhysicalDevice(), dev.VkDevice(), dev.VkQueue(), dev.QueueFamilyIndex(), true
+	return VulkanContext{
+		Instance:       dev.VkInstance(),
+		PhysicalDevice: dev.VkPhysicalDevice(),
+		Device:         dev.VkDevice(),
+		Queue:          dev.VkQueue(),
+		QueueFamily:    dev.QueueFamilyIndex(),
+	}, true
 }
 
-// LockVulkanQueue acquires Etch's VkQueue mutex around external queue submits.
-func LockVulkanQueue() {
-	if dev, err := vulkan.SharedDevice(); err == nil && dev != nil {
-		dev.LockQueue()
+// WithVulkanQueue runs fn while holding Etch's shared VkQueue mutex around
+// external queue submissions.
+func WithVulkanQueue(fn func()) error {
+	if fn == nil {
+		return nil
 	}
-}
-
-// UnlockVulkanQueue releases Etch's VkQueue mutex after external queue submits.
-func UnlockVulkanQueue() {
-	if dev, err := vulkan.SharedDevice(); err == nil && dev != nil {
-		dev.UnlockQueue()
+	dev, err := vulkan.SharedDevice()
+	if err != nil {
+		return err
 	}
+	if dev == nil {
+		return driver.ErrUnsupported
+	}
+	dev.LockQueue()
+	defer dev.UnlockQueue()
+	fn()
+	return nil
 }
 
 // SupportsDMABuf reports whether Vulkan external_memory_fd and external_memory_dma_buf

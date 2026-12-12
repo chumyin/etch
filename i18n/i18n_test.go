@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/internal/os/host"
 	syslocale "github.com/ekesti/etch/sys/locale"
 )
 
@@ -58,13 +59,15 @@ func TestNormalizeBaseDirectionAutonymAndMatch(t *testing.T) {
 }
 
 func TestTextLazyAndPseudo(t *testing.T) {
-	syslocale.SetLanguages("en", "ja", "zh-Hans")
-	if err := syslocale.SetDevOverride(""); err != nil {
+	if err := syslocale.SetLanguages("en", "ja", "zh-Hans"); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.LocaleSetDevOverride(""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = syslocale.SetDevOverride("")
-		syslocale.SetLanguages("en")
+		_ = host.LocaleSetDevOverride("")
+		_ = syslocale.SetLanguages("en")
 	})
 
 	msg := Dynamic(func(loc string) string {
@@ -87,11 +90,11 @@ func TestTextLazyAndPseudo(t *testing.T) {
 		t.Fatalf("unexpected pseudo Text outputs: xa=%q xb=%q", msg.In("en-XA"), msg.In("ar-XB"))
 	}
 
-	_ = syslocale.SetDevOverride("ja")
+	_ = host.LocaleSetDevOverride("ja")
 	if got := msg.String(); got != "設定" {
 		t.Fatalf("msg.String() = %q, want 設定", got)
 	}
-	_ = syslocale.SetDevOverride("en-XA")
+	_ = host.LocaleSetDevOverride("en-XA")
 	if got := T("Hello"); !strings.HasPrefix(got, "[") {
 		t.Fatalf("T(\"Hello\") under en-XA = %q", got)
 	}
@@ -151,6 +154,12 @@ func TestFormatNumberDateAndRelativeTime(t *testing.T) {
 	}
 	if got := FormatDate("en", tm, DateOptions{Date: StyleMedium, Time: StyleShort}); got != "Jan 5, 2026, 3:04 PM" {
 		t.Errorf("en Medium/Short = %q", got)
+	}
+	if got := FormatDate("en", tm, DateOptions{Time: StyleShort, HourCycle: 24}); got != "15:04" {
+		t.Errorf("en 24h override = %q, want 15:04", got)
+	}
+	if got := FormatDate("de", tm, DateOptions{Time: StyleShort, HourCycle: 12}); got != "3:04 PM" {
+		t.Errorf("de 12h override = %q, want 3:04 PM", got)
 	}
 
 	if got := FormatRelativeTime("en", -1, RelativeDay, RelativeTimeOptions{Auto: true}); got != "yesterday" {

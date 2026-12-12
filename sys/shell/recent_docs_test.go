@@ -197,3 +197,32 @@ func TestRecentDocumentsFileThatCannotBeReadIsNotReplaced(t *testing.T) {
 		t.Errorf("the file after a clear = %q (%v), want an empty list", got, err)
 	}
 }
+
+func TestRecentDocsWithoutHostAppPath(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("HOME", cfg)
+	origAppPath := host.AppPath
+	host.AppPath = nil
+	recentDocs.Lock()
+	recentDocs.loaded, recentDocs.paths = false, nil
+	recentDocs.Unlock()
+	t.Cleanup(func() {
+		host.AppPath = origAppPath
+		recentDocs.Lock()
+		recentDocs.loaded, recentDocs.paths = false, nil
+		recentDocs.Unlock()
+	})
+
+	p, err := recentFile()
+	if err != nil {
+		t.Fatalf("recentFile without host.AppPath: %v", err)
+	}
+	if filepath.Base(p) != "recent-documents.json" {
+		t.Fatalf("recentFile = %q, want recent-documents.json", p)
+	}
+	// Must not panic when sys/paths was never imported.
+	if docs := RecentDocuments(); len(docs) != 0 {
+		t.Fatalf("RecentDocuments = %v, want empty", docs)
+	}
+}

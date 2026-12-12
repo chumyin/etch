@@ -2,16 +2,17 @@
 
 package linux
 
+import "github.com/ekesti/etch/internal/os/driver"
+
 // VulkanHandles returns false on non-Linux platforms.
-func VulkanHandles() (instance, physicalDevice, device, queue uintptr, queueFamily uint32, ok bool) {
-	return 0, 0, 0, 0, 0, false
+func VulkanHandles() (VulkanContext, bool) {
+	return VulkanContext{}, false
 }
 
-// LockVulkanQueue is a no-op on non-Linux platforms.
-func LockVulkanQueue() {}
-
-// UnlockVulkanQueue is a no-op on non-Linux platforms.
-func UnlockVulkanQueue() {}
+// WithVulkanQueue returns etch.ErrUnsupported on non-Linux platforms.
+func WithVulkanQueue(fn func()) error {
+	return driver.ErrUnsupported
+}
 
 // SupportsDMABuf returns false on non-Linux platforms.
 func SupportsDMABuf() bool { return false }

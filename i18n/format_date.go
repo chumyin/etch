@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	syslocale "github.com/ekesti/etch/sys/locale"
 )
 
 // DateStyle picks a standard localized date or time length.
@@ -23,6 +25,10 @@ type DateOptions struct {
 	Date     DateStyle
 	Time     DateStyle
 	Skeleton string
+	// HourCycle overrides the clock cycle (12 or 24). Zero uses
+	// sys/locale.CurrentRegion().HourCycle when set, falling back to the
+	// locale's built-in convention.
+	HourCycle int
 }
 
 type localeKind uint8
@@ -85,18 +91,24 @@ var dateLocales = [kindCount]dateLocale{
 		weekdaysShort: [7]string{"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"},
 		monthsShort:   [12]string{"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"},
 		monthsLong:    [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
+		am:            "AM",
+		pm:            "PM",
 	},
 	kindFr: {
 		weekdaysLong:  [7]string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"},
 		weekdaysShort: [7]string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."},
 		monthsShort:   [12]string{"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."},
 		monthsLong:    [12]string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"},
+		am:            "AM",
+		pm:            "PM",
 	},
 	kindEs: {
 		weekdaysLong:  [7]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"},
 		weekdaysShort: [7]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"},
 		monthsShort:   [12]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"},
 		monthsLong:    [12]string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"},
+		am:            "AM",
+		pm:            "PM",
 	},
 }
 
@@ -154,6 +166,16 @@ func classifyCanonicalKind(locale string) (localeKind, bool) {
 	return kindEn, false
 }
 
+func resolveHourCycle(opts DateOptions) int {
+	if opts.HourCycle == 12 || opts.HourCycle == 24 {
+		return opts.HourCycle
+	}
+	if hc := syslocale.CurrentRegion().HourCycle; hc == 12 || hc == 24 {
+		return hc
+	}
+	return 0
+}
+
 // FormatDate formats t in a deterministic localized representation using opts.
 func FormatDate(locale string, t time.Time, opts DateOptions) string {
 	kind := dateKindFor(locale)
@@ -166,7 +188,11 @@ func FormatDate(locale string, t time.Time, opts DateOptions) string {
 			return d.weekdaysShort[t.Weekday()]
 		}
 		var raw [64]byte
-		b := appendDateSkeleton(raw[:0], kind, d, t, opts.Skeleton)
+		hc := 0
+		if opts.Skeleton == "jm" {
+			hc = resolveHourCycle(opts)
+		}
+		b := appendDateSkeleton(raw[:0], kind, d, t, opts.Skeleton, hc)
 		return string(b)
 	}
 	var raw [64]byte
@@ -181,18 +207,18 @@ func FormatDate(locale string, t time.Time, opts DateOptions) string {
 		} else {
 			b = append(b, ", "...)
 		}
-		b = appendTimeStyle(b, kind, d, t, opts.Time)
+		b = appendTimeStyle(b, kind, d, t, opts.Time, resolveHourCycle(opts))
 	case hasDate:
 		b = appendDateStyle(b, kind, d, t, opts.Date)
 	case hasTime:
-		b = appendTimeStyle(b, kind, d, t, opts.Time)
+		b = appendTimeStyle(b, kind, d, t, opts.Time, resolveHourCycle(opts))
 	default:
 		b = appendDateStyle(b, kind, d, t, StyleMedium)
 	}
 	return string(b)
 }
 
-func appendDateSkeleton(b []byte, kind localeKind, d *dateLocale, t time.Time, skeleton string) []byte {
+func appendDateSkeleton(b []byte, kind localeKind, d *dateLocale, t time.Time, skeleton string, hourCycle int) []byte {
 	yr := t.Year()
 	mo := int(t.Month())
 	day := t.Day()
@@ -202,7 +228,7 @@ func appendDateSkeleton(b []byte, kind localeKind, d *dateLocale, t time.Time, s
 	case "Hm":
 		return appendHHMM(b, t.Hour(), t.Minute())
 	case "jm":
-		return appendTimeStyle(b, kind, d, t, StyleShort)
+		return appendTimeStyle(b, kind, d, t, StyleShort, hourCycle)
 	case "EEEE":
 		return append(b, d.weekdaysLong[wd]...)
 	case "E":
@@ -487,37 +513,36 @@ func appendDateStyle(b []byte, kind localeKind, d *dateLocale, t time.Time, styl
 	return b
 }
 
-func appendTimeStyle(b []byte, kind localeKind, d *dateLocale, t time.Time, style DateStyle) []byte {
+func appendTimeStyle(b []byte, kind localeKind, d *dateLocale, t time.Time, style DateStyle, hourCycle int) []byte {
 	if style == StyleNone {
 		return b
 	}
 	h, m, s := t.Hour(), t.Minute(), t.Second()
+	use12 := hourCycle == 12 || (hourCycle == 0 && (kind == kindEn || kind == kindKo))
+	if !use12 {
+		if kind == kindJa {
+			b = appendInt(b, h)
+			b = append(b, ':')
+			b = appendTwo(b, m)
+		} else {
+			b = appendHHMM(b, h, m)
+		}
+		if style >= StyleMedium {
+			b = append(b, ':')
+			b = appendTwo(b, s)
+		}
+		return b
+	}
+	ampm := d.am
+	if h >= 12 {
+		ampm = d.pm
+	}
+	h12 := h % 12
+	if h12 == 0 {
+		h12 = 12
+	}
 	switch kind {
-	case kindJa:
-		b = appendInt(b, h)
-		b = append(b, ':')
-		b = appendTwo(b, m)
-		if style >= StyleMedium {
-			b = append(b, ':')
-			b = appendTwo(b, s)
-		}
-		return b
-	case kindZhHans, kindZhHant, kindDe, kindFr, kindEs:
-		b = appendHHMM(b, h, m)
-		if style >= StyleMedium {
-			b = append(b, ':')
-			b = appendTwo(b, s)
-		}
-		return b
 	case kindKo:
-		ampm := d.am
-		if h >= 12 {
-			ampm = d.pm
-		}
-		h12 := h % 12
-		if h12 == 0 {
-			h12 = 12
-		}
 		b = append(b, ampm...)
 		b = append(b, ' ')
 		b = appendInt(b, h12)
@@ -528,15 +553,17 @@ func appendTimeStyle(b []byte, kind localeKind, d *dateLocale, t time.Time, styl
 			b = appendTwo(b, s)
 		}
 		return b
+	case kindJa, kindZhHans, kindZhHant:
+		b = append(b, ampm...)
+		b = appendInt(b, h12)
+		b = append(b, ':')
+		b = appendTwo(b, m)
+		if style >= StyleMedium {
+			b = append(b, ':')
+			b = appendTwo(b, s)
+		}
+		return b
 	default:
-		ampm := d.am
-		if h >= 12 {
-			ampm = d.pm
-		}
-		h12 := h % 12
-		if h12 == 0 {
-			h12 = 12
-		}
 		b = appendInt(b, h12)
 		b = append(b, ':')
 		b = appendTwo(b, m)

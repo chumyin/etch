@@ -133,3 +133,49 @@ func TestSpellingWithProvider(t *testing.T) {
 		t.Fatalf("unexpected prediction: %q", pred)
 	}
 }
+
+func TestSpellingDispatchesToMainThreadAndChecksNeedsApp(t *testing.T) {
+	fs := &fakeSpelling{
+		learned:    map[string]bool{},
+		auto:       true,
+		inline:     true,
+		prediction: "!",
+	}
+	withBackend(t, &fakeSpellingBackend{sp: fs})
+
+	prevNeedsApp := host.NeedsApp
+	prevIsMain := host.IsMainThread
+	prevOnMain := host.OnMain
+	t.Cleanup(func() {
+		host.NeedsApp = prevNeedsApp
+		host.IsMainThread = prevIsMain
+		host.OnMain = prevOnMain
+	})
+
+	var needsCalls []string
+	var mainDispatches int
+	host.NeedsApp = func(call string) { needsCalls = append(needsCalls, call) }
+	host.IsMainThread = func() bool { return false }
+	host.OnMain = func(fn func()) {
+		mainDispatches++
+		fn()
+	}
+
+	_ = Available()
+	_ = Check("teh cat", true)
+	_ = Guesses("teh cat", 0, 3)
+	_ = Correction("teh cat", 0, 3)
+	LearnWord("teh")
+	_ = HasLearnedWord("teh")
+	UnlearnWord("teh")
+	_ = CorrectsAutomatically()
+	_ = PredictsInline()
+	Predict("hi", 2, func(string) {})
+
+	if len(needsCalls) != 10 {
+		t.Fatalf("NeedsApp called %d times (%v), want 10", len(needsCalls), needsCalls)
+	}
+	if mainDispatches != 10 {
+		t.Fatalf("OnMain called %d times, want 10", mainDispatches)
+	}
+}

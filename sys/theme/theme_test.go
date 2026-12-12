@@ -105,20 +105,20 @@ func TestThemeWindowButtons(t *testing.T) {
 	defer host.OnMain(func() { fb.StartButtons, fb.EndButtons = nil, nil })
 	host.OnMain(func() { fb.StartButtons, fb.EndButtons = []string{"close"}, []string{"minimize", "maximize"} })
 	b := WindowButtons()
-	if !slices.Equal(b.Start, []string{"close"}) || !slices.Equal(b.End, []string{"minimize", "maximize"}) {
+	if !slices.Equal(b.Start, []WindowButton{WindowButtonClose}) || !slices.Equal(b.End, []WindowButton{WindowButtonMinimize, WindowButtonMaximize}) {
 		t.Errorf("WindowButtons = %+v, want the backend's layout", b)
 	}
-	if b.Empty() || !b.Has("close") || !b.Has("maximize") {
+	if b.Empty() || !b.Has(WindowButtonClose) || !b.Has(WindowButtonMaximize) {
 		t.Errorf("Empty, Has of %+v", b)
 	}
 	host.OnMain(func() { fb.StartButtons, fb.EndButtons = nil, nil })
-	if b := WindowButtons(); !b.Empty() || b.Has("close") {
+	if b := WindowButtons(); !b.Empty() || b.Has(WindowButtonClose) {
 		t.Errorf("WindowButtons with none = %+v, want empty", b)
 	}
-	if b := defaultWindowButtons("windows"); !slices.Equal(b.End, []string{"minimize", "maximize", "close"}) || len(b.Start) != 0 {
+	if b := defaultWindowButtons("windows"); !slices.Equal(b.End, []WindowButton{WindowButtonMinimize, WindowButtonMaximize, WindowButtonClose}) || len(b.Start) != 0 {
 		t.Errorf("defaultWindowButtons(windows) = %+v", b)
 	}
-	if b := defaultWindowButtons("darwin"); !slices.Equal(b.Start, []string{"close", "minimize", "maximize"}) {
+	if b := defaultWindowButtons("darwin"); !slices.Equal(b.Start, []WindowButton{WindowButtonClose, WindowButtonMinimize, WindowButtonMaximize}) {
 		t.Errorf("defaultWindowButtons(darwin) = %+v", b)
 	}
 }

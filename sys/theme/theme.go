@@ -160,19 +160,40 @@ func (t *module) apply() {
 	}
 }
 
+// WindowButton identifies a standard window control button in a title bar.
+type WindowButton string
+
+// Standard window control buttons.
+const (
+	WindowButtonClose    WindowButton = "close"
+	WindowButtonMinimize WindowButton = "minimize"
+	WindowButtonMaximize WindowButton = "maximize"
+)
+
 // ButtonLayout describes the window controls the desktop puts in title bars.
 type ButtonLayout struct {
-	Start, End []string
+	Start, End []WindowButton
 }
 
-// Has reports whether the desktop puts button ("minimize", "maximize", or
-// "close") in title bars.
-func (b ButtonLayout) Has(button string) bool {
+// Has reports whether the desktop puts button (WindowButtonMinimize,
+// WindowButtonMaximize, or WindowButtonClose) in title bars.
+func (b ButtonLayout) Has(button WindowButton) bool {
 	return slices.Contains(b.Start, button) || slices.Contains(b.End, button)
 }
 
 // Empty reports whether the desktop puts no buttons in title bars.
 func (b ButtonLayout) Empty() bool { return len(b.Start) == 0 && len(b.End) == 0 }
+
+func toWindowButtons(raw []string) []WindowButton {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]WindowButton, len(raw))
+	for i, s := range raw {
+		out[i] = WindowButton(s)
+	}
+	return out
+}
 
 // WindowButtons returns the window controls the desktop's title bars have.
 func WindowButtons() ButtonLayout {
@@ -180,7 +201,7 @@ func WindowButtons() ButtonLayout {
 	if wb, ok := host.Backend().(driver.WindowButtonsBackend); ok {
 		return host.OnMainValue(func() ButtonLayout {
 			start, end := wb.WindowButtons()
-			return ButtonLayout{Start: start, End: end}
+			return ButtonLayout{Start: toWindowButtons(start), End: toWindowButtons(end)}
 		})
 	}
 	return defaultWindowButtons(runtime.GOOS)
@@ -188,9 +209,9 @@ func WindowButtons() ButtonLayout {
 
 func defaultWindowButtons(goos string) ButtonLayout {
 	if goos == "darwin" {
-		return ButtonLayout{Start: []string{"close", "minimize", "maximize"}}
+		return ButtonLayout{Start: []WindowButton{WindowButtonClose, WindowButtonMinimize, WindowButtonMaximize}}
 	}
-	return ButtonLayout{End: []string{"minimize", "maximize", "close"}}
+	return ButtonLayout{End: []WindowButton{WindowButtonMinimize, WindowButtonMaximize, WindowButtonClose}}
 }
 
 // OnUpdated is called when the effective appearance or desktop preferences

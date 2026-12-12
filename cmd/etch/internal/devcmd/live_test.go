@@ -23,7 +23,7 @@ func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	b.WriteString("module liveapp\n\n")
+	b.WriteString("module github.com/ekesti/etch/liveapp\n\n")
 	for _, line := range strings.Split(string(rootMod), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "module ") {
 			continue
@@ -63,6 +63,7 @@ import (
 	"path/filepath"
 
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -70,7 +71,7 @@ const tagLabel = %q
 
 func main() {
 	stateVal := tagLabel
-	_ = etch.OnReload("live-key", func() ([]byte, error) {
+	_ = devparam.OnReload("live-key", func() ([]byte, error) {
 		return json.Marshal("saved-from-" + stateVal)
 	}, func(raw []byte) error {
 		var s string
@@ -265,12 +266,13 @@ import (
 	"path/filepath"
 
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/ui"
 )
 
 func main() {
 	stateVal := "fresh"
-	_ = etch.OnReload("live-counter", func() ([]byte, error) {
+	_ = devparam.OnReload("live-counter", func() ([]byte, error) {
 		return json.Marshal("saved-from-" + stateVal)
 	}, func(raw []byte) error {
 		var s string

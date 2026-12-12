@@ -93,7 +93,7 @@ func renderScreen(c *ui.Ctx) {
 	}
 	_ = tagged{X: -8}
 	customWidget(c, "Hello", 240, 12.5, 600, 150*time.Millisecond, len(buildConst) > 0)
-	_ = etch.IsDev()
+	_ = etch.Version
 }
 
 func main() {}
@@ -203,7 +203,7 @@ func TestTier0OverlayInstrumentBuildAndDiff(t *testing.T) {
 		{name: "shift_literal_edit", old: `_ = 1 << 3`, new: `_ = 1 << 4`},
 		{name: "untyped_const_add_edit", old: `_ = 2 + 3`, new: `_ = 2 + 4`},
 		{name: "kind_mismatch", old: `"Hello", 240`, new: `123, 240`},
-		{name: "structural_stmt", old: `_ = etch.IsDev()`, new: `_ = etch.IsDev(); _ = c`},
+		{name: "structural_stmt", old: `_ = etch.Version`, new: `_ = etch.Version; _ = c`},
 		{name: "syntax_error", old: `func main() {}`, new: `func main( {}`},
 	}
 	for _, bc := range badCases {

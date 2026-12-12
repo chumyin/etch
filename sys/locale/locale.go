@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/text/language"
 
+	"github.com/ekesti/etch/internal/localeutil"
 	"github.com/ekesti/etch/internal/os/appfile"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
@@ -86,8 +87,8 @@ func init() {
 	host.LocaleLanguages = Languages
 	host.LocaleChosen = ChosenLocale
 	host.LocalePreferred = PreferredLanguages
-	host.LocaleSetDevOverride = SetDevOverride
-	host.LocaleDevOverride = DevOverride
+	host.LocaleSetDevOverride = setDevOverride
+	host.LocaleDevOverride = devOverride
 }
 
 // PreferredLanguages returns the languages the user reads, most preferred
@@ -103,13 +104,13 @@ func PreferredLanguages() []string {
 // SetLanguages sets the languages the app is written in, its own
 // language first, which the app falls back to: e.g. "en", "de",
 // "zh-Hans". Locale picks among them; by default the only language is
-// English ("en"). It panics on a tag that names no language.
-func SetLanguages(tags ...string) {
+// English ("en"). It returns an error on a tag that names no language.
+func SetLanguages(tags ...string) error {
 	out := make([]string, 0, len(tags))
 	for _, t := range tags {
-		n := normalizeLocale(t)
+		n := localeutil.Normalize(t)
 		if n == "" {
-			panic("etch: SetLanguages: " + strings.TrimSpace(t) + " is not a language tag")
+			return fmt.Errorf("etch: SetLanguages: %q is not a language tag", strings.TrimSpace(t))
 		}
 		out = append(out, n)
 	}
@@ -123,6 +124,7 @@ func SetLanguages(tags ...string) {
 	if host.PostMain != nil {
 		host.PostMain(func() { updateLocale(true) })
 	}
+	return nil
 }
 
 // Languages returns the languages the app is written in, its own first
@@ -158,15 +160,15 @@ func Locale() string {
 // and elsewhere in a file in paths.UserData. The ETCH_LOCALE environment
 // variable overrides the language for one run without saving it.
 //
-// The pseudo locales en-XA and ar-XB are always shown. SetLocale panics
-// on a tag that names no language. It is safe from any goroutine; calls
+// The pseudo locales en-XA and ar-XB are always shown. SetLocale returns an
+// error on a tag that names no language. It is safe from any goroutine; calls
 // made before the main thread gets to them show the last tag only. While
 // ETCH_LOCALE is set, calls made before the app is ready change nothing.
-func SetLocale(tag string) {
+func SetLocale(tag string) error {
 	normalized := ""
 	if strings.TrimSpace(tag) != "" {
-		if normalized = normalizeLocale(tag); normalized == "" {
-			panic("etch: SetLocale: " + strings.TrimSpace(tag) + " is not a language tag")
+		if normalized = localeutil.Normalize(tag); normalized == "" {
+			return fmt.Errorf("etch: SetLocale: %q is not a language tag", strings.TrimSpace(tag))
 		}
 	}
 	locales.mu.Lock()
@@ -191,11 +193,14 @@ func SetLocale(tag string) {
 		}
 		updateLocale(true)
 	}
-	if host.IsMainThread() {
+	if host.IsMainThread != nil && host.IsMainThread() {
 		apply()
-	} else {
+	} else if host.PostMain != nil {
 		host.PostMain(apply)
+	} else {
+		apply()
 	}
+	return nil
 }
 
 func isReady() bool {
@@ -277,13 +282,13 @@ func IsRTL() bool {
 	return isRTLLocale(Locale())
 }
 
-// SetDevOverride sets or clears a transient developer locale override (e.g.
+// setDevOverride sets or clears a transient developer locale override (e.g.
 // "ja", "zh-Hans", "en-XA", "ar-XB", or "" to clear). Unlike SetLocale, it is
-// never saved to disk or system defaults.
-func SetDevOverride(tag string) error {
+// never saved to disk or system defaults. Exposed internally via host.LocaleSetDevOverride.
+func setDevOverride(tag string) error {
 	normalized := ""
 	if strings.TrimSpace(tag) != "" {
-		if normalized = normalizeLocale(tag); normalized == "" {
+		if normalized = localeutil.Normalize(tag); normalized == "" {
 			return fmt.Errorf("etch/sys/locale: invalid locale tag %q", tag)
 		}
 	}
@@ -316,8 +321,8 @@ func SetDevOverride(tag string) error {
 	return nil
 }
 
-// DevOverride returns the active transient developer locale override, or "".
-func DevOverride() string {
+// devOverride returns the active transient developer locale override, or "".
+func devOverride() string {
 	locales.mu.Lock()
 	defer locales.mu.Unlock()
 	return locales.devOverride
@@ -645,82 +650,23 @@ func regionCode(tag string) string {
 }
 
 func parseLocaleTag(s string) (language.Tag, bool) {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexAny(s, ".@"); i >= 0 {
-		s = s[:i]
-	}
-	switch strings.ToLower(s) {
-	case "", "c", "posix":
-		return language.Und, false
-	}
-	tag, err := language.Parse(s)
-	if err != nil || tag == language.Und {
-		return language.Und, false
-	}
-	if _, conf := tag.Base(); conf == language.No {
-		return language.Und, false
-	}
-	return tag, true
+	return localeutil.ParseTag(s)
 }
 
 func normalizeLocale(s string) string {
-	tag, ok := parseLocaleTag(s)
-	if !ok {
-		return ""
-	}
-	return tag.String()
+	return localeutil.Normalize(s)
 }
 
 func isPseudoLocale(tag string) bool {
-	return strings.EqualFold(tag, "en-XA") || strings.EqualFold(tag, "ar-XB")
+	return localeutil.IsPseudo(tag)
 }
 
 func isRTLLocale(tag string) bool {
-	if strings.EqualFold(tag, "ar-XB") {
-		return true
-	}
-	t, ok := parseLocaleTag(tag)
-	if !ok {
-		return false
-	}
-	if s, conf := t.Script(); conf == language.Exact {
-		return s.String() == "Arab" || s.String() == "Hebr" || s.String() == "Syrc" || s.String() == "Thaa"
-	}
-	base, _ := t.Base()
-	switch base.String() {
-	case "ar", "he", "fa", "ur", "ps", "sd", "ug", "yi", "ckb", "dv":
-		return true
-	}
-	return false
+	return localeutil.IsRTL(tag)
 }
 
 func matchLocale(want, supported []string) string {
-	if len(want) == 0 || len(supported) == 0 {
-		return ""
-	}
-	var supTags []language.Tag
-	supIdx := make([]int, 0, len(supported))
-	for i, s := range supported {
-		if t, ok := parseLocaleTag(s); ok {
-			supTags = append(supTags, t)
-			supIdx = append(supIdx, i)
-		}
-	}
-	if len(supTags) == 0 {
-		return ""
-	}
-	matcher := language.NewMatcher(supTags)
-	for _, w := range want {
-		wt, ok := parseLocaleTag(w)
-		if !ok {
-			continue
-		}
-		_, idx, conf := matcher.Match(wt)
-		if conf != language.No {
-			return supported[supIdx[idx]]
-		}
-	}
-	return ""
+	return localeutil.Match(want, supported)
 }
 
 func defaultFirstWeekday(locale string) time.Weekday {

@@ -25,6 +25,44 @@ type Content struct {
 // Valid reports whether c references an attachable UI root.
 func (c Content) Valid() bool { return c.attach != nil }
 
+// contentWindow adapts *Window to content.WindowHost without exposing
+// duplicate MinSize/MaxSize setters on the public Window type.
+type contentWindow struct{ *Window }
+
+func (w contentWindow) MinSize(width, height int) { w.SetMinimumSize(width, height) }
+func (w contentWindow) MaxSize(width, height int) { w.SetMaximumSize(width, height) }
+
+var _ content.WindowHost = contentWindow{}
+
+// popupMenuForSurface presents a sys/menu.Menu over the window owning surf
+// without smuggling *driver.Menu through any.
+func popupMenuForSurface(surf any, menu any, x, y float64, dispatch func(func())) bool {
+	ds, ok := surf.(driver.Surface)
+	if !ok || ds == nil || host.PreparePopupMenu == nil {
+		return false
+	}
+	var target *Window
+	var popup func(*driver.Menu, float64, float64, func(int))
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if c := w.conn.Load(); c != nil && c.Surface == ds && c.PopupMenu != nil {
+				target = w
+				popup = c.PopupMenu
+				break
+			}
+		}
+	})
+	if popup == nil {
+		return false
+	}
+	snap, chosen := host.PreparePopupMenu(menu, target, dispatch)
+	if snap == nil {
+		return false
+	}
+	popup(snap, x, y, chosen)
+	return true
+}
+
 // attachContent connects the window's Content to its surface. Main thread
 // only.
 func (w *Window) attachContent(ct Content) {
@@ -55,7 +93,7 @@ func (w *Window) attachContent(ct Content) {
 	conn := &content.Conn{
 		Surface: s,
 		Host:    s,
-		Window:  w,
+		Window:  contentWindow{w},
 		Env: content.Env{
 			Dark:              themeIsDark(),
 			Preferences:       prefs,
@@ -152,9 +190,9 @@ func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) cont
 		parent = p.w
 	}
 	a := spec.Anchor
-	var material string
+	var material Vibrancy
 	if spec.Material {
-		material = "menu"
+		material = VibrancyMenu
 	}
 	f := NewFlyout(FlyoutOptions{
 		Parent: parent,

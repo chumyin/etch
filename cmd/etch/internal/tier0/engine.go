@@ -103,11 +103,11 @@ func (e *Engine) prepareOverlayWork(ctx context.Context) (overlayJSONPath string
 		return "", 0, err
 	}
 
-	mainPkgs, exportMap, etchDeps, err := e.loadPackageGraph(ctx)
+	mainPkgs, exportMap, etchDeps, etchDir, err := e.loadPackageGraph(ctx)
 	if err != nil {
 		return "", 0, err
 	}
-	if _, usesEtch := etchDeps[etchImportPath]; !usesEtch {
+	if _, usesEtch := etchDeps[etchImportPath]; !usesEtch || etchDir == "" {
 		return "", 0, nil
 	}
 
@@ -126,6 +126,22 @@ func (e *Engine) prepareOverlayWork(ctx context.Context) (overlayJSONPath string
 			return "", 0, ierr
 		}
 		totalSlots += slotsAdded
+	}
+
+	if len(replaceMap) > 0 {
+		const bridgeSrc = `package etch
+
+import __devparam "github.com/ekesti/etch/internal/devhost/devparam"
+
+func EtchTier0Param[T __devparam.DevParamScalar](id uint32, def T) T {
+	return __devparam.DevParam(id, def)
+}
+`
+		bridgeOut := filepath.Join(e.overlayDir, "zz_etch_tier0_devparam.go")
+		if werr := os.WriteFile(bridgeOut, []byte(bridgeSrc), 0o600); werr != nil {
+			return "", 0, werr
+		}
+		replaceMap[filepath.Clean(filepath.Join(etchDir, "zz_etch_tier0_devparam.go"))] = bridgeOut
 	}
 
 	overlayPath := filepath.Join(e.overlayDir, "overlay.json")
@@ -287,7 +303,7 @@ func (e *Engine) instrumentPackage(
 	return totalSlots, nil
 }
 
-func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[string]string, map[string]struct{}, error) {
+func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[string]string, map[string]struct{}, string, error) {
 	args := []string{"list", "-export", "-deps", "-json"}
 	if e.tags != "" {
 		args = append(args, "-tags", e.tags)
@@ -298,17 +314,18 @@ func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[str
 	cmd.Dir = e.workDir
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("go list -export stdout pipe: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("go list -export stdout pipe: %w", err)
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, fmt.Errorf("go list -export start: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("go list -export start: %w", err)
 	}
 
 	var mainPkgs []listedPackage
 	exportMap := make(map[string]string, 64)
 	etchDeps := make(map[string]struct{})
+	var etchDir string
 	dec := json.NewDecoder(stdoutPipe)
 	var decodeErr error
 	for dec.More() {
@@ -322,6 +339,7 @@ func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[str
 			exportMap[lp.ImportPath] = lp.Export
 		}
 		if lp.ImportPath == etchImportPath {
+			etchDir = lp.Dir
 			etchDeps[etchImportPath] = struct{}{}
 			for _, dep := range lp.Deps {
 				etchDeps[dep] = struct{}{}
@@ -334,13 +352,13 @@ func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[str
 
 	waitErr := cmd.Wait()
 	if waitErr != nil {
-		return nil, nil, nil, fmt.Errorf("go list -export: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+		return nil, nil, nil, "", fmt.Errorf("go list -export: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
 	}
 	if decodeErr != nil {
-		return nil, nil, nil, decodeErr
+		return nil, nil, nil, "", decodeErr
 	}
 
-	return mainPkgs, exportMap, etchDeps, nil
+	return mainPkgs, exportMap, etchDeps, etchDir, nil
 }
 
 // DiffFiles analyzes changedGoFiles against the active instrumented AST snapshots.

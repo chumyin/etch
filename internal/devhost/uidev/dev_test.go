@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/internal/devhost/uidev"
 	"github.com/ekesti/etch/ui"
 )
@@ -91,8 +91,8 @@ func TestDevTokensAndHotPatch(t *testing.T) {
 }
 
 func TestPersistAndSchemaMismatchIsolation(t *testing.T) {
-	etch.ClearReloadState()
-	t.Cleanup(etch.ClearReloadState)
+	devparam.ClearReloadState()
+	t.Cleanup(devparam.ClearReloadState)
 
 	type goodSchema struct {
 		Route string `json:"route"`
@@ -129,8 +129,8 @@ func TestPersistAndSchemaMismatchIsolation(t *testing.T) {
 }
 
 func TestUseStateLazySubSceneAndUnmountCleanup(t *testing.T) {
-	etch.ClearReloadState()
-	t.Cleanup(etch.ClearReloadState)
+	devparam.ClearReloadState()
+	t.Cleanup(devparam.ClearReloadState)
 
 	tmp := t.TempDir()
 	stateFile := writeDevStateJSON(t, tmp, map[string]any{

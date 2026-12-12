@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/ui"
 )
@@ -33,15 +33,15 @@ func (s *devStateSlot[T]) Dispose() {
 	}
 }
 
-// Persist binds s to etch.OnReload under "ui.state."+key so its JSON-encoded
+// Persist binds s to devparam.OnReload under "ui.state."+key so its JSON-encoded
 // value survives dev reloads. Unmarshaling errors during reload (for example after
 // schema edits) are safely ignored so s keeps its initial value.
-// Outside dev mode (etch.IsDev() == false), Persist is a zero-cost no-op.
+// Outside dev mode (devparam.IsDev() == false), Persist is a zero-cost no-op.
 func Persist[T any](key string, s *ui.State[T]) func() {
-	if !etch.IsDev() || s == nil || strings.TrimSpace(key) == "" {
+	if !devparam.IsDev() || s == nil || strings.TrimSpace(key) == "" {
 		return noopFn
 	}
-	return etch.OnReload("ui.state."+key,
+	return devparam.OnReload("ui.state."+key,
 		func() ([]byte, error) {
 			return json.Marshal(s.Peek())
 		},
@@ -58,10 +58,10 @@ func Persist[T any](key string, s *ui.State[T]) func() {
 
 // UseState creates a scope-pinned ui.State[T] via ui.Use(c, ...) whose JSON value is
 // preserved across dev reloads under key and automatically unregistered when the
-// scope unmounts. Outside dev mode (etch.IsDev() == false), it lowers directly to
+// scope unmounts. Outside dev mode (devparam.IsDev() == false), it lowers directly to
 // ui.Use(c, func() *ui.State[T] { return ui.NewState(initial) }) with zero wrapper overhead.
 func UseState[T any](c *ui.Ctx, key string, initial T) *ui.State[T] {
-	if !etch.IsDev() || strings.TrimSpace(key) == "" {
+	if !devparam.IsDev() || strings.TrimSpace(key) == "" {
 		return ui.Use(c, func() *ui.State[T] { return ui.NewState(initial) })
 	}
 	slot := ui.Use(c, func() *devStateSlot[T] {
@@ -88,10 +88,10 @@ var (
 )
 
 // Color registers a named ui.Color state token for zero-rebuild dev hot-patching
-// via `etch ctl token` or `--watch-tokens`. Outside dev mode (etch.IsDev() == false),
+// via `etch ctl token` or `--watch-tokens`. Outside dev mode (devparam.IsDev() == false),
 // it is a no-op returning an empty func.
 func Color(name string, s *ui.State[ui.Color]) func() {
-	if !etch.IsDev() || s == nil || strings.TrimSpace(name) == "" {
+	if !devparam.IsDev() || s == nil || strings.TrimSpace(name) == "" {
 		return func() {}
 	}
 	tokenMu.Lock()
@@ -125,10 +125,10 @@ func Color(name string, s *ui.State[ui.Color]) func() {
 }
 
 // Float registers a named float32 state token for zero-rebuild dev hot-patching
-// via `etch ctl token` or `--watch-tokens`. Outside dev mode (etch.IsDev() == false),
+// via `etch ctl token` or `--watch-tokens`. Outside dev mode (devparam.IsDev() == false),
 // it is a no-op returning an empty func.
 func Float(name string, s *ui.State[float32]) func() {
-	if !etch.IsDev() || s == nil || strings.TrimSpace(name) == "" {
+	if !devparam.IsDev() || s == nil || strings.TrimSpace(name) == "" {
 		return func() {}
 	}
 	tokenMu.Lock()

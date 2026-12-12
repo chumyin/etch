@@ -253,19 +253,11 @@ func (w *Window) SetMinimumSize(width, height int) {
 	w.do(func(n driver.Window) { n.SetMinimumSize(driver.Size{Width: width, Height: height}) })
 }
 
-// MinSize implements content.WindowHost.
-func (w *Window) MinSize(width, height int) { w.SetMinimumSize(width, height) }
-
 // SetMaximumSize limits how large the window can be resized; 0 means no
 // limit.
 func (w *Window) SetMaximumSize(width, height int) {
 	w.do(func(n driver.Window) { n.SetMaximumSize(driver.Size{Width: width, Height: height}) })
 }
-
-// MaxSize implements content.WindowHost.
-func (w *Window) MaxSize(width, height int) { w.SetMaximumSize(width, height) }
-
-var _ content.WindowHost = (*Window)(nil)
 
 // SetResizable sets whether the user can resize the window.
 func (w *Window) SetResizable(v bool) { w.do(func(n driver.Window) { n.SetResizable(v) }) }
@@ -377,15 +369,15 @@ func (w *Window) SetInputRegion(rects []Rectangle) {
 	})
 }
 
-// SetActiveAppearance keeps the window drawn as active, the key window of
-// the app in front, while it is not (macOS): its controls and material keep
-// their active look, as the clear Liquid Glass (VibrancyGlassClear) stays
-// clear in a panel floating over another app, which never is active and
-// whose glass the system would frost. It uses AppKit's private
-// _setForceMainAppearance:, which a later macOS may drop: the window then
-// looks as any other, but for its NSVisualEffectView material. Apps for
-// the Mac App Store should not call it.
-func (w *Window) SetActiveAppearance(v bool) {
+func setWindowActiveAppearance(win any, v bool) {
+	w, ok := win.(*Window)
+	if !ok || w == nil {
+		return
+	}
+	w.setActiveAppearance(v)
+}
+
+func (w *Window) setActiveAppearance(v bool) {
 	w.do(func(n driver.Window) {
 		n.SetActiveAppearance(v)
 		w.keepActive = v
@@ -393,17 +385,28 @@ func (w *Window) SetActiveAppearance(v bool) {
 	})
 }
 
+// WindowButtonsTheme selects the light or dark style for system window control
+// buttons on windows with a hidden title bar (Windows, Linux).
+type WindowButtonsTheme string
+
+// Window button themes.
+const (
+	ButtonsThemeSystem WindowButtonsTheme = "system"
+	ButtonsThemeLight  WindowButtonsTheme = "light"
+	ButtonsThemeDark   WindowButtonsTheme = "dark"
+)
+
 // SetWindowButtonsTheme draws the window controls of a window with a
 // hidden title bar (TitleBarStyle) for a light or a dark background,
-// whatever the app's appearance: "dark" draws light glyphs, "light"
-// dark ones, and "system" follows the app's appearance again
-// (sys/theme.SetSource). Windows only: the traffic lights of macOS and GTK's
-// title buttons on Linux keep the app's appearance.
-func (w *Window) SetWindowButtonsTheme(s string) {
-	if s == "" {
-		s = "system"
+// whatever the app's appearance: ButtonsThemeDark draws light glyphs,
+// ButtonsThemeLight dark ones, and ButtonsThemeSystem follows the app's
+// appearance again (sys/theme.SetSource). Windows and Linux only; macOS
+// traffic lights follow the app's appearance.
+func (w *Window) SetWindowButtonsTheme(theme WindowButtonsTheme) {
+	if theme == "" {
+		theme = ButtonsThemeSystem
 	}
-	w.do(func(n driver.Window) { n.SetWindowButtonsTheme(s) })
+	w.do(func(n driver.Window) { n.SetWindowButtonsTheme(string(theme)) })
 }
 
 // SetContentProtection keeps the window content out of screenshots and
@@ -412,12 +415,12 @@ func (w *Window) SetContentProtection(v bool) {
 	w.do(func(n driver.Window) { n.SetContentProtection(v) })
 }
 
-// SetVibrancy sets the material behind the window content; "" removes it.
+// SetVibrancy sets the material behind the window content; VibrancyNone removes it.
 // On Windows, it changes the material of a window created with one, and shows
 // none in other windows. See WindowOptions.Vibrancy.
-func (w *Window) SetVibrancy(v string) {
+func (w *Window) SetVibrancy(v Vibrancy) {
 	w.do(func(n driver.Window) {
-		n.SetVibrancy(v)
+		n.SetVibrancy(string(v))
 		if c := w.conn.Load(); c != nil {
 			c.Env.ShowsMaterial = c.Host != nil && c.Host.ShowsMaterial()
 			if c.EnvChanged != nil {
@@ -557,8 +560,8 @@ func (w *Window) SetAutoHideMenuBar(v bool) {
 // Linux and HWND on Windows.
 func (w *Window) NativeHandle() uintptr { return get(w, driver.Window.Handle) }
 
-// CapturePage returns a PNG screenshot of the window's rendered native UI.
-func (w *Window) CapturePage() ([]byte, error) {
+// Capture returns a PNG screenshot of the window's rendered UI content.
+func (w *Window) Capture() ([]byte, error) {
 	if w.IsDestroyed() {
 		return nil, errDestroyed
 	}

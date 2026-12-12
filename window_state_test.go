@@ -62,7 +62,7 @@ func TestWindowState(t *testing.T) {
 
 	// Nothing saved: the options apply. The window is remembered once it
 	// settled, and written when it closes.
-	w, fw := testWindow(t, WindowOptions{StateKey: "main", X: 100, Y: 120, Width: 700, Height: 500})
+	w, fw := testWindow(t, WindowOptions{StateKey: "main", Position: &Point{X: 100, Y: 120}, Width: 700, Height: 500})
 	if o := fw.Opts; o.X != 100 || o.Y != 120 || o.Width != 700 || o.Maximized {
 		t.Errorf("first window options = %+v", o)
 	}
@@ -106,7 +106,7 @@ func TestWindowState(t *testing.T) {
 	if err := os.WriteFile(file, []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, fw = testWindow(t, WindowOptions{StateKey: "main", X: 10, Y: 30})
+	_, fw = testWindow(t, WindowOptions{StateKey: "main", Position: &Point{X: 10, Y: 30}})
 	if o := fw.Opts; o.X != 10 || o.Y != 30 || o.Maximized {
 		t.Errorf("options with a damaged file = %+v", o)
 	}
@@ -184,7 +184,7 @@ func TestWindowStateStore(t *testing.T) {
 	if o := fw.Opts; o.X != 30 || o.Y != 40 || o.Width != 640 || o.Height != 480 || !o.Maximized || o.Center {
 		t.Errorf("restored options = %+v", o)
 	}
-	w, _ := testWindow(t, WindowOptions{StateKey: "other", X: 10, Y: 20, Width: 500, Height: 400})
+	w, _ := testWindow(t, WindowOptions{StateKey: "other", Position: &Point{X: 10, Y: 20}, Width: 500, Height: 400})
 	if loads := onMainValue(func() int { return store.loads }); loads != 1 {
 		t.Errorf("states loaded %d times, want once", loads)
 	}
@@ -261,7 +261,7 @@ func TestClearWindowStates(t *testing.T) {
 	if s := saved(); len(s) != 0 {
 		t.Errorf("saved %v after ClearWindowStates", s)
 	}
-	_, fw = testWindow(t, WindowOptions{StateKey: "other", Maximized: true, X: 5, Y: 6, Width: 500, Height: 400})
+	_, fw = testWindow(t, WindowOptions{StateKey: "other", Maximized: true, Position: &Point{X: 5, Y: 6}, Width: 500, Height: 400})
 	if o := fw.Opts; o.Width != 500 || o.Height != 400 || o.X != 5 {
 		t.Errorf("a window created after ClearWindowStates got %+v, want its options", o)
 	}
@@ -303,7 +303,7 @@ func TestClearWindowStatesOnQuit(t *testing.T) {
 func clearWindowStatesOnQuit(dir string) {
 	host.AppPath = func(string) (string, error) { return dir, nil }
 	App.WhenReady(func() {
-		w := NewWindow(WindowOptions{StateKey: "main", X: 10, Y: 20, Width: 500, Height: 400})
+		w := NewWindow(WindowOptions{StateKey: "main", Position: &Point{X: 10, Y: 20}, Width: 500, Height: 400})
 		w.closeState()
 		if _, err := os.Stat(filepath.Join(dir, windowStateFile)); err != nil {
 			fmt.Println("not saved:", err)

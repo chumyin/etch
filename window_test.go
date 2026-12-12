@@ -1,11 +1,15 @@
 package etch
 
 import (
+	"errors"
+	"image"
 	"reflect"
 	"sync/atomic"
 	"testing"
 
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 // TestWindowIgnoreMouseEvents checks that a window made with IgnoreMouseEvents
@@ -80,16 +84,16 @@ func TestMinimizedWindowIsVisible(t *testing.T) {
 // vibrancy material and corner radius of a frameless window (with negative
 // radii normalized to zero), and active appearance toggled by SetActiveAppearance.
 func TestFramelessWindowOptions(t *testing.T) {
-	w, fw := testWindow(t, WindowOptions{Frameless: true, Transparent: true, Vibrancy: "glass-clear", CornerRadius: 16})
+	w, fw := testWindow(t, WindowOptions{Frameless: true, Transparent: true, Vibrancy: VibrancyGlassClear, CornerRadius: 16})
 	if o := fw.Opts; o.Vibrancy != "glass-clear" || o.CornerRadius != 16 {
 		t.Errorf("vibrancy %q, radius %d", o.Vibrancy, o.CornerRadius)
 	}
 	if fw.ActiveAppearance() {
-		t.Error("drawn as active before SetActiveAppearance")
+		t.Error("drawn as active before setActiveAppearance")
 	}
-	w.SetActiveAppearance(true)
+	w.setActiveAppearance(true)
 	if !fw.ActiveAppearance() {
-		t.Error("SetActiveAppearance(true) did not reach the backend")
+		t.Error("setActiveAppearance(true) did not reach the backend")
 	}
 	_, fw = testWindow(t, WindowOptions{Frameless: true, CornerRadius: -4})
 	if o := fw.Opts; o.CornerRadius != 0 {
@@ -163,9 +167,9 @@ func TestWindowPosition(t *testing.T) {
 	if o := fw.Opts; o.X != 0 || o.Y != 0 || o.Center {
 		t.Errorf("at %d,%d, centered %v; want 0,0 as given", o.X, o.Y, o.Center)
 	}
-	_, fw = testWindow(t, WindowOptions{X: 10, Y: 20, Position: &Point{X: 30, Y: 40}})
+	_, fw = testWindow(t, WindowOptions{Position: &Point{X: 30, Y: 40}})
 	if o := fw.Opts; o.X != 30 || o.Y != 40 || o.Center {
-		t.Errorf("at %d,%d, centered %v; want Position over X and Y", o.X, o.Y, o.Center)
+		t.Errorf("at %d,%d, centered %v; want 30,40", o.X, o.Y, o.Center)
 	}
 	_, fw = testWindow(t, WindowOptions{})
 	if o := fw.Opts; !o.Center {
@@ -176,12 +180,13 @@ func TestWindowPosition(t *testing.T) {
 func TestWindowOptions(t *testing.T) {
 	parent, _ := testWindow(t, WindowOptions{})
 	_, fw := testWindow(t, WindowOptions{
-		Title: "Custom", Width: 300, Height: 200, X: 10, Y: 20,
+		Title: "Custom", Width: 300, Height: 200, Position: &Point{X: 10, Y: 20},
 		Hidden: true, DisableResize: true, BackgroundColor: "#11223380",
-		Parent: parent,
+		Opacity: new(0.0),
+		Parent:  parent,
 	})
 	o := fw.Opts
-	if o.Title != "Custom" || o.Width != 300 || o.Center || o.Resizable {
+	if o.Title != "Custom" || o.Width != 300 || o.Center || o.Resizable || o.Opacity != 0 {
 		t.Errorf("options not applied: %+v", o)
 	}
 	if c := o.BackgroundColor; c == nil || *c != (driver.Color{R: 0x11, G: 0x22, B: 0x33, A: 0x80}) {
@@ -285,5 +290,23 @@ func TestWindowOnMove(t *testing.T) {
 	onMain(func() { fw.H.Moved() })
 	if moves != 1 {
 		t.Errorf("the listener turned off was told of the move again: %d times", moves)
+	}
+}
+
+func TestStartDataDragInvalidPreviewAndSentinelErrors(t *testing.T) {
+	if !errors.Is(host.ErrLoopStopped, ErrLoopStopped) {
+		t.Fatal("ErrLoopStopped does not match host.ErrLoopStopped")
+	}
+	if !errors.Is(driver.ErrUnsupported, ErrUnsupported) {
+		t.Fatal("ErrUnsupported does not match driver.ErrUnsupported")
+	}
+	w, _ := testWindow(t, WindowOptions{})
+	emptyImg := image.NewRGBA(image.Rect(0, 0, 0, 0))
+	if err := w.StartDataDrag(transfer.TextData("hi"), transfer.DragOptions{Preview: emptyImg}); err == nil {
+		t.Fatal("expected error for 0x0 drag preview")
+	}
+	hugeImg := image.NewRGBA(image.Rect(0, 0, 4097, 1))
+	if err := w.StartDataDrag(transfer.TextData("hi"), transfer.DragOptions{Preview: hugeImg}); err == nil {
+		t.Fatal("expected error for oversized drag preview")
 	}
 }

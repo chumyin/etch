@@ -30,6 +30,14 @@ import (
 // Version is the Etch framework version.
 const Version = version.Version
 
+// Sentinel errors returned by Etch APIs. Callers may match them with errors.Is.
+var (
+	// ErrLoopStopped reports that the main event loop has stopped.
+	ErrLoopStopped error = host.ErrLoopStopped
+	// ErrUnsupported reports that an operation is not supported on this platform or backend.
+	ErrUnsupported error = driver.ErrUnsupported
+)
+
 func init() {
 	// Cocoa, GTK and Win32 all require the UI to live on the thread that
 	// started the process. Keep the main goroutine there.
@@ -70,6 +78,8 @@ func init() {
 	}
 	host.SetWindowThumbBar = setWindowThumbBar
 	host.WindowThumbButtons = windowThumbButtons
+	host.SetWindowActiveAppearance = setWindowActiveAppearance
+	host.PopupMenuForSurface = popupMenuForSurface
 	host.WindowNative = func(win any) driver.Window {
 		if w, ok := win.(*Window); ok && w != nil {
 			return w.native

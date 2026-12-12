@@ -27,8 +27,8 @@ func TestMain(m *testing.M) {
 				fmt.Fprintf(os.Stderr, "DockMenu = %+v, want New Window item\n", fb.DockMenu)
 				os.Exit(1)
 			}
-			if GetActivationPolicy() != Accessory {
-				fmt.Fprintf(os.Stderr, "ActivationPolicy = %q, want %q\n", GetActivationPolicy(), Accessory)
+			if CurrentActivationPolicy() != Accessory {
+				fmt.Fprintf(os.Stderr, "ActivationPolicy = %q, want %q\n", CurrentActivationPolicy(), Accessory)
 				os.Exit(1)
 			}
 			etch.App.Quit()

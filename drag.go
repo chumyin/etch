@@ -36,7 +36,10 @@ var activeDataDrag *dataSource
 // It is safe from any goroutine. An immediate validation error starts no
 // session and does not call Done.
 func (w *Window) StartDataDrag(data transfer.Data, options transfer.DragOptions) error {
-	pix, width, height := dragImage(options.Preview)
+	pix, width, height, err := dragImage(options.Preview)
+	if err != nil {
+		return err
+	}
 	return onMainValue(func() error { return w.startDataDragPrepared(data, nil, options, -1, -1, pix, width, height) })
 }
 
@@ -45,7 +48,10 @@ func (w *Window) StartDataDrag(data transfer.Data, options transfer.DragOptions)
 func (w *Window) CancelDataDrag() { onMain(func() { w.cancelDataDrag() }) }
 
 func (w *Window) startDataDrag(data transfer.Data, local any, options transfer.DragOptions, x, y float64) error {
-	pix, width, height := dragImage(options.Preview)
+	pix, width, height, err := dragImage(options.Preview)
+	if err != nil {
+		return err
+	}
 	return w.startDataDragPrepared(data, local, options, x, y, pix, width, height)
 }
 
@@ -90,21 +96,21 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 	return nil
 }
 
-func dragImage(img image.Image) ([]byte, int, int) {
+func dragImage(img image.Image) ([]byte, int, int, error) {
 	if img == nil {
-		return nil, 0, 0
+		return nil, 0, 0, nil
 	}
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 || w > 4096 || h > 4096 {
-		panic("etch: drag preview size must be 1..4096 pixels")
+		return nil, 0, 0, errors.New("etch: drag preview size must be 1..4096 pixels")
 	}
 	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
 	for i := 0; i < len(rgba.Pix); i += 4 {
 		rgba.Pix[i], rgba.Pix[i+2] = rgba.Pix[i+2], rgba.Pix[i]
 	}
-	return rgba.Pix, w, h
+	return rgba.Pix, w, h, nil
 }
 
 func (s *dataSource) finish(result transfer.Result) {

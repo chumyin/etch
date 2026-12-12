@@ -66,8 +66,8 @@ func TestSemanticTierImportDAG(t *testing.T) {
 					hasPkgPrefix(relPkg, "internal/gpu") ||
 					hasPkgPrefix(relPkg, "internal/rt")
 				if isCoreTier && (hasPkgPrefix(relImp, "internal/devhost") || hasPkgPrefix(relImp, "cmd")) {
-					// Root dev.go legitimately bridges the thin devhost/client transport until Wave 2 moves dev.go out of root.
-					if !(relPkg == "." && relImp == "internal/devhost/client") {
+					// Root dev.go/window.go legitimately bridge the thin devhost/client and devhost/devparam runtime hooks.
+					if !(relPkg == "." && (relImp == "internal/devhost/client" || relImp == "internal/devhost/devparam")) {
 						t.Errorf("%s (%s): core tier must not import %s", p, relPkg, impPath)
 					}
 				}
@@ -337,6 +337,7 @@ func isAllowedUIInternalImport(relImp string) bool {
 		hasPkgPrefix(relImp, "internal/rt") ||
 		hasPkgPrefix(relImp, "internal/probe") ||
 		hasPkgPrefix(relImp, "internal/os/input") ||
+		relImp == "internal/os/host" ||
 		hasPkgPrefix(relImp, "internal/uibridge")
 }
 

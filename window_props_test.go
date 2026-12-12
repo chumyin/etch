@@ -121,7 +121,7 @@ func TestWindowLook(t *testing.T) {
 		}
 	}
 
-	w.SetVibrancy("")
+	w.SetVibrancy(VibrancyNone)
 	if err := w.SetVibrancyTint("#204060"); err != nil {
 		t.Errorf("SetVibrancyTint of a color: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestWindowLook(t *testing.T) {
 		t.Error("SetVibrancyTint of something that is not a color said nothing")
 	}
 
-	w.SetWindowButtonsTheme("dark")
+	w.SetWindowButtonsTheme(ButtonsThemeDark)
 	w.SetWindowButtonsTheme("")
 	w.SetContentProtection(true)
 

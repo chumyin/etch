@@ -14,27 +14,27 @@ import (
 func TestActivationPolicyAndDockHideShow(t *testing.T) {
 	defer SetActivationPolicy(Regular)
 
-	if got := GetActivationPolicy(); got != Regular {
-		t.Fatalf("initial GetActivationPolicy() = %q, want %q", got, Regular)
+	if got := CurrentActivationPolicy(); got != Regular {
+		t.Fatalf("initial CurrentActivationPolicy() = %q, want %q", got, Regular)
 	}
 
 	Dock.Hide()
-	if got := GetActivationPolicy(); got != Accessory {
-		t.Errorf("after Dock.Hide(), GetActivationPolicy() = %q, want %q", got, Accessory)
+	if got := CurrentActivationPolicy(); got != Accessory {
+		t.Errorf("after Dock.Hide(), CurrentActivationPolicy() = %q, want %q", got, Accessory)
 	}
 
 	Dock.Show()
-	if got := GetActivationPolicy(); got != Regular {
-		t.Errorf("after Dock.Show(), GetActivationPolicy() = %q, want %q", got, Regular)
+	if got := CurrentActivationPolicy(); got != Regular {
+		t.Errorf("after Dock.Show(), CurrentActivationPolicy() = %q, want %q", got, Regular)
 	}
 
 	SetActivationPolicy(Prohibited)
-	if got := GetActivationPolicy(); got != Prohibited {
+	if got := CurrentActivationPolicy(); got != Prohibited {
 		t.Errorf("after SetActivationPolicy(Prohibited), got %q, want %q", got, Prohibited)
 	}
 
 	SetActivationPolicy("")
-	if got := GetActivationPolicy(); got != Regular {
+	if got := CurrentActivationPolicy(); got != Regular {
 		t.Errorf("after SetActivationPolicy(\"\"), got %q, want %q", got, Regular)
 	}
 }
@@ -104,15 +104,24 @@ func TestVibrancy(t *testing.T) {
 		VibrancyGlassClear:   "glass-clear",
 	}
 	for got, expected := range want {
-		if got != expected {
+		if string(got) != expected {
 			t.Errorf("constant %q != %q", got, expected)
 		}
 	}
 
-	w, _ := testWindow(t, etch.WindowOptions{Transparent: true, Vibrancy: VibrancyGlass})
+	w, fw := testWindow(t, etch.WindowOptions{Transparent: true, Vibrancy: VibrancyGlass})
 	w.SetVibrancy(VibrancySidebar)
 	w.SetVibrancy(VibrancyGlassClear)
 	w.SetVibrancy(VibrancyNone)
+
+	SetWindowActiveAppearance(w, true)
+	if !fw.ActiveAppearance() {
+		t.Error("SetWindowActiveAppearance(w, true) did not reach the backend")
+	}
+	SetWindowActiveAppearance(w, false)
+	if fw.ActiveAppearance() {
+		t.Error("SetWindowActiveAppearance(w, false) did not reach the backend")
+	}
 
 	if err := w.SetVibrancyTint("#204060"); err != nil {
 		t.Errorf("SetVibrancyTint valid color: %v", err)

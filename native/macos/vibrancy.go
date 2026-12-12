@@ -1,27 +1,29 @@
 package macos
 
+import "github.com/ekesti/etch"
+
 // Vibrancy is a translucent material that blurs what is behind a window,
-// shown behind a transparent page (see etch.WindowOptions.Vibrancy).
-type Vibrancy = string
+// shown behind a transparent window or flyout (see etch.WindowOptions.Vibrancy).
+type Vibrancy = etch.Vibrancy
 
 // Materials for window areas.
 const (
-	VibrancyNone        Vibrancy = ""
-	VibrancyWindow      Vibrancy = "window"
-	VibrancyContent     Vibrancy = "content"
-	VibrancySidebar     Vibrancy = "sidebar"
-	VibrancyHeader      Vibrancy = "header"
-	VibrancyTitlebar    Vibrancy = "titlebar"
+	VibrancyNone        Vibrancy = etch.VibrancyNone
+	VibrancyWindow      Vibrancy = etch.VibrancyWindow
+	VibrancyContent     Vibrancy = etch.VibrancyContent
+	VibrancySidebar     Vibrancy = etch.VibrancySidebar
+	VibrancyHeader      Vibrancy = etch.VibrancyHeader
+	VibrancyTitlebar    Vibrancy = etch.VibrancyTitlebar
 	VibrancyUnderWindow Vibrancy = "under-window"
 	VibrancyUnderPage   Vibrancy = "under-page"
 )
 
 // Materials for transient UI.
 const (
-	VibrancyMenu         Vibrancy = "menu"
-	VibrancyPopover      Vibrancy = "popover"
-	VibrancyHUD          Vibrancy = "hud"
-	VibrancySheet        Vibrancy = "sheet"
+	VibrancyMenu         Vibrancy = etch.VibrancyMenu
+	VibrancyPopover      Vibrancy = etch.VibrancyPopover
+	VibrancyHUD          Vibrancy = etch.VibrancyHUD
+	VibrancySheet        Vibrancy = etch.VibrancySheet
 	VibrancyTooltip      Vibrancy = "tooltip"
 	VibrancySelection    Vibrancy = "selection"
 	VibrancyFullScreenUI Vibrancy = "fullscreen-ui"
@@ -33,8 +35,8 @@ const (
 const (
 	// VibrancyGlass is the regular glass, frosted so that what is on it
 	// reads over anything: bars, panels, launchers.
-	VibrancyGlass Vibrancy = "glass"
+	VibrancyGlass Vibrancy = etch.VibrancyGlass
 	// VibrancyGlassClear is the clear glass, barely frosted: over photos
 	// and video, where what is on it brings its own contrast.
-	VibrancyGlassClear Vibrancy = "glass-clear"
+	VibrancyGlassClear Vibrancy = etch.VibrancyGlassClear
 )

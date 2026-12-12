@@ -31,85 +31,126 @@ func provider() driver.Spelling {
 	return sp.Spelling()
 }
 
+func runOnMain(call string, fn func()) {
+	if host.NeedsApp != nil {
+		host.NeedsApp(call)
+	}
+	if host.OnMain != nil {
+		host.OnMain(fn)
+		return
+	}
+	fn()
+}
+
+func runOnMainValue[T any](call string, fn func() T) T {
+	if host.NeedsApp != nil {
+		host.NeedsApp(call)
+	}
+	if host.OnMain != nil && host.IsMainThread != nil {
+		return host.OnMainValue(fn)
+	}
+	return fn()
+}
+
 // Available reports whether the active OS backend supports native spelling.
-func Available() bool { return provider() != nil }
+func Available() bool {
+	return runOnMainValue("spelling.Available", func() bool {
+		return provider() != nil
+	})
+}
 
 // Check reports spelling issues in text and, when grammar is true, grammar
 // issues as well.
 func Check(text string, grammar bool) []Issue {
-	sp := provider()
-	if sp == nil || text == "" {
-		return nil
-	}
-	raw := sp.CheckText(text, grammar)
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]Issue, len(raw))
-	for i, r := range raw {
-		out[i] = Issue{From: r.From, To: r.To, Grammar: r.Grammar, Description: r.Description}
-	}
-	return out
+	return runOnMainValue("spelling.Check", func() []Issue {
+		sp := provider()
+		if sp == nil || text == "" {
+			return nil
+		}
+		raw := sp.CheckText(text, grammar)
+		if len(raw) == 0 {
+			return nil
+		}
+		out := make([]Issue, len(raw))
+		for i, r := range raw {
+			out[i] = Issue{From: r.From, To: r.To, Grammar: r.Grammar, Description: r.Description}
+		}
+		return out
+	})
 }
 
 // Guesses returns suggested replacements for the word at byte range [from, to)
 // in text, ordered best first.
 func Guesses(text string, from, to int) []string {
-	sp := provider()
-	if sp == nil || from < 0 || from >= to || to > len(text) {
-		return nil
-	}
-	return sp.Guesses(text, from, to)
+	return runOnMainValue("spelling.Guesses", func() []string {
+		sp := provider()
+		if sp == nil || from < 0 || from >= to || to > len(text) {
+			return nil
+		}
+		return sp.Guesses(text, from, to)
+	})
 }
 
 // Correction returns the checker's single automatic correction for the word at
 // byte range [from, to) in text, or "" when none is offered.
 func Correction(text string, from, to int) string {
-	sp := provider()
-	if sp == nil || from < 0 || from >= to || to > len(text) {
-		return ""
-	}
-	return sp.Correction(text, from, to)
+	return runOnMainValue("spelling.Correction", func() string {
+		sp := provider()
+		if sp == nil || from < 0 || from >= to || to > len(text) {
+			return ""
+		}
+		return sp.Correction(text, from, to)
+	})
 }
 
 // LearnWord adds word to the user's shared dictionary.
 func LearnWord(word string) {
-	if sp := provider(); sp != nil && word != "" {
-		sp.LearnWord(word)
-	}
+	runOnMain("spelling.LearnWord", func() {
+		if sp := provider(); sp != nil && word != "" {
+			sp.LearnWord(word)
+		}
+	})
 }
 
 // UnlearnWord removes word from the user's shared dictionary.
 func UnlearnWord(word string) {
-	if sp := provider(); sp != nil && word != "" {
-		sp.UnlearnWord(word)
-	}
+	runOnMain("spelling.UnlearnWord", func() {
+		if sp := provider(); sp != nil && word != "" {
+			sp.UnlearnWord(word)
+		}
+	})
 }
 
 // HasLearnedWord reports whether word is in the user's shared dictionary.
 func HasLearnedWord(word string) bool {
-	if sp := provider(); sp != nil && word != "" {
-		return sp.HasLearnedWord(word)
-	}
-	return false
+	return runOnMainValue("spelling.HasLearnedWord", func() bool {
+		if sp := provider(); sp != nil && word != "" {
+			return sp.HasLearnedWord(word)
+		}
+		return false
+	})
 }
 
 // CorrectsAutomatically reports whether automatic spelling correction is
 // enabled in system settings.
 func CorrectsAutomatically() bool {
-	if sp := provider(); sp != nil {
-		return sp.CorrectsAutomatically()
-	}
-	return false
+	return runOnMainValue("spelling.CorrectsAutomatically", func() bool {
+		if sp := provider(); sp != nil {
+			return sp.CorrectsAutomatically()
+		}
+		return false
+	})
 }
 
 // PredictsInline reports whether inline predictive text is enabled in system
 // settings.
 func PredictsInline() bool {
-	if sp := provider(); sp != nil {
-		return sp.PredictsInline()
-	}
-	return false
+	return runOnMainValue("spelling.PredictsInline", func() bool {
+		if sp := provider(); sp != nil {
+			return sp.PredictsInline()
+		}
+		return false
+	})
 }
 
 // Predict requests inline text prediction at byte offset at in text and
@@ -118,10 +159,12 @@ func Predict(text string, at int, cb func(string)) {
 	if cb == nil {
 		return
 	}
-	sp := provider()
-	if sp == nil || text == "" || at < 0 || at > len(text) {
-		cb("")
-		return
-	}
-	sp.Predict(text, at, cb)
+	runOnMain("spelling.Predict", func() {
+		sp := provider()
+		if sp == nil || text == "" || at < 0 || at > len(text) {
+			cb("")
+			return
+		}
+		sp.Predict(text, at, cb)
+	})
 }

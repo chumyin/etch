@@ -1,29 +1,32 @@
-package etch
+package devparam
 
 import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ekesti/etch/internal/devparam"
+	lowdevparam "github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 func TestDevParamCtlPatchAndClearReset(t *testing.T) {
-	resetDevStateForTest(t)
-	devparam.Reset()
-	t.Cleanup(devparam.Reset)
+	ResetForTest()
+	lowdevparam.Reset()
+	t.Cleanup(func() {
+		ResetForTest()
+		lowdevparam.Reset()
+	})
 
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
 	t.Setenv("ETCH_DEV_STATE", "")
 	t.Setenv("ETCH_DEV_HOST", "")
 
-	devparam.EnterBuild()
+	lowdevparam.EnterBuild()
 	_ = DevParam[float32](1, 16)
-	devparam.ExitBuild()
+	lowdevparam.ExitBuild()
 
-	unregCmd := ctl.RegisterRawCommand("devparam", devparam.HandleCtlCommand)
+	unregCmd := ctl.RegisterRawCommand("devparam", lowdevparam.HandleCtlCommand)
 	defer unregCmd()
 
 	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
@@ -64,11 +67,11 @@ func TestDevParamCtlPatchAndClearReset(t *testing.T) {
 }
 
 func BenchmarkDevParamReadUnpatched(b *testing.B) {
-	devparam.Reset()
-	b.Cleanup(devparam.Reset)
-	devparam.EnterBuild()
+	lowdevparam.Reset()
+	b.Cleanup(lowdevparam.Reset)
+	lowdevparam.EnterBuild()
 	_ = DevParam[float32](1, 16)
-	devparam.ExitBuild()
+	lowdevparam.ExitBuild()
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -80,12 +83,12 @@ func BenchmarkDevParamReadUnpatched(b *testing.B) {
 }
 
 func BenchmarkDevParamReadPatched(b *testing.B) {
-	devparam.Reset()
-	b.Cleanup(devparam.Reset)
-	devparam.EnterBuild()
+	lowdevparam.Reset()
+	b.Cleanup(lowdevparam.Reset)
+	lowdevparam.EnterBuild()
 	_ = DevParam[float32](1, 16)
-	devparam.ExitBuild()
-	_, _, _ = devparam.ApplyPatches([]devparam.Patch{{ID: 1, Kind: "float", Value: "24"}})
+	lowdevparam.ExitBuild()
+	_, _, _ = lowdevparam.ApplyPatches([]lowdevparam.Patch{{ID: 1, Kind: "float", Value: "24"}})
 
 	b.ReportAllocs()
 	b.ResetTimer()

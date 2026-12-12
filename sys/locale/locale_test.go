@@ -75,11 +75,19 @@ func TestLocaleSelectionAndListeners(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		host.AppPath = origAppPath
-		SetLocale("")
-		SetLanguages("en")
+		_ = SetLocale("")
+		_ = SetLanguages("en")
 	})
 
-	SetLanguages("en", "ja", "ar")
+	if err := SetLanguages("en", "ja", "ar"); err != nil {
+		t.Fatalf("SetLanguages: %v", err)
+	}
+	if err := SetLanguages("invalid%%%tag"); err == nil {
+		t.Fatal("expected error for invalid SetLanguages tag")
+	}
+	if err := SetLocale("invalid%%%tag"); err == nil {
+		t.Fatal("expected error for invalid SetLocale tag")
+	}
 	if got := Languages(); !slices.Equal(got, []string{"en", "ja", "ar"}) {
 		t.Fatalf("Languages = %v", got)
 	}
@@ -88,7 +96,9 @@ func TestLocaleSelectionAndListeners(t *testing.T) {
 	off := OnLocaleChanged(func(loc string) { gotCh <- loc })
 	defer off()
 
-	SetLocale("ja")
+	if err := SetLocale("ja"); err != nil {
+		t.Fatalf("SetLocale(ja): %v", err)
+	}
 	if got := testutil.For(t, "OnLocaleChanged(ja)", gotCh); got != "ja" {
 		t.Errorf("OnLocaleChanged = %q, want ja", got)
 	}
@@ -102,7 +112,9 @@ func TestLocaleSelectionAndListeners(t *testing.T) {
 		t.Errorf("saved locale file = (%q, %v)", data, err)
 	}
 
-	SetLocale("ar")
+	if err := SetLocale("ar"); err != nil {
+		t.Fatalf("SetLocale(ar): %v", err)
+	}
 	if got := testutil.For(t, "OnLocaleChanged(ar)", gotCh); got != "ar" {
 		t.Errorf("OnLocaleChanged = %q, want ar", got)
 	}
@@ -120,7 +132,9 @@ func TestLocaleSelectionAndListeners(t *testing.T) {
 	host.RefreshMenus = func() { refreshed.Add(1) }
 	t.Cleanup(func() { host.RefreshMenus = origRefresh })
 
-	SetLocale("")
+	if err := SetLocale(""); err != nil {
+		t.Fatalf("SetLocale(\"\"): %v", err)
+	}
 	if got := testutil.For(t, "OnLocaleChanged(\"\")", gotCh); got != "en" {
 		t.Errorf("OnLocaleChanged = %q, want en", got)
 	}
@@ -151,9 +165,9 @@ func TestDevOverrideTransientAndPseudo(t *testing.T) {
 	origAppPath := host.AppPath
 	host.AppPath = func(string) (string, error) { return dir, nil }
 	t.Cleanup(func() {
-		_ = SetDevOverride("")
-		SetLocale("")
-		SetLanguages("en")
+		_ = setDevOverride("")
+		_ = SetLocale("")
+		_ = SetLanguages("en")
 		_ = ChosenLocale()
 		host.AppPath = origAppPath
 	})
@@ -162,8 +176,12 @@ func TestDevOverrideTransientAndPseudo(t *testing.T) {
 	off := OnLocaleChanged(func(loc string) { ch <- loc })
 	defer off()
 
-	SetLanguages("en", "ja", "zh-Hans")
-	SetLocale("ja")
+	if err := SetLanguages("en", "ja", "zh-Hans"); err != nil {
+		t.Fatalf("SetLanguages: %v", err)
+	}
+	if err := SetLocale("ja"); err != nil {
+		t.Fatalf("SetLocale(ja): %v", err)
+	}
 	if got := testutil.For(t, "OnLocaleChanged(ja)", ch); got != "ja" {
 		t.Fatalf("OnLocaleChanged(ja) = %q, want ja", got)
 	}
@@ -171,17 +189,17 @@ func TestDevOverrideTransientAndPseudo(t *testing.T) {
 		t.Fatalf("initial Locale=%q ChosenLocale=%q", Locale(), ChosenLocale())
 	}
 
-	if err := SetDevOverride("invalid%%%tag"); err == nil {
+	if err := setDevOverride("invalid%%%tag"); err == nil {
 		t.Fatal("expected error for invalid dev override tag")
 	}
-	if err := SetDevOverride("zh-Hans"); err != nil {
-		t.Fatalf("SetDevOverride(zh-Hans): %v", err)
+	if err := setDevOverride("zh-Hans"); err != nil {
+		t.Fatalf("setDevOverride(zh-Hans): %v", err)
 	}
 	if got := Locale(); got != "zh-Hans" {
 		t.Fatalf("Locale() under dev override = %q, want zh-Hans", got)
 	}
-	if got := DevOverride(); got != "zh-Hans" {
-		t.Fatalf("DevOverride() = %q, want zh-Hans", got)
+	if got := devOverride(); got != "zh-Hans" {
+		t.Fatalf("devOverride() = %q, want zh-Hans", got)
 	}
 	if got := ChosenLocale(); got != "ja" {
 		t.Fatalf("ChosenLocale() mutated by dev override: got %q, want ja", got)
@@ -190,17 +208,17 @@ func TestDevOverrideTransientAndPseudo(t *testing.T) {
 		t.Fatalf("saved locale overwritten by dev override: (%q, %v)", data, err)
 	}
 
-	if err := SetDevOverride("ar-XB"); err != nil {
-		t.Fatalf("SetDevOverride(ar-XB): %v", err)
+	if err := setDevOverride("ar-XB"); err != nil {
+		t.Fatalf("setDevOverride(ar-XB): %v", err)
 	}
 	if Locale() != "ar-XB" || !IsRTL() {
 		t.Fatalf("ar-XB: Locale=%q IsRTL=%v", Locale(), IsRTL())
 	}
 
-	if err := SetDevOverride(""); err != nil {
-		t.Fatalf("SetDevOverride(\"\"): %v", err)
+	if err := setDevOverride(""); err != nil {
+		t.Fatalf("setDevOverride(\"\"): %v", err)
 	}
-	if Locale() != "ja" || DevOverride() != "" || IsRTL() {
-		t.Fatalf("after reset: Locale=%q DevOverride=%q IsRTL=%v", Locale(), DevOverride(), IsRTL())
+	if Locale() != "ja" || devOverride() != "" || IsRTL() {
+		t.Fatalf("after reset: Locale=%q devOverride=%q IsRTL=%v", Locale(), devOverride(), IsRTL())
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	hostdevparam "github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
@@ -25,6 +26,27 @@ const (
 	// TitleBarHiddenInset is TitleBarHidden with the window controls inset
 	// further from the edges (macOS; TitleBarHidden elsewhere).
 	TitleBarHiddenInset TitleBarStyle = "hiddenInset"
+)
+
+// Vibrancy selects a translucent, blurred material drawn behind transparent
+// window or flyout content (macOS and Windows 11 22H2).
+type Vibrancy string
+
+// Cross-platform vibrancy materials. OS-specific materials (such as Windows
+// Mica/Acrylic or extra AppKit materials) live in native/windows and native/macos.
+const (
+	VibrancyNone       Vibrancy = ""
+	VibrancyWindow     Vibrancy = "window"
+	VibrancyContent    Vibrancy = "content"
+	VibrancySidebar    Vibrancy = "sidebar"
+	VibrancyHeader     Vibrancy = "header"
+	VibrancyTitlebar   Vibrancy = "titlebar"
+	VibrancyMenu       Vibrancy = "menu"
+	VibrancyPopover    Vibrancy = "popover"
+	VibrancyHUD        Vibrancy = "hud"
+	VibrancySheet      Vibrancy = "sheet"
+	VibrancyGlass      Vibrancy = "glass"
+	VibrancyGlassClear Vibrancy = "glass-clear"
 )
 
 // Point is a position in screen coordinates.
@@ -48,12 +70,8 @@ type WindowOptions struct {
 	// UseContentSize makes Width and Height describe the content area instead
 	// of the whole window.
 	UseContentSize bool
-	// X and Y of the top-left corner. The window is centered when both are
-	// zero, unless Position is set.
-	X, Y int
-	// Position, when set, is where the top-left corner goes, taken as
-	// given even at 0, 0: the window is not centered, and X and Y are
-	// ignored. Nil keeps the rule of X and Y.
+	// Position, when set, places the top-left corner at the given screen
+	// coordinates (even at 0, 0). Nil centers the window on screen.
 	Position            *Point
 	MinWidth, MinHeight int
 	MaxWidth, MaxHeight int
@@ -120,10 +138,11 @@ type WindowOptions struct {
 	// light or dark appearance.
 	BackgroundColor string
 	// Vibrancy puts a translucent, blurred material behind transparent
-	// content (macOS and Windows 11 22H2), e.g. "sidebar" or native/macos.VibrancySidebar.
+	// content (macOS and Windows 11 22H2), e.g. VibrancySidebar or
+	// native/windows.VibrancyMica.
 	// On Windows, only a window created with a material can show one, and it
 	// has no menu bar: Alt and F10 open its menus in a popup.
-	Vibrancy string
+	Vibrancy Vibrancy
 	// VibrancyTint tints the material, in the syntax of BackgroundColor:
 	// "#80ff0000", "rgba(255, 0, 0, 0.5)", or "light-dark(...)" to follow
 	// the appearance. Only macOS 26's Liquid Glass takes a tint; other
@@ -139,8 +158,9 @@ type WindowOptions struct {
 	// frameless window given one with the corners of its own windows,
 	// whatever the radius; Linux does not round it.
 	CornerRadius int
-	// Opacity of the window between 0 and 1 (default 1).
-	Opacity float64
+	// Opacity of the window between 0 and 1. Nil defaults to 1 (fully opaque);
+	// non-nil values are clamped to [0, 1].
+	Opacity *float64
 	// IgnoreMouseEvents creates the window letting the mouse through to
 	// what is behind it, as SetIgnoreMouseEvents(true) does: an overlay
 	// that marks a part of the screen never takes a click, not even
@@ -152,7 +172,7 @@ type WindowOptions struct {
 	// whenever the parent comes in front, stays above a parent that is
 	// AlwaysOnTop, goes with it into full screen, and hides while the
 	// parent is minimized or hidden. The Parent may be a flyout, a tray's
-	// included: without X and Y, the window is centered over it, in the
+	// included: without Position, the window is centered over it, in the
 	// work area of its display, and stays above it.
 	Parent *Window
 	// Modal makes a child window modal to its Parent, which takes no
@@ -177,7 +197,7 @@ type WindowOptions struct {
 	// PathUserData or the store of App.SetWindowStateStore, saved when
 	// the window closes and when the app quits. A window created with the
 	// same key, for example at the next launch, gets them back as long as
-	// it would show on a connected display: they override X, Y, Position,
+	// it would show on a connected display: they override Position,
 	// Width, Height, UseContentSize, Maximized and FullScreen.
 	// App.ClearWindowStates forgets them.
 	StateKey string
@@ -508,7 +528,7 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 	if w.stateKey != "" {
 		restoreWindowState(w.stateKey, popts)
 	}
-	if IsDev() && flyout == nil {
+	if hostdevparam.IsDev() && flyout == nil {
 		restoreDevWindowState(devWindowKey(w), popts)
 	}
 	w.title = popts.Title
@@ -557,9 +577,14 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 }
 
 func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
-	x, y, center := o.X, o.Y, o.X == 0 && o.Y == 0
+	var x, y int
+	center := true
 	if o.Position != nil {
 		x, y, center = o.Position.X, o.Position.Y, false
+	}
+	opacity := 1.0
+	if o.Opacity != nil {
+		opacity = min(max(*o.Opacity, 0), 1)
 	}
 	p := &driver.WindowOptions{
 		Title:                  o.Title,
@@ -589,10 +614,10 @@ func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
 		TitleBarStyle:          string(o.TitleBarStyle),
 		TitleBarHeight:         max(o.TitleBarHeight, 0),
 		HideWindowButtons:      o.HideWindowButtons,
-		Vibrancy:               o.Vibrancy,
+		Vibrancy:               string(o.Vibrancy),
 		VibrancyTint:           w.vibrancyTintColor(),
 		CornerRadius:           max(o.CornerRadius, 0),
-		Opacity:                o.Opacity,
+		Opacity:                opacity,
 		Modal:                  o.Modal,
 		Panel:                  o.Panel,
 		ConsumeActivationClick: o.ConsumeActivationClick,
@@ -603,9 +628,6 @@ func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
 	}
 	if p.Title == "" {
 		p.Title = App.Name()
-	}
-	if p.Opacity <= 0 || p.Opacity > 1 {
-		p.Opacity = 1
 	}
 	if o.TrafficLightPosition != nil {
 		p.TrafficLightPosition = &driver.Point{X: o.TrafficLightPosition.X, Y: o.TrafficLightPosition.Y}

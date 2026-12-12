@@ -29,7 +29,10 @@ func singleInstanceTestHelper(helper *mock.Backend) {
 		singleInstanceWait = testutil.Guard
 		singleInstanceWaiting = func() { fmt.Println("waiting") }
 	}
-	if !RequestSingleInstanceLock() {
+	if ok, err := RequestSingleInstanceLock(); err != nil {
+		fmt.Println("error:", err)
+		return
+	} else if !ok {
 		fmt.Println("forwarded")
 		if helper.ForegroundAllowed > 0 {
 			fmt.Println("passed the foreground on")

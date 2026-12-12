@@ -316,9 +316,24 @@ func TestClipboardChangesBeforeReady(t *testing.T) {
 
 func TestClipboardTextRoundTrip(t *testing.T) {
 	t.Cleanup(Clear)
-	WriteText("copied")
+	if err := WriteText("copied"); err != nil {
+		t.Fatalf("WriteText: %v", err)
+	}
 	if got := ReadText(); got != "copied" {
 		t.Errorf("ReadText = %q, want %q", got, "copied")
+	}
+}
+
+func TestClipboardWriteHTMLDoesNotPollutePlainText(t *testing.T) {
+	t.Cleanup(Clear)
+	if err := WriteHTML("<b>hello</b>"); err != nil {
+		t.Fatalf("WriteHTML: %v", err)
+	}
+	if got := ReadHTML(); got != "<b>hello</b>" {
+		t.Errorf("ReadHTML = %q, want %q", got, "<b>hello</b>")
+	}
+	if got := ReadText(); got != "" {
+		t.Errorf("ReadText after WriteHTML = %q, want empty (no raw markup copied as plain text)", got)
 	}
 }
 

@@ -5,11 +5,9 @@ package i18n
 
 import (
 	"slices"
-	"strings"
 	"sync"
 
-	"golang.org/x/text/language"
-
+	"github.com/ekesti/etch/internal/localeutil"
 	"github.com/ekesti/etch/internal/os/host"
 	syslocale "github.com/ekesti/etch/sys/locale"
 )
@@ -99,7 +97,7 @@ func RegisterCatalog(name, source string, languages []string, messages int) {
 	catalogMu.Unlock()
 
 	if len(merged) > 0 {
-		syslocale.SetLanguages(merged...)
+		_ = syslocale.SetLanguages(merged...)
 	}
 }
 
@@ -136,127 +134,22 @@ func Locale() string {
 // "zh_CN.UTF-8", legacy ISO aliases "iw"/"in", and pseudo locales en-XA/ar-XB)
 // to a normalized BCP 47 tag, or "" if invalid or POSIX/C.
 func Normalize(locale string) string {
-	s := strings.TrimSpace(locale)
-	if s == "" {
-		return ""
-	}
-	if i := strings.IndexByte(s, '.'); i >= 0 {
-		s = s[:i]
-	}
-	if i := strings.IndexByte(s, '@'); i >= 0 {
-		s = s[:i]
-	}
-	if s == "" || strings.EqualFold(s, "C") || strings.EqualFold(s, "POSIX") {
-		return ""
-	}
-	s = strings.ReplaceAll(s, "_", "-")
-	if strings.EqualFold(s, PseudoAccents) {
-		return PseudoAccents
-	}
-	if strings.EqualFold(s, PseudoBidi) {
-		return PseudoBidi
-	}
-	tag, err := language.Parse(s)
-	if err != nil {
-		return ""
-	}
-	out := tag.String()
-	// Upgrade legacy codes normalized inconsistently across platforms.
-	switch out {
-	case "iw":
-		return "he"
-	case "in":
-		return "id"
-	case "ji":
-		return "yi"
-	case "jw":
-		return "jv"
-	}
-	return out
+	return localeutil.Normalize(locale)
 }
 
 // Base returns the normalized base language subtag (e.g. "zh" for "zh-Hant-TW").
 func Base(locale string) string {
-	n := Normalize(locale)
-	if n == "" {
-		return ""
-	}
-	if i := strings.IndexByte(n, '-'); i >= 0 {
-		return n[:i]
-	}
-	return n
+	return localeutil.Base(locale)
 }
 
 // stripExtensions drops BCP 47 "-u-" / "-t-" / "-x-" extensions without allocating.
 func stripExtensions(tag string) string {
-	if len(tag) < 5 {
-		return tag
-	}
-	for i := 0; i+2 < len(tag); i++ {
-		if tag[i] == '-' && tag[i+2] == '-' {
-			switch tag[i+1] | 0x20 {
-			case 'u', 't', 'x':
-				return tag[:i]
-			}
-		}
-	}
-	return tag
+	return localeutil.StripExtensions(tag)
 }
 
 // Parent returns the CLDR parent locale of tag, or "" when tag is at root.
 func Parent(tag string) string {
-	t := stripExtensions(tag)
-	if t == "" {
-		return ""
-	}
-	// Special CLDR parent rules before generic subtag truncation.
-	switch t {
-	case "zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK", "zh-Hant-MO":
-		if strings.HasPrefix(t, "zh-Hant-") {
-			return "zh-Hant"
-		}
-		return "zh-Hant"
-	case "zh-CN", "zh-SG", "zh-MY", "zh-Hans-CN", "zh-Hans-SG", "zh-Hans-MY":
-		return "zh-Hans"
-	case "nb", "nn":
-		return "no"
-	case "en-AU", "en-CA", "en-GB", "en-HK", "en-IN", "en-NZ", "en-SG", "en-ZA":
-		return "en-001"
-	case "en-001":
-		return "en"
-	case "es-419", "es-AR", "es-CL", "es-CO", "es-MX", "es-PE", "es-US":
-		if t == "es-419" {
-			return "es"
-		}
-		return "es-419"
-	case "pt-PT":
-		return "pt"
-	}
-	lang, rest, ok := strings.Cut(t, "-")
-	if !ok {
-		return ""
-	}
-	// zh-Hant -> root (distinct script), whereas zh-Hans is default for zh.
-	if len(rest) == 4 && isASCIILetters(rest) {
-		if (lang == "zh" && rest == "Hant") || (lang == "sr" && rest == "Latn") || (lang == "uz" && rest == "Cyrl") {
-			return ""
-		}
-	}
-	idx := strings.LastIndexByte(t, '-')
-	if idx <= 0 {
-		return ""
-	}
-	return t[:idx]
-}
-
-func isASCIILetters(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i] | 0x20
-		if c < 'a' || c > 'z' {
-			return false
-		}
-	}
-	return true
+	return localeutil.Parent(tag)
 }
 
 // Direction reports the layout direction for locale.
@@ -269,41 +162,13 @@ func Direction(locale string) Dir {
 
 // IsRTL reports whether locale is written right-to-left (including ar-XB).
 func IsRTL(locale string) bool {
-	n := Normalize(locale)
-	if n == "" {
-		return false
-	}
-	if n == PseudoBidi {
-		return true
-	}
-	t, err := language.Parse(n)
-	if err != nil {
-		return false
-	}
-	if s, conf := t.Script(); conf == language.Exact {
-		switch s.String() {
-		case "Arab", "Hebr", "Syrc", "Thaa", "Adlm", "Nkoo", "Rohg":
-			return true
-		case "Latn", "Cyrl", "Grek":
-			return false
-		}
-	}
-	switch Base(n) {
-	case "ar", "he", "fa", "ur", "ps", "sd", "ug", "yi", "ckb", "dv":
-		return true
-	}
-	return false
+	return localeutil.IsRTL(locale)
 }
 
 // Match returns the best matching locale from supported for preferred tags,
 // or "" if none matches cleanly.
 func Match(preferred, supported []string) string {
-	for _, pref := range preferred {
-		if idx := resolveIndexStrict(pref, supported); idx >= 0 {
-			return supported[idx]
-		}
-	}
-	return ""
+	return localeutil.Match(preferred, supported)
 }
 
 // ResolveIndex returns the best index in supported for locale, falling back to
@@ -315,47 +180,10 @@ func ResolveIndex(locale string, supported []string) int {
 	if IsPseudo(locale) {
 		return 0
 	}
-	if idx := resolveIndexStrict(locale, supported); idx >= 0 {
+	if idx := localeutil.ResolveIndexStrict(locale, supported); idx >= 0 {
 		return idx
 	}
 	return 0
-}
-
-func resolveIndexStrict(locale string, supported []string) int {
-	if len(supported) == 0 || locale == "" {
-		return -1
-	}
-	for i, s := range supported {
-		if s == locale {
-			return i
-		}
-	}
-	cur := stripExtensions(locale)
-	if cur == locale {
-		cur = Parent(cur)
-	}
-	for cur != "" {
-		for i, s := range supported {
-			if s == cur {
-				return i
-			}
-		}
-		cur = Parent(cur)
-	}
-	norm := Normalize(locale)
-	if norm == "" || norm == locale {
-		return -1
-	}
-	cur = stripExtensions(norm)
-	for cur != "" {
-		for i, s := range supported {
-			if strings.EqualFold(s, cur) {
-				return i
-			}
-		}
-		cur = Parent(cur)
-	}
-	return -1
 }
 
 var autonyms = map[string]string{

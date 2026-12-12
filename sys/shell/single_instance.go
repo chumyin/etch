@@ -38,14 +38,17 @@ type secondInstanceMessage struct {
 }
 
 // RequestSingleInstanceLock ensures only a single instance of the app runs.
-func RequestSingleInstanceLock() bool {
+// It returns (true, nil) when this process holds the lock, (false, nil) when
+// arguments were forwarded to an already-running instance, or (false, err) if
+// the lock file could not be opened or locked.
+func RequestSingleInstanceLock() (bool, error) {
 	singleInstance.Lock()
 	defer singleInstance.Unlock()
 	if singleInstance.lock != nil {
 		if singleInstance.listener == nil {
 			listenSecondInstances()
 		}
-		return true
+		return true, nil
 	}
 	path := singleInstanceSocket(singleInstanceKey(host.AppName()))
 	wd, _ := os.Getwd()
@@ -57,17 +60,17 @@ func RequestSingleInstanceLock() bool {
 	start, said := time.Now(), false
 	for delay := 5 * time.Millisecond; ; delay = min(2*delay, 100*time.Millisecond) {
 		if forwardToFirstInstance(path, msg) {
-			return false
+			return false, nil
 		}
 		lock, err := openSingleInstanceLock(singleInstanceLockPath(path))
 		if err != nil {
-			return true
+			return false, err
 		}
 		if lock != nil {
 			singleInstance.lock, singleInstance.path = lock, path
 			listenSecondInstances()
 			host.OnQuit(stopSecondInstances)
-			return true
+			return true, nil
 		}
 		if fn := singleInstanceWaiting; fn != nil {
 			singleInstanceWaiting = nil

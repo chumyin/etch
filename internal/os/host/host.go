@@ -61,8 +61,10 @@ var (
 	RefreshMenus          func()
 	MakeTrayAnchor        func(native func() (driver.Tray, bool)) any
 	MakeContent           func(attach func(*content.Conn)) any
-	SetWindowThumbBar     func(win any, buttons []driver.ThumbButton, onClick func(int)) error
-	WindowThumbButtons    func(win any) []driver.ThumbButton
+	SetWindowThumbBar         func(win any, buttons []driver.ThumbButton, onClick func(int)) error
+	WindowThumbButtons        func(win any) []driver.ThumbButton
+	SetWindowActiveAppearance func(win any, active bool)
+	PopupMenuForSurface       func(surf any, menu any, x, y float64, dispatch func(func())) bool
 
 	// Testing hooks registered by package etch.
 	SetTestBackend func(driver.Backend)
@@ -111,6 +113,7 @@ var (
 	AppMenuSnapshot       func() *driver.Menu
 	MenuItemClicked       func(id int, win any)
 	SnapshotPopupMenu     func(m *driver.Menu, chosen func(int)) *driver.Menu
+	PreparePopupMenu      func(menu any, win any, dispatch func(func())) (*driver.Menu, func(int))
 	ClickPopupItem        func(id int) bool
 	DockMenuSnapshot      func() *driver.Menu
 )

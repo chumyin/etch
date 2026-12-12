@@ -1,22 +1,25 @@
 package linux
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 
+	"github.com/ekesti/etch"
 )
 
 func TestLinuxGPUInteropDescriptors(t *testing.T) {
 	t.Parallel()
 
 	if runtime.GOOS != "linux" {
-		if _, _, _, _, _, ok := VulkanHandles(); ok {
-			t.Fatal("expected VulkanHandles false off Linux")
+		if ctx, ok := VulkanHandles(); ok || ctx != (VulkanContext{}) {
+			t.Fatalf("expected zero VulkanHandles off Linux, got (%+v, %v)", ctx, ok)
 		}
 		if SupportsDMABuf() {
 			t.Fatal("expected SupportsDMABuf false off Linux")
 		}
-		LockVulkanQueue()
-		UnlockVulkanQueue()
+		if err := WithVulkanQueue(func() {}); !errors.Is(err, etch.ErrUnsupported) {
+			t.Fatalf("WithVulkanQueue off Linux = %v, want etch.ErrUnsupported", err)
+		}
 	}
 }

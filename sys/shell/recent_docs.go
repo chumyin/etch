@@ -26,11 +26,24 @@ var recentDocs struct {
 const maxRecentDocuments = 10
 
 func recentFile() (string, error) {
-	dir, err := host.AppPath(host.PathUserData)
+	if host.AppPath != nil {
+		dir, err := host.AppPath(host.PathUserData)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "recent-documents.json"), nil
+	}
+	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "recent-documents.json"), nil
+	name := "etch"
+	if host.AppName != nil {
+		if n := host.AppName(); n != "" {
+			name = n
+		}
+	}
+	return filepath.Join(dir, name, "recent-documents.json"), nil
 }
 
 func loadRecentLocked() error {

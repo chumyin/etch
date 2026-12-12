@@ -9,34 +9,15 @@ import (
 	"testing"
 	"time"
 
+	hostdevparam "github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
-func ResetDevStateForTest(t *testing.T) { resetDevStateForTest(t) }
-
-func CaptureDevReloadStateForTest() map[string]json.RawMessage {
-	return captureDevReloadSnapshot().State
-}
-
-func HydrateDevHooksFromVaultForTest() { hydrateDevHooksFromVault() }
-
 func resetDevStateForTest(t *testing.T) {
 	t.Helper()
-	devMu.Lock()
-	devHooks = nil
-	devLoadedStatePath = ""
-	devPendingAt = time.Time{}
-	devPendingState = nil
-	devPendingWindows = nil
-	devVaultHydrated = false
-	devClaimedKeys = nil
-	devClaimedWindows = nil
-	devMu.Unlock()
-	origNow := devNowFn
-	t.Cleanup(func() {
-		devNowFn = origNow
-	})
+	hostdevparam.ResetForTest()
+	t.Cleanup(hostdevparam.ResetForTest)
 }
 
 func writeDevStateSnapshotFile(t *testing.T, dir string, snap devReloadSnapshot) string {
@@ -60,7 +41,7 @@ func TestDevModeInactiveZeroOverhead(t *testing.T) {
 	t.Setenv("ETCH_DEV_HOST", "")
 	resetDevStateForTest(t)
 
-	if IsDev() {
+	if hostdevparam.IsDev() {
 		t.Fatal("expected IsDev() == false when dev env vars are unset")
 	}
 	before := runtime.NumGoroutine()
@@ -79,11 +60,11 @@ func TestDevIsDevDetectsHostEnv(t *testing.T) {
 	t.Setenv("ETCH_DEV_CTL", "")
 	t.Setenv("ETCH_DEV_STATE", "")
 	t.Setenv("ETCH_DEV_HOST", "")
-	if IsDev() {
+	if hostdevparam.IsDev() {
 		t.Fatal("expected IsDev() == false")
 	}
 	t.Setenv("ETCH_DEV_HOST", "127.0.0.1:43210")
-	if !IsDev() {
+	if !hostdevparam.IsDev() {
 		t.Fatal("expected IsDev() == true when ETCH_DEV_HOST is set")
 	}
 }
@@ -103,12 +84,12 @@ func TestDevOnReloadHandoverAndOneShotStateFile(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_HOST", "")
 	t.Setenv("ETCH_DEV_STATE", stateFile)
-	if !IsDev() {
+	if !hostdevparam.IsDev() {
 		t.Fatal("expected IsDev() == true")
 	}
 
 	var restored string
-	unreg := OnReload("app.route",
+	unreg := hostdevparam.OnReload("app.route",
 		func() ([]byte, error) { return json.Marshal("/settings") },
 		func(b []byte) error { return json.Unmarshal(b, &restored) },
 	)
@@ -136,7 +117,7 @@ func TestDevOnReloadHandoverAndOneShotStateFile(t *testing.T) {
 func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 	resetDevStateForTest(t)
 	now := time.Unix(1700000000, 0)
-	devNowFn = func() time.Time { return now }
+	t.Cleanup(hostdevparam.SetNowFnForTest(func() time.Time { return now }))
 
 	tmp := t.TempDir()
 	stateFile := writeDevStateSnapshotFile(t, tmp, devReloadSnapshot{
@@ -158,7 +139,7 @@ func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 	c = "initC"
 
 	// Immediate claim for k.a.
-	unregA := OnReload("k.a", nil, func(raw []byte) error { return json.Unmarshal(raw, &a) })
+	unregA := hostdevparam.OnReload("k.a", nil, func(raw []byte) error { return json.Unmarshal(raw, &a) })
 	if a != "alpha" {
 		t.Fatalf("k.a restored = %q, want alpha", a)
 	}
@@ -166,19 +147,19 @@ func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 
 	// Remounting k.a within TTL must not re-apply stale pre-reload state (at-most-once guard).
 	a = "userChangedA"
-	unregA2 := OnReload("k.a", nil, func(raw []byte) error { return json.Unmarshal(raw, &a) })
+	unregA2 := hostdevparam.OnReload("k.a", nil, func(raw []byte) error { return json.Unmarshal(raw, &a) })
 	defer unregA2()
 	if a != "userChangedA" {
 		t.Fatalf("k.a remount overwrote user state with stale payload: got %q", a)
 	}
 
 	// Fault-isolated hook error must not block subsequent hooks.
-	unregFail := OnReload("k.fail", nil, func([]byte) error { return errors.New("schema mismatch") })
+	unregFail := hostdevparam.OnReload("k.fail", nil, func([]byte) error { return errors.New("schema mismatch") })
 	defer unregFail()
 
 	// Advance clock by 1s (< 3s TTL) and lazily mount k.b -> must still restore.
 	now = now.Add(1 * time.Second)
-	unregB := OnReload("k.b", nil, func(raw []byte) error { return json.Unmarshal(raw, &b) })
+	unregB := hostdevparam.OnReload("k.b", nil, func(raw []byte) error { return json.Unmarshal(raw, &b) })
 	defer unregB()
 	if b != "beta" {
 		t.Fatalf("k.b lazy restore within TTL = %q, want beta", b)
@@ -186,7 +167,7 @@ func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 
 	// Advance clock past TTL (+3s more -> total 4s > 3s) -> k.c must expire cleanly.
 	now = now.Add(3 * time.Second)
-	unregC := OnReload("k.c", nil, func(raw []byte) error { return json.Unmarshal(raw, &c) })
+	unregC := hostdevparam.OnReload("k.c", nil, func(raw []byte) error { return json.Unmarshal(raw, &c) })
 	defer unregC()
 	if c != "initC" {
 		t.Fatalf("k.c after TTL expiry = %q, want untouched initC", c)

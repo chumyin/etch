@@ -24,9 +24,9 @@ const (
 	Prohibited ActivationPolicy = "prohibited"
 )
 
-// GetActivationPolicy returns how the app appears in the Dock: Regular
+// CurrentActivationPolicy returns how the app appears in the Dock: Regular
 // unless SetActivationPolicy changed it.
-func GetActivationPolicy() ActivationPolicy {
+func CurrentActivationPolicy() ActivationPolicy {
 	if p := host.ActivationPolicy(); p != "" {
 		return ActivationPolicy(p)
 	}

@@ -203,7 +203,6 @@ func Read(formats ...transfer.Format) (transfer.Data, error) {
 
 // Formats discovers portable format names without requesting provider data.
 // Use transfer.PreferredFormat to negotiate in receiver preference order.
-// The older AvailableFormats method keeps its platform-specific naming convention.
 func Formats() []transfer.Format {
 	host.NeedsApp("clipboard.Formats")
 	return clipboardNativeValue(func() []transfer.Format { return host.Backend().Clipboard().Formats() })
@@ -267,9 +266,9 @@ func ReadText() string {
 }
 
 // WriteText puts plain text on the clipboard.
-func WriteText(text string) {
+func WriteText(text string) error {
 	host.NeedsApp("clipboard.WriteText")
-	_ = Write(transfer.TextData(text))
+	return Write(transfer.TextData(text))
 }
 
 // ReadHTML returns the HTML on the clipboard.
@@ -278,10 +277,11 @@ func ReadHTML() string {
 	return clipboardNativeValue(func() string { return host.Backend().Clipboard().ReadHTML() })
 }
 
-// WriteHTML puts HTML on the clipboard.
-func WriteHTML(markup string) {
+// WriteHTML puts HTML on the clipboard. To also supply a plain-text fallback
+// alongside HTML, use Write with both transfer.HTML and transfer.Text items.
+func WriteHTML(markup string) error {
 	host.NeedsApp("clipboard.WriteHTML")
-	_ = Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.HTML, []byte(markup)), transfer.Bytes(transfer.Text, []byte(markup)))))
+	return Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.HTML, []byte(markup)))))
 }
 
 // ReadImage returns the image on the clipboard as PNG, or nil.
@@ -307,11 +307,4 @@ func Clear() {
 			withClipboardOperation(func() { host.Backend().Clipboard().Clear() })
 		}
 	})
-}
-
-// AvailableFormats lists the formats (MIME types or platform types) on the
-// clipboard.
-func AvailableFormats() []string {
-	host.NeedsApp("clipboard.AvailableFormats")
-	return clipboardNativeValue(func() []string { return host.Backend().Clipboard().AvailableFormats() })
 }

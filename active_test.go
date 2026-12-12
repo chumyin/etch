@@ -98,7 +98,7 @@ func TestWindowActiveKept(t *testing.T) {
 	shown, _ := testWindow(t, WindowOptions{Hidden: true})
 	other, fo := testWindow(t, WindowOptions{})
 	onMain(func() { fpanel.Focus(); fpanel.Blur(); fk.Focus(); fk.Blur() })
-	kept.SetActiveAppearance(true)
+	kept.setActiveAppearance(true)
 	shown.ShowInactive()
 	onMain(fo.Focus)
 	if !active(panel) || !active(kept) || !fk.ActiveAppearance() {
@@ -107,7 +107,7 @@ func TestWindowActiveKept(t *testing.T) {
 	if active(shown) || !active(other) {
 		t.Errorf("active: shown without the keyboard %v, focused %v", active(shown), active(other))
 	}
-	kept.SetActiveAppearance(false)
+	kept.setActiveAppearance(false)
 	if active(kept) {
 		t.Error("active after SetActiveAppearance(false)")
 	}

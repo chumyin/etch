@@ -120,8 +120,8 @@ func TestNotificationShowFails(t *testing.T) {
 }
 
 func TestSingleInstanceIdentifier(t *testing.T) {
-	if !RequestSingleInstanceLock() {
-		t.Fatal("first instance did not get the lock")
+	if ok, err := RequestSingleInstanceLock(); err != nil || !ok {
+		t.Fatalf("first instance did not get the lock: ok=%v err=%v", ok, err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), "ETCH_TEST_SECOND_INSTANCE=1", "ETCH_TEST_IDENTIFIER=com.example.etchtest.dev")
@@ -135,8 +135,8 @@ func TestSingleInstanceIdentifier(t *testing.T) {
 }
 
 func TestSingleInstanceLockAndForward(t *testing.T) {
-	if !RequestSingleInstanceLock() {
-		t.Fatal("first instance did not get the lock")
+	if ok, err := RequestSingleInstanceLock(); err != nil || !ok {
+		t.Fatalf("first instance did not get the lock: ok=%v err=%v", ok, err)
 	}
 	got := make(chan []string, 1)
 	off := OnSecondInstance(func(args []string, wd string) {

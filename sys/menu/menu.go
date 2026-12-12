@@ -224,6 +224,7 @@ func init() {
 	host.AppMenuSnapshot = func() *driver.Menu { return AppMenu().snapshot() }
 	host.MenuItemClicked = menuItemClicked
 	host.SnapshotPopupMenu = snapshotPopupMenu
+	host.PreparePopupMenu = preparePopupMenu
 	host.ClickPopupItem = clickPopupItem
 }
 
@@ -458,22 +459,18 @@ func (m *Menu) collectItemsByUIDLocked(out map[int]*MenuItem) {
 	}
 }
 
-// PopupOnHost presents m as a native context menu using present(driverMenu, x, y, chosen).
-// When dispatch is given, chosen click handlers are scheduled through dispatch(fn).
-func (m *Menu) PopupOnHost(present func(driverMenu any, x, y float64, chosen func(int)) bool, x, y float64, dispatch ...func(func())) bool {
-	if m == nil || present == nil {
-		return false
+func preparePopupMenu(rawMenu any, rawWin any, dispatch func(func())) (*driver.Menu, func(int)) {
+	m, ok := rawMenu.(*Menu)
+	if !ok || m == nil {
+		return nil, nil
 	}
+	win, _ := rawWin.(*etch.Window)
 	menuMu.Lock()
 	byUID := make(map[int]*MenuItem, len(m.items))
 	snap := m.snapshotLocked()
 	m.collectItemsByUIDLocked(byUID)
 	menuMu.Unlock()
-	var fnWrap func(func())
-	if len(dispatch) > 0 {
-		fnWrap = dispatch[0]
-	}
-	return present(snap, x, y, func(origID int) {
+	return snap, func(origID int) {
 		it := byUID[origID]
 		if it == nil {
 			return
@@ -484,17 +481,17 @@ func (m *Menu) PopupOnHost(present func(driverMenu any, x, y float64, chosen fun
 		case MenuItemRadio:
 			it.SetChecked(true)
 		}
-		performRole(it.Role, nil)
+		performRole(it.Role, win)
 		if it.Click == nil {
 			return
 		}
-		run := func() { it.Click(it, nil) }
-		if fnWrap != nil {
-			fnWrap(run)
+		run := func() { it.Click(it, win) }
+		if dispatch != nil {
+			dispatch(run)
 		} else {
 			run()
 		}
-	})
+	}
 }
 
 // SetEnabled enables or disables the item.

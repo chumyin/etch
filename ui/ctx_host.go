@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/sys/menu"
 )
 
@@ -74,10 +75,10 @@ func (c *Ctx) TextSystem() *text.System {
 
 // PopupMenu presents m as a native context menu at surface DIP coordinates (x, y).
 func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
-	if c == nil || c.v == nil || c.v.surf == nil || m == nil {
+	if c == nil || c.v == nil || c.v.surf == nil || m == nil || host.PopupMenuForSurface == nil {
 		return false
 	}
-	return m.PopupOnHost(c.v.surf.PopupMenuAt, x, y, c.v.Post)
+	return host.PopupMenuForSurface(c.v.surf.HostSurface(), m, x, y, c.v.Post)
 }
 
 // CanShowDefinition reports whether the underlying surface can present a
