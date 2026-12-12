@@ -62,8 +62,8 @@ func initDelegates(text uintptr, optional func(lib uintptr, name string) uintptr
 
 // delegates makes the run delegates of an engine's text, which give
 // inline objects their size, from metrics it keeps, pinned while Core
-// Text lays out the text (done). Each engine has its own: the engines of
-// Testers lay out text on goroutines of their own, at the same time.
+// Text lays out the text (done). Each engine has its own so isolated
+// Systems can lay out text concurrently on separate goroutines.
 type delegates struct {
 	metrics [][3]float64
 	pinner  runtime.Pinner
@@ -79,9 +79,8 @@ func (d *delegates) reset(n int) {
 	}
 }
 
-// done unpins the metrics once Core Text let go of the text's delegates,
-// with its typesetter and lines: an engine dropped with metrics pinned,
-// as a Tester's is, would panic as its pinner is collected.
+// done unpins the metrics once Core Text has released the text's delegates,
+// along with its typesetter and lines, so a collected engine never panics.
 func (d *delegates) done() { d.pinner.Unpin() }
 
 // delegate returns a run delegate, owned, giving object k its height

@@ -8,8 +8,8 @@ import (
 
 func sameIncrementalShapeParams(a, b Params) bool {
 	a.Text, b.Text = "", ""
-	a.Spans, b.Spans = "", ""
-	return a == b
+	a.Spans, b.Spans = nil, nil
+	return a.Equal(b)
 }
 
 func commonSpanPrefixSuffix(a, b []Span, na, nb int) (head, tail int) {
@@ -96,7 +96,7 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	}
 	oldStr := prev.Params.Text
 	newStr := p.Text
-	if oldStr == newStr && prev.Params.Spans == p.Spans {
+	if oldStr == newStr && slices.Equal(prev.Params.Spans, p.Spans) {
 		return nil
 	}
 	if !strings.ContainsRune(oldStr, '\n') || !strings.ContainsRune(newStr, '\n') {
@@ -178,13 +178,7 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	copy(newRunes[midStart+len(midRunes):], prev.Runes[oldTailStart:])
 	newTailStart := midStart + len(midRunes)
 
-	var oldSpans, newSpans []Span
-	if prev.Params.Spans != "" {
-		oldSpans = DecodeSpans(prev.Params.Spans)
-	}
-	if p.Spans != "" {
-		newSpans = DecodeSpans(p.Spans)
-	}
+	oldSpans, newSpans := prev.Params.Spans, p.Spans
 	if len(oldSpans) > 0 || len(newSpans) > 0 {
 		sHead, sTail := commonSpanPrefixSuffix(oldSpans, newSpans, len(prev.Runes), len(newRunes))
 		for midStart > sHead {

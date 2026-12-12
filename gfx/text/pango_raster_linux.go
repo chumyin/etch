@@ -81,8 +81,8 @@ func (e *pangoEngine) scaledFont(f *Font, scale float32, subpixel bool) uintptr 
 // textParams leaves coverage as it is: cairo blends glyphs in sRGB space,
 // as renderers do, with subpixel antialiasing where the desktop's settings
 // ask for it.
-func (e *pangoEngine) textParams() (TextParams, bool) {
-	return TextParams{}, e.antialias == cairoAntialiasSubpixel
+func (e *pangoEngine) textParams() (textParams, bool) {
+	return textParams{}, e.antialias == cairoAntialiasSubpixel
 }
 
 // positions puts glyphs on whole pixels, as GTK does: Pango rounds their
@@ -154,7 +154,7 @@ func (e *pangoEngine) ink(f *Font, id uint32) (a, b float32, ok bool) {
 // baseline is the whole pixel at or above y, as a GTK label's.
 func (e *pangoEngine) baseline(y float32) float32 { return float32(math.Floor(float64(y) + 1e-3)) }
 
-func (e *pangoEngine) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subpixel bool) bitmap {
+func (e *pangoEngine) glyph(f *Font, id uint32, scale, dx float32, _ glyphShade, subpixel bool) bitmap {
 	if id == pangoGlyphEmpty {
 		return bitmap{}
 	}

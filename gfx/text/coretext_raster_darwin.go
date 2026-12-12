@@ -31,11 +31,11 @@ func (e *coreText) baseline(y float32) float32 { return float32(math.Ceil(float6
 
 // textParams leaves coverage as it is: Core Graphics blends text in sRGB
 // space, as renderers do, without subpixels since macOS 10.14.
-func (e *coreText) textParams() (TextParams, bool) { return TextParams{}, false }
+func (e *coreText) textParams() (textParams, bool) { return textParams{}, false }
 
 const scratchGlyphSize = 128
 
-func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ bool) bitmap {
+func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade glyphShade, _ bool) bitmap {
 	font := f.native
 	e.glyphID = uint16(id)
 	e.glyphRect = cgRect{}
@@ -46,7 +46,7 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 	}
 	s, x := float64(scale), float64(dx)
 	// Smoothing spreads a glyph up to a pixel further.
-	smooth := f.shaded && shade != Flat || shade == Thick
+	smooth := f.shaded && shade != shadeFlat || shade == shadeThick
 	pad := 1
 	if smooth {
 		pad = 2
@@ -67,7 +67,7 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 		bpp = 4
 	}
 	fill := 0.0
-	if shade == Thick {
+	if shade == shadeThick {
 		fill = 1
 	} else if smooth {
 		fill = shadeGray(shade)
@@ -420,8 +420,8 @@ func bezier(c [][2]float64, t float64) [2]float64 {
 
 // shadeGray returns the sRGB gray of the relative luminance a shade
 // stands for.
-func shadeGray(shade Shade) float64 {
-	y := float64(shade) / Shades
+func shadeGray(shade glyphShade) float64 {
+	y := float64(shade) / shadesCount
 	if y <= 0.0031308 {
 		return y * 12.92
 	}

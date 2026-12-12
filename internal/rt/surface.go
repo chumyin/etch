@@ -420,13 +420,15 @@ func (s *Surface) canScrollChannel(raw uint32, delta float32) bool {
 	sl, _ := b.resolve(ChannelID(raw))
 	var ok bool
 	if sl != nil && sl.kind == ChanScroll && sl.scrollIdx > 0 {
-		if sc := &b.scrolls[sl.scrollIdx]; sc.Spec.MaxOffset > sc.Spec.MinOffset {
+		sc := &b.scrolls[sl.scrollIdx]
+		sp := sc.Spec()
+		if sp.MaxOffset > sp.MinOffset {
 			if delta == 0 {
 				ok = true
 			} else if delta > 0 {
-				ok = sc.Offset < sc.Spec.MaxOffset-0.5
+				ok = sc.Offset() < sp.MaxOffset-0.5
 			} else {
-				ok = sc.Offset > sc.Spec.MinOffset+0.5
+				ok = sc.Offset() > sp.MinOffset+0.5
 			}
 		}
 	}

@@ -21,152 +21,85 @@ func sanitizeFloat64(v float64) float64 {
 
 // SpringState is a pointer-free value-type RK4 spring stepper.
 type SpringState struct {
-	Value, Target, Velocity, PrevSpan float64
-	Spec                              SpringSpec
-	Active                            bool
+	value, target, velocity, prevSpan float64
+	spec                              SpringSpec
+	active                            bool
 }
 
 // NewSpringState initializes a settled SpringState at initial with spec.
 func NewSpringState(initial float64, spec SpringSpec) SpringState {
 	v := sanitizeFloat64(initial)
-	return SpringState{Value: v, Target: v, Spec: resolveSpringSpec(spec)}
+	return SpringState{value: v, target: v, spec: resolveSpringSpec(spec)}
 }
 
-// SetTarget retargets s to target using spec (or s.Spec if spec.Stiffness == 0 && !spec.Instant).
+// Value returns the current spring position.
+func (s *SpringState) Value() float64 { return s.value }
+
+// Target returns the current spring target position.
+func (s *SpringState) Target() float64 { return s.target }
+
+// Velocity returns the current spring velocity in units per second.
+func (s *SpringState) Velocity() float64 { return s.velocity }
+
+// Active reports whether the spring is still animating toward Target.
+func (s *SpringState) Active() bool { return s.active }
+
+// Spec returns the resolved SpringSpec currently driving s.
+func (s *SpringState) Spec() SpringSpec { return s.spec }
+
+// OffsetValue shifts the current spring position by delta without changing velocity.
+func (s *SpringState) OffsetValue(delta float64) {
+	s.value = sanitizeFloat64(s.value + sanitizeFloat64(delta))
+}
+
+// SetTarget retargets s to target using spec (or s.Spec() if spec.Stiffness == 0 && !spec.Instant).
 func (s *SpringState) SetTarget(target float64, spec SpringSpec) {
 	target = sanitizeFloat64(target)
-	if spec.Stiffness > 0 || spec.Instant || s.Spec.Stiffness <= 0 {
-		s.Spec = resolveSpringSpec(spec)
+	if spec.Stiffness > 0 || spec.Instant || s.spec.Stiffness <= 0 {
+		s.spec = resolveSpringSpec(spec)
 	}
-	if s.Spec.Instant {
-		s.Value, s.Target, s.Velocity, s.Active = target, target, 0, false
+	if s.spec.Instant {
+		s.value, s.target, s.velocity, s.active = target, target, 0, false
 		return
 	}
-	if s.Spec.InitialVelocity != 0 && !s.Active {
-		s.Velocity = s.Spec.InitialVelocity
+	if s.spec.InitialVelocity != 0 && !s.active {
+		s.velocity = s.spec.InitialVelocity
 	}
-	newSpan := target - s.Value
-	switch s.Spec.RetargetMode {
+	newSpan := target - s.value
+	switch s.spec.RetargetMode {
 	case RetargetResetVelocity:
-		s.Velocity = 0
+		s.velocity = 0
 	case RetargetLateTurn:
-		if s.Active && s.PrevSpan != 0 && newSpan*s.PrevSpan < 0 && math.Abs(newSpan)/math.Abs(s.PrevSpan) >= s.Spec.LateTurnRatio {
-			s.Velocity = s.Spec.InitialVelocity
+		if s.active && s.prevSpan != 0 && newSpan*s.prevSpan < 0 && math.Abs(newSpan)/math.Abs(s.prevSpan) >= s.spec.LateTurnRatio {
+			s.velocity = s.spec.InitialVelocity
 		}
 	}
 	if newSpan != 0 {
-		s.PrevSpan = newSpan
+		s.prevSpan = newSpan
 	}
-	s.Target = target
-	if math.Abs(s.Value-target) <= s.Spec.SettleEps && math.Abs(s.Velocity) <= s.Spec.VelocityEps {
-		s.Value, s.Velocity, s.Active = target, 0, false
+	s.target = target
+	if math.Abs(s.value-target) <= s.spec.SettleEps && math.Abs(s.velocity) <= s.spec.VelocityEps {
+		s.value, s.velocity, s.active = target, 0, false
 		return
 	}
-	s.Active = true
+	s.active = true
 }
 
 // Snap immediately settles s at val with zero velocity.
 func (s *SpringState) Snap(val float64) {
 	v := sanitizeFloat64(val)
-	s.Value, s.Target, s.Velocity, s.Active = v, v, 0, false
+	s.value, s.target, s.velocity, s.active = v, v, 0, false
 }
 
-// Step advances s by dt seconds using the RK4 solver and reports whether Value changed.
-func (s *SpringState) Step(dt float64, reducedMotion bool) bool {
-	if !s.Active {
+// Step advances s by dt using the RK4 solver and reports whether Value changed.
+func (s *SpringState) Step(dt time.Duration, reducedMotion bool) bool {
+	if !s.active {
 		return false
 	}
-	slot := springSlot{value: s.Value, target: s.Target, velocity: s.Velocity, spec: resolveSpringSpec(s.Spec), active: true}
-	changed := slot.step(dt, reducedMotion)
-	s.Value, s.Velocity, s.Active = slot.value, slot.velocity, slot.active
+	slot := springSlot{value: s.value, target: s.target, velocity: s.velocity, spec: resolveSpringSpec(s.spec), active: true}
+	changed := slot.step(dt.Seconds(), reducedMotion)
+	s.value, s.velocity, s.active = slot.value, slot.velocity, slot.active
 	return changed
-}
-
-// TweenState is a pointer-free value-type normalized easing/pulsing stepper.
-type TweenState struct {
-	From, To, Value, MaxFPS  float32
-	Elapsed, Duration, Delay time.Duration
-	Accum                    time.Duration
-	Bezier                   [4]float32
-	Repeat                   int
-	CurveKind                CurveKind
-	Cadence                  Cadence
-	Reverse, Instant, Active bool
-	Stepped                  bool
-}
-
-func (t *TweenState) spec() TweenSpec {
-	return TweenSpec{Duration: t.Duration, Delay: t.Delay, Bezier: t.Bezier, Repeat: t.Repeat, MaxFPS: t.MaxFPS, CurveKind: t.CurveKind, Cadence: t.Cadence, Reverse: t.Reverse, Instant: t.Instant}
-}
-
-// Start begins a tween from->to with spec (pointer-free analytic curve).
-func (t *TweenState) Start(from, to float32, spec TweenSpec) {
-	t.From, t.To = sanitizeFloat32(from), sanitizeFloat32(to)
-	t.Duration, t.Delay, t.Bezier = spec.Duration, spec.Delay, spec.Bezier
-	t.Repeat, t.MaxFPS, t.CurveKind, t.Cadence = spec.Repeat, spec.MaxFPS, spec.CurveKind, spec.Cadence
-	t.Reverse, t.Instant, t.Elapsed, t.Accum, t.Stepped = spec.Reverse, spec.Instant, 0, 0, false
-	if spec.Instant || spec.Duration <= 0 {
-		t.Value, t.Active = t.To, false
-		return
-	}
-	spec.Curve = nil
-	if spec.Delay > 0 {
-		t.Value = t.From
-	} else {
-		t.Value = lerpF32(t.From, t.To, evalTweenCurve(spec, 0))
-	}
-	t.Active = true
-}
-
-// IsAmbientPaced reports whether t is actively running under an explicit ambient FPS cap.
-func (t *TweenState) IsAmbientPaced() bool { return t.Active && t.spec().EffectiveFPS() > 0 }
-
-// Step advances t by dt and reports whether Value changed.
-func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool {
-	if !t.Active {
-		return false
-	}
-	prev := t.Value
-	if reducedMotion || t.Instant || t.Duration <= 0 {
-		t.Value, t.Active = t.To, false
-		return t.Value != prev
-	}
-	if dt > 0 {
-		t.Elapsed += dt
-	}
-	if t.Elapsed < t.Delay {
-		return false
-	}
-	run, dur := t.Elapsed-t.Delay, t.Duration
-	cycle, totalCycles, sp := int(run/dur), 1+max(t.Repeat, 0), t.spec()
-	if t.Repeat >= 0 && cycle >= totalCycles {
-		u := 1.0
-		if t.Reverse && totalCycles%2 == 0 {
-			u = 0.0
-		}
-		t.Value, t.Active = lerpF32(t.From, t.To, evalTweenCurve(sp, u)), false
-		return t.Value != prev
-	}
-	if fps := sp.EffectiveFPS(); fps > 0 {
-		period := time.Duration(float64(time.Second) / float64(fps))
-		if t.Stepped {
-			t.Accum += dt
-			if t.Accum < period-500*time.Microsecond {
-				return false
-			}
-			t.Accum = max(t.Accum-period, 0)
-			if t.Accum >= period {
-				t.Accum %= period
-			}
-		}
-		t.Stepped = true
-	}
-	u := float64(run%dur) / float64(dur)
-	if t.Reverse && cycle%2 == 1 {
-		u = 1.0 - u
-	}
-	t.Value = lerpF32(t.From, t.To, evalTweenCurve(sp, u))
-	return t.Value != prev
 }
 
 const curveLUTSize = 65
@@ -194,77 +127,233 @@ func evalCurveLUT(lut *[curveLUTSize]float32, u float64) float32 {
 	return lut[curveLUTSize-1]
 }
 
-// TransitionState is a pointer-free value-type retargetable choreography stepper.
-type TransitionState struct {
-	From, Target, Value, PrevSpan            float32
-	Elapsed, Dur, Delay                      time.Duration
-	Bezier                                   [4]float32
-	CurveLUT                                 [curveLUTSize]float32
-	HasCurve, Instant, NoProportionalReverse bool
-	Active, Initialized                      bool
+// TweenState is a pointer-free value-type normalized easing/pulsing stepper.
+type TweenState struct {
+	from, to, value, maxFPS  float32
+	elapsed, duration, delay time.Duration
+	accum                    time.Duration
+	bezier                   [4]float32
+	curveLUT                 [curveLUTSize]float32
+	repeat                   int
+	curveKind                CurveKind
+	cadence                  Cadence
+	hasCurve                 bool
+	reverse, instant, active bool
+	stepped                  bool
 }
 
-func (tr *TransitionState) spec() TransitionSpec {
-	return TransitionSpec{Duration: tr.Dur, Delay: tr.Delay, Bezier: tr.Bezier, Instant: tr.Instant, NoProportionalReverse: tr.NoProportionalReverse}
+// Value returns the current tween value.
+func (t *TweenState) Value() float32 { return t.value }
+
+// Target returns the end value of the tween.
+func (t *TweenState) Target() float32 { return t.to }
+
+// Active reports whether the tween is currently running.
+func (t *TweenState) Active() bool { return t.active }
+
+// Spec returns the non-closure TweenSpec parameters currently configured on t.
+func (t *TweenState) Spec() TweenSpec {
+	return TweenSpec{
+		Duration:  t.duration,
+		Delay:     t.delay,
+		Bezier:    t.bezier,
+		Repeat:    t.repeat,
+		MaxFPS:    t.maxFPS,
+		CurveKind: t.curveKind,
+		Cadence:   t.cadence,
+		Reverse:   t.reverse,
+		Instant:   t.instant,
+	}
+}
+
+// Snap immediately settles t at val and stops it.
+func (t *TweenState) Snap(val float32) {
+	v := sanitizeFloat32(val)
+	t.from, t.to, t.value, t.elapsed, t.accum, t.active, t.stepped = v, v, v, 0, 0, false, false
+}
+
+func (t *TweenState) evalCurve(u float64) float32 {
+	if t.hasCurve {
+		return evalCurveLUT(&t.curveLUT, u)
+	}
+	return evalTweenCurve(t.Spec(), u)
+}
+
+// Start begins a tween from->to with spec (pointer-free; custom spec.Curve is baked into a LUT).
+func (t *TweenState) Start(from, to float32, spec TweenSpec) {
+	t.from, t.to = sanitizeFloat32(from), sanitizeFloat32(to)
+	t.duration, t.delay, t.bezier = spec.Duration, spec.Delay, spec.Bezier
+	t.repeat, t.maxFPS, t.curveKind, t.cadence = spec.Repeat, spec.MaxFPS, spec.CurveKind, spec.Cadence
+	t.reverse, t.instant, t.elapsed, t.accum, t.stepped = spec.Reverse, spec.Instant, 0, 0, false
+	t.hasCurve = spec.Curve != nil
+	if t.hasCurve {
+		t.curveLUT = sampleCurveLUT(spec.Curve)
+	}
+	if spec.Instant || spec.Duration <= 0 {
+		t.value, t.active = t.to, false
+		return
+	}
+	if spec.Delay > 0 {
+		t.value = t.from
+	} else {
+		t.value = lerpF32(t.from, t.to, t.evalCurve(0))
+	}
+	t.active = true
+}
+
+// IsAmbientPaced reports whether t is actively running under an explicit ambient FPS cap.
+func (t *TweenState) IsAmbientPaced() bool { return t.active && t.Spec().EffectiveFPS() > 0 }
+
+// Step advances t by dt and reports whether Value changed.
+func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool {
+	if !t.active {
+		return false
+	}
+	prev := t.value
+	if reducedMotion || t.instant || t.duration <= 0 {
+		t.value, t.active = t.to, false
+		return t.value != prev
+	}
+	if dt > 0 {
+		t.elapsed += dt
+	}
+	if t.elapsed < t.delay {
+		return false
+	}
+	run, dur := t.elapsed-t.delay, t.duration
+	cycle, totalCycles, sp := int(run/dur), 1+max(t.repeat, 0), t.Spec()
+	if t.repeat >= 0 && cycle >= totalCycles {
+		u := 1.0
+		if t.reverse && totalCycles%2 == 0 {
+			u = 0.0
+		}
+		t.value, t.active = lerpF32(t.from, t.to, t.evalCurve(u)), false
+		return t.value != prev
+	}
+	if fps := sp.EffectiveFPS(); fps > 0 {
+		period := time.Duration(float64(time.Second) / float64(fps))
+		if t.stepped {
+			t.accum += dt
+			if t.accum < period-500*time.Microsecond {
+				return false
+			}
+			t.accum = max(t.accum-period, 0)
+			if t.accum >= period {
+				t.accum %= period
+			}
+		}
+		t.stepped = true
+	}
+	u := float64(run%dur) / float64(dur)
+	if t.reverse && cycle%2 == 1 {
+		u = 1.0 - u
+	}
+	t.value = lerpF32(t.from, t.to, t.evalCurve(u))
+	return t.value != prev
+}
+
+// TransitionState is a pointer-free value-type retargetable choreography stepper.
+type TransitionState struct {
+	from, target, value, prevSpan            float32
+	elapsed, dur, delay                      time.Duration
+	bezier                                   [4]float32
+	curveLUT                                 [curveLUTSize]float32
+	hasCurve, instant, noProportionalReverse bool
+	active, initialized                      bool
+}
+
+// NewTransitionState initializes a settled TransitionState at initial.
+func NewTransitionState(initial float32) TransitionState {
+	v := sanitizeFloat32(initial)
+	return TransitionState{from: v, target: v, value: v, initialized: true}
+}
+
+// Value returns the current transition value.
+func (tr *TransitionState) Value() float32 { return tr.value }
+
+// Target returns the current transition target value.
+func (tr *TransitionState) Target() float32 { return tr.target }
+
+// Active reports whether tr is currently transitioning toward Target.
+func (tr *TransitionState) Active() bool { return tr.active }
+
+// Spec returns the non-closure TransitionSpec parameters currently configured on tr.
+func (tr *TransitionState) Spec() TransitionSpec {
+	return TransitionSpec{
+		Duration:              tr.dur,
+		Delay:                 tr.delay,
+		Bezier:                tr.bezier,
+		Instant:               tr.instant,
+		NoProportionalReverse: tr.noProportionalReverse,
+	}
+}
+
+// Initialized reports whether tr has been initialized via NewTransitionState, Snap, or SetTarget.
+func (tr *TransitionState) Initialized() bool { return tr.initialized }
+
+// Snap immediately settles tr at val and marks it initialized.
+func (tr *TransitionState) Snap(val float32) {
+	v := sanitizeFloat32(val)
+	tr.from, tr.target, tr.value, tr.elapsed, tr.active, tr.initialized = v, v, v, 0, false, true
 }
 
 func (tr *TransitionState) setCurve(spec TransitionSpec) {
-	tr.Bezier, tr.HasCurve = spec.Bezier, spec.Curve != nil
-	if tr.HasCurve {
-		tr.CurveLUT = sampleCurveLUT(spec.Curve)
+	tr.bezier, tr.hasCurve = spec.Bezier, spec.Curve != nil
+	if tr.hasCurve {
+		tr.curveLUT = sampleCurveLUT(spec.Curve)
 	}
 }
 
 // SetTarget retargets tr to target with proportional reverse scaling when interrupted.
 func (tr *TransitionState) SetTarget(target float32, spec TransitionSpec) {
 	target, spec = sanitizeFloat32(target), sanitizeTransitionSpec(spec)
-	if !tr.Initialized {
-		tr.From, tr.Target, tr.Value, tr.Delay, tr.Instant, tr.NoProportionalReverse, tr.Initialized = target, target, target, spec.Delay, spec.Instant, spec.NoProportionalReverse, true
+	if !tr.initialized {
+		tr.from, tr.target, tr.value, tr.delay, tr.instant, tr.noProportionalReverse, tr.initialized = target, target, target, spec.Delay, spec.Instant, spec.NoProportionalReverse, true
 		tr.setCurve(spec)
 		return
 	}
-	if tr.Target == target && tr.Active {
+	if tr.target == target && tr.active {
 		return
 	}
 	if spec.Instant || spec.Duration <= 0 {
-		tr.From, tr.Target, tr.Value, tr.Elapsed, tr.Dur, tr.Active = target, target, target, 0, 0, false
+		tr.from, tr.target, tr.value, tr.elapsed, tr.dur, tr.active = target, target, target, 0, 0, false
 		tr.setCurve(spec)
 		return
 	}
-	dur := reverseDuration(spec, tr.Active, tr.PrevSpan, tr.Value, target)
-	tr.PrevSpan = target - tr.Value
-	tr.From, tr.Target, tr.Elapsed, tr.Dur, tr.Delay, tr.Instant, tr.NoProportionalReverse = tr.Value, target, 0, dur, spec.Delay, spec.Instant, spec.NoProportionalReverse
+	dur := reverseDuration(spec, tr.active, tr.prevSpan, tr.value, target)
+	tr.prevSpan = target - tr.value
+	tr.from, tr.target, tr.elapsed, tr.dur, tr.delay, tr.instant, tr.noProportionalReverse = tr.value, target, 0, dur, spec.Delay, spec.Instant, spec.NoProportionalReverse
 	tr.setCurve(spec)
-	tr.Active = math.Abs(float64(tr.PrevSpan)) > 1e-6
-	if !tr.Active {
-		tr.Value = target
+	tr.active = math.Abs(float64(tr.prevSpan)) > 1e-6
+	if !tr.active {
+		tr.value = target
 	}
 }
 
 // Step advances tr by dt and reports whether Value changed.
 func (tr *TransitionState) Step(dt time.Duration, reducedMotion bool) bool {
-	if !tr.Active {
+	if !tr.active {
 		return false
 	}
-	prev := tr.Value
-	if reducedMotion || tr.Instant || tr.Dur <= 0 {
-		tr.Value, tr.Active = tr.Target, false
-		return tr.Value != prev
+	prev := tr.value
+	if reducedMotion || tr.instant || tr.dur <= 0 {
+		tr.value, tr.active = tr.target, false
+		return tr.value != prev
 	}
 	if dt > 0 {
-		tr.Elapsed += dt
+		tr.elapsed += dt
 	}
-	if tr.Elapsed < tr.Delay {
+	if tr.elapsed < tr.delay {
 		return false
 	}
-	if run := tr.Elapsed - tr.Delay; run >= tr.Dur {
-		tr.Value, tr.Active = tr.Target, false
-	} else if u := float64(run) / float64(tr.Dur); tr.HasCurve {
-		tr.Value = lerpF32(tr.From, tr.Target, evalCurveLUT(&tr.CurveLUT, u))
+	if run := tr.elapsed - tr.delay; run >= tr.dur {
+		tr.value, tr.active = tr.target, false
+	} else if u := float64(run) / float64(tr.dur); tr.hasCurve {
+		tr.value = lerpF32(tr.from, tr.target, evalCurveLUT(&tr.curveLUT, u))
 	} else {
-		tr.Value = lerpF32(tr.From, tr.Target, evalTransitionCurve(tr.spec(), u))
+		tr.value = lerpF32(tr.from, tr.target, evalTransitionCurve(tr.Spec(), u))
 	}
-	return tr.Value != prev
+	return tr.value != prev
 }
 
 func lerpF32(a, b, t float32) float32 { return a + (b-a)*t }

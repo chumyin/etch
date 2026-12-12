@@ -75,9 +75,10 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 				cv.Line([2]float32{20, 20}, [2]float32{36, 36}, 2, RGBA(0, 1, 1, 1))
 
 				cv.PushTranslate(40, 20)
-				cv.FillPath(svg.Path{Cmds: pathCmds}, svg.FillNonZero, RGBA(1, 0, 1, 1))
-				cv.FillPathBrush(svg.Path{Cmds: pathCmds}, svg.FillNonZero, grad)
-				cv.StrokePath(svg.Path{Cmds: pathCmds}, svg.StrokeStyle{Width: 1.5, Cap: svg.CapRound, Join: svg.JoinRound}, RGBA(1, 1, 1, 1))
+				path := svg.WrapPath(pathCmds)
+				cv.FillPath(path, svg.FillNonZero, RGBA(1, 0, 1, 1))
+				cv.FillPathBrush(path, svg.FillNonZero, grad)
+				cv.StrokePath(path, svg.StrokeStyle{Width: 1.5, Cap: svg.CapRound, Join: svg.JoinRound}, RGBA(1, 1, 1, 1))
 				cv.PopTransform()
 
 				cv.PushScale(1, 1)

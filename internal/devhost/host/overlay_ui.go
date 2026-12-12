@@ -438,7 +438,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									PadXY(10, 6).
 									Bg(copyBg).
 									Border(ui.Stroke(1, copyBorder)).
-									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
 									Body(func() {
 										ui.Text(c, copyLabel, devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
 									})
@@ -452,7 +452,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									PadXY(10, 6).
 									Bg(devtools.ColChrome).
 									Border(ui.Stroke(1, devtools.ColBorder)).
-									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
 									Body(func() {
 										ui.Text(c, "Dismiss", devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
 									})
@@ -533,7 +533,7 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		Gap(6).
 		Radius(13).
 		Bg(devtools.ColChrome.WithAlpha(0.95)).
-		Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+		Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
 		Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.85))).
 		Center().
 		Body(func() {

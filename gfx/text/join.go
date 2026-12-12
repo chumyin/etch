@@ -15,13 +15,13 @@ import (
 // look as the system's text stack draws them only joined (GlyphRun), with
 // their coverage added before blending (cairo, GTK), rather than blended
 // each in turn as renderers do (Core Graphics, Direct2D).
-func (s *System) JoinsGlyphs() bool {
+func (s *System) joinsGlyphs() bool {
 	return s.ensureEngine().join()
 }
 
 // Shares reports whether glyphs a and b, their bitmaps' top-left corners
 // at (ax, ay) and (bx, by) device pixels, both cover a pixel.
-func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float32) bool {
+func (s *System) shares(a glyphImg, ax, ay float32, b glyphImg, bx, by float32) bool {
 	if !a.OK || !b.OK || a.Colored || b.Colored || a.Subpixel != b.Subpixel {
 		return false
 	}
@@ -47,7 +47,7 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 	if pixA == nil || pixB == nil {
 		return false
 	}
-	covers := func(pix []byte, strideW int, g GlyphImage, x, y int) bool {
+	covers := func(pix []byte, strideW int, g glyphImg, x, y int) bool {
 		i := (int(g.Y)+y)*strideW + int(g.X) + x
 		if pa.Options().BPP == 1 {
 			return pix[i] != 0
@@ -70,17 +70,17 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 // antialiased edges share pixels (JoinsGlyphs): their coverage added and
 // clamped. The glyphs are for text of a shade, on an opaque background or
 // not, as for Glyph. Left is relative to the pixel the first pen is in.
-func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade glyphShade, opaque bool) glyphImg {
 	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) {
-		return GlyphImage{}
+		return glyphImg{}
 	}
-	var gsBuf [64]GlyphImage
+	var gsBuf [64]glyphImg
 	gs := gsBuf[:0]
 	if len(ids) > len(gsBuf) {
-		gs = make([]GlyphImage, 0, len(ids))
+		gs = make([]glyphImg, 0, len(ids))
 	}
 	for i, id := range ids {
-		gs = append(gs, s.Glyph(f, id, scale, xs[i], shade, opaque))
+		gs = append(gs, s.rasterGlyph(f, id, scale, xs[i], shade, opaque))
 	}
 	s.lock()
 	defer s.unlock()
@@ -118,9 +118,9 @@ type runFaceKey struct {
 // GlyphRunRetained returns a translation-invariant joined glyph run for retained
 // GPU text layers, quantizing glyph offsets relative to xs[0] while preserving
 // font-smoothing shade and subpixel parity.
-func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade glyphShade, opaque bool) glyphImg {
 	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
 	p := s.pool
@@ -154,23 +154,23 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 	p.mu.RLock()
 	if e, ok := p.runs[fk][string(keyBuf)]; ok {
 		touchEntry(p, e, p.frame.Load())
-		g := e.GlyphImage
+		g := e.glyphImg
 		p.mu.RUnlock()
 		return g
 	}
 	if _, out := p.outRuns[fk][string(keyBuf)]; out {
 		p.mu.RUnlock()
-		return GlyphImage{}
+		return glyphImg{}
 	}
 	p.mu.RUnlock()
 
-	var gsBuf [64]GlyphImage
+	var gsBuf [64]glyphImg
 	gs := gsBuf[:0]
 	if len(ids) > len(gsBuf) {
-		gs = make([]GlyphImage, 0, len(ids))
+		gs = make([]glyphImg, 0, len(ids))
 	}
 	for _, id := range ids {
-		gs = append(gs, s.GlyphRetained(f, id, scale, shade, opaque))
+		gs = append(gs, s.glyphRetained(f, id, scale, shade, opaque))
 	}
 
 	keyStr := string(keyBuf)
@@ -185,15 +185,15 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 	return g
 }
 
-func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, ids []uint32, gs []GlyphImage, xs []float32, origin float64, scale float32, shade Shade, opaque, retained bool) (GlyphImage, bool) {
+func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, ids []uint32, gs []glyphImg, xs []float32, origin float64, scale float32, shade glyphShade, opaque, retained bool) (glyphImg, bool) {
 	p := s.pool
 	frame := p.frame.Load()
 	if e, ok := p.runs[fk][keyStr]; ok {
 		touchEntry(p, e, frame)
-		return e.GlyphImage, false
+		return e.glyphImg, false
 	}
 	if _, out := p.outRuns[fk][keyStr]; out {
-		return GlyphImage{}, false
+		return glyphImg{}, false
 	}
 	eng := s.eng
 	for i, g := range gs {
@@ -205,10 +205,10 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 			continue
 		}
 		if retained && !s.concurrentRaster && !s.lockedLayout {
-			return GlyphImage{}, true
+			return glyphImg{}, true
 		}
 		if eng == nil {
-			return GlyphImage{}, false
+			return glyphImg{}, false
 		}
 		if retained {
 			gs[i] = s.glyphRetainedLocked(eng, f, ids[i], scale, shade, opaque)
@@ -218,7 +218,7 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 	}
 	b := s.addGlyphs(gs, xs, origin)
 	if b.w <= 0 || b.h <= 0 || b.w >= atlas.MaxAtlasSize || b.h > 2048 {
-		return GlyphImage{}, false
+		return glyphImg{}, false
 	}
 	kind := scene.AtlasMask
 	if b.subpixel {
@@ -233,7 +233,7 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 			p.outRuns[fk] = map[string]struct{}{}
 		}
 		p.outRuns[fk][keyStr] = struct{}{}
-		return GlyphImage{}, false
+		return glyphImg{}, false
 	}
 	a := p.atlasFor(kind)
 	if kind == scene.AtlasColor {
@@ -243,7 +243,7 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 	}
 	p.glyphsRasterized.Add(1)
 	p.atlasUploadBytes.Add(uint64(len(b.pix)))
-	g := GlyphImage{
+	g := glyphImg{
 		OK: true, Subpixel: b.subpixel, Thin: f != nil && f.thin,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
@@ -258,7 +258,7 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 // addGlyphs adds the coverage of glyphs placed alone, their pens at xs,
 // clamped, as cairo composites the glyphs of a run, into a bitmap placed
 // from the pixel origin.
-func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap {
+func (s *System) addGlyphs(gs []glyphImg, xs []float32, origin float64) bitmap {
 	var box image.Rectangle
 	rects := make([]image.Rectangle, len(gs))
 	for i, g := range gs {

@@ -43,7 +43,12 @@ func PaintToBrushGPU(p svg.Paint, stopStart uint16, opacity float32, emitStop fu
 
 // PathBuildCurve feeds p's commands into b (without resetting b).
 func PathBuildCurve(p svg.Path, b *scene.CurveBuilder) {
-	FeedCurveBuilder(p.Cmds, b)
+	if b == nil {
+		return
+	}
+	for i := range p.Len() {
+		feedCmd(p.At(i), b)
+	}
 }
 
 // FeedCurveBuilder emits cmds into a scene.CurveBuilder.
@@ -52,17 +57,21 @@ func FeedCurveBuilder(cmds []svg.PathCmd, b *scene.CurveBuilder) {
 		return
 	}
 	for _, c := range cmds {
-		switch c.Op {
-		case svg.PathMove:
-			b.MoveTo(c.X0, c.Y0)
-		case svg.PathLine:
-			b.LineTo(c.X0, c.Y0)
-		case svg.PathQuad:
-			b.QuadTo(c.X0, c.Y0, c.X1, c.Y1)
-		case svg.PathCubic:
-			b.CubicTo(c.X0, c.Y0, c.X1, c.Y1, c.X2, c.Y2)
-		case svg.PathClose:
-			b.Close()
-		}
+		feedCmd(c, b)
+	}
+}
+
+func feedCmd(c svg.PathCmd, b *scene.CurveBuilder) {
+	switch c.Op {
+	case svg.PathMove:
+		b.MoveTo(c.X0, c.Y0)
+	case svg.PathLine:
+		b.LineTo(c.X0, c.Y0)
+	case svg.PathQuad:
+		b.QuadTo(c.X0, c.Y0, c.X1, c.Y1)
+	case svg.PathCubic:
+		b.CubicTo(c.X0, c.Y0, c.X1, c.Y1, c.X2, c.Y2)
+	case svg.PathClose:
+		b.Close()
 	}
 }

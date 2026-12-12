@@ -37,16 +37,40 @@ const (
 	FillEvenOdd
 )
 
-// Path stores compiled vector path commands, tight local bounds, and a 64-bit
+// Path stores immutable compiled vector path commands, tight local bounds, and a 64-bit
 // geometric hash for O(1) curve-table interning.
 type Path struct {
-	Cmds   []PathCmd
-	Bounds geom.RectF
-	Hash   uint64
+	cmds   []PathCmd
+	bounds geom.RectF
+	hash   uint64
 }
 
 // Empty reports whether p contains no path commands.
-func (p Path) Empty() bool { return len(p.Cmds) == 0 }
+func (p Path) Empty() bool { return len(p.cmds) == 0 }
+
+// Len returns the number of path commands in p.
+func (p Path) Len() int { return len(p.cmds) }
+
+// At returns the i-th path command in p.
+func (p Path) At(i int) PathCmd { return p.cmds[i] }
+
+// Bounds returns the tight control-point bounding box of p in local DIPs.
+func (p Path) Bounds() geom.RectF { return p.bounds }
+
+// Hash returns the 64-bit geometric content hash of p for curve-table interning.
+func (p Path) Hash() uint64 { return p.hash }
+
+// ExpandStroke expands a stroked Path into a filled contour Path.
+func (p Path) ExpandStroke(st StrokeStyle) Path {
+	if len(p.cmds) == 0 {
+		return Path{}
+	}
+	cmds := ExpandStroke(p.cmds, st)
+	if len(cmds) == 0 {
+		return Path{}
+	}
+	return WrapPath(cmds)
+}
 
 // WrapPath constructs an immutable Path with precomputed bounds and geometric hash.
 func WrapPath(cmds []PathCmd) Path {
@@ -54,9 +78,9 @@ func WrapPath(cmds []PathCmd) Path {
 		return Path{}
 	}
 	return Path{
-		Cmds:   cmds,
-		Bounds: PathBounds(cmds),
-		Hash:   hashPathCmds(cmds),
+		cmds:   cmds,
+		bounds: PathBounds(cmds),
+		hash:   hashPathCmds(cmds),
 	}
 }
 
@@ -188,6 +212,9 @@ func (b *PathBuilder) Circle(cx, cy, r float32) {
 }
 
 func (b *PathBuilder) Commands() []PathCmd { return b.cmds }
+
+// Build returns an immutable Path containing the accumulated commands.
+func (b *PathBuilder) Build() Path { return WrapPath(b.cmds) }
 
 // ParsePath parses an SVG 1.1 path data string (d attribute) into PathCmds.
 func ParsePath(d string) ([]PathCmd, error) {

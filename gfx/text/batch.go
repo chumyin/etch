@@ -29,21 +29,19 @@ func (s *System) ConcurrentShaping() bool {
 	return box != nil && box.concurrent
 }
 
-func (s *System) newWorkerSystem(uiFamily string, hasRen bool, renCopy [3]string, lang string) *System {
+func (s *System) newWorkerSystem(uiFamily string, hasRen bool, renCopy FontRendering, lang string) *System {
 	w := &System{
-		id:       nextSystemID.Add(1),
-		apart:    true,
-		uiFamily: uiFamily,
-		lang:     lang,
-		closer:   closeWhenUnreachable,
-		fonts:    map[Style]*Font{},
-		layouts:  map[Params]*cached{},
-		marks:    map[markKey]float32{},
-		pool:     &atlasPool{},
-	}
-	if hasRen {
-		r := renCopy
-		w.rendering = &r
+		id:           nextSystemID.Add(1),
+		apart:        true,
+		uiFamily:     uiFamily,
+		rendering:    renCopy,
+		hasRendering: hasRen,
+		lang:         lang,
+		closer:       closeWhenUnreachable,
+		fonts:        map[Style]*Font{},
+		layouts:      map[layoutKey]*cached{},
+		marks:        map[markKey]float32{},
+		pool:         &atlasPool{},
 	}
 	return w
 }
@@ -73,8 +71,8 @@ func hashParams(p Params) uint64 {
 		h ^= fnv1aString(p.Style.Family)
 		h *= prime64
 	}
-	if p.Spans != "" {
-		h ^= fnv1aString(p.Spans)
+	if len(p.Spans) > 0 {
+		h ^= fnv1aString(encodeSpansKey(p.Spans))
 		h *= prime64
 	}
 	return h
@@ -88,7 +86,7 @@ func (s *System) batchWorkerCount() int {
 	return n
 }
 
-func (s *System) acquireAffinityWorkers(n int, uiFamily string, hasRen bool, renCopy [3]string, lang string) []*System {
+func (s *System) acquireAffinityWorkers(n int, uiFamily string, hasRen bool, renCopy FontRendering, lang string) []*System {
 	s.workerMu.Lock()
 	defer s.workerMu.Unlock()
 	for len(s.workers) < n {
@@ -154,11 +152,8 @@ func (s *System) PreLayoutBatch(params []Params) {
 	}
 	s.takeAppFonts()
 	uiFamily := s.uiFamily
-	var renCopy [3]string
-	hasRen := s.rendering != nil
-	if hasRen {
-		renCopy = *s.rendering
-	}
+	hasRen := s.hasRendering
+	renCopy := s.rendering
 	lang := s.lang
 	gen := s.gen
 
@@ -174,11 +169,12 @@ func (s *System) PreLayoutBatch(params []Params) {
 		if p.Text == "" {
 			continue
 		}
-		if _, ok := s.layouts[p]; ok {
+		pk := paramsKey(&p)
+		if _, ok := s.layouts[pk]; ok {
 			continue
 		}
 		if p.Width > 0 {
-			if uc, ok := s.layouts[unwrappedParams(p)]; ok && alike(&uc.layout, p) {
+			if uc, ok := s.layouts[unwrappedKey(pk)]; ok && alike(&uc.layout, p) {
 				continue
 			}
 		}
@@ -186,7 +182,7 @@ func (s *System) PreLayoutBatch(params []Params) {
 		if first, dup := s.batchMissSeen[h]; dup {
 			matched := false
 			for j := first; j < len(misses); j++ {
-				if missHashes[j] == h && misses[j] == p {
+				if missHashes[j] == h && misses[j].Equal(p) {
 					matched = true
 					break
 				}
@@ -282,7 +278,8 @@ func (s *System) PreLayoutBatch(params []Params) {
 			if c == nil {
 				continue
 			}
-			if _, exists := s.layouts[c.layout.Params]; exists {
+			ck := paramsKey(&c.layout.Params)
+			if _, exists := s.layouts[ck]; exists {
 				continue
 			}
 			if c.bytes <= maxLayoutBytes || c.bytes <= maxLargeLayoutBytes && s.roomBesideLive(c.bytes) {
@@ -290,7 +287,7 @@ func (s *System) PreLayoutBatch(params []Params) {
 					s.removeLayout(s.oldest)
 				}
 				c.layout.inCache = true
-				s.layouts[c.layout.Params] = c
+				s.layouts[ck] = c
 				s.layoutBytes += c.bytes
 				s.useLayout(c)
 			}
@@ -335,11 +332,8 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 	}
 	d.sys.takeAppFonts()
 	uiFamily := d.sys.uiFamily
-	var renCopy [3]string
-	hasRen := d.sys.rendering != nil
-	if hasRen {
-		renCopy = *d.sys.rendering
-	}
+	hasRen := d.sys.hasRendering
+	renCopy := d.sys.rendering
 	lang := d.sys.lang
 	d.sys.mu.Unlock()
 

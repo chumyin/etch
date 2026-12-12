@@ -84,8 +84,8 @@ func objectGetBreakConditions(this, before, after uintptr) uintptr {
 }
 
 // layoutObjects keeps the objects of a layout alive and in place until
-// the layout is released (unpin). Each layout has its own: the engines of
-// Testers lay out text on goroutines of their own, at the same time, and
+// the layout is released (unpin). Each layout has its own so isolated
+// engines can lay out text concurrently on separate goroutines, and
 // a layout whose words are kept whole lays its lines out again within it
 // (keepWords).
 type layoutObjects struct {

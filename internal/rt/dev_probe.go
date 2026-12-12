@@ -352,19 +352,18 @@ func (b *ChannelBank) inspectTracks() []ctl.L1MotionTrack {
 		}
 		switch sl.kind {
 		case ChanSpring:
-			tr.Target = float32(sl.spring.Target)
-			tr.Velocity = float32(sl.spring.Velocity)
+			tr.Target = float32(sl.spring.Target())
+			tr.Velocity = float32(sl.spring.Velocity())
 		case ChanTween:
-			tr.Target = sl.tween.To
+			tr.Target = sl.tween.Target()
 		case ChanTransition:
-			tr.Target = sl.trans.Target
+			tr.Target = sl.trans.Target()
 		case ChanScroll:
 			if int(sl.scrollIdx) > 0 && int(sl.scrollIdx) < len(b.scrolls) {
 				sc := &b.scrolls[sl.scrollIdx]
-				tr.Target = sc.Target
-				tr.Velocity = sc.Velocity
-				tr.Bouncing = sc.Bouncing
-				tr.Dragging = sc.Flinging
+				tr.Target = sc.Target()
+				tr.Velocity = sc.Velocity()
+				tr.Bouncing = sc.Bouncing()
 			}
 		}
 		out = append(out, tr)

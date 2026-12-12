@@ -171,7 +171,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							Radius(3).
 							Bg(ColCoralFill).
 							Border(ui.Stroke(1, ColCoral.WithAlpha(0.45))).
-							Interactive(ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), ui.SpringSnappy).
+							Interactive(ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), ui.SpringSnappy()).
 							Center().
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {
@@ -436,7 +436,7 @@ func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Handle, id uint6
 	if isSpot {
 		h = h.Border(ui.StrokeSides(0, 0, 0, 2.5, ColIce))
 	} else if !ns.Selected {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 	}
 	h.Body(func() {
 		renderTreeRowLeft(c, mem.tree, nd, ns)
@@ -576,7 +576,7 @@ func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
 		b = b.Bg(bg)
 	}
 	if !pinned {
-		b = b.Interactive(ui.Style{}.Bg(ColHaloSurface.WithAlpha(0.55)), ui.SpringSnappy)
+		b = b.Interactive(ui.Style{}.Bg(ColHaloSurface.WithAlpha(0.55)), ui.SpringSnappy())
 	}
 	b.Input(ui.Input{
 		Opaque: true,
@@ -641,7 +641,7 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 				}
 				ih := h.H(ui.Px(18)).PadXY(4, 0).Radius(3).Center()
 				if !bs.IsCurrent {
-					ih = ih.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+					ih = ih.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 				}
 				ih.Body(func() {
 					ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap()
@@ -745,7 +745,7 @@ func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
 									st.SelectNode(id)
 								})
 							if !isSel {
-								h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+								h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 							}
 							h.Body(func() {
 								ui.Text(c, fmt.Sprintf("S%d", node.ScopeID), StyleMonoSmall()).Fg(ColAmber).NoWrap()
@@ -899,7 +899,7 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 								Bg(ColPlate).
 								Cross(ui.AlignCenter).
 								Cursor(input.CursorPointer).
-								Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).
+								Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
 								OnHover(func(entered bool) {
 									if it.NodeID == 0 {
 										return

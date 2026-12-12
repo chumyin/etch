@@ -204,7 +204,7 @@ func TestFitsItsWidth(t *testing.T) {
 	}
 }
 
-func glyphByte(s *System, img GlyphImage, x, y int) byte {
+func glyphByte(s *System, img glyphImg, x, y int) byte {
 	p := s.maskAtlas.Page(atlas.PageID(img.Page))
 	return p.Pix[(int(img.Y)+y)*p.W+int(img.X)+x]
 }
@@ -214,7 +214,7 @@ func TestGlyphRaster(t *testing.T) {
 	l := s.Layout(Params{Text: "Ag", Style: Style{Size: 32}})
 	n := 0
 	for _, g := range l.Lines[0].Glyphs {
-		img := s.Glyph(g.Font, g.ID, 1, 0, 0, false)
+		img := s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false)
 		if !img.OK || img.W == 0 || img.H == 0 || img.Top >= 0 {
 			t.Fatalf("glyph %v: %+v", g.ID, img)
 		}
@@ -242,14 +242,14 @@ func TestShadeOf(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		r, g, b uint8
-		want    Shade
+		want    glyphShade
 	}{
 		{0, 0, 0, 0}, {0x4d, 0x4d, 0x4d, 0}, {0, 0, 255, 0},
 		{0x73, 0x73, 0x73, 1}, {0x99, 0x99, 0x99, 1}, {255, 0, 0, 1}, {0x25, 0x63, 0xeb, 1},
 		{0xb3, 0xb3, 0xb3, 2},
 		{0xd9, 0xd9, 0xd9, 3}, {0, 255, 0, 3}, {255, 255, 255, 3},
 	} {
-		if got := ShadeOf(c.r, c.g, c.b); got != c.want {
+		if got := shadeOf(c.r, c.g, c.b); got != c.want {
 			t.Errorf("ShadeOf(%#x, %#x, %#x) = %d, want %d", c.r, c.g, c.b, got, c.want)
 		}
 	}
@@ -265,19 +265,19 @@ func TestGlyphShades(t *testing.T) {
 	if !g.Font.shaded {
 		t.Skip("the engine draws glyphs the same in any color")
 	}
-	var ink [Shades]int
-	for shade := range Shade(Shades) {
-		img := s.Glyph(g.Font, g.ID, 2, 0, shade, false)
+	var ink [shadesCount]int
+	for shade := range glyphShade(shadesCount) {
+		img := s.rasterGlyph(g.Font, g.ID, 2, 0, shade, false)
 		for y := range int(img.H) {
 			for x := range int(img.W) {
 				ink[shade] += int(glyphByte(s, img, x, y))
 			}
 		}
 	}
-	if ink[Shades-1] == ink[0] {
+	if ink[shadesCount-1] == ink[0] {
 		t.Skip("font smoothing is off")
 	}
-	for i := 1; i < Shades; i++ {
+	for i := 1; i < shadesCount; i++ {
 		if ink[i] <= ink[i-1] {
 			t.Errorf("ink of the shades %v", ink)
 		}
@@ -296,8 +296,8 @@ func TestThick(t *testing.T) {
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
-	ink := func(f *Font, shade Shade) (n int) {
-		img := s.Glyph(f, g.ID, 2, 0, shade, false)
+	ink := func(f *Font, shade glyphShade) (n int) {
+		img := s.rasterGlyph(f, g.ID, 2, 0, shade, false)
 		for y := range int(img.H) {
 			for x := range int(img.W) {
 				n += int(glyphByte(s, img, x, y))
@@ -305,7 +305,7 @@ func TestThick(t *testing.T) {
 		}
 		return n
 	}
-	dark, light, thick := ink(g.Font, 0), ink(g.Font, Shades-1), ink(g.Font, Thick)
+	dark, light, thick := ink(g.Font, 0), ink(g.Font, shadesCount-1), ink(g.Font, shadeThick)
 	if !g.Font.thickens {
 		if thick != dark {
 			t.Errorf("thick text has ink %d, other text %d", thick, dark)
@@ -318,7 +318,7 @@ func TestThick(t *testing.T) {
 	// Without smoothing, as when the user turns it off.
 	unsmoothed := *g.Font
 	unsmoothed.shaded = false
-	if plain, thick := ink(&unsmoothed, Shades-1), ink(&unsmoothed, Thick); thick <= plain {
+	if plain, thick := ink(&unsmoothed, shadesCount-1), ink(&unsmoothed, shadeThick); thick <= plain {
 		t.Errorf("thick text has ink %d unsmoothed, other text %d", thick, plain)
 	}
 }
@@ -330,8 +330,8 @@ func TestFlat(t *testing.T) {
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
-	ink := func(f *Font, shade Shade) (n int) {
-		img := s.Glyph(f, g.ID, 2, 0, shade, false)
+	ink := func(f *Font, shade glyphShade) (n int) {
+		img := s.rasterGlyph(f, g.ID, 2, 0, shade, false)
 		for y := range int(img.H) {
 			for x := range int(img.W) {
 				n += int(glyphByte(s, img, x, y))
@@ -339,7 +339,7 @@ func TestFlat(t *testing.T) {
 		}
 		return n
 	}
-	dark, flat := ink(g.Font, 0), ink(g.Font, Flat)
+	dark, flat := ink(g.Font, 0), ink(g.Font, shadeFlat)
 	unsmoothed := *g.Font
 	unsmoothed.shaded = false
 	if plain := ink(&unsmoothed, 0); flat != plain {
@@ -374,7 +374,7 @@ func (s *System) setTestMaskAtlas(opts atlas.Options) {
 	s.maskAtlas = pa
 }
 
-func (s *System) maskPixel(g GlyphImage) byte {
+func (s *System) maskPixel(g glyphImg) byte {
 	p := s.shapeAtlas.Page(atlas.PageID(g.Page))
 	return p.Pix[int(g.Y)*p.W+int(g.X)]
 }
@@ -386,8 +386,8 @@ func TestMaskLastsOnceDrawnAgain(t *testing.T) {
 	width := p0.W
 	var calls int
 	s.BeginFrame()
-	first := s.Mask(1, square(8, 7, &calls))
-	again := s.Mask(1, square(8, 7, &calls))
+	first := s.mask(1, square(8, 7, &calls))
+	again := s.mask(1, square(8, 7, &calls))
 	s.EndFrame()
 	if !first.OK || again != first || calls != 1 {
 		t.Fatalf("first frame: %+v %+v, %d draws", first, again, calls)
@@ -396,13 +396,13 @@ func TestMaskLastsOnceDrawnAgain(t *testing.T) {
 		t.Errorf("a new mask went to row %d, not to the transient rows", first.Y)
 	}
 	s.BeginFrame()
-	second := s.Mask(1, square(8, 7, &calls))
+	second := s.mask(1, square(8, 7, &calls))
 	s.EndFrame()
 	if !second.OK || calls != 2 || second.Y != 0 || s.maskPixel(second) != 7 {
 		t.Fatalf("second frame: %+v, %d draws", second, calls)
 	}
 	s.BeginFrame()
-	third := s.Mask(1, square(8, 7, &calls))
+	third := s.mask(1, square(8, 7, &calls))
 	s.EndFrame()
 	if third != second || calls != 2 {
 		t.Errorf("third frame: %+v, %d draws", third, calls)
@@ -410,7 +410,7 @@ func TestMaskLastsOnceDrawnAgain(t *testing.T) {
 	var y uint16
 	for i := range 100 {
 		s.BeginFrame()
-		g := s.Mask(uint64(100+i), square(30, 9, &calls))
+		g := s.mask(uint64(100+i), square(30, 9, &calls))
 		s.EndFrame()
 		if i == 0 {
 			y = g.Y
@@ -435,7 +435,7 @@ func TestMakeRoom(t *testing.T) {
 		key := uint64(i + 1)
 		for range 2 {
 			s.BeginFrame()
-			s.Mask(key, square(200, byte(i+1), &calls))
+			s.mask(key, square(200, byte(i+1), &calls))
 			s.EndFrame()
 		}
 		if s.Full() {
@@ -444,12 +444,12 @@ func TestMakeRoom(t *testing.T) {
 		old = append(old, key)
 	}
 	s.BeginFrame()
-	kept := s.Mask(old[2], square(200, 3, &calls))
+	kept := s.mask(old[2], square(200, 3, &calls))
 	var left int
 	for i := range 3 {
 		key := uint64(1000 + i)
 		s.pool.recent[key] = s.pool.frame.Load() - 1
-		if !s.Mask(key, square(300, 50, &calls)).OK {
+		if !s.mask(key, square(300, 50, &calls)).OK {
 			left++
 		}
 	}
@@ -463,12 +463,12 @@ func TestMakeRoom(t *testing.T) {
 	if s.Full() {
 		t.Fatal("still full")
 	}
-	if g := s.Mask(old[2], square(200, 3, &calls)); !g.OK || s.maskPixel(g) != 3 || g == kept {
+	if g := s.mask(old[2], square(200, 3, &calls)); !g.OK || s.maskPixel(g) != 3 || g == kept {
 		t.Errorf("old mask invalid or not re-rasterized cleanly: %+v", g)
 	}
 	for i := range 3 {
 		s.pool.recent[uint64(1000+i)] = s.pool.frame.Load() - 1
-		if g := s.Mask(uint64(1000+i), square(300, 50, &calls)); !g.OK || s.maskPixel(g) != 50 {
+		if g := s.mask(uint64(1000+i), square(300, 50, &calls)); !g.OK || s.maskPixel(g) != 50 {
 			t.Errorf("mask %d: %+v", i, g)
 		}
 	}
@@ -495,7 +495,7 @@ func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
 	// Warm A on page 0 in frame 0, then fill page 0 cleanly until page 1 opens
 	// for B in frame 2 so A sits on a colder page than B or stays on active pages.
 	s.BeginFrame()
-	ga := s.Glyph(glyphs[0].Font, glyphs[0].ID, 1, 0, 0, false)
+	ga := s.rasterGlyph(glyphs[0].Font, glyphs[0].ID, 1, 0, 0, false)
 	if !ga.OK {
 		t.Skip("glyph A takes no atlas pixels")
 	}
@@ -503,7 +503,7 @@ func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
 	s.BeginFrame()
 	s.EndFrame()
 	s.BeginFrame()
-	gb := s.Glyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false)
+	gb := s.rasterGlyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false)
 	if !gb.OK {
 		t.Skip("glyph B takes no atlas pixels")
 	}
@@ -512,8 +512,8 @@ func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
 	// single uncrowded active page touched or pinned retains recent glyphs when page count < MaxPages,
 	// and touching them on frame 3 keeps their page warm.
 	s.BeginFrame()
-	if s.Glyph(glyphs[0].Font, glyphs[0].ID, 1, 0, 0, false) != ga ||
-		s.Glyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false) != gb {
+	if s.rasterGlyph(glyphs[0].Font, glyphs[0].ID, 1, 0, 0, false) != ga ||
+		s.rasterGlyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false) != gb {
 		t.Fatal("glyphs changed unexpectedly before MakeRoom")
 	}
 	s.pool.leftOut(scene.AtlasMask, 128, 128)
@@ -532,16 +532,16 @@ func TestUnkeep(t *testing.T) {
 	for range 2 {
 		s.BeginFrame()
 		for key := range uint64(3) {
-			s.Mask(key+1, square(200, byte(key+1), &calls))
+			s.mask(key+1, square(200, byte(key+1), &calls))
 		}
 		s.EndFrame()
 	}
 	s.BeginFrame()
 	for key := range uint64(3) {
-		s.Mask(key+1, square(200, byte(key+1), &calls))
+		s.mask(key+1, square(200, byte(key+1), &calls))
 	}
-	s.Unkeep([]uint64{1, 2, 9})
-	s.Mask(2, square(200, 2, &calls))
+	s.unkeep([]uint64{1, 2, 9})
+	s.mask(2, square(200, 2, &calls))
 	if e := s.pool.masks[1]; e == nil || e.used.Load() != 0 {
 		t.Errorf("mask 1 used = %v, want 0", e)
 	}
@@ -572,17 +572,17 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	s.pool.recent[1] = curF - 1
 	s.pool.recent[2] = curF - 1
 	s.pool.recent[3] = curF - 1
-	if !s.Mask(1, draw(1)).OK {
+	if !s.mask(1, draw(1)).OK {
 		t.Fatal("the first lasting mask does not fit")
 	}
 	// Multi-page: second 200x200 lasting mask opens page 1 automatically without failing,
 	// whereas a third 200x200 exceeds MaxPages=2 and reports Full once.
-	if !s.Mask(2, draw(2)).OK {
+	if !s.mask(2, draw(2)).OK {
 		t.Fatal("the second lasting mask should open page 1")
 	}
 	draws = 0
 	for range 100 {
-		if s.Mask(3, draw(3)).OK {
+		if s.mask(3, draw(3)).OK {
 			t.Fatal("the third mask fit beyond MaxPages=2")
 		}
 	}
@@ -601,18 +601,18 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	s.setTestMaskAtlas(atlas.Options{BPP: 1, InitialSize: 4, MaxPageSize: 4, MaxPages: 1})
 	sl, _ := s.maskAtlas.Alloc(1, 1, 0)
 	s.maskAtlas.Put(sl, []byte{1}, 1)
-	if s.Glyph(g.Font, g.ID, 1, 0, 0, false).OK || !s.Full() {
+	if s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false).OK || !s.Full() {
 		t.Skip("the glyph takes no room in the mask atlas")
 	}
 	want := s.pool.wantSize[scene.AtlasMask]
 	for range 50 {
-		s.Glyph(g.Font, g.ID, 1, 0, 0, false)
+		s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false)
 	}
 	if s.pool.wantSize[scene.AtlasMask] != want {
 		t.Fatalf("a glyph left out grew the room wanted from %v to %v", want, s.pool.wantSize[scene.AtlasMask])
 	}
 	s.MakeRoom()
-	if !s.Glyph(g.Font, g.ID, 1, 0, 0, false).OK {
+	if !s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false).OK {
 		t.Fatal("the glyph does not fit after making room")
 	}
 	s.EndFrame()
@@ -634,11 +634,11 @@ func TestMakeRoomForLongMasks(t *testing.T) {
 			}
 			return size.X, size.Y, pix
 		}
-		if s.Mask(1, draw).OK || !s.Full() {
+		if s.mask(1, draw).OK || !s.Full() {
 			t.Fatal("the long mask fit the initial auto page limit")
 		}
 		s.MakeRoom()
-		if g := s.Mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() {
+		if g := s.mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() {
 			t.Fatalf("mask %v still does not fit after making room: %+v", size, g)
 		}
 		s.EndFrame()
@@ -657,15 +657,15 @@ func TestTryMaskAsksForNoRoom(t *testing.T) {
 		return 2000, 3, pix
 	}
 	for range 2 {
-		if s.TryMask(1, draw).OK || s.Full() {
+		if s.tryMask(1, draw).OK || s.Full() {
 			t.Fatal("the long mask fit the initial atlas, or asked for room")
 		}
 	}
-	if s.Mask(1, draw).OK || !s.Full() {
+	if s.mask(1, draw).OK || !s.Full() {
 		t.Fatal("Mask did not ask for room for the mask TryMask missed")
 	}
 	s.MakeRoom()
-	if g := s.TryMask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() {
+	if g := s.tryMask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() {
 		t.Fatalf("the mask does not fit after making room: %+v", g)
 	}
 	s.EndFrame()
@@ -689,7 +689,7 @@ func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
 			return size.X, size.Y, pix
 		}
 		for range 2 {
-			if s.Mask(1, draw).OK || !s.MaskFull() {
+			if s.mask(1, draw).OK || !s.maskFull() {
 				t.Fatal("the mask fit before its dimensions had room")
 			}
 		}
@@ -697,7 +697,7 @@ func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
 			t.Fatalf("before growth: %d requests, %d rasterizations", calls, rasterized)
 		}
 		s.MakeRoom()
-		if g := s.Mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || rasterized != 1 {
+		if g := s.mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || rasterized != 1 {
 			t.Fatalf("after growth: mask %+v, rasterizations %d, full %v", g, rasterized, s.Full())
 		}
 		s.EndFrame()
@@ -712,7 +712,7 @@ func TestRepeatedMaskReclaimsStaleLastingRoom(t *testing.T) {
 	for range 2 {
 		s.BeginFrame()
 		for key := uint64(1); key <= 2; key++ {
-			if !s.Mask(key, square(127, byte(key), &ignored)).OK {
+			if !s.mask(key, square(127, byte(key), &ignored)).OK {
 				t.Fatal("the masks did not fit while warming the lasting shelf")
 			}
 		}
@@ -720,33 +720,33 @@ func TestRepeatedMaskReclaimsStaleLastingRoom(t *testing.T) {
 	}
 	draw := square(127, 123, &calls)
 	s.BeginFrame()
-	if !s.Mask(3, draw).OK {
+	if !s.mask(3, draw).OK {
 		t.Fatal("the new mask did not fit in transient room")
 	}
 	s.EndFrame()
 	s.BeginFrame()
-	if !s.Mask(4, square(127, 4, &ignored)).OK {
+	if !s.mask(4, square(127, 4, &ignored)).OK {
 		t.Fatal("the animation did not fit in transient room")
 	}
-	if s.Mask(3, draw).OK || !s.MaskFull() {
+	if s.mask(3, draw).OK || !s.maskFull() {
 		t.Fatal("the repeated mask used transient room instead of requesting recovery")
 	}
 	s.EndFrame()
 	s.BeginFrame()
-	if !s.Mask(4, square(127, 4, &ignored)).OK {
+	if !s.mask(4, square(127, 4, &ignored)).OK {
 		t.Fatal("the animation did not fit")
 	}
 	s.pool.leftOut(scene.AtlasShape, 127, 127)
 	s.MakeRoom()
 	uses := s.TransientUses()
-	if g := s.Mask(3, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || s.TransientUses() != uses {
+	if g := s.mask(3, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || s.TransientUses() != uses {
 		t.Fatalf("the repeated mask was not cached after recovery: %+v", g)
 	}
 	s.EndFrame()
 	for range 3 {
 		s.BeginFrame()
 		before := calls
-		if g := s.Mask(3, draw); !g.OK || s.maskPixel(g) != 123 || calls != before || s.TransientUses() != uses {
+		if g := s.mask(3, draw); !g.OK || s.maskPixel(g) != 123 || calls != before || s.TransientUses() != uses {
 			t.Fatalf("the stable mask was rasterized again or remained transient: %+v", g)
 		}
 		s.EndFrame()
@@ -764,17 +764,17 @@ func TestRepeatedMissingMaskUsesLastingRoom(t *testing.T) {
 		}
 	}
 	s.BeginFrame()
-	s.Mask(1, draw(8))
+	s.mask(1, draw(8))
 	s.EndFrame()
 	s.BeginFrame()
-	s.Mask(1, draw(8))
-	if s.Mask(2, draw(100)).OK || !s.MaskFull() {
+	s.mask(1, draw(8))
+	if s.mask(2, draw(100)).OK || !s.maskFull() {
 		t.Fatal("the new mask fit in transient room below the lasting shelf")
 	}
 	s.EndFrame()
 	s.BeginFrame()
-	s.Mask(1, draw(8))
-	if g := s.Mask(2, draw(100)); !g.OK || s.maskPixel(g) != 123 || s.Full() {
+	s.mask(1, draw(8))
+	if g := s.mask(2, draw(100)); !g.OK || s.maskPixel(g) != 123 || s.Full() {
 		t.Fatalf("the repeated request did not use spare lasting room: %+v", g)
 	}
 	if p := s.shapeAtlas.Page(0); s.shapeAtlas.Stats().ActivePages != 1 || p.W != 256 || p.H != 256 {
@@ -797,42 +797,42 @@ func TestRepeatedMissingMaskUsesTransientRoom(t *testing.T) {
 	}
 	s.BeginFrame()
 	for key := uint64(1); key <= 4; key++ {
-		if !s.Mask(key, draw).OK {
+		if !s.mask(key, draw).OK {
 			t.Fatal("the four transient masks did not fit")
 		}
 	}
-	if s.Mask(5, draw).OK || !s.MaskFull() {
+	if s.mask(5, draw).OK || !s.maskFull() {
 		t.Fatal("the fifth mask fit the full atlas")
 	}
 	s.EndFrame()
 	s.BeginFrame()
 	for key := uint64(6); key <= 8; key++ {
-		if !s.Mask(key, draw).OK {
+		if !s.mask(key, draw).OK {
 			t.Fatal("the new transient masks did not fit")
 		}
 	}
-	if s.Mask(5, draw).OK || !s.MaskFull() {
+	if s.mask(5, draw).OK || !s.maskFull() {
 		t.Fatal("the repeated request did not ask for recovery before falling back")
 	}
 	s.MakeRoom()
 	for key := uint64(6); key <= 8; key++ {
-		if !s.Mask(key, draw).OK {
+		if !s.mask(key, draw).OK {
 			t.Fatal("the transient masks did not fit after recovery")
 		}
 	}
-	if g := s.Mask(5, draw); !g.OK || s.maskPixel(g) != byte(calls) || s.Full() {
+	if g := s.mask(5, draw); !g.OK || s.maskPixel(g) != byte(calls) || s.Full() {
 		t.Fatalf("the repeated request did not use spare transient room: %+v", g)
 	}
 	s.EndFrame()
 	s.BeginFrame()
 	before := calls
-	if g := s.Mask(5, draw); !g.OK || calls != before+1 || s.maskPixel(g) != byte(calls) {
+	if g := s.mask(5, draw); !g.OK || calls != before+1 || s.maskPixel(g) != byte(calls) {
 		t.Fatalf("the transient mask survived into the next frame: %+v, calls %d", g, calls-before)
 	}
 	s.EndFrame()
 	s.BeginFrame()
 	before = calls
-	if g := s.Mask(5, draw); !g.OK || calls != before {
+	if g := s.mask(5, draw); !g.OK || calls != before {
 		t.Fatalf("the repeated mask was not cached once lasting room was free: %+v", g)
 	}
 	s.EndFrame()
@@ -1045,9 +1045,9 @@ func TestEllipsisTooNarrow(t *testing.T) {
 			name string
 			p    Params
 		}{
-			{"end", Params{Text: "iiii", Style: Style{Size: 14}, Spans: EncodeSpans([]Span{{End: 4, Size: 48}}), Width: 24, MaxLines: 1}},
-			{"middle", Params{Text: "iiii", Style: Style{Size: 14}, Spans: EncodeSpans([]Span{{End: 4, Size: 96}}), Width: 52, MaxLines: 1, TruncateMiddle: true}},
-			{"start", Params{Text: "iiii", Style: Style{Size: 14}, Spans: EncodeSpans([]Span{{End: 4, Size: 96}}), Width: 52, MaxLines: 1, TruncateStart: true}},
+			{"end", Params{Text: "iiii", Style: Style{Size: 14}, Spans: []Span{{End: 4, Size: 48}}, Width: 24, MaxLines: 1}},
+			{"middle", Params{Text: "iiii", Style: Style{Size: 14}, Spans: []Span{{End: 4, Size: 96}}, Width: 52, MaxLines: 1, TruncateMiddle: true}},
+			{"start", Params{Text: "iiii", Style: Style{Size: 14}, Spans: []Span{{End: 4, Size: 96}}, Width: 52, MaxLines: 1, TruncateStart: true}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				l := s.Layout(tc.p)
@@ -1066,7 +1066,7 @@ func TestEllipsisTooNarrow(t *testing.T) {
 		if !l.Truncated || len(l.Lines) != 1 || l.Lines[0].Width > w+1e-3 {
 			t.Errorf("KeepSpaces at width %v (full %v): truncated=%v width=%v", w, full, l.Truncated, l.Lines[0].Width)
 		}
-		spans := EncodeSpans([]Span{{End: 9, Size: 18}})
+		spans := []Span{{End: 9, Size: 18}}
 		for _, tc := range []struct {
 			name string
 			p    Params
@@ -1207,7 +1207,7 @@ func TestTruncateMiddleSpans(t *testing.T) {
 	// A folder in the style of the text, then a file's name larger.
 	text := "src/components/settings/theme/picker.go"
 	name := strings.Index(text, "picker")
-	spans := EncodeSpans([]Span{{End: name}, {End: len(text), Size: 20}})
+	spans := []Span{{End: name}, {End: len(text), Size: 20}}
 	l := s.Layout(Params{Text: text, Style: Style{Size: 12}, Spans: spans, Width: 180, MaxLines: 1, TruncateMiddle: true})
 	cut, resume := checkMiddleCut(t, l)
 	if resume > name {
@@ -1365,7 +1365,7 @@ func TestTruncateStartSpans(t *testing.T) {
 	// A folder in the style of the text, then a file's name larger.
 	text := "src/components/settings/theme/picker.go"
 	name := strings.Index(text, "picker")
-	spans := EncodeSpans([]Span{{End: name}, {End: len(text), Size: 20}})
+	spans := []Span{{End: name}, {End: len(text), Size: 20}}
 	l := s.Layout(Params{Text: text, Style: Style{Size: 12}, Spans: spans, Width: 180, MaxLines: 1, TruncateStart: true})
 	resume := checkStartCut(t, l)
 	if resume > name {
@@ -1441,7 +1441,7 @@ func TestColorEmoji(t *testing.T) {
 	s := Shared()
 	l := s.Layout(Params{Text: "🎉", Style: Style{Size: 32}})
 	g := l.Lines[0].Glyphs[0]
-	if img := s.Glyph(g.Font, g.ID, 1, 0, 0, false); !img.OK || !img.Colored || img.W < 16 {
+	if img := s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false); !img.OK || !img.Colored || img.W < 16 {
 		t.Errorf("%+v", img)
 	}
 }
@@ -1466,7 +1466,7 @@ func TestTextPresentation(t *testing.T) {
 		if g.Font.color != tc.color {
 			t.Errorf("%+q: color %v, want %v", tc.text, g.Font.color, tc.color)
 		}
-		if img := s.Glyph(g.Font, g.ID, 1, 0, 0, false); !img.OK || img.Colored != tc.color || img.W < 8 {
+		if img := s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false); !img.OK || img.Colored != tc.color || img.W < 8 {
 			t.Errorf("%+q: %+v", tc.text, img)
 		}
 	}
@@ -1775,7 +1775,7 @@ func TestSpans(t *testing.T) {
 	}
 	const text = "Small LARGE small"
 	lay := func(spans ...Span) *Layout {
-		return s.Layout(Params{Text: text, Style: Style{Size: 14}, Spans: EncodeSpans(spans)})
+		return s.Layout(Params{Text: text, Style: Style{Size: 14}, Spans: spans})
 	}
 	glyph := func(l *Layout, r int) Glyph {
 		for _, g := range l.Lines[0].Glyphs {
@@ -1800,20 +1800,30 @@ func TestSpans(t *testing.T) {
 		t.Error("a span's family does not draw its runes, or draws the others")
 	}
 	// Truncated, the last line keeps its spans' styles.
-	cut := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: glyph(big, 9).X, MaxLines: 1, Spans: EncodeSpans([]Span{{End: 6}, {End: 11, Size: 28}})})
+	cut := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: glyph(big, 9).X, MaxLines: 1, Spans: []Span{{End: 6}, {End: 11, Size: 28}}})
 	if !cut.Truncated || glyph(cut, 7).Size != 28 {
 		t.Errorf("truncated: %v, the large run's size %v", cut.Truncated, glyph(cut, 7).Size)
 	}
 }
 
-func TestEncodeSpans(t *testing.T) {
+func TestSpanKeysAndSlices(t *testing.T) {
 	t.Parallel()
-	spans := []Span{{End: 3, Family: "A, B", Size: 1.5, Weight: 600, Italic: true, LetterSpacing: -0.5, Features: "tnum", Lang: "ja"}, {End: 5, BaselineShift: -2.5}, {End: 7, SpacingSet: true, PaddingX: 3}, {End: 8, PaddingStart: 16}, {End: 9}}
-	if got := DecodeSpans(EncodeSpans(spans)); !slices.Equal(got, spans) {
-		t.Errorf("decoded %+v, want %+v", got, spans)
+	spansA := []Span{{End: 3, Family: "A, B", Size: 1.5, Weight: 600, FontStyle: StyleItalic, LetterSpacing: -0.5, Features: "tnum", Lang: "ja"}, {End: 5, BaselineShift: -2.5}, {End: 7, SpacingSet: true, PaddingX: 3}, {End: 8, PaddingStart: 16}, {End: 9}}
+	spansB := slices.Clone(spansA)
+	spansB[0].FontStyle = StyleNormal
+	if encodeSpansKey(spansA) == encodeSpansKey(spansB) {
+		t.Fatal("StyleItalic and StyleNormal produced identical span cache keys")
 	}
-	if got := DecodeSpans(EncodeSpans(spans)[:5]); len(got) != 0 {
-		t.Errorf("a cut encoding decodes to %+v", got)
+	// Span.style must support turning italic off inside an italic base style.
+	baseItalic := Style{Size: 14, Italic: true}
+	if got := (Span{FontStyle: StyleInherit}).style(baseItalic); !got.Italic {
+		t.Fatal("StyleInherit did not inherit base Italic=true")
+	}
+	if got := (Span{FontStyle: StyleNormal}).style(baseItalic); got.Italic {
+		t.Fatal("StyleNormal did not override base Italic=true to false")
+	}
+	if got := (Span{FontStyle: StyleItalic}).style(Style{Size: 14}); !got.Italic {
+		t.Fatal("StyleItalic did not set Italic=true")
 	}
 	// The spans of a paragraph, relative to it.
 	in := spansIn([]Span{{End: 3, Weight: 1}, {End: 8, Weight: 2}, {End: 12, Weight: 3}}, 5, 10)
@@ -1829,7 +1839,7 @@ func TestSpanZeroLetterSpacing(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
 	width := func(spacing float32, spans ...Span) float32 {
-		return s.Layout(Params{Text: "LABEL 42", Style: Style{Size: 20, LetterSpacing: spacing}, Spans: EncodeSpans(spans)}).Width
+		return s.Layout(Params{Text: "LABEL 42", Style: Style{Size: 20, LetterSpacing: spacing}, Spans: spans}).Width
 	}
 	plain, tracked := width(0), width(4)
 	if tracked <= plain+20 {
@@ -1857,7 +1867,7 @@ func TestSpanPaddingStart(t *testing.T) {
 	s := newSystem()
 	const pad = 16
 	lay := func(text string, spans ...Span) *Layout {
-		return s.Layout(Params{Text: text, Style: Style{Size: 14}, Spans: EncodeSpans(spans)})
+		return s.Layout(Params{Text: text, Style: Style{Size: 14}, Spans: spans})
 	}
 	x := func(l *Layout, r int) float32 {
 		for _, g := range l.Lines[0].Glyphs {
@@ -1899,7 +1909,7 @@ func TestSpanPadding(t *testing.T) {
 	const text = "See Ctrl K now"
 	const pad = 6
 	lay := func(width float32, maxLines int, spans ...Span) *Layout {
-		return s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: width, MaxLines: maxLines, Spans: EncodeSpans(spans)})
+		return s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: width, MaxLines: maxLines, Spans: spans})
 	}
 	chip := []Span{{End: 4}, {End: 10, PaddingX: pad}, {End: 14}}
 	x := func(l *Layout, r int) float32 {
@@ -1959,7 +1969,7 @@ func TestSpanPadding(t *testing.T) {
 		t.Errorf("truncated at %v: %v, %v wide", fit, cut.Truncated, cut.Width)
 	}
 	// Justified, padded lines stretch to the width, not past it.
-	j := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: fit, Justify: true, Spans: EncodeSpans(chip)})
+	j := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: fit, Justify: true, Spans: chip})
 	if w := j.Lines[0].Width; len(j.Lines) > 1 && math.Abs(float64(w-fit)) > 0.01 {
 		t.Errorf("a justified padded line is %v wide, not %v", w, fit)
 	}
@@ -1968,7 +1978,7 @@ func TestSpanPadding(t *testing.T) {
 func TestSpansAcrossParagraphs(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	l := s.Layout(Params{Text: "ab\ncd", Style: Style{Size: 14}, Spans: EncodeSpans([]Span{{End: 1}, {End: 4, Size: 30}})})
+	l := s.Layout(Params{Text: "ab\ncd", Style: Style{Size: 14}, Spans: []Span{{End: 1}, {End: 4, Size: 30}}})
 	sizes := map[int]float32{}
 	for _, line := range l.Lines {
 		for _, g := range line.Glyphs {
@@ -2047,10 +2057,10 @@ func TestFontsOfManySizes(t *testing.T) {
 	for i := range 2 * maxFonts {
 		l := s.Layout(Params{Text: "Hi", Style: Style{Size: 10 + float32(i)/10}})
 		g := l.Lines[0].Glyphs[0]
-		img := s.Glyph(g.Font, g.ID, 1, 0, 0, false)
+		img := s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false)
 		if !img.OK && s.Full() {
 			s.MakeRoom() // as frames do once the atlas fills
-			img = s.Glyph(g.Font, g.ID, 1, 0, 0, false)
+			img = s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false)
 		}
 		if !img.OK {
 			t.Fatalf("no glyph at size %v", g.Size)
@@ -2100,10 +2110,10 @@ func layoutInk(t *testing.T, s *System, l *Layout) int {
 	t.Helper()
 	ink := 0
 	for _, g := range l.Lines[0].Glyphs {
-		img := s.Glyph(g.Font, g.ID, 2, 0, 0, false)
+		img := s.rasterGlyph(g.Font, g.ID, 2, 0, 0, false)
 		if !img.OK && s.Full() {
 			s.MakeRoom()
-			img = s.Glyph(g.Font, g.ID, 2, 0, 0, false)
+			img = s.rasterGlyph(g.Font, g.ID, 2, 0, 0, false)
 		}
 		if !img.OK || img.inColor() {
 			t.Fatalf("glyph %v: %+v", g.ID, img)
@@ -2295,7 +2305,7 @@ func TestNewSystemsUnreachable(t *testing.T) {
 		s := New()
 		l := s.Layout(Params{Text: "Hello, world", Style: Style{Size: 13}})
 		g := l.Lines[0].Glyphs[0]
-		s.Glyph(g.Font, g.ID, 2, 0, 0, false)
+		s.rasterGlyph(g.Font, g.ID, 2, 0, 0, false)
 		systems = append(systems, weak.Make(s))
 		kept = append(kept, l)
 	}
@@ -2319,8 +2329,8 @@ func TestPlacement(t *testing.T) {
 	s := newSystem()
 	l := s.Layout(Params{Text: "l", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
-	at := func(x float32) GlyphImage { return s.Glyph(g.Font, g.ID, 2, x, 0, false) }
-	same := func(a, b GlyphImage) bool { return a.X == b.X && a.Y == b.Y && a.Left == b.Left }
+	at := func(x float32) glyphImg { return s.rasterGlyph(g.Font, g.ID, 2, x, 0, false) }
+	same := func(a, b glyphImg) bool { return a.X == b.X && a.Y == b.Y && a.Left == b.Left }
 	switch runtime.GOOS {
 	case "darwin":
 		if !same(at(10), at(10.49)) || same(at(10), at(10.5)) {
@@ -2590,7 +2600,7 @@ func TestSetLanguage(t *testing.T) {
 		t.Fatal("SetLanguage kept the generation")
 	}
 	after := s.Layout(p)
-	if after == before || after.Params != p {
+	if after == before || !after.Params.Equal(p) {
 		t.Errorf("the layout of text without a language was kept, or took other parameters: %+v", after.Params)
 	}
 	gen = s.Generation()
@@ -2640,7 +2650,7 @@ func TestLayoutUnwrappedAtWidths(t *testing.T) {
 		{"label", Params{Text: "Forest in the rain", Style: style}, true},
 		{"lines", Params{Text: "Forest\nin the rain\n", Style: style}, true},
 		{"indented", Params{Text: "Forest in the rain", Style: style, Indent: 12}, true},
-		{"spans", Params{Text: "Forest in the rain", Style: style, Spans: EncodeSpans([]Span{{End: 6, Weight: 700}, {End: 18}})}, true},
+		{"spans", Params{Text: "Forest in the rain", Style: style, Spans: []Span{{End: 6, Weight: 700}, {End: 18}}}, true},
 		{"right to left", Params{Text: "שלום עולם", Style: style}, true},
 		{"right to left at the end", Params{Text: "שלום עולם", Style: style, Align: End}, true},
 		{"centered", Params{Text: "Forest in the rain", Style: style, Align: Center}, true},
@@ -2675,7 +2685,7 @@ func TestLayoutUnwrappedAtWidths(t *testing.T) {
 					// Laid out anew by the same system, keeping glyph IDs consistent.
 					want := &s.layout(p).layout
 					last = got
-					if got.Params != p {
+					if !got.Params.Equal(p) {
 						t.Fatalf("at %v, the layout's parameters are %+v", w, got.Params)
 					}
 					if !sameLayout(got, want) {
@@ -2741,7 +2751,7 @@ func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
 	// Normal 1-page atlases stay intact on ReleaseShaping.
 	maskPix := make([]byte, 10*10)
 	maskPix[0] = 200
-	s.Mask(99, func() (int, int, []byte) { return 10, 10, maskPix })
+	s.mask(99, func() (int, int, []byte) { return 10, 10, maskPix })
 	maskGenBefore := s.maskAtlas.Page(0).Generation()
 	shapeGenBefore := s.shapeAtlas.Page(0).Generation()
 	s.ReleaseShaping()
@@ -2792,7 +2802,7 @@ func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
 	if s.colorAtlas.Stats().ActivePages != 0 || s.colorAtlas.Stats().BackingBytes != 0 {
 		t.Fatalf("TrimMemory colorAtlas = %+v, want 0 active lazy pages", s.colorAtlas.Stats())
 	}
-	if g := s.Mask(99, func() (int, int, []byte) { return 10, 10, maskPix }); !g.OK {
+	if g := s.mask(99, func() (int, int, []byte) { return 10, 10, maskPix }); !g.OK {
 		t.Fatal("Mask allocation failed after TrimMemory shrink")
 	}
 }
@@ -2806,8 +2816,8 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	}
 	g := l.Lines[0].Glyphs[0]
 	s.BeginFrame()
-	r1 := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
-	r2 := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
+	r1 := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false)
+	r2 := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false)
 	if !r1.OK || r1 != r2 || r1.Gen != s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation() {
 		t.Fatalf("GlyphRetained mismatch: r1=%+v r2=%+v", r1, r2)
 	}
@@ -2818,7 +2828,7 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	if s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation() != maskGenBefore {
 		t.Fatalf("shapeAtlas MakeRoom touched maskAtlas generation: %d -> %d", maskGenBefore, s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation())
 	}
-	if after := s.GlyphRetained(g.Font, g.ID, 1, Flat, false); after != r1 {
+	if after := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false); after != r1 {
 		t.Fatalf("retained glyph changed after shapeAtlas MakeRoom: before=%+v after=%+v", r1, after)
 	}
 	s.EndFrame()
@@ -2848,9 +2858,9 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 	}
 	g := l.Lines[0].Glyphs[0]
 	s.BeginFrame()
-	cachedGlyph := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
+	cachedGlyph := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false)
 	maskPix := []byte{200, 100, 50, 25}
-	cachedMask := s.Mask(77, func() (int, int, []byte) { return 2, 2, maskPix })
+	cachedMask := s.mask(77, func() (int, int, []byte) { return 2, 2, maskPix })
 	s.EndFrame()
 
 	for s.colorAtlas.Stats().ActivePages < 2 {
@@ -2869,10 +2879,10 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 		s.shapeAtlas.Page(atlas.PageID(cachedMask.Page)).Generation() != shapeGen {
 		t.Fatalf("TrimMemory disturbed non-oversized atlases")
 	}
-	if got := s.GlyphRetained(g.Font, g.ID, 1, Flat, false); got != cachedGlyph {
+	if got := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false); got != cachedGlyph {
 		t.Fatalf("retained mask glyph invalidated: %+v != %+v", got, cachedGlyph)
 	}
-	if got := s.Mask(77, func() (int, int, []byte) { t.Fatal("unexpected mask redraw"); return 0, 0, nil }); got != cachedMask {
+	if got := s.mask(77, func() (int, int, []byte) { t.Fatal("unexpected mask redraw"); return 0, 0, nil }); got != cachedMask {
 		t.Fatalf("cached shape mask invalidated: %+v != %+v", got, cachedMask)
 	}
 }
@@ -2889,7 +2899,7 @@ func TestAddGlyphsLeadingBlankSubpixel(t *testing.T) {
 		70, 80, 90, 80, 100, 110, 120, 110,
 	}
 	s.colorAtlas.Put(slot, pix, 8)
-	gs := []GlyphImage{
+	gs := []glyphImg{
 		{}, // leading space / blank glyph
 		{OK: true, Subpixel: true, Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: 2, H: 2, Gen: slot.Gen},
 	}

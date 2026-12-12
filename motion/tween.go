@@ -46,11 +46,14 @@ func (s TweenSpec) EffectiveFPS() float32 {
 	return 0
 }
 
-var (
-	EaseStandard = [4]float32{0.2, 0.0, 0.0, 1.0}
-	EaseInOut    = [4]float32{0.42, 0.0, 0.58, 1.0}
-	EaseOutCubic = [4]float32{0.33, 1.0, 0.68, 1.0}
-)
+// EaseStandard returns the standard fast-out, slow-in desktop cubic-bezier control points.
+func EaseStandard() [4]float32 { return [4]float32{0.2, 0.0, 0.0, 1.0} }
+
+// EaseInOut returns a symmetric ease-in-out cubic-bezier curve.
+func EaseInOut() [4]float32 { return [4]float32{0.42, 0.0, 0.58, 1.0} }
+
+// EaseOutCubic returns a crisp ease-out cubic-bezier curve.
+func EaseOutCubic() [4]float32 { return [4]float32{0.33, 1.0, 0.68, 1.0} }
 
 func evalTweenCurve(spec TweenSpec, u float64) float32 {
 	u = min(max(u, 0), 1)

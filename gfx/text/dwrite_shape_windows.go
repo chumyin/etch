@@ -450,8 +450,11 @@ func (e *dwrite) typeset(objects *layoutObjects, layout uintptr, style Style, sp
 		if sp.Weight > 0 {
 			call(layout, layoutSetFontWeight, uintptr(min(sp.Weight, 999)), r)
 		}
-		if sp.Italic {
+		switch sp.FontStyle {
+		case StyleItalic:
 			call(layout, layoutSetFontStyle, fontStyleItalic, r)
+		case StyleNormal:
+			call(layout, layoutSetFontStyle, fontStyleNormal, r)
 		}
 		if sp.Size > 0 {
 			dwLayoutSetFontSize(layout, sp.Size, r)
@@ -509,12 +512,19 @@ func (e *dwrite) weightAxes(layout uintptr, style Style, spans []Span, text []ru
 	for _, sp := range spans {
 		to := max(from, min(sp.End, len(text)))
 		sg := base
-		if sp.Family != "" || sp.Weight > 0 || sp.Italic {
+		if sp.Family != "" || sp.Weight > 0 || sp.FontStyle != StyleInherit {
 			list := cmp.Or(sp.Family, style.Family)
 			if sp.Weight > 0 {
 				sg.weight = min(sp.Weight, 999)
 			}
-			sg.face = faceOf(list, sg.weight, style.Italic || sp.Italic)
+			it := style.Italic
+			switch sp.FontStyle {
+			case StyleItalic:
+				it = true
+			case StyleNormal:
+				it = false
+			}
+			sg.face = faceOf(list, sg.weight, it)
 		}
 		sg.from, sg.to = from, to
 		add(sg)

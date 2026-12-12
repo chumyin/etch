@@ -114,7 +114,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 	tick := ui.NewState(0)
 	v := uibridge.NewHeadlessView(r, W, H, 1, func(c *ui.Ctx) {
 		n := tick.Get(c)
-		tx := ui.Spring(c, float32((n%4)*40), ui.SpringSnappy)
+		tx := ui.Spring(c, float32((n%4)*40), ui.SpringSnappy())
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0F172A)).Body(func() {
 			ui.Box(c).Size(ui.Px(180), ui.Px(48)).Bg(ui.Hex(0x38BDF8)).BindTranslateX(tx)
 			for row := range 24 {

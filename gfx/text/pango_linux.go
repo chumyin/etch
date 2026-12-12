@@ -513,14 +513,45 @@ func (e *pangoEngine) resetScratchCr() {
 
 // setFontRendering takes the desktop's settings (platform.FontRendering)
 // for the fonts made from now on.
-func (e *pangoEngine) setFontRendering(antialias, hinting, subpixels string) {
+func (e *pangoEngine) setFontRendering(r FontRendering) {
 	e.long = nil
 	clear(e.numbers)
 	clear(e.wrapFonts)
 	clear(e.wholes)
-	e.antialias = map[string]int32{"none": cairoAntialiasNone, "gray": cairoAntialiasGray, "subpixel": cairoAntialiasSubpixel}[antialias]
-	e.hintStyle = map[string]int32{"none": cairoHintStyleNone, "slight": cairoHintStyleSlight, "medium": cairoHintStyleMedium, "full": cairoHintStyleFull}[hinting]
-	e.subpixels = map[string]int32{"rgb": 1, "bgr": 2, "vrgb": 3, "vbgr": 4}[subpixels]
+	switch r.Antialias {
+	case AntialiasNone:
+		e.antialias = cairoAntialiasNone
+	case AntialiasGray:
+		e.antialias = cairoAntialiasGray
+	case AntialiasSubpixel:
+		e.antialias = cairoAntialiasSubpixel
+	default:
+		e.antialias = cairoAntialiasDefault
+	}
+	switch r.Hinting {
+	case HintingNone:
+		e.hintStyle = cairoHintStyleNone
+	case HintingSlight:
+		e.hintStyle = cairoHintStyleSlight
+	case HintingMedium:
+		e.hintStyle = cairoHintStyleMedium
+	case HintingFull:
+		e.hintStyle = cairoHintStyleFull
+	default:
+		e.hintStyle = cairoHintStyleDefault
+	}
+	switch r.Subpixels {
+	case SubpixelRGB:
+		e.subpixels = 1
+	case SubpixelBGR:
+		e.subpixels = 2
+	case SubpixelVRGB:
+		e.subpixels = 3
+	case SubpixelVBGR:
+		e.subpixels = 4
+	default:
+		e.subpixels = 0
+	}
 	e.applyOptions()
 	for _, sf := range e.scaled {
 		pangoLib.cairoScaledFontDestroy(sf)

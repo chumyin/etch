@@ -166,9 +166,9 @@ func TestMetalUnifiedPrimitivesAndS4Smoke(t *testing.T) {
 
 	bt := scene.NewBrushTable()
 	linID, _ := bt.AllocMultiStopLinear(112, 10, 152, 10, scene.BrushFlagInterpOKLab, []scene.GradientStopGPU{
-		{Offset: 0, Color: scene.SRGBToOklabPremul(1, 0, 0, 1)},
-		{Offset: 0.5, Color: scene.SRGBToOklabPremul(0, 1, 0, 1)},
-		{Offset: 1, Color: scene.SRGBToOklabPremul(0, 0, 1, 1)},
+		{Offset: 0, Color: scene.SRGBToOklab(1, 0, 0, 1)},
+		{Offset: 0.5, Color: scene.SRGBToOklab(0, 1, 0, 1)},
+		{Offset: 1, Color: scene.SRGBToOklab(0, 0, 1, 1)},
 	})
 	radID, _ := bt.AllocMultiStopRadial(180, 30, 2, 20, 0, []scene.GradientStopGPU{
 		{Offset: 0, Color: [4]float32{1, 1, 0, 1}},

@@ -198,7 +198,7 @@ func StyleUnderlineTabHandle(
 		Gap(5).
 		Center()
 	if !active {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 	}
 	indTarget := float32(0)
 	if active {
@@ -206,7 +206,7 @@ func StyleUnderlineTabHandle(
 	}
 
 	return h.Body(func() {
-		indProg := ui.Spring(c, indTarget, ui.SpringSnappy)
+		indProg := ui.Spring(c, indTarget, ui.SpringSnappy())
 		if hasIcon {
 			icoCol := ColTextMuted
 			if active {

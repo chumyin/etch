@@ -3,7 +3,7 @@ package text
 // TextParams corrects the coverage of mask and subpixel glyphs for the
 // gamma and contrast text is blended with, as Direct2D does; the zero
 // value leaves it as it is.
-type TextParams struct {
+type textParams struct {
 	// GammaRatios are Direct2D's alpha correction of a gamma (see
 	// GammaRatios).
 	GammaRatios [4]float32
@@ -15,7 +15,7 @@ type TextParams struct {
 
 // GammaRatios returns Direct2D's alpha correction ratios for text blended
 // at a gamma between 1 and 2.2, as Windows Terminal computes them.
-func GammaRatios(gamma float32) [4]float32 {
+func gammaRatios(gamma float32) [4]float32 {
 	// Microsoft's ratios, for gamma 1.0, 1.1, ... 2.2, divided by 4.
 	table := [13][4]float32{
 		{0, 0, 0, 0},

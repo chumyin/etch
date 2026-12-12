@@ -75,9 +75,9 @@ func EmitSVG(enc *Encoder, doc *svg.Doc, rect geom.RectF, curOp float32, opts sv
 	if enc == nil || doc == nil || rect.W <= 0 || rect.H <= 0 || curOp <= 0 {
 		return 0
 	}
-	sink := svgEncoderSink{enc: enc, curOp: curOp, drawText: drawText}
-	doc.Emit(&sink, rect, opts)
-	return sink.emitted
+	s := svgEncoderSink{enc: enc, curOp: curOp, drawText: drawText}
+	doc.Emit(rect, opts, s.visit)
+	return s.emitted
 }
 
 type svgEncoderSink struct {
@@ -88,31 +88,37 @@ type svgEncoderSink struct {
 	emitted  uint32
 }
 
-func (s *svgEncoderSink) PushTransform(m scene.Transform2D)                { s.enc.PushLocalTransform2D(m, false) }
-func (s *svgEncoderSink) PopTransform()                                  { s.enc.PopTransform() }
-func (s *svgEncoderSink) PopClip()                                       { s.enc.PopClip() }
-func (s *svgEncoderSink) PushOpacity(op float32)                         { s.opStk = append(s.opStk, s.curOp); s.curOp *= min(max(op, 0), 1) }
-func (s *svgEncoderSink) FillPath(p svg.Path, r svg.FillRule, pt svg.Paint) { s.emitPath(p, r, pt) }
-func (s *svgEncoderSink) PushClipRect(r geom.RectF, radii [4]float32) {
-	var fl uint32
-	if radii != ([4]float32{}) && radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] {
-		fl = uint32(scene.ClipFlagUniform)
-	}
-	s.enc.PushClipRect([4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}, radii, fl)
-}
-func (s *svgEncoderSink) PopOpacity() {
-	if n := len(s.opStk); n > 0 {
-		s.curOp, s.opStk = s.opStk[n-1], s.opStk[:n-1]
-	}
-}
-func (s *svgEncoderSink) StrokePath(p svg.Path, st svg.StrokeStyle, paint svg.Paint) {
-	if cmds := svg.ExpandStroke(p.Cmds, st); len(cmds) > 0 {
-		s.emitPath(svg.Path{Cmds: cmds}, svg.FillNonZero, paint)
-	}
-}
-func (s *svgEncoderSink) DrawText(x, y float32, l *text.Layout, paint svg.Paint) {
-	if s.drawText != nil && l != nil {
-		s.drawText(x, y, l, [4]float32{paint.Color[0] * s.curOp, paint.Color[1] * s.curOp, paint.Color[2] * s.curOp, paint.Color[3] * s.curOp})
+func (s *svgEncoderSink) visit(op *svg.Op) {
+	switch op.Kind {
+	case svg.OpPushTransform:
+		s.enc.PushLocalTransform2D(op.Transform, false)
+	case svg.OpPopTransform:
+		s.enc.PopTransform()
+	case svg.OpPushClip:
+		var fl uint32
+		if op.Radii != ([4]float32{}) && op.Radii[0] == op.Radii[1] && op.Radii[1] == op.Radii[2] && op.Radii[2] == op.Radii[3] {
+			fl = uint32(scene.ClipFlagUniform)
+		}
+		s.enc.PushClipRect([4]float32{float32(op.Rect.X), float32(op.Rect.Y), float32(op.Rect.W), float32(op.Rect.H)}, op.Radii, fl)
+	case svg.OpPopClip:
+		s.enc.PopClip()
+	case svg.OpPushOpacity:
+		s.opStk = append(s.opStk, s.curOp)
+		s.curOp *= min(max(op.Opacity, 0), 1)
+	case svg.OpPopOpacity:
+		if n := len(s.opStk); n > 0 {
+			s.curOp, s.opStk = s.opStk[n-1], s.opStk[:n-1]
+		}
+	case svg.OpFillPath:
+		s.emitPath(op.Path, op.FillRule, op.Paint)
+	case svg.OpStrokePath:
+		if exp := op.Path.ExpandStroke(op.Stroke); !exp.Empty() {
+			s.emitPath(exp, svg.FillNonZero, op.Paint)
+		}
+	case svg.OpDrawText:
+		if s.drawText != nil && op.TextLayout != nil {
+			s.drawText(op.TextX, op.TextY, op.TextLayout, [4]float32{op.Paint.Color[0] * s.curOp, op.Paint.Color[1] * s.curOp, op.Paint.Color[2] * s.curOp, op.Paint.Color[3] * s.curOp})
+		}
 	}
 }
 
@@ -120,7 +126,7 @@ func (s *svgEncoderSink) emitPath(p svg.Path, rule svg.FillRule, paint svg.Paint
 	if p.Empty() || s.curOp <= 0 {
 		return
 	}
-	shapeID, bbox, shared, ok := s.enc.InternCurve(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
+	shapeID, bbox, shared, ok := s.enc.InternCurve(p.Hash(), true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || shapeID == 0 {
 		return
 	}

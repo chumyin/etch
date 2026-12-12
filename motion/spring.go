@@ -26,12 +26,25 @@ func (s SpringSpec) ForDIP() SpringSpec {
 	return s
 }
 
-var (
-	SpringSnappy   = SpringSpec{Stiffness: 420, Damping: 36, Mass: 1, RetargetMode: RetargetLateTurn, LateTurnRatio: 0.65, SettleEps: 0.001, VelocityEps: 0.001}
-	SpringGentle   = SpringSpec{Stiffness: 220, Damping: 28, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
-	SpringBouncy   = SpringSpec{Stiffness: 340, Damping: 18, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
-	SpringCritical = SpringSpec{Stiffness: 400, Damping: 40, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
-)
+// SpringSnappy returns a crisp desktop UI spring preset with late-turn velocity reset.
+func SpringSnappy() SpringSpec {
+	return SpringSpec{Stiffness: 420, Damping: 36, Mass: 1, RetargetMode: RetargetLateTurn, LateTurnRatio: 0.65, SettleEps: 0.001, VelocityEps: 0.001}
+}
+
+// SpringGentle returns a soft spring preset preserving velocity on retarget.
+func SpringGentle() SpringSpec {
+	return SpringSpec{Stiffness: 220, Damping: 28, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
+}
+
+// SpringBouncy returns an underdamped spring preset with playful overshoot.
+func SpringBouncy() SpringSpec {
+	return SpringSpec{Stiffness: 340, Damping: 18, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
+}
+
+// SpringCritical returns a critically damped spring preset without overshoot.
+func SpringCritical() SpringSpec {
+	return SpringSpec{Stiffness: 400, Damping: 40, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
+}
 
 func resolveSpringSpec(s SpringSpec) SpringSpec {
 	s.Stiffness, s.Damping, s.Mass = sanitizeFloat64(s.Stiffness), sanitizeFloat64(s.Damping), sanitizeFloat64(s.Mass)

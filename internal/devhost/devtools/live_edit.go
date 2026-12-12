@@ -237,7 +237,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						Gap(4).
 						Cross(ui.AlignCenter).
 						Cursor(input.CursorPointer).
-						Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).
+						Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
 						OnClick(func(*ui.InputEvent) {
 							tokenTarget.Set("")
 							pickerOpen.Set(!isPickerOpen)
@@ -280,7 +280,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						Radius(2).
 						Bg(ColWell).
 						Border(ui.Stroke(1, ColHairline)).
-						Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).
+						Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
 						Center().
 						Cursor(input.CursorPointer).
 						OnClick(func(*ui.InputEvent) {

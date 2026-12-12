@@ -13,6 +13,45 @@ import (
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
+// Antialias selects font antialiasing for engines that accept desktop rendering settings.
+type Antialias uint8
+
+const (
+	AntialiasDefault Antialias = iota
+	AntialiasNone
+	AntialiasGray
+	AntialiasSubpixel
+)
+
+// Hinting selects font hinting strength for engines that accept desktop rendering settings.
+type Hinting uint8
+
+const (
+	HintingDefault Hinting = iota
+	HintingNone
+	HintingSlight
+	HintingMedium
+	HintingFull
+)
+
+// SubpixelOrder selects the physical LCD subpixel layout for subpixel antialiasing.
+type SubpixelOrder uint8
+
+const (
+	SubpixelDefault SubpixelOrder = iota
+	SubpixelRGB
+	SubpixelBGR
+	SubpixelVRGB
+	SubpixelVBGR
+)
+
+// FontRendering holds typed rasterization preferences passed to System.SetFontRendering.
+type FontRendering struct {
+	Antialias Antialias
+	Hinting   Hinting
+	Subpixels SubpixelOrder
+}
+
 type engineBox struct {
 	e          engine
 	concurrent bool
@@ -31,8 +70,9 @@ type System struct {
 	// uiFamily is the family system-ui stands for where the engine does
 	// not know it (SetUIFamily), and rendering the desktop's settings for
 	// rasterizing text, if the app gave them (SetFontRendering).
-	uiFamily  string
-	rendering *[3]string
+	uiFamily     string
+	rendering    FontRendering
+	hasRendering bool
 	// families are the system's font families as FontFamilies last listed
 	// them, while listed; RegisterFont forgets them, counting familiesGen.
 	families    []FontFamily
@@ -58,7 +98,7 @@ type System struct {
 
 	// Layouts are kept by recency within a memory budget, not by how
 	// many frames a scrolling window has drawn.
-	layouts        map[Params]*cached
+	layouts        map[layoutKey]*cached
 	oldest, newest *cached
 	layoutBytes    int
 	frame          uint64
@@ -127,7 +167,7 @@ func newSystemWithPool(pool *atlasPool) *System {
 		id:         nextSystemID.Add(1),
 		sharedPool: sharedPool,
 		fonts:      map[Style]*Font{},
-		layouts:    map[Params]*cached{},
+		layouts:    map[layoutKey]*cached{},
 		marks:      map[markKey]float32{},
 		pool:       pool,
 		maskAtlas:  pool.Mask,
@@ -141,10 +181,10 @@ func (s *System) poolPtr() *atlasPool { return s.pool }
 
 // Pin pins the page holding g against eviction and shrink until Unpin is called
 // a matching number of times.
-func (s *System) Pin(g GlyphImage) bool { return s.pool.Pin(g) }
+func (s *System) pin(g glyphImg) bool { return s.pool.Pin(g) }
 
 // Unpin decrements the pin count on the page holding g.
-func (s *System) Unpin(g GlyphImage) bool { return s.pool.Unpin(g) }
+func (s *System) unpin(g glyphImg) bool { return s.pool.Unpin(g) }
 
 // Shared returns the process-wide text system.
 func Shared() *System { return shared() }
@@ -175,8 +215,7 @@ func newWithPool(pool *atlasPool) *System {
 	return s
 }
 
-// Reuse readies a System New made, which a window drew in, for another
-// window, as a Tester takes the one an earlier Tester left.
+// Reuse readies an isolated System created by New for reuse by another window or test.
 func (s *System) Reuse() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -217,14 +256,11 @@ type appFontData struct {
 }
 
 // RegisterAppFont registers a font in Shared, as its RegisterFont does,
-// and in every System New makes: before it lays out text, or at its next
-// layout when it was made before. A Tester's window, which shapes in a
-// System of its own, then draws the app's fonts as its windows do.
+// and in every isolated System created by New before its next layout.
 //
-// Registering again the same data under the same family does nothing:
-// each System, Shared too, would otherwise register it again, as a test
-// package's Testers each would (#1902). The data is kept, and must not
-// change afterwards.
+// Registering the same data under the same family again is a no-op so
+// repeated registrations across test runs do not duplicate font entries.
+// The data is kept, and must not change afterwards.
 func RegisterAppFont(data []byte, family string) error {
 	appFonts.register.Lock()
 	defer appFonts.register.Unlock()
@@ -311,9 +347,8 @@ func (s *System) start(e engine) {
 	if u, ok := e.(uiFamilySetter); ok {
 		u.setUIFamily(s.uiFamily)
 	}
-	if f, ok := e.(fontRenderer); ok && s.rendering != nil {
-		r := s.rendering
-		f.setFontRendering(r[0], r[1], r[2])
+	if f, ok := e.(fontRenderer); ok && s.hasRendering {
+		f.setFontRendering(s.rendering)
 	}
 	s.engBox.Store(&engineBox{e: e, concurrent: s.concurrentRaster})
 	s.engReady.Store(true)
@@ -334,14 +369,11 @@ type fontForgetter interface {
 	releaseFonts()
 }
 
-// engineCloser is an engine holding what a System New made gives back
-// once unreachable: a Tester's window makes one, and a test binary
-// hundreds, which on Linux kept as many Pango font maps, each with a
-// thread of fontconfig's (#1902). close releases it on a cleanup
-// goroutine of the runtime (closeWhenUnreachable), when nothing uses the
-// engine anymore; the engine must not refer to its System, which would
-// then stay reachable for good. Layouts kept elsewhere may still hold its
-// Fonts (nativeFonts.closeFonts).
+// engineCloser is an engine holding OS resources (such as Pango font maps)
+// that an isolated System created by New releases once unreachable. close
+// runs on a runtime cleanup goroutine when nothing uses the engine anymore;
+// the engine must not refer to its System. Layouts kept elsewhere may still
+// hold its Fonts (nativeFonts.closeFonts).
 type engineCloser interface{ close() }
 
 // closeWhenUnreachable has the engine of s closed once s is unreachable.
@@ -355,11 +387,9 @@ func closeWhenUnreachable(s *System) {
 	}
 }
 
-// CloseEngine closes the engine of a System New made at once, on the
-// caller's goroutine, rather than once the System is unreachable on a
-// cleanup goroutine of the runtime, as package ui does with the text
-// systems of ended Testers it doesn't keep. Nothing may use the System
-// after.
+// CloseEngine closes the engine of an isolated System created by New
+// immediately on the caller's goroutine instead of waiting for garbage
+// collection cleanup. Nothing may use the System after.
 func (s *System) CloseEngine() {
 	s.mu.Lock()
 	s.pool.mu.Lock()
@@ -398,27 +428,26 @@ type shapingKeeper interface {
 type uiFamilySetter interface{ setUIFamily(family string) }
 
 // fontRenderer is an engine that takes the desktop's settings for
-// rasterizing text from the app (platform.FontRendering).
+// rasterizing text from the app.
 type fontRenderer interface {
-	setFontRendering(antialias, hinting, subpixels string)
+	setFontRendering(r FontRendering)
 }
 
 // SetFontRendering sets how text is rasterized where the system's text
-// stack does not know the desktop's settings, as Pango on Linux:
-// antialiasing ("none", "gray" or "subpixel"), hinting ("none", "slight",
-// "medium" or "full") and the order of the screen's subpixels ("rgb",
-// "bgr", "vrgb" or "vbgr"), "" for the default. Other engines ignore it.
-func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
+// stack does not know the desktop's settings (such as Pango on Linux).
+// Zero values select the engine default. Other engines ignore it.
+func (s *System) SetFontRendering(antialias Antialias, hinting Hinting, subpixels SubpixelOrder) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r := [3]string{antialias, hinting, subpixels}
-	if s.rendering != nil && *s.rendering == r {
+	r := FontRendering{Antialias: antialias, Hinting: hinting, Subpixels: subpixels}
+	if s.hasRendering && s.rendering == r {
 		return
 	}
-	s.rendering = &r
+	s.rendering = r
+	s.hasRendering = true
 	// An engine started already takes them now, and forgets what it drew.
 	if f, ok := s.eng.(fontRenderer); ok {
-		f.setFontRendering(antialias, hinting, subpixels)
+		f.setFontRendering(r)
 		s.gen++
 		clear(s.fonts)
 		s.clearLayouts()

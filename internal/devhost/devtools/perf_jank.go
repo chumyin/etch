@@ -164,7 +164,7 @@ func renderJankRow(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, key uint64,
 			toggleSelect()
 		})
 	if !selected {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
+		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
 	}
 	h.Body(func() {
 		ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {

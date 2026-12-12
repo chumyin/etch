@@ -290,7 +290,7 @@ func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	var midVelX float64
 	for i := range bank.flips {
 		if bank.flips[i].key == 501 {
-			midVelX = bank.flips[i].springX.Velocity
+			midVelX = bank.flips[i].springX.Velocity()
 		}
 	}
 	if midVelX == 0 {
@@ -317,7 +317,7 @@ func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	var retargetVelX float64
 	for i := range bank.flips {
 		if bank.flips[i].key == 501 {
-			retargetVelX = bank.flips[i].springX.Velocity
+			retargetVelX = bank.flips[i].springX.Velocity()
 		}
 	}
 	if retargetVelX != midVelX {

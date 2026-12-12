@@ -41,8 +41,8 @@ func TestCoreTextSyntheticItalic(t *testing.T) {
 						t.Fatal("descender case has no negative-y ink")
 					}
 				}
-				a := e.glyph(p.Font, p.ID, 2, 0, Flat, false)
-				b := e.glyph(g.Font, g.ID, 2, 0, Flat, false)
+				a := e.glyph(p.Font, p.ID, 2, 0, shadeFlat, false)
+				b := e.glyph(g.Font, g.ID, 2, 0, shadeFlat, false)
 				if bytes.Equal(a.pix, b.pix) {
 					t.Fatal("upright and italic pixels are identical")
 				}
@@ -55,12 +55,12 @@ func TestCoreTextSyntheticItalic(t *testing.T) {
 				}
 				// Exercise the atlas cache in both orders as well, small enough
 				// for every glyph to fit the test system's 256×256 atlas.
-				pi := s.Glyph(p.Font, p.ID, 0.5, 0, Flat, false)
-				ii := s.Glyph(g.Font, g.ID, 0.5, 0, Flat, false)
+				pi := s.rasterGlyph(p.Font, p.ID, 0.5, 0, shadeFlat, false)
+				ii := s.rasterGlyph(g.Font, g.ID, 0.5, 0, shadeFlat, false)
 				if !pi.OK || !ii.OK || (pi.X == ii.X && pi.Y == ii.Y) {
 					t.Fatalf("upright and italic share an atlas entry: %+v %+v", pi, ii)
 				}
-				if again := s.Glyph(p.Font, p.ID, 0.5, 0, Flat, false); again != pi {
+				if again := s.rasterGlyph(p.Font, p.ID, 0.5, 0, shadeFlat, false); again != pi {
 					t.Fatal("italic replaced upright cache entry")
 				}
 				if i == 0 && tc.text != "gy" {
@@ -121,7 +121,7 @@ func TestCoreTextItalicFallbackSpans(t *testing.T) {
 	for _, family := range []string{"Helvetica", "PingFang SC"} {
 		for _, text := range []string{"中文中文", "😀文中文"} {
 			l := s.Layout(Params{Text: text, Style: Style{Family: family, Size: 32},
-				Spans: EncodeSpans([]Span{{End: 2}, {End: 4, Italic: true}})})
+				Spans: []Span{{End: 2}, {End: 4, FontStyle: StyleItalic}}})
 			for _, g := range l.Lines[0].Glyphs {
 				want := float64(0)
 				if g.Cluster >= 2 {
@@ -131,6 +131,20 @@ func TestCoreTextItalicFallbackSpans(t *testing.T) {
 					t.Fatalf("%s %q cluster %d: skew %v, want %v", family, text, g.Cluster, got, want)
 				}
 			}
+		}
+	}
+
+	// StyleNormal must turn italic OFF inside an italic base style (both true italic and synthetic fallback).
+	lNorm := s.Layout(Params{
+		Text:  "ab文文",
+		Style: Style{Family: "Helvetica", Size: 32, Italic: true},
+		Spans: []Span{{End: 1}, {End: 3, FontStyle: StyleNormal}, {End: 4}},
+	})
+	for _, g := range lNorm.Lines[0].Glyphs {
+		isItalic := ctFontGetSymbolicTraits(g.Font.native)&ctFontItalicTrait != 0 || ctFontGetMatrix(g.Font.native).c != 0
+		wantItalic := g.Cluster < 1 || g.Cluster >= 3
+		if isItalic != wantItalic {
+			t.Fatalf("StyleNormal override cluster %d: italic=%v, want %v", g.Cluster, isItalic, wantItalic)
 		}
 	}
 }
@@ -163,7 +177,7 @@ func TestCoreTextLanguage(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
 	ids := func(family, lang string, spans []Span) []uint32 {
-		l := s.Layout(Params{Text: "直骨 Ag", Style: Style{Family: family, Size: 32, Lang: lang}, Spans: EncodeSpans(spans)})
+		l := s.Layout(Params{Text: "直骨 Ag", Style: Style{Family: family, Size: 32, Lang: lang}, Spans: spans})
 		var out []uint32
 		for _, g := range l.Lines[0].Glyphs {
 			out = append(out, g.ID)
@@ -587,7 +601,7 @@ func TestCoreTextLongTextTypesetsByWindow(t *testing.T) {
 		b.WriteString(" ")
 	}
 	text := []rune(b.String())[:typesetLong+500]
-	spans := []Span{{End: 3000}, {End: 3100, Italic: true}, {End: 6000}, {End: 6200, Weight: 700}, {End: len(text)}}
+	spans := []Span{{End: 3000}, {End: 3100, FontStyle: StyleItalic}, {End: 6000}, {End: 6200, Weight: 700}, {End: len(text)}}
 	style := Style{Size: 15}
 	for _, c := range []struct {
 		spans      []Span
@@ -632,7 +646,7 @@ func TestCoreTextLongTextChangedTypesetsAsAnew(t *testing.T) {
 		b.WriteString(" ")
 	}
 	text := []rune(b.String())
-	spans := []Span{{End: 5000}, {End: 5100, Italic: true}, {End: len(text)}}
+	spans := []Span{{End: 5000}, {End: 5100, FontStyle: StyleItalic}, {End: len(text)}}
 	style := Style{Size: 15}
 	shape := func(text []rune, spans []Span, fresh bool) []shapedLine {
 		if fresh {
@@ -677,12 +691,12 @@ func TestCoreTextCloseReleasesContexts(t *testing.T) {
 	mono := e.shape([]rune("A"), Style{Size: 16}, nil, 0, false, false)
 	if len(mono) > 0 && len(mono[0].runs) > 0 && len(mono[0].runs[0].glyphs) > 0 {
 		g := mono[0].runs[0].glyphs[0]
-		_ = e.glyph(g.Font, g.ID, 1, 0, Flat, false)
+		_ = e.glyph(g.Font, g.ID, 1, 0, shadeFlat, false)
 	}
 	color := e.shape([]rune("😀"), Style{Size: 20}, nil, 0, false, false)
 	if len(color) > 0 && len(color[0].runs) > 0 && len(color[0].runs[0].glyphs) > 0 {
 		g := color[0].runs[0].glyphs[0]
-		_ = e.glyph(g.Font, g.ID, 1, 0, Flat, false)
+		_ = e.glyph(g.Font, g.ID, 1, 0, shadeFlat, false)
 	}
 	e.close()
 	if e.maskCtx != 0 || e.colorCtx != 0 || e.maskBuf != nil || e.colorBuf != nil || e.glyphOut != nil {

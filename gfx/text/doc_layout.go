@@ -75,12 +75,13 @@ func NewDocLayout(sys *System, params Params, src *Source) *DocLayout {
 	}
 	storedParams := params
 	storedParams.Text = ""
+	storedParams.Spans = cloneSpans(params.Spans)
 	d := &DocLayout{
 		sys:        sys,
 		src:        src,
 		ownsSource: owns,
 		params:     storedParams,
-		spans:      DecodeSpans(params.Spans),
+		spans:      storedParams.Spans,
 	}
 	d.refreshMetrics()
 	d.initFromSource()
@@ -132,11 +133,12 @@ func (d *DocLayout) SetParams(p Params) {
 		d.ApplyStringDiff(d.src.String(), p.Text)
 	}
 	p.Text = ""
-	if d.params == p && (d.sys == nil || d.gen == d.sys.Generation()) {
+	if d.params.Equal(p) && (d.sys == nil || d.gen == d.sys.Generation()) {
 		return
 	}
+	p.Spans = cloneSpans(p.Spans)
 	d.params = p
-	d.spans = DecodeSpans(p.Spans)
+	d.spans = p.Spans
 	d.materialized = nil
 	d.refreshMetrics()
 	d.reestimateAll()
@@ -574,7 +576,7 @@ func mergeParagraphStyle(base, over Style) (Style, bool) {
 func applyParagraphStyle(base Params, p int, ps ParagraphStyle, defaultLang string) (Params, bool) {
 	wp := base
 	wp.Text = ""
-	wp.Spans = ""
+	wp.Spans = nil
 	if p > 0 {
 		wp.Indent = 0
 	}

@@ -12,7 +12,7 @@ import (
 
 func TestGlyphImageSize(t *testing.T) {
 	t.Parallel()
-	if got := unsafe.Sizeof(GlyphImage{}); got != 32 {
+	if got := unsafe.Sizeof(glyphImg{}); got != 32 {
 		t.Fatalf("sizeof(GlyphImage) = %d, want 32", got)
 	}
 }
@@ -26,13 +26,13 @@ func TestGlyphRetainedShadeParity(t *testing.T) {
 		t.Skip("engine does not differentiate smoothing shades")
 	}
 	s.BeginFrame()
-	dark := s.GlyphRetained(g.Font, g.ID, 2, 0, false)
-	light := s.GlyphRetained(g.Font, g.ID, 2, Shades-1, false)
-	flat := s.GlyphRetained(g.Font, g.ID, 2, Flat, false)
+	dark := s.glyphRetained(g.Font, g.ID, 2, 0, false)
+	light := s.glyphRetained(g.Font, g.ID, 2, shadesCount-1, false)
+	flat := s.glyphRetained(g.Font, g.ID, 2, shadeFlat, false)
 	if !dark.OK || !light.OK || !flat.OK {
 		t.Fatalf("expected valid retained glyphs: dark=%+v light=%+v flat=%+v", dark, light, flat)
 	}
-	sumInk := func(img GlyphImage) int {
+	sumInk := func(img glyphImg) int {
 		var n int
 		for y := range int(img.H) {
 			for x := range int(img.W) {
@@ -49,7 +49,7 @@ func TestGlyphRetainedShadeParity(t *testing.T) {
 		t.Fatalf("retained shade mismatch: flat=%d dark=%d light=%d", flatInk, darkInk, lightInk)
 	}
 	// Parity against Glyph(..., dx=0, shade, false).
-	refLight := s.Glyph(g.Font, g.ID, 2, 0, Shades-1, false)
+	refLight := s.rasterGlyph(g.Font, g.ID, 2, 0, shadesCount-1, false)
 	if sumInk(refLight) != lightInk {
 		t.Fatalf("GlyphRetained ink %d != Glyph ink %d", lightInk, sumInk(refLight))
 	}
@@ -66,8 +66,8 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	ids := []uint32{l.Lines[0].Glyphs[0].ID, l.Lines[0].Glyphs[1].ID}
 	f := l.Lines[0].Glyphs[0].Font
 	s.BeginFrame()
-	r1 := s.GlyphRunRetained(f, ids, []float32{10.4, 18.4}, 1, 0, false)
-	r2 := s.GlyphRunRetained(f, ids, []float32{250.8, 258.8}, 1, 0, false)
+	r1 := s.glyphRunRetained(f, ids, []float32{10.4, 18.4}, 1, 0, false)
+	r2 := s.glyphRunRetained(f, ids, []float32{250.8, 258.8}, 1, 0, false)
 	if !r1.OK || r1 != r2 {
 		t.Fatalf("GlyphRunRetained not translation-invariant: r1=%+v r2=%+v", r1, r2)
 	}
@@ -82,13 +82,13 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	g0 := l2.Lines[0].Glyphs[0]
 	gB := l3.Lines[0].Glyphs[0]
 	sysA.BeginFrame()
-	imgA := sysA.GlyphRetained(g0.Font, g0.ID, 1, 0, false)
-	imgB := sysB.GlyphRetained(gB.Font, gB.ID, 1, 0, false)
+	imgA := sysA.glyphRetained(g0.Font, g0.ID, 1, 0, false)
+	imgB := sysB.glyphRetained(gB.Font, gB.ID, 1, 0, false)
 	if !imgA.OK || imgA != imgB {
 		t.Fatalf("shared GlyphRetained missed across Systems: A=%+v B=%+v", imgA, imgB)
 	}
-	rA := sysA.GlyphRunRetained(g0.Font, []uint32{g0.ID, l2.Lines[0].Glyphs[1].ID}, []float32{0, 6}, 1, 0, false)
-	rB := sysB.GlyphRunRetained(gB.Font, []uint32{gB.ID, l3.Lines[0].Glyphs[1].ID}, []float32{0, 6}, 1, 0, false)
+	rA := sysA.glyphRunRetained(g0.Font, []uint32{g0.ID, l2.Lines[0].Glyphs[1].ID}, []float32{0, 6}, 1, 0, false)
+	rB := sysB.glyphRunRetained(gB.Font, []uint32{gB.ID, l3.Lines[0].Glyphs[1].ID}, []float32{0, 6}, 1, 0, false)
 	if !rA.OK || rA != rB {
 		t.Fatalf("shared GlyphRunRetained missed across Systems: A=%+v B=%+v", rA, rB)
 	}
@@ -103,7 +103,7 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 
 	pool.BeginFrame()
 	calls := 0
-	m1 := s1.Mask(4242, square(12, 77, &calls))
+	m1 := s1.mask(4242, square(12, 77, &calls))
 	if !m1.OK || calls != 1 {
 		t.Fatalf("initial transient mask: m1=%+v calls=%d", m1, calls)
 	}
@@ -111,7 +111,7 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 
 	// Second request from s2 promotes key 4242 into the shared lasting shelf.
 	pool.BeginFrame()
-	m2 := s2.Mask(4242, square(12, 77, &calls))
+	m2 := s2.mask(4242, square(12, 77, &calls))
 	if !m2.OK || calls != 2 || m2.Y != 0 {
 		t.Fatalf("lasting promotion failed across shared pool: m2=%+v calls=%d", m2, calls)
 	}
@@ -119,20 +119,20 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 
 	// Third request from s1 must hit the cached lasting mask created by s2 with 0 redraws.
 	pool.BeginFrame()
-	m3 := s1.Mask(4242, square(12, 77, &calls))
+	m3 := s1.mask(4242, square(12, 77, &calls))
 	if m3 != m2 || calls != 2 {
 		t.Fatalf("mask did not hit across shared pool: m2=%+v m3=%+v calls=%d", m2, m3, calls)
 	}
 	// Promote via key 4243 so one system pins while the other triggers TrimMemory.
 	s2.pool.recent[4243] = s2.pool.frame.Load() - 1
-	pinned := s2.Mask(4243, square(20, 99, &calls))
-	if !s1.Pin(pinned) {
+	pinned := s2.mask(4243, square(20, 99, &calls))
+	if !s1.pin(pinned) {
 		t.Fatal("Pin failed across systems")
 	}
 	if !s1.shapeAtlas.Page(atlas.PageID(pinned.Page)).Pinned() {
 		t.Fatal("expected shapeAtlas page pinned")
 	}
-	if !s2.Unpin(pinned) {
+	if !s2.unpin(pinned) {
 		t.Fatal("Unpin failed across systems")
 	}
 	pool.EndFrame()
@@ -145,8 +145,8 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	g := l.Lines[0].Glyphs[0]
 
 	s.BeginFrame()
-	pinned := s.GlyphRetained(g.Font, g.ID, 1, 0, false)
-	if !pinned.OK || !s.Pin(pinned) {
+	pinned := s.glyphRetained(g.Font, g.ID, 1, 0, false)
+	if !pinned.OK || !s.pin(pinned) {
 		t.Fatalf("failed to pin retained glyph: %+v", pinned)
 	}
 	p0Gen := s.maskAtlas.Page(atlas.PageID(pinned.Page)).Generation()
@@ -170,12 +170,12 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 		s.maskAtlas.Page(atlas.PageID(pinned.Page)).Generation() != p0Gen {
 		t.Fatalf("pinned glyph page was reclaimed or bumped generation")
 	}
-	if got := s.GlyphRetained(g.Font, g.ID, 1, 0, false); got != pinned {
+	if got := s.glyphRetained(g.Font, g.ID, 1, 0, false); got != pinned {
 		t.Fatalf("pinned retained glyph invalidated: %+v != %+v", got, pinned)
 	}
 	s.EndFrame()
 
-	if !s.Unpin(pinned) {
+	if !s.unpin(pinned) {
 		t.Fatal("Unpin failed")
 	}
 	if s.maskAtlas.Page(atlas.PageID(pinned.Page)).Pinned() {
@@ -216,8 +216,8 @@ func TestConcurrentLayoutAndGlyph(t *testing.T) {
 			defer wg.Done()
 			for i := range 120 {
 				gl := glyphs[i%len(glyphs)]
-				_ = s.Glyph(gl.Font, gl.ID, float32(1+(i%3)), float32(worker)*0.25, Shade(i%Shades), false)
-				_ = s.GlyphRetained(gl.Font, gl.ID, 1, Shade(i%Shades), false)
+				_ = s.rasterGlyph(gl.Font, gl.ID, float32(1+(i%3)), float32(worker)*0.25, glyphShade(i%shadesCount), false)
+				_ = s.glyphRetained(gl.Font, gl.ID, 1, glyphShade(i%shadesCount), false)
 				_ = s.Baseline(float32(i) + 0.4)
 			}
 		}(r)
@@ -236,30 +236,30 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 	}
 	g0 := l.Lines[0].Glyphs[0]
 	g1 := l.Lines[0].Glyphs[1]
-	r0 := s1.GlyphRetained(g0.Font, g0.ID, 1, 0, false)
-	r1 := s1.GlyphRetained(g1.Font, g1.ID, 1, 0, false)
+	r0 := s1.glyphRetained(g0.Font, g0.ID, 1, 0, false)
+	r1 := s1.glyphRetained(g1.Font, g1.ID, 1, 0, false)
 	if !r0.OK || !r1.OK {
 		t.Fatalf("expected OK glyphs, got %+v %+v", r0, r1)
 	}
-	if !s1.Pin(r0) {
+	if !s1.pin(r0) {
 		t.Fatal("Pin on valid glyph failed")
 	}
 	stale := r0
 	stale.Gen++
-	if s1.Pin(stale) || s1.Unpin(stale) {
+	if s1.pin(stale) || s1.unpin(stale) {
 		t.Fatal("Pin/Unpin accepted stale generation")
 	}
-	if !s1.Unpin(r0) {
+	if !s1.unpin(r0) {
 		t.Fatal("Unpin on valid glyph failed")
 	}
 
 	// Shared-pool Reuse clears only the caller System's local caches without destroying sibling state.
 	maskPtr, shapePtr, colorPtr := s2.maskAtlas, s2.shapeAtlas, s2.colorAtlas
 	s1.Reuse()
-	if !s1.Pin(r0) {
+	if !s1.pin(r0) {
 		t.Fatal("shared-pool Reuse wiped sibling/shared glyph page prematurely")
 	}
-	s1.Unpin(r0)
+	s1.unpin(r0)
 	// Explicit atlasPool.Reset resets atlases in place without breaking shared *PagedAtlas pointers.
 	pool.Reset()
 	if s1.maskAtlas != maskPtr || s1.shapeAtlas != shapePtr || s1.colorAtlas != colorPtr ||
@@ -267,10 +267,10 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 		t.Fatal("Reset replaced shared *PagedAtlas pointers")
 	}
 	// Old glyph handles from before Reset have stale generations: Pin and Shares must reject cleanly.
-	if s1.Pin(r0) {
+	if s1.pin(r0) {
 		t.Fatal("Pin accepted glyph from pre-Reset generation")
 	}
-	if s1.Shares(r0, 0, 0, r1, 0, 0) {
+	if s1.shares(r0, 0, 0, r1, 0, 0) {
 		t.Fatal("Shares returned true for stale-generation glyphs")
 	}
 }
@@ -281,11 +281,11 @@ func TestMaskRetainedAndLineBridgePrimitives(t *testing.T) {
 	pool := s.poolPtr()
 	pool.BeginFrame()
 	calls := 0
-	m := s.MaskRetained(9001, square(14, 0xff, &calls))
+	m := s.maskRetained(9001, square(14, 0xff, &calls))
 	if !m.OK || calls != 1 || m.atlasKind() != scene.AtlasShape {
 		t.Fatalf("MaskRetained = %+v calls=%d", m, calls)
 	}
-	if m2 := s.MaskRetained(9001, square(14, 0xff, &calls)); m2 != m || calls != 1 {
+	if m2 := s.maskRetained(9001, square(14, 0xff, &calls)); m2 != m || calls != 1 {
 		t.Fatalf("MaskRetained did not hit lasting cache: m2=%+v calls=%d", m2, calls)
 	}
 	pool.EndFrame()
@@ -344,7 +344,7 @@ func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range 50 {
-			_ = sys.GlyphRetained(g.Font, g.ID, 1, 0, false)
+			_ = sys.glyphRetained(g.Font, g.ID, 1, 0, false)
 		}
 	}()
 	go func() {
@@ -368,11 +368,11 @@ func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
 	lo := sys.Layout(Params{
 		Text:  "A\uFFFCB",
 		Style: Style{Size: 16},
-		Spans: EncodeSpans([]Span{
+		Spans: []Span{
 			{End: 1},
 			{End: 2, ObjectWidth: 24, ObjectHeight: 16, ObjectDescent: 4},
 			{End: 3},
-		}),
+		},
 	})
 	if len(lo.Lines) == 0 {
 		t.Fatal("expected layout line with inline object")
@@ -380,7 +380,7 @@ func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
 
 	// 2. Color fonts are excluded from GlyphRun / GlyphRunRetained.
 	colFont := &Font{color: true}
-	if g := sys.GlyphRunRetained(colFont, []uint32{1, 2}, []float32{0, 12}, 1, 0, true); g.OK {
+	if g := sys.glyphRunRetained(colFont, []uint32{1, 2}, []float32{0, 12}, 1, 0, true); g.OK {
 		t.Fatalf("expected GlyphRunRetained to reject color font, got %+v", g)
 	}
 

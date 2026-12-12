@@ -268,12 +268,16 @@ func IsCombiningMark(r rune) bool {
 }
 
 // Boundaries finds grapheme and word boundaries in text.
+// Its zero value is ready for use via Reset.
 type Boundaries struct {
-	seg   segmenter.Segmenter
+	seg   *segmenter.Segmenter
 	runes []rune
 	// graphemes holds the start of every grapheme, then len(runes).
 	graphemes []int
 }
+
+// NewBoundaries returns a ready-to-use Boundaries instance.
+func NewBoundaries() *Boundaries { return &Boundaries{} }
 
 // Reset prepares b for runes.
 func (b *Boundaries) Reset(runes []rune) {
@@ -298,6 +302,9 @@ func (b *Boundaries) Reset(runes []rune) {
 		return
 	}
 	b.graphemes = b.graphemes[:0]
+	if b.seg == nil {
+		b.seg = new(segmenter.Segmenter)
+	}
 	b.seg.Init(runes)
 	it := b.seg.GraphemeIterator()
 	for it.Next() {

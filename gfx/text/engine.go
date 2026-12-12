@@ -38,7 +38,7 @@ type engine interface {
 	// dx pixels (0 ≤ dx < 1) right of the left edge of a pixel, for text
 	// of a shade when f is shaded or the shade is Thick, with subpixel
 	// antialiasing if subpixel.
-	glyph(f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) bitmap
+	glyph(f *Font, id uint32, scale, dx float32, shade glyphShade, subpixel bool) bitmap
 	// positions returns how many horizontal positions within a pixel
 	// glyphs of f at scale pixels per DIP are drawn at, with subpixel
 	// antialiasing if subpixel, and whether a pen goes to the nearest
@@ -55,7 +55,7 @@ type engine interface {
 	// textParams returns how renderers correct the coverage of glyphs,
 	// and whether glyphs take subpixel antialiasing, as the system's
 	// settings say.
-	textParams() (p TextParams, subpixel bool)
+	textParams() (p textParams, subpixel bool)
 	// register adds the fonts of a font file under family, or under their
 	// own family names when family is "".
 	register(data []byte, family string) error
@@ -221,7 +221,7 @@ func (f *Font) Color() bool { return f != nil && f.color }
 type glyphFaceKey struct {
 	style      Style
 	uiFamily   string
-	rendering  [3]string
+	rendering  FontRendering
 	privateSys uint64
 	faceName   string
 	sizeBits   uint32

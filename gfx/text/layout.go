@@ -35,8 +35,7 @@ type Style struct {
 	Lang string
 	// TabSize puts tab stops every TabSize spaces of the style's font,
 	// letter spacing included, from the start of each line, as CSS's
-	// tab-size, once System.UseTabSize was called; 0 leaves them where
-	// the system's text stack puts them.
+	// tab-size; 0 leaves them where the system's text stack puts them.
 	TabSize float32
 
 	// tabStop is the distance between tab stops in DIPs that TabSize
@@ -92,8 +91,7 @@ type Params struct {
 	// side, as a path keeps its first folders and its file's name. Where
 	// the paragraph fits, and only the text after it is cut, or without a
 	// width, the ellipsis ends the line all the same. TruncateStart, with
-	// it, cuts the start instead. It takes effect once
-	// System.UseTruncateMiddle or UseTruncateStart was called.
+	// it, cuts the start instead.
 	TruncateMiddle bool
 	// TruncateStart puts the Ellipsis of a text that MaxLines cuts at the
 	// start of its last line rather than at its end: the line keeps as
@@ -101,8 +99,7 @@ type Params struct {
 	// ellipsis, as a path keeps its file's name and the folders nearest
 	// it. Where the paragraph fits, and only the text after it is cut, or
 	// without a width, the ellipsis ends the line all the same. With
-	// TruncateMiddle too, the start is cut. It takes effect once
-	// System.UseTruncateStart or UseTruncateMiddle was called.
+	// TruncateMiddle too, the start is cut.
 	TruncateStart bool
 	// NoWrap breaks lines only at newlines, aligning them within Width
 	// all the same.
@@ -128,8 +125,8 @@ type Params struct {
 	// Justify stretches every line that Width wraps to Width, the
 	// whitespace ending it left out, by widening the spaces between its
 	// words and the room after Han characters and kana, as browsers
-	// justify text, once System.UseJustify was called. Align places the
-	// last line of each paragraph, and a line with nothing to widen.
+	// justify text. Align places the last line of each paragraph, and a
+	// line with nothing to widen.
 	Justify bool
 	// Balance wraps each paragraph that Width wraps in lines of about the
 	// same length, as CSS's text-wrap: balance does: in as many lines as
@@ -142,12 +139,96 @@ type Params struct {
 	// holding a single word, as CSS's text-wrap: pretty does at least: the
 	// line before gives it a word, wrapped as wide as that leaves them,
 	// the lines before as they are. A paragraph that Balance balances or
-	// MaxLines cuts wraps as it would without it. It takes effect once
-	// System.UsePretty was called.
+	// MaxLines cuts wraps as it would without it.
 	Pretty bool
-	// Spans styles runs of the text apart from Style, as EncodeSpans
-	// writes them.
-	Spans string
+	// Spans styles runs of the text apart from Style.
+	Spans []Span
+}
+
+// Equal reports whether p and other describe identical layout parameters.
+func (p Params) Equal(other Params) bool {
+	return p.Text == other.Text &&
+		p.Style == other.Style &&
+		p.Width == other.Width &&
+		p.MaxLines == other.MaxLines &&
+		p.Ellipsis == other.Ellipsis &&
+		p.TruncateMiddle == other.TruncateMiddle &&
+		p.TruncateStart == other.TruncateStart &&
+		p.NoWrap == other.NoWrap &&
+		p.Align == other.Align &&
+		p.RTL == other.RTL &&
+		p.KeepSpaces == other.KeepSpaces &&
+		p.NoBreakWords == other.NoBreakWords &&
+		p.Indent == other.Indent &&
+		p.Justify == other.Justify &&
+		p.Balance == other.Balance &&
+		p.Pretty == other.Pretty &&
+		slices.Equal(p.Spans, other.Spans)
+}
+
+// layoutKey is the comparable map key for System.layouts. When len(p.Spans) == 0,
+// spansKey is "" and paramsKey performs zero heap allocations.
+type layoutKey struct {
+	text     string
+	style    Style
+	ellipsis string
+	spansKey string
+	width    float32
+	indent   float32
+	maxLines int
+	flags    uint16
+}
+
+func paramsKey(p *Params) layoutKey {
+	var sk string
+	if len(p.Spans) > 0 {
+		sk = encodeSpansKey(p.Spans)
+	}
+	var fl uint16
+	fl = uint16(p.Align)
+	if p.TruncateMiddle {
+		fl |= 1 << 4
+	}
+	if p.TruncateStart {
+		fl |= 1 << 5
+	}
+	if p.NoWrap {
+		fl |= 1 << 6
+	}
+	if p.RTL {
+		fl |= 1 << 7
+	}
+	if p.KeepSpaces {
+		fl |= 1 << 8
+	}
+	if p.NoBreakWords {
+		fl |= 1 << 9
+	}
+	if p.Justify {
+		fl |= 1 << 10
+	}
+	if p.Balance {
+		fl |= 1 << 11
+	}
+	if p.Pretty {
+		fl |= 1 << 12
+	}
+	return layoutKey{
+		text:     p.Text,
+		style:    p.Style,
+		ellipsis: p.Ellipsis,
+		spansKey: sk,
+		width:    p.Width,
+		indent:   p.Indent,
+		maxLines: p.MaxLines,
+		flags:    fl,
+	}
+}
+
+func unwrappedKey(k layoutKey) layoutKey {
+	k.width = 0
+	k.flags &^= (1 << 10) | (1 << 11) | (1 << 12)
+	return k
 }
 
 // Layout is shaped and wrapped text. Positions are in DIPs relative to the
@@ -285,7 +366,7 @@ type fastSimpleShaper interface {
 func (s *System) Measure(p Params) (width, height, baseline float32, singleLine bool) {
 	s.mu.Lock()
 	s.takeAppFonts()
-	if c, ok := s.layouts[p]; ok {
+	if c, ok := s.layouts[paramsKey(&p)]; ok {
 		s.useLayout(c)
 		l := &c.layout
 		var base float32
@@ -353,11 +434,11 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 	defer s.mu.Unlock()
 	s.takeAppFonts()
 	if l != nil && l.gen == s.gen && len(p.Text) > largeIncrementalBypassBytes {
-		if l.Params == p {
+		if l.Params.Equal(p) {
 			return l
 		}
 		if l.inCache {
-			if prevC, ok := s.layouts[l.Params]; ok {
+			if prevC, ok := s.layouts[paramsKey(&l.Params)]; ok {
 				s.removeLayout(prevC)
 			}
 		}
@@ -371,7 +452,8 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 		c := s.layout(clonedP)
 		return &c.layout
 	}
-	if c, ok := s.layouts[p]; ok {
+	pk := paramsKey(&p)
+	if c, ok := s.layouts[pk]; ok {
 		s.useLayout(c)
 		return &c.layout
 	}
@@ -387,14 +469,14 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 				c = cInc
 				c.bytes = layoutBytes(c)
 				if l.inCache {
-					superseded = s.layouts[l.Params]
+					superseded = s.layouts[paramsKey(&l.Params)]
 				}
 			}
 		}
 		if c == nil {
 			var u *cached
 			if l == nil {
-				if uc, ok := s.layouts[unwrappedParams(p)]; ok && p.Width > 0 && alike(&uc.layout, p) {
+				if uc, ok := s.layouts[unwrappedKey(pk)]; ok && p.Width > 0 && alike(&uc.layout, p) {
 					s.useLayout(uc)
 					u = uc
 				}
@@ -419,7 +501,7 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 			s.removeLayout(s.oldest)
 		}
 		c.layout.inCache = true
-		s.layouts[c.layout.Params] = c
+		s.layouts[paramsKey(&c.layout.Params)] = c
 		s.layoutBytes += c.bytes
 		s.useLayout(c)
 	}
@@ -430,7 +512,7 @@ func cloneParamsStrings(p Params, cloneText bool) Params {
 	if cloneText && len(p.Text) <= 64<<10 {
 		p.Text = strings.Clone(p.Text)
 	}
-	p.Spans = strings.Clone(p.Spans)
+	p.Spans = cloneSpans(p.Spans)
 	p.Ellipsis = strings.Clone(p.Ellipsis)
 	p.Style.Family = strings.Clone(p.Style.Family)
 	p.Style.Features = strings.Clone(p.Style.Features)
@@ -443,7 +525,7 @@ func cloneParamsStrings(p Params, cloneText bool) Params {
 // cuts none, and they fit p's width, or p does not wrap them.
 func alike(l *Layout, p Params) bool {
 	q := l.Params
-	if q.MaxLines > 0 || unwrappedParams(q) != unwrappedParams(p) || !p.NoWrap && p.Width > 0 && l.Width > p.Width {
+	if q.MaxLines > 0 || !unwrappedParams(q).Equal(unwrappedParams(p)) || !p.NoWrap && p.Width > 0 && l.Width > p.Width {
 		return false
 	}
 	for _, line := range l.Lines {
@@ -567,7 +649,7 @@ func (s *System) overLayoutBudget(n int) bool {
 
 func layoutBytes(c *cached) int {
 	l, p := &c.layout, c.layout.Params
-	n := int(unsafe.Sizeof(*c)+unsafe.Sizeof(p)) + len(p.Text) + len(p.Spans) + len(p.Ellipsis) + len(p.Style.Family) + len(p.Style.Features) + len(p.Style.Lang)
+	n := int(unsafe.Sizeof(*c)+unsafe.Sizeof(p)) + len(p.Text) + len(p.Spans)*int(unsafe.Sizeof(Span{})) + len(p.Ellipsis) + len(p.Style.Family) + len(p.Style.Features) + len(p.Style.Lang)
 	n += cap(l.Runes) * int(unsafe.Sizeof(rune(0)))
 	if cap(l.Lines) > 1 {
 		n += cap(l.Lines) * int(unsafe.Sizeof(Line{}))
@@ -617,7 +699,7 @@ func (s *System) useLayout(c *cached) {
 func (s *System) removeLayout(c *cached) {
 	c.layout.inCache = false
 	s.unlinkLayout(c)
-	delete(s.layouts, c.layout.Params)
+	delete(s.layouts, paramsKey(&c.layout.Params))
 	s.layoutBytes -= c.bytes
 }
 
