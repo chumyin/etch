@@ -182,7 +182,7 @@ func NewFlyout(opts FlyoutOptions) *Window {
 			min: driver.Size{Width: opts.MinWidth, Height: opts.MinHeight},
 			max: driver.Size{Width: opts.MaxWidth, Height: opts.MaxHeight},
 		}
-		if opts.Content != nil {
+		if opts.Content.Valid() {
 			fit.native, fit.show = (*Window).connectFit, (*Window).fitBeforeShow
 		}
 	}

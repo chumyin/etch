@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {

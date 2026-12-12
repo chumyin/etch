@@ -14,8 +14,8 @@ import (
 	"unicode/utf16"
 	"weak"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/testutil"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
@@ -205,7 +205,7 @@ func TestFitsItsWidth(t *testing.T) {
 }
 
 func glyphByte(s *System, img GlyphImage, x, y int) byte {
-	p := s.MaskAtlas.Page(atlas.PageID(img.Page))
+	p := s.maskAtlas.Page(atlas.PageID(img.Page))
 	return p.Pix[(int(img.Y)+y)*p.W+int(img.X)+x]
 }
 
@@ -365,24 +365,24 @@ func square(w int, v byte, calls *int) func() (int, int, []byte) {
 func (s *System) setTestShapeAtlas(opts atlas.Options) {
 	pa := atlas.NewPaged(opts)
 	s.pool.Shape = pa
-	s.ShapeAtlas = pa
+	s.shapeAtlas = pa
 }
 
 func (s *System) setTestMaskAtlas(opts atlas.Options) {
 	pa := atlas.NewPaged(opts)
 	s.pool.Mask = pa
-	s.MaskAtlas = pa
+	s.maskAtlas = pa
 }
 
 func (s *System) maskPixel(g GlyphImage) byte {
-	p := s.ShapeAtlas.Page(atlas.PageID(g.Page))
+	p := s.shapeAtlas.Page(atlas.PageID(g.Page))
 	return p.Pix[int(g.Y)*p.W+int(g.X)]
 }
 
 func TestMaskLastsOnceDrawnAgain(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	p0 := s.ShapeAtlas.Page(0)
+	p0 := s.shapeAtlas.Page(0)
 	width := p0.W
 	var calls int
 	s.BeginFrame()
@@ -599,8 +599,8 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	g := l.Lines[0].Glyphs[0]
 	s.BeginFrame()
 	s.setTestMaskAtlas(atlas.Options{BPP: 1, InitialSize: 4, MaxPageSize: 4, MaxPages: 1})
-	sl, _ := s.MaskAtlas.Alloc(1, 1, 0)
-	s.MaskAtlas.Put(sl, []byte{1}, 1)
+	sl, _ := s.maskAtlas.Alloc(1, 1, 0)
+	s.maskAtlas.Put(sl, []byte{1}, 1)
 	if s.Glyph(g.Font, g.ID, 1, 0, 0, false).OK || !s.Full() {
 		t.Skip("the glyph takes no room in the mask atlas")
 	}
@@ -679,7 +679,7 @@ func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
 		calls, rasterized := 0, 0
 		draw := func() (int, int, []byte) {
 			calls++
-			maxW, maxH := s.ShapeAtlas.MaxPageDims()
+			maxW, maxH := s.shapeAtlas.MaxPageDims()
 			if size.X >= maxW || size.Y >= maxH {
 				return size.X, size.Y, nil
 			}
@@ -777,8 +777,8 @@ func TestRepeatedMissingMaskUsesLastingRoom(t *testing.T) {
 	if g := s.Mask(2, draw(100)); !g.OK || s.maskPixel(g) != 123 || s.Full() {
 		t.Fatalf("the repeated request did not use spare lasting room: %+v", g)
 	}
-	if p := s.ShapeAtlas.Page(0); s.ShapeAtlas.Stats().ActivePages != 1 || p.W != 256 || p.H != 256 {
-		t.Fatalf("the atlas opened another page instead of sharing its lasting shelf: %+v", s.ShapeAtlas.Stats())
+	if p := s.shapeAtlas.Page(0); s.shapeAtlas.Stats().ActivePages != 1 || p.W != 256 || p.H != 256 {
+		t.Fatalf("the atlas opened another page instead of sharing its lasting shelf: %+v", s.shapeAtlas.Stats())
 	}
 	s.EndFrame()
 }
@@ -2742,55 +2742,55 @@ func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
 	maskPix := make([]byte, 10*10)
 	maskPix[0] = 200
 	s.Mask(99, func() (int, int, []byte) { return 10, 10, maskPix })
-	maskGenBefore := s.MaskAtlas.Page(0).Generation()
-	shapeGenBefore := s.ShapeAtlas.Page(0).Generation()
+	maskGenBefore := s.maskAtlas.Page(0).Generation()
+	shapeGenBefore := s.shapeAtlas.Page(0).Generation()
 	s.ReleaseShaping()
-	if s.MaskAtlas.Stats().ActivePages != 1 || s.MaskAtlas.Page(0).Generation() != maskGenBefore {
-		t.Fatalf("ReleaseShaping disturbed single-page MaskAtlas")
+	if s.maskAtlas.Stats().ActivePages != 1 || s.maskAtlas.Page(0).Generation() != maskGenBefore {
+		t.Fatalf("ReleaseShaping disturbed single-page maskAtlas")
 	}
-	if s.ShapeAtlas.Stats().ActivePages != 1 || s.ShapeAtlas.Page(0).Generation() != shapeGenBefore {
-		t.Fatalf("ReleaseShaping disturbed single-page ShapeAtlas")
+	if s.shapeAtlas.Stats().ActivePages != 1 || s.shapeAtlas.Page(0).Generation() != shapeGenBefore {
+		t.Fatalf("ReleaseShaping disturbed single-page shapeAtlas")
 	}
 
-	// Open cold extra pages across MaskAtlas, ShapeAtlas, and ColorAtlas.
-	for s.MaskAtlas.Stats().ActivePages < 3 {
-		if _, ok := s.MaskAtlas.Alloc(250, 250, 0); !ok {
-			t.Fatal("MaskAtlas multi-page Alloc failed")
+	// Open cold extra pages across maskAtlas, shapeAtlas, and colorAtlas.
+	for s.maskAtlas.Stats().ActivePages < 3 {
+		if _, ok := s.maskAtlas.Alloc(250, 250, 0); !ok {
+			t.Fatal("maskAtlas multi-page Alloc failed")
 		}
 	}
-	for s.ShapeAtlas.Stats().ActivePages < 3 {
-		if _, ok := s.ShapeAtlas.Alloc(250, 250, 0); !ok {
-			t.Fatal("ShapeAtlas multi-page Alloc failed")
+	for s.shapeAtlas.Stats().ActivePages < 3 {
+		if _, ok := s.shapeAtlas.Alloc(250, 250, 0); !ok {
+			t.Fatal("shapeAtlas multi-page Alloc failed")
 		}
 	}
-	for s.ColorAtlas.Stats().ActivePages < 2 {
-		if _, ok := s.ColorAtlas.Alloc(250, 250, 0); !ok {
-			t.Fatal("ColorAtlas multi-page Alloc failed")
+	for s.colorAtlas.Stats().ActivePages < 2 {
+		if _, ok := s.colorAtlas.Alloc(250, 250, 0); !ok {
+			t.Fatal("colorAtlas multi-page Alloc failed")
 		}
 	}
-	maskP0Gen := s.MaskAtlas.Page(0).Generation()
-	colorP0Gen := s.ColorAtlas.Page(0).Generation()
+	maskP0Gen := s.maskAtlas.Page(0).Generation()
+	colorP0Gen := s.colorAtlas.Page(0).Generation()
 
-	// ReleaseShaping shrinks cold unpinned ShapeAtlas pages while leaving Mask and Color warm.
+	// ReleaseShaping shrinks cold unpinned shapeAtlas pages while leaving Mask and Color warm.
 	s.ReleaseShaping()
-	if s.ShapeAtlas.Stats().ActivePages != 1 {
-		t.Fatalf("ReleaseShaping ShapeAtlas ActivePages = %d, want 1", s.ShapeAtlas.Stats().ActivePages)
+	if s.shapeAtlas.Stats().ActivePages != 1 {
+		t.Fatalf("ReleaseShaping shapeAtlas ActivePages = %d, want 1", s.shapeAtlas.Stats().ActivePages)
 	}
-	if s.MaskAtlas.Stats().ActivePages != 3 || s.MaskAtlas.Page(0).Generation() != maskP0Gen {
-		t.Fatalf("ReleaseShaping disturbed MaskAtlas: %+v", s.MaskAtlas.Stats())
+	if s.maskAtlas.Stats().ActivePages != 3 || s.maskAtlas.Page(0).Generation() != maskP0Gen {
+		t.Fatalf("ReleaseShaping disturbed maskAtlas: %+v", s.maskAtlas.Stats())
 	}
-	if s.ColorAtlas.Stats().ActivePages != 2 || s.ColorAtlas.Page(0).Generation() != colorP0Gen {
-		t.Fatalf("ReleaseShaping disturbed ColorAtlas: %+v", s.ColorAtlas.Stats())
+	if s.colorAtlas.Stats().ActivePages != 2 || s.colorAtlas.Page(0).Generation() != colorP0Gen {
+		t.Fatalf("ReleaseShaping disturbed colorAtlas: %+v", s.colorAtlas.Stats())
 	}
 
-	// TrimMemory releases cold unpinned MaskAtlas pages (>1) and ColorAtlas pages (>0),
-	// while preserving initial page 0 generation on MaskAtlas.
+	// TrimMemory releases cold unpinned maskAtlas pages (>1) and colorAtlas pages (>0),
+	// while preserving initial page 0 generation on maskAtlas.
 	s.TrimMemory()
-	if s.MaskAtlas.Stats().ActivePages != 1 || s.MaskAtlas.Page(0).Generation() != maskP0Gen {
-		t.Fatalf("TrimMemory MaskAtlas = %+v, want 1 active page with stable gen", s.MaskAtlas.Stats())
+	if s.maskAtlas.Stats().ActivePages != 1 || s.maskAtlas.Page(0).Generation() != maskP0Gen {
+		t.Fatalf("TrimMemory maskAtlas = %+v, want 1 active page with stable gen", s.maskAtlas.Stats())
 	}
-	if s.ColorAtlas.Stats().ActivePages != 0 || s.ColorAtlas.Stats().BackingBytes != 0 {
-		t.Fatalf("TrimMemory ColorAtlas = %+v, want 0 active lazy pages", s.ColorAtlas.Stats())
+	if s.colorAtlas.Stats().ActivePages != 0 || s.colorAtlas.Stats().BackingBytes != 0 {
+		t.Fatalf("TrimMemory colorAtlas = %+v, want 0 active lazy pages", s.colorAtlas.Stats())
 	}
 	if g := s.Mask(99, func() (int, int, []byte) { return 10, 10, maskPix }); !g.OK {
 		t.Fatal("Mask allocation failed after TrimMemory shrink")
@@ -2808,18 +2808,18 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	s.BeginFrame()
 	r1 := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
 	r2 := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
-	if !r1.OK || r1 != r2 || r1.Gen != s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation() {
+	if !r1.OK || r1 != r2 || r1.Gen != s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation() {
 		t.Fatalf("GlyphRetained mismatch: r1=%+v r2=%+v", r1, r2)
 	}
-	maskGenBefore := s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation()
+	maskGenBefore := s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation()
 	// Overflow the shape atlas; the glyph atlas generation must remain untouched.
 	s.pool.leftOut(scene.AtlasShape, 2000, 2000)
 	s.MakeRoom()
-	if s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation() != maskGenBefore {
-		t.Fatalf("ShapeAtlas MakeRoom touched MaskAtlas generation: %d -> %d", maskGenBefore, s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation())
+	if s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation() != maskGenBefore {
+		t.Fatalf("shapeAtlas MakeRoom touched maskAtlas generation: %d -> %d", maskGenBefore, s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation())
 	}
 	if after := s.GlyphRetained(g.Font, g.ID, 1, Flat, false); after != r1 {
-		t.Fatalf("retained glyph changed after ShapeAtlas MakeRoom: before=%+v after=%+v", r1, after)
+		t.Fatalf("retained glyph changed after shapeAtlas MakeRoom: before=%+v after=%+v", r1, after)
 	}
 	s.EndFrame()
 }
@@ -2853,20 +2853,20 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 	cachedMask := s.Mask(77, func() (int, int, []byte) { return 2, 2, maskPix })
 	s.EndFrame()
 
-	for s.ColorAtlas.Stats().ActivePages < 2 {
-		if _, ok := s.ColorAtlas.Alloc(250, 250, 0); !ok {
-			t.Fatal("ColorAtlas Alloc failed")
+	for s.colorAtlas.Stats().ActivePages < 2 {
+		if _, ok := s.colorAtlas.Alloc(250, 250, 0); !ok {
+			t.Fatal("colorAtlas Alloc failed")
 		}
 	}
-	maskGen := s.MaskAtlas.Page(atlas.PageID(cachedGlyph.Page)).Generation()
-	shapeGen := s.ShapeAtlas.Page(atlas.PageID(cachedMask.Page)).Generation()
+	maskGen := s.maskAtlas.Page(atlas.PageID(cachedGlyph.Page)).Generation()
+	shapeGen := s.shapeAtlas.Page(atlas.PageID(cachedMask.Page)).Generation()
 
 	s.TrimMemory()
-	if s.ColorAtlas.Stats().ActivePages != 0 {
-		t.Fatalf("TrimMemory ColorAtlas ActivePages = %d, want 0", s.ColorAtlas.Stats().ActivePages)
+	if s.colorAtlas.Stats().ActivePages != 0 {
+		t.Fatalf("TrimMemory colorAtlas ActivePages = %d, want 0", s.colorAtlas.Stats().ActivePages)
 	}
-	if s.MaskAtlas.Page(atlas.PageID(cachedGlyph.Page)).Generation() != maskGen ||
-		s.ShapeAtlas.Page(atlas.PageID(cachedMask.Page)).Generation() != shapeGen {
+	if s.maskAtlas.Page(atlas.PageID(cachedGlyph.Page)).Generation() != maskGen ||
+		s.shapeAtlas.Page(atlas.PageID(cachedMask.Page)).Generation() != shapeGen {
 		t.Fatalf("TrimMemory disturbed non-oversized atlases")
 	}
 	if got := s.GlyphRetained(g.Font, g.ID, 1, Flat, false); got != cachedGlyph {
@@ -2880,15 +2880,15 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 func TestAddGlyphsLeadingBlankSubpixel(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	slot, ok := s.ColorAtlas.Alloc(2, 2, 1)
+	slot, ok := s.colorAtlas.Alloc(2, 2, 1)
 	if !ok {
-		t.Fatal("ColorAtlas.Alloc failed")
+		t.Fatal("colorAtlas.Alloc failed")
 	}
 	pix := []byte{
 		10, 20, 30, 20, 40, 50, 60, 50,
 		70, 80, 90, 80, 100, 110, 120, 110,
 	}
-	s.ColorAtlas.Put(slot, pix, 8)
+	s.colorAtlas.Put(slot, pix, 8)
 	gs := []GlyphImage{
 		{}, // leading space / blank glyph
 		{OK: true, Subpixel: true, Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: 2, H: 2, Gen: slot.Gen},

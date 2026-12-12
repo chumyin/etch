@@ -8,9 +8,9 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 type (
@@ -389,7 +389,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 		}
 		nxt.tex = createIOSurfaceTexture2D(s.mtlDev, pf, nxt.w, nxt.h, surf, 0)
 	case gpu.ExternalHandleSoftwareBuffer:
-		l, ok := d.CPUPlanes()
+		l, ok := gpu.CPUPlanes(&d)
 		if !ok {
 			break
 		}

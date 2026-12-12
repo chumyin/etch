@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 // DevL1Bundle returns a live read-only inspection bundle of Surface, Pacer,

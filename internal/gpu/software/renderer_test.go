@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func buildStripedProgressiveBackdropScene(w, h int, layerRect geom.RectF, blurRadius float32, progDir [2]float32, startFrac float32, withLayerOp bool) *scene.GPUScene {

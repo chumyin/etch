@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"

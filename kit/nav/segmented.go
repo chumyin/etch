@@ -347,7 +347,7 @@ func Segmented[T comparable](
 								Actions:  input.ActionPress,
 								PosInSet: idx + 1,
 								SetSize:  count,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if !dis && kind == input.AccessPress {
 										roving.FocusItem(idx)
 										selectIndex(idx)

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -46,7 +45,7 @@ func TestWaveD2_SplitPaneSashHoverFocusIsolatesPaneBodies(t *testing.T) {
 	baseSash := sashBuilds
 
 	// Hover sash at center x=203, y=100 -> only sash rebuilds, panes stay untouched.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 203, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 203, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 
 	if sashBuilds <= baseSash {

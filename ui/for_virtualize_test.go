@@ -386,7 +386,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 		largeItems[i] = virtTestItem{id: i + 1, ext: 400, text: fmt.Sprintf("Big %d", i)}
 	}
 	scBig := NewScrollState()
-	vBig := NewHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
+	vBig := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scBig, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
 				For(c, largeItems, func(it virtTestItem) int { return it.id }, func(rc *Ctx, it virtTestItem) {
@@ -414,7 +414,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 		smallItems[i] = virtTestItem{id: i + 1, ext: 10, text: fmt.Sprintf("S%d", i)}
 	}
 	scSmall := NewScrollState()
-	vSmall := NewHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
+	vSmall := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scSmall, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
 				For(c, smallItems, func(it virtTestItem) int { return it.id }, func(rc *Ctx, it virtTestItem) {
@@ -542,7 +542,7 @@ func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
 	}
 
 	sc := NewScrollState()
-	v := NewHeadlessView(&software.Renderer{}, 640, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(&software.Renderer{}, 640, 200, 1, func(c *Ctx) {
 		Row(c).Size(Fill, Fill).Clip(ClipRect).Scroll(ScrollOpts{State: sc, Axes: ScrollHorizontal}).Body(func() {
 			Row(c).Size(Hug, Fill).PadXY(12, 8).Gap(6).Body(func() {
 				For(c, items, func(it hItem) int { return it.id }, func(rc *Ctx, it hItem) {
@@ -596,7 +596,7 @@ func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
 
 func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 	boxRef := NewRef()
-	v := NewHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Box(c).Ref(boxRef).Size(Px(40), Px(200))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -617,7 +617,7 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 		refsV[i] = NewRef()
 	}
 	scV := NewScrollState()
-	vV := NewHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
+	vV := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scV, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Hug, Hug).Body(func() {
 				For(c, items, func(it virtTestItem) int { return it.id }, func(rc *Ctx, it virtTestItem) {
@@ -647,7 +647,7 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 		refsH[i] = NewRef()
 	}
 	scH := NewScrollState()
-	vH := NewHeadlessView(&software.Renderer{}, 300, 400, 1, func(c *Ctx) {
+	vH := newHeadlessView(&software.Renderer{}, 300, 400, 1, func(c *Ctx) {
 		Row(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scH, Axes: ScrollHorizontal}).Body(func() {
 			Row(c).Size(Hug, Hug).Body(func() {
 				For(c, items, func(it virtTestItem) int { return it.id }, func(rc *Ctx, it virtTestItem) {

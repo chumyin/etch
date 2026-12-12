@@ -13,7 +13,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	c0rt "github.com/ekesti/c0/rt"
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 )
 
 var (

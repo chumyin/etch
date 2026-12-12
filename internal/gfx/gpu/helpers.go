@@ -3,7 +3,7 @@ package gpu
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // TransformScale returns the column-axis scale magnitudes (sx, sy) and minimum isotropic scale

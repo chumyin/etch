@@ -2,8 +2,8 @@ package uitest
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -25,7 +25,7 @@ type MockFlyout struct {
 
 	fit      func() bool
 	changed  func()
-	dispatch func(input.SurfaceEvent)
+	dispatch func(osinput.SurfaceEvent)
 	detach   func()
 	onClose  []func()
 }
@@ -121,16 +121,16 @@ func (f *MockFlyout) StepFrame() {
 }
 
 // DispatchEvent delivers an input event to the flyout's child view.
-func (f *MockFlyout) DispatchEvent(ev input.SurfaceEvent) {
+func (f *MockFlyout) DispatchEvent(ev Event) {
 	if f.dispatch != nil && !f.Closed {
-		f.dispatch(ev)
+		f.dispatch(toOSSurfaceEvent(ev))
 	}
 }
 
 // AccessTree returns the flyout's current accessibility tree snapshot.
-func (f *MockFlyout) AccessTree() *input.AccessTree {
+func (f *MockFlyout) AccessTree() *AccessTree {
 	if f.surface == nil {
 		return nil
 	}
-	return f.surface.AccessTree()
+	return fromOSAccessTree(f.surface.AccessTree())
 }

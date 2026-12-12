@@ -5,6 +5,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/content"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/internal/rt"
@@ -67,7 +68,7 @@ func (f *mockFlyout) OnClose(fn func()) {
 }
 func (f *mockFlyout) sendKey(k input.Key) {
 	if f.conn != nil && f.conn.Event != nil {
-		f.conn.Event(input.SurfaceEvent{Kind: input.KeyPressed, Key: k})
+		f.conn.Event(osinput.SurfaceEvent{Kind: osinput.KeyPressed, Key: k})
 	}
 	if f.conn != nil && f.conn.Fit != nil {
 		f.conn.Fit()
@@ -172,8 +173,8 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Click trigger to open root OS flyout.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonPrimary, X: 40, Y: 26})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: input.ButtonPrimary, X: 40, Y: 26})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, Button: input.ButtonPrimary, X: 40, Y: 26})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, Button: input.ButtonPrimary, X: 40, Y: 26})
 	tv.StepFrame(0)
 	if !open.Peek() {
 		t.Fatal("expected menu open after clicking trigger")
@@ -294,7 +295,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Right-click at (140, 88) opens ContextMenu OS flyout anchored at (140, 88, 0, 0).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 140, Y: 88})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, Button: input.ButtonSecondary, X: 140, Y: 88})
 	tv.StepFrame(0)
 	if !open.Peek() || len(host.active()) != 1 {
 		t.Fatalf("expected ContextMenu flyout open, open=%v active=%d", open.Peek(), len(host.active()))
@@ -315,7 +316,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 
 	// Reopen and dismiss via Escape key inside flyout.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 120, Y: 70})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, Button: input.ButtonSecondary, X: 120, Y: 70})
 	tv.StepFrame(0)
 	if len(host.active()) != 1 {
 		t.Fatalf("expected reopened flyout, got %d", len(host.active()))
@@ -331,7 +332,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 
 	// Disable flyout opener -> seamless fallback to in-window ui.Portal!
 	uibridge.Surface(tv.View).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View).Env()})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
 	tv.StepFrame(0)
 	if !open.Peek() {
 		t.Fatal("expected fallback ContextMenu to open")

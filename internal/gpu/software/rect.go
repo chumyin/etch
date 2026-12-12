@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func unpackItemRadii4(it scene.Item, flags scene.ItemFlags) [4]float32 {

@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func (v *View) hitTargetNode(reg hit.Region) NodeID { return v.resolveLiveNode(reg.NodeID, reg.Gen) }

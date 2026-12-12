@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 type engineBox struct {
@@ -70,9 +70,9 @@ type System struct {
 
 	// Fonts and glyph/shape atlases live in pool so multiple Systems (windows,
 	// flyouts) on one GPU device can share warm glyph and color atlas pages.
-	pool *AtlasPool
-	// MaskAtlas, ShapeAtlas, and ColorAtlas expose the pool's paged atlases.
-	MaskAtlas, ShapeAtlas, ColorAtlas *atlas.PagedAtlas
+	pool *atlasPool
+	// maskAtlas, shapeAtlas, and colorAtlas expose the pool's paged atlases.
+	maskAtlas, shapeAtlas, colorAtlas *atlas.PagedAtlas
 	// Buffers layouts reuse: the first runes of clusters (line), and the
 	// advances and text of a line ending with an ellipsis (ellipsize).
 	starts     []int
@@ -118,10 +118,10 @@ func newSystem() *System {
 	return newSystemWithPool(nil)
 }
 
-func newSystemWithPool(pool *AtlasPool) *System {
+func newSystemWithPool(pool *atlasPool) *System {
 	sharedPool := pool != nil
 	if pool == nil {
-		pool = NewAtlasPool(AtlasPoolOptions{})
+		pool = newAtlasPool(atlasPoolOptions{})
 	}
 	return &System{
 		id:         nextSystemID.Add(1),
@@ -130,14 +130,14 @@ func newSystemWithPool(pool *AtlasPool) *System {
 		layouts:    map[Params]*cached{},
 		marks:      map[markKey]float32{},
 		pool:       pool,
-		MaskAtlas:  pool.Mask,
-		ShapeAtlas: pool.Shape,
-		ColorAtlas: pool.Color,
+		maskAtlas:  pool.Mask,
+		shapeAtlas: pool.Shape,
+		colorAtlas: pool.Color,
 	}
 }
 
-// Pool returns the AtlasPool backing this System's glyph, shape, and color sheets.
-func (s *System) Pool() *AtlasPool { return s.pool }
+// Pool returns the atlasPool backing this System's glyph, shape, and color sheets.
+func (s *System) poolPtr() *atlasPool { return s.pool }
 
 // Pin pins the page holding g against eviction and shrink until Unpin is called
 // a matching number of times.
@@ -149,7 +149,7 @@ func (s *System) Unpin(g GlyphImage) bool { return s.pool.Unpin(g) }
 // Shared returns the process-wide text system.
 func Shared() *System { return shared() }
 
-// New returns a text system apart from the shared one with an isolated AtlasPool.
+// New returns a text system apart from the shared one with an isolated atlasPool.
 func New() *System {
 	s := newSystemWithPool(nil)
 	s.apart = true
@@ -157,18 +157,18 @@ func New() *System {
 	return s
 }
 
-// NewWithOptions returns a text system with an owned isolated AtlasPool configured by opts.
-func NewWithOptions(opts AtlasPoolOptions) *System {
-	s := newSystemWithPool(NewAtlasPool(opts))
+// newWithOptions returns a text system with an owned isolated atlasPool configured by opts.
+func newWithOptions(opts atlasPoolOptions) *System {
+	s := newSystemWithPool(newAtlasPool(opts))
 	s.sharedPool = false
 	s.apart = true
 	s.closer = closeWhenUnreachable
 	return s
 }
 
-// NewWithPool returns a text system with its own layout caches that shares pool's
+// newWithPool returns a text system with its own layout caches that shares pool's
 // glyph, shape, and color atlas pages with other Systems on the same GPU device.
-func NewWithPool(pool *AtlasPool) *System {
+func newWithPool(pool *atlasPool) *System {
 	s := newSystemWithPool(pool)
 	s.apart = true
 	s.closer = closeWhenUnreachable
@@ -193,7 +193,7 @@ func (s *System) Reuse() {
 	if !s.sharedPool {
 		s.pool.mu.Lock()
 		s.pool.resetAllLocked()
-		s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = s.pool.Mask, s.pool.Shape, s.pool.Color
+		s.maskAtlas, s.shapeAtlas, s.colorAtlas = s.pool.Mask, s.pool.Shape, s.pool.Color
 		s.pool.mu.Unlock()
 	} else {
 		s.lang = ""
@@ -621,8 +621,8 @@ func (s *System) Forget() {
 }
 
 // EndFrame forgets evicted fonts, oversized cached layouts, and optional TTL
-// entries after each frame. Shared AtlasPool frame counters are stepped once by
-// the pool owner via AtlasPool.EndFrame.
+// entries after each frame. Shared atlasPool frame counters are stepped once by
+// the pool owner via atlasPool.EndFrame.
 func (s *System) EndFrame() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

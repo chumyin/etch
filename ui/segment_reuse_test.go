@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
@@ -16,7 +16,7 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 	scroll := NewScrollState()
 	var labelID NodeID
 
-	v := NewHeadlessView(nil, 800, 600, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 800, 600, 1, func(c *Ctx) {
 		Col(c).Size(Px(800), Px(600)).Bg(Hex(0xFFFFFF)).Body(func() {
 			Scope(c, func(c *Ctx) {
 				if showSpin.Get(c) {
@@ -94,7 +94,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 	}
 	scroll := NewScrollState()
 
-	v := NewHeadlessView(nil, 1280, 800, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 1280, 800, 1, func(c *Ctx) {
 		Col(c).Size(Px(1280), Px(800)).Bg(Hex(0xFFFFFF)).Body(func() {
 			Scope(c, func(c *Ctx) {
 				if showSpin.Get(c) {
@@ -198,7 +198,7 @@ func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 	leafCol := NewState(Hex(0x2563EB))
 	var rowHandle Handle
 
-	v := NewHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
 		Col(c).Size(Px(400), Px(200)).Bg(Hex(0xFFFFFF)).Body(func() {
 			rowHandle = Row(c).Size(Px(200), Px(40)).
 				Access(Access{Role: input.RoleStepper, Label: "Qty", Value: "10", Now: 10}).

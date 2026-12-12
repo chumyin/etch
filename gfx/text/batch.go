@@ -39,7 +39,7 @@ func (s *System) newWorkerSystem(uiFamily string, hasRen bool, renCopy [3]string
 		fonts:    map[Style]*Font{},
 		layouts:  map[Params]*cached{},
 		marks:    map[markKey]float32{},
-		pool:     &AtlasPool{},
+		pool:     &atlasPool{},
 	}
 	if hasRen {
 		r := renCopy

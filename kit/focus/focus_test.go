@@ -56,7 +56,7 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 	}
 
 	// ArrowRight from 0 skips disabled index 1 -> focuses index 2.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !refs[2].IsFocused() || roving.ActiveIndex() != 2 {
 		t.Fatalf("expected focus on index 2 after skipping disabled, active=%d focused=%v",
@@ -64,19 +64,19 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 	}
 
 	// End -> index 3; ArrowRight wraps -> index 0.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
 	if !refs[3].IsFocused() {
 		t.Fatal("End did not focus index 3")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !refs[0].IsFocused() {
 		t.Fatal("Loop ArrowRight from last did not wrap to index 0")
 	}
 
 	// ArrowLeft from 0 wraps backwards -> index 3.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if !refs[3].IsFocused() {
 		t.Fatal("Loop ArrowLeft from 0 did not wrap to index 3")
@@ -110,34 +110,34 @@ func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
 	keyRoot, _ := tv.View.FocusedKey()
 	_ = keyRoot
 	// Click to focus root box.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 20})
 	tv.StepFrame(16 * time.Millisecond)
 
 	// "ap" -> Apple (0), wait, type 'a' then 'p'+'r' -> Apricot (1).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Timestamp: 100 * time.Millisecond})
 	if got != 0 {
 		t.Fatalf("after 'a' got=%d, want 0 (Apple)", got)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyP, Timestamp: 150 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyR, Timestamp: 200 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyP, Timestamp: 150 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyR, Timestamp: 200 * time.Millisecond})
 	if got != 1 {
 		t.Fatalf("after 'apr' got=%d, want 1 (Apricot)", got)
 	}
 
 	// After ResetDelay (>500ms), typing 'b' skips disabled Banana (2) -> Blueberry (3).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyB, Timestamp: 900 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyB, Timestamp: 900 * time.Millisecond})
 	if got != 3 {
 		t.Fatalf("after reset+'b' got=%d, want 3 (Blueberry)", got)
 	}
 
 	// Repeated 'a' cycles Apple (0) -> Apricot (1).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Timestamp: 1600 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Timestamp: 1600 * time.Millisecond})
 	if got != 0 {
 		t.Fatalf("first 'a' got=%d, want 0", got)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Timestamp: 1700 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Timestamp: 1700 * time.Millisecond})
 	if got != 1 {
 		t.Fatalf("second 'a' got=%d, want 1", got)
 	}

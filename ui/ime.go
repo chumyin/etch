@@ -4,6 +4,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/ekesti/etch/gfx/geom"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -119,7 +120,7 @@ func (v *View) syncTextInput() {
 		v.imeComp.Reset()
 	}
 	client := opts.Client
-	tc := input.ClientTextContext(client)
+	tc := osinput.ClientTextContext(client)
 	caretIdx := max(0, client.Selection().Caret())
 	caretFallback := geom.RectF{W: 1, H: max(14, float64(v.box(id).Rect[3]))}
 	caretRect, _, okBounds := client.BoundsForRange(input.TextRange{Start: caretIdx, End: caretIdx})
@@ -150,7 +151,7 @@ func (v *View) focusedTextClient() (input.TextInputClient, bool) {
 	return opts.Client, ok && opts.Client != nil
 }
 
-func surfaceReplaceRange(ev input.SurfaceEvent) *input.TextRange {
+func surfaceReplaceRange(ev osinput.SurfaceEvent) *input.TextRange {
 	if !ev.Replace {
 		return nil
 	}
@@ -158,7 +159,7 @@ func surfaceReplaceRange(ev input.SurfaceEvent) *input.TextRange {
 	return &r
 }
 
-func (v *View) handleTextInputIME(ev input.SurfaceEvent) bool {
+func (v *View) handleTextInputIME(ev osinput.SurfaceEvent) bool {
 	client, ok := v.focusedTextClient()
 	if !ok {
 		return false
@@ -180,7 +181,7 @@ func runeOffsetToUTF16(s string, runeOff int) int {
 	return u
 }
 
-func (v *View) handleTextCompositionIME(ev input.SurfaceEvent) bool {
+func (v *View) handleTextCompositionIME(ev osinput.SurfaceEvent) bool {
 	client, ok := v.focusedTextClient()
 	if !ok {
 		return false

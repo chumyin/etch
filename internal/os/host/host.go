@@ -6,8 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 // WindowHandle pairs an *etch.Window (as any) with its native driver.Window.
@@ -59,6 +60,7 @@ var (
 	HandleScheme          func(scheme string) bool
 	RefreshMenus          func()
 	MakeTrayAnchor        func(native func() (driver.Tray, bool)) any
+	MakeContent           func(attach func(*content.Conn)) any
 	SetWindowThumbBar     func(win any, buttons []driver.ThumbButton, onClick func(int)) error
 	WindowThumbButtons    func(win any) []driver.ThumbButton
 

@@ -3,7 +3,7 @@ package rt
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/d3d12"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"

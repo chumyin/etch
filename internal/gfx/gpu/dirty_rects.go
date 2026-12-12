@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // ResolveActiveDirtyRects expands sc.DirtyRects against sc.LayerOps (returning

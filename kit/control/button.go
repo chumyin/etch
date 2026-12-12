@@ -63,7 +63,7 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 			States:       states,
 			Actions:      input.ActionPress,
 			DescribedBy:  o.DescribedBy,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if o.Disabled {
 					return false
 				}
@@ -205,7 +205,7 @@ func ToggleButton(
 				States:       states,
 				Actions:      input.ActionPress,
 				DescribedBy:  o.DescribedBy,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if !o.Disabled && kind == input.AccessPress {
 						flip()
 						return true
@@ -284,7 +284,7 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 			Actions:      input.ActionPress,
 			Current:      o.Current,
 			DescribedBy:  o.DescribedBy,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if !o.Disabled && kind == input.AccessPress && onNavigate != nil {
 					onNavigate()
 					return true

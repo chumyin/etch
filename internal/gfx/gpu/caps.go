@@ -1,32 +1,5 @@
 package gpu
 
-import "fmt"
-
-// BackendKind identifies an L0.4 rendering backend implementation.
-type BackendKind uint8
-
-const (
-	BackendSoftware BackendKind = iota
-	BackendMetal
-	BackendVulkan
-	BackendD3D12
-)
-
-func (b BackendKind) String() string {
-	switch b {
-	case BackendSoftware:
-		return "software"
-	case BackendMetal:
-		return "metal"
-	case BackendVulkan:
-		return "vulkan"
-	case BackendD3D12:
-		return "d3d12"
-	default:
-		return fmt.Sprintf("backend(%d)", b)
-	}
-}
-
 const (
 	// DefaultMaxMemorylessDepth is the TBDR Tile-SRAM nesting budget (ADR-001/Exp D).
 	DefaultMaxMemorylessDepth    uint8  = 4

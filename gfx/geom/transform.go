@@ -75,3 +75,35 @@ func (t Transform2D) IsUnitTranslation() bool {
 		math.Abs(float64(t[2])) <= 1e-4 &&
 		math.Abs(float64(t[3]-1)) <= 1e-4
 }
+
+// TransformRect computes the tight axis-aligned bounding box of r under t.
+func (t Transform2D) TransformRect(r RectF) RectF {
+	if r.W <= 0 || r.H <= 0 {
+		return RectF{}
+	}
+	if t.IsAxisAligned() {
+		return RectF{
+			X: r.X*float64(t[0]) + float64(t[4]),
+			Y: r.Y*float64(t[3]) + float64(t[5]),
+			W: r.W * float64(t[0]),
+			H: r.H * float64(t[3]),
+		}
+	}
+	x0, y0 := r.X, r.Y
+	x1, y1 := r.X+r.W, r.Y+r.H
+	pts := [4][2]float64{
+		{float64(t[0])*x0 + float64(t[2])*y0 + float64(t[4]), float64(t[1])*x0 + float64(t[3])*y0 + float64(t[5])},
+		{float64(t[0])*x1 + float64(t[2])*y0 + float64(t[4]), float64(t[1])*x1 + float64(t[3])*y0 + float64(t[5])},
+		{float64(t[0])*x1 + float64(t[2])*y1 + float64(t[4]), float64(t[1])*x1 + float64(t[3])*y1 + float64(t[5])},
+		{float64(t[0])*x0 + float64(t[2])*y1 + float64(t[4]), float64(t[1])*x0 + float64(t[3])*y1 + float64(t[5])},
+	}
+	minX, maxX := pts[0][0], pts[0][0]
+	minY, maxY := pts[0][1], pts[0][1]
+	for i := 1; i < 4; i++ {
+		minX = min(minX, pts[i][0])
+		maxX = max(maxX, pts[i][0])
+		minY = min(minY, pts[i][1])
+		maxY = max(maxY, pts[i][1])
+	}
+	return RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+}

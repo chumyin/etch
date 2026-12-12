@@ -1,5 +1,5 @@
 // Package svg implements a pure-Go, zero-dependency SVG parser and compiler
-// targeting Etch's L0 vector pipeline (gfx/geom, gfx/scene, gfx/text).
+// targeting Etch's L0 vector pipeline (gfx/geom, gfx/text).
 package svg
 
 import (
@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 // PathOp identifies an SVG/vector path command.
@@ -39,7 +38,7 @@ const (
 )
 
 // Path stores compiled vector path commands, tight local bounds, and a 64-bit
-// geometric hash for O(1) scene.CurveTable interning.
+// geometric hash for O(1) curve-table interning.
 type Path struct {
 	Cmds   []PathCmd
 	Bounds geom.RectF
@@ -48,11 +47,6 @@ type Path struct {
 
 // Empty reports whether p contains no path commands.
 func (p Path) Empty() bool { return len(p.Cmds) == 0 }
-
-// BuildCurve feeds p's commands into b (without resetting b).
-func (p Path) BuildCurve(b *scene.CurveBuilder) {
-	FeedCurveBuilder(p.Cmds, b)
-}
 
 // WrapPath constructs an immutable Path with precomputed bounds and geometric hash.
 func WrapPath(cmds []PathCmd) Path {
@@ -63,27 +57,6 @@ func WrapPath(cmds []PathCmd) Path {
 		Cmds:   cmds,
 		Bounds: PathBounds(cmds),
 		Hash:   hashPathCmds(cmds),
-	}
-}
-
-// FeedCurveBuilder emits cmds into a scene.CurveBuilder.
-func FeedCurveBuilder(cmds []PathCmd, b *scene.CurveBuilder) {
-	if b == nil {
-		return
-	}
-	for _, c := range cmds {
-		switch c.Op {
-		case PathMove:
-			b.MoveTo(c.X0, c.Y0)
-		case PathLine:
-			b.LineTo(c.X0, c.Y0)
-		case PathQuad:
-			b.QuadTo(c.X0, c.Y0, c.X1, c.Y1)
-		case PathCubic:
-			b.CubicTo(c.X0, c.Y0, c.X1, c.Y1, c.X2, c.Y2)
-		case PathClose:
-			b.Close()
-		}
 	}
 }
 

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func TestResolveActiveDirtyRects(t *testing.T) {

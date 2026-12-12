@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
@@ -318,11 +318,11 @@ func TestOverlayInspectorHighlightVisibleAtOffsetWhereXGeWAndYGeH(t *testing.T) 
 	}
 	defer sr.Destroy()
 
-	appView := ui.NewHeadlessView(sr, 640, 480, 1, func(c *ui.Ctx) {
+	appView := uibridge.NewHeadlessView(sr, 640, 480, 1, func(c *ui.Ctx) {
 		ui.Box(c).W(ui.Px(640)).H(ui.Px(480)).Body(func() {
 			ui.Box(c).Float().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x336699)).TestID("far-target")
 		})
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
 	appView.RebuildFrame()

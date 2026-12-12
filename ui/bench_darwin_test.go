@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func medianF64(vals []float64) float64 {
@@ -37,7 +37,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	cellText := NewState("Cell-000")
 	themeDark := NewState(false)
 	var springVal *State[float32]
-	v := NewHeadlessView(r, W, H, 1, func(c *Ctx) {
+	v := newHeadlessView(r, W, H, 1, func(c *Ctx) {
 		dark := themeDark.Get(c)
 		bg := Hex(0x111827)
 		if !dark {
@@ -241,7 +241,7 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 	defer r.Destroy()
 
 	var panVal *State[float32]
-	v := NewHeadlessView(r, W, H, 1, func(c *Ctx) {
+	v := newHeadlessView(r, W, H, 1, func(c *Ctx) {
 		if panVal == nil {
 			panVal = UseState(c, float32(0))
 		}

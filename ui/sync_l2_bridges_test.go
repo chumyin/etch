@@ -8,7 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -79,7 +79,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 		imeClient    = &testSyncIMEClient{text: "hello"}
 	)
 	tx := ConstFloat(0)
-	v := NewHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
 		if imeRef == nil {
 			imeRef = UseRef(c)
 		}
@@ -159,7 +159,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 		Offer: transfer.Offer{Formats: []transfer.Format{transfer.Text}, Operations: transfer.Copy},
 		Data:  transfer.TextData("payload"),
 	}
-	out := v.DispatchEvent(input.SurfaceEvent{
+	out := v.dispatchEvent(input.SurfaceEvent{
 		Kind: input.DataDragOver,
 		X:    25, Y: 95,
 		Drag: drag,
@@ -173,7 +173,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 	if dropLocalX.Load() != 25 {
 		t.Fatalf("DataDragOver LocalX = %d, want 25", dropLocalX.Load())
 	}
-	outDrop := v.DispatchEvent(input.SurfaceEvent{
+	outDrop := v.dispatchEvent(input.SurfaceEvent{
 		Kind: input.DataDrop,
 		X:    25, Y: 95,
 		Drag: drag,
@@ -199,7 +199,7 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 		imeClient  = &testSyncIMEClient{text: "abc"}
 	)
 	ty := ConstFloat(50)
-	v := NewHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
 		if imeRef == nil {
 			imeRef = UseRef(c)
 		}
@@ -249,14 +249,14 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 	drag := &input.DataDragEvent{
 		Offer: transfer.Offer{Formats: []transfer.Format{transfer.Text}, Operations: transfer.Copy},
 	}
-	outMiss := v.DispatchEvent(input.SurfaceEvent{Kind: input.DataDragOver, X: 25, Y: 45, Drag: drag})
+	outMiss := v.dispatchEvent(input.SurfaceEvent{Kind: input.DataDragOver, X: 25, Y: 45, Drag: drag})
 	if outMiss != input.OutcomeIgnored || !drag.Resolved || drag.Operation != transfer.None {
 		t.Fatalf("expected miss at layout Y=45 under TranslateY(50), got out=%v resolved=%v op=%v", outMiss, drag.Resolved, drag.Operation)
 	}
 	drag2 := &input.DataDragEvent{
 		Offer: transfer.Offer{Formats: []transfer.Format{transfer.Text}, Operations: transfer.Copy},
 	}
-	outHit := v.DispatchEvent(input.SurfaceEvent{Kind: input.DataDragOver, X: 25, Y: 105, Drag: drag2})
+	outHit := v.dispatchEvent(input.SurfaceEvent{Kind: input.DataDragOver, X: 25, Y: 105, Drag: drag2})
 	if outHit != input.OutcomeHandled || !drag2.Resolved || drag2.Operation != transfer.Copy {
 		t.Fatalf("expected hit at transformed Y=105, got out=%v resolved=%v op=%v", outHit, drag2.Resolved, drag2.Operation)
 	}
@@ -272,7 +272,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 	var scrollEvents atomic.Int32
 	var boxRef *Ref
 	imeClient := &testSyncIMEClient{text: "hi"}
-	v := NewHeadlessView(sr, 320, 240, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 320, 240, 1, func(c *Ctx) {
 		if boxRef == nil {
 			boxRef = UseRef(c)
 		}
@@ -306,7 +306,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 	}
 
 	// Unfocused / no text input active: unhandled KeyZ returns OutcomeIgnored.
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}); out != input.OutcomeIgnored {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}); out != input.OutcomeIgnored {
 		t.Fatalf("unfocused unhandled KeyZ = %v, want OutcomeIgnored", out)
 	}
 
@@ -314,27 +314,27 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 	boxRef.Focus()
 	v.resolvePendingFocusAndScroll()
 	v.SyncTextInput()
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}); out != input.OutcomeTextInput {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}); out != input.OutcomeTextInput {
 		t.Fatalf("focused printable KeyZ = %v, want OutcomeTextInput", out)
 	}
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter}); out != input.OutcomeHandled {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter}); out != input.OutcomeHandled {
 		t.Fatalf("focused handled KeyReturn = %v, want OutcomeHandled", out)
 	}
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft}); out != input.OutcomeIgnored {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft}); out != input.OutcomeIgnored {
 		t.Fatalf("focused unhandled KeyLeft = %v, want OutcomeIgnored", out)
 	}
 
 	// SurfaceCommandEnabled returns exact L2 handled state.
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "copy"}); out != input.OutcomeHandled {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "copy"}); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceCommandEnabled(copy) = %v, want OutcomeHandled", out)
 	}
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "paste"}); out != input.OutcomeIgnored {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "paste"}); out != input.OutcomeIgnored {
 		t.Fatalf("SurfaceCommandEnabled(paste) = %v, want OutcomeIgnored", out)
 	}
 
 	// Custom L2 OnScroll must trigger Surface scroll gesture pacing + wake.
 	wakesBefore := wakes.Load()
-	outScroll := v.DispatchEvent(input.SurfaceEvent{
+	outScroll := v.dispatchEvent(input.SurfaceEvent{
 		Kind: input.PointerScroll, X: 50, Y: 50, DY: 12, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
 	})
 	if outScroll != input.OutcomeHandled || scrollEvents.Load() != 1 {
@@ -348,7 +348,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T) {
 	sr := &software.Renderer{}
 	txSt := NewState(float32(25))
-	v := NewHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
 		Box(c).Float().Pos(40, 50).Size(Px(100), Px(30)).
 			Border(Border{Width: 4, Position: BorderOutside, Color: Hex(0xffffff)}).
 			Shadow(Shadow{OffsetX: 2, OffsetY: 4, Blur: 10, Color: Hex(0x000000)}).

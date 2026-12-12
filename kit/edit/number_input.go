@@ -292,7 +292,7 @@ func NumberInput(
 				Step:         step,
 				DescribedBy:  o.DescribedBy,
 				ErrorMessage: errMsg,
-				OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 					if o.Disabled || o.ReadOnly {
 						return false
 					}
@@ -383,7 +383,7 @@ func NumberInput(
 						Label:   "Decrement",
 						States:  decStates,
 						Actions: input.ActionPress,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 							if canDecNow(currentVal()) && kind == input.AccessPress {
 								stepBy(-step)
 								return true
@@ -396,7 +396,7 @@ func NumberInput(
 						Label:   "Increment",
 						States:  incStates,
 						Actions: input.ActionPress,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 							if canIncNow(currentVal()) && kind == input.AccessPress {
 								stepBy(step)
 								return true

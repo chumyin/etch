@@ -9,14 +9,14 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestWaveC2A_MeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
 	outerW := NewState(float32(200))
 	var childID NodeID
 
-	v := NewHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
 		Row(c).Size(Px(outerW.Get(c)), Hug).Body(func() {
 			// Child has Flex(1) so Row runs intrinsic measureNodeIndep before layoutNodeAt arranges it.
 			h := Box(c).Size(Flex(1), Px(30)).Body(func() {
@@ -60,7 +60,7 @@ func TestWaveC2A_SparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T
 	mixA := NewState(float32(0))
 	mixB := NewState(float32(0))
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		_ = tick.Get(c)
 		Box(c).Size(Px(128), Px(128)).Body(func() {
 			Box(c).Ref(refA).Size(Px(10), Px(10))
@@ -200,7 +200,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	sc := NewScrollState()
 
 	var parentColID NodeID
-	v := NewHeadlessView(sr, 300, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 300, 300, 1, func(c *Ctx) {
 		p := prefix.Get(c)
 		cCol := Col(c).Size(Px(300), Px(300)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 			For(c, rows, func(r row) int { return r.id }, func(ic *Ctx, r row) {
@@ -247,7 +247,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		uni[i] = row{id: i + 1, h: 30}
 	}
 	scU := NewScrollState()
-	vU := NewHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
+	vU := newHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
 		Col(c).Size(Px(300), Px(200)).Scroll(ScrollOpts{State: scU, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
 				ForUniform(c, uni, 30, func(r row) int { return r.id }, func(ic *Ctx, r row) {
@@ -278,7 +278,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		itemBuilds[i].Add(1)
 		Box(ic).Size(Px(200), Px(40))
 	})
-	vVP := NewHeadlessView(sr, 200, 200, 1, func(c *Ctx) {
+	vVP := newHeadlessView(sr, 200, 200, 1, func(c *Ctx) {
 		Viewport(c, vpScroll, vpSrc, ViewportOpts{Overscan: 40})
 	}, ViewOptions{DisableTasks: true})
 	defer vVP.Detach()
@@ -299,7 +299,7 @@ func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	var headerID, portalID NodeID
 	var alignedChildID NodeID
 
-	v := NewHeadlessView(sr, 300, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 300, 300, 1, func(c *Ctx) {
 		Box(c).Size(Px(300), Px(300)).Body(func() {
 			Col(c).Size(Px(300), Px(300)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 				Col(c).Size(Px(300), Hug).Body(func() {
@@ -399,7 +399,7 @@ func TestWaveC2A_RelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
 	var colID NodeID
 	var txtID NodeID
 
-	v := NewHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
 		ch := Col(c).Size(Px(240), Px(200)).Align(AlignStart, AlignStretch).Body(func() {
 			Scope(c, func(sc *Ctx) {
 				th := TextState(sc, innerText)

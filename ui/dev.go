@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -157,8 +157,9 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	if prov := v.accessProviders[id]; prov != nil {
 		b, _ := v.nodeBoundsAndVisible(id)
 		for i, cnt := 0, prov.AccessChildCount(); i < cnt; i++ {
-			cn := prov.AccessChild(i)
-			cb := cn.Bounds
+			ch := prov.AccessChild(i)
+			cn := ch.Access
+			cb := ch.Bounds
 			cb.X += b.X
 			cb.Y += b.Y
 			*out = append(*out, DevNodeInfo{

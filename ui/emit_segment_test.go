@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
@@ -306,7 +306,7 @@ func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.AccessibilityOn})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.AccessibilityOn})
 	v.StepFrame(0, 0)
 
 	tr := surf.AccessTree()
@@ -322,7 +322,7 @@ func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 	if child == nil || child.x < 49.5 || child.x > 50.5 || child.y < 129.5 || child.y > 130.5 {
 		t.Fatalf("nested transform child access bounds = %+v, want (50, 130)", child)
 	}
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 55, Y: 135})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 55, Y: 135})
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if !hovered {
 		t.Fatal("expected hover on nested transform child with Interactive Bg and no base Bg")

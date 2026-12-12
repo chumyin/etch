@@ -5,7 +5,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/ui"
 )
 

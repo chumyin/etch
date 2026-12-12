@@ -672,7 +672,7 @@ func wireSliderThumb(h ui.Handle, cfg sliderThumbConfig) ui.Handle {
 			Max:          cfg.maxVal,
 			Now:          cfg.curVal,
 			Step:         cfg.step,
-			OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 				if cfg.disabled || cfg.readOnly {
 					return false
 				}

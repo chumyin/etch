@@ -58,7 +58,7 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 
 	// Open via Space on focused trigger
 	triggerRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !open.Peek() || contentBuilds == 0 {
 		t.Fatalf("open=%v contentBuilds=%d", open.Peek(), contentBuilds)
@@ -77,7 +77,7 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	}
 
 	// Collapse via AccessCollapse -> stays mounted during Exiting, then unmounts cleanly
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: trig.ID, Action: input.AccessCollapse})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: trig.ID, Action: input.AccessCollapse})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("AccessCollapse did not close Disclosure")
@@ -98,7 +98,7 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	}
 
 	// Re-open via AccessExpand
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: trig.ID, Action: input.AccessExpand})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: trig.ID, Action: input.AccessExpand})
 	tv.Settle(120)
 	if !open.Peek() || rootBuilds != 1 || !slices.Equal(changes, []bool{true, false, true}) {
 		t.Fatalf("open=%v rootBuilds=%d changes=%v", open.Peek(), rootBuilds, changes)
@@ -180,33 +180,33 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 
 	// Non-collapsible single mode: pressing Space on open "General" keeps it open
 	headerRefs[0].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openSingle.Peek(), []string{"General"}) {
 		t.Fatalf("non-collapsible openSingle = %v, want [General]", openSingle.Peek())
 	}
 
 	// ArrowDown -> Security(1), Space opens Security and closes General
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if !headerRefs[1].IsFocused() {
 		t.Fatal("ArrowDown did not focus Security header")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openSingle.Peek(), []string{"Security"}) {
 		t.Fatalf("openSingle = %v, want [Security]", openSingle.Peek())
 	}
 
 	// ArrowDown skips disabled Billing(2) -> Danger(3)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if !headerRefs[3].IsFocused() {
 		t.Fatal("ArrowDown did not skip disabled Billing header to Danger")
 	}
 
 	// Home -> General(0)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
 	if !headerRefs[0].IsFocused() {
 		t.Fatal("Home did not focus first header")
@@ -249,7 +249,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 
 	// Open Two while One stays open
 	headerRefs[1].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openMulti.Peek(), []string{"One", "Two"}) {
 		t.Fatalf("Multiple Accordion open = %v, want [One Two]", openMulti.Peek())
@@ -257,7 +257,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 
 	// Close One
 	headerRefs[0].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openMulti.Peek(), []string{"Two"}) {
 		t.Fatalf("Multiple Accordion after close = %v, want [Two]", openMulti.Peek())

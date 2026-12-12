@@ -10,14 +10,14 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	igpu "github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -203,8 +203,8 @@ func newView(surf *rt.Surface, root func(*Ctx), opts ViewOptions) *View {
 	return v
 }
 
-// NewHeadlessView constructs a View bound to a headless GPU/software renderer.
-func NewHeadlessView(r gpu.Renderer, w, h, scale float32, root func(*Ctx), opts ViewOptions) *View {
+// newHeadlessView constructs a View bound to a headless GPU/software renderer.
+func newHeadlessView(r igpu.Renderer, w, h, scale float32, root func(*Ctx), opts ViewOptions) *View {
 	return newView(rt.NewSurface(r, w, h, scale), root, opts)
 }
 
@@ -239,7 +239,7 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	if r := v.surf.Router(); r != nil {
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
 	}
-	v.surf.SetContentHooks(v.onAttach, v.onEnvChanged, v.DispatchEvent, v.Detach)
+	v.surf.SetContentHooks(v.onAttach, v.onEnvChanged, v.dispatchEvent, v.Detach)
 	v.surf.SetFitHook(v.fitContentFrame)
 	v.surf.SetChangedHook(v.onHostChanged)
 	v.surf.SetEventSink(v.onSurfaceEvent)
@@ -262,7 +262,15 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	v.attachDev()
 	return v, nil
 }
-func (v *View) Content() etch.Content { return v.surf }
+func (v *View) Content() etch.Content {
+	if v == nil || v.surf == nil {
+		return etch.Content{}
+	}
+	if ct, ok := v.surf.MakeContent().(etch.Content); ok {
+		return ct
+	}
+	return etch.Content{}
+}
 func (v *View) WindowFocused() bool   { return v != nil && v.windowFocused }
 func (c *Ctx) WindowFocused() bool    { return c != nil && c.v.WindowFocused() }
 func (v *View) advanceClock(now time.Duration) time.Duration {
@@ -521,7 +529,7 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 }
 
 // DispatchEvent handles host input.SurfaceEvents synchronously through L1 and L2.
-func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
+func (v *View) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
@@ -549,7 +557,7 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		if prev := v.lastFrameNS.Swap(now.Nanoseconds()); prev > 0 {
 			dt = min(max(now-time.Duration(prev), time.Millisecond), 33*time.Millisecond)
 		}
-		if _, err := v.StepFrame(dt, now); ev.Paced && errors.Is(err, gpu.ErrFrameSkipped) {
+		if _, err := v.StepFrame(dt, now); ev.Paced && errors.Is(err, igpu.ErrFrameSkipped) {
 			return input.OutcomeDeferred
 		}
 		return input.OutcomeHandled

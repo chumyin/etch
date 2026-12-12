@@ -55,7 +55,7 @@ func (tv *TestView) accessEnabled() bool {
 	return tv != nil && tv.Harness != nil && tv.Harness.surface != nil && tv.Harness.surface.AccessibilityOn()
 }
 
-func (tv *TestView) ensureAccessSynced() *input.AccessTree {
+func (tv *TestView) ensureAccessSynced() *AccessTree {
 	if tv == nil || tv.Harness == nil {
 		return nil
 	}
@@ -67,17 +67,17 @@ func (tv *TestView) ensureAccessSynced() *input.AccessTree {
 	return tree
 }
 
-func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]input.AccessNode, *input.AccessTree) {
+func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]AccessNode, *AccessTree) {
 	if tv == nil || tv.View == nil {
 		return nil, nil, nil
 	}
 	snap := tv.View.Dev().TreeSnapshot()
-	var axMap map[uint64]input.AccessNode
-	var tree *input.AccessTree
+	var axMap map[uint64]AccessNode
+	var tree *AccessTree
 	if tv.accessEnabled() && tv.Harness != nil {
 		tree, _ = tv.Harness.AccessTree()
 		if tree != nil {
-			axMap = make(map[uint64]input.AccessNode, len(tree.Nodes))
+			axMap = make(map[uint64]AccessNode, len(tree.Nodes))
 			for i := range tree.Nodes {
 				axMap[tree.Nodes[i].ID] = tree.Nodes[i]
 			}
@@ -86,7 +86,7 @@ func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]input.A
 	return snap, axMap, tree
 }
 
-func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
+func nodeFromAccess(an AccessNode, devInfo *ui.DevNodeInfo) Node {
 	bounds := an.Bounds
 	if devInfo != nil && devInfo.Bounds.W > 0 && devInfo.Bounds.H > 0 {
 		bounds = devInfo.Bounds
@@ -122,7 +122,7 @@ func (tv *TestView) FindByTestID(testID string) (Node, bool) {
 
 func (tv *TestView) QueryByTestID(testID string) (Node, bool) { return tv.FindByTestID(testID) }
 
-func (tv *TestView) filterNodes(matchDev func(ui.DevNodeInfo, *input.AccessNode) bool, matchAx func(input.AccessNode) bool) []Node {
+func (tv *TestView) filterNodes(matchDev func(ui.DevNodeInfo, *AccessNode) bool, matchAx func(AccessNode) bool) []Node {
 	snap, axMap, tree := tv.devSnapshotAndAccess()
 	var out []Node
 	seen := make(map[uint64]struct{}, len(snap))
@@ -163,8 +163,8 @@ func (tv *TestView) FindAllByTestID(testID string) []Node {
 		return nil
 	}
 	return tv.filterNodes(
-		func(d ui.DevNodeInfo, ax *input.AccessNode) bool { return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID) },
-		func(ax input.AccessNode) bool { return ax.TestID == testID },
+		func(d ui.DevNodeInfo, ax *AccessNode) bool { return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID) },
+		func(ax AccessNode) bool { return ax.TestID == testID },
 	)
 }
 
@@ -230,13 +230,13 @@ func (tv *TestView) FindAllByText(substr string) []Node {
 		return nil
 	}
 	return tv.filterNodes(
-		func(d ui.DevNodeInfo, ax *input.AccessNode) bool {
+		func(d ui.DevNodeInfo, ax *AccessNode) bool {
 			return strings.Contains(d.Text, substr) ||
 				strings.Contains(d.Label, substr) ||
 				strings.Contains(d.Value, substr) ||
 				(ax != nil && (strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)))
 		},
-		func(ax input.AccessNode) bool {
+		func(ax AccessNode) bool {
 			return strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)
 		},
 	)

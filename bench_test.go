@@ -233,7 +233,7 @@ func BenchmarkMainLoopPostWait(b *testing.B) {
 // windowHandler.SurfaceEvent at 60-120 Hz.
 func BenchmarkSurfaceFrameEvent(b *testing.B) {
 	ct := &benchFrameContent{}
-	w := NewWindow(WindowOptions{Hidden: true, Content: ct})
+	w := NewWindow(WindowOptions{Hidden: true, Content: Content{attach: ct.AttachContent}})
 	b.Cleanup(w.Destroy)
 	h := &windowHandler{w: w}
 	ev := driver.SurfaceEvent{Kind: driver.SurfaceFrame}

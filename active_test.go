@@ -41,7 +41,7 @@ func active(w *Window) bool { return onMainValue(func() bool { return w.active }
 // while it has the keyboard, and that its native UI hears the changes.
 func TestWindowActiveFollowsFocus(t *testing.T) {
 	content := &activeContent{}
-	a, fa := testWindow(t, WindowOptions{Content: content})
+	a, fa := testWindow(t, WindowOptions{Content: Content{attach: content.AttachContent}})
 	b, fb := testWindow(t, WindowOptions{})
 	if !active(a) || !active(b) || !content.conn.Env.Active {
 		t.Fatal("windows that never had the keyboard start inactive")

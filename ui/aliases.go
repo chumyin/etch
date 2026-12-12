@@ -1,19 +1,54 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/motion"
 )
 
 // Zero-cost type and preset aliases so everyday apps need only import ui.
 type (
-	TextStyle      = text.Style
-	TextAlign      = text.Align
-	SpringSpec     = motion.SpringSpec
-	TransitionSpec = motion.TransitionSpec
-	BlendMode      = scene.BlendMode
-	MaskMode       = scene.MaskMode
+	TextStyle         = text.Style
+	TextAlign         = text.Align
+	DecorationPattern = text.DecorationPattern
+	SpringSpec        = motion.SpringSpec
+	TransitionSpec    = motion.TransitionSpec
+)
+
+// BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
+type BlendMode uint8
+
+const (
+	BlendNormal BlendMode = iota
+	BlendMultiply
+	BlendScreen
+	BlendOverlay
+	BlendDarken
+	BlendLighten
+	BlendColorDodge
+	BlendColorBurn
+	BlendHardLight
+	BlendSoftLight
+	BlendDifference
+	BlendExclusion
+	BlendHue
+	BlendSaturation
+	BlendColor
+	BlendLuminosity
+	BlendPlus
+	BlendSrcIn
+	BlendDstIn
+	BlendSrcOut
+	BlendPlusLighter
+)
+
+// MaskMode selects how a referenced MaskLayer is sampled when compositing a masked layer pass.
+type MaskMode uint8
+
+const (
+	MaskNone MaskMode = iota
+	MaskAlpha
+	MaskLuminance
+	MaskInvertedAlpha
 )
 
 // BorderStyle selects how a box border stroke is rasterized.
@@ -34,32 +69,11 @@ const (
 )
 
 const (
-	BlendNormal      = scene.BlendNormal
-	BlendMultiply    = scene.BlendMultiply
-	BlendScreen      = scene.BlendScreen
-	BlendOverlay     = scene.BlendOverlay
-	BlendDarken      = scene.BlendDarken
-	BlendLighten     = scene.BlendLighten
-	BlendColorDodge  = scene.BlendColorDodge
-	BlendColorBurn   = scene.BlendColorBurn
-	BlendHardLight   = scene.BlendHardLight
-	BlendSoftLight   = scene.BlendSoftLight
-	BlendDifference  = scene.BlendDifference
-	BlendExclusion   = scene.BlendExclusion
-	BlendHue         = scene.BlendHue
-	BlendSaturation  = scene.BlendSaturation
-	BlendColor       = scene.BlendColor
-	BlendLuminosity  = scene.BlendLuminosity
-	BlendPlus        = scene.BlendPlus
-	BlendSrcIn       = scene.BlendSrcIn
-	BlendDstIn       = scene.BlendDstIn
-	BlendSrcOut      = scene.BlendSrcOut
-	BlendPlusLighter = scene.BlendPlusLighter
-
-	MaskNone          = scene.MaskNone
-	MaskAlpha         = scene.MaskAlpha
-	MaskLuminance     = scene.MaskLuminance
-	MaskInvertedAlpha = scene.MaskInvertedAlpha
+	DecoSolid  = text.DecoSolid
+	DecoDotted = text.DecoDotted
+	DecoDashed = text.DecoDashed
+	DecoWavy   = text.DecoWavy
+	DecoDouble = text.DecoDouble
 )
 
 var (

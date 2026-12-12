@@ -8,7 +8,7 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/ui"
 )
 

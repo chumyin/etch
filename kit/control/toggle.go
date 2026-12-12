@@ -116,7 +116,7 @@ func Checkbox(
 				Actions:      input.ActionPress,
 				DescribedBy:  o.DescribedBy,
 				ErrorMessage: errMsg,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if !o.Disabled && !o.ReadOnly && kind == input.AccessPress {
 						toggle()
 						return true
@@ -229,7 +229,7 @@ func Toggle(
 				Actions:      input.ActionPress,
 				DescribedBy:  o.DescribedBy,
 				ErrorMessage: errMsg,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if !o.Disabled && !o.ReadOnly && kind == input.AccessPress {
 						flip()
 						return true
@@ -458,7 +458,7 @@ func CheckboxGroup[T comparable](
 								Actions:  input.ActionPress,
 								PosInSet: idx + 1,
 								SetSize:  len(items),
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if !itemDis && !o.ReadOnly && kind == input.AccessPress {
 										toggle()
 										return true

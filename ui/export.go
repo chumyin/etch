@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
 )
 
@@ -18,12 +17,12 @@ func (h Handle) ExportLayer(id uint16, exportOnly bool) Handle {
 }
 
 // MaskLayer attaches a hardware alpha/luminance mask pass to this node's layer.
-func (h Handle) MaskLayer(mode scene.MaskMode) Handle {
+func (h Handle) MaskLayer(mode MaskMode) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
 	vis := h.c.v.vis(h.id)
-	vis.Mask, vis.Isolate = mode, vis.Isolate || mode != scene.MaskNone
+	vis.Mask, vis.Isolate = mode, vis.Isolate || mode != MaskNone
 	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

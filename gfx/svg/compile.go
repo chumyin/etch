@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
@@ -358,7 +357,7 @@ func (c *compiler) compileNestedSVG(n *xmlNode, vp geom.RectF, fontPx float64, o
 			childVP = vb
 		}
 	} else if x != 0 || y != 0 {
-		c.ops = append(c.ops, drawOp{kind: opPushTransform, mat: scene.TranslateTransform(float32(x), float32(y))})
+		c.ops = append(c.ops, drawOp{kind: opPushTransform, mat: geom.Translate(float32(x), float32(y))})
 		pushedMat = true
 	}
 
@@ -412,7 +411,7 @@ func (c *compiler) compileUse(n *xmlNode, vp geom.RectF, fontPx float64, parentO
 
 	pushedTrans := false
 	if x != 0 || y != 0 {
-		c.ops = append(c.ops, drawOp{kind: opPushTransform, mat: scene.TranslateTransform(float32(x), float32(y))})
+		c.ops = append(c.ops, drawOp{kind: opPushTransform, mat: geom.Translate(float32(x), float32(y))})
 		pushedTrans = true
 	}
 

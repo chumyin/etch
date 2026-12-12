@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 )
 
@@ -100,7 +99,7 @@ type Paint struct {
 	P1          [2]float32
 	InnerRadius float32
 	Radius      float32
-	Transform   scene.Transform2D
+	Transform   geom.Transform2D
 	Stops       []PaintStop
 	inlineStops [maxInlinePaintStops]PaintStop
 	numStops    uint8
@@ -157,42 +156,9 @@ func (p Paint) RadialCircle() (center [2]float32, innerR, outerR float32) {
 	return [2]float32{cx, cy}, p.InnerRadius * s, p.Radius * s
 }
 
-// ToBrushGPU converts a gradient Paint into a scene.BrushGPU and ItemFlags,
-// emitting opacity-scaled stops via emitStop.
-func (p Paint) ToBrushGPU(stopStart uint16, opacity float32, emitStop func(scene.GradientStopGPU)) (scene.BrushGPU, scene.ItemFlags, bool) {
-	n := p.StopCount()
-	if n == 0 || (p.Kind != PaintLinearGradient && p.Kind != PaintRadialGradient) {
-		return scene.BrushGPU{}, 0, false
-	}
-	scaleCol := func(c [4]float32) [4]float32 {
-		return [4]float32{c[0] * opacity, c[1] * opacity, c[2] * opacity, c[3] * opacity}
-	}
-	for i := range n {
-		st := p.StopAt(i)
-		emitStop(scene.GradientStopGPU{Color: scaleCol(st.Color), Offset: st.Offset})
-	}
-	c0, c1 := scaleCol(p.StopAt(0).Color), scaleCol(p.StopAt(n-1).Color)
-	flags := uint32(p.Spread)
-	if p.Interp == InterpLinearRGB {
-		flags |= scene.BrushFlagInterpLinear
-	}
-	bKind, gFl := scene.BrushLinearGradient, scene.FlagGradMultiStop
-	p0, p1 := p.LinearEndpoints()
-	if p.Kind == PaintRadialGradient {
-		bKind, gFl = scene.BrushRadialGradient, gFl|scene.FlagGradRadial
-		var r0, r1 float32
-		p0, r0, r1 = p.RadialCircle()
-		p1 = [2]float32{r0, r1}
-	}
-	return scene.BrushGPU{
-		Kind: bKind, Flags: scene.PackMultiStopBrushFlags(flags, stopStart, uint8(n)),
-		P0: p0, P1: p1, Color0: c0, Color1: c1, Stops: [2]float32{p.StopAt(0).Offset, p.StopAt(n - 1).Offset},
-	}, gFl, true
-}
-
 // EmitSink receives compiled L0 vector and text operations during Doc.Emit / Doc.EmitWith.
 type EmitSink interface {
-	PushTransform(m scene.Transform2D)
+	PushTransform(m geom.Transform2D)
 	PopTransform()
 	PushClipRect(rect geom.RectF, radii [4]float32)
 	PopClip()
@@ -255,7 +221,7 @@ type compiledPaint struct {
 	p1             [2]float32
 	innerR         float32
 	radius         float32
-	gradMat        scene.Transform2D
+	gradMat        geom.Transform2D
 	stops          []gradStop
 	staticStops    []PaintStop
 	hasCurrentStop bool
@@ -271,7 +237,7 @@ const (
 
 type drawOp struct {
 	kind       opKind
-	mat        scene.Transform2D
+	mat        geom.Transform2D
 	rect       geom.RectF
 	radii      [4]float32
 	opacity    float32

@@ -5,8 +5,8 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func (r *Renderer) executePlan(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources, scale float32, stats *gpu.FrameStats) {

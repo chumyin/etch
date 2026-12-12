@@ -70,7 +70,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	}
 
 	// Hover the toast at bottom-right (320-10-180=130..310, 240-10-40=190..230) -> pauses countdown!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 210})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 200, Y: 210})
 	for range 12 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
@@ -79,7 +79,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	}
 
 	// Unhover -> timer resumes and dismisses toast, then exit Presence settles cleanly.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20})
 	for range 16 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
@@ -161,8 +161,8 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	}
 
 	// Focus the second toast ("Uploading") via Tab twice -> PauseOnFocus prevents expiration!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	for range 10 {
 		tv.StepFrame(16 * time.Millisecond)
 	}

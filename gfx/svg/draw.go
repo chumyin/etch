@@ -2,14 +2,13 @@ package svg
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 // FitTransform computes the 2D affine matrix that fits d's viewBox into bounds
 // according to opts.Fit and opts.AlignX/AlignY.
-func (d *Doc) FitTransform(bounds geom.RectF, opts DrawOptions) scene.Transform2D {
+func (d *Doc) FitTransform(bounds geom.RectF, opts DrawOptions) geom.Transform2D {
 	if d == nil {
-		return scene.IdentityTransform()
+		return geom.Identity()
 	}
 	return fitTransform(d.viewBox, float64(d.w), float64(d.h), d.align, d.meetOrSlice, bounds, opts)
 }
@@ -31,9 +30,9 @@ func (d *Doc) Emit(sink EmitSink, bounds geom.RectF, opts DrawOptions) {
 	}
 }
 
-func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlice, bounds geom.RectF, o DrawOptions) scene.Transform2D {
+func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlice, bounds geom.RectF, o DrawOptions) geom.Transform2D {
 	if vb.W <= 0 || vb.H <= 0 || bounds.W <= 0 || bounds.H <= 0 {
-		return scene.IdentityTransform()
+		return geom.Identity()
 	}
 
 	switch o.Fit {
@@ -52,7 +51,7 @@ func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlic
 		}
 		ox := float32(bounds.X) + (float32(bounds.W)-float32(vb.W)*scale)*ax - float32(vb.X)*scale
 		oy := float32(bounds.Y) + (float32(bounds.H)-float32(vb.H)*scale)*ay - float32(vb.Y)*scale
-		return scene.Transform2D{scale, 0, 0, scale, ox, oy}
+		return geom.Transform2D{scale, 0, 0, scale, ox, oy}
 	case FitNone:
 		if natW <= 0 {
 			natW = vb.W
@@ -67,7 +66,7 @@ func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlic
 		}
 		ox := float32(bounds.X) + (float32(bounds.W)-float32(vb.W)*scale)*ax - float32(vb.X)*scale
 		oy := float32(bounds.Y) + (float32(bounds.H)-float32(vb.H)*scale)*ay - float32(vb.Y)*scale
-		return scene.Transform2D{scale, 0, 0, scale, ox, oy}
+		return geom.Transform2D{scale, 0, 0, scale, ox, oy}
 	case FitScaleDown:
 		if align == AlignNone {
 			return ViewBoxTransform(vb, bounds, AlignNone, AspectMeet)
@@ -85,7 +84,7 @@ func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlic
 		}
 		ox := float32(bounds.X) + (float32(bounds.W)-float32(vb.W)*scale)*ax - float32(vb.X)*scale
 		oy := float32(bounds.Y) + (float32(bounds.H)-float32(vb.H)*scale)*ay - float32(vb.Y)*scale
-		return scene.Transform2D{scale, 0, 0, scale, ox, oy}
+		return geom.Transform2D{scale, 0, 0, scale, ox, oy}
 	default:
 		if o.HasAlign && align != AlignNone {
 			sx := float32(bounds.W / vb.W)
@@ -96,7 +95,7 @@ func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlic
 			}
 			ox := float32(bounds.X) + (float32(bounds.W)-float32(vb.W)*scale)*o.AlignX - float32(vb.X)*scale
 			oy := float32(bounds.Y) + (float32(bounds.H)-float32(vb.H)*scale)*o.AlignY - float32(vb.Y)*scale
-			return scene.Transform2D{scale, 0, 0, scale, ox, oy}
+			return geom.Transform2D{scale, 0, 0, scale, ox, oy}
 		}
 		return ViewBoxTransform(vb, bounds, align, mos)
 	}
@@ -104,7 +103,7 @@ func fitTransform(vb geom.RectF, natW, natH float64, align Align, mos MeetOrSlic
 
 // EmitWith emits the compiled SVG using explicit root transform m onto sink
 // with zero heap allocations on standard paths and gradients.
-func (d *Doc) EmitWith(sink EmitSink, m scene.Transform2D, opts DrawOptions) {
+func (d *Doc) EmitWith(sink EmitSink, m geom.Transform2D, opts DrawOptions) {
 	if d == nil || sink == nil {
 		return
 	}
@@ -121,7 +120,7 @@ func (d *Doc) EmitWith(sink EmitSink, m scene.Transform2D, opts DrawOptions) {
 		curCol = [4]float32{0, 0, 0, 1}
 	}
 
-	curMat := scene.IdentityTransform()
+	curMat := geom.Identity()
 	pushedRoot := false
 	if !isIdentityTransform(m) {
 		sink.PushTransform(m)
@@ -129,18 +128,18 @@ func (d *Doc) EmitWith(sink EmitSink, m scene.Transform2D, opts DrawOptions) {
 		pushedRoot = true
 	}
 
-	var xfStack [16]scene.Transform2D
+	var xfStack [16]geom.Transform2D
 	xfDepth := 0
-	var xfOverflow []scene.Transform2D
+	var xfOverflow []geom.Transform2D
 
-	pushXF := func(mat scene.Transform2D) {
+	pushXF := func(mat geom.Transform2D) {
 		if xfDepth < len(xfStack) {
 			xfStack[xfDepth] = curMat
 		} else {
 			xfOverflow = append(xfOverflow, curMat)
 		}
 		xfDepth++
-		curMat = scene.MulTransform(curMat, mat)
+		curMat = curMat.Mul(mat)
 		sink.PushTransform(mat)
 	}
 	popXF := func() {
@@ -283,7 +282,7 @@ func (d *Doc) emitFillOp(sink EmitSink, op *drawOp, curCol [4]float32, o DrawOpt
 	}
 }
 
-func (d *Doc) emitStrokeOp(sink EmitSink, op *drawOp, curMat scene.Transform2D, curCol [4]float32, o DrawOptions) {
+func (d *Doc) emitStrokeOp(sink EmitSink, op *drawOp, curMat geom.Transform2D, curCol [4]float32, o DrawOptions) {
 	st := op.stroke
 	if op.nonScaling {
 		sc := transformScale(curMat)

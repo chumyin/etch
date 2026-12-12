@@ -70,7 +70,7 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	}
 
 	tree := tv.AccessTree()
-	var inpAX *input.AccessNode
+	var inpAX *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].ID == inp.ID {
 			inpAX = &tree.Nodes[i]

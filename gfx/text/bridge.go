@@ -1,0 +1,85 @@
+package text
+
+import (
+	"sync"
+
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/textbridge"
+)
+
+func init() {
+	textbridge.Atlases = func(sys any) (mask, shape, color *atlas.PagedAtlas, locker sync.Locker) {
+		s, _ := sys.(*System)
+		if s == nil {
+			return nil, nil, nil, nil
+		}
+		var l sync.Locker
+		if s.pool != nil {
+			l = s.pool.RLocker()
+		}
+		return s.maskAtlas, s.shapeAtlas, s.colorAtlas, l
+	}
+	textbridge.Lock = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.lock()
+		}
+	}
+	textbridge.Unlock = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.unlock()
+		}
+	}
+	textbridge.ShadeOf = func(r, g, b uint8) uint8 {
+		return uint8(ShadeOf(r, g, b))
+	}
+	textbridge.GlyphRetainedLocked = func(sys any, font any, id uint32, scale float32, shade uint8, opaque bool) textbridge.GlyphRaster {
+		s, _ := sys.(*System)
+		f, _ := font.(*Font)
+		if s == nil || f == nil {
+			return textbridge.GlyphRaster{}
+		}
+		img := s.glyphRetainedBatchLocked(f, id, scale, Shade(shade), opaque)
+		if !img.OK || img.W == 0 || img.H == 0 {
+			return textbridge.GlyphRaster{}
+		}
+		ak := img.atlasKind()
+		pa := s.maskAtlas
+		if ak == scene.AtlasColor {
+			pa = s.colorAtlas
+		} else if ak == scene.AtlasShape {
+			pa = s.shapeAtlas
+		}
+		pw, ph := float32(1), float32(1)
+		if pa != nil {
+			if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
+				pw, ph = float32(pg.W), float32(pg.H)
+			}
+		}
+		return textbridge.GlyphRaster{
+			X: img.X, Y: img.Y, W: img.W, H: img.H,
+			PageW: pw, PageH: ph,
+			Left: img.Left, Top: img.Top,
+			Page: img.Page, AtlasKind: ak,
+			Colored: img.Colored, OK: true,
+		}
+	}
+	textbridge.NewSystemWithPool = func(maxMaskPages, maxPageSize int) any {
+		return newWithOptions(atlasPoolOptions{MaxMaskPages: maxMaskPages, MaxPageSize: maxPageSize})
+	}
+	textbridge.BeginPoolFrame = func(sys any) {
+		if s, _ := sys.(*System); s != nil && s.pool != nil {
+			s.pool.BeginFrame()
+		}
+	}
+	textbridge.EndPoolFrame = func(sys any) {
+		if s, _ := sys.(*System); s != nil && s.pool != nil {
+			s.pool.EndFrame()
+		}
+	}
+	textbridge.ResetUnpinnedMask = func(sys any) {
+		if s, _ := sys.(*System); s != nil && s.pool != nil && s.pool.Mask != nil {
+			s.pool.Mask.ResetUnpinnedPage()
+		}
+	}
+}

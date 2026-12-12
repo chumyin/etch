@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/internal/uibridge"
@@ -81,48 +81,48 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	}
 
 	// Hover & drag vertical thumb at x=195, y=20 down by 80 DIPs (half of travel=160 -> offset=400).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 195, Y: 20})
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastVBar.Hovered {
 		t.Fatal("expected ScrollbarParts.Hovered=true when pointer over thumb")
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 20, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 195, Y: 20, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastVBar.Dragging {
 		t.Fatal("expected ScrollbarParts.Dragging=true during thumb drag")
 	}
 
 	// Move pointer outside track horizontally (x=50) while captured to verify pointer capture.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 50, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy := scroll.Offset()
 	assertNear32(t, "scroll Y after +80px thumb drag", sy, 400, 1.0)
 
 	// Drag past bottom -> clamped to 800.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 250})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 50, Y: 250})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy = scroll.Offset()
 	assertNear32(t, "scroll Y clamped at max", sy, 800, 1.0)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 250})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 50, Y: 250})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastVBar.Dragging {
 		t.Fatal("expected ScrollbarParts.Dragging=false after PointerUp")
 	}
 
 	// Track click near top (y=20, above thumb which is now at y=160..200) jumps back to 0.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 20, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 195, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 195, Y: 20, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 195, Y: 20})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy = scroll.Offset()
 	assertNear32(t, "scroll Y after top track click jump", sy, 0, 1.0)
 
 	// Track click at middle (y=100) jumps near 400.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 100})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 100, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 195, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 195, Y: 100, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 195, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy = scroll.Offset()
 	assertNear32(t, "scroll Y after center track click jump", sy, 400, 1.0)
@@ -130,13 +130,13 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	// Wheel scroll inside viewport updates scroll offset without rebuilding root or content.
 	prevRoot := rootBuilds
 	prevContent := contentBuilds
-	tv.SendEvent(input.SurfaceEvent{
-		Kind: input.PointerMove,
+	tv.SendEvent(uitest.Event{
+		Kind: uitest.PointerMove,
 		X:    100,
 		Y:    100,
 	})
-	tv.SendEvent(input.SurfaceEvent{
-		Kind:        input.PointerScroll,
+	tv.SendEvent(uitest.Event{
+		Kind:        uitest.PointerScroll,
 		X:           100,
 		Y:           100,
 		DY:          80,
@@ -236,15 +236,15 @@ func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 	assertNear32(t, "H MaxOffset", lastHBar.MaxOffset, 400, 0.5)
 
 	// Drag horizontal thumb at (20, 195) right by half travel (~63.33px) -> scroll X ~ 200.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 195})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 195, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 195})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 195, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 83.33, Y: 195})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 83.33, Y: 195})
 	tv.StepFrame(16 * time.Millisecond)
 	sx, sy := scroll.Offset()
 	assertNear32(t, "horizontal drag scroll X", sx, 200, 2.0)
 	assertNear32(t, "vertical scroll Y unchanged", sy, 0, 0.5)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 83.33, Y: 195})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 83.33, Y: 195})
 	tv.StepFrame(16 * time.Millisecond)
 }
 
@@ -277,33 +277,33 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 	tv.StepFrame(0)
 
 	// In RTL, clicking the right edge (x=195, y=10) does NOT hit the vertical bar (it is on the left).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 10, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 195, Y: 10, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 80})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 195, Y: 80})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 80})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 195, Y: 80})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy := scroll.Offset()
 	assertNear32(t, "right edge does not scroll in RTL", sy, 0, 0.5)
 
 	// Drag vertical thumb on the LEFT edge (x=5, y=20) down by half travel (~63.33px) -> scroll Y ~ 200.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 5, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 5, Y: 20, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 5, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 5, Y: 20, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 5, Y: 83.33})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 5, Y: 83.33})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 5, Y: 83.33})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 5, Y: 83.33})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy = scroll.Offset()
 	assertNear32(t, "left vertical bar scrolls Y in RTL", sy, 200, 2.5)
 
 	// Horizontal track starts at x=10 in RTL (leaving [0,10) corner gap). Drag from x=30 right by 63.33 -> scroll X ~ 200.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 195})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 195, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 30, Y: 195})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 30, Y: 195, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 93.33, Y: 195})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 93.33, Y: 195})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 93.33, Y: 195})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 93.33, Y: 195})
 	tv.StepFrame(16 * time.Millisecond)
 	sx, _ := scroll.Offset()
 	assertNear32(t, "horizontal bar right of left corner gap scrolls X in RTL", sx, 200, 2.5)
@@ -369,13 +369,13 @@ func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T
 		t.Fatal("caller-appended scrollbar child missing")
 	}
 	// The thumb must still be draggable: drag +80px along the 160px travel -> offset 400.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 20, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 195, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 195, Y: 20, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 195, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy := scroll.Offset()
 	assertNear32(t, "scroll Y after thumb drag through Track.Body", sy, 400, 1.0)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 195, Y: 100})
 }
 
 func hasRectWithColor(tv *uitest.TestView, col ui.Color) (scene.Item, bool) {
@@ -447,7 +447,7 @@ func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
 	assertNear32(t, "resting thumb thickness", it.Geom[2], 4, 0.5)
 
 	// Hovering scrollbar track switches to HoverColor & HoverThickness=8.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 194, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 194, Y: 20})
 	tv.StepFrame(16 * time.Millisecond)
 	it, ok = hasRectWithColor(tv, hoverCol)
 	if !ok {
@@ -456,14 +456,14 @@ func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
 	assertNear32(t, "hovered thumb thickness", it.Geom[2], 8, 0.5)
 
 	// Dragging built-in thumb scrolls and invokes ScrollOpts.OnOffset passthrough.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 194, Y: 20, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 194, Y: 80})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 194, Y: 20, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 194, Y: 80})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy := scroll.Offset()
 	if sy <= 0 || onOffsetCalls == 0 {
 		t.Fatalf("expected built-in thumb drag scroll > 0 and OnOffset calls > 0, got sy=%.2f calls=%d", sy, onOffsetCalls)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 194, Y: 80})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 194, Y: 80})
 }
 
 func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
@@ -507,9 +507,9 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 	}
 
 	// Wheel scroll wakes scrollbar active=true.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 80})
-	tv.SendEvent(input.SurfaceEvent{
-		Kind:        input.PointerScroll,
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 80, Y: 80})
+	tv.SendEvent(uitest.Event{
+		Kind:        uitest.PointerScroll,
 		X:           80,
 		Y:           80,
 		DY:          60,

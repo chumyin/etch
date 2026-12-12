@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
 )
@@ -331,7 +331,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			initOpacity = 1
 		}
 		op := scene.LayerOp{
-			Kind: scene.LayerOpPush, Blend: vis.Blend,
+			Kind: scene.LayerOpPush, Blend: scene.BlendMode(vis.Blend),
 			EffectPad: uint16(math.Ceil(float64(effBlur * 2))), Opacity: initOpacity, BlurRadius: effBlur, ColorFilter: effCF, Bounds: layerBounds,
 		}
 		v.enc.PushLayer(op)
@@ -353,7 +353,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if pushedMaskLayer {
 		layerBounds, curXF := projectLayerBounds()
-		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: vis.Mask, Opacity: 1, Bounds: layerBounds})
+		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskMode(vis.Mask), Opacity: 1, Bounds: layerBounds})
 		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 && rect.W > 0 && rect.H > 0 {
 			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
 		}

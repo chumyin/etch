@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {

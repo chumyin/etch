@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -206,7 +206,7 @@ func (o *OffscreenView) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome 
 	if o == nil || o.v == nil {
 		return input.OutcomeIgnored
 	}
-	out := o.v.DispatchEvent(ev)
+	out := uibridge.DispatchEvent(o.v, ev)
 	o.syncCursorAfterEvent(ev)
 	return out
 }
@@ -253,7 +253,7 @@ func (o *OffscreenView) SetAccessibility(enabled bool) {
 	if enabled {
 		kind = input.AccessibilityOn
 	}
-	o.v.DispatchEvent(input.SurfaceEvent{Kind: kind})
+	uibridge.DispatchEvent(o.v, input.SurfaceEvent{Kind: kind})
 }
 
 func (o *OffscreenView) Cursor() input.Cursor {

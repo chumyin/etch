@@ -725,7 +725,7 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 		LineBoxes:    cfg.lineBoxes,
 		DescribedBy:  cfg.describedBy,
 		ErrorMessage: cfg.errorMessage,
-		OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+		OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 			if cfg.disabled {
 				return false
 			}

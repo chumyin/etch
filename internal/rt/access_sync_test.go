@@ -5,7 +5,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
-	sysinput "github.com/ekesti/etch/sys/input"
+	sysinput "github.com/ekesti/etch/internal/os/input"
 )
 
 type captureDeltaSurface struct {

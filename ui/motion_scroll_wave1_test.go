@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
@@ -246,7 +246,7 @@ func TestLayoutTransitionIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
 
 func TestScaleDefaultsToCenterOrigin(t *testing.T) {
 	dynScale := NewState(float32(0.5))
-	v := NewHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
 		Box(c).Size(Px(400), Px(200)).Body(func() {
 			Box(c).Float().Pos(200, 100).Size(Px(40), Px(20)).Scale(0.5).Bg(Hex(0x112233))
 			Box(c).Float().Pos(300, 100).Size(Px(40), Px(20)).BindScale(StateFloat(c, dynScale)).Bg(Hex(0x223344))

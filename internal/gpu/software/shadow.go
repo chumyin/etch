@@ -3,7 +3,7 @@ package software
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func evalShadowGauss(dist, blur, pxScale float32) float32 {

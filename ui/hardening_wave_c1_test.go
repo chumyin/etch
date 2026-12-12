@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -25,7 +25,7 @@ func TestWaveC1_UnifiedClockAndTimerHeap(t *testing.T) {
 	everyCount := 0
 	baseGoroutines := runtime.NumGoroutine()
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		After(c, true, 50*time.Millisecond, func() { afterCount++ })
 		Every(c, true, 100*time.Millisecond, func() { everyCount++ })
 		Box(c).Size(Px(32), Px(32))
@@ -72,7 +72,7 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	var lastAnim float32
 	var ctxRef *Ctx
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		ctxRef = c
 		builds.Add(1)
 		lastAnim = AnimateFloat(c, target.Get(c), SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
@@ -126,7 +126,7 @@ func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
 	}
 	st := NewState(cmpPair{A: 1, B: "x"})
 	var builds atomic.Int32
-	v0 := NewHeadlessView(nil, 64, 64, 1, func(c *Ctx) {
+	v0 := newHeadlessView(nil, 64, 64, 1, func(c *Ctx) {
 		builds.Add(1)
 		_ = st.Get(c)
 		Box(c).Size(Px(16), Px(16))
@@ -154,7 +154,7 @@ func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
 	usePlain := NewState(false)
 	dynTxt := NewState("one")
 	dynCol := NewState(RGBA(1, 0, 0, 1))
-	v := NewHeadlessView(sr, 128, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 64, 1, func(c *Ctx) {
 		col := StateColor(c, dynCol)
 		if usePlain.Get(c) {
 			Box(c).Size(Px(128), Px(64)).Bg(RGBA(0, 1, 0, 1)).Body(func() {
@@ -203,7 +203,7 @@ func TestWaveC1_SelectableSurvivesRebuild(t *testing.T) {
 
 	tick := NewState(0)
 	var txtNode NodeID
-	v := NewHeadlessView(sr, 200, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 200, 64, 1, func(c *Ctx) {
 		_ = tick.Get(c)
 		h := Text(c, "hello selectable world").Size(Px(180), Px(32)).Selectable()
 		txtNode = h.id
@@ -225,7 +225,7 @@ func TestWaveC1_ContextDeepCleanIntermediateScope(t *testing.T) {
 	var leafValue string
 	var leafBuilds, midBuilds atomic.Int32
 
-	v := NewHeadlessView(nil, 64, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 64, 64, 1, func(c *Ctx) {
 		Provide(c, themeKey, theme.Get(c), func() {
 			Scope(c, func(c *Ctx) {
 				midBuilds.Add(1)
@@ -260,7 +260,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	show := NewState(false)
 	var btnNode NodeID
 	var clicks atomic.Int32
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		Box(c).Size(Px(128), Px(128)).Body(func() {
 			Presence(c, show.Get(c), PresenceSpec{
 				Enter: SpringSpec{Stiffness: 500, Damping: 40, Mass: 1},
@@ -301,8 +301,8 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	if v.isNodeFocusable(btnNode) {
 		t.Fatal("expected exiting Presence child to not be focusable")
 	}
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10, Button: 0})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10, Button: 0})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10, Button: 0})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10, Button: 0})
 	if clicks.Load() != 0 {
 		t.Fatalf("expected clicks blocked on exiting Presence subtree, got %d", clicks.Load())
 	}
@@ -344,7 +344,7 @@ func TestWaveC1_MotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 	var chA, chB rt.ChannelID
 	var settled atomic.Int32
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		f1 := Spring(c, tgt.Get(c), SpringSpec{Stiffness: float64(stiff.Get(c)), Damping: 30, Mass: 1})
 		chA, _, _ = vresolveFloatForTest(c, f1)
 		_ = keyed
@@ -395,7 +395,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	var onOffCalls int
 	var lastOffY float32
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		if hasScroll.Get(c) {
 			Col(c).Size(Px(100), Px(100)).Scroll(ScrollOpts{
 				State: sc,
@@ -441,7 +441,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	// Test uncontrolled scroll container channel release when HasScroll turns off.
 	unctl := NewState(true)
 	var unctlID NodeID
-	v2 := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v2 := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		h := Box(c).Size(Px(100), Px(100))
 		unctlID = h.id
 		if unctl.Get(c) {
@@ -475,7 +475,7 @@ func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	var dropLX, dropLY float32
 	var gotDrop atomic.Bool
 
-	v := NewHeadlessView(sr, 200, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 200, 200, 1, func(c *Ctx) {
 		b := Box(c).Size(Px(100), Px(100)).Translate(40, 30).
 			DragSource(DragSource{
 				Threshold: 2,
@@ -506,9 +506,9 @@ func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	}
 
 	// Dispatch drag start + drop without relying on global syncDragPtr.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 40, Button: 0, Buttons: 1})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 65, Y: 55, Buttons: 1})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 65, Y: 55, Button: 0})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 40, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 65, Y: 55, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 65, Y: 55, Button: 0})
 	if !gotDrop.Load() || dropLX != 25 || dropLY != 25 {
 		t.Fatalf("expected drop hit at local (25,25), gotDrop=%v local=(%v,%v)", gotDrop.Load(), dropLX, dropLY)
 	}
@@ -523,7 +523,7 @@ func TestWaveC1_SparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 	var anchorUnmounts atomic.Int32
 	var imgLoaded atomic.Bool
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		Col(c).Size(Px(128), Px(128)).Body(func() {
 			Box(c).Size(Px(40), Px(40)).Anchor(func(a *NodeAnchor) {
 				a.OnUnmount = func() { anchorUnmounts.Add(1) }
@@ -537,7 +537,7 @@ func TestWaveC1_SparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 				return img, nil
 			})
 			_ = res
-			if r := c.Resources().Images; r != nil && !imgLoaded.Load() {
+			if r := c.v.surf.Resources().Images; r != nil && !imgLoaded.Load() {
 				imgLoaded.Store(true)
 			}
 
@@ -567,7 +567,7 @@ func TestWaveC1_SparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 	}
 
 	// Move pointer into hovered box (populates both hoverChain and via StepFrame layoutHoverChain), then unmount it.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 55})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 55})
 	v.markEmitDirty()
 	_, _ = v.StepFrame(16*time.Millisecond, 24*time.Millisecond)
 	showHover.Set(false)

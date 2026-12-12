@@ -156,10 +156,10 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 	baseC1Cells := c1CellBuilds
 
 	// Drag column 0's resize handle (x=97, y=12) right by +40px.
-	tvTbl.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 97, Y: 12, Button: 0, Clicks: 1})
-	tvTbl.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 137, Y: 12})
+	tvTbl.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 97, Y: 12, Button: 0, Clicks: 1})
+	tvTbl.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 137, Y: 12})
 	tvTbl.StepFrame(16 * time.Millisecond)
-	tvTbl.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 137, Y: 12, Button: 0})
+	tvTbl.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 137, Y: 12, Button: 0})
 	tvTbl.StepFrame(16 * time.Millisecond)
 
 	if c0HdrBuilds == baseC0Hdr {

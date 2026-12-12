@@ -34,7 +34,7 @@ func BenchmarkControlButtonHoverZeroAlloc(b *testing.B) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	ev := input.SurfaceEvent{Kind: input.PointerMove, Y: 15}
+	ev := uitest.Event{Kind: uitest.PointerMove, Y: 15}
 	// Warm up cursor/hover state before checking allocations.
 	for i := range 4 {
 		ev.X = float64((i%10)*60 + 20)
@@ -82,9 +82,9 @@ func BenchmarkControlToggleClick(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 11})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 11, Clicks: 1})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 11})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 11})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 11, Clicks: 1})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 11})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }
@@ -115,9 +115,9 @@ func BenchmarkControlSegmentedSwitch(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		x := float64((i%4)*60 + 30)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 14})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: 14, Clicks: 1})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: 14})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: 14})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: 14, Clicks: 1})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: 14})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }
@@ -155,9 +155,9 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		x := float64((i%len(tabs))*80 + 40)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 16})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: 16, Clicks: 1})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: 16})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: 16})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: 16, Clicks: 1})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: 16})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }
@@ -260,17 +260,17 @@ func BenchmarkPaneSplitPaneDrag(b *testing.B) {
 	tv.StepFrame(0)
 
 	startX := 400.0
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: startX, Y: 200})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: startX, Y: 200, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: startX, Y: 200})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: startX, Y: 200, Button: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		x := 250.0 + float64((i%10)*30)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 200})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: 200})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 	b.StopTimer()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 400, Y: 200, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 400, Y: 200, Button: 0})
 }

@@ -195,3 +195,50 @@ func TestTextureRegistryFenceGatedRetirement(t *testing.T) {
 		t.Fatalf("expected gen 2 released at fence 9, rel2=%d", rel2.Load())
 	}
 }
+
+func TestTextureRegistryRejectsStaleGenHandle(t *testing.T) {
+	t.Parallel()
+	r := NewTextureRegistry()
+	defer r.Close()
+
+	h1, ok := r.Register(ExternalTextureDesc{
+		Kind: ExternalHandleSoftwareBuffer, Width: 16, Height: 16, Format: TexFormatRGBA8Premul,
+	})
+	if !ok || !h1.Valid() {
+		t.Fatal("Register failed")
+	}
+	h2, ok := r.Update(h1, ExternalTextureDesc{
+		Kind: ExternalHandleSoftwareBuffer, Width: 32, Height: 32, Format: TexFormatRGBA8Premul,
+	})
+	if !ok || h2.Gen == h1.Gen {
+		t.Fatalf("Update failed: h1=%+v h2=%+v ok=%v", h1, h2, ok)
+	}
+
+	// Stale Update must be rejected and invoke incoming OnRelease immediately.
+	var staleRel int
+	if _, ok := r.Update(h1, ExternalTextureDesc{
+		Kind: ExternalHandleSoftwareBuffer, Width: 64, Height: 64, Format: TexFormatRGBA8Premul,
+		OnRelease: func() { staleRel++ },
+	}); ok {
+		t.Fatal("expected Update with stale TextureHandle to fail")
+	}
+	if staleRel != 1 {
+		t.Fatalf("staleRel = %d, want 1", staleRel)
+	}
+	if entry, ok := r.Get(h2.ID); !ok || entry.Desc.Width != 32 || entry.Gen != h2.Gen {
+		t.Fatalf("live texture slot corrupted after stale Update: %+v ok=%v", entry, ok)
+	}
+
+	// Stale DeleteHandle must be rejected and leave live slot intact.
+	if r.DeleteHandle(h1) {
+		t.Fatal("expected DeleteHandle with stale TextureHandle to fail")
+	}
+	if r.Len() != 1 {
+		t.Fatalf("Len = %d, want 1 after rejected stale DeleteHandle", r.Len())
+	}
+
+	// Live h2 deletes cleanly.
+	if !r.DeleteHandle(h2) || r.Len() != 0 {
+		t.Fatalf("DeleteHandle(h2) failed or Len=%d", r.Len())
+	}
+}

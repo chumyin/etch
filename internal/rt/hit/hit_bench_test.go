@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func makeBench50K() (*Index, []scene.TransformGPU, []scene.ClipNode, geom.RectF) {

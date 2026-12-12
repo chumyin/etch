@@ -3,7 +3,7 @@ package gpu
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func TestPoolSyncMultiSlotRangesAndFallbacks(t *testing.T) {
@@ -106,13 +106,13 @@ func TestI420ExternalTextureDescValidationCloneAndSnapshot(t *testing.T) {
 		Format: TexFormatI420, ColorSpace: YCbCrBT2020, Range: YCbCrRangeFull,
 		CPUPixels: make([]byte, 8*6), CPUChroma: make([]byte, 4*3), CPUChromaV: make([]byte, 4*3),
 	}
-	pl, ok := desc.CPUPlanes()
+	pl, ok := CPUPlanes(&desc)
 	if !ok || pl.YStride != 8 || pl.ChromaW != 4 || pl.ChromaH != 3 || pl.ChromaStride != 4 {
 		t.Fatalf("CPUPlanes valid I420 = (%+v, %v)", pl, ok)
 	}
 	bad := desc
 	bad.CPUChromaV = make([]byte, 4*3-1)
-	if _, ok := bad.CPUPlanes(); ok {
+	if _, ok := CPUPlanes(&bad); ok {
 		t.Fatal("expected short CPUChromaV to fail CPUPlanes()")
 	}
 

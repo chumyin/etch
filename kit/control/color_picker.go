@@ -264,7 +264,7 @@ func ColorPicker(
 						Max:     360,
 						Now:     float64(curH),
 						Step:    1,
-						OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 							return handleBarAccessAction(kind, ev, o.Disabled, 0, 360, 5, mem.h, func(next float32) {
 								commitHSVA(next, mem.s, mem.v, mem.a)
 							})
@@ -331,7 +331,7 @@ func ColorPicker(
 							Max:     100,
 							Now:     float64(curA * 100),
 							Step:    1,
-							OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+							OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 								return handleBarAccessAction(kind, ev, o.Disabled, 0, 100, 5, mem.a*100, func(next float32) {
 									commitHSVA(mem.h, mem.s, mem.v, next/100)
 								})
@@ -594,7 +594,7 @@ func sliderAccessActions(disabled bool) input.AccessActions {
 
 func handleBarAccessAction(
 	kind input.AccessActionKind,
-	ev input.SurfaceEvent,
+	ev input.AccessActionEvent,
 	disabled bool,
 	minVal, maxVal, step, cur float32,
 	set func(float32),

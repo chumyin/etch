@@ -1,8 +1,8 @@
 package software
 
 import (
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func makeCustomRGBASampler(pix []byte, width, height, stride int, nearest bool) texSampler {

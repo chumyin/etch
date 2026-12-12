@@ -62,7 +62,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 
 	// Verify initial trigger accessibility: HasPopup=PopupDialog, not Expanded, no Controls.
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
-		var trigNode *input.AccessNode
+		var trigNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].HasPopup == input.PopupDialog {
 				trigNode = &tree.Nodes[i]
@@ -81,9 +81,9 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	}
 
 	// Click trigger to open.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 35})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 35, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 35})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 50, Y: 35})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 50, Y: 35, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 50, Y: 35})
 	tv.Settle(60)
 	if !open.Peek() {
 		t.Fatal("expected trigger click to open Popover")
@@ -94,7 +94,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 
 	// Verify AccessExpanded + Controls pointing to RoleDialog portal.
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
-		var trigNode, popNode *input.AccessNode
+		var trigNode, popNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].HasPopup == input.PopupDialog {
 				trigNode = &tree.Nodes[i]
@@ -115,8 +115,8 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	}
 
 	// Clicking trigger while non-modal Popover is open must toggle closed (not re-open!).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 35, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 35})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 50, Y: 35, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 50, Y: 35})
 	tv.Settle(60)
 	if open.Peek() {
 		t.Fatal("clicking trigger while open should close Popover without immediately re-opening")
@@ -124,12 +124,12 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 
 	// Open via keyboard Enter on trigger, then close via Escape.
 	tv.View.Focus(trigKey)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.Settle(60)
 	if !open.Peek() {
 		t.Fatal("expected Enter on trigger to open Popover")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(60)
 	if open.Peek() {
 		t.Fatal("expected Escape to dismiss Popover")
@@ -141,9 +141,9 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	// Open and dismiss via outside click.
 	open.Set(true)
 	tv.Settle(60)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 280, Y: 220})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 280, Y: 220, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 280, Y: 220})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 280, Y: 220})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 280, Y: 220, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 280, Y: 220})
 	tv.Settle(60)
 	if open.Peek() {
 		t.Fatal("expected outside click to dismiss Popover")
@@ -192,7 +192,7 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 
 	// Verify popover flipped above trigger (Y < 195).
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
-		var popBounds *input.AccessNode
+		var popBounds *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleDialog {
 				popBounds = &tree.Nodes[i]
@@ -209,19 +209,19 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 
 	// FocusTrap keeps Tab cycling b1 <-> b2.
 	tv.View.Focus(b1)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(b2) {
 		t.Fatal("expected Tab to move to b2")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(b1) {
 		t.Fatal("expected Tab to wrap back to b1 inside FocusTrap")
 	}
 
 	// Modal outside click dismisses without clicking bg button.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 20, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 20})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() || bgClicks != 0 {
 		t.Fatalf("open=%v bgClicks=%d, want open=false bgClicks=0", open.Peek(), bgClicks)
@@ -251,13 +251,13 @@ func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 	tv.StepFrame(0)
 
 	clickHold := func(x, y float64, clicks int) {
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 22})
 	tv.StepFrame(16 * time.Millisecond)
 	for i := range 6 {
 		want := (i % 2) == 0
@@ -272,16 +272,16 @@ func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 	if !open.Peek() {
 		t.Fatal("expected Popover open before drag-off check")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("expected Popover closed after drag-off")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 22})
 	tv.StepFrame(16 * time.Millisecond)
 	clickHold(40, 22, 1)
 	if !open.Peek() {

@@ -7,7 +7,7 @@ import (
 
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 type testDisposer struct{ fn func() }
@@ -24,7 +24,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	var lastExiting atomic.Bool
 	var progFloat Float
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		visible := show.Get(c)
 		Box(c).Size(Px(128), Px(128)).Body(func() {
 			Presence(c, visible, PresenceSpec{
@@ -128,7 +128,7 @@ func TestPresenceInstantExit(t *testing.T) {
 	show := NewState(true)
 	var mounted atomic.Bool
 
-	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		Presence(c, show.Get(c), PresenceSpec{
 			Enter: SpringSpec{Instant: true},
 			Exit:  SpringSpec{Instant: true},
@@ -163,7 +163,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 		leafCh     rt.ChannelID
 	)
 
-	v := NewHeadlessView(sr, 200, 120, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 200, 120, 1, func(c *Ctx) {
 		buildCount.Add(1)
 		Row(c).Size(Px(200), Px(120)).Body(func() {
 			GroupWith(c, SpringSpec{Stiffness: 500, Damping: 35, Mass: 1}, func(c *Ctx) {
@@ -197,7 +197,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	}
 
 	// Move pointer into Group's nested child (20, 20).
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
 	for range 25 {
 		now += 16 * time.Millisecond
 		_, _ = v.StepFrame(16*time.Millisecond, now)
@@ -211,7 +211,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	}
 
 	// Move pointer onto standalone HoverFloat card (100, 20) — leaves Group and enters card.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 20})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 20})
 	for range 30 {
 		now += 16 * time.Millisecond
 		_, _ = v.StepFrame(16*time.Millisecond, now)

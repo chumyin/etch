@@ -5,6 +5,7 @@ import (
 
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -83,9 +84,9 @@ func TestL1TabRenderCleanly(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "tab-l1")

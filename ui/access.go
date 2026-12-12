@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -23,13 +24,19 @@ type Access struct {
 	AutoComplete                                             input.AccessAutoComplete
 	HasPopup                                                 input.AccessPopup
 	Controls, DescribedBy, ErrorMessage                      []*Ref
-	OnAction                                                 func(kind input.AccessActionKind, ev input.SurfaceEvent) bool
+	OnAction                                                 func(kind input.AccessActionKind, ev input.AccessActionEvent) bool
+}
+
+// AccessChild describes one virtual accessibility child supplied by an AccessProvider.
+type AccessChild struct {
+	Access Access
+	Bounds geom.RectF
 }
 
 type AccessProvider interface {
 	AccessChildCount() int
-	AccessChild(index int) input.AccessNode
-	AccessAction(index int, action input.AccessActionKind, ev input.SurfaceEvent) bool
+	AccessChild(index int) AccessChild
+	AccessAction(index int, action input.AccessActionKind, ev input.AccessActionEvent) bool
 }
 type AccessFocusedProvider interface{ AccessFocusedChild() (index int, ok bool) }
 
@@ -74,9 +81,9 @@ func (v *View) resolveAccessRefs(refs, extra []*Ref) []uint64 {
 	return out
 }
 
-func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual bool) (input.AccessNode, bool) {
+func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual bool) (osinput.AccessNode, bool) {
 	if v == nil || v.surf == nil || !v.surf.AccessibilityOn() || !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) {
-		return input.AccessNode{}, false
+		return osinput.AccessNode{}, false
 	}
 	a, hasAccess := v.accesses[id]
 	prov, hasProv := v.accessProviders[id]
@@ -90,7 +97,7 @@ func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual 
 		textLabel = textStringOf(v, id)
 	}
 	if !hasAccess && !(hasProv && prov != nil) && !focusable && !hasClick && !hasTI && textLabel == "" && testID == "" && !hasRel {
-		return input.AccessNode{}, false
+		return osinput.AccessNode{}, false
 	}
 	var parentAX NodeID
 	for p := v.hdr(id).Parent; p != 0 && v.nodeAlive(p); p = v.hdr(p).Parent {
@@ -99,7 +106,7 @@ func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual 
 			break
 		}
 	}
-	an := input.AccessNode{ID: uint64(id), ParentID: uint64(parentAX), Parent: -1, Bounds: bounds}
+	an := osinput.AccessNode{ID: uint64(id), ParentID: uint64(parentAX), Parent: -1, Bounds: bounds}
 	if hasAccess {
 		an.Role, an.Label, an.Value, an.Placeholder = a.Role, a.Label, a.Value, a.Placeholder
 		an.Description, an.TestID, an.KeyShortcuts, an.RoleDescription = a.Description, a.TestID, a.KeyShortcuts, a.RoleDescription
@@ -143,31 +150,43 @@ func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual 
 	}
 	if emitVirtual && hasProv && prov != nil && v.enc != nil {
 		for i, cnt := 0, prov.AccessChildCount(); i < cnt; i++ {
-			cn := prov.AccessChild(i)
-			localCN := cn.Bounds
+			ch := prov.AccessChild(i)
+			ca := ch.Access
+			localCN := ch.Bounds
 			localCN.X += local.X
 			localCN.Y += local.Y
-			cn.ID, cn.ParentID, cn.Bounds.X, cn.Bounds.Y = virtualAccessID(id, i), uint64(id), cn.Bounds.X+bounds.X, cn.Bounds.Y+bounds.Y
+			cn := osinput.AccessNode{
+				ID: virtualAccessID(id, i), ParentID: uint64(id), Parent: -1,
+				Bounds: geom.RectF{X: ch.Bounds.X + bounds.X, Y: ch.Bounds.Y + bounds.Y, W: ch.Bounds.W, H: ch.Bounds.H},
+				Role: ca.Role, Label: ca.Label, Value: ca.Value, Placeholder: ca.Placeholder,
+				Description: ca.Description, TestID: ca.TestID, KeyShortcuts: ca.KeyShortcuts, RoleDescription: ca.RoleDescription,
+				States: ca.States, Actions: ca.Actions, Min: ca.Min, Max: ca.Max, Now: ca.Now, Step: ca.Step,
+				SelStart: ca.SelStart, SelEnd: ca.SelEnd, TextRuns: ca.TextRuns, LineBoxes: ca.LineBoxes,
+				Level: ca.Level, PosInSet: ca.PosInSet, SetSize: ca.SetSize,
+				RowCount: ca.RowCount, ColCount: ca.ColCount, RowIndex: ca.RowIndex, ColIndex: ca.ColIndex, RowSpan: ca.RowSpan, ColSpan: ca.ColSpan,
+				Current: ca.Current, AutoComplete: ca.AutoComplete, HasPopup: ca.HasPopup,
+			}
 			v.enc.AddAccessNodeAt(cn, localCN)
 		}
 	}
 	return an, true
 }
 
-func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {
+func (v *View) handleAccessAction(ev osinput.SurfaceEvent) bool {
 	topModal := v.topModalPortal()
 	allowed := func(id NodeID) bool {
 		return v.nodeAlive(id) && v.isNodeVisibleInTree(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node))
 	}
+	aev := input.AccessActionEvent{Text: ev.Text, From: ev.From, To: ev.To}
 	if hostID, idx, isVirt := decodeVirtualAccessID(ev.ID); isVirt {
 		prov, ok := v.accessProviders[hostID]
-		return allowed(hostID) && ok && prov != nil && idx >= 0 && idx < prov.AccessChildCount() && prov.AccessAction(idx, ev.Action, ev)
+		return allowed(hostID) && ok && prov != nil && idx >= 0 && idx < prov.AccessChildCount() && prov.AccessAction(idx, ev.Action, aev)
 	}
 	id := NodeID(ev.ID)
 	if !allowed(id) {
 		return false
 	}
-	if a, ok := v.accesses[id]; ok && a.OnAction != nil && a.OnAction(ev.Action, ev) {
+	if a, ok := v.accesses[id]; ok && a.OnAction != nil && a.OnAction(ev.Action, aev) {
 		return true
 	}
 	switch ev.Action {

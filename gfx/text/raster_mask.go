@@ -1,8 +1,8 @@
 package text
 
 import (
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // Mask returns a coverage mask cached under key in the shape atlas.
@@ -15,7 +15,7 @@ func (s *System) TryMask(key uint64, draw func() (w, h int, pix []byte)) GlyphIm
 	return s.mask(key, draw, false)
 }
 
-func markMaskOutLocked(p *AtlasPool, key uint64, w, h int) {
+func markMaskOutLocked(p *atlasPool, key uint64, w, h int) {
 	p.leftOut(scene.AtlasShape, w, h)
 	if p.outMasks == nil {
 		p.outMasks = map[uint64]struct{}{}
@@ -90,7 +90,7 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	return g
 }
 
-// MaskRetained allocates a coverage mask directly in the lasting zone of ShapeAtlas
+// MaskRetained allocates a coverage mask directly in the lasting zone of shapeAtlas
 // without waiting for two-frame transient promotion, for retained L1/L2 scenes.
 func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
 	return s.MaskRetainedOrigin(key, func() (origin [2]float32, w, h int, pix []byte) {
@@ -99,7 +99,7 @@ func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) Gl
 	})
 }
 
-// MaskRetainedOrigin allocates a coverage mask directly in ShapeAtlas and
+// MaskRetainedOrigin allocates a coverage mask directly in shapeAtlas and
 // retains its logical origin [Left, Top] inside the cached GlyphImage so callers
 // never need to recompute bounds on cache hit.
 func (s *System) MaskRetainedOrigin(key uint64, draw func() (origin [2]float32, w, h int, pix []byte)) GlyphImage {

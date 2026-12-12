@@ -6,14 +6,15 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/svgbridge"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 )
 
 type recordedOp struct {
 	kind    string
-	xf      scene.Transform2D
+	xf      geom.Transform2D
 	rect    geom.RectF
 	radii   [4]float32
 	opacity float32
@@ -29,7 +30,7 @@ type recordSink struct {
 	ops []recordedOp
 }
 
-func (s *recordSink) PushTransform(m scene.Transform2D) {
+func (s *recordSink) PushTransform(m geom.Transform2D) {
 	s.ops = append(s.ops, recordedOp{kind: "pushXF", xf: m})
 }
 func (s *recordSink) PopTransform() {
@@ -156,7 +157,7 @@ func TestBuildCurveAndCurveTableIntegration(t *testing.T) {
 		t.Fatal("expected non-zero path Hash")
 	}
 	ct := scene.NewCurveTable()
-	id1, bbox, ok := ct.Intern(p.Hash, true, p.BuildCurve)
+	id1, bbox, ok := ct.Intern(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || id1 == 0 || bbox[2] <= bbox[0] {
 		t.Fatalf("CurveTable.Intern failed: ok=%v id=%d bbox=%v", ok, id1, bbox)
 	}
@@ -168,7 +169,7 @@ func TestBuildCurveAndCurveTableIntegration(t *testing.T) {
 
 type noopEmitSink struct{}
 
-func (noopEmitSink) PushTransform(scene.Transform2D)                    {}
+func (noopEmitSink) PushTransform(geom.Transform2D)                    {}
 func (noopEmitSink) PopTransform()                                      {}
 func (noopEmitSink) PushClipRect(geom.RectF, [4]float32)                {}
 func (noopEmitSink) PopClip()                                           {}

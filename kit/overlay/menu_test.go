@@ -82,7 +82,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 
 	// Open via keyboard ArrowDown on trigger -> focuses first enabled item ("Show Grid", skipping Group header).
 	tv.View.Focus(trigKey)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if !open.Peek() {
 		t.Fatal("expected ArrowDown on trigger to open Menu")
@@ -115,29 +115,29 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	}
 
 	// Space toggles checkbox ("Show Grid") and keeps menu open (CloseOnSelect defaults false for checkbox).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !gridChecked.Peek() || !open.Peek() {
 		t.Fatalf("checkbox toggle: checked=%v open=%v, want true, true", gridChecked.Peek(), open.Peek())
 	}
 
 	// ArrowDown from "Show Grid" skips Separator AND Disabled Action -> lands on "Zoom 100%"!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	// ArrowDown once more -> "Zoom 200%". Enter selects it and stays open.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if zoomMode.Peek() != "200%" || !open.Peek() {
 		t.Fatalf("radio select: zoom=%q open=%v, want 200%%, true", zoomMode.Peek(), open.Peek())
 	}
 
 	// Typeahead "ex" jumps to "Export" submenu; ArrowRight opens submenu and focuses "CSV".
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyE, Timestamp: 100 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyX, Timestamp: 150 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyE, Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyX, Timestamp: 150 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Verify 2 RoleMenu nodes exist (parent + submenu).
@@ -154,7 +154,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	}
 
 	// ArrowLeft closes ONLY submenu, returning focus to "Export" in parent menu.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
 		menus := 0
@@ -169,11 +169,11 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	}
 
 	// Re-open submenu via Enter, ArrowDown to "PDF", Enter selects "pdf" and closes entire menu tree!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("expected selecting action in submenu to close entire menu")
@@ -226,13 +226,13 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Right-click (ButtonSecondary) at (120, 90) opens context menu at (120, 90).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 90})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 90, Button: input.ButtonSecondary, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 120, Y: 90, Button: input.ButtonSecondary})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 120, Y: 90})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 120, Y: 90, Button: input.ButtonSecondary, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 120, Y: 90, Button: input.ButtonSecondary})
 	tv.Settle(30)
 
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
-		var menuNode *input.AccessNode
+		var menuNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleMenu {
 				menuNode = &tree.Nodes[i]
@@ -248,9 +248,9 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	}
 
 	// Click "Paste" (second item at y=90+28..146).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 150, Y: 130})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 150, Y: 130, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 150, Y: 130, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 150, Y: 130})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 150, Y: 130, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 150, Y: 130, Button: 0})
 	tv.Settle(30)
 	if picked != "paste" {
 		t.Fatalf("picked=%q, want paste", picked)
@@ -258,7 +258,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 
 	// Shift+F10 on focused target opens ContextMenu via keyboard.
 	tv.View.Focus(targetKey)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyF10, Mods: input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyF10, Mods: input.ModShift})
 	tv.Settle(30)
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
 		found := false
@@ -271,7 +271,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 			t.Fatal("expected Shift+F10 to open ContextMenu")
 		}
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(30)
 	if !tv.View.IsFocused(targetKey) {
 		t.Fatal("expected Escape on ContextMenu to restore focus to target")
@@ -337,32 +337,32 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 	}
 
 	// Click File (x=35, y=14) -> opens section 0.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 35, Y: 14})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 35, Y: 14, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 35, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 35, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 35, Y: 14, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 35, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
 	if openSec != 0 {
 		t.Fatalf("openSec=%d, want 0", openSec)
 	}
 
 	// Hover Edit (x=105, y=14) while File is open -> immediately switches to section 1!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 105, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 105, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
 	if openSec != 1 {
 		t.Fatalf("hover-switch openSec=%d, want 1", openSec)
 	}
 
 	// ArrowLeft inside Edit's menu switches back to File (section 0), ArrowRight skips disabled Help? No, Loops back or goes to File!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if openSec != 0 {
 		t.Fatalf("ArrowLeft in open menuBar menu: openSec=%d, want 0", openSec)
 	}
 
 	// Enter activates "New" -> selected="file:new", openSec=-1.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if selected != "file:new" || openSec != -1 {
 		t.Fatalf("selected=%q openSec=%d, want file:new, -1", selected, openSec)
@@ -370,12 +370,12 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 
 	// Roving ArrowRight on closed bar from File skips disabled Help? From File -> Edit; from Edit -> loops to File (skipping disabled Help).
 	tv.View.Focus(secKeys[0])
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !tv.View.IsFocused(secKeys[1]) {
 		t.Fatal("expected ArrowRight to focus Edit")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !tv.View.IsFocused(secKeys[0]) {
 		t.Fatal("expected ArrowRight from Edit to skip disabled Help and loop to File")
@@ -409,14 +409,14 @@ func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	tv.StepFrame(0)
 
 	clickHold := func(x, y float64, clicks int) {
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 
 	// Stationary repeated toggle on trigger with frame rendered between PointerDown and PointerUp.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 22})
 	tv.StepFrame(16 * time.Millisecond)
 	for i := range 6 {
 		want := (i % 2) == 0
@@ -431,16 +431,16 @@ func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	if !open.Peek() {
 		t.Fatal("expected Menu open before drag-off check")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("expected Menu closed after press-and-drag-off")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 22})
 	tv.StepFrame(16 * time.Millisecond)
 	clickHold(40, 22, 1)
 	if !open.Peek() {
@@ -496,14 +496,14 @@ func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 	tv.StepFrame(0)
 
 	clickHold := func(x, y float64, clicks int) {
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 
 	// Stationary repeated clicks on Section 0 (File at x=30, y=14).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 30, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
 	for i := range 6 {
 		want := -1
@@ -583,16 +583,16 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 
 	tv.View.Focus(otherKey)
 	// Clicking non-focusable ContextMenu target does not steal focus.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 60, Button: 0})
 	if tv.View.IsFocused(targetKey) {
 		t.Fatal("non-focusable ContextMenu target must not become focused")
 	}
 
 	// Right-click opens menu with TestID propagated from MenuItem.ID.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 60, Button: input.ButtonSecondary, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: input.ButtonSecondary})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 60, Button: input.ButtonSecondary, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 60, Button: input.ButtonSecondary})
 	tv.Settle(30)
 	if _, ok := tv.FindByTestID("action-one"); !ok {
 		t.Fatal("expected menu item with TestID action-one")
@@ -835,7 +835,7 @@ func TestMenuSubmenuResetsOnRapidCloseReopen(t *testing.T) {
 		t.Fatal("expected Export submenu trigger")
 	}
 	tv.Hover(exp)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if _, ok := tv.FindByRole(input.RoleMenuItem, "CSV"); !ok {
 		t.Fatal("expected CSV submenu item after opening Export")
@@ -919,29 +919,29 @@ func TestMenuPaletteLeftRightArrowAndEnterSpaceSelection(t *testing.T) {
 	}
 
 	// ArrowRight -> Green (3), ArrowRight wraps -> Red (0), ArrowRight skips disabled Gold (1) -> Blue (2).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastPaletteIdx != 3 {
 		t.Fatalf("after Right, PaletteIndex = %d, want 3 (Green)", lastPaletteIdx)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastPaletteIdx != 0 {
 		t.Fatalf("after wrap Right, PaletteIndex = %d, want 0 (Red)", lastPaletteIdx)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastPaletteIdx != 2 {
 		t.Fatalf("after Right skipping disabled Gold, PaletteIndex = %d, want 2 (Blue)", lastPaletteIdx)
 	}
 
 	// ArrowLeft skips disabled Gold (1) -> Red (0), Enter selects Red and closes menu.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastPaletteIdx != 0 {
 		t.Fatalf("after Left skipping disabled Gold, PaletteIndex = %d, want 0 (Red)", lastPaletteIdx)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("expected Enter on palette swatch to close menu")
@@ -960,9 +960,9 @@ func TestMenuPaletteLeftRightArrowAndEnterSpaceSelection(t *testing.T) {
 	}
 	tv.Hover(colorRow)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("expected Space on palette swatch to close menu")

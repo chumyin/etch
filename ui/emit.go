@@ -2,8 +2,9 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/textbridge"
 	"github.com/ekesti/etch/internal/rt"
 )
 
@@ -72,12 +73,7 @@ func (v *View) resolvedTextResources() gpu.Resources {
 		res = v.surf.ResourcesIfInit()
 	}
 	if v.textSys != nil {
-		res.MaskAtlas = v.textSys.MaskAtlas
-		res.ShapeAtlas = v.textSys.ShapeAtlas
-		res.ColorAtlas = v.textSys.ColorAtlas
-		if p := v.textSys.Pool(); p != nil {
-			res.AtlasLocker = p.RLocker()
-		}
+		res.MaskAtlas, res.ShapeAtlas, res.ColorAtlas, res.AtlasLocker = textbridge.Atlases(v.textSys)
 	}
 	return res
 }

@@ -4,11 +4,12 @@ import (
 	"math"
 	"unicode/utf8"
 
-	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/svgbridge"
+	"github.com/ekesti/etch/internal/gfx/textbridge"
 	"github.com/ekesti/etch/internal/rt"
 )
 
@@ -137,7 +138,7 @@ func (v *View) flushGlyphCurveCmds(col [4]float32) {
 	if p.Empty() {
 		return
 	}
-	shapeID, bbox, ok := v.ensureCurveTable().Intern(p.Hash, true, p.BuildCurve)
+	shapeID, bbox, ok := v.ensureCurveTable().Intern(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || shapeID == 0 {
 		return
 	}
@@ -156,28 +157,15 @@ func textShadeForColor(col [4]float32) text.Shade {
 }
 
 func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
-	img := v.textSys.GlyphRetainedLocked(g.Font, g.ID, rasterScale, shade, false)
+	img := textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, uint8(shade), false)
 	if !img.OK || img.W == 0 || img.H == 0 {
 		return buf
 	}
-	ak := img.AtlasKind()
-	pa := v.textSys.MaskAtlas
-	if ak == scene.AtlasColor {
-		pa = v.textSys.ColorAtlas
-	} else if ak == scene.AtlasShape {
-		pa = v.textSys.ShapeAtlas
-	}
-	pw, ph := float32(1), float32(1)
-	if pa != nil {
-		if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
-			pw, ph = float32(pg.W), float32(pg.H)
-		}
-	}
 	metric := scene.GlyphMetric{
-		U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
-		DU: float32(img.W) / pw, DV: float32(img.H) / ph,
+		U0: float32(img.X) / img.PageW, V0: float32(img.Y) / img.PageH,
+		DU: float32(img.W) / img.PageW, DV: float32(img.H) / img.PageH,
 		W: float32(img.W) / rasterScale, H: float32(img.H) / rasterScale,
-		Page: uint32(img.Page), AtlasKind: uint32(ak),
+		Page: uint32(img.Page), AtlasKind: uint32(img.AtlasKind),
 	}
 	mIdx := v.enc.ResolveGlyphMetric(metric)
 	var flags uint16
@@ -219,7 +207,7 @@ type glyphRunSession struct {
 func (v *View) beginGlyphRun(fontSize, ox, oy float32, col [4]float32, inDynScale bool) glyphRunSession {
 	_, rasterScale, vectorMode := v.resolveGlyphRenderMode(fontSize, inDynScale)
 	v.glyphCurveCmds = v.glyphCurveCmds[:0]
-	v.textSys.Lock()
+	textbridge.Lock(v.textSys)
 	return glyphRunSession{
 		v:           v,
 		buf:         v.glyphInputScratch[:0],
@@ -237,7 +225,7 @@ func (g *glyphRunSession) addLine(line *text.Line, lineBaseY float32, lineSeq ui
 }
 
 func (g *glyphRunSession) finish() {
-	g.v.textSys.Unlock()
+	textbridge.Unlock(g.v.textSys)
 	g.v.glyphInputScratch = g.buf
 	if len(g.buf) > 0 {
 		g.v.enc.EmitGlyphRun(g.buf, g.ox, g.oy, g.col, 0, scene.BucketUnified)
@@ -329,7 +317,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 		hasRun := false
 		var runCol [4]float32
 		var runShade text.Shade
-		v.textSys.Lock()
+		textbridge.Lock(v.textSys)
 		for li := l0; li < l1; li++ {
 			line := &layout.Lines[li]
 			for gi := range line.Glyphs {
@@ -357,7 +345,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 				buf = v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, uint32(li))
 			}
 		}
-		v.textSys.Unlock()
+		textbridge.Unlock(v.textSys)
 		v.glyphInputScratch = buf
 		if len(buf) > 0 {
 			v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)

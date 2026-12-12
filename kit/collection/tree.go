@@ -512,7 +512,7 @@ func TreeView[T comparable](
 								SetSize:  nd.setSize,
 								States:   states,
 								Actions:  actions,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if nd.disabled {
 										return false
 									}

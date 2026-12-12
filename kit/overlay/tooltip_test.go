@@ -24,7 +24,7 @@ func stepDuration(tv *uitest.TestView, d time.Duration) {
 	}
 }
 
-func countTooltipNodes(tree *input.AccessTree) int {
+func countTooltipNodes(tree *uitest.AccessTree) int {
 	if tree == nil {
 		return 0
 	}
@@ -78,7 +78,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Hover trigger: must NOT open before OpenDelay elapses.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 10 * time.Millisecond})
 	stepDuration(tv, 64*time.Millisecond)
 	tree, _ := tv.Harness.AccessTree()
 	if countTooltipNodes(tree) != 0 {
@@ -86,12 +86,12 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	}
 
 	// Leave before OpenDelay completes -> timer cancels cleanly.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Timestamp: 80 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 250, Y: 180, Timestamp: 80 * time.Millisecond})
 	stepDuration(tv, 120*time.Millisecond)
 	tree, _ = tv.Harness.AccessTree()
 
 	// Hover again and let OpenDelay complete -> tooltip opens with DescribedBy link.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 200 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 200 * time.Millisecond})
 	stepDuration(tv, 160*time.Millisecond)
 	tv.Settle(30)
 	tree, _ = tv.Harness.AccessTree()
@@ -115,9 +115,9 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	}
 
 	// Tooltip portal is PassThrough: clicking directly over tooltip hits underlying sibling button.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 65, Timestamp: 400 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 65, Timestamp: 410 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 65, Timestamp: 420 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 50, Y: 65, Timestamp: 400 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 50, Y: 65, Timestamp: 410 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 50, Y: 65, Timestamp: 420 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if bgClicks != 1 {
 		t.Fatalf("tooltip blocked PassThrough click underneath: bgClicks=%d", bgClicks)
@@ -138,7 +138,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	if countTooltipNodes(tree) != 1 {
 		t.Fatalf("expected Focus to open tooltip immediately, got %d", countTooltipNodes(tree))
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape, Timestamp: 700 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape, Timestamp: 700 * time.Millisecond})
 	tv.Settle(30)
 	tree, _ = tv.Harness.AccessTree()
 	if countTooltipNodes(tree) != 0 {
@@ -150,9 +150,9 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	tv.View.Focus(trigKey)
 	tv.Settle(30)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 800 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 30, Timestamp: 810 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 30, Timestamp: 820 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 800 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 30, Timestamp: 810 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 30, Timestamp: 820 * time.Millisecond})
 	tv.Settle(30)
 	tree, _ = tv.Harness.AccessTree()
 	if countTooltipNodes(tree) != 0 {
@@ -191,7 +191,7 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Hover t1 -> waits full 160ms OpenDelay.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20, Timestamp: 50 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20, Timestamp: 50 * time.Millisecond})
 	stepDuration(tv, 80*time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
 		t.Fatal("t1 opened before OpenDelay")
@@ -202,7 +202,7 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 	}
 
 	// Move directly to t2 while warm -> opens immediately with 0 delay and replaces t1!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 20, Timestamp: 250 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 120, Y: 20, Timestamp: 250 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 1 {
 		t.Fatalf("expected instant handoff to t2 (sole tooltip), got %d", countTooltipNodes(tree))
@@ -219,9 +219,9 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 	}
 
 	// Leave t2, wait beyond SkipDelay (200ms) -> hovering t1 must wait full OpenDelay again!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 120, Timestamp: 300 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 250, Y: 120, Timestamp: 300 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20, Timestamp: 600 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20, Timestamp: 600 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
 		t.Fatal("after SkipDelay expired, t1 should not open immediately")
@@ -303,13 +303,13 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 	tv.StepFrame(0)
 
 	// Hover trigger (without focusing it) -> opens and merges DescribedBy without clobbering user RoleLink/hint.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 10 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	tree, _ := tv.Harness.AccessTree()
 	if countTooltipNodes(tree) != 1 {
 		t.Fatalf("expected tooltip open on hover, got %d", countTooltipNodes(tree))
 	}
-	var linkNode input.AccessNode
+	var linkNode uitest.AccessNode
 	var tipNodeID uint64
 	for _, n := range tree.Nodes {
 		if n.Label == "Docs" {
@@ -325,23 +325,23 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 	}
 
 	// Cross from trigger into the interactive tooltip within BridgeGrace -> stays open!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 46, Timestamp: 30 * time.Millisecond}) // gap between trigger (y=44) and tip (y=48)
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 46, Timestamp: 30 * time.Millisecond}) // gap between trigger (y=44) and tip (y=48)
 	stepDuration(tv, 32*time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 60, Timestamp: 65 * time.Millisecond}) // inside tooltip
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 60, Timestamp: 65 * time.Millisecond}) // inside tooltip
 	stepDuration(tv, 140*time.Millisecond)                                                                    // beyond BridgeGrace (100ms)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 1 {
 		t.Fatalf("interactive tooltip closed while pointer was hovering inside it, count=%d", countTooltipNodes(tree))
 	}
 
 	// WCAG 1.4.13: Escape dismisses hovered (unfocused) tooltip!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape, Timestamp: 220 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape, Timestamp: 220 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
 		t.Fatalf("expected Escape to dismiss hovered unfocused tooltip, got %d", countTooltipNodes(tree))
 	}
 
 	// Re-open via hover, then unmount Tooltip -> group active ID must clear via Dispose().
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 400 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 400 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 1 {
 		t.Fatalf("expected tooltip re-opened, got %d", countTooltipNodes(tree))
@@ -411,11 +411,11 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Hover trigger inside Dialog -> Tooltip opens.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 35, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 35, Timestamp: 10 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 
-	findBtnAndTip := func(tree *input.AccessTree) (*input.AccessNode, *input.AccessNode) {
-		var btn, tip *input.AccessNode
+	findBtnAndTip := func(tree *uitest.AccessTree) (*uitest.AccessNode, *uitest.AccessNode) {
+		var btn, tip *uitest.AccessNode
 		for i := range tree.Nodes {
 			switch {
 			case tree.Nodes[i].Label == "InfoBtn":
@@ -446,7 +446,7 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 	}
 
 	// Tooltip should stack above the Dialog ZOrder; Escape dismisses Tooltip without closing Dialog.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape, Timestamp: 50 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape, Timestamp: 50 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if !dlgOpen.Peek() {
 		t.Fatal("expected Escape to dismiss tooltip before closing Dialog")
@@ -508,7 +508,7 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Hover elA -> opens after OpenDelay.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 20, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 30, Y: 20, Timestamp: 10 * time.Millisecond})
 	stepDuration(tv, 150*time.Millisecond)
 	tv.Settle(20)
 	if _, ok := tv.FindByRole(input.RoleTooltip, "Copy item"); !ok {
@@ -516,15 +516,15 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 	}
 
 	// Move to sibling elB -> warm handoff opens immediately without waiting OpenDelay.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 20, Timestamp: 170 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 110, Y: 20, Timestamp: 170 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if _, ok := tv.FindByRole(input.RoleTooltip, "Paste item"); !ok {
 		t.Fatal("expected AttachTooltip warm handoff to Paste item immediately")
 	}
 
 	// PointerDown dismisses immediately.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 20, Button: 0, Timestamp: 190 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 20, Button: 0, Timestamp: 195 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 110, Y: 20, Button: 0, Timestamp: 190 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 110, Y: 20, Button: 0, Timestamp: 195 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
 		t.Fatalf("expected AttachTooltip closed on PointerDown, got %d", countTooltipNodes(tree))

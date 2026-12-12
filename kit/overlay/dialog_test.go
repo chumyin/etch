@@ -54,22 +54,22 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	tv.Settle(30)
 
 	// Tab inside dialog wraps btn1 -> btn2 -> btn1 (skipping panel TabIndex=-1).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(btn1Key) {
 		t.Fatal("expected first Tab inside Dialog to focus ok button")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(btn2Key) {
 		t.Fatal("expected second Tab to focus cancel button")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(btn1Key) {
 		t.Fatal("expected Tab to wrap back to ok button inside FocusTrap")
 	}
 
 	// Verify centered RoleDialog bounds and Label/Description.
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
-		var dlgNode *input.AccessNode
+		var dlgNode *uitest.AccessNode
 		for i := range tree.Nodes {
 			if tree.Nodes[i].Role == input.RoleDialog {
 				dlgNode = &tree.Nodes[i]
@@ -89,9 +89,9 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	}
 
 	// Click backdrop outside panel (15, 15) -> dismisses Dialog without clicking openBtn underneath!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 15, Y: 15})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 15, Y: 15, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 15, Y: 15})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 15, Y: 15})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 15, Y: 15, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 15, Y: 15})
 	tv.Settle(30)
 	if open.Peek() || bgClicks != 0 {
 		t.Fatalf("open=%v bgClicks=%d, want false, 0", open.Peek(), bgClicks)
@@ -107,7 +107,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	// Re-open and dismiss with Escape.
 	open.Set(true)
 	tv.Settle(30)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(30)
 	if open.Peek() || reasons[len(reasons)-1] != focus.DismissEscape {
 		t.Fatalf("expected Escape dismissal, open=%v reasons=%v", open.Peek(), reasons)
@@ -152,16 +152,16 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 	}
 
 	// Clicking outside backdrop must NOT dismiss AlertDialog.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 10})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 10, Y: 10})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 10, Y: 10, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 10, Y: 10})
 	tv.StepFrame(16 * time.Millisecond)
 	if !open.Peek() {
 		t.Fatal("AlertDialog must not dismiss on outside click by default")
 	}
 
 	// Escape still dismisses AlertDialog.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(16 * time.Millisecond)
 	if open.Peek() {
 		t.Fatal("expected Escape to dismiss AlertDialog")
@@ -171,9 +171,9 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 	open.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 	// Centered 160x80 in 300x200 -> (70, 60); confirm button is at (70+20, 60+40) = (90, 100), size 60x24.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 110})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 110, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 110})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 110, Y: 110})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 110, Y: 110, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 110, Y: 110})
 	tv.StepFrame(16 * time.Millisecond)
 	if !closedByProgram || open.Peek() {
 		t.Fatalf("closedByProgram=%v open=%v, want true, false", closedByProgram, open.Peek())
@@ -222,7 +222,7 @@ func TestSheetDockingEdges(t *testing.T) {
 			if tree == nil {
 				t.Fatal("nil AccessTree")
 			}
-			var panel *input.AccessNode
+			var panel *uitest.AccessNode
 			for i := range tree.Nodes {
 				if tree.Nodes[i].Role == input.RoleDialog {
 					panel = &tree.Nodes[i]
@@ -271,7 +271,7 @@ func TestModalDialogStopsEscapeBubbleToRoot(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(16 * time.Millisecond)
 
 	if rootEscape != 0 {

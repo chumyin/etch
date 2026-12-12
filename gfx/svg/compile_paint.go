@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func (c *compiler) resolveProp(n *xmlNode, override map[string]string, key string) string {
@@ -188,7 +187,7 @@ func (c *compiler) compileGradientRef(id string, alpha float32, bbox, vp geom.Re
 		interp = InterpLinearRGB
 	}
 
-	gradTransform := scene.IdentityTransform()
+	gradTransform := geom.Identity()
 	if gt, ok := mergedAttr("gradienttransform"); ok {
 		if m, err := ParseTransform(gt); err == nil {
 			gradTransform = m
@@ -208,11 +207,8 @@ func (c *compiler) compileGradientRef(id string, alpha float32, bbox, vp geom.Re
 		if bh <= 0 {
 			bh = 1
 		}
-		bboxMat := scene.MulTransform(
-			scene.TranslateTransform(float32(bbox.X), float32(bbox.Y)),
-			scaleTransform(bw, bh),
-		)
-		brushMat = scene.MulTransform(bboxMat, gradTransform)
+		bboxMat := geom.Translate(float32(bbox.X), float32(bbox.Y)).Mul(scaleTransform(bw, bh))
+		brushMat = bboxMat.Mul(gradTransform)
 	}
 
 	hasCurStop := false
@@ -298,13 +294,13 @@ func (c *compiler) emitClipPath(cp *xmlNode, vp geom.RectF, fontPx float64) bool
 
 	if len(children) == 1 {
 		ch := children[0]
-		mat := scene.IdentityTransform()
+		mat := geom.Identity()
 		if tf, ok := ch.attr("transform"); ok {
 			if m, err := ParseTransform(tf); err == nil {
 				mat = m
 			}
 		}
-		if scene.IsAxisAligned(mat) {
+		if mat.IsAxisAligned() {
 			switch ch.name {
 			case "rect":
 				x := attrLen(ch, "x", vp.W, fontPx, 0)
@@ -320,7 +316,7 @@ func (c *compiler) emitClipPath(cp *xmlNode, vp geom.RectF, fontPx float64) bool
 					ry = max(rx, 0)
 				}
 				r := min(rx, ry)
-				tr := scene.TransformRect(mat, geom.RectF{X: x, Y: y, W: w, H: h})
+				tr := mat.TransformRect(geom.RectF{X: x, Y: y, W: w, H: h})
 				if r > 0 {
 					sr := r * min(mat[0], mat[3])
 					c.ops = append(c.ops, drawOp{kind: opPushClipRounded, rect: tr, radii: [4]float32{sr, sr, sr, sr}})
@@ -333,7 +329,7 @@ func (c *compiler) emitClipPath(cp *xmlNode, vp geom.RectF, fontPx float64) bool
 				cy := attrLen(ch, "cy", vp.H, fontPx, 0)
 				r := attrLen(ch, "r", math.Hypot(vp.W, vp.H)/math.Sqrt2, fontPx, 0)
 				if r > 0 && math.Abs(float64(mat[0]-mat[3])) < 1e-4 {
-					tr := scene.TransformRect(mat, geom.RectF{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r})
+					tr := mat.TransformRect(geom.RectF{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r})
 					rad := float32(tr.W * 0.5)
 					c.ops = append(c.ops, drawOp{kind: opPushClipRounded, rect: tr, radii: [4]float32{rad, rad, rad, rad}})
 					return true
@@ -352,7 +348,7 @@ func (c *compiler) emitClipPath(cp *xmlNode, vp geom.RectF, fontPx float64) bool
 		bb := PathBounds(cmds)
 		if tf, ok := ch.attr("transform"); ok {
 			if m, err := ParseTransform(tf); err == nil {
-				bb = scene.TransformRect(m, bb)
+				bb = m.TransformRect(bb)
 			}
 		}
 		if !hasBounds {
@@ -527,15 +523,15 @@ func (c *compiler) emitSingleMarker(mk *xmlNode, v markerVertex, isStart bool, s
 	vbMat := ViewBoxTransform(vb, geom.RectF{W: mw, H: mh}, align, mos)
 	rx, ry := applyTransformPt(vbMat, float32(refX), float32(refY))
 
-	m := scene.TranslateTransform(float32(v.x), float32(v.y))
+	m := geom.Translate(float32(v.x), float32(v.y))
 	if angleRad != 0 {
-		m = scene.MulTransform(m, rotateTransform(angleRad))
+		m = m.Mul(rotateTransform(angleRad))
 	}
 	if unitScale != 1 {
-		m = scene.MulTransform(m, scaleTransform(unitScale, unitScale))
+		m = m.Mul(scaleTransform(unitScale, unitScale))
 	}
-	m = scene.MulTransform(m, scene.TranslateTransform(-rx, -ry))
-	m = scene.MulTransform(m, vbMat)
+	m = m.Mul(geom.Translate(-rx, -ry))
+	m = m.Mul(vbMat)
 
 	c.ops = append(c.ops, drawOp{kind: opPushTransform, mat: m})
 	for _, ch := range mk.children {

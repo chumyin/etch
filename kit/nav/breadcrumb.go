@@ -107,7 +107,7 @@ func Breadcrumb[T any](
 							Actions:  input.ActionPress,
 							PosInSet: idx + 1,
 							SetSize:  count,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 								if !disabled && kind == input.AccessPress {
 									trigger()
 									return true

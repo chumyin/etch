@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/client"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
@@ -19,7 +19,7 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
@@ -75,13 +75,13 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	// Process B upstream ui.View (automatically registers L2/L1 ctl handlers on upSrv).
 	appSW := software.NewRenderer(360, 220, 1)
 	defer appSW.Destroy()
-	appView := ui.NewHeadlessView(appSW, 360, 220, 1, func(c *ui.Ctx) {
+	appView := uibridge.NewHeadlessView(appSW, 360, 220, 1, func(c *ui.Ctx) {
 		ui.Col(c).W(ui.Px(360)).H(ui.Px(220)).PadAll(12).Gap(8).Body(func() {
 			ui.Box(c).TestID("hero-card").W(ui.Px(200)).H(ui.Px(90)).Bg(ui.Hex(0x2d2c3b)).Radius(8).
 				OnClick(func(*ui.InputEvent) {})
 			ui.Text(c, "Hello Lavender", ui.TextStyle{Size: 13}).TestID("hero-title")
 		})
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
 	_, _ = appView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -221,9 +221,9 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 
 	wbSW := software.NewRenderer(800, 560, 1)
 	defer wbSW.Destroy()
-	wbView := ui.NewHeadlessView(wbSW, 800, 560, 1, func(c *ui.Ctx) {
+	wbView := uibridge.NewHeadlessView(wbSW, 800, 560, 1, func(c *ui.Ctx) {
 		devtools.RenderView(c, st)
-	}, ui.ViewOptions{DisableDevControl: true})
+	}, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
 	defer wbView.Detach()
 
 	for _, tab := range []devtools.TabID{devtools.TabElements, devtools.TabL1, devtools.TabPerf, devtools.TabControls, devtools.TabVault} {

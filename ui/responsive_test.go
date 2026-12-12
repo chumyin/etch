@@ -20,7 +20,7 @@ func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {
 	lastW := float32(0)
 
 	labelSt := NewState("initial")
-	view := NewHeadlessView(sr, 400, 200, 1, func(c *Ctx) {
+	view := newHeadlessView(sr, 400, 200, 1, func(c *Ctx) {
 		outerBuilds++
 		lbl := labelSt.Get(c)
 		Responsive(c, func(c *Ctx, w, _ float32) {

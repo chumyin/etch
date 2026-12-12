@@ -62,7 +62,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
-	var srcNode *input.AccessNode
+	var srcNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		n := &tree.Nodes[i]
 		if n.Role == input.RoleTreeItem && n.Label == "src" {
@@ -82,13 +82,13 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 
 	// Focus "src": ArrowRight expands "src", second ArrowRight moves to first child "main.go".
 	tv.View.Focus(itemKeys["src"])
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !treeSt.IsExpanded("src") {
 		t.Fatal("expected ArrowRight to expand 'src'")
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if fk, _ := tv.View.FocusedKey(); fk != itemKeys["main.go"] {
 		t.Fatalf("expected second ArrowRight to focus 'main.go', got %d vs %d", fk, itemKeys["main.go"])
@@ -105,26 +105,26 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	}
 
 	// ArrowLeft on leaf "main.go" moves focus back to parent "src"; second ArrowLeft collapses "src".
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	if fk, _ := tv.View.FocusedKey(); fk != itemKeys["src"] {
 		t.Fatalf("expected ArrowLeft on child to focus parent 'src', got %d", fk)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if treeSt.IsExpanded("src") {
 		t.Fatal("expected second ArrowLeft to collapse 'src'")
 	}
 
 	// '*' expands all expandable siblings at root level ("src" and "docs").
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.Key8, Mods: input.ModShift, Text: "*"})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.Key8, Mods: input.ModShift, Text: "*"})
 	tv.StepFrame(16 * time.Millisecond)
 	if !treeSt.IsExpanded("src") || !treeSt.IsExpanded("docs") {
 		t.Fatalf("expected '*' to expand sibling roots src & docs")
 	}
 
 	// Typeahead "r" jumps to "readme.md", Enter selects and activates.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyR, Text: "r", Timestamp: 100 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyR, Text: "r", Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if !treeSt.Selection.IsSelected("readme.md") {
 		t.Fatalf("expected 'readme.md' selected, got %v", treeSt.Selection.Items())
@@ -135,7 +135,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 
 	// End skips disabled "locked" and lands on "readme.md".
 	tv.View.Focus(itemKeys["src"])
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	if fk, _ := tv.View.FocusedKey(); fk != itemKeys["readme.md"] {
 		t.Fatalf("expected End to skip disabled 'locked' and land on 'readme.md', got %d", fk)
 	}

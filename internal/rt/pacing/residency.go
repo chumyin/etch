@@ -1,7 +1,7 @@
 package pacing
 
 import (
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"time"
 )
 

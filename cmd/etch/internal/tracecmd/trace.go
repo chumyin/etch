@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 // Run executes the `etch trace` subcommand and returns an exit code.

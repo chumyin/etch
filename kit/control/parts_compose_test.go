@@ -17,9 +17,9 @@ import (
 // parts (Track, Thumb, SVPlane, Canvas, ...) being detached, freed, or unwired.
 
 func click(tv *uitest.TestView, x, y float64) {
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: y})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 }
 

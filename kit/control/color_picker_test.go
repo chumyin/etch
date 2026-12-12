@@ -115,23 +115,23 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	}
 
 	// 1. Click on SVPlane at center (110, 60) -> Sat=0.5, Val=0.5.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 60, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 110, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 110, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 110, Y: 60, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Sat-0.5)) > 1e-3 || math.Abs(float64(lastParts.Val-0.5)) > 1e-3 {
 		t.Fatalf("SVPlane click: Sat=%.3f Val=%.3f, want 0.5, 0.5", lastParts.Sat, lastParts.Val)
 	}
 
 	// 2. Immediate drag (1px move with Slop: -1) on SVPlane down to Val=0 (Y=110), Sat=0.75 (X=160).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 111, Y: 60}) // 1px move must respond immediately!
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 110, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 111, Y: 60}) // 1px move must respond immediately!
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Sat-0.505)) > 1e-3 {
 		t.Fatalf("Slop:-1 1px move did not update immediately: Sat=%.4f", lastParts.Sat)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 160, Y: 110})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 160, Y: 110, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 160, Y: 110})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 160, Y: 110, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Sat-0.75)) > 1e-3 || lastParts.Val != 0 {
 		t.Fatalf("SVPlane drag to black: Sat=%.3f Val=%.3f, want 0.75, 0", lastParts.Sat, lastParts.Val)
@@ -139,37 +139,37 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 
 	// 3. HueBar (at X=10..210, Y=118..138) drag to 180 deg (X=110) while Val == 0.
 	// Hue must update to 180 and Sat must remain 0.75!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 60, Y: 128})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 128, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 128})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 128, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 60, Y: 128})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 60, Y: 128, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 110, Y: 128})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 110, Y: 128, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Hue-180)) > 0.5 || math.Abs(float64(lastParts.Sat-0.75)) > 1e-3 || lastParts.Val != 0 {
 		t.Fatalf("Hue drag while Val=0 failed stability: Hue=%.2f Sat=%.3f Val=%.3f", lastParts.Hue, lastParts.Sat, lastParts.Val)
 	}
 
 	// 4. Drag Val back up to 1 (Y=10, X=160) -> recovers Hue=180, Sat=0.75, Val=1!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 160, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 160, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 160, Y: 10})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 160, Y: 10, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 160, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 160, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 160, Y: 10})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 160, Y: 10, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Hue-180)) > 0.5 || math.Abs(float64(lastParts.Sat-0.75)) > 1e-3 || lastParts.Val != 1 {
 		t.Fatalf("recover from Val=0 failed: %+v", lastParts)
 	}
 
 	// 5. AlphaBar (at X=10..210, Y=146..166): drag to 0 (X=10), verify Hue/Sat/Val stay stable, then back to 0.5 (X=110).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 156})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 156, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 156})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 156, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 110, Y: 156})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 110, Y: 156, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 10, Y: 156})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 10, Y: 156, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.Alpha != 0 || math.Abs(float64(lastParts.Hue-180)) > 0.5 || math.Abs(float64(lastParts.Sat-0.75)) > 1e-3 || lastParts.Val != 1 {
 		t.Fatalf("Alpha=0 stability failed: %+v", lastParts)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 156, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 156})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 156, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 10, Y: 156, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 110, Y: 156})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 110, Y: 156, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Alpha-0.5)) > 1e-3 || math.Abs(float64(lastParts.Hue-180)) > 0.5 {
 		t.Fatalf("Alpha=0.5 recovery failed: %+v", lastParts)
@@ -202,8 +202,8 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	disabled.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 	prevChanges := len(changes)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 128, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 128, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 110, Y: 128, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 110, Y: 128, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if len(changes) != prevChanges || lastParts.Hex != "#00FF00FF" {
 		t.Fatalf("disabled ColorPicker still mutated color: changes=%d->%d hex=%s", prevChanges, len(changes), lastParts.Hex)
@@ -214,13 +214,13 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	tree, _ = tv.Harness.AccessTree()
 	hueAn, _ := findAccessByLabel(tree, "Accent hue")
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: hueAn.ID, Action: input.AccessIncrement})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: hueAn.ID, Action: input.AccessIncrement})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Hue-125)) > 0.5 {
 		t.Fatalf("HueBar AccessIncrement = %.2f, want 125", lastParts.Hue)
 	}
 	svRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Sat-0.95)) > 1e-3 {
 		t.Fatalf("SVPlane KeyLeft Sat = %.3f, want 0.95", lastParts.Sat)

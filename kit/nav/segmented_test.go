@@ -86,7 +86,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		t.Fatal("expected non-nil AccessTree")
 	}
 	var rgFound bool
-	var dayNode, weekNode input.AccessNode
+	var dayNode, weekNode uitest.AccessNode
 	for _, n := range tree.Nodes {
 		switch n.Role {
 		case input.RoleRadioGroup:
@@ -132,7 +132,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		return geom.RectF{}
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	// Frame 1 starts retargeted spring, frame 2 anchors motion clock, frame 3 steps dt=16ms.
 	tv.StepFrame(16 * time.Millisecond)
 	buildsAfterStart := segBuilds
@@ -174,18 +174,18 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 5. Clicking disabled Week(1) at X=90, Y=20 does nothing.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 90, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 90, Y: 20, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 90, Y: 20, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 90, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 90, Y: 20, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 90, Y: 20, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Month" {
 		t.Fatalf("click on disabled item changed active to %q", active.Peek())
 	}
 
 	// 6. Clicking Year(3) at X=260, Y=20 selects Year(3) and animates smoothly to (247, 4, 105, 32).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 260, Y: 20})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 260, Y: 20, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 260, Y: 20, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 260, Y: 20})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 260, Y: 20, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 260, Y: 20, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(16 * time.Millisecond)
@@ -202,22 +202,22 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 
 	// 7. Wrap ArrowRight -> Day(0), End -> Year(3), ArrowLeft -> Month(2), Home -> Day(0).
 	itemRefs[3].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.Settle(120)
 	if active.Peek() != "Day" {
 		t.Fatalf("wrap ArrowRight = %q, want Day", active.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.Settle(120)
 	if active.Peek() != "Year" {
 		t.Fatalf("End = %q, want Year", active.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.Settle(120)
 	if active.Peek() != "Month" {
 		t.Fatalf("ArrowLeft = %q, want Month", active.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.Settle(120)
 	if active.Peek() != "Day" {
 		t.Fatalf("Home = %q, want Day", active.Peek())
@@ -280,7 +280,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 
 	// Instant spring jumps immediately with 0 active tracks on ArrowDown.
 	itemRefs[0].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "B" {
 		t.Fatalf("ArrowDown = %q, want B", active.Peek())
@@ -295,10 +295,10 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	// Disabling control blocks click and keyboard changes.
 	disabled.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 70})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 70, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 70, Button: 0})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 70})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 70, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 70, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "B" {
 		t.Fatalf("disabled Segmented changed active to %q", active.Peek())
@@ -325,13 +325,13 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 		t.Fatalf("uncontrolled initial Active = %q, want One", uncontrolledParts.Active)
 	}
 	uncontrolledRefs[1].Focus()
-	tv2.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv2.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv2.Settle(120)
 	if uncontrolledParts.Active != "Two" {
 		t.Fatalf("Space on focused item Active = %q, want Two", uncontrolledParts.Active)
 	}
 	// Loop=false stops at Two on ArrowRight.
-	tv2.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv2.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv2.Settle(120)
 	if uncontrolledParts.Active != "Two" {
 		t.Fatalf("Loop=false ArrowRight Active = %q, want Two", uncontrolledParts.Active)

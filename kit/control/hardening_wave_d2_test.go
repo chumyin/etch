@@ -3,7 +3,7 @@ package control_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"

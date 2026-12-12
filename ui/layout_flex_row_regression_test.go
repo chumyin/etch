@@ -12,7 +12,7 @@ func TestFlexRowInHugColWithMinHeightAndRelayoutTextSync(t *testing.T) {
 	t.Parallel()
 	tick := NewState(0)
 	var rowID, descID, ctrlID NodeID
-	v := NewHeadlessView(nil, 460, 400, 2, func(c *Ctx) {
+	v := newHeadlessView(nil, 460, 400, 2, func(c *Ctx) {
 		_ = tick.Get(c)
 		Col(c).W(Px(440)).Body(func() {
 			Col(c).Shrink(0).W(Pct(1)).MinW(Px(0)).Body(func() {

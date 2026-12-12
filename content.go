@@ -12,16 +12,18 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/sys/input"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-// Content is what a window shows: a user interface rendered by Etch.
-type Content interface {
-	// AttachContent connects the content to its window. NewWindow calls it
-	// on the main thread; only Etch's own packages implement it.
-	AttachContent(conn *content.Conn)
+// Content is an opaque handle to a retained user interface rendered by Etch
+// (returned by ui.View.Content()).
+type Content struct {
+	attach func(*content.Conn)
 }
+
+// Valid reports whether c references an attachable UI root.
+func (c Content) Valid() bool { return c.attach != nil }
 
 // attachContent connects the window's Content to its surface. Main thread
 // only.
@@ -36,7 +38,7 @@ func (w *Window) attachContent(ct Content) {
 		host.ThemeCachePreferences(prefs)
 	}
 	var loc string
-	var reg input.Region
+	var reg osinput.Region
 	var rtl bool
 	if host.LocaleCurrent != nil {
 		loc = host.LocaleCurrent()
@@ -135,7 +137,7 @@ func (w *Window) attachContent(ct Content) {
 	if f := w.fit; f != nil && f.native != nil && w.flyout != nil {
 		f.native(w, conn)
 	}
-	ct.AttachContent(conn)
+	ct.attach(conn)
 }
 
 // contentFlyout opens a flyout for the window's Content (content.Conn.Flyout):
@@ -174,7 +176,7 @@ func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) cont
 		Vibrancy:     material,
 		CornerRadius: int(math.Round(spec.Radius)),
 		FadeIn:       spec.FadeIn,
-		Content:      ct,
+		Content:      Content{attach: ct.AttachContent},
 	})
 	return &flyoutOfContent{f}
 }
@@ -199,19 +201,6 @@ func (f *flyoutOfContent) SetAnchor(a [4]float64) {
 func (f *flyoutOfContent) Invalidate()       { f.w.Invalidate() }
 func (f *flyoutOfContent) Close()            { f.w.Close() }
 func (f *flyoutOfContent) OnClose(fn func()) { f.w.OnClosed(fn) }
-
-// MarkDirty marks scope on the window's Content and coalesces a redraw
-// without escalating narrow scopes (like DirtyParam or DirtyPaint) to DirtyTree.
-// Safe from any goroutine.
-func (w *Window) MarkDirty(scope input.DirtyScope) {
-	if !w.content {
-		return
-	}
-	if c := w.conn.Load(); c != nil {
-		c.MarkDirty(scope)
-	}
-	w.scheduleInvalidate()
-}
 
 // Invalidate marks DirtyTree and redraws the window's Content, as after a
 // change of the state its user interface shows. Safe from any goroutine;
@@ -243,7 +232,7 @@ func (w *Window) Update(fn func()) {
 	}
 	postMain(func() {
 		fn()
-		w.MarkDirty(content.DirtyTree)
+		w.Invalidate()
 	})
 }
 
@@ -473,7 +462,7 @@ func (w *Window) detachContent() {
 // Main thread only.
 func contentLocaleChanged() {
 	var locale string
-	var region input.Region
+	var region osinput.Region
 	var rtl bool
 	if host.LocaleCurrent != nil {
 		locale = host.LocaleCurrent()

@@ -3,10 +3,10 @@ package software
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 type sampleBox struct{ minX, minY, maxX, maxY int }
@@ -59,7 +59,7 @@ func makeExternalTexSampler(reg *gpu.TextureRegistry, texID uint16, uv [4]float3
 	if !ok || !entry.HasCur {
 		return texSampler{}
 	}
-	planes, ok := d.CPUPlanes()
+	planes, ok := gpu.CPUPlanes(&d)
 	if !ok {
 		return texSampler{}
 	}

@@ -1,6 +1,6 @@
 package gpu
 
-import "github.com/ekesti/etch/gfx/scene"
+import "github.com/ekesti/etch/internal/gfx/scene"
 
 const maxSceneUploadSlots = 4
 

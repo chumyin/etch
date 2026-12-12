@@ -97,7 +97,7 @@ func Disclosure(
 					TestID:      o.TestID,
 					States:      states,
 					Actions:     actions,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+					OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 						if o.Disabled {
 							return false
 						}
@@ -359,7 +359,7 @@ func Accordion[T comparable](
 									Actions:  hActions,
 									PosInSet: idx + 1,
 									SetSize:  len(items),
-									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 										if itemDis {
 											return false
 										}

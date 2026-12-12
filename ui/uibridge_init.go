@@ -1,12 +1,20 @@
 package ui
 
 import (
+	igpu "github.com/ekesti/etch/internal/gfx/gpu"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/internal/uibridge"
 )
 
 func init() {
+	uibridge.DispatchEvent = func(view any, ev osinput.SurfaceEvent) osinput.EventOutcome {
+		if v, ok := view.(*View); ok && v != nil {
+			return v.dispatchEvent(ev)
+		}
+		return osinput.OutcomeIgnored
+	}
 	uibridge.NewView = func(surf *rt.Surface, root any, opts any) any {
 		var rootFn func(*Ctx)
 		if fn, ok := root.(func(*Ctx)); ok {
@@ -22,6 +30,22 @@ func init() {
 			}
 		}
 		return newView(surf, rootFn, o)
+	}
+	uibridge.NewHeadlessView = func(r igpu.Renderer, w, h, scale float32, root any, opts any) any {
+		var rootFn func(*Ctx)
+		if fn, ok := root.(func(*Ctx)); ok {
+			rootFn = fn
+		}
+		var o ViewOptions
+		switch v := opts.(type) {
+		case ViewOptions:
+			o = v
+		case *ViewOptions:
+			if v != nil {
+				o = *v
+			}
+		}
+		return newHeadlessView(r, w, h, scale, rootFn, o)
 	}
 	uibridge.Surface = func(view any) *rt.Surface {
 		if v, ok := view.(*View); ok && v != nil {

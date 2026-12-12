@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // JoinsGlyphs reports whether glyphs of a run whose edges share pixels
@@ -82,8 +82,8 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	for i, id := range ids {
 		gs = append(gs, s.Glyph(f, id, scale, xs[i], shade, opaque))
 	}
-	s.Lock()
-	defer s.Unlock()
+	s.lock()
+	defer s.unlock()
 	p := s.pool
 	shade = f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
@@ -178,9 +178,9 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 	g, retryWithSysLock := s.compositeGlyphRunLocked(fk, keyStr, f, ids, gs, rel, 0, scale, shade, opaque, true)
 	s.pool.mu.Unlock()
 	if retryWithSysLock {
-		s.Lock()
+		s.lock()
 		g, _ = s.compositeGlyphRunLocked(fk, keyStr, f, ids, gs, rel, 0, scale, shade, opaque, true)
-		s.Unlock()
+		s.unlock()
 	}
 	return g
 }

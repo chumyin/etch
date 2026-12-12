@@ -22,10 +22,28 @@ const (
 	HoverLayout
 )
 
+// EventKind identifies the kind of an InputEvent delivered to a UI handler.
+type EventKind uint8
+
+const (
+	EventPointerMove EventKind = iota + 1
+	EventPointerDown
+	EventPointerUp
+	EventPointerCancel
+	EventPointerLeave
+	EventPointerScroll
+	EventKeyDown
+	EventKeyUp
+	EventTextInput
+	EventCommand
+	EventCommandEnabled
+	EventPointerLookUp
+)
+
 type InputEvent struct {
 	Phase                      EventPhase
 	Target, Current            NodeKey
-	Kind                       sysinput.SurfaceEventKind
+	Kind                       EventKind
 	LocalX, LocalY             float32
 	WindowX, WindowY, DX, DY   float32
 	Button, Clicks             int

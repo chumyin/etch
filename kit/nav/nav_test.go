@@ -67,7 +67,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 		t.Fatal("expected non-nil AccessTree")
 	}
 	var tabListFound bool
-	var activeTabNode, disabledTabNode, activePanelNode input.AccessNode
+	var activeTabNode, disabledTabNode, activePanelNode uitest.AccessNode
 	var panelCount int
 	for _, n := range tree.Nodes {
 		switch n.Role {
@@ -108,7 +108,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 
 	// ArrowRight from Overview (0) skips disabled Billing (1) -> selects Security (2).
 	tabRefs[0].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.Settle(60)
 	if active.Peek() != "Security" {
 		t.Fatalf("ArrowRight active = %q, want Security", active.Peek())
@@ -118,33 +118,33 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 	}
 
 	// ArrowRight -> Audit (3), then Loop ArrowRight -> Overview (0).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.Settle(60)
 	if active.Peek() != "Audit" {
 		t.Fatalf("ArrowRight active = %q, want Audit", active.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.Settle(60)
 	if active.Peek() != "Overview" {
 		t.Fatalf("loop ArrowRight active = %q, want Overview", active.Peek())
 	}
 
 	// End -> Audit (3), Home -> Overview (0).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.Settle(60)
 	if active.Peek() != "Audit" {
 		t.Fatalf("End active = %q, want Audit", active.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.Settle(60)
 	if active.Peek() != "Overview" {
 		t.Fatalf("Home active = %q, want Overview", active.Peek())
 	}
 
 	// Typeahead "sec" -> Security.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Timestamp: 100 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyE, Timestamp: 150 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyC, Timestamp: 200 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyS, Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyE, Timestamp: 150 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyC, Timestamp: 200 * time.Millisecond})
 	tv.Settle(60)
 	if active.Peek() != "Security" {
 		t.Fatalf("Typeahead 'sec' active = %q, want Security", active.Peek())
@@ -209,7 +209,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	// Focus First, press ArrowDown -> moves focus to Second without changing active.
 	tabRefs[0].Focus()
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if !tabRefs[1].IsFocused() {
 		t.Fatal("ArrowDown in vertical Tabs did not move focus to Second")
@@ -222,23 +222,23 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	}
 
 	// ArrowRight in vertical mode is ignored.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !tabRefs[1].IsFocused() {
 		t.Fatal("ArrowRight should not move focus in vertical Tabs")
 	}
 
 	// KeySpace activates Second in manual mode.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Second" {
 		t.Fatalf("Space in TabManual active = %q, want Second", active.Peek())
 	}
 
 	// Clicking Third (y = 60..90) activates Third.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 75})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 75, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 75})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 75})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 75, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 75})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Third" {
 		t.Fatalf("click in TabManual active = %q, want Third", active.Peek())
@@ -281,9 +281,9 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	tvKM.StepFrame(0)
 
 	// Click inside Panel A (y=50) to increment Panel A's local state.
-	tvKM.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 50})
-	tvKM.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 50, Clicks: 1})
-	tvKM.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 50})
+	tvKM.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 50})
+	tvKM.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 50, Clicks: 1})
+	tvKM.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 50})
 	tvKM.StepFrame(16 * time.Millisecond)
 	if panelCounters[0].Peek() != 1 {
 		t.Fatalf("Panel A counter = %d, want 1", panelCounters[0].Peek())
@@ -303,9 +303,9 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 			t.Fatalf("KeepMounted active B RoleTabPanels = %v, want [B]", panels)
 		}
 	}
-	tvKM.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 50})
-	tvKM.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 50, Clicks: 1})
-	tvKM.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 50})
+	tvKM.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 50})
+	tvKM.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 50, Clicks: 1})
+	tvKM.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 50})
 	tvKM.StepFrame(16 * time.Millisecond)
 	if panelCounters[1].Peek() != 1 {
 		t.Fatalf("Panel B counter = %d, want 1", panelCounters[1].Peek())
@@ -430,40 +430,40 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 
 	// Focus bold, verify kit.Button Enter works.
 	rBold.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	if boldClicks != 1 {
 		t.Fatalf("boldClicks = %d, want 1", boldClicks)
 	}
 
 	// ArrowRight skips disabledBtn -> italic; ArrowRight skips separator -> custom; ArrowRight loops -> bold.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !rItalic.IsFocused() {
 		t.Fatal("ArrowRight from bold did not focus italic (skipping disabled)")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !rCustom.IsFocused() {
 		t.Fatal("ArrowRight from italic did not focus custom (skipping separator)")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !rBold.IsFocused() {
 		t.Fatal("Loop ArrowRight from custom did not wrap to bold")
 	}
 
 	// End -> custom; Home -> bold; ArrowLeft wraps -> custom.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
 	if !rCustom.IsFocused() {
 		t.Fatal("End did not focus custom")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
 	if !rBold.IsFocused() {
 		t.Fatal("Home did not focus bold")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if !rCustom.IsFocused() {
 		t.Fatal("Loop ArrowLeft from bold did not wrap to custom")
@@ -471,9 +471,9 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 
 	// Clicking custom box fires its OnClick handler.
 	// Layout x: padLeft(4) + bold(60) + gap(4) + disabled(60) + gap(4) + italic(60) + gap(4) + sep(1) + gap(4) = 201..261, y=4..34.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 220, Y: 18})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 220, Y: 18, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 220, Y: 18})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 220, Y: 18})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 220, Y: 18, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 220, Y: 18})
 	tv.StepFrame(16 * time.Millisecond)
 	if customClicks != 1 {
 		t.Fatalf("customClicks = %d, want 1", customClicks)
@@ -562,7 +562,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 		t.Fatal("expected AccessTree")
 	}
 	var navFound bool
-	var links []input.AccessNode
+	var links []uitest.AccessNode
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleNavigation && n.Label == "Breadcrumb" {
 			navFound = true
@@ -582,20 +582,20 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	}
 
 	// Click "Home" (x=20, y=12) -> navigates to "Home".
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 12})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 12, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 12, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 12})
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Focus "Projects" and press Enter -> navigates to "Projects".
 	itemRefs[1].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Clicking last item "Etch" (CurrentPage) must NOT trigger OnNavigate.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 12})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 180, Y: 12, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 180, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 180, Y: 12, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 180, Y: 12})
 	tv.StepFrame(16 * time.Millisecond)
 
 	if !slices.Equal(navCalls, []string{"Home", "Projects"}) {
@@ -627,9 +627,9 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	}
 	defer tvDis.Close()
 	tvDis.StepFrame(0)
-	tvDis.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 12})
-	tvDis.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 12, Clicks: 1})
-	tvDis.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 12})
+	tvDis.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 12})
+	tvDis.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 12, Clicks: 1})
+	tvDis.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 12})
 	tvDis.StepFrame(16 * time.Millisecond)
 	if disNavCalls != 0 || disSepCalls != 0 {
 		t.Fatalf("expected 0 disabled nav calls and 0 single-item separators, got nav=%d sep=%d", disNavCalls, disSepCalls)

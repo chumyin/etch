@@ -98,7 +98,7 @@ func ContextMenu(
 				Description: o.Description,
 				TestID:      o.TestID,
 				Actions:     input.ActionShowMenu,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if kind == input.AccessShowMenu {
 						openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
 						return true
@@ -364,7 +364,7 @@ func MenuBar(
 						PosInSet: idx + 1,
 						SetSize:  len(sections),
 						Actions:  input.ActionPress,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 							if !sec.Disabled && kind == input.AccessPress {
 								slot.suppressNextClick = false
 								if slot.activeIdx.Peek() == idx {

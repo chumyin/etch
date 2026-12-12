@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // RDGLoweringMode selects the hardware render-dependency-graph lowering path.

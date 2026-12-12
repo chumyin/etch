@@ -10,7 +10,7 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
@@ -277,11 +277,11 @@ func clickNodeCenter(view *ui.View, n ui.DevNodeInfo, tick *time.Duration) {
 	cx := n.Bounds.X + n.Bounds.W*0.5
 	cy := n.Bounds.Y + n.Bounds.H*0.5
 	*tick += 16 * time.Millisecond
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy, Timestamp: *tick})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy, Timestamp: *tick})
 	*tick += 16 * time.Millisecond
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Buttons: 1, Clicks: 1, Timestamp: *tick})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Buttons: 1, Clicks: 1, Timestamp: *tick})
 	*tick += 16 * time.Millisecond
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Buttons: 0, Clicks: 1, Timestamp: *tick})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Buttons: 0, Clicks: 1, Timestamp: *tick})
 }
 
 func TestAllTabsAndSubTabsZeroAuditIssues(t *testing.T) {
@@ -292,9 +292,9 @@ func TestAllTabsAndSubTabsZeroAuditIssues(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	tick := 16 * time.Millisecond
@@ -344,9 +344,9 @@ func TestKitChartsColorPickerAndSlidersRenderItems(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	tick := 16 * time.Millisecond
@@ -412,9 +412,9 @@ func TestLensL0ScrollableAndWheelScrolls(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 840, 320, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 840, 320, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	st.ActiveTab.Set(TabElements)
@@ -434,7 +434,7 @@ func TestLensL0ScrollableAndWheelScrolls(t *testing.T) {
 
 	cx := scrollNode.Bounds.X + scrollNode.Bounds.W*0.5
 	cy := scrollNode.Bounds.Y + scrollNode.Bounds.H*0.5
-	view.DispatchEvent(input.SurfaceEvent{
+	uibridge.DispatchEvent(view, input.SurfaceEvent{
 		Kind:        input.PointerScroll,
 		X:           cx,
 		Y:           cy,
@@ -484,9 +484,9 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 		}
 	}
 
-	view := ui.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	st.ActiveTab.Set(TabElements)
@@ -502,7 +502,7 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 	prevSelected := st.SelectedNodeID.Peek()
 	cx := rowNode.Bounds.X + rowNode.Bounds.W*0.5
 	cy := rowNode.Bounds.Y + rowNode.Bounds.H*0.5
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy, Timestamp: 32 * time.Millisecond})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy, Timestamp: 32 * time.Millisecond})
 	if _, err := view.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame hover: %v", err)
 	}
@@ -514,9 +514,9 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 	}
 
 	// Click node 3 -> SelectedNodeID becomes 3, then move pointer away -> HoveredNodeID clears to 0 while SelectedNodeID stays 3.
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Buttons: 1, Clicks: 1, Timestamp: 64 * time.Millisecond})
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Buttons: 0, Clicks: 1, Timestamp: 80 * time.Millisecond})
-	view.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 4, Y: 4, Timestamp: 96 * time.Millisecond})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Buttons: 1, Clicks: 1, Timestamp: 64 * time.Millisecond})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Buttons: 0, Clicks: 1, Timestamp: 80 * time.Millisecond})
+	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerMove, X: 4, Y: 4, Timestamp: 96 * time.Millisecond})
 	if _, err := view.StepFrame(16*time.Millisecond, 112*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame unhover: %v", err)
 	}
@@ -542,11 +542,11 @@ func TestDevTreeSnapshotSurfaceVisibleRectParityInStore(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 800, 600, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 800, 600, 1, func(c *ui.Ctx) {
 		ui.Box(c).W(ui.Px(800)).H(ui.Px(600)).Body(func() {
 			ui.Box(c).Float().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x2d6cdf)).TestID("parity-offset-target")
 		})
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 	view.Dev().SetDiagnostics(true)
 	view.RebuildFrame()

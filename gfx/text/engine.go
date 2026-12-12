@@ -211,7 +211,7 @@ type Font struct {
 	// Core Text computes them lazily per font under decoCached.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
 	face                                                 glyphFaceKey
-	faceCache                                            uint64 // high 32 bits: AtlasPool.id, low 32 bits: interned faceID (atomic)
+	faceCache                                            uint64 // high 32 bits: atlasPool.id, low 32 bits: interned faceID (atomic)
 	lastUsed                                             uint64
 }
 

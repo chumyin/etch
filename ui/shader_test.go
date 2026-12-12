@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/menu"
@@ -15,16 +15,14 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 	defer sr.Destroy()
 
 	var (
-		gotRes gpu.Resources
-		mat    gpu.MaterialHandle
-		tex    gpu.TextureHandle
+		mat gpu.MaterialHandle
+		tex gpu.TextureHandle
 	)
 
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
-		gotRes = c.Resources()
-		if !mat.Valid() && gotRes.Materials != nil {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+		if !mat.Valid() {
 			var ok bool
-			mat, ok = gotRes.Materials.Register(gpu.MaterialDesc{
+			mat, ok = c.RegisterMaterial(gpu.MaterialDesc{
 				Name:            "test-tex0-u1",
 				ExpectsTextures: 1,
 				BlendMode:       gpu.MaterialBlendPremul,
@@ -42,10 +40,10 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 				t.Fatalf("failed to register custom material")
 			}
 		}
-		if !tex.Valid() && gotRes.Textures != nil {
+		if !tex.Valid() {
 			// 1x1 bright red RGBA8 premul texture.
 			var ok bool
-			tex, ok = gotRes.Textures.Register(gpu.ExternalTextureDesc{
+			tex, ok = c.RegisterTexture(gpu.ExternalTextureDesc{
 				Kind:          gpu.ExternalHandleSoftwareBuffer,
 				Width:         1,
 				Height:        1,
@@ -72,8 +70,8 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 	defer v.Detach()
 
 	v.RebuildFrame()
-	if gotRes.Images == nil || gotRes.Textures == nil || gotRes.Materials == nil {
-		t.Fatalf("expected non-nil Ctx.Resources registries, got %+v", gotRes)
+	if !mat.Valid() || !tex.Valid() {
+		t.Fatalf("expected valid material and texture handles, got mat=%+v tex=%+v", mat, tex)
 	}
 	if rendered, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame: rendered=%v err=%v", rendered, err)

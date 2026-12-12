@@ -100,7 +100,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 		t.Fatal("expected TextInput focused and active")
 	}
 	// Right arrow moves from logical end (rune 3, visual left) toward logical start (rune 0, visual right).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	sel := inState.Client.Selection()
 	if sel.Range.Start >= 3 {

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
@@ -121,13 +121,44 @@ func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 	return true
 }
 
+func eventKindFromSurface(k input.SurfaceEventKind) EventKind {
+	switch k {
+	case input.PointerMove:
+		return EventPointerMove
+	case input.PointerDown:
+		return EventPointerDown
+	case input.PointerUp:
+		return EventPointerUp
+	case input.PointerCancel:
+		return EventPointerCancel
+	case input.PointerLeave:
+		return EventPointerLeave
+	case input.PointerScroll:
+		return EventPointerScroll
+	case input.KeyPressed:
+		return EventKeyDown
+	case input.KeyReleased:
+		return EventKeyUp
+	case input.TextInput:
+		return EventTextInput
+	case input.SurfaceCommand:
+		return EventCommand
+	case input.SurfaceCommandEnabled:
+		return EventCommandEnabled
+	case input.PointerLookUp:
+		return EventPointerLookUp
+	default:
+		return 0
+	}
+}
+
 func (v *View) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target NodeID) {
 	ts := ev.Timestamp
 	if ts == 0 && v != nil {
 		ts = v.Now()
 	}
 	*ie = InputEvent{
-		Target: nodeKeySafe(v, target), Kind: ev.Kind, WindowX: float32(ev.X), WindowY: float32(ev.Y),
+		Target: nodeKeySafe(v, target), Kind: eventKindFromSurface(ev.Kind), WindowX: float32(ev.X), WindowY: float32(ev.Y),
 		DX: float32(ev.DX), DY: float32(ev.DY), Button: ev.Button, Buttons: ev.Buttons, Clicks: ev.Clicks,
 		Pointer: ev.Pointer, Key: ev.Key, PhysicalKey: ev.PhysicalKey, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat,
 		Text: ev.Text, ScrollPhase: ev.ScrollPhase, Precise: ev.Precise, Momentum: ev.Momentum,

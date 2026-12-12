@@ -8,8 +8,8 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func (r *Renderer) addWaitSem(sem vkSemaphore, val uint64) {

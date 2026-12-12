@@ -5,10 +5,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 type devTaskRecord struct {
@@ -376,7 +376,7 @@ func (dv DevView) AuditParity(maxDelta float64) error {
 	defer refR.Destroy()
 	freshOpts := v.opts
 	freshOpts.DisableTasks = true
-	refV := NewHeadlessView(refR, float32(vp.W), float32(vp.H), sc, v.rootFn, freshOpts)
+	refV := newHeadlessView(refR, float32(vp.W), float32(vp.H), sc, v.rootFn, freshOpts)
 	defer refV.Detach()
 	refV.surf.SetEnv(v.surf.Env(), input.EnvAll)
 	refV.RebuildFrame()

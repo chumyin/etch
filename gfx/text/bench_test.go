@@ -154,11 +154,11 @@ func BenchmarkGlyphCache(b *testing.B) {
 	b.Run("hit_locked", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			s.Lock()
+			s.lock()
 			for _, g := range glyphs {
-				s.GlyphLocked(g.Font, g.ID, 2, g.X*2, 0, false)
+				s.glyphBatchLocked(g.Font, g.ID, 2, g.X*2, 0, false)
 			}
-			s.Unlock()
+			s.unlock()
 		}
 	})
 
@@ -252,14 +252,14 @@ func BenchmarkReleaseShapingIdleShrink(b *testing.B) {
 	b.ReportAllocs()
 	var afterBytes int
 	for b.Loop() {
-		for s.MaskAtlas.Stats().ActivePages < 4 {
-			if _, ok := s.MaskAtlas.Alloc(250, 250, 1); !ok {
+		for s.maskAtlas.Stats().ActivePages < 4 {
+			if _, ok := s.maskAtlas.Alloc(250, 250, 1); !ok {
 				break
 			}
 		}
 		s.TrimMemory()
-		st := s.MaskAtlas.Stats()
-		cst := s.ColorAtlas.Stats()
+		st := s.maskAtlas.Stats()
+		cst := s.colorAtlas.Stats()
 		afterBytes = st.BackingBytes + cst.BackingBytes
 	}
 	b.ReportMetric(float64(afterBytes)/1024, "idle-KiB")
@@ -352,30 +352,30 @@ func BenchmarkGlyphRetained(b *testing.B) {
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			s.Lock()
+			s.lock()
 			for _, g := range gs {
-				_ = s.GlyphRetainedLocked(g.Font, g.ID, 2, 0, false)
+				_ = s.glyphRetainedBatchLocked(g.Font, g.ID, 2, 0, false)
 			}
-			s.Unlock()
+			s.unlock()
 		}
 	})
 
 	b.Run("shared_pool", func(b *testing.B) {
-		pool := NewAtlasPool(AtlasPoolOptions{})
-		s1 := NewWithPool(pool)
-		s2 := NewWithPool(pool)
-		l := s1.Layout(Params{Text: "Shared multi-window AtlasPool glyphs", Style: Style{Size: 14}})
+		pool := newAtlasPool(atlasPoolOptions{})
+		s1 := newWithPool(pool)
+		s2 := newWithPool(pool)
+		l := s1.Layout(Params{Text: "Shared multi-window atlasPool glyphs", Style: Style{Size: 14}})
 		gs := l.Lines[0].Glyphs
 		for _, g := range gs {
 			_ = s1.GlyphRetained(g.Font, g.ID, 2, 0, false)
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			s2.Lock()
+			s2.lock()
 			for _, g := range gs {
-				_ = s2.GlyphRetainedLocked(g.Font, g.ID, 2, 0, false)
+				_ = s2.glyphRetainedBatchLocked(g.Font, g.ID, 2, 0, false)
 			}
-			s2.Unlock()
+			s2.unlock()
 		}
 	})
 }
@@ -401,19 +401,19 @@ func BenchmarkConcurrentLayoutAndRaster(b *testing.B) {
 			return
 		}
 		for pb.Next() {
-			s.Lock()
+			s.lock()
 			for _, g := range gs {
-				_ = s.GlyphRetainedLocked(g.Font, g.ID, 2, 0, false)
+				_ = s.glyphRetainedBatchLocked(g.Font, g.ID, 2, 0, false)
 			}
-			s.Unlock()
+			s.unlock()
 		}
 	})
 }
 
 func BenchmarkGlyphRetainedParallel(b *testing.B) {
-	pool := NewAtlasPool(AtlasPoolOptions{})
-	s1 := NewWithPool(pool)
-	s2 := NewWithPool(pool)
+	pool := newAtlasPool(atlasPoolOptions{})
+	s1 := newWithPool(pool)
+	s2 := newWithPool(pool)
 	l := s1.Layout(Params{Text: "The quick brown fox jumps over the lazy dog", Style: Style{Size: 14}, Width: 300})
 	gs := l.Lines[0].Glyphs
 	for _, g := range gs {

@@ -73,8 +73,8 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
-	var singleList, multiList *input.AccessNode
-	var appleNode, bananaNode *input.AccessNode
+	var singleList, multiList *uitest.AccessNode
+	var appleNode, bananaNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		n := &tree.Nodes[i]
 		if n.Role == input.RoleList && n.Label == "Single Fruit" {
@@ -107,8 +107,8 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 
 	// Single Listbox keyboard: ArrowDown skips disabled "Banana" -> lands on "Cherry", Enter selects & activates.
 	tv.View.Focus(itemKeys[0])
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Cherry" {
 		t.Fatalf("active = %q, want Cherry (after skipping disabled Banana)", active.Peek())
@@ -121,8 +121,8 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	}
 
 	// Typeahead jump from "Cherry" to "Elderberry" via "e".
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyE, Text: "e", Timestamp: 100 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyE, Text: "e", Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Elderberry" {
 		t.Fatalf("after typeahead 'e' + Space active = %q, want Elderberry", active.Peek())
@@ -130,12 +130,12 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 
 	// Multi Listbox pointer Shift-range & Ctrl-toggle.
 	// Multi listbox starts at x = 162, items at y = 0..28, 28..56, 56..84, 84..112.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 14})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 14, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 14}) // selects Apple
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 98})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 98, Mods: input.ModShift, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 98}) // Shift-range Apple..Date skipping Banana -> [Apple, Cherry, Date]
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 200, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 200, Y: 14, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 200, Y: 14}) // selects Apple
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 200, Y: 98})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 200, Y: 98, Mods: input.ModShift, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 200, Y: 98}) // Shift-range Apple..Date skipping Banana -> [Apple, Cherry, Date]
 	tv.StepFrame(16 * time.Millisecond)
 
 	gotMulti := multiSel.Items()
@@ -144,9 +144,9 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	}
 
 	// Ctrl+Click toggles Cherry off -> [Apple, Date].
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 70})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 70, Mods: input.ModCtrl, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 70})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 200, Y: 70})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 200, Y: 70, Mods: input.ModCtrl, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 200, Y: 70})
 	tv.StepFrame(16 * time.Millisecond)
 	gotMulti = multiSel.Items()
 	if len(gotMulti) != 2 || gotMulti[0] != "Apple" || gotMulti[1] != "Date" {
@@ -202,7 +202,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
-	var trigNode *input.AccessNode
+	var trigNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RolePopUpButton && tree.Nodes[i].Label == "Greek" {
 			trigNode = &tree.Nodes[i]
@@ -215,19 +215,19 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 
 	// Closed-trigger typeahead 'g' -> jumps straight to "Gamma".
 	tv.View.Focus(trigKey)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyG, Text: "g", Timestamp: 50 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyG, Text: "g", Timestamp: 50 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "Gamma" {
 		t.Fatalf("after closed-trigger typeahead 'g' val = %q, want Gamma", val.Peek())
 	}
 
 	// ArrowDown opens popup and focuses active option ("Gamma"), then ArrowDown -> "Delta", Enter commits & restores focus to trigger.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.Settle(30)
 
 	tree, _ = tv.Harness.AccessTree()
 	trigNode = nil
-	var listNode *input.AccessNode
+	var listNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RolePopUpButton {
 			trigNode = &tree.Nodes[i]
@@ -244,8 +244,8 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	}
 
 	// Move to Delta and press Enter.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.Settle(30)
 
 	if val.Peek() != "Delta" {
@@ -256,9 +256,9 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	}
 
 	// Open with Space and dismiss with Escape without changing value.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.Settle(30)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(30)
 	if val.Peek() != "Delta" {
 		t.Fatalf("Escape changed value unexpectedly to %q", val.Peek())
@@ -310,13 +310,13 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	}
 
 	clickHold := func(x, y float64, clicks int) {
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 22})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 50, Y: 22})
 	tv.StepFrame(16 * time.Millisecond)
 	for i := range 6 {
 		want := (i % 2) == 0
@@ -331,16 +331,16 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	if !isSelectOpen() {
 		t.Fatal("expected Select open before drag-off check")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 50, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if isSelectOpen() {
 		t.Fatal("expected Select closed after drag-off")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 22})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 50, Y: 22})
 	tv.StepFrame(16 * time.Millisecond)
 	clickHold(50, 22, 1)
 	if !isSelectOpen() {

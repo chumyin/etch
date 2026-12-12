@@ -178,13 +178,13 @@ import (
 	"os"
 
 	"example.com/matapp/materials"
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/ui"
 )
 
 func main() {
-	reg := gpu.NewMaterialRegistry()
-	defer reg.Close()
-	handles, ok := materials.RegisterAll(reg)
+	v := ui.New(nil)
+	defer v.Detach()
+	handles, ok := materials.RegisterAll(v)
 	if !ok || len(handles) != 3 {
 		fmt.Fprintf(os.Stderr, "RegisterAll ok=%v len=%d\n", ok, len(handles))
 		os.Exit(1)

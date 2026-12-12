@@ -11,16 +11,16 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func findAccessByLabel(tree *input.AccessTree, label string) (input.AccessNode, bool) {
+func findAccessByLabel(tree *uitest.AccessTree, label string) (uitest.AccessNode, bool) {
 	if tree == nil {
-		return input.AccessNode{}, false
+		return uitest.AccessNode{}, false
 	}
 	for _, n := range tree.Nodes {
 		if n.Label == label {
 			return n, true
 		}
 	}
-	return input.AccessNode{}, false
+	return uitest.AccessNode{}, false
 }
 
 func makeStackedSamples(n int) []widgets.BarSample {
@@ -110,14 +110,14 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	}
 
 	// 1. Hover bar 0 (X=11, Y=30) -> HoveredIndex=0, zero parent rebuild!
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 11, Y: 30})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 11, Y: 30})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.HoveredIndex != 0 {
 		t.Fatalf("hover bar 0: HoveredIndex=%d, want 0", lastParts.HoveredIndex)
 	}
 
 	// 2. Hover bar 60 (midpoint X = 10 + 240 = 250) -> HoveredIndex ~ 60.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 251, Y: 30})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 251, Y: 30})
 	tv.StepFrame(16 * time.Millisecond)
 	midIdx := lastParts.HoveredIndex
 	if midIdx < 58 || midIdx > 62 {
@@ -132,15 +132,15 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	}
 
 	// 3. Click hovered bar -> SelectedIndex updates and OnSelect fires.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 251, Y: 30, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 251, Y: 30, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 251, Y: 30, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 251, Y: 30, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != midIdx || !slices.Equal(selected, []int{midIdx}) {
 		t.Fatalf("click select: SelectedIndex=%d selected=%v, want %d", lastParts.SelectedIndex, selected, midIdx)
 	}
 
 	// 4. Pointer leave clears hover cleanly.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 2, Y: 2})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 2, Y: 2})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.HoveredIndex != -1 || hovered[len(hovered)-1] != -1 {
 		t.Fatalf("pointer leave did not clear HoveredIndex: last=%d hovered=%v", lastParts.HoveredIndex, hovered)
@@ -151,17 +151,17 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 
 	// 5. Keyboard navigation on focused Canvas.
 	canvasRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != midIdx+1 {
 		t.Fatalf("KeyRight SelectedIndex=%d, want %d", lastParts.SelectedIndex, midIdx+1)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != 0 {
 		t.Fatalf("KeyHome SelectedIndex=%d, want 0", lastParts.SelectedIndex)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != 119 {
 		t.Fatalf("KeyEnd SelectedIndex=%d, want 119", lastParts.SelectedIndex)
@@ -185,12 +185,12 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	}
 
 	// 8. Hover bar 10, then send explicit PointerLeave event -> clears hover.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 51, Y: 30})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 51, Y: 30})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.HoveredIndex < 0 {
 		t.Fatalf("expected hover >= 0 before PointerLeave, got %d", lastParts.HoveredIndex)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLeave})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerLeave})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.HoveredIndex != -1 {
 		t.Fatalf("explicit PointerLeave did not clear HoveredIndex: got %d", lastParts.HoveredIndex)

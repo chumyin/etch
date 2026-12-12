@@ -304,7 +304,7 @@ func SplitPane(
 						Max:         float64(hi * 100),
 						Now:         float64(effRatio * 100),
 						Step:        float64(step * 100),
-						OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 							if o.Disabled {
 								return false
 							}

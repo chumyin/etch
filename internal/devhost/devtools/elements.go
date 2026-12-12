@@ -182,7 +182,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 								Label:   fmt.Sprintf("%d layout issues", len(auditIssues)),
 								TestID:  "devtools-audit-jump",
 								Actions: input.ActionPress,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if kind == input.AccessPress {
 										st.SelectNode(firstIssueID)
 										return true
@@ -596,7 +596,7 @@ func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
 			TestID:  fmt.Sprintf("devtools-flex-toggle-%d", nd.ID),
 			States:  toggleStates,
 			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if kind == input.AccessPress && st != nil {
 					st.TogglePinFlex(nodeID)
 					return true

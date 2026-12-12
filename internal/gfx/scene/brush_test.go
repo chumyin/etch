@@ -3,7 +3,7 @@ package scene_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func TestBrushTableSetMultiStopNoOpSkipsDirty(t *testing.T) {

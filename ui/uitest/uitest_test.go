@@ -287,7 +287,7 @@ func TestUITestShowDefinition(t *testing.T) {
 }
 
 func TestUITestDefaultEnvAndNoopLazyReadback(t *testing.T) {
-	var env input.Env
+	var env ui.Env
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		env = c.Env()
 		ui.Box(c).Size(ui.Px(32), ui.Px(32)).Bg(ui.RGBA(1, 0, 0, 1))
@@ -345,7 +345,7 @@ func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 	if tree == nil {
 		t.Fatal("nil AccessTree")
 	}
-	var axTxt *input.AccessNode
+	var axTxt *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RoleText && tree.Nodes[i].Label == "Translated" {
 			axTxt = &tree.Nodes[i]

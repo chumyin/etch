@@ -6,9 +6,9 @@ import (
 	"image"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 type (
@@ -393,7 +393,7 @@ func (s *vkUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint16, c
 			nxt.tex = s.importDMABuf(d, vkFmt)
 		}
 	case gpu.ExternalHandleSoftwareBuffer:
-		if pl, ok := d.CPUPlanes(); ok {
+		if pl, ok := gpu.CPUPlanes(&d); ok {
 			switch d.Format {
 			case gpu.TexFormatI420:
 				nxt.tex, _ = s.uploadNewTex2D(vkFormatR8Unorm, d.Width, d.Height, d.CPUPixels, pl.YStride, d.Width)

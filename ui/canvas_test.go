@@ -6,14 +6,14 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
@@ -36,18 +36,17 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 	var textLay *text.Layout
 
 	var childRef = NewRef()
-	v := NewHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		gotNow = c.Now()
-		res := c.Resources()
-		if imgHandle.ID == 0 && res.Images != nil {
+		if !imgHandle.Valid() {
 			pix := []byte{
 				255, 255, 0, 255, 255, 255, 0, 255,
 				255, 255, 0, 255, 255, 255, 0, 255,
 			}
-			imgHandle, _ = res.Images.AllocHandle(2, 2, 8, gpu.FormatRGBA8Premul, pix)
+			imgHandle, _ = c.UploadImage(2, 2, pix)
 		}
-		if !texHandle.Valid() && res.Textures != nil {
-			texHandle, _ = res.Textures.Register(gpu.ExternalTextureDesc{
+		if !texHandle.Valid() {
+			texHandle, _ = c.RegisterTexture(gpu.ExternalTextureDesc{
 				Kind:          gpu.ExternalHandleSoftwareBuffer,
 				Width:         1,
 				Height:        1,
@@ -152,7 +151,7 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 		useBlue    atomic.Bool
 	)
 
-	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		buildCount.Add(1)
 		Box(c).Size(Px(64), Px(64)).Body(func() {
 			Box(c).Ref(drawRef).Size(Px(64), Px(64)).Draw(func(cv *Canvas, rect geom.RectF) {
@@ -219,7 +218,7 @@ func BenchmarkRetainedDrawLeafRequestDraw(b *testing.B) {
 	defer sr.Destroy()
 	drawRef := NewRef()
 	var toggle atomic.Bool
-	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		Box(c).Size(Px(64), Px(64)).Body(func() {
 			Box(c).Ref(drawRef).Size(Px(64), Px(64)).Draw(func(cv *Canvas, rect geom.RectF) {
 				col := RGBA(1, 0, 0, 1)
@@ -245,7 +244,7 @@ func TestRoundedClipBorderCornerPreservationAndSrcOver(t *testing.T) {
 	sr := software.NewRenderer(80, 80, 1)
 	defer sr.Destroy()
 
-	v := NewHeadlessView(sr, 80, 80, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 80, 80, 1, func(c *Ctx) {
 		Box(c).Size(Px(80), Px(80)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
 			Box(c).Pos(10, 10).Size(Px(60), Px(60)).
 				Radius(14).
@@ -296,7 +295,7 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 	opState := NewState[float32](1.0)
 	prefixH := NewState[float32](24)
 
-	v := NewHeadlessView(sr, 120, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 120, 200, 1, func(c *Ctx) {
 		opVal := StateFloat(c, opState)
 		ph := prefixH.Get(c)
 		Box(c).Size(Px(120), Px(200)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
@@ -375,7 +374,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 
 	drawRef := NewRef()
 	remaining := 2
-	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		Box(c).Size(Px(64), Px(64)).Body(func() {
 			Box(c).Ref(drawRef).Size(Px(64), Px(64)).Draw(func(cv *Canvas, rect geom.RectF) {
 				cv.FillRect(rect, RGBA(0.2, 0.4, 0.8, 1))
@@ -444,7 +443,7 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 	var order []string
 	var contentNow, glideNow time.Duration
 
-	v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		buildCount.Add(1)
 		Box(c).Size(Px(64), Px(64)).Access(Access{Role: input.RoleTextField, Label: "Editor"}).Body(func() {
 			Box(c).Ref(contentRef).Fill().Draw(func(cv *Canvas, rect geom.RectF) {
@@ -486,5 +485,95 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 	}
 	if contentNow != 24*time.Millisecond || glideNow != 24*time.Millisecond {
 		t.Fatalf("latched frame clocks = (%v, %v), want (24ms, 24ms)", contentNow, glideNow)
+	}
+}
+
+func TestCanvasNewAPIsAndViewResources(t *testing.T) {
+	sr := software.NewRenderer(64, 64, 1)
+	defer sr.Destroy()
+
+	var mat gpu.MaterialHandle
+	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
+		Box(c).Size(Px(64), Px(64)).Bg(RGBA(1, 0, 0, 1)).Draw(func(cv *Canvas, r geom.RectF) {
+			cv.PushLayer(0.5, BlendNormal)
+			cv.PushRotate(0.1)
+			cv.DrawShader(geom.RectF{X: 0, Y: 0, W: 16, H: 16}, mat, ShaderOpts{
+				U0: [4]float32{0, 1, 0, 1},
+			})
+			cv.PopTransform()
+			cv.PopLayer()
+			// Punch a hole in the middle [20..44, 20..44].
+			cv.PunchHole(geom.RectF{X: 20, Y: 20, W: 24, H: 24}, [4]float32{4, 4, 4, 4})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	var ok bool
+	mat, ok = v.RegisterMaterial(gpu.MaterialDesc{
+		Name:      "green-u0",
+		BlendMode: gpu.MaterialBlendPremul,
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
+			return in.U0
+		},
+	})
+	if !ok || !mat.Valid() {
+		t.Fatal("View.RegisterMaterial failed")
+	}
+	mat2, ok := v.UpdateMaterial(mat, gpu.MaterialDesc{
+		Name:      "green-u0-v2",
+		BlendMode: gpu.MaterialBlendPremul,
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
+			return in.U0
+		},
+	})
+	if !ok || mat2.Gen == mat.Gen {
+		t.Fatalf("View.UpdateMaterial failed: %+v -> %+v", mat, mat2)
+	}
+	// Stale handle update/delete must be rejected.
+	if v.DeleteMaterial(mat) {
+		t.Fatal("expected stale View.DeleteMaterial to return false")
+	}
+	mat = mat2
+
+	// Exercise texture & image resource lifecycle on View.
+	th, ok := v.RegisterTexture(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 1, Height: 1,
+		Format: gpu.TexFormatRGBA8Premul, CPUPixels: []byte{255, 255, 255, 255},
+	})
+	if !ok || !th.Valid() {
+		t.Fatal("View.RegisterTexture failed")
+	}
+	th2, ok := v.UpdateTexture(th, gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 1, Height: 1,
+		Format: gpu.TexFormatRGBA8Premul, CPUPixels: []byte{0, 255, 0, 255},
+	})
+	if !ok || th2.Gen == th.Gen || v.DeleteTexture(th) || !v.DeleteTexture(th2) {
+		t.Fatalf("View texture update/delete lifecycle failed: th=%+v th2=%+v", th, th2)
+	}
+	ih, ok := v.UploadImage(1, 1, []byte{255, 0, 0, 255})
+	if !ok || !ih.Valid() || !v.DeleteImage(ih) {
+		t.Fatalf("View UploadImage/DeleteImage failed: %+v", ih)
+	}
+
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame: %v", err)
+	}
+	var pix []byte
+	w, h, rgba := gpu.ReadbackPixels(sr, 64, 64, &pix)
+	if w != 64 || h != 64 {
+		t.Fatalf("unexpected readback %dx%d", w, h)
+	}
+	// Center of punched hole (32, 32) must be cleared to transparent (0,0,0,0).
+	holeOff := (32*64 + 32) * 4
+	if rgba[holeOff+3] != 0 {
+		t.Fatalf("expected PunchHole center alpha=0, got rgba=%v", rgba[holeOff:holeOff+4])
+	}
+	// Corner outside hole (60, 60) must remain solid red (255, 0, 0, 255).
+	outOff := (60*64 + 60) * 4
+	if rgba[outOff] < 250 || rgba[outOff+3] != 255 {
+		t.Fatalf("expected untouched red pixel outside PunchHole, got rgba=%v", rgba[outOff:outOff+4])
+	}
+	if !v.DeleteMaterial(mat) {
+		t.Fatal("View.DeleteMaterial(mat) failed")
 	}
 }

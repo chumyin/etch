@@ -13,16 +13,16 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func findAccessByLabel(tree *input.AccessTree, label string) (input.AccessNode, bool) {
+func findAccessByLabel(tree *uitest.AccessTree, label string) (uitest.AccessNode, bool) {
 	if tree == nil {
-		return input.AccessNode{}, false
+		return uitest.AccessNode{}, false
 	}
 	for _, n := range tree.Nodes {
 		if n.Label == label {
 			return n, true
 		}
 	}
-	return input.AccessNode{}, false
+	return uitest.AccessNode{}, false
 }
 
 func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
@@ -80,18 +80,18 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	}
 
 	// Click + Enter + Space
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 16})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 16, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 16})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 16})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 16, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 16})
 	btnRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	if clicks != 3 {
 		t.Fatalf("clicks = %d, want 3", clicks)
 	}
 
 	// AccessPress triggers both onClick and OnAction
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: an.ID, Action: input.AccessPress})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: an.ID, Action: input.AccessPress})
 	if clicks != 4 || len(customActions) != 1 || customActions[0] != input.AccessPress {
 		t.Fatalf("AccessPress failed: clicks=%d customActions=%v", clicks, customActions)
 	}
@@ -101,9 +101,9 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	if !fieldRef.IsFocused() {
 		t.Fatal("editor did not receive focus")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 96})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 96, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 96})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 96})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 96, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 96})
 	if !fieldRef.IsFocused() || toolbarRef.IsFocused() {
 		t.Fatal("PreserveFocus button should not steal focus from editor")
 	}
@@ -114,10 +114,10 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	// Disabled ignores click, keyboard, and AccessPress
 	disabled.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 16})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 16, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 16})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: an.ID, Action: input.AccessPress})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 16})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 16, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 16})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: an.ID, Action: input.AccessPress})
 	if clicks != 5 {
 		t.Fatalf("disabled button still activated, clicks=%d", clicks)
 	}
@@ -152,9 +152,9 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 15})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 15, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 15})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 15})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 15, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 15})
 	tv.StepFrame(16 * time.Millisecond)
 
 	if !pressed.Peek() || rootBuilds != 1 {
@@ -168,7 +168,7 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 	}
 
 	tbRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if pressed.Peek() || !slices.Equal(changes, []bool{true, false}) {
 		t.Fatalf("pressed=%v changes=%v", pressed.Peek(), changes)
@@ -205,17 +205,17 @@ func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 	}
 
 	linkRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	if navs != 0 {
 		t.Fatalf("WAI-ARIA Link must NOT activate on KeySpace, navs=%d", navs)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	if navs != 1 {
 		t.Fatalf("Link must activate on KeyEnter, navs=%d", navs)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 14})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 14, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 14, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 14})
 	if navs != 2 {
 		t.Fatalf("Link click navs=%d, want 2", navs)
 	}
@@ -264,12 +264,12 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 
 	// Tri-state cycle: Unchecked -> Checked -> Mixed -> Unchecked
 	cbRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if cbState.Peek() != control.CheckChecked {
 		t.Fatalf("after 1st Space = %v, want CheckChecked", cbState.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if cbState.Peek() != control.CheckMixed {
 		t.Fatalf("after 2nd Space = %v, want CheckMixed", cbState.Peek())
@@ -280,7 +280,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 		an.States&input.AccessInvalid == 0 || len(an.ErrorMessage) != 1 {
 		t.Fatalf("unexpected mixed/invalid Checkbox AccessNode: ok=%v %+v", ok, an)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if cbState.Peek() != control.CheckUnchecked {
 		t.Fatalf("after 3rd Space = %v, want CheckUnchecked", cbState.Peek())
@@ -289,7 +289,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	// ReadOnly blocks toggle
 	readOnly.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	if cbState.Peek() != control.CheckUnchecked {
 		t.Fatalf("ReadOnly checkbox must not change on Space")
 	}
@@ -297,12 +297,12 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	// Switch toggles on Enter and Space without rebuilding root
 	buildsBefore := rootBuilds
 	swRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if !swState.Peek() {
 		t.Fatal("Switch did not toggle on Enter")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if swState.Peek() {
 		t.Fatal("Switch did not toggle off on Space")
@@ -366,15 +366,15 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 		t.Fatal("expected non-zero CheckboxGroup key")
 	}
 	itemRefs[0].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !sel.IsSelected("Read") || rootBuilds != 1 {
 		t.Fatalf("selected=%v rootBuilds=%d", sel.Items(), rootBuilds)
 	}
 	// Disabled item Exec ignores click
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 60, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 60, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 60})
 	tv.StepFrame(16 * time.Millisecond)
 	if sel.IsSelected("Exec") {
 		t.Fatal("disabled CheckboxGroup item should not toggle")
@@ -435,19 +435,19 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 	if !states[0].Focused {
 		t.Fatal("expected Day state Focused=true")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Month" || !itemRefs[2].IsFocused() {
 		t.Fatalf("ArrowRight active=%q focused2=%v", active.Peek(), itemRefs[2].IsFocused())
 	}
 
 	// End -> Year(3), ArrowRight wraps -> Day(0)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Year" {
 		t.Fatalf("End active=%q, want Year", active.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "Day" {
 		t.Fatalf("wrap ArrowRight active=%q, want Day", active.Peek())
@@ -482,7 +482,7 @@ func TestRadioGroupReadOnlyMovesFocusWithoutMutating(t *testing.T) {
 	tv.StepFrame(0)
 
 	refs[0].Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !refs[1].IsFocused() {
 		t.Fatal("ReadOnly RadioGroup should still rove focus")
@@ -688,9 +688,9 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 	}
 	click := func(b geom.RectF) {
 		cx, cy := b.X+b.W/2, b.Y+b.H/2
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Clicks: 1})
-		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: cx, Y: cy})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: cx, Y: cy, Clicks: 1})
+		tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: cx, Y: cy})
 		tv.StepFrame(16 * time.Millisecond)
 	}
 	click(navBounds[1])

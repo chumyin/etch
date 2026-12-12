@@ -1,7 +1,6 @@
 package gpu
 
 import (
-	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -11,184 +10,8 @@ import (
 // external texture generation's OnRelease hook is invoked.
 const inFlightRetireFrames = 3
 
-// TextureHandle is a lightweight generational reference to a registered
-// external GPU or cross-surface texture slot in a TextureRegistry.
-type TextureHandle struct {
-	ID  uint16
-	Gen uint32
-}
-
-// Valid reports whether h references a non-zero texture slot ID.
-func (h TextureHandle) Valid() bool {
-	return h.ID != 0
-}
-
-// TextureFormat identifies the pixel and plane organization of an external texture.
-type TextureFormat uint8
-
-const (
-	TexFormatRGBA8Premul TextureFormat = iota
-	TexFormatBGRA8Premul
-	// TexFormatNV12 is bi-planar 4:2:0 YCbCr: plane 0 = Y (W x H, 1 byte/px),
-	// plane 1 = interleaved CbCr (ChromaSize420, 2 bytes/px).
-	TexFormatNV12
-	// TexFormatI420 is tri-planar 4:2:0 YCbCr: plane 0 = Y (W x H), plane 1 = Cb (U),
-	// plane 2 = Cr (V); both chroma planes are ChromaSize420 at 1 byte/px.
-	TexFormatI420
-)
-
-// IsYCbCr reports whether f is a YCbCr format sampled through ColorSpace/Range.
-func (f TextureFormat) IsYCbCr() bool { return f == TexFormatNV12 || f == TexFormatI420 }
-
-// Planes returns the number of image planes of f (1 RGBA, 2 NV12, 3 I420).
-func (f TextureFormat) Planes() int {
-	switch f {
-	case TexFormatNV12:
-		return 2
-	case TexFormatI420:
-		return 3
-	default:
-		return 1
-	}
-}
-
 // ChromaSize420 returns the chroma plane size of a 4:2:0 image of w x h luma samples.
 func ChromaSize420(w, h int) (cw, ch int) { return (w + 1) / 2, (h + 1) / 2 }
-
-func (f TextureFormat) String() string {
-	switch f {
-	case TexFormatRGBA8Premul:
-		return "rgba8"
-	case TexFormatBGRA8Premul:
-		return "bgra8"
-	case TexFormatNV12:
-		return "nv12"
-	case TexFormatI420:
-		return "i420"
-	default:
-		return fmt.Sprintf("format(%d)", f)
-	}
-}
-
-// YCbCrColorSpace selects the color matrix for planar/bi-planar YCbCr textures.
-type YCbCrColorSpace uint8
-
-const (
-	YCbCrBT709 YCbCrColorSpace = iota
-	YCbCrBT601
-	YCbCrBT2020
-)
-
-func (c YCbCrColorSpace) String() string {
-	switch c {
-	case YCbCrBT709:
-		return "bt709"
-	case YCbCrBT601:
-		return "bt601"
-	case YCbCrBT2020:
-		return "bt2020"
-	default:
-		return fmt.Sprintf("ycbcr(%d)", c)
-	}
-}
-
-// YCbCrRange selects limited (video) or full-range sample scaling.
-type YCbCrRange uint8
-
-const (
-	YCbCrRangeLimited YCbCrRange = iota
-	YCbCrRangeFull
-)
-
-func (r YCbCrRange) String() string {
-	switch r {
-	case YCbCrRangeLimited:
-		return "limited"
-	case YCbCrRangeFull:
-		return "full"
-	default:
-		return fmt.Sprintf("range(%d)", r)
-	}
-}
-
-// ExternalHandleKind identifies the backing native/OS or CPU handle kind.
-type ExternalHandleKind uint8
-
-const (
-	ExternalHandleNone ExternalHandleKind = iota
-	ExternalHandleIOSurface
-	ExternalHandleMTLTexture
-	ExternalHandleDMABuf
-	ExternalHandleVkImage
-	ExternalHandleDXGIShared
-	ExternalHandleSoftwareBuffer
-)
-
-func (k ExternalHandleKind) String() string {
-	switch k {
-	case ExternalHandleNone:
-		return "none"
-	case ExternalHandleIOSurface:
-		return "iosurface"
-	case ExternalHandleMTLTexture:
-		return "mtl_texture"
-	case ExternalHandleDMABuf:
-		return "dma_buf"
-	case ExternalHandleVkImage:
-		return "vk_image"
-	case ExternalHandleDXGIShared:
-		return "dxgi_shared"
-	case ExternalHandleSoftwareBuffer:
-		return "software_buffer"
-	default:
-		return fmt.Sprintf("handle(%d)", k)
-	}
-}
-
-// ExternalTextureDesc describes an externally produced or exported texture
-// (native GPU handle, DMA-BUF/DXGI/IOSurface handle, or CPU buffer fallback).
-type ExternalTextureDesc struct {
-	Kind          ExternalHandleKind
-	Width         int
-	Height        int
-	Format        TextureFormat
-	ColorSpace    YCbCrColorSpace
-	Range         YCbCrRange
-	Premultiplied bool
-	BackendHint   BackendKind
-
-	// Native GPU / OS handles (zero-copy interop).
-	Handle      uintptr
-	AuxHandle   uintptr
-	FD          int32
-	PlaneCount  int
-	Strides     [4]uint32
-	Offsets     [4]uint32
-	DRMModifier uint64
-
-	// Cross-queue / cross-device synchronization hints.
-	KeyedMutexKey uint64
-	HasKeyedMutex bool
-	SyncFence     uintptr
-	SyncValue     uint64
-
-	// Software / CPU buffer fallback planes:
-	//   RGBA8/BGRA8: CPUPixels (CPUStride bytes/row, >= 4*Width).
-	//   NV12: CPUPixels = Y (CPUStride >= Width); CPUChroma = interleaved CbCr
-	//         (CPUChromaStride >= 2*cw).
-	//   I420: CPUPixels = Y (CPUStride >= Width); CPUChroma = Cb/U and
-	//         CPUChromaV = Cr/V, both cw x ch at CPUChromaStride >= cw,
-	//   where (cw, ch) = ChromaSize420(Width, Height). Strides <= 0 mean tight rows.
-	CPUPixels       []byte
-	CPUStride       int
-	CPUChroma       []byte
-	CPUChromaStride int
-	CPUChromaV      []byte
-
-	// OnRelease is invoked strictly after in-flight GPU frames referencing this
-	// generation have retired (or on Delete/Close).
-	OnRelease func()
-}
 
 // CPUPlaneLayout is the validated geometry of an ExternalTextureDesc's CPU planes.
 type CPUPlaneLayout struct {
@@ -201,8 +24,8 @@ type CPUPlaneLayout struct {
 // CPUPlanes resolves default strides and validates that the CPU fallback buffers
 // of d are large enough for its Format and size. ok is false when any required
 // plane is missing or short.
-func (d *ExternalTextureDesc) CPUPlanes() (l CPUPlaneLayout, ok bool) {
-	if d.Width <= 0 || d.Height <= 0 {
+func CPUPlanes(d *ExternalTextureDesc) (l CPUPlaneLayout, ok bool) {
+	if d == nil || d.Width <= 0 || d.Height <= 0 {
 		return l, false
 	}
 	need := func(buf []byte, stride, rowBytes, rows int) bool {
@@ -378,7 +201,7 @@ func (r *TextureRegistry) Update(h TextureHandle, desc ExternalTextureDesc) (Tex
 		return TextureHandle{}, false
 	}
 	sl := r.slots[h.ID]
-	if sl == nil {
+	if sl == nil || sl.gen != h.Gen {
 		r.mu.Unlock()
 		if desc.OnRelease != nil {
 			desc.OnRelease()
@@ -448,9 +271,27 @@ func (r *TextureRegistry) Delete(id uint16) bool {
 	return true
 }
 
-// DeleteHandle deletes h only if h is non-zero.
+// DeleteHandle deletes h only if h is non-zero and matches the slot's current generation.
 func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool {
-	return r.Delete(h.ID)
+	if r == nil || h.ID == 0 {
+		return false
+	}
+	r.mu.Lock()
+	sl := r.slots[h.ID]
+	if sl == nil || sl.gen != h.Gen {
+		r.mu.Unlock()
+		return false
+	}
+	r.retireSlotLocked(sl)
+	delete(r.slots, h.ID)
+	r.evictEpoch.Add(1)
+	cbs := r.snapshotWatchersLocked(sl)
+	r.mu.Unlock()
+
+	for _, fn := range cbs {
+		fn()
+	}
+	return true
 }
 
 func (r *TextureRegistry) retireSlotLocked(sl *regSlot) {

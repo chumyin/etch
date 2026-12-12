@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
@@ -245,7 +245,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	m.devConn = conn
 	m.tracker = nil
 
-	devView.Content().AttachContent(conn)
+	rtSurf.AttachContent(conn)
 	if rtSurf.Renderer() == nil {
 		swR := software.NewRenderer(pxW, pxH, scale)
 		rtSurf.SetRenderer(swR)

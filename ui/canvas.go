@@ -6,9 +6,11 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/svgbridge"
+	"github.com/ekesti/etch/internal/gfx/textbridge"
 	"github.com/ekesti/etch/internal/rt"
 )
 
@@ -62,13 +64,7 @@ func (c *Canvas) Scale() float32 {
 	}
 	return 1
 }
-func (c *Canvas) Resources() gpu.Resources {
-	if c != nil && c.v != nil && c.v.surf != nil {
-		return c.v.surf.Resources()
-	}
-	return gpu.Resources{}
-}
-func (c *Canvas) CurveTable() *scene.CurveTable {
+func (c *Canvas) curveTable() *scene.CurveTable {
 	if c == nil || c.v == nil {
 		return nil
 	}
@@ -78,10 +74,11 @@ func (c *Canvas) CurveTable() *scene.CurveTable {
 	return c.v.svgCurveTbl
 }
 func (c *Canvas) PushTranslate(dx, dy float32) {
-	c.PushTransform(scene.Transform2D{1, 0, 0, 1, dx, dy})
+	c.PushTransform(geom.Translate(dx, dy))
 }
-func (c *Canvas) PushScale(sx, sy float32) { c.PushTransform(scene.Transform2D{sx, 0, 0, sy, 0, 0}) }
-func (c *Canvas) PushTransform(m scene.Transform2D) {
+func (c *Canvas) PushScale(sx, sy float32) { c.PushTransform(geom.Scale(sx, sy)) }
+func (c *Canvas) PushRotate(rad float32)   { c.PushTransform(geom.Rotate(rad)) }
+func (c *Canvas) PushTransform(m geom.Transform2D) {
 	if c != nil && c.enc != nil {
 		c.enc.PushLocalTransform2D(m, false)
 	}
@@ -119,6 +116,85 @@ func (c *Canvas) PopOpacity() {
 			c.curOp, c.opStk = c.opStk[n-1], c.opStk[:n-1]
 		}
 	}
+}
+
+// PushLayer pushes an isolated compositing layer with the given opacity and blend mode.
+func (c *Canvas) PushLayer(opacity float32, blend BlendMode) {
+	if c != nil && c.enc != nil {
+		c.enc.PushLayer(scene.LayerOp{
+			Kind:    scene.LayerOpPush,
+			Opacity: clamp01(opacity),
+			Blend:   scene.BlendMode(blend),
+		})
+	}
+}
+
+// PopLayer pops the most recent compositing layer pushed by PushLayer.
+func (c *Canvas) PopLayer() {
+	if c != nil && c.enc != nil {
+		c.enc.PopLayer()
+	}
+}
+
+// PunchHole clears dst (clipped to rounded corners radii) to transparent RGBA(0,0,0,0)
+// through the current compositing target, e.g. to reveal OS vibrancy or an embedded view.
+func (c *Canvas) PunchHole(dst geom.RectF, radii [4]float32) {
+	if c == nil || c.enc == nil || dst.W <= 0 || dst.H <= 0 {
+		return
+	}
+	c.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendDstIn, Opacity: 1, Bounds: dst})
+	if radii != ([4]float32{}) {
+		c.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskInvertedAlpha, Opacity: 1, Bounds: dst})
+		c.enc.FillRect(dst, radii, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+		c.enc.PopLayer()
+		c.enc.FillRect(dst, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+	}
+	c.enc.PopLayer()
+}
+
+// DrawShader renders a registered custom shader material into dst with optional ShaderOpts.
+func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...ShaderOpts) {
+	if c == nil || c.enc == nil || !mat.Valid() || dst.W <= 0 || dst.H <= 0 || c.curOp <= 0 {
+		return
+	}
+	var o ShaderOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	tint := [4]float32{c.curOp, c.curOp, c.curOp, c.curOp}
+	if o.Tint != (Color{}) {
+		tint = c.premulColor(o.Tint)
+	}
+	if tint[3] <= 0 {
+		return
+	}
+	pid := c.enc.AllocParam(scene.ParamEntry{Color: o.U1, Scalars: o.U2})
+	var bindID uint16
+	if o.Tex0.ID != 0 || o.Tex1.ID != 0 || o.Tex2.ID != 0 || o.Tex3.ID != 0 || o.BackdropBlur > 0 {
+		var cbFlags uint32
+		if o.BackdropBlur > 0 {
+			cbFlags |= scene.CustomBindBackdrop
+		}
+		bindID = c.enc.AllocCustomBinding(scene.CustomTexBinding{
+			Tex:          [4]uint16{o.Tex0.ID, o.Tex1.ID, o.Tex2.ID, o.Tex3.ID},
+			MatID:        mat.ID,
+			BackdropBlur: o.BackdropBlur,
+			Flags:        cbFlags,
+		})
+	}
+	radii := o.Radii
+	if o.Radius > 0 {
+		radii = [4]float32{o.Radius, o.Radius, o.Radius, o.Radius}
+	}
+	extra0, flags := rt.PackRadii4(radii)
+	if o.FilterNearest {
+		flags |= scene.FlagFilterNearest
+	}
+	c.enc.EmitItem(scene.KindCustom, pid, 0, scene.PackXFFlags(c.enc.CurrentTransform(), flags),
+		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)}, tint, o.U0,
+		extra0,
+		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.X + dst.W), float32(dst.Y + dst.H)},
+		scene.PackCustomRef(mat.ID, bindID))
 }
 func (c *Canvas) premulColor(col Color) [4]float32 {
 	p := col.Premul()
@@ -231,7 +307,7 @@ func (c *Canvas) internCurve(p svg.Path, rule svg.FillRule) (uint16, [4]float32,
 	if c == nil || c.v == nil || c.enc == nil || p.Empty() {
 		return 0, [4]float32{}, 0, false
 	}
-	shapeID, bbox, ok := c.CurveTable().Intern(p.Hash, true, p.BuildCurve)
+	shapeID, bbox, ok := c.curveTable().Intern(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || shapeID == 0 {
 		return 0, [4]float32{}, 0, false
 	}
@@ -272,7 +348,7 @@ func (c *Canvas) DrawSVG(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions) 
 	if o.TextShaper == nil && c.v.textSys != nil {
 		o.TextShaper = svg.NewTextSystemShaper(c.v.textSys)
 	}
-	c.enc.SetCurveTable(c.CurveTable())
+	c.enc.SetCurveTable(c.curveTable())
 	c.v.svgEmitCount += rt.EmitSVG(c.enc, doc, dst, c.curOp, o, func(x, y float32, layout *text.Layout, col [4]float32) {
 		c.v.emitShapedTextLayout(layout, x, y, col, false, geom.RectF{}, false)
 	})
@@ -308,7 +384,7 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 		}
 	}
 
-	c.v.textSys.Lock()
+	textbridge.Lock(c.v.textSys)
 	for li := range layout.Lines {
 		line := &layout.Lines[li]
 		for gi := range line.Glyphs {
@@ -346,7 +422,7 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 			buf = c.v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, uint32(li))
 		}
 	}
-	c.v.textSys.Unlock()
+	textbridge.Unlock(c.v.textSys)
 	c.v.glyphInputScratch = buf
 	if len(buf) > 0 {
 		c.enc.EmitGlyphRun(buf, x, y, runCol, 0, scene.BucketUnified)

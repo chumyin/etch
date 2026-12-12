@@ -8,7 +8,7 @@ package driver
 
 import (
 	"errors"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 	"time"
 )

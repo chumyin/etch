@@ -247,7 +247,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							Label:   "Background color " + bgLabel,
 							TestID:  "devtools-override-color-btn",
 							Actions: input.ActionPress,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 								if kind == input.AccessPress {
 									tokenTarget.Set("")
 									pickerOpen.Set(!isPickerOpen)
@@ -292,7 +292,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							Label:   "Toggle visibility",
 							TestID:  "devtools-override-visible",
 							Actions: input.ActionPress,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 								if kind == input.AccessPress {
 									next := !isHidden
 									st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Hidden: &next})

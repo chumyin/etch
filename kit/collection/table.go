@@ -386,7 +386,7 @@ func Table[T any](
 												RowIndex: 1,
 												States:   hdrStates,
 												Actions:  hdrActions,
-												OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+												OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 													if col.Sortable && kind == input.AccessPress {
 														toggleSort(col)
 														return true
@@ -570,7 +570,7 @@ func Table[T any](
 							RowIndex: rowIdx + 2,
 							States:   rowStates,
 							Actions:  input.ActionPress,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 								if kind != input.AccessPress {
 									return false
 								}

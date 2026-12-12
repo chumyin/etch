@@ -4,6 +4,8 @@
 package uibridge
 
 import (
+	igpu "github.com/ekesti/etch/internal/gfx/gpu"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
@@ -13,6 +15,9 @@ var (
 	// NewView creates a *ui.View bound to surf. root must be func(*ui.Ctx);
 	// opts may be nil, ui.ViewOptions, or *ui.ViewOptions.
 	NewView func(surf *rt.Surface, root any, opts any) any
+
+	// NewHeadlessView creates a *ui.View bound to a headless GPU/software renderer.
+	NewHeadlessView func(r igpu.Renderer, w, h, scale float32, root any, opts any) any
 
 	// Surface returns the underlying *rt.Surface for a *ui.View.
 	Surface func(view any) *rt.Surface
@@ -25,6 +30,9 @@ var (
 
 	// AnchorSurface returns the underlying *rt.Surface for a *ui.NodeAnchor.
 	AnchorSurface func(anchor any) *rt.Surface
+
+	// DispatchEvent dispatches an internal OS SurfaceEvent to a *ui.View.
+	DispatchEvent func(view any, ev osinput.SurfaceEvent) osinput.EventOutcome
 
 	// DevView ctl adapters.
 	AuditLayout      func(view any) ctl.AuditLayoutResult

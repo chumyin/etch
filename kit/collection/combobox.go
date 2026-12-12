@@ -257,7 +257,7 @@ func Combobox[T comparable](
 				ErrorMessage: errMsg,
 				SelStart:     st.RuneSelection[0],
 				SelEnd:       st.RuneSelection[1],
-				OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 					if o.Disabled {
 						return false
 					}
@@ -508,7 +508,7 @@ func Combobox[T comparable](
 								SetSize:  len(filtered),
 								States:   states,
 								Actions:  actions,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if dis || kind != input.AccessPress {
 										return false
 									}

@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 type NodeFlags uint16

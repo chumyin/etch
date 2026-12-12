@@ -6,15 +6,15 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/devhost/widgets"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
@@ -489,7 +489,7 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal boo
 		}
 		o.offscreenR = r
 		o.offW, o.offH, o.offScale = pxW, pxH, scale
-		o.view = ui.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{DisableDevControl: true})
+		o.view = uibridge.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
 		return true
 	}
 	if pxW != o.offW || pxH != o.offH || scale != o.offScale {
@@ -685,7 +685,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		o.mu.Lock()
 		o.inRouteEvent = true
 		o.mu.Unlock()
-		view.DispatchEvent(ev)
+		uibridge.DispatchEvent(view, ev)
 		actions := o.takePendingRouteActionsLocked()
 		o.notifyDirty()
 		runActions(actions)
@@ -708,7 +708,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			o.mu.Lock()
 			o.inRouteEvent = true
 			o.mu.Unlock()
-			view.DispatchEvent(ev)
+			uibridge.DispatchEvent(view, ev)
 			actions := o.takePendingRouteActionsLocked()
 			o.notifyDirty()
 			runActions(actions)
@@ -719,7 +719,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			o.mu.Lock()
 			o.inRouteEvent = true
 			o.mu.Unlock()
-			out := view.DispatchEvent(ev)
+			out := uibridge.DispatchEvent(view, ev)
 			actions := o.takePendingRouteActionsLocked()
 			if out != input.OutcomeIgnored || ev.Kind != input.PointerMove || len(actions) > 0 {
 				o.notifyDirty()
@@ -740,7 +740,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		o.mu.Lock()
 		o.inRouteEvent = true
 		o.mu.Unlock()
-		view.DispatchEvent(ev)
+		uibridge.DispatchEvent(view, ev)
 		actions := o.takePendingRouteActionsLocked()
 		o.notifyDirty()
 		runActions(actions)

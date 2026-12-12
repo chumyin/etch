@@ -152,7 +152,7 @@ func renderJankRow(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, key uint64,
 			Label:   fmt.Sprintf("Inspect Jank Frame %d", key),
 			TestID:  fmt.Sprintf("perf-jank-card-%d", key),
 			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if kind == input.AccessPress {
 					toggleSelect()
 					return true

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/os/bootstrap"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/internal/version"
@@ -63,6 +64,9 @@ func init() {
 	host.HandleScheme = handlesScheme
 	host.MakeTrayAnchor = func(native func() (driver.Tray, bool)) any {
 		return &TrayAnchor{get: native}
+	}
+	host.MakeContent = func(attach func(*content.Conn)) any {
+		return Content{attach: attach}
 	}
 	host.SetWindowThumbBar = setWindowThumbBar
 	host.WindowThumbButtons = windowThumbButtons

@@ -2,7 +2,7 @@
 
 package vulkan
 
-import "github.com/ekesti/etch/gfx/gpu"
+import "github.com/ekesti/etch/internal/gfx/gpu"
 
 func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *vkUploadStore, atlasSync *gpu.AtlasSync, waitIdle func()) uint64 {
 	if tier == gpu.ResidencyActive || store == nil {

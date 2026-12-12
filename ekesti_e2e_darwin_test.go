@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
@@ -112,7 +112,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 
 	// 2. Live 120Hz SyncL2 ui.View with concurrent background State.Set + live resize + L1 hover/spring ticks.
 	tick := ui.NewState(0)
-	v := ui.NewHeadlessView(r, W, H, 1, func(c *ui.Ctx) {
+	v := uibridge.NewHeadlessView(r, W, H, 1, func(c *ui.Ctx) {
 		n := tick.Get(c)
 		tx := ui.Spring(c, float32((n%4)*40), ui.SpringSnappy)
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0F172A)).Body(func() {
@@ -124,7 +124,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 				_ = row
 			}
 		})
-	}, ui.ViewOptions{DisableTasks: true})
+	}, ui.ViewOptions{DisableTasks: true}).(*ui.View)
 	v.RebuildFrame()
 	if _, err := v.StepFrame(dt, now); err != nil {
 		t.Fatalf("initial view StepFrame: %v", err)
@@ -179,12 +179,12 @@ func TestEkestiColdStartSuite(t *testing.T) {
 
 	// Verify 1:1 LayoutSize cold frame matches window size and renders non-blank.
 	t1 := time.Now()
-	v := ui.NewHeadlessView(r, W, H, 1, func(c *ui.Ctx) {
+	v := uibridge.NewHeadlessView(r, W, H, 1, func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x1E293B)).PadAll(24).Body(func() {
 			ui.Box(c).Size(ui.Px(240), ui.Px(80)).Bg(ui.Hex(0x6366F1)).Radius(12)
 			ui.Text(c, "Etch 1.0 Cold Start").Fg(ui.Hex(0xF8FAFC)).FontSize(20)
 		})
-	}, ui.ViewOptions{DisableTasks: true})
+	}, ui.ViewOptions{DisableTasks: true}).(*ui.View)
 	v.RebuildFrame()
 	rendered, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
 	if err != nil || !rendered {
@@ -292,8 +292,8 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		return total
 	}
 
-	locScene := countProdGo("gfx/scene", true)
-	locGPU := countProdGo("gfx/gpu", true)
+	locScene := countProdGo("internal/gfx/scene", true)
+	locGPU := countProdGo("gfx/gpu", true) + countProdGo("internal/gfx/gpu", true)
 	locPaint := countProdGo("gfx/paint", true)
 	locMetal := countProdGo("internal/gpu/metal", true)
 	locVulkan := countProdGo("internal/gpu/vulkan", true)
@@ -320,14 +320,14 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		max  int
 	}{
 		{"gfx/paint", locPaint, 0},
-		{"gfx/scene", locScene, 3000},
-		{"gfx/gpu", locGPU, 3850},
+		{"internal/gfx/scene", locScene, 3000},
+		{"gfx/gpu+internal/gfx/gpu", locGPU, 3900},
 		{"internal/gpu/metal", locMetal, 4300},
 		{"internal/gpu/vulkan", locVulkan, 5450},
 		{"internal/gpu/d3d12", locD3D12, 5200},
 		{"internal/gpu/software", locSW, 2550},
 		{"rt(!probe)", locRT, 11250},
-		{"ui(root)", locUIRoot, 23100},
+		{"ui(root)", locUIRoot, 23600},
 		{"ui(all)", locUIAll, 25550},
 		{"CoreEngineSlice", coreSlice, 58000},
 		{"internal/devhost", locDevHost, 28500},

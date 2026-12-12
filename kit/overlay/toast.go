@@ -464,7 +464,7 @@ func Toaster(
 									Description: it.Spec.Description,
 									States:      input.AccessFocusable,
 									Actions:     actions,
-									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 										if dismissible && kind == input.AccessCollapse {
 											dismiss()
 											return true

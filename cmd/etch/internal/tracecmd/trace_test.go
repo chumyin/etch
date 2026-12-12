@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestTraceExportPerfettoAndGenUITest(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestUIDevCtlAndOverrides(t *testing.T) {
@@ -44,7 +44,7 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 		})
 	}
 
-	v := NewHeadlessView(sr, 320, 200, 1, rootFn, ViewOptions{})
+	v := newHeadlessView(sr, 320, 200, 1, rootFn, ViewOptions{})
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
 	v.RebuildFrame()
@@ -176,7 +176,7 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	v := NewHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
+	v := newHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
 		Col(c).W(Px(320)).H(Px(200)).TestID("root-col").Body(func() {
 			Scope(c, func(sc *Ctx) {
 				Text(sc, "item", TextStyle{Size: 13})
@@ -218,7 +218,7 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 	defer func() { _ = cl.Close() }()
 
 	var tick *State[int]
-	vCtl := NewHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
+	vCtl := newHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
 		if tick == nil {
 			tick = UseState(c, 0)
 		}
@@ -305,7 +305,7 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 		})
 	}
 
-	v := NewHeadlessView(sr, 800, 600, 1, rootFn, ViewOptions{})
+	v := newHeadlessView(sr, 800, 600, 1, rootFn, ViewOptions{})
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
 	v.RebuildFrame()
@@ -348,7 +348,7 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 	}
 
 	// Scroll down via pointer wheel (L1 ChannelBank scroll) and verify live surface bounds + VisibleRect shift up.
-	v.DispatchEvent(input.SurfaceEvent{
+	v.dispatchEvent(input.SurfaceEvent{
 		Kind:        input.PointerScroll,
 		X:           100,
 		Y:           240,

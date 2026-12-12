@@ -3,8 +3,8 @@ package gpu
 import (
 	"image"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 const maxTrackedPages = atlas.MaxPages

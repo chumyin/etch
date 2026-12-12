@@ -442,7 +442,7 @@ func Menu(
 				States:      trigStates,
 				HasPopup:    input.PopupMenu,
 				Actions:     input.ActionPress,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if kind == input.AccessPress {
 						slot.suppressNextClick = false
 						if isOpen {
@@ -581,7 +581,7 @@ func menuItemAccess(
 	it MenuItem,
 	subOpen bool,
 	posInSet, setSize int,
-	onAction func(input.AccessActionKind, input.SurfaceEvent) bool,
+	onAction func(input.AccessActionKind, input.AccessActionEvent) bool,
 ) ui.Access {
 	var role input.AccessRole
 	var states input.AccessStates
@@ -1139,7 +1139,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 					Focusable().
 					Disabled(it.Disabled).
 					TabIndex(state.roving.TabIndex(c, idx)).
-					Access(menuItemAccess(it, subOpen, itemPosInSet, setSize, func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+					Access(menuItemAccess(it, subOpen, itemPosInSet, setSize, func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 						if it.Disabled {
 							return false
 						}

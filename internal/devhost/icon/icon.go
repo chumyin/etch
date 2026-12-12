@@ -6,10 +6,11 @@ import (
 	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/svgbridge"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
@@ -268,7 +269,7 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 			if pt.Fill {
 				fillKey := internCurveKey(ph, false, pt.FillRule, 0)
 				if shapeID, bbox, shared, ok := enc.InternCurve(fillKey, true, func(b *scene.CurveBuilder) {
-					svg.FeedCurveBuilder(pt.Cmds, b)
+					svgbridge.FeedCurveBuilder(pt.Cmds, b)
 				}); ok {
 					var flags scene.ItemFlags
 					if pt.FillRule == svg.FillEvenOdd {
@@ -285,7 +286,7 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 				strokeKey := internCurveKey(ph, true, svg.FillNonZero, sw)
 				if shapeID, bbox, shared, ok := enc.InternCurve(strokeKey, true, func(b *scene.CurveBuilder) {
 					exp := expandStrokeCached(ph, pt.Cmds, sw)
-					svg.FeedCurveBuilder(exp, b)
+					svgbridge.FeedCurveBuilder(exp, b)
 				}); ok {
 					enc.EmitCurve(shapeID, bbox, shared, 0, col)
 				}

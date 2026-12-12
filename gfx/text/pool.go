@@ -1,9 +1,9 @@
 package text
 
 import (
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"image"
 	"sync"
 	"sync/atomic"
@@ -18,16 +18,16 @@ const (
 	initMaskPageSize     = 512
 )
 
-// AtlasPoolOptions configures a device-shared AtlasPool. Zero fields select
+// atlasPoolOptions configures a device-shared atlasPool. Zero fields select
 // defaults suitable for retained GPU text and CPU software fallback.
-type AtlasPoolOptions struct {
+type atlasPoolOptions struct {
 	MaxMaskPages  int
 	MaxShapePages int
 	MaxColorPages int
 	MaxPageSize   int
 }
 
-func resolvePoolOptions(opts AtlasPoolOptions) AtlasPoolOptions {
+func resolvePoolOptions(opts atlasPoolOptions) atlasPoolOptions {
 	if opts.MaxMaskPages <= 0 {
 		opts.MaxMaskPages = defaultMaxMaskPages
 	}
@@ -43,13 +43,13 @@ func resolvePoolOptions(opts AtlasPoolOptions) AtlasPoolOptions {
 	return opts
 }
 
-// AtlasPool holds the shared glyph, vector-shape, and color/subpixel paged
+// atlasPool holds the shared glyph, vector-shape, and color/subpixel paged
 // atlases and their lookup tables so multiple windows and flyouts on one
 // GPU device share cached rasterized bitmaps without duplicating atlases.
-type AtlasPool struct {
+type atlasPool struct {
 	id   uint32
 	mu   sync.RWMutex
-	opts AtlasPoolOptions
+	opts atlasPoolOptions
 
 	Mask, Shape, Color *atlas.PagedAtlas
 
@@ -82,7 +82,7 @@ type AtlasPool struct {
 }
 
 // GlyphsRasterized returns the monotonic count of glyph/mask bitmaps rasterized into p.
-func (p *AtlasPool) GlyphsRasterized() uint64 {
+func (p *atlasPool) GlyphsRasterized() uint64 {
 	if p == nil {
 		return 0
 	}
@@ -90,7 +90,7 @@ func (p *AtlasPool) GlyphsRasterized() uint64 {
 }
 
 // AtlasUploadBytes returns cumulative pixel bytes uploaded into p's paged atlases.
-func (p *AtlasPool) AtlasUploadBytes() uint64 {
+func (p *atlasPool) AtlasUploadBytes() uint64 {
 	if p == nil {
 		return 0
 	}
@@ -99,14 +99,14 @@ func (p *AtlasPool) AtlasUploadBytes() uint64 {
 
 var nextAtlasPoolID atomic.Uint32
 
-// NewAtlasPool creates a new multi-page atlas pool with opts.
-func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
+// newAtlasPool creates a new multi-page atlas pool with opts.
+func newAtlasPool(opts atlasPoolOptions) *atlasPool {
 	opts = resolvePoolOptions(opts)
 	id := nextAtlasPoolID.Add(1)
 	if id == 0 {
 		id = nextAtlasPoolID.Add(1)
 	}
-	p := &AtlasPool{
+	p := &atlasPool{
 		id:        id,
 		opts:      opts,
 		faceIDs:   map[glyphFaceKey]uint32{},
@@ -124,7 +124,7 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 
 // faceKey returns a compact zero-string cache identifier (faceID, faceFlags, fallbackFont)
 // for f in p, interning f.face on first use and caching (p.id, faceID) atomically on f.
-func (p *AtlasPool) faceKey(f *Font) (uint32, uint8, *Font) {
+func (p *atlasPool) faceKey(f *Font) (uint32, uint8, *Font) {
 	if f == nil {
 		return 0, 0, nil
 	}
@@ -142,7 +142,7 @@ func (p *AtlasPool) faceKey(f *Font) (uint32, uint8, *Font) {
 	return id, flags, nil
 }
 
-func (p *AtlasPool) internFace(k glyphFaceKey) uint32 {
+func (p *atlasPool) internFace(k glyphFaceKey) uint32 {
 	k.shaded = false
 	k.thickens = false
 	k.color = false
@@ -169,17 +169,17 @@ func (p *AtlasPool) internFace(k glyphFaceKey) uint32 {
 }
 
 // Options returns the resolved configuration of p.
-func (p *AtlasPool) Options() AtlasPoolOptions { return p.opts }
+func (p *atlasPool) Options() atlasPoolOptions { return p.opts }
 
 // Frame returns the current monotonic pool frame counter.
-func (p *AtlasPool) Frame() uint64 {
+func (p *atlasPool) Frame() uint64 {
 	if p == nil {
 		return 0
 	}
 	return p.frame.Load()
 }
 
-func (p *AtlasPool) initAtlases() {
+func (p *atlasPool) initAtlases() {
 	p.Mask = atlas.NewPaged(atlas.Options{
 		BPP:         1,
 		InitialSize: min(initMaskPageSize, p.opts.MaxPageSize),
@@ -203,20 +203,20 @@ func (p *AtlasPool) initAtlases() {
 
 // WithRLock runs fn while holding p's read lock, serializing atlas reads (such
 // as GPU AtlasSync) cleanly with concurrent rasterization mutations.
-func (p *AtlasPool) WithRLock(fn func()) {
+func (p *atlasPool) WithRLock(fn func()) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	fn()
 }
 
 // RLocker returns a sync.Locker locking and unlocking p's read lock.
-func (p *AtlasPool) RLocker() sync.Locker {
+func (p *atlasPool) RLocker() sync.Locker {
 	return p.mu.RLocker()
 }
 
 // Reset clears every active page and cached entry in the pool (used for
 // explicit device loss or isolated pool reuse).
-func (p *AtlasPool) Reset() {
+func (p *atlasPool) Reset() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.resetAllLocked()
@@ -224,13 +224,13 @@ func (p *AtlasPool) Reset() {
 
 // BeginFrame starts a pool-wide paint pass, resetting transient shape allocations
 // and missed-allocation flags across all systems sharing p.
-func (p *AtlasPool) BeginFrame() {
+func (p *atlasPool) BeginFrame() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.beginFrameLocked()
 }
 
-func (p *AtlasPool) beginFrameLocked() {
+func (p *atlasPool) beginFrameLocked() {
 	p.Shape.ResetTransient()
 	clear(p.transient)
 	p.forgetLeftOut()
@@ -242,13 +242,13 @@ func (p *AtlasPool) beginFrameLocked() {
 
 // EndFrame ages stale mask recency entries and advances the pool frame counter
 // once per composited frame across all systems sharing p.
-func (p *AtlasPool) EndFrame() {
+func (p *atlasPool) EndFrame() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.endFrameLocked()
 }
 
-func (p *AtlasPool) endFrameLocked() {
+func (p *atlasPool) endFrameLocked() {
 	curFrame := p.frame.Load()
 	for k, f := range p.recent {
 		if curFrame-f >= 8 {
@@ -259,21 +259,21 @@ func (p *AtlasPool) endFrameLocked() {
 }
 
 // Full reports whether any atlas in p overflowed during the current frame.
-func (p *AtlasPool) Full() bool {
+func (p *atlasPool) Full() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.full[scene.AtlasMask] || p.full[scene.AtlasShape] || p.full[scene.AtlasColor]
 }
 
 // MaskFull reports whether the glyph or shape coverage atlas overflowed this frame.
-func (p *AtlasPool) MaskFull() bool {
+func (p *atlasPool) MaskFull() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.full[scene.AtlasMask] || p.full[scene.AtlasShape]
 }
 
 // ShapeFull reports whether the shape atlas overflowed this frame.
-func (p *AtlasPool) ShapeFull() bool {
+func (p *atlasPool) ShapeFull() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.full[scene.AtlasShape]
@@ -281,13 +281,13 @@ func (p *AtlasPool) ShapeFull() bool {
 
 // MakeRoom reclaims cold unpinned pages or grows oversized pages across any
 // overflowed atlas in p without disturbing pinned pages unless forced.
-func (p *AtlasPool) MakeRoom() {
+func (p *atlasPool) MakeRoom() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.makeRoomLocked()
 }
 
-func (p *AtlasPool) makeRoomLocked() {
+func (p *atlasPool) makeRoomLocked() {
 	p.rooms++
 	p.overflowed = true
 	forced := false
@@ -306,14 +306,14 @@ func (p *AtlasPool) makeRoomLocked() {
 }
 
 // Shrink frees cold unpinned backing pages across all atlases in p.
-func (p *AtlasPool) Shrink() bool {
+func (p *atlasPool) Shrink() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.shrinkAtlasesLocked()
 }
 
 // RepackEpoch returns the cumulative forced-repack epoch across all atlases in p.
-func (p *AtlasPool) RepackEpoch() uint64 {
+func (p *atlasPool) RepackEpoch() uint64 {
 	var e uint64
 	if p.Mask != nil {
 		e += p.Mask.RepackEpoch()
@@ -328,7 +328,7 @@ func (p *AtlasPool) RepackEpoch() uint64 {
 }
 
 // SetResidency applies OS residency transitions across all atlases in p.
-func (p *AtlasPool) SetResidency(tier gpu.ResidencyTier) bool {
+func (p *atlasPool) SetResidency(tier gpu.ResidencyTier) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch tier {
@@ -366,7 +366,7 @@ func (p *AtlasPool) SetResidency(tier gpu.ResidencyTier) bool {
 	}
 }
 
-func (p *AtlasPool) atlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
+func (p *atlasPool) atlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
 	switch kind {
 	case scene.AtlasShape:
 		return p.Shape
@@ -377,7 +377,7 @@ func (p *AtlasPool) atlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
 	}
 }
 
-func (p *AtlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
+func (p *atlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
 	if g.Shape {
 		return p.Shape
 	}
@@ -388,7 +388,7 @@ func (p *AtlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
 }
 
 // MaskValid reports whether shape page at generation gen is still live, lock-safely.
-func (p *AtlasPool) MaskValid(page atlas.PageID, gen uint64) bool {
+func (p *atlasPool) MaskValid(page atlas.PageID, gen uint64) bool {
 	if p == nil || p.Shape == nil || gen == 0 {
 		return false
 	}
@@ -396,8 +396,8 @@ func (p *AtlasPool) MaskValid(page atlas.PageID, gen uint64) bool {
 }
 
 // ForgetMask removes key from retained and transient mask maps so an outer cache
-// (such as PathCache) can bound AtlasPool mask metadata cleanly.
-func (p *AtlasPool) ForgetMask(key uint64) {
+// (such as PathCache) can bound atlasPool mask metadata cleanly.
+func (p *atlasPool) ForgetMask(key uint64) {
 	if p == nil {
 		return
 	}
@@ -412,7 +412,7 @@ func (p *AtlasPool) ForgetMask(key uint64) {
 }
 
 // MaskCount returns the number of entries in p.masks safely.
-func (p *AtlasPool) MaskCount() int {
+func (p *atlasPool) MaskCount() int {
 	if p == nil {
 		return 0
 	}
@@ -422,7 +422,7 @@ func (p *AtlasPool) MaskCount() int {
 }
 
 // PageGen returns the active generation of page in kind, or 0 if inactive.
-func (p *AtlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
+func (p *atlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
 	if p == nil {
 		return 0
 	}
@@ -434,7 +434,7 @@ func (p *AtlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
 }
 
 // PinPage pins page at matching generation.
-func (p *AtlasPool) PinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
+func (p *atlasPool) PinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a := p.atlasFor(kind)
@@ -445,7 +445,7 @@ func (p *AtlasPool) PinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64)
 }
 
 // UnpinPage releases a page pin at matching generation.
-func (p *AtlasPool) UnpinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
+func (p *atlasPool) UnpinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a := p.atlasFor(kind)
@@ -457,7 +457,7 @@ func (p *AtlasPool) UnpinPage(kind scene.AtlasKind, page atlas.PageID, gen uint6
 
 // Pin pins the page holding g against eviction and shrink until Unpin is called
 // a matching number of times, rejecting stale page generations.
-func (p *AtlasPool) Pin(g GlyphImage) bool {
+func (p *atlasPool) Pin(g GlyphImage) bool {
 	if !g.OK {
 		return false
 	}
@@ -467,7 +467,7 @@ func (p *AtlasPool) Pin(g GlyphImage) bool {
 }
 
 // Unpin decrements the pin count on the page holding g when its generation matches.
-func (p *AtlasPool) Unpin(g GlyphImage) bool {
+func (p *atlasPool) Unpin(g GlyphImage) bool {
 	if !g.OK {
 		return false
 	}
@@ -476,7 +476,7 @@ func (p *AtlasPool) Unpin(g GlyphImage) bool {
 	return p.atlasForImage(g).UnpinGen(atlas.PageID(g.Page), g.Gen)
 }
 
-func (p *AtlasPool) resetAllLocked() {
+func (p *atlasPool) resetAllLocked() {
 	p.Mask.ForceReset()
 	p.Mask.Shrink(1)
 	p.Shape.ForceReset()
@@ -486,7 +486,7 @@ func (p *AtlasPool) resetAllLocked() {
 	p.resetEntriesLocked()
 }
 
-func (p *AtlasPool) resetEntriesLocked() {
+func (p *atlasPool) resetEntriesLocked() {
 	clear(p.glyphs)
 	p.blankGlyphs = 0
 	clear(p.places)
@@ -498,7 +498,7 @@ func (p *AtlasPool) resetEntriesLocked() {
 	p.rooms = 0
 }
 
-func (p *AtlasPool) forgetLeftOut() {
+func (p *atlasPool) forgetLeftOut() {
 	p.full = [3]bool{}
 	p.wantSize = [3]image.Point{}
 	clear(p.outGlyphs)
@@ -506,7 +506,7 @@ func (p *AtlasPool) forgetLeftOut() {
 	clear(p.outMasks)
 }
 
-func (p *AtlasPool) forgetLeftOutKind(kind scene.AtlasKind) {
+func (p *atlasPool) forgetLeftOutKind(kind scene.AtlasKind) {
 	p.full[kind] = false
 	p.wantSize[kind] = image.Point{}
 	if kind == scene.AtlasShape {
@@ -517,14 +517,14 @@ func (p *AtlasPool) forgetLeftOutKind(kind scene.AtlasKind) {
 	clear(p.outRuns)
 }
 
-func (p *AtlasPool) leftOut(kind scene.AtlasKind, w, h int) {
+func (p *atlasPool) leftOut(kind scene.AtlasKind, w, h int) {
 	p.full[kind] = true
 	p.wantSize[kind].X = max(p.wantSize[kind].X, w+1)
 	p.wantSize[kind].Y = max(p.wantSize[kind].Y, h+1)
 	p.failed++
 }
 
-func (p *AtlasPool) deletePageEntriesLocked(kind scene.AtlasKind, page atlas.PageID) {
+func (p *atlasPool) deletePageEntriesLocked(kind scene.AtlasKind, page atlas.PageID) {
 	if kind == scene.AtlasShape {
 		for k, e := range p.masks {
 			if e.Page == uint16(page) {
@@ -551,7 +551,7 @@ func (p *AtlasPool) deletePageEntriesLocked(kind scene.AtlasKind, page atlas.Pag
 	}
 }
 
-func (p *AtlasPool) deleteFontEntriesLocked(evicted []*Font) {
+func (p *atlasPool) deleteFontEntriesLocked(evicted []*Font) {
 	if len(evicted) == 0 {
 		return
 	}
@@ -589,7 +589,7 @@ func (p *AtlasPool) deleteFontEntriesLocked(evicted []*Font) {
 	}
 }
 
-func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) bool {
+func (p *atlasPool) makeRoomKindLocked(kind scene.AtlasKind) bool {
 	a := p.atlasFor(kind)
 	if kind == scene.AtlasShape {
 		clear(p.transient)
@@ -628,7 +628,7 @@ func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) bool {
 	return forced
 }
 
-func (p *AtlasPool) shrinkShapeAtlasLocked() bool {
+func (p *atlasPool) shrinkShapeAtlasLocked() bool {
 	reclaimed := p.Shape.Shrink(1)
 	if len(reclaimed) == 0 {
 		return false
@@ -643,7 +643,7 @@ func (p *AtlasPool) shrinkShapeAtlasLocked() bool {
 	return true
 }
 
-func (p *AtlasPool) shrinkAtlasesLocked() bool {
+func (p *atlasPool) shrinkAtlasesLocked() bool {
 	shrunk := p.shrinkShapeAtlasLocked()
 	if rec := p.Mask.Shrink(1); len(rec) > 0 {
 		for _, id := range rec {

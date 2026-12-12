@@ -82,33 +82,33 @@ func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
 	}
 
 	// Hover and drag sash left far past MinFirst (80/400 = 0.2).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 203, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 203, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastSash.Hovered {
 		t.Fatal("expected SashState.Hovered to be true when pointer over sash")
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 203, Y: 100, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 203, Y: 100, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastSash.Dragging {
 		t.Fatal("expected SashState.Dragging to be true during drag")
 	}
 
 	// Drag -180 DIPs -> raw 0.5 - 0.45 = 0.05, clamped to MinFirst=80/400 = 0.2.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 23, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 23, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "clamped min ratio", ratio.Peek(), 0.2, 0.001)
 	assertNear32(t, "first width at MinFirst", float32(firstBounds.W), 80, 0.5)
 	assertNear32(t, "second width at MinFirst", float32(secondBounds.W), 320, 0.5)
 
 	// Drag far right past MinSecond (1 - 100/400 = 0.75).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 390, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 390, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "clamped max ratio", ratio.Peek(), 0.75, 0.001)
 	assertNear32(t, "first width at MinSecond", float32(firstBounds.W), 300, 0.5)
 	assertNear32(t, "second width at MinSecond", float32(secondBounds.W), 100, 0.5)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 390, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 390, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastSash.Dragging {
 		t.Fatal("expected SashState.Dragging to clear after PointerUp")
@@ -126,9 +126,9 @@ func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
 	}
 
 	// Double-click on sash at new position (300..306) resets to DefaultRatio=0.4.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 303, Y: 100})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 303, Y: 100, Clicks: 2})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 303, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 303, Y: 100})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 303, Y: 100, Clicks: 2})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 303, Y: 100})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "double-click reset ratio", ratio.Peek(), 0.4, 0.001)
 	assertNear32(t, "first width after reset", float32(firstBounds.W), 160, 0.5)
@@ -170,21 +170,21 @@ func TestSplitPaneVerticalDragAndRatioBounds(t *testing.T) {
 	assertNear32(t, "initial vertical second H", float32(secondBounds.H), 150, 0.5)
 
 	// Drag vertical sash down by 60 DIPs -> +0.2 -> ratio = 0.7 -> first=210, second=90.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 155})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 100, Y: 155, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 215})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 100, Y: 155})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 100, Y: 155, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 100, Y: 215})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "vertical drag ratio", ratio.Peek(), 0.7, 0.001)
 	assertNear32(t, "vertical first H", float32(firstBounds.H), 210, 0.5)
 	assertNear32(t, "vertical second H", float32(secondBounds.H), 90, 0.5)
 
 	// Drag past MaxRatio=0.80.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 290})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 100, Y: 290})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "vertical MaxRatio clamp", ratio.Peek(), 0.8, 0.001)
 
 	// Cancel drag releases cleanly.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerCancel, X: 100, Y: 290})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerCancel, X: 100, Y: 290})
 	tv.StepFrame(16 * time.Millisecond)
 }
 
@@ -234,33 +234,33 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 	}
 
 	// ArrowRight (+0.05 -> 0.55)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "ArrowRight ratio", ratio.Peek(), 0.55, 0.001)
 
 	// Shift+ArrowLeft (-0.20 -> 0.35)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft, Mods: input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft, Mods: input.ModShift})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "Shift+ArrowLeft ratio", ratio.Peek(), 0.35, 0.001)
 
 	// Home -> lo (0.20), End -> hi (0.90)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "Home ratio", ratio.Peek(), 0.2, 0.001)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "End ratio", ratio.Peek(), 0.9, 0.001)
 
 	// Enter toggles collapse -> 0, Enter again restores -> 0.9.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastSash.Collapsed || ratio.Peek() != 0 {
 		t.Fatalf("expected collapsed state with ratio=0, got collapsed=%v ratio=%.3f", lastSash.Collapsed, ratio.Peek())
 	}
 	assertNear32(t, "collapsed first width", float32(firstBounds.W), 0, 0.5)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastSash.Collapsed {
 		t.Fatal("expected second Enter to restore from collapsed")
@@ -273,7 +273,7 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree")
 	}
-	var splitter input.AccessNode
+	var splitter uitest.AccessNode
 	found := false
 	for _, n := range tree.Nodes {
 		if n.Role == input.RoleSplitter {
@@ -301,15 +301,15 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 	assertNear32(t, "ARIA Step", float32(splitter.Step), 5, 0.1)
 
 	// ARIA AccessDecrement (-5% -> 0.85), AccessIncrement (+5% -> 0.90), AccessSetValue ("50" -> 0.50).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: splitter.ID, Action: input.AccessDecrement})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: splitter.ID, Action: input.AccessDecrement})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "AccessDecrement ratio", ratio.Peek(), 0.85, 0.001)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: splitter.ID, Action: input.AccessIncrement})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: splitter.ID, Action: input.AccessIncrement})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "AccessIncrement ratio", ratio.Peek(), 0.90, 0.001)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: splitter.ID, Action: input.AccessSetValue, Text: "50"})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: splitter.ID, Action: input.AccessSetValue, Text: "50"})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "AccessSetValue ratio", ratio.Peek(), 0.50, 0.001)
 }
@@ -340,12 +340,12 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 103, Y: 50})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 103, Y: 50, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 150, Y: 50})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 150, Y: 50})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 103, Y: 50})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 103, Y: 50, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 150, Y: 50})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 150, Y: 50})
 	tv.View.Focus(sashKey)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 
 	assertNear32(t, "disabled ratio unchanged", ratio.Peek(), 0.5, 0.001)

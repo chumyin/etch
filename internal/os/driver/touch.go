@@ -1,7 +1,7 @@
 package driver
 
 import (
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"math"
 	"slices"
 )

@@ -113,3 +113,43 @@ func TestTextureRegistrySnapshot(t *testing.T) {
 		t.Fatalf("TotalWatchers after unwatch = %d, want 0", snap2.TotalWatchers)
 	}
 }
+
+func TestMaterialRegistryRejectsStaleGenHandle(t *testing.T) {
+	t.Parallel()
+	r := NewMaterialRegistry()
+	defer r.Close()
+
+	h1, ok := r.Register(MaterialDesc{Name: "v1"})
+	if !ok || !h1.Valid() {
+		t.Fatal("Register failed")
+	}
+	h2, ok := r.Update(h1, MaterialDesc{Name: "v2"})
+	if !ok || h2.Gen == h1.Gen {
+		t.Fatalf("Update failed: h1=%+v h2=%+v ok=%v", h1, h2, ok)
+	}
+
+	// Updating with stale h1 must be rejected and immediately call incoming OnRelease.
+	var staleRel int
+	if _, ok := r.Update(h1, MaterialDesc{Name: "stale", OnRelease: func() { staleRel++ }}); ok {
+		t.Fatal("expected Update with stale MaterialHandle to fail")
+	}
+	if staleRel != 1 {
+		t.Fatalf("staleRel = %d, want 1", staleRel)
+	}
+	if entry, ok := r.Get(h2.ID); !ok || entry.Desc.Name != "v2" || entry.Gen != h2.Gen {
+		t.Fatalf("live slot corrupted after stale Update: %+v ok=%v", entry, ok)
+	}
+
+	// DeleteHandle with stale h1 must be rejected and leave h2 intact.
+	if r.DeleteHandle(h1) {
+		t.Fatal("expected DeleteHandle with stale MaterialHandle to fail")
+	}
+	if r.Len() != 1 {
+		t.Fatalf("Len = %d, want 1 after rejected stale DeleteHandle", r.Len())
+	}
+
+	// Live h2 deletes cleanly.
+	if !r.DeleteHandle(h2) || r.Len() != 0 {
+		t.Fatalf("DeleteHandle(h2) failed or Len=%d", r.Len())
+	}
+}

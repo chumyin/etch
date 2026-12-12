@@ -49,8 +49,8 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Track starts at X=20, W=200 -> X=120 is 50%, X=160 is 70%, X=300 clamps to 100%.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 32})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 32, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 120, Y: 32})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 120, Y: 32, Button: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 50 || !lastDragging {
 		t.Fatalf("on PointerDown at midpoint: val=%.1f dragging=%v, want 50 / true", val.Peek(), lastDragging)
@@ -60,14 +60,14 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	}
 
 	// Drag outside track bounds while captured -> clamps to 100
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 300, Y: 5})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 300, Y: 5})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 100 {
 		t.Fatalf("captured drag past right edge: val=%.1f, want 100", val.Peek())
 	}
 
 	// PointerUp at X=160 (70%) -> commits 70 and fires OnChangeEnd
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 160, Y: 32, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 160, Y: 32, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 70 || lastDragging {
 		t.Fatalf("after PointerUp: val=%.1f dragging=%v, want 70 / false", val.Peek(), lastDragging)
@@ -78,19 +78,19 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 
 	// Keyboard stepping: ArrowRight (+5), PageDown (-20), Home (0), End (100)
 	thumbRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	if val.Peek() != 75 {
 		t.Fatalf("ArrowRight val=%.1f, want 75", val.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyPageDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyPageDown})
 	if val.Peek() != 55 {
 		t.Fatalf("PageDown val=%.1f, want 55", val.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	if val.Peek() != 0 {
 		t.Fatalf("Home val=%.1f, want 0", val.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	if val.Peek() != 100 {
 		t.Fatalf("End val=%.1f, want 100", val.Peek())
 	}
@@ -105,11 +105,11 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 		t.Fatalf("unexpected Slider AccessNode: ok=%v %+v", ok, an)
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: an.ID, Action: input.AccessDecrement})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: an.ID, Action: input.AccessDecrement})
 	if val.Peek() != 95 {
 		t.Fatalf("AccessDecrement val=%.1f, want 95", val.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: an.ID, Action: input.AccessSetValue, Text: "33"})
+	tv.SendEvent(uitest.Event{Kind: uitest.AccessAction, ID: an.ID, Action: input.AccessSetValue, Text: "33"})
 	if val.Peek() != 35 { // snapped to Step=5
 		t.Fatalf("AccessSetValue(33) snapped val=%.1f, want 35", val.Peek())
 	}
@@ -161,16 +161,16 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 	}
 
 	// Track is Y=10..110. Clicking Y=35 (u = 0.25 from top -> inverted 0.75 -> 75, snapped to 80).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 22, Y: 35})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 22, Y: 35, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 22, Y: 35, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 22, Y: 35})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 22, Y: 35, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 22, Y: 35, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 80 {
 		t.Fatalf("inverted vertical click val=%.1f, want 80", val.Peek())
 	}
 
 	thumbRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
 	if val.Peek() != 70 {
 		t.Fatalf("inverted vertical ArrowUp val=%.1f, want 70", val.Peek())
 	}
@@ -211,24 +211,24 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Click at X=60 (30% -> 30): closer to Low(20) than High(80), so Low jumps to 30
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 60, Y: 12})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 12, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 60, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 60, Y: 12, Button: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if low.Peek() != 30 || high.Peek() != 80 || !dragLow || dragHigh {
 		t.Fatalf("track click near low: low=%.1f high=%.1f dragL=%v dragH=%v", low.Peek(), high.Peek(), dragLow, dragHigh)
 	}
 	// Drag Low all the way past High (X=190 -> 95) -> clamped to High - MinGap = 70
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 190, Y: 12})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 190, Y: 12, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 190, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 190, Y: 12, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if low.Peek() != 70 || dragLow || endLow != 70 || endHigh != 80 {
 		t.Fatalf("clamped low=%.1f dragLow=%v end=(%.1f,%.1f)", low.Peek(), dragLow, endLow, endHigh)
 	}
 
 	// Click at X=180 (90% -> 90): closer to High(80) -> High moves to 90
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 12})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 180, Y: 12, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 12, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 180, Y: 12})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 180, Y: 12, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 180, Y: 12, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if high.Peek() != 90 {
 		t.Fatalf("track click near high: high=%.1f, want 90", high.Peek())
@@ -236,14 +236,14 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 
 	// Keyboard on HighThumb clamped to >= Low + MinGap (80)
 	highRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	if high.Peek() != 80 {
 		t.Fatalf("HighThumb Home clamped = %.1f, want 80", high.Peek())
 	}
 
 	// Keyboard on LowThumb
 	lowRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	if low.Peek() != 65 {
 		t.Fatalf("LowThumb ArrowLeft = %.1f, want 65", low.Peek())
 	}
@@ -282,14 +282,14 @@ func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
 
 	// Root spans Y=[20..48), while thin 6px Track only spans Y=[31..37).
 	// Click and drag at Y=23 (above thin Track, inside Root hit target).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 23})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 23, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 120, Y: 23})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 120, Y: 23, Button: 0, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 50 {
 		t.Fatalf("expected click in enlarged Root above thin track to set 50, got %.1f", val.Peek())
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 23})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 23, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 180, Y: 23})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 180, Y: 23, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 80 {
 		t.Fatalf("expected drag in enlarged Root to set 80, got %.1f", val.Peek())

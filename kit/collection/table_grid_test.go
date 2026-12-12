@@ -74,7 +74,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 
 	// Verify RoleTable, RowCount = 201 (1 header + 200 rows), ColCount = 2, RoleColumnHeader.
 	tree, _ := tv.Harness.AccessTree()
-	var tblNode, nameHdr *input.AccessNode
+	var tblNode, nameHdr *uitest.AccessNode
 	for i := range tree.Nodes {
 		n := &tree.Nodes[i]
 		if n.Role == input.RoleTable && n.Label == "Users" {
@@ -92,9 +92,9 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	}
 
 	// Click Name header twice: SortAsc -> SortDesc, verify ARIA sort states.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 14})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 14, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 14, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
 	if st.SortColumn.Peek() != "name" || st.SortDir.Peek() != collection.SortAsc {
 		t.Fatalf("after 1st click sort=%q dir=%d", st.SortColumn.Peek(), st.SortDir.Peek())
@@ -106,8 +106,8 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 		}
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 14, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 14, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
 	if st.SortDir.Peek() != collection.SortDesc {
 		t.Fatalf("after 2nd click sort dir=%d, want SortDesc", st.SortDir.Peek())
@@ -120,10 +120,10 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	}
 
 	// Drag resize handle of column 0 (at X ~ 117, Y = 14) by +40px -> width 120 -> 160.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 117, Y: 14})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 117, Y: 14, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 157, Y: 14})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 157, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 117, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 117, Y: 14, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 157, Y: 14})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 157, Y: 14})
 	tv.StepFrame(16 * time.Millisecond)
 	widths := st.ColWidths.Peek()
 	if widths[0] != 160 {
@@ -131,12 +131,12 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	}
 
 	// Click row 0 (Y ~ 40) and Shift+Click row 2 (Y ~ 96) -> multi-selection [0,1,2].
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 40})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 40, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 40})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 96})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 96, Mods: input.ModShift, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 96})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 40})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 40, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 40})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 96})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 96, Mods: input.ModShift, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 96})
 	tv.StepFrame(16 * time.Millisecond)
 	selItems := st.Selection.Items()
 	if len(selItems) != 3 || selItems[0] != 0 || selItems[2] != 2 {
@@ -202,23 +202,23 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 
 	// Focus cell (0,0), move Right -> (0,1), Down -> (1,1), End -> (1,2), Left -> (1,1), Up -> (0,1).
 	tv.View.Focus(cellKeys[0][0])
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Right focused=%d, want (0,1)=%d", fk, cellKeys[0][1])
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[1][1] {
 		t.Fatalf("after Down focused=%d, want (1,1)=%d", fk, cellKeys[1][1])
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[1][2] {
 		t.Fatalf("after End focused=%d, want (1,2)=%d", fk, cellKeys[1][2])
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[1][1] {
 		t.Fatalf("after Left focused=%d, want (1,1)=%d", fk, cellKeys[1][1])
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
 	if fk, _ := tv.View.FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Up focused=%d, want (0,1)=%d", fk, cellKeys[0][1])
 	}

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestPacerAndResidencyStatsNonMutating(t *testing.T) {

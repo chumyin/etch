@@ -46,7 +46,7 @@ func TestShowcaseEndToEndAllPagesAndControls(t *testing.T) {
 	// Switch through Tabs + open Popover + scroll Virtual Viewport.
 	m.ActiveTab.Set(TabList)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 200, Y: 200, DY: -240, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: 200, Y: 200, DY: -240, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
 	tv.StepFrame(16 * time.Millisecond)
 
 	m.ActiveTab.Set(TabVector)

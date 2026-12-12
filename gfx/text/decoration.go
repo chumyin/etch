@@ -21,12 +21,21 @@ const (
 // LinePattern chooses how a decoration stroke is rendered.
 type LinePattern uint8
 
+// DecorationPattern aliases LinePattern for text decoration strokes.
+type DecorationPattern = LinePattern
+
 const (
 	PatternSolid LinePattern = iota
 	PatternDotted
 	PatternDashed
 	PatternWavy
 	PatternDouble
+
+	DecoSolid  = PatternSolid
+	DecoDotted = PatternDotted
+	DecoDashed = PatternDashed
+	DecoWavy   = PatternWavy
+	DecoDouble = PatternDouble
 )
 
 // LineStyle is how a decoration's line is drawn where the font leaves it

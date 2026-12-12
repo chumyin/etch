@@ -5,9 +5,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/atlas"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 type recordingUploader struct {

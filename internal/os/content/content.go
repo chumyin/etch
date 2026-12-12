@@ -4,7 +4,7 @@ package content
 
 import (
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 	"sync/atomic"
 )

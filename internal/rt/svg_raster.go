@@ -5,10 +5,11 @@ import (
 	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/svgbridge"
 	"github.com/ekesti/etch/internal/gpu/software"
 )
 
@@ -119,7 +120,7 @@ func (s *svgEncoderSink) emitPath(p svg.Path, rule svg.FillRule, paint svg.Paint
 	if p.Empty() || s.curOp <= 0 {
 		return
 	}
-	shapeID, bbox, shared, ok := s.enc.InternCurve(p.Hash, true, p.BuildCurve)
+	shapeID, bbox, shared, ok := s.enc.InternCurve(p.Hash, true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
 	if !ok || shapeID == 0 {
 		return
 	}
@@ -137,7 +138,7 @@ func (s *svgEncoderSink) emitPath(p svg.Path, rule svg.FillRule, paint svg.Paint
 	if bbox[2] <= bbox[0] || bbox[3] <= bbox[1] {
 		return
 	}
-	b, gFl, ok := paint.ToBrushGPU(uint16(s.enc.GradStopCount()), s.curOp, func(st scene.GradientStopGPU) { s.enc.AppendGradStop(st) })
+	b, gFl, ok := svgbridge.PaintToBrushGPU(paint, uint16(s.enc.GradStopCount()), s.curOp, func(st scene.GradientStopGPU) { s.enc.AppendGradStop(st) })
 	if !ok {
 		return
 	}

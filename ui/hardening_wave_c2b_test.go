@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/textbridge"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
@@ -27,7 +28,7 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	defer v.Detach()
 
 	// Replace with an owned tiny AtlasPool so multi-glyph emission saturates page 0 and exercises MakeRoom + RepackEpoch.
-	tinySys := text.NewWithOptions(text.AtlasPoolOptions{MaxMaskPages: 1, MaxPageSize: 128})
+	tinySys := textbridge.NewSystemWithPool(1, 128).(*text.System)
 	defer tinySys.CloseEngine()
 	v.textSys = tinySys
 
@@ -57,9 +58,9 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	tx := v.nodeText(txtID)
 	_ = tx
 	ep0 := tinySys.RepackEpoch()
-	tinySys.Pool().BeginFrame()
-	tinySys.Pool().Mask.ResetUnpinnedPage()
-	tinySys.Pool().EndFrame()
+	textbridge.BeginPoolFrame(tinySys)
+	textbridge.ResetUnpinnedMask(tinySys)
+	textbridge.EndPoolFrame(tinySys)
 	if tinySys.RepackEpoch() <= ep0 {
 		t.Fatalf("expected RepackEpoch to advance on ResetUnpinnedPage: %d -> %d", ep0, tinySys.RepackEpoch())
 	}
@@ -79,7 +80,7 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) {
 	posX := NewState(float32(10.15))
 	dynScaleSt := NewState(float32(1.0))
-	v := NewHeadlessView(nil, 500, 300, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 500, 300, 1, func(c *Ctx) {
 		Col(c).PadAll(0).Body(func() {
 			Box(c).Pos(posX.Get(c), 12).Body(func() {
 				Text(c, "Invariance", text.Style{Size: 16})
@@ -165,7 +166,7 @@ func TestWaveC2B_DocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 	scrollSt := NewScrollState()
 	var docID NodeID
 
-	v := NewHeadlessView(nil, 400, 180, 1, func(c *Ctx) {
+	v := newHeadlessView(nil, 400, 180, 1, func(c *Ctx) {
 		Box(c).Scroll(ScrollOpts{State: scrollSt, Axes: ScrollVertical}).Size(Px(400), Px(180)).Body(func() {
 			h := TextSource(c, src, text.Style{Size: 14})
 			docID = h.id
@@ -249,7 +250,7 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 		15, 25, 0, 1,
 	}
 
-	v := NewHeadlessView(sw, 640, 480, 1, func(c *Ctx) {
+	v := newHeadlessView(sw, 640, 480, 1, func(c *Ctx) {
 		Col(c).Gap(8).Body(func() {
 			// 1. ExportLayer + MaskLayer + Opacity + Filters + BackdropFilters.
 			Box(c).Size(Px(120), Px(60)).
@@ -376,8 +377,8 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 	}
 	cx := rbox.AbsX + selRects[0].X + selRects[0].W*0.5
 	cy := rbox.AbsY + selRects[0].Y + selRects[0].H*0.5
-	_ = v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(cx), Y: float64(cy), Button: 0, Buttons: 1, Clicks: 1})
-	_ = v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(cx), Y: float64(cy), Button: 0})
+	_ = v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: float64(cx), Y: float64(cy), Button: 0, Buttons: 1, Clicks: 1})
+	_ = v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: float64(cx), Y: float64(cy), Button: 0})
 	if !spanClicked {
 		t.Fatalf("expected RichText span OnClick to fire on click at (%v, %v)", cx, cy)
 	}
@@ -390,9 +391,9 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 
 	// Verify Hover drives Bg, Border, Opacity on hoverBoxID and Fg on hoverTextID cleanly in L1 without L2 rebuild!
 	hbox := v.box(hoverBoxID)
-	_ = v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(hbox.AbsX + hbox.Rect[2]*0.5), Y: float64(hbox.AbsY + hbox.Rect[3]*0.5)})
+	_ = v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(hbox.AbsX + hbox.Rect[2]*0.5), Y: float64(hbox.AbsY + hbox.Rect[3]*0.5)})
 	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
-	_ = v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(v.box(hoverTextID).AbsX + 2), Y: float64(v.box(hoverTextID).AbsY + 2)})
+	_ = v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(v.box(hoverTextID).AbsX + 2), Y: float64(v.box(hoverTextID).AbsY + 2)})
 	_, _ = v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
 
 	// Verify multi-property hover binds exist for hoverBoxID (TargetParamColor + TargetBorderColor + TargetLayerOpacity).

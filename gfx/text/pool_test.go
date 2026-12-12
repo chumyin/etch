@@ -2,9 +2,9 @@ package text
 
 import (
 	"fmt"
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"sync"
 	"testing"
 	"unsafe"
@@ -74,9 +74,9 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	s.EndFrame()
 
 	// Verify shared pool shares GlyphRetained hits cleanly across distinct Systems.
-	sharedPool := NewAtlasPool(AtlasPoolOptions{})
-	sysA := NewWithPool(sharedPool)
-	sysB := NewWithPool(sharedPool)
+	sharedPool := newAtlasPool(atlasPoolOptions{})
+	sysA := newWithPool(sharedPool)
+	sysB := newWithPool(sharedPool)
 	l2 := sysA.Layout(Params{Text: "fi", Style: Style{Size: 16}})
 	l3 := sysB.Layout(Params{Text: "fi", Style: Style{Size: 16}})
 	g0 := l2.Lines[0].Glyphs[0]
@@ -97,9 +97,9 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 
 func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 	t.Parallel()
-	pool := NewAtlasPool(AtlasPoolOptions{})
-	s1 := NewWithPool(pool)
-	s2 := NewWithPool(pool)
+	pool := newAtlasPool(atlasPoolOptions{})
+	s1 := newWithPool(pool)
+	s2 := newWithPool(pool)
 
 	pool.BeginFrame()
 	calls := 0
@@ -129,8 +129,8 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 	if !s1.Pin(pinned) {
 		t.Fatal("Pin failed across systems")
 	}
-	if !s1.ShapeAtlas.Page(atlas.PageID(pinned.Page)).Pinned() {
-		t.Fatal("expected ShapeAtlas page pinned")
+	if !s1.shapeAtlas.Page(atlas.PageID(pinned.Page)).Pinned() {
+		t.Fatal("expected shapeAtlas page pinned")
 	}
 	if !s2.Unpin(pinned) {
 		t.Fatal("Unpin failed across systems")
@@ -149,14 +149,14 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	if !pinned.OK || !s.Pin(pinned) {
 		t.Fatalf("failed to pin retained glyph: %+v", pinned)
 	}
-	p0Gen := s.MaskAtlas.Page(atlas.PageID(pinned.Page)).Generation()
+	p0Gen := s.maskAtlas.Page(atlas.PageID(pinned.Page)).Generation()
 
 	// Allocate extra pages of large dummy entries on frame 0 and 1, then trigger MakeRoom,
 	// ReleaseShaping, and TrimMemory; the pinned page must stay completely intact.
 	for i := range 8 {
-		sl, ok := s.MaskAtlas.Alloc(240, 240, uint64(i))
+		sl, ok := s.maskAtlas.Alloc(240, 240, uint64(i))
 		if ok {
-			s.MaskAtlas.Put(sl, make([]byte, 240*240), 240)
+			s.maskAtlas.Put(sl, make([]byte, 240*240), 240)
 		}
 	}
 	s.EndFrame()
@@ -166,8 +166,8 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	s.MakeRoom()
 	s.ReleaseShaping()
 	s.TrimMemory()
-	if s.MaskAtlas.Page(atlas.PageID(pinned.Page)) == nil ||
-		s.MaskAtlas.Page(atlas.PageID(pinned.Page)).Generation() != p0Gen {
+	if s.maskAtlas.Page(atlas.PageID(pinned.Page)) == nil ||
+		s.maskAtlas.Page(atlas.PageID(pinned.Page)).Generation() != p0Gen {
 		t.Fatalf("pinned glyph page was reclaimed or bumped generation")
 	}
 	if got := s.GlyphRetained(g.Font, g.ID, 1, 0, false); got != pinned {
@@ -178,7 +178,7 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	if !s.Unpin(pinned) {
 		t.Fatal("Unpin failed")
 	}
-	if s.MaskAtlas.Page(atlas.PageID(pinned.Page)).Pinned() {
+	if s.maskAtlas.Page(atlas.PageID(pinned.Page)).Pinned() {
 		t.Fatal("page remained pinned after matching Unpin")
 	}
 }
@@ -227,9 +227,9 @@ func TestConcurrentLayoutAndGlyph(t *testing.T) {
 
 func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 	t.Parallel()
-	pool := NewAtlasPool(AtlasPoolOptions{})
-	s1 := NewWithPool(pool)
-	s2 := NewWithPool(pool)
+	pool := newAtlasPool(atlasPoolOptions{})
+	s1 := newWithPool(pool)
+	s2 := newWithPool(pool)
 	l := s1.Layout(Params{Text: "AB", Style: Style{Size: 18}})
 	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) < 2 {
 		t.Fatal("layout produced too few glyphs")
@@ -254,16 +254,16 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 	}
 
 	// Shared-pool Reuse clears only the caller System's local caches without destroying sibling state.
-	maskPtr, shapePtr, colorPtr := s2.MaskAtlas, s2.ShapeAtlas, s2.ColorAtlas
+	maskPtr, shapePtr, colorPtr := s2.maskAtlas, s2.shapeAtlas, s2.colorAtlas
 	s1.Reuse()
 	if !s1.Pin(r0) {
 		t.Fatal("shared-pool Reuse wiped sibling/shared glyph page prematurely")
 	}
 	s1.Unpin(r0)
-	// Explicit AtlasPool.Reset resets atlases in place without breaking shared *PagedAtlas pointers.
+	// Explicit atlasPool.Reset resets atlases in place without breaking shared *PagedAtlas pointers.
 	pool.Reset()
-	if s1.MaskAtlas != maskPtr || s1.ShapeAtlas != shapePtr || s1.ColorAtlas != colorPtr ||
-		s2.MaskAtlas != pool.Mask || s2.ShapeAtlas != pool.Shape || s2.ColorAtlas != pool.Color {
+	if s1.maskAtlas != maskPtr || s1.shapeAtlas != shapePtr || s1.colorAtlas != colorPtr ||
+		s2.maskAtlas != pool.Mask || s2.shapeAtlas != pool.Shape || s2.colorAtlas != pool.Color {
 		t.Fatal("Reset replaced shared *PagedAtlas pointers")
 	}
 	// Old glyph handles from before Reset have stale generations: Pin and Shares must reject cleanly.
@@ -278,11 +278,11 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 func TestMaskRetainedAndLineBridgePrimitives(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	pool := s.Pool()
+	pool := s.poolPtr()
 	pool.BeginFrame()
 	calls := 0
 	m := s.MaskRetained(9001, square(14, 0xff, &calls))
-	if !m.OK || calls != 1 || m.AtlasKind() != scene.AtlasShape {
+	if !m.OK || calls != 1 || m.atlasKind() != scene.AtlasShape {
 		t.Fatalf("MaskRetained = %+v calls=%d", m, calls)
 	}
 	if m2 := s.MaskRetained(9001, square(14, 0xff, &calls)); m2 != m || calls != 1 {
@@ -334,8 +334,8 @@ func TestLayoutConcurrentNavigationAndPositionAtBinarySearch(t *testing.T) {
 
 func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 	t.Parallel()
-	pool := NewAtlasPool(AtlasPoolOptions{})
-	sys := NewWithPool(pool)
+	pool := newAtlasPool(atlasPoolOptions{})
+	sys := newWithPool(pool)
 	l := sys.Layout(Params{Text: "Close race", Style: Style{Size: 16}})
 	g := l.Lines[0].Glyphs[0]
 
@@ -361,8 +361,8 @@ func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 
 func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
 	t.Parallel()
-	pool := NewAtlasPool(AtlasPoolOptions{MaxMaskPages: 1, MaxPageSize: 256})
-	sys := NewWithPool(pool)
+	pool := newAtlasPool(atlasPoolOptions{MaxMaskPages: 1, MaxPageSize: 256})
+	sys := newWithPool(pool)
 
 	// 1. Inline ObjectWidth span must not rasterize or emit .notdef primitives.
 	lo := sys.Layout(Params{
@@ -418,7 +418,7 @@ func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
 
 func TestAtlasPoolInitialMaskPageSize(t *testing.T) {
 	t.Parallel()
-	def := NewAtlasPool(AtlasPoolOptions{})
+	def := newAtlasPool(atlasPoolOptions{})
 	if p := def.Mask.Page(0); p == nil || p.W != 512 || p.H != 512 {
 		t.Fatalf("default Mask Page(0) = %+v, want 512x512", p)
 	}
@@ -426,7 +426,7 @@ func TestAtlasPoolInitialMaskPageSize(t *testing.T) {
 		t.Fatalf("default Mask ActivePages = %d, want 1", def.Mask.Stats().ActivePages)
 	}
 
-	clamped := NewAtlasPool(AtlasPoolOptions{MaxPageSize: 256})
+	clamped := newAtlasPool(atlasPoolOptions{MaxPageSize: 256})
 	if p := clamped.Mask.Page(0); p == nil || p.W != 256 || p.H != 256 {
 		t.Fatalf("clamped Mask Page(0) = %+v, want 256x256", p)
 	}
@@ -434,11 +434,11 @@ func TestAtlasPoolInitialMaskPageSize(t *testing.T) {
 
 func TestAtlasPoolFaceKeyInterning(t *testing.T) {
 	t.Parallel()
-	pool1 := NewAtlasPool(AtlasPoolOptions{})
-	pool2 := NewAtlasPool(AtlasPoolOptions{})
-	sysA := NewWithPool(pool1)
-	sysB := NewWithPool(pool1)
-	sysC := NewWithPool(pool2)
+	pool1 := newAtlasPool(atlasPoolOptions{})
+	pool2 := newAtlasPool(atlasPoolOptions{})
+	sysA := newWithPool(pool1)
+	sysB := newWithPool(pool1)
+	sysC := newWithPool(pool2)
 
 	// Shared pool across two Systems must assign the same nonzero faceID for both Latin and CJK runs.
 	for _, sample := range []string{"Messages", "中文测试"} {
@@ -477,7 +477,7 @@ func TestAtlasPoolFaceKeyInterning(t *testing.T) {
 			t.Fatalf("%q: copied Font flag change mismatch: got=(%d,%d,%p) orig=(%d,%d)", sample, idU, flagsU, fallU, idA, flagsA)
 		}
 
-		// Reusing fa in a distinct AtlasPool must not keep a stale pool1 ID when pool2 already interned another face first.
+		// Reusing fa in a distinct atlasPool must not keep a stale pool1 ID when pool2 already interned another face first.
 		lc := sysC.Layout(Params{Text: "W", Style: Style{Size: 22}})
 		if fc := lc.Lines[0].Glyphs[0].Font; fc != nil {
 			pool2.faceKey(fc)

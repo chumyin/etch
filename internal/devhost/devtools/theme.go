@@ -294,7 +294,7 @@ func RenderUnderlineTabWithIcon(
 			Label:   label,
 			States:  states,
 			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+			OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 				if kind == input.AccessPress && onClick != nil {
 					onClick()
 					return true

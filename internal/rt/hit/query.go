@@ -2,7 +2,7 @@ package hit
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func (x *Index) WorldToLocal(nodeID uint64, wx, wy float64, xforms []scene.TransformGPU) (lx, ly float64, ok bool) {

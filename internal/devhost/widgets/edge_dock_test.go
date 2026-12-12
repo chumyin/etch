@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/widgets"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -73,9 +72,9 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	}
 
 	// 1. Click below slop fires OnClick without changing dock state.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 267, Button: 0, Timestamp: 10 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 202, Y: 268, Timestamp: 20 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 202, Y: 268, Button: 0, Timestamp: 30 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 200, Y: 267, Button: 0, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 202, Y: 268, Timestamp: 20 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 202, Y: 268, Button: 0, Timestamp: 30 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if clicks != 1 || dockChanges != 0 {
 		t.Fatalf("below-slop click mismatch: clicks=%d dockChanges=%d", clicks, dockChanges)
@@ -107,13 +106,13 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	b := pillBounds()
 	cx := b.X + b.W*0.5
 	cy := b.Y + b.H*0.5
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Timestamp: 100 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 28, Y: 200, Timestamp: 120 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: cx, Y: cy, Button: 0, Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 28, Y: 200, Timestamp: 120 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastVertical {
 		t.Fatal("expected live morph to Vertical=true while dragging near left boundary")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 28, Y: 200, Button: 0, Timestamp: 136 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 28, Y: 200, Button: 0, Timestamp: 136 * time.Millisecond})
 	tv.Settle(180)
 	if got := dock.Peek(); got.Edge != widgets.DockLeft {
 		t.Fatalf("expected settled Edge=DockLeft, got %+v", got)
@@ -124,13 +123,13 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 
 	// 5. Drag to top boundary -> morphs back to Horizontal (Vertical=false) and snaps cleanly.
 	b = pillBounds()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 35, Y: b.Y + 45, Button: 0, Timestamp: 200 * time.Millisecond})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 300, Y: 24, Timestamp: 220 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 35, Y: b.Y + 45, Button: 0, Timestamp: 200 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 300, Y: 24, Timestamp: 220 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastVertical {
 		t.Fatal("expected live morph to Vertical=false when dragging near top boundary")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 300, Y: 24, Button: 0, Timestamp: 236 * time.Millisecond})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 300, Y: 24, Button: 0, Timestamp: 236 * time.Millisecond})
 	tv.Settle(180)
 	if got := dock.Peek(); got.Edge != widgets.DockTop {
 		t.Fatalf("expected settled Edge=DockTop, got %+v", got)

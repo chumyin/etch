@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func sdQuadBezierSoft(qx, qy, ax, ay, bx, by, cx, cy float32) float32 {

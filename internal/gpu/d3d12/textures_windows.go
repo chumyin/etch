@@ -7,9 +7,9 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 type gpuTex struct {
@@ -401,7 +401,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 			nxt.tex = gpuTex{res: res, srvIdx: srv, w: nxt.w, h: nxt.h, fmt: pf}
 		}
 	case gpu.ExternalHandleSoftwareBuffer:
-		planes, pok := d.CPUPlanes()
+		planes, pok := gpu.CPUPlanes(&d)
 		if !pok {
 			return gpuExtTex{}, false
 		}

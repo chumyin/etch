@@ -4,17 +4,6 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 )
 
-// DecorationPattern selects the analytic SDF stroke pattern for PrimDecoration.
-type DecorationPattern uint16
-
-const (
-	DecoSolid DecorationPattern = iota
-	DecoDotted
-	DecoDashed
-	DecoWavy
-	DecoDouble
-)
-
 // AtlasKind identifies which paged atlas sheet a Primitive samples from.
 type AtlasKind uint8
 

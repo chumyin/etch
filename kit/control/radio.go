@@ -225,7 +225,7 @@ func RadioGroup[T comparable](
 								Actions:  input.ActionPress,
 								PosInSet: idx + 1,
 								SetSize:  len(items),
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 									if !itemDis && !o.ReadOnly && kind == input.AccessPress {
 										st.roving.SetActive(idx)
 										selectIndex(idx)

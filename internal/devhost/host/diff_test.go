@@ -3,8 +3,8 @@ package host
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func TestComputeSceneDiffBoxesAndIntegrity(t *testing.T) {

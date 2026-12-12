@@ -200,7 +200,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	// Cursor at X = 20 + 0.25*400 = 120 (anchorFrac = 0.25 -> sample 25.0).
 	anchorWinX := float64(120)
 	anchorBefore := vpState.Peek().Start + 0.25*vpState.Peek().Span // 25.0
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: anchorWinX, Y: 70, DY: 200, Precise: true})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: anchorWinX, Y: 70, DY: 200, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 	vpZoomIn := vpState.Peek()
 	if vpZoomIn.Span >= 100 {
@@ -212,7 +212,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	assertClose(t, "anchored sample preserved after zoom-in", vpZoomIn.Start+0.25*vpZoomIn.Span, anchorBefore, 1e-4)
 
 	// Zoom back out slightly with negative DY, still anchored at X=120
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: anchorWinX, Y: 70, DY: -80, Precise: true})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: anchorWinX, Y: 70, DY: -80, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 	vpZoomOut := vpState.Peek()
 	if vpZoomOut.Span <= vpZoomIn.Span {
@@ -227,10 +227,10 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	selCountBeforeDrag := len(selected)
 
 	// Drag right by +80px -> pans viewport left by -8 samples (Start 60 -> 52).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 70, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 202, Y: 70}) // within 3px slop
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 280, Y: 70}) // beyond slop (+80px total)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 280, Y: 70, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 200, Y: 70, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 202, Y: 70}) // within 3px slop
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 280, Y: 70}) // beyond slop (+80px total)
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 280, Y: 70, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 
 	vpAfterDrag := vpState.Peek()
@@ -245,23 +245,23 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	// 3. Clicking <=3px fires OnSelect for exact sample under cursor cleanly even when zoomed+panned!
 	// Current viewport: Start=52, Span=40, w=400 (10px per sample).
 	// Target sample 65 -> local x = (65 + 0.5 - 52) / 40 * 400 = 135 -> window X = 155.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 155, Y: 70, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 157, Y: 71}) // <= 3px slop
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 157, Y: 71, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 155, Y: 70, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 157, Y: 71}) // <= 3px slop
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 157, Y: 71, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != 65 || !slices.Equal(selected, []int{65}) {
 		t.Fatalf("click select when zoomed+panned: SelectedIndex=%d selected=%v, want 65", lastParts.SelectedIndex, selected)
 	}
 
 	// 4. Hover fires OnHover ONLY when index changes, and clears on PointerLeave.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLeave})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerLeave})
 	tv.StepFrame(16 * time.Millisecond)
 	hovered = hovered[:0]
 	// Sample 65 is at window X=155
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 155, Y: 70})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 156, Y: 70}) // same sample 65 -> should not refire
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 165, Y: 70}) // sample 66 -> fires once
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLeave})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 155, Y: 70})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 156, Y: 70}) // same sample 65 -> should not refire
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 165, Y: 70}) // sample 66 -> fires once
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerLeave})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(hovered, []int{65, 66, -1}) {
 		t.Fatalf("OnHover sequence = %v, want [65 66 -1]", hovered)
@@ -273,26 +273,26 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Drag minimap center from X=180 to X=220 (+40px = +10 samples -> Start=30, Span=40).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 180, Y: 139, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 220, Y: 139})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 220, Y: 139, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 180, Y: 139, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 220, Y: 139})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 220, Y: 139, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "minimap drag Start", vpState.Peek().Start, 30, 0.25)
 	assertClose(t, "minimap drag Span", vpState.Peek().Span, 40, 0.25)
 
 	// Now window is [30, 70] -> left edge at X = 20 + 0.3*400 = 140, right edge at X = 20 + 0.7*400 = 300.
 	// Resize left edge from X=140 to X=180 (+40px = +10 samples -> Start=40, Span=30).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 140, Y: 139, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 139})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 139, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 140, Y: 139, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 180, Y: 139})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 180, Y: 139, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "minimap left resize Start", vpState.Peek().Start, 40, 0.25)
 	assertClose(t, "minimap left resize Span", vpState.Peek().Span, 30, 0.25)
 
 	// Resize right edge from X=300 to X=340 (+40px = +10 samples -> Start=40, Span=40).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 300, Y: 139, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 340, Y: 139})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 340, Y: 139, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 300, Y: 139, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 340, Y: 139})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 340, Y: 139, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "minimap right resize Start", vpState.Peek().Start, 40, 0.25)
 	assertClose(t, "minimap right resize Span", vpState.Peek().Span, 40, 0.25)
@@ -301,8 +301,8 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	// Marker is at index 25. Viewport [0, 50] -> marker X = 20 + ((25.5)/50)*400 = 224, ruler Y = 19.
 	vpState.Set(widgets.TimelineViewport{Start: 0, Span: 50, FollowLive: false})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 224, Y: 19, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 224, Y: 19, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 224, Y: 19, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 224, Y: 19, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if len(markerClicks) != 1 || markerClicks[0] != [2]int{0, 25} {
 		t.Fatalf("markerClicks = %v, want [[0 25]]", markerClicks)
@@ -313,26 +313,26 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 
 	// 7. Keyboard navigation & zoom shortcuts on focused Canvas.
 	canvasRef.Focus()
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != 26 {
 		t.Fatalf("KeyRight SelectedIndex=%d, want 26", lastParts.SelectedIndex)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != 25 {
 		t.Fatalf("KeyLeft SelectedIndex=%d, want 25", lastParts.SelectedIndex)
 	}
 	spanBeforeKey := vpState.Peek().Span
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEqual})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEqual})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "KeyEqual zooms by 0.75", vpState.Peek().Span, spanBeforeKey*0.75, 1e-4)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyMinus})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyMinus})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "KeyMinus zooms by 1.33", vpState.Peek().Span, spanBeforeKey*0.75*1.33, 1e-4)
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.Key0})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.Key0})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "Key0 FitAll Span", vpState.Peek().Span, 100, 1e-4)
 	if !vpState.Peek().FollowLive {
@@ -342,7 +342,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	// 8. Horizontal scroll pans viewport.
 	vpState.Set(widgets.TimelineViewport{Start: 10, Span: 40, FollowLive: false})
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 200, Y: 70, DX: 100, Precise: true})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: 200, Y: 70, DX: 100, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 	assertClose(t, "horizontal scroll DX=100 pans +10 samples", vpState.Peek().Start, 20, 1e-4)
 
@@ -402,7 +402,7 @@ func TestTimelineChartNilViewportFallbackAndAuditParity(t *testing.T) {
 	if err := tv.AuditParity(2); err != nil {
 		t.Fatalf("TimelineChart AuditParity: %v", err)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 130, Y: 60, DY: 150, Precise: true})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: 130, Y: 60, DY: 150, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 	if gotParts.Viewport.Span >= 48 {
 		t.Fatalf("nil viewport fallback did not zoom on PointerScroll: %+v", gotParts.Viewport)
@@ -441,10 +441,10 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 	tv.StepFrame(0)
 
 	// 1. In TimelineDragSelect mode, drag from X=80 (sample 20) to X=200 (sample 50).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 80, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 60, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 80, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 80, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 200, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 200, Y: 60, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 
 	s := selState.Peek()
@@ -456,10 +456,10 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 	}
 
 	// 2. Resize right edge of active selection from X=204 (edge of sample 50) to X=280 (sample 70).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 204, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 204, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 280, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 280, Y: 60, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 204, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 204, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 280, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 280, Y: 60, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 
 	s = selState.Peek()
@@ -468,7 +468,7 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 	}
 
 	// 3. Pressing Esc clears selection.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(16 * time.Millisecond)
 	if selState.Peek().Active {
 		t.Fatalf("expected Esc to clear selection, got %+v", selState.Peek())
@@ -477,10 +477,10 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 	// 4. Switch to TimelineDragPan mode + Shift+Drag creates a range selection [10..30].
 	toolState.Set(widgets.TimelineDragPan)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 60, Mods: input.ModShift})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 60, Button: 0, Clicks: 1, Mods: input.ModShift})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 60, Mods: input.ModShift})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: 0, Mods: input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 120, Y: 60, Mods: input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 120, Y: 60, Button: 0, Clicks: 1, Mods: input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 60, Mods: input.ModShift})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 60, Button: 0, Mods: input.ModShift})
 	tv.StepFrame(16 * time.Millisecond)
 
 	s = selState.Peek()
@@ -489,10 +489,10 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 	}
 
 	// 5. Drag on top ruler (Y=8) creates range selection [60..80] without Shift.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 240, Y: 8})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 240, Y: 8, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 320, Y: 8})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 320, Y: 8, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 240, Y: 8})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 240, Y: 8, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 320, Y: 8})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 320, Y: 8, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 
 	s = selState.Peek()
@@ -534,9 +534,9 @@ func TestTimelineChartRootBodyPreservesCanvasAndAppendsCaller(t *testing.T) {
 	if _, ok := tv.FindByTestID("timeline-canvas"); !ok {
 		t.Fatal("internal canvas missing after Root.Body")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 60})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 60, Button: 0, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 60, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 200, Y: 60})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 200, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 200, Y: 60, Button: 0})
 	tv.StepFrame(16 * time.Millisecond)
 	if selected < 0 {
 		t.Fatalf("canvas click after Root.Body did not select a sample (selected=%d)", selected)

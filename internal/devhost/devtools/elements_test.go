@@ -53,9 +53,9 @@ func TestElementsWorkbenchAndLensesRenderCleanly(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "elements-l2-styles")
@@ -107,9 +107,9 @@ func TestElementsTreeViewSelectionExpandAndReveal(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	view := ui.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
+	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "initial-tree")

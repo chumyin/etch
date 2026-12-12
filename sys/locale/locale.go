@@ -18,9 +18,16 @@ import (
 	"github.com/ekesti/etch/internal/os/appfile"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
+	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/os/l10n"
-	"github.com/ekesti/etch/sys/input"
 )
+
+// Region describes regional date, time, and calendar formatting preferences.
+type Region struct {
+	Locale       string
+	FirstWeekday time.Weekday
+	HourCycle    int
+}
 
 // localeState is what the app knows of its languages. Guarded by mu except
 // shown, which the main thread sets and every goroutine reads.
@@ -50,7 +57,7 @@ type localeState struct {
 	fallback atomic.Pointer[fallbackCache]
 
 	onLocaleChanged host.Listeners[func(string)]
-	onRegionChanged host.Listeners[func(input.Region)]
+	onRegionChanged host.Listeners[func(Region)]
 }
 
 type fallbackCache struct {
@@ -62,7 +69,7 @@ type fallbackCache struct {
 type shownLocale struct {
 	locale    string
 	preferred []string
-	region    input.Region
+	region    Region
 }
 
 var locales localeState
@@ -71,7 +78,10 @@ func init() {
 	host.LocaleStart = startLocale
 	host.LocaleChanged = localeChangedFromSystem
 	host.LocaleCurrent = Locale
-	host.LocaleRegion = Region
+	host.LocaleRegion = func() osinput.Region {
+		r := CurrentRegion()
+		return osinput.Region{Locale: r.Locale, FirstWeekday: r.FirstWeekday, HourCycle: r.HourCycle}
+	}
 	host.LocaleRTL = IsRTL
 	host.LocaleLanguages = Languages
 	host.LocaleChosen = ChosenLocale
@@ -243,14 +253,14 @@ func OnLocaleChanged(fn func(locale string)) (off func()) {
 // the hour cycle. macOS and Windows report changes while the app runs
 // (OnRegionChanged); Linux reads the environment (LC_TIME, LC_ALL, LANG)
 // once.
-func Region() input.Region {
+func CurrentRegion() Region {
 	return shown().region
 }
 
 // OnRegionChanged calls fn on the main thread with the user's regional
 // formats when they change. It returns a function that stops the
 // listener.
-func OnRegionChanged(fn func(input.Region)) (off func()) {
+func OnRegionChanged(fn func(Region)) (off func()) {
 	return locales.onRegionChanged.Add(fn, false)
 }
 
@@ -572,8 +582,8 @@ func writeLocaleFile(tag string) {
 }
 
 // regionOf returns the formats of the system, with sensible defaults when omitted.
-func regionOf(r driver.Region, preferred []string) input.Region {
-	out := input.Region{Locale: regionLocale(r.Locale), FirstWeekday: time.Monday, HourCycle: r.HourCycle}
+func regionOf(r driver.Region, preferred []string) Region {
+	out := Region{Locale: regionLocale(r.Locale), FirstWeekday: time.Monday, HourCycle: r.HourCycle}
 	if out.Locale == "" && len(preferred) > 0 {
 		out.Locale = preferred[0]
 	}

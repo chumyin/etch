@@ -4,8 +4,8 @@ import (
 	"math"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/atlas"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // A Shade is how light the color of text is, from 0 (dark) to Shades-1
@@ -106,17 +106,17 @@ type GlyphImage struct {
 	X, Y, W, H uint16
 	// OK is false for glyphs without pixels, such as spaces.
 	OK bool
-	// Colored marks emoji/color glyphs in ColorAtlas; Subpixel marks LCD
-	// subpixel coverage masks in ColorAtlas.
+	// Colored marks emoji/color glyphs in colorAtlas; Subpixel marks LCD
+	// subpixel coverage masks in colorAtlas.
 	Colored, Subpixel bool
 	// Thin marks glyphs of fonts too thin for standard antialiasing.
 	Thin bool
-	// Shape is true for vector/icon masks placed in ShapeAtlas.
+	// Shape is true for vector/icon masks placed in shapeAtlas.
 	Shape bool
 }
 
-// AtlasKind returns the AtlasPool sheet containing g.
-func (g GlyphImage) AtlasKind() scene.AtlasKind {
+// AtlasKind returns the atlasPool sheet containing g.
+func (g GlyphImage) atlasKind() scene.AtlasKind {
 	if g.Shape {
 		return scene.AtlasShape
 	}
@@ -141,7 +141,7 @@ func newAtlasEntry(g GlyphImage, frame uint64) *atlasEntry {
 	return e
 }
 
-func touchEntry(p *AtlasPool, e *atlasEntry, frame uint64) {
+func touchEntry(p *atlasPool, e *atlasEntry, frame uint64) {
 	for {
 		prev := e.used.Load()
 		if prev == frame {
@@ -157,7 +157,7 @@ func touchEntry(p *AtlasPool, e *atlasEntry, frame uint64) {
 }
 
 // BeginFrame starts painting a frame: the masks drawn for the previous
-// frame alone are forgotten. When s shares an AtlasPool, the pool owner steps
+// frame alone are forgotten. When s shares an atlasPool, the pool owner steps
 // pool-wide BeginFrame once per frame.
 func (s *System) BeginFrame() {
 	if !s.sharedPool {
@@ -242,7 +242,7 @@ func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, 
 // ShadowGlyph): apps that stroke and shadow no text do not link it.
 // Lock acquires the atlas lock (and layout lock when the engine does not
 // support concurrent rasterization) for batched Locked calls.
-func (s *System) Lock() {
+func (s *System) lock() {
 	eng := s.ensureEngine()
 	layoutLocked := eng != nil && !s.concurrentRaster
 	if layoutLocked {
@@ -253,7 +253,7 @@ func (s *System) Lock() {
 }
 
 // Unlock releases the locks acquired with Lock.
-func (s *System) Unlock() {
+func (s *System) unlock() {
 	layoutLocked := s.lockedLayout
 	s.lockedLayout = false
 	s.pool.mu.Unlock()
@@ -263,14 +263,14 @@ func (s *System) Unlock() {
 }
 
 // GlyphLocked is Glyph with lock already held by Lock.
-func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphBatchLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
 	if s.eng == nil || s.closed.Load() {
 		return GlyphImage{}
 	}
 	return s.glyphLocked(s.eng, f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
-func recordGlyphEntryLocked(p *AtlasPool, key glyphKey, g GlyphImage, frame uint64, failedBefore int) GlyphImage {
+func recordGlyphEntryLocked(p *atlasPool, key glyphKey, g GlyphImage, frame uint64, failedBefore int) GlyphImage {
 	e := newAtlasEntry(g, frame)
 	if p.failed == failedBefore { // not left out of a full atlas
 		if !g.OK && g.W == 0 {
@@ -351,7 +351,7 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 }
 
 // GlyphRetainedLocked is GlyphRetained with lock already held by Lock.
-func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+func (s *System) glyphRetainedBatchLocked(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
 	if s.eng == nil || s.closed.Load() {
 		return GlyphImage{}
 	}
@@ -470,8 +470,8 @@ func (s *System) Origin(f *Font, scale, x float32, opaque bool) float32 {
 	if f == nil {
 		return x
 	}
-	s.Lock()
-	defer s.Unlock()
+	s.lock()
+	defer s.unlock()
 	q, n, carry := s.placeWith(s.eng, f, scale, opaque && s.pool.subpixel.Load(), x)
 	return float32(math.Floor(float64(x))) + carry + float32(q)/float32(n)
 }
@@ -501,7 +501,7 @@ func (s *System) placeCached(f *Font, scale float32, subpixel bool, x float32) (
 
 // place returns where the system's text stack draws a glyph of f whose pen
 // is at x: at position q of the n within a pixel, carry pixels right of
-// the pixel x is in. Caller holds s.Lock().
+// the pixel x is in. Caller holds s.lock().
 func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
 	return s.placeWith(s.eng, f, scale, subpixel, x)
 }
@@ -529,7 +529,7 @@ func (s *System) Baseline(y float32) float32 {
 }
 
 // BaselineLocked is Baseline with lock already held by Lock.
-func (s *System) BaselineLocked(y float32) float32 {
+func (s *System) baselineLocked(y float32) float32 {
 	return s.eng.baseline(y)
 }
 
@@ -603,8 +603,8 @@ func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Sh
 // the system's settings say, for the frame being painted, and has glyphs
 // on opaque backgrounds take subpixel antialiasing if they ask for it.
 func (s *System) TextParams() TextParams {
-	s.Lock()
-	defer s.Unlock()
+	s.lock()
+	defer s.unlock()
 	p, subpixel := s.eng.textParams()
 	s.pool.subpixel.Store(subpixel)
 	return p
@@ -631,8 +631,8 @@ func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (lef
 	if f == nil {
 		return
 	}
-	s.Lock()
-	defer s.Unlock()
+	s.lock()
+	defer s.unlock()
 	b := s.eng.glyph(f, id, scale, dx, f.shadeFor(Flat), false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return

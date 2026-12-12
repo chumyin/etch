@@ -1,10 +1,11 @@
 package rt
 
 import (
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/os/input"
 )
 
 func (s *Surface) HostSurface() any {
@@ -400,7 +401,15 @@ func (s *Surface) AttachConn(conn *content.Conn) {
 	}
 }
 
-// AttachContent implements etch.Content so *rt.Surface attaches directly to etch.Window.
+// MakeContent constructs a sealed etch.Content handle for s via internal/os/host.
+func (s *Surface) MakeContent() any {
+	if s == nil || host.MakeContent == nil {
+		return nil
+	}
+	return host.MakeContent(s.AttachContent)
+}
+
+// AttachContent implements content.Content so *rt.Surface attaches directly to etch.Window.
 func (s *Surface) AttachContent(conn *content.Conn) {
 	if s == nil || conn == nil {
 		return

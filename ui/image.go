@@ -8,7 +8,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	igpu "github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -161,7 +162,7 @@ type asyncImageResult struct {
 
 type asyncImageSlot struct {
 	mu    sync.Mutex
-	cache *gpu.ImageCache
+	cache *igpu.ImageCache
 	key   string
 	img   gpu.ImageHandle
 }
@@ -205,7 +206,7 @@ func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, err
 				b := dec.Bounds()
 				dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 				draw.Draw(dst, dst.Bounds(), dec, b.Min, draw.Src)
-				if imgH, ok := slot.cache.AllocPinned(b.Dx(), b.Dy(), b.Dx()*4, gpu.FormatRGBA8Premul, dst.Pix); ok && ctx.Err() == nil {
+				if imgH, ok := slot.cache.AllocPinned(b.Dx(), b.Dy(), b.Dx()*4, igpu.FormatRGBA8Premul, dst.Pix); ok && ctx.Err() == nil {
 					slot.mu.Lock()
 					old := slot.img
 					slot.img = imgH

@@ -7,102 +7,6 @@ import (
 	"sync/atomic"
 )
 
-// MaxCustomTextures is the maximum number of external textures bound to a single custom shader draw.
-const MaxCustomTextures = 4
-
-// MaterialHandle is a lightweight generational reference to a registered
-// portable custom Material (fragment shader / SoftwareFrag) in a MaterialRegistry.
-type MaterialHandle struct {
-	ID  uint16
-	Gen uint32
-}
-
-// Valid reports whether h references a non-zero material slot ID.
-func (h MaterialHandle) Valid() bool {
-	return h.ID != 0
-}
-
-// MaterialBlendMode selects how a custom material's premultiplied RGBA output is composited.
-type MaterialBlendMode uint8
-
-const (
-	// MaterialBlendPremul composites src + dst*(1 - src.a) (standard premultiplied alpha).
-	MaterialBlendPremul MaterialBlendMode = iota
-	// MaterialBlendOpaque writes src directly over dst without blending.
-	MaterialBlendOpaque
-	// MaterialBlendAdd adds src + dst (additive lighting/glow).
-	MaterialBlendAdd
-)
-
-func (m MaterialBlendMode) String() string {
-	switch m {
-	case MaterialBlendPremul:
-		return "premul"
-	case MaterialBlendOpaque:
-		return "opaque"
-	case MaterialBlendAdd:
-		return "add"
-	default:
-		return fmt.Sprintf("blend(%d)", m)
-	}
-}
-
-// CustomFragInput carries per-pixel inputs passed to MaterialDesc.SoftwareFrag
-// and mirrors the portable GPU shader ABI across Metal, Vulkan, and D3D11.
-type CustomFragInput struct {
-	UV         [2]float32                    // normalized [0,1] across primitive bounds
-	LocalPx    [2]float32                    // pixel offset from primitive top-left
-	SizePx     [2]float32                    // primitive size in physical pixels
-	Color      [4]float32                    // premultiplied tint * layer opacity
-	U0         [4]float32                    // inline uniform vec4 (prim.Extra)
-	U1         [4]float32                    // secondary uniform vec4 (ParamEntry.Color)
-	U2         [4]float32                    // tertiary uniform vec4 (ParamEntry.Scalars)
-	SampleTex0 func(u, v float32) [4]float32 // samples bound Tex0 in premultiplied linear-sRGB RGBA (or zero)
-	SampleTex1 func(u, v float32) [4]float32 // samples bound Tex1 in premultiplied linear-sRGB RGBA (or zero)
-	SampleTex2 func(u, v float32) [4]float32 // samples bound Tex2 in premultiplied linear-sRGB RGBA (or zero)
-	SampleTex3 func(u, v float32) [4]float32 // samples bound Tex3 in premultiplied linear-sRGB RGBA (or zero)
-}
-
-// MaterialDesc defines a cross-backend custom shader material.
-//
-// Each GPU backend uses its native shader representation (MSLSource or MTLLib
-// on Metal, SPIRV on Vulkan, HLSLSource or DXIL on D3D12), compiled AOT from
-// PortableSource via gfx/gpu AOT wrappers, while Software uses SoftwareFrag.
-type MaterialDesc struct {
-	Name            string
-	EntryPoint      string // defaults to "etch_main"
-	BlendMode       MaterialBlendMode
-	ExpectsTextures int  // advisory count (0..4) for DevTools telemetry
-	ReadsBackdrop   bool // samples the rendered backdrop as tex0 (MyGo backdropSample parity)
-
-	// Portable fragment body wrapped AOT into MSL 3, GLSL 460 (SPIR-V 1.6), and HLSL SM 6.6.
-	PortableSource string
-
-	// Metal (darwin): snippet defining
-	//   `float4 etch_main(EtchFrag in, texture2d<float> tex0, texture2d<float> tex1, texture2d<float> tex2, texture2d<float> tex3, sampler samp)`
-	// OR precompiled .metallib bytecode exporting EntryPoint with CustomOut stage_in.
-	MSLSource string
-	MTLLib    []byte
-
-	// Vulkan (linux/darwin): SPIR-V fragment shader matching the 7-location
-	// EtchFrag input ABI (uv, local_px, size_px, color, u0, u1, u2) +
-	// set=1/binding=0..3 tex0..tex3.
-	SPIRV []byte
-
-	// D3D12 (windows): HLSL SM 6.6 snippet defining
-	//   `float4 etch_main(EtchFrag in)` (reading tex0, tex1, tex2, tex3, samp)
-	// OR precompiled DXIL shader bytecode.
-	HLSLSource string
-	DXIL       []byte
-
-	// Software: deterministic Go per-pixel reference implementation.
-	SoftwareFrag func(in CustomFragInput) [4]float32
-
-	// OnRelease is invoked strictly after in-flight GPU frames referencing this
-	// generation have retired (or on Delete/Close).
-	OnRelease func()
-}
-
 // MaterialEntry is a thread-safe snapshot of a live MaterialRegistry slot.
 type MaterialEntry struct {
 	RegistryID uint64
@@ -268,7 +172,7 @@ func (r *MaterialRegistry) Update(h MaterialHandle, desc MaterialDesc) (Material
 		return MaterialHandle{}, false
 	}
 	sl := r.slots[h.ID]
-	if sl == nil {
+	if sl == nil || sl.gen != h.Gen {
 		r.mu.Unlock()
 		if desc.OnRelease != nil {
 			desc.OnRelease()
@@ -336,9 +240,27 @@ func (r *MaterialRegistry) Delete(id uint16) bool {
 	return true
 }
 
-// DeleteHandle deletes h only if h is non-zero.
+// DeleteHandle deletes h only if h is non-zero and matches the slot's current generation.
 func (r *MaterialRegistry) DeleteHandle(h MaterialHandle) bool {
-	return r.Delete(h.ID)
+	if r == nil || h.ID == 0 {
+		return false
+	}
+	r.mu.Lock()
+	sl := r.slots[h.ID]
+	if sl == nil || sl.gen != h.Gen {
+		r.mu.Unlock()
+		return false
+	}
+	if sl.desc.OnRelease != nil {
+		r.retired = append(r.retired, retiredMatEntry{
+			onRelease:   sl.desc.OnRelease,
+			retireFrame: r.frame.Load() + inFlightRetireFrames,
+		})
+	}
+	delete(r.slots, h.ID)
+	r.evictEpoch.Add(1)
+	r.mu.Unlock()
+	return true
 }
 
 // AdvanceFrame advances the GPU frame counter and invokes retired OnRelease hooks.

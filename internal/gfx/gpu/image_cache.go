@@ -52,12 +52,6 @@ type lruNode struct {
 	inUse bool
 }
 
-// ImageHandle is a lightweight generational reference for retained L1/L2 image slots.
-type ImageHandle struct {
-	ID         uint16
-	Generation uint64
-}
-
 // ImageCache manages decoded image resources under a bounded byte budget with
 // O(1) LRU tracking, explicit pinning, and residency-aware trimming.
 type ImageCache struct {

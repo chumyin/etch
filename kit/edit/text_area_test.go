@@ -67,30 +67,30 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 	}
 
 	// Caret starts at end (line 2, col 11). Up -> end of "hi" (offset 13). Up -> col ~10 on line 0.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
 	if c := st.Client.Selection().Caret(); c != 13 {
 		t.Fatalf("after Up to short line, caret = %d, want 13", c)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
 	if c := st.Client.Selection().Caret(); c < 8 || c > 10 {
 		t.Fatalf("after Up to line 0, caret = %d, expected column preserved near 10", c)
 	}
 
 	// Home / End move within current line, not whole document.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	if c := st.Client.Selection().Caret(); c != 0 {
 		t.Fatalf("Home on line 0 caret = %d, want 0", c)
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	if c := st.Client.Selection().Caret(); c != 10 {
 		t.Fatalf("End on line 0 caret = %d, want 10", c)
 	}
 
 	// Enter inserts newline; Tab inserts '\t'; Cmd+Enter calls OnSubmit.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
 	buildsBeforeSteady := builds
-	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "mid"})
+	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "mid"})
 	tv.StepFrame(16 * time.Millisecond)
 	if builds != buildsBeforeSteady {
 		t.Fatalf("steady TextArea typing rebuilt parent scope (%d -> %d)", buildsBeforeSteady, builds)
@@ -100,7 +100,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 		t.Fatalf("after Enter+Tab+text, val = %q, want %q", val.Peek(), want)
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: input.ModSuper})
 	if submitted != want {
 		t.Fatalf("Cmd+Enter OnSubmit = %q, want %q", submitted, want)
 	}
@@ -137,18 +137,18 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	if !ok {
 		t.Fatal("BoundsForRange failed")
 	}
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: r.X, Y: r.Y + r.H*0.5})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r.X, Y: r.Y + r.H*0.5, Button: 0, Clicks: 3})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r.X, Y: r.Y + r.H*0.5, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: r.X, Y: r.Y + r.H*0.5})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: r.X, Y: r.Y + r.H*0.5, Button: 0, Clicks: 3})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: r.X, Y: r.Y + r.H*0.5, Button: 0})
 	if got := lastRender.Buffer.SelectedText(); got != "line one" {
 		t.Fatalf("triple-click SelectedText = %q, want %q", got, "line one")
 	}
 
 	// PageDown from start scrolls viewport to keep bottom lines visible.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome, Mods: input.ModSuper})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyPageDown})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyPageDown})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome, Mods: input.ModSuper})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyPageDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyPageDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd, Mods: input.ModSuper})
 	tv.StepFrame(16 * time.Millisecond)
 	_, sy := sc.Offset()
 	if sy <= 0 {
@@ -162,7 +162,7 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	if tree == nil {
 		t.Fatal("expected AccessTree")
 	}
-	var taNode *input.AccessNode
+	var taNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RoleTextField {
 			taNode = &tree.Nodes[i]
@@ -200,9 +200,9 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	}
 
 	// Typing while AT is OFF leaves AccessTree nil and keeps CaretRect unscaled.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "x"})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 20, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 20, Button: 0})
+	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "x"})
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
 		t.Fatalf("expected nil AccessTree while AT is off, got %+v", tree)
@@ -218,7 +218,7 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	if tree == nil {
 		t.Fatal("expected non-nil AccessTree after SetAccessibility(true)")
 	}
-	var taNode *input.AccessNode
+	var taNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RoleTextField && tree.Nodes[i].Label == "ScaledNotes" {
 			taNode = &tree.Nodes[i]
@@ -273,19 +273,19 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 		t.Fatal("expected TextArea caret to blink off after 530ms")
 	}
 
-	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "selectAll"})
+	tv.SendEvent(uitest.Event{Kind: uitest.SurfaceCommand, Text: "selectAll"})
 	tv.StepFrame(0)
 	if _, ok := findSceneRectByColor(tv, selCol); !ok {
 		t.Fatal("expected TextArea selection highlight after selectAll command")
 	}
-	if out := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "copy"}); out != input.OutcomeHandled {
+	if out := tv.SendEvent(uitest.Event{Kind: uitest.SurfaceCommandEnabled, Text: "copy"}); out != uitest.OutcomeHandled {
 		t.Fatalf("SurfaceCommandEnabled(copy) = %v, want OutcomeHandled", out)
 	}
 
 	// Right-click context menu Copy works on TextArea.
 	clipBuf = ""
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 30, Button: input.ButtonSecondary})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 30, Y: 30, Button: input.ButtonSecondary})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 30, Y: 30, Button: input.ButtonSecondary})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 30, Y: 30, Button: input.ButtonSecondary})
 	tv.StepFrame(16 * time.Millisecond)
 	copyItem, ok := tv.FindByRole(input.RoleMenuItem, "Copy")
 	if !ok {

@@ -341,7 +341,7 @@ func Listbox[T comparable](
 						SetSize:  count,
 						States:   itemStates,
 						Actions:  actions,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 							if dis || kind != input.AccessPress {
 								return false
 							}
@@ -717,7 +717,7 @@ func Select[T comparable](
 				HasPopup:     input.PopupListBox,
 				DescribedBy:  o.DescribedBy,
 				ErrorMessage: trigErrMsg,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 					if o.Disabled || o.ReadOnly {
 						return false
 					}
@@ -901,7 +901,7 @@ func Select[T comparable](
 					SetSize:  count,
 					States:   optStates,
 					Actions:  optActions,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+					OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
 						if dis || kind != input.AccessPress {
 							return false
 						}

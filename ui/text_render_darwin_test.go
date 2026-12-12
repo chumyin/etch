@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
 )
@@ -19,7 +19,7 @@ func TestUITextMaskAtlasRenderParityMetal3(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	v := NewHeadlessView(r, W, H, 2, func(c *Ctx) {
+	v := newHeadlessView(r, W, H, 2, func(c *Ctx) {
 		Col(c).Size(Px(W), Px(H)).Bg(Hex(0x101820)).PadAll(16).Body(func() {
 			Text(c, "Hello Lavender").FontSize(22).Fg(Hex(0xFFFFFF))
 		})
@@ -93,7 +93,7 @@ func TestMetalVsSoftwareRoundedBorderAndOklabGradientParity(t *testing.T) {
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer mr.Destroy()
-	mv := NewHeadlessView(mr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
+	mv := newHeadlessView(mr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
 	defer mv.Detach()
 	if _, err := mv.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("Metal StepFrame: %v", err)
@@ -105,7 +105,7 @@ func TestMetalVsSoftwareRoundedBorderAndOklabGradientParity(t *testing.T) {
 
 	sr := software.NewRenderer(W, H, 1)
 	defer sr.Destroy()
-	sv := NewHeadlessView(sr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
+	sv := newHeadlessView(sr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
 	defer sv.Detach()
 	if _, err := sv.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("Software StepFrame: %v", err)

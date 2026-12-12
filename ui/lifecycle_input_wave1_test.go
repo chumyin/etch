@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -56,7 +56,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// E23: Handle.TextInput defaults cursor to CursorText.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 10})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 10})
 	if v.surf.Cursor() != input.CursorText {
 		t.Fatalf("TextInput default cursor = %v, want CursorText", v.surf.Cursor())
 	}
@@ -76,13 +76,13 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	}
 
 	// Start internal drag, then send SurfaceBlur -> cancels drag, clears IME, WindowFocused=false.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 10, Button: 0, Buttons: 1})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 10, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 10, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 10, Buttons: 1})
 	if _, ok := v.ActiveDrag(); !ok {
 		t.Fatalf("expected active internal drag")
 	}
 	prevFocus := focusCount
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceBlur}); out != input.OutcomeHandled {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.SurfaceBlur}); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceBlur outcome = %v, want OutcomeHandled", out)
 	}
 	if v.WindowFocused() || !dragCanceled || v.surf.TextInputState().Active {
@@ -90,7 +90,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	}
 
 	// E1: SurfaceFocus restores WindowFocused, re-syncs IME, and fires OnFocus.
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceFocus}); out != input.OutcomeHandled {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.SurfaceFocus}); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceFocus outcome = %v, want OutcomeHandled", out)
 	}
 	if !v.WindowFocused() || !v.surf.TextInputState().Active || focusCount != prevFocus+1 {
@@ -154,7 +154,7 @@ func TestWave1StickyHoverRefreshL1ToL2(t *testing.T) {
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Move pointer over popup.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50})
 	if !slices.Contains(log, "popup:in") {
 		t.Fatalf("expected popup:in, got %v", log)
 	}
@@ -187,7 +187,7 @@ func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 	y0 := v.surf.TextInputState().Caret.Y
 
 	// Pure L1 scroll without L2 rebuild!
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 50, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 50, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
 	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
 	if lastY <= 0 {
 		t.Fatalf("expected L1 scroll to invoke OnOffset, got lastY=%v", lastY)
@@ -249,18 +249,18 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// E9: unhandled PointerLookUp & PointerScroll return OutcomeIgnored.
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 50}); out != input.OutcomeIgnored {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 50}); out != input.OutcomeIgnored {
 		t.Fatalf("unhandled PointerLookUp = %v, want OutcomeIgnored", out)
 	}
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DX: 20, Swipe: true}); out != input.OutcomeIgnored {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DX: 20, Swipe: true}); out != input.OutcomeIgnored {
 		t.Fatalf("unhandled L2 PointerScroll = %v, want OutcomeIgnored", out)
 	}
 	// Handled -> OutcomeHandled.
 	allowLookUp, allowScroll = true, true
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 50}); out != input.OutcomeHandled {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 50}); out != input.OutcomeHandled {
 		t.Fatalf("handled PointerLookUp = %v, want OutcomeHandled", out)
 	}
-	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DX: 20}); out != input.OutcomeHandled {
+	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DX: 20}); out != input.OutcomeHandled {
 		t.Fatalf("handled L2 PointerScroll = %v, want OutcomeHandled", out)
 	}
 
@@ -388,10 +388,10 @@ func TestWave1ChainableHandlersAndOnLayout(t *testing.T) {
 	tick.Set(1)
 	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
 
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA})
 
 	want := []string{"H1", "H2", "I1:down", "I2:down", "D1", "D2", "C1", "C2", "I1:click", "I2:click", "K1", "K2"}
 	if !slices.Equal(order, want) {
@@ -426,8 +426,8 @@ func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
 	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Start drag on card, move into bottom edge auto-scroll zone (y=290 of 300).
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 20, Button: 0, Buttons: 1})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 290, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 20, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 290, Buttons: 1})
 	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if previewBuilt == 0 {
 		t.Fatalf("expected DragSource.Preview to render floating ghost portal")
@@ -437,9 +437,9 @@ func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
 	}
 
 	// Step again then drop over DropTarget -> pass-through ghost must NOT block DropTarget!
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 120, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 120, Buttons: 1})
 	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 120, Button: 0})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 120, Button: 0})
 	v.StepFrame(16*time.Millisecond, 64*time.Millisecond)
 	if !dropped {
 		t.Fatalf("expected DropTarget to receive drop through pass-through drag preview")
@@ -477,12 +477,12 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	v.StepFrame(16*time.Millisecond, 100*time.Millisecond)
 
 	// 1. Clicking inside box does NOT fire OnOutsidePress.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
 	if outsideHits != 0 {
 		t.Fatalf("inside click fired OnOutsidePress (%d)", outsideHits)
 	}
 	// 2. Clicking PreserveFocus sibling DOES fire OnOutsidePress AND populates monotonic Timestamp == v.Now()!
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 60, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 60, Button: 0, Buttons: 1})
 	if outsideHits != 1 {
 		t.Fatalf("outside click on PreserveFocus got %d hits, want 1", outsideHits)
 	}
@@ -491,7 +491,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	}
 
 	// 3. OnShortcut fires without focus.
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
 	if shortcutHits != 1 {
 		t.Fatalf("unfocused KeyK shortcut hits = %d, want 1", shortcutHits)
 	}
@@ -499,8 +499,8 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	// 4. When TextInput is focused: unmodified KeyK is blocked, Cmd+S still fires!
 	inputRef.Focus(FocusOpts{Quiet: true})
 	v.StepFrame(16*time.Millisecond, 116*time.Millisecond)
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
 	if shortcutHits != 1 || cmdShortcutHits != 1 {
 		t.Fatalf("focused TextInput: KeyK=%d (want 1) Cmd+S=%d (want 1)", shortcutHits, cmdShortcutHits)
 	}
@@ -508,7 +508,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	// 5. When CaptureShortcuts is active: even Cmd+S is blocked!
 	captureOn.Set(true)
 	v.StepFrame(16*time.Millisecond, 132*time.Millisecond)
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
 	if cmdShortcutHits != 1 {
 		t.Fatalf("CaptureShortcuts active: Cmd+S=%d, want 1", cmdShortcutHits)
 	}
@@ -518,8 +518,8 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	showScope.Set(false)
 	v.Blur()
 	v.StepFrame(16*time.Millisecond, 148*time.Millisecond)
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
-	v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
 	if shortcutHits != 1 || cmdShortcutHits != 1 {
 		t.Fatalf("unmounted scope shortcut still fired: K=%d S=%d", shortcutHits, cmdShortcutHits)
 	}

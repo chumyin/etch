@@ -2,7 +2,7 @@ package rt
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 // BeginScene binds Encoder directly to txn (and its owning SceneStore) for direct-to-store

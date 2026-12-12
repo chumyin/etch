@@ -50,7 +50,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	tv.StepFrame(0)
 
 	tree, _ := tv.Harness.AccessTree()
-	var comboNode *input.AccessNode
+	var comboNode *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RoleComboBox {
 			comboNode = &tree.Nodes[i]
@@ -68,9 +68,9 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	}
 
 	// Click input to focus, then type "s" -> filters to Boston, Chicago? No: Boston, Seattle, Sydney (case-insensitive substring).
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 60, Y: 36})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 36, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 60, Y: 36})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 60, Y: 36})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 60, Y: 36, Clicks: 1})
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 60, Y: 36})
 	tv.StepFrame(16 * time.Millisecond)
 
 	st := tv.Harness.TextInputState()
@@ -86,7 +86,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	// Popup should now be open and expanded in AX tree, Controls pointing to RoleList.
 	tree, _ = tv.Harness.AccessTree()
 	comboNode = nil
-	var popupList *input.AccessNode
+	var popupList *uitest.AccessNode
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Role == input.RoleComboBox {
 			comboNode = &tree.Nodes[i]
@@ -103,7 +103,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	}
 
 	// Commit highlighted "Seattle" via Enter while input still has focus.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "Seattle" || query.Peek() != "Seattle" {
 		t.Fatalf("after Enter val=%q query=%q, want Seattle/Seattle", val.Peek(), query.Peek())
@@ -116,14 +116,14 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	st.Client.SetMarkedText(nil, "", input.TextRange{})
 	query.Set("")
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if len(highlightedSeen) == 0 || highlightedSeen[len(highlightedSeen)-1] != "Boston" {
 		t.Fatalf("expected ArrowDown to skip disabled Berlin and highlight Boston, seen=%v", highlightedSeen)
 	}
 
 	// Escape closes popup cleanly.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(16 * time.Millisecond)
 	tree, _ = tv.Harness.AccessTree()
 	for _, n := range tree.Nodes {

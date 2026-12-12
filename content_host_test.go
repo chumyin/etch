@@ -52,7 +52,7 @@ func TestRenderHostLatencyFirstPacing(t *testing.T) {
 		},
 	}
 
-	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
+	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: Content{attach: ct.AttachContent}})
 	fs := fw.FakeSurface()
 
 	onMain(func() {
@@ -195,7 +195,7 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 		},
 	}
 
-	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
+	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: Content{attach: ct.AttachContent}})
 	surf := fw.FakeSurface()
 	fs = &fakeSurfaceHandle{clock: surf.Clock}
 
@@ -280,7 +280,7 @@ type fakeSurfaceHandle struct {
 // GPU fallback when compositor promotion is rejected.
 func TestRenderHostCompositorTreeSync(t *testing.T) {
 	ct := &hostTestContent{}
-	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
+	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: Content{attach: ct.AttachContent}})
 	fs := fw.FakeSurface()
 
 	initial := []driver.CompositorLayer{
@@ -382,7 +382,7 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 			return driver.OutcomeIgnored
 		},
 	}
-	w, fw := testWindow(t, WindowOptions{Hidden: true, HideWindowButtons: true, Content: ct})
+	w, fw := testWindow(t, WindowOptions{Hidden: true, HideWindowButtons: true, Content: Content{attach: ct.AttachContent}})
 	w.Update(nil) // nil fn guard must not panic or post
 	fs := fw.FakeSurface()
 
@@ -413,22 +413,21 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 		t.Fatalf("FakeSurface Residency after MemoryWarning = %v, want ResidencyLowMemory", fs.Residency())
 	}
 
-	// MarkDirty(DirtyParam) must preserve narrow scope without escalating to DirtyTree.
+	// Conn.MarkDirty(DirtyParam) preserves narrow scope; Window.Invalidate marks DirtyTree.
 	changedCalls := 0
 	onMain(func() {
 		ct.conn.DrainDirty()
 		ct.onChanged = func() { changedCalls++ }
 	})
-	w.MarkDirty(content.DirtyParam)
-	onMain(func() {})
+	ct.conn.MarkDirty(content.DirtyParam)
 	if got := ct.conn.DrainDirty(); got != content.DirtyParam {
-		t.Fatalf("Window.MarkDirty(DirtyParam) = %v, want only DirtyParam", got)
-	}
-	if changedCalls != 1 {
-		t.Fatalf("expected Changed callback once, got %d", changedCalls)
+		t.Fatalf("Conn.MarkDirty(DirtyParam) = %v, want only DirtyParam", got)
 	}
 	w.Invalidate()
 	onMain(func() {})
+	if changedCalls != 1 {
+		t.Fatalf("expected Changed callback once, got %d", changedCalls)
+	}
 	if got := ct.conn.DrainDirty(); got != content.DirtyTree {
 		t.Fatalf("Window.Invalidate() dirty scope = %v, want DirtyTree", got)
 	}
@@ -436,7 +435,7 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 
 func TestContentFlyoutExtendedSpecAndSetAnchor(t *testing.T) {
 	parentCt := &hostTestContent{}
-	_, parentWin := testWindow(t, WindowOptions{Hidden: true, Content: parentCt})
+	_, parentWin := testWindow(t, WindowOptions{Hidden: true, Content: Content{attach: parentCt.AttachContent}})
 
 	var fly content.Flyout
 	flyCt := &hostTestContent{}

@@ -3,7 +3,7 @@ package gpu
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 func TestSceneUploadTrackerStateMachine(t *testing.T) {

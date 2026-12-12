@@ -258,7 +258,6 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 			if len(internalAliases) == 0 {
 				return nil
 			}
-			relPkg := filepath.ToSlash(filepath.Dir(p))
 			for _, decl := range file.Decls {
 				switch d := decl.(type) {
 				case *ast.GenDecl:
@@ -266,9 +265,6 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 						switch s := spec.(type) {
 						case *ast.TypeSpec:
 							if !ast.IsExported(s.Name.Name) {
-								continue
-							}
-							if isAllowlistedInternalType(relPkg, s.Name.Name) {
 								continue
 							}
 							if s.TypeParams != nil {
@@ -294,9 +290,6 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 					}
 					recvName := receiverTypeName(d.Recv)
 					if d.Recv != nil && !ast.IsExported(recvName) {
-						continue
-					}
-					if isAllowlistedInternalFunc(relPkg, recvName, d.Name.Name) {
 						continue
 					}
 					checkExportedTypeExpr(t, p, "func "+d.Name.Name, d.Type, internalAliases)
@@ -329,14 +322,6 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 		}
 		return nil
 	})
-}
-
-func isAllowlistedInternalType(relPkg, typeName string) bool {
-	return relPkg == "." && typeName == "Content"
-}
-
-func isAllowlistedInternalFunc(relPkg, recvName, funcName string) bool {
-	return false
 }
 
 func isAllowedRootEtchImporter(relPkg string) bool {

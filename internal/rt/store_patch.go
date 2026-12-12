@@ -15,7 +15,7 @@ package rt
 import (
 	"slices"
 
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt/hit"
 )
 
