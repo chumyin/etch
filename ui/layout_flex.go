@@ -249,7 +249,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 				break
 			}
 			mainAxis, crossAxis := v.linearChildAxes(ch, horizontal)
-			if mainAxis.Kind() == SizeFill {
+			if mainAxis.Kind() == SizeFill || (hugCross && crossAxis.Kind() == SizeFill) {
 				break
 			}
 			fixedMain := mainAxis.Kind() == SizeFixed || mainAxis.Kind() == SizePercent
@@ -331,7 +331,12 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			if chHdr.FirstChild == 0 && !chSt.HasCustom && chHdr.Kind != nodeText && chHdr.Kind != nodeScope {
 				it.mainSize = mMin
 			} else {
-				mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
+				ca := crossAl
+				if chSt.HasAlignSelf {
+					ca = chSt.AlignSelf
+				}
+				_, crossFill, _ := linearCrossParams(crossAxis, ca, hugCross, availCross)
+				mw, mh, _ := v.measureNode(ch, innerW, innerH, !horizontal && crossFill, horizontal && crossFill, rtl)
 				ms, _ := axisSplit(horizontal, mw, mh)
 				it.mainSize = min(max(ms, mMin), mMax)
 			}

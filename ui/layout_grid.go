@@ -521,6 +521,8 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			if it.rowSpan == 1 && v.gridTrackScratch[rowTrackOff+int(it.row)].kind == TrackKindFixed {
 				rowHAvail = v.gridTrackScratch[rowTrackOff+int(it.row)].size
 				forceRowH = fillH
+			} else if szH.Kind() == SizeFill {
+				rowHAvail = 0
 			}
 			v.layoutNodeAt(it.id, 0, 0, spanW, rowHAvail, fillW, forceRowH, false, rtl)
 			cr := v.box(it.id).Rect

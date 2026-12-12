@@ -159,7 +159,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
-			if cst := v.sty(ch); cst.W.Kind() == SizeFill && innerAvailW < 1e8 {
+			if cst := v.sty(ch); w >= 0 && cst.W.Kind() == SizeFill && innerAvailW < 1e8 {
 				cMinW, cMaxW := float32(0), float32(math.MaxFloat32)
 				if hasSizeLimits(cst) {
 					cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerAvailW, innerAvailH)
@@ -244,62 +244,63 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			}
 		}
 		allIndepW, allIndepH := true, true
-		hasFlexMain := false
-		if lk == nodeRow || lk == nodeCol {
-			axis := 1
-			if lk == nodeRow {
-				axis = 0
+		recordChild := func(cw, chSz, cb float32, ciW, ciH bool) {
+			allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
+			if firstBase < 0 && cb > 0 {
+				firstBase = insets.Top + cb
 			}
-			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+			cwSum, chSum = cwSum+cw, chSum+chSz
+			cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
+		}
+		childForce := func(ch NodeID) (fw, fh bool) {
+			ew, eh := v.effectiveAxis(ch, 0).Kind(), v.effectiveAxis(ch, 1).Kind()
+			if hdr.Kind == nodeScope {
+				return forceW && (ew == SizeAuto || ew == SizeFill), forceH && (eh == SizeAuto || eh == SizeFill)
+			}
+			ca := st.CrossAlign
+			if cst := v.sty(ch); cst.HasAlignSelf {
+				ca = cst.AlignSelf
+			}
+			switch lk {
+			case nodeRow:
+				return false, h >= 0 && (eh == SizeFill || (ca == AlignStretch && eh == SizeAuto))
+			case nodeCol:
+				return w >= 0 && (ew == SizeFill || (ca == AlignStretch && ew == SizeAuto)), false
+			default:
+				return !st.HasScroll && w >= 0 && ew == SizeFill, !st.HasScroll && h >= 0 && eh == SizeFill
+			}
+		}
+		horizontal := lk == nodeRow
+		mainKnown := (horizontal && w >= 0) || (lk == nodeCol && h >= 0)
+		gap, availMain, axis := gapRow, innerAvailH, 1
+		if horizontal {
+			gap, availMain, axis = gapCol, innerAvailW, 0
+		}
+		var nonFlexMain, flexWeightSum float32
+		hasFlexMain := false
+		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+				continue
+			}
+			cnt++
+			if mainKnown {
+				if ma := v.effectiveAxis(ch, axis); ma.Kind() == SizeFill {
+					flexWeightSum += max(ma.Value(), 0)
+					hasFlexMain = true
 					continue
 				}
-				if v.effectiveAxis(ch, axis).Kind() == SizeFill {
-					hasFlexMain = true
-					break
-				}
+			}
+			cfw, cfh := childForce(ch)
+			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, cfw, cfh, rtl)
+			recordChild(cw, chSz, cb, ciW, ciH)
+			if horizontal {
+				nonFlexMain += cw
+			} else {
+				nonFlexMain += chSz
 			}
 		}
 		if hasFlexMain {
-			horizontal := lk == nodeRow
-			gap := gapRow
-			availMain := innerAvailH
-			axis := 1
-			if horizontal {
-				gap = gapCol
-				availMain = innerAvailW
-				axis = 0
-			}
-			var nonFlexMain, flexWeightSum float32
-			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
-					continue
-				}
-				cnt++
-				ma := v.effectiveAxis(ch, axis)
-				if ma.Kind() == SizeFill {
-					flexWeightSum += max(ma.Value(), 0)
-					continue
-				}
-				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
-				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
-				if firstBase < 0 && cb > 0 {
-					firstBase = insets.Top + cb
-				}
-				if horizontal {
-					nonFlexMain += cw
-				} else {
-					nonFlexMain += chSz
-				}
-				cwSum += cw
-				chSum += chSz
-				cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
-			}
-			totalGap := float32(0)
-			if cnt > 1 && gap > 0 {
-				totalGap = gap * float32(cnt-1)
-			}
-			remMain := max(availMain-nonFlexMain-totalGap, 0)
+			remMain := max(availMain-nonFlexMain-max(float32(cnt-1), 0)*max(gap, 0), 0)
 			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 					continue
@@ -320,37 +321,16 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 						share = min(max(share, cMinH), cMaxH)
 					}
 				}
-				var cw, chSz, cb float32
-				var ciW, ciH bool
+				cfw, cfh := childForce(ch)
 				if horizontal {
-					cw, chSz, cb, ciW, ciH = v.measureNodeIndep(ch, share, innerAvailH, availMain < 1e8, false, rtl)
+					cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, share, innerAvailH, availMain < 1e8, cfh, rtl)
 					allIndepW = false
+					recordChild(cw, chSz, cb, ciW, ciH)
 				} else {
-					cw, chSz, cb, ciW, ciH = v.measureNodeIndep(ch, innerAvailW, share, false, availMain < 1e8, rtl)
+					cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, share, cfw, availMain < 1e8, rtl)
 					allIndepH = false
+					recordChild(cw, chSz, cb, ciW, ciH)
 				}
-				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
-				if firstBase < 0 && cb > 0 {
-					firstBase = insets.Top + cb
-				}
-				cwSum += cw
-				chSum += chSz
-				cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
-			}
-		} else {
-			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
-					continue
-				}
-				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
-				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
-				if firstBase < 0 && cb > 0 {
-					firstBase = insets.Top + cb
-				}
-				cwSum += cw
-				chSum += chSz
-				cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
-				cnt++
 			}
 		}
 		if !wFixedOwn {
@@ -359,34 +339,17 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		if !hFixedOwn {
 			indepH = indepH && allIndepH && allIndepW
 		}
-		switch lk {
-		case nodeRow:
-			if cnt > 1 && gapCol > 0 {
-				cwSum += gapCol * float32(cnt-1)
-			}
-			if w < 0 {
-				w = cwSum + insets.Left + insets.Right
-			}
-			if h < 0 {
-				h = chMax + insets.Top + insets.Bottom
-			}
-		case nodeCol:
-			if cnt > 1 && gapRow > 0 {
-				chSum += gapRow * float32(cnt-1)
-			}
-			if w < 0 {
-				w = cwMax + insets.Left + insets.Right
-			}
-			if h < 0 {
-				h = chSum + insets.Top + insets.Bottom
-			}
-		default:
-			if w < 0 {
-				w = cwMax + insets.Left + insets.Right
-			}
-			if h < 0 {
-				h = chMax + insets.Top + insets.Bottom
-			}
+		outW, outH := cwMax, chMax
+		if lk == nodeRow {
+			outW = cwSum + max(float32(cnt-1), 0)*max(gapCol, 0)
+		} else if lk == nodeCol {
+			outH = chSum + max(float32(cnt-1), 0)*max(gapRow, 0)
+		}
+		if w < 0 {
+			w = outW + insets.Left + insets.Right
+		}
+		if h < 0 {
+			h = outH + insets.Top + insets.Bottom
 		}
 	}
 

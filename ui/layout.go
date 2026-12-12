@@ -438,6 +438,7 @@ func (v *View) layoutBoxOrStack(
 	crossAl, mainAl := st.CrossAlign, st.MainAlign
 	firstBase := float32(-1)
 	scratchBase := len(v.layoutChildScratch)
+	needFillPass2 := false
 
 	for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		chHdr := v.hdr(ch)
@@ -450,20 +451,29 @@ func (v *View) layoutBoxOrStack(
 			continue
 		}
 		effW, effH := v.effectiveAxis(ch, 0), v.effectiveAxis(ch, 1)
-		cfw := (!scrollH && effW.Kind() == SizeFill) || (isScope && forceW && (effW.Kind() == SizeAuto || effW.Kind() == SizeFill))
-		cfh := (!scrollV && effH.Kind() == SizeFill) || (isScope && forceH && (effH.Kind() == SizeAuto || effH.Kind() == SizeFill))
+		fillW, fillH := !scrollH && effW.Kind() == SizeFill, !scrollV && effH.Kind() == SizeFill
+		hugFillW, hugFillH := !wFixed && fillW, !hFixed && fillH
+		cfw := (wFixed && fillW) || (isScope && forceW && (effW.Kind() == SizeAuto || effW.Kind() == SizeFill))
+		cfh := (hFixed && fillH) || (isScope && forceH && (effH.Kind() == SizeAuto || effH.Kind() == SizeFill))
+		aw, ah := childInnerW, childInnerH
+		if hugFillW {
+			aw, needFillPass2 = 0, true
+		}
+		if hugFillH {
+			ah, needFillPass2 = 0, true
+		}
 		markPos := !alignBox || chHdr.Flags&nodeFlagExplicitPos != 0
 		if v.deferClipActive && (insets.Top != 0 || insets.Left != 0) {
 			prev := v.saveDeferWindow()
 			v.shiftDeferWindow(insets.Left, insets.Top)
-			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
+			v.layoutNodeAt(ch, insets.Left, insets.Top, aw, ah, cfw, cfh, markPos, rtl)
 			v.restoreDeferWindow(prev)
 		} else {
-			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
+			v.layoutNodeAt(ch, insets.Left, insets.Top, aw, ah, cfw, cfh, markPos, rtl)
 		}
 		cr := v.box(ch).Rect
-		if alignBox && !markPos {
-			v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: cr[0], y: cr[1]})
+		if (alignBox && !markPos) || hugFillW || hugFillH {
+			v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: cr[0], y: cr[1], frozen: !markPos})
 		}
 		maxR, maxB = max(maxR, cr[0]+cr[2]), max(maxB, cr[1]+cr[3])
 		if firstBase < 0 {
@@ -482,25 +492,30 @@ func (v *View) layoutBoxOrStack(
 	}
 	*w, *h = clampConstraintSize(*w, *h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 
-	if alignBox {
-		finInnerW := max(*w-insets.Left-insets.Right, 0)
-		finInnerH := max(*h-insets.Top-insets.Bottom, 0)
+	if alignBox || needFillPass2 {
+		finInnerW, finInnerH := max(*w-insets.Left-insets.Right, 0), max(*h-insets.Top-insets.Bottom, 0)
 		boxItems := v.layoutChildScratch[scratchBase:]
-		firstBase = -1
+		if alignBox {
+			firstBase = -1
+		}
 		for i := range boxItems {
 			ch := boxItems[i].id
-			cst := v.sty(ch)
-			axH, axV := mainAl, crossAl
-			if cst.HasAlignSelf {
-				axH, axV = cst.AlignSelf, cst.AlignSelf
+			fillW, fillH := !scrollH && v.effectiveAxis(ch, 0).Kind() == SizeFill, !scrollV && v.effectiveAxis(ch, 1).Kind() == SizeFill
+			if (!wFixed && fillW) || (!hFixed && fillH) {
+				v.layoutNodeAt(ch, insets.Left, insets.Top, finInnerW, finInnerH, fillW, fillH, !boxItems[i].frozen, rtl)
 			}
-			axH = flipRTLAlign(axH, rtl)
-			cr := &v.box(ch).Rect
-			cr[0] = insets.Left + crossAlignOffset(axH, cr[2], finInnerW)
-			cr[1] = insets.Top + crossAlignOffset(axV, cr[3], finInnerH)
+			if boxItems[i].frozen {
+				axH, axV := mainAl, crossAl
+				if cst := v.sty(ch); cst.HasAlignSelf {
+					axH, axV = cst.AlignSelf, cst.AlignSelf
+				}
+				cr := &v.box(ch).Rect
+				cr[0] = insets.Left + crossAlignOffset(flipRTLAlign(axH, rtl), cr[2], finInnerW)
+				cr[1] = insets.Top + crossAlignOffset(axV, cr[3], finInnerH)
+			}
 			if firstBase < 0 {
 				if cb := v.nodeBaseline(ch); cb > 0 {
-					firstBase = cr[1] + cb
+					firstBase = v.box(ch).Rect[1] + cb
 				}
 			}
 		}
@@ -601,17 +616,28 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 			return sz
 		}
 		var sole NodeID
+		multi := false
 		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
+			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
-			if sole != 0 {
+			if sole == 0 {
+				sole = ch
+				continue
+			}
+			if !multi && v.effectiveAxis(sole, axis).Kind() != SizeFill {
 				return sz
 			}
-			sole = ch
+			if v.effectiveAxis(ch, axis).Kind() != SizeFill {
+				return sz
+			}
+			multi = true
 		}
 		if sole == 0 {
 			return sz
+		}
+		if multi {
+			return Fill
 		}
 		cur = sole
 	}
