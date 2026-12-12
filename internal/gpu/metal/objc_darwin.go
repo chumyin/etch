@@ -73,8 +73,8 @@ type (
 	mtlClearColor  struct{ R, G, B, A float64 }
 	bindScratch    struct {
 		vbufs, voffs, fbufs, foffs [8]uintptr
-		ftexs                      [72]uintptr
-		texTable                   [72]uint64
+		ftexs                      [texTableTotalSlots]uintptr
+		texTable                   [texTableTotalSlots]uint64
 		uni                        frameUniformsGPU
 		gop                        groupOpUniformsGPU
 		cu                         clearUniformsGPU

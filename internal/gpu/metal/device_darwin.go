@@ -25,31 +25,31 @@ type (
 		pso [5][5]atomic.Uintptr
 	}
 	corePSOs struct {
-		colorFmt                                                                                                 uint64
-		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, scratchPopNoFBF, blitBGRA8, blitFmt id
-		tiers                                                                                                    [3]tbdrTier
+		colorFmt                                                                                                                          uint64
+		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, scratchPopNoDepth, scratchPopNoFBF, scratchPopNoFBFNoDepth, blitBGRA8, blitFmt id
+		tiers                                                                                                                             [3]tbdrTier
 	}
 	customPSOKey struct {
-		regID     uint64
-		matID     uint16
-		matGen    uint32
-		colorFmt  uint64
-		blendMode gpu.MaterialBlendMode
-		numAtts   int
-		activeAtt int
-		useDepth  bool
+		regID              uint64
+		matID              uint16
+		matGen             uint32
+		colorFmt           uint64
+		blendMode          gpu.MaterialBlendMode
+		numAtts, activeAtt int
+		useDepth           bool
 	}
 	customPSOEntry struct{ lib, fn, pso id }
 	// Device owns the shared Metal 3.0/3.2 GPU device, queue, shader library, samplers, and PSOs.
 	Device struct {
 		mtlDev, queue, library, samplerLinear, samplerNearest               id
 		dssDisabled, dssPassAWriteLess, dssPassBTestLE                      id
-		psoCull, psoCullSpans, psoCullScatter, psoROIBlur                   id
+		psoCull, psoCullSpans, psoCullScatter, psoROIBlur, fnCustomVS       id
 		libMode                                                             librarySourceMode
 		psoMu, customPSOMu                                                  sync.Mutex
 		psoSets                                                             map[uint64]*corePSOs
 		funcs                                                               map[string]id
 		customPSOs                                                          map[customPSOKey]customPSOEntry
+		psoRetirer                                                          gpu.PSORetirer[customPSOEntry]
 		hasUnifiedMemory, supportsFramebufferFetch, hasResidencySet, closed bool
 	}
 )
@@ -128,6 +128,9 @@ func NewDevice() (*Device, error) {
 				d.Close()
 				return nil, fmt.Errorf("metal: compute PSO %q: %v %s", name, ferr, nsErrorMessage(errObj))
 			}
+		}
+		if fn, ferr := d.funcByName("vs_custom"); ferr == nil {
+			d.fnCustomVS = fn
 		}
 		return d, nil
 	}
@@ -211,7 +214,7 @@ func (d *Device) ensurePSOSet(colorFmt uint64, _ int) (*corePSOs, error) {
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	s := &corePSOs{colorFmt: colorFmt}
 	var err error
-	for _, sp := range [9]struct {
+	for _, sp := range [11]struct {
 		dst          *id
 		vs, fs       string
 		pf           uint64
@@ -226,7 +229,9 @@ func (d *Device) ensurePSOSet(colorFmt uint64, _ int) (*corePSOs, error) {
 		{&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false, false},
 		{&s.blitFmt, "vs_layer_op", "fs_blit", colorFmt, false, false, colorFmt == mtlPixelFormatBGRA8Unorm},
 		{&s.scratchPopNoFBF, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, true, d.supportsFramebufferFetch},
+		{&s.scratchPopNoFBFNoDepth, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, false, d.supportsFramebufferFetch},
 		{&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true, !d.supportsFramebufferFetch},
+		{&s.scratchPopNoDepth, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, false, !d.supportsFramebufferFetch},
 	} {
 		if sp.skip {
 			continue
@@ -284,7 +289,7 @@ func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [8]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.scratchPopNoFBF, s.blitBGRA8} {
+	for _, p := range [10]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.scratchPopNoDepth, s.scratchPopNoFBF, s.scratchPopNoFBFNoDepth, s.blitBGRA8} {
 		releaseObj(p)
 	}
 	if s.blitFmt != 0 && s.blitFmt != s.blitBGRA8 {
@@ -311,6 +316,7 @@ func (d *Device) Close() {
 	}
 	clear(d.customPSOs)
 	d.customPSOMu.Unlock()
+	d.psoRetirer.Drain(true, releaseCustomPSO)
 	d.psoMu.Lock()
 	for _, s := range d.psoSets {
 		releasePSOSet(s)
@@ -321,13 +327,22 @@ func (d *Device) Close() {
 		releaseObj(f)
 	}
 	clear(d.funcs)
+	d.fnCustomVS = 0
 	for _, p := range [12]*id{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.dssDisabled, &d.dssPassAWriteLess, &d.dssPassBTestLE, &d.samplerLinear, &d.samplerNearest, &d.library, &d.queue, &d.mtlDev} {
 		releaseObj(*p)
 		*p = 0
 	}
 }
 
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, numAtts, activeAtt int, useDepth bool, retireFn func(customPSOEntry)) (id, error) {
+var customPSOReleases atomic.Uint64
+
+func releaseCustomPSO(e customPSOEntry) {
+	if e.pso != 0 || e.fn != 0 || e.lib != 0 {
+		e.release()
+		customPSOReleases.Add(1)
+	}
+}
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, numAtts, activeAtt int, useDepth bool) (id, error) {
 	if d == nil || d.closed || entry.ID == 0 {
 		return 0, fmt.Errorf("metal: invalid custom pipeline device/material")
 	}
@@ -337,22 +352,25 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, numAtt
 	key := customPSOKey{entry.RegistryID, entry.ID, entry.Gen, colorFmt, entry.Desc.BlendMode, numAtts, activeAtt, useDepth}
 	d.customPSOMu.Lock()
 	defer d.customPSOMu.Unlock()
+	d.psoRetirer.Drain(false, releaseCustomPSO)
 	if cached, ok := d.customPSOs[key]; ok && cached.pso != 0 {
 		return cached.pso, nil
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
-			if retireFn != nil {
-				retireFn(old)
-			} else {
-				old.release()
-			}
+			d.psoRetirer.Retire(old, releaseCustomPSO)
 			delete(d.customPSOs, k)
 		}
 	}
-	vs, err := d.funcByName("vs_custom")
-	if err != nil {
-		return 0, err
+	vs := d.fnCustomVS
+	var err error
+	if vs == 0 {
+		d.psoMu.Lock()
+		vs, err = d.funcByName("vs_custom")
+		d.psoMu.Unlock()
+		if err != nil {
+			return 0, err
+		}
 	}
 	runtime.LockOSThread()
 	pool := poolPush()

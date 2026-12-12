@@ -13,6 +13,7 @@
 package rt
 
 import (
+	"math"
 	"slices"
 
 	"github.com/ekesti/etch/internal/gfx/scene"
@@ -71,7 +72,11 @@ func rebaseSegBrushes(dst []scene.BrushGPU, seg *storeSeg) {
 	for i := range dst {
 		if dst[i].Flags&scene.BrushFlagMultiStop != 0 {
 			oldStop := uint32((dst[i].Flags >> 8) & 0xFFFF)
-			dst[i].Flags = scene.PackMultiStopBrushFlags(dst[i].Flags, uint16(seg.stopStartPool+(oldStop-seg.StopStart)), uint8(dst[i].Flags>>24))
+			raw := uint64(seg.stopStartPool) + uint64(oldStop-seg.StopStart)
+			if raw > math.MaxUint16 {
+				raw = math.MaxUint16
+			}
+			dst[i].Flags = scene.PackMultiStopBrushFlags(dst[i].Flags, uint16(raw), uint8(dst[i].Flags>>24))
 		}
 	}
 }
@@ -111,8 +116,8 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, m
 		copy(work.GradStops[seg.stopStartPool:seg.stopStartPool+uint32(n)], seg.GradStops)
 		st.brushVersion++
 	}
-	if n := len(seg.CustomBindings); n > 0 && int(seg.customBindOff)+n <= len(work.CustomBindings) {
-		dstCB := work.CustomBindings[seg.customBindOff : seg.customBindOff+uint16(n)]
+	if n := len(seg.CustomBindings); n > 0 && seg.customBindOff != 0 && int(seg.customBindOff)+n <= len(work.CustomBindings) {
+		dstCB := work.CustomBindings[int(seg.customBindOff) : int(seg.customBindOff)+n]
 		if !slices.Equal(dstCB, seg.CustomBindings) {
 			copy(dstCB, seg.CustomBindings)
 			work.FullPoolDirty = true

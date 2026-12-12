@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -240,5 +241,269 @@ func TestTextureRegistryRejectsStaleGenHandle(t *testing.T) {
 	// Live h2 deletes cleanly.
 	if !r.DeleteHandle(h2) || r.Len() != 0 {
 		t.Fatalf("DeleteHandle(h2) failed or Len=%d", r.Len())
+	}
+}
+
+func TestTextureRegistryUpdateVsRetireOnFenceRace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("deterministic_encoding_frame_not_released_by_prev_fence", func(t *testing.T) {
+		t.Parallel()
+		r := NewTextureRegistry()
+		defer r.Close()
+
+		var rel1 atomic.Int32
+		h1, ok := r.Register(ExternalTextureDesc{
+			Kind: ExternalHandleIOSurface, Width: 64, Height: 64, Format: TexFormatBGRA8Premul,
+			OnRelease: func() { rel1.Add(1) },
+		})
+		if !ok {
+			t.Fatal("Register failed")
+		}
+
+		// Frame 5 uses gen 1 and binds fence 5.
+		if _, ok := r.Get(h1.ID); !ok {
+			t.Fatal("Get failed")
+		}
+		r.RetireOnFence(h1.ID, 5)
+
+		// Frame 6 starts encoding and reads gen 1 via Get(id).
+		if entry, ok := r.Get(h1.ID); !ok || entry.Gen != 1 {
+			t.Fatalf("Get before Update = %+v ok=%v", entry, ok)
+		}
+
+		// Concurrently, producer updates slot to gen 2 BEFORE Frame 6 calls RetireOnFence(id, 6).
+		if _, ok := r.Update(h1, ExternalTextureDesc{
+			Kind: ExternalHandleIOSurface, Width: 64, Height: 64, Format: TexFormatBGRA8Premul,
+		}); !ok {
+			t.Fatal("Update failed")
+		}
+
+		// Frame 5 completes on GPU before Frame 6 submits -> gen 1 MUST NOT release!
+		r.CompleteFence(5)
+		if rel1.Load() != 0 {
+			t.Fatalf("gen 1 released prematurely by CompleteFence(5) while Frame 6 was encoding it")
+		}
+
+		// Frame 6 binds fence 6 and completes -> gen 1 releases cleanly.
+		r.RetireOnFence(h1.ID, 6)
+		r.CompleteFence(6)
+		if rel1.Load() != 1 {
+			t.Fatalf("expected gen 1 released on CompleteFence(6), got %d", rel1.Load())
+		}
+	})
+
+	t.Run("concurrent_update_get_retire_complete_race", func(t *testing.T) {
+		t.Parallel()
+		r := NewTextureRegistry()
+		defer r.Close()
+
+		type trackedBuf struct {
+			released atomic.Bool
+		}
+		var mu sync.Mutex
+		bufs := make(map[uintptr]*trackedBuf)
+
+		makeDesc := func(id uintptr) ExternalTextureDesc {
+			tb := &trackedBuf{}
+			mu.Lock()
+			bufs[id] = tb
+			mu.Unlock()
+			return ExternalTextureDesc{
+				Kind:      ExternalHandleSoftwareBuffer,
+				Width:     16,
+				Height:    16,
+				Handle:    id,
+				OnRelease: func() { tb.released.Store(true) },
+			}
+		}
+
+		h, ok := r.Register(makeDesc(1))
+		if !ok {
+			t.Fatal("Register failed")
+		}
+
+		var stop atomic.Bool
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cur := h
+			for i := uintptr(2); !stop.Load() && i < 200; i++ {
+				if next, ok := r.Update(cur, makeDesc(i)); ok {
+					cur = next
+				}
+			}
+		}()
+
+		for f := uint64(1); f <= 120; f++ {
+			entry, ok := r.Get(h.ID)
+			if !ok {
+				continue
+			}
+			// Simulate previous frame completing while current frame is still encoding entry.
+			if f > 1 {
+				r.CompleteFence(f - 1)
+			}
+			mu.Lock()
+			tb := bufs[entry.Desc.Handle]
+			mu.Unlock()
+			if tb != nil && tb.released.Load() {
+				stop.Store(true)
+				wg.Wait()
+				t.Fatalf("frame %d observed premature OnRelease while encoding handle %d", f, entry.Desc.Handle)
+			}
+			r.RetireOnFence(h.ID, f)
+			r.AdvanceFrame()
+		}
+		stop.Store(true)
+		wg.Wait()
+	})
+}
+
+func TestTextureRegistryCompleteFenceMaxUint64Survival(t *testing.T) {
+	t.Parallel()
+	r := NewTextureRegistry()
+	defer r.Close()
+
+	var relA, relB, relPost atomic.Int32
+	hA, ok := r.Register(ExternalTextureDesc{
+		Kind: ExternalHandleIOSurface, Width: 32, Height: 32, Format: TexFormatBGRA8Premul,
+		OnRelease: func() { relA.Add(1) },
+	})
+	if !ok {
+		t.Fatal("Register hA failed")
+	}
+	hB, ok := r.Register(ExternalTextureDesc{
+		Kind: ExternalHandleIOSurface, Width: 32, Height: 32, Format: TexFormatBGRA8Premul,
+		OnRelease: func() { relB.Add(1) },
+	})
+	if !ok {
+		t.Fatal("Register hB failed")
+	}
+
+	// Renderer B has hB in flight on fence 5.
+	r.RetireOnFence(hB.ID, 5)
+	hB2, ok := r.Update(hB, ExternalTextureDesc{
+		Kind: ExternalHandleIOSurface, Width: 32, Height: 32, Format: TexFormatBGRA8Premul,
+	})
+	if !ok {
+		t.Fatal("Update hB failed")
+	}
+
+	// Renderer A resizes/destroys and calls CompleteFence(^uint64(0)).
+	r.CompleteFence(^uint64(0))
+	if cf := r.Snapshot().CompletedFence; cf == math.MaxUint64 {
+		t.Fatalf("CompleteFence(^uint64(0)) poisoned CompletedFence to MaxUint64")
+	}
+	if relB.Load() != 0 {
+		t.Fatalf("CompleteFence(^uint64(0)) prematurely released renderer B's in-flight texture")
+	}
+
+	// Post-resize survival: new fenced retirement on hA must still wait for CompleteFence(6).
+	r.RetireOnFence(hA.ID, 6)
+	hA2, ok := r.Update(hA, ExternalTextureDesc{
+		Kind: ExternalHandleIOSurface, Width: 32, Height: 32, Format: TexFormatBGRA8Premul,
+		OnRelease: func() { relPost.Add(1) },
+	})
+	if !ok {
+		t.Fatal("Update hA failed")
+	}
+	r.CompleteFence(5)
+	if relB.Load() != 1 {
+		t.Fatalf("expected relB=1 at fence 5, got %d", relB.Load())
+	}
+	if relA.Load() != 0 {
+		t.Fatalf("expected relA=0 at fence 5 < 6, got %d", relA.Load())
+	}
+	r.CompleteFence(6)
+	if relA.Load() != 1 {
+		t.Fatalf("expected relA=1 at fence 6, got %d", relA.Load())
+	}
+
+	// Even after deleting all live slots, CompleteFence(^uint64(0)) drains safely
+	// without latching MaxUint64, so future registrations remain fence-gated.
+	r.RetireOnFence(hA2.ID, 7)
+	r.DeleteHandle(hA2)
+	r.DeleteHandle(hB2)
+	r.CompleteFence(^uint64(0))
+	if relPost.Load() != 1 {
+		t.Fatalf("expected relPost=1 drained when no live slots remain, got %d", relPost.Load())
+	}
+	if cf := r.Snapshot().CompletedFence; cf == math.MaxUint64 {
+		t.Fatalf("CompletedFence poisoned to MaxUint64 after empty drain")
+	}
+	var relLater atomic.Int32
+	hLater, ok := r.Register(ExternalTextureDesc{
+		Kind: ExternalHandleIOSurface, Width: 16, Height: 16, Format: TexFormatBGRA8Premul,
+		OnRelease: func() { relLater.Add(1) },
+	})
+	if !ok {
+		t.Fatal("Register hLater failed")
+	}
+	r.RetireOnFence(hLater.ID, 9)
+	r.DeleteHandle(hLater)
+	r.AdvanceFrame()
+	if relLater.Load() != 0 {
+		t.Fatalf("future fenced slot released prematurely after prior MaxUint64 call")
+	}
+	r.CompleteFence(9)
+	if relLater.Load() != 1 {
+		t.Fatalf("expected relLater=1 at fence 9, got %d", relLater.Load())
+	}
+}
+
+type mockFenceTracker struct {
+	gen, sub, comp atomic.Uint64
+	alive          atomic.Bool
+}
+
+func (m *mockFenceTracker) FrameFenceState() (uint64, uint64, uint64, bool) {
+	return m.gen.Load(), m.sub.Load(), m.comp.Load(), m.alive.Load()
+}
+
+func TestPSORetirerMultiRendererLifecycle(t *testing.T) {
+	t.Parallel()
+	var pr PSORetirer[int]
+	r1 := &mockFenceTracker{}
+	r2 := &mockFenceTracker{}
+	r1.alive.Store(true)
+	r2.alive.Store(true)
+	r1.sub.Store(2)
+	r1.comp.Store(1) // in-flight submitted frame 2 (Metal/idle style)
+	r2.gen.Store(3)  // odd gen: actively encoding frame before submit (Vulkan/D3D12 style)
+	pr.Register(r1)
+	pr.Register(r2)
+
+	var released []int
+	rel := func(v int) { released = append(released, v) }
+
+	pr.Retire(42, rel)
+	if len(released) != 0 {
+		t.Fatalf("released prematurely: %v", released)
+	}
+	r1.comp.Store(2)
+	pr.Drain(false, rel)
+	if len(released) != 0 {
+		t.Fatalf("released while r2 still encoding gen 3: %v", released)
+	}
+	r2.sub.Store(5)
+	r2.gen.Store(4) // submitted fence 5
+	pr.Drain(false, rel)
+	if len(released) != 0 {
+		t.Fatalf("released before r2 completed fence 5: %v", released)
+	}
+	r2.comp.Store(5)
+	pr.Drain(false, rel)
+	if len(released) != 1 || released[0] != 42 {
+		t.Fatalf("expected 42 released, got %v", released)
+	}
+
+	// Unregister unblocks waiting PSOs cleanly.
+	r1.sub.Store(9)
+	pr.Retire(99, rel)
+	pr.Unregister(r1, rel)
+	if len(released) != 2 || released[1] != 99 {
+		t.Fatalf("expected 99 released on Unregister, got %v", released)
 	}
 }

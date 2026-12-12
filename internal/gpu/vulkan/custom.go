@@ -20,11 +20,14 @@ type customPSOKey struct {
 	activeSlot    uint8
 }
 
+func (d *Device) destroyPipeline(p vkPipeline) { d.destroyHandles(d.dp.destroyPipeline, p) }
+
 func (d *Device) releaseCustomPSOs() {
 	if d == nil {
 		return
 	}
 	d.customPSOMu.Lock()
+	d.psoRetirer.Drain(true, d.destroyPipeline)
 	for _, p := range d.customPSOs {
 		d.destroyHandles(d.dp.destroyPipeline, p)
 	}
@@ -34,7 +37,7 @@ func (d *Device) releaseCustomPSOs() {
 	d.customPSOMu.Unlock()
 }
 
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, numAtts, activeSlot int, retireFn func(vkPipeline)) (vkPipeline, error) {
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, numAtts, activeSlot int) (vkPipeline, error) {
 	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("vulkan: invalid custom pipeline device or material")
 	}
@@ -53,12 +56,8 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != uint64(entry.Gen) {
-			if retireFn != nil {
-				retireFn(old)
-			} else {
-				d.destroyHandles(d.dp.destroyPipeline, old)
-			}
 			delete(d.customPSOs, k)
+			d.psoRetirer.Retire(old, d.destroyPipeline)
 		}
 	}
 	if d.vsCustomMod == 0 {

@@ -42,8 +42,9 @@ type Renderer struct {
 	lastCPUEncodeUS, lastGPUDurationUS                                                                                                            float64
 	seenDrawableIDs                                                                                                                               [maxTrackedDrawables]uint32
 	seenDrawableSeq                                                                                                                               [maxTrackedDrawables]uint64
-	eventVal, frameSeq                                                                                                                            atomic.Uint64
+	eventVal, frameSeq, startedSeq, completedSeq                                                                                                  atomic.Uint64
 	curFrameSeq                                                                                                                                   uint64
+	slotSeqs                                                                                                                                      [maxInFlight]uint64
 	sceneUpload                                                                                                                                   gpu.SceneUploadTracker
 	store                                                                                                                                         *stagedUploadStore
 	atlasSync                                                                                                                                     gpu.AtlasSync
@@ -147,6 +148,7 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 		r.slots[i].computeFence = msg0(dev.mtlDev, selNewFence)
 		r.slots[i].initWriteCombined()
 	}
+	dev.psoRetirer.Register(r)
 	return r
 }
 func (r *Renderer) Caps() gpu.Caps {
@@ -337,15 +339,8 @@ func (r *Renderer) ResetSession() {
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	r.waitAllInFlight()
-	r.needFullFrame = true
-	r.firstSent = false
-	r.offscreenRendered = false
-	r.lastTexReg = nil
-	r.seenDrawableIDs = [maxTrackedDrawables]uint32{}
-	r.seenDrawableSeq = [maxTrackedDrawables]uint64{}
-	r.seenNext = 0
-	r.lastQueriedSurfID = 0
-	r.lastQueriedAge = 0
+	r.needFullFrame, r.firstSent, r.offscreenRendered, r.lastTexReg, r.seenNext, r.lastQueriedSurfID, r.lastQueriedAge = true, false, false, nil, 0, 0, 0
+	r.seenDrawableIDs, r.seenDrawableSeq = [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}
 	r.sceneUpload.Reset()
 	for i := range r.slots {
 		r.slots[i].upload.Invalidate()
@@ -361,9 +356,6 @@ func (r *Renderer) ResetSession() {
 	r.releaseBlurAndGroupTargets()
 	r.releaseTransientTargets()
 	if r.store != nil {
-		for i := range maxInFlight {
-			r.store.drainSlot(i)
-		}
 		for k := range r.store.atlasPages {
 			for p := range r.store.atlasPages[k] {
 				r.store.resSet.releaseTex(r.store.atlasPages[k][p].tex)
@@ -373,16 +365,15 @@ func (r *Renderer) ResetSession() {
 		for _, img := range r.store.images {
 			r.store.resSet.releaseTex(img.tex)
 		}
-		clear(r.store.images)
 		for _, ext := range r.store.extImages {
 			r.store.retireExt(ext)
 		}
+		clear(r.store.images)
 		clear(r.store.extImages)
 		for i := range maxInFlight {
 			r.store.drainSlot(i)
 		}
-		r.store.lastEvictEpoch = 0
-		r.store.lastExtEvictEpoch = 0
+		r.store.lastEvictEpoch, r.store.lastExtEvictEpoch = 0, 0
 	}
 }
 func (r *Renderer) Destroy() {
@@ -393,6 +384,9 @@ func (r *Renderer) Destroy() {
 		r.fetcher.stop()
 	}
 	r.waitAllInFlight()
+	if r.dev != nil {
+		r.dev.psoRetirer.Unregister(r, releaseCustomPSO)
+	}
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	r.releaseBlurAndGroupTargets()
@@ -459,13 +453,21 @@ func (r *Renderer) Present() error {
 	}
 	return nil
 }
+func (r *Renderer) FrameFenceState() (uint64, uint64, uint64, bool) {
+	return 0, r.startedSeq.Load(), r.completedSeq.Load(), true
+}
+func (r *Renderer) markCompleted(seq uint64) {
+	for cur := r.completedSeq.Load(); seq > cur && !r.completedSeq.CompareAndSwap(cur, seq); cur = r.completedSeq.Load() {
+	}
+}
 func (r *Renderer) finishSlot(slotIdx int, cmd id) {
-	if cmd != 0 {
-		msg0(cmd, selWaitUntilCompleted)
-		if t0, t1 := msgF64(cmd, selGPUStartTime), msgF64(cmd, selGPUEndTime); t1 > t0 {
-			r.lastGPUDurationUS = (t1 - t0) * 1e6
+	r.finishCmd(cmd)
+	if s := r.slotSeqs[slotIdx]; s != 0 {
+		r.slotSeqs[slotIdx] = 0
+		r.markCompleted(s)
+		if r.dev != nil {
+			r.dev.psoRetirer.Drain(false, releaseCustomPSO)
 		}
-		releaseObj(cmd)
 	}
 	if r.lastTexReg != nil && r.slotRetireVals[slotIdx] != 0 {
 		r.lastTexReg.CompleteFence(r.slotRetireVals[slotIdx])
@@ -482,9 +484,16 @@ func (r *Renderer) finishCmd(cmd id) {
 	}
 }
 func (r *Renderer) waitAllInFlight() {
-	for i := range maxInFlight {
+	for k := range maxInFlight {
+		i := (r.curSlot + k) % maxInFlight
 		r.finishSlot(i, r.slots[i].cmd)
 		r.slots[i].cmd = 0
+	}
+	if r.curCmd == 0 {
+		r.markCompleted(r.startedSeq.Load())
+		if r.dev != nil {
+			r.dev.psoRetirer.Drain(false, releaseCustomPSO)
+		}
 	}
 }
 func extDesc(tex id, iosurf uintptr, w, h int, f gpu.TextureFormat, evt id, sig uint64) (gpu.ExternalTextureDesc, bool) {

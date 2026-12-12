@@ -114,7 +114,7 @@ struct SpanDescGPU      { uint firstItem, itemCount, chunkStart, chunkCount; };
 struct SpanChunkGPU     { uint firstItem, itemCount, spanIdx, pad; };
 struct IndirectDrawArgs { uint vertexCount, instanceCount, vertexStart, baseInstance; };
 struct TexMeta          { uint texIdx, uvTexIdx, flags, pad; float4 roiRect; };
-struct TexTable         { array<texture2d<half>, 8> maskPages; array<texture2d<half>, 8> shapePages; array<texture2d<half>, 8> colorPages; array<texture2d<half>, 48> boundTexs; };
+struct TexTable         { array<texture2d<half>, 64> maskPages; array<texture2d<half>, 64> shapePages; array<texture2d<half>, 64> colorPages; array<texture2d<half>, 48> boundTexs; };
 
 struct GroupOpUniforms {
     float4 rect, atlasRect, maskRect, colorFilter;
@@ -992,7 +992,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         float2 rel = (px - gPos) / max(gSize, float2(1e-4f));
         if (rel.x >= 0.0f && rel.x <= 1.0f && rel.y >= 0.0f && rel.y <= 1.0f) {
             float2 uv = uvRect.xy + rel * uvRect.zw;
-            uint pIdx = min(page, 7u);
+            uint pIdx = min(page, 63u);
             if (isEmoji || aKind == 2u) {
                 col = texs.colorPages[pIdx].sample(kLinSampler, uv) * half(baseColF.a);
             } else {

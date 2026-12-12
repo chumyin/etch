@@ -46,6 +46,25 @@ func TestResolveActiveDirtyRects(t *testing.T) {
 		}
 	})
 
+	t.Run("cascading_layerop_fixpoint", func(t *testing.T) {
+		// LayerOps[0] does not overlap the initial dirty rect [80,80]-[90,90],
+		// while LayerOps[1] overlaps it and expands into LayerOps[0] [10,10]-[40,40].
+		sc := &scene.GPUScene{
+			DirtyRects: []geom.RectF{{X: 80, Y: 80, W: 10, H: 10}},
+			LayerOps: []scene.LayerOp{
+				{Kind: scene.LayerOpBackdrop, Bounds: geom.RectF{X: 10, Y: 10, W: 30, H: 30}},
+				{Kind: scene.LayerOpBackdrop, Bounds: geom.RectF{X: 35, Y: 35, W: 50, H: 50}},
+			},
+		}
+		dip, px, ok := ResolveActiveDirtyRects(sc, 300, 300, 1, 300, 300, nil, nil)
+		if !ok || len(px) != 1 || len(dip) != 1 {
+			t.Fatalf("expected 1 cascaded rect, got ok=%v px=%v dip=%v", ok, px, dip)
+		}
+		if want := image.Rect(10, 10, 90, 90); px[0] != want {
+			t.Fatalf("got %v, want %v", px[0], want)
+		}
+	})
+
 	t.Run("non_export_only_forces_full_frame", func(t *testing.T) {
 		sc := &scene.GPUScene{
 			DirtyRects: []geom.RectF{{X: 10, Y: 10, W: 10, H: 10}},

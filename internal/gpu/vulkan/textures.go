@@ -281,6 +281,27 @@ func (s *vkUploadStore) uploadNewTex2D(vkFmt uint32, w, h int, pix []byte, strid
 	return t, true
 }
 
+func (s *vkUploadStore) clearTexZero(t *vkTex) {
+	if s.activeCmd == 0 || t == nil || t.img == 0 || s.dev == nil || s.dev.dp.cmdClearColorImage == 0 {
+		return
+	}
+	if t.layout != vkImageLayoutTransferDstOptimal {
+		srcSt, srcAc := vkPipelineStage2TopOfPipeBit, vkAccess2None
+		if t.layout == vkImageLayoutShaderReadOnlyOptimal {
+			srcSt, srcAc = vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit
+		}
+		cmdImageBarrier2With(&s.scImgBar, &s.scDep, s.dev, s.activeCmd, t.img, vkImageAspectColorBit, t.layout, vkImageLayoutTransferDstOptimal, srcSt, srcAc, vkPipelineStage2AllTransferBit, vkAccess2TransferWriteBit)
+		t.layout = vkImageLayoutTransferDstOptimal
+	}
+	var zeroColor [4]float32
+	subRange := vkImageSubresourceRange{AspectMask: vkImageAspectColorBit, LevelCount: 1, LayerCount: 1}
+	vkCall6(s.dev.dp.cmdClearColorImage, s.activeCmd, uintptr(t.img), vkImageLayoutTransferDstOptimal, uintptr(unsafe.Pointer(&zeroColor[0])), 1, uintptr(unsafe.Pointer(&subRange)))
+	cmdImageBarrier2With(&s.scImgBar, &s.scDep, s.dev, s.activeCmd, t.img, vkImageAspectColorBit, vkImageLayoutTransferDstOptimal, vkImageLayoutTransferDstOptimal, vkPipelineStage2AllTransferBit, vkAccess2TransferWriteBit, vkPipelineStage2AllTransferBit, vkAccess2TransferWriteBit)
+	if !t.dirtyTransfer {
+		t.dirtyTransfer, s.dirtyTransfers = true, append(s.dirtyTransfers, t)
+	}
+}
+
 func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, width, height, bpp int, gen uint64) {
 	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || width <= 0 || height <= 0 {
 		return
@@ -288,7 +309,10 @@ func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, widt
 	vkFmt := [2]uint32{vkFormatR8Unorm, vkFormatR8G8B8A8Unorm}[bool2Int(bpp == 4)]
 	slot := &s.atlasPages[kind][page]
 	if slot.img != 0 && slot.w == width && slot.h == height && slot.fmt == vkFmt {
-		slot.gen = gen
+		if slot.gen != gen {
+			slot.gen = gen
+			s.clearTexZero(slot)
+		}
 		return
 	}
 	s.retireTex(*slot)
@@ -296,6 +320,7 @@ func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, widt
 	if t, ok := s.dev.createTexture2D(uint32(width), uint32(height), vkFmt, vkImageUsageSampledBit|vkImageUsageTransferDstBit, vkComponentMapping{}); ok {
 		t.bpp, t.gen = bpp, gen
 		*slot = t
+		s.clearTexZero(slot)
 	}
 }
 
@@ -361,6 +386,14 @@ func (s *vkUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFr
 		return t
 	}
 	return vkTex{}
+}
+
+func (s *vkUploadStore) lookupExternal(texID uint16) (gpuExtTex, bool) {
+	if s == nil || texID == 0 {
+		return gpuExtTex{}, false
+	}
+	ext, ok := s.extImages[texID]
+	return ext, ok && ext.tex.view != 0
 }
 
 func (s *vkUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint16, curFrame uint64) (gpuExtTex, bool) {

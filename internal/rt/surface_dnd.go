@@ -2,8 +2,8 @@ package rt
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -73,12 +73,7 @@ func (s *Surface) HitDropTargets(wx, wy float64, formats []transfer.Format, isLo
 		if !okL {
 			lx, ly = wx-h.Bounds.X, wy-h.Bounds.Y
 		}
-		out = append(out, DropHit{
-			NodeID: h.NodeID,
-			Gen:    desc.Gen,
-			LocalX: float32(lx),
-			LocalY: float32(ly),
-		})
+		out = append(out, DropHit{NodeID: h.NodeID, Gen: desc.Gen, LocalX: float32(lx), LocalY: float32(ly)})
 	}
 	return out
 }
@@ -88,62 +83,49 @@ func (s *Surface) handleDragEventL1(ev input.SurfaceEvent) input.EventOutcome {
 		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
 		return input.OutcomeHandled
 	}
-
 	var formats []transfer.Format
 	var offered transfer.Offer
-	isLocal := false
+	var isLocal bool
+	if ev.Drag != nil {
+		offered, isLocal = ev.Drag.Offer, ev.Drag.Local != nil || ev.Drag.Session != ""
+	}
 	if ev.Kind == input.FileDragOver || ev.Kind == input.FileDrop {
 		formats = []transfer.Format{transfer.FileList, transfer.URIList}
-		if ev.Drag != nil {
-			offered = ev.Drag.Offer
-			isLocal = ev.Drag.Local != nil || ev.Drag.Session != ""
-		}
 	} else if ev.Drag != nil {
-		offered = ev.Drag.Offer
-		formats = offered.Formats
-		if len(formats) == 0 {
+		if formats = offered.Formats; len(formats) == 0 {
 			formats = ev.Drag.Formats
 		}
-		isLocal = ev.Drag.Local != nil || ev.Drag.Session != ""
 	}
-
 	var hitsTmp [4]DropHit
 	hits := s.HitDropTargets(ev.X, ev.Y, formats, isLocal, hitsTmp[:0])
-	outEv := Event{Kind: EventKindInput, Input: ev}
-	outEv.DropHitCount = uint8(min(len(hits), len(outEv.DropHits)))
+	outEv := Event{Kind: EventKindInput, Input: ev, DropHitCount: uint8(min(len(hits), 4))}
 	copy(outEv.DropHits[:], hits[:outEv.DropHitCount])
-
-	if len(hits) > 0 {
-		desc := s.dropTargetByNode[hits[0].NodeID]
-		srcOps := offered.Operations.Allowed()
-		op := transfer.Negotiate(srcOps, transfer.None, offered.Suggested)
+	if len(hits) == 0 {
 		if ev.Drag != nil {
-			ev.Drag.Resolved = true
-			ev.Drag.Operation = op
-			if len(desc.AcceptFormats) == 0 {
-				ev.Drag.Formats = offered.Formats
-			} else if len(offered.Formats) > 0 {
-				var matched []transfer.Format
-				for _, want := range desc.AcceptFormats {
-					for _, have := range offered.Formats {
-						if want == have {
-							matched = append(matched, want)
-							break
-						}
-					}
-				}
-				ev.Drag.Formats = matched
-			}
+			ev.Drag.Resolved, ev.Drag.Operation, ev.Drag.Formats = true, transfer.None, nil
 		}
 		s.pushEvent(outEv)
-		return input.OutcomeHandled
+		return input.OutcomeIgnored
 	}
-
 	if ev.Drag != nil {
+		desc := s.dropTargetByNode[hits[0].NodeID]
 		ev.Drag.Resolved = true
-		ev.Drag.Operation = transfer.None
-		ev.Drag.Formats = nil
+		ev.Drag.Operation = transfer.Negotiate(offered.Operations.Allowed(), transfer.None, offered.Suggested)
+		if len(desc.AcceptFormats) == 0 {
+			ev.Drag.Formats = offered.Formats
+		} else if len(offered.Formats) > 0 {
+			var matched []transfer.Format
+			for _, want := range desc.AcceptFormats {
+				for _, have := range offered.Formats {
+					if want == have {
+						matched = append(matched, want)
+						break
+					}
+				}
+			}
+			ev.Drag.Formats = matched
+		}
 	}
 	s.pushEvent(outEv)
-	return input.OutcomeIgnored
+	return input.OutcomeHandled
 }

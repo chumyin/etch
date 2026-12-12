@@ -4,9 +4,10 @@ import "structs"
 
 const (
 	maxInFlight          = 3
-	maxTrackedAtlasPages = 8
+	maxTrackedAtlasPages = 16
+	atlasTexTableSlots   = 3 * maxTrackedAtlasPages
 	maxBoundTextures     = 48
-	maxTexTableSlots     = 24 + maxBoundTextures
+	maxTexTableSlots     = atlasTexTableSlots + maxBoundTextures
 	maxTrackedSwapBufs   = 4
 	defaultStagingBytes  = 64 << 10
 	cbvAlignBytes        = 256

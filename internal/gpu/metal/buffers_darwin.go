@@ -6,13 +6,15 @@ import (
 	"runtime"
 	"unsafe"
 
+	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
 const (
-	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 3, 8, 48
-	defaultStagingBytes, maxIdleStagingBytes            = 64 << 10, 256 << 10
+	maxInFlight, maxTrackedAtlasPages, maxBoundTextures        = 3, atlas.MaxPages, 48
+	texTableShapeOff, texTableColorOff, texTableBoundOff       = maxTrackedAtlasPages, 2 * maxTrackedAtlasPages, 3 * maxTrackedAtlasPages
+	texTableTotalSlots, defaultStagingBytes, maxIdleStagingBytes = texTableBoundOff + maxBoundTextures, 64 << 10, 256 << 10
 )
 
 type (
@@ -123,22 +125,16 @@ func uploadSlice[T any](mtlDev id, rs *residencySet, b *umaBuffer, s []T) uint64
 	return bytes
 }
 func uploadRange[T any](b *umaBuffer, s []T, r scene.PoolRange) uint64 {
-	if r.Count == 0 || b.ptr == nil {
-		return 0
-	}
-	start := int(r.Start)
-	end := min(start+int(r.Count), len(s))
-	if end <= start {
+	start, end := int(r.Start), min(int(r.Start)+int(r.Count), len(s))
+	if r.Count == 0 || b.ptr == nil || end <= start {
 		return 0
 	}
 	var z T
 	elemSz := uint64(unsafe.Sizeof(z))
-	needBytes := uint64(end) * elemSz
-	if needBytes > b.capBytes {
+	if uint64(end)*elemSz > b.capBytes {
 		return 0
 	}
-	dst := unsafe.Slice((*T)(b.ptr), end)
-	copy(dst[start:end], s[start:end])
+	copy(unsafe.Slice((*T)(b.ptr), end)[start:end], s[start:end])
 	return uint64(end-start) * elemSz
 }
 func (s *frameSlot) allBufs() [24]*umaBuffer {
@@ -162,8 +158,8 @@ func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {
 	if s.texMetas.buf == 0 || s.texMetas.volatile || s.texMetas.capBytes < 64*32 {
 		s.texMetas.ensureExact(mtlDev, rs, 64*32)
 	}
-	if s.texTable.buf == 0 || s.texTable.volatile || s.texTable.capBytes < 72*8 {
-		s.texTable.ensureExact(mtlDev, rs, 72*8)
+	if s.texTable.buf == 0 || s.texTable.volatile || s.texTable.capBytes < texTableTotalSlots*8 {
+		s.texTable.ensureExact(mtlDev, rs, texTableTotalSlots*8)
 	}
 }
 func bufOr(b, fallback id) id {

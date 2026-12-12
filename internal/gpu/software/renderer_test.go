@@ -1,6 +1,7 @@
 package software
 
 import (
+	"sync/atomic"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -143,4 +144,142 @@ func TestSoftwareProgressiveBackdropBlurDirectionsAndStartFrac(t *testing.T) {
 			t.Fatalf("fallback progressive backdrop blur mismatch: topC=%d botC=%d", topC, botC)
 		}
 	})
+}
+
+func TestSoftwareRenderAdvancesTexturesAndMaterials(t *testing.T) {
+	t.Parallel()
+	r := NewRenderer(32, 32, 1)
+	defer r.Destroy()
+
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+	matReg := gpu.NewMaterialRegistry()
+	defer matReg.Close()
+
+	var texRel, fencedTexRel, matRel atomic.Int32
+	pix := make([]byte, 4*4*4)
+	hTex, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind:      gpu.ExternalHandleSoftwareBuffer,
+		Width:     4,
+		Height:    4,
+		Format:    gpu.TexFormatRGBA8Premul,
+		CPUPixels: pix,
+		OnRelease: func() { texRel.Add(1) },
+	})
+	if !ok {
+		t.Fatal("TextureRegistry.Register failed")
+	}
+	if _, ok := texReg.Update(hTex, gpu.ExternalTextureDesc{
+		Kind:      gpu.ExternalHandleSoftwareBuffer,
+		Width:     4,
+		Height:    4,
+		Format:    gpu.TexFormatRGBA8Premul,
+		CPUPixels: pix,
+		OnRelease: func() { fencedTexRel.Add(1) },
+	}); !ok {
+		t.Fatal("TextureRegistry.Update failed")
+	}
+	texReg.RetireOnFence(hTex.ID, 2)
+	texReg.Delete(hTex.ID)
+
+	hMat, ok := matReg.Register(gpu.MaterialDesc{
+		Name:         "test_mat",
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 { return in.Color },
+		OnRelease:    func() { matRel.Add(1) },
+	})
+	if !ok {
+		t.Fatal("MaterialRegistry.Register failed")
+	}
+	if !matReg.DeleteHandle(hMat) {
+		t.Fatal("MaterialRegistry.DeleteHandle failed")
+	}
+
+	sc := makeTestScene(32, 32, 1)
+	res := gpu.Resources{Textures: texReg, Materials: matReg}
+	for range 3 {
+		if _, err := r.Render(sc, nil, res); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+	}
+	if texRel.Load() != 1 {
+		t.Fatalf("expected retired texture OnRelease=1 after 3 software frames, got %d", texRel.Load())
+	}
+	if fencedTexRel.Load() != 1 {
+		t.Fatalf("expected fence-retired texture OnRelease=1 after software CompleteFence, got %d", fencedTexRel.Load())
+	}
+	if matRel.Load() != 1 {
+		t.Fatalf("expected retired material OnRelease=1 after 3 software frames, got %d", matRel.Load())
+	}
+}
+
+func TestSoftwareCustomBackdropTransformedUVs(t *testing.T) {
+	t.Parallel()
+	const W, H = 128, 64
+	r := NewRenderer(W, H, 1)
+	defer r.Destroy()
+
+	matReg := gpu.NewMaterialRegistry()
+	defer matReg.Close()
+	matH, ok := matReg.Register(gpu.MaterialDesc{
+		Name:          "sample_backdrop",
+		ReadsBackdrop: true,
+		BlendMode:     gpu.MaterialBlendOpaque,
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
+			return in.SampleTex0(in.UV[0], in.UV[1])
+		},
+	})
+	if !ok {
+		t.Fatal("MaterialRegistry.Register failed")
+	}
+
+	sc := makeTestScene(W, H, 1)
+	// Transform 1 translates local (0,0,32,32) to world (80,16,32,32).
+	sc.Transforms = append(sc.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 80, 16}, 1, false))
+	sc.CustomBindings = []scene.CustomTexBinding{
+		{},
+		{Flags: scene.CustomBindBackdrop},
+	}
+
+	// Background: [0..64) red, [64..80) blue, [80..128) green.
+	// Backdrop ROI covers [64..128) x [0..64): left strip is blue, [80..112) is green.
+	// If custom backdrop UV mistakenly used untransformed it.Geom (x=0), u0 would be negative
+	// and clamp to the blue strip instead of sampling the green region under (80..112)!
+	sc.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, 64, H}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		{Geom: [4]float32{64, 0, 16, H}, Color0: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		{Geom: [4]float32{80, 0, 48, H}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		{
+			Geom:    [4]float32{0, 0, 32, 32},
+			Color0:  [4]float32{1, 1, 1, 1},
+			XFFlags: scene.PackXFFlags(1, scene.FlagFilterNearest),
+			Kind:    scene.PackItemKind(scene.KindCustom, 0, 0),
+			ClipIdx: scene.ClipNone,
+		},
+	}
+	sc.Bounds = []scene.CullBounds{
+		{SpanID: 0},
+		{SpanID: 0},
+		{SpanID: 0},
+		{SpanID: 1, PSOBucket: scene.PackCustomRef(matH.ID, 1)},
+	}
+	sc.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 3},
+		{FirstItem: 3, ItemCount: 1},
+	}
+	sc.LayerOps = []scene.LayerOp{
+		{
+			Kind:       scene.LayerOpBackdrop,
+			SpanIdx:    1,
+			BlurRadius: 0,
+			Bounds:     geom.RectF{X: 64, Y: 0, W: 64, H: H},
+		},
+	}
+
+	if _, err := r.Render(sc, nil, gpu.Resources{Materials: matReg}); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	got := rgbaAt(r.Pixels(), W, 96, 32)
+	if got[0] > 10 || got[1] < 240 || got[2] > 10 || got[3] < 250 {
+		t.Fatalf("transformed custom backdrop sampled wrong pixel at (96,32): got RGBA=%v, want green ~(0,255,0,255)", got)
+	}
 }

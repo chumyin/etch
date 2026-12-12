@@ -6,8 +6,8 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/hit"
 )
 
 // SegmentID identifies a persistent segment owned by L1's SceneStore.
@@ -167,43 +167,29 @@ func (t *SceneTxn) Reset() {
 		return
 	}
 	for i := range t.staged {
-		t.staged[i].id = 0
-		t.staged[i].dynamic = false
-		t.staged[i].localDamage = t.staged[i].localDamage[:0]
+		t.staged[i].id, t.staged[i].dynamic, t.staged[i].localDamage = 0, false, t.staged[i].localDamage[:0]
 		if t.staged[i].payload != nil {
 			t.staged[i].payload.reset()
 		}
 	}
-	t.staged = t.staged[:0]
-	t.Gen = 0
-	t.LayoutWidth, t.LayoutHeight, t.Scale = 0, 0, 0
-	t.ClearColor = [4]float32{}
-	t.Opaque = false
-	t.HasExplicitDamage = false
-	t.FullDamage = false
-	t.FullReplace = false
-	t.HasSharedXFs = false
-	t.HasCurveTable = false
-	t.HasOSLayers = false
-	t.CurveTableEpoch = 0
-	t.HasAccessFocus = false
-	t.AccessFocus = 0
-	t.Resources = gpu.Resources{}
-	t.SceneFlags = 0
-	t.DamageRects = t.DamageRects[:0]
-	t.Deletes = t.Deletes[:0]
-	t.Order = t.Order[:0]
-	t.Transforms = t.Transforms[:0]
-	t.TransformNodes = t.TransformNodes[:0]
-	t.Clips = t.Clips[:0]
-	t.CurveShapes = t.CurveShapes[:0]
-	t.CurveBands = t.CurveBands[:0]
-	t.CurveIndices = t.CurveIndices[:0]
-	t.CurveSegs = t.CurveSegs[:0]
-	t.CompositorLayers = t.CompositorLayers[:0]
-	t.OverlayLayers = t.OverlayLayers[:0]
-	t.OverlayGeos = t.OverlayGeos[:0]
-	t.DriverOverlays = t.DriverOverlays[:0]
+	*t = SceneTxn{
+		store:            t.store,
+		staged:           t.staged[:0],
+		DamageRects:      t.DamageRects[:0],
+		Deletes:          t.Deletes[:0],
+		Order:            t.Order[:0],
+		Transforms:       t.Transforms[:0],
+		TransformNodes:   t.TransformNodes[:0],
+		Clips:            t.Clips[:0],
+		CurveShapes:      t.CurveShapes[:0],
+		CurveBands:       t.CurveBands[:0],
+		CurveIndices:     t.CurveIndices[:0],
+		CurveSegs:        t.CurveSegs[:0],
+		CompositorLayers: t.CompositorLayers[:0],
+		OverlayLayers:    t.OverlayLayers[:0],
+		OverlayGeos:      t.OverlayGeos[:0],
+		DriverOverlays:   t.DriverOverlays[:0],
+	}
 }
 
 // StagedCount returns the number of segments encoded into this transaction so far.

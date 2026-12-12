@@ -39,3 +39,26 @@ func TestWindowsCOMStructSizes(t *testing.T) {
 		t.Fatalf("sizeof(d3d12CommandSignatureDesc) = %d, want 24", got)
 	}
 }
+
+func TestDescPoolStaticExhaustionReturnsInvalidSentinel(t *testing.T) {
+	p := &descPool{staticStart: 128, staticEnd: 130, staticNext: 128}
+	if a := p.allocStatic(); a != 128 {
+		t.Fatalf("first alloc = %d, want 128", a)
+	}
+	if b := p.allocStatic(); b != 129 {
+		t.Fatalf("second alloc = %d, want 129", b)
+	}
+	if c := p.allocStatic(); c != invalidDescIdx {
+		t.Fatalf("exhausted alloc = %d, want invalidDescIdx (%d)", c, invalidDescIdx)
+	}
+	// Freeing invalidDescIdx or out-of-range indices must be a no-op.
+	p.freeStatic(invalidDescIdx)
+	p.freeStatic(0)
+	if c := p.allocStatic(); c != invalidDescIdx {
+		t.Fatalf("alloc after invalid free = %d, want invalidDescIdx", c)
+	}
+	p.freeStatic(128)
+	if a := p.allocStatic(); a != 128 {
+		t.Fatalf("realloc after free(128) = %d, want 128", a)
+	}
+}

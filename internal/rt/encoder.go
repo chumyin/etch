@@ -5,8 +5,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -66,22 +66,12 @@ func NewEncoder() *Encoder {
 	}
 }
 
-func (e *Encoder) active() bool {
-	return e != nil && e.txn != nil && e.seg != nil
-}
+func (e *Encoder) active() bool { return e != nil && e.txn != nil && e.seg != nil }
 
 func (e *Encoder) resetStacks() {
-	e.curTransform = 0
-	e.curClip = scene.ClipNone
-	e.curSpan = 0
-	e.dynamicXFDepth = 0
-	e.dynamicClipDepth = 0
-	e.xfStack = e.xfStack[:0]
-	e.clipStack = e.clipStack[:0]
-	e.clipMeta = e.clipMeta[:0]
-	e.spanStack = e.spanStack[:0]
+	e.curTransform, e.curClip, e.curSpan, e.dynamicXFDepth, e.dynamicClipDepth = 0, scene.ClipNone, 0, 0, 0
+	e.xfStack, e.clipStack, e.clipMeta, e.spanStack, e.curveTable = e.xfStack[:0], e.clipStack[:0], e.clipMeta[:0], e.spanStack[:0], nil
 	clear(e.metricMap)
-	e.curveTable = nil
 }
 
 // Scale returns the active device pixel scale factor (>= 1).
@@ -116,12 +106,10 @@ func (e *Encoder) clips() []scene.ClipNode {
 
 // TransformAt returns the transform at idx if present.
 func (e *Encoder) TransformAt(idx uint16) (scene.TransformGPU, bool) {
-	if e == nil {
-		return scene.TransformGPU{}, false
-	}
-	xfs := e.transforms()
-	if int(idx) < len(xfs) {
-		return xfs[idx], true
+	if e != nil {
+		if xfs := e.transforms(); int(idx) < len(xfs) {
+			return xfs[idx], true
+		}
 	}
 	return scene.TransformGPU{}, false
 }
@@ -171,13 +159,10 @@ func (e *Encoder) TagDevItem(slot uint32, nodeID uint64) {
 
 // TagDevItemRange records nodeID for every item in [start, ItemCount()).
 func (e *Encoder) TagDevItemRange(start int, nodeID uint64) {
-	if !e.active() {
+	if !e.active() || start >= len(e.seg.Items) {
 		return
 	}
 	end := len(e.seg.Items)
-	if start >= end {
-		return
-	}
 	for len(e.seg.DevItemToNode) < end {
 		e.seg.DevItemToNode = append(e.seg.DevItemToNode, 0)
 	}
@@ -211,22 +196,23 @@ func (e *Encoder) AppendBrush(b scene.BrushGPU) scene.ParamID {
 	if !e.active() {
 		return 0
 	}
-	// Segment-local brushes are 0-based in seg.Brushes with BrushStart == 1 so ParamID != 0.
 	if e.seg.BrushStart == 0 {
 		e.seg.BrushStart = 1
 	}
-	id := scene.ParamID(e.seg.BrushStart + uint32(len(e.seg.Brushes)))
+	raw := uint64(e.seg.BrushStart) + uint64(len(e.seg.Brushes))
+	if raw > math.MaxUint16 {
+		return 0
+	}
 	e.seg.Brushes = append(e.seg.Brushes, b)
-	return id
+	return scene.ParamID(raw)
 }
 
 // SetCurveTable attaches an external shared GPU curve table (such as View.svgCurveTbl)
 // so calls to InternCurve/EmitCurve deduplicate geometry across segments and frames.
 func (e *Encoder) SetCurveTable(tbl *scene.CurveTable) {
-	if e == nil {
-		return
+	if e != nil {
+		e.curveTable = tbl
 	}
-	e.curveTable = tbl
 }
 
 // InternCurve interns a quadratic Bezier contour into the active shared CurveTable
@@ -248,18 +234,9 @@ func (e *Encoder) EmitCurve(shapeID uint16, bbox [4]float32, shared bool, flags 
 	if shared {
 		aux = 1
 	}
-	return e.EmitItem(
-		scene.KindCurve,
-		0,
-		aux,
-		scene.PackXFFlags(e.curTransform, flags),
-		[4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]},
-		premulColor,
-		[4]float32{math.Float32frombits(uint32(shapeID)), 0, 0, 0},
-		0,
-		bbox,
-		scene.BucketUnified,
-	)
+	return e.EmitItem(scene.KindCurve, 0, aux, scene.PackXFFlags(e.curTransform, flags),
+		[4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}, premulColor,
+		[4]float32{math.Float32frombits(uint32(shapeID)), 0, 0, 0}, 0, bbox, scene.BucketUnified)
 }
 
 // ResolveGlyphMetric interns m into the active segment GlyphMetrics table.
@@ -272,6 +249,9 @@ func (e *Encoder) ResolveGlyphMetric(m scene.GlyphMetric) uint16 {
 	}
 	if idx, ok := e.metricMap[m]; ok {
 		return idx
+	}
+	if len(e.seg.GlyphMetrics) >= math.MaxUint16 {
+		return math.MaxUint16
 	}
 	idx := uint16(len(e.seg.GlyphMetrics))
 	e.seg.GlyphMetrics = append(e.seg.GlyphMetrics, m)
@@ -287,9 +267,12 @@ func (e *Encoder) AllocParam(entry scene.ParamEntry) scene.ParamID {
 	if e.seg.ParamStart == 0 {
 		e.seg.ParamStart = 1
 	}
-	id := scene.ParamID(e.seg.ParamStart + uint32(len(e.seg.Params)))
+	raw := uint64(e.seg.ParamStart) + uint64(len(e.seg.Params))
+	if raw > math.MaxUint16 {
+		return 0
+	}
 	e.seg.Params = append(e.seg.Params, entry)
-	return id
+	return scene.ParamID(raw)
 }
 
 // AllocCustomBinding appends a CustomTexBinding slot and returns its 1-based index.
@@ -300,9 +283,12 @@ func (e *Encoder) AllocCustomBinding(bind scene.CustomTexBinding) uint16 {
 	if e.seg.CustomBindStart == 0 {
 		e.seg.CustomBindStart = 1
 	}
-	id := e.seg.CustomBindStart + uint16(len(e.seg.CustomBindings))
+	raw := uint64(e.seg.CustomBindStart) + uint64(len(e.seg.CustomBindings))
+	if raw > math.MaxUint16 {
+		return 0
+	}
 	e.seg.CustomBindings = append(e.seg.CustomBindings, bind)
-	return id
+	return uint16(raw)
 }
 
 // PushTransform2D appends a world-space 2D affine transform, pushes the previous index, and activates the new one.
@@ -346,6 +332,9 @@ func (e *Encoder) PushLocalTransformMat4(m [16]float32, backfaceCull bool) uint1
 
 func (e *Encoder) pushTransformWithNode(xf scene.TransformGPU, node TransformNode) uint16 {
 	e.xfStack = append(e.xfStack, e.curTransform)
+	if len(e.txn.Transforms) > math.MaxUint16 {
+		return e.curTransform
+	}
 	idx := uint16(len(e.txn.Transforms))
 	e.txn.Transforms = append(e.txn.Transforms, xf)
 	e.txn.TransformNodes = append(e.txn.TransformNodes, node)

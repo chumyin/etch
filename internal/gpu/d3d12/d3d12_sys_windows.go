@@ -82,7 +82,9 @@ var (
 	procDxcCreateInstance              *syscall.LazyProc
 	procD3DCompile                     *syscall.LazyProc
 	procCreateEventW                   *syscall.LazyProc
+	procSetEvent                       *syscall.LazyProc
 	procWaitForSingleObject            *syscall.LazyProc
+	procWaitForMultipleObjects         *syscall.LazyProc
 	procCloseHandle                    *syscall.LazyProc
 )
 
@@ -110,7 +112,9 @@ func loadD3D12() error {
 		procDxcCreateInstance = dxcDLL.NewProc("DxcCreateInstance")
 		procD3DCompile = d3dCompDLL.NewProc("D3DCompile")
 		procCreateEventW = kernel32DLL.NewProc("CreateEventW")
+		procSetEvent = kernel32DLL.NewProc("SetEvent")
 		procWaitForSingleObject = kernel32DLL.NewProc("WaitForSingleObject")
+		procWaitForMultipleObjects = kernel32DLL.NewProc("WaitForMultipleObjects")
 		procCloseHandle = kernel32DLL.NewProc("CloseHandle")
 
 		if err := procD3D12CreateDevice.Find(); err != nil {

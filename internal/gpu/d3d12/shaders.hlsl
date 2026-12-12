@@ -614,7 +614,7 @@ float4 eval_brush_gpu(BrushGPU b, float2 px, StructuredBuffer<GradientStopGPU> s
 }
 
 float4 sample_tex_item(TexMeta meta, float2 uv, bool nearest, StructuredBuffer<uint> texTable) {
-    uint tSlot = texTable[24u + min(meta.texIdx, 47u)];
+    uint tSlot = texTable[48u + min(meta.texIdx, 47u)];
     Texture2D<float4> t0 = ResourceDescriptorHeap[NonUniformResourceIndex(tSlot)];
     if ((meta.flags & (TEX_FLAG_NV12 | TEX_FLAG_I420)) == 0u) {
         float4 c = nearest ? t0.Sample(kNearSampler, uv) : t0.Sample(kLinSampler, uv);
@@ -623,14 +623,14 @@ float4 sample_tex_item(TexMeta meta, float2 uv, bool nearest, StructuredBuffer<u
     float yVal = nearest ? t0.Sample(kNearSampler, uv).r : t0.Sample(kLinSampler, uv).r;
     float cbVal, crVal;
     if ((meta.flags & TEX_FLAG_I420) != 0u) {
-        uint uSlot = texTable[24u + min(meta.uvTexIdx, 47u)];
-        uint vSlot = texTable[24u + min(meta.vTexIdx, 47u)];
+        uint uSlot = texTable[48u + min(meta.uvTexIdx, 47u)];
+        uint vSlot = texTable[48u + min(meta.vTexIdx, 47u)];
         Texture2D<float4> tU = ResourceDescriptorHeap[NonUniformResourceIndex(uSlot)];
         Texture2D<float4> tV = ResourceDescriptorHeap[NonUniformResourceIndex(vSlot)];
         cbVal = nearest ? tU.Sample(kNearSampler, uv).r : tU.Sample(kLinSampler, uv).r;
         crVal = nearest ? tV.Sample(kNearSampler, uv).r : tV.Sample(kLinSampler, uv).r;
     } else {
-        uint uvSlot = texTable[24u + min(meta.uvTexIdx, 47u)];
+        uint uvSlot = texTable[48u + min(meta.uvTexIdx, 47u)];
         Texture2D<float4> tUV = ResourceDescriptorHeap[NonUniformResourceIndex(uvSlot)];
         float2 uvSamp = nearest ? tUV.Sample(kNearSampler, uv).rg : tUV.Sample(kLinSampler, uv).rg;
         cbVal = uvSamp.x; crVal = uvSamp.y;
@@ -1211,13 +1211,13 @@ float4 ps_unified(VSOut inp) : SV_Target {
         float2 rel = (px - gPos) / max(gSize, float2(1e-4, 1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
             float2 uv = uvRect.xy + rel * uvRect.zw;
-            uint pIdx = min(page, 7u);
+            uint pIdx = min(page, 15u);
             if (isEmoji || aKind == 2u) {
-                uint cSlot = texTable[8u + pIdx];
+                uint cSlot = texTable[16u + pIdx];
                 Texture2D<float4> cTex = ResourceDescriptorHeap[NonUniformResourceIndex(cSlot)];
                 col = cTex.Sample(kLinSampler, uv) * baseColF.a;
             } else {
-                uint mSlot = (aKind == 1u) ? texTable[16u + pIdx] : texTable[pIdx];
+                uint mSlot = (aKind == 1u) ? texTable[32u + pIdx] : texTable[pIdx];
                 Texture2D<float4> mTex = ResourceDescriptorHeap[NonUniformResourceIndex(mSlot)];
                 float mv = max(mTex.Sample(kLinSampler, uv).r, 0.0);
                 col = baseColF * ((mv > 0.0) ? pow(mv, 0.84) : 0.0);
@@ -1258,7 +1258,7 @@ float4 ps_unified(VSOut inp) : SV_Target {
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
-            uint bSlot = texTable[24u + min(tm.texIdx, 47u)];
+            uint bSlot = texTable[48u + min(tm.texIdx, 47u)];
             Texture2D<float4> bTex = ResourceDescriptorHeap[NonUniformResourceIndex(bSlot)];
             uint bw, bh;
             bTex.GetDimensions(bw, bh);

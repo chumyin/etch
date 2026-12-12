@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 3, 64, 48
-	maxTexSlots                                         = 24 + maxBoundTextures
-	defaultStagingBytes, maxIdleStagingBytes            = 256 << 10, 256 << 10
+	maxInFlight, maxTrackedAtlasPages, maxAtlasPagesPerKind, maxBoundTextures = 3, 64, 16, 48
+	atlasTexSlotCount                                                         = 3 * maxAtlasPagesPerKind
+	maxTexSlots                                                               = atlasTexSlotCount + maxBoundTextures
+	defaultStagingBytes, maxIdleStagingBytes                                  = 256 << 10, 256 << 10
 )
 
 type (

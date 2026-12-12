@@ -104,6 +104,9 @@ func TestSceneABISizesAndOffsets(t *testing.T) {
 	if heapOffCullCountsUAV != 21 || heapOffIndArgsUAV != 25 || heapOffCountPerSlot != 26 {
 		t.Fatalf("unexpected heap offsets: cullCounts=%d indArgs=%d count=%d", heapOffCullCountsUAV, heapOffIndArgsUAV, heapOffCountPerSlot)
 	}
+	if maxTrackedAtlasPages < 16 || atlasTexTableSlots != 3*maxTrackedAtlasPages || maxTexTableSlots != atlasTexTableSlots+maxBoundTextures {
+		t.Fatalf("unexpected atlas table capacity: pages=%d atlasSlots=%d total=%d", maxTrackedAtlasPages, atlasTexTableSlots, maxTexTableSlots)
+	}
 	if got := unsafe.Sizeof(spanDescGPU{}); got != 16 {
 		t.Fatalf("sizeof(spanDescGPU) = %d, want 16", got)
 	}
@@ -230,6 +233,10 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"1.25",
 		"1.5",
 		"1e-3",
+		"min(page, 15u)",
+		"texTable[16u + pIdx]",
+		"texTable[32u + pIdx]",
+		"texTable[48u + min(",
 	}
 	for _, sym := range required {
 		if !strings.Contains(src, sym) {
@@ -247,6 +254,8 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"PATCH_ITEM",
 		"PATCH_BOUNDS",
 		"PATCH_CLEAR",
+		"min(page, 7u)",
+		"texTable[24u + min(",
 	}
 	for _, sym := range forbidden {
 		if strings.Contains(src, sym) {

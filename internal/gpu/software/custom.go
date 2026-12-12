@@ -1,6 +1,7 @@
 package software
 
 import (
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
@@ -44,12 +45,15 @@ func (r *Renderer) drawCustom(sc *scene.GPUScene, tgt *renderTarget, seq uint32,
 	nearest := flags&scene.FlagFilterNearest != 0
 	var s0, s1, s2, s3 texSampler
 	if readsBackdrop {
-		iw, ih := it.Geom[2], it.Geom[3]
 		if roiTgt := r.findROITarget(xf, it, 0); roiTgt != nil && roiTgt.width > 0 && roiTgt.height > 0 && roiTgt.roi.W > 0 && roiTgt.roi.H > 0 {
-			u0 := (it.Geom[0] - float32(roiTgt.roi.X)) / float32(roiTgt.roi.W)
-			v0 := (it.Geom[1] - float32(roiTgt.roi.Y)) / float32(roiTgt.roi.H)
-			du := iw / float32(roiTgt.roi.W)
-			dv := ih / float32(roiTgt.roi.H)
+			sr := geom.RectF{X: float64(it.Geom[0]), Y: float64(it.Geom[1]), W: float64(it.Geom[2]), H: float64(it.Geom[3])}
+			if proj, ok := scene.ProjectRectH(xf, sr); ok && proj.W > 0 && proj.H > 0 {
+				sr = proj
+			}
+			u0 := float32((sr.X - roiTgt.roi.X) / roiTgt.roi.W)
+			v0 := float32((sr.Y - roiTgt.roi.Y) / roiTgt.roi.H)
+			du := float32(sr.W / roiTgt.roi.W)
+			dv := float32(sr.H / roiTgt.roi.H)
 			s0 = makeImageSampler(gpu.ImageEntry{
 				Pix: roiTgt.buf, Width: roiTgt.width, Height: roiTgt.height, Stride: roiTgt.stride, Format: gpu.FormatRGBA8Premul,
 			}, [4]float32{u0, v0, du, dv}, true, nearest)

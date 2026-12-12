@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"github.com/ekesti/etch/internal/gfx/gpu"
 )
 
 type (
@@ -58,6 +60,7 @@ type (
 		shaders                                                              map[string]vkShaderModule
 		imgPool                                                              vkImageMemPool
 		customPSOs                                                           map[customPSOKey]vkPipeline
+		psoRetirer                                                           gpu.PSORetirer[vkPipeline]
 		vsCustomMod                                                          vkShaderModule
 		closed, lost                                                         atomic.Bool
 	}
@@ -615,6 +618,14 @@ func (d *Device) destroyHandles(fn uintptr, handles ...uint64) {
 
 func (d *Device) Close() { d.closeInternal(true) }
 
+func (d *Device) waitIdle() {
+	if d != nil && d.dev != 0 && d.dp.deviceWaitIdle != 0 {
+		d.queueMu.Lock()
+		vkCall1(d.dp.deviceWaitIdle, d.dev)
+		d.queueMu.Unlock()
+	}
+}
+
 func (d *Device) closeInternal(detach bool) {
 	if d == nil || !d.closed.CompareAndSwap(false, true) {
 		return
@@ -626,11 +637,7 @@ func (d *Device) closeInternal(detach bool) {
 		}
 		sharedMu.Unlock()
 	}
-	if d.dev != 0 && d.dp.deviceWaitIdle != 0 {
-		d.queueMu.Lock()
-		vkCall1(d.dp.deviceWaitIdle, d.dev)
-		d.queueMu.Unlock()
-	}
+	d.waitIdle()
 	d.releaseCustomPSOs()
 	d.psoMu.Lock()
 	for _, s := range d.psoSets {

@@ -21,7 +21,7 @@ layout(std430, set = 0, binding = 12) readonly buffer StopBuf   { GradientStopGP
 layout(std430, set = 0, binding = 17) readonly buffer SlotMapB  { uint texSlotMap[]; };
 layout(std430, set = 0, binding = 18) readonly buffer TexMetaB  { TexMeta texMetas[]; };
 
-layout(set = 1, binding = 0) uniform texture2D u_tex[72];
+layout(set = 1, binding = 0) uniform texture2D u_tex[96];
 layout(set = 1, binding = 1) uniform sampler u_sampLinear;
 layout(set = 1, binding = 2) uniform sampler u_sampNearest;
 
@@ -286,13 +286,13 @@ vec4 eval_brush_gpu(BrushGPU b, vec2 px) {
 }
 
 vec4 sample_tex_idx(uint slotIdx, vec2 uv, bool nearest) {
-    uint idx = min(slotIdx, 71u);
+    uint idx = min(slotIdx, 95u);
     return nearest ? texture(sampler2D(u_tex[nonuniformEXT(idx)], u_sampNearest), uv)
                    : texture(sampler2D(u_tex[nonuniformEXT(idx)], u_sampLinear), uv);
 }
 
 vec4 sample_tex_item(TexMeta meta, vec2 uv, bool nearest) {
-    uint t0 = 24u + min(meta.texIdx, 47u);
+    uint t0 = 48u + min(meta.texIdx, 47u);
     if ((meta.flags & (TEX_FLAG_NV12 | TEX_FLAG_I420)) == 0u) {
         vec4 c = sample_tex_idx(t0, uv, nearest);
         return ((meta.flags & TEX_FLAG_A8) != 0u) ? vec4(c.r) : c;
@@ -300,10 +300,10 @@ vec4 sample_tex_item(TexMeta meta, vec2 uv, bool nearest) {
     float yVal = sample_tex_idx(t0, uv, nearest).r;
     float cbVal, crVal;
     if ((meta.flags & TEX_FLAG_I420) != 0u) {
-        cbVal = sample_tex_idx(24u + min(meta.uvTexIdx, 47u), uv, nearest).r;
-        crVal = sample_tex_idx(24u + min(meta.vTexIdx, 47u), uv, nearest).r;
+        cbVal = sample_tex_idx(48u + min(meta.uvTexIdx, 47u), uv, nearest).r;
+        crVal = sample_tex_idx(48u + min(meta.vTexIdx, 47u), uv, nearest).r;
     } else {
-        vec2 uvSamp = sample_tex_idx(24u + min(meta.uvTexIdx, 47u), uv, nearest).rg;
+        vec2 uvSamp = sample_tex_idx(48u + min(meta.uvTexIdx, 47u), uv, nearest).rg;
         cbVal = uvSamp.x; crVal = uvSamp.y;
     }
     float y, cb, cr;
@@ -403,7 +403,7 @@ void main() {
         vec2 rel = (px - gPos) / max(gSize, vec2(1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
             vec2 uv = uvRect.xy + rel * uvRect.zw;
-            uint pIdx = min(page, 7u) + ((isEmoji || aKind == 2u) ? 8u : ((aKind == 1u) ? 16u : 0u));
+            uint pIdx = min(page, 15u) + ((isEmoji || aKind == 2u) ? 16u : ((aKind == 1u) ? 32u : 0u));
             bool nearest = (flags & FLAG_FILTER_NEAREST) != 0u;
             vec4 s = sample_tex_idx(pIdx, uv, nearest);
             col = (isEmoji || aKind == 2u) ? (s * baseColF.a) : (baseColF * pow(max(s.r, 0.0), 0.84));
@@ -444,7 +444,7 @@ void main() {
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
-            uint texSlot = 24u + min(tm.texIdx, 47u);
+            uint texSlot = 48u + min(tm.texIdx, 47u);
             vec2 texSz = max(vec2(textureSize(u_tex[nonuniformEXT(texSlot)], 0)), vec2(1.0));
             vec2 validPx = (tm.uvTexIdx > 0u && tm.vTexIdx > 0u) ? vec2(float(tm.uvTexIdx), float(tm.vTexIdx)) : texSz;
             vec2 norm = clamp((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, vec2(1e-4)), 0.0, 1.0);

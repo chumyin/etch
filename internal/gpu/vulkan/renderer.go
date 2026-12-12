@@ -27,10 +27,6 @@ type (
 		sem vkSemaphore
 		val uint64
 	}
-	retiredPSORec struct {
-		pso       vkPipeline
-		retireVal uint64
-	}
 	dsBank struct {
 		sets []vkDescriptorSet
 		used int
@@ -84,7 +80,8 @@ type (
 		scale                                                                                      float32
 		lastCPUEncodeUS                                                                            float64
 		lastPresentNS                                                                              int64
-		timelineVal, exportVal, frameSeq                                                           atomic.Uint64
+		timelineVal, exportVal, frameSeq, lastSubmittedFence, renderGen                            atomic.Uint64
+		destroyed                                                                                  atomic.Bool
 		sceneUpload                                                                                gpu.SceneUploadTracker
 		swap                                                                                       vkSwapchainState
 		acquirer                                                                                   swapchainAcquirer
@@ -117,7 +114,6 @@ type (
 		activeDirtyBuf                                                                             []geom.RectF
 		dirtyPxRects                                                                               []image.Rectangle
 		waitSems                                                                                   []waitSemRec
-		retiredPSOs                                                                                []retiredPSORec
 		spansHost                                                                                  []spanDescGPU
 		chunksHost                                                                                 []spanChunkGPU
 		clearRects                                                                                 []vkClearRect
@@ -166,8 +162,10 @@ func newRenderer(dev *Device, host driver.RenderHost, offscreen bool, w, h int, 
 		cf = vkFormatR8G8B8A8Unorm
 	}
 	r := &Renderer{dev: dev, host: host, isOffscreen: offscreen, colorFmt: cf, width: w, height: h, scale: scale, needFullFrame: true, residency: gpu.ResidencyActive, store: newUploadStore(dev), exportRTs: make(map[uint16]*exportRT, 4)}
+	dev.psoRetirer.Register(r)
 	if !offscreen {
 		if r.swap.surface, err = createPlatformSurface(dev, host.Native()); err != nil {
+			r.Destroy()
 			return nil, err
 		}
 		r.acquirer = swapchainAcquirer{dev: dev}
@@ -237,25 +235,36 @@ func (r *Renderer) retireTex(ts ...vkTex) {
 	}
 }
 
-func (r *Renderer) retirePipeline(p vkPipeline) {
-	if r != nil && p != 0 {
-		r.retiredPSOs = append(r.retiredPSOs, retiredPSORec{pso: p, retireVal: r.nextRetireVal()})
-	}
-}
-
-func (r *Renderer) drainRetiredPSOs(completedVal uint64, all bool) {
-	if r == nil || r.dev == nil || len(r.retiredPSOs) == 0 {
-		return
-	}
-	kept := r.retiredPSOs[:0]
-	for _, entry := range r.retiredPSOs {
-		if all || entry.retireVal <= completedVal {
-			r.dev.destroyHandles(r.dev.dp.destroyPipeline, entry.pso)
-		} else {
-			kept = append(kept, entry)
+func (r *Renderer) retireTexPool(pool *[]*vkTex) {
+	for _, t := range *pool {
+		if t != nil && t.img != 0 {
+			r.retireTex(*t)
 		}
 	}
-	r.retiredPSOs = kept
+	*pool = (*pool)[:0]
+}
+func (r *Renderer) destroyTexPool(pool *[]*vkTex) {
+	for _, t := range *pool {
+		if t != nil {
+			r.dev.destroyTexture(t)
+		}
+	}
+	*pool = (*pool)[:0]
+}
+func (r *Renderer) setRenderBusy(busy bool) {
+	if r != nil && (r.renderGen.Load()&1 == 1) != busy {
+		r.renderGen.Add(1)
+	}
+}
+func (r *Renderer) completeLastTexReg() {
+	if r.lastTexReg != nil {
+		if f := r.lastSubmittedFence.Load(); f > 0 {
+			r.lastTexReg.CompleteFence(f)
+		}
+	}
+}
+func (r *Renderer) FrameFenceState() (uint64, uint64, uint64, bool) {
+	return r.renderGen.Load(), r.lastSubmittedFence.Load(), r.completedTimeline(r.timelineSem), !r.destroyed.Load()
 }
 
 func (r *Renderer) allocDSChunk(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptorSetLayout, count int, sampledPerSet, storagePerSet, samplerPerSet uint32) (vkDescriptorSet, error) {
@@ -270,21 +279,10 @@ func (r *Renderer) allocDSChunkEx(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptor
 	}
 	var sizes [4]vkDescriptorPoolSize
 	nSizes := 0
-	if sampledPerSet > 0 {
-		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeSampledImage, sampledPerSet * uint32(count)}
-		nSizes++
-	}
-	if storagePerSet > 0 {
-		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeStorageImage, storagePerSet * uint32(count)}
-		nSizes++
-	}
-	if samplerPerSet > 0 {
-		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeSampler, samplerPerSet * uint32(count)}
-		nSizes++
-	}
-	if inputAttPerSet > 0 {
-		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeInputAttachment, inputAttPerSet * uint32(count)}
-		nSizes++
+	for _, e := range [4]struct{ t, n uint32 }{{vkDescriptorTypeSampledImage, sampledPerSet}, {vkDescriptorTypeStorageImage, storagePerSet}, {vkDescriptorTypeSampler, samplerPerSet}, {vkDescriptorTypeInputAttachment, inputAttPerSet}} {
+		if e.n > 0 {
+			sizes[nSizes], nSizes = vkDescriptorPoolSize{e.t, e.n * uint32(count)}, nSizes+1
+		}
 	}
 	pf := uint32(bool2Int(r.dev.hasBindless && dsl == r.dev.dslSceneTex)) * vkDescriptorPoolCreateUpdateAfterBindBit
 	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, uint32(count)), uint64(nSizes), uint64(uintptr(unsafe.Pointer(&sizes[0])))}
@@ -434,7 +432,9 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	if err := r.swap.initOrRebuild(r.dev, w, h, opaque, paced, r.timelineVal.Load()); err != nil {
 		return err
 	}
-	r.colorFmt, r.width, r.height = r.swap.format, int(r.swap.width), int(r.swap.height)
+	if r.swap.swapchain != 0 {
+		r.colorFmt, r.width, r.height = r.swap.format, int(r.swap.width), int(r.swap.height)
+	}
 	return nil
 }
 
@@ -455,18 +455,8 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.tbdrTex[i] = vkTex{}
 	}
 	r.tbdrPrivate = false
-	for _, t := range r.blurPool {
-		if t != nil && t.img != 0 {
-			r.retireTex(*t)
-		}
-	}
-	r.blurPool = r.blurPool[:0]
-	for _, t := range r.perGroupPool {
-		if t != nil && t.img != 0 {
-			r.retireTex(*t)
-		}
-	}
-	r.perGroupPool = r.perGroupPool[:0]
+	r.retireTexPool(&r.blurPool)
+	r.retireTexPool(&r.perGroupPool)
 	if !r.isOffscreen {
 		return r.rebuildSwapchain(uint32(width), uint32(height))
 	}
@@ -495,11 +485,10 @@ func (r *Renderer) ResetSession() {
 	if r == nil {
 		return
 	}
+	r.abortFrame()
 	r.waitAllInFlight()
-	r.needFullFrame = true
-	r.firstSent = false
-	r.offscreenRendered = false
-	r.lastTexReg = nil
+	r.completeLastTexReg()
+	r.needFullFrame, r.firstSent, r.offscreenRendered, r.lastTexReg = true, false, false, nil
 	clear(r.swap.lastFrames)
 	r.sceneUpload.Reset()
 	for i := range r.slots {
@@ -521,18 +510,8 @@ func (r *Renderer) ResetSession() {
 		r.dev.destroyTexture(&r.tbdrTex[i])
 	}
 	r.tbdrPrivate = false
-	for _, t := range r.blurPool {
-		if t != nil {
-			r.dev.destroyTexture(t)
-		}
-	}
-	r.blurPool = r.blurPool[:0]
-	for _, t := range r.perGroupPool {
-		if t != nil {
-			r.dev.destroyTexture(t)
-		}
-	}
-	r.perGroupPool = r.perGroupPool[:0]
+	r.destroyTexPool(&r.blurPool)
+	r.destroyTexPool(&r.perGroupPool)
 	if r.store != nil {
 		for k := range r.store.atlasPages {
 			for p := range r.store.atlasPages[k] {
@@ -540,20 +519,15 @@ func (r *Renderer) ResetSession() {
 			}
 		}
 		for _, img := range r.store.images {
-			t := img
-			r.dev.destroyTexture(&t)
+			r.dev.destroyTexture(&img)
+		}
+		for _, ext := range r.store.extImages {
+			r.store.destroyTexs(&ext.tex, &ext.texUV, &ext.texV)
 		}
 		clear(r.store.images)
-		for _, ext := range r.store.extImages {
-			e := ext
-			r.dev.destroyTexture(&e.tex)
-			r.dev.destroyTexture(&e.texUV)
-			r.dev.destroyTexture(&e.texV)
-		}
 		clear(r.store.extImages)
 		r.store.drainRetired(0, true)
-		r.store.lastImgEvict = 0
-		r.store.lastExtEvict = 0
+		r.store.lastImgEvict, r.store.lastExtEvict = 0, 0
 	}
 }
 
@@ -561,14 +535,17 @@ func (r *Renderer) Destroy() {
 	if r == nil {
 		return
 	}
+	r.abortFrame()
 	if !r.isOffscreen {
 		r.acquirer.stop()
 	}
 	r.waitAllInFlight()
-	if r.lastTexReg != nil {
-		r.lastTexReg.CompleteFence(^uint64(0))
+	r.completeLastTexReg()
+	r.lastTexReg = nil
+	r.destroyed.Store(true)
+	if r.dev != nil {
+		r.dev.psoRetirer.Unregister(r, r.dev.destroyPipeline)
 	}
-	r.drainRetiredPSOs(0, true)
 	r.swap.destroyAll(r.dev)
 	r.dev.destroyHandles(r.dev.dp.destroySemaphore, r.acqSems...)
 	r.acqSems = nil
@@ -578,18 +555,9 @@ func (r *Renderer) Destroy() {
 	for i := range r.tbdrTex {
 		r.dev.destroyTexture(&r.tbdrTex[i])
 	}
-	for _, t := range r.perGroupPool {
-		if t != nil {
-			r.dev.destroyTexture(t)
-		}
-	}
-	r.perGroupPool = nil
-	for _, t := range r.blurPool {
-		if t != nil {
-			r.dev.destroyTexture(t)
-		}
-	}
-	r.blurPool = nil
+	r.destroyTexPool(&r.perGroupPool)
+	r.destroyTexPool(&r.blurPool)
+	r.perGroupPool, r.blurPool = nil, nil
 	for _, e := range r.exportRTs {
 		r.dev.destroyTexture(&e.tex)
 	}

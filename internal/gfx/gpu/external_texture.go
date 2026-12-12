@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"math"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -65,12 +66,13 @@ type regWatch struct {
 }
 
 type regSlot struct {
-	id          uint16
-	gen         uint32
-	hasCur      bool
-	retireFence uint64
-	desc        ExternalTextureDesc
-	watchers    []regWatch
+	id              uint16
+	gen             uint32
+	hasCur          bool
+	retireFence     uint64
+	boundSinceFence atomic.Bool
+	desc            ExternalTextureDesc
+	watchers        []regWatch
 }
 
 type retiredTexEntry struct {
@@ -87,6 +89,7 @@ type TextureRegistry struct {
 	mu             sync.RWMutex
 	frame          atomic.Uint64
 	completedFence atomic.Uint64
+	activeMaxFence uint64
 	writeEpoch     atomic.Uint64
 	evictEpoch     atomic.Uint64
 	nextID         uint16
@@ -134,19 +137,22 @@ func (r *TextureRegistry) Alloc() TextureHandle {
 		return TextureHandle{}
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.closed {
-		r.mu.Unlock()
 		return TextureHandle{}
 	}
 	id, ok := r.allocIDLocked()
 	if !ok {
-		r.mu.Unlock()
 		return TextureHandle{}
 	}
-	sl := &regSlot{id: id, gen: 1}
-	r.slots[id] = sl
-	r.mu.Unlock()
+	r.slots[id] = &regSlot{id: id, gen: 1}
 	return TextureHandle{ID: id, Gen: 1}
+}
+
+func releaseDesc(desc ExternalTextureDesc) {
+	if desc.OnRelease != nil {
+		desc.OnRelease()
+	}
 }
 
 // Register allocates a new ExternalTexture slot and populates its initial descriptor.
@@ -155,28 +161,16 @@ func (r *TextureRegistry) Register(desc ExternalTextureDesc) (TextureHandle, boo
 		return TextureHandle{}, false
 	}
 	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
-		return TextureHandle{}, false
+	id, ok := uint16(0), false
+	if !r.closed {
+		id, ok = r.allocIDLocked()
 	}
-	id, ok := r.allocIDLocked()
 	if !ok {
 		r.mu.Unlock()
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
+		releaseDesc(desc)
 		return TextureHandle{}, false
 	}
-	sl := &regSlot{
-		id:     id,
-		gen:    1,
-		hasCur: true,
-		desc:   desc,
-	}
-	r.slots[id] = sl
+	r.slots[id] = &regSlot{id: id, gen: 1, hasCur: true, desc: desc}
 	r.writeEpoch.Add(1)
 	r.mu.Unlock()
 	return TextureHandle{ID: id, Gen: 1}, true
@@ -187,40 +181,26 @@ func (r *TextureRegistry) Register(desc ExternalTextureDesc) (TextureHandle, boo
 // and notifying watchers outside locks.
 func (r *TextureRegistry) Update(h TextureHandle, desc ExternalTextureDesc) (TextureHandle, bool) {
 	if r == nil || h.ID == 0 {
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
+		releaseDesc(desc)
 		return TextureHandle{}, false
 	}
 	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
-		return TextureHandle{}, false
-	}
 	sl := r.slots[h.ID]
-	if sl == nil || sl.gen != h.Gen {
+	if r.closed || sl == nil || sl.gen != h.Gen {
 		r.mu.Unlock()
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
+		releaseDesc(desc)
 		return TextureHandle{}, false
 	}
 	r.retireSlotLocked(sl)
 	sl.retireFence = 0
-	sl.gen++
-	if sl.gen == 0 {
+	if sl.gen++; sl.gen == 0 {
 		sl.gen = 1
 	}
-	sl.desc = desc
-	sl.hasCur = true
+	sl.desc, sl.hasCur = desc, true
 	out := TextureHandle{ID: sl.id, Gen: sl.gen}
 	r.writeEpoch.Add(1)
 	cbs := r.snapshotWatchersLocked(sl)
 	r.mu.Unlock()
-
 	for _, fn := range cbs {
 		fn()
 	}
@@ -238,24 +218,27 @@ func (r *TextureRegistry) Get(id uint16) (TextureEntry, bool) {
 		r.mu.RUnlock()
 		return TextureEntry{}, false
 	}
-	entry := TextureEntry{
-		ID:     sl.id,
-		Gen:    sl.gen,
-		HasCur: sl.hasCur,
-		Desc:   sl.desc,
+	if sl.hasCur {
+		sl.boundSinceFence.Store(true)
 	}
+	entry := TextureEntry{ID: sl.id, Gen: sl.gen, HasCur: sl.hasCur, Desc: sl.desc}
 	r.mu.RUnlock()
 	return entry, true
 }
 
 // Delete retires and removes texture slot id from the registry.
-func (r *TextureRegistry) Delete(id uint16) bool {
+func (r *TextureRegistry) Delete(id uint16) bool { return r.deleteSlot(id, 0, false) }
+
+// DeleteHandle deletes h only if h is non-zero and matches the slot's current generation.
+func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool { return r.deleteSlot(h.ID, h.Gen, true) }
+
+func (r *TextureRegistry) deleteSlot(id uint16, gen uint32, checkGen bool) bool {
 	if r == nil || id == 0 {
 		return false
 	}
 	r.mu.Lock()
 	sl := r.slots[id]
-	if sl == nil {
+	if sl == nil || (checkGen && sl.gen != gen) {
 		r.mu.Unlock()
 		return false
 	}
@@ -264,30 +247,6 @@ func (r *TextureRegistry) Delete(id uint16) bool {
 	r.evictEpoch.Add(1)
 	cbs := r.snapshotWatchersLocked(sl)
 	r.mu.Unlock()
-
-	for _, fn := range cbs {
-		fn()
-	}
-	return true
-}
-
-// DeleteHandle deletes h only if h is non-zero and matches the slot's current generation.
-func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool {
-	if r == nil || h.ID == 0 {
-		return false
-	}
-	r.mu.Lock()
-	sl := r.slots[h.ID]
-	if sl == nil || sl.gen != h.Gen {
-		r.mu.Unlock()
-		return false
-	}
-	r.retireSlotLocked(sl)
-	delete(r.slots, h.ID)
-	r.evictEpoch.Add(1)
-	cbs := r.snapshotWatchersLocked(sl)
-	r.mu.Unlock()
-
 	for _, fn := range cbs {
 		fn()
 	}
@@ -295,20 +254,33 @@ func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool {
 }
 
 func (r *TextureRegistry) retireSlotLocked(sl *regSlot) {
-	if sl.hasCur && sl.desc.OnRelease != nil {
-		r.retired = append(r.retired, retiredTexEntry{id: sl.id, onRelease: sl.desc.OnRelease, retireFrame: r.frame.Load() + inFlightRetireFrames, retireFence: sl.retireFence})
+	if !sl.hasCur || sl.desc.OnRelease == nil {
+		return
 	}
+	rf := sl.retireFence
+	pendingBind := sl.boundSinceFence.Swap(false)
+	if rf > 0 || r.activeMaxFence > 0 {
+		rf = max(rf, r.activeMaxFence)
+		if pendingBind {
+			if base := max(rf, r.completedFence.Load()); base < math.MaxUint64-1 {
+				rf = base + 1
+			}
+		}
+	}
+	r.retired = append(r.retired, retiredTexEntry{id: sl.id, onRelease: sl.desc.OnRelease, retireFrame: r.frame.Load() + inFlightRetireFrames, retireFence: rf})
 }
 
 // RetireOnFence binds a GPU submission fence to pending retired entries for id
 // and id's active slot so OnRelease waits until CompleteFence reaches fence.
 func (r *TextureRegistry) RetireOnFence(id uint16, fence uint64) {
-	if r == nil || id == 0 || fence == 0 {
+	if r == nil || id == 0 || fence == 0 || fence == math.MaxUint64 {
 		return
 	}
 	r.mu.Lock()
+	r.activeMaxFence = max(r.activeMaxFence, fence)
 	if sl := r.slots[id]; sl != nil {
 		sl.retireFence = max(sl.retireFence, fence)
+		sl.boundSinceFence.Store(false)
 	}
 	for i := range r.retired {
 		if r.retired[i].id == id {
@@ -319,6 +291,7 @@ func (r *TextureRegistry) RetireOnFence(id uint16, fence uint64) {
 }
 
 // CompleteFence advances the completed GPU fence and invokes ready OnRelease hooks.
+// Guarded against math.MaxUint64 poisoning on a shared TextureRegistry.
 func (r *TextureRegistry) CompleteFence(completedFence uint64) {
 	r.advanceAndDrain(false, completedFence)
 }
@@ -334,6 +307,12 @@ func (r *TextureRegistry) advanceAndDrain(incFrame bool, completedFence uint64) 
 	f := r.frame.Load()
 	if incFrame {
 		f = r.frame.Add(1)
+	} else if completedFence == math.MaxUint64 {
+		// Never latch math.MaxUint64 into completedFence; if no live slots remain
+		// on the registry, safely advance up to activeMaxFence only.
+		if len(r.slots) == 0 && r.activeMaxFence > r.completedFence.Load() && r.activeMaxFence < math.MaxUint64 {
+			r.completedFence.Store(r.activeMaxFence)
+		}
 	} else if completedFence > r.completedFence.Load() {
 		r.completedFence.Store(completedFence)
 	}
@@ -376,14 +355,12 @@ func (r *TextureRegistry) FlushRetired() {
 		r.retired = r.retired[:0]
 	}
 	r.mu.Unlock()
-
 	for _, fn := range ready {
 		fn()
 	}
 }
 
-// Close deletes all active texture slots and immediately invokes all pending
-// OnRelease callbacks.
+// Close deletes all active texture slots and immediately invokes all pending OnRelease callbacks.
 func (r *TextureRegistry) Close() {
 	if r == nil {
 		return
@@ -406,7 +383,6 @@ func (r *TextureRegistry) Close() {
 	r.retired = nil
 	r.evictEpoch.Add(1)
 	r.mu.Unlock()
-
 	for _, fn := range ready {
 		fn()
 	}
@@ -430,16 +406,12 @@ func (r *TextureRegistry) Frame() uint64 {
 	}
 	return r.frame.Load()
 }
-
-// WriteEpoch returns the monotonically increasing write mutation counter.
 func (r *TextureRegistry) WriteEpoch() uint64 {
 	if r == nil {
 		return 0
 	}
 	return r.writeEpoch.Load()
 }
-
-// EvictEpoch returns the monotonically increasing slot deletion counter.
 func (r *TextureRegistry) EvictEpoch() uint64 {
 	if r == nil {
 		return 0
@@ -465,17 +437,13 @@ func (r *TextureRegistry) ForEach(fn func(TextureEntry) bool) {
 // PutSnapshot inserts or updates exact slot id for cross-process / replay mirroring.
 func (r *TextureRegistry) PutSnapshot(id uint16, desc ExternalTextureDesc) bool {
 	if r == nil || id == 0 {
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
+		releaseDesc(desc)
 		return false
 	}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
-		if desc.OnRelease != nil {
-			desc.OnRelease()
-		}
+		releaseDesc(desc)
 		return false
 	}
 	sl := r.slots[id]
@@ -485,19 +453,15 @@ func (r *TextureRegistry) PutSnapshot(id uint16, desc ExternalTextureDesc) bool 
 	} else {
 		r.retireSlotLocked(sl)
 		sl.retireFence = 0
-		sl.gen++
-		if sl.gen == 0 {
+		if sl.gen++; sl.gen == 0 {
 			sl.gen = 1
 		}
 	}
-	sl.desc = desc
-	sl.hasCur = true
+	sl.desc, sl.hasCur = desc, true
 	if id >= r.nextID {
-		next := id + 1
-		if next == 0 {
-			next = 1
+		if r.nextID = id + 1; r.nextID == 0 {
+			r.nextID = 1
 		}
-		r.nextID = next
 	}
 	r.writeEpoch.Add(1)
 	cbs := r.snapshotWatchersLocked(sl)
@@ -506,6 +470,13 @@ func (r *TextureRegistry) PutSnapshot(id uint16, desc ExternalTextureDesc) bool 
 		fn()
 	}
 	return true
+}
+
+func cloneBytes(b []byte) []byte {
+	if len(b) == 0 {
+		return nil
+	}
+	return append([]byte(nil), b...)
 }
 
 // CloneCPU returns an independent CPU-safe TextureRegistry snapshot containing copies
@@ -524,21 +495,8 @@ func (r *TextureRegistry) CloneCPU() *TextureRegistry {
 		}
 		d := sl.desc
 		d.OnRelease = nil
-		if len(d.CPUPixels) > 0 {
-			d.CPUPixels = append([]byte(nil), d.CPUPixels...)
-		}
-		if len(d.CPUChroma) > 0 {
-			d.CPUChroma = append([]byte(nil), d.CPUChroma...)
-		}
-		if len(d.CPUChromaV) > 0 {
-			d.CPUChromaV = append([]byte(nil), d.CPUChromaV...)
-		}
-		out.slots[id] = &regSlot{
-			id:     sl.id,
-			gen:    sl.gen,
-			hasCur: true,
-			desc:   d,
-		}
+		d.CPUPixels, d.CPUChroma, d.CPUChromaV = cloneBytes(d.CPUPixels), cloneBytes(d.CPUChroma), cloneBytes(d.CPUChromaV)
+		out.slots[id] = &regSlot{id: sl.id, gen: sl.gen, hasCur: true, desc: d}
 	}
 	return out
 }
@@ -568,8 +526,7 @@ func (r *TextureRegistry) Watch(id uint16, fn func()) func() {
 				for i := range s.watchers {
 					if s.watchers[i].id == wid {
 						last := len(s.watchers) - 1
-						s.watchers[i] = s.watchers[last]
-						s.watchers[last] = regWatch{}
+						s.watchers[i], s.watchers[last] = s.watchers[last], regWatch{}
 						s.watchers = s.watchers[:last]
 						break
 					}
@@ -585,9 +542,9 @@ func (r *TextureRegistry) snapshotWatchersLocked(sl *regSlot) []func() {
 		return nil
 	}
 	out := make([]func(), 0, len(sl.watchers))
-	for i := range sl.watchers {
-		if sl.watchers[i].fn != nil {
-			out = append(out, sl.watchers[i].fn)
+	for _, w := range sl.watchers {
+		if w.fn != nil {
+			out = append(out, w.fn)
 		}
 	}
 	return out
@@ -634,20 +591,12 @@ func (r *TextureRegistry) Snapshot() TextureRegistrySnapshot {
 		wc := len(sl.watchers)
 		totalWatchers += wc
 		info := TextureInfo{
-			ID:           sl.id,
-			Gen:          sl.gen,
-			HasCur:       sl.hasCur,
-			Kind:         sl.desc.Kind.String(),
-			Width:        sl.desc.Width,
-			Height:       sl.desc.Height,
-			Format:       sl.desc.Format.String(),
-			WatcherCount: wc,
-			HasSyncFence: sl.desc.SyncFence != 0,
-			KeyedMutex:   sl.desc.HasKeyedMutex,
+			ID: sl.id, Gen: sl.gen, HasCur: sl.hasCur, Kind: sl.desc.Kind.String(),
+			Width: sl.desc.Width, Height: sl.desc.Height, Format: sl.desc.Format.String(),
+			WatcherCount: wc, HasSyncFence: sl.desc.SyncFence != 0, KeyedMutex: sl.desc.HasKeyedMutex,
 		}
 		if sl.desc.Format.IsYCbCr() {
-			info.ColorSpace = sl.desc.ColorSpace.String()
-			info.Range = sl.desc.Range.String()
+			info.ColorSpace, info.Range = sl.desc.ColorSpace.String(), sl.desc.Range.String()
 		}
 		if sl.desc.BackendHint != 0 || sl.desc.Kind == ExternalHandleSoftwareBuffer {
 			info.BackendHint = sl.desc.BackendHint.String()
@@ -656,17 +605,10 @@ func (r *TextureRegistry) Snapshot() TextureRegistrySnapshot {
 	}
 	retiredPending := len(r.retired)
 	r.mu.RUnlock()
-
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].ID < entries[j].ID
-	})
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	return TextureRegistrySnapshot{
-		Frame:          r.frame.Load(),
-		CompletedFence: r.completedFence.Load(),
-		WriteEpoch:     r.writeEpoch.Load(),
-		EvictEpoch:     r.evictEpoch.Load(),
-		RetiredPending: retiredPending,
-		TotalWatchers:  totalWatchers,
-		Entries:        entries,
+		Frame: r.frame.Load(), CompletedFence: r.completedFence.Load(),
+		WriteEpoch: r.writeEpoch.Load(), EvictEpoch: r.evictEpoch.Load(),
+		RetiredPending: retiredPending, TotalWatchers: totalWatchers, Entries: entries,
 	}
 }

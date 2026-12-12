@@ -14,49 +14,37 @@ func (s *Surface) HostSurface() any {
 	}
 	return nil
 }
-
 func (s *Surface) StartWindowDrag() bool {
-	c := s.connPtr.Load()
-	if c == nil || c.StartDrag == nil {
-		return false
+	if c := s.connPtr.Load(); c != nil && c.StartDrag != nil {
+		c.StartDrag()
+		return true
 	}
-	c.StartDrag()
-	return true
+	return false
 }
-
 func (s *Surface) TitleBarDoubleClick() bool {
-	c := s.connPtr.Load()
-	if c == nil || c.TitleBarDoubleClicked == nil {
-		return false
+	if c := s.connPtr.Load(); c != nil && c.TitleBarDoubleClicked != nil {
+		c.TitleBarDoubleClicked()
+		return true
 	}
-	c.TitleBarDoubleClicked()
-	return true
+	return false
 }
-
+func keepNonNil[T comparable](dst *T, v T) {
+	var zero T
+	if v != zero {
+		*dst = v
+	}
+}
 func (s *Surface) mergeResources(src gpu.Resources) {
-	if src.MaskAtlas != nil {
-		s.res.MaskAtlas = src.MaskAtlas
-	}
-	if src.ShapeAtlas != nil {
-		s.res.ShapeAtlas = src.ShapeAtlas
-	}
-	if src.ColorAtlas != nil {
-		s.res.ColorAtlas = src.ColorAtlas
-	}
-	if src.Images != nil {
-		s.res.Images = src.Images
-	}
-	if src.Textures != nil {
-		s.res.Textures = src.Textures
-	}
-	if src.Materials != nil {
-		s.res.Materials = src.Materials
-	}
+	keepNonNil(&s.res.MaskAtlas, src.MaskAtlas)
+	keepNonNil(&s.res.ShapeAtlas, src.ShapeAtlas)
+	keepNonNil(&s.res.ColorAtlas, src.ColorAtlas)
+	keepNonNil(&s.res.Images, src.Images)
+	keepNonNil(&s.res.Textures, src.Textures)
+	keepNonNil(&s.res.Materials, src.Materials)
 	if src.AtlasLocker != nil {
 		s.res.AtlasLocker = src.AtlasLocker
 	}
 }
-
 func (s *Surface) ResolvedResources() gpu.Resources {
 	if s == nil {
 		return gpu.Resources{}
@@ -65,12 +53,7 @@ func (s *Surface) ResolvedResources() gpu.Resources {
 }
 
 // ResourcesIfInit returns L0 GPU resource registries if already initialized, without eagerly allocating them.
-func (s *Surface) ResourcesIfInit() gpu.Resources {
-	if s == nil {
-		return gpu.Resources{}
-	}
-	return s.res
-}
+func (s *Surface) ResourcesIfInit() gpu.Resources { return s.ResolvedResources() }
 
 // Resources returns the L0 GPU resource registries associated with this Surface.
 func (s *Surface) Resources() gpu.Resources {
@@ -88,7 +71,6 @@ func (s *Surface) Resources() gpu.Resources {
 	}
 	return s.res
 }
-
 func (s *Surface) SetResources(r gpu.Resources) {
 	if s == nil {
 		return
@@ -243,15 +225,15 @@ type Flyout interface {
 
 // FlyoutSpec configures a child OS flyout window opened via Surface.OpenFlyout.
 type FlyoutSpec struct {
-	Parent                          Flyout
-	Anchor                          [4]float64
-	Placement                       string
-	Gap                             int
-	Material, FadeIn                bool
-	Radius                          float64
-	NoFocus, Popover, NoShadow      bool
-	MinWidth, MinHeight             int
-	MaxWidth, MaxHeight             int
+	Parent                     Flyout
+	Anchor                     [4]float64
+	Placement                  string
+	Gap                        int
+	Material, FadeIn           bool
+	Radius                     float64
+	NoFocus, Popover, NoShadow bool
+	MinWidth, MinHeight        int
+	MaxWidth, MaxHeight        int
 }
 
 // OpenFlyout opens a child OS flyout attached to this surface's window (or spec.Parent),
@@ -328,10 +310,10 @@ func (s *Surface) FitWidth() (minW, maxW float64) {
 
 // HasContentSize reports whether the host window tracks content-fit sizing.
 func (s *Surface) HasContentSize() bool {
-	if s == nil {
-		return false
+	c := (*content.Conn)(nil)
+	if s != nil {
+		c = s.connPtr.Load()
 	}
-	c := s.connPtr.Load()
 	return c != nil && c.ContentSize != nil
 }
 
@@ -346,12 +328,11 @@ func (s *Surface) ReportContentSize(w, h float64) {
 
 // Escape forwards an unhandled Escape key press to the host window (closing flyouts/panels).
 func (s *Surface) Escape() bool {
-	if s == nil {
-		return false
-	}
-	if c := s.connPtr.Load(); c != nil && c.Escape != nil {
-		c.Escape()
-		return true
+	if s != nil {
+		if c := s.connPtr.Load(); c != nil && c.Escape != nil {
+			c.Escape()
+			return true
+		}
 	}
 	return false
 }
@@ -380,10 +361,7 @@ func (s *Surface) SetChangedHook(fn func()) {
 
 // SetContentHooks binds L2 content lifecycle callbacks onto L1 Surface without importing internal/*.
 func (s *Surface) SetContentHooks(onAttach func(), onEnv func(input.Env, input.EnvMask), onEvent func(input.SurfaceEvent) input.EventOutcome, onDetach func()) {
-	s.onAttachHook = onAttach
-	s.onEnvHook = onEnv
-	s.onEventHook = onEvent
-	s.onDetachHook = onDetach
+	s.onAttachHook, s.onEnvHook, s.onEventHook, s.onDetachHook = onAttach, onEnv, onEvent, onDetach
 }
 
 // HasConn reports whether this Surface is attached to an OS platform window Conn.
@@ -439,11 +417,15 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	}
 	if s.onDetachHook != nil {
 		conn.Detach = func() {
+			s.stopResidencyTimer()
 			s.DetachDev()
 			s.onDetachHook()
 		}
 	} else {
-		conn.Detach = s.DetachDev
+		conn.Detach = func() {
+			s.stopResidencyTimer()
+			s.DetachDev()
+		}
 	}
 	s.AttachDevControl()
 	if s.onAttachHook != nil {

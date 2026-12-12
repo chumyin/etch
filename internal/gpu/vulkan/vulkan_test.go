@@ -389,7 +389,7 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 	vkPix, swPix, r := renderBothParity(t, 256, 192, 1, sc, res, scene.CullCPU)
 	defer r.Destroy()
 	if me, ok := matReg.Get(matH.ID); ok {
-		if pso, err := r.dev.customPipeline(me, r.colorFmt, true, 1, 0, r.retirePipeline); err != nil || pso == 0 {
+		if pso, err := r.dev.customPipeline(me, r.colorFmt, true, 1, 0); err != nil || pso == 0 {
 			t.Fatalf("customPipeline error=%v pso=%d", err, pso)
 		}
 	}
@@ -1238,6 +1238,299 @@ func TestVulkanGPUCullToCPUDrawListTransitionVVL(t *testing.T) {
 	}
 	if px := pxAt(pix, w, 12, 12); px[1] < 150 {
 		t.Fatalf("expected rendered green rect after CullGPU->CullCPU transition, got %v", px)
+	}
+}
+
+func TestVulkanAtlas16PagesAndGenBumpClear(t *testing.T) {
+	// 1. Verify >= 16 atlas pages (page index 10 > old 8-page cap) bind and render cleanly.
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 16})
+	var fill30 [30 * 30]byte
+	for i := range fill30 {
+		fill30[i] = 240
+	}
+	var page10Slot atlas.Slot
+	for p := range 11 {
+		s, ok := maskAtlas.Alloc(30, 30, uint64(p+1))
+		if !ok {
+			t.Fatalf("Alloc page %d failed", p)
+		}
+		maskAtlas.Put(s, fill30[:], 30)
+		if int(s.Page) == 10 {
+			page10Slot = s
+		}
+	}
+	if int(page10Slot.Page) != 10 {
+		t.Fatalf("expected slot on page 10, got %d", page10Slot.Page)
+	}
+	w, h := 64, 64
+	sc := testScene(w, h, 1)
+	sc.ClearColor = [4]float32{0, 0, 0, 1}
+	sc.Items = []scene.Item{
+		{
+			Kind:    scene.PackItemKind(scene.KindGlyph, 0, uint8(scene.AtlasMask)),
+			XFFlags: scene.PackXFFlags(0, 0),
+			ClipIdx: -1,
+			Geom:    [4]float32{8, 8, 30, 30},
+			Color0:  [4]float32{1, 1, 1, 1},
+			Param:   [4]float32{float32(page10Slot.X) / 32, float32(page10Slot.Y) / 32, 30.0 / 32, 30.0 / 32},
+			Extra0:  float32(page10Slot.Page),
+		},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: float64(w), H: float64(h)}}}
+	addTestBounds(sc)
+	vkPix, swPix, r := renderBothParity(t, w, h, 1, sc, gpu.Resources{MaskAtlas: maskAtlas}, scene.CullCPU)
+	defer r.Destroy()
+	assertRegionParity(t, "atlas_page10", vkPix, swPix, w, 10, 10, 36, 36, 4)
+
+	// 2. Verify gen-bumped page reuse clears stale VRAM texels outside the newly uploaded dirty rect.
+	maskAtlas2 := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	var full62 [62 * 62]byte
+	for i := range full62 {
+		full62[i] = 255
+	}
+	s0, ok := maskAtlas2.Alloc(62, 62, 1)
+	if !ok {
+		t.Fatal("Alloc full62 failed")
+	}
+	maskAtlas2.Put(s0, full62[:], 62)
+
+	scClear := testScene(64, 64, 1)
+	scClear.ClearColor = [4]float32{0, 0, 0, 1}
+	scClear.Items = []scene.Item{
+		{
+			Kind:    scene.PackItemKind(scene.KindGlyph, 0, uint8(scene.AtlasMask)),
+			XFFlags: scene.PackXFFlags(0, 0),
+			ClipIdx: -1,
+			Geom:    [4]float32{0, 0, 64, 64},
+			Color0:  [4]float32{1, 1, 1, 1},
+			Param:   [4]float32{0, 0, 1, 1},
+			Extra0:  0,
+		},
+	}
+	scClear.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: 64, H: 64}}}
+	addTestBounds(scClear)
+
+	r2, err := NewOffscreenRenderer(64, 64, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r2.Destroy()
+	plan := compileTestPlan(r2, scClear, scene.CullCPU, true)
+	if _, err := r2.Render(scClear, plan, gpu.Resources{MaskAtlas: maskAtlas2}); err != nil {
+		t.Fatalf("Render frame 1: %v", err)
+	}
+	if err := r2.Present(); err != nil {
+		t.Fatalf("Present frame 1: %v", err)
+	}
+	// ForceReset page 0 (bumps gen, clears CPU page) and put only a tiny 8x8 rect at top-left.
+	maskAtlas2.ForceReset()
+	var small8 [8 * 8]byte
+	for i := range small8 {
+		small8[i] = 255
+	}
+	sSmall, ok := maskAtlas2.Alloc(8, 8, 2)
+	if !ok {
+		t.Fatal("Alloc small8 failed")
+	}
+	maskAtlas2.Put(sSmall, small8[:], 8)
+	if _, err := r2.Render(scClear, plan, gpu.Resources{MaskAtlas: maskAtlas2}); err != nil {
+		t.Fatalf("Render frame 2: %v", err)
+	}
+	if err := r2.Present(); err != nil {
+		t.Fatalf("Present frame 2: %v", err)
+	}
+	out := make([]byte, 64*64*4)
+	if _, _, _, ok := r2.Readback(out); !ok {
+		t.Fatal("Readback failed")
+	}
+	// Bottom-right (48, 48) is outside the 8x8 dirty rect and MUST be cleared to 0, not stale 255.
+	if px := pxAt(out, 64, 48, 48); px[0] > 2 || px[1] > 2 || px[2] > 2 {
+		t.Fatalf("stale uncleared texel after gen bump at (48,48): got %v, want ~[0,0,0,255]", px)
+	}
+	if r.dev.ValidationErrors() != 0 || r2.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported errors: r=%d r2=%d", r.dev.ValidationErrors(), r2.dev.ValidationErrors())
+	}
+}
+
+func TestVulkanSharedTextureRegistryFenceAndMultiWindowCustomPSO(t *testing.T) {
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+
+	// Register a texture that is retired at a high fence (e.g. owned by another window).
+	var pix [4 * 4 * 4]byte
+	for i := range pix {
+		pix[i] = 0xAA
+	}
+	releasedHigh := false
+	hHigh, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 4, Height: 4, Format: gpu.TexFormatRGBA8Premul,
+		CPUPixels: pix[:], CPUStride: 16,
+		OnRelease: func() { releasedHigh = true },
+	})
+	if !ok {
+		t.Fatal("Register hHigh failed")
+	}
+	texReg.RetireOnFence(hHigh.ID, 999)
+	texReg.Delete(hHigh.ID)
+
+	r1, err := NewOffscreenRenderer(32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer r1: %v", err)
+	}
+	defer r1.Destroy()
+	r2, err := NewOffscreenRenderer(32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer r2: %v", err)
+	}
+
+	matReg := gpu.NewMaterialRegistry()
+	defer matReg.Close()
+	m1Desc := gpu.MaterialDesc{Name: "mw_custom", PortableSource: `return vec4(1.0, 0.0, 0.0, 1.0);`}
+	m1Desc.SPIRV = compileTestCustomSPIRV(t, m1Desc)
+	matH, ok := matReg.Register(m1Desc)
+	if !ok {
+		t.Fatal("matReg.Register failed")
+	}
+	hExt, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 4, Height: 4, Format: gpu.TexFormatRGBA8Premul,
+		CPUPixels: pix[:], CPUStride: 16,
+	})
+	if !ok {
+		t.Fatal("Register hExt failed")
+	}
+
+	sc := testScene(32, 32, 1)
+	sc.CustomBindings = []scene.CustomTexBinding{{}, {Tex: [4]uint16{hExt.ID}}}
+	sc.Items = []scene.Item{
+		{Kind: scene.PackItemKind(scene.KindCustom, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{0, 0, 32, 32}, Color0: [4]float32{1, 1, 1, 1}},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: 32, H: 32}}}
+	addTestBounds(sc)
+	sc.Bounds[0].PSOBucket = scene.PackCustomRef(matH.ID, 1)
+	res := gpu.Resources{Textures: texReg, Materials: matReg}
+
+	// Render r2 with mat v1, leaving r2 mid-frame (before Present) while r1 updates mat to v2!
+	plan2 := compileTestPlan(r2, sc, scene.CullCPU, true)
+	if _, err := r2.Render(sc, plan2, res); err != nil {
+		t.Fatalf("r2.Render v1: %v", err)
+	}
+
+	m2Desc := gpu.MaterialDesc{Name: "mw_custom", PortableSource: `return vec4(0.0, 1.0, 0.0, 1.0);`}
+	m2Desc.SPIRV = compileTestCustomSPIRV(t, m2Desc)
+	if _, ok := matReg.Update(matH, m2Desc); !ok {
+		t.Fatal("matReg.Update v2 failed")
+	}
+
+	plan1 := compileTestPlan(r1, sc, scene.CullCPU, true)
+	if _, err := r1.Render(sc, plan1, res); err != nil {
+		t.Fatalf("r1.Render v2: %v", err)
+	}
+	if err := r1.Present(); err != nil {
+		t.Fatalf("r1.Present v2: %v", err)
+	}
+	r1.waitAllInFlight()
+	r1.dev.psoRetirer.Drain(false, r1.dev.destroyPipeline)
+
+	// r2 has not yet presented its v1 frame; presenting and reading back r2 MUST still render v1 (red) without UAF/VVL error,
+	// while r1 renders v2 (green)!
+	buf1 := make([]byte, 32*32*4)
+	if _, _, _, ok := r1.Readback(buf1); !ok {
+		t.Fatal("r1 Readback failed")
+	}
+	if px := pxAt(buf1, 32, 16, 16); px[1] < 240 || px[0] > 10 {
+		t.Fatalf("r1 expected green v2 custom shader, got %v", px)
+	}
+	if err := r2.Present(); err != nil {
+		t.Fatalf("r2.Present v1: %v", err)
+	}
+	buf2 := make([]byte, 32*32*4)
+	if _, _, _, ok := r2.Readback(buf2); !ok {
+		t.Fatal("r2 Readback failed")
+	}
+	if px := pxAt(buf2, 32, 16, 16); px[0] < 240 || px[1] > 10 {
+		t.Fatalf("r2 expected red v1 custom shader, got %v", px)
+	}
+	r2.Destroy()
+
+	// Destroying r2 must NOT poison TextureRegistry with CompleteFence(^uint64(0))!
+	if releasedHigh {
+		t.Fatal("r2.Destroy() prematurely released hHigh (fence 999) on shared TextureRegistry")
+	}
+	r1.dev.psoRetirer.Drain(false, r1.dev.destroyPipeline)
+	if r1.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported %d errors", r1.dev.ValidationErrors())
+	}
+}
+
+func TestVulkanMinimizedSwapchainExtentAndYCbCrOverflow(t *testing.T) {
+	if _, ok := resolveSwapchainExtent(vkSurfaceCapabilitiesKHR{MaxImageExtent: vkExtent2D{0, 0}}, 800, 600); ok {
+		t.Fatal("expected ok=false for MaxImageExtent {0,0}")
+	}
+	if _, ok := resolveSwapchainExtent(vkSurfaceCapabilitiesKHR{CurrentExtent: vkExtent2D{0, 0}, MaxImageExtent: vkExtent2D{1920, 1080}}, 800, 600); ok {
+		t.Fatal("expected ok=false for CurrentExtent {0,0}")
+	}
+	ext, ok := resolveSwapchainExtent(vkSurfaceCapabilitiesKHR{
+		CurrentExtent:  vkExtent2D{^uint32(0), ^uint32(0)},
+		MinImageExtent: vkExtent2D{1, 1},
+		MaxImageExtent: vkExtent2D{1920, 1080},
+	}, 800, 600)
+	if !ok || ext.Width != 800 || ext.Height != 600 {
+		t.Fatalf("unexpected extent: ok=%v ext=%+v", ok, ext)
+	}
+
+	// Verify NV12/I420 cannot partially bind and wrap/alias chroma to slot 0 when nextTexIdx == maxBoundTextures-1.
+	r, err := NewOffscreenRenderer(32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+	var yPlane [16 * 16]byte
+	var uvPlane [8 * 8 * 2]byte
+	hNV12, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 16, Height: 16, Format: gpu.TexFormatNV12,
+		CPUPixels: yPlane[:], CPUStride: 16, CPUChroma: uvPlane[:], CPUChromaStride: 16,
+	})
+	if !ok {
+		t.Fatal("Register NV12 failed")
+	}
+
+	// Fill 47 single-plane images + 1 NV12 (needs 2 slots -> would exceed 48).
+	imgCache := gpu.NewImageCache(4 << 20)
+	var px4 [4 * 4 * 4]byte
+	sc := testScene(32, 32, 1)
+	for range maxBoundTextures - 1 {
+		ih, ok := imgCache.AllocHandle(4, 4, 16, gpu.FormatRGBA8Premul, px4[:])
+		if !ok {
+			t.Fatal("AllocHandle failed")
+		}
+		sc.Items = append(sc.Items, scene.Item{
+			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(ih.ID), 0), XFFlags: scene.PackXFFlags(0, 0),
+			ClipIdx: -1, Geom: [4]float32{0, 0, 4, 4}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
+		})
+	}
+	sc.Items = append(sc.Items, scene.Item{
+		Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hNV12.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+		ClipIdx: -1, Geom: [4]float32{0, 0, 16, 16}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
+	})
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: uint32(len(sc.Items)), LayerOpIdx: -1, Bounds: geom.RectF{W: 32, H: 32}}}
+	addTestBounds(sc)
+	plan := compileTestPlan(r, sc, scene.CullCPU, true)
+	if _, err := r.Render(sc, plan, gpu.Resources{Images: imgCache, Textures: texReg}); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present: %v", err)
+	}
+	if r.nextTexIdx != maxBoundTextures-1 {
+		t.Fatalf("expected NV12 skipped at slot %d without consuming partial slot, got nextTexIdx=%d", maxBoundTextures-1, r.nextTexIdx)
+	}
+	for i := 8; i < r.nextMetaIdx; i++ {
+		if r.texMetasHost[i].Flags&(1<<2|1<<6) != 0 && r.texMetasHost[i].UVTexIdx == 0 {
+			t.Fatalf("NV12/I420 meta[%d] aliased chroma to slot 0: %+v", i, r.texMetasHost[i])
+		}
 	}
 }
 

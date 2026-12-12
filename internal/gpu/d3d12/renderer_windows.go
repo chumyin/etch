@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -25,10 +26,6 @@ type (
 		fence uintptr
 		val   uint64
 	}
-	retiredPSORec struct {
-		pso      uintptr
-		fenceVal uint64
-	}
 )
 
 // Renderer executes GPUScene + RDGPlan on Direct3D 12 SM 6.6 using c0rt COM calls.
@@ -42,6 +39,10 @@ type Renderer struct {
 
 	swapChain   uintptr
 	waitableObj uintptr
+	waitStopEv  uintptr
+	waitMu      sync.Mutex
+	waitClosed  bool
+	waitWG      sync.WaitGroup
 	dcompDev    uintptr
 	dcompTgt    uintptr
 	dcompVis    uintptr
@@ -76,10 +77,11 @@ type Renderer struct {
 	cpuCull                   scene.CPUDrawListBuilder
 	drawList                  scene.CPUDrawList
 
-	cl, cl4, cl7        uintptr
-	fence, sharedFence  uintptr
-	sharedFenceHandle   uintptr
-	fenceSeq, frameSeq  atomic.Uint64
+	cl, cl4, cl7                                            uintptr
+	fence, sharedFence                                      uintptr
+	sharedFenceHandle                                       uintptr
+	fenceSeq, frameSeq, lastSubmittedFence, renderGen       atomic.Uint64
+	destroyed                                               atomic.Bool
 	pendingExportSigVal uint64
 	slots               [maxInFlight]frameSlot
 	curSlot             int
@@ -97,6 +99,7 @@ type Renderer struct {
 	lastCBV             uint64
 	lastSlotHeapBase    uint32
 	backdropCount       uint32
+	backdropTexs        [8]*gpuTex
 	nextTexIdx          int
 	nextMetaIdx         int
 	boundTexs           [maxBoundTextures]uint32
@@ -108,7 +111,6 @@ type Renderer struct {
 	activeDirtyBuf      []geom.RectF
 	dirtyPxRects        []image.Rectangle
 	waitFences          []waitFenceRec
-	retiredPSOs         []retiredPSORec
 	spansHost           []spanDescGPU
 	chunksHost          []spanChunkGPU
 	dirtyHost           [][4]float32
@@ -188,6 +190,7 @@ func newRendererBase(dev *Device, offscreen, composed bool, pf uint32, w, h int,
 		exportRTs: make(map[uint16]*exportRT, 4),
 		residency: gpu.ResidencyActive,
 	}
+	dev.psoRetirer.Register(r)
 	for i := range r.slots {
 		if err := r.slots[i].init(dev.dev, dev.isUMA); err != nil {
 			r.Destroy()
@@ -250,6 +253,9 @@ func (r *Renderer) initSwapChain(hwnd uintptr, w, h int, composed bool) error {
 	r.swapChain = sc3
 	_ = com2(r.swapChain, slotSwapSetMaxFrameLatency, 2)
 	r.waitableObj = com1(r.swapChain, slotSwapGetFrameLatencyWaitableObj)
+	if r.waitableObj != 0 && procCreateEventW != nil {
+		r.waitStopEv, _, _ = procCreateEventW.Call(0, 1, 0, 0)
+	}
 	r.swapGen++
 	r.acquireSwapBuffers(w, h)
 	return r.ensureDepthBuffer(w, h)
@@ -272,29 +278,38 @@ func (r *Renderer) retireTex(ts ...gpuTex) {
 	}
 }
 
-func (r *Renderer) retirePipeline(pso uintptr) {
-	if r != nil && pso != 0 {
-		fv := r.fenceSeq.Load()
-		if r.hasPendingSubmit {
-			fv++
+func (r *Renderer) retireTexPool(pool *[]*gpuTex) {
+	for _, t := range *pool {
+		if t != nil && t.res != 0 {
+			r.retireTex(*t)
 		}
-		r.retiredPSOs = append(r.retiredPSOs, retiredPSORec{pso: pso, fenceVal: fv})
 	}
+	*pool = (*pool)[:0]
 }
 
-func (r *Renderer) drainRetiredPSOs(completedVal uint64, all bool) {
-	if r == nil || len(r.retiredPSOs) == 0 {
-		return
-	}
-	kept := r.retiredPSOs[:0]
-	for _, entry := range r.retiredPSOs {
-		if all || entry.fenceVal <= completedVal {
-			releaseCOM(entry.pso)
-		} else {
-			kept = append(kept, entry)
+func (r *Renderer) releaseTexPool(pool *[]*gpuTex) {
+	for _, t := range *pool {
+		if t != nil {
+			releaseCOM(t.res)
 		}
 	}
-	r.retiredPSOs = kept
+	*pool = nil
+}
+
+func (r *Renderer) FrameFenceState() (uint64, uint64, uint64, bool) {
+	return r.renderGen.Load(), r.lastSubmittedFence.Load(), r.completedFenceVal(), !r.destroyed.Load()
+}
+func (r *Renderer) setRenderBusy(busy bool) {
+	if r != nil && (r.renderGen.Load()&1 == 1) != busy {
+		r.renderGen.Add(1)
+	}
+}
+func (r *Renderer) completeLastTexReg() {
+	if r.lastTexReg != nil {
+		if f := r.lastSubmittedFence.Load(); f > 0 {
+			r.lastTexReg.CompleteFence(f)
+		}
+	}
 }
 
 func (r *Renderer) acquireSwapBuffers(w, h int) {
@@ -305,6 +320,10 @@ func (r *Renderer) acquireSwapBuffers(w, h int) {
 			rtv := r.swapBufs[i].rtvIdx
 			if rtv == 0 {
 				rtv = r.rtvPool.allocStatic()
+				if rtv == invalidDescIdx {
+					releaseCOM(buf)
+					continue
+				}
 			}
 			createTexRTV(r.dev.dev, buf, r.pixelFmt, r.rtvPool.cpuAt(rtv))
 			r.swapBufs[i] = gpuTex{res: buf, rtvIdx: rtv, w: w, h: h, fmt: r.pixelFmt, curState: d3d12ResStatePresent, curLayout: d3d12BarrierLayoutPresent}
@@ -323,7 +342,12 @@ func (r *Renderer) ensureDepthBuffer(w, h int) error {
 		return fmt.Errorf("d3d12: failed to create %dx%d depth buffer", w, h)
 	}
 	if r.depthDSV == 0 {
-		r.depthDSV = r.dsvPool.allocStatic()
+		dsv := r.dsvPool.allocStatic()
+		if dsv == invalidDescIdx {
+			releaseCOM(t.res)
+			return fmt.Errorf("d3d12: DSV descriptor pool exhausted")
+		}
+		r.depthDSV = dsv
 	}
 	dsvDesc := d3d12DSVDesc{Format: dxgiFormatD32Float, ViewDimension: d3d12DSVDimTexture2D}
 	com4(r.dev.dev, slotDevCreateDepthStencilView, t.res, uintptr(unsafe.Pointer(&dsvDesc)), r.dsvPool.cpuAt(r.depthDSV))
@@ -333,24 +357,10 @@ func (r *Renderer) ensureDepthBuffer(w, h int) error {
 
 func (r *Renderer) Caps() gpu.Caps {
 	return gpu.Caps{
-		Backend:                gpu.BackendD3D12,
-		UnifiedMemory:          r.dev != nil && r.dev.isUMA,
-		PartialDamage:          true,
-		MemorylessStencil:      false,
-		BackdropBlur:           true,
-		NativeCompositor:       true,
-		WideGamut:              r.wideGam,
-		ExternalTexture:        true,
-		ExternalYCbCr:          true,
-		SubtreeExport:          true,
-		CustomShaders:          true,
-		HasLazilyAllocated:     false,
-		SupportsComputeROIBlur: true,
-		MaxMemorylessDepth:     0,
-		IMRScratchBudgetBytes:  r.cal.IMRScratchBudgetBytes,
-		MaxTextureSize:         16384,
-		MaxInFlight:            maxInFlight,
-		HardwareMSAA:           1,
+		Backend: gpu.BackendD3D12, UnifiedMemory: r.dev != nil && r.dev.isUMA, PartialDamage: true,
+		BackdropBlur: true, NativeCompositor: true, WideGamut: r.wideGam, ExternalTexture: true, ExternalYCbCr: true,
+		SubtreeExport: true, CustomShaders: true, SupportsComputeROIBlur: true,
+		IMRScratchBudgetBytes: r.cal.IMRScratchBudgetBytes, MaxTextureSize: 16384, MaxInFlight: maxInFlight, HardwareMSAA: 1,
 	}
 }
 
@@ -363,20 +373,43 @@ func (r *Renderer) SetMotionActive(a bool) {
 }
 
 func (r *Renderer) Ready(wake func()) bool {
-	if r == nil || r.isOffscr || r.waitableObj == 0 || r.residency != gpu.ResidencyActive {
+	if r == nil || r.isOffscr || r.residency != gpu.ResidencyActive {
 		return true
 	}
-	res, _, _ := procWaitForSingleObject.Call(r.waitableObj, 0)
+	r.waitMu.Lock()
+	if r.waitClosed || r.waitableObj == 0 {
+		r.waitMu.Unlock()
+		return true
+	}
+	obj, stopEv := r.waitableObj, r.waitStopEv
+	res, _, _ := procWaitForSingleObject.Call(obj, 0)
 	if res == 0 {
+		r.waitMu.Unlock()
 		return true
 	}
 	if wake != nil {
-		obj := r.waitableObj
+		r.waitWG.Add(1)
 		go func() {
-			procWaitForSingleObject.Call(obj, 16)
-			wake()
+			defer r.waitWG.Done()
+			if stopEv != 0 && procWaitForMultipleObjects != nil {
+				handles := [2]uintptr{stopEv, obj}
+				wres, _, _ := procWaitForMultipleObjects.Call(2, uintptr(unsafe.Pointer(&handles[0])), 0, 16)
+				runtime.KeepAlive(handles)
+				if wres == 0 {
+					return
+				}
+			} else {
+				procWaitForSingleObject.Call(obj, 16)
+			}
+			r.waitMu.Lock()
+			closed := r.waitClosed
+			r.waitMu.Unlock()
+			if !closed {
+				wake()
+			}
 		}()
 	}
+	r.waitMu.Unlock()
 	return false
 }
 
@@ -417,12 +450,11 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if sameSize && !scaleChanged {
 		return nil
 	}
+	r.abortFrame()
 	r.waitAllInFlight()
-	if r.lastTexReg != nil {
-		r.lastTexReg.CompleteFence(^uint64(0))
-	}
+	r.completeLastTexReg()
 	r.store.drainRetired(0, true)
-	r.drainRetiredPSOs(0, true)
+	r.dev.psoRetirer.Drain(false, releaseCOM)
 	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
 	r.seenGen, r.seenSeq = [swapBufferCount]uint64{}, [swapBufferCount]uint64{}
 	if err := r.ensureDepthBuffer(width, height); err != nil {
@@ -430,24 +462,13 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	}
 	r.retireTex(r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
 	r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
-	for _, bt := range r.blurPool {
-		if bt != nil && bt.res != 0 {
-			r.retireTex(*bt)
-		}
-	}
-	r.blurPool = r.blurPool[:0]
-	for _, pgt := range r.perGroupPool {
-		if pgt != nil && pgt.res != 0 {
-			r.retireTex(*pgt)
-		}
-	}
-	r.perGroupPool = r.perGroupPool[:0]
+	r.retireTexPool(&r.blurPool)
+	r.retireTexPool(&r.perGroupPool)
 	r.store.drainRetired(0, true)
 	if r.isOffscr {
-		if r.offscreenTex.sharedHandle != 0 {
-			procCloseHandle.Call(r.offscreenTex.sharedHandle)
-		}
-		releaseCOM(r.offscreenTex.res)
+		r.retireTex(r.offscreenTex)
+		r.offscreenTex = gpuTex{}
+		r.store.drainRetired(0, true)
 		r.offscreenTex = createTex2D(r.dev.dev, r.srvPool, r.rtvPool, r.pixelFmt, width, height, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
 		if r.offscreenTex.res == 0 {
 			return fmt.Errorf("d3d12: offscreen target %dx%d creation failed", width, height)
@@ -477,22 +498,12 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	if tier != gpu.ResidencyActive {
 		r.waitAllInFlight()
 		r.store.drainRetired(0, true)
-		r.drainRetiredPSOs(0, true)
+		r.dev.psoRetirer.Drain(false, releaseCOM)
 		if tier >= gpu.ResidencyTier1B {
 			r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
 			r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
-			for _, bt := range r.blurPool {
-				if bt != nil && bt.res != 0 {
-					r.store.retireTex(*bt)
-				}
-			}
-			r.blurPool = r.blurPool[:0]
-			for _, pgt := range r.perGroupPool {
-				if pgt != nil && pgt.res != 0 {
-					r.store.retireTex(*pgt)
-				}
-			}
-			r.perGroupPool = r.perGroupPool[:0]
+			r.retireTexPool(&r.blurPool)
+			r.retireTexPool(&r.perGroupPool)
 			r.store.drainRetired(0, true)
 		}
 	}
@@ -510,13 +521,11 @@ func (r *Renderer) ResetSession() {
 	if r == nil {
 		return
 	}
+	r.abortFrame()
 	r.waitAllInFlight()
-	r.needFullFrame = true
-	r.firstSent = false
-	r.offscreenRendered = false
-	r.lastTexReg = nil
-	r.seenGen = [swapBufferCount]uint64{}
-	r.seenSeq = [swapBufferCount]uint64{}
+	r.completeLastTexReg()
+	r.needFullFrame, r.firstSent, r.offscreenRendered, r.lastTexReg = true, false, false, nil
+	r.seenGen, r.seenSeq = [swapBufferCount]uint64{}, [swapBufferCount]uint64{}
 	r.sceneUpload.Reset()
 	for i := range r.slots {
 		r.slots[i].upload.Invalidate()
@@ -532,19 +541,8 @@ func (r *Renderer) ResetSession() {
 	if r.store != nil {
 		r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
 		r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
-		for _, bt := range r.blurPool {
-			if bt != nil && bt.res != 0 {
-				r.store.retireTex(*bt)
-			}
-		}
-		r.blurPool = r.blurPool[:0]
-		for _, pgt := range r.perGroupPool {
-			if pgt != nil && pgt.res != 0 {
-				r.store.retireTex(*pgt)
-			}
-		}
-		r.perGroupPool = r.perGroupPool[:0]
-		r.store.drainRetired(0, true)
+		r.retireTexPool(&r.blurPool)
+		r.retireTexPool(&r.perGroupPool)
 		for k := range r.store.atlasPages {
 			for p := range r.store.atlasPages[k] {
 				r.store.retireTex(r.store.atlasPages[k][p].tex)
@@ -554,14 +552,13 @@ func (r *Renderer) ResetSession() {
 		for _, img := range r.store.images {
 			r.store.retireTex(img.tex)
 		}
-		clear(r.store.images)
 		for _, ext := range r.store.extImages {
 			r.store.retireExtTex(ext)
 		}
+		clear(r.store.images)
 		clear(r.store.extImages)
 		r.store.drainRetired(0, true)
-		r.store.lastEvictEpoch = 0
-		r.store.lastExtEvictEpoch = 0
+		r.store.lastEvictEpoch, r.store.lastExtEvictEpoch = 0, 0
 	}
 }
 
@@ -572,6 +569,7 @@ func (r *Renderer) Present() error {
 	r.hasPendingSubmit = false
 	slot := &r.slots[r.curSlot]
 	if hr := com1(r.cl, slotCLClose); failed(hr) {
+		r.setRenderBusy(false)
 		return hrErr("CommandList::Close", hr)
 	}
 	for _, wf := range r.waitFences {
@@ -583,6 +581,8 @@ func (r *Renderer) Present() error {
 	com3(r.dev.queue, slotQueueExecuteCommandLists, 1, uintptr(unsafe.Pointer(&r.cl)))
 	slot.fenceVal = r.fenceSeq.Add(1)
 	_ = com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(slot.fenceVal))
+	r.lastSubmittedFence.Store(slot.fenceVal)
+	r.setRenderBusy(false)
 	if r.pendingExportSigVal != 0 && r.sharedFence != 0 {
 		_ = com3(r.dev.queue, slotQueueSignal, r.sharedFence, uintptr(r.pendingExportSigVal))
 		r.pendingExportSigVal = 0
@@ -741,11 +741,26 @@ func (r *Renderer) Destroy() {
 	if r == nil {
 		return
 	}
-	r.waitAllInFlight()
-	if r.lastTexReg != nil {
-		r.lastTexReg.CompleteFence(^uint64(0))
+	r.waitMu.Lock()
+	r.waitClosed = true
+	stopEv := r.waitStopEv
+	r.waitMu.Unlock()
+	if stopEv != 0 && procSetEvent != nil {
+		procSetEvent.Call(stopEv)
 	}
-	r.drainRetiredPSOs(0, true)
+	r.waitWG.Wait()
+	if stopEv != 0 {
+		procCloseHandle.Call(stopEv)
+		r.waitStopEv = 0
+	}
+	r.abortFrame()
+	r.waitAllInFlight()
+	r.completeLastTexReg()
+	r.lastTexReg = nil
+	r.destroyed.Store(true)
+	if r.dev != nil {
+		r.dev.psoRetirer.Unregister(r, releaseCOM)
+	}
 	for i := range swapBufferCount {
 		releaseCOM(r.swapBufs[i].res)
 		r.swapBufs[i] = gpuTex{}
@@ -757,24 +772,14 @@ func (r *Renderer) Destroy() {
 		releaseCOM(tp.res)
 		*tp = gpuTex{}
 	}
-	for _, bt := range r.blurPool {
-		if bt != nil {
-			releaseCOM(bt.res)
-		}
-	}
-	for _, pgt := range r.perGroupPool {
-		if pgt != nil {
-			releaseCOM(pgt.res)
-		}
-	}
+	r.releaseTexPool(&r.blurPool)
+	r.releaseTexPool(&r.perGroupPool)
 	for _, ert := range r.exportRTs {
 		if ert.tex.sharedHandle != 0 {
 			procCloseHandle.Call(ert.tex.sharedHandle)
 		}
 		releaseCOM(ert.tex.res)
 	}
-	r.perGroupPool = nil
-	r.blurPool = nil
 	clear(r.exportRTs)
 	r.readbackBuf.destroy()
 	if r.store != nil {

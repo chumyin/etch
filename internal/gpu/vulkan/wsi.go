@@ -32,26 +32,25 @@ type (
 	}
 )
 
-func (s *vkSwapchainState) reclaimRetired(d *Device, completedVal uint64, all bool) {
-	if d == nil || d.dev == 0 {
+func (s *vkSwapchainState) reclaimRetired(d *Device, _ uint64, all bool) {
+	if d == nil || d.dev == 0 || !all || len(s.retired) == 0 {
 		return
 	}
-	kept := s.retired[:0]
+	d.waitIdle()
 	for _, r := range s.retired {
-		if all || r.retireVal <= completedVal {
-			d.destroyHandles(d.dp.destroyImageView, r.views...)
-			d.destroyHandles(d.dp.destroySemaphore, r.sems...)
-			d.destroyHandles(d.dp.destroySwapchainKHR, r.swapchain)
-		} else {
-			kept = append(kept, r)
-		}
+		d.destroyHandles(d.dp.destroyImageView, r.views...)
+		d.destroyHandles(d.dp.destroySemaphore, r.sems...)
+		d.destroyHandles(d.dp.destroySwapchainKHR, r.swapchain)
 	}
-	s.retired = kept
+	s.retired = s.retired[:0]
 }
 
 func (s *vkSwapchainState) destroySwapchain(d *Device) {
 	if d == nil {
 		return
+	}
+	if s.swapchain != 0 || len(s.renderDoneSems) > 0 || len(s.retired) > 0 {
+		d.waitIdle()
 	}
 	s.reclaimRetired(d, 0, true)
 	d.destroyHandles(d.dp.destroyImageView, s.views...)
@@ -119,6 +118,17 @@ func (s *vkSwapchainState) probeSurface(d *Device) error {
 	return nil
 }
 
+func resolveSwapchainExtent(caps vkSurfaceCapabilitiesKHR, width, height uint32) (vkExtent2D, bool) {
+	if caps.MaxImageExtent.Width == 0 || caps.MaxImageExtent.Height == 0 {
+		return vkExtent2D{}, false
+	}
+	if caps.CurrentExtent.Width != ^uint32(0) {
+		return caps.CurrentExtent, caps.CurrentExtent.Width > 0 && caps.CurrentExtent.Height > 0
+	}
+	ext := vkExtent2D{max(min(max(width, 1), caps.MaxImageExtent.Width), caps.MinImageExtent.Width), max(min(max(height, 1), caps.MaxImageExtent.Height), caps.MinImageExtent.Height)}
+	return ext, ext.Width > 0 && ext.Height > 0
+}
+
 func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque, paced bool, retireVal uint64) error {
 	if s.surface == 0 || !d.hasSwapchain || d.dp.createSwapchainKHR == 0 {
 		return fmt.Errorf("vulkan: swapchain unavailable")
@@ -130,19 +140,12 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	if err := d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps)))); err != nil {
 		return err
 	}
-	chosen, pm := s.chosenFormat, selectPresentMode(s.supportedModes, s.fallbackMode, os.Getenv("ETCH_UNCAPPED") == "1", paced)
-	ext := vkExtent2D{max(width, 1), max(height, 1)}
-	if caps.CurrentExtent.Width != ^uint32(0) && caps.CurrentExtent.Width > 0 && caps.CurrentExtent.Height > 0 {
-		ext = caps.CurrentExtent
-	} else {
-		if caps.MaxImageExtent.Width > 0 {
-			ext.Width = min(ext.Width, caps.MaxImageExtent.Width)
-		}
-		if caps.MaxImageExtent.Height > 0 {
-			ext.Height = min(ext.Height, caps.MaxImageExtent.Height)
-		}
-		ext.Width, ext.Height = max(ext.Width, caps.MinImageExtent.Width), max(ext.Height, caps.MinImageExtent.Height)
+	ext, ok := resolveSwapchainExtent(caps, width, height)
+	if !ok {
+		// Minimized / 0x0 surface: skip recreation without retiring/zeroing the existing swapchain.
+		return nil
 	}
+	chosen, pm := s.chosenFormat, selectPresentMode(s.supportedModes, s.fallbackMode, os.Getenv("ETCH_UNCAPPED") == "1", paced)
 	minImg := max(caps.MinImageCount, maxInFlight)
 	if caps.MaxImageCount > 0 {
 		minImg = min(minImg, caps.MaxImageCount)
@@ -160,7 +163,13 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	var newSC vkSwapchainKHR
 	res := vkCall4(d.dp.createSwapchainKHR, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&newSC)))
 	if oldSC != 0 {
-		s.retired = append(s.retired, retiredSwapchain{oldSC, oldViews, oldSems, retireVal})
+		// Wait for queued submits and vkQueuePresentKHR semaphore waits before destroying
+		// retired swapchain views, renderDoneSems, and oldSwapchain.
+		d.waitIdle()
+		s.reclaimRetired(d, retireVal, true)
+		d.destroyHandles(d.dp.destroyImageView, oldViews...)
+		d.destroyHandles(d.dp.destroySemaphore, oldSems...)
+		d.destroyHandles(d.dp.destroySwapchainKHR, oldSC)
 	}
 	if res != vkSuccess || newSC == 0 {
 		s.swapchain = 0

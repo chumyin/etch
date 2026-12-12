@@ -46,6 +46,7 @@ type Device struct {
 	psoMu, customPSOMu sync.Mutex
 	psoSets            map[uint32]*corePSOSet
 	customPSOs         map[customPSOKey]uintptr
+	psoRetirer         gpu.PSORetirer[uintptr]
 
 	uploadMu    sync.Mutex
 	uploadAlloc uintptr
@@ -407,7 +408,7 @@ func releasePSOSet(s *corePSOSet) {
 	}
 }
 
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, retireFn func(uintptr)) (uintptr, error) {
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool) (uintptr, error) {
 	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("d3d12: invalid custom pipeline device/material")
 	}
@@ -419,12 +420,8 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
-			if retireFn != nil {
-				retireFn(old)
-			} else {
-				releaseCOM(old)
-			}
 			delete(d.customPSOs, k)
+			d.psoRetirer.Retire(old, releaseCOM)
 		}
 	}
 	psBC := entry.Desc.DXIL
@@ -524,6 +521,7 @@ func (d *Device) Close() {
 		return
 	}
 	d.customPSOMu.Lock()
+	d.psoRetirer.Drain(true, releaseCOM)
 	for _, p := range d.customPSOs {
 		releaseCOM(p)
 	}

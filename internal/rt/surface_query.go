@@ -46,21 +46,19 @@ func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
 	if s == nil || nodeID == 0 {
 		return geom.RectF{}, false
 	}
-	anchors := s.workScene.Anchors
-	xfs := s.workScene.Transforms
-	if idx, ok := s.anchorIdx[nodeID]; ok && idx < len(anchors) && anchors[idx].NodeID == nodeID {
-		a := anchors[idx]
+	anchors, xfs := s.workScene.Anchors, s.workScene.Transforms
+	proj := func(a scene.AnchorDesc) (geom.RectF, bool) {
 		if a.Visible && int(a.XFIdx) < len(xfs) {
 			return scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect)
 		}
 		return geom.RectF{}, false
 	}
+	if idx, ok := s.anchorIdx[nodeID]; ok && idx < len(anchors) && anchors[idx].NodeID == nodeID {
+		return proj(anchors[idx])
+	}
 	for _, a := range anchors {
 		if a.NodeID == nodeID {
-			if a.Visible && int(a.XFIdx) < len(xfs) {
-				return scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect)
-			}
-			return geom.RectF{}, false
+			return proj(a)
 		}
 	}
 	return geom.RectF{}, false

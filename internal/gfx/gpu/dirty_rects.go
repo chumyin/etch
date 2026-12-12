@@ -34,27 +34,33 @@ func ResolveActiveDirtyRects(
 	}
 	dipBuf = append(dipBuf, sc.DirtyRects...)
 	for i := range sc.LayerOps {
-		op := sc.LayerOps[i]
-		if op.Kind == scene.LayerOpExport && !op.ExportOnly {
+		if sc.LayerOps[i].Kind == scene.LayerOpExport && !sc.LayerOps[i].ExportOnly {
 			return dipBuf[:0], pxBuf, false
 		}
-		pad := float64(op.EffectPad)
-		if op.BlurRadius > 0 {
-			pad = max(pad, math.Ceil(float64(op.BlurRadius)*3))
-		}
-		x0, y0 := max(op.Bounds.X-pad, 0), max(op.Bounds.Y-pad, 0)
-		x1, y1 := min(op.Bounds.X+op.Bounds.W+pad, float64(vpW)), min(op.Bounds.Y+op.Bounds.H+pad, float64(vpH))
-		if x1 <= x0 || y1 <= y0 {
-			continue
-		}
-		b := geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-		for j := range dipBuf {
-			dr := &dipBuf[j]
-			if dr.X < b.X+b.W && dr.X+dr.W > b.X && dr.Y < b.Y+b.H && dr.Y+dr.H > b.Y {
-				ux0, uy0 := min(dr.X, b.X), min(dr.Y, b.Y)
-				ux1, uy1 := max(dr.X+dr.W, b.X+b.W), max(dr.Y+dr.H, b.Y+b.H)
-				*dr = geom.RectF{X: ux0, Y: uy0, W: ux1 - ux0, H: uy1 - uy0}
+	}
+	for pass := 0; pass < len(sc.LayerOps); pass++ {
+		changed := false
+		for _, op := range sc.LayerOps {
+			pad := float64(op.EffectPad)
+			if op.BlurRadius > 0 {
+				pad = max(pad, math.Ceil(float64(op.BlurRadius)*3))
 			}
+			x0, y0 := max(op.Bounds.X-pad, 0), max(op.Bounds.Y-pad, 0)
+			x1, y1 := min(op.Bounds.X+op.Bounds.W+pad, float64(vpW)), min(op.Bounds.Y+op.Bounds.H+pad, float64(vpH))
+			if x1 <= x0 || y1 <= y0 {
+				continue
+			}
+			for j := range dipBuf {
+				dr := &dipBuf[j]
+				if dr.X < x1 && dr.X+dr.W > x0 && dr.Y < y1 && dr.Y+dr.H > y0 && (x0 < dr.X || y0 < dr.Y || x1 > dr.X+dr.W || y1 > dr.Y+dr.H) {
+					ux0, uy0, ux1, uy1 := min(dr.X, x0), min(dr.Y, y0), max(dr.X+dr.W, x1), max(dr.Y+dr.H, y1)
+					*dr = geom.RectF{X: ux0, Y: uy0, W: ux1 - ux0, H: uy1 - uy0}
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			break
 		}
 	}
 	for _, dr := range dipBuf {
@@ -72,11 +78,8 @@ func ResolveActiveDirtyRects(
 		for i := 0; i < len(pxBuf); i++ {
 			for j := i + 1; j < len(pxBuf); {
 				if pxBuf[i].Overlaps(pxBuf[j]) {
-					pxBuf[i] = pxBuf[i].Union(pxBuf[j])
 					last := len(pxBuf) - 1
-					pxBuf[j] = pxBuf[last]
-					pxBuf = pxBuf[:last]
-					merged = true
+					pxBuf[i], pxBuf[j], pxBuf, merged = pxBuf[i].Union(pxBuf[j]), pxBuf[last], pxBuf[:last], true
 				} else {
 					j++
 				}
@@ -89,12 +92,7 @@ func ResolveActiveDirtyRects(
 	for _, rc := range pxBuf {
 		wPx, hPx := rc.Dx(), rc.Dy()
 		areaPx += int64(wPx) * int64(hPx)
-		dipBuf = append(dipBuf, geom.RectF{
-			X: float64(rc.Min.X) * invScale,
-			Y: float64(rc.Min.Y) * invScale,
-			W: float64(wPx) * invScale,
-			H: float64(hPx) * invScale,
-		})
+		dipBuf = append(dipBuf, geom.RectF{X: float64(rc.Min.X) * invScale, Y: float64(rc.Min.Y) * invScale, W: float64(wPx) * invScale, H: float64(hPx) * invScale})
 	}
 	if len(pxBuf) == 0 || float64(areaPx) >= float64(width)*float64(height)*0.55 {
 		return dipBuf[:0], pxBuf[:0], false

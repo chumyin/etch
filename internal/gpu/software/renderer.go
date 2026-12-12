@@ -116,6 +116,7 @@ type Renderer struct {
 	lastClearColor [4]float32
 	hasRendered    bool
 	partialDirty   bool
+	frameSeq       uint64
 
 	buf, customBack []byte
 	depthBuf        []float32
@@ -372,6 +373,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	if sc == nil {
 		r.hasRendered, r.lastScale, r.lastClearColor = true, scale, clearCol
 		r.partialDirty = false
+		r.advanceResources(res)
 		stats.FullDamage, stats.DamageRects = true, 1
 		stats.EncodeNS = time.Since(t0).Nanoseconds()
 		return stats, nil
@@ -381,6 +383,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		plan = &r.fallbackPlan
 	}
 	r.executePlan(sc, plan, res, scale, &stats)
+	r.advanceResources(res)
 	r.hasRendered, r.lastScale, r.lastClearColor = true, scale, clearCol
 	if r.partialDirty {
 		stats.FullDamage, stats.DamageRects = false, uint32(len(r.dirtyPxRects))
@@ -390,6 +393,17 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.partialDirty = false
 	stats.EncodeNS = time.Since(t0).Nanoseconds()
 	return stats, nil
+}
+
+func (r *Renderer) advanceResources(res gpu.Resources) {
+	r.frameSeq++
+	if res.Textures != nil {
+		res.Textures.CompleteFence(r.frameSeq)
+		res.Textures.AdvanceFrame()
+	}
+	if res.Materials != nil {
+		res.Materials.AdvanceFrame()
+	}
 }
 
 func resolveROIPixelOrigin(roi geom.RectF, scale float32) (int, int) {

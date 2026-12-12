@@ -351,33 +351,16 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 		h := uintptr(heapCPU + uint64(base+uint32(off))*uint64(inc))
 		com5(dev, slotDevCreateUnorderedAccessView, b.res, 0, uintptr(unsafe.Pointer(&desc)), h)
 	}
-	srvBuf(heapOffItemsSRV, &s.items)
-	srvBuf(heapOffBoundsSRV, &s.bounds)
-	srvBuf(heapOffXformsSRV, &s.xforms)
-	srvBuf(heapOffClipsSRV, &s.clips)
-	srvBuf(heapOffParamsSRV, &s.params)
-	srvBuf(heapOffGlyphInstsSRV, &s.glyphInsts)
-	srvBuf(heapOffGlyphMetricsSRV, &s.glyphMetrics)
-	srvBuf(heapOffCurveShapesSRV, &s.curveShapes)
-	srvBuf(heapOffCurveSegsSRV, &s.curveSegs)
-	srvBuf(heapOffCurveBandsSRV, &s.curveBands)
-	srvBuf(heapOffCurveIndicesSRV, &s.curveIndices)
-	srvBuf(heapOffBrushesSRV, &s.brushes)
-	srvBuf(heapOffGradStopsSRV, &s.gradStops)
-	srvBuf(heapOffTexSlotMapSRV, &s.texSlotMap)
-	srvBuf(heapOffTexMetasSRV, &s.texMetas)
-	srvBuf(heapOffTexTableSRV, &s.texTable)
-	srvBuf(heapOffVisAllSRV, &s.visAllIds)
-	srvBuf(heapOffVisOpqSRV, &s.visOpqIds)
-	srvBuf(heapOffDirtyRectsSRV, &s.dirtyRects)
-	srvBuf(heapOffSpansSRV, &s.spans)
-	srvBuf(heapOffChunksSRV, &s.chunks)
-
-	uavBuf(heapOffCullCountsUAV, &s.cullCounts)
-	uavBuf(heapOffCullOffsetsUAV, &s.cullOffsets)
-	uavBuf(heapOffVisAllUAV, &s.visAllIds)
-	uavBuf(heapOffVisOpqUAV, &s.visOpqIds)
-	uavBuf(heapOffIndArgsUAV, &s.indArgs)
+	for off, b := range [21]*gpuBuf{
+		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics,
+		&s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops,
+		&s.texSlotMap, &s.texMetas, &s.texTable, &s.visAllIds, &s.visOpqIds, &s.dirtyRects, &s.spans, &s.chunks,
+	} {
+		srvBuf(off, b)
+	}
+	for i, b := range [5]*gpuBuf{&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs} {
+		uavBuf(heapOffCullCountsUAV+i, b)
+	}
 }
 
 func (s *frameSlot) destroy() {
@@ -439,24 +422,26 @@ func (p *descPool) cpuAt(idx uint32) uintptr {
 func (p *descPool) gpuAt(idx uint32) uint64 {
 	return p.gpuStart + uint64(idx)*uint64(p.inc)
 }
+const invalidDescIdx = ^uint32(0)
+
 func (p *descPool) allocStatic() uint32 {
+	if p == nil {
+		return invalidDescIdx
+	}
 	if n := len(p.freeStatics); n > 0 {
 		idx := p.freeStatics[n-1]
 		p.freeStatics = p.freeStatics[:n-1]
 		return idx
 	}
 	if p.staticNext >= p.staticEnd {
-		if p.staticStart < p.staticEnd {
-			return p.staticStart
-		}
-		return 0
+		return invalidDescIdx
 	}
 	idx := p.staticNext
 	p.staticNext++
 	return idx
 }
 func (p *descPool) freeStatic(idx uint32) {
-	if p != nil && idx != 0 && idx >= p.staticStart && idx < p.staticEnd {
+	if p != nil && idx != 0 && idx != invalidDescIdx && idx >= p.staticStart && idx < p.staticEnd {
 		p.freeStatics = append(p.freeStatics, idx)
 	}
 }
