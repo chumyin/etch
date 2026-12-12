@@ -410,3 +410,46 @@ func TestBuildFromEtchJSONAndFeatures(t *testing.T) {
 		t.Fatalf("expected LegalCopyright in Windows .rsrc")
 	}
 }
+
+func TestBuildBundleLinuxWithEtchJSONOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/linuxmanifest\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+  "name": "Linux Manifest Demo",
+  "slug": "linux-manifest-demo",
+  "id": "com.example.linuxmanifest",
+  "out": "dist"
+}`
+	if err := os.WriteFile(filepath.Join(dir, "etch.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// First build when dist/linux-amd64 does not exist yet must create
+	// dist/linux-amd64/<Name>.AppDir (not dist/linux-amd64.AppDir).
+	appDir, err := Execute(Options{
+		WorkDir:     dir,
+		Bundle:      true,
+		Platform:    "linux/amd64",
+		NoI18n:      true,
+		NoMaterials: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute linux/amd64 failed: %v", err)
+	}
+	wantDir := filepath.Join(dir, "dist", "linux-amd64", "Linux Manifest Demo.AppDir")
+	if appDir != wantDir {
+		t.Fatalf("Linux bundle path = %q, want %q", appDir, wantDir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", "linux-amd64.AppDir")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected flat dist/linux-amd64.AppDir created")
+	}
+	if st, err := os.Stat(filepath.Join(appDir, "usr", "bin", "Linux Manifest Demo")); err != nil || st.Size() == 0 {
+		t.Fatalf("missing bundled Linux binary: st=%v err=%v", st, err)
+	}
+}

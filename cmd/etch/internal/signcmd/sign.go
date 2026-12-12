@@ -132,16 +132,17 @@ func Sign(opts Options) error {
 		return err
 	}
 	if info.IsDir() {
-		nested, err := findNestedSignables(opts.Artifact)
+		absArtifact, err := filepath.Abs(opts.Artifact)
 		if err != nil {
 			return err
 		}
-		resDir := filepath.Join(opts.Artifact, "Contents", "Resources")
+		nested, err := findNestedSignables(absArtifact)
+		if err != nil {
+			return err
+		}
+		resDir := filepath.Join(absArtifact, "Contents", "Resources")
 		for _, item := range nested {
-			helperEnt := ""
-			if rel, rerr := filepath.Rel(resDir, item); rerr == nil && !strings.HasPrefix(rel, "..") {
-				helperEnt = helpers[filepath.ToSlash(rel)]
-			}
+			helperEnt := lookupHelperEntitlement(resDir, item, helpers)
 			args := buildCodesignArgs(item, identity, helperEnt, false)
 			if out, cerr := runCodesignWithPatience(filepath.Base(item), identity, args...); cerr != nil {
 				return fmt.Errorf("codesign nested %s: %w\n%s", item, cerr, strings.TrimSpace(string(out)))
@@ -170,6 +171,17 @@ func Verify(path string) error {
 		return fmt.Errorf("codesign verify %s: %w\n%s", path, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func lookupHelperEntitlement(resDir, item string, helpers map[string]string) string {
+	if len(helpers) == 0 {
+		return ""
+	}
+	rel, err := filepath.Rel(resDir, item)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return helpers[filepath.ToSlash(rel)]
 }
 
 func buildCodesignArgs(path, identity, entitlements string, deep bool) []string {

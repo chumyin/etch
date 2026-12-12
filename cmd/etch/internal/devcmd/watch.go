@@ -219,12 +219,14 @@ func (w *watcher) scan(initial bool) (watchEvent, bool) {
 			}
 			clean := filepath.Clean(p)
 			if d.IsDir() {
-				name := d.Name()
-				if name != "." && strings.HasPrefix(name, ".") {
-					return filepath.SkipDir
-				}
-				if _, ok := w.exclude[name]; ok {
-					return filepath.SkipDir
+				if clean != root {
+					name := d.Name()
+					if name != "." && strings.HasPrefix(name, ".") {
+						return filepath.SkipDir
+					}
+					if _, ok := w.exclude[name]; ok {
+						return filepath.SkipDir
+					}
 				}
 				if _, ok := w.exclude[clean]; ok {
 					return filepath.SkipDir

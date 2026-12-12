@@ -136,13 +136,36 @@ func BuildDeb(cfg *appconfig.Config, appDir, goarch, outPath string) error {
 		isDir   bool
 	}
 	var entries []debEntry
+	seenDirs := make(map[string]bool)
 	addDir := func(p string) {
-		entries = append(entries, debEntry{tarPath: strings.TrimSuffix(p, "/") + "/", mode: 0o755, isDir: true})
+		p = strings.Trim(path.Clean(p), "/")
+		if p == "" || p == "." {
+			return
+		}
+		cur := ""
+		for _, part := range strings.Split(p, "/") {
+			if cur == "" {
+				cur = part
+			} else {
+				cur += "/" + part
+			}
+			dirPath := cur + "/"
+			if !seenDirs[dirPath] {
+				seenDirs[dirPath] = true
+				entries = append(entries, debEntry{tarPath: dirPath, mode: 0o755, isDir: true})
+			}
+		}
 	}
 	addFile := func(p string, mode int64, data []byte) {
+		if dir := path.Dir(p); dir != "." && dir != "/" {
+			addDir(dir)
+		}
 		entries = append(entries, debEntry{tarPath: p, mode: mode, data: data})
 	}
 	addLink := func(p, target string) {
+		if dir := path.Dir(p); dir != "." && dir != "/" {
+			addDir(dir)
+		}
 		entries = append(entries, debEntry{tarPath: p, mode: 0o777, link: target})
 	}
 

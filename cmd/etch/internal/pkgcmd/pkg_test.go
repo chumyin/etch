@@ -88,6 +88,84 @@ func TestBuildDebAndTarGzFromAppDir(t *testing.T) {
 	}
 }
 
+func TestBuildDebEmitsParentDirectoryHeaders(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "Demo.AppDir")
+	_ = os.MkdirAll(filepath.Join(appDir, "usr", "bin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(appDir, "usr", "share", "icons", "hicolor", "256x256", "apps"), 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "usr", "bin", "Demo"), []byte("#!/bin/sh\necho hi\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "usr", "share", "icons", "hicolor", "256x256", "apps", "Demo.png"), []byte("png"), 0o644)
+	_ = os.WriteFile(filepath.Join(appDir, "Demo.desktop"), []byte("[Desktop Entry]\nName=Demo\nExec=Demo %U\n"), 0o644)
+
+	cfg := &appconfig.Config{
+		Name:    "Demo",
+		Slug:    "demo",
+		Version: "1.0.0",
+		Linux: appconfig.LinuxConfig{
+			Command: []string{"demo"},
+		},
+	}
+
+	debOut := filepath.Join(dir, "demo.deb")
+	if err := BuildDeb(cfg, appDir, "amd64", debOut); err != nil {
+		t.Fatalf("BuildDeb: %v", err)
+	}
+	raw, err := os.ReadFile(debOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := parseArMembers(t, raw[len("!<arch>\n"):])
+	gz, err := gzip.NewReader(bytes.NewReader(members["data.tar.gz"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	seenDirs := make(map[string]bool)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Typeflag == tar.TypeDir {
+			if seenDirs[hdr.Name] {
+				t.Fatalf("duplicate directory header %q in data.tar.gz", hdr.Name)
+			}
+			seenDirs[hdr.Name] = true
+			continue
+		}
+		parent := filepath.ToSlash(filepath.Dir(hdr.Name))
+		if parent != "." && parent != "/" {
+			wantDir := parent + "/"
+			if !seenDirs[wantDir] {
+				t.Fatalf("entry %q appeared before parent directory header %q", hdr.Name, wantDir)
+			}
+		}
+	}
+
+	for _, wantDir := range []string{
+		"opt/",
+		"opt/demo/",
+		"usr/",
+		"usr/bin/",
+		"usr/share/",
+		"usr/share/applications/",
+		"usr/share/icons/",
+		"usr/share/icons/hicolor/",
+		"usr/share/icons/hicolor/256x256/",
+		"usr/share/icons/hicolor/256x256/apps/",
+	} {
+		if !seenDirs[wantDir] {
+			t.Fatalf("data.tar.gz missing explicit directory header %q (seen: %v)", wantDir, seenDirs)
+		}
+	}
+}
+
 func TestBuildZipAndChecksums(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

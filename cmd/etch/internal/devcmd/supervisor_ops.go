@@ -364,6 +364,9 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 }
 
 func (s *devSupervisor) ctlSimple(cmdLine string) (ctl.Response, error) {
+	if s.ctlFn != nil {
+		return s.ctlFn(cmdLine)
+	}
 	cl, err := ctl.Dial(s.cfg.CtlAddr)
 	if err != nil {
 		return ctl.Response{}, err

@@ -138,3 +138,110 @@ func TestLiveAdHocSignAndNestedHelperOrderOnDarwin(t *testing.T) {
 		t.Fatalf("Verify: %v", err)
 	}
 }
+
+func TestHelperEntitlementLookupRelativeAppPath(t *testing.T) {
+	dir := t.TempDir()
+	relApp := filepath.Join("dist", "RelDemo.app")
+	helperPath := filepath.Join(dir, relApp, "Contents", "Resources", "bin", "helper.dylib")
+	if err := os.MkdirAll(filepath.Dir(helperPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helperPath, []byte("stub-dylib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(dir)
+
+	absArtifact, err := filepath.Abs(relApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested, err := findNestedSignables(absArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nested) != 1 {
+		t.Fatalf("expected 1 nested signable, got %v", nested)
+	}
+	resDir := filepath.Join(absArtifact, "Contents", "Resources")
+	wantEnt := filepath.Join(dir, "entitlements", "helper.plist")
+	got := lookupHelperEntitlement(resDir, nested[0], map[string]string{
+		"bin/helper.dylib": wantEnt,
+	})
+	if got != wantEnt {
+		t.Fatalf("lookupHelperEntitlement(%q, %q) = %q, want %q", resDir, nested[0], got, wantEnt)
+	}
+}
+
+func TestLiveAdHocSignRelativeAppPreservesHelperEntitlementsOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS codesign verification test")
+	}
+	dir := t.TempDir()
+	modDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(modDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(modDir, "go.mod"), []byte("module example.com/relsigntest\n\ngo 1.24\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(modDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644)
+
+	relApp := filepath.Join("dist", "RelSignDemo.app")
+	appDir := filepath.Join(dir, relApp)
+	macOSDir := filepath.Join(appDir, "Contents", "MacOS")
+	resBinDir := filepath.Join(appDir, "Contents", "Resources", "bin")
+	_ = os.MkdirAll(macOSDir, 0o755)
+	_ = os.MkdirAll(resBinDir, 0o755)
+
+	mainBin := filepath.Join(macOSDir, "RelSignDemo")
+	helperBin := filepath.Join(resBinDir, "helper")
+	for _, outPath := range []string{mainBin, helperBin} {
+		cmd := exec.Command("go", "build", "-o", outPath, ".")
+		cmd.Dir = modDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", outPath, err, out)
+		}
+	}
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>CFBundleExecutable</key><string>RelSignDemo</string>
+	<key>CFBundleIdentifier</key><string>com.test.relsigndemo</string>
+	<key>CFBundleName</key><string>RelSignDemo</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>`
+	_ = os.WriteFile(filepath.Join(appDir, "Contents", "Info.plist"), []byte(plist), 0o644)
+
+	entDir := filepath.Join(dir, "entitlements")
+	_ = os.MkdirAll(entDir, 0o755)
+	entPlist := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>com.apple.security.cs.allow-jit</key><true/>
+</dict></plist>`
+	_ = os.WriteFile(filepath.Join(entDir, "helper.plist"), []byte(entPlist), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "etch.json"), []byte(`{
+  "name": "RelSignDemo",
+  "id": "com.test.relsigndemo",
+  "macos": {
+    "helperEntitlements": {
+      "bin/helper": "entitlements/helper.plist"
+    }
+  }
+}`), 0o644)
+
+	t.Chdir(dir)
+
+	if err := Sign(Options{Artifact: relApp, Identity: "-"}); err != nil {
+		t.Fatalf("Sign(relative %s): %v", relApp, err)
+	}
+	if err := Verify(relApp); err != nil {
+		t.Fatalf("Verify(relative %s): %v", relApp, err)
+	}
+	out, err := exec.Command("codesign", "-d", "--entitlements", ":-", helperBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("codesign dump entitlements: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "com.apple.security.cs.allow-jit") {
+		t.Fatalf("expected helper binary to preserve com.apple.security.cs.allow-jit entitlement, got:\n%s", string(out))
+	}
+}

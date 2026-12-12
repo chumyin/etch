@@ -23,7 +23,12 @@ func buildLinuxAppDir(opts Options, cfg *appconfig.Config, name, ldflags string)
 		if st, err := os.Stat(finalDir); err == nil && st.IsDir() && !strings.HasSuffix(finalDir, ".AppDir") {
 			finalDir = filepath.Join(finalDir, name+".AppDir")
 		} else if !strings.HasSuffix(finalDir, ".AppDir") {
-			finalDir += ".AppDir"
+			// If cfg.HasFile() used Out/<goos>-<goarch>, put <name>.AppDir inside that directory.
+			if cfg != nil && cfg.HasFile() && opts.Out == filepath.Join(cfg.Path(cfg.Out), opts.TargetOS+"-"+opts.TargetArch) {
+				finalDir = filepath.Join(finalDir, name+".AppDir")
+			} else {
+				finalDir += ".AppDir"
+			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(finalDir), 0o755); err != nil {

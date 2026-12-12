@@ -605,3 +605,167 @@ func main() {
 		t.Fatalf("session quit args = %q, want %q", string(got), "reloading")
 	}
 }
+
+func TestWatcherDotPrefixedRootDir(t *testing.T) {
+	t.Parallel()
+	projDir := filepath.Join(t.TempDir(), ".proj")
+	subDir := filepath.Join(projDir, "sub")
+	gitDir := filepath.Join(projDir, ".git")
+	cacheDir := filepath.Join(projDir, ".cache")
+	for _, d := range []string{subDir, gitDir, cacheDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mainGo := filepath.Join(projDir, "main.go")
+	helperGo := filepath.Join(subDir, "helper.go")
+	gitGo := filepath.Join(gitDir, "ignored.go")
+	cacheGo := filepath.Join(cacheDir, "cached.go")
+	for _, f := range []string{mainGo, helperGo, gitGo, cacheGo} {
+		if err := os.WriteFile(f, []byte("package main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := newWatcher(watcherConfig{
+		Roots:    []string{projDir},
+		Poll:     25 * time.Millisecond,
+		Debounce: 40 * time.Millisecond,
+	})
+
+	if _, ok := w.snapshots[filepath.Clean(mainGo)]; !ok {
+		t.Fatalf("expected dot-prefixed root file %s to be watched", mainGo)
+	}
+	if _, ok := w.snapshots[filepath.Clean(helperGo)]; !ok {
+		t.Fatalf("expected nested file %s under dot-prefixed root to be watched", helperGo)
+	}
+	if _, ok := w.snapshots[filepath.Clean(gitGo)]; ok {
+		t.Fatalf("expected nested .git file %s to be excluded", gitGo)
+	}
+	if _, ok := w.snapshots[filepath.Clean(cacheGo)]; ok {
+		t.Fatalf("expected nested .cache file %s to be excluded", cacheGo)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	evCh := make(chan watchEvent, 8)
+	go w.run(ctx, evCh)
+
+	// Edits inside nested dot-prefixed subdirectories must still be ignored.
+	_ = os.WriteFile(cacheGo, []byte("package main\n// updated\n"), 0o644)
+	_ = os.WriteFile(gitGo, []byte("package main\n// updated\n"), 0o644)
+	select {
+	case ev := <-evCh:
+		t.Fatalf("unexpected watch event for nested dot subdir: %+v", ev)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Edits inside the dot-prefixed root itself must fire changeGo.
+	if err := os.WriteFile(mainGo, []byte("package main\nfunc changed() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-evCh:
+		if ev.Kind != changeGo || len(ev.GoFiles) != 1 || ev.GoFiles[0] != filepath.Clean(mainGo) {
+			t.Fatalf("unexpected Go watch event in dot-prefixed root: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Go watch event in dot-prefixed root")
+	}
+}
+
+func TestInteractiveHotkeyLocaleVsRTLDispatch(t *testing.T) {
+	t.Parallel()
+
+	runeCases := []struct {
+		in   rune
+		want string
+	}{
+		{'L', "L"},
+		{'l', "l"},
+		{'R', "R"},
+		{'r', "r"},
+		{'D', "d"},
+		{'Q', "q"},
+	}
+	for _, tc := range runeCases {
+		if got := normalizeInteractiveRune(tc.in); got != tc.want {
+			t.Fatalf("normalizeInteractiveRune(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	lineCases := []struct {
+		in   string
+		want string
+	}{
+		{"L", "L"},
+		{" L \n", "L"},
+		{"l", "l"},
+		{"R", "R"},
+		{"r", "r"},
+		{"LOCALE", "locale"},
+		{"RTL", "rtl"},
+	}
+	for _, tc := range lineCases {
+		if got := normalizeInteractiveLine(tc.in); got != tc.want {
+			t.Fatalf("normalizeInteractiveLine(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	var sent []string
+	sup := &devSupervisor{
+		ui: newDevTerminalUI(&bytes.Buffer{}, &bytes.Buffer{}, true),
+		ctlFn: func(cmdLine string) (ctl.Response, error) {
+			sent = append(sent, cmdLine)
+			if cmdLine == "i18n" {
+				return ctl.Response{
+					OK:   true,
+					Data: json.RawMessage(`{"supported_languages":["en","ja"]}`),
+				}, nil
+			}
+			return ctl.Response{OK: true}, nil
+		},
+	}
+
+	ctx := context.Background()
+
+	// Lowercase 'l' triggers toggleRTL(), not cycleLocale().
+	if quit := sup.handleKeyCommand(ctx, normalizeInteractiveRune('l')); quit {
+		t.Fatal("'l' unexpectedly requested quit")
+	}
+	if !sup.rtlOverride {
+		t.Fatal("expected rtlOverride=true after 'l'")
+	}
+	if len(sent) != 1 || sent[0] != "env set rtl=true" {
+		t.Fatalf("commands after 'l' = %v, want [env set rtl=true]", sent)
+	}
+
+	// Uppercase 'L' triggers cycleLocale(), not toggleRTL().
+	sent = nil
+	if quit := sup.handleKeyCommand(ctx, normalizeInteractiveRune('L')); quit {
+		t.Fatal("'L' unexpectedly requested quit")
+	}
+	if !sup.rtlOverride {
+		t.Fatal("'L' should not have toggled rtlOverride")
+	}
+	if len(sent) != 2 || sent[0] != "i18n" || sent[1] != "i18n locale ja" {
+		t.Fatalf("commands after 'L' = %v, want [i18n, i18n locale ja]", sent)
+	}
+
+	// Line-mode "L" continues cycling locale.
+	sent = nil
+	sup.handleKeyCommand(ctx, normalizeInteractiveLine(" L "))
+	if len(sent) != 2 || sent[0] != "i18n" || sent[1] != "i18n locale en-XA" {
+		t.Fatalf("commands after line 'L' = %v, want [i18n, i18n locale en-XA]", sent)
+	}
+
+	// Line-mode "l" toggles RTL back off.
+	sent = nil
+	sup.handleKeyCommand(ctx, normalizeInteractiveLine("l"))
+	if sup.rtlOverride {
+		t.Fatal("expected rtlOverride=false after second 'l'")
+	}
+	if len(sent) != 1 || sent[0] != "env set rtl=false" {
+		t.Fatalf("commands after line 'l' = %v, want [env set rtl=false]", sent)
+	}
+}

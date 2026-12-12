@@ -118,6 +118,7 @@ type devSupervisor struct {
 	tier0      *tier0.Engine
 	replayJSON string
 	keyCh      chan string
+	ctlFn      func(string) (ctl.Response, error)
 
 	darkOverride      bool
 	rtlOverride       bool
@@ -517,11 +518,7 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 					case term.KeyCtrlC:
 						cmd = "q"
 					case term.KeyRune:
-						if ev.Rune == 'R' {
-							cmd = "R"
-						} else {
-							cmd = strings.ToLower(string(ev.Rune))
-						}
+						cmd = normalizeInteractiveRune(ev.Rune)
 					}
 					if cmd == "" {
 						continue
@@ -535,11 +532,7 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 			}
 			sc := bufio.NewScanner(os.Stdin)
 			for sc.Scan() {
-				raw := strings.TrimSpace(sc.Text())
-				cmd := strings.ToLower(raw)
-				if raw == "R" {
-					cmd = "R"
-				}
+				cmd := normalizeInteractiveLine(sc.Text())
 				select {
 				case keyCh <- cmd:
 				case <-ctx.Done():
@@ -554,43 +547,8 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case cmd := <-keyCh:
-			switch cmd {
-			case "q", "quit":
-				s.ui.logAction("quit", "shutting down cleanly...")
+			if s.handleKeyCommand(ctx, cmd) {
 				return nil
-			case "r", "reload":
-				s.rebuildAndSwap(ctx, "manual reload", false)
-			case "R", "reset", "cold":
-				s.ui.logAction("cold reset", "clearing state vault & rebuilding...")
-				s.rebuildAndSwap(ctx, "cold reset", true)
-			case "o", "overlay":
-				s.cycleOverlay()
-			case "f", "flash", "diff":
-				if s.cfg.OnToggleDiff != nil {
-					if s.cfg.OnToggleDiff() {
-						s.ui.logAction("reload diff", s.ui.st.BoldYellow("on"))
-					} else {
-						s.ui.logAction("reload diff", s.ui.st.Dim("off"))
-					}
-				} else {
-					s.ui.logWarn("reload diff requires --live mode")
-				}
-			case "d", "dark":
-				s.toggleDark()
-			case "l", "rtl":
-				s.toggleRTL()
-			case "L", "locale":
-				s.cycleLocale()
-			case "m", "motion":
-				s.cycleMotion()
-			case "s", "step":
-				s.stepMotion()
-			case "p", "probe":
-				s.printProbeSummary()
-			case "c", "clear":
-				s.ui.clearAndBanner(s.statusSnapshot(false))
-			case "h", "?", "help":
-				s.ui.printHelp()
 			}
 		case ev := <-watchCh:
 			if s.isSelfLocaleGenEvent(ev) || s.isSelfMaterialGenEvent(ev) {
@@ -657,6 +615,67 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+func normalizeInteractiveRune(r rune) string {
+	switch r {
+	case 'R', 'L':
+		return string(r)
+	default:
+		return strings.ToLower(string(r))
+	}
+}
+
+func normalizeInteractiveLine(raw string) string {
+	raw = strings.TrimSpace(raw)
+	switch raw {
+	case "R", "L":
+		return raw
+	default:
+		return strings.ToLower(raw)
+	}
+}
+
+func (s *devSupervisor) handleKeyCommand(ctx context.Context, cmd string) bool {
+	switch cmd {
+	case "q", "quit":
+		s.ui.logAction("quit", "shutting down cleanly...")
+		return true
+	case "r", "reload":
+		s.rebuildAndSwap(ctx, "manual reload", false)
+	case "R", "reset", "cold":
+		s.ui.logAction("cold reset", "clearing state vault & rebuilding...")
+		s.rebuildAndSwap(ctx, "cold reset", true)
+	case "o", "overlay":
+		s.cycleOverlay()
+	case "f", "flash", "diff":
+		if s.cfg.OnToggleDiff != nil {
+			if s.cfg.OnToggleDiff() {
+				s.ui.logAction("reload diff", s.ui.st.BoldYellow("on"))
+			} else {
+				s.ui.logAction("reload diff", s.ui.st.Dim("off"))
+			}
+		} else {
+			s.ui.logWarn("reload diff requires --live mode")
+		}
+	case "d", "dark":
+		s.toggleDark()
+	case "l", "rtl":
+		s.toggleRTL()
+	case "L", "locale":
+		s.cycleLocale()
+	case "m", "motion":
+		s.cycleMotion()
+	case "s", "step":
+		s.stepMotion()
+	case "p", "probe":
+		s.printProbeSummary()
+	case "c", "clear":
+		s.ui.clearAndBanner(s.statusSnapshot(false))
+	case "h", "?", "help":
+		s.ui.printHelp()
+	}
+	return false
 }
 
 func shortFileList(base string, files []string) string {
