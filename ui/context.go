@@ -119,6 +119,10 @@ func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func()) {
 	body()
 }
 
+// Get returns the nearest ancestor Context value for k (subscribing if bound via
+// ProvideState), or k's fallback. Equivalent to Read(c, k).
+func (k ContextKey[T]) Get(c *Ctx) T { return Read(c, k) }
+
 // Read returns the nearest ancestor Context value for key (subscribing if bound via
 // ProvideState), or key's fallback.
 func Read[T any](c *Ctx, key ContextKey[T]) T {

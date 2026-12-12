@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/input"
 )
@@ -499,7 +499,7 @@ func TestCanvasNewAPIsAndViewResources(t *testing.T) {
 			cv.PushLayer(0.5, BlendNormal)
 			cv.PushRotate(0.1)
 			cv.DrawShader(geom.RectF{X: 0, Y: 0, W: 16, H: 16}, mat, ShaderOpts{
-				U0: [4]float32{0, 1, 0, 1},
+				Uniforms: [3][4]float32{{0, 1, 0, 1}},
 			})
 			cv.PopTransform()
 			cv.PopLayer()

@@ -48,7 +48,7 @@ var placements = map[Placement]struct {
 	PlacementLeftEnd:     {driver.SideLeft, driver.AlignEnd},
 }
 
-// TrayAnchor anchors a flyout to a tray icon (returned by desktop.Tray.Anchor).
+// TrayAnchor anchors a flyout to a tray icon (returned by shell.Tray.Anchor).
 type TrayAnchor struct {
 	get func() (driver.Tray, bool)
 }
@@ -62,8 +62,8 @@ type FlyoutOptions struct {
 	Tray *TrayAnchor
 	// Anchor is the rectangle the flyout is placed against, in DIPs
 	// relative to the parent's content area: the box of the element
-	// that opens it, as ui.Element.Bounds gives it, or a point (a
-	// rectangle of zero size), such as the pointer's.
+	// that opens it (such as Ref.Bounds), or a point (a rectangle of
+	// zero size), such as the pointer's.
 	Anchor Rectangle
 	// Placement is where the flyout goes from Anchor (default
 	// PlacementBottomStart). Where the display's work area has no room
@@ -75,28 +75,15 @@ type FlyoutOptions struct {
 	Gap int
 	// Width and Height of the flyout in DIPs (default 200x200).
 	Width, Height int
-	// FitContent sizes the flyout to its page's content, and follows it
-	// as it changes, as browsers size the popups of their extensions:
-	// Width and Height are its size until the page tells its own, which
-	// it does before its DOM is ready. The page's root element (html) is
-	// laid out at the width of its content, within MinWidth and MaxWidth,
-	// at which its text wraps; its height is its content's, the body's
-	// margins included, within MinHeight and MaxHeight, beyond which the
-	// page scrolls. A page that gives html a size of its own, as
-	// height: 100%, keeps the flyout at that size.
-	//
-	// Native UI (Content) fits as well: each frame measures the root's
-	// content as it lays it out, at its max-content width within
-	// MinWidth and MaxWidth and its height at that width, within
-	// MinHeight and MaxHeight, beyond which a Scroll in it scrolls; what
-	// is placed Absolute takes none of it. A frame that measures another
-	// size resizes the flyout, and the next lays the content out at that
-	// size: two frames, the first at the size the flyout had. A hidden
-	// flyout draws no frames: content changed while it was hidden lays
-	// out as Show or ShowInactive shows it, which shows the flyout at the
-	// size it takes. A view that sizes its content after the window's
-	// (Context.Size) settles at the size it took, rather than resize back
-	// and forth.
+	// FitContent sizes the flyout to its Content, and follows it as it
+	// changes: each frame measures the root's content as it lays it out,
+	// at its max-content width within MinWidth and MaxWidth and its
+	// height at that width, within MinHeight and MaxHeight, beyond which
+	// a Scroll in it scrolls; what is placed Float takes none of it. A
+	// frame that measures another size resizes the flyout, and the next
+	// lays the content out at that size. A hidden flyout draws no frames:
+	// content changed while it was hidden lays out as Show or
+	// ShowInactive shows it, which shows the flyout at the size it takes.
 	FitContent bool
 	// MinWidth, MinHeight, MaxWidth and MaxHeight bound the size
 	// FitContent gives the flyout, in DIPs; 0 is no bound. The work area
@@ -121,8 +108,7 @@ type FlyoutOptions struct {
 	// them as it sees fit, as when it loses the keyboard.
 	//
 	// Either closes, as the user closing it, on an Escape its content
-	// does not handle: no element or shortcut of native UI takes it, no
-	// handler of the page calls preventDefault.
+	// does not handle (no element or shortcut of native UI takes it).
 	Focusable bool
 	// Hidden creates the flyout without showing it.
 	Hidden bool
@@ -141,14 +127,15 @@ type FlyoutOptions struct {
 	// of Placement, and Gap, do not apply. As AppKit's popovers do, it has
 	// the keyboard while it shows, Focusable or not, which makes it close
 	// as the user clicks elsewhere. Its content draws no background there
-	// (ui.Context.Vibrancy reports the material): elsewhere, where Popover
-	// changes nothing, it draws its own. A Tray's icon is highlighted while
-	// its popover shows, as a status item is while its menu does.
+	// (c.Env().ShowsMaterial reports whether the material shows):
+	// elsewhere, where Popover changes nothing, it draws its own. A
+	// Tray's icon is highlighted while its popover shows, as a status
+	// item is while its menu does.
 	Popover bool
 	// Vibrancy puts a translucent, blurred material behind the flyout's
 	// content, as WindowOptions.Vibrancy does behind a window's: the
 	// content draws no background where the material shows
-	// (ui.Context.Vibrancy reports it). A Popover has its own.
+	// (c.Env().ShowsMaterial reports it). A Popover has its own.
 	Vibrancy Vibrancy
 	// CornerRadius rounds the flyout's corners on macOS, in DIPs: its
 	// material and content are cut to them, and its shadow follows them.

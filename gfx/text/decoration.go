@@ -18,24 +18,15 @@ const (
 	SolidUnderline
 )
 
-// LinePattern chooses how a decoration stroke is rendered.
-type LinePattern uint8
-
-// DecorationPattern aliases LinePattern for text decoration strokes.
-type DecorationPattern = LinePattern
+// DecorationPattern chooses how a text decoration stroke is rendered.
+type DecorationPattern uint8
 
 const (
-	PatternSolid LinePattern = iota
-	PatternDotted
-	PatternDashed
-	PatternWavy
-	PatternDouble
-
-	DecoSolid  = PatternSolid
-	DecoDotted = PatternDotted
-	DecoDashed = PatternDashed
-	DecoWavy   = PatternWavy
-	DecoDouble = PatternDouble
+	DecoSolid DecorationPattern = iota
+	DecoDotted
+	DecoDashed
+	DecoWavy
+	DecoDouble
 )
 
 // LineStyle is how a decoration's line is drawn where the font leaves it
@@ -52,7 +43,7 @@ type LineStyle struct {
 	Offset    float32
 	HasOffset bool
 	// Pattern selects solid, dotted, dashed, wavy, or double rendering.
-	Pattern LinePattern
+	Pattern DecorationPattern
 	// Period optionally overrides the pattern repeat period in DIPs (<= 0 uses defaults).
 	Period float32
 	// Phase shifts repeating patterns along X in DIPs.

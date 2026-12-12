@@ -62,6 +62,8 @@ func (tv *TestView) ensureAccessSynced() *AccessTree {
 	if tv.harness.surface != nil && !tv.harness.surface.AccessibilityOn() {
 		tv.harness.SetAccessibility(true)
 		tv.StepFrame(0)
+	} else if !tv.harness.steppedAny {
+		tv.StepFrame(0)
 	}
 	tree, _ := tv.harness.AccessTree()
 	return tree
@@ -70,6 +72,9 @@ func (tv *TestView) ensureAccessSynced() *AccessTree {
 func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]AccessNode, *AccessTree) {
 	if tv == nil || tv.view == nil {
 		return nil, nil, nil
+	}
+	if tv.harness != nil && !tv.harness.steppedAny {
+		tv.StepFrame(0)
 	}
 	snap := tv.view.Dev().TreeSnapshot()
 	var axMap map[uint64]AccessNode
@@ -161,7 +166,9 @@ func (tv *TestView) FindAllByTestID(testID string) []Node {
 		return nil
 	}
 	return tv.filterNodes(
-		func(d ui.DevNodeInfo, ax *AccessNode) bool { return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID) },
+		func(d ui.DevNodeInfo, ax *AccessNode) bool {
+			return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID)
+		},
 		func(ax AccessNode) bool { return ax.TestID == testID },
 	)
 }
@@ -211,7 +218,9 @@ func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label st
 	return mustNode(t, n, ok, fmt.Sprintf("with role %v label", role), label)
 }
 func (tv *TestView) FindAllByRole(role input.AccessRole) []Node { return tv.findRoles(role, "", false) }
-func (tv *TestView) FindByText(substr string) (Node, bool)      { return firstNode(tv.FindAllByText(substr)) }
+func (tv *TestView) FindByText(substr string) (Node, bool) {
+	return firstNode(tv.FindAllByText(substr))
+}
 func (tv *TestView) MustFindByText(t testing.TB, substr string) Node {
 	t.Helper()
 	n, ok := tv.FindByText(substr)
@@ -254,10 +263,27 @@ func (tv *TestView) FocusedNode() (Node, bool) {
 	return Node{}, false
 }
 
-func (tv *TestView) TextInputState() input.TextInputState { if tv != nil && tv.harness != nil { return tv.harness.TextInputState() }; return input.TextInputState{} }
-func (tv *TestView) Cursor() input.Cursor                  { if tv != nil && tv.harness != nil { return tv.harness.Cursor() }; return 0 }
-func (tv *TestView) Definitions() []DefinitionRecord      { if tv != nil && tv.harness != nil { return tv.harness.Definitions() }; return nil }
-func (tv *TestView) FramePending() bool                   { return tv != nil && tv.harness != nil && tv.harness.FramePending() }
+func (tv *TestView) TextInputState() input.TextInputState {
+	if tv != nil && tv.harness != nil {
+		return tv.harness.TextInputState()
+	}
+	return input.TextInputState{}
+}
+func (tv *TestView) Cursor() input.Cursor {
+	if tv != nil && tv.harness != nil {
+		return tv.harness.Cursor()
+	}
+	return 0
+}
+func (tv *TestView) Definitions() []DefinitionRecord {
+	if tv != nil && tv.harness != nil {
+		return tv.harness.Definitions()
+	}
+	return nil
+}
+func (tv *TestView) FramePending() bool {
+	return tv != nil && tv.harness != nil && tv.harness.FramePending()
+}
 func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...float64) {
 	t.Helper()
 	var md float64
@@ -268,7 +294,12 @@ func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...float64) {
 		t.Fatalf("uitest.AssertAuditParity: %v", err)
 	}
 }
-func (tv *TestView) DevWarnings() []ui.DevWarning { if tv != nil && tv.view != nil { return tv.view.Dev().Diagnostics().Warnings }; return nil }
+func (tv *TestView) DevWarnings() []ui.DevWarning {
+	if tv != nil && tv.view != nil {
+		return tv.view.Dev().Diagnostics().Warnings
+	}
+	return nil
+}
 func (tv *TestView) AssertNoDevWarnings(t testing.TB) {
 	t.Helper()
 	if warns := tv.DevWarnings(); len(warns) > 0 {

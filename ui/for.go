@@ -272,10 +272,11 @@ func (v *View) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizonta
 		return 0, false, false
 	}
 	ph, pst := v.hdr(parentNode), v.sty(parentNode)
-	if ph.Kind != nodeCol && ph.Kind != nodeRow {
+	pk := ph.layoutKind()
+	if pk != nodeCol && pk != nodeRow {
 		return 0, false, false
 	}
-	horizontal = ph.Kind == nodeRow
+	horizontal = pk == nodeRow
 	if ph.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(parentNode).HasTransform || pst.MainAlign != AlignStart {
 		return 0, false, false
 	}

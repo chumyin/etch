@@ -10,7 +10,7 @@ type ShaderOpts struct {
 	Width, Height, Radius, BackdropBlur float32
 	Radii                               [4]float32
 	Tint                                Color
-	U0, U1, U2                          [4]float32
+	Uniforms                            [3][4]float32
 	Tex0, Tex1, Tex2, Tex3              gpu.TextureHandle
 	FilterNearest                       bool
 	Alt                                 string

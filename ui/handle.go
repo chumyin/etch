@@ -162,11 +162,11 @@ func (h Handle) setPad(e Edge, logical bool) Handle {
 	}
 	return h
 }
-func (h Handle) Pad(e Edge) Handle                  { return h.setPad(e, false) }
-func (h Handle) PadAll(dp float32) Handle           { return h.Pad(PadAll(dp)) }
-func (h Handle) PadXY(x, y float32) Handle          { return h.Pad(PadXY(x, y)) }
-func (h Handle) PadTRBL(t, r, b, l float32) Handle  { return h.Pad(PadTRBL(t, r, b, l)) }
-func (h Handle) PadLogical(e Edge) Handle           { return h.setPad(e, true) }
+func (h Handle) Pad(e Edge) Handle                 { return h.setPad(e, false) }
+func (h Handle) PadAll(dp float32) Handle          { return h.Pad(PadAll(dp)) }
+func (h Handle) PadXY(x, y float32) Handle         { return h.Pad(PadXY(x, y)) }
+func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
+func (h Handle) PadLogical(e Edge) Handle          { return h.setPad(e, true) }
 func (h Handle) PadStart(dp float32) Handle {
 	if h.ok() {
 		e := h.c.v.sty(h.id).Pad
@@ -183,6 +183,19 @@ func (h Handle) PadEnd(dp float32) Handle {
 	}
 	return h
 }
+func (h Handle) setDirFlag(flag uint32) Handle {
+	if h.ok() {
+		hdr := h.c.v.hdr(h.id)
+		next := (hdr.Flags &^ (nodeFlagDirRow | nodeFlagDirCol)) | flag
+		if hdr.Flags != next {
+			hdr.Flags = next
+			h.c.v.markLayoutFacetDirty(h.id)
+		}
+	}
+	return h
+}
+func (h Handle) Row() Handle           { return h.setDirFlag(nodeFlagDirRow) }
+func (h Handle) Col() Handle           { return h.setDirFlag(nodeFlagDirCol) }
 func (h Handle) Gap(dp float32) Handle { return h.RowColGap(dp, dp) }
 func (h Handle) RowColGap(row, col float32) Handle {
 	if h.ok() {

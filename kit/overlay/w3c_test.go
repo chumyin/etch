@@ -471,3 +471,45 @@ func TestToastStoreUpdateAndToasterTestID(t *testing.T) {
 		t.Fatalf("renderToast titles=%v", titles)
 	}
 }
+
+// Regression: closing an instant modal Dialog via Escape enters a 1-frame hold
+// so FocusTrap can restore focus. Neither the invisible panel nor its children
+// may swallow clicks aimed at underlying controls immediately after Escape.
+func TestDialogCloseDoesNotSwallowUnderlyingClick(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(true)
+	bgClicks := 0
+	dlgClicks := 0
+	var triggerRef *ui.Ref
+	tv := newOverlayTV(t, 320, 240, func(c *ui.Ctx) {
+		triggerRef = ui.UseRef(c)
+		ui.Box(c).Fill().Center().Body(func() {
+			ui.Box(c).Ref(triggerRef).Size(ui.Px(140), ui.Px(40)).Focusable().
+				Access(ui.Access{Role: input.RoleButton, Label: "Underneath", TestID: "underneath"}).
+				OnClick(func(*ui.InputEvent) { bgClicks++ })
+			overlay.Dialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
+				d.Panel.Size(ui.Px(200), ui.Px(120)).Center().Body(func() {
+					ui.Box(c).Size(ui.Px(140), ui.Px(40)).Focusable().
+						Access(ui.Access{Role: input.RoleButton, Label: "Inner", TestID: "inner"}).
+						OnClick(func(*ui.InputEvent) { dlgClicks++ })
+				})
+			}, overlay.DialogOpts{Label: "Instant Modal"})
+		})
+	})
+
+	// Escape closes the instant modal dialog (entering the 1-frame focus-restore hold).
+	tv.PressKey(input.KeyEscape)
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("expected Escape to close instant modal Dialog")
+	}
+
+	// Immediately click the underlying button at the center of the viewport (where
+	// the dialog panel and inner button sat) without waiting extra frames.
+	under := tv.MustFindByTestID(t, "underneath")
+	tv.Click(under)
+	tv.StepFrame(16 * time.Millisecond)
+	if bgClicks != 1 || dlgClicks != 0 {
+		t.Fatalf("underlying click after Escape: bgClicks=%d dlgClicks=%d, want 1, 0", bgClicks, dlgClicks)
+	}
+}

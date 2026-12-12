@@ -32,13 +32,15 @@ const (
 	PlacementLeftEnd     = etch.PlacementLeftEnd
 )
 
-// DismissReason identifies why a Portal or overlay was dismissed.
+// DismissReason identifies why a Portal, overlay, or transient surface was closed.
 type DismissReason uint8
 
 const (
 	DismissProgrammatic DismissReason = iota
 	DismissEscape
 	DismissOutside
+	DismissSelection
+	DismissBlur
 )
 
 type PortalOpts struct {
@@ -260,7 +262,7 @@ func (v *View) fitContentFrame() bool {
 
 // FlyoutSpec configures a child OS flyout window opened via Ctx.OpenFlyout.
 type FlyoutSpec struct {
-	Parent                     FlyoutHandle
+	Parent                     *Flyout
 	Anchor                     geom.RectF
 	Placement                  etch.Placement
 	Gap                        int
@@ -271,33 +273,31 @@ type FlyoutSpec struct {
 	MaxWidth, MaxHeight        int
 }
 
-// FlyoutHandle controls a child OS flyout window opened via Ctx.OpenFlyout.
-type FlyoutHandle interface {
-	Show(focus bool)
-	Focus()
-	SetAnchor(anchor geom.RectF)
-	Invalidate()
-	Close()
-	OnClose(fn func())
-}
-
-type osFlyoutHandle struct {
+// Flyout controls a child OS flyout window opened via Ctx.OpenFlyout.
+type Flyout struct {
 	f    rt.Flyout
 	view *View
 	once sync.Once
 }
 
-func (h *osFlyoutHandle) detach()                { h.once.Do(func() { h.view.Detach() }) }
-func (h *osFlyoutHandle) Show(focus bool)        { h.f.Show(focus) }
-func (h *osFlyoutHandle) Focus()                 { h.f.Focus() }
-func (h *osFlyoutHandle) Invalidate()            { h.f.Invalidate() }
-func (h *osFlyoutHandle) OnClose(fn func())      { h.f.OnClose(fn) }
-func (h *osFlyoutHandle) SetAnchor(a geom.RectF) { h.f.SetAnchor([4]float64{a.X, a.Y, a.W, a.H}) }
-func (h *osFlyoutHandle) Close()                 { h.f.Close(); h.detach() }
+func (h *Flyout) detach() { h.once.Do(func() { h.view.Detach() }) }
+func (h *Flyout) with(fn func(rt.Flyout)) {
+	if h != nil && h.f != nil {
+		fn(h.f)
+	}
+}
+func (h *Flyout) Show(focus bool)   { h.with(func(f rt.Flyout) { f.Show(focus) }) }
+func (h *Flyout) Focus()            { h.with(func(f rt.Flyout) { f.Focus() }) }
+func (h *Flyout) Invalidate()       { h.with(func(f rt.Flyout) { f.Invalidate() }) }
+func (h *Flyout) OnClose(fn func()) { h.with(func(f rt.Flyout) { f.OnClose(fn) }) }
+func (h *Flyout) SetAnchor(a geom.RectF) {
+	h.with(func(f rt.Flyout) { f.SetAnchor([4]float64{a.X, a.Y, a.W, a.H}) })
+}
+func (h *Flyout) Close() { h.with(func(f rt.Flyout) { f.Close(); h.detach() }) }
 
 // OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
 // sharing text and GPU resources. Returns nil when headless or unsupported.
-func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
+func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 	if v == nil || v.detached.Load() || root == nil || v.surf == nil {
 		return nil
 	}
@@ -312,21 +312,21 @@ func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
 		NoFocus: spec.NoFocus, Popover: spec.Popover, NoShadow: spec.NoShadow,
 		MinWidth: spec.MinWidth, MinHeight: spec.MinHeight, MaxWidth: spec.MaxWidth, MaxHeight: spec.MaxHeight,
 	}
-	if p, ok := spec.Parent.(*osFlyoutHandle); ok && p != nil {
-		rSpec.Parent = p.f
+	if spec.Parent != nil {
+		rSpec.Parent = spec.Parent.f
 	}
 	f := v.surf.OpenFlyout(rSpec, childSurf)
 	if f == nil {
 		childView.Detach()
 		return nil
 	}
-	h := &osFlyoutHandle{f: f, view: childView}
+	h := &Flyout{f: f, view: childView}
 	f.OnClose(h.detach)
 	return h
 }
 
 // OpenFlyout opens a child OS flyout anchored to c's window (or spec.Parent).
-func (c *Ctx) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) FlyoutHandle {
+func (c *Ctx) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 	if c == nil || c.v == nil {
 		return nil
 	}

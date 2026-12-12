@@ -25,7 +25,7 @@ type menuFlyoutLevel struct {
 	pendingFocusDir int
 	needsFocus      bool
 	state           *menuLevelState
-	handle          ui.FlyoutHandle
+	handle          *ui.Flyout
 }
 
 // Dispose closes all open OS flyout levels when the enclosing scope unmounts.

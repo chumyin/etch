@@ -6,15 +6,15 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-// DismissReason identifies why an overlay or transient surface was closed.
-type DismissReason uint8
+// DismissReason aliases ui.DismissReason so all overlays share one dismiss-reason type.
+type DismissReason = ui.DismissReason
 
 const (
-	DismissProgrammatic DismissReason = iota
-	DismissEscape
-	DismissOutside
-	DismissSelection
-	DismissBlur
+	DismissProgrammatic = ui.DismissProgrammatic
+	DismissEscape       = ui.DismissEscape
+	DismissOutside      = ui.DismissOutside
+	DismissSelection    = ui.DismissSelection
+	DismissBlur         = ui.DismissBlur
 )
 
 // HoverDelayOpts configures shared warmup/cooldown hover delays (e.g. TooltipGroup).

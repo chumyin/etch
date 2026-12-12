@@ -168,7 +168,7 @@ func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...Shad
 	if tint[3] <= 0 {
 		return
 	}
-	pid := c.enc.AllocParam(scene.ParamEntry{Color: o.U1, Scalars: o.U2})
+	pid := c.enc.AllocParam(scene.ParamEntry{Color: o.Uniforms[1], Scalars: o.Uniforms[2]})
 	var bindID uint16
 	if o.Tex0.ID != 0 || o.Tex1.ID != 0 || o.Tex2.ID != 0 || o.Tex3.ID != 0 || o.BackdropBlur > 0 {
 		var cbFlags uint32
@@ -191,7 +191,7 @@ func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...Shad
 		flags |= scene.FlagFilterNearest
 	}
 	c.enc.EmitItem(scene.KindCustom, pid, 0, scene.PackXFFlags(c.enc.CurrentTransform(), flags),
-		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)}, tint, o.U0,
+		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)}, tint, o.Uniforms[0],
 		extra0,
 		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.X + dst.W), float32(dst.Y + dst.H)},
 		scene.PackCustomRef(mat.ID, bindID))

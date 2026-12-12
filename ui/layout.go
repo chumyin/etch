@@ -363,9 +363,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 		var usedW, usedH, childBase float32
 		solved := true
-		switch hdr.Kind {
+		switch lk := hdr.layoutKind(); lk {
 		case nodeRow, nodeCol:
-			horizontal := hdr.Kind == nodeRow
+			horizontal := lk == nodeRow
 			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
 			hasFloat, childBase = hf, cb
 			usedW, usedH = axisSplit(horizontal, usedMain, maxCross)

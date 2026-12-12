@@ -253,7 +253,6 @@ func renderDialog(
 				panel := ui.Col(c).
 					Ref(panelRef).
 					Float().
-					Opaque().
 					Focusable().
 					TabIndex(-1).
 					Access(ui.Access{
@@ -262,6 +261,11 @@ func renderDialog(
 						Description: o.Description,
 						TestID:      o.TestID,
 					})
+				if isOpen {
+					panel = panel.Opaque()
+				} else {
+					panel = panel.PassThrough()
+				}
 				if docked {
 					switch side {
 					case SheetLeft:
@@ -287,7 +291,7 @@ func renderDialog(
 						}
 					},
 				}
-				if render != nil {
+				if !hold && render != nil {
 					render(c, d)
 				}
 				if isOpen && !slot.wasOpen {

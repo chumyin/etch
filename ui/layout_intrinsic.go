@@ -145,7 +145,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	wFixedOwn := szW.Kind() == SizeFixed && !forceW && !hasPctLimitW
 	hFixedOwn := szH.Kind() == SizeFixed && !forceH && !hasPctLimitH
 
-	switch hdr.Kind {
+	lk := hdr.layoutKind()
+	switch lk {
 	case nodeWrap:
 		type wrapMItem struct {
 			id                      NodeID
@@ -244,9 +245,9 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		}
 		allIndepW, allIndepH := true, true
 		hasFlexMain := false
-		if hdr.Kind == nodeRow || hdr.Kind == nodeCol {
+		if lk == nodeRow || lk == nodeCol {
 			axis := 1
-			if hdr.Kind == nodeRow {
+			if lk == nodeRow {
 				axis = 0
 			}
 			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
@@ -260,7 +261,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			}
 		}
 		if hasFlexMain {
-			horizontal := hdr.Kind == nodeRow
+			horizontal := lk == nodeRow
 			gap := gapRow
 			availMain := innerAvailH
 			axis := 1
@@ -358,7 +359,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		if !hFixedOwn {
 			indepH = indepH && allIndepH && allIndepW
 		}
-		switch hdr.Kind {
+		switch lk {
 		case nodeRow:
 			if cnt > 1 && gapCol > 0 {
 				cwSum += gapCol * float32(cnt-1)

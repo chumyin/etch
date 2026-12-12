@@ -262,6 +262,76 @@ func TestTrack2CConstSizeAndPortalDismissReason(t *testing.T) {
 	if len(reasons) != 2 || reasons[0] != DismissEscape || reasons[1] != DismissOutside {
 		t.Fatalf("portal dismiss reasons = %v, want [DismissEscape DismissOutside]", reasons)
 	}
+	// Verify all 5 unified DismissReason values are distinct.
+	if DismissSelection == DismissBlur || DismissSelection == DismissOutside || DismissBlur == DismissProgrammatic {
+		t.Fatalf("expected distinct unified DismissReason constants")
+	}
+}
+
+func TestHandleRowColAndContextKeyGet(t *testing.T) {
+	themeKey := NewContext("light")
+	var gotTheme string
+	var boxRef, rowRef, colRef *Ref
+	var childARef, childBRef, childCRef, childDRef *Ref
+	useCol := NewState(true)
+
+	surf := rt.NewSurface(nil, 240, 200, 1)
+	v := newView(surf, func(c *Ctx) {
+		boxRef = UseRef(c)
+		rowRef = UseRef(c)
+		colRef = UseRef(c)
+		childARef = UseRef(c)
+		childBRef = UseRef(c)
+		childCRef = UseRef(c)
+		childDRef = UseRef(c)
+		Provide(c, themeKey, "dark", func() {
+			gotTheme = themeKey.Get(c)
+			h := Box(c).Ref(boxRef).Size(Px(200), Px(100)).Gap(10)
+			if useCol.Get(c) {
+				h = h.Col()
+			} else {
+				h = h.Row()
+			}
+			h.Body(func() {
+				Box(c).Ref(childARef).Size(Px(40), Px(20))
+				Box(c).Ref(childBRef).Size(Px(40), Px(20))
+			})
+			Col(c).Ref(rowRef).Row().Gap(6).Body(func() {
+				Box(c).Ref(childCRef).Size(Px(30), Px(15))
+				Box(c).Ref(childDRef).Size(Px(30), Px(15))
+			})
+			_ = colRef
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	if gotTheme != "dark" {
+		t.Fatalf("ContextKey.Get = %q, want dark", gotTheme)
+	}
+	a, _ := childARef.Bounds()
+	b, _ := childBRef.Bounds()
+	if b.Y != a.Y+20+10 || b.X != a.X {
+		t.Fatalf("Box.Col() layout mismatch: a=%+v b=%+v", a, b)
+	}
+	cr, _ := childCRef.Bounds()
+	dr, _ := childDRef.Bounds()
+	if dr.X != cr.X+30+6 || dr.Y != cr.Y {
+		t.Fatalf("Col.Row() layout mismatch: c=%+v d=%+v", cr, dr)
+	}
+
+	// Verify node is reused cleanly across direction toggle without losing identity.
+	keyBefore := boxRef.Key()
+	useCol.Set(false)
+	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	if boxRef.Key() != keyBefore || keyBefore == 0 {
+		t.Fatalf("Box node key changed across Col->Row toggle: %d -> %d", keyBefore, boxRef.Key())
+	}
+	a, _ = childARef.Bounds()
+	b, _ = childBRef.Bounds()
+	if b.X != a.X+40+10 || b.Y != a.Y {
+		t.Fatalf("Box.Row() layout mismatch after toggle: a=%+v b=%+v", a, b)
+	}
 }
 
 func TestTrack2CImageIntrinsicSizeFit(t *testing.T) {

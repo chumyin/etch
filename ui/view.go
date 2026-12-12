@@ -14,10 +14,10 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	igpu "github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -30,7 +30,7 @@ type ViewOptions struct {
 	DisableDevControl bool
 }
 
-// View hosts L2's 5-table retained UI arena and commits synchronously into an L1 rt.Surface.
+// View hosts a retained UI tree and renders frames into its attached surface.
 type View struct {
 	surf    *rt.Surface
 	enc     *rt.Encoder
@@ -272,8 +272,8 @@ func (v *View) Content() etch.Content {
 	}
 	return etch.Content{}
 }
-func (v *View) WindowFocused() bool   { return v != nil && v.windowFocused }
-func (c *Ctx) WindowFocused() bool    { return c != nil && c.v.WindowFocused() }
+func (v *View) WindowFocused() bool { return v != nil && v.windowFocused }
+func (c *Ctx) WindowFocused() bool  { return c != nil && c.v.WindowFocused() }
 func (v *View) advanceClock(now time.Duration) time.Duration {
 	for ns := now.Nanoseconds(); ; {
 		if cur := v.nowNS.Load(); ns <= cur {

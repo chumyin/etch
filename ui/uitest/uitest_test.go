@@ -11,8 +11,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/internal/uibridge"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -584,5 +584,28 @@ func TestUITestFindTextInsideScrolledTransformedColumn(t *testing.T) {
 	tv.MoveTo(n.Bounds.X+4, n.Bounds.Y+4)
 	if !hovered {
 		t.Fatal("expected MoveTo(Target) to hover column under scroll + transform")
+	}
+}
+
+func TestUITestAutoFlushesInitialFrameOnFirstQueryOrInput(t *testing.T) {
+	clicked := false
+	keyed := false
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.OnWindowShortcut(c, input.KeyK, input.ModPrimary, func() { keyed = true })
+		ui.Box(c).Size(ui.Px(100), ui.Px(40)).
+			Access(ui.Access{Role: input.RoleButton, Label: "Go", TestID: "go-btn"}).
+			OnClick(func(*ui.InputEvent) { clicked = true })
+	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	// No manual StepFrame(0): first query & input auto-build the initial frame.
+	btn := tv.MustFindByTestID(t, "go-btn")
+	tv.Click(btn)
+	tv.PressKey(input.KeyK, input.ModPrimary)
+	if !clicked || !keyed {
+		t.Fatalf("clicked=%v keyed=%v, want true, true", clicked, keyed)
 	}
 }

@@ -30,7 +30,7 @@ type TestViewOptions struct {
 	DisableDiagnostics bool
 }
 
-// Harness owns the headless L1 rt.Surface, virtual clock, and offscreen renderer
+// Harness owns the headless surface, virtual clock, and offscreen renderer
 // backing a TestView.
 type Harness struct {
 	surface  *rt.Surface
@@ -48,6 +48,7 @@ type Harness struct {
 	pxW               int
 	pxH               int
 	pending           atomic.Bool
+	steppedAny        bool
 	renderedAny       bool
 	cursor            input.Cursor
 	textInput         input.TextInputState
@@ -88,8 +89,8 @@ func (tv *TestView) Harness() *Harness {
 	return tv.harness
 }
 
-// NewTestView constructs an isolated virtual-clock L2 TestView backed by
-// *rt.Surface and rt.NewOffscreenRenderer ("software" Reference Oracle by default).
+// NewTestView constructs an isolated virtual-clock TestView backed by a
+// headless surface and offscreen renderer ("software" by default).
 func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	w := opts.Width
 	if w <= 0 {
@@ -196,6 +197,7 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 		dt = 0
 	}
 	h.pending.Store(false)
+	h.steppedAny = true
 	h.now += dt
 	rendered, _ := h.view.StepFrame(dt, h.now)
 	ann, alt := h.surface.TakeNotices()
@@ -310,6 +312,9 @@ func (h *Harness) Resize(w, height int, scale float64) {
 func (h *Harness) SendEvent(ev Event) EventOutcome {
 	if h == nil || h.view == nil {
 		return OutcomeIgnored
+	}
+	if !h.steppedAny {
+		h.StepFrame(0)
 	}
 	osEv := toOSSurfaceEvent(ev)
 	if osEv.Timestamp == 0 {

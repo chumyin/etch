@@ -6,9 +6,9 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -80,7 +80,7 @@ func TestViewFlyoutConnFitEscapeMaterialAndLifecycle(t *testing.T) {
 		},
 	}
 
-	var opened ui.FlyoutHandle
+	var opened *ui.Flyout
 	var childHasMaterial bool
 	var childBuilds int
 	boxH := ui.NewState(float32(96))

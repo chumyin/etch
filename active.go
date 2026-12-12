@@ -7,19 +7,18 @@ import "github.com/ekesti/etch/internal/os/content"
 // material and the accent of selections and controls to gray in the
 // others, Windows draws their Mica as a solid fill, GTK styles them
 // :backdrop. A window is active while it has the keyboard, or one of its
-// flyouts does (a menu or popover of a window belongs to it), and always
-// when SetActiveAppearance keeps it so. Panels and flyouts without a
+// flyouts does (a menu or popover of a window belongs to it), and while
+// kept active for a companion window. Panels and flyouts without a
 // parent float over whatever app is in front, never active as the system
 // tells it, and are drawn active as their materials are. A window that
 // never had the keyboard, and was not shown without it, counts as active,
 // so that the first frame of a window about to take it does not show it
 // otherwise.
 //
-// Its native UI reads it with ui.Context.WindowActive, and its pages from
-// the attribute data-etch-window-inactive of their <html>, which the bridge
-// sets while it is not. The system's materials follow the system's own
-// state, which agrees: macOS keeps a window whose flyout has the keyboard
-// drawn as its main window, and Windows its owner (flyoutActivate).
+// Native UI reads it with c.Env().Active. The system's materials follow
+// the system's own state, which agrees: macOS keeps a window whose flyout
+// has the keyboard drawn as its main window, and Windows its owner
+// (flyoutActivate).
 
 // activeScheduled tells that updateActive is posted. Main thread only.
 var activeScheduled bool

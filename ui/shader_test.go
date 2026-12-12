@@ -60,10 +60,12 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 			Shader(c, mat, ShaderOpts{
 				Width:  64,
 				Height: 64,
-				U0:     [4]float32{0.5, 0, 0, 0},
-				U1:     [4]float32{0, 0.75, 0, 0},
-				U2:     [4]float32{0, 0, 0.25, 0},
-				Tex0:   tex,
+				Uniforms: [3][4]float32{
+					{0.5, 0, 0, 0},
+					{0, 0.75, 0, 0},
+					{0, 0, 0.25, 0},
+				},
+				Tex0: tex,
 			})
 		})
 	}, ViewOptions{})

@@ -298,7 +298,7 @@ type Window struct {
 	transparent, frameless bool
 	// active tells that the window is drawn as active (active.go);
 	// focusKnown, that it had the keyboard once or showed without it;
-	// keepActive, that SetActiveAppearance keeps it active. Main thread
+	// keepActive, that setActiveAppearance keeps it active. Main thread
 	// only.
 	active, focusKnown, keepActive bool
 	// focusedAt orders the windows by when they last had the keyboard,

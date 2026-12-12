@@ -57,9 +57,7 @@ func Flex(weight float32) Size {
 }
 
 // Edge holds per-side padding/margin insets in DIPs.
-type Edge struct {
-	Top, Right, Bottom, Left float32
-}
+type Edge struct{ Top, Right, Bottom, Left float32 }
 
 // PadAll returns uniform insets on all four sides.
 func PadAll(dp float32) Edge { return Edge{Top: dp, Right: dp, Bottom: dp, Left: dp} }
@@ -105,31 +103,21 @@ const (
 
 // TextOpts configures wrapping, alignment, truncation, and span styling on Text/TextState.
 type TextOpts struct {
-	MaxLines     int
-	Ellipsis     string
-	Truncate     TruncateMode
-	NoWrap       bool
-	NoBreakWords bool
-	Align        TextAlign
-	Justify      bool
-	Balance      bool
-	Pretty       bool
-	Indent       float32
-	Spans        []text.Span
+	MaxLines                 int
+	Ellipsis                 string
+	Truncate                 TruncateMode
+	NoWrap, NoBreakWords     bool
+	Align                    TextAlign
+	Justify, Balance, Pretty bool
+	Indent                   float32
+	Spans                    []text.Span
 }
 
 func (a TextOpts) equal(b TextOpts) bool {
-	return a.MaxLines == b.MaxLines &&
-		a.Ellipsis == b.Ellipsis &&
-		a.Truncate == b.Truncate &&
-		a.NoWrap == b.NoWrap &&
-		a.NoBreakWords == b.NoBreakWords &&
-		a.Align == b.Align &&
-		a.Justify == b.Justify &&
-		a.Balance == b.Balance &&
-		a.Pretty == b.Pretty &&
-		a.Indent == b.Indent &&
-		slices.Equal(a.Spans, b.Spans)
+	return a.MaxLines == b.MaxLines && a.Ellipsis == b.Ellipsis && a.Truncate == b.Truncate &&
+		a.NoWrap == b.NoWrap && a.NoBreakWords == b.NoBreakWords && a.Align == b.Align &&
+		a.Justify == b.Justify && a.Balance == b.Balance && a.Pretty == b.Pretty &&
+		a.Indent == b.Indent && slices.Equal(a.Spans, b.Spans)
 }
 
 // ClipMode selects how a layered node clips descendants.
@@ -181,9 +169,7 @@ type Border struct {
 }
 
 // Stroke constructs a solid Border with uniform width in DIPs and col.
-func Stroke(width float32, col Color) Border {
-	return Border{Width: width, Color: col}
-}
+func Stroke(width float32, col Color) Border { return Border{Width: width, Color: col} }
 
 // StrokeSides constructs a solid Border with independent top, right, bottom, left
 // stroke widths in DIPs (parallels PadTRBL).
@@ -274,30 +260,18 @@ func LinearGradient(angleDeg float32, stops ...GradientStop) Brush {
 
 // LinearGradientPoints constructs a linear gradient Brush between normalized box points (x0,y0)->(x1,y1).
 func LinearGradientPoints(x0, y0, x1, y1 float32, stops ...GradientStop) Brush {
-	return Brush{
-		Kind: BrushLinear,
-		P0:   [2]float32{x0, y0},
-		P1:   [2]float32{x1, y1},
-	}.withStops(stops)
+	return Brush{Kind: BrushLinear, P0: [2]float32{x0, y0}, P1: [2]float32{x1, y1}}.withStops(stops)
 }
 
 // RadialGradient constructs a radial gradient Brush centered at normalized (cx, cy) with
 // innerFrac and outerFrac radii relative to max(width, height).
 func RadialGradient(cx, cy, innerFrac, outerFrac float32, stops ...GradientStop) Brush {
-	return Brush{
-		Kind: BrushRadial,
-		P0:   [2]float32{cx, cy},
-		P1:   [2]float32{innerFrac, outerFrac},
-	}.withStops(stops)
+	return Brush{Kind: BrushRadial, P0: [2]float32{cx, cy}, P1: [2]float32{innerFrac, outerFrac}}.withStops(stops)
 }
 
 // ConicGradient constructs a conic sweep gradient centered at normalized (cx, cy) from startRad over sweepRad.
 func ConicGradient(cx, cy, startRad, sweepRad float32, stops ...GradientStop) Brush {
-	return Brush{
-		Kind: BrushConic,
-		P0:   [2]float32{cx, cy},
-		P1:   [2]float32{startRad, sweepRad},
-	}.withStops(stops)
+	return Brush{Kind: BrushConic, P0: [2]float32{cx, cy}, P1: [2]float32{startRad, sweepRad}}.withStops(stops)
 }
 
 // WithSpread returns a copy of b using spread outside [0, 1].
@@ -347,12 +321,10 @@ func brushEqual(a, b Brush) bool {
 // A shadow is active when its Color is visible (or dynamic) and Blur > 0,
 // Spread != 0, OffsetX != 0, or OffsetY != 0 (supporting zero-blur ring shadows).
 type Shadow struct {
-	Color   Color
-	Blur    float32
-	Spread  float32
-	OffsetX float32
-	OffsetY float32
-	Inset   bool
+	Color            Color
+	Blur, Spread     float32
+	OffsetX, OffsetY float32
+	Inset            bool
 }
 
 func (s Shadow) active() bool {
@@ -364,12 +336,9 @@ func (s Shadow) active() bool {
 // for a box, including optional directional progressive backdrop blur.
 // Avoid combining Handle.Blur with FilterBlur in Handle.Filters/BackdropFilters.
 type Blur struct {
-	Radius      float32
-	Backdrop    bool
-	Progressive bool
-	DirX        float32
-	DirY        float32
-	StartFrac   float32
+	Radius                float32
+	Backdrop, Progressive bool
+	DirX, DirY, StartFrac float32
 }
 
 // FilterKind selects one declarative visual/backdrop filter effect.
@@ -419,10 +388,7 @@ func FilterGrayscale(amount float32) Filter {
 }
 
 // FocusOpts configures programmatic focus requests.
-type FocusOpts struct {
-	Quiet         bool
-	PreventScroll bool
-}
+type FocusOpts struct{ Quiet, PreventScroll bool }
 
 // ScrollIntoOpts configures programmatic scroll-into-view requests.
 type ScrollIntoOpts struct {
@@ -458,14 +424,8 @@ type ScrollOpts struct {
 
 // StickyOpts configures GPU-linked sticky positioning inside an enclosing Scroll container.
 type StickyOpts struct {
-	Top       float32
-	Bottom    float32
-	Left      float32
-	Right     float32
-	PinTop    bool
-	PinBottom bool
-	PinLeft   bool
-	PinRight  bool
+	Top, Bottom, Left, Right             float32
+	PinTop, PinBottom, PinLeft, PinRight bool
 }
 
 func StickyTop(dp float32) StickyOpts    { return StickyOpts{Top: dp, PinTop: true} }
@@ -523,15 +483,13 @@ type Track struct {
 	Max  float32
 }
 
-func TrackAuto() Track                  { return Track{Kind: TrackKindAuto} }
-func TrackFixed(dp float32) Track       { return Track{Kind: TrackKindFixed, Min: dp, Max: dp} }
-func TrackFr(fr float32) Track          { return Track{Kind: TrackKindFr, Min: fr} }
-func TrackMinContent() Track            { return Track{Kind: TrackKindMinContent} }
-func TrackMaxContent() Track            { return Track{Kind: TrackKindMaxContent} }
-func TrackFitContent(max float32) Track { return Track{Kind: TrackKindFitContent, Max: max} }
-func TrackMinMax(min, max float32) Track {
-	return Track{Kind: TrackKindMinMax, Min: min, Max: max}
-}
+func TrackAuto() Track                   { return Track{Kind: TrackKindAuto} }
+func TrackFixed(dp float32) Track        { return Track{Kind: TrackKindFixed, Min: dp, Max: dp} }
+func TrackFr(fr float32) Track           { return Track{Kind: TrackKindFr, Min: fr} }
+func TrackMinContent() Track             { return Track{Kind: TrackKindMinContent} }
+func TrackMaxContent() Track             { return Track{Kind: TrackKindMaxContent} }
+func TrackFitContent(max float32) Track  { return Track{Kind: TrackKindFitContent, Max: max} }
+func TrackMinMax(min, max float32) Track { return Track{Kind: TrackKindMinMax, Min: min, Max: max} }
 
 // GridAutoFlow selects how auto-placed children fill Grid cells.
 type GridAutoFlow uint8

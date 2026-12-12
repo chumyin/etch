@@ -255,7 +255,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 	}
 	var flexDir string
 	var gap float32
-	switch h.Kind {
+	switch h.layoutKind() {
 	case nodeRow:
 		flexDir = "row"
 		gap = st.GapCol
@@ -308,7 +308,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		ID:             id,
 		Parent:         h.Parent,
 		Key:            uint64(h.Key),
-		Kind:           h.Kind.String(),
+		Kind:           h.layoutKind().String(),
 		Bounds:         b,
 		ScreenBounds:   b,
 		VisibleRect:    visRect,

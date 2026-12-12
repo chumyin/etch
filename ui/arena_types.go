@@ -55,6 +55,8 @@ const (
 	nodeFlagDirtySeg
 	nodeFlagExiting
 	nodeFlagPadLogical
+	nodeFlagDirRow
+	nodeFlagDirCol
 
 	// nodeFlagsPersistent lists node header flags owned by node lifetime, layout deferral,
 	// or emit scheduling rather than declarative builder calls. Every other flag resets on reuse.
@@ -129,6 +131,15 @@ type nodeHeader struct {
 
 func (n *nodeHeader) isAlive() bool            { return n.Flags&nodeFlagAlive != 0 }
 func (n *nodeHeader) isRelayoutBoundary() bool { return n.Flags&nodeFlagRelayoutBound != 0 }
+func (n *nodeHeader) layoutKind() nodeKind {
+	if n.Flags&nodeFlagDirRow != 0 {
+		return nodeRow
+	}
+	if n.Flags&nodeFlagDirCol != 0 {
+		return nodeCol
+	}
+	return n.Kind
+}
 
 // Table 2: layoutStyle holds dense layout constraints & grid placement (0 Go pointers).
 type layoutStyle struct {
