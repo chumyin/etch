@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"time"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -26,6 +25,10 @@ type (
 		fence uintptr
 		val   uint64
 	}
+	retiredDescHeapRec struct {
+		pool     *descPool
+		fenceVal uint64
+	}
 )
 
 // Renderer executes GPUScene + RDGPlan on Direct3D 12 SM 5.1 using c0rt COM calls.
@@ -37,22 +40,26 @@ type Renderer struct {
 	composed bool
 	wideGam  bool
 
-	swapChain     uintptr
-	waitableObj   uintptr
-	waitStopEv    uintptr
-	waitMu        sync.Mutex
-	waitClosed    bool
-	waitTokenHeld bool
-	waitPending   bool
-	waitWG        sync.WaitGroup
-	dcompDev    uintptr
-	dcompTgt    uintptr
-	dcompVis    uintptr
-	swapFlags   uint32
-	swapBufs    [swapBufferCount]gpuTex
-	seenGen     [swapBufferCount]uint64
-	seenSeq     [swapBufferCount]uint64
-	swapGen     uint64
+	swapChain                uintptr
+	waitableObj              uintptr
+	waitStopEv               uintptr
+	waitCancelEv             uintptr
+	waitMu                   sync.Mutex
+	waitClosed               bool
+	waitTokenHeld            bool
+	waitPending              bool
+	waitGen                  uint64
+	waitWG                   sync.WaitGroup
+	dcompDev                 uintptr
+	dcompTgt                 uintptr
+	dcompVis                 uintptr
+	swapFlags                uint32
+	swapShaderInput          bool
+	swapPresentedAfterCreate bool
+	swapBufs                 [swapBufferCount]gpuTex
+	seenGen                  [swapBufferCount]uint64
+	seenSeq                  [swapBufferCount]uint64
+	swapGen                  uint64
 
 	offscreenTex     gpuTex
 	depthTex         gpuTex
@@ -72,47 +79,57 @@ type Renderer struct {
 	exportRTs        map[uint16]*exportRT
 
 	srvPool, cpuSRVPool, rtvPool, dsvPool *descPool
+	activeSRVPool                         *descPool
+	overflowSRVPools                      []*descPool
+	retiredDescHeaps                      []retiredDescHeapRec
 	store                                 *stagedUploadStore
-	lastTexReg                *gpu.TextureRegistry
-	atlasSync                 gpu.AtlasSync
-	sceneUpload               gpu.SceneUploadTracker
-	cpuCull                   scene.CPUDrawListBuilder
-	drawList                  scene.CPUDrawList
+	lastTexReg                            *gpu.TextureRegistry
+	atlasSync                             gpu.AtlasSync
+	sceneUpload                           gpu.SceneUploadTracker
+	cpuCull                               scene.CPUDrawListBuilder
+	drawList                              scene.CPUDrawList
 
-	cl, cl4, cl7                                            uintptr
-	fence, sharedFence                                      uintptr
-	sharedFenceHandle                                       uintptr
-	fenceSeq, frameSeq, lastSubmittedFence, renderGen       atomic.Uint64
-	destroyed                                               atomic.Bool
-	pendingExportSigVal uint64
-	slots               [maxInFlight]frameSlot
-	curSlot             int
-	pixelFmt            uint32
-	width, height       int
-	scale               float32
-	needFullFrame       bool
-	offscreenRendered   bool
-	firstSent           bool
-	motionActive        bool
-	hasPendingSubmit    bool
-	hasCustomItems      bool
-	scratchCleared      bool
-	mainPassOpen        bool
-	lastCBV             uint64
-	lastSlotHeapBase    uint32
-	backdropCount       uint32
-	backdropTexs        [8]*gpuTex
-	nextTexIdx          int
-	nextMetaIdx         int
-	boundTexs           [maxBoundTextures]uint32
-	texMetasHost        [64]texMetaGPU
-	texTableHost        [maxTexTableSlots]uint32
-	targetPerGroup      []bool
-	targetROI           []geom.RectF
-	targetDst           []int32
-	activeDirtyBuf      []geom.RectF
-	dirtyPxRects        []image.Rectangle
-	waitFences          []waitFenceRec
+	cl, cl4, cl7                                                          uintptr
+	fence, sharedFence                                                    uintptr
+	sharedFenceHandle                                                     uintptr
+	fenceSeq, exportFenceSeq, frameSeq, lastSubmittedFence, renderGen     atomic.Uint64
+	destroyed                                                             atomic.Bool
+	pendingExportSigVal                                                   uint64
+	pendingBackBufIdx                                                     int
+	pendingFrameSeq                                                       uint64
+	pendingPartialDirty                                                   bool
+	slots                                                                 [maxInFlight]frameSlot
+	curSlot                                                               int
+	pixelFmt                                                              uint32
+	width, height                                                         int
+	scale                                                                 float32
+	needFullFrame                                                         bool
+	offscreenRendered                                                     bool
+	firstSent                                                             bool
+	motionActive                                                          bool
+	hasPendingSubmit                                                      bool
+	hasCustomItems                                                        bool
+	scratchCleared                                                        bool
+	mainPassOpen                                                          bool
+	inGraphicsPass                                                        bool
+	inComputePass                                                         bool
+	lastCBV                                                               uint64
+	lastSlotHeapBase                                                      uint32
+	backdropCount                                                         uint32
+	backdropTexs                                                          [8]*gpuTex
+	nextTexIdx                                                            int
+	nextMetaIdx                                                           int
+	boundTexs                                                             [maxBoundTextures]uint32
+	texMetasHost                                                          [64]texMetaGPU
+	texTableHost                                                          [maxTexTableSlots]uint32
+	targetPerGroup                                                        []bool
+	targetSkipped                                                         []bool
+	targetROI                                                             []geom.RectF
+	targetDst                                                             []int32
+	activeDirtyBuf                                                        []geom.RectF
+	dirtyPxRects                                                          []image.Rectangle
+	presentDirtyRects                                                     []d3d12Rect
+	waitFences                                                            []waitFenceRec
 	spansHost           []spanDescGPU
 	chunksHost          []spanChunkGPU
 	dirtyHost           [][4]float32
@@ -174,21 +191,21 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 
 func newRendererBase(dev *Device, offscreen, composed bool, pf uint32, w, h int, scale float32) (*Renderer, error) {
 	// Shader-visible CBV_SRV_UAV heap:
-	//   [0..383]    : 3 frame slots (3 * 123 = 369 descriptors: 22 SRVs + 5 UAVs + 96 TexTable SRVs each)
-	//   [384..4095] : per-slot dynamic pass-local SRV/UAV tables
+	//   [0..383]      : 3 frame slots (3 * 123 = 369 descriptors: 22 SRVs + 5 UAVs + 96 TexTable SRVs each)
+	//   [384..16383]  : per-slot dynamic pass-local SRV/UAV tables (~5333/slot + overflow chunks on exhaustion)
 	const slotStaticEnd = 384
-	srvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, 4096, true, 0, slotStaticEnd, maxInFlight)
+	srvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, shaderVisDescHeapCap, true, 0, slotStaticEnd, maxInFlight)
 	if err != nil {
 		return nil, err
 	}
 	// Non-shader-visible CBV_SRV_UAV staging heap holding persistent texture SRVs/UAVs
 	// copied into the shader-visible heap via CopyDescriptorsSimple.
-	cpuSRVPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, 1024, false, 1, 1024, 0)
+	cpuSRVPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, cpuSRVDescHeapCap, false, 1, cpuSRVDescHeapCap, 0)
 	if err != nil {
 		srvPool.destroy()
 		return nil, err
 	}
-	rtvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeRTV, 64, false, 1, 64, 0)
+	rtvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeRTV, rtvDescHeapCap, false, 1, rtvDescHeapCap, 0)
 	if err != nil {
 		cpuSRVPool.destroy()
 		srvPool.destroy()
@@ -204,10 +221,11 @@ func newRendererBase(dev *Device, offscreen, composed bool, pf uint32, w, h int,
 	r := &Renderer{
 		dev: dev, cal: dev.cal, isOffscr: offscreen, composed: composed,
 		pixelFmt: pf, width: w, height: h, scale: scale, needFullFrame: true,
-		srvPool: srvPool, cpuSRVPool: cpuSRVPool, rtvPool: rtvPool, dsvPool: dsvPool,
-		store:     newStagedUploadStore(dev.dev, cpuSRVPool, rtvPool),
-		exportRTs: make(map[uint16]*exportRT, 4),
-		residency: gpu.ResidencyActive,
+		srvPool: srvPool, activeSRVPool: srvPool, cpuSRVPool: cpuSRVPool, rtvPool: rtvPool, dsvPool: dsvPool,
+		store:             newStagedUploadStore(dev.dev, cpuSRVPool, rtvPool),
+		exportRTs:         make(map[uint16]*exportRT, 4),
+		residency:         gpu.ResidencyActive,
+		pendingBackBufIdx: -1,
 	}
 	dev.psoRetirer.Register(r)
 	for i := range r.slots {
@@ -236,33 +254,65 @@ func newRendererBase(dev *Device, offscreen, composed bool, pf uint32, w, h int,
 	return r, nil
 }
 
+func buildSwapChainDesc1(w, h int, pf, flags uint32, composed, shaderInput bool) dxgiSwapChainDesc1 {
+	usage := uint32(dxgiUsageRenderTargetOutput)
+	if shaderInput {
+		usage |= dxgiUsageShaderInput
+	}
+	scaling := uint32(dxgiScalingNone)
+	alpha := uint32(dxgiAlphaModeIgnore)
+	if composed {
+		// DirectComposition requires DXGI_SCALING_STRETCH and premultiplied alpha.
+		scaling = dxgiScalingStretch
+		alpha = dxgiAlphaModePremultiplied
+	}
+	return dxgiSwapChainDesc1{
+		Width: uint32(w), Height: uint32(h), Format: pf,
+		SampleCount: 1, BufferUsage: usage,
+		BufferCount: swapBufferCount, Scaling: scaling,
+		SwapEffect: dxgiSwapEffectFlipSequential, AlphaMode: alpha,
+		Flags: flags,
+	}
+}
+
 func (r *Renderer) initSwapChain(hwnd uintptr, w, h int, composed bool) error {
 	flags := uint32(dxgiSwapChainFlagWaitableObj)
 	if r.dev.allowTearing && !composed {
 		flags |= dxgiSwapChainFlagAllowTearing
 	}
 	r.swapFlags = flags
-	desc := dxgiSwapChainDesc1{
-		Width: uint32(w), Height: uint32(h), Format: r.pixelFmt,
-		SampleCount: 1, BufferUsage: dxgiUsageRenderTargetOutput,
-		BufferCount: swapBufferCount, Scaling: dxgiScalingStretch,
-		SwapEffect: dxgiSwapEffectFlipDiscard, AlphaMode: dxgiAlphaModeIgnore,
-		Flags: flags,
-	}
-	var sc1 uintptr
-	if composed {
-		desc.AlphaMode = dxgiAlphaModePremultiplied
-		if hr := com5(r.dev.factory, slotFactoryCreateSwapChainForComp, r.dev.queue, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&sc1))); failed(hr) || sc1 == 0 {
-			return hrErr("CreateSwapChainForComposition", hr)
+	createSC := func(desc *dxgiSwapChainDesc1) (uintptr, uintptr) {
+		var sc1 uintptr
+		if composed {
+			hr := com5(r.dev.factory, slotFactoryCreateSwapChainForComp, r.dev.queue, uintptr(unsafe.Pointer(desc)), 0, uintptr(unsafe.Pointer(&sc1)))
+			return sc1, hr
 		}
+		hr := com7(r.dev.factory, slotFactoryCreateSwapChainForHwnd, r.dev.queue, hwnd, uintptr(unsafe.Pointer(desc)), 0, 0, uintptr(unsafe.Pointer(&sc1)))
+		return sc1, hr
+	}
+	desc := buildSwapChainDesc1(w, h, r.pixelFmt, flags, composed, true)
+	sc1, hr := createSC(&desc)
+	if !failed(hr) && sc1 != 0 {
+		r.swapShaderInput = true
+	} else {
+		r.swapShaderInput = false
+		desc = buildSwapChainDesc1(w, h, r.pixelFmt, flags, composed, false)
+		sc1, hr = createSC(&desc)
+		if failed(hr) || sc1 == 0 {
+			if composed {
+				return hrErr("CreateSwapChainForComposition", hr)
+			}
+			return hrErr("CreateSwapChainForHwnd", hr)
+		}
+	}
+	if composed {
 		if err := r.attachCompositionSwapChain(hwnd, sc1); err != nil {
 			releaseCOM(sc1)
 			return err
 		}
 	} else {
-		if hr := com7(r.dev.factory, slotFactoryCreateSwapChainForHwnd, r.dev.queue, hwnd, uintptr(unsafe.Pointer(&desc)), 0, 0, uintptr(unsafe.Pointer(&sc1))); failed(hr) || sc1 == 0 {
-			return hrErr("CreateSwapChainForHwnd", hr)
-		}
+		// Prevent DXGI from hijacking Alt+Enter into exclusive fullscreen.
+		_ = com3(r.dev.factory, slotFactoryMakeWindowAssoc, hwnd, dxgiMWANoAltEnter)
 	}
 	sc3 := queryCOM(sc1, &iidIDXGISwapChain3)
 	releaseCOM(sc1)
@@ -274,9 +324,13 @@ func (r *Renderer) initSwapChain(hwnd uintptr, w, h int, composed bool) error {
 	r.waitableObj = com1(r.swapChain, slotSwapGetFrameLatencyWaitableObj)
 	if r.waitableObj != 0 && procCreateEventW != nil {
 		r.waitStopEv, _, _ = procCreateEventW.Call(0, 1, 0, 0)
+		r.waitCancelEv, _, _ = procCreateEventW.Call(0, 1, 0, 0)
 	}
 	r.swapGen++
-	r.acquireSwapBuffers(w, h)
+	r.swapPresentedAfterCreate = false
+	if err := r.acquireSwapBuffers(w, h); err != nil {
+		return err
+	}
 	return r.ensureDepthBuffer(w, h)
 }
 
@@ -331,23 +385,38 @@ func (r *Renderer) completeLastTexReg() {
 	}
 }
 
-func (r *Renderer) acquireSwapBuffers(w, h int) {
+func (r *Renderer) acquireSwapBuffers(w, h int) error {
 	for i := range swapBufferCount {
 		releaseCOM(r.swapBufs[i].res)
+		r.swapBufs[i].res = 0
 		var buf uintptr
-		if !failed(com4(r.swapChain, slotSwapGetBuffer, uintptr(i), uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&buf)))) && buf != 0 {
-			rtv := r.swapBufs[i].rtvIdx
-			if rtv == 0 {
-				rtv = r.rtvPool.allocStatic()
-				if rtv == invalidDescIdx {
-					releaseCOM(buf)
-					continue
+		hr := com4(r.swapChain, slotSwapGetBuffer, uintptr(i), uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&buf)))
+		if failed(hr) || buf == 0 {
+			return r.dev.checkDeviceLost("IDXGISwapChain::GetBuffer", hr)
+		}
+		rtv := r.swapBufs[i].rtvIdx
+		if rtv == 0 {
+			rtv = r.rtvPool.allocStatic()
+			if rtv == invalidDescIdx {
+				releaseCOM(buf)
+				return fmt.Errorf("d3d12: RTV descriptor pool exhausted for swapchain buffer %d", i)
+			}
+		}
+		createTexRTV(r.dev.dev, buf, r.pixelFmt, r.rtvPool.cpuAt(rtv))
+		srv := r.swapBufs[i].srvIdx
+		if r.swapShaderInput {
+			if srv == 0 {
+				if idx := r.cpuSRVPool.allocStatic(); idx != invalidDescIdx {
+					srv = idx
 				}
 			}
-			createTexRTV(r.dev.dev, buf, r.pixelFmt, r.rtvPool.cpuAt(rtv))
-			r.swapBufs[i] = gpuTex{res: buf, rtvIdx: rtv, w: w, h: h, fmt: r.pixelFmt, curState: d3d12ResStatePresent, curLayout: d3d12BarrierLayoutPresent}
+			if srv != 0 {
+				createTexSRV(r.dev.dev, buf, r.pixelFmt, 0, d3d12DefaultCompMap4, r.cpuSRVPool.cpuAt(srv))
+			}
 		}
+		r.swapBufs[i] = gpuTex{res: buf, srvIdx: srv, rtvIdx: rtv, w: w, h: h, fmt: r.pixelFmt, curState: d3d12ResStatePresent, curLayout: d3d12BarrierLayoutPresent}
 	}
+	return nil
 }
 
 func (r *Renderer) ensureDepthBuffer(w, h int) error {
@@ -391,6 +460,45 @@ func (r *Renderer) SetMotionActive(a bool) {
 	}
 }
 
+func (r *Renderer) drainRetiredDescHeaps(completedVal uint64, all bool) {
+	if r == nil || len(r.retiredDescHeaps) == 0 {
+		return
+	}
+	kept := r.retiredDescHeaps[:0]
+	for _, rec := range r.retiredDescHeaps {
+		if all || rec.fenceVal <= completedVal {
+			if rec.pool != nil {
+				rec.pool.destroy()
+			}
+		} else {
+			kept = append(kept, rec)
+		}
+	}
+	r.retiredDescHeaps = kept
+}
+
+func (r *Renderer) cancelWaiter() {
+	if r == nil {
+		return
+	}
+	r.waitMu.Lock()
+	r.waitGen++
+	r.waitTokenHeld = false
+	cancelEv := r.waitCancelEv
+	r.waitMu.Unlock()
+	if cancelEv != 0 && procSetEvent != nil {
+		procSetEvent.Call(cancelEv)
+	}
+	r.waitWG.Wait()
+	r.waitMu.Lock()
+	if cancelEv != 0 && procResetEvent != nil {
+		procResetEvent.Call(cancelEv)
+	}
+	r.waitPending = false
+	r.waitTokenHeld = false
+	r.waitMu.Unlock()
+}
+
 func (r *Renderer) Ready(wake func()) bool {
 	if r == nil || r.isOffscr || r.residency != gpu.ResidencyActive {
 		return true
@@ -400,7 +508,7 @@ func (r *Renderer) Ready(wake func()) bool {
 		r.waitMu.Unlock()
 		return true
 	}
-	obj, stopEv := r.waitableObj, r.waitStopEv
+	obj, stopEv, cancelEv := r.waitableObj, r.waitStopEv, r.waitCancelEv
 	res, _, _ := procWaitForSingleObject.Call(obj, 0)
 	if res == 0 {
 		r.waitTokenHeld = true
@@ -409,33 +517,40 @@ func (r *Renderer) Ready(wake func()) bool {
 	}
 	if wake != nil && !r.waitPending {
 		r.waitPending = true
+		gen := r.waitGen
 		r.waitWG.Add(1)
 		go func() {
 			defer r.waitWG.Done()
 			gotToken := false
-			if stopEv != 0 && procWaitForMultipleObjects != nil {
-				handles := [2]uintptr{stopEv, obj}
-				wres, _, _ := procWaitForMultipleObjects.Call(2, uintptr(unsafe.Pointer(&handles[0])), 0, 16)
-				runtime.KeepAlive(handles)
-				if wres == 0 {
-					r.waitMu.Lock()
-					r.waitPending = false
-					r.waitMu.Unlock()
-					return
+			if procWaitForMultipleObjects != nil {
+				var handles [3]uintptr
+				n := uintptr(0)
+				if stopEv != 0 {
+					handles[n] = stopEv
+					n++
 				}
-				gotToken = wres == 1
+				if cancelEv != 0 {
+					handles[n] = cancelEv
+					n++
+				}
+				objIdx := n
+				handles[n] = obj
+				n++
+				wres, _, _ := procWaitForMultipleObjects.Call(n, uintptr(unsafe.Pointer(&handles[0])), 0, infiniteWait)
+				runtime.KeepAlive(handles)
+				gotToken = wres == objIdx
 			} else {
-				wres, _, _ := procWaitForSingleObject.Call(obj, 16)
+				wres, _, _ := procWaitForSingleObject.Call(obj, infiniteWait)
 				gotToken = wres == 0
 			}
 			r.waitMu.Lock()
 			r.waitPending = false
-			if gotToken {
+			stale := r.waitClosed || r.waitGen != gen
+			if gotToken && !stale {
 				r.waitTokenHeld = true
 			}
-			closed := r.waitClosed
 			r.waitMu.Unlock()
-			if !closed {
+			if gotToken && !stale {
 				wake()
 			}
 		}()
@@ -472,6 +587,9 @@ func (r *Renderer) BufferAge() uint32 {
 }
 
 func (r *Renderer) Resize(width, height int, scale float32) error {
+	if r == nil || r.dev == nil || r.dev.IsLost() {
+		return gpu.ErrDeviceLost
+	}
 	width, height = max(width, 1), max(height, 1)
 	scaleChanged := scale > 0 && scale != r.scale
 	if scale > 0 {
@@ -481,14 +599,26 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if sameSize && !scaleChanged {
 		return nil
 	}
+	// DPI-only scale change with unchanged physical pixel dimensions: keep depth/swapchain intact.
+	if sameSize && scaleChanged {
+		r.needFullFrame = true
+		r.offscreenRendered = false
+		return nil
+	}
 	r.abortFrame()
+	r.cancelWaiter()
 	r.waitAllInFlight()
+	r.drainRetiredDescHeaps(0, true)
 	r.completeLastTexReg()
 	r.store.drainRetired(0, true)
 	r.dev.psoRetirer.Drain(false, releaseCOM)
 	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
 	r.seenGen, r.seenSeq = [swapBufferCount]uint64{}, [swapBufferCount]uint64{}
 	if err := r.ensureDepthBuffer(width, height); err != nil {
+		if r.dev.IsLost() {
+			r.dev.MarkLost()
+			return gpu.ErrDeviceLost
+		}
 		return err
 	}
 	r.retireTex(r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
@@ -502,51 +632,105 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.store.drainRetired(0, true)
 		r.offscreenTex = createTex2D(r.dev.dev, r.cpuSRVPool, r.rtvPool, r.pixelFmt, width, height, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
 		if r.offscreenTex.res == 0 {
+			if r.dev.IsLost() {
+				r.dev.MarkLost()
+				return gpu.ErrDeviceLost
+			}
 			return fmt.Errorf("d3d12: offscreen target %dx%d creation failed", width, height)
 		}
 		return nil
 	}
 	if r.swapChain != 0 {
-		r.waitMu.Lock()
-		r.waitTokenHeld = false
-		r.waitMu.Unlock()
 		for i := range swapBufferCount {
 			releaseCOM(r.swapBufs[i].res)
 			r.swapBufs[i].res = 0
 		}
 		if hr := com6(r.swapChain, slotSwapResizeBuffers, swapBufferCount, uintptr(width), uintptr(height), uintptr(r.pixelFmt), uintptr(r.swapFlags)); failed(hr) {
-			if uint32(hr) == dxgiErrDeviceRemoved || uint32(hr) == dxgiErrDeviceReset {
-				r.dev.MarkLost()
-				return gpu.ErrDeviceLost
-			}
-			return hrErr("IDXGISwapChain::ResizeBuffers", hr)
+			return r.dev.checkDeviceLost("IDXGISwapChain::ResizeBuffers", hr)
 		}
 		r.swapGen++
-		r.acquireSwapBuffers(width, height)
+		r.swapPresentedAfterCreate = false
+		if err := r.acquireSwapBuffers(width, height); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
+	if r == nil {
+		return
+	}
 	r.residency = tier
-	if tier != gpu.ResidencyActive {
-		r.waitAllInFlight()
-		r.store.drainRetired(0, true)
-		r.dev.psoRetirer.Drain(false, releaseCOM)
-		if tier >= gpu.ResidencyTier1B {
-			r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
-			r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
-			r.retireTexPool(&r.blurPool)
-			r.retireTexPool(&r.perGroupPool)
+	if tier == gpu.ResidencyActive {
+		return
+	}
+	if !r.isOffscr {
+		r.cancelWaiter()
+	}
+	r.waitAllInFlight()
+	r.drainRetiredDescHeaps(0, true)
+	r.store.drainRetired(0, true)
+	r.dev.psoRetirer.Drain(false, releaseCOM)
+	if r.store != nil {
+		limit := uint64(bool2Int(tier < gpu.ResidencyHidden)) * maxIdleStagingBytes
+		for i := range r.store.stageBuf {
+			if r.store.stageBuf[i].capBytes > limit {
+				r.store.stageBuf[i].destroy()
+			}
+		}
+	}
+	if tier == gpu.ResidencyTier1A {
+		return
+	}
+	if tier >= gpu.ResidencyTier1B {
+		r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
+		r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
+		r.retireTexPool(&r.blurPool)
+		r.retireTexPool(&r.perGroupPool)
+		if r.store != nil {
+			curFrame := r.frameSeq.Load()
+			ageLimit := [2]uint64{60, 15}[bool2Int(tier == gpu.ResidencyHidden)]
+			for idKey, img := range r.store.images {
+				if img.tex.res != 0 && (tier == gpu.ResidencyLowMemory || (curFrame >= img.lastUsed && curFrame-img.lastUsed >= ageLimit)) {
+					r.store.retireTex(img.tex)
+					delete(r.store.images, idKey)
+				}
+			}
+			if tier == gpu.ResidencyLowMemory {
+				for k := range r.store.atlasPages {
+					for p := range r.store.atlasPages[k] {
+						if ap := &r.store.atlasPages[k][p]; ap.tex.res != 0 {
+							r.store.retireTex(ap.tex)
+							*ap = gpuAtlasPage{}
+						}
+					}
+				}
+				r.atlasSync.Reset()
+				for i := range r.slots {
+					clear(r.slots[i].lastTexTable[:])
+				}
+			}
 			r.store.drainRetired(0, true)
 		}
 	}
 }
 
 func (r *Renderer) waitAllInFlight() {
+	if r == nil {
+		return
+	}
 	for i := range maxInFlight {
 		waitFence(r.fence, r.slots[i].fenceVal)
 		r.slots[i].fenceVal = 0
+	}
+	// Signal and wait on a fresh fence on r.dev.queue so post-Present DXGI work
+	// referencing swapchain backbuffers completes before backbuffer release or ResizeBuffers.
+	if r.dev != nil && r.dev.queue != 0 && r.fence != 0 && !r.dev.IsLost() {
+		fv := r.fenceSeq.Add(1)
+		if !failed(com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(fv))) {
+			waitFence(r.fence, fv)
+		}
 	}
 }
 
@@ -557,12 +741,14 @@ func (r *Renderer) ResetSession() {
 	}
 	r.abortFrame()
 	r.waitAllInFlight()
+	r.drainRetiredDescHeaps(0, true)
 	r.completeLastTexReg()
 	r.needFullFrame, r.firstSent, r.offscreenRendered, r.lastTexReg = true, false, false, nil
 	r.seenGen, r.seenSeq = [swapBufferCount]uint64{}, [swapBufferCount]uint64{}
 	r.sceneUpload.Reset()
 	for i := range r.slots {
 		r.slots[i].upload.Invalidate()
+		r.slots[i].invalidateDescriptors()
 		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
 			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
 			for _, k := range r.slots[i].texSlotClear {
@@ -596,6 +782,20 @@ func (r *Renderer) ResetSession() {
 	}
 }
 
+func buildPresentDirtyRects(dst []d3d12Rect, rects []image.Rectangle, w, h int) []d3d12Rect {
+	dst = dst[:0]
+	for _, pr := range rects {
+		x0 := max(pr.Min.X, 0)
+		y0 := max(pr.Min.Y, 0)
+		x1 := min(pr.Max.X, w)
+		y1 := min(pr.Max.Y, h)
+		if x1 > x0 && y1 > y0 {
+			dst = append(dst, d3d12Rect{Left: int32(x0), Top: int32(y0), Right: int32(x1), Bottom: int32(y1)})
+		}
+	}
+	return dst
+}
+
 func (r *Renderer) Present() error {
 	if !r.hasPendingSubmit {
 		return nil
@@ -604,7 +804,9 @@ func (r *Renderer) Present() error {
 	slot := &r.slots[r.curSlot]
 	if hr := com1(r.cl, slotCLClose); failed(hr) {
 		r.setRenderBusy(false)
-		return hrErr("CommandList::Close", hr)
+		r.retireOverflowPools(r.fenceSeq.Load())
+		r.needFullFrame = true
+		return r.dev.checkDeviceLost("CommandList::Close", hr)
 	}
 	for _, wf := range r.waitFences {
 		if wf.fence != 0 && wf.val != 0 {
@@ -614,7 +816,13 @@ func (r *Renderer) Present() error {
 	r.waitFences = r.waitFences[:0]
 	com3(r.dev.queue, slotQueueExecuteCommandLists, 1, uintptr(unsafe.Pointer(&r.cl)))
 	slot.fenceVal = r.fenceSeq.Add(1)
-	_ = com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(slot.fenceVal))
+	if hr := com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(slot.fenceVal)); failed(hr) {
+		r.setRenderBusy(false)
+		r.retireOverflowPools(slot.fenceVal)
+		r.needFullFrame = true
+		return r.dev.checkDeviceLost("CommandQueue::Signal", hr)
+	}
+	r.retireOverflowPools(slot.fenceVal)
 	r.lastSubmittedFence.Store(slot.fenceVal)
 	r.setRenderBusy(false)
 	if r.pendingExportSigVal != 0 && r.sharedFence != 0 {
@@ -625,53 +833,81 @@ func (r *Renderer) Present() error {
 	var presentErr error
 	if r.isOffscr {
 		waitFence(r.fence, slot.fenceVal)
+		if r.dev.DeviceRemovedReason() != 0 {
+			r.dev.MarkLost()
+			presentErr = gpu.ErrDeviceLost
+		} else {
+			r.offscreenRendered = true
+			r.needFullFrame = false
+		}
 	} else if r.swapChain != 0 {
 		r.waitMu.Lock()
-		r.waitTokenHeld = false
+		if r.waitTokenHeld {
+			r.waitTokenHeld = false
+		} else if r.waitableObj != 0 && !r.waitClosed {
+			// Consume an available token on immediate/non-paced presents to keep semaphore 1:1.
+			_, _, _ = procWaitForSingleObject.Call(r.waitableObj, 0)
+		}
 		r.waitMu.Unlock()
-		t0 := time.Now()
+
 		uncapped := os.Getenv("ETCH_UNCAPPED") == "1"
-		if uncapped && (r.swapFlags&dxgiSwapChainFlagAllowTearing) != 0 {
-			hr := com3(r.swapChain, slotSwapPresent, 0, dxgiPresentAllowTearing)
-			if failed(hr) {
-				presentErr = r.mapPresentErr(hr)
-			}
+		tearing := uncapped && !r.composed && (r.swapFlags&dxgiSwapChainFlagAllowTearing) != 0
+		var syncInterval, flags uint32
+		var params dxgiPresentParameters
+		if tearing {
+			syncInterval = 0
+			flags = dxgiPresentAllowTearing
 		} else {
-			var hr uintptr
-			for retry := 0; retry < 16; retry++ {
-				hr = com3(r.swapChain, slotSwapPresent, 0, dxgiPresentDoNotWait)
-				if uint32(hr) != dxgiErrWasStillDrawing {
-					break
+			syncInterval = 1
+			flags = 0
+			// DXGI requires 0 dirty rects on the first present after swapchain creation or ResizeBuffers.
+			if r.pendingPartialDirty && r.swapPresentedAfterCreate && len(r.dirtyPxRects) > 0 {
+				r.presentDirtyRects = buildPresentDirtyRects(r.presentDirtyRects, r.dirtyPxRects, r.width, r.height)
+				if len(r.presentDirtyRects) > 0 {
+					params.DirtyRectsCount = uint32(len(r.presentDirtyRects))
+					params.PDirtyRects = uintptr(unsafe.Pointer(&r.presentDirtyRects[0]))
 				}
-				time.Sleep(time.Millisecond)
-			}
-			if uint32(hr) == dxgiErrWasStillDrawing {
-				hr = com3(r.swapChain, slotSwapPresent, 1, 0)
-			}
-			if failed(hr) {
-				presentErr = r.mapPresentErr(hr)
 			}
 		}
-		_ = t0
+		hr := com4(r.swapChain, slotSwapPresent1, uintptr(syncInterval), uintptr(flags), uintptr(unsafe.Pointer(&params)))
+		runtime.KeepAlive(r.presentDirtyRects)
+		if failed(hr) {
+			presentErr = r.mapPresentErr(hr)
+			r.needFullFrame = true
+		} else {
+			r.swapPresentedAfterCreate = true
+			if r.pendingBackBufIdx >= 0 && r.pendingBackBufIdx < swapBufferCount {
+				r.seenGen[r.pendingBackBufIdx] = r.swapGen
+				r.seenSeq[r.pendingBackBufIdx] = r.pendingFrameSeq
+			}
+			r.needFullFrame = false
+		}
 	}
+	r.pendingBackBufIdx = -1
+	r.pendingPartialDirty = false
 	r.curSlot = (r.curSlot + 1) % maxInFlight
-	if r.host != nil && !r.firstSent {
+	if presentErr == nil && r.host != nil && !r.firstSent {
 		r.firstSent = true
 		r.host.FirstFrame()
 	}
 	return presentErr
 }
 
-func (r *Renderer) mapPresentErr(hr uintptr) error {
-	code := uint32(hr)
-	if code == dxgiErrDeviceRemoved || code == dxgiErrDeviceReset {
-		r.dev.MarkLost()
-		return gpu.ErrDeviceLost
+func (r *Renderer) retireOverflowPools(fenceVal uint64) {
+	for _, p := range r.overflowSRVPools {
+		if p != nil {
+			r.retiredDescHeaps = append(r.retiredDescHeaps, retiredDescHeapRec{pool: p, fenceVal: fenceVal})
+		}
 	}
-	if code == dxgiErrWasStillDrawing {
+	r.overflowSRVPools = r.overflowSRVPools[:0]
+	r.activeSRVPool = r.srvPool
+}
+
+func (r *Renderer) mapPresentErr(hr uintptr) error {
+	if uint32(hr) == dxgiErrWasStillDrawing {
 		return gpu.ErrFrameSkipped
 	}
-	return hrErr("IDXGISwapChain::Present", hr)
+	return r.dev.checkDeviceLost("IDXGISwapChain1::Present1", hr)
 }
 
 func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
@@ -776,7 +1012,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.waitMu.Lock()
 	r.waitClosed = true
-	stopEv := r.waitStopEv
+	stopEv, cancelEv := r.waitStopEv, r.waitCancelEv
 	r.waitMu.Unlock()
 	if stopEv != 0 && procSetEvent != nil {
 		procSetEvent.Call(stopEv)
@@ -786,8 +1022,14 @@ func (r *Renderer) Destroy() {
 		procCloseHandle.Call(stopEv)
 		r.waitStopEv = 0
 	}
+	if cancelEv != 0 {
+		procCloseHandle.Call(cancelEv)
+		r.waitCancelEv = 0
+	}
 	r.abortFrame()
 	r.waitAllInFlight()
+	r.retireOverflowPools(0)
+	r.drainRetiredDescHeaps(0, true)
 	r.completeLastTexReg()
 	r.lastTexReg = nil
 	r.destroyed.Store(true)

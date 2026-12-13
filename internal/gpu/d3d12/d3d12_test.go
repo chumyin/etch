@@ -216,6 +216,10 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"progStartFrac",
 		"layerBounds",
 		"progDir",
+		"sigmaScale",
+		"g.blendMode == 0u",
+		"gm.page != 0u || it.extra0 <= 0.0",
+		"3.0 * sigma + 1.0",
 		"smoothstep",
 		"vs_earlyz",
 		"ps_earlyz",
@@ -282,5 +286,44 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		if !strings.Contains(src, needle) {
 			t.Errorf("shaders.hlsl apply_blend_21 missing blend mode %q", needle)
 		}
+	}
+}
+
+func TestBuildPortableCustomHLSLOneArgAndMathRewrites(t *testing.T) {
+	// 1. PortableSource uses 1-arg EtchFrag, SampleLevel(..., 0.0), and rewrites mix/fract/mod/inversesqrt on identifier boundaries.
+	portSrc := gpu.BuildPortableCustomHLSL(gpu.MaterialDesc{
+		Name:           "math_test",
+		PortableSource: "float a = mix(0.0, 1.0, fract(frag.uv.x)); float b = mod(frag.uv.y, 0.5); float c = inversesqrt(4.0); float fmodVal = fmod(1.0, 2.0); float mymix = 1.0; return vec4(a, b, c, fmodVal * mymix) * etch_sample(0, frag.uv);",
+	})
+	for _, want := range []string{
+		"float4 etch_main(EtchFrag frag)",
+		"return etch_main(frag) * cov;",
+		"SampleLevel(g_sampLinear, uv, 0.0)",
+		"SampleLevel(g_sampNearest, uv, 0.0)",
+		"lerp(0.0, 1.0, frac(frag.uv.x))",
+		"_etch_mod(frag.uv.y, 0.5)",
+		"rsqrt(4.0)",
+		"fmod(1.0, 2.0)",
+		"float mymix = 1.0;",
+	} {
+		if !strings.Contains(portSrc, want) {
+			t.Errorf("BuildPortableCustomHLSL(PortableSource) missing %q", want)
+		}
+	}
+	if strings.Contains(portSrc, ".Sample(") {
+		t.Error("BuildPortableCustomHLSL must use .SampleLevel(..., 0.0) instead of .Sample(")
+	}
+	if strings.Contains(portSrc, "etch_main(frag, inp.pflags)") {
+		t.Error("BuildPortableCustomHLSL must invoke 1-arg entry point")
+	}
+
+	// 2. Direct 1-arg HLSLSource entry point must be invoked with 1 arg without arity mismatch.
+	hlslSrc := gpu.BuildPortableCustomHLSL(gpu.MaterialDesc{
+		Name:       "direct_hlsl",
+		EntryPoint: "custom_entry",
+		HLSLSource: "float4 custom_entry(EtchFrag frag) { return etch_sample(0, frag.uv); }",
+	})
+	if !strings.Contains(hlslSrc, "return custom_entry(frag) * cov;") {
+		t.Fatalf("BuildPortableCustomHLSL(HLSLSource) missing 1-arg invocation: %s", hlslSrc)
 	}
 }

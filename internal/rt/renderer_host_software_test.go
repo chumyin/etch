@@ -2,10 +2,12 @@ package rt
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -82,5 +84,140 @@ func TestSoftwareHostRendererSwizzlesBGRAAndSignalsFirstFrame(t *testing.T) {
 	}
 	if host.firstCalls != 2 {
 		t.Fatalf("FirstFrame calls after ResetSession = %d, want 2", host.firstCalls)
+	}
+}
+
+type mockDeviceLostRenderer struct {
+	backend    gpu.BackendKind
+	renderErr  error
+	presentErr error
+	resizeErr  error
+	destroyed  *int
+	order      *[]string
+	name       string
+	renders    int
+	presents   int
+}
+
+func (m *mockDeviceLostRenderer) Caps() gpu.Caps {
+	return gpu.Caps{Backend: m.backend, PartialDamage: true}
+}
+func (m *mockDeviceLostRenderer) Resize(_, _ int, _ float32) error { return m.resizeErr }
+func (m *mockDeviceLostRenderer) BufferAge() uint32                { return 0 }
+func (m *mockDeviceLostRenderer) Render(_ *scene.GPUScene, _ *gpu.RDGPlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	m.renders++
+	if m.renderErr != nil {
+		return gpu.FrameStats{}, m.renderErr
+	}
+	return gpu.FrameStats{}, nil
+}
+func (m *mockDeviceLostRenderer) Present() error {
+	m.presents++
+	return m.presentErr
+}
+func (m *mockDeviceLostRenderer) SetResidency(gpu.ResidencyTier) {}
+func (m *mockDeviceLostRenderer) Destroy() {
+	if m.destroyed != nil {
+		*m.destroyed++
+	}
+	if m.order != nil {
+		*m.order = append(*m.order, "destroy:"+m.name)
+	}
+}
+
+type fakeRecreatingSurface struct {
+	driver.Surface
+	host    fakeSoftwareHost
+	factory func() gpu.Renderer
+}
+
+func (f *fakeRecreatingSurface) Native() driver.SurfaceNative      { return f.host.Native() }
+func (f *fakeRecreatingSurface) Size() (float64, float64, float64) { return f.host.Size() }
+func (f *fakeRecreatingSurface) Caps() driver.HostCaps             { return f.host.Caps() }
+func (f *fakeRecreatingSurface) RefreshRate() float64              { return f.host.RefreshRate() }
+func (f *fakeRecreatingSurface) Occluded() bool                    { return f.host.Occluded() }
+func (f *fakeRecreatingSurface) WideGamut() bool                   { return f.host.WideGamut() }
+func (f *fakeRecreatingSurface) ShowsMaterial() bool               { return f.host.ShowsMaterial() }
+func (f *fakeRecreatingSurface) RequestFrame(u driver.FrameUrgency) {
+	f.host.RequestFrame(u)
+}
+func (f *fakeRecreatingSurface) FrameNow()                        { f.host.FrameNow() }
+func (f *fakeRecreatingSurface) SetFrameRate(r float64)           { f.host.SetFrameRate(r) }
+func (f *fakeRecreatingSurface) SetResidency(t driver.ResidencyTier) { f.host.SetResidency(t) }
+func (f *fakeRecreatingSurface) SetOpaque(b bool)                 { f.host.SetOpaque(b) }
+func (f *fakeRecreatingSurface) SetBackground(c driver.Color)     { f.host.SetBackground(c) }
+func (f *fakeRecreatingSurface) FirstFrame()                      { f.host.FirstFrame() }
+func (f *fakeRecreatingSurface) PresentPixels(pix []byte, st, w, h int) {
+	f.host.PresentPixels(pix, st, w, h)
+}
+func (f *fakeRecreatingSurface) NewGPURenderer() gpu.Renderer { return f.factory() }
+
+func TestSurfaceDeviceLostRecreatesHostRendererAndFallsBackToSoftware(t *testing.T) {
+	var order []string
+	var destroyed int
+	var nextRenderer gpu.Renderer
+
+	host := &fakeRecreatingSurface{
+		host: fakeSoftwareHost{w: 64, h: 64, scale: 1},
+		factory: func() gpu.Renderer {
+			r := nextRenderer
+			if r != nil {
+				if mr, ok := r.(*mockDeviceLostRenderer); ok {
+					order = append(order, "create:"+mr.name)
+				}
+			}
+			return r
+		},
+	}
+
+	r1 := &mockDeviceLostRenderer{backend: gpu.BackendD3D12, name: "r1", destroyed: &destroyed, order: &order}
+	r2 := &mockDeviceLostRenderer{backend: gpu.BackendD3D12, name: "r2", destroyed: &destroyed, order: &order}
+	r3 := &mockDeviceLostRenderer{backend: gpu.BackendD3D12, name: "r3", destroyed: &destroyed, order: &order}
+	r4Dead := &mockDeviceLostRenderer{backend: gpu.BackendD3D12, name: "r4dead", renderErr: gpu.ErrDeviceLost, destroyed: &destroyed, order: &order}
+
+	nextRenderer = r1
+	surf := NewSurface(nil, 64, 64, 1)
+	defer surf.Destroy()
+	surf.AttachContent(&content.Conn{Surface: host})
+	testCommitSurface(surf, 1, 1, 64, 64, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.FillRect(geom.RectF{X: 4, Y: 4, W: 16, H: 16}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, 0)
+	})
+
+	// Baseline first frame succeeds (marks firstPresented = true).
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("baseline StepFrame failed: rendered=%v err=%v", rendered, err)
+	}
+
+	// 1. ErrDeviceLost on Render destroys r1 BEFORE creating r2 and succeeds.
+	r1.renderErr = gpu.ErrDeviceLost
+	nextRenderer = r2
+	surf.dirtyRender = true
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("Render ErrDeviceLost recovery failed: rendered=%v err=%v", rendered, err)
+	}
+	if destroyed != 1 || r2.renders != 1 || r2.presents != 1 {
+		t.Fatalf("unexpected r1->r2 state: destroyed=%d r2.renders=%d r2.presents=%d", destroyed, r2.renders, r2.presents)
+	}
+	if len(order) < 3 || order[1] != "destroy:r1" || order[2] != "create:r2" {
+		t.Fatalf("old renderer must be destroyed before new renderer created, got order=%v", order)
+	}
+
+	// 2. ErrDeviceLost on Resize destroys r2 and recreates r3 cleanly.
+	r2.resizeErr = gpu.ErrDeviceLost
+	nextRenderer = r3
+	surf.Resize(80, 64, 1)
+	if destroyed != 2 {
+		t.Fatalf("Resize ErrDeviceLost destroyed=%d, want 2", destroyed)
+	}
+
+	// 3. Repeated ErrDeviceLost on Present (even after firstPresented) falls back to software renderer.
+	r3.presentErr = gpu.ErrDeviceLost
+	nextRenderer = r4Dead
+	surf.dirtyRender = true
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 48*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("repeated ErrDeviceLost software fallback failed: rendered=%v err=%v", rendered, err)
+	}
+	if surf.renderer == nil || surf.renderer.Caps().Backend != gpu.BackendSoftware {
+		t.Fatalf("expected software fallback backend after repeated GPU loss, got %v", surf.renderer)
 	}
 }

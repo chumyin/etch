@@ -54,6 +54,7 @@ func NewOffscreenRenderer(_, _ int, _ float32) (*Renderer, error)   { return nil
 
 func (*Device) Close()                                                   {}
 func (*Device) Release()                                                 {}
+func (*Device) WaitIdle()                                                {}
 func (*Device) IsLost() bool                                             { return true }
 func (*Device) MarkLost()                                                {}
 func (*Device) Software() bool                                           { return false }

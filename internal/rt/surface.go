@@ -293,8 +293,7 @@ func (s *Surface) MotionClockState() (paused bool, scale float64) {
 	}
 	return s.motionPaused, s.motionScale
 }
-func (s *Surface) SetRenderer(r gpu.Renderer) {
-	s.rendererMu.Lock()
+func (s *Surface) installRendererLocked(r gpu.Renderer) driver.IdleTimerHost {
 	s.residencyMu.Lock()
 	s.renderer, s.residencyRenderer, s.lastMotionHint, s.appliedResidency = r, r, false, gpu.ResidencyActive
 	var cancelHost driver.IdleTimerHost
@@ -303,12 +302,9 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 	}
 	curTier := s.residency.Tier()
 	s.residencyMu.Unlock()
-	if cancelHost != nil {
-		cancelHost.CancelIdleTimer()
-	}
 	if r != nil {
 		if s.width > 0 && s.height > 0 {
-			r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
+			_ = r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
 		}
 		if curTier != gpu.ResidencyActive {
 			s.residencyMu.Lock()
@@ -327,8 +323,60 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 				s.lastMotionHint = true
 			}
 		}
+		if devR, ok := r.(interface{ SetDevItemToNode([]uint64) }); ok && s.curMeta != nil {
+			devR.SetDevItemToNode(s.curMeta.DevItemToNode)
+		}
 	}
+	return cancelHost
+}
+
+// recreateHostRendererLocked destroys a dead host renderer and recreates a fresh one
+// via attachDefaultHostRenderer (or software fallback when forceSoftware is true or GPU init fails).
+// Caller must hold s.rendererMu.
+func (s *Surface) recreateHostRendererLocked(forceSoftware bool) bool {
+	conn := s.connPtr.Load()
+	if conn == nil || !canRecreateHostRenderer(conn.Surface) {
+		return false
+	}
+	old := s.renderer
+	s.residencyMu.Lock()
+	s.renderer, s.residencyRenderer = nil, nil
+	s.residencyMu.Unlock()
+	if old != nil {
+		old.Destroy()
+	}
+	var newR gpu.Renderer
+	if forceSoftware {
+		if rh, ok := any(conn.Surface).(driver.RenderHost); ok {
+			log.Printf("etch: falling back to software host renderer after repeated GPU device loss")
+			newR = newSoftwareHostRenderer(rh)
+		}
+	} else {
+		newR = attachDefaultHostRenderer(conn.Surface)
+	}
+	if newR == nil {
+		if rh, ok := any(conn.Surface).(driver.RenderHost); ok {
+			newR = newSoftwareHostRenderer(rh)
+		}
+	}
+	if newR == nil {
+		return false
+	}
+	_ = s.installRendererLocked(newR)
+	s.dirty.MarkFull()
+	s.workScene.FullPoolDirty = true
+	s.workScene.Patches = s.workScene.Patches[:0]
+	s.workScene.DirtyRects = s.workScene.DirtyRects[:0]
+	return true
+}
+
+func (s *Surface) SetRenderer(r gpu.Renderer) {
+	s.rendererMu.Lock()
+	cancelHost := s.installRendererLocked(r)
 	s.rendererMu.Unlock()
+	if cancelHost != nil {
+		cancelHost.CancelIdleTimer()
+	}
 	s.dirty.MarkFull()
 	s.dirtyRender = true
 }
@@ -497,7 +545,20 @@ func (s *Surface) Resize(w, h, scale float32) {
 	s.dirty.Resize(w, h)
 	if s.renderer != nil {
 		s.rendererMu.Lock()
-		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
+		if s.renderer != nil {
+			if rErr := s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale); rErr != nil {
+				if errors.Is(rErr, ErrDeviceLost) {
+					s.DeviceLostCount++
+					if !s.recreateHostRendererLocked(false) {
+						log.Printf("etch: renderer device lost during resize and could not be recreated (%v)", rErr)
+					}
+				} else {
+					log.Printf("etch: renderer resize failed (%v)", rErr)
+				}
+				s.dirty.MarkFull()
+				s.workScene.FullPoolDirty = true
+			}
+		}
 		s.rendererMu.Unlock()
 	}
 	s.dirtyRender = true
@@ -893,7 +954,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			skipped := errors.Is(err, gpu.ErrFrameSkipped)
 			if !skipped {
 				log.Printf("etch: frame render failed (%v)", err)
-				if !s.firstPresented && s.renderer.Caps().Backend != gpu.BackendSoftware {
+				if !s.firstPresented && s.renderer != nil && s.renderer.Caps().Backend != gpu.BackendSoftware {
 					if c := s.connPtr.Load(); c != nil && c.Surface != nil {
 						if rh, ok := any(c.Surface).(driver.RenderHost); ok {
 							log.Printf("etch: falling back to software host renderer after first-frame GPU error")
@@ -1020,18 +1081,29 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 		devR.SetDevItemToNode(s.curMeta.DevItemToNode)
 	}
 	s.rendererMu.Lock()
-	recoverDeviceLost := func() (gpu.FrameStats, error) {
+	recoverDeviceLost := func(forceSoftware bool) (gpu.FrameStats, error) {
 		s.DeviceLostCount++
 		s.workScene.Patches = s.workScene.Patches[:0]
 		s.dirty.MarkFull()
+		s.workScene.FullPoolDirty = true
 		s.workScene.DirtyRects = s.workScene.DirtyRects[:0]
-		s.rdg.Compile(&s.workScene, s.renderer.Caps(), scene.CullGPU, vp, &s.plan)
+		s.recreateHostRendererLocked(forceSoftware)
+		if s.renderer == nil {
+			return gpu.FrameStats{}, ErrDeviceLost
+		}
+		recCull := SelectSceneCullMode(s.renderer.Caps(), &s.workScene, 1.0, s.motionActive.Load())
+		s.rdg.Compile(&s.workScene, s.renderer.Caps(), recCull, vp, &s.plan)
 		return s.renderer.Render(&s.workScene, &s.plan, res)
 	}
 	stats, err := s.renderer.Render(&s.workScene, &s.plan, res)
 	if err != nil {
 		if errors.Is(err, ErrDeviceLost) {
-			stats, err = recoverDeviceLost()
+			stats, err = recoverDeviceLost(false)
+			if errors.Is(err, ErrDeviceLost) && s.renderer != nil && s.renderer.Caps().Backend != gpu.BackendSoftware {
+				if conn := s.connPtr.Load(); conn != nil && canRecreateHostRenderer(conn.Surface) {
+					stats, err = recoverDeviceLost(true)
+				}
+			}
 		}
 		if err != nil {
 			s.rendererMu.Unlock()
@@ -1044,8 +1116,15 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 	}
 	if err = s.renderer.Present(); err != nil {
 		if errors.Is(err, ErrDeviceLost) {
-			if stats, err = recoverDeviceLost(); err == nil {
+			if stats, err = recoverDeviceLost(false); err == nil {
 				err = s.renderer.Present()
+			}
+			if errors.Is(err, ErrDeviceLost) && s.renderer != nil && s.renderer.Caps().Backend != gpu.BackendSoftware {
+				if conn := s.connPtr.Load(); conn != nil && canRecreateHostRenderer(conn.Surface) {
+					if stats, err = recoverDeviceLost(true); err == nil {
+						err = s.renderer.Present()
+					}
+				}
 			}
 		}
 		if err != nil {

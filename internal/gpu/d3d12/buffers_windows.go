@@ -19,7 +19,7 @@ func waitFence(fence uintptr, val uint64) {
 	if fence == 0 || val == 0 {
 		return
 	}
-	if uint64(com1(fence, slotFenceGetCompletedValue)) >= val {
+	if cv := uint64(com1(fence, slotFenceGetCompletedValue)); cv >= val || cv == ^uint64(0) {
 		return
 	}
 	fenceEvMu.Lock()
@@ -33,9 +33,12 @@ func waitFence(fence uintptr, val uint64) {
 		ev, _, _ = procCreateEventW.Call(0, 0, 0, 0)
 	}
 	if ev == 0 {
-		for uint64(com1(fence, slotFenceGetCompletedValue)) < val {
+		for {
+			cv := uint64(com1(fence, slotFenceGetCompletedValue))
+			if cv >= val || cv == ^uint64(0) {
+				return
+			}
 		}
-		return
 	}
 	if !failed(com3(fence, slotFenceSetEventCompletion, uintptr(val), ev)) {
 		procWaitForSingleObject.Call(ev, infiniteWait)
@@ -82,12 +85,14 @@ type gpuBuf struct {
 	res, stg       uintptr
 	ptr            unsafe.Pointer
 	capBytes       uint64
+	stgCapBytes    uint64
 	stride         uint32
 	elemCount      uint32
 	pendingCopyLen uint64
 	patchedIdxs    []uint32
 	pendingRanges  []scene.PoolRange
-	needDefault    bool
+	stagedDefault  bool
+	gpuOnly        bool
 	isUAV          bool
 	curState       uint32
 }
@@ -104,7 +109,15 @@ func (b *gpuBuf) ensure(dev uintptr, needBytes uint64, stride uint32) bool {
 	if b.isUAV {
 		flags = d3d12ResFlagAllowUnorderedAccess
 	}
-	if b.needDefault {
+	switch {
+	case b.gpuOnly:
+		// Pure GPU-written UAV buffer in DEFAULT VRAM: no eager UPLOAD staging buffer.
+		res, _, err := createBufferResource(dev, d3d12HeapTypeDefault, flags, d3d12ResStateCommon, newCap)
+		if err != nil {
+			return false
+		}
+		b.res, b.stg, b.ptr, b.capBytes, b.stgCapBytes, b.curState = res, 0, nil, newCap, 0, d3d12ResStateCommon
+	case b.stagedDefault:
 		res, _, err := createBufferResource(dev, d3d12HeapTypeDefault, flags, d3d12ResStateCommon, newCap)
 		if err != nil {
 			return false
@@ -114,21 +127,42 @@ func (b *gpuBuf) ensure(dev uintptr, needBytes uint64, stride uint32) bool {
 			releaseCOM(res)
 			return false
 		}
-		b.res, b.stg, b.ptr, b.capBytes, b.curState = res, stg, ptr, newCap, d3d12ResStateCommon
-	} else {
+		b.res, b.stg, b.ptr, b.capBytes, b.stgCapBytes, b.curState = res, stg, ptr, newCap, newCap, d3d12ResStateCommon
+	default:
 		res, ptr, err := createBufferResource(dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, newCap)
 		if err != nil {
 			return false
 		}
-		b.res, b.stg, b.ptr, b.capBytes, b.curState = res, 0, ptr, newCap, d3d12ResStateGenericRead
+		b.res, b.stg, b.ptr, b.capBytes, b.stgCapBytes, b.curState = res, 0, ptr, newCap, 0, d3d12ResStateGenericRead
 	}
+	return true
+}
+
+// ensureStaging lazily allocates an UPLOAD staging buffer for a gpuOnly buffer
+// only when CPU upload is actually needed (e.g. visAllIds/visOpqIds under CullCPU).
+func (b *gpuBuf) ensureStaging(dev uintptr, needBytes uint64) bool {
+	if !b.gpuOnly {
+		return b.ptr != nil
+	}
+	needBytes = max(needBytes, 256)
+	if b.stg != 0 && b.ptr != nil && b.stgCapBytes >= needBytes {
+		return true
+	}
+	releaseCOM(b.stg)
+	b.stg, b.ptr, b.stgCapBytes = 0, nil, 0
+	newCap := max(b.capBytes, needBytes, 4096)
+	stg, ptr, err := createBufferResource(dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, newCap)
+	if err != nil {
+		return false
+	}
+	b.stg, b.ptr, b.stgCapBytes = stg, ptr, newCap
 	return true
 }
 
 func (b *gpuBuf) destroy() {
 	releaseCOM(b.stg)
 	releaseCOM(b.res)
-	b.res, b.stg, b.ptr, b.capBytes, b.pendingCopyLen, b.patchedIdxs, b.pendingRanges = 0, 0, nil, 0, 0, nil, nil
+	b.res, b.stg, b.ptr, b.capBytes, b.stgCapBytes, b.pendingCopyLen, b.patchedIdxs, b.pendingRanges = 0, 0, nil, 0, 0, 0, nil, nil
 }
 
 func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
@@ -142,10 +176,13 @@ func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
 	var z T
 	bytes := uint64(len(s)) * uint64(unsafe.Sizeof(z))
 	b.ensure(dev, bytes, stride)
+	if b.gpuOnly {
+		b.ensureStaging(dev, bytes)
+	}
 	b.elemCount = uint32(len(s))
 	if b.ptr != nil {
 		copy(unsafe.Slice((*byte)(b.ptr), bytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[0])), bytes))
-		if b.needDefault {
+		if b.stagedDefault || b.gpuOnly {
 			b.pendingCopyLen = bytes
 		}
 	}
@@ -173,7 +210,7 @@ func uploadSliceRanges[T any](dev uintptr, b *gpuBuf, stride uint32, s []T, rang
 		}
 		copy(dst[start:end], s[start:end])
 		uploaded += uint64(end-start) * sz
-		if b.needDefault {
+		if b.stagedDefault || b.gpuOnly {
 			b.pendingRanges = append(b.pendingRanges, scene.PoolRange{Start: uint32(start), Count: uint32(end - start)})
 		}
 	}
@@ -190,7 +227,7 @@ func patchSlice[T any](b *gpuBuf, s []T, indices []uint32) uint64 {
 		if i := int(idx); i < len(s) {
 			dst[i] = s[i]
 			uploaded += sz
-			if b.needDefault {
+			if b.stagedDefault || b.gpuOnly {
 				b.patchedIdxs = append(b.patchedIdxs, idx)
 			}
 		}
@@ -263,6 +300,13 @@ type frameSlot struct {
 	texSlotMap, texMetas                                           gpuBuf
 	cullCounts, cullOffsets, visAllIds, visOpqIds, indArgs         gpuBuf
 	texSlotClear                                                   []uint16
+
+	descInited   bool
+	lastSRVRes   [heapFrameSRVCount]uintptr
+	lastSRVCnt   [heapFrameSRVCount]uint32
+	lastUAVRes   [heapFrameUAVCount]uintptr
+	lastUAVCap   [heapFrameUAVCount]uint64
+	lastTexTable [maxTexTableSlots]uint32
 }
 
 func (s *frameSlot) allBufs() [23]*gpuBuf {
@@ -285,13 +329,22 @@ func (s *frameSlot) init(dev uintptr, isUMA bool) error {
 	s.visOpqIds.isUAV = true
 	s.indArgs.isUAV = true
 	for i, b := range s.allBufs() {
-		if i >= 18 { // GPU-written pools live in DEFAULT VRAM
-			b.needDefault = true
+		if i >= 18 { // GPU-written UAV pools live in DEFAULT VRAM without eager UPLOAD staging buffers
+			b.gpuOnly = true
 		} else if !isUMA && (i == 0 || i == 1) { // items & bounds live in DEFAULT VRAM on discrete GPUs and are sparsely staged
-			b.needDefault = true
+			b.stagedDefault = true
 		}
 	}
 	return nil
+}
+
+func (s *frameSlot) invalidateDescriptors() {
+	s.descInited = false
+	clear(s.lastSRVRes[:])
+	clear(s.lastSRVCnt[:])
+	clear(s.lastUAVRes[:])
+	clear(s.lastUAVCap[:])
+	clear(s.lastTexTable[:])
 }
 
 func (s *frameSlot) ensureAllStatic(dev uintptr) {
@@ -323,7 +376,14 @@ func (s *frameSlot) ensureAllStatic(dev uintptr) {
 }
 
 func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, slotIdx int) {
-	base := uint32(slotIdx * heapOffCountPerSlot)
+	s.writeDescriptorsAt(dev, heapCPU, inc, uint32(slotIdx*heapOffCountPerSlot), false)
+}
+
+func (s *frameSlot) writeDescriptorsForce(dev uintptr, heapCPU uint64, inc uint32, base uint32) {
+	s.writeDescriptorsAt(dev, heapCPU, inc, base, true)
+}
+
+func (s *frameSlot) writeDescriptorsAt(dev uintptr, heapCPU uint64, inc uint32, base uint32, force bool) {
 	srvBuf := func(off int, b *gpuBuf) {
 		if b.res == 0 {
 			return
@@ -332,6 +392,9 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 		if uint64(cnt)*uint64(b.stride) > b.capBytes {
 			cnt = max(uint32(b.capBytes/uint64(b.stride)), 1)
 		}
+		if !force && s.descInited && s.lastSRVRes[off] == b.res && s.lastSRVCnt[off] == cnt {
+			return
+		}
 		desc := d3d12SRVDesc{
 			ViewDimension:           d3d12SRVDimBuffer,
 			Shader4ComponentMapping: d3d12DefaultCompMap4,
@@ -339,9 +402,16 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 		desc.Data[1] = uint64(cnt) | (uint64(b.stride) << 32)
 		h := uintptr(heapCPU + uint64(base+uint32(off))*uint64(inc))
 		com4(dev, slotDevCreateShaderResourceView, b.res, uintptr(unsafe.Pointer(&desc)), h)
+		if !force {
+			s.lastSRVRes[off] = b.res
+			s.lastSRVCnt[off] = cnt
+		}
 	}
-	uavBuf := func(off int, b *gpuBuf) {
+	uavBuf := func(i, off int, b *gpuBuf) {
 		if b.res == 0 {
+			return
+		}
+		if !force && s.descInited && s.lastUAVRes[i] == b.res && s.lastUAVCap[i] == b.capBytes {
 			return
 		}
 		cnt := max(uint32(b.capBytes/uint64(b.stride)), 1)
@@ -349,6 +419,10 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 		desc.Data[1] = uint64(cnt) | (uint64(b.stride) << 32)
 		h := uintptr(heapCPU + uint64(base+uint32(off))*uint64(inc))
 		com5(dev, slotDevCreateUnorderedAccessView, b.res, 0, uintptr(unsafe.Pointer(&desc)), h)
+		if !force {
+			s.lastUAVRes[i] = b.res
+			s.lastUAVCap[i] = b.capBytes
+		}
 	}
 	for off, b := range [heapFrameSRVCount]*gpuBuf{
 		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics,
@@ -359,7 +433,10 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 		srvBuf(off, b)
 	}
 	for i, b := range [heapFrameUAVCount]*gpuBuf{&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs} {
-		uavBuf(heapOffCullCountsUAV+i, b)
+		uavBuf(i, heapOffCullCountsUAV+i, b)
+	}
+	if !force {
+		s.descInited = true
 	}
 }
 
@@ -368,6 +445,7 @@ func (s *frameSlot) destroy() {
 		b.destroy()
 	}
 	s.cbv.destroy()
+	s.invalidateDescriptors()
 	releaseCOM(s.alloc)
 	s.alloc = 0
 }
@@ -453,17 +531,13 @@ func (p *descPool) resetDynSlot(slotIdx int) {
 	base := p.dynStart + uint32(slotIdx)*p.dynPerSlot
 	p.dyn, p.dynLimit = base, min(base+p.dynPerSlot, p.cap)
 }
-func (p *descPool) allocDyn(n uint32) uint32 {
-	if n > p.dynLimit-p.dyn {
-		if p.dynLimit > p.dynStart && n <= p.dynPerSlot {
-			p.dyn = p.dynLimit - p.dynPerSlot
-		} else {
-			p.dyn = p.dynStart
-		}
+func (p *descPool) allocDyn(n uint32) (uint32, bool) {
+	if p == nil || n > p.dynLimit-p.dyn {
+		return invalidDescIdx, false
 	}
 	idx := p.dyn
 	p.dyn += n
-	return idx
+	return idx, true
 }
 func (p *descPool) destroy() {
 	releaseCOM(p.heap)

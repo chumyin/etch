@@ -83,6 +83,7 @@ var (
 	procD3DCompile                     *syscall.LazyProc
 	procCreateEventW                   *syscall.LazyProc
 	procSetEvent                       *syscall.LazyProc
+	procResetEvent                     *syscall.LazyProc
 	procWaitForSingleObject            *syscall.LazyProc
 	procWaitForMultipleObjects         *syscall.LazyProc
 	procCloseHandle                    *syscall.LazyProc
@@ -113,6 +114,7 @@ func loadD3D12() error {
 		procD3DCompile = d3dCompDLL.NewProc("D3DCompile")
 		procCreateEventW = kernel32DLL.NewProc("CreateEventW")
 		procSetEvent = kernel32DLL.NewProc("SetEvent")
+		procResetEvent = kernel32DLL.NewProc("ResetEvent")
 		procWaitForSingleObject = kernel32DLL.NewProc("WaitForSingleObject")
 		procWaitForMultipleObjects = kernel32DLL.NewProc("WaitForMultipleObjects")
 		procCloseHandle = kernel32DLL.NewProc("CloseHandle")
@@ -309,6 +311,7 @@ const (
 	slotBlobGetSize = 4
 
 	// IDXGIFactory*
+	slotFactoryMakeWindowAssoc        = 8
 	slotFactoryEnumAdapters1          = 12
 	slotFactoryCreateSwapChainForHwnd = 15
 	slotFactoryCreateSwapChainForComp = 24
@@ -322,6 +325,7 @@ const (
 	slotSwapPresent                    = 8
 	slotSwapGetBuffer                  = 9
 	slotSwapResizeBuffers              = 13
+	slotSwapPresent1                   = 22
 	slotSwapSetMaxFrameLatency         = 31
 	slotSwapGetFrameLatencyWaitableObj = 33
 	slotSwapGetCurrentBackBufferIndex  = 36
@@ -373,6 +377,7 @@ const (
 	d3d12ResStateNonPixelSR      = 0x40
 	d3d12ResStatePixelSR         = 0x80
 	d3d12ResStateAllShaderRes    = 0x40 | 0x80
+	d3d12ResStateIndirectArg     = 0x200
 	d3d12ResStateCopyDest        = 0x400
 	d3d12ResStateCopySource      = 0x800
 	d3d12ResStateGenericRead     = 0x1 | 0x2 | 0x40 | 0x80 | 0x200 | 0x800
@@ -493,10 +498,12 @@ const (
 	dxgiFormatR8Unorm       = 61
 	dxgiFormatB8G8R8A8Unorm = 87
 
+	dxgiUsageShaderInput           = 1 << 4
 	dxgiUsageRenderTargetOutput    = 1 << 5
 	dxgiSwapEffectFlipSequential   = 3
 	dxgiSwapEffectFlipDiscard      = 4
 	dxgiScalingStretch             = 0
+	dxgiScalingNone                = 1
 	dxgiAlphaModeIgnore            = 0
 	dxgiAlphaModePremultiplied     = 1
 	dxgiAlphaModeUnspecified       = 0
@@ -505,6 +512,8 @@ const (
 	dxgiPresentDoNotWait           = 0x8
 	dxgiPresentAllowTearing        = 0x200
 	dxgiFeaturePresentAllowTearing = 0
+	dxgiMWANoAltEnter              = 1 << 1
+	dxgiCreateFactoryDebug         = 0x1
 
 	dxgiErrWasStillDrawing = 0x887A000A
 	dxgiErrDeviceRemoved   = 0x887A0005
@@ -816,6 +825,15 @@ type dxgiSwapChainDesc1 struct {
 	SwapEffect    uint32
 	AlphaMode     uint32
 	Flags         uint32
+}
+
+type dxgiPresentParameters struct {
+	_               structs.HostLayout
+	DirtyRectsCount uint32
+	_               uint32
+	PDirtyRects     uintptr
+	PScrollRect     uintptr
+	PScrollOffset   uintptr
 }
 
 type dxgiAdapterDesc1 struct {

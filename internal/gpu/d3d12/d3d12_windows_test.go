@@ -3,6 +3,12 @@
 package d3d12
 
 import (
+	"bytes"
+	"encoding/binary"
+	"image"
+	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"unsafe"
 
@@ -29,6 +35,10 @@ var (
 	_ [56]byte  = [unsafe.Sizeof(d3d12RenderPassEndingAccess{})]byte{}
 	_ [88]byte  = [unsafe.Sizeof(d3d12RenderPassRenderTargetDesc{})]byte{}
 	_ [168]byte = [unsafe.Sizeof(d3d12RenderPassDepthStencilDesc{})]byte{}
+	_ [32]byte  = [unsafe.Sizeof(dxgiPresentParameters{})]byte{}
+	_ [8]byte   = [unsafe.Offsetof(dxgiPresentParameters{}.PDirtyRects)]byte{}
+	_ [16]byte  = [unsafe.Offsetof(dxgiPresentParameters{}.PScrollRect)]byte{}
+	_ [24]byte  = [unsafe.Offsetof(dxgiPresentParameters{}.PScrollOffset)]byte{}
 )
 
 func TestWindowsCOMStructSizes(t *testing.T) {
@@ -424,4 +434,398 @@ func TestD3D12GlyphBackdropAndScratchLayer(t *testing.T) {
 	if glyph[0] > 5 || glyph[1] < 245 || glyph[2] > 5 || glyph[3] != 255 {
 		t.Fatalf("glyph green = %v, want (0,255,0,255)", glyph)
 	}
+}
+
+func TestPresent1AndFlipSequentialStructs(t *testing.T) {
+	if got := unsafe.Sizeof(dxgiPresentParameters{}); got != 32 {
+		t.Fatalf("sizeof(dxgiPresentParameters) = %d, want 32", got)
+	}
+	if slotSwapPresent1 != 22 || slotFactoryMakeWindowAssoc != 8 {
+		t.Fatalf("unexpected DXGI slots: Present1=%d MakeWindowAssoc=%d", slotSwapPresent1, slotFactoryMakeWindowAssoc)
+	}
+	if dxgiSwapEffectFlipSequential != 3 || dxgiUsageShaderInput != 16 || dxgiScalingNone != 1 || dxgiMWANoAltEnter != 2 {
+		t.Fatalf("unexpected DXGI constants")
+	}
+	hwndDesc := buildSwapChainDesc1(800, 600, dxgiFormatB8G8R8A8Unorm, dxgiSwapChainFlagWaitableObj, false, true)
+	if hwndDesc.SwapEffect != dxgiSwapEffectFlipSequential {
+		t.Fatalf("Hwnd SwapEffect = %d, want FLIP_SEQUENTIAL (%d)", hwndDesc.SwapEffect, dxgiSwapEffectFlipSequential)
+	}
+	if hwndDesc.Scaling != dxgiScalingNone {
+		t.Fatalf("Hwnd Scaling = %d, want DXGI_SCALING_NONE (%d)", hwndDesc.Scaling, dxgiScalingNone)
+	}
+	if hwndDesc.BufferUsage != (dxgiUsageRenderTargetOutput | dxgiUsageShaderInput) {
+		t.Fatalf("Hwnd BufferUsage = %#x, want RENDER_TARGET_OUTPUT|SHADER_INPUT", hwndDesc.BufferUsage)
+	}
+	compDesc := buildSwapChainDesc1(800, 600, dxgiFormatB8G8R8A8Unorm, dxgiSwapChainFlagWaitableObj, true, true)
+	if compDesc.SwapEffect != dxgiSwapEffectFlipSequential || compDesc.Scaling != dxgiScalingStretch || compDesc.AlphaMode != dxgiAlphaModePremultiplied {
+		t.Fatalf("unexpected DComp swapchain desc: %+v", compDesc)
+	}
+	dirty := buildPresentDirtyRects(nil, []image.Rectangle{
+		image.Rect(-5, -2, 20, 30),
+		image.Rect(10, 10, 10, 20), // empty -> dropped
+		image.Rect(790, 590, 900, 700),
+	}, 800, 600)
+	if len(dirty) != 2 {
+		t.Fatalf("buildPresentDirtyRects len = %d, want 2", len(dirty))
+	}
+	if dirty[0] != (d3d12Rect{Left: 0, Top: 0, Right: 20, Bottom: 30}) {
+		t.Fatalf("dirty[0] = %+v, want {0,0,20,30}", dirty[0])
+	}
+	if dirty[1] != (d3d12Rect{Left: 790, Top: 590, Right: 800, Bottom: 600}) {
+		t.Fatalf("dirty[1] = %+v, want {790,590,800,600}", dirty[1])
+	}
+}
+
+func TestDescPoolDynExhaustionDoesNotWrap(t *testing.T) {
+	p := &descPool{cap: 20, dynStart: 8, dynPerSlot: 4}
+	p.resetDynSlot(0) // [8..12)
+	if idx, ok := p.allocDyn(3); !ok || idx != 8 {
+		t.Fatalf("first allocDyn(3) = (%d,%v), want (8,true)", idx, ok)
+	}
+	if idx, ok := p.allocDyn(2); ok || idx != invalidDescIdx {
+		t.Fatalf("exhausted allocDyn(2) = (%d,%v), want (invalidDescIdx,false) without wrap", idx, ok)
+	}
+	if idx, ok := p.allocDyn(1); !ok || idx != 11 {
+		t.Fatalf("remaining allocDyn(1) = (%d,%v), want (11,true)", idx, ok)
+	}
+	if idx, ok := p.allocDyn(1); ok || idx != invalidDescIdx {
+		t.Fatalf("full allocDyn(1) = (%d,%v), want (invalidDescIdx,false)", idx, ok)
+	}
+	p.resetDynSlot(1) // [12..16)
+	if idx, ok := p.allocDyn(4); !ok || idx != 12 {
+		t.Fatalf("slot 1 allocDyn(4) = (%d,%v), want (12,true)", idx, ok)
+	}
+}
+
+func TestIsDXBCBytecodeValidation(t *testing.T) {
+	mkContainer := func(chunkTag string) []byte {
+		b := make([]byte, 48)
+		copy(b[0:4], "DXBC")
+		binary.LittleEndian.PutUint32(b[24:28], uint32(len(b)))
+		binary.LittleEndian.PutUint32(b[28:32], 1)
+		binary.LittleEndian.PutUint32(b[32:36], 36)
+		copy(b[36:40], chunkTag)
+		return b
+	}
+	if !isDXBCBytecode(mkContainer("SHEX")) {
+		t.Fatal("expected DXBC+SHEX to be accepted")
+	}
+	if !isDXBCBytecode(mkContainer("SHDR")) {
+		t.Fatal("expected DXBC+SHDR to be accepted")
+	}
+	if isDXBCBytecode(mkContainer("DXIL")) {
+		t.Fatal("expected SM 6.x DXIL container to be rejected")
+	}
+	if isDXBCBytecode([]byte("not-dxbc")) {
+		t.Fatal("expected garbage bytes to be rejected")
+	}
+}
+
+func TestComputeROIBlurPlanMetalParity(t *testing.T) {
+	// Progressive blur with radPx <= 24 must cap maxDS at 2 (not 8).
+	ds, dstW, dstH, numPasses, radPx, sigScale := computeROIBlurPlan(200, 100, 20, 1, [2]float32{1, 0})
+	if ds != 2 || dstW != 100 || dstH != 50 {
+		t.Fatalf("prog rad=20: ds=%d dst=%dx%d, want ds=2 dst=100x50", ds, dstW, dstH)
+	}
+	if numPasses != 5 {
+		t.Fatalf("prog rad=20: numPasses=%d, want 5", numPasses)
+	}
+	wantScale := float32(1.0 / (2.0 * math.Sqrt(5.0)))
+	if math.Abs(float64(sigScale-wantScale)) > 1e-5 || radPx != 20 {
+		t.Fatalf("prog rad=20: sigScale=%v want %v (radPx=%v)", sigScale, wantScale, radPx)
+	}
+	// Progressive blur with 24 < radPx <= 48 caps maxDS at 4.
+	ds4, _, _, _, _, _ := computeROIBlurPlan(200, 100, 40, 1, [2]float32{0, 1})
+	if ds4 != 4 {
+		t.Fatalf("prog rad=40: ds=%d, want 4", ds4)
+	}
+	// Non-progressive blur with large radius uses ds=8 and splits variance cleanly.
+	ds8, w8, h8, np8, _, _ := computeROIBlurPlan(256, 128, 64, 1, [2]float32{0, 0})
+	if ds8 != 8 || w8 != 32 || h8 != 16 || np8 < 3 {
+		t.Fatalf("non-prog rad=64: ds=%d dst=%dx%d passes=%d", ds8, w8, h8, np8)
+	}
+	// Chained blur computes dstW/dstH from srcW/srcH (e.g. 64x32 -> 32x16 at ds=2).
+	_, cw, ch, _, _, _ := computeROIBlurPlan(64, 32, 8, 1, [2]float32{0, 0})
+	if cw != 32 || ch != 16 {
+		t.Fatalf("chained blur 64x32 rad=8: dst=%dx%d, want 32x16", cw, ch)
+	}
+}
+
+func TestD3D12WaitAllInFlightResizeAndDPIFastPath(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice failed: %v", err)
+	}
+	defer func() {
+		if errs := dumpD3D12InfoQueue(t, dev.dev); errs > 0 {
+			t.Errorf("D3D12 debug layer reported %d error(s)", errs)
+		}
+	}()
+	r, err := NewOffscreenRenderer(64, 64, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer failed: %v", err)
+	}
+	defer r.Destroy()
+
+	renderOne := func(w, h int, scale float32) {
+		sc := &scene.GPUScene{
+			Scale: scale, LayoutWidth: float32(w) / scale, LayoutHeight: float32(h) / scale,
+			ClearColor: [4]float32{0.2, 0.4, 0.6, 1}, FullPoolDirty: true,
+			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+		}
+		var comp gpu.RDGCompiler
+		var plan gpu.RDGPlan
+		comp.Compile(sc, r.Caps(), scene.CullGPU, geom.RectF{W: float64(w) / float64(scale), H: float64(h) / float64(scale)}, &plan)
+		if _, err := r.Render(sc, &plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render %dx%d failed: %v", w, h, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("Present %dx%d failed: %v", w, h, err)
+		}
+	}
+	renderOne(64, 64, 1)
+	// DPI-only resize with unchanged physical dimensions must preserve depth & offscreen textures.
+	origDepth, origOff := r.depthTex.res, r.offscreenTex.res
+	if err := r.Resize(64, 64, 1.25); err != nil {
+		t.Fatalf("DPI-only Resize failed: %v", err)
+	}
+	if r.depthTex.res != origDepth || r.offscreenTex.res != origOff {
+		t.Fatalf("DPI-only Resize tore down resources: depth %#x->%#x off %#x->%#x", origDepth, r.depthTex.res, origOff, r.offscreenTex.res)
+	}
+	if !r.needFullFrame {
+		t.Fatal("DPI-only Resize must mark needFullFrame=true")
+	}
+	// Physical resizes drain waitAllInFlight (with fresh queue fence signal) cleanly.
+	for _, sz := range [][2]int{{128, 96}, {256, 160}, {96, 96}} {
+		if err := r.Resize(sz[0], sz[1], 1); err != nil {
+			t.Fatalf("Resize %dx%d failed: %v", sz[0], sz[1], err)
+		}
+		renderOne(sz[0], sz[1], 1)
+	}
+}
+
+func TestD3D12BlendNormalProgressiveBlurAndOverflowHeap(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice failed: %v", err)
+	}
+	defer func() {
+		if errs := dumpD3D12InfoQueue(t, dev.dev); errs > 0 {
+			t.Errorf("D3D12 debug layer reported %d error(s)", errs)
+		}
+	}()
+	r, err := NewOffscreenRenderer(128, 128, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer failed: %v", err)
+	}
+	defer r.Destroy()
+
+	// Verify 1-arg HLSLSource + PortableSource with mix/fract/mod/inversesqrt + loop sampling compile cleanly.
+	matReg := gpu.NewMaterialRegistry()
+	matH1, ok := matReg.Register(gpu.MaterialDesc{
+		Name:       "hlsl_one_arg",
+		BlendMode:  gpu.MaterialBlendPremul,
+		HLSLSource: "float4 etch_main(EtchFrag frag) { return float4(0.0, 1.0, 0.0, 1.0); }",
+	})
+	if !ok {
+		t.Fatal("Register hlsl_one_arg failed")
+	}
+	matH2, ok := matReg.Register(gpu.MaterialDesc{
+		Name:           "portable_math_loop",
+		BlendMode:      gpu.MaterialBlendPremul,
+		PortableSource: "float acc = 0.0; for (int i = 0; i < 2; i++) { acc += etch_sample(0, vec2(fract(frag.uv.x), mod(frag.uv.y, 1.0))).r; } float s = mix(0.25, 0.75, inversesqrt(4.0)); return vec4(s, acc * 0.0, 1.0, 1.0);",
+	})
+	if !ok {
+		t.Fatal("Register portable_math_loop failed")
+	}
+	for _, id := range []uint16{matH1.ID, matH2.ID} {
+		me, _ := matReg.Get(id)
+		if pso, perr := dev.customPipeline(me, dxgiFormatR8G8B8A8Unorm, false); perr != nil || pso == 0 {
+			t.Fatalf("customPipeline(%s) failed: pso=%#x err=%v", me.Desc.Name, pso, perr)
+		}
+	}
+
+	// Build scene with progressive backdrop blur + BlendNormal opacity layer + custom item.
+	sc := &scene.GPUScene{
+		Scale: 1, LayoutWidth: 128, LayoutHeight: 128,
+		ClearColor: [4]float32{0, 0, 0, 1}, FullPoolDirty: true,
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+	}
+	for x := 0; x < 64; x += 4 {
+		c := float32(0)
+		if (x/4)%2 == 0 {
+			c = 1
+		}
+		sc.Items = append(sc.Items, scene.Item{
+			Geom: [4]float32{float32(x), 0, 4, 64}, Color0: [4]float32{c, c, c, 1},
+			Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone,
+		})
+		sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: float32(x), LY0: 0, LX1: float32(x + 4), LY1: 64, GlyphCount: 1})
+	}
+	bgN := uint32(len(sc.Items))
+	// Progressive backdrop blur over x=[0..64], y=[0..64]
+	sc.Items = append(sc.Items, scene.Item{
+		Geom: [4]float32{0, 0, 64, 64}, Param: [4]float32{16, 1, 0, 0.25},
+		Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone,
+	})
+	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: 0, LY0: 0, LX1: 64, LY1: 64, GlyphCount: 1})
+	// BlendNormal 50% red layer at x=[64..120], y=[64..120]
+	sc.Items = append(sc.Items, scene.Item{
+		Geom: [4]float32{64, 64, 56, 56}, Color0: [4]float32{1, 0, 0, 1},
+		Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone,
+	})
+	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: 64, LY0: 64, LX1: 120, LY1: 120, GlyphCount: 1})
+	// Custom item using hlsl_one_arg at x=[0..32], y=[80..112]
+	sc.Items = append(sc.Items, scene.Item{
+		Geom: [4]float32{0, 80, 32, 32}, Color0: [4]float32{1, 1, 1, 1},
+		Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone,
+	})
+	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: 0, LY0: 80, LX1: 32, LY1: 112, PSOBucket: scene.PackCustomRef(matH1.ID, 0), GlyphCount: 1})
+	sc.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: bgN},
+		{FirstItem: bgN, ItemCount: 1},
+		{FirstItem: bgN + 1, ItemCount: 1},
+		{FirstItem: bgN + 2, ItemCount: 1},
+	}
+	sc.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 1, EffectPad: 16, BlurRadius: 16, ProgDir: [2]float32{1, 0}, ProgStartFrac: 0.25, Bounds: geom.RectF{X: 0, Y: 0, W: 64, H: 64}},
+		{Kind: scene.LayerOpPush, SpanIdx: 2, Opacity: 0.5, Blend: scene.BlendNormal, Bounds: geom.RectF{X: 64, Y: 64, W: 56, H: 56}},
+		{Kind: scene.LayerOpPop, SpanIdx: 3},
+	}
+
+	// Force dynamic descriptor heap exhaustion at the exact 4-slot boundary (5-desc blur needs overflow)
+	// to verify atomic table 4+5 allocation, overflow heap creation, rebind, and fence retirement.
+	r.srvPool.dynPerSlot = 4
+	var comp gpu.RDGCompiler
+	var plan gpu.RDGPlan
+	comp.Compile(sc, r.Caps(), scene.CullGPU, geom.RectF{W: 128, H: 128}, &plan)
+	if _, err := r.Render(sc, &plan, gpu.Resources{Materials: matReg}); err != nil {
+		t.Fatalf("Render with overflow descriptor heap failed: %v", err)
+	}
+	if len(r.overflowSRVPools) == 0 {
+		t.Fatal("expected overflow descriptor heap chunk to be allocated")
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present failed: %v", err)
+	}
+	if r.dstCopyTex.res != 0 {
+		t.Fatal("BlendNormal layer must bypass dstCopyTex allocation")
+	}
+	buf := make([]byte, 128*128*4)
+	stride, _, _, ok := r.Readback(buf)
+	if !ok {
+		t.Fatal("Readback failed")
+	}
+	px := func(x, y int) [4]byte {
+		o := y*stride + x*4
+		return [4]byte{buf[o], buf[o+1], buf[o+2], buf[o+3]}
+	}
+	layerPx := px(92, 92)
+	customPx := px(16, 96)
+	if layerPx[0] < 115 || layerPx[0] > 140 || layerPx[1] > 5 || layerPx[2] > 5 {
+		t.Fatalf("BlendNormal hardware-blended 50%% red = %v, want ~(128,0,0,255)", layerPx)
+	}
+	if customPx[0] > 5 || customPx[1] < 250 || customPx[2] > 5 || customPx[3] != 255 {
+		t.Fatalf("1-arg HLSLSource custom pixel = %v, want (0,255,0,255)", customPx)
+	}
+	// Next frame must drain the retired overflow heap cleanly.
+	if _, err := r.Render(sc, &plan, gpu.Resources{Materials: matReg}); err != nil {
+		t.Fatalf("second Render failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("second Present failed: %v", err)
+	}
+}
+
+func TestDXBCCacheKeyRoundtripAndCorruption(t *testing.T) {
+	mkContainer := func(chunkTag string, extra byte) []byte {
+		b := make([]byte, 48)
+		copy(b[0:4], "DXBC")
+		b[4] = extra
+		binary.LittleEndian.PutUint32(b[24:28], uint32(len(b)))
+		binary.LittleEndian.PutUint32(b[28:32], 1)
+		binary.LittleEndian.PutUint32(b[32:36], 36)
+		copy(b[36:40], chunkTag)
+		return b
+	}
+
+	k1 := dxbcCacheKey("srcA", "vs_main", "vs_5_1", d3dCompileEnableStrictness)
+	k2 := dxbcCacheKey("srcA", "vs_main", "vs_5_1", d3dCompileEnableStrictness)
+	if k1 != k2 || len(k1) != 64 {
+		t.Fatalf("cache key instability: k1=%q k2=%q", k1, k2)
+	}
+	if k1 == dxbcCacheKey("srcB", "vs_main", "vs_5_1", d3dCompileEnableStrictness) ||
+		k1 == dxbcCacheKey("srcA", "ps_main", "vs_5_1", d3dCompileEnableStrictness) ||
+		k1 == dxbcCacheKey("srcA", "vs_main", "ps_5_1", d3dCompileEnableStrictness) ||
+		k1 == dxbcCacheKey("srcA", "vs_main", "vs_5_1", 0) {
+		t.Fatal("cache key collided across distinct inputs")
+	}
+
+	dir := t.TempDir()
+	if _, ok := loadCachedDXBC(dir, k1); ok {
+		t.Fatal("expected cache miss on empty dir")
+	}
+
+	// Valid DXBC+SHEX roundtrips atomically.
+	valid := mkContainer("SHEX", 0x42)
+	storeCachedDXBC(dir, k1, valid)
+	got, ok := loadCachedDXBC(dir, k1)
+	if !ok || !bytes.Equal(got, valid) {
+		t.Fatalf("cache roundtrip failed: ok=%v len=%d", ok, len(got))
+	}
+
+	// Corrupt/truncated file must fail validation cleanly.
+	cacheFile := filepath.Join(dir, k1+".dxbc")
+	if err := os.WriteFile(cacheFile, []byte("DXBC-corrupt"), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if _, ok := loadCachedDXBC(dir, k1); ok {
+		t.Fatal("corrupt cache file must be rejected")
+	}
+
+	// SM 6.x DXIL container must fail validation cleanly and never be stored.
+	dxil := mkContainer("DXIL", 0x11)
+	if err := os.WriteFile(cacheFile, dxil, 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if _, ok := loadCachedDXBC(dir, k1); ok {
+		t.Fatal("SM 6.x DXIL cache file must be rejected")
+	}
+	kBad := dxbcCacheKey("bad", "ps_main", "ps_5_1", d3dCompileEnableStrictness)
+	storeCachedDXBC(dir, kBad, dxil)
+	if _, err := os.Stat(filepath.Join(dir, kBad+".dxbc")); err == nil {
+		t.Fatal("storeCachedDXBC must not persist invalid/non-DXBC bytecode")
+	}
+
+	// Atomic overwrite replaces corrupt file with valid DXBC.
+	valid2 := mkContainer("SHDR", 0x99)
+	storeCachedDXBC(dir, k1, valid2)
+	if got2, ok := loadCachedDXBC(dir, k1); !ok || !bytes.Equal(got2, valid2) {
+		t.Fatalf("atomic overwrite roundtrip failed: ok=%v len=%d", ok, len(got2))
+	}
+
+	// Empty cache dir silently falls back without error.
+	storeCachedDXBC("", k1, valid2)
+	if _, ok := loadCachedDXBC("", k1); ok {
+		t.Fatal("empty cache dir must return miss")
+	}
+}
+
+func TestD3D12DeviceWaitIdle(t *testing.T) {
+	// Safe no-ops on nil and zero-value/lost devices.
+	var nilDev *Device
+	nilDev.WaitIdle()
+	(&Device{}).WaitIdle()
+
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice failed: %v", err)
+	}
+	defer func() {
+		if errs := dumpD3D12InfoQueue(t, dev.dev); errs > 0 {
+			t.Errorf("D3D12 debug layer reported %d error(s)", errs)
+		}
+	}()
+	dev.WaitIdle()
+	dev.WaitIdle()
 }

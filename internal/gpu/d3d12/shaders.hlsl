@@ -167,7 +167,8 @@ struct BlurParams {
     float4 copyROI;
     float4 layerBounds;
     float2 progDir;
-    uint   pad0, pad1;
+    float  sigmaScale;
+    uint   pad1;
 };
 
 cbuffer RootCB : register(b0, space0) {
@@ -284,7 +285,7 @@ BlurParams get_blur_uni() {
     bp.copyROI       = g_cb[2];
     bp.layerBounds   = g_cb[3];
     bp.progDir       = g_cb[4].xy;
-    bp.pad0          = asuint(g_cb[4].z);
+    bp.sigmaScale    = g_cb[4].z;
     bp.pad1          = asuint(g_cb[4].w);
     return bp;
 }
@@ -886,24 +887,11 @@ void cs_roi_blur(uint3 gid3 : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID
 
     const int kApron = 4, kTile = 16, kShared = 24;
     float2 scaleXY = float2(bp.srcSizePx) / max(float2(bp.dstSizePx), float2(1.0, 1.0));
-    bool isProg = (bp.progDir.x != 0.0 || bp.progDir.y != 0.0);
-    float weights[9] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
-    if (!isProg) {
-        float sigma = max(bp.radiusPx * 0.5 / max(scaleXY.x, 1.0), 0.5);
-        float wsum = 0.0;
-        for (int k = -4; k <= 4; k++) {
-            float w = exp(-0.5 * float(k * k) / max(sigma * sigma, 0.25));
-            weights[k + 4] = w;
-            wsum += w;
-        }
-        for (int ki = 0; ki < 9; ki++) weights[ki] /= wsum;
-    }
-
     uint sw, sh;
     g_passTex0.GetDimensions(sw, sh);
-    float2 srcSz = max(float2(sw, sh), float2(1.0, 1.0));
+    float2 srcSz = max(float2(float(sw), float(sh)), float2(1.0, 1.0));
     float2 minUV = (float2(bp.roiOriginPx) + 0.5) / srcSz;
-    float2 maxUV = (float2(bp.roiOriginPx + bp.srcSizePx) - 0.5) / srcSz;
+    float2 maxUV = max((float2(bp.roiOriginPx + bp.srcSizePx) - 0.5) / srcSz, minUV);
     int2 base = int2(tgid * uint(kTile)) - int2(kApron, kApron);
     uint flat = lid.y * uint(kTile) + lid.x;
     for (uint idx = flat; idx < uint(kShared * kShared); idx += uint(kTile * kTile)) {
@@ -912,63 +900,84 @@ void cs_roi_blur(uint3 gid3 : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID
         gs_tile[sy][sx] = g_passTex0.SampleLevel(kLinSampler, clamp(uv, minUV, maxUV), 0.0);
     }
     GroupMemoryBarrierWithGroupSync();
-    for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
-        int cx = int(lid.x) + kApron;
-        if (isProg) {
-            float pf = eval_prog_frac(float2(float(gid.x), float(base.y + int(row))), bp);
-            float sigPx = bp.radiusPx * 0.5 * pf;
-            if (sigPx < 0.25) {
-                gs_tileH[row][lid.x] = gs_tile[row][cx];
-            } else {
-                float sig = sigPx / max(scaleXY.x, 1.0);
-                if (sig < 0.25) {
-                    gs_tileH[row][lid.x] = gs_tile[row][cx];
-                } else {
-                    float invTwoSig2 = 0.5 / (sig * sig);
-                    float4 acc = gs_tile[row][cx];
-                    float wsum = 1.0;
-                    for (int k = 1; k <= 4; k++) {
-                        float w = exp(-float(k * k) * invTwoSig2);
-                        acc += (gs_tile[row][cx - k] + gs_tile[row][cx + k]) * w;
-                        wsum += 2.0 * w;
-                    }
-                    gs_tileH[row][lid.x] = acc / wsum;
-                }
+
+    float sigScale = (bp.sigmaScale > 0.0) ? bp.sigmaScale : (1.0 / max(scaleXY.x, 1.0));
+    bool isProg = (bp.progDir.x != 0.0 || bp.progDir.y != 0.0);
+    if (!isProg) {
+        float fullSigma = max(bp.radiusPx * 0.5, 0.0);
+        if (fullSigma < 0.25) {
+            if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
+                g_passUAV0[gid] = gs_tile[int(lid.y) + kApron][int(lid.x) + kApron];
             }
-        } else {
-            float4 acc = float4(0.0, 0.0, 0.0, 0.0);
-            for (int k = -4; k <= 4; k++) acc += gs_tile[row][cx + k] * weights[k + 4];
+            return;
+        }
+        float sigma = fullSigma * sigScale;
+        float invTwoSig2 = 0.5 / max(sigma * sigma, 1e-4);
+        float weights[5];
+        weights[0] = 1.0;
+        float wsum = 1.0;
+        for (int k = 1; k <= 4; k++) {
+            float w = exp(-float(k * k) * invTwoSig2);
+            weights[k] = w;
+            wsum += 2.0 * w;
+        }
+        float invWSum = 1.0 / wsum;
+        for (int ki = 0; ki <= 4; ki++) weights[ki] *= invWSum;
+
+        for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
+            int cx = int(lid.x) + kApron;
+            float4 acc = gs_tile[row][cx] * weights[0];
+            for (int k2 = 1; k2 <= 4; k2++) acc += (gs_tile[row][cx - k2] + gs_tile[row][cx + k2]) * weights[k2];
             gs_tileH[row][lid.x] = acc;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
+            int cy = int(lid.y) + kApron;
+            float4 acc = gs_tileH[cy][lid.x] * weights[0];
+            for (int k3 = 1; k3 <= 4; k3++) acc += (gs_tileH[cy - k3][lid.x] + gs_tileH[cy + k3][lid.x]) * weights[k3];
+            g_passUAV0[gid] = acc;
+        }
+        return;
+    }
+
+    float maxFullSigma = max(bp.radiusPx * 0.5, 0.0);
+    for (uint rowP = lid.y; rowP < uint(kShared); rowP += uint(kTile)) {
+        int cx = int(lid.x) + kApron;
+        float pf = eval_prog_frac(float2(float(gid.x), float(base.y + int(rowP))), bp);
+        float fullSigma = maxFullSigma * pf;
+        if (fullSigma < 0.25) {
+            gs_tileH[rowP][lid.x] = gs_tile[rowP][cx];
+        } else {
+            float sigma = fullSigma * sigScale;
+            float invTwoSig2 = 0.5 / max(sigma * sigma, 1e-4);
+            float4 acc = gs_tile[rowP][cx];
+            float wsum = 1.0;
+            for (int kp = 1; kp <= 4; kp++) {
+                float w = exp(-float(kp * kp) * invTwoSig2);
+                acc += (gs_tile[rowP][cx - kp] + gs_tile[rowP][cx + kp]) * w;
+                wsum += 2.0 * w;
+            }
+            gs_tileH[rowP][lid.x] = acc * (1.0 / wsum);
         }
     }
     GroupMemoryBarrierWithGroupSync();
     if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
         int cy = int(lid.y) + kApron;
-        if (isProg) {
-            float pf = eval_prog_frac(float2(float(gid.x), float(gid.y)), bp);
-            float sigPx = bp.radiusPx * 0.5 * pf;
-            if (sigPx < 0.25) {
-                g_passUAV0[gid] = gs_tileH[cy][lid.x];
-            } else {
-                float sig = sigPx / max(scaleXY.y, 1.0);
-                if (sig < 0.25) {
-                    g_passUAV0[gid] = gs_tileH[cy][lid.x];
-                } else {
-                    float invTwoSig2 = 0.5 / (sig * sig);
-                    float4 acc = gs_tileH[cy][lid.x];
-                    float wsum = 1.0;
-                    for (int k = 1; k <= 4; k++) {
-                        float w = exp(-float(k * k) * invTwoSig2);
-                        acc += (gs_tileH[cy - k][lid.x] + gs_tileH[cy + k][lid.x]) * w;
-                        wsum += 2.0 * w;
-                    }
-                    g_passUAV0[gid] = acc / wsum;
-                }
-            }
+        float pf = eval_prog_frac(float2(float(gid.x), float(gid.y)), bp);
+        float fullSigma = maxFullSigma * pf;
+        if (fullSigma < 0.25) {
+            g_passUAV0[gid] = gs_tileH[cy][lid.x];
         } else {
-            float4 acc = float4(0.0, 0.0, 0.0, 0.0);
-            for (int k = -4; k <= 4; k++) acc += gs_tileH[cy + k][lid.x] * weights[k + 4];
-            g_passUAV0[gid] = acc;
+            float sigma = fullSigma * sigScale;
+            float invTwoSig2 = 0.5 / max(sigma * sigma, 1e-4);
+            float4 acc = gs_tileH[cy][lid.x];
+            float wsum = 1.0;
+            for (int kv = 1; kv <= 4; kv++) {
+                float w = exp(-float(kv * kv) * invTwoSig2);
+                acc += (gs_tileH[cy - kv][lid.x] + gs_tileH[cy + kv][lid.x]) * w;
+                wsum += 2.0 * w;
+            }
+            g_passUAV0[gid] = acc * (1.0 / wsum);
         }
     }
 }
@@ -1030,7 +1039,8 @@ float4 item_bbox(Item it, uint subIdx, float padLocal) {
         return float4(it.geom.x - padLocal, it.geom.y - padLocal, it.geom.z + 2.0 * padLocal, it.geom.w + 2.0 * padLocal);
     } else if (kind == KIND_SHADOW) {
         bool isInset = (flags & FLAG_INSET_SHADOW) != 0u;
-        float pad = isInset ? padLocal : (max(it.param.y, 0.0) + 3.0 * max(it.param.x, 0.5) + 2.0 + padLocal);
+        float sigma = max(max(it.param.x, 0.0) * 0.5, padLocal * (1.0 / 3.0));
+        float pad = isInset ? padLocal : (max(it.param.y, 0.0) + 3.0 * sigma + 1.0 + padLocal);
         return float4(it.geom.x - pad, it.geom.y - pad, it.geom.z + 2.0 * pad, it.geom.w + 2.0 * pad);
     } else if (kind == KIND_BEZIER) {
         float2 p0 = it.geom.xy, p1 = it.geom.zw, p2 = it.param.xy;
@@ -1176,7 +1186,7 @@ float4 ps_unified(VSOut inp) : SV_Target {
             gPos = it.geom.xy + float2(float(dxQ4), float(dyQ4)) * 0.0625 * sc;
             gSize = float2(gm.w, gm.h) * sc;
             uvRect = float4(gm.u0, gm.v0, gm.du, gm.dv);
-            page = gm.page;
+            page = (gm.page != 0u || it.extra0 <= 0.0) ? gm.page : uint(it.extra0);
             aKind = gm.atlasKind;
             isEmoji = ((giFlags & FLAG_COLOR_EMOJI) != 0u) || (gm.atlasKind == 2u);
         }
@@ -1351,11 +1361,13 @@ float4 ps_layer_scratch(LayerVSOut inp) : SV_Target {
         float2 mMax = max(mMin, (g.maskRect.xy + g.maskRect.zw - float2(0.5, 0.5)) / maskSz);
         mc = eval_mask_cov(g_passTex1.SampleLevel(kLinSampler, clamp(inp.maskPx / maskSz, mMin, mMax), 0.0), g.maskMode);
     }
+    float4 src = apply_color_filter(grp * g.alpha * mc, g.colorFilter);
+    if (g.blendMode == 0u) return src;
     uint dw, dh;
     g_passTex2.GetDimensions(dw, dh);
     int2 dp = clamp(int2(inp.pos.xy) - int2(int(g_idx[1].z), int(g_idx[1].w)), int2(0, 0), int2(int(dw) - 1, int(dh) - 1));
     float4 dst = g_passTex2.Load(int3(dp, 0));
-    return apply_blend_21(apply_color_filter(grp * g.alpha * mc, g.colorFilter), dst, g.blendMode);
+    return apply_blend_21(src, dst, g.blendMode);
 }
 
 float4 ps_blit(LayerVSOut inp) : SV_Target {

@@ -23,6 +23,7 @@ type gpuTex struct {
 	fmt               uint32
 	curState          uint32
 	curLayout         uint32
+	dirtyTransfer     bool
 }
 
 type gpuAtlasPage struct {
@@ -67,6 +68,8 @@ type stagedUploadStore struct {
 	whiteTex, zeroTex gpuTex
 	stageBuf          [maxInFlight]gpuBuf
 	retired           []retiredRec
+	dirtyTexs         []*gpuTex
+	barScratch        []d3d12ResourceBarrier
 	curFenceVal       uint64
 	stageOffset       uint64
 	stageSlot         int
@@ -139,18 +142,47 @@ func (s *stagedUploadStore) drainRetired(completedVal uint64, all bool) {
 func (s *stagedUploadStore) beginFrame(cl uintptr, slotIdx int, completedVal, nextVal uint64) {
 	s.drainRetired(completedVal, false)
 	s.cl, s.stageSlot, s.curFenceVal, s.stageOffset, s.frameUploaded, s.frameCopies = cl, slotIdx, nextVal, 0, 0, 0
+	s.dirtyTexs = s.dirtyTexs[:0]
+}
+
+// endUploads emits one batched ResourceBarrier transitioning all uploaded atlas
+// textures from COPY_DEST to ALL_SHADER_RESOURCE.
+func (s *stagedUploadStore) endUploads() {
+	if s == nil || s.cl == 0 || len(s.dirtyTexs) == 0 {
+		return
+	}
+	s.barScratch = s.barScratch[:0]
+	for _, t := range s.dirtyTexs {
+		if t != nil && t.res != 0 && t.dirtyTransfer {
+			if t.curState != d3d12ResStateAllShaderRes {
+				s.barScratch = append(s.barScratch, d3d12ResourceBarrier{
+					Transition: d3d12ResourceTransitionBarrier{
+						Resource: t.res, Subresource: 0xFFFFFFFF, StateBefore: t.curState, StateAfter: d3d12ResStateAllShaderRes,
+					},
+				})
+				t.curState = d3d12ResStateAllShaderRes
+				t.curLayout = d3d12BarrierLayoutShaderResource
+			}
+			t.dirtyTransfer = false
+		}
+	}
+	if len(s.barScratch) > 0 {
+		com3(s.cl, slotCLResourceBarrier, uintptr(len(s.barScratch)), uintptr(unsafe.Pointer(&s.barScratch[0])))
+	}
+	s.dirtyTexs = s.dirtyTexs[:0]
 }
 
 func (s *stagedUploadStore) allocStage(size uint64) (uintptr, unsafe.Pointer, uint64) {
 	sb := &s.stageBuf[s.stageSlot]
 	aligned := (s.stageOffset + 511) &^ 511 // D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT = 512
 	if sb.res == 0 || sb.capBytes < aligned+size {
+		prevCap := sb.capBytes
 		if sb.res != 0 && aligned > 0 {
 			s.retireAt(s.curFenceVal, sb.res, 0, 0, 0, 0)
 			*sb = gpuBuf{}
 			aligned = 0
 		}
-		sb.ensure(s.dev, max(aligned+size, defaultStagingBytes), 256)
+		sb.ensure(s.dev, max(prevCap*2, aligned+size, defaultStagingBytes), 256)
 	}
 	if sb.ptr == nil {
 		return 0, nil, 0
@@ -200,11 +232,12 @@ func createTex2D(dev uintptr, srvPool, rtvPool *descPool, pf uint32, w, h int, f
 			t.sharedHandle = sh
 		}
 	}
-	allocOrFail := func(pool *descPool, dst *uint32) bool {
+	allocOrFail := func(pool *descPool, dst *uint32, kind string) bool {
 		if idx := pool.allocStatic(); idx != invalidDescIdx {
 			*dst = idx
 			return true
 		}
+		log.Printf("d3d12: %s static descriptor pool exhausted while creating %dx%d texture", kind, w, h)
 		if t.sharedHandle != 0 {
 			procCloseHandle.Call(t.sharedHandle)
 		}
@@ -215,19 +248,19 @@ func createTex2D(dev uintptr, srvPool, rtvPool *descPool, pf uint32, w, h int, f
 		return false
 	}
 	if srvPool != nil && flags&d3d12ResFlagDenyShaderResource == 0 {
-		if !allocOrFail(srvPool, &t.srvIdx) {
+		if !allocOrFail(srvPool, &t.srvIdx, "SRV") {
 			return gpuTex{}
 		}
 		createTexSRV(dev, res, pf, 0, compMap, srvPool.cpuAt(t.srvIdx))
 	}
 	if srvPool != nil && flags&d3d12ResFlagAllowUnorderedAccess != 0 {
-		if !allocOrFail(srvPool, &t.uavIdx) {
+		if !allocOrFail(srvPool, &t.uavIdx, "UAV") {
 			return gpuTex{}
 		}
 		createTexUAV(dev, res, pf, srvPool.cpuAt(t.uavIdx))
 	}
 	if rtvPool != nil && flags&d3d12ResFlagAllowRenderTarget != 0 {
-		if !allocOrFail(rtvPool, &t.rtvIdx) {
+		if !allocOrFail(rtvPool, &t.rtvIdx, "RTV") {
 			return gpuTex{}
 		}
 		createTexRTV(dev, res, pf, rtvPool.cpuAt(t.rtvIdx))
@@ -271,7 +304,7 @@ func (s *stagedUploadStore) ensureZeroTex() gpuTex {
 	return s.ensureFallbackTex(&s.zeroTex, dxgiFormatR8G8B8A8Unorm, 0)
 }
 
-func (s *stagedUploadStore) uploadRegion(t *gpuTex, dstX, dstY, rw, rh, stride, rowBytes int, pix []byte) bool {
+func (s *stagedUploadStore) uploadRegion(t *gpuTex, dstX, dstY, rw, rh, stride, rowBytes int, pix []byte, deferBarrier bool) bool {
 	if s.cl == 0 || t.res == 0 || rw <= 0 || rh <= 0 || len(pix) == 0 {
 		return false
 	}
@@ -286,14 +319,22 @@ func (s *stagedUploadStore) uploadRegion(t *gpuTex, dstX, dstY, rw, rh, stride, 
 		copy(d[y*rowPitch:y*rowPitch+rowBytes], pix[y*stride:y*stride+rowBytes])
 	}
 	transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateCopyDest)
+	t.curLayout = d3d12BarrierLayoutCopyDest
 	dstLoc := d3d12TextureCopyLocation{Resource: t.res, Type: 0}
 	srcLoc := d3d12TextureCopyLocation{
 		Resource: buf, Type: 1,
 		Placed: d3d12PlacedSubresourceFootprint{Offset: off, Format: t.fmt, Width: uint32(rw), Height: uint32(rh), Depth: 1, RowPitch: uint32(rowPitch)},
 	}
 	com7(s.cl, slotCLCopyTextureRegion, uintptr(unsafe.Pointer(&dstLoc)), uintptr(dstX), uintptr(dstY), 0, uintptr(unsafe.Pointer(&srcLoc)), 0)
-	transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateAllShaderRes)
-	t.curLayout = d3d12BarrierLayoutShaderResource
+	if deferBarrier {
+		if !t.dirtyTransfer {
+			t.dirtyTransfer = true
+			s.dirtyTexs = append(s.dirtyTexs, t)
+		}
+	} else {
+		transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateAllShaderRes)
+		t.curLayout = d3d12BarrierLayoutShaderResource
+	}
 	s.frameUploaded += tot
 	s.frameCopies++
 	return true
@@ -301,7 +342,7 @@ func (s *stagedUploadStore) uploadRegion(t *gpuTex, dstX, dstY, rw, rh, stride, 
 
 func (s *stagedUploadStore) uploadNewTex2D(pf uint32, w, h int, pix []byte, stride, rowBytes int, compMap uint32) gpuTex {
 	t := createTex2D(s.dev, s.srvPool, nil, pf, w, h, d3d12ResFlagNone, d3d12ResStateCopyDest, d3d12BarrierLayoutCopyDest, false, compMap)
-	if t.res == 0 || !s.uploadRegion(&t, 0, 0, w, h, stride, rowBytes, pix) {
+	if t.res == 0 || !s.uploadRegion(&t, 0, 0, w, h, stride, rowBytes, pix, false) {
 		releaseCOM(t.res)
 		s.srvPool.freeStatic(t.srvIdx)
 		return gpuTex{}
@@ -309,7 +350,7 @@ func (s *stagedUploadStore) uploadNewTex2D(pf uint32, w, h int, pix []byte, stri
 	return t
 }
 
-func (s *stagedUploadStore) clearTexZero(t *gpuTex, bpp int) {
+func (s *stagedUploadStore) clearTexZero(t *gpuTex, bpp int, deferBarrier bool) {
 	if s.cl == 0 || t == nil || t.res == 0 || t.w <= 0 || t.h <= 0 || bpp <= 0 {
 		return
 	}
@@ -321,13 +362,21 @@ func (s *stagedUploadStore) clearTexZero(t *gpuTex, bpp int) {
 	}
 	clear(unsafe.Slice((*byte)(ptr), tot))
 	transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateCopyDest)
+	t.curLayout = d3d12BarrierLayoutCopyDest
 	dstLoc := d3d12TextureCopyLocation{Resource: t.res, Type: 0}
 	for y := 0; y < t.h; y += chunkH {
 		srcLoc := d3d12TextureCopyLocation{Resource: buf, Type: 1, Placed: d3d12PlacedSubresourceFootprint{Offset: off, Format: t.fmt, Width: uint32(t.w), Height: uint32(min(chunkH, t.h-y)), Depth: 1, RowPitch: uint32(rowPitch)}}
 		com7(s.cl, slotCLCopyTextureRegion, uintptr(unsafe.Pointer(&dstLoc)), 0, uintptr(y), 0, uintptr(unsafe.Pointer(&srcLoc)), 0)
 	}
-	transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateAllShaderRes)
-	t.curLayout = d3d12BarrierLayoutShaderResource
+	if deferBarrier {
+		if !t.dirtyTransfer {
+			t.dirtyTransfer = true
+			s.dirtyTexs = append(s.dirtyTexs, t)
+		}
+	} else {
+		transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateAllShaderRes)
+		t.curLayout = d3d12BarrierLayoutShaderResource
+	}
 }
 
 func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, width, height, bpp int, gen uint64) {
@@ -342,7 +391,7 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	if slot.tex.res != 0 && slot.tex.w == width && slot.tex.h == height && slot.tex.fmt == pf {
 		if slot.gen != gen {
 			slot.gen = gen
-			s.clearTexZero(&slot.tex, bpp)
+			s.clearTexZero(&slot.tex, bpp, true)
 		}
 		return
 	}
@@ -350,7 +399,7 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	t := createTex2D(s.dev, s.srvPool, nil, pf, width, height, d3d12ResFlagNone, d3d12ResStateCopyDest, d3d12BarrierLayoutCopyDest, false, d3d12DefaultCompMap4)
 	*slot = gpuAtlasPage{tex: t, bpp: bpp, gen: gen, byteSz: uint64(width * height * bpp)}
 	if slot.tex.res != 0 {
-		s.clearTexZero(&slot.tex, bpp)
+		s.clearTexZero(&slot.tex, bpp, true)
 	}
 }
 
@@ -362,7 +411,7 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 	rw, rh := rect.Dx(), rect.Dy()
 	rb := rw * slot.bpp
 	if slot.tex.res != 0 && rb > 0 && stride >= rb && len(pix) >= (rh-1)*stride+rb {
-		s.uploadRegion(&slot.tex, rect.Min.X, rect.Min.Y, rw, rh, stride, rb, pix)
+		s.uploadRegion(&slot.tex, rect.Min.X, rect.Min.Y, rw, rh, stride, rb, pix, true)
 	}
 }
 
@@ -434,6 +483,24 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	}
 	d := entry.Desc
 	nxt := gpuExtTex{w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame}
+	succeeded := false
+	defer func() {
+		if !succeeded {
+			releaseCOM(nxt.tex.res)
+			s.srvPool.freeStatic(nxt.tex.srvIdx)
+			if nxt.texUV.res != nxt.tex.res {
+				releaseCOM(nxt.texUV.res)
+			}
+			s.srvPool.freeStatic(nxt.texUV.srvIdx)
+			if nxt.texV.res != 0 && nxt.texV.res != nxt.tex.res {
+				releaseCOM(nxt.texV.res)
+			}
+			s.srvPool.freeStatic(nxt.texV.srvIdx)
+			if nxt.ownedFence {
+				releaseCOM(uintptr(nxt.syncFence))
+			}
+		}
+	}()
 	if d.BackendHint == gpu.BackendD3D12 && d.SyncFence != 0 && d.SyncValue != 0 {
 		var sf uintptr
 		if !failed(com4(s.dev, slotDevOpenSharedHandle, d.SyncFence, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&sf)))) && sf != 0 {
@@ -495,21 +562,9 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 		}
 	}
 	if nxt.tex.res == 0 || (nxt.fmt.IsYCbCr() && nxt.texUV.res == 0) || (nxt.fmt == gpu.TexFormatI420 && nxt.texV.res == 0) {
-		releaseCOM(nxt.tex.res)
-		s.srvPool.freeStatic(nxt.tex.srvIdx)
-		if nxt.texUV.res != nxt.tex.res {
-			releaseCOM(nxt.texUV.res)
-		}
-		s.srvPool.freeStatic(nxt.texUV.srvIdx)
-		if nxt.texV.res != 0 && nxt.texV.res != nxt.tex.res {
-			releaseCOM(nxt.texV.res)
-		}
-		s.srvPool.freeStatic(nxt.texV.srvIdx)
-		if nxt.ownedFence {
-			releaseCOM(uintptr(nxt.syncFence))
-		}
 		return gpuExtTex{}, false
 	}
+	succeeded = true
 	if old, exists := s.extImages[texID]; exists {
 		s.retireExtTex(old)
 	}

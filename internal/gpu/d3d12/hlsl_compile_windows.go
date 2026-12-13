@@ -3,14 +3,99 @@
 package d3d12
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"unsafe"
 )
 
 const (
 	d3dCompileEnableStrictness = 1 << 11
+	dxbcCacheFormatVersion     = "v1"
 )
+
+var dxbcCacheDirOverride string
+
+func dxbcCacheDir() string {
+	if dxbcCacheDirOverride != "" {
+		return dxbcCacheDirOverride
+	}
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "etch", "d3d12-dxbc")
+}
+
+func dxbcCacheKey(src, entry, profile string, flags uint32) string {
+	h := sha256.New()
+	h.Write([]byte(dxbcCacheFormatVersion))
+	h.Write([]byte{0})
+	h.Write([]byte(entry))
+	h.Write([]byte{0})
+	h.Write([]byte(profile))
+	h.Write([]byte{0})
+	h.Write([]byte(strconv.FormatUint(uint64(flags), 16)))
+	h.Write([]byte{0})
+	h.Write([]byte(src))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func loadCachedDXBC(dir, key string) ([]byte, bool) {
+	if dir == "" || key == "" {
+		return nil, false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, key+".dxbc"))
+	if err != nil || !isDXBCBytecode(b) {
+		return nil, false
+	}
+	return b, true
+}
+
+func storeCachedDXBC(dir, key string, bc []byte) {
+	if dir == "" || key == "" || !isDXBCBytecode(bc) {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(dir, key+".*.tmp")
+	if err != nil {
+		return
+	}
+	tmpPath := f.Name()
+	if _, err := f.Write(bc); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	finalPath := filepath.Join(dir, key+".dxbc")
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
+	}
+}
+
+func compileHLSLCached(src, entry, profile string) ([]byte, error) {
+	dir := dxbcCacheDir()
+	key := dxbcCacheKey(src, entry, profile, d3dCompileEnableStrictness)
+	if bc, ok := loadCachedDXBC(dir, key); ok {
+		return bc, nil
+	}
+	bc, err := compileHLSL(src, entry, profile)
+	if err != nil {
+		return nil, err
+	}
+	storeCachedDXBC(dir, key, bc)
+	return bc, nil
+}
 
 func cstrBytes(s string) []byte {
 	b := make([]byte, len(s)+1)

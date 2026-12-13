@@ -10,7 +10,11 @@ const (
 	maxTexTableSlots     = atlasTexTableSlots + maxBoundTextures
 	maxTrackedSwapBufs   = 4
 	defaultStagingBytes  = 64 << 10
+	maxIdleStagingBytes  = 256 << 10
 	cbvAlignBytes        = 256
+	shaderVisDescHeapCap = 16384
+	cpuSRVDescHeapCap    = 2048
+	rtvDescHeapCap       = 128
 )
 
 // Frame-slot contiguous descriptor offsets inside the shader-visible CBV_SRV_UAV heap.
@@ -104,7 +108,8 @@ type blurParamsGPU struct {
 	CopyROI                           [4]float32
 	LayerBounds                       [4]float32
 	ProgDir                           [2]float32
-	Pad0, Pad1                        uint32
+	SigmaScale                        float32
+	Pad1                              uint32
 }
 
 // indirectCmdArgsGPU matches the ExecuteIndirect command signature:

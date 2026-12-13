@@ -188,30 +188,86 @@ StructuredBuffer<_EtchClipNode>  _etch_clips  : register(t3, space0);
 Texture2D<float4> g_tex0 : register(t0, space1); Texture2D<float4> g_tex1 : register(t1, space1);
 Texture2D<float4> g_tex2 : register(t2, space1); Texture2D<float4> g_tex3 : register(t3, space1);
 SamplerState g_sampLinear : register(s0, space1); SamplerState g_sampNearest : register(s1, space1);
-float4 _etch_hlsl_sample(bool nearest, int idx, float2 uv) {
-    if (idx == 0) return nearest ? g_tex0.Sample(g_sampNearest, uv) : g_tex0.Sample(g_sampLinear, uv);
-    if (idx == 1) return nearest ? g_tex1.Sample(g_sampNearest, uv) : g_tex1.Sample(g_sampLinear, uv);
-    if (idx == 2) return nearest ? g_tex2.Sample(g_sampNearest, uv) : g_tex2.Sample(g_sampLinear, uv);
-    if (idx == 3) return nearest ? g_tex3.Sample(g_sampNearest, uv) : g_tex3.Sample(g_sampLinear, uv);
+static bool _etch_nearest = false;
+float  _etch_mod(float  x, float  y) { return x - y * floor(x / y); }
+float2 _etch_mod(float2 x, float2 y) { return x - y * floor(x / y); }
+float3 _etch_mod(float3 x, float3 y) { return x - y * floor(x / y); }
+float4 _etch_mod(float4 x, float4 y) { return x - y * floor(x / y); }
+float2 _etch_mod(float2 x, float  y) { return x - y * floor(x / y); }
+float3 _etch_mod(float3 x, float  y) { return x - y * floor(x / y); }
+float4 _etch_mod(float4 x, float  y) { return x - y * floor(x / y); }
+float4 etch_sample(int idx, float2 uv) {
+    if (idx == 0) return _etch_nearest ? g_tex0.SampleLevel(g_sampNearest, uv, 0.0) : g_tex0.SampleLevel(g_sampLinear, uv, 0.0);
+    if (idx == 1) return _etch_nearest ? g_tex1.SampleLevel(g_sampNearest, uv, 0.0) : g_tex1.SampleLevel(g_sampLinear, uv, 0.0);
+    if (idx == 2) return _etch_nearest ? g_tex2.SampleLevel(g_sampNearest, uv, 0.0) : g_tex2.SampleLevel(g_sampLinear, uv, 0.0);
+    if (idx == 3) return _etch_nearest ? g_tex3.SampleLevel(g_sampNearest, uv, 0.0) : g_tex3.SampleLevel(g_sampLinear, uv, 0.0);
     return float4(0, 0, 0, 0);
 }
 `,
-		nv12Fn: "_etch_hlsl_nv12", nv12Head: "bool nearest, ", nv12Args: "nearest, ",
-		i420Fn: "_etch_hlsl_i420", i420Head: "bool nearest, ", i420Args: "nearest, ",
-		s0Expr: "_etch_hlsl_sample(nearest, 0, uv)", s1Expr: "_etch_hlsl_sample(nearest, 1, uv)", s2Expr: "_etch_hlsl_sample(nearest, 2, uv)",
+		nv12Fn: "etch_sample_nv12",
+		i420Fn: "etch_sample_i420",
+		s0Expr: "etch_sample(0, uv)", s1Expr: "etch_sample(1, uv)", s2Expr: "etch_sample(2, uv)",
 		wrapperHead: "float4 _etch_custom_ps(CustomOut inp) : SV_Target", pfx: "inp.", clipName: "inp.clipIdx",
 		uvOutOfRange: "(any(inp.uv < 0.0) || any(inp.uv >= 1.0))", discardStmt: "discard",
-		fragInit:   "EtchFrag frag; frag.uv = inp.uv; frag.local_px = inp.local_px; frag.size_px = inp.size_px; frag.color = inp.color; frag.u0 = inp.u0; frag.u1 = inp.u1; frag.u2 = inp.u2;",
-		invokeStmt: "return %s(frag, inp.pflags) * cov;",
+		fragInit:   "_etch_nearest = (inp.pflags & (1u << 14)) != 0u; EtchFrag frag; frag.uv = inp.uv; frag.local_px = inp.local_px; frag.size_px = inp.size_px; frag.color = inp.color; frag.u0 = inp.u0; frag.u1 = inp.u1; frag.u2 = inp.u2;",
+		invokeStmt: "return %s(frag) * cov;",
 	}
 
 	portableMSLHeader  = mslDialect.renderHeader()
 	portableGLSLHeader = glslDialect.renderHeader()
 	portableHLSLHeader = hlslDialect.renderHeader()
 
-	mslSampleRewriter  = strings.NewReplacer("vec2", "float2", "vec3", "float3", "vec4", "float4", "etch_sample_nv12(", "_etch_msl_nv12(tex0, tex1, samp, ", "etch_sample_i420(", "_etch_msl_i420(tex0, tex1, tex2, samp, ", "etch_sample(", "_etch_msl_sample(tex0, tex1, tex2, tex3, samp, ")
-	hlslSampleRewriter = strings.NewReplacer("vec2", "float2", "vec3", "float3", "vec4", "float4", "etch_sample_nv12(", "_etch_hlsl_nv12(nearest, ", "etch_sample_i420(", "_etch_hlsl_i420(nearest, ", "etch_sample(", "_etch_hlsl_sample(nearest, ")
+	mslSampleRewriter = strings.NewReplacer("vec2", "float2", "vec3", "float3", "vec4", "float4", "etch_sample_nv12(", "_etch_msl_nv12(tex0, tex1, samp, ", "etch_sample_i420(", "_etch_msl_i420(tex0, tex1, tex2, samp, ", "etch_sample(", "_etch_msl_sample(tex0, tex1, tex2, tex3, samp, ")
 )
+
+func isShaderIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// rewritePortableToHLSL rewrites GLSL-like portable tokens (vec2..4, mix, fract, mod, inversesqrt)
+// to HLSL SM 5.1 equivalents on strict identifier boundaries.
+func rewritePortableToHLSL(src string) string {
+	var b strings.Builder
+	b.Grow(len(src) + 32)
+	for i := 0; i < len(src); {
+		if isShaderIdentChar(src[i]) && !(src[i] >= '0' && src[i] <= '9') {
+			j := i + 1
+			for j < len(src) && isShaderIdentChar(src[j]) {
+				j++
+			}
+			tok := src[i:j]
+			// Peek next non-space byte to detect function calls for mix/fract/mod/inversesqrt.
+			k := j
+			for k < len(src) && (src[k] == ' ' || src[k] == '\t') {
+				k++
+			}
+			isCall := k < len(src) && src[k] == '('
+			switch {
+			case tok == "vec2":
+				b.WriteString("float2")
+			case tok == "vec3":
+				b.WriteString("float3")
+			case tok == "vec4":
+				b.WriteString("float4")
+			case isCall && tok == "mix":
+				b.WriteString("lerp")
+			case isCall && tok == "fract":
+				b.WriteString("frac")
+			case isCall && tok == "mod":
+				b.WriteString("_etch_mod")
+			case isCall && tok == "inversesqrt":
+				b.WriteString("rsqrt")
+			default:
+				b.WriteString(tok)
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(src[i])
+		i++
+	}
+	return b.String()
+}
 
 func resolveCustomEntry(entry string) string {
 	if s := strings.TrimSpace(entry); s != "" {
@@ -239,7 +295,7 @@ func BuildPortableCustomGLSL(desc MaterialDesc) string {
 func BuildPortableCustomHLSL(desc MaterialDesc) string {
 	entry, body := resolveCustomEntry(desc.EntryPoint), desc.HLSLSource
 	if body == "" {
-		body = fmt.Sprintf("float4 %s(EtchFrag frag, uint pflags) {\n    bool nearest = (pflags & (1u << 14)) != 0u;\n    %s\n}", entry, hlslSampleRewriter.Replace(desc.PortableSource))
+		body = fmt.Sprintf("float4 %s(EtchFrag frag) {\n%s\n}", entry, rewritePortableToHLSL(desc.PortableSource))
 	}
 	return portableHLSLHeader + body + hlslDialect.renderWrapper(entry)
 }

@@ -3,6 +3,7 @@ package rt
 import (
 	"fmt"
 	"log"
+	"os"
 	"runtime"
 	"strings"
 
@@ -13,6 +14,24 @@ import (
 	"github.com/ekesti/etch/internal/gpu/vulkan"
 	"github.com/ekesti/etch/internal/os/driver"
 )
+
+func init() {
+	if runtime.GOOS == "windows" && os.Getenv("ETCH_NO_GPU_PREWARM") != "1" {
+		// Asynchronously prewarm the shared D3D12 device and SM 5.1 pipelines without blocking window show.
+		d3d12.PrewarmSharedDevice()
+	}
+}
+
+func canRecreateHostRenderer(surf driver.Surface) bool {
+	if surf == nil {
+		return false
+	}
+	if _, ok := any(surf).(interface{ NewGPURenderer() gpu.Renderer }); ok {
+		return true
+	}
+	_, ok := any(surf).(driver.RenderHost)
+	return ok
+}
 
 func attachDefaultHostRenderer(surf driver.Surface) gpu.Renderer {
 	if surf == nil {

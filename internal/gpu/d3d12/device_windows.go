@@ -3,6 +3,7 @@
 package d3d12
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"runtime"
@@ -29,7 +30,7 @@ type customPSOKey struct {
 }
 
 type corePSOSet struct {
-	earlyZ, unified, unifiedNoDepth, clear, layerScratch, blitBGRA8 uintptr
+	earlyZ, unified, unifiedNoDepth, clear, layerNormal, layerScratch, blitBGRA8 uintptr
 }
 
 // Device owns the shared ID3D12Device, direct ID3D12CommandQueue, IDXGIFactory4,
@@ -47,21 +48,27 @@ type Device struct {
 	customPSOs         map[customPSOKey]uintptr
 	psoRetirer         gpu.PSORetirer[uintptr]
 
-	uploadMu    sync.Mutex
-	uploadAlloc uintptr
-	uploadCL    uintptr
-	uploadFence uintptr
-	uploadVal   uint64
+	uploadMu       sync.Mutex
+	uploadAlloc    uintptr
+	uploadCL       uintptr
+	uploadFence    uintptr
+	uploadVal      uint64
+	uploadStageBuf gpuBuf
 
-	cal               CalConfig
-	isUMA, isSoftware bool
-	enhancedBarriers  bool
-	allowTearing      bool
-	srvDescInc        uint32
-	rtvDescInc        uint32
-	dsvDescInc        uint32
-	lost              atomic.Bool
-	closed            atomic.Bool
+	idleMu    sync.Mutex
+	idleFence uintptr
+	idleVal   uint64
+
+	cal                 CalConfig
+	isUMA, isSoftware   bool
+	enhancedBarriers    bool
+	allowTearing        bool
+	resourceBindingTier uint32
+	srvDescInc          uint32
+	rtvDescInc          uint32
+	dsvDescInc          uint32
+	lost                atomic.Bool
+	closed              atomic.Bool
 }
 
 func PrewarmSharedDevice() { prewarmOnce.Do(func() { go func() { _, _ = SharedDevice() }() }) }
@@ -84,7 +91,8 @@ func NewDevice() (*Device, error) {
 	if err := loadD3D12(); err != nil {
 		return nil, err
 	}
-	if os.Getenv("ETCH_D3D12_DEBUG") == "1" && procD3D12GetDebugInterface != nil && procD3D12GetDebugInterface.Find() == nil {
+	debugOn := os.Getenv("ETCH_D3D12_DEBUG") == "1"
+	if debugOn && procD3D12GetDebugInterface != nil && procD3D12GetDebugInterface.Find() == nil {
 		var dbg uintptr
 		iidDbg := parseGUID("344488b7-6846-474b-b989-f027448245e0")
 		if hr, _, _ := procD3D12GetDebugInterface.Call(uintptr(unsafe.Pointer(&iidDbg)), uintptr(unsafe.Pointer(&dbg))); !failed(hr) && dbg != 0 {
@@ -93,9 +101,15 @@ func NewDevice() (*Device, error) {
 		}
 	}
 	var factory uintptr
-	hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory4)), uintptr(unsafe.Pointer(&factory)))
+	var hr uintptr
+	if debugOn && procCreateDXGIFactory2 != nil && procCreateDXGIFactory2.Find() == nil {
+		hr, _, _ = procCreateDXGIFactory2.Call(dxgiCreateFactoryDebug, uintptr(unsafe.Pointer(&iidIDXGIFactory4)), uintptr(unsafe.Pointer(&factory)))
+	}
+	if factory == 0 {
+		hr, _, _ = procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory4)), uintptr(unsafe.Pointer(&factory)))
+	}
 	if failed(hr) || factory == 0 {
-		return nil, hrErr("CreateDXGIFactory1(IDXGIFactory4)", hr)
+		return nil, hrErr("CreateDXGIFactory(IDXGIFactory4)", hr)
 	}
 	adapter, isSoft := pickAdapter(factory)
 	var dev uintptr
@@ -130,6 +144,10 @@ func NewDevice() (*Device, error) {
 		customPSOs: make(map[customPSOKey]uintptr, 8),
 	}
 	d.queryCapabilities()
+	if d.resourceBindingTier != 0 && d.resourceBindingTier < 2 {
+		d.Close()
+		return nil, fmt.Errorf("d3d12: adapter ResourceBindingTier=%d < 2 (required for SM 5.1 dynamic indexing)", d.resourceBindingTier)
+	}
 	if err := d.initRootSigAndShaders(); err != nil {
 		d.Close()
 		return nil, err
@@ -146,9 +164,8 @@ func pickAdapter(factory uintptr) (uintptr, bool) {
 		}
 		var desc dxgiAdapterDesc1
 		if !failed(com2(adp, slotAdapterGetDesc1, uintptr(unsafe.Pointer(&desc)))) && (desc.Flags&2) == 0 {
-			var probe uintptr
 			if hr, _, _ := procD3D12CreateDevice.Call(adp, d3dFeatureLevel11_0, uintptr(unsafe.Pointer(&iidID3D12Device)), 0); !failed(hr) {
-				_ = probe
+				releaseCOM(best)
 				return adp, false
 			}
 			if best == 0 {
@@ -176,6 +193,10 @@ func (d *Device) queryCapabilities() {
 	var arch [12]uint32 // D3D12_FEATURE_DATA_ARCHITECTURE1: NodeIndex, TileBasedRenderer, UMA, CacheCoherentUMA, IsolatedMMU
 	if !failed(com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureArchitecture1, uintptr(unsafe.Pointer(&arch[0])), 20)) {
 		d.isUMA = arch[2] != 0
+	}
+	var opts [15]uint32 // D3D12_FEATURE_DATA_D3D12_OPTIONS (60B): ResourceBindingTier is field [4]
+	if !failed(com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureD3D12Options, uintptr(unsafe.Pointer(&opts[0])), uintptr(unsafe.Sizeof(opts)))) {
+		d.resourceBindingTier = opts[4]
 	}
 	// All textures are created via legacy CreateCommittedResource, so keep
 	// legacy ResourceBarrier unified across Windows 10 and Windows 11 rather
@@ -314,7 +335,7 @@ func (d *Device) initRootSigAndShaders() error {
 	}
 	runtime.KeepAlive(argDescs)
 
-	specs := []struct{ name, prof string }{
+	specs := [14]struct{ name, prof string }{
 		{"cs_cull", "cs_5_1"}, {"cs_cull_spans", "cs_5_1"},
 		{"cs_cull_scatter", "cs_5_1"}, {"cs_roi_blur", "cs_5_1"},
 		{"vs_earlyz", "vs_5_1"}, {"ps_earlyz", "ps_5_1"},
@@ -323,12 +344,31 @@ func (d *Device) initRootSigAndShaders() error {
 		{"vs_clear", "vs_5_1"}, {"ps_clear", "ps_5_1"},
 		{"vs_custom", "vs_5_1"},
 	}
-	for _, sp := range specs {
-		bc, cerr := compileHLSL(embeddedHLSL, sp.name, sp.prof)
-		if cerr != nil {
-			return cerr
+	blobs := make([][]byte, len(specs))
+	errs := make([]error, len(specs))
+	workers := min(len(specs), max(runtime.GOMAXPROCS(0), 4))
+	var nextIdx atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(nextIdx.Add(1) - 1)
+				if idx >= len(specs) {
+					return
+				}
+				sp := specs[idx]
+				blobs[idx], errs[idx] = compileHLSLCached(embeddedHLSL, sp.name, sp.prof)
+			}
+		}()
+	}
+	wg.Wait()
+	for i, sp := range specs {
+		if errs[i] != nil {
+			return errs[i]
 		}
-		d.dxil[sp.name] = bc
+		d.dxil[sp.name] = blobs[i]
 	}
 	for i, name := range [4]string{"cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur"} {
 		pso, perr := d.createComputePSO(d.dxil[name])
@@ -407,7 +447,7 @@ func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOSet, error) {
 		return s, nil
 	}
 	s := &corePSOSet{}
-	specs := [6]struct {
+	specs := [7]struct {
 		dst                            *uintptr
 		vs, ps                         string
 		fmt                            uint32
@@ -417,6 +457,7 @@ func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOSet, error) {
 		{&s.unified, "vs_unified", "ps_unified", colorFmt, true, true, false},
 		{&s.unifiedNoDepth, "vs_unified", "ps_unified", colorFmt, true, false, false},
 		{&s.clear, "vs_clear", "ps_clear", colorFmt, false, false, false},
+		{&s.layerNormal, "vs_layer", "ps_layer_scratch", colorFmt, true, false, false},
 		{&s.layerScratch, "vs_layer", "ps_layer_scratch", colorFmt, false, false, false},
 		{&s.blitBGRA8, "vs_layer", "ps_blit", dxgiFormatB8G8R8A8Unorm, false, false, false},
 	}
@@ -435,9 +476,37 @@ func releasePSOSet(s *corePSOSet) {
 	if s == nil {
 		return
 	}
-	for _, p := range [6]uintptr{s.earlyZ, s.unified, s.unifiedNoDepth, s.clear, s.layerScratch, s.blitBGRA8} {
+	for _, p := range [7]uintptr{s.earlyZ, s.unified, s.unifiedNoDepth, s.clear, s.layerNormal, s.layerScratch, s.blitBGRA8} {
 		releaseCOM(p)
 	}
+}
+
+// isDXBCBytecode reports whether b is a valid FXC SM 4.x/5.x DXBC container
+// (magic "DXBC" with an SHDR/SHEX chunk and no SM 6.x DXIL chunk), so it can
+// be safely paired with FXC vs_5_1 bytecode without triggering D3D12 DXBC+DXIL mixing errors.
+func isDXBCBytecode(b []byte) bool {
+	if len(b) < 32 || b[0] != 'D' || b[1] != 'X' || b[2] != 'B' || b[3] != 'C' {
+		return false
+	}
+	chunkCount := binary.LittleEndian.Uint32(b[28:32])
+	if chunkCount == 0 || uint64(32)+uint64(chunkCount)*4 > uint64(len(b)) {
+		return false
+	}
+	hasFXC := false
+	for i := range chunkCount {
+		off := binary.LittleEndian.Uint32(b[32+i*4 : 36+i*4])
+		if uint64(off)+8 > uint64(len(b)) {
+			return false
+		}
+		tag := string(b[off : off+4])
+		if tag == "DXIL" || tag == "ILDB" {
+			return false
+		}
+		if tag == "SHEX" || tag == "SHDR" {
+			hasFXC = true
+		}
+	}
+	return hasFXC
 }
 
 func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool) (uintptr, error) {
@@ -456,14 +525,19 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 			d.psoRetirer.Retire(old, releaseCOM)
 		}
 	}
-	psBC := entry.Desc.DXIL
+	var psBC []byte
+	if isDXBCBytecode(entry.Desc.DXIL) {
+		psBC = entry.Desc.DXIL
+	}
 	if len(psBC) == 0 {
 		if entry.Desc.HLSLSource != "" || entry.Desc.PortableSource != "" {
 			hlsl := gpu.BuildPortableCustomHLSL(entry.Desc)
 			var err error
-			if psBC, err = compileHLSL(hlsl, "_etch_custom_ps", "ps_5_1"); err != nil {
+			if psBC, err = compileHLSLCached(hlsl, "_etch_custom_ps", "ps_5_1"); err != nil {
 				return 0, err
 			}
+		} else if len(entry.Desc.DXIL) > 0 {
+			return 0, fmt.Errorf("d3d12: custom material %q provides non-DXBC bytecode (DXIL cannot mix with vs_5_1 DXBC) without HLSL/Portable source", entry.Desc.Name)
 		} else {
 			return 0, nil
 		}
@@ -498,53 +572,105 @@ func (d *Device) DeviceRemovedReason() uintptr {
 	}
 	return com1(d.dev, slotDevGetDeviceRemovedReason)
 }
+func (d *Device) checkDeviceLost(op string, hr uintptr) error {
+	code := uint32(hr)
+	if code == dxgiErrDeviceRemoved || code == dxgiErrDeviceReset || (d != nil && d.DeviceRemovedReason() != 0) {
+		if d != nil {
+			d.MarkLost()
+		}
+		return gpu.ErrDeviceLost
+	}
+	return hrErr(op, hr)
+}
 func (d *Device) Release() {} // Shared device lifecycle is managed by Close/process lifetime.
+
+// WaitIdle signals a fresh fence on d.queue and waits until all previously
+// submitted GPU and DXGI presentation work has completed.
+func (d *Device) WaitIdle() {
+	if d == nil || d.dev == 0 || d.queue == 0 || d.IsLost() {
+		return
+	}
+	d.idleMu.Lock()
+	defer d.idleMu.Unlock()
+	if d.idleFence == 0 {
+		if hr := com5(d.dev, slotDevCreateFence, 0, d3d12FenceFlagNone, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&d.idleFence))); failed(hr) || d.idleFence == 0 {
+			return
+		}
+	}
+	d.idleVal++
+	if hr := com3(d.queue, slotQueueSignal, d.idleFence, uintptr(d.idleVal)); failed(hr) {
+		return
+	}
+	waitFence(d.idleFence, d.idleVal)
+}
 
 // UploadToTexture2D uploads top-down BGRA8 pixels to a D3D12 Texture2D resource synchronously.
 func (d *Device) UploadToTexture2D(dstTex uintptr, pix []byte, stride, w, h int) error {
-	if d == nil || d.IsLost() || dstTex == 0 || w <= 0 || h <= 0 || len(pix) == 0 {
+	if d == nil {
+		return fmt.Errorf("d3d12: nil device for texture upload")
+	}
+	if d.IsLost() {
+		d.MarkLost()
+		return gpu.ErrDeviceLost
+	}
+	if dstTex == 0 || w <= 0 || h <= 0 || len(pix) == 0 {
 		return fmt.Errorf("d3d12: invalid texture upload")
 	}
 	d.uploadMu.Lock()
 	defer d.uploadMu.Unlock()
 	if d.uploadAlloc == 0 {
 		if hr := com4(d.dev, slotDevCreateCommandAllocator, d3d12CmdListTypeDirect, uintptr(unsafe.Pointer(&iidID3D12CommandAllocator)), uintptr(unsafe.Pointer(&d.uploadAlloc))); failed(hr) {
-			return hrErr("CreateCommandAllocator(upload)", hr)
+			return d.checkDeviceLost("CreateCommandAllocator(upload)", hr)
 		}
 		if hr := com7(d.dev, slotDevCreateCommandList, 0, d3d12CmdListTypeDirect, d.uploadAlloc, 0, uintptr(unsafe.Pointer(&iidID3D12GraphicsCommandList)), uintptr(unsafe.Pointer(&d.uploadCL))); failed(hr) {
-			return hrErr("CreateCommandList(upload)", hr)
+			return d.checkDeviceLost("CreateCommandList(upload)", hr)
 		}
 		_ = com1(d.uploadCL, slotCLClose)
 		if hr := com5(d.dev, slotDevCreateFence, 0, d3d12FenceFlagNone, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&d.uploadFence))); failed(hr) {
-			return hrErr("CreateFence(upload)", hr)
+			return d.checkDeviceLost("CreateFence(upload)", hr)
 		}
 	}
 	rowBytes := w * 4
 	rowPitch := (rowBytes + 255) &^ 255
 	totBytes := uint64(rowPitch * h)
-	stg, mapped, err := createBufferResource(d.dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, totBytes)
-	if err != nil {
-		return err
+	d.uploadStageBuf.ensure(d.dev, totBytes, 256)
+	if d.uploadStageBuf.res == 0 || d.uploadStageBuf.ptr == nil {
+		if d.DeviceRemovedReason() != 0 {
+			d.MarkLost()
+			return gpu.ErrDeviceLost
+		}
+		return fmt.Errorf("d3d12: failed to allocate %dB upload staging buffer", totBytes)
 	}
-	defer releaseCOM(stg)
-	dstSlice := unsafe.Slice((*byte)(mapped), totBytes)
+	dstSlice := unsafe.Slice((*byte)(d.uploadStageBuf.ptr), totBytes)
 	for y := range h {
 		copy(dstSlice[y*rowPitch:y*rowPitch+rowBytes], pix[y*stride:y*stride+rowBytes])
 	}
-	_ = com1(d.uploadAlloc, slotAllocReset)
-	_ = com3(d.uploadCL, slotCLReset, d.uploadAlloc, 0)
+	if hr := com1(d.uploadAlloc, slotAllocReset); failed(hr) {
+		return d.checkDeviceLost("CommandAllocator::Reset(upload)", hr)
+	}
+	if hr := com3(d.uploadCL, slotCLReset, d.uploadAlloc, 0); failed(hr) {
+		return d.checkDeviceLost("CommandList::Reset(upload)", hr)
+	}
 	bar := d3d12ResourceBarrier{Transition: d3d12ResourceTransitionBarrier{Resource: dstTex, Subresource: 0xFFFFFFFF, StateBefore: d3d12ResStateCommon, StateAfter: d3d12ResStateCopyDest}}
 	com3(d.uploadCL, slotCLResourceBarrier, 1, uintptr(unsafe.Pointer(&bar)))
 	dstLoc := d3d12TextureCopyLocation{Resource: dstTex, Type: 0}
-	srcLoc := d3d12TextureCopyLocation{Resource: stg, Type: 1, Placed: d3d12PlacedSubresourceFootprint{Format: dxgiFormatB8G8R8A8Unorm, Width: uint32(w), Height: uint32(h), Depth: 1, RowPitch: uint32(rowPitch)}}
+	srcLoc := d3d12TextureCopyLocation{Resource: d.uploadStageBuf.res, Type: 1, Placed: d3d12PlacedSubresourceFootprint{Format: dxgiFormatB8G8R8A8Unorm, Width: uint32(w), Height: uint32(h), Depth: 1, RowPitch: uint32(rowPitch)}}
 	com7(d.uploadCL, slotCLCopyTextureRegion, uintptr(unsafe.Pointer(&dstLoc)), 0, 0, 0, uintptr(unsafe.Pointer(&srcLoc)), 0)
 	bar.Transition.StateBefore, bar.Transition.StateAfter = d3d12ResStateCopyDest, d3d12ResStateCommon
 	com3(d.uploadCL, slotCLResourceBarrier, 1, uintptr(unsafe.Pointer(&bar)))
-	_ = com1(d.uploadCL, slotCLClose)
+	if hr := com1(d.uploadCL, slotCLClose); failed(hr) {
+		return d.checkDeviceLost("CommandList::Close(upload)", hr)
+	}
 	com3(d.queue, slotQueueExecuteCommandLists, 1, uintptr(unsafe.Pointer(&d.uploadCL)))
 	d.uploadVal++
-	_ = com3(d.queue, slotQueueSignal, d.uploadFence, uintptr(d.uploadVal))
+	if hr := com3(d.queue, slotQueueSignal, d.uploadFence, uintptr(d.uploadVal)); failed(hr) {
+		return d.checkDeviceLost("CommandQueue::Signal(upload)", hr)
+	}
 	waitFence(d.uploadFence, d.uploadVal)
+	if d.DeviceRemovedReason() != 0 {
+		d.MarkLost()
+		return gpu.ErrDeviceLost
+	}
 	return nil
 }
 
@@ -552,6 +678,13 @@ func (d *Device) Close() {
 	if d == nil || !d.closed.CompareAndSwap(false, true) {
 		return
 	}
+	d.uploadMu.Lock()
+	d.uploadStageBuf.destroy()
+	d.uploadMu.Unlock()
+	d.idleMu.Lock()
+	releaseCOM(d.idleFence)
+	d.idleFence = 0
+	d.idleMu.Unlock()
 	d.customPSOMu.Lock()
 	d.psoRetirer.Drain(true, releaseCOM)
 	for _, p := range d.customPSOs {
