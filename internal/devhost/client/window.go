@@ -34,6 +34,9 @@ type remoteWindow struct {
 	ignorePtr bool
 	closed    bool
 
+	hasLastTI bool
+	lastTI    proto.TextInputWire
+
 	dragDone   func(transfer.Result)
 	localDrags map[string]any
 }
@@ -417,7 +420,7 @@ func (w *remoteWindow) SetCursor(c driver.Cursor) {
 	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpSetCursor, Cursor: c})
 }
 func (w *remoteWindow) SetTextInput(t driver.TextInputState) {
-	ti := &proto.TextInputWire{
+	ti := proto.TextInputWire{
 		Active:        t.Active,
 		Purpose:       t.Purpose,
 		Caret:         t.Caret,
@@ -426,7 +429,26 @@ func (w *remoteWindow) SetTextInput(t driver.TextInputState) {
 		End:           t.End,
 		NoInputMethod: t.NoInputMethod,
 	}
-	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpSetTextInput, TextInput: ti})
+	w.mu.Lock()
+	if w.hasLastTI {
+		if !ti.Active && !w.lastTI.Active {
+			w.mu.Unlock()
+			return
+		}
+		if w.lastTI == ti {
+			w.mu.Unlock()
+			return
+		}
+	} else if !ti.Active {
+		w.hasLastTI = true
+		w.lastTI = ti
+		w.mu.Unlock()
+		return
+	}
+	w.hasLastTI = true
+	w.lastTI = ti
+	w.mu.Unlock()
+	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpSetTextInput, TextInput: &ti})
 }
 func (w *remoteWindow) UpdateAccessibility(*driver.AccessTree) {}
 func (w *remoteWindow) SetDropFormats(fmts []transfer.Format) {

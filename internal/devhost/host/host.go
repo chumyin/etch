@@ -131,12 +131,20 @@ type Host struct {
 	compBounds            []scene.CullBounds
 	compTransforms        []scene.TransformGPU
 	compSpans             []scene.SpanDesc
-	compDirtyRects        []geom.RectF
-	compDirtyItemRange    []scene.PoolRange
-	lastCompAppItems      int
-	lastCompOverlayID     uint16
-	lastRenderedComposite bool
-	ovBoundsRing          [3][]geom.RectF
+	compDirtyRects          []geom.RectF
+	compDirtyItemRange      []scene.PoolRange
+	compDirtyTransformRange []scene.PoolRange
+	lastCompAppItems        int
+	lastCompAppTransforms   int
+	lastCompOverlayID       uint16
+	lastRenderedComposite   bool
+	lastSurfaceBG           driver.Color
+	hasSurfaceBG            bool
+	ovBoundsRing            [3][]geom.RectF
+
+	menuMu   sync.RWMutex
+	appMenu  *driver.Menu
+	winMenus map[uint32]*driver.Menu
 	ovBoundsCursor        int
 	overlayRenderQ        atomic.Bool
 	mount                 *mountManager
@@ -203,6 +211,8 @@ type childRendState struct {
 	hasFrame  bool
 	w, h      int
 	scale     float32
+	lastBG    driver.Color
+	hasBG     bool
 }
 
 func newHostResources() gpu.Resources {
@@ -216,12 +226,14 @@ func newHostResources() gpu.Resources {
 }
 
 type clientConn struct {
-	conn          net.Conn
-	fw            *proto.FrameWriter
-	sendMu        sync.Mutex
-	closed        atomic.Bool
-	reusedStartup atomic.Bool
-	hadFrame      atomic.Bool
+	conn           net.Conn
+	fw             *proto.FrameWriter
+	sendMu         sync.Mutex
+	closed         atomic.Bool
+	reusedStartup  atomic.Bool
+	hadFrame       atomic.Bool
+	clockOffsetNS  atomic.Int64
+	hasClockOffset atomic.Bool
 
 	winMu sync.Mutex
 	wins  map[uint32]bool
@@ -411,6 +423,17 @@ func New(cfg Config) (*Host, error) {
 		h.bridge = br
 		h.ctlSrv = br.Server()
 		h.ctlAddr = br.Addr()
+		if h.ctlAddr != "" && ctl.ShouldAutoRegisterSession() {
+			wd, _ := os.Getwd()
+			_ = ctl.RegisterSession(ctl.SessionRecord{
+				PID:       os.Getpid(),
+				Addr:      h.ctlAddr,
+				CWD:       wd,
+				App:       cfg.AppName,
+				Mode:      "live",
+				StartedAt: time.Now().UnixNano(),
+			})
+		}
 	}
 
 	h.wg.Add(1)
@@ -597,7 +620,7 @@ func (h *Host) SetError(title, errText string) {
 					Scale:        sc,
 					ClearColor:   [4]float32{0.08, 0.08, 0.10, 1},
 				}
-				_, _, _, _, _ = h.renderSceneOnMain(&dummy, uint8(scene.CullCPU))
+				_, _, _, _, _, _ = h.renderSceneOnMain(&dummy, uint8(scene.CullCPU))
 			}
 		})
 	}
@@ -988,6 +1011,9 @@ func (h *Host) Quit() {
 
 func (h *Host) cleanupTransport() {
 	h.cleanupOnce.Do(func() {
+		if h.ctlAddr != "" && ctl.ShouldAutoRegisterSession() {
+			_ = ctl.UnregisterSession(os.Getpid(), h.ctlAddr)
+		}
 		if h.bridge != nil {
 			_ = h.bridge.Close()
 		} else if h.ctlSrv != nil {
@@ -1033,7 +1059,7 @@ func (h *Host) scheduleOverlayComposite() {
 			sc = &h.scrubScene
 			cull = h.scrubPkt.Telemetry.CullMode
 		}
-		_, _, _, _, _ = h.renderSceneOnMain(sc, cull)
+		_, _, _, _, _, _ = h.renderSceneOnMain(sc, cull)
 	})
 }
 
@@ -1097,7 +1123,7 @@ func (h *Host) SetScrubState(captureID uint64, maxItems, maxSpan int) error {
 		deepCopyFramePacket(&h.scrubPkt, &pkt)
 		h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, maxItems, maxSpan)
 		if h.primaryWindowOnMain() != nil {
-			_, _, _, _, _ = h.renderSceneOnMain(&h.scrubScene, h.scrubPkt.Telemetry.CullMode)
+			_, _, _, _, _, _ = h.renderSceneOnMain(&h.scrubScene, h.scrubPkt.Telemetry.CullMode)
 		}
 	})
 	if !ran {
@@ -1122,7 +1148,7 @@ func (h *Host) ExitScrub() {
 		if h.hasPkt && h.primaryWindowOnMain() != nil {
 			h.curPkt.Scene.FullPoolDirty = true
 			h.curPkt.Scene.DirtyRects = nil
-			_, _, _, _, _ = h.renderSceneOnMain(&h.curPkt.Scene, h.curPkt.Telemetry.CullMode)
+			_, _, _, _, _, _ = h.renderSceneOnMain(&h.curPkt.Scene, h.curPkt.Telemetry.CullMode)
 		}
 	})
 	if h.overlay != nil {
@@ -1228,8 +1254,11 @@ func (h *Host) teardownPrimaryWindowOnMain() {
 	h.firstSent = false
 	h.lastOverlayDesc = gpu.ExternalTextureDesc{}
 	h.lastCompAppItems = 0
+	h.lastCompAppTransforms = 0
 	h.lastCompOverlayID = 0
 	h.lastRenderedComposite = false
+	h.hasSurfaceBG = false
+	h.lastSurfaceBG = driver.Color{}
 	if h.hasAppFrame.Load() {
 		h.needReset.Store(true)
 	}

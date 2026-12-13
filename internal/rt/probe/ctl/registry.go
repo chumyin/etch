@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/probe"
 )
 
@@ -30,9 +31,10 @@ var (
 	regNextID   uint64
 	regCommands map[string][]registeredCmd
 
-	regArenas    regList[ArenaStatsLookup]
-	regScopeMeta regList[ScopeMetaLookup]
-	regHookList  regList[Hooks]
+	regArenas        regList[ArenaStatsLookup]
+	regScopeMeta     regList[ScopeMetaLookup]
+	regMenuShortcuts regList[MenuShortcutHook]
+	regHookList      regList[Hooks]
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
@@ -82,6 +84,7 @@ func (l *regList[T]) snapshotRev() []T {
 type (
 	ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
 	ScopeMetaLookup  func(scopeID uint32) (ScopeMeta, bool)
+	MenuShortcutHook func(k input.Key, mods input.Modifiers, roles bool) bool
 )
 
 var builtinCommandNames = []string{
@@ -235,17 +238,18 @@ var canonicalCommandCatalog = []CommandSpec{
 	{
 		Name:    CmdInput,
 		Group:   "input",
-		Summary: "Inject click/rclick/dblclick/hover/type/key/scroll or inspect input log",
-		Usage:   "<click|rclick|dblclick|hover|type|key|scroll|log> [args...]",
+		Summary: "Inject click/rclick/dblclick/hover/type/key/scroll/drag or inspect input log",
+		Usage:   "<click|rclick|dblclick|hover|type|key|scroll|drag|log> [args...]",
 		Subcommands: []SubSpec{
-			{Name: "click", Summary: "Click at coordinates (x y)"},
-			{Name: "rclick", Summary: "Right-click at coordinates (x y)"},
-			{Name: "dblclick", Summary: "Double-click at coordinates (x y)"},
-			{Name: "hover", Summary: "Move pointer to coordinates (x y)"},
+			{Name: "click", Summary: "Click at coordinates (x y) or selector (--node/--test-id/--text)"},
+			{Name: "rclick", Summary: "Right-click at coordinates or selector"},
+			{Name: "dblclick", Summary: "Double-click at coordinates or selector"},
+			{Name: "hover", Summary: "Move pointer to coordinates or selector"},
 			{Name: "type", Summary: "Type literal text"},
-			{Name: "key", Summary: "Send key press / modifiers"},
-			{Name: "scroll", Summary: "Scroll wheel delta"},
-			{Name: "log", Summary: "Show recent input events"},
+			{Name: "key", Summary: "Send key press / chord (supports primary/cmd/ctrl/shift/alt)"},
+			{Name: "scroll", Summary: "Scroll wheel delta (<dx> <dy> [--at x,y|--node|--test-id|--text] or <x> <y> <dx> <dy>)"},
+			{Name: "drag", Summary: "Drag pointer (<x1> <y1> <x2> <y2> [--steps N])"},
+			{Name: "log", Summary: "Show or clear recent input events"},
 		},
 	},
 	{
@@ -655,6 +659,25 @@ func LookupScopeMeta(scopeID uint32) (ScopeMeta, bool) {
 		}
 	}
 	return ScopeMeta{}, false
+}
+
+// RegisterMenuShortcutHook registers a menu accelerator matcher used by `ctl input key`
+// in standalone mode to trigger application/window menu shortcuts identically to native OS dispatch.
+func RegisterMenuShortcutHook(fn MenuShortcutHook) func() {
+	if fn == nil {
+		return func() {}
+	}
+	return regMenuShortcuts.add(fn)
+}
+
+// TryRegisteredMenuShortcut invokes registered menu shortcut hooks in reverse registration order.
+func TryRegisteredMenuShortcut(k input.Key, mods input.Modifiers, roles bool) bool {
+	for _, fn := range regMenuShortcuts.snapshotRev() {
+		if fn != nil && fn(k, mods, roles) {
+			return true
+		}
+	}
+	return false
 }
 
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory / L1 / Xray / Pixel / Jank hooks

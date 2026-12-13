@@ -176,7 +176,7 @@ func TestOverlayGPUOffscreenExportAndHostComposite(t *testing.T) {
 		FullPoolDirty: true,
 		Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 2, false)},
 	}
-	if _, _, _, _, err := h.renderSceneOnMain(appScene, uint8(scene.CullCPU)); err != nil {
+	if _, _, _, _, _, err := h.renderSceneOnMain(appScene, uint8(scene.CullCPU)); err != nil {
 		t.Fatalf("renderSceneOnMain(%v) failed: %v", caps.Backend, err)
 	}
 	if !h.lastRenderedComposite {

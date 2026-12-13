@@ -828,12 +828,31 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 		{[]string{"type", "hello", "world"}, `input type "hello world"`},
 		{[]string{"key", "cmd+s"}, `input key cmd+s`},
 		{[]string{"scroll", "0", "-120", "--at", "100,80"}, `input scroll 0 -120 --at 100,80`},
+		{[]string{"drag", "10", "20", "100", "200", "--steps", "5"}, `input drag 10 20 100 200 --steps 5`},
 	} {
 		rebuilt := append([]string{ctl.CmdInput}, tc.args...)
 		got, err := buildCtlCommand(ctl.CmdInput, rebuilt, defaultCtlCLIOpts())
 		if err != nil || got != tc.want {
 			t.Fatalf("buildCtlCommand(%v) = %q, %v; want %q", tc.args, got, err, tc.want)
 		}
+	}
+
+	// Verify summary phase labels align 1:1 with probe.Phase[0..7] (including "compile" at index 4).
+	sumJSON := json.RawMessage(`{"Epoch":1,"TotalFrames":10,"Buffered":10,"PhaseP95":[0,0,0,0,500000,1000000,2000000,300000],"PhaseMax":[0,0,0,0,600000,1500000,2500000,400000]}`)
+	sumOut := FormatSummaryHuman(sumJSON, term.NewStyler(io.Discard, true))
+	for _, want := range []string{"compile", "gpu-encode", "gpu-present", "access"} {
+		if !strings.Contains(sumOut, want) {
+			t.Fatalf("FormatSummaryHuman missing phase %q in:\n%s", want, sumOut)
+		}
+	}
+	if !strings.Contains(sumOut, "gpu-encode  p95=1.00ms") || !strings.Contains(sumOut, "gpu-present p95=2.00ms") {
+		t.Fatalf("FormatSummaryHuman phase labels shifted:\n%s", sumOut)
+	}
+
+	// Verify negative scroll deltas pass through parseCtlArgs without requiring `--`.
+	_, posScroll, serr := parseCtlArgs([]string{"input", "scroll", "400", "420", "0", "-30"})
+	if serr != nil || len(posScroll) != 6 || posScroll[5] != "-30" {
+		t.Fatalf("parseCtlArgs negative scroll delta failed: pos=%v err=%v", posScroll, serr)
 	}
 
 	hostFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)

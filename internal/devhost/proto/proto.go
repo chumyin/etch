@@ -296,9 +296,10 @@ func (fw *FrameWriter) WriteFrame(kind MsgKind, payload []byte) error {
 }
 
 type Hello struct {
-	Version uint32 `json:"version"`
-	PID     int    `json:"pid"`
-	AppName string `json:"app_name"`
+	Version      uint32 `json:"version"`
+	PID          int    `json:"pid"`
+	AppName      string `json:"app_name"`
+	ClientMonoNS int64  `json:"client_mono_ns,omitempty"`
 }
 
 type HelloAck struct {

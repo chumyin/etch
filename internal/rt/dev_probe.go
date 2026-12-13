@@ -3,6 +3,7 @@ package rt
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -109,7 +110,16 @@ func (s *Surface) AttachDevControl() {
 				return nil, fmt.Errorf("invalid y %q: %w", args[1], err)
 			}
 			return s.runOnSurfaceCtl(func() (any, error) {
-				return s.DevExplainPixel(float32(x), float32(y)), nil
+				res := s.DevExplainPixel(float32(x), float32(y))
+				if res.RGBA == [4]uint8{} && s.width > 0 && s.height > 0 {
+					if _, isRR := s.renderer.(gpu.ReadbackRenderer); !isRR {
+						if rgba, ok := s.samplePixelOffscreenSoftware(float32(x), float32(y)); ok {
+							res.RGBA = rgba
+							res.Hex = fmt.Sprintf("#%02X%02X%02X%02X", rgba[0], rgba[1], rgba[2], rgba[3])
+						}
+					}
+				}
+				return res, nil
 			})
 		}),
 		ctl.RegisterCommand("env", func(args []string) (any, error) {
@@ -255,6 +265,7 @@ func (s *Surface) recordProbeStepFrame(
 		ClipCount:         uint32(len(s.workScene.Clips)),
 		ActiveChannels:    uint32(activeCh),
 		ActiveHoverLeases: uint32(hoverLeases),
+		BufferAgeHits:     s.bufferAgeHits,
 		CullMode:          uint8(s.plan.CullMode),
 		MemorylessDepth:   boolU8(s.plan.Mode == gpu.RDGLowerTBDRMemoryless),
 		ScratchRTBytes:    uint64(s.plan.ScratchBytesUsed),
@@ -389,6 +400,7 @@ func (s *Surface) collectTelemetry() ctl.LavenderTelemetry {
 		GlyphRunCount:     glyphRuns,
 		ActiveChannels:    activeCh,
 		ActiveHoverLeases: leases,
+		BufferAgeHits:     s.bufferAgeHits,
 		CullMode:          uint8(s.plan.CullMode),
 		MemorylessDepth:   boolU8(s.plan.Mode == gpu.RDGLowerTBDRMemoryless),
 		ScratchRTBytes:    uint64(s.plan.ScratchBytesUsed),
@@ -403,4 +415,53 @@ func (s *Surface) sceneStoreStats() *ctl.SceneStoreStats {
 		FullPoolDirty:  s.workScene.FullPoolDirty,
 		DirtyItemRange: len(s.workScene.DirtyItemRanges),
 	}
+}
+
+func (s *Surface) samplePixelOffscreenSoftware(x, y float32) ([4]uint8, bool) {
+	if s == nil || s.width <= 0 || s.height <= 0 {
+		return [4]uint8{}, false
+	}
+	sc := max(s.scale, 1)
+	pw, ph := physPixels(s.width, sc), physPixels(s.height, sc)
+	if pw <= 0 || ph <= 0 {
+		return [4]uint8{}, false
+	}
+	sr, err := NewOffscreenRenderer("software", pw, ph, sc)
+	if err != nil || sr == nil {
+		return [4]uint8{}, false
+	}
+	defer sr.Destroy()
+
+	snap := s.workScene
+	snap.DirtyRects = nil
+	snap.FullPoolDirty = true
+	if snap.LayoutWidth <= 0 {
+		snap.LayoutWidth = s.width
+	}
+	if snap.LayoutHeight <= 0 {
+		snap.LayoutHeight = s.height
+	}
+	if snap.Scale <= 0 {
+		snap.Scale = sc
+	}
+
+	var plan gpu.RDGPlan
+	var rdg gpu.RDGCompiler
+	vp := geom.RectF{W: float64(snap.LayoutWidth), H: float64(snap.LayoutHeight)}
+	rdg.Compile(&snap, sr.Caps(), scene.CullCPU, vp, &plan)
+	if _, err := sr.Render(&snap, &plan, s.res); err != nil {
+		return [4]uint8{}, false
+	}
+	var pix []byte
+	rw, rh, buf := gpu.ReadbackPixels(sr, pw, ph, &pix)
+	if len(buf) == 0 || rw <= 0 || rh <= 0 {
+		return [4]uint8{}, false
+	}
+	px := min(max(int(math.Floor(float64(x*sc))), 0), rw-1)
+	py := min(max(int(math.Floor(float64(y*sc))), 0), rh-1)
+	off := (py*rw + px) * 4
+	if off+3 >= len(buf) {
+		return [4]uint8{}, false
+	}
+	return [4]uint8{buf[off], buf[off+1], buf[off+2], buf[off+3]}, true
 }

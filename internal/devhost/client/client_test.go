@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 )
@@ -873,5 +874,54 @@ func TestRemoteRendererReadyBackpressureAndWake(t *testing.T) {
 	}
 	if !r.Ready(nil) {
 		t.Fatal("expected Ready=true after inFlight drops below 2")
+	}
+}
+
+func TestRemoteWindowSetTextInputDedup(t *testing.T) {
+	t.Parallel()
+	var ops []proto.SurfaceOp
+	srv, cli := net.Pipe()
+	defer srv.Close()
+	defer cli.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fr := proto.NewFrameReader(srv)
+		for {
+			kind, payload, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgSurfaceOp {
+				if op, derr := proto.DecodeJSON[proto.SurfaceOp](payload); derr == nil {
+					ops = append(ops, op)
+				}
+			}
+		}
+	}()
+
+	b := NewBackend("127.0.0.1:0")
+	b.conn = cli
+	b.writer = proto.NewFrameWriter(cli)
+	w := &remoteWindow{b: b, id: 1, surface: true}
+
+	// Initial inactive state should be suppressed (no IPC).
+	w.SetTextInput(driver.TextInputState{Active: false})
+	// Active state sends once; identical repeat is deduplicated.
+	st1 := driver.TextInputState{Active: true, Caret: geom.RectF{X: 10, Y: 20, W: 1, H: 16}, Text: "a", Start: 1, End: 1}
+	w.SetTextInput(st1)
+	w.SetTextInput(st1)
+	// Changed caret sends again.
+	st2 := driver.TextInputState{Active: true, Caret: geom.RectF{X: 18, Y: 20, W: 1, H: 16}, Text: "ab", Start: 2, End: 2}
+	w.SetTextInput(st2)
+	// Inactive sends once; second inactive is deduplicated.
+	w.SetTextInput(driver.TextInputState{Active: false})
+	w.SetTextInput(driver.TextInputState{Active: false})
+
+	_ = cli.Close()
+	<-done
+	if len(ops) != 3 {
+		t.Fatalf("expected 3 deduplicated SurfOpSetTextInput packets, got %d: %+v", len(ops), ops)
 	}
 }

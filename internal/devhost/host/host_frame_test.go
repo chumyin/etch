@@ -48,7 +48,7 @@ func TestHostBufferAgeGuardClearsUnderResolvedDirtyRects(t *testing.T) {
 
 	// Process B resolved DirtyRects against BufferAge=1, but live swapchain drawable has age=3.
 	h.curPkt.Telemetry.BufferAge = 1
-	if _, _, _, bufAge, err := h.renderSceneOnMain(sc, uint8(scene.CullCPU)); err != nil || bufAge != 3 {
+	if _, _, _, bufAge, _, err := h.renderSceneOnMain(sc, uint8(scene.CullCPU)); err != nil || bufAge != 3 {
 		t.Fatalf("renderSceneOnMain mismatch: err=%v bufAge=%d", err, bufAge)
 	}
 	if len(spy.lastDirtyRects) != 0 {
@@ -61,7 +61,7 @@ func TestHostBufferAgeGuardClearsUnderResolvedDirtyRects(t *testing.T) {
 	// When Process B resolved DirtyRects against age >= actual bufAge, partial DirtyRects are preserved.
 	spy.bufAge = 2
 	h.curPkt.Telemetry.BufferAge = 2
-	if _, _, _, bufAge, err := h.renderSceneOnMain(sc, uint8(scene.CullCPU)); err != nil || bufAge != 2 {
+	if _, _, _, bufAge, _, err := h.renderSceneOnMain(sc, uint8(scene.CullCPU)); err != nil || bufAge != 2 {
 		t.Fatalf("renderSceneOnMain preserved mismatch: err=%v bufAge=%d", err, bufAge)
 	}
 	if len(spy.lastDirtyRects) != 1 || spy.lastDirtyRects[0] != origDirty[0] {

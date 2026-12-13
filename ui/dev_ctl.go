@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
@@ -153,6 +155,9 @@ func (v *View) attachDevControl() {
 				return v.Dev().focusState(), nil
 			})
 		}),
+		ctl.RegisterRawCommand(ctl.CmdInput, func(args []string, rawArgs string) (any, error) {
+			return v.handleCtlInput(args, rawArgs)
+		}),
 		ctl.RegisterArenaStatsLookup(func() (uint32, uint32, uint32, uint64, bool) {
 			type arenaRes struct {
 				nodeCap, nodeLive, textCap uint32
@@ -292,4 +297,96 @@ func (dv DevView) focusState() ctl.FocusStateResult {
 		}
 	}
 	return out
+}
+
+func (v *View) handleCtlInput(args []string, rawArgs string) (any, error) {
+	if v == nil || v.detached.Load() {
+		return nil, errors.New("input: view detached")
+	}
+	return ctl.ExecuteInputCommand(args, rawArgs, ctl.InputExecDeps{
+		Dispatch: func(ev input.SurfaceEvent) (input.EventOutcome, error) {
+			started := time.Now()
+			outAny, err := v.runOnViewThread(func() (any, error) {
+				o := v.dispatchEvent(ev)
+				v.wakeSurface()
+				return o, nil
+			})
+			if err != nil {
+				return input.OutcomeIgnored, err
+			}
+			out, _ := outAny.(input.EventOutcome)
+			dur := time.Since(started)
+			// rt.Surface.HandleEvent already records pointer/scroll/KeyPressed into probe.Default();
+			// record TextInput and KeyReleased too so `ctl input log` captures every injected action.
+			if rec := probe.Default(); rec != nil && rec.Has(probe.MaskInput) {
+				if ev.Kind == input.TextInput || ev.Kind == input.KeyReleased {
+					rec.RecordInput(probe.InputRecord{
+						Timestamp: ev.Timestamp,
+						Duration:  dur,
+						Kind:      uint8(ev.Kind),
+						Outcome:   uint8(out),
+						X:         float32(ev.X),
+						Y:         float32(ev.Y),
+					})
+				}
+			}
+			if srv := ctl.Active(); srv != nil {
+				srv.RecordInjectedInput(ev, out, dur)
+			}
+			return out, nil
+		},
+		Nodes: func() ([]ctl.NodeTargetCandidate, error) {
+			res, err := v.runOnViewThread(func() (any, error) {
+				snap := v.Dev().TreeSnapshot()
+				out := make([]ctl.NodeTargetCandidate, len(snap))
+				for i, n := range snap {
+					out[i] = ctl.NodeTargetCandidate{
+						ID:           uint64(n.ID),
+						Kind:         n.Kind,
+						Bounds:       toCtlRect(n.Bounds),
+						ScreenBounds: toCtlRect(n.ScreenBounds),
+						VisibleRect:  toCtlRect(n.VisibleRect),
+						Visible:      n.Visible,
+						Disabled:     n.Disabled,
+						Text:         n.Text,
+						TestID:       n.TestID,
+						Label:        n.Label,
+					}
+				}
+				return out, nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			return res.([]ctl.NodeTargetCandidate), nil
+		},
+		Viewport: func() (float64, float64) {
+			res, err := v.runOnViewThread(func() (any, error) {
+				if v.surf == nil {
+					return [2]float64{}, nil
+				}
+				vp := v.surf.DIPViewport()
+				return [2]float64{vp.W, vp.H}, nil
+			})
+			if err != nil {
+				return 0, 0
+			}
+			sz := res.([2]float64)
+			return sz[0], sz[1]
+		},
+		TryMenuShortcut: ctl.TryRegisteredMenuShortcut,
+		HandleLog: func(logArgs []string, _ string) (any, error) {
+			if srv := ctl.Active(); srv != nil {
+				return srv.HandleInputLog(logArgs)
+			}
+			limit, clearLog, err := ctl.ParseInputLogArgs(logArgs)
+			if err != nil {
+				return nil, err
+			}
+			if clearLog {
+				return ctl.ExplainInputResult{Events: []ctl.InputEventRecord{}}, nil
+			}
+			return ctl.BuildExplainInputResult(probe.Default(), 0, limit), nil
+		},
+	})
 }

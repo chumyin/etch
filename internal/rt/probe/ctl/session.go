@@ -29,12 +29,22 @@ func sessionRegistryPath() string {
 	return filepath.Join(os.TempDir(), "etch-dev-sessions.json")
 }
 
+// ShouldAutoRegisterSession reports whether the current process should auto-register
+// in the global Etch dev session registry (disabled for `go test` binaries unless
+// ETCH_DEV_SESSIONS_FILE is explicitly set).
+func ShouldAutoRegisterSession() bool {
+	return shouldAutoRegisterSession()
+}
+
 func shouldAutoRegisterSession() bool {
 	if strings.TrimSpace(os.Getenv("ETCH_DEV_SESSIONS_FILE")) != "" {
 		return true
 	}
-	if len(os.Args) > 0 && strings.HasSuffix(os.Args[0], ".test") {
-		return false
+	if len(os.Args) > 0 {
+		arg0 := strings.ToLower(os.Args[0])
+		if strings.HasSuffix(arg0, ".test") || strings.HasSuffix(arg0, ".test.exe") {
+			return false
+		}
 	}
 	return true
 }
@@ -243,9 +253,18 @@ func ResolveSessionAddr(cwd string) (string, error) {
 		}
 	}
 
-	pickNewest := func(recs []SessionRecord) SessionRecord {
+	pickBest := func(recs []SessionRecord) SessionRecord {
 		best := recs[0]
 		for _, r := range recs[1:] {
+			bestLive := strings.EqualFold(best.Mode, "live")
+			curLive := strings.EqualFold(r.Mode, "live")
+			if curLive && !bestLive {
+				best = r
+				continue
+			}
+			if bestLive && !curLive {
+				continue
+			}
 			if r.StartedAt > best.StartedAt {
 				best = r
 			}
@@ -257,18 +276,34 @@ func ResolveSessionAddr(cwd string) (string, error) {
 	case len(exact) == 1:
 		return exact[0].Addr, nil
 	case len(exact) > 1:
-		return pickNewest(exact).Addr, nil
+		return pickBest(exact).Addr, nil
 	case len(ancestors) == 1:
 		return ancestors[0].Addr, nil
 	case len(ancestors) > 1:
-		return pickNewest(ancestors).Addr, nil
+		return pickBest(ancestors).Addr, nil
 	case len(descend) == 1:
 		return descend[0].Addr, nil
 	case len(descend) > 1:
-		return pickNewest(descend).Addr, nil
+		return pickBest(descend).Addr, nil
 	case len(live) == 1:
 		return live[0].Addr, nil
 	default:
+		// If all live sessions belong to a single CWD and include a LiveHost,
+		// prefer the LiveHost over its supervised child app rather than failing as ambiguous.
+		var liveHosts []SessionRecord
+		firstCWD := normalizeSessionPath(live[0].CWD)
+		sameCWD := firstCWD != ""
+		for _, r := range live {
+			if normalizeSessionPath(r.CWD) != firstCWD {
+				sameCWD = false
+			}
+			if strings.EqualFold(r.Mode, "live") {
+				liveHosts = append(liveHosts, r)
+			}
+		}
+		if sameCWD && len(liveHosts) > 0 {
+			return pickBest(liveHosts).Addr, nil
+		}
 		return "", fmt.Errorf("multiple live sessions found (%d); pass --addr or run 'etch ctl sessions' to list", len(live))
 	}
 }

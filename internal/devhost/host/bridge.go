@@ -483,6 +483,17 @@ func (b *ctlBridge) handlePixel(args []string, _ string) (any, error) {
 	x, y := float32(xf), float32(yf)
 
 	pkt, hasPkt, pix, stride, w, h, scale := b.snapshotLivePacketAndPixels(true)
+	if len(pix) == 0 && hasPkt && b.h != nil {
+		if capData, capErr := b.h.captureScreenshotPixels("software"); capErr == nil && len(capData.rgba) > 0 {
+			pix = capData.rgba
+			stride = capData.stride
+			w = capData.fullW
+			h = capData.fullH
+			if capData.scale > 0 {
+				scale = capData.scale
+			}
+		}
+	}
 	res := ctl.ExplainPixelResult{
 		X:   x,
 		Y:   y,
@@ -1159,167 +1170,152 @@ func (b *ctlBridge) handleInput(args []string, rawArgs string) (any, error) {
 	if b == nil || b.h == nil {
 		return nil, errors.New("input: host unavailable")
 	}
-	if len(args) == 0 || strings.EqualFold(args[0], "log") {
-		if b.hasUpstream() {
-			line := ctl.CmdInput + " log"
-			if s := strings.TrimSpace(rawArgs); s != "" && len(args) > 0 {
-				line = ctl.CmdInput + " " + s
-			}
-			if res, err := b.forwardUpstreamJSON(line); err == nil {
-				return res, nil
-			}
-		}
-		return ctl.ExplainInputResult{}, nil
-	}
 
-	dispatchMain := func(evs ...driver.SurfaceEvent) (driver.EventOutcome, error) {
-		var last driver.EventOutcome
-		ok := b.h.runOnMainSafe(func() {
-			for _, ev := range evs {
-				last = b.h.handleHostSurfaceEvent(ev)
+	dispatchHost := func(ev driver.SurfaceEvent) (driver.EventOutcome, error) {
+		started := time.Now()
+		type hostInterceptRes struct {
+			consumed bool
+			out      driver.EventOutcome
+		}
+		intercepted, ran := runOnMainResult(b.h, func() hostInterceptRes {
+			if isDevToolsToggleShortcut(ev) && b.h.mount != nil {
+				b.h.mount.Toggle()
+				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
 			}
+			if isInspectorToggleShortcut(ev) && b.h.picker != nil &&
+				((b.h.mount != nil && b.h.mount.IsOpen()) || b.h.picker.Active()) {
+				b.h.picker.SetActive(!b.h.picker.Active())
+				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
+			}
+			if b.h.picker != nil && b.h.picker.HandleEvent(ev) {
+				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
+			}
+			if b.h.overlay != nil && b.h.overlay.RouteEvent(ev) {
+				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
+			}
+			return hostInterceptRes{}
 		})
-		if !ok {
+		if !ran {
 			return driver.OutcomeIgnored, errors.New("input: main thread unavailable")
 		}
-		return last, nil
+		var out driver.EventOutcome
+		if intercepted.consumed {
+			out = intercepted.out
+		} else {
+			out = b.h.forwardSurfaceEventSync(1, ev)
+		}
+		dur := time.Since(started)
+		if b.h.rec != nil && b.h.rec.Has(probe.MaskInput) {
+			b.h.rec.RecordInput(probe.InputRecord{
+				Timestamp: ev.Timestamp,
+				Duration:  dur,
+				Kind:      uint8(ev.Kind),
+				Outcome:   uint8(out),
+				X:         float32(ev.X),
+				Y:         float32(ev.Y),
+			})
+		}
+		if b.srv != nil {
+			b.srv.RecordInjectedInput(ev, out, dur)
+		}
+		return out, nil
 	}
-	outcomeLabel := func(o driver.EventOutcome) string {
-		switch o {
-		case driver.OutcomeHandled:
-			return "handled"
-		case driver.OutcomeTextInput:
-			return "text_input"
-		case driver.OutcomeDeferred:
-			return "deferred"
-		default:
-			return "ignored"
+
+	queryNodes := func() ([]ctl.NodeTargetCandidate, error) {
+		if !b.hasUpstream() {
+			return nil, errors.New("upstream tree unavailable")
 		}
+		resp, err := b.upstreamCommand("tree")
+		if err != nil {
+			return nil, fmt.Errorf("query tree: %w", err)
+		}
+		if !resp.OK {
+			if resp.Error != "" {
+				return nil, fmt.Errorf("tree error: %s", resp.Error)
+			}
+			return nil, errors.New("tree query failed")
+		}
+		var nodes []ctl.NodeTargetCandidate
+		if err := json.Unmarshal(resp.Data, &nodes); err != nil {
+			return nil, fmt.Errorf("decode tree: %w", err)
+		}
+		return nodes, nil
 	}
 
-	op := strings.ToLower(args[0])
-	switch op {
-	case "click", "rclick", "dblclick", "hover":
-		if len(args) < 3 {
-			return nil, fmt.Errorf("usage: input %s <x> <y>", op)
+	viewportSize := func() (float64, float64) {
+		type vpRes struct{ w, h float64 }
+		res, ok := runOnMainResult(b.h, func() vpRes {
+			if win := b.h.primaryWindowOnMain(); win != nil {
+				if surf := win.Surface(); surf != nil {
+					sw, sh, _ := surf.Size()
+					if sw > 0 && sh > 0 {
+						return vpRes{w: sw, h: sh}
+					}
+				}
+			}
+			if b.h.hasPkt && b.h.curPkt.Scene.LayoutWidth > 0 && b.h.curPkt.Scene.LayoutHeight > 0 {
+				return vpRes{w: float64(b.h.curPkt.Scene.LayoutWidth), h: float64(b.h.curPkt.Scene.LayoutHeight)}
+			}
+			return vpRes{}
+		})
+		if !ok {
+			return 0, 0
 		}
-		x, err := strconv.ParseFloat(args[1], 64)
-		if err != nil {
-			return nil, fmt.Errorf("input %s: invalid x %q", op, args[1])
-		}
-		y, err := strconv.ParseFloat(args[2], 64)
-		if err != nil {
-			return nil, fmt.Errorf("input %s: invalid y %q", op, args[2])
-		}
-		evs := []driver.SurfaceEvent{{Kind: input.PointerMove, X: x, Y: y}}
-		btn := input.ButtonPrimary
-		if op == "rclick" {
-			btn = input.ButtonSecondary
-		}
-		if op != "hover" {
-			evs = append(evs,
-				driver.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Buttons: 1 << btn, Clicks: 1},
-				driver.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 1},
-			)
-		}
-		if op == "dblclick" {
-			evs = append(evs,
-				driver.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Buttons: 1 << btn, Clicks: 2},
-				driver.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 2},
-			)
-		}
-		out, derr := dispatchMain(evs...)
-		if derr != nil {
-			return nil, derr
-		}
-		return ctl.InputActionResult{Action: op, X: float32(x), Y: float32(y), Events: len(evs), Outcome: outcomeLabel(out)}, nil
+		return res.w, res.h
+	}
 
-	case "scroll":
-		if len(args) < 5 {
-			return nil, errors.New("usage: input scroll <x> <y> <dx> <dy>")
+	tryMenuShortcut := func(k input.Key, mods input.Modifiers, roles bool) bool {
+		menus := b.h.cachedMenusForWin(1)
+		if len(menus) == 0 {
+			return false
 		}
-		x, err := strconv.ParseFloat(args[1], 64)
-		if err != nil {
-			return nil, fmt.Errorf("input scroll: invalid x %q", args[1])
+		id, ok := ctl.MatchMenuShortcut(menus, k, mods, roles)
+		if !ok {
+			return false
 		}
-		y, err := strconv.ParseFloat(args[2], 64)
-		if err != nil {
-			return nil, fmt.Errorf("input scroll: invalid y %q", args[2])
-		}
-		dx, err := strconv.ParseFloat(args[3], 64)
-		if err != nil {
-			return nil, fmt.Errorf("input scroll: invalid dx %q", args[3])
-		}
-		dy, err := strconv.ParseFloat(args[4], 64)
-		if err != nil {
-			return nil, fmt.Errorf("input scroll: invalid dy %q", args[4])
-		}
-		evs := []driver.SurfaceEvent{
-			{Kind: input.PointerMove, X: x, Y: y},
-			{Kind: input.PointerScroll, X: x, Y: y, DX: dx, DY: dy},
-		}
-		out, derr := dispatchMain(evs...)
-		if derr != nil {
-			return nil, derr
-		}
-		return ctl.InputActionResult{Action: op, X: float32(x), Y: float32(y), DX: float32(dx), DY: float32(dy), Events: len(evs), Outcome: outcomeLabel(out)}, nil
+		b.h.MenuItemClicked(id)
+		return true
+	}
 
-	case "key":
-		if len(args) < 2 {
-			return nil, errors.New("usage: input key <spec>")
+	handleLog := func(logArgs []string, logRaw string) (any, error) {
+		_, clearLog, err := ctl.ParseInputLogArgs(logArgs)
+		if err != nil {
+			return nil, err
 		}
-		spec := args[1]
-		parts := strings.Split(spec, "+")
-		var mods input.Modifiers
-		keyPart := parts[len(parts)-1]
-		for _, p := range parts[:len(parts)-1] {
-			switch strings.ToLower(strings.TrimSpace(p)) {
-			case "cmd", "super", "meta":
-				mods |= input.ModSuper
-			case "ctrl", "control":
-				mods |= input.ModCtrl
-			case "shift":
-				mods |= input.ModShift
-			case "alt", "opt", "option":
-				mods |= input.ModAlt
+		if clearLog {
+			if b.hasUpstream() {
+				_, _ = b.upstreamCommand(ctl.CmdInput + " log clear")
+			}
+			if b.srv != nil {
+				return b.srv.HandleInputLog(logArgs)
+			}
+			return ctl.ExplainInputResult{Events: []ctl.InputEventRecord{}}, nil
+		}
+		if b.hasUpstream() {
+			line := ctl.CmdInput + " log"
+			if s := strings.TrimSpace(logRaw); s != "" && len(logArgs) > 0 {
+				line = ctl.CmdInput + " " + s
+			}
+			if resp, uerr := b.upstreamCommand(line); uerr == nil && resp.OK && len(resp.Data) > 0 {
+				var upRes ctl.ExplainInputResult
+				if json.Unmarshal(resp.Data, &upRes) == nil && len(upRes.Events) > 0 {
+					return upRes, nil
+				}
 			}
 		}
-		k, ok := input.KeyNamed(keyPart)
-		if !ok {
-			return nil, fmt.Errorf("input key: unknown key %q", keyPart)
+		if b.srv != nil {
+			return b.srv.HandleInputLog(logArgs)
 		}
-		evs := []driver.SurfaceEvent{
-			{Kind: input.KeyPressed, Key: k, PhysicalKey: k, Mods: mods},
-			{Kind: input.KeyReleased, Key: k, PhysicalKey: k, Mods: mods},
-		}
-		out, derr := dispatchMain(evs...)
-		if derr != nil {
-			return nil, derr
-		}
-		return ctl.InputActionResult{Action: op, Key: spec, Events: len(evs), Outcome: outcomeLabel(out)}, nil
-
-	case "type":
-		idx := strings.Index(strings.ToLower(rawArgs), "type")
-		text := ""
-		if idx >= 0 {
-			text = strings.TrimSpace(rawArgs[idx+len("type"):])
-		}
-		if u, uerr := strconv.Unquote(text); uerr == nil {
-			text = u
-		}
-		if text == "" {
-			return nil, errors.New("usage: input type <text>")
-		}
-		ev := driver.SurfaceEvent{Kind: input.TextInput, Text: text}
-		out, derr := dispatchMain(ev)
-		if derr != nil {
-			return nil, derr
-		}
-		return ctl.InputActionResult{Action: op, Text: text, Events: 1, Outcome: outcomeLabel(out)}, nil
-
-	default:
-		return nil, fmt.Errorf("unknown input op %q", args[0])
+		return ctl.ExplainInputResult{Events: []ctl.InputEventRecord{}}, nil
 	}
+
+	return ctl.ExecuteInputCommand(args, rawArgs, ctl.InputExecDeps{
+		Dispatch:        dispatchHost,
+		Nodes:           queryNodes,
+		Viewport:        viewportSize,
+		TryMenuShortcut: tryMenuShortcut,
+		HandleLog:       handleLog,
+	})
 }
 
 var _ = geom.RectF{}

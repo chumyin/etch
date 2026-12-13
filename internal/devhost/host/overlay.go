@@ -124,6 +124,7 @@ type Overlay struct {
 
 	inRouteEvent   bool
 	pendingActions []func()
+	dirty          bool
 	closed         bool
 
 	offscreenR       gpu.Renderer
@@ -340,6 +341,7 @@ func (o *Overlay) SetDiffBoxes(boxes []DiffBox) {
 
 func (o *Overlay) notifyDirty() {
 	o.mu.Lock()
+	o.dirty = true
 	fn := o.onDirty
 	o.mu.Unlock()
 	if fn != nil {
@@ -364,6 +366,7 @@ func (o *Overlay) activeLocked(now time.Time) bool {
 		o.mode = OverlayHidden
 		o.title = ""
 		o.detail = ""
+		o.started = time.Time{}
 	}
 	if len(o.diffBoxes) > 0 && !o.diffStarted.IsZero() && now.Sub(o.diffStarted) > diffDisplayTTL {
 		o.diffBoxes = nil
@@ -387,7 +390,7 @@ func (o *Overlay) activeLocked(now time.Time) bool {
 func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 	_ = o.activeLocked(now)
 	var elapsed time.Duration
-	if !o.started.IsZero() && now.After(o.started) {
+	if (o.mode == OverlayBuilding || o.mode == OverlaySynced) && !o.started.IsZero() && now.After(o.started) {
 		elapsed = now.Sub(o.started)
 	}
 	alpha := float32(1)
@@ -419,7 +422,11 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 	var stRev uint64
 	warnCnt, jankCnt, ovrActive := o.warnCount, o.jankCount, o.overrideActive || o.scrubActive
 	if o.store != nil {
-		stRev = o.store.Rev.Peek()
+		hasCanvasHighlight := o.store.HoveredNodeID.Peek() != 0 ||
+			o.store.ShowAuditOverlay.Peek() || len(o.store.PinnedFlexNodes()) > 0
+		if o.inWindowOpen || o.pickerActive || hasCanvasHighlight {
+			stRev = o.store.Rev.Peek()
+		}
 		w, j, ovr := o.store.StatusCounts()
 		if w > 0 || warnCnt == 0 {
 			warnCnt = w
@@ -501,6 +508,8 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, wantBackend str
 		o.offscreenR = r
 		o.offscreenBackend = wantBackend
 		o.offW, o.offH, o.offScale = pxW, pxH, scale
+		o.hasLastSnap = false
+		o.lastTexRendered = false
 		o.view = uibridge.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
 		return true
 	}
@@ -511,6 +520,7 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, wantBackend str
 			uibridge.Surface(o.view).Resize(float32(max(lw, 1)), float32(max(lh, 1)), scale)
 		}
 		o.hasLastSnap = false
+		o.lastTexRendered = false
 	}
 	return true
 }
@@ -533,6 +543,19 @@ func (o *Overlay) RenderForBackend(lw, lh int, scale float32, backend gpu.Backen
 	return o.renderWithBackend(lw, lh, scale, backendKindName(backend), now)
 }
 
+func (o *Overlay) hasActiveViewWork() bool {
+	if o == nil || o.view == nil {
+		return true
+	}
+	if surf := uibridge.Surface(o.view); surf != nil {
+		activeCh, hoverLeases := surf.ChannelBank().ActiveCounts()
+		if activeCh > 0 || hoverLeases > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (o *Overlay) renderWithBackend(lw, lh int, scale float32, wantBackend string, now time.Time) bool {
 	if o == nil {
 		return false
@@ -545,12 +568,18 @@ func (o *Overlay) renderWithBackend(lw, lh int, scale float32, wantBackend strin
 	}
 	snap := o.snapshotLocked(lw, lh, now)
 	st := o.store
+	dirty := o.dirty
+	o.dirty = false
 	o.mu.Unlock()
 
 	if !o.ensureRuntimeLocked(lw, lh, scale, wantBackend) {
 		return false
 	}
 	changed := !o.hasLastSnap || !o.lastSnap.equal(snap) || snap.mode == OverlayBuilding
+	if !changed && !dirty && o.lastTexRendered && !o.hasActiveViewWork() {
+		o.lastRendered = false
+		return true
+	}
 	o.renderSnap = snap
 	o.renderStore = st
 	if changed {
@@ -568,6 +597,7 @@ func (o *Overlay) renderWithBackend(lw, lh int, scale float32, wantBackend strin
 	}
 	o.lastStepAt = now
 	stepRendered, _ := o.view.StepFrame(dt, now.Sub(o.baseTime))
+	o.lastTexRendered = true
 	o.lastRendered = changed || stepRendered
 	return true
 }
@@ -747,6 +777,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		if hitOK && top.Flags&hit.FlagPassThrough == 0 {
 			o.mu.Lock()
 			o.inRouteEvent = true
+			o.dirty = true
 			o.mu.Unlock()
 			out := uibridge.DispatchEvent(view, ev)
 			actions := o.takePendingRouteActionsLocked()

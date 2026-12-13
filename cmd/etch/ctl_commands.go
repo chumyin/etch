@@ -54,7 +54,7 @@ func newCtlCmd() *cobra.Command {
 	)
 
 	// Hidden top-level shortcuts supported by ctlcmd for muscle memory.
-	for _, shortcut := range []string{"click", "rclick", "dblclick", "hover", "type", "key", "scroll", "when"} {
+	for _, shortcut := range []string{"click", "rclick", "dblclick", "hover", "type", "key", "scroll", "drag", "when"} {
 		sc := shortcut
 		cmd.AddCommand(&cobra.Command{
 			Use:                sc,
@@ -115,6 +115,12 @@ func newCtlSpecCmd(spec ctl.CommandSpec) *cobra.Command {
 	}
 
 	bindCtlSpecFlags(subCmd, spec.Flags)
+	if spec.Name == ctl.CmdInput {
+		// Stop pflag parsing at the first positional subcommand (click/scroll/drag/type/key/log)
+		// so negative deltas (e.g. `scroll 400 420 0 -30`) and selector flags (--node/--test-id/--text/--at)
+		// pass verbatim to ctlcmd without requiring `--`.
+		subCmd.Flags().SetInterspersed(false)
+	}
 	return subCmd
 }
 

@@ -2,6 +2,7 @@ package host
 
 import (
 	"errors"
+	"math"
 	"runtime"
 	"runtime/debug"
 	"time"
@@ -63,15 +64,14 @@ func (h *Host) stageFrameBytes(ready proto.FrameReady, inline []byte) (*[]byte, 
 	return buf, true
 }
 
-// handleFrameAsync stages SHM/inline frame bytes on the network reader goroutine,
-// sends earlyAck when eligible for zero-stall double-buffered pipelining, and dispatches
-// decode + GPU render strictly onto the OS main thread.
+// handleFrameAsync stages SHM/inline frame bytes on the network reader goroutine
+// and dispatches decode + GPU render strictly onto the OS main thread. FrameAck is
+// always sent after Host's renderer completes Present() so Process B is paced 1:1
+// to VSync-paced swapchains (preventing multi-frame D3D12/Vulkan/Metal queue pileup)
+// and receives the exact next-slot BufferAge for partial-damage preservation.
 func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline []byte) {
-	tRecv := driver.MonotonicNow()
-	queueWait := int64(0)
-	if ready.SubmitNS > 0 && int64(tRecv) > ready.SubmitNS {
-		queueWait = int64(tRecv) - ready.SubmitNS
-	}
+	tRecv := int64(driver.MonotonicNow())
+	queueWait := computeFrameQueueWaitNS(cc, ready.SubmitNS, tRecv)
 
 	stagedBuf, stagedOK := h.stageFrameBytes(ready, inline)
 	if !stagedOK {
@@ -99,35 +99,38 @@ func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline [
 		return
 	}
 
-	inFlight := h.pendingFrames.Add(1)
-	isFullReset := (proto.FrameFlags2(ready.Flags) & proto.FrameFlagFullReset) != 0
-	earlyAck := !isFullReset && !h.needReset.Load() && h.hasAppFrame.Load() && inFlight == 1
-	if earlyAck {
-		h.sendFrameAck(cc, proto.FrameAck{
-			WinID:          ready.WinID,
-			CullMode:       uint8(h.lastCullMode.Load()),
-			RDGMode:        uint8(h.lastRDGMode.Load()),
-			FrameSeq:       ready.FrameSeq,
-			HostQueueNS:    queueWait,
-			HostPresentNS:  h.lastPresentNS.Load(),
-			BufferAge:      h.lastBufferAge.Load(),
-			ScratchRTBytes: h.lastScratchBytes.Load(),
-		})
-	}
-
+	h.pendingFrames.Add(1)
 	h.postMain(func() {
 		defer h.pendingFrames.Add(-1)
 		defer h.releaseStageBuf(stagedBuf)
 		ack, ok := h.processStagedFrameOnMain(cc, ready, *stagedBuf, queueWait)
-		if !earlyAck {
-			if !ok {
-				ack.WinID = ready.WinID
-				ack.FrameSeq = ready.FrameSeq
-				ack.Contended = true
-			}
-			h.sendFrameAck(cc, ack)
+		if !ok {
+			ack.WinID = ready.WinID
+			ack.FrameSeq = ready.FrameSeq
+			ack.Contended = true
 		}
+		h.sendFrameAck(cc, ack)
 	})
+}
+
+func computeFrameQueueWaitNS(cc *clientConn, submitNS, hostRecvNS int64) int64 {
+	if submitNS <= 0 {
+		return 0
+	}
+	if cc != nil && cc.hasClockOffset.Load() {
+		offset := cc.clockOffsetNS.Load()
+		submitHostNS := submitNS + offset
+		if hostRecvNS < submitHostNS {
+			// Frame arrived faster than initial handshake RTT bias; tighten offset floor.
+			cc.clockOffsetNS.Store(hostRecvNS - submitNS)
+			return 0
+		}
+		return hostRecvNS - submitHostNS
+	}
+	if hostRecvNS > submitNS {
+		return hostRecvNS - submitNS
+	}
+	return 0
 }
 
 // handleFrame synchronously stages and executes a frame on the main thread (used by unit tests).
@@ -226,7 +229,7 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 		activeScene = &h.scrubScene
 	}
 
-	stats, renderNS, presentNS, bufAge, rerr := h.renderSceneOnMain(activeScene, h.curPkt.Telemetry.CullMode)
+	stats, renderNS, presentNS, bufAge, nextBufAge, rerr := h.renderSceneOnMain(activeScene, h.curPkt.Telemetry.CullMode)
 	if rerr != nil {
 		h.renderErrors.Add(1)
 		return proto.FrameAck{
@@ -235,7 +238,7 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 			Contended:    true,
 			HostDecodeNS: decodeNS,
 			HostRenderNS: renderNS,
-			BufferAge:    bufAge,
+			BufferAge:    nextBufAge,
 		}, false
 	}
 
@@ -253,7 +256,7 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 	h.curPkt.Telemetry.RDGMode = uint8(h.rdgPlan.Mode)
 	h.curPkt.Telemetry.ScratchRTBytes = uint64(h.rdgPlan.ScratchBytesUsed)
 
-	h.lastBufferAge.Store(bufAge)
+	h.lastBufferAge.Store(nextBufAge)
 	h.lastPresentNS.Store(presentNS)
 	h.lastCullMode.Store(uint32(h.rdgPlan.CullMode))
 	h.lastRDGMode.Store(uint32(h.rdgPlan.Mode))
@@ -278,7 +281,7 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 		HostDecodeNS:    decodeNS,
 		HostRenderNS:    renderNS,
 		HostPresentNS:   presentNS,
-		BufferAge:       bufAge,
+		BufferAge:       nextBufAge,
 		ScratchRTBytes:  h.rdgPlan.ScratchBytesUsed,
 	}
 	return ack, true
@@ -321,6 +324,16 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	if pxW != cr.w || pxH != cr.h || scale != cr.scale {
 		_ = cr.r.Resize(pxW, pxH, scale)
 		cr.w, cr.h, cr.scale = pxW, pxH, scale
+	}
+	if win != nil && sc.ClearColor[3] >= 0.999 {
+		wantBG := clearColorToDriver(sc.ClearColor)
+		if !cr.hasBG || cr.lastBG != wantBG {
+			if surf := win.Surface(); surf != nil {
+				surf.SetBackground(wantBG)
+				cr.lastBG = wantBG
+				cr.hasBG = true
+			}
+		}
 	}
 
 	tRend0 := driver.MonotonicNow()
@@ -368,6 +381,7 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 		_ = cr.r.Present()
 	}
 	presentNS := int64(driver.MonotonicNow() - tPres0)
+	nextBufAge := cr.r.BufferAge()
 
 	return proto.FrameAck{
 		WinID:          ready.WinID,
@@ -378,7 +392,7 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 		HostDecodeNS:   decodeNS,
 		HostRenderNS:   renderNS,
 		HostPresentNS:  presentNS,
-		BufferAge:      bufAge,
+		BufferAge:      nextBufAge,
 		ScratchRTBytes: h.childPlan.ScratchBytesUsed,
 	}, true
 }
@@ -467,8 +481,11 @@ func (h *Host) resetAppStateForNewClientOnMain(closeTransient bool) {
 	h.bufferAgeCount = 0
 	h.lastBufferAge.Store(0)
 	h.lastCompAppItems = 0
+	h.lastCompAppTransforms = 0
 	h.lastCompOverlayID = 0
 	h.lastRenderedComposite = false
+	h.hasSurfaceBG = false
+	h.lastSurfaceBG = driver.Color{}
 	for i := range h.ovBoundsRing {
 		h.ovBoundsRing[i] = h.ovBoundsRing[i][:0]
 	}
@@ -505,9 +522,22 @@ func (h *Host) resetAppStateForNewClientOnMain(closeTransient bool) {
 	}()
 }
 
-func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.FrameStats, renderNS, presentNS int64, bufAge uint32, err error) {
+func clearColorToDriver(c [4]float32) driver.Color {
+	clamp := func(v float32) uint8 {
+		if v <= 0 {
+			return 0
+		}
+		if v >= 1 {
+			return 255
+		}
+		return uint8(math.Round(float64(v) * 255))
+	}
+	return driver.Color{R: clamp(c[0]), G: clamp(c[1]), B: clamp(c[2]), A: clamp(c[3])}
+}
+
+func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.FrameStats, renderNS, presentNS int64, bufAge, nextBufAge uint32, err error) {
 	if sc == nil {
-		return stats, 0, 0, 0, errors.New("host: nil scene")
+		return stats, 0, 0, 0, 0, errors.New("host: nil scene")
 	}
 	lw := max(int(sc.LayoutWidth), 1)
 	lh := max(int(sc.LayoutHeight), 1)
@@ -515,8 +545,21 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	pxW := max(int(float32(lw)*scale+0.5), 1)
 	pxH := max(int(float32(lh)*scale+0.5), 1)
 
+	if sc.ClearColor[3] >= 0.999 {
+		wantBG := clearColorToDriver(sc.ClearColor)
+		if !h.hasSurfaceBG || h.lastSurfaceBG != wantBG {
+			if win := h.primaryWindowOnMain(); win != nil {
+				if surf := win.Surface(); surf != nil {
+					surf.SetBackground(wantBG)
+					h.lastSurfaceBG = wantBG
+					h.hasSurfaceBG = true
+				}
+			}
+		}
+	}
+
 	if err := h.ensureRendererOnMain(pxW, pxH, scale); err != nil {
-		return stats, 0, 0, 0, err
+		return stats, 0, 0, 0, 0, err
 	}
 	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
 		_ = h.renderer.Resize(pxW, pxH, scale)
@@ -565,8 +608,9 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		h.compDirtyRects = append(h.compDirtyRects[:0], sc.DirtyRects...)
 		h.compDirtyRects = h.appendOverlayHistoryDamage(h.compDirtyRects, bufAge)
 		h.compositeScene.DirtyRects = h.compDirtyRects
-		h.compositeScene.FullPoolDirty = true
+		h.compositeScene.FullPoolDirty = sc.FullPoolDirty
 		h.lastCompAppItems = 0
+		h.lastCompAppTransforms = 0
 		h.lastCompOverlayID = 0
 		for i := range h.ovBoundsRing {
 			h.ovBoundsRing[i] = h.ovBoundsRing[i][:0]
@@ -593,7 +637,7 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		if errors.Is(rerr, gpu.ErrFrameSkipped) {
 			h.drawableDeferrals.Add(1)
 		}
-		return stats, renderNS, 0, bufAge, rerr
+		return stats, renderNS, 0, bufAge, h.renderer.BufferAge(), rerr
 	}
 
 	tPres0 := driver.MonotonicNow()
@@ -629,7 +673,8 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		_ = h.renderer.Present()
 	}
 	presentNS = int64(driver.MonotonicNow() - tPres0)
-	return stats, renderNS, presentNS, bufAge, nil
+	nextBufAge = h.renderer.BufferAge()
+	return stats, renderNS, presentNS, bufAge, nextBufAge, nil
 }
 
 func swizzleRGBAToBGRA(dst, src []byte, stride, w, h int) []byte {
@@ -742,15 +787,28 @@ func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale f
 	h.ovBoundsRing[h.ovBoundsCursor] = append(h.ovBoundsRing[h.ovBoundsCursor][:0], curOvBounds...)
 	h.ovBoundsCursor = (h.ovBoundsCursor + 1) % len(h.ovBoundsRing)
 
-	if sc.StoreVersion != 0 && !sc.FullPoolDirty && h.lastCompAppItems == appItems && h.lastCompOverlayID == h.overlayTex.ID {
+	if sc.StoreVersion != 0 && !sc.FullPoolDirty {
 		h.compDirtyItemRange = append(h.compDirtyItemRange[:0], sc.DirtyItemRanges...)
+		// If app items grew over the slot where the previous overlay item lived, upload that slot too.
+		if h.lastCompOverlayID != 0 && h.lastCompAppItems < appItems {
+			h.compDirtyItemRange = append(h.compDirtyItemRange, scene.PoolRange{Start: uint32(h.lastCompAppItems), Count: 1})
+		}
 		h.compDirtyItemRange = append(h.compDirtyItemRange, scene.PoolRange{Start: uint32(appItems), Count: 1})
 		h.compositeScene.DirtyItemRanges = h.compDirtyItemRange
+		if sc.DirtyTracked&scene.DirtyTrackTransforms != 0 {
+			h.compDirtyTransformRange = append(h.compDirtyTransformRange[:0], sc.DirtyTransformRanges...)
+			if h.lastCompOverlayID != 0 && h.lastCompAppTransforms < int(xfIdx) {
+				h.compDirtyTransformRange = append(h.compDirtyTransformRange, scene.PoolRange{Start: uint32(h.lastCompAppTransforms), Count: 1})
+			}
+			h.compDirtyTransformRange = append(h.compDirtyTransformRange, scene.PoolRange{Start: uint32(xfIdx), Count: 1})
+			h.compositeScene.DirtyTransformRanges = h.compDirtyTransformRange
+		}
 		h.compositeScene.FullPoolDirty = false
 	} else {
 		h.compositeScene.FullPoolDirty = true
 	}
 	h.lastCompAppItems = appItems
+	h.lastCompAppTransforms = int(xfIdx)
 	h.lastCompOverlayID = h.overlayTex.ID
 }
 

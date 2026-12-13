@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
@@ -318,6 +319,36 @@ func startDevControl() {
 			}
 		}),
 		ctl.RegisterRawCommand("devparam", devparam.HandleCtlCommand),
+		ctl.RegisterMenuShortcutHook(func(k input.Key, mods input.Modifiers, roles bool) bool {
+			if host.AppMenuSnapshot == nil || host.MenuItemClicked == nil {
+				return false
+			}
+			matched := false
+			onMain(func() {
+				m := host.AppMenuSnapshot()
+				if m == nil {
+					return
+				}
+				id, ok := ctl.MatchMenuShortcut([]*driver.Menu{m}, k, mods, roles)
+				if !ok {
+					return
+				}
+				target := FocusedWindow()
+				if target == nil {
+					withWindowsSnapshot(func(list []*Window) {
+						for _, w := range list {
+							if w != nil && w.native != nil && w.flyout == nil {
+								target = w
+								break
+							}
+						}
+					})
+				}
+				host.MenuItemClicked(id, target)
+				matched = true
+			})
+			return matched
+		}),
 	}
 
 	devCtlMu.Lock()

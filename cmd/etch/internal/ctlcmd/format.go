@@ -25,6 +25,7 @@ var probePhaseNames = [...]string{
 	"animate",
 	"build",
 	"layout",
+	"compile",
 	"gpu-encode",
 	"gpu-present",
 	"access",

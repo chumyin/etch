@@ -96,7 +96,8 @@ func (h *Host) serveClient(cc *clientConn) {
 		}
 		switch kind {
 		case proto.MsgHello:
-			if err := h.handleHello(cc); err != nil {
+			hello, _ := proto.DecodeJSON[proto.Hello](payload)
+			if err := h.handleHello(cc, hello); err != nil {
 				return
 			}
 		case proto.MsgCreateWindow:
@@ -130,6 +131,7 @@ func (h *Host) serveClient(cc *clientConn) {
 			}
 		case proto.MsgSetAppMenu:
 			if req, err := proto.DecodeJSON[proto.SetAppMenuReq](payload); err == nil {
+				h.setCachedAppMenu(req.Menu)
 				h.postMain(func() {
 					if h.cfg.Backend != nil {
 						h.cfg.Backend.SetApplicationMenu(req.Menu)
@@ -138,6 +140,7 @@ func (h *Host) serveClient(cc *clientConn) {
 			}
 		case proto.MsgSetWindowMenu:
 			if req, err := proto.DecodeJSON[proto.SetWindowMenuReq](payload); err == nil {
+				h.setCachedWindowMenu(req.WinID, req.Menu)
 				h.postMain(func() {
 					if w := h.wins[req.WinID]; w != nil {
 						w.SetMenu(req.Menu)
@@ -146,6 +149,7 @@ func (h *Host) serveClient(cc *clientConn) {
 			}
 		case proto.MsgUpdateMenuItem:
 			if req, err := proto.DecodeJSON[proto.UpdateMenuItemReq](payload); err == nil {
+				h.updateCachedMenuItem(req.Item)
 				h.postMain(func() {
 					if h.cfg.Backend != nil && req.Item != nil {
 						h.cfg.Backend.UpdateMenuItem(req.Item)
@@ -194,7 +198,20 @@ func (h *Host) serveClient(cc *clientConn) {
 	}
 }
 
-func (h *Host) handleHello(cc *clientConn) error {
+func (h *Host) handleHello(cc *clientConn, hello proto.Hello) error {
+	hostRecvNS := int64(driver.MonotonicNow())
+	if cc != nil && hello.ClientMonoNS > 0 {
+		cc.clockOffsetNS.Store(hostRecvNS - hello.ClientMonoNS)
+		cc.hasClockOffset.Store(true)
+	}
+	if h.cfg.Backend != nil {
+		select {
+		case <-h.backendReady:
+		case <-h.quitCh:
+			return net.ErrClosed
+		case <-time.After(3 * time.Second):
+		}
+	}
 	ack, ok := runOnMainResult(h, func() proto.HelloAck {
 		out := proto.HelloAck{
 			Version:     proto.FrameVersion2,
@@ -1237,6 +1254,14 @@ func (h *Host) forwardWindowEventSync(winID uint32, kind proto.WindowEventKind, 
 }
 
 func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.EventOutcome {
+	return h.forwardSurfaceEventMode(winID, ev, false)
+}
+
+func (h *Host) forwardSurfaceEventSync(winID uint32, ev driver.SurfaceEvent) driver.EventOutcome {
+	return h.forwardSurfaceEventMode(winID, ev, true)
+}
+
+func (h *Host) forwardSurfaceEventMode(winID uint32, ev driver.SurfaceEvent, forceSync bool) driver.EventOutcome {
 	c := h.activeClient()
 	if c == nil {
 		return driver.OutcomeIgnored
@@ -1258,7 +1283,7 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		}
 	}
 
-	needSync := ev.Kind == driver.DataDragOver || ev.Kind == driver.DataDrop || ev.Kind == driver.FileDragOver || ev.Kind == driver.FileDrop || ev.Kind == driver.SurfaceCommandEnabled
+	needSync := forceSync || ev.Kind == driver.DataDragOver || ev.Kind == driver.DataDrop || ev.Kind == driver.FileDragOver || ev.Kind == driver.FileDrop || ev.Kind == driver.SurfaceCommandEnabled
 	var reqID uint64
 	var waitCh chan proto.SyncReply
 	if needSync {
@@ -1295,6 +1320,90 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		ev.Drag.Operation = rep.DragOp
 	}
 	return rep.Outcome
+}
+
+func (h *Host) setCachedAppMenu(m *driver.Menu) {
+	if h == nil {
+		return
+	}
+	h.menuMu.Lock()
+	h.appMenu = m
+	h.menuMu.Unlock()
+}
+
+func (h *Host) setCachedWindowMenu(winID uint32, m *driver.Menu) {
+	if h == nil {
+		return
+	}
+	if winID == 0 {
+		winID = 1
+	}
+	h.menuMu.Lock()
+	if h.winMenus == nil {
+		h.winMenus = make(map[uint32]*driver.Menu, 2)
+	}
+	if m == nil {
+		delete(h.winMenus, winID)
+	} else {
+		h.winMenus[winID] = m
+	}
+	h.menuMu.Unlock()
+}
+
+func (h *Host) updateCachedMenuItem(it *driver.MenuItem) {
+	if h == nil || it == nil {
+		return
+	}
+	h.menuMu.Lock()
+	defer h.menuMu.Unlock()
+	var patch func(m *driver.Menu) bool
+	patch = func(m *driver.Menu) bool {
+		if m == nil {
+			return false
+		}
+		for _, cur := range m.Items {
+			if cur == nil {
+				continue
+			}
+			if cur.ID == it.ID {
+				cur.Label = it.Label
+				cur.Accelerator = it.Accelerator
+				cur.Enabled = it.Enabled
+				cur.Visible = it.Visible
+				cur.Checked = it.Checked
+				return true
+			}
+			if cur.Submenu != nil && patch(cur.Submenu) {
+				return true
+			}
+		}
+		return false
+	}
+	if h.appMenu != nil {
+		patch(h.appMenu)
+	}
+	for _, wm := range h.winMenus {
+		patch(wm)
+	}
+}
+
+func (h *Host) cachedMenusForWin(winID uint32) []*driver.Menu {
+	if h == nil {
+		return nil
+	}
+	if winID == 0 {
+		winID = 1
+	}
+	h.menuMu.RLock()
+	defer h.menuMu.RUnlock()
+	var out []*driver.Menu
+	if wm := h.winMenus[winID]; wm != nil {
+		out = append(out, wm)
+	}
+	if h.appMenu != nil {
+		out = append(out, h.appMenu)
+	}
+	return out
 }
 
 func (h *Host) setWinTextInput(winID uint32, active bool) {

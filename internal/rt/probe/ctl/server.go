@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt/probe"
 )
 
@@ -149,6 +150,11 @@ type Server struct {
 	rulesMu        sync.Mutex
 	rules          *ruleEngine
 	hasActiveRules atomic.Bool
+
+	inputLogMu    sync.Mutex
+	inputLogFloor uint64
+	injectedSeq   uint64
+	injectedRing  []InputEventRecord
 }
 
 // ListenEnv starts a control Server if ETCH_PROBE_ADDR is non-empty; otherwise returns (nil, nil).
@@ -694,6 +700,13 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			return resp
 		}
 	}
+	if cmd == CmdInput && (len(args) == 0 || strings.EqualFold(args[0], "log") || strings.HasPrefix(args[0], "--limit")) {
+		v, err := s.HandleInputLog(args)
+		if err != nil {
+			return responseErr(err)
+		}
+		return responseOK(v)
+	}
 	if hint := SuggestCommand(cmd, s.listCommands()); hint != "" {
 		return responseErr(fmt.Errorf("unknown command %q — did you mean %q? (run 'commands' to list)", cmd, hint))
 	}
@@ -1069,13 +1082,7 @@ func (s *Server) buildXrayBundle() XrayBundle {
 		xb.Telemetry = LavenderTelemetryFromFrame(recs[len(recs)-1])
 	}
 	for _, r := range tailSlice(s.rec.RecentInputs(nil, 0), 16) {
-		xb.RecentInputs = append(xb.RecentInputs, InputEventRecord{
-			Seq:          r.Seq,
-			TimestampNS:  r.Timestamp.Nanoseconds(),
-			X:            r.X,
-			Y:            r.Y,
-			TargetNodeID: r.HitNodeID,
-		})
+		xb.RecentInputs = append(xb.RecentInputs, InputEventRecordFromProbe(r))
 	}
 	for _, a := range tailSlice(s.rec.RecentAttributionsSince(nil, 0), 16) {
 		out := ScopeAttributionOut{
@@ -1090,6 +1097,80 @@ func (s *Server) buildXrayBundle() XrayBundle {
 		xb.RecentScopes = append(xb.RecentScopes, out)
 	}
 	return xb
+}
+
+// RecordInjectedInput records a ctl-synthesized SurfaceEvent so `ctl input log`
+// always reflects injected interactions even when MaskInput was not pre-enabled.
+func (s *Server) RecordInjectedInput(ev driver.SurfaceEvent, out driver.EventOutcome, dur time.Duration) {
+	if s == nil {
+		return
+	}
+	const maxInjectedLog = 256
+	s.inputLogMu.Lock()
+	s.injectedSeq++
+	keyLabel := ev.Text
+	if keyLabel == "" && ev.Key != 0 {
+		if name, ok := ev.Key.Name(); ok {
+			keyLabel = name
+		}
+	}
+	rec := InputEventRecord{
+		Seq:         s.injectedSeq,
+		TimestampNS: ev.Timestamp.Nanoseconds(),
+		Kind:        SurfaceEventKindLabel(ev.Kind),
+		Key:         keyLabel,
+		Outcome:     OutcomeLabel(out),
+		X:           float32(ev.X),
+		Y:           float32(ev.Y),
+	}
+	if len(s.injectedRing) >= maxInjectedLog {
+		copy(s.injectedRing, s.injectedRing[1:])
+		s.injectedRing[len(s.injectedRing)-1] = rec
+	} else {
+		s.injectedRing = append(s.injectedRing, rec)
+	}
+	s.inputLogMu.Unlock()
+}
+
+// HandleInputLog handles `input [log [--limit N|clear]]` against this server's
+// probe.Recorder (falling back to ctl-injected records if probe input recording is off).
+func (s *Server) HandleInputLog(args []string) (ExplainInputResult, error) {
+	limit, clearLog, err := ParseInputLogArgs(args)
+	if err != nil {
+		return ExplainInputResult{}, err
+	}
+	if s == nil {
+		return ExplainInputResult{Events: []InputEventRecord{}}, nil
+	}
+	if clearLog {
+		s.inputLogMu.Lock()
+		if s.rec != nil {
+			if recs := s.rec.RecentInputs(nil, 0); len(recs) > 0 {
+				s.inputLogFloor = recs[len(recs)-1].Seq
+			}
+		}
+		s.injectedRing = s.injectedRing[:0]
+		s.inputLogMu.Unlock()
+		return ExplainInputResult{Events: []InputEventRecord{}}, nil
+	}
+	s.inputLogMu.Lock()
+	floor := s.inputLogFloor
+	injected := append([]InputEventRecord(nil), s.injectedRing...)
+	s.inputLogMu.Unlock()
+
+	if s.rec != nil {
+		res := BuildExplainInputResult(s.rec, floor, limit)
+		if len(res.Events) > 0 {
+			return res, nil
+		}
+	}
+	if limit > 0 && len(injected) > limit {
+		injected = injected[len(injected)-limit:]
+	}
+	if injected == nil {
+		injected = []InputEventRecord{}
+	}
+	return ExplainInputResult{Events: injected}, nil
 }
 
 func (s *Server) buildJankBundle(sinceSeq uint64, limit int) JankBundleResult {

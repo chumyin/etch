@@ -59,7 +59,7 @@ func parseCtlArgs(args []string) (ctlCLIOpts, []string, error) {
 			pos = append(pos, args[i+1:]...)
 			break
 		}
-		if !strings.HasPrefix(a, "-") || a == "-" {
+		if !strings.HasPrefix(a, "-") || a == "-" || isFiniteNumber(a) {
 			pos = append(pos, a)
 			continue
 		}
@@ -182,7 +182,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "shot":
 		sub = ctl.CmdScreenshot
 		rest[0] = sub
-	case "click", "rclick", "dblclick", "hover", "type", "key", "scroll":
+	case "click", "rclick", "dblclick", "hover", "type", "key", "scroll", "drag":
 		rest[0] = sub
 		rest = append([]string{ctl.CmdInput}, rest...)
 		sub = ctl.CmdInput
@@ -470,7 +470,7 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 		}
 		op := strings.ToLower(rest[1])
 		switch op {
-		case "click", "rclick", "dblclick", "hover", "key", "scroll":
+		case "click", "rclick", "dblclick", "hover", "key", "scroll", "drag":
 			if len(rest) < 3 {
 				return "", fmt.Errorf("usage: etch ctl input %s <args...>", op)
 			}
@@ -1060,14 +1060,15 @@ Flags:
   tasks [--limit N|clear]           Inspect active/recent scope-bound ui.Task goroutines & leaks
 
 3. Interactive Input & Trace:
-  input <click|rclick|dblclick|hover|type|key|scroll|log> ...
+  input <click|rclick|dblclick|hover|type|key|scroll|drag|log> ...
   click <x y|--node id|--test-id id|--text str>
   rclick <target>                   Right-click target coordinate or node
   dblclick <target>                 Double-click target coordinate or node
   hover <target>                    Move pointer to target coordinate or node
   type <text>                       Send text input to focused control
-  key <combo>                       Send key/chord (e.g. Enter, cmd+s, ctrl+shift+k)
-  scroll <dx> <dy> [--at x,y|--node id|--test-id id]
+  key <combo>                       Send key/chord (e.g. Enter, primary+n, cmd+s, ctrl+shift+k)
+  scroll <dx> <dy> [--at x,y|--node id|--test-id id|--text str]
+  drag <x1> <y1> <x2> <y2> [--steps N]
   trace <start|stop [-o <file>]|status|replay [<file.json>|<json>]>
 
 4. Audits:

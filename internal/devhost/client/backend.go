@@ -146,8 +146,9 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 
 	t0 := driver.MonotonicNow()
 	if err := b.writeJSON(proto.MsgHello, proto.Hello{
-		PID:     os.Getpid(),
-		AppName: opts.Name,
+		PID:          os.Getpid(),
+		AppName:      opts.Name,
+		ClientMonoNS: int64(t0),
 	}); err != nil {
 		b.closeConn()
 		return err

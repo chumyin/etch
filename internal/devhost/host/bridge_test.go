@@ -235,7 +235,7 @@ func TestCtlBridgeCapabilitiesVaultMountAndCapture(t *testing.T) {
 	if err := cli.DoJSON(`input type "hello"`, &typeRes); err != nil {
 		t.Fatalf("input type: %v", err)
 	}
-	if typeRes.Action != "type" || typeRes.Text != "hello" || typeRes.Events != 1 {
+	if typeRes.Action != "type" || typeRes.Text != "hello" || typeRes.Events != 15 {
 		t.Fatalf("unexpected type result: %+v", typeRes)
 	}
 	resEmpty := false
