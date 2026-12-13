@@ -1007,3 +1007,118 @@ func TestD3D12OffscreenExportCompositeAndResizeZeroErrors(t *testing.T) {
 		}
 	}
 }
+
+// Regression test: when an outer offscreen layer overflows the scratch atlas
+// into a per-group RT and contains a nested opacity layer, resuming rendering
+// into the outer per-group RT after the nested layer pops must LOAD (not CLEAR)
+// so earlier spans drawn into the outer layer are preserved.
+func TestD3D12PerGroupRTPreservesEarlierSpansAcrossNestedLayer(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice failed: %v", err)
+	}
+	defer func() {
+		if errs := dumpD3D12InfoQueue(t, dev.dev); errs > 0 {
+			t.Errorf("D3D12 debug layer reported %d error(s)", errs)
+		}
+	}()
+
+	const W, H = 256, 256
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer failed: %v", err)
+	}
+	defer r.Destroy()
+
+	// Wrap outerBounds in a grandparent opacity layer so outerBounds itself is
+	// nestedIMR -> UseScissoredPerGroup=true (per-group RT), and then nest
+	// innerBounds inside outerBounds:
+	//   Span 0 (outer per-group RT): red rect in top half [16..240, 16..112]
+	//   Nested opacity layer -> Span 1: blue rect in middle [80..176, 120..160]
+	//   Span 2 (resumed in outer per-group RT): green rect in bottom [16..240, 176..240]
+	grandBounds := geom.RectF{X: 8, Y: 8, W: 240, H: 240}
+	outerBounds := geom.RectF{X: 16, Y: 16, W: 224, H: 224}
+	innerBounds := geom.RectF{X: 80, Y: 120, W: 96, H: 40}
+	mkItem := func(x, y, w, h float32, col [4]float32) (scene.Item, scene.CullBounds) {
+		return scene.Item{
+				Geom:    [4]float32{x, y, w, h},
+				Color0:  col,
+				Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+				ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, 0),
+			}, scene.CullBounds{
+				LX0: x, LY0: y, LX1: x + w, LY1: y + h, XFFlags: scene.PackXFFlags(0, 0), GlyphCount: 1,
+			}
+	}
+	it0, b0 := mkItem(16, 16, 224, 96, [4]float32{1, 0, 0, 1})
+	it1, b1 := mkItem(80, 120, 96, 40, [4]float32{0, 0, 1, 1})
+	it2, b2 := mkItem(16, 176, 224, 64, [4]float32{0, 1, 0, 1})
+
+	sc := &scene.GPUScene{
+		Scale:         1,
+		LayoutWidth:   W,
+		LayoutHeight:  H,
+		ClearColor:    [4]float32{0, 0, 0, 1},
+		FullPoolDirty: true,
+		Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+		Items:         []scene.Item{it0, it1, it2},
+		Bounds:        []scene.CullBounds{b0, b1, b2},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, Bounds: outerBounds, LayerOpIdx: 1},
+			{FirstItem: 1, ItemCount: 1, Bounds: innerBounds, LayerOpIdx: 2},
+			{FirstItem: 2, ItemCount: 1, Bounds: outerBounds, LayerOpIdx: 1},
+		},
+		LayerOps: []scene.LayerOp{
+			{Kind: scene.LayerOpPush, Opacity: 0.99, SpanIdx: 0, Bounds: grandBounds},
+			{Kind: scene.LayerOpPush, Opacity: 0.8, SpanIdx: 0, Bounds: outerBounds},
+			{Kind: scene.LayerOpPush, Opacity: 0.7, SpanIdx: 1, Bounds: innerBounds},
+			{Kind: scene.LayerOpPop, SpanIdx: 2},
+			{Kind: scene.LayerOpPop, SpanIdx: 3},
+			{Kind: scene.LayerOpPop, SpanIdx: 3},
+		},
+	}
+
+	var comp gpu.RDGCompiler
+	var plan gpu.RDGPlan
+	comp.Compile(sc, r.Caps(), scene.CullCPU, geom.RectF{W: W, H: H}, &plan)
+	hasPerGroup := false
+	for _, p := range plan.Passes {
+		if p.Kind == gpu.RDGPassScratchGroup && p.UseScissoredPerGroup {
+			hasPerGroup = true
+			break
+		}
+	}
+	if !hasPerGroup {
+		t.Fatal("expected UseScissoredPerGroup pass for nested offscreen layer")
+	}
+	if _, err := r.Render(sc, &plan, gpu.Resources{}); err != nil {
+		t.Fatalf("r.Render failed: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("r.Present failed: %v", err)
+	}
+	buf := make([]byte, W*H*4)
+	stride, rw, rh, ok := r.Readback(buf)
+	if !ok || rw != W || rh != H {
+		t.Fatalf("r.Readback failed: ok=%v got %dx%d", ok, rw, rh)
+	}
+	px := func(x, y int) [4]byte {
+		o := y*stride + x*4
+		return [4]byte{buf[o], buf[o+1], buf[o+2], buf[o+3]}
+	}
+	// Top span (red * 0.8 ≈ 204): must NOT be wiped by the resumed bottom span!
+	topPx := px(128, 64)
+	if topPx[0] < 180 || topPx[1] > 15 || topPx[2] > 15 {
+		t.Fatalf("top span wiped! pixel(128,64)=%v, want ~[204,0,0,255]", topPx)
+	}
+	// Middle nested span (blue * 0.7 * 0.8 ≈ 143): must survive!
+	midPx := px(128, 140)
+	if midPx[2] < 120 || midPx[0] > 15 || midPx[1] > 15 {
+		t.Fatalf("nested span wiped! pixel(128,140)=%v, want ~[0,0,143,255]", midPx)
+	}
+	// Bottom resumed span (green * 0.8 ≈ 204): must render!
+	botPx := px(128, 208)
+	if botPx[1] < 180 || botPx[0] > 15 || botPx[2] > 15 {
+		t.Fatalf("resumed bottom span missing! pixel(128,208)=%v, want ~[0,204,0,255]", botPx)
+	}
+}
