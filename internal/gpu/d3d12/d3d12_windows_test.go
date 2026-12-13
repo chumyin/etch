@@ -1122,3 +1122,141 @@ func TestD3D12PerGroupRTPreservesEarlierSpansAcrossNestedLayer(t *testing.T) {
 		t.Fatalf("resumed bottom span missing! pixel(128,208)=%v, want ~[0,204,0,255]", botPx)
 	}
 }
+
+// Regression test: an offscreen opacity layer (both shared scratchTex and
+// overflow per-group RT) at fractional DIP coordinates and non-integer DPI
+// scale (e.g. 1.25x) must snap its CopyROI onto the exact physical pixel grid
+// so compositing matches direct main-framebuffer rendering without a ~1px
+// settle jump or bilinear blur when opacity reaches 1.0.
+func TestD3D12OffscreenLayerMatchesDirectPixelGrid(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice failed: %v", err)
+	}
+	defer func() {
+		if errs := dumpD3D12InfoQueue(t, dev.dev); errs > 0 {
+			t.Errorf("D3D12 debug layer reported %d error(s)", errs)
+		}
+	}()
+
+	const scale = float32(1.25)
+	const logW, logH = float32(1216), float32(897.6)
+	const physW, physH = 1520, 1122
+	r, err := NewOffscreenRenderer(physW, physH, scale)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	mkRect := func(x, y, w, h float32, col [4]float32) (scene.Item, scene.CullBounds) {
+		return scene.Item{
+				Geom:    [4]float32{x, y, w, h},
+				Color0:  col,
+				Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+				ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(0, 0),
+			}, scene.CullBounds{
+				LX0: x, LY0: y, LX1: x + w, LY1: y + h, XFFlags: scene.PackXFFlags(0, 0), GlyphCount: 1,
+			}
+	}
+
+	renderCase := func(name string, useLayer, forcePerGroup bool) ([]byte, int) {
+		var items []scene.Item
+		var bounds []scene.CullBounds
+		var spans []scene.SpanDesc
+		var ops []scene.LayerOp
+		add := func(b geom.RectF, op int32, rect geom.RectF, col [4]float32) {
+			it, cb := mkRect(float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H), col)
+			idx := uint32(len(items))
+			items = append(items, it)
+			bounds = append(bounds, cb)
+			spans = append(spans, scene.SpanDesc{FirstItem: idx, ItemCount: 1, Bounds: b, LayerOpIdx: op})
+		}
+		add(geom.RectF{W: float64(logW), H: float64(logH)}, -1, geom.RectF{W: float64(logW), H: float64(logH)}, [4]float32{0.1, 0.1, 0.1, 1})
+		if forcePerGroup {
+			for i := range 4 {
+				b := geom.RectF{X: 10, Y: 10 + float64(i)*10, W: 320, H: 320}
+				opIdx := int32(len(ops))
+				ops = append(ops, scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.01, SpanIdx: uint32(len(spans)), Bounds: b})
+				add(b, opIdx, b, [4]float32{0.1, 0.1, 0.1, 1})
+				ops = append(ops, scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: uint32(len(spans))})
+			}
+		}
+		const cardX, cardY, cardW, cardH = 437.9626, 356.6102, 340.0748, 368.0810
+		card := geom.RectF{X: cardX, Y: cardY, W: cardW, H: cardH}
+		opIdx := int32(-1)
+		if useLayer {
+			opIdx = int32(len(ops))
+			ops = append(ops, scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 0.9965, SpanIdx: uint32(len(spans)), Bounds: card})
+		}
+		it0, cb0 := mkRect(cardX, cardY, cardW, 1, [4]float32{1, 1, 1, 1})
+		it1, cb1 := mkRect(cardX+10, cardY+60, 40, 2, [4]float32{1, 0, 0, 1})
+		it2, cb2 := mkRect(cardX, cardY+cardH-1, cardW, 1, [4]float32{0, 1, 0, 1})
+		first := uint32(len(items))
+		items = append(items, it0, it1, it2)
+		bounds = append(bounds, cb0, cb1, cb2)
+		spans = append(spans, scene.SpanDesc{FirstItem: first, ItemCount: 3, Bounds: card, LayerOpIdx: opIdx})
+		if useLayer {
+			ops = append(ops, scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: uint32(len(spans))})
+		}
+		sc := &scene.GPUScene{
+			Scale: scale, LayoutWidth: logW, LayoutHeight: logH,
+			ClearColor: [4]float32{0.1, 0.1, 0.1, 1}, FullPoolDirty: true,
+			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+			Items: items, Bounds: bounds, Spans: spans, LayerOps: ops,
+		}
+		var comp gpu.RDGCompiler
+		var plan gpu.RDGPlan
+		comp.Compile(sc, r.Caps(), scene.CullCPU, geom.RectF{W: float64(logW), H: float64(logH)}, &plan)
+		if _, err := r.Render(sc, &plan, gpu.Resources{}); err != nil {
+			t.Fatalf("%s Render: %v", name, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("%s Present: %v", name, err)
+		}
+		buf := make([]byte, physW*physH*4)
+		stride, _, _, ok := r.Readback(buf)
+		if !ok {
+			t.Fatalf("%s Readback failed", name)
+		}
+		return buf, stride
+	}
+
+	bDirect, st := renderCase("direct", false, false)
+	bPerGrp, _ := renderCase("perGroup", true, true)
+	bScratch, _ := renderCase("scratch", true, false)
+
+	checkBand := func(label string, x, y0, y1 int) {
+		for y := y0; y <= y1; y++ {
+			o := y*st + x*4
+			for _, pair := range []struct {
+				name string
+				buf  []byte
+			}{{"perGroup", bPerGrp}, {"scratch", bScratch}} {
+				for ch := range 3 {
+					diff := int(pair.buf[o+ch]) - int(bDirect[o+ch])
+					if diff < -3 || diff > 3 {
+						t.Fatalf("%s (%s) at (%d,%d) ch=%d: got %d, direct=%d (offscreen layer shifted/blurred)",
+							label, pair.name, x, y, ch, pair.buf[o+ch], bDirect[o+ch])
+					}
+				}
+			}
+		}
+	}
+	checkBand("top-border", 700, 444, 449)
+	checkBand("mid-bar", 570, 519, 525)
+	checkBand("bot-border", 700, 902, 908)
+
+	// Also verify parity when target.h differs by 1px from LayoutHeight*scale
+	// (e.g. fractional-DPI swapchain rounding): direct main-FB and offscreen
+	// layer composites must still align 1:1 with zero vertical drift.
+	if err := r.Resize(physW, physH-1, scale); err != nil {
+		t.Fatalf("Resize(physH-1): %v", err)
+	}
+	bDirect, st = renderCase("direct-mismatchH", false, false)
+	bPerGrp, _ = renderCase("perGroup-mismatchH", true, true)
+	bScratch, _ = renderCase("scratch-mismatchH", true, false)
+	checkBand("mismatchH-top", 700, 444, 449)
+	checkBand("mismatchH-mid", 570, 519, 525)
+	checkBand("mismatchH-bot", 700, 902, 908)
+}

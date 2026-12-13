@@ -333,11 +333,11 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	}
 
 	sc := &h.childPkt.Scene
-	lw := max(int(sc.LayoutWidth), 1)
-	lh := max(int(sc.LayoutHeight), 1)
+	lwF := max(float64(sc.LayoutWidth), 1)
+	lhF := max(float64(sc.LayoutHeight), 1)
 	scale := posScale(sc.Scale)
-	pxW := max(int(float32(lw)*scale+0.5), 1)
-	pxH := max(int(float32(lh)*scale+0.5), 1)
+	pxW := max(int(math.Round(lwF*float64(scale))), 1)
+	pxH := max(int(math.Round(lhF*float64(scale))), 1)
 
 	cr := h.ensureChildRendererOnMain(ready.WinID, win, pxW, pxH, scale)
 	if (proto.FrameFlags2(ready.Flags)&proto.FrameFlagFullReset) != 0 && cr.hasFrame {
@@ -381,7 +381,7 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	if len(sc.DirtyRects) > 0 && bufAge > 0 && h.childPkt.Telemetry.BufferAge < bufAge {
 		sc.DirtyRects = nil
 	}
-	vp := geom.RectF{W: float64(lw), H: float64(lh)}
+	vp := geom.RectF{W: lwF, H: lhF}
 	h.rdg.Compile(sc, cr.r.Caps(), scene.CullMode(h.childPkt.Telemetry.CullMode), vp, &h.childPlan)
 	_, rerr := cr.r.Render(sc, &h.childPlan, cr.res)
 	renderNS := int64(driver.MonotonicNow() - tRend0)
@@ -600,11 +600,12 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	if sc == nil {
 		return stats, 0, 0, 0, 0, errors.New("host: nil scene")
 	}
-	lw := max(int(sc.LayoutWidth), 1)
-	lh := max(int(sc.LayoutHeight), 1)
+	lwF := max(float64(sc.LayoutWidth), 1)
+	lhF := max(float64(sc.LayoutHeight), 1)
 	scale := posScale(sc.Scale)
-	pxW := max(int(float32(lw)*scale+0.5), 1)
-	pxH := max(int(float32(lh)*scale+0.5), 1)
+	pxW := max(int(math.Round(lwF*float64(scale))), 1)
+	pxH := max(int(math.Round(lhF*float64(scale))), 1)
+	lw, lh := max(int(math.Round(lwF)), 1), max(int(math.Round(lhF)), 1)
 
 	if sc.ClearColor[3] >= 0.999 {
 		wantBG := clearColorToDriver(sc.ClearColor)
@@ -692,7 +693,7 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		renderScene.DirtyRects = nil
 	}
 
-	vp := geom.RectF{W: float64(lw), H: float64(lh)}
+	vp := geom.RectF{W: lwF, H: lhF}
 	h.lastRenderedComposite = renderScene == &h.compositeScene
 	h.rdg.Compile(renderScene, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
 	stats, rerr := h.renderer.Render(renderScene, &h.rdgPlan, h.res)

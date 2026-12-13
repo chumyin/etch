@@ -369,5 +369,28 @@ func clampAndPixels(r, bounds geom.RectF, scale float32) (geom.RectF, uint32, ui
 		}
 		r = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 	}
-	return r, max(uint32(math.Ceil(r.W*float64(scale))), 1), max(uint32(math.Ceil(r.H*float64(scale))), 1)
+	s := float64(scale)
+	if s <= 0 {
+		s = 1
+	}
+	// Snap CopyROI outward onto the exact physical pixel grid so offscreen RTs
+	// (scratch atlas and per-group RTs) share the main framebuffer's pixel centers
+	// and composite 1:1 (AtlasRect == CopyROI * scale) with zero subpixel shift or
+	// stretch when opacity/effect layers settle and disappear.
+	px0, py0 := math.Floor(r.X*s+1e-5), math.Floor(r.Y*s+1e-5)
+	px1, py1 := math.Ceil((r.X+r.W)*s-1e-5), math.Ceil((r.Y+r.H)*s-1e-5)
+	if bounds.W > 0 && bounds.H > 0 {
+		bx0, by0 := math.Floor(bounds.X*s+1e-5), math.Floor(bounds.Y*s+1e-5)
+		bx1, by1 := math.Ceil((bounds.X+bounds.W)*s-1e-5), math.Ceil((bounds.Y+bounds.H)*s-1e-5)
+		px0, py0 = max(px0, bx0), max(py0, by0)
+		px1, py1 = min(px1, bx1), min(py1, by1)
+	}
+	if px1 <= px0 {
+		px1 = px0 + 1
+	}
+	if py1 <= py0 {
+		py1 = py0 + 1
+	}
+	w, h := max(uint32(px1-px0), 1), max(uint32(py1-py0), 1)
+	return geom.RectF{X: px0 / s, Y: py0 / s, W: float64(w) / s, H: float64(h) / s}, w, h
 }

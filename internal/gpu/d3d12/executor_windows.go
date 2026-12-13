@@ -485,7 +485,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				continue
 			}
 			r.ensureMainPass(target, &mainOpened, partialDirty, sc, psos.clear, vpW, vpH, &stats)
-			uni := frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount, SceneFlags: sceneFlags}
+			uni := frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: float32(target.w) / scale, TargetH: float32(target.h) / scale, BackdropCount: r.backdropCount, SceneFlags: sceneFlags}
 			uniPSO, ezPSO := psos.unified, psos.earlyZ
 			if tinyNoDepth {
 				uniPSO, ezPSO = psos.unifiedNoDepth, 0
@@ -974,10 +974,9 @@ func (r *Renderer) encodeScratchGroupComposite(target *gpuTex, mainOpened *bool,
 
 	dstTex, parentROI, dstNeedsClear := r.resolveTargetTex(plan, p.DstTargetIdx, target, seq)
 	dstOffPxX, dstOffPxY := p.CopyROI.X*float64(scale), p.CopyROI.Y*float64(scale)
-	dstVPW, dstVPH := vpW, vpH
+	dstVPW, dstVPH := float32(dstTex.w)/scale, float32(dstTex.h)/scale
 	dstRectDIP := geom.RectF{X: p.CopyROI.X, Y: p.CopyROI.Y, W: p.CopyROI.W, H: p.CopyROI.H}
 	if dstTex != target && p.DstTargetIdx >= 0 {
-		dstVPW, dstVPH = float32(dstTex.w)/scale, float32(dstTex.h)/scale
 		dstOffPxX, dstOffPxY = (p.CopyROI.X-parentROI.X)*float64(scale), (p.CopyROI.Y-parentROI.Y)*float64(scale)
 		if dstTex == &r.scratchTex && int(p.DstTargetIdx) < len(plan.Targets) {
 			sr := plan.Targets[p.DstTargetIdx].TempSlotRect
@@ -985,10 +984,10 @@ func (r *Renderer) encodeScratchGroupComposite(target *gpuTex, mainOpened *bool,
 		}
 		dstRectDIP = geom.RectF{X: dstOffPxX / float64(scale), Y: dstOffPxY / float64(scale), W: p.CopyROI.W, H: p.CopyROI.H}
 	}
-	roiW := max(int(math.Ceil(p.CopyROI.W*float64(scale))), 1)
-	roiH := max(int(math.Ceil(p.CopyROI.H*float64(scale))), 1)
-	srcX := max(int(math.Floor(dstOffPxX)), 0)
-	srcY := max(int(math.Floor(dstOffPxY)), 0)
+	roiW := max(int(math.Ceil(p.CopyROI.W*float64(scale)-1e-4)), 1)
+	roiH := max(int(math.Ceil(p.CopyROI.H*float64(scale)-1e-4)), 1)
+	srcX := max(int(math.Floor(dstOffPxX+1e-4)), 0)
+	srcY := max(int(math.Floor(dstOffPxY+1e-4)), 0)
 	copyW := min(roiW, dstTex.w-srcX)
 	copyH := min(roiH, dstTex.h-srcY)
 	if copyW <= 0 || copyH <= 0 {

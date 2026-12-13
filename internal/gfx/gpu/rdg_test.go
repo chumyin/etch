@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -352,5 +353,40 @@ func BenchmarkRDGCompile(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		c.Compile(sc, caps, scene.CullGPU, vp, &plan)
+	}
+}
+
+func TestRDGClampAndPixelsSnapsToPhysicalPixelGrid(t *testing.T) {
+	vp := geom.RectF{W: 1216, H: 897.6}
+	cases := []struct {
+		name  string
+		in    geom.RectF
+		scale float32
+	}{
+		{"125pct_fractional", geom.RectF{X: 437.9626, Y: 356.6102, W: 340.0748, H: 368.0810}, 1.25},
+		{"120pct_non_dyadic", geom.RectF{X: 100.3, Y: 200.7, W: 333.1, H: 250.4}, 1.2},
+		{"150pct_fractional", geom.RectF{X: 12.1, Y: 34.9, W: 101.2, H: 88.3}, 1.5},
+		{"200pct_clamped", geom.RectF{X: -4.2, Y: 890.1, W: 50.3, H: 20.0}, 2.0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			roi, w, h := clampAndPixels(tc.in, vp, tc.scale)
+			s := float64(tc.scale)
+			if math.Abs(roi.X*s-math.Round(roi.X*s)) > 1e-4 {
+				t.Fatalf("roi.X*scale = %.6f not snapped to integer pixel", roi.X*s)
+			}
+			if math.Abs(roi.Y*s-math.Round(roi.Y*s)) > 1e-4 {
+				t.Fatalf("roi.Y*scale = %.6f not snapped to integer pixel", roi.Y*s)
+			}
+			if math.Abs(roi.W*s-float64(w)) > 1e-4 || math.Abs(roi.H*s-float64(h)) > 1e-4 {
+				t.Fatalf("roi size in px (%.6f, %.6f) != (%d, %d)", roi.W*s, roi.H*s, w, h)
+			}
+			// Snapped ROI must enclose the clamped input rect.
+			cx0, cy0 := max(tc.in.X, vp.X), max(tc.in.Y, vp.Y)
+			cx1, cy1 := min(tc.in.X+tc.in.W, vp.X+vp.W), min(tc.in.Y+tc.in.H, vp.Y+vp.H)
+			if roi.X > cx0+1e-4 || roi.Y > cy0+1e-4 || roi.X+roi.W < cx1-1e-4 || roi.Y+roi.H < cy1-1e-4 {
+				t.Fatalf("snapped roi %+v does not enclose clamped input [%v..%v, %v..%v]", roi, cx0, cx1, cy0, cy1)
+			}
+		})
 	}
 }

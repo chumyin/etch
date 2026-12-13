@@ -265,7 +265,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			if tbdrTier >= 0 {
 				numAtts = tbdrSpec[tbdrTier].numAtts
 			}
-			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount, SceneFlags: sceneFlags}
+			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: float32(r.width) / scale, TargetH: float32(r.height) / scale, BackdropCount: r.backdropCount, SceneFlags: sceneFlags}
 			r.encodeSpanRange(cmd, activePassCtx{targetTex, r.width, r.height, tbdrAtts, r.pixelFmt, dLoad, true}, re, sc, useCPU, p, slot, psos, uniPSO, ezPSO, numAtts, attIdx, dirtyPx, &stats, res)
 		}
 	}
@@ -592,6 +592,8 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 			alpha = 1
 		}
 	}
+	scale := posOr(sc.Scale, max(r.scale, 1))
+	mainVPW, mainVPH := float32(r.width)/scale, float32(r.height)/scale
 	if p.Kind == gpu.RDGPassLayerPush && tbdrTier >= 0 {
 		re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, nil, vpW, vpH, false, stats)
 		r.curLayerDepth++
@@ -599,7 +601,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 		if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSlots) {
 			r.targetSlots[p.TargetIdx] = uint8(ds)
 		}
-		r.binds.gop = groupOpUniformsGPU{Rect: [4]float32{float32(p.CopyROI.X), float32(p.CopyROI.Y), float32(p.CopyROI.W), float32(p.CopyROI.H)}, VPW: vpW, VPH: vpH, DstSlot: ds}
+		r.binds.gop = groupOpUniformsGPU{Rect: [4]float32{float32(p.CopyROI.X), float32(p.CopyROI.Y), float32(p.CopyROI.W), float32(p.CopyROI.H)}, VPW: mainVPW, VPH: mainVPH, DstSlot: ds}
 		r.drawLayerQuad(re, r.dev.tbdrPSO(psos, tbdrTier, tbdrPSOPush, int(ds)), false, stats)
 		return
 	}
@@ -610,8 +612,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 		return
 	}
 	ds := uint32(0)
-	scale := posOr(sc.Scale, max(r.scale, 1))
-	dstVpW, dstVpH := vpW, vpH
+	dstVpW, dstVpH := mainVPW, mainVPH
 	if p.DstTargetIdx >= 0 && int(p.DstTargetIdx) < len(plan.Targets) {
 		dt := plan.Targets[p.DstTargetIdx]
 		if dt.Memoryless {

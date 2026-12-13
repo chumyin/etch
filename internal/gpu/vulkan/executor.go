@@ -245,7 +245,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	tinyNoDepth := partialDirty && useCPU && r.curTBDRTier < 0 && (len(r.drawList.OpaqueIndices) == 0 || len(r.drawList.DrawIndices) <= 64)
 	r.mainUseDepth = !tinyNoDepth
 	r.mainPreserveDepth = r.mainUseDepth && vkPlanNeedsDepthPreserve(plan, r.hasCustomItems)
-	baseU := frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, ChunkCount: uint32(len(r.chunksHost)), SceneFlags: sceneFlags}
+	baseU := frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: float32(r.width) / scale, TargetH: float32(r.height) / scale, ChunkCount: uint32(len(r.chunksHost)), SceneFlags: sceneFlags}
 	for i := 0; i < len(plan.Passes); i++ {
 		p := &plan.Passes[i]
 		hasTgt := p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets
@@ -833,8 +833,8 @@ func (r *Renderer) encodeTBDRScratchPop(mainTex *vkTex, p *gpu.RDGPass, sc *scen
 	}
 	r.ensureMainTarget(mainTex, sc, partialDirty, stats)
 	dstOffPxX, dstOffPxY := p.CopyROI.X*float64(scale), p.CopyROI.Y*float64(scale)
-	roiPxW, roiPxH := max(int(math.Ceil(p.CopyROI.W*float64(scale))), 1), max(int(math.Ceil(p.CopyROI.H*float64(scale))), 1)
-	ox, oy := max(int(math.Floor(dstOffPxX)), 0), max(int(math.Floor(dstOffPxY)), 0)
+	roiPxW, roiPxH := max(int(math.Ceil(p.CopyROI.W*float64(scale)-1e-4)), 1), max(int(math.Ceil(p.CopyROI.H*float64(scale)-1e-4)), 1)
+	ox, oy := max(int(math.Floor(dstOffPxX+1e-4)), 0), max(int(math.Floor(dstOffPxY+1e-4)), 0)
 	cw, ch := min(roiPxW, mainTex.w-ox), min(roiPxH, mainTex.h-oy)
 	if cw <= 0 || ch <= 0 {
 		return
@@ -973,8 +973,8 @@ func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *sce
 			dstOffPxX, dstOffPxY = dstOffPxX+sr.X, dstOffPxY+sr.Y
 		}
 	}
-	roiPxW, roiPxH := max(int(math.Ceil(p.CopyROI.W*float64(scale))), 1), max(int(math.Ceil(p.CopyROI.H*float64(scale))), 1)
-	ox, oy := max(int(math.Floor(dstOffPxX)), 0), max(int(math.Floor(dstOffPxY)), 0)
+	roiPxW, roiPxH := max(int(math.Ceil(p.CopyROI.W*float64(scale)-1e-4)), 1), max(int(math.Ceil(p.CopyROI.H*float64(scale)-1e-4)), 1)
+	ox, oy := max(int(math.Floor(dstOffPxX+1e-4)), 0), max(int(math.Floor(dstOffPxY+1e-4)), 0)
 	cw, ch := min(roiPxW, dstTex.w-ox), min(roiPxH, dstTex.h-oy)
 	if cw <= 0 || ch <= 0 {
 		return
