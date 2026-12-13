@@ -91,8 +91,20 @@ func (s *surface) composed(ev driver.SurfaceEvent) {
 			s.clientComposition.Replace(c, r, ev.Text)
 		} else {
 			s.clientComposition.Reset()
-			caret := driver.UTF16Len(string([]rune(ev.Text)[:min(ev.Caret, len([]rune(ev.Text)))]))
-			c.SetMarkedText(r, ev.Text, driver.TextRange{Start: caret, End: caret})
+			runes := []rune(ev.Text)
+			var sel driver.TextRange
+			if ev.CompositionSelEnd > ev.CompositionSelStart {
+				s0 := min(max(ev.CompositionSelStart, 0), len(runes))
+				s1 := min(max(ev.CompositionSelEnd, s0), len(runes))
+				sel = driver.TextRange{
+					Start: driver.UTF16Len(string(runes[:s0])),
+					End:   driver.UTF16Len(string(runes[:s1])),
+				}
+			} else {
+				caret := driver.UTF16Len(string(runes[:min(max(ev.Caret, 0), len(runes))]))
+				sel = driver.TextRange{Start: caret, End: caret}
+			}
+			c.SetMarkedText(r, ev.Text, sel)
 		}
 		return
 	}

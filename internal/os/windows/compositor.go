@@ -101,6 +101,9 @@ func (c *composition) release() {
 	if c == nil {
 		return
 	}
+	if c.core != nil {
+		c.core.WaitIdle()
+	}
 	if c.dcomp != 0 {
 		release(c.dcomp)
 		c.dcomp = 0
@@ -246,8 +249,8 @@ func (b *Backend) recompose() {
 	if dev == nil {
 		return
 	}
-	for _, c := range b.captions {
-		if c != nil && c.comp != nil && len(c.comp.last) > 0 {
+	for hwnd, c := range b.captions {
+		if c != nil && hwnd == c.buttons && c.comp != nil && len(c.comp.last) > 0 {
 			c.comp.draw(dev, c.comp.last, c.comp.stride, c.comp.w, c.comp.h)
 		}
 	}
@@ -393,6 +396,7 @@ func (c *compositor) draw(dev *composition, pix []byte, stride int, w, h int32) 
 			return false
 		}
 	} else if c.scW != w || c.scH != h {
+		dev.core.WaitIdle()
 		hr := comCall(c.swapChain, dxgiSwapChainResizeBuffers, 2, uintptr(w), uintptr(h), dxgiFormatB8G8R8A8, 0)
 		if failed(hr) {
 			c.dropSwapChain()
@@ -442,6 +446,12 @@ func (c *compositor) draw(dev *composition, pix []byte, stride int, w, h int32) 
 func (c *compositor) dropSwapChain() {
 	if c == nil || c.swapChain == 0 {
 		return
+	}
+	if c.visual != 0 {
+		comCall(c.visual, dcompVisualSetContent, 0)
+	}
+	if c.b != nil && c.b.comp != nil && c.b.comp.core != nil {
+		c.b.comp.core.WaitIdle()
 	}
 	release(c.swapChain)
 	c.swapChain = 0

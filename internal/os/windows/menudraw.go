@@ -1030,15 +1030,25 @@ func energySaverOn() bool {
 }
 
 // hookMenus hooks the main thread's messages while its menus show (on), or
-// unhooks them. Hooking, it reads whether its menus show the material,
-// which they all do while they show, or none.
+// unhooks them. Refcounted so nested menu loops / trackPopup + WM_ENTERMENULOOP
+// cannot prematurely unhook. Hooking, it reads whether its menus show the
+// material, which they all do while they show, or none.
 func (b *Backend) hookMenus(on bool) {
-	switch {
-	case !fluentMenus():
-	case on && b.menuHook == 0:
-		b.menuGlass = menuGlass()
-		b.menuHook, _, _ = procSetWindowsHookExW.Call(whCallWndProc, menuHookCallback(), 0, uintptr(currentThreadID()))
-	case !on && b.menuHook != 0:
+	if !fluentMenus() {
+		return
+	}
+	if on {
+		b.menuHookDepth++
+		if b.menuHook == 0 {
+			b.menuGlass = menuGlass()
+			b.menuHook, _, _ = procSetWindowsHookExW.Call(whCallWndProc, menuHookCallback(), 0, uintptr(currentThreadID()))
+		}
+		return
+	}
+	if b.menuHookDepth > 0 {
+		b.menuHookDepth--
+	}
+	if b.menuHookDepth == 0 && b.menuHook != 0 {
 		procUnhookWindowsHookEx.Call(b.menuHook)
 		b.menuHook = 0
 	}
@@ -1064,6 +1074,7 @@ func roundMenu(hwnd uintptr, border uint32) {
 	procDwmSetWindowAttribute.Call(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), 4)
 	procDwmSetWindowAttribute.Call(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&border)), 4)
 	if style, _, _ := procGetClassLongPtrW.Call(hwnd, gclStyle); style&csDropShadow != 0 {
+		theBackend.menuDropShadow = true
 		procSetClassLongPtrW.Call(hwnd, gclStyle, style&^csDropShadow)
 	}
 }
@@ -1158,6 +1169,12 @@ func menuProc(hwnd, m, wp, lp uintptr) uintptr {
 	case wmNCDestroy:
 		procSetWindowLongPtrW.Call(hwnd, gwlpWndProc, mw.proc)
 		delete(b.menuWindows, hwnd)
+		if len(b.menuWindows) == 0 && b.menuDropShadow {
+			if style, _, _ := procGetClassLongPtrW.Call(hwnd, gclStyle); style&csDropShadow == 0 {
+				procSetClassLongPtrW.Call(hwnd, gclStyle, style|csDropShadow)
+			}
+			b.menuDropShadow = false
+		}
 	}
 	return call()
 }

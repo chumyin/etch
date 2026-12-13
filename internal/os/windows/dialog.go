@@ -44,8 +44,10 @@ const (
 	fdSetTitle         = 17
 	fdSetOkButtonLabel = 18
 	fdSetFileNameLabel = 19
-	fdGetResult        = 20
-	fodGetResults      = 27
+	fdGetResult           = 20
+	fdSetDefaultExtension = 22
+	fodGetResults         = 27
+	hrErrorCancelled      = 0x800704C7 // HRESULT_FROM_WIN32(ERROR_CANCELLED)
 
 	siGetDisplayName = 5
 	siaGetCount      = 7
@@ -82,7 +84,7 @@ func (d dialogs) ShowOpenDialog(parent driver.Window, o *driver.OpenDialogOption
 		return
 	}
 	defer release(dlg)
-	setupFileDialog(dlg, openDialogOptions(dialogOptions(dlg), o), o.Title, o.ButtonLabel, "", o.DefaultPath, o.Filters)
+	setupFileDialog(dlg, openDialogOptions(dialogOptions(dlg), o), o.Title, o.ButtonLabel, "", o.DefaultPath, o.Filters, false)
 	unadvise := func() {}
 	if o.OpenDirectories {
 		unadvise = d.checkFolders(dlg)
@@ -90,7 +92,11 @@ func (d dialogs) ShowOpenDialog(parent driver.Window, o *driver.OpenDialogOption
 	hr := comCall(dlg, fdShow, ownerOf(parent))
 	unadvise()
 	if failed(hr) {
-		cb(nil, nil) // canceled
+		if uint32(hr) == hrErrorCancelled {
+			cb(nil, nil) // canceled
+			return
+		}
+		cb(nil, hresultError("IFileOpenDialog.Show", hr))
 		return
 	}
 	cb(fileSystemPaths(chosenPaths(dlg)), nil)
@@ -284,9 +290,13 @@ func (d dialogs) ShowSaveDialog(parent driver.Window, o *driver.SaveDialogOption
 	if o.ShowHiddenFiles {
 		opts |= fosForceShowHidden
 	}
-	setupFileDialog(dlg, dialogOptions(dlg)|opts, o.Title, o.ButtonLabel, o.NameFieldLabel, o.DefaultPath, o.Filters)
-	if failed(comCall(dlg, fdShow, ownerOf(parent))) {
-		cb("", nil)
+	setupFileDialog(dlg, dialogOptions(dlg)|opts, o.Title, o.ButtonLabel, o.NameFieldLabel, o.DefaultPath, o.Filters, true)
+	if hr := comCall(dlg, fdShow, ownerOf(parent)); failed(hr) {
+		if uint32(hr) == hrErrorCancelled {
+			cb("", nil)
+			return
+		}
+		cb("", hresultError("IFileSaveDialog.Show", hr))
 		return
 	}
 	var item uintptr
@@ -316,7 +326,7 @@ func dialogOptions(dlg uintptr) uint32 {
 
 // setupFileDialog sets a dialog's options (all of them: start from
 // dialogOptions), its labels, folder and filters.
-func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, defaultPath string, filters []driver.FileFilter) {
+func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, defaultPath string, filters []driver.FileFilter, setDefaultExt bool) {
 	comCall(dlg, fdSetOptions, uintptr(opts))
 	if title != "" {
 		comCall(dlg, fdSetTitle, uintptr(unsafe.Pointer(u16(title))))
@@ -327,10 +337,18 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 	if nameLabel != "" {
 		comCall(dlg, fdSetFileNameLabel, uintptr(unsafe.Pointer(u16(nameLabel))))
 	}
+	var defaultExt string
 	if defaultPath != "" {
-		dir, name := defaultPath, ""
-		if st, err := os.Stat(defaultPath); err != nil || !st.IsDir() {
-			dir, name = filepath.Dir(defaultPath), filepath.Base(defaultPath)
+		absPath := defaultPath
+		if p, err := filepath.Abs(defaultPath); err == nil {
+			absPath = p
+		}
+		dir, name := absPath, ""
+		if st, err := os.Stat(absPath); err != nil || !st.IsDir() {
+			dir, name = filepath.Dir(absPath), filepath.Base(absPath)
+			if ext := strings.TrimPrefix(filepath.Ext(name), "."); ext != "" {
+				defaultExt = ext
+			}
 		}
 		var folder uintptr
 		if r, _, _ := procSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(u16(dir))), 0, uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&folder))); !failed(r) && folder != 0 {
@@ -352,7 +370,11 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 			if e == "*" {
 				patterns = append(patterns, "*.*")
 			} else {
-				patterns = append(patterns, "*."+strings.TrimPrefix(e, "."))
+				clean := strings.TrimPrefix(e, ".")
+				if defaultExt == "" && clean != "" && clean != "*" {
+					defaultExt = clean
+				}
+				patterns = append(patterns, "*."+clean)
 			}
 		}
 		if len(f.MIMETypes) > 0 && types == nil {
@@ -360,6 +382,11 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 		}
 		for _, m := range f.MIMETypes {
 			for _, e := range types.extensions(m) {
+				if defaultExt == "" {
+					if clean := strings.TrimPrefix(e, "."); clean != "" && clean != "*" {
+						defaultExt = clean
+					}
+				}
 				if p := "*" + e; !slices.Contains(patterns, p) {
 					patterns = append(patterns, p)
 				}
@@ -372,6 +399,9 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 	if len(specs) > 0 {
 		comCall(dlg, fdSetFileTypes, uintptr(len(specs)), uintptr(unsafe.Pointer(&specs[0])))
 		runtime.KeepAlive(specs)
+	}
+	if setDefaultExt && defaultExt != "" {
+		comCall(dlg, fdSetDefaultExtension, uintptr(unsafe.Pointer(u16(defaultExt))))
 	}
 }
 

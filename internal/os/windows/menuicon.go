@@ -212,6 +212,31 @@ func (t *menuTable) freeBitmap(bmp uintptr) {
 	}
 }
 
+// retintMenuIcons re-tints cached Windows 10 template menu icon HBITMAPs
+// when the theme or High Contrast mode changes.
+func (b *Backend) retintMenuIcons() {
+	if fluentMenus() {
+		return
+	}
+	tint := b.menuTextColor()
+	for cmd, e := range b.menus.entries {
+		if e.look != nil || e.dpi == 0 || e.icon == nil || !e.icon.Template {
+			continue
+		}
+		b.menus.freeBitmap(e.bmp)
+		e.bmp = b.menus.addBitmap(e.owner, e.icon, e.dpi, tint)
+		setItemBitmap(e.menu, uint32(cmd), false, e.bmp)
+	}
+	for _, si := range b.menus.subIcons {
+		if si.dpi == 0 || si.icon == nil || !si.icon.Template {
+			continue
+		}
+		b.menus.freeBitmap(si.bmp)
+		si.bmp = b.menus.addBitmap(si.owner, si.icon, si.dpi, tint)
+		setItemBitmap(si.menu, si.pos, true, si.bmp)
+	}
+}
+
 // iconColumn gives the items Etch draws of a menu, which had no icon, a
 // column for icons, as one gets one: set again, Windows measures them
 // again.

@@ -82,10 +82,14 @@ func oleClipboard(call func() uintptr) (hr uintptr) {
 
 func closeClipboard() { procCloseClipboard.Call() }
 
-// data copies the clipboard data of a format.
+// data copies the clipboard data of a format, capped at 64 MiB.
 func clipboardData(format uint32) []byte {
 	h, _, _ := procGetClipboardData.Call(uintptr(format))
 	if h == 0 {
+		return nil
+	}
+	size, _, _ := procGlobalSize.Call(h)
+	if size == 0 || size > 64<<20 {
 		return nil
 	}
 	p, _, _ := procGlobalLock.Call(h)
@@ -93,7 +97,6 @@ func clipboardData(format uint32) []byte {
 		return nil
 	}
 	defer procGlobalUnlock.Call(h)
-	size, _, _ := procGlobalSize.Call(h)
 	return bytes.Clone(unsafe.Slice((*byte)(native(p)), size))
 }
 
@@ -153,12 +156,29 @@ func (c clipboard) ReadHTML() string {
 		return ""
 	}
 	defer closeClipboard()
-	data := string(bytes.TrimRight(clipboardData(cfHTML), "\x00"))
-	start, end := htmlOffset(data, "StartFragment:"), htmlOffset(data, "EndFragment:")
-	if start < 0 || end < start || end > len(data) {
+	frag, ok := extractHTMLFragment(bytes.TrimRight(clipboardData(cfHTML), "\x00"))
+	if !ok {
 		return ""
 	}
-	return data[start:end]
+	return string(frag)
+}
+
+// extractHTMLFragment extracts the CF_HTML fragment using StartFragment/EndFragment,
+// falling back to StartHTML/EndHTML when optional fragment headers are omitted.
+func extractHTMLFragment(b []byte) ([]byte, bool) {
+	b = bytes.TrimRight(b, "\x00")
+	if len(b) == 0 {
+		return nil, false
+	}
+	s := string(b)
+	start, end := htmlOffset(s, "StartFragment:"), htmlOffset(s, "EndFragment:")
+	if start < 0 || end < start || end > len(b) {
+		start, end = htmlOffset(s, "StartHTML:"), htmlOffset(s, "EndHTML:")
+	}
+	if start < 0 || end < start || end > len(b) {
+		return nil, false
+	}
+	return b[start:end], true
 }
 
 func htmlOffset(data, key string) int {
@@ -627,8 +647,38 @@ type theme struct{ b *Backend }
 
 func (t theme) IsDark() bool { return t.b.isDark() }
 
-// UIFont is DirectWrite's to find: Segoe UI.
-func (theme) UIFont() string { return "" }
+// UIFont resolves the native Windows UI font family:
+// NONCLIENTMETRICS.MessageFont on CJK/non-Segoe locales (e.g. Microsoft YaHei UI,
+// Yu Gothic UI, Malgun Gothic), Segoe UI Variable Text on Windows 11, or Segoe UI.
+func (t theme) UIFont() string {
+	if t.b != nil && t.b.uiFontValid {
+		return t.b.uiFontName
+	}
+	name := resolveWindowsUIFont()
+	if t.b != nil {
+		t.b.uiFontName = name
+		t.b.uiFontValid = true
+	}
+	return name
+}
+
+func resolveWindowsUIFont() string {
+	var ncm nonClientMetrics
+	ncm.Size = uint32(unsafe.Sizeof(ncm))
+	if r, _, _ := procSystemParametersInfoW.Call(spiGetNonClientMetrics, uintptr(ncm.Size), uintptr(unsafe.Pointer(&ncm)), 0); r != 0 {
+		if face := strings.TrimSpace(string(utf16Decode(ncm.MessageFont.FaceName[:]))); face != "" && !strings.EqualFold(face, "Segoe UI") {
+			return face
+		}
+	}
+	if f := createFont(-14, "Segoe UI Variable Text"); f != 0 {
+		ok := fontFace(f, "Segoe UI Variable Text")
+		procDeleteObject.Call(f)
+		if ok {
+			return "Segoe UI Variable Text"
+		}
+	}
+	return "Segoe UI"
+}
 
 func (theme) FontRendering() driver.FontRendering { return driver.FontRendering{} }
 
@@ -781,6 +831,7 @@ func (b *Backend) isDark() bool {
 
 func (b *Backend) applyTheme() {
 	b.applyMenuTheme()
+	b.retintMenuIcons()
 	for _, w := range b.windows {
 		b.applyWindowTheme(w)
 	}
@@ -793,12 +844,16 @@ func (b *Backend) applyWindowTheme(w *window) {
 	if b.isDark() {
 		dark = 1
 	}
-	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), 4)
+	const dwmwaUseImmersiveDarkModeBefore20H1 = 19
+	if hr, _, _ := procDwmSetWindowAttribute.Call(w.hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), 4); failed(hr) {
+		procDwmSetWindowAttribute.Call(w.hwnd, dwmwaUseImmersiveDarkModeBefore20H1, uintptr(unsafe.Pointer(&dark)), 4)
+	}
 	if w.caption != nil {
 		w.caption.paint()
 	}
-	// The bar is drawn again in the appearance, with the line below it.
-	if w.menuShown() {
+	// Repaint the non-client frame on both menu-bar and barless windows so
+	// Windows 10 title bar color updates apply immediately.
+	if w.menuShown() || !w.captionless() {
 		procRedrawWindow.Call(w.hwnd, 0, 0, rdwInvalidate|rdwFrame|rdwUpdateNow)
 	}
 }

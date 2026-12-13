@@ -54,7 +54,12 @@ func (b *Backend) taskbar() uintptr {
 		var tl uintptr
 		hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidTaskbarList)), 0, clsctxInprocServer,
 			uintptr(unsafe.Pointer(&iidITaskbarList3)), uintptr(unsafe.Pointer(&tl)))
-		if failed(hr) || tl == 0 || failed(comCall(tl, tbHrInit)) {
+		if failed(hr) || tl == 0 {
+			b.taskbarFailed = true
+			return 0
+		}
+		if failed(comCall(tl, tbHrInit)) {
+			release(tl)
 			b.taskbarFailed = true
 			return 0
 		}

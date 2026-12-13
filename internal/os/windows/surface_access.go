@@ -78,7 +78,7 @@ var (
 
 func uiaLive(this uintptr) (*uiaElement, uintptr) {
 	e := uiaOf(this)
-	if e.dead {
+	if e.dead.Load() {
 		return nil, uiaElementNotAvailable
 	}
 	if e.tree != nil && e.tree.s != nil {
@@ -291,7 +291,7 @@ type uiaElement struct {
 	refs   atomic.Int32
 	tree   *uiaTree
 	root   bool
-	dead   bool
+	dead   atomic.Bool
 	n      driver.AccessNode
 	// textRunes are the runes of n.Value, runesOf the value they are of.
 	textRunes []rune
@@ -509,10 +509,10 @@ func (s *surface) clearAccessTreeLocked() ([]*uiaElement, *uiaElement) {
 	s.access = nil
 	order, root := t.order, t.root
 	for _, e := range order {
-		e.dead = true
+		e.dead.Store(true)
 	}
 	if root != nil {
-		root.dead = true
+		root.dead.Store(true)
 	}
 	t.nodes, t.order, t.tree = nil, nil, nil
 	t.spareNodes, t.spareOrder, t.prev, t.fresh, t.withAnnouncer, t.added, t.removed = nil, nil, nil, nil, nil, nil, nil
@@ -649,7 +649,7 @@ func (s *surface) destroyAccess() {
 
 // disconnect lets go of an element that left the tree.
 func (e *uiaElement) disconnect() {
-	e.dead = true
+	e.dead.Store(true)
 	if has(procUiaDisconnectProvider) {
 		procUiaDisconnectProvider.Call(e.ptr(ifaceSimple))
 	}
@@ -690,20 +690,40 @@ var listening = func() bool {
 	return r != 0
 }
 
+type uiaStructEvent struct {
+	el         *uiaElement
+	changeType uintptr
+	runtimeID  []int32
+}
+
+type uiaChangeEvent struct {
+	el        *uiaElement
+	autoEvent uintptr // non-zero for UiaRaiseAutomationEvent; 0 for property change
+	prop      int
+	isStr     bool
+	beforeStr string
+	afterStr  string
+	beforeVar variant
+	afterVar  variant
+}
+
 func (t *uiaTree) update(tree *driver.AccessTree) {
-	notify := !t.quiet && listening()
+	wantNotify := listening()
 	var (
 		n                               int
 		order                           []*uiaElement
 		prev                            []driver.AccessNode
 		fresh                           []bool
 		retired                         []*uiaElement
+		structEvents                    []uiaStructEvent
+		changeEvents                    []uiaChangeEvent
 		focusChanged                    bool
 		focusEl, announcerEl, alerterEl *uiaElement
 		announceCount, alertCount       int
 		hwnd                            uintptr
 	)
 	uiaMu.Lock()
+	notify := wantNotify && !t.quiet
 	if tree != &t.savedTree {
 		t.savedTree.Nodes = append(t.savedTree.Nodes[:0], tree.Nodes...)
 		t.savedTree.Focus = tree.Focus
@@ -780,7 +800,7 @@ func (t *uiaTree) update(tree *driver.AccessTree) {
 	if len(old) > 0 {
 		retired = make([]*uiaElement, 0, len(old))
 		for _, e := range old {
-			e.dead = true
+			e.dead.Store(true)
 			retired = append(retired, e)
 		}
 	}
@@ -800,78 +820,140 @@ func (t *uiaTree) update(tree *driver.AccessTree) {
 	}
 	t.withAnnouncer = clearSlice(t.withAnnouncer)
 	t.announcerTree = driver.AccessTree{}
-	uiaMu.Unlock()
 
+	// Snapshot all pending UIA events with AddRef'd element references while
+	// holding uiaMu so raising events (which can pump STA messages and re-enter
+	// update/destroyAccess) never touches shared tree/element slices unlocked.
 	if notify {
-		// The children elements gained and lost, of the root and of the
-		// elements the last tree had too.
-		structure := func(parent *uiaElement) {
+		collectStructure := func(parent *uiaElement) {
 			added, removed := childChanges(parent.oldChildren, parent.children, t.added, t.removed)
-			defer func() { t.added, t.removed = clearSlice(added), clearSlice(removed) }()
 			switch {
 			case len(added)+len(removed) > 1:
-				id := parent.runtimeID()
-				procUiaRaiseStructureChangedEvent.Call(parent.ptr(ifaceSimple), 2, // StructureChangeType_ChildrenInvalidated
-					uintptr(unsafe.Pointer(unsafe.SliceData(id))), uintptr(len(id)))
+				parent.addRef()
+				structEvents = append(structEvents, uiaStructEvent{
+					el: parent, changeType: 2, runtimeID: parent.runtimeID(), // StructureChangeType_ChildrenInvalidated
+				})
 			case len(added) == 1:
-				id := added[0].runtimeID()
-				procUiaRaiseStructureChangedEvent.Call(added[0].ptr(ifaceSimple), 0, // StructureChangeType_ChildAdded
-					uintptr(unsafe.Pointer(&id[0])), uintptr(len(id)))
+				added[0].addRef()
+				structEvents = append(structEvents, uiaStructEvent{
+					el: added[0], changeType: 0, runtimeID: added[0].runtimeID(), // StructureChangeType_ChildAdded
+				})
 			case len(removed) == 1:
-				id := removed[0].runtimeID()
-				procUiaRaiseStructureChangedEvent.Call(parent.ptr(ifaceSimple), 1, // StructureChangeType_ChildRemoved
-					uintptr(unsafe.Pointer(&id[0])), uintptr(len(id)))
+				parent.addRef()
+				structEvents = append(structEvents, uiaStructEvent{
+					el: parent, changeType: 1, runtimeID: removed[0].runtimeID(), // StructureChangeType_ChildRemoved
+				})
 			}
+			t.added, t.removed = clearSlice(added), clearSlice(removed)
 		}
-		structure(t.root)
+		collectStructure(t.root)
 		for i, e := range order {
 			if !fresh[i] {
-				structure(e)
+				collectStructure(e)
 			}
 		}
 		for i, e := range order {
 			if !fresh[i] {
-				e.notifyChanges(prev[i])
+				e.collectChangesLocked(prev[i], &changeEvents)
 			}
 		}
 		clear(prev) // let go of the last tree's strings
+		if focusChanged && focusEl != nil {
+			focusEl.addRef()
+		} else {
+			focusEl = nil
+		}
+		if announcerEl != nil && announceCount > 0 {
+			announcerEl.addRef()
+		} else {
+			announcerEl = nil
+		}
+		if alerterEl != nil && alertCount > 0 {
+			alerterEl.addRef()
+		} else {
+			alerterEl = nil
+		}
+	} else {
+		focusEl, announcerEl, alerterEl = nil, nil, nil
 	}
-	// The children of the last tree are no longer needed, but their
-	// slices are, for the next.
+	// Clear oldChildren while holding uiaMu so a re-entrant update sees clean
+	// scratch slices.
 	t.root.oldChildren = clearSlice(t.root.oldChildren)
 	for _, e := range order {
 		e.oldChildren = clearSlice(e.oldChildren)
 	}
+	uiaMu.Unlock()
+
+	for _, ev := range structEvents {
+		if !ev.el.dead.Load() {
+			var ridPtr uintptr
+			if len(ev.runtimeID) > 0 {
+				ridPtr = uintptr(unsafe.Pointer(unsafe.SliceData(ev.runtimeID)))
+			}
+			procUiaRaiseStructureChangedEvent.Call(ev.el.ptr(ifaceSimple), ev.changeType, ridPtr, uintptr(len(ev.runtimeID)))
+		}
+		ev.el.release()
+	}
+	for _, ev := range changeEvents {
+		if !ev.el.dead.Load() {
+			switch {
+			case ev.autoEvent != 0:
+				procUiaRaiseAutomationEvent.Call(ev.el.ptr(ifaceSimple), ev.autoEvent)
+			case ev.isStr:
+				b, a := variant{VT: vtBSTR, Val: uint64(bstr(ev.beforeStr))}, variant{VT: vtBSTR, Val: uint64(bstr(ev.afterStr))}
+				procUiaRaiseAutomationPropertyChangedEvent.Call(ev.el.ptr(ifaceSimple), uintptr(ev.prop),
+					uintptr(unsafe.Pointer(&b)), uintptr(unsafe.Pointer(&a)))
+				procVariantClear.Call(uintptr(unsafe.Pointer(&b)))
+				procVariantClear.Call(uintptr(unsafe.Pointer(&a)))
+			default:
+				before, after := ev.beforeVar, ev.afterVar
+				procUiaRaiseAutomationPropertyChangedEvent.Call(ev.el.ptr(ifaceSimple), uintptr(ev.prop),
+					uintptr(unsafe.Pointer(&before)), uintptr(unsafe.Pointer(&after)))
+			}
+		}
+		ev.el.release()
+	}
 	for _, e := range retired {
 		e.disconnect()
 	}
-	if focusChanged && focusEl != nil && notify {
-		procUiaRaiseAutomationEvent.Call(focusEl.ptr(ifaceSimple), uiaFocusChangedEvent)
-		// Clients that follow the focus through WinEvents, as those of
-		// System.Windows.Automation, then ask the window for it.
-		procNotifyWinEvent.Call(eventObjectFocus, hwnd, uintptr(objidClient&0xffffffff), 0)
+	if focusEl != nil {
+		if !focusEl.dead.Load() {
+			procUiaRaiseAutomationEvent.Call(focusEl.ptr(ifaceSimple), uiaFocusChangedEvent)
+			// Clients that follow the focus through WinEvents, as those of
+			// System.Windows.Automation, then ask the window for it.
+			procNotifyWinEvent.Call(eventObjectFocus, hwnd, uintptr(objidClient&0xffffffff), 0)
+		}
+		focusEl.release()
 	}
-	if announcerEl != nil && notify && announceCount > 0 {
-		procUiaRaiseAutomationEvent.Call(announcerEl.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+	if announcerEl != nil {
+		if !announcerEl.dead.Load() {
+			procUiaRaiseAutomationEvent.Call(announcerEl.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+		}
+		announcerEl.release()
 	}
-	if alerterEl != nil && notify && alertCount > 0 {
-		procUiaRaiseAutomationEvent.Call(alerterEl.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+	if alerterEl != nil {
+		if !alerterEl.dead.Load() {
+			procUiaRaiseAutomationEvent.Call(alerterEl.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+		}
+		alerterEl.release()
 	}
 }
 
-// notifyChanges tells UI Automation's clients how an element changed since
-// the last tree.
-func (e *uiaElement) notifyChanges(prev driver.AccessNode) {
+// collectChangesLocked snapshots UIA property and automation events for an
+// element while uiaMu is held, AddRef'ing e for each queued event.
+func (e *uiaElement) collectChangesLocked(prev driver.AccessNode, out *[]uiaChangeEvent) {
 	n := e.n
 	changed := func(property int, before, after variant) {
-		procUiaRaiseAutomationPropertyChangedEvent.Call(e.ptr(ifaceSimple), uintptr(property),
-			uintptr(unsafe.Pointer(&before)), uintptr(unsafe.Pointer(&after)))
+		e.addRef()
+		*out = append(*out, uiaChangeEvent{el: e, prop: property, beforeVar: before, afterVar: after})
 	}
 	str := func(property int, before, after string) {
-		b, a := variant{VT: vtBSTR, Val: uint64(bstr(before))}, variant{VT: vtBSTR, Val: uint64(bstr(after))}
-		changed(property, b, a)
-		procVariantClear.Call(uintptr(unsafe.Pointer(&b)))
-		procVariantClear.Call(uintptr(unsafe.Pointer(&a)))
+		e.addRef()
+		*out = append(*out, uiaChangeEvent{el: e, prop: property, isStr: true, beforeStr: before, afterStr: after})
+	}
+	auto := func(event uintptr) {
+		e.addRef()
+		*out = append(*out, uiaChangeEvent{el: e, autoEvent: event})
 	}
 	if prev.Label != n.Label {
 		str(uiaNameProperty, prev.Label, n.Label)
@@ -910,7 +992,7 @@ func (e *uiaElement) notifyChanges(prev driver.AccessNode) {
 				}
 			}
 			if after || event != uiaElementSelectedEvent {
-				procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), event)
+				auto(event)
 			}
 		}
 	case e.supports(ifaceRangeValue):
@@ -924,10 +1006,10 @@ func (e *uiaElement) notifyChanges(prev driver.AccessNode) {
 	}
 	if e.supports(ifaceText) {
 		if prev.Value != n.Value || !slices.Equal(prev.TextRuns, n.TextRuns) {
-			procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaTextChangedEvent)
+			auto(uiaTextChangedEvent)
 		}
 		if prev.SelStart != n.SelStart || prev.SelEnd != n.SelEnd {
-			procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaTextSelectionChangedEvent)
+			auto(uiaTextSelectionChangedEvent)
 		}
 	}
 	if !sameAriaProperties(prev, n) {
@@ -988,7 +1070,7 @@ func (e *uiaElement) runtimeID() []int32 {
 // only unavailable does (aria-disabled), as Chromium's.
 func (e *uiaElement) prepareActLocked(action driver.AccessActionKind, text string) (uintptr, driver.SurfaceEvent, *surface) {
 	switch {
-	case e.dead:
+	case e.dead.Load():
 		return uiaElementNotAvailable, driver.SurfaceEvent{}, nil
 	case e.n.States&driver.AccessDisabled != 0 && (action != driver.AccessFocus || e.n.Actions&driver.ActionFocus == 0):
 		return uiaElementNotEnabled, driver.SurfaceEvent{}, nil
@@ -1089,6 +1171,7 @@ func initUIA() {
 		cb(func(this, pattern, p uintptr) uintptr { // GetPatternProvider
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			out(p, nil, 0)
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1096,7 +1179,7 @@ func initUIA() {
 			if i, ok := uiaPatterns[pattern]; ok && e.supports(i) {
 				return out(p, e, i)
 			}
-			return out(p, nil, 0)
+			return sOK
 		}),
 		cb(func(this, property, p uintptr) uintptr { // GetPropertyValue
 			uiaMu.Lock()
@@ -1113,7 +1196,7 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_HostRawElementProvider
 			uiaMu.Lock()
 			e := uiaOf(this)
-			ok := e.root && !e.dead && e.tree != nil && e.tree.s != nil
+			ok := e.root && !e.dead.Load() && e.tree != nil && e.tree.s != nil
 			var hwnd uintptr
 			if ok {
 				hwnd = e.tree.s.hwnd
@@ -1131,6 +1214,7 @@ func initUIA() {
 		cb(func(this, direction, p uintptr) uintptr { // Navigate
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			out(p, nil, 0)
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1248,6 +1332,7 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_FragmentRoot
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			out(p, nil, 0)
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1266,6 +1351,7 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // GetFocus
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			out(p, nil, 0)
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1296,6 +1382,7 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_ToggleState
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*int32)(native(p)) = 0
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1347,6 +1434,7 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_SelectionContainer
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			out(p, nil, 0)
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1518,6 +1606,7 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_ExpandCollapseState
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*int32)(native(p)) = 0
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -1530,7 +1619,7 @@ func initUIA() {
 
 func (e *uiaElement) prepareRangeValueLocked(v float64) (uintptr, driver.SurfaceEvent, *surface) {
 	switch {
-	case e.dead:
+	case e.dead.Load():
 		return uiaElementNotAvailable, driver.SurfaceEvent{}, nil
 	case e.n.States&(driver.AccessReadOnly|driver.AccessDisabled) != 0 || math.IsNaN(v) || math.IsInf(v, 0):
 		return uiaInvalidOperation, driver.SurfaceEvent{}, nil

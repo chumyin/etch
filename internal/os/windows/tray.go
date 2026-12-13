@@ -134,13 +134,18 @@ func (t *tray) data(flags uint32) notifyIconData {
 // once it is, or from a process below medium integrity, whose icons it
 // never takes. An icon refused stays unadded, which the next add retries,
 // and the log says so once.
+var shellNotifyIcon = func(msg uintptr, d *notifyIconData) (uintptr, error) {
+	r, _, err := procShellNotifyIconW.Call(msg, uintptr(unsafe.Pointer(d)))
+	return r, err
+}
+
 func (t *tray) add() {
 	d := t.data(0)
-	r, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&d)))
+	r, err := shellNotifyIcon(nimAdd, &d)
 	if r == 0 {
 		// A busy explorer may answer too late, failing with ERROR_TIMEOUT
 		// an add it made: an icon it has takes a modification.
-		r, _, _ = procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&d)))
+		r, _ = shellNotifyIcon(nimModify, &d)
 	}
 	t.added = r != 0
 	if !t.added && !t.refused {

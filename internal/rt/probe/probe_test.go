@@ -368,12 +368,14 @@ func TestProbeJankGCAttribution(t *testing.T) {
 		t.Fatalf("expected 2 jank frames, got %d", len(janks))
 	}
 	last := janks[len(janks)-1]
-	if last.GCCycles == 0 || last.GCPauseNS == 0 {
+	// On Windows, coarse timer granularity can round a fast STW pause to 0ns
+	// even though runtime.GC() completed a cycle (GCCycles >= 1).
+	if last.GCCycles == 0 || (runtime.GOOS != "windows" && last.GCPauseNS == 0) {
 		t.Fatalf("expected GC attribution on jank frame after runtime.GC(), got cycles=%d pause=%d", last.GCCycles, last.GCPauseNS)
 	}
 	var m MemSample
 	FillGoMemStats(&m)
-	if !m.HasGoMemStats || m.HeapSys == 0 || m.LastPauseNS == 0 {
+	if !m.HasGoMemStats || m.HeapSys == 0 || (runtime.GOOS != "windows" && m.LastPauseNS == 0) {
 		t.Fatalf("expected HeapSys & LastPauseNS in FillGoMemStats, got %+v", m)
 	}
 }

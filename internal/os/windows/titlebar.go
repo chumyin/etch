@@ -92,7 +92,19 @@ type captionBar struct {
 	snapPressed bool
 	// comp shows the buttons in a window without a redirection bitmap,
 	// where UpdateLayeredWindow cannot (compositor.go); nil otherwise.
-	comp *compositor
+	comp    *compositor
+	painted captionPaintKey
+}
+
+type captionPaintKey struct {
+	width, height int32
+	dpi           int
+	dark, active  bool
+	maximized     bool
+	hot, pressed  int
+	shownMask     uint8
+	enabledMask   uint8
+	valid         bool
 }
 
 func newCaptionBar(w *window) *captionBar {
@@ -267,11 +279,28 @@ func (c *captionBar) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, b
 	}
 	switch m {
 	case wmNCHitTest:
+		if !w.fullScreen && !w.isZoomed() && w.hasStyle(wsThickFrame) {
+			pt := point{getXParam(lp), getYParam(lp)}
+			procScreenToClient.Call(w.hwnd, uintptr(unsafe.Pointer(&pt)))
+			dpi := dpiOf(w.hwnd)
+			if pt.Y >= 0 && pt.Y < resizeBorder(dpi) {
+				var client rect
+				procGetClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&client)))
+				if pt.X >= client.Right-toPx(resizeCornerSize, dpi) {
+					return htTopRight, true
+				}
+				return htTop, true
+			}
+		}
 		if i := c.indexAt(lp); i >= 0 && w.buttonEnabled(c.shown[i]) {
 			return c.shown[i].hitTest(), true
 		}
 		return htClient, true
 	case wmNCMouseMove:
+		if wp == htTop || wp == htTopRight {
+			c.setHot(-1)
+			return 0, false
+		}
 		c.setHot(c.indexAt(lp))
 		if !c.tracking {
 			tme := trackMouseEvent{Flags: tmeLeave | tmeNonClient, Track: hwnd}
@@ -288,6 +317,10 @@ func (c *captionBar) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, b
 		c.paint()
 		return 0, true
 	case wmNCLButtonDown, wmNCLButtonDblClk:
+		if wp == htTop || wp == htTopRight {
+			r, _, _ := procSendMessageW.Call(w.hwnd, uintptr(m), wp, lp)
+			return r, true
+		}
 		// Not DefWindowProc: it would run the system's buttons on this
 		// child window.
 		if i := c.indexAt(lp); i >= 0 && w.buttonEnabled(c.shown[i]) {
@@ -370,6 +403,32 @@ func (c *captionBar) paint() {
 	bw, height := toPx(captionButtonWidth, dpi), toPx(w.titleBarHeight(), dpi)
 	width := bw * int32(len(c.shown))
 	if width <= 0 || height <= 0 {
+		c.painted = captionPaintKey{}
+		return
+	}
+	maximized := w.IsMaximized()
+	dark := w.buttonsDark()
+	var shownMask, enabledMask uint8
+	for i, b := range c.shown {
+		shownMask |= 1 << uint(b)
+		if w.buttonEnabled(b) {
+			enabledMask |= 1 << uint(i)
+		}
+	}
+	key := captionPaintKey{
+		width:       width,
+		height:      height,
+		dpi:         dpi,
+		dark:        dark,
+		active:      c.active,
+		maximized:   maximized,
+		hot:         c.hot,
+		pressed:     c.pressed,
+		shownMask:   shownMask,
+		enabledMask: enabledMask,
+		valid:       true,
+	}
+	if c.painted == key && (c.comp == nil || len(c.comp.last) > 0) {
 		return
 	}
 	screen, _, _ := procGetDC.Call(0)
@@ -398,7 +457,6 @@ func (c *captionBar) paint() {
 	old, _, _ := procSelectObject.Call(mask.dc, face.font)
 	procSetBkMode.Call(mask.dc, 1) // TRANSPARENT
 	procSetTextColor.Call(mask.dc, 0xFFFFFF)
-	maximized := w.IsMaximized()
 	for i, b := range c.shown {
 		g := b.glyph(maximized)
 		r := rect{int32(i) * bw, 0, int32(i+1) * bw, height}
@@ -407,7 +465,6 @@ func (c *captionBar) paint() {
 	procSelectObject.Call(mask.dc, old)
 	procGdiFlush.Call()
 
-	dark := w.buttonsDark()
 	for i, b := range c.shown {
 		back, fore := c.colors(i, b, dark, face.fluent)
 		for y := int32(0); y < height; y++ {
@@ -417,6 +474,7 @@ func (c *captionBar) paint() {
 			}
 		}
 	}
+	c.painted = key
 	if c.comp != nil {
 		c.comp.show(px, width, height)
 		return

@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"log"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -76,10 +77,17 @@ func TestWhiten(t *testing.T) {
 	}
 }
 
-// TestTrayRefused adds an icon the notification area refuses, of no
-// window: it stays unadded, which the next add retries, and the log says
-// so once, rather than every time.
+// TestTrayRefused adds an icon the notification area refuses: it stays
+// unadded, which the next add retries, and the log says so once, rather
+// than every time.
 func TestTrayRefused(t *testing.T) {
+	orig := shellNotifyIcon
+	t.Cleanup(func() { shellNotifyIcon = orig })
+	calls := 0
+	shellNotifyIcon = func(msg uintptr, d *notifyIconData) (uintptr, error) {
+		calls++
+		return 0, syscall.Errno(1460) // ERROR_TIMEOUT
+	}
 	var out bytes.Buffer
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&out)
@@ -90,6 +98,9 @@ func TestTrayRefused(t *testing.T) {
 	tr.add()
 	if tr.added {
 		t.Fatal("an icon the notification area refused is added")
+	}
+	if calls != 4 {
+		t.Errorf("expected 4 Shell_NotifyIconW attempts (add+modify twice), got %d", calls)
 	}
 	if n := strings.Count(out.String(), "did not take the tray icon"); n != 1 {
 		t.Errorf("the log says %d times that the icon was refused: %q", n, out.String())

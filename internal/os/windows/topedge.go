@@ -54,7 +54,7 @@ func (w *window) layoutTopEdge() {
 		width -= toPx(captionButtonWidth, dpi) * int32(len(w.shownButtons()))
 	}
 	show := uintptr(swpShowWindow)
-	if w.fullScreen || w.IsMaximized() || !w.hasStyle(wsThickFrame) {
+	if w.fullScreen || w.isZoomed() || !w.hasStyle(wsThickFrame) {
 		show = swpHideWindow
 	}
 	// HWND_TOP (0): above the webview's window and the surface's.

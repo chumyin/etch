@@ -36,68 +36,100 @@ var (
 	procGetMessageTime        = user32.NewProc("GetMessageTime")
 	procGetSystemMetrics      = user32.NewProc("GetSystemMetrics")
 	procSetDIBitsToDevice     = gdi32.NewProc("SetDIBitsToDevice")
-	procImmGetContext         = imm32.NewProc("ImmGetContext")
-	procImmReleaseContext     = imm32.NewProc("ImmReleaseContext")
-	procImmGetCompositionStrW = imm32.NewProc("ImmGetCompositionStringW")
-	procImmSetCompositionWnd  = imm32.NewProc("ImmSetCompositionWindow")
-	procImmSetCandidateWindow = imm32.NewProc("ImmSetCandidateWindow")
-	procImmAssociateContextEx = imm32.NewProc("ImmAssociateContextEx")
-	procImmNotifyIME          = imm32.NewProc("ImmNotifyIME")
-	surfaceClassRegistered    bool
-	surfaceCursors            = map[driver.Cursor]uintptr{}
-	surfaceWheelLines         = 0
-	surfaceWheelLinesQueried  = false
+	procImmGetContext                = imm32.NewProc("ImmGetContext")
+	procImmReleaseContext            = imm32.NewProc("ImmReleaseContext")
+	procImmGetCompositionStrW        = imm32.NewProc("ImmGetCompositionStringW")
+	procImmSetCompositionWnd         = imm32.NewProc("ImmSetCompositionWindow")
+	procImmSetCompositionFontW       = imm32.NewProc("ImmSetCompositionFontW")
+	procImmSetCandidateWindow        = imm32.NewProc("ImmSetCandidateWindow")
+	procImmAssociateContextEx        = imm32.NewProc("ImmAssociateContextEx")
+	procImmNotifyIME                 = imm32.NewProc("ImmNotifyIME")
+	procGetCurrentInputMessageSource = user32.NewProc("GetCurrentInputMessageSource")
+	procGetKeyboardLayout            = user32.NewProc("GetKeyboardLayout")
+	procVkKeyScanExW                 = user32.NewProc("VkKeyScanExW")
+	procMapVirtualKeyW               = user32.NewProc("MapVirtualKeyW")
+	procToUnicode                    = user32.NewProc("ToUnicode")
+	surfaceClassRegistered           bool
+	surfaceCursors                   = map[driver.Cursor]uintptr{}
+	surfaceWheelLines                = 0
+	surfaceWheelLinesPage            = false
+	surfaceWheelLinesQueried         = false
+	surfaceWheelChars                = 0
+	surfaceWheelCharsPage            = false
+	surfaceWheelCharsQueried         = false
+	altGrLayoutsMu                   sync.Mutex
+	altGrLayouts                     = map[uintptr]bool{}
 )
 
 const (
-	wmPaint              = 0x000F
-	wmKillFocus          = 0x0008
-	wmSetCursor          = 0x0020
-	wmGetDlgCode         = 0x0087
-	wmKeyDown            = 0x0100
-	wmKeyUp              = 0x0101
-	wmChar               = 0x0102
-	wmSysKeyDown         = 0x0104
-	wmSysKeyUp           = 0x0105
-	wmSysChar            = 0x0106
-	wmImeStartComp       = 0x010D
-	wmImeEndComp         = 0x010E
-	wmImeComposition     = 0x010F
-	wmMouseMove          = 0x0200
-	wmLButtonDown        = 0x0201
-	wmLButtonDblClk      = 0x0203
-	wmRButtonDown        = 0x0204
-	wmRButtonDblClk      = 0x0206
-	wmMButtonDown        = 0x0207
-	wmMButtonUp          = 0x0208
-	wmMButtonDblClk      = 0x0209
-	wmMouseWheel         = 0x020A
-	wmMouseHWheel        = 0x020E
-	wmXButtonDown        = 0x020B
-	wmXButtonUp          = 0x020C
-	wmXButtonDblClk      = 0x020D
-	wmAppCommand         = 0x0319
-	wmCaptureChanged     = 0x0215
-	wmImeSetContext      = 0x0281
-	wmImeChar            = 0x0286
-	wmGetObject          = 0x003D
-	dlgcWantAllKeys      = 0x0004
-	dlgcWantChars        = 0x0080
-	iscShowUICompWindow  = 0x80000000
-	gcsCompStr           = 0x0008
-	gcsCursorPos         = 0x0080
-	gcsResultStr         = 0x0800
-	cfsPoint             = 0x0002
-	cfsExclude           = 0x0080
-	iaceDefault          = 0x0010
-	niCompositionStr     = 0x0015
-	cpsComplete          = 0x0001
-	cpsCancel            = 0x0004
-	rdwInvalidate        = 0x0001
-	rdwUpdateNow         = 0x0100
-	spiGetWheelScrollLns = 0x0068
-	tmeLeaveFlag         = 0x0002
+	wmPaint                = 0x000F
+	wmKillFocus            = 0x0008
+	wmSetCursor            = 0x0020
+	wmGetDlgCode           = 0x0087
+	wmKeyDown              = 0x0100
+	wmKeyUp                = 0x0101
+	wmChar                 = 0x0102
+	wmDeadChar             = 0x0103
+	wmSysKeyDown           = 0x0104
+	wmSysKeyUp             = 0x0105
+	wmSysChar              = 0x0106
+	wmSysDeadChar          = 0x0107
+	wmImeStartComp         = 0x010D
+	wmImeEndComp           = 0x010E
+	wmImeComposition       = 0x010F
+	wmMouseMove            = 0x0200
+	wmLButtonDown          = 0x0201
+	wmLButtonDblClk        = 0x0203
+	wmRButtonDown          = 0x0204
+	wmRButtonDblClk        = 0x0206
+	wmMButtonDown          = 0x0207
+	wmMButtonUp            = 0x0208
+	wmMButtonDblClk        = 0x0209
+	wmMouseWheel           = 0x020A
+	wmMouseHWheel          = 0x020E
+	wmXButtonDown          = 0x020B
+	wmXButtonUp            = 0x020C
+	wmXButtonDblClk        = 0x020D
+	wmAppCommand           = 0x0319
+	wmCaptureChanged       = 0x0215
+	wmImeSetContext        = 0x0281
+	wmImeChar              = 0x0286
+	wmGetObject            = 0x003D
+	dlgcWantAllKeys        = 0x0004
+	dlgcWantChars          = 0x0080
+	iscShowUICompWindow    = 0x80000000
+	gcsCompStr             = 0x0008
+	gcsCompAttr            = 0x0010
+	gcsCursorPos           = 0x0080
+	gcsResultStr           = 0x0800
+	attrTargetConverted    = 0x01
+	attrTargetNotConverted = 0x03
+	cfsPoint               = 0x0002
+	cfsForcePosition       = 0x0020
+	cfsExclude             = 0x0080
+	iaceDefault            = 0x0010
+	niCompositionStr       = 0x0015
+	cpsComplete            = 0x0001
+	cpsCancel              = 0x0004
+	rdwInvalidate          = 0x0001
+	rdwUpdateNow           = 0x0100
+	spiGetWheelScrollLns   = 0x0068
+	spiGetWheelScrollChars = 0x006C
+	wheelPageScroll        = 0xFFFFFFFF
+	tmeLeaveFlag           = 0x0002
+	vkLControl             = 0xA2
+	vkRControl             = 0xA3
+	vkLMenu                = 0xA4
+	vkRMenu                = 0xA5
+	mapvkVKToChar          = 2
+	imdtMouse              = 0x00000002
+	imdtTouchpad           = 0x00000010
 )
+
+type inputMessageSource struct {
+	DeviceType uint32
+	OriginID   uint32
+}
 
 type paintStruct struct {
 	HDC       uintptr
@@ -166,6 +198,10 @@ type surface struct {
 	// menuRan tells that the key down ran a menu item (menuShortcut): its
 	// character goes nowhere.
 	menuRan bool
+	// altGr tracks a Windows AltGr chord (synthetic VK_LCONTROL paired with VK_RMENU).
+	altGr bool
+	// deadKey tracks an active dead-key preedit started by WM_DEADCHAR/WM_SYSDEADCHAR.
+	deadKey bool
 	// held are the keys the content got pressed and not yet released,
 	// whose releases a menu's loop or an input method may take (liftKeys).
 	held           driver.HeldKeys
@@ -200,8 +236,8 @@ type surface struct {
 	lastW            int
 	lastH            int
 	// cachedDPI caches GetDpiForWindow across input events; 0 falls back
-	// to dpiOf(s.w.hwnd).
-	cachedDPI int
+	// to dpiOf(s.w.hwnd). Atomic because UIA COM callbacks read it off-thread.
+	cachedDPI atomic.Int32
 	// cachedRefresh caches the monitor refresh rate in Hz so RefreshRate()
 	// avoids calling EnumDisplaySettingsW on every frame. Invalidated when
 	// the monitor handle, DPI, or display configuration changes.
@@ -252,7 +288,8 @@ func registerSurfaceClass() {
 
 func newSurface(w *window) *surface {
 	registerSurfaceClass()
-	s := &surface{w: w, cachedDPI: dpiOf(w.hwnd)}
+	s := &surface{w: w}
+	s.cachedDPI.Store(int32(dpiOf(w.hwnd)))
 	s.hwnd = createWindow(0, surfaceClass, "", wsChild|wsVisible|wsClipSiblings, 0, 0, 0, 0, w.hwnd)
 	if s.hwnd == 0 {
 		return nil
@@ -275,8 +312,8 @@ func (s *surface) fit() {
 }
 
 func (s *surface) dpi() int {
-	if s.cachedDPI > 0 {
-		return s.cachedDPI
+	if dpi := int(s.cachedDPI.Load()); dpi > 0 {
+		return dpi
 	}
 	if s.w == nil || s.w.hwnd == 0 {
 		return 96
@@ -900,12 +937,17 @@ func (s *surface) placeIME() {
 	}
 	defer procImmReleaseContext.Call(s.hwnd, himc)
 	dpi := s.dpi()
-	x, y := toPx(int(s.caret.X), dpi), toPx(int(s.caret.Y), dpi)
-	h := toPx(int(s.caret.H+0.5), dpi)
-	cf := compositionForm{Style: cfsPoint, Pos: point{x, y}}
+	scale := float64(dpi) / 96.0
+	x := int32(math.Round(s.caret.X * scale))
+	y := int32(math.Round(s.caret.Y * scale))
+	w := max(int32(math.Round(s.caret.W*scale)), 1)
+	h := max(int32(math.Round(s.caret.H*scale)), 1)
+	cf := compositionForm{Style: cfsForcePosition, Pos: point{x, y}}
 	procImmSetCompositionWnd.Call(himc, uintptr(unsafe.Pointer(&cf)))
-	cand := candidateForm{Style: cfsExclude, Pos: point{x, y + h}, Area: rect{x, y, x + 1, y + h}}
+	cand := candidateForm{Style: cfsExclude, Pos: point{x, y + h}, Area: rect{x, y, x + w, y + h}}
 	procImmSetCandidateWindow.Call(himc, uintptr(unsafe.Pointer(&cand)))
+	lf := logFont{Height: -h}
+	procImmSetCompositionFontW.Call(himc, uintptr(unsafe.Pointer(&lf)))
 	s.imePlaced, s.imeCaret, s.imeDPI = true, s.caret, dpi
 }
 
@@ -932,7 +974,7 @@ func (s *surface) send(ev driver.SurfaceEvent) driver.EventOutcome {
 func (s *surface) liftKeys() { s.held.LiftAll(s.refreshMods(), s.send) }
 
 func (s *surface) refreshMods() driver.Modifiers {
-	s.cachedMods = mods()
+	s.cachedMods = modsFor(s.altGr)
 	s.cachedModsInit = true
 	return s.cachedMods
 }
@@ -965,7 +1007,48 @@ func modifierKey(vk uintptr) bool {
 	return false
 }
 
+// layoutHasAltGr reports whether the active keyboard layout defines AltGr
+// (Ctrl+Alt) character mappings, cached per HKL.
+func layoutHasAltGr() bool {
+	hkl, _, _ := procGetKeyboardLayout.Call(0)
+	if hkl == 0 {
+		return false
+	}
+	altGrLayoutsMu.Lock()
+	has, ok := altGrLayouts[hkl]
+	altGrLayoutsMu.Unlock()
+	if ok {
+		return has
+	}
+	const probe = "@€[]{}|\\~^`µ²³£¤§¡¿áéíóúñäöüßłćęńśźż"
+	for _, r := range probe {
+		res, _, _ := procVkKeyScanExW.Call(uintptr(r), hkl)
+		if int16(res) != -1 && (res>>8)&6 == 6 {
+			has = true
+			break
+		}
+	}
+	altGrLayoutsMu.Lock()
+	altGrLayouts[hkl] = has
+	altGrLayoutsMu.Unlock()
+	return has
+}
+
+// isAltGrDown reports whether the current Ctrl+Alt state is an international
+// AltGr chord rather than an explicit Ctrl+Alt shortcut.
+func isAltGrDown(surfaceAltGr bool) bool {
+	down := func(vk uintptr) bool {
+		r, _, _ := procGetKeyState.Call(vk)
+		return int16(r) < 0
+	}
+	return down(vkRMenu) && down(vkLControl) && !down(vkRControl) && !down(vkLMenu) && (surfaceAltGr || layoutHasAltGr())
+}
+
 func mods() driver.Modifiers {
+	return modsFor(false)
+}
+
+func modsFor(surfaceAltGr bool) driver.Modifiers {
 	var m driver.Modifiers
 	down := func(vk uintptr) bool {
 		r, _, _ := procGetKeyState.Call(vk)
@@ -974,16 +1057,26 @@ func mods() driver.Modifiers {
 	if down(vkShift) {
 		m |= driver.ModShift
 	}
-	if down(vkControl) {
-		m |= driver.ModCtrl
-	}
-	if down(vkMenu) {
-		m |= driver.ModAlt
+	if !isAltGrDown(surfaceAltGr) {
+		if down(vkControl) {
+			m |= driver.ModCtrl
+		}
+		if down(vkMenu) {
+			m |= driver.ModAlt
+		}
 	}
 	if down(vkLWin) || down(vkRWin) {
 		m |= driver.ModSuper
 	}
 	return m
+}
+
+// clearDeadKeyState flushes a pending Windows dead-key state from the kernel
+// keyboard buffer when the dead key's keydown was consumed as a shortcut.
+func clearDeadKeyState() {
+	var state [256]byte
+	var buf [4]uint16
+	procToUnicode.Call(0x20, 0, uintptr(unsafe.Pointer(&state[0])), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
 }
 
 // systemMetric is GetSystemMetrics' metric for the DPI of the window hwnd.
@@ -1123,8 +1216,8 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, false
 	case wmSize:
 		if s.w != nil && s.w.hwnd != 0 {
-			if dpi := dpiOf(s.w.hwnd); dpi > 0 && dpi != s.cachedDPI {
-				s.cachedDPI = dpi
+			if dpi := dpiOf(s.w.hwnd); dpi > 0 && dpi != int(s.cachedDPI.Load()) {
+				s.cachedDPI.Store(int32(dpi))
 				s.cachedRefresh = 0
 				s.cachedRefreshValid = false
 			}
@@ -1208,10 +1301,21 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			return 0, true
 		}
 		s.buttons &^= 1 << button
+		releasedCapture := false
 		if s.buttons == 0 {
 			procReleaseCapture.Call()
+			releasedCapture = true
 		}
 		s.pointer(driver.PointerUp, lp, button, s.currentModsWithMK(wp))
+		if releasedCapture && s.tracking {
+			var cr rect
+			procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr)))
+			x, y := int32(int16(loword(lp))), int32(int16(hiword(lp)))
+			if x < cr.Left || y < cr.Top || x >= cr.Right || y >= cr.Bottom {
+				s.tracking = false
+				s.send(driver.SurfaceEvent{Kind: driver.PointerLeave})
+			}
+		}
 		if m == wmRButtonUp {
 			return 0, false // WM_CONTEXTMENU
 		}
@@ -1260,20 +1364,53 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmMouseWheel, wmMouseHWheel:
 		pt := point{int32(int16(loword(lp))), int32(int16(hiword(lp)))}
 		procScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
-		delta := float64(int16(hiword(wp)))
-		precise := int(delta)%120 != 0
+		rawDelta := int(int16(hiword(wp)))
+		delta := float64(rawDelta)
+		var src inputMessageSource
+		fromTouchpad, fromMouse := false, false
+		if has(procGetCurrentInputMessageSource) {
+			if ok, _, _ := procGetCurrentInputMessageSource.Call(uintptr(unsafe.Pointer(&src))); ok != 0 {
+				fromTouchpad = src.DeviceType == imdtTouchpad
+				fromMouse = src.DeviceType == imdtMouse
+			}
+		}
+		// Keep precise sticky while s.scrolling is active so a fast touchpad
+		// tick that happens to land on ±120 stays in the same smooth gesture.
+		precise := fromTouchpad || s.scrolling || rawDelta%120 != 0
 		modifiers := s.currentModsWithMK(wp)
-		if m == wmMouseWheel && int16(hiword(wp))%120 != 0 && loword(wp)&0x0008 != 0 { // MK_CONTROL
+		if m == wmMouseWheel && loword(wp)&0x0008 != 0 && (fromTouchpad || (!fromMouse && (s.scrolling || rawDelta%120 != 0))) { // MK_CONTROL
 			// A touchpad's pinch, which Windows sends as scrolling with
 			// Ctrl held, as it does Ctrl and two fingers: three notches'
-			// worth zoom twice as large.
+			// worth zoom twice as large. High-res mouse Ctrl+Scroll is not
+			// misclassified as touchpad pinch when InputMessageSource reports Mouse.
 			s.send(driver.SurfaceEvent{Kind: driver.PointerZoom, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Scale: math.Exp(delta / 120 * math.Ln2 / 3), Mods: modifiers})
 			return 0, true
 		}
-		// A line of the system's "lines to scroll" is 33 DIPs, as
-		// browsers scroll about 100 pixels a notch at the default 3;
-		// the terminal plugin scrolls a row a line (wheelRows).
-		dist := delta / 120 * float64(wheelLines()) * 33
+		var dist float64
+		if m == wmMouseWheel {
+			lines, pageScroll := wheelLines()
+			if pageScroll {
+				var cr rect
+				procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr)))
+				pageDIP := max(s.toDIP(cr.Bottom-cr.Top)*0.9, 99)
+				dist = delta / 120 * pageDIP
+			} else {
+				// A line of the system's "lines to scroll" is 33 DIPs, as
+				// browsers scroll about 100 pixels a notch at the default 3;
+				// the terminal plugin scrolls a row a line (wheelRows).
+				dist = delta / 120 * float64(lines) * 33
+			}
+		} else {
+			chars, pageScroll := wheelChars()
+			if pageScroll {
+				var cr rect
+				procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr)))
+				pageDIP := max(s.toDIP(cr.Right-cr.Left)*0.9, 99)
+				dist = delta / 120 * pageDIP
+			} else {
+				dist = delta / 120 * float64(chars) * 33
+			}
+		}
 		ev := driver.SurfaceEvent{
 			Kind:    driver.PointerScroll,
 			X:       s.toDIP(pt.X),
@@ -1305,11 +1442,31 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	case wmKillFocus:
 		s.cancelScroll(hwnd)
+		s.high = 0
+		s.reconvert = nil
+		s.deadKey = false
+		s.altGr = false
+		s.keyTaken, s.keyHandled, s.menuRan = false, false, false
 		s.refreshMods()
 		s.send(driver.SurfaceEvent{Kind: driver.SurfaceBlur})
 		return 0, true
 	case wmKeyDown, wmSysKeyDown:
-		s.clientComposition.Reset()
+		// Detect Windows AltGr: synthetic VK_LCONTROL immediately followed by
+		// VK_RMENU with the identical message timestamp.
+		if wp == vkControl && lp&(1<<24) == 0 {
+			var next msg
+			if r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&next)), hwnd, wmKeyDown, wmSysKeyUp, pmNoRemove); r != 0 {
+				msgTime, _, _ := procGetMessageTime.Call()
+				if (next.Message == wmKeyDown || next.Message == wmSysKeyDown) &&
+					next.WParam == vkMenu && next.LParam&(1<<24) != 0 && next.Time == uint32(msgTime) {
+					s.altGr = true
+					return 0, true
+				}
+			}
+		}
+		if wp != vkProcessKey {
+			s.clientComposition.Reset()
+		}
 		s.keyTaken, s.keyHandled, s.menuRan = false, false, false
 		modifiers := s.refreshMods()
 		if modifierKey(wp) {
@@ -1335,6 +1492,24 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// the content took it as a key of its own.
 		return 0, m == wmKeyDown || rawTaken
 	case wmKeyUp, wmSysKeyUp:
+		if s.altGr {
+			if wp == vkControl && lp&(1<<24) == 0 {
+				var next msg
+				if r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&next)), hwnd, wmKeyDown, wmSysKeyUp, pmNoRemove); r != 0 {
+					msgTime, _, _ := procGetMessageTime.Call()
+					if (next.Message == wmKeyUp || next.Message == wmSysKeyUp) &&
+						next.WParam == vkMenu && next.LParam&(1<<24) != 0 && next.Time == uint32(msgTime) {
+						return 0, true
+					}
+				}
+				s.altGr = false
+			} else if wp == vkMenu && lp&(1<<24) != 0 {
+				s.altGr = false
+			}
+		}
+		// Clear keyHandled/menuRan on keyup so Alt+Numpad (which posts WM_CHAR
+		// on WM_SYSKEYUP) and subsequent posted WM_CHARs are never suppressed.
+		s.keyTaken, s.keyHandled, s.menuRan = false, false, false
 		modifiers := s.refreshMods()
 		if modifierKey(wp) {
 			s.send(driver.SurfaceEvent{Kind: driver.ModifiersChanged, Mods: modifiers})
@@ -1352,11 +1527,27 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			rawTaken = s.rawKey(driver.RawKeyReleased, wp, lp, physical, modifiers)
 		}
 		return 0, m == wmKeyUp || rawTaken
-	case wmSysChar:
-		if s.menuRan {
+	case wmDeadChar, wmSysDeadChar:
+		if s.menuRan || s.keyHandled {
+			// Clear kernel dead-key state so a consumed shortcut does not
+			// compose with the next typed character.
+			clearDeadKeyState()
+			s.menuRan, s.keyHandled = false, false
 			return 0, true
 		}
-		if s.keyTaken {
+		c := uint16(wp)
+		if c >= 0x20 && c != 0x7F {
+			s.deadKey = true
+			s.composed(driver.SurfaceEvent{Kind: driver.TextComposition, Text: string(rune(c)), Caret: 1})
+		}
+		return 0, true
+	case wmSysChar:
+		menuRan, keyTaken := s.menuRan, s.keyTaken
+		s.menuRan, s.keyTaken = false, false
+		if menuRan {
+			return 0, true
+		}
+		if keyTaken {
 			// The content took Alt and the key, as a terminal does.
 			return 0, true
 		}
@@ -1368,6 +1559,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 	case wmChar:
 		if s.menuRan || s.keyHandled {
+			s.menuRan, s.keyHandled = false, false
 			return 0, true
 		}
 		c := uint16(wp)
@@ -1378,14 +1570,17 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		case utf16.IsSurrogate(rune(c)):
 			r := utf16.DecodeRune(rune(s.high), rune(c))
 			s.high = 0
-			s.send(driver.SurfaceEvent{Kind: driver.TextInput, Text: string(r)})
+			s.commitChar(string(r))
 			return 0, true
 		case c < 0x20 || c == 0x7F:
 			s.high = 0
+			if s.deadKey {
+				s.clearDeadKeyPreedit()
+			}
 			return 0, true // control characters come as keys
 		}
 		s.high = 0
-		s.send(driver.SurfaceEvent{Kind: driver.TextInput, Text: string(rune(c))})
+		s.commitChar(string(rune(c)))
 		return 0, true
 	case wmImeSetContext:
 		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(m), wp, lp&^iscShowUICompWindow)
@@ -1406,12 +1601,19 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		if lp&gcsCompStr != 0 {
 			text := imeString(himc, gcsCompStr)
 			pos, _, _ := procImmGetCompositionStrW.Call(himc, gcsCursorPos, 0, 0)
+			units := utf16.Encode([]rune(text))
 			caret := 0
 			if p := int32(pos); p > 0 {
-				units := utf16.Encode([]rune(text))
 				caret = len(utf16.Decode(units[:min(int(p), len(units))]))
 			}
-			s.composed(driver.SurfaceEvent{Kind: driver.TextComposition, Text: text, Caret: caret})
+			selStart, selEnd := imeTargetClause(himc, units)
+			s.composed(driver.SurfaceEvent{
+				Kind:                driver.TextComposition,
+				Text:                text,
+				Caret:               caret,
+				CompositionSelStart: selStart,
+				CompositionSelEnd:   selEnd,
+			})
 		}
 		if lp&(gcsResultStr|gcsCompStr) == 0 && imeString(himc, gcsCompStr) == "" {
 			// Microsoft's Japanese IME gives the composition up (Esc) with
@@ -1490,6 +1692,60 @@ func (s *surface) cancelScroll(hwnd uintptr) {
 	})
 }
 
+func (s *surface) commitChar(text string) {
+	if s.deadKey {
+		s.deadKey = false
+		if s.input.Client != nil {
+			s.composed(driver.SurfaceEvent{Kind: driver.TextInput, Text: text})
+			return
+		}
+		s.send(driver.SurfaceEvent{Kind: driver.TextComposition})
+	}
+	s.send(driver.SurfaceEvent{Kind: driver.TextInput, Text: text})
+}
+
+func (s *surface) clearDeadKeyPreedit() {
+	s.deadKey = false
+	if c := s.input.Client; c != nil {
+		s.clientComposition.Cancel(c)
+		return
+	}
+	s.send(driver.SurfaceEvent{Kind: driver.TextComposition})
+}
+
+// imeTargetClause reads GCS_COMPATTR and returns the rune range [start, end)
+// of the active target conversion clause, or (0, 0) if none is marked.
+func imeTargetClause(himc uintptr, units []uint16) (int, int) {
+	if len(units) == 0 {
+		return 0, 0
+	}
+	n, _, _ := procImmGetCompositionStrW.Call(himc, gcsCompAttr, 0, 0)
+	if int32(n) <= 0 {
+		return 0, 0
+	}
+	attrs := make([]byte, n)
+	got, _, _ := procImmGetCompositionStrW.Call(himc, gcsCompAttr, uintptr(unsafe.Pointer(&attrs[0])), n)
+	if int32(got) <= 0 {
+		return 0, 0
+	}
+	attrs = attrs[:min(int(got), len(units))]
+	start, end := -1, -1
+	for i, a := range attrs {
+		if a == attrTargetConverted || a == attrTargetNotConverted {
+			if start < 0 {
+				start = i
+			}
+			end = i + 1
+		} else if start >= 0 {
+			break
+		}
+	}
+	if start < 0 {
+		return 0, 0
+	}
+	return len(utf16.Decode(units[:start])), len(utf16.Decode(units[:end]))
+}
+
 // imeString reads a composition string of an input context.
 func imeString(himc, which uintptr) string {
 	n, _, _ := procImmGetCompositionStrW.Call(himc, which, 0, 0)
@@ -1501,17 +1757,50 @@ func imeString(himc, which uintptr) string {
 	return string(utf16.Decode(buf))
 }
 
-func wheelLines() int {
+func wheelLines() (int, bool) {
 	if !surfaceWheelLinesQueried {
 		surfaceWheelLinesQueried = true
 		var n uint32
-		if r, _, _ := procSystemParametersInfoW.Call(spiGetWheelScrollLns, 0, uintptr(unsafe.Pointer(&n)), 0); r != 0 && n > 0 && n < 100 {
-			surfaceWheelLines = int(n)
+		if r, _, _ := procSystemParametersInfoW.Call(spiGetWheelScrollLns, 0, uintptr(unsafe.Pointer(&n)), 0); r != 0 {
+			if n == wheelPageScroll {
+				surfaceWheelLines = 0
+				surfaceWheelLinesPage = true
+			} else if n > 0 && n < 100 {
+				surfaceWheelLines = int(n)
+				surfaceWheelLinesPage = false
+			} else {
+				surfaceWheelLines = 3
+				surfaceWheelLinesPage = false
+			}
 		} else {
 			surfaceWheelLines = 3
+			surfaceWheelLinesPage = false
 		}
 	}
-	return surfaceWheelLines
+	return surfaceWheelLines, surfaceWheelLinesPage
+}
+
+func wheelChars() (int, bool) {
+	if !surfaceWheelCharsQueried {
+		surfaceWheelCharsQueried = true
+		var n uint32
+		if r, _, _ := procSystemParametersInfoW.Call(spiGetWheelScrollChars, 0, uintptr(unsafe.Pointer(&n)), 0); r != 0 {
+			if n == wheelPageScroll {
+				surfaceWheelChars = 0
+				surfaceWheelCharsPage = true
+			} else if n > 0 && n < 100 {
+				surfaceWheelChars = int(n)
+				surfaceWheelCharsPage = false
+			} else {
+				surfaceWheelChars = 3
+				surfaceWheelCharsPage = false
+			}
+		} else {
+			surfaceWheelChars = 3
+			surfaceWheelCharsPage = false
+		}
+	}
+	return surfaceWheelChars, surfaceWheelCharsPage
 }
 
 // keyCode returns the key by position of a WM_KEYDOWN or WM_KEYUP, from its
@@ -1522,7 +1811,13 @@ func keyCode(vk, lp uintptr) driver.KeyCode {
 	if vk == vkProcessKey || vk == vkPacket {
 		return driver.CodeUnknown
 	}
-	return driver.KeyCodeForXT(uint8(lp>>16&0xFF), lp&(1<<24) != 0)
+	if code := driver.KeyCodeForXT(uint8(lp>>16&0xFF), lp&(1<<24) != 0); code != driver.CodeUnknown {
+		return code
+	}
+	if vk >= 0x7C && vk <= 0x87 { // VK_F13..VK_F24
+		return driver.CodeF13 + driver.KeyCode(vk-0x7C)
+	}
+	return driver.CodeUnknown
 }
 
 // rawKey sends a key shortcuts have no name for, which keyAndPosition leaves
@@ -1550,9 +1845,14 @@ func keyAndPosition(vk, lp uintptr, release bool, modifiers driver.Modifiers) (k
 	if vk == vkProcessKey || vk == vkPacket {
 		return k, driver.KeyUnknown, k != driver.KeyUnknown
 	}
-	// Bit 24 is the extended flag: the keypad's slash shares the code of /.
+	// Bit 24 is the extended flag: the keypad's slash (0x6F) shares scan 53
+	// with /, and media keys share main-block scancodes. For non-extended keys
+	// map via XT Set 1 scancode; for extended nav/editing keys keep physical=k
+	// (excluding keypad slash 0x6F).
 	if lp&(1<<24) == 0 {
 		physical = driver.KeyForScancode(uint16(lp >> 16 & 0xFF))
+	} else if k != driver.KeyUnknown && vk != 0x6F {
+		physical = k
 	}
 	if k == driver.KeyUnknown && (!release || physical == driver.KeyUnknown) && !driver.KeyByPosition(k, physical, modifiers) {
 		return k, physical, false
@@ -1603,34 +1903,27 @@ func vkKey(vk uintptr) driver.Key {
 		return driver.KeyRight
 	case 0x28:
 		return driver.KeyDown
-	case 0xBD, 0x6D:
+	case 0x6D:
 		return driver.KeyMinus
-	case 0xBB:
-		return driver.KeyEqual
-	case 0xBC:
-		return driver.KeyComma
-	case 0xBE, 0x6E:
+	case 0x6E:
 		return driver.KeyPeriod
-	case 0xBF, 0x6F:
+	case 0x6F:
 		return driver.KeySlash
-	case 0xBA:
-		return driver.KeySemicolon
-	case 0xDE:
-		return driver.KeyQuote
-	case 0xDB:
-		return driver.KeyBracketLeft
-	case 0xDD:
-		return driver.KeyBracketRight
-	case 0xDC:
-		return driver.KeyBackslash
-	case 0xC0:
-		return driver.KeyBackquote
 	case 0x5D:
 		return driver.KeyContextMenu
 	case 0xA6: // VK_BROWSER_BACK
 		return driver.KeyBack
 	case 0xA7: // VK_BROWSER_FORWARD
 		return driver.KeyForward
+	case 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0xE2:
+		// Map OEM keys through the active keyboard layout so international
+		// layouts match macOS/Linux (dead keys have bit 31 set -> KeyUnknown).
+		if ch, _, _ := procMapVirtualKeyW.Call(vk, mapvkVKToChar); ch != 0 && ch&0x80000000 == 0 {
+			if k := driver.KeyForRune(rune(ch & 0xFFFF)); k != driver.KeyUnknown {
+				return k
+			}
+		}
+		return driver.KeyUnknown
 	}
 	return driver.KeyUnknown
 }
@@ -1652,23 +1945,23 @@ func (w *window) Surface() driver.Surface {
 // copies in a field, interrupts in a terminal and is Edit › Copy's.
 func (s *surface) menuShortcut(vk uintptr, roles bool) bool {
 	w := s.w
-	cmd, ok := w.accels[accelKey{vk: uint32(vk), mods: currentModifiers()}]
-	if !ok {
-		return false
+	cmds := w.accels[accelKey{vk: uint32(vk), mods: currentModifiersFor(s.altGr)}]
+	for _, cmd := range cmds {
+		e := w.b.menus.entries[cmd]
+		if e == nil || (e.role != "") != roles {
+			continue
+		}
+		if roles {
+			// The items of edit roles are grayed as the content was when their
+			// menu last opened, not as it is now.
+			w.enableEditItems(e.menu)
+		}
+		if st, _, _ := procGetMenuState.Call(e.menu, uintptr(cmd), mfByCommand); uint32(st) != 0xFFFFFFFF && st&mfGrayed != 0 {
+			continue
+		}
+		s.keyTaken, s.menuRan = true, true
+		w.b.menuCommand(cmd, w)
+		return true
 	}
-	e := w.b.menus.entries[cmd]
-	if e == nil || (e.role != "") != roles {
-		return false
-	}
-	if roles {
-		// The items of edit roles are grayed as the content was when their
-		// menu last opened, not as it is now.
-		w.enableEditItems(e.menu)
-	}
-	if st, _, _ := procGetMenuState.Call(e.menu, uintptr(cmd), mfByCommand); uint32(st) != 0xFFFFFFFF && st&mfGrayed != 0 {
-		return false
-	}
-	s.keyTaken, s.menuRan = true, true
-	w.b.menuCommand(cmd, w)
-	return true
+	return false
 }

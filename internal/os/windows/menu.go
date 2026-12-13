@@ -32,6 +32,15 @@ type menuEntry struct {
 	dpi int
 }
 
+type subMenuIcon struct {
+	owner int
+	menu  uintptr
+	pos   uint32
+	dpi   int
+	icon  *driver.MenuIcon
+	bmp   uintptr
+}
+
 type menuTable struct {
 	entries   map[uint16]*menuEntry
 	next      uint16
@@ -41,7 +50,8 @@ type menuTable struct {
 	nextLook uintptr
 	// bitmaps are the bitmaps of the icons of Windows 10's menus, by the
 	// owner of their items, which frees them (menuicon.go).
-	bitmaps map[uintptr]int
+	bitmaps  map[uintptr]int
+	subIcons []*subMenuIcon
 }
 
 func newMenuTable() menuTable { return menuTable{entries: map[uint16]*menuEntry{}} }
@@ -84,10 +94,21 @@ func (t *menuTable) drop(owner int) {
 			t.freeBitmap(bmp)
 		}
 	}
+	if len(t.subIcons) > 0 {
+		n := 0
+		for _, si := range t.subIcons {
+			if si.owner != owner {
+				t.subIcons[n] = si
+				n++
+			}
+		}
+		clear(t.subIcons[n:])
+		t.subIcons = t.subIcons[:n]
+	}
 }
 
 // buildMenu creates a native menu bar or popup menu, for a window at dpi.
-func (b *Backend) buildMenu(m *driver.Menu, bar bool, owner int, accels map[accelKey]uint16, dpi int) uintptr {
+func (b *Backend) buildMenu(m *driver.Menu, bar bool, owner int, accels map[accelKey][]uint16, dpi int) uintptr {
 	var h uintptr
 	if bar {
 		h, _, _ = procCreateMenu.Call()
@@ -147,7 +168,11 @@ func (b *Backend) buildMenu(m *driver.Menu, bar bool, owner int, accels map[acce
 		if it.Submenu != nil {
 			sub := b.buildMenu(it.Submenu, false, owner, accels, dpi)
 			procAppendMenuW.Call(h, flags|mfPopup, sub, uintptr(unsafe.Pointer(u16(menuLabel(it)))))
-			bitmap(it, uint32(pos), true)
+			if bmp := bitmap(it, uint32(pos), true); bmp != 0 && it.Icon != nil && it.Icon.Template {
+				b.menus.subIcons = append(b.menus.subIcons, &subMenuIcon{
+					owner: owner, menu: h, pos: uint32(pos), dpi: dpi, icon: it.Icon, bmp: bmp,
+				})
+			}
 			look(&menuLook{label: menuLabel(it), submenu: true, icon: it.Icon})
 			continue
 		}
@@ -164,7 +189,8 @@ func (b *Backend) buildMenu(m *driver.Menu, bar bool, owner int, accels map[acce
 			e.accel = acceleratorText(a)
 			label += "\t" + e.accel
 			if vk, ok := virtualKey(a.Key); ok && accels != nil {
-				accels[accelKey{vk: vk, mods: a.Modifiers}] = cmd
+				k := accelKey{vk: vk, mods: a.Modifiers}
+				accels[k] = append(accels[k], cmd)
 			}
 		}
 		procAppendMenuW.Call(h, flags, uintptr(cmd), uintptr(unsafe.Pointer(u16(label))))
@@ -202,7 +228,7 @@ func setItemInfo(menu uintptr, cmd uint16, label string, enabled, checked, radio
 func (w *window) installMenu(m *driver.Menu) {
 	old := w.hmenu
 	w.b.menus.drop(w.owner)
-	w.menu, w.hmenu, w.owner, w.accels = m, 0, 0, map[accelKey]uint16{}
+	w.menu, w.hmenu, w.owner, w.accels = m, 0, 0, map[accelKey][]uint16{}
 	if m != nil && len(m.Items) > 0 {
 		w.owner = w.b.menus.newOwner()
 		w.hmenu = w.b.buildMenu(m, true, w.owner, w.accels, dpiOf(w.hwnd))
@@ -211,6 +237,63 @@ func (w *window) installMenu(m *driver.Menu) {
 	if old != 0 {
 		procDestroyMenu.Call(old)
 	}
+}
+
+func menuItemByID(m *driver.Menu, id int) *driver.MenuItem {
+	if m == nil {
+		return nil
+	}
+	for _, x := range m.Items {
+		if x.ID == id {
+			return x
+		}
+		if found := menuItemByID(x.Submenu, id); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// rebuildAccels re-synchronizes w.accels from w.menu and its live entries.
+func (w *window) rebuildAccels() {
+	w.accels = map[accelKey][]uint16{}
+	if w.menu == nil || w.owner == 0 {
+		return
+	}
+	// Map uid -> command ids belonging to this window's menu owner.
+	byUID := make(map[int][]uint16)
+	for cmd, e := range w.b.menus.entries {
+		if e.owner == w.owner {
+			byUID[e.uid] = append(byUID[e.uid], cmd)
+		}
+	}
+	var walk func(m *driver.Menu)
+	walk = func(m *driver.Menu) {
+		if m == nil {
+			return
+		}
+		for _, it := range m.Items {
+			if !it.Visible || it.Type == driver.MenuItemSeparator {
+				continue
+			}
+			if it.Submenu != nil {
+				walk(it.Submenu)
+				continue
+			}
+			if it.Accelerator == "" {
+				continue
+			}
+			if a, err := accelerator.Parse(it.Accelerator, "windows"); err == nil {
+				if vk, ok := virtualKey(a.Key); ok {
+					k := accelKey{vk: vk, mods: a.Modifiers}
+					for _, cmd := range byUID[it.ID] {
+						w.accels[k] = append(w.accels[k], cmd)
+					}
+				}
+			}
+		}
+	}
+	walk(w.menu)
 }
 
 // menuShown reports whether the menu bar is on the window. One that hides
@@ -324,6 +407,26 @@ func (b *Backend) SetApplicationMenu(m *driver.Menu) {
 }
 
 func (b *Backend) UpdateMenuItem(it *driver.MenuItem) {
+	// Detect visibility and accelerator changes BEFORE Apply mutates the
+	// shared menu snapshots (windows using b.appMenu share the same pointer).
+	var rebuildWindows []*window
+	var accelWindows []*window
+	rebuiltSet := map[*window]bool{}
+	for _, w := range b.windows {
+		if w.menu == nil {
+			continue
+		}
+		old := menuItemByID(w.menu, it.ID)
+		if old == nil {
+			continue
+		}
+		if old.Visible != it.Visible {
+			rebuildWindows = append(rebuildWindows, w)
+			rebuiltSet[w] = true
+		} else if old.Accelerator != it.Accelerator {
+			accelWindows = append(accelWindows, w)
+		}
+	}
 	// The menus built later, of trays and of new windows, from the
 	// snapshots kept, show the item as it is now.
 	b.appMenu.Apply(it)
@@ -335,16 +438,26 @@ func (b *Backend) UpdateMenuItem(it *driver.MenuItem) {
 	for _, t := range b.trays {
 		t.menu.Apply(it)
 	}
+	for _, w := range rebuildWindows {
+		w.installMenu(w.menu)
+	}
+	var accelStr string
+	if it.Accelerator != "" {
+		if a, err := accelerator.Parse(it.Accelerator, "windows"); err == nil {
+			accelStr = acceleratorText(a)
+		}
+	}
 	for cmd, e := range b.menus.entries {
 		if e.uid != it.ID {
 			continue
 		}
+		e.accel = accelStr
 		label := menuLabel(it)
 		if e.accel != "" {
 			label += "\t" + e.accel
 		}
 		if e.look != nil {
-			e.look.label, e.look.icon = menuLabel(it), it.Icon
+			e.look.label, e.look.accel, e.look.icon = menuLabel(it), e.accel, it.Icon
 			if it.Icon != nil && !e.look.icons {
 				b.menus.iconColumn(e.menu)
 			}
@@ -358,6 +471,11 @@ func (b *Backend) UpdateMenuItem(it *driver.MenuItem) {
 		}
 		e.icon, e.disabled = it.Icon, !it.Enabled
 		setItemInfo(e.menu, cmd, label, it.Enabled, it.Checked, e.radio, e.look != nil)
+	}
+	for _, w := range accelWindows {
+		if !rebuiltSet[w] {
+			w.rebuildAccels()
+		}
 	}
 	for _, w := range b.windows {
 		if w.menuShown() {
@@ -493,16 +611,22 @@ type accelKey struct {
 }
 
 func currentModifiers() accelerator.Modifiers {
+	return currentModifiersFor(false)
+}
+
+func currentModifiersFor(surfaceAltGr bool) accelerator.Modifiers {
 	down := func(vk uintptr) bool {
 		r, _, _ := procGetKeyState.Call(vk)
 		return int16(r) < 0
 	}
 	var m accelerator.Modifiers
-	if down(vkControl) {
-		m |= accelerator.Ctrl
-	}
-	if down(vkMenu) {
-		m |= accelerator.Alt
+	if !isAltGrDown(surfaceAltGr) {
+		if down(vkControl) {
+			m |= accelerator.Ctrl
+		}
+		if down(vkMenu) {
+			m |= accelerator.Alt
+		}
 	}
 	if down(vkShift) {
 		m |= accelerator.Shift

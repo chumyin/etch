@@ -300,12 +300,11 @@ func readClipboardRep(f transfer.Format, id uint16) ([]byte, error) {
 		case cfUnicodeText:
 			b = []byte(unicodeTextToLF(oleText(b)))
 		case uint16(cfHTML):
-			s := string(b)
-			start, end := htmlOffset(s, "StartFragment:"), htmlOffset(s, "EndFragment:")
-			if start < 0 || end < start || end > len(b) {
+			frag, ok := extractHTMLFragment(b)
+			if !ok {
 				return nil, errors.New("etch: invalid CF_HTML clipboard data")
 			}
-			b = b[start:end]
+			b = frag
 		case cfDIB, cfDIBV5:
 			img := dibToImage(b)
 			if img == nil {

@@ -54,12 +54,14 @@ type Backend struct {
 	keepRunning      int
 	throttlingBefore powerThrottlingState
 	throttlingKnown  bool
-	clipboardChanged func()
-	notifications    map[string]*notification
+	clipboardWatchers map[uint64]func()
+	notifications     map[string]*notification
 
 	themeSource       string
 	darkValid         bool
 	darkValue         bool
+	uiFontName        string
+	uiFontValid       bool
 	clipboardWatchGen uint64
 	badge             string
 	hidden            []*window
@@ -86,8 +88,10 @@ type Backend struct {
 	// dropdowns and of Windows' window menu, which are not Etch's
 	// (menuProc). popupDPI is the DPI of the monitor the popup shows on
 	// while one does, 0 otherwise (trackPopup).
-	menuHook    uintptr
-	menuGlass   bool
+	menuHook       uintptr
+	menuHookDepth  int
+	menuDropShadow bool
+	menuGlass      bool
 	menuWindows map[uintptr]*menuWindow
 	popups      int
 	popupDPI    int
@@ -326,6 +330,20 @@ func (b *Backend) Exiting() {
 		return // a window can be destroyed only on its own thread
 	}
 	b.exiting = true
+	// Flush delayed-render clipboard content so copied data survives process exit.
+	if currentWinClipboard() != nil {
+		_ = (clipboard{b}).Flush()
+	}
+	// Remove tray icons via NIM_DELETE so no ghost icons linger in the taskbar.
+	if len(b.trays) > 0 {
+		trays := make([]*tray, 0, len(b.trays))
+		for _, t := range b.trays {
+			trays = append(trays, t)
+		}
+		for _, t := range trays {
+			t.Destroy()
+		}
+	}
 	var hwnds []uintptr
 	enum := syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
 		if hwnd != b.appHwnd && ownClass(hwnd) {
@@ -370,8 +388,14 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmAppWake:
 		return 0, true
 	case wmClipboardUpdate:
-		if b.clipboardChanged != nil {
-			b.clipboardChanged()
+		if len(b.clipboardWatchers) > 0 {
+			watchers := make([]func(), 0, len(b.clipboardWatchers))
+			for _, fn := range b.clipboardWatchers {
+				watchers = append(watchers, fn)
+			}
+			for _, fn := range watchers {
+				fn()
+			}
 		}
 		return 0, true
 	case wmAppTray:
@@ -388,8 +412,10 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return 1, false // TRUE for power broadcasts, and default handling
 	case wmSettingChange:
 		surfaceWheelLinesQueried = false
+		surfaceWheelCharsQueried = false
 		invalidateScreenSpace()
 		if preferencesChanged(wp, lp) {
+			b.uiFontValid = false
 			b.dropMenuFonts() // the size of text, or the menu font
 		}
 		switch {
@@ -400,10 +426,13 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 			b.traysAppearance()
 		case lp != 0 && wstr(lp) == settingIntl:
 			// The display languages or the regional formats.
+			b.uiFontValid = false
 			b.h.LocaleChanged()
 		case preferencesChanged(wp, lp):
 			b.darkValid = false
+			b.applyTheme()
 			b.h.ThemeChanged()
+			b.traysAppearance()
 		}
 		return 0, false
 	case wmDisplayChange:
@@ -552,10 +581,19 @@ func (a appController) SetBadge(label string) {
 
 func (a appController) Badge() string { return a.b.badge }
 
-// IsActive reports whether the window in front is one of the app's.
+// IsActive reports whether the window in front is one of the app's (including
+// native modal dialogs such as file pickers or message boxes owned by this process).
 func (a appController) IsActive() bool {
 	fg, _, _ := procGetForegroundWindow.Call()
-	return a.b.windows[fg] != nil
+	if fg == 0 {
+		return false
+	}
+	if a.b.windows[fg] != nil {
+		return true
+	}
+	var pid uint32
+	procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&pid)))
+	return pid == uint32(os.Getpid())
 }
 
 const (

@@ -89,7 +89,7 @@ type window struct {
 	hmenu   uintptr
 	owner   int
 	ownMenu bool
-	accels  map[accelKey]uint16
+	accels  map[accelKey][]uint16
 	// autoHideMenu keeps hmenu off the window except while revealed, when
 	// the keyboard is in the menu bar.
 	autoHideMenu, revealed bool
@@ -102,7 +102,20 @@ type window struct {
 	// flyout for another app's window, which draws the window inactive
 	// though the flyout still shows (keepsActive).
 	flyoutLeft bool
+	// inSizeMove is true while Windows runs its modal move/resize loop
+	// (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE), pumping frames via timerSizeMove.
+	inSizeMove bool
 }
+
+const (
+	wmEnterSizeMove    = 0x0231
+	wmExitSizeMove     = 0x0232
+	timerSizeMove      = 8
+	abmGetState        = 4
+	abmGetAutohideBarEx = 11
+	absAutohide        = 1
+	abeBottom          = 3
+)
 
 func (b *Backend) NewWindow(o *driver.WindowOptions, h driver.WindowHandler) (driver.Window, error) {
 	w := &window{
@@ -187,6 +200,7 @@ func (b *Backend) NewWindow(o *driver.WindowOptions, h driver.WindowHandler) (dr
 	}
 	w.newTopEdge()
 	if w.surface = newSurface(w); w.surface == nil {
+		w.cleanup()
 		procDestroyWindow.Call(w.hwnd)
 		return nil, errors.New("etch: cannot create the window's surface")
 	}
@@ -493,6 +507,33 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			checkInputRegion(w)
 			return 0, true
 		}
+		if wp == timerSizeMove {
+			if w.surface != nil && !w.closed {
+				procRedrawWindow.Call(w.surface.hwnd, 0, 0, rdwUpdateNow)
+			}
+			return 0, true
+		}
+		return 0, false
+	case wmEnterSizeMove:
+		if w.surface != nil {
+			w.surface.cancelScroll(w.surface.hwnd)
+		}
+		if !w.inSizeMove {
+			w.inSizeMove = true
+			procSetTimer.Call(w.hwnd, timerSizeMove, 16, 0)
+		}
+		return 0, false
+	case wmExitSizeMove:
+		if w.inSizeMove {
+			w.inSizeMove = false
+			procKillTimer.Call(w.hwnd, timerSizeMove)
+		}
+		return 0, false
+	case wmNCHitTest:
+		if w.captionless() && !w.fullScreen && !w.isZoomed() && w.hasStyle(wsThickFrame) {
+			r, _, _ := procDefWindowProcW.Call(w.hwnd, uintptr(m), wp, lp)
+			return w.adjustCornerHitTest(r, getXParam(lp), getYParam(lp)), true
+		}
 		return 0, false
 	case wmSize:
 		if !w.reframing { // SetFullScreen lays the window out once it is done
@@ -536,8 +577,11 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmGetMinMaxInfo:
 		info := (*minMaxInfo)(native(lp))
 		dpi := dpiOf(w.hwnd)
-		if w.minW > 0 || w.minH > 0 {
-			info.MinTrackSize = point{toPx(w.minW, dpi), toPx(w.minH, dpi)}
+		if w.minW > 0 {
+			info.MinTrackSize.X = toPx(w.minW, dpi)
+		}
+		if w.minH > 0 {
+			info.MinTrackSize.Y = toPx(w.minH, dpi)
 		}
 		if w.maxW > 0 {
 			info.MaxTrackSize.X = toPx(w.maxW, dpi)
@@ -558,7 +602,7 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		oldDPI := 0
 		var seqBefore uint32
 		if w.surface != nil {
-			oldDPI = w.surface.cachedDPI
+			oldDPI = int(w.surface.cachedDPI.Load())
 			seqBefore = w.sizedSeq
 		}
 		r := (*rect)(native(lp))
@@ -568,14 +612,14 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		procSetWindowPos.Call(w.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
 		if w.surface != nil {
 			newDPI := dpiOf(w.hwnd)
-			w.surface.cachedDPI = newDPI
+			w.surface.cachedDPI.Store(int32(newDPI))
 			w.surface.cachedRefresh = 0
 			w.surface.cachedRefreshValid = false
+			if w.surface.ime {
+				w.surface.placeIME()
+			}
 			if w.sizedSeq == seqBefore && newDPI != oldDPI {
 				w.layoutControls()
-				if w.surface.ime {
-					w.surface.placeIME()
-				}
 				w.surface.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
 				w.surface.drawNow()
 			}
@@ -841,7 +885,7 @@ func (w *window) plainCaption() {
 // too (frameBorder), and keeps only the invisible ones.
 func (w *window) frameCalcSize(wp, lp uintptr) uintptr {
 	params := (*ncCalcSizeParams)(native(lp))
-	if w.IsMaximized() {
+	if w.isZoomed() {
 		// The monitor of the proposed rectangle, not of the window: while a
 		// window is restored from minimized it is still the minimized one,
 		// parked off screen, whose nearest monitor is not the one it comes
@@ -850,7 +894,7 @@ func (w *window) frameCalcSize(wp, lp uintptr) uintptr {
 		// A rectangle on no monitor keeps the whole window as its client
 		// area, as winit and tao do.
 		if mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&params.Rgrc[0])), monitorDefaultToNull); mon != 0 {
-			params.Rgrc[0] = monitorWorkArea(mon)
+			params.Rgrc[0] = maximizedWorkArea(mon)
 		}
 		return 0
 	}
@@ -868,6 +912,96 @@ func (w *window) frameCalcSize(wp, lp uintptr) uintptr {
 		}
 	}
 	return 0
+}
+
+// adjustCornerHitTest upgrades edge hit-test results (HTLEFT/HTRIGHT/HTBOTTOM)
+// near a captionless window's corners to diagonal corner resize codes
+// (HTBOTTOMRIGHT/HTBOTTOMLEFT/HTTOPRIGHT/HTTOPLEFT) so dragging the visible
+// 1px corner border resizes both axes cleanly.
+func (w *window) adjustCornerHitTest(hit uintptr, sx, sy int32) uintptr {
+	switch hit {
+	case htLeft, htRight, htBottom:
+	default:
+		return hit
+	}
+	var cr rect
+	procGetClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&cr)))
+	tl, br := point{cr.Left, cr.Top}, point{cr.Right, cr.Bottom}
+	procClientToScreen.Call(w.hwnd, uintptr(unsafe.Pointer(&tl)))
+	procClientToScreen.Call(w.hwnd, uintptr(unsafe.Pointer(&br)))
+	corner := toPx(resizeCornerSize, dpiOf(w.hwnd))
+	switch hit {
+	case htRight:
+		if sy >= br.Y-corner {
+			return htBottomRight
+		}
+		if sy < tl.Y+corner {
+			return htTopRight
+		}
+	case htLeft:
+		if sy >= br.Y-corner {
+			return htBottomLeft
+		}
+		if sy < tl.Y+corner {
+			return htTopLeft
+		}
+	case htBottom:
+		if sx >= br.X-corner {
+			return htBottomRight
+		}
+		if sx < tl.X+corner {
+			return htBottomLeft
+		}
+	}
+	return hit
+}
+
+// maximizedWorkArea returns the monitor work area for a maximized captionless
+// window, insetting any edge with an auto-hide taskbar by 2px so DWM does not
+// treat the window as fullscreen and block taskbar reveal.
+func maximizedWorkArea(mon uintptr) rect {
+	mi := monitorInfo(mon)
+	work := mi.Work
+	if work != mi.Monitor {
+		return work
+	}
+	insetEdge := func(edge uint32) {
+		switch edge {
+		case abeLeft:
+			work.Left += 2
+		case abeTop:
+			work.Top += 2
+		case abeRight:
+			work.Right -= 2
+		case abeBottom:
+			work.Bottom -= 2
+		}
+	}
+	found := false
+	for _, edge := range []uint32{abeBottom, abeTop, abeLeft, abeRight} {
+		bar := appBarData{Edge: edge, Rect: mi.Monitor}
+		bar.Size = uint32(unsafe.Sizeof(bar))
+		if hwnd, _, _ := procSHAppBarMessage.Call(abmGetAutohideBarEx, uintptr(unsafe.Pointer(&bar))); hwnd != 0 {
+			insetEdge(edge)
+			found = true
+		}
+	}
+	if found {
+		return work
+	}
+	var stateBar appBarData
+	stateBar.Size = uint32(unsafe.Sizeof(stateBar))
+	if st, _, _ := procSHAppBarMessage.Call(abmGetState, uintptr(unsafe.Pointer(&stateBar))); st&absAutohide != 0 {
+		var posBar appBarData
+		posBar.Size = uint32(unsafe.Sizeof(posBar))
+		if r, _, _ := procSHAppBarMessage.Call(abmGetTaskbarPos, uintptr(unsafe.Pointer(&posBar))); r != 0 {
+			tbMon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&posBar.Rect)), monitorDefaultToNearest)
+			if tbMon == mon {
+				insetEdge(posBar.Edge)
+			}
+		}
+	}
+	return work
 }
 
 // frameBorder returns how many pixels of the left, right and bottom
@@ -894,6 +1028,10 @@ func (w *window) destroy() {
 	}
 	w.destroying = true
 	// Re-enable the owner first, or Windows activates another app.
+	if w.inSizeMove {
+		w.inSizeMove = false
+		procKillTimer.Call(w.hwnd, timerSizeMove)
+	}
 	if w.opts.Modal && w.parent != nil && !w.parent.closed {
 		procEnableWindow.Call(w.parent.hwnd, 1)
 		// And give it the activation while w has it, as EndDialog does:
@@ -911,6 +1049,10 @@ func (w *window) cleanup() {
 		return
 	}
 	w.closed = true
+	if w.inSizeMove {
+		w.inSizeMove = false
+		procKillTimer.Call(w.hwnd, timerSizeMove)
+	}
 	if w.opts.Modal && w.parent != nil && !w.parent.closed {
 		procEnableWindow.Call(w.parent.hwnd, 1)
 	}
@@ -1099,8 +1241,13 @@ func (w *window) IsAlwaysOnTop() bool { return windowLong(w.hwnd, gwlExStyle)&ws
 
 func (w *window) Show() {
 	if w.surface != nil && w.surface.cloaked && w.surface.drawn && !w.IsVisible() {
-		w.surface.uncloak()
-		defer w.surface.fillUnder()
+		if w.surface.viaComposition() {
+			defer w.surface.reveal()
+		} else {
+			w.surface.fillUnder()
+			procGdiFlush.Call()
+			w.surface.uncloak()
+		}
 	}
 	if f := w.opts.Flyout; f != nil && !f.Focusable {
 		procShowWindow.Call(w.hwnd, swShowNoActivate)
@@ -1117,8 +1264,13 @@ func (w *window) Show() {
 
 func (w *window) ShowInactive() {
 	if w.surface != nil && w.surface.cloaked && w.surface.drawn && !w.IsVisible() {
-		w.surface.uncloak()
-		defer w.surface.fillUnder()
+		if w.surface.viaComposition() {
+			defer w.surface.reveal()
+		} else {
+			w.surface.fillUnder()
+			procGdiFlush.Call()
+			w.surface.uncloak()
+		}
 	}
 	if w.showMaximized {
 		// Maximizing activates the window; there is no inactive variant.
@@ -1188,7 +1340,7 @@ func (w *window) IsFocused() bool {
 // (which takes the system's whatever its radius). A maximized or full-screen
 // window and every window before Windows 11 are square.
 func (w *window) CornerRadius() float64 {
-	if !windows11() || w.fullScreen || w.IsMaximized() {
+	if !windows11() || w.fullScreen || w.isZoomed() {
 		return 0
 	}
 	if w.frameless && !w.opts.Panel && w.opts.CornerRadius <= 0 {
@@ -1222,12 +1374,16 @@ func (w *window) Unmaximize() {
 	}
 }
 
+func (w *window) isZoomed() bool {
+	r, _, _ := procIsZoomed.Call(w.hwnd)
+	return r != 0
+}
+
 func (w *window) IsMaximized() bool {
 	if w.showMaximized {
 		return true
 	}
-	r, _, _ := procIsZoomed.Call(w.hwnd)
-	return r != 0
+	return w.isZoomed()
 }
 
 // Restore brings a minimized window back, maximized again if it was.

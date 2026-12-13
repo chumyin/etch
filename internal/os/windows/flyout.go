@@ -77,7 +77,7 @@ func (w *window) PlaceFlyout(f driver.Flyout, size driver.Size) {
 			mon, _, _ := procMonitorFromPoint.Call(0, monitorDefaultToPrimary)
 			dpi = monitorDPI(mon)
 			r := driver.Centered(driver.Size{Width: int(toPx(size.Width, dpi)), Height: int(toPx(size.Height, dpi))}, rectOf(monitorWorkArea(mon)))
-			procSetWindowPos.Call(w.hwnd, 0, uintptr(r.X), uintptr(r.Y), uintptr(r.Width), uintptr(r.Height), swpNoZOrder|swpNoActivate)
+			w.place(rect{int32(r.X), int32(r.Y), int32(r.X + r.Width), int32(r.Y + r.Height)}, 0)
 			return
 		}
 		mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&a)), monitorDefaultToNearest)
@@ -87,19 +87,22 @@ func (w *window) PlaceFlyout(f driver.Flyout, size driver.Size) {
 		if p == nil || p.closed {
 			return
 		}
-		dpi = dpiOf(p.hwnd)
+		parentDPI := dpiOf(p.hwnd)
 		origin := point{}
 		procClientToScreen.Call(p.hwnd, uintptr(unsafe.Pointer(&origin)))
-		a.Left, a.Top = origin.X+toPx(f.Anchor.X, dpi), origin.Y+toPx(f.Anchor.Y, dpi)
-		a.Right, a.Bottom = a.Left+toPx(f.Anchor.Width, dpi), a.Top+toPx(f.Anchor.Height, dpi)
+		a.Left, a.Top = origin.X+toPx(f.Anchor.X, parentDPI), origin.Y+toPx(f.Anchor.Y, parentDPI)
+		a.Right, a.Bottom = a.Left+toPx(f.Anchor.Width, parentDPI), a.Top+toPx(f.Anchor.Height, parentDPI)
+	}
+	search := rect{a.Left, a.Top, max(a.Right, a.Left+1), max(a.Bottom, a.Top+1)}
+	mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&search)), monitorDefaultToNearest)
+	if monDPI := monitorDPI(mon); monDPI > 0 {
+		dpi = monDPI
 	}
 	px := f
 	px.Gap = int(toPx(f.Gap, dpi))
 	px.Anchor = rectOf(a)
-	search := rect{a.Left, a.Top, max(a.Right, a.Left+1), max(a.Bottom, a.Top+1)}
-	mon, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&search)), monitorDefaultToNearest)
 	r, _, _ := px.Place(px.Anchor, driver.Size{Width: int(toPx(size.Width, dpi)), Height: int(toPx(size.Height, dpi))}, rectOf(monitorWorkArea(mon)))
-	procSetWindowPos.Call(w.hwnd, 0, uintptr(r.X), uintptr(r.Y), uintptr(r.Width), uintptr(r.Height), swpNoZOrder|swpNoActivate)
+	w.place(rect{int32(r.X), int32(r.Y), int32(r.X + r.Width), int32(r.Y + r.Height)}, 0)
 }
 
 // rectOf returns r as a platform rectangle.

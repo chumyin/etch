@@ -151,7 +151,7 @@ func textProviderMethods() []uintptr {
 	cb := syscall.NewCallback
 	live := func(this uintptr) (*uiaElement, uintptr) {
 		e := uiaOf(this)
-		if e.dead {
+		if e.dead.Load() {
 			return nil, uiaElementNotAvailable
 		}
 		return e, sOK
@@ -160,6 +160,7 @@ func textProviderMethods() []uintptr {
 		cb(func(this, p uintptr) uintptr { // GetSelection
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*uintptr)(native(p)) = 0
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -170,6 +171,7 @@ func textProviderMethods() []uintptr {
 		cb(func(this, p uintptr) uintptr { // GetVisibleRanges
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*uintptr)(native(p)) = 0
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -180,6 +182,7 @@ func textProviderMethods() []uintptr {
 		cb(func(this, child, p uintptr) uintptr { // RangeFromChild
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*uintptr)(native(p)) = 0
 			e, hr := live(this)
 			if e == nil {
 				return hr
@@ -485,7 +488,7 @@ func initTextRanges() {
 	cb := syscall.NewCallback
 	live := func(this uintptr) (*textRange, uintptr) {
 		r := rangeOf(this)
-		if r.e.dead {
+		if r.e.dead.Load() {
 			return nil, uiaElementNotAvailable
 		}
 		r.clamp()
@@ -498,7 +501,7 @@ func initTextRanges() {
 		textRangesMu.Lock()
 		r := textRanges[p]
 		textRangesMu.Unlock()
-		if r == nil || r.e.dead {
+		if r == nil || r.e.dead.Load() {
 			return nil
 		}
 		r.clamp()
@@ -548,6 +551,7 @@ func initTextRanges() {
 		cb(func(this, ep, q, qep, p uintptr) uintptr { // CompareEndpoints
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*int32)(native(p)) = 0
 			r, hr := live(this)
 			if r == nil {
 				return hr
@@ -696,6 +700,7 @@ func initTextRanges() {
 		cb(func(this, unit, count, p uintptr) uintptr { // Move
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*int32)(native(p)) = 0
 			r, hr := live(this)
 			if r == nil {
 				return hr
@@ -738,6 +743,7 @@ func initTextRanges() {
 		cb(func(this, ep, unit, count, p uintptr) uintptr { // MoveEndpointByUnit
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
+			*(*int32)(native(p)) = 0
 			r, hr := live(this)
 			if r == nil {
 				return hr
@@ -803,7 +809,7 @@ func (e *uiaElement) selectText(start, end int) uintptr {
 	var s *surface
 	var ev driver.SurfaceEvent
 	switch {
-	case e.dead:
+	case e.dead.Load():
 		uiaMu.Unlock()
 		return uiaElementNotAvailable
 	case e.n.States&driver.AccessDisabled != 0:

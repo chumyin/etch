@@ -32,6 +32,7 @@ var (
 	iidIFileOperationProgressSink = guid("04b0f1a7-9490-44bc-96e1-4296a31252e2")
 	trashSinkVtbl                 [19]uintptr
 	trashSinkOnce                 sync.Once
+	trashSinksMu                  sync.Mutex
 	trashSinks                    = map[uintptr]*trashSink{}
 )
 
@@ -79,12 +80,45 @@ func initTrashSink() {
 			if iid := *(*GUID)(native(riid)); iid != iidIUnknown && iid != iidIFileOperationProgressSink {
 				return eNoInterface
 			}
+			trashSinksMu.Lock()
+			s := trashSinks[this]
+			if s == nil {
+				trashSinksMu.Unlock()
+				return eNoInterface
+			}
+			s.refs++
+			trashSinksMu.Unlock()
 			*(*uintptr)(native(out)) = this
-			trashSinks[this].refs++
 			return sOK
 		}),
-		cb(func(this uintptr) uintptr { s := trashSinks[this]; s.refs++; return uintptr(s.refs) }),
-		cb(func(this uintptr) uintptr { s := trashSinks[this]; s.refs--; return uintptr(s.refs) }),
+		cb(func(this uintptr) uintptr {
+			trashSinksMu.Lock()
+			s := trashSinks[this]
+			if s == nil {
+				trashSinksMu.Unlock()
+				return 0
+			}
+			s.refs++
+			refs := s.refs
+			trashSinksMu.Unlock()
+			return uintptr(refs)
+		}),
+		cb(func(this uintptr) uintptr {
+			trashSinksMu.Lock()
+			s := trashSinks[this]
+			if s == nil {
+				trashSinksMu.Unlock()
+				return 0
+			}
+			s.refs--
+			refs := s.refs
+			if refs <= 0 {
+				delete(trashSinks, this)
+				refs = 0
+			}
+			trashSinksMu.Unlock()
+			return uintptr(refs)
+		}),
 		ok, // StartOperations
 		cb(func(this, hr uintptr) uintptr { return sOK }), // FinishOperations
 		ok3, // PreRenameItem
@@ -96,7 +130,11 @@ func initTrashSink() {
 		// PreDeleteItem(flags, item)
 		cb(func(this, flags, item uintptr) uintptr {
 			if uint32(flags)&tsfDeleteRecycleIfPossible == 0 {
-				trashSinks[this].refused = true
+				trashSinksMu.Lock()
+				if s := trashSinks[this]; s != nil {
+					s.refused = true
+				}
+				trashSinksMu.Unlock()
 				return eAbort
 			}
 			return sOK
@@ -106,16 +144,23 @@ func initTrashSink() {
 		// and no new item, though nothing is deleted yet: the shell then
 		// deletes its items one by one.
 		cb(func(this, flags, item, hrDelete, newlyCreated uintptr) uintptr {
-			s := trashSinks[this]
-			if !failed(hrDelete) && uint32(hrDelete) != copyEngineSNotHandled && newlyCreated == 0 {
-				s.deleted = true
-			}
-			if newlyCreated != 0 && s.result == "" {
+			var result string
+			if newlyCreated != 0 {
 				var name uintptr
 				if r := comCall(newlyCreated, siGetDisplayName, sigdnFileSysPath, uintptr(unsafe.Pointer(&name))); !failed(r) {
-					s.result = takeWstr(name)
+					result = takeWstr(name)
 				}
 			}
+			trashSinksMu.Lock()
+			if s := trashSinks[this]; s != nil {
+				if !failed(hrDelete) && uint32(hrDelete) != copyEngineSNotHandled && newlyCreated == 0 {
+					s.deleted = true
+				}
+				if result != "" && s.result == "" {
+					s.result = result
+				}
+			}
+			trashSinksMu.Unlock()
 			return sOK
 		}),
 		ok3, // PreNewItem
@@ -138,6 +183,9 @@ func (shell) TrashItemResult(path string) (string, error) {
 // it: the $R item whose $I file names path, which the shell's progress
 // sink reports as the delete's newly created item.
 func trashItem(path string) (string, error) {
+	if r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); !failed(r) {
+		defer procCoUninitialize.Call()
+	}
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 		if capacity, ok := recycleBinCapacity(path); ok && uint64(info.Size()) > capacity<<20 {
 			return "", fmt.Errorf("etch: cannot move %s to the recycle bin: it is larger than the recycle bin (%d MB)", path, capacity)
@@ -149,12 +197,14 @@ func trashItem(path string) (string, error) {
 		return "", fmt.Errorf("etch: cannot move %s to the recycle bin: %w", path, hresultError("SHCreateItemFromParsingName", r))
 	}
 	defer release(item)
-	// The operation holds the sink until it is released, which the
-	// deferred release below does before the sink leaves the map.
+	// The sink stays in trashSinks until its last COM Release() drops refs to 0,
+	// so any late shell Release() cannot panic on a missing map entry.
 	sink := &trashSink{vtbl: &trashSinkVtbl, refs: 1}
 	p := uintptr(unsafe.Pointer(sink))
+	trashSinksMu.Lock()
 	trashSinks[p] = sink
-	defer delete(trashSinks, p)
+	trashSinksMu.Unlock()
+	defer release(p)
 	var op uintptr
 	if r, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidFileOperation)), 0, clsctxInprocServer, uintptr(unsafe.Pointer(&iidIFileOperation)), uintptr(unsafe.Pointer(&op))); failed(r) || op == 0 {
 		return "", hresultError("CoCreateInstance(FileOperation)", r)
