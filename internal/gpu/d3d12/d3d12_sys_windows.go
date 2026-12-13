@@ -127,6 +127,10 @@ func loadD3D12() error {
 		}
 		if err := procCreateDXGIFactory1.Find(); err != nil {
 			loaderErr = fmt.Errorf("d3d12: CreateDXGIFactory1 unavailable: %w", err)
+			return
+		}
+		if err := procD3DCompile.Find(); err != nil {
+			loaderErr = fmt.Errorf("d3d12: d3dcompiler_47.dll D3DCompile unavailable: %w", err)
 		}
 	})
 	return loaderErr
@@ -284,6 +288,7 @@ const (
 	slotCLSetDescriptorHeaps         = 28
 	slotCLSetComputeRootSignature    = 29
 	slotCLSetGraphicsRootSignature   = 30
+	slotCLSetComputeRootDescTable    = 31
 	slotCLSetGraphicsRootDescTable   = 32
 	slotCLSetComputeRoot32BitConst   = 33
 	slotCLSetGraphicsRoot32BitConst  = 34
@@ -313,13 +318,13 @@ const (
 	// IDXGIAdapter1
 	slotAdapterGetDesc1 = 10
 
-	// IDXGISwapChain*
+	// IDXGISwapChain* (IDXGISwapChain1 occupies 18..28, IDXGISwapChain2 starts at 29, IDXGISwapChain3 at 36)
 	slotSwapPresent                    = 8
 	slotSwapGetBuffer                  = 9
 	slotSwapResizeBuffers              = 13
-	slotSwapSetMaxFrameLatency         = 30
-	slotSwapGetFrameLatencyWaitableObj = 32
-	slotSwapGetCurrentBackBufferIndex  = 35
+	slotSwapSetMaxFrameLatency         = 31
+	slotSwapGetFrameLatencyWaitableObj = 33
+	slotSwapGetCurrentBackBufferIndex  = 36
 
 	// DXC
 	slotDxcUtilsCreateBlob  = 6
@@ -386,7 +391,7 @@ const (
 	d3d12BarrierSyncDepthStencil   = 0x20
 	d3d12BarrierSyncRenderTarget   = 0x40
 	d3d12BarrierSyncComputeShading = 0x80
-	d3d12BarrierSyncCopy           = 0x100
+	d3d12BarrierSyncCopy           = 0x200
 	d3d12BarrierSyncAllShading     = d3d12BarrierSyncVertexShading | d3d12BarrierSyncPixelShading | d3d12BarrierSyncComputeShading
 
 	d3d12BarrierAccessCommon       = 0
@@ -397,20 +402,21 @@ const (
 	d3d12BarrierAccessDepthWrite   = 0x20
 	d3d12BarrierAccessDepthRead    = 0x40
 	d3d12BarrierAccessShaderRes    = 0x80
-	d3d12BarrierAccessCopySource   = 0x400
 	d3d12BarrierAccessCopyDest     = 0x800
+	d3d12BarrierAccessCopySource   = 0x1000
 	d3d12BarrierAccessNoAccess     = 0x80000000
 
 	d3d12BarrierLayoutUndefined       = ^uint32(0)
 	d3d12BarrierLayoutCommon          = 0
 	d3d12BarrierLayoutPresent         = 0
-	d3d12BarrierLayoutRenderTarget    = 4
-	d3d12BarrierLayoutUnorderedAccess = 5
-	d3d12BarrierLayoutDepthWrite      = 6
-	d3d12BarrierLayoutDepthRead       = 7
-	d3d12BarrierLayoutShaderResource  = 8
-	d3d12BarrierLayoutCopySource      = 9
-	d3d12BarrierLayoutCopyDest        = 10
+	d3d12BarrierLayoutGenericRead     = 1
+	d3d12BarrierLayoutRenderTarget    = 2
+	d3d12BarrierLayoutUnorderedAccess = 3
+	d3d12BarrierLayoutDepthWrite      = 4
+	d3d12BarrierLayoutDepthRead       = 5
+	d3d12BarrierLayoutShaderResource  = 6
+	d3d12BarrierLayoutCopySource      = 7
+	d3d12BarrierLayoutCopyDest        = 8
 
 	d3d12DescHeapTypeCBVSRVUAV = 0
 	d3d12DescHeapTypeRTV       = 2
@@ -424,8 +430,10 @@ const (
 	d3d12RootParamTypeDescTable      = 0
 	d3d12RootParamType32BitConstants = 1
 	d3d12RootParamTypeCBV            = 2
-	d3d12DescRangeTypeSRV            = 0
-	d3d12ShaderVisAll                = 0
+	d3d12DescRangeTypeSRV           = 0
+	d3d12DescRangeTypeUAV           = 1
+	d3d12DescRangeFlagDataVolatile  = 0x2
+	d3d12ShaderVisAll               = 0
 	d3d12ShaderVisVertex             = 1
 	d3d12ShaderVisPixel              = 5
 
@@ -466,8 +474,10 @@ const (
 	d3d12RenderPassBegDiscard  = 0
 	d3d12RenderPassBegPreserve = 1
 	d3d12RenderPassBegClear    = 2
+	d3d12RenderPassBegNoAccess = 3
 	d3d12RenderPassEndDiscard  = 0
 	d3d12RenderPassEndPreserve = 1
+	d3d12RenderPassEndNoAccess = 3
 
 	d3d12FenceFlagNone   = 0
 	d3d12FenceFlagShared = 0x1
@@ -632,6 +642,7 @@ type d3d12GraphicsPipelineStateDesc struct {
 	DepthStencilState     d3d12DepthStencilDesc
 	InputElementDescs     uintptr
 	InputNumElements      uint32
+	_                     uint32 // C++ D3D12_INPUT_LAYOUT_DESC 4B tail pad (sizeof == 16, alignof == 8)
 	IBStripCutValue       uint32
 	PrimitiveTopologyType uint32
 	NumRenderTargets      uint32
@@ -740,7 +751,8 @@ type d3d12RenderPassBeginningAccess struct {
 type d3d12RenderPassEndingAccess struct {
 	_       structs.HostLayout
 	Type    uint32
-	Resolve [32]byte // unused when Type != RESOLVE
+	_       uint32    // 8B alignment before D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_PARAMETERS (48B, alignof == 8)
+	Resolve [6]uint64 // unused when Type != RESOLVE; total struct sizeof == 56
 }
 
 type d3d12RenderPassRenderTargetDesc struct {

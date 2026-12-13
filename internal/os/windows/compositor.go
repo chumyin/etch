@@ -25,7 +25,7 @@ var (
 	iidIDXGIFactory1       = guid("770aae78-f26f-4dba-a829-253c83d1b387")
 	iidIDXGIFactory2       = guid("50c83a1c-e072-4c48-87b0-3630fa36a6d0")
 	iidIDXGISwapChain3     = guid("94d99bdb-f1f8-4ab0-b236-7da0170edab1")
-	iidID3D12Resource      = guid("696442be-a72e-4059-bc79-5b5c98040f6c")
+	iidID3D12Resource      = guid("696442be-a72e-4059-bc79-5b5c98040f0b")
 	iidIDCompositionDevice = guid("c37ea93a-e7aa-450d-b16f-9746cb0407f3")
 )
 
@@ -53,7 +53,7 @@ const (
 	dxgiSwapChainPresent                      = 8
 	dxgiSwapChainGetBuffer                    = 9
 	dxgiSwapChainResizeBuffers                = 13
-	dxgiSwapChain3GetCurrentBackBufferIndex   = 35
+	dxgiSwapChain3GetCurrentBackBufferIndex   = 36
 
 	dxgiErrDeviceRemoved = 0x887A0005
 	dxgiErrDeviceReset   = 0x887A0007

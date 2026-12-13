@@ -101,8 +101,9 @@ func TestSceneABISizesAndOffsets(t *testing.T) {
 	if off := unsafe.Offsetof(fu.SceneFlags); off != 60 {
 		t.Fatalf("offsetof(frameUniformsGPU.SceneFlags) = %d, want 60", off)
 	}
-	if heapOffCullCountsUAV != 21 || heapOffIndArgsUAV != 25 || heapOffCountPerSlot != 26 {
-		t.Fatalf("unexpected heap offsets: cullCounts=%d indArgs=%d count=%d", heapOffCullCountsUAV, heapOffIndArgsUAV, heapOffCountPerSlot)
+	if heapFrameSRVCount != 22 || heapOffCullCountsUAV != 22 || heapOffIndArgsUAV != 26 || heapOffTexTableStart != 27 || heapOffCountPerSlot != 27+maxTexTableSlots {
+		t.Fatalf("unexpected heap offsets: srvCount=%d cullCountsUAV=%d indArgsUAV=%d texTableStart=%d count=%d",
+			heapFrameSRVCount, heapOffCullCountsUAV, heapOffIndArgsUAV, heapOffTexTableStart, heapOffCountPerSlot)
 	}
 	if maxTrackedAtlasPages < 16 || atlasTexTableSlots != 3*maxTrackedAtlasPages || maxTexTableSlots != atlasTexTableSlots+maxBoundTextures {
 		t.Fatalf("unexpected atlas table capacity: pages=%d atlasSlots=%d total=%d", maxTrackedAtlasPages, atlasTexTableSlots, maxTexTableSlots)
@@ -201,7 +202,9 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		t.Fatal("EmbeddedHLSL is empty")
 	}
 	required := []string{
-		"ResourceDescriptorHeap",
+		"g_textures[96]",
+		"register(t0, space2)",
+		"NonUniformResourceIndex",
 		"kLinSampler",
 		"kNearSampler",
 		"apply_blend_21",
@@ -234,9 +237,9 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"1.5",
 		"1e-3",
 		"min(page, 15u)",
-		"texTable[16u + pIdx]",
-		"texTable[32u + pIdx]",
-		"texTable[48u + min(",
+		"ATLAS_COLOR_BASE + pIdx",
+		"ATLAS_SHAPE_BASE + pIdx",
+		"BOUND_TEX_BASE + min(",
 	}
 	for _, sym := range required {
 		if !strings.Contains(src, sym) {
@@ -244,6 +247,9 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		}
 	}
 	forbidden := []string{
+		"ResourceDescriptorHeap",
+		"WaveActiveSum",
+		"WavePrefixSum",
 		"cs_scatter_patch",
 		"is_unit_snap_glyph",
 		"FLAG_SNAP_TEXT",

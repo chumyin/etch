@@ -248,7 +248,7 @@ func (w *window) needsNoRedirect(compose func() *composition) bool {
 		return true
 	}
 	if o.Vibrancy != "" && systemBackdrops() {
-		if w.hiddenTitleBar {
+		if o.Surface || w.hiddenTitleBar {
 			return compose() != nil
 		}
 		return true

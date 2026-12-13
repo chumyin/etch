@@ -2,6 +2,9 @@ package rt
 
 import (
 	"fmt"
+	"os"
+	"runtime"
+	"strings"
 
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/d3d12"
@@ -19,17 +22,42 @@ func attachDefaultHostRenderer(surf driver.Surface) gpu.Renderer {
 		return p.NewGPURenderer()
 	}
 	if rh, ok := any(surf).(driver.RenderHost); ok {
-		if r, err := metal.NewHostRenderer(rh); err == nil {
-			return r
+		var errs []string
+		switch runtime.GOOS {
+		case "darwin":
+			if r, err := metal.NewHostRenderer(rh); err == nil {
+				return r
+			} else if err != nil {
+				errs = append(errs, "metal: "+err.Error())
+			}
+			if r, err := vulkan.NewHostRenderer(rh); err == nil {
+				return r
+			} else if err != nil {
+				errs = append(errs, "vulkan: "+err.Error())
+			}
+		case "linux":
+			if r, err := vulkan.NewHostRenderer(rh); err == nil {
+				return r
+			} else if err != nil {
+				errs = append(errs, "vulkan: "+err.Error())
+			}
+		case "windows":
+			if r, err := d3d12.NewHostRenderer(rh); err == nil {
+				return r
+			} else if err != nil {
+				errs = append(errs, "d3d12: "+err.Error())
+			}
 		}
-		if r, err := vulkan.NewHostRenderer(rh); err == nil {
-			return r
+		if len(errs) > 0 && hasNativeRenderHandle(rh.Native()) {
+			fmt.Fprintf(os.Stderr, "etch: GPU host renderer unavailable (%s); falling back to software renderer\n", strings.Join(errs, "; "))
 		}
-		if r, err := d3d12.NewHostRenderer(rh); err == nil {
-			return r
-		}
+		return newSoftwareHostRenderer(rh)
 	}
 	return nil
+}
+
+func hasNativeRenderHandle(n driver.SurfaceNative) bool {
+	return n.HWND != 0 || n.View != 0 || n.Layer != 0 || n.MetalLayer != 0 || n.WaylandSurface != 0 || n.X11Window != 0 || n.Widget != 0
 }
 
 // NewOffscreenRenderer constructs an offscreen Lavender gpu.Renderer for tests

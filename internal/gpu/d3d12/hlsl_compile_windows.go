@@ -5,113 +5,70 @@ package d3d12
 import (
 	"fmt"
 	"runtime"
-	"syscall"
 	"unsafe"
 )
 
-type dxcCompiler struct {
-	utils    uintptr
-	compiler uintptr
+const (
+	d3dCompileEnableStrictness = 1 << 11
+)
+
+func cstrBytes(s string) []byte {
+	b := make([]byte, len(s)+1)
+	copy(b, s)
+	return b
 }
 
-func newDXCCompiler() (*dxcCompiler, error) {
-	if procDxcCreateInstance == nil || procDxcCreateInstance.Find() != nil {
-		return nil, fmt.Errorf("d3d12: dxcompiler.dll (SM 6.6 DXIL compiler) not found")
-	}
-	var utils, comp uintptr
-	hr, _, _ := procDxcCreateInstance.Call(
-		uintptr(unsafe.Pointer(&clsidDxcUtils)),
-		uintptr(unsafe.Pointer(&iidIDxcUtils)),
-		uintptr(unsafe.Pointer(&utils)),
-	)
-	if failed(hr) || utils == 0 {
-		return nil, hrErr("DxcCreateInstance(IDxcUtils)", hr)
-	}
-	hr, _, _ = procDxcCreateInstance.Call(
-		uintptr(unsafe.Pointer(&clsidDxcCompiler)),
-		uintptr(unsafe.Pointer(&iidIDxcCompiler3)),
-		uintptr(unsafe.Pointer(&comp)),
-	)
-	if failed(hr) || comp == 0 {
-		releaseCOM(utils)
-		return nil, hrErr("DxcCreateInstance(IDxcCompiler3)", hr)
-	}
-	return &dxcCompiler{utils: utils, compiler: comp}, nil
-}
-
-func (c *dxcCompiler) close() {
-	if c == nil {
-		return
-	}
-	releaseCOM(c.compiler)
-	releaseCOM(c.utils)
-	c.compiler, c.utils = 0, 0
-}
-
-func utf16Ptr(s string) (*uint16, []uint16) {
-	u, _ := syscall.UTF16FromString(s)
-	return &u[0], u
-}
-
-func (c *dxcCompiler) compile(src, entry, profile string) ([]byte, error) {
-	if c == nil || c.compiler == 0 || len(src) == 0 {
-		return nil, fmt.Errorf("d3d12: invalid DXC compiler or empty HLSL source")
+// compileHLSL compiles HLSL Shader Model 5.1 source to DXBC bytecode using the
+// inbox Windows d3dcompiler_47.dll (D3DCompile) with zero external SDK DLLs.
+func compileHLSL(src, entry, profile string) ([]byte, error) {
+	if len(src) == 0 || procD3DCompile == nil || procD3DCompile.Find() != nil {
+		return nil, fmt.Errorf("d3d12: d3dcompiler_47.dll D3DCompile unavailable or empty HLSL source")
 	}
 	srcBytes := []byte(src)
-	buf := dxcBuffer{
-		Ptr:      uintptr(unsafe.Pointer(&srcBytes[0])),
-		Size:     uintptr(len(srcBytes)),
-		Encoding: dxcCPUTF8,
-	}
-	pFile, keepFile := utf16Ptr("shaders.hlsl")
-	pE, keepE := utf16Ptr("-E")
-	pEntry, keepEntry := utf16Ptr(entry)
-	pT, keepT := utf16Ptr("-T")
-	pProf, keepProf := utf16Ptr(profile)
-	pOpt, keepOpt := utf16Ptr("-O3")
-	pHV, keepHV := utf16Ptr("-HV")
-	p2021, keep2021 := utf16Ptr("2021")
+	srcName := cstrBytes("shaders.hlsl")
+	entryBytes := cstrBytes(entry)
+	profBytes := cstrBytes(profile)
 
-	args := [8]*uint16{pFile, pE, pEntry, pT, pProf, pOpt, pHV, p2021}
-	var resObj uintptr
-	hr := com7(c.compiler, slotDxcCompiler3Compile,
-		uintptr(unsafe.Pointer(&buf)),
-		uintptr(unsafe.Pointer(&args[0])),
-		uintptr(len(args)),
+	var codeBlob, errBlob uintptr
+	hr, _, _ := procD3DCompile.Call(
+		uintptr(unsafe.Pointer(&srcBytes[0])),
+		uintptr(len(srcBytes)),
+		uintptr(unsafe.Pointer(&srcName[0])),
 		0,
-		uintptr(unsafe.Pointer(&iidIDxcResult)),
-		uintptr(unsafe.Pointer(&resObj)),
+		0,
+		uintptr(unsafe.Pointer(&entryBytes[0])),
+		uintptr(unsafe.Pointer(&profBytes[0])),
+		d3dCompileEnableStrictness,
+		0,
+		uintptr(unsafe.Pointer(&codeBlob)),
+		uintptr(unsafe.Pointer(&errBlob)),
 	)
 	runtime.KeepAlive(srcBytes)
-	runtime.KeepAlive(keepFile)
-	runtime.KeepAlive(keepE)
-	runtime.KeepAlive(keepEntry)
-	runtime.KeepAlive(keepT)
-	runtime.KeepAlive(keepProf)
-	runtime.KeepAlive(keepOpt)
-	runtime.KeepAlive(keepHV)
-	runtime.KeepAlive(keep2021)
-	if failed(hr) || resObj == 0 {
-		return nil, hrErr("IDxcCompiler3::Compile("+entry+")", hr)
-	}
-	defer releaseCOM(resObj)
+	runtime.KeepAlive(srcName)
+	runtime.KeepAlive(entryBytes)
+	runtime.KeepAlive(profBytes)
 
-	var status uint32
-	_ = com2(resObj, slotDxcResultGetStatus, uintptr(unsafe.Pointer(&status)))
-	if int32(status) < 0 {
-		errMsg := dxcResultErrors(resObj)
-		return nil, fmt.Errorf("d3d12: DXC compile %s (%s) failed (%#08x): %s", entry, profile, status, errMsg)
+	var errMsg string
+	if errBlob != 0 {
+		ptr := com1Ptr(errBlob, slotBlobGetPtr)
+		sz := int(com1(errBlob, slotBlobGetSize))
+		if ptr != nil && sz > 0 {
+			errMsg = string(unsafe.Slice((*byte)(ptr), sz))
+		}
+		releaseCOM(errBlob)
 	}
-	var blob uintptr
-	hr = com5(resObj, slotDxcResultGetOutput, dxcOutObject, uintptr(unsafe.Pointer(&iidID3DBlob)), uintptr(unsafe.Pointer(&blob)), 0)
-	if failed(hr) || blob == 0 {
-		return nil, hrErr("IDxcResult::GetOutput(DXC_OUT_OBJECT)", hr)
+	if failed(hr) || codeBlob == 0 {
+		if errMsg != "" {
+			return nil, fmt.Errorf("d3d12: D3DCompile %s (%s) failed (%#08x): %s", entry, profile, uint32(hr), errMsg)
+		}
+		return nil, hrErr("D3DCompile("+entry+","+profile+")", hr)
 	}
-	defer releaseCOM(blob)
-	ptr := com1Ptr(blob, slotBlobGetPtr)
-	sz := int(com1(blob, slotBlobGetSize))
+	defer releaseCOM(codeBlob)
+
+	ptr := com1Ptr(codeBlob, slotBlobGetPtr)
+	sz := int(com1(codeBlob, slotBlobGetSize))
 	if ptr == nil || sz <= 0 {
-		return nil, fmt.Errorf("d3d12: empty DXIL output for %s", entry)
+		return nil, fmt.Errorf("d3d12: empty DXBC output for %s (%s)", entry, profile)
 	}
 	out := make([]byte, sz)
 	copy(out, unsafe.Slice((*byte)(ptr), sz))
@@ -121,19 +78,4 @@ func (c *dxcCompiler) compile(src, entry, profile string) ([]byte, error) {
 func com1Ptr(obj uintptr, slot int) unsafe.Pointer {
 	p := com1(obj, slot)
 	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
-}
-
-func dxcResultErrors(resObj uintptr) string {
-	var errBlob uintptr
-	hr := com5(resObj, slotDxcResultGetOutput, dxcOutErrors, uintptr(unsafe.Pointer(&iidIDxcBlobUtf8)), uintptr(unsafe.Pointer(&errBlob)), 0)
-	if failed(hr) || errBlob == 0 {
-		return ""
-	}
-	defer releaseCOM(errBlob)
-	ptr := com1Ptr(errBlob, slotBlobGetPtr)
-	sz := int(com1(errBlob, slotBlobGetSize))
-	if ptr == nil || sz <= 0 {
-		return ""
-	}
-	return string(unsafe.Slice((*byte)(ptr), sz))
 }

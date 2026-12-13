@@ -14,6 +14,10 @@ const (
 )
 
 // Frame-slot contiguous descriptor offsets inside the shader-visible CBV_SRV_UAV heap.
+// Each slot lays out:
+//   - [0..21]  : 22 frame buffer SRVs (t0..t21, space0)
+//   - [22..26] :  5 frame buffer UAVs (u0..u4,  space0)
+//   - [27..122]: 96 unified texture SRVs (t0..t95, space2)
 const (
 	heapOffItemsSRV = iota
 	heapOffBoundsSRV
@@ -30,18 +34,26 @@ const (
 	heapOffGradStopsSRV
 	heapOffTexSlotMapSRV
 	heapOffTexMetasSRV
-	heapOffTexTableSRV
 	heapOffVisAllSRV
 	heapOffVisOpqSRV
 	heapOffDirtyRectsSRV
 	heapOffSpansSRV
 	heapOffChunksSRV
-	heapOffCullCountsUAV
+	heapOffCullCountsSRV
+	heapOffCullOffsetsSRV
+	heapFrameSRVCount
+)
+
+const (
+	heapOffCullCountsUAV = heapFrameSRVCount + iota
 	heapOffCullOffsetsUAV
 	heapOffVisAllUAV
 	heapOffVisOpqUAV
 	heapOffIndArgsUAV
-	heapOffCountPerSlot
+	heapOffTexTableStart
+
+	heapFrameUAVCount   = heapOffTexTableStart - heapOffCullCountsUAV
+	heapOffCountPerSlot = heapOffTexTableStart + maxTexTableSlots
 )
 
 type frameUniformsGPU struct {

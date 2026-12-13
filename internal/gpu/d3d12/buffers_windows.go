@@ -260,17 +260,17 @@ type frameSlot struct {
 	items, bounds, xforms, clips, params, glyphInsts, glyphMetrics gpuBuf
 	curveShapes, curveSegs, curveBands, curveIndices               gpuBuf
 	brushes, gradStops, dirtyRects, spans, chunks                  gpuBuf
-	texSlotMap, texMetas, texTable                                 gpuBuf
+	texSlotMap, texMetas                                           gpuBuf
 	cullCounts, cullOffsets, visAllIds, visOpqIds, indArgs         gpuBuf
 	texSlotClear                                                   []uint16
 }
 
-func (s *frameSlot) allBufs() [24]*gpuBuf {
-	return [24]*gpuBuf{
+func (s *frameSlot) allBufs() [23]*gpuBuf {
+	return [23]*gpuBuf{
 		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics,
 		&s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices,
 		&s.brushes, &s.gradStops, &s.dirtyRects, &s.spans, &s.chunks,
-		&s.texSlotMap, &s.texMetas, &s.texTable,
+		&s.texSlotMap, &s.texMetas,
 		&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs,
 	}
 }
@@ -285,7 +285,7 @@ func (s *frameSlot) init(dev uintptr, isUMA bool) error {
 	s.visOpqIds.isUAV = true
 	s.indArgs.isUAV = true
 	for i, b := range s.allBufs() {
-		if i >= 19 { // GPU-written pools live in DEFAULT VRAM
+		if i >= 18 { // GPU-written pools live in DEFAULT VRAM
 			b.needDefault = true
 		} else if !isUMA && (i == 0 || i == 1) { // items & bounds live in DEFAULT VRAM on discrete GPUs and are sparsely staged
 			b.needDefault = true
@@ -295,11 +295,11 @@ func (s *frameSlot) init(dev uintptr, isUMA bool) error {
 }
 
 func (s *frameSlot) ensureAllStatic(dev uintptr) {
-	strides := [24]uint32{
+	strides := [23]uint32{
 		64, 32, 112, 48, 32, 8, 32,
 		32, 32, 8, 4,
 		64, 32, 16, 16, 16,
-		4, 32, 4,
+		4, 32,
 		4, 4, 4, 4, uint32(unsafe.Sizeof(indirectCmdArgsGPU{})),
 	}
 	for i, b := range s.allBufs() {
@@ -315,12 +315,11 @@ func (s *frameSlot) ensureAllStatic(dev uintptr) {
 			clear(unsafe.Slice((*byte)(s.texSlotMap.ptr), 65536*2))
 		}
 	}
+	s.texSlotMap.elemCount = 65536 * 2 / 4
 	if s.texMetas.capBytes < 64*32 {
 		s.texMetas.ensure(dev, 64*32, 32)
 	}
-	if s.texTable.capBytes < uint64(maxTexTableSlots)*4 {
-		s.texTable.ensure(dev, uint64(maxTexTableSlots)*4, 4)
-	}
+	s.texMetas.elemCount = 64
 }
 
 func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, slotIdx int) {
@@ -351,14 +350,15 @@ func (s *frameSlot) writeDescriptors(dev uintptr, heapCPU uint64, inc uint32, sl
 		h := uintptr(heapCPU + uint64(base+uint32(off))*uint64(inc))
 		com5(dev, slotDevCreateUnorderedAccessView, b.res, 0, uintptr(unsafe.Pointer(&desc)), h)
 	}
-	for off, b := range [21]*gpuBuf{
+	for off, b := range [heapFrameSRVCount]*gpuBuf{
 		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics,
 		&s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops,
-		&s.texSlotMap, &s.texMetas, &s.texTable, &s.visAllIds, &s.visOpqIds, &s.dirtyRects, &s.spans, &s.chunks,
+		&s.texSlotMap, &s.texMetas, &s.visAllIds, &s.visOpqIds, &s.dirtyRects, &s.spans, &s.chunks,
+		&s.cullCounts, &s.cullOffsets,
 	} {
 		srvBuf(off, b)
 	}
-	for i, b := range [5]*gpuBuf{&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs} {
+	for i, b := range [heapFrameUAVCount]*gpuBuf{&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs} {
 		uavBuf(heapOffCullCountsUAV+i, b)
 	}
 }

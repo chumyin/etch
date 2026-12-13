@@ -106,7 +106,7 @@ func (r *Renderer) stageMainSRV(mainTex *gpuTex) *gpuTex {
 	return &r.swapCopyTex
 }
 
-// Render executes sc according to plan and res on D3D12 SM 6.6 with zero steady-state allocations.
+// Render executes sc according to plan and res on D3D12 SM 5.1 with zero steady-state allocations.
 func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources) (gpu.FrameStats, error) {
 	var stats gpu.FrameStats
 	if r == nil || r.dev == nil || r.dev.IsLost() || sc == nil || plan == nil {
@@ -431,6 +431,25 @@ func (r *Renderer) flushBufferStaging(slot *frameSlot) {
 	}
 }
 
+func (r *Renderer) copyDescToShaderHeap(dstShaderIdx, srcCPUIdx uint32) {
+	if srcCPUIdx == 0 || srcCPUIdx == invalidDescIdx {
+		srcCPUIdx = r.store.zeroTex.srvIdx
+	}
+	if srcCPUIdx == 0 || srcCPUIdx == invalidDescIdx {
+		return
+	}
+	com5(r.dev.dev, slotDevCopyDescriptorsSimple, 1, r.srvPool.cpuAt(dstShaderIdx), r.cpuSRVPool.cpuAt(srcCPUIdx), d3d12DescHeapTypeCBVSRVUAV)
+}
+
+func (r *Renderer) bindPassTextures(t0, t1, t2, t3 uint32) uint64 {
+	base := r.srvPool.allocDyn(4)
+	r.copyDescToShaderHeap(base+0, t0)
+	r.copyDescToShaderHeap(base+1, t1)
+	r.copyDescToShaderHeap(base+2, t2)
+	r.copyDescToShaderHeap(base+3, t3)
+	return r.srvPool.gpuAt(base)
+}
+
 func (r *Renderer) beginRenderPass(rt *gpuTex, clearColor *[4]float32, useDepth, clearDepth bool) {
 	rtvCPU := uint64(r.rtvPool.cpuAt(rt.rtvIdx))
 	var dsvPtr uintptr
@@ -459,9 +478,9 @@ func (r *Renderer) beginRenderPass(rt *gpuTex, clearColor *[4]float32, useDepth,
 			dsDesc = d3d12RenderPassDepthStencilDesc{
 				CPUDesc:                uint64(dsvPtr),
 				DepthBeginningAccess:   dsBeg,
-				StencilBeginningAccess: d3d12RenderPassBeginningAccess{Type: d3d12RenderPassBegDiscard},
+				StencilBeginningAccess: d3d12RenderPassBeginningAccess{Type: d3d12RenderPassBegNoAccess},
 				DepthEndingAccess:      d3d12RenderPassEndingAccess{Type: d3d12RenderPassEndPreserve},
-				StencilEndingAccess:    d3d12RenderPassEndingAccess{Type: d3d12RenderPassEndDiscard},
+				StencilEndingAccess:    d3d12RenderPassEndingAccess{Type: d3d12RenderPassEndNoAccess},
 			}
 			dsArg = uintptr(unsafe.Pointer(&dsDesc))
 		}
@@ -478,6 +497,8 @@ func (r *Renderer) beginRenderPass(rt *gpuTex, clearColor *[4]float32, useDepth,
 	r.setViewportAndScissor(0, 0, rt.w, rt.h)
 	com2(r.cl, slotCLIASetPrimitiveTopology, d3dPrimTopoTriangleStrip)
 	com2(r.cl, slotCLSetGraphicsRootSignature, r.dev.rootSig)
+	com3(r.cl, slotCLSetGraphicsRootDescTable, 2, uintptr(r.srvPool.gpuAt(r.lastSlotHeapBase)))
+	com3(r.cl, slotCLSetGraphicsRootDescTable, 6, uintptr(r.srvPool.gpuAt(r.lastSlotHeapBase+heapOffTexTableStart)))
 }
 
 func (r *Renderer) endRenderPass() {
@@ -708,7 +729,8 @@ func (r *Renderer) encodeScratchGroupComposite(target *gpuTex, mainOpened *bool,
 	va := slot.cbv.allocWrite(r.dev.dev, unsafe.Pointer(&gop), unsafe.Sizeof(gop))
 	com2(r.cl, slotCLSetPipelineState, psos.layerScratch)
 	com3(r.cl, slotCLSetGraphicsRootCBV, 0, uintptr(va))
-	idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV, srcTex.srvIdx, maskTex.srvIdx, r.dstCopyTex.srvIdx, uint32(srcX), uint32(srcY)}
+	com3(r.cl, slotCLSetGraphicsRootDescTable, 4, uintptr(r.bindPassTextures(srcTex.srvIdx, maskTex.srvIdx, r.dstCopyTex.srvIdx, 0)))
+	idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV, 0, 0, 0, uint32(srcX), uint32(srcY)}
 	com5(r.cl, slotCLSetGraphicsRoot32BitConsts, 1, 8, uintptr(unsafe.Pointer(&idxVals[0])), 0)
 	com5(r.cl, slotCLDrawInstanced, 4, 1, 0, 0)
 	stats.Draws++
@@ -728,7 +750,7 @@ func (r *Renderer) encodeExportPass(target *gpuTex, p *gpu.RDGPass, td gpu.RDGTa
 		if ert != nil {
 			r.retireTex(ert.tex)
 		}
-		t := createTex2D(r.dev.dev, r.srvPool, rtvPoolOrNil(r.rtvPool), dxgiFormatB8G8R8A8Unorm, w, h, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
+		t := createTex2D(r.dev.dev, r.cpuSRVPool, rtvPoolOrNil(r.rtvPool), dxgiFormatB8G8R8A8Unorm, w, h, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
 		if t.res == 0 {
 			return
 		}
@@ -767,7 +789,8 @@ func (r *Renderer) encodeExportPass(target *gpuTex, p *gpu.RDGPass, td gpu.RDGTa
 		va := slot.cbv.allocWrite(r.dev.dev, unsafe.Pointer(&gop), unsafe.Sizeof(gop))
 		com2(r.cl, slotCLSetPipelineState, psos.blitBGRA8)
 		com3(r.cl, slotCLSetGraphicsRootCBV, 0, uintptr(va))
-		idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV, srcTex.srvIdx}
+		com3(r.cl, slotCLSetGraphicsRootDescTable, 4, uintptr(r.bindPassTextures(srcTex.srvIdx, 0, 0, 0)))
+		idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV}
 		com5(r.cl, slotCLSetGraphicsRoot32BitConsts, 1, 8, uintptr(unsafe.Pointer(&idxVals[0])), 0)
 		com5(r.cl, slotCLDrawInstanced, 4, 1, 0, 0)
 		stats.Draws++
@@ -795,8 +818,10 @@ func (r *Renderer) dispatchBlurPass(srcTex, dstTex *gpuTex, slot *frameSlot, ox,
 	}
 	va := slot.cbv.allocWrite(r.dev.dev, unsafe.Pointer(&bp), unsafe.Sizeof(bp))
 	com3(r.cl, slotCLSetComputeRootCBV, 0, uintptr(va))
-	idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV, srcTex.srvIdx, dstTex.uavIdx}
-	com5(r.cl, slotCLSetComputeRoot32BitConsts, 1, 8, uintptr(unsafe.Pointer(&idxVals[0])), 0)
+	com3(r.cl, slotCLSetComputeRootDescTable, 4, uintptr(r.bindPassTextures(srcTex.srvIdx, 0, 0, 0)))
+	uavSlot := r.srvPool.allocDyn(1)
+	r.copyDescToShaderHeap(uavSlot, dstTex.uavIdx)
+	com3(r.cl, slotCLSetComputeRootDescTable, 5, uintptr(r.srvPool.gpuAt(uavSlot)))
 	com4(r.cl, slotCLDispatch, uintptr((uint32(dstW)+15)/16), uintptr((uint32(dstH)+15)/16), 1)
 	r.transitionTex(dstTex, d3d12ResStateAllShaderRes, d3d12BarrierLayoutShaderResource, d3d12BarrierSyncComputeShading|d3d12BarrierSyncPixelShading, d3d12BarrierAccessShaderRes)
 }
@@ -862,9 +887,7 @@ func (r *Renderer) encodeROIBlur(mainSRV *gpuTex, sc *scene.GPUScene, plan *gpu.
 		r.boundTexs[idx] = bt.srvIdx
 		r.backdropTexs[r.backdropCount] = bt
 		r.texTableHost[atlasTexTableSlots+idx] = bt.srvIdx
-		if slot.texTable.ptr != nil {
-			unsafe.Slice((*uint32)(slot.texTable.ptr), maxTexTableSlots)[atlasTexTableSlots+idx] = bt.srvIdx
-		}
+		r.copyDescToShaderHeap(r.lastSlotHeapBase+heapOffTexTableStart+uint32(atlasTexTableSlots+idx), bt.srvIdx)
 		r.texMetasHost[r.backdropCount] = texMetaGPU{
 			TexIdx:   uint32(idx),
 			UVTexIdx: uint32(dstW),
@@ -883,6 +906,8 @@ func (r *Renderer) encodeComputeCull(slot *frameSlot, nItems, nSpans, dirtyCount
 	va := slot.cbv.allocWrite(r.dev.dev, unsafe.Pointer(&uni), unsafe.Sizeof(uni))
 	com2(r.cl, slotCLSetComputeRootSignature, r.dev.rootSig)
 	com3(r.cl, slotCLSetComputeRootCBV, 0, uintptr(va))
+	com3(r.cl, slotCLSetComputeRootDescTable, 2, uintptr(r.srvPool.gpuAt(r.lastSlotHeapBase)))
+	com3(r.cl, slotCLSetComputeRootDescTable, 3, uintptr(r.srvPool.gpuAt(r.lastSlotHeapBase+heapOffCullCountsUAV)))
 	idxVals := [8]uint32{0, r.lastSlotHeapBase, heapOffVisAllSRV}
 	com5(r.cl, slotCLSetComputeRoot32BitConsts, 1, 8, uintptr(unsafe.Pointer(&idxVals[0])), 0)
 	gx := uintptr(max(nChunks, 1))
@@ -1103,7 +1128,7 @@ func (r *Renderer) drawCustomItem(targetTex, mainTarget *gpuTex, activeScissor *
 			createTexSRV(r.dev.dev, src, pf, 0, d3d12DefaultCompMap4, r.srvPool.cpuAt(tblBase+uint32(t)))
 		}
 	}
-	com3(r.cl, slotCLSetGraphicsRootDescTable, 2, uintptr(r.srvPool.gpuAt(tblBase)))
+	com3(r.cl, slotCLSetGraphicsRootDescTable, 4, uintptr(r.srvPool.gpuAt(tblBase)))
 	idxVals := [8]uint32{drawListIdx, r.lastSlotHeapBase, heapOffVisAllSRV}
 	com5(r.cl, slotCLSetGraphicsRoot32BitConsts, 1, 8, uintptr(unsafe.Pointer(&idxVals[0])), 0)
 	com5(r.cl, slotCLDrawInstanced, 4, 1, 0, 0)
@@ -1207,8 +1232,9 @@ func (r *Renderer) prepareAtlasBindings(slot *frameSlot, whiteTex, zeroTex gpuTe
 		}
 		r.texTableHost[atlasTexTableSlots+i] = b
 	}
-	if slot.texTable.ptr != nil {
-		copy(unsafe.Slice((*uint32)(slot.texTable.ptr), maxTexTableSlots), r.texTableHost[:])
+	texBase := r.lastSlotHeapBase + heapOffTexTableStart
+	for i, srcIdx := range r.texTableHost {
+		r.copyDescToShaderHeap(texBase+uint32(i), srcIdx)
 	}
 }
 
@@ -1320,10 +1346,15 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, dirtyRects []geom.Rec
 	indStride := uint32(unsafe.Sizeof(indirectCmdArgsGPU{}))
 	indBytes := max(uint64(max(nSpans, 1))*2*uint64(indStride), 256)
 	slot.cullCounts.ensure(d, uint64(nChunks)*8, 4)
+	slot.cullCounts.elemCount = nChunks * 2
 	slot.cullOffsets.ensure(d, uint64(nChunks)*8, 4)
+	slot.cullOffsets.elemCount = nChunks * 2
 	slot.visAllIds.ensure(d, max(visAllCap*4, 256), 4)
+	slot.visAllIds.elemCount = uint32(max(visAllCap, 1))
 	slot.visOpqIds.ensure(d, max(visOpqCap*4, 256), 4)
+	slot.visOpqIds.elemCount = uint32(max(visOpqCap, 1))
 	slot.indArgs.ensure(d, indBytes, indStride)
+	slot.indArgs.elemCount = max(nSpans, 1) * 2
 	stats.Instances = nItems
 }
 
@@ -1380,7 +1411,7 @@ func (r *Renderer) ensureTransientTex(t *gpuTex, minW, minH int, pf, flags uint3
 		return false
 	}
 	r.retireTex(*t)
-	*t = createTex2D(r.dev.dev, r.srvPool, r.rtvPool, pf, minW, minH, flags, d3d12ResStateCommon, d3d12BarrierLayoutCommon, false, d3d12DefaultCompMap4)
+	*t = createTex2D(r.dev.dev, r.cpuSRVPool, r.rtvPool, pf, minW, minH, flags, d3d12ResStateCommon, d3d12BarrierLayoutCommon, false, d3d12DefaultCompMap4)
 	return true
 }
 

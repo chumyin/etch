@@ -180,12 +180,14 @@ vec4 etch_sample(int idx, vec2 uv) {
     nointerpolation float4 radii_px : TEXCOORD6; nointerpolation uint pflags : TEXCOORD7; float2 screen_dip : TEXCOORD8; nointerpolation int clipIdx : TEXCOORD9; nointerpolation float scale : TEXCOORD10;
 };
 cbuffer _EtchRootIdx : register(b1, space0) { uint4 _etch_idx[2]; };
+StructuredBuffer<_EtchTransform> _etch_xforms : register(t2, space0);
+StructuredBuffer<_EtchClipNode>  _etch_clips  : register(t3, space0);
 Texture2D<float4> g_tex0 : register(t0, space1); Texture2D<float4> g_tex1 : register(t1, space1);
 Texture2D<float4> g_tex2 : register(t2, space1); Texture2D<float4> g_tex3 : register(t3, space1);
 SamplerState g_sampLinear : register(s0, space1); SamplerState g_sampNearest : register(s1, space1);
 `,
-		clipSetup: "    uint hb = _etch_idx[0].y; StructuredBuffer<_EtchTransform> xforms = ResourceDescriptorHeap[hb + 2u]; StructuredBuffer<_EtchClipNode> clips = ResourceDescriptorHeap[hb + 3u];\n    [loop]\n",
-		clipBufs:  [2]string{"clips", "xforms"},
+		clipSetup: "    [loop]\n",
+		clipBufs:  [2]string{"_etch_clips", "_etch_xforms"},
 		samplers: `float4 _etch_hlsl_sample(bool nearest, int idx, float2 uv) {
     if (idx == 0) return nearest ? g_tex0.Sample(g_sampNearest, uv) : g_tex0.Sample(g_sampLinear, uv);
     if (idx == 1) return nearest ? g_tex1.Sample(g_sampNearest, uv) : g_tex1.Sample(g_sampLinear, uv);
@@ -233,11 +235,11 @@ func BuildPortableCustomGLSL(desc MaterialDesc) string {
 	return portableGLSLHeader + fmt.Sprintf("vec4 %s(EtchFrag frag) {\n%s\n}", entry, desc.PortableSource) + glslDialect.renderWrapper(entry)
 }
 
-// BuildPortableCustomHLSL wraps a portable material body into HLSL SM 6.6 for D3D12.
+// BuildPortableCustomHLSL wraps a portable material body into HLSL SM 5.1 for D3D12.
 func BuildPortableCustomHLSL(desc MaterialDesc) string {
 	entry, body := resolveCustomEntry(desc.EntryPoint), desc.HLSLSource
 	if body == "" {
-		body = fmt.Sprintf("float4 %s(EtchFrag frag, uint pflags) {\n    bool nearest = (pflags & (1u << 14)) != 0u; (void)nearest;\n    %s\n}", entry, hlslSampleRewriter.Replace(desc.PortableSource))
+		body = fmt.Sprintf("float4 %s(EtchFrag frag, uint pflags) {\n    bool nearest = (pflags & (1u << 14)) != 0u;\n    %s\n}", entry, hlslSampleRewriter.Replace(desc.PortableSource))
 	}
 	return portableHLSLHeader + body + hlslDialect.renderWrapper(entry)
 }

@@ -28,7 +28,7 @@ type (
 	}
 )
 
-// Renderer executes GPUScene + RDGPlan on Direct3D 12 SM 6.6 using c0rt COM calls.
+// Renderer executes GPUScene + RDGPlan on Direct3D 12 SM 5.1 using c0rt COM calls.
 type Renderer struct {
 	dev      *Device
 	host     driver.RenderHost
@@ -37,12 +37,14 @@ type Renderer struct {
 	composed bool
 	wideGam  bool
 
-	swapChain   uintptr
-	waitableObj uintptr
-	waitStopEv  uintptr
-	waitMu      sync.Mutex
-	waitClosed  bool
-	waitWG      sync.WaitGroup
+	swapChain     uintptr
+	waitableObj   uintptr
+	waitStopEv    uintptr
+	waitMu        sync.Mutex
+	waitClosed    bool
+	waitTokenHeld bool
+	waitPending   bool
+	waitWG        sync.WaitGroup
 	dcompDev    uintptr
 	dcompTgt    uintptr
 	dcompVis    uintptr
@@ -69,8 +71,8 @@ type Renderer struct {
 	frameBlurIdx     int
 	exportRTs        map[uint16]*exportRT
 
-	srvPool, rtvPool, dsvPool *descPool
-	store                     *stagedUploadStore
+	srvPool, cpuSRVPool, rtvPool, dsvPool *descPool
+	store                                 *stagedUploadStore
 	lastTexReg                *gpu.TextureRegistry
 	atlasSync                 gpu.AtlasSync
 	sceneUpload               gpu.SceneUploadTracker
@@ -167,26 +169,39 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 }
 
 func newRendererBase(dev *Device, offscreen, composed bool, pf uint32, w, h int, scale float32) (*Renderer, error) {
-	srvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, 4096, true, 128, 1024, maxInFlight)
+	// Shader-visible CBV_SRV_UAV heap:
+	//   [0..383]    : 3 frame slots (3 * 123 = 369 descriptors: 22 SRVs + 5 UAVs + 96 TexTable SRVs each)
+	//   [384..4095] : per-slot dynamic pass-local SRV/UAV tables
+	const slotStaticEnd = 384
+	srvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, 4096, true, 0, slotStaticEnd, maxInFlight)
 	if err != nil {
+		return nil, err
+	}
+	// Non-shader-visible CBV_SRV_UAV staging heap holding persistent texture SRVs/UAVs
+	// copied into the shader-visible heap via CopyDescriptorsSimple.
+	cpuSRVPool, err := newDescPool(dev.dev, d3d12DescHeapTypeCBVSRVUAV, 1024, false, 1, 1024, 0)
+	if err != nil {
+		srvPool.destroy()
 		return nil, err
 	}
 	rtvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeRTV, 64, false, 1, 64, 0)
 	if err != nil {
+		cpuSRVPool.destroy()
 		srvPool.destroy()
 		return nil, err
 	}
 	dsvPool, err := newDescPool(dev.dev, d3d12DescHeapTypeDSV, 16, false, 1, 16, 0)
 	if err != nil {
 		rtvPool.destroy()
+		cpuSRVPool.destroy()
 		srvPool.destroy()
 		return nil, err
 	}
 	r := &Renderer{
 		dev: dev, cal: dev.cal, isOffscr: offscreen, composed: composed,
 		pixelFmt: pf, width: w, height: h, scale: scale, needFullFrame: true,
-		srvPool: srvPool, rtvPool: rtvPool, dsvPool: dsvPool,
-		store:     newStagedUploadStore(dev.dev, srvPool, rtvPool),
+		srvPool: srvPool, cpuSRVPool: cpuSRVPool, rtvPool: rtvPool, dsvPool: dsvPool,
+		store:     newStagedUploadStore(dev.dev, cpuSRVPool, rtvPool),
 		exportRTs: make(map[uint16]*exportRT, 4),
 		residency: gpu.ResidencyActive,
 	}
@@ -377,31 +392,43 @@ func (r *Renderer) Ready(wake func()) bool {
 		return true
 	}
 	r.waitMu.Lock()
-	if r.waitClosed || r.waitableObj == 0 {
+	if r.waitClosed || r.waitableObj == 0 || r.waitTokenHeld {
 		r.waitMu.Unlock()
 		return true
 	}
 	obj, stopEv := r.waitableObj, r.waitStopEv
 	res, _, _ := procWaitForSingleObject.Call(obj, 0)
 	if res == 0 {
+		r.waitTokenHeld = true
 		r.waitMu.Unlock()
 		return true
 	}
-	if wake != nil {
+	if wake != nil && !r.waitPending {
+		r.waitPending = true
 		r.waitWG.Add(1)
 		go func() {
 			defer r.waitWG.Done()
+			gotToken := false
 			if stopEv != 0 && procWaitForMultipleObjects != nil {
 				handles := [2]uintptr{stopEv, obj}
 				wres, _, _ := procWaitForMultipleObjects.Call(2, uintptr(unsafe.Pointer(&handles[0])), 0, 16)
 				runtime.KeepAlive(handles)
 				if wres == 0 {
+					r.waitMu.Lock()
+					r.waitPending = false
+					r.waitMu.Unlock()
 					return
 				}
+				gotToken = wres == 1
 			} else {
-				procWaitForSingleObject.Call(obj, 16)
+				wres, _, _ := procWaitForSingleObject.Call(obj, 16)
+				gotToken = wres == 0
 			}
 			r.waitMu.Lock()
+			r.waitPending = false
+			if gotToken {
+				r.waitTokenHeld = true
+			}
 			closed := r.waitClosed
 			r.waitMu.Unlock()
 			if !closed {
@@ -469,13 +496,16 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.retireTex(r.offscreenTex)
 		r.offscreenTex = gpuTex{}
 		r.store.drainRetired(0, true)
-		r.offscreenTex = createTex2D(r.dev.dev, r.srvPool, r.rtvPool, r.pixelFmt, width, height, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
+		r.offscreenTex = createTex2D(r.dev.dev, r.cpuSRVPool, r.rtvPool, r.pixelFmt, width, height, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
 		if r.offscreenTex.res == 0 {
 			return fmt.Errorf("d3d12: offscreen target %dx%d creation failed", width, height)
 		}
 		return nil
 	}
 	if r.swapChain != 0 {
+		r.waitMu.Lock()
+		r.waitTokenHeld = false
+		r.waitMu.Unlock()
 		for i := range swapBufferCount {
 			releaseCOM(r.swapBufs[i].res)
 			r.swapBufs[i].res = 0
@@ -592,6 +622,9 @@ func (r *Renderer) Present() error {
 	if r.isOffscr {
 		waitFence(r.fence, slot.fenceVal)
 	} else if r.swapChain != 0 {
+		r.waitMu.Lock()
+		r.waitTokenHeld = false
+		r.waitMu.Unlock()
 		t0 := time.Now()
 		uncapped := os.Getenv("ETCH_UNCAPPED") == "1"
 		if uncapped && (r.swapFlags&dxgiSwapChainFlagAllowTearing) != 0 {
@@ -606,10 +639,7 @@ func (r *Renderer) Present() error {
 				if uint32(hr) != dxgiErrWasStillDrawing {
 					break
 				}
-				runtime.Gosched()
-				if r.waitableObj != 0 {
-					procWaitForSingleObject.Call(r.waitableObj, 1)
-				}
+				time.Sleep(time.Millisecond)
 			}
 			if uint32(hr) == dxgiErrWasStillDrawing {
 				hr = com3(r.swapChain, slotSwapPresent, 1, 0)
@@ -695,9 +725,8 @@ func (r *Renderer) readbackTex(t *gpuTex, swapRB bool, dst []byte) (int, int, in
 	}
 	if r.hasPendingSubmit {
 		_ = r.Present()
-	} else {
-		r.waitAllInFlight()
 	}
+	r.waitAllInFlight()
 	rowPitch := (stride + 255) &^ 255
 	totBytes := uint64(rowPitch * t.h)
 	if r.readbackBuf.res == 0 || r.readbackBuf.capBytes < totBytes {
@@ -802,6 +831,9 @@ func (r *Renderer) Destroy() {
 	}
 	if r.srvPool != nil {
 		r.srvPool.destroy()
+	}
+	if r.cpuSRVPool != nil {
+		r.cpuSRVPool.destroy()
 	}
 	if r.rtvPool != nil {
 		r.rtvPool.destroy()

@@ -33,12 +33,11 @@ type corePSOSet struct {
 }
 
 // Device owns the shared ID3D12Device, direct ID3D12CommandQueue, IDXGIFactory4,
-// SM 6.6 bindless root signature, DXIL shaders, and PSO cache.
+// SM 5.1 root signature, DXBC shaders, and PSO cache.
 type Device struct {
 	factory, adapter, dev, queue uintptr
 	rootSig                      uintptr
 	cmdSig                       uintptr
-	dxc                          *dxcCompiler
 
 	psoCull, psoCullSpans, psoCullScatter, psoROIBlur uintptr
 	dxil                                              map[string][]byte
@@ -178,10 +177,10 @@ func (d *Device) queryCapabilities() {
 	if !failed(com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureArchitecture1, uintptr(unsafe.Pointer(&arch[0])), 20)) {
 		d.isUMA = arch[2] != 0
 	}
-	var opt12 [4]uint32 // D3D12_FEATURE_DATA_D3D12_OPTIONS12: MSPrimitivesPipelineStatisticIncludesCulledPrimitives, EnhancedBarriersSupported, RelaxedFormatCastingSupported
-	if !failed(com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureD3D12Options12, uintptr(unsafe.Pointer(&opt12[0])), 12)) {
-		d.enhancedBarriers = opt12[1] != 0
-	}
+	// All textures are created via legacy CreateCommittedResource, so keep
+	// legacy ResourceBarrier unified across Windows 10 and Windows 11 rather
+	// than mixing ID3D12GraphicsCommandList7::Barrier with legacy transitions.
+	d.enhancedBarriers = false
 	if f5 := queryCOM(d.factory, &iidIDXGIFactory5); f5 != 0 {
 		var allow int32
 		if !failed(com4(f5, slotFactoryCheckFeatureSupport, dxgiFeaturePresentAllowTearing, uintptr(unsafe.Pointer(&allow)), 4)) {
@@ -192,29 +191,56 @@ func (d *Device) queryCapabilities() {
 }
 
 func (d *Device) initRootSigAndShaders() error {
-	var sm uint32 = d3dShaderModel6_6
-	if hr := com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureShaderModel, uintptr(unsafe.Pointer(&sm)), 4); failed(hr) || sm < d3dShaderModel6_6 {
-		return fmt.Errorf("d3d12: device does not support Shader Model 6.6 (got %#x)", sm)
-	}
-
-	// Root signature:
+	// SM 5.1 Root Signature (Resource Binding Tier 1/2/3 universal, 122 SRVs <= 128, 6 UAVs <= 8):
 	// [0] Root CBV b0, space0 (FrameUniforms / GroupOpUniforms / ClearUniforms / BlurParams)
-	// [1] 8x 32-bit Root Constants b1, space0 (baseInstance, slotHeapBase, visIdsOffset, aux0..aux2)
-	// [2] DescriptorTable t0..t3, space1 (CustomMaterial external textures)
-	// Static samplers: s0..s1, space0 + s0..s1, space1
-	rng := d3d12DescriptorRange1{
-		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: 4,
-		BaseShaderRegister: 0, RegisterSpace: 1, OffsetInDescriptorsFromStart: 0,
+	// [1] 8x 32-bit Root Constants b1, space0 (baseInstance, aux...)
+	// [2] DescriptorTable t0..t21, space0 (22 frame buffer SRVs)
+	// [3] DescriptorTable u0..u4,  space0 (5 frame buffer UAVs)
+	// [4] DescriptorTable t0..t3,  space1 (4 pass-local Texture2D SRVs: custom/layer/blit/blur)
+	// [5] DescriptorTable u0,      space1 (1 pass-local RWTexture2D UAV: ROI blur dst)
+	// [6] DescriptorTable t0..t95, space2 (96 unified Texture2D SRVs: 48 atlas + 48 images/backdrops)
+	// Static samplers: s0..s1, space0 + s0..s1, space1.
+	rngFrameSRV := d3d12DescriptorRange1{
+		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: heapFrameSRVCount,
+		BaseShaderRegister: 0, RegisterSpace: 0, Flags: d3d12DescRangeFlagDataVolatile,
 	}
-	var params [3]d3d12RootParam1
+	rngFrameUAV := d3d12DescriptorRange1{
+		RangeType: d3d12DescRangeTypeUAV, NumDescriptors: heapFrameUAVCount,
+		BaseShaderRegister: 0, RegisterSpace: 0, Flags: d3d12DescRangeFlagDataVolatile,
+	}
+	rngPassSRV := d3d12DescriptorRange1{
+		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: 4,
+		BaseShaderRegister: 0, RegisterSpace: 1, Flags: d3d12DescRangeFlagDataVolatile,
+	}
+	rngPassUAV := d3d12DescriptorRange1{
+		RangeType: d3d12DescRangeTypeUAV, NumDescriptors: 1,
+		BaseShaderRegister: 0, RegisterSpace: 1, Flags: d3d12DescRangeFlagDataVolatile,
+	}
+	rngTexTable := d3d12DescriptorRange1{
+		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: maxTexTableSlots,
+		BaseShaderRegister: 0, RegisterSpace: 2, Flags: d3d12DescRangeFlagDataVolatile,
+	}
+	var params [7]d3d12RootParam1
 	params[0] = d3d12RootParam1{ParameterType: d3d12RootParamTypeCBV, ShaderVisibility: d3d12ShaderVisAll}
 	*(*d3d12RootDescriptor1)(unsafe.Pointer(&params[0].Data[0])) = d3d12RootDescriptor1{ShaderRegister: 0, RegisterSpace: 0}
 
 	params[1] = d3d12RootParam1{ParameterType: d3d12RootParamType32BitConstants, ShaderVisibility: d3d12ShaderVisAll}
 	*(*d3d12RootConstants)(unsafe.Pointer(&params[1].Data[0])) = d3d12RootConstants{ShaderRegister: 1, RegisterSpace: 0, Num32BitValues: 8}
 
-	params[2] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisPixel}
-	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[2].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rng))}
+	params[2] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[2].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngFrameSRV))}
+
+	params[3] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[3].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngFrameUAV))}
+
+	params[4] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[4].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngPassSRV))}
+
+	params[5] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisAll}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[5].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngPassUAV))}
+
+	params[6] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisPixel}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[6].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rngTexTable))}
 
 	mkSamp := func(filter, reg, space uint32) d3d12StaticSamplerDesc {
 		return d3d12StaticSamplerDesc{
@@ -236,7 +262,6 @@ func (d *Device) initRootSigAndShaders() error {
 			PParameters:       uintptr(unsafe.Pointer(&params[0])),
 			NumStaticSamplers: uint32(len(samps)),
 			PStaticSamplers:   uintptr(unsafe.Pointer(&samps[0])),
-			Flags:             d3d12RootSigFlagDirectHeapIdx | d3d12RootSigFlagSamplerHeapIdx,
 		},
 	}
 	var blob, errBlob uintptr
@@ -245,7 +270,11 @@ func (d *Device) initRootSigAndShaders() error {
 		uintptr(unsafe.Pointer(&blob)),
 		uintptr(unsafe.Pointer(&errBlob)),
 	)
-	runtime.KeepAlive(rng)
+	runtime.KeepAlive(rngFrameSRV)
+	runtime.KeepAlive(rngFrameUAV)
+	runtime.KeepAlive(rngPassSRV)
+	runtime.KeepAlive(rngPassUAV)
+	runtime.KeepAlive(rngTexTable)
 	runtime.KeepAlive(params)
 	runtime.KeepAlive(samps)
 	if errBlob != 0 {
@@ -276,23 +305,17 @@ func (d *Device) initRootSigAndShaders() error {
 	}
 	runtime.KeepAlive(argDescs)
 
-	dxc, err := newDXCCompiler()
-	if err != nil {
-		return err
-	}
-	d.dxc = dxc
-
 	specs := []struct{ name, prof string }{
-		{"cs_cull", "cs_6_6"}, {"cs_cull_spans", "cs_6_6"},
-		{"cs_cull_scatter", "cs_6_6"}, {"cs_roi_blur", "cs_6_6"},
-		{"vs_earlyz", "vs_6_6"}, {"ps_earlyz", "ps_6_6"},
-		{"vs_unified", "vs_6_6"}, {"ps_unified", "ps_6_6"},
-		{"vs_layer", "vs_6_6"}, {"ps_layer_scratch", "ps_6_6"}, {"ps_blit", "ps_6_6"},
-		{"vs_clear", "vs_6_6"}, {"ps_clear", "ps_6_6"},
-		{"vs_custom", "vs_6_6"},
+		{"cs_cull", "cs_5_1"}, {"cs_cull_spans", "cs_5_1"},
+		{"cs_cull_scatter", "cs_5_1"}, {"cs_roi_blur", "cs_5_1"},
+		{"vs_earlyz", "vs_5_1"}, {"ps_earlyz", "ps_5_1"},
+		{"vs_unified", "vs_5_1"}, {"ps_unified", "ps_5_1"},
+		{"vs_layer", "vs_5_1"}, {"ps_layer_scratch", "ps_5_1"}, {"ps_blit", "ps_5_1"},
+		{"vs_clear", "vs_5_1"}, {"ps_clear", "ps_5_1"},
+		{"vs_custom", "vs_5_1"},
 	}
 	for _, sp := range specs {
-		bc, cerr := d.dxc.compile(embeddedHLSL, sp.name, sp.prof)
+		bc, cerr := compileHLSL(embeddedHLSL, sp.name, sp.prof)
 		if cerr != nil {
 			return cerr
 		}
@@ -429,7 +452,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 		if entry.Desc.HLSLSource != "" || entry.Desc.PortableSource != "" {
 			hlsl := gpu.BuildPortableCustomHLSL(entry.Desc)
 			var err error
-			if psBC, err = d.dxc.compile(hlsl, "_etch_custom_ps", "ps_6_6"); err != nil {
+			if psBC, err = compileHLSL(hlsl, "_etch_custom_ps", "ps_5_1"); err != nil {
 				return 0, err
 			}
 		} else {
@@ -536,10 +559,6 @@ func (d *Device) Close() {
 	for _, p := range [11]*uintptr{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.cmdSig, &d.rootSig, &d.uploadFence, &d.uploadCL, &d.uploadAlloc, &d.queue, &d.dev} {
 		releaseCOM(*p)
 		*p = 0
-	}
-	if d.dxc != nil {
-		d.dxc.close()
-		d.dxc = nil
 	}
 	releaseCOM(d.adapter)
 	releaseCOM(d.factory)
