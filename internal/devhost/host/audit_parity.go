@@ -11,8 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
@@ -123,6 +122,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		liveIssues       []string
 		res              gpu.Resources
 		gpuPref          string
+		resolvedBackend  string
 		ovw, defs, rerrs uint64
 	}
 	snap, ran := runOnMainResult(b.h, func() paritySnap {
@@ -138,6 +138,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		}
 		out.res = b.h.cloneResourcesOnMain()
 		out.gpuPref = strings.ToLower(strings.TrimSpace(b.h.cfg.GPUPref))
+		out.resolvedBackend = b.h.resolvedBackendNameOnMain()
 		out.ovw = b.h.unrenderedOverwrites.Load()
 		out.defs = b.h.drawableDeferrals.Load()
 		out.rerrs = b.h.renderErrors.Load()
@@ -150,8 +151,9 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		defer snap.res.Textures.Close()
 	}
 
+	targetBackend := resolveParityBackendName(snap.resolvedBackend, snap.gpuPref)
 	out := ctl.AuditParityResult{
-		Backend:              "metal",
+		Backend:              targetBackend,
 		UnrenderedOverwrites: snap.ovw,
 		DrawableDeferrals:    snap.defs,
 		RenderErrors:         snap.rerrs,
@@ -170,7 +172,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	out.Scale = scale
 	out.IntegrityIssues = append(out.IntegrityIssues, snap.liveIssues...)
 
-	if snap.gpuPref == "software" {
+	if snap.gpuPref == "software" || snap.gpuPref == "sw" || targetBackend == "software" {
 		out.Backend = "software"
 		out.Note = "software backend active; pixel oracle diff skipped"
 		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
@@ -183,15 +185,23 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		debug.FreeOSMemory()
 	}()
 
-	mr, err := metal.NewOffscreenRenderer(pw, ph, scale)
+	mr, err := rt.NewOffscreenRenderer(targetBackend, pw, ph, scale)
 	if err != nil {
-		out.Note = fmt.Sprintf("metal offscreen unavailable (%v); integrity only", err)
+		out.Note = fmt.Sprintf("%s offscreen unavailable (%v); integrity only", targetBackend, err)
 		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
 		return out, nil
 	}
 	defer mr.Destroy()
+	if got := gpuBackendLabel(mr.Caps().Backend); got != "" {
+		out.Backend = got
+	}
 
-	sr := software.NewRenderer(pw, ph, scale)
+	sr, err := rt.NewOffscreenRenderer("software", pw, ph, scale)
+	if err != nil {
+		out.Note = fmt.Sprintf("software oracle unavailable (%v); integrity only", err)
+		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
+		return out, nil
+	}
 	defer sr.Destroy()
 
 	vp := geom.RectF{W: float64(sc.LayoutWidth), H: float64(sc.LayoutHeight)}
@@ -205,7 +215,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	}
 
 	if _, err := mr.Render(sc, &mPlan, snap.res); err != nil {
-		out.Note = fmt.Sprintf("metal render failed: %v", err)
+		out.Note = fmt.Sprintf("%s render failed: %v", out.Backend, err)
 		out.OK = false
 		return out, nil
 	}
@@ -224,7 +234,12 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	if hasMRR {
 		mStride, mw, mh, mOK = mRR.Readback(mPix)
 	}
-	sStride, sw, sh, sOK := sr.Readback(sPix)
+	sRR, hasSRR := any(sr).(gpu.ReadbackRenderer)
+	var sStride, sw, sh int
+	var sOK bool
+	if hasSRR {
+		sStride, sw, sh, sOK = sRR.Readback(sPix)
+	}
 	if !mOK || !sOK || mw != sw || mh != sh {
 		out.Note = "offscreen readback unavailable"
 		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
@@ -273,6 +288,29 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	}
 	out.OK = len(out.IntegrityIssues) == 0 && maxDelta <= 3 && out.MismatchPct <= 0.5 && snap.ovw == 0 && snap.rerrs == 0
 	return out, nil
+}
+
+func resolveParityBackendName(resolved, pref string) string {
+	switch resolved {
+	case "metal", "vulkan", "d3d12", "software":
+		return resolved
+	}
+	switch pref {
+	case "metal", "vulkan", "d3d12", "software":
+		return pref
+	case "vk":
+		return "vulkan"
+	case "sw":
+		return "software"
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return "d3d12"
+	case "linux":
+		return "vulkan"
+	default:
+		return "metal"
+	}
 }
 
 func absInt(v int) int {

@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/devtools"
@@ -112,6 +113,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				}, control.ButtonOpts{
 					Label:           "Toggle Etch DevTools",
 					TestID:          "dev-pill-etch-badge",
+					KeyShortcuts:    devtools.DevToolsToggleKeyShortcuts(runtime.GOOS),
 					PreserveFocus:   true,
 					StopPropagation: true,
 				}).
@@ -216,6 +218,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				}, control.ToggleButtonOpts{
 					Label:           "Toggle Canvas Picker",
 					TestID:          "dev-pill-picker-toggle",
+					KeyShortcuts:    devtools.InspectorShortcutLabel(runtime.GOOS),
 					PreserveFocus:   true,
 					StopPropagation: true,
 					OnChange: func(bool) {

@@ -296,13 +296,49 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		// when this connection does not already own WinID == 1.
 		if existing := h.wins[1]; existing != nil && !cc.ownsWin(1) && !cw.Panel && cw.Flyout == nil {
 			opts := cw.ToDriverOptions()
-			reused := !h.standbyCreated
+			wasStandby := h.standbyCreated
+			reused := !wasStandby
 			h.standbyCreated = false
-			if opts != nil && opts.Title != "" {
-				existing.SetTitle(opts.Title)
+			if opts != nil {
+				if opts.Title != "" {
+					existing.SetTitle(opts.Title)
+				}
+				if wasStandby {
+					existing.SetResizable(opts.Resizable)
+					existing.SetMovable(opts.Movable)
+					existing.SetClosable(opts.Closable)
+					existing.SetAlwaysOnTop(opts.AlwaysOnTop)
+					existing.SetHasShadow(opts.HasShadow)
+					if opts.MinSize.Width > 0 || opts.MinSize.Height > 0 {
+						existing.SetMinimumSize(opts.MinSize)
+					}
+					if opts.MaxSize.Width > 0 || opts.MaxSize.Height > 0 {
+						existing.SetMaximumSize(opts.MaxSize)
+					}
+					if opts.Width > 0 && opts.Height > 0 {
+						cb := existing.ContentBounds()
+						if cb.Width != opts.Width || cb.Height != opts.Height {
+							existing.SetContentBounds(driver.Rect{X: cb.X, Y: cb.Y, Width: opts.Width, Height: opts.Height})
+							if opts.Center {
+								existing.Center()
+							}
+						}
+					}
+					if opts.FullScreen {
+						existing.SetFullScreen(true)
+					} else if opts.Maximized {
+						existing.Maximize()
+					}
+					if cw.Hidden {
+						existing.Hide()
+					}
+				}
 			}
 			cc.claimWin(1)
 			m := snapshotMetrics(existing, opts)
+			if cw.Hidden {
+				m.Visible = existing.IsVisible()
+			}
 			h.winMetrics[1] = m
 			ch <- winRes{winID: 1, reused: reused, metrics: m}
 			return
@@ -328,7 +364,7 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 			ch <- winRes{err: err}
 			return
 		}
-		if pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref)); pref == "" || pref == "auto" || pref == "metal" {
+		if pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref)); pref != "software" && pref != "sw" {
 			if surf := w.Surface(); surf != nil {
 				_ = surf.Native()
 			}
@@ -470,6 +506,7 @@ func (h *Host) handleWindowOp(cc *clientConn, op proto.WindowOp) {
 					w.Show()
 				}
 			}
+			h.winMetrics[op.WinID] = snapshotMetrics(w, nil)
 			if op.WinID == 1 {
 				h.kickInitialFrameOnMain(cc, wasVisible)
 			}
@@ -479,6 +516,7 @@ func (h *Host) handleWindowOp(cc *clientConn, op proto.WindowOp) {
 			if !wasVisible {
 				w.ShowInactive()
 			}
+			h.winMetrics[op.WinID] = snapshotMetrics(w, nil)
 			if op.WinID == 1 {
 				h.kickInitialFrameOnMain(cc, wasVisible)
 			}

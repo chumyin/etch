@@ -571,3 +571,130 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 		return liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA}) == driver.OutcomeTextInput
 	}, "live host KeyPressed OutcomeTextInput while TextInput active")
 }
+
+func TestCrossPlatformHostShortcutsXrayBackendAndStandbyHandover(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	liveHost, err := New(Config{
+		Backend:        mockB,
+		Addr:           shortSocketAddr(t),
+		CtlAddr:        shortSocketAddr(t),
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "XPlatHostTest",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+	<-liveHost.backendReady
+
+	// 1. Standby error window handover applies real app geometry & copy shortcut works.
+	var copiedText string
+	liveHost.overlay.mu.Lock()
+	origOnCopy := liveHost.overlay.onCopy
+	liveHost.overlay.onCopy = func(txt string) { copiedText = txt }
+	liveHost.overlay.mu.Unlock()
+	liveHost.SetError("Compile Error", "undefined: Foo")
+	waitUntil(t, 2*time.Second, func() bool {
+		wins := mockB.Windows()
+		return len(wins) == 1 && wins[0].Bounds().Width == 900
+	}, "standby error window created at 900x600")
+
+	liveHost.runOnMainSafe(func() {
+		liveHost.overlay.Render(900, 600, 1, false, time.Now())
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyC, Mods: devtools.PrimaryMod()})
+	})
+	if copiedText != "Compile Error\n\nundefined: Foo" {
+		t.Fatalf("expected ModPrimary+C on error card to copy error text, got %q", copiedText)
+	}
+	liveHost.overlay.mu.Lock()
+	liveHost.overlay.onCopy = origOnCopy
+	liveHost.overlay.mu.Unlock()
+	liveHost.SetSynced(10 * time.Millisecond)
+
+	cli := client.NewBackend(liveHost.Addr())
+	if err := cli.Init(&noopAppHandler{}, driver.AppOptions{Name: "HandoverApp"}); err != nil {
+		t.Fatalf("cli.Init: %v", err)
+	}
+	defer cli.Quit()
+	win, err := cli.NewWindow(&driver.WindowOptions{
+		Title:   "Real App",
+		Width:   640,
+		Height:  420,
+		Center:  true,
+		Surface: true,
+	}, &noopWinHandler{})
+	if err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	if win.Handle() != 1 {
+		t.Fatalf("standby handover winID = %d, want 1", win.Handle())
+	}
+	if b := mockB.Windows()[0].ContentBounds(); b.Width != 640 || b.Height != 420 {
+		t.Fatalf("standby handover ContentBounds = %+v, want 640x420", b)
+	}
+
+	// 2. F12 toggles DevTools open; Ctrl+Shift+C / Cmd+Shift+C toggles picker while open; F12 closes it.
+	if out := liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyF12}); out != driver.OutcomeHandled {
+		t.Fatalf("F12 open outcome = %v, want Handled", out)
+	}
+	if !liveHost.mount.IsOpen() {
+		t.Fatal("expected F12 to open DevTools")
+	}
+	if out := liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyC, Mods: devtools.PrimaryMod() | input.ModShift}); out != driver.OutcomeHandled || !liveHost.picker.Active() {
+		t.Fatalf("inspector shortcut while DevTools open: outcome=%v active=%v", out, liveHost.picker.Active())
+	}
+	liveHost.picker.SetActive(false)
+	if out := liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyF12}); out != driver.OutcomeHandled {
+		t.Fatalf("F12 close outcome = %v, want Handled", out)
+	}
+	if liveHost.mount.IsOpen() {
+		t.Fatal("expected second F12 to close DevTools")
+	}
+
+	// 3. Resolved backend is reported cleanly on status, xray, and audit parity.
+	pkt := sampleScenePacket(1)
+	raw := proto.EncodeETCHFRM2(&pkt)
+	if _, ok := liveHost.handleFrame(proto.FrameReady{WinID: 1, Slot: -1, ByteLen: uint32(len(raw)), FrameSeq: 1}, raw); !ok {
+		t.Fatal("handleFrame failed")
+	}
+
+	hostCtl, err := ctl.Dial(liveHost.CtlAddr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer hostCtl.Close()
+
+	var st struct {
+		Runtime *ctl.RuntimeInfo `json:"runtime"`
+	}
+	if err := hostCtl.DoJSON("status", &st); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.Runtime == nil || st.Runtime.Backend != "software" || st.Runtime.Surfaces != 1 {
+		t.Fatalf("unexpected status.Runtime: %+v", st.Runtime)
+	}
+
+	var xb ctl.XrayBundle
+	if err := hostCtl.DoJSON(ctl.CmdXray, &xb); err != nil {
+		t.Fatalf("xray: %v", err)
+	}
+	if xb.Backend != "software" || xb.Surfaces != 1 {
+		t.Fatalf("unexpected xray bundle backend/surfaces: %+v", xb)
+	}
+
+	var parity ctl.AuditParityResult
+	if err := hostCtl.DoJSON(ctl.CmdAudit+" parity", &parity); err != nil {
+		t.Fatalf("audit parity: %v", err)
+	}
+	if !parity.OK || parity.Backend != "software" {
+		t.Fatalf("unexpected audit parity result: %+v", parity)
+	}
+}

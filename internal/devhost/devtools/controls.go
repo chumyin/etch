@@ -526,7 +526,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 			pCol, pState = ColCoral, "FAIL"
 		}
 		DevKVRow(c, "Oracle Parity", fmt.Sprintf("%s · %s max_delta=%d mismatch=%.2f%% errs=%d",
-			pState, nonEmptyOr(parity.Backend, "auto"), parity.MaxDelta, parity.MismatchPct, parity.RenderErrors), pCol)
+			pState, FormatBackendDisplayName(parity.Backend), parity.MaxDelta, parity.MismatchPct, parity.RenderErrors), pCol)
 
 		if len(audit.Issues) == 0 {
 			ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {

@@ -45,6 +45,7 @@ type DevButtonOpts struct {
 	Disabled      bool
 	PreserveFocus bool
 	StopProp      bool
+	KeyShortcuts  string
 }
 
 // DevButton renders an L3 control.Button with explicit visual hierarchy,
@@ -78,6 +79,7 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 	b := control.Button(c, clickHandler, control.ButtonOpts{
 		Label:           opts.AriaLabel,
 		TestID:          opts.TestID,
+		KeyShortcuts:    opts.KeyShortcuts,
 		Disabled:        opts.Disabled,
 		PreserveFocus:   opts.PreserveFocus,
 		StopPropagation: opts.StopProp,

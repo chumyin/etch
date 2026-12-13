@@ -28,7 +28,7 @@ func renderXraySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	pane.ScrollArea(c, scrollSt, func(c *ui.Ctx) {
 		ui.Col(c).W(ui.Fill).H(ui.Hug).PadAll(10).Gap(10).Body(func() {
 			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-				DevMetricCell(c, "BACKEND", nonEmptyOr(xr.Backend, "auto"), ColIce)
+				DevMetricCell(c, "BACKEND", FormatBackendDisplayName(xr.Backend), ColIce)
 				DevMetricCell(c, "CULL PATH", cullStr, ColBlue)
 				DevMetricCell(c, "RDG LOWER", rdgStr, ColEmerald)
 				DevMetricCell(c, "DIRTY AREA", fmt.Sprintf("%.1f%%", xr.DirtyArea*100), ColAmber)

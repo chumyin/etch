@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -257,6 +258,8 @@ func (c *clientConn) releaseWin(id uint32) {
 	c.winMu.Unlock()
 }
 
+var hostSHMSeq atomic.Uint64
+
 // New constructs and binds a persistent Scene Host listener, SHM ring, and optional ctl server.
 func New(cfg Config) (*Host, error) {
 	if cfg.AppName == "" {
@@ -278,7 +281,7 @@ func New(cfg Config) (*Host, error) {
 		shmDir = os.TempDir()
 	}
 	_ = os.MkdirAll(shmDir, 0o755)
-	shmPath := filepath.Join(shmDir, fmt.Sprintf("etchfrm2-%d.shm", os.Getpid()))
+	shmPath := filepath.Join(shmDir, fmt.Sprintf("etchfrm2-%d-%d.shm", os.Getpid(), hostSHMSeq.Add(1)))
 	shm, err := proto.CreateSHM(shmPath, proto.DefaultSHMSlotBytes)
 	if err != nil {
 		// Non-fatal fallback: inline MsgFrame still works if mmap is unavailable.
@@ -453,22 +456,70 @@ func (h *Host) isMainThread() bool {
 	return gid != 0 && gid == goroutineID()
 }
 
+func gpuBackendLabel(b gpu.BackendKind) string {
+	switch b {
+	case gpu.BackendMetal:
+		return "metal"
+	case gpu.BackendVulkan:
+		return "vulkan"
+	case gpu.BackendD3D12:
+		return "d3d12"
+	case gpu.BackendSoftware:
+		return "software"
+	default:
+		return ""
+	}
+}
+
+func (h *Host) resolvedBackendNameOnMain() string {
+	if h == nil {
+		return "auto"
+	}
+	if h.renderer != nil {
+		if name := gpuBackendLabel(h.renderer.Caps().Backend); name != "" {
+			return name
+		}
+	}
+	if h.hasCachedCaps {
+		if name := gpuBackendLabel(h.cachedCaps.Backend); name != "" {
+			return name
+		}
+	}
+	if pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref)); pref != "" && pref != "auto" {
+		if pref == "sw" {
+			return "software"
+		}
+		if pref == "vk" {
+			return "vulkan"
+		}
+		return pref
+	}
+	return "auto"
+}
+
 func (h *Host) ctlHooks() ctl.Hooks {
 	return ctl.Hooks{
 		Info: func() ctl.RuntimeInfo {
-			backendName := h.cfg.GPUPref
-			if backendName == "" {
-				backendName = "auto"
+			type infoRes struct {
+				backend string
+				wins    int
 			}
-			wins, ok := runOnMainResult(h, func() int {
-				return len(h.wins)
+			res, ok := runOnMainResult(h, func() infoRes {
+				return infoRes{
+					backend: h.resolvedBackendNameOnMain(),
+					wins:    len(h.wins),
+				}
 			})
 			if !ok {
-				wins = 0
+				backendName := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
+				if backendName == "" {
+					backendName = "auto"
+				}
+				return ctl.RuntimeInfo{Backend: backendName}
 			}
 			return ctl.RuntimeInfo{
-				Backend:  backendName,
-				Surfaces: wins,
+				Backend:  res.backend,
+				Surfaces: res.wins,
 			}
 		},
 	}

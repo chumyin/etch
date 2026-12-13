@@ -2,6 +2,7 @@ package devtools
 
 import (
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/ekesti/etch/internal/devhost/icon"
@@ -200,6 +201,31 @@ func renderShell(c *ui.Ctx, st *Store) {
 			}
 		}).
 		Body(func() {
+			closeDevTools := func() {
+				cfg := st.Mount.Peek()
+				if cfg.Mode == "" {
+					cfg.Mode = ctl.MountInWindow
+				}
+				cfg.Open = false
+				st.SetMountMode(cfg)
+			}
+			toggleMods := input.ModCtrl | input.ModShift
+			if runtime.GOOS == "darwin" {
+				toggleMods = input.ModSuper | input.ModAlt
+			}
+			ui.OnWindowShortcut(c, input.KeyF12, 0, closeDevTools, ui.ShortcutOpts{AllowInTextInput: true})
+			ui.OnWindowShortcut(c, input.KeyI, toggleMods, closeDevTools, ui.ShortcutOpts{AllowInTextInput: true})
+			ui.OnWindowShortcut(c, input.KeyW, input.ModPrimary, closeDevTools)
+			ui.OnWindowShortcut(c, input.KeyC, input.ModPrimary|input.ModShift, func() {
+				st.TogglePicker(!st.PickerActive.Peek())
+			})
+			ui.OnWindowShortcut(c, input.KeyR, input.ModPrimary, func() {
+				_ = st.RefreshForTab(st.ActiveTab.Peek())
+			})
+			ui.OnWindowShortcut(c, input.KeyF5, 0, func() {
+				_ = st.RefreshForTab(st.ActiveTab.Peek())
+			})
+
 			renderWorkbenchHeader(c, st, activeTab, pickerOn, curMount, caps, auditLayout, env)
 			HairlineH(c)
 
@@ -416,14 +442,15 @@ func renderWorkbenchHeader(
 									pickLbl = "Inspect"
 								}
 								DevButton(c, pickLbl, BtnToggle, DevButtonOpts{
-									Icon:      icon.Crosshair,
-									HasIcon:   true,
-									Compact:   true,
-									Active:    pickerOn,
-									Accent:    ColIce,
-									Fill:      ColIceFill,
-									TestID:    "devtools-pick-toggle",
-									AriaLabel: "Toggle element picker",
+									Icon:         icon.Crosshair,
+									HasIcon:      true,
+									Compact:      true,
+									Active:       pickerOn,
+									Accent:       ColIce,
+									Fill:         ColIceFill,
+									TestID:       "devtools-pick-toggle",
+									AriaLabel:    "Toggle element picker",
+									KeyShortcuts: InspectorShortcutLabel(runtime.GOOS),
 								}, func() {
 									st.TogglePicker(!pickerOn)
 								})
@@ -511,17 +538,19 @@ func renderWorkbenchHeader(
 							tb.Separator(c).W(ui.Px(1)).H(ui.Px(16)).Bg(ColHairline)
 
 							tb.Item(DevIconButton(c, icon.Refresh, BtnQuiet, DevButtonOpts{
-								Compact:   true,
-								TestID:    "devtools-refresh-btn",
-								AriaLabel: "Refresh telemetry",
+								Compact:      true,
+								TestID:       "devtools-refresh-btn",
+								AriaLabel:    "Refresh telemetry",
+								KeyShortcuts: RefreshShortcutKeyShortcuts(runtime.GOOS),
 							}, func() {
 								_ = st.RefreshForTab(activeTab)
 							}))
 
 							tb.Item(DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
-								Compact:   true,
-								TestID:    "devtools-close",
-								AriaLabel: "Close DevTools",
+								Compact:      true,
+								TestID:       "devtools-close",
+								AriaLabel:    "Close DevTools",
+								KeyShortcuts: DevToolsToggleKeyShortcuts(runtime.GOOS),
 							}, func() {
 								cfg := curMount
 								if cfg.Mode == "" {

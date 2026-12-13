@@ -2,6 +2,7 @@ package host
 
 import (
 	"math"
+	"runtime"
 	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -403,6 +404,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 			Border(ui.Stroke(1.25, devtools.ColCoral.WithAlpha(0.70))).
 			Shadow(ui.Shadow{Blur: 28, OffsetY: 12, Color: ui.RGBA(0, 0, 0, 0.50)}).
 			Body(func() {
+				ui.OnWindowShortcut(c, input.KeyC, devtools.PrimaryMod(), o.triggerCopy, ui.ShortcutOpts{ModalExempt: true})
 				ui.Row(c).
 					W(ui.Fill).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
@@ -431,7 +433,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 								control.Button(c, o.triggerCopy, control.ButtonOpts{
 									Label:        copyLabel,
 									TestID:       "dev-overlay-copy",
-									KeyShortcuts: "Mod+C",
+									KeyShortcuts: devtools.CopyShortcutLabel(runtime.GOOS),
 								}).
 									Radius(7).
 									PadXY(10, 6).

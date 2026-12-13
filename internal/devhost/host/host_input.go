@@ -3,20 +3,23 @@ package host
 import (
 	"runtime"
 
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/input"
 )
 
 func isDevToolsToggleShortcut(ev driver.SurfaceEvent) bool {
-	if ev.Kind != input.KeyPressed || ev.Key != input.KeyI {
+	if ev.Kind != input.KeyPressed {
 		return false
 	}
-	if runtime.GOOS == "darwin" {
-		const need = input.ModSuper | input.ModAlt
-		return ev.Mods&need == need
+	return devtools.IsDevToolsToggleKey(runtime.GOOS, ev.Key, ev.Mods)
+}
+
+func isInspectorToggleShortcut(ev driver.SurfaceEvent) bool {
+	if ev.Kind != input.KeyPressed {
+		return false
 	}
-	const need = input.ModCtrl | input.ModShift
-	return ev.Mods&need == need
+	return devtools.IsInspectorToggleKey(runtime.GOOS, ev.Key, ev.Mods)
 }
 
 // handleHostSurfaceEvent intercepts global DevTools shortcuts, active HostPicker events,
@@ -28,6 +31,11 @@ func (h *Host) handleHostSurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcom
 	}
 	if isDevToolsToggleShortcut(ev) && h.mount != nil {
 		h.mount.Toggle()
+		return driver.OutcomeHandled
+	}
+	if isInspectorToggleShortcut(ev) && h.picker != nil &&
+		((h.mount != nil && h.mount.IsOpen()) || h.picker.Active()) {
+		h.picker.SetActive(!h.picker.Active())
 		return driver.OutcomeHandled
 	}
 	if h.picker != nil && h.picker.HandleEvent(ev) {

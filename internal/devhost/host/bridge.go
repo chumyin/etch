@@ -567,11 +567,81 @@ func (b *ctlBridge) handlePixel(args []string, _ string) (any, error) {
 	return res, nil
 }
 
-func (b *ctlBridge) handleXray(args []string, _ string) (any, error) {
-	sub := "now"
-	if len(args) > 0 {
-		sub = strings.ToLower(args[0])
+func (b *ctlBridge) handleXrayBundle() (ctl.XrayBundle, error) {
+	var out ctl.XrayBundle
+	if b.hasUpstream() {
+		if resp, err := b.upstreamCommand(ctl.CmdXray); err == nil && resp.OK && len(resp.Data) > 0 {
+			_ = json.Unmarshal(resp.Data, &out)
+		}
 	}
+	if b.h == nil {
+		return out, nil
+	}
+	type hostXraySnap struct {
+		backend   string
+		surfaces  int
+		hasPkt    bool
+		sum       ctl.FrameCaptureSummary
+		passes    []ctl.RDGPassSummary
+		tel       ctl.LavenderTelemetry
+	}
+	snap, ran := runOnMainResult(b.h, func() hostXraySnap {
+		hs := hostXraySnap{
+			backend:  b.h.resolvedBackendNameOnMain(),
+			surfaces: len(b.h.wins),
+		}
+		if b.h.hasPkt {
+			hs.hasPkt = true
+			var sum ctl.FrameCaptureSummary
+			if b.h.xray != nil && len(b.h.xray.list()) == 0 && !b.h.xray.userCleared.Load() {
+				sum = b.h.xray.capture(&b.h.curPkt, &b.h.rdgPlan, b.h.nowFn().UnixNano())
+			} else {
+				sum = buildCaptureSummary(0, 0, &b.h.curPkt, &b.h.rdgPlan)
+			}
+			dump := buildCaptureDump(sum, &b.h.curPkt, &b.h.rdgPlan)
+			hs.sum = dump.Summary
+			hs.passes = dump.Passes
+			t := b.h.curPkt.Telemetry
+			hs.tel = ctl.LavenderTelemetry{
+				ItemCount:         t.ItemCount,
+				ParamCount:        t.ParamCount,
+				TransformCount:    t.TransformCount,
+				ClipCount:         t.ClipCount,
+				GlyphRunCount:     t.GlyphRunCount,
+				ActiveChannels:    t.ActiveChannels,
+				ActiveHoverLeases: t.ActiveHoverLeases,
+				BufferAgeHits:     t.BufferAgeHits,
+				CullMode:          t.CullMode,
+				MemorylessDepth:   t.MemorylessDepth,
+				ScratchRTBytes:    t.ScratchRTBytes,
+				SnapshotBuildNS:   t.SnapshotBuildNS,
+			}
+		}
+		return hs
+	})
+	if ran {
+		if snap.backend != "" {
+			out.Backend = snap.backend
+		}
+		if snap.surfaces > 0 {
+			out.Surfaces = snap.surfaces
+		}
+		if snap.hasPkt {
+			out.CullMode = snap.sum.CullMode
+			out.RDGMode = snap.sum.RDGMode
+			out.DirtyArea = snap.sum.DirtyAreaFrac
+			out.Passes = snap.passes
+			out.Telemetry = snap.tel
+		}
+	}
+	return out, nil
+}
+
+func (b *ctlBridge) handleXray(args []string, _ string) (any, error) {
+	if len(args) == 0 {
+		return b.handleXrayBundle()
+	}
+	sub := strings.ToLower(args[0])
 	switch sub {
 	case "now":
 		if b.h != nil && b.h.xray != nil {
