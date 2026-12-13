@@ -201,17 +201,26 @@ func (b *Backend) Step() {
 	if b.quitting.Load() {
 		return
 	}
+	if b.pumpMessages() {
+		return
+	}
 	procMsgWaitForMultipleObjectsEx.Call(0, 0, 500, qsAllInput, mwmoInputAvailable)
+	b.pumpMessages()
+}
+
+func (b *Backend) pumpMessages() bool {
 	var m msg
+	drained := false
 	for {
 		r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmRemove)
 		if r == 0 {
-			return
+			return drained
 		}
+		drained = true
 		if m.Message == wmQuit {
 			b.quitting.Store(true)
 			procPostQuitMessage.Call(m.WParam) // for the loop running outside
-			return
+			return true
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))

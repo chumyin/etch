@@ -33,11 +33,18 @@ type AccessChild struct {
 	Bounds geom.RectF
 }
 
+// AccessProvider supplies virtual accessibility children for custom widgets
+// (such as editors or virtualized grids). Optional capabilities (like
+// AccessFocusedProvider) are queried via side-interfaces so AccessProvider's
+// core method set remains stable across 1.x.
 type AccessProvider interface {
 	AccessChildCount() int
 	AccessChild(index int) AccessChild
 	AccessAction(index int, action input.AccessActionKind, ev input.AccessActionEvent) bool
 }
+
+// AccessFocusedProvider is an optional side-interface implemented alongside
+// AccessProvider to report which virtual child currently holds logical focus.
 type AccessFocusedProvider interface{ AccessFocusedChild() (index int, ok bool) }
 
 func virtualAccessID(hostID NodeID, index int) uint64 {

@@ -65,7 +65,8 @@ func runOnMainValue[T any](call string, fn func() T) T {
 func Available() bool { return provider() != nil }
 
 // Check reports spelling issues in text and, when grammar is true, grammar
-// issues as well.
+// issues as well on backends that support native grammar checking (backends
+// without grammar support return spelling issues only).
 func Check(text string, grammar bool) []Issue {
 	return runOnMainValue("spelling.Check", func() []Issue {
 		sp := provider()
@@ -159,7 +160,7 @@ func PredictsInline() bool {
 }
 
 // Predict requests inline text prediction at byte offset at in text and
-// invokes cb with the predicted suffix, or "".
+// invokes cb on the main thread with the predicted suffix, or "".
 func Predict(text string, at int, cb func(string)) {
 	if cb == nil {
 		return

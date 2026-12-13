@@ -1,6 +1,8 @@
 // Package dialog displays native file open, file save, and message dialogs.
 // Its functions block until the dialog is dismissed and are safe to call from
-// any goroutine.
+// any goroutine. When called on the main thread, Etch pumps native events
+// while waiting for the dialog to close; call from a background goroutine if
+// re-entrant event delivery is undesirable.
 package dialog
 
 import (
@@ -142,6 +144,20 @@ func toFilters(fs []FileFilter) []driver.FileFilter {
 	return out
 }
 
+// dispatchOnMain runs fn directly when already on the main thread (avoiding a
+// re-entrant PostMain round-trip and potential stall on synchronous/mock
+// backends), otherwise posts it to the main loop.
+func dispatchOnMain(fn func()) bool {
+	if host.IsMainThread != nil && host.IsMainThread() {
+		if host.Stopped != nil && host.Stopped() {
+			return false
+		}
+		fn()
+		return true
+	}
+	return host.PostMain(fn)
+}
+
 // Open shows a dialog to pick files or directories and returns the chosen
 // paths, or nil when canceled.
 func Open(opts OpenOptions) ([]string, error) {
@@ -164,7 +180,7 @@ func Open(opts OpenOptions) ([]string, error) {
 		CreateDirectories:          opts.CreateDirectories,
 		TreatPackagesAsDirectories: opts.TreatPackagesAsDirectories,
 	}
-	if !host.PostMain(func() {
+	if !dispatchOnMain(func() {
 		host.Backend().Dialogs().ShowOpenDialog(host.WindowNative(opts.Parent), popts, func(paths []string, err error) {
 			host.Deliver(ch, result{paths, err})
 		})
@@ -252,7 +268,7 @@ func Save(opts SaveOptions) (string, error) {
 		CreateDirectories:          opts.CreateDirectories,
 		TreatPackagesAsDirectories: opts.TreatPackagesAsDirectories,
 	}
-	if !host.PostMain(func() {
+	if !dispatchOnMain(func() {
 		host.Backend().Dialogs().ShowSaveDialog(host.WindowNative(opts.Parent), popts, func(path string, err error) {
 			host.Deliver(ch, result{path, err})
 		})
@@ -300,7 +316,7 @@ func Message(opts MessageOptions) (MessageResult, error) {
 		CheckboxChecked: opts.CheckboxChecked,
 	}
 	ch := make(chan result, 1)
-	if !host.PostMain(func() {
+	if !dispatchOnMain(func() {
 		host.Backend().Dialogs().ShowMessageBox(host.WindowNative(opts.Parent), popts, func(r driver.MessageBoxResult, err error) {
 			button := r.Response
 			if button < 0 || button >= len(buttons) {

@@ -231,3 +231,43 @@ func TestDialogLocalizedDefaultsAndError(t *testing.T) {
 		t.Errorf("CancelID with HasCancelButton=true = %d, want 0", seen[2].CancelID)
 	}
 }
+
+// TestDialogFromMainThread verifies that Open, Save, and Message complete
+// without deadlocking when invoked directly on the main thread.
+func TestDialogFromMainThread(t *testing.T) {
+	host.OnMain(func() {
+		fb.OpenResult = []string{"/main-open.txt"}
+		fb.SaveResult = "/main-save.txt"
+		fb.MessageResult = driver.MessageBoxResult{Response: 1, CheckboxChecked: true}
+	})
+	t.Cleanup(func() {
+		host.OnMain(func() {
+			fb.OpenResult = nil
+			fb.SaveResult = ""
+			fb.MessageResult = driver.MessageBoxResult{}
+		})
+	})
+
+	var (
+		paths  []string
+		saved  string
+		msgRes MessageResult
+		err1   error
+		err2   error
+		err3   error
+	)
+	host.OnMain(func() {
+		paths, err1 = Open(OpenOptions{Title: "Main Open"})
+		saved, err2 = Save(SaveOptions{Title: "Main Save"})
+		msgRes, err3 = Message(MessageOptions{Message: "Main Msg", Buttons: []string{"OK", "Cancel"}})
+	})
+	if err1 != nil || !slices.Equal(paths, []string{"/main-open.txt"}) {
+		t.Errorf("main-thread Open = (%v, %v), want ([/main-open.txt], nil)", paths, err1)
+	}
+	if err2 != nil || saved != "/main-save.txt" {
+		t.Errorf("main-thread Save = (%q, %v), want (\"/main-save.txt\", nil)", saved, err2)
+	}
+	if err3 != nil || msgRes.Button != 1 || !msgRes.CheckboxChecked {
+		t.Errorf("main-thread Message = (%+v, %v), want ({Button:1 CheckboxChecked:true}, nil)", msgRes, err3)
+	}
+}

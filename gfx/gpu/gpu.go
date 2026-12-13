@@ -110,6 +110,8 @@ func (m MaterialBlendMode) String() string {
 
 // CustomFragInput carries per-pixel inputs passed to MaterialDesc.SoftwareFrag
 // and mirrors the portable GPU shader ABI across Metal, Vulkan, and D3D12.
+// Callers constructing CustomFragInput or MaterialDesc should use keyed struct
+// literals so future additive fields remain backwards-compatible.
 type CustomFragInput struct {
 	UV         [2]float32                    // normalized [0,1] across primitive bounds
 	LocalPx    [2]float32                    // pixel offset from primitive top-left
@@ -142,7 +144,7 @@ type MaterialDesc struct {
 	// Vulkan (linux/darwin): precompiled SPIR-V fragment shader bytecode.
 	SPIRV []byte
 
-	// D3D12 (windows): HLSL SM 6.6 snippet or precompiled DXIL bytecode.
+	// D3D12 (windows): HLSL SM 5.1+ snippet (compiled to DXBC) or precompiled DXIL bytecode.
 	HLSLSource string
 	DXIL       []byte
 

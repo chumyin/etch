@@ -28,6 +28,10 @@ func (s TextSelection) Caret() int {
 // methods. All calls are synchronous on the main thread. Ranges are absolute
 // UTF-16 document offsets, including marked text. Nil replacement ranges mean
 // the marked range, if present, otherwise the selection.
+//
+// Compatibility: this core method set is frozen for 1.x; any future platform
+// IME capabilities (such as reconversion or clause attributes) will be queried
+// via optional side-interfaces rather than added to TextInputClient.
 type TextInputClient interface {
 	TextForRange(TextRange) (string, TextRange)
 	Selection() TextSelection
@@ -62,7 +66,11 @@ func RunesInUTF16(s string, units int) int {
 }
 
 // UTF16ByteOffset rounds an offset inside a surrogate pair down to its rune.
+// Offsets <= 0 return 0; offsets >= UTF16Len(s) return len(s).
 func UTF16ByteOffset(s string, offset int) int {
+	if offset <= 0 {
+		return 0
+	}
 	for i, r := range s {
 		if offset < utf16.RuneLen(r) {
 			return i
