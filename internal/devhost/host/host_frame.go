@@ -4,17 +4,15 @@ import (
 	"errors"
 	"runtime"
 	"runtime/debug"
-	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
@@ -347,20 +345,28 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	}
 
 	tPres0 := driver.MonotonicNow()
-	if rr, ok := cr.r.(gpu.ReadbackRenderer); ok && win != nil {
-		if surf := win.Surface(); surf != nil {
-			need := pxW * pxH * 4
-			if cap(h.childPix) < need {
-				h.childPix = make([]byte, need)
-			}
-			h.childPix = h.childPix[:need]
-			if st, w, ht, ok := rr.Readback(h.childPix); ok {
-				h.childBGRA = swizzleRGBAToBGRA(h.childBGRA, h.childPix, st, w, ht)
-				surf.PresentPixels(h.childBGRA, st, w, ht)
+	if cr.r.Caps().Backend == gpu.BackendSoftware {
+		presentedSW := false
+		if rr, ok := cr.r.(gpu.ReadbackRenderer); ok && win != nil {
+			if surf := win.Surface(); surf != nil {
+				need := pxW * pxH * 4
+				if cap(h.childPix) < need {
+					h.childPix = make([]byte, need)
+				}
+				h.childPix = h.childPix[:need]
+				if st, w, ht, ok := rr.Readback(h.childPix); ok {
+					h.childBGRA = swizzleRGBAToBGRA(h.childBGRA, h.childPix, st, w, ht)
+					surf.PresentPixels(h.childBGRA, st, w, ht)
+					presentedSW = true
+				}
 			}
 		}
+		if !presentedSW {
+			_ = cr.r.Present()
+		}
+	} else {
+		_ = cr.r.Present()
 	}
-	_ = cr.r.Present()
 	presentNS := int64(driver.MonotonicNow() - tPres0)
 
 	return proto.FrameAck{
@@ -384,18 +390,11 @@ func (h *Host) ensureChildRendererOnMain(winID uint32, win driver.Window, pxW, p
 	if h.childRenderers == nil {
 		h.childRenderers = make(map[uint32]*childRendState)
 	}
-	var r gpu.Renderer
-	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
-	if (pref == "" || pref == "auto" || pref == "metal") && win != nil {
-		if surf := win.Surface(); surf != nil && surf.Native().MetalLayer != 0 {
-			if mr, err := metal.NewHostRenderer(surf); err == nil {
-				r = mr
-			}
-		}
+	var surf driver.Surface
+	if win != nil {
+		surf = win.Surface()
 	}
-	if r == nil {
-		r = software.NewRenderer(pxW, pxH, scale)
-	}
+	r := rt.NewHostRenderer(h.cfg.GPUPref, surf, pxW, pxH, scale)
 	cr := &childRendState{r: r, res: newHostResources(), w: pxW, h: pxH, scale: scale}
 	h.childRenderers[winID] = cr
 	return cr
@@ -521,6 +520,7 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	}
 	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
 		_ = h.renderer.Resize(pxW, pxH, scale)
+		h.lastW, h.lastH, h.lastScale = pxW, pxH, scale
 	}
 
 	tRend0 := driver.MonotonicNow()
@@ -531,11 +531,13 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 
 	renderScene := sc
 	overlayRendered := false
-	isMetal := h.renderer.Caps().Backend == gpu.BackendMetal
+	overlayCompositedGPU := false
+	hostCaps := h.renderer.Caps()
+	useGPUOverlay := hostCaps.Backend != gpu.BackendSoftware && hostCaps.ExternalTexture
 	if h.overlay != nil && h.overlay.Active(h.nowFn()) {
-		if h.overlay.Render(lw, lh, scale, isMetal, h.nowFn()) {
+		if h.overlay.RenderForBackend(lw, lh, scale, hostCaps.Backend, h.nowFn()) {
 			overlayRendered = true
-			if isMetal {
+			if useGPUOverlay {
 				if desc, ok := h.overlay.ExportTexture(); ok {
 					if h.res.Textures == nil {
 						h.res.Textures = gpu.NewTextureRegistry()
@@ -552,6 +554,7 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 					if h.overlayTex.ID != 0 {
 						h.buildCompositeSceneOnMain(sc, lw, lh, scale, bufAge)
 						renderScene = &h.compositeScene
+						overlayCompositedGPU = true
 					}
 				}
 			}
@@ -594,29 +597,37 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	}
 
 	tPres0 := driver.MonotonicNow()
-	if rr, ok := h.renderer.(gpu.ReadbackRenderer); ok {
-		need := pxW * pxH * 4
-		if cap(h.lastPix) < need {
-			h.lastPix = make([]byte, need)
-		}
-		h.lastPix = h.lastPix[:need]
-		if st, w, ht, ok := rr.Readback(h.lastPix); ok {
-			if overlayRendered && !isMetal && h.overlay != nil {
-				if ovPix, _, ow, oh, ook := h.overlay.ReadbackPixels(h.overlayPixBuf); ook && ow == w && oh == ht {
-					h.overlayPixBuf = ovPix
-					blendPremulRGBAOver(h.lastPix, ovPix, need)
+	if hostCaps.Backend == gpu.BackendSoftware {
+		presentedSW := false
+		if rr, ok := h.renderer.(gpu.ReadbackRenderer); ok {
+			need := pxW * pxH * 4
+			if cap(h.lastPix) < need {
+				h.lastPix = make([]byte, need)
+			}
+			h.lastPix = h.lastPix[:need]
+			if st, w, ht, ok := rr.Readback(h.lastPix); ok {
+				if overlayRendered && !overlayCompositedGPU && h.overlay != nil {
+					if ovPix, _, ow, oh, ook := h.overlay.ReadbackPixels(h.overlayPixBuf); ook && ow == w && oh == ht {
+						h.overlayPixBuf = ovPix
+						blendPremulRGBAOver(h.lastPix, ovPix, need)
+					}
+				}
+				h.lastStride, h.lastW, h.lastH, h.lastScale = st, w, ht, scale
+				if win := h.primaryWindowOnMain(); win != nil {
+					if surf := win.Surface(); surf != nil {
+						h.bgraScratch = swizzleRGBAToBGRA(h.bgraScratch, h.lastPix, st, w, ht)
+						surf.PresentPixels(h.bgraScratch, st, w, ht)
+						presentedSW = true
+					}
 				}
 			}
-			h.lastStride, h.lastW, h.lastH, h.lastScale = st, w, ht, scale
-			if win := h.primaryWindowOnMain(); win != nil {
-				if surf := win.Surface(); surf != nil {
-					h.bgraScratch = swizzleRGBAToBGRA(h.bgraScratch, h.lastPix, st, w, ht)
-					surf.PresentPixels(h.bgraScratch, st, w, ht)
-				}
-			}
 		}
+		if !presentedSW {
+			_ = h.renderer.Present()
+		}
+	} else {
+		_ = h.renderer.Present()
 	}
-	_ = h.renderer.Present()
 	presentNS = int64(driver.MonotonicNow() - tPres0)
 	return stats, renderNS, presentNS, bufAge, nil
 }
@@ -747,21 +758,13 @@ func (h *Host) ensureRendererOnMain(pxW, pxH int, scale float32) error {
 	if h.renderer != nil {
 		return nil
 	}
-	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
-	win := h.primaryWindowOnMain()
-	if (pref == "" || pref == "auto" || pref == "metal") && win != nil {
-		if surf := win.Surface(); surf != nil && surf.Native().MetalLayer != 0 {
-			if mr, err := metal.NewHostRenderer(surf); err == nil {
-				h.renderer = mr
-				h.cachedCaps = mr.Caps()
-				h.hasCachedCaps = true
-				return nil
-			}
-		}
+	var surf driver.Surface
+	if win := h.primaryWindowOnMain(); win != nil {
+		surf = win.Surface()
 	}
-	sr := software.NewRenderer(pxW, pxH, scale)
-	h.renderer = sr
-	h.cachedCaps = sr.Caps()
+	r := rt.NewHostRenderer(h.cfg.GPUPref, surf, pxW, pxH, scale)
+	h.renderer = r
+	h.cachedCaps = r.Caps()
 	h.hasCachedCaps = true
 	return nil
 }
@@ -775,20 +778,7 @@ func (h *Host) probeHostCapsOnMain() gpu.Caps {
 		h.hasCachedCaps = true
 		return h.cachedCaps
 	}
-	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
-	if pref == "" || pref == "auto" || pref == "metal" {
-		if mr, err := metal.NewOffscreenRenderer(1, 1, 1); err == nil {
-			caps := mr.Caps()
-			mr.Destroy()
-			caps.Backend = gpu.BackendMetal
-			h.cachedCaps = caps
-			h.hasCachedCaps = true
-			return caps
-		}
-	}
-	sr := software.NewRenderer(1, 1, 1)
-	caps := sr.Caps()
-	sr.Destroy()
+	caps := rt.ProbeHostCaps(h.cfg.GPUPref)
 	h.cachedCaps = caps
 	h.hasCachedCaps = true
 	return caps

@@ -301,12 +301,13 @@ type frameSlot struct {
 	cullCounts, cullOffsets, visAllIds, visOpqIds, indArgs         gpuBuf
 	texSlotClear                                                   []uint16
 
-	descInited   bool
-	lastSRVRes   [heapFrameSRVCount]uintptr
-	lastSRVCnt   [heapFrameSRVCount]uint32
-	lastUAVRes   [heapFrameUAVCount]uintptr
-	lastUAVCap   [heapFrameUAVCount]uint64
-	lastTexTable [maxTexTableSlots]uint32
+	descInited        bool
+	lastSRVRes        [heapFrameSRVCount]uintptr
+	lastSRVCnt        [heapFrameSRVCount]uint32
+	lastUAVRes        [heapFrameUAVCount]uintptr
+	lastUAVCap        [heapFrameUAVCount]uint64
+	lastTexTable      [maxTexTableSlots]uint32
+	lastTexTableEpoch uint64
 }
 
 func (s *frameSlot) allBufs() [23]*gpuBuf {
@@ -345,6 +346,7 @@ func (s *frameSlot) invalidateDescriptors() {
 	clear(s.lastUAVRes[:])
 	clear(s.lastUAVCap[:])
 	clear(s.lastTexTable[:])
+	s.lastTexTableEpoch = 0
 }
 
 func (s *frameSlot) ensureAllStatic(dev uintptr) {
@@ -461,8 +463,9 @@ type descPool struct {
 	dynStart           uint32
 	dynPerSlot         uint32
 	dyn                uint32
-	dynLimit           uint32
-	freeStatics        []uint32
+	dynLimit         uint32
+	freeStatics      []uint32
+	staticReuseEpoch uint64
 }
 
 func newDescPool(dev uintptr, heapType, count uint32, shaderVis bool, staticStart, staticEnd, dynSlots uint32) (*descPool, error) {
@@ -521,6 +524,7 @@ func (p *descPool) allocStatic() uint32 {
 func (p *descPool) freeStatic(idx uint32) {
 	if p != nil && idx != 0 && idx != invalidDescIdx && idx >= p.staticStart && idx < p.staticEnd {
 		p.freeStatics = append(p.freeStatics, idx)
+		p.staticReuseEpoch++
 	}
 }
 func (p *descPool) resetDynSlot(slotIdx int) {

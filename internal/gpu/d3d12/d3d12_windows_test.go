@@ -829,3 +829,181 @@ func TestD3D12DeviceWaitIdle(t *testing.T) {
 	dev.WaitIdle()
 	dev.WaitIdle()
 }
+
+func TestD3D12OffscreenExportCompositeAndResizeZeroErrors(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice failed: %v", err)
+	}
+	defer func() {
+		if errs := dumpD3D12InfoQueue(t, dev.dev); errs > 0 {
+			t.Errorf("D3D12 debug layer reported %d error(s)", errs)
+		}
+	}()
+
+	ovR, err := NewOffscreenRenderer(128, 128, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(overlay) failed: %v", err)
+	}
+	defer ovR.Destroy()
+
+	hostR, err := NewOffscreenRenderer(128, 128, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(host) failed: %v", err)
+	}
+	defer hostR.Destroy()
+
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+	texH := texReg.Alloc()
+	if !texH.Valid() {
+		t.Fatal("TextureRegistry.Alloc failed")
+	}
+
+	renderOverlay := func(w, h int, rectCol [4]float32) gpu.ExternalTextureDesc {
+		sc := &scene.GPUScene{
+			Scale:         1,
+			LayoutWidth:   float32(w),
+			LayoutHeight:  float32(h),
+			ClearColor:    [4]float32{0, 0, 0, 0},
+			FullPoolDirty: true,
+			Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+			Items: []scene.Item{
+				{
+					Geom:    [4]float32{32, 32, 64, 64},
+					Color0:  rectCol,
+					Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+					ClipIdx: scene.ClipNone,
+					XFFlags: scene.PackXFFlags(0, 0),
+				},
+			},
+			Bounds: []scene.CullBounds{
+				{LX0: 32, LY0: 32, LX1: 96, LY1: 96, XFFlags: scene.PackXFFlags(0, 0), GlyphCount: 1},
+			},
+			Spans: []scene.SpanDesc{
+				{FirstItem: 0, ItemCount: 1, Bounds: geom.RectF{W: float64(w), H: float64(h)}, LayerOpIdx: -1},
+			},
+		}
+		var comp gpu.RDGCompiler
+		var plan gpu.RDGPlan
+		comp.Compile(sc, ovR.Caps(), scene.CullGPU, geom.RectF{W: float64(w), H: float64(h)}, &plan)
+		if _, err := ovR.Render(sc, &plan, gpu.Resources{}); err != nil {
+			t.Fatalf("ovR.Render %dx%d failed: %v", w, h, err)
+		}
+		if err := ovR.Present(); err != nil {
+			t.Fatalf("ovR.Present %dx%d failed: %v", w, h, err)
+		}
+		desc, ok := ovR.ExportOffscreenTexture()
+		if !ok || desc.Kind != gpu.ExternalHandleDXGIShared || desc.Handle == 0 || desc.AuxHandle == 0 || desc.Width != w || desc.Height != h {
+			t.Fatalf("ExportOffscreenTexture %dx%d invalid: ok=%v desc=%+v", w, h, ok, desc)
+		}
+		if ovR.sharedFenceHandle != 0 && (desc.SyncFence == 0 || desc.SyncValue == 0) {
+			t.Fatalf("expected non-zero SyncFence/SyncValue on exported offscreen texture, got %+v", desc)
+		}
+		return desc
+	}
+
+	compositeHost := func(w, h int, desc gpu.ExternalTextureDesc) ([]byte, int) {
+		var ok bool
+		texH, ok = texReg.Update(texH, desc)
+		if !ok {
+			t.Fatal("TextureRegistry.Update failed")
+		}
+		xfFlags := scene.PackXFFlags(0, scene.FlagExternalTex)
+		sc := &scene.GPUScene{
+			Scale:         1,
+			LayoutWidth:   float32(w),
+			LayoutHeight:  float32(h),
+			ClearColor:    [4]float32{0, 0, 1, 1},
+			SceneFlags:    scene.SceneFlagHasImages,
+			FullPoolDirty: true,
+			Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(geom.Identity(), 1, false)},
+			Items: []scene.Item{
+				{
+					Geom:    [4]float32{0, 0, float32(w), float32(h)},
+					Color0:  [4]float32{1, 1, 1, 1},
+					Param:   [4]float32{0, 0, 1, 1},
+					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(texH.ID), 0),
+					ClipIdx: scene.ClipNone,
+					XFFlags: xfFlags,
+				},
+			},
+			Bounds: []scene.CullBounds{
+				{LX0: 0, LY0: 0, LX1: float32(w), LY1: float32(h), XFFlags: xfFlags, GlyphCount: 1},
+			},
+			Spans: []scene.SpanDesc{
+				{FirstItem: 0, ItemCount: 1, Bounds: geom.RectF{W: float64(w), H: float64(h)}, LayerOpIdx: -1},
+			},
+		}
+		var comp gpu.RDGCompiler
+		var plan gpu.RDGPlan
+		comp.Compile(sc, hostR.Caps(), scene.CullGPU, geom.RectF{W: float64(w), H: float64(h)}, &plan)
+		if _, err := hostR.Render(sc, &plan, gpu.Resources{Textures: texReg}); err != nil {
+			t.Fatalf("hostR.Render %dx%d failed: %v", w, h, err)
+		}
+		if err := hostR.Present(); err != nil {
+			t.Fatalf("hostR.Present %dx%d failed: %v", w, h, err)
+		}
+		buf := make([]byte, w*h*4)
+		stride, rw, rh, rok := hostR.Readback(buf)
+		if !rok || rw != w || rh != h {
+			t.Fatalf("hostR.Readback %dx%d failed: ok=%v got %dx%d", w, h, rok, rw, rh)
+		}
+		return buf, stride
+	}
+
+	px := func(buf []byte, stride, x, y int) [4]byte {
+		o := y*stride + x*4
+		return [4]byte{buf[o], buf[o+1], buf[o+2], buf[o+3]}
+	}
+
+	// Frame 1: green overlay over blue host background.
+	desc1 := renderOverlay(128, 128, [4]float32{0, 1, 0, 1})
+	buf1, st1 := compositeHost(128, 128, desc1)
+	if bg := px(buf1, st1, 8, 8); bg[0] > 5 || bg[1] > 5 || bg[2] < 250 || bg[3] != 255 {
+		t.Fatalf("frame 1 bg pixel = %v, want (0,0,255,255)", bg)
+	}
+	if ov := px(buf1, st1, 64, 64); ov[0] > 5 || ov[1] < 250 || ov[2] > 5 || ov[3] != 255 {
+		t.Fatalf("frame 1 overlay pixel = %v, want (0,255,0,255)", ov)
+	}
+	res1 := hostR.store.extImages[texH.ID].tex.res
+
+	// Frame 2: same-size update advances SyncValue; ensureExternal must reuse opened ID3D12Resource cleanly.
+	desc2 := renderOverlay(128, 128, [4]float32{1, 0, 0, 1})
+	if desc2.AuxHandle != desc1.AuxHandle {
+		t.Fatalf("expected same AuxHandle across same-size render, got %#x vs %#x", desc2.AuxHandle, desc1.AuxHandle)
+	}
+	buf2, st2 := compositeHost(128, 128, desc2)
+	if ov := px(buf2, st2, 64, 64); ov[0] < 250 || ov[1] > 5 || ov[2] > 5 || ov[3] != 255 {
+		t.Fatalf("frame 2 overlay pixel = %v, want (255,0,0,255)", ov)
+	}
+	if res2 := hostR.store.extImages[texH.ID].tex.res; res2 != res1 {
+		t.Fatalf("expected opened ID3D12Resource reused on SyncValue-only update: %#x -> %#x", res1, res2)
+	}
+
+	// Frame 3 & 4: resize up and back down to verify descriptor retirement + staticReuseEpoch invalidation.
+	for _, step := range []struct {
+		w, h int
+		col  [4]float32
+		want [4]byte
+	}{
+		{160, 160, [4]float32{1, 1, 0, 1}, [4]byte{255, 255, 0, 255}},
+		{128, 128, [4]float32{0, 1, 1, 1}, [4]byte{0, 255, 255, 255}},
+	} {
+		if err := ovR.Resize(step.w, step.h, 1); err != nil {
+			t.Fatalf("ovR.Resize(%dx%d): %v", step.w, step.h, err)
+		}
+		if err := hostR.Resize(step.w, step.h, 1); err != nil {
+			t.Fatalf("hostR.Resize(%dx%d): %v", step.w, step.h, err)
+		}
+		d := renderOverlay(step.w, step.h, step.col)
+		buf, st := compositeHost(step.w, step.h, d)
+		got := px(buf, st, 64, 64)
+		for ch := range 4 {
+			diff := int(got[ch]) - int(step.want[ch])
+			if diff < -5 || diff > 5 {
+				t.Fatalf("resize %dx%d overlay pixel = %v, want %v", step.w, step.h, got, step.want)
+			}
+		}
+	}
+}

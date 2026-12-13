@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt"
@@ -247,9 +246,10 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 
 	rtSurf.AttachContent(conn)
 	if rtSurf.Renderer() == nil {
-		swR := software.NewRenderer(pxW, pxH, scale)
-		rtSurf.SetRenderer(swR)
-		m.devSW = swR
+		if swR, err := rt.NewOffscreenRenderer("software", pxW, pxH, scale); err == nil && swR != nil {
+			rtSurf.SetRenderer(swR)
+			m.devSW = swR
+		}
 	}
 	devView.RebuildFrame()
 

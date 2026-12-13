@@ -1575,3 +1575,139 @@ func BenchmarkVulkanCPUEncode(b *testing.B) {
 		}
 	}
 }
+
+func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
+	ovR, err := NewOffscreenRenderer(128, 128, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(overlay): %v", err)
+	}
+	defer ovR.Destroy()
+	hostR, err := NewOffscreenRenderer(128, 128, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(host): %v", err)
+	}
+	defer hostR.Destroy()
+
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+	texH := texReg.Alloc()
+	if !texH.Valid() {
+		t.Fatal("TextureRegistry.Alloc failed")
+	}
+
+	renderOverlay := func(w, h int, rectCol [4]float32) gpu.ExternalTextureDesc {
+		sc := testScene(w, h, 1)
+		sc.ClearColor = [4]float32{0, 0, 0, 0}
+		sc.Items = []scene.Item{
+			{
+				Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+				XFFlags: scene.PackXFFlags(0, 0),
+				ClipIdx: scene.ClipNone,
+				Geom:    [4]float32{32, 32, 64, 64},
+				Color0:  rectCol,
+			},
+		}
+		sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: float64(w), H: float64(h)}}}
+		addTestBounds(sc)
+		if _, err := ovR.Render(sc, compileTestPlan(ovR, sc, scene.CullGPU, true), gpu.Resources{}); err != nil {
+			t.Fatalf("ovR.Render %dx%d: %v", w, h, err)
+		}
+		if err := ovR.Present(); err != nil {
+			t.Fatalf("ovR.Present %dx%d: %v", w, h, err)
+		}
+		desc, ok := ovR.ExportOffscreenTexture()
+		if !ok || desc.Kind != gpu.ExternalHandleVkImage || desc.Handle == 0 || desc.AuxHandle == 0 ||
+			desc.SyncFence == 0 || desc.SyncValue == 0 || desc.Width != w || desc.Height != h {
+			t.Fatalf("ExportOffscreenTexture %dx%d invalid: ok=%v desc=%+v", w, h, ok, desc)
+		}
+		return desc
+	}
+
+	compositeHost := func(w, h int, desc gpu.ExternalTextureDesc) []byte {
+		var ok bool
+		texH, ok = texReg.Update(texH, desc)
+		if !ok {
+			t.Fatal("TextureRegistry.Update failed")
+		}
+		xfFlags := scene.PackXFFlags(0, scene.FlagExternalTex)
+		sc := testScene(w, h, 1)
+		sc.ClearColor = [4]float32{0, 0, 1, 1}
+		sc.SceneFlags |= scene.SceneFlagHasImages
+		sc.Items = []scene.Item{
+			{
+				Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(texH.ID), 0),
+				XFFlags: xfFlags,
+				ClipIdx: scene.ClipNone,
+				Geom:    [4]float32{0, 0, float32(w), float32(h)},
+				Color0:  [4]float32{1, 1, 1, 1},
+				Param:   [4]float32{0, 0, 1, 1},
+			},
+		}
+		sc.Bounds = []scene.CullBounds{{LX0: 0, LY0: 0, LX1: float32(w), LY1: float32(h), XFFlags: xfFlags, GlyphCount: 1}}
+		sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: float64(w), H: float64(h)}}}
+		if _, err := hostR.Render(sc, compileTestPlan(hostR, sc, scene.CullGPU, true), gpu.Resources{Textures: texReg}); err != nil {
+			t.Fatalf("hostR.Render %dx%d: %v", w, h, err)
+		}
+		if err := hostR.Present(); err != nil {
+			t.Fatalf("hostR.Present %dx%d: %v", w, h, err)
+		}
+		buf := make([]byte, w*h*4)
+		if _, rw, rh, rok := hostR.Readback(buf); !rok || rw != w || rh != h {
+			t.Fatalf("hostR.Readback %dx%d failed: ok=%v got %dx%d", w, h, rok, rw, rh)
+		}
+		return buf
+	}
+
+	// Frame 1: green overlay composited over blue background.
+	desc1 := renderOverlay(128, 128, [4]float32{0, 1, 0, 1})
+	buf1 := compositeHost(128, 128, desc1)
+	if bg := pxAt(buf1, 128, 8, 8); bg[0] > 5 || bg[1] > 5 || bg[2] < 250 || bg[3] != 255 {
+		t.Fatalf("frame 1 bg pixel = %v, want (0,0,255,255)", bg)
+	}
+	if ov := pxAt(buf1, 128, 64, 64); ov[0] > 5 || ov[1] < 250 || ov[2] > 5 || ov[3] != 255 {
+		t.Fatalf("frame 1 overlay pixel = %v, want (0,255,0,255)", ov)
+	}
+	view1 := hostR.store.extImages[texH.ID].tex.view
+
+	// Frame 2: same-size update advances SyncValue; ensureExternal must reuse VkImageView cleanly.
+	desc2 := renderOverlay(128, 128, [4]float32{1, 0, 0, 1})
+	if desc2.SyncValue <= desc1.SyncValue {
+		t.Fatalf("expected SyncValue to advance: %d -> %d", desc1.SyncValue, desc2.SyncValue)
+	}
+	buf2 := compositeHost(128, 128, desc2)
+	if ov := pxAt(buf2, 128, 64, 64); ov[0] < 250 || ov[1] > 5 || ov[2] > 5 || ov[3] != 255 {
+		t.Fatalf("frame 2 overlay pixel = %v, want (255,0,0,255)", ov)
+	}
+	if view2 := hostR.store.extImages[texH.ID].tex.view; view2 != view1 {
+		t.Fatalf("expected VkImageView reused on SyncValue-only update: %#x -> %#x", view1, view2)
+	}
+
+	// Frame 3 & 4: resize up and back down to verify safe VkImage retirement & sync.
+	for _, step := range []struct {
+		w, h int
+		col  [4]float32
+		want [4]byte
+	}{
+		{160, 160, [4]float32{1, 1, 0, 1}, [4]byte{255, 255, 0, 255}},
+		{128, 128, [4]float32{0, 1, 1, 1}, [4]byte{0, 255, 255, 255}},
+	} {
+		if err := ovR.Resize(step.w, step.h, 1); err != nil {
+			t.Fatalf("ovR.Resize(%dx%d): %v", step.w, step.h, err)
+		}
+		if err := hostR.Resize(step.w, step.h, 1); err != nil {
+			t.Fatalf("hostR.Resize(%dx%d): %v", step.w, step.h, err)
+		}
+		d := renderOverlay(step.w, step.h, step.col)
+		buf := compositeHost(step.w, step.h, d)
+		got := pxAt(buf, step.w, 64, 64)
+		for ch := range 4 {
+			diff := int(got[ch]) - int(step.want[ch])
+			if diff < -5 || diff > 5 {
+				t.Fatalf("resize %dx%d overlay pixel = %v, want %v", step.w, step.h, got, step.want)
+			}
+		}
+	}
+	if hostR.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported %d errors", hostR.dev.ValidationErrors())
+	}
+}

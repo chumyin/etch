@@ -13,12 +13,11 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/devhost/proto"
 	igpu "github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
@@ -209,15 +208,17 @@ func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture
 	vp := geom.RectF{W: float64(snap.pkt.Scene.LayoutWidth), H: float64(snap.pkt.Scene.LayoutHeight)}
 	snap.pkt.Scene.DirtyRects = snap.pkt.Scene.DirtyRects[:0]
 
-	if strings.EqualFold(strings.TrimSpace(reqBackend), "metal") {
-		if mr, err := metal.NewOffscreenRenderer(pw, ph, sc); err == nil {
-			defer mr.Destroy()
+	want := strings.ToLower(strings.TrimSpace(reqBackend))
+	switch want {
+	case "metal", "vulkan", "vk", "d3d12", "gpu", "auto":
+		if r, err := rt.NewOffscreenRenderer(want, pw, ph, sc); err == nil && r != nil {
+			defer r.Destroy()
 			var plan gpu.RDGPlan
 			var rdg gpu.RDGCompiler
-			rdg.Compile(&snap.pkt.Scene, mr.Caps(), scene.CullCPU, vp, &plan)
-			if _, err := mr.Render(&snap.pkt.Scene, &plan, snap.res); err == nil {
-				_ = mr.Present()
-				if rr, ok := any(mr).(gpu.ReadbackRenderer); ok {
+			rdg.Compile(&snap.pkt.Scene, r.Caps(), scene.CullCPU, vp, &plan)
+			if _, err := r.Render(&snap.pkt.Scene, &plan, snap.res); err == nil {
+				_ = r.Present()
+				if rr, ok := r.(gpu.ReadbackRenderer); ok {
 					buf := make([]byte, pw*ph*4)
 					if st, rw, rh, readOK := rr.Readback(buf); readOK {
 						return hostScreenshotCapture{
@@ -226,7 +227,7 @@ func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture
 							fullW:   rw,
 							fullH:   rh,
 							scale:   sc,
-							backend: "metal",
+							backend: backendKindName(r.Caps().Backend),
 							seq:     snap.pkt.Header.FrameSeq,
 						}, nil
 					}
@@ -235,7 +236,10 @@ func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture
 		}
 	}
 
-	sr := software.NewRenderer(pw, ph, sc)
+	sr, err := rt.NewOffscreenRenderer("software", pw, ph, sc)
+	if err != nil || sr == nil {
+		return hostScreenshotCapture{}, fmt.Errorf("screenshot: software renderer unavailable: %w", err)
+	}
 	defer sr.Destroy()
 	var plan gpu.RDGPlan
 	var rdg gpu.RDGCompiler
@@ -243,8 +247,12 @@ func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture
 	if _, err := sr.Render(&snap.pkt.Scene, &plan, snap.res); err != nil {
 		return hostScreenshotCapture{}, err
 	}
+	rr, ok := sr.(gpu.ReadbackRenderer)
+	if !ok {
+		return hostScreenshotCapture{}, errors.New("screenshot: software readback unsupported")
+	}
 	buf := make([]byte, pw*ph*4)
-	st, rw, rh, readOK := sr.Readback(buf)
+	st, rw, rh, readOK := rr.Readback(buf)
 	if !readOK {
 		return hostScreenshotCapture{}, errors.New("screenshot: software readback failed")
 	}

@@ -30,6 +30,7 @@ type (
 		rng               gpu.YCbCrRange
 		gen               uint32
 		lastUsed, syncVal uint64
+		srcAuxHandle      uintptr
 		syncSem           vkSemaphore
 	}
 	retiredTexRec struct {
@@ -404,13 +405,32 @@ func (s *vkUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint16, c
 	if !ok || !entry.HasCur {
 		return gpuExtTex{}, false
 	}
-	if ext, exists := s.extImages[texID]; exists && ext.gen == entry.Gen && ext.tex.view != 0 {
-		ext.lastUsed = curFrame
-		s.extImages[texID] = ext
-		return ext, true
+	if ext, exists := s.extImages[texID]; exists && ext.tex.view != 0 {
+		if ext.gen == entry.Gen {
+			ext.lastUsed = curFrame
+			s.extImages[texID] = ext
+			return ext, true
+		}
+		d := entry.Desc
+		// Reuse the existing VkImageView when only the timeline semaphore value
+		// advanced on the same intra-process exported VkImage (identified by Handle+AuxHandle).
+		if d.Kind == gpu.ExternalHandleVkImage && ext.kind == gpu.ExternalHandleVkImage &&
+			d.Handle != 0 && uintptr(ext.tex.img) == d.Handle &&
+			d.AuxHandle != 0 && ext.srcAuxHandle == d.AuxHandle &&
+			ext.w == d.Width && ext.h == d.Height && ext.fmt == d.Format {
+			if d.BackendHint == gpu.BackendVulkan && d.SyncFence != 0 && d.SyncValue != 0 {
+				ext.syncSem, ext.syncVal = vkSemaphore(d.SyncFence), d.SyncValue
+			} else {
+				ext.syncSem, ext.syncVal = 0, 0
+			}
+			ext.gen = entry.Gen
+			ext.lastUsed = curFrame
+			s.extImages[texID] = ext
+			return ext, true
+		}
 	}
 	d := entry.Desc
-	nxt := gpuExtTex{kind: d.Kind, w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame}
+	nxt := gpuExtTex{kind: d.Kind, w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame, srcAuxHandle: d.AuxHandle}
 	if d.BackendHint == gpu.BackendVulkan && d.SyncFence != 0 && d.SyncValue != 0 {
 		nxt.syncSem, nxt.syncVal = vkSemaphore(d.SyncFence), d.SyncValue
 	}

@@ -2,17 +2,17 @@ package host
 
 import (
 	"image"
-	"runtime"
 	"testing"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
+	"github.com/ekesti/etch/internal/gfx/gpu"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
@@ -120,20 +120,81 @@ func TestOverlayPillErrorDiffScrubInspectorAndPassThrough(t *testing.T) {
 	}
 }
 
-func TestOverlayMetalOffscreenExportTexture(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("Metal offscreen export only runs on darwin")
+func TestOverlayGPUOffscreenExportAndHostComposite(t *testing.T) {
+	caps := rt.ProbeHostCaps("auto")
+	if caps.Backend == gpu.BackendSoftware || !caps.ExternalTexture {
+		t.Skipf("no hardware GPU backend with ExternalTexture available (backend=%v)", caps.Backend)
 	}
 	now := time.Unix(1700000000, 0)
 	ov := NewOverlay(func() time.Time { return now })
 	defer ov.Destroy()
 	ov.SetAlwaysShowPill(true)
 	if !ov.Render(400, 300, 2, true, now) {
-		t.Fatal("expected Metal Overlay.Render to succeed")
+		t.Fatal("expected GPU Overlay.Render to succeed")
 	}
 	desc, ok := ov.ExportTexture()
 	if !ok || desc.Handle == 0 || desc.Width != 800 || desc.Height != 600 {
-		t.Fatalf("expected valid Metal ExportOffscreenTexture, got ok=%v desc=%+v", ok, desc)
+		t.Fatalf("expected valid %v ExportOffscreenTexture, got ok=%v desc=%+v", caps.Backend, ok, desc)
+	}
+	switch caps.Backend {
+	case gpu.BackendMetal:
+		if desc.Kind != gpu.ExternalHandleIOSurface && desc.Kind != gpu.ExternalHandleMTLTexture {
+			t.Fatalf("unexpected Metal handle kind: %v", desc.Kind)
+		}
+	case gpu.BackendVulkan:
+		if desc.Kind != gpu.ExternalHandleVkImage {
+			t.Fatalf("unexpected Vulkan handle kind: %v", desc.Kind)
+		}
+	case gpu.BackendD3D12:
+		if desc.Kind != gpu.ExternalHandleDXGIShared {
+			t.Fatalf("unexpected D3D12 handle kind: %v", desc.Kind)
+		}
+	}
+
+	// Verify Host.renderSceneOnMain zero-copy composites the GPU overlay onto an offscreen host GPU renderer.
+	hostR, err := rt.NewOffscreenRenderer(backendKindName(caps.Backend), 800, 600, 2)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(%v): %v", caps.Backend, err)
+	}
+	defer hostR.Destroy()
+
+	h := &Host{
+		renderer:      hostR,
+		cachedCaps:    hostR.Caps(),
+		hasCachedCaps: true,
+		res:           newHostResources(),
+		overlay:       ov,
+		nowFn:         func() time.Time { return now.Add(16 * time.Millisecond) },
+	}
+	defer h.res.Textures.Close()
+
+	appScene := &scene.GPUScene{
+		LayoutWidth:   400,
+		LayoutHeight:  300,
+		Scale:         2,
+		ClearColor:    [4]float32{0, 0, 1, 1},
+		FullPoolDirty: true,
+		Transforms:    []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 2, false)},
+	}
+	if _, _, _, _, err := h.renderSceneOnMain(appScene, uint8(scene.CullCPU)); err != nil {
+		t.Fatalf("renderSceneOnMain(%v) failed: %v", caps.Backend, err)
+	}
+	if !h.lastRenderedComposite {
+		t.Fatalf("expected Host to zero-copy composite GPU overlay on %v", caps.Backend)
+	}
+	var pixBuf []byte
+	rw, rh, rgba := gpu.ReadbackPixels(hostR, 800, 600, &pixBuf)
+	if rw != 800 || rh != 600 || len(rgba) < 800*600*4 {
+		t.Fatalf("ReadbackPixels(%v) failed: %dx%d len=%d", caps.Backend, rw, rh, len(rgba))
+	}
+	nonBlue := 0
+	for i := 0; i+3 < len(rgba); i += 4 {
+		if rgba[i] > 10 || rgba[i+1] > 10 || rgba[i+2] < 245 {
+			nonBlue++
+		}
+	}
+	if nonBlue == 0 {
+		t.Fatalf("expected visible GPU-composited Pill 2.0 pixels over blue background on %v", caps.Backend)
 	}
 }
 

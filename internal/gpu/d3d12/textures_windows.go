@@ -6,6 +6,7 @@ import (
 	"image"
 	"log"
 	"runtime"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/gfx/atlas"
@@ -13,8 +14,11 @@ import (
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
+var nextTexUID atomic.Uint64
+
 type gpuTex struct {
 	res, sharedHandle uintptr
+	uid               uint64
 	srvIdx, uavIdx    uint32
 	rtvIdx            uint32
 	w, h              int
@@ -40,6 +44,7 @@ type gpuImageTex struct {
 }
 
 type gpuExtTex struct {
+	kind                 gpu.ExternalHandleKind
 	tex, texUV, texV     gpuTex
 	w, h                 int
 	fmt                  gpu.TextureFormat
@@ -47,6 +52,9 @@ type gpuExtTex struct {
 	rng                  gpu.YCbCrRange
 	gen                  uint32
 	lastUsed             uint64
+	srcHandle            uintptr
+	srcAuxHandle         uintptr
+	srcSyncFence         uintptr
 	syncFence, syncVal   uint64
 	ownedRes, ownedFence bool
 }
@@ -224,7 +232,7 @@ func createTex2D(dev uintptr, srvPool, rtvPool *descPool, pf uint32, w, h int, f
 		log.Printf("d3d12: CreateCommittedResource(tex2d %dx%d fmt=%d flags=%#x state=%#x shared=%v) failed: HRESULT %#08x", w, h, pf, flags, initState, shared, uint32(hr))
 		return gpuTex{}
 	}
-	t := gpuTex{res: res, w: w, h: h, fmt: pf, curState: initState, curLayout: initLayout}
+	t := gpuTex{res: res, uid: nextTexUID.Add(1), w: w, h: h, fmt: pf, curState: initState, curLayout: initLayout}
 	if shared {
 		var sh uintptr
 		const genericAll = 0x10000000
@@ -476,13 +484,50 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	if !ok || !entry.HasCur {
 		return gpuExtTex{}, false
 	}
-	if ext, exists := s.extImages[texID]; exists && ext.gen == entry.Gen && ext.tex.res != 0 {
-		ext.lastUsed = curFrame
-		s.extImages[texID] = ext
-		return ext, true
+	if ext, exists := s.extImages[texID]; exists && ext.tex.res != 0 {
+		if ext.gen == entry.Gen {
+			ext.lastUsed = curFrame
+			s.extImages[texID] = ext
+			return ext, true
+		}
+		d := entry.Desc
+		// Reuse already-opened shared ID3D12Resource + SRV when only the sync fence
+		// value advanced on the exact same underlying texture (identified by non-zero
+		// monotonic AuxHandle), avoiding per-frame OpenSharedHandle & descriptor churn.
+		if d.Kind == gpu.ExternalHandleDXGIShared && ext.kind == d.Kind &&
+			d.Handle != 0 && ext.srcHandle == d.Handle &&
+			d.AuxHandle != 0 && ext.srcAuxHandle == d.AuxHandle &&
+			ext.w == d.Width && ext.h == d.Height && ext.fmt == d.Format &&
+			ext.cs == d.ColorSpace && ext.rng == d.Range {
+			if d.BackendHint == gpu.BackendD3D12 && d.SyncFence != 0 && d.SyncValue != 0 {
+				if ext.srcSyncFence == d.SyncFence && ext.syncFence != 0 {
+					ext.syncVal = d.SyncValue
+				} else {
+					var sf uintptr
+					if !failed(com4(s.dev, slotDevOpenSharedHandle, d.SyncFence, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&sf)))) && sf != 0 {
+						if ext.ownedFence {
+							s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
+						}
+						ext.syncFence, ext.syncVal, ext.srcSyncFence, ext.ownedFence = uint64(sf), d.SyncValue, d.SyncFence, true
+					}
+				}
+			} else {
+				if ext.ownedFence {
+					s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
+				}
+				ext.syncFence, ext.syncVal, ext.srcSyncFence, ext.ownedFence = 0, 0, 0, false
+			}
+			ext.gen = entry.Gen
+			ext.lastUsed = curFrame
+			s.extImages[texID] = ext
+			return ext, true
+		}
 	}
 	d := entry.Desc
-	nxt := gpuExtTex{w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame}
+	nxt := gpuExtTex{
+		kind: d.Kind, w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range,
+		gen: entry.Gen, lastUsed: curFrame, srcHandle: d.Handle, srcAuxHandle: d.AuxHandle,
+	}
 	succeeded := false
 	defer func() {
 		if !succeeded {
@@ -504,7 +549,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	if d.BackendHint == gpu.BackendD3D12 && d.SyncFence != 0 && d.SyncValue != 0 {
 		var sf uintptr
 		if !failed(com4(s.dev, slotDevOpenSharedHandle, d.SyncFence, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&sf)))) && sf != 0 {
-			nxt.syncFence, nxt.syncVal, nxt.ownedFence = uint64(sf), d.SyncValue, true
+			nxt.syncFence, nxt.syncVal, nxt.srcSyncFence, nxt.ownedFence = uint64(sf), d.SyncValue, d.SyncFence, true
 		}
 	}
 	switch d.Kind {

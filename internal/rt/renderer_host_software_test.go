@@ -1,6 +1,8 @@
 package rt
 
 import (
+	"reflect"
+	"runtime"
 	"testing"
 	"time"
 
@@ -220,4 +222,59 @@ func TestSurfaceDeviceLostRecreatesHostRendererAndFallsBackToSoftware(t *testing
 	if surf.renderer == nil || surf.renderer.Caps().Backend != gpu.BackendSoftware {
 		t.Fatalf("expected software fallback backend after repeated GPU loss, got %v", surf.renderer)
 	}
+}
+
+func TestNativeGPUBackendOrderAndFactories(t *testing.T) {
+	if got, want := nativeGPUBackendOrder("darwin"), []string{"metal", "vulkan"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("darwin order = %v, want %v", got, want)
+	}
+	if got, want := nativeGPUBackendOrder("linux"), []string{"vulkan"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("linux order = %v, want %v", got, want)
+	}
+	if got, want := nativeGPUBackendOrder("windows"), []string{"d3d12"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("windows order = %v, want %v", got, want)
+	}
+
+	// Headless nil surface falls back cleanly to software renderer.
+	swNil := NewHostRenderer("auto", nil, 64, 48, 2)
+	if swNil == nil || swNil.Caps().Backend != gpu.BackendSoftware {
+		t.Fatalf("NewHostRenderer(auto, nil) = %v, want software", swNil)
+	}
+	swNil.Destroy()
+
+	// Explicit software pref bypasses custom GPU factory on surface.
+	host := &fakeRecreatingSurface{
+		host:    fakeSoftwareHost{w: 32, h: 32, scale: 1},
+		factory: func() gpu.Renderer { return &mockDeviceLostRenderer{backend: gpu.BackendMetal} },
+	}
+	swExplicit := NewHostRenderer("software", host, 40, 30, 1)
+	if swExplicit == nil || swExplicit.Caps().Backend != gpu.BackendSoftware {
+		t.Fatalf("NewHostRenderer(software, host) = %v, want software", swExplicit)
+	}
+	swExplicit.Destroy()
+
+	// Auto pref honors surface NewGPURenderer factory.
+	gpuAuto := NewHostRenderer("auto", host, 40, 30, 1)
+	if gpuAuto == nil || gpuAuto.Caps().Backend != gpu.BackendMetal {
+		t.Fatalf("NewHostRenderer(auto, host) = %v, want metal mock", gpuAuto)
+	}
+	gpuAuto.Destroy()
+
+	// ProbeHostCaps respects explicit software pref and auto pref without importing gpu backends.
+	swCaps := ProbeHostCaps("software")
+	if swCaps.Backend != gpu.BackendSoftware {
+		t.Fatalf("ProbeHostCaps(software) backend = %v, want software", swCaps.Backend)
+	}
+	autoCaps := ProbeHostCaps("auto")
+	if runtime.GOOS == "darwin" && autoCaps.Backend != gpu.BackendMetal && autoCaps.Backend != gpu.BackendVulkan && autoCaps.Backend != gpu.BackendSoftware {
+		t.Fatalf("unexpected darwin auto caps backend: %v", autoCaps.Backend)
+	}
+	offAuto, err := NewOffscreenRenderer("auto", 32, 32, 1)
+	if err != nil || offAuto == nil {
+		t.Fatalf("NewOffscreenRenderer(auto) failed: r=%v err=%v", offAuto, err)
+	}
+	if offAuto.Caps().Backend != autoCaps.Backend {
+		t.Fatalf("ProbeHostCaps(auto) backend %v != NewOffscreenRenderer(auto) backend %v", autoCaps.Backend, offAuto.Caps().Backend)
+	}
+	offAuto.Destroy()
 }

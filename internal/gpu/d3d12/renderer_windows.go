@@ -95,6 +95,7 @@ type Renderer struct {
 	fenceSeq, exportFenceSeq, frameSeq, lastSubmittedFence, renderGen     atomic.Uint64
 	destroyed                                                             atomic.Bool
 	pendingExportSigVal                                                   uint64
+	offscreenSignalVal                                                    uint64
 	pendingBackBufIdx                                                     int
 	pendingFrameSeq                                                       uint64
 	pendingPartialDirty                                                   bool
@@ -629,6 +630,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if r.isOffscr {
 		r.retireTex(r.offscreenTex)
 		r.offscreenTex = gpuTex{}
+		r.offscreenSignalVal = 0
 		r.store.drainRetired(0, true)
 		r.offscreenTex = createTex2D(r.dev.dev, r.cpuSRVPool, r.rtvPool, r.pixelFmt, width, height, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
 		if r.offscreenTex.res == 0 {
@@ -743,7 +745,7 @@ func (r *Renderer) ResetSession() {
 	r.waitAllInFlight()
 	r.drainRetiredDescHeaps(0, true)
 	r.completeLastTexReg()
-	r.needFullFrame, r.firstSent, r.offscreenRendered, r.lastTexReg = true, false, false, nil
+	r.needFullFrame, r.firstSent, r.offscreenRendered, r.offscreenSignalVal, r.lastTexReg = true, false, false, 0, nil
 	r.seenGen, r.seenSeq = [swapBufferCount]uint64{}, [swapBufferCount]uint64{}
 	r.sceneUpload.Reset()
 	for i := range r.slots {
@@ -825,8 +827,14 @@ func (r *Renderer) Present() error {
 	r.retireOverflowPools(slot.fenceVal)
 	r.lastSubmittedFence.Store(slot.fenceVal)
 	r.setRenderBusy(false)
+	if r.isOffscr && r.sharedFence != 0 && r.pendingExportSigVal == 0 {
+		r.pendingExportSigVal = r.exportFenceSeq.Add(1)
+	}
 	if r.pendingExportSigVal != 0 && r.sharedFence != 0 {
-		_ = com3(r.dev.queue, slotQueueSignal, r.sharedFence, uintptr(r.pendingExportSigVal))
+		sigVal := r.pendingExportSigVal
+		if !failed(com3(r.dev.queue, slotQueueSignal, r.sharedFence, uintptr(sigVal))) && r.isOffscr {
+			r.offscreenSignalVal = sigVal
+		}
 		r.pendingExportSigVal = 0
 	}
 
@@ -918,11 +926,16 @@ func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
 	if r.pixelFmt == dxgiFormatB8G8R8A8Unorm {
 		f = gpu.TexFormatBGRA8Premul
 	}
-	return gpu.ExternalTextureDesc{
+	desc := gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleDXGIShared, Width: r.width, Height: r.height,
 		Format: f, Premultiplied: true, BackendHint: gpu.BackendD3D12,
-		Handle: r.offscreenTex.sharedHandle,
-	}, true
+		Handle: r.offscreenTex.sharedHandle, AuxHandle: uintptr(r.offscreenTex.uid),
+	}
+	if r.sharedFenceHandle != 0 && r.offscreenSignalVal != 0 {
+		desc.SyncFence = r.sharedFenceHandle
+		desc.SyncValue = r.offscreenSignalVal
+	}
+	return desc, true
 }
 
 func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
@@ -936,7 +949,7 @@ func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, 
 	return gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleDXGIShared, Width: ert.tex.w, Height: ert.tex.h,
 		Format: gpu.TexFormatBGRA8Premul, Premultiplied: true, BackendHint: gpu.BackendD3D12,
-		Handle: ert.tex.sharedHandle, SyncFence: r.sharedFenceHandle, SyncValue: ert.signalVal,
+		Handle: ert.tex.sharedHandle, AuxHandle: uintptr(ert.tex.uid), SyncFence: r.sharedFenceHandle, SyncValue: ert.signalVal,
 	}, true
 }
 

@@ -1543,6 +1543,10 @@ func (r *Renderer) prepareAtlasBindings(slot *frameSlot, whiteTex, zeroTex gpuTe
 		}
 		r.texTableHost[atlasTexTableSlots+i] = b
 	}
+	if r.cpuSRVPool != nil && slot.lastTexTableEpoch != r.cpuSRVPool.staticReuseEpoch {
+		clear(slot.lastTexTable[:])
+		slot.lastTexTableEpoch = r.cpuSRVPool.staticReuseEpoch
+	}
 	texBase := r.lastSlotHeapBase + heapOffTexTableStart
 	for i := 0; i < maxTexTableSlots; {
 		srcStart := r.texTableHost[i]

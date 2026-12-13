@@ -69,7 +69,7 @@ type (
 	Renderer struct {
 		dev                                                                                        *Device
 		host                                                                                       driver.RenderHost
-		isOffscreen, needFullFrame, offscreenRendered                                              bool
+		isOffscreen, needFullFrame, offscreenRendered, offscreenExported                           bool
 		firstSent, motionActive, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
 		colorFmt                                                                                   uint32
 		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                                int
@@ -460,6 +460,10 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if !r.isOffscreen {
 		return r.rebuildSwapchain(uint32(width), uint32(height))
 	}
+	if r.offscreenExported && r.offscreenTex.img != 0 {
+		// Ensure any consumer renderer on SharedDevice() finishes sampling the exported VkImage before retirement.
+		r.dev.waitIdle()
+	}
 	r.retireTex(r.offscreenTex)
 	r.offscreenTex = vkTex{}
 	var ok bool
@@ -487,6 +491,9 @@ func (r *Renderer) ResetSession() {
 	}
 	r.abortFrame()
 	r.waitAllInFlight()
+	if r.isOffscreen && r.offscreenExported {
+		r.dev.waitIdle()
+	}
 	r.completeLastTexReg()
 	r.needFullFrame, r.firstSent, r.offscreenRendered, r.lastTexReg = true, false, false, nil
 	clear(r.swap.lastFrames)
@@ -540,6 +547,9 @@ func (r *Renderer) Destroy() {
 		r.acquirer.stop()
 	}
 	r.waitAllInFlight()
+	if r.isOffscreen && r.offscreenExported {
+		r.dev.waitIdle()
+	}
 	r.completeLastTexReg()
 	r.lastTexReg = nil
 	r.destroyed.Store(true)
@@ -582,6 +592,7 @@ func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
 	if r == nil || !r.isOffscreen || r.offscreenTex.img == 0 {
 		return gpu.ExternalTextureDesc{}, false
 	}
+	r.offscreenExported = true
 	return r.exportTexDesc(&r.offscreenTex, r.width, r.height, r.timelineSem, r.timelineVal.Load()), true
 }
 

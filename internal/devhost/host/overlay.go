@@ -9,9 +9,8 @@ import (
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/internal/os/input"
@@ -127,9 +126,9 @@ type Overlay struct {
 	pendingActions []func()
 	closed         bool
 
-	offscreenR   gpu.Renderer
-	offscreenIsM bool
-	offW, offH   int
+	offscreenR       gpu.Renderer
+	offscreenBackend string
+	offW, offH       int
 	offScale     float32
 	view         *ui.View
 	rev          *ui.State[uint64]
@@ -461,13 +460,29 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 	}
 }
 
-func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal bool) bool {
+func backendKindName(b gpu.BackendKind) string {
+	switch b {
+	case gpu.BackendMetal:
+		return "metal"
+	case gpu.BackendVulkan:
+		return "vulkan"
+	case gpu.BackendD3D12:
+		return "d3d12"
+	default:
+		return "software"
+	}
+}
+
+func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, wantBackend string) bool {
 	if scale <= 0 {
 		scale = 1
 	}
+	if wantBackend == "" {
+		wantBackend = "software"
+	}
 	pxW := max(int(float32(max(lw, 1))*scale+0.5), 1)
 	pxH := max(int(float32(max(lh, 1))*scale+0.5), 1)
-	if o.offscreenR == nil || o.offscreenIsM != preferMetal {
+	if o.offscreenR == nil || o.offscreenBackend != wantBackend {
 		if o.view != nil {
 			o.view.Detach()
 			o.view = nil
@@ -476,18 +491,15 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal boo
 			o.offscreenR.Destroy()
 			o.offscreenR = nil
 		}
-		var r gpu.Renderer
-		if preferMetal {
-			if mr, err := metal.NewOffscreenRenderer(pxW, pxH, scale); err == nil {
-				r = mr
-				o.offscreenIsM = true
-			}
+		r, err := rt.NewOffscreenRenderer(wantBackend, pxW, pxH, scale)
+		if err != nil || r == nil {
+			r, _ = rt.NewOffscreenRenderer("software", pxW, pxH, scale)
 		}
 		if r == nil {
-			r = software.NewRenderer(pxW, pxH, scale)
-			o.offscreenIsM = false
+			return false
 		}
 		o.offscreenR = r
+		o.offscreenBackend = wantBackend
 		o.offW, o.offH, o.offScale = pxW, pxH, scale
 		o.view = uibridge.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
 		return true
@@ -504,8 +516,24 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal boo
 }
 
 // Render steps the headless Overlay ui.View and draws to its isolated offscreen renderer.
+// When preferGPU is true, the active OS-native GPU backend is selected via rt.NewOffscreenRenderer("auto", ...).
 // Main thread only.
-func (o *Overlay) Render(lw, lh int, scale float32, preferMetal bool, now time.Time) bool {
+func (o *Overlay) Render(lw, lh int, scale float32, preferGPU bool, now time.Time) bool {
+	wantBackend := "software"
+	if preferGPU {
+		wantBackend = "auto"
+	}
+	return o.renderWithBackend(lw, lh, scale, wantBackend, now)
+}
+
+// RenderForBackend steps the headless Overlay ui.View using the offscreen backend
+// matching the host renderer so zero-copy GPU texture export shares the same device.
+// Main thread only.
+func (o *Overlay) RenderForBackend(lw, lh int, scale float32, backend gpu.BackendKind, now time.Time) bool {
+	return o.renderWithBackend(lw, lh, scale, backendKindName(backend), now)
+}
+
+func (o *Overlay) renderWithBackend(lw, lh int, scale float32, wantBackend string, now time.Time) bool {
 	if o == nil {
 		return false
 	}
@@ -519,7 +547,7 @@ func (o *Overlay) Render(lw, lh int, scale float32, preferMetal bool, now time.T
 	st := o.store
 	o.mu.Unlock()
 
-	if !o.ensureRuntimeLocked(lw, lh, scale, preferMetal) {
+	if !o.ensureRuntimeLocked(lw, lh, scale, wantBackend) {
 		return false
 	}
 	changed := !o.hasLastSnap || !o.lastSnap.equal(snap) || snap.mode == OverlayBuilding
@@ -615,7 +643,8 @@ func (o *Overlay) AppendContentBounds(dst []geom.RectF) []geom.RectF {
 	return dst
 }
 
-// ExportTexture returns the offscreen Metal/IOSurface texture descriptor when available.
+// ExportTexture returns the offscreen GPU texture descriptor (Metal/IOSurface, Vulkan VkImage,
+// or D3D12 DXGI shared texture) when supported by the active offscreen renderer.
 // Main thread only.
 func (o *Overlay) ExportTexture() (gpu.ExternalTextureDesc, bool) {
 	if o == nil {
