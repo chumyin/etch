@@ -47,7 +47,7 @@ var (
 	iidID3D12DescriptorHeap       = parseGUID("8efb471d-616c-4f49-90f7-127bb763fa51")
 	iidID3D12RootSignature        = parseGUID("c54a6b66-72df-4ee8-8be5-a946a1429214")
 	iidID3D12PipelineState        = parseGUID("765a30f3-f624-4c6f-a828-ace948622445")
-	iidID3D12Resource             = parseGUID("696442be-a72e-4059-bc79-5b5c98040f0b")
+	iidID3D12Resource             = parseGUID("696442be-a72e-4059-bc79-5b5c98040fad")
 	iidID3D12Fence                = parseGUID("0a753dcf-c4d8-4b91-adf6-be5a60d95a76")
 	iidID3D12CommandSignature     = parseGUID("c36a797c-ec80-4f0a-8985-a7b2475082d1")
 	iidIDXGIFactory4              = parseGUID("1bc6ea02-ef36-464f-bf0c-21ca39e5168a")
@@ -432,7 +432,8 @@ const (
 	d3d12RootParamTypeCBV            = 2
 	d3d12DescRangeTypeSRV           = 0
 	d3d12DescRangeTypeUAV           = 1
-	d3d12DescRangeFlagDataVolatile  = 0x2
+	d3d12DescRangeFlagDescVolatile = 0x1
+	d3d12DescRangeFlagDataVolatile = 0x2
 	d3d12ShaderVisAll               = 0
 	d3d12ShaderVisVertex             = 1
 	d3d12ShaderVisPixel              = 5

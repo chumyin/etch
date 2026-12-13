@@ -4,6 +4,7 @@ package d3d12
 
 import (
 	"image"
+	"log"
 	"runtime"
 	"unsafe"
 
@@ -188,6 +189,7 @@ func createTex2D(dev uintptr, srvPool, rtvPool *descPool, pf uint32, w, h int, f
 		uintptr(unsafe.Pointer(&desc)), uintptr(initState), clearPtr,
 		uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&res)),
 	); failed(hr) || res == 0 {
+		log.Printf("d3d12: CreateCommittedResource(tex2d %dx%d fmt=%d flags=%#x state=%#x shared=%v) failed: HRESULT %#08x", w, h, pf, flags, initState, shared, uint32(hr))
 		return gpuTex{}
 	}
 	t := gpuTex{res: res, w: w, h: h, fmt: pf, curState: initState, curLayout: initLayout}

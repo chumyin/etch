@@ -161,6 +161,10 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		return nil, err
 	}
 	r.host = host
+	if err := r.ensureDepthBuffer(physW, physH); err != nil {
+		r.Destroy()
+		return nil, err
+	}
 	if err := r.initSwapChain(host.Native().HWND, physW, physH, composed); err != nil {
 		r.Destroy()
 		return nil, err

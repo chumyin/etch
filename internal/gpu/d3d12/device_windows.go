@@ -218,7 +218,7 @@ func (d *Device) initRootSigAndShaders() error {
 	}
 	rngTexTable := d3d12DescriptorRange1{
 		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: maxTexTableSlots,
-		BaseShaderRegister: 0, RegisterSpace: 2, Flags: d3d12DescRangeFlagDataVolatile,
+		BaseShaderRegister: 0, RegisterSpace: 2, Flags: d3d12DescRangeFlagDescVolatile | d3d12DescRangeFlagDataVolatile,
 	}
 	var params [7]d3d12RootParam1
 	params[0] = d3d12RootParam1{ParameterType: d3d12RootParamTypeCBV, ShaderVisibility: d3d12ShaderVisAll}
