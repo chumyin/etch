@@ -193,7 +193,12 @@ type surface struct {
 	// pixels tells that the frames are drawn in memory and copied onto the
 	// window's own pixels with GDI (PresentPixels), rather than presented
 	// by a GPU renderer's swap chain.
-	pixels bool
+	pixels           bool
+	presentedInPaint bool
+	lastPix          []byte
+	lastStride       int
+	lastW            int
+	lastH            int
 	// cachedDPI caches GetDpiForWindow across input events; 0 falls back
 	// to dpiOf(s.w.hwnd).
 	cachedDPI int
@@ -287,6 +292,8 @@ func (s *surface) toDIP(v int32) float64 { return float64(v) * 96 / float64(s.dp
 func (s *surface) Native() driver.SurfaceNative {
 	s.freeComp()
 	s.pixels = false
+	s.lastPix = nil
+	s.lastStride, s.lastW, s.lastH = 0, 0, 0
 	return driver.SurfaceNative{HWND: s.hwnd, Composed: s.viaComposition()}
 }
 
@@ -752,6 +759,24 @@ func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
 		return
 	}
 	s.pixels = true
+	s.presentedInPaint = true
+	need := stride * height
+	if len(pix) >= need {
+		if cap(s.lastPix) < need {
+			s.lastPix = make([]byte, need)
+		} else {
+			s.lastPix = s.lastPix[:need]
+		}
+		copy(s.lastPix, pix[:need])
+		s.lastStride, s.lastW, s.lastH = stride, width, height
+	}
+	s.blitGDI(pix, stride, width, height)
+}
+
+func (s *surface) blitGDI(pix []byte, stride, width, height int) {
+	if width <= 0 || height <= 0 || stride < width*4 || len(pix) < stride*(height-1)+width*4 {
+		return
+	}
 	dc := s.paintDC
 	if dc == 0 {
 		dc, _, _ = procGetDC.Call(s.hwnd)
@@ -1074,12 +1099,16 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		var ps paintStruct
 		dc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		s.paintDC = dc
+		s.presentedInPaint = false
 		// Frames that follow each other as the content asks for them may
 		// wait until the swap chain has room for one, or, drawn in memory,
 		// until the display's next refresh (AwaitRefresh).
 		immediate := s.immediateReq
 		s.immediateReq = false
 		s.send(s.frameEvent(!s.now && !immediate))
+		if s.pixels && !s.viaComposition() && !s.presentedInPaint && len(s.lastPix) > 0 {
+			s.blitGDI(s.lastPix, s.lastStride, s.lastW, s.lastH)
+		}
 		s.paintDC = 0
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if s.cloaked && s.drawn {
@@ -1418,6 +1447,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.revokeFileDrops()
 		s.destroyOverlays()
 		s.freeComp()
+		s.lastPix = nil
 		s.SetBackground(driver.Color{})
 		delete(s.w.b.surfaces, hwnd)
 		return 0, true

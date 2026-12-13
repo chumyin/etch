@@ -277,10 +277,19 @@ func (d *Device) initRootSigAndShaders() error {
 	runtime.KeepAlive(rngTexTable)
 	runtime.KeepAlive(params)
 	runtime.KeepAlive(samps)
+	var rsErrMsg string
 	if errBlob != 0 {
+		ptr := com1Ptr(errBlob, slotBlobGetPtr)
+		sz := int(com1(errBlob, slotBlobGetSize))
+		if ptr != nil && sz > 0 {
+			rsErrMsg = string(unsafe.Slice((*byte)(ptr), sz))
+		}
 		releaseCOM(errBlob)
 	}
 	if failed(hr) || blob == 0 {
+		if rsErrMsg != "" {
+			return fmt.Errorf("d3d12: D3D12SerializeVersionedRootSignature failed (%#08x): %s", uint32(hr), rsErrMsg)
+		}
 		return hrErr("D3D12SerializeVersionedRootSignature", hr)
 	}
 	defer releaseCOM(blob)

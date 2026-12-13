@@ -2,6 +2,7 @@ package rt
 
 import (
 	"errors"
+	"log"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -890,6 +891,30 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		}
 		if compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn); err != nil {
 			skipped := errors.Is(err, gpu.ErrFrameSkipped)
+			if !skipped {
+				log.Printf("etch: frame render failed (%v)", err)
+				if !s.firstPresented && s.renderer.Caps().Backend != gpu.BackendSoftware {
+					if c := s.connPtr.Load(); c != nil && c.Surface != nil {
+						if rh, ok := any(c.Surface).(driver.RenderHost); ok {
+							log.Printf("etch: falling back to software host renderer after first-frame GPU error")
+							old := s.renderer
+							sw := newSoftwareHostRenderer(rh)
+							if s.width > 0 && s.height > 0 {
+								_ = sw.Resize(max(int(math.Round(float64(s.width*s.scale))), 1), max(int(math.Round(float64(s.height*s.scale))), 1), s.scale)
+							}
+							s.SetRenderer(sw)
+							if old != nil {
+								old.Destroy()
+							}
+							s.dirty.MarkFull()
+							if compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn); err == nil {
+								goto frameRendered
+							}
+							log.Printf("etch: software fallback frame failed (%v)", err)
+						}
+					}
+				}
+			}
 			if skipped {
 				s.dirtyRender = true
 			} else {
@@ -903,6 +928,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			return false, err
 		}
 	}
+frameRendered:
 	s.dirtyAccum = false
 	s.FramesRendered++
 	s.pacerMu.Lock()

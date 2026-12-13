@@ -2,7 +2,7 @@ package rt
 
 import (
 	"fmt"
-	"os"
+	"log"
 	"runtime"
 	"strings"
 
@@ -49,7 +49,7 @@ func attachDefaultHostRenderer(surf driver.Surface) gpu.Renderer {
 			}
 		}
 		if len(errs) > 0 && hasNativeRenderHandle(rh.Native()) {
-			fmt.Fprintf(os.Stderr, "etch: GPU host renderer unavailable (%s); falling back to software renderer\n", strings.Join(errs, "; "))
+			log.Printf("etch: GPU host renderer unavailable (%s); falling back to software renderer", strings.Join(errs, "; "))
 		}
 		return newSoftwareHostRenderer(rh)
 	}

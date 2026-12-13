@@ -610,11 +610,11 @@ float4 eval_brush_gpu(BrushGPU b, float2 px) {
     }
     float u = rawT;
     if (b.kind != 4u) {
-        float s0 = b.stops.x, s1 = (b.stops.x == 0.0 && b.stops.y == 0.0) ? 1.0 : b.stops.y, sp = s1 - s0;
-        u = (abs(sp) > 1e-6) ? ((rawT - s0) / sp) : ((rawT >= s1) ? 1.0 : 0.0);
+        float s0 = b.stops.x, s1 = (b.stops.x == 0.0 && b.stops.y == 0.0) ? 1.0 : b.stops.y, stopSpan = s1 - s0;
+        u = (abs(stopSpan) > 1e-6) ? ((rawT - s0) / stopSpan) : ((rawT >= s1) ? 1.0 : 0.0);
     }
-    uint sp = b.flags & 3u;
-    float t = (sp == 1u) ? (u - floor(u)) : ((sp == 2u) ? (1.0 - abs(u - 2.0 * floor(u * 0.5) - 1.0)) : saturate(u));
+    uint spreadMode = b.flags & 3u;
+    float t = (spreadMode == 1u) ? (u - floor(u)) : ((spreadMode == 2u) ? (1.0 - abs(u - 2.0 * floor(u * 0.5) - 1.0)) : saturate(u));
     if ((b.flags & (1u << 4)) != 0u) {
         uint off = (b.flags >> 8u) & 0xFFFFu, cnt = (b.flags >> 24u) & 0xFFu;
         if (cnt > 0u) return sample_grad_stops(t, off, cnt, (b.flags & (1u << 2)) != 0u);
@@ -749,17 +749,18 @@ groupshared uint gs_opq[64];
 void cs_cull(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     uint tgid = tgid3.x, lid = lid3.x;
     FrameUniforms uni = get_frame_uni();
-    if (tgid >= uni.chunkCount) return;
 
-    SpanChunkGPU ck = g_chunks[tgid];
     uint gAll = 0u, gOpq = 0u;
-    if (lid < ck.itemCount) {
-        uint i = ck.firstItem + lid;
-        CullBounds b = g_bounds[i];
-        Item it = g_items[i];
-        if (cull_project_hit(b, it, uni)) {
-            gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(it, b.xfFlags, uni)) gOpq = 1u;
+    if (tgid < uni.chunkCount) {
+        SpanChunkGPU ck = g_chunks[tgid];
+        if (lid < ck.itemCount) {
+            uint i = ck.firstItem + lid;
+            CullBounds b = g_bounds[i];
+            Item it = g_items[i];
+            if (cull_project_hit(b, it, uni)) {
+                gAll = max(b.glyphCount, 1u);
+                if (is_earlyz_opaque(it, b.xfFlags, uni)) gOpq = 1u;
+            }
         }
     }
     gs_all[lid] = gAll;
@@ -773,7 +774,7 @@ void cs_cull(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (lid == 0u) {
+    if (lid == 0u && tgid < uni.chunkCount) {
         g_cullCountsUAV[tgid * 2u] = gs_all[0];
         g_cullCountsUAV[tgid * 2u + 1u] = gs_opq[0];
     }
@@ -823,16 +824,18 @@ void cs_cull_spans(uint3 tid : SV_DispatchThreadID) {
 void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     uint tgid = tgid3.x, lid = lid3.x;
     FrameUniforms uni = get_frame_uni();
-    if (tgid >= uni.chunkCount) return;
 
-    SpanChunkGPU ck = g_chunks[tgid];
-    uint gAll = 0u, gOpq = 0u, idx = ck.firstItem + lid;
-    if (lid < ck.itemCount) {
-        CullBounds b = g_bounds[idx];
-        Item it = g_items[idx];
-        if (cull_project_hit(b, it, uni)) {
-            gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(it, b.xfFlags, uni)) gOpq = 1u;
+    uint gAll = 0u, gOpq = 0u, idx = 0u;
+    if (tgid < uni.chunkCount) {
+        SpanChunkGPU ck = g_chunks[tgid];
+        idx = ck.firstItem + lid;
+        if (lid < ck.itemCount) {
+            CullBounds b = g_bounds[idx];
+            Item it = g_items[idx];
+            if (cull_project_hit(b, it, uni)) {
+                gAll = max(b.glyphCount, 1u);
+                if (is_earlyz_opaque(it, b.xfFlags, uni)) gOpq = 1u;
+            }
         }
     }
     gs_all[lid] = gAll;
@@ -849,13 +852,15 @@ void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     }
     uint pAll = gs_all[lid] - gAll;
     uint pOpq = gs_opq[lid] - gOpq;
-    if (gAll > 0u) {
-        uint wAll = g_cullOffsets[tgid * 2u] + pAll;
-        for (uint g = 0u; g < gAll; g++) g_visAllUAV[wAll + g] = idx | (g << 20u);
-    }
-    if (gOpq > 0u) {
-        uint wOpq = g_cullOffsets[tgid * 2u + 1u] + pOpq;
-        g_visOpqUAV[wOpq] = idx;
+    if (tgid < uni.chunkCount) {
+        if (gAll > 0u) {
+            uint wAll = g_cullOffsets[tgid * 2u] + pAll;
+            for (uint g = 0u; g < gAll; g++) g_visAllUAV[wAll + g] = idx | (g << 20u);
+        }
+        if (gOpq > 0u) {
+            uint wOpq = g_cullOffsets[tgid * 2u + 1u] + pOpq;
+            g_visOpqUAV[wOpq] = idx;
+        }
     }
 }
 
@@ -879,7 +884,7 @@ void cs_roi_blur(uint3 gid3 : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID
     uint2 gid = gid3.xy, lid = lid3.xy, tgid = tgid3.xy;
     BlurParams bp = get_blur_uni();
 
-    static const int kApron = 4, kTile = 16, kShared = 24;
+    const int kApron = 4, kTile = 16, kShared = 24;
     float2 scaleXY = float2(bp.srcSizePx) / max(float2(bp.dstSizePx), float2(1.0, 1.0));
     bool isProg = (bp.progDir.x != 0.0 || bp.progDir.y != 0.0);
     float weights[9] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
@@ -1279,11 +1284,11 @@ float4 apply_blend_21(float4 src, float4 dst, uint mode) {
         case 3u:  B = (Cd <= 0.5) ? (2.0 * Cs * Cd) : (1.0 - 2.0 * (1.0 - Cs) * (1.0 - Cd)); break;
         case 4u:  B = min(Cs, Cd); break;
         case 5u:  B = max(Cs, Cd); break;
-        case 6u:  B = (Cd <= 1e-6) ? float3(0.0, 0.0, 0.0) : ((Cs >= 0.9999) ? float3(1.0, 1.0, 1.0) : min(1.0, Cd / max(1.0 - Cs, 1e-6))); break;
-        case 7u:  B = (Cd >= 0.9999) ? float3(1.0, 1.0, 1.0) : ((Cs <= 1e-6) ? float3(0.0, 0.0, 0.0) : (1.0 - min(1.0, (1.0 - Cd) / max(Cs, 1e-6)))); break;
+        case 6u:  B = (Cd <= 1e-6) ? float3(0.0, 0.0, 0.0) : ((Cs >= 0.9999) ? float3(1.0, 1.0, 1.0) : min(float3(1.0, 1.0, 1.0), Cd / max(1.0 - Cs, float3(1e-6, 1e-6, 1e-6)))); break;
+        case 7u:  B = (Cd >= 0.9999) ? float3(1.0, 1.0, 1.0) : ((Cs <= 1e-6) ? float3(0.0, 0.0, 0.0) : (1.0 - min(float3(1.0, 1.0, 1.0), (1.0 - Cd) / max(Cs, float3(1e-6, 1e-6, 1e-6))))); break;
         case 8u:  B = (Cs <= 0.5) ? (2.0 * Cs * Cd) : (1.0 - 2.0 * (1.0 - Cs) * (1.0 - Cd)); break;
         case 9u: {
-            float3 d = (Cd <= 0.25) ? (((16.0 * Cd - 12.0) * Cd + 4.0) * Cd) : sqrt(max(Cd, 0.0));
+            float3 d = (Cd <= 0.25) ? (((16.0 * Cd - 12.0) * Cd + 4.0) * Cd) : sqrt(max(Cd, float3(0.0, 0.0, 0.0)));
             B = (Cs <= 0.5) ? (Cd - (1.0 - 2.0 * Cs) * Cd * (1.0 - Cd)) : (Cd + (2.0 * Cs - 1.0) * (d - Cd));
             break;
         }
@@ -1404,7 +1409,8 @@ CustomOut vs_custom(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 localDIP = xform_inv(xf, screenDIP);
     float zB = (1.0 - (float(itemIdx) + 1.0) / float(uni.itemCount + 2u)) * w.z;
     float2 localOffPx = (localDIP - it.geom.xy) * uni.scale, sizePx = max(it.geom.zw * uni.scale, float2(1e-4, 1e-4));
-    ParamEntry pe = (paramID != 0u) ? g_params[paramID] : (ParamEntry)0;
+    ParamEntry pe = (ParamEntry)0;
+    if (paramID != 0u) pe = g_params[paramID];
     o.position = float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z);
     o.uv = localOffPx / sizePx;
     o.local_px = localOffPx;
