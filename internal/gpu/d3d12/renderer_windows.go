@@ -975,9 +975,11 @@ func (r *Renderer) Present() error {
 
 	var presentErr error
 	if r.isOffscr {
-		waitFence(r.fence, slot.fenceVal)
-		if r.dev.DeviceRemovedReason() != 0 {
-			r.dev.MarkLost()
+		// Offscreen targets synchronize GPU consumers via r.sharedFence on the shared
+		// queue and synchronize CPU Readback/Resize/Destroy via waitAllInFlight().
+		// Avoid stalling the UI thread on waitFence here (which would block behind
+		// queued main-swapchain VSync presents on the shared CommandQueue).
+		if r.dev.fastIsLost() {
 			presentErr = gpu.ErrDeviceLost
 		} else {
 			r.offscreenRendered = true

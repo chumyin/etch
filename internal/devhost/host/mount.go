@@ -124,7 +124,7 @@ func newMountManager(h *Host) *mountManager {
 		active:       def,
 		workerStop:   make(chan struct{}),
 		workerWake:   make(chan struct{}, 1),
-		liveInterval: 150 * time.Millisecond,
+		liveInterval: 250 * time.Millisecond,
 	}
 	st.Mount.Set(def)
 	st.RunAsync = m.enqueueAsync
@@ -243,7 +243,18 @@ func (m *mountManager) OnAppFrame() {
 	m.liveMu.Lock()
 	interval := m.liveInterval
 	if interval <= 0 {
-		interval = 150 * time.Millisecond
+		interval = 250 * time.Millisecond
+	}
+	// Heavy structural tabs (Elements/Controls/Vault) poll slower during active app
+	// motion/typing so Process B isn't hammered with full-tree JSON serialization.
+	if interval >= 150*time.Millisecond && m.st != nil && m.st.ActiveTab != nil {
+		switch m.st.ActiveTab.Peek() {
+		case devtools.TabPerf, devtools.TabL1:
+		default:
+			if interval < 500*time.Millisecond {
+				interval = 500 * time.Millisecond
+			}
+		}
 	}
 	elapsed := now.Sub(m.lastLiveRefresh)
 	if elapsed >= interval && m.liveTimer == nil {
@@ -371,13 +382,20 @@ func (m *mountManager) postPokeAfterRefresh() {
 	if m == nil || m.h == nil {
 		return
 	}
-	m.h.scheduleOverlayComposite()
 	m.h.postMain(func() {
 		if m.closedAtomic.Load() {
 			return
 		}
 		if m.st != nil {
 			m.st.Bump()
+		}
+		// Only trigger a standalone overlay composite when App frames are idle;
+		// while App frames are actively flowing, the next paced frame composites
+		// the updated overlay without burning an extra swapchain Present().
+		appActive := m.h.pendingFrames.Load() > 0 ||
+			(m.h.lastFrameAtNS > 0 && int64(driver.MonotonicNow())-m.h.lastFrameAtNS < int64(60*time.Millisecond))
+		if !appActive {
+			m.h.scheduleOverlayComposite()
 		}
 		if m.devView != nil {
 			uibridge.RebuildFrame(m.devView)

@@ -1056,6 +1056,16 @@ func (h *Host) scheduleOverlayComposite() {
 		if (!h.hasPkt && !h.standbyCreated) || h.primaryWindowOnMain() == nil {
 			return
 		}
+		// If an App frame is already queued, it will composite the updated overlay directly.
+		if h.pendingFrames.Load() >= 1 {
+			return
+		}
+		// Never submit an unpaced Present() that steals a DXGI/Vulkan/Metal swapchain token.
+		if h.renderer != nil {
+			if fw, ok := h.renderer.(gpu.FrameWaiter); ok && !fw.Ready(h.scheduleOverlayComposite) {
+				return
+			}
+		}
 		sc := &h.curPkt.Scene
 		cull := h.curPkt.Telemetry.CullMode
 		if h.scrubActive {

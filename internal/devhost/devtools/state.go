@@ -291,6 +291,8 @@ func (s *Store) ResetForReload() {
 	s.Captures = nil
 	s.ActiveCapture = ctl.FrameCaptureSummary{}
 	s.ActiveDump = ctl.FrameCaptureDump{}
+	s.Capabilities = ctl.Capabilities{}
+	s.AuditLayout = ctl.AuditLayoutResult{}
 	s.LastError = ""
 	s.mu.Unlock()
 	if s.SelectedCaptureIdx != nil {

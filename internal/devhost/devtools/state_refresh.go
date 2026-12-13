@@ -1,7 +1,6 @@
 package devtools
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -69,7 +68,7 @@ func (s *Store) RefreshMaskSync(mask uint32) {
 		_ = s.refreshL1Data()
 	}
 	if mask&(RefreshMaskPerf|RefreshMaskAll) != 0 {
-		_, _, _ = s.refreshPerfData()
+		_, _, _ = s.refreshPerfData(true)
 	}
 	if mask&(RefreshMaskTasks|RefreshMaskAll) != 0 {
 		_ = s.refreshTasksData()
@@ -91,16 +90,24 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 	if cli == nil {
 		return 0, false, nil
 	}
-	if caps, cerr := cli.Capabilities(); cerr == nil {
-		s.mu.Lock()
-		s.Capabilities = caps
-		s.mu.Unlock()
+	s.mu.RLock()
+	needCaps := len(s.Capabilities.Commands) == 0 && !s.Capabilities.LiveHost
+	needAudit := s.AuditLayout.NodeCount == 0 && len(s.AuditLayout.Issues) == 0
+	needTasks := s.Tasks.TotalStarted == 0 && len(s.Tasks.Active) == 0 && len(s.Tasks.History) == 0
+	needTokens := len(s.Tokens.Colors) == 0 && len(s.Tokens.Floats) == 0
+	s.mu.RUnlock()
+	if needCaps {
+		if caps, cerr := cli.Capabilities(); cerr == nil {
+			s.mu.Lock()
+			s.Capabilities = caps
+			s.mu.Unlock()
+		}
 	}
 	switch tab {
 	case TabL1:
 		err = s.refreshL1Data()
 	case TabPerf:
-		nextIdx, updateIdx, err = s.refreshPerfData()
+		nextIdx, updateIdx, err = s.refreshPerfData(false)
 		if s.PerfSubView != nil && s.PerfSubView.Peek() == "tasks" {
 			_ = s.refreshTasksData()
 		}
@@ -120,8 +127,10 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 		if terr := s.refreshTreeData(true); terr != nil {
 			err = terr
 		}
-		if lerr := s.refreshAuditLayoutData(); lerr != nil && err == nil {
-			err = lerr
+		if needAudit {
+			if lerr := s.refreshAuditLayoutData(); lerr != nil && err == nil {
+				err = lerr
+			}
 		}
 		if s.ActiveLens != nil {
 			switch s.ActiveLens.Peek() {
@@ -131,7 +140,7 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 				_ = s.refreshL1Data()
 			}
 		}
-		if len(s.Tokens.Colors) == 0 && len(s.Tokens.Floats) == 0 {
+		if needTokens {
 			var toks TokenSnapshot
 			if tokErr := cli.DoJSON("token list", &toks); tokErr == nil {
 				s.mu.Lock()
@@ -139,7 +148,9 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 				s.mu.Unlock()
 			}
 		}
-		_ = s.refreshTasksData()
+		if needTasks {
+			_ = s.refreshTasksData()
+		}
 	}
 	s.mu.Lock()
 	s.LastSync = time.Now()
@@ -237,39 +248,31 @@ func (s *Store) refreshL1Data() error {
 	return nil
 }
 
-func (s *Store) refreshPerfData() (int, bool, error) {
+func (s *Store) refreshPerfData(includeCaptures bool) (int, bool, error) {
 	cli := s.Client()
 	if cli == nil {
 		return 0, false, nil
 	}
 	var err error
 	if s.PerfRecording == nil || s.PerfRecording.Peek() {
-		var rawFrames []json.RawMessage
+		var rawFrames []struct {
+			probe.FrameRecord
+			Host *ctl.HostFrameTiming `json:"host"`
+		}
 		if ferr := cli.DoJSON("frames --limit=240", &rawFrames); ferr != nil {
 			err = ferr
 		} else {
 			frames := make([]probe.FrameRecord, 0, len(rawFrames))
 			timings := make(map[uint64]ctl.HostFrameTiming, len(rawFrames))
 			for _, rf := range rawFrames {
-				var fr probe.FrameRecord
-				if json.Unmarshal(rf, &fr) == nil {
-					var extra struct {
-						FrameAlt uint64               `json:"Frame"`
-						Host     *ctl.HostFrameTiming `json:"host"`
-					}
-					if json.Unmarshal(rf, &extra) == nil {
-						if fr.Seq == 0 && extra.FrameAlt > 0 {
-							fr.Seq = extra.FrameAlt
-						}
-						if fr.Frame == 0 && extra.FrameAlt > 0 {
-							fr.Frame = extra.FrameAlt
-						}
-						if extra.Host != nil && fr.Seq != 0 {
-							timings[fr.Seq] = *extra.Host
-						}
-					}
-					frames = append(frames, fr)
+				fr := rf.FrameRecord
+				if fr.Seq == 0 && fr.Frame > 0 {
+					fr.Seq = fr.Frame
 				}
+				if rf.Host != nil && fr.Seq != 0 {
+					timings[fr.Seq] = *rf.Host
+				}
+				frames = append(frames, fr)
 			}
 			s.mu.Lock()
 			s.Frames = frames
@@ -285,7 +288,16 @@ func (s *Store) refreshPerfData() (int, bool, error) {
 		s.mu.Unlock()
 	}
 
-	_ = s.refreshCapturesAndDump()
+	if includeCaptures {
+		_ = s.refreshCapturesAndDump()
+	} else {
+		s.mu.RLock()
+		hasCaps := len(s.Captures) > 0
+		s.mu.RUnlock()
+		if !hasCaps {
+			_ = s.refreshCapturesAndDump()
+		}
+	}
 
 	var xray ctl.XrayBundle
 	if xerr := cli.DoJSON(ctl.CmdXray, &xray); xerr == nil {
