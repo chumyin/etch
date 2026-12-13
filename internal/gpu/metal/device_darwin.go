@@ -20,14 +20,16 @@ var (
 )
 
 type (
+	corePSOKind uint8
 	tbdrPSOKind uint8
 	tbdrTier    struct {
 		pso [5][5]atomic.Uintptr
 	}
 	corePSOs struct {
-		colorFmt                                                                                                                          uint64
-		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, scratchPopNoDepth, scratchPopNoFBF, scratchPopNoFBFNoDepth, blitBGRA8, blitFmt id
-		tiers                                                                                                                             [3]tbdrTier
+		colorFmt                     uint64
+		unifiedNoDepth, clearNoDepth id
+		lazy                         [corePSOCount]atomic.Uintptr
+		tiers                        [3]tbdrTier
 	}
 	customPSOKey struct {
 		regID              uint64
@@ -43,7 +45,8 @@ type (
 	Device struct {
 		mtlDev, queue, library, samplerLinear, samplerNearest               id
 		dssDisabled, dssPassAWriteLess, dssPassBTestLE                      id
-		psoCull, psoCullSpans, psoCullScatter, psoROIBlur, fnCustomVS       id
+		psoCull, psoCullSpans, psoCullScatter, psoROIBlur                   atomic.Uintptr
+		fnCustomVS                                                          id
 		libMode                                                             librarySourceMode
 		psoMu, customPSOMu                                                  sync.Mutex
 		psoSets                                                             map[uint64]*corePSOs
@@ -52,6 +55,19 @@ type (
 		psoRetirer                                                          gpu.PSORetirer[customPSOEntry]
 		hasUnifiedMemory, supportsFramebufferFetch, hasResidencySet, closed bool
 	}
+)
+
+const (
+	corePSOEarlyZ1 corePSOKind = iota
+	corePSOUnified1
+	corePSOClear1
+	corePSOBlitBGRA8
+	corePSOBlitFmt
+	corePSOScratchPop
+	corePSOScratchPopNoDepth
+	corePSOScratchPopNoFBF
+	corePSOScratchPopNoFBFNoDepth
+	corePSOCount
 )
 
 func PrewarmSharedDevice() { prewarmOnce.Do(func() { go func() { _, _ = SharedDevice() }() }) }
@@ -117,23 +133,53 @@ func NewDevice() (*Device, error) {
 		}
 		d.samplerLinear, d.samplerNearest = mkSamp(mtlSamplerMinMagFilterLinear), mkSamp(mtlSamplerMinMagFilterNearest)
 		d.dssDisabled, d.dssPassAWriteLess, d.dssPassBTestLE = mkDSS(mtlCompareFunctionAlways, 0), mkDSS(mtlCompareFunctionLess, 1), mkDSS(mtlCompareFunctionLess, 0)
-		for i, name := range [4]string{"cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur_fused"} {
-			fn, ferr := d.funcByName(name)
-			var errObj id
-			dst := [4]*id{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i]
-			if ferr == nil {
-				*dst = msg2(mtlDev, selNewComputePipelineStateWithFunctionErr, uintptr(fn), uintptr(unsafe.Pointer(&errObj)))
-			}
-			if ferr != nil || *dst == 0 {
-				d.Close()
-				return nil, fmt.Errorf("metal: compute PSO %q: %v %s", name, ferr, nsErrorMessage(errObj))
-			}
-		}
-		if fn, ferr := d.funcByName("vs_custom"); ferr == nil {
-			d.fnCustomVS = fn
-		}
 		return d, nil
 	}
+}
+func (d *Device) ensureComputePSO(slot *atomic.Uintptr, name string) (id, error) {
+	if p := id(slot.Load()); p != 0 {
+		return p, nil
+	}
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	if d.closed {
+		return 0, fmt.Errorf("metal: device closed")
+	}
+	if p := id(slot.Load()); p != 0 {
+		return p, nil
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	fn, err := d.funcByName(name)
+	if err != nil {
+		return 0, err
+	}
+	var errObj id
+	p := msg2(d.mtlDev, selNewComputePipelineStateWithFunctionErr, uintptr(fn), uintptr(unsafe.Pointer(&errObj)))
+	if p == 0 {
+		return 0, fmt.Errorf("metal: compute PSO %q: %s", name, nsErrorMessage(errObj))
+	}
+	slot.Store(uintptr(p))
+	return p, nil
+}
+func (d *Device) ensureCullPSOs() (cull, spans, scatter id, err error) {
+	if cull, spans, scatter = id(d.psoCull.Load()), id(d.psoCullSpans.Load()), id(d.psoCullScatter.Load()); cull != 0 && spans != 0 && scatter != 0 {
+		return cull, spans, scatter, nil
+	}
+	if cull, err = d.ensureComputePSO(&d.psoCull, "cs_cull"); err != nil {
+		return 0, 0, 0, err
+	}
+	if spans, err = d.ensureComputePSO(&d.psoCullSpans, "cs_cull_spans"); err != nil {
+		return 0, 0, 0, err
+	}
+	if scatter, err = d.ensureComputePSO(&d.psoCullScatter, "cs_cull_scatter"); err != nil {
+		return 0, 0, 0, err
+	}
+	return cull, spans, scatter, nil
+}
+func (d *Device) ensureROIBlurPSO() (id, error) {
+	return d.ensureComputePSO(&d.psoROIBlur, "cs_roi_blur_fused")
 }
 func (d *Device) funcByName(name string) (id, error) {
 	if d == nil || d.closed {
@@ -214,38 +260,70 @@ func (d *Device) ensurePSOSet(colorFmt uint64, _ int) (*corePSOs, error) {
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	s := &corePSOs{colorFmt: colorFmt}
 	var err error
-	for _, sp := range [11]struct {
-		dst          *id
-		vs, fs       string
-		pf           uint64
-		blend, depth bool
-		skip         bool
-	}{
-		{&s.earlyZ1, "vs_earlyz", "fs_earlyz", colorFmt, false, true, false},
-		{&s.unified1, "vs_unified", "fs_unified", colorFmt, true, true, false},
-		{&s.unifiedNoDepth, "vs_unified", "fs_unified", colorFmt, true, false, false},
-		{&s.clear1, "vs_clear", "fs_clear", colorFmt, false, true, false},
-		{&s.clearNoDepth, "vs_clear", "fs_clear", colorFmt, false, false, false},
-		{&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false, false},
-		{&s.blitFmt, "vs_layer_op", "fs_blit", colorFmt, false, false, colorFmt == mtlPixelFormatBGRA8Unorm},
-		{&s.scratchPopNoFBF, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, true, d.supportsFramebufferFetch},
-		{&s.scratchPopNoFBFNoDepth, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, false, d.supportsFramebufferFetch},
-		{&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true, !d.supportsFramebufferFetch},
-		{&s.scratchPopNoDepth, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, false, !d.supportsFramebufferFetch},
-	} {
-		if sp.skip {
-			continue
-		}
-		if *sp.dst, err = d.namedPSO(sp.vs, sp.fs, sp.pf, 1, 0, sp.blend, sp.depth); err != nil {
-			releasePSOSet(s)
-			return nil, err
-		}
+	if s.unifiedNoDepth, err = d.namedPSO("vs_unified", "fs_unified", colorFmt, 1, 0, true, false); err != nil {
+		releasePSOSet(s)
+		return nil, err
 	}
-	if colorFmt == mtlPixelFormatBGRA8Unorm {
-		s.blitFmt = s.blitBGRA8
+	if s.clearNoDepth, err = d.namedPSO("vs_clear", "fs_clear", colorFmt, 1, 0, false, false); err != nil {
+		releasePSOSet(s)
+		return nil, err
 	}
 	d.psoSets[colorFmt] = s
 	return s, nil
+}
+func (d *Device) corePSO(s *corePSOs, kind corePSOKind) id {
+	if d == nil || s == nil || kind >= corePSOCount {
+		return 0
+	}
+	if kind == corePSOBlitFmt && s.colorFmt == mtlPixelFormatBGRA8Unorm {
+		kind = corePSOBlitBGRA8
+	}
+	slot := &s.lazy[kind]
+	if p := id(slot.Load()); p != 0 {
+		return p
+	}
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	if d.closed {
+		return 0
+	}
+	if p := id(slot.Load()); p != 0 {
+		return p
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	var vs, fs string
+	pf := s.colorFmt
+	var blend, depth bool
+	switch kind {
+	case corePSOEarlyZ1:
+		vs, fs, depth = "vs_earlyz", "fs_earlyz", true
+	case corePSOUnified1:
+		vs, fs, blend, depth = "vs_unified", "fs_unified", true, true
+	case corePSOClear1:
+		vs, fs, depth = "vs_clear", "fs_clear", true
+	case corePSOBlitBGRA8:
+		vs, fs, pf = "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm
+	case corePSOBlitFmt:
+		vs, fs = "vs_layer_op", "fs_blit"
+	case corePSOScratchPop:
+		vs, fs, depth = "vs_layer_op", "fs_layer_pop_scratch", true
+	case corePSOScratchPopNoDepth:
+		vs, fs = "vs_layer_op", "fs_layer_pop_scratch"
+	case corePSOScratchPopNoFBF:
+		vs, fs, depth = "vs_layer_op", "fs_layer_pop_scratch_nofbf", true
+	case corePSOScratchPopNoFBFNoDepth:
+		vs, fs = "vs_layer_op", "fs_layer_pop_scratch_nofbf"
+	default:
+		return 0
+	}
+	p, err := d.namedPSO(vs, fs, pf, 1, 0, blend, depth)
+	if err != nil {
+		return 0
+	}
+	slot.Store(uintptr(p))
+	return p
 }
 func (d *Device) tbdrPSO(s *corePSOs, tier int, kind tbdrPSOKind, activeAtt int) id {
 	if s == nil || tier < 0 || tier >= len(s.tiers) || activeAtt < 0 || activeAtt >= tbdrSpec[tier].numAtts {
@@ -289,11 +367,13 @@ func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [10]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.scratchPopNoDepth, s.scratchPopNoFBF, s.scratchPopNoFBFNoDepth, s.blitBGRA8} {
+	for _, p := range [2]id{s.unifiedNoDepth, s.clearNoDepth} {
 		releaseObj(p)
 	}
-	if s.blitFmt != 0 && s.blitFmt != s.blitBGRA8 {
-		releaseObj(s.blitFmt)
+	for i := range s.lazy {
+		if p := id(s.lazy[i].Swap(0)); p != 0 {
+			releaseObj(p)
+		}
 	}
 	for t := range s.tiers {
 		for k := range 5 {
@@ -328,7 +408,12 @@ func (d *Device) Close() {
 	}
 	clear(d.funcs)
 	d.fnCustomVS = 0
-	for _, p := range [12]*id{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.dssDisabled, &d.dssPassAWriteLess, &d.dssPassBTestLE, &d.samplerLinear, &d.samplerNearest, &d.library, &d.queue, &d.mtlDev} {
+	for _, ap := range [4]*atomic.Uintptr{&d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur} {
+		if p := id(ap.Swap(0)); p != 0 {
+			releaseObj(p)
+		}
+	}
+	for _, p := range [8]*id{&d.dssDisabled, &d.dssPassAWriteLess, &d.dssPassBTestLE, &d.samplerLinear, &d.samplerNearest, &d.library, &d.queue, &d.mtlDev} {
 		releaseObj(*p)
 		*p = 0
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/rt/pacing"
@@ -39,6 +40,7 @@ type Surface struct {
 	appliedResidency                                    gpu.ResidencyTier
 	renderer, residencyRenderer                         gpu.Renderer
 	residencyTimer                                      *time.Timer
+	residencyHostTimer                                  driver.IdleTimerHost
 	residencyGen                                        uint64
 	rdg                                                 gpu.RDGCompiler
 	plan                                                gpu.RDGPlan
@@ -294,11 +296,15 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.rendererMu.Lock()
 	s.residencyMu.Lock()
 	s.renderer, s.residencyRenderer, s.lastMotionHint, s.appliedResidency = r, r, false, gpu.ResidencyActive
+	var cancelHost driver.IdleTimerHost
 	if r == nil {
-		s.stopResidencyTimerLocked()
+		cancelHost = s.stopResidencyTimerLocked()
 	}
 	curTier := s.residency.Tier()
 	s.residencyMu.Unlock()
+	if cancelHost != nil {
+		cancelHost.CancelIdleTimer()
+	}
 	if r != nil {
 		if s.width > 0 && s.height > 0 {
 			r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
@@ -333,8 +339,11 @@ func (s *Surface) SetResidencyConfig(cfg pacing.ResidencyConfig) {
 	}
 	s.residencyMu.Lock()
 	s.residency, s.appliedResidency = pacing.NewResidency(cfg), gpu.ResidencyActive
-	s.stopResidencyTimerLocked()
+	cancelHost := s.stopResidencyTimerLocked()
 	s.residencyMu.Unlock()
+	if cancelHost != nil {
+		cancelHost.CancelIdleTimer()
+	}
 }
 
 // Destroy cancels pending background timers and detaches dev/host hooks for this Surface.
@@ -345,9 +354,12 @@ func (s *Surface) Destroy() {
 	s.rendererMu.Lock()
 	s.residencyMu.Lock()
 	s.residencyDestroyed, s.residencyRenderer = true, nil
-	s.stopResidencyTimerLocked()
+	cancelHost := s.stopResidencyTimerLocked()
 	s.residencyMu.Unlock()
 	s.rendererMu.Unlock()
+	if cancelHost != nil {
+		cancelHost.CancelIdleTimer()
+	}
 	s.DetachDev()
 }
 func (s *Surface) BeginScene() *SceneTxn { return s.store.BeginTxn(&s.txnBuf) }
@@ -952,9 +964,12 @@ func (s *Surface) CommitDirtyRects(bufferAge uint32, dst []geom.RectF) (rects []
 	return s.dirty.CommitAndResolve(bufferAge, dst)
 }
 
+// MotionActive reports whether continuous scroll/spring/animation motion is active on s.
+func (s *Surface) MotionActive() bool { return s != nil && s.motionActive.Load() }
+
 func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, presentDur time.Duration, err error) {
 	age := s.renderer.BufferAge()
-	rects, areaFrac, full := s.dirty.Resolve(age, s.dirtyRects[:0])
+	rects, areaFrac, _ := s.dirty.Resolve(age, s.dirtyRects[:0])
 	s.dirtyRects = rects
 	if s.dev != nil {
 		s.dev.mu.Lock()
@@ -962,7 +977,7 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 		s.dev.mu.Unlock()
 	}
 	s.workScene.DirtyRects = append(s.workScene.DirtyRects[:0], rects...)
-	cull := SelectSceneCullMode(s.renderer.Caps(), &s.workScene, areaFrac, full)
+	cull := SelectSceneCullMode(s.renderer.Caps(), &s.workScene, areaFrac, s.motionActive.Load())
 	vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 	var t0 time.Time
 	if measure {
@@ -1107,38 +1122,79 @@ func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 	s.access.flush(true, c.Surface)
 	s.hasAccessFlushed, s.pendingAccessFlush, s.lastAccessFlush = true, false, now
 }
-func (s *Surface) stopResidencyTimerLocked() {
+type residencyTimerOp struct {
+	cancelHost driver.IdleTimerHost
+	schedHost  driver.IdleTimerHost
+	delay      time.Duration
+	gen        uint64
+}
+
+func (op residencyTimerOp) run(s *Surface) {
+	if op.cancelHost != nil && op.cancelHost != op.schedHost {
+		op.cancelHost.CancelIdleTimer()
+	}
+	if op.schedHost != nil {
+		gen := op.gen
+		op.schedHost.ScheduleIdleTimer(op.delay, func() { s.evalResidencyWall(gen, true) })
+	}
+}
+
+func (s *Surface) idleTimerHost() driver.IdleTimerHost {
+	if conn := s.connPtr.Load(); conn != nil && conn.Surface != nil {
+		if h, ok := conn.Surface.(driver.IdleTimerHost); ok {
+			return h
+		}
+	}
+	return nil
+}
+
+func (s *Surface) stopResidencyTimerLocked() driver.IdleTimerHost {
 	s.residencyGen++
 	if s.residencyTimer != nil {
 		s.residencyTimer.Stop()
 		s.residencyTimer = nil
 	}
+	cancelHost := s.residencyHostTimer
+	s.residencyHostTimer = nil
 	s.residencyArmed = false
+	return cancelHost
 }
 func (s *Surface) stopResidencyTimer() {
 	if s != nil {
 		s.residencyMu.Lock()
-		s.stopResidencyTimerLocked()
+		cancelHost := s.stopResidencyTimerLocked()
 		s.residencyMu.Unlock()
+		if cancelHost != nil {
+			cancelHost.CancelIdleTimer()
+		}
 	}
 }
-func (s *Surface) armResidencyTimerLocked(now, nextCheck time.Duration, forceReset bool) {
+func (s *Surface) armResidencyTimerLocked(now, nextCheck time.Duration, forceReset bool) residencyTimerOp {
 	if s.residencyDestroyed || s.residencyRenderer == nil || nextCheck <= 0 {
-		s.stopResidencyTimerLocked()
-		return
+		return residencyTimerOp{cancelHost: s.stopResidencyTimerLocked()}
 	}
 	s.residencyAnchorNow, s.residencyAnchorWall = now, time.Now()
 	deadline := now + nextCheck
-	if !forceReset && s.residencyArmed && s.residencyTimer != nil && s.residencyDeadline <= deadline {
-		return
+	idleHost := s.idleTimerHost()
+	active := s.residencyTimer != nil || (idleHost != nil && s.residencyHostTimer == idleHost)
+	if !forceReset && s.residencyArmed && active && s.residencyDeadline <= deadline {
+		return residencyTimerOp{}
 	}
 	s.residencyGen++
 	gen := s.residencyGen
 	s.residencyDeadline, s.residencyArmed = deadline, true
 	if s.residencyTimer != nil {
 		s.residencyTimer.Stop()
+		s.residencyTimer = nil
 	}
+	prevHost := s.residencyHostTimer
+	if idleHost != nil {
+		s.residencyHostTimer = idleHost
+		return residencyTimerOp{cancelHost: prevHost, schedHost: idleHost, delay: nextCheck, gen: gen}
+	}
+	s.residencyHostTimer = nil
 	s.residencyTimer = time.AfterFunc(nextCheck, func() { s.onResidencyTimer(gen) })
+	return residencyTimerOp{cancelHost: prevHost}
 }
 func (s *Surface) applyResidencyTier(r gpu.Renderer, tier gpu.ResidencyTier) {
 	s.rendererMu.Lock()
@@ -1152,6 +1208,13 @@ func (s *Surface) applyResidencyTier(r gpu.Renderer, tier gpu.ResidencyTier) {
 		r.SetResidency(tier)
 	}
 	s.rendererMu.Unlock()
+	if apply {
+		if conn := s.connPtr.Load(); conn != nil && conn.Surface != nil {
+			if rh, ok := conn.Surface.(driver.RenderHost); ok {
+				rh.SetResidency(driver.ResidencyTier(tier))
+			}
+		}
+	}
 }
 func (s *Surface) updateResidency(now time.Duration, forceReset bool, eval func(*pacing.Residency) (gpu.ResidencyTier, time.Duration, bool)) {
 	s.residencyMu.Lock()
@@ -1160,9 +1223,10 @@ func (s *Surface) updateResidency(now time.Duration, forceReset bool, eval func(
 		return
 	}
 	tier, nextCheck, _ := eval(&s.residency)
-	s.armResidencyTimerLocked(now, nextCheck, forceReset)
+	timerOp := s.armResidencyTimerLocked(now, nextCheck, forceReset)
 	r, needApply := s.residencyRenderer, s.residencyRenderer != nil && tier != s.appliedResidency
 	s.residencyMu.Unlock()
+	timerOp.run(s)
 	if needApply {
 		s.applyResidencyTier(r, tier)
 	}
@@ -1197,12 +1261,13 @@ func (s *Surface) evalResidencyWall(gen uint64, checkGen bool) {
 		s.residencyMu.Unlock()
 		return
 	}
-	s.residencyArmed, s.residencyTimer = false, nil
+	s.residencyArmed, s.residencyTimer, s.residencyHostTimer = false, nil, nil
 	now := s.residencyAnchorNow + time.Since(s.residencyAnchorWall)
 	tier, nextCheck, _ := s.residency.Eval(now)
-	s.armResidencyTimerLocked(now, nextCheck, true)
+	timerOp := s.armResidencyTimerLocked(now, nextCheck, true)
 	r, needApply := s.residencyRenderer, s.residencyRenderer != nil && tier != s.appliedResidency
 	s.residencyMu.Unlock()
+	timerOp.run(s)
 	if needApply {
 		s.applyResidencyTier(r, tier)
 	}

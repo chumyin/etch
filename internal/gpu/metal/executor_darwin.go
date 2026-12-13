@@ -187,9 +187,12 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		}
 	}
-	clearPSO, dLoad := psos.clear1, uint64(mtlLoadActionClear)
+	var clearPSO id
+	dLoad := uint64(mtlLoadActionClear)
 	if tinyNoDepth {
 		clearPSO, dLoad = psos.clearNoDepth, 0
+	} else {
+		clearPSO = r.dev.corePSO(psos, corePSOClear1)
 	}
 	for i := 0; i < len(plan.Passes); i++ {
 		p := &plan.Passes[i]
@@ -205,29 +208,31 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, dirtyPx, vpW, vpH, partialDirty, &stats)
 			}
 			r.closeMainRE(true)
-			ce := msg0(cmd, selComputeCommandEncoder)
-			if r.waitRenderFence {
-				msg1(ce, selWaitForFence, uintptr(r.fence))
-				r.waitRenderFence = false
-			}
-			if r.waitCompute {
-				msg1(ce, selWaitForFence, uintptr(r.computeFence))
-				r.waitCompute = false
-			}
-			msg1(ce, selSetComputePipelineState, uintptr(r.dev.psoROIBlur))
-			for ; i < len(plan.Passes) && plan.Passes[i].Kind == gpu.RDGPassComputeROIBlur; i++ {
-				if bp := &plan.Passes[i]; bp.TargetIdx >= 0 && int(bp.TargetIdx) < len(plan.Targets) && plan.Targets[bp.TargetIdx].Width > 0 && plan.Targets[bp.TargetIdx].Height > 0 {
-					r.encodeROIBlur(ce, targetTex, sc, plan, slot, plan.Targets[bp.TargetIdx], bp, scale)
-					stats.BlurPasses++
+			if blurPSO, berr := r.dev.ensureROIBlurPSO(); berr == nil && blurPSO != 0 {
+				ce := msg0(cmd, selComputeCommandEncoder)
+				if r.waitRenderFence {
+					msg1(ce, selWaitForFence, uintptr(r.fence))
+					r.waitRenderFence = false
 				}
+				if r.waitCompute {
+					msg1(ce, selWaitForFence, uintptr(r.computeFence))
+					r.waitCompute = false
+				}
+				msg1(ce, selSetComputePipelineState, uintptr(blurPSO))
+				for ; i < len(plan.Passes) && plan.Passes[i].Kind == gpu.RDGPassComputeROIBlur; i++ {
+					if bp := &plan.Passes[i]; bp.TargetIdx >= 0 && int(bp.TargetIdx) < len(plan.Targets) && plan.Targets[bp.TargetIdx].Width > 0 && plan.Targets[bp.TargetIdx].Height > 0 {
+						r.encodeROIBlur(ce, targetTex, sc, plan, slot, plan.Targets[bp.TargetIdx], bp, scale)
+						stats.BlurPasses++
+					}
+				}
+				i--
+				msg1(ce, selUpdateFence, uintptr(r.computeFence))
+				msg0(ce, selEndEncoding)
+				r.waitCompute = true
 			}
-			i--
-			msg1(ce, selUpdateFence, uintptr(r.computeFence))
-			msg0(ce, selEndEncoding)
-			r.waitCompute = true
 		case gpu.RDGPassExport:
 			if hasTgt && plan.Targets[p.TargetIdx].ExportID != 0 && plan.Targets[p.TargetIdx].Width > 0 && plan.Targets[p.TargetIdx].Height > 0 {
-				r.encodeExportPass(cmd, targetTex, tbdrAtts, p, plan.Targets[p.TargetIdx], sc, slot, psos, useCPU, vpW, vpH, false, &stats, res)
+				r.encodeExportPass(cmd, targetTex, tbdrAtts, clearPSO, dLoad, p, plan.Targets[p.TargetIdx], sc, slot, psos, useCPU, vpW, vpH, false, &stats, res)
 			}
 		case gpu.RDGPassLayerPush, gpu.RDGPassLayerPop, gpu.RDGPassScratchGroup:
 			r.encodeLayerOp(cmd, targetTex, tbdrAtts, tbdrTier, dLoad, clearPSO, p, sc, plan, slot, psos, vpW, vpH, &stats)
@@ -238,7 +243,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				continue
 			}
 			re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, dirtyPx, vpW, vpH, partialDirty, &stats)
-			ezPSO, uniPSO := psos.earlyZ1, psos.unified1
+			var ezPSO, uniPSO id
 			attIdx := 0
 			if tbdrTier >= 0 {
 				ds := 0
@@ -249,6 +254,8 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				ezPSO, uniPSO = r.dev.tbdrPSO(psos, tbdrTier, tbdrPSOEarlyZ, ds), r.dev.tbdrPSO(psos, tbdrTier, tbdrPSOUnified, ds)
 			} else if tinyNoDepth {
 				ezPSO, uniPSO = 0, psos.unifiedNoDepth
+			} else {
+				ezPSO, uniPSO = r.dev.corePSO(psos, corePSOEarlyZ1), r.dev.corePSO(psos, corePSOUnified1)
 			}
 			numAtts := 1
 			if tbdrTier >= 0 {
@@ -518,7 +525,7 @@ func (r *Renderer) renderScratchBatch(cmd id, plan *gpu.RDGPlan, start int, sc *
 	msg0(sre, selEndEncoding)
 	return end - 1
 }
-func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGPass, td gpu.RDGTargetDesc, sc *scene.GPUScene, slot *frameSlot, psos *corePSOs, useCPU bool, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats, res gpu.Resources) {
+func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, clearPSO id, dLoad uint64, p *gpu.RDGPass, td gpu.RDGTargetDesc, sc *scene.GPUScene, slot *frameSlot, psos *corePSOs, useCPU bool, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats, res gpu.Resources) {
 	w, h := int(td.Width), int(td.Height)
 	ert := r.exportRTs[td.ExportID]
 	if ert == nil || ert.w != w || ert.h != h || ert.tex == 0 {
@@ -564,9 +571,9 @@ func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGP
 		msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
 		return
 	}
-	r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, mtlLoadActionClear, sc, nil, vpW, vpH, partialDirty, stats)
+	r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, nil, vpW, vpH, partialDirty, stats)
 	r.closeMainRE(true)
-	r.blitTextureCopy(cmd, targetTex, ert.tex, int(math.Floor(p.CopyROI.X*float64(r.scale))), int(math.Floor(p.CopyROI.Y*float64(r.scale))), ert.w, ert.h, psos.blitBGRA8, stats)
+	r.blitTextureCopy(cmd, targetTex, ert.tex, int(math.Floor(p.CopyROI.X*float64(r.scale))), int(math.Floor(p.CopyROI.Y*float64(r.scale))), ert.w, ert.h, r.dev.corePSO(psos, corePSOBlitBGRA8), stats)
 	ert.signalVal = r.eventVal.Add(1)
 	msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
 }
@@ -679,7 +686,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 					if loadAct == mtlLoadActionClear {
 						msg0(r.beginSimplePass(cmd, dstCopy, dstW, dstH, mtlLoadActionClear), selEndEncoding)
 					} else {
-						r.blitTextureCopy(cmd, dstTex, dstCopy, 0, 0, dstW, dstH, psos.blitFmt, stats)
+						r.blitTextureCopy(cmd, dstTex, dstCopy, 0, 0, dstW, dstH, r.dev.corePSO(psos, corePSOBlitFmt), stats)
 					}
 					if srcTex == dstTex {
 						srcTex = dstCopy
@@ -690,9 +697,9 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 				if clipSR.W > 0 && clipSR.H > 0 {
 					setScissorBounds(sre, max(int(math.Floor(clipSR.X)), 0), max(int(math.Floor(clipSR.Y)), 0), min(int(math.Ceil(clipSR.X+clipSR.W)), dstW), min(int(math.Ceil(clipSR.Y+clipSR.H)), dstH))
 				}
-				popPSO := psos.scratchPopNoDepth
+				popPSO := r.dev.corePSO(psos, corePSOScratchPopNoDepth)
 				if !r.dev.supportsFramebufferFetch && dstCopy != 0 {
-					popPSO = psos.scratchPopNoFBFNoDepth
+					popPSO = r.dev.corePSO(psos, corePSOScratchPopNoFBFNoDepth)
 				} else {
 					dstCopy = 0
 				}
@@ -708,7 +715,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 			r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, nil, vpW, vpH, false, stats)
 			r.closeMainRE(true)
 			dstCopy, _ = r.ensureTransientTex(&r.dstCopyTex, r.width, r.height, r.pixelFmt, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead)
-			r.blitTextureCopy(cmd, targetTex, dstCopy, 0, 0, r.width, r.height, psos.blitFmt, stats)
+			r.blitTextureCopy(cmd, targetTex, dstCopy, 0, 0, r.width, r.height, r.dev.corePSO(psos, corePSOBlitFmt), stats)
 		}
 		re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, nil, vpW, vpH, false, stats)
 		if r.waitCompute {
@@ -716,13 +723,13 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, dLoa
 			r.waitCompute = false
 		}
 		if srcTex != 0 {
-			popPSO := [2]id{psos.scratchPopNoDepth, psos.scratchPop}[bool2Int(dLoad != 0)]
+			var popPSO id
 			if tbdrTier >= 0 {
 				popPSO, dstCopy = r.dev.tbdrPSO(psos, tbdrTier, tbdrPSOScratchPop, int(ds)), 0
 			} else if !r.dev.supportsFramebufferFetch && dstCopy != 0 {
-				popPSO = [2]id{psos.scratchPopNoFBFNoDepth, psos.scratchPopNoFBF}[bool2Int(dLoad != 0)]
+				popPSO = r.dev.corePSO(psos, [2]corePSOKind{corePSOScratchPopNoFBFNoDepth, corePSOScratchPopNoFBF}[bool2Int(dLoad != 0)])
 			} else {
-				dstCopy = 0
+				popPSO, dstCopy = r.dev.corePSO(psos, [2]corePSOKind{corePSOScratchPopNoDepth, corePSOScratchPop}[bool2Int(dLoad != 0)]), 0
 			}
 			r.drawScratchPop(re, srcTex, maskTex, dstCopy, popPSO, stats)
 		}
@@ -893,12 +900,17 @@ func (r *Renderer) encodeComputeCull(cmd id, slot *frameSlot, nItems, nSpans, di
 			}
 		}
 	}
+	psoCull, psoCullSpans, psoCullScatter, err := r.dev.ensureCullPSOs()
+	if err != nil {
+		msg0(ce, selEndEncoding)
+		return
+	}
 	gx := uint64(max(nChunks, 1))
 	msg3(ce, selSetComputeBufferOffsetAtIndex, uintptr(bufOr(slot.params.buf, zb)), 0, 8)
-	dispatchCompute(ce, r.dev.psoCull, gx, 64, &r.binds.uni, 6, [8]id{bufOr(slot.bounds.buf, zb), bufOr(slot.xforms.buf, zb), bufOr(slot.dirtyRects.buf, zb), slot.cullCounts.buf, bufOr(slot.items.buf, zb), bufOr(slot.chunks.buf, zb)}, 6, bufOr(slot.clips.buf, zb), 7)
-	dispatchCompute(ce, r.dev.psoCullSpans, 1, 1, &r.binds.uni, 4, [8]id{slot.cullCounts.buf, slot.cullOffsets.buf, slot.indArgs.buf, bufOr(slot.spans.buf, zb)}, 4, 0, 0)
+	dispatchCompute(ce, psoCull, gx, 64, &r.binds.uni, 6, [8]id{bufOr(slot.bounds.buf, zb), bufOr(slot.xforms.buf, zb), bufOr(slot.dirtyRects.buf, zb), slot.cullCounts.buf, bufOr(slot.items.buf, zb), bufOr(slot.chunks.buf, zb)}, 6, bufOr(slot.clips.buf, zb), 7)
+	dispatchCompute(ce, psoCullSpans, 1, 1, &r.binds.uni, 4, [8]id{slot.cullCounts.buf, slot.cullOffsets.buf, slot.indArgs.buf, bufOr(slot.spans.buf, zb)}, 4, 0, 0)
 	msg3(ce, selSetComputeBufferOffsetAtIndex, uintptr(bufOr(slot.params.buf, zb)), 0, 10)
-	dispatchCompute(ce, r.dev.psoCullScatter, gx, 64, &r.binds.uni, 8, [8]id{bufOr(slot.bounds.buf, zb), bufOr(slot.xforms.buf, zb), bufOr(slot.dirtyRects.buf, zb), slot.cullOffsets.buf, slot.visAllIds.buf, slot.visOpqIds.buf, bufOr(slot.items.buf, zb), bufOr(slot.chunks.buf, zb)}, 8, bufOr(slot.clips.buf, zb), 9)
+	dispatchCompute(ce, psoCullScatter, gx, 64, &r.binds.uni, 8, [8]id{bufOr(slot.bounds.buf, zb), bufOr(slot.xforms.buf, zb), bufOr(slot.dirtyRects.buf, zb), slot.cullOffsets.buf, slot.visAllIds.buf, slot.visOpqIds.buf, bufOr(slot.items.buf, zb), bufOr(slot.chunks.buf, zb)}, 8, bufOr(slot.clips.buf, zb), 9)
 	msg1(ce, selUpdateFence, uintptr(r.computeFence))
 	msg0(ce, selEndEncoding)
 }
@@ -1299,12 +1311,16 @@ func (r *Renderer) captureCustomBackdrop(cmd id, passCtx activePassCtx, enc id, 
 	}
 	backTex, _ = r.ensureTransientTex(&r.customBackTex, bw, bh, passCtx.pixelFmt, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead|mtlTextureUsageShaderWrite)
 	if blurDIP > 0 {
-		ce := msg0(cmd, selComputeCommandEncoder)
-		msg1(ce, selSetComputePipelineState, uintptr(r.dev.psoROIBlur))
-		r.dispatchBlur(ce, passCtx.targetTex, backTex, int32(bx), int32(by), int32(bw), int32(bh), int32(bw), int32(bh), blurDIP*scale, 1.0, [4]float32{}, [4]float32{}, [2]float32{}, 0)
-		msg0(ce, selEndEncoding)
-	} else if psos != nil && psos.blitFmt != 0 {
-		r.blitTextureCopy(cmd, passCtx.targetTex, backTex, bx, by, bw, bh, psos.blitFmt, stats)
+		if blurPSO, berr := r.dev.ensureROIBlurPSO(); berr == nil && blurPSO != 0 {
+			ce := msg0(cmd, selComputeCommandEncoder)
+			msg1(ce, selSetComputePipelineState, uintptr(blurPSO))
+			r.dispatchBlur(ce, passCtx.targetTex, backTex, int32(bx), int32(by), int32(bw), int32(bh), int32(bw), int32(bh), blurDIP*scale, 1.0, [4]float32{}, [4]float32{}, [2]float32{}, 0)
+			msg0(ce, selEndEncoding)
+		}
+	} else if psos != nil {
+		if blitPSO := r.dev.corePSO(psos, corePSOBlitFmt); blitPSO != 0 {
+			r.blitTextureCopy(cmd, passCtx.targetTex, backTex, bx, by, bw, bh, blitPSO, stats)
+		}
 	}
 	if passCtx.isMain {
 		passDLoad := passCtx.dLoad

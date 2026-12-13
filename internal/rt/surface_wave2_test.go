@@ -13,6 +13,7 @@ import (
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/pacing"
 )
@@ -357,4 +358,82 @@ func TestEncoderAndStoreUint16WraparoundGuards(t *testing.T) {
 			t.Fatalf("overflow rebased custom ref = (mat=%d, bind=%d), want (3, 0)", matID, bindID)
 		}
 	})
+}
+
+type mockIdleTimerSurface struct {
+	driver.Surface
+	mu           sync.Mutex
+	scheduled    int
+	canceled     int
+	lastDelay    time.Duration
+	pendingFn    func()
+	hostTiers    []driver.ResidencyTier
+}
+
+func (m *mockIdleTimerSurface) ScheduleIdleTimer(delay time.Duration, fn func()) {
+	m.mu.Lock()
+	m.scheduled++
+	m.lastDelay = delay
+	m.pendingFn = fn
+	m.mu.Unlock()
+}
+
+func (m *mockIdleTimerSurface) CancelIdleTimer() {
+	m.mu.Lock()
+	m.canceled++
+	m.pendingFn = nil
+	m.mu.Unlock()
+}
+
+func (m *mockIdleTimerSurface) SetResidency(tier driver.ResidencyTier) {
+	m.mu.Lock()
+	m.hostTiers = append(m.hostTiers, tier)
+	m.mu.Unlock()
+}
+
+func TestSurfaceResidencyUsesIdleTimerHost(t *testing.T) {
+	rec := &residencyRecorder{ch: make(chan gpu.ResidencyTier, 8)}
+	host := &mockIdleTimerSurface{}
+	s := NewSurface(rec, 400, 300, 1)
+	s.AttachConn(&content.Conn{Surface: host})
+	s.SetResidencyConfig(pacing.ResidencyConfig{
+		HiddenDelay: 30 * time.Millisecond,
+		Tier1ADelay: 40 * time.Millisecond,
+		Tier1BDelay: 80 * time.Millisecond,
+	})
+
+	s.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceHidden}, 0)
+
+	s.residencyMu.Lock()
+	goTimer := s.residencyTimer
+	s.residencyMu.Unlock()
+	if goTimer != nil {
+		t.Fatal("expected IdleTimerHost to avoid arming Go time.AfterFunc")
+	}
+	host.mu.Lock()
+	sched1, fn := host.scheduled, host.pendingFn
+	host.mu.Unlock()
+	if sched1 != 1 || fn == nil {
+		t.Fatalf("expected 1 host idle timer schedule, got scheduled=%d fn=%v", sched1, fn != nil)
+	}
+
+	time.Sleep(35 * time.Millisecond)
+	fn()
+	waitForResidencyTier(t, rec.ch, gpu.ResidencyHidden, 200*time.Millisecond)
+
+	host.mu.Lock()
+	gotTiers := append([]driver.ResidencyTier(nil), host.hostTiers...)
+	host.mu.Unlock()
+	if len(gotTiers) == 0 || gotTiers[len(gotTiers)-1] != driver.ResidencyHidden {
+		t.Fatalf("expected RenderHost.SetResidency(Hidden), got %v", gotTiers)
+	}
+
+	s.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceShown}, 50*time.Millisecond)
+	s.Destroy()
+	host.mu.Lock()
+	canceled := host.canceled
+	host.mu.Unlock()
+	if canceled == 0 {
+		t.Fatal("expected Destroy to call CancelIdleTimer on IdleTimerHost")
+	}
 }

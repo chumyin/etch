@@ -143,10 +143,10 @@ func (o *OffscreenView) renderScene() {
 	}
 	ws := o.surf.WorkScene()
 	age := o.renderer.BufferAge()
-	rects, areaFrac, full := o.surf.CommitDirtyRects(age, o.dirtyRects[:0])
+	rects, areaFrac, _ := o.surf.CommitDirtyRects(age, o.dirtyRects[:0])
 	o.dirtyRects = rects
 	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
-	cull := rt.SelectSceneCullMode(o.renderer.Caps(), ws, areaFrac, full)
+	cull := rt.SelectSceneCullMode(o.renderer.Caps(), ws, areaFrac, false)
 	vp := geom.RectF{W: o.width, H: o.height}
 	o.rdg.Compile(ws, o.renderer.Caps(), cull, vp, &o.plan)
 

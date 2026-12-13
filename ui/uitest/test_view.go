@@ -261,10 +261,10 @@ func (h *Harness) renderScene() {
 	}
 	ws := h.surface.WorkScene()
 	age := h.renderer.BufferAge()
-	rects, areaFrac, full := h.surface.CommitDirtyRects(age, h.dirtyRects[:0])
+	rects, areaFrac, _ := h.surface.CommitDirtyRects(age, h.dirtyRects[:0])
 	h.dirtyRects = rects
 	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
-	cull := rt.SelectSceneCullMode(h.renderer.Caps(), ws, areaFrac, full)
+	cull := rt.SelectSceneCullMode(h.renderer.Caps(), ws, areaFrac, h.surface.MotionActive())
 	vp := geom.RectF{W: float64(h.width), H: float64(h.height)}
 	h.rdg.Compile(ws, h.renderer.Caps(), cull, vp, &h.plan)
 
@@ -348,7 +348,7 @@ func (h *Harness) Readback() (w, height int, rgba []byte) {
 		defer tmp.Destroy()
 		ws := h.surface.WorkScene()
 		vp := geom.RectF{W: float64(h.width), H: float64(h.height)}
-		cull := rt.SelectSceneCullMode(tmp.Caps(), ws, 1, true)
+		cull := rt.SelectSceneCullMode(tmp.Caps(), ws, 1, false)
 		var plan gpu.RDGPlan
 		var rdg gpu.RDGCompiler
 		rdg.Compile(ws, tmp.Caps(), cull, vp, &plan)
