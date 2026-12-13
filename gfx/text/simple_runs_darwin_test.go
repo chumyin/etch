@@ -8,7 +8,7 @@ import (
 func TestSimpleRunParityAndDisagreementFallback(t *testing.T) {
 	t.Parallel()
 	s := New()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 
 	style := Style{Size: 14}
 	samples := []string{
@@ -29,7 +29,7 @@ func TestSimpleRunParityAndDisagreementFallback(t *testing.T) {
 	// Warm both CoreText direct baseline (with fresh System where simpleRuns is disabled via disagreed)
 	// and normal System with simpleRuns enabled.
 	refSys := New()
-	defer refSys.CloseEngine()
+	defer refSys.closeEngine()
 	if ct, ok := refSys.eng.(*coreText); ok {
 		font := ct.ctFont(style)
 		refSys.eng.(*coreText).simpleRuns[numberKey{font, false}] = &simpleRunFont{disagreed: true}
@@ -89,10 +89,10 @@ func TestSimpleRunParityAndDisagreementFallback(t *testing.T) {
 
 func TestSystemMeasureParityAndAllocs(t *testing.T) {
 	s := New()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 
 	refSys := New()
-	defer refSys.CloseEngine()
+	defer refSys.closeEngine()
 
 	cases := []Params{
 		{Text: "", Style: Style{Size: 14}},

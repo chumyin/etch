@@ -13,6 +13,11 @@ type MockFlyoutHost struct {
 	Opened []*MockFlyout
 }
 
+type mockCloseSub struct {
+	id uint64
+	fn func()
+}
+
 // MockFlyout represents one OS flyout window opened by a TestView.
 type MockFlyout struct {
 	Spec    ui.FlyoutSpec
@@ -27,7 +32,23 @@ type MockFlyout struct {
 	changed  func()
 	dispatch func(osinput.SurfaceEvent)
 	detach   func()
-	onClose  []func()
+	nextSub  uint64
+	onClose  []mockCloseSub
+}
+
+// mockFlyoutAdapter adapts *MockFlyout to internal rt.Flyout so MockFlyout's
+// public API uses geom.RectF instead of leaking rt.Flyout's [4]float64.
+type mockFlyoutAdapter struct {
+	f *MockFlyout
+}
+
+func (a *mockFlyoutAdapter) Show(focus bool)   { a.f.Show(focus) }
+func (a *mockFlyoutAdapter) Focus()            { a.f.Focus() }
+func (a *mockFlyoutAdapter) Invalidate()       { a.f.Invalidate() }
+func (a *mockFlyoutAdapter) Close()            { a.f.Close() }
+func (a *mockFlyoutAdapter) OnClose(fn func()) { _ = a.f.OnClose(fn) }
+func (a *mockFlyoutAdapter) SetAnchor(r [4]float64) {
+	a.f.SetAnchor(geom.RectF{X: r[0], Y: r[1], W: r[2], H: r[3]})
 }
 
 // EnableFlyouts attaches a mock OS flyout host to tv via its real Surface
@@ -38,8 +59,8 @@ func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 	env := surf.Env()
 	surf.AttachFlyoutHost(env, func(spec rt.FlyoutSpec, child *rt.Surface) rt.Flyout {
 		var parent *MockFlyout
-		if p, ok := spec.Parent.(*MockFlyout); ok {
-			parent = p
+		if p, ok := spec.Parent.(*mockFlyoutAdapter); ok {
+			parent = p.f
 		}
 		f := &MockFlyout{
 			Spec: ui.FlyoutSpec{
@@ -73,7 +94,7 @@ func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
 			)
 		}
 		host.Opened = append(host.Opened, f)
-		return f
+		return &mockFlyoutAdapter{f: f}
 	})
 	return host
 }
@@ -86,8 +107,8 @@ func (f *MockFlyout) Show(focus bool) {
 	f.StepFrame()
 }
 func (f *MockFlyout) Focus() {}
-func (f *MockFlyout) SetAnchor(a [4]float64) {
-	f.Spec.Anchor = geom.RectF{X: a[0], Y: a[1], W: a[2], H: a[3]}
+func (f *MockFlyout) SetAnchor(a geom.RectF) {
+	f.Spec.Anchor = a
 }
 func (f *MockFlyout) Invalidate() {
 	if f.changed != nil {
@@ -103,11 +124,30 @@ func (f *MockFlyout) Close() {
 	if f.detach != nil {
 		f.detach()
 	}
-	for _, fn := range append([]func(){}, f.onClose...) {
-		fn()
+	subs := append([]mockCloseSub(nil), f.onClose...)
+	f.onClose = nil
+	for _, s := range subs {
+		if s.fn != nil {
+			s.fn()
+		}
 	}
 }
-func (f *MockFlyout) OnClose(fn func()) { f.onClose = append(f.onClose, fn) }
+func (f *MockFlyout) OnClose(fn func()) (off func()) {
+	if f == nil || fn == nil || f.Closed {
+		return func() {}
+	}
+	f.nextSub++
+	id := f.nextSub
+	f.onClose = append(f.onClose, mockCloseSub{id: id, fn: fn})
+	return func() {
+		for i, s := range f.onClose {
+			if s.id == id {
+				f.onClose = append(f.onClose[:i], f.onClose[i+1:]...)
+				break
+			}
+		}
+	}
+}
 
 // StepFrame drives a layout/emit/render tick on the flyout's child surface.
 func (f *MockFlyout) StepFrame() {

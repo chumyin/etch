@@ -21,8 +21,8 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		if !mat.Valid() {
-			var ok bool
-			mat, ok = c.RegisterMaterial(gpu.MaterialDesc{
+			var err error
+			mat, err = c.RegisterMaterial(gpu.MaterialDesc{
 				Name:            "test-tex0-u1",
 				ExpectsTextures: 1,
 				BlendMode:       gpu.MaterialBlendPremul,
@@ -36,24 +36,23 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 					}
 				},
 			})
-			if !ok {
-				t.Fatalf("failed to register custom material")
+			if err != nil {
+				t.Fatalf("failed to register custom material: %v", err)
 			}
 		}
 		if !tex.Valid() {
 			// 1x1 bright red RGBA8 premul texture.
-			var ok bool
-			tex, ok = c.RegisterTexture(gpu.ExternalTextureDesc{
-				Kind:          gpu.ExternalHandleSoftwareBuffer,
-				Width:         1,
-				Height:        1,
-				Format:        gpu.TexFormatRGBA8Premul,
-				Premultiplied: true,
-				CPUPixels:     []byte{255, 0, 0, 255},
-				CPUStride:     4,
+			var err error
+			tex, err = c.RegisterTexture(gpu.ExternalTextureDesc{
+				Kind:      gpu.ExternalHandleSoftwareBuffer,
+				Width:     1,
+				Height:    1,
+				Format:    gpu.TexFormatRGBA8Premul,
+				CPUPixels: []byte{255, 0, 0, 255},
+				CPUStride: 4,
 			})
-			if !ok {
-				t.Fatalf("failed to register custom texture")
+			if err != nil {
+				t.Fatalf("failed to register custom texture: %v", err)
 			}
 		}
 		Box(c).Size(Px(128), Px(128)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
@@ -71,16 +70,16 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 	}, ViewOptions{})
 	defer v.Detach()
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if !mat.Valid() || !tex.Valid() {
 		t.Fatalf("expected valid material and texture handles, got mat=%+v tex=%+v", mat, tex)
 	}
-	if rendered, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+	if rendered, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame: rendered=%v err=%v", rendered, err)
 	}
 	ws := v.surf.WorkScene()
-	if len(ws.CustomBindings) < 2 || ws.CustomBindings[1].Tex[0] != tex.ID {
-		t.Fatalf("expected propagated CustomBindings[1].Tex[0]=%d, got %+v", tex.ID, ws.CustomBindings)
+	if len(ws.CustomBindings) < 2 || ws.CustomBindings[1].Tex[0] != gpu.TextureID(tex) {
+		t.Fatalf("expected propagated CustomBindings[1].Tex[0]=%d, got %+v", gpu.TextureID(tex), ws.CustomBindings)
 	}
 
 	var pixBuf []byte

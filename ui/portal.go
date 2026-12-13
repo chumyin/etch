@@ -207,12 +207,12 @@ func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 	return false
 }
 
-func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
+func (v *View) measureFitContent(maxW, maxH float32) (w, h float32) {
 	if v == nil || v.detached.Load() {
 		return 0, 0
 	}
 	if !v.builtOnce.Load() && v.surf != nil {
-		v.RebuildFrame()
+		v.rebuildFrame()
 	}
 	if !v.nodeAlive(v.rootNode) {
 		return 0, 0
@@ -237,7 +237,7 @@ func (v *View) reportFitContentSize() {
 		return
 	}
 	_, maxW := v.surf.FitWidth()
-	w, h := v.MeasureFitContent(float32(maxW), 0)
+	w, h := v.measureFitContent(float32(maxW), 0)
 	fw, fh := float64(w), float64(h)
 	if !v.hasLastFit || math.Abs(fw-v.lastFitW) > 0.25 || math.Abs(fh-v.lastFitH) > 0.25 {
 		v.hasLastFit, v.lastFitW, v.lastFitH = true, fw, fh
@@ -250,7 +250,7 @@ func (v *View) fitContentFrame() bool {
 		return false
 	}
 	if !v.builtOnce.Load() || v.hasPendingFrameWork() || len(v.dirtyScopes) > 0 {
-		v.RebuildFrame()
+		v.rebuildFrame()
 		return true
 	}
 	if v.surf != nil && v.surf.HasContentSize() {
@@ -273,27 +273,76 @@ type FlyoutSpec struct {
 	MaxWidth, MaxHeight        int
 }
 
-// Flyout controls a child OS flyout window opened via Ctx.OpenFlyout.
-type Flyout struct {
-	f    rt.Flyout
-	view *View
-	once sync.Once
+type flyoutCloseListener struct {
+	id uint64
+	fn func()
 }
 
-func (h *Flyout) detach() { h.once.Do(func() { h.view.Detach() }) }
+// Flyout controls a child OS flyout window opened via Ctx.OpenFlyout.
+type Flyout struct {
+	f         rt.Flyout
+	view      *View
+	once      sync.Once
+	mu        sync.Mutex
+	closed    bool
+	nextSubID uint64
+	onClose   []flyoutCloseListener
+}
+
+func (h *Flyout) handleClose() {
+	h.once.Do(func() {
+		h.mu.Lock()
+		h.closed = true
+		subs := append([]flyoutCloseListener(nil), h.onClose...)
+		h.onClose = nil
+		h.mu.Unlock()
+		h.view.Detach()
+		for _, s := range subs {
+			if s.fn != nil {
+				s.fn()
+			}
+		}
+	})
+}
 func (h *Flyout) with(fn func(rt.Flyout)) {
 	if h != nil && h.f != nil {
 		fn(h.f)
 	}
 }
-func (h *Flyout) Show(focus bool)   { h.with(func(f rt.Flyout) { f.Show(focus) }) }
-func (h *Flyout) Focus()            { h.with(func(f rt.Flyout) { f.Focus() }) }
-func (h *Flyout) Invalidate()       { h.with(func(f rt.Flyout) { f.Invalidate() }) }
-func (h *Flyout) OnClose(fn func()) { h.with(func(f rt.Flyout) { f.OnClose(fn) }) }
+func (h *Flyout) Show(focus bool) { h.with(func(f rt.Flyout) { f.Show(focus) }) }
+func (h *Flyout) Focus()          { h.with(func(f rt.Flyout) { f.Focus() }) }
+func (h *Flyout) Invalidate()     { h.with(func(f rt.Flyout) { f.Invalidate() }) }
+
+// OnClose registers fn to run when the flyout closes and returns an unsubscribe
+// function that removes the listener if called before close.
+func (h *Flyout) OnClose(fn func()) (off func()) {
+	if h == nil || fn == nil {
+		return func() {}
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return func() {}
+	}
+	h.nextSubID++
+	id := h.nextSubID
+	h.onClose = append(h.onClose, flyoutCloseListener{id: id, fn: fn})
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		for i, s := range h.onClose {
+			if s.id == id {
+				h.onClose = append(h.onClose[:i], h.onClose[i+1:]...)
+				break
+			}
+		}
+		h.mu.Unlock()
+	}
+}
 func (h *Flyout) SetAnchor(a geom.RectF) {
 	h.with(func(f rt.Flyout) { f.SetAnchor([4]float64{a.X, a.Y, a.W, a.H}) })
 }
-func (h *Flyout) Close() { h.with(func(f rt.Flyout) { f.Close(); h.detach() }) }
+func (h *Flyout) Close() { h.with(func(f rt.Flyout) { f.Close(); h.handleClose() }) }
 
 // OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
 // sharing text and GPU resources. Returns nil when headless or unsupported.
@@ -321,7 +370,7 @@ func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 		return nil
 	}
 	h := &Flyout{f: f, view: childView}
-	f.OnClose(h.detach)
+	f.OnClose(h.handleClose)
 	return h
 }
 

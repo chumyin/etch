@@ -233,8 +233,8 @@ func newWithPool(pool *atlasPool) *System {
 	return s
 }
 
-// Reuse readies an isolated System created by New for reuse by another window or test.
-func (s *System) Reuse() {
+// reuse readies an isolated System created by New for reuse by another window or test.
+func (s *System) reuse() {
 	if s == nil {
 		return
 	}
@@ -444,11 +444,17 @@ func closeWhenUnreachable(s *System) {
 	}
 }
 
-// CloseEngine closes the engine of an isolated System created by New
+// Close releases the native text engine of an isolated System created by New.
+// Calling Close on Shared() is a safe no-op.
+func (s *System) Close() {
+	s.closeEngine()
+}
+
+// closeEngine closes the engine of an isolated System created by New
 // immediately on the caller's goroutine instead of waiting for garbage
-// collection cleanup. Nothing may use the System after.
-func (s *System) CloseEngine() {
-	if s == nil {
+// collection cleanup. Calling closeEngine on Shared() is a safe no-op.
+func (s *System) closeEngine() {
+	if s == nil || !s.apart {
 		return
 	}
 	s.mu.Lock()
@@ -762,10 +768,10 @@ func (s *System) Forget() {
 	}
 }
 
-// EndFrame forgets evicted fonts, oversized cached layouts, and optional TTL
+// endFrame forgets evicted fonts, oversized cached layouts, and optional TTL
 // entries after each frame. Shared atlasPool frame counters are stepped once by
 // the pool owner via atlasPool.EndFrame.
-func (s *System) EndFrame() {
+func (s *System) endFrame() {
 	if s == nil {
 		return
 	}

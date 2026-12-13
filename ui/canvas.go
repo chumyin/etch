@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
+	igpu "github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gfx/svgbridge"
 	"github.com/ekesti/etch/internal/gfx/textbridge"
@@ -169,15 +170,17 @@ func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...Shad
 		return
 	}
 	pid := c.enc.AllocParam(scene.ParamEntry{Color: o.Uniforms[1], Scalars: o.Uniforms[2]})
+	matID := igpu.MaterialID(mat)
+	t0, t1, t2, t3 := igpu.TextureID(o.Tex0), igpu.TextureID(o.Tex1), igpu.TextureID(o.Tex2), igpu.TextureID(o.Tex3)
 	var bindID uint16
-	if o.Tex0.ID != 0 || o.Tex1.ID != 0 || o.Tex2.ID != 0 || o.Tex3.ID != 0 || o.BackdropBlur > 0 {
+	if t0 != 0 || t1 != 0 || t2 != 0 || t3 != 0 || o.BackdropBlur > 0 {
 		var cbFlags uint32
 		if o.BackdropBlur > 0 {
 			cbFlags |= scene.CustomBindBackdrop
 		}
 		bindID = c.enc.AllocCustomBinding(scene.CustomTexBinding{
-			Tex:          [4]uint16{o.Tex0.ID, o.Tex1.ID, o.Tex2.ID, o.Tex3.ID},
-			MatID:        mat.ID,
+			Tex:          [4]uint16{t0, t1, t2, t3},
+			MatID:        matID,
 			BackdropBlur: o.BackdropBlur,
 			Flags:        cbFlags,
 		})
@@ -194,7 +197,7 @@ func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...Shad
 		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)}, tint, o.Uniforms[0],
 		extra0,
 		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.X + dst.W), float32(dst.Y + dst.H)},
-		scene.PackCustomRef(mat.ID, bindID))
+		scene.PackCustomRef(matID, bindID))
 }
 func (c *Canvas) premulColor(col Color) [4]float32 {
 	p := col.Premul()
@@ -473,7 +476,7 @@ func (c *Canvas) drawImageItem(dst geom.RectF, id uint16, uv geom.RectF, tint Co
 	}
 }
 func (c *Canvas) DrawImage(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF, tint Color, radius float32) {
-	c.drawImageItem(dst, img.ID, uv, tint, radius, 0)
+	c.drawImageItem(dst, igpu.ImageID(img), uv, tint, radius, 0)
 }
 func (c *Canvas) DrawTexture(dst geom.RectF, tex gpu.TextureHandle, uv geom.RectF, tint Color, radius float32, filterNearest bool) {
 	if !tex.Valid() {
@@ -483,5 +486,5 @@ func (c *Canvas) DrawTexture(dst geom.RectF, tex gpu.TextureHandle, uv geom.Rect
 	if filterNearest {
 		flags |= scene.FlagFilterNearest
 	}
-	c.drawImageItem(dst, tex.ID, uv, tint, radius, flags)
+	c.drawImageItem(dst, igpu.TextureID(tex), uv, tint, radius, flags)
 }

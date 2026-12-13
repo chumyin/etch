@@ -62,14 +62,14 @@ func BenchmarkLayoutDocument(b *testing.B) {
 	for _, p := range ps {
 		s.Layout(p)
 	}
-	s.EndFrame()
+	s.endFrame()
 	made := s.LayoutsMade()
 	b.ReportAllocs()
 	for b.Loop() {
 		for _, p := range ps {
 			s.Layout(p)
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 	b.ReportMetric(float64(s.LayoutsMade()-made)/float64(b.N), "layouts/op")
 }
@@ -107,7 +107,7 @@ func benchResize(b *testing.B, list, lang string) {
 		for _, p := range paragraphs {
 			s.Layout(Params{Text: p, Width: width, Style: Style{Size: 13, Lang: lang}})
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 }
 
@@ -123,7 +123,7 @@ func BenchmarkLayoutNumbers(b *testing.B) {
 			v := (i*7919 + frame*31) % 100000
 			s.Layout(Params{Text: strconv.Itoa(v/100) + "." + strconv.Itoa(v%100 + 100)[1:], NoWrap: true, Style: Style{Size: 11}})
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 }
 
@@ -233,14 +233,14 @@ func BenchmarkLayoutLong(b *testing.B) {
 			s.mu.Lock()
 			s.layout(variants[15])
 			s.mu.Unlock()
-			s.EndFrame()
+			s.endFrame()
 			var i int
 			b.ReportAllocs()
 			for b.Loop() {
 				s.mu.Lock()
 				s.layout(variants[i&15])
 				s.mu.Unlock()
-				s.EndFrame()
+				s.endFrame()
 				i++
 			}
 		})
@@ -319,7 +319,7 @@ func BenchmarkLayoutZoomSweep(b *testing.B) {
 		})
 		lines += len(l.Lines)
 		if idx&31 == 0 {
-			s.EndFrame()
+			s.endFrame()
 		}
 	}
 	if lines == 0 {

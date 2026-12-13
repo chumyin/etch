@@ -386,8 +386,8 @@ func TestOverlayInspectorHighlightVisibleAtOffsetWhereXGeWAndYGeH(t *testing.T) 
 	}, ui.ViewOptions{}).(*ui.View)
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
-	appView.RebuildFrame()
-	if _, err := appView.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	uibridge.RebuildFrame(appView)
+	if _, err := uibridge.StepFrame(appView, 16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("app StepFrame: %v", err)
 	}
 

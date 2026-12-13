@@ -10,9 +10,9 @@ import (
 func TestPreLayoutBatchAndDocLayoutParallel(t *testing.T) {
 	t.Parallel()
 	sys := New()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 	seq := New()
-	defer seq.CloseEngine()
+	defer seq.closeEngine()
 
 	params := make([]Params, 64)
 	for i := range params {
@@ -74,7 +74,7 @@ func TestPreLayoutBatchAndDocLayoutParallel(t *testing.T) {
 func TestPreLayoutBatchWorkerConfigRefreshAndParaShimRace(t *testing.T) {
 	t.Parallel()
 	sys := New()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	// Warm affinity workers under initial language ("zh-Hans").
 	sys.SetLanguage("zh-Hans")
@@ -88,7 +88,7 @@ func TestPreLayoutBatchWorkerConfigRefreshAndParaShimRace(t *testing.T) {
 	sys.PreLayoutBatch(batch1)
 
 	seqHans := New()
-	defer seqHans.CloseEngine()
+	defer seqHans.closeEngine()
 	seqHans.SetLanguage("zh-Hans")
 	wantHans := seqHans.Layout(batch1[0])
 
@@ -106,7 +106,7 @@ func TestPreLayoutBatchWorkerConfigRefreshAndParaShimRace(t *testing.T) {
 	sys.PreLayoutBatch(batch1)
 
 	seqJa := New()
-	defer seqJa.CloseEngine()
+	defer seqJa.closeEngine()
 	seqJa.SetLanguage("ja")
 	seqJa.SetUIFamily("EtchTestUIFamily")
 	seqJa.SetFontRendering(AntialiasGray, HintingSlight, SubpixelRGB)

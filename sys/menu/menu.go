@@ -50,57 +50,37 @@ const (
 // MenuRole gives a menu item a predefined behavior, label and accelerator.
 type MenuRole string
 
-// Menu roles. Roles marked (macOS) are ignored elsewhere.
+// Menu roles. Roles marked (macOS) are hidden on other platforms.
 const (
 	RoleUndo               MenuRole = "undo"
 	RoleRedo               MenuRole = "redo"
 	RoleCut                MenuRole = "cut"
 	RoleCopy               MenuRole = "copy"
 	RolePaste              MenuRole = "paste"
-	RolePasteAndMatchStyle MenuRole = "pasteAndMatchStyle"
+	RolePasteAndMatchStyle MenuRole = "pasteAndMatchStyle" // (macOS)
 	RoleDelete             MenuRole = "delete"
 	RoleSelectAll          MenuRole = "selectAll"
 	RoleToggleFullScreen   MenuRole = "togglefullscreen"
 	RoleMinimize           MenuRole = "minimize"
 	RoleZoom               MenuRole = "zoom"
 	RoleClose              MenuRole = "close"
-	// Documents: they act on the focused window's document, and New and
-	// Open on the app's first kind of documents.
-	RoleNew           MenuRole = "new"
-	RoleOpen          MenuRole = "open"
-	RoleOpenRecent    MenuRole = "openRecent" // submenu of the recent documents
-	RoleSave          MenuRole = "save"
-	RoleSaveAs        MenuRole = "saveAs"
-	RoleDuplicate     MenuRole = "duplicate"
-	RoleRename        MenuRole = "rename"
-	RoleMoveTo        MenuRole = "moveTo"
-	RoleRevert        MenuRole = "revert"
-	RoleQuit          MenuRole = "quit"
-	RoleAbout         MenuRole = "about"         // (macOS)
-	RoleHide          MenuRole = "hide"          // (macOS)
-	RoleHideOthers    MenuRole = "hideOthers"    // (macOS)
-	RoleUnhide        MenuRole = "unhide"        // (macOS)
-	RoleFront         MenuRole = "front"         // (macOS)
-	RoleServices      MenuRole = "services"      // (macOS) submenu
-	RoleStartSpeaking MenuRole = "startSpeaking" // (macOS)
-	RoleStopSpeaking  MenuRole = "stopSpeaking"  // (macOS)
-	RoleWindow        MenuRole = "window"        // submenu listing open windows (macOS)
-	RoleHelp          MenuRole = "help"          // submenu with the search field (macOS)
-	RoleAppMenu       MenuRole = "appMenu"       // default application menu
-	RoleFileMenu      MenuRole = "fileMenu"      // default File menu
-	RoleEditMenu      MenuRole = "editMenu"      // default Edit menu
-	RoleViewMenu      MenuRole = "viewMenu"      // default View menu
-	RoleWindowMenu    MenuRole = "windowMenu"    // default Window menu
-	// The Format menu's roles format the selection of a rich text editor
-	// of native UI (ui/richtext), or of an editable web page.
-	RoleBold          MenuRole = "bold"
-	RoleItalic        MenuRole = "italic"
-	RoleUnderline     MenuRole = "underline"
-	RoleStrikethrough MenuRole = "strikethrough"
-	RoleAlignLeft     MenuRole = "alignLeft"
-	RoleAlignCenter   MenuRole = "alignCenter"
-	RoleAlignRight    MenuRole = "alignRight"
-	RoleFormatMenu    MenuRole = "formatMenu" // default Format menu
+	RoleOpenRecent         MenuRole = "openRecent"    // submenu of recent documents (sys/shell.RecentDocuments)
+	RoleQuit               MenuRole = "quit"
+	RoleAbout              MenuRole = "about"         // (macOS)
+	RoleHide               MenuRole = "hide"          // (macOS)
+	RoleHideOthers         MenuRole = "hideOthers"    // (macOS)
+	RoleUnhide             MenuRole = "unhide"        // (macOS)
+	RoleFront              MenuRole = "front"         // (macOS)
+	RoleServices           MenuRole = "services"      // (macOS) submenu
+	RoleStartSpeaking      MenuRole = "startSpeaking" // (macOS)
+	RoleStopSpeaking       MenuRole = "stopSpeaking"  // (macOS)
+	RoleWindow             MenuRole = "window"        // submenu listing open windows (macOS)
+	RoleHelp               MenuRole = "help"          // submenu with the search field (macOS)
+	RoleAppMenu            MenuRole = "appMenu"       // default application menu (macOS)
+	RoleFileMenu           MenuRole = "fileMenu"      // default File menu
+	RoleEditMenu           MenuRole = "editMenu"      // default Edit menu
+	RoleViewMenu           MenuRole = "viewMenu"      // default View menu
+	RoleWindowMenu         MenuRole = "windowMenu"    // default Window menu
 )
 
 // MenuItem is an entry of a Menu. Fill in the exported fields to build a
@@ -236,7 +216,39 @@ func initAppMenu() {
 	appMenuMu.Unlock()
 }
 
-// SetAppMenu sets the application-wide menu bar.
+// AppMenuSupported reports whether the active backend displays an
+// application-wide menu bar installed via SetAppMenu (true on macOS and
+// Windows; false on Linux, where SetAppMenu is a no-op and applications should
+// handle menu accelerators directly in-window).
+// Safe to call before App.Run and from any goroutine.
+func AppMenuSupported() bool {
+	return hasMenuCapability(driver.CapAppMenu, runtime.GOOS == "darwin" || runtime.GOOS == "windows")
+}
+
+// WindowMenuSupported reports whether the active backend displays per-window
+// native menu bars installed via SetWindowMenu (true on Windows; false on
+// macOS, which uses a single screen-top application menu bar, and false on
+// Linux).
+// Safe to call before App.Run and from any goroutine.
+func WindowMenuSupported() bool {
+	return hasMenuCapability(driver.CapWindowMenu, runtime.GOOS == "windows")
+}
+
+func hasMenuCapability(cap driver.Capability, fallback bool) bool {
+	if host.IsReady != nil && host.IsReady() && host.Backend != nil {
+		return host.OnMainValue(func() bool {
+			if cb, ok := host.Backend().(driver.CapabilityBackend); ok {
+				return cb.Capabilities()&cap != 0
+			}
+			return fallback
+		})
+	}
+	return fallback
+}
+
+// SetAppMenu sets the application-wide menu bar. See AppMenuSupported to check
+// whether the active platform displays an application menu bar (on Linux it is
+// a no-op).
 func SetAppMenu(m *Menu) {
 	appMenuMu.Lock()
 	appMenu = m
@@ -255,7 +267,9 @@ func AppMenu() *Menu {
 	return appMenu
 }
 
-// SetWindowMenu sets the menu bar of w; nil removes it.
+// SetWindowMenu sets the menu bar of w; nil removes it. See
+// WindowMenuSupported to check whether the active platform displays per-window
+// menu bars (true on Windows; no-op on macOS and Linux).
 func SetWindowMenu(w *etch.Window, m *Menu) {
 	if w == nil || w.IsDestroyed() {
 		return

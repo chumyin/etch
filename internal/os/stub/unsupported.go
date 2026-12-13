@@ -134,7 +134,7 @@ type Shell struct{}
 
 func (Shell) OpenExternal(string) error              { return errUnsupported }
 func (Shell) OpenPath(string) error                  { return errUnsupported }
-func (Shell) ShowItemInFolder(string)                {}
+func (Shell) ShowItemInFolder(string) error          { return errUnsupported }
 func (Shell) TrashItem(string) error                 { return errUnsupported }
 func (Shell) TrashItemResult(string) (string, error) { return "", driver.ErrUnsupported }
 func (Shell) PreviewItem(string) error               { return errUnsupported }

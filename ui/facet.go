@@ -329,16 +329,7 @@ type Shadow struct {
 
 func (s Shadow) active() bool {
 	return (s.Blur > 0 || s.Spread != 0 || s.OffsetX != 0 || s.OffsetY != 0) &&
-		(s.Color.PackRGBA8() != 0 || s.Color.exprHandle() != 0)
-}
-
-// Blur configures element blur (Backdrop: false) or backdrop blur (Backdrop: true)
-// for a box, including optional directional progressive backdrop blur.
-// Avoid combining Handle.Blur with FilterBlur in Handle.Filters/BackdropFilters.
-type Blur struct {
-	Radius                float32
-	Backdrop, Progressive bool
-	DirX, DirY, StartFrac float32
+		(s.Color.packRGBA8() != 0 || s.Color.exprHandle() != 0)
 }
 
 // FilterKind selects one declarative visual/backdrop filter effect.
@@ -347,6 +338,7 @@ type FilterKind uint8
 const (
 	FilterKindNone FilterKind = iota
 	FilterKindBlur
+	FilterKindProgressiveBlur
 	FilterKindSaturate
 	FilterKindBrightness
 	FilterKindContrast
@@ -356,8 +348,11 @@ const (
 // Filter configures an element or backdrop filter operation. Keeping Kind explicit
 // avoids Go's zero-value trap so Factor=0 (e.g. FilterSaturate(0)) stays distinct from unset.
 type Filter struct {
-	Kind  FilterKind
-	Value float32
+	Kind      FilterKind
+	Value     float32
+	DirX      float32
+	DirY      float32
+	StartFrac float32
 }
 
 func (f Filter) active() bool { return f.Kind != FilterKindNone }
@@ -365,6 +360,19 @@ func (f Filter) active() bool { return f.Kind != FilterKindNone }
 // FilterBlur constructs a Gaussian blur filter with radiusDP in DIPs.
 func FilterBlur(radiusDP float32) Filter {
 	return Filter{Kind: FilterKindBlur, Value: max(radiusDP, 0)}
+}
+
+// FilterProgressiveBlur constructs a directional progressive Gaussian blur filter
+// with maximum radius radiusDP in DIPs, ramping along direction (dirX, dirY)
+// starting at normalized fraction startFrac in [0, 1]. A zero direction defaults to (0, -1).
+func FilterProgressiveBlur(radiusDP, dirX, dirY, startFrac float32) Filter {
+	return Filter{
+		Kind:      FilterKindProgressiveBlur,
+		Value:     max(radiusDP, 0),
+		DirX:      dirX,
+		DirY:      dirY,
+		StartFrac: clamp01(startFrac),
+	}
 }
 
 // FilterSaturate constructs a saturation multiplier filter (1 = unchanged, 0 = desaturated).

@@ -215,7 +215,7 @@ func TestTextBufferWordNavigationAndSelection(t *testing.T) {
 func TestTextBufferMultilineShapedLayoutAndLineBoxes(t *testing.T) {
 	t.Parallel()
 	ts := text.New()
-	defer ts.CloseEngine()
+	defer ts.Close()
 
 	txt := "first long line\nhi\nthird long line"
 	b := edit.NewTextBuffer(txt)

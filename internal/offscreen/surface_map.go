@@ -130,7 +130,7 @@ func (o *OffscreenView) Render() {
 		return
 	}
 	o.now += 16 * time.Millisecond
-	rendered, _ := o.v.StepFrame(16*time.Millisecond, o.now)
+	rendered, _ := uibridge.StepFrame(o.v, 16*time.Millisecond, o.now)
 	o.needsFrame.Store(false)
 	if rendered || !o.readyFired {
 		o.renderScene()

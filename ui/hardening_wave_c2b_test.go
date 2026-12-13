@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gfx/textbridge"
@@ -29,16 +30,16 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 
 	// Replace with an owned tiny AtlasPool so multi-glyph emission saturates page 0 and exercises MakeRoom + RepackEpoch.
 	tinySys := textbridge.NewSystemWithPool(1, 128).(*text.System)
-	defer tinySys.CloseEngine()
+	defer tinySys.Close()
 	v.textSys = tinySys
 
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Force overflow with lots of distinct large glyphs/CJK characters.
 	label.Set("PQRSTUVWXYZ0123456789天地玄黄宇宙洪荒日月盈昃辰宿列张")
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	ws := surf.WorkScene()
 	if len(ws.Glyphs) == 0 && len(ws.CurveShapes) <= 1 {
@@ -57,20 +58,20 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	// Simulate an unpinned page reclamation advancing RepackEpoch externally and verify retained text invalidates cleanly.
 	tx := v.nodeText(txtID)
 	_ = tx
-	ep0 := tinySys.RepackEpoch()
+	ep0 := textbridge.RepackEpoch(tinySys)
 	textbridge.BeginPoolFrame(tinySys)
 	textbridge.ResetUnpinnedMask(tinySys)
 	textbridge.EndPoolFrame(tinySys)
-	if tinySys.RepackEpoch() <= ep0 {
-		t.Fatalf("expected RepackEpoch to advance on ResetUnpinnedPage: %d -> %d", ep0, tinySys.RepackEpoch())
+	if textbridge.RepackEpoch(tinySys) <= ep0 {
+		t.Fatalf("expected RepackEpoch to advance on ResetUnpinnedPage: %d -> %d", ep0, textbridge.RepackEpoch(tinySys))
 	}
 
 	// Next frame even with a Case A-eligible string change must detect RepackEpoch and invalidate retained segments cleanly.
 	label.Set("Hello Repack")
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
-	if v.lastAtlasRepackEpoch != tinySys.RepackEpoch() {
-		t.Fatalf("View did not sync lastAtlasRepackEpoch (%d != %d)", v.lastAtlasRepackEpoch, tinySys.RepackEpoch())
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 24*time.Millisecond)
+	if v.lastAtlasRepackEpoch != textbridge.RepackEpoch(tinySys) {
+		t.Fatalf("View did not sync lastAtlasRepackEpoch (%d != %d)", v.lastAtlasRepackEpoch, textbridge.RepackEpoch(tinySys))
 	}
 	if len(surf.WorkScene().Glyphs) == 0 {
 		t.Fatalf("expected valid glyphs after RepackEpoch invalidation")
@@ -95,7 +96,7 @@ func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) 
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	ws0 := v.surf.WorkScene()
 
 	// Collect first glyph run items for "Invariance" (run 0) and "Static2X" (run 1).
@@ -136,7 +137,7 @@ func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) 
 	firstGlyphs0 := append([]scene.GlyphInst(nil), ws0.Glyphs[r0Start:r0Start+r0Len]...)
 
 	posX.Set(10.75)
-	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	ws1 := v.surf.WorkScene()
 	var run1 scene.Item
 	for _, it := range ws1.Items {
@@ -174,7 +175,7 @@ func TestWaveC2B_DocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	tx := v.nodeText(docID)
 	if tx == nil || len(tx.docBands) < 40 {
 		t.Fatalf("expected >= 40 docBands for 240 paragraphs, got %d", len(tx.docBands))
@@ -195,9 +196,9 @@ func TestWaveC2B_DocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 
 	// Scroll to near bottom via L1 ScrollState and trigger emission update.
 	scrollSt.ScrollTo(0, 2600)
-	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 	if tx.docActiveFirst == 0 {
 		t.Fatalf("expected active doc band window to advance after L1 scroll, still at 0 (last=%d)", tx.docActiveLast)
@@ -212,25 +213,25 @@ func TestWaveC2B_DocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 
 	// Small in-overscan scroll update followed by a paragraph edit inside the visible band should succeed via Case A live L1 sync.
 	scrollSt.ScrollTo(0, 2610)
-	_, _ = v.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 	pIdx := tx.docActiveFirst * docBandSize
 	ps, pe := src.ParagraphByteRange(pIdx)
 	src.Edit(ps, pe-ps, "Edited paragraph inside active live scroll window")
 	v.markNodeDirty(docID, nodeDirtyLayout|nodeDirtySubtreeEmit)
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 40*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 40*time.Millisecond)
 	if len(v.surf.WorkScene().Items) == 0 {
 		t.Fatalf("expected valid scene items after live-scrolled DocLayout edit")
 	}
 
 	// Jump back to top without intervening rebuild -> next edit forces Case B rematerialize of band 0 cleanly.
 	scrollSt.ScrollTo(0, 0)
-	_, _ = v.StepFrame(8*time.Millisecond, 48*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 48*time.Millisecond)
 	p0s, p0e := src.ParagraphByteRange(0)
 	src.Edit(p0s, p0e-p0s, "Edited paragraph 0 after L1 scroll back to top")
 	v.markNodeDirty(docID, nodeDirtyLayout|nodeDirtySubtreeEmit)
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 56*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 56*time.Millisecond)
 	if tx.docActiveFirst != 0 || tx.docBands[0].segID == 0 || !tx.docBands[0].valid {
 		t.Fatalf("expected band 0 rematerialized after scrolling back to top: activeFirst=%d band0={segID:%d valid:%v}", tx.docActiveFirst, tx.docBands[0].segID, tx.docBands[0].valid)
 	}
@@ -252,16 +253,26 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 
 	v := newHeadlessView(sw, 640, 480, 1, func(c *Ctx) {
 		Col(c).Gap(8).Body(func() {
-			// 1. ExportLayer + MaskLayer + Opacity + Filters + BackdropFilters.
+			// 1. ExportLayer (internal) + Canvas masking + Opacity + Filters + BackdropFilters.
 			Box(c).Size(Px(120), Px(60)).
-				ExportLayer(11, false).
-				MaskLayer(MaskAlpha).
+				exportLayer(11, false).
 				Opacity(0.85).
 				Filters(FilterBlur(3), FilterSaturate(0.5), FilterBrightness(1.1), FilterContrast(1.1), FilterGrayscale(0.2)).
 				BackdropFilters(FilterBlur(4), FilterGrayscale(0.6)).
 				CornerStyle(CornerContinuous).
 				Radius(10).
 				Bg(Hex(0x223344))
+
+			// 1b. Canvas path-brush masking (real LayerOpMaskBegin/MaskEnd + pixel check).
+			Box(c).Float().Pos(400, 20).Size(Px(60), Px(60)).Draw(func(cv *Canvas, r geom.RectF) {
+				var pb svg.PathBuilder
+				pb.MoveTo(float32(r.X)+10, float32(r.Y)+10)
+				pb.LineTo(float32(r.X)+50, float32(r.Y)+10)
+				pb.LineTo(float32(r.X)+50, float32(r.Y)+50)
+				pb.LineTo(float32(r.X)+10, float32(r.Y)+50)
+				pb.Close()
+				cv.FillPathBrush(pb.Build(), svg.FillNonZero, LinearGradient(90, ColorStop(0, Hex(0xFF0000)), ColorStop(1, Hex(0x00FF00))))
+			})
 
 			// 2. CornerBevel + Unequal Border.Sides + BorderOutside + BorderDashed + Border.Brush + Shadow.
 			Box(c).Size(Px(100), Px(40)).
@@ -314,10 +325,10 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 	defer v.Detach()
 
 	// Set selection highlight on Selectable node and run a frame.
-	_, _ = v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	setNodeSelectionRange(v, selID, 0, 6)
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	ws := v.surf.WorkScene()
 
@@ -345,6 +356,22 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 	if !hasPush || !hasMaskB || !hasMaskE || !hasPop || !hasExport || !hasBackdrop || !hasCF {
 		t.Fatalf("missing LayerOps in composed export/mask/filters/backdrop: push=%v maskB=%v maskE=%v pop=%v export=%v backdrop=%v cf=%v",
 			hasPush, hasMaskB, hasMaskE, hasPop, hasExport, hasBackdrop, hasCF)
+	}
+	// Verify Canvas masked gradient rendered visible pixels inside the mask and stayed empty outside.
+	rb := make([]byte, 640*480*4)
+	if _, _, _, ok := sw.Readback(rb); ok {
+		pxAt := func(x, y int) [4]byte {
+			i := (y*640 + x) * 4
+			return [4]byte{rb[i], rb[i+1], rb[i+2], rb[i+3]}
+		}
+		inside := pxAt(430, 50)
+		outside := pxAt(402, 22)
+		if inside[3] < 200 || (inside[0] == 0 && inside[1] == 0) {
+			t.Fatalf("canvas mask inside pixel should be visible gradient, got %v", inside)
+		}
+		if outside[3] != 0 {
+			t.Fatalf("canvas mask outside pixel should be transparent, got %v", outside)
+		}
 	}
 
 	// Verify FlagSquircle, FlagBevel, FlagBorderDashed present in emitted items.
@@ -392,9 +419,9 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 	// Verify Hover drives Bg, Border, Opacity on hoverBoxID and Fg on hoverTextID cleanly in L1 without L2 rebuild!
 	hbox := v.box(hoverBoxID)
 	_ = v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(hbox.AbsX + hbox.Rect[2]*0.5), Y: float64(hbox.AbsY + hbox.Rect[3]*0.5)})
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	_ = v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(v.box(hoverTextID).AbsX + 2), Y: float64(v.box(hoverTextID).AbsY + 2)})
-	_, _ = v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 
 	// Verify multi-property hover binds exist for hoverBoxID (TargetParamColor + TargetBorderColor + TargetLayerOpacity).
 	var gotHBg, gotHBorder, gotHOpacity, gotHFg bool
@@ -437,7 +464,7 @@ func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T)
 
 	// Verify Independent BindScaleX(2.5) scales X without scaling Y, and Transform3D child chains under parent scale.
 	scaleX.Set(2.5)
-	_, _ = v.StepFrame(16*time.Millisecond, 64*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 64*time.Millisecond)
 	foundIndepChain := false
 	for _, xf := range v.surf.WorkScene().Transforms {
 		if math.Abs(float64(xf.H[0][0]-2.5)) < 0.05 && math.Abs(float64(xf.H[1][1]-1.0)) < 0.05 && math.Abs(float64(xf.H[0][3]-37.5)) < 0.5 {

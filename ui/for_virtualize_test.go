@@ -60,7 +60,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	surfLazy := rt.NewSurface(rLazy, 800, 240, 1)
 	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
-	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	if stats := vLazy.Dev().arenaStats(); stats.LiveNodes >= 1800 {
 		t.Fatalf("expected horizontal lazy For LiveNodes < 1800 for 1200 items, got %d", stats.LiveNodes)
@@ -82,18 +82,18 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
-	vEager.RebuildFrame()
-	vEager.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vEager.rebuildFrame()
+	vEager.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	checkParity := func(label string, sx float32) {
 		t.Helper()
 		lazyScroll.ScrollTo(sx, 0)
-		vLazy.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-		vLazy.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 		eagerScroll.ScrollTo(sx, 0)
-		vEager.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-		vEager.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+		vEager.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+		vEager.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 		if !bytes.Equal(rLazy.Pixels(), rEager.Pixels()) {
 			t.Fatalf("%s (sx=%.0f): pixel mismatch between horizontal lazy For and eager reference", label, sx)
@@ -148,7 +148,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 	surf := rt.NewSurface(rLazy, 640, 480, 1)
 	v := newView(surf, makeApp(sc), ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	if stats := v.Dev().arenaStats(); stats.LiveNodes >= 700 {
 		t.Fatalf("expected variable-height For to defer offscreen items (<700 live nodes), got %d", stats.LiveNodes)
@@ -167,7 +167,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 	// Toggle row[1] expanded (+90px), verifying remeasure updates prefix sums & ContentSize.
 	_, chBefore := sc.ContentSize()
 	rows[1].expanded.Set(true)
-	v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	_, chAfter := sc.ContentSize()
 	if chAfter != chBefore+90 {
@@ -180,9 +180,9 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 
 	// Collapse row[1] and scroll away so row[2] becomes layout-deferred; Ref.Bounds() must still resolve row[2].
 	rows[1].expanded.Set(false)
-	v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	sc.ScrollTo(0, 20000)
-	v.StepFrame(8*time.Millisecond, 28*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 28*time.Millisecond)
 	b2Deferred, ok := rows[2].ref.Bounds()
 	if !ok || float32(b2Deferred.Y) != wantY2 || float32(b2Deferred.H) != rows[2].baseH {
 		t.Fatalf("offscreen deferred row[2].Bounds() = %+v ok=%v, want Y=%.1f H=%.1f", b2Deferred, ok, wantY2, rows[2].baseH)
@@ -195,10 +195,10 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 	}
 	for sy := float32(0); sy < exactTotal; sy += 900 {
 		sc.ScrollTo(0, sy)
-		v.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+		v.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 	}
 	sc.ScrollTo(0, exactTotal)
-	v.StepFrame(8*time.Millisecond, 40*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 40*time.Millisecond)
 	_, chEnd := sc.ContentSize()
 	if chEnd != exactTotal {
 		t.Fatalf("after full pass, ContentH = %.1f, want exact %.1f", chEnd, exactTotal)
@@ -232,7 +232,7 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 	surfLazy := rt.NewSurface(rLazy, 600, 400, 1)
 	vLazy := newView(surfLazy, makeApp(scLazy), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
-	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	scEager := NewScrollState()
 	rEager := &software.Renderer{}
@@ -240,21 +240,21 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 	vEager := newView(surfEager, makeApp(scEager), ViewOptions{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
-	vEager.RebuildFrame()
-	vEager.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vEager.rebuildFrame()
+	vEager.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	_, eagerH := scEager.ContentSize()
 	// Jump directly from 0 -> middle -> end -> back to 0.
 	jumps := []float32{eagerH * 0.5, eagerH - 400, 0}
 	for idx, sy := range jumps {
 		scLazy.ScrollTo(0, sy)
-		vLazy.StepFrame(8*time.Millisecond, time.Duration(idx+2)*8*time.Millisecond)
-		vLazy.StepFrame(8*time.Millisecond, time.Duration(idx+3)*8*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, time.Duration(idx+2)*8*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, time.Duration(idx+3)*8*time.Millisecond)
 
 		_, lazyY := scLazy.Offset()
 		scEager.ScrollTo(0, lazyY)
-		vEager.StepFrame(8*time.Millisecond, time.Duration(idx+2)*8*time.Millisecond)
-		vEager.StepFrame(8*time.Millisecond, time.Duration(idx+3)*8*time.Millisecond)
+		vEager.stepFrame(8*time.Millisecond, time.Duration(idx+2)*8*time.Millisecond)
+		vEager.stepFrame(8*time.Millisecond, time.Duration(idx+3)*8*time.Millisecond)
 
 		// Notice at jump midpoint, estimated prefix above viewport may differ slightly from eager sum
 		// until items above are measured, so at y=0 and once items are aligned, verify non-blank rendering
@@ -269,8 +269,8 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 	// Verify bottom-most item renders non-background pixels on jump to end.
 	_, lazyH := scLazy.ContentSize()
 	scLazy.ScrollTo(0, lazyH-400)
-	vLazy.StepFrame(8*time.Millisecond, 64*time.Millisecond)
-	vLazy.StepFrame(8*time.Millisecond, 72*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 64*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 72*time.Millisecond)
 	if len(rLazy.Pixels()) == 0 {
 		t.Fatalf("expected rendered pixels after scroll to end")
 	}
@@ -300,12 +300,12 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	surfLazy := rt.NewSurface(rLazy, 640, 400, 1)
 	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
-	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Measure items 0..300 by stepping down so prefix sums are exact up to index 300.
 	for sy := float32(0); sy <= 16000; sy += 1000 {
 		lazyScroll.ScrollTo(0, sy)
-		vLazy.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	}
 
 	eagerSt := NewState(slices.Clone(base))
@@ -315,8 +315,8 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
-	vEager.RebuildFrame()
-	vEager.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vEager.rebuildFrame()
+	vEager.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// 1. Delete 25 already-measured items before the viewport (40..65) and insert 3 items inside the window (~165).
 	// Prefix sums for measured items must shift cleanly with exact pixel parity against eager reference.
@@ -332,10 +332,10 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	eagerSt.Set(slices.Clone(afterDel))
 	lazyScroll.ScrollTo(0, 14000)
 	eagerScroll.ScrollTo(0, 14000)
-	vLazy.StepFrame(8*time.Millisecond, 24*time.Millisecond)
-	vLazy.StepFrame(8*time.Millisecond, 32*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 24*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 24*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 32*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 24*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 
 	if !bytes.Equal(rLazy.Pixels(), rEager.Pixels()) {
 		t.Fatalf("after delete/insert in middle: pixel mismatch vs eager")
@@ -349,18 +349,18 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	next := slices.Insert(slices.Clone(afterDel), 50, insBefore...)
 	lazySt.Set(next)
 	eagerSt.Set(slices.Clone(next))
-	vLazy.StepFrame(8*time.Millisecond, 40*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 40*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 40*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 40*time.Millisecond)
 
 	// Scroll to index 50 (~4000px) so the inserted items measure their true 120px extent, then back to 16000.
 	lazyScroll.ScrollTo(0, 4000)
-	vLazy.StepFrame(8*time.Millisecond, 48*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 48*time.Millisecond)
 	lazyScroll.ScrollTo(0, 16000)
 	eagerScroll.ScrollTo(0, 16000)
-	vLazy.StepFrame(8*time.Millisecond, 56*time.Millisecond)
-	vLazy.StepFrame(8*time.Millisecond, 64*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 56*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 64*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 56*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 64*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 56*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 64*time.Millisecond)
 
 	if !bytes.Equal(rLazy.Pixels(), rEager.Pixels()) {
 		t.Fatalf("after offscreen insert measured + scroll back: pixel mismatch vs eager")
@@ -372,8 +372,8 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	eagerSt.Set(slices.Clone(small))
 	lazyScroll.ScrollTo(0, 0)
 	eagerScroll.ScrollTo(0, 0)
-	vLazy.StepFrame(8*time.Millisecond, 72*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 72*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 72*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 72*time.Millisecond)
 	if !bytes.Equal(rLazy.Pixels(), rEager.Pixels()) {
 		t.Fatalf("after shrink below threshold: pixel mismatch vs eager")
 	}
@@ -396,7 +396,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer vBig.Detach()
-	vBig.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vBig.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	deferredCount := 0
 	for i := 1; i < vBig.nodeLen(); i++ {
@@ -424,7 +424,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer vSmall.Detach()
-	vSmall.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vSmall.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	for i := 1; i < vSmall.nodeLen(); i++ {
 		if h := vSmall.hdr(NodeID(i)); h.isAlive() && h.Flags&nodeFlagDeferredLayout != 0 {
@@ -454,15 +454,15 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	defer v.Detach()
 
 	// Warm up initial window and a wider scroll band so all items in [0..4000] are realized & memoized.
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	for sy := float32(0); sy <= 2400; sy += 400 {
 		sc.ScrollTo(0, sy)
-		v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+		v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	}
 	sc.ScrollTo(0, 1200)
-	v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	sc.ScrollTo(0, 1800)
-	v.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 
 	var toggle bool
 	now := 40 * time.Millisecond
@@ -474,7 +474,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 			sc.ScrollTo(0, 1800)
 		}
 		now += 8 * time.Millisecond
-		_, _ = v.StepFrame(8*time.Millisecond, now)
+		_, _ = v.stepFrame(8*time.Millisecond, now)
 	})
 	if allocs != 0 {
 		t.Fatalf("vertical steady scroll StepFrame allocs = %.1f, want 0", allocs)
@@ -499,15 +499,15 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer vH.Detach()
 
-	vH.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vH.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	for sx := float32(0); sx <= 2400; sx += 400 {
 		scH.ScrollTo(sx, 0)
-		vH.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+		vH.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	}
 	scH.ScrollTo(1200, 0)
-	vH.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	vH.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	scH.ScrollTo(1800, 0)
-	vH.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	vH.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 
 	var toggleH bool
 	nowH := 40 * time.Millisecond
@@ -519,7 +519,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 			scH.ScrollTo(1800, 0)
 		}
 		nowH += 8 * time.Millisecond
-		_, _ = vH.StepFrame(8*time.Millisecond, nowH)
+		_, _ = vH.stepFrame(8*time.Millisecond, nowH)
 	})
 	if allocsH != 0 {
 		t.Fatalf("horizontal steady scroll StepFrame allocs = %.1f, want 0", allocsH)
@@ -554,12 +554,12 @@ func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Scroll far right so item[2]'s scope ancestor is layout-deferred offscreen to the left.
 	sc.ScrollTo(14000, 0)
-	v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-	v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 	item2ID := items[2].ref.nodeID()
 	item2Scope := v.hdr(item2ID).Parent
@@ -600,7 +600,7 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 		Box(c).Ref(boxRef).Size(Px(40), Px(200))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	boxID := boxRef.nodeID()
 
 	if got := v.deferCrossExtent(boxID, false, 0, true, Hug); got != 40 {
@@ -630,10 +630,10 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer vV.Detach()
-	vV.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vV.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scV.ScrollTo(0, 12000)
-	vV.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-	vV.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	vV.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+	vV.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	scopeV0 := vV.hdr(refsV[0].nodeID()).Parent
 	if vV.hdr(scopeV0).Flags&nodeFlagDeferredLayout == 0 {
 		t.Fatalf("expected vertical scope[0] to be layout-deferred after scroll")
@@ -660,10 +660,10 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer vH.Detach()
-	vH.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vH.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scH.ScrollTo(12000, 0)
-	vH.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-	vH.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	vH.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+	vH.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	scopeH0 := vH.hdr(refsH[0].nodeID()).Parent
 	if vH.hdr(scopeH0).Flags&nodeFlagDeferredLayout == 0 {
 		t.Fatalf("expected horizontal scope[0] to be layout-deferred after scroll")

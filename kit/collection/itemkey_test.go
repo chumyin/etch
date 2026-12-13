@@ -221,3 +221,43 @@ func TestTreeStateNonComparableItemKey(t *testing.T) {
 		t.Fatal("tree selection must use the installed ItemKey")
 	}
 }
+
+func TestNewKeyedTreeStateNonComparableInitialExpanded(t *testing.T) {
+	t.Parallel()
+	root := issue{ID: "root", Tags: []string{"r"}}
+	kids := newIssues("x", "y")
+	st := collection.NewKeyedTreeState(focus.SelectionMultiple, issueKey, root)
+	if !st.IsExpanded(issue{ID: "root"}) {
+		t.Fatal("NewKeyedTreeState did not record initialExpanded by key")
+	}
+	st.Selection().Select(issue{ID: "x", Tags: []string{"copy"}})
+	if !st.Selection().IsSelected(kids[0]) {
+		t.Fatal("NewKeyedTreeState did not propagate key to Selection()")
+	}
+
+	var rendered []string
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		collection.TreeView(c, []issue{root}, st,
+			func(c *ui.Ctx, h ui.Handle, it issue, ns collection.TreeNodeState) {
+				rendered = append(rendered, it.ID)
+				h.Size(ui.Px(120), ui.Px(24))
+			},
+			collection.TreeOpts[issue]{
+				GetChildren: func(it issue) []issue {
+					if it.ID == "root" {
+						return kids
+					}
+					return nil
+				},
+			},
+		)
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	if !slices.Equal(rendered, []string{"root", "x", "y"}) {
+		t.Fatalf("initial expanded rows = %v, want [root x y]", rendered)
+	}
+}

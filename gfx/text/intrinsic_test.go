@@ -9,7 +9,7 @@ import (
 func TestIntrinsicWidths(t *testing.T) {
 	t.Parallel()
 	sys := text.New()
-	defer sys.CloseEngine()
+	defer sys.Close()
 
 	// Empty text returns 0, 0.
 	if minW, maxW := sys.IntrinsicWidths(text.Params{Style: text.Style{Size: 14}}); minW != 0 || maxW != 0 {
@@ -80,7 +80,7 @@ func TestIntrinsicWidths(t *testing.T) {
 
 func BenchmarkIntrinsicWidthsCached(b *testing.B) {
 	sys := text.New()
-	defer sys.CloseEngine()
+	defer sys.Close()
 
 	p := text.Params{Text: "Column Header Value Example", Style: text.Style{Size: 13}}
 	_, _ = sys.IntrinsicWidths(p)

@@ -156,10 +156,10 @@ func touchEntry(p *atlasPool, e *atlasEntry, frame uint64) {
 	}
 }
 
-// BeginFrame starts painting a frame: the masks drawn for the previous
+// beginFrame starts painting a frame: the masks drawn for the previous
 // frame alone are forgotten. When s shares an atlasPool, the pool owner steps
 // pool-wide BeginFrame once per frame.
-func (s *System) BeginFrame() {
+func (s *System) beginFrame() {
 	if s == nil || s.pool == nil {
 		return
 	}
@@ -168,17 +168,17 @@ func (s *System) BeginFrame() {
 	}
 }
 
-// RepackEpoch returns the cumulative repack/eviction epoch across all pool atlases.
-func (s *System) RepackEpoch() uint64 {
+// repackEpoch returns the cumulative repack/eviction epoch across all pool atlases.
+func (s *System) repackEpoch() uint64 {
 	if s == nil || s.pool == nil {
 		return 0
 	}
 	return s.pool.RepackEpoch()
 }
 
-// TransientUses returns how many times Mask returned a mask drawn for the
+// transientUses returns how many times Mask returned a mask drawn for the
 // frame being painted alone, since the pool started.
-func (s *System) TransientUses() uint64 {
+func (s *System) transientUses() uint64 {
 	if s == nil || s.pool == nil {
 		return 0
 	}
@@ -187,9 +187,9 @@ func (s *System) TransientUses() uint64 {
 	return s.pool.transientUses
 }
 
-// Full reports whether an atlas filled up during the frame being painted
-// and left out glyphs or masks it draws. MakeRoom then makes room for them.
-func (s *System) Full() bool {
+// full reports whether an atlas filled up during the frame being painted
+// and left out glyphs or masks it draws. makeRoom then makes room for them.
+func (s *System) full() bool {
 	if s == nil || s.pool == nil {
 		return false
 	}
@@ -214,9 +214,9 @@ func (s *System) shapeFull() bool {
 	return s.pool.ShapeFull()
 }
 
-// MakeRoom reclaims cold unpinned pages or expands oversized shape pages in
+// makeRoom reclaims cold unpinned pages or expands oversized shape pages in
 // any atlas that filled up during the frame without disturbing pinned pages.
-func (s *System) MakeRoom() {
+func (s *System) makeRoom() {
 	if s == nil || s.pool == nil {
 		return
 	}

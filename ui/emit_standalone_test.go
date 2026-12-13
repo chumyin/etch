@@ -69,7 +69,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 	v := newView(surf, mkApp(drawRef), ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	ws := surf.WorkScene()
 	if len(ws.Transforms) < 3 {
 		t.Fatalf("expected >= 3 transforms (xfIdx >= 2), got %d", len(ws.Transforms))
@@ -117,7 +117,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 	prevStoreVer := ws.StoreVersion
 	assertInPlaceAndPixelMatch := func(name string, step int) {
 		t.Helper()
-		v.StepFrame(8*time.Millisecond, time.Duration(step)*8*time.Millisecond)
+		v.stepFrame(8*time.Millisecond, time.Duration(step)*8*time.Millisecond)
 		ws := surf.WorkScene()
 		if ws.StoreVersion <= prevStoreVer {
 			t.Fatalf("%s: expected StoreVersion to advance past %d, got %d", name, prevStoreVer, ws.StoreVersion)
@@ -149,7 +149,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 		surfRef := rt.NewSurface(rRef, 420, 300, 1)
 		vRef := newView(surfRef, mkApp(NewRef()), ViewOptions{DisableTasks: true})
 		defer vRef.Detach()
-		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r.Pixels(), rRef.Pixels()) {
 			p1, p2 := r.Pixels(), rRef.Pixels()
 			diffCount := 0

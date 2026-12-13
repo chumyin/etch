@@ -1065,8 +1065,14 @@ func (shell) OpenExternal(url string) error {
 	OpenedExternal = append(OpenedExternal, url)
 	return nil
 }
-func (shell) OpenPath(string) error   { return nil }
-func (shell) ShowItemInFolder(string) {}
+// Revealed are the paths ShowItemInFolder was given.
+var Revealed []string
+
+func (shell) OpenPath(string) error { return nil }
+func (shell) ShowItemInFolder(path string) error {
+	Revealed = append(Revealed, path)
+	return nil
+}
 func (shell) Beep()                   {}
 
 // Trashed are the paths TrashItem was given.

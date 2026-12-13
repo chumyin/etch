@@ -251,7 +251,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 			m.devSW = swR
 		}
 	}
-	devView.RebuildFrame()
+	uibridge.RebuildFrame(devView)
 
 	if attached && parentWin != nil {
 		tr := driver.NewCompanionTracker(b, parentWin, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff), 4)

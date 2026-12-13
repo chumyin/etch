@@ -24,8 +24,11 @@ var (
 )
 
 func TestTrack2CWideColorZeroAlloc(t *testing.T) {
-	if !Transparent().IsZero() || Transparent().Space() != ColorSpaceSRGB {
-		t.Fatalf("Transparent() = %+v, want zero sRGB", Transparent())
+	if !(Color{}).IsZero() {
+		t.Fatal("unset Color{} should report IsZero() == true")
+	}
+	if Transparent().IsZero() || Transparent().Space() != ColorSpaceSRGB || RGBA(0, 0, 0, 0) != Transparent() {
+		t.Fatalf("Transparent() = %+v, want explicit zero-alpha sRGB equal to RGBA(0,0,0,0)", Transparent())
 	}
 	p3Red := DisplayP3(1, 0, 0, 1)
 	if p3Red.Space() != ColorSpaceDisplayP3 {
@@ -81,7 +84,7 @@ func TestTrack2CMaterialSeam(t *testing.T) {
 		Box(c).Size(Px(120), Px(60)).Radius(12).Material(MaterialFrosted(16, RGBA(1, 1, 1, 0.25)))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	ws := surf.WorkScene()
 	hasBackdrop := false
 	for _, it := range ws.Items {
@@ -101,7 +104,7 @@ func TestTrack2CMaterialSeam(t *testing.T) {
 		Box(c).Size(Px(120), Px(60)).Material(MaterialNativeGlass())
 	}, ViewOptions{DisableTasks: true})
 	defer v2.Detach()
-	v2.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v2.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	fallbackBackdrop := false
 	for _, it := range surf2.WorkScene().Items {
 		if scene.ItemKind(it.Kind&0xFF) == scene.KindBackdrop {
@@ -115,8 +118,8 @@ func TestTrack2CMaterialSeam(t *testing.T) {
 	env := surf2.Env()
 	env.ShowsMaterial = true
 	surf2.SetEnv(env, osinput.EnvAll)
-	v2.RebuildFrame()
-	v2.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v2.rebuildFrame()
+	v2.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	for _, it := range surf2.WorkScene().Items {
 		if scene.ItemKind(it.Kind&0xFF) == scene.KindBackdrop {
 			t.Fatal("MaterialNativeGlass should not emit redundant KindBackdrop when ShowsMaterial==true")
@@ -126,15 +129,15 @@ func TestTrack2CMaterialSeam(t *testing.T) {
 	// 3. MaterialShader emits KindCustom with uniforms.
 	surf3 := rt.NewSurface(nil, 200, 120, 1)
 	v3 := newView(surf3, func(c *Ctx) {
-		mat, ok := c.RegisterMaterial(gpu.MaterialDesc{Name: "test-mat"})
-		if !ok {
-			t.Fatal("RegisterMaterial failed")
+		mat, err := c.RegisterMaterial(gpu.MaterialDesc{Name: "test-mat"})
+		if err != nil {
+			t.Fatalf("RegisterMaterial failed: %v", err)
 		}
 		u := [3][4]float32{{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}}
 		Box(c).Size(Px(100), Px(50)).Material(MaterialShader(mat, u))
 	}, ViewOptions{DisableTasks: true})
 	defer v3.Detach()
-	v3.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v3.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	foundCustom := false
 	for _, it := range surf3.WorkScene().Items {
 		if scene.ItemKind(it.Kind&0xFF) == scene.KindCustom {
@@ -182,11 +185,11 @@ func TestTrack2CScopedAndModalWindowShortcuts(t *testing.T) {
 		}
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Focus outside Row: OnShortcut does NOT fire.
 	otherRef.Focus(FocusOpts{Quiet: true})
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	v.dispatchEvent(osinput.SurfaceEvent{Kind: osinput.KeyPressed, Key: input.KeyB})
 	if scopedHits != 0 || chainedKeyDownHits != 0 {
 		t.Fatalf("unfocused subtree shortcut fired: scoped=%d keyDown=%d", scopedHits, chainedKeyDownHits)
@@ -200,7 +203,7 @@ func TestTrack2CScopedAndModalWindowShortcuts(t *testing.T) {
 
 	// Focus TextInput inside Row: scoped OnShortcut + chained OnKeyDown both fire!
 	childRef.Focus(FocusOpts{Quiet: true})
-	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	v.dispatchEvent(osinput.SurfaceEvent{Kind: osinput.KeyPressed, Key: input.KeyB})
 	if scopedHits != 1 || chainedKeyDownHits != 1 {
 		t.Fatalf("focused subtree shortcut: scoped=%d keyDown=%d, want 1, 1", scopedHits, chainedKeyDownHits)
@@ -216,7 +219,7 @@ func TestTrack2CScopedAndModalWindowShortcuts(t *testing.T) {
 	// Open modal portal above root: non-exempt window shortcut is suppressed, ModalExempt fires!
 	otherRef.Focus(FocusOpts{Quiet: true})
 	modalOpen.Set(true)
-	v.StepFrame(16*time.Millisecond, 64*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 64*time.Millisecond)
 	v.dispatchEvent(osinput.SurfaceEvent{Kind: osinput.KeyPressed, Key: input.KeyK, Mods: input.ModSuper})
 	v.dispatchEvent(osinput.SurfaceEvent{Kind: osinput.KeyPressed, Key: input.KeyE, Mods: input.ModSuper})
 	if winHits != 1 || modalExemptHits != 1 {
@@ -253,7 +256,7 @@ func TestTrack2CConstSizeAndPortalDismissReason(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if len(v.portalStack) != 1 {
 		t.Fatalf("Handle.Portal did not sync portalStack (len=%d)", len(v.portalStack))
 	}
@@ -304,7 +307,7 @@ func TestHandleRowColAndContextKeyGet(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	if gotTheme != "dark" {
 		t.Fatalf("ContextKey.Get = %q, want dark", gotTheme)
@@ -323,7 +326,7 @@ func TestHandleRowColAndContextKeyGet(t *testing.T) {
 	// Verify node is reused cleanly across direction toggle without losing identity.
 	keyBefore := boxRef.Key()
 	useCol.Set(false)
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if boxRef.Key() != keyBefore || keyBefore == 0 {
 		t.Fatalf("Box node key changed across Col->Row toggle: %d -> %d", keyBefore, boxRef.Key())
 	}
@@ -340,17 +343,17 @@ func TestTrack2CImageIntrinsicSizeFit(t *testing.T) {
 	v := newView(surf, func(c *Ctx) {
 		if !imgH.Valid() {
 			pix := make([]byte, 400*100*4) // 4:1 aspect ratio
-			var ok bool
-			imgH, ok = c.UploadImage(400, 100, pix)
-			if !ok {
-				t.Fatal("UploadImage failed")
+			var err error
+			imgH, err = c.UploadImageBytes(400, 100, pix, gpu.TexFormatRGBA8Premul)
+			if err != nil {
+				t.Fatalf("UploadImageBytes failed: %v", err)
 			}
 		}
 		// Omit Width/Height in ImageOpts and size via Handle.Size(200, 200) with ImageFitContain.
 		Image(c, imgH, ImageOpts{Fit: ImageFitContain}).Size(Px(200), Px(200))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	found := false
 	for _, it := range surf.WorkScene().Items {
@@ -382,7 +385,7 @@ func TestBugfixStateFloatUnmountDetachesLeafSub(t *testing.T) {
 		}
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	st.mu.RLock()
 	nMounted := len(st.leafSubs)
@@ -392,7 +395,7 @@ func TestBugfixStateFloatUnmountDetachesLeafSub(t *testing.T) {
 	}
 
 	show.Set(false)
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 
 	st.mu.RLock()
 	nUnmounted := len(st.leafSubs)
@@ -423,7 +426,7 @@ func TestBugfixAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 		boxID = h.id
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	tr1 := v.transforms[ref1.nodeID()]
 	if tr1 == nil || tr1.tx != 10 || tr1.ty != 20 {
@@ -459,7 +462,7 @@ func TestBugfixOnPanComposesExistingPointerHandlers(t *testing.T) {
 			})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	v.dispatchEvent(osinput.SurfaceEvent{Kind: osinput.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1, Timestamp: 16 * time.Millisecond})
 	v.dispatchEvent(osinput.SurfaceEvent{Kind: osinput.PointerMove, X: 40, Y: 20, Button: 0, Buttons: 1, Timestamp: 32 * time.Millisecond})
@@ -481,7 +484,7 @@ func TestBugfixReactiveWithAlphaVsScaleAlpha(t *testing.T) {
 		Box(c).Size(Px(50), Px(50)).Bg(ScaleAlpha(c, base, f2))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	meta := v.surf.ActiveMeta()
 	var withBind, scaleBind *rt.ChannelBind
@@ -526,7 +529,7 @@ func TestBugfixPadLogicalHonorsRTL(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	lb, _ := ltrChild.Bounds()
 	rb, _ := rtlChild.Bounds()
@@ -551,7 +554,7 @@ func TestBugfixEllipsisPreservesExplicitMaxLines(t *testing.T) {
 		id2 = Text(c, "hello world").MaxLines(2).Ellipsis().id
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	tx1 := v.nodeText(id1)
 	if tx1.opts.MaxLines != 1 || tx1.opts.Truncate != TruncateEnd {

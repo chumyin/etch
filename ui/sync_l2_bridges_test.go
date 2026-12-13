@@ -113,7 +113,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 	defer v.Detach()
 
 	// 1. Synchronous anchor resolution via L1 ResolveAnchor.
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 	v.syncNodeAnchors()
@@ -223,7 +223,7 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 	}, ViewOptions{})
 	defer v.Detach()
 
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 	imeRef.Focus()
@@ -301,7 +301,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 
 	var wakes atomic.Int32
 	v.surf.SetWakeFunc(func() { wakes.Add(1) })
-	if _, err := v.StepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 
@@ -356,7 +356,7 @@ func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T)
 	}, ViewOptions{})
 	defer v.Detach()
 
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 	meta := v.surf.ActiveMeta()

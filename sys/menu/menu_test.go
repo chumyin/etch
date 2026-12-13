@@ -461,3 +461,42 @@ func TestMenuNilSafetyAndLockedGetters(t *testing.T) {
 		t.Error("nil Menu queries should return nil")
 	}
 }
+
+func TestMenuCapabilityProbes(t *testing.T) {
+	t.Cleanup(func() {
+		host.OnMain(func() { fb.UnsupportedCaps = 0 })
+	})
+	if !AppMenuSupported() || !WindowMenuSupported() {
+		t.Fatalf("with CapAll: AppMenuSupported=%v WindowMenuSupported=%v, want true/true",
+			AppMenuSupported(), WindowMenuSupported())
+	}
+	host.OnMain(func() { fb.UnsupportedCaps = driver.CapWindowMenu })
+	if !AppMenuSupported() || WindowMenuSupported() {
+		t.Fatalf("with CapWindowMenu disabled: AppMenuSupported=%v WindowMenuSupported=%v, want true/false",
+			AppMenuSupported(), WindowMenuSupported())
+	}
+	host.OnMain(func() { fb.UnsupportedCaps = driver.CapAppMenu | driver.CapWindowMenu })
+	if AppMenuSupported() || WindowMenuSupported() {
+		t.Fatalf("with both disabled: AppMenuSupported=%v WindowMenuSupported=%v, want false/false",
+			AppMenuSupported(), WindowMenuSupported())
+	}
+}
+
+func TestAllMenuRolesHaveDefaults(t *testing.T) {
+	t.Parallel()
+	roles := []MenuRole{
+		RoleUndo, RoleRedo, RoleCut, RoleCopy, RolePaste, RolePasteAndMatchStyle,
+		RoleDelete, RoleSelectAll, RoleToggleFullScreen, RoleMinimize, RoleZoom,
+		RoleClose, RoleOpenRecent, RoleQuit, RoleAbout, RoleHide, RoleHideOthers,
+		RoleUnhide, RoleFront, RoleServices, RoleStartSpeaking, RoleStopSpeaking,
+		RoleWindow, RoleHelp, RoleAppMenu, RoleFileMenu, RoleEditMenu,
+		RoleViewMenu, RoleWindowMenu,
+	}
+	for _, r := range roles {
+		m := NewMenu([]*MenuItem{{Role: r}})
+		it := m.Items()[0]
+		if it.Label == "" {
+			t.Errorf("role %q produced empty label", r)
+		}
+	}
+}

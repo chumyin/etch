@@ -9,8 +9,6 @@ type NodeAnchor struct {
 	surface             *rt.Surface
 	OnUnmount           func()
 	Bounds, VisibleRect geom.RectF
-	AtlasEpoch          uint64
-	HitOwner            uint32
 	Scale               float32
 	Visible             bool
 }

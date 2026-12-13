@@ -29,7 +29,7 @@ func combineBlur(a, b float32) float32 {
 	return float32(math.Hypot(float64(a), float64(b)))
 }
 
-func resolveFilterChain(filters []Filter) (blurR float32, cf [4]float32, hasCF bool) {
+func resolveFilterChain(filters []Filter) (blurR float32, progDir [2]float32, progStart float32, cf [4]float32, hasCF bool) {
 	a, b, g := float32(1), float32(0), float32(0)
 	for _, f := range filters {
 		switch f.Kind {
@@ -37,6 +37,23 @@ func resolveFilterChain(filters []Filter) (blurR float32, cf [4]float32, hasCF b
 			if f.Value > 0 {
 				blurR = float32(math.Hypot(float64(blurR), float64(f.Value)))
 			}
+		case FilterKindProgressiveBlur:
+			if f.Value > 0 {
+				blurR = float32(math.Hypot(float64(blurR), float64(f.Value)))
+			}
+			dx, dy := f.DirX, f.DirY
+			if dx == 0 && dy == 0 {
+				dy = -1
+			} else {
+				n := math.Hypot(float64(dx), float64(dy))
+				if n > 0 && !math.IsInf(n, 0) && !math.IsNaN(n) {
+					dx, dy = float32(float64(dx)/n), float32(float64(dy)/n)
+				} else {
+					dx, dy = 0, -1
+				}
+			}
+			progDir = [2]float32{dx, dy}
+			progStart = clamp01(f.StartFrac)
 		case FilterKindSaturate:
 			k := max(f.Value, 0)
 			a, b = a*k, a*(1-k)+b
@@ -58,7 +75,7 @@ func resolveFilterChain(filters []Filter) (blurR float32, cf [4]float32, hasCF b
 	if hasCF {
 		cf = [4]float32{a, b, g, 1}
 	}
-	return blurR, cf, hasCF
+	return blurR, progDir, progStart, cf, hasCF
 }
 
 func composeColorFilters(first, second [4]float32, hasFirst, hasSecond bool) ([4]float32, bool) {

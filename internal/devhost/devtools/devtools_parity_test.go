@@ -443,10 +443,10 @@ func TestLensL0ScrollableAndWheelScrolls(t *testing.T) {
 		ScrollPhase: input.ScrollPhaseChanged,
 		Timestamp:   32 * time.Millisecond,
 	})
-	if _, err := view.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(view, 16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1 after L0 scroll: %v", err)
 	}
-	if _, err := view.StepFrame(16*time.Millisecond, 64*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(view, 16*time.Millisecond, 64*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2 after L0 scroll: %v", err)
 	}
 
@@ -503,7 +503,7 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 	cx := rowNode.Bounds.X + rowNode.Bounds.W*0.5
 	cy := rowNode.Bounds.Y + rowNode.Bounds.H*0.5
 	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy, Timestamp: 32 * time.Millisecond})
-	if _, err := view.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(view, 16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame hover: %v", err)
 	}
 	if got := st.HoveredNodeID.Peek(); got != 3 {
@@ -517,7 +517,7 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Buttons: 1, Clicks: 1, Timestamp: 64 * time.Millisecond})
 	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Buttons: 0, Clicks: 1, Timestamp: 80 * time.Millisecond})
 	uibridge.DispatchEvent(view, input.SurfaceEvent{Kind: input.PointerMove, X: 4, Y: 4, Timestamp: 96 * time.Millisecond})
-	if _, err := view.StepFrame(16*time.Millisecond, 112*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(view, 16*time.Millisecond, 112*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame unhover: %v", err)
 	}
 
@@ -549,8 +549,8 @@ func TestDevTreeSnapshotSurfaceVisibleRectParityInStore(t *testing.T) {
 	}, ui.ViewOptions{}).(*ui.View)
 	defer view.Detach()
 	view.Dev().SetDiagnostics(true)
-	view.RebuildFrame()
-	if _, err := view.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	uibridge.RebuildFrame(view)
+	if _, err := uibridge.StepFrame(view, 16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 

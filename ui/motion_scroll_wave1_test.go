@@ -20,11 +20,11 @@ func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 	defer v.Detach()
 
 	now := time.Duration(0)
-	_, _ = v.StepFrame(0, now)
+	_, _ = v.stepFrame(0, now)
 	var maxSeen float32
 	for range 120 {
 		now += 8333 * time.Microsecond
-		if _, err := v.StepFrame(8333*time.Microsecond, now); err != nil {
+		if _, err := v.stepFrame(8333*time.Microsecond, now); err != nil {
 			t.Fatalf("StepFrame: %v", err)
 		}
 		if len(samples) > 0 && samples[len(samples)-1] > maxSeen {
@@ -62,14 +62,14 @@ func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
 	defer v.Detach()
 
 	now := time.Duration(0)
-	_, _ = v.StepFrame(0, now)
+	_, _ = v.stepFrame(0, now)
 
 	// Hover the box.
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20}, 8*time.Millisecond)
 	now = 8 * time.Millisecond
 	for range 30 {
 		now += 8 * time.Millisecond
-		_, _ = v.StepFrame(8*time.Millisecond, now)
+		_, _ = v.stepFrame(8*time.Millisecond, now)
 	}
 	ws := surf.WorkScene()
 	if len(ws.Items) == 0 || ws.Items[0].Color0[0] < 0.8 {
@@ -79,7 +79,7 @@ func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
 	// Press while hovered: pressed fill must NOT be clobbered by hover lease.
 	pressed.Set(true)
 	now += 8 * time.Millisecond
-	_, _ = v.StepFrame(8*time.Millisecond, now)
+	_, _ = v.stepFrame(8*time.Millisecond, now)
 	if ws.Items[0].Color0 != pressCol.Premul() {
 		t.Fatalf("expected pressed fill %v while hovered, got %v", pressCol.Premul(), ws.Items[0].Color0)
 	}
@@ -87,7 +87,7 @@ func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
 	// Release while still hovered: hover fill resumes immediately.
 	pressed.Set(false)
 	now += 8 * time.Millisecond
-	_, _ = v.StepFrame(8*time.Millisecond, now)
+	_, _ = v.stepFrame(8*time.Millisecond, now)
 	if ws.Items[0].Color0[0] < 0.8 {
 		t.Fatalf("expected hover fill resumed after release, got %v", ws.Items[0].Color0)
 	}
@@ -112,7 +112,7 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 	defer v.Detach()
 
 	now := time.Duration(0)
-	_, _ = v.StepFrame(0, now)
+	_, _ = v.stepFrame(0, now)
 
 	// Animated ScrollIntoView glides smoothly rather than snapping on frame 0.
 	targetRef.ScrollIntoView(ScrollIntoOpts{Margin: PadAll(4), Animate: true})
@@ -121,14 +121,14 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 		t.Fatalf("expected animated ScrollIntoView to start gliding from 0, got %v", y0)
 	}
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	_, yMid := sc.Offset()
 	if yMid <= 0 || yMid >= 340 {
 		t.Fatalf("expected mid-flight animated ScrollIntoView offset in (0, 340), got %v", yMid)
 	}
 	for range 120 {
 		now += 8333 * time.Microsecond
-		_, _ = v.StepFrame(8333*time.Microsecond, now)
+		_, _ = v.stepFrame(8333*time.Microsecond, now)
 	}
 	_, yEnd := sc.Offset()
 	if yEnd < 340 || yEnd > 348 {
@@ -170,7 +170,7 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 	defer v.Detach()
 
 	now := time.Duration(0)
-	_, _ = v.StepFrame(0, now)
+	_, _ = v.stepFrame(0, now)
 	if builds != 1 {
 		t.Fatalf("expected 1 initial build, got %d", builds)
 	}
@@ -178,7 +178,7 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 	// Grow pill from 120 -> 240: frame 0 after commit must start near 120 (zero flash) and glide to 240 with 0 L2 rebuilds.
 	wSt.Set(240)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	buildsAfterCommit := builds
 
 	findPillWidths := func() (itemW, clipW float32) {
@@ -200,14 +200,14 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 		t.Fatalf("expected FLIP size start without snap to 240, got itemW=%v clipW=%v", w0, c0)
 	}
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	wMid, cMid := findPillWidths()
 	if wMid <= w0 || wMid >= 239 || cMid <= c0 || cMid >= 237 {
 		t.Fatalf("expected mid-flight size+clip glide in (%v, 240), got itemW=%v clipW=%v", w0, wMid, cMid)
 	}
 	for range 120 {
 		now += 8333 * time.Microsecond
-		_, _ = v.StepFrame(8333*time.Microsecond, now)
+		_, _ = v.stepFrame(8333*time.Microsecond, now)
 	}
 	wEnd, cEnd := findPillWidths()
 	if wEnd < 239.5 || wEnd > 240.5 || cEnd < 237.5 || cEnd > 238.5 {
@@ -231,14 +231,14 @@ func TestLayoutTransitionIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(0, 0)
+	_, _ = v.stepFrame(0, 0)
 	var reqCount int
 	surf.SetWakeFunc(func() { reqCount++ })
 
 	posX.Set(200)
 	reqCount = 0
 	// Idle wake delivers dt=0 on the commit frame; active FLIP MUST still schedule a paced follow-up frame.
-	_, _ = v.StepFrame(0, 100*time.Millisecond)
+	_, _ = v.stepFrame(0, 100*time.Millisecond)
 	if reqCount == 0 {
 		t.Fatalf("expected active FLIP on dt=0 idle wake to request a follow-up frame, got reqCount=0")
 	}
@@ -255,7 +255,7 @@ func TestScaleDefaultsToCenterOrigin(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	ws := v.surf.WorkScene()
 	var got [][2]float32
 	for _, it := range ws.Items {

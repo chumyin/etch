@@ -45,7 +45,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	if _, err := v.StepFrame(16*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
 		t.Fatalf("StepFrame init: %v", err)
 	}
 	if childMounted.Load() || childBuilds.Load() != 0 {
@@ -55,7 +55,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	// 1. Show -> enters smoothly without L2 rebuilds during animation.
 	show.Set(true)
 	now += 16 * time.Millisecond
-	if _, err := v.StepFrame(16*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
 		t.Fatalf("StepFrame show: %v", err)
 	}
 	if !childMounted.Load() || childBuilds.Load() != 1 || lastExiting.Load() {
@@ -64,7 +64,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	enterBuilds := childBuilds.Load()
 	for range 25 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if childBuilds.Load() != enterBuilds {
 		t.Fatalf("enter animation caused extra L2 rebuilds: %d -> %d", enterBuilds, childBuilds.Load())
@@ -74,7 +74,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	// 2. Hide -> stays mounted with Exiting=true and 0 L2 rebuilds while spring animates out, then unmounts on settle.
 	show.Set(false)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if !childMounted.Load() || !lastExiting.Load() {
 		t.Fatalf("expected mounted exiting=true during exit, got mounted=%v exiting=%v", childMounted.Load(), lastExiting.Load())
 	}
@@ -82,7 +82,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	unmountedOnFrame := -1
 	for i := range 90 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 		if !childMounted.Load() {
 			unmountedOnFrame = i
 			break
@@ -98,23 +98,23 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	// 3. Re-show mid-exit cancels unmount cleanly.
 	show.Set(true)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	for range 6 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	show.Set(false)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if !lastExiting.Load() || !childMounted.Load() {
 		t.Fatalf("expected exit started")
 	}
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	show.Set(true)
 	for range 30 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if !childMounted.Load() || lastExiting.Load() {
 		t.Fatalf("expected cancel to keep mounted and clear Exiting, mounted=%v exiting=%v", childMounted.Load(), lastExiting.Load())
@@ -142,12 +142,12 @@ func TestPresenceInstantExit(t *testing.T) {
 	}, ViewOptions{})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if !mounted.Load() {
 		t.Fatal("expected initial mount")
 	}
 	show.Set(false)
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if mounted.Load() {
 		t.Fatal("expected instant exit unmount without waiting for settle")
 	}
@@ -191,7 +191,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if buildCount.Load() != 1 || !groupCh.Valid() || !leafCh.Valid() {
 		t.Fatalf("unexpected setup builds=%d groupCh=%v leafCh=%v", buildCount.Load(), groupCh, leafCh)
 	}
@@ -200,7 +200,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
 	for range 25 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if buildCount.Load() != 1 {
 		t.Fatalf("Group hover caused L2 rebuilds! builds=%d, want 1", buildCount.Load())
@@ -214,7 +214,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 20})
 	for range 30 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if buildCount.Load() != 1 {
 		t.Fatalf("HoverFloat transition caused L2 rebuilds! builds=%d, want 1", buildCount.Load())
@@ -228,10 +228,10 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	// Idle after settling: StepFrame renders nothing and produces 0 wakeups.
 	for range 40 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	now += 16 * time.Millisecond
-	rendered, _ := v.StepFrame(16*time.Millisecond, now)
+	rendered, _ := v.stepFrame(16*time.Millisecond, now)
 	if rendered {
 		t.Fatal("expected idle frame skip after hover settled")
 	}

@@ -19,19 +19,17 @@ func TestHandleBlurProgressiveBackdropEmit(t *testing.T) {
 
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	v := newView(surf, func(c *Ctx) {
-		Box(c).Pos(20, 40).Size(Px(200), Px(80)).Blur(Blur{
-			Radius:      14,
-			Backdrop:    true,
-			Progressive: progressive.Get(c),
-			DirX:        dirX.Get(c),
-			DirY:        dirY.Get(c),
-			StartFrac:   startFrac.Get(c),
-		})
+		b := Box(c).Pos(20, 40).Size(Px(200), Px(80))
+		if progressive.Get(c) {
+			b.BackdropFilters(FilterProgressiveBlur(14, dirX.Get(c), dirY.Get(c), startFrac.Get(c)))
+		} else {
+			b.BackdropBlur(14)
+		}
 	}, ViewOptions{DisableTasks: true})
 
 	step := func() *scene.GPUScene {
-		v.RebuildFrame()
-		_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+		v.rebuildFrame()
+		_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 		return surf.WorkScene()
 	}
 

@@ -94,7 +94,7 @@ type spyShell struct{ b *spyProxyBackend }
 
 func (s spyShell) OpenExternal(u string) error         { s.b.mu.Lock(); s.b.openURL = u; s.b.mu.Unlock(); return nil }
 func (s spyShell) OpenPath(p string) error             { s.b.mu.Lock(); s.b.openPath = p; s.b.mu.Unlock(); return nil }
-func (s spyShell) ShowItemInFolder(p string)           { s.b.mu.Lock(); s.b.revealed = p; s.b.mu.Unlock() }
+func (s spyShell) ShowItemInFolder(p string) error       { s.b.mu.Lock(); s.b.revealed = p; s.b.mu.Unlock(); return nil }
 func (s spyShell) TrashItem(p string) error            { s.b.mu.Lock(); s.b.trashed = p; s.b.mu.Unlock(); return nil }
 func (s spyShell) TrashItemResult(p string) (string, error) { return "/.Trash/" + p, nil }
 func (s spyShell) PreviewItem(string) error            { return driver.ErrUnsupported }
@@ -315,7 +315,9 @@ func TestDevHostLiveIPCProxies(t *testing.T) {
 	if err := cli.Shell().OpenPath("/tmp/doc"); err != nil {
 		t.Fatalf("OpenPath: %v", err)
 	}
-	cli.Shell().ShowItemInFolder("/tmp/reveal")
+	if err := cli.Shell().ShowItemInFolder("/tmp/reveal"); err != nil {
+		t.Fatalf("ShowItemInFolder: %v", err)
+	}
 	if err := cli.Shell().TrashItem("/tmp/del"); err != nil {
 		t.Fatalf("TrashItem: %v", err)
 	}

@@ -60,7 +60,7 @@ func TestDWriteRegisterKeepsFontDataInPlace(t *testing.T) {
 func TestDWriteSerifCJKFallback(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.engine().(*dwrite)
@@ -100,7 +100,7 @@ func TestDWriteSerifCJKFallback(t *testing.T) {
 func TestDWriteSpanFallbackList(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.engine().(*dwrite)
@@ -152,7 +152,7 @@ func TestDWriteWantsEmojiPresentationAndKeycap(t *testing.T) {
 	}
 
 	s := newSystem()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 	// Keycap emoji cluster should keep emoji presentation and not degrade to plain monochrome '1'.
 	l := s.Layout(Params{Text: "1\uFE0F\u20E3", Style: Style{Size: 24}})
 	if len(l.Lines) != 1 || len(l.Lines[0].Glyphs) == 0 {

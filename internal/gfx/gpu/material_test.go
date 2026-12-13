@@ -23,7 +23,7 @@ func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {
 		SoftwareFrag:    func(in CustomFragInput) [4]float32 { return in.Color },
 		OnRelease:       func() { rel1++ },
 	})
-	if !ok || !m1.Valid() || m1.Gen != 1 {
+	if !ok || !m1.Valid() || MaterialGen(m1) != 1 {
 		t.Fatalf("Register(m1) = (%+v, %v)", m1, ok)
 	}
 
@@ -46,7 +46,7 @@ func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {
 		HLSLSource: "float4 custom_ps(EtchFrag in) { return in.color; }",
 		OnRelease:  func() { rel2++ },
 	})
-	if !ok || m1v2.ID != m1.ID || m1v2.Gen != 2 {
+	if !ok || MaterialID(m1v2) != MaterialID(m1) || MaterialGen(m1v2) != 2 {
 		t.Fatalf("Update = (%+v, %v)", m1v2, ok)
 	}
 	if rel1 != 0 {
@@ -96,13 +96,13 @@ func TestTextureRegistrySnapshot(t *testing.T) {
 	if !ok || !h.Valid() {
 		t.Fatalf("Register failed")
 	}
-	unwatch := r.Watch(h.ID, func() {})
+	unwatch := r.Watch(TextureID(h), func() {})
 	snap := r.Snapshot()
 	if snap.TotalWatchers != 1 || len(snap.Entries) != 1 {
 		t.Fatalf("Snapshot = %+v", snap)
 	}
 	ti := snap.Entries[0]
-	if ti.ID != h.ID || ti.Gen != 1 || !ti.HasCur || ti.Kind != "software_buffer" ||
+	if ti.ID != TextureID(h) || ti.Gen != 1 || !ti.HasCur || ti.Kind != "software_buffer" ||
 		ti.Format != "nv12" || ti.ColorSpace != "bt709" || ti.Range != "limited" ||
 		ti.BackendHint != "software" || ti.WatcherCount != 1 {
 		t.Fatalf("TextureInfo mismatch: %+v", ti)
@@ -124,7 +124,7 @@ func TestMaterialRegistryRejectsStaleGenHandle(t *testing.T) {
 		t.Fatal("Register failed")
 	}
 	h2, ok := r.Update(h1, MaterialDesc{Name: "v2"})
-	if !ok || h2.Gen == h1.Gen {
+	if !ok || MaterialGen(h2) == MaterialGen(h1) {
 		t.Fatalf("Update failed: h1=%+v h2=%+v ok=%v", h1, h2, ok)
 	}
 
@@ -136,7 +136,7 @@ func TestMaterialRegistryRejectsStaleGenHandle(t *testing.T) {
 	if staleRel != 1 {
 		t.Fatalf("staleRel = %d, want 1", staleRel)
 	}
-	if entry, ok := r.Get(h2.ID); !ok || entry.Desc.Name != "v2" || entry.Gen != h2.Gen {
+	if entry, ok := r.Get(MaterialID(h2)); !ok || entry.Desc.Name != "v2" || entry.Gen != MaterialGen(h2) {
 		t.Fatalf("live slot corrupted after stale Update: %+v ok=%v", entry, ok)
 	}
 

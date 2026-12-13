@@ -368,7 +368,7 @@ func (c *ImageCache) allocAndPut(width, height, stride int, format ImageFormat, 
 	if fn != nil && len(ev) > 0 {
 		notifyEvict(fn, ev)
 	}
-	return ImageHandle{ID: picked, Generation: gen}, true
+	return MakeImageHandle(picked, gen), true
 }
 
 // Put inserts or replaces image id, copying pix tightly and bumping Generation.
@@ -418,17 +418,18 @@ func (c *ImageCache) Handle(id uint16) (ImageHandle, bool) {
 	}
 	gen := c.nodes[idx].entry.Generation
 	c.mu.RUnlock()
-	return ImageHandle{ID: id, Generation: gen}, true
+	return MakeImageHandle(id, gen), true
 }
 
 // RemoveHandle deletes h only when its generation still matches the resident entry.
 func (c *ImageCache) RemoveHandle(h ImageHandle) bool {
-	if h.ID == 0 || h.Generation == 0 {
+	id, gen := ImageHandleParts(h)
+	if id == 0 || gen == 0 {
 		return false
 	}
 	c.mu.Lock()
-	idx, ok := c.index[h.ID]
-	if !ok || c.nodes[idx].entry.Generation != h.Generation {
+	idx, ok := c.index[id]
+	if !ok || c.nodes[idx].entry.Generation != gen {
 		c.mu.Unlock()
 		return false
 	}
@@ -446,12 +447,13 @@ func (c *ImageCache) RemoveHandle(h ImageHandle) bool {
 // UnpinAndRemove atomically decrements h's pin count and removes it if unpinned,
 // verifying generation match under a single lock.
 func (c *ImageCache) UnpinAndRemove(h ImageHandle) bool {
-	if c == nil || h.ID == 0 || h.Generation == 0 {
+	id, gen := ImageHandleParts(h)
+	if c == nil || id == 0 || gen == 0 {
 		return false
 	}
 	c.mu.Lock()
-	idx, ok := c.index[h.ID]
-	if !ok || c.nodes[idx].entry.Generation != h.Generation {
+	idx, ok := c.index[id]
+	if !ok || c.nodes[idx].entry.Generation != gen {
 		c.mu.Unlock()
 		return false
 	}

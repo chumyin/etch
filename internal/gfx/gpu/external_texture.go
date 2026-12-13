@@ -146,7 +146,7 @@ func (r *TextureRegistry) Alloc() TextureHandle {
 		return TextureHandle{}
 	}
 	r.slots[id] = &regSlot{id: id, gen: 1}
-	return TextureHandle{ID: id, Gen: 1}
+	return MakeTextureHandle(id, 1)
 }
 
 func releaseDesc(desc ExternalTextureDesc) {
@@ -173,20 +173,21 @@ func (r *TextureRegistry) Register(desc ExternalTextureDesc) (TextureHandle, boo
 	r.slots[id] = &regSlot{id: id, gen: 1, hasCur: true, desc: desc}
 	r.writeEpoch.Add(1)
 	r.mu.Unlock()
-	return TextureHandle{ID: id, Gen: 1}, true
+	return MakeTextureHandle(id, 1), true
 }
 
 // Update atomically swaps the backing descriptor on slot h, queueing any prior
 // generation's OnRelease hook in the 3-frame retire ring, bumping Generation,
 // and notifying watchers outside locks.
 func (r *TextureRegistry) Update(h TextureHandle, desc ExternalTextureDesc) (TextureHandle, bool) {
-	if r == nil || h.ID == 0 {
+	id, gen := TextureHandleParts(h)
+	if r == nil || id == 0 {
 		releaseDesc(desc)
 		return TextureHandle{}, false
 	}
 	r.mu.Lock()
-	sl := r.slots[h.ID]
-	if r.closed || sl == nil || sl.gen != h.Gen {
+	sl := r.slots[id]
+	if r.closed || sl == nil || sl.gen != gen {
 		r.mu.Unlock()
 		releaseDesc(desc)
 		return TextureHandle{}, false
@@ -197,7 +198,7 @@ func (r *TextureRegistry) Update(h TextureHandle, desc ExternalTextureDesc) (Tex
 		sl.gen = 1
 	}
 	sl.desc, sl.hasCur = desc, true
-	out := TextureHandle{ID: sl.id, Gen: sl.gen}
+	out := MakeTextureHandle(sl.id, sl.gen)
 	r.writeEpoch.Add(1)
 	cbs := r.snapshotWatchersLocked(sl)
 	r.mu.Unlock()
@@ -230,7 +231,10 @@ func (r *TextureRegistry) Get(id uint16) (TextureEntry, bool) {
 func (r *TextureRegistry) Delete(id uint16) bool { return r.deleteSlot(id, 0, false) }
 
 // DeleteHandle deletes h only if h is non-zero and matches the slot's current generation.
-func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool { return r.deleteSlot(h.ID, h.Gen, true) }
+func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool {
+	id, gen := TextureHandleParts(h)
+	return r.deleteSlot(id, gen, true)
+}
 
 func (r *TextureRegistry) deleteSlot(id uint16, gen uint32, checkGen bool) bool {
 	if r == nil || id == 0 {

@@ -164,7 +164,7 @@ func (dv DevView) setNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error 
 	v.dev.hasOverrides.Store(true)
 	v.applyOverrideToNode(id, ov)
 	v.markNodeDirty(id, nodeDirtyLayout|nodeDirtySubtreeEmit)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	return nil
 }
 
@@ -185,7 +185,7 @@ func (dv DevView) ClearNodeOverride(id NodeID) {
 	if v.nodeAlive(id) {
 		v.markNodeDirty(id, nodeDirtyLayout|nodeDirtySubtreeEmit)
 	}
-	v.RebuildFrame()
+	v.rebuildFrame()
 }
 
 // ClearAllOverrides reverts all transient node overrides on View.
@@ -203,7 +203,7 @@ func (dv DevView) ClearAllOverrides() {
 	}
 	clear(v.dev.overrides)
 	v.dev.hasOverrides.Store(false)
-	v.RebuildFrame()
+	v.rebuildFrame()
 }
 
 func (dv DevView) overridesResult(filterID uint64) ctl.NodeOverrideResult {
@@ -258,7 +258,7 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 			nid := NodeID(id)
 			if nid == 0 {
 				v.setFocusedNode(0, FocusOpts{Quiet: true, PreventScroll: true}, false)
-				v.RebuildFrame()
+				v.rebuildFrame()
 				return v.Dev().focusState(), nil
 			}
 			if !v.nodeAlive(nid) {
@@ -268,7 +268,7 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 				return nil, fmt.Errorf("node #%d is not focusable", id)
 			}
 			v.setFocusedNode(nid, FocusOpts{}, true)
-			v.RebuildFrame()
+			v.rebuildFrame()
 			return v.Dev().focusState(), nil
 		})
 	case "clear":

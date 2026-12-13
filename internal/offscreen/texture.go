@@ -87,7 +87,7 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	}
 	var srcW, srcH float64
 	if reg != nil && tex.Valid() {
-		if ent, ok := reg.Get(tex.ID); ok && ent.HasCur {
+		if ent, ok := reg.Get(gpu.TextureID(tex)); ok && ent.HasCur {
 			srcW = float64(ent.Desc.Width)
 			srcH = float64(ent.Desc.Height)
 		}
@@ -95,7 +95,7 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	ver := ui.UseState(c, uint64(0))
 	_ = ver.Get(c)
 	slot := ui.Use(c, newTextureWatchSlot)
-	slot.sync(reg, tex.ID, ver)
+	slot.sync(reg, gpu.TextureID(tex), ver)
 
 	h := ui.Box(c)
 	if o.Width > 0 {

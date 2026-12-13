@@ -66,7 +66,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	dt := 8 * time.Millisecond
 	now := 16 * time.Millisecond
 	for i := range 25 {
@@ -74,7 +74,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 			x := 20.0 + float64(((i/5)%5)*500)
 			v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
 		}
-		_, err := v.StepFrame(dt, now)
+		_, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
 			t.Fatalf("warmup StepFrame: %v", err)
@@ -91,7 +91,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 			v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
 		}
 		t0 := time.Now()
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := v.stepFrame(dt, now)
 		wallUS := float64(time.Since(t0).Nanoseconds()) / 1000.0
 		now += dt
 		if err != nil {
@@ -121,7 +121,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	for i := range 10 {
 		cellText.Set(fmt.Sprintf("Cell-%03d", i+1))
 		t0 := time.Now()
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := v.stepFrame(dt, now)
 		wallUS := float64(time.Since(t0).Nanoseconds()) / 1000.0
 		now += dt
 		if err != nil {
@@ -150,7 +150,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	stallRenders := 0
 	for range 8 {
 		v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 25, Y: 18}, now)
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
 			t.Fatalf("Studio1 StepFrame: %v", err)
@@ -167,12 +167,12 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 
 	// Studio3: 1500+ scene + transform channel animation <= 420us.
 	themeDark.Set(true)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	springVal.Set(200)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	s3GPUs := make([]float64, 0, 20)
 	for range 20 {
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
 			t.Fatalf("Studio3 StepFrame: %v", err)
@@ -189,7 +189,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	// Studio4: Settled idle -> 0 wakeups / renders.
 	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, now)
 	for range 120 {
-		rendered, _ := v.StepFrame(dt, now)
+		rendered, _ := v.stepFrame(dt, now)
 		now += dt
 		if !rendered && v.surf.ChannelBank().ActiveChannelCount == 0 && v.surf.ChannelBank().ActiveHoverLeases == 0 {
 			break
@@ -197,7 +197,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	}
 	idleRenders := 0
 	for range 60 {
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
 			t.Fatalf("Studio4 StepFrame: %v", err)
@@ -213,8 +213,8 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	studio4Encs := make([]float64, 0, 15)
 	for i := range 15 {
 		springVal.Set(float32(201 + i))
-		v.RebuildFrame()
-		rendered, err := v.StepFrame(dt, now)
+		v.rebuildFrame()
+		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil || !rendered {
 			t.Fatalf("Studio4 active tick %d failed: rendered=%v err=%v", i, rendered, err)
@@ -259,27 +259,27 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	dt := 8 * time.Millisecond
 	now := 16 * time.Millisecond
 	// Warm Apple Silicon Metal GPU DVFS clocks with >=80ms of continuous back-to-back GPU frames (no RebuildFrame gaps).
 	panVal.Set(1_000_000)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	warmStart := time.Now()
 	const dtWarm = time.Millisecond
 	for warm := 0; warm < 400 && (warm < 80 || time.Since(warmStart) < 80*time.Millisecond); warm++ {
-		if _, err := v.StepFrame(dtWarm, now); err != nil {
+		if _, err := v.stepFrame(dtWarm, now); err != nil {
 			t.Fatalf("Studio2 warmup StepFrame: %v", err)
 		}
 		now += dtWarm
 	}
 
 	panVal.Set(4800)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
 	s2GPUs := make([]float64, 0, 30)
 	for range 30 {
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
 			t.Fatalf("Studio2 StepFrame: %v", err)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"unsafe"
@@ -129,10 +130,23 @@ func (shell) OpenPath(path string) error {
 	return err
 }
 
-func (shell) ShowItemInFolder(path string) {
+func (shell) ShowItemInFolder(path string) error {
+	if path == "" {
+		return errors.New("etch: empty path")
+	}
+	if _, err := os.Lstat(path); err != nil {
+		return err
+	}
+	var err error
 	withPool(func() {
-		send(workspace(), "activateFileViewerSelectingURLs:", uintptr(nsArray(fileURL(path))))
+		u := fileURL(path)
+		if u == 0 {
+			err = fmt.Errorf("etch: invalid path %q", path)
+			return
+		}
+		send(workspace(), "activateFileViewerSelectingURLs:", uintptr(nsArray(u)))
 	})
+	return err
 }
 
 func (shell) TrashItem(path string) error {

@@ -26,7 +26,7 @@ func TestHostCompositePreservesIncrementalDirtyOnItemCountChange(t *testing.T) {
 	h.overlay = NewOverlay(func() time.Time { return now })
 	h.overlay.SetAlwaysShowPill(true)
 	h.overlay.RenderForBackend(400, 300, 1, gpu.BackendSoftware, now)
-	h.overlayTex = gpu.TextureHandle{ID: 77}
+	h.overlayTex = gpu.MakeTextureHandle(77, 1)
 
 	makeScene := func(ver uint64, nItems int, dirtyStart uint32) *scene.GPUScene {
 		items := make([]scene.Item, nItems)

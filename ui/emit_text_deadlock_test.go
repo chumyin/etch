@@ -40,7 +40,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 	// undetected on macOS/Windows).
 	t.Run("LockHoldsSystemMutex", func(t *testing.T) {
 		sys := textbridge.NewNonConcurrentSystem().(*text.System)
-		defer sys.CloseEngine()
+		defer sys.Close()
 
 		textbridge.Lock(sys)
 		genDone := make(chan uint64, 1)
@@ -77,7 +77,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 	t.Run("BandedEncodeDocBandLocked", func(t *testing.T) {
 		runWithDeadlockWatchdog(t, "BandedEncodeDocBandLocked", func() error {
 			sys := textbridge.NewNonConcurrentSystem().(*text.System)
-			defer sys.CloseEngine()
+			defer sys.Close()
 
 			src := makeSource(240)
 			scrollSt := NewScrollState()
@@ -95,7 +95,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 			}
 			defer v.Detach()
 
-			if _, err := v.StepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
+			if _, err := v.stepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
 				return err
 			}
 			tx := v.nodeText(docID)
@@ -109,11 +109,11 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 			// Scroll into previously unshaped bands so encodeDocBandLocked must
 			// shape paragraphs before acquiring textbridge.Lock.
 			scrollSt.ScrollTo(0, 2600)
-			if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+			if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 				return err
 			}
-			v.RebuildFrame()
-			if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+			v.rebuildFrame()
+			if _, err := v.stepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
 				return err
 			}
 			if tx.docActiveFirst == 0 {
@@ -126,8 +126,8 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 			ps, pe := src.ParagraphByteRange(pIdx)
 			src.Edit(ps, pe-ps, "Updated paragraph inside non-concurrent raster band")
 			v.markNodeDirty(docID, nodeDirtyLayout|nodeDirtySubtreeEmit)
-			v.RebuildFrame()
-			if _, err := v.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
+			v.rebuildFrame()
+			if _, err := v.stepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
 				return err
 			}
 			if len(v.surf.WorkScene().Items) == 0 {
@@ -142,7 +142,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 	t.Run("InlineEmitDocTextInline", func(t *testing.T) {
 		runWithDeadlockWatchdog(t, "InlineEmitDocTextInline", func() error {
 			sys := textbridge.NewNonConcurrentSystem().(*text.System)
-			defer sys.CloseEngine()
+			defer sys.Close()
 
 			src := makeSource(16)
 			var docID NodeID
@@ -159,7 +159,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 			}
 			defer v.Detach()
 
-			if _, err := v.StepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
+			if _, err := v.stepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
 				return err
 			}
 			tx := v.nodeText(docID)
@@ -178,8 +178,8 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 			ps, pe := src.ParagraphByteRange(0)
 			src.Edit(ps, pe-ps, "Updated inline paragraph under non-concurrent raster")
 			v.markNodeDirty(docID, nodeDirtyLayout|nodeDirtySubtreeEmit)
-			v.RebuildFrame()
-			if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+			v.rebuildFrame()
+			if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 				return err
 			}
 			if len(v.surf.WorkScene().Items) == 0 {

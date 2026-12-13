@@ -5,6 +5,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
+	igpu "github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/rt"
 )
@@ -123,15 +124,16 @@ func (v *View) emitMaterialShader(id NodeID, hdr *nodeHeader, vis *visualFacet, 
 			return
 		}
 	}
+	matID := igpu.MaterialID(m.Shader)
 	pid := v.enc.AllocParam(scene.ParamEntry{Color: m.Uniforms[1], Scalars: m.Uniforms[2]})
 	var bindID uint16
 	if m.BlurRadius > 0 {
-		bindID = v.enc.AllocCustomBinding(scene.CustomTexBinding{MatID: m.Shader.ID, BackdropBlur: m.BlurRadius, Flags: scene.CustomBindBackdrop})
+		bindID = v.enc.AllocCustomBinding(scene.CustomTexBinding{MatID: matID, BackdropBlur: m.BlurRadius, Flags: scene.CustomBindBackdrop})
 	}
 	extra0, flags := rt.PackRadii4(vis.Radii)
 	it := v.enc.EmitItem(scene.KindCustom, pid, 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags|cornerStyleFlags(hdr.CornerStyle)),
 		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)}, tint, m.Uniforms[0], extra0,
-		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)}, scene.PackCustomRef(m.Shader.ID, bindID))
+		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)}, scene.PackCustomRef(matID, bindID))
 	if devOn && it.Gen != 0 {
 		v.enc.TagDevItem(it.Slot, uint64(id))
 	}

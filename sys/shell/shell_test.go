@@ -156,3 +156,16 @@ func TestCapabilityProbes(t *testing.T) {
 		host.OnMain(func() { fb.UnsupportedCaps = 0 })
 	}
 }
+
+func TestShowItemInFolder(t *testing.T) {
+	defer func() { mock.Revealed = nil }()
+	if err := ShowItemInFolder(""); err == nil {
+		t.Fatal("ShowItemInFolder(\"\") succeeded, want error")
+	}
+	if err := ShowItemInFolder("/tmp/example.txt"); err != nil {
+		t.Fatalf("ShowItemInFolder: %v", err)
+	}
+	if want := []string{"/tmp/example.txt"}; !slices.Equal(mock.Revealed, want) {
+		t.Errorf("ShowItemInFolder passed %q, want %q", mock.Revealed, want)
+	}
+}

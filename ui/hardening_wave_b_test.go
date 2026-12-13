@@ -39,12 +39,12 @@ func TestWaveBE1TransactionalFastEmitPreservesDirtyOnAbort(t *testing.T) {
 
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	v := newView(surf, app, ViewOptions{DisableTasks: true})
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Dirty Scope A (leaf) AND Scope B (mounts structural child Scope -> aborts Case A after Scope A encodes).
 	colorA.Set(1)
 	expandB.Set(true)
-	v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	ws := surf.WorkScene()
 	var foundGreen, foundRed bool
@@ -88,11 +88,11 @@ func TestWaveBE2CanvasPushTransformInDynamicScrollAndBorderHit(t *testing.T) {
 
 	surf := rt.NewSurface(nil, 400, 400, 1)
 	v := newView(surf, app, ViewOptions{DisableTasks: true})
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Scroll down 40px: Canvas.PushTransform Draw rect & card must both shift by -40px in Y via L1 TransformNode hierarchy!
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DY: 40, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 16*time.Millisecond)
-	v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	if scReg, ok := surf.HitIndex().LookupNode(uint64(scrollID)); !ok || scReg.Flags&hit.FlagScrollable == 0 {
 		t.Fatalf("expected registered scrollable hit region for scrollID=%d, ok=%v", scrollID, ok)

@@ -609,7 +609,7 @@ func (r *RemoteRenderer) collectTextureDeltas(res gpu.Resources) {
 				Format:          e.Desc.Format,
 				ColorSpace:      e.Desc.ColorSpace,
 				Range:           e.Desc.Range,
-				Premultiplied:   e.Desc.Premultiplied,
+				Premultiplied:   true,
 				Width:           e.Desc.Width,
 				Height:          e.Desc.Height,
 				Gen:             e.Gen,

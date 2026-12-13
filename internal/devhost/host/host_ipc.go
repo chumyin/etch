@@ -902,7 +902,7 @@ func (h *Host) handleHostRPC(cc *clientConn, req proto.HostRPCReq) {
 		case "shell.open_path":
 			setRPCErr(&rep, b.Shell().OpenPath(req.Text))
 		case "shell.show_in_folder":
-			b.Shell().ShowItemInFolder(req.Text)
+			setRPCErr(&rep, b.Shell().ShowItemInFolder(req.Text))
 		case "shell.trash":
 			setRPCErr(&rep, b.Shell().TrashItem(req.Text))
 		case "shell.trash_result":

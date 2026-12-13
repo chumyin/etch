@@ -30,8 +30,8 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 		scroll = UseScrollState(c)
 		Viewport(c, scroll, src)
 	}, ViewOptions{DisableTasks: true})
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	stats := v.Dev().arenaStats()
 	if stats.LiveNodes > 150 {
@@ -52,11 +52,11 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 	// Steady scroll within overscan must trigger zero L2 rebuilds.
 	scroll.ScrollBy(0, 12)
 	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -12, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 32*time.Millisecond)
-	_, _ = v.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
 	for i := range 20 {
 		v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -2, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, time.Duration(40+i*8)*time.Millisecond)
-		_, _ = v.StepFrame(8*time.Millisecond, time.Duration(40+i*8)*time.Millisecond)
+		_, _ = v.stepFrame(8*time.Millisecond, time.Duration(40+i*8)*time.Millisecond)
 	}
 	if got := v.Dev().Diagnostics().ScopeRebuilds; got != rebuildsBefore {
 		t.Fatalf("expected 0 L2 scope rebuilds during in-overscan steady scroll, got +%d", got-rebuildsBefore)
@@ -64,7 +64,7 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 
 	// Far scroll jumps cleanly to deep item window without allocating 1M nodes.
 	scroll.ScrollTo(0, 12_000_000)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if stats2 := v.Dev().arenaStats(); stats2.LiveNodes > 150 {
 		t.Fatalf("List1M deep scroll realized %d live nodes, want <= 150", stats2.LiveNodes)
 	}
@@ -84,20 +84,20 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 		scroll = UseScrollState(c)
 		vpNodeID = Viewport(c, scroll, src).id
 	}, ViewOptions{DisableTasks: true})
-	v.RebuildFrame()
-	_, _ = v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.rebuildFrame()
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	now := 32 * time.Millisecond
 	for i := range 12 {
 		v.surf.HandleEvent(input.SurfaceEvent{
 			Kind: input.PointerScroll, X: 400, Y: 300, DY: 200, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
 		}, now)
-		_, err := v.StepFrame(16*time.Millisecond, now)
+		_, err := v.stepFrame(16*time.Millisecond, now)
 		if err != nil {
 			t.Fatalf("scroll StepFrame %d: %v", i, err)
 		}
 		if v.needsBuild.Load() || v.needsLayout.Load() {
-			v.RebuildFrame()
+			v.rebuildFrame()
 		}
 		now += 16 * time.Millisecond
 	}
@@ -136,7 +136,7 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 
@@ -146,7 +146,7 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 		surf.HandleEvent(input.SurfaceEvent{
 			Kind: input.PointerScroll, X: 400, Y: 400, DY: 200, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
 		}, now)
-		if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+		if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 			t.Fatalf("scroll StepFrame %d: %v", i, err)
 		}
 	}
@@ -155,7 +155,7 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 	var foundRow bool
 	for range 8 {
 		now += 8 * time.Millisecond
-		if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+		if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 			t.Fatalf("settle StepFrame: %v", err)
 		}
 		ws := surf.WorkScene()
@@ -200,7 +200,7 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 	surf.HandleEvent(input.SurfaceEvent{
 		Kind: input.PointerScroll, X: 400, Y: 400, DY: 10, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
 	}, now)
-	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 		t.Fatalf("in-overscan StepFrame: %v", err)
 	}
 	if len(needs) != 0 {
@@ -227,7 +227,7 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 	_, contH := scroll.ContentSize()
@@ -239,7 +239,7 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 	// Rebuild inside larger 800x700 window must preserve 240px pane maxY (not clamp to 700px).
 	tick.Set(1)
 	now += 8 * time.Millisecond
-	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 		t.Fatalf("rebuild StepFrame: %v", err)
 	}
 	_, contH = scroll.ContentSize()
@@ -250,7 +250,7 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 
 	scroll.ScrollTo(0, 100)
 	now += 8 * time.Millisecond
-	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, now); err != nil {
 		t.Fatalf("scroll StepFrame: %v", err)
 	}
 	if _, offY := scroll.Offset(); math.Abs(float64(offY-100)) > 1 {
@@ -275,7 +275,7 @@ func TestReusedNodeClearsViewportFlagViaPersistentMask(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 	if v.hdr(colID).Flags&nodeFlagViewport == 0 {
@@ -283,7 +283,7 @@ func TestReusedNodeClearsViewportFlagViaPersistentMask(t *testing.T) {
 	}
 
 	showVP.Set(false)
-	if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)
 	}
 	if v.hdr(colID).Flags&nodeFlagViewport != 0 {

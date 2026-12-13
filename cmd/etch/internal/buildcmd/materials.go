@@ -683,7 +683,7 @@ func renderMaterialsGen(pkgName string, descs []gpu.MaterialDesc) ([]byte, error
 	b.WriteString(generatedMaterialHeader)
 	b.WriteString("\n\npackage ")
 	b.WriteString(pkgName)
-	b.WriteString("\n\nimport \"github.com/ekesti/etch/gfx/gpu\"\n\n")
+	b.WriteString("\n\nimport (\n\t\"errors\"\n\n\t\"github.com/ekesti/etch/gfx/gpu\"\n)\n\n")
 
 	for i, d := range sorted {
 		id := idents[i]
@@ -717,13 +717,13 @@ func renderMaterialsGen(pkgName string, descs []gpu.MaterialDesc) ([]byte, error
 	b.WriteString("\t}\n}\n\n")
 
 	b.WriteString("// RegisterAll registers every AOT-compiled material into reg (such as *ui.View or *ui.Ctx), keyed by Name.\n")
-	b.WriteString("func RegisterAll(reg interface{ RegisterMaterial(gpu.MaterialDesc) (gpu.MaterialHandle, bool) }) (map[string]gpu.MaterialHandle, bool) {\n")
-	b.WriteString("\tif reg == nil {\n\t\treturn nil, false\n\t}\n")
+	b.WriteString("func RegisterAll(reg interface{ RegisterMaterial(gpu.MaterialDesc) (gpu.MaterialHandle, error) }) (map[string]gpu.MaterialHandle, error) {\n")
+	b.WriteString("\tif reg == nil {\n\t\treturn nil, errors.New(\"materials: nil registrar\")\n\t}\n")
 	fmt.Fprintf(&b, "\tout := make(map[string]gpu.MaterialHandle, %d)\n", len(idents))
 	for _, id := range idents {
-		fmt.Fprintf(&b, "\tif h, ok := reg.RegisterMaterial(%s); !ok {\n\t\treturn out, false\n\t} else {\n\t\tout[%s.Name] = h\n\t}\n", id, id)
+		fmt.Fprintf(&b, "\tif h, err := reg.RegisterMaterial(%s); err != nil {\n\t\treturn out, err\n\t} else {\n\t\tout[%s.Name] = h\n\t}\n", id, id)
 	}
-	b.WriteString("\treturn out, true\n}\n")
+	b.WriteString("\treturn out, nil\n}\n")
 
 	formatted, err := format.Source([]byte(b.String()))
 	if err != nil {

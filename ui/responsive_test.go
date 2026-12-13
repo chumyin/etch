@@ -32,13 +32,13 @@ func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {
 	}, ViewOptions{})
 	defer view.Detach()
 
-	view.RebuildFrame()
-	if _, err := view.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	view.rebuildFrame()
+	if _, err := view.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 	// Run a follow-up build/step so the OnLayout measured size takes effect cleanly.
-	view.RebuildFrame()
-	if _, err := view.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+	view.rebuildFrame()
+	if _, err := view.stepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("second StepFrame: %v", err)
 	}
 	if lastW != 400 {
@@ -50,8 +50,8 @@ func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {
 
 	// 1. Update outer state without changing container size -> inner Responsive callback MUST re-run with updated closure props.
 	labelSt.Set("updated-prop")
-	view.RebuildFrame()
-	if _, err := view.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+	view.rebuildFrame()
+	if _, err := view.stepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("prop-update StepFrame: %v", err)
 	}
 	if lastLabel != "updated-prop" {
@@ -65,12 +65,12 @@ func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {
 	outerBeforeResize := outerBuilds
 	innerBeforeResize := innerBuilds
 	view.surf.Resize(280, 200, 1)
-	view.RebuildFrame()
-	if _, err := view.StepFrame(16*time.Millisecond, 64*time.Millisecond); err != nil {
+	view.rebuildFrame()
+	if _, err := view.stepFrame(16*time.Millisecond, 64*time.Millisecond); err != nil {
 		t.Fatalf("resize StepFrame 1: %v", err)
 	}
-	view.RebuildFrame()
-	if _, err := view.StepFrame(16*time.Millisecond, 80*time.Millisecond); err != nil {
+	view.rebuildFrame()
+	if _, err := view.stepFrame(16*time.Millisecond, 80*time.Millisecond); err != nil {
 		t.Fatalf("resize StepFrame 2: %v", err)
 	}
 	if lastW != 280 {

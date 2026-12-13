@@ -22,10 +22,13 @@ func OpenPath(path string) error {
 	return host.OnMainValue(func() error { return host.Backend().Shell().OpenPath(path) })
 }
 
-// ShowItemInFolder reveals a file in the file manager.
-func ShowItemInFolder(path string) {
+// ShowItemInFolder reveals a file or directory in the file manager.
+func ShowItemInFolder(path string) error {
 	host.NeedsApp("shell.ShowItemInFolder")
-	host.OnMain(func() { host.Backend().Shell().ShowItemInFolder(path) })
+	if path == "" {
+		return errors.New("etch: shell.ShowItemInFolder: empty path")
+	}
+	return host.OnMainValue(func() error { return host.Backend().Shell().ShowItemInFolder(path) })
 }
 
 // TrashItem moves a file or directory to the trash or recycle bin.

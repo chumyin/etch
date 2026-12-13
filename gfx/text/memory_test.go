@@ -20,7 +20,7 @@ func TestLayoutCacheBoundsScrollingMemory(t *testing.T) {
 		for row := range rows {
 			s.Layout(Params{Text: fmt.Sprintf("line %d: %s", frame*rows+row, strings.Repeat("code ", 20))})
 		}
-		s.EndFrame()
+		s.endFrame()
 		if s.layoutBytes > maxLayoutBytes || len(s.layouts) > maxLayouts {
 			t.Fatalf("frame %d retained %d bytes in %d layouts", frame, s.layoutBytes, len(s.layouts))
 		}
@@ -34,7 +34,7 @@ func TestLayoutCacheReusesDisplayedText(t *testing.T) {
 	p := Params{Text: "unchanged visible text"}
 	l := s.Layout(p)
 	for range 10 {
-		s.EndFrame()
+		s.endFrame()
 		if got := s.Layout(p); got != l {
 			t.Fatal("a new frame reshaped unchanged visible text")
 		}
@@ -154,13 +154,13 @@ func TestLayoutCacheKeepsDisplayedDocument(t *testing.T) {
 	if s.layoutBytes <= maxLayoutBytes {
 		t.Fatalf("the document takes %d bytes, within the budget", s.layoutBytes)
 	}
-	s.EndFrame()
+	s.endFrame()
 	made := s.LayoutsMade()
 	for range 20 {
 		for _, p := range ps {
 			s.Layout(p)
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 	if n := s.LayoutsMade() - made; n != 0 {
 		t.Fatalf("made %d layouts for the unchanged document", n)
@@ -178,18 +178,18 @@ func TestLayoutCacheTrimsUnusedDocument(t *testing.T) {
 		s.Layout(p)
 	}
 	for range liveLayoutFrames - 1 {
-		s.EndFrame()
+		s.endFrame()
 		if s.layoutBytes <= maxLayoutBytes {
 			t.Fatal("the document was trimmed while still recent")
 		}
 	}
 	s.Layout(Params{Text: "another window"})
-	s.EndFrame()
+	s.endFrame()
 	if s.layoutBytes > maxLayoutBytes {
 		t.Fatalf("kept %d bytes of unused layouts", s.layoutBytes)
 	}
 	for range 241 {
-		s.EndFrame()
+		s.endFrame()
 	}
 	if len(s.layouts) != 0 || s.layoutBytes != 0 {
 		t.Fatal("old layouts survived expiry")
@@ -207,10 +207,10 @@ func TestLayoutCacheKeepsDocumentAcrossWindows(t *testing.T) {
 	for _, p := range ps[1:] {
 		s.Layout(p)
 	}
-	s.EndFrame()
+	s.endFrame()
 	for range liveLayoutFrames - 2 {
 		s.Layout(Params{Text: "another window"})
-		s.EndFrame()
+		s.endFrame()
 	}
 	if s.Layout(ps[0]) != first {
 		t.Fatal("another window's frames evicted the document")
@@ -260,7 +260,7 @@ func TestOversizedParagraphWarmReuse(t *testing.T) {
 	label := Params{Text: "a small label"}
 	first, l := s.Layout(p), s.Layout(label)
 	for range 5 {
-		s.EndFrame()
+		s.endFrame()
 		if s.Layout(p) != first {
 			t.Fatal("unchanged oversized paragraph was reshaped")
 		}
@@ -270,7 +270,7 @@ func TestOversizedParagraphWarmReuse(t *testing.T) {
 	}
 	for range liveLayoutFrames {
 		s.Layout(label)
-		s.EndFrame()
+		s.endFrame()
 	}
 	if s.layoutBytes > maxLayoutBytes || s.Layout(label) != l {
 		t.Fatalf("kept %d bytes once no frame drew the paragraph", s.layoutBytes)
@@ -295,7 +295,7 @@ func TestOversizedParagraphKeepsLiveLayouts(t *testing.T) {
 			s.Layout(p)
 		}
 		s.Layout(big)
-		s.EndFrame()
+		s.endFrame()
 	}
 	if n := s.LayoutsMade() - made; n != 3 {
 		t.Fatalf("made %d layouts in 3 frames, want the paragraph's 3", n)
@@ -314,10 +314,10 @@ func TestOversizedParagraphEvictsUnusedLayouts(t *testing.T) {
 		s.Layout(Params{Text: fmt.Sprint("label ", i)})
 	}
 	for range liveLayoutFrames {
-		s.EndFrame()
+		s.endFrame()
 	}
 	l := s.Layout(big)
-	s.EndFrame()
+	s.endFrame()
 	if s.Layout(big) != l {
 		t.Fatal("the paragraph was not cached in place of unused layouts")
 	}

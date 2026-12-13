@@ -344,7 +344,6 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 		Width:         2,
 		Height:        2,
 		Format:        gpu.TexFormatRGBA8Premul,
-		Premultiplied: true,
 		CPUPixels:     append([]byte(nil), redImg.Pix...),
 		CPUStride:     8,
 	})
@@ -428,7 +427,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	liveHost.overlay.SetAlwaysShowPill(true)
 	liveHost.runOnMainSafe(func() {
 		liveHost.overlay.Render(240, 160, 1, true, time.Now())
-		liveHost.overlayTex = gpu.TextureHandle{ID: 99, Gen: 1}
+		liveHost.overlayTex = gpu.MakeTextureHandle(99, 1)
 		scPartial := baseScene
 		scPartial.StoreVersion = 41
 		scPartial.FullPoolDirty = false

@@ -311,6 +311,9 @@ type CheckboxGroupOpts[T any] struct {
 	TestID       string
 	DescribedBy  []*ui.Ref
 	ErrorMessage []*ui.Ref
+	// ItemKey identifies items by a stable string and is installed on sel.
+	// Required when T is not comparable unless sel was already configured with a key.
+	ItemKey      func(T) string
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
 	ItemTestID   func(T) string
@@ -320,7 +323,7 @@ type CheckboxGroupOpts[T any] struct {
 
 // GroupCheckState computes the aggregate CheckState of items against sel,
 // skipping items for which disabled returns true.
-func GroupCheckState[T comparable](sel *focus.SelectionModel[T], items []T, disabled func(T) bool) CheckState {
+func GroupCheckState[T any](sel *focus.SelectionModel[T], items []T, disabled func(T) bool) CheckState {
 	if sel == nil || len(items) == 0 {
 		return CheckUnchecked
 	}
@@ -346,8 +349,9 @@ func GroupCheckState[T comparable](sel *focus.SelectionModel[T], items []T, disa
 
 // CheckboxGroup binds a list of items to sel inside an isolated ui.Scope within
 // a RoleGroup container, allowing independent multi-item toggling via click, Space,
-// or AccessPress without rebuilding parent scopes.
-func CheckboxGroup[T comparable](
+// or AccessPress without rebuilding parent scopes. Items of a non-comparable T
+// must supply CheckboxGroupOpts.ItemKey (or configure sel with a key).
+func CheckboxGroup[T any](
 	c *ui.Ctx,
 	sel *focus.SelectionModel[T],
 	items []T,
@@ -357,6 +361,9 @@ func CheckboxGroup[T comparable](
 	var o CheckboxGroupOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
+	}
+	if sel != nil && o.ItemKey != nil {
+		sel.SetKey(o.ItemKey)
 	}
 
 	var container ui.Handle

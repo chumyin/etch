@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -239,6 +240,61 @@ func TestRadioGroupAndAccordionNonComparableItemKey(t *testing.T) {
 	tv.Click(tv.MustFindByTestID(t, "acc-c"))
 	if got := open.Peek(); len(got) != 1 || got[0].ID != "a" {
 		t.Fatalf("collapse c by key: open=%v, want [a]", got)
+	}
+}
+
+func TestCheckboxGroupAndGroupCheckStateNonComparableItemKey(t *testing.T) {
+	t.Parallel()
+	items := []issue{
+		{ID: "a", Tags: []string{"x"}},
+		{ID: "b", Tags: []string{"y"}},
+		{ID: "c", Tags: []string{"z"}},
+	}
+	key := func(it issue) string { return it.ID }
+	// Start with an unkeyed SelectionModel; CheckboxGroup installs ItemKey on sel.
+	sel := focus.NewSelectionModel[issue](focus.SelectionMultiple)
+	checkedMap := map[string]bool{}
+	var lastChanged []issue
+
+	tv := newW3BView(t, 300, 300, func(c *ui.Ctx) {
+		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, h ui.Handle, it issue, checked bool) {
+			checkedMap[it.ID] = checked
+			h.TestID("cb-"+it.ID).Size(ui.Px(80), ui.Px(24))
+		}, control.CheckboxGroupOpts[issue]{
+			ItemKey: key,
+			ItemDisabled: func(it issue) bool {
+				return it.ID == "c"
+			},
+			OnChange: func(got []issue) {
+				lastChanged = got
+			},
+		})
+	})
+
+	isDisabled := func(it issue) bool { return it.ID == "c" }
+	if st := control.GroupCheckState(sel, items, isDisabled); st != control.CheckUnchecked {
+		t.Fatalf("initial GroupCheckState = %v, want CheckUnchecked", st)
+	}
+
+	tv.Click(tv.MustFindByTestID(t, "cb-a"))
+	tv.StepFrame(16 * time.Millisecond)
+	if !sel.IsSelected(issue{ID: "a"}) {
+		t.Fatal("expected item a selected by ItemKey")
+	}
+	if len(lastChanged) != 1 || lastChanged[0].ID != "a" {
+		t.Fatalf("OnChange = %v, want [a]", lastChanged)
+	}
+	if st := control.GroupCheckState(sel, items, isDisabled); st != control.CheckMixed {
+		t.Fatalf("after selecting a, GroupCheckState = %v, want CheckMixed", st)
+	}
+
+	tv.Click(tv.MustFindByTestID(t, "cb-b"))
+	tv.StepFrame(16 * time.Millisecond)
+	if st := control.GroupCheckState(sel, items, isDisabled); st != control.CheckChecked {
+		t.Fatalf("after selecting all enabled items, GroupCheckState = %v, want CheckChecked", st)
+	}
+	if !checkedMap["a"] || !checkedMap["b"] || checkedMap["c"] {
+		t.Fatalf("checkedMap = %v, want a=true b=true c=false", checkedMap)
 	}
 }
 

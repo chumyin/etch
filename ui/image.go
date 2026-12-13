@@ -109,7 +109,7 @@ func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	if c != nil {
 		v = c.v
 	}
-	srcW, srcH := mediaIntrinsicSize(v, false, img.ID, 0, o.Width, o.Height)
+	srcW, srcH := mediaIntrinsicSize(v, false, igpu.ImageID(img), 0, o.Width, o.Height)
 	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{img: img, fit: o.Fit, tint: o.Tint, srcW: srcW, srcH: srcH})
 }
 
@@ -122,17 +122,18 @@ func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle {
 	if c != nil {
 		v = c.v
 	}
-	srcW, srcH := mediaIntrinsicSize(v, true, 0, tex.ID, o.Width, o.Height)
+	srcW, srcH := mediaIntrinsicSize(v, true, 0, igpu.TextureID(tex), o.Width, o.Height)
 	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{tex: tex, fit: o.Fit, tint: o.Tint, srcW: srcW, srcH: srcH, filterNearest: o.FilterNearest, isTex: true})
 }
 
 func (v *View) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
-	if im == nil || rect.W <= 0 || rect.H <= 0 || (im.isTex && !im.tex.Valid()) || (!im.isTex && im.img.ID == 0) {
+	if im == nil || rect.W <= 0 || rect.H <= 0 || (im.isTex && !im.tex.Valid()) || (!im.isTex && !im.img.Valid()) {
 		return
 	}
-	itemID, flags, tint := im.img.ID, scene.ItemFlags(0), [4]float32{1, 1, 1, 1}
+	imgID, texID := igpu.ImageID(im.img), igpu.TextureID(im.tex)
+	itemID, flags, tint := imgID, scene.ItemFlags(0), [4]float32{1, 1, 1, 1}
 	if im.isTex {
-		itemID, flags = im.tex.ID, scene.FlagExternalTex
+		itemID, flags = texID, scene.FlagExternalTex
 	}
 	if im.filterNearest {
 		flags |= scene.FlagFilterNearest
@@ -142,7 +143,7 @@ func (v *View) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
 	}
 	srcW, srcH := im.srcW, im.srcH
 	if srcW <= 0 || srcH <= 0 {
-		srcW, srcH = mediaIntrinsicSize(v, im.isTex, im.img.ID, im.tex.ID, float32(srcW), float32(srcH))
+		srcW, srcH = mediaIntrinsicSize(v, im.isTex, imgID, texID, float32(srcW), float32(srcH))
 	}
 	dst, uv := computeImageFitRects(rect, srcW, srcH, im.fit)
 	v.enc.EmitItem(scene.KindImage, scene.ParamID(itemID), 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags),
@@ -203,7 +204,7 @@ func (s *asyncImageSlot) Dispose() {
 	c, i := s.cache, s.img
 	s.img = gpu.ImageHandle{}
 	s.mu.Unlock()
-	if c != nil && i.ID != 0 {
+	if c != nil && i.Valid() {
 		c.UnpinAndRemove(i)
 	}
 }
@@ -242,7 +243,7 @@ func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, err
 					old := slot.img
 					slot.img = imgH
 					slot.mu.Unlock()
-					if old.ID != 0 && old != imgH {
+					if old.Valid() && old != imgH {
 						slot.cache.UnpinAndRemove(old)
 					}
 					res.img = imgH

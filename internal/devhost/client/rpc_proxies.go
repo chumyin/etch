@@ -229,7 +229,9 @@ type remoteShell struct{ b *Backend }
 
 func (s remoteShell) OpenExternal(u string) error    { return s.b.rpcErr("shell.open_external", proto.HostRPCReq{Text: u}) }
 func (s remoteShell) OpenPath(p string) error        { return s.b.rpcErr("shell.open_path", proto.HostRPCReq{Text: p}) }
-func (s remoteShell) ShowItemInFolder(p string)      { s.b.rpcVoid("shell.show_in_folder", proto.HostRPCReq{Text: p}) }
+func (s remoteShell) ShowItemInFolder(p string) error {
+	return s.b.rpcErr("shell.show_in_folder", proto.HostRPCReq{Text: p})
+}
 func (s remoteShell) TrashItem(p string) error       { return s.b.rpcErr("shell.trash", proto.HostRPCReq{Text: p}) }
 func (s remoteShell) TrashItemResult(p string) (string, error) {
 	rep, err := s.b.callRPC(proto.HostRPCReq{Op: "shell.trash_result", Text: p})

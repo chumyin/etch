@@ -36,8 +36,8 @@ func TestSystemMethodsSafeAfterCloseEngine(t *testing.T) {
 		dl := NewDocLayout(s, Params{Style: Style{Size: 14}, Width: 200}, NewSource("Line 1\nLine 2"))
 
 		// CloseEngine twice (must be idempotent).
-		s.CloseEngine()
-		s.CloseEngine()
+		s.closeEngine()
+		s.closeEngine()
 
 		// All raster, join, layout, metrics, font, and batch methods must return safe zero values without panicking.
 		if got := s.Baseline(10.5); got != 0 {
@@ -156,18 +156,18 @@ func TestSystemMethodsSafeAfterCloseEngine(t *testing.T) {
 		s.SetUIFamily("TestFamily")
 		s.SetFontRendering(AntialiasGray, HintingSlight, SubpixelRGB)
 		s.SetLayoutTTL(10)
-		s.Reuse()
+		s.reuse()
 		s.Forget()
-		s.BeginFrame()
-		s.EndFrame()
+		s.beginFrame()
+		s.endFrame()
 		s.ReleaseShaping()
 		s.TrimMemory()
 		_ = s.Generation()
 		_ = s.LayoutsMade()
-		_ = s.RepackEpoch()
-		_ = s.TransientUses()
-		_ = s.Full()
-		s.MakeRoom()
+		_ = s.repackEpoch()
+		_ = s.transientUses()
+		_ = s.full()
+		s.makeRoom()
 
 		// DocLayout backed by a closed System must also not panic.
 		dl.EnsureWindow(0, 200)
@@ -194,7 +194,7 @@ func TestSystemConcurrentCloseEngineRace(t *testing.T) {
 		p := Params{Text: fmt.Sprintf("Race check %d", iter), Style: Style{Size: 14}}
 		lay := s.Layout(p)
 		if lay == nil || len(lay.Lines) == 0 || len(lay.Lines[0].Glyphs) == 0 {
-			s.CloseEngine()
+			s.closeEngine()
 			t.Fatal("expected initial layout")
 		}
 		g := lay.Lines[0].Glyphs[0]
@@ -230,7 +230,16 @@ func TestSystemConcurrentCloseEngineRace(t *testing.T) {
 		}
 
 		close(start)
-		s.CloseEngine()
+		s.closeEngine()
 		wg.Wait()
+	}
+}
+
+func TestSharedCloseIsSafeNoOp(t *testing.T) {
+	s := Shared()
+	s.Close()
+	lay := s.Layout(Params{Text: "Shared stays alive", Style: Style{Size: 14}, Width: 200})
+	if lay == nil || len(lay.Lines) == 0 || len(lay.Lines[0].Glyphs) == 0 {
+		t.Fatal("Shared().Close() corrupted the shared text system")
 	}
 }

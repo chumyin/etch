@@ -84,7 +84,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	}, ui.ViewOptions{}).(*ui.View)
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
-	_, _ = appView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = uibridge.StepFrame(appView, 16*time.Millisecond, 16*time.Millisecond)
 
 	var heroID uint64
 	waitUntil(t, 2*time.Second, func() bool {
@@ -232,8 +232,8 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 		if tab == devtools.TabPerf {
 			for _, sub := range []string{"timeline", "scrubber", "jank", "xray", "pixel", "tasks", "atlas"} {
 				st.PerfSubView.Set(sub)
-				wbView.RebuildFrame()
-				_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+				uibridge.RebuildFrame(wbView)
+				_, _ = uibridge.StepFrame(wbView, 16*time.Millisecond, 16*time.Millisecond)
 				if rep := uibridge.AuditLayout(wbView); len(rep.Issues) > 0 {
 					t.Fatalf("Perf/%s AuditLayout issues: %+v", sub, rep.Issues)
 				}
@@ -243,16 +243,16 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 		if tab == devtools.TabElements {
 			for _, lens := range []devtools.TreeLens{devtools.LensL2, devtools.LensL1, devtools.LensL0} {
 				st.ActiveLens.Set(lens)
-				wbView.RebuildFrame()
-				_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+				uibridge.RebuildFrame(wbView)
+				_, _ = uibridge.StepFrame(wbView, 16*time.Millisecond, 16*time.Millisecond)
 				if rep := uibridge.AuditLayout(wbView); len(rep.Issues) > 0 {
 					t.Fatalf("Elements/lens=%v AuditLayout issues: %+v", lens, rep.Issues)
 				}
 			}
 			continue
 		}
-		wbView.RebuildFrame()
-		_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+		uibridge.RebuildFrame(wbView)
+		_, _ = uibridge.StepFrame(wbView, 16*time.Millisecond, 16*time.Millisecond)
 		if rep := uibridge.AuditLayout(wbView); len(rep.Issues) > 0 {
 			t.Fatalf("Tab=%v AuditLayout issues: %+v", tab, rep.Issues)
 		}
@@ -502,7 +502,7 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 	}, ui.ViewOptions{}).(*ui.View)
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 	var cardID, drawID uint64
@@ -527,7 +527,7 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 	cardColor.Set(ui.Hex(0x445566))
 	drawTick.Store(1)
 	drawRef.RequestDraw()
-	if _, err := v.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)
 	}
 	waitUntil(t, 2*time.Second, func() bool {

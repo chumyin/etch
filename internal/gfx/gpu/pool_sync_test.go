@@ -130,7 +130,7 @@ func TestI420ExternalTextureDescValidationCloneAndSnapshot(t *testing.T) {
 	cloned := reg.CloneCPU()
 	defer cloned.Close()
 	desc.CPUChromaV[0] = 0x00
-	e, ok := cloned.Get(h.ID)
+	e, ok := cloned.Get(TextureID(h))
 	if !ok || len(e.Desc.CPUChromaV) != 12 || e.Desc.CPUChromaV[0] != 0xAB {
 		t.Fatalf("CloneCPU did not deep-copy CPUChromaV: ok=%v len=%d v0=%#x", ok, len(e.Desc.CPUChromaV), e.Desc.CPUChromaV[0])
 	}

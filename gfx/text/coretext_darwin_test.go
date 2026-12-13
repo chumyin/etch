@@ -296,12 +296,12 @@ func TestCoreTextTypesettersGo(t *testing.T) {
 		t.Fatalf("%d typesetters kept, want that of the text that wraps", len(e.typesetters))
 	}
 	for range keptTypesetterFrames {
-		s.EndFrame()
+		s.endFrame()
 	}
 	if len(e.typesetters) != 1 {
 		t.Fatalf("gone after %d frames, which another window's may be", keptTypesetterFrames)
 	}
-	s.EndFrame()
+	s.endFrame()
 	if len(e.typesetters) != 0 {
 		t.Fatalf("%d typesetters kept after their text stopped wrapping", len(e.typesetters))
 	}

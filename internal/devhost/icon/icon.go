@@ -347,7 +347,7 @@ func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
 	}
 
 	return handle.Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-		if img.ID == 0 || bounds.W <= 0 || bounds.H <= 0 {
+		if !img.Valid() || bounds.W <= 0 || bounds.H <= 0 {
 			return
 		}
 		cv.DrawImage(bounds, img, uv, tintColor, o.Radius)

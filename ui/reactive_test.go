@@ -48,7 +48,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if seenTheme != "dark" || !focusedRef.IsFocused() {
 		t.Fatalf("theme=%q focused=%v", seenTheme, focusedRef.IsFocused())
 	}
@@ -57,7 +57,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 	rows.Update(func(s *[]tableRow) {
 		slices.SortFunc(*s, func(a, b tableRow) int { return a.val - b.val })
 	})
-	v.RebuildFrame()
+	v.rebuildFrame()
 
 	snap := v.Dev().TreeSnapshot()
 	var texts []string
@@ -70,7 +70,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		t.Fatalf("3k sort parity failed: len=%d first=%q last=%q", len(texts), texts[0], texts[len(texts)-1])
 	}
 
-	// FLIP + ExportLayer + MaskLayer + LayerEffect emit clean RDG Scene ops.
+	// FLIP + exportLayer + LayerEffect emit clean RDG Scene ops.
 	flipKey := NewState(false)
 	surf2 := rt.NewSurface(nil, 400, 300, 1)
 	v2 := newView(surf2, func(c *Ctx) {
@@ -78,13 +78,13 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		if flipKey.Get(c) {
 			x = 200
 		}
-		Box(c).Pos(x, 10).Size(Px(80), Px(40)).LayoutTransition(LayoutTransitionOpts{Key: 42}).ExportLayer(7, false).MaskLayer(MaskAlpha).Filters(FilterBlur(4), FilterSaturate(1)).BackdropBlur(6).Bg(Hex(0x3B82F6))
+		Box(c).Pos(x, 10).Size(Px(80), Px(40)).LayoutTransition(LayoutTransitionOpts{Key: 42}).exportLayer(7, false).Filters(FilterBlur(4), FilterSaturate(1)).BackdropBlur(6).Bg(Hex(0x3B82F6))
 	}, ViewOptions{DisableTasks: true})
-	v2.RebuildFrame()
-	_, _ = v2.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v2.rebuildFrame()
+	_, _ = v2.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	flipKey.Set(true)
-	v2.RebuildFrame()
-	_, _ = v2.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	v2.rebuildFrame()
+	_, _ = v2.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	ws := surf2.WorkScene()
 	if len(ws.LayerOps) == 0 || len(ws.Items) == 0 {
 		t.Fatalf("expected emitted LayerOps & Items, got LayerOps=%d Items=%d", len(ws.LayerOps), len(ws.Items))

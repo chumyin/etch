@@ -31,6 +31,14 @@ var (
 	NewSystemWithPool      func(maxMaskPages, maxPageSize int) any
 	NewNonConcurrentSystem func() any
 	BeginPoolFrame         func(sys any)
-	EndPoolFrame        func(sys any)
-	ResetUnpinnedMask   func(sys any)
+	EndPoolFrame           func(sys any)
+	ResetUnpinnedMask      func(sys any)
+	BeginFrame             func(sys any)
+	EndFrame               func(sys any)
+	Full                   func(sys any) bool
+	MakeRoom               func(sys any)
+	TransientUses          func(sys any) uint64
+	RepackEpoch            func(sys any) uint64
+	CloseEngine            func(sys any)
+	Reuse                  func(sys any)
 )

@@ -45,9 +45,18 @@ type TreeState[T any] struct {
 }
 
 // NewTreeState constructs a reactive TreeState with the given selection mode
-// and optional initially expanded items.
+// and optional initially expanded items. T is keyed by value; for
+// non-comparable T use NewKeyedTreeState or call SetItemKey before the first
+// expansion or selection.
 func NewTreeState[T any](mode focus.SelectionMode, initialExpanded ...T) *TreeState[T] {
-	s := &TreeState[T]{}
+	return NewKeyedTreeState(mode, nil, initialExpanded...)
+}
+
+// NewKeyedTreeState constructs a reactive TreeState whose items are identified
+// by key(item) instead of by value, seeded with optional initially expanded
+// items. A nil key keys comparable T by value.
+func NewKeyedTreeState[T any](mode focus.SelectionMode, key func(T) string, initialExpanded ...T) *TreeState[T] {
+	s := &TreeState[T]{keyFn: key}
 	s.init(mode)
 	for _, item := range initialExpanded {
 		s.expanded[s.mapKey(item)] = item
@@ -102,7 +111,7 @@ func (s *TreeState[T]) Selection() *focus.SelectionModel[T] {
 
 func (s *TreeState[T]) checkKeyable() {
 	if s.keyFn == nil && !s.comparable {
-		panic(fmt.Sprintf("collection.TreeState[%v]: item type is not comparable; set TreeOpts.ItemKey or call SetItemKey", reflect.TypeFor[T]()))
+		panic(fmt.Sprintf("collection.TreeState[%v]: item type is not comparable; use NewKeyedTreeState, set TreeOpts.ItemKey, or call SetItemKey", reflect.TypeFor[T]()))
 	}
 }
 

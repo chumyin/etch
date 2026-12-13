@@ -27,7 +27,7 @@ func TestWaveC2A_MeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if gotW := v.box(childID).Rect[2]; gotW != 200 {
 		t.Fatalf("initial child width = %v, want 200", gotW)
 	}
@@ -39,7 +39,7 @@ func TestWaveC2A_MeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
 		t.Fatalf("expected arrAvailW populated separately from measure cache")
 	}
 	outerW.Set(320)
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if gotW := v.box(childID).Rect[2]; gotW != 320 {
 		t.Fatalf("resized child width = %v, want 320", gotW)
 	}
@@ -96,13 +96,13 @@ func TestWaveC2A_SparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 
 	// Rebuilding rich node 20 times must NOT grow accessRels.controls beyond 1!
 	for i := range 20 {
 		tick.Set(i + 1)
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if got := len(v.accessRels[nodeID].controls); got != 1 {
 		t.Fatalf("accessRels[nodeID].controls grew to %d after rebuilds, want 1", got)
@@ -111,7 +111,7 @@ func TestWaveC2A_SparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T
 	// Changing border color only (same Width, same Rect) must mark emit dirty cleanly.
 	borderRed.Set(false)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if v.borders[nodeID].Color != RGBA(0, 0, 1, 1) {
 		t.Fatalf("expected border color updated to blue")
 	}
@@ -123,19 +123,19 @@ func TestWaveC2A_SparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T
 	}
 	swapMix.Set(true)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	chAfter, _, _, okA := v.resolveColorChannel(v.colorBinds[nodeID].bg, &v.ctx)
 	if !okA || chAfter == chBefore {
 		t.Fatalf("expected updated colorBind channel after Mix swap: before=%v after=%v", chBefore, chAfter)
 	}
 	mixB.Set(1)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 
 	// Dropping sparse facets on node reuse must sweep all stale sparse entries + fire Anchor OnUnmount.
 	rich.Set(false)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if _, ok := v.shadows[nodeID]; ok {
 		t.Fatal("stale shadow not swept on reuse")
 	}
@@ -215,7 +215,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	var wantH float32
 	for _, r := range rows {
 		wantH += r.h
@@ -234,9 +234,9 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	// Update parent closure variable WITHOUT dirtying item 1's state yet; item 1 stays clean on parent rebuild,
 	// THEN itemTick triggers ONLY item 1 -> must observe updated `prefix="new"`, NOT stale `forRun="old"`.
 	prefix.Set("new")
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	itemTick.Set(1)
-	_, _ = v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	if renderedText != "new-1" {
 		t.Fatalf("stale forRun closure captured %q, want %q", renderedText, "new-1")
 	}
@@ -259,7 +259,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer vU.Detach()
-	_, _ = vU.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = vU.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if stats := vU.Dev().arenaStats(); stats.LiveNodes >= 250 {
 		t.Fatalf("expected ForUniform to defer offscreen items (<250 live nodes for 100 rows), got %d", stats.LiveNodes)
 	}
@@ -282,10 +282,10 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		Viewport(c, vpScroll, vpSrc, ViewportOpts{Overscan: 40})
 	}, ViewOptions{DisableTasks: true})
 	defer vVP.Detach()
-	_, _ = vVP.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = vVP.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	row5Before := itemBuilds[5].Load()
 	vpScroll.ScrollTo(0, 280) // shifts window past overscan while keeping row 5 in window
-	_, _ = vVP.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = vVP.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if itemBuilds[5].Load() != row5Before {
 		t.Fatalf("overlapping Viewport item 5 rebuilt on scroll: %d -> %d", row5Before, itemBuilds[5].Load())
 	}
@@ -328,7 +328,7 @@ func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if h0 := v.box(alignedChildID).Rect[3]; h0 < 28 {
 		t.Fatalf("expected prefix fixed child 0 stretched to tall baseline text (>=28px), got %v", h0)
 	}
@@ -342,7 +342,7 @@ func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	// Scroll down 100px -> header at layout Y=50 should clamp via L1 transform (without mutating layout Rect[1]=50!).
 	sc.ScrollTo(0, 100)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if v.box(headerID).Rect[1] != 50 {
 		t.Fatalf("sticky mutated layout Rect[1] = %v, want untouched 50", v.box(headerID).Rect[1])
 	}
@@ -366,7 +366,7 @@ func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	// Verify scroll back up to 0 returns sticky transform TX/TY cleanly to (0, 0).
 	sc.ScrollTo(0, 0)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if v.box(headerID).Rect[1] != 50 {
 		t.Fatalf("after scroll back to 0 Rect[1] = %v, want 50", v.box(headerID).Rect[1])
 	}
@@ -374,7 +374,7 @@ func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	// Verify Sticky transform binding directly updated world Y in WorkScene.Transforms across scrollY=100 vs 0:
 	sc.ScrollTo(0, 100)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	ws := v.surf.WorkScene()
 	var stickyTY float32
 	foundStickyXF := false
@@ -410,7 +410,7 @@ func TestWaveC2A_RelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	scopeNodeID := v.hdr(colID).FirstChild
 	if gotW := v.box(scopeNodeID).Rect[2]; gotW != 240 {
 		t.Fatalf("initial AlignStretch scope width = %v, want 240", gotW)
@@ -418,14 +418,14 @@ func TestWaveC2A_RelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
 
 	// Changing inner text within boundary must preserve stretched 240px width!
 	innerText.Set("longer line")
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if gotW := v.box(scopeNodeID).Rect[2]; gotW != 240 {
 		t.Fatalf("post-relayout AlignStretch scope width = %v, want 240", gotW)
 	}
 
 	// TextScale change must propagate and dirty text nodes cleanly.
 	v.surf.SetEnv(input.Env{Preferences: input.Preferences{TextScale: 1.5}}, input.EnvPreferences)
-	_, _ = v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	if v.textScale() != 1.5 {
 		t.Fatalf("expected textScale 1.5, got %v", v.textScale())
 	}

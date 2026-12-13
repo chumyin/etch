@@ -64,7 +64,7 @@ func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 		}
 	})
 	defer v.Detach()
-	v.RebuildFrame()
+	v.rebuildFrame()
 
 	v.Focus(trigKey)
 	// Rebuild while traps are open; focus inside inner trap.
@@ -83,7 +83,7 @@ func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	// syncTrapStack shrank v.trapStack -> OOB panic on next loop iteration!
 	showInner.Set(false)
 	showOuter.Set(false)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	v.reconcileFocusState()
 
 	gotKey, ok := v.FocusedKey()
@@ -116,12 +116,12 @@ func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 		}
 	})
 	defer v2.Detach()
-	v2.RebuildFrame()
+	v2.rebuildFrame()
 	v2.setFocusedNode(origID, FocusOpts{}, true)
 
 	// Open trap2: records origID + origGen (with no restoreKey to test ID/gen check directly).
 	showTrap2.Set(true)
-	v2.RebuildFrame()
+	v2.rebuildFrame()
 	v2.reconcileFocusState()
 	if len(v2.trapStack) != 1 {
 		t.Fatalf("expected 1 trap on stack, got %d", len(v2.trapStack))
@@ -131,7 +131,7 @@ func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	// Replace orig node so its NodeID slot is recycled with a new Gen, then close trap2.
 	showRecycled.Set(true)
 	showTrap2.Set(false)
-	v2.RebuildFrame()
+	v2.rebuildFrame()
 	v2.reconcileFocusState()
 	if recycledID == origID && v2.hdr(recycledID).Gen != origGen && v2.focusedNode == recycledID {
 		t.Fatalf("recycled node %d (gen %d != %d) hijacked restored focus", recycledID, v2.hdr(recycledID).Gen, origGen)
@@ -213,21 +213,21 @@ func TestWave1UseInitReallocatesScopesAndUses(t *testing.T) {
 		})
 	})
 	defer v.Detach()
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if initCalls != 1 || lastGot == nil || lastGot.id != 777 {
 		t.Fatalf("initial Use failed: initCalls=%d got=%v", initCalls, lastGot)
 	}
 
 	// Rebuild must find the stored slot (init must NOT run again).
 	tick.Set(1)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if initCalls != 1 {
 		t.Fatalf("Use slot was lost after reallocation: initCalls=%d, want 1", initCalls)
 	}
 
 	// Unmount must dispose the stored value.
 	show.Set(false)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if disposed != 1 {
 		t.Fatalf("Use disposer was lost after reallocation: disposed=%d, want 1", disposed)
 	}
@@ -272,7 +272,7 @@ func TestWave1SameNodeStopPropagation(t *testing.T) {
 		})
 	})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	v.Focus(targetKey)
 
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
@@ -301,15 +301,15 @@ func TestWave1AfterKeyedRearmsSameDelay(t *testing.T) {
 		})
 	})
 	defer v.Detach()
-	v.StepFrame(0, 0)
-	v.StepFrame(60*time.Millisecond, 60*time.Millisecond)
+	v.stepFrame(0, 0)
+	v.stepFrame(60*time.Millisecond, 60*time.Millisecond)
 	if fired != 1 {
 		t.Fatalf("first fire = %d, want 1", fired)
 	}
 	// Same delay, bumped epoch -> must re-arm and fire again!
 	epoch.Set(2)
-	v.StepFrame(10*time.Millisecond, 70*time.Millisecond)
-	v.StepFrame(60*time.Millisecond, 130*time.Millisecond)
+	v.stepFrame(10*time.Millisecond, 70*time.Millisecond)
+	v.stepFrame(60*time.Millisecond, 130*time.Millisecond)
 	if fired != 2 {
 		t.Fatalf("second fire after key bump = %d, want 2", fired)
 	}
@@ -325,11 +325,11 @@ func TestWave1ScrollBothDiagonalAppliesBothAxes(t *testing.T) {
 		})
 	})
 	defer v.Detach()
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// 1. Direct ScrollState.ApplyScroll with both dx and dy.
 	st.ApplyScroll(20, 30, input.ScrollPhaseChanged, true)
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	x1, y1 := st.Offset()
 	if x1 <= 0 || y1 <= 0 {
 		t.Fatalf("ApplyScroll diagonal dropped axis: offset=(%v, %v), want both > 0", x1, y1)
@@ -346,7 +346,7 @@ func TestWave1ScrollBothDiagonalAppliesBothAxes(t *testing.T) {
 		ScrollPhase: input.ScrollPhaseChanged,
 		Timestamp:   48 * time.Millisecond,
 	})
-	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	x2, y2 := st.Offset()
 	if x2 <= x1 || y2 <= y1 {
 		t.Fatalf("PointerScroll diagonal dropped axis: before=(%v,%v) after=(%v,%v)", x1, y1, x2, y2)
@@ -367,13 +367,13 @@ func TestWave1StaleHandleGenGuard(t *testing.T) {
 		}
 	})
 	defer v.Detach()
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if !staleH.Valid() {
 		t.Fatal("expected initial handle Valid")
 	}
 
 	phase.Set(1)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if staleH.Valid() {
 		t.Fatal("expected unmounted/recycled handle Valid() == false")
 	}
@@ -392,8 +392,14 @@ func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 	if p[0] != 1.25 || p[1] != -0.15 || p[2] != 0.5 || p[3] != 1.0 {
 		t.Fatalf("PremulRGBA clamped wide-gamut RGB or failed to clamp A: %v", p)
 	}
-	if !DisplayP3(0, 0, 0, 0).IsZero() || !Oklch(0, 0, 0, 0).IsZero() || !Transparent().IsZero() {
-		t.Fatal("expected zero-alpha DisplayP3/Oklch/Transparent to report IsZero()==true")
+	if !(Color{}).IsZero() {
+		t.Fatal("expected unset Color{} to report IsZero()==true")
+	}
+	if DisplayP3(0, 0, 0, 0).IsZero() || Oklch(0, 0, 0, 0).IsZero() || Transparent().IsZero() || RGBA(0, 0, 0, 0).IsZero() {
+		t.Fatal("expected explicit zero-alpha DisplayP3/Oklch/Transparent/RGBA to report IsZero()==false")
+	}
+	if RGBA(0, 0, 0, 0) != Transparent() || HexA(0x00000000) != Transparent() || Hex(0xFF0000).WithAlpha(0) != Transparent() || Hex(0xFF0000).ScaleAlpha(0) != Transparent() {
+		t.Fatal("expected zero-alpha sRGB constructors to equal Transparent()")
 	}
 
 	colSt := NewState(Transparent())
@@ -426,7 +432,7 @@ func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 		})
 	})
 	defer v.Detach()
-	v.RebuildFrame()
+	v.rebuildFrame()
 
 	if reactiveTransparentIsZero {
 		t.Fatal("reactive transparent StateColor must not report IsZero()==true")
@@ -437,7 +443,7 @@ func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 
 	// Rebuild scope A -> stale handles from build 0 must be rejected even when slot 1 exists in build 1!
 	tickA.Set(1)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if _, ok := v.ctx.colorExprAt(staleCol.exprHandle()); ok {
 		t.Fatal("stale Color handle from previous scope build was accepted")
 	}

@@ -47,8 +47,8 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	v := newHeadlessView(sr, 320, 200, 1, rootFn, ViewOptions{})
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
-	v.RebuildFrame()
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	v.rebuildFrame()
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 
@@ -230,7 +230,7 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 		})
 	}, ViewOptions{})
 	defer vCtl.Detach()
-	if _, err := vCtl.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := vCtl.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 
@@ -252,7 +252,7 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 10; i++ {
-		if _, err := vCtl.StepFrame(16*time.Millisecond, time.Duration(i+1)*16*time.Millisecond); err != nil {
+		if _, err := vCtl.stepFrame(16*time.Millisecond, time.Duration(i+1)*16*time.Millisecond); err != nil {
 			t.Fatalf("StepFrame: %v", err)
 		}
 		time.Sleep(time.Millisecond)
@@ -308,8 +308,8 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 	v := newHeadlessView(sr, 800, 600, 1, rootFn, ViewOptions{})
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
-	v.RebuildFrame()
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	v.rebuildFrame()
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 
@@ -357,7 +357,7 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 		ScrollPhase: input.ScrollPhaseChanged,
 		Timestamp:   32 * time.Millisecond,
 	})
-	if _, err := v.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame after scroll: %v", err)
 	}
 	item1After := findNode("scroll-item-1")

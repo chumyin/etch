@@ -57,7 +57,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 800, 600, 1)
 	vLazy := newView(surfLazy, makeApp(lazyRows, lazyScroll), ViewOptions{DisableTasks: true})
-	vLazy.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	stats0 := vLazy.Dev().arenaStats()
 	if stats0.LiveNodes >= 4500 {
@@ -76,8 +76,8 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	surfEager := rt.NewSurface(rEager, 800, 600, 1)
 	vEager := newView(surfEager, makeApp(eagerRows, eagerScroll), ViewOptions{DisableTasks: true})
 	vEager.Dev().SetDiagnostics(true)
-	vEager.RebuildFrame()
-	vEager.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vEager.rebuildFrame()
+	vEager.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	eagerStats := vEager.Dev().arenaStats()
 	if eagerStats.LiveNodes <= 20000 {
 		t.Fatalf("expected eager reference LiveNodes > 20000, got %d", eagerStats.LiveNodes)
@@ -86,12 +86,12 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	checkParity := func(label string, sy float32) {
 		t.Helper()
 		lazyScroll.ScrollTo(0, sy)
-		vLazy.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-		vLazy.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+		vLazy.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 		eagerScroll.ScrollTo(0, sy)
-		vEager.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-		vEager.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+		vEager.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+		vEager.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 		if !bytes.Equal(rLazy.Pixels(), rEager.Pixels()) {
 			t.Fatalf("%s (sy=%.0f): pixel mismatch between lazy For and eager reference", label, sy)
@@ -106,8 +106,8 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	filtered := slices.Clone(allRows[:1200])
 	lazyRows.Set(filtered)
 	eagerRows.Set(slices.Clone(filtered))
-	vLazy.StepFrame(8*time.Millisecond, 32*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 32*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 	_, chFiltered := lazyScroll.ContentSize()
 	if chFiltered != float32(1200*52) {
 		t.Fatalf("filtered ContentH = %.1f, want %.1f", chFiltered, float32(1200*52))
@@ -120,8 +120,8 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	slices.Reverse(rev)
 	lazyRows.Set(rev)
 	eagerRows.Set(slices.Clone(rev))
-	vLazy.StepFrame(8*time.Millisecond, 40*time.Millisecond)
-	vEager.StepFrame(8*time.Millisecond, 40*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 40*time.Millisecond)
+	vEager.stepFrame(8*time.Millisecond, 40*time.Millisecond)
 	checkParity("reverse-sorted-mid", 78000)
 
 	if statsAfter := vLazy.Dev().arenaStats(); statsAfter.LiveNodes >= 10000 {
@@ -130,7 +130,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 
 	// Toggling AccessibilityOn must preserve bounded lazy For realization while exposing visible AX nodes.
 	surfLazy.SetEnv(input.Env{AccessibilityOn: true}, input.EnvAccessibility)
-	vLazy.StepFrame(8*time.Millisecond, 48*time.Millisecond)
+	vLazy.stepFrame(8*time.Millisecond, 48*time.Millisecond)
 	if statsAcc := vLazy.Dev().arenaStats(); statsAcc.LiveNodes >= 10000 {
 		t.Fatalf("expected AccessibilityOn to keep lazy LiveNodes < 10000, got %d", statsAcc.LiveNodes)
 	}

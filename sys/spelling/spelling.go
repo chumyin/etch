@@ -1,5 +1,12 @@
 // Package spelling exposes the operating system's spellchecker, grammar
 // checker, user dictionary, and inline text prediction engine.
+//
+// Platform support: native spelling is currently implemented on macOS only
+// (NSSpellChecker). On Windows and Linux, Available reports false and all
+// functions are safe no-ops returning zero/empty values (Check and Guesses
+// return nil, Correction returns "", HasLearnedWord, CorrectsAutomatically,
+// and PredictsInline return false, LearnWord and UnlearnWord do nothing, and
+// Predict invokes cb("")).
 package spelling
 
 import (
@@ -52,7 +59,8 @@ func runOnMainValue[T any](call string, fn func() T) T {
 	return fn()
 }
 
-// Available reports whether the active OS backend supports native spelling.
+// Available reports whether the active OS backend supports native spelling
+// (currently true on macOS and false on Windows and Linux).
 // It is safe to call before App.Run and from any goroutine.
 func Available() bool { return provider() != nil }
 

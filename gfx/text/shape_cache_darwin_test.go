@@ -10,10 +10,10 @@ import (
 func TestShapeCacheMultiScriptParityAndReflow(t *testing.T) {
 	t.Parallel()
 	s := New()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 
 	refSys := New()
-	defer refSys.CloseEngine()
+	defer refSys.closeEngine()
 	style := Style{Size: 14}
 	_ = refSys.Layout(Params{Text: "warmup", Style: style})
 	if ct, ok := refSys.eng.(*coreText); ok {
@@ -81,7 +81,7 @@ func TestShapeCacheMultiScriptParityAndReflow(t *testing.T) {
 
 func TestShapeCacheZeroAllocSteadyReflow(t *testing.T) {
 	s := New()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 
 	style := Style{Size: 14}
 	_ = s.Layout(Params{Text: "warmup", Style: style})

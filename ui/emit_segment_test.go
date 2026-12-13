@@ -82,7 +82,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 
 	surf := rt.NewSurface(nil, 800, 600, 1)
 	v := newView(surf, buildApp, ViewOptions{DisableTasks: true})
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	assertEquiv := func(step string, expectInPlace bool) {
 		t.Helper()
@@ -95,7 +95,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 		}
 		surfRef := rt.NewSurface(nil, 800, 600, 1)
 		vRef := newView(surfRef, buildApp, ViewOptions{DisableTasks: true})
-		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		wsRef := surfRef.WorkScene()
 
 		liveItems := 0
@@ -117,20 +117,20 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 
 	// Same-length cell text update stays strictly in-place via O(dirty) leaf fast path.
 	cellText.Set("Order #9999")
-	v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	assertEquiv("cell_in_place", true)
 
 	selected.Set(4)
-	v.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	assertEquiv("select_row_4", true)
 
 	// Toggle Portal & Collapse -> ordered walk + delete/insert stays equivalent.
 	showMenu.Set(true)
-	v.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 	assertEquiv("menu_open", false)
 
 	showHidden.Set(false)
-	v.StepFrame(8*time.Millisecond, 40*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 40*time.Millisecond)
 	assertEquiv("collapse_row_5", false)
 
 	// 4-paragraph DocLayout band edit test (< 20% viewport damage).
@@ -148,13 +148,13 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 	}
 	docSurf := rt.NewSurface(&software.Renderer{}, 800, 600, 1)
 	docView := newView(docSurf, docApp, ViewOptions{DisableTasks: true})
-	docView.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	docView.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Mutate 1 character in paragraph 10 -> stays in band 2, small damage.
 	pStart, _ := src.ParagraphByteRange(10)
 	src.Edit(pStart+15, 3, "ABC")
 	docTick.Set(1)
-	docView.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	docView.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	drs := docSurf.WorkScene().DirtyRects
 	if len(drs) == 0 {
@@ -196,11 +196,11 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	r1 := &software.Renderer{}
 	surf1 := rt.NewSurface(r1, 800, 600, 1)
 	v1 := newView(surf1, app1, ViewOptions{DisableTasks: true})
-	v1.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v1.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	for step, nextVal := range []string{"$654,321", "$1,234,567,890"} {
 		kpi.Set(nextVal)
-		v1.StepFrame(8*time.Millisecond, time.Duration(step+2)*8*time.Millisecond)
+		v1.stepFrame(8*time.Millisecond, time.Duration(step+2)*8*time.Millisecond)
 		ws := surf1.WorkScene()
 		if ws.FullPoolDirty {
 			t.Fatalf("TextState step %d (%q): expected FullPoolDirty=false, got true", step, nextVal)
@@ -214,7 +214,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 		rRef := &software.Renderer{}
 		surfRef := rt.NewSurface(rRef, 800, 600, 1)
 		vRef := newView(surfRef, app1, ViewOptions{DisableTasks: true})
-		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r1.Pixels(), rRef.Pixels()) {
 			t.Fatalf("TextState step %d (%q): pixel mismatch vs fresh rebuild", step, nextVal)
 		}
@@ -243,18 +243,18 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	r2 := &software.Renderer{}
 	surf2 := rt.NewSurface(r2, 800, 600, 1)
 	v2 := newView(surf2, mkDocApp(scSt), ViewOptions{DisableTasks: true})
-	v2.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v2.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	_, ch := scSt.ContentSize()
 	_, vh := scSt.ViewportSize()
 	scrollTarget := max(ch/2-vh/3, 0)
 	scSt.ScrollTo(0, scrollTarget)
-	v2.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-	v2.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	v2.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v2.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 
 	pMid, _ := src.ParagraphByteRange(100)
 	src.Edit(pMid+12, 0, "汉字ok ")
 	rev.Set(1)
-	v2.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+	v2.stepFrame(8*time.Millisecond, 32*time.Millisecond)
 
 	ws2 := surf2.WorkScene()
 	if ws2.FullPoolDirty {
@@ -282,10 +282,10 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	rDocRef := &software.Renderer{}
 	surfDocRef := rt.NewSurface(rDocRef, 800, 600, 1)
 	vDocRef := newView(surfDocRef, mkDocApp(scRef), ViewOptions{DisableTasks: true})
-	vDocRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	vDocRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scRef.ScrollTo(0, scrollTarget)
-	vDocRef.StepFrame(8*time.Millisecond, 16*time.Millisecond)
-	vDocRef.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	vDocRef.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+	vDocRef.stepFrame(8*time.Millisecond, 24*time.Millisecond)
 	if !bytes.Equal(r2.Pixels(), rDocRef.Pixels()) {
 		t.Fatalf("Scrolled DocLayout mid-doc edit pixel mismatch vs fresh rebuild")
 	}
@@ -307,7 +307,7 @@ func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.AccessibilityOn})
-	v.StepFrame(0, 0)
+	v.stepFrame(0, 0)
 
 	tr := surf.AccessTree()
 	if tr == nil || len(tr.Nodes) == 0 {
@@ -323,7 +323,7 @@ func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 		t.Fatalf("nested transform child access bounds = %+v, want (50, 130)", child)
 	}
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 55, Y: 135})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if !hovered {
 		t.Fatal("expected hover on nested transform child with Interactive Bg and no base Bg")
 	}

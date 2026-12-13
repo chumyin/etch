@@ -33,7 +33,7 @@ func performRole(role MenuRole, win *etch.Window) {
 	case RoleQuit:
 		etch.App.Quit()
 		return
-	case "", RoleNew, RoleOpen, RoleSave, RoleSaveAs, RoleDuplicate, RoleRename, RoleMoveTo, RoleRevert:
+	case "":
 		return
 	}
 	if win == nil {
@@ -61,10 +61,6 @@ func performRole(role MenuRole, win *etch.Window) {
 	case RoleUndo, RoleRedo, RoleCut, RoleCopy, RolePaste, RoleDelete, RoleSelectAll, RolePasteAndMatchStyle:
 		if host.ContentCommand != nil {
 			host.ContentCommand(win, editRoleCommand(role))
-		}
-	case RoleBold, RoleItalic, RoleUnderline, RoleStrikethrough, RoleAlignLeft, RoleAlignCenter, RoleAlignRight:
-		if host.ContentCommand != nil {
-			host.ContentCommand(win, string(role))
 		}
 	}
 }
@@ -140,33 +136,8 @@ func roleDefaults(r MenuRole) (label, accel string) {
 		return tx.MenuZoom(), ""
 	case RoleClose:
 		return tx.MenuCloseWindow(), "CmdOrCtrl+W"
-	case RoleNew:
-		return tx.MenuNew(), "CmdOrCtrl+N"
-	case RoleOpen:
-		return tx.MenuOpen(), "CmdOrCtrl+O"
 	case RoleOpenRecent:
 		return tx.MenuOpenRecent(), ""
-	case RoleSave:
-		return tx.MenuSave(), "CmdOrCtrl+S"
-	case RoleSaveAs:
-		if mac {
-			return tx.MenuSaveAs(), "Alt+Shift+Cmd+S"
-		}
-		return tx.MenuSaveAs(), "Ctrl+Shift+S"
-	case RoleDuplicate:
-		if mac {
-			return tx.MenuDuplicate(), "Shift+Cmd+S"
-		}
-		return tx.MenuDuplicate(), ""
-	case RoleRename:
-		return tx.MenuRename(), ""
-	case RoleMoveTo:
-		return tx.MenuMoveTo(), ""
-	case RoleRevert:
-		if mac {
-			return tx.MenuRevertToSaved(), ""
-		}
-		return tx.MenuRevert(), ""
 	case RoleQuit:
 		if mac {
 			return tx.MenuQuitApp(name), "Cmd+Q"
@@ -203,31 +174,6 @@ func roleDefaults(r MenuRole) (label, accel string) {
 		return tx.MenuEdit(), ""
 	case RoleViewMenu:
 		return tx.MenuView(), ""
-	case RoleFormatMenu:
-		return tx.MenuFormat(), ""
-	case RoleBold:
-		return tx.MenuBold(), "CmdOrCtrl+B"
-	case RoleItalic:
-		return tx.MenuItalic(), "CmdOrCtrl+I"
-	case RoleUnderline:
-		return tx.MenuUnderline(), "CmdOrCtrl+U"
-	case RoleStrikethrough:
-		return tx.MenuStrikethrough(), "Shift+CmdOrCtrl+X"
-	case RoleAlignLeft:
-		if mac {
-			return tx.MenuAlignLeft(), "Cmd+{"
-		}
-		return tx.MenuAlignLeft(), "Ctrl+L"
-	case RoleAlignCenter:
-		if mac {
-			return tx.MenuCenter(), "Cmd+|"
-		}
-		return tx.MenuCenter(), "Ctrl+E"
-	case RoleAlignRight:
-		if mac {
-			return tx.MenuAlignRight(), "Cmd+}"
-		}
-		return tx.MenuAlignRight(), "Ctrl+R"
 	}
 	return string(r), ""
 }
@@ -277,17 +223,6 @@ func roleSubmenu(r MenuRole) []*MenuItem {
 			)
 		}
 		return append(items, &MenuItem{Role: RoleDelete}, Separator(), &MenuItem{Role: RoleSelectAll})
-	case RoleFormatMenu:
-		return []*MenuItem{
-			{Role: RoleBold},
-			{Role: RoleItalic},
-			{Role: RoleUnderline},
-			{Role: RoleStrikethrough},
-			Separator(),
-			{Role: RoleAlignLeft},
-			{Role: RoleAlignCenter},
-			{Role: RoleAlignRight},
-		}
 	case RoleViewMenu:
 		return []*MenuItem{
 			{Role: RoleToggleFullScreen},

@@ -41,7 +41,7 @@ const (
 	BlendPlusLighter
 )
 
-// MaskMode selects how a referenced MaskLayer is sampled when compositing a masked layer pass.
+// MaskMode selects how a mask pass is sampled when compositing a masked layer pass.
 type MaskMode uint8
 
 const (

@@ -149,7 +149,7 @@ type AttachedPanelBackend interface {
 }
 
 // Capability identifies an optional desktop integration feature probed via
-// CapabilityBackend.Capabilities and exposed by sys/shell and sys/clipboard.
+// CapabilityBackend.Capabilities and exposed by sys/shell, sys/clipboard, and sys/menu.
 type Capability uint32
 
 const (
@@ -162,9 +162,12 @@ const (
 	CapTrash
 	CapJumpList
 	CapRecentDocuments
+	CapAppMenu
+	CapWindowMenu
 
 	CapAll = CapClipboardWatch | CapTray | CapGlobalShortcut | CapSecrets |
-		CapLoginItem | CapPreviewItem | CapTrash | CapJumpList | CapRecentDocuments
+		CapLoginItem | CapPreviewItem | CapTrash | CapJumpList | CapRecentDocuments |
+		CapAppMenu | CapWindowMenu
 )
 
 // CapabilityBackend is implemented by OS backends to report which optional
@@ -899,7 +902,7 @@ type Clipboard interface {
 type Shell interface {
 	OpenExternal(url string) error
 	OpenPath(path string) error
-	ShowItemInFolder(path string)
+	ShowItemInFolder(path string) error
 	TrashItem(path string) error
 	// TrashItemResult moves the item at path to the trash and returns the
 	// path where it landed inside the trash directory. Supported on macOS,

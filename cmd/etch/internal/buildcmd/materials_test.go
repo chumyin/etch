@@ -184,9 +184,9 @@ import (
 func main() {
 	v := ui.New(nil)
 	defer v.Detach()
-	handles, ok := materials.RegisterAll(v)
-	if !ok || len(handles) != 3 {
-		fmt.Fprintf(os.Stderr, "RegisterAll ok=%v len=%d\n", ok, len(handles))
+	handles, err := materials.RegisterAll(v)
+	if err != nil || len(handles) != 3 {
+		fmt.Fprintf(os.Stderr, "RegisterAll err=%v len=%d\n", err, len(handles))
 		os.Exit(1)
 	}
 	for _, desc := range materials.AllMaterials() {

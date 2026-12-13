@@ -532,17 +532,20 @@ func fileURI(path string) string {
 
 // ShowItemInFolder reveals path in the user's file manager via
 // org.freedesktop.FileManager1, falling back to opening its parent directory.
-func ShowItemInFolder(bus *Bus, path, activationToken string) {
+func ShowItemInFolder(bus *Bus, path, activationToken string) error {
+	if path == "" {
+		return fmt.Errorf("etch: empty path")
+	}
 	if bus != nil {
 		if conn, err := bus.Session(); err == nil {
 			if conn.Object("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1").Call(
 				"org.freedesktop.FileManager1.ShowItems", 0, []string{fileURI(path)}, activationToken,
 			).Err == nil {
-				return
+				return nil
 			}
 		}
 	}
-	_ = OpenPath(bus, filepath.Dir(path), activationToken)
+	return OpenPath(bus, filepath.Dir(path), activationToken)
 }
 
 // DefaultApp resolves the default desktop application for a URL or local path

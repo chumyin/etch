@@ -414,7 +414,7 @@ func (v *View) promoteVSyncScopes() bool {
 	return true
 }
 
-func (v *View) RebuildFrame() {
+func (v *View) rebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -486,7 +486,7 @@ func (v *View) onAttach() {
 		if v.surf != nil {
 			v.syncUIFont(v.surf.Env().UIFont, false)
 		}
-		v.RebuildFrame()
+		v.rebuildFrame()
 		v.armTimerScheduler()
 	}
 }
@@ -494,8 +494,8 @@ func (v *View) hasPendingFrameWork() bool {
 	return v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasNextFrame.Load() || v.hasPosts.Load() || v.hasAsyncDirtyScopes()
 }
 
-// StepFrame drives one synchronous L2+L1 frame tick on the OS main thread.
-func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
+// stepFrame drives one synchronous L2+L1 frame tick on the OS main thread.
+func (v *View) stepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
@@ -517,7 +517,7 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	v.notifyViewportAndScaleScopes()
 	v.drainPosts()
 	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || len(v.dirtyScopes) > 0 || v.hasAsyncDirtyScopes() {
-		v.RebuildFrame()
+		v.rebuildFrame()
 	}
 	autoScrolled := v.stepDragAutoScroll(dt, true)
 	l2FollowUp := v.hasPendingFrameWork() || autoScrolled
@@ -572,7 +572,7 @@ func (v *View) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		if prev := v.lastFrameNS.Swap(now.Nanoseconds()); prev > 0 {
 			dt = min(max(now-time.Duration(prev), time.Millisecond), 33*time.Millisecond)
 		}
-		if _, err := v.StepFrame(dt, now); ev.Paced && errors.Is(err, igpu.ErrFrameSkipped) {
+		if _, err := v.stepFrame(dt, now); ev.Paced && errors.Is(err, igpu.ErrFrameSkipped) {
 			return input.OutcomeDeferred
 		}
 		return input.OutcomeHandled

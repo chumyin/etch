@@ -91,4 +91,47 @@ func init() {
 			s.pool.Mask.ResetUnpinnedPage()
 		}
 	}
+	textbridge.BeginFrame = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.beginFrame()
+		}
+	}
+	textbridge.EndFrame = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.endFrame()
+		}
+	}
+	textbridge.Full = func(sys any) bool {
+		if s, _ := sys.(*System); s != nil {
+			return s.full()
+		}
+		return false
+	}
+	textbridge.MakeRoom = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.makeRoom()
+		}
+	}
+	textbridge.TransientUses = func(sys any) uint64 {
+		if s, _ := sys.(*System); s != nil {
+			return s.transientUses()
+		}
+		return 0
+	}
+	textbridge.RepackEpoch = func(sys any) uint64 {
+		if s, _ := sys.(*System); s != nil {
+			return s.repackEpoch()
+		}
+		return 0
+	}
+	textbridge.CloseEngine = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.closeEngine()
+		}
+	}
+	textbridge.Reuse = func(sys any) {
+		if s, _ := sys.(*System); s != nil {
+			s.reuse()
+		}
+	}
 }

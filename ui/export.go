@@ -4,9 +4,9 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 )
 
-// ExportLayer marks this subtree as a persistent zero-copy GPU export target
-// readable by downstream samplers or offscreen hosts via ExportPassReader.
-func (h Handle) ExportLayer(id uint16, exportOnly bool) Handle {
+// exportLayer marks this subtree as a persistent zero-copy GPU export target
+// readable by internal offscreen hosts via ExportPassReader.
+func (h Handle) exportLayer(id uint16, exportOnly bool) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || id == 0 {
 		return h
 	}
@@ -16,24 +16,31 @@ func (h Handle) ExportLayer(id uint16, exportOnly bool) Handle {
 	return h
 }
 
-// MaskLayer attaches a hardware alpha/luminance mask pass to this node's layer.
-func (h Handle) MaskLayer(mode MaskMode) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
-		return h
-	}
-	vis := h.c.v.vis(h.id)
-	vis.Mask, vis.Isolate = mode, vis.Isolate || mode != MaskNone
-	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
-	return h
-}
-
 // BackdropBlur samples and blurs content strictly behind this node using coalesced RDG ROI passes.
+// It is a shorthand for uniform backdrop blur and clears any progressive blur direction.
 func (h Handle) BackdropBlur(radius float32) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	h.c.v.vis(h.id).BackdropBlur = max(radius, 0)
-	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	v := h.c.v
+	vis := v.vis(h.id)
+	vis.BackdropBlur = max(radius, 0)
+	if v.hdr(h.id).SparseMask&sparseFilter != 0 {
+		if flt, ok := v.filters[h.id]; ok && len(flt.backdrop) > 0 {
+			n := 0
+			for _, f := range flt.backdrop {
+				if f.Kind != FilterKindProgressiveBlur {
+					flt.backdrop[n] = f
+					n++
+				}
+			}
+			if n != len(flt.backdrop) {
+				flt.backdrop = flt.backdrop[:n]
+				v.filters[h.id] = flt
+			}
+		}
+	}
+	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }
 

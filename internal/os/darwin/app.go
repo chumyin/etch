@@ -760,7 +760,8 @@ func (b *Backend) SupportsAttachedPanel() bool { return true }
 // Capabilities reports desktop features supported on macOS.
 func (b *Backend) Capabilities() driver.Capability {
 	caps := driver.CapClipboardWatch | driver.CapTray | driver.CapGlobalShortcut |
-		driver.CapSecrets | driver.CapTrash | driver.CapRecentDocuments
+		driver.CapSecrets | driver.CapTrash | driver.CapRecentDocuments |
+		driver.CapAppMenu
 	if _, err := bundlePath(); err == nil && mainAppService() != 0 {
 		caps |= driver.CapLoginItem
 	}

@@ -13,8 +13,8 @@ import (
 
 func renderTestViewPass(t *testing.T, v *ui.View, label string) {
 	t.Helper()
-	v.RebuildFrame()
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	uibridge.RebuildFrame(v)
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("%s: StepFrame: %v", label, err)
 	}
 	audit := uibridge.AuditLayout(v)

@@ -114,7 +114,7 @@ var (
 	_ driver.CapabilityBackend = (*Backend)(nil)
 )
 
-const proxiedCapabilities = driver.CapLoginItem | driver.CapPreviewItem | driver.CapTrash | driver.CapRecentDocuments
+const proxiedCapabilities = driver.CapLoginItem | driver.CapPreviewItem | driver.CapTrash | driver.CapRecentDocuments | driver.CapAppMenu | driver.CapWindowMenu
 
 func (b *Backend) Name() string { return "devhost/remote" }
 

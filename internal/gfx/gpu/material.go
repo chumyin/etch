@@ -149,14 +149,15 @@ func (r *MaterialRegistry) Register(desc MaterialDesc) (MaterialHandle, bool) {
 	}
 	r.writeEpoch.Add(1)
 	r.mu.Unlock()
-	return MaterialHandle{ID: id, Gen: 1}, true
+	return MakeMaterialHandle(id, 1), true
 }
 
 // Update swaps the MaterialDesc on slot h, bumping its generation so backends
 // recompile pipelines and retiring any previous generation's OnRelease hook
 // after the 3-frame GPU retire window.
 func (r *MaterialRegistry) Update(h MaterialHandle, desc MaterialDesc) (MaterialHandle, bool) {
-	if r == nil || h.ID == 0 {
+	id, gen := MaterialHandleParts(h)
+	if r == nil || id == 0 {
 		if desc.OnRelease != nil {
 			desc.OnRelease()
 		}
@@ -171,8 +172,8 @@ func (r *MaterialRegistry) Update(h MaterialHandle, desc MaterialDesc) (Material
 		}
 		return MaterialHandle{}, false
 	}
-	sl := r.slots[h.ID]
-	if sl == nil || sl.gen != h.Gen {
+	sl := r.slots[id]
+	if sl == nil || sl.gen != gen {
 		r.mu.Unlock()
 		if desc.OnRelease != nil {
 			desc.OnRelease()
@@ -190,7 +191,7 @@ func (r *MaterialRegistry) Update(h MaterialHandle, desc MaterialDesc) (Material
 		sl.gen = 1
 	}
 	sl.desc = desc
-	out := MaterialHandle{ID: sl.id, Gen: sl.gen}
+	out := MakeMaterialHandle(sl.id, sl.gen)
 	r.writeEpoch.Add(1)
 	r.mu.Unlock()
 	return out, true
@@ -242,12 +243,13 @@ func (r *MaterialRegistry) Delete(id uint16) bool {
 
 // DeleteHandle deletes h only if h is non-zero and matches the slot's current generation.
 func (r *MaterialRegistry) DeleteHandle(h MaterialHandle) bool {
-	if r == nil || h.ID == 0 {
+	id, gen := MaterialHandleParts(h)
+	if r == nil || id == 0 {
 		return false
 	}
 	r.mu.Lock()
-	sl := r.slots[h.ID]
-	if sl == nil || sl.gen != h.Gen {
+	sl := r.slots[id]
+	if sl == nil || sl.gen != gen {
 		r.mu.Unlock()
 		return false
 	}
@@ -257,7 +259,7 @@ func (r *MaterialRegistry) DeleteHandle(h MaterialHandle) bool {
 			retireFrame: r.frame.Load() + inFlightRetireFrames,
 		})
 	}
-	delete(r.slots, h.ID)
+	delete(r.slots, id)
 	r.evictEpoch.Add(1)
 	r.mu.Unlock()
 	return true

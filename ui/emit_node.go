@@ -239,27 +239,21 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	// 2. Optional Layer Isolation / Blend / Mask / Effect / Filters / Backdrop / Export.
 	in := v.nodeInteractIf(id)
-	var fBlur, bdExtraBlur float32
+	var fBlur, bdExtraBlur, bdProgStart float32
+	var bdProgDir [2]float32
 	var fCF, bdCF [4]float32
 	var fHasCF, bdHasCF bool
 	if hdr.SparseMask&sparseFilter != 0 {
 		if flt, ok := v.filters[id]; ok {
 			if len(flt.filters) > 0 {
-				fBlur, fCF, fHasCF = resolveFilterChain(flt.filters)
+				fBlur, _, _, fCF, fHasCF = resolveFilterChain(flt.filters)
 			}
 			if len(flt.backdrop) > 0 {
-				bdExtraBlur, bdCF, bdHasCF = resolveFilterChain(flt.backdrop)
+				bdExtraBlur, bdProgDir, bdProgStart, bdCF, bdHasCF = resolveFilterChain(flt.backdrop)
 			}
 		}
 	}
-	effBlur := vis.BlurRadius
-	if fBlur > 0 {
-		if effBlur > 0 {
-			effBlur = float32(math.Hypot(float64(effBlur), float64(fBlur)))
-		} else {
-			effBlur = fBlur
-		}
-	}
+	effBlur := fBlur
 	effCF, hasEffCF := composeColorFilters(vis.ColorFilter, fCF, vis.HasColorFilter, fHasCF)
 	mat, hasMat, matBlur, matCF, matHasCF, matTint, matHasTint := v.resolveMaterialEffects(id, hdr)
 	effBackdropBlur := combineBlur(combineBlur(vis.BackdropBlur, bdExtraBlur), matBlur)
@@ -270,11 +264,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	hoverOpacity := !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleOpacity != 0
 	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && !hasMat &&
 		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
-		vis.HasBg && vis.Mask == MaskNone && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
+		vis.HasBg && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
 	pushedExport := vis.HasExport
-	pushedEffectLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh || hoverOpacity)) || effBlur > 0 || hasEffCF || vis.Mask != MaskNone
-	pushedMaskLayer := vis.Mask != MaskNone
-	anyOuterLayer := pushedExport || pushedEffectLayer || pushedMaskLayer
+	pushedEffectLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh || hoverOpacity)) || effBlur > 0 || hasEffCF
+	anyOuterLayer := pushedExport || pushedEffectLayer
 
 	if backdropActive {
 		backdropBounds := rect
@@ -290,8 +283,8 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			Kind:          scene.LayerOpBackdrop,
 			BlurRadius:    effBackdropBlur,
 			EffectPad:     uint16(math.Ceil(float64(effBackdropBlur * 2))),
-			ProgDir:       vis.BackdropProgDir,
-			ProgStartFrac: vis.BackdropProgStart,
+			ProgDir:       bdProgDir,
+			ProgStartFrac: bdProgStart,
 			Bounds:        backdropBounds,
 		})
 		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 {
@@ -348,13 +341,6 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 		}
 	}
-	if pushedMaskLayer {
-		layerBounds, curXF := projectLayerBounds()
-		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskMode(vis.Mask), Opacity: 1, Bounds: layerBounds})
-		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 && rect.W > 0 && rect.H > 0 {
-			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
-		}
-	}
 	if backdropActive {
 		extra0, rFl := rt.PackRadii4(vis.Radii)
 		fl := rFl | cornerStyleFlags(hdr.CornerStyle)
@@ -367,7 +353,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 		}
 		v.enc.EmitItem(scene.KindBackdrop, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
-			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{effBackdropBlur, vis.BackdropProgDir[0], vis.BackdropProgDir[1], vis.BackdropProgStart}, extra0,
+			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{effBackdropBlur, bdProgDir[0], bdProgDir[1], bdProgStart}, extra0,
 			[4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
 		if bdHasCF {
 			v.enc.PopLayer()
@@ -737,9 +723,6 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if pushedClip {
 		v.enc.PopClip()
-	}
-	if pushedMaskLayer {
-		v.enc.PopLayer()
 	}
 	if pushedEffectLayer {
 		v.enc.PopLayer()

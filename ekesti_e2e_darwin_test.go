@@ -125,12 +125,12 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 			}
 		})
 	}, ui.ViewOptions{DisableTasks: true}).(*ui.View)
-	v.RebuildFrame()
-	if _, err := v.StepFrame(dt, now); err != nil {
+	uibridge.RebuildFrame(v)
+	if _, err := uibridge.StepFrame(v, dt, now); err != nil {
 		t.Fatalf("initial view StepFrame: %v", err)
 	}
 	tick.Set(1)
-	v.RebuildFrame()
+	uibridge.RebuildFrame(v)
 
 	var bgActive atomic.Bool
 	done := make(chan struct{})
@@ -148,7 +148,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 		if i == 3 {
 			uibridge.Surface(v).Resize(1440, 900, 1)
 		}
-		rendered, err := v.StepFrame(dt, now)
+		rendered, err := uibridge.StepFrame(v, dt, now)
 		if err != nil {
 			t.Fatalf("bg-work StepFrame[%d]: %v", i, err)
 		}
@@ -158,7 +158,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 		time.Sleep(6 * time.Millisecond)
 	}
 	<-done
-	if _, err := v.StepFrame(dt, now+dt); err != nil {
+	if _, err := uibridge.StepFrame(v, dt, now+dt); err != nil {
 		t.Fatalf("post-bg SyncL2 StepFrame: %v", err)
 	}
 	if bgRenders < 3 {
@@ -185,8 +185,8 @@ func TestEkestiColdStartSuite(t *testing.T) {
 			ui.Text(c, "Etch 1.0 Cold Start").Fg(ui.Hex(0xF8FAFC)).FontSize(20)
 		})
 	}, ui.ViewOptions{DisableTasks: true}).(*ui.View)
-	v.RebuildFrame()
-	rendered, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	uibridge.RebuildFrame(v)
+	rendered, err := uibridge.StepFrame(v, 8*time.Millisecond, 16*time.Millisecond)
 	if err != nil || !rendered {
 		t.Fatalf("cold first StepFrame: rendered=%v err=%v", rendered, err)
 	}
@@ -311,9 +311,8 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 	t.Logf("EKESTI_LOC: scene=%d gpu=%d metal=%d vulkan=%d d3d12=%d sw=%d rt!probe=%d ui_root=%d ui_all=%d | CoreSlice=%d (cut=%.2f%% vs 110040) | DevHost=%d DevTools=%d",
 		locScene, locGPU, locMetal, locVulkan, locD3D12, locSW, locRT, locUIRoot, locUIAll, coreSlice, cutPct, locDevHost, locDevTools)
 
-	// Post-ADR-022 A-D unification tight LOC guardrails (DirtyRects + SceneUploadTracker
-	// lifted to gfx/gpu, FrameSnapshot retired from Encoder, block-cached ui/focus.go,
-	// unified 2-axis ui/for.go + ui/layout*).
+	// Tight LOC guardrails (~5% headroom) reflecting post-ADR-022 unification plus
+	// Wave 1A/1B Windows D3D12/Vulkan/DevHost/Linux Cairo parity and pre-1.0 API freeze work.
 	checks := []struct {
 		name string
 		got  int
@@ -321,16 +320,16 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 	}{
 		{"gfx/paint", locPaint, 0},
 		{"internal/gfx/scene", locScene, 3000},
-		{"gfx/gpu+internal/gfx/gpu", locGPU, 3900},
-		{"internal/gpu/metal", locMetal, 4300},
-		{"internal/gpu/vulkan", locVulkan, 5450},
-		{"internal/gpu/d3d12", locD3D12, 5200},
+		{"gfx/gpu+internal/gfx/gpu", locGPU, 4450},
+		{"internal/gpu/metal", locMetal, 4550},
+		{"internal/gpu/vulkan", locVulkan, 6100},
+		{"internal/gpu/d3d12", locD3D12, 6950},
 		{"internal/gpu/software", locSW, 2550},
 		{"rt(!probe)", locRT, 11250},
-		{"ui(root)", locUIRoot, 23600},
-		{"ui(all)", locUIAll, 25550},
-		{"CoreEngineSlice", coreSlice, 58000},
-		{"internal/devhost", locDevHost, 28500},
+		{"ui(root)", locUIRoot, 25200},
+		{"ui(all)", locUIAll, 27300},
+		{"CoreEngineSlice", coreSlice, 64500},
+		{"internal/devhost", locDevHost, 30900},
 	}
 	for _, c := range checks {
 		if c.got > c.max {

@@ -866,7 +866,6 @@ func ApplyResourcesWithOffset(dst gpu.Resources, rf FrameResources, genOffset ui
 				Format:          tx.Format,
 				ColorSpace:      tx.ColorSpace,
 				Range:           tx.Range,
-				Premultiplied:   tx.Premultiplied,
 				Handle:          uintptr(tx.Handle),
 				AuxHandle:       uintptr(tx.AuxHandle),
 				CPUPixels:       pixCopy,

@@ -22,10 +22,10 @@ func TestTextureRegistryLifecycleRetireRingAndWatch(t *testing.T) {
 		Format:    TexFormatRGBA8Premul,
 		OnRelease: func() { rel1.Add(1) },
 	})
-	if !ok || !h.Valid() || h.Gen != 1 {
+	if !ok || !h.Valid() || TextureGen(h) != 1 {
 		t.Fatalf("unexpected Register result: h=%+v ok=%v", h, ok)
 	}
-	unwatch := r.Watch(h.ID, func() { watchCalls.Add(1) })
+	unwatch := r.Watch(TextureID(h), func() { watchCalls.Add(1) })
 
 	h2, ok := r.Update(h, ExternalTextureDesc{
 		Kind:      ExternalHandleSoftwareBuffer,
@@ -34,7 +34,7 @@ func TestTextureRegistryLifecycleRetireRingAndWatch(t *testing.T) {
 		Format:    TexFormatNV12,
 		OnRelease: func() { rel2.Add(1) },
 	})
-	if !ok || h2.ID != h.ID || h2.Gen != 2 {
+	if !ok || TextureID(h2) != TextureID(h) || TextureGen(h2) != 2 {
 		t.Fatalf("unexpected Update handle: %+v ok=%v", h2, ok)
 	}
 	if watchCalls.Load() != 1 {
@@ -60,7 +60,7 @@ func TestTextureRegistryLifecycleRetireRingAndWatch(t *testing.T) {
 		Format:    TexFormatBGRA8Premul,
 		OnRelease: func() { rel3.Add(1) },
 	})
-	if !ok || h3.Gen != 3 || watchCalls.Load() != 2 {
+	if !ok || TextureGen(h3) != 3 || watchCalls.Load() != 2 {
 		t.Fatalf("unexpected 2nd Update: h=%+v watch=%d", h3, watchCalls.Load())
 	}
 	unwatch()
@@ -72,7 +72,7 @@ func TestTextureRegistryLifecycleRetireRingAndWatch(t *testing.T) {
 	if watchCalls.Load() != 2 {
 		t.Fatalf("expected unwatched callback not to fire after unwatch, got %d", watchCalls.Load())
 	}
-	if _, exists := r.Get(h3.ID); exists {
+	if _, exists := r.Get(TextureID(h3)); exists {
 		t.Fatal("expected deleted texture slot not found")
 	}
 
@@ -94,7 +94,7 @@ func TestTextureRegistryConcurrentRace(t *testing.T) {
 	}
 	var releases atomic.Int64
 	var watches atomic.Int64
-	unwatch := r.Watch(h.ID, func() { watches.Add(1) })
+	unwatch := r.Watch(TextureID(h), func() { watches.Add(1) })
 	defer unwatch()
 
 	var wg sync.WaitGroup
@@ -117,7 +117,7 @@ func TestTextureRegistryConcurrentRace(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range 80 {
-			_, _ = r.Get(h.ID)
+			_, _ = r.Get(TextureID(h))
 			_ = r.WriteEpoch()
 		}
 	}()
@@ -163,10 +163,10 @@ func TestTextureRegistryFenceGatedRetirement(t *testing.T) {
 		Format:    TexFormatBGRA8Premul,
 		OnRelease: func() { rel2.Add(1) },
 	})
-	if !ok || h2.Gen != 2 {
+	if !ok || TextureGen(h2) != 2 {
 		t.Fatalf("Update failed: h2=%+v ok=%v", h2, ok)
 	}
-	r.RetireOnFence(h1.ID, 5)
+	r.RetireOnFence(TextureID(h1), 5)
 	for range 4 {
 		r.AdvanceFrame()
 	}
@@ -183,7 +183,7 @@ func TestTextureRegistryFenceGatedRetirement(t *testing.T) {
 	}
 
 	// Pinning fence 9 on live slot before Delete also gates release on fence 9.
-	r.RetireOnFence(h2.ID, 9)
+	r.RetireOnFence(TextureID(h2), 9)
 	if !r.DeleteHandle(h2) {
 		t.Fatal("DeleteHandle failed")
 	}
@@ -211,7 +211,7 @@ func TestTextureRegistryRejectsStaleGenHandle(t *testing.T) {
 	h2, ok := r.Update(h1, ExternalTextureDesc{
 		Kind: ExternalHandleSoftwareBuffer, Width: 32, Height: 32, Format: TexFormatRGBA8Premul,
 	})
-	if !ok || h2.Gen == h1.Gen {
+	if !ok || TextureGen(h2) == TextureGen(h1) {
 		t.Fatalf("Update failed: h1=%+v h2=%+v ok=%v", h1, h2, ok)
 	}
 
@@ -226,7 +226,7 @@ func TestTextureRegistryRejectsStaleGenHandle(t *testing.T) {
 	if staleRel != 1 {
 		t.Fatalf("staleRel = %d, want 1", staleRel)
 	}
-	if entry, ok := r.Get(h2.ID); !ok || entry.Desc.Width != 32 || entry.Gen != h2.Gen {
+	if entry, ok := r.Get(TextureID(h2)); !ok || entry.Desc.Width != 32 || entry.Gen != TextureGen(h2) {
 		t.Fatalf("live texture slot corrupted after stale Update: %+v ok=%v", entry, ok)
 	}
 
@@ -262,13 +262,13 @@ func TestTextureRegistryUpdateVsRetireOnFenceRace(t *testing.T) {
 		}
 
 		// Frame 5 uses gen 1 and binds fence 5.
-		if _, ok := r.Get(h1.ID); !ok {
+		if _, ok := r.Get(TextureID(h1)); !ok {
 			t.Fatal("Get failed")
 		}
-		r.RetireOnFence(h1.ID, 5)
+		r.RetireOnFence(TextureID(h1), 5)
 
 		// Frame 6 starts encoding and reads gen 1 via Get(id).
-		if entry, ok := r.Get(h1.ID); !ok || entry.Gen != 1 {
+		if entry, ok := r.Get(TextureID(h1)); !ok || entry.Gen != 1 {
 			t.Fatalf("Get before Update = %+v ok=%v", entry, ok)
 		}
 
@@ -286,7 +286,7 @@ func TestTextureRegistryUpdateVsRetireOnFenceRace(t *testing.T) {
 		}
 
 		// Frame 6 binds fence 6 and completes -> gen 1 releases cleanly.
-		r.RetireOnFence(h1.ID, 6)
+		r.RetireOnFence(TextureID(h1), 6)
 		r.CompleteFence(6)
 		if rel1.Load() != 1 {
 			t.Fatalf("expected gen 1 released on CompleteFence(6), got %d", rel1.Load())
@@ -337,7 +337,7 @@ func TestTextureRegistryUpdateVsRetireOnFenceRace(t *testing.T) {
 		}()
 
 		for f := uint64(1); f <= 120; f++ {
-			entry, ok := r.Get(h.ID)
+			entry, ok := r.Get(TextureID(h))
 			if !ok {
 				continue
 			}
@@ -353,7 +353,7 @@ func TestTextureRegistryUpdateVsRetireOnFenceRace(t *testing.T) {
 				wg.Wait()
 				t.Fatalf("frame %d observed premature OnRelease while encoding handle %d", f, entry.Desc.Handle)
 			}
-			r.RetireOnFence(h.ID, f)
+			r.RetireOnFence(TextureID(h), f)
 			r.AdvanceFrame()
 		}
 		stop.Store(true)
@@ -383,7 +383,7 @@ func TestTextureRegistryCompleteFenceMaxUint64Survival(t *testing.T) {
 	}
 
 	// Renderer B has hB in flight on fence 5.
-	r.RetireOnFence(hB.ID, 5)
+	r.RetireOnFence(TextureID(hB), 5)
 	hB2, ok := r.Update(hB, ExternalTextureDesc{
 		Kind: ExternalHandleIOSurface, Width: 32, Height: 32, Format: TexFormatBGRA8Premul,
 	})
@@ -401,7 +401,7 @@ func TestTextureRegistryCompleteFenceMaxUint64Survival(t *testing.T) {
 	}
 
 	// Post-resize survival: new fenced retirement on hA must still wait for CompleteFence(6).
-	r.RetireOnFence(hA.ID, 6)
+	r.RetireOnFence(TextureID(hA), 6)
 	hA2, ok := r.Update(hA, ExternalTextureDesc{
 		Kind: ExternalHandleIOSurface, Width: 32, Height: 32, Format: TexFormatBGRA8Premul,
 		OnRelease: func() { relPost.Add(1) },
@@ -423,7 +423,7 @@ func TestTextureRegistryCompleteFenceMaxUint64Survival(t *testing.T) {
 
 	// Even after deleting all live slots, CompleteFence(^uint64(0)) drains safely
 	// without latching MaxUint64, so future registrations remain fence-gated.
-	r.RetireOnFence(hA2.ID, 7)
+	r.RetireOnFence(TextureID(hA2), 7)
 	r.DeleteHandle(hA2)
 	r.DeleteHandle(hB2)
 	r.CompleteFence(^uint64(0))
@@ -441,7 +441,7 @@ func TestTextureRegistryCompleteFenceMaxUint64Survival(t *testing.T) {
 	if !ok {
 		t.Fatal("Register hLater failed")
 	}
-	r.RetireOnFence(hLater.ID, 9)
+	r.RetireOnFence(TextureID(hLater), 9)
 	r.DeleteHandle(hLater)
 	r.AdvanceFrame()
 	if relLater.Load() != 0 {

@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/internal/devhost/uidev"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -41,7 +42,7 @@ func TestDevInactiveNoOpAndUseState(t *testing.T) {
 		scopedState = uidev.UseState(c, "inactive.count", 42)
 		uidev.Persist("inactive.direct", scopedState)()
 	}, ui.ViewOptions{DisableTasks: true})
-	v.RebuildFrame()
+	uibridge.RebuildFrame(v)
 	v.Detach()
 	if scopedState == nil || scopedState.Peek() != 42 {
 		t.Fatalf("expected uidev.UseState inactive initial 42, got %v", scopedState)
@@ -75,14 +76,14 @@ func TestDevTokensAndHotPatch(t *testing.T) {
 		})
 	}, ui.ViewOptions{DisableTasks: true})
 	defer v.Detach()
-	v.RebuildFrame()
+	uibridge.RebuildFrame(v)
 	if builds != 1 {
 		t.Fatalf("expected 1 initial build, got %d", builds)
 	}
 
 	accent.Set(ui.Hex(0xff8800))
 	opacity.Set(0.5)
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 	if builds != 1 {
@@ -154,14 +155,14 @@ func TestUseStateLazySubSceneAndUnmountCleanup(t *testing.T) {
 	defer v.Detach()
 
 	// Frame 1: Tab B not mounted yet.
-	v.RebuildFrame()
+	uibridge.RebuildFrame(v)
 	if tabBState != nil {
 		t.Fatal("expected Tab B unmounted on frame 1")
 	}
 
 	// Frame 2: Switch to Tab B -> lazy uidev.UseState claims saved value.
 	showTabB.Set(true)
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)
 	}
 	if tabBState == nil || tabBState.Peek() != "active-customers" {
@@ -170,11 +171,11 @@ func TestUseStateLazySubSceneAndUnmountCleanup(t *testing.T) {
 
 	// Unmount Tab B -> Dispose() must unregister hook; remount must start clean at default.
 	showTabB.Set(false)
-	if _, err := v.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 3: %v", err)
 	}
 	showTabB.Set(true)
-	if _, err := v.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 4: %v", err)
 	}
 	if tabBState.Peek() != "default-query" {

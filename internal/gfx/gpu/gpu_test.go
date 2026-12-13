@@ -223,25 +223,26 @@ func TestImageCacheHandlesAndGenerationGuard(t *testing.T) {
 	c := NewImageCache(1 << 20)
 	pix := make([]byte, 4*4*4)
 	h1, ok := c.AllocHandle(4, 4, 16, FormatRGBA8Premul, pix)
-	if !ok || h1.ID == 0 || h1.Generation == 0 {
+	if !ok || ImageID(h1) == 0 || ImageGen(h1) == 0 {
 		t.Fatalf("AllocHandle = (%+v, %v)", h1, ok)
 	}
-	gotH, ok := c.Handle(h1.ID)
+	gotH, ok := c.Handle(ImageID(h1))
+	h1ID, h1Gen := ImageHandleParts(h1)
 	if !ok || gotH != h1 {
-		t.Fatalf("Handle(%d) = (%+v, %v), want %+v", h1.ID, gotH, ok, h1)
+		t.Fatalf("Handle(%d) = (%+v, %v), want %+v", h1ID, gotH, ok, h1)
 	}
 	// Replace same ID -> generation bumps; stale h1 must NOT delete the newer entry.
-	newGen := c.Put(h1.ID, 4, 4, 16, FormatRGBA8Premul, pix)
-	if newGen <= h1.Generation {
-		t.Fatalf("Put same ID generation = %d, want > %d", newGen, h1.Generation)
+	newGen := c.Put(h1ID, 4, 4, 16, FormatRGBA8Premul, pix)
+	if newGen <= h1Gen {
+		t.Fatalf("Put same ID generation = %d, want > %d", newGen, h1Gen)
 	}
 	if c.RemoveHandle(h1) {
 		t.Fatal("RemoveHandle deleted entry despite stale generation")
 	}
-	if !c.RemoveHandle(ImageHandle{ID: h1.ID, Generation: newGen}) {
+	if !c.RemoveHandle(MakeImageHandle(h1ID, newGen)) {
 		t.Fatal("RemoveHandle failed on matching generation")
 	}
-	if _, ok := c.Handle(h1.ID); ok {
+	if _, ok := c.Handle(h1ID); ok {
 		t.Fatal("entry remained after RemoveHandle")
 	}
 }
@@ -289,19 +290,20 @@ func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
 		t.Fatalf("expected Frame()==10, got %d", cache.Frame())
 	}
 	hp, ok := cache.AllocPinned(15, 10, 60, FormatRGBA8Premul, pix)
-	if !ok || hp.ID == 0 || cache.UsedBytes() != 600 {
+	hpID, hpGen := ImageHandleParts(hp)
+	if !ok || hpID == 0 || cache.UsedBytes() != 600 {
 		t.Fatalf("AllocPinned failed: ok=%v h=%+v used=%d", ok, hp, cache.UsedBytes())
 	}
 
 	// Wrong generation must fail; another Pin keeps it alive across one UnpinAndRemove.
-	if cache.UnpinAndRemove(ImageHandle{ID: hp.ID, Generation: hp.Generation + 1}) {
+	if cache.UnpinAndRemove(MakeImageHandle(hpID, hpGen+1)) {
 		t.Fatal("UnpinAndRemove succeeded with wrong generation")
 	}
-	cache.Pin(hp.ID)
-	if !cache.UnpinAndRemove(hp) || !cache.Has(hp.ID, hp.Generation) {
+	cache.Pin(hpID)
+	if !cache.UnpinAndRemove(hp) || !cache.Has(hpID, hpGen) {
 		t.Fatal("expected entry to remain while extra pin count > 0")
 	}
-	if !cache.UnpinAndRemove(hp) || cache.Has(hp.ID, hp.Generation) {
+	if !cache.UnpinAndRemove(hp) || cache.Has(hpID, hpGen) {
 		t.Fatal("expected entry to be removed once final pin released")
 	}
 
@@ -315,8 +317,8 @@ func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
 		cache.AdvanceFrame()
 	}
 	evicted, reclaimed := cache.SetResidency(ResidencyTier1B, 0)
-	if evicted != 1 || reclaimed != 600 || cache.Has(hu.ID, hu.Generation) {
-		t.Fatalf("expected cold entry evicted under Tier1B: evicted=%d reclaimed=%d has=%v", evicted, reclaimed, cache.Has(hu.ID, hu.Generation))
+	if evicted != 1 || reclaimed != 600 || cache.Has(ImageID(hu), ImageGen(hu)) {
+		t.Fatalf("expected cold entry evicted under Tier1B: evicted=%d reclaimed=%d has=%v", evicted, reclaimed, cache.Has(ImageID(hu), ImageGen(hu)))
 	}
 }
 

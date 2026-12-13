@@ -385,33 +385,33 @@ func TestMaskLastsOnceDrawnAgain(t *testing.T) {
 	p0 := s.shapeAtlas.Page(0)
 	width := p0.W
 	var calls int
-	s.BeginFrame()
+	s.beginFrame()
 	first := s.mask(1, square(8, 7, &calls))
 	again := s.mask(1, square(8, 7, &calls))
-	s.EndFrame()
+	s.endFrame()
 	if !first.OK || again != first || calls != 1 {
 		t.Fatalf("first frame: %+v %+v, %d draws", first, again, calls)
 	}
 	if int(first.Y) < p0.H/2 {
 		t.Errorf("a new mask went to row %d, not to the transient rows", first.Y)
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	second := s.mask(1, square(8, 7, &calls))
-	s.EndFrame()
+	s.endFrame()
 	if !second.OK || calls != 2 || second.Y != 0 || s.maskPixel(second) != 7 {
 		t.Fatalf("second frame: %+v, %d draws", second, calls)
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	third := s.mask(1, square(8, 7, &calls))
-	s.EndFrame()
+	s.endFrame()
 	if third != second || calls != 2 {
 		t.Errorf("third frame: %+v, %d draws", third, calls)
 	}
 	var y uint16
 	for i := range 100 {
-		s.BeginFrame()
+		s.beginFrame()
 		g := s.mask(uint64(100+i), square(30, 9, &calls))
-		s.EndFrame()
+		s.endFrame()
 		if i == 0 {
 			y = g.Y
 		}
@@ -434,16 +434,16 @@ func TestMakeRoom(t *testing.T) {
 	for i := 0; ; i++ {
 		key := uint64(i + 1)
 		for range 2 {
-			s.BeginFrame()
+			s.beginFrame()
 			s.mask(key, square(200, byte(i+1), &calls))
-			s.EndFrame()
+			s.endFrame()
 		}
-		if s.Full() {
+		if s.full() {
 			break
 		}
 		old = append(old, key)
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	kept := s.mask(old[2], square(200, 3, &calls))
 	var left int
 	for i := range 3 {
@@ -453,14 +453,14 @@ func TestMakeRoom(t *testing.T) {
 			left++
 		}
 	}
-	if !s.Full() || left == 0 {
-		t.Fatalf("full %v, %d left out", s.Full(), left)
+	if !s.full() || left == 0 {
+		t.Fatalf("full %v, %d left out", s.full(), left)
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	s.pool.leftOut(scene.AtlasShape, 128, 128)
-	s.MakeRoom()
-	if s.Full() {
+	s.makeRoom()
+	if s.full() {
 		t.Fatal("still full")
 	}
 	if g := s.mask(old[2], square(200, 3, &calls)); !g.OK || s.maskPixel(g) != 3 || g == kept {
@@ -472,13 +472,13 @@ func TestMakeRoom(t *testing.T) {
 			t.Errorf("mask %d: %+v", i, g)
 		}
 	}
-	if s.Full() {
+	if s.full() {
 		t.Error("full again")
 	}
 	if _, ok := s.pool.masks[old[0]]; ok {
 		t.Error("kept a mask from reclaimed cold page")
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
@@ -494,31 +494,31 @@ func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
 	}
 	// Warm A on page 0 in frame 0, then fill page 0 cleanly until page 1 opens
 	// for B in frame 2 so A sits on a colder page than B or stays on active pages.
-	s.BeginFrame()
+	s.beginFrame()
 	ga := s.rasterGlyph(glyphs[0].Font, glyphs[0].ID, 1, 0, 0, false)
 	if !ga.OK {
 		t.Skip("glyph A takes no atlas pixels")
 	}
-	s.EndFrame()
-	s.BeginFrame()
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
+	s.endFrame()
+	s.beginFrame()
 	gb := s.rasterGlyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false)
 	if !gb.OK {
 		t.Skip("glyph B takes no atlas pixels")
 	}
-	s.EndFrame()
+	s.endFrame()
 	// MakeRoom in frame 3 when page 0 was touched in earlier frames (if multi-page):
 	// single uncrowded active page touched or pinned retains recent glyphs when page count < MaxPages,
 	// and touching them on frame 3 keeps their page warm.
-	s.BeginFrame()
+	s.beginFrame()
 	if s.rasterGlyph(glyphs[0].Font, glyphs[0].ID, 1, 0, 0, false) != ga ||
 		s.rasterGlyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false) != gb {
 		t.Fatal("glyphs changed unexpectedly before MakeRoom")
 	}
 	s.pool.leftOut(scene.AtlasMask, 128, 128)
-	s.MakeRoom()
-	s.EndFrame()
+	s.makeRoom()
+	s.endFrame()
 	if len(s.pool.glyphs) != 2 {
 		t.Fatalf("retained %d recent glyphs, want 2", len(s.pool.glyphs))
 	}
@@ -530,13 +530,13 @@ func TestUnkeep(t *testing.T) {
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 1})
 	var calls int
 	for range 2 {
-		s.BeginFrame()
+		s.beginFrame()
 		for key := range uint64(3) {
 			s.mask(key+1, square(200, byte(key+1), &calls))
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	for key := range uint64(3) {
 		s.mask(key+1, square(200, byte(key+1), &calls))
 	}
@@ -552,7 +552,7 @@ func TestUnkeep(t *testing.T) {
 	if e := s.pool.masks[3]; e == nil || e.used.Load() != curF {
 		t.Errorf("mask 3 still active used = %v, want %d", e, curF)
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestLeftOutCountsOnce(t *testing.T) {
@@ -567,7 +567,7 @@ func TestLeftOutCountsOnce(t *testing.T) {
 		}
 	}
 	// Mark keys 1, 2, 3 as repeated (lasting) candidates from an earlier frame.
-	s.BeginFrame()
+	s.beginFrame()
 	curF := s.pool.frame.Load()
 	s.pool.recent[1] = curF - 1
 	s.pool.recent[2] = curF - 1
@@ -592,16 +592,16 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	if want := image.Pt(201, 201); s.pool.wantSize[scene.AtlasShape] != want {
 		t.Fatalf("the frame wants %v, not %v", s.pool.wantSize[scene.AtlasShape], want)
 	}
-	s.EndFrame()
+	s.endFrame()
 
 	s = newSystem()
 	l := s.Layout(Params{Text: "Hi", Style: Style{Size: 40}})
 	g := l.Lines[0].Glyphs[0]
-	s.BeginFrame()
+	s.beginFrame()
 	s.setTestMaskAtlas(atlas.Options{BPP: 1, InitialSize: 4, MaxPageSize: 4, MaxPages: 1})
 	sl, _ := s.maskAtlas.Alloc(1, 1, 0)
 	s.maskAtlas.Put(sl, []byte{1}, 1)
-	if s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false).OK || !s.Full() {
+	if s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false).OK || !s.full() {
 		t.Skip("the glyph takes no room in the mask atlas")
 	}
 	want := s.pool.wantSize[scene.AtlasMask]
@@ -611,12 +611,12 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	if s.pool.wantSize[scene.AtlasMask] != want {
 		t.Fatalf("a glyph left out grew the room wanted from %v to %v", want, s.pool.wantSize[scene.AtlasMask])
 	}
-	s.MakeRoom()
+	s.makeRoom()
 	if !s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false).OK {
 		t.Fatal("the glyph does not fit after making room")
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	if len(s.pool.outGlyphs) != 0 {
 		t.Fatal("a new frame remembers what was left out")
 	}
@@ -626,7 +626,7 @@ func TestMakeRoomForLongMasks(t *testing.T) {
 	t.Parallel()
 	for _, size := range []image.Point{{X: 2000, Y: 3}, {X: 3, Y: 2000}} {
 		s := newSystem()
-		s.BeginFrame()
+		s.beginFrame()
 		draw := func() (int, int, []byte) {
 			pix := make([]byte, size.X*size.Y)
 			for i := range pix {
@@ -634,21 +634,21 @@ func TestMakeRoomForLongMasks(t *testing.T) {
 			}
 			return size.X, size.Y, pix
 		}
-		if s.mask(1, draw).OK || !s.Full() {
+		if s.mask(1, draw).OK || !s.full() {
 			t.Fatal("the long mask fit the initial auto page limit")
 		}
-		s.MakeRoom()
-		if g := s.mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() {
+		s.makeRoom()
+		if g := s.mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.full() {
 			t.Fatalf("mask %v still does not fit after making room: %+v", size, g)
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 }
 
 func TestTryMaskAsksForNoRoom(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	s.BeginFrame()
+	s.beginFrame()
 	draw := func() (int, int, []byte) {
 		pix := make([]byte, 2000*3)
 		for i := range pix {
@@ -657,25 +657,25 @@ func TestTryMaskAsksForNoRoom(t *testing.T) {
 		return 2000, 3, pix
 	}
 	for range 2 {
-		if s.tryMask(1, draw).OK || s.Full() {
+		if s.tryMask(1, draw).OK || s.full() {
 			t.Fatal("the long mask fit the initial atlas, or asked for room")
 		}
 	}
-	if s.mask(1, draw).OK || !s.Full() {
+	if s.mask(1, draw).OK || !s.full() {
 		t.Fatal("Mask did not ask for room for the mask TryMask missed")
 	}
-	s.MakeRoom()
-	if g := s.tryMask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() {
+	s.makeRoom()
+	if g := s.tryMask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.full() {
 		t.Fatalf("the mask does not fit after making room: %+v", g)
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
 	t.Parallel()
 	for _, size := range []image.Point{{X: 256, Y: 3}, {X: 3, Y: 256}} {
 		s := newSystem()
-		s.BeginFrame()
+		s.beginFrame()
 		calls, rasterized := 0, 0
 		draw := func() (int, int, []byte) {
 			calls++
@@ -696,11 +696,11 @@ func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
 		if calls != 1 || rasterized != 0 {
 			t.Fatalf("before growth: %d requests, %d rasterizations", calls, rasterized)
 		}
-		s.MakeRoom()
-		if g := s.mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || rasterized != 1 {
-			t.Fatalf("after growth: mask %+v, rasterizations %d, full %v", g, rasterized, s.Full())
+		s.makeRoom()
+		if g := s.mask(1, draw); !g.OK || s.maskPixel(g) != 123 || s.full() || rasterized != 1 {
+			t.Fatalf("after growth: mask %+v, rasterizations %d, full %v", g, rasterized, s.full())
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 }
 
@@ -710,46 +710,46 @@ func TestRepeatedMaskReclaimsStaleLastingRoom(t *testing.T) {
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 256, MaxPages: 1})
 	ignored, calls := 0, 0
 	for range 2 {
-		s.BeginFrame()
+		s.beginFrame()
 		for key := uint64(1); key <= 2; key++ {
 			if !s.mask(key, square(127, byte(key), &ignored)).OK {
 				t.Fatal("the masks did not fit while warming the lasting shelf")
 			}
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 	draw := square(127, 123, &calls)
-	s.BeginFrame()
+	s.beginFrame()
 	if !s.mask(3, draw).OK {
 		t.Fatal("the new mask did not fit in transient room")
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	if !s.mask(4, square(127, 4, &ignored)).OK {
 		t.Fatal("the animation did not fit in transient room")
 	}
 	if s.mask(3, draw).OK || !s.maskFull() {
 		t.Fatal("the repeated mask used transient room instead of requesting recovery")
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	if !s.mask(4, square(127, 4, &ignored)).OK {
 		t.Fatal("the animation did not fit")
 	}
 	s.pool.leftOut(scene.AtlasShape, 127, 127)
-	s.MakeRoom()
-	uses := s.TransientUses()
-	if g := s.mask(3, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || s.TransientUses() != uses {
+	s.makeRoom()
+	uses := s.transientUses()
+	if g := s.mask(3, draw); !g.OK || s.maskPixel(g) != 123 || s.full() || s.transientUses() != uses {
 		t.Fatalf("the repeated mask was not cached after recovery: %+v", g)
 	}
-	s.EndFrame()
+	s.endFrame()
 	for range 3 {
-		s.BeginFrame()
+		s.beginFrame()
 		before := calls
-		if g := s.mask(3, draw); !g.OK || s.maskPixel(g) != 123 || calls != before || s.TransientUses() != uses {
+		if g := s.mask(3, draw); !g.OK || s.maskPixel(g) != 123 || calls != before || s.transientUses() != uses {
 			t.Fatalf("the stable mask was rasterized again or remained transient: %+v", g)
 		}
-		s.EndFrame()
+		s.endFrame()
 	}
 }
 
@@ -763,24 +763,24 @@ func TestRepeatedMissingMaskUsesLastingRoom(t *testing.T) {
 			return w, 200, pix
 		}
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	s.mask(1, draw(8))
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	s.mask(1, draw(8))
 	if s.mask(2, draw(100)).OK || !s.maskFull() {
 		t.Fatal("the new mask fit in transient room below the lasting shelf")
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	s.mask(1, draw(8))
-	if g := s.mask(2, draw(100)); !g.OK || s.maskPixel(g) != 123 || s.Full() {
+	if g := s.mask(2, draw(100)); !g.OK || s.maskPixel(g) != 123 || s.full() {
 		t.Fatalf("the repeated request did not use spare lasting room: %+v", g)
 	}
 	if p := s.shapeAtlas.Page(0); s.shapeAtlas.Stats().ActivePages != 1 || p.W != 256 || p.H != 256 {
 		t.Fatalf("the atlas opened another page instead of sharing its lasting shelf: %+v", s.shapeAtlas.Stats())
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestRepeatedMissingMaskUsesTransientRoom(t *testing.T) {
@@ -795,7 +795,7 @@ func TestRepeatedMissingMaskUsesTransientRoom(t *testing.T) {
 		pix[0] = byte(calls)
 		return size, size, pix
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	for key := uint64(1); key <= 4; key++ {
 		if !s.mask(key, draw).OK {
 			t.Fatal("the four transient masks did not fit")
@@ -804,8 +804,8 @@ func TestRepeatedMissingMaskUsesTransientRoom(t *testing.T) {
 	if s.mask(5, draw).OK || !s.maskFull() {
 		t.Fatal("the fifth mask fit the full atlas")
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	for key := uint64(6); key <= 8; key++ {
 		if !s.mask(key, draw).OK {
 			t.Fatal("the new transient masks did not fit")
@@ -814,28 +814,28 @@ func TestRepeatedMissingMaskUsesTransientRoom(t *testing.T) {
 	if s.mask(5, draw).OK || !s.maskFull() {
 		t.Fatal("the repeated request did not ask for recovery before falling back")
 	}
-	s.MakeRoom()
+	s.makeRoom()
 	for key := uint64(6); key <= 8; key++ {
 		if !s.mask(key, draw).OK {
 			t.Fatal("the transient masks did not fit after recovery")
 		}
 	}
-	if g := s.mask(5, draw); !g.OK || s.maskPixel(g) != byte(calls) || s.Full() {
+	if g := s.mask(5, draw); !g.OK || s.maskPixel(g) != byte(calls) || s.full() {
 		t.Fatalf("the repeated request did not use spare transient room: %+v", g)
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	before := calls
 	if g := s.mask(5, draw); !g.OK || calls != before+1 || s.maskPixel(g) != byte(calls) {
 		t.Fatalf("the transient mask survived into the next frame: %+v, calls %d", g, calls-before)
 	}
-	s.EndFrame()
-	s.BeginFrame()
+	s.endFrame()
+	s.beginFrame()
 	before = calls
 	if g := s.mask(5, draw); !g.OK || calls != before {
 		t.Fatalf("the repeated mask was not cached once lasting room was free: %+v", g)
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestRightToLeft(t *testing.T) {
@@ -2061,14 +2061,14 @@ func TestFontsOfManySizes(t *testing.T) {
 		l := s.Layout(Params{Text: "Hi", Style: Style{Size: 10 + float32(i)/10}})
 		g := l.Lines[0].Glyphs[0]
 		img := s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false)
-		if !img.OK && s.Full() {
-			s.MakeRoom() // as frames do once the atlas fills
+		if !img.OK && s.full() {
+			s.makeRoom() // as frames do once the atlas fills
 			img = s.rasterGlyph(g.Font, g.ID, 1, 0, 0, false)
 		}
 		if !img.OK {
 			t.Fatalf("no glyph at size %v", g.Size)
 		}
-		s.EndFrame()
+		s.endFrame()
 		if n := f.fontCount(); n > maxFonts {
 			t.Fatalf("%d fonts after a frame", n)
 		}
@@ -2089,7 +2089,7 @@ func TestLayoutKeptAcrossFontFlush(t *testing.T) {
 	for i := 0; f.fontCount() <= maxFonts; i++ {
 		s.Layout(Params{Text: "Hi", Style: Style{Size: 20 + float32(i)/10}})
 	}
-	s.EndFrame()
+	s.endFrame()
 	if f.fontCount() > maxFonts {
 		t.Fatalf("%d fonts kept after LRU trim (want <= %d)", f.fontCount(), maxFonts)
 	}
@@ -2102,7 +2102,7 @@ func TestLayoutKeptAcrossFontFlush(t *testing.T) {
 	}
 	// The fonts nothing refers to are released.
 	runtime.GC()
-	s.EndFrame()
+	s.endFrame()
 	if after := layoutInk(t, s, kept); after != before {
 		t.Fatalf("the kept layout draws %d of ink, %d before", after, before)
 	}
@@ -2114,8 +2114,8 @@ func layoutInk(t *testing.T, s *System, l *Layout) int {
 	ink := 0
 	for _, g := range l.Lines[0].Glyphs {
 		img := s.rasterGlyph(g.Font, g.ID, 2, 0, 0, false)
-		if !img.OK && s.Full() {
-			s.MakeRoom()
+		if !img.OK && s.full() {
+			s.makeRoom()
 			img = s.rasterGlyph(g.Font, g.ID, 2, 0, 0, false)
 		}
 		if !img.OK || img.inColor() {
@@ -2174,13 +2174,13 @@ func TestFontOfKeptLayoutOutlivesFlush(t *testing.T) {
 	for i := 0; e.fontCount() <= maxFonts; i++ {
 		s.Layout(Params{Text: "Hi", Style: Style{Size: 20 + float32(i)/10}})
 	}
-	s.EndFrame()
+	s.endFrame()
 	if e.fontCount() != 0 || len(e.released) != 0 {
 		t.Fatalf("%d fonts kept, %d released as the System let go of them", e.fontCount(), len(e.released))
 	}
 	testutil.Until(t, "the fonts nothing refers to released", func() bool {
 		runtime.GC()
-		s.EndFrame()
+		s.endFrame()
 		return len(e.released) == int(e.made)-1
 	})
 	if e.released[native] {
@@ -2192,7 +2192,7 @@ func TestFontOfKeptLayoutOutlivesFlush(t *testing.T) {
 	runtime.KeepAlive(kept)
 	testutil.Until(t, "the kept layout's font released", func() bool {
 		runtime.GC()
-		s.EndFrame()
+		s.endFrame()
 		return e.released[native]
 	})
 }
@@ -2243,11 +2243,11 @@ func TestSystemCloseClosesEngineAtOnce(t *testing.T) {
 	s := New()
 	s.start(&closingEngine{rec: rec})
 	s.Layout(Params{Text: "Hi", Style: Style{Size: 13}})
-	s.CloseEngine()
+	s.closeEngine()
 	if closed, _ := rec.read(); !closed {
 		t.Fatal("the engine didn't close as CloseEngine returned")
 	}
-	s.CloseEngine()
+	s.closeEngine()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	if rec.closes != 1 {
@@ -2271,7 +2271,7 @@ func TestNewSystemClosesEngine(t *testing.T) {
 		for i := 0; e.fontCount() <= maxFonts; i++ {
 			s.Layout(Params{Text: "Hi", Style: Style{Size: 20 + float32(i)/10}})
 		}
-		s.EndFrame()
+		s.endFrame()
 		// A font the engine holds as it closes.
 		s.Layout(Params{Text: "Held", Style: Style{Size: 14}})
 	}()
@@ -2818,7 +2818,7 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 		t.Fatal("missing shaped glyphs")
 	}
 	g := l.Lines[0].Glyphs[0]
-	s.BeginFrame()
+	s.beginFrame()
 	r1 := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false)
 	r2 := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false)
 	if !r1.OK || r1 != r2 || r1.Gen != s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation() {
@@ -2827,14 +2827,14 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	maskGenBefore := s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation()
 	// Overflow the shape atlas; the glyph atlas generation must remain untouched.
 	s.pool.leftOut(scene.AtlasShape, 2000, 2000)
-	s.MakeRoom()
+	s.makeRoom()
 	if s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation() != maskGenBefore {
 		t.Fatalf("shapeAtlas MakeRoom touched maskAtlas generation: %d -> %d", maskGenBefore, s.maskAtlas.Page(atlas.PageID(r1.Page)).Generation())
 	}
 	if after := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false); after != r1 {
 		t.Fatalf("retained glyph changed after shapeAtlas MakeRoom: before=%+v after=%+v", r1, after)
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestNoWrapMaxLinesTruncation(t *testing.T) {
@@ -2860,11 +2860,11 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 		t.Fatal("missing shaped glyphs")
 	}
 	g := l.Lines[0].Glyphs[0]
-	s.BeginFrame()
+	s.beginFrame()
 	cachedGlyph := s.glyphRetained(g.Font, g.ID, 1, shadeFlat, false)
 	maskPix := []byte{200, 100, 50, 25}
 	cachedMask := s.mask(77, func() (int, int, []byte) { return 2, 2, maskPix })
-	s.EndFrame()
+	s.endFrame()
 
 	for s.colorAtlas.Stats().ActivePages < 2 {
 		if _, ok := s.colorAtlas.Alloc(250, 250, 0); !ok {

@@ -36,12 +36,12 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 	scrollYOffset := float32(42)
 	dt := 8 * time.Millisecond
 	now := 16 * time.Millisecond
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 	scroll.ScrollTo(0, scrollYOffset)
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("scroll StepFrame: %v", err)
 	}
 	tx0 := v.nodeText(labelID)
@@ -52,14 +52,14 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 	// Mounting the rotating box shifts Scroll's transform slot via Case B reuse.
 	showSpin.Set(true)
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("toggle StepFrame: %v", err)
 	}
 
 	// Fast-path TextState update must still target Scroll's live transform slot (TY == -42), never the spinner's slot.
 	label.Set("value-1")
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("update StepFrame: %v", err)
 	}
 	ws := v.surf.WorkScene()
@@ -121,7 +121,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 
 	dt := 8 * time.Millisecond
 	now := 16 * time.Millisecond
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 
@@ -155,7 +155,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
 	showSpin.Set(true)
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("ax+spin StepFrame: %v", err)
 	}
 
@@ -171,7 +171,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 			kpis[i].Set(latest[i])
 		}
 		now += dt
-		if _, err := v.StepFrame(dt, now); err != nil {
+		if _, err := v.stepFrame(dt, now); err != nil {
 			t.Fatalf("ax tick %d StepFrame: %v", tick, err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 	// Toggle AccessibilityOff and update again with different lengths; retained fast path must resume cleanly.
 	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOff}, now)
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("ax off StepFrame: %v", err)
 	}
 	latest = [4]string{"$99", "1,234,567", "9.99%", "$102.50"}
@@ -188,7 +188,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 		kpis[i].Set(latest[i])
 	}
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("post-ax-off tick StepFrame: %v", err)
 	}
 	assertKpiGlyphRuns("accessOff", latest)
@@ -215,7 +215,7 @@ func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 	dt := 16 * time.Millisecond
 	now := 16 * time.Millisecond
 	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 
@@ -241,7 +241,7 @@ func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 	leafCol.Set(Hex(0xDC2626))
 	rowHandle.Access(Access{Role: input.RoleStepper, Label: "Qty", Value: "42", Now: 42})
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("mixed update StepFrame: %v", err)
 	}
 	assertStepper(42, "42")
@@ -249,7 +249,7 @@ func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 	// Also verify pure imperative Access update outside scope build triggers emit.
 	rowHandle.Access(Access{Role: input.RoleStepper, Label: "Qty", Value: "77", Now: 77})
 	now += dt
-	if _, err := v.StepFrame(dt, now); err != nil {
+	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("imperative-only StepFrame: %v", err)
 	}
 	assertStepper(77, "77")

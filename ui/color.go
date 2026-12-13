@@ -19,13 +19,15 @@ const (
 )
 
 const (
-	colorSpaceShift = 28
-	colorHandleMask = (uint32(1) << colorSpaceShift) - 1
+	colorSpaceShift  = 30
+	colorExplicitBit = uint32(1) << 28
+	colorHandleMask  = (uint32(1) << 28) - 1
 )
 
 // Color is a pointer-free 20 B color value carrying premultiplied extended-sRGB
-// RGBA channels, a 4-bit ColorSpace tag in meta[31:28], and a 28-bit scoped
-// colorExpr handle in meta[27:0] for reactive/mixed colors.
+// RGBA channels, a 2-bit ColorSpace tag in meta[31:30], a 1-bit explicit flag in
+// meta[28] (distinguishing Transparent() from an unset zero Color{}), and a
+// 28-bit scoped colorExpr handle in meta[27:0] for reactive/mixed colors.
 type Color struct {
 	r, g, b, a float32
 	meta       uint32
@@ -33,17 +35,17 @@ type Color struct {
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Color{})-20]
 
-// Transparent returns a zero-alpha literal Color.
-func Transparent() Color { return Color{} }
+// Transparent returns an explicit zero-alpha sRGB Color (IsZero() == false).
+func Transparent() Color { return Color{meta: colorExplicitBit} }
 func RGBA(r, g, b, a float32) Color {
 	a = clamp01(a)
-	return Color{r: clamp01(r) * a, g: clamp01(g) * a, b: clamp01(b) * a, a: a}
+	return Color{r: clamp01(r) * a, g: clamp01(g) * a, b: clamp01(b) * a, a: a, meta: colorExplicitBit}
 }
 func PremulRGBA(r, g, b, a float32) Color {
-	return Color{r: r, g: g, b: b, a: clamp01(a)}
+	return Color{r: r, g: g, b: b, a: clamp01(a), meta: colorExplicitBit}
 }
 func Hex(rgb uint32) Color {
-	return Color{r: float32((rgb>>16)&0xff) / 255, g: float32((rgb>>8)&0xff) / 255, b: float32(rgb&0xff) / 255, a: 1}
+	return Color{r: float32((rgb>>16)&0xff) / 255, g: float32((rgb>>8)&0xff) / 255, b: float32(rgb&0xff) / 255, a: 1, meta: colorExplicitBit}
 }
 func HexA(rgba uint32) Color {
 	return RGBA(float32((rgba>>24)&0xff)/255, float32((rgba>>16)&0xff)/255, float32((rgba>>8)&0xff)/255, float32(rgba&0xff)/255)
@@ -73,7 +75,7 @@ func DisplayP3(r, g, b, a float32) Color {
 	lr := 1.2249401762805588*pr - 0.2249401762805588*pg
 	lg := -0.0420569547096881*pr + 1.0420569547096881*pg
 	lb := -0.0196375545903345*pr - 0.0786360455506324*pg + 1.0982736001409669*pb
-	return Color{r: linearToExtSRGB(lr) * a, g: linearToExtSRGB(lg) * a, b: linearToExtSRGB(lb) * a, a: a, meta: uint32(ColorSpaceDisplayP3) << colorSpaceShift}
+	return Color{r: linearToExtSRGB(lr) * a, g: linearToExtSRGB(lg) * a, b: linearToExtSRGB(lb) * a, a: a, meta: (uint32(ColorSpaceDisplayP3) << colorSpaceShift) | colorExplicitBit}
 }
 
 func Oklch(l, c, h, a float32) Color {
@@ -85,7 +87,7 @@ func Oklch(l, c, h, a float32) Color {
 	lr := +4.0767416621*lc - 3.3077115913*mc + 0.2309699292*sc
 	lg := -1.2684380046*lc + 2.6097574011*mc - 0.3413193965*sc
 	lb := -0.0041960863*lc - 0.7034186147*mc + 1.7076147010*sc
-	return Color{r: linearToExtSRGB(lr) * a, g: linearToExtSRGB(lg) * a, b: linearToExtSRGB(lb) * a, a: a, meta: uint32(ColorSpaceOklab) << colorSpaceShift}
+	return Color{r: linearToExtSRGB(lr) * a, g: linearToExtSRGB(lg) * a, b: linearToExtSRGB(lb) * a, a: a, meta: (uint32(ColorSpaceOklab) << colorSpaceShift) | colorExplicitBit}
 }
 
 func srgbCompToLinear(c float32) float64 {
@@ -103,10 +105,12 @@ func linearToExtSRGB(lin float64) float32 {
 	return float32(math.Copysign(1.055*math.Pow(al, 1.0/2.4)-0.055, lin))
 }
 
-func (c Color) exprHandle() uint32  { return c.meta & colorHandleMask }
-func (c Color) Space() ColorSpace   { return ColorSpace(c.meta >> colorSpaceShift) }
-func (c Color) IsZero() bool        { return c.r == 0 && c.g == 0 && c.b == 0 && c.a == 0 && c.exprHandle() == 0 }
-func (c Color) Premul() [4]float32  { return [4]float32{c.r, c.g, c.b, c.a} }
+func (c Color) exprHandle() uint32 { return c.meta & colorHandleMask }
+func (c Color) Space() ColorSpace  { return ColorSpace(c.meta >> colorSpaceShift) }
+func (c Color) IsZero() bool {
+	return c.meta&colorExplicitBit == 0 && c.r == 0 && c.g == 0 && c.b == 0 && c.a == 0 && c.exprHandle() == 0
+}
+func (c Color) Premul() [4]float32 { return [4]float32{c.r, c.g, c.b, c.a} }
 func (c Color) RGBA() (r, g, b, a float32) {
 	if c.a <= 0 {
 		return 0, 0, 0, 0
@@ -117,39 +121,43 @@ func (c Color) RGBA() (r, g, b, a float32) {
 	inv := 1 / c.a
 	return c.r * inv, c.g * inv, c.b * inv, c.a
 }
+
 // WithAlpha returns a static literal Color with alpha set to a; use ui.WithAlpha for reactive Colors.
 func (c Color) WithAlpha(a float32) Color {
 	if a = clamp01(a); a <= 0 || c.a <= 0 {
-		return Color{}
+		return Transparent()
 	}
 	sp := c.Space()
+	meta := (uint32(sp) << colorSpaceShift) | colorExplicitBit
 	if c.a == 1 {
-		return Color{r: c.r * a, g: c.g * a, b: c.b * a, a: a, meta: uint32(sp) << colorSpaceShift}
+		return Color{r: c.r * a, g: c.g * a, b: c.b * a, a: a, meta: meta}
 	}
 	s := a / c.a
 	if sp == ColorSpaceSRGB {
-		return Color{r: clamp01(c.r * s), g: clamp01(c.g * s), b: clamp01(c.b * s), a: a}
+		return Color{r: clamp01(c.r * s), g: clamp01(c.g * s), b: clamp01(c.b * s), a: a, meta: meta}
 	}
-	return Color{r: c.r * s, g: c.g * s, b: c.b * s, a: a, meta: uint32(sp) << colorSpaceShift}
+	return Color{r: c.r * s, g: c.g * s, b: c.b * s, a: a, meta: meta}
 }
+
 // ScaleAlpha returns a static literal Color with alpha scaled by factor; use ui.ScaleAlpha for reactive Colors.
 func (c Color) ScaleAlpha(factor float32) Color {
 	f := clamp01(factor)
 	if f <= 0 || c.a <= 0 {
-		return Color{}
+		return Transparent()
 	}
-	sp := uint32(c.Space()) << colorSpaceShift
+	meta := (uint32(c.Space()) << colorSpaceShift) | colorExplicitBit
 	if f == 1 {
-		return Color{r: c.r, g: c.g, b: c.b, a: c.a, meta: sp}
+		return Color{r: c.r, g: c.g, b: c.b, a: c.a, meta: meta}
 	}
-	return Color{r: c.r * f, g: c.g * f, b: c.b * f, a: c.a * f, meta: sp}
+	return Color{r: c.r * f, g: c.g * f, b: c.b * f, a: c.a * f, meta: meta}
 }
-func (c Color) PackRGBA8() uint32 {
+func (c Color) packRGBA8() uint32 {
 	if c.a <= 0 && c.r <= 0 && c.g <= 0 && c.b <= 0 {
 		return 0
 	}
 	return scene.PackRGBA8(uint8(math.Round(float64(clamp01(c.r)*255))), uint8(math.Round(float64(clamp01(c.g)*255))), uint8(math.Round(float64(clamp01(c.b)*255))), uint8(math.Round(float64(clamp01(c.a)*255))))
 }
+
 // Mix returns a static literal blend of c and other; use ui.Mix for reactive Colors.
 func (c Color) Mix(other Color, t float32, space ...MixSpace) Color {
 	sp := MixOklab
@@ -157,7 +165,7 @@ func (c Color) Mix(other Color, t float32, space ...MixSpace) Color {
 		sp = space[0]
 	}
 	m := mixColorSpace(c.Premul(), other.Premul(), clamp01(t), sp)
-	return Color{r: m[0], g: m[1], b: m[2], a: m[3], meta: uint32(max(c.Space(), other.Space())) << colorSpaceShift}
+	return Color{r: m[0], g: m[1], b: m[2], a: m[3], meta: (uint32(max(c.Space(), other.Space())) << colorSpaceShift) | colorExplicitBit}
 }
 
 type colorExprKind uint8
@@ -183,7 +191,7 @@ func StateColor(c *Ctx, st *State[Color]) Color {
 		return val
 	}
 	id := c.allocColorExpr(colorExpr{kind: colorExprState, baseState: st, baseLit: val.Premul(), alphaFloat: Float{val: 1}})
-	return Color{r: val.r, g: val.g, b: val.b, a: val.a, meta: (uint32(val.Space()) << colorSpaceShift) | (id & colorHandleMask)}
+	return Color{r: val.r, g: val.g, b: val.b, a: val.a, meta: (uint32(val.Space()) << colorSpaceShift) | colorExplicitBit | (id & colorHandleMask)}
 }
 func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color {
 	space := MixOklab
@@ -191,7 +199,7 @@ func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color {
 		space = spaceOpt[0]
 	}
 	m := mixColorSpace(a.Premul(), b.Premul(), clamp01(t.val), space)
-	outSpace := uint32(max(a.Space(), b.Space())) << colorSpaceShift
+	outSpace := (uint32(max(a.Space(), b.Space())) << colorSpaceShift) | colorExplicitBit
 	ah, bh := a.exprHandle(), b.exprHandle()
 	if ah == 0 && bh == 0 && t.handle == 0 || c == nil {
 		return Color{r: m[0], g: m[1], b: m[2], a: m[3], meta: outSpace}
@@ -226,7 +234,7 @@ func alphaColorExpr(c *Ctx, col Color, alpha Float, out Color, kind colorExprKin
 			expr.baseState, expr.baseLit = ce.baseState, ce.baseState.Peek().Premul()
 		}
 	}
-	out.meta = (uint32(col.Space()) << colorSpaceShift) | (c.allocColorExpr(expr) & colorHandleMask)
+	out.meta = (uint32(col.Space()) << colorSpaceShift) | colorExplicitBit | (c.allocColorExpr(expr) & colorHandleMask)
 	return out
 }
 func mixColorSpace(a, b [4]float32, t float32, sp MixSpace) [4]float32 {

@@ -586,7 +586,7 @@ func (o *Overlay) renderWithBackend(lw, lh int, scale float32, wantBackend strin
 		o.lastSnap = snap
 		o.hasLastSnap = true
 		o.rev.Set(o.rev.Peek() + 1)
-		o.view.RebuildFrame()
+		uibridge.RebuildFrame(o.view)
 	}
 	dt := 16 * time.Millisecond
 	if !o.lastStepAt.IsZero() {
@@ -596,7 +596,7 @@ func (o *Overlay) renderWithBackend(lw, lh int, scale float32, wantBackend strin
 		}
 	}
 	o.lastStepAt = now
-	stepRendered, _ := o.view.StepFrame(dt, now.Sub(o.baseTime))
+	stepRendered, _ := uibridge.StepFrame(o.view, dt, now.Sub(o.baseTime))
 	o.lastTexRendered = true
 	o.lastRendered = changed || stepRendered
 	return true

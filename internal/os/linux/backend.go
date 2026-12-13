@@ -832,7 +832,7 @@ func (s shell) OpenExternal(url string) error {
 	return xdg.OpenExternal(s.b.bus, url, s.b.pendingToken)
 }
 func (s shell) OpenPath(path string) error                      { return xdg.OpenPath(s.b.bus, path, s.b.pendingToken) }
-func (s shell) ShowItemInFolder(path string)                    { xdg.ShowItemInFolder(s.b.bus, path, s.b.pendingToken) }
+func (s shell) ShowItemInFolder(path string) error                { return xdg.ShowItemInFolder(s.b.bus, path, s.b.pendingToken) }
 func (shell) TrashItem(path string) error                       { return xdg.TrashItem(path) }
 func (shell) TrashItemResult(path string) (string, error)       { return xdg.TrashItemResult(path) }
 func (shell) PreviewItem(string) error                          { return driver.ErrUnsupported }

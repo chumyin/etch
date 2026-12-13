@@ -180,7 +180,7 @@ func (s *System) closeWorkers() {
 	s.workerMu.Unlock()
 	for _, w := range ws {
 		if w != nil {
-			w.CloseEngine()
+			w.closeEngine()
 		}
 	}
 }

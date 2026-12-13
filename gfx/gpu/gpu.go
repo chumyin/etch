@@ -2,7 +2,29 @@
 // for images, external textures, and custom shader materials.
 package gpu
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/ekesti/etch/internal/gfx/gpubridge"
+)
+
+func init() {
+	gpubridge.MakeImageHandle = func(id uint16, gen uint64) any { return ImageHandle{id: id, gen: gen} }
+	gpubridge.ImageHandleParts = func(h any) (uint16, uint64) {
+		v, _ := h.(ImageHandle)
+		return v.id, v.gen
+	}
+	gpubridge.MakeTextureHandle = func(id uint16, gen uint32) any { return TextureHandle{id: id, gen: gen} }
+	gpubridge.TextureHandleParts = func(h any) (uint16, uint32) {
+		v, _ := h.(TextureHandle)
+		return v.id, v.gen
+	}
+	gpubridge.MakeMaterialHandle = func(id uint16, gen uint32) any { return MaterialHandle{id: id, gen: gen} }
+	gpubridge.MaterialHandleParts = func(h any) (uint16, uint32) {
+		v, _ := h.(MaterialHandle)
+		return v.id, v.gen
+	}
+}
 
 // MaxCustomTextures is the maximum number of external textures bound to a single custom shader draw.
 const MaxCustomTextures = 4
@@ -34,32 +56,32 @@ func (b BackendKind) String() string {
 
 // ImageHandle is a lightweight generational reference for a retained uploaded image.
 type ImageHandle struct {
-	ID         uint16
-	Generation uint64
+	id  uint16
+	gen uint64
 }
 
-// Valid reports whether h references a non-zero image slot ID.
-func (h ImageHandle) Valid() bool { return h.ID != 0 }
+// Valid reports whether h references a non-zero image slot.
+func (h ImageHandle) Valid() bool { return h.id != 0 }
 
 // TextureHandle is a lightweight generational reference to a registered
 // external GPU or cross-surface texture slot.
 type TextureHandle struct {
-	ID  uint16
-	Gen uint32
+	id  uint16
+	gen uint32
 }
 
-// Valid reports whether h references a non-zero texture slot ID.
-func (h TextureHandle) Valid() bool { return h.ID != 0 }
+// Valid reports whether h references a non-zero texture slot.
+func (h TextureHandle) Valid() bool { return h.id != 0 }
 
 // MaterialHandle is a lightweight generational reference to a registered
 // custom shader material.
 type MaterialHandle struct {
-	ID  uint16
-	Gen uint32
+	id  uint16
+	gen uint32
 }
 
-// Valid reports whether h references a non-zero material slot ID.
-func (h MaterialHandle) Valid() bool { return h.ID != 0 }
+// Valid reports whether h references a non-zero material slot.
+func (h MaterialHandle) Valid() bool { return h.id != 0 }
 
 // MaterialBlendMode selects how a custom material's premultiplied RGBA output is composited.
 type MaterialBlendMode uint8
@@ -258,10 +280,9 @@ type ExternalTextureDesc struct {
 	Width         int
 	Height        int
 	Format        TextureFormat
-	ColorSpace    YCbCrColorSpace
-	Range         YCbCrRange
-	Premultiplied bool
-	BackendHint   BackendKind
+	ColorSpace  YCbCrColorSpace
+	Range       YCbCrRange
+	BackendHint BackendKind
 
 	// Native GPU / OS handles (zero-copy interop).
 	Handle      uintptr

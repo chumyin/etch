@@ -38,7 +38,7 @@
 //
 // Tier 3 — Escape Hatches & Diagnostics:
 //   - Custom containers & rendering: Custom (with CustomLayout), Handle.Draw, Handle.DrawOver, Shader, Portal, AnchorTo, Responsive,
-//     Handle.ExportLayer, Handle.MaskLayer, Handle.Filters, Handle.BackdropFilters, and View/Ctx resource registration
+//     Handle.Filters, Handle.BackdropFilters, and View/Ctx resource registration
 //     (RegisterMaterial, RegisterTexture, UploadImage).
 //   - Dev & diagnostics: View.Dev() (inspector, overrides, AuditParity, Diagnostics) and ui/uitest for deterministic virtual-clock testing.
 package ui

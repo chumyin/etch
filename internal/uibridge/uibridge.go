@@ -4,6 +4,8 @@
 package uibridge
 
 import (
+	"time"
+
 	igpu "github.com/ekesti/etch/internal/gfx/gpu"
 	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
@@ -33,6 +35,18 @@ var (
 
 	// DispatchEvent dispatches an internal OS SurfaceEvent to a *ui.View.
 	DispatchEvent func(view any, ev osinput.SurfaceEvent) osinput.EventOutcome
+
+	// ExportLayer attaches an internal export layer tag to a ui.Handle.
+	ExportLayer func(handle any, id uint16, exportOnly bool)
+
+	// StepFrame drives one synchronous L2+L1 frame tick on a *ui.View.
+	StepFrame func(view any, dt, now time.Duration) (bool, error)
+
+	// RebuildFrame runs a synchronous L2 build/layout/emit pass on a *ui.View.
+	RebuildFrame func(view any)
+
+	// MeasureFitContent measures intrinsic content bounds on a *ui.View.
+	MeasureFitContent func(view any, maxW, maxH float32) (w, h float32)
 
 	// DevView ctl adapters.
 	AuditLayout      func(view any) ctl.AuditLayoutResult

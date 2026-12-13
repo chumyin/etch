@@ -64,13 +64,13 @@ func TestFlexRowInHugColWithMinHeightAndRelayoutTextSync(t *testing.T) {
 		}
 	}
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	checkFrame("frame1")
 
 	// Trigger a parent relayout on frame 2 (the exact path where measureNode previously clobbered tx.layout).
 	tick.Set(1)
 	v.markNodeDirty(v.rootNode, nodeDirtyLayout)
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	checkFrame("frame2")
 }
 
@@ -94,7 +94,7 @@ func TestMeasureFitContentFlyoutMenuDoesNotInflateToWorkArea(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	w, h := v.MeasureFitContent(1728, 0)
+	w, h := v.measureFitContent(1728, 0)
 	if w < 180 || w > 340 {
 		t.Fatalf("MeasureFitContent(1728, 0) inflated menu width: got %.1fx%.1f, want tight [180..340]", w, h)
 	}
@@ -103,7 +103,7 @@ func TestMeasureFitContentFlyoutMenuDoesNotInflateToWorkArea(t *testing.T) {
 	}
 
 	v.surf.Resize(w, h, 2)
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	menuBox, rowBox, sepBox, scBox := v.box(menuID), v.box(rowID), v.box(sepID), v.box(shortcutID)
 	innerW := menuBox.Rect[2] - 10
 	if math.Abs(float64(sepBox.Rect[2]-innerW)) > 1.0 {
@@ -126,7 +126,7 @@ func TestHugWrapWithFlexChildDoesNotInflate(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	w, h := v.MeasureFitContent(1728, 0)
+	w, h := v.measureFitContent(1728, 0)
 	if math.Abs(float64(w-88)) > 1.0 || math.Abs(float64(h-24)) > 1.0 {
 		t.Fatalf("hug Wrap inflated: got %.1fx%.1f, want 88x24", w, h)
 	}
@@ -157,7 +157,7 @@ func TestHugBoxAndZStackWithFillLayerAndScopeLifting(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if r := v.box(zID).Rect; r[2] != 80 || r[3] != 28 {
 		t.Fatalf("hug ZStack inflated: got %v, want 80x28", r)
 	}
@@ -194,7 +194,7 @@ func TestHugCrossLinearAndGridAutoRowWithFillChild(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if r := v.box(rowID).Rect; r[2] != 300 || r[3] != 24 {
 		t.Fatalf("hug-cross Row inflated: got %v, want 300x24", r)
 	}
@@ -228,7 +228,7 @@ func TestFixedColStretchAutoWidthRowWithFlexWrappingText(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	rowBox, descBox, ctrlBox := v.box(rowID), v.box(descID), v.box(ctrlID)
 	if descBox.Rect[3] <= 16 {
 		t.Fatalf("expected multi-line wrapped desc in auto-width Row under stretched Col, got rect=%v", descBox.Rect)

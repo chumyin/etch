@@ -32,12 +32,12 @@ func TestWaveC1_UnifiedClockAndTimerHeap(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 
 	// Initial build happens at 0ms.
-	if _, err := v.StepFrame(16*time.Millisecond, 0); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 0); err != nil {
 		t.Fatalf("StepFrame 0ms: %v", err)
 	}
 
 	// Step past 50ms -> After fires once, Every not yet.
-	if _, err := v.StepFrame(16*time.Millisecond, 60*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 60*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 60ms: %v", err)
 	}
 	if afterCount != 1 || everyCount != 0 {
@@ -45,7 +45,7 @@ func TestWaveC1_UnifiedClockAndTimerHeap(t *testing.T) {
 	}
 
 	// Simulate a 10s stall jump -> Every catches up at most 1 tick cleanly (no catch-up storm).
-	if _, err := v.StepFrame(16*time.Millisecond, 10*time.Second); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 10*time.Second); err != nil {
 		t.Fatalf("StepFrame 10s: %v", err)
 	}
 	if afterCount != 1 || everyCount != 1 {
@@ -81,7 +81,7 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	if _, err := v.StepFrame(16*time.Millisecond, now); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
 		t.Fatalf("init StepFrame: %v", err)
 	}
 	b0 := builds.Load()
@@ -95,7 +95,7 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 		t.Fatal("RequestFrame should defer rebuild to VSync promoteVSyncScopes, not spin needsBuild")
 	}
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if builds.Load() != b0+1 {
 		t.Fatalf("expected 1 rebuild on next VSync after RequestFrame, got %d -> %d", b0, builds.Load())
 	}
@@ -103,7 +103,7 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	// Changing target registers driven channel and animates on StepFrame without dirty-scope spin between frames.
 	target.Set(100)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if len(v.drivenChans) == 0 {
 		t.Fatal("expected AnimateFloat in motion to register driven channel")
 	}
@@ -112,7 +112,7 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	}
 	for range 4 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if lastAnim <= 0 {
 		t.Fatalf("expected AnimateFloat to advance across VSync frames, got %v", lastAnim)
@@ -131,12 +131,12 @@ func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
 		_ = st.Get(c)
 		Box(c).Size(Px(16), Px(16))
 	}, ViewOptions{DisableTasks: true})
-	_, _ = v0.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v0.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if builds.Load() != 1 {
 		t.Fatalf("init builds=%d, want 1", builds.Load())
 	}
 	st.Set(cmpPair{A: 1, B: "x"})
-	_, _ = v0.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v0.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if builds.Load() != 1 {
 		t.Fatalf("equal struct Set triggered rebuild: builds=%d, want 1", builds.Load())
 	}
@@ -168,7 +168,7 @@ func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -185,13 +185,13 @@ func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
 		}
 	}()
 	for i := range 10 {
-		_, _ = v.StepFrame(16*time.Millisecond, time.Duration(32+i*16)*time.Millisecond)
+		_, _ = v.stepFrame(16*time.Millisecond, time.Duration(32+i*16)*time.Millisecond)
 	}
 	wg.Wait()
 
 	// Switch to plain Text + static Bg -> leaf subscriptions detach cleanly.
 	usePlain.Set(true)
-	_, _ = v.StepFrame(16*time.Millisecond, 256*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 256*time.Millisecond)
 	if len(v.nodeLeafUnsubs) != 0 {
 		t.Fatalf("expected all leaf unsubs detached after reuse as plain nodes, got %d", len(v.nodeLeafUnsubs))
 	}
@@ -210,10 +210,10 @@ func TestWaveC1_SelectableSurvivesRebuild(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	setNodeSelectionRange(v, txtNode, 2, 7)
 	tick.Set(1)
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if tx := v.nodeText(txtNode); tx == nil || !tx.selectable || tx.selStart != 2 || tx.selEnd != 7 {
 		t.Fatalf("expected selection (2,7) preserved across rebuild, got %+v", tx)
 	}
@@ -241,13 +241,13 @@ func TestWaveC1_ContextDeepCleanIntermediateScope(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if leafValue != "light" || leafBuilds.Load() != 1 || midBuilds.Load() != 1 {
 		t.Fatalf("unexpected initial state val=%q leaf=%d mid=%d", leafValue, leafBuilds.Load(), midBuilds.Load())
 	}
 
 	theme.Set("dark")
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if leafValue != "dark" || leafBuilds.Load() != 2 {
 		t.Fatalf("expected context update through clean intermediate scopes, val=%q leafBuilds=%d", leafValue, leafBuilds.Load())
 	}
@@ -278,7 +278,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if btnNode != 0 || v.surf.ChannelBank().ActiveChannelCount != 0 {
 		t.Fatalf("idle Presence should allocate 0 channels and 0 child nodes: btn=%d chans=%d", btnNode, v.surf.ChannelBank().ActiveChannelCount)
 	}
@@ -286,7 +286,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	// Show -> allocates 1 spring channel and focusable child.
 	show.Set(true)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if btnNode == 0 || !v.isNodeFocusable(btnNode) {
 		t.Fatalf("expected mounted child focusable while visible, btn=%d", btnNode)
 	}
@@ -297,7 +297,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	// Hide -> exiting suppresses focusability and hit/click delivery.
 	show.Set(false)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if v.isNodeFocusable(btnNode) {
 		t.Fatal("expected exiting Presence child to not be focusable")
 	}
@@ -323,7 +323,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	// Advance until settled -> channel is released completely.
 	for i := range 90 {
 		now += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		_, _ = v.stepFrame(16*time.Millisecond, now)
 		if v.surf.ChannelBank().ActiveChannelCount == 0 {
 			break
 		}
@@ -366,7 +366,7 @@ func TestWaveC1_MotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if !chA.Valid() || !chB.Valid() || chA == chB {
 		t.Fatalf("invalid channels chA=%v chB=%v", chA, chB)
 	}
@@ -375,7 +375,7 @@ func TestWaveC1_MotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 	tgt.Set(100)
 	stiff.Set(600)
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 
 	// Already-at-target OnSettle fires without polling spin.
 	if settled.Load() != 1 {
@@ -414,7 +414,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 
 	// ScrollTo applies synchronously so Offset() reflects it immediately without waiting for StepFrame.
 	sc.ScrollTo(0, 40)
@@ -428,7 +428,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 		t.Fatalf("before StepFrame AnimateTo Offset().y = %v, want starting offset 40", gotY)
 	}
 	now += 16 * time.Millisecond
-	_, _ = v.StepFrame(16*time.Millisecond, now)
+	_, _ = v.stepFrame(16*time.Millisecond, now)
 	_, midY := sc.Offset()
 	if midY <= 40 || midY >= 200 {
 		t.Fatalf("expected AnimateTo spring mid-flight offset in (40,200), got %v", midY)
@@ -451,7 +451,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 		}
 	}, ViewOptions{DisableTasks: true})
 	defer v2.Detach()
-	_, _ = v2.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v2.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	sn := v2.scrolls[unctlID]
 	if sn == nil || !sn.chY.Valid() {
 		t.Fatalf("expected uncontrolled scroll channel created, sn=%+v", sn)
@@ -461,7 +461,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 		t.Fatalf("expected uncontrolled scroll channel %v live in ChannelBank", chY)
 	}
 	unctl.Set(false)
-	_, _ = v2.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v2.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if _, ok := v2.surf.ChannelBank().Value(chY); ok {
 		t.Fatalf("expected uncontrolled scroll channel %v released after HasScroll cleared", chY)
 	}
@@ -494,7 +494,7 @@ func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	lx, ly := v.nodeLocalCoords(boxNode, 65, 55)
 	if lx != 25 || ly != 25 {
@@ -558,7 +558,7 @@ func TestWaveC1_SparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 		})
 	}, ViewOptions{})
 
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	_ = v.WaitTasks(context.Background())
 
 	if len(v.focusTrapNodes) != 1 || len(v.layoutHoverNodes) != 1 || len(v.shortcutCaptureNodes) != 1 {
@@ -569,9 +569,9 @@ func TestWaveC1_SparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 	// Move pointer into hovered box (populates both hoverChain and via StepFrame layoutHoverChain), then unmount it.
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 55})
 	v.markEmitDirty()
-	_, _ = v.StepFrame(16*time.Millisecond, 24*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 24*time.Millisecond)
 	showHover.Set(false)
-	_, _ = v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if hoverExits.Load() == 0 {
 		t.Fatal("expected unmounting hovered node to fire hover exit callback")
 	}

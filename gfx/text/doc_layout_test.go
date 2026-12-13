@@ -194,7 +194,7 @@ func utf16LenString(s string) int {
 func TestDocLayoutFenwickAndScrollJump(t *testing.T) {
 	t.Parallel()
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	// Build ~1 MiB multi-paragraph document (~10,000 paragraphs).
 	doc := buildMultiParaDoc(1<<20, 100)
@@ -294,7 +294,7 @@ func TestDocLayoutFenwickAndScrollJump(t *testing.T) {
 func TestDocLayoutMaterializeParityWithLayout(t *testing.T) {
 	t.Parallel()
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	text := "First indented paragraph wrapping across multiple words to test layout parity.\n" +
 		"第二段中文测试换行和字符宽度对齐。\n" +
@@ -379,7 +379,7 @@ func buildMultiParaDoc(targetBytes, approxParaBytes int) string {
 
 func BenchmarkDocLayout1MColdOpen(b *testing.B) {
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 	doc := buildMultiParaDoc(1<<20, 96)
 	p := Params{Style: Style{Size: 14}, Width: 640}
 	// Warm font lookup once so cold-open measures layout + viewport shaping, not font discovery.
@@ -400,7 +400,7 @@ func BenchmarkDocLayout1MColdOpen(b *testing.B) {
 
 func BenchmarkDocLayout1MEdit(b *testing.B) {
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 	doc := buildMultiParaDoc(1<<20, 96)
 	p := Params{Style: Style{Size: 14}, Width: 640}
 	src := NewSource(doc)
@@ -429,7 +429,7 @@ func BenchmarkDocLayout1MEdit(b *testing.B) {
 func TestDocLayoutApplyStringDiffUTF8AndNewlines(t *testing.T) {
 	t.Parallel()
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	var sb strings.Builder
 	for i := range 80 {
@@ -480,7 +480,7 @@ func TestDocLayoutApplyStringDiffUTF8AndNewlines(t *testing.T) {
 func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 	t.Parallel()
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	var sb strings.Builder
 	const totalParas = 1000
@@ -611,9 +611,9 @@ func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 
 	// Verify parallel preShapeParagraphs parity against sequential per-paragraph shaping (>= 64 unshaped paragraphs).
 	sysSeq := newSystem()
-	defer sysSeq.CloseEngine()
+	defer sysSeq.closeEngine()
 	sysPar := newSystem()
-	defer sysPar.CloseEngine()
+	defer sysPar.closeEngine()
 
 	dlSeq := NewDocLayout(sysSeq, baseParams, src)
 	dlPar := NewDocLayout(sysPar, baseParams, src)
@@ -652,7 +652,7 @@ func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 func TestDocLayoutParagraphGenAndCachedSize(t *testing.T) {
 	t.Parallel()
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	var sb strings.Builder
 	for i := range 24 {
@@ -733,7 +733,7 @@ func TestDocLayoutParagraphGenAndCachedSize(t *testing.T) {
 func TestDocLayoutStylerReentrantSystemCalls(t *testing.T) {
 	t.Parallel()
 	sys := newSystem()
-	defer sys.CloseEngine()
+	defer sys.closeEngine()
 
 	var sb strings.Builder
 	for i := range 96 {

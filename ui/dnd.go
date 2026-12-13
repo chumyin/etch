@@ -2,6 +2,8 @@ package ui
 
 import (
 	"cmp"
+	"image"
+	"image/draw"
 	"math"
 	"slices"
 	"time"
@@ -16,13 +18,12 @@ import (
 var fileListFormats = []transfer.Format{transfer.FileList}
 
 type DragPayload struct {
-	Data               transfer.Data
-	Local              any
-	Operations         transfer.Operation
-	Preview            []byte
-	PreviewW, PreviewH int
-	HotX, HotY         int
-	Native             bool
+	Data       transfer.Data
+	Local      any
+	Operations transfer.Operation
+	Preview    image.Image
+	HotX, HotY int
+	Native     bool
 }
 
 type DragEvent struct {
@@ -140,9 +141,10 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit
 	v.activeDrag = activeDragSession{seq: seq, sourceID: srcID, formats: payload.Data.Formats(), onEnd: ds.OnDragEnd, preview: ds.Preview, state: DragState{true, nodeKeySafe(v, srcID), float32(ev.X), float32(ev.Y), payload, 0}}
 	v.setCapturedNode(srcID)
 	if payload.Native {
+		previewPix, previewW, previewH := dragPreviewBGRA(payload.Preview)
 		req := input.DragRequest{
 			Data: payload.Data, Operations: payload.Operations, X: ev.X, Y: ev.Y,
-			Preview: payload.Preview, Width: payload.PreviewW, Height: payload.PreviewH, HotX: payload.HotX, HotY: payload.HotY,
+			Preview: previewPix, Width: previewW, Height: previewH, HotX: payload.HotX, HotY: payload.HotY,
 			Done: func(res transfer.Result) {
 				v.Post(func() {
 					if v.activeDrag.state.Active && v.activeDrag.seq == seq {
@@ -472,6 +474,23 @@ func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.Drop
 		return input.OutcomeHandled
 	}
 	return input.OutcomeIgnored
+}
+
+func dragPreviewBGRA(img image.Image) ([]byte, int, int) {
+	if img == nil {
+		return nil, 0, 0
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || w > 4096 || h > 4096 {
+		return nil, 0, 0
+	}
+	rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
+	for i := 0; i < len(rgba.Pix); i += 4 {
+		rgba.Pix[i], rgba.Pix[i+2] = rgba.Pix[i+2], rgba.Pix[i]
+	}
+	return rgba.Pix, w, h
 }
 
 func (v *View) syncDropFormats() {

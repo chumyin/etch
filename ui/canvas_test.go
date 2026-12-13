@@ -43,7 +43,7 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 				255, 255, 0, 255, 255, 255, 0, 255,
 				255, 255, 0, 255, 255, 255, 0, 255,
 			}
-			imgHandle, _ = c.UploadImage(2, 2, pix)
+			imgHandle, _ = c.UploadImageBytes(2, 2, pix, gpu.TexFormatRGBA8Premul)
 		}
 		if !texHandle.Valid() {
 			texHandle, _ = c.RegisterTexture(gpu.ExternalTextureDesc{
@@ -51,7 +51,6 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 				Width:         1,
 				Height:        1,
 				Format:        gpu.TexFormatRGBA8Premul,
-				Premultiplied: true,
 				CPUPixels:     []byte{0, 255, 255, 255},
 				CPUStride:     4,
 			})
@@ -87,7 +86,7 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 				cv.PopOpacity()
 				cv.PopTransform()
 
-				if imgHandle.ID != 0 {
+				if imgHandle.Valid() {
 					cv.DrawImage(geom.RectF{X: 70, Y: 24, W: 12, H: 12}, imgHandle, geom.RectF{}, Color{}, 2)
 				}
 				if texHandle.Valid() {
@@ -115,7 +114,7 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 	defer v.Detach()
 
 	wantNow := 125 * time.Millisecond
-	if _, err := v.StepFrame(16*time.Millisecond, wantNow); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, wantNow); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 	if gotNow != wantNow {
@@ -167,7 +166,7 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 	}, ViewOptions{})
 	defer v.Detach()
 
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 	if buildCount.Load() != 1 || drawCount.Load() != 1 {
@@ -183,8 +182,8 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 	layoutBefore := v.layoutGen
 	useBlue.Store(true)
 	drawRef.RequestDraw()
-	v.RebuildFrame()
-	if _, err := v.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+	v.rebuildFrame()
+	if _, err := v.stepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("redraw StepFrame: %v", err)
 	}
 
@@ -207,7 +206,7 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 		useBlue.Store(!useBlue.Load())
 		drawRef.RequestDraw()
 		stepTime += 16 * time.Millisecond
-		_, _ = v.StepFrame(16*time.Millisecond, stepTime)
+		_, _ = v.stepFrame(16*time.Millisecond, stepTime)
 	})
 	if allocs > 0 {
 		t.Fatalf("retained RequestDraw + StepFrame allocated %v times/op, want 0", allocs)
@@ -231,13 +230,13 @@ func BenchmarkRetainedDrawLeafRequestDraw(b *testing.B) {
 		})
 	}, ViewOptions{})
 	defer v.Detach()
-	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := range b.N {
 		toggle.Store(i&1 != 0)
 		drawRef.RequestDraw()
-		_, _ = v.StepFrame(16*time.Millisecond, time.Duration(i+2)*16*time.Millisecond)
+		_, _ = v.stepFrame(16*time.Millisecond, time.Duration(i+2)*16*time.Millisecond)
 	}
 }
 
@@ -261,7 +260,7 @@ func TestRoundedClipBorderCornerPreservationAndSrcOver(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 
@@ -316,7 +315,7 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame initial: %v", err)
 	}
 
@@ -338,7 +337,7 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 
 	// Update bound opacity via channel mutation + step frame; verify layer opacity + pixel brightness update at (20,115).
 	opState.Set(0.5)
-	if _, err := v.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame opacity update: %v", err)
 	}
 	var pixBuf []byte
@@ -350,7 +349,7 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 	// Prefix segment change triggers partial re-emit & TargetLayerOpacity rebase onto shifted segment.
 	prefixH.Set(32)
 	opState.Set(0.25)
-	if _, err := v.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame rebase: %v", err)
 	}
 	_, _, rgba = gpu.ReadbackPixels(sr, 120, 200, &pixBuf)
@@ -399,7 +398,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 
 	// Frame 1: Commit happens inside StepFrame and Draw requests a follow-up frame.
 	// Must schedule exactly one FramePaced request (never FrameImmediate / Post spin).
-	if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
 	if len(posted) != 0 {
@@ -411,7 +410,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 
 	// Frame 2: second RequestDraw still schedules exactly one FramePaced.
 	ms.requests = ms.requests[:0]
-	if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)
 	}
 	if len(posted) != 0 {
@@ -423,7 +422,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 
 	// Frame 3: animation settles (remaining == 0) -> zero follow-up requests!
 	ms.requests = ms.requests[:0]
-	if _, err := v.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 3: %v", err)
 	}
 	if len(posted) != 0 {
@@ -462,7 +461,7 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 	defer v.Detach()
 
 	v.surf.SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAccessibility)
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 	layoutBefore := v.layoutGen
@@ -472,7 +471,7 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 	// and execute Draw callbacks in deterministic paint/tree order (content then glide).
 	glideRef.RequestDraw()
 	contentRef.RequestDraw()
-	if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
 		t.Fatalf("fast-path StepFrame: %v", err)
 	}
 	if buildCount.Load() != 1 {
@@ -509,26 +508,26 @@ func TestCanvasNewAPIsAndViewResources(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
-	var ok bool
-	mat, ok = v.RegisterMaterial(gpu.MaterialDesc{
+	var err error
+	mat, err = v.RegisterMaterial(gpu.MaterialDesc{
 		Name:      "green-u0",
 		BlendMode: gpu.MaterialBlendPremul,
 		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
 			return in.U0
 		},
 	})
-	if !ok || !mat.Valid() {
-		t.Fatal("View.RegisterMaterial failed")
+	if err != nil || !mat.Valid() {
+		t.Fatalf("View.RegisterMaterial failed: %v", err)
 	}
-	mat2, ok := v.UpdateMaterial(mat, gpu.MaterialDesc{
+	mat2, err := v.UpdateMaterial(mat, gpu.MaterialDesc{
 		Name:      "green-u0-v2",
 		BlendMode: gpu.MaterialBlendPremul,
 		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
 			return in.U0
 		},
 	})
-	if !ok || mat2.Gen == mat.Gen {
-		t.Fatalf("View.UpdateMaterial failed: %+v -> %+v", mat, mat2)
+	if err != nil || mat2 == mat {
+		t.Fatalf("View.UpdateMaterial failed: %v (%+v -> %+v)", err, mat, mat2)
 	}
 	// Stale handle update/delete must be rejected.
 	if v.DeleteMaterial(mat) {
@@ -537,26 +536,26 @@ func TestCanvasNewAPIsAndViewResources(t *testing.T) {
 	mat = mat2
 
 	// Exercise texture & image resource lifecycle on View.
-	th, ok := v.RegisterTexture(gpu.ExternalTextureDesc{
+	th, err := v.RegisterTexture(gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 1, Height: 1,
 		Format: gpu.TexFormatRGBA8Premul, CPUPixels: []byte{255, 255, 255, 255},
 	})
-	if !ok || !th.Valid() {
-		t.Fatal("View.RegisterTexture failed")
+	if err != nil || !th.Valid() {
+		t.Fatalf("View.RegisterTexture failed: %v", err)
 	}
-	th2, ok := v.UpdateTexture(th, gpu.ExternalTextureDesc{
+	th2, err := v.UpdateTexture(th, gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 1, Height: 1,
 		Format: gpu.TexFormatRGBA8Premul, CPUPixels: []byte{0, 255, 0, 255},
 	})
-	if !ok || th2.Gen == th.Gen || v.DeleteTexture(th) || !v.DeleteTexture(th2) {
-		t.Fatalf("View texture update/delete lifecycle failed: th=%+v th2=%+v", th, th2)
+	if err != nil || th2 == th || v.DeleteTexture(th) || !v.DeleteTexture(th2) {
+		t.Fatalf("View texture update/delete lifecycle failed: err=%v th=%+v th2=%+v", err, th, th2)
 	}
-	ih, ok := v.UploadImage(1, 1, []byte{255, 0, 0, 255})
-	if !ok || !ih.Valid() || !v.DeleteImage(ih) {
-		t.Fatalf("View UploadImage/DeleteImage failed: %+v", ih)
+	ih, err := v.UploadImageBytes(1, 1, []byte{255, 0, 0, 255}, gpu.TexFormatRGBA8Premul)
+	if err != nil || !ih.Valid() || !v.DeleteImage(ih) {
+		t.Fatalf("View UploadImageBytes/DeleteImage failed: err=%v %+v", err, ih)
 	}
 
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 	var pix []byte

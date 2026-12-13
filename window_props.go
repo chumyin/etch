@@ -513,8 +513,13 @@ func (w *Window) SetVisibleOnAllWorkspaces(v bool) {
 }
 
 // SetIcon sets the icon of the window, shown in its title bar and taskbar
-// button (Linux, Windows), from a PNG image; nil restores the application
-// icon. macOS windows show no icon of their own.
+// button on Windows, from a PNG image; nil restores the application icon.
+//
+// On Linux/Wayland, SetIcon returns ErrUnsupported because Wayland compositors
+// derive window icons from the application's .desktop file app ID rather than
+// per-window pixel buffers (X11 compositors, when applicable, support window
+// icons). macOS windows show no icon of their own and SetIcon is a no-op
+// returning nil.
 func (w *Window) SetIcon(png []byte) error {
 	if w == nil || w.IsDestroyed() {
 		return ErrWindowClosed

@@ -189,14 +189,10 @@ type visualFacet struct {
 	Radii             [4]float32
 	Opacity           float32
 	HasOpacity        bool
-	Blend             BlendMode
-	Isolate           bool
-	Mask              MaskMode
-	BlurRadius        float32
-	BackdropBlur      float32
-	BackdropProgDir   [2]float32
-	BackdropProgStart float32
-	ColorFilter       [4]float32
+	Blend          BlendMode
+	Isolate        bool
+	BackdropBlur   float32
+	ColorFilter    [4]float32
 	HasColorFilter    bool
 	FLIPKey           uint64
 	FLIPFlags         uint8

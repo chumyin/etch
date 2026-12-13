@@ -6,6 +6,7 @@ import (
 
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -20,14 +21,17 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 	reqCount := 0
 	var gotCursor input.Cursor
 	childOV := NewOffscreenView(func(c *ui.Ctx) {
-		ui.Box(c).W(ui.Px(120)).H(ui.Px(80)).Bg(ui.RGBA(20.0/255, 30.0/255, 40.0/255, 1)).ExportLayer(7, false).Body(func() {
+		root := ui.Box(c).W(ui.Px(120)).H(ui.Px(80)).Bg(ui.RGBA(20.0/255, 30.0/255, 40.0/255, 1))
+		uibridge.ExportLayer(root, 7, false)
+		root.Body(func() {
 			ui.Box(c).W(ui.Px(80)).H(ui.Px(40)).Bg(ui.RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
 				Cursor(input.CursorPointer).
 				OnHover(func(h bool) { hovered = h }).
 				OnClick(func(*ui.InputEvent) { clicks++ })
 		})
 		// In-viewport export-only subtree (exportOnly=true: exported to target 9 and cleared from main target).
-		ui.Box(c).Float().Pos(84, 48).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1)).ExportLayer(9, true)
+		expOnly := ui.Box(c).Float().Pos(84, 48).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1))
+		uibridge.ExportLayer(expOnly, 9, true)
 	}, OffscreenViewOptions{
 		Backend:        "software",
 		Width:          120,
@@ -97,7 +101,6 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 		Width:         2,
 		Height:        2,
 		Format:        gpu.TexFormatRGBA8Premul,
-		Premultiplied: true,
 		CPUPixels: []byte{
 			99, 199, 55, 255, 99, 199, 55, 255,
 			99, 199, 55, 255, 99, 199, 55, 255,

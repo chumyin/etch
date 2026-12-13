@@ -625,6 +625,7 @@ func (*window) SetVibrancyTint(*driver.Color)   {}
 func (*window) SetActiveAppearance(bool)        {}
 func (*window) SetSkipTaskbar(bool)             {}
 func (*window) SetVisibleOnAllWorkspaces(bool)  {}
+// Wayland compositors derive window icons from the .desktop app ID rather than per-window buffers.
 func (*window) SetIcon([]byte) error            { return driver.ErrUnsupported }
 func (*window) SetMenu(*driver.Menu)            {}
 func (*window) SetAutoHideMenu(bool)            {}

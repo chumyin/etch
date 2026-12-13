@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	pubgpu "github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
@@ -16,12 +17,42 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
+// Backend selects the offscreen rendering backend for a TestView.
+type Backend string
+
+const (
+	// BackendSoftware selects the deterministic CPU software renderer (default when empty).
+	BackendSoftware Backend = "software"
+	// BackendNoop disables rendering for layout, event, and accessibility-only tests.
+	BackendNoop Backend = "noop"
+	// BackendMetal selects the macOS Metal offscreen renderer.
+	BackendMetal Backend = "metal"
+	// BackendVulkan selects the Vulkan offscreen renderer.
+	BackendVulkan Backend = "vulkan"
+	// BackendD3D12 selects the Windows D3D12 offscreen renderer.
+	BackendD3D12 Backend = "d3d12"
+)
+
+// BackendFromGPU converts a gfx/gpu.BackendKind to a uitest.Backend.
+func BackendFromGPU(kind pubgpu.BackendKind) Backend {
+	switch kind {
+	case pubgpu.BackendMetal:
+		return BackendMetal
+	case pubgpu.BackendVulkan:
+		return BackendVulkan
+	case pubgpu.BackendD3D12:
+		return BackendD3D12
+	default:
+		return BackendSoftware
+	}
+}
+
 // TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
 type TestViewOptions struct {
 	Width              int
 	Height             int
 	Scale              float64
-	Backend            string
+	Backend            Backend
 	ReducedMotion      *bool
 	RespectTextScale   *bool
 	Context            context.Context
@@ -67,7 +98,7 @@ type Harness struct {
 type TestView struct {
 	view    *ui.View
 	harness *Harness
-	backend string
+	backend Backend
 	rootFn  func(*ui.Ctx)
 	opts    TestViewOptions
 }
@@ -105,7 +136,7 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	}
 	backend := opts.Backend
 	if backend == "" {
-		backend = "software"
+		backend = BackendSoftware
 	}
 	pxW := max(int(math.Round(float64(w)*float64(scale))), 1)
 	pxH := max(int(math.Round(float64(h)*float64(scale))), 1)
@@ -114,8 +145,8 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 		r   gpu.Renderer
 		err error
 	)
-	if backend != "noop" && backend != "none" {
-		r, err = rt.NewOffscreenRenderer(backend, pxW, pxH, scale)
+	if backend != BackendNoop && backend != "none" {
+		r, err = rt.NewOffscreenRenderer(string(backend), pxW, pxH, scale)
 		if err != nil {
 			return nil, err
 		}
@@ -198,7 +229,7 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 	h.pending.Store(false)
 	h.steppedAny = true
 	h.now += dt
-	rendered, _ := h.view.StepFrame(dt, h.now)
+	rendered, _ := uibridge.StepFrame(h.view, dt, h.now)
 	ann, alt := h.surface.TakeNotices()
 	h.announces = append(h.announces, ann...)
 	h.alerts = append(h.alerts, alt...)

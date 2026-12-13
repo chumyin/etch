@@ -24,8 +24,8 @@ func TestUITextMaskAtlasRenderParityMetal3(t *testing.T) {
 			Text(c, "Hello Lavender").FontSize(22).Fg(Hex(0xFFFFFF))
 		})
 	}, ViewOptions{DisableTasks: true})
-	v.RebuildFrame()
-	if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+	v.rebuildFrame()
+	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 
@@ -95,7 +95,7 @@ func TestMetalVsSoftwareRoundedBorderAndOklabGradientParity(t *testing.T) {
 	defer mr.Destroy()
 	mv := newHeadlessView(mr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
 	defer mv.Detach()
-	if _, err := mv.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := mv.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("Metal StepFrame: %v", err)
 	}
 	mPix := make([]byte, W*H*4)
@@ -107,7 +107,7 @@ func TestMetalVsSoftwareRoundedBorderAndOklabGradientParity(t *testing.T) {
 	defer sr.Destroy()
 	sv := newHeadlessView(sr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
 	defer sv.Detach()
-	if _, err := sv.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := sv.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("Software StepFrame: %v", err)
 	}
 	var sBuf []byte

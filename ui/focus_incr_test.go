@@ -321,7 +321,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	for i := range numScopes {
 		applyHiddenFlags(v, subtrees[i].Peek().items, nodeMaps[i])
 	}
@@ -438,7 +438,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 			}
 		}
 
-		v.RebuildFrame()
+		v.rebuildFrame()
 		for i := range numScopes {
 			applyHiddenFlags(v, subtrees[i].Peek().items, nodeMaps[i])
 		}
@@ -505,7 +505,7 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "edge-init")
 
 	// Programmatic focus on TabIndex(-1) outside trap; Tab should still land on first in-trap item.
@@ -514,19 +514,19 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 
 	// Toggle nested FocusTrap off (falls back to modal portal).
 	nestedTrap.Set(false)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "edge-nested-trap-off")
 
 	// Drop Focusable + TextInput on reused nodes.
 	hasTI.Set(false)
 	keepFocusable.Set(false)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "edge-drop-focusable")
 
 	// Restore and collapse root directly.
 	hasTI.Set(true)
 	keepFocusable.Set(true)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	v.hdr(rootID).Flags |= nodeFlagCollapsed
 	v.markFocusNode(rootID)
 	assertFocusOrderMatchesRef(t, v, "edge-root-collapsed")
@@ -584,15 +584,15 @@ func TestFocusOrderMultiBlockTrap(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "multiblock-trap-on")
 
 	toggleDisable.Set(true)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "multiblock-trap-disable-mid")
 
 	trapOn.Set(false)
-	v.RebuildFrame()
+	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "multiblock-trap-off")
 }
 
@@ -638,7 +638,7 @@ func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*View, *
 			}
 		})
 	}, ViewOptions{DisableTasks: true})
-	v.RebuildFrame()
+	v.rebuildFrame()
 	return v, mutToggle, targetNode, secondNode
 }
 
@@ -647,7 +647,7 @@ func TestFocusOrderZeroAllocs(t *testing.T) {
 	// Warm up both Tab and Shift-Tab, plus a few scope rebuilds so scratch buffers & free lists reach steady capacity.
 	for range 4 {
 		mutToggle.Set(!mutToggle.Peek())
-		v.RebuildFrame()
+		v.rebuildFrame()
 		v.handleTabNavigation(false)
 		v.handleTabNavigation(true)
 	}
@@ -675,7 +675,7 @@ func TestFocusOrderZeroAllocs(t *testing.T) {
 	// 3. Single-subtree Scope rebuild + Tab query: 0 allocs after warm-up.
 	allocsSubtree := testing.AllocsPerRun(100, func() {
 		mutToggle.Set(!mutToggle.Peek())
-		v.RebuildFrame()
+		v.rebuildFrame()
 		v.handleTabNavigation(false)
 	})
 	if allocsSubtree != 0 {

@@ -66,7 +66,7 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 
 	ra, _ := rowA.Bounds()
 	rb, _ := rowB.Bounds()
@@ -125,7 +125,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 		})
 	}, ViewOptions{DisableTasks: true})
 
-	v.RebuildFrame()
+	v.rebuildFrame()
 
 	r0ID, midID, farID := row0.nodeID(), rowMid.nodeID(), rowFar.nodeID()
 	tMidID, tFarID := txtMid.nodeID(), txtFar.nodeID()
@@ -141,7 +141,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 
 	// Scrolling near row 1000 (y = 30000) must realize row1000 and defer row0.
 	ss.ScrollTo(0, 30000)
-	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
 	}
 	if v.hdr(midID).Flags&nodeFlagDeferredLayout != 0 {
@@ -194,9 +194,9 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 			})
 		})
 	}, ViewOptions{DisableTasks: true})
-	v2.RebuildFrame()
+	v2.rebuildFrame()
 	rev.Set(1)
-	v2.RebuildFrame()
+	v2.rebuildFrame()
 	offID := txtOff.nodeID()
 	if offID == 0 {
 		t.Fatalf("expected txtOff bound after scope reorder")
@@ -225,7 +225,7 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 			})
 		})
 	}, ViewOptions{DisableTasks: true})
-	v.RebuildFrame()
+	v.rebuildFrame()
 
 	bandB, ok1 := bandRef.Bounds()
 	closeB, ok2 := closeRef.Bounds()
@@ -255,7 +255,7 @@ func TestLayoutWrapFlexMinWidthSingleAndWrapped(t *testing.T) {
 				})
 			})
 		}, ViewOptions{DisableTasks: true})
-		v.RebuildFrame()
+		v.rebuildFrame()
 		labelB, _ = lRef.Bounds()
 		ctrlB, _ = cRef.Bounds()
 		return labelB, ctrlB

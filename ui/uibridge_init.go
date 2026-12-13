@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	igpu "github.com/ekesti/etch/internal/gfx/gpu"
 	osinput "github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
@@ -27,6 +29,28 @@ func init() {
 			return v.dispatchEvent(ev)
 		}
 		return osinput.OutcomeIgnored
+	}
+	uibridge.ExportLayer = func(handle any, id uint16, exportOnly bool) {
+		if h, ok := handle.(Handle); ok {
+			h.exportLayer(id, exportOnly)
+		}
+	}
+	uibridge.StepFrame = func(view any, dt, now time.Duration) (bool, error) {
+		if v, ok := view.(*View); ok && v != nil {
+			return v.stepFrame(dt, now)
+		}
+		return false, nil
+	}
+	uibridge.RebuildFrame = func(view any) {
+		if v, ok := view.(*View); ok && v != nil {
+			v.rebuildFrame()
+		}
+	}
+	uibridge.MeasureFitContent = func(view any, maxW, maxH float32) (float32, float32) {
+		if v, ok := view.(*View); ok && v != nil {
+			return v.measureFitContent(maxW, maxH)
+		}
+		return 0, 0
 	}
 	uibridge.NewView = func(surf *rt.Surface, root, opts any) any {
 		fn, o := unpackBridgeViewArgs(root, opts)

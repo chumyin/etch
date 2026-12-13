@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"github.com/ekesti/etch/internal/uibridge"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -379,7 +380,7 @@ func (m *mountManager) postPokeAfterRefresh() {
 			m.st.Bump()
 		}
 		if m.devView != nil {
-			m.devView.RebuildFrame()
+			uibridge.RebuildFrame(m.devView)
 			if m.devWin != nil {
 				if surf := m.devWin.Surface(); surf != nil {
 					surf.RequestFrame(driver.FrameImmediate)

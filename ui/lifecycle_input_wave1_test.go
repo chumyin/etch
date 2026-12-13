@@ -53,7 +53,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 				})
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// E23: Handle.TextInput defaults cursor to CursorText.
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 10})
@@ -63,14 +63,14 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 
 	// Focus text input -> IME becomes active.
 	inputRef.Focus(FocusOpts{Quiet: true})
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if !v.surf.TextInputState().Active || v.surf.TextInputState().NoInputMethod {
 		t.Fatalf("initial TextInputState = %+v, want Active=true NoInputMethod=false", v.surf.TextInputState())
 	}
 
 	// E2: toggling NoInputMethod syncs automatically after frame commit.
 	noIME.Set(true)
-	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	if !v.surf.TextInputState().NoInputMethod {
 		t.Fatalf("expected NoInputMethod=true after RebuildFrame commit")
 	}
@@ -114,7 +114,7 @@ func TestWave1ScaleAlpha(t *testing.T) {
 		f := Spring(c, 0.5, SpringSnappy())
 		Box(c).Size(Px(100), Px(50)).Bg(ScaleAlpha(c, base, f))
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	meta := v.surf.ActiveMeta()
 	found := false
 	for _, cb := range meta.ChannelBinds {
@@ -151,7 +151,7 @@ func TestWave1StickyHoverRefreshL1ToL2(t *testing.T) {
 			}
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Move pointer over popup.
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50})
@@ -162,7 +162,7 @@ func TestWave1StickyHoverRefreshL1ToL2(t *testing.T) {
 
 	// Close popup WITHOUT moving mouse -> RefreshHover notifies L2 -> under:in fires!
 	showPopup.Set(false)
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if !slices.Contains(log, "under:in") {
 		t.Fatalf("expected under:in on popup close without mouse motion, got %v", log)
 	}
@@ -181,14 +181,14 @@ func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 			Box(c).Size(Px(200), Px(600))
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	inputRef.Focus(FocusOpts{Quiet: true})
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	y0 := v.surf.TextInputState().Caret.Y
 
 	// Pure L1 scroll without L2 rebuild!
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 50, Precise: true, ScrollPhase: input.ScrollPhaseChanged})
-	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	if lastY <= 0 {
 		t.Fatalf("expected L1 scroll to invoke OnOffset, got lastY=%v", lastY)
 	}
@@ -208,12 +208,12 @@ func TestWave1DrivenChanSettleRebuild(t *testing.T) {
 		lastVal = AnimateFloat(c, target.Get(c), SpringSpec{Stiffness: 200, Damping: 12, Mass: 1})
 		Box(c).Size(Px(100), Px(50))
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	target.Set(100)
 	now := 32 * time.Millisecond
 	for range 200 {
-		v.StepFrame(16*time.Millisecond, now)
+		v.stepFrame(16*time.Millisecond, now)
 		now += 16 * time.Millisecond
 	}
 	if math.Abs(float64(lastVal-100)) > 0.5 {
@@ -246,7 +246,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 			},
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// E9: unhandled PointerLookUp & PointerScroll return OutcomeIgnored.
 	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 50}); out != input.OutcomeIgnored {
@@ -268,7 +268,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 	for _, m := range []input.EnvMask{input.EnvTitleBar, input.EnvRegion, input.EnvLocale, input.EnvFocused, input.EnvContentCorners, input.EnvWideGamut} {
 		before := builds
 		v.surf.SetEnv(v.surf.Env(), m)
-		v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+		v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 		if builds <= before {
 			t.Fatalf("EnvMask %v did not invalidate root scope", m)
 		}
@@ -310,7 +310,7 @@ func TestWave1DrawTextColoredBiDiRTL(t *testing.T) {
 			}
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	ws := v.surf.WorkScene()
 	sawRed, sawBlue, sawGreen := false, false, false
@@ -379,14 +379,14 @@ func TestWave1ChainableHandlersAndOnLayout(t *testing.T) {
 			OnKeyDown(func(*InputEvent) { order = append(order, "K1") }).
 			OnKeyDown(func(*InputEvent) { order = append(order, "K2") })
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if !slices.Equal(layoutOrder, []string{"L1", "L2"}) {
 		t.Fatalf("OnLayout order = %v, want [L1 L2]", layoutOrder)
 	}
 
 	// Rebuild frame 2 -> reused node must NOT duplicate-chain frame 1's handlers!
 	tick.Set(1)
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
@@ -423,12 +423,12 @@ func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
 			Box(c).Size(Px(300), Px(600))
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Start drag on card, move into bottom edge auto-scroll zone (y=290 of 300).
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 20, Button: 0, Buttons: 1})
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 290, Buttons: 1})
-	v.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if previewBuilt == 0 {
 		t.Fatalf("expected DragSource.Preview to render floating ghost portal")
 	}
@@ -438,9 +438,9 @@ func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
 
 	// Step again then drop over DropTarget -> pass-through ghost must NOT block DropTarget!
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 120, Buttons: 1})
-	v.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 120, Button: 0})
-	v.StepFrame(16*time.Millisecond, 64*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 64*time.Millisecond)
 	if !dropped {
 		t.Fatalf("expected DropTarget to receive drop through pass-through drag preview")
 	}
@@ -474,7 +474,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 			}
 		})
 	}, ViewOptions{})
-	v.StepFrame(16*time.Millisecond, 100*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 100*time.Millisecond)
 
 	// 1. Clicking inside box does NOT fire OnOutsidePress.
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
@@ -498,7 +498,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 
 	// 4. When TextInput is focused: unmodified KeyK is blocked, Cmd+S still fires!
 	inputRef.Focus(FocusOpts{Quiet: true})
-	v.StepFrame(16*time.Millisecond, 116*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 116*time.Millisecond)
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
 	if shortcutHits != 1 || cmdShortcutHits != 1 {
@@ -507,7 +507,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 
 	// 5. When CaptureShortcuts is active: even Cmd+S is blocked!
 	captureOn.Set(true)
-	v.StepFrame(16*time.Millisecond, 132*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 132*time.Millisecond)
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
 	if cmdShortcutHits != 1 {
 		t.Fatalf("CaptureShortcuts active: Cmd+S=%d, want 1", cmdShortcutHits)
@@ -517,7 +517,7 @@ func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	captureOn.Set(false)
 	showScope.Set(false)
 	v.Blur()
-	v.StepFrame(16*time.Millisecond, 148*time.Millisecond)
+	v.stepFrame(16*time.Millisecond, 148*time.Millisecond)
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyK})
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyS, Mods: input.ModSuper})
 	if shortcutHits != 1 || cmdShortcutHits != 1 {

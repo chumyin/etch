@@ -353,7 +353,7 @@ func (dv DevView) AuditParity(maxDelta float64) error {
 	if v == nil || v.surf == nil {
 		return fmt.Errorf("ui.DevView: nil view")
 	}
-	v.RebuildFrame()
+	v.rebuildFrame()
 	if v.rootFn == nil || v.surf.Renderer() == nil {
 		return nil
 	}
@@ -379,7 +379,7 @@ func (dv DevView) AuditParity(maxDelta float64) error {
 	refV := newHeadlessView(refR, float32(vp.W), float32(vp.H), sc, v.rootFn, freshOpts)
 	defer refV.Detach()
 	refV.surf.SetEnv(v.surf.Env(), input.EnvAll)
-	refV.RebuildFrame()
+	refV.rebuildFrame()
 	_, _ = refV.surf.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 	var wantBuf []byte
 	ww, wh, want := gpu.ReadbackPixels(refR, pw, ph, &wantBuf)

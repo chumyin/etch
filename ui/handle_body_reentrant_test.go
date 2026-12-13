@@ -29,7 +29,7 @@ func TestHandleBodyReentrantAppendsAndReusesPositionally(t *testing.T) {
 	}
 	surf := rt.NewSurface(&software.Renderer{}, 400, 400, 1)
 	v := newView(surf, app, ViewOptions{DisableTasks: true})
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	children := func() []NodeID {
 		var ids []NodeID
@@ -49,8 +49,8 @@ func TestHandleBodyReentrantAppendsAndReusesPositionally(t *testing.T) {
 		}
 	}
 
-	v.RebuildFrame()
-	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	v.rebuildFrame()
+	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	second := children()
 	if len(second) != 3 {
 		t.Fatalf("after rebuild root children = %d, want 3", len(second))

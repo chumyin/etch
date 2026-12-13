@@ -25,7 +25,7 @@ func TestGlyphRetainedShadeParity(t *testing.T) {
 	if !g.Font.shaded {
 		t.Skip("engine does not differentiate smoothing shades")
 	}
-	s.BeginFrame()
+	s.beginFrame()
 	dark := s.glyphRetained(g.Font, g.ID, 2, 0, false)
 	light := s.glyphRetained(g.Font, g.ID, 2, shadesCount-1, false)
 	flat := s.glyphRetained(g.Font, g.ID, 2, shadeFlat, false)
@@ -53,7 +53,7 @@ func TestGlyphRetainedShadeParity(t *testing.T) {
 	if sumInk(refLight) != lightInk {
 		t.Fatalf("GlyphRetained ink %d != Glyph ink %d", lightInk, sumInk(refLight))
 	}
-	s.EndFrame()
+	s.endFrame()
 }
 
 func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
@@ -65,13 +65,13 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	}
 	ids := []uint32{l.Lines[0].Glyphs[0].ID, l.Lines[0].Glyphs[1].ID}
 	f := l.Lines[0].Glyphs[0].Font
-	s.BeginFrame()
+	s.beginFrame()
 	r1 := s.glyphRunRetained(f, ids, []float32{10.4, 18.4}, 1, 0, false)
 	r2 := s.glyphRunRetained(f, ids, []float32{250.8, 258.8}, 1, 0, false)
 	if !r1.OK || r1 != r2 {
 		t.Fatalf("GlyphRunRetained not translation-invariant: r1=%+v r2=%+v", r1, r2)
 	}
-	s.EndFrame()
+	s.endFrame()
 
 	// Verify shared pool shares GlyphRetained hits cleanly across distinct Systems.
 	sharedPool := newAtlasPool(atlasPoolOptions{})
@@ -81,7 +81,7 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	l3 := sysB.Layout(Params{Text: "ab", Style: Style{Size: 16}})
 	g0 := l2.Lines[0].Glyphs[0]
 	gB := l3.Lines[0].Glyphs[0]
-	sysA.BeginFrame()
+	sysA.beginFrame()
 	imgA := sysA.glyphRetained(g0.Font, g0.ID, 1, 0, false)
 	imgB := sysB.glyphRetained(gB.Font, gB.ID, 1, 0, false)
 	if !imgA.OK || imgA != imgB {
@@ -92,7 +92,7 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	if !rA.OK || rA != rB {
 		t.Fatalf("shared GlyphRunRetained missed across Systems: A=%+v B=%+v", rA, rB)
 	}
-	sysA.EndFrame()
+	sysA.endFrame()
 }
 
 func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
@@ -144,7 +144,7 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	l := s.Layout(Params{Text: "Etch", Style: Style{Size: 16}})
 	g := l.Lines[0].Glyphs[0]
 
-	s.BeginFrame()
+	s.beginFrame()
 	pinned := s.glyphRetained(g.Font, g.ID, 1, 0, false)
 	if !pinned.OK || !s.pin(pinned) {
 		t.Fatalf("failed to pin retained glyph: %+v", pinned)
@@ -159,11 +159,11 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 			s.maskAtlas.Put(sl, make([]byte, 240*240), 240)
 		}
 	}
-	s.EndFrame()
+	s.endFrame()
 
-	s.BeginFrame()
+	s.beginFrame()
 	s.pool.leftOut(scene.AtlasMask, 240, 240)
-	s.MakeRoom()
+	s.makeRoom()
 	s.ReleaseShaping()
 	s.TrimMemory()
 	if s.maskAtlas.Page(atlas.PageID(pinned.Page)) == nil ||
@@ -173,7 +173,7 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	if got := s.glyphRetained(g.Font, g.ID, 1, 0, false); got != pinned {
 		t.Fatalf("pinned retained glyph invalidated: %+v != %+v", got, pinned)
 	}
-	s.EndFrame()
+	s.endFrame()
 
 	if !s.unpin(pinned) {
 		t.Fatal("Unpin failed")
@@ -255,7 +255,7 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 
 	// Shared-pool Reuse clears only the caller System's local caches without destroying sibling state.
 	maskPtr, shapePtr, colorPtr := s2.maskAtlas, s2.shapeAtlas, s2.colorAtlas
-	s1.Reuse()
+	s1.reuse()
 	if !s1.pin(r0) {
 		t.Fatal("shared-pool Reuse wiped sibling/shared glyph page prematurely")
 	}
@@ -349,8 +349,8 @@ func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		sys.CloseEngine()
-		sys.CloseEngine()
+		sys.closeEngine()
+		sys.closeEngine()
 	}()
 	wg.Wait()
 
