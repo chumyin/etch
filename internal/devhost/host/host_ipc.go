@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -1266,8 +1267,31 @@ func (h *Host) forwardSurfaceEventMode(winID uint32, ev driver.SurfaceEvent, for
 	if c == nil {
 		return driver.OutcomeIgnored
 	}
-	if winID <= 1 && ev.Kind == driver.SurfaceFrame && h.pendingFrames.Load() >= 2 {
-		return driver.OutcomeDeferred
+	isPrimaryFrame := winID <= 1 && ev.Kind == driver.SurfaceFrame
+	if isPrimaryFrame {
+		if h.pendingFrames.Load() >= 1 {
+			h.deferredFrameRetry.Store(true)
+			return driver.OutcomeDeferred
+		}
+		if ev.Paced {
+			if fwdNS := h.primaryFrameForwardedNS.Load(); fwdNS > 0 {
+				guard := ev.RefreshPeriod
+				if guard <= 0 {
+					guard = 16 * time.Millisecond
+				}
+				guard = min(max(guard, 2*time.Millisecond), 16*time.Millisecond)
+				if int64(driver.MonotonicNow())-fwdNS < int64(guard) {
+					h.deferredFrameRetry.Store(true)
+					return driver.OutcomeDeferred
+				}
+			}
+			if h.renderer != nil {
+				if fw, ok := h.renderer.(gpu.FrameWaiter); ok && !fw.Ready(h.wakeDrawableForPrimary) {
+					h.drawableDeferrals.Add(1)
+					return driver.OutcomeDeferred
+				}
+			}
+		}
 	}
 	if ev.Kind == driver.SurfaceResize && (ev.Width <= 0 || ev.Height <= 0) {
 		if w := h.wins[winID]; w != nil {
@@ -1299,7 +1323,13 @@ func (h *Host) forwardSurfaceEventMode(winID uint32, ev driver.SurfaceEvent, for
 		msg.DragItems = transferToWire(ev.Drag.Data)
 	}
 	raw := proto.AppendSurfaceEvent(nil, msg)
+	if isPrimaryFrame {
+		h.primaryFrameForwardedNS.Store(int64(driver.MonotonicNow()))
+	}
 	if err := c.sendMsg(proto.MsgSurfaceEvent, raw); err != nil {
+		if isPrimaryFrame {
+			h.primaryFrameForwardedNS.Store(0)
+		}
 		if reqID != 0 {
 			h.dropSyncWaiter(reqID)
 		}

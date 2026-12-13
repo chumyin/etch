@@ -161,10 +161,13 @@ type Host struct {
 	diffEnabled          atomic.Bool
 	hotPatching          atomic.Bool
 	needReset            atomic.Bool
-	hasAppFrame          atomic.Bool
-	clientReqFrame       atomic.Bool
-	pendingFrames        atomic.Int32
-	lastBufferAge        atomic.Uint32
+	hasAppFrame             atomic.Bool
+	clientReqFrame          atomic.Bool
+	pendingFrames           atomic.Int32
+	frameNowPosted          atomic.Bool
+	deferredFrameRetry      atomic.Bool
+	primaryFrameForwardedNS atomic.Int64
+	lastBufferAge           atomic.Uint32
 	lastPresentNS        atomic.Int64
 	lastCullMode         atomic.Uint32
 	lastRDGMode          atomic.Uint32

@@ -2,7 +2,10 @@ package host
 
 import (
 	"errors"
+	"net"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/proto"
@@ -174,5 +177,142 @@ func TestHostRenderSceneOnMainReturnsDeviceLostError(t *testing.T) {
 	_, _, _, _, nextAge, rerr := h.renderSceneOnMain(sc, uint8(scene.CullCPU))
 	if !errors.Is(rerr, gpu.ErrDeviceLost) || nextAge != 0 || !dead.destroyed || h.renderer == dead {
 		t.Fatalf("unexpected device-lost recovery result: err=%v nextAge=%d destroyed=%v same=%v", rerr, nextAge, dead.destroyed, h.renderer == dead)
+	}
+}
+
+type spyFrameWaiterRenderer struct {
+	mu         sync.Mutex
+	ready      bool
+	presentErr error
+	wake       func()
+	readyCalls int
+}
+
+func (s *spyFrameWaiterRenderer) Caps() gpu.Caps {
+	return gpu.Caps{Backend: gpu.BackendD3D12, MaxTextureSize: 4096, MaxInFlight: 3}
+}
+func (s *spyFrameWaiterRenderer) Resize(int, int, float32) error { return nil }
+func (s *spyFrameWaiterRenderer) BufferAge() uint32              { return 1 }
+func (s *spyFrameWaiterRenderer) Render(*scene.GPUScene, *gpu.RDGPlan, gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, nil
+}
+func (s *spyFrameWaiterRenderer) Present() error                  { return s.presentErr }
+func (s *spyFrameWaiterRenderer) SetResidency(gpu.ResidencyTier) {}
+func (s *spyFrameWaiterRenderer) Destroy()                        {}
+func (s *spyFrameWaiterRenderer) Ready(wake func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readyCalls++
+	if s.ready {
+		return true
+	}
+	s.wake = wake
+	return false
+}
+
+func TestHostForwardSurfaceFrameRespectsFrameWaiterReadyAndBackpressure(t *testing.T) {
+	h, err := New(Config{GPUPref: "software"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer h.Quit()
+
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := c2.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	cc := &clientConn{conn: c1, fw: proto.NewFrameWriter(c1)}
+	h.clientMu.Lock()
+	h.client = cc
+	h.clientMu.Unlock()
+
+	waiter := &spyFrameWaiterRenderer{ready: false}
+	h.renderer = waiter
+
+	// Paced frame while FrameWaiter is not ready must defer and capture wake callback.
+	out := h.forwardSurfaceEventMode(1, driver.SurfaceEvent{
+		Kind:          driver.SurfaceFrame,
+		Paced:         true,
+		RefreshPeriod: 16 * time.Millisecond,
+	}, false)
+	if out != driver.OutcomeDeferred {
+		t.Fatalf("expected OutcomeDeferred when FrameWaiter not ready, got %v", out)
+	}
+	if h.drawableDeferrals.Load() != 1 {
+		t.Fatalf("expected drawableDeferrals=1, got %d", h.drawableDeferrals.Load())
+	}
+	waiter.mu.Lock()
+	hasWake := waiter.wake != nil
+	waiter.ready = true
+	waiter.mu.Unlock()
+	if !hasWake {
+		t.Fatal("expected Ready() to receive wakeDrawableForPrimary callback")
+	}
+
+	// Once ready, paced frame forwards cleanly and sets the IPC in-flight guard.
+	out = h.forwardSurfaceEventMode(1, driver.SurfaceEvent{
+		Kind:          driver.SurfaceFrame,
+		Paced:         true,
+		RefreshPeriod: 16 * time.Millisecond,
+	}, false)
+	if out != driver.OutcomeHandled {
+		t.Fatalf("expected OutcomeHandled when FrameWaiter ready, got %v", out)
+	}
+	// Duplicate paced frame during IPC flight must defer without flooding Process B.
+	out = h.forwardSurfaceEventMode(1, driver.SurfaceEvent{
+		Kind:          driver.SurfaceFrame,
+		Paced:         true,
+		RefreshPeriod: 16 * time.Millisecond,
+	}, false)
+	if out != driver.OutcomeDeferred || !h.deferredFrameRetry.Load() {
+		t.Fatalf("expected duplicate paced frame during IPC flight to defer with retry, got out=%v retry=%v", out, h.deferredFrameRetry.Load())
+	}
+
+	// Clearing forwarded timestamp and setting pendingFrames=1 must still defer.
+	h.primaryFrameForwardedNS.Store(0)
+	h.deferredFrameRetry.Store(false)
+	h.pendingFrames.Store(1)
+	out = h.forwardSurfaceEventMode(1, driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: false}, false)
+	if out != driver.OutcomeDeferred || !h.deferredFrameRetry.Load() {
+		t.Fatalf("expected OutcomeDeferred with retry when pendingFrames=1, got out=%v retry=%v", out, h.deferredFrameRetry.Load())
+	}
+	h.pendingFrames.Store(0)
+}
+
+func TestHostPresentFrameSkippedArmsWaiterWithoutRenderError(t *testing.T) {
+	h, err := New(Config{GPUPref: "software"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer h.Quit()
+
+	waiter := &spyFrameWaiterRenderer{ready: false, presentErr: gpu.ErrFrameSkipped}
+	h.renderer = waiter
+	h.lastW, h.lastH, h.lastScale = 128, 128, 1
+
+	sc := &scene.GPUScene{LayoutWidth: 128, LayoutHeight: 128, Scale: 1}
+	raw := proto.AppendETCHFRM2(nil, &proto.FramePacket{Scene: *sc})
+	ack, ok := h.processStagedFrameOnMain(nil, proto.FrameReady{WinID: 1, FrameSeq: 7}, raw, 1234)
+	if ok || !ack.Contended {
+		t.Fatalf("expected Contended ack on ErrFrameSkipped, got ok=%v ack=%+v", ok, ack)
+	}
+	if h.renderErrors.Load() != 0 {
+		t.Fatalf("expected renderErrors=0 on ErrFrameSkipped, got %d", h.renderErrors.Load())
+	}
+	if h.drawableDeferrals.Load() != 1 {
+		t.Fatalf("expected drawableDeferrals=1 on ErrFrameSkipped, got %d", h.drawableDeferrals.Load())
+	}
+	waiter.mu.Lock()
+	armed := waiter.wake != nil && waiter.readyCalls == 1
+	waiter.mu.Unlock()
+	if !armed {
+		t.Fatal("expected ErrFrameSkipped on Present() to arm FrameWaiter.Ready(wake)")
 	}
 }

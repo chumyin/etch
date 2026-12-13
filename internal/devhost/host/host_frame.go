@@ -64,17 +64,35 @@ func (h *Host) stageFrameBytes(ready proto.FrameReady, inline []byte) (*[]byte, 
 	return buf, true
 }
 
+func (h *Host) wakeDrawableForPrimary() {
+	if h == nil || h.closedOrQuitting() || !h.frameNowPosted.CompareAndSwap(false, true) {
+		return
+	}
+	h.postMain(func() {
+		h.frameNowPosted.Store(false)
+		if h.closedOrQuitting() {
+			return
+		}
+		if win := h.primaryWindowOnMain(); win != nil {
+			if surf := win.Surface(); surf != nil {
+				surf.FrameNow()
+			}
+		}
+	})
+}
+
 // handleFrameAsync stages SHM/inline frame bytes on the network reader goroutine
 // and dispatches decode + GPU render strictly onto the OS main thread. FrameAck is
 // always sent after Host's renderer completes Present() so Process B is paced 1:1
 // to VSync-paced swapchains (preventing multi-frame D3D12/Vulkan/Metal queue pileup)
 // and receives the exact next-slot BufferAge for partial-damage preservation.
 func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline []byte) {
-	tRecv := int64(driver.MonotonicNow())
-	queueWait := computeFrameQueueWaitNS(cc, ready.SubmitNS, tRecv)
-
+	if ready.WinID <= 1 {
+		h.primaryFrameForwardedNS.Store(0)
+	}
 	stagedBuf, stagedOK := h.stageFrameBytes(ready, inline)
 	if !stagedOK {
+		queueWait := computeFrameQueueWaitNS(cc, ready.SubmitNS, int64(driver.MonotonicNow()))
 		h.renderErrors.Add(1)
 		h.sendFrameAck(cc, proto.FrameAck{
 			WinID:       ready.WinID,
@@ -88,6 +106,7 @@ func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline [
 	if ready.WinID > 1 {
 		h.postMain(func() {
 			defer h.releaseStageBuf(stagedBuf)
+			queueWait := computeFrameQueueWaitNS(cc, ready.SubmitNS, int64(driver.MonotonicNow()))
 			ack, ok := h.processChildFrameOnMain(cc, ready, *stagedBuf, queueWait)
 			if !ok {
 				ack.WinID = ready.WinID
@@ -101,8 +120,8 @@ func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline [
 
 	h.pendingFrames.Add(1)
 	h.postMain(func() {
-		defer h.pendingFrames.Add(-1)
 		defer h.releaseStageBuf(stagedBuf)
+		queueWait := computeFrameQueueWaitNS(cc, ready.SubmitNS, int64(driver.MonotonicNow()))
 		ack, ok := h.processStagedFrameOnMain(cc, ready, *stagedBuf, queueWait)
 		if !ok {
 			ack.WinID = ready.WinID
@@ -110,6 +129,13 @@ func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline [
 			ack.Contended = true
 		}
 		h.sendFrameAck(cc, ack)
+		if h.pendingFrames.Add(-1) == 0 && h.deferredFrameRetry.Swap(false) && !h.closedOrQuitting() {
+			if win := h.primaryWindowOnMain(); win != nil {
+				if surf := win.Surface(); surf != nil {
+					surf.RequestFrame(driver.FramePaced)
+				}
+			}
+		}
 	})
 }
 
@@ -231,14 +257,18 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 
 	stats, renderNS, presentNS, bufAge, nextBufAge, rerr := h.renderSceneOnMain(activeScene, h.curPkt.Telemetry.CullMode)
 	if rerr != nil {
-		h.renderErrors.Add(1)
+		if !errors.Is(rerr, gpu.ErrFrameSkipped) {
+			h.renderErrors.Add(1)
+		}
 		return proto.FrameAck{
-			WinID:        ready.WinID,
-			FrameSeq:     ready.FrameSeq,
-			Contended:    true,
-			HostDecodeNS: decodeNS,
-			HostRenderNS: renderNS,
-			BufferAge:    nextBufAge,
+			WinID:         ready.WinID,
+			FrameSeq:      ready.FrameSeq,
+			Contended:     true,
+			HostQueueNS:   queueWait,
+			HostDecodeNS:  decodeNS,
+			HostRenderNS:  renderNS,
+			HostPresentNS: presentNS,
+			BufferAge:     nextBufAge,
 		}, false
 	}
 
@@ -522,6 +552,8 @@ func (h *Host) resetAppStateForNewClientOnMain(closeTransient bool) {
 	h.unrenderedOverwrites.Store(0)
 	h.drawableDeferrals.Store(0)
 	h.renderErrors.Store(0)
+	h.deferredFrameRetry.Store(false)
+	h.primaryFrameForwardedNS.Store(0)
 	h.lastSeenJankTotal.Store(0)
 	h.lastSeenJankSeq.Store(0)
 	h.clearAllWinTextInput()
@@ -712,6 +744,13 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	if errors.Is(presErr, gpu.ErrDeviceLost) {
 		h.recoverDeviceLostOnMain(pxW, pxH, scale)
 		return stats, renderNS, presentNS, bufAge, 0, presErr
+	}
+	if errors.Is(presErr, gpu.ErrFrameSkipped) {
+		h.drawableDeferrals.Add(1)
+		if fw, ok := h.renderer.(gpu.FrameWaiter); ok {
+			_ = fw.Ready(h.wakeDrawableForPrimary)
+		}
+		return stats, renderNS, presentNS, bufAge, h.renderer.BufferAge(), presErr
 	}
 	nextBufAge = h.renderer.BufferAge()
 	return stats, renderNS, presentNS, bufAge, nextBufAge, nil
