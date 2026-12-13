@@ -8,6 +8,7 @@ import (
 	c0rt "github.com/ekesti/c0/rt"
 	"math"
 	"runtime"
+	"structs"
 	"unsafe"
 )
 
@@ -98,6 +99,57 @@ func init() {
 			runtime.KeepAlive(run)
 			runtime.KeepAlive(out)
 			return f.GR[0]
+		}
+	}
+	dwFactory4TranslateColorGlyphRun = func(this uintptr, origin dwPoint2F, run *dwGlyphRun, desc uintptr, formats uintptr, measuring uintptr, transform uintptr, palette uintptr, out *uintptr) uintptr {
+		if runtime.GOARCH == "arm64" {
+			f := c0rt.Frame{Fn: 320, Flags: c0rt.FlagCOM, GP: [8]uintptr{this, uintptr(unsafe.Pointer(run)), desc, formats, measuring, transform, palette, uintptr(unsafe.Pointer(out))}, FP: [8]uint64{c0rt.ReadU64(unsafe.Pointer(&origin), 0, 4), c0rt.ReadU64(unsafe.Pointer(&origin), 4, 4)}}
+			f.Exec()
+			runtime.KeepAlive(run)
+			runtime.KeepAlive(out)
+			return f.GR[0]
+		} else {
+			var buf [40]byte
+			bp := unsafe.Pointer(&buf[0])
+			c0rt.WriteU64(bp, 0, 8, uint64(formats))
+			c0rt.WriteU64(bp, 8, 8, uint64(measuring))
+			c0rt.WriteU64(bp, 16, 8, uint64(transform))
+			c0rt.WriteU64(bp, 24, 8, uint64(palette))
+			c0rt.WriteU64(bp, 32, 8, uint64(uintptr(unsafe.Pointer(out))))
+			f := c0rt.Frame{Fn: 320, Flags: c0rt.FlagCOM, GP: [8]uintptr{this, uintptr(c0rt.ReadU64(unsafe.Pointer(&origin), 0, 8)), uintptr(unsafe.Pointer(run)), desc}, Stack: bp, StackSz: 40}
+			f.Exec()
+			runtime.KeepAlive(run)
+			runtime.KeepAlive(out)
+			return f.GR[0]
+		}
+	}
+	dwFaceGetGlyphRunOutline = func(this uintptr, emSize float32, glyphIndices *uint16, glyphAdvances *float32, glyphOffsets *dwGlyphOffset, glyphCount uint32, isSideways int32, isRightToLeft int32, sink uintptr) uintptr {
+		if runtime.GOARCH == "arm64" {
+			hf := c0rt.Acquire()
+			hf.Pins[0] = unsafe.Pointer(glyphIndices)
+			hf.Pins[1] = unsafe.Pointer(glyphAdvances)
+			hf.Pins[2] = unsafe.Pointer(glyphOffsets)
+			hf.Frame = c0rt.Frame{Fn: 112, Flags: c0rt.FlagCOM, GP: [8]uintptr{this, uintptr(unsafe.Pointer(glyphIndices)), uintptr(unsafe.Pointer(glyphAdvances)), uintptr(unsafe.Pointer(glyphOffsets)), uintptr(glyphCount), uintptr(isSideways), uintptr(isRightToLeft), sink}, FP: [8]uint64{uint64(math.Float32bits(emSize))}}
+			hf.Exec()
+			ret := hf.GR[0]
+			c0rt.Release(hf)
+			return ret
+		} else {
+			hf := c0rt.Acquire()
+			bp := unsafe.Pointer(&hf.Buf[0])
+			hf.Pins[0] = unsafe.Pointer(glyphIndices)
+			hf.Pins[1] = unsafe.Pointer(glyphAdvances)
+			hf.Pins[2] = unsafe.Pointer(glyphOffsets)
+			c0rt.WriteU64(bp, 0, 8, uint64(uintptr(unsafe.Pointer(glyphOffsets))))
+			c0rt.WriteU64(bp, 8, 4, uint64(uintptr(glyphCount)))
+			c0rt.WriteU64(bp, 16, 4, uint64(uintptr(isSideways)))
+			c0rt.WriteU64(bp, 24, 4, uint64(uintptr(isRightToLeft)))
+			c0rt.WriteU64(bp, 32, 8, uint64(sink))
+			hf.Frame = c0rt.Frame{Fn: 112, Flags: c0rt.FlagCOM, GP: [8]uintptr{0: this, 2: uintptr(unsafe.Pointer(glyphIndices)), 3: uintptr(unsafe.Pointer(glyphAdvances))}, FP: [8]uint64{1: uint64(math.Float32bits(emSize))}, Stack: bp, StackSz: 40}
+			hf.Exec()
+			ret := hf.GR[0]
+			c0rt.Release(hf)
+			return ret
 		}
 	}
 	dwFactory2CreateGlyphRunAnalysis = func(this uintptr, run *dwGlyphRun, transform uintptr, rendering uintptr, measuring uintptr, gridFit uintptr, antialias uintptr, x float32, y float32, out *uintptr) uintptr {
@@ -296,3 +348,19 @@ func init() {
 		}
 	}
 }
+
+type _c0_cbframe_sinkBeginFigureCB struct {
+	_  structs.HostLayout
+	a0 uintptr
+	a1 dwPoint2F
+	a2 uint32
+}
+
+func _c0_cb_sinkBeginFigureCB_wrap(f *_c0_cbframe_sinkBeginFigureCB) {
+	sinkBeginFigureImpl(f.a0, f.a1, f.a2)
+}
+
+var _c0_cb_sinkBeginFigureCB_call = _c0_cb_sinkBeginFigureCB_wrap
+var _c0_cb_sinkBeginFigureCB_abi0 uintptr
+
+func sinkBeginFigureCBAddr() uintptr { return _c0_cb_sinkBeginFigureCB_abi0 }

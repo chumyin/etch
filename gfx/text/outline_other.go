@@ -1,6 +1,6 @@
-//go:build !darwin
+//go:build !darwin && !(windows && (amd64 || arm64))
 
 package text
 
-// glyphPath gives no outline: only Core Text's is read yet.
+// glyphPath gives no outline on platforms without a native outline reader.
 func glyphPath(*Font, uint32) []PathSeg { return nil }

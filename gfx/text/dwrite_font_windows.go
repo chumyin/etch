@@ -33,11 +33,51 @@ func (e *dwrite) hasSystem(family string) bool {
 	return ok
 }
 
+// setUIFamily overrides the family "system-ui" resolves to when set via
+// System.SetUIFamily, clearing cached formats and fallbacks while keeping
+// existing Font instances intact.
+func (e *dwrite) setUIFamily(family string) {
+	if family == e.uiFamily {
+		return
+	}
+	e.uiFamily = family
+	for _, f := range e.formats {
+		release(f)
+	}
+	clear(e.formats)
+	for _, fb := range e.fallbacks {
+		if fb != 0 {
+			release(fb)
+		}
+	}
+	clear(e.fallbacks)
+	clear(e.numbers)
+	clear(e.wholes)
+	clear(e.wrapFonts)
+	e.long = nil
+}
+
+// resolveNamed resolves a single non-generic family name against app and system collections.
+func (e *dwrite) resolveNamed(f string) (name string, custom, ok bool) {
+	if n, found := e.aliases[strings.ToLower(f)]; found {
+		return n, true, true
+	}
+	if e.hasSystem(f) {
+		return f, false, true
+	}
+	return "", false, false
+}
+
 // family returns the first family of a list the app or the system has,
 // and whether it is the app's.
 func (e *dwrite) family(list string) (string, bool) {
 	for _, f := range familyList(list) {
 		if g := generic(f); g != "" {
+			if g == "system-ui" && e.uiFamily != "" {
+				if name, custom, ok := e.resolveNamed(e.uiFamily); ok {
+					return name, custom
+				}
+			}
 			for _, name := range dwGeneric[g] {
 				if e.hasSystem(name) {
 					return name, false
@@ -45,11 +85,13 @@ func (e *dwrite) family(list string) (string, bool) {
 			}
 			continue
 		}
-		if name, ok := e.aliases[strings.ToLower(f)]; ok {
-			return name, true
+		if name, custom, ok := e.resolveNamed(f); ok {
+			return name, custom
 		}
-		if e.hasSystem(f) {
-			return f, false
+	}
+	if e.uiFamily != "" {
+		if name, custom, ok := e.resolveNamed(e.uiFamily); ok {
+			return name, custom
 		}
 	}
 	for _, name := range dwGeneric["system-ui"] {
@@ -116,38 +158,123 @@ func (e *dwrite) format(style Style) uintptr {
 	return format
 }
 
+// dwCJKRanges covers CJK ideographs, kana, hangul, and CJK punctuation so
+// generic "serif" fallback selects real Windows CJK serif fonts without
+// intercepting Latin, Greek, symbol, or emoji glyphs.
+var dwCJKRanges = [][2]uint32{
+	{0x2E80, 0x2FDF},   // CJK Radicals Supplement, Kangxi Radicals
+	{0x3000, 0x30FF},   // CJK Symbols & Punctuation, Hiragana, Katakana
+	{0x3100, 0x319F},   // Bopomofo, Hangul Compatibility Jamo, Kanbun
+	{0x31C0, 0x31FF},   // CJK Strokes, Katakana Phonetic Extensions
+	{0x3200, 0x9FFF},   // Enclosed CJK, CJK Unified Ideographs + Ext A
+	{0xAC00, 0xD7AF},   // Hangul Syllables
+	{0xF900, 0xFAFF},   // CJK Compatibility Ideographs
+	{0xFE30, 0xFE4F},   // CJK Compatibility Forms
+	{0xFF00, 0xFFEF},   // Halfwidth and Fullwidth Forms
+	{0x20000, 0x2FA1F}, // CJK Unified Ideographs Extensions B-F & Supplement
+}
+
+type dwLocaleFallback struct {
+	locale   string
+	families []string
+}
+
+var dwSerifCJKFallbacks = []dwLocaleFallback{
+	{locale: "ja", families: []string{"Yu Mincho", "MS PMincho", "MS Mincho"}},
+	{locale: "ko", families: []string{"Batang", "Gungsuh"}},
+	{locale: "zh-Hant", families: []string{"PMingLiU", "MingLiU"}},
+	{locale: "zh-Hans", families: []string{"SimSun", "NSimSun"}},
+	{locale: "", families: []string{"SimSun", "NSimSun", "PMingLiU", "Yu Mincho", "Batang"}},
+}
+
+type dwFamilyRef struct {
+	name   string
+	custom bool
+}
+
+// resolveFamilyChain returns the ordered deduplicated list of installed
+// families for a CSS-style family list, plus whether the list includes the
+// generic "serif" family (which adds CJK serif fallbacks).
+func (e *dwrite) resolveFamilyChain(list string) (chain []dwFamilyRef, hasSerif bool) {
+	seen := map[string]bool{}
+	add := func(name string, custom bool) {
+		key := strings.ToLower(name)
+		if custom {
+			key = "c:" + key
+		}
+		if !seen[key] {
+			seen[key] = true
+			chain = append(chain, dwFamilyRef{name: name, custom: custom})
+		}
+	}
+	for _, f := range familyList(list) {
+		if g := generic(f); g != "" {
+			if g == "serif" {
+				hasSerif = true
+				for _, name := range []string{"Times New Roman", "Cambria", "Georgia"} {
+					if e.hasSystem(name) {
+						add(name, false)
+						break
+					}
+				}
+				continue
+			}
+			if g == "system-ui" && e.uiFamily != "" {
+				if name, custom, ok := e.resolveNamed(e.uiFamily); ok {
+					add(name, custom)
+					continue
+				}
+			}
+			for _, name := range dwGeneric[g] {
+				if e.hasSystem(name) {
+					add(name, false)
+					break
+				}
+			}
+			continue
+		}
+		if name, custom, ok := e.resolveNamed(f); ok {
+			add(name, custom)
+		}
+	}
+	return chain, hasSerif
+}
+
+// cjkSerifForLang returns the ordered installed Windows CJK serif families
+// best matching lang (BCP 47 tag).
+func (e *dwrite) cjkSerifForLang(lang string) []string {
+	low := strings.ToLower(lang)
+	var preferred []string
+	switch {
+	case strings.HasPrefix(low, "ja"):
+		preferred = []string{"Yu Mincho", "MS PMincho", "MS Mincho", "SimSun", "NSimSun"}
+	case strings.HasPrefix(low, "ko"):
+		preferred = []string{"Batang", "Gungsuh", "SimSun", "NSimSun"}
+	case strings.Contains(low, "hant") || strings.Contains(low, "-tw") || strings.Contains(low, "-hk") || strings.Contains(low, "-mo"):
+		preferred = []string{"PMingLiU", "MingLiU", "SimSun", "NSimSun"}
+	default:
+		preferred = []string{"SimSun", "NSimSun", "PMingLiU", "Yu Mincho", "Batang"}
+	}
+	var out []string
+	for _, name := range preferred {
+		if e.hasSystem(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // fallback returns a font fallback trying the families of a list after the
-// first the app or the system has, before the system's own fallback; 0
-// when there are none.
+// first the app or the system has, plus CJK serif fonts when the list names
+// "serif", before the system's own fallback; 0 when there are none.
 func (e *dwrite) fallback(list string) uintptr {
 	if fb, ok := e.fallbacks[list]; ok {
 		return fb
 	}
-	type family struct {
-		name   string
-		custom bool
-	}
-	var families []family
-	first := true
-	for _, f := range familyList(list) {
-		if g := generic(f); g != "" {
-			// The system's generic families fall back as the system does.
-			first = first && !slices.ContainsFunc(dwGeneric[g], e.hasSystem)
-			continue
-		}
-		var fam family
-		if name, ok := e.aliases[strings.ToLower(f)]; ok {
-			fam = family{name, true}
-		} else if e.hasSystem(f) {
-			fam = family{f, false}
-		} else {
-			continue
-		}
-		if first {
-			first = false
-			continue
-		}
-		families = append(families, fam)
+	chain, hasSerif := e.resolveFamilyChain(list)
+	var families []dwFamilyRef
+	if len(chain) > 1 {
+		families = chain[1:]
 	}
 	var fb uintptr
 	defer func() {
@@ -161,7 +288,7 @@ func (e *dwrite) fallback(list string) uintptr {
 		}
 		e.fallbacks[list] = fb
 	}()
-	if len(families) == 0 || e.factory2 == 0 {
+	if (len(families) == 0 && !hasSerif) || e.factory2 == 0 {
 		return 0
 	}
 	var builder uintptr
@@ -176,6 +303,33 @@ func (e *dwrite) fallback(list string) uintptr {
 		names := []*uint16{&name[0]}
 		dwFallbackAddMapping(builder, &all, 1, &names[0], 1, e.collection(f.custom), nil, nil, 1)
 		runtime.KeepAlive(name)
+		runtime.KeepAlive(names)
+	}
+	if hasSerif {
+		for _, lf := range dwSerifCJKFallbacks {
+			var u16s [][]uint16
+			var ptrs []*uint16
+			for _, fam := range lf.families {
+				if e.hasSystem(fam) {
+					u := utf16z(fam)
+					u16s = append(u16s, u)
+					ptrs = append(ptrs, &u[0])
+				}
+			}
+			if len(ptrs) == 0 {
+				continue
+			}
+			var loc []uint16
+			var locPtr *uint16
+			if lf.locale != "" {
+				loc = utf16z(lf.locale)
+				locPtr = &loc[0]
+			}
+			dwFallbackAddMapping(builder, &dwCJKRanges[0], uint32(len(dwCJKRanges)), &ptrs[0], uint32(len(ptrs)), e.system, locPtr, nil, 1)
+			runtime.KeepAlive(u16s)
+			runtime.KeepAlive(ptrs)
+			runtime.KeepAlive(loc)
+		}
 	}
 	var system uintptr
 	if !failed(call(e.factory2, factory2GetSystemFontFallback, uintptr(unsafe.Pointer(&system)))) {
@@ -322,11 +476,14 @@ func (e *dwrite) fontOf(face uintptr, size float32, text, cell bool) *Font {
 	if f, ok := e.fonts[key]; ok {
 		return f
 	}
+	e.settings()
 	call(face, comAddRef)
 	var m dwFontMetrics
 	call(face, faceGetMetrics, uintptr(unsafe.Pointer(&m)))
 	em := size / float32(max(m.designUnitsPerEm, 1))
 	color := !text && isColor(face)
+	shaded := !color && !e.aliased && e.text.Contrast > 0
+	thickens := !color && !e.aliased
 	var faceKeyName string
 	if name := e.faceNames[face]; name != "" {
 		faceKeyName = name
@@ -336,13 +493,15 @@ func (e *dwrite) fontOf(face uintptr, size float32, text, cell bool) *Font {
 			faceKeyName += "|c"
 		}
 	}
-	f := &Font{Size: size, Ascent: float32(m.ascent) * em, Descent: float32(m.descent) * em, LineGap: float32(m.lineGap) * em, CapHeight: float32(m.capHeight) * em, native: face, thin: e.isThin(face), color: color,
+	f := &Font{Size: size, Ascent: float32(m.ascent) * em, Descent: float32(m.descent) * em, LineGap: float32(m.lineGap) * em, CapHeight: float32(m.capHeight) * em, native: face, shaded: shaded, thickens: thickens, thin: e.isThin(face), color: color,
 		underlineTop: float32(m.underlinePosition) * em, underlineThick: float32(m.underlineThickness) * em,
 		strikeTop: float32(m.strikethroughPosition) * em, strikeThick: float32(m.strikethroughThickness) * em,
 		face: glyphFaceKey{
 			faceName: faceKeyName,
 			sizeBits: math.Float32bits(size),
 			color:    color,
+			shaded:   shaded,
+			thickens: thickens,
 			valid:    faceKeyName != "",
 		}}
 	if cell {
@@ -445,9 +604,9 @@ func (e *dwrite) close() {
 		release(e.loader)
 	}
 	release(e.system)
-	for _, f := range []uintptr{e.factory5, e.factory3, e.factory2, e.factory} {
+	for _, f := range []uintptr{e.factory5, e.factory4, e.factory3, e.factory2, e.factory} {
 		release(f)
 	}
 	e.params, e.custom, e.loader, e.system = 0, 0, 0, 0
-	e.factory, e.factory2, e.factory3, e.factory5 = 0, 0, 0, 0
+	e.factory, e.factory2, e.factory3, e.factory4, e.factory5 = 0, 0, 0, 0, 0
 }

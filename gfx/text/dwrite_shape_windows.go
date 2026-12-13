@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"unicode"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -434,6 +436,7 @@ func (e *dwrite) typeset(objects *layoutObjects, layout uintptr, style Style, sp
 	e.typography(layout, style.Features, all)
 	from := 0
 	for _, sp := range spans {
+		spanFrom := from
 		to := max(from, min(sp.End, len(text)))
 		r := textRange(from, to)
 		from = to
@@ -441,11 +444,7 @@ func (e *dwrite) typeset(objects *layoutObjects, layout uintptr, style Style, sp
 			continue
 		}
 		if sp.Family != "" {
-			family, custom := e.family(sp.Family)
-			name := utf16z(family)
-			call(layout, layoutSetFontCollection, e.collection(custom), r)
-			call(layout, layoutSetFontFamilyName, uintptr(unsafe.Pointer(&name[0])), r)
-			runtime.KeepAlive(name)
+			e.applySpanFamily(layout, style, sp, text, spanFrom, to, textRange)
 		}
 		if sp.Weight > 0 {
 			call(layout, layoutSetFontWeight, uintptr(min(sp.Weight, 999)), r)
@@ -483,6 +482,133 @@ func (e *dwrite) typeset(objects *layoutObjects, layout uintptr, style Style, sp
 		}
 	}
 	setObjects(objects, layout, spans, units)
+}
+
+// isCJKRangeRune reports whether r falls within dwCJKRanges.
+func isCJKRangeRune(r rune) bool {
+	u := uint32(r)
+	for _, rng := range dwCJKRanges {
+		if u >= rng[0] && u <= rng[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// applySpanFamily applies sp.Family to [spanFrom, to) on layout, honoring
+// secondary fallback families in sp.Family (and CJK serif fallbacks when
+// sp.Family includes "serif") for runes the primary span family lacks.
+func (e *dwrite) applySpanFamily(layout uintptr, style Style, sp Span, text []rune, spanFrom, to int, textRange func(from, to int) uintptr) {
+	chain, hasSerif := e.resolveFamilyChain(sp.Family)
+	if len(chain) == 0 {
+		fam, custom := e.family(sp.Family)
+		chain = []dwFamilyRef{{name: fam, custom: custom}}
+	}
+	setRange := func(f dwFamilyRef, from, end int) {
+		name := utf16z(f.name)
+		r := textRange(from, end)
+		call(layout, layoutSetFontCollection, e.collection(f.custom), r)
+		call(layout, layoutSetFontFamilyName, uintptr(unsafe.Pointer(&name[0])), r)
+		runtime.KeepAlive(name)
+	}
+	setRange(chain[0], spanFrom, to)
+
+	type candidate struct {
+		ref     dwFamilyRef
+		cjkOnly bool
+	}
+	var secondary []candidate
+	for _, f := range chain[1:] {
+		secondary = append(secondary, candidate{ref: f})
+	}
+	if hasSerif {
+		spanLang := cmp.Or(sp.Lang, style.Lang)
+		for _, fam := range e.cjkSerifForLang(spanLang) {
+			secondary = append(secondary, candidate{ref: dwFamilyRef{name: fam, custom: false}, cjkOnly: true})
+		}
+	}
+	if len(secondary) == 0 || spanFrom >= to {
+		return
+	}
+
+	weight := style.weight()
+	if sp.Weight > 0 {
+		weight = min(sp.Weight, 999)
+	}
+	italic := style.Italic
+	switch sp.FontStyle {
+	case StyleItalic:
+		italic = true
+	case StyleNormal:
+		italic = false
+	}
+
+	n := to - spanFrom
+	primary := e.face(chain[0].name, chain[0].custom, weight, italic).face
+	if primary == 0 {
+		return
+	}
+	runes := make([]uint32, n)
+	for i, r := range text[spanFrom:to] {
+		runes[i] = uint32(r)
+	}
+	glyphs := make([]uint16, n)
+	if failed(call(primary, faceGetGlyphIndices, uintptr(unsafe.Pointer(&runes[0])), uintptr(n), uintptr(unsafe.Pointer(&glyphs[0])))) {
+		return
+	}
+
+	// Track which secondary candidate (index+1) handles each missing rune.
+	chosen := make([]int, n)
+	missing := 0
+	for _, g := range glyphs {
+		if g == 0 {
+			missing++
+		}
+	}
+	if missing == 0 {
+		return
+	}
+
+	var candGlyphs []uint16
+	for ci, cand := range secondary {
+		if missing == 0 {
+			break
+		}
+		cf := e.face(cand.ref.name, cand.ref.custom, weight, italic).face
+		if cf == 0 {
+			continue
+		}
+		if len(candGlyphs) < n {
+			candGlyphs = make([]uint16, n)
+		}
+		if failed(call(cf, faceGetGlyphIndices, uintptr(unsafe.Pointer(&runes[0])), uintptr(n), uintptr(unsafe.Pointer(&candGlyphs[0])))) {
+			continue
+		}
+		for i := range n {
+			if glyphs[i] != 0 || chosen[i] != 0 || candGlyphs[i] == 0 {
+				continue
+			}
+			if cand.cjkOnly && !isCJKRangeRune(text[spanFrom+i]) {
+				continue
+			}
+			chosen[i] = ci + 1
+			missing--
+		}
+	}
+
+	for i := 0; i < n; {
+		c := chosen[i]
+		if c == 0 {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < n && chosen[j] == c {
+			j++
+		}
+		setRange(secondary[c-1].ref, spanFrom+i, spanFrom+j)
+		i = j
+	}
 }
 
 // weightAxes gives the runes that a variable font draws at a weight none
@@ -630,29 +756,49 @@ func (e *dwrite) run(layout uintptr, u16 []uint16, r dwRun, x float32, index []i
 		k = k1
 	}
 	pen := x
+	outGlyphs := out.glyphs[:0]
 	for i, id := range r.glyphs {
 		var off dwGlyphOffset
 		if r.offsets != nil {
 			off = r.offsets[i]
 		}
 		gf, gid, adv := f, uint32(id), r.advances[i]
+		clusterIdx := index[r.pos+first[i]]
+		var c []uint16
 		if len(r.clusters) > 0 {
 			k := first[i]
 			end := k + 1
 			for int(end) < len(r.clusters) && r.clusters[end] == r.clusters[k] {
 				end++
 			}
-			c := u16[r.pos+k : r.pos+end]
+			c = u16[r.pos+k : r.pos+end]
 			alone := (i == 0 || first[i-1] != k) && (i+1 == len(first) || first[i+1] != k)
 			if f.color {
 				if !emojiCluster(c) {
 					gf, gid = e.textGlyph(r, c, gid, adv, alone)
 				}
 			} else if alone && wantsEmojiPresentation(c) {
-				gf, gid, adv = e.emojiGlyph(r, c, gf, gid, adv)
+				if egs, ok := e.emojiGlyph(r, c, adv); ok {
+					for _, eg := range egs {
+						eg.Cluster = clusterIdx
+						eg.RTL = r.rtl
+						if r.rtl {
+							pen -= eg.Advance
+							eg.X = pen - eg.X
+						} else {
+							eg.X = pen + eg.X
+							pen += eg.Advance
+						}
+						outGlyphs = append(outGlyphs, eg)
+					}
+					continue
+				}
 			}
 		}
-		g := Glyph{Font: gf, ID: gid, Advance: adv, Y: -off.ascenderOffset, Cluster: index[r.pos+first[i]], RTL: r.rtl}
+		if gid == 0 && isVisibleCluster(c) {
+			gid = dwGlyphMissing
+		}
+		g := Glyph{Font: gf, ID: gid, Advance: adv, Y: -off.ascenderOffset, Cluster: clusterIdx, RTL: r.rtl}
 		if u := r.pos + first[i]; !r.rtl && int(u) < len(u16) && u16[u] == '\t' && (i == 0 || first[i-1] != first[i]) {
 			var tx, ty float32
 			var hit dwHitTestMetrics
@@ -666,8 +812,9 @@ func (e *dwrite) run(layout uintptr, u16 []uint16, r dwRun, x float32, index []i
 			g.X = pen + off.advanceOffset
 			pen += g.Advance
 		}
-		out.glyphs[i] = g
+		outGlyphs = append(outGlyphs, g)
 	}
+	out.glyphs = outGlyphs
 	if r.rtl {
 		// From the left, as Pango and Core Text give them: the pen
 		// stopped at the run's left.
@@ -675,4 +822,18 @@ func (e *dwrite) run(layout uintptr, u16 []uint16, r dwRun, x float32, index []i
 		return out, pen
 	}
 	return out, x
+}
+
+// isVisibleCluster reports whether a UTF-16 cluster starts with a printable
+// (non-whitespace, non-control, non-format) character that should render a
+// missing-glyph tofu box if the font's .notdef glyph has no ink.
+func isVisibleCluster(c []uint16) bool {
+	if len(c) == 0 {
+		return false
+	}
+	r := rune(c[0])
+	if utf16.IsSurrogate(r) && len(c) > 1 {
+		r = utf16.DecodeRune(r, rune(c[1]))
+	}
+	return r != 0 && !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.In(r, unicode.Cf)
 }

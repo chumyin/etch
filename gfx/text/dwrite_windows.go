@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"log"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -71,6 +72,9 @@ var (
 	iidIDWriteFontFace3     = guid{0xd37d7598, 0x09be, 0x4222, [8]byte{0xa2, 0x36, 0x20, 0x81, 0x34, 0x1c, 0xc1, 0xf2}}
 	iidIDWriteFontFace5     = guid{0x98eff3a5, 0xb667, 0x479a, [8]byte{0xb1, 0x45, 0xe2, 0xfa, 0x5b, 0x9f, 0xdc, 0x29}}
 	iidIDWriteFactory3      = guid{0x9a1b41c3, 0xd3bb, 0x466a, [8]byte{0x87, 0xfc, 0xfe, 0x67, 0x55, 0x6a, 0x3b, 0x65}}
+	iidIDWriteFactory4      = guid{0x4b0b5bd3, 0x0797, 0x4549, [8]byte{0x8a, 0xc5, 0xfe, 0x91, 0x5c, 0xc5, 0x38, 0x56}}
+	iidIDWriteFontFace4     = guid{0x27f2a904, 0x4eb8, 0x441d, [8]byte{0x96, 0x78, 0x05, 0x63, 0xf5, 0x3e, 0x3e, 0x2f}}
+	iidIDWriteGeometrySink  = guid{0x2cd9069e, 0x12e2, 0x11dc, [8]byte{0x9f, 0xed, 0x00, 0x11, 0x43, 0xa0, 0x55, 0xf9}}
 	iidIDWriteRendParams1   = guid{0x94413cf4, 0xa6fc, 0x4248, [8]byte{0x8b, 0x50, 0x66, 0x74, 0x34, 0x8f, 0xca, 0xd3}}
 	iidIDWritePixelSnapping = guid{0xeaf3a2da, 0xecf4, 0x4d24, [8]byte{0xb6, 0x44, 0xb3, 0x4f, 0x68, 0x42, 0x02, 0x4b}}
 	iidIDWriteTextRenderer  = guid{0xef8a8135, 0x5cc6, 0x45fe, [8]byte{0x88, 0x25, 0xc5, 0xa0, 0x72, 0x4e, 0xb8, 0x19}}
@@ -124,6 +128,9 @@ const (
 	faceGetGlyphIndices       = 11
 	// IDWriteFontFace2
 	face2IsColorFont = 30
+	// IDWriteFontFace4
+	face4GetGlyphImageData     = 51
+	face4ReleaseGlyphImageData = 52
 	// IDWriteFontFace5
 	face5GetFontAxisValueCount = 53
 	face5GetFontAxisValues     = 54
@@ -161,8 +168,9 @@ const (
 	typographyAddFontFeature   = 3
 	glyphsGetAlphaTextureBound = 3
 	glyphsCreateAlphaTexture   = 4
-	colorRunsMoveNext          = 3
-	colorRunsGetCurrentRun     = 4
+	colorRunsMoveNext       = 3
+	colorRunsGetCurrentRun  = 4
+	colorRuns1GetCurrentRun = 5
 	// IDWriteFontSetBuilder, and IDWriteFontSetBuilder1
 	builderAddFontFaceReference = 3 // with properties
 	builderCreateFontSet        = 6
@@ -222,6 +230,21 @@ const (
 	factoryTypeShared              = 0
 	paletteIndexForeground         = 0xFFFF
 	maxLayoutHeight        float32 = 1 << 24
+
+	// DWRITE_GLYPH_IMAGE_FORMATS flags for IDWriteFactory4::TranslateColorGlyphRun.
+	glyphImageFormatNone              = 0x00000000
+	glyphImageFormatTrueType          = 0x00000001
+	glyphImageFormatCFF               = 0x00000002
+	glyphImageFormatCOLR              = 0x00000004
+	glyphImageFormatSVG               = 0x00000008
+	glyphImageFormatPNG               = 0x00000010
+	glyphImageFormatJPEG              = 0x00000020
+	glyphImageFormatTIFF              = 0x00000040
+	glyphImageFormatPremultipliedBGRA = 0x00000080
+
+	// dwGlyphMissing marks a non-whitespace .notdef (glyph 0) so dwrite.glyph
+	// can draw a consistent tofu box if the font's own .notdef has no ink.
+	dwGlyphMissing uint32 = 0x10000000
 )
 
 // DirectWrite structs.
@@ -252,6 +275,27 @@ type (
 		baselineOriginX, baselineOriginY float32
 		runColor                         [4]float32
 		paletteIndex                     uint16
+	}
+	dwColorGlyphRun1 struct {
+		dwColorGlyphRun
+		glyphImageFormat uint32
+		measuringMode    uint32
+	}
+	dwGlyphImageData struct {
+		imageData              uintptr
+		imageDataSize          uint32
+		uniqueDataId           uint32
+		pixelsPerEm            uint32
+		pixelWidth             uint32
+		pixelHeight            uint32
+		horizontalLeftOriginX  int32
+		horizontalLeftOriginY  int32
+		horizontalRightOriginX int32
+		horizontalRightOriginY int32
+		verticalTopOriginX     int32
+		verticalTopOriginY     int32
+		verticalBottomOriginX  int32
+		verticalBottomOriginY  int32
 	}
 	dwLineMetrics struct {
 		length, trailingWhitespaceLength, newlineLength uint32
@@ -325,6 +369,10 @@ var (
 	dwCreateGlyphRunAnalysis func(this uintptr, run *dwGlyphRun, pixelsPerDip float32, transform, rendering, measuring uintptr, x, y float32, out *uintptr) uintptr
 	//c0:slot 28
 	dwTranslateColorGlyphRun func(this uintptr, x, y float32, run *dwGlyphRun, desc, measuring, transform, palette uintptr, out *uintptr) uintptr
+	//c0:slot 40
+	dwFactory4TranslateColorGlyphRun func(this uintptr, origin dwPoint2F, run *dwGlyphRun, desc, formats, measuring, transform, palette uintptr, out *uintptr) uintptr
+	//c0:slot 14 reenter
+	dwFaceGetGlyphRunOutline func(this uintptr, emSize float32, glyphIndices *uint16, glyphAdvances *float32, glyphOffsets *dwGlyphOffset, glyphCount uint32, isSideways, isRightToLeft int32, sink uintptr) uintptr
 	//c0:slot 30
 	dwFactory2CreateGlyphRunAnalysis func(this uintptr, run *dwGlyphRun, transform, rendering, measuring, gridFit, antialias uintptr, x, y float32, out *uintptr) uintptr
 	//c0:slot 31
@@ -379,9 +427,9 @@ func utf16z(s string) []uint16 {
 
 // dwGeneric are the families the generic families stand for, best first.
 var dwGeneric = map[string][]string{
-	"system-ui":  {"Segoe UI", "Tahoma", "Arial"},
-	"sans-serif": {"Segoe UI", "Arial"},
-	"serif":      {"Times New Roman", "Cambria", "Georgia"},
+	"system-ui":  {"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic", "Tahoma", "Arial"},
+	"sans-serif": {"Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic", "Arial"},
+	"serif":      {"Times New Roman", "Cambria", "Georgia", "SimSun", "NSimSun", "PMingLiU", "Yu Mincho", "Batang"},
 	"monospace":  {"Cascadia Mono", "Consolas", "Courier New"},
 }
 
@@ -391,8 +439,10 @@ type dwrite struct {
 	factory  uintptr // IDWriteFactory
 	factory2 uintptr // IDWriteFactory2, from Windows 8.1
 	factory3 uintptr // IDWriteFactory3, from Windows 10
+	factory4 uintptr // IDWriteFactory4, from Windows 10 1607
 	factory5 uintptr // IDWriteFactory5, from Windows 10 1703
 	system   uintptr // the system font collection
+	uiFamily string  // override for system-ui when set via SetUIFamily
 	locale   []uint16
 	// han is the locale of Han characters in no language that writes
 	// them, which would otherwise take locale (userHanLanguage); nil when
@@ -427,13 +477,16 @@ type dwrite struct {
 	// the correction renderers apply, whether it smooths fonts with
 	// ClearType, on a panel of blue, green and red subpixels, at what
 	// level, and whether it does not smooth them.
-	settingsRead bool
+	settingsOnce sync.Once
 	params       uintptr // IDWriteRenderingParams
 	text         textParams
+	gamma        float32
 	clearType    bool
 	bgr          bool
 	clearLevel   float32
 	aliased      bool
+	grayLUT      [shadesCount + 1][256]byte
+	thinLUT      [shadesCount + 1][256]byte
 
 	// The fonts the app registers, a collection of them, the family name
 	// of each name they are registered under, and the names they are
@@ -444,7 +497,6 @@ type dwrite struct {
 	aliases map[string]string
 	names   []string
 
-	scratch []byte
 	// firsts is room for the code unit starting the cluster of each glyph of
 	// a run (run).
 	firsts []uint32
@@ -533,6 +585,7 @@ func newDWrite() (*dwrite, error) {
 	}
 	e.factory2 = queryInterface(e.factory, &iidIDWriteFactory2)
 	e.factory3 = queryInterface(e.factory, &iidIDWriteFactory3)
+	e.factory4 = queryInterface(e.factory, &iidIDWriteFactory4)
 	e.factory5 = queryInterface(e.factory, &iidIDWriteFactory5)
 	if hr := call(e.factory, factoryGetSystemFontCollection, uintptr(unsafe.Pointer(&e.system)), 0); failed(hr) {
 		return nil, fmt.Errorf("IDWriteFactory::GetSystemFontCollection failed (HRESULT %#08x)", uint32(hr))

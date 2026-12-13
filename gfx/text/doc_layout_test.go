@@ -330,13 +330,33 @@ func TestDocLayoutMaterializeParityWithLayout(t *testing.T) {
 	}
 
 	// CaretAt parity on DocLayout without needing full MaterializeLayout.
+	// Shape the visible window so preceding paragraphs (e.g. CJK fallback runs
+	// whose descent differs slightly from the primary Latin font's lineHeight
+	// estimate under DirectWrite) have exact Fenwick heights before checking
+	// cross-paragraph Y parity.
 	dl2 := NewDocLayout(sys, p, nil)
-	for _, rIdx := range []int{0, 15, len(ref.Runes) / 2, len(ref.Runes)} {
+	dl2.EnsureWindow(0, max(dl2.TotalHeight(), ref.Height)+1)
+	if dl2.materialized != nil {
+		t.Fatal("EnsureWindow should not materialize full Layout")
+	}
+	for _, rIdx := range []int{0, 15, len(ref.Runes) / 2, 85, len(ref.Runes)} {
 		gx, gy, gh := dl2.CaretAt(CaretPosition{Index: rIdx})
 		rx, ry, rh := ref.CaretAt(CaretPosition{Index: rIdx})
 		if abs(gx-rx) > 0.05 || abs(gy-ry) > 0.05 || abs(gh-rh) > 0.05 {
 			t.Fatalf("CaretAt(%d) = (%v,%v,%v), want (%v,%v,%v)", rIdx, gx, gy, gh, rx, ry, rh)
 		}
+	}
+
+	// Verify CaretAt on a completely unshaped DocLayout shapes only the target
+	// paragraph lazily and still matches X and line height exactly.
+	dl3 := NewDocLayout(sys, p, nil)
+	gx, _, gh := dl3.CaretAt(CaretPosition{Index: len(ref.Runes)})
+	rx, _, rh := ref.CaretAt(CaretPosition{Index: len(ref.Runes)})
+	if dl3.ShapedCount() != 1 {
+		t.Fatalf("lazy CaretAt shaped %d paragraphs, want 1", dl3.ShapedCount())
+	}
+	if abs(gx-rx) > 0.05 || abs(gh-rh) > 0.05 {
+		t.Fatalf("lazy CaretAt(end) X/H = (%v,%v), want (%v,%v)", gx, gh, rx, rh)
 	}
 }
 

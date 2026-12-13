@@ -472,8 +472,20 @@ func (v *View) notifyScrollOffsets() {
 		cb.fn(cb.x, cb.y)
 	}
 }
+func (v *View) syncUIFont(font string, allowClear bool) {
+	if font == "" && !allowClear {
+		return
+	}
+	if v.textSys != nil {
+		v.textSys.SetUIFamily(font)
+	}
+	text.Shared().SetUIFamily(font)
+}
 func (v *View) onAttach() {
 	if v != nil && !v.detached.Load() {
+		if v.surf != nil {
+			v.syncUIFont(v.surf.Env().UIFont, false)
+		}
 		v.RebuildFrame()
 		v.armTimerScheduler()
 	}
@@ -679,7 +691,13 @@ func (v *View) onHostChanged() {
 }
 
 func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
-	if v != nil && !v.detached.Load() && v.builtOnce.Load() && mask != 0 {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	if mask&input.EnvUIFont != 0 {
+		v.syncUIFont(env.UIFont, true)
+	}
+	if v.builtOnce.Load() && mask != 0 {
 		v.markScopeDirtyFlag(1)
 		v.markBuildDirty()
 	}
