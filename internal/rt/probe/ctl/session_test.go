@@ -125,3 +125,27 @@ func TestProcessAlive(t *testing.T) {
 		t.Fatalf("expected exited child pid %d not to be alive", cmd.Process.Pid)
 	}
 }
+
+func TestWriteSessionsLockedCleansTempFileOnRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	// Make target path a non-empty directory so os.Rename(file, dir) always fails.
+	badTarget := filepath.Join(dir, "sessions-dir")
+	if err := os.MkdirAll(badTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badTarget, "keep"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSessionsLocked(badTarget, []SessionRecord{{PID: os.Getpid(), Addr: "127.0.0.1:1234"}}); err == nil {
+		t.Fatal("expected writeSessionsLocked to fail when target is a non-empty directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".etch-dev-sessions-") {
+			t.Fatalf("expected temp file to be cleaned up on rename failure, found %q", e.Name())
+		}
+	}
+}

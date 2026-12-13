@@ -152,6 +152,8 @@ func (t *SceneUploadTracker) syncCurveContent(sc *scene.GPUScene) {
 		return
 	}
 	t.ensureSeed()
+	var h0, h1, h2, h3 uint64
+	haveH0, haveH1, haveH2, haveH3 := false, false, false, false
 	if t.curveResetEpoch == 0 {
 		t.curveResetEpoch = 1
 	} else {
@@ -159,23 +161,42 @@ func (t *SceneUploadTracker) syncCurveContent(sc *scene.GPUScene) {
 		if n0 < p0 || n1 < p1 || n2 < p2 || n3 < p3 {
 			t.curveResetEpoch++
 		} else {
-			h0 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveShapes[:p0]))
-			h1 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveSegs[:p1]))
-			h2 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveBands[:p2]))
-			h3 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveIndices[:p3]))
-			if h0 != t.lastCurveHashes[0] || h1 != t.lastCurveHashes[1] || h2 != t.lastCurveHashes[2] || h3 != t.lastCurveHashes[3] {
+			ph0 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveShapes[:p0]))
+			ph1 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveSegs[:p1]))
+			ph2 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveBands[:p2]))
+			ph3 := maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveIndices[:p3]))
+			if ph0 != t.lastCurveHashes[0] || ph1 != t.lastCurveHashes[1] || ph2 != t.lastCurveHashes[2] || ph3 != t.lastCurveHashes[3] {
 				t.curveResetEpoch++
+			}
+			if n0 == p0 {
+				h0, haveH0 = ph0, true
+			}
+			if n1 == p1 {
+				h1, haveH1 = ph1, true
+			}
+			if n2 == p2 {
+				h2, haveH2 = ph2, true
+			}
+			if n3 == p3 {
+				h3, haveH3 = ph3, true
 			}
 		}
 	}
+	if !haveH0 {
+		h0 = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveShapes))
+	}
+	if !haveH1 {
+		h1 = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveSegs))
+	}
+	if !haveH2 {
+		h2 = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveBands))
+	}
+	if !haveH3 {
+		h3 = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveIndices))
+	}
 	t.lastCurveVer = sc.CurveVersion
 	t.lastCurveLens = [4]int{n0, n1, n2, n3}
-	t.lastCurveHashes = [4]uint64{
-		maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveShapes)),
-		maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveSegs)),
-		maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveBands)),
-		maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveIndices)),
-	}
+	t.lastCurveHashes = [4]uint64{h0, h1, h2, h3}
 }
 
 func (t *SceneUploadTracker) syncMetricContent(sc *scene.GPUScene) {
@@ -192,6 +213,8 @@ func (t *SceneUploadTracker) syncMetricContent(sc *scene.GPUScene) {
 		return
 	}
 	t.ensureSeed()
+	var mh uint64
+	haveMH := false
 	if t.metricResetEpoch == 0 {
 		t.metricResetEpoch = 1
 	} else if n < t.lastMetricLen {
@@ -201,10 +224,16 @@ func (t *SceneUploadTracker) syncMetricContent(sc *scene.GPUScene) {
 		if ph != t.lastMetricHash {
 			t.metricResetEpoch++
 		}
+		if n == t.lastMetricLen {
+			mh, haveMH = ph, true
+		}
+	}
+	if !haveMH {
+		mh = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.GlyphMetrics))
 	}
 	t.lastMetricVer = sc.MetricVersion
 	t.lastMetricLen = n
-	t.lastMetricHash = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.GlyphMetrics))
+	t.lastMetricHash = mh
 }
 
 func (t *SceneUploadTracker) fillSecondaryPlan(plan *SceneUploadPlan, st *SceneSlotState, sc *scene.GPUScene, fits SceneSlotFits, forceBrushes bool) {
@@ -331,6 +360,8 @@ func (t *SceneUploadTracker) Plan(curSlot, numSlots int, st *SceneSlotState, sc 
 		len(sc.Brushes) == st.brushes &&
 		len(sc.GradStops) == st.stops &&
 		curveCount == st.curves &&
+		st.curveResetEpoch == t.curveResetEpoch &&
+		st.metricResetEpoch == t.metricResetEpoch &&
 		(sc.CurveVersion == 0 || sc.CurveVersion == st.curveVer) &&
 		(sc.MetricVersion == 0 || sc.MetricVersion == st.metricVer) &&
 		(sc.BrushVersion == 0 || sc.BrushVersion == st.brushVer)

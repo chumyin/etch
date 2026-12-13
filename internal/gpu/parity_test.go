@@ -321,8 +321,8 @@ func TestMetalBidirectionalExportChain(t *testing.T) {
 		LayoutWidth: W, LayoutHeight: H, Scale: 1,
 		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
 		Items: []scene.Item{
-			{Geom: [4]float32{0, 0, 32, 64}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(rgbaH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
-			{Geom: [4]float32{32, 0, 32, 64}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12H.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{0, 0, 32, 64}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(rgbaH)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{32, 0, 32, 64}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(nv12H)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
 		},
 		LayerOps: []scene.LayerOp{
 			{Kind: scene.LayerOpExport, SpanIdx: 1, ExportID: 101, Bounds: geom.RectF{W: W, H: H}},
@@ -349,7 +349,7 @@ func TestMetalBidirectionalExportChain(t *testing.T) {
 		LayoutWidth: W, LayoutHeight: H, Scale: 1,
 		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
 		Items: []scene.Item{
-			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(consExt.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(consExt)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
 		},
 		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
 	}
@@ -684,8 +684,8 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
 		Items: []scene.Item{
 			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.1, 0.1, 0.1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
-			{Geom: [4]float32{16, 16, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(extH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
-			{Geom: [4]float32{48, 16, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12H.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{16, 16, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(extH)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{48, 16, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(nv12H)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
 		},
 		LayerOps: []scene.LayerOp{
 			{Kind: scene.LayerOpExport, ExportOnly: true, ExportID: 55, SpanIdx: 1, Opacity: 1, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 32}},
@@ -714,7 +714,7 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
 		CustomBindings: []scene.CustomTexBinding{
 			{},
-			{Tex: [4]uint16{extH.ID}},
+			{Tex: [4]uint16{gpu.TextureID(extH)}},
 		},
 		Items: []scene.Item{
 			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.05, 0.05, 0.05, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
@@ -723,7 +723,7 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1}},
 	}
 	fillTestBounds(scMat)
-	scMat.Bounds[1].PSOBucket = scene.PackCustomRef(matH.ID, 1)
+	scMat.Bounds[1].PSOBucket = scene.PackCustomRef(gpu.MaterialID(matH), 1)
 	bufM, bufV, bufS = renderThreeWay(t, "custom_mat", mtlR, vkR, swR, scMat, res, scene.CullCPU, W, H)
 	assertThreeWayBoxDiff(t, "custom_mat", bufM, bufV, bufS, W, 38, 38, 90, 90, 3)
 }
@@ -916,7 +916,7 @@ func TestWaveAHardeningThreeWayParity(t *testing.T) {
 				Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 12, LayerOpIdx: -1}},
 			}
 			fillTestBounds(sc)
-			sc.Bounds[10].PSOBucket = scene.PackCustomRef(bdMatH.ID, 0)
+			sc.Bounds[10].PSOBucket = scene.PackCustomRef(gpu.MaterialID(bdMatH), 0)
 			bufM, bufV, bufS := renderThreeWay(t, "mixed_"+modeName, mtlR, vkR, swR, sc, res, cullMode, W, H)
 			assertThreeWayBoxDiff(t, "glyph_run_mask_"+modeName, bufM, bufV, bufS, W, 13, 17, 19, 23, 3)
 			assertThreeWayBoxDiff(t, "glyph_run_shape_"+modeName, bufM, bufV, bufS, W, 25, 17, 31, 23, 3)
@@ -1048,13 +1048,13 @@ func TestWaveAHardeningThreeWayParity(t *testing.T) {
 				Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
 				Items: []scene.Item{
 					{Geom: [4]float32{0, 0, float32(w), float32(h)}, Color0: [4]float32{0.1, 0.2, 0.3, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
-					{Geom: [4]float32{16, 16, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(th.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
+					{Geom: [4]float32{16, 16, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(th)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
 					{Geom: [4]float32{72, 16, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone},
 				},
 				Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 3, LayerOpIdx: -1}},
 			}
 			fillTestBounds(sc)
-			sc.Bounds[2].PSOBucket = scene.PackCustomRef(mh.ID, 0)
+			sc.Bounds[2].PSOBucket = scene.PackCustomRef(gpu.MaterialID(mh), 0)
 			if _, err := mtlR.Render(sc, compilePlanFor(mtlR, sc, scene.CullCPU), res); err != nil {
 				t.Fatalf("metal Render %d: %v", i, err)
 			}

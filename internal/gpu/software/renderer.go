@@ -271,7 +271,7 @@ func exportTargetDesc(rt *renderTarget) (gpu.ExternalTextureDesc, bool) {
 	}
 	return gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleSoftwareBuffer, Width: rt.width, Height: rt.height,
-		Format: gpu.TexFormatRGBA8Premul, Premultiplied: true, BackendHint: gpu.BackendSoftware,
+		Format: gpu.TexFormatRGBA8Premul, BackendHint: gpu.BackendSoftware,
 		CPUPixels: rt.buf, CPUStride: rt.stride,
 	}, true
 }

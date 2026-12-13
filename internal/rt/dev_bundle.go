@@ -319,10 +319,16 @@ func (s *Surface) DevXrayBundle() ctl.XrayBundle {
 
 // DevExplainPixel returns the GPUScene primitive stack and sampled RGBA pixel at surface DIP (x, y).
 func (s *Surface) DevExplainPixel(x, y float32) ctl.ExplainPixelResult {
+	res, _ := s.devExplainPixel(x, y)
+	return res
+}
+
+func (s *Surface) devExplainPixel(x, y float32) (ctl.ExplainPixelResult, bool) {
 	res := ctl.ExplainPixelResult{X: x, Y: y, Hex: "#00000000"}
 	if s == nil {
-		return res
+		return res, false
 	}
+	sampled := false
 	// Sample pixel if backend supports CPU readback.
 	if _, ok := s.renderer.(gpu.ReadbackRenderer); ok && s.width > 0 && s.height > 0 {
 		sc := max(s.scale, 1)
@@ -336,6 +342,7 @@ func (s *Surface) DevExplainPixel(x, y float32) ctl.ExplainPixelResult {
 			if off+3 < len(buf) {
 				res.RGBA = [4]uint8{buf[off], buf[off+1], buf[off+2], buf[off+3]}
 				res.Hex = fmt.Sprintf("#%02X%02X%02X%02X", res.RGBA[0], res.RGBA[1], res.RGBA[2], res.RGBA[3])
+				sampled = true
 			}
 		}
 	}
@@ -381,7 +388,7 @@ func (s *Surface) DevExplainPixel(x, y float32) ctl.ExplainPixelResult {
 			res.L2HitIDs = append(res.L2HitIDs, h.NodeID)
 		}
 	}
-	return res
+	return res, sampled
 }
 
 func (s *Surface) workSceneDevNodes() []uint64 {

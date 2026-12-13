@@ -512,7 +512,7 @@ func extDesc(tex id, iosurf uintptr, w, h int, f gpu.TextureFormat, evt id, sig 
 	if iosurf != 0 {
 		hdl = iosurf
 	}
-	return gpu.ExternalTextureDesc{Kind: k, Width: w, Height: h, Format: f, Premultiplied: true, BackendHint: gpu.BackendMetal, Handle: hdl, SyncFence: uintptr(evt), SyncValue: sig}, true
+	return gpu.ExternalTextureDesc{Kind: k, Width: w, Height: h, Format: f, BackendHint: gpu.BackendMetal, Handle: hdl, SyncFence: uintptr(evt), SyncValue: sig}, true
 }
 func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
 	if r == nil || !r.isOffscreen {

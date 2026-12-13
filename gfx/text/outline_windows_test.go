@@ -40,7 +40,7 @@ func outlineBounds(segs []PathSeg) (minX, minY, maxX, maxY float32, moves, close
 func TestGlyphPathWindowsASCIIAndCJK(t *testing.T) {
 	t.Parallel()
 	s := newSystem()
-	defer s.CloseEngine()
+	defer s.closeEngine()
 
 	// ASCII capitals & descenders, verifying y-up convention matching outline_darwin.go.
 	l := s.Layout(Params{Text: "HOg ", Style: Style{Size: 32}})

@@ -472,7 +472,8 @@ func (b *Backend) NotificationsSupported() bool { return true }
 func (b *Backend) Capabilities() driver.Capability {
 	return driver.CapClipboardWatch | driver.CapTray | driver.CapGlobalShortcut |
 		driver.CapSecrets | driver.CapLoginItem | driver.CapTrash |
-		driver.CapJumpList | driver.CapRecentDocuments
+		driver.CapJumpList | driver.CapRecentDocuments |
+		driver.CapAppMenu | driver.CapWindowMenu
 }
 
 func (b *Backend) ShowNotification(n *driver.Notification, done func(error)) {

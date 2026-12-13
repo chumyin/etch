@@ -383,6 +383,7 @@ func (r *Renderer) abortFrame() {
 		return
 	}
 	slot := r.activeSlot
+	slot.upload.Invalidate()
 	if r.mainOpen && r.dev != nil && r.dev.dp.cmdEndRendering != 0 {
 		vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
 		r.mainOpen = false
@@ -441,6 +442,10 @@ func (r *Renderer) Present() error {
 	r.dev.queueMu.Unlock()
 	if res == vkSuccess {
 		r.lastSubmittedFence.Store(slot.submitVal)
+	} else {
+		slot.submitVal = 0
+		slot.upload.Invalidate()
+		r.needFullFrame = true
 	}
 	r.setRenderBusy(false)
 	if presRes == vkErrorOutOfDateKHR || presRes == vkSuboptimalKHR {
@@ -1698,7 +1703,7 @@ func bucketTransientDim(n int) int {
 }
 
 func (r *Renderer) ensureTransientTex(t *vkTex, minW, minH int, vkFmt, usage uint32, seq uint64) (*vkTex, bool) {
-	if t.img != 0 && t.w >= minW && t.h >= minH && t.fmt == vkFmt {
+	if t.img != 0 && t.w >= minW && t.h >= minH && t.fmt == vkFmt && (t.usage&usage) == usage {
 		t.lastUsed = seq
 		return t, false
 	}

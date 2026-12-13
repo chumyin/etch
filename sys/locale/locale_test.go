@@ -74,9 +74,10 @@ func TestLocaleSelectionAndListeners(t *testing.T) {
 		return dir, nil
 	}
 	t.Cleanup(func() {
-		host.AppPath = origAppPath
 		_ = SetLocale("")
 		_ = SetLanguages("en")
+		_ = ChosenLocale()
+		host.AppPath = origAppPath
 	})
 
 	if err := SetLanguages("en", "ja", "ar"); err != nil {
@@ -127,10 +128,14 @@ func TestLocaleSelectionAndListeners(t *testing.T) {
 		t.Error("ETCH_DIRECTION=ltr did not override IsRTL")
 	}
 
+	_ = ChosenLocale()
 	var refreshed atomic.Int32
 	origRefresh := host.RefreshMenus
 	host.RefreshMenus = func() { refreshed.Add(1) }
-	t.Cleanup(func() { host.RefreshMenus = origRefresh })
+	t.Cleanup(func() {
+		_ = ChosenLocale()
+		host.RefreshMenus = origRefresh
+	})
 
 	if err := SetLocale(""); err != nil {
 		t.Fatalf("SetLocale(\"\"): %v", err)
@@ -147,9 +152,14 @@ func TestLocaleFallbackPathWithoutHostAppPath(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("HOME", cfg)
+	// Drain any prior async PostMain locale callbacks before mutating host.AppPath.
+	_ = ChosenLocale()
 	origAppPath := host.AppPath
 	host.AppPath = nil
-	t.Cleanup(func() { host.AppPath = origAppPath })
+	t.Cleanup(func() {
+		_ = ChosenLocale()
+		host.AppPath = origAppPath
+	})
 
 	p, err := localeFilePath()
 	if err != nil {

@@ -155,7 +155,12 @@ func planNeedsDepthPreserve(plan *gpu.RDGPlan, hasCustom bool) bool {
 				brokeAfterMain = true
 			}
 		case gpu.RDGPassScratchGroup:
-			if seenMain && (p.Blend != scene.BlendNormal || p.DstTargetIdx >= 0) {
+			if p.DstTargetIdx < 0 {
+				if brokeAfterMain || p.Blend != scene.BlendNormal {
+					return true
+				}
+				seenMain = true
+			} else if seenMain {
 				brokeAfterMain = true
 			}
 		}
@@ -500,6 +505,7 @@ func (r *Renderer) abortFrame() {
 	if r == nil || !r.hasPendingSubmit {
 		return
 	}
+	r.slots[r.curSlot].upload.Invalidate()
 	r.closeMainPass()
 	r.inGraphicsPass, r.inComputePass = false, false
 	if r.cl != 0 {

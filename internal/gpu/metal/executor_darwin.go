@@ -796,16 +796,45 @@ func patchItemsAndBounds(slot *frameSlot, sc *scene.GPUScene, patchSlots []uint3
 	}
 	return uploaded
 }
+func (r *Renderer) uploadSecondaryPools(d id, rs *residencySet, slot *frameSlot, sc *scene.GPUScene, plan gpu.SceneUploadPlan) (uploaded uint64) {
+	if plan.BrushesFull {
+		uploaded += uploadSlice(d, rs, &slot.brushes, sc.Brushes) + uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
+	}
+	if plan.CurvesFull {
+		uploaded += uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) + uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) + uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) + uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices)
+	} else {
+		if plan.CurveShapesTail.Count > 0 {
+			uploaded += uploadRange(&slot.curveShapes, sc.CurveShapes, plan.CurveShapesTail)
+		}
+		if plan.CurveSegsTail.Count > 0 {
+			uploaded += uploadRange(&slot.curveSegs, sc.CurveSegs, plan.CurveSegsTail)
+		}
+		if plan.CurveBandsTail.Count > 0 {
+			uploaded += uploadRange(&slot.curveBands, sc.CurveBands, plan.CurveBandsTail)
+		}
+		if plan.CurveIndicesTail.Count > 0 {
+			uploaded += uploadRange(&slot.curveIndices, sc.CurveIndices, plan.CurveIndicesTail)
+		}
+	}
+	if plan.MetricsFull {
+		uploaded += uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics)
+	} else if plan.MetricsTail.Count > 0 {
+		uploaded += uploadRange(&slot.glyphMetrics, sc.GlyphMetrics, plan.MetricsTail)
+	}
+	return uploaded
+}
 func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF, slot *frameSlot, seq uint64, stats *gpu.FrameStats) {
 	d, rs := r.dev.mtlDev, r.resSet
 	r.dirtyHost = gpu.PackDirtyRectsF32(r.dirtyHost, dirtyRects)
 	bufFits := func(b *umaBuffer, n int, elemBytes uint64) bool {
 		return n == 0 || (b.buf != 0 && !b.volatile && b.ptr != nil && uint64(n)*elemBytes <= b.capBytes)
 	}
+	curvesOK := bufFits(&slot.curveShapes, len(sc.CurveShapes), uint64(unsafe.Sizeof(scene.CurveShapeGPU{}))) && bufFits(&slot.curveSegs, len(sc.CurveSegs), uint64(unsafe.Sizeof(scene.CurveSegGPU{}))) && bufFits(&slot.curveBands, len(sc.CurveBands), uint64(unsafe.Sizeof(scene.CurveBandGPU{}))) && bufFits(&slot.curveIndices, len(sc.CurveIndices), 4)
 	fits := gpu.SceneSlotFits{
 		BaseOK:        bufFits(&slot.items, len(sc.Items), uint64(unsafe.Sizeof(scene.Item{}))) && bufFits(&slot.bounds, len(sc.Bounds), uint64(unsafe.Sizeof(scene.CullBounds{}))) && bufFits(&slot.glyphInsts, len(sc.Glyphs), uint64(unsafe.Sizeof(scene.GlyphInst{}))),
 		BrushesOK:     bufFits(&slot.brushes, len(sc.Brushes), uint64(unsafe.Sizeof(scene.BrushGPU{}))) && bufFits(&slot.gradStops, len(sc.GradStops), uint64(unsafe.Sizeof(scene.GradientStopGPU{}))),
-		CurvesOK:      bufFits(&slot.curveShapes, len(sc.CurveShapes), uint64(unsafe.Sizeof(scene.CurveShapeGPU{}))) && bufFits(&slot.curveSegs, len(sc.CurveSegs), uint64(unsafe.Sizeof(scene.CurveSegGPU{}))) && bufFits(&slot.curveBands, len(sc.CurveBands), uint64(unsafe.Sizeof(scene.CurveBandGPU{}))) && bufFits(&slot.curveIndices, len(sc.CurveIndices), 4),
+		CurvesOK:      curvesOK,
+		CurvesTailOK:  curvesOK,
 		MetricsOK:     bufFits(&slot.glyphMetrics, len(sc.GlyphMetrics), uint64(unsafe.Sizeof(scene.GlyphMetric{}))),
 		MetricsPrevOK: bufFits(&slot.glyphMetrics, slot.upload.UploadedGlyphMetrics(), uint64(unsafe.Sizeof(scene.GlyphMetric{}))),
 	}
@@ -813,22 +842,13 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF,
 	var uploaded uint64
 	switch plan.Mode {
 	case gpu.SceneUploadDelta:
-		uploaded += uploadRanges(&slot.items, sc.Items, plan.ItemRanges) + uploadRanges(&slot.bounds, sc.Bounds, plan.BoundRanges) + uploadRanges(&slot.glyphInsts, sc.Glyphs, plan.GlyphRanges) + patchItemsAndBounds(slot, sc, plan.PatchSlots)
-		if plan.BrushesFull {
-			uploaded += uploadSlice(d, rs, &slot.brushes, sc.Brushes) + uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
-		}
-		if plan.CurvesFull {
-			uploaded += uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) + uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) + uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) + uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices)
-		}
-		if plan.MetricsFull {
-			uploaded += uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics)
-		} else if plan.MetricsTail.Count > 0 {
-			uploaded += uploadRange(&slot.glyphMetrics, sc.GlyphMetrics, plan.MetricsTail)
-		}
+		uploaded += uploadRanges(&slot.items, sc.Items, plan.ItemRanges) + uploadRanges(&slot.bounds, sc.Bounds, plan.BoundRanges) + uploadRanges(&slot.glyphInsts, sc.Glyphs, plan.GlyphRanges) + patchItemsAndBounds(slot, sc, plan.PatchSlots) +
+			r.uploadSecondaryPools(d, rs, slot, sc, plan)
 	case gpu.SceneUploadPatchOnly:
 		uploaded += patchItemsAndBounds(slot, sc, plan.PatchSlots)
 	default:
-		uploaded += uploadSlice(d, rs, &slot.items, sc.Items) + uploadSlice(d, rs, &slot.bounds, sc.Bounds) + uploadSlice(d, rs, &slot.glyphInsts, sc.Glyphs) + uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics) + uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) + uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) + uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) + uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices) + uploadSlice(d, rs, &slot.brushes, sc.Brushes) + uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
+		uploaded += uploadSlice(d, rs, &slot.items, sc.Items) + uploadSlice(d, rs, &slot.bounds, sc.Bounds) + uploadSlice(d, rs, &slot.glyphInsts, sc.Glyphs) +
+			r.uploadSecondaryPools(d, rs, slot, sc, plan)
 	}
 	uploaded += uploadTrackedPool(d, rs, &r.sceneUpload.Pools, &slot.upload.Pools, sc, gpu.PoolSyncTransforms, &slot.xforms, sc.Transforms) + uploadTrackedPool(d, rs, &r.sceneUpload.Pools, &slot.upload.Pools, sc, gpu.PoolSyncClips, &slot.clips, sc.Clips) + uploadTrackedPool(d, rs, &r.sceneUpload.Pools, &slot.upload.Pools, sc, gpu.PoolSyncParams, &slot.params, sc.Params) + uploadSlice(d, rs, &slot.dirtyRects, r.dirtyHost)
 	r.sceneUpload.Commit(&slot.upload, sc, seq, plan.Mode)

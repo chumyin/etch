@@ -322,7 +322,17 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	h.childPkt.Resources.Reset()
 	decodeNS := int64(driver.MonotonicNow() - tDec0)
 	if pxW != cr.w || pxH != cr.h || scale != cr.scale {
-		_ = cr.r.Resize(pxW, pxH, scale)
+		if rerr := cr.r.Resize(pxW, pxH, scale); errors.Is(rerr, gpu.ErrDeviceLost) {
+			h.recoverChildDeviceLostOnMain(ready.WinID, win, pxW, pxH, scale)
+			return proto.FrameAck{
+				WinID:        ready.WinID,
+				FrameSeq:     ready.FrameSeq,
+				Contended:    true,
+				HostQueueNS:  queueWait,
+				HostDecodeNS: decodeNS,
+				BufferAge:    0,
+			}, false
+		}
 		cr.w, cr.h, cr.scale = pxW, pxH, scale
 	}
 	if win != nil && sc.ClearColor[3] >= 0.999 {
@@ -346,6 +356,11 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 	_, rerr := cr.r.Render(sc, &h.childPlan, cr.res)
 	renderNS := int64(driver.MonotonicNow() - tRend0)
 	if rerr != nil {
+		nextAge := bufAge
+		if errors.Is(rerr, gpu.ErrDeviceLost) {
+			h.recoverChildDeviceLostOnMain(ready.WinID, win, pxW, pxH, scale)
+			nextAge = 0
+		}
 		return proto.FrameAck{
 			WinID:        ready.WinID,
 			FrameSeq:     ready.FrameSeq,
@@ -353,11 +368,12 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 			HostQueueNS:  queueWait,
 			HostDecodeNS: decodeNS,
 			HostRenderNS: renderNS,
-			BufferAge:    bufAge,
+			BufferAge:    nextAge,
 		}, false
 	}
 
 	tPres0 := driver.MonotonicNow()
+	var presErr error
 	if cr.r.Caps().Backend == gpu.BackendSoftware {
 		presentedSW := false
 		if rr, ok := cr.r.(gpu.ReadbackRenderer); ok && win != nil {
@@ -375,12 +391,25 @@ func (h *Host) processChildFrameOnMain(cc *clientConn, ready proto.FrameReady, r
 			}
 		}
 		if !presentedSW {
-			_ = cr.r.Present()
+			presErr = cr.r.Present()
 		}
 	} else {
-		_ = cr.r.Present()
+		presErr = cr.r.Present()
 	}
 	presentNS := int64(driver.MonotonicNow() - tPres0)
+	if errors.Is(presErr, gpu.ErrDeviceLost) {
+		h.recoverChildDeviceLostOnMain(ready.WinID, win, pxW, pxH, scale)
+		return proto.FrameAck{
+			WinID:         ready.WinID,
+			FrameSeq:      ready.FrameSeq,
+			Contended:     true,
+			HostQueueNS:   queueWait,
+			HostDecodeNS:  decodeNS,
+			HostRenderNS:  renderNS,
+			HostPresentNS: presentNS,
+			BufferAge:     0,
+		}, false
+	}
 	nextBufAge := cr.r.BufferAge()
 
 	return proto.FrameAck{
@@ -467,7 +496,7 @@ func (h *Host) resetAppStateForNewClientOnMain(closeTransient bool) {
 		sr.ResetSession()
 	}
 	h.genOffset += 1 << 32
-	resetHostResources(h.res, h.overlayTex.ID)
+	resetHostResources(h.res, gpu.TextureID(h.overlayTex))
 	h.firstSent = false
 	h.hasPkt = false
 	h.curPkt.Reset()
@@ -562,7 +591,10 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		return stats, 0, 0, 0, 0, err
 	}
 	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
-		_ = h.renderer.Resize(pxW, pxH, scale)
+		if rerr := h.renderer.Resize(pxW, pxH, scale); errors.Is(rerr, gpu.ErrDeviceLost) {
+			h.recoverDeviceLostOnMain(pxW, pxH, scale)
+			return stats, 0, 0, 0, 0, rerr
+		}
 		h.lastW, h.lastH, h.lastScale = pxW, pxH, scale
 	}
 
@@ -585,16 +617,16 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 					if h.res.Textures == nil {
 						h.res.Textures = gpu.NewTextureRegistry()
 					}
-					if h.overlayTex.ID == 0 {
+					if !h.overlayTex.Valid() {
 						h.overlayTex = h.res.Textures.Alloc()
 					}
-					if h.overlayTex.ID != 0 && extTexDescChanged(desc, h.lastOverlayDesc) {
+					if h.overlayTex.Valid() && extTexDescChanged(desc, h.lastOverlayDesc) {
 						if updated, uok := h.res.Textures.Update(h.overlayTex, desc); uok {
 							h.overlayTex = updated
 							h.lastOverlayDesc = desc
 						}
 					}
-					if h.overlayTex.ID != 0 {
+					if h.overlayTex.Valid() {
 						h.buildCompositeSceneOnMain(sc, lw, lh, scale, bufAge)
 						renderScene = &h.compositeScene
 						overlayCompositedGPU = true
@@ -636,11 +668,15 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	if rerr != nil {
 		if errors.Is(rerr, gpu.ErrFrameSkipped) {
 			h.drawableDeferrals.Add(1)
+		} else if errors.Is(rerr, gpu.ErrDeviceLost) {
+			h.recoverDeviceLostOnMain(pxW, pxH, scale)
+			return stats, renderNS, 0, bufAge, 0, rerr
 		}
 		return stats, renderNS, 0, bufAge, h.renderer.BufferAge(), rerr
 	}
 
 	tPres0 := driver.MonotonicNow()
+	var presErr error
 	if hostCaps.Backend == gpu.BackendSoftware {
 		presentedSW := false
 		if rr, ok := h.renderer.(gpu.ReadbackRenderer); ok {
@@ -667,12 +703,16 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 			}
 		}
 		if !presentedSW {
-			_ = h.renderer.Present()
+			presErr = h.renderer.Present()
 		}
 	} else {
-		_ = h.renderer.Present()
+		presErr = h.renderer.Present()
 	}
 	presentNS = int64(driver.MonotonicNow() - tPres0)
+	if errors.Is(presErr, gpu.ErrDeviceLost) {
+		h.recoverDeviceLostOnMain(pxW, pxH, scale)
+		return stats, renderNS, presentNS, bufAge, 0, presErr
+	}
 	nextBufAge = h.renderer.BufferAge()
 	return stats, renderNS, presentNS, bufAge, nextBufAge, nil
 }
@@ -752,11 +792,12 @@ func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale f
 		DepthBiasPassA: true,
 	})
 	xfFlags := scene.PackXFFlags(xfIdx, scene.FlagExternalTex)
+	ovTexID := gpu.TextureID(h.overlayTex)
 	h.compItems = append(h.compItems, scene.Item{
 		Geom:    [4]float32{0, 0, w, ht},
 		Color0:  [4]float32{1, 1, 1, 1},
 		Param:   [4]float32{0, 0, 1, 1},
-		Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(h.overlayTex.ID), 0),
+		Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(ovTexID), 0),
 		ClipIdx: scene.ClipNone,
 		XFFlags: xfFlags,
 	})
@@ -778,7 +819,7 @@ func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale f
 	curOvBounds := h.overlay.AppendContentBounds(nil)
 	if len(sc.DirtyRects) > 0 {
 		h.compDirtyRects = append(h.compDirtyRects[:0], sc.DirtyRects...)
-		if ovChanged || (h.hasOverlayHistory() && h.lastCompOverlayID != h.overlayTex.ID) {
+		if ovChanged || (h.hasOverlayHistory() && h.lastCompOverlayID != ovTexID) {
 			h.compDirtyRects = h.appendOverlayHistoryDamage(h.compDirtyRects, bufAge)
 			h.compDirtyRects = append(h.compDirtyRects, curOvBounds...)
 		}
@@ -809,7 +850,7 @@ func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale f
 	}
 	h.lastCompAppItems = appItems
 	h.lastCompAppTransforms = int(xfIdx)
-	h.lastCompOverlayID = h.overlayTex.ID
+	h.lastCompOverlayID = ovTexID
 }
 
 func (h *Host) ensureRendererOnMain(pxW, pxH int, scale float32) error {
@@ -825,6 +866,74 @@ func (h *Host) ensureRendererOnMain(pxW, pxH int, scale float32) error {
 	h.cachedCaps = r.Caps()
 	h.hasCachedCaps = true
 	return nil
+}
+
+func (h *Host) recoverDeviceLostOnMain(pxW, pxH int, scale float32) {
+	if h.renderer != nil {
+		h.renderer.Destroy()
+		h.renderer = nil
+	}
+	h.lastW, h.lastH, h.lastScale = 0, 0, 0
+	h.firstSent = false
+	h.bufferAgeCount = 0
+	h.lastBufferAge.Store(0)
+	h.lastOverlayDesc = gpu.ExternalTextureDesc{}
+	h.lastCompAppItems = 0
+	h.lastCompAppTransforms = 0
+	h.lastCompOverlayID = 0
+	h.lastRenderedComposite = false
+	for i := range h.ovBoundsRing {
+		h.ovBoundsRing[i] = h.ovBoundsRing[i][:0]
+	}
+	h.ovBoundsCursor = 0
+
+	var surf driver.Surface
+	if win := h.primaryWindowOnMain(); win != nil {
+		surf = win.Surface()
+	}
+	r := rt.NewHostRenderer(h.cfg.GPUPref, surf, pxW, pxH, scale)
+	if r == nil {
+		r = rt.NewHostRenderer("software", surf, pxW, pxH, scale)
+	}
+	if r != nil && r.Caps().Backend != gpu.BackendSoftware {
+		if err := r.Resize(pxW, pxH, scale); errors.Is(err, gpu.ErrDeviceLost) {
+			r.Destroy()
+			r = rt.NewHostRenderer("software", surf, pxW, pxH, scale)
+		}
+	}
+	h.renderer = r
+	if r != nil {
+		h.cachedCaps = r.Caps()
+		h.hasCachedCaps = true
+		h.lastW, h.lastH, h.lastScale = pxW, pxH, scale
+	}
+}
+
+func (h *Host) recoverChildDeviceLostOnMain(winID uint32, win driver.Window, pxW, pxH int, scale float32) {
+	cr := h.childRenderers[winID]
+	if cr == nil {
+		return
+	}
+	if cr.r != nil {
+		cr.r.Destroy()
+		cr.r = nil
+	}
+	var surf driver.Surface
+	if win != nil {
+		surf = win.Surface()
+	}
+	r := rt.NewHostRenderer(h.cfg.GPUPref, surf, pxW, pxH, scale)
+	if r == nil {
+		r = rt.NewHostRenderer("software", surf, pxW, pxH, scale)
+	}
+	if r != nil && r.Caps().Backend != gpu.BackendSoftware {
+		if err := r.Resize(pxW, pxH, scale); errors.Is(err, gpu.ErrDeviceLost) {
+			r.Destroy()
+			r = rt.NewHostRenderer("software", surf, pxW, pxH, scale)
+		}
+	}
+	cr.r = r
+	cr.w, cr.h, cr.scale = pxW, pxH, scale
 }
 
 func (h *Host) probeHostCapsOnMain() gpu.Caps {

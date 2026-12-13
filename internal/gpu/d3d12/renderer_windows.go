@@ -537,6 +537,7 @@ func (r *Renderer) waiterLoop() {
 	for {
 		r.waitMu.Lock()
 		for !r.waitClosed && (!r.waitArmed || r.waitCanceling || r.waitTokenHeld || r.waitableObj == 0) {
+			r.waitArmed = false
 			stopEv, armEv := r.waitStopEv, r.waitArmEv
 			r.waitMu.Unlock()
 			if stopEv == 0 || armEv == 0 || procWaitForMultipleObjects == nil {
@@ -641,7 +642,19 @@ func (r *Renderer) cancelWaiter() {
 		procResetEvent.Call(cancelEv)
 	}
 	r.waitCanceling = false
+	var cb func()
+	if !r.waitClosed && r.waitWake != nil {
+		if r.waitTokenHeld {
+			cb = r.waitWake
+			r.waitWake = nil
+		} else {
+			r.armWaiterLocked(nil)
+		}
+	}
 	r.waitMu.Unlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 func (r *Renderer) Ready(wake func()) bool {
@@ -656,6 +669,8 @@ func (r *Renderer) Ready(wake func()) bool {
 	if !r.waitActive {
 		if res, _, _ := procWaitForSingleObject.Call(r.waitableObj, 0); res == 0 {
 			r.waitTokenHeld = true
+			r.waitArmed = false
+			r.waitWake = nil
 			r.waitMu.Unlock()
 			return true
 		}
@@ -923,6 +938,7 @@ func (r *Renderer) Present() error {
 	r.hasPendingSubmit = false
 	slot := &r.slots[r.curSlot]
 	if hr := com1(r.cl, slotCLClose); failed(hr) {
+		slot.upload.Invalidate()
 		r.setRenderBusy(false)
 		r.retireOverflowPools(r.fenceSeq.Load())
 		r.needFullFrame = true
@@ -937,6 +953,7 @@ func (r *Renderer) Present() error {
 	com3(r.dev.queue, slotQueueExecuteCommandLists, 1, uintptr(unsafe.Pointer(&r.cl)))
 	slot.fenceVal = r.fenceSeq.Add(1)
 	if hr := com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(slot.fenceVal)); failed(hr) {
+		slot.upload.Invalidate()
 		r.setRenderBusy(false)
 		r.retireOverflowPools(slot.fenceVal)
 		r.needFullFrame = true
@@ -975,6 +992,7 @@ func (r *Renderer) Present() error {
 		} else if r.waitableObj != 0 && !r.waitClosed && !r.waitActive {
 			// Consume an available token on immediate/non-paced presents to keep semaphore 1:1.
 			if res, _, _ := procWaitForSingleObject.Call(r.waitableObj, 0); res == 0 {
+				r.waitArmed = false
 				haveToken = true
 			}
 		}
@@ -1077,7 +1095,7 @@ func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
 	}
 	desc := gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleDXGIShared, Width: r.width, Height: r.height,
-		Format: f, Premultiplied: true, BackendHint: gpu.BackendD3D12,
+		Format: f, BackendHint: gpu.BackendD3D12,
 		Handle: r.offscreenTex.sharedHandle, AuxHandle: uintptr(r.offscreenTex.uid),
 	}
 	if r.sharedFenceHandle != 0 && r.offscreenSignalVal != 0 {
@@ -1097,7 +1115,7 @@ func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, 
 	}
 	return gpu.ExternalTextureDesc{
 		Kind: gpu.ExternalHandleDXGIShared, Width: ert.tex.w, Height: ert.tex.h,
-		Format: gpu.TexFormatBGRA8Premul, Premultiplied: true, BackendHint: gpu.BackendD3D12,
+		Format: gpu.TexFormatBGRA8Premul, BackendHint: gpu.BackendD3D12,
 		Handle: ert.tex.sharedHandle, AuxHandle: uintptr(ert.tex.uid), SyncFence: r.sharedFenceHandle, SyncValue: ert.signalVal,
 	}, true
 }

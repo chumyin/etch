@@ -77,7 +77,7 @@ func TestMetalG1CustomItemExternalTexturePrePassStagedAndShared(t *testing.T) {
 			sc.SceneFlags = scene.SceneFlagHasCustom
 			sc.CustomBindings = []scene.CustomTexBinding{
 				{},
-				{MatID: matH.ID, Tex: [4]uint16{texH.ID, 0, 0, 0}},
+				{MatID: gpu.MaterialID(matH), Tex: [4]uint16{gpu.TextureID(texH), 0, 0, 0}},
 			}
 			sc.Items = []scene.Item{
 				{
@@ -88,7 +88,7 @@ func TestMetalG1CustomItemExternalTexturePrePassStagedAndShared(t *testing.T) {
 				},
 			}
 			addTestBounds(sc)
-			sc.Bounds[0].PSOBucket = scene.PackCustomRef(matH.ID, 1)
+			sc.Bounds[0].PSOBucket = scene.PackCustomRef(gpu.MaterialID(matH), 1)
 			res := gpu.Resources{Textures: texReg, Materials: mats}
 
 			// Frame 1: green external texture sampled via custom shader.
@@ -166,7 +166,7 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 			sc.SceneFlags = scene.SceneFlagHasCustom
 			sc.CustomBindings = []scene.CustomTexBinding{
 				{},
-				{MatID: swapRB.ID, Flags: scene.CustomBindBackdrop, BackdropBlur: blur},
+				{MatID: gpu.MaterialID(swapRB), Flags: scene.CustomBindBackdrop, BackdropBlur: blur},
 			}
 			// Span 0 (mainFB): dark gray background rect -> opens mainRE before scratch layer!
 			// Span 1 (IMR scratch opacity layer): blue rect, then custom backdrop-reading shader on top.
@@ -194,7 +194,7 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 				{Kind: scene.LayerOpPop, SpanIdx: 2, Opacity: 1.0, Bounds: geom.RectF{X: 20, Y: 16, W: 80, H: 60}},
 			}
 			addTestBounds(sc)
-			sc.Bounds[2].PSOBucket = scene.PackCustomRef(swapRB.ID, 1)
+			sc.Bounds[2].PSOBucket = scene.PackCustomRef(gpu.MaterialID(swapRB), 1)
 
 			// Force IMR mode so opacity layer uses scratchTex (non-memoryless) AND test nested per-group too.
 			plan := compileTestPlan(r, sc, scene.CullCPU, true)
@@ -223,7 +223,7 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 		sc.SceneFlags = scene.SceneFlagHasCustom
 		sc.CustomBindings = []scene.CustomTexBinding{
 			{},
-			{MatID: swapRB.ID, Flags: scene.CustomBindBackdrop},
+			{MatID: gpu.MaterialID(swapRB), Flags: scene.CustomBindBackdrop},
 		}
 		sc.Items = []scene.Item{
 			// MainFB item to ensure mainOpened == true
@@ -246,7 +246,7 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 			{Kind: scene.LayerOpPop, SpanIdx: 3, Opacity: 1.0, Bounds: geom.RectF{X: 10, Y: 10, W: 100, H: 76}},
 		}
 		addTestBounds(sc)
-		sc.Bounds[3].PSOBucket = scene.PackCustomRef(swapRB.ID, 1)
+		sc.Bounds[3].PSOBucket = scene.PackCustomRef(gpu.MaterialID(swapRB), 1)
 
 		plan := compileTestPlan(r, sc, scene.CullCPU, true)
 		if _, err := r.Render(sc, plan, res); err != nil {
@@ -269,7 +269,7 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 		sc.SceneFlags = scene.SceneFlagHasCustom
 		sc.CustomBindings = []scene.CustomTexBinding{
 			{},
-			{MatID: swapRB.ID, Flags: scene.CustomBindBackdrop},
+			{MatID: gpu.MaterialID(swapRB), Flags: scene.CustomBindBackdrop},
 		}
 		// Span 0 runs on mainFB (128x96 RGBA8Unorm with depthTex), opening r.mainOpened = true.
 		// Span 1 runs in ExportOnly pass (64x48 BGRA8Unorm, no depthTex!) with a backdrop-reading custom shader.
@@ -286,7 +286,7 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 			{Kind: scene.LayerOpExport, SpanIdx: 1, SpanCount: 1, ExportID: expID, ExportOnly: true, Bounds: geom.RectF{X: 10, Y: 10, W: 64, H: 48}},
 		}
 		addTestBounds(sc)
-		sc.Bounds[2].PSOBucket = scene.PackCustomRef(swapRB.ID, 1)
+		sc.Bounds[2].PSOBucket = scene.PackCustomRef(gpu.MaterialID(swapRB), 1)
 
 		plan := compileTestPlan(r, sc, scene.CullCPU, false)
 		if _, err := r.Render(sc, plan, res); err != nil {
@@ -480,7 +480,7 @@ func TestMetalG6MultiWindowCustomMaterialUpdateNoUAF(t *testing.T) {
 			Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone,
 		}}
 		addTestBounds(sc)
-		sc.Bounds[0].PSOBucket = scene.PackCustomRef(matH.ID, 0)
+		sc.Bounds[0].PSOBucket = scene.PackCustomRef(gpu.MaterialID(matH), 0)
 		return sc
 	}
 

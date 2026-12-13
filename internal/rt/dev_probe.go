@@ -110,13 +110,11 @@ func (s *Surface) AttachDevControl() {
 				return nil, fmt.Errorf("invalid y %q: %w", args[1], err)
 			}
 			return s.runOnSurfaceCtl(func() (any, error) {
-				res := s.DevExplainPixel(float32(x), float32(y))
-				if res.RGBA == [4]uint8{} && s.width > 0 && s.height > 0 {
-					if _, isRR := s.renderer.(gpu.ReadbackRenderer); !isRR {
-						if rgba, ok := s.samplePixelOffscreenSoftware(float32(x), float32(y)); ok {
-							res.RGBA = rgba
-							res.Hex = fmt.Sprintf("#%02X%02X%02X%02X", rgba[0], rgba[1], rgba[2], rgba[3])
-						}
+				res, sampled := s.devExplainPixel(float32(x), float32(y))
+				if !sampled && s.width > 0 && s.height > 0 {
+					if rgba, ok := s.samplePixelOffscreenSoftware(float32(x), float32(y)); ok {
+						res.RGBA = rgba
+						res.Hex = fmt.Sprintf("#%02X%02X%02X%02X", rgba[0], rgba[1], rgba[2], rgba[3])
 					}
 				}
 				return res, nil

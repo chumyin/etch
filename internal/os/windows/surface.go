@@ -349,10 +349,11 @@ func (s *surface) ShowsMaterial() bool {
 	return s.w != nil && s.w.noRedirect && s.w.vibrancy != "" && systemBackdrops()
 }
 
-// InLiveResize reports whether the surface's window is currently inside
-// Windows's modal move/resize loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
+// InLiveResize reports whether the surface's window is actively resizing inside
+// Windows's modal move/resize loop (WM_SIZING/WM_SIZE between WM_ENTERSIZEMOVE
+// and WM_EXITSIZEMOVE), excluding pure titlebar moves.
 func (s *surface) InLiveResize() bool {
-	return s != nil && s.w != nil && s.w.inSizeMove
+	return s != nil && s.w != nil && s.w.liveResizing
 }
 
 func (s *surface) freeComp() {

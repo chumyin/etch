@@ -130,6 +130,10 @@ func (v *View) appendGlyphOutlineCmds(segs []text.PathSeg, gx, gy float32) {
 }
 
 func (v *View) flushGlyphCurveCmds(col [4]float32) {
+	v.flushGlyphCurveCmdsAt(0, 0, col)
+}
+
+func (v *View) flushGlyphCurveCmdsAt(ox, oy float32, col [4]float32) {
 	if len(v.glyphCurveCmds) == 0 {
 		return
 	}
@@ -142,9 +146,17 @@ func (v *View) flushGlyphCurveCmds(col [4]float32) {
 	if !ok || shapeID == 0 {
 		return
 	}
+	pushedXF := false
+	if ox != 0 || oy != 0 {
+		v.enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, ox, oy}, false)
+		pushedXF = true
+	}
 	xfFl := scene.PackXFFlags(v.enc.CurrentTransform(), 0)
 	g4 := [4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}
 	v.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
+	if pushedXF {
+		v.enc.PopTransform()
+	}
 }
 
 func textShadeForColor(col [4]float32) uint8 {
@@ -175,7 +187,7 @@ func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
 }
 
-func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, rasterScale float32, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
+func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, lineBaseY, rasterScale float32, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
 	for gi := range line.Glyphs {
 		g := line.Glyphs[gi]
 		if g.Object || g.Font == nil {
@@ -183,7 +195,7 @@ func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line
 		}
 		if vectorMode {
 			if segs := v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
-				v.appendGlyphOutlineCmds(segs, ox+g.X, oy+lineBaseY+line.GlyphY(g))
+				v.appendGlyphOutlineCmds(segs, g.X, lineBaseY+line.GlyphY(g))
 				continue
 			}
 		}
@@ -209,7 +221,7 @@ func (v *View) beginGlyphRun(fontSize, ox, oy float32, col [4]float32, inDynScal
 }
 
 func (g *glyphRunSession) addLine(line *text.Line, lineBaseY float32, lineSeq uint32) {
-	g.buf = g.v.appendLineGlyphsLocked(g.buf, line, g.ox, g.oy, lineBaseY, g.rasterScale, g.shade, g.vectorMode, lineSeq)
+	g.buf = g.v.appendLineGlyphsLocked(g.buf, line, lineBaseY, g.rasterScale, g.shade, g.vectorMode, lineSeq)
 }
 
 func (g *glyphRunSession) finish() {
@@ -218,7 +230,7 @@ func (g *glyphRunSession) finish() {
 	if len(g.buf) > 0 {
 		g.v.enc.EmitGlyphRun(g.buf, g.ox, g.oy, g.col, 0, scene.BucketUnified)
 	}
-	g.v.flushGlyphCurveCmds(g.col)
+	g.v.flushGlyphCurveCmdsAt(g.ox, g.oy, g.col)
 }
 
 func docBandHash(dl *text.DocLayout, pStart, pEnd int) uint64 {
@@ -338,12 +350,12 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 						v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)
 						buf = buf[:0]
 					}
-					v.flushGlyphCurveCmds(runCol)
+					v.flushGlyphCurveCmdsAt(ox, oy, runCol)
 					runCol, runShade = sc, textShadeForColor(sc)
 				}
 				if vectorMode {
 					if segs := v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
-						v.appendGlyphOutlineCmds(segs, ox+g.X, oy+line.GlyphY(g))
+						v.appendGlyphOutlineCmds(segs, g.X, line.GlyphY(g))
 						continue
 					}
 				}
@@ -355,7 +367,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 		if len(buf) > 0 {
 			v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)
 		}
-		v.flushGlyphCurveCmds(runCol)
+		v.flushGlyphCurveCmdsAt(ox, oy, runCol)
 
 		// Pass 3: emit underline / strikethrough strokes per span per line.
 		for si, sp := range tx.spans {
@@ -425,8 +437,9 @@ func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState
 	inDynScale := ws.dynamicScaleDepth > 0
 
 	totalP := dl.ParagraphCount()
-	// Fallback to inline emit when inside a LayerOp span, Accessibility active, nil tx, or empty.
-	if tx == nil || v.enc.CurrentSpan() != 0 || ws.accessOn || totalP == 0 {
+	_, _, vectorMode := v.resolveGlyphRenderMode(dl.Params().Style.Size, inDynScale)
+	// Fallback to inline emit when inside a LayerOp span, Accessibility active, vector mode, nil tx, or empty.
+	if tx == nil || v.enc.CurrentSpan() != 0 || ws.accessOn || totalP == 0 || vectorMode {
 		v.emitDocTextInline(dl, y0, y1, ox, oy, col, inDynScale)
 		return skipped
 	}
@@ -500,7 +513,15 @@ func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState
 		if bc.segID == 0 {
 			bc.segID = v.allocSegID()
 		}
-		v.emitDocBandSegment(id, dl, bc, pStart, pEnd, hash, ox, oy, width, scale, col, ws.repackEpoch, inDynScale, !ws.txn.FullDamage, ws.devOn)
+		if !v.emitDocBandSegment(ws.txn, id, dl, bc, pStart, pEnd, hash, ox, oy, width, scale, col, ws.repackEpoch, inDynScale, !ws.txn.FullDamage, ws.devOn) {
+			if bc.segID != 0 {
+				ws.txn.Deletes = append(ws.txn.Deletes, bc.segID)
+				bc.segID = 0
+			}
+			bc.valid = false
+			v.flushChrome(ws, false)
+			continue
+		}
 		bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
 		ws.txn.Order = append(ws.txn.Order, rt.OrderEntry{ID: bc.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 	}

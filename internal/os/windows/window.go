@@ -104,10 +104,14 @@ type window struct {
 	flyoutLeft bool
 	// inSizeMove is true while Windows runs its modal move/resize loop
 	// (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE), pumping frames via timerSizeMove.
-	inSizeMove bool
+	// liveResizing becomes true once WM_SIZING/WM_SIZE arrives during that
+	// loop so pure titlebar moves do not trigger live-resize presentation.
+	inSizeMove   bool
+	liveResizing bool
 }
 
 const (
+	wmSizing           = 0x0214
 	wmEnterSizeMove    = 0x0231
 	wmExitSizeMove     = 0x0232
 	timerSizeMove      = 8
@@ -520,13 +524,20 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		if !w.inSizeMove {
 			w.inSizeMove = true
+			w.liveResizing = false
 			procSetTimer.Call(w.hwnd, timerSizeMove, 16, 0)
 		}
 		return 0, false
 	case wmExitSizeMove:
+		w.liveResizing = false
 		if w.inSizeMove {
 			w.inSizeMove = false
 			procKillTimer.Call(w.hwnd, timerSizeMove)
+		}
+		return 0, false
+	case wmSizing:
+		if w.inSizeMove {
+			w.liveResizing = true
 		}
 		return 0, false
 	case wmNCHitTest:
@@ -536,6 +547,9 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		return 0, false
 	case wmSize:
+		if w.inSizeMove {
+			w.liveResizing = true
+		}
 		if !w.reframing { // SetFullScreen lays the window out once it is done
 			w.sized(wp)
 		}

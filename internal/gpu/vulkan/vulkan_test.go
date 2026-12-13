@@ -365,12 +365,12 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 		},
 		// 9. Cached Image
 		{
-			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(imgH.ID), 0), XFFlags: scene.PackXFFlags(0, 0),
+			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.ImageID(imgH)), 0), XFFlags: scene.PackXFFlags(0, 0),
 			ClipIdx: -1, Geom: [4]float32{172, 48, 24, 24}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
 		},
 		// 10. ExternalTexture NV12 BT709
 		{
-			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nvH.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(nvH)), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 			ClipIdx: -1, Geom: [4]float32{204, 48, 24, 24}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
 		},
 		// 11. CustomMaterial PortableSource
@@ -381,14 +381,14 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 	}
 
 	addTestBounds(sc)
-	sc.Bounds[10].PSOBucket = scene.PackCustomRef(matH.ID, 0)
+	sc.Bounds[10].PSOBucket = scene.PackCustomRef(gpu.MaterialID(matH), 0)
 	res := gpu.Resources{
 		MaskAtlas: maskAtlas, ColorAtlas: colorAtlas,
 		Images: imgCache, Textures: texReg, Materials: matReg,
 	}
 	vkPix, swPix, r := renderBothParity(t, 256, 192, 1, sc, res, scene.CullCPU)
 	defer r.Destroy()
-	if me, ok := matReg.Get(matH.ID); ok {
+	if me, ok := matReg.Get(gpu.MaterialID(matH)); ok {
 		if pso, err := r.dev.customPipeline(me, r.colorFmt, true, 1, 0); err != nil || pso == 0 {
 			t.Fatalf("customPipeline error=%v pso=%d", err, pso)
 		}
@@ -1015,8 +1015,8 @@ func TestVulkanI420ExternalTextureParity(t *testing.T) {
 	sc := testScene(w, h, 1)
 	sc.SceneFlags = scene.SceneFlagHasImages
 	sc.Items = []scene.Item{
-		{Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hI420.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex), ClipIdx: -1, Geom: [4]float32{8, 8, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}},
-		{Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hNV12.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex), ClipIdx: -1, Geom: [4]float32{72, 8, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}},
+		{Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(hI420)), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex), ClipIdx: -1, Geom: [4]float32{8, 8, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}},
+		{Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(hNV12)), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex), ClipIdx: -1, Geom: [4]float32{72, 8, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}},
 	}
 	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}}}
 	addTestBounds(sc)
@@ -1370,8 +1370,8 @@ func TestVulkanSharedTextureRegistryFenceAndMultiWindowCustomPSO(t *testing.T) {
 	if !ok {
 		t.Fatal("Register hHigh failed")
 	}
-	texReg.RetireOnFence(hHigh.ID, 999)
-	texReg.Delete(hHigh.ID)
+	texReg.RetireOnFence(gpu.TextureID(hHigh), 999)
+	texReg.Delete(gpu.TextureID(hHigh))
 
 	r1, err := NewOffscreenRenderer(32, 32, 1)
 	if err != nil {
@@ -1400,13 +1400,13 @@ func TestVulkanSharedTextureRegistryFenceAndMultiWindowCustomPSO(t *testing.T) {
 	}
 
 	sc := testScene(32, 32, 1)
-	sc.CustomBindings = []scene.CustomTexBinding{{}, {Tex: [4]uint16{hExt.ID}}}
+	sc.CustomBindings = []scene.CustomTexBinding{{}, {Tex: [4]uint16{gpu.TextureID(hExt)}}}
 	sc.Items = []scene.Item{
 		{Kind: scene.PackItemKind(scene.KindCustom, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{0, 0, 32, 32}, Color0: [4]float32{1, 1, 1, 1}},
 	}
 	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: 32, H: 32}}}
 	addTestBounds(sc)
-	sc.Bounds[0].PSOBucket = scene.PackCustomRef(matH.ID, 1)
+	sc.Bounds[0].PSOBucket = scene.PackCustomRef(gpu.MaterialID(matH), 1)
 	res := gpu.Resources{Textures: texReg, Materials: matReg}
 
 	// Render r2 with mat v1, leaving r2 mid-frame (before Present) while r1 updates mat to v2!
@@ -1507,12 +1507,12 @@ func TestVulkanMinimizedSwapchainExtentAndYCbCrOverflow(t *testing.T) {
 			t.Fatal("AllocHandle failed")
 		}
 		sc.Items = append(sc.Items, scene.Item{
-			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(ih.ID), 0), XFFlags: scene.PackXFFlags(0, 0),
+			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.ImageID(ih)), 0), XFFlags: scene.PackXFFlags(0, 0),
 			ClipIdx: -1, Geom: [4]float32{0, 0, 4, 4}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
 		})
 	}
 	sc.Items = append(sc.Items, scene.Item{
-		Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hNV12.ID), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
+		Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(hNV12)), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 		ClipIdx: -1, Geom: [4]float32{0, 0, 16, 16}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
 	})
 	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: uint32(len(sc.Items)), LayerOpIdx: -1, Bounds: geom.RectF{W: 32, H: 32}}}
@@ -1635,7 +1635,7 @@ func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
 		sc.SceneFlags |= scene.SceneFlagHasImages
 		sc.Items = []scene.Item{
 			{
-				Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(texH.ID), 0),
+				Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(texH)), 0),
 				XFFlags: xfFlags,
 				ClipIdx: scene.ClipNone,
 				Geom:    [4]float32{0, 0, float32(w), float32(h)},
@@ -1667,7 +1667,7 @@ func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
 	if ov := pxAt(buf1, 128, 64, 64); ov[0] > 5 || ov[1] < 250 || ov[2] > 5 || ov[3] != 255 {
 		t.Fatalf("frame 1 overlay pixel = %v, want (0,255,0,255)", ov)
 	}
-	view1 := hostR.store.extImages[texH.ID].tex.view
+	view1 := hostR.store.extImages[gpu.TextureID(texH)].tex.view
 
 	// Frame 2: same-size update advances SyncValue; ensureExternal must reuse VkImageView cleanly.
 	desc2 := renderOverlay(128, 128, [4]float32{1, 0, 0, 1})
@@ -1678,7 +1678,7 @@ func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
 	if ov := pxAt(buf2, 128, 64, 64); ov[0] < 250 || ov[1] > 5 || ov[2] > 5 || ov[3] != 255 {
 		t.Fatalf("frame 2 overlay pixel = %v, want (255,0,0,255)", ov)
 	}
-	if view2 := hostR.store.extImages[texH.ID].tex.view; view2 != view1 {
+	if view2 := hostR.store.extImages[gpu.TextureID(texH)].tex.view; view2 != view1 {
 		t.Fatalf("expected VkImageView reused on SyncValue-only update: %#x -> %#x", view1, view2)
 	}
 

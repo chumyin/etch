@@ -109,7 +109,7 @@ func TestEkestiOrthogonalityMatrixSuite(t *testing.T) {
 		{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.15, 0.35, 0.55, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
 		{Geom: [4]float32{8, 8, 48, 36}, Color0: [4]float32{0.9, 0.25, 0.3, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect)},
 		{Geom: [4]float32{16, 68, 32, 14}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{math.Float32frombits(0), 2, 1, 0}, Kind: scene.PackItemKind(scene.KindGlyphRun, 0, 0), ClipIdx: scene.ClipNone},
-		{Geom: [4]float32{80, 12, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12H.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+		{Geom: [4]float32{80, 12, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(nv12H)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
 	}
 	sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: 0, ItemCount: 4, LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: W, H: H}})
 

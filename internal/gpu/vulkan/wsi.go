@@ -46,6 +46,19 @@ func (s *vkSwapchainState) reclaimRetired(d *Device, completedVal uint64, all bo
 		s.retired = s.retired[:0]
 		return
 	}
+	anyReady := false
+	for _, r := range s.retired {
+		if r.retireVal <= completedVal {
+			anyReady = true
+			break
+		}
+	}
+	if !anyReady {
+		return
+	}
+	// timelineSem signals on vkQueueSubmit2 before vkQueuePresentKHR finishes
+	// waiting on renderDoneSems; sync device idle once before destroying ready entries.
+	d.waitIdle()
 	kept := s.retired[:0]
 	for _, r := range s.retired {
 		if r.retireVal <= completedVal {

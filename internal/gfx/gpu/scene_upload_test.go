@@ -229,4 +229,24 @@ func TestSceneUploadTrackerShrinkAndCurveTail(t *testing.T) {
 			t.Fatalf("in-place curve mutation must force CurvesFull on slot %d: %+v", s, pm)
 		}
 	}
+
+	// 6. Partial curve growth (only CurveIndices grows while Shapes/Segs/Bands stay unchanged)
+	// and in-place GlyphMetric mutation on FullPoolDirty must preserve exact hash tracking.
+	sc.StoreVersion++
+	sc.CurveVersion++
+	sc.CurveIndices = append(sc.CurveIndices, 14)
+	pIdxOnly := step(0, allFitTail)
+	if pIdxOnly.CurvesFull || pIdxOnly.CurveIndicesTail != (scene.PoolRange{Start: 12, Count: 1}) ||
+		pIdxOnly.CurveShapesTail.Count != 0 || pIdxOnly.CurveSegsTail.Count != 0 || pIdxOnly.CurveBandsTail.Count != 0 {
+		t.Fatalf("partial curve growth mismatch: %+v", pIdxOnly)
+	}
+
+	sc.StoreVersion++
+	sc.FullPoolDirty = true
+	sc.GlyphMetrics[0].W += 1
+	pMutMetric := step(1, allFitTail)
+	sc.FullPoolDirty = false
+	if !pMutMetric.MetricsFull {
+		t.Fatalf("in-place GlyphMetrics mutation on FullPoolDirty must force MetricsFull: %+v", pMutMetric)
+	}
 }

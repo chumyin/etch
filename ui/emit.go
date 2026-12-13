@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
@@ -138,19 +140,44 @@ func (v *View) resetDirtyTrackingLists() {
 }
 
 func (v *View) syncCurveTableToTxn(txn *rt.SceneTxn) {
-	if v.svgCurveTbl == nil || len(v.svgCurveTbl.Shapes()) <= 1 {
+	if v.svgCurveTbl == nil {
 		return
 	}
+	shapes := v.svgCurveTbl.Shapes()
 	curveVer := v.svgCurveTbl.Version()
+	if len(shapes) <= 1 && v.lastSentCurveVer == 0 {
+		return
+	}
 	txn.CurveTableEpoch = curveVer
 	if txn.FullReplace || curveVer != v.lastSentCurveVer {
 		txn.HasCurveTable = true
-		txn.CurveShapes = append(txn.CurveShapes, v.svgCurveTbl.Shapes()...)
-		txn.CurveSegs = append(txn.CurveSegs, v.svgCurveTbl.Segs()...)
-		txn.CurveBands = append(txn.CurveBands, v.svgCurveTbl.Bands()...)
-		txn.CurveIndices = append(txn.CurveIndices, v.svgCurveTbl.Indices()...)
+		if len(shapes) > 1 {
+			txn.CurveShapes = append(txn.CurveShapes, shapes...)
+			txn.CurveSegs = append(txn.CurveSegs, v.svgCurveTbl.Segs()...)
+			txn.CurveBands = append(txn.CurveBands, v.svgCurveTbl.Bands()...)
+			txn.CurveIndices = append(txn.CurveIndices, v.svgCurveTbl.Indices()...)
+		}
 		v.lastSentCurveVer = curveVer
 	}
+}
+
+func (v *View) compactCurveTableAfterCommit() bool {
+	if v.svgCurveTbl == nil || !v.svgCurveTbl.NeedsCompactCheck() {
+		return false
+	}
+	ws := v.surf.WorkScene()
+	_, compacted := v.svgCurveTbl.CompactMarked(func(mark []bool) {
+		for i := range ws.Items {
+			it := ws.Items[i]
+			if k, _, _ := scene.UnpackItemKind(it.Kind); k == scene.KindCurve {
+				if id := int(math.Float32bits(it.Param[0])); id > 0 && id < len(mark) {
+					mark[id] = true
+				}
+			}
+		}
+	})
+	_ = v.svgCurveTbl.DrainDirty()
+	return compacted
 }
 
 func resolveFgRGBA(vis *visualFacet) [4]float32 {
@@ -188,8 +215,8 @@ func (v *View) emitSnapshot() {
 	var repackEpoch uint64
 	atlasRepacked := false
 	if v.textSys != nil {
-		v.textSys.BeginFrame()
-		repackEpoch = v.textSys.RepackEpoch()
+		textbridge.BeginFrame(v.textSys)
+		repackEpoch = textbridge.RepackEpoch(v.textSys)
 		if v.hasEmittedOnce && repackEpoch != v.lastAtlasRepackEpoch {
 			v.invalidateRetainedSegmentsForAtlasRepack()
 			v.lastAtlasRepackEpoch = repackEpoch
@@ -204,9 +231,10 @@ func (v *View) emitSnapshot() {
 		v.canEmitRetainedSeedsInPlace(scale, accessOn, devOn)
 
 	// Unified bounded-retry emit loop handles both O(dirty) in-place updates and ordered tree
-	// walks (plus automatic fallback if a dirty segment escapes retained leaf constraints or
-	// triggers a mid-frame glyph/shape atlas repack).
-	for attempt := 0; attempt < 3; attempt++ {
+	// walks (plus automatic fallback if a dirty segment escapes retained leaf constraints,
+	// triggers a mid-frame glyph/shape atlas repack, or triggers CurveTable compaction).
+	curveCompacted := false
+	for attempt := 0; attempt < 4; attempt++ {
 		txn := v.surf.BeginScene()
 		v.snapGen++
 		txn.Gen = v.snapGen
@@ -217,7 +245,7 @@ func (v *View) emitSnapshot() {
 		txn.Opaque = opaque
 		txn.HasExplicitDamage = true
 		txn.FullDamage = fullDamage
-		txn.FullReplace = !inPlaceOnly && (!v.hasEmittedOnce || atlasRepacked)
+		txn.FullReplace = !inPlaceOnly && (!v.hasEmittedOnce || atlasRepacked || curveCompacted)
 		if !inPlaceOnly {
 			txn.HasAccessFocus = accessOn
 			if accessOn {
@@ -270,14 +298,14 @@ func (v *View) emitSnapshot() {
 			ok = true
 		}
 
-		atlasFull := v.textSys != nil && v.textSys.Full()
+		atlasFull := v.textSys != nil && textbridge.Full(v.textSys)
 		if !ok || (atlasFull && attempt < 2) {
 			v.enc.EndScene()
 			v.surf.AbortScene(txn)
 			if atlasFull {
-				v.textSys.MakeRoom()
+				textbridge.MakeRoom(v.textSys)
 				v.invalidateRetainedSegmentsForAtlasRepack()
-				repackEpoch = v.textSys.RepackEpoch()
+				repackEpoch = textbridge.RepackEpoch(v.textSys)
 				v.lastAtlasRepackEpoch = repackEpoch
 				fullDamage = true
 				atlasRepacked = true
@@ -319,9 +347,16 @@ func (v *View) emitSnapshot() {
 		v.pendingFullDamage = false
 		v.resetDirtyTrackingLists()
 		v.surf.CommitScene(txn)
+		if !curveCompacted && v.compactCurveTableAfterCommit() {
+			curveCompacted = true
+			inPlaceOnly = false
+			fullDamage = true
+			v.invalidateAllRetainedSegments()
+			continue
+		}
 		if v.textSys != nil {
-			v.textSys.EndFrame()
-			v.lastAtlasRepackEpoch = v.textSys.RepackEpoch()
+			textbridge.EndFrame(v.textSys)
+			v.lastAtlasRepackEpoch = textbridge.RepackEpoch(v.textSys)
 		}
 		return
 	}

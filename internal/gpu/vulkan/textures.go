@@ -18,7 +18,7 @@ type (
 		w, h, bpp                               int
 		validW, validH                          int
 		frameSeq                                uint64
-		fmt, layout                             uint32
+		fmt, layout, usage                      uint32
 		dirtyTransfer, unowned                  bool
 	}
 	gpuExtTex struct {
@@ -78,7 +78,7 @@ func (d *Device) createTexture2DMem(w, h, vkFmt, usage, reqMem, prefMem uint32, 
 	if maxDim := d.pdProps.Limits.MaxImageDimension2D; maxDim > 0 && (w > maxDim || h > maxDim) {
 		return vkTex{}, false
 	}
-	t := vkTex{w: int(max(w, 1)), h: int(max(h, 1)), fmt: vkFmt}
+	t := vkTex{w: int(max(w, 1)), h: int(max(h, 1)), fmt: vkFmt, usage: usage}
 	ici := vkImageCreateInfo{vkStructureTypeImageCreateInfo, 0, u64(0, vkImageType2D), u64(vkFmt, uint32(t.w)), u64(uint32(t.h), 1), u64(1, 1), u64(vkSampleCount1Bit, vkImageTilingOptimal), u64(usage, 0)}
 	if vkCall4(d.dp.createImage, d.dev, uintptr(unsafe.Pointer(&ici)), 0, uintptr(unsafe.Pointer(&t.img))) != vkSuccess || t.img == 0 {
 		return vkTex{}, false

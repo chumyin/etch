@@ -212,7 +212,7 @@ func TestD3D12OffscreenRenderAndReadback(t *testing.T) {
 	if !ok {
 		t.Fatal("MaterialRegistry.Register failed")
 	}
-	matEntry, ok := matReg.Get(matH.ID)
+	matEntry, ok := matReg.Get(gpu.MaterialID(matH))
 	if !ok {
 		t.Fatal("MaterialRegistry.Get failed")
 	}
@@ -256,7 +256,7 @@ func TestD3D12OffscreenRenderAndReadback(t *testing.T) {
 			Bounds: []scene.CullBounds{
 				{LX0: 16, LY0: 16, LX1: 80, LY1: 80, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect), GlyphCount: 1},
 				{LX0: 48, LY0: 48, LX1: 96, LY1: 96, XFFlags: scene.PackXFFlags(0, 0), GlyphCount: 1},
-				{LX0: 80, LY0: 16, LX1: 112, LY1: 48, XFFlags: scene.PackXFFlags(0, 0), PSOBucket: scene.PackCustomRef(matH.ID, 0), GlyphCount: 1},
+				{LX0: 80, LY0: 16, LX1: 112, LY1: 48, XFFlags: scene.PackXFFlags(0, 0), PSOBucket: scene.PackCustomRef(gpu.MaterialID(matH), 0), GlyphCount: 1},
 			},
 		}
 		var comp gpu.RDGCompiler
@@ -638,7 +638,7 @@ func TestD3D12BlendNormalProgressiveBlurAndOverflowHeap(t *testing.T) {
 	if !ok {
 		t.Fatal("Register portable_math_loop failed")
 	}
-	for _, id := range []uint16{matH1.ID, matH2.ID} {
+	for _, id := range []uint16{gpu.MaterialID(matH1), gpu.MaterialID(matH2)} {
 		me, _ := matReg.Get(id)
 		if pso, perr := dev.customPipeline(me, dxgiFormatR8G8B8A8Unorm, false); perr != nil || pso == 0 {
 			t.Fatalf("customPipeline(%s) failed: pso=%#x err=%v", me.Desc.Name, pso, perr)
@@ -680,7 +680,7 @@ func TestD3D12BlendNormalProgressiveBlurAndOverflowHeap(t *testing.T) {
 		Geom: [4]float32{0, 80, 32, 32}, Color0: [4]float32{1, 1, 1, 1},
 		Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone,
 	})
-	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: 0, LY0: 80, LX1: 32, LY1: 112, PSOBucket: scene.PackCustomRef(matH1.ID, 0), GlyphCount: 1})
+	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: 0, LY0: 80, LX1: 32, LY1: 112, PSOBucket: scene.PackCustomRef(gpu.MaterialID(matH1), 0), GlyphCount: 1})
 	sc.Spans = []scene.SpanDesc{
 		{FirstItem: 0, ItemCount: bgN},
 		{FirstItem: bgN, ItemCount: 1},
@@ -923,7 +923,7 @@ func TestD3D12OffscreenExportCompositeAndResizeZeroErrors(t *testing.T) {
 					Geom:    [4]float32{0, 0, float32(w), float32(h)},
 					Color0:  [4]float32{1, 1, 1, 1},
 					Param:   [4]float32{0, 0, 1, 1},
-					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(texH.ID), 0),
+					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(texH)), 0),
 					ClipIdx: scene.ClipNone,
 					XFFlags: xfFlags,
 				},
@@ -966,7 +966,7 @@ func TestD3D12OffscreenExportCompositeAndResizeZeroErrors(t *testing.T) {
 	if ov := px(buf1, st1, 64, 64); ov[0] > 5 || ov[1] < 250 || ov[2] > 5 || ov[3] != 255 {
 		t.Fatalf("frame 1 overlay pixel = %v, want (0,255,0,255)", ov)
 	}
-	res1 := hostR.store.extImages[texH.ID].tex.res
+	res1 := hostR.store.extImages[gpu.TextureID(texH)].tex.res
 
 	// Frame 2: same-size update advances SyncValue; ensureExternal must reuse opened ID3D12Resource cleanly.
 	desc2 := renderOverlay(128, 128, [4]float32{1, 0, 0, 1})
@@ -977,7 +977,7 @@ func TestD3D12OffscreenExportCompositeAndResizeZeroErrors(t *testing.T) {
 	if ov := px(buf2, st2, 64, 64); ov[0] < 250 || ov[1] > 5 || ov[2] > 5 || ov[3] != 255 {
 		t.Fatalf("frame 2 overlay pixel = %v, want (255,0,0,255)", ov)
 	}
-	if res2 := hostR.store.extImages[texH.ID].tex.res; res2 != res1 {
+	if res2 := hostR.store.extImages[gpu.TextureID(texH)].tex.res; res2 != res1 {
 		t.Fatalf("expected opened ID3D12Resource reused on SyncValue-only update: %#x -> %#x", res1, res2)
 	}
 

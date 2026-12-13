@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -112,7 +113,29 @@ func writeSessionsLocked(path string, recs []SessionRecord) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, path)
+	var renameErr error
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 8
+	}
+	for i := range attempts {
+		renameErr = os.Rename(tmpName, path)
+		if renameErr == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+		}
+	}
+	_ = os.Remove(tmpName)
+	return renameErr
+}
+
+func sessionPathsEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // RegisterSession adds or updates a live session entry in the global registry, pruning dead PIDs.
@@ -228,7 +251,7 @@ func ResolveSessionAddr(cwd string) (string, error) {
 			if rcwd == "" {
 				continue
 			}
-			if rcwd == normCWD {
+			if sessionPathsEqual(rcwd, normCWD) {
 				exact = append(exact, r)
 				continue
 			}
@@ -294,7 +317,7 @@ func ResolveSessionAddr(cwd string) (string, error) {
 		firstCWD := normalizeSessionPath(live[0].CWD)
 		sameCWD := firstCWD != ""
 		for _, r := range live {
-			if normalizeSessionPath(r.CWD) != firstCWD {
+			if !sessionPathsEqual(normalizeSessionPath(r.CWD), firstCWD) {
 				sameCWD = false
 			}
 			if strings.EqualFold(r.Mode, "live") {

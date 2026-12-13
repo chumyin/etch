@@ -232,12 +232,12 @@ func TestMetalUnifiedPrimitivesAndS4Smoke(t *testing.T) {
 		// 10: ImageCache image
 		{Geom: [4]float32{155, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, 1, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, 0)},
 		// 11: External NV12 YCbCr texture (luma 235 -> white)
-		{Geom: [4]float32{190, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12ID.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
+		{Geom: [4]float32{190, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(nv12ID)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
 		// 12: Custom MSL3 shader
 		{Geom: [4]float32{225, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, 0)},
 	}
 	addTestBounds(sc)
-	sc.Bounds[len(sc.Bounds)-1].PSOBucket = scene.PackCustomRef(matH.ID, 0)
+	sc.Bounds[len(sc.Bounds)-1].PSOBucket = scene.PackCustomRef(gpu.MaterialID(matH), 0)
 	res := gpu.Resources{MaskAtlas: maskAtlas, ColorAtlas: colorAtlas, Images: imgs, Textures: texReg, Materials: mats}
 
 	for _, cull := range []scene.CullMode{scene.CullCPU, scene.CullGPU} {
@@ -1148,7 +1148,7 @@ func TestMetalI420PlanarYUVMatchesNV12AndSoftware(t *testing.T) {
 					Geom:    [4]float32{4, 4, 24, 24},
 					Color0:  [4]float32{1, 1, 1, 1},
 					Param:   [4]float32{0, 0, 1, 1},
-					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(hI420.ID), 0),
+					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(hI420)), 0),
 					ClipIdx: scene.ClipNone,
 					XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 				},
@@ -1156,7 +1156,7 @@ func TestMetalI420PlanarYUVMatchesNV12AndSoftware(t *testing.T) {
 					Geom:    [4]float32{36, 4, 24, 24},
 					Color0:  [4]float32{1, 1, 1, 1},
 					Param:   [4]float32{0, 0, 1, 1},
-					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(hNV12.ID), 0),
+					Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(hNV12)), 0),
 					ClipIdx: scene.ClipNone,
 					XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 				},

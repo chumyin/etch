@@ -634,7 +634,7 @@ func (r *Renderer) Destroy() {
 
 func (r *Renderer) exportTexDesc(t *vkTex, w, h int, sem vkSemaphore, val uint64) gpu.ExternalTextureDesc {
 	f := [2]gpu.TextureFormat{gpu.TexFormatRGBA8Premul, gpu.TexFormatBGRA8Premul}[bool2Int(r.colorFmt == vkFormatB8G8R8A8Unorm)]
-	return gpu.ExternalTextureDesc{Kind: gpu.ExternalHandleVkImage, Width: w, Height: h, Format: f, Premultiplied: true, BackendHint: gpu.BackendVulkan, Handle: uintptr(t.img), AuxHandle: uintptr(t.view), SyncFence: uintptr(sem), SyncValue: val}
+	return gpu.ExternalTextureDesc{Kind: gpu.ExternalHandleVkImage, Width: w, Height: h, Format: f, BackendHint: gpu.BackendVulkan, Handle: uintptr(t.img), AuxHandle: uintptr(t.view), SyncFence: uintptr(sem), SyncValue: val}
 }
 
 func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {

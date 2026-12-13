@@ -179,8 +179,8 @@ func TestSoftwareRenderAdvancesTexturesAndMaterials(t *testing.T) {
 	}); !ok {
 		t.Fatal("TextureRegistry.Update failed")
 	}
-	texReg.RetireOnFence(hTex.ID, 2)
-	texReg.Delete(hTex.ID)
+	texReg.RetireOnFence(gpu.TextureID(hTex), 2)
+	texReg.Delete(gpu.TextureID(hTex))
 
 	hMat, ok := matReg.Register(gpu.MaterialDesc{
 		Name:         "test_mat",
@@ -260,7 +260,7 @@ func TestSoftwareCustomBackdropTransformedUVs(t *testing.T) {
 		{SpanID: 0},
 		{SpanID: 0},
 		{SpanID: 0},
-		{SpanID: 1, PSOBucket: scene.PackCustomRef(matH.ID, 1)},
+		{SpanID: 1, PSOBucket: scene.PackCustomRef(gpu.MaterialID(matH), 1)},
 	}
 	sc.Spans = []scene.SpanDesc{
 		{FirstItem: 0, ItemCount: 3},

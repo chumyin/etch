@@ -465,8 +465,8 @@ func TestOracleImageCacheAndNV12ExternalTexture(t *testing.T) {
 	}
 
 	sc.Items = []scene.Item{
-		{Geom: [4]float32{4, 4, 16, 16}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(imgH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
-		{Geom: [4]float32{30, 4, 16, 16}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(texH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
+		{Geom: [4]float32{4, 4, 16, 16}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.ImageID(imgH)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
+		{Geom: [4]float32{30, 4, 16, 16}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(texH)), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
 	}
 	res := gpu.Resources{Images: ic, Textures: tr}
 	if _, err := r.Render(sc, nil, res); err != nil {
@@ -604,7 +604,7 @@ func TestOracleEffectPadBackdropScatterExportAndCustom(t *testing.T) {
 		{LX0: 0, LY0: 0, LX1: 40, LY1: 96},
 		{LX0: 32, LY0: 16, LX1: 42, LY1: 80},
 		{LX0: 40, LY0: 16, LX1: 80, LY1: 80},
-		{LX0: 88, LY0: 16, LX1: 120, LY1: 80, PSOBucket: scene.PackCustomRef(matH.ID, 0)},
+		{LX0: 88, LY0: 16, LX1: 120, LY1: 80, PSOBucket: scene.PackCustomRef(gpu.MaterialID(matH), 0)},
 	}
 	patched0 := scene.Item{Geom: [4]float32{0, 0, 32, 96}, Color0: [4]float32{0, 0, 0.5, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone}
 	sc.Items[0] = patched0
@@ -795,8 +795,8 @@ func TestOracleI420MatchesNV12AndColorMatrices(t *testing.T) {
 			}
 			return bytes.Clone(r.Pixels())
 		}
-		nvPix := renderTex(hNV12.ID)
-		i420Pix := renderTex(hI420.ID)
+		nvPix := renderTex(gpu.TextureID(hNV12))
+		i420Pix := renderTex(gpu.TextureID(hI420))
 		if !bytes.Equal(nvPix, i420Pix) {
 			t.Fatalf("nearest=%v: I420 output differs from equivalent NV12", nearest)
 		}
@@ -825,7 +825,7 @@ func TestOracleI420MatchesNV12AndColorMatrices(t *testing.T) {
 			sc := makeTestScene(16, 16, 1)
 			sc.Items = []scene.Item{{
 				Geom: [4]float32{0, 0, 16, 16}, Color0: [4]float32{1, 1, 1, 1},
-				Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(h.ID), 0), ClipIdx: scene.ClipNone,
+				Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(h)), 0), ClipIdx: scene.ClipNone,
 				XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 			}}
 			if _, err := r.Render(sc, nil, gpu.Resources{Textures: tr}); err != nil {
@@ -862,7 +862,7 @@ func TestOracleI420MatchesNV12AndColorMatrices(t *testing.T) {
 		sc := makeTestScene(16, 16, 1)
 		sc.Items = []scene.Item{{
 			Geom: [4]float32{0, 0, 16, 16}, Color0: [4]float32{1, 1, 1, 1},
-			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(h.ID), 0), ClipIdx: scene.ClipNone,
+			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(h)), 0), ClipIdx: scene.ClipNone,
 			XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 		}}
 		if _, err := r.Render(sc, nil, gpu.Resources{Textures: tr}); err != nil {
@@ -887,7 +887,7 @@ func TestOracleI420MatchesNV12AndColorMatrices(t *testing.T) {
 	scBad := makeTestScene(16, 16, 1)
 	scBad.Items = []scene.Item{{
 		Geom: [4]float32{0, 0, 16, 16}, Color0: [4]float32{1, 1, 1, 1},
-		Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(hBad.ID), 0), ClipIdx: scene.ClipNone,
+		Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(hBad)), 0), ClipIdx: scene.ClipNone,
 		XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 	}}
 	if _, err := rBad.Render(scBad, nil, gpu.Resources{Textures: trShort}); err != nil {

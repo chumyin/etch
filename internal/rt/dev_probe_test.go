@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt/hit"
@@ -319,5 +320,66 @@ func TestSurfaceCtlEnvAndMotion(t *testing.T) {
 	}
 	if mot.Paused || mot.TimeScale != 1.0 {
 		t.Fatalf("expected motion reset to restore (false, 1.0), got %+v", mot)
+	}
+}
+
+type noReadbackGPURenderer struct{}
+
+func (noReadbackGPURenderer) Caps() gpu.Caps {
+	return gpu.Caps{Backend: gpu.BackendMetal, MaxTextureSize: 4096, MaxInFlight: 3}
+}
+func (noReadbackGPURenderer) Resize(int, int, float32) error { return nil }
+func (noReadbackGPURenderer) BufferAge() uint32              { return 0 }
+func (noReadbackGPURenderer) Render(*scene.GPUScene, *gpu.RDGPlan, gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, nil
+}
+func (noReadbackGPURenderer) Present() error                        { return nil }
+func (noReadbackGPURenderer) SetResidency(gpu.ResidencyTier)        {}
+func (noReadbackGPURenderer) Destroy()                              {}
+func (noReadbackGPURenderer) Readback([]byte) (int, int, int, bool) { return 0, 0, 0, false }
+
+var _ gpu.ReadbackRenderer = noReadbackGPURenderer{}
+
+func TestSurfaceCtlPixelFallsBackWhenReadbackReturnsFalse(t *testing.T) {
+	surf := NewSurface(noReadbackGPURenderer{}, 160, 120, 1)
+	defer surf.DetachDev()
+
+	testCommitSurface(surf, 1, 1, 160, 120, 1, [4]float32{0.05, 0.05, 0.05, 1}, true, func(enc *Encoder) {
+		r := geom.RectF{X: 20, Y: 20, W: 80, H: 60}
+		item := enc.FillRect(r, [4]float32{}, [4]float32{0.2, 0.6, 0.9, 1}, 0, scene.KindRect, 0)
+		enc.TagDevItem(item.Slot, 99)
+	})
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("StepFrame failed: rendered=%v err=%v", rendered, err)
+	}
+
+	if _, sampled := surf.devExplainPixel(40, 40); sampled {
+		t.Fatal("expected devExplainPixel sampled=false when Readback returns ok=false")
+	}
+
+	rec := probe.Default()
+	t.Setenv("ETCH_PROBE_ADDR", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(rec)
+	if err != nil || srv == nil {
+		t.Fatalf("ctl.StartEnv: srv=%v err=%v", srv, err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+	surf.AttachDevControl()
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer func() { _ = cl.Close() }()
+
+	var gotPx ctl.ExplainPixelResult
+	if err := cl.DoJSON("pixel 40 40", &gotPx); err != nil {
+		t.Fatalf("ctl pixel: %v", err)
+	}
+	if gotPx.RGBA == [4]uint8{} || gotPx.RGBA[3] != 255 || gotPx.Hex == "#00000000" {
+		t.Fatalf("expected software fallback pixel color, got rgba=%v hex=%q", gotPx.RGBA, gotPx.Hex)
+	}
+	if len(gotPx.Primitives) == 0 || gotPx.Primitives[0].NodeID != 99 {
+		t.Fatalf("expected primitive hit node 99, got %+v", gotPx.Primitives)
 	}
 }

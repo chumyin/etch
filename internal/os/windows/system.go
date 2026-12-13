@@ -483,8 +483,11 @@ func hasDriveRoot(path string) bool {
 
 func (shell) OpenPath(path string) error { return shellExecute("open", path, "") }
 
-func (shell) ShowItemInFolder(path string) {
-	_ = shellExecute("open", "explorer.exe", `/select,"`+path+`"`)
+func (shell) ShowItemInFolder(path string) error {
+	if path == "" {
+		return fmt.Errorf("etch: empty path")
+	}
+	return shellExecute("open", "explorer.exe", `/select,"`+path+`"`)
 }
 
 func (shell) Beep() { procMessageBeep.Call(0) }

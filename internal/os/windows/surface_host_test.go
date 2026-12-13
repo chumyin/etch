@@ -269,12 +269,17 @@ func TestSurfaceEffectiveBgBrushFallbackAndInLiveResize(t *testing.T) {
 		t.Fatal("InLiveResize() = true before inSizeMove, want false")
 	}
 	w.inSizeMove = true
-	if !lr.InLiveResize() {
-		t.Fatal("InLiveResize() = false during inSizeMove, want true")
+	if lr.InLiveResize() {
+		t.Fatal("InLiveResize() = true during pure titlebar move (inSizeMove without liveResizing), want false")
 	}
+	w.liveResizing = true
+	if !lr.InLiveResize() {
+		t.Fatal("InLiveResize() = false during active liveResizing, want true")
+	}
+	w.liveResizing = false
 	w.inSizeMove = false
 	if lr.InLiveResize() {
-		t.Fatal("InLiveResize() = true after inSizeMove cleared, want false")
+		t.Fatal("InLiveResize() = true after inSizeMove/liveResizing cleared, want false")
 	}
 	if ((*surface)(nil)).InLiveResize() {
 		t.Fatal("nil surface InLiveResize() = true, want false")
