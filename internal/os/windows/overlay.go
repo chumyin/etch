@@ -5,6 +5,7 @@ package windows
 import (
 	"log"
 	"math"
+	"slices"
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -111,6 +112,12 @@ var (
 )
 
 type winOverlayItem struct {
+	layer      driver.OverlayLayer
+	scale      float64
+	surfW      int32
+	surfH      int32
+	surfColor  [4]float32
+	surfRadius float32
 	dev        *composition
 	clipVisual uintptr
 	visual     uintptr
@@ -122,6 +129,53 @@ type winOverlayItem struct {
 	rot        uintptr
 	tgroup     uintptr
 	anims      []uintptr
+}
+
+func cloneOverlayLayer(ol driver.OverlayLayer) driver.OverlayLayer {
+	if len(ol.Anims) > 0 {
+		ol.Anims = append([]driver.OverlayAnim(nil), ol.Anims...)
+	} else {
+		ol.Anims = nil
+	}
+	return ol
+}
+
+func overlayLayerEqual(a, b driver.OverlayLayer) bool {
+	return a.ID == b.ID && a.Rect == b.Rect && a.CornerRadius == b.CornerRadius &&
+		a.Color == b.Color && a.Opacity == b.Opacity &&
+		a.AnchorX == b.AnchorX && a.AnchorY == b.AnchorY &&
+		a.TranslateX == b.TranslateX && a.TranslateY == b.TranslateY &&
+		a.ScaleX == b.ScaleX && a.ScaleY == b.ScaleY && a.Rotate == b.Rotate &&
+		a.ZOrder == b.ZOrder && a.XFIdx == b.XFIdx &&
+		a.HasClip == b.HasClip && a.ClipRect == b.ClipRect && a.ClipRadius == b.ClipRadius &&
+		slices.Equal(a.Anims, b.Anims)
+}
+
+func overlayItemsMatchLayers(items []winOverlayItem, layers []driver.OverlayLayer, scale float64) bool {
+	if len(items) != len(layers) {
+		return false
+	}
+	for i := range layers {
+		if items[i].scale != scale || !overlayLayerEqual(items[i].layer, layers[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func overlaySurfaceMetrics(ol driver.OverlayLayer, scale float64) (wPx, hPx int32, radiusPx float32) {
+	wPx = max(int32(math.Round(ol.Rect.W*scale)), 1)
+	hPx = max(int32(math.Round(ol.Rect.H*scale)), 1)
+	radiusPx = ol.CornerRadius * float32(scale)
+	return wPx, hPx, radiusPx
+}
+
+func overlayItemSurfaceCompatible(it *winOverlayItem, ol driver.OverlayLayer, scale float64) bool {
+	if it == nil || it.surface == 0 {
+		return false
+	}
+	wPx, hPx, radiusPx := overlaySurfaceMetrics(ol, scale)
+	return it.surfW == wPx && it.surfH == hPx && it.surfColor == ol.Color && it.surfRadius == radiusPx
 }
 
 func (it *winOverlayItem) release() {
@@ -150,13 +204,14 @@ func (it *winOverlayItem) release() {
 }
 
 type winOverlayHost struct {
-	hwnd   uintptr
-	dev    *composition
-	target uintptr
-	root   uintptr
-	items  []winOverlayItem
-	px     []uint32
-	shown  bool
+	hwnd      uintptr
+	dev       *composition
+	target    uintptr
+	root      uintptr
+	items     []winOverlayItem
+	px        []uint32
+	lastScale float64
+	shown     bool
 }
 
 func (o *winOverlayHost) clearItems() {
@@ -166,8 +221,15 @@ func (o *winOverlayHost) clearItems() {
 	if o.root != 0 {
 		comCall(o.root, dcompVisualRemoveAll)
 	}
-	if len(o.items) > 0 && o.dev != nil && o.dev.core != nil {
-		// Drain pending DXGI Present work once before releasing all overlay swapchains.
+	needWait := false
+	for i := range o.items {
+		if o.items[i].surface != 0 {
+			needWait = true
+			break
+		}
+	}
+	if needWait && o.dev != nil && o.dev.core != nil {
+		// Drain pending DXGI Present work once before releasing overlay swapchains.
 		o.dev.core.WaitIdle()
 		for i := range o.items {
 			o.items[i].dev = nil
@@ -177,6 +239,7 @@ func (o *winOverlayHost) clearItems() {
 		o.items[i].release()
 	}
 	o.items = o.items[:0]
+	o.lastScale = 0
 }
 
 func (o *winOverlayHost) freeDeviceResources() {
@@ -250,7 +313,7 @@ func (s *surface) SyncOverlays(layers []driver.OverlayLayer) bool {
 		return len(layers) == 0
 	}
 	if len(layers) == 0 {
-		if s.overlay == nil {
+		if s.overlay == nil || (len(s.overlay.items) == 0 && !s.overlay.shown) {
 			return true
 		}
 		s.overlay.clearItems()
@@ -303,101 +366,236 @@ func (s *surface) SyncOverlays(layers []driver.OverlayLayer) bool {
 		o.dev = dev
 	}
 
-	o.clearItems()
 	scale := float64(s.dpi()) / 96.0
 	if scale <= 0 {
 		scale = 1
 	}
 
+	// Fast path: unchanged overlay set — skip WaitIdle, swapchain churn, and DComp Commit.
+	if o.shown && o.lastScale == scale && overlayItemsMatchLayers(o.items, layers, scale) {
+		return true
+	}
+
+	oldItems := o.items
+	reused := make([]bool, len(oldItems))
+	surfaceTaken := make([]bool, len(oldItems))
+	newItems := make([]winOverlayItem, 0, len(layers))
+	newFromOld := make([]bool, 0, len(layers))
+	stolenOldIdx := make([]int, 0, len(layers))
+
+	releaseUncommittedNew := func() {
+		for i := range newItems {
+			if newFromOld[i] {
+				continue
+			}
+			if stolenOldIdx[i] >= 0 {
+				if newItems[i].visual != 0 {
+					comCall(newItems[i].visual, dcompVisualSetContent, 0)
+				}
+				newItems[i].surface = 0
+			}
+			newItems[i].release()
+		}
+	}
+
 	for _, ol := range layers {
-		it, ok := o.buildItem(dev, ol, scale)
+		exactIdx := -1
+		compatIdx := -1
+		if ol.ID != 0 {
+			for j := range oldItems {
+				if reused[j] || surfaceTaken[j] || oldItems[j].layer.ID != ol.ID {
+					continue
+				}
+				if oldItems[j].scale == scale && overlayLayerEqual(oldItems[j].layer, ol) {
+					exactIdx = j
+					break
+				}
+				if compatIdx < 0 && overlayItemSurfaceCompatible(&oldItems[j], ol, scale) {
+					compatIdx = j
+				}
+			}
+		}
+		if exactIdx >= 0 {
+			reused[exactIdx] = true
+			newItems = append(newItems, oldItems[exactIdx])
+			newFromOld = append(newFromOld, true)
+			stolenOldIdx = append(stolenOldIdx, -1)
+			continue
+		}
+		var reuseSurf uintptr
+		if compatIdx >= 0 {
+			reuseSurf = oldItems[compatIdx].surface
+			surfaceTaken[compatIdx] = true
+		}
+		it, ok := o.buildItemWithSurface(dev, ol, scale, reuseSurf)
 		if !ok {
+			releaseUncommittedNew()
 			o.clearItems()
 			o.syncGeometry(s.hwnd, false)
 			return false
 		}
-		parentChild := it.visual
-		if it.clipVisual != 0 {
-			parentChild = it.clipVisual
+		newItems = append(newItems, it)
+		newFromOld = append(newFromOld, false)
+		stolenOldIdx = append(stolenOldIdx, compatIdx)
+	}
+
+	// Transfer ownership of reused swapchains from old visuals to new visuals.
+	for _, oldIdx := range stolenOldIdx {
+		if oldIdx >= 0 {
+			if oldItems[oldIdx].visual != 0 {
+				comCall(oldItems[oldIdx].visual, dcompVisualSetContent, 0)
+			}
+			oldItems[oldIdx].surface = 0
+		}
+	}
+
+	retireDiscarded := func(discardAll bool) {
+		needWait := false
+		for j := range oldItems {
+			if (!discardAll && reused[j]) || oldItems[j].surface == 0 {
+				continue
+			}
+			needWait = true
+			break
+		}
+		if discardAll {
+			for i := range newItems {
+				if newFromOld[i] || newItems[i].surface == 0 {
+					continue
+				}
+				needWait = true
+				break
+			}
+		}
+		if needWait && dev.core != nil {
+			dev.core.WaitIdle()
+		}
+		for j := range oldItems {
+			if !discardAll && reused[j] {
+				continue
+			}
+			oldItems[j].dev = nil
+			oldItems[j].release()
+		}
+		if discardAll {
+			for i := range newItems {
+				if newFromOld[i] {
+					continue
+				}
+				newItems[i].dev = nil
+				newItems[i].release()
+			}
+		}
+	}
+
+	comCall(o.root, dcompVisualRemoveAll)
+	for i := range newItems {
+		parentChild := newItems[i].visual
+		if newItems[i].clipVisual != 0 {
+			parentChild = newItems[i].clipVisual
 		}
 		if hr := comCall(o.root, dcompVisualAddVisual, parentChild, 0, 0); failed(hr) {
-			it.release()
-			o.clearItems()
+			comCall(o.root, dcompVisualRemoveAll)
+			retireDiscarded(true)
+			o.items = o.items[:0]
+			o.lastScale = 0
 			o.syncGeometry(s.hwnd, false)
 			return false
 		}
-		o.items = append(o.items, it)
 	}
 
 	if hr := comCall(dev.dcomp, dcompDevCommit); failed(hr) {
 		log.Printf("etch: DirectComposition overlay commit failed: %v", hresultError("IDCompositionDevice::Commit", hr))
-		o.clearItems()
+		comCall(o.root, dcompVisualRemoveAll)
+		retireDiscarded(true)
+		o.items = o.items[:0]
+		o.lastScale = 0
 		if dev.lost() {
 			s.w.b.loseComposition(hresultError("IDCompositionDevice::Commit", hr))
 		}
 		return false
 	}
+
+	retireDiscarded(false)
+	o.items = newItems
+	o.lastScale = scale
 	o.syncGeometry(s.hwnd, true)
 	return true
 }
 
 func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, scale float64) (winOverlayItem, bool) {
-	it := winOverlayItem{dev: dev}
-	wPx := max(int32(math.Round(ol.Rect.W*scale)), 1)
-	hPx := max(int32(math.Round(ol.Rect.H*scale)), 1)
+	return o.buildItemWithSurface(dev, ol, scale, 0)
+}
+
+func (o *winOverlayHost) buildItemWithSurface(dev *composition, ol driver.OverlayLayer, scale float64, reuseSurface uintptr) (winOverlayItem, bool) {
+	wPx, hPx, radiusPx := overlaySurfaceMetrics(ol, scale)
+	it := winOverlayItem{
+		layer:      cloneOverlayLayer(ol),
+		scale:      scale,
+		surfW:      wPx,
+		surfH:      hPx,
+		surfColor:  ol.Color,
+		surfRadius: radiusPx,
+		dev:        dev,
+	}
+	failBuild := func() (winOverlayItem, bool) {
+		if reuseSurface != 0 && it.surface == reuseSurface {
+			if it.visual != 0 {
+				comCall(it.visual, dcompVisualSetContent, 0)
+			}
+			it.surface = 0
+		}
+		it.release()
+		return winOverlayItem{}, false
+	}
 
 	if hr := comCall(dev.dcomp, dcompDevCreateVisual, uintptr(unsafe.Pointer(&it.visual))); failed(hr) {
-		it.release()
-		return winOverlayItem{}, false
+		return failBuild()
 	}
-	desc := dxgiCompSwapChainDesc1{
-		Width: uint32(wPx), Height: uint32(hPx), Format: dxgiFormatB8G8R8A8,
-		SampleDesc: [2]uint32{1, 0}, BufferUsage: dxgiUsageRenderTargetOut,
-		BufferCount: 2, SwapEffect: dxgiSwapEffectFlipSeq, AlphaMode: dxgiAlphaPremultiplied,
-	}
-	var sc1 uintptr
-	if hr := comCall(dev.factory, dxgiFactory2CreateSwapChainForComposition, dev.core.CommandQueue(), uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&sc1))); failed(hr) || sc1 == 0 {
-		it.release()
-		return winOverlayItem{}, false
-	}
-	sc3 := queryInterface(sc1, &iidIDXGISwapChain3)
-	release(sc1)
-	if sc3 == 0 {
-		it.release()
-		return winOverlayItem{}, false
-	}
-	it.surface = sc3
-	if !uploadOverlaySurface(dev, it.surface, &o.px, wPx, hPx, ol.Color, ol.CornerRadius*float32(scale)) {
-		it.release()
-		return winOverlayItem{}, false
+	if reuseSurface != 0 {
+		it.surface = reuseSurface
+	} else {
+		desc := dxgiCompSwapChainDesc1{
+			Width: uint32(wPx), Height: uint32(hPx), Format: dxgiFormatB8G8R8A8,
+			SampleDesc: [2]uint32{1, 0}, BufferUsage: dxgiUsageRenderTargetOut,
+			BufferCount: 2, SwapEffect: dxgiSwapEffectFlipSeq, AlphaMode: dxgiAlphaPremultiplied,
+		}
+		var sc1 uintptr
+		if hr := comCall(dev.factory, dxgiFactory2CreateSwapChainForComposition, dev.core.CommandQueue(), uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&sc1))); failed(hr) || sc1 == 0 {
+			return failBuild()
+		}
+		sc3 := queryInterface(sc1, &iidIDXGISwapChain3)
+		release(sc1)
+		if sc3 == 0 {
+			return failBuild()
+		}
+		it.surface = sc3
+		if !uploadOverlaySurface(dev, it.surface, &o.px, wPx, hPx, ol.Color, radiusPx) {
+			return failBuild()
+		}
 	}
 	if hr := comCall(it.visual, dcompVisualSetContent, it.surface); failed(hr) {
-		it.release()
-		return winOverlayItem{}, false
+		return failBuild()
 	}
 
 	offX := float32(ol.Rect.X * scale)
 	offY := float32(ol.Rect.Y * scale)
 	if failed(dcompVisualSetOffsetXFloat(it.visual, offX)) || failed(dcompVisualSetOffsetYFloat(it.visual, offY)) {
-		it.release()
-		return winOverlayItem{}, false
+		return failBuild()
 	}
 
 	if ol.HasClip {
 		if hr := comCall(dev.dcomp, dcompDevCreateVisual, uintptr(unsafe.Pointer(&it.clipVisual))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if hr := comCall(dev.dcomp, dcompDevCreateRectangleClip, uintptr(unsafe.Pointer(&it.clip))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if failed(dcompClipSetLeftFloat(it.clip, float32(ol.ClipRect.X*scale))) ||
 			failed(dcompClipSetTopFloat(it.clip, float32(ol.ClipRect.Y*scale))) ||
 			failed(dcompClipSetRightFloat(it.clip, float32((ol.ClipRect.X+ol.ClipRect.W)*scale))) ||
 			failed(dcompClipSetBottomFloat(it.clip, float32((ol.ClipRect.Y+ol.ClipRect.H)*scale))) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if cr := ol.ClipRadius * float32(scale); cr > 0 {
 			if failed(dcompClipSetTLRadiusXFloat(it.clip, cr)) ||
@@ -408,17 +606,14 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 				failed(dcompClipSetBLRadiusYFloat(it.clip, cr)) ||
 				failed(dcompClipSetBRRadiusXFloat(it.clip, cr)) ||
 				failed(dcompClipSetBRRadiusYFloat(it.clip, cr)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		if hr := comCall(it.clipVisual, dcompVisualSetClipObj, it.clip); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if hr := comCall(it.clipVisual, dcompVisualAddVisual, it.visual, 0, 0); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 	}
 
@@ -456,29 +651,24 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 
 	if hasOpacity || ol.Opacity < 1 {
 		if hr := comCall(dev.dcomp, dcompDevCreateEffectGroup, uintptr(unsafe.Pointer(&it.effect))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if hasOpacity {
 			ca := buildDCompAnimation(dev.dcomp, animOp)
 			if ca == 0 {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 			it.anims = append(it.anims, ca)
 			if failed(comCall(it.effect, dcompEffectSetOpacityAnim, ca)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		} else {
 			if failed(dcompEffectSetOpacityFloat(it.effect, ol.Opacity)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		if failed(comCall(it.visual, dcompVisualSetEffect, it.effect)) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 	}
 
@@ -486,38 +676,32 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 	nXforms := 0
 	if hasScale || ol.ScaleX != 1 || ol.ScaleY != 1 {
 		if hr := comCall(dev.dcomp, dcompDevCreateScaleTransform, uintptr(unsafe.Pointer(&it.sc))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if failed(dcompScaleSetCenterXFloat(it.sc, pivotX)) ||
 			failed(dcompScaleSetCenterYFloat(it.sc, pivotY)) ||
 			failed(dcompScaleSetXFloat(it.sc, maxFloat32DComp(ol.ScaleX, 1e-4))) ||
 			failed(dcompScaleSetYFloat(it.sc, maxFloat32DComp(ol.ScaleY, 1e-4))) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if animSX.Duration > 0 {
 			ca := buildDCompAnimation(dev.dcomp, animSX)
 			if ca == 0 {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 			it.anims = append(it.anims, ca)
 			if failed(comCall(it.sc, dcompScaleSetXAnim, ca)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		if animSY.Duration > 0 {
 			ca := buildDCompAnimation(dev.dcomp, animSY)
 			if ca == 0 {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 			it.anims = append(it.anims, ca)
 			if failed(comCall(it.sc, dcompScaleSetYAnim, ca)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		xforms[nXforms] = it.sc
@@ -525,29 +709,24 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 	}
 	if hasRotate || ol.Rotate != 0 {
 		if hr := comCall(dev.dcomp, dcompDevCreateRotateTransform, uintptr(unsafe.Pointer(&it.rot))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if failed(dcompRotateSetCenterXFloat(it.rot, pivotX)) ||
 			failed(dcompRotateSetCenterYFloat(it.rot, pivotY)) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if hasRotate {
 			ca := buildDCompAnimation(dev.dcomp, animRot)
 			if ca == 0 {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 			it.anims = append(it.anims, ca)
 			if failed(comCall(it.rot, dcompRotateSetAngleAnim, ca)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		} else {
 			if failed(dcompRotateSetAngleFloat(it.rot, ol.Rotate*(180.0/math.Pi))) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		xforms[nXforms] = it.rot
@@ -555,31 +734,26 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 	}
 	if hasTranslate {
 		if hr := comCall(dev.dcomp, dcompDevCreateTranslateTransform, uintptr(unsafe.Pointer(&it.tx))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if animTX.Duration > 0 {
 			ca := buildDCompAnimation(dev.dcomp, animTX)
 			if ca == 0 {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 			it.anims = append(it.anims, ca)
 			if failed(comCall(it.tx, dcompTranslateSetXAnim, ca)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		if animTY.Duration > 0 {
 			ca := buildDCompAnimation(dev.dcomp, animTY)
 			if ca == 0 {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 			it.anims = append(it.anims, ca)
 			if failed(comCall(it.tx, dcompTranslateSetYAnim, ca)) {
-				it.release()
-				return winOverlayItem{}, false
+				return failBuild()
 			}
 		}
 		xforms[nXforms] = it.tx
@@ -587,17 +761,14 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 	}
 	if nXforms == 1 {
 		if failed(comCall(it.visual, dcompVisualSetTransformObj, xforms[0])) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 	} else if nXforms > 1 {
 		if hr := comCall(dev.dcomp, dcompDevCreateTransformGroup, uintptr(unsafe.Pointer(&xforms[0])), uintptr(nXforms), uintptr(unsafe.Pointer(&it.tgroup))); failed(hr) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 		if failed(comCall(it.visual, dcompVisualSetTransformObj, it.tgroup)) {
-			it.release()
-			return winOverlayItem{}, false
+			return failBuild()
 		}
 	}
 	return it, true

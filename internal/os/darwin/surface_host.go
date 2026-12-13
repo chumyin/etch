@@ -132,6 +132,18 @@ func (s *surface) Caps() driver.HostCaps {
 	return caps
 }
 
+// topLeftContentsGravity returns the Core Animation contentsGravity string
+// that anchors layer contents to visual top-left without stretching.
+// Core Animation defines "bottom" as Minimum Y and "top" as Maximum Y, so
+// layers whose contents coordinate system is flipped (contentsAreFlipped == true,
+// as under our flipped EtchSurfaceView) use "bottomLeft" for visual top-left.
+func topLeftContentsGravity(flipped bool) string {
+	if flipped {
+		return "bottomLeft"
+	}
+	return "topLeft"
+}
+
 // ensureMetalLayer lazily creates and attaches a dedicated CAMetalLayer
 // sublayer under the root CALayer and returns its handle. Software rendering
 // (PresentPixels) continues to set CGImage contents on the root CALayer when
@@ -163,6 +175,12 @@ func (s *surface) ensureMetalLayer() uintptr {
 		send(ml, "setOpaque:", boolArg(opaque))
 		send(ml, "setAutoresizingMask:", caLayerWidthHeightSizable)
 		send(root, "addSublayer:", uintptr(ml))
+		send(ml, "setContentsGravity:", uintptr(nsString(topLeftContentsGravity(sendBool(ml, "contentsAreFlipped")))))
+		if !s.needsAlpha() {
+			if bg, ok := s.effectiveBg(); ok {
+				send(ml, "setBackgroundColor:", uintptr(send(nsColor(bg), "CGColor")))
+			}
+		}
 		send(class("CATransaction"), "commit")
 		s.metal = retain(ml)
 		s.metalOwned = true
@@ -184,8 +202,26 @@ func (s *surface) syncMetalGeometry() {
 	send(class("CATransaction"), "commit")
 }
 
+func (s *surface) handleWillStartLiveResize() {
+	s.liveResizing = true
+}
+
+func (s *surface) handleDidEndLiveResize() {
+	s.liveResizing = false
+	if s.resized || s.due || s.deferred {
+		s.RequestFrame(driver.FrameImmediate)
+	}
+}
+
+// InLiveResize reports whether the surface's view is currently in an AppKit
+// live-resize session (between viewWillStartLiveResize and viewDidEndLiveResize,
+// or while NSView.inLiveResize is true).
+func (s *surface) InLiveResize() bool {
+	return s != nil && s.inLiveResize()
+}
+
 func (s *surface) inLiveResize() bool {
-	return s.view != 0 && sendBool(s.view, "inLiveResize")
+	return s.liveResizing || (s.view != 0 && sendBool(s.view, "inLiveResize"))
 }
 
 func (s *surface) presentsWithTransaction() bool {
@@ -296,7 +332,58 @@ func (s *surface) SetResidency(tier driver.ResidencyTier) {
 	}
 }
 
-func (s *surface) SetBackground(c driver.Color) {}
+func (s *surface) effectiveBg() (driver.Color, bool) {
+	if s.hasBg {
+		return s.bg, s.bg.A == 255
+	}
+	if s.w != nil {
+		if s.w.bg != nil {
+			return *s.w.bg, s.w.bg.A == 255
+		}
+		if s.w.opts != nil && s.w.opts.BackgroundColor != nil {
+			c := *s.w.opts.BackgroundColor
+			return c, c.A == 255
+		}
+	}
+	return driver.Color{}, false
+}
+
+func (s *surface) syncLayerBackground() {
+	if s.view == 0 && s.metal == 0 {
+		return
+	}
+	withPool(func() {
+		var cg uintptr
+		if !s.needsAlpha() {
+			if bg, ok := s.effectiveBg(); ok {
+				cg = uintptr(send(nsColor(bg), "CGColor"))
+			}
+		}
+		send(class("CATransaction"), "begin")
+		send(class("CATransaction"), "setDisableActions:", 1)
+		if s.view != 0 {
+			if layer := send(s.view, "layer"); layer != 0 {
+				send(layer, "setBackgroundColor:", cg)
+			}
+		}
+		if s.metal != 0 {
+			send(s.metal, "setBackgroundColor:", cg)
+		}
+		send(class("CATransaction"), "commit")
+	})
+}
+
+func (s *surface) SetBackground(c driver.Color) {
+	if s.hasBg && c == s.bg {
+		return
+	}
+	s.bg = c
+	s.hasBg = true
+	if c.A == 255 && !s.needsAlpha() && s.w != nil && s.w.win != 0 {
+		s.w.SetBackgroundColor(c)
+	}
+	s.syncLayerBackground()
+}
 
 // SetOpaque updates layer opacity dynamically when effective opacity changes.
 // Vibrancy (ShowsMaterial) forces non-opaque presentation so the backdrop
@@ -326,6 +413,7 @@ func (s *surface) syncOpacity() {
 	if s.metal != 0 {
 		send(s.metal, "setOpaque:", boolArg(effective))
 	}
+	s.syncLayerBackground()
 }
 
 func (s *surface) pauseLink(link id) {

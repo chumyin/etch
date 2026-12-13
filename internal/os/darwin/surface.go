@@ -105,9 +105,12 @@ type surface struct {
 	timing    bool
 	soon      bool
 	inFrame   bool
-	drawn     bool
-	resized   bool
-	lastFrame time.Time
+	drawn        bool
+	resized      bool
+	liveResizing bool
+	bg           driver.Color
+	hasBg        bool
+	lastFrame    time.Time
 	frameSeq  uint64
 	soonSeq   uint64
 	framePass uint64
@@ -186,11 +189,11 @@ func (w *window) createSurface(content NSRect) {
 	loadSurface()
 	s := &surface{w: w}
 	s.view = msgInitRect(send(class("EtchSurfaceView"), "alloc"), sel("initWithFrame:"), NSRect{Size: content.Size})
+	const nsViewLayerContentsPlacementTopLeft = 11
 	send(s.view, "setWantsLayer:", 1)
 	send(s.view, "setLayerContentsRedrawPolicy:", 2) // on setNeedsDisplay
+	send(s.view, "setLayerContentsPlacement:", nsViewLayerContentsPlacementTopLeft)
 	send(s.view, "setAutoresizingMask:", nsViewWidthHeightSizable)
-	layer := send(s.view, "layer")
-	send(layer, "setContentsGravity:", uintptr(nsString("resize")))
 	// Tracking for hover, inside the visible part of the view.
 	options := uint(0x01 | 0x02 | 0x04 | 0x40 | 0x200) // entered/exited, moved, cursor update, active app, visible rect
 	if w.opts.Panel || w.opts.Flyout != nil {
@@ -961,6 +964,18 @@ func registerSurfaceClass() {
 			sendSuperSize(self, "EtchSurfaceView", cmd, size)
 			if s := b().surfaceOf(self); s != nil {
 				s.handleResize()
+			}
+		}),
+		method("viewWillStartLiveResize", func(self id, cmd objc.SEL) {
+			sendSuper(self, "EtchSurfaceView", cmd)
+			if s := b().surfaceOf(self); s != nil {
+				s.handleWillStartLiveResize()
+			}
+		}),
+		method("viewDidEndLiveResize", func(self id, cmd objc.SEL) {
+			sendSuper(self, "EtchSurfaceView", cmd)
+			if s := b().surfaceOf(self); s != nil {
+				s.handleDidEndLiveResize()
 			}
 		}),
 		method("viewDidChangeBackingProperties", func(self id, _ objc.SEL) {

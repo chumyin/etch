@@ -58,6 +58,7 @@ type window struct {
 	keepActive bool
 	// tint is the material's tint, which only NSGlassEffectView takes.
 	tint *driver.Color
+	bg   *driver.Color
 	// radius is the corners the content view is cut to (Flyout.Radius,
 	// WindowOptions.CornerRadius), which the material follows.
 	radius int
@@ -1114,21 +1115,27 @@ func (w *window) IsFullScreen() bool { return w.hasStyle(styleFullScreen) }
 func (w *window) Center()            { send(w.win, "center") }
 
 func (w *window) SetBackgroundColor(c driver.Color) {
-	withPool(func() {
-		switch {
-		case w.glassClear:
-			// The glass shows what is behind the window, the color once it goes.
-			w.systemBacking = false
-			release(w.backing)
-			w.backing = retain(nsColor(c))
-		case w.radius > 0:
-			// The window stays clear, its corners cut off (roundContent).
-			w.systemBacking = false
-			send(send(w.view, "layer"), "setBackgroundColor:", uintptr(send(nsColor(c), "CGColor")))
-		default:
-			send(w.win, "setBackgroundColor:", uintptr(nsColor(c)))
-		}
-	})
+	w.bg = &c
+	if w.win != 0 {
+		withPool(func() {
+			switch {
+			case w.glassClear:
+				// The glass shows what is behind the window, the color once it goes.
+				w.systemBacking = false
+				release(w.backing)
+				w.backing = retain(nsColor(c))
+			case w.radius > 0:
+				// The window stays clear, its corners cut off (roundContent).
+				w.systemBacking = false
+				send(send(w.view, "layer"), "setBackgroundColor:", uintptr(send(nsColor(c), "CGColor")))
+			default:
+				send(w.win, "setBackgroundColor:", uintptr(nsColor(c)))
+			}
+		})
+	}
+	if w.surface != nil && !w.surface.hasBg {
+		w.surface.syncLayerBackground()
+	}
 }
 
 func (w *window) SetOpacity(v float64) { msgSetFloat(w.win, sel("setAlphaValue:"), v) }

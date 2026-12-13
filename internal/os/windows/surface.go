@@ -162,6 +162,9 @@ type surface struct {
 	// now tells that a frame draws at once: one a resize draws, or one
 	// FrameNow draws for a frame left to draw (platform.PacedSurface).
 	now      bool
+	// resizing is true while WM_SIZE / WM_DPICHANGED is delivering SurfaceResize
+	// immediately before drawNow(), suppressing redundant RequestFrame calls.
+	resizing bool
 	tracking bool
 	buttons  int
 	// pressure is the last WM_POINTER message's (mouseDevice).
@@ -346,6 +349,12 @@ func (s *surface) ShowsMaterial() bool {
 	return s.w != nil && s.w.noRedirect && s.w.vibrancy != "" && systemBackdrops()
 }
 
+// InLiveResize reports whether the surface's window is currently inside
+// Windows's modal move/resize loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
+func (s *surface) InLiveResize() bool {
+	return s != nil && s.w != nil && s.w.inSizeMove
+}
+
 func (s *surface) freeComp() {
 	if s.comp != nil {
 		s.comp.free()
@@ -373,6 +382,9 @@ func (s *surface) Caps() driver.HostCaps {
 func (s *surface) WideGamut() bool { return false }
 
 func (s *surface) RequestFrame(urgency driver.FrameUrgency) {
+	if s.resizing {
+		return
+	}
 	if urgency == driver.FrameImmediate {
 		s.immediateReq = true
 	}
@@ -649,6 +661,17 @@ func (s *surface) FrameNow() {
 	}
 }
 
+// sendResizeAndDraw notifies content of a resize and draws the replacement
+// frame synchronously without letting SurfaceResize schedule a redundant
+// deferred WM_PAINT.
+func (s *surface) sendResizeAndDraw() {
+	prev := s.resizing
+	s.resizing = true
+	s.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
+	s.resizing = prev
+	s.drawNow()
+}
+
 // drawNow draws a frame at once, in WM_PAINT.
 func (s *surface) drawNow() {
 	now := s.now
@@ -717,6 +740,22 @@ func (s *surface) SetBackground(c driver.Color) {
 	}
 }
 
+// effectiveBgBrush returns the surface's own opaque background brush, falling
+// back to the parent window's background brush so resizing never reveals
+// unpainted black bits before SetBackground is called.
+func (s *surface) effectiveBgBrush() uintptr {
+	if s == nil {
+		return 0
+	}
+	if s.bgBrush != 0 {
+		return s.bgBrush
+	}
+	if s.w != nil {
+		return s.w.bgBrush
+	}
+	return 0
+}
+
 // fillUncovered paints the part of the window's client area that the
 // surface does not cover yet, as the window has just grown, with the
 // content's background. Windows resizes the window, and DWM may show it at
@@ -727,7 +766,8 @@ func (s *surface) SetBackground(c driver.Color) {
 // the new size: under the surface, the swap chain shows over what GDI
 // draws, and the frame is not slowed (fillUnder paints there after it).
 func (s *surface) fillUncovered() {
-	if s.bgBrush == 0 || s.w.noRedirect {
+	brush := s.effectiveBgBrush()
+	if brush == 0 || s.w == nil || s.w.noRedirect || s.w.vibrancy != "" {
 		// A window without a redirection bitmap shows nothing GDI draws:
 		// its material shows there, not black.
 		return
@@ -743,7 +783,7 @@ func (s *surface) fillUncovered() {
 		return
 	}
 	procExcludeClipRect.Call(dc, 0, 0, uintptr(sr.Right), uintptr(sr.Bottom))
-	procFillRect.Call(dc, uintptr(unsafe.Pointer(&c)), s.bgBrush)
+	procFillRect.Call(dc, uintptr(unsafe.Pointer(&c)), brush)
 	procReleaseDC.Call(s.w.hwnd, dc)
 	procGdiFlush.Call()
 }
@@ -764,7 +804,8 @@ func (s *surface) fillUncovered() {
 // the window shrinks: they are left as they are, as in a window without a
 // redirection bitmap, or one composing its frames, where GDI shows nothing.
 func (s *surface) fillUnder() {
-	if s.bgBrush == 0 || s.pixels || s.viaComposition() {
+	brush := s.effectiveBgBrush()
+	if brush == 0 || s.pixels || s.viaComposition() || (s.w != nil && s.w.vibrancy != "") {
 		return
 	}
 	var c rect
@@ -776,7 +817,7 @@ func (s *surface) fillUnder() {
 	if dc == 0 {
 		return
 	}
-	procFillRect.Call(dc, uintptr(unsafe.Pointer(&c)), s.bgBrush)
+	procFillRect.Call(dc, uintptr(unsafe.Pointer(&c)), brush)
 	procReleaseDC.Call(s.w.hwnd, dc)
 	procGdiFlush.Call()
 }
@@ -1222,10 +1263,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 				s.cachedRefreshValid = false
 			}
 		}
-		s.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
 		// Draw at once, so the content follows the window while it is
 		// resized.
-		s.drawNow()
+		s.sendResizeAndDraw()
 		return 0, true
 	case wmPointerDown, wmPointerUpdate, wmPointerUp:
 		if s.pointerMessage(m, wp) {

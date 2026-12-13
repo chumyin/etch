@@ -259,3 +259,121 @@ func TestSurfacePointerUpEchoesClickCount(t *testing.T) {
 		t.Fatalf("post-cancel release Clicks = %d, want 0", last.Clicks)
 	}
 }
+
+func TestSurfaceEffectiveBgBrushFallbackAndInLiveResize(t *testing.T) {
+	w := &window{bgBrush: 0x1111}
+	s := &surface{w: w}
+
+	var lr interface{ InLiveResize() bool } = s
+	if lr.InLiveResize() {
+		t.Fatal("InLiveResize() = true before inSizeMove, want false")
+	}
+	w.inSizeMove = true
+	if !lr.InLiveResize() {
+		t.Fatal("InLiveResize() = false during inSizeMove, want true")
+	}
+	w.inSizeMove = false
+	if lr.InLiveResize() {
+		t.Fatal("InLiveResize() = true after inSizeMove cleared, want false")
+	}
+	if ((*surface)(nil)).InLiveResize() {
+		t.Fatal("nil surface InLiveResize() = true, want false")
+	}
+
+	// Falls back to parent window brush when surface bgBrush is 0.
+	if got := s.effectiveBgBrush(); got != 0x1111 {
+		t.Fatalf("effectiveBgBrush() fallback = %#x, want %#x", got, 0x1111)
+	}
+	// Prefers surface bgBrush once set.
+	s.bgBrush = 0x2222
+	if got := s.effectiveBgBrush(); got != 0x2222 {
+		t.Fatalf("effectiveBgBrush() surface = %#x, want %#x", got, 0x2222)
+	}
+	// RequestFrame is suppressed while resizing immediately before drawNow().
+	s.resizing = true
+	s.RequestFrame(driver.FrameImmediate)
+	if s.immediateReq {
+		t.Fatal("RequestFrame should be suppressed while s.resizing is true")
+	}
+}
+
+func TestOverlayDiffAndSurfaceReuseHelpers(t *testing.T) {
+	anims := []driver.OverlayAnim{{
+		Prop:     driver.OverlayPropOpacity,
+		Curve:    driver.OverlayCurveCosine,
+		From:     1,
+		To:       0.2,
+		Duration: 500 * time.Millisecond,
+		Repeat:   -1,
+	}}
+	ol := driver.OverlayLayer{
+		ID:           7,
+		Rect:         driver.RectF{X: 10, Y: 20, W: 2, H: 18},
+		CornerRadius: 1,
+		Color:        [4]float32{0.9, 0.9, 0.9, 1},
+		Opacity:      1,
+		ScaleX:       1,
+		ScaleY:       1,
+		Anims:        anims,
+	}
+	wPx, hPx, radPx := overlaySurfaceMetrics(ol, 1.25)
+	it := winOverlayItem{
+		layer:      cloneOverlayLayer(ol),
+		scale:      1.25,
+		surfW:      wPx,
+		surfH:      hPx,
+		surfColor:  ol.Color,
+		surfRadius: radPx,
+		surface:    0xCAFE,
+	}
+
+	// Mutating caller's Anims slice must not mutate cloned snapshot.
+	anims[0].To = 0.8
+	if it.layer.Anims[0].To != 0.2 {
+		t.Fatalf("cloneOverlayLayer aliased Anims slice: got %v, want 0.2", it.layer.Anims[0].To)
+	}
+	ol.Anims = []driver.OverlayAnim{{
+		Prop:     driver.OverlayPropOpacity,
+		Curve:    driver.OverlayCurveCosine,
+		From:     1,
+		To:       0.2,
+		Duration: 500 * time.Millisecond,
+		Repeat:   -1,
+	}}
+
+	if !overlayItemsMatchLayers([]winOverlayItem{it}, []driver.OverlayLayer{ol}, 1.25) {
+		t.Fatal("expected exact match for identical overlay and scale")
+	}
+	if overlayItemsMatchLayers([]winOverlayItem{it}, []driver.OverlayLayer{ol}, 1.5) {
+		t.Fatal("scale mismatch must not match")
+	}
+
+	// Moving X/Y breaks exact match but stays swapchain-surface compatible.
+	moved := ol
+	moved.Rect.X += 40
+	moved.Rect.Y += 12
+	if overlayItemsMatchLayers([]winOverlayItem{it}, []driver.OverlayLayer{moved}, 1.25) {
+		t.Fatal("moved overlay must not match as unchanged")
+	}
+	if !overlayItemSurfaceCompatible(&it, moved, 1.25) {
+		t.Fatal("moved overlay with identical size/color/radius must reuse swapchain surface")
+	}
+
+	// Changing pixel size or color invalidates surface reuse.
+	resized := ol
+	resized.Rect.W = 10
+	if overlayItemSurfaceCompatible(&it, resized, 1.25) {
+		t.Fatal("resized overlay must not be marked surface compatible")
+	}
+	recolored := ol
+	recolored.Color[0] = 0.1
+	if overlayItemSurfaceCompatible(&it, recolored, 1.25) {
+		t.Fatal("recolored overlay must not be marked surface compatible")
+	}
+
+	// Empty SyncOverlays on an already-empty hidden overlay host is a clean no-op.
+	s := &surface{hwnd: 1, w: &window{b: &Backend{}}, overlay: &winOverlayHost{}}
+	if !s.SyncOverlays(nil) {
+		t.Fatal("SyncOverlays(nil) on empty overlay host returned false, want true")
+	}
+}

@@ -56,6 +56,8 @@ type Surface struct {
 	vpNeeds, vpPending                                  []ViewportNeed
 	compScratch                                         []scene.CompositorLayer
 	ovScratch                                           []scene.DriverOverlayLayer
+	lastOvSynced                                        []scene.DriverOverlayLayer
+	lastOvAnims                                         []scene.OverlayAnim
 	lastPtrX, lastPtrY                                  float64
 	events                                              []Event
 	eventSink                                           func(Event)
@@ -70,6 +72,7 @@ type Surface struct {
 	onEventHook                                         func(input.SurfaceEvent) input.EventOutcome
 	onFitHook                                           func() bool
 	wakePosted, wakeDiscrete, frameNowPosted            atomic.Bool
+	wakeSeq, renderedWakeSeq                            atomic.Uint64
 	inStepFrame, residencyPosted, internalDragActive    atomic.Bool
 	accessActive, hasConn, motionActive                 atomic.Bool
 	width, height, scale                                float32
@@ -85,6 +88,9 @@ type Surface struct {
 	reducedMotion, motionPaused, accessBoundsDirty      bool
 	dirtyRender, forceRender, firstPresented            bool
 	hasAccessFlushed, pendingAccessFlush                bool
+	lastBg                                              driver.Color
+	hasLastBg                                           bool
+	lastBufferAge, bufferAgeHits                        uint32
 	FramesRendered, IdleSkips, DeviceLostCount          uint64
 	LastStats                                           gpu.FrameStats
 	dev                                                 *surfaceDevState
@@ -135,6 +141,11 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	s.postWakeFn = func() {
 		s.wakePosted.Store(false)
 		discrete := s.wakeDiscrete.Swap(false)
+		// If a synchronous frame (e.g. WM_SIZE -> drawNow() or AppKit updateLayer)
+		// already rendered after this wake was queued, skip the redundant RequestFrame.
+		if s.wakeSeq.Load() == s.renderedWakeSeq.Load() && !s.dirtyRender && !s.forceRender && !s.bank.HasPendingChanges() {
+			return
+		}
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
 			u := s.requestUrgency()
 			if discrete {
@@ -429,6 +440,13 @@ func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
 	dst := &s.sceneMeta
 	res := s.store.ApplyTxn(txn, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
 	s.curMeta = dst
+	if txn.FullReplace || txn.FullDamage || (txn.Opaque && txn.ClearColor != s.workScene.ClearColor) {
+		s.store.clearColor = txn.ClearColor
+		s.store.opaque = txn.Opaque
+		s.workScene.ClearColor = txn.ClearColor
+		s.curMeta.Opaque = txn.Opaque
+	}
+	s.syncSurfaceBackground()
 	s.mergeResources(txn.Resources)
 	if len(s.workScene.Anchors) > 0 {
 		if s.anchorIdx == nil {
@@ -562,7 +580,54 @@ func (s *Surface) Resize(w, h, scale float32) {
 		s.rendererMu.Unlock()
 	}
 	s.dirtyRender = true
-	s.wake()
+	if !s.inStepFrame.Load() && !s.inLiveResize() {
+		s.wake()
+	}
+}
+
+func (s *Surface) inLiveResize() bool {
+	if c := s.connPtr.Load(); c != nil {
+		if lr, ok := c.Host.(interface{ InLiveResize() bool }); ok {
+			return lr.InLiveResize()
+		}
+		if lr, ok := c.Surface.(interface{ InLiveResize() bool }); ok {
+			return lr.InLiveResize()
+		}
+	}
+	return false
+}
+
+func clearColorToDriver(c [4]float32) driver.Color {
+	clamp := func(v float32) uint8 {
+		if v <= 0 {
+			return 0
+		}
+		if v >= 1 {
+			return 255
+		}
+		return uint8(math.Round(float64(v) * 255))
+	}
+	return driver.Color{R: clamp(c[0]), G: clamp(c[1]), B: clamp(c[2]), A: clamp(c[3])}
+}
+
+func (s *Surface) syncSurfaceBackground() {
+	c := s.connPtr.Load()
+	if c == nil || c.Host == nil || s.curMeta == nil {
+		return
+	}
+	var want driver.Color
+	if s.curMeta.Opaque && s.workScene.ClearColor[3] >= 0.999 {
+		want = clearColorToDriver(s.workScene.ClearColor)
+	}
+	if s.hasLastBg && want == s.lastBg {
+		return
+	}
+	if !s.hasLastBg && want.A != 255 {
+		return
+	}
+	s.lastBg = want
+	s.hasLastBg = true
+	c.Host.SetBackground(want)
 }
 
 // HandleEvent processes a single OS/input SurfaceEvent synchronously in L1.
@@ -930,6 +995,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.pacer.BeginFrame(now, 0)
 	s.pacerMu.Unlock()
 	s.syncMotionHint(motionHint)
+	wakeSeqAtRender := s.wakeSeq.Load()
 	s.dirtyRender, s.forceRender = false, false
 	scheduleFollowUp := func(retry bool) {
 		if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry {
@@ -990,6 +1056,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		}
 	}
 frameRendered:
+	s.renderedWakeSeq.Store(wakeSeqAtRender)
 	s.dirtyAccum = false
 	s.FramesRendered++
 	s.pacerMu.Lock()
@@ -1056,6 +1123,10 @@ func (s *Surface) MotionActive() bool { return s != nil && s.motionActive.Load()
 
 func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, presentDur time.Duration, err error) {
 	age := s.renderer.BufferAge()
+	s.lastBufferAge = age
+	if age > 0 {
+		s.bufferAgeHits++
+	}
 	rects, areaFrac, _ := s.dirty.Resolve(age, s.dirtyRects[:0])
 	s.dirtyRects = rects
 	if s.dev != nil {
@@ -1158,6 +1229,7 @@ func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion boo
 	if c == nil {
 		return
 	}
+	s.syncSurfaceBackground()
 	if c.SyncCompositor != nil {
 		if len(s.workScene.CompositorLayers) > 0 {
 			s.compScratch = s.projectCompositorLayers(s.compScratch[:0], s.workScene.CompositorLayers)
@@ -1171,14 +1243,37 @@ func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion boo
 	if c.SyncOverlays != nil && s.curMeta != nil {
 		if len(s.curMeta.DriverOverlays) > 0 {
 			s.ovScratch = s.projectDriverOverlays(s.ovScratch[:0], s.curMeta.DriverOverlays)
-			c.SyncOverlays(s.ovScratch)
-			s.hadOvSync = true
+			if !s.hadOvSync || !driverOverlaysEqual(s.lastOvSynced, s.ovScratch) {
+				c.SyncOverlays(s.ovScratch)
+				s.saveLastOverlays(s.ovScratch)
+				s.hadOvSync = true
+			}
 		} else if s.hadOvSync {
 			c.SyncOverlays(nil)
+			s.lastOvSynced = s.lastOvSynced[:0]
+			s.lastOvAnims = s.lastOvAnims[:0]
 			s.hadOvSync = false
 		}
 	}
 	s.syncAccess(now, scrollOrMotion)
+}
+
+func (s *Surface) saveLastOverlays(src []scene.DriverOverlayLayer) {
+	s.lastOvSynced = append(s.lastOvSynced[:0], src...)
+	s.lastOvAnims = s.lastOvAnims[:0]
+	for _, ov := range src {
+		s.lastOvAnims = append(s.lastOvAnims, ov.Anims...)
+	}
+	off := 0
+	for i := range s.lastOvSynced {
+		n := len(s.lastOvSynced[i].Anims)
+		if n > 0 {
+			s.lastOvSynced[i].Anims = s.lastOvAnims[off : off+n : off+n]
+			off += n
+		} else {
+			s.lastOvSynced[i].Anims = nil
+		}
+	}
 }
 
 func (s *Surface) projectRectXF(xfIdx uint16, r geom.RectF) geom.RectF {
@@ -1403,6 +1498,7 @@ func (s *Surface) wakeWithUrgency(discrete bool) {
 	if s.inStepFrame.Load() {
 		return
 	}
+	s.wakeSeq.Add(1)
 	if s.invokeWakeFn() {
 		return
 	}

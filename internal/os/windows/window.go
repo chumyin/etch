@@ -620,8 +620,7 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			}
 			if w.sizedSeq == seqBefore && newDPI != oldDPI {
 				w.layoutControls()
-				w.surface.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
-				w.surface.drawNow()
+				w.surface.sendResizeAndDraw()
 			}
 		}
 		if w.b.badge != "" {
@@ -1477,6 +1476,9 @@ func (w *window) SetBackgroundColor(c driver.Color) {
 		procDeleteObject.Call(w.bgBrush)
 	}
 	w.bgBrush, _, _ = procCreateSolidBrush.Call(uintptr(c.R) | uintptr(c.G)<<8 | uintptr(c.B)<<16)
+	if w.surface != nil && w.surface.bgBrush == 0 && w.hwnd != 0 {
+		w.surface.fillUnder()
+	}
 	if w.hwnd != 0 {
 		procInvalidateRect(w.hwnd)
 	}

@@ -637,3 +637,71 @@ func TestInFramePacedRequestUsesDisplayLinkEvenAfterSlowFrame(t *testing.T) {
 		t.Fatalf("in-frame FramePaced did not engage CADisplayLink: linkRunning=%v due=%v", s.linkRunning, s.due)
 	}
 }
+
+func TestSurfaceLiveResizeHookGravityAndBackground(t *testing.T) {
+	if got := topLeftContentsGravity(true); got != "bottomLeft" {
+		t.Fatalf("topLeftContentsGravity(flipped=true) = %q, want bottomLeft", got)
+	}
+	if got := topLeftContentsGravity(false); got != "topLeft" {
+		t.Fatalf("topLeftContentsGravity(flipped=false) = %q, want topLeft", got)
+	}
+
+	h := &frameHandler{}
+	ph := &testPostHandler{}
+	b := &Backend{h: ph, bySurface: map[id]*surface{}}
+	winBg := driver.Color{R: 0x17, G: 0x17, B: 0x16, A: 255}
+	w := &window{b: b, h: h, opts: &driver.WindowOptions{BackgroundColor: &winBg}}
+	s := &surface{w: w}
+	b.bySurface[0] = s
+
+	var lr interface{ InLiveResize() bool } = s
+	if lr.InLiveResize() {
+		t.Fatal("InLiveResize() = true initially, want false")
+	}
+
+	// viewWillStartLiveResize latches liveResizing so Metal keeps presentsWithTransaction=true
+	// and RequestFrame suppresses out-of-band resize draws.
+	s.handleWillStartLiveResize()
+	if !lr.InLiveResize() {
+		t.Fatal("InLiveResize() = false after handleWillStartLiveResize, want true")
+	}
+	s.resized = true
+	s.RequestFrame(driver.FrameImmediate)
+	if s.soon || len(ph.queue) != 0 {
+		t.Fatalf("RequestFrame during live resize queued out-of-band frame: soon=%v queue=%d", s.soon, len(ph.queue))
+	}
+
+	// viewDidEndLiveResize clears liveResizing and flushes pending resize frame.
+	s.handleDidEndLiveResize()
+	if lr.InLiveResize() {
+		t.Fatal("InLiveResize() = true after handleDidEndLiveResize, want false")
+	}
+	if !s.soon || len(ph.queue) != 1 {
+		t.Fatalf("handleDidEndLiveResize did not schedule pending resize frame: soon=%v queue=%d", s.soon, len(ph.queue))
+	}
+	ph.drain()
+	if len(h.events) != 1 {
+		t.Fatalf("expected 1 post-live-resize frame event, got %d", len(h.events))
+	}
+
+	// Clean live resize exit with no pending work schedules nothing.
+	s.handleWillStartLiveResize()
+	s.handleDidEndLiveResize()
+	if s.soon || len(ph.queue) != 0 {
+		t.Fatalf("clean handleDidEndLiveResize unexpectedly scheduled frame: soon=%v queue=%d", s.soon, len(ph.queue))
+	}
+
+	// effectiveBg falls back to window options, then tracks SetBackground updates.
+	if bg, ok := s.effectiveBg(); !ok || bg != winBg {
+		t.Fatalf("effectiveBg() fallback = (%+v, %v), want (%+v, true)", bg, ok, winBg)
+	}
+	lightBg := driver.Color{R: 0xFA, G: 0xF9, B: 0xF5, A: 255}
+	s.SetBackground(lightBg)
+	if bg, ok := s.effectiveBg(); !ok || bg != lightBg {
+		t.Fatalf("effectiveBg() after SetBackground = (%+v, %v), want (%+v, true)", bg, ok, lightBg)
+	}
+	s.SetBackground(driver.Color{})
+	if _, ok := s.effectiveBg(); ok {
+		t.Fatal("effectiveBg() after transparent SetBackground = ok, want false")
+	}
+}
