@@ -326,6 +326,7 @@ const (
 	slotSwapGetBuffer                  = 9
 	slotSwapResizeBuffers              = 13
 	slotSwapPresent1                   = 22
+	slotSwapSetBackgroundColor         = 25
 	slotSwapSetMaxFrameLatency         = 31
 	slotSwapGetFrameLatencyWaitableObj = 33
 	slotSwapGetCurrentBackBufferIndex  = 36

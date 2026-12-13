@@ -26,8 +26,8 @@ type (
 		earlyZ, unified, push, pop [5]vkPipeline
 	}
 	corePSOs struct {
-		earlyZ, unified, unifiedNoDepth, layerNormal, layerBlend vkPipeline
-		tbdr                                                     [3]tbdrTierPSOs
+		earlyZ, unified, unifiedNoDepth, layerNormal, layerNormalDepth, layerBlend vkPipeline
+		tbdr                                                                       [3]tbdrTierPSOs
 	}
 	//c0:callback target=vkDebugMessengerCallback
 	vkDebugMessengerCB func(severity, msgType vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32
@@ -504,7 +504,7 @@ func (d *Device) buildGraphicsPSOEx(vs, fs vkShaderModule, vsEpName, fsEpName st
 
 func (s *corePSOs) destroy(d *Device) {
 	if s != nil {
-		d.destroyHandles(d.dp.destroyPipeline, s.earlyZ, s.unified, s.unifiedNoDepth, s.layerNormal, s.layerBlend)
+		d.destroyHandles(d.dp.destroyPipeline, s.earlyZ, s.unified, s.unifiedNoDepth, s.layerNormal, s.layerNormalDepth, s.layerBlend)
 		for t := range s.tbdr {
 			for i := range 5 {
 				d.destroyHandles(d.dp.destroyPipeline, s.tbdr[t].earlyZ[i], s.tbdr[t].unified[i], s.tbdr[t].push[i], s.tbdr[t].pop[i])
@@ -579,7 +579,7 @@ func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOs, error) {
 		return s, nil
 	}
 	s := &corePSOs{}
-	for _, sp := range [5]struct {
+	for _, sp := range [6]struct {
 		dst                          *vkPipeline
 		vs, fs                       string
 		pl                           vkPipelineLayout
@@ -590,6 +590,7 @@ func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOs, error) {
 		{&s.unified, "unified.vert.spv", "unified.frag.spv", d.plScene, vkFormatD32Sfloat, true, true, false},
 		{&s.unifiedNoDepth, "unified.vert.spv", "unified.frag.spv", d.plScene, 0, true, false, false},
 		{&s.layerNormal, "layer.vert.spv", "layer.frag.spv", d.plLayer, 0, true, false, false},
+		{&s.layerNormalDepth, "layer.vert.spv", "layer.frag.spv", d.plLayer, vkFormatD32Sfloat, true, false, false},
 		{&s.layerBlend, "layer.vert.spv", "layer.frag.spv", d.plLayer, 0, false, false, false},
 	} {
 		vs, err := d.loadShaderModule(sp.vs)

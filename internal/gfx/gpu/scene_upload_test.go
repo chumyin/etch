@@ -89,3 +89,144 @@ func TestSceneUploadTrackerStateMachine(t *testing.T) {
 		t.Fatalf("expected 0 allocs in steady state, got %v", allocs)
 	}
 }
+
+func TestSceneUploadTrackerShrinkAndCurveTail(t *testing.T) {
+	const numSlots = 3
+	var tr SceneUploadTracker
+	var slots [numSlots]SceneSlotState
+	allFitTail := SceneSlotFits{
+		BaseOK: true, BrushesOK: true, CurvesOK: true, CurvesTailOK: true,
+		MetricsOK: true, MetricsPrevOK: true,
+	}
+
+	sc := &scene.GPUScene{
+		StoreVersion:  1,
+		BrushVersion:  1,
+		CurveVersion:  1,
+		MetricVersion: 1,
+		Items:         make([]scene.Item, 20),
+		Bounds:        make([]scene.CullBounds, 20),
+		Glyphs:        make([]scene.GlyphInst, 16),
+		GlyphMetrics:  make([]scene.GlyphMetric, 8),
+		CurveShapes:   make([]scene.CurveShapeGPU, 4),
+		CurveSegs:     make([]scene.CurveSegGPU, 12),
+		CurveBands:    make([]scene.CurveBandGPU, 6),
+		CurveIndices:  make([]uint32, 10),
+		Brushes:       make([]scene.BrushGPU, 2),
+		GradStops:     make([]scene.GradientStopGPU, 2),
+	}
+	sc.CurveShapes[1].SegCount()
+	sc.CurveShapes[1].SegStart = 3
+	sc.CurveSegs[0].P0 = [2]float32{1, 2}
+
+	var seq uint64
+	step := func(slotIdx int, fits SceneSlotFits) SceneUploadPlan {
+		seq++
+		p := tr.Plan(slotIdx, numSlots, &slots[slotIdx], sc, seq, fits)
+		tr.Commit(&slots[slotIdx], sc, seq, p.Mode)
+		return p
+	}
+
+	// Warm all 3 slots.
+	for s := range numSlots {
+		p := step(s, allFitTail)
+		if p.Mode != SceneUploadFull || !p.CurvesFull || !p.MetricsFull {
+			t.Fatalf("warm slot %d: unexpected plan %+v", s, p)
+		}
+	}
+
+	// 1. Shrinking Items/Bounds/Glyphs (e.g. Backspace or Field->Desk) stays in SceneUploadDelta!
+	sc.StoreVersion++
+	sc.Items = sc.Items[:12]
+	sc.Bounds = sc.Bounds[:12]
+	sc.Glyphs = sc.Glyphs[:10]
+	sc.DirtyItemRanges = []scene.PoolRange{{Start: 4, Count: 1}}
+	sc.DirtyGlyphRanges = []scene.PoolRange{{Start: 8, Count: 2}}
+	pShrink := step(0, allFitTail)
+	if pShrink.Mode != SceneUploadDelta || pShrink.CurvesFull || pShrink.MetricsFull || pShrink.BrushesFull {
+		t.Fatalf("shrink must stay SceneUploadDelta without secondary full uploads: %+v", pShrink)
+	}
+	if len(pShrink.ItemRanges) != 1 || pShrink.ItemRanges[0] != (scene.PoolRange{Start: 4, Count: 1}) {
+		t.Fatalf("unexpected shrink ItemRanges: %+v", pShrink.ItemRanges)
+	}
+
+	// 2. Subsequent growth after shrink uploads the regrown region [12..15) for slot 1 (which still had st.items=20!).
+	sc.StoreVersion++
+	sc.Items = append(sc.Items, make([]scene.Item, 3)...)
+	sc.Bounds = append(sc.Bounds, make([]scene.CullBounds, 3)...)
+	sc.DirtyItemRanges = nil
+	sc.DirtyGlyphRanges = nil
+	pRegrow := step(1, allFitTail)
+	if pRegrow.Mode != SceneUploadDelta {
+		t.Fatalf("regrow must stay SceneUploadDelta, got %+v", pRegrow)
+	}
+	if len(pRegrow.ItemRanges) != 2 || pRegrow.ItemRanges[0] != (scene.PoolRange{Start: 4, Count: 1}) || pRegrow.ItemRanges[1] != (scene.PoolRange{Start: 12, Count: 3}) {
+		t.Fatalf("slot 1 must pick up shrink-frame dirty [4..5) AND regrown [12..15), got %+v", pRegrow.ItemRanges)
+	}
+
+	// 3. Append-only CurveTable growth uploads ONLY the tails when CurvesTailOK=true, and CurvesFull=true when CurvesTailOK=false.
+	sc.StoreVersion++
+	sc.CurveVersion++
+	sc.CurveShapes = append(sc.CurveShapes, scene.CurveShapeGPU{SegStart: 12})
+	sc.CurveSegs = append(sc.CurveSegs, scene.CurveSegGPU{P0: [2]float32{9, 9}}, scene.CurveSegGPU{})
+	sc.CurveBands = append(sc.CurveBands, scene.CurveBandGPU{Start: 10, Count: 2})
+	sc.CurveIndices = append(sc.CurveIndices, 12, 13)
+	pTail := step(2, allFitTail)
+	if pTail.Mode != SceneUploadDelta || pTail.CurvesFull {
+		t.Fatalf("curve append with CurvesTailOK must not force CurvesFull: %+v", pTail)
+	}
+	if pTail.CurveShapesTail != (scene.PoolRange{Start: 4, Count: 1}) ||
+		pTail.CurveSegsTail != (scene.PoolRange{Start: 12, Count: 2}) ||
+		pTail.CurveBandsTail != (scene.PoolRange{Start: 6, Count: 1}) ||
+		pTail.CurveIndicesTail != (scene.PoolRange{Start: 10, Count: 2}) {
+		t.Fatalf("unexpected curve tails: %+v", pTail)
+	}
+	// Caller without CurvesTailOK (e.g. Metal) gets CurvesFull=true safely.
+	noTailFits := allFitTail
+	noTailFits.CurvesTailOK = false
+	sc.StoreVersion++
+	pNoTail := step(0, noTailFits)
+	if pNoTail.Mode != SceneUploadDelta || !pNoTail.CurvesFull {
+		t.Fatalf("caller without CurvesTailOK must get CurvesFull=true on curve append: %+v", pNoTail)
+	}
+	// Slot 1 still catches up via tails.
+	sc.StoreVersion++
+	pSlot1Tail := step(1, allFitTail)
+	if pSlot1Tail.CurvesFull || pSlot1Tail.CurveShapesTail != (scene.PoolRange{Start: 4, Count: 1}) {
+		t.Fatalf("slot 1 curve tail mismatch: %+v", pSlot1Tail)
+	}
+
+	// 4. FullPoolDirty + spurious CurveVersion/MetricVersion bump with identical content -> 0 curve/metric upload!
+	sc.StoreVersion++
+	sc.FullPoolDirty = true
+	sc.CurveVersion++
+	sc.MetricVersion++
+	for s := range numSlots {
+		idx := (2 + s) % numSlots
+		if s > 0 {
+			sc.FullPoolDirty = false
+		}
+		pf := step(idx, allFitTail)
+		if pf.Mode != SceneUploadFull {
+			t.Fatalf("FullPoolDirty slot %d: want SceneUploadFull, got %v", idx, pf.Mode)
+		}
+		if pf.CurvesFull || pf.CurveShapesTail.Count != 0 || pf.CurveSegsTail.Count != 0 {
+			t.Fatalf("unchanged curves must not re-upload on FullPoolDirty slot %d: %+v", idx, pf)
+		}
+		if pf.MetricsFull || pf.MetricsTail.Count != 0 {
+			t.Fatalf("unchanged metrics must not re-upload on FullPoolDirty slot %d: %+v", idx, pf)
+		}
+	}
+
+	// 5. CurveTable compaction (shrink) or in-place mutation forces CurvesFull across all 3 slots!
+	sc.StoreVersion++
+	sc.CurveVersion++
+	sc.CurveSegs[0].P0 = [2]float32{99, 99}
+	for s := range numSlots {
+		sc.StoreVersion++
+		pm := step(s, allFitTail)
+		if !pm.CurvesFull {
+			t.Fatalf("in-place curve mutation must force CurvesFull on slot %d: %+v", s, pm)
+		}
+	}
+}

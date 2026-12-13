@@ -52,6 +52,7 @@ type (
 		curRetireVal                uint64
 		stageOff, lastImgEvict      uint64
 		lastExtEvict, frameUploaded uint64
+		viewGen                     uint64
 		stageSlot                   int
 		frameCopies                 uint32
 		atlasPages                  [3][maxTrackedAtlasPages]vkTex
@@ -172,6 +173,9 @@ func (s *vkUploadStore) drainRetired(completedVal uint64, all bool) {
 	keptT := s.retiredTexs[:0]
 	for i := range s.retiredTexs {
 		if all || s.retiredTexs[i].retireVal <= completedVal {
+			if s.retiredTexs[i].tex.view != 0 {
+				s.viewGen++
+			}
 			s.dev.destroyTexture(&s.retiredTexs[i].tex)
 		} else {
 			keptT = append(keptT, s.retiredTexs[i])

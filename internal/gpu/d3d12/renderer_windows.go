@@ -44,12 +44,19 @@ type Renderer struct {
 	waitableObj              uintptr
 	waitStopEv               uintptr
 	waitCancelEv             uintptr
+	waitArmEv                uintptr
 	waitMu                   sync.Mutex
+	waitCond                 *sync.Cond
 	waitClosed               bool
+	waitCanceling            bool
 	waitTokenHeld            bool
-	waitPending              bool
+	waitArmed                bool
+	waitActive               bool
+	waitWake                 func()
 	waitGen                  uint64
 	waitWG                   sync.WaitGroup
+	swapBgColor              [4]float32
+	hasSwapBgColor           bool
 	dcompDev                 uintptr
 	dcompTgt                 uintptr
 	dcompVis                 uintptr
@@ -61,10 +68,11 @@ type Renderer struct {
 	seenSeq                  [swapBufferCount]uint64
 	swapGen                  uint64
 
-	offscreenTex     gpuTex
-	depthTex         gpuTex
-	depthDSV         uint32
-	scratchTex       gpuTex
+	offscreenTex       gpuTex
+	depthTex           gpuTex
+	depthDSV           uint32
+	depthOversizeSince uint64
+	scratchTex         gpuTex
 	dstCopyTex       gpuTex
 	swapCopyTex      gpuTex
 	blurPingTex      gpuTex
@@ -112,6 +120,8 @@ type Renderer struct {
 	hasCustomItems                                                        bool
 	scratchCleared                                                        bool
 	mainPassOpen                                                          bool
+	mainUseDepth                                                          bool
+	mainPreserveDepth                                                     bool
 	inGraphicsPass                                                        bool
 	inComputePass                                                         bool
 	lastCBV                                                               uint64
@@ -322,10 +332,15 @@ func (r *Renderer) initSwapChain(hwnd uintptr, w, h int, composed bool) error {
 	}
 	r.swapChain = sc3
 	_ = com2(r.swapChain, slotSwapSetMaxFrameLatency, 2)
+	r.applySwapBackgroundColor()
 	r.waitableObj = com1(r.swapChain, slotSwapGetFrameLatencyWaitableObj)
 	if r.waitableObj != 0 && procCreateEventW != nil {
 		r.waitStopEv, _, _ = procCreateEventW.Call(0, 1, 0, 0)
 		r.waitCancelEv, _, _ = procCreateEventW.Call(0, 1, 0, 0)
+		r.waitArmEv, _, _ = procCreateEventW.Call(0, 0, 0, 0)
+		r.waitCond = sync.NewCond(&r.waitMu)
+		r.waitWG.Add(1)
+		go r.waiterLoop()
 	}
 	r.swapGen++
 	r.swapPresentedAfterCreate = false
@@ -333,6 +348,35 @@ func (r *Renderer) initSwapChain(hwnd uintptr, w, h int, composed bool) error {
 		return err
 	}
 	return r.ensureDepthBuffer(w, h)
+}
+
+func (r *Renderer) inLiveResize() bool {
+	if r != nil && r.host != nil {
+		if lr, ok := r.host.(interface{ InLiveResize() bool }); ok {
+			return lr.InLiveResize()
+		}
+	}
+	return false
+}
+
+func (r *Renderer) applySwapBackgroundColor() {
+	if r == nil || r.isOffscr || r.composed || r.swapChain == 0 || !r.hasSwapBgColor {
+		return
+	}
+	bg := [4]float32{r.swapBgColor[0], r.swapBgColor[1], r.swapBgColor[2], 1.0}
+	_ = com2(r.swapChain, slotSwapSetBackgroundColor, uintptr(unsafe.Pointer(&bg[0])))
+}
+
+func (r *Renderer) updateSwapBackgroundColor(c [4]float32) {
+	if r == nil || r.isOffscr || r.composed || c[3] < 0.999 {
+		return
+	}
+	if r.hasSwapBgColor && r.swapBgColor == c {
+		return
+	}
+	r.swapBgColor = c
+	r.hasSwapBgColor = true
+	r.applySwapBackgroundColor()
 }
 
 func (r *Renderer) completedFenceVal() uint64 {
@@ -420,15 +464,25 @@ func (r *Renderer) acquireSwapBuffers(w, h int) error {
 	return nil
 }
 
+func bucketDepthDim(n int) int {
+	return (max(n, 1) + 255) &^ 255
+}
+
 func (r *Renderer) ensureDepthBuffer(w, h int) error {
-	if r.depthTex.res != 0 && r.depthTex.w == w && r.depthTex.h == h {
+	if r.depthTex.res != 0 && r.depthTex.w >= w && r.depthTex.h >= h {
 		return nil
 	}
+	bw, bh := max(bucketDepthDim(w), r.depthTex.w), max(bucketDepthDim(h), r.depthTex.h)
+	return r.reallocDepthBuffer(bw, bh)
+}
+
+func (r *Renderer) reallocDepthBuffer(bw, bh int) error {
 	r.retireTex(r.depthTex)
 	r.depthTex = gpuTex{}
-	t := createTex2D(r.dev.dev, nil, nil, dxgiFormatD32Float, w, h, d3d12ResFlagAllowDepthStencil|d3d12ResFlagDenyShaderResource, d3d12ResStateDepthWrite, d3d12BarrierLayoutDepthWrite, false, 0)
+	r.depthOversizeSince = 0
+	t := createTex2D(r.dev.dev, nil, nil, dxgiFormatD32Float, bw, bh, d3d12ResFlagAllowDepthStencil|d3d12ResFlagDenyShaderResource, d3d12ResStateDepthWrite, d3d12BarrierLayoutDepthWrite, false, 0)
 	if t.res == 0 {
-		return fmt.Errorf("d3d12: failed to create %dx%d depth buffer", w, h)
+		return fmt.Errorf("d3d12: failed to create %dx%d depth buffer", bw, bh)
 	}
 	if r.depthDSV == 0 {
 		dsv := r.dsvPool.allocStatic()
@@ -478,25 +532,115 @@ func (r *Renderer) drainRetiredDescHeaps(completedVal uint64, all bool) {
 	r.retiredDescHeaps = kept
 }
 
+func (r *Renderer) waiterLoop() {
+	defer r.waitWG.Done()
+	for {
+		r.waitMu.Lock()
+		for !r.waitClosed && (!r.waitArmed || r.waitCanceling || r.waitTokenHeld || r.waitableObj == 0) {
+			stopEv, armEv := r.waitStopEv, r.waitArmEv
+			r.waitMu.Unlock()
+			if stopEv == 0 || armEv == 0 || procWaitForMultipleObjects == nil {
+				return
+			}
+			handles := [2]uintptr{stopEv, armEv}
+			wres, _, _ := procWaitForMultipleObjects.Call(2, uintptr(unsafe.Pointer(&handles[0])), 0, infiniteWait)
+			runtime.KeepAlive(handles)
+			r.waitMu.Lock()
+			if wres == 0 || r.waitClosed {
+				r.waitMu.Unlock()
+				return
+			}
+		}
+		if r.waitClosed {
+			r.waitMu.Unlock()
+			return
+		}
+		obj, stopEv, cancelEv, gen := r.waitableObj, r.waitStopEv, r.waitCancelEv, r.waitGen
+		r.waitActive = true
+		r.waitMu.Unlock()
+
+		gotToken := false
+		if procWaitForMultipleObjects != nil {
+			var handles [3]uintptr
+			n := uintptr(0)
+			if stopEv != 0 {
+				handles[n] = stopEv
+				n++
+			}
+			if cancelEv != 0 {
+				handles[n] = cancelEv
+				n++
+			}
+			objIdx := n
+			handles[n] = obj
+			n++
+			wres, _, _ := procWaitForMultipleObjects.Call(n, uintptr(unsafe.Pointer(&handles[0])), 0, infiniteWait)
+			runtime.KeepAlive(handles)
+			gotToken = wres == objIdx
+		} else {
+			wres, _, _ := procWaitForSingleObject.Call(obj, infiniteWait)
+			gotToken = wres == 0
+		}
+
+		var cb func()
+		r.waitMu.Lock()
+		r.waitActive = false
+		r.waitArmed = false
+		if r.waitCond != nil {
+			r.waitCond.Broadcast()
+		}
+		if r.waitClosed {
+			r.waitMu.Unlock()
+			return
+		}
+		if gotToken {
+			// Always record token ownership to maintain strict 1:1 DXGI waitable semaphore accounting.
+			r.waitTokenHeld = true
+			if r.waitGen == gen {
+				cb = r.waitWake
+				r.waitWake = nil
+			}
+		}
+		r.waitMu.Unlock()
+		if cb != nil {
+			cb()
+		}
+	}
+}
+
+func (r *Renderer) armWaiterLocked(wake func()) {
+	if wake != nil {
+		r.waitWake = wake
+	}
+	if r.waitClosed || r.waitCanceling || r.waitTokenHeld || r.waitableObj == 0 || r.waitArmed {
+		return
+	}
+	r.waitArmed = true
+	if r.waitArmEv != 0 && procSetEvent != nil {
+		procSetEvent.Call(r.waitArmEv)
+	}
+}
+
 func (r *Renderer) cancelWaiter() {
 	if r == nil {
 		return
 	}
 	r.waitMu.Lock()
 	r.waitGen++
-	r.waitTokenHeld = false
+	r.waitArmed = false
+	r.waitWake = nil
+	r.waitCanceling = true
 	cancelEv := r.waitCancelEv
-	r.waitMu.Unlock()
 	if cancelEv != 0 && procSetEvent != nil {
 		procSetEvent.Call(cancelEv)
 	}
-	r.waitWG.Wait()
-	r.waitMu.Lock()
+	for r.waitActive && r.waitCond != nil {
+		r.waitCond.Wait()
+	}
 	if cancelEv != 0 && procResetEvent != nil {
 		procResetEvent.Call(cancelEv)
 	}
-	r.waitPending = false
-	r.waitTokenHeld = false
+	r.waitCanceling = false
 	r.waitMu.Unlock()
 }
 
@@ -509,52 +653,15 @@ func (r *Renderer) Ready(wake func()) bool {
 		r.waitMu.Unlock()
 		return true
 	}
-	obj, stopEv, cancelEv := r.waitableObj, r.waitStopEv, r.waitCancelEv
-	res, _, _ := procWaitForSingleObject.Call(obj, 0)
-	if res == 0 {
-		r.waitTokenHeld = true
-		r.waitMu.Unlock()
-		return true
-	}
-	if wake != nil && !r.waitPending {
-		r.waitPending = true
-		gen := r.waitGen
-		r.waitWG.Add(1)
-		go func() {
-			defer r.waitWG.Done()
-			gotToken := false
-			if procWaitForMultipleObjects != nil {
-				var handles [3]uintptr
-				n := uintptr(0)
-				if stopEv != 0 {
-					handles[n] = stopEv
-					n++
-				}
-				if cancelEv != 0 {
-					handles[n] = cancelEv
-					n++
-				}
-				objIdx := n
-				handles[n] = obj
-				n++
-				wres, _, _ := procWaitForMultipleObjects.Call(n, uintptr(unsafe.Pointer(&handles[0])), 0, infiniteWait)
-				runtime.KeepAlive(handles)
-				gotToken = wres == objIdx
-			} else {
-				wres, _, _ := procWaitForSingleObject.Call(obj, infiniteWait)
-				gotToken = wres == 0
-			}
-			r.waitMu.Lock()
-			r.waitPending = false
-			stale := r.waitClosed || r.waitGen != gen
-			if gotToken && !stale {
-				r.waitTokenHeld = true
-			}
+	if !r.waitActive {
+		if res, _, _ := procWaitForSingleObject.Call(r.waitableObj, 0); res == 0 {
+			r.waitTokenHeld = true
 			r.waitMu.Unlock()
-			if gotToken && !stale {
-				wake()
-			}
-		}()
+			return true
+		}
+	}
+	if wake != nil {
+		r.armWaiterLocked(wake)
 	}
 	r.waitMu.Unlock()
 	return false
@@ -622,10 +729,6 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		}
 		return err
 	}
-	r.retireTex(r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
-	r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
-	r.retireTexPool(&r.blurPool)
-	r.retireTexPool(&r.perGroupPool)
 	r.store.drainRetired(0, true)
 	if r.isOffscr {
 		r.retireTex(r.offscreenTex)
@@ -650,6 +753,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		if hr := com6(r.swapChain, slotSwapResizeBuffers, swapBufferCount, uintptr(width), uintptr(height), uintptr(r.pixelFmt), uintptr(r.swapFlags)); failed(hr) {
 			return r.dev.checkDeviceLost("IDXGISwapChain::ResizeBuffers", hr)
 		}
+		r.applySwapBackgroundColor()
 		r.swapGen++
 		r.swapPresentedAfterCreate = false
 		if err := r.acquireSwapBuffers(width, height); err != nil {
@@ -681,11 +785,19 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 				r.store.stageBuf[i].destroy()
 			}
 		}
+		for i := range r.slots {
+			if r.slots[i].stage.capBytes > limit {
+				r.slots[i].stage.destroy()
+			}
+		}
 	}
 	if tier == gpu.ResidencyTier1A {
 		return
 	}
 	if tier >= gpu.ResidencyTier1B {
+		if wantDW, wantDH := bucketDepthDim(r.width), bucketDepthDim(r.height); r.depthTex.res != 0 && (r.depthTex.w > wantDW || r.depthTex.h > wantDH) {
+			_ = r.reallocDepthBuffer(wantDW, wantDH)
+		}
 		r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
 		r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
 		r.retireTexPool(&r.blurPool)
@@ -751,10 +863,16 @@ func (r *Renderer) ResetSession() {
 	for i := range r.slots {
 		r.slots[i].upload.Invalidate()
 		r.slots[i].invalidateDescriptors()
-		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
-			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
+		if len(r.slots[i].texSlotClear) > 0 {
+			var sm []uint16
+			if r.slots[i].texSlotMap.ptr != nil {
+				sm = unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
+			}
 			for _, k := range r.slots[i].texSlotClear {
-				sm[k] = 0
+				r.slots[i].texSlotShadow[k] = 0
+				if sm != nil {
+					sm[k] = 0
+				}
 			}
 			r.slots[i].texSlotClear = r.slots[i].texSlotClear[:0]
 		}
@@ -849,23 +967,40 @@ func (r *Renderer) Present() error {
 			r.needFullFrame = false
 		}
 	} else if r.swapChain != 0 {
+		haveToken := false
 		r.waitMu.Lock()
 		if r.waitTokenHeld {
 			r.waitTokenHeld = false
-		} else if r.waitableObj != 0 && !r.waitClosed {
+			haveToken = true
+		} else if r.waitableObj != 0 && !r.waitClosed && !r.waitActive {
 			// Consume an available token on immediate/non-paced presents to keep semaphore 1:1.
-			_, _, _ = procWaitForSingleObject.Call(r.waitableObj, 0)
+			if res, _, _ := procWaitForSingleObject.Call(r.waitableObj, 0); res == 0 {
+				haveToken = true
+			}
 		}
 		r.waitMu.Unlock()
 
 		uncapped := os.Getenv("ETCH_UNCAPPED") == "1"
-		tearing := uncapped && !r.composed && (r.swapFlags&dxgiSwapChainFlagAllowTearing) != 0
+		allowTearing := !r.composed && (r.swapFlags&dxgiSwapChainFlagAllowTearing) != 0
+		inLiveResize := r.inLiveResize()
 		var syncInterval, flags uint32
 		var params dxgiPresentParameters
-		if tearing {
+		switch {
+		case uncapped && allowTearing:
 			syncInterval = 0
 			flags = dxgiPresentAllowTearing
-		} else {
+		case inLiveResize:
+			syncInterval = 0
+			if haveToken && allowTearing {
+				flags = dxgiPresentAllowTearing
+			} else {
+				flags = dxgiPresentDoNotWait
+			}
+		case !haveToken && r.waitableObj != 0:
+			// Flip queue is full on unpaced FrameImmediate: avoid blocking the Win32 UI thread for 16.6ms.
+			syncInterval = 1
+			flags = dxgiPresentDoNotWait
+		default:
 			syncInterval = 1
 			flags = 0
 			// DXGI requires 0 dirty rects on the first present after swapchain creation or ResizeBuffers.
@@ -881,7 +1016,17 @@ func (r *Renderer) Present() error {
 		runtime.KeepAlive(r.presentDirtyRects)
 		if failed(hr) {
 			presentErr = r.mapPresentErr(hr)
-			r.needFullFrame = true
+			if uint32(hr) == dxgiErrWasStillDrawing {
+				r.waitMu.Lock()
+				if haveToken {
+					r.waitTokenHeld = true
+				} else {
+					r.armWaiterLocked(nil)
+				}
+				r.waitMu.Unlock()
+			} else {
+				r.needFullFrame = true
+			}
 		} else {
 			r.swapPresentedAfterCreate = true
 			if r.pendingBackBufIdx >= 0 && r.pendingBackBufIdx < swapBufferCount {
@@ -889,6 +1034,10 @@ func (r *Renderer) Present() error {
 				r.seenSeq[r.pendingBackBufIdx] = r.pendingFrameSeq
 			}
 			r.needFullFrame = false
+			// Pre-arm persistent waiter immediately after Present so the next Ready() hits waitTokenHeld without blocking.
+			r.waitMu.Lock()
+			r.armWaiterLocked(nil)
+			r.waitMu.Unlock()
 		}
 	}
 	r.pendingBackBufIdx = -1
@@ -1025,7 +1174,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.waitMu.Lock()
 	r.waitClosed = true
-	stopEv, cancelEv := r.waitStopEv, r.waitCancelEv
+	stopEv, cancelEv, armEv := r.waitStopEv, r.waitCancelEv, r.waitArmEv
 	r.waitMu.Unlock()
 	if stopEv != 0 && procSetEvent != nil {
 		procSetEvent.Call(stopEv)
@@ -1038,6 +1187,10 @@ func (r *Renderer) Destroy() {
 	if cancelEv != 0 {
 		procCloseHandle.Call(cancelEv)
 		r.waitCancelEv = 0
+	}
+	if armEv != 0 {
+		procCloseHandle.Call(armEv)
+		r.waitArmEv = 0
 	}
 	r.abortFrame()
 	r.waitAllInFlight()

@@ -32,17 +32,31 @@ type (
 	}
 )
 
-func (s *vkSwapchainState) reclaimRetired(d *Device, _ uint64, all bool) {
-	if d == nil || d.dev == 0 || !all || len(s.retired) == 0 {
+func (s *vkSwapchainState) reclaimRetired(d *Device, completedVal uint64, all bool) {
+	if d == nil || d.dev == 0 || len(s.retired) == 0 {
 		return
 	}
-	d.waitIdle()
-	for _, r := range s.retired {
-		d.destroyHandles(d.dp.destroyImageView, r.views...)
-		d.destroyHandles(d.dp.destroySemaphore, r.sems...)
-		d.destroyHandles(d.dp.destroySwapchainKHR, r.swapchain)
+	if all {
+		d.waitIdle()
+		for _, r := range s.retired {
+			d.destroyHandles(d.dp.destroyImageView, r.views...)
+			d.destroyHandles(d.dp.destroySemaphore, r.sems...)
+			d.destroyHandles(d.dp.destroySwapchainKHR, r.swapchain)
+		}
+		s.retired = s.retired[:0]
+		return
 	}
-	s.retired = s.retired[:0]
+	kept := s.retired[:0]
+	for _, r := range s.retired {
+		if r.retireVal <= completedVal {
+			d.destroyHandles(d.dp.destroyImageView, r.views...)
+			d.destroyHandles(d.dp.destroySemaphore, r.sems...)
+			d.destroyHandles(d.dp.destroySwapchainKHR, r.swapchain)
+		} else {
+			kept = append(kept, r)
+		}
+	}
+	s.retired = kept
 }
 
 func (s *vkSwapchainState) destroySwapchain(d *Device) {
@@ -163,13 +177,17 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	var newSC vkSwapchainKHR
 	res := vkCall4(d.dp.createSwapchainKHR, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&newSC)))
 	if oldSC != 0 {
-		// Wait for queued submits and vkQueuePresentKHR semaphore waits before destroying
-		// retired swapchain views, renderDoneSems, and oldSwapchain.
-		d.waitIdle()
-		s.reclaimRetired(d, retireVal, true)
-		d.destroyHandles(d.dp.destroyImageView, oldViews...)
-		d.destroyHandles(d.dp.destroySemaphore, oldSems...)
-		d.destroyHandles(d.dp.destroySwapchainKHR, oldSC)
+		// Defer destruction of oldSwapchain + views + semaphores until retireVal completes on timelineSem,
+		// avoiding synchronous vkDeviceWaitIdle() stalls on every resize event.
+		s.retired = append(s.retired, retiredSwapchain{
+			swapchain: oldSC,
+			views:     oldViews,
+			sems:      oldSems,
+			retireVal: retireVal,
+		})
+		if len(s.retired) >= 4 || res != vkSuccess || newSC == 0 {
+			s.reclaimRetired(d, 0, true)
+		}
 	}
 	if res != vkSuccess || newSC == 0 {
 		s.swapchain = 0

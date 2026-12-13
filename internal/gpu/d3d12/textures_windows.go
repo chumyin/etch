@@ -24,10 +24,12 @@ type gpuTex struct {
 	w, h              int
 	validW, validH    int
 	frameSeq          uint64
+	lastUsedSeq       uint64
 	fmt               uint32
 	curState          uint32
 	curLayout         uint32
 	dirtyTransfer     bool
+	inTexTable        bool
 }
 
 type gpuAtlasPage struct {
@@ -68,6 +70,7 @@ type retiredRec struct {
 	res, handle            uintptr
 	srvIdx, uavIdx, rtvIdx uint32
 	fenceVal               uint64
+	inTexTable             bool
 }
 
 type stagedUploadStore struct {
@@ -108,16 +111,16 @@ func cleanDescIdx(idx uint32) uint32 {
 	return idx
 }
 
-func (s *stagedUploadStore) retireAt(fenceVal uint64, res, handle uintptr, srvIdx, uavIdx, rtvIdx uint32) {
+func (s *stagedUploadStore) retireAt(fenceVal uint64, res, handle uintptr, srvIdx, uavIdx, rtvIdx uint32, inTexTable bool) {
 	srvIdx, uavIdx, rtvIdx = cleanDescIdx(srvIdx), cleanDescIdx(uavIdx), cleanDescIdx(rtvIdx)
 	if s != nil && (res != 0 || handle != 0 || srvIdx != 0 || uavIdx != 0 || rtvIdx != 0) {
-		s.retired = append(s.retired, retiredRec{res: res, handle: handle, srvIdx: srvIdx, uavIdx: uavIdx, rtvIdx: rtvIdx, fenceVal: fenceVal})
+		s.retired = append(s.retired, retiredRec{res: res, handle: handle, srvIdx: srvIdx, uavIdx: uavIdx, rtvIdx: rtvIdx, fenceVal: fenceVal, inTexTable: inTexTable})
 	}
 }
 
 func (s *stagedUploadStore) retireTexAt(fenceVal uint64, ts ...gpuTex) {
 	for _, t := range ts {
-		s.retireAt(fenceVal, t.res, t.sharedHandle, t.srvIdx, t.uavIdx, t.rtvIdx)
+		s.retireAt(fenceVal, t.res, t.sharedHandle, t.srvIdx, t.uavIdx, t.rtvIdx, t.inTexTable)
 	}
 }
 
@@ -137,9 +140,9 @@ func (s *stagedUploadStore) drainRetired(completedVal uint64, all bool) {
 				procCloseHandle.Call(rec.handle)
 			}
 			releaseCOM(rec.res)
-			s.srvPool.freeStatic(rec.srvIdx)
-			s.srvPool.freeStatic(rec.uavIdx)
-			s.rtvPool.freeStatic(rec.rtvIdx)
+			s.srvPool.freeStaticEx(rec.srvIdx, rec.inTexTable)
+			s.srvPool.freeStaticEx(rec.uavIdx, false)
+			s.rtvPool.freeStaticEx(rec.rtvIdx, false)
 		} else {
 			kept = append(kept, rec)
 		}
@@ -186,7 +189,7 @@ func (s *stagedUploadStore) allocStage(size uint64) (uintptr, unsafe.Pointer, ui
 	if sb.res == 0 || sb.capBytes < aligned+size {
 		prevCap := sb.capBytes
 		if sb.res != 0 && aligned > 0 {
-			s.retireAt(s.curFenceVal, sb.res, 0, 0, 0, 0)
+			s.retireAt(s.curFenceVal, sb.res, 0, 0, 0, 0, false)
 			*sb = gpuBuf{}
 			aligned = 0
 		}
@@ -405,6 +408,7 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	}
 	s.retireTex(slot.tex)
 	t := createTex2D(s.dev, s.srvPool, nil, pf, width, height, d3d12ResFlagNone, d3d12ResStateCopyDest, d3d12BarrierLayoutCopyDest, false, d3d12DefaultCompMap4)
+	t.inTexTable = true
 	*slot = gpuAtlasPage{tex: t, bpp: bpp, gen: gen, byteSz: uint64(width * height * bpp)}
 	if slot.tex.res != 0 {
 		s.clearTexZero(&slot.tex, bpp, true)
@@ -461,6 +465,7 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		return gt.tex
 	}
 	if t := s.uploadNewTex2D(pf, entry.Width, entry.Height, entry.Pix, entry.Stride, rb, compMap); t.res != 0 {
+		t.inTexTable = true
 		s.retireTex(gt.tex)
 		s.images[imageID] = gpuImageTex{tex: t, fmt: entry.Format, gen: entry.Generation, lastUsed: curFrame}
 		return t
@@ -506,14 +511,14 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 					var sf uintptr
 					if !failed(com4(s.dev, slotDevOpenSharedHandle, d.SyncFence, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&sf)))) && sf != 0 {
 						if ext.ownedFence {
-							s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
+							s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0, false)
 						}
 						ext.syncFence, ext.syncVal, ext.srcSyncFence, ext.ownedFence = uint64(sf), d.SyncValue, d.SyncFence, true
 					}
 				}
 			} else {
 				if ext.ownedFence {
-					s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
+					s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0, false)
 				}
 				ext.syncFence, ext.syncVal, ext.srcSyncFence, ext.ownedFence = 0, 0, 0, false
 			}
@@ -609,6 +614,13 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	if nxt.tex.res == 0 || (nxt.fmt.IsYCbCr() && nxt.texUV.res == 0) || (nxt.fmt == gpu.TexFormatI420 && nxt.texV.res == 0) {
 		return gpuExtTex{}, false
 	}
+	nxt.tex.inTexTable = true
+	if nxt.texUV.srvIdx != 0 {
+		nxt.texUV.inTexTable = true
+	}
+	if nxt.texV.srvIdx != 0 {
+		nxt.texV.inTexTable = true
+	}
 	succeeded = true
 	if old, exists := s.extImages[texID]; exists {
 		s.retireExtTex(old)
@@ -623,14 +635,14 @@ func (s *stagedUploadStore) retireExtTex(ext gpuExtTex) {
 		if ext.texUV.res != ext.tex.res {
 			s.retireTex(ext.texUV)
 		} else {
-			s.retireAt(s.curFenceVal, 0, 0, ext.texUV.srvIdx, 0, 0)
+			s.retireAt(s.curFenceVal, 0, 0, ext.texUV.srvIdx, 0, 0, ext.texUV.inTexTable)
 		}
 		if ext.texV.res != 0 && ext.texV.res != ext.tex.res {
 			s.retireTex(ext.texV)
 		}
 	}
 	if ext.ownedFence {
-		s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0)
+		s.retireAt(s.curFenceVal, uintptr(ext.syncFence), 0, 0, 0, 0, false)
 	}
 }
 

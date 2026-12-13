@@ -4,7 +4,7 @@ package vulkan
 
 import "github.com/ekesti/etch/internal/gfx/gpu"
 
-func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *vkUploadStore, atlasSync *gpu.AtlasSync, waitIdle func()) uint64 {
+func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *vkUploadStore, atlasSync *gpu.AtlasSync, waitIdle func(), releaseTransients func() uint64) uint64 {
 	if tier == gpu.ResidencyActive || store == nil {
 		return 0
 	}
@@ -27,6 +27,10 @@ func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *v
 	if tier == gpu.ResidencyTier1A {
 		return released
 	}
+	if tier >= gpu.ResidencyTier1B && releaseTransients != nil {
+		ensureWait()
+		released += releaseTransients()
+	}
 	if tier >= gpu.ResidencyHidden && (len(store.retiredTexs) > 0 || len(store.retiredBufs) > 0) {
 		ensureWait()
 		store.drainRetired(0, true)
@@ -38,6 +42,7 @@ func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *v
 			released += img.byteSize
 			d.destroyTexture(&img)
 			delete(store.images, idKey)
+			store.viewGen++
 		}
 	}
 	if tier == gpu.ResidencyLowMemory {
@@ -47,6 +52,7 @@ func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *v
 					ensureWait()
 					released += ap.byteSize
 					d.destroyTexture(ap)
+					store.viewGen++
 				}
 			}
 		}

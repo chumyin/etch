@@ -556,6 +556,9 @@ func (d *Device) Software() bool        { return d.isSoftware }
 func (d *Device) IsLost() bool {
 	return d == nil || d.closed.Load() || d.lost.Load() || d.DeviceRemovedReason() != 0
 }
+func (d *Device) fastIsLost() bool {
+	return d == nil || d.closed.Load() || d.lost.Load()
+}
 func (d *Device) MarkLost() {
 	if d != nil {
 		d.lost.Store(true)

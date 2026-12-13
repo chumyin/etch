@@ -167,12 +167,20 @@ func (r *Renderer) SetMotionActive(a bool) {
 		r.motionActive = a
 	}
 }
+func (r *Renderer) inLiveResize() bool {
+	if r != nil && r.host != nil {
+		if lr, ok := r.host.(interface{ InLiveResize() bool }); ok {
+			return lr.InLiveResize()
+		}
+	}
+	return false
+}
 func (r *Renderer) Ready(wake func()) bool {
-	return r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive || r.layerChanged || r.fetcher.ready(r.metalLayer, wake)
+	return r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive || r.layerChanged || r.inLiveResize() || r.fetcher.ready(r.metalLayer, wake)
 }
 func (r *Renderer) BufferAge() uint32 {
 	r.lastQueriedSurfID, r.lastQueriedAge = 0, 0
-	if r.needFullFrame || r.layerChanged || r.txMode {
+	if r.needFullFrame || r.layerChanged || r.txMode || r.inLiveResize() {
 		return 0
 	}
 	if r.isOffscreen {
@@ -439,7 +447,7 @@ func (r *Renderer) Present() error {
 		releaseObj(drawable)
 		r.slots[r.curSlot].cmd, r.curSlot = cmd, (r.curSlot+1)%maxInFlight
 		nowNS := time.Now().UnixNano()
-		if !sync && r.metalLayer != 0 && (r.motionActive || (r.lastPresentNS != 0 && nowNS-r.lastPresentNS <= int64(250*time.Millisecond))) {
+		if !sync && !r.inLiveResize() && r.metalLayer != 0 && (r.motionActive || (r.lastPresentNS != 0 && nowNS-r.lastPresentNS <= int64(250*time.Millisecond))) {
 			r.fetcher.start(r.metalLayer)
 		}
 		r.lastPresentNS = nowNS

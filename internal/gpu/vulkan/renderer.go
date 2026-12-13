@@ -32,12 +32,17 @@ type (
 		used int
 	}
 	dsPoolSlot struct {
-		pools     []vkDescriptorPool
-		layer     dsBank
-		tbdrLayer dsBank
-		blur      dsBank
-		custom    dsBank
-		tex       dsBank
+		pools                  []vkDescriptorPool
+		layer                  dsBank
+		tbdrLayer              dsBank
+		blur                   dsBank
+		custom                 dsBank
+		tex                    dsBank
+		cachedTexDS            vkDescriptorSet
+		lastTexViews           [maxTexSlots]vkImageView
+		lastViewGen            uint64
+		cachedTexValid         bool
+		cachedTexUsedThisFrame bool
 	}
 	vkScratch struct {
 		cbi        vkCommandBufferBeginInfo
@@ -71,6 +76,7 @@ type (
 		host                                                                                       driver.RenderHost
 		isOffscreen, needFullFrame, offscreenRendered, offscreenExported                           bool
 		firstSent, motionActive, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
+		mainUseDepth, mainPreserveDepth                                                            bool
 		colorFmt                                                                                   uint32
 		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                                int
 		curTBDRTier, curTBDRNumAtts, curTBDRWriteSlot, curLayerDepth                               int
@@ -106,6 +112,7 @@ type (
 		activeDS                                                                                   *dsPoolSlot
 		activeTex                                                                                  *vkTex
 		targetPerGroup                                                                             []bool
+		targetSkipped                                                                              []bool
 		targetROI                                                                                  []geom.RectF
 		targetDst                                                                                  []int32
 		boundTexs                                                                                  [maxBoundTextures]vkImageView
@@ -444,19 +451,24 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if scale > 0 {
 		r.scale = scale
 	}
-	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex.img != 0) && !scaleChanged {
+	sameSize := width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex.img != 0)
+	if sameSize && !scaleChanged {
+		return nil
+	}
+	// DPI-only scale change with unchanged physical pixel dimensions: keep depth/swapchain intact.
+	if sameSize && scaleChanged {
+		r.needFullFrame = true
+		r.offscreenRendered = false
 		return nil
 	}
 	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
-	r.retireTex(r.depthTex, r.blurPingTex, r.dstCopyTex, r.customBackTex)
-	r.depthTex, r.blurPingTex, r.dstCopyTex, r.customBackTex = vkTex{}, vkTex{}, vkTex{}, vkTex{}
+	r.retireTex(r.depthTex)
+	r.depthTex = vkTex{}
 	for i := range r.tbdrTex {
 		r.retireTex(r.tbdrTex[i])
 		r.tbdrTex[i] = vkTex{}
 	}
 	r.tbdrPrivate = false
-	r.retireTexPool(&r.blurPool)
-	r.retireTexPool(&r.perGroupPool)
 	if !r.isOffscreen {
 		return r.rebuildSwapchain(uint32(width), uint32(height))
 	}
@@ -473,13 +485,48 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	return nil
 }
 
+func (r *Renderer) releaseTransients() uint64 {
+	var released uint64
+	for _, p := range [4]*vkTex{&r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
+		if p.img != 0 {
+			released += p.byteSize
+			r.dev.destroyTexture(p)
+		}
+	}
+	for _, pool := range [2]*[]*vkTex{&r.blurPool, &r.perGroupPool} {
+		for _, t := range *pool {
+			if t != nil && t.img != 0 {
+				released += t.byteSize
+				r.dev.destroyTexture(t)
+			}
+		}
+		*pool = (*pool)[:0]
+	}
+	for i := range r.dsSlots {
+		r.dsSlots[i].cachedTexValid = false
+	}
+	if r.store != nil {
+		r.store.viewGen++
+	}
+	return released
+}
+
 func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	if r != nil {
 		r.residency = tier
 		if tier != gpu.ResidencyActive && !r.isOffscreen {
 			r.acquirer.invalidate()
 		}
-		applyResidency(r.dev, tier, r.frameSeq.Load(), r.store, &r.atlasSync, r.waitAllInFlight)
+		applyResidency(r.dev, tier, r.frameSeq.Load(), r.store, &r.atlasSync, r.waitAllInFlight, r.releaseTransients)
+		if tier != gpu.ResidencyActive {
+			limit := uint64(bool2Int(tier < gpu.ResidencyHidden)) * maxIdleStagingBytes
+			for i := range r.slots {
+				if r.slots[i].stageBuf.capBytes > limit {
+					r.waitAllInFlight()
+					r.slots[i].stageBuf.destroy(r.dev)
+				}
+			}
+		}
 	}
 }
 
@@ -501,6 +548,7 @@ func (r *Renderer) ResetSession() {
 	for i := range r.slots {
 		r.slots[i].upload.Invalidate()
 		r.slots[i].sceneDirty = true
+		r.dsSlots[i].cachedTexValid = false
 		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
 			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
 			for _, k := range r.slots[i].texSlotClear {
@@ -534,6 +582,7 @@ func (r *Renderer) ResetSession() {
 		clear(r.store.images)
 		clear(r.store.extImages)
 		r.store.drainRetired(0, true)
+		r.store.viewGen++
 		r.store.lastImgEvict, r.store.lastExtEvict = 0, 0
 	}
 }

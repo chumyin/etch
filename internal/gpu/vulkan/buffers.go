@@ -3,6 +3,7 @@
 package vulkan
 
 import (
+	"slices"
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/gfx/gpu"
@@ -47,7 +48,8 @@ type (
 		CopyROI                           [4]float32
 		LayerBounds                       [4]float32
 		ProgDir                           [2]float32
-		Pad0, Pad1                        uint32
+		SigmaScale                        float32
+		Pad1                              uint32
 	}
 	extRetireRec struct {
 		id  uint16
@@ -64,6 +66,8 @@ type (
 		retiredStage                                     []vkBufferMem
 		pendingExtRetires                                []extRetireRec
 		copyRegion                                       vkBufferCopy
+		copyRegions                                      []vkBufferCopy
+		patchScratch                                     []uint32
 		items, bounds, xforms, clips, params, glyphInsts vkBufferMem
 		glyphMetrics, curveShapes, curveSegs, curveBands vkBufferMem
 		curveIndices, brushes, gradStops, dirtyRects     vkBufferMem
@@ -223,6 +227,19 @@ func uploadHostSlice[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *
 	return slot.uploadSlice(d, cmd, b, vkBufferUsageStorageBufferBit, unsafe.Pointer(&s[0]), uint64(len(s))*uint64(unsafe.Sizeof(z)))
 }
 
+func (s *frameSlot) ensureStageSpace(d *Device, needBytes uint64) (uint64, bool) {
+	off := (s.stageOff + 15) &^ 15
+	if s.stageBuf.buf == 0 || s.stageBuf.capBytes < off+needBytes {
+		if s.stageBuf.buf != 0 && off > 0 {
+			s.retiredStage = append(s.retiredStage, s.stageBuf)
+			s.stageBuf = vkBufferMem{}
+		}
+		s.stageBuf.ensure(d, max(needBytes, defaultStagingBytes), vkBufferUsageTransferSrcBit, 0)
+		off = 0
+	}
+	return off, s.stageBuf.ptr != nil
+}
+
 func uploadHostSliceRanges[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *vkBufferMem, s []T, ranges []scene.PoolRange) uint64 {
 	if len(s) == 0 || len(ranges) == 0 {
 		return 0
@@ -234,6 +251,38 @@ func uploadHostSliceRanges[T any](d *Device, cmd vkCommandBuffer, slot *frameSlo
 		return uploadHostSlice(d, cmd, slot, b, s)
 	}
 	var uploaded uint64
+	if b.ptr != nil {
+		for _, rg := range ranges {
+			start := int(rg.Start)
+			end := min(start+int(rg.Count), len(s))
+			if start < 0 || start >= end {
+				continue
+			}
+			byteOff := uint64(start) * elemBytes
+			chunkBytes := uint64(end-start) * elemBytes
+			copy(unsafe.Slice((*byte)(unsafe.Add(b.ptr, byteOff)), chunkBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[start])), chunkBytes))
+			uploaded += chunkBytes
+		}
+		return uploaded
+	}
+	var totalBytes uint64
+	for _, rg := range ranges {
+		start := int(rg.Start)
+		end := min(start+int(rg.Count), len(s))
+		if start < 0 || start >= end {
+			continue
+		}
+		totalBytes += (uint64(end-start)*elemBytes + 15) &^ 15
+	}
+	if totalBytes == 0 {
+		return 0
+	}
+	baseOff, ok := slot.ensureStageSpace(d, totalBytes)
+	if !ok {
+		return 0
+	}
+	slot.copyRegions = slot.copyRegions[:0]
+	off := baseOff
 	for _, rg := range ranges {
 		start := int(rg.Start)
 		end := min(start+int(rg.Count), len(s))
@@ -242,27 +291,14 @@ func uploadHostSliceRanges[T any](d *Device, cmd vkCommandBuffer, slot *frameSlo
 		}
 		byteOff := uint64(start) * elemBytes
 		chunkBytes := uint64(end-start) * elemBytes
-		if b.ptr != nil {
-			copy(unsafe.Slice((*byte)(unsafe.Add(b.ptr, byteOff)), chunkBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[start])), chunkBytes))
-			uploaded += chunkBytes
-			continue
-		}
-		off := (slot.stageOff + 15) &^ 15
-		if slot.stageBuf.buf == 0 || slot.stageBuf.capBytes < off+chunkBytes {
-			if slot.stageBuf.buf != 0 && off > 0 {
-				slot.retiredStage = append(slot.retiredStage, slot.stageBuf)
-				slot.stageBuf = vkBufferMem{}
-			}
-			slot.stageBuf.ensure(d, max(chunkBytes, defaultStagingBytes), vkBufferUsageTransferSrcBit, 0)
-			off = 0
-		}
-		if slot.stageBuf.ptr != nil {
-			copy(unsafe.Slice((*byte)(unsafe.Add(slot.stageBuf.ptr, off)), chunkBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[start])), chunkBytes))
-			slot.stageOff = off + chunkBytes
-			slot.copyRegion = vkBufferCopy{off, byteOff, chunkBytes}
-			vkCall5(d.dp.cmdCopyBuffer, cmd, uintptr(slot.stageBuf.buf), uintptr(b.buf), 1, uintptr(unsafe.Pointer(&slot.copyRegion)))
-			uploaded += chunkBytes
-		}
+		copy(unsafe.Slice((*byte)(unsafe.Add(slot.stageBuf.ptr, off)), chunkBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[start])), chunkBytes))
+		slot.copyRegions = append(slot.copyRegions, vkBufferCopy{off, byteOff, chunkBytes})
+		off = (off + chunkBytes + 15) &^ 15
+		uploaded += chunkBytes
+	}
+	slot.stageOff = off
+	if len(slot.copyRegions) > 0 {
+		vkCall5(d.dp.cmdCopyBuffer, cmd, uintptr(slot.stageBuf.buf), uintptr(b.buf), uintptr(len(slot.copyRegions)), uintptr(unsafe.Pointer(&slot.copyRegions[0])))
 	}
 	return uploaded
 }
@@ -284,28 +320,51 @@ func patchHostSlice[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *v
 		}
 		return uploaded
 	}
-	var uploaded uint64
+	slot.patchScratch = slot.patchScratch[:0]
 	for _, idx := range indices {
-		i := int(idx)
-		if i >= len(s) {
+		if int(idx) < len(s) {
+			slot.patchScratch = append(slot.patchScratch, idx)
+		}
+	}
+	if len(slot.patchScratch) == 0 {
+		return 0
+	}
+	if len(slot.patchScratch) > 1 {
+		slices.Sort(slot.patchScratch)
+	}
+	// Coalesce contiguous runs and reserve stageBuf space once so all runs copy in ONE vkCmdCopyBuffer.
+	totalBytes := uint64(len(slot.patchScratch)) * ((elemBytes + 15) &^ 15)
+	baseOff, ok := slot.ensureStageSpace(d, totalBytes)
+	if !ok {
+		return 0
+	}
+	slot.copyRegions = slot.copyRegions[:0]
+	off := baseOff
+	var uploaded uint64
+	emitRun := func(runStart, runEnd uint32) {
+		runBytes := uint64(runEnd-runStart) * elemBytes
+		copy(unsafe.Slice((*byte)(unsafe.Add(slot.stageBuf.ptr, off)), runBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[runStart])), runBytes))
+		slot.copyRegions = append(slot.copyRegions, vkBufferCopy{off, uint64(runStart) * elemBytes, runBytes})
+		off = (off + runBytes + 15) &^ 15
+		uploaded += runBytes
+	}
+	runStart := slot.patchScratch[0]
+	runEnd := runStart + 1
+	for _, idx := range slot.patchScratch[1:] {
+		if idx < runEnd {
 			continue
 		}
-		off := (slot.stageOff + 15) &^ 15
-		if slot.stageBuf.buf == 0 || slot.stageBuf.capBytes < off+elemBytes {
-			if slot.stageBuf.buf != 0 && off > 0 {
-				slot.retiredStage = append(slot.retiredStage, slot.stageBuf)
-				slot.stageBuf = vkBufferMem{}
-			}
-			slot.stageBuf.ensure(d, max(elemBytes*uint64(len(indices)), defaultStagingBytes), vkBufferUsageTransferSrcBit, 0)
-			off = 0
+		if idx == runEnd {
+			runEnd++
+			continue
 		}
-		if slot.stageBuf.ptr != nil {
-			*(*T)(unsafe.Add(slot.stageBuf.ptr, off)) = s[i]
-			slot.stageOff = off + elemBytes
-			slot.copyRegion = vkBufferCopy{off, uint64(i) * elemBytes, elemBytes}
-			vkCall5(d.dp.cmdCopyBuffer, cmd, uintptr(slot.stageBuf.buf), uintptr(b.buf), 1, uintptr(unsafe.Pointer(&slot.copyRegion)))
-			uploaded += elemBytes
-		}
+		emitRun(runStart, runEnd)
+		runStart, runEnd = idx, idx+1
+	}
+	emitRun(runStart, runEnd)
+	slot.stageOff = off
+	if len(slot.copyRegions) > 0 {
+		vkCall5(d.dp.cmdCopyBuffer, cmd, uintptr(slot.stageBuf.buf), uintptr(b.buf), uintptr(len(slot.copyRegions)), uintptr(unsafe.Pointer(&slot.copyRegions[0])))
 	}
 	return uploaded
 }

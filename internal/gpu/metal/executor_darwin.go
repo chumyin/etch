@@ -35,12 +35,16 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		r.curCmd, r.curDrawable, r.curSync = 0, 0, false
 	}
 	var targetTex, drawable id
+	inLive := !r.isOffscreen && r.inLiveResize()
 	if r.isOffscreen {
 		if targetTex = r.offscreenTex; targetTex == 0 {
 			return stats, gpu.ErrFrameSkipped
 		}
 	} else {
-		wantSync := r.layerChanged || r.needFullFrame
+		wantSync := r.layerChanged || r.needFullFrame || inLive
+		if inLive && !r.txMode {
+			r.fetcher.drain()
+		}
 		if r.metalLayer != 0 && r.txMode != wantSync {
 			msg1(r.metalLayer, selSetPresentsWithTransaction, uintptr(bool2Int(wantSync)))
 			r.txMode = wantSync
@@ -274,7 +278,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		r.slotRetireVals[r.curSlot] = rv
 		msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(rv))
 	}
-	r.curCmd, r.curDrawable, r.curSync = cmd, drawable, !r.isOffscreen && (r.layerChanged || r.needFullFrame)
+	r.curCmd, r.curDrawable, r.curSync = cmd, drawable, !r.isOffscreen && (r.layerChanged || r.needFullFrame || inLive)
 	r.offscreenRendered, r.needFullFrame = r.offscreenRendered || r.isOffscreen, false
 	stats.EncodeNS = time.Since(tStart).Nanoseconds()
 	r.lastCPUEncodeUS = float64(stats.EncodeNS) / 1000.0
