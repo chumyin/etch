@@ -3,6 +3,7 @@ package proto
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"testing"
@@ -98,10 +99,27 @@ func TestSHMRingRoundTrip(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "ring.shm")
 	srv, err := CreateSHM(path, 4096)
-	if err != nil {
+	if errors.Is(err, ErrUnsupported) {
 		t.Skipf("SHM unavailable on this platform: %v", err)
 	}
+	if err != nil {
+		t.Fatalf("CreateSHM: %v", err)
+	}
 	defer srv.Close()
+
+	if srv.SlotSize() != 4096 || srv.Path() != path {
+		t.Fatalf("CreateSHM metadata mismatch: slotSize=%d path=%q", srv.SlotSize(), srv.Path())
+	}
+	if srv.SlotBytes(-1) != nil || srv.SlotBytes(2) != nil {
+		t.Fatal("expected nil for out-of-range slot")
+	}
+
+	if _, err := OpenSHM("", 4096); !errors.Is(err, ErrBadPayload) {
+		t.Fatalf("OpenSHM empty path err = %v, want ErrBadPayload", err)
+	}
+	if _, err := OpenSHM(path, 0); !errors.Is(err, ErrBadPayload) {
+		t.Fatalf("OpenSHM zero slotSize err = %v, want ErrBadPayload", err)
+	}
 
 	cli, err := OpenSHM(path, 4096)
 	if err != nil {
@@ -109,11 +127,26 @@ func TestSHMRingRoundTrip(t *testing.T) {
 	}
 	defer cli.Close()
 
-	payload := []byte("etch-live-shm-frame")
-	copy(cli.SlotBytes(1), payload)
-	got := srv.SlotBytes(1)[:len(payload)]
-	if !bytes.Equal(got, payload) {
-		t.Fatalf("SHM mismatch: got=%q want=%q", got, payload)
+	payload1 := []byte("etch-live-shm-frame")
+	copy(cli.SlotBytes(1), payload1)
+	got1 := srv.SlotBytes(1)[:len(payload1)]
+	if !bytes.Equal(got1, payload1) {
+		t.Fatalf("SHM slot 1 mismatch: got=%q want=%q", got1, payload1)
+	}
+
+	payload0 := []byte("etch-live-shm-slot0")
+	copy(srv.SlotBytes(0), payload0)
+	got0 := cli.SlotBytes(0)[:len(payload0)]
+	if !bytes.Equal(got0, payload0) {
+		t.Fatalf("SHM slot 0 mismatch: got=%q want=%q", got0, payload0)
+	}
+
+	srv.Close()
+	srv.Close()
+	cli.Close()
+	cli.Close()
+	if _, err := OpenSHM(path, 4096); err == nil {
+		t.Fatal("expected OpenSHM after closing both ends to fail")
 	}
 }
 

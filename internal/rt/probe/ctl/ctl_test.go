@@ -185,6 +185,42 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 	}
 }
 
+func runControlServerConcurrentRace(t *testing.T, rec *probe.Recorder, dialTarget string, dialErrLabel string, clients int) {
+	t.Helper()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 80 {
+			rec.Record(probe.FrameRecord{
+				Timestamp: time.Duration(i*16) * time.Millisecond,
+				Total:     200 * time.Microsecond,
+			})
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	for range clients {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cl, err := Dial(dialTarget)
+			if err != nil {
+				t.Errorf("Dial %s failed: %v", dialErrLabel, err)
+				return
+			}
+			defer cl.Close()
+			for range 10 {
+				if resp, err := cl.Command("summary"); err != nil || !resp.OK {
+					t.Errorf("concurrent summary failed: err=%v resp=%+v", err, resp)
+				}
+			}
+			_, _ = cl.Command("quit")
+		}()
+	}
+	wg.Wait()
+}
+
 func TestControlServerUnixSocketAndConcurrentRace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix domain socket path test uses POSIX socket path")
@@ -203,31 +239,18 @@ func TestControlServerUnixSocketAndConcurrentRace(t *testing.T) {
 	}
 	defer srv.Close()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := range 80 {
-			rec.Record(probe.FrameRecord{
-				Timestamp: time.Duration(i*16) * time.Millisecond,
-				Total:     200 * time.Microsecond,
-			})
-			time.Sleep(time.Millisecond)
-		}
-	}()
+	runControlServerConcurrentRace(t, rec, sockPath, "unix", 1)
+}
 
-	cl, err := Dial(sockPath)
+func TestControlServerTCPConcurrentRace(t *testing.T) {
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	srv, err := Listen("127.0.0.1:0", rec, Hooks{})
 	if err != nil {
-		t.Fatalf("Dial unix failed: %v", err)
+		t.Fatalf("Listen tcp failed: %v", err)
 	}
-	for range 10 {
-		if resp, err := cl.Command("summary"); err != nil || !resp.OK {
-			t.Errorf("concurrent summary failed: err=%v resp=%+v", err, resp)
-		}
-	}
-	_, _ = cl.Command("quit")
-	_ = cl.Close()
-	wg.Wait()
+	defer srv.Close()
+
+	runControlServerConcurrentRace(t, rec, srv.Addr(), "tcp", 4)
 }
 
 func TestControlRegistryPingCommandsAndEnvSingleton(t *testing.T) {

@@ -496,6 +496,7 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
+	detachChild := attachChildProcess(cmd)
 	cp := &childProc{
 		cmd:    cmd,
 		pid:    cmd.Process.Pid,
@@ -503,6 +504,7 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 	}
 	go func() {
 		werr := cmd.Wait()
+		detachChild()
 		cp.doneCh <- werr
 		if werr != nil && s.cfg.OnChildCrash != nil {
 			s.mu.Lock()

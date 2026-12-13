@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -90,5 +91,37 @@ func TestSessionRegistryLifecycleAndCrossCWDDiscovery(t *testing.T) {
 	}
 	if got, rerr := ResolveSessionAddr(otherDir); rerr != nil || got != "127.0.0.1:50002" {
 		t.Fatalf("expected remaining single session from otherDir, got %q, %v", got, rerr)
+	}
+}
+
+func TestProcessAliveHelper(t *testing.T) {
+	if os.Getenv("ETCH_CTL_TEST_HELPER") != "1" {
+		return
+	}
+	os.Exit(0)
+}
+
+func TestProcessAlive(t *testing.T) {
+	if !processAlive(os.Getpid()) {
+		t.Fatalf("expected current process %d to be alive", os.Getpid())
+	}
+	if processAlive(0) {
+		t.Fatal("expected pid 0 not to be alive")
+	}
+	if processAlive(-1) {
+		t.Fatal("expected negative pid not to be alive")
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestProcessAliveHelper$")
+	cmd.Env = append(os.Environ(), "ETCH_CTL_TEST_HELPER=1")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("helper child failed: %v", err)
+	}
+	if processAlive(cmd.Process.Pid) {
+		t.Fatalf("expected exited child pid %d not to be alive", cmd.Process.Pid)
 	}
 }

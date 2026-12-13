@@ -15,11 +15,18 @@ func configureChildCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+func attachChildProcess(_ *exec.Cmd) func() {
+	return func() {}
+}
+
 func terminateProcess(cmd *exec.Cmd, waitExit func(time.Duration) bool, grace time.Duration) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
 	pid := cmd.Process.Pid
+	if pid <= 0 {
+		return
+	}
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
 	if waitExit(grace) {
 		return
