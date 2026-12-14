@@ -1,0 +1,95 @@
+# Etch 1.0
+
+> Native cross-platform desktop UI framework and GPU runtime written in pure Go (`CGO_ENABLED=0` across macOS, Windows, and Linux Wayland). Renders directly on Metal, Direct3D 12, Vulkan 1.3, and a deterministic Software backend — with retained UI scopes, 120+ Hz GPU motion, headless `kit/*` widgets, pure-Go AOT `*.etch.wgsl` custom shaders, and headless `ui/uitest` testing.
+
+## Read First (Minimum Token Path)
+
+Load these two files first (~7.1k tokens total) before reading any task-specific guide or API reference:
+
+- [AI Agent Guide](docs/agent-guide.md): (230 lines, ~3.8k tok) Read first on every task — canonical import map, anti-hallucination lookup table, consolidated hard invariants & silent-bug traps, thread-safety quick check, and autonomous build/`ui/uitest`/`etch ctl` verification playbook.
+- [Package Map & Import Rules](docs/reference/packages.md): (145 lines, ~3.3k tok) Read when choosing packages or checking `TestSemanticTierImportDAG` import boundaries (`internal/*` is forbidden).
+
+## Task → Exact File(s) Router
+
+| Task | Load These File(s) Only |
+| :--- | :--- |
+| New app, counter, or project layout | `docs/getting-started/quickstart.md`, `docs/getting-started/installation.md` |
+| Fix scroll, 0px box, stale UI, or `DevWarning` | `docs/getting-started/troubleshooting.md` |
+| Reactive state, scopes, `ui.Task`, timers, `ui.Ref` | `docs/core/views-scopes-and-state.md`, `docs/core/app-and-windows.md` |
+| Flex/Grid layout, `ui.For`, `ui.Viewport`, sticky | `docs/core/layout.md`, `docs/motion-and-kit/scroll-and-pan.md` |
+| Light/Dark theme switching, tokens, glass, chrome | `docs/core/styling-and-chrome.md` |
+| Forms, buttons, sliders, text/number inputs | `docs/motion-and-kit/kit-controls-and-edit.md`, `docs/reference/kit-api.md` |
+| Lists, tables, trees, tabs, multi-view routing | `docs/motion-and-kit/kit-collections-and-nav.md`, `docs/reference/kit-api.md` |
+| Dialogs, popovers, tooltips, menus, flyouts, toasts | `docs/motion-and-kit/kit-overlays-and-focus.md`, `docs/core/flyouts-and-portals.md` |
+| Springs, tweens, hover leases, enter/exit, FLIP | `docs/motion-and-kit/motion.md`, `docs/motion-and-kit/presence-and-flip.md` |
+| `//go:embed` images, SVG, 2D Canvas, or custom WGSL shader | `docs/graphics-and-shaders/canvas-images-and-svg.md`, `docs/graphics-and-shaders/shaders-wgsl-aot.md` |
+| Native menus, file dialogs, clipboard, tray, i18n, OS escape hatches | `docs/platform-and-system/README.md` + specific `docs/platform-and-system/*.md` |
+| Headless `ui/uitest`, live `etch ctl` probing, or CI/CD packaging | `docs/tooling-and-testing/testing-with-uitest.md`, `docs/tooling-and-testing/ctl-automation-and-probing.md`, `docs/tooling-and-testing/cli-reference.md` |
+| Exact exported Go signatures | `docs/reference/etch-and-ui-api.md`, `docs/reference/motion-and-testing-api.md`, `docs/reference/kit-api.md`, `docs/reference/gfx-sys-native-api.md` |
+
+## Documentation Hub
+
+- [Documentation Hub](docs/README.md): (165 lines, ~6.1k tok) Read when you need the human-facing reading paths or the full feature-to-docs quick finder.
+
+## Getting Started
+
+- [Getting Started Hub](docs/getting-started/README.md): (39 lines, ~1.3k tok) Read when orienting a newcomer to the Getting Started track.
+- [Installation & Environment Setup](docs/getting-started/installation.md): (214 lines, ~2.8k tok) Read when configuring Go 1.27.3+, `CGO_ENABLED=0`, Linux Wayland requirements, `etch` CLI install, or cross-compilation.
+- [Quickstart](docs/getting-started/quickstart.md): (325 lines, ~3.0k tok) Read when scaffolding a minimal 25-line Etch app or upgrading it with dark mode, `control.Button`, `sys/menu`, and `etch dev`.
+- [Tutorial: Multi-Pane Notes App](docs/getting-started/tutorial-notes-app.md): (1077 lines, ~9.0k tok) Read a targeted slice via its top Step-to-Topic index when you want an end-to-end worked example (model, multi-pane UI, menus, `uitest`, bundling, optional `i18n`/WGSL).
+- [Troubleshooting & FAQ](docs/getting-started/troubleshooting.md): (140 lines, ~3.2k tok) Read when diagnosing non-scrolling containers, 0px/overflowing boxes, stale scopes, state resets, blank windows, or any of the 6 runtime `DevWarning` codes.
+- [Architecture Overview](docs/getting-started/architecture.md): (243 lines, ~5.3k tok) Read when you need the L3→L2→L1→L0→OS frame pipeline, arena layout, `ChannelBank`, RDG compiler, or zero-CGO `c0` bindings.
+
+## Core App & UI
+
+- [Core App & UI Hub](docs/core/README.md): (56 lines, ~1.5k tok) Read when choosing between `etch` and `ui` core guides.
+- [Application Lifecycle and Windows](docs/core/app-and-windows.md): (443 lines, ~8.3k tok) Read when configuring `etch.App`, `etch.WindowOptions`, `WindowState`, screens, main-thread dispatch (`view.Post` vs `win.Update`), teardown, or panic boundaries.
+- [Flyouts and Portals](docs/core/flyouts-and-portals.md): (354 lines, ~5.9k tok) Read when building OS-backed flyout windows (`etch.NewFlyout`/`c.OpenFlyout`), in-window `ui.Portal` layers, anchoring, or modal focus traps.
+- [Views, Scopes, and State](docs/core/views-scopes-and-state.md): (509 lines, ~8.4k tok) Read when designing `ui.Scope`/`ui.Boundary` isolation, `ui.State[T]`, `ui.Use` cleanup, `ui.For`, `ui.Provide`/`Read`, `ui.Ref`, `ui.Task`, timers, or checking the thread-safety matrix.
+- [Layout](docs/core/layout.md): (427 lines, ~6.7k tok) Read when using `Auto`/`Hug`/`Fill`/`Flex`/`Pct`, `Row`/`Col`/`Wrap`/`Grid`/`ZStack`, `RelayoutBoundary`, `ui.Custom`, `ui.Responsive`, or choosing `ui.Viewport` vs `ui.For`.
+- [Styling and Chrome](docs/core/styling-and-chrome.md): (406 lines, ~5.8k tok) Read when styling colors (sRGB/P3/Oklch), gradients, squircles, borders, shadows, blur/materials, or implementing Light/Dark theme switching with custom design tokens.
+- [Input, Focus, IME, DnD & Accessibility](docs/core/input-focus-and-dnd.md): (369 lines, ~5.5k tok) Read when handling pointer/keyboard input, shortcuts, focus scopes, IME `TextInputClient` UTF-16 rules, drag-and-drop, or `ui.Access`.
+- [Text and Rich Text](docs/core/text-and-rich-text.md): (257 lines, ~4.0k tok) Read when rendering `ui.Text`, `ui.TextState`, `ui.RichText`, selectable text (`Handle.Selectable`), or custom `gfx/text` shaping.
+
+## Motion & L3 Headless Kit
+
+- [Motion & L3 Kit Hub](docs/motion-and-kit/README.md): (63 lines, ~1.5k tok) Read when picking the right animation primitive or `kit/*` package.
+- [Motion & L1 ChannelBank](docs/motion-and-kit/motion.md): (422 lines, ~6.4k tok) Read when driving springs, tweens, `ui.Float` expressions, `Handle.Interactive` hover/press leases, `ReduceMotion`, or debugging motion limits.
+- [Presence & Layout Transitions (FLIP)](docs/motion-and-kit/presence-and-flip.md): (190 lines, ~3.0k tok) Read when animating mount/unmount with `ui.Presence` or layout reorders with `Handle.LayoutTransition`.
+- [Scroll, Pan, Sticky & Panes](docs/motion-and-kit/scroll-and-pan.md): (405 lines, ~5.8k tok) Read when building `.Scroll()` containers, `Handle.Sticky` headers, `Handle.OnPan`, `pane.ScrollArea`, or `pane.SplitPane`.
+- [L3 Kit Overview](docs/motion-and-kit/kit-overview.md): (138 lines, ~2.7k tok) Read when adopting `kit/*` headless conventions (`*Parts` builders, `ItemKey`, `ui.Boundary`, WAI-ARIA).
+- [Controls & Text Editing (`kit/control`, `kit/edit`)](docs/motion-and-kit/kit-controls-and-edit.md): (626 lines, ~7.9k tok) Read when building buttons, toggles, sliders, color pickers, validated forms, `TextInput`, `TextArea`, or `NumberInput`.
+- [Collections & Navigation (`kit/collection`, `kit/nav`)](docs/motion-and-kit/kit-collections-and-nav.md): (710 lines, ~7.6k tok) Read when building `Listbox`, `Select`, `Combobox`, `Table`, `TreeView`, `Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`, or multi-view sidebar routing.
+- [Overlays & Focus (`kit/overlay`, `kit/focus`)](docs/motion-and-kit/kit-overlays-and-focus.md): (501 lines, ~7.1k tok) Read when building `Dialog`, `AlertDialog`, `Sheet`, `Popover`, `Tooltip`, `Menu`/`ContextMenu`/`MenuBar`, `Toaster`, or roving focus/selection models.
+
+## Graphics, Shaders & GPU IO
+
+- [Graphics, Shaders & GPU IO Hub](docs/graphics-and-shaders/README.md): (76 lines, ~1.6k tok) Read when choosing between `ui.Canvas`, images, SVG, WGSL shaders, and external textures.
+- [Canvas, Images & SVG](docs/graphics-and-shaders/canvas-images-and-svg.md): (478 lines, ~6.3k tok) Read when drawing on retained `ui.Canvas`, loading `//go:embed` PNG/JPEG assets (`ui.AsyncImage` / `UploadImage`), or rendering `gfx/svg`.
+- [Custom Shaders & AOT WGSL](docs/graphics-and-shaders/shaders-wgsl-aot.md): (534 lines, ~7.0k tok) Read when authoring `*.etch.wgsl` fragment shaders, typed `Params`, `gpu.ShaderAsset`, `WithSoftware`, or debugging silent GPU pipeline failures.
+- [External Textures & GPU IO](docs/graphics-and-shaders/external-textures-gpu-io.md): (273 lines, ~4.0k tok) Read when compositing zero-copy external textures (`RegisterTexture`/`UpdateTexture`), NV12/I420 video frames, or native GPU handles/fences.
+- [GPU Backends & Performance](docs/graphics-and-shaders/backends-and-performance.md): (311 lines, ~7.4k tok) Read when profiling 60/120/240 Hz frame budgets, tuning TBDR/IMR passes, handling `ErrDeviceLost` fallback, or checking atlas/memory residency limits.
+
+## Platform, System Services & Localization
+
+- [Platform, System & Localization Hub](docs/platform-and-system/README.md): (50 lines, ~2.1k tok) Read when checking the consolidated macOS/Windows/Linux Wayland/Software OS parity matrix or pre-`App.Run` safe calls.
+- [Menus, Dialogs & Clipboard](docs/platform-and-system/menus-dialogs-and-clipboard.md): (530 lines, ~7.1k tok) Read when implementing native `sys/menu` vs `kit/overlay` menus, `sys/dialog` pickers/alerts, `sys/clipboard`, or `sys/transfer` DnD data.
+- [Shell & Desktop Integration](docs/platform-and-system/shell-and-desktop.md): (462 lines, ~5.4k tok) Read when adding system tray, notifications, deep links, single-instance lock, keychain, global hotkeys, `sys/paths`, `sys/theme`, or `sys/spelling`.
+- [Internationalization & Localization](docs/platform-and-system/i18n-and-localization.md): (330 lines, ~4.7k tok) Read when compiling `locales/*.json` with `etch i18n`, formatting plurals/dates/numbers, or testing pseudo-l10n and live RTL.
+- [Native Platform Escape Hatches](docs/platform-and-system/native-platform.md): (316 lines, ~4.7k tok) Read when calling `native/macos` (Liquid Glass/Vibrancy/Dock/Metal), `native/windows` (Mica/Acrylic/JumpList), or `native/linux` (Vulkan/DMA-BUF).
+
+## Tooling, DevTools & Testing
+
+- [Tooling, DevTools & Testing Hub](docs/tooling-and-testing/README.md): (66 lines, ~1.4k tok) Read when selecting dev/probe/test/packaging workflows or the Agent/CI quick recipe.
+- [CLI Reference (`etch`)](docs/tooling-and-testing/cli-reference.md): (606 lines, ~8.1k tok) Read when looking up any of the 12 `etch` commands, `etch.json`, `ETCH_*` env vars, the shipping checklist, or the CI/CD runner matrix.
+- [Live Mode & DevTools Workbench](docs/tooling-and-testing/live-mode-and-devtools.md): (287 lines, ~5.7k tok) Read when choosing `etch dev` vs `etch dev --live`, using `StateVault`, DevTools Workbench (`F12`), or checking `DevWarning` codes.
+- [Automation & Probing (`etch ctl`)](docs/tooling-and-testing/ctl-automation-and-probing.md): (364 lines, ~6.3k tok) Read when scripting live inspection (`tree`, `pixel`, `audit layout`/`idle`, `warnings`, `screenshot`, `chain`) or enabling `ETCH_PROBE_ADDR`.
+- [Testing with `ui/uitest`](docs/tooling-and-testing/testing-with-uitest.md): (420 lines, ~4.9k tok) Read when writing headless `go test` suites with `TestView`, virtual clocks, accessibility queries, `MockFlyoutHost`, parity audits, and golden images.
+
+## API Reference (Exact Go Signatures)
+
+- [API Reference Hub & Conventions](docs/reference/README.md): (117 lines, ~2.9k tok) Read when verifying ownership/lifetimes, threading contracts, panic/teardown guarantees, zero-value defaults, and 1.0 API stability.
+- [Core & UI API Reference (`etch`, `ui`)](docs/reference/etch-and-ui-api.md): (671 lines, ~10.5k tok) Read when looking up exact Go signatures for `etch` and `ui` (use its top Section & Symbol Quick Index).
+- [Motion & UITest API Reference (`motion`, `ui/uitest`)](docs/reference/motion-and-testing-api.md): (548 lines, ~4.4k tok) Read when looking up exact Go signatures for `motion` specs/steppers and `uitest` `TestView`/`Node`/`AccessNode`/`Event`/`Harness`.
+- [L3 Kit API Reference (`kit/*`)](docs/reference/kit-api.md): (658 lines, ~10.2k tok) Read when looking up exact Go signatures across all 7 `kit/*` packages.
+- [Graphics, System, Native & i18n API Reference](docs/reference/gfx-sys-native-api.md): (633 lines, ~9.6k tok) Read when looking up exact Go signatures for `gfx/*`, `sys/*`, `native/*`, and `i18n`.
