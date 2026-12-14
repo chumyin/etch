@@ -89,6 +89,14 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 			})
 		}
 
+		// Temporary animated hints for external `etch ctl` commands (reticles, frames, viewfinder, HUD toasts).
+		if len(snap.ctlHints) > 0 && snap.mode != OverlayError {
+			appVP := inWindowAppViewport(snap)
+			ui.Key(c, "ctl-overlay-hints", func() {
+				renderCtlOverlayHints(c, snap.ctlHints, appVP, snap.scrubActive)
+			})
+		}
+
 		// On-canvas Frozen Scrub banner so user can always exit scrub mode cleanly.
 		if snap.scrubActive && snap.mode != OverlayError {
 			ui.Key(c, "scrub-canvas-banner", func() {

@@ -754,6 +754,7 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		return stats, renderNS, presentNS, bufAge, h.renderer.BufferAge(), presErr
 	}
 	nextBufAge = h.renderer.BufferAge()
+	h.syncOverlayAnimTimerOnMain()
 	return stats, renderNS, presentNS, bufAge, nextBufAge, nil
 }
 

@@ -157,6 +157,7 @@ type Store struct {
 	OnMountRequest      func(cfg ctl.MountConfig)
 	OnScrubChange       func(captureID uint64, maxItem, maxSpan int)
 	OnCopyText          func(text string)
+	OnFlashCtlHint      func(ev CtlActivityEvent)
 
 	Capabilities ctl.Capabilities
 	Nodes        []ui.DevNodeInfo
@@ -187,9 +188,11 @@ type Store struct {
 	Tasks         ctl.TasksResult
 	Warnings      ctl.DevWarningsResult
 	Tokens        TokenSnapshot
-	PinnedFlexIDs map[uint64]struct{}
-	LastError     string
-	LastSync      time.Time
+	PinnedFlexIDs  map[uint64]struct{}
+	CtlHistory     []CtlActivityEvent
+	ctlActivitySeq uint64
+	LastError      string
+	LastSync       time.Time
 }
 
 func NewStore(client ctl.DevClient) *Store {

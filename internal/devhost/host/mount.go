@@ -164,6 +164,11 @@ func newMountManager(h *Host) *mountManager {
 			h.copyToClipboard(txt)
 		}
 	}
+	st.OnFlashCtlHint = func(ev devtools.CtlActivityEvent) {
+		if h != nil && h.overlay != nil {
+			h.overlay.PushCtlHint(ev)
+		}
+	}
 	return m
 }
 
@@ -376,6 +381,35 @@ func (m *mountManager) runWorker() {
 			}
 		}
 	}
+}
+
+// NotifyCtlActivity wakes the DevTools UI on the OS main thread after an
+// external `etch ctl` command is recorded so the Ctl tab animates the new
+// message immediately even while the app itself is idle.
+func (m *mountManager) NotifyCtlActivity() {
+	if m == nil || m.h == nil || m.closedAtomic.Load() {
+		return
+	}
+	m.h.postMain(func() {
+		if m.closedAtomic.Load() {
+			return
+		}
+		if m.st != nil {
+			m.st.Bump()
+		}
+		if m.IsOpen() {
+			if m.devView != nil {
+				uibridge.RebuildFrame(m.devView)
+				if m.devWin != nil {
+					if surf := m.devWin.Surface(); surf != nil {
+						surf.RequestFrame(driver.FrameImmediate)
+					}
+				}
+			} else if m.h != nil {
+				m.h.scheduleOverlayComposite()
+			}
+		}
+	})
 }
 
 func (m *mountManager) postPokeAfterRefresh() {

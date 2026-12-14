@@ -85,6 +85,7 @@ func renderControlsTabImpl(c *ui.Ctx, st *Store) {
 			auditParity := st.AuditParity
 			warnings := st.Warnings
 			inputs := st.Inputs.Events
+			ctlHistory := append([]CtlActivityEvent(nil), st.CtlHistory...)
 			st.mu.RUnlock()
 
 			wide := w >= 480
@@ -107,6 +108,7 @@ func renderControlsTabImpl(c *ui.Ctx, st *Store) {
 						navMem.bodyY = float32(b.Y)
 					}).
 					Body(func() {
+						renderCtlActivitySection(c, st, ctlHistory)
 						renderEnvSimSection(c, st, env, wide)
 						renderMotionClockSection(c, st, mot, auditIdle, wide)
 						renderOverlayMaskSection(c, st, overlayMode, showAudit, callsites, pinCount, wide)

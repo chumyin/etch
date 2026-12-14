@@ -3,7 +3,9 @@ package devtools
 import (
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/internal/uibridge"
@@ -58,4 +60,78 @@ func TestControlsAndVaultTabsRenderCleanly(t *testing.T) {
 			t.Fatalf("missing command %q in %v", want, cli.cmds)
 		}
 	}
+}
+
+func TestControlsTabCtlActivityAnimatedHistoryAndFlash(t *testing.T) {
+	cli := &mockDevClient{
+		caps: ctl.Capabilities{LiveHost: true},
+		resp: map[string]any{},
+	}
+	st := NewStore(cli)
+
+	var flashed []CtlActivityEvent
+	st.OnFlashCtlHint = func(ev CtlActivityEvent) {
+		flashed = append(flashed, ev)
+	}
+
+	sr, err := rt.NewOffscreenRenderer("software", 640, 640, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	view := uibridge.NewHeadlessView(sr, 640, 640, 1, func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, ui.ViewOptions{}).(*ui.View)
+	defer view.Detach()
+
+	st.ActiveTab.Set(TabControls)
+	renderTestViewPass(t, view, "ctl-empty")
+
+	// Record live ctl commands and verify animated rows render cleanly and settle.
+	ev1 := st.RecordCtlActivity(CtlActivityEvent{
+		Timestamp: time.Now(),
+		Command:   ctl.CmdScreenshot,
+		RawLine:   "screenshot --out /tmp/a.png",
+		Summary:   "1280×800 (d3d12)",
+		Category:  CtlCatCapture,
+		OK:        true,
+		Duration:  3 * time.Millisecond,
+		HintKind:  CtlHintViewport,
+	})
+	ev2 := st.RecordCtlActivity(CtlActivityEvent{
+		Timestamp:  time.Now(),
+		Command:    ctl.CmdInput,
+		Subcommand: "click",
+		RawLine:    "input click 140 220",
+		Summary:    "(140, 220) · #12",
+		Category:   CtlCatInput,
+		OK:         true,
+		Duration:   650 * time.Microsecond,
+		HintKind:   CtlHintPoint,
+		HasPoint:   true,
+		X:          140,
+		Y:          220,
+		HasRect:    true,
+		Rect:       geom.RectF{X: 120, Y: 204, W: 80, H: 32},
+		NodeID:     12,
+	})
+	st.Bump()
+	renderTestViewPass(t, view, "ctl-populated")
+
+	hist, _ := st.CtlActivitySnapshot()
+	if len(hist) != 2 || hist[0].Seq != ev2.Seq || hist[1].Seq != ev1.Seq {
+		t.Fatalf("unexpected ctl history: %+v", hist)
+	}
+
+	st.FlashCtlHint(ev2)
+	if len(flashed) != 1 || flashed[0].Seq != ev2.Seq {
+		t.Fatalf("expected OnFlashCtlHint invoked for ev2, got %+v", flashed)
+	}
+
+	st.ClearCtlHistory()
+	if got := st.CtlActivityCount(); got != 0 {
+		t.Fatalf("expected 0 history items after clear, got %d", got)
+	}
+	renderTestViewPass(t, view, "ctl-cleared")
 }

@@ -147,6 +147,7 @@ type Host struct {
 	winMenus map[uint32]*driver.Menu
 	ovBoundsCursor        int
 	overlayRenderQ        atomic.Bool
+	overlayAnimTimer      *time.Timer
 	mount                 *mountManager
 	picker                *HostPicker
 
@@ -900,6 +901,7 @@ func (h *Host) teardownOnMain() {
 	if h == nil {
 		return
 	}
+	h.stopOverlayAnimTimerOnMain()
 	if h.mount != nil {
 		h.mount.destroyOnMain()
 	}
@@ -1047,12 +1049,34 @@ func (h *Host) cloneResourcesOnMain() gpu.Resources {
 	return out
 }
 
+func (h *Host) syncOverlayAnimTimerOnMain() {
+	if h == nil || h.closedOrQuitting() || h.overlay == nil || !h.hasAppFrame.Load() || h.primaryWindowOnMain() == nil {
+		h.stopOverlayAnimTimerOnMain()
+		return
+	}
+	if h.overlay.NeedsAnimation(h.nowFn()) {
+		if h.overlayAnimTimer == nil {
+			h.overlayAnimTimer = time.AfterFunc(16*time.Millisecond, h.scheduleOverlayComposite)
+		}
+		return
+	}
+	h.stopOverlayAnimTimerOnMain()
+}
+
+func (h *Host) stopOverlayAnimTimerOnMain() {
+	if h != nil && h.overlayAnimTimer != nil {
+		h.overlayAnimTimer.Stop()
+		h.overlayAnimTimer = nil
+	}
+}
+
 func (h *Host) scheduleOverlayComposite() {
 	if h == nil || !h.hasAppFrame.Load() || h.closedOrQuitting() || !h.overlayRenderQ.CompareAndSwap(false, true) {
 		return
 	}
 	h.postMain(func() {
 		h.overlayRenderQ.Store(false)
+		h.stopOverlayAnimTimerOnMain()
 		if (!h.hasPkt && !h.standbyCreated) || h.primaryWindowOnMain() == nil {
 			return
 		}

@@ -89,9 +89,10 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string, rec *probe.Recorder) (*
 		hooks = h.ctlHooks()
 	}
 	srv, err := ctl.ListenWithOptions(ctlAddr, rec, ctl.ServerOptions{
-		Hooks:          hooks,
-		Capabilities:   b.capabilities,
-		OnRulesChanged: b.onRulesChanged,
+		Hooks:             hooks,
+		Capabilities:      b.capabilities,
+		OnRulesChanged:    b.onRulesChanged,
+		OnExternalCommand: b.onExternalCommand,
 		Commands: map[string]ctl.RawCommandHandler{
 			ctl.CmdPixel:      b.handlePixel,
 			ctl.CmdXray:       b.handleXray,

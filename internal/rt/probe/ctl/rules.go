@@ -667,7 +667,7 @@ func (e *ruleEngine) executeJob(job ruleJob) {
 	chainRes, err := e.s.runChain(ChainSpec{
 		Steps:     job.actions,
 		StopOnErr: job.stopErr,
-	}, &trigCtx, 1)
+	}, &trigCtx, 1, true)
 	if err != nil {
 		chainRes = ChainResult{OK: false, Error: err.Error()}
 	}

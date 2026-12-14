@@ -400,6 +400,7 @@ func renderWorkbenchHeader(
 				caps = st.Capabilities
 				auditLayout = st.AuditLayout
 				warnCount := len(st.Warnings.Warnings)
+				ctlCount := len(st.CtlHistory)
 				env = st.Env
 				st.mu.RUnlock()
 
@@ -470,8 +471,12 @@ func renderWorkbenchHeader(
 												hasIco = false
 											}
 											badge := ""
-											if tab == TabControls && issueCount > 0 && !compact {
-												badge = fmt.Sprintf("%d", issueCount)
+											if tab == TabControls && !compact {
+												if issueCount > 0 {
+													badge = fmt.Sprintf("%d", issueCount)
+												} else if ctlCount > 0 {
+													badge = fmt.Sprintf("%d", ctlCount)
+												}
 											}
 											ui.Key(c, "tab-body", func() {
 												StyleUnderlineTabHandle(c, h, lbl, ico, hasIco, ts.Selected, ColIce, badge, compact)

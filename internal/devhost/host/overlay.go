@@ -29,10 +29,45 @@ const (
 )
 
 const (
-	syncedDisplayTTL = 1200 * time.Millisecond
-	diffDisplayTTL   = 1800 * time.Millisecond
-	copiedBadgeTTL   = 1500 * time.Millisecond
+	syncedDisplayTTL   = 1200 * time.Millisecond
+	diffDisplayTTL     = 1800 * time.Millisecond
+	copiedBadgeTTL     = 1500 * time.Millisecond
+	ctlHintDefaultTTL  = 1850 * time.Millisecond
+	ctlHintViewportTTL = 1550 * time.Millisecond
+	ctlHintEnterDur    = 220 * time.Millisecond
+	ctlHintFadeDur     = 420 * time.Millisecond
+	ctlHintRippleDur   = 680 * time.Millisecond
+	ctlHintFlashDur    = 260 * time.Millisecond
+	maxActiveCtlHints  = 6
 )
+
+type overlayCtlHintEntry struct {
+	ev      devtools.CtlActivityEvent
+	started time.Time
+	ttl     time.Duration
+}
+
+type overlayCtlHintSnap struct {
+	ev     devtools.CtlActivityEvent
+	enter  float32
+	fade   float32
+	ripple float32
+	flash  float32
+}
+
+func (a overlayCtlHintSnap) equal(b overlayCtlHintSnap) bool {
+	return a.ev.Seq == b.ev.Seq &&
+		a.ev.HintKind == b.ev.HintKind &&
+		a.ev.Category == b.ev.Category &&
+		a.ev.OK == b.ev.OK &&
+		a.ev.Summary == b.ev.Summary &&
+		a.ev.Command == b.ev.Command &&
+		a.ev.Subcommand == b.ev.Subcommand &&
+		a.enter == b.enter &&
+		a.fade == b.fade &&
+		a.ripple == b.ripple &&
+		a.flash == b.flash
+}
 
 type overlayRenderSnap struct {
 	mode           OverlayMode
@@ -45,6 +80,7 @@ type overlayRenderSnap struct {
 	diffEnabled    bool
 	diffAlpha      float32
 	diffBoxes      []DiffBox
+	ctlHints       []overlayCtlHintSnap
 	alwaysShowPill bool
 	pickerActive   bool
 	devToolsOpen   bool
@@ -71,11 +107,16 @@ func (a overlayRenderSnap) equal(b overlayRenderSnap) bool {
 		a.overrideActive != b.overrideActive || a.scrubActive != b.scrubActive ||
 		a.warnCount != b.warnCount || a.jankCount != b.jankCount ||
 		a.vpW != b.vpW || a.vpH != b.vpH || a.inspectorRev != b.inspectorRev ||
-		len(a.diffBoxes) != len(b.diffBoxes) {
+		len(a.diffBoxes) != len(b.diffBoxes) || len(a.ctlHints) != len(b.ctlHints) {
 		return false
 	}
 	for i := range a.diffBoxes {
 		if a.diffBoxes[i] != b.diffBoxes[i] {
+			return false
+		}
+	}
+	for i := range a.ctlHints {
+		if !a.ctlHints[i].equal(b.ctlHints[i]) {
 			return false
 		}
 	}
@@ -100,6 +141,7 @@ type Overlay struct {
 	diffEnabled    bool
 	diffBoxes      []DiffBox
 	diffStarted    time.Time
+	ctlHints       []overlayCtlHintEntry
 	alwaysShowPill bool
 
 	store          *devtools.Store
@@ -339,6 +381,84 @@ func (o *Overlay) SetDiffBoxes(boxes []DiffBox) {
 	o.notifyDirty()
 }
 
+// PushCtlHint enqueues a temporary animated spatial/HUD hint showing where an
+// external `etch ctl` command looked or acted on the live canvas.
+func (o *Overlay) PushCtlHint(ev devtools.CtlActivityEvent) {
+	if o == nil {
+		return
+	}
+	now := o.nowFn()
+	ttl := ctlHintDefaultTTL
+	if ev.HintKind == devtools.CtlHintViewport {
+		ttl = ctlHintViewportTTL
+	}
+	o.mu.Lock()
+	o.pruneCtlHintsLocked(now)
+	// Replace any existing hint with the same Seq (e.g. re-flashed from Ctl history)
+	// so its enter/ripple/fade animation replays cleanly from t=0.
+	if ev.Seq != 0 {
+		for i := range o.ctlHints {
+			if o.ctlHints[i].ev.Seq == ev.Seq {
+				o.ctlHints = append(o.ctlHints[:i], o.ctlHints[i+1:]...)
+				break
+			}
+		}
+	}
+	o.ctlHints = append(o.ctlHints, overlayCtlHintEntry{
+		ev:      ev,
+		started: now,
+		ttl:     ttl,
+	})
+	if len(o.ctlHints) > maxActiveCtlHints {
+		o.ctlHints = append([]overlayCtlHintEntry(nil), o.ctlHints[len(o.ctlHints)-maxActiveCtlHints:]...)
+	}
+	o.mu.Unlock()
+	o.notifyDirty()
+}
+
+func (o *Overlay) pruneCtlHintsLocked(now time.Time) {
+	if len(o.ctlHints) == 0 {
+		return
+	}
+	n := 0
+	for _, h := range o.ctlHints {
+		elapsed := now.Sub(h.started)
+		if elapsed < h.ttl {
+			o.ctlHints[n] = h
+			n++
+		}
+	}
+	if n == 0 {
+		o.ctlHints = nil
+		return
+	}
+	o.ctlHints = o.ctlHints[:n]
+}
+
+// NeedsAnimation reports whether any timed overlay effect or internal Lavender
+// spring/channel animation requires another composited tick while the app is idle.
+func (o *Overlay) NeedsAnimation(now time.Time) bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	if !o.activeLocked(now) {
+		o.mu.Unlock()
+		return false
+	}
+	timed := o.mode == OverlayBuilding ||
+		o.mode == OverlaySynced ||
+		(o.diffEnabled && len(o.diffBoxes) > 0) ||
+		len(o.ctlHints) > 0 ||
+		(!o.copiedUntil.IsZero() && now.Before(o.copiedUntil))
+	hasView := o.view != nil
+	o.mu.Unlock()
+	if timed {
+		return true
+	}
+	return hasView && o.hasActiveViewWork()
+}
+
 func (o *Overlay) notifyDirty() {
 	o.mu.Lock()
 	o.dirty = true
@@ -372,7 +492,8 @@ func (o *Overlay) activeLocked(now time.Time) bool {
 		o.diffBoxes = nil
 		o.diffStarted = time.Time{}
 	}
-	if o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || o.scrubActive || o.pickerActive {
+	o.pruneCtlHintsLocked(now)
+	if o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || o.scrubActive || o.pickerActive || len(o.ctlHints) > 0 {
 		return true
 	}
 	if o.diffEnabled && len(o.diffBoxes) > 0 {
@@ -439,6 +560,52 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 		}
 	}
 
+	var ctlHints []overlayCtlHintSnap
+	if len(o.ctlHints) > 0 {
+		ctlHints = make([]overlayCtlHintSnap, 0, len(o.ctlHints))
+		for _, h := range o.ctlHints {
+			age := now.Sub(h.started)
+			if age < 0 {
+				age = 0
+			}
+			if age >= h.ttl {
+				continue
+			}
+			enterT := float32(1)
+			if age < ctlHintEnterDur {
+				u := float32(age) / float32(ctlHintEnterDur)
+				inv := 1 - u
+				enterT = 1 - inv*inv*inv
+			}
+			fadeT := float32(1)
+			if rem := h.ttl - age; rem < ctlHintFadeDur {
+				u := max(float32(rem)/float32(ctlHintFadeDur), 0)
+				fadeT = u * u * (3 - 2*u)
+			}
+			rippleT := float32(1)
+			if age < ctlHintRippleDur {
+				u := float32(age) / float32(ctlHintRippleDur)
+				inv := 1 - u
+				rippleT = 1 - inv*inv*inv
+			}
+			flashT := float32(0)
+			if age < ctlHintFlashDur {
+				u := float32(age) / float32(ctlHintFlashDur)
+				flashT = (1 - u) * (1 - u)
+			}
+			quant := func(v float32) float32 {
+				return float32(math.Round(float64(v)*100)) / 100
+			}
+			ctlHints = append(ctlHints, overlayCtlHintSnap{
+				ev:     h.ev,
+				enter:  quant(enterT),
+				fade:   quant(fadeT),
+				ripple: quant(rippleT),
+				flash:  quant(flashT),
+			})
+		}
+	}
+
 	return overlayRenderSnap{
 		mode:           o.mode,
 		title:          o.title,
@@ -450,6 +617,7 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 		diffEnabled:    o.diffEnabled,
 		diffAlpha:      diffAlpha,
 		diffBoxes:      boxes,
+		ctlHints:       ctlHints,
 		alwaysShowPill: o.alwaysShowPill,
 		pickerActive:   o.pickerActive,
 		devToolsOpen:   o.devToolsOpen,

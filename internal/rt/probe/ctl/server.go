@@ -111,25 +111,41 @@ type streamTick struct {
 // builtins nor instance-registered commands.
 type FallbackHandler func(rawLine string) (Response, bool, error)
 
+// CommandEvent describes a completed command issued by an external ctl client
+// (over TCP/Unix socket, including individual command steps inside an external
+// `chain` or triggered rule). In-process Server.ExecCommand calls do not emit
+// CommandEvents so DevTools background polling stays silent.
+type CommandEvent struct {
+	RawLine  string
+	Command  string
+	Args     []string
+	RawArgs  string
+	Response Response
+	Started  time.Time
+	Duration time.Duration
+}
+
 // ServerOptions configures ListenWithOptions for standalone or aggregating ctl hosts.
 type ServerOptions struct {
-	Hooks          Hooks
-	Commands       map[string]RawCommandHandler
-	Fallback       FallbackHandler
-	Capabilities   func() Capabilities
-	DisableGlobals bool
-	OnRulesChanged func(active bool, needMask probe.Mask)
+	Hooks             Hooks
+	Commands          map[string]RawCommandHandler
+	Fallback          FallbackHandler
+	Capabilities      func() Capabilities
+	DisableGlobals    bool
+	OnRulesChanged    func(active bool, needMask probe.Mask)
+	OnExternalCommand func(CommandEvent)
 }
 
 // Server serves local JSON line commands & NDJSON telemetry streams over Unix socket or loopback TCP.
 type Server struct {
-	rec            *probe.Recorder
-	hooks          Hooks
-	localCmds      map[string]RawCommandHandler
-	fallback       FallbackHandler
-	capFn          func() Capabilities
-	onRulesChanged func(active bool, needMask probe.Mask)
-	disableGlobals bool
+	rec               *probe.Recorder
+	hooks             Hooks
+	localCmds         map[string]RawCommandHandler
+	fallback          FallbackHandler
+	capFn             func() Capabilities
+	onRulesChanged    func(active bool, needMask probe.Mask)
+	onExternalCommand func(CommandEvent)
+	disableGlobals    bool
 	network        string
 	addr           string
 	unixPath       string
@@ -215,13 +231,14 @@ func ListenWithOptions(addr string, rec *probe.Recorder, opts ServerOptions) (*S
 		}
 	}
 	s := &Server{
-		rec:            rec,
-		hooks:          opts.Hooks,
-		localCmds:      localCmds,
-		fallback:       opts.Fallback,
-		capFn:          opts.Capabilities,
-		onRulesChanged: opts.OnRulesChanged,
-		disableGlobals: opts.DisableGlobals,
+		rec:               rec,
+		hooks:             opts.Hooks,
+		localCmds:         localCmds,
+		fallback:          opts.Fallback,
+		capFn:             opts.Capabilities,
+		onRulesChanged:    opts.OnRulesChanged,
+		onExternalCommand: opts.OnExternalCommand,
+		disableGlobals:    opts.DisableGlobals,
 		network:        network,
 		addr:           ln.Addr().String(),
 		unixPath:       unixPath,
@@ -431,7 +448,7 @@ func (s *Server) listCommands() []string {
 }
 
 func (s *Server) dispatchLine(enc *json.Encoder, rawLine string) error {
-	resp := s.execLine(rawLine, 0)
+	resp := s.execLineObserved(rawLine, 0, true)
 	return enc.Encode(resp)
 }
 
@@ -451,6 +468,11 @@ func responseErr(err error) Response {
 }
 
 func (s *Server) execLine(rawLine string, depth int) Response {
+	return s.execLineObserved(rawLine, depth, false)
+}
+
+func (s *Server) execLineObserved(rawLine string, depth int, observe bool) Response {
+	started := time.Now()
 	trimmed := strings.TrimSpace(rawLine)
 	if trimmed == "" {
 		return responseErr(errors.New("empty command"))
@@ -464,6 +486,26 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 		rest = strings.TrimSpace(trimmed[idx+1:])
 	}
 
+	resp := s.execLineCore(cmd, args, rest, trimmed, depth, observe)
+	if observe && s.onExternalCommand != nil {
+		// Valid external chains notify each executed command step in real time;
+		// only emit the top-level chain event if parsing/setup failed before steps ran.
+		if cmd != CmdChain || !resp.OK {
+			s.onExternalCommand(CommandEvent{
+				RawLine:  trimmed,
+				Command:  cmd,
+				Args:     append([]string(nil), args...),
+				RawArgs:  rest,
+				Response: resp,
+				Started:  started,
+				Duration: time.Since(started),
+			})
+		}
+	}
+	return resp
+}
+
+func (s *Server) execLineCore(cmd string, args []string, rest, trimmed string, depth int, observe bool) Response {
 	if fn := s.localCmds[cmd]; fn != nil {
 		v, err := fn(args, rest)
 		if err != nil {
@@ -504,7 +546,7 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 		})
 
 	case CmdChain:
-		v, err := s.handleChain(args, rest, depth)
+		v, err := s.handleChain(args, rest, depth, observe)
 		if err != nil {
 			return responseErr(err)
 		}
