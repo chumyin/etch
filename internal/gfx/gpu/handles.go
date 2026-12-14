@@ -49,3 +49,18 @@ func MaterialGen(h pubgpu.MaterialHandle) uint32 {
 	_, gen := gpubridge.MaterialHandleParts(h)
 	return gen
 }
+
+// ShaderAssetMaterialDesc unpacks an opaque pubgpu.ShaderAsset into a low-level
+// MaterialDesc and software-fallback identity without exposing backend payload
+// fields on gfx/gpu's public ShaderAsset type.
+func ShaderAssetMaterialDesc(asset pubgpu.ShaderAsset) (pubgpu.MaterialDesc, uintptr, bool) {
+	if !asset.Valid() || gpubridge.ShaderAssetMaterial == nil {
+		return pubgpu.MaterialDesc{}, 0, false
+	}
+	raw, swID, ok := gpubridge.ShaderAssetMaterial(asset)
+	if !ok {
+		return pubgpu.MaterialDesc{}, 0, false
+	}
+	desc, _ := raw.(pubgpu.MaterialDesc)
+	return desc, swID, true
+}

@@ -153,9 +153,14 @@ func (c *Canvas) PunchHole(dst geom.RectF, radii [4]float32) {
 	c.enc.PopLayer()
 }
 
-// DrawShader renders a registered custom shader material into dst with optional ShaderOpts.
-func (c *Canvas) DrawShader(dst geom.RectF, mat gpu.MaterialHandle, opts ...ShaderOpts) {
-	if c == nil || c.enc == nil || !mat.Valid() || dst.W <= 0 || dst.H <= 0 || c.curOp <= 0 {
+// DrawShader renders a custom shader (either an AOT-compiled gpu.ShaderAsset
+// or a registered gpu.MaterialHandle) into dst with optional ShaderOpts.
+func (c *Canvas) DrawShader(dst geom.RectF, shader gpu.ShaderSource, opts ...ShaderOpts) {
+	if c == nil || c.enc == nil || shader == nil || !shader.Valid() || dst.W <= 0 || dst.H <= 0 || c.curOp <= 0 {
+		return
+	}
+	mat := c.v.resolveShaderSource(shader)
+	if !mat.Valid() {
 		return
 	}
 	var o ShaderOpts

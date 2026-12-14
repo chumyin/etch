@@ -89,7 +89,8 @@ type View struct {
 	freeNodes, dirtyBoundaries, onLayoutNodes, customChildScratch, onLayoutScratch, hoverChain, pressedChain             []NodeID
 	shortcutCaptureNodes, focusTrapNodes, layoutHoverNodes, dropTargetNodes, dirtySegNodes                               []NodeID
 	liveNodes, liveScopes, layoutScratchHint, shortcutCapCount, layoutHoverCount, eventDepth, activeTaskCount            int
-	dirtyMu, timersMu, nextFrameMu, drivenMu, taskMu, postMu                                                             sync.Mutex
+	dirtyMu, timersMu, nextFrameMu, drivenMu, taskMu, postMu, shaderAssetsMu                                             sync.Mutex
+	shaderAssets                                                                                                         map[shaderAssetKey]igpu.MaterialHandle
 	nowNS, activeTasks, lastFrameNS                                                                                      atomic.Int64
 	seenKeyPool                                                                                                          []map[NodeKey]NodeID
 	layoutChildScratch                                                                                                   []layoutChildItem
@@ -674,6 +675,7 @@ func (v *View) Detach() {
 		v.freeSubtree(v.rootNode)
 		v.rootNode = 0
 	}
+	v.releaseShaderAssets()
 	v.clearAllNodeAnchors()
 	v.inputAuxState = viewInputAux{}
 	v.detachDev()

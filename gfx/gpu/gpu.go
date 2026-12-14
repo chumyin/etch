@@ -3,7 +3,11 @@
 package gpu
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
+	"hash/fnv"
+	"unsafe"
 
 	"github.com/ekesti/etch/internal/gfx/gpubridge"
 )
@@ -23,6 +27,13 @@ func init() {
 	gpubridge.MaterialHandleParts = func(h any) (uint16, uint32) {
 		v, _ := h.(MaterialHandle)
 		return v.id, v.gen
+	}
+	gpubridge.ShaderAssetMaterial = func(asset any) (any, uintptr, bool) {
+		a, ok := asset.(ShaderAsset)
+		if !ok || !a.Valid() {
+			return MaterialDesc{}, 0, false
+		}
+		return a.toMaterialDesc(), a.softwareID, true
 	}
 }
 
@@ -83,6 +94,189 @@ type MaterialHandle struct {
 // Valid reports whether h references a non-zero material slot.
 func (h MaterialHandle) Valid() bool { return h.id != 0 }
 
+func (MaterialHandle) etchShaderSource() {}
+
+// ShaderSource is a sealed interface implemented by both opaque AOT-compiled
+// ShaderAsset values and manually registered MaterialHandle values.
+type ShaderSource interface {
+	Valid() bool
+	etchShaderSource()
+}
+
+// CompiledPayload carries OS-specific AOT shader artifacts emitted into
+// build-tagged shaders_<os>_gen.go files by the etch CLI. Application code
+// should not construct or inspect this type directly.
+type CompiledPayload struct {
+	EntryPoint string // optional; defaults to "_etch_custom_fs"
+	MTLLib     []byte // darwin: precompiled Metal library bytecode
+	MSL        string // darwin: Metal Shading Language source (fallback if MTLLib is empty)
+	SPIRV      []byte // linux/vulkan: SPIR-V fragment shader bytecode
+	HLSL       string // windows/d3d12: HLSL SM 5.1 fragment shader source
+	DXBC       []byte // windows/d3d12: precompiled DXBC bytecode (optional)
+}
+
+func (p CompiledPayload) hasAny() bool {
+	return len(p.MTLLib) > 0 || p.MSL != "" || len(p.SPIRV) > 0 || p.HLSL != "" || len(p.DXBC) > 0
+}
+
+type shaderPayload struct {
+	entryPoint string
+	mtlLib     []byte
+	msl        string
+	spirv      []byte
+	hlsl       string
+	dxbc       []byte
+}
+
+// ShaderAsset is an opaque, immutable, backend-agnostic reference to an
+// AOT-compiled custom shader. Application code passes ShaderAsset values
+// directly to ui.Shader, ui.MaterialShader, Canvas.DrawShader, or Ctx.UseShader
+// without managing GPU material lifecycles or backend shader formats.
+type ShaderAsset struct {
+	name            string
+	hash            uint64
+	blend           MaterialBlendMode
+	expectsTextures int
+	readsBackdrop   bool
+	valid           bool
+	payload         *shaderPayload
+	softwareFrag    func(CustomFragInput) [4]float32
+	softwareID      uintptr
+}
+
+func (ShaderAsset) etchShaderSource() {}
+
+// NewCompiledShader constructs an opaque ShaderAsset from AOT-compiled shader
+// artifacts emitted by the etch CLI.
+func NewCompiledShader(
+	name string,
+	hash uint64,
+	blend MaterialBlendMode,
+	expectsTextures int,
+	readsBackdrop bool,
+	payload CompiledPayload,
+) ShaderAsset {
+	if name == "" && hash == 0 && !payload.hasAny() {
+		return ShaderAsset{}
+	}
+	if expectsTextures < 0 {
+		expectsTextures = 0
+	} else if expectsTextures > MaxCustomTextures {
+		expectsTextures = MaxCustomTextures
+	}
+	p := &shaderPayload{
+		entryPoint: payload.EntryPoint,
+		mtlLib:     bytes.Clone(payload.MTLLib),
+		msl:        payload.MSL,
+		spirv:      bytes.Clone(payload.SPIRV),
+		hlsl:       payload.HLSL,
+		dxbc:       bytes.Clone(payload.DXBC),
+	}
+	if hash == 0 {
+		hash = hashCompiledShader(name, blend, expectsTextures, readsBackdrop, p)
+	}
+	return ShaderAsset{
+		name:            name,
+		hash:            hash,
+		blend:           blend,
+		expectsTextures: expectsTextures,
+		readsBackdrop:   readsBackdrop,
+		valid:           true,
+		payload:         p,
+	}
+}
+
+func hashCompiledShader(name string, blend MaterialBlendMode, expectsTextures int, readsBackdrop bool, p *shaderPayload) uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	_, _ = h.Write([]byte(name))
+	buf[0] = byte(blend)
+	buf[1] = byte(expectsTextures)
+	if readsBackdrop {
+		buf[2] = 1
+	}
+	_, _ = h.Write(buf[:3])
+	if p != nil {
+		writeLenBytes := func(b []byte) {
+			binary.LittleEndian.PutUint64(buf[:], uint64(len(b)))
+			_, _ = h.Write(buf[:])
+			_, _ = h.Write(b)
+		}
+		writeLenBytes([]byte(p.entryPoint))
+		writeLenBytes(p.mtlLib)
+		writeLenBytes([]byte(p.msl))
+		writeLenBytes(p.spirv)
+		writeLenBytes([]byte(p.hlsl))
+		writeLenBytes(p.dxbc)
+	}
+	return h.Sum64()
+}
+
+func fragFuncIdentity(fn func(CustomFragInput) [4]float32) uintptr {
+	if fn == nil {
+		return 0
+	}
+	return *(*uintptr)(unsafe.Pointer(&fn))
+}
+
+// Name returns the shader's logical name.
+func (a ShaderAsset) Name() string { return a.name }
+
+// Valid reports whether a references a valid compiled shader asset.
+func (a ShaderAsset) Valid() bool { return a.valid }
+
+// Hash returns the shader's content hash.
+func (a ShaderAsset) Hash() uint64 { return a.hash }
+
+// BlendMode returns the shader's compositing blend mode.
+func (a ShaderAsset) BlendMode() MaterialBlendMode { return a.blend }
+
+// ExpectsTextures returns the advisory external texture count (0..4).
+func (a ShaderAsset) ExpectsTextures() int { return a.expectsTextures }
+
+// ReadsBackdrop reports whether the shader reads the rendered backdrop as tex0.
+func (a ShaderAsset) ReadsBackdrop() bool { return a.readsBackdrop }
+
+// WithSoftware returns a copy of a with a deterministic CPU software renderer
+// fallback attached (or cleared when fn is nil).
+func (a ShaderAsset) WithSoftware(fn func(CustomFragInput) [4]float32) ShaderAsset {
+	if !a.valid {
+		return ShaderAsset{}
+	}
+	a.softwareFrag = fn
+	a.softwareID = fragFuncIdentity(fn)
+	return a
+}
+
+func (a ShaderAsset) toMaterialDesc() MaterialDesc {
+	ep := "_etch_custom_fs"
+	var mtlLib, spirv, dxbc []byte
+	var msl, hlsl string
+	if a.payload != nil {
+		if a.payload.entryPoint != "" {
+			ep = a.payload.entryPoint
+		}
+		mtlLib = a.payload.mtlLib
+		msl = a.payload.msl
+		spirv = a.payload.spirv
+		hlsl = a.payload.hlsl
+		dxbc = a.payload.dxbc
+	}
+	return MaterialDesc{
+		Name:            a.name,
+		EntryPoint:      ep,
+		BlendMode:       a.blend,
+		ExpectsTextures: a.expectsTextures,
+		ReadsBackdrop:   a.readsBackdrop,
+		MSLSource:       msl,
+		MTLLib:          mtlLib,
+		SPIRV:           spirv,
+		HLSLSource:      hlsl,
+		DXIL:            dxbc,
+		SoftwareFrag:    a.softwareFrag,
+	}
+}
+
 // MaterialBlendMode selects how a custom material's premultiplied RGBA output is composited.
 type MaterialBlendMode uint8
 
@@ -126,7 +320,7 @@ type CustomFragInput struct {
 	SampleTex3 func(u, v float32) [4]float32 // samples bound Tex3 in premultiplied linear-sRGB RGBA (or zero)
 }
 
-// MaterialDesc defines a cross-backend custom shader material.
+// MaterialDesc defines a low-level cross-backend custom shader material.
 type MaterialDesc struct {
 	Name            string
 	EntryPoint      string // defaults to "etch_main"
@@ -134,17 +328,14 @@ type MaterialDesc struct {
 	ExpectsTextures int  // advisory count (0..4) for DevTools telemetry
 	ReadsBackdrop   bool // samples the rendered backdrop as tex0
 
-	// Portable fragment body compiled AOT into MSL 3, SPIR-V 1.6, and HLSL SM 6.6.
-	PortableSource string
-
-	// Metal (darwin): MSL source snippet or precompiled .metallib bytecode.
+	// Metal (darwin): MSL source or precompiled .metallib bytecode.
 	MSLSource string
 	MTLLib    []byte
 
 	// Vulkan (linux/darwin): precompiled SPIR-V fragment shader bytecode.
 	SPIRV []byte
 
-	// D3D12 (windows): HLSL SM 5.1+ snippet (compiled to DXBC) or precompiled DXIL bytecode.
+	// D3D12 (windows): HLSL SM 5.1+ source or precompiled DXBC/DXIL bytecode.
 	HLSLSource string
 	DXIL       []byte
 

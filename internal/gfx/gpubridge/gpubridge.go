@@ -11,4 +11,5 @@ var (
 	TextureHandleParts  func(h any) (id uint16, gen uint32)
 	MakeMaterialHandle  func(id uint16, gen uint32) any
 	MaterialHandleParts func(h any) (id uint16, gen uint32)
+	ShaderAssetMaterial func(asset any) (desc any, swID uintptr, ok bool)
 )

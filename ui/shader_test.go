@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
+	pubgpu "github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/rt"
@@ -100,5 +102,119 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 	var s *rt.Surface
 	if s.Resources().Images != nil {
 		t.Fatalf("nil Surface must return zero Resources")
+	}
+}
+
+func testAssetFragRed(in pubgpu.CustomFragInput) [4]float32 {
+	return [4]float32{in.U0[0], 0, 0, 1}
+}
+
+func testAssetFragGreen(in pubgpu.CustomFragInput) [4]float32 {
+	return [4]float32{0, in.U0[1], 0, 1}
+}
+
+func TestShaderAssetAutoRegistrationAndDetach(t *testing.T) {
+	sr := software.NewRenderer(128, 64, 1)
+	defer sr.Destroy()
+
+	baseAsset := pubgpu.NewCompiledShader("test_asset", 0x1122334455667788, pubgpu.MaterialBlendPremul, 0, false, pubgpu.CompiledPayload{})
+	redAsset := baseAsset.WithSoftware(testAssetFragRed)
+	greenAsset := baseAsset.WithSoftware(testAssetFragGreen)
+
+	var (
+		used1, used2, usedGreen pubgpu.MaterialHandle
+		zeroAsset               pubgpu.ShaderAsset
+	)
+
+	v := newHeadlessView(sr, 128, 64, 1, func(c *Ctx) {
+		// Repeated UseShader with inline WithSoftware(pkgFunc) must hit cache.
+		used1 = c.UseShader(baseAsset.WithSoftware(testAssetFragRed))
+		used2 = c.UseShader(redAsset)
+		usedGreen = c.UseShader(greenAsset)
+
+		// Zero / nil shader sources safely no-op.
+		if h := c.UseShader(zeroAsset); h.Valid() {
+			t.Fatalf("expected invalid handle for zero ShaderAsset, got %+v", h)
+		}
+		_ = Shader(c, zeroAsset, ShaderOpts{Width: 10, Height: 10})
+		_ = Shader(c, nil, ShaderOpts{Width: 10, Height: 10})
+
+		Row(c).Size(Px(128), Px(64)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
+			// 1. Direct ui.Shader with ShaderAsset (left 40px: red = 0.5).
+			Shader(c, redAsset, ShaderOpts{
+				Width:    40,
+				Height:   64,
+				Uniforms: [3][4]float32{{0.5, 0, 0, 0}},
+			})
+			// 2. Direct ui.MaterialShader with ShaderAsset (middle 40px: green = 0.75).
+			Box(c).Size(Px(40), Px(64)).Material(MaterialShader(greenAsset, [3][4]float32{{0, 0.75, 0, 0}}))
+			// 3. Direct Canvas.DrawShader with ShaderAsset (right 48px: red = 1.0).
+			Box(c).Size(Px(48), Px(64)).Draw(func(cv *Canvas, rect geom.RectF) {
+				cv.DrawShader(rect, zeroAsset)
+				cv.DrawShader(rect, nil)
+				cv.DrawShader(rect, redAsset, ShaderOpts{
+					Uniforms: [3][4]float32{{1.0, 0, 0, 0}},
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+
+	v.rebuildFrame()
+	if !used1.Valid() || used1 != used2 {
+		t.Fatalf("expected UseShader cache hit: used1=%+v used2=%+v", used1, used2)
+	}
+	if !usedGreen.Valid() || usedGreen == used1 {
+		t.Fatalf("expected distinct MaterialHandle for distinct software fallback: red=%+v green=%+v", used1, usedGreen)
+	}
+	if got := v.surf.Resources().Materials.Len(); got != 2 {
+		t.Fatalf("Materials.Len() = %d, want 2 (redAsset + greenAsset)", got)
+	}
+
+	if rendered, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("StepFrame: rendered=%v err=%v", rendered, err)
+	}
+
+	// Rebuild a second frame to ensure zero duplicate registrations.
+	v.markScopeDirtyFlag(1)
+	v.markBuildDirty()
+	v.rebuildFrame()
+	if got := v.surf.Resources().Materials.Len(); got != 2 {
+		t.Fatalf("Materials.Len() after second frame = %d, want 2", got)
+	}
+
+	var pixBuf []byte
+	w, h, rgba := gpu.ReadbackPixels(sr, 128, 64, &pixBuf)
+	if w != 128 || h != 64 || len(rgba) < 128*64*4 {
+		t.Fatalf("ReadbackPixels failed: %dx%d len=%d", w, h, len(rgba))
+	}
+	pxAt := func(x, y int) (byte, byte, byte, byte) {
+		off := (y*128 + x) * 4
+		return rgba[off], rgba[off+1], rgba[off+2], rgba[off+3]
+	}
+
+	// Left region (x=20, y=32): ui.Shader(redAsset, U0.x=0.5) -> R~128, G=0, B=0, A=255
+	if r, g, b, a := pxAt(20, 32); r < 120 || r > 136 || g != 0 || b != 0 || a != 255 {
+		t.Fatalf("ui.Shader pixel (20,32) = (%d,%d,%d,%d), want (~128,0,0,255)", r, g, b, a)
+	}
+	// Middle region (x=60, y=32): MaterialShader(greenAsset, U0.y=0.75) -> R=0, G~191, B=0, A=255
+	if r, g, b, a := pxAt(60, 32); r != 0 || g < 185 || g > 198 || b != 0 || a != 255 {
+		t.Fatalf("MaterialShader pixel (60,32) = (%d,%d,%d,%d), want (0,~191,0,255)", r, g, b, a)
+	}
+	// Right region (x=100, y=32): Canvas.DrawShader(redAsset, U0.x=1.0) -> R=255, G=0, B=0, A=255
+	if r, g, b, a := pxAt(100, 32); r != 255 || g != 0 || b != 0 || a != 255 {
+		t.Fatalf("Canvas.DrawShader pixel (100,32) = (%d,%d,%d,%d), want (255,0,0,255)", r, g, b, a)
+	}
+
+	// Detach must delete all auto-registered materials and block subsequent registrations.
+	mats := v.surf.Resources().Materials
+	v.Detach()
+	if got := mats.Len(); got != 0 {
+		t.Fatalf("Materials.Len() after Detach = %d, want 0", got)
+	}
+	if h := v.UseShader(redAsset); h.Valid() {
+		t.Fatalf("expected invalid handle from UseShader after Detach, got %+v", h)
+	}
+	if got := mats.Len(); got != 0 {
+		t.Fatalf("Materials.Len() after post-Detach UseShader = %d, want 0", got)
 	}
 }

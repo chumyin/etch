@@ -392,7 +392,7 @@ func (r *MaterialRegistry) Snapshot() MaterialRegistrySnapshot {
 		if len(sl.desc.SPIRV) > 0 {
 			backends = append(backends, "vulkan")
 		}
-		if sl.desc.HLSLSource != "" || len(sl.desc.DXIL) > 0 || sl.desc.PortableSource != "" {
+		if sl.desc.HLSLSource != "" || len(sl.desc.DXIL) > 0 {
 			backends = append(backends, "d3d12")
 		}
 		if sl.desc.SoftwareFrag != nil {

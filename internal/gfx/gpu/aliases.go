@@ -11,6 +11,9 @@ type (
 	ImageHandle         = pubgpu.ImageHandle
 	TextureHandle       = pubgpu.TextureHandle
 	MaterialHandle      = pubgpu.MaterialHandle
+	CompiledPayload     = pubgpu.CompiledPayload
+	ShaderAsset         = pubgpu.ShaderAsset
+	ShaderSource        = pubgpu.ShaderSource
 	MaterialBlendMode   = pubgpu.MaterialBlendMode
 	CustomFragInput     = pubgpu.CustomFragInput
 	MaterialDesc        = pubgpu.MaterialDesc

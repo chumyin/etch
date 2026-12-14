@@ -1,8 +1,11 @@
 package gpu
 
 import (
+	"bytes"
 	"slices"
 	"testing"
+
+	pubgpu "github.com/ekesti/etch/gfx/gpu"
 )
 
 func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {
@@ -151,5 +154,92 @@ func TestMaterialRegistryRejectsStaleGenHandle(t *testing.T) {
 	// Live h2 deletes cleanly.
 	if !r.DeleteHandle(h2) || r.Len() != 0 {
 		t.Fatalf("DeleteHandle(h2) failed or Len=%d", r.Len())
+	}
+}
+
+func testSoftwareFragA(in CustomFragInput) [4]float32 { return [4]float32{1, 0, 0, 1} }
+func testSoftwareFragB(in CustomFragInput) [4]float32 { return [4]float32{0, 1, 0, 1} }
+
+func TestShaderAssetBridgeAndMetadata(t *testing.T) {
+	t.Parallel()
+
+	// Zero value is invalid and stays invalid even after WithSoftware.
+	var zero ShaderAsset
+	if zero.Valid() || zero.Name() != "" || zero.Hash() != 0 {
+		t.Fatalf("zero ShaderAsset = valid:%v name:%q hash:%d", zero.Valid(), zero.Name(), zero.Hash())
+	}
+	if zero.WithSoftware(testSoftwareFragA).Valid() {
+		t.Fatal("zero.WithSoftware must remain invalid")
+	}
+	if _, _, ok := ShaderAssetMaterialDesc(zero); ok {
+		t.Fatal("ShaderAssetMaterialDesc(zero) must return ok=false")
+	}
+
+	// Both ShaderAsset and MaterialHandle satisfy ShaderSource.
+	var _ ShaderSource = ShaderAsset{}
+	var _ ShaderSource = MaterialHandle{}
+
+	// Defensive slice cloning + metadata preservation + default entry point.
+	mtl := []byte{1, 2, 3, 4}
+	spv := []byte{0x03, 0x02, 0x23, 0x07}
+	dxbc := []byte{'D', 'X', 'B', 'C'}
+	asset := pubgpu.NewCompiledShader("brand_stamp", 0xdeadbeefcafebabe, MaterialBlendAdd, 2, true, CompiledPayload{
+		MTLLib: mtl,
+		MSL:    "fragment float4 _etch_custom_fs() { return float4(1); }",
+		SPIRV:  spv,
+		HLSL:   "float4 _etch_custom_fs() : SV_Target0 { return 1; }",
+		DXBC:   dxbc,
+	})
+	mtl[0], spv[0], dxbc[0] = 0xFF, 0xFF, 0xFF
+
+	if !asset.Valid() || asset.Name() != "brand_stamp" || asset.Hash() != 0xdeadbeefcafebabe ||
+		asset.BlendMode() != MaterialBlendAdd || asset.ExpectsTextures() != 2 || !asset.ReadsBackdrop() {
+		t.Fatalf("unexpected ShaderAsset metadata: name=%q hash=%x blend=%v tex=%d backdrop=%v",
+			asset.Name(), asset.Hash(), asset.BlendMode(), asset.ExpectsTextures(), asset.ReadsBackdrop())
+	}
+
+	desc, swID, ok := ShaderAssetMaterialDesc(asset)
+	if !ok || swID != 0 {
+		t.Fatalf("ShaderAssetMaterialDesc(base) = swID:%v ok:%v", swID, ok)
+	}
+	if desc.Name != "brand_stamp" || desc.EntryPoint != "_etch_custom_fs" || desc.BlendMode != MaterialBlendAdd ||
+		desc.ExpectsTextures != 2 || !desc.ReadsBackdrop || desc.SoftwareFrag != nil {
+		t.Fatalf("unexpected MaterialDesc: %+v", desc)
+	}
+	if !bytes.Equal(desc.MTLLib, []byte{1, 2, 3, 4}) || !bytes.Equal(desc.SPIRV, []byte{0x03, 0x02, 0x23, 0x07}) || !bytes.Equal(desc.DXIL, []byte{'D', 'X', 'B', 'C'}) {
+		t.Fatalf("payload slices were not defensively cloned: mtl=%v spv=%v dxil=%v", desc.MTLLib, desc.SPIRV, desc.DXIL)
+	}
+
+	// WithSoftware attaches fallback and yields stable identity for same function,
+	// distinct identity for different functions, and clears cleanly on nil.
+	a1 := asset.WithSoftware(testSoftwareFragA)
+	a2 := asset.WithSoftware(testSoftwareFragA)
+	b1 := asset.WithSoftware(testSoftwareFragB)
+	cleared := a1.WithSoftware(nil)
+
+	dA1, idA1, okA1 := ShaderAssetMaterialDesc(a1)
+	_, idA2, okA2 := ShaderAssetMaterialDesc(a2)
+	_, idB1, okB1 := ShaderAssetMaterialDesc(b1)
+	dClr, idClr, okClr := ShaderAssetMaterialDesc(cleared)
+	if !okA1 || !okA2 || !okB1 || !okClr {
+		t.Fatal("ShaderAssetMaterialDesc failed on WithSoftware variants")
+	}
+	if idA1 == 0 || idA1 != idA2 {
+		t.Fatalf("expected non-zero stable swID for same function, got idA1=%x idA2=%x", idA1, idA2)
+	}
+	if idB1 == 0 || idB1 == idA1 {
+		t.Fatalf("expected distinct swID for different function, got idA1=%x idB1=%x", idA1, idB1)
+	}
+	if idClr != 0 || dClr.SoftwareFrag != nil {
+		t.Fatalf("expected WithSoftware(nil) to clear fallback, got id=%x fn=%v", idClr, dClr.SoftwareFrag != nil)
+	}
+	if dA1.SoftwareFrag == nil || dA1.SoftwareFrag(CustomFragInput{}) != ([4]float32{1, 0, 0, 1}) {
+		t.Fatalf("unexpected SoftwareFrag output from a1")
+	}
+
+	// Auto-computed fallback hash when hash == 0.
+	autoHash := pubgpu.NewCompiledShader("auto_hash", 0, MaterialBlendPremul, 0, false, CompiledPayload{})
+	if !autoHash.Valid() || autoHash.Hash() == 0 {
+		t.Fatalf("expected valid auto-hashed ShaderAsset, got valid=%v hash=%x", autoHash.Valid(), autoHash.Hash())
 	}
 }

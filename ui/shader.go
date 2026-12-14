@@ -16,7 +16,7 @@ type ShaderOpts struct {
 	Alt                                 string
 }
 
-func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
+func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Handle {
 	var o ShaderOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -30,10 +30,13 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 	if o.Alt != "" {
 		h = h.Access(Access{Role: input.RoleImage, Label: o.Alt})
 	}
-	if h.id != 0 && c != nil && c.v != nil && mat.Valid() {
-		h = h.Draw(func(cv *Canvas, rect geom.RectF) {
-			cv.DrawShader(rect, mat, o)
-		})
+	if h.id != 0 && c != nil && c.v != nil && shader != nil && shader.Valid() {
+		mat := c.v.resolveShaderSource(shader)
+		if mat.Valid() {
+			h = h.Draw(func(cv *Canvas, rect geom.RectF) {
+				cv.DrawShader(rect, mat, o)
+			})
+		}
 	}
 	return h
 }

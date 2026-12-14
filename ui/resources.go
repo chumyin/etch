@@ -5,10 +5,80 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"sync"
 
 	"github.com/ekesti/etch/gfx/gpu"
 	igpu "github.com/ekesti/etch/internal/gfx/gpu"
 )
+
+type shaderAssetKey struct {
+	hash            uint64
+	swID            uintptr
+	name            string
+	blend           gpu.MaterialBlendMode
+	expectsTextures int
+	readsBackdrop   bool
+}
+
+var shaderAssetSlots struct {
+	mu    sync.RWMutex
+	byKey map[shaderAssetKey]uint16
+	list  []gpu.ShaderAsset // 1-based; index 0 is unused
+}
+
+func makeShaderAssetKey(asset gpu.ShaderAsset, desc gpu.MaterialDesc, swID uintptr) shaderAssetKey {
+	return shaderAssetKey{
+		hash:            asset.Hash(),
+		swID:            swID,
+		name:            desc.Name,
+		blend:           desc.BlendMode,
+		expectsTextures: desc.ExpectsTextures,
+		readsBackdrop:   desc.ReadsBackdrop,
+	}
+}
+
+func internShaderAssetSlot(asset gpu.ShaderAsset) uint16 {
+	desc, swID, ok := igpu.ShaderAssetMaterialDesc(asset)
+	if !ok {
+		return 0
+	}
+	key := makeShaderAssetKey(asset, desc, swID)
+	shaderAssetSlots.mu.RLock()
+	if slot, exists := shaderAssetSlots.byKey[key]; exists {
+		shaderAssetSlots.mu.RUnlock()
+		return slot
+	}
+	shaderAssetSlots.mu.RUnlock()
+
+	shaderAssetSlots.mu.Lock()
+	defer shaderAssetSlots.mu.Unlock()
+	if slot, exists := shaderAssetSlots.byKey[key]; exists {
+		return slot
+	}
+	if shaderAssetSlots.byKey == nil {
+		shaderAssetSlots.byKey = make(map[shaderAssetKey]uint16, 16)
+		shaderAssetSlots.list = make([]gpu.ShaderAsset, 1, 16)
+	}
+	if len(shaderAssetSlots.list) >= 65536 {
+		return 0
+	}
+	slot := uint16(len(shaderAssetSlots.list))
+	shaderAssetSlots.list = append(shaderAssetSlots.list, asset)
+	shaderAssetSlots.byKey[key] = slot
+	return slot
+}
+
+func lookupShaderAssetSlot(slot uint16) (gpu.ShaderAsset, bool) {
+	if slot == 0 {
+		return gpu.ShaderAsset{}, false
+	}
+	shaderAssetSlots.mu.RLock()
+	defer shaderAssetSlots.mu.RUnlock()
+	if int(slot) >= len(shaderAssetSlots.list) {
+		return gpu.ShaderAsset{}, false
+	}
+	return shaderAssetSlots.list[slot], true
+}
 
 var (
 	errViewNotAttached = errors.New("ui: view is not attached to a surface")
@@ -72,6 +142,84 @@ func (v *View) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.
 // DeleteMaterial removes a registered material handle.
 func (v *View) DeleteMaterial(h gpu.MaterialHandle) bool {
 	return v != nil && v.surf != nil && v.surf.Resources().Materials.DeleteHandle(h)
+}
+
+// UseShader lazily registers an AOT-compiled ShaderAsset with the view's GPU
+// material registry on first use and caches the resulting MaterialHandle for
+// the lifetime of the view (automatically released on Detach).
+func (v *View) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
+	if v == nil || v.surf == nil || v.detached.Load() || !asset.Valid() {
+		return gpu.MaterialHandle{}
+	}
+	desc, swID, ok := igpu.ShaderAssetMaterialDesc(asset)
+	if !ok {
+		return gpu.MaterialHandle{}
+	}
+	key := makeShaderAssetKey(asset, desc, swID)
+
+	v.shaderAssetsMu.Lock()
+	if h, exists := v.shaderAssets[key]; exists && h.Valid() {
+		v.shaderAssetsMu.Unlock()
+		return h
+	}
+	v.shaderAssetsMu.Unlock()
+
+	h, regOK := v.surf.Resources().Materials.Register(desc)
+	if !regOK || !h.Valid() {
+		return gpu.MaterialHandle{}
+	}
+
+	v.shaderAssetsMu.Lock()
+	if v.detached.Load() {
+		v.shaderAssetsMu.Unlock()
+		v.surf.Resources().Materials.DeleteHandle(h)
+		return gpu.MaterialHandle{}
+	}
+	if v.shaderAssets == nil {
+		v.shaderAssets = make(map[shaderAssetKey]gpu.MaterialHandle, 4)
+	}
+	if existing, exists := v.shaderAssets[key]; exists && existing.Valid() {
+		v.shaderAssetsMu.Unlock()
+		v.surf.Resources().Materials.DeleteHandle(h)
+		return existing
+	}
+	v.shaderAssets[key] = h
+	v.shaderAssetsMu.Unlock()
+	return h
+}
+
+func (v *View) resolveShaderSource(src gpu.ShaderSource) gpu.MaterialHandle {
+	if src == nil || !src.Valid() {
+		return gpu.MaterialHandle{}
+	}
+	switch s := src.(type) {
+	case gpu.MaterialHandle:
+		return s
+	case gpu.ShaderAsset:
+		return v.UseShader(s)
+	default:
+		return gpu.MaterialHandle{}
+	}
+}
+
+func (v *View) releaseShaderAssets() {
+	if v == nil {
+		return
+	}
+	v.shaderAssetsMu.Lock()
+	assets := v.shaderAssets
+	v.shaderAssets = nil
+	v.shaderAssetsMu.Unlock()
+	if len(assets) == 0 || v.surf == nil {
+		return
+	}
+	mats := v.surf.Resources().Materials
+	if mats == nil {
+		return
+	}
+	for _, h := range assets {
+		mats.DeleteHandle(h)
+	}
 }
 
 // RegisterTexture registers an external GPU or CPU-backed texture with the view's registry.
@@ -194,6 +342,12 @@ func (c *Ctx) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.M
 	return c.viewOrNil().UpdateMaterial(h, desc)
 }
 func (c *Ctx) DeleteMaterial(h gpu.MaterialHandle) bool { return c.viewOrNil().DeleteMaterial(h) }
+
+// UseShader lazily registers an AOT-compiled ShaderAsset with the current view
+// and returns its cached MaterialHandle (released automatically on View.Detach).
+func (c *Ctx) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
+	return c.viewOrNil().UseShader(asset)
+}
 func (c *Ctx) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
 	return c.viewOrNil().RegisterTexture(desc)
 }
