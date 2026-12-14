@@ -21,6 +21,7 @@ type (
 		format, colorSpace, presentMode                              uint32
 		width, height, fallbackMode                                  uint32
 		canSample, canTransferSrc, canInputAttachment, surfaceProbed bool
+		deferredAlloc                                                bool
 		chosenFormat                                                 vkSurfaceFormatKHR
 		supportedModes                                               uint8
 		images                                                       []vkImage
@@ -30,6 +31,13 @@ type (
 		renderDoneSems                                               []vkSemaphore
 		retired                                                      []retiredSwapchain
 	}
+)
+
+const (
+	// Wait at least maxInFlight+1 completed timeline submissions on the new swapchain
+	// before destroying retired swapchain handles without calling vkDeviceWaitIdle.
+	retiredSwapchainDrainLag = maxInFlight + 1
+	maxRetiredSwapchains     = 16
 )
 
 func (s *vkSwapchainState) reclaimRetired(d *Device, completedVal uint64, all bool) {
@@ -46,22 +54,9 @@ func (s *vkSwapchainState) reclaimRetired(d *Device, completedVal uint64, all bo
 		s.retired = s.retired[:0]
 		return
 	}
-	anyReady := false
-	for _, r := range s.retired {
-		if r.retireVal <= completedVal {
-			anyReady = true
-			break
-		}
-	}
-	if !anyReady {
-		return
-	}
-	// timelineSem signals on vkQueueSubmit2 before vkQueuePresentKHR finishes
-	// waiting on renderDoneSems; sync device idle once before destroying ready entries.
-	d.waitIdle()
 	kept := s.retired[:0]
 	for _, r := range s.retired {
-		if r.retireVal <= completedVal {
+		if completedVal >= r.retireVal+retiredSwapchainDrainLag {
 			d.destroyHandles(d.dp.destroyImageView, r.views...)
 			d.destroyHandles(d.dp.destroySemaphore, r.sems...)
 			d.destroyHandles(d.dp.destroySwapchainKHR, r.swapchain)
@@ -142,6 +137,13 @@ func (s *vkSwapchainState) probeSurface(d *Device) error {
 		}
 	}
 	s.chosenFormat, s.supportedModes, s.fallbackMode, s.surfaceProbed = chosen, mask, fb, true
+	var caps vkSurfaceCapabilitiesKHR
+	if vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))) == vkSuccess {
+		u := caps.SupportedUsageFlags
+		s.canSample = u&vkImageUsageSampledBit != 0
+		s.canTransferSrc = u&vkImageUsageTransferSrcBit != 0
+		s.canInputAttachment = u&vkImageUsageInputAttachmentBit != 0
+	}
 	return nil
 }
 
@@ -186,7 +188,12 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	}
 	oldSC, oldViews, oldSems := s.swapchain, append([]vkImageView(nil), s.views...), append([]vkSemaphore(nil), s.renderDoneSems...)
 	s.views, s.renderDoneSems = s.views[:0], s.renderDoneSems[:0]
-	sci := vkSwapchainCreateInfoKHR{vkStructureTypeSwapchainCreateInfoKHR, 0, 0, s.surface, u64(minImg, chosen.Format), u64(chosen.ColorSpace, ext.Width), u64(ext.Height, 1), u64(usage, 0), 0, 0, u64(caps.CurrentTransform, compAlpha), u64(pm, vkTrue), oldSC}
+	var scFlags uint32
+	deferred := d.hasSwapchainMaint1
+	if deferred {
+		scFlags = vkSwapchainCreateDeferredMemoryAllocationBitEXT
+	}
+	sci := vkSwapchainCreateInfoKHR{vkStructureTypeSwapchainCreateInfoKHR, 0, uint64(scFlags), s.surface, u64(minImg, chosen.Format), u64(chosen.ColorSpace, ext.Width), u64(ext.Height, 1), u64(usage, 0), 0, 0, u64(caps.CurrentTransform, compAlpha), u64(pm, vkTrue), oldSC}
 	var newSC vkSwapchainKHR
 	res := vkCall4(d.dp.createSwapchainKHR, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&newSC)))
 	if oldSC != 0 {
@@ -198,7 +205,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 			sems:      oldSems,
 			retireVal: retireVal,
 		})
-		if len(s.retired) >= 4 || res != vkSuccess || newSC == 0 {
+		if len(s.retired) >= maxRetiredSwapchains || res != vkSuccess || newSC == 0 {
 			s.reclaimRetired(d, 0, true)
 		}
 	}
@@ -207,7 +214,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 		return d.vkErr("vkCreateSwapchainKHR", res)
 	}
 	s.swapchain, s.format, s.colorSpace, s.presentMode, s.width, s.height = newSC, chosen.Format, chosen.ColorSpace, pm, ext.Width, ext.Height
-	s.canSample, s.canTransferSrc, s.canInputAttachment = usage&vkImageUsageSampledBit != 0, usage&vkImageUsageTransferSrcBit != 0, usage&vkImageUsageInputAttachmentBit != 0
+	s.canSample, s.canTransferSrc, s.canInputAttachment, s.deferredAlloc = usage&vkImageUsageSampledBit != 0, usage&vkImageUsageTransferSrcBit != 0, usage&vkImageUsageInputAttachmentBit != 0, deferred
 	s.gen++
 	imgs, res := vkEnum[vkImage](d.dp.getSwapchainImagesKHR, 4, d.dev, uintptr(newSC))
 	if res < 0 || len(imgs) == 0 {
@@ -216,13 +223,32 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	s.images, s.views, s.layouts, s.lastFrames, s.renderDoneSems = imgs, make([]vkImageView, len(imgs)), make([]uint32, len(imgs)), make([]uint64, len(imgs)), make([]vkSemaphore, len(imgs))
 	sCI := vkSemaphoreCreateInfo{vkStructureTypeSemaphoreCreateInfo}
 	for i, img := range s.images {
-		var ok bool
-		if s.views[i], ok = d.newImageView(img, chosen.Format, vkImageAspectColorBit); !ok {
-			return fmt.Errorf("vulkan: vkCreateImageView(swapchain) failed")
+		if !deferred {
+			var ok bool
+			if s.views[i], ok = d.newImageView(img, chosen.Format, vkImageAspectColorBit); !ok {
+				return fmt.Errorf("vulkan: vkCreateImageView(swapchain) failed")
+			}
 		}
 		if err := d.vkErr("vkCreateSemaphore(renderDone)", vkCall4(d.dp.createSemaphore, d.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&s.renderDoneSems[i])))); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ensureImageView lazily creates the swapchain image view after vkAcquireNextImageKHR
+// has bound memory for imgIdx (required by VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT).
+func (s *vkSwapchainState) ensureImageView(d *Device, imgIdx uint32) (vkImageView, error) {
+	if int(imgIdx) >= len(s.views) || int(imgIdx) >= len(s.images) {
+		return 0, fmt.Errorf("vulkan: swapchain image index %d out of range", imgIdx)
+	}
+	if s.views[imgIdx] != 0 {
+		return s.views[imgIdx], nil
+	}
+	v, ok := d.newImageView(s.images[imgIdx], s.format, vkImageAspectColorBit)
+	if !ok {
+		return 0, fmt.Errorf("vulkan: vkCreateImageView(swapchain[%d]) failed", imgIdx)
+	}
+	s.views[imgIdx] = v
+	return v, nil
 }

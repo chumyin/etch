@@ -328,6 +328,18 @@ func (p *Portal) loadSettingsCache() bool {
 	return false
 }
 
+// settingsCachedOrPending reports whether the live portal settings cache is
+// ready to read, or whether WatchSettings is already warming it asynchronously
+// (in which case startup readers should return safe defaults without blocking
+// on D-Bus roundtrips; listeners are notified once async warmup finishes).
+func (p *Portal) settingsCachedOrPending() (ready, pending bool) {
+	p.mu.Lock()
+	ready = p.settingsLoaded
+	pending = !ready && p.settingsWatchStarted && !p.closed
+	p.mu.Unlock()
+	return ready, pending
+}
+
 func (p *Portal) ensureSettingsCached() bool {
 	p.mu.Lock()
 	if p.settingsLoaded {
@@ -471,8 +483,20 @@ func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 	if start {
 		go func() {
 			defer p.bgWG.Done()
-			if p.ensureSettingsWatch() == nil {
-				p.loadSettingsCache()
+			if p.ensureSettingsWatch() == nil && p.loadSettingsCache() {
+				p.mu.Lock()
+				avail := p.settingsAvailable
+				hasButtons := p.derived.buttonStart != "" || p.derived.buttonEnd != ""
+				listeners := slices.Clone(p.settingsListeners)
+				p.mu.Unlock()
+				if avail && len(listeners) > 0 {
+					for _, l := range listeners {
+						l(AppearanceSettingsNS, "color-scheme", dbus.Variant{})
+						if hasButtons {
+							l(GnomeWMSettingsNS, "button-layout", dbus.Variant{})
+						}
+					}
+				}
 			}
 		}()
 	}
@@ -481,11 +505,13 @@ func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 // ColorScheme reads org.freedesktop.appearance color-scheme (falling back to
 // org.gnome.desktop.interface color-scheme): 1 = dark, 2 = light, 0 = no preference.
 func (p *Portal) ColorScheme() (uint32, bool) {
-	if p.ensureSettingsCached() {
+	if ready, pending := p.settingsCachedOrPending(); ready {
 		p.mu.Lock()
 		n, ok := p.derived.colorScheme, p.derived.colorSchemeOK
 		p.mu.Unlock()
 		return n, ok
+	} else if pending {
+		return 0, false
 	}
 	if v, ok := p.ReadSetting(AppearanceSettingsNS, "color-scheme"); ok {
 		if n, ok := toUint32(v); ok && n != 0 {
@@ -506,11 +532,13 @@ func (p *Portal) ColorScheme() (uint32, bool) {
 // ButtonLayout reads window decoration button layout (e.g. "appmenu:minimize,maximize,close")
 // from the settings portal, returning ("", "") if unset.
 func (p *Portal) ButtonLayout() (start, end string) {
-	if p.ensureSettingsCached() {
+	if ready, pending := p.settingsCachedOrPending(); ready {
 		p.mu.Lock()
 		start, end = p.derived.buttonStart, p.derived.buttonEnd
 		p.mu.Unlock()
 		return start, end
+	} else if pending {
+		return "", ""
 	}
 	if raw, ok := p.readSettingString(GnomeWMSettingsNS, "button-layout"); ok && raw != "" {
 		return parseButtonLayout(raw)
@@ -538,11 +566,13 @@ func parseButtonLayout(raw string) (start, end string) {
 // UIFont reads the desktop interface font family from the settings portal
 // (stripping style/size suffix such as "Cantarell 11" -> "Cantarell").
 func (p *Portal) UIFont() string {
-	if p.ensureSettingsCached() {
+	if ready, pending := p.settingsCachedOrPending(); ready {
 		p.mu.Lock()
 		font := p.derived.uiFont
 		p.mu.Unlock()
 		return font
+	} else if pending {
+		return ""
 	}
 	spec, _ := p.readSettingString(GnomeInterfaceSettingsNS, "font-name")
 	return parseFontFamily(spec)
@@ -610,11 +640,13 @@ func portalFontRendering(ns map[string]dbus.Variant) driver.FontRendering {
 // FontRendering reads font antialiasing/hinting/subpixel preferences from the
 // settings portal.
 func (p *Portal) FontRendering() driver.FontRendering {
-	if p.ensureSettingsCached() {
+	if ready, pending := p.settingsCachedOrPending(); ready {
 		p.mu.Lock()
 		r := p.derived.fontRendering
 		p.mu.Unlock()
 		return r
+	} else if pending {
+		return driver.FontRendering{}
 	}
 	all, ok := p.ReadAllSettings(GnomeInterfaceSettingsNS)
 	if !ok {
@@ -626,11 +658,13 @@ func (p *Portal) FontRendering() driver.FontRendering {
 // DoubleClick reads the double-click time threshold from the settings portal,
 // defaulting to 400ms / 5px.
 func (p *Portal) DoubleClick() driver.DoubleClick {
-	if p.ensureSettingsCached() {
+	if ready, pending := p.settingsCachedOrPending(); ready {
 		p.mu.Lock()
 		dc := p.derived.doubleClick
 		p.mu.Unlock()
 		return dc
+	} else if pending {
+		return driver.DoubleClick{Time: 400 * time.Millisecond, DX: 5, DY: 5}
 	}
 	ms := 400
 	if v, ok := p.ReadSetting(GnomePeripheralsMouseNS, "double-click"); ok {
@@ -648,11 +682,13 @@ func (p *Portal) DoubleClick() driver.DoubleClick {
 // Preferences reads desktop accessibility/appearance preferences from the
 // Settings portal (reduced motion, accent color, high contrast, text scale).
 func (p *Portal) Preferences() driver.Preferences {
-	if p.ensureSettingsCached() {
+	if ready, pending := p.settingsCachedOrPending(); ready {
 		p.mu.Lock()
 		prefs := p.derived.prefs
 		p.mu.Unlock()
 		return prefs
+	} else if pending {
+		return driver.Preferences{}
 	}
 	all, ok := p.ReadAllSettings(AppearanceSettingsNS, GnomeInterfaceSettingsNS)
 	if !ok {

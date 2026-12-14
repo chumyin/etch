@@ -581,7 +581,7 @@ func (s *Surface) Resize(w, h, scale float32) {
 	}
 	s.dirtyRender = true
 	if !s.inStepFrame.Load() && !s.inLiveResize() {
-		s.wake()
+		s.wakeWithUrgency(true)
 	}
 }
 

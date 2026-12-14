@@ -37,7 +37,14 @@ func (r *Renderer) acquireRenderTarget(seq uint64) (*vkTex, uint32, error) {
 		age := uint32(bool2Int(r.offscreenRendered && !r.needFullFrame))
 		return &r.offscreenTex, age, nil
 	}
-	r.swap.reclaimRetired(r.dev, r.completedTimeline(r.timelineSem), false)
+	if r.swapDirty || r.swap.swapchain == 0 || r.swap.width != uint32(r.width) || r.swap.height != uint32(r.height) {
+		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
+			return nil, 0, err
+		}
+		if r.swap.swapchain == 0 {
+			return nil, 0, gpu.ErrFrameSkipped
+		}
+	}
 	imgIdx, acqRes, ok := r.acquirer.take(r.swap.swapchain)
 	acqSem := r.acqSems[r.nextAcqSem]
 	if !ok {
@@ -56,18 +63,22 @@ func (r *Renderer) acquireRenderTarget(seq uint64) (*vkTex, uint32, error) {
 	if acqRes < 0 || int(imgIdx) >= len(r.swap.images) {
 		return nil, 0, gpu.ErrFrameSkipped
 	}
+	imgView, err := r.swap.ensureImageView(r.dev, imgIdx)
+	if err != nil {
+		return nil, 0, err
+	}
 	prevSeq := r.swap.lastFrames[imgIdx]
 	var age uint32
-	if !r.needFullFrame && prevSeq > 0 && prevSeq <= seq && seq-prevSeq+1 <= 4 {
-		age = uint32(seq-prevSeq) + 1
+	if !r.needFullFrame && prevSeq > 0 && prevSeq < seq && seq-prevSeq <= 4 {
+		age = uint32(seq - prevSeq)
 	}
 	r.curImgIdx, r.swap.lastFrames[imgIdx] = imgIdx, seq
-	r.activeTex = &vkTex{img: r.swap.images[imgIdx], view: r.swap.views[imgIdx], w: r.width, h: r.height, fmt: r.colorFmt, layout: r.swap.layouts[imgIdx], unowned: true}
+	r.activeTex = &vkTex{img: r.swap.images[imgIdx], view: imgView, w: r.width, h: r.height, fmt: r.colorFmt, layout: r.swap.layouts[imgIdx], unowned: true}
 	return r.activeTex, age, nil
 }
 
 func (r *Renderer) buildActiveDirty(sc *scene.GPUScene, bufAge uint32, vpW, vpH, scale float32) ([]geom.RectF, bool) {
-	if bufAge == 0 || r.needFullFrame || len(sc.DirtyRects) == 0 {
+	if bufAge == 0 || (r.lastReportedAge > 0 && bufAge > r.lastReportedAge) || r.needFullFrame || len(sc.DirtyRects) == 0 {
 		r.activeDirtyBuf = r.activeDirtyBuf[:0]
 		r.dirtyPxRects = r.dirtyPxRects[:0]
 		return nil, false
@@ -439,7 +450,34 @@ func (r *Renderer) Present() error {
 	res := vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.sc.sub)), 0)
 	var presRes vkResult
 	if res == vkSuccess && !r.isOffscreen && r.swap.swapchain != 0 {
-		r.sc.pi = vkPresentInfoKHR{vkStructureTypePresentInfoKHR, 0, 1, uint64(uintptr(unsafe.Pointer(&r.swap.renderDoneSems[r.curImgIdx]))), 1, uint64(uintptr(unsafe.Pointer(&r.swap.swapchain))), uint64(uintptr(unsafe.Pointer(&r.curImgIdx)))}
+		var piNext uint64
+		if r.dev.hasIncrementalPresent && !r.needFullFrame && len(r.dirtyPxRects) > 0 && len(r.dirtyPxRects) <= len(r.sc.presentRects) {
+			n := 0
+			for _, dr := range r.dirtyPxRects {
+				w, h := dr.Dx(), dr.Dy()
+				if w <= 0 || h <= 0 {
+					continue
+				}
+				r.sc.presentRects[n] = vkRectLayerKHR{
+					Offset: vkOffset2D{X: int32(dr.Min.X), Y: int32(dr.Min.Y)},
+					Extent: vkExtent2D{Width: uint32(w), Height: uint32(h)},
+				}
+				n++
+			}
+			if n > 0 {
+				r.sc.presentRegion = vkPresentRegionKHR{
+					RectangleCount: uint32(n),
+					PRectangles:    uintptr(unsafe.Pointer(&r.sc.presentRects[0])),
+				}
+				r.sc.presentRegions = vkPresentRegionsKHR{
+					SType:          vkStructureTypePresentRegionsKHR,
+					SwapchainCount: 1,
+					PRegions:       uintptr(unsafe.Pointer(&r.sc.presentRegion)),
+				}
+				piNext = uint64(uintptr(unsafe.Pointer(&r.sc.presentRegions)))
+			}
+		}
+		r.sc.pi = vkPresentInfoKHR{vkStructureTypePresentInfoKHR, piNext, 1, uint64(uintptr(unsafe.Pointer(&r.swap.renderDoneSems[r.curImgIdx]))), 1, uint64(uintptr(unsafe.Pointer(&r.swap.swapchain))), uint64(uintptr(unsafe.Pointer(&r.curImgIdx)))}
 		presRes = vkCall2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.sc.pi)))
 	}
 	r.dev.queueMu.Unlock()
@@ -452,7 +490,7 @@ func (r *Renderer) Present() error {
 	}
 	r.setRenderBusy(false)
 	if presRes == vkErrorOutOfDateKHR || presRes == vkSuboptimalKHR {
-		_ = r.rebuildSwapchain(uint32(r.width), uint32(r.height))
+		r.swapDirty = true
 	} else if presRes < 0 {
 		return r.dev.vkErr("vkQueuePresentKHR", presRes)
 	}
@@ -461,8 +499,10 @@ func (r *Renderer) Present() error {
 	}
 	r.curSlot = (r.curSlot + 1) % maxInFlight
 	if !r.isOffscreen && r.swap.swapchain != 0 {
+		r.swap.reclaimRetired(r.dev, r.completedTimeline(r.timelineSem), false)
 		nowNS := time.Now().UnixNano()
-		if r.motionActive || (r.lastPresentNS != 0 && nowNS-r.lastPresentNS <= int64(250*time.Millisecond)) {
+		recentResize := r.lastResizeNS != 0 && nowNS-r.lastResizeNS <= int64(250*time.Millisecond)
+		if r.motionActive && !r.swapDirty && !recentResize {
 			acqSem := r.acqSems[r.nextAcqSem]
 			r.nextAcqSem = (r.nextAcqSem + 1) % len(r.acqSems)
 			r.acquirer.start(r.swap.swapchain, acqSem)
@@ -1113,7 +1153,11 @@ func (r *Renderer) dispatchBlurPass(srcTex, dstTex *vkTex, slot *frameSlot, ox, 
 		ProgDir:       progDir,
 		SigmaScale:    sigmaScale,
 	}
-	r.bindAndPush(slot.cmd, vkPipelineBindPointCompute, r.dev.plBlur, r.dev.psoROIBlur, 1, vkShaderStageComputeBit, unsafe.Pointer(&r.sc.bp), unsafe.Sizeof(r.sc.bp))
+	blurPSO, err := r.dev.ensureBlurPSO()
+	if err != nil {
+		return
+	}
+	r.bindAndPush(slot.cmd, vkPipelineBindPointCompute, r.dev.plBlur, blurPSO, 1, vkShaderStageComputeBit, unsafe.Pointer(&r.sc.bp), unsafe.Sizeof(r.sc.bp))
 	vkCall4(r.dev.dp.cmdDispatch, slot.cmd, uintptr((dstW+15)/16), uintptr((dstH+15)/16), 1)
 	r.transitionTex(dstTex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2FragmentShaderBit|vkPipelineStage2ComputeShaderBit, vkAccess2ShaderSampledReadBit)
 }

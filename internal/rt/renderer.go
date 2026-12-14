@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"testing"
 
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/d3d12"
@@ -16,9 +17,16 @@ import (
 )
 
 func init() {
-	if runtime.GOOS == "windows" && os.Getenv("ETCH_NO_GPU_PREWARM") != "1" {
+	if os.Getenv("ETCH_NO_GPU_PREWARM") == "1" || testing.Testing() {
+		return
+	}
+	switch runtime.GOOS {
+	case "windows":
 		// Asynchronously prewarm the shared D3D12 device and SM 5.1 pipelines without blocking window show.
 		d3d12.PrewarmSharedDevice()
+	case "linux":
+		// Asynchronously prewarm the shared Vulkan device and pipeline cache while Wayland + UI init run.
+		vulkan.PrewarmSharedDevice()
 	}
 }
 

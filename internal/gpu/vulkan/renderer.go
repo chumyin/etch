@@ -7,6 +7,7 @@ import (
 	"image"
 	"math"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -63,8 +64,11 @@ type (
 		wSet       vkWriteDescriptorSet
 		cbInfo     vkCommandBufferSubmitInfo
 		sub        vkSubmitInfo2
-		pi         vkPresentInfoKHR
-		wi         vkSemaphoreWaitInfo
+		pi             vkPresentInfoKHR
+		presentRects   [16]vkRectLayerKHR
+		presentRegion  vkPresentRegionKHR
+		presentRegions vkPresentRegionsKHR
+		wi             vkSemaphoreWaitInfo
 		wiSem      vkSemaphore
 		wiVal      uint64
 		imgBar     vkImageMemoryBarrier2
@@ -75,17 +79,17 @@ type (
 		dev                                                                                        *Device
 		host                                                                                       driver.RenderHost
 		isOffscreen, needFullFrame, offscreenRendered, offscreenExported                           bool
-		firstSent, motionActive, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
-		mainUseDepth, mainPreserveDepth                                                            bool
-		colorFmt                                                                                   uint32
-		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                                int
-		curTBDRTier, curTBDRNumAtts, curTBDRWriteSlot, curLayerDepth                               int
-		tbdrNeedPrivate, tbdrPrivate                                                               bool
-		curImgIdx, backdropCount                                                                   uint32
-		curAcquireSem, timelineSem, exportSem                                                      vkSemaphore
-		scale                                                                                      float32
-		lastCPUEncodeUS                                                                            float64
-		lastPresentNS                                                                              int64
+		firstSent, motionActive, swapDirty, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
+		mainUseDepth, mainPreserveDepth                                                                       bool
+		colorFmt, lastReportedAge                                                                             uint32
+		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                                           int
+		curTBDRTier, curTBDRNumAtts, curTBDRWriteSlot, curLayerDepth                                          int
+		tbdrNeedPrivate, tbdrPrivate                                                                          bool
+		curImgIdx, backdropCount                                                                              uint32
+		curAcquireSem, timelineSem, exportSem                                                                 vkSemaphore
+		scale                                                                                                 float32
+		lastCPUEncodeUS                                                                                       float64
+		lastPresentNS, lastResizeNS                                                                           int64
 		timelineVal, exportVal, frameSeq, lastSubmittedFence, renderGen                            atomic.Uint64
 		destroyed                                                                                  atomic.Bool
 		sceneUpload                                                                                gpu.SceneUploadTracker
@@ -181,7 +185,10 @@ func newRenderer(dev *Device, host driver.RenderHost, offscreen bool, w, h int, 
 		if offscreen {
 			err = r.Resize(w, h, scale)
 		} else {
-			err = r.rebuildSwapchain(uint32(w), uint32(h))
+			if err = r.swap.probeSurface(dev); err == nil {
+				r.colorFmt = r.swap.chosenFormat.Format
+				r.swapDirty = true
+			}
 		}
 	}
 	if err != nil {
@@ -406,32 +413,57 @@ func (r *Renderer) SetMotionActive(a bool) {
 	}
 }
 func (r *Renderer) Ready(wake func()) bool {
-	return r == nil || r.isOffscreen || r.swap.swapchain == 0 || r.residency != gpu.ResidencyActive || r.acquirer.ready(r.swap.swapchain, wake)
+	return r == nil || r.isOffscreen || r.swapDirty || r.swap.swapchain == 0 || r.residency != gpu.ResidencyActive || r.acquirer.ready(r.swap.swapchain, wake)
 }
 
 func (r *Renderer) BufferAge() uint32 {
-	if r == nil || r.needFullFrame {
+	if r == nil || r.needFullFrame || r.swapDirty {
+		if r != nil {
+			r.lastReportedAge = 0
+		}
 		return 0
 	}
 	if r.isOffscreen {
-		return uint32(bool2Int(r.offscreenRendered && r.offscreenTex.img != 0))
+		age := uint32(bool2Int(r.offscreenRendered && r.offscreenTex.img != 0))
+		r.lastReportedAge = age
+		return age
 	}
-	imgIdx, ok := r.acquirer.peek(r.swap.swapchain)
-	if !ok || int(imgIdx) >= len(r.swap.lastFrames) {
+	cur := r.frameSeq.Load()
+	if imgIdx, ok := r.acquirer.peek(r.swap.swapchain); ok && int(imgIdx) < len(r.swap.lastFrames) {
+		last := r.swap.lastFrames[imgIdx]
+		if last == 0 || last > cur || cur-last+1 > 4 {
+			r.lastReportedAge = 0
+			return 0
+		}
+		age := uint32(cur-last) + 1
+		r.lastReportedAge = age
+		return age
+	}
+	// When no speculative image is pre-acquired (e.g. idle -> hover wakeup), report
+	// the conservative maximum age across recently rendered swapchain images. If
+	// acquireRenderTarget later receives an untouched or older image, buildActiveDirty
+	// automatically falls back to a full-frame render.
+	if r.swap.swapchain == 0 || len(r.swap.lastFrames) == 0 {
+		r.lastReportedAge = 0
 		return 0
 	}
-	cur, last := r.frameSeq.Load(), r.swap.lastFrames[imgIdx]
-	if last == 0 || last > cur || cur-last+1 > 4 {
-		return 0
+	var maxAge uint32
+	for _, last := range r.swap.lastFrames {
+		if last == 0 || last > cur || cur-last+1 > 4 {
+			continue
+		}
+		if a := uint32(cur-last) + 1; a > maxAge {
+			maxAge = a
+		}
 	}
-	return uint32(cur-last) + 1
+	r.lastReportedAge = maxAge
+	return maxAge
 }
 
 func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	if r.acquirer.invalidate() {
 		r.nextAcqSem = (r.nextAcqSem + 1) % len(r.acqSems)
 	}
-	r.swap.reclaimRetired(r.dev, r.completedTimeline(r.timelineSem), false)
 	opaque, paced := true, true
 	if r.host != nil {
 		opaque, paced = !r.host.ShowsMaterial(), r.host.Caps()&driver.CapDisplayLink != 0
@@ -439,6 +471,7 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	if err := r.swap.initOrRebuild(r.dev, w, h, opaque, paced, r.timelineVal.Load()); err != nil {
 		return err
 	}
+	r.swapDirty = false
 	if r.swap.swapchain != 0 {
 		r.colorFmt, r.width, r.height = r.swap.format, int(r.swap.width), int(r.swap.height)
 	}
@@ -470,7 +503,10 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	}
 	r.tbdrPrivate = false
 	if !r.isOffscreen {
-		return r.rebuildSwapchain(uint32(width), uint32(height))
+		// Coalesce rapid configure/resize events to a single swapchain rebuild in acquireRenderTarget.
+		r.swapDirty = true
+		r.lastResizeNS = time.Now().UnixNano()
+		return nil
 	}
 	if r.offscreenExported && r.offscreenTex.img != 0 {
 		// Ensure any consumer renderer on SharedDevice() finishes sampling the exported VkImage before retirement.

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestSwapchainAcquirerReadyDeferAndWake(t *testing.T) {
@@ -148,4 +149,86 @@ func TestSwapchainAcquirerTimeoutCancelAndDirtySem(t *testing.T) {
 		t.Fatal("expected discardedSignaled=false on cached vkErrorOutOfDateKHR")
 	}
 	a3.stop()
+}
+
+func TestIncrementalPresentStructABI(t *testing.T) {
+	if sz := unsafe.Sizeof(vkRectLayerKHR{}); sz != 20 {
+		t.Fatalf("vkRectLayerKHR size = %d, want 20", sz)
+	}
+	if sz := unsafe.Sizeof(vkPresentRegionKHR{}); sz != 16 {
+		t.Fatalf("vkPresentRegionKHR size = %d, want 16", sz)
+	}
+	if off := unsafe.Offsetof(vkPresentRegionKHR{}.PRectangles); off != 8 {
+		t.Fatalf("vkPresentRegionKHR.PRectangles offset = %d, want 8", off)
+	}
+	if sz := unsafe.Sizeof(vkPresentRegionsKHR{}); sz != 32 {
+		t.Fatalf("vkPresentRegionsKHR size = %d, want 32", sz)
+	}
+	if off := unsafe.Offsetof(vkPresentRegionsKHR{}.PNext); off != 8 {
+		t.Fatalf("vkPresentRegionsKHR.PNext offset = %d, want 8", off)
+	}
+	if off := unsafe.Offsetof(vkPresentRegionsKHR{}.SwapchainCount); off != 16 {
+		t.Fatalf("vkPresentRegionsKHR.SwapchainCount offset = %d, want 16", off)
+	}
+	if off := unsafe.Offsetof(vkPresentRegionsKHR{}.PRegions); off != 24 {
+		t.Fatalf("vkPresentRegionsKHR.PRegions offset = %d, want 24", off)
+	}
+	if sz := unsafe.Sizeof(vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT{}); sz != 24 {
+		t.Fatalf("vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT size = %d, want 24", sz)
+	}
+	if off := unsafe.Offsetof(vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT{}.PNext); off != 8 {
+		t.Fatalf("vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT.PNext offset = %d, want 8", off)
+	}
+	if off := unsafe.Offsetof(vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT{}.SwapchainMaintenance1); off != 16 {
+		t.Fatalf("vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT.SwapchainMaintenance1 offset = %d, want 16", off)
+	}
+}
+
+func TestRendererBufferAgeConservativeFallback(t *testing.T) {
+	r := &Renderer{}
+	r.swap.swapchain = 1
+	r.swap.lastFrames = []uint64{7, 6, 3}
+	r.frameSeq.Store(7)
+
+	// Without a pre-acquired image, BufferAge reports the conservative max age
+	// across non-stale slots (7 -> age 1, 6 -> age 2), skipping stale slot 3 (>4).
+	if got := r.BufferAge(); got != 2 {
+		t.Fatalf("BufferAge = %d, want 2", got)
+	}
+	if r.lastReportedAge != 2 {
+		t.Fatalf("lastReportedAge = %d, want 2", r.lastReportedAge)
+	}
+
+	// Dirty swapchain or needFullFrame resets reported age to 0.
+	r.swapDirty = true
+	if got := r.BufferAge(); got != 0 {
+		t.Fatalf("BufferAge with swapDirty = %d, want 0", got)
+	}
+	r.swapDirty = false
+	r.needFullFrame = true
+	if got := r.BufferAge(); got != 0 {
+		t.Fatalf("BufferAge with needFullFrame = %d, want 0", got)
+	}
+}
+
+func TestSwapchainReclaimRetiredDeferredDrain(t *testing.T) {
+	dev := &Device{dev: 1}
+	s := &vkSwapchainState{
+		retired: []retiredSwapchain{
+			{swapchain: 10, retireVal: 5},
+			{swapchain: 11, retireVal: 8},
+		},
+	}
+	s.reclaimRetired(dev, 5+retiredSwapchainDrainLag-1, false)
+	if len(s.retired) != 2 {
+		t.Fatalf("retired drained early: got %d, want 2", len(s.retired))
+	}
+	s.reclaimRetired(dev, 5+retiredSwapchainDrainLag, false)
+	if len(s.retired) != 1 || s.retired[0].swapchain != 11 {
+		t.Fatalf("unexpected retired after first drain: %+v", s.retired)
+	}
+	s.reclaimRetired(dev, 0, true)
+	if len(s.retired) != 0 {
+		t.Fatalf("retired not cleared on all=true: %d", len(s.retired))
+	}
 }

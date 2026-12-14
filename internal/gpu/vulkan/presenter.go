@@ -7,7 +7,7 @@ import (
 	"unsafe"
 )
 
-const acquirePollTimeoutNS uint64 = 50_000_000
+const acquirePollTimeoutNS uint64 = 8_000_000
 
 type vkAcquireReq struct {
 	sc  vkSwapchainKHR

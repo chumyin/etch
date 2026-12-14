@@ -27,6 +27,7 @@ var (
 	_ gpu.ExportPassReader        = (*Renderer)(nil)
 )
 
+func PrewarmSharedDevice()                                          {}
 func SharedDevice() (*Device, error)                                { return nil, ErrUnsupported }
 func NewDevice() (*Device, error)                                   { return nil, ErrUnsupported }
 func NewDeviceWithOptions(_ DeviceOptions) (*Device, error)         { return nil, ErrUnsupported }

@@ -394,11 +394,6 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	}
 	s.AttachConn(conn)
 	if conn.Surface != nil {
-		if s.renderer == nil {
-			if r := attachDefaultHostRenderer(conn.Surface); r != nil {
-				s.SetRenderer(r)
-			}
-		}
 		if w, h, sc := conn.Surface.Size(); w > 0 && h > 0 {
 			s.Resize(float32(w), float32(h), float32(sc))
 		}
@@ -430,5 +425,10 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	s.AttachDevControl()
 	if s.onAttachHook != nil {
 		s.onAttachHook()
+	}
+	if conn.Surface != nil && s.renderer == nil {
+		if r := attachDefaultHostRenderer(conn.Surface); r != nil {
+			s.SetRenderer(r)
+		}
 	}
 }
