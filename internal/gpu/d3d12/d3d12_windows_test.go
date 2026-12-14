@@ -202,12 +202,13 @@ func TestD3D12OffscreenRenderAndReadback(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	// Verify custom SM 5.1 material compilation via inbox d3dcompiler_47.dll.
+	// Verify Naga-emitted SM 5.1 HLSL custom material compilation via inbox d3dcompiler_47.dll.
 	matReg := gpu.NewMaterialRegistry()
 	matH, ok := matReg.Register(gpu.MaterialDesc{
-		Name:           "test_solid",
-		BlendMode:      gpu.MaterialBlendPremul,
-		PortableSource: "return vec4(0.0, 0.0, 1.0, 1.0);",
+		Name:       "test_solid",
+		EntryPoint: "_etch_custom_fs",
+		BlendMode:  gpu.MaterialBlendPremul,
+		HLSLSource: testSolidBlueHLSL,
 	})
 	if !ok {
 		t.Fatal("MaterialRegistry.Register failed")
@@ -620,23 +621,26 @@ func TestD3D12BlendNormalProgressiveBlurAndOverflowHeap(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	// Verify 1-arg HLSLSource + PortableSource with mix/fract/mod/inversesqrt + loop sampling compile cleanly.
+	// Verify Naga-emitted HLSL SM 5.1 shaders (solid + math/loop/texture sampling + raw ByteAddressBuffer clip chain) compile cleanly.
 	matReg := gpu.NewMaterialRegistry()
 	matH1, ok := matReg.Register(gpu.MaterialDesc{
-		Name:       "hlsl_one_arg",
+		Name:       "naga_hlsl_solid",
+		EntryPoint: "_etch_custom_fs",
 		BlendMode:  gpu.MaterialBlendPremul,
-		HLSLSource: "float4 etch_main(EtchFrag frag) { return float4(0.0, 1.0, 0.0, 1.0); }",
+		HLSLSource: testSolidGreenHLSL,
 	})
 	if !ok {
-		t.Fatal("Register hlsl_one_arg failed")
+		t.Fatal("Register naga_hlsl_solid failed")
 	}
 	matH2, ok := matReg.Register(gpu.MaterialDesc{
-		Name:           "portable_math_loop",
-		BlendMode:      gpu.MaterialBlendPremul,
-		PortableSource: "float acc = 0.0; for (int i = 0; i < 2; i++) { acc += etch_sample(0, vec2(fract(frag.uv.x), mod(frag.uv.y, 1.0))).r; } float s = mix(0.25, 0.75, inversesqrt(4.0)); return vec4(s, acc * 0.0, 1.0, 1.0);",
+		Name:            "naga_hlsl_math_loop",
+		EntryPoint:      "_etch_custom_fs",
+		BlendMode:       gpu.MaterialBlendPremul,
+		ExpectsTextures: 1,
+		HLSLSource:      testMathLoopHLSL,
 	})
 	if !ok {
-		t.Fatal("Register portable_math_loop failed")
+		t.Fatal("Register naga_hlsl_math_loop failed")
 	}
 	for _, id := range []uint16{gpu.MaterialID(matH1), gpu.MaterialID(matH2)} {
 		me, _ := matReg.Get(id)

@@ -3,11 +3,9 @@
 package gpu_test
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"os/exec"
 	"testing"
 	"unsafe"
 
@@ -19,22 +17,6 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/gpu/vulkan"
 )
-
-func compileTestCustomSPIRV(t testing.TB, desc gpu.MaterialDesc) []byte {
-	t.Helper()
-	glslc, err := exec.LookPath("glslc")
-	if err != nil {
-		t.Fatalf("glslc not found: %v", err)
-	}
-	cmd := exec.Command(glslc, "--target-env=vulkan1.3", "--target-spv=spv1.6", "-O", "-fshader-stage=frag", "-x", "glsl", "-", "-o", "-")
-	cmd.Stdin = bytes.NewReader([]byte(gpu.BuildPortableCustomGLSL(desc)))
-	var out, errBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errBuf
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("glslc %s: %v (%s)", desc.Name, err, errBuf.String())
-	}
-	return out.Bytes()
-}
 
 func compilePlanFor(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode) *gpu.RDGPlan {
 	var c gpu.RDGCompiler
@@ -501,15 +483,16 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
 	matDesc := gpu.MaterialDesc{
-		Name:            "threeway_portable_tex",
-		PortableSource:  `vec4 s = etch_sample(0, frag.uv); return vec4(s.rgb * frag.color.rgb, 1.0);`,
+		Name:            "threeway_naga_tex",
+		EntryPoint:      "_etch_custom_fs",
+		MSLSource:       parityTexMSL,
+		SPIRV:           parityTexSPIRV,
 		ExpectsTextures: 1,
 		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
 			s := in.SampleTex0(in.UV[0], in.UV[1])
 			return [4]float32{s[0] * in.Color[0], s[1] * in.Color[1], s[2] * in.Color[2], 1}
 		},
 	}
-	matDesc.SPIRV = compileTestCustomSPIRV(t, matDesc)
 	matH, ok := matReg.Register(matDesc)
 	if !ok {
 		t.Fatal("Register portable custom material failed")
@@ -799,15 +782,16 @@ func TestWaveAHardeningThreeWayParity(t *testing.T) {
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
 	backdropMatDesc := gpu.MaterialDesc{
-		Name:           "hardening_backdrop_tint",
-		ReadsBackdrop:  true,
-		PortableSource: `vec4 b = etch_sample(0, frag.uv); return vec4(b.rgb * vec3(0.5, 1.0, 0.75) + vec3(0.15, 0.05, 0.0), 1.0);`,
+		Name:          "hardening_backdrop_tint",
+		EntryPoint:    "_etch_custom_fs",
+		ReadsBackdrop: true,
+		MSLSource:     parityBackdropMSL,
+		SPIRV:         parityBackdropSPIRV,
 		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
 			b := in.SampleTex0(in.UV[0], in.UV[1])
 			return [4]float32{b[0]*0.5 + 0.15, b[1] + 0.05, b[2] * 0.75, 1}
 		},
 	}
-	backdropMatDesc.SPIRV = compileTestCustomSPIRV(t, backdropMatDesc)
 	bdMatH, ok := matReg.Register(backdropMatDesc)
 	if !ok {
 		t.Fatal("Register backdrop custom material failed")
@@ -1025,13 +1009,14 @@ func TestWaveAHardeningThreeWayParity(t *testing.T) {
 				t.Fatalf("vulkan Resize(%dx%d): %v", w, h, err)
 			}
 			tmpMat := gpu.MaterialDesc{
-				Name:           fmt.Sprintf("transient_mat_%d", i),
-				PortableSource: `return vec4(frag.uv.x, frag.uv.y, 0.5, 1.0) * frag.color;`,
+				Name:       fmt.Sprintf("transient_mat_%d", i),
+				EntryPoint: "_etch_custom_fs",
+				MSLSource:  parityTransientMSL,
+				SPIRV:      parityTransientSPIRV,
 				SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
 					return [4]float32{in.UV[0] * in.Color[0], in.UV[1] * in.Color[1], 0.5 * in.Color[2], in.Color[3]}
 				},
 			}
-			tmpMat.SPIRV = compileTestCustomSPIRV(t, tmpMat)
 			mh, ok := matReg.Register(tmpMat)
 			if !ok {
 				t.Fatal("transient Register material failed")

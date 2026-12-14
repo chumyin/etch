@@ -212,10 +212,10 @@ func (d *Device) queryCapabilities() {
 }
 
 func (d *Device) initRootSigAndShaders() error {
-	// SM 5.1 Root Signature (Resource Binding Tier 1/2/3 universal, 122 SRVs <= 128, 6 UAVs <= 8):
+	// SM 5.1 Root Signature (Resource Binding Tier 1/2/3 universal, 124 SRVs <= 128, 6 UAVs <= 8):
 	// [0] Root CBV b0, space0 (FrameUniforms / GroupOpUniforms / ClearUniforms / BlurParams)
 	// [1] 8x 32-bit Root Constants b1, space0 (baseInstance, aux...)
-	// [2] DescriptorTable t0..t21, space0 (22 frame buffer SRVs)
+	// [2] DescriptorTable t0..t23, space0 (22 structured + 2 raw ByteAddressBuffer SRVs for custom PS)
 	// [3] DescriptorTable u0..u4,  space0 (5 frame buffer UAVs)
 	// [4] DescriptorTable t0..t3,  space1 (4 pass-local Texture2D SRVs: custom/layer/blit/blur)
 	// [5] DescriptorTable u0,      space1 (1 pass-local RWTexture2D UAV: ROI blur dst)
@@ -530,14 +530,17 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 		psBC = entry.Desc.DXIL
 	}
 	if len(psBC) == 0 {
-		if entry.Desc.HLSLSource != "" || entry.Desc.PortableSource != "" {
-			hlsl := gpu.BuildPortableCustomHLSL(entry.Desc)
+		if entry.Desc.HLSLSource != "" {
+			ep := entry.Desc.EntryPoint
+			if ep == "" || ep == "etch_main" {
+				ep = "_etch_custom_fs"
+			}
 			var err error
-			if psBC, err = compileHLSLCached(hlsl, "_etch_custom_ps", "ps_5_1"); err != nil {
+			if psBC, err = compileHLSLCached(entry.Desc.HLSLSource, ep, "ps_5_1"); err != nil {
 				return 0, err
 			}
 		} else if len(entry.Desc.DXIL) > 0 {
-			return 0, fmt.Errorf("d3d12: custom material %q provides non-DXBC bytecode (DXIL cannot mix with vs_5_1 DXBC) without HLSL/Portable source", entry.Desc.Name)
+			return 0, fmt.Errorf("d3d12: custom material %q provides non-DXBC bytecode (DXIL cannot mix with vs_5_1 DXBC) without HLSL source", entry.Desc.Name)
 		} else {
 			return 0, nil
 		}

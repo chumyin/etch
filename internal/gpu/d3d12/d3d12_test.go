@@ -101,9 +101,9 @@ func TestSceneABISizesAndOffsets(t *testing.T) {
 	if off := unsafe.Offsetof(fu.SceneFlags); off != 60 {
 		t.Fatalf("offsetof(frameUniformsGPU.SceneFlags) = %d, want 60", off)
 	}
-	if heapFrameSRVCount != 22 || heapOffCullCountsUAV != 22 || heapOffIndArgsUAV != 26 || heapOffTexTableStart != 27 || heapOffCountPerSlot != 27+maxTexTableSlots {
-		t.Fatalf("unexpected heap offsets: srvCount=%d cullCountsUAV=%d indArgsUAV=%d texTableStart=%d count=%d",
-			heapFrameSRVCount, heapOffCullCountsUAV, heapOffIndArgsUAV, heapOffTexTableStart, heapOffCountPerSlot)
+	if heapFrameSRVCount != 24 || heapOffXformsRawSRV != 22 || heapOffClipsRawSRV != 23 || heapOffCullCountsUAV != 24 || heapOffIndArgsUAV != 28 || heapOffTexTableStart != 29 || heapOffCountPerSlot != 29+maxTexTableSlots {
+		t.Fatalf("unexpected heap offsets: srvCount=%d xformsRaw=%d clipsRaw=%d cullCountsUAV=%d indArgsUAV=%d texTableStart=%d count=%d",
+			heapFrameSRVCount, heapOffXformsRawSRV, heapOffClipsRawSRV, heapOffCullCountsUAV, heapOffIndArgsUAV, heapOffTexTableStart, heapOffCountPerSlot)
 	}
 	if maxTrackedAtlasPages < 16 || atlasTexTableSlots != 3*maxTrackedAtlasPages || maxTexTableSlots != atlasTexTableSlots+maxBoundTextures {
 		t.Fatalf("unexpected atlas table capacity: pages=%d atlasSlots=%d total=%d", maxTrackedAtlasPages, atlasTexTableSlots, maxTexTableSlots)
@@ -289,41 +289,37 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 	}
 }
 
-func TestBuildPortableCustomHLSLOneArgAndMathRewrites(t *testing.T) {
-	// 1. PortableSource uses 1-arg EtchFrag, SampleLevel(..., 0.0), and rewrites mix/fract/mod/inversesqrt on identifier boundaries.
-	portSrc := gpu.BuildPortableCustomHLSL(gpu.MaterialDesc{
-		Name:           "math_test",
-		PortableSource: "float a = mix(0.0, 1.0, fract(frag.uv.x)); float b = mod(frag.uv.y, 0.5); float c = inversesqrt(4.0); float fmodVal = fmod(1.0, 2.0); float mymix = 1.0; return vec4(a, b, c, fmodVal * mymix) * etch_sample(0, frag.uv);",
-	})
+func TestCustomOutNagaHLSLSemantics(t *testing.T) {
+	src := EmbeddedHLSL()
 	for _, want := range []string{
-		"float4 etch_main(EtchFrag frag)",
-		"return etch_main(frag) * cov;",
-		"SampleLevel(g_sampLinear, uv, 0.0)",
-		"SampleLevel(g_sampNearest, uv, 0.0)",
-		"lerp(0.0, 1.0, frac(frag.uv.x))",
-		"_etch_mod(frag.uv.y, 0.5)",
-		"rsqrt(4.0)",
-		"fmod(1.0, 2.0)",
-		"float mymix = 1.0;",
+		"float2 uv                       : LOC0;",
+		"float2 local_px                 : LOC1;",
+		"nointerpolation float2 size_px  : LOC2;",
+		"nointerpolation float4 color    : LOC3;",
+		"nointerpolation float4 u0       : LOC4;",
+		"nointerpolation float4 u1       : LOC5;",
+		"nointerpolation float4 u2       : LOC6;",
+		"nointerpolation float4 radii_px : LOC7;",
+		"nointerpolation uint   pflags   : LOC8;",
+		"nointerpolation int    clipIdx  : LOC9;",
+		"float2 screen_dip               : LOC10;",
+		"nointerpolation float  scale    : LOC11;",
 	} {
-		if !strings.Contains(portSrc, want) {
-			t.Errorf("BuildPortableCustomHLSL(PortableSource) missing %q", want)
+		if !strings.Contains(src, want) {
+			t.Errorf("shaders.hlsl CustomOut missing Naga-aligned semantic %q", want)
 		}
 	}
-	if strings.Contains(portSrc, ".Sample(") {
-		t.Error("BuildPortableCustomHLSL must use .SampleLevel(..., 0.0) instead of .Sample(")
-	}
-	if strings.Contains(portSrc, "etch_main(frag, inp.pflags)") {
-		t.Error("BuildPortableCustomHLSL must invoke 1-arg entry point")
-	}
-
-	// 2. Direct 1-arg HLSLSource entry point must be invoked with 1 arg without arity mismatch.
-	hlslSrc := gpu.BuildPortableCustomHLSL(gpu.MaterialDesc{
-		Name:       "direct_hlsl",
-		EntryPoint: "custom_entry",
-		HLSLSource: "float4 custom_entry(EtchFrag frag) { return etch_sample(0, frag.uv); }",
-	})
-	if !strings.Contains(hlslSrc, "return custom_entry(frag) * cov;") {
-		t.Fatalf("BuildPortableCustomHLSL(HLSLSource) missing 1-arg invocation: %s", hlslSrc)
+	// FXC packs VS output registers in declaration order; SV_Position must trail LOC11
+	// so LOC0..LOC11 occupy v0..vN matching Naga's FragmentInput__etch_custom_fs.
+	if coIdx := strings.Index(src, "struct CustomOut {"); coIdx < 0 {
+		t.Fatal("shaders.hlsl missing struct CustomOut")
+	} else {
+		body := src[coIdx:]
+		if end := strings.Index(body, "};"); end > 0 {
+			body = body[:end]
+		}
+		if strings.Index(body, "SV_Position") < strings.Index(body, "LOC11") {
+			t.Errorf("CustomOut SV_Position must come after LOC11 for FXC register-packing parity with Naga PS")
+		}
 	}
 }

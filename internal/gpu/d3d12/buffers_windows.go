@@ -518,7 +518,33 @@ func (s *frameSlot) writeDescriptorsAt(dev uintptr, heapCPU uint64, inc uint32, 
 			s.lastUAVCap[i] = b.capBytes
 		}
 	}
-	for off, b := range [heapFrameSRVCount]*gpuBuf{
+	rawBuf := func(off int, b *gpuBuf) {
+		if b.res == 0 {
+			return
+		}
+		cnt := max(b.elemCount, 1)
+		if uint64(cnt)*uint64(b.stride) > b.capBytes {
+			cnt = max(uint32(b.capBytes/uint64(b.stride)), 1)
+		}
+		numDwords := max(uint32((uint64(cnt)*uint64(b.stride))/4), 1)
+		if !force && s.descInited && s.lastSRVRes[off] == b.res && s.lastSRVCnt[off] == numDwords {
+			return
+		}
+		desc := d3d12SRVDesc{
+			Format:                  dxgiFormatR32Typeless,
+			ViewDimension:           d3d12SRVDimBuffer,
+			Shader4ComponentMapping: d3d12DefaultCompMap4,
+		}
+		desc.Data[1] = uint64(numDwords)
+		desc.Data[2] = 1 // D3D12_BUFFER_SRV_FLAG_RAW
+		h := uintptr(heapCPU + uint64(base+uint32(off))*uint64(inc))
+		com4(dev, slotDevCreateShaderResourceView, b.res, uintptr(unsafe.Pointer(&desc)), h)
+		if !force {
+			s.lastSRVRes[off] = b.res
+			s.lastSRVCnt[off] = numDwords
+		}
+	}
+	for off, b := range [22]*gpuBuf{
 		&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics,
 		&s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops,
 		&s.texSlotMap, &s.texMetas, &s.visAllIds, &s.visOpqIds, &s.dirtyRects, &s.spans, &s.chunks,
@@ -526,6 +552,8 @@ func (s *frameSlot) writeDescriptorsAt(dev uintptr, heapCPU uint64, inc uint32, 
 	} {
 		srvBuf(off, b)
 	}
+	rawBuf(heapOffXformsRawSRV, &s.xforms)
+	rawBuf(heapOffClipsRawSRV, &s.clips)
 	for i, b := range [heapFrameUAVCount]*gpuBuf{&s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs} {
 		uavBuf(i, heapOffCullCountsUAV+i, b)
 	}

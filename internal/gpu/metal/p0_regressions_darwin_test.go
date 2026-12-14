@@ -63,10 +63,13 @@ func TestMetalG1CustomItemExternalTexturePrePassStagedAndShared(t *testing.T) {
 			mats := gpu.NewMaterialRegistry()
 			matH, ok := mats.Register(gpu.MaterialDesc{
 				Name:       "sample_t0",
-				EntryPoint: "etch_main",
-				MSLSource: `float4 etch_main(EtchFrag frag, texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3, sampler s) {
-					return t0.sample(s, frag.uv);
-				}`,
+				EntryPoint: "_etch_custom_fs",
+				MSLSource: `#include <metal_stdlib>
+using namespace metal;
+struct _CustomIn { float2 uv [[user(loc0)]]; };
+fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]], texture2d<float> t0 [[texture(0)]], sampler s [[sampler(0)]]) {
+	return t0.sample(s, in.uv);
+}`,
 			})
 			if !ok {
 				t.Fatal("Register material failed")
@@ -147,12 +150,15 @@ func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T)
 	// Reads backdrop from t0 and swaps R and B channels so blue (20,40,220) -> red (220,40,20).
 	swapRB, ok := mats.Register(gpu.MaterialDesc{
 		Name:          "backdrop_swap_rb",
-		EntryPoint:    "etch_main",
+		EntryPoint:    "_etch_custom_fs",
 		ReadsBackdrop: true,
-		MSLSource: `float4 etch_main(EtchFrag frag, texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3, sampler s) {
-			float4 b = t0.sample(s, frag.uv);
-			return float4(b.b, b.g, b.r, 1.0);
-		}`,
+		MSLSource: `#include <metal_stdlib>
+using namespace metal;
+struct _CustomIn { float2 uv [[user(loc0)]]; };
+fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]], texture2d<float> t0 [[texture(0)]], sampler s [[sampler(0)]]) {
+	float4 b = t0.sample(s, in.uv);
+	return float4(b.b, b.g, b.r, 1.0);
+}`,
 	})
 	if !ok {
 		t.Fatal("Register swapRB material failed")
@@ -459,10 +465,13 @@ func TestMetalG6MultiWindowCustomMaterialUpdateNoUAF(t *testing.T) {
 	mkMat := func(r, g, b float32) gpu.MaterialDesc {
 		return gpu.MaterialDesc{
 			Name:       "multi_win_mat",
-			EntryPoint: "etch_main",
-			MSLSource: fmt.Sprintf(`float4 etch_main(EtchFrag frag, texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3, sampler s) {
-				return float4(%f, %f, %f, 1.0);
-			}`, r, g, b),
+			EntryPoint: "_etch_custom_fs",
+			MSLSource: fmt.Sprintf(`#include <metal_stdlib>
+using namespace metal;
+struct _CustomIn { float2 uv [[user(loc0)]]; };
+fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]]) {
+	return float4(%f, %f, %f, 1.0);
+}`, r, g, b),
 		}
 	}
 	matH, ok := mats.Register(mkMat(0.95, 0.05, 0.05)) // gen 1: red

@@ -3,9 +3,7 @@
 package vulkan
 
 import (
-	"bytes"
 	"math"
-	"os/exec"
 	"testing"
 
 	"github.com/ekesti/etch/internal/gfx/atlas"
@@ -31,22 +29,6 @@ func testRadii4(tl, tr, br, bl uint8) float32 {
 func pxAt(pix []byte, w, x, y int) [4]uint8 {
 	o := (y*w + x) * 4
 	return [4]uint8{pix[o], pix[o+1], pix[o+2], pix[o+3]}
-}
-
-func compileTestCustomSPIRV(t testing.TB, desc gpu.MaterialDesc) []byte {
-	t.Helper()
-	glslc, err := exec.LookPath("glslc")
-	if err != nil {
-		t.Fatalf("glslc not found: %v", err)
-	}
-	cmd := exec.Command(glslc, "--target-env=vulkan1.3", "--target-spv=spv1.6", "-O", "-fshader-stage=frag", "-x", "glsl", "-", "-o", "-")
-	cmd.Stdin = bytes.NewReader([]byte(gpu.BuildPortableCustomGLSL(desc)))
-	var out, errBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errBuf
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("glslc %s: %v (%s)", desc.Name, err, errBuf.String())
-	}
-	return out.Bytes()
 }
 
 func compileTestPlan(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode, imr bool) *gpu.RDGPlan {
@@ -274,11 +256,11 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
 	matDesc := gpu.MaterialDesc{
-		Name:           "test_solid",
-		PortableSource: `return frag.color;`,
-		SoftwareFrag:   func(in gpu.CustomFragInput) [4]float32 { return in.Color },
+		Name:         "test_solid",
+		EntryPoint:   "_etch_custom_fs",
+		SPIRV:        testSolidSPIRV,
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 { return in.Color },
 	}
-	matDesc.SPIRV = compileTestCustomSPIRV(t, matDesc)
 	matH, ok := matReg.Register(matDesc)
 	if !ok {
 		t.Fatal("matReg.Register failed")
@@ -373,7 +355,7 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 			Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(gpu.TextureID(nvH)), 0), XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex),
 			ClipIdx: -1, Geom: [4]float32{204, 48, 24, 24}, Param: [4]float32{0, 0, 1, 1}, Color0: [4]float32{1, 1, 1, 1},
 		},
-		// 11. CustomMaterial PortableSource
+		// 11. CustomMaterial AOT SPIR-V
 		{
 			Kind: scene.PackItemKind(scene.KindCustom, 0, 0), XFFlags: scene.PackXFFlags(0, 0),
 			ClipIdx: -1, Geom: [4]float32{8, 92, 32, 32}, Color0: [4]float32{0.7, 0.2, 0.8, 1},
@@ -1385,8 +1367,7 @@ func TestVulkanSharedTextureRegistryFenceAndMultiWindowCustomPSO(t *testing.T) {
 
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
-	m1Desc := gpu.MaterialDesc{Name: "mw_custom", PortableSource: `return vec4(1.0, 0.0, 0.0, 1.0);`}
-	m1Desc.SPIRV = compileTestCustomSPIRV(t, m1Desc)
+	m1Desc := gpu.MaterialDesc{Name: "mw_custom", EntryPoint: "_etch_custom_fs", SPIRV: testMWRedSPIRV}
 	matH, ok := matReg.Register(m1Desc)
 	if !ok {
 		t.Fatal("matReg.Register failed")
@@ -1415,8 +1396,7 @@ func TestVulkanSharedTextureRegistryFenceAndMultiWindowCustomPSO(t *testing.T) {
 		t.Fatalf("r2.Render v1: %v", err)
 	}
 
-	m2Desc := gpu.MaterialDesc{Name: "mw_custom", PortableSource: `return vec4(0.0, 1.0, 0.0, 1.0);`}
-	m2Desc.SPIRV = compileTestCustomSPIRV(t, m2Desc)
+	m2Desc := gpu.MaterialDesc{Name: "mw_custom", EntryPoint: "_etch_custom_fs", SPIRV: testMWGreenSPIRV}
 	if _, ok := matReg.Update(matH, m2Desc); !ok {
 		t.Fatal("matReg.Update v2 failed")
 	}

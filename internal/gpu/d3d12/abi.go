@@ -19,9 +19,9 @@ const (
 
 // Frame-slot contiguous descriptor offsets inside the shader-visible CBV_SRV_UAV heap.
 // Each slot lays out:
-//   - [0..21]  : 22 frame buffer SRVs (t0..t21, space0)
-//   - [22..26] :  5 frame buffer UAVs (u0..u4,  space0)
-//   - [27..122]: 96 unified texture SRVs (t0..t95, space2)
+//   - [0..23]  : 24 frame buffer SRVs (t0..t21 structured + t22..t23 raw ByteAddressBuffer, space0)
+//   - [24..28] :  5 frame buffer UAVs (u0..u4,  space0)
+//   - [29..124]: 96 unified texture SRVs (t0..t95, space2)
 const (
 	heapOffItemsSRV = iota
 	heapOffBoundsSRV
@@ -45,6 +45,8 @@ const (
 	heapOffChunksSRV
 	heapOffCullCountsSRV
 	heapOffCullOffsetsSRV
+	heapOffXformsRawSRV
+	heapOffClipsRawSRV
 	heapFrameSRVCount
 )
 

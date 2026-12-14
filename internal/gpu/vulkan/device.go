@@ -370,7 +370,14 @@ func (d *Device) initPipelineResources() error {
 	}{
 		{&d.dslScene, sceneB[:], 0, nil},
 		{&d.dslSceneTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, maxTexSlots, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, texDSLFlags, texFlags[:]},
-		{&d.dslCustomTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 4, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, 0, nil},
+		{&d.dslCustomTex, []vkDescriptorSetLayoutBinding{
+			{0, vkDescriptorTypeSampledImage, 1, fsSt, 0},
+			{1, vkDescriptorTypeSampledImage, 1, fsSt, 0},
+			{2, vkDescriptorTypeSampledImage, 1, fsSt, 0},
+			{3, vkDescriptorTypeSampledImage, 1, fsSt, 0},
+			{4, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))},
+			{5, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))},
+		}, 0, nil},
 		{&d.dslLayer, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {1, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {2, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {3, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}}, 0, nil},
 		{&d.dslLayerTBDR, []vkDescriptorSetLayoutBinding{
 			{0, vkDescriptorTypeInputAttachment, 1, fsSt, 0}, {1, vkDescriptorTypeInputAttachment, 1, fsSt, 0},

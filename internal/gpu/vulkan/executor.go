@@ -1895,11 +1895,6 @@ func (r *Renderer) writeImageBindings(ds vkDescriptorSet, n int, views [4]vkImag
 		r.scImgInfos[i] = vkDescriptorImageInfo{ImageView: views[i], ImageLayout: layout}
 		r.scWrites[i] = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, ds, u64(uint32(i), 0), u64(1, dtype), uint64(uintptr(unsafe.Pointer(&r.scImgInfos[i])))}
 	}
-	if storageMask == 0 && n == 4 {
-		r.sc.wSet = vkWriteDescriptorSet{vkStructureTypeWriteDescriptorSet, 0, ds, 0, u64(4, vkDescriptorTypeSampledImage), uint64(uintptr(unsafe.Pointer(&r.scImgInfos[0])))}
-		vkCall5(r.dev.dp.updateDescriptorSets, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.sc.wSet)), 0, 0)
-		return
-	}
 	vkCall5(r.dev.dp.updateDescriptorSets, r.dev.dev, uintptr(n), uintptr(unsafe.Pointer(&r.scWrites[0])), 0, 0)
 }
 

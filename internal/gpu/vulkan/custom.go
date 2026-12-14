@@ -75,7 +75,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 	defer d.destroyHandles(d.dp.destroyShaderModule, fsMod)
 	fsEp := entry.Desc.EntryPoint
 	if fsEp == "" || fsEp == "etch_main" {
-		fsEp = "main"
+		fsEp = "_etch_custom_fs"
 	}
 	out, err := d.buildGraphicsPSOEx(d.vsCustomMod, fsMod, "main", fsEp, d.plCustom, colorFmt, uint32(bool2Int(useDepth))*vkFormatD32Sfloat,
 		entry.Desc.BlendMode != gpu.MaterialBlendOpaque, entry.Desc.BlendMode == gpu.MaterialBlendAdd, useDepth, false, max(numAtts, 1), max(activeSlot, 0), "custom:"+entry.Desc.Name)

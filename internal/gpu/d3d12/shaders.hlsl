@@ -1002,19 +1002,19 @@ struct LayerVSOut {
 };
 
 struct CustomOut {
-    float4 position : SV_Position;
-    float2 uv       : TEXCOORD0;
-    float2 local_px : TEXCOORD1;
-    nointerpolation float2 size_px  : TEXCOORD2;
-    nointerpolation float4 color    : COLOR0;
-    nointerpolation float4 u0       : TEXCOORD3;
-    nointerpolation float4 u1       : TEXCOORD4;
-    nointerpolation float4 u2       : TEXCOORD5;
-    nointerpolation float4 radii_px : TEXCOORD6;
-    nointerpolation uint   pflags   : TEXCOORD7;
-    float2 screen_dip               : TEXCOORD8;
-    nointerpolation int    clipIdx  : TEXCOORD9;
-    nointerpolation float  scale    : TEXCOORD10;
+    float2 uv                       : LOC0;
+    float2 local_px                 : LOC1;
+    nointerpolation float2 size_px  : LOC2;
+    nointerpolation float4 color    : LOC3;
+    nointerpolation float4 u0       : LOC4;
+    nointerpolation float4 u1       : LOC5;
+    nointerpolation float4 u2       : LOC6;
+    nointerpolation float4 radii_px : LOC7;
+    nointerpolation uint   pflags   : LOC8;
+    nointerpolation int    clipIdx  : LOC9;
+    float2 screen_dip               : LOC10;
+    nointerpolation float  scale    : LOC11;
+    float4 position                 : SV_Position;
 };
 
 float2 dip_to_ndc_xy(float2 homXY, float ww, FrameUniforms uni) {

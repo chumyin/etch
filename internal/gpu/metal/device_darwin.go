@@ -5,7 +5,6 @@ package metal
 import (
 	"fmt"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -461,28 +460,23 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, numAtt
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	ep := entry.Desc.EntryPoint
-	if ep == "" {
-		ep = "etch_main"
+	if ep == "" || ep == "etch_main" {
+		ep = "_etch_custom_fs"
 	}
 	var lib, fn id
 	if len(entry.Desc.MTLLib) > 0 {
 		if lib, err = compileLibraryFromData(d.mtlDev, entry.Desc.MTLLib); err != nil {
 			return 0, err
 		}
-		if fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs"))); fn == 0 {
-			fn = msg1(lib, selNewFunctionWithName, uintptr(nsString(ep)))
-		}
-	} else if entry.Desc.MSLSource != "" || entry.Desc.PortableSource != "" {
-		src := entry.Desc.MSLSource
-		if src == "" || !strings.Contains(src, "_etch_custom_fs") {
-			src = gpu.BuildPortableCustomMSL(entry.Desc)
-		}
-		if lib, err = compileLibraryFromSource(d.mtlDev, src); err != nil {
+	} else if entry.Desc.MSLSource != "" {
+		if lib, err = compileLibraryFromSource(d.mtlDev, entry.Desc.MSLSource); err != nil {
 			return 0, err
 		}
-		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
 	} else {
 		return 0, nil
+	}
+	if fn = msg1(lib, selNewFunctionWithName, uintptr(nsString(ep))); fn == 0 && ep != "_etch_custom_fs" {
+		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
 	}
 	if fn == 0 {
 		releaseObj(lib)

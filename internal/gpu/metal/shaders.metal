@@ -1258,12 +1258,19 @@ vertex float4 vs_clear(uint vid [[vertex_id]], constant ClearUniforms& cu [[buff
 fragment half4 fs_clear(constant ClearUniforms& cu [[buffer(15)]]) { return half4(cu.color); }
 
 struct CustomOut {
-    float4 position [[position]];
-    float2 uv, local_px, size_px, screen_dip;
-    float4 color [[flat]], u0 [[flat]], u1 [[flat]], u2 [[flat]], radii_px [[flat]];
-    uint   pflags [[flat]];
-    int    clipIdx [[flat]];
-    float  scale [[flat]];
+    float4 position   [[position]];
+    float2 uv         [[user(loc0)]];
+    float2 local_px   [[user(loc1)]];
+    float2 size_px    [[user(loc2), flat]];
+    float4 color      [[user(loc3), flat]];
+    float4 u0         [[user(loc4), flat]];
+    float4 u1         [[user(loc5), flat]];
+    float4 u2         [[user(loc6), flat]];
+    float4 radii_px   [[user(loc7), flat]];
+    uint   pflags     [[user(loc8), flat]];
+    int    clipIdx    [[user(loc9), flat]];
+    float2 screen_dip [[user(loc10)]];
+    float  scale      [[user(loc11), flat]];
 };
 
 vertex CustomOut vs_custom(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -1280,7 +1287,7 @@ vertex CustomOut vs_custom(uint vid [[vertex_id]], uint iid [[instance_id]],
     bool culled = false, axisClipped = false;
     float3 w = clamp_axis_clip_vertex(it, xf, bb, c, clips, uni, culled, axisClipped);
     if (culled) {
-        return { float4(-2.0f, -2.0f, 1.0f, 1.0f), float2(0.0f), float2(0.0f), float2(1.0f), float2(0.0f), float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f), 0u, -1, uni.scale };
+        return { float4(-2.0f, -2.0f, 1.0f, 1.0f), float2(0.0f), float2(0.0f), float2(1.0f), float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f), float4(0.0f), 0u, -1, float2(0.0f), uni.scale };
     }
     float2 screenDIP = w.xy / max(w.z, 1e-4f);
     float2 localDIP = xform_inv(xf, screenDIP);
@@ -1288,6 +1295,6 @@ vertex CustomOut vs_custom(uint vid [[vertex_id]], uint iid [[instance_id]],
     float2 localOffPx = (localDIP - it.geom.xy) * uni.scale, sizePx = max(it.geom.zw * uni.scale, 1e-4f);
     ParamEntry pe = (paramID != 0u) ? params[paramID] : ParamEntry{float4(0.0f), float4(0.0f)};
     int passClip = axisClipped ? -1 : it.clipIdx;
-    return { float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z), localOffPx / sizePx, localOffPx, sizePx, screenDIP,
-             it.color0, it.param, pe.color, pe.scalars, unpack_radii4(it.extra0, flags) * uni.scale, flags, passClip, uni.scale };
+    return { float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z), localOffPx / sizePx, localOffPx, sizePx,
+             it.color0, it.param, pe.color, pe.scalars, unpack_radii4(it.extra0, flags) * uni.scale, flags, passClip, screenDIP, uni.scale };
 }

@@ -157,8 +157,11 @@ func TestMetalUnifiedPrimitivesAndS4Smoke(t *testing.T) {
 
 	mats := gpu.NewMaterialRegistry()
 	matH, ok := mats.Register(gpu.MaterialDesc{
-		Name: "solid_magenta", EntryPoint: "etch_main",
-		MSLSource: `float4 etch_main(EtchFrag frag, texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3, sampler s) { return float4(0.9, 0.1, 0.8, 1.0); }`,
+		Name: "solid_magenta", EntryPoint: "_etch_custom_fs",
+		MSLSource: `#include <metal_stdlib>
+using namespace metal;
+struct _CustomIn { float2 uv [[user(loc0)]]; };
+fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]]) { return float4(0.9, 0.1, 0.8, 1.0); }`,
 	})
 	if !ok {
 		t.Fatal("Register material failed")

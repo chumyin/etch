@@ -5,8 +5,6 @@ package metal
 import (
 	"testing"
 	"unsafe"
-
-	"github.com/ekesti/etch/internal/gfx/gpu"
 )
 
 func TestMetalDeviceAndShaderLibraries(t *testing.T) {
@@ -37,14 +35,36 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 	}
 	releaseObj(libSrc)
 
-	// 3. Portable AOT MSL custom shader with BT.2020 + bool YCbCr overloads.
-	aotSrc := gpu.BuildPortableCustomMSL(gpu.MaterialDesc{
-		Name:           "aot_yuv_parity",
-		PortableSource: "vec4 a = etch_sample_nv12(frag.uv, 2, false); vec4 b = etch_sample_i420(frag.uv, true, true); return (a + b) * 0.5;",
-	})
+	// 3. Complete MSL 3.0 custom fragment shader matching Naga [[user(loc0..11)]] ABI.
+	const aotSrc = `#include <metal_stdlib>
+using namespace metal;
+struct CustomIn {
+    float2 uv [[user(loc0)]];
+    float2 local_px [[user(loc1)]];
+    float2 size_px [[user(loc2), flat]];
+    float4 color [[user(loc3), flat]];
+    float4 u0 [[user(loc4), flat]];
+    float4 u1 [[user(loc5), flat]];
+    float4 u2 [[user(loc6), flat]];
+    float4 radii_px [[user(loc7), flat]];
+    uint pflags [[user(loc8), flat]];
+    int clip_idx [[user(loc9), flat]];
+    float2 screen_dip [[user(loc10)]];
+    float scale [[user(loc11), flat]];
+};
+fragment float4 _etch_custom_fs(CustomIn in [[stage_in]],
+    texture2d<float> t0 [[texture(0)]], sampler s0 [[sampler(0)]]) {
+    return t0.sample(s0, in.uv) * in.color;
+}`
 	aotLib, err := compileLibraryFromSource(mtlDev, aotSrc)
 	if err != nil || aotLib == 0 {
-		t.Fatalf("compileLibraryFromSource(BuildPortableCustomMSL YCbCr) failed: err=%v", err)
+		t.Fatalf("compileLibraryFromSource(AOT MSL custom ABI) failed: err=%v", err)
+	}
+	if fn := msg1(aotLib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs"))); fn == 0 {
+		releaseObj(aotLib)
+		t.Fatal("compiled custom MSL library missing _etch_custom_fs")
+	} else {
+		releaseObj(fn)
 	}
 	releaseObj(aotLib)
 }

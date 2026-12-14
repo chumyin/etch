@@ -900,7 +900,7 @@ func TestOracleI420MatchesNV12AndColorMatrices(t *testing.T) {
 
 func TestOracleSDFAOTParity(t *testing.T) {
 	t.Parallel()
-	// Reference Go evaluation of material_aot.go's _etch_sd_rounded_box4_ext.
+	// Reference Go evaluation of the AOT WGSL prelude's _etch_sd_rounded_box4_ext.
 	evalAOT := func(px, py, bx, by float32, r [4]float32, isSquircle, isBevel bool) float32 {
 		rx0, rx1 := r[0], r[3]
 		if px >= 0 {
