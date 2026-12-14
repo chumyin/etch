@@ -124,8 +124,8 @@ type devSupervisor struct {
 	rtlOverride       bool
 	motionMode        int // 0=1.0x, 1=0.25x, 2=paused
 	localeIx          int
-	lastLocaleGenAt   time.Time
-	lastMaterialGenAt time.Time
+	lastLocaleGenAt time.Time
+	lastShaderGenAt time.Time
 	reloads           int
 	readyDur          time.Duration
 	buildErr          bool
@@ -445,15 +445,15 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 		s.cfg.OnBuilding(s.cfg.Pkg)
 	}
 	buildStart := time.Now()
-	if err := s.regenMaterials(); err != nil {
+	if err := s.regenShaders(); err != nil {
 		s.ui.stopSpinner()
-		s.ui.logError("initial material build failed", err.Error())
+		s.ui.logError("initial shader build failed", err.Error())
 		if !s.cfg.LiveMode {
-			return fmt.Errorf("initial material build failed: %w", err)
+			return fmt.Errorf("initial shader build failed: %w", err)
 		}
 		s.buildErr = true
 		if s.cfg.OnBuildError != nil {
-			s.cfg.OnBuildError("Material Compile Error", err.Error())
+			s.cfg.OnBuildError("Shader Compile Error", err.Error())
 		}
 		s.ui.printBanner(s.statusSnapshot(false))
 	} else if errOut, err := s.compile(ctx, s.activeBin); err != nil {
@@ -551,7 +551,7 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				return nil
 			}
 		case ev := <-watchCh:
-			if s.isSelfLocaleGenEvent(ev) || s.isSelfMaterialGenEvent(ev) {
+			if s.isSelfLocaleGenEvent(ev) || s.isSelfShaderGenEvent(ev) {
 				continue
 			}
 			if len(ev.LocaleFiles) > 0 {
@@ -559,13 +559,13 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 					s.ui.logWarn("i18n gen failed: " + err.Error())
 				}
 			}
-			if len(ev.MaterialFiles) > 0 {
-				if err := s.regenMaterials(); err != nil {
+			if len(ev.ShaderFiles) > 0 {
+				if err := s.regenShaders(); err != nil {
 					s.ui.stopSpinner()
 					s.buildErr = true
-					s.ui.logError(fmt.Sprintf("material compile failed (keeping pid %d alive)", s.ChildPID()), err.Error())
+					s.ui.logError(fmt.Sprintf("shader compile failed (keeping pid %d alive)", s.ChildPID()), err.Error())
 					if s.cfg.OnBuildError != nil {
-						s.cfg.OnBuildError("Material Compile Error", err.Error())
+						s.cfg.OnBuildError("Shader Compile Error", err.Error())
 					}
 					if s.cfg.OnBuildFailed != nil {
 						s.cfg.OnBuildFailed(err.Error())

@@ -165,7 +165,52 @@ func newBuildCmd() *cobra.Command {
 	f.StringVar(&opts.Platform, "platform", "", "target platform GOOS/GOARCH (e.g. darwin/universal)")
 	f.StringVar(&opts.ConfigPath, "config", "", "path to etch.json")
 	f.BoolVar(&opts.NoI18n, "no-i18n", false, "skip automatic i18n catalog compilation")
+	f.BoolVar(&opts.NoShaders, "no-shaders", false, "skip automatic *.etch.wgsl AOT shader compilation")
 	f.BoolVar(&opts.SkipSign, "skip-sign", false, "skip automatic ad-hoc codesign on macOS")
+	return cmd
+}
+
+func newShadersCmd() *cobra.Command {
+	var opts buildcmd.ShaderOptions
+	cmd := &cobra.Command{
+		Use:     "shaders [flags] [dir]",
+		GroupID: "build",
+		Short:   "Compile *.etch.wgsl custom shaders AOT to SPIR-V, MSL, and HLSL",
+		Long:    "Discovers *.etch.wgsl files recursively, compiles them with pure-Go naga to SPIR-V 1.6, MSL 3.0 (plus optional MTLLib), and HLSL SM 5.1, and emits OS-build-tagged shaders*_gen.go files per package.",
+		Args:    cobra.MaximumNArgs(1),
+		Example: strings.TrimSpace(`
+  $ etch shaders
+  $ etch shaders ./internal/ui
+  $ etch shaders --no-cache
+`),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			wd, err := os.Getwd()
+			if err != nil {
+				return &exitError{code: 1, msg: err.Error()}
+			}
+			runOpts := opts
+			runOpts.WorkDir = wd
+			if len(args) > 0 {
+				runOpts.WorkDir = args[0]
+			}
+			res, err := buildcmd.CompileShadersContext(cmd.Context(), runOpts)
+			if err != nil {
+				return &exitError{code: 1, msg: err.Error()}
+			}
+			st := stylerFor(cmd.OutOrStdout(), cmd)
+			if len(res.Shaders) == 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s no *.etch.wgsl files found\n", st.Dim("shaders"))
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s %d shader(s) (%d compiled, %d cached, %d file(s) updated)\n",
+				st.BoldGreen("shaders"), len(res.Shaders), res.Compiled, res.CacheHits, len(res.Generated))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVar(&opts.NoCache, "no-cache", false, "bypass .etch/cache/shaders incremental cache")
+	f.BoolVar(&opts.ForceMTLLib, "force-metallib", false, "fail if macOS xcrun metal/metallib toolchain is unavailable")
+	f.BoolVar(&opts.DisableMTLLib, "no-metallib", false, "embed MSL source on darwin instead of invoking xcrun metal")
 	return cmd
 }
 

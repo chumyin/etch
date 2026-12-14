@@ -17,7 +17,7 @@ const (
 	changeToken
 	changeNative
 	changeLocale
-	changeMaterial
+	changeShader
 )
 
 type fileSig struct {
@@ -30,8 +30,8 @@ type watchEvent struct {
 	GoFiles       []string
 	TokenFiles    []string
 	NativeFiles   []string
-	LocaleFiles   []string
-	MaterialFiles []string
+	LocaleFiles []string
+	ShaderFiles []string
 }
 
 type watcherConfig struct {
@@ -115,7 +115,7 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 	tokSeen := make(map[string]struct{})
 	natSeen := make(map[string]struct{})
 	locSeen := make(map[string]struct{})
-	matSeen := make(map[string]struct{})
+	shdSeen := make(map[string]struct{})
 	var debounceTimer *time.Timer
 	var debounceC <-chan time.Time
 
@@ -150,15 +150,15 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 		for p := range locSeen {
 			ev.LocaleFiles = append(ev.LocaleFiles, p)
 		}
-		for p := range matSeen {
-			ev.MaterialFiles = append(ev.MaterialFiles, p)
+		for p := range shdSeen {
+			ev.ShaderFiles = append(ev.ShaderFiles, p)
 		}
 		pendingKind = changeNone
 		clear(goSeen)
 		clear(tokSeen)
 		clear(natSeen)
 		clear(locSeen)
-		clear(matSeen)
+		clear(shdSeen)
 		debounceTimer = nil
 		debounceC = nil
 		select {
@@ -191,8 +191,8 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 			for _, p := range ev.LocaleFiles {
 				locSeen[p] = struct{}{}
 			}
-			for _, p := range ev.MaterialFiles {
-				matSeen[p] = struct{}{}
+			for _, p := range ev.ShaderFiles {
+				shdSeen[p] = struct{}{}
 			}
 			if debounceTimer == nil {
 				debounceTimer = time.NewTimer(w.cfg.Debounce)
@@ -296,9 +296,9 @@ func (w *watcher) addEventFile(ev *watchEvent, path string) {
 		ev.Kind |= changeLocale
 		ev.LocaleFiles = append(ev.LocaleFiles, path)
 	}
-	if k&changeMaterial != 0 {
-		ev.Kind |= changeMaterial
-		ev.MaterialFiles = append(ev.MaterialFiles, path)
+	if k&changeShader != 0 {
+		ev.Kind |= changeShader
+		ev.ShaderFiles = append(ev.ShaderFiles, path)
 	}
 }
 
@@ -318,8 +318,8 @@ func (w *watcher) classify(cleanPath string) changeKind {
 	if strings.HasSuffix(base, ".go") && !strings.HasSuffix(base, "_test.go") {
 		return changeGo
 	}
-	if strings.HasSuffix(strings.ToLower(base), ".etch.mat") && !strings.HasPrefix(base, ".") {
-		return changeMaterial
+	if strings.HasSuffix(strings.ToLower(base), ".etch.wgsl") && !strings.HasPrefix(base, ".") {
+		return changeShader
 	}
 	switch strings.ToLower(filepath.Ext(base)) {
 	case ".m", ".mm", ".c", ".h", ".metal", ".wgsl", ".hlsl":

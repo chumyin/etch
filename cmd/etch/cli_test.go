@@ -25,7 +25,7 @@ func TestRootHelpGroupsAndColorControl(t *testing.T) {
 	if !strings.Contains(colored, "\x1b[") {
 		t.Fatalf("expected ANSI escape codes with CLICOLOR_FORCE=1")
 	}
-	for _, want := range []string{"DEVELOPMENT", "BUILD & RELEASE", "TOOLING", "dev", "ctl", "build", "icon", "sign", "notarize", "package", "i18n", "completion"} {
+	for _, want := range []string{"DEVELOPMENT", "BUILD & RELEASE", "TOOLING", "dev", "ctl", "build", "shaders", "icon", "sign", "notarize", "package", "i18n", "completion"} {
 		if !strings.Contains(colored, want) {
 			t.Fatalf("root --help missing %q:\n%s", want, colored)
 		}
@@ -47,6 +47,7 @@ func TestSubcommandHelpAndVersion(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	for _, args := range [][]string{
 		{"build", "--help"},
+		{"shaders", "--help"},
 		{"i18n", "--help"},
 		{"ctl", "--help"},
 		{"completion", "--help"},

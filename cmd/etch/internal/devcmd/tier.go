@@ -40,6 +40,9 @@ type reloadDecision struct {
 }
 
 func isHostShellFile(workDir, filePath string) bool {
+	if strings.HasSuffix(strings.ToLower(filepath.Base(filePath)), ".etch.wgsl") {
+		return false
+	}
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
 	case ".m", ".mm", ".c", ".h", ".metal", ".wgsl", ".hlsl":
@@ -85,10 +88,10 @@ func classifyReloadEvent(ev watchEvent, workDir string, t0 *tier0.Engine) reload
 		}
 	}
 
-	if ev.Kind&changeMaterial != 0 {
+	if ev.Kind&changeShader != 0 {
 		return reloadDecision{
 			Tier:       tier1ProcessSwap,
-			Reason:     "material · " + shortFileList(workDir, ev.MaterialFiles),
+			Reason:     "shader · " + shortFileList(workDir, ev.ShaderFiles),
 			TokenFiles: ev.TokenFiles,
 		}
 	}

@@ -56,6 +56,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newCtlCmd(),
 		newTraceCmd(),
 		newBuildCmd(),
+		newShadersCmd(),
 		newIconCmd(),
 		newSignCmd(),
 		newNotarizeCmd(),

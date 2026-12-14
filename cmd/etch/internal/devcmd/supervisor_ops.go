@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"time"
 
 	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
@@ -597,34 +597,33 @@ func (s *devSupervisor) isSelfLocaleGenEvent(ev watchEvent) bool {
 	return ev.Kind == changeGo && len(ev.GoFiles) == 1 && filepath.Base(ev.GoFiles[0]) == "catalog_gen.go"
 }
 
-func (s *devSupervisor) regenMaterials() error {
+func (s *devSupervisor) regenShaders() error {
 	start := time.Now()
-	res, err := buildcmd.CompileMaterials(buildcmd.MaterialOptions{
-		WorkDir:  s.cfg.WorkDir,
-		TargetOS: runtime.GOOS,
+	res, err := buildcmd.CompileShaders(buildcmd.ShaderOptions{
+		WorkDir: s.cfg.WorkDir,
 	})
 	if err != nil {
 		return err
 	}
 	if len(res.Generated) > 0 {
-		s.lastMaterialGenAt = time.Now()
+		s.lastShaderGenAt = time.Now()
 	}
-	if len(res.Materials) > 0 {
-		s.ui.logAction("materials", fmt.Sprintf("compiled %d shader(s) in %s",
-			len(res.Materials), s.ui.st.BoldCyan(term.FormatDuration(time.Since(start)))))
+	if len(res.Shaders) > 0 {
+		s.ui.logAction("shaders", fmt.Sprintf("compiled %d shader(s) in %s",
+			len(res.Shaders), s.ui.st.BoldCyan(term.FormatDuration(time.Since(start)))))
 	}
 	return nil
 }
 
-func (s *devSupervisor) isSelfMaterialGenEvent(ev watchEvent) bool {
-	if s.lastMaterialGenAt.IsZero() || time.Since(s.lastMaterialGenAt) > 2*time.Second {
+func (s *devSupervisor) isSelfShaderGenEvent(ev watchEvent) bool {
+	if s.lastShaderGenAt.IsZero() || time.Since(s.lastShaderGenAt) > 2*time.Second {
 		return false
 	}
 	if ev.Kind != changeGo || len(ev.GoFiles) == 0 {
 		return false
 	}
 	for _, f := range ev.GoFiles {
-		if filepath.Base(f) != "materials_gen.go" {
+		if !slices.Contains(buildcmd.GeneratedShaderFileNames, filepath.Base(f)) {
 			return false
 		}
 	}

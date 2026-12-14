@@ -436,8 +436,8 @@ func TestBuildBundleLinuxWithEtchJSONOut(t *testing.T) {
 		WorkDir:     dir,
 		Bundle:      true,
 		Platform:    "linux/amd64",
-		NoI18n:      true,
-		NoMaterials: true,
+		NoI18n:    true,
+		NoShaders: true,
 	})
 	if err != nil {
 		t.Fatalf("Execute linux/amd64 failed: %v", err)
