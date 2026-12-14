@@ -13,7 +13,7 @@ For `motion` and `ui/uitest`, see [Motion & UITest API Reference](motion-and-tes
 | [`etch.Application`](#application-etchapp) | `Run`, `Quit`, `Exit`, `Relaunch`, `WhenReady`, `OnReady`, `OnBeforeQuit`, `OnWillQuit`, `OnQuit`, `OnMemoryWarning` |
 | [`etch.Window`](#window-windowoptions-content--windowstate) | `WindowOptions`, `TitleBarStyle`, `Vibrancy`, `WindowState`, `Window` (`Update`, `Invalidate`, `SetBounds`, `OnClose`) |
 | [`etch` Flyouts & Screens](#flyouts-newflyout-flyoutoptions-placement) | `FlyoutOptions`, `Placement`, `TrayAnchor`, `ScreenModule`, `Display`, `Point`, `Size`, `Rectangle` |
-| [`ui` View, Ctx & Scopes](#view-ctx-scopes-identity--lifecycle) | `New`, `View`, `Ctx`, `Scope`, `Boundary`, `Key`, `For`, `Use`, `Task`, `After`, `Every`, `Ref`, `NodeAnchor` |
+| [`ui` View, Ctx & Scopes](#view-ctx-scopes-identity--lifecycle) | `New`, `View`, `Ctx`, `Scope`, `Memo`, `Key`, `For`, `Use`, `Task`, `After`, `Every`, `Ref`, `NodeAnchor` |
 | [`ui` State & Context](#reactive-state--context-cascade) | `State[T]`, `NewState`, `UseState`, `ContextKey[T]`, `Provide`, `ProvideState`, `WithFg`, `WithTextStyle`, `Env` |
 | [`ui` Elements](#element-constructors-all-return-handle) | `Box`, `Row`, `Col`, `Wrap`, `ZStack`, `Grid`, `Spacer`, `Viewport`, `Portal`, `Presence`, `Text`, `Image`, `SVG`, `Shader`, `Draw` |
 | [`ui` Layout & Portals](#layout-sizing-grid-sticky-portals--viewport) | `Size`, `Px`, `Pct`, `Flex`, `Edge`, `Align`, `Track`, `CustomLayout`, `StickyOpts`, `PortalOpts`, `ViewportSource` |
@@ -218,11 +218,11 @@ func (v *View) DeleteTexture(h gpu.TextureHandle) bool
 func (v *View) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle
 
 // *Ctx methods (build-time only; never store across frames):
-func (c *Ctx) Env() Env // root-scope only; push to child Scopes via Provide
-func (c *Ctx) Scale() float32 // subscribes active Scope
-func (c *Ctx) TextScale() float32 // root-scope only
-func (c *Ctx) HighContrast() bool // root-scope only
-func (c *Ctx) Viewport() geom.RectF // subscribes active Scope
+func (c *Ctx) Env() Env // subscribes active Scope/Memo
+func (c *Ctx) Scale() float32 // subscribes active Scope/Memo
+func (c *Ctx) TextScale() float32 // subscribes active Scope/Memo
+func (c *Ctx) HighContrast() bool // subscribes active Scope/Memo
+func (c *Ctx) Viewport() geom.RectF // subscribes active Scope/Memo
 func (c *Ctx) Now() time.Duration
 func (c *Ctx) WindowFocused() bool
 func (c *Ctx) RequestFrame()
@@ -243,15 +243,13 @@ func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool
 // Scopes, Keys, Slots, Tasks & Timers:
 type ForVirtualizeMode uint8 // ForVirtualizeAuto, ForVirtualizeAlways, ForVirtualizeNever
 type ForOpts struct { EstimatedExtent, UniformExtent float32; Virtualize ForVirtualizeMode }
-func Scope(c *Ctx, fn func(*Ctx)); func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx))
-func Boundary(c *Ctx, fn func(*Ctx)); func Key[K comparable](c *Ctx, k K, fn func())
-func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T))
-func ForUniform[T any, K comparable](c *Ctx, items []T, itemHeight float32, keyFn func(T) K, render func(*Ctx, T))
-func ForWithOpts[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T) K, render func(*Ctx, T))
+func Scope(c *Ctx, fn func(*Ctx)) // reactive isolation boundary (re-runs on parent rebuild)
+func Memo[K comparable](c *Ctx, deps K, fn func(*Ctx)) // memoized scope (skips when deps & subscriptions clean)
+func Key[K comparable](c *Ctx, k K, fn func())
+func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T), opts ...ForOpts)
 func Use[T any](c *Ctx, init func() T) T // auto-calls Dispose() or Close() on unmount
 func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context))
-func After(c *Ctx, active bool, delay time.Duration, onDone func())
-func AfterKeyed(c *Ctx, active bool, key uint64, delay time.Duration, onDone func())
+func After(c *Ctx, active bool, delay time.Duration, onDone func(), key ...uint64)
 func Every(c *Ctx, active bool, interval time.Duration, onTick func())
 
 // *Ref (ONLY RequestDraw is goroutine-safe; all other methods are UI-thread-only):
@@ -274,7 +272,6 @@ type ContextKey[T any] struct { /* unexported */ }
 func NewContext[T any](fallback T) ContextKey[T]; func (k ContextKey[T]) Get(c *Ctx) T
 func Provide[T any](c *Ctx, key ContextKey[T], val T, body func())
 func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func())
-func Read[T any](c *Ctx, key ContextKey[T]) T
 
 func EnvDisabled() ContextKey[bool]; func EnvFg() ContextKey[Color]; func EnvTextStyle() ContextKey[TextStyle]
 func WithDisabled(c *Ctx, disabled bool, body func()); func WithFg(c *Ctx, fg Color, body func())
@@ -295,7 +292,7 @@ type Env struct {
 func Box(c *Ctx) Handle; func Row(c *Ctx) Handle; func Col(c *Ctx) Handle
 func Wrap(c *Ctx) Handle; func ZStack(c *Ctx) Handle; func Grid(c *Ctx) Handle; func Spacer(c *Ctx) Handle
 func Custom(c *Ctx, l CustomLayout) Handle
-func Group(c *Ctx, fn func(*Ctx)) Handle; func GroupWith(c *Ctx, spec SpringSpec, fn func(*Ctx)) Handle
+func Group(c *Ctx, fn func(*Ctx), spec ...SpringSpec) Handle
 func Responsive(c *Ctx, fn func(c *Ctx, w, h float32)) Handle
 func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportOpts) Handle
 func Portal(c *Ctx, opts PortalOpts) Handle
@@ -585,16 +582,15 @@ func EaseStandard() [4]float32; func EaseOutCubic() [4]float32; func EaseInOut()
 
 type Float struct { /* unexported */ }
 func ConstFloat(v float32) Float; func StateFloat(c *Ctx, st *State[float32]) Float; func GroupHover(c *Ctx) Float
-func Spring(c *Ctx, target float32, spec SpringSpec) Float; func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float
-func Transition(c *Ctx, target float32, spec TransitionSpec) Float; func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float
+func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float
+func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float
 func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float
 func Pulse(c *Ctx, opts PulseOpts) Float
 func Add(c *Ctx, a, b Float) Float; func Mul(c *Ctx, a, b Float) Float; func Lerp(c *Ctx, a, b float32, t Float) Float
 func Clamp(c *Ctx, f Float, lo, hi float32) Float; func Smoothstep(c *Ctx, edge0, edge1 float32, f Float) Float
 func OnSettle(c *Ctx, f Float, fn func())
 // Float methods: Add(c, d), Mul(c, k), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Value() float32
-func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32
-func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32
+func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
 
 type SpringState struct { /* unexported; goroutine-safe */ }
 func NewSpringState(initial float32, spec SpringSpec) *SpringState

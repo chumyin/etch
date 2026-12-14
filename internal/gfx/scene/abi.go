@@ -43,14 +43,14 @@ const (
 // ClipNone marks an item or clip node with no parent clip.
 const ClipNone int32 = -1
 
-// DrawBucket PSOBucket identifiers (ADR-005 guardrail; Metal & RDNA 3 Wave64 use BucketUnified only).
+// DrawBucket PSOBucket identifiers (Metal & RDNA 3 Wave64 use BucketUnified only).
 const (
 	BucketUnified    uint32 = 0
 	BucketCurve      uint32 = 1
 	BucketSimpleRect uint32 = 2
 )
 
-// Locked ADR-006 cross-backend numerical constants.
+// Shared cross-backend numerical constants.
 const (
 	MaxGlyphsPerRun   = 16
 	SlugEarlyBreakPad = float32(1.5)
@@ -116,7 +116,7 @@ func UnpackBorderAlpha(aux uint8, fillA, fallbackMax float32) float32 {
 }
 
 // PassADepth returns the 0.25-step forward-biased Early-Z depth for Pass A (color+depth inset quad).
-// Prevents 1-ULP float32 w-interpolation leakage across tilted 3D planes while rejecting Pass B on inset interiors (ADR-007).
+// Prevents 1-ULP float32 w-interpolation leakage across tilted 3D planes while rejecting Pass B on inset interiors.
 func PassADepth(seq, total uint32) float32 {
 	return 1.0 - (float32(seq)+1.25)/float32(total+2)
 }
@@ -218,7 +218,7 @@ type Handle struct {
 	Gen  uint32
 }
 
-// DrawBucket describes a contiguous indirect draw slice for a PSO bucket (ADR-005).
+// DrawBucket describes a contiguous indirect draw slice for a PSO bucket.
 type DrawBucket struct {
 	_         structs.HostLayout
 	PSOBucket uint32

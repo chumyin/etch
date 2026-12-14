@@ -199,11 +199,11 @@ func TestRDGIMRL2ScratchBudgetAndOverflowScissored(t *testing.T) {
 	var scratchCount, scissoredCount int
 	for _, p := range plan.Passes {
 		if p.UseLocalRead {
-			t.Fatal("ADR-006 violation: UseLocalRead must NEVER be true on desktop IMR")
+			t.Fatal("UseLocalRead must NEVER be true on desktop IMR")
 		}
 		if p.Kind == RDGPassScratchGroup {
 			if !p.SampleNearest {
-				t.Fatal("VK-3A violation: IMR ScratchRT pass must set SampleNearest=true")
+				t.Fatal("IMR ScratchRT pass must set SampleNearest=true")
 			}
 			scratchCount++
 			if p.UseScissoredPerGroup {

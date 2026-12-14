@@ -43,7 +43,7 @@ func commitRowsScene(surf *Surface, snapGen uint64, w, h float32, rows int, hove
 				1,
 			}
 			item := enc.FillRect(rect, [4]float32{4, 4, 4, 4}, base, 0, scene.KindRect, 0)
-			// Set crisp Item flags matching Exp G/H fast rect path.
+			// Set crisp Item flags for fast opaque rect path.
 			enc.ItemAt(item.Slot).XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
 			nid := uint64(i + 1)
 			enc.AddHit(hit.Region{NodeID: nid, Gen: 1, Bounds: rect, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
@@ -83,9 +83,9 @@ func BenchmarkChannelBank50kIdleHover(b *testing.B) {
 	}
 }
 
-func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
+func TestMetal3PerfGates2560x1600(t *testing.T) {
 	if testing.Short() {
-		t.Skip("skipping 2560x1600 Wave 3 Metal 3 gate suite under -short")
+		t.Skip("skipping 2560x1600 Metal 3 perf gate suite under -short")
 	}
 	const W, H = 2560, 1600
 	r, err := metal.NewOffscreenRenderer(W, H, 1)
@@ -186,7 +186,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		}, now)
 	})
 
-	// 4. Studio3: 1500+ scene + active transform animation at 2560x1600.
+	// 4. AnimTransform_1500: 1500+ scene + active transform animation at 2560x1600.
 	animCh := surf.CreateChannel(ChanSpring, 0)
 	commitRowsScene(surf, 3, W, H, 1500, [4]float32{0.7, 0.5, 0.9, 1}, func(enc *Encoder) {
 		xfIdx := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
@@ -202,11 +202,11 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	})
 	_, _ = surf.StepFrame(dt, now)
 	now += dt
-	s3GPU, s3CPU, s3Enc := measureScenario("Studio3", 30, func(i int) {
+	animGPU, animCPU, animEnc := measureScenario("AnimTransform_1500", 30, func(i int) {
 		surf.SetChannel(animCh, float32(math.Sin(float64(i)*0.2))*0.5+0.5)
 	})
 
-	// 5. Studio4: Wait until settled, then verify 0 idle wakeups (StepFrame returns rendered=false).
+	// 5. IdleSettle: Wait until settled, then verify 0 idle wakeups (StepFrame returns rendered=false).
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, now)
 	for range 150 {
 		rendered, err := surf.StepFrame(dt, now)
@@ -230,8 +230,8 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		}
 	}
 
-	t.Logf("WAVE3_GATES SingleCell_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverRow_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverNav_3000=%.2fus(cpu=%.2fus,enc=%.2fus) Studio3=%.2fus(cpu=%.2fus,enc=%.2fus) Studio4_idleRenders=%d",
-		scGPU, scCPU, scEnc, hrGPU, hrCPU, hrEnc, hnGPU, hnCPU, hnEnc, s3GPU, s3CPU, s3Enc, idleRenders)
+	t.Logf("METAL3_GATES SingleCell_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverRow_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverNav_3000=%.2fus(cpu=%.2fus,enc=%.2fus) AnimTransform_1500=%.2fus(cpu=%.2fus,enc=%.2fus) IdleSettle_idleRenders=%d",
+		scGPU, scCPU, scEnc, hrGPU, hrCPU, hrEnc, hnGPU, hnCPU, hnEnc, animGPU, animCPU, animEnc, idleRenders)
 
 	if !benchRaceEnabled {
 		if hrGPU > 165.0 {
@@ -240,12 +240,12 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		if hnGPU > 165.0 {
 			t.Fatalf("HoverNav_3000 GPU p50 %.2fus exceeded 165us gate", hnGPU)
 		}
-		if s3GPU > 420.0 {
-			t.Fatalf("Studio3 GPU p50 %.2fus exceeded 420us gate", s3GPU)
+		if animGPU > 420.0 {
+			t.Fatalf("AnimTransform_1500 GPU p50 %.2fus exceeded 420us gate", animGPU)
 		}
 	}
 	if idleRenders != 0 {
-		t.Fatalf("Studio4 idle renders = %d, want 0 (0 idle wakeups)", idleRenders)
+		t.Fatalf("IdleSettle idle renders = %d, want 0 (0 idle wakeups)", idleRenders)
 	}
 	_ = fmt.Sprint(scCPU)
 }

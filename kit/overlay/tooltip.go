@@ -74,7 +74,7 @@ func (s *tooltipSlot) Dispose() {
 func useTooltipSlot(c *ui.Ctx, o TooltipOpts) *tooltipSlot {
 	grp := o.Group
 	if grp == nil {
-		grp = ui.Read(c, TooltipGroup)
+		grp = TooltipGroup.Get(c)
 	}
 	slot := ui.Use(c, func() *tooltipSlot {
 		return &tooltipSlot{
@@ -284,7 +284,7 @@ func Tooltip(
 	}
 	anchor := defaultTooltipAnchor(o.Anchor)
 	var out ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		slot := useTooltipSlot(c, o)
 		trigH := ui.Box(c).Focusable().Disabled(o.Disabled)
 		if renderTrigger != nil {
@@ -317,7 +317,7 @@ func AttachTooltip(
 	// hover/open/close boundary rebuilds never chain duplicate closures or refs.
 	slot := useTooltipSlot(c, o)
 	el = slot.wireTrigger(el)
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		renderTooltipPortal(c, slot, anchor, renderTip)
 	})
 	return el

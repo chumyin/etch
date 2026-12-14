@@ -113,7 +113,7 @@ func ContextMenu(
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
 	var out ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		slot := useContextMenuSlot(c, o)
 		openState := slot.openState()
 		isOpen := openState.Get(c)
@@ -201,7 +201,7 @@ func AttachContextMenu(
 		OnPointerDown(slot.onPointerDown).
 		OnKeyDown(slot.onKeyDown)
 
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		openState := slot.openState()
 		isOpen := openState.Get(c)
 		px := slot.posX.Get(c)
@@ -250,7 +250,7 @@ func PopupContextMenu(c *ui.Ctx, opts PopupContextMenuOpts) {
 	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		isOpen := false
 		if open != nil {
 			isOpen = open.Get(c) && !o.Disabled
@@ -567,7 +567,7 @@ func MenuBar(
 		}
 
 		ui.Box(c).Float().Body(func() {
-			ui.Boundary(c, func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				openIdx := slot.activeIdx.Get(c)
 				for i := range sections {
 					idx := i

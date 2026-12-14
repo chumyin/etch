@@ -139,7 +139,7 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	}
 }
 
-func TestWaveD2_EdgeDockL1Translate(t *testing.T) {
+func TestEdgeDockL1Translate(t *testing.T) {
 	t.Parallel()
 	dock := ui.NewState(widgets.DockState{Edge: widgets.DockBottom, Offset: 0.5})
 	var dockBuilds int

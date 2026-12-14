@@ -131,7 +131,7 @@ func Combobox[T any](
 	}
 
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *comboboxController[T] {
 			var zero T
 			return &comboboxController[T]{

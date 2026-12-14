@@ -33,12 +33,12 @@ func TestLoadValidManifestAndSchema(t *testing.T) {
 	dir := t.TempDir()
 	raw := `{
   "$schema": "https://etch.dev/schema/etch.json",
-  "name": "Incipit",
-  "id": "fm.elm.incipit",
+  "name": "Notes",
+  "id": "com.example.notes",
   "version": "1.0.0-alpha.12",
-  "copyright": "Copyright © 2026 Yu (Caelyreth)",
-  "license": "AGPL-3.0-only",
-  "main": "./cmd/incipit",
+  "copyright": "Copyright © 2026 Example Studio",
+  "license": "MIT",
+  "main": "./cmd/notes",
   "i18n": { "dir": "locales", "source": "en", "lookup": true },
   "macos": { "icon": "assets/profile.icon" },
   "fileAssociations": [
@@ -55,11 +55,11 @@ func TestLoadValidManifestAndSchema(t *testing.T) {
 	if !cfg.HasFile() {
 		t.Fatal("expected HasFile() == true")
 	}
-	if cfg.Slug != "incipit" || cfg.MacOS.MinVersion != "13.0" || !cfg.I18n.Lookup {
+	if cfg.Slug != "notes" || cfg.MacOS.MinVersion != "13.0" || !cfg.I18n.Lookup {
 		t.Fatalf("unexpected parsed fields: %+v", cfg)
 	}
-	if got := cfg.PublisherName(); got != "Yu (Caelyreth)" {
-		t.Fatalf("PublisherName() = %q, want Yu (Caelyreth)", got)
+	if got := cfg.PublisherName(); got != "Example Studio" {
+		t.Fatalf("PublisherName() = %q, want Example Studio", got)
 	}
 }
 

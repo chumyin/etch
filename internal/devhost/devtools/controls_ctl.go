@@ -109,14 +109,14 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 	accent := ev.Accent()
 	fillCol := ev.FillColor()
 
-	// Lavender spring-in enter animation on mount + smooth L1 FLIP position shift
+	// Spring-in enter animation on mount + smooth L1 FLIP position shift
 	// when newer messages push existing rows downward.
-	enter := ui.SpringFrom(c, 0, 1, ui.SpringSnappy())
-	flash := ui.SpringFrom(c, 1, 0, motion.SpringSpec{
+	enter := ui.Spring(c, 1, ui.SpringSnappy(), 0)
+	flash := ui.Spring(c, 0, motion.SpringSpec{
 		Stiffness: 150,
 		Damping:   24,
 		Mass:      1,
-	})
+	}, 1)
 
 	borderCol := ColHairline
 	if !ev.OK {

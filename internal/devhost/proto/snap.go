@@ -8,7 +8,7 @@ import (
 	"sort"
 )
 
-// .etch-snap bundle format constants (ADR-010: time-travel ETCHFRM2 frame scrubber).
+// .etch-snap bundle format constants (time-travel ETCHFRM2 frame scrubber).
 const (
 	SnapMagic          = "ETCHSNAP"
 	SnapVersion        = uint32(1)

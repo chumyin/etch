@@ -45,7 +45,7 @@ L3 Kit encapsulates all of that behavior so your design system owns **100% of th
 
 ## How `kit/*` Integrates with `ui` and Your Design System
 
-Because `kit/*` operates exclusively through public `ui.Handle`, `ui.State`, `ui.Ref`, [`ui.Boundary`](../core/views-scopes-and-state.md), and [`ui.Presence`](presence-and-flip.md) APIs, every widget fits seamlessly into ordinary Go wrapper functions in your app's design system.
+Because `kit/*` operates exclusively through public `ui.Handle`, `ui.State`, `ui.Ref`, [`ui.Scope`](../core/views-scopes-and-state.md), and [`ui.Presence`](presence-and-flip.md) APIs, every widget fits seamlessly into ordinary Go wrapper functions in your app's design system.
 
 ### Four Consistent Composition Patterns
 
@@ -66,7 +66,7 @@ Because `kit/*` operates exclusively through public `ui.Handle`, `ui.State`, `ui
    ```
 
 2. **Isolated render callback receiving pre-wired `ui.Handle` + live state** (`Toggle`, `Switch`, `Checkbox`, `ToggleButton`, `RadioGroup`, `CheckboxGroup`, `Listbox`, `TreeView`):
-   The widget wraps its state subscriptions in an inner `ui.Boundary` and passes you the pre-wired item `ui.Handle` and state snapshot (`on bool`, `RadioItemState`, `ListboxItemState`, `TreeNodeState`) so toggling a switch or moving focus **never rebuilds the parent scope**.
+   The widget wraps its state subscriptions in an inner `ui.Scope` and passes you the pre-wired item `ui.Handle` and state snapshot (`on bool`, `RadioItemState`, `ListboxItemState`, `TreeNodeState`) so toggling a switch or moving focus **never rebuilds the parent scope**.
 
 3. **Lazy `*Parts` slot builders** (`Slider`, `RangeSlider`, `ColorPicker`, `FormField`, `NumberInput`, `Segmented`):
    Multi-part controls pass a `*Parts` struct containing `Root` plus idempotent slot constructor functions (for example `parts.Track()`, `parts.Thumb()`, `parts.Label()`, `parts.Indicator()`). Each builder creates its node **where and when you call it**, so **you own the exact child nesting and order** — and any slot you omit is never allocated at all.
@@ -90,12 +90,12 @@ Because `kit/*` operates exclusively through public `ui.Handle`, `ui.State`, `ui
 
 ## Scope Isolation & Performance Architecture
 
-Every stateful `kit/*` widget wraps its dynamic reads (`state.Get(c)`, `sel.Version(c)`, `focusedIdx.Get(c)`) inside **`ui.Boundary`** (or `ui.ScopeWhen`):
+Every stateful `kit/*` widget wraps its dynamic reads (`state.Get(c)`, `sel.Version(c)`, `focusedIdx.Get(c)`) inside **`ui.Scope`** (or `ui.Memo`):
 
 - Typing in `edit.TextInput` or `edit.TextArea` rebuilds only the text field's inner scope — never the parent form or window.
 - Toggling `control.Switch`, dragging `control.Slider`, or hovering a `kit/overlay.Menu` item stays localized to that widget's boundary.
 - `kit/collection.Table` uses per-column `ui.State[float32]` signals so dragging a column resize handle updates only that column's header and visible cells without rebuilding the rest of the table.
-- `kit/overlay.Toaster` schedules a single `ui.AfterKeyed` deadline for the earliest expiring toast — **zero 60 Hz polling wakeups**.
+- `kit/overlay.Toaster` schedules a single keyed `ui.After` deadline for the earliest expiring toast — **zero 60 Hz polling wakeups**.
 - `kit/nav.Segmented` drives its sliding selection pill via L1 [`ui.Spring`](motion.md) + `BindTranslate` / `BindSize` channels for zero-rebuild 120 Hz glides.
 
 ---
@@ -133,6 +133,6 @@ All composite widgets in `kit/*` share the same WAI-ARIA keyboard model powered 
 - [Collections & Navigation](kit-collections-and-nav.md) — `kit/collection` and `kit/nav` deep dive
 - [Overlays & Focus Primitives](kit-overlays-and-focus.md) — `kit/overlay` and `kit/focus` deep dive
 - [Scroll, Pan, Sticky & Panes](scroll-and-pan.md) — `kit/pane` (`ScrollArea` and `SplitPane`)
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.Boundary`, `ui.Use`, `ui.State`, and `ui.Ref`
+- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.Scope`, `ui.Memo`, `ui.Use`, `ui.State`, and `ui.Ref`
 - [Kit API Reference](../reference/kit-api.md) — Full exported symbol reference for all 7 `kit/*` packages
 - [Package Map & Semantic-Tier Import DAG](../reference/packages.md#semantic-tier-import-dag-testsemantictierimportdag) — Why `kit/*` imports only public APIs.

@@ -21,7 +21,7 @@ func TestUITextMaskAtlasRenderParityMetal3(t *testing.T) {
 
 	v := newHeadlessView(r, W, H, 2, func(c *Ctx) {
 		Col(c).Size(Px(W), Px(H)).Bg(Hex(0x101820)).PadAll(16).Body(func() {
-			Text(c, "Hello Lavender").FontSize(22).Fg(Hex(0xFFFFFF))
+			Text(c, "Hello Etch").FontSize(22).Fg(Hex(0xFFFFFF))
 		})
 	}, ViewOptions{DisableTasks: true})
 	v.rebuildFrame()

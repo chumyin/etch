@@ -109,7 +109,7 @@ ui.Box(c).Radius(12).Border(ui.Border{
 - **Uniform radius:** `.Radius(r float32)` sets all four corners to `r` DIPs.
 - **Per-corner radii:** `.Corners(tl, tr, br, bl float32)` sets top-left, top-right, bottom-right, and bottom-left independently.
 - **Corner continuity (`.CornerStyle`):**
-  - **`ui.CornerCircular`** (default) — Classic G1 circular-arc rounded corners.
+  - **`ui.CornerCircular`** (default) — Standard G1 circular-arc rounded corners.
   - **`ui.CornerContinuous`** — G2 continuous-curvature **squircle** corners (Apple/macOS superellipse feel). Honored across backgrounds, borders, shadows, and `ClipRounded`!
   - **`ui.CornerBevel`** — G0 straight chamfered corners.
 
@@ -243,9 +243,7 @@ Etch separates **OS/window reactive environment** (`c.Env()`) from **subtree-inh
 
 ### Window & OS Environment (`c.Env()`)
 
-Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. When an OS property changes (dark mode, locale/RTL, display scale, active/focused state, material visibility, or accessibility preferences), `onEnvChanged` marks the **root scope (scope 1)** dirty:
-
-> **Important `ui.Scope` rule:** Reading `c.Env()` inside a **clean child `ui.Scope`** does **not** subscribe that child scope—only the root scope rebuilds automatically on `Env` changes. Always read `c.Env()` at your root (or inside a `ui.Boundary`) and push derived theme/environment values into child `ui.Scope`s via `ui.Provide` or `ui.ProvideState` (shown below).
+Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. Calling `c.Env()`, `c.TextScale()`, or `c.HighContrast()` automatically subscribes the active scope (including clean child `ui.Memo` and `ui.For` scopes), so subscribed subtrees automatically invalidate whenever matching OS properties change (dark mode, locale/RTL, display scale, active/focused state, material visibility, or accessibility preferences). For shared design tokens derived from `c.Env().Dark`, pushing a comparable `Tokens` struct via `ui.Provide` or `ui.ProvideState` remains a clean way to distribute palettes across a component tree.
 
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
@@ -289,7 +287,7 @@ ui.WithFg(c, ui.Hex(0xE2E8F0), func() {
 
 ### Light/Dark Theme Switching & Custom Design Tokens
 
-Combine `WindowOptions.BackgroundColor: "light-dark(...)"`, a comparable `Tokens` struct provided via `ui.Provide`, ambient `ui.WithFg`/`ui.WithTextStyle`, and `sys/theme.SetSource(...)` for flicker-free Light, Dark, and System theme switching across an entire app—including deeply nested `ui.Scope`s:
+Combine `WindowOptions.BackgroundColor: "light-dark(...)"`, a comparable `Tokens` struct provided via `ui.Provide`, ambient `ui.WithFg`/`ui.WithTextStyle`, and `sys/theme.SetSource(...)` for flicker-free Light, Dark, and System theme switching across an entire app—including deeply nested `ui.Memo` subtrees:
 
 ```go
 type Tokens struct {
@@ -322,7 +320,7 @@ func AppRoot(c *ui.Ctx) {
 			ui.WithTextStyle(c, ui.TextStyle{Size: 14, LineHeight: 1.45}, func() {
 				ui.Col(c).Fill().Bg(tok.Bg).PadAll(20).Gap(16).Body(func() {
 					ThemeSwitcher(c)
-					ui.Scope(c, MainCard) // Clean child Scope still updates when Dark toggles!
+					ui.Memo(c, struct{}{}, MainCard) // Clean Memo subtree still updates when Dark toggles!
 				})
 			})
 		})
@@ -350,14 +348,14 @@ func ThemeSwitcher(c *ui.Ctx) {
 }
 
 func MainCard(c *ui.Ctx) {
-	tok := TokensCtx.Get(c) // Subscribes this child ui.Scope to token changes!
+	tok := TokensCtx.Get(c) // Subscribes this child ui.Memo to token changes!
 	ui.Col(c).Bg(tok.Surface).Border(ui.Stroke(1, tok.Border)).Radius(12).PadAll(16).Body(func() {
-		ui.Text(c, "Automatically re-themes inside ui.Scope")
+		ui.Text(c, "Automatically re-themes inside ui.Memo")
 	})
 }
 ```
 
-**Why `ui.Provide` works cleanly with `ui.Scope`:** When `theme.SetSource(...)` or the OS toggles dark mode, `onEnvChanged` rebuilds root scope 1. `ui.Provide` compares the new `Tokens` value against the previous frame (`Tokens` is a comparable struct of `ui.Color` values) and automatically invalidates **every clean descendant `ui.Scope`** that called `TokensCtx.Get(c)`—avoiding the silent stale-`ui.Scope` trap without sacrificing scope memoization.
+**Why `ui.Provide` works cleanly with `ui.Memo`:** When `theme.SetSource(...)` or the OS toggles dark mode, `c.Env().Dark` invalidates the root scope and `ui.Provide` compares the new `Tokens` value against the previous frame (`Tokens` is a comparable struct of `ui.Color` values), automatically invalidating **every clean descendant `ui.Memo` / `ui.For` scope** that called `TokensCtx.Get(c)` while leaving unrelated memoized subtrees untouched.
 
 ### Reusable Styling Pattern: Go Decorator Functions
 
@@ -391,7 +389,6 @@ CardChrome(ui.Col(c).PadAll(16).Gap(8), c.Env().Dark).Body(func() {
 3. **Using `OnHover` + `ui.State[bool]` for simple hover color changes:** That triggers L2 Go rebuilds on every mouse enter/leave. Use `.Interactive(ui.Style{}.Bg(...))` for zero-rebuild GPU hover transitions.
 4. **Painting an opaque `.Bg(...)` on top of `MaterialNativeGlass` or `MaterialFrosted`:** An opaque fill hides the blurred glass behind it; pass a translucent tint to the material constructor instead.
 5. **Forgetting `c.Env().TitleBar` insets with `TitleBarHidden`:** When drawing a custom title bar, pad the leading/trailing edges by `c.Env().TitleBar.Left` and `c.Env().TitleBar.Right` and size the header to at least `c.Env().TitleBar.Height` so your buttons never collide with macOS traffic lights or Windows/Linux window controls.
-6. **Reading `c.Env().Dark` directly inside a child `ui.Scope`:** `onEnvChanged` marks only root scope 1 dirty, so clean child `ui.Scope`s reading `c.Env()` directly stay stuck in the old theme. Read `c.Env()` at root and push tokens via `ui.Provide` / `ui.ProvideState`.
 
 ---
 

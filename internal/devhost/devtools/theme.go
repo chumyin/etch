@@ -160,7 +160,7 @@ func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Handle {
 		})
 }
 
-// StyleUnderlineTabHandle applies Classic Chrome-DevTools underline tab chrome
+// StyleUnderlineTabHandle applies standard Chrome-DevTools underline tab chrome
 // (padding, icon/label hierarchy, badge pill, hover leasing, and animated 2px
 // bottom accent bar) onto an existing row handle without overwriting ARIA metadata
 // owned by kit/nav.Tabs.

@@ -17,11 +17,11 @@ Follow these guides in order, or jump straight to what you need:
 2. **[Quickstart](quickstart.md)**  
    Start with a 25-line minimal counter using just `etch` and `ui`, then upgrade it with dark mode, headless `control.Button`, smooth GPU hover animations, native menus and shortcuts, `etch dev` live reload, and `etch build`.
 3. **[Tutorial: Build a Multi-Pane Notes App](tutorial-notes-app.md)**  
-   Build a complete, tested, cross-platform desktop Notes app step by step: reactive `ui.State` & `ui.Scope` boundaries, keyed `ui.For` lists with FLIP reorder motion, `pane.SplitPane` & `pane.ScrollArea`, `kit/edit` & `kit/control`, `ui.Presence` & `ui.AfterKeyed`, native `sys/menu` & `sys/dialog`, headless `ui/uitest` tests, and `etch build --bundle`—plus optional extensions for compiled `i18n` localization and a custom `.etch.wgsl` GPU shader.
+   Build a complete, tested, cross-platform desktop Notes app step by step: reactive `ui.State` & `ui.Scope` boundaries, keyed `ui.For` lists with FLIP reorder motion, `pane.SplitPane` & `pane.ScrollArea`, `kit/edit` & `kit/control`, `ui.Presence` & keyed `ui.After`, native `sys/menu` & `sys/dialog`, headless `ui/uitest` tests, and `etch build --bundle`—plus optional extensions for compiled `i18n` localization and a custom `.etch.wgsl` GPU shader.
 4. **[Troubleshooting & FAQ](troubleshooting.md)**  
    Fast answers to the most common issues: why `.Scroll()` isn't scrolling, 0px/overflowing boxes, UI not updating, state/focus resetting on re-render, blank-window triage, and the complete runtime Dev Warning reference table.
 5. **[Architecture Overview](architecture.md)**  
-   A deep dive into Etch 1.0 ("Lavender"): semantic tier DAG, frame lifecycle, L2 retained arena UI, L1 `Surface`/`ChannelBank` motion & hit-testing runtime, L0 `GPUScene`/RDG compiler & GPU backends, L3 `kit` headless primitives, and pure-Go platform bindings.
+   A deep dive into Etch 1.0: semantic tier DAG, frame lifecycle, L2 retained arena UI, L1 `Surface`/`ChannelBank` motion & hit-testing runtime, L0 `GPUScene`/RDG compiler & GPU backends, L3 `kit` headless primitives, and pure-Go platform bindings.
 
 ---
 

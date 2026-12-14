@@ -1,5 +1,7 @@
 package ui
 
+import "slices"
+
 func (v *View) freeSubtree(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
@@ -257,6 +259,13 @@ func (v *View) freeScope(scID scopeID) {
 	}
 	if len(ss.forBoxFree) > 0 {
 		clear(ss.forBoxFree)
+	}
+	if ss.inEnvScopes {
+		if idx := slices.Index(v.envScopes, scID); idx >= 0 {
+			last := len(v.envScopes) - 1
+			v.envScopes[idx] = v.envScopes[last]
+			v.envScopes = v.envScopes[:last]
+		}
 	}
 	*ss = scopeSlot{}
 	if scID != 1 {

@@ -185,7 +185,7 @@ func Segmented[T any](
 	}
 
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *segmentedCtrl[T] {
 			eq := itemEq[T]{key: o.ItemKey, comparable: itemComparable[T]()}
 			eq.check("Segmented", "SegmentedOpts")

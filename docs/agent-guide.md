@@ -14,7 +14,7 @@ All public packages in `github.com/ekesti/etch` (`internal/*` is forbidden by Go
 import (
 	// Core app, retained UI, motion & headless testing
 	"github.com/ekesti/etch"           // App, Window, WindowOptions, NewFlyout, Screen, RunOnMain
-	"github.com/ekesti/etch/ui"        // View, Ctx, Handle, Scope, Boundary, State[T], Layout, Style, Canvas
+	"github.com/ekesti/etch/ui"        // View, Ctx, Handle, Scope, Memo, State[T], Layout, Style, Canvas
 	"github.com/ekesti/etch/motion"    // SpringSpec/State, TweenSpec/State, TransitionSpec/State, ScrollSpec/State
 	"github.com/ekesti/etch/ui/uitest" // TestView, queries, input, virtual clock, MockFlyoutHost, goldens
 
@@ -69,7 +69,7 @@ Do **not** invent React/Flutter/CSS/Web names. Use exact HEAD Etch 1.0 APIs:
 | `ui.OnUnmount(c, fn)` | `ui.Use(c, init)` returning `Dispose()` / `Close() error`, OR `h.Anchor(func(a *ui.NodeAnchor) { a.OnUnmount = fn })`. |
 | `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)` (`0..1` floats), `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)`, `ui.ParseHex("#...")`, `ui.DisplayP3(...)`, `ui.Oklch(...)`. |
 | `ui.Overlay(...)` | `ui.Portal(c, ui.PortalOpts{...})`, `c.OpenFlyout(...)`, or `kit/overlay`. |
-| `ui.Motion(...)` | `motion` specs + `ui.Spring`/`SpringFrom`/`Transition`/`TransitionFrom`/`Tween`/`UseSpringState`/`Handle.Interactive`/`ui.Presence`/`Handle.LayoutTransition`. |
+| `ui.Motion(...)` | `motion` specs + `ui.Spring`/`Transition`/`Tween`/`UseSpringState`/`Handle.Interactive`/`ui.Presence`/`Handle.LayoutTransition`. |
 | `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)`. |
 | `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` or L2 `c.OpenFlyout(...) *ui.Flyout`. |
 | `WindowProps.StateKey` | `etch.WindowOptions.StateKey`. |
@@ -100,7 +100,7 @@ Verified Etch 1.0 contracts that compile cleanly yet silently misbehave or deadl
 | **Scrollport `1e6` Trap** | Inside `.Scroll()`, child scroll-axis size is **`scrollUnbounded = 1e6` DIP** (`Fill`/`Pct`/`ui.Spacer` expand to 1,000,000 DIP). Unbounded `H(ui.Auto)`/`Hug` scroll containers never scroll and disable `ui.For` virtualization. | Bound the scroll container (`Fill`/`Px` in bounded parent) and give children intrinsic/fixed sizes along the scroll axis. |
 | **`Get` vs `Peek`** | `st.Get(c)` subscribes the enclosing scope; `st.Peek()` does not. Root `Get` rebuilds all; conditional hooks shift slots. | `st.Get(c)` in narrow `ui.Scope`; `st.Peek()` in handlers/tasks/timers; wrap conditional `UseState`/`Use` in `ui.Key`. |
 | **`State.Update` Deadlock** | `(*ui.State[T]).Update(fn)` holds `s.mu.Lock()` across `fn`. | Never call `s.Peek`/`Set`/`Update`/`Touch` on the same `State` inside `fn` (immediate self-deadlock). |
-| **Stale `Scope` on `Env`** | Only `c.Viewport()` & `c.Scale()` subscribe child `ui.Scope`s. `c.Env()`, `c.TextScale()`, `c.HighContrast()` dirty **only root scope 1** — clean child `ui.Scope`s are skipped! | Push theme/env via `ui.Provide` / `ui.ProvideState` from root or use `ui.Boundary`. |
+| **`Scope` vs `Memo`** | `ui.Scope(c, fn)` always re-runs on parent rebuilds (safe for plain Go props) while isolating inner `State` updates. `ui.Memo(c, deps, fn)` skips `fn` whenever `deps == prevDeps` and inner `State`/context/`Env` are clean. | Put any plain Go props read by `ui.Memo` inside `deps` (or use `ui.Scope(c, fn)`). `c.Env()`, `c.TextScale()`, `c.HighContrast()`, `c.Viewport()`, and `c.Scale()` all auto-subscribe active scopes. |
 | **`*ui.Ref` Threading** | **Only `Ref.RequestDraw()` is goroutine-safe.** `Focus`, `Blur`, `IsFocused`, `ScrollIntoView`, `Bounds` are UI-thread-only (data race off UI thread). | Marshal `Ref` calls via `view.Post(...)`. Never store `*ui.Ctx`/`ui.Handle` across frames. |
 | **`ui.For` Memoization** | Clean keyed item scopes skip `render` if key/deps don't change. | Mutating plain struct fields under the same key won't rebuild; use `*ui.State[T]` or `Provide`. |
 | **Shaders & `WithSoftware`** | Inline closures in `asset.WithSoftware(...)` leak global `shaderAssetSlots`/`MaterialRegistry` (hard cap **`65,535`**). GPU pipeline failures silently drop draws. | Pass a **package-level function** to `WithSoftware`. Debug with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |

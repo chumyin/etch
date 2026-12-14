@@ -48,9 +48,9 @@ func TestWatcherGoAndTokenChanges(t *testing.T) {
 	dir := t.TempDir()
 	goFile := filepath.Join(dir, "main.go")
 	tokFile := filepath.Join(dir, "tokens.json")
-	refDir := filepath.Join(dir, "references")
+	vendorDir := filepath.Join(dir, "vendor")
 	gitDir := filepath.Join(dir, ".git")
-	if err := os.MkdirAll(refDir, 0o755); err != nil {
+	if err := os.MkdirAll(vendorDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(gitDir, 0o755); err != nil {
@@ -62,8 +62,8 @@ func TestWatcherGoAndTokenChanges(t *testing.T) {
 	if err := os.WriteFile(tokFile, []byte(`{"accent":"#112233"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Files under references/ and .git/ must be ignored.
-	_ = os.WriteFile(filepath.Join(refDir, "note.go"), []byte("package ignore\n"), 0o644)
+	// Files under vendor/ and .git/ must be ignored.
+	_ = os.WriteFile(filepath.Join(vendorDir, "note.go"), []byte("package ignore\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
 
 	w := newWatcher(watcherConfig{
@@ -79,10 +79,10 @@ func TestWatcherGoAndTokenChanges(t *testing.T) {
 	go w.run(ctx, evCh)
 
 	// Excluded directory edits should not fire.
-	_ = os.WriteFile(filepath.Join(refDir, "note.go"), []byte("package ignore2\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(vendorDir, "note.go"), []byte("package ignore2\n"), 0o644)
 	select {
 	case ev := <-evCh:
-		t.Fatalf("unexpected event for excluded references dir: %+v", ev)
+		t.Fatalf("unexpected event for excluded vendor dir: %+v", ev)
 	case <-time.After(90 * time.Millisecond):
 	}
 

@@ -68,7 +68,7 @@ func makeS4Scene() *scene.GPUScene {
 	const W, H = 2560, 1600
 	sc := testScene(W, H, 1)
 	sc.ClearColor = [4]float32{0.05, 0.06, 0.08, 1}
-	// Mix 1500 UI cards (back-to-front over 2560x1600 matching Exp C/G S4 density).
+	// Mix 1500 UI cards (back-to-front over 2560x1600).
 	for i := range 1500 {
 		col := float32((i % 25) * 100)
 		row := float32((i / 25) * 26)
@@ -222,7 +222,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 		t.Errorf("8Group_Slug_MaskLayer GPU p50 = %.2f us > 1100 us", maskGPU)
 	}
 
-	// 5. Interleaved K=32 Span Pre-Depth Early-Z (matching Exp F1 N=1,500 layout): <= 370 us GPU
+	// 5. Interleaved K=32 Span Pre-Depth Early-Z (N=1,500 layout): <= 370 us GPU
 	scK32 := testScene(W, H, 1)
 	scK32.GlyphMetrics = []scene.GlyphMetric{{U0: 0, V0: 0, DU: 0.05, DV: 0.05, W: 12, H: 16}}
 	rngK32 := rand.New(rand.NewPCG(0xF1F10000, 32))
@@ -381,7 +381,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	t.Logf("GATE O1_Pan_20k_FullRenderEncodeUS=%.2f us", panCPU)
 }
 
-func BenchmarkW1Metal3CPUEncode(b *testing.B) {
+func BenchmarkMetal3CPUEncode(b *testing.B) {
 	const W, H = 2560, 1600
 	r, err := NewOffscreenRenderer(W, H, 1)
 	if err != nil {

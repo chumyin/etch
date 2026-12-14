@@ -508,7 +508,7 @@ func TestMetalStagingRingScatterPatchPartialDamageAndO1Pan(t *testing.T) {
 	}
 }
 
-func BenchmarkW1LavenderEncode(b *testing.B) {
+func BenchmarkMetalEncode(b *testing.B) {
 	r, err := NewOffscreenRenderer(2560, 1600, 2)
 	if err != nil {
 		b.Fatalf("NewOffscreenRenderer: %v", err)

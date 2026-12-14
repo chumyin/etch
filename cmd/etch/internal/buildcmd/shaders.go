@@ -124,7 +124,6 @@ var shaderSkipDirs = map[string]struct{}{
 	"node_modules": {},
 	"dist":         {},
 	"tmp":          {},
-	"references":   {},
 	"testdata":     {},
 }
 

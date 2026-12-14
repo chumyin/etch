@@ -13,7 +13,7 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
+func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 	t.Parallel()
 	popOpen := ui.NewState(false)
 	selectVal := ui.NewState("One")
@@ -123,7 +123,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 	tv.MustFindByTestID(t, "opt-Two")
 	tv.PressKey(input.KeyEscape)
 
-	// Open Popover -> inner child focuses; Escape dismisses AND restores focus to pop-trig!
+	// Open Popover -> inner child focuses; Escape dismisses AND restores focus to pop-trig.
 	tv.ClickTestID(t, "pop-trig")
 	tv.StepFrame(16 * time.Millisecond)
 	if !popContainerSeen || !popOpen.Peek() {

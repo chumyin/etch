@@ -68,7 +68,7 @@ For automated scripts, CI smoke jobs, and AI coding agents, combine non-interact
 | --- | --- | --- |
 | `sessions` | `etch ctl sessions` | List all discovered active Etch dev/probe sessions (PID, mode, app, CWD, socket address). |
 | `ping` | `etch ctl ping` | Verify control server connectivity. |
-| `status` | `etch ctl status` | Show probe telemetry mask, active overlay, epoch, total frames, wakeups, root rebuilds, jank count, trigger/capture state, runtime backend, and Lavender telemetry. |
+| `status` | `etch ctl status` | Show probe telemetry mask, active overlay, epoch, total frames, wakeups, root rebuilds, jank count, trigger/capture state, runtime backend, and GPU/runtime telemetry. |
 | `diag` | `etch ctl diag` | One-shot diagnostic bundle aggregating `status`, `env`, `l1`, `audit`, and `jank bundle` into a single report (or JSON object with `--json`). |
 | `windows` | `etch ctl windows` <br> `etch ctl windows resize <w> <h> [id]` | List all open Etch windows (ID, title, `state_key`, bounds, maximized/fullscreen/focused) or resize a window to `<w>x<h>` DIPs. |
 | `capabilities` | `etch ctl capabilities` | Report endpoint capabilities (`live_host`, `attached_panel`, `frame_capture`, `explain_pixel`, `state_vault`, `screenshot`, `chain`, `rules`) and supported command list. |

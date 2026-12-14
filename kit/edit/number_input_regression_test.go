@@ -11,9 +11,9 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-// U5 & 10b: NumberInput Up/Down/Enter must not leak into TextInput,
+// NumberInput Up/Down/Enter must not leak into TextInput,
 // and non-zero Min/Max work without needing HasMin/HasMax.
-func TestWave1NumberInputStopPropAndOptionNormalization(t *testing.T) {
+func TestNumberInputStopPropAndOptionNormalization(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(15.0)
 	var inpKey ui.NodeKey
@@ -26,7 +26,7 @@ func TestWave1NumberInputStopPropAndOptionNormalization(t *testing.T) {
 			inpKey = inp.Key()
 			textState = p.Text
 		}, edit.NumberInputOpts{
-			// Non-zero Min and Max without HasMin/HasMax must still clamp!
+			// Non-zero Min and Max without HasMin/HasMax must still clamp.
 			Min:   10,
 			Max:   20,
 			Step:  1,
@@ -57,7 +57,7 @@ func TestWave1NumberInputStopPropAndOptionNormalization(t *testing.T) {
 	}
 
 	// Pressing Up at Max=20 clamps to 20 (text unchanged) and stops propagation:
-	// TextInput's KeyUp (MoveHome) must NOT run and move the caret from index 1 to 0!
+	// TextInput's KeyUp (MoveHome) must NOT run and move the caret from index 1 to 0.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyPageUp})
 	tv.StepFrame(16 * time.Millisecond)
 	// Caret is at end (2) of "20"; press Left -> caret at 1; press Up -> must stay at 1 (not Home=0).

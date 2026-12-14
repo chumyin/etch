@@ -19,16 +19,16 @@
 //     and OnWindowShortcut (modal- and text-input-aware window shortcut).
 //
 // Tier 2 — Scale & Zero-Rebuild Channels (Animation, Scroll, Context, Subtrees):
-//   - Subtree boundaries: Boundary(c, fn) isolates inner State updates while still accepting fresh parent props;
-//     Scope(c, fn) / ScopeWhen(c, dirty, fn) memoize subtrees when inputs have not changed.
-//   - Environment cascade: NewContext, Provide, ProvideState, Read (built-in EnvDisabled(), EnvTextStyle(), EnvFg(),
-//     WithDisabled, WithFg, WithTextStyle).
+//   - Subtree boundaries: Scope(c, fn) isolates inner State updates while still accepting fresh parent props;
+//     Memo(c, deps, fn) explicitly memoizes subtrees when comparable deps and inner State/Context/Env are unchanged.
+//   - Environment cascade: NewContext, Provide, ProvideState, ContextKey.Get (built-in EnvDisabled(), EnvTextStyle(), EnvFg(),
+//     WithDisabled, WithFg, WithTextStyle); c.Env(), c.TextScale(), and c.HighContrast() auto-subscribe child scopes.
 //   - Zero-rebuild leaf adapters: TextState, StateColor, StateFloat, ConstFloat update leaf visuals without rebuilding Go closures.
 //   - Imperative controllers: UseScrollState/NewScrollState, UseSpringState/NewSpringState.
-//   - GPU-bound zero-rebuild motion: Spring / SpringFrom, Transition / TransitionFrom, Presence,
+//   - GPU-bound zero-rebuild motion: Spring(c, target, spec, from...), Transition(c, target, spec, from...), Presence,
 //     LayoutTransition, and Handle.BindOpacity / BindTranslate / BindTranslateX / BindTranslateY /
 //     BindScale / BindScaleX / BindScaleY / BindScaleXY / BindRotate / BindWidth / BindHeight drive L1 tracks directly on the GPU without Go rebuilds.
-//   - Scope-rebuilding layout motion: AnimateFloat / AnimateFloatFrom rebuild the calling Scope per tick so animated
+//   - Scope-rebuilding layout motion: AnimateFloat(c, target, spec, from...) rebuilds the calling Scope per tick so animated
 //     values can drive layout geometry (width, height, padding) when GPU transform bindings are insufficient.
 //
 // Lifetimes:

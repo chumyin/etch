@@ -92,7 +92,7 @@ func (w *reentrantPanelWindow) Close() {
 // shown() is unused on driver.WindowHandler; call Focused on ShowInactive if needed.
 var _ driver.Backend = (*reentrantPanelBackend)(nil)
 
-func TestWaveD1_ReentrantAttachedPanelFullscreenAndAdoptSize(t *testing.T) {
+func TestReentrantAttachedPanelFullscreenAndAdoptSize(t *testing.T) {
 	t.Parallel()
 	base := mock.New()
 	base.AttachedPanelSupported = true
@@ -105,7 +105,7 @@ func TestWaveD1_ReentrantAttachedPanelFullscreenAndAdoptSize(t *testing.T) {
 		CtlAddr: shortSocketAddr(t),
 		SHMDir:  t.TempDir(),
 		GPUPref: "software",
-		AppName: "WaveD1ReentrantPanel",
+		AppName: "ReentrantPanelTest",
 	})
 	if err != nil {
 		t.Fatalf("host.New: %v", err)
@@ -211,20 +211,20 @@ func TestWaveD1_ReentrantAttachedPanelFullscreenAndAdoptSize(t *testing.T) {
 	}, "reopen attached_panel")
 }
 
-type waveD1AppSpy struct {
+type hostAppSpy struct {
 	noopAppHandler
 	becameActive atomic.Int32
 	openedURLs   atomic.Int32
 }
 
-func (a *waveD1AppSpy) DidBecomeActive() { a.becameActive.Add(1) }
-func (a *waveD1AppSpy) OpenURLs(u []string) {
+func (a *hostAppSpy) DidBecomeActive() { a.becameActive.Add(1) }
+func (a *hostAppSpy) OpenURLs(u []string) {
 	if len(u) > 0 {
 		a.openedURLs.Add(1)
 	}
 }
 
-func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
+func TestLiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	t.Parallel()
 	mockB := mock.New()
 	shmDir := t.TempDir()
@@ -235,7 +235,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 		CtlAddr: shortSocketAddr(t),
 		SHMDir:  shmDir,
 		GPUPref: "software",
-		AppName: "WaveD1LiveSHM",
+		AppName: "LiveSHMTest",
 	})
 	if err != nil {
 		t.Fatalf("host.New: %v", err)
@@ -248,7 +248,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	}()
 	<-liveHost.backendReady
 
-	appSpy := &waveD1AppSpy{}
+	appSpy := &hostAppSpy{}
 	cli1 := client.NewBackend(liveHost.Addr())
 	if err := cli1.Init(appSpy, driver.AppOptions{Name: "Client1"}); err != nil {
 		t.Fatalf("cli1.Init: %v", err)
@@ -284,7 +284,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 
 	// Verify Clipboard proxy round-trip (client WriteData -> host mockB -> client ReadData).
 	cb := cli1.Clipboard()
-	item := transfer.NewItem(transfer.Bytes(transfer.Text, []byte("lavender-clip")))
+	item := transfer.NewItem(transfer.Bytes(transfer.Text, []byte("host-clip")))
 	if err := cb.WriteData(transfer.New(item), false, nil); err != nil {
 		t.Fatalf("Clipboard.WriteData: %v", err)
 	}
@@ -293,8 +293,8 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 		t.Fatalf("Clipboard.ReadData failed: err=%v items=%d", err, len(readBack.Items()))
 	}
 	gotClip, _ := readBack.Items()[0].Read(transfer.Text)
-	if string(gotClip) != "lavender-clip" {
-		t.Fatalf("clipboard mismatch = %q, want lavender-clip", gotClip)
+	if string(gotClip) != "host-clip" {
+		t.Fatalf("clipboard mismatch = %q, want host-clip", gotClip)
 	}
 
 	// Verify AppHandler forwarding (DidBecomeActive + OpenURLs) and IME + Vibrancy + Menus.
@@ -490,7 +490,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	_ = probe.MaskAll
 }
 
-func TestWaveD1_StandbyErrorWindowDeferredFrameAndBadPacketAck(t *testing.T) {
+func TestStandbyErrorWindowDeferredFrameAndBadPacketAck(t *testing.T) {
 	t.Parallel()
 	mockB := mock.New()
 	liveHost, err := New(Config{
@@ -499,7 +499,7 @@ func TestWaveD1_StandbyErrorWindowDeferredFrameAndBadPacketAck(t *testing.T) {
 		CtlAddr: shortSocketAddr(t),
 		SHMDir:  t.TempDir(),
 		GPUPref: "software",
-		AppName: "WaveD1Standby",
+		AppName: "StandbyTest",
 	})
 	if err != nil {
 		t.Fatalf("host.New: %v", err)
@@ -543,7 +543,7 @@ func TestWaveD1_StandbyErrorWindowDeferredFrameAndBadPacketAck(t *testing.T) {
 		t.Fatalf("cli.NewWindow reusing standby: %v", err)
 	}
 
-	// SurfaceFrame while pendingFrames >= 2 with connected client must return driver.OutcomeDeferred (OS-1).
+	// SurfaceFrame while pendingFrames >= 2 with connected client must return driver.OutcomeDeferred.
 	liveHost.pendingFrames.Store(2)
 	outcome := liveHost.handleHostSurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame})
 	if outcome != driver.OutcomeDeferred {

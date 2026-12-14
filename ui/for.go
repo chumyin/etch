@@ -26,7 +26,7 @@ const (
 	ForVirtualizeNever
 )
 
-// ForOpts configures optional extent estimation and virtualization behavior for ForWithOpts.
+// ForOpts configures optional extent estimation and virtualization behavior for For.
 type ForOpts struct {
 	// EstimatedExtent provides an initial main-axis extent estimate (in DIPs) for
 	// never-measured items when UniformExtent is not known. Zero probes initial items.
@@ -607,22 +607,16 @@ func (v *View) layoutForListLinear(
 	return pos + fl.totalExtent(gap), maxCross, outBaseline, fl.nodes[n-1]
 }
 
-// For renders each item in items inside its own keyed retained Scope, preserving
+// For renders each item in items inside its own keyed retained scope, preserving
 // clean item subtrees across reorders, insertions, and filtering without re-executing
 // render. Per-item reactive updates should flow through State[T] or Context[T].
-func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T)) {
-	forImpl(c, items, ForOpts{}, keyFn, render)
-}
-
-// ForUniform renders each item with explicit uniform fixed main-axis extent itemHeight,
-// allowing offscreen layout deferral without probing item extents heuristically.
-func ForUniform[T any, K comparable](c *Ctx, items []T, itemHeight float32, keyFn func(T) K, render func(*Ctx, T)) {
-	forImpl(c, items, ForOpts{UniformExtent: itemHeight}, keyFn, render)
-}
-
-// ForWithOpts renders each item in items with explicit virtualization and extent-estimation options.
-func ForWithOpts[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T) K, render func(*Ctx, T)) {
-	forImpl(c, items, opts, keyFn, render)
+// Pass optional ForOpts to configure UniformExtent, EstimatedExtent, or Virtualize mode.
+func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T), opts ...ForOpts) {
+	var o ForOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	forImpl(c, items, o, keyFn, render)
 }
 
 func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T) K, render func(*Ctx, T)) {
@@ -780,6 +774,7 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 		ss.key = resolvedKey
 		ss.forRun = getForRun()
 		ss.fn = nil
+		ss.memoBox = nil
 		ss.forList = fl
 		ss.forIdx = int32(i)
 		fl.nodes[i] = id

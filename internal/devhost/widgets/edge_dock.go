@@ -113,7 +113,7 @@ func EdgeDock(
 	allowMorph := !o.NoSideMorph
 
 	ui.Box(c).Float().Pos(0, 0).Fill().PassThrough().Body(func() {
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			ctrl := ui.Use(c, func() *edgeDockCtrl {
 				return &edgeDockCtrl{
 					fallbackDock: ui.NewState(DockState{Edge: DockBottom, Offset: 0.5}),

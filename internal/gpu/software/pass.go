@@ -119,7 +119,7 @@ func (r *Renderer) execMainRender(sc *scene.GPUScene, items []scene.Item, pass g
 
 func (r *Renderer) execSpanPassA(sc *scene.GPUScene, items []scene.Item, tgt *renderTarget, first, count, total uint32, scale float32) {
 	tRect, invScale, invScaleClamped := tgt.rect(), 1.0/scale, 1.5/max(scale, 1e-4)
-	// Pass A: Early-Z opaque color+depth inset pre-pass with 0.25-step forward bias (ADR-007).
+	// Pass A: Early-Z opaque color+depth inset pre-pass with 0.25-step forward bias.
 	for i := int(first+count) - 1; i >= int(first); i-- {
 		seq := uint32(i)
 		it := items[seq]

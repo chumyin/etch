@@ -125,7 +125,7 @@ func (a overlayRenderSnap) equal(b overlayRenderSnap) bool {
 
 // Overlay renders Process A's live-reload Pill 2.0, interactive compile/crash Error Card,
 // reload Diff Boxes, Canvas Inspector, and In-Window DevTools drawer on an isolated headless
-// Lavender ui.View backed by an offscreen GPU/software renderer.
+// ui.View backed by an offscreen GPU/software renderer.
 type Overlay struct {
 	mu       sync.Mutex
 	nowFn    func() time.Time
@@ -435,7 +435,7 @@ func (o *Overlay) pruneCtlHintsLocked(now time.Time) {
 	o.ctlHints = o.ctlHints[:n]
 }
 
-// NeedsAnimation reports whether any timed overlay effect or internal Lavender
+// NeedsAnimation reports whether any timed overlay effect or internal
 // spring/channel animation requires another composited tick while the app is idle.
 func (o *Overlay) NeedsAnimation(now time.Time) bool {
 	if o == nil {

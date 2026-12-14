@@ -252,7 +252,7 @@ func (v *View) allocScope() scopeID {
 	return id
 }
 
-// arenaStats computes live memory footprint across the 5 core Lavender tables.
+// arenaStats computes live memory footprint across the 5 core arena tables.
 func (dv DevView) arenaStats() devArenaStats {
 	v := dv.v
 	if v == nil {

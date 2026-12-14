@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/os/input"
 )
 
-func TestWaveBE1TransactionalFastEmitPreservesDirtyOnAbort(t *testing.T) {
+func TestTransactionalFastEmitPreservesDirtyOnAbort(t *testing.T) {
 	colorA := NewState(0)
 	expandB := NewState(false)
 
@@ -61,7 +61,7 @@ func TestWaveBE1TransactionalFastEmitPreservesDirtyOnAbort(t *testing.T) {
 	}
 }
 
-func TestWaveBE2CanvasPushTransformInDynamicScrollAndBorderHit(t *testing.T) {
+func TestCanvasPushTransformInDynamicScrollAndBorderHit(t *testing.T) {
 	var scrollID NodeID
 	var cardID NodeID
 

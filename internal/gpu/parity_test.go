@@ -711,7 +711,7 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 	assertThreeWayBoxDiff(t, "custom_mat", bufM, bufV, bufS, W, 38, 38, 90, 90, 3)
 }
 
-func TestWaveAHardeningThreeWayParity(t *testing.T) {
+func TestRendererFeaturesThreeWayParity(t *testing.T) {
 	const W, H = 192, 192
 	mtlR, err := metal.NewOffscreenRenderer(W, H, 1)
 	if err != nil {
@@ -782,7 +782,7 @@ func TestWaveAHardeningThreeWayParity(t *testing.T) {
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
 	backdropMatDesc := gpu.MaterialDesc{
-		Name:          "hardening_backdrop_tint",
+		Name:          "backdrop_tint",
 		EntryPoint:    "_etch_custom_fs",
 		ReadsBackdrop: true,
 		MSLSource:     parityBackdropMSL,

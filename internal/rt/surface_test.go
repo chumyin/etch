@@ -212,7 +212,7 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 		t.Fatalf("expected ViewportNeed emit on scroll, got %+v", needs)
 	}
 
-	// Settle -> verify 0 idle wakeups (Studio4).
+	// Settle -> verify 0 idle wakeups.
 	for range 120 {
 		r, _ := surf.StepFrame(dt, now)
 		now += dt

@@ -74,7 +74,7 @@ func resolveItemLabel[T any](item T, fn func(T) string) string {
 }
 
 // Listbox renders a headless, WAI-ARIA compliant single- or multi-select list
-// inside an isolated ui.Boundary with roving focus, typeahead search, Shift-range,
+// inside an isolated ui.Scope with roving focus, typeahead search, Shift-range,
 // Ctrl/Cmd-toggle, Arrow/Home/End/PageUp/PageDown/Enter/Space keyboarding, and
 // pull-based ui.Viewport virtualization when Scroll and ItemHeight are provided.
 func Listbox[T any](
@@ -152,7 +152,7 @@ func Listbox[T any](
 	}
 
 	root.Body(func() {
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			rovingOpts := focus.RovingOpts{
 				Orientation: orient,
 				Loop:        o.Loop,
@@ -487,7 +487,7 @@ func Listbox[T any](
 				for i := range count {
 					idx := i
 					ui.Key(c, idx, func() {
-						ui.Boundary(c, func(ic *ui.Ctx) {
+						ui.Scope(c, func(ic *ui.Ctx) {
 							buildItem(ic, idx)
 						})
 					})
@@ -594,7 +594,7 @@ func Select[T any](
 	}
 
 	var trigH ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *selectController[T] {
 			var zero T
 			return &selectController[T]{

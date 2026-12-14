@@ -595,7 +595,7 @@ func (b *ctlBridge) handleXrayBundle() (ctl.XrayBundle, error) {
 		hasPkt    bool
 		sum       ctl.FrameCaptureSummary
 		passes    []ctl.RDGPassSummary
-		tel       ctl.LavenderTelemetry
+		tel       ctl.RenderTelemetry
 	}
 	snap, ran := runOnMainResult(b.h, func() hostXraySnap {
 		hs := hostXraySnap{
@@ -614,7 +614,7 @@ func (b *ctlBridge) handleXrayBundle() (ctl.XrayBundle, error) {
 			hs.sum = dump.Summary
 			hs.passes = dump.Passes
 			t := b.h.curPkt.Telemetry
-			hs.tel = ctl.LavenderTelemetry{
+			hs.tel = ctl.RenderTelemetry{
 				ItemCount:         t.ItemCount,
 				ParamCount:        t.ParamCount,
 				TransformCount:    t.TransformCount,
@@ -797,7 +797,7 @@ func (b *ctlBridge) handleL1(_ []string, _ string) (any, error) {
 	var out ctl.L1Bundle
 	if b.h != nil {
 		if tel, ok := b.h.LastTelemetry(); ok {
-			out.Telemetry = &ctl.LavenderTelemetry{
+			out.Telemetry = &ctl.RenderTelemetry{
 				ItemCount:         tel.ItemCount,
 				ParamCount:        tel.ParamCount,
 				TransformCount:    tel.TransformCount,

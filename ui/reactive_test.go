@@ -33,7 +33,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		countBuilds++
 		Provide(c, themeCtx, "dark", func() {
 			Scope(c, func(sc *Ctx) {
-				seenTheme = Read(sc, themeCtx)
+				seenTheme = themeCtx.Get(sc)
 				focusedRef = UseRef(sc)
 				Box(sc).Ref(focusedRef).Focusable().Size(Px(100), Px(30))
 				focusedRef.Focus()

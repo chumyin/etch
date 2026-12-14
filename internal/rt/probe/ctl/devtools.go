@@ -436,8 +436,8 @@ type L1ProbeInfo struct {
 	Attributions []L1ScopeAttribution `json:"attributions,omitempty"`
 }
 
-// LavenderTelemetry carries the 12 Lavender GPUScene, ChannelBank, and RDG metrics.
-type LavenderTelemetry struct {
+// RenderTelemetry carries the 12 GPUScene, ChannelBank, and RDG metrics.
+type RenderTelemetry struct {
 	ItemCount         uint32 `json:"item_count"`
 	ParamCount        uint32 `json:"param_count"`
 	TransformCount    uint32 `json:"transform_count"`
@@ -452,9 +452,9 @@ type LavenderTelemetry struct {
 	SnapshotBuildNS   int64  `json:"snapshot_build_ns"`
 }
 
-// LavenderTelemetryFromFrame extracts the 12 Lavender telemetry fields from a FrameRecord.
-func LavenderTelemetryFromFrame(f probe.FrameRecord) LavenderTelemetry {
-	return LavenderTelemetry{
+// RenderTelemetryFromFrame extracts the 12 telemetry fields from a FrameRecord.
+func RenderTelemetryFromFrame(f probe.FrameRecord) RenderTelemetry {
+	return RenderTelemetry{
 		ItemCount:         f.ItemCount,
 		ParamCount:        f.ParamCount,
 		TransformCount:    f.TransformCount,
@@ -501,7 +501,7 @@ type L1Bundle struct {
 	Probe         L1ProbeInfo        `json:"probe"`
 	SceneStore    *SceneStoreStats   `json:"scene_store,omitempty"`
 	DirtyAreaFrac float32            `json:"dirty_area_frac,omitempty"`
-	Telemetry     *LavenderTelemetry `json:"telemetry,omitempty"`
+	Telemetry     *RenderTelemetry `json:"telemetry,omitempty"`
 }
 
 // XrayBundle summarizes live compositor/RDG/ChannelBank pipeline telemetry for `etch ctl xray`.
@@ -513,7 +513,7 @@ type XrayBundle struct {
 	DirtyArea    float32               `json:"dirty_area_frac,omitempty"`
 	Passes       []RDGPassSummary      `json:"passes,omitempty"`
 	SceneStore   *SceneStoreStats      `json:"scene_store,omitempty"`
-	Telemetry    LavenderTelemetry     `json:"telemetry"`
+	Telemetry    RenderTelemetry       `json:"telemetry"`
 	Channels     []L1MotionTrack       `json:"channels,omitempty"`
 	RecentInputs []InputEventRecord    `json:"recent_inputs,omitempty"`
 	RecentScopes []ScopeAttributionOut `json:"recent_scopes,omitempty"`

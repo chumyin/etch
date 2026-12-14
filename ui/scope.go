@@ -6,22 +6,14 @@ import (
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
-// Scope isolates reactive rebuilds at the current position in parent's child list.
-// When clean and ancestor Context[T] entries are unchanged, fn is skipped completely.
+type memoDepsBox[K comparable] struct {
+	deps K
+}
+
+// Scope isolates reactive rebuilds at the current position in parent's child list:
+// State.Get / Context / Env reads inside fn wake only this subtree, while parent
+// rebuilds still re-run fn with fresh Go props so props never go silently stale.
 func Scope(c *Ctx, fn func(*Ctx)) {
-	ScopeWhen(c, false, fn)
-}
-
-// Boundary isolates reactive rebuilds (State.Get inside fn wakes only this subtree)
-// while still re-running fn whenever the enclosing parent rebuilds with fresh props.
-// Shorthand for ScopeWhen(c, true, fn).
-func Boundary(c *Ctx, fn func(*Ctx)) {
-	ScopeWhen(c, true, fn)
-}
-
-// ScopeWhen behaves like Scope, but forces fn to rebuild synchronously in the
-// current frame when dirty is true even if no reactive subscription fired beforehand.
-func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {
 	if fn == nil {
 		return
 	}
@@ -29,29 +21,50 @@ func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {
 		fn(c)
 		return
 	}
-	scopeWithNodeKey(c, 0, dirty, fn)
+	scopeWithNodeKey(c, 0, true, fn)
 }
 
-func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
+// Memo is an explicit memoized scope keyed by comparable deps. When deps equals
+// the previous build's deps and inner State, Context, Viewport/Scale, and Env
+// subscriptions are clean, fn is skipped completely with zero steady-state allocations.
+// Pass struct{}{} for pure-State memoization or a comparable props struct for prop-keyed memoization.
+func Memo[K comparable](c *Ctx, deps K, fn func(*Ctx)) {
 	if fn == nil {
-		return Handle{}
+		return
 	}
 	if c == nil || c.v == nil {
 		fn(c)
-		return Handle{}
+		return
 	}
 	v := c.v
+	id, scID, isNew := v.acquireScopeNode(c, 0)
+	ss := &v.scopes[scID]
+	depsChanged := false
+	if isNew {
+		ss.memoBox = &memoDepsBox[K]{deps: deps}
+	} else if box, ok := ss.memoBox.(*memoDepsBox[K]); ok {
+		if box.deps != deps {
+			box.deps = deps
+			depsChanged = true
+		}
+	} else {
+		ss.memoBox = &memoDepsBox[K]{deps: deps}
+		depsChanged = true
+	}
+	v.finishScopeNode(c, id, scID, isNew, depsChanged, fn)
+}
+
+func (v *View) acquireScopeNode(c *Ctx, nk NodeKey) (NodeID, scopeID, bool) {
 	parentNode := c.curParent
 	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
 	n := v.hdr(id)
 
 	scID := n.OwnedScope
-	var ss *scopeSlot
 	isNew := false
 	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		scID = v.allocScope()
 		v.hdr(id).OwnedScope = scID
-		ss = &v.scopes[scID]
+		ss := &v.scopes[scID]
 		ss.alive = true
 		ss.dirty = true
 		ss.node = id
@@ -61,12 +74,15 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
 		}
 		ss.key = nk
 		isNew = true
-	} else {
-		ss = &v.scopes[scID]
 	}
 	if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
 		v.captureNodeCallsite(id)
 	}
+	return id, scID, isNew
+}
+
+func (v *View) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty bool, fn func(*Ctx)) Handle {
+	ss := &v.scopes[scID]
 	ss.fn = fn
 	ss.forRun = nil
 	ss.forBox = nil
@@ -103,6 +119,20 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
 
 	v.runScopeBuild(c, scID, false)
 	return Handle{c: c, id: id, gen: v.hdr(id).Gen}
+}
+
+func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
+	if fn == nil {
+		return Handle{}
+	}
+	if c == nil || c.v == nil {
+		fn(c)
+		return Handle{}
+	}
+	v := c.v
+	id, scID, isNew := v.acquireScopeNode(c, nk)
+	v.scopes[scID].memoBox = nil
+	return v.finishScopeNode(c, id, scID, isNew, dirty, fn)
 }
 
 func findUseSlot(ss *scopeSlot, nk NodeKey) int {

@@ -20,7 +20,7 @@ import (
 func TestDSStoreEncoding(t *testing.T) {
 	t.Parallel()
 	outPath := filepath.Join(t.TempDir(), ".DS_Store")
-	if err := WriteDMGDSStore(outPath, "Incipit.app"); err != nil {
+	if err := WriteDMGDSStore(outPath, "Demo.app"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(outPath)

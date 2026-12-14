@@ -17,7 +17,7 @@ import (
 	"github.com/ekesti/etch/internal/os/input"
 )
 
-func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
+func TestAtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	label := NewState("ABCDEFGHIJKLMNO")
 	var txtID NodeID
 
@@ -78,7 +78,7 @@ func TestWaveC2B_AtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	}
 }
 
-func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) {
+func TestTextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) {
 	posX := NewState(float32(10.15))
 	dynScaleSt := NewState(float32(1.0))
 	v := newHeadlessView(nil, 500, 300, 1, func(c *Ctx) {
@@ -158,10 +158,10 @@ func TestWaveC2B_TextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) 
 	}
 }
 
-func TestWaveC2B_DocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
+func TestDocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 	paras := make([]string, 240)
 	for i := range paras {
-		paras[i] = fmt.Sprintf("Paragraph %03d: Lavender unified document band eviction and live L1 scroll sync verification line.", i)
+		paras[i] = fmt.Sprintf("Paragraph %03d: Etch unified document band eviction and live L1 scroll sync verification line.", i)
 	}
 	src := text.NewSource(strings.Join(paras, "\n"))
 	scrollSt := NewScrollState()
@@ -237,7 +237,7 @@ func TestWaveC2B_DocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 	}
 }
 
-func TestWaveC2B_EmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
+func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 	sw := software.NewRenderer(640, 480, 1)
 	spanClicked := false
 	scaleX := NewState(float32(1.0))

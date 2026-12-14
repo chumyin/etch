@@ -188,7 +188,7 @@ func newRichParityStore() (*Store, *mockDevClient) {
 					Attributions: []ctl.L1ScopeAttribution{{Frame: 135, ScopeID: 2, Reason: "state"}},
 				},
 				SceneStore: &ctl.SceneStoreStats{Segments: 16, OrderLen: 16, StoreVersion: 135, DirtyItemRange: 2},
-				Telemetry: &ctl.LavenderTelemetry{
+				Telemetry: &ctl.RenderTelemetry{
 					ItemCount:         56,
 					ParamCount:        18,
 					TransformCount:    6,
@@ -208,7 +208,7 @@ func newRichParityStore() (*Store, *mockDevClient) {
 				Passes: []ctl.RDGPassSummary{
 					{Index: 0, Kind: "main_render", SpanStart: 0, SpanCount: 4, TargetW: 1920, TargetH: 1280, Memoryless: true},
 				},
-				Telemetry: ctl.LavenderTelemetry{
+				Telemetry: ctl.RenderTelemetry{
 					ItemCount:      56,
 					ParamCount:     18,
 					TransformCount: 6,

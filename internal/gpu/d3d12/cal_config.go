@@ -7,8 +7,8 @@ import (
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
-// CalConfig holds Windows D3D12 SM 6.6 IMR/TBDR calibration parameters (ADR-005, ADR-006, ADR-007).
-// ROV (Rasterizer Ordered Views) remains disabled by default pending Windows DX-1..DX-7 calibration.
+// CalConfig holds Windows D3D12 SM 6.6 IMR/TBDR calibration parameters.
+// ROV (Rasterizer Ordered Views) remains disabled by default on Windows.
 type CalConfig struct {
 	UseROV                bool
 	IMRScratchBudgetBytes uint32

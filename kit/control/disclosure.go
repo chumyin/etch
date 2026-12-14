@@ -44,7 +44,7 @@ func Disclosure(
 		o = opts[0]
 	}
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		localOpen := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 		openState := open
 		if openState == nil {
@@ -313,7 +313,7 @@ func Accordion[T any](
 				idx := i
 				v := itemVal
 				ui.Key(c, idx, func() {
-					ui.Boundary(c, func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						headerRef := ui.UseRef(c)
 						var curOpen []T
 						if openItems != nil {

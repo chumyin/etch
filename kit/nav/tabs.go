@@ -102,7 +102,7 @@ func Tabs[T any](
 		o = opts[0]
 	}
 
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		loop := !o.NoLoop
 		rovingOpts := focus.RovingOpts{
 			Orientation: o.Orientation,
@@ -364,7 +364,7 @@ func (a TabsAPI[T]) TabList(
 	})
 }
 
-// Panel renders the tab panel for item inside an isolated ui.Boundary with
+// Panel renders the tab panel for item inside an isolated ui.Scope with
 // optional ChannelBank-driven enter/exit transitions or KeepMounted collapsing.
 func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, st TabPanelState)) {
 	idx := a.eq.indexOf(a.items, item)

@@ -323,7 +323,7 @@ func Table[T any](
 		})
 
 	root.Body(func() {
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			ctrl := ui.Use(c, func() *tableController {
 				_, isStr := any(*new(T)).(string)
 				return &tableController{
@@ -417,7 +417,7 @@ func Table[T any](
 							}
 
 							ui.Key(c, colIdx, func() {
-								ui.Boundary(c, func(hc *ui.Ctx) {
+								ui.Scope(c, func(hc *ui.Ctx) {
 									w := clampColWidth(colSig.Get(hc), col)
 									colSlot := ui.Row(hc).Size(ui.Px(w), ui.Hug)
 									colSlot.Body(func() {
@@ -644,7 +644,7 @@ func Table[T any](
 							col := colVal
 							colSig := colSigs[colIdx]
 							ui.Key(rc, colIdx, func() {
-								ui.Boundary(rc, func(cc *ui.Ctx) {
+								ui.Scope(rc, func(cc *ui.Ctx) {
 									cw := clampColWidth(colSig.Get(cc), col)
 									var cellH ui.Handle
 									if o.GridMode {

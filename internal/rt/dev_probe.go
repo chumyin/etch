@@ -42,7 +42,7 @@ func (s *Surface) ensureDev() *surfaceDevState {
 	return s.dev
 }
 
-// AttachDevControl registers Lavender L1 ctl commands (l1, xray, pixel, env, motion)
+// AttachDevControl registers L1 ctl commands (l1, xray, pixel, env, motion)
 // on the active ctl.Server when present, and cleans up on DetachDev.
 func (s *Surface) AttachDevControl() {
 	if s == nil || ctl.Active() == nil {
@@ -380,7 +380,7 @@ func (b *ChannelBank) inspectTracks() []ctl.L1MotionTrack {
 	return out
 }
 
-func (s *Surface) collectTelemetry() ctl.LavenderTelemetry {
+func (s *Surface) collectTelemetry() ctl.RenderTelemetry {
 	var glyphRuns uint32
 	for i := range s.workScene.Items {
 		k, _, _ := scene.UnpackItemKind(s.workScene.Items[i].Kind)
@@ -390,7 +390,7 @@ func (s *Surface) collectTelemetry() ctl.LavenderTelemetry {
 	}
 	ac, hl := s.bank.ActiveCounts()
 	activeCh, leases := uint32(ac), uint32(hl)
-	return ctl.LavenderTelemetry{
+	return ctl.RenderTelemetry{
 		ItemCount:         uint32(len(s.workScene.Items)),
 		ParamCount:        uint32(len(s.workScene.Params)),
 		TransformCount:    uint32(len(s.workScene.Transforms)),

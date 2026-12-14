@@ -41,14 +41,14 @@ func (c *Ctx) floatForChannel(ch rt.ChannelID) Float {
 
 // Group wraps fn in a container whose pointer-hover chain drives ui.GroupHover(c)
 // purely in L1 without rebuilding L2 when hovering the group or its descendants.
-func Group(c *Ctx, fn func(*Ctx)) Handle {
-	return GroupWith(c, defaultHoverFloatSpring(), fn)
-}
-
-// GroupWith is like Group, using a custom SpringSpec for the group hover float.
-func GroupWith(c *Ctx, spec SpringSpec, fn func(*Ctx)) Handle {
-	if !spec.Instant && spec.Stiffness <= 0 {
-		spec = defaultHoverFloatSpring()
+// Pass an optional SpringSpec to override the default hover spring.
+func Group(c *Ctx, fn func(*Ctx), spec ...SpringSpec) Handle {
+	sp := defaultHoverFloatSpring()
+	if len(spec) > 0 {
+		sp = spec[0]
+		if !sp.Instant && sp.Stiffness <= 0 {
+			sp = defaultHoverFloatSpring()
+		}
 	}
 	if c == nil || c.v == nil || c.v.surf == nil {
 		h := Box(c)
@@ -60,7 +60,7 @@ func GroupWith(c *Ctx, spec SpringSpec, fn func(*Ctx)) Handle {
 	h := Box(c)
 	sl, _ := c.acquireMotionSlot(rt.ChanSpring, 0)
 	if sl != nil && sl.ch.Valid() {
-		c.v.bindHoverChannelNode(h.id, sl.ch, spec)
+		c.v.bindHoverChannelNode(h.id, sl.ch, sp)
 		if fn != nil {
 			Provide(c, groupHoverCtx, sl.ch, func() {
 				h.Body(func() { fn(c) })
@@ -79,7 +79,7 @@ func GroupHover(c *Ctx) Float {
 	if c == nil {
 		return ConstFloat(0)
 	}
-	ch := Read(c, groupHoverCtx)
+	ch := groupHoverCtx.Get(c)
 	return c.floatForChannel(ch)
 }
 

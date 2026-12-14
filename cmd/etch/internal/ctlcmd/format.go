@@ -262,7 +262,7 @@ type ctlStatusPayload struct {
 		Backend  string `json:"backend"`
 		Surfaces int    `json:"surfaces"`
 	} `json:"runtime,omitempty"`
-	Telemetry *ctl.LavenderTelemetry `json:"telemetry,omitempty"`
+	Telemetry *ctl.RenderTelemetry `json:"telemetry,omitempty"`
 }
 
 func formatStatusHuman(data json.RawMessage, st term.Styler) string {
@@ -343,7 +343,7 @@ func formatStatusHuman(data json.RawMessage, st term.Styler) string {
 		s.Capture.Count, s.Capture.Capacity,
 		st.Dim("wrap:"), s.Capture.Wrap,
 	)
-	formatLavenderTelemetryLines(&b, st, s.Telemetry)
+	formatRenderTelemetryLines(&b, st, s.Telemetry)
 	return b.String()
 }
 

@@ -84,7 +84,6 @@ func newWatcher(cfg watcherConfig) *watcher {
 	excl := map[string]struct{}{
 		".git":         {},
 		"vendor":       {},
-		"references":   {},
 		"node_modules": {},
 		"dist":         {},
 		"tmp":          {},

@@ -102,6 +102,7 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	}
 	ss.readsViewport = false
 	ss.readsScale = false
+	ss.readsEnvMask = 0
 	ss.ctxReads = ss.ctxReads[:0]
 	ss.ctxSubtreeReads = ss.ctxSubtreeReads[:0]
 	ss.useCursor = 0

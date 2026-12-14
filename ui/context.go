@@ -101,7 +101,7 @@ func Provide[T any](c *Ctx, key ContextKey[T], val T, body func()) {
 }
 
 // ProvideState binds reactive state st for key during body execution. Updates to st
-// wake only scopes that Read key without invalidating intermediate clean scopes.
+// wake only scopes that Get key without invalidating intermediate clean scopes.
 func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func()) {
 	if body == nil {
 		return
@@ -120,28 +120,24 @@ func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func()) {
 }
 
 // Get returns the nearest ancestor Context value for k (subscribing if bound via
-// ProvideState), or k's fallback. Equivalent to Read(c, k).
-func (k ContextKey[T]) Get(c *Ctx) T { return Read(c, k) }
-
-// Read returns the nearest ancestor Context value for key (subscribing if bound via
-// ProvideState), or key's fallback.
-func Read[T any](c *Ctx, key ContextKey[T]) T {
+// ProvideState), or k's fallback.
+func (k ContextKey[T]) Get(c *Ctx) T {
 	if c == nil || c.v == nil {
-		return key.fallback
+		return k.fallback
 	}
-	c.recordContextRead(key.id)
-	if entry, ok := c.lookupContextEntry(key.id); ok {
+	c.recordContextRead(k.id)
+	if entry, ok := c.lookupContextEntry(k.id); ok {
 		if entry.state != nil {
 			if st, ok := entry.state.(*State[T]); ok && st != nil {
 				return st.Get(c)
 			}
-			return key.fallback
+			return k.fallback
 		}
 		if typed, ok := entry.val.(T); ok {
 			return typed
 		}
 	}
-	return key.fallback
+	return k.fallback
 }
 
 func (c *Ctx) pushContextEntry(e contextEntry) {

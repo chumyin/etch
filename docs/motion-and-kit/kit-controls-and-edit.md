@@ -27,7 +27,7 @@ import (
 | Widget | Signature | Role & Keyboard Activation |
 | --- | --- | --- |
 | `control.Button` | `Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle` | `RoleButton` (or custom `opts.Role`). Activates on click, `Enter`, `Space`, middle-click (via `OnPress`), and AT `AccessPress`. |
-| `control.ToggleButton` | `ToggleButton(c *ui.Ctx, pressed *ui.State[bool], render func(*ui.Ctx, ui.Handle, bool), opts ...ToggleButtonOpts) ui.Handle` | `RoleToggleButton` + `AccessChecked` inside an isolated [`ui.Boundary`](../core/views-scopes-and-state.md). Activates on click, `Enter`, `Space`, and `AccessPress`. |
+| `control.ToggleButton` | `ToggleButton(c *ui.Ctx, pressed *ui.State[bool], render func(*ui.Ctx, ui.Handle, bool), opts ...ToggleButtonOpts) ui.Handle` | `RoleToggleButton` + `AccessChecked` inside an isolated [`ui.Scope`](../core/views-scopes-and-state.md). Activates on click, `Enter`, `Space`, and `AccessPress`. |
 | `control.Link` | `Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle` | `RoleLink` (+ optional `Current: input.AccessCurrent`). WAI-ARIA compliant: activates on click, `Enter`, and `AccessPress` (**not** `Space`). |
 
 #### Key Options (`ButtonOpts` / `ToggleButtonOpts` / `LinkOpts`)
@@ -137,7 +137,7 @@ control.RadioGroup(c, plan, plans, func(c *ui.Ctx, h ui.Handle, item string, st 
 
 ### `Slider` and `RangeSlider`
 
-Both sliders use **lazy `*Parts` slot builders** inside an isolated `ui.Boundary` so you control nesting and visual appearance while `kit/control` handles pointer capture, track geometry measurement, step snapping, `Inverted` axis mapping, and `RoleSlider` AT actions.
+Both sliders use **lazy `*Parts` slot builders** inside an isolated `ui.Scope` so you control nesting and visual appearance while `kit/control` handles pointer capture, track geometry measurement, step snapping, `Inverted` axis mapping, and `RoleSlider` AT actions.
 
 ```go
 func Slider(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, SliderParts), opts ...SliderOpts) ui.Handle
@@ -280,7 +280,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handle
 ```
 
-Both bind bidirectionally to `value *ui.State[string]` inside an inner `ui.ScopeWhen` so typing never rebuilds parent scopes, while returning the root handle (`Row` for `TextInput`, `Box` for `TextArea`) for direct styling.
+Both bind bidirectionally to `value *ui.State[string]` inside an inner `ui.Memo` so typing never rebuilds parent scopes, while returning the root handle (`Row` for `TextInput`, `Box` for `TextArea`) for direct styling.
 
 #### Key Options (`TextInputOpts` & `TextAreaOpts`)
 

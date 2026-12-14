@@ -294,7 +294,7 @@ defer func() { offLoc(); offReg() }()
 When `sys/locale` changes (via `locale.SetLocale`, OS settings, or `etch ctl i18n`):
 
 1. **Menus & Dialogs**: Etch updates built-in dialog button strings (`OK`, `Cancel`, `Open`, `Save`, `Select Folder`) and automatically relabels all [`sys/menu`](menus-dialogs-and-clipboard.md) role items (`RoleEditMenu`, `RoleQuit`, etc.) that did not set a custom `Label`.
-2. **`ui` Environment Cascade**: Every attached `ui.View` receives `onEnvChanged` with updated `c.Env().Locale` and `c.Env().RightToLeft`, invalidates the root scope, and triggers a fresh build and layout pass.
+2. **`ui` Environment Cascade**: Every attached `ui.View` receives `onEnvChanged` with updated `c.Env().Locale` and `c.Env().RightToLeft`, invalidates the root scope and any clean child scopes (`ui.Memo` / `ui.For`) that read `c.Env()`, and triggers a fresh build and layout pass.
 3. **Logical Layout & Direction**:
    - `ui.Row`, [`ui.Grid`](../core/layout.md), [`ui.For`](../core/views-scopes-and-state.md) (horizontal), [`ui.Portal`](../core/flyouts-and-portals.md) / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md) overlays, and text shaping automatically mirror when `c.Env().RightToLeft` is true.
    - Use logical padding methods **`PadStart(dp)` / `PadEnd(dp)` / `PadLogical(...)`** instead of physical `PadTRBL` so spacing mirrors cleanly in RTL.

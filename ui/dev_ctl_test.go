@@ -36,7 +36,7 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	rootFn := func(c *Ctx) {
 		Col(c).W(Px(320)).H(Px(200)).Bg(Hex(0x1b1b19)).PadAll(12).Gap(8).Body(func() {
 			Box(c).W(Px(160)).H(Px(44)).Bg(Hex(0x2d2c3b)).TestID("target-card").FocusNode(FocusNode{}).Body(func() {
-				Text(c, "Hello Lavender", TextStyle{Size: 13}).Fg(Hex(0xd9d7cd))
+				Text(c, "Hello Etch", TextStyle{Size: 13}).Fg(Hex(0xd9d7cd))
 			})
 			Task(c, "bg-task", func(ctx context.Context) {
 				<-ctx.Done()

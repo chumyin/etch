@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestWaveD2_VirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T) {
+func TestVirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T) {
 	t.Parallel()
 	items := make([]string, 10000)
 	for i := range items {
@@ -82,7 +82,7 @@ func TestWaveD2_VirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T
 	}
 }
 
-func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.T) {
+func TestTreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.T) {
 	t.Parallel()
 	// 1. TreeView selection change must not re-run flattenVisibleTree (GetChildren calls stay flat).
 	roots := []string{"Root"}
@@ -115,22 +115,22 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 		t.Fatalf("TreeView selection triggered flatten/GetChildren rebuild: %d -> %d", baseCalls, getChildrenCalls)
 	}
 
-	// 2. Table resizing column 0 must NOT rebuild untouched column 1 header or cells!
+	// 2. Table resizing column 0 must NOT rebuild untouched column 1 header or cells.
 	cols := []TableColumn{
-		{ID: "c0", Label: "C0", Width: 100, Resizable: true},
-		{ID: "c1", Label: "C1", Width: 120, Resizable: true},
+		{ID: "colA", Label: "ColA", Width: 100, Resizable: true},
+		{ID: "colB", Label: "ColB", Width: 120, Resizable: true},
 	}
 	rows := []int{1, 2, 3}
 	tblState := NewTableState(cols, focus.SelectionSingle)
-	var c0HdrBuilds, c1HdrBuilds, c1CellBuilds int
+	var colAHdrBuilds, colBHdrBuilds, colBCellBuilds int
 
 	tvTbl, err := uitest.NewTestView(func(c *ui.Ctx) {
 		Table(c, rows, cols, tblState,
 			func(c *ui.Ctx, p TableHeaderCellParts) {
 				if p.ColIndex == 0 {
-					c0HdrBuilds++
+					colAHdrBuilds++
 				} else {
-					c1HdrBuilds++
+					colBHdrBuilds++
 				}
 				p.Handle.Body(func() {
 					ui.Box(c).Size(ui.Px(p.Width-6), ui.Px(24))
@@ -140,7 +140,7 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 			func(c *ui.Ctx, p TableCellParts[int]) {
 				h := p.Handle
 				if p.ColIndex == 1 {
-					c1CellBuilds++
+					colBCellBuilds++
 				}
 				h.Size(ui.Fill, ui.Px(24))
 			},
@@ -152,9 +152,9 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 	defer tvTbl.Close()
 	tvTbl.StepFrame(0)
 
-	baseC0Hdr := c0HdrBuilds
-	baseC1Hdr := c1HdrBuilds
-	baseC1Cells := c1CellBuilds
+	baseColAHdr := colAHdrBuilds
+	baseColBHdr := colBHdrBuilds
+	baseColBCells := colBCellBuilds
 
 	// Drag column 0's resize handle (x=97, y=12) right by +40px.
 	tvTbl.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 97, Y: 12, Button: 0, Clicks: 1})
@@ -163,11 +163,11 @@ func TestWaveD2_TreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.
 	tvTbl.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 137, Y: 12, Button: 0})
 	tvTbl.StepFrame(16 * time.Millisecond)
 
-	if c0HdrBuilds == baseC0Hdr {
+	if colAHdrBuilds == baseColAHdr {
 		t.Fatal("expected column 0 header to rebuild on column 0 resize")
 	}
-	if c1HdrBuilds != baseC1Hdr || c1CellBuilds != baseC1Cells {
+	if colBHdrBuilds != baseColBHdr || colBCellBuilds != baseColBCells {
 		t.Fatalf("expected column 1 untouched during column 0 resize: hdr %d->%d cells %d->%d",
-			baseC1Hdr, c1HdrBuilds, baseC1Cells, c1CellBuilds)
+			baseColBHdr, colBHdrBuilds, baseColBCells, colBCellBuilds)
 	}
 }

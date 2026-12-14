@@ -131,8 +131,8 @@ func TestSceneABISizesAndOffsets(t *testing.T) {
 	}
 }
 
-func TestADR007DepthOrdering(t *testing.T) {
-	// ADR-007: z_A = 1 - (seq + 1.25)/(N + 2), z_B = 1 - (seq + 1.0)/(N + 2).
+func TestEarlyZDepthOrdering(t *testing.T) {
+	// Early-Z forward bias: z_A = 1 - (seq + 1.25)/(N + 2), z_B = 1 - (seq + 1.0)/(N + 2).
 	// Strict ordering across seq: PassBDepth(seq+1, N) < PassADepth(seq, N) < PassBDepth(seq, N).
 	for _, n := range []uint32{1, 16, 256, 4096} {
 		for seq := range n {
@@ -167,7 +167,7 @@ func TestCalConfigDefaults(t *testing.T) {
 	t.Setenv("ETCH_D3D12_SCISSORED_PER_GROUP", "")
 	cfg := DefaultCalConfig()
 	if cfg.UseROV {
-		t.Fatal("UseROV must default to false (ROV off pending Windows DX-1..DX-7)")
+		t.Fatal("UseROV must default to false")
 	}
 	if cfg.IMRScratchBudgetBytes != gpu.DefaultIMRScratchBudgetBytes {
 		t.Fatalf("IMRScratchBudgetBytes = %d, want %d", cfg.IMRScratchBudgetBytes, gpu.DefaultIMRScratchBudgetBytes)

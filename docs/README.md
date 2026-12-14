@@ -119,7 +119,7 @@ Every guide and reference page in the Etch 1.0 documentation tree:
 - [Core App & UI Hub](core/README.md) — Mental map of `etch` and `ui`
 - [Application Lifecycle and Windows](core/app-and-windows.md) — `etch.App`, `etch.Window`, `WindowState`, `etch.Screen`, main-thread dispatch (`view.Post` vs `win.Update`), teardown & panic contracts
 - [Flyouts and Portals](core/flyouts-and-portals.md) — OS-backed `etch.NewFlyout` / `c.OpenFlyout` windows vs. in-window `ui.Portal`, anchoring, and focus-trap edge cases
-- [Views, Scopes, and State](core/views-scopes-and-state.md) — Retained arena, `ui.Scope`/`ui.Boundary`, `ui.State[T]`, `ui.Use` cleanup, `ui.For`, `ui.Provide`/`Read`, `ui.Ref`, `ui.Task`, timers, and thread-safety matrix
+- [Views, Scopes, and State](core/views-scopes-and-state.md) — Retained arena, `ui.Scope`/`ui.Memo`, `ui.State[T]`, `ui.Use` cleanup, `ui.For`, `ui.Provide`/`ContextKey.Get`, `ui.Ref`, `ui.Task`, timers, and thread-safety matrix
 - [Layout](core/layout.md) — Box model, sizing (`Auto`/`Hug`/`Fill`/`Flex`/`Pct`), Flex (`Row`/`Col`), `Wrap`, `Grid`, `ZStack`/`Float`, `Sticky`, `ui.Custom`, `ui.Responsive`, and `ui.Viewport` vs `ui.For`
 - [Styling and Chrome](core/styling-and-chrome.md) — Extended-sRGB/P3/Oklch colors, gradient brushes, borders, squircles, shadows, filters, `ui.Material`, and Light/Dark theme switching with custom design tokens
 - [Input, Focus, IME, Drag & Drop, and Accessibility](core/input-focus-and-dnd.md) — Pointer/keyboard routing, shortcuts, focus scopes/traps, IME `TextInput` edge cases, DnD, and `ui.Access`
@@ -130,7 +130,7 @@ Every guide and reference page in the Etch 1.0 documentation tree:
 - [Motion & L1 ChannelBank](motion-and-kit/motion.md) — Zero-rebuild display-rate motion, `motion` specs, `ui.Float` expressions, `Handle.Interactive` hover leasing, `ReduceMotion`, and pitfalls checklist
 - [Presence & Layout Transitions (FLIP)](motion-and-kit/presence-and-flip.md) — Mount/unmount animations with `ui.Presence` and L1 FLIP choreography with `Handle.LayoutTransition`
 - [Scroll, Pan, Sticky & Panes](motion-and-kit/scroll-and-pan.md) — GPU-bound inertial scroll, `Handle.Sticky`, `Handle.OnPan`, scrollport sizing traps, and `kit/pane` (`ScrollArea`, `SplitPane`)
-- [L3 Kit Overview](motion-and-kit/kit-overview.md) — Headless philosophy, public-API-only boundary, `*Parts` slot styling, `ui.Boundary` isolation, and WAI-ARIA guarantees
+- [L3 Kit Overview](motion-and-kit/kit-overview.md) — Headless philosophy, public-API-only boundary, `*Parts` slot styling, `ui.Scope` isolation, and WAI-ARIA guarantees
 - [Controls (`kit/control`) & Text Editing (`kit/edit`)](motion-and-kit/kit-controls-and-edit.md) — Buttons, toggles, sliders, validated forms, color pickers, and `TextBuffer`/`TextInput`/`TextArea`/`NumberInput`
 - [Collections (`kit/collection`) & Navigation (`kit/nav`)](motion-and-kit/kit-collections-and-nav.md) — `Listbox`, `Select`, `Combobox`, `Table`/`GridMode`, `TreeView`, `Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`, and multi-view sidebar routing
 - [Overlays (`kit/overlay`) & Focus Primitives (`kit/focus`)](motion-and-kit/kit-overlays-and-focus.md) — `Dialog`, `AlertDialog`, `Sheet`, `Popover`, `Tooltip`, `Menu`/`ContextMenu`/`MenuBar` (`Flyout`), `Toaster`, roving focus, selection, and typeahead

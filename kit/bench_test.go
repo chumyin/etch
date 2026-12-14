@@ -93,7 +93,7 @@ func BenchmarkControlSegmentedSwitch(b *testing.B) {
 	sel := ui.NewState(0)
 	items := []int{0, 1, 2, 3}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			nav.Segmented(c, sel, items, func(c *ui.Ctx, parts nav.SegmentedParts[int]) {
 				parts.Indicator() // same scene as the pre-lazy API (indicator always built)
 				parts.RenderItems(func(c *ui.Ctx, item ui.Handle, _ int, st nav.SegmentedItemState) {

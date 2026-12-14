@@ -30,7 +30,7 @@ func TimelineChart(
 		o = opts[0]
 	}
 
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		n := len(samples)
 		minS, maxS := resolveTimelineSpanBounds(n, o.MinSpan, o.MaxSpan)
 

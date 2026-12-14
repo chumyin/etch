@@ -266,19 +266,19 @@ func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
 }
 
 // After invokes onDone once after delay via the single-timer View scheduler while active is true.
-func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
-	AfterKeyed(c, active, 0, delay, onDone)
-}
-
-// AfterKeyed invokes onDone once after delay while active is true, re-arming whenever key or delay changes.
-func AfterKeyed(c *Ctx, active bool, key uint64, delay time.Duration, onDone func()) {
+// Pass an optional key to re-arm the timer whenever key or delay changes.
+func After(c *Ctx, active bool, delay time.Duration, onDone func(), key ...uint64) {
 	if c == nil {
 		return
+	}
+	var resetKey uint64
+	if len(key) > 0 {
+		resetKey = key[0]
 	}
 	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{heapIdx: -1} })
 	if !active || onDone == nil {
 		slot.disarm()
 		return
 	}
-	slot.sync(true, c.v, key, max(delay, 0), 0, true, onDone)
+	slot.sync(true, c.v, resetKey, max(delay, 0), 0, true, onDone)
 }

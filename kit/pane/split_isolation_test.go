@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestWaveD2_SplitPaneSashHoverFocusIsolatesPaneBodies(t *testing.T) {
+func TestSplitPaneSashHoverFocusIsolatesPaneBodies(t *testing.T) {
 	t.Parallel()
 	ratio := ui.NewState[float32](0.5)
 	var firstBuilds, secondBuilds, sashBuilds int

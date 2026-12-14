@@ -398,7 +398,7 @@ store.Update(id, overlay.ToastSpec{
 
 Mount **`overlay.Toaster(c, store, renderToast, opts ...ToasterOpts)`** once near your app root:
 
-- **Zero 60 Hz polling**: `Toaster` schedules a single `ui.AfterKeyed` timer for the earliest expiring non-paused toast.
+- **Zero 60 Hz polling**: `Toaster` schedules a single keyed `ui.After` timer for the earliest expiring non-paused toast.
 - **Hover & Focus Pause**: Hovering or focusing a toast automatically pauses its countdown (`NoPauseOnHover` / `NoPauseOnFocus` to disable).
 - **Modal Exemption & Live Regions**: By default (`NoModalExempt: false`, default `ZOrder: 10000`), toasts remain visible, interactive, and accessible even above modal dialogs. `ToastInfo`/`ToastSuccess` use `RoleStatus` + `c.Announce`; `ToastWarning`/`ToastError` use `RoleAlert` + `c.Alert`.
 - **Options (`ToasterOpts`)**: `MaxVisible` (default `5`), `ZOrder`, `NoModalExempt`, `NoPauseOnHover`, `NoPauseOnFocus`, `Position` (`ToastBottomRight`, `ToastBottomLeft`, `ToastTopRight`, `ToastTopLeft`, `ToastTopCenter`, `ToastBottomCenter`), `Margin` (default `16` DIP), `Gap` (default `8` DIP), `Label` (default `"Notifications"`), `TestID`, `Transition`.
@@ -471,7 +471,7 @@ Implements WAI-ARIA roving tabindex (`0` on the active enabled item, `-1` on all
 Reactive single- or multi-item selection store with range-anchor tracking and zero-allocation membership checks.
 
 - **Constructors**: `NewSelectionModel[T](mode, initial...)` (comparable `T`) or `NewKeyedSelectionModel[T](mode, keyFn, initial...)` (any `T`). Modes: `SelectionSingle`, `SelectionMultiple`, `SelectionNone`.
-- **Reactivity**: Call `sel.Version(c)` inside a `ui.Boundary` to subscribe to mutations; register `sel.SetOnChange(func([]T))` for imperative callbacks.
+- **Reactivity**: Call `sel.Version(c)` inside a `ui.Scope` to subscribe to mutations; register `sel.SetOnChange(func([]T))` for imperative callbacks.
 - **Queries**: `IsSelected(item)` (zero allocations), `Count()`, `First()`, `Items()`, `Mode()`, `HasKey()`.
 - **Mutations**: `Select`, `Deselect`, `Toggle`, `SetSelected`, `SelectAll(ordered, disabled)`, `SelectRange(ordered, from, to)`, `SelectFromAnchor(ordered, target, disabled)`, `Clear`, and **`HandleClick(ordered, target, mods, disabled)`** (implements OS Shift-range / Cmd-or-Ctrl-toggle / plain-click semantics).
 - **O(1) Dense Integer Range Fast Path**: On a `SelectionModel[int]` without a custom key, calling `SelectRange(nil, from, to)` stores `[from, to]` plus an exclusion set in **O(1) memory**, enabling Shift-selecting hundreds of thousands of virtualized rows instantaneously.

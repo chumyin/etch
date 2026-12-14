@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Etch 1.0 (Lavender) Unified MSL 3.0 Shader — ABI matched to gfx/scene/abi.go.
+// Etch Unified MSL 3.0 Shader — ABI matched to internal/gfx/scene/abi.go.
 
 constant uint KIND_RECT      = 0u;
 constant uint KIND_GRADIENT  = 1u;
@@ -274,7 +274,7 @@ static inline float sd_quad_bezier(float2 pos, float2 A, float2 B, float2 C) {
     return sqrt(res);
 }
 
-// ---- Slug 16x16 H/V Banded Curve Evaluator (ADR-006: -1.5*invPx + 1e-3 bbox eps) ----
+// ---- Slug 16x16 H/V Banded Curve Evaluator (-1.5*invPx + 1e-3 bbox eps) ----
 
 static inline bool solve_quad_roots(float y0, float y1, float y2, uint mask, thread float &t1, thread float &t2) {
     float disc2 = y1 * y1 - y0 * y2;

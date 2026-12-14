@@ -39,9 +39,11 @@ type Env struct {
 	TitleBar          TitleBar
 }
 
-// Env returns the active OS input/environment state for this View's surface.
+// Env returns the active OS input/environment state for this View's surface
+// and subscribes the active child scope to environment changes.
 func (c *Ctx) Env() Env {
 	if c != nil && c.v != nil && c.v.surf != nil {
+		c.subscribeAllEnv()
 		e := c.v.surf.Env()
 		return Env{
 			Dark: e.Dark,

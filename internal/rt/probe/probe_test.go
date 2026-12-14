@@ -184,7 +184,7 @@ func BenchmarkProbeRecordWithCaptureAndArmedTrigger(b *testing.B) {
 	}
 }
 
-func TestA2TimelineBucketsDashcamTriggerAndDeepCapture(t *testing.T) {
+func TestTimelineBucketsDashcamTriggerAndDeepCapture(t *testing.T) {
 	r := NewRecorderMask(MaskAll)
 	r.SetJankBudget(5 * time.Millisecond)
 

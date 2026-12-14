@@ -12,7 +12,7 @@ Steps **1–6** build, test, and package a complete pure-Go desktop app (reactiv
 | :--- | :--- | :--- | :--- |
 | **Step 1** | [Project Layout & `etch.json`](#step-1-project-layout--etchjson) | `go.mod`, `etch.json` | `go mod init`, `etch.json` |
 | **Step 2** | [Reactive State Model](#step-2-reactive-state-model-notesmodelgo) | `notes/model.go` | `ui.NewState`, `ui.ScrollState`, `ShowToast` revision counter |
-| **Step 3** | [Multi-Pane UI, Editors, Motion & FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence--flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `ui.AfterKeyed`, `LayoutTransition` |
+| **Step 3** | [Multi-Pane UI, Editors, Motion & FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence--flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `ui.After`, `LayoutTransition` |
 | **Step 4** | [Native Menus, Dialogs & Entry Point](#step-4-native-menus-dialogs--entry-point-maingo) | `main.go` | `etch.App`, `etch.NewWindow`, `sys/menu`, `sys/dialog` |
 | **Step 5** | [Headless Deterministic Tests (`ui/uitest`)](#step-5-headless-deterministic-tests-with-uiuitest) | `notes/view_test.go` | `uitest.NewTestView`, `ClickTestID`, `TypeInto`, `Settle`, `AssertNoDevWarnings`, `AssertAuditParity` |
 | **Step 6** | [Bundle & Package for Release](#step-6-bundle--package-for-release) | `dist/` | `etch build --bundle`, `etch package` |
@@ -80,7 +80,7 @@ Design the model so **fine-grained mutations only wake the scopes that depend on
 
 - Each `Note` holds its own `Title *ui.State[string]`, `Body *ui.State[string]`, and `Pinned *ui.State[bool]`. Typing in the editor updates only the active note's `Body` and the sidebar row's preview—never rebuilding every other row in the list.
 - List membership (`Notes *ui.State[[]*Note]`), search query (`Query *ui.State[string]`), selection (`SelectedID *ui.State[int]`), split ratio (`SplitRatio *ui.State[float32]`), and toast banner state (`ToastText`, `ToastRev`) live on `Store`.
-- `ShowToast(msg)` increments `ToastRev` every time a toast fires so [`ui.AfterKeyed`](../core/views-scopes-and-state.md) resets the 2.4 s auto-dismiss timer cleanly if a second toast arrives while the first is still visible.
+- `ShowToast(msg)` increments `ToastRev` every time a toast fires so keyed [`ui.After`](../core/views-scopes-and-state.md) resets the 2.4 s auto-dismiss timer cleanly if a second toast arrives while the first is still visible.
 
 Create `notes/model.go`:
 
@@ -230,7 +230,7 @@ Now we assemble the UI in `notes/view.go`. Notice how each feature fits naturall
 - **`ui.For` + `LayoutTransition`**: Keyed list items (`func(n *Note) int { return n.ID }`) automatically reuse retained subtrees across reorders. Calling `.LayoutTransition(ui.LayoutTransitionOpts{Position: true, Spring: ui.SpringSnappy()})` FLIP-animates rows smoothly into their new positions when you pin/unpin or add/delete notes—without rebuilding Go UI during the spring motion.
 - **`edit.TextInput` & `edit.TextArea`**: Headless single-line and multiline editors with full IME, selection, undo/redo, clipboard, and accessibility support. Both isolate text revisions inside internal scopes so typing never rebuilds parent layouts.
 - **`ui.Grid`**: A 3-column metrics strip (`Words`, `Characters`, `Lines`) using `ui.TrackFr(1)`.
-- **`ui.Presence` + `ui.AfterKeyed`**: Keeps the floating toast banner mounted during its spring exit animation, unmounts cleanly on settle, and resets its 2.4 s auto-dismiss timer whenever `store.ToastRev` increments. *(For multi-toast queues with actions and swipe-to-dismiss, see [`kit/overlay.Toaster`](../motion-and-kit/kit-overlays-and-focus.md).)*
+- **`ui.Presence` + keyed `ui.After`**: Keeps the floating toast banner mounted during its spring exit animation, unmounts cleanly on settle, and resets its 2.4 s auto-dismiss timer whenever `store.ToastRev` increments. *(For multi-toast queues with actions and swipe-to-dismiss, see [`kit/overlay.Toaster`](../motion-and-kit/kit-overlays-and-focus.md).)*
 
 Create `notes/view.go`:
 
@@ -295,7 +295,7 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 		store.CreateNote("", "")
 	}, ui.ShortcutOpts{AllowInTextInput: true})
 
-	// Provide theme via Context so clean child ui.Scopes update when OS dark mode toggles.
+	// Provide theme via Context so descendant ui.Scopes and ui.For rows share the palette cleanly.
 	ui.Provide(c, themeCtx, th, func() {
 		ui.ZStack(c).Fill().Bg(th.bg).Body(func() {
 			pane.SplitPane(
@@ -321,14 +321,14 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 			).Fill()
 
 			// Floating toast driven by ui.Presence so exit animations settle before unmount.
-			// AfterKeyed re-arms the 2.4s timer whenever store.ShowToast bumps ToastRev.
+			// Keyed ui.After re-arms the 2.4s timer whenever store.ShowToast bumps ToastRev.
 			ui.Scope(c, func(c *ui.Ctx) {
 				th := themeCtx.Get(c)
 				toast := store.ToastText.Get(c)
 				rev := store.ToastRev.Get(c)
-				ui.AfterKeyed(c, toast != "", rev, 2400*time.Millisecond, func() {
+				ui.After(c, toast != "", 2400*time.Millisecond, func() {
 					store.ToastText.Set("")
-				})
+				}, rev)
 				ui.Presence(c, toast != "", ui.PresenceSpec{
 					Enter: ui.SpringSnappy(),
 					Exit:  ui.SpringGentle(),
@@ -1067,7 +1067,7 @@ Re-run `CGO_ENABLED=0 go test -v ./...` to confirm the full integrated app (incl
 
 - [Troubleshooting & FAQ](troubleshooting.md) — quick fixes for scrolling, layout sizing, stale scopes, blank windows, and runtime dev warnings.
 - [Architecture Overview](architecture.md) — understand why `ui.For`, `LayoutTransition`, `ChannelBank`, and the RDG compiler make Folio fast and low-memory.
-- [Core UI Guides](../core/views-scopes-and-state.md) — dive deeper into `Scope`, `Boundary`, `Key`, `Context`, and `Ref`.
+- [Core UI Guides](../core/views-scopes-and-state.md) — dive deeper into `Scope`, `Memo`, `Key`, `Context`, and `Ref`.
 - [Kit API Reference](../reference/kit-api.md) — all 7 headless `kit/*` packages.
 - [`etch ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — inspect your live app's UI tree, frame telemetry, and motion clocks.
 - [Custom Shaders & AOT WGSL](../graphics-and-shaders/shaders-wgsl-aot.md) — Deep dive into `*.etch.wgsl`, directives, typed `Params`, and `gpu.ShaderAsset`.

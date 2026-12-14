@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
+	osinput "github.com/ekesti/etch/internal/os/input"
 )
 
 func (c *Ctx) Viewport() geom.RectF {
@@ -34,15 +35,55 @@ func (c *Ctx) Scale() float32 {
 	return cmp.Or(max(c.v.surf.Scale(), 0), 1)
 }
 
+func (c *Ctx) subscribeAllEnv() {
+	c.subscribeEnvMask(^osinput.EnvMask(0))
+}
+
+func (c *Ctx) subscribeEnvMask(mask osinput.EnvMask) {
+	if c == nil || c.v == nil || c.curScope < 2 || int(c.curScope) >= len(c.v.scopes) || mask == 0 {
+		return
+	}
+	ss := &c.v.scopes[c.curScope]
+	ss.readsEnvMask |= uint32(mask)
+	if !ss.inEnvScopes {
+		ss.inEnvScopes = true
+		c.v.envScopes = append(c.v.envScopes, c.curScope)
+	}
+}
+
+func (v *View) notifyEnvScopes(mask osinput.EnvMask) {
+	if v == nil || mask == 0 || len(v.envScopes) == 0 {
+		return
+	}
+	m := uint32(mask)
+	kept := v.envScopes[:0]
+	for _, sc := range v.envScopes {
+		if int(sc) < len(v.scopes) && v.scopes[sc].alive && v.scopes[sc].readsEnvMask != 0 {
+			if v.scopes[sc].readsEnvMask&m != 0 {
+				v.markScopeDirtyFlag(sc)
+			}
+			kept = append(kept, sc)
+		} else if int(sc) < len(v.scopes) {
+			v.scopes[sc].inEnvScopes = false
+		}
+	}
+	v.envScopes = kept
+}
+
 func (c *Ctx) TextScale() float32 {
 	if c == nil || c.v == nil {
 		return 1
 	}
+	c.subscribeEnvMask(osinput.EnvPreferences)
 	return c.v.textScale()
 }
 
 func (c *Ctx) HighContrast() bool {
-	return c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Env().Preferences.HighContrast
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return false
+	}
+	c.subscribeEnvMask(osinput.EnvPreferences)
+	return c.v.surf.Env().Preferences.HighContrast
 }
 
 func (v *View) filterDirtyScopes(ids []scopeID, pred func(*scopeSlot) bool) []scopeID {
@@ -71,6 +112,7 @@ func (v *View) notifyViewportAndScaleScopes() {
 	if sc := v.surf.Scale(); sc != v.lastResizeScale {
 		v.lastResizeScale = sc
 		v.scaleScopes = v.filterDirtyScopes(v.scaleScopes, func(s *scopeSlot) bool { return s.readsScale })
+		v.notifyEnvScopes(osinput.EnvScale)
 		v.markLayoutDirty()
 		if len(v.dirtyScopes) > 0 {
 			v.markBuildDirty()
@@ -93,7 +135,7 @@ func Responsive(c *Ctx, fn func(c *Ctx, w, h float32)) Handle {
 		st.Set(Size2D{W: w, H: h})
 	})
 	box.Body(func() {
-		Boundary(c, func(c *Ctx) {
+		Scope(c, func(c *Ctx) {
 			sz := st.Get(c)
 			if fn != nil {
 				fn(c, sz.W, sz.H)

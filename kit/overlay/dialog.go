@@ -165,7 +165,7 @@ func renderDialog(
 		role = input.RoleAlertDialog
 	}
 
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *dialogSlot { return &dialogSlot{hold: ui.NewState(false)} })
 		panelRef := ui.UseRef(c)
 		isOpen := false

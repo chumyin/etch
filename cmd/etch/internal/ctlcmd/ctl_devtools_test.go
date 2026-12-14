@@ -644,10 +644,10 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 		t.Fatalf("unexpected idle audit-idle output: %s", out)
 	}
 	if out := formatL1Human(json.RawMessage(`{"surface":{"frame_seq":7},"pacer":{"frames":7},"probe":{"total_frames":7},"telemetry":{"item_count":10,"param_count":4,"transform_count":2,"clip_count":1,"glyph_run_count":3,"active_channels":5,"active_hover_leases":2,"buffer_age_hits":6,"cull_mode":1,"memoryless_depth":2,"scratch_rt_bytes":4096,"snapshot_build_ns":250000}}`), plain); !strings.Contains(out, "items=10") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "active_ch=5") {
-		t.Fatalf("unexpected L1 Lavender output: %s", out)
+		t.Fatalf("unexpected L1 telemetry output: %s", out)
 	}
 	if out := formatXrayHuman(json.RawMessage(`{"backend":"metal","surfaces":1,"telemetry":{"item_count":8,"param_count":3,"transform_count":2,"clip_count":1,"glyph_run_count":1,"active_channels":2,"active_hover_leases":1,"buffer_age_hits":3,"cull_mode":0,"memoryless_depth":1,"scratch_rt_bytes":2048,"snapshot_build_ns":120000}}`), plain); !strings.Contains(out, "Scene X-Ray") || !strings.Contains(out, "items=8") {
-		t.Fatalf("unexpected Xray Lavender output: %s", out)
+		t.Fatalf("unexpected Xray telemetry output: %s", out)
 	}
 	if out := formatTasksHuman(json.RawMessage(`{"active_count":1,"canceling_count":1,"leak_suspects":1,"total_started":3,"total_completed":1,"total_canceled":1,"total_restarts":1,"active":[{"id":3,"scope_id":4,"node_id":9,"test_id":"feed","key":"page=2","status":"canceling","cancel_reason":"unmount","age_ms":900,"drain_ms":650,"leak_suspect":true}]}`), plain, 20); !strings.Contains(out, "LEAK SUSPECTS") || !strings.Contains(out, "page=2") {
 		t.Fatalf("unexpected tasks human output: %s", out)
@@ -866,7 +866,7 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 	}
 }
 
-func TestLavenderTelemetryEndToEndCtlCommands(t *testing.T) {
+func TestRenderTelemetryEndToEndCtlCommands(t *testing.T) {
 	t.Parallel()
 	rec := probe.NewRecorderMask(probe.MaskAll)
 	rec.SetJankBudget(5 * 1000 * 1000)
@@ -915,7 +915,7 @@ func TestLavenderTelemetryEndToEndCtlCommands(t *testing.T) {
 			}
 		}
 		if args[0] == "frames" && (!strings.Contains(out, "items=18") || !strings.Contains(out, "ch=7") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "age=11")) {
-			t.Fatalf("ctl frames missing Lavender tags:\n%s", out)
+			t.Fatalf("ctl frames missing telemetry tags:\n%s", out)
 		}
 	}
 }

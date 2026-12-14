@@ -83,7 +83,7 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	}
 	reg := o.Registry
 	if reg == nil {
-		reg = ui.Read(c, textureRegistryCtx)
+		reg = textureRegistryCtx.Get(c)
 	}
 	var srcW, srcH float64
 	if reg != nil && tex.Valid() {

@@ -183,22 +183,33 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
 }
 
-func Spring(c *Ctx, target float32, spec SpringSpec) Float {
-	return SpringFrom(c, target, target, spec)
-}
-func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float {
+// Spring returns an L1 GPU-driven Float that springs toward target with spec.
+// On first mount, it starts at from[0] if provided, otherwise at target.
+func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float {
+	initial := target
+	if len(from) > 0 {
+		initial = from[0]
+	}
 	return animateMotionFloat(c, rt.ChanSpring, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec}, false)
 }
-func Transition(c *Ctx, target float32, spec TransitionSpec) Float {
-	return TransitionFrom(c, target, target, spec)
-}
-func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float {
+
+// Transition returns an L1 GPU-driven Float that interpolates toward target with spec.
+// On first mount, it starts at from[0] if provided, otherwise at target.
+func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float {
+	initial := target
+	if len(from) > 0 {
+		initial = from[0]
+	}
 	return animateMotionFloat(c, rt.ChanTransition, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanTransition, Transition: spec}, false)
 }
-func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32 {
-	return AnimateFloatFrom(c, target, target, spec)
-}
-func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 {
+
+// AnimateFloat returns a scope-rebuilding spring-animated float32 toward target with spec.
+// On first mount, it starts at from[0] if provided, otherwise at target.
+func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32 {
+	initial := target
+	if len(from) > 0 {
+		initial = from[0]
+	}
 	return animateMotionFloat(c, rt.ChanSpring, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec}, true).val
 }
 

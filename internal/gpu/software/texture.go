@@ -249,7 +249,7 @@ func (r *Renderer) rasterizeGlyphRect(
 			if cov <= 0 {
 				return false
 			}
-			// Unified stem-darkening grayscale curve (ADR-006 / Exp E2 / VK-5).
+			// Unified stem-darkening grayscale curve.
 			m := float32(math.Pow(float64(cov), 0.84)) * clipCov
 			sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
 		}

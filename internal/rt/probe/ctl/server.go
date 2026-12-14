@@ -65,7 +65,7 @@ type statusView struct {
 	Trigger     triggerView        `json:"trigger"`
 	Capture     captureView        `json:"capture"`
 	Runtime     *RuntimeInfo       `json:"runtime,omitempty"`
-	Telemetry   *LavenderTelemetry `json:"telemetry,omitempty"`
+	Telemetry   *RenderTelemetry `json:"telemetry,omitempty"`
 }
 
 type triggerView struct {
@@ -1046,9 +1046,9 @@ func (s *Server) buildStatus() statusView {
 		ri := s.hooks.Info()
 		rtPtr = &ri
 	}
-	var telPtr *LavenderTelemetry
+	var telPtr *RenderTelemetry
 	if recs := s.rec.Recent(nil); len(recs) > 0 {
-		t := LavenderTelemetryFromFrame(recs[len(recs)-1])
+		t := RenderTelemetryFromFrame(recs[len(recs)-1])
 		telPtr = &t
 	}
 	return statusView{
@@ -1081,11 +1081,11 @@ func (s *Server) buildStatus() statusView {
 }
 
 func (s *Server) buildL1Bundle() L1Bundle {
-	var telPtr *LavenderTelemetry
+	var telPtr *RenderTelemetry
 	var lastFrame uint64
 	if recs := s.rec.Recent(nil); len(recs) > 0 {
 		last := recs[len(recs)-1]
-		t := LavenderTelemetryFromFrame(last)
+		t := RenderTelemetryFromFrame(last)
 		telPtr = &t
 		lastFrame = last.Seq
 	}
@@ -1121,7 +1121,7 @@ func (s *Server) buildXrayBundle() XrayBundle {
 		xb.Surfaces = ri.Surfaces
 	}
 	if recs := s.rec.Recent(nil); len(recs) > 0 {
-		xb.Telemetry = LavenderTelemetryFromFrame(recs[len(recs)-1])
+		xb.Telemetry = RenderTelemetryFromFrame(recs[len(recs)-1])
 	}
 	for _, r := range tailSlice(s.rec.RecentInputs(nil, 0), 16) {
 		xb.RecentInputs = append(xb.RecentInputs, InputEventRecordFromProbe(r))

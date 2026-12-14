@@ -317,7 +317,7 @@ func Toaster(
 		gap = 8
 	}
 
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *toasterSlot {
 			return &toasterSlot{
 				announced: make(map[uint64]string, 8),
@@ -396,10 +396,10 @@ func Toaster(
 		}
 
 		ui.Key(c, "deadline", func() {
-			ui.AfterKeyed(c, hasRunningTimer, slot.timerEpoch, minRem, func() {
+			ui.After(c, hasRunningTimer, minRem, func() {
 				slot.timerEpoch++
 				flushElapsed()
-			})
+			}, slot.timerEpoch)
 		})
 
 		if len(slot.entries) == 0 {

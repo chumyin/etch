@@ -208,7 +208,7 @@ func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) stri
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatLavenderTelemetryLines(b *strings.Builder, st term.Styler, t *ctl.LavenderTelemetry) {
+func formatRenderTelemetryLines(b *strings.Builder, st term.Styler, t *ctl.RenderTelemetry) {
 	if t == nil {
 		return
 	}
@@ -241,7 +241,7 @@ func formatL1Human(data json.RawMessage, st term.Styler) string {
 		st.Gray("probe:"), res.Surface.FrameSeq, res.Probe.TotalFrames, res.Probe.Wakeups, res.Probe.JankCount,
 		term.FormatDuration(time.Duration(res.Probe.TotalP95NS)),
 	)
-	formatLavenderTelemetryLines(&b, st, res.Telemetry)
+	formatRenderTelemetryLines(&b, st, res.Telemetry)
 	return strings.TrimRight(b.String(), "\n")
 }
 
@@ -256,7 +256,7 @@ func formatXrayHuman(data json.RawMessage, st term.Styler) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  %s", st.BoldCyan("Scene X-Ray"), st.Dim(fmt.Sprintf("backend=%s surfaces=%d", res.Backend, res.Surfaces)))
 	t := res.Telemetry
-	formatLavenderTelemetryLines(&b, st, &t)
+	formatRenderTelemetryLines(&b, st, &t)
 	return strings.TrimRight(b.String(), "\n")
 }
 

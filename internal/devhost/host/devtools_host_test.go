@@ -79,7 +79,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 		ui.Col(c).W(ui.Px(360)).H(ui.Px(220)).PadAll(12).Gap(8).Body(func() {
 			ui.Box(c).TestID("hero-card").W(ui.Px(200)).H(ui.Px(90)).Bg(ui.Hex(0x2d2c3b)).Radius(8).
 				OnClick(func(*ui.InputEvent) {})
-			ui.Text(c, "Hello Lavender", ui.TextStyle{Size: 13}).TestID("hero-title")
+			ui.Text(c, "Hello Etch", ui.TextStyle{Size: 13}).TestID("hero-title")
 		})
 	}, ui.ViewOptions{}).(*ui.View)
 	defer appView.Detach()

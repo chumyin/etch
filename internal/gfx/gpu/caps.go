@@ -1,9 +1,9 @@
 package gpu
 
 const (
-	// DefaultMaxMemorylessDepth is the TBDR Tile-SRAM nesting budget (ADR-001/Exp D).
+	// DefaultMaxMemorylessDepth is the TBDR Tile-SRAM nesting budget.
 	DefaultMaxMemorylessDepth    uint8  = 4
-	DefaultIMRScratchBudgetBytes uint32 = 2 << 20 // 2 MiB L2 ScratchRT cap (ADR-006/VK-3A)
+	DefaultIMRScratchBudgetBytes uint32 = 2 << 20 // 2 MiB L2 ScratchRT cap
 )
 
 // Caps describes the static and dynamic GPU capabilities exposed by a Renderer.

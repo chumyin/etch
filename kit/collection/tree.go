@@ -450,7 +450,7 @@ func TreeView[T any](
 	}
 
 	root.Body(func() {
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			ctrl := ui.Use(c, func() *treeController[T] {
 				return &treeController[T]{
 					comparable:       isComparable[T](),
@@ -568,7 +568,7 @@ func TreeView[T any](
 					return
 				}
 				if virtualized {
-					_ = ui.Read(tc, treeSyncKey)
+					_ = treeSyncKey.Get(tc)
 				}
 				nd := flat[idx]
 				lbl := labelAt(idx)
@@ -846,7 +846,7 @@ func TreeView[T any](
 					if virtualized {
 						buildRowScope(tc)
 					} else {
-						ui.Boundary(tc, buildRowScope)
+						ui.Scope(tc, buildRowScope)
 					}
 				})
 			}

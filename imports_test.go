@@ -29,7 +29,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 			}
 			if d.IsDir() {
 				base := d.Name()
-				if p != "." && (strings.HasPrefix(base, ".") || base == "testdata" || base == "references") {
+				if p != "." && (strings.HasPrefix(base, ".") || base == "testdata") {
 					return filepath.SkipDir
 				}
 				// Root walk inspects only root *.go files; sub-tiers have their own walks.
@@ -220,7 +220,7 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 			}
 			if d.IsDir() {
 				base := d.Name()
-				if p != "." && (strings.HasPrefix(base, ".") || base == "testdata" || base == "references" || base == "internal" || base == "cmd") {
+				if p != "." && (strings.HasPrefix(base, ".") || base == "testdata" || base == "internal" || base == "cmd") {
 					return filepath.SkipDir
 				}
 				// Root walk inspects only root *.go files; sub-tiers have their own walks.

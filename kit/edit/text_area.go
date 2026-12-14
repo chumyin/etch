@@ -454,6 +454,10 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		}).
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
+			extDirty := value != nil && value.Peek() != buf.lastSynced
+			if o.Render != nil || extDirty {
+				ctrl.forceEpoch++
+			}
 			optsKey := textFieldOptsKey{
 				dir:              o.Dir,
 				purpose:          input.TextPurposeMultiline,
@@ -469,13 +473,11 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				noWrap:           o.NoWrap,
 				maxLength:        o.MaxLength,
 				hasRender:        o.Render != nil,
+				textScale:        textScale,
+				accessOn:         ctrl.accessOn,
+				forceEpoch:       ctrl.forceEpoch,
 			}
-			extDirty := value != nil && value.Peek() != buf.lastSynced
-			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn ||
-				!ctrl.optsInit || ctrl.lastOptsKey != optsKey || o.Render != nil || extDirty
-			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
-				ctrl.optsInit = true
-				ctrl.lastOptsKey = optsKey
+			ui.Memo(c, optsKey, func(c *ui.Ctx) {
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -483,8 +485,6 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				buf.SyncFromState(o.Placeholder)
 				buf.scrollX, buf.scrollY = scrollOffset()
 				ctrl.accessOn = c.Env().AccessibilityOn
-				ctrl.lastBuildScale = textScale
-				ctrl.lastBuildAccess = ctrl.accessOn
 				cfg := accessCfg
 				cfg.accessEnabled = ctrl.accessOn
 				if ctrl.accessOn && ctrl.hasRootBounds {

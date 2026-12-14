@@ -173,7 +173,7 @@ func ToggleButton(
 		o = opts[0]
 	}
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		localPressed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 		st := pressed
 		if st == nil {

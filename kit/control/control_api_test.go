@@ -14,7 +14,7 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func newW3BView(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestView {
+func newControlTestView(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestView {
 	t.Helper()
 	tv, err := uitest.NewTestView(build, uitest.TestViewOptions{Width: w, Height: h, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -31,7 +31,7 @@ func TestRangeSliderNilStatesCommitToFallback(t *testing.T) {
 	t.Parallel()
 	var last control.RangeSliderParts
 	var changes [][2]float64
-	tv := newW3BView(t, 240, 40, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 240, 40, func(c *ui.Ctx) {
 		control.RangeSlider(c, nil, nil, func(c *ui.Ctx, p control.RangeSliderParts) {
 			last = p
 			p.Root.Size(ui.Px(200), ui.Px(24))
@@ -75,7 +75,7 @@ func TestRangeSliderNilStatesCommitToFallback(t *testing.T) {
 func TestSliderNilStateCancelReportsFallbackValue(t *testing.T) {
 	t.Parallel()
 	var ends []float64
-	tv := newW3BView(t, 240, 40, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 240, 40, func(c *ui.Ctx) {
 		control.Slider(c, nil, func(c *ui.Ctx, p control.SliderParts) {
 			p.Root.Size(ui.Px(200), ui.Px(20))
 		}, control.SliderOpts{Min: 0, Max: 100, OnChangeEnd: func(v float64) { ends = append(ends, v) }})
@@ -95,7 +95,7 @@ func TestSliderLazySlotsCallerOwnsHierarchy(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(50.0)
 	rootOnly := ui.NewState(0.0)
-	tv := newW3BView(t, 300, 120, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 300, 120, func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			control.Slider(c, val, func(c *ui.Ctx, p control.SliderParts) {
 				ui.Col(c).Gap(6).Body(func() {
@@ -140,7 +140,7 @@ func TestButtonAndLinkOnPressReceiveEvent(t *testing.T) {
 	var btnEvents []ui.InputEvent
 	var clicks, navs int
 	var linkEvents []ui.InputEvent
-	tv := newW3BView(t, 300, 60, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 300, 60, func(c *ui.Ctx) {
 		ui.Row(c).Gap(10).Body(func() {
 			control.Button(c, func() { clicks++ }, control.ButtonOpts{
 				Label:   "Save",
@@ -210,7 +210,7 @@ func TestRadioGroupAndAccordionNonComparableItemKey(t *testing.T) {
 	var selected []string
 	var openSeen []string
 	key := func(it issue) string { return it.ID }
-	tv := newW3BView(t, 300, 300, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 300, 300, func(c *ui.Ctx) {
 		selected = selected[:0]
 		openSeen = openSeen[:0]
 		ui.Col(c).Body(func() {
@@ -256,7 +256,7 @@ func TestCheckboxGroupAndGroupCheckStateNonComparableItemKey(t *testing.T) {
 	checkedMap := map[string]bool{}
 	var lastChanged []issue
 
-	tv := newW3BView(t, 300, 300, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 300, 300, func(c *ui.Ctx) {
 		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, h ui.Handle, it issue, checked bool) {
 			checkedMap[it.ID] = checked
 			h.TestID("cb-"+it.ID).Size(ui.Px(80), ui.Px(24))
@@ -318,7 +318,7 @@ func TestRadioGroupNonComparableWithoutItemKeyPanics(t *testing.T) {
 func TestFormFieldLabelLinks(t *testing.T) {
 	t.Parallel()
 	q := ui.NewState("")
-	tv := newW3BView(t, 320, 160, func(c *ui.Ctx) {
+	tv := newControlTestView(t, 320, 160, func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			// No Label string: the Label() slot is linked through DescribedBy.
 			control.FormField(c, func(c *ui.Ctx, f control.FormFieldParts) {

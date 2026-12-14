@@ -14,7 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/os/input"
 )
 
-func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
+func TestSpanIDPreservationAcrossMaterialize(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
 	meta := &SceneMeta{}
@@ -78,7 +78,7 @@ func TestWaveBS1SpanIDPreservationAcrossMaterialize(t *testing.T) {
 	}
 }
 
-func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
+func TestBaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
 	meta := &SceneMeta{}
@@ -133,7 +133,7 @@ func TestWaveBS2BaseXFRetargetUntouchedGeomAndProjectedDamage(t *testing.T) {
 	}
 }
 
-func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
+func TestMetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 	store := &SceneStore{}
 	work := &scene.GPUScene{}
 	meta := &SceneMeta{}
@@ -174,7 +174,7 @@ func TestWaveBS3MetricCompactionGuardAndTailTruncFullPoolDirty(t *testing.T) {
 	}
 }
 
-func TestWaveBS4DynamicScopeSuppressesSpeculativeClipAndOpaque(t *testing.T) {
+func TestDynamicScopeSuppressesSpeculativeClipAndOpaque(t *testing.T) {
 	var dynItem, stItem ItemHandle
 	work1, _ := testBuildScene(1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 		enc.PushClipRect([4]float32{10, 10, 200, 200}, [4]float32{}, 0)
@@ -230,7 +230,7 @@ func TestWaveBS4DynamicScopeSuppressesSpeculativeClipAndOpaque(t *testing.T) {
 	}
 }
 
-func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
+func TestAncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	bank := NewChannelBank()
 	scrollCh := bank.Create(ChanScroll, 0)
 
@@ -330,7 +330,7 @@ func TestWaveBC1AncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	}
 }
 
-func TestWaveBC2HierarchicalTransformScaleYAndLiveDamage(t *testing.T) {
+func TestHierarchicalTransformScaleYAndLiveDamage(t *testing.T) {
 	bank := NewChannelBank()
 	parCh := bank.Create(ChanConst, 25)
 	syCh := bank.Create(ChanConst, 2.0)
@@ -370,7 +370,7 @@ func TestWaveBC2HierarchicalTransformScaleYAndLiveDamage(t *testing.T) {
 	}
 }
 
-func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
+func TestLosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)
 
@@ -440,7 +440,7 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 	wg.Wait()
 }
 
-func TestWaveBC4StationaryHoverRefreshAndConcentricHitSlopExplicitZ(t *testing.T) {
+func TestStationaryHoverRefreshAndConcentricHitSlopExplicitZ(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 400, 400, 1)
 	moveCh := surf.CreateChannel(ChanConst, 0)
@@ -487,7 +487,7 @@ func TestWaveBC4StationaryHoverRefreshAndConcentricHitSlopExplicitZ(t *testing.T
 	}
 }
 
-func TestWaveBOS1PacerExecutionCostAndFirstPresentRetry(t *testing.T) {
+func TestPacerExecutionCostAndFirstPresentRetry(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)
 	ms := &mockDriverSurface{}

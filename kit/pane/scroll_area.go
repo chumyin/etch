@@ -299,7 +299,7 @@ func ScrollArea(
 			return
 		}
 
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			_ = st.layoutTick.Get(c)
 			vDragging := st.vAxis.dragState.Get(c)
 			hDragging := st.hAxis.dragState.Get(c)

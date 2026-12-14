@@ -165,7 +165,7 @@ func renderAtlasSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 
 			HairlineH(c)
 			ui.Box(c).W(ui.Fill).H(ui.Hug).PadAll(10).Body(func() {
-				DevCard(c, "LAVENDER UMA POOLS & SCENE RESIDENCY", icon.Database, true, nil, func() {
+				DevCard(c, "GPU UMA POOLS & SCENE RESIDENCY", icon.Database, true, nil, func() {
 					DevKVRow(c, "GPUScene Items", fmt.Sprintf("%d × 80 B = %s", tel.ItemCount, fmtBytes(itemBytes)), ColTextStrong)
 					DevKVRow(c, "GPUScene Params", fmt.Sprintf("%d × 64 B = %s", tel.ParamCount, fmtBytes(paramBytes)), ColText)
 					DevKVRow(c, "Transforms (3D/2D)", fmt.Sprintf("%d × 112 B = %s", tel.TransformCount, fmtBytes(xfBytes)), ColViolet)

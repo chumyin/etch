@@ -179,7 +179,7 @@ Choosing the right reactive primitive determines whether an animation costs **0 
 | :--- | :---: | :---: | :--- | :--- |
 | **`ChannelBank` (`ui.Spring`, `ui.Transition`, `ui.Tween`, `ui.Pulse`, `Handle.Interactive`, `Handle.LayoutTransition`)** | **L1** | **No** (0 builder / layout work) | `SceneUploadPatchOnly` | All continuous visual motion: translate, scale, rotate, opacity, hover/press color & border fills, FLIP layout transitions, scroll physics. |
 | **`ui.State[T]` (`ui.NewState` / `ui.UseState`)** | **L2** | **Yes** (dirty reading `ui.Scope`s only) | `SceneUploadDelta` | Discrete UI state changes: selection, open/closed toggles, text content, list mutations, theme/route changes. |
-| **`ui.AnimateFloat` / `ui.AnimateFloatFrom`** | **L1 → L2** | **Yes** (rebuilds reading scope every frame while moving!) | `SceneUploadDelta` | Rare cases where an animated scalar **must** drive layout geometry (e.g., animated flex weight, grid track, or formatted counter text). Prefer `ui.Spring` + `Bind*` whenever possible. |
+| **`ui.AnimateFloat`** | **L1 → L2** | **Yes** (rebuilds reading scope every frame while moving!) | `SceneUploadDelta` | Rare cases where an animated scalar **must** drive layout geometry (e.g., animated flex weight, grid track, or formatted counter text). Prefer `ui.Spring` + `Bind*` whenever possible. |
 
 ### Hard Runtime Limits & Complexity Guarantees
 

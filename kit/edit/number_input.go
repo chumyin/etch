@@ -186,7 +186,7 @@ func NumberInput(
 	}
 
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		initVal := float64(0)
 		if value != nil {
 			initVal = value.Peek()

@@ -318,7 +318,7 @@ etch build --bundle --platform linux/amd64 -o dist/Counter.AppDir
 - [Troubleshooting & FAQ](troubleshooting.md) — quick fixes for scrolling, zero-size boxes, stale state, blank windows, and runtime dev warnings.
 - [Architecture Overview](architecture.md) — understand how Etch's retained UI, motion runtime, and GPU renderers work together.
 - [App & Windows](../core/app-and-windows.md) — window lifecycle, vibrancy, title bars, and state persistence.
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — `State[T]`, `Scope`, `Boundary`, `Key`, and `Context[T]`.
+- [Views, Scopes & State](../core/views-scopes-and-state.md) — `State[T]`, `Scope`, `Memo`, `Key`, and `Context[T]`.
 - [Motion](../motion-and-kit/motion.md) — springs, tweens, and `.Interactive(...)` hover animations.
 - [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) — deep dive into `etch dev --live`, DevTools Workbench, and `StateVault`.
 - [API Reference: `etch`](../reference/etch-and-ui-api.md#package-etch) & [`ui`](../reference/etch-and-ui-api.md#package-ui) — Complete signatures for `App`, `Window`, `View`, `Ctx`, and `State`.

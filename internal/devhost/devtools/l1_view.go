@@ -631,7 +631,7 @@ func renderL1SceneStoreRDGCard(c *ui.Ctx, l1 ctl.L1Bundle, xray ctl.XrayBundle, 
 	if ss == nil {
 		ss = xray.SceneStore
 	}
-	var tel ctl.LavenderTelemetry
+	var tel ctl.RenderTelemetry
 	if l1.Telemetry != nil {
 		tel = *l1.Telemetry
 	} else {

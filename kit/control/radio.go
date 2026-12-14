@@ -156,7 +156,7 @@ func RadioGroup[T any](
 				idx := i
 				v := itemVal
 				ui.Key(c, idx, func() {
-					ui.Boundary(c, func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						var curVal T
 						if active != nil {
 							curVal = active.Get(c)

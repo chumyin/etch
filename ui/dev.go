@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/sys/input"
 )
 
-// DevView exposes Lavender dev-mode tree inspection, audits, overrides, and diagnostics for ui.View.
+// DevView exposes Etch dev-mode tree inspection, audits, overrides, and diagnostics for ui.View.
 type DevView struct {
 	v *View
 }

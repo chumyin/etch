@@ -8,8 +8,8 @@ import (
 	"github.com/ekesti/etch/internal/rt"
 )
 
-// U1: switching a scheduledTimerSlot to a different *View must not unlock an unlocked mutex.
-func TestWave1TimerSyncSwitchViewNoUnlockCrash(t *testing.T) {
+// Switching a scheduledTimerSlot to a different *View must not unlock an unlocked mutex.
+func TestTimerSyncSwitchViewNoUnlockCrash(t *testing.T) {
 	t.Parallel()
 	v1 := New(func(*Ctx) {})
 	v2 := New(func(*Ctx) {})
@@ -31,9 +31,9 @@ func TestWave1TimerSyncSwitchViewNoUnlockCrash(t *testing.T) {
 	slot.Dispose()
 }
 
-// U2: syncTrapStack must not panic on re-entrant shrink when multiple traps close,
+// syncTrapStack must not panic on re-entrant shrink when multiple traps close,
 // and must not hijack focus onto a recycled NodeID with a different generation.
-func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
+func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	t.Parallel()
 	showOuter := NewState(true)
 	showInner := NewState(true)
@@ -138,8 +138,8 @@ func TestWave1FocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	}
 }
 
-// U3: State[T] with interface-containing struct must not panic on Set, and State.Update must unlock on panic.
-func TestWave1StateStrictComparableAndUpdatePanicUnlock(t *testing.T) {
+// State[T] with interface-containing struct must not panic on Set, and State.Update must unlock on panic.
+func TestStateStrictComparableAndUpdatePanicUnlock(t *testing.T) {
 	t.Parallel()
 	type box struct{ V any }
 	st := NewState(box{V: []int{1, 2}})
@@ -177,39 +177,39 @@ func TestWave1StateStrictComparableAndUpdatePanicUnlock(t *testing.T) {
 	}
 }
 
-type wave1TrackedDisposer struct {
+type trackedDisposer struct {
 	id       int
 	disposed *int
 }
 
-func (d *wave1TrackedDisposer) Dispose() { *d.disposed++ }
+func (d *trackedDisposer) Dispose() { *d.disposed++ }
 
-// U4: Use init that reallocates v.scopes and ss.uses must not write into a dead backing array.
-func TestWave1UseInitReallocatesScopesAndUses(t *testing.T) {
+// Use init that reallocates v.scopes and ss.uses must not write into a dead backing array.
+func TestUseInitReallocatesScopesAndUses(t *testing.T) {
 	t.Parallel()
 	tick := NewState(0)
 	show := NewState(true)
 	initCalls := 0
 	disposed := 0
-	var lastGot *wave1TrackedDisposer
+	var lastGot *trackedDisposer
 
 	v := New(func(c *Ctx) {
 		_ = tick.Get(c)
 		if !show.Get(c) {
 			return
 		}
-		lastGot = Use(c, func() *wave1TrackedDisposer {
+		lastGot = Use(c, func() *trackedDisposer {
 			initCalls++
 			// Force c.v.scopes and ss.uses reallocation during init().
 			for i := range 32 {
 				Key(c, i, func() {
 					_ = Use(c, func() int { return i })
-					Boundary(c, func(c *Ctx) {
+					Scope(c, func(c *Ctx) {
 						Box(c)
 					})
 				})
 			}
-			return &wave1TrackedDisposer{id: 777, disposed: &disposed}
+			return &trackedDisposer{id: 777, disposed: &disposed}
 		})
 	})
 	defer v.Detach()
@@ -233,8 +233,8 @@ func TestWave1UseInitReallocatesScopesAndUses(t *testing.T) {
 	}
 }
 
-// U5: StopPropagation between same-node .OnKeyDown/.OnPointerDown/.OnClick and Input.* handlers.
-func TestWave1SameNodeStopPropagation(t *testing.T) {
+// StopPropagation between same-node .OnKeyDown/.OnPointerDown/.OnClick and Input.* handlers.
+func TestSameNodeStopPropagation(t *testing.T) {
 	t.Parallel()
 	var keyOuter, keyInner int
 	var downInner, downOuter int
@@ -290,15 +290,15 @@ func TestWave1SameNodeStopPropagation(t *testing.T) {
 	}
 }
 
-// U7b: AfterKeyed re-arms with identical delay when key changes; After stays one-shot.
-func TestWave1AfterKeyedRearmsSameDelay(t *testing.T) {
+// After re-arms with identical delay when optional key changes; unkeyed After stays one-shot.
+func TestAfterKeyedRearmsSameDelay(t *testing.T) {
 	t.Parallel()
 	epoch := NewState(uint64(1))
 	fired := 0
 	v := New(func(c *Ctx) {
-		AfterKeyed(c, true, epoch.Get(c), 50*time.Millisecond, func() {
+		After(c, true, 50*time.Millisecond, func() {
 			fired++
-		})
+		}, epoch.Get(c))
 	})
 	defer v.Detach()
 	v.stepFrame(0, 0)
@@ -315,8 +315,8 @@ func TestWave1AfterKeyedRearmsSameDelay(t *testing.T) {
 	}
 }
 
-// U8: ScrollBoth diagonal scroll must apply BOTH DX and DY without short-circuiting.
-func TestWave1ScrollBothDiagonalAppliesBothAxes(t *testing.T) {
+// ScrollBoth diagonal scroll must apply BOTH DX and DY without short-circuiting.
+func TestScrollBothDiagonalAppliesBothAxes(t *testing.T) {
 	t.Parallel()
 	st := NewScrollState()
 	v := New(func(c *Ctx) {
@@ -353,8 +353,8 @@ func TestWave1ScrollBothDiagonalAppliesBothAxes(t *testing.T) {
 	}
 }
 
-// U9: Stale Handle must check node liveness & generation and never mutate a recycled node.
-func TestWave1StaleHandleGenGuard(t *testing.T) {
+// Stale Handle must check node liveness & generation and never mutate a recycled node.
+func TestStaleHandleGenGuard(t *testing.T) {
 	t.Parallel()
 	phase := NewState(0)
 	var staleH, freshH Handle
@@ -384,8 +384,8 @@ func TestWave1StaleHandleGenGuard(t *testing.T) {
 	}
 }
 
-// 10a: Wide-gamut PremulRGBA, IsZero consistency, and scoped scratch gen/scope safety.
-func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
+// Wide-gamut PremulRGBA, IsZero consistency, and scoped scratch gen/scope safety.
+func TestColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 	t.Parallel()
 	wg := PremulRGBA(1.25, -0.15, 0.5, 1.5)
 	p := wg.Premul()
@@ -414,7 +414,7 @@ func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 	var reactiveTransparentIsZero bool
 
 	v := New(func(c *Ctx) {
-		Boundary(c, func(c *Ctx) {
+		Scope(c, func(c *Ctx) {
 			_ = tickA.Get(c)
 			rc := StateColor(c, colSt)
 			reactiveTransparentIsZero = rc.IsZero()
@@ -425,7 +425,7 @@ func TestWave1ColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 			}
 			leakedFromSiblingFloat = rf
 		})
-		Boundary(c, func(c *Ctx) {
+		Scope(c, func(c *Ctx) {
 			_ = tickB.Get(c)
 			_, _, siblingLookupOK = c.v.resolveFloatChannel(leakedFromSiblingFloat, c)
 			_, siblingColOK = c.colorExprAt(staleCol.exprHandle())

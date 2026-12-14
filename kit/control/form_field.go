@@ -72,7 +72,7 @@ func FormField(
 	hasErr := o.Error != ""
 
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *formFieldCtrl {
 			return &formFieldCtrl{
 				labelRef:   ui.NewRef(),

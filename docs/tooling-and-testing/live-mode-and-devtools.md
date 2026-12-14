@@ -174,7 +174,7 @@ A split-pane inspector for the live retained tree:
 - **Live Overrides & Sliders:** Non-destructively tweak `Pad`, `Gap`, `W`, `H`, `Radius`, `Opacity`, `Bg` hex color, or `Hidden` on any node in real time (`ui/dev_override.go`), export the Go snippet, or revert individual/all overrides cleanly.
 
 #### 2. L1 Runtime (`L1`)
-Real-time observability for Lavender's L1 runtime (`rt.Surface`), with quick-jump navigation pills to five cards:
+Real-time observability for Etch's L1 runtime (`rt.Surface`), with quick-jump navigation pills to five cards:
 - **Pacer:** Display refresh period, target Hz, P95 frame time, safety margin, uncapped flag, total frames, and cold wakes.
 - **Wakeups:** Residency tier (`Active` / idle transitions), last wake reason (`input`, `motion`, `dirty`, `env`, `resize`, `explicit`), dirty bitmask, pending scopes, active timers, and wake histogram.
 - **Hit Router:** Active `HitIndex` region count, hovered node & chain, pressed/captured/focused node IDs, modal stack depth, cursor shape, pointer coordinates, and recent input dispatch records.
@@ -189,10 +189,10 @@ Comprehensive performance profiling organized into **7 sub-tabs**:
 | **Timeline** | Interactive zoomable/pannable frame-time bar chart across recent frames with per-phase breakdown (Input, Animate, Build, Layout, Compile, GPU Encode, GPU Present, Access) plus Process A host decode/render/present timings. |
 | **Scrubber** | Freezes a captured L0 `GPUScene` + `RDGPlan` frame (`capture snap`) and lets you scrub **draw-order items (`0..N`)** and **RDG spans (`0..M`)** live in the app viewport — with a bottom **SCRUBBING (Frozen)** banner to return to live rendering at any time. |
 | **Jank** | Lists sticky jank outlier frames exceeding the frame budget (default `16.67ms`), correlated with wake reason, root-rebuild flags, dirty scopes, damage rects, blur passes, GC cycles/pauses, and Process A host timings. |
-| **X-Ray** | Inspects the compiled **RDG Passes** (kind, blend/mask, span ranges, target dimensions, TBDR memoryless flag), 12 Lavender **GPUScene & ChannelBank Telemetry** counters (`CullMode`, `MemorylessDepth`, `ScratchRTBytes`, `BufferAgeHits`, etc.), and recent scope rebuild attributions. |
+| **X-Ray** | Inspects the compiled **RDG Passes** (kind, blend/mask, span ranges, target dimensions, TBDR memoryless flag), 12 **GPUScene & ChannelBank Telemetry** counters (`CullMode`, `MemorylessDepth`, `ScratchRTBytes`, `BufferAgeHits`, etc.), and recent scope rebuild attributions. |
 | **Pixel** | Interactive **Pixel X-Ray**: pick any `(x, y)` coordinate to see its final RGBA/hex color, every covering `GPUScene` primitive in paint order (index, kind, layer, transform, bounds, opacity), and the matching L2 node hit stack (`TestID` & label). |
 | **Tasks** | Inspects all active and historical scope-bound [`ui.Task`](../core/views-scopes-and-state.md) goroutines — showing `ScopeID`, key, status (`running`/`completed`/`canceled`), cancel reason, age/duration, restart count, leak-suspect indicators, and source callsite. |
-| **Atlas** | Visualizes Lavender UMA pools, glyph/color/shape atlas pages, image residency, hit regions, UI arena capacity/bytes, and Go heap memory metrics. |
+| **Atlas** | Visualizes UMA pools, glyph/color/shape atlas pages, image residency, hit regions, UI arena capacity/bytes, and Go heap memory metrics. |
 
 #### 4. Controls (`Ctrl`)
 Interactive simulation, audit runner, and live `ctl` monitor:

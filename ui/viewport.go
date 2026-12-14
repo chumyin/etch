@@ -124,7 +124,7 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	_, vp.scrollY = v.scrollOffsetForLayout(h.id)
 
 	h.Body(func() {
-		ScopeWhen(c, true, func(sc *Ctx) {
+		Scope(c, func(sc *Ctx) {
 			vp.scopeID = sc.curScope
 			vp.start, vp.end, vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = computeViewportWindow(vp.src, vp.src.Count(), vp.scrollY, vp.vpH, vp.effOverscan, vp.opts.UniformExtent)
 			Col(sc).Size(Fill, Hug).Body(func() {

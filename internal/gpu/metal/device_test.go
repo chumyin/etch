@@ -12,7 +12,7 @@ import (
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
 
-func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
+func TestStagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	dev, err := NewDevice()
 	if err != nil {
 		t.Fatalf("NewDevice failed: %v", err)

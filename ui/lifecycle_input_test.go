@@ -33,7 +33,7 @@ func (c *stubTextClient) BoundsForRange(r input.TextRange) (geom.RectF, input.Te
 }
 func (c *stubTextClient) IndexForPoint(x, y float64) (int, bool) { return 0, true }
 
-func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
+func TestFocusBlurAndSyncTextInput(t *testing.T) {
 	noIME := NewState(false)
 	client := &stubTextClient{text: "hello", caret: geom.RectF{X: 10, Y: 4, W: 1, H: 16}}
 	focusCount := 0
@@ -55,7 +55,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	}, ViewOptions{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
-	// E23: Handle.TextInput defaults cursor to CursorText.
+	// Handle.TextInput defaults cursor to CursorText.
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 10})
 	if v.surf.Cursor() != input.CursorText {
 		t.Fatalf("TextInput default cursor = %v, want CursorText", v.surf.Cursor())
@@ -68,7 +68,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 		t.Fatalf("initial TextInputState = %+v, want Active=true NoInputMethod=false", v.surf.TextInputState())
 	}
 
-	// E2: toggling NoInputMethod syncs automatically after frame commit.
+	// Toggling NoInputMethod syncs automatically after frame commit.
 	noIME.Set(true)
 	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
 	if !v.surf.TextInputState().NoInputMethod {
@@ -89,7 +89,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 		t.Fatalf("after blur: WindowFocused=%v dragCanceled=%v imeActive=%v", v.WindowFocused(), dragCanceled, v.surf.TextInputState().Active)
 	}
 
-	// E1: SurfaceFocus restores WindowFocused, re-syncs IME, and fires OnFocus.
+	// SurfaceFocus restores WindowFocused, re-syncs IME, and fires OnFocus.
 	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.SurfaceFocus}); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceFocus outcome = %v, want OutcomeHandled", out)
 	}
@@ -98,7 +98,7 @@ func TestWave1FocusBlurAndSyncTextInput(t *testing.T) {
 	}
 }
 
-func TestWave1ScaleAlpha(t *testing.T) {
+func TestScaleAlpha(t *testing.T) {
 	base := RGBA(1, 0.5, 0.25, 0.5) // premul: (0.5, 0.25, 0.125, 0.5)
 	scaled := base.ScaleAlpha(0.5)
 	if sp := scaled.Premul(); math.Abs(float64(sp[3]-0.25)) > 1e-5 || math.Abs(float64(sp[0]-0.25)) > 1e-5 || math.Abs(float64(sp[1]-0.125)) > 1e-5 {
@@ -127,7 +127,7 @@ func TestWave1ScaleAlpha(t *testing.T) {
 	}
 }
 
-func TestWave1StickyHoverRefreshL1ToL2(t *testing.T) {
+func TestStickyHoverRefreshL1ToL2(t *testing.T) {
 	showPopup := NewState(true)
 	var log []string
 
@@ -168,7 +168,7 @@ func TestWave1StickyHoverRefreshL1ToL2(t *testing.T) {
 	}
 }
 
-func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
+func TestScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 	client := &stubTextClient{text: "abc", caret: geom.RectF{X: 5, Y: 5, W: 1, H: 14}}
 	var inputRef Ref
 	var lastY float32
@@ -198,7 +198,7 @@ func TestWave1ScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 	}
 }
 
-func TestWave1DrivenChanSettleRebuild(t *testing.T) {
+func TestDrivenChanSettleRebuild(t *testing.T) {
 	builds := 0
 	var lastVal float32
 	target := NewState[float32](0)
@@ -227,7 +227,7 @@ func TestWave1DrivenChanSettleRebuild(t *testing.T) {
 	}
 }
 
-func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
+func TestOutcomePassthroughAndEnvChanged(t *testing.T) {
 	allowLookUp := false
 	allowScroll := false
 	builds := 0
@@ -248,7 +248,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 	}, ViewOptions{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
-	// E9: unhandled PointerLookUp & PointerScroll return OutcomeIgnored.
+	// Unhandled PointerLookUp & PointerScroll return OutcomeIgnored.
 	if out := v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 50}); out != input.OutcomeIgnored {
 		t.Fatalf("unhandled PointerLookUp = %v, want OutcomeIgnored", out)
 	}
@@ -264,7 +264,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 		t.Fatalf("handled L2 PointerScroll = %v, want OutcomeHandled", out)
 	}
 
-	// E10: all Env* flags trigger root invalidation.
+	// All Env* flags trigger root invalidation.
 	for _, m := range []input.EnvMask{input.EnvTitleBar, input.EnvRegion, input.EnvLocale, input.EnvFocused, input.EnvContentCorners, input.EnvWideGamut} {
 		before := builds
 		v.surf.SetEnv(v.surf.Env(), m)
@@ -275,7 +275,7 @@ func TestWave1OutcomePassthroughAndEnvChanged(t *testing.T) {
 	}
 }
 
-func TestWave1DrawTextColoredBiDiRTL(t *testing.T) {
+func TestDrawTextColoredBiDiRTL(t *testing.T) {
 	red := RGBA(1, 0, 0, 1)
 	blue := RGBA(0, 0, 1, 1)
 	green := RGBA(0, 1, 0, 1)
@@ -342,7 +342,7 @@ func TestWave1DrawTextColoredBiDiRTL(t *testing.T) {
 	}
 }
 
-func TestWave1ChainableHandlersAndOnLayout(t *testing.T) {
+func TestChainableHandlersAndOnLayout(t *testing.T) {
 	tick := NewState(0)
 	var order []string
 	var layoutOrder []string
@@ -399,7 +399,7 @@ func TestWave1ChainableHandlersAndOnLayout(t *testing.T) {
 	}
 }
 
-func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
+func TestDnDPreviewAndEdgeAutoScroll(t *testing.T) {
 	previewBuilt := 0
 	dropped := false
 	scrollSt := NewScrollState()
@@ -446,7 +446,7 @@ func TestWave1DnDPreviewAndEdgeAutoScroll(t *testing.T) {
 	}
 }
 
-func TestWave1OutsidePressShortcutAndMonotonicClock(t *testing.T) {
+func TestOutsidePressShortcutAndMonotonicClock(t *testing.T) {
 	outsideHits := 0
 	var outsideTS time.Duration
 	shortcutHits := 0

@@ -385,7 +385,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 		accent = ColIce
 	}
 	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		checked := ui.Use(c, func() *ui.State[bool] { return ui.NewState(on) })
 		if checked.Peek() != on {
 			checked.Set(on)

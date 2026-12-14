@@ -145,7 +145,7 @@ func TestHugBoxAndZStackWithFillLayerAndScopeLifting(t *testing.T) {
 			zID = z.id
 
 			Box(c).Size(Px(32), Px(32)).Body(func() {
-				Boundary(c, func(c *Ctx) {
+				Scope(c, func(c *Ctx) {
 					t1 := Box(c).Fill()
 					targetID = t1.id
 					b1 := Box(c).Fill()
@@ -165,10 +165,10 @@ func TestHugBoxAndZStackWithFillLayerAndScopeLifting(t *testing.T) {
 		t.Fatalf("ZStack Fill background did not stretch to resolved content: got %v, want 80x28", r)
 	}
 	if r := v.box(targetID).Rect; r[2] != 32 || r[3] != 32 {
-		t.Fatalf("multi-fill Boundary target collapsed: got %v, want 32x32", r)
+		t.Fatalf("multi-fill Scope target collapsed: got %v, want 32x32", r)
 	}
 	if r := v.box(btnID).Rect; r[2] != 32 || r[3] != 32 {
-		t.Fatalf("multi-fill Boundary sibling collapsed: got %v, want 32x32", r)
+		t.Fatalf("multi-fill Scope sibling collapsed: got %v, want 32x32", r)
 	}
 }
 

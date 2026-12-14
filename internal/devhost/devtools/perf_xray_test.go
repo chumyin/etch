@@ -24,7 +24,7 @@ func TestPerfXrayPixelTasksAtlasRenderCleanly(t *testing.T) {
 					{Index: 1, Kind: "main_render", SpanStart: 0, SpanCount: 1, TargetW: 1920, TargetH: 1280, Memoryless: true},
 				},
 				SceneStore: &ctl.SceneStoreStats{Segments: 12, OrderLen: 12, StoreVersion: 30},
-				Telemetry: ctl.LavenderTelemetry{
+				Telemetry: ctl.RenderTelemetry{
 					ItemCount:      48,
 					ParamCount:     8,
 					TransformCount: 4,

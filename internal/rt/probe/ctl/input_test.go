@@ -26,7 +26,7 @@ func TestResolveSessionAddrPrefersLiveOverApp(t *testing.T) {
 		PID:       os.Getpid(),
 		Addr:      "127.0.0.1:49735",
 		CWD:       proj,
-		App:       "IncipitLiveHost",
+		App:       "DemoLiveHost",
 		Mode:      "live",
 		StartedAt: now,
 	}); err != nil {
@@ -37,7 +37,7 @@ func TestResolveSessionAddrPrefersLiveOverApp(t *testing.T) {
 		PID:       os.Getpid(),
 		Addr:      "127.0.0.1:49736",
 		CWD:       proj,
-		App:       "Incipit",
+		App:       "Demo",
 		Mode:      "app",
 		StartedAt: now + int64(time.Second),
 	}); err != nil {

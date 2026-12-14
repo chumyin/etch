@@ -49,7 +49,7 @@ func TestL1TabRenderCleanly(t *testing.T) {
 					Attributions: []ctl.L1ScopeAttribution{{Frame: 42, ScopeID: 3, Reason: "state"}},
 				},
 				SceneStore: &ctl.SceneStoreStats{Segments: 14, OrderLen: 14, StoreVersion: 42, DirtyItemRange: 1},
-				Telemetry: &ctl.LavenderTelemetry{
+				Telemetry: &ctl.RenderTelemetry{
 					ItemCount:         64,
 					ParamCount:        12,
 					TransformCount:    4,

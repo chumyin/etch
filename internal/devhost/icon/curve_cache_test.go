@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestWaveD2_IconSharedCurveInterningAndStrokeCache(t *testing.T) {
+func TestIconSharedCurveInterningAndStrokeCache(t *testing.T) {
 	t.Parallel()
 	def := icon.StrokeDef("star", 24, 2, "M12 2 L15 9 L22 9 L16 14 L18 21 L12 17 L6 21 L8 14 L2 9 L9 9 Z")
 	rev := ui.NewState(0)

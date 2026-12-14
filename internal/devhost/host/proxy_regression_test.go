@@ -73,9 +73,9 @@ func (h *menuCountWinHandler) snapshot() []int {
 	return append([]int(nil), h.clicks...)
 }
 
-// TestWave1_O1_MenuClickSingleFire verifies that app and window menu clicks fire
+// TestMenuClickSingleFire verifies that app and window menu clicks fire
 // exactly once (regression test for duplicate MsgMenuClick + MsgAppEvent dispatch).
-func TestWave1_O1_MenuClickSingleFire(t *testing.T) {
+func TestMenuClickSingleFire(t *testing.T) {
 	t.Parallel()
 	mb := mock.New()
 	liveHost, err := New(Config{
@@ -148,11 +148,11 @@ func TestWave1_O1_MenuClickSingleFire(t *testing.T) {
 	}
 }
 
-// TestWave1_O2_MultiWindowAndPrimaryClose verifies that a single client can open
+// TestMultiWindowAndPrimaryClose verifies that a single client can open
 // multiple normal windows with distinct WinIDs, explicit Window.Close() on WinID 1
 // closes the primary window cleanly while preserving other windows, and hot-reload
 // handover still reuses WinID 1 for Process B #2 without aliasing its second window.
-func TestWave1_O2_MultiWindowAndPrimaryClose(t *testing.T) {
+func TestMultiWindowAndPrimaryClose(t *testing.T) {
 	t.Parallel()
 	mb := mock.New()
 	liveHost, err := New(Config{
@@ -314,11 +314,11 @@ func (h *onCloseRPCWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.Event
 	return driver.OutcomeHandled
 }
 
-// TestWave1_O3_NoABBADeadlockInShouldCloseAndDataDrop verifies that HostRPCs
+// TestNoABBADeadlockInShouldCloseAndDataDrop verifies that HostRPCs
 // (including synchronous clipboard RPCs and async modal confirmation dialogs)
 // called from Process B's ShouldClose and DataDrop handlers execute cleanly
 // without AB-BA deadlock on Host's main thread and honor close cancellation.
-func TestWave1_O3_NoABBADeadlockInShouldCloseAndDataDrop(t *testing.T) {
+func TestNoABBADeadlockInShouldCloseAndDataDrop(t *testing.T) {
 	t.Parallel()
 	mb := mock.New()
 	mb.Clipboard().WriteText("initial-clip")
@@ -422,10 +422,10 @@ func (b *blockingPopupBackend) PopupMenu(m *driver.Menu, w driver.Window, pos *d
 	}
 }
 
-// TestWave1_O4_BlockingPopupMenuKeepsMenuAliveUntilDismissed verifies that
+// TestBlockingPopupMenuKeepsMenuAliveUntilDismissed verifies that
 // client.Backend.PopupMenu blocks until host dismissal AND dispatches the click
 // callback BEFORE returning so runtime.KeepAlive(m) protects weak pointers.
-func TestWave1_O4_BlockingPopupMenuKeepsMenuAliveUntilDismissed(t *testing.T) {
+func TestBlockingPopupMenuKeepsMenuAliveUntilDismissed(t *testing.T) {
 	t.Parallel()
 	bb := &blockingPopupBackend{
 		Backend:   mock.New(),
@@ -574,12 +574,12 @@ func (h *themeEventAppHandler) ThemeChanged() {
 	}
 }
 
-// TestWave1_P1_CapabilitiesCursorThemeAndClipboardErrors verifies:
+// TestCapabilitiesCursorThemeAndClipboardErrors verifies:
 // - client.Backend implements driver.CapabilityBackend truthfully (unproxied caps == false)
 // - Screen.CursorPoint proxies live from Host
 // - Theme.UIFont and Theme.FontRendering sync via handshake and ThemeChanged
 // - Clipboard.WriteData propagates transfer.Representation read errors instead of dropping formats
-func TestWave1_P1_CapabilitiesCursorThemeAndClipboardErrors(t *testing.T) {
+func TestCapabilitiesCursorThemeAndClipboardErrors(t *testing.T) {
 	t.Parallel()
 	sb := &screenThemeSpyBackend{
 		Backend:  mock.New(),

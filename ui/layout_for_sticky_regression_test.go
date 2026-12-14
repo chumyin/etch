@@ -12,7 +12,7 @@ import (
 	"github.com/ekesti/etch/internal/os/input"
 )
 
-func TestWaveC2A_MeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
+func TestMeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
 	outerW := NewState(float32(200))
 	var childID NodeID
 
@@ -45,7 +45,7 @@ func TestWaveC2A_MeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
 	}
 }
 
-func TestWaveC2A_SparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
+func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
@@ -174,7 +174,7 @@ func (s nonUniformProbeTrapSource) Build(c *Ctx, i int) {
 	})
 }
 
-func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
+func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	sr := software.NewRenderer(300, 300, 1)
 	defer sr.Destroy()
 
@@ -241,7 +241,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		t.Fatalf("stale forRun closure captured %q, want %q", renderedText, "new-1")
 	}
 
-	// 2. ForUniform allows offscreen deferral for explicit uniform lists.
+	// 2. For with UniformExtent allows offscreen deferral for explicit uniform lists.
 	uni := make([]row, 100)
 	for i := range uni {
 		uni[i] = row{id: i + 1, h: 30}
@@ -250,18 +250,18 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	vU := newHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
 		Col(c).Size(Px(300), Px(200)).Scroll(ScrollOpts{State: scU, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
-				ForUniform(c, uni, 30, func(r row) int { return r.id }, func(ic *Ctx, r row) {
+				For(c, uni, func(r row) int { return r.id }, func(ic *Ctx, r row) {
 					Box(ic).Size(Fill, Px(r.h)).Body(func() {
 						Text(ic, fmt.Sprintf("U%d", r.id))
 					})
-				})
+				}, ForOpts{UniformExtent: 30})
 			})
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer vU.Detach()
 	_, _ = vU.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if stats := vU.Dev().arenaStats(); stats.LiveNodes >= 250 {
-		t.Fatalf("expected ForUniform to defer offscreen items (<250 live nodes for 100 rows), got %d", stats.LiveNodes)
+		t.Fatalf("expected For(UniformExtent) to defer offscreen items (<250 live nodes for 100 rows), got %d", stats.LiveNodes)
 	}
 
 	// 3. Viewport non-uniform extent trap (must NOT assume uniform 24 from {0, count/2, count-1}).
@@ -291,7 +291,7 @@ func TestWaveC2A_ForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	}
 }
 
-func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
+func TestStickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	sr := software.NewRenderer(300, 300, 1)
 	defer sr.Destroy()
 
@@ -391,7 +391,7 @@ func TestWaveC2A_StickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	_ = stickyTY
 }
 
-func TestWaveC2A_RelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
+func TestRelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
 	sr := software.NewRenderer(300, 200, 1)
 	defer sr.Destroy()
 

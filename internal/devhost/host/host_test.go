@@ -188,7 +188,7 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 		t.Fatalf("PickAt(%v,%v) failed under TransformGPU pan+3D: ok=%v hit=%+v", wx, wy, ok, hit)
 	}
 
-	// Verify Lavender ChannelBank + RDG telemetry captured on Host & Probe Recorder.
+	// Verify ChannelBank + RDG telemetry captured on Host & Probe Recorder.
 	tel, ok := liveHost.LastTelemetry()
 	if !ok || tel.ItemCount != 1 || tel.ParamCount != 1 || tel.TransformCount != 2 || tel.ClipCount != 1 ||
 		tel.GlyphRunCount != 2 || tel.ActiveChannels != 3 || tel.ActiveHoverLeases != 1 || tel.BufferAgeHits == 0 ||
@@ -197,7 +197,7 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	}
 	recFrames := liveHost.Recorder().Recent(nil)
 	if len(recFrames) < 2 || recFrames[len(recFrames)-1].ActiveChannels != 3 || recFrames[len(recFrames)-1].ItemCount != 1 {
-		t.Fatalf("probe Recorder did not record Lavender telemetry: %+v", recFrames)
+		t.Fatalf("probe Recorder did not record telemetry: %+v", recFrames)
 	}
 
 	// Verify .etch-snap bundle export + scrubber inspection!

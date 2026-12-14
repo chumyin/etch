@@ -211,7 +211,7 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 	v := newView(rt.NewSurface(nil, 520, 80, 1), func(c *Ctx) {
 		Col(c).Fill().Body(func() {
 			Box(c).H(Px(60)).W(Fill).Bg(Hex(0x111827))
-			Boundary(c, func(c *Ctx) {
+			Scope(c, func(c *Ctx) {
 				bandRef = UseRef(c)
 				Row(c).Ref(bandRef).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(Px(40)).
 					Align(AlignStart, AlignCenter).
@@ -221,7 +221,7 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 						closeRef = UseRef(c)
 						Box(c).Ref(closeRef).Size(Px(24), Px(24))
 					})
-				Boundary(c, func(c *Ctx) {})
+				Scope(c, func(c *Ctx) {})
 			})
 		})
 	}, ViewOptions{DisableTasks: true})

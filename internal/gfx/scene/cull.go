@@ -10,7 +10,7 @@ const (
 	CullGPU
 )
 
-// CullThresholds calibrates the CPU vs GPU culling crossover (Exp F2 & VK-4B).
+// CullThresholds calibrates the CPU vs GPU culling crossover.
 type CullThresholds struct {
 	PartialCPUMax, FullCPUMax, PanGPUMinItems int
 }

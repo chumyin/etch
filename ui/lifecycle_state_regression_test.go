@@ -17,7 +17,7 @@ import (
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-func TestWaveC1_UnifiedClockAndTimerHeap(t *testing.T) {
+func TestUnifiedClockAndTimerHeap(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
@@ -63,7 +63,7 @@ func TestWaveC1_UnifiedClockAndTimerHeap(t *testing.T) {
 	}
 }
 
-func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
+func TestRequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
@@ -119,7 +119,7 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	}
 }
 
-func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
+func TestStateComparableOklabAndLeafDetach(t *testing.T) {
 	type cmpPair struct {
 		A int
 		B string
@@ -197,7 +197,7 @@ func TestWaveC1_StateComparableOklabAndLeafDetach(t *testing.T) {
 	}
 }
 
-func TestWaveC1_SelectableSurvivesRebuild(t *testing.T) {
+func TestSelectableSurvivesRebuild(t *testing.T) {
 	sr := software.NewRenderer(200, 64, 1)
 	defer sr.Destroy()
 
@@ -219,7 +219,7 @@ func TestWaveC1_SelectableSurvivesRebuild(t *testing.T) {
 	}
 }
 
-func TestWaveC1_ContextDeepCleanIntermediateScope(t *testing.T) {
+func TestContextDeepCleanIntermediateScope(t *testing.T) {
 	themeKey := NewContext("light")
 	theme := NewState("light")
 	var leafValue string
@@ -227,12 +227,12 @@ func TestWaveC1_ContextDeepCleanIntermediateScope(t *testing.T) {
 
 	v := newHeadlessView(nil, 64, 64, 1, func(c *Ctx) {
 		Provide(c, themeKey, theme.Get(c), func() {
-			Scope(c, func(c *Ctx) {
+			Memo(c, struct{}{}, func(c *Ctx) {
 				midBuilds.Add(1)
-				Scope(c, func(c *Ctx) {
-					Scope(c, func(c *Ctx) {
+				Memo(c, struct{}{}, func(c *Ctx) {
+					Memo(c, struct{}{}, func(c *Ctx) {
 						leafBuilds.Add(1)
-						leafValue = Read(c, themeKey)
+						leafValue = themeKey.Get(c)
 						Box(c).Size(Px(16), Px(16))
 					})
 				})
@@ -253,7 +253,7 @@ func TestWaveC1_ContextDeepCleanIntermediateScope(t *testing.T) {
 	}
 }
 
-func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
+func TestPresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
@@ -334,7 +334,7 @@ func TestWaveC1_PresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 	}
 }
 
-func TestWaveC1_MotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
+func TestMotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
@@ -386,7 +386,7 @@ func TestWaveC1_MotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 	}
 }
 
-func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
+func TestScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
@@ -467,7 +467,7 @@ func TestWaveC1_ScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	}
 }
 
-func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
+func TestTransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	sr := software.NewRenderer(200, 200, 1)
 	defer sr.Destroy()
 
@@ -514,7 +514,7 @@ func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	}
 }
 
-func TestWaveC1_SparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
+func TestSparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 

@@ -96,7 +96,7 @@ func SplitPane(
 	}
 
 	root.Body(func() {
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			st := ui.Use(c, func() *splitPaneState {
 				initRatio := float32(0.5)
 				if o.DefaultRatio > 0 {
@@ -224,7 +224,7 @@ func SplitPane(
 				}
 
 				ui.Key(c, "sash", func() {
-					ui.Boundary(c, func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						hovered := st.hovered.Get(c)
 						focused := st.focused.Get(c)
 						dragging := st.dragState.Get(c)

@@ -23,7 +23,7 @@ Etch separates **display-refresh animation** and **headless component behavior**
 
 | Guide | What You'll Learn |
 | --- | --- |
-| [L3 Kit Overview](kit-overview.md) | Headless design philosophy, strict public-API-only dependency boundary, styling patterns (`Handle` chaining, lazy `*Parts` slot builders, `Attach*` decorators), `ui.Boundary` scope isolation, generic `[T any]` `ItemKey`/`RowKey` identity rules, and keyboard/accessibility architecture. |
+| [L3 Kit Overview](kit-overview.md) | Headless design philosophy, strict public-API-only dependency boundary, styling patterns (`Handle` chaining, lazy `*Parts` slot builders, `Attach*` decorators), `ui.Scope` isolation, generic `[T any]` `ItemKey`/`RowKey` identity rules, and keyboard/accessibility architecture. |
 | [Controls & Text Editing](kit-controls-and-edit.md) | Complete guide and styled recipes for `kit/control` (`Button`, `ToggleButton`, `Link`, `Checkbox`, `Toggle`, `Switch`, `CheckboxGroup`, `RadioGroup`, `Slider`, `RangeSlider`, `Progress`, `Meter`, `Disclosure`, `Accordion`, `FormField`, `ColorPicker`), `kit/edit` (`TextBuffer`, `TextInput`, `TextArea`, `NumberInput`), and a complete Validated Form recipe. |
 | [Collections & Navigation](kit-collections-and-nav.md) | Complete guide and recipes for `kit/collection` (`Listbox`, `Select`, `Combobox`, `Table` & `GridMode`, `TreeView`, `ui.Viewport` virtualization), `kit/nav` (`Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`), and Multi-View Navigation / Sidebar Routing with Back/Forward history. |
 | [Overlays & Focus Primitives](kit-overlays-and-focus.md) | Complete guide and recipes for `kit/overlay` (`Dialog`, `AlertDialog`, `Sheet`, `Popover`/`AttachPopover`, `Tooltip`/`AttachTooltip`/`ProvideTooltipGroup`, `Menu`, `ContextMenu`/`AttachContextMenu`, `MenuBar`, OS-backed `MenuFlyout` windows, `ToastStore` & `Toaster`) and `kit/focus` (`RovingController`, `DismissReason`, `HoverDelayGroup`, `SelectionModel[T]`, `Typeahead`). |
@@ -54,7 +54,7 @@ flowchart TD
 ## See Also
 
 - [Architecture](../getting-started/architecture.md) — How L0 GPU, L1 `Surface`/`ChannelBank`, L2 `ui`, and L3 `kit` fit together
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Boundary`, and fine-grained reactivity
+- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Scope`, `ui.Memo`, and fine-grained reactivity
 - [Flyouts & Portals](../core/flyouts-and-portals.md) — Underlying `ui.Portal` and `Ctx.OpenFlyout` primitives used by `kit/overlay`
 - [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md) — Focus scopes, pointer capture, and event routing
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Deterministic frame stepping, motion settling, and accessibility assertions

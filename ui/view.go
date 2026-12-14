@@ -85,7 +85,7 @@ type View struct {
 	hasLastTextInput, inFrameClock, nextFrameRoot, hasEmittedOnce, lastEmitAccess, pendingFullDamage                     bool
 	orderEmitDirty, nonLeafEmitDirty, deferClipActive, hasLastFit                                                        bool
 	scopes                                                                                                               []scopeSlot
-	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, nextFrameScopes  []scopeID
+	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, envScopes, nextFrameScopes []scopeID
 	freeNodes, dirtyBoundaries, onLayoutNodes, customChildScratch, onLayoutScratch, hoverChain, pressedChain             []NodeID
 	shortcutCaptureNodes, focusTrapNodes, layoutHoverNodes, dropTargetNodes, dirtySegNodes                               []NodeID
 	liveNodes, liveScopes, layoutScratchHint, shortcutCapCount, layoutHoverCount, eventDepth, activeTaskCount            int
@@ -701,6 +701,7 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	}
 	if v.builtOnce.Load() && mask != 0 {
 		v.markScopeDirtyFlag(1)
+		v.notifyEnvScopes(mask)
 		v.markBuildDirty()
 	}
 }

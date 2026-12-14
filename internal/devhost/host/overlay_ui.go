@@ -81,7 +81,7 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 			}
 		}
 
-		// Lavender Canvas Inspector (0 primitives when drawer closed and picker off).
+		// Canvas Inspector (0 primitives when drawer closed and picker off).
 		if st != nil {
 			appVP := inWindowAppViewport(snap)
 			ui.Key(c, "canvas-inspector", func() {

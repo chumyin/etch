@@ -22,9 +22,9 @@ func medianF64(vals []float64) float64 {
 	return cp[len(cp)/2]
 }
 
-func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
+func TestE2EMetal3Performance2560x1600(t *testing.T) {
 	if testing.Short() {
-		t.Skip("skipping 2560x1600 Wave 4 Metal 3 E2E gate suite under -short")
+		t.Skip("skipping 2560x1600 Metal 3 E2E benchmark suite under -short")
 	}
 	const W, H = 2560, 1600
 	r, err := metal.NewOffscreenRenderer(W, H, 1)
@@ -33,7 +33,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	// 1. Studio1 + HoverRow_3000 + SingleCellText_3000 (3,000 rows).
+	// 1. Concurrent L1 animation + HoverRow_3000 + SingleCellText_3000 (3,000 rows).
 	cellText := NewState("Cell-000")
 	themeDark := NewState(false)
 	var springVal *State[float32]
@@ -137,7 +137,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		t.Fatalf("SingleCellText_3000 GPU p50 = %.2fus > 165us gate", scGPUP50)
 	}
 
-	// Studio1: L2 sleeps 30ms while L1 continues 120Hz animation with 0 dropped frames.
+	// L1 smoothness: L2 sleeps 30ms while L1 continues 120Hz animation with 0 dropped frames.
 	stallActive := atomic.Bool{}
 	l2Done := make(chan struct{})
 	go func() {
@@ -153,7 +153,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
-			t.Fatalf("Studio1 StepFrame: %v", err)
+			t.Fatalf("L1 stall StepFrame: %v", err)
 		}
 		if rendered && stallActive.Load() {
 			stallRenders++
@@ -162,10 +162,10 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	}
 	<-l2Done
 	if stallRenders < 2 {
-		t.Fatalf("Studio1 stalled L1 during 30ms L2 rebuild: renders=%d", stallRenders)
+		t.Fatalf("L1 stalled during 30ms L2 rebuild: renders=%d", stallRenders)
 	}
 
-	// Studio3: 1500+ scene + transform channel animation <= 420us.
+	// Transform channel animation on 1500+ scene items <= 420us.
 	themeDark.Set(true)
 	v.rebuildFrame()
 	springVal.Set(200)
@@ -175,7 +175,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
-			t.Fatalf("Studio3 StepFrame: %v", err)
+			t.Fatalf("transform anim StepFrame: %v", err)
 		}
 		if rendered {
 			s3GPUs = append(s3GPUs, r.LastGPUDurationUS())
@@ -183,10 +183,10 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	}
 	s3P50 := medianF64(s3GPUs)
 	if !benchRaceEnabled && s3P50 > 420.0 {
-		t.Fatalf("Studio3 GPU p50 = %.2fus > 420us gate", s3P50)
+		t.Fatalf("transform anim GPU p50 = %.2fus > 420us budget", s3P50)
 	}
 
-	// Studio4: Settled idle -> 0 wakeups / renders.
+	// Settled idle -> 0 wakeups / renders.
 	v.surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, now)
 	for range 120 {
 		rendered, _ := v.stepFrame(dt, now)
@@ -200,38 +200,38 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
-			t.Fatalf("Studio4 StepFrame: %v", err)
+			t.Fatalf("idle StepFrame: %v", err)
 		}
 		if rendered {
 			idleRenders++
 		}
 	}
 	if idleRenders != 0 {
-		t.Fatalf("Studio4 idle renders = %d, want 0", idleRenders)
+		t.Fatalf("idle renders = %d, want 0", idleRenders)
 	}
-	// Active-tick CPU encode gate on settled 3000-row tree (breathing caret / channel tick).
-	studio4Encs := make([]float64, 0, 15)
+	// Active-tick CPU encode budget on settled 3000-row tree (breathing caret / channel tick).
+	activeTickEncs := make([]float64, 0, 15)
 	for i := range 15 {
 		springVal.Set(float32(201 + i))
 		v.rebuildFrame()
 		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil || !rendered {
-			t.Fatalf("Studio4 active tick %d failed: rendered=%v err=%v", i, rendered, err)
+			t.Fatalf("active tick %d failed: rendered=%v err=%v", i, rendered, err)
 		}
-		studio4Encs = append(studio4Encs, r.LastCPUEncodeUS())
+		activeTickEncs = append(activeTickEncs, r.LastCPUEncodeUS())
 	}
-	studio4EncP50 := medianF64(studio4Encs)
-	if !benchRaceEnabled && studio4EncP50 > 40.0 {
-		t.Fatalf("Studio4 active encode p50 = %.2fus > 40us gate", studio4EncP50)
+	activeTickEncP50 := medianF64(activeTickEncs)
+	if !benchRaceEnabled && activeTickEncP50 > 40.0 {
+		t.Fatalf("active encode p50 = %.2fus > 40us budget", activeTickEncP50)
 	}
-	t.Logf("WAVE4_GATES HoverRow_3000=%.2fus(wall=%.2fus) SingleCellText_3000=%.2fus(wall=%.2fus) Studio1_renders=%d Studio3=%.2fus Studio4_idle=%d Studio4_enc=%.2fus",
-		hoverP50, hoverWallP50, scGPUP50, scWallP50, stallRenders, s3P50, idleRenders, studio4EncP50)
+	t.Logf("METAL3_PERF HoverRow_3000=%.2fus(wall=%.2fus) SingleCellText_3000=%.2fus(wall=%.2fus) StallL1_renders=%d TransformAnim=%.2fus Idle=%d ActiveEnc=%.2fus",
+		hoverP50, hoverWallP50, scGPUP50, scWallP50, stallRenders, s3P50, idleRenders, activeTickEncP50)
 }
 
-func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
+func TestSpatialPan2400Metal3Performance2560x1600(t *testing.T) {
 	if testing.Short() {
-		t.Skip("skipping 2560x1600 Studio2 Metal 3 gate under -short")
+		t.Skip("skipping 2560x1600 spatial pan Metal 3 benchmark under -short")
 	}
 	const W, H = 2560, 1600
 	r, err := metal.NewOffscreenRenderer(W, H, 1)
@@ -269,7 +269,7 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 	const dtWarm = time.Millisecond
 	for warm := 0; warm < 400 && (warm < 80 || time.Since(warmStart) < 80*time.Millisecond); warm++ {
 		if _, err := v.stepFrame(dtWarm, now); err != nil {
-			t.Fatalf("Studio2 warmup StepFrame: %v", err)
+			t.Fatalf("spatial pan warmup StepFrame: %v", err)
 		}
 		now += dtWarm
 	}
@@ -282,21 +282,21 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 		rendered, err := v.stepFrame(dt, now)
 		now += dt
 		if err != nil {
-			t.Fatalf("Studio2 StepFrame: %v", err)
+			t.Fatalf("spatial pan StepFrame: %v", err)
 		}
 		if rendered {
 			s2GPUs = append(s2GPUs, r.LastGPUDurationUS())
 		}
 	}
 	if len(s2GPUs) == 0 {
-		t.Fatalf("Studio2 rendered 0 frames")
+		t.Fatalf("spatial pan rendered 0 frames")
 	}
 	s2P50 := medianF64(s2GPUs)
 	if v.Dev().Diagnostics().ScopeRebuilds != rebuildsBefore {
-		t.Fatalf("Studio2 pan must not rebuild L2 scopes")
+		t.Fatalf("spatial pan must not rebuild L2 scopes")
 	}
-	t.Logf("WAVE4_STUDIO2 Studio2_2400_GPU=%.2fus (<=250us)", s2P50)
+	t.Logf("METAL3_SPATIAL_PAN SpatialPan2400_GPU=%.2fus (<=250us)", s2P50)
 	if !benchRaceEnabled && s2P50 > 250.0 {
-		t.Fatalf("Studio2 GPU p50 = %.2fus > 250us gate", s2P50)
+		t.Fatalf("spatial pan GPU p50 = %.2fus > 250us budget", s2P50)
 	}
 }

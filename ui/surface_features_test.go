@@ -23,7 +23,7 @@ var (
 	_ = [1]struct{}{}[unsafe.Sizeof(Material{})-88]
 )
 
-func TestTrack2CWideColorZeroAlloc(t *testing.T) {
+func TestWideColorZeroAlloc(t *testing.T) {
 	if !(Color{}).IsZero() {
 		t.Fatal("unset Color{} should report IsZero() == true")
 	}
@@ -77,7 +77,7 @@ func TestTrack2CWideColorZeroAlloc(t *testing.T) {
 	}
 }
 
-func TestTrack2CMaterialSeam(t *testing.T) {
+func TestMaterialSeam(t *testing.T) {
 	// 1. MaterialFrosted emits KindBackdrop + tint rect.
 	surf := rt.NewSurface(nil, 200, 120, 1)
 	v := newView(surf, func(c *Ctx) {
@@ -152,7 +152,7 @@ func TestTrack2CMaterialSeam(t *testing.T) {
 	}
 }
 
-func TestTrack2CScopedAndModalWindowShortcuts(t *testing.T) {
+func TestScopedAndModalWindowShortcuts(t *testing.T) {
 	modalOpen := NewState(false)
 	var childRef, otherRef Ref
 	var scopedHits, chainedKeyDownHits, winHits, modalExemptHits, allowTextHits int
@@ -227,7 +227,7 @@ func TestTrack2CScopedAndModalWindowShortcuts(t *testing.T) {
 	}
 }
 
-func TestTrack2CConstSizeAndPortalDismissReason(t *testing.T) {
+func TestConstSizeAndPortalDismissReason(t *testing.T) {
 	// Immutable const Size round-trip.
 	const a, h, f = Auto, Hug, Fill
 	if a.Kind() != SizeAuto || h.Kind() != SizeHug || f.Kind() != SizeFill || f.Value() != 1 {
@@ -337,7 +337,7 @@ func TestHandleRowColAndContextKeyGet(t *testing.T) {
 	}
 }
 
-func TestTrack2CImageIntrinsicSizeFit(t *testing.T) {
+func TestImageIntrinsicSizeFit(t *testing.T) {
 	surf := rt.NewSurface(nil, 200, 200, 1)
 	var imgH gpu.ImageHandle
 	v := newView(surf, func(c *Ctx) {
@@ -370,8 +370,8 @@ func TestTrack2CImageIntrinsicSizeFit(t *testing.T) {
 	}
 }
 
-// Bugfix 1: StateFloat must detach from st.leafSubs when scope unmounts or branch disappears.
-func TestBugfixStateFloatUnmountDetachesLeafSub(t *testing.T) {
+// StateFloat must detach from st.leafSubs when scope unmounts or branch disappears.
+func TestStateFloatUnmountDetachesLeafSub(t *testing.T) {
 	show := NewState(true)
 	st := NewState(float32(10))
 
@@ -405,8 +405,8 @@ func TestBugfixStateFloatUnmountDetachesLeafSub(t *testing.T) {
 	}
 }
 
-// Bugfix 2: Single-axis transform/size setters must preserve the orthogonal axis.
-func TestBugfixAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
+// Single-axis transform/size setters must preserve the orthogonal axis.
+func TestAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 	var boxID NodeID
 	surf := rt.NewSurface(nil, 200, 200, 1)
 	stX := NewState(float32(12))
@@ -444,8 +444,8 @@ func TestBugfixAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 	}
 }
 
-// Bugfix 3: Handle.OnPan must compose with existing pointer handlers rather than overwriting them.
-func TestBugfixOnPanComposesExistingPointerHandlers(t *testing.T) {
+// Handle.OnPan must compose with existing pointer handlers rather than overwriting them.
+func TestOnPanComposesExistingPointerHandlers(t *testing.T) {
 	var priorDown, inputDown, panStarts int
 	surf := rt.NewSurface(nil, 200, 200, 1)
 	v := newView(surf, func(c *Ctx) {
@@ -473,8 +473,8 @@ func TestBugfixOnPanComposesExistingPointerHandlers(t *testing.T) {
 	}
 }
 
-// Bugfix 4: Reactive ui.WithAlpha must set alpha (not multiply like ui.ScaleAlpha).
-func TestBugfixReactiveWithAlphaVsScaleAlpha(t *testing.T) {
+// Reactive ui.WithAlpha must set alpha (not multiply like ui.ScaleAlpha).
+func TestReactiveWithAlphaVsScaleAlpha(t *testing.T) {
 	base := RGBA(1, 0, 0, 0.5) // straight red at 50% alpha -> premul [0.5, 0, 0, 0.5]
 	surf := rt.NewSurface(nil, 200, 100, 1)
 	v := newView(surf, func(c *Ctx) {
@@ -511,8 +511,8 @@ func TestBugfixReactiveWithAlphaVsScaleAlpha(t *testing.T) {
 	}
 }
 
-// Bugfix 5: PadLogical / PadStart / PadEnd must honor RTL direction.
-func TestBugfixPadLogicalHonorsRTL(t *testing.T) {
+// PadLogical / PadStart / PadEnd must honor RTL direction.
+func TestPadLogicalHonorsRTL(t *testing.T) {
 	var ltrChild, rtlChild, physChild Ref
 	surf := rt.NewSurface(nil, 200, 200, 1)
 	v := newView(surf, func(c *Ctx) {
@@ -545,8 +545,8 @@ func TestBugfixPadLogicalHonorsRTL(t *testing.T) {
 	}
 }
 
-// Bugfix 6: Handle.Ellipsis() must set Truncate=TruncateEnd even when MaxLines != 0.
-func TestBugfixEllipsisPreservesExplicitMaxLines(t *testing.T) {
+// Handle.Ellipsis() must set Truncate=TruncateEnd even when MaxLines != 0.
+func TestEllipsisPreservesExplicitMaxLines(t *testing.T) {
 	var id1, id2 NodeID
 	surf := rt.NewSurface(nil, 200, 100, 1)
 	v := newView(surf, func(c *Ctx) {

@@ -203,7 +203,7 @@ func Popover(
 		o = opts[0]
 	}
 	var out ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		slot := usePopoverSlot(c, open, o)
 		trigH := slot.wire(ui.Box(c))
 		out = renderPopover(c, slot, trigH, false, renderTrigger, renderContent)
@@ -235,7 +235,7 @@ func AttachPopover(
 	// popover-only rebuild never chains duplicate handlers onto el.
 	slot := usePopoverSlot(c, open, o)
 	el = slot.wire(el).AddControls(slot.portalRef)
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		renderPopover(c, slot, el, true, nil, renderContent)
 	})
 	return el

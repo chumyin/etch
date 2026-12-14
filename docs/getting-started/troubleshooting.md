@@ -76,13 +76,13 @@ It flags four layout issue kinds:
 When state changes but the screen stays stale, one of these five causes is almost always responsible:
 
 1. **Read `st.Peek()` instead of `st.Get(c)` inside a builder:** `Peek()` reads the current value *without* subscribing the enclosing `ui.Scope`. Use `st.Get(c)` inside builders, and reserve `st.Peek()` for event handlers, goroutines, or non-UI code.
-2. **Mutated a plain Go struct read inside `ui.Scope` or `ui.For`:** Clean child scopes are skipped when none of their subscribed `ui.State` or `ui.ContextKey` values changed. Store mutable fields in `ui.State[T]` (or bump a parent `ui.State` version) instead of mutating plain structs.
+2. **Mutated a plain Go struct read inside `ui.Memo` or `ui.For`:** Clean `ui.Memo` and `ui.For` item scopes are skipped when their `deps` (or key) and subscribed `ui.State` / `ui.ContextKey` / `Env` values haven't changed. Store mutable fields in `ui.State[T]`, include changed props in `ui.Memo`'s `deps`, or use `ui.Scope(c, fn)` when you want parent rebuilds to pass fresh Go props.
 3. **Mutated a slice or map in place:** Mutating elements of a slice or map backing store and passing the same header to `st.Set(...)` can miss updates or race with readers. Always clone slices/maps before mutating (e.g., `next := slices.Clone(st.Peek())`), or mutate inside `st.Update(func(v *T) { ... })` / call `st.Touch()`.
    > [!WARNING]
    > `State[T].Update(fn)` holds the state's mutex while `fn` runs. Never call `Peek()`, `Set()`, `Update()`, or `Touch()` on the **same** `State` inside `fn`—it will deadlock immediately.
 4. **`st.Set(v)` equality no-op:** For comparable types `T`, calling `st.Set(v)` with a value equal to the current value is an intentional no-op and does not wake scopes. Call `st.Touch()` if you explicitly need to force a rebuild.
-5. **Clean child `ui.Scope` skipped on `c.Env()` / `c.TextScale()` / `c.HighContrast()` changes:** Only `c.Viewport()` and `c.Scale()` automatically subscribe descendant `ui.Scope`s. Environment updates (`Dark`, `Locale`, `RTL`, `TextScale`, `HighContrast`, `Active`, `Focused`, `ShowsMaterial`) invalidate only the **root scope**—clean child `ui.Scope`s reading `c.Env()` directly will not rebuild.
-   - **Fix:** Read `c.Env()` at the root and push derived tokens/messages down with `ui.Provide(c, key, val, ...)` (or `ui.WithFg` / `ui.WithTextStyle`), which automatically invalidates any descendant `ui.Scope` that reads `key.Get(c)`—or use `ui.Boundary` instead of `ui.Scope`.
+5. **Captured changing parent props inside `ui.Memo(c, struct{}{}, fn)`:** Unlike `ui.Scope(c, fn)` (which always re-runs when its parent rebuilds), `ui.Memo` skips `fn` whenever `deps == prevDeps` and inner subscriptions are clean.
+   - **Fix:** Include all plain Go parent props read by `fn` inside `ui.Memo`'s comparable `deps` struct, or switch to `ui.Scope(c, fn)`. *(Note: `c.Env()`, `c.TextScale()`, `c.HighContrast()`, `c.Viewport()`, and `c.Scale()` automatically subscribe active `Scope`/`Memo`/`For` scopes.)*
 
 ---
 
@@ -132,7 +132,7 @@ In dev mode (`etch dev`) and headless tests (`ui/uitest`), Etch detects common r
 ## See Also
 
 - [Quickstart](quickstart.md) — minimal 25-line counter and production-polished starter app.
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — reactive state, `Scope` vs `Boundary`, `Provide`, `UseState`, and `Ref` thread-safety.
+- [Views, Scopes & State](../core/views-scopes-and-state.md) — reactive state, `Scope` vs `Memo`, `Provide`, `UseState`, and `Ref` thread-safety.
 - [Layout](../core/layout.md) — Flexbox, `Grid`, `Shrink`, `Fill`, `Pct`, and `RelayoutBoundary`.
 - [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) — bounded scroll viewports, `ui.ScrollState`, and `pane.ScrollArea`.
 - [`etch ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — `etch ctl audit layout`, `etch ctl warnings`, `etch ctl diag`, and `etch ctl tree`.

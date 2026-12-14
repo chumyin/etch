@@ -155,7 +155,7 @@ func hasNativeRenderHandle(n driver.SurfaceNative) bool {
 	return n.HWND != 0 || n.View != 0 || n.Layer != 0 || n.MetalLayer != 0 || n.WaylandSurface != 0 || n.X11Window != 0 || n.Widget != 0
 }
 
-// NewOffscreenRenderer constructs an offscreen Lavender gpu.Renderer for tests,
+// NewOffscreenRenderer constructs an offscreen gpu.Renderer for tests,
 // DevHost overlays, and ui/offscreen without exposing internal/gpu/* types across tier boundaries.
 func NewOffscreenRenderer(backend string, w, h int, scale float32) (gpu.Renderer, error) {
 	b := strings.ToLower(strings.TrimSpace(backend))

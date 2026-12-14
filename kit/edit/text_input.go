@@ -270,15 +270,12 @@ type textFieldCtrl struct {
 	dragAnchorOrig    input.TextRange
 	lastWrapW         float32
 	lastTextScale     float32
-	lastBuildScale    float32
-	lastBuildAccess   bool
 	lastNoWrap        bool
 	lastRTL           bool
 	lastMask          rune
 	lastStyle         text.Style
 	shapeInit         bool
-	optsInit          bool
-	lastOptsKey       textFieldOptsKey
+	forceEpoch        uint64
 	onLayoutChange    func()
 	owned             bufOwnership
 }
@@ -299,6 +296,9 @@ type textFieldOptsKey struct {
 	maxLength        int
 	maskChar         rune
 	hasRender        bool
+	textScale        float32
+	accessOn         bool
+	forceEpoch       uint64
 }
 
 func newTextFieldCtrl(initial string) *textFieldCtrl {
@@ -631,7 +631,7 @@ func renderEditContextMenu(
 	if fc.ctxMenuOpen == nil {
 		return
 	}
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		p := TextContextMenuParts{
 			Open:         fc.ctxMenuOpen,
 			IsOpen:       fc.ctxMenuOpen.Get(c),
@@ -662,7 +662,7 @@ func renderEditContextMenuDefault(c *ui.Ctx, p TextContextMenuParts) {
 		return
 	}
 	dark := c.Env().Dark
-	fg := ui.Read(c, ui.EnvFg())
+	fg := ui.EnvFg().Get(c)
 	bg := ui.RGBA(1, 1, 1, 1)
 	if dark {
 		bg = ui.RGBA(0.1, 0.1, 0.1, 1)
@@ -1223,6 +1223,10 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		}).
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
+			extDirty := value != nil && value.Peek() != buf.lastSynced
+			if o.Render != nil || extDirty {
+				ctrl.forceEpoch++
+			}
 			optsKey := textFieldOptsKey{
 				dir:              o.Dir,
 				purpose:          purpose,
@@ -1238,13 +1242,11 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				maxLength:        o.MaxLength,
 				maskChar:         maskChar,
 				hasRender:        o.Render != nil,
+				textScale:        textScale,
+				accessOn:         ctrl.accessOn,
+				forceEpoch:       ctrl.forceEpoch,
 			}
-			extDirty := value != nil && value.Peek() != buf.lastSynced
-			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn ||
-				!ctrl.optsInit || ctrl.lastOptsKey != optsKey || o.Render != nil || extDirty
-			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
-				ctrl.optsInit = true
-				ctrl.lastOptsKey = optsKey
+			ui.Memo(c, optsKey, func(c *ui.Ctx) {
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -1252,8 +1254,6 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				buf.SyncFromState(o.Placeholder)
 				ctrl.ensureSingleLineCaretVisible()
 				ctrl.accessOn = c.Env().AccessibilityOn
-				ctrl.lastBuildScale = textScale
-				ctrl.lastBuildAccess = ctrl.accessOn
 				cfg := accessCfg
 				cfg.accessEnabled = ctrl.accessOn
 				if ctrl.accessOn && ctrl.hasRootBounds {

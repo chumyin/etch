@@ -362,11 +362,14 @@ type scopeSlot struct {
 	unmounting      bool
 	readsViewport   bool
 	readsScale      bool
+	inEnvScopes     bool
+	readsEnvMask    uint32
 	depth           uint16
 	node            NodeID
 	parent          scopeID
 	key             NodeKey
 	fn              func(*Ctx)
+	memoBox         any
 	forRun          func(*Ctx, any)
 	forBox          any
 	forBoxFree      []any

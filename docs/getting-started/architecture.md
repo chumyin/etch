@@ -1,8 +1,8 @@
 [Etch Docs](../README.md) › [Getting Started](./README.md)
 
-# Etch 1.0 ("Lavender") Architecture
+# Etch 1.0 Architecture
 
-Etch 1.0 ("Lavender") is a vertically integrated desktop UI and GPU runtime written in pure Go (`CGO_ENABLED=0`). Instead of wrapping a browser engine or bolting a retained scene graph onto a generic immediate-mode canvas, Etch co-designs **four strictly layered tiers (L3 → L2 → L1 → L0)** alongside a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
+Etch 1.0 is a vertically integrated desktop UI and GPU runtime written in pure Go (`CGO_ENABLED=0`). Instead of wrapping a browser engine or bolting a retained scene graph onto a generic immediate-mode canvas, Etch co-designs **four strictly layered tiers (L3 → L2 → L1 → L0)** alongside a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
 
 The guiding invariant across every layer is simple: **steady-state interaction—scrolling, hovering, springing, FLIP layout transitions, and partial repaints—must run at display refresh rate with zero Go UI rebuilds, zero per-frame heap allocations, and zero GC pointer-scan pressure.**
 
@@ -116,7 +116,7 @@ Unlike immediate-mode frameworks that allocate a fresh widget tree every frame�
 ### Value Handles & Fine-Grained Scopes
 
 - **`ui.Handle`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Float` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
-- **[`ui.Scope`](../core/views-scopes-and-state.md) & `ui.Boundary`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean sibling scopes are skipped completely without invoking their Go closures, preserving their entire retained node subtree and cached layout.
+- **[`ui.Scope`](../core/views-scopes-and-state.md) & `ui.Memo`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo` subtrees (and unchanged `ui.For` item scopes) are skipped completely without invoking their Go closures, preserving their entire retained node subtree and cached layout.
 - **Zero-rebuild leaf bindings**: `ui.TextState`, `ui.StateColor`, and `ui.StateFloat` attach direct leaf subscribers (`leafSubs`) that patch text, color, or L1 channels directly without re-running even the enclosing scope closure.
 - **Keyed & auto-virtualized `ui.For`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items. Inside a scrollable `Col` or `Row`, `ui.For` maintains an internal Fenwick prefix tree (`forList`) to resolve visible item ranges in $O(\log N)$ time and defer offscreen scope realization and layout automatically.
 
@@ -236,7 +236,7 @@ Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl
 
 - [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) — GPU pipeline internals, telemetry, and performance tuning.
 - [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) — deep dive into the Naga compiler, `EtchFrag` ABI, and `Params` reflection.
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — practical patterns for `Scope`, `Boundary`, `Key`, `For`, and `State`.
+- [Views, Scopes & State](../core/views-scopes-and-state.md) — practical patterns for `Scope`, `Memo`, `Key`, `For`, and `State`.
 - [Motion](../motion-and-kit/motion.md) & [Presence & FLIP](../motion-and-kit/presence-and-flip.md) — using L1 `ChannelBank` channels effectively.
 - [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) — how Process A + Process B shared-memory live hosting works on top of L1/L0.
 - [Packages](../reference/packages.md) — complete public package index and import DAG rules.

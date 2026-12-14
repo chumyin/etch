@@ -423,7 +423,7 @@ func Menu(
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
 	var out ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
+	ui.Scope(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *menuTriggerSlot {
 			return &menuTriggerSlot{}
 		})

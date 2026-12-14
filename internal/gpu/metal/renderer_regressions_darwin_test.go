@@ -17,10 +17,10 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 )
 
-// G1: Custom-item external textures must be uploaded/ensured BEFORE any render pass opens
+// Custom-item external textures must be uploaded/ensured BEFORE any render pass opens
 // (including staged-blit mode !useSharedTextures), and drawCustomItem must never invoke
 // ensureExternal / open a blit encoder mid-render-pass.
-func TestMetalG1CustomItemExternalTexturePrePassStagedAndShared(t *testing.T) {
+func TestMetalCustomItemExternalTexturePrePassStagedAndShared(t *testing.T) {
 	const W, H = 64, 64
 	for _, tc := range []struct {
 		name      string
@@ -135,10 +135,10 @@ fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]], texture2d<float> t0 [
 	}
 }
 
-// G2: captureCustomBackdrop must reopen the actual active pass target (scratch or export,
+// captureCustomBackdrop must reopen the actual active pass target (scratch or export,
 // never attaching main window depthTex when r.mainOpened is true) and return the live
 // encoder so callers never double-endEncoding.
-func TestMetalG2CustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T) {
+func TestMetalCustomBackdropInScratchLayerAndExportAfterMainOpen(t *testing.T) {
 	const W, H = 128, 96
 	r, err := NewOffscreenRenderer(W, H, 1)
 	if err != nil {
@@ -317,10 +317,10 @@ fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]], texture2d<float> t0 [
 	})
 }
 
-// G3: Nested offscreen layers (both parent in scratchTex AND parent in perGroupRTs,
+// Nested offscreen layers (both parent in scratchTex AND parent in perGroupRTs,
 // both with and without framebuffer fetch) at 2x Retina scale must match software parity
 // with exact logical DIP offsets (no double division by r.scale).
-func TestMetalG3NestedOffscreenLayers2xRetinaParity(t *testing.T) {
+func TestMetalNestedOffscreenLayers2xRetinaParity(t *testing.T) {
 	const W, H = 240, 180
 	const scale float32 = 2.0
 
@@ -450,10 +450,10 @@ func TestMetalG3NestedOffscreenLayers2xRetinaParity(t *testing.T) {
 	}
 }
 
-// G6: Multi-window shared Device.customPSOs must NOT release old PSOs while another
+// Multi-window shared Device.customPSOs must NOT release old PSOs while another
 // live Renderer still has an uncompleted frame referencing them, and concurrent
 // rendering + Material updates across multiple windows must be race- and UAF-free.
-func TestMetalG6MultiWindowCustomMaterialUpdateNoUAF(t *testing.T) {
+func TestMetalMultiWindowCustomMaterialUpdateNoUAF(t *testing.T) {
 	const W, H = 48, 48
 	dev, err := NewDevice()
 	if err != nil {
@@ -593,9 +593,9 @@ fragment float4 _etch_custom_fs(_CustomIn in [[stage_in]]) {
 	}
 }
 
-// G7: Atlas pages 8..15 (default PagedAtlas MaxPages=16) and beyond must bind and
+// Atlas pages 8..15 (default PagedAtlas MaxPages=16) and beyond must bind and
 // sample accurately rather than being silently dropped at the old 8-page cap.
-func TestMetalG7AtlasPagesBeyond8(t *testing.T) {
+func TestMetalAtlasPagesBeyond8(t *testing.T) {
 	const W, H = 96, 64
 	r, err := NewOffscreenRenderer(W, H, 1)
 	if err != nil {
@@ -673,9 +673,9 @@ func TestMetalG7AtlasPagesBeyond8(t *testing.T) {
 	}
 }
 
-// G8: Newly allocated atlas textures AND reused slot.tex on generation bump must be
+// Newly allocated atlas textures AND reused slot.tex on generation bump must be
 // zero-cleared so bilinear sampling never reads stale/uninitialized VRAM texels.
-func TestMetalG8AtlasClearNewAndGenBump(t *testing.T) {
+func TestMetalAtlasClearNewAndGenBump(t *testing.T) {
 	dev, err := NewDevice()
 	if err != nil {
 		t.Fatalf("NewDevice: %v", err)

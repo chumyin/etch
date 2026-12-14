@@ -1,4 +1,4 @@
-// Etch 1.0 (Lavender) Common GLSL 460 Structures & Helpers — ABI matched to gfx/scene/abi.go.
+// Etch Common GLSL 460 Structures & Helpers — ABI matched to internal/gfx/scene/abi.go.
 
 const uint KIND_RECT      = 0u;
 const uint KIND_GRADIENT  = 1u;

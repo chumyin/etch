@@ -40,7 +40,7 @@ func TestSurfaceFocusBlurHoverRefreshAndScrollRouting(t *testing.T) {
 		t.Fatalf("cursor = %v, want CursorPointer", surf.Cursor())
 	}
 
-	// E1: SurfaceBlur returns OutcomeHandled, clears cursor & hover leases, forwards to L2.
+	// SurfaceBlur returns OutcomeHandled, clears cursor & hover leases, forwards to L2.
 	events = events[:0]
 	if out := surf.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceBlur}, 48*time.Millisecond); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceBlur outcome = %v, want OutcomeHandled", out)
@@ -52,7 +52,7 @@ func TestSurfaceFocusBlurHoverRefreshAndScrollRouting(t *testing.T) {
 		t.Fatalf("expected SurfaceBlur forwarded to L2, got %+v", events)
 	}
 
-	// E1: SurfaceFocus returns OutcomeHandled and forwards to L2.
+	// SurfaceFocus returns OutcomeHandled and forwards to L2.
 	events = events[:0]
 	if out := surf.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceFocus}, 64*time.Millisecond); out != input.OutcomeHandled {
 		t.Fatalf("SurfaceFocus outcome = %v, want OutcomeHandled", out)
@@ -61,21 +61,21 @@ func TestSurfaceFocusBlurHoverRefreshAndScrollRouting(t *testing.T) {
 		t.Fatalf("expected SurfaceFocus forwarded to L2, got %+v", events)
 	}
 
-	// E6/E7: Shift+wheel scrolls horizontal channel chX.
+	// Shift+wheel scrolls horizontal channel chX.
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 35, Mods: input.ModShift, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 80*time.Millisecond)
 	if vx, _ := surf.ChannelBank().Value(chX); vx <= 0 {
 		t.Fatalf("Shift+wheel expected chX > 0, got %v", vx)
 	}
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, ScrollPhase: input.ScrollPhaseEnded}, 96*time.Millisecond)
 
-	// E6/E7: Nested scroll chaining: chInnerY is at 0, scrolling up (DY=-25) chains to chOuterY (at 100).
+	// Nested scroll chaining: chInnerY is at 0, scrolling up (DY=-25) chains to chOuterY (at 100).
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: -25, Precise: true, ScrollPhase: input.ScrollPhaseBegan}, 112*time.Millisecond)
 	if vyOuter, _ := surf.ChannelBank().Value(chOuterY); vyOuter >= 100 {
 		t.Fatalf("expected chained scroll to decrease chOuterY from 100, got %v", vyOuter)
 	}
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, ScrollPhase: input.ScrollPhaseEnded}, 128*time.Millisecond)
 
-	// E5: Hover node 2, then commit scene with node 2 removed -> StepFrame emits EventKindHoverRefresh!
+	// Hover node 2, then commit scene with node 2 removed -> StepFrame emits EventKindHoverRefresh.
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50}, 144*time.Millisecond)
 	events = events[:0]
 	testCommitSurface(surf, 1, 2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
@@ -92,7 +92,7 @@ func TestSurfaceFocusBlurHoverRefreshAndScrollRouting(t *testing.T) {
 		t.Fatalf("expected EventKindHoverRefresh for node 3 on layout change, got %+v", events)
 	}
 
-	// E9: PointerLookUp hitting a region with HasHandler=false returns OutcomeIgnored.
+	// PointerLookUp hitting a region with HasHandler=false returns OutcomeIgnored.
 	testCommitSurface(surf, 1, 3, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 		enc.AddHit(hit.Region{NodeID: 4, Gen: 1, Bounds: geom.RectF{W: 400, H: 300}, Flags: hit.FlagHoverable, HasHandler: false})
 	})

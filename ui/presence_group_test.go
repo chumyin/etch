@@ -166,7 +166,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	v := newHeadlessView(sr, 200, 120, 1, func(c *Ctx) {
 		buildCount.Add(1)
 		Row(c).Size(Px(200), Px(120)).Body(func() {
-			GroupWith(c, SpringSpec{Stiffness: 500, Damping: 35, Mass: 1}, func(c *Ctx) {
+			Group(c, func(c *Ctx) {
 				hv := GroupHover(c)
 				if ch, _, ok := vresolveFloatForTest(c, hv); ok {
 					groupCh = ch
@@ -178,7 +178,7 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 						Box(c).Size(Px(40), Px(40)).Bg(RGBA(1, 0, 0, 1)).BindOpacity(Lerp(c, 0.25, 1, hvScope))
 					})
 				})
-			}).Size(Px(80), Px(60))
+			}, SpringSpec{Stiffness: 500, Damping: 35, Mass: 1}).Size(Px(80), Px(60))
 
 			card := Box(c).Size(Px(80), Px(60)).Bg(RGBA(0, 0, 1, 1))
 			hf := card.HoverFloat(SpringSpec{Stiffness: 500, Damping: 35, Mass: 1})

@@ -317,21 +317,17 @@ Etch supports both **window-level** and **container-level** responsive layouts:
 
 ### Window Queries on `*ui.Ctx`
 
-Notice the distinction between **scope-subscribing** metrics and **root-only** environment reads:
+All window and environment getters on `*ui.Ctx` automatically subscribe the active scope (including clean child `ui.Memo` and `ui.For` scopes):
 
-- **Subscribes the active child `ui.Scope` or `ui.Boundary` automatically:**
-  - **`c.Viewport() geom.RectF`** — Current window surface dimensions in DIPs.
-  - **`c.Scale() float32`** — Current display DPI scale factor (e.g., `1.0`, `2.0`).
-- **Root-only (does *not* subscribe clean child `ui.Scope`s):**
-  - **`c.TextScale() float32`** — Effective OS accessibility text scale (`1.0` if `ViewOptions.RespectTextScale` is false).
-  - **`c.HighContrast() bool`** — Whether OS high-contrast mode is active.
-  - **`c.Env() ui.Env`** — Full desktop environment snapshot (`Dark`, `RightToLeft`, `Active`, `ShowsMaterial`, etc.).
-
-> **Scope Invalidation Warning:** Changing `TextScale`, `HighContrast`, or any `c.Env()` field marks **only root scope 1** dirty (`onEnvChanged`). If a clean child `ui.Scope` calls `c.TextScale()`, `c.HighContrast()`, or `c.Env()` directly, that child scope is skipped and stays stale. Read those metrics at the root and pass derived values down via **`ui.Provide`** / **`ui.ProvideState`**, or wrap the subtree in **`ui.Boundary`** (see [Silent Stale-`ui.Scope` Trap](views-scopes-and-state.md#fine-grained-invalidation-scope-boundary-and-scopewhen)).
+- **`c.Viewport() geom.RectF`** — Current window surface dimensions in DIPs.
+- **`c.Scale() float32`** — Current display DPI scale factor (e.g., `1.0`, `2.0`).
+- **`c.TextScale() float32`** — Effective OS accessibility text scale (`1.0` if `ViewOptions.RespectTextScale` is false).
+- **`c.HighContrast() bool`** — Whether OS high-contrast mode is active.
+- **`c.Env() ui.Env`** — Full desktop environment snapshot (`Dark`, `RightToLeft`, `Active`, `ShowsMaterial`, etc.).
 
 ### Container Queries (`ui.Responsive`)
 
-`ui.Responsive(c, func(c *ui.Ctx, w, h float32))` mounts a `Fill()` container that observes its own laid-out dimensions via `OnLayout` (with a `0.5 DIP` hysteresis threshold to avoid subpixel oscillation) and rebuilds its inner `Boundary` whenever the container crosses a breakpoint—ideal for split-pane widgets that adapt to their own pane width rather than the whole window:
+`ui.Responsive(c, func(c *ui.Ctx, w, h float32))` mounts a `Fill()` container that observes its own laid-out dimensions via `OnLayout` (with a `0.5 DIP` hysteresis threshold to avoid subpixel oscillation) and rebuilds its inner `ui.Scope` whenever the container crosses a breakpoint—ideal for split-pane widgets that adapt to their own pane width rather than the whole window:
 
 ```go
 ui.Responsive(c, func(c *ui.Ctx, w, h float32) {
@@ -391,11 +387,11 @@ ui.Viewport(c, scroll, src, ui.ViewportOpts{
 2. **Zero-rebuild scrolling within overscan:** While scrolling stays inside the realized overscan buffer, scrolling executes purely on L1 GPU transforms (`0` L2 rebuilds, `0` allocations).
 3. **Scoped prefetch:** When scroll crosses the prefetch trigger margin (`25%` of effective overscan), L1 sends a `ViewportNeed` signal that marks **only the `Viewport`'s inner scope** dirty to shift the realized window.
 
-### `ui.Viewport` vs. `ui.For` / `ui.ForUniform`
+### `ui.Viewport` vs. `ui.For`
 
 Choose carefully—`ui.Viewport` and `ui.For` have distinct performance and identity contracts:
 
-| Dimension | `ui.Viewport` (`ViewportSource` / `UniformViewportSource`) | `ui.For` / `ui.ForUniform` |
+| Dimension | `ui.Viewport` (`ViewportSource` / `UniformViewportSource`) | `ui.For` (incl. `ui.ForOpts{UniformExtent: h}`) |
 | :--- | :--- | :--- |
 | **Scroll direction** | **Vertical-only** (`ScrollVertical`), forces `Size(ui.Fill, ui.Fill)`. | Vertical or horizontal inside any bounded `.Scroll()` `Col`/`Row`. |
 | **Item identity & updates** | Keyed by **integer index** with `dirty = false`. Mutating data at an already-visible index will **not** rebuild that row unless `ViewportOpts.KeyPrefix` changes or the row reads `ui.State`. | Keyed by **stable domain key** (`keyFn`); preserves focus, `UseState`, and animations across inserts/reorders. |

@@ -1,4 +1,4 @@
-// Etch 1.0 (Lavender) Unified HLSL SM 5.1 Shader — ABI matched to gfx/scene/abi.go.
+// Etch Unified HLSL SM 5.1 Shader — ABI matched to internal/gfx/scene/abi.go.
 
 static const uint KIND_RECT      = 0u;
 static const uint KIND_GRADIENT  = 1u;
@@ -1087,7 +1087,7 @@ OpaqueVSOut vs_earlyz(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     } else {
         w = xform_fwd(xf, bb.xy + c * bb.zw);
     }
-    // ADR-007: 0.25-step forward bias: z_A = 1 - (seq + 1.25) / (N + 2)
+    // Early-Z 0.25-step forward bias: z_A = 1 - (seq + 1.25) / (N + 2)
     float zA = (1.0 - (float(itemIdx) + 1.25) / float(uni.itemCount + 2u)) * w.z;
     float4 baseColF = ((flags & FLAG_PARAM_COLOR) != 0u && paramID != 0u) ? g_params[paramID].color : it.color0;
     o.pos = float4(dip_to_ndc_xy(w.xy, w.z, uni), zA, w.z);
