@@ -35,7 +35,7 @@ func renderHelp(w io.Writer, cmd *cobra.Command, fullHelp bool) {
 	st := stylerFor(w, cmd)
 
 	if fullHelp {
-		title := st.BoldCyan(cmd.CommandPath())
+		title := st.BoldCyan(displayCommandPath(cmd))
 		if !cmd.HasParent() && cmd.Version != "" {
 			title += " " + st.Dim("v"+cmd.Version)
 		}
@@ -53,10 +53,10 @@ func renderHelp(w io.Writer, cmd *cobra.Command, fullHelp bool) {
 	// USAGE
 	fmt.Fprintln(w, st.BoldYellow("USAGE"))
 	if cmd.Runnable() && !cmd.HasAvailableSubCommands() {
-		fmt.Fprintf(w, "  %s\n", st.Bold(cmd.UseLine()))
+		fmt.Fprintf(w, "  %s\n", st.Bold(displayUseLine(cmd)))
 	}
 	if cmd.HasAvailableSubCommands() {
-		line := cmd.CommandPath() + " <command>"
+		line := displayCommandPath(cmd) + " <command>"
 		if cmd.HasAvailableFlags() {
 			line += " [flags]"
 		}
@@ -67,6 +67,7 @@ func renderHelp(w io.Writer, cmd *cobra.Command, fullHelp bool) {
 	}
 
 	// EXAMPLES
+	prefix := cliDisplayPrefix()
 	if fullHelp && strings.TrimSpace(cmd.Example) != "" {
 		fmt.Fprintf(w, "\n%s\n", st.BoldYellow("EXAMPLES"))
 		for _, line := range strings.Split(strings.TrimRight(cmd.Example, "\n"), "\n") {
@@ -75,7 +76,8 @@ func renderHelp(w io.Writer, cmd *cobra.Command, fullHelp bool) {
 			case trimmed == "":
 				fmt.Fprintln(w)
 			case strings.HasPrefix(trimmed, "$ "):
-				fmt.Fprintf(w, "  %s %s\n", st.Dim("$"), st.Cyan(strings.TrimPrefix(trimmed, "$ ")))
+				cmdLine := rewriteExampleCommand(strings.TrimPrefix(trimmed, "$ "), prefix)
+				fmt.Fprintf(w, "  %s %s\n", st.Dim("$"), st.Cyan(cmdLine))
 			case strings.HasPrefix(trimmed, "#"):
 				fmt.Fprintf(w, "  %s\n", st.Dim(trimmed))
 			default:
@@ -126,7 +128,7 @@ func renderHelp(w io.Writer, cmd *cobra.Command, fullHelp bool) {
 	}
 
 	if fullHelp && cmd.HasAvailableSubCommands() {
-		fmt.Fprintf(w, "\n%s\n", st.Dim(fmt.Sprintf("Run '%s <command> --help' for more information about a command.", cmd.CommandPath())))
+		fmt.Fprintf(w, "\n%s\n", st.Dim(fmt.Sprintf("Run '%s <command> --help' for more information about a command.", displayCommandPath(cmd))))
 	}
 }
 
@@ -223,7 +225,7 @@ func renderCLIError(w io.Writer, root, target *cobra.Command, err error, noColor
 		}
 		fmt.Fprintf(w, "%s %s\n", st.BoldRed("error:"), ee.msg)
 		if target != nil {
-			fmt.Fprintf(w, "%s\n", st.Dim(fmt.Sprintf("hint: Run '%s --help' for usage.", target.CommandPath())))
+			fmt.Fprintf(w, "%s\n", st.Dim(fmt.Sprintf("hint: Run '%s --help' for usage.", displayCommandPath(target))))
 		}
 		return
 	}
@@ -250,5 +252,5 @@ func renderCLIError(w io.Writer, root, target *cobra.Command, err error, noColor
 			}
 		}
 	}
-	fmt.Fprintf(w, "%s\n", st.Dim(fmt.Sprintf("hint: Run '%s --help' for usage.", cmd.CommandPath())))
+	fmt.Fprintf(w, "%s\n", st.Dim(fmt.Sprintf("hint: Run '%s --help' for usage.", displayCommandPath(cmd))))
 }

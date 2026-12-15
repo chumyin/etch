@@ -26,20 +26,25 @@ func newCompletionCmd(root *cobra.Command) *cobra.Command {
 		Args:                  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		Long:                  "Generates shell autocompletion scripts powered by Etch's live __complete server (completing subcommands, flags, ctl protocol verbs, platforms, icons, and project locales from etch.json).",
 		Example: strings.TrimSpace(`
+  # With go tool etch (define a project-aware shell helper once):
+  $ etch() { go tool etch "$@"; }
+
   # Zsh (current session):
-  $ source <(etch completion zsh)
+  $ source <(go tool etch completion zsh)
 
   # Zsh (persistent):
-  $ etch completion zsh > "${fpath[1]}/_etch"
+  $ go tool etch completion zsh > "${fpath[1]}/_etch"
 
   # Bash:
-  $ source <(etch completion bash)
+  $ source <(go tool etch completion bash)
 
   # Fish:
-  $ etch completion fish | source
+  $ function etch; go tool etch $argv; end
+  $ go tool etch completion fish | source
 
   # PowerShell:
-  $ etch completion powershell | Out-String | Invoke-Expression
+  $ function etch { go tool etch @args }
+  $ go tool etch completion powershell | Out-String | Invoke-Expression
 `),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()

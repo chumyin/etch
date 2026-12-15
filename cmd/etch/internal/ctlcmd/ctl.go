@@ -237,7 +237,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if addr == "" {
-		fmt.Fprintln(stderr, "etch ctl: no active dev/probe session found (set --addr, ETCH_DEV_CTL, or start 'etch dev')")
+		fmt.Fprintln(stderr, "etch ctl: no active dev/probe session found (set --addr, ETCH_DEV_CTL, or start 'go tool etch dev')")
 		return 1
 	}
 

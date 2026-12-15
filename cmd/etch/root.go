@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/ekesti/etch/internal/version"
 )
 
 type exitError struct {
@@ -24,7 +22,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:                        "etch",
 		Short:                      "Pure-Go desktop UI, Metal/GPU runtime, and release toolchain",
-		Version:                    version.Version,
+		Version:                    resolvedVersion(),
 		SilenceErrors:              true,
 		SilenceUsage:               true,
 		SuggestionsMinimumDistance: 2,

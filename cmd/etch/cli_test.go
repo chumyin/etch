@@ -310,3 +310,62 @@ func TestForwardChangedFlagsSlice(t *testing.T) {
 		t.Fatalf("forwardChangedFlags = %#v, want %#v", got, want)
 	}
 }
+
+func TestGoToolInvocationFormatting(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("ETCH_CLI_INVOCATION", "")
+
+	for _, tc := range []struct {
+		arg0 string
+		want bool
+	}{
+		{"/var/folders/27/abc/T/go-build123456/b001/exe/etch", true},
+		{"/Users/dev/Library/Caches/go-build/63/63685b-d/etch", true},
+		{"/home/dev/.cache/go-build/ab/deadbeef-d/etch", true},
+		{`C:\Users\dev\AppData\Local\go-build\ab\deadbeef-d\etch.exe`, true},
+		{"/usr/local/bin/etch", false},
+		{"/Users/dev/go/bin/etch", false},
+		{"etch", false},
+	} {
+		if got := invokedViaGoTool(tc.arg0); got != tc.want {
+			t.Errorf("invokedViaGoTool(%q) = %v, want %v", tc.arg0, got, tc.want)
+		}
+	}
+
+	t.Setenv("ETCH_CLI_INVOCATION", "go tool etch")
+	var out, errBuf bytes.Buffer
+	if code := executeCLI([]string{"--help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("go tool etch --help exited %d: %s", code, errBuf.String())
+	}
+	help := out.String()
+	for _, want := range []string{
+		"go tool etch <command> [flags]",
+		"$ go tool etch dev",
+		"$ go tool etch build --bundle",
+		"Run 'go tool etch <command> --help'",
+	} {
+		if !strings.Contains(help, want) {
+			t.Fatalf("go tool help missing %q:\n%s", want, help)
+		}
+	}
+
+	// Subcommand usage & error hints also render `go tool etch`.
+	out.Reset()
+	errBuf.Reset()
+	if code := executeCLI([]string{"notarize", "--help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("notarize --help exited %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "go tool etch notarize [flags]") ||
+		!strings.Contains(out.String(), "ETCH_APPLE_API_KEY=... ETCH_APPLE_API_KEY_ID=... go tool etch notarize") {
+		t.Fatalf("notarize help did not rewrite invocation prefix:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := executeCLI([]string{"bild"}, &out, &errBuf); code != 2 {
+		t.Fatalf("typo exited %d, want 2", code)
+	}
+	if !strings.Contains(errBuf.String(), "Run 'go tool etch --help'") {
+		t.Fatalf("typo error hint missing go tool etch prefix:\n%s", errBuf.String())
+	}
+}
