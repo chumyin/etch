@@ -1,0 +1,60 @@
+preset = "docs"
+title = "Guides"
+toc = { depth = 3 }
+edit_link = true
+pagination = true
+breadcrumbs = true
+search = true
+
+[order]
+"." = [
+  "getting-started",
+  "core",
+  "motion-and-kit",
+  "graphics-and-shaders",
+  "platform-and-system",
+  "tooling-and-testing",
+]
+"getting-started" = [
+  "installation",
+  "quickstart",
+  "tutorial-notes-app",
+  "troubleshooting",
+  "architecture",
+]
+"core" = [
+  "app-and-windows",
+  "views-scopes-and-state",
+  "layout",
+  "styling-and-chrome",
+  "text-and-rich-text",
+  "input-focus-and-dnd",
+  "flyouts-and-portals",
+]
+"motion-and-kit" = [
+  "motion",
+  "presence-and-flip",
+  "scroll-and-pan",
+  "kit-overview",
+  "kit-controls-and-edit",
+  "kit-collections-and-nav",
+  "kit-overlays-and-focus",
+]
+"graphics-and-shaders" = [
+  "canvas-images-and-svg",
+  "shaders-wgsl-aot",
+  "external-textures-gpu-io",
+  "backends-and-performance",
+]
+"platform-and-system" = [
+  "menus-dialogs-and-clipboard",
+  "shell-and-desktop",
+  "i18n-and-localization",
+  "native-platform",
+]
+"tooling-and-testing" = [
+  "cli-reference",
+  "live-mode-and-devtools",
+  "ctl-automation-and-probing",
+  "testing-with-uitest",
+]

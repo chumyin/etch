@@ -1,0 +1,37 @@
+prophecy = 1
+
+[site]
+id = "etch-docs"
+title = "Etch"
+description = "Native cross-platform desktop UI framework for pure Go (CGO_ENABLED=0) on Metal, Direct3D 12, Vulkan 1.3, and Software."
+preset = "docs"
+
+[i18n]
+default = "en"
+locales = ["en"]
+
+[[nav]]
+to = "guides"
+
+[[nav]]
+to = "reference"
+
+[[nav]]
+to = "agent-guide"
+label = "Agent Guide"
+
+[repo]
+url = "https://github.com/ekesti/etch"
+branch = "main"
+dir = "docs"
+
+[theme]
+scheme = "auto"
+
+[[versions]]
+label = "v1.0"
+current = true
+
+[build]
+adapter = "static"
+out = "build"

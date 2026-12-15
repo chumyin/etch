@@ -1,0 +1,16 @@
+preset = "docs"
+title = "API Reference"
+toc = { depth = 3 }
+edit_link = true
+pagination = true
+breadcrumbs = true
+search = true
+
+[order]
+"." = [
+  "packages",
+  "etch-and-ui-api",
+  "motion-and-testing-api",
+  "kit-api",
+  "gfx-sys-native-api",
+]
