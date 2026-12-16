@@ -1,10 +1,8 @@
-# Etch
+### Etch
 
 Native cross-platform desktop UI framework for pure Go (**`CGO_ENABLED=0`** across macOS, Windows, and Linux Wayland). Etch renders directly on **Metal**, **Direct3D 12**, **Vulkan 1.3**, and a deterministic **Software** backend — with native OS windows, menus, dialogs, text shaping, 120+ Hz GPU animations, pure-Go Ahead-of-Time (AOT) WGSL custom shaders, and headless `go test` support, without Electron, embedded webviews, or a C compiler.
 
----
-
-## Quick Start
+#### Quick Start
 
 Requires Go 1.27.3+ (`CGO_ENABLED=0`). On Linux, desktop windows require a Wayland session (`WAYLAND_DISPLAY`); pure X11 / `Xvfb` is unsupported (use `ui/uitest` for headless Linux CI).
 
@@ -56,9 +54,7 @@ go tool etch dev          # zero-downtime Build-Before-Swap with window geometry
 go tool etch dev --live   # persistent OS window, zero-flicker reload, and DevTools (F12)
 ```
 
----
-
-## Documentation
+#### Documentation
 
 Start at the **[Etch 1.0 Documentation Hub](docs/content/en/index.md)** for role-based reading paths, a feature-to-docs quick finder, and the full page directory — or jump straight into a section:
 
@@ -74,9 +70,7 @@ Start at the **[Etch 1.0 Documentation Hub](docs/content/en/index.md)** for role
 | **[Tooling, DevTools & Testing](docs/content/en/guides/tooling-and-testing/index.md)** | [`etch` CLI Reference](docs/content/en/guides/tooling-and-testing/cli-reference.md), [Live Mode & DevTools Workbench](docs/content/en/guides/tooling-and-testing/live-mode-and-devtools.md), [`go tool etch ctl` Probing & Automation](docs/content/en/guides/tooling-and-testing/ctl-automation-and-probing.md), and [Headless `ui/uitest`](docs/content/en/guides/tooling-and-testing/testing-with-uitest.md) |
 | **[API Reference](docs/content/en/reference/index.md)** | [Conventions](docs/content/en/reference/index.md#api-conventions), [Package Map & Import DAG](docs/content/en/reference/packages.md), [`etch` & `ui`](docs/content/en/reference/etch-and-ui-api.md), [`motion` & `ui/uitest`](docs/content/en/reference/motion-and-testing-api.md), [`kit/*`](docs/content/en/reference/kit-api.md), and [`gfx/*` / `sys/*` / `native/*` / `i18n`](docs/content/en/reference/gfx-sys-native-api.md) |
 
----
-
-## Developer Toolchain (`etch` CLI)
+#### Developer Toolchain (`etch` CLI)
 
 - **Build-Before-Swap & Live Reload (`go tool etch dev` / `go tool etch dev --live`):** Go edits compile cleanly in the background while your current window stays responsive; compile errors leave the running app alive. Under `--live`, Process A preserves the OS window, GPU swapchain, and `StateVault` across reloads, hot-patches scalar literals (Tier 0) and `--watch-tokens` JSON files with zero recompilation, and opens the built-in DevTools Workbench (`F12`).
 - **AOT WGSL Shaders (`go tool etch shaders`):** Compile `*.etch.wgsl` fragment shaders ahead of time into typed Go bindings (`gpu.ShaderAsset`) targeting SPIR-V 1.6, MSL 3.0/`.metallib`, and HLSL SM 5.1 with zero runtime compiler bloat.
@@ -84,9 +78,7 @@ Start at the **[Etch 1.0 Documentation Hub](docs/content/en/index.md)** for role
 - **Headless Testing (`ui/uitest`):** Drive real retained `ui.View` trees deterministically in `go test` with virtual clocks, accessibility queries, `MockFlyoutHost`, layout parity audits, and golden-image assertions — no OS window or display server required.
 - **Release Packaging (`go tool etch build`, `icon`, `sign`, `notarize`, `package`):** Cross-compile stripped binaries, macOS `.app` bundles (`go tool etch build --bundle --name MyApp ./cmd/myapp`), icons, code signing, notarization, and distribution archives (`.dmg`, `.deb`, `.tar.gz`, `.zip`).
 
----
-
-## Architecture
+#### Architecture
 
 Etch co-designs four strictly layered tiers alongside a zero-CGO platform substrate (see [Architecture Overview](docs/content/en/guides/getting-started/architecture.md) and [Package Map & Import DAG](docs/content/en/reference/packages.md)):
 
@@ -95,9 +87,7 @@ Etch co-designs four strictly layered tiers alongside a zero-CGO platform substr
 - **L1 Motion & Compositor Runtime (`motion`, internal `ChannelBank` & `Surface`):** Public springs, tweens, transitions, and scroll physics backed by a pointer-free `ChannelBank` driving display-rate motion, zero-idle-cost transient hover leases (`Handle.Interactive`), and 2D position/size/clip FLIP (`Handle.LayoutTransition`) in place without rebuilding UI trees.
 - **L2 Retained UI & L3 Headless Kit (`ui`, `kit/*`):** Synchronous retained-arena UI tree with fine-grained `Scope`/`Memo` invalidation, Flex/Wrap/Grid/Custom layout, reactive `State[T]`/`Float` bindings, and 7 accessible headless primitives (`kit/control`, `kit/edit`, `kit/focus`, `kit/nav`, `kit/overlay`, `kit/pane`, `kit/collection`).
 
----
-
-## Contributing to Etch
+#### Contributing to Etch
 
 Contributors working directly inside the Etch repository can use the reproducible Nix shell (`go_1_27`, `CGO_ENABLED=0`, formatter, linters, and Vulkan validation layers) defined in [`flake.nix`](flake.nix):
 
@@ -106,9 +96,7 @@ direnv allow
 CGO_ENABLED=0 go test ./...
 ```
 
----
-
-## License
+### License
 
 Copyright © 2026 Yu (Ekesti Labs)
 
