@@ -8,12 +8,19 @@ import (
 )
 
 func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
+	return v.dispatchInputPathUntil(target, 0, ev, isClick, false)
+}
+
+func (v *View) dispatchInputPathUntil(target, stopBefore NodeID, ev input.SurfaceEvent, isClick, skipCapture bool) (handled, prevented bool) {
 	if target == 0 {
 		return false, false
 	}
 	var pathBuf [32]NodeID
 	path := pathBuf[:0]
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+		if stopBefore != 0 && v.isDescendantOrEqual(stopBefore, cur) {
+			break
+		}
 		path = append(path, cur)
 	}
 	if len(path) == 0 {
@@ -33,13 +40,15 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick b
 		}
 	}
 	defer func() { v.dispatchScope = 0 }()
-	ie.Phase = PhaseCapture
-	for i := len(path) - 1; i >= 0; i-- {
-		if in := v.nodeInteractIf(path[i]); in != nil && in.hasInput && in.input.OnCapture != nil {
-			setCur(path[i])
-			in.input.OnCapture(ie)
-			if ie.stopProp {
-				return ie.handled, ie.prevent
+	if !skipCapture {
+		ie.Phase = PhaseCapture
+		for i := len(path) - 1; i >= 0; i-- {
+			if in := v.nodeInteractIf(path[i]); in != nil && in.hasInput && in.input.OnCapture != nil {
+				setCur(path[i])
+				in.input.OnCapture(ie)
+				if ie.stopProp {
+					return ie.handled, ie.prevent
+				}
 			}
 		}
 	}
@@ -385,39 +394,10 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 }
 
 func (v *View) dispatchPointerCancelChain(downTarget, upTarget NodeID, ev input.SurfaceEvent) {
-	if downTarget == 0 || !v.nodeAlive(downTarget) {
-		return
-	}
-	var pathBuf [32]NodeID
-	path := pathBuf[:0]
-	for cur := downTarget; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
-		if upTarget != 0 && v.isDescendantOrEqual(upTarget, cur) {
-			break
-		}
-		path = append(path, cur)
-		if v.isModalPortalNode(cur) {
-			break
-		}
-	}
-	if len(path) == 0 {
-		return
-	}
-	cancelEv := ev
-	cancelEv.Kind = input.PointerCancel
-	cancelEv.Canceled = true
-	ie, slot := v.borrowInputEvent()
-	defer v.releaseInputEvent(slot)
-	v.fillInputEventBase(ie, cancelEv, downTarget)
-	for i := range path {
-		ie.Phase = PhaseBubble
-		if i == 0 {
-			ie.Phase = PhaseTarget
-		}
-		ie.currentID, ie.Current = path[i], nodeKeySafe(v, path[i])
-		ie.LocalX, ie.LocalY = v.nodeLocalCoords(path[i], ie.WindowX, ie.WindowY)
-		if v.invokeBubbleHandler(path[i], input.PointerCancel, false, ie) && ie.stopProp {
-			break
-		}
+	if downTarget != 0 && v.nodeAlive(downTarget) {
+		cancelEv := ev
+		cancelEv.Kind, cancelEv.Canceled = input.PointerCancel, true
+		v.dispatchInputPathUntil(downTarget, upTarget, cancelEv, false, true)
 	}
 }
 

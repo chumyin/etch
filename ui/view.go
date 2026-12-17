@@ -104,7 +104,7 @@ type View struct {
 	deferWinTop, deferWinBot, deferWinLeft, deferWinRight                                                                float32
 	baseTime                                                                                                             time.Time
 	hostClockOffset                                                                                                                time.Duration
-	frameSeq, snapGen, onLayoutGen, dragSeq, timerGen, taskNextID, lastSentCurveVer, lastAtlasRepackEpoch                uint64
+	frameSeq, snapGen, onLayoutGen, dragSeq, timerGen, wakeResetSeq, taskNextID, lastSentCurveVer, lastAtlasRepackEpoch  uint64
 	childScopeCounter                                                                                                    uint64
 	layoutGen, portalSeq, svgEmitCount                                                                                   uint32
 	focusedNode, imeNode, osDropTarget, deferScrollNode                                                                  NodeID

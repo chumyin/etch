@@ -317,34 +317,14 @@ func (v *View) syncScopeWakeTimer(scID scopeID) {
 		ss.wakeSlot = &scheduledTimerSlot{heapIdx: -1}
 	}
 	slot := ss.wakeSlot
-	v.timersMu.Lock()
-	now := v.currentTimerNowLocked()
-	wantDeadline := now + ss.wakeDelay
-	slot.view = v
-	slot.disposed = false
-	slot.oneShot = true
-	slot.fired = false
-	slot.delay = ss.wakeDelay
-	slot.interval = 0
-	slot.deadline = wantDeadline
 	if slot.fn == nil {
 		slot.fn = func() {
-			if v.detached.Load() {
-				return
+			if !v.detached.Load() {
+				v.markScopeDirtyFlag(scID)
+				v.markBuildDirty()
 			}
-			v.markScopeDirtyFlag(scID)
-			v.markBuildDirty()
 		}
 	}
-	if slot.inHeap {
-		v.siftUpTimerLocked(slot.heapIdx)
-		v.siftDownTimerLocked(slot.heapIdx)
-	} else {
-		slot.heapIdx = len(v.timerHeap)
-		slot.inHeap = true
-		v.timerHeap = append(v.timerHeap, slot)
-		v.siftUpTimerLocked(slot.heapIdx)
-	}
-	v.armTimerSchedulerLocked()
-	v.timersMu.Unlock()
+	v.wakeResetSeq++
+	slot.sync(true, v, v.wakeResetSeq, ss.wakeDelay, 0, true, slot.fn)
 }

@@ -31,6 +31,66 @@ func remapSegClip(clip int32, seg *storeSeg, globalBaseClip int32) int32 {
 	return clip
 }
 
+func applySegTransforms(seg *storeSeg, work *scene.GPUScene, meta *SceneMeta, effBaseXF uint16, appendNew, keepNodes bool) {
+	n := len(seg.Transforms)
+	if n == 0 || (appendNew && len(work.Transforms)+n > math.MaxUint16+1) || (!appendNew && (int(seg.xfOff)+n > len(work.Transforms) || int(seg.xfOff)+n > len(meta.TransformNodes))) {
+		return
+	}
+	for k := range n {
+		gIdx := int(seg.xfOff) + k
+		var nd TransformNode
+		if keepNodes {
+			nd = meta.TransformNodes[gIdx]
+		} else {
+			if k < len(seg.TransformNodes) {
+				nd = seg.TransformNodes[k]
+			} else {
+				nd = TransformNodeFromGPU(seg.Transforms[k], false)
+			}
+			nd.Parent = remapSegXF(nd.Parent, seg, effBaseXF)
+		}
+		parGPU := scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
+		if int(nd.Parent) < len(work.Transforms) {
+			parGPU = work.Transforms[nd.Parent]
+		}
+		xf := ComposeTransformGPU(parGPU, nd, work.Scale, nd.SnapPixels)
+		if appendNew {
+			work.Transforms = append(work.Transforms, xf)
+			meta.TransformNodes = append(meta.TransformNodes, nd)
+		} else if work.Transforms[gIdx] != xf || meta.TransformNodes[gIdx] != nd {
+			work.Transforms[gIdx], meta.TransformNodes[gIdx] = xf, nd
+			work.MarkPoolDirty(scene.DirtyTrackTransforms, uint32(gIdx), 1)
+		}
+	}
+}
+
+func applySegClips(seg *storeSeg, work *scene.GPUScene, effBaseXF uint16, appendNew bool) bool {
+	n := len(seg.Clips)
+	if n == 0 || (!appendNew && int(seg.clipOff)+n > len(work.Clips)) {
+		return false
+	}
+	dirty := false
+	for k := range n {
+		cl := seg.Clips[k]
+		cl.ParentIdx = remapSegClip(cl.ParentIdx, seg, seg.globalBaseClip)
+		cl.XFIdx = uint32(remapSegXF(uint16(cl.XFIdx), seg, effBaseXF))
+		if cl.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+			if cl.XFIdx != 0 || cl.ParentIdx != scene.ClipNone {
+				cl.Flags &^= uint32(scene.ClipFlagAxisRect)
+			} else if appendNew {
+				work.SceneFlags |= scene.SceneFlagHasAxisRectClips
+			}
+		}
+		if appendNew {
+			work.Clips = append(work.Clips, cl)
+		} else if gIdx := int(seg.clipOff) + k; work.Clips[gIdx] != cl {
+			work.Clips[gIdx], dirty = cl, true
+			work.MarkPoolDirty(scene.DirtyTrackClips, uint32(gIdx), 1)
+		}
+	}
+	return dirty
+}
+
 // targetSlotDomain classifies which materialized pool a ChannelBind's ItemSlot
 // and TargetSlot address so rebaseSegBind rebases strictly by slot domain.
 type targetSlotDomain uint8
@@ -286,41 +346,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 		effBaseXF := seg.globalBaseXF
 		seg.xfOff = uint16(len(work.Transforms))
-		if len(seg.Transforms) > 0 && len(work.Transforms)+len(seg.Transforms) <= math.MaxUint16+1 {
-			for k := range seg.Transforms {
-				var nd TransformNode
-				if k < len(seg.TransformNodes) {
-					nd = seg.TransformNodes[k]
-				} else {
-					nd = TransformNodeFromGPU(seg.Transforms[k], false)
-				}
-				nd.Parent = remapSegXF(nd.Parent, seg, effBaseXF)
-				var parGPU scene.TransformGPU
-				if int(nd.Parent) < len(work.Transforms) {
-					parGPU = work.Transforms[nd.Parent]
-				} else {
-					parGPU = scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
-				}
-				work.Transforms = append(work.Transforms, ComposeTransformGPU(parGPU, nd, work.Scale, nd.SnapPixels))
-				meta.TransformNodes = append(meta.TransformNodes, nd)
-			}
-		}
+		applySegTransforms(seg, work, meta, effBaseXF, true, false)
 		seg.clipOff = int32(len(work.Clips))
-		if len(seg.Clips) > 0 {
-			for k := range seg.Clips {
-				cl := seg.Clips[k]
-				cl.ParentIdx = remapSegClip(cl.ParentIdx, seg, seg.globalBaseClip)
-				cl.XFIdx = uint32(remapSegXF(uint16(cl.XFIdx), seg, effBaseXF))
-				if cl.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
-					if cl.XFIdx != 0 || cl.ParentIdx != scene.ClipNone {
-						cl.Flags &^= uint32(scene.ClipFlagAxisRect)
-					} else {
-						work.SceneFlags |= scene.SceneFlagHasAxisRectClips
-					}
-				}
-				work.Clips = append(work.Clips, cl)
-			}
-		}
+		applySegClips(seg, work, effBaseXF, true)
 
 		pSlack := segPoolSlack(len(seg.Params), seg.needsHeadroom, 2)
 		seg.paramCap = uint32(pSlack)

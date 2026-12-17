@@ -237,75 +237,87 @@ func (v *View) emitBoxSurface(id NodeID, hdr *nodeHeader, vis *visualFacet, rect
 	}
 
 	if hasBorder && rect.W > 0 && rect.H > 0 {
-		emitStrokeShape := func(sr geom.RectF, sRad [4]float32, w float32) rt.ItemHandle {
-			if w <= 0 {
-				return rt.ItemHandle{}
-			}
-			if border.Brush.Active() {
-				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: sr})
-				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: sr})
-				mItem := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
-				v.enc.PopLayer()
-				v.emitBrushRectOpacity(sr, sRad, border.Brush, 1, cornerFlags)
-				v.enc.PopLayer()
-				return mItem
-			}
-			it := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
-			if devOn && it.Gen != 0 {
-				v.enc.TagDevItem(it.Slot, uint64(id))
-			}
-			return it
-		}
-
-		if uniform {
-			sr, sRad := borderExpandedRectAndRadii(rect, vis.Radii, uniformW, border.Position)
-			borderItem = emitStrokeShape(sr, sRad, uniformW)
-		} else {
-			// Per-side widths [Top, Right, Bottom, Left].
-			for sideIdx, w := range sides {
-				if w <= 0 {
-					continue
-				}
-				sr, sRad := borderExpandedRectAndRadii(rect, vis.Radii, w, border.Position)
-				if !border.Brush.Active() && vis.Radii == ([4]float32{}) && cornerFlags == 0 && borderFlags == 0 && !needHoverBorder {
-					var strip geom.RectF
-					switch sideIdx {
-					case 0: // Top
-						strip = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: min(float64(w), sr.H)}
-					case 1: // Right
-						strip = geom.RectF{X: sr.X + sr.W - min(float64(w), sr.W), Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
-					case 2: // Bottom
-						strip = geom.RectF{X: sr.X, Y: sr.Y + sr.H - min(float64(w), sr.H), W: sr.W, H: min(float64(w), sr.H)}
-					case 3: // Left
-						strip = geom.RectF{X: sr.X, Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
-					}
-					it := v.enc.FillRectBorderFlags(strip, [4]float32{}, borderCol, 0, [4]float32{}, 0, scene.KindRect, 0, scene.BucketUnified)
-					if borderItem.Gen == 0 {
-						borderItem = it
-					}
-				} else {
-					var clipR geom.RectF
-					switch sideIdx {
-					case 0:
-						clipR = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: float64(w)}
-					case 1:
-						clipR = geom.RectF{X: sr.X + sr.W - float64(w), Y: sr.Y, W: float64(w), H: sr.H}
-					case 2:
-						clipR = geom.RectF{X: sr.X, Y: sr.Y + sr.H - float64(w), W: sr.W, H: float64(w)}
-					case 3:
-						clipR = geom.RectF{X: sr.X, Y: sr.Y, W: float64(w), H: sr.H}
-					}
-					v.enc.PushClipRect([4]float32{float32(clipR.X), float32(clipR.Y), float32(clipR.W), float32(clipR.H)}, [4]float32{}, 0)
-					it := emitStrokeShape(sr, sRad, w)
-					v.enc.PopClip()
-					if borderItem.Gen == 0 {
-						borderItem = it
-					}
-				}
-			}
-		}
+		borderItem = v.emitBorderStroke(id, rect, vis.Radii, border, borderCol, cornerFlags, borderFlags, sides, uniform, !needHoverBorder, devOn)
 	}
 	return bgItem, borderItem
+}
+
+func (v *View) emitBorderStroke(
+	id NodeID,
+	rect geom.RectF,
+	radii [4]float32,
+	border Border,
+	borderCol [4]float32,
+	cornerFlags, borderFlags scene.ItemFlags,
+	sides [4]float32,
+	uniform, allowStripFastPath, devOn bool,
+) rt.ItemHandle {
+	emitStrokeShape := func(sr geom.RectF, sRad [4]float32, w float32) rt.ItemHandle {
+		if w <= 0 {
+			return rt.ItemHandle{}
+		}
+		if border.Brush.Active() {
+			v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: sr})
+			v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: sr})
+			mItem := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+			v.enc.PopLayer()
+			v.emitBrushRectOpacity(sr, sRad, border.Brush, 1, cornerFlags)
+			v.enc.PopLayer()
+			return mItem
+		}
+		it := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+		if devOn && it.Gen != 0 {
+			v.enc.TagDevItem(it.Slot, uint64(id))
+		}
+		return it
+	}
+	if uniform {
+		sr, sRad := borderExpandedRectAndRadii(rect, radii, sides[0], border.Position)
+		return emitStrokeShape(sr, sRad, sides[0])
+	}
+	var borderItem rt.ItemHandle
+	for sideIdx, w := range sides {
+		if w <= 0 {
+			continue
+		}
+		sr, sRad := borderExpandedRectAndRadii(rect, radii, w, border.Position)
+		if allowStripFastPath && !border.Brush.Active() && radii == ([4]float32{}) && cornerFlags == 0 && borderFlags == 0 {
+			var strip geom.RectF
+			switch sideIdx {
+			case 0:
+				strip = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: min(float64(w), sr.H)}
+			case 1:
+				strip = geom.RectF{X: sr.X + sr.W - min(float64(w), sr.W), Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
+			case 2:
+				strip = geom.RectF{X: sr.X, Y: sr.Y + sr.H - min(float64(w), sr.H), W: sr.W, H: min(float64(w), sr.H)}
+			case 3:
+				strip = geom.RectF{X: sr.X, Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
+			}
+			it := v.enc.FillRectBorderFlags(strip, [4]float32{}, borderCol, 0, [4]float32{}, 0, scene.KindRect, 0, scene.BucketUnified)
+			if borderItem.Gen == 0 {
+				borderItem = it
+			}
+			continue
+		}
+		var clipR geom.RectF
+		switch sideIdx {
+		case 0:
+			clipR = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: float64(w)}
+		case 1:
+			clipR = geom.RectF{X: sr.X + sr.W - float64(w), Y: sr.Y, W: float64(w), H: sr.H}
+		case 2:
+			clipR = geom.RectF{X: sr.X, Y: sr.Y + sr.H - float64(w), W: sr.W, H: float64(w)}
+		case 3:
+			clipR = geom.RectF{X: sr.X, Y: sr.Y, W: float64(w), H: sr.H}
+		}
+		v.enc.PushClipRect([4]float32{float32(clipR.X), float32(clipR.Y), float32(clipR.W), float32(clipR.H)}, [4]float32{}, 0)
+		it := emitStrokeShape(sr, sRad, w)
+		v.enc.PopClip()
+		if borderItem.Gen == 0 {
+			borderItem = it
+		}
+	}
+	return borderItem
 }
 
 func (v *View) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, hoverBorder *Border, devOn bool) rt.ItemHandle {
@@ -328,7 +340,6 @@ func (v *View) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet
 	if (!hasBaseBorder && !needHoverBorder) || border.Position != BorderOverlay {
 		return rt.ItemHandle{}
 	}
-	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
 	sides := borderSidesOrUniform(border)
 	uniform := sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
 	var borderFlags scene.ItemFlags
@@ -340,52 +351,7 @@ func (v *View) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet
 		a := clamp01(tr.chBorderOp.val)
 		borderCol = [4]float32{borderCol[0] * a, borderCol[1] * a, borderCol[2] * a, borderCol[3] * a}
 	}
-	emitStrokeShape := func(sr geom.RectF, sRad [4]float32, w float32) rt.ItemHandle {
-		if w <= 0 {
-			return rt.ItemHandle{}
-		}
-		if border.Brush.Active() {
-			v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: sr})
-			v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: sr})
-			mItem := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
-			v.enc.PopLayer()
-			v.emitBrushRectOpacity(sr, sRad, border.Brush, 1, cornerFlags)
-			v.enc.PopLayer()
-			return mItem
-		}
-		it := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
-		if devOn && it.Gen != 0 {
-			v.enc.TagDevItem(it.Slot, uint64(id))
-		}
-		return it
-	}
-	if uniform {
-		return emitStrokeShape(rect, vis.Radii, sides[0])
-	}
-	var borderItem rt.ItemHandle
-	for sideIdx, w := range sides {
-		if w <= 0 {
-			continue
-		}
-		var clipR geom.RectF
-		switch sideIdx {
-		case 0:
-			clipR = geom.RectF{X: rect.X, Y: rect.Y, W: rect.W, H: float64(w)}
-		case 1:
-			clipR = geom.RectF{X: rect.X + rect.W - float64(w), Y: rect.Y, W: float64(w), H: rect.H}
-		case 2:
-			clipR = geom.RectF{X: rect.X, Y: rect.Y + rect.H - float64(w), W: rect.W, H: float64(w)}
-		case 3:
-			clipR = geom.RectF{X: rect.X, Y: rect.Y, W: float64(w), H: rect.H}
-		}
-		v.enc.PushClipRect([4]float32{float32(clipR.X), float32(clipR.Y), float32(clipR.W), float32(clipR.H)}, [4]float32{}, 0)
-		it := emitStrokeShape(rect, vis.Radii, w)
-		v.enc.PopClip()
-		if borderItem.Gen == 0 {
-			borderItem = it
-		}
-	}
-	return borderItem
+	return v.emitBorderStroke(id, rect, vis.Radii, border, borderCol, cornerStyleFlags(hdr.CornerStyle), borderFlags, sides, uniform, !needHoverBorder, devOn)
 }
 
 func (v *View) expandVisualDamageBounds(id NodeID, vis *visualFacet, rect geom.RectF) geom.RectF {

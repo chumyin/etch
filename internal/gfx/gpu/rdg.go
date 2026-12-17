@@ -91,7 +91,6 @@ type RDGCompiler struct {
 	tmpPasses            []RDGPass
 	pairStack            []int
 	opPaired             []bool
-	targetHoist          []uint8
 	atlasX, atlasY, rowH uint32
 }
 
@@ -335,105 +334,29 @@ func (c *RDGCompiler) hoistScratchPrePasses(dst *RDGPlan) {
 	for firstRender < len(ps) && ps[firstRender].Kind == RDGPassGPUCull {
 		firstRender++
 	}
-	if firstRender >= len(ps) || len(dst.Targets) == 0 {
+	batchStart := firstRender
+	for batchStart < len(ps) && ps[batchStart].Kind == RDGPassMainRender && ps[batchStart].TargetIdx < 0 {
+		batchStart++
+	}
+	if batchStart == firstRender || batchStart >= len(ps) {
 		return
 	}
-	// Stop hoisting before any backdrop blur, export, or TBDR memoryless layer op so
-	// hoisted scratch pre-passes never cross a mainFB read or layer-stack barrier.
-	limit := firstRender
-	for limit < len(ps) {
-		switch ps[limit].Kind {
-		case RDGPassComputeROIBlur, RDGPassExport, RDGPassLayerPush, RDGPassLayerPop:
-			goto doneLimit
-		}
-		limit++
-	}
-doneLimit:
-	if limit-firstRender < 2 {
-		return
-	}
-	const (
-		thMainSeen  uint8 = 1 << 0
-		thPopSeen   uint8 = 1 << 1
-		thPerGroup  uint8 = 1 << 2
-		thBlocked   uint8 = 1 << 3
-		thHoistMask uint8 = thMainSeen | thPopSeen | thBlocked
-	)
-	nTargets := len(dst.Targets)
-	if cap(c.targetHoist) < nTargets {
-		c.targetHoist = make([]uint8, nTargets)
-	} else {
-		c.targetHoist = c.targetHoist[:nTargets]
-		clear(c.targetHoist)
-	}
-	for t := range nTargets {
-		if dst.Targets[t].Memoryless || dst.Targets[t].ExportID != 0 {
-			c.targetHoist[t] |= thBlocked
-		}
-	}
-	for i := limit; i < len(ps); i++ {
-		p := &ps[i]
-		for _, t := range [3]int32{p.TargetIdx, p.SecondaryTargetIdx, p.DstTargetIdx} {
-			if t >= 0 && int(t) < nTargets {
-				c.targetHoist[t] |= thBlocked
-			}
-		}
-	}
-	for i := firstRender; i < limit; i++ {
-		p := &ps[i]
-		switch p.Kind {
-		case RDGPassMainRender:
-			if t := p.TargetIdx; t >= 0 && int(t) < nTargets {
-				if p.DstTargetIdx != t || p.SecondaryTargetIdx >= 0 || c.targetHoist[t]&(thMainSeen|thPopSeen) != 0 {
-					c.targetHoist[t] |= thBlocked
-				} else {
-					c.targetHoist[t] |= thMainSeen
-				}
-			}
-		case RDGPassScratchGroup:
-			if p.DstTargetIdx >= 0 && int(p.DstTargetIdx) < nTargets {
-				c.targetHoist[p.DstTargetIdx] |= thBlocked
-				if p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets {
-					c.targetHoist[p.TargetIdx] |= thBlocked
-				}
-			} else if t := p.TargetIdx; t >= 0 && int(t) < nTargets {
-				if p.Mask != 0 || p.SecondaryTargetIdx >= 0 || c.targetHoist[t]&thPopSeen != 0 {
-					c.targetHoist[t] |= thBlocked
-				} else {
-					c.targetHoist[t] |= thPopSeen
-					if p.UseScissoredPerGroup {
-						c.targetHoist[t] |= thPerGroup
-					}
-				}
-			}
-		}
-	}
-	anyHoist := false
-	for t := range nTargets {
-		if c.targetHoist[t]&thHoistMask == (thMainSeen | thPopSeen) {
-			anyHoist = true
+	batchEnd := batchStart
+	for batchEnd < len(ps) {
+		p := &ps[batchEnd]
+		if p.Kind != RDGPassMainRender || p.TargetIdx < 0 || int(p.TargetIdx) >= len(dst.Targets) ||
+			dst.Targets[p.TargetIdx].Memoryless || p.UseScissoredPerGroup || p.SecondaryTargetIdx >= 0 || p.DstTargetIdx != p.TargetIdx {
 			break
 		}
+		batchEnd++
 	}
-	if !anyHoist {
+	if batchEnd == batchStart {
 		return
 	}
-	c.tmpPasses = c.tmpPasses[:0]
-	for _, want := range [2]uint8{thMainSeen | thPopSeen, thMainSeen | thPopSeen | thPerGroup} {
-		for i := firstRender; i < limit; i++ {
-			if p := ps[i]; p.Kind == RDGPassMainRender && p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets &&
-				c.targetHoist[p.TargetIdx]&(thHoistMask|thPerGroup) == want {
-				c.tmpPasses = append(c.tmpPasses, p)
-			}
-		}
-	}
-	for i := firstRender; i < limit; i++ {
-		if p := ps[i]; !(p.Kind == RDGPassMainRender && p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets &&
-			c.targetHoist[p.TargetIdx]&thHoistMask == (thMainSeen|thPopSeen)) {
-			c.tmpPasses = append(c.tmpPasses, p)
-		}
-	}
-	copy(ps[firstRender:limit], c.tmpPasses)
+	// Move independent top-level ScratchRT pre-render passes before MainRender(mainFB) to avoid mid-frame mainFB Store+Load flush.
+	c.tmpPasses = append(c.tmpPasses[:0], ps[batchStart:batchEnd]...)
+	c.tmpPasses = append(c.tmpPasses, ps[firstRender:batchStart]...)
+	copy(ps[firstRender:batchEnd], c.tmpPasses)
 }
 func clampAndPixels(r, bounds geom.RectF, scale float32) (geom.RectF, uint32, uint32) {
 	if r.W <= 0 || r.H <= 0 {

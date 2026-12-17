@@ -503,22 +503,8 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 				}
 			}
 			for _, segID := range st.order {
-				if seg := st.byID[segID]; seg != nil && len(seg.Transforms) > 0 && int(seg.xfOff)+len(seg.Transforms) <= len(work.Transforms) {
-					for k := range seg.Transforms {
-						gIdx := int(seg.xfOff) + k
-						nd := meta.TransformNodes[gIdx]
-						var parGPU scene.TransformGPU
-						if int(nd.Parent) < len(work.Transforms) {
-							parGPU = work.Transforms[nd.Parent]
-						} else {
-							parGPU = scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
-						}
-						xf := ComposeTransformGPU(parGPU, nd, work.Scale, nd.SnapPixels)
-						if work.Transforms[gIdx] != xf {
-							work.Transforms[gIdx] = xf
-							work.MarkPoolDirty(scene.DirtyTrackTransforms, uint32(gIdx), 1)
-						}
-					}
+				if seg := st.byID[segID]; seg != nil {
+					applySegTransforms(seg, work, meta, seg.globalBaseXF, false, true)
 				}
 			}
 			syncAxisRectClipFlag(work)

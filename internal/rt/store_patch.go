@@ -107,49 +107,9 @@ func rebaseSegHit(h *hit.Region, seg *storeSeg, effBaseXF uint16) {
 }
 
 func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, meta *SceneMeta) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
-	if n := len(seg.Transforms); n > 0 && int(seg.xfOff)+n <= len(work.Transforms) && int(seg.xfOff)+n <= len(meta.TransformNodes) {
-		for k := range n {
-			gIdx := int(seg.xfOff) + k
-			var nd TransformNode
-			if k < len(seg.TransformNodes) {
-				nd = seg.TransformNodes[k]
-			} else {
-				nd = TransformNodeFromGPU(seg.Transforms[k], false)
-			}
-			nd.Parent = remapSegXF(nd.Parent, seg, seg.globalBaseXF)
-			var parGPU scene.TransformGPU
-			if int(nd.Parent) < len(work.Transforms) {
-				parGPU = work.Transforms[nd.Parent]
-			} else {
-				parGPU = scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
-			}
-			xf := ComposeTransformGPU(parGPU, nd, work.Scale, nd.SnapPixels)
-			if work.Transforms[gIdx] != xf || meta.TransformNodes[gIdx] != nd {
-				work.Transforms[gIdx] = xf
-				meta.TransformNodes[gIdx] = nd
-				work.MarkPoolDirty(scene.DirtyTrackTransforms, uint32(gIdx), 1)
-			}
-		}
-	}
-	if n := len(seg.Clips); n > 0 && int(seg.clipOff)+n <= len(work.Clips) {
-		clipDirty := false
-		for k := range n {
-			gIdx := int(seg.clipOff) + k
-			cl := seg.Clips[k]
-			cl.ParentIdx = remapSegClip(cl.ParentIdx, seg, seg.globalBaseClip)
-			cl.XFIdx = uint32(remapSegXF(uint16(cl.XFIdx), seg, seg.globalBaseXF))
-			if cl.Flags&uint32(scene.ClipFlagAxisRect) != 0 && (cl.XFIdx != 0 || cl.ParentIdx != scene.ClipNone) {
-				cl.Flags &^= uint32(scene.ClipFlagAxisRect)
-			}
-			if work.Clips[gIdx] != cl {
-				work.Clips[gIdx] = cl
-				work.MarkPoolDirty(scene.DirtyTrackClips, uint32(gIdx), 1)
-				clipDirty = true
-			}
-		}
-		if clipDirty {
-			syncAxisRectClipFlag(work)
-		}
+	applySegTransforms(seg, work, meta, seg.globalBaseXF, false, false)
+	if applySegClips(seg, work, seg.globalBaseXF, false) {
+		syncAxisRectClipFlag(work)
 	}
 	if n := len(seg.Params); n > 0 && int(seg.paramStartPool)+n <= len(work.Params) {
 		copy(work.Params[seg.paramStartPool:seg.paramStartPool+uint32(n)], seg.Params)

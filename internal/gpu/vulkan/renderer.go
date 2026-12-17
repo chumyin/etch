@@ -118,7 +118,6 @@ type (
 		targetPerGroup                                                                             []bool
 		targetSkipped                                                                              []bool
 		targetROI                                                                                  []geom.RectF
-		passOccluder                                                                                          []geom.RectF
 		targetDst                                                                                  []int32
 		boundTexs                                                                                  [maxBoundTextures]vkImageView
 		texMetasHost                                                                               [64]texMetaGPU
