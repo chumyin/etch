@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -21,6 +22,15 @@ var _ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
 func ConstFloat(v float32) Float { return Float{val: v} }
 func (f Float) Value() float32   { return f.val }
 
+// Active reports whether f is backed by an actively animating L1 channel.
+func (f Float) Active(c *Ctx) bool {
+	if f.handle == 0 || c == nil || c.v == nil || c.v.surf == nil {
+		return false
+	}
+	ch, _, ok := c.v.resolveFloatChannel(f, c)
+	return ok && c.v.surf.ChannelBank().IsActive(ch)
+}
+
 type floatExprKind uint8
 
 const (
@@ -36,12 +46,14 @@ const (
 
 type floatExpr struct {
 	kind             floatExprKind
+	bounded          bool
 	state            *State[float32]
 	ch               rt.ChannelID
 	scroll           *ScrollState
 	exprOp           rt.ExprOp
 	argA, argB, argT uint32
 	valA, valB, val  float32
+	lo, hi           float32
 }
 
 func (c *Ctx) acquireMotionSlot(kind rt.ChannelKind, initial float32) (*motionSlot, bool) {
@@ -172,15 +184,59 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 	sl.target = target
 	sl.springSpec = spec.Spring
 	sl.transSpec = spec.Transition
+	active := !instant && c.v.surf.ChannelBank().IsActive(sl.ch)
+	if isNew || (!active && almostEqual32(sl.curVal, target)) {
+		sl.minBound, sl.maxBound = min(initial, sl.curVal, target), max(initial, sl.curVal, target)
+	} else {
+		sl.minBound, sl.maxBound = min(sl.minBound, sl.curVal, target), max(sl.maxBound, sl.curVal, target)
+	}
+	lo, hi := sl.minBound, sl.maxBound
+	bounded := true
+	if kind == rt.ChanSpring && spec.Spring.Stiffness > 0 && spec.Spring.Damping*spec.Spring.Damping < 4*spec.Spring.Stiffness*max(spec.Spring.Mass, 1) {
+		pad := 0.08 * (hi - lo)
+		lo, hi = lo-pad, hi+pad
+	} else if kind == rt.ChanTransition {
+		if spec.Transition.Curve != nil {
+			bounded = false
+		} else if bz := spec.Transition.Bezier; bz != ([4]float32{}) && (bz[1] < 0 || bz[1] > 1 || bz[3] < 0 || bz[3] > 1) {
+			minY, maxY := cubicBezierYBounds(bz[1], bz[3])
+			span := hi - lo
+			lo, hi = lo+minY*span, hi+(maxY-1)*span
+		}
+	}
 	if drivesScope {
-		if !instant && (c.v.surf.ChannelBank().IsActive(sl.ch) || !almostEqual32(sl.curVal, target)) {
+		if active || (!instant && !almostEqual32(sl.curVal, target)) {
 			c.v.registerDrivenChan(sl.ch, c.curScope, sl.curVal)
 			c.v.surf.RequestWake()
 		} else {
 			c.v.unregisterDrivenChan(sl.ch)
 		}
 	}
-	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
+	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: bounded, ch: sl.ch, val: sl.curVal, lo: lo, hi: hi})}
+}
+
+func cubicBezierYBounds(y1, y2 float32) (minY, maxY float32) {
+	minY, maxY = 0, 1
+	eval := func(u float64) {
+		if u > 0 && u < 1 {
+			omu := 1 - u
+			y := float32(3*omu*omu*u*float64(y1) + 3*omu*u*u*float64(y2) + u*u*u)
+			minY, maxY = min(minY, y), max(maxY, y)
+		}
+	}
+	a := float64(3*y1 - 3*y2 + 1)
+	b := float64(2 * (y2 - 2*y1))
+	c := float64(y1)
+	if math.Abs(a) < 1e-7 {
+		if math.Abs(b) > 1e-7 {
+			eval(-c / b)
+		}
+	} else if disc := b*b - 4*a*c; disc >= 0 {
+		sq := math.Sqrt(disc)
+		eval((-b - sq) / (2 * a))
+		eval((-b + sq) / (2 * a))
+	}
+	return minY, maxY
 }
 
 // Spring returns an L1 GPU-driven Float that springs toward target with spec.
@@ -236,7 +292,7 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 		c.v.surf.SetChannel(sl.ch, from)
 		c.v.surf.AnimateChannel(sl.ch, to, rt.AnimSpec{Kind: rt.ChanTween, Tween: spec})
 	}
-	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
+	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: true, ch: sl.ch, val: sl.curVal, lo: min(from, to), hi: max(from, to)})}
 }
 
 type PulseOpts struct {
@@ -460,7 +516,68 @@ func makeExprFloat(c *Ctx, op rt.ExprOp, argA, argB, argT Float, valA, valB, cur
 	}
 	c.v.surf.SetExpr(sl.ch, op, chA, chB, chT, va, vb)
 	sl.curVal = cur
-	return Float{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprExpr, ch: sl.ch, exprOp: op, argA: argA.handle, argB: argB.handle, argT: argT.handle, valA: va, valB: vb, val: cur})}
+	lo, hi, bounded := evalExprBounds(c, op, argA, argB, argT, va, vb)
+	return Float{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprExpr, bounded: bounded, ch: sl.ch, exprOp: op, argA: argA.handle, argB: argB.handle, argT: argT.handle, valA: va, valB: vb, val: cur, lo: lo, hi: hi})}
+}
+
+func evalExprBounds(c *Ctx, op rt.ExprOp, argA, argB, argT Float, va, vb float32) (lo, hi float32, ok bool) {
+	opBounds := func(f Float, fb float32) (float32, float32, bool) {
+		if f.handle == 0 {
+			return fb, fb, true
+		}
+		fe, found := c.floatExprAt(f.handle)
+		if !found || !fe.bounded {
+			return 0, 0, false
+		}
+		return fe.lo, fe.hi, true
+	}
+	loA, hiA, okA := opBounds(argA, va)
+	loB, hiB, okB := opBounds(argB, vb)
+	loT, hiT, okT := opBounds(argT, 0)
+	switch op {
+	case rt.ExprSmoothstep:
+		lo, hi, ok = 0, 1, true
+	case rt.ExprClamp:
+		if !okA || !okB {
+			return 0, 0, false
+		}
+		lo, hi, ok = min(loA, loB), max(hiA, hiB), true
+		if okT {
+			lo, hi = min(max(loT, lo), hi), min(max(hiT, lo), hi)
+		}
+	case rt.ExprLerp:
+		if !okA || !okB || !okT {
+			return 0, 0, false
+		}
+		v0, v1 := loA+(loB-loA)*loT, loA+(loB-loA)*hiT
+		v2, v3 := hiA+(hiB-hiA)*loT, hiA+(hiB-hiA)*hiT
+		v4, v5 := loA+(hiB-loA)*loT, loA+(hiB-loA)*hiT
+		v6, v7 := hiA+(loB-hiA)*loT, hiA+(loB-hiA)*hiT
+		lo = min(v0, v1, v2, v3, v4, v5, v6, v7)
+		hi = max(v0, v1, v2, v3, v4, v5, v6, v7)
+		ok = true
+	case rt.ExprAdd:
+		if !okA || !okB {
+			return 0, 0, false
+		}
+		lo, hi, ok = loA+loB, hiA+hiB, true
+	case rt.ExprMul:
+		if !okA || !okB {
+			return 0, 0, false
+		}
+		p0, p1, p2, p3 := loA*loB, loA*hiB, hiA*loB, hiA*hiB
+		lo, hi, ok = min(p0, p1, p2, p3), max(p0, p1, p2, p3), true
+	case rt.ExprDiv:
+		if !okA || !okB || (loB <= 0 && hiB >= 0) {
+			return 0, 0, false
+		}
+		q0, q1, q2, q3 := loA/loB, loA/hiB, hiA/loB, hiA/hiB
+		lo, hi, ok = min(q0, q1, q2, q3), max(q0, q1, q2, q3), true
+	}
+	if !ok || math.IsNaN(float64(lo)) || math.IsNaN(float64(hi)) || math.IsInf(float64(lo), 0) || math.IsInf(float64(hi), 0) {
+		return 0, 0, false
+	}
+	return lo, hi, true
 }
 
 func Lerp(c *Ctx, a, b float32, t Float) Float {
@@ -486,6 +603,27 @@ func (f Float) Mul(c *Ctx, k float32) Float {
 }
 func Mul(c *Ctx, a, b Float) Float {
 	return makeExprFloat(c, rt.ExprMul, a, b, Float{}, a.val, b.val, a.val*b.val)
+}
+func (f Float) Div(c *Ctx, d float32) Float {
+	var cur float32
+	if d != 0 {
+		cur = f.val / d
+	}
+	return makeExprFloat(c, rt.ExprDiv, f, Float{}, Float{}, f.val, d, cur)
+}
+func Div(c *Ctx, a, b Float) Float {
+	var cur float32
+	if b.val != 0 {
+		cur = a.val / b.val
+	}
+	return makeExprFloat(c, rt.ExprDiv, a, b, Float{}, a.val, b.val, cur)
+}
+func Recip(c *Ctx, f Float) Float {
+	var cur float32
+	if f.val != 0 {
+		cur = 1 / f.val
+	}
+	return makeExprFloat(c, rt.ExprDiv, Float{val: 1}, f, Float{}, 1, f.val, cur)
 }
 func (f Float) Add(c *Ctx, d float32) Float {
 	return makeExprFloat(c, rt.ExprAdd, f, Float{}, Float{}, f.val, d, f.val+d)

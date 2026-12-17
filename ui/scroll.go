@@ -113,7 +113,11 @@ func (s *ScrollState) axisFloat(c *Ctx, ax int, isProg bool) Float {
 		return Float{val: val}
 	}
 	s.ensureChannels(c.v, isProg)
-	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: kind, scroll: s, val: val})}
+	var hi float32
+	if isProg {
+		hi = 1
+	}
+	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: kind, bounded: isProg, scroll: s, val: val, hi: hi})}
 }
 
 func (s *ScrollState) OffsetX(c *Ctx) Float   { return s.axisFloat(c, 0, false) }
@@ -128,6 +132,14 @@ func (s *ScrollState) Offset() (x, y float32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.offset
+	if s.pendPos {
+		out = s.pendP
+		if s.pendDelta {
+			out[0] += s.pendD[0]
+			out[1] += s.pendD[1]
+		}
+		return out[0], out[1]
+	}
 	if s.v != nil && s.v.surf != nil && !s.v.detached.Load() {
 		bank := s.v.surf.ChannelBank()
 		masks := [2]ScrollAxes{ScrollHorizontal, ScrollVertical}
@@ -169,11 +181,14 @@ func (s *ScrollState) move(x, y float32, delta, animate bool, spec SpringSpec) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.v == nil || (!s.ch[0].Valid() && !s.ch[1].Valid()) {
+	if s.v == nil || (!s.ch[0].Valid() && !s.ch[1].Valid()) || s.v.buildDepth.Load() > 0 {
 		if delta {
 			s.pendDelta, s.pendD[0], s.pendD[1] = true, s.pendD[0]+x, s.pendD[1]+y
 		} else {
 			s.pendPos, s.pendAnim, s.pendP, s.pendSpec = true, animate, [2]float32{max(x, 0), max(y, 0)}, spec
+		}
+		if s.v != nil {
+			s.v.markLayoutDirty()
 		}
 		return
 	}

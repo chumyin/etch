@@ -35,6 +35,10 @@ func keepNonNil[T comparable](dst *T, v T) {
 	}
 }
 func (s *Surface) mergeResources(src gpu.Resources) {
+	if s == nil {
+		return
+	}
+	s.resMu.Lock()
 	keepNonNil(&s.res.MaskAtlas, src.MaskAtlas)
 	keepNonNil(&s.res.ShapeAtlas, src.ShapeAtlas)
 	keepNonNil(&s.res.ColorAtlas, src.ColorAtlas)
@@ -44,22 +48,24 @@ func (s *Surface) mergeResources(src gpu.Resources) {
 	if src.AtlasLocker != nil {
 		s.res.AtlasLocker = src.AtlasLocker
 	}
+	s.resMu.Unlock()
 }
 func (s *Surface) ResolvedResources() gpu.Resources {
 	if s == nil {
 		return gpu.Resources{}
 	}
-	return s.res
+	s.resMu.Lock()
+	res := s.res
+	s.resMu.Unlock()
+	return res
 }
-
-// ResourcesIfInit returns L0 GPU resource registries if already initialized, without eagerly allocating them.
-func (s *Surface) ResourcesIfInit() gpu.Resources { return s.ResolvedResources() }
 
 // Resources returns the L0 GPU resource registries associated with this Surface.
 func (s *Surface) Resources() gpu.Resources {
 	if s == nil {
 		return gpu.Resources{}
 	}
+	s.resMu.Lock()
 	if s.res.Images == nil {
 		s.res.Images = gpu.NewImageCache(0)
 	}
@@ -69,12 +75,15 @@ func (s *Surface) Resources() gpu.Resources {
 	if s.res.Materials == nil {
 		s.res.Materials = gpu.NewMaterialRegistry()
 	}
-	return s.res
+	res := s.res
+	s.resMu.Unlock()
+	return res
 }
 func (s *Surface) SetResources(r gpu.Resources) {
 	if s == nil {
 		return
 	}
+	s.resMu.Lock()
 	if r.Images == nil {
 		r.Images = s.res.Images
 	}
@@ -85,6 +94,7 @@ func (s *Surface) SetResources(r gpu.Resources) {
 		r.Materials = s.res.Materials
 	}
 	s.res = r
+	s.resMu.Unlock()
 }
 
 // PopupMenuAt presents an opaque driver popup menu (constructed by sys/menu)

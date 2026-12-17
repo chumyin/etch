@@ -30,6 +30,8 @@ type segPayload struct {
 	OriginX, OriginY float32
 	BaseXF           uint16
 	BaseClip         int32
+	XFStart          uint16
+	ClipStart        int32
 	ParamStart       uint32
 	GlyphStart       uint32
 	BrushStart       uint32
@@ -45,6 +47,9 @@ type segPayload struct {
 
 	Items          []scene.Item
 	Bounds         []scene.CullBounds
+	Transforms     []scene.TransformGPU
+	TransformNodes []TransformNode
+	Clips          []scene.ClipNode
 	Params         []scene.ParamEntry
 	Glyphs         []scene.GlyphInst
 	GlyphMetrics   []scene.GlyphMetric
@@ -69,6 +74,9 @@ func (p *segPayload) reset() {
 		BaseClip:       scene.ClipNone,
 		Items:          p.Items[:0],
 		Bounds:         p.Bounds[:0],
+		Transforms:     p.Transforms[:0],
+		TransformNodes: p.TransformNodes[:0],
+		Clips:          p.Clips[:0],
 		Params:         p.Params[:0],
 		Glyphs:         p.Glyphs[:0],
 		GlyphMetrics:   p.GlyphMetrics[:0],
@@ -91,6 +99,8 @@ func (p *segPayload) reset() {
 
 func (p *segPayload) hasContent() bool {
 	return len(p.Items) > 0 ||
+		len(p.Transforms) > 0 ||
+		len(p.Clips) > 0 ||
 		len(p.LayerOps) > 0 ||
 		len(p.Spans) > 0 ||
 		len(p.Anchors) > 0 ||
@@ -245,6 +255,8 @@ type storeSeg struct {
 	endCursorsValid bool
 	endSceneFlags   uint8
 	endCurSpan      uint32
+	xfEnd           uint32
+	clipEnd         uint32
 	paramEnd        uint32
 	glyphEnd        uint32
 	brushEnd        uint32
@@ -275,6 +287,8 @@ type storeSeg struct {
 	stopCap                  uint32
 	globalBaseXF             uint16
 	globalBaseClip           int32
+	xfOff                    uint16
+	clipOff                  int32
 	hitStart, hitCount       uint32
 	dropStart, dropCount     uint32
 	bindStart, bindCount     uint32
@@ -435,8 +449,8 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		sharedSame = slices.Equal(st.sharedXFs, txn.Transforms) && slices.Equal(st.sharedXFNodes, txn.TransformNodes) && slices.Equal(st.sharedClips, txn.Clips)
 	}
 	sharedInPlace := !sharedSame && txn.HasSharedXFs && !txn.FullReplace && work.StoreVersion != 0 &&
-		len(txn.Transforms) > 0 && len(txn.Transforms) == len(st.sharedXFs) && len(txn.Transforms) == len(work.Transforms) && len(meta.TransformNodes) == len(work.Transforms) &&
-		len(txn.Clips) == len(st.sharedClips) && len(txn.Clips) == len(work.Clips)
+		len(txn.Transforms) > 0 && len(txn.Transforms) == len(st.sharedXFs) && len(txn.Transforms) <= len(work.Transforms) && len(meta.TransformNodes) == len(work.Transforms) &&
+		len(txn.Clips) == len(st.sharedClips) && len(txn.Clips) <= len(work.Clips)
 	curveSame := true
 	if txn.HasCurveTable {
 		if txn.CurveTableEpoch != 0 && st.curveTableEpoch != 0 {
@@ -486,6 +500,11 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 				if work.Clips[i] != cl {
 					work.Clips[i] = cl
 					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(i), 1)
+				}
+			}
+			for _, segID := range st.order {
+				if seg := st.byID[segID]; seg != nil {
+					applySegTransforms(seg, work, meta, seg.globalBaseXF, false, true)
 				}
 			}
 			syncAxisRectClipFlag(work)

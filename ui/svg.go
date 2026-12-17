@@ -54,15 +54,21 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	return handle
 }
 
-func (v *View) emitSVGNode(rect geom.RectF, sv *svgNodeState) {
+func (v *View) emitSVGNode(rect geom.RectF, sv *svgNodeState) (uint32, uint32) {
 	if sv == nil || sv.doc == nil {
-		return
+		return 0, 0
 	}
+	start := v.enc.ItemCount()
 	v.prepareCanvas().DrawSVG(sv.doc, rect, svg.DrawOptions{
 		CurrentColor:  sv.opts.CurrentColor.Premul(),
 		OverrideColor: sv.opts.Tint.Premul(),
-		HasOverride:   sv.opts.Tint.a > 0,
+		HasOverride:   sv.opts.Tint.a > 0 || sv.opts.Tint.exprHandle() != 0,
 		Dark:          sv.opts.Dark,
 		Fit:           sv.opts.Fit,
 	})
+	end := v.enc.ItemCount()
+	if end <= start {
+		return 0, 0
+	}
+	return uint32(start), uint32(end)
 }

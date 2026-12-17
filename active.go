@@ -30,7 +30,7 @@ var activeScheduled bool
 func scheduleActive() {
 	if !activeScheduled {
 		activeScheduled = true
-		postMain(updateActive)
+		PostOnMain(updateActive)
 	}
 }
 

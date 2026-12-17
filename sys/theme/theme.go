@@ -74,6 +74,25 @@ func IsDark() bool {
 	return host.OnMainValue(defaultTheme.readDark)
 }
 
+// SystemIsDark reports whether the underlying desktop OS appearance is dark,
+// ignoring any app-level SetSource(Light) or SetSource(Dark) override. It is
+// safe to call before App.Run (returning false when the backend is not ready).
+func SystemIsDark() bool {
+	if !hostReady() {
+		return false
+	}
+	return host.OnMainValue(func() bool {
+		if host.Backend == nil || host.Backend() == nil {
+			return false
+		}
+		th := host.Backend().Theme()
+		if st, ok := th.(interface{ SystemIsDark() bool }); ok {
+			return st.SystemIsDark()
+		}
+		return th.IsDark()
+	})
+}
+
 func (t *module) readDark() bool {
 	if v := t.dark.Load(); v != 0 {
 		return v == 2

@@ -152,11 +152,17 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 	}
 	resolveOldXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return remapBaseXF(raw, seg.BaseXF, seg.globalBaseXF)
+		return remapSegXF(raw, seg, seg.globalBaseXF)
 	}
 	resolveNewXF := func(xfFlags uint32) uint16 {
 		raw, _ := scene.UnpackXFFlags(xfFlags)
-		return remapBaseXF(raw, p.BaseXF, seg.globalBaseXF)
+		if len(p.Transforms) > 0 && raw >= p.XFStart && int(raw-p.XFStart) < len(p.Transforms) {
+			return rebaseUint16(uint32(seg.xfOff), uint32(raw-p.XFStart))
+		}
+		if raw == p.BaseXF {
+			return seg.globalBaseXF
+		}
+		return raw
 	}
 	addOldWorldDmg := func(xf uint16, r geom.RectF) {
 		if recordDamage {

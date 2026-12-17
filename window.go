@@ -588,7 +588,7 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 		// that turn as well, while the window is still hidden, as a
 		// window made Hidden draws its first, or as it shows.
 		w.showLater = true
-		postMain(w.settleShow)
+		PostOnMain(w.settleShow)
 	default:
 		w.Show()
 	}

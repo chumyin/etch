@@ -232,7 +232,8 @@ type MeterStatus uint8 // MeterOptimum, MeterSuboptimum, MeterCritical
 
 type ButtonOpts struct {
     Label, Description, TestID, KeyShortcuts string
-    Role input.AccessRole; Disabled, Busy, PreserveFocus, StopPropagation bool
+    Role input.AccessRole; States input.AccessStates
+    Disabled, Busy, PreserveFocus, StopPropagation bool
     DescribedBy []*ui.Ref
     OnAction func(input.AccessActionKind); OnPress func(*ui.InputEvent)
 }
@@ -420,7 +421,8 @@ type TextInputOpts struct {
     Style text.Style; TextColor, PlaceholderColor, CaretColor, SelectionColor ui.Color
     Disabled, ReadOnly, Invalid, Password bool; MaxLength int; MaskChar rune
     Filter func(string) string; Label, Description, TestID string; DescribedBy, ErrorMessage []*ui.Ref
-    OnChange, OnSubmit func(string); OnCancel, OnBlur func(); OnFocus func(bool); OnKeyDown func(*ui.InputEvent)
+    OnChange, OnSubmit func(string); OnCancel, OnBlur func(); OnFocus func(bool)
+    OnKeyDown, OnTextInput func(*ui.InputEvent)
     ReadClipboard func() string; WriteClipboard func(string)
     Render func(*ui.Ctx, TextInputRenderState); RenderContextMenu func(*ui.Ctx, TextContextMenuParts)
 }
@@ -438,7 +440,8 @@ type TextAreaOpts struct {
     Disabled, ReadOnly, Invalid, AcceptTab, NoWrap bool; MaxLength int
     Scroll *ui.ScrollState; Filter func(string) string
     Label, Description, TestID string; DescribedBy, ErrorMessage []*ui.Ref
-    OnChange, OnSubmit func(string); OnCancel, OnBlur func(); OnFocus func(bool); OnKeyDown func(*ui.InputEvent)
+    OnChange, OnSubmit func(string); OnCancel, OnBlur func(); OnFocus func(bool)
+    OnKeyDown, OnTextInput func(*ui.InputEvent)
     ReadClipboard func() string; WriteClipboard func(string)
     Render func(*ui.Ctx, TextAreaRenderState); RenderContextMenu func(*ui.Ctx, TextContextMenuParts)
 }
@@ -662,7 +665,7 @@ func (a TabsAPI[T]) Active() T
 func (a TabsAPI[T]) TabList(c *ui.Ctx, body func(renderTabItems func(func(*ui.Ctx, ui.Handle, T, TabState)))) ui.Handle
 func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(*ui.Ctx, ui.Handle, TabPanelState))
 
-type SegmentedItemState struct { Selected, Focused, Disabled bool; Index, Count int }
+type SegmentedItemState struct { Selected, Focused, FocusVisible, Disabled bool; Index, Count int }
 type SegmentedOpts[T any] struct {
     Orientation focus.Orientation; NoLoop, RTL, Disabled bool
     ItemKey, ItemLabel, ItemTestID func(T) string; ItemDisabled func(T) bool

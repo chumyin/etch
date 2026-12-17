@@ -282,3 +282,49 @@ func After(c *Ctx, active bool, delay time.Duration, onDone func(), key ...uint6
 	}
 	slot.sync(true, c.v, resetKey, max(delay, 0), 0, true, onDone)
 }
+
+// WakeAfter schedules the current reactive scope to rebuild once after delay
+// without pumping intermediate frames. Unlike After, WakeAfter does not
+// consume a positional hook slot and may be called conditionally or multiple
+// times within a single scope build (the earliest requested deadline wins).
+func (c *Ctx) WakeAfter(delay time.Duration) {
+	if c == nil || c.v == nil || c.curScope == 0 || int(c.curScope) >= len(c.v.scopes) {
+		return
+	}
+	if delay <= 0 {
+		c.RequestFrame()
+		return
+	}
+	ss := &c.v.scopes[c.curScope]
+	if !ss.hasWakeDelay || delay < ss.wakeDelay {
+		ss.wakeDelay = delay
+		ss.hasWakeDelay = true
+	}
+}
+
+func (v *View) syncScopeWakeTimer(scID scopeID) {
+	if v == nil || int(scID) >= len(v.scopes) {
+		return
+	}
+	ss := &v.scopes[scID]
+	if !ss.hasWakeDelay {
+		if ss.wakeSlot != nil {
+			ss.wakeSlot.disarm()
+		}
+		return
+	}
+	if ss.wakeSlot == nil {
+		ss.wakeSlot = &scheduledTimerSlot{heapIdx: -1}
+	}
+	slot := ss.wakeSlot
+	if slot.fn == nil {
+		slot.fn = func() {
+			if !v.detached.Load() {
+				v.markScopeDirtyFlag(scID)
+				v.markBuildDirty()
+			}
+		}
+	}
+	v.wakeResetSeq++
+	slot.sync(true, v, v.wakeResetSeq, ss.wakeDelay, 0, true, slot.fn)
+}

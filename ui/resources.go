@@ -141,7 +141,11 @@ func (v *View) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.
 
 // DeleteMaterial removes a registered material handle.
 func (v *View) DeleteMaterial(h gpu.MaterialHandle) bool {
-	return v != nil && v.surf != nil && v.surf.Resources().Materials.DeleteHandle(h)
+	if v == nil || v.surf == nil {
+		return false
+	}
+	mats := v.surf.ResolvedResources().Materials
+	return mats != nil && mats.DeleteHandle(h)
 }
 
 // UseShader lazily registers an AOT-compiled ShaderAsset with the view's GPU
@@ -213,7 +217,7 @@ func (v *View) releaseShaderAssets() {
 	if len(assets) == 0 || v.surf == nil {
 		return
 	}
-	mats := v.surf.Resources().Materials
+	mats := v.surf.ResolvedResources().Materials
 	if mats == nil {
 		return
 	}
@@ -263,7 +267,11 @@ func (v *View) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) 
 
 // DeleteTexture removes a registered external texture handle.
 func (v *View) DeleteTexture(h gpu.TextureHandle) bool {
-	return v != nil && v.surf != nil && v.surf.Resources().Textures.DeleteHandle(h)
+	if v == nil || v.surf == nil {
+		return false
+	}
+	texs := v.surf.ResolvedResources().Textures
+	return texs != nil && texs.DeleteHandle(h)
 }
 
 // UploadImage uploads img into the view's GPU image cache, automatically converting
@@ -326,39 +334,70 @@ func (v *View) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat)
 
 // DeleteImage removes a retained uploaded image handle.
 func (v *View) DeleteImage(h gpu.ImageHandle) bool {
-	return v != nil && v.surf != nil && v.surf.Resources().Images.RemoveHandle(h)
+	if v == nil || v.surf == nil {
+		return false
+	}
+	imgs := v.surf.ResolvedResources().Images
+	return imgs != nil && imgs.RemoveHandle(h)
 }
 
-func (c *Ctx) viewOrNil() *View {
+// Resources manages GPU materials, shaders, external textures, and images for a View.
+// All methods are safe for concurrent use across goroutines and remain valid across
+// frames (including inside Use-retained Dispose hooks) until the owning View detaches.
+type Resources interface {
+	RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
+	UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
+	DeleteMaterial(h gpu.MaterialHandle) bool
+	UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle
+	RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error)
+	UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error)
+	DeleteTexture(h gpu.TextureHandle) bool
+	UploadImage(img image.Image) (gpu.ImageHandle, error)
+	UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error)
+	DeleteImage(h gpu.ImageHandle) bool
+}
+
+// Resources returns the goroutine-safe GPU resource store for c's owning View,
+// or nil if c is nil or detached. Unlike *Ctx itself, the returned Resources
+// handle may be retained across frames and used from background goroutines or
+// Use-disposal hooks.
+func (c *Ctx) Resources() Resources {
+	if c == nil || c.v == nil || c.v.detached.Load() {
+		return nil
+	}
+	return c.v
+}
+
+func (c *Ctx) view() *View {
 	if c == nil {
 		return nil
 	}
 	return c.v
 }
 func (c *Ctx) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
-	return c.viewOrNil().RegisterMaterial(desc)
+	return c.view().RegisterMaterial(desc)
 }
 func (c *Ctx) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
-	return c.viewOrNil().UpdateMaterial(h, desc)
+	return c.view().UpdateMaterial(h, desc)
 }
-func (c *Ctx) DeleteMaterial(h gpu.MaterialHandle) bool { return c.viewOrNil().DeleteMaterial(h) }
+func (c *Ctx) DeleteMaterial(h gpu.MaterialHandle) bool { return c.view().DeleteMaterial(h) }
 
 // UseShader lazily registers an AOT-compiled ShaderAsset with the current view
 // and returns its cached MaterialHandle (released automatically on View.Detach).
 func (c *Ctx) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
-	return c.viewOrNil().UseShader(asset)
+	return c.view().UseShader(asset)
 }
 func (c *Ctx) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
-	return c.viewOrNil().RegisterTexture(desc)
+	return c.view().RegisterTexture(desc)
 }
 func (c *Ctx) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
-	return c.viewOrNil().UpdateTexture(h, desc)
+	return c.view().UpdateTexture(h, desc)
 }
-func (c *Ctx) DeleteTexture(h gpu.TextureHandle) bool { return c.viewOrNil().DeleteTexture(h) }
+func (c *Ctx) DeleteTexture(h gpu.TextureHandle) bool { return c.view().DeleteTexture(h) }
 func (c *Ctx) UploadImage(img image.Image) (gpu.ImageHandle, error) {
-	return c.viewOrNil().UploadImage(img)
+	return c.view().UploadImage(img)
 }
 func (c *Ctx) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error) {
-	return c.viewOrNil().UploadImageBytes(w, h, data, format)
+	return c.view().UploadImageBytes(w, h, data, format)
 }
-func (c *Ctx) DeleteImage(h gpu.ImageHandle) bool { return c.viewOrNil().DeleteImage(h) }
+func (c *Ctx) DeleteImage(h gpu.ImageHandle) bool { return c.view().DeleteImage(h) }

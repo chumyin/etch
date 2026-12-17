@@ -165,7 +165,7 @@ func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual 
 			cn := osinput.AccessNode{
 				ID: virtualAccessID(id, i), ParentID: uint64(id), Parent: -1,
 				Bounds: geom.RectF{X: ch.Bounds.X + bounds.X, Y: ch.Bounds.Y + bounds.Y, W: ch.Bounds.W, H: ch.Bounds.H},
-				Role: ca.Role, Label: ca.Label, Value: ca.Value, Placeholder: ca.Placeholder,
+				Role:   ca.Role, Label: ca.Label, Value: ca.Value, Placeholder: ca.Placeholder,
 				Description: ca.Description, TestID: ca.TestID, KeyShortcuts: ca.KeyShortcuts, RoleDescription: ca.RoleDescription,
 				States: ca.States, Actions: ca.Actions, Min: ca.Min, Max: ca.Max, Now: ca.Now, Step: ca.Step,
 				SelStart: ca.SelStart, SelEnd: ca.SelEnd, TextRuns: ca.TextRuns, LineBoxes: ca.LineBoxes,
@@ -204,7 +204,9 @@ func (v *View) handleAccessAction(ev osinput.SurfaceEvent) bool {
 		return true
 	case input.AccessPress:
 		if !v.isNodeDisabled(id) {
-			handled, _ := v.dispatchInputPath(id, ev, true)
+			clickEv := ev
+			clickEv.Kind = osinput.PointerUp
+			handled, _ := v.dispatchInputPath(id, clickEv, true)
 			return handled
 		}
 	}

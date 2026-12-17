@@ -86,7 +86,7 @@ func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeSt
 func mediaIntrinsicSize(v *View, isTex bool, imgID, texID uint16, fbW, fbH float32) (float64, float64) {
 	w, h := float64(fbW), float64(fbH)
 	if v != nil && v.surf != nil {
-		res := v.surf.ResourcesIfInit()
+		res := v.surf.ResolvedResources()
 		if isTex && texID != 0 && res.Textures != nil {
 			if ent, ok := res.Textures.Get(texID); ok {
 				return float64(ent.Desc.Width), float64(ent.Desc.Height)

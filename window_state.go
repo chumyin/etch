@@ -296,7 +296,7 @@ func (w *Window) stateChanged() {
 		w.stateTimer.Reset(windowStateDelay)
 		return
 	}
-	w.stateTimer = time.AfterFunc(windowStateDelay, func() { postMain(w.captureState) })
+	w.stateTimer = time.AfterFunc(windowStateDelay, func() { PostOnMain(w.captureState) })
 }
 
 // captureState records the window's current state under its key.

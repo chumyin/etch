@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func (r *Renderer) addWaitSem(sem vkSemaphore, val uint64) {
@@ -242,6 +243,35 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		}
 	}
+	// Skip offscreen IMR scratch groups whose live opacity is 0 (e.g. faded-out L1 BindOpacity layers)
+	// or whose clipped viewport rect is empty, along with any blur or child scratch pass feeding exclusively into them.
+	for t := range nTargets {
+		if !plan.Targets[t].Memoryless && plan.Targets[t].ExportID == 0 && (plan.Targets[t].Width == 0 || plan.Targets[t].Height == 0) {
+			r.targetSkipped[t] = true
+		}
+	}
+	for i := len(plan.Passes) - 1; i >= 0; i-- {
+		p := &plan.Passes[i]
+		if p.TargetIdx < 0 || int(p.TargetIdx) >= nTargets || plan.Targets[p.TargetIdx].Memoryless {
+			continue
+		}
+		switch p.Kind {
+		case gpu.RDGPassScratchGroup:
+			if p.DstTargetIdx >= 0 && int(p.DstTargetIdx) < nTargets && r.targetSkipped[p.DstTargetIdx] {
+				r.targetSkipped[p.TargetIdx] = true
+				continue
+			}
+			if p.Blend == scene.BlendNormal && p.Mask == 0 {
+				if alpha, cf, isMask := layerOpAttrs(p, sc); !isMask && alpha <= 1e-4 && cf == [4]float32{} {
+					r.targetSkipped[p.TargetIdx] = true
+				}
+			}
+		case gpu.RDGPassComputeROIBlur:
+			if r.targetSkipped[p.TargetIdx] && p.SecondaryTargetIdx >= 0 && int(p.SecondaryTargetIdx) < nTargets && !plan.Targets[p.SecondaryTargetIdx].Memoryless {
+				r.targetSkipped[p.SecondaryTargetIdx] = true
+			}
+		}
+	}
 	sceneFlags := uint32(0)
 	if sc.SceneFlags&scene.SceneFlagHasAxisRectClips != 0 {
 		sceneFlags = 1
@@ -274,7 +304,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			batchEnd := i
 			for ; batchEnd < len(plan.Passes) && plan.Passes[batchEnd].Kind == gpu.RDGPassComputeROIBlur; batchEnd++ {
 				bp := &plan.Passes[batchEnd]
-				if bp.TargetIdx < 0 || int(bp.TargetIdx) >= nTargets || plan.Targets[bp.TargetIdx].Width <= 0 || plan.Targets[bp.TargetIdx].Height <= 0 {
+				if bp.TargetIdx < 0 || int(bp.TargetIdx) >= nTargets || plan.Targets[bp.TargetIdx].Width <= 0 || plan.Targets[bp.TargetIdx].Height <= 0 || r.targetSkipped[bp.TargetIdx] {
 					continue
 				}
 				roi := bp.CopyROI
@@ -338,6 +368,9 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		case gpu.RDGPassMainRender:
 			if hasTgt && !plan.Targets[p.TargetIdx].Memoryless {
+				if r.targetSkipped[p.TargetIdx] {
+					continue
+				}
 				r.closeMainTarget()
 				if r.targetPerGroup[p.TargetIdx] {
 					if partialDirty && len(activeDirty) > 0 && !rectOverlapsDirty(p.CopyROI, activeDirty) {
@@ -446,9 +479,17 @@ func (r *Renderer) Present() error {
 	}
 	r.sc.cbInfo = vkCommandBufferSubmitInfo{vkStructureTypeCommandBufferSubmitInfo, 0, uint64(slot.cmd)}
 	r.sc.sub = vkSubmitInfo2{vkStructureTypeSubmitInfo2, 0, u64(0, waitN), waitPtr, 1, uint64(uintptr(unsafe.Pointer(&r.sc.cbInfo))), uint64(sigN), uint64(uintptr(unsafe.Pointer(&r.sigSemInfos[0])))}
+	var notifier driver.PresentNotifier
+	if !r.isOffscreen && r.swap.swapchain != 0 {
+		if pn, ok := r.host.(driver.PresentNotifier); ok {
+			notifier = pn
+			notifier.WillPresent()
+		}
+	}
 	r.dev.queueMu.Lock()
 	res := vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.sc.sub)), 0)
 	var presRes vkResult
+	presented := false
 	if res == vkSuccess && !r.isOffscreen && r.swap.swapchain != 0 {
 		var piNext uint64
 		if r.dev.hasIncrementalPresent && !r.needFullFrame && len(r.dirtyPxRects) > 0 && len(r.dirtyPxRects) <= len(r.sc.presentRects) {
@@ -479,8 +520,12 @@ func (r *Renderer) Present() error {
 		}
 		r.sc.pi = vkPresentInfoKHR{vkStructureTypePresentInfoKHR, piNext, 1, uint64(uintptr(unsafe.Pointer(&r.swap.renderDoneSems[r.curImgIdx]))), 1, uint64(uintptr(unsafe.Pointer(&r.swap.swapchain))), uint64(uintptr(unsafe.Pointer(&r.curImgIdx)))}
 		presRes = vkCall2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.sc.pi)))
+		presented = presRes == vkSuccess || presRes == vkSuboptimalKHR
 	}
 	r.dev.queueMu.Unlock()
+	if notifier != nil {
+		notifier.DidPresent(presented)
+	}
 	if res == vkSuccess {
 		r.lastSubmittedFence.Store(slot.submitVal)
 	} else {
@@ -914,6 +959,9 @@ func (r *Renderer) renderScratchBatch(plan *gpu.RDGPlan, start int, sc *scene.GP
 		if p.Kind != gpu.RDGPassMainRender || p.TargetIdx < 0 || int(p.TargetIdx) >= len(plan.Targets) || (int(p.TargetIdx) < len(r.targetPerGroup) && r.targetPerGroup[p.TargetIdx]) {
 			break
 		}
+		if r.targetSkipped[p.TargetIdx] {
+			continue
+		}
 		if partialDirty && len(activeDirty) > 0 && !rectOverlapsDirty(p.CopyROI, activeDirty) {
 			r.targetSkipped[p.TargetIdx] = true
 		} else {
@@ -999,6 +1047,8 @@ func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *sce
 		if !rectOverlapsDirty(p.CopyROI, activeDirty) || (p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSkipped) && r.targetSkipped[p.TargetIdx]) {
 			return
 		}
+	} else if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSkipped) && r.targetSkipped[p.TargetIdx] {
+		return
 	}
 	dstTex, parentROI, dstNeedsClear := r.resolveTargetTex(plan, p.DstTargetIdx, mainTex, seq)
 	srcTex, atlasRect, maskTex, maskRect, zt := r.resolveLayerSrcAndMask(p, plan, seq)
@@ -1509,6 +1559,9 @@ func (r *Renderer) encodeSpanRange(targetTex *vkTex, targetScissor *vkRect2D, ma
 						continue
 					}
 				}
+				if !useCPU && spIdx < len(sc.Spans) && sc.Spans[spIdx].ItemCount == 0 {
+					continue
+				}
 				cnt, base := uint32(0), uint32(0)
 				if useCPU {
 					if len(sc.Spans) == 0 {
@@ -1867,6 +1920,9 @@ func vkPlanNeedsDepthPreserve(plan *gpu.RDGPlan, hasCustom bool) bool {
 				brokeAfterMain = true
 			}
 		case gpu.RDGPassScratchGroup:
+			if seenMain && p.Blend == scene.BlendNormal && p.DstTargetIdx < 0 && brokeAfterMain {
+				return true
+			}
 			if seenMain && (p.Blend != scene.BlendNormal || p.DstTargetIdx >= 0) {
 				brokeAfterMain = true
 			}

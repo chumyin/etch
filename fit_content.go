@@ -64,7 +64,7 @@ func (w *Window) connectFit(c *content.Conn) {
 func (w *Window) fitNative(width, height float64) {
 	if f := w.fit; f != nil {
 		f.width, f.height, f.measured = width, height, true
-		postMain(w.resizeFitNative)
+		PostOnMain(w.resizeFitNative)
 	}
 }
 

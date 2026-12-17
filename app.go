@@ -134,7 +134,7 @@ func (a *Application) WhenReady(fn func()) {
 		return
 	}
 	a.mu.Unlock()
-	postMain(fn)
+	PostOnMain(fn)
 }
 
 // IsReady reports whether the application has finished launching.
@@ -156,7 +156,7 @@ func (a *Application) quitForReload() {
 }
 
 func (a *Application) quitWith(reloading bool) {
-	postMain(func() {
+	PostOnMain(func() {
 		if a.stopping {
 			backend().Quit()
 			return
@@ -186,7 +186,7 @@ func (a *Application) stopLoop() {
 func (a *Application) loopStopping() {
 	a.stopping = true
 	if stopGrace > 0 {
-		time.AfterFunc(stopGrace, func() { postMain(a.forceStop) })
+		time.AfterFunc(stopGrace, func() { PostOnMain(a.forceStop) })
 	}
 }
 
@@ -375,7 +375,7 @@ func (a *Application) handleReady() {
 		fn()
 	}
 	// After the windows the app opens when ready, which URLs may target.
-	postMain(launchArgs)
+	PostOnMain(launchArgs)
 }
 
 // waitReady blocks a goroutine other than the main one until the
@@ -409,7 +409,7 @@ func (a *Application) Relaunch(args ...string) {
 	} else {
 		args = slices.Clone(args)
 	}
-	postMain(func() {
+	PostOnMain(func() {
 		a.relaunchArgs = args
 		if a.stopping {
 			a.relaunch = true

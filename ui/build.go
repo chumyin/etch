@@ -102,6 +102,8 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	}
 	ss.readsViewport = false
 	ss.readsScale = false
+	ss.readsFocus = false
+	ss.readsActiveDrag = false
 	ss.readsEnvMask = 0
 	ss.ctxReads = ss.ctxReads[:0]
 	ss.ctxSubtreeReads = ss.ctxSubtreeReads[:0]
@@ -110,6 +112,8 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	ss.scratchGen = nextScratchGen.Add(1)
 	ss.colorScratch = ss.colorScratch[:0]
 	ss.floatScratch = ss.floatScratch[:0]
+	ss.hasWakeDelay = false
+	ss.wakeDelay = 0
 
 	prevUnsubs := len(ss.unsubs)
 	prevUses := len(ss.uses)
@@ -228,6 +232,8 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 		}
 		ss.motions = out
 	}
+
+	v.syncScopeWakeTimer(scID)
 
 	if v.dev != nil {
 		if !v.dev.ctlAttached.Load() && ctl.Active() != nil {

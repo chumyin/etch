@@ -223,6 +223,10 @@ func (v *View) freeScope(scID scopeID) {
 		v.deletedSegIDs = append(v.deletedSegIDs, ss.seg.segID)
 		v.orderEmitDirty = true
 	}
+	if ss.wakeSlot != nil {
+		ss.wakeSlot.Dispose()
+		ss.wakeSlot = nil
+	}
 	for _, sub := range ss.unsubs {
 		if sub.unsub != nil {
 			sub.unsub(v, scID)

@@ -38,6 +38,50 @@ func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
 	return false
 }
 
+func (v *View) isLogicalDescendantOrEqual(child, ancestor NodeID) bool {
+	cur := child
+	for hops := 0; cur != 0 && int(cur) < v.nodeLen() && hops < 64; hops++ {
+		if cur == ancestor {
+			return true
+		}
+		if v.isPortalNode(cur) {
+			if anchor := v.portals[cur].AnchorRef; anchor != nil {
+				if aid := anchor.nodeID(); aid != 0 && aid != cur {
+					if v.isDescendantOrEqual(cur, ancestor) {
+						return true
+					}
+					cur = aid
+					continue
+				}
+			}
+		}
+		cur = v.hdr(cur).Parent
+	}
+	return false
+}
+
+func (v *View) recordFocusRead() {
+	if v != nil && v.inScopeBuild && v.ctx.curScope != 0 && int(v.ctx.curScope) < len(v.scopes) {
+		v.scopes[v.ctx.curScope].readsFocus = true
+	}
+}
+
+func (v *View) notifyFocusReaders() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	marked := false
+	for i := 1; i < len(v.scopes); i++ {
+		if v.scopes[i].alive && v.scopes[i].readsFocus {
+			v.markScopeDirtyFlag(scopeID(i))
+			marked = true
+		}
+	}
+	if marked {
+		v.markBuildDirty()
+	}
+}
+
 func (v *View) selfFocusSpec(id NodeID) (focusable bool, tabIndex int) {
 	if v == nil || !v.nodeAlive(id) {
 		return false, 0
@@ -47,7 +91,7 @@ func (v *View) selfFocusSpec(id NodeID) (focusable bool, tabIndex int) {
 		return false, 0
 	}
 	focusable = hdr.HitFlags&uint16(hit.FlagFocusable) != 0 ||
-		(hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil)
+		(hdr.Flags&nodeFlagTextInput != 0 && (v.textInputs[id].Client != nil || v.textInputs[id].NoInputMethod))
 	if in := v.nodeInteractIf(id); in != nil {
 		if in.hasFocusNode && in.focusNode.Disabled {
 			return false, 0
@@ -113,18 +157,26 @@ func (v *View) Blur() {
 	}
 }
 func (v *View) FocusedKey() (NodeKey, bool) {
+	v.recordFocusRead()
 	return nodeKeySafe(v, v.focusedNode), v != nil && v.isNodeFocusable(v.focusedNode)
 }
 func (v *View) IsFocused(key NodeKey) bool {
+	v.recordFocusRead()
 	return v != nil && key != 0 && v.focusedNode != 0 && v.resolveNodeKey(key) == v.focusedNode && v.isNodeFocusable(v.focusedNode)
 }
 func (v *View) IsFocusVisible(k NodeKey) bool { return v.IsFocused(k) && v.focusVisible }
 func (v *View) FocusWithin(key NodeKey) bool {
-	return v != nil && key != 0 && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) && v.isDescendantOrEqual(v.focusedNode, v.resolveNodeKey(key))
+	v.recordFocusRead()
+	return v != nil && key != 0 && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) && v.isLogicalDescendantOrEqual(v.focusedNode, v.resolveNodeKey(key))
 }
 func (c *Ctx) FocusTakesText() bool { return c != nil && c.v.FocusTakesText() }
 func (v *View) FocusTakesText() bool {
-	return v != nil && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) && v.textInputs[v.focusedNode].Client != nil
+	v.recordFocusRead()
+	if v == nil || v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
+		return false
+	}
+	opts, ok := v.textInputs[v.focusedNode]
+	return ok && (opts.Client != nil || opts.NoInputMethod)
 }
 
 func (v *View) flushPendingFocus() {
@@ -158,6 +210,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 		return false
 	}
 	v.focusedNode, v.focusVisible = next, next != 0 && visible
+	v.notifyFocusReaders()
 	if v.surf != nil && v.surf.Router() != nil {
 		var gen uint32
 		if next != 0 {

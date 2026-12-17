@@ -354,7 +354,7 @@ func ScrollArea(
 
 			curX, curY := sc.Offset()
 
-			ui.Box(c).Fill().PassThrough().Clip(ui.ClipRect).Body(func() {
+			ui.Box(c).Float().InsetTop(0).InsetRight(0).InsetBottom(0).InsetLeft(0).PassThrough().Clip(ui.ClipRect).Body(func() {
 				if renderV != nil {
 					buildScrollbar(c, scrollbarConfig{
 						orient:        ScrollVertical,

@@ -33,7 +33,7 @@ type Surface struct {
 	hitIdx                                              *hit.Index
 	router                                              *hit.Router
 	dirty                                               DirtyGrid
-	pacerMu, residencyMu, rendererMu                    sync.Mutex // pacerMu: wake() may hit pacer directly when Conn.Post is nil
+	pacerMu, residencyMu, rendererMu, resMu             sync.Mutex // pacerMu: wake() may hit pacer directly when Conn.Post is nil
 	pacer                                               pacing.Pacer
 	clockZero, residencyAnchorWall                      time.Time
 	lastPacerNow, residencyDeadline, residencyAnchorNow time.Duration
@@ -1322,6 +1322,7 @@ func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 	s.access.flush(true, c.Surface)
 	s.hasAccessFlushed, s.pendingAccessFlush, s.lastAccessFlush = true, false, now
 }
+
 type residencyTimerOp struct {
 	cancelHost driver.IdleTimerHost
 	schedHost  driver.IdleTimerHost

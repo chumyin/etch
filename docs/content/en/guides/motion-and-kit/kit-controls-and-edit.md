@@ -41,6 +41,7 @@ import (
 | `Disabled`, `DescribedBy` | All three | Disables input/focus (`AccessDisabled`) and links descriptive refs. |
 | `Busy` | `ButtonOpts` | Sets `AccessBusy` state. |
 | `Role` | `ButtonOpts` | Overrides default `RoleButton`. |
+| `States` | `ButtonOpts` | Additional `input.AccessStates` (e.g. `AccessChecked`, `AccessSelected`) merged with `Disabled`/`Focusable`/`Busy`. |
 | `PreserveFocus` | `ButtonOpts`, `ToggleButtonOpts` | Keeps keyboard focus on the previously focused element (ideal for formatting toolbar buttons that act on a `TextArea` selection). |
 | `StopPropagation` | `ButtonOpts`, `ToggleButtonOpts` | Stops pointer-down, click, and key-down bubbling. |
 | `OnPress func(*ui.InputEvent)` | `ButtonOpts`, `LinkOpts` | Runs before `onClick`/`onNavigate` with full pointer button (including middle-click) and modifier keys (`ModSuper`/`ModCtrl` to open in a new window). |

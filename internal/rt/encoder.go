@@ -55,6 +55,13 @@ type Encoder struct {
 	// Fallback read-only shared transforms/clips used in incremental (no-shared-table) mode.
 	readXFs   []scene.TransformGPU
 	readClips []scene.ClipNode
+
+	leafActive       bool
+	leafXFDepth      int
+	leafClipDepth    int
+	leafClipMetaBase int
+	leafTxnXFBase    int
+	leafTxnClipBase  int
 }
 
 // NewEncoder allocates a reusable Encoder for L2 frame building.
@@ -70,6 +77,7 @@ func (e *Encoder) active() bool { return e != nil && e.txn != nil && e.seg != ni
 
 func (e *Encoder) resetStacks() {
 	e.curTransform, e.curClip, e.curSpan, e.dynamicXFDepth, e.dynamicClipDepth = 0, scene.ClipNone, 0, 0, 0
+	e.leafActive, e.leafXFDepth, e.leafClipDepth, e.leafClipMetaBase, e.leafTxnXFBase, e.leafTxnClipBase = false, 0, 0, 0, 0, 0
 	e.xfStack, e.clipStack, e.clipMeta, e.spanStack, e.curveTable = e.xfStack[:0], e.clipStack[:0], e.clipMeta[:0], e.spanStack[:0], nil
 	clear(e.metricMap)
 }
@@ -106,28 +114,72 @@ func (e *Encoder) clips() []scene.ClipNode {
 
 // TransformAt returns the transform at idx if present.
 func (e *Encoder) TransformAt(idx uint16) (scene.TransformGPU, bool) {
-	if e != nil {
-		if xfs := e.transforms(); int(idx) < len(xfs) {
-			return xfs[idx], true
+	if e != nil && e.txn != nil {
+		if nRead := len(e.readXFs); nRead > 0 {
+			if int(idx) < nRead {
+				return e.readXFs[idx], true
+			}
+			if off := int(idx) - nRead; off >= 0 && off < len(e.txn.Transforms) {
+				return e.txn.Transforms[off], true
+			}
+			return scene.TransformGPU{}, false
+		}
+		if int(idx) < len(e.txn.Transforms) {
+			return e.txn.Transforms[idx], true
 		}
 	}
 	return scene.TransformGPU{}, false
 }
 
+// ClipAt returns the clip node at idx if present.
+func (e *Encoder) ClipAt(idx int32) (scene.ClipNode, bool) {
+	if e != nil && e.txn != nil && idx >= 0 {
+		if nRead := len(e.readClips); nRead > 0 {
+			if int(idx) < nRead {
+				return e.readClips[idx], true
+			}
+			if off := int(idx) - nRead; off >= 0 && off < len(e.txn.Clips) {
+				return e.txn.Clips[off], true
+			}
+			return scene.ClipNode{}, false
+		}
+		if int(idx) < len(e.txn.Clips) {
+			return e.txn.Clips[idx], true
+		}
+	}
+	return scene.ClipNode{}, false
+}
+
 // TransformCount returns the number of transforms in the active frame table.
 func (e *Encoder) TransformCount() int {
-	if e == nil {
+	if e == nil || e.txn == nil {
 		return 0
 	}
-	return len(e.transforms())
+	return len(e.readXFs) + len(e.txn.Transforms)
 }
 
 // ClipCount returns the number of clips in the active frame table.
 func (e *Encoder) ClipCount() int {
+	if e == nil || e.txn == nil {
+		return 0
+	}
+	return len(e.readClips) + len(e.txn.Clips)
+}
+
+// TransformStackDepth returns the active PushTransform nesting depth.
+func (e *Encoder) TransformStackDepth() int {
 	if e == nil {
 		return 0
 	}
-	return len(e.clips())
+	return len(e.xfStack)
+}
+
+// ClipStackDepth returns the active PushClipRect nesting depth.
+func (e *Encoder) ClipStackDepth() int {
+	if e == nil {
+		return 0
+	}
+	return len(e.clipStack)
 }
 
 // ItemCount returns the number of items emitted into the active segment.
@@ -332,10 +384,11 @@ func (e *Encoder) PushLocalTransformMat4(m [16]float32, backfaceCull bool) uint1
 
 func (e *Encoder) pushTransformWithNode(xf scene.TransformGPU, node TransformNode) uint16 {
 	e.xfStack = append(e.xfStack, e.curTransform)
-	if len(e.txn.Transforms) > math.MaxUint16 {
+	total := len(e.readXFs) + len(e.txn.Transforms)
+	if total > math.MaxUint16 {
 		return e.curTransform
 	}
-	idx := uint16(len(e.txn.Transforms))
+	idx := uint16(total)
 	e.txn.Transforms = append(e.txn.Transforms, xf)
 	e.txn.TransformNodes = append(e.txn.TransformNodes, node)
 	e.curTransform = idx
@@ -382,7 +435,7 @@ func (e *Encoder) PopTransform() {
 // CurrentTransform returns the active transform index.
 func (e *Encoder) CurrentTransform() uint16 { return e.curTransform }
 
-func isPixelAlignedClip(r [4]float32, scale float32) bool {
+func isPixelAlignedClip(r [4]float32, scale, vpW, vpH float32) bool {
 	if scale <= 0 {
 		scale = 1
 	}
@@ -390,7 +443,12 @@ func isPixelAlignedClip(r [4]float32, scale float32) bool {
 		pv := float64(v * scale)
 		return math.Abs(pv-math.Round(pv)) < 1e-3
 	}
-	return aligned(r[0]) && aligned(r[1]) && aligned(r[0]+r[2]) && aligned(r[1]+r[3])
+	x0, y0, x1, y1 := r[0], r[1], r[0]+r[2], r[1]+r[3]
+	x0OK := x0 <= 0 || aligned(x0)
+	y0OK := y0 <= 0 || aligned(y0)
+	x1OK := aligned(x1) || (vpW > 0 && float64(x1)*float64(scale) >= math.Round(float64(vpW)*float64(scale)))
+	y1OK := aligned(y1) || (vpH > 0 && float64(y1)*float64(scale) >= math.Round(float64(vpH)*float64(scale)))
+	return x0OK && y0OK && x1OK && y1OK
 }
 
 // PushClipRect appends a ClipNode parented to CurrentClip and activates it.
@@ -403,36 +461,28 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	meta := clipMetaEntry{}
 	if e.dynamicClipDepth == 0 && radii == [4]float32{} && flags == 0 {
 		pMetaIdx := len(e.clipMeta) - 1
-		if e.curTransform == 0 {
-			if e.dynamicXFDepth == 0 && isPixelAlignedClip(rect, e.scale) && (e.curClip == scene.ClipNone || (pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == 0 && e.clipMeta[pMetaIdx].dynXFDepth == 0)) {
-				r := rect
-				if e.curClip != scene.ClipNone {
-					pr := e.clipMeta[pMetaIdx].rect
-					x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
-					x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
-					r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
-				}
-				rect, parent, flags = r, scene.ClipNone, uint32(scene.ClipFlagAxisRect)
-				e.txn.SceneFlags |= scene.SceneFlagHasAxisRectClips
-				meta = clipMetaEntry{axisRect: true, xfIdx: 0, dynXFDepth: 0, rect: r, parentIdx: scene.ClipNone, parentMeta: -1}
-			}
-		} else {
-			r := rect
-			parMeta := pMetaIdx
-			if pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == e.curTransform && e.clipMeta[pMetaIdx].dynXFDepth == e.dynamicXFDepth {
-				pr := e.clipMeta[pMetaIdx].rect
-				x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
-				x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
-				r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
-				parent = e.clipMeta[pMetaIdx].parentIdx
-				parMeta = e.clipMeta[pMetaIdx].parentMeta
-			}
-			rect = r
-			meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: r, parentIdx: parent, parentMeta: parMeta}
+		r := rect
+		parMeta := pMetaIdx
+		if (!e.leafActive || pMetaIdx >= e.leafClipMetaBase) && pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == e.curTransform && e.clipMeta[pMetaIdx].dynXFDepth == e.dynamicXFDepth {
+			pr := e.clipMeta[pMetaIdx].rect
+			x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
+			x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
+			r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
+			parent = e.clipMeta[pMetaIdx].parentIdx
+			parMeta = e.clipMeta[pMetaIdx].parentMeta
 		}
+		rect = r
+		if e.curTransform == 0 && e.dynamicXFDepth == 0 && parent == scene.ClipNone && isPixelAlignedClip(r, e.scale, e.txn.LayoutWidth, e.txn.LayoutHeight) {
+			flags = uint32(scene.ClipFlagAxisRect)
+			e.txn.SceneFlags |= scene.SceneFlagHasAxisRectClips
+		}
+		meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: r, parentIdx: parent, parentMeta: parMeta}
+	}
+	if radii == [4]float32{} && flags&uint32(scene.ClipFlagSquircle|scene.ClipFlagBevel) == 0 {
+		flags |= uint32(scene.ClipFlagUniform)
 	}
 	e.clipMeta = append(e.clipMeta, meta)
-	idx := int32(len(e.txn.Clips))
+	idx := int32(len(e.readClips) + len(e.txn.Clips))
 	e.txn.Clips = append(e.txn.Clips, scene.ClipNode{Rect: rect, Radii: radii, ParentIdx: parent, XFIdx: uint32(e.curTransform), Flags: flags})
 	e.curClip = idx
 	return idx

@@ -18,6 +18,7 @@ type ButtonOpts struct {
 	TestID          string
 	KeyShortcuts    string
 	Role            input.AccessRole
+	States          input.AccessStates
 	Disabled        bool
 	Busy            bool
 	PreserveFocus   bool
@@ -43,7 +44,7 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 	if role == 0 {
 		role = input.RoleButton
 	}
-	var states input.AccessStates
+	states := o.States
 	if o.Disabled {
 		states |= input.AccessDisabled
 	} else if !o.PreserveFocus {

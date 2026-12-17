@@ -650,6 +650,11 @@ type theme struct{ b *Backend }
 
 func (t theme) IsDark() bool { return t.b.isDark() }
 
+func (t theme) SystemIsDark() bool {
+	light, ok := regDWORD(hkeyCurrentUser, personalizeKey, "AppsUseLightTheme")
+	return ok && light == 0
+}
+
 // UIFont resolves the native Windows UI font family:
 // NONCLIENTMETRICS.MessageFont on CJK/non-Segoe locales (e.g. Microsoft YaHei UI,
 // Yu Gothic UI, Malgun Gothic), Segoe UI Variable Text on Windows 11, or Segoe UI.

@@ -110,6 +110,80 @@ func (e *Encoder) ResetOpenSegmentBase() {
 	e.seg.BaseClip = e.curClip
 }
 
+// BeginLeafSegment marks the start of a candidate self-contained retained leaf
+// segment so balanced local PushTransform/PopTransform and PushClipRect/PopClip
+// pairs can be captured into the segment payload on CommitLeafSegment.
+func (e *Encoder) BeginLeafSegment() {
+	if !e.active() {
+		return
+	}
+	e.leafActive = true
+	e.leafXFDepth = len(e.xfStack)
+	e.leafClipDepth = len(e.clipStack)
+	e.leafClipMetaBase = len(e.clipMeta)
+	e.leafTxnXFBase = len(e.txn.Transforms)
+	e.leafTxnClipBase = len(e.txn.Clips)
+	e.seg.XFStart = uint16(e.TransformCount())
+	e.seg.ClipStart = int32(e.ClipCount())
+}
+
+// LeafStacksBalanced reports whether transform, clip, and layer stacks are back
+// at the exact depth captured by BeginLeafSegment.
+func (e *Encoder) LeafStacksBalanced() bool {
+	return e != nil && len(e.xfStack) == e.leafXFDepth && len(e.clipStack) == e.leafClipDepth && len(e.spanStack) == 0
+}
+
+// EndLeafSegmentFallback clears leaf-capture tracking without truncating txn tables.
+// When discardLocal is true (failed seed-only update), any unbalanced stack frames and
+// transient txn transforms/clips pushed since BeginLeafSegment are rolled back.
+func (e *Encoder) EndLeafSegmentFallback(discardLocal bool) {
+	if e == nil {
+		return
+	}
+	if discardLocal && e.txn != nil {
+		for len(e.xfStack) > e.leafXFDepth {
+			e.PopTransform()
+		}
+		for len(e.clipStack) > e.leafClipDepth {
+			e.PopClip()
+		}
+		if e.leafTxnXFBase <= len(e.txn.Transforms) {
+			e.txn.Transforms = e.txn.Transforms[:e.leafTxnXFBase]
+			e.txn.TransformNodes = e.txn.TransformNodes[:min(e.leafTxnXFBase, len(e.txn.TransformNodes))]
+		}
+		if e.leafTxnClipBase <= len(e.txn.Clips) {
+			e.txn.Clips = e.txn.Clips[:e.leafTxnClipBase]
+		}
+	}
+	e.leafActive = false
+	e.leafClipMetaBase = 0
+}
+
+// CommitLeafSegment captures any balanced local transforms and clips pushed since
+// BeginLeafSegment into the segment payload, removes them from the shared txn tables,
+// and commits the segment.
+func (e *Encoder) CommitLeafSegment(id SegmentID, originX, originY float32, devOn, dynamic bool, localDmg []geom.RectF) {
+	if e == nil || e.txn == nil || e.seg == nil {
+		return
+	}
+	if e.leafActive {
+		p := e.seg
+		if len(e.txn.Transforms) > e.leafTxnXFBase {
+			p.Transforms = append(p.Transforms[:0], e.txn.Transforms[e.leafTxnXFBase:]...)
+			p.TransformNodes = append(p.TransformNodes[:0], e.txn.TransformNodes[e.leafTxnXFBase:]...)
+			e.txn.Transforms = e.txn.Transforms[:e.leafTxnXFBase]
+			e.txn.TransformNodes = e.txn.TransformNodes[:e.leafTxnXFBase]
+		}
+		if len(e.txn.Clips) > e.leafTxnClipBase {
+			p.Clips = append(p.Clips[:0], e.txn.Clips[e.leafTxnClipBase:]...)
+			e.txn.Clips = e.txn.Clips[:e.leafTxnClipBase]
+		}
+		e.leafActive = false
+		e.leafClipMetaBase = 0
+	}
+	e.CommitSegment(id, originX, originY, devOn, dynamic, localDmg)
+}
+
 // CommitSegment seals the currently open store-owned segment payload, attaches it to the
 // active SceneTxn under id (with optional dynamic headroom and local damage), and opens
 // a fresh pooled segment payload for subsequent emissions. Zero slice copies occur.
@@ -167,14 +241,8 @@ func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, axisRect bool, 
 
 // CurrentClipSnap returns the active ClipNode if curClip >= 0.
 func (e *Encoder) CurrentClipSnap() (has bool, node scene.ClipNode) {
-	if e == nil || e.curClip < 0 {
-		return false, scene.ClipNode{}
-	}
-	clips := e.clips()
-	if int(e.curClip) >= len(clips) {
-		return false, scene.ClipNode{}
-	}
-	return true, clips[e.curClip]
+	node, has = e.ClipAt(e.curClip)
+	return has, node
 }
 
 // AxisClipSnap reports whether the top of the clip stack is a collapsed axis-aligned rect clip at the active transform.
@@ -216,7 +284,6 @@ func (e *Encoder) OpenSegmentScreenBounds() (geom.RectF, bool) {
 	if !e.active() {
 		return geom.RectF{}, false
 	}
-	xfs := e.transforms()
 	var out geom.RectF
 	has := false
 	addRect := func(r geom.RectF) {
@@ -236,8 +303,8 @@ func (e *Encoder) OpenSegmentScreenBounds() (geom.RectF, bool) {
 		}
 		xfIdx, _ := scene.UnpackXFFlags(bd.XFFlags)
 		lb := geom.RectF{X: float64(bd.LX0), Y: float64(bd.LY0), W: float64(bd.LX1 - bd.LX0), H: float64(bd.LY1 - bd.LY0)}
-		if int(xfIdx) < len(xfs) {
-			if pr, ok := scene.ProjectRectH(xfs[xfIdx], lb); ok {
+		if xf, ok := e.TransformAt(xfIdx); ok {
+			if pr, okP := scene.ProjectRectH(xf, lb); okP {
 				addRect(pr)
 				continue
 			}

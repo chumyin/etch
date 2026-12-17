@@ -831,8 +831,10 @@ type shell struct{ b *Backend }
 func (s shell) OpenExternal(url string) error {
 	return xdg.OpenExternal(s.b.bus, url, s.b.pendingToken)
 }
-func (s shell) OpenPath(path string) error                      { return xdg.OpenPath(s.b.bus, path, s.b.pendingToken) }
-func (s shell) ShowItemInFolder(path string) error                { return xdg.ShowItemInFolder(s.b.bus, path, s.b.pendingToken) }
+func (s shell) OpenPath(path string) error { return xdg.OpenPath(s.b.bus, path, s.b.pendingToken) }
+func (s shell) ShowItemInFolder(path string) error {
+	return xdg.ShowItemInFolder(s.b.bus, path, s.b.pendingToken)
+}
 func (shell) TrashItem(path string) error                       { return xdg.TrashItem(path) }
 func (shell) TrashItemResult(path string) (string, error)       { return xdg.TrashItemResult(path) }
 func (shell) PreviewItem(string) error                          { return driver.ErrUnsupported }
@@ -884,6 +886,10 @@ func (t theme) IsDark() bool {
 	case "dark":
 		return true
 	}
+	return t.SystemIsDark()
+}
+
+func (t theme) SystemIsDark() bool {
 	if scheme, ok := t.b.portal.ColorScheme(); ok && scheme != portalColorSchemeNone {
 		return scheme == portalColorSchemeDark
 	}

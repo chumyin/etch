@@ -9,9 +9,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -91,10 +90,36 @@ func (c *Ctx) ActiveDrag() (DragState, bool) {
 	return c.v.ActiveDrag()
 }
 func (v *View) ActiveDrag() (DragState, bool) {
-	if v == nil || !v.activeDrag.state.Active {
+	if v == nil {
+		return DragState{}, false
+	}
+	if v.inScopeBuild && v.ctx.curScope != 0 && int(v.ctx.curScope) < len(v.scopes) {
+		v.scopes[v.ctx.curScope].readsActiveDrag = true
+	}
+	if !v.activeDrag.state.Active {
 		return DragState{}, false
 	}
 	return v.activeDrag.state, true
+}
+
+func (v *View) notifyActiveDragReaders(forceRoot bool) {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	marked := false
+	if forceRoot {
+		v.markScopeDirtyFlag(1)
+		marked = true
+	}
+	for i := 1; i < len(v.scopes); i++ {
+		if v.scopes[i].alive && v.scopes[i].readsActiveDrag {
+			v.markScopeDirtyFlag(scopeID(i))
+			marked = true
+		}
+	}
+	if marked {
+		v.markBuildDirty()
+	}
 }
 func (v *View) clearPendingDrag() { v.pendingDrag = pendingDragReq{} }
 
@@ -103,6 +128,11 @@ func (v *View) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
 	for cur := hitID; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if ds, ok := v.dragSources[cur]; ok && ds.OnDragStart != nil {
 			v.pendingDrag = pendingDragReq{true, cur, ev.X, ev.Y, ev}
+			return
+		}
+		in := v.nodeInteractIf(cur)
+		if v.hdr(cur).Flags&nodeFlagTextInput != 0 || (in != nil && (in.onClick != nil || in.onPointerDown != nil ||
+			(in.hasInput && (in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil)))) {
 			return
 		}
 		if v.isModalPortalNode(cur) {
@@ -170,11 +200,17 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit
 					v.surf.SetChannel(v.dragChX, tx)
 					v.surf.SetChannel(v.dragChY, ty)
 				}
-				v.markScopeDirtyFlag(1)
-				v.markBuildDirty()
+				v.notifyActiveDragReaders(true)
+			} else {
+				v.notifyActiveDragReaders(false)
 			}
+		} else {
+			v.notifyActiveDragReaders(false)
 		}
 		v.stepInternalDrag(ev, false, dropHits)
+	}
+	if payload.Native {
+		v.notifyActiveDragReaders(false)
 	}
 	return true
 }
@@ -190,10 +226,14 @@ func (v *View) dropTargetAcceptsNode(id NodeID, formats []transfer.Format, isLoc
 	if !ok {
 		return false
 	}
-	if _, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...); okFmt {
-		return true
+	if len(dt.AcceptFormats) == 0 {
+		return isLocal || len(formats) > 0
 	}
-	return len(dt.AcceptFormats) == 0 && (isLocal || len(formats) > 0)
+	if len(formats) == 0 {
+		return isLocal
+	}
+	_, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...)
+	return okFmt
 }
 
 func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool, l1Hits []rt.DropHit) (NodeID, float32, float32) {
@@ -285,27 +325,15 @@ func (v *View) dragGhostFloat(c *Ctx, ch rt.ChannelID, val float32) Float {
 	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: val})}
 }
 
-func (v *View) markSubtreePassThrough(id NodeID) {
-	if id == 0 || !v.nodeAlive(id) {
-		return
-	}
-	h := v.hdr(id)
-	h.HitFlags = (h.HitFlags &^ uint16(hit.FlagOpaque)) | uint16(hit.FlagPassThrough)
-	for ch := h.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-		v.markSubtreePassThrough(ch)
-	}
-}
-
 func (v *View) renderDragPreviewPortal(c *Ctx) {
 	if v == nil || !v.activeDrag.state.Active || v.activeDrag.state.Payload.Native || v.activeDrag.preview == nil {
 		return
 	}
 	p := v.activeDrag.state.Payload
 	tx, ty := v.activeDrag.state.WindowX-float32(p.HotX), v.activeDrag.state.WindowY-float32(p.HotY)
-	h := Portal(c, PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThrough().
+	Portal(c, PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThroughSubtree().
 		BindTranslate(v.dragGhostFloat(c, v.dragChX, tx), v.dragGhostFloat(c, v.dragChY, ty)).
 		Body(func() { v.activeDrag.preview(c) })
-	v.markSubtreePassThrough(h.id)
 }
 
 func dragEdgeDelta(pos, start, size, dtSec float32) float32 {
@@ -418,10 +446,7 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 	onEnd, hadPreview := v.activeDrag.onEnd, v.activeDrag.preview != nil
 	v.activeDrag = activeDragSession{}
 	v.setCapturedNode(0)
-	if hadPreview {
-		v.markScopeDirtyFlag(1)
-		v.markBuildDirty()
-	}
+	v.notifyActiveDragReaders(hadPreview)
 	if onEnd != nil {
 		onEnd(res)
 	}

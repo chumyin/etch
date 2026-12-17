@@ -33,7 +33,28 @@ func (v *View) syncScrollLayoutExtents(id NodeID, contentW, contentH, vpW, vpH f
 		st.max[0], st.max[1] = maxX, maxY
 		st.contentW, st.contentH = contentW, contentH
 		st.viewportW, st.viewportH = vpW, vpH
+		hasPos, hasAnim, p, pSpec, hasDlt, d := st.pendPos, st.pendAnim, st.pendP, st.pendSpec, st.pendDelta, st.pendD
+		if len(v.ctx.buildFrames) == 0 && (sn.chX.Valid() || sn.chY.Valid() || v.surf == nil) {
+			st.pendPos, st.pendAnim, st.pendDelta, st.pendD, st.pendSpec = false, false, false, [2]float32{}, SpringSpec{}
+		} else {
+			hasPos, hasDlt = false, false
+		}
 		st.mu.Unlock()
+		if v.surf != nil {
+			if axes&ScrollHorizontal != 0 {
+				v.configureScrollChannel(sn.chX, maxX, vpW, sn.opts.SnapIntervalX, sn.opts.SnapPointsX, sn.opts)
+			}
+			if axes&ScrollVertical != 0 {
+				v.configureScrollChannel(sn.chY, maxY, vpH, sn.opts.SnapIntervalY, sn.opts.SnapPointsY, sn.opts)
+			}
+		}
+		if hasPos {
+			st.move(p[0], p[1], false, hasAnim, pSpec)
+		}
+		if hasDlt {
+			st.move(d[0], d[1], true, false, SpringSpec{})
+		}
+		return
 	}
 	if v.surf != nil {
 		if axes&ScrollHorizontal != 0 {

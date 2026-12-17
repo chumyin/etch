@@ -153,6 +153,9 @@ const (
 	BorderCenter
 	// BorderOutside strokes outward from the box edge without shrinking content.
 	BorderOutside
+	// BorderOverlay strokes inward from the box edge over children without
+	// shrinking layout content or triggering relayout on width changes.
+	BorderOverlay
 )
 
 // Border configures a rounded, per-side, gradient, or styled stroke on a container node.

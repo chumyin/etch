@@ -5,9 +5,9 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/hit"
 	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -56,6 +56,9 @@ const (
 	TargetBorderColor
 	TargetRectSize
 	TargetClipSize
+	TargetItemRadius
+	TargetClipRadius
+	TargetBorderWidth
 )
 
 const (
@@ -72,6 +75,7 @@ const (
 	ExprSmoothstep
 	ExprAdd
 	ExprMul
+	ExprDiv
 )
 
 // EventMask declares pointer triggers for Transient Hover Leasing & ChannelBinds.

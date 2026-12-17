@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
@@ -1689,5 +1689,40 @@ func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
 	}
 	if hostR.dev.ValidationErrors() != 0 {
 		t.Fatalf("VVL reported %d errors", hostR.dev.ValidationErrors())
+	}
+}
+
+func TestVulkanZeroAlphaScratchGroupSkipped(t *testing.T) {
+	const w, h = 128, 96
+	sc := &scene.GPUScene{
+		LayoutWidth: w, LayoutHeight: h, Scale: 1,
+		ClearColor: [4]float32{0, 0, 0, 1},
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, w, h}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: -1, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{16, 16, 64, 48}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: -1, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		},
+		LayerOps: []scene.LayerOp{
+			{Kind: scene.LayerOpPush, SpanIdx: 1, Opacity: 0, Blend: scene.BlendNormal, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 48}},
+			{Kind: scene.LayerOpPop, SpanIdx: 2},
+		},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}, DepthBiasPassA: true},
+			{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 48}, DepthBiasPassA: true},
+		},
+	}
+	addTestBounds(sc)
+	sc.Bounds[0].SpanID, sc.Bounds[1].SpanID = 0, 1
+
+	pix, _, r := renderBothParity(t, w, h, 1, sc, gpu.Resources{}, scene.CullGPU)
+	defer r.Destroy()
+	if len(r.targetSkipped) == 0 || !r.targetSkipped[0] {
+		t.Fatalf("expected zero-alpha ScratchGroup target 0 skipped, targetSkipped=%v", r.targetSkipped)
+	}
+	if c := pxAt(pix, w, 40, 40); c[0] < 250 || c[1] > 5 || c[2] > 5 {
+		t.Fatalf("pixel (40,40) = %v, want pure red", c)
+	}
+	if r.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
 	}
 }

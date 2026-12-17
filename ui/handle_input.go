@@ -249,6 +249,26 @@ func (h Handle) HitSlop(e Edge) Handle {
 func (h Handle) Opaque() Handle        { return h.setHitFlag(hit.FlagOpaque) }
 func (h Handle) PassThrough() Handle   { return h.setHitFlag(hit.FlagPassThrough) }
 func (h Handle) PreserveFocus() Handle { return h.setHitFlag(hit.FlagPreserveFocus) }
+
+// PassThroughSubtree suppresses pointer hit-testing, hover tracking, and drop targets
+// on this node and all of its descendants (equivalent to CSS pointer-events: none),
+// without marking controls disabled or disturbing keyboard focus.
+func (h Handle) PassThroughSubtree(enabled ...bool) Handle {
+	if h.ok() {
+		on := len(enabled) == 0 || enabled[0]
+		hdr := h.c.v.hdr(h.id)
+		was := hdr.Flags&nodeFlagPassThroughSubtree != 0
+		if on {
+			hdr.Flags |= nodeFlagPassThroughSubtree
+		} else {
+			hdr.Flags &^= nodeFlagPassThroughSubtree
+		}
+		if was != on {
+			h.c.v.markSemanticEmitDirty(h.id)
+		}
+	}
+	return h
+}
 func (h Handle) Focusable() Handle {
 	if h.ok() {
 		h.c.v.markFocusNode(h.id)

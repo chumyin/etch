@@ -11,9 +11,9 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/os/input"
 )
 
 type surfaceDevState struct {
@@ -447,7 +447,7 @@ func (s *Surface) samplePixelOffscreenSoftware(x, y float32) ([4]uint8, bool) {
 	var rdg gpu.RDGCompiler
 	vp := geom.RectF{W: float64(snap.LayoutWidth), H: float64(snap.LayoutHeight)}
 	rdg.Compile(&snap, sr.Caps(), scene.CullCPU, vp, &plan)
-	if _, err := sr.Render(&snap, &plan, s.res); err != nil {
+	if _, err := sr.Render(&snap, &plan, s.ResolvedResources()); err != nil {
 		return [4]uint8{}, false
 	}
 	var pix []byte

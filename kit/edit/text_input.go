@@ -69,6 +69,7 @@ type TextInputOpts struct {
 	OnFocus          func(visible bool)
 	OnBlur           func()
 	OnKeyDown        func(*ui.InputEvent)
+	OnTextInput      func(*ui.InputEvent)
 	ReadClipboard    func() string
 	WriteClipboard   func(string)
 	Render           func(c *ui.Ctx, st TextInputRenderState)
@@ -1151,6 +1152,16 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				ctrl.handlePointerUpOrCancel(ev)
 			},
 			OnTextInput: func(ev *ui.InputEvent) {
+				if o.Disabled {
+					return
+				}
+				if o.OnTextInput != nil {
+					o.OnTextInput(ev)
+					if ev.Handled() {
+						ev.PreventDefault()
+						return
+					}
+				}
 				ctrl.resetCaretBlink(false)
 			},
 			OnCommandEnabled: func(ev *ui.InputEvent) {

@@ -351,6 +351,7 @@ Etch has **no `ui.Dispatch` function**—choose the dispatch primitive below bas
 | `view.Post(fn)` (`*ui.View`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only calls (`ref.Focus()`, `ref.ScrollIntoView()`, `ref.Bounds()`, `view.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. |
 | `win.Update(fn)` (`*etch.Window`) | Asynchronous (`postMain`), runs `fn` then calls `win.Invalidate()` | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Mutating plain non-reactive Go structs shared with your UI root from a background goroutine. |
 | `win.Invalidate()` (`*etch.Window`) | Thread-safe, atomic-coalesced dirty mark (`DirtyTree`) | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Requesting a root redraw after external non-reactive state changed. Multiple calls before the next frame coalesce into a single frame. |
+| `etch.PostOnMain(fn)` | Asynchronous on main thread (non-blocking; returns `false` after quit) | **No** | Scheduling main-thread work from background goroutines or shutdown paths without blocking the caller. |
 | `etch.RunOnMain(fn)` | Synchronous on main thread (immediate if already on main thread; dropped after quit) | **No** | Calling native OS handles (`Window.NativeHandle()`) or synchronously reading main-thread state. |
 
 ::callout
