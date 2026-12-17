@@ -11,6 +11,9 @@ const (
 	LongPress = 500 // milliseconds
 )
 
+// FrameEpoch is the process-wide monotonic epoch for SurfaceEvent timestamps and View clocks.
+var FrameEpoch = time.Now()
+
 // EmbeddedView is an embedded native view placed under a surface.
 type EmbeddedView interface {
 	// Focus gives the embedded view the keyboard.

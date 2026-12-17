@@ -415,6 +415,18 @@ func (t theme) IsDark() bool {
 	return dark
 }
 
+func (t theme) SystemIsDark() bool {
+	var dark bool
+	withPool(func() {
+		ud := send(class("NSUserDefaults"), "standardUserDefaults")
+		if ud != 0 {
+			val := send(ud, "stringForKey:", uintptr(nsString("AppleInterfaceStyle")))
+			dark = val != 0 && goString(val) == "Dark"
+		}
+	})
+	return dark
+}
+
 func (t theme) SetSource(source string) {
 	withPool(func() {
 		var appearance id

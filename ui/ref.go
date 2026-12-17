@@ -135,6 +135,11 @@ func (r *Ref) Blur() {
 
 // IsFocused reports whether the node bound to r currently holds keyboard focus.
 func (r *Ref) IsFocused() bool {
+	if r != nil {
+		if v := r.v.Load(); v != nil {
+			v.recordFocusRead()
+		}
+	}
 	id := r.nodeID()
 	if id == 0 {
 		return false
@@ -151,8 +156,14 @@ func (r *Ref) IsFocusVisible() bool {
 	return r.v.Load().focusVisible
 }
 
-// FocusWithin reports whether the currently focused node is r's node or a descendant.
+// FocusWithin reports whether the currently focused node is r's node, a descendant,
+// or inside a Portal anchored to r's subtree.
 func (r *Ref) FocusWithin() bool {
+	if r != nil {
+		if v := r.v.Load(); v != nil {
+			v.recordFocusRead()
+		}
+	}
 	id := r.nodeID()
 	if id == 0 {
 		return false
@@ -161,7 +172,7 @@ func (r *Ref) FocusWithin() bool {
 	if v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
 		return false
 	}
-	return v.isDescendantOrEqual(v.focusedNode, id)
+	return v.isLogicalDescendantOrEqual(v.focusedNode, id)
 }
 
 // ScrollIntoView reveals the node bound to r through ancestor Scroll containers.

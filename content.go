@@ -133,7 +133,7 @@ func (w *Window) attachContent(ct Content) {
 			go func() {
 				err := onMainValue(func() error { return backend().Shell().OpenExternal(url) })
 				if done != nil {
-					postMain(func() {
+					PostOnMain(func() {
 						if w.native != nil {
 							done(err)
 						}
@@ -144,7 +144,7 @@ func (w *Window) attachContent(ct Content) {
 		Invalidate: w.Invalidate,
 		Ready:      w.readyToShow,
 		Post: func(fn func()) {
-			postMain(func() {
+			PostOnMain(func() {
 				if w.native != nil {
 					fn()
 				}
@@ -161,7 +161,7 @@ func (w *Window) attachContent(ct Content) {
 			}
 			// The menu waits for the user in a loop of its own: not in the
 			// event that asked for it, which the surface is handling.
-			postMain(func() {
+			PostOnMain(func() {
 				if w.native != nil {
 					backend().PopupMenu(snap, w.native, pos)
 				}
@@ -260,7 +260,7 @@ func (w *Window) scheduleInvalidate() {
 	if !w.invalidating.CompareAndSwap(false, true) {
 		return
 	}
-	postMain(func() {
+	PostOnMain(func() {
 		w.invalidating.Store(false)
 		w.contentChanged()
 	})
@@ -271,7 +271,7 @@ func (w *Window) Update(fn func()) {
 	if fn == nil {
 		return
 	}
-	postMain(func() {
+	PostOnMain(func() {
 		fn()
 		w.Invalidate()
 	})
@@ -388,7 +388,7 @@ func (h *windowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 			// The frame waited handling events (Secrets.Get), where
 			// the settleShow NewWindow posted ran and left the
 			// window to show: it shows on the next turn.
-			postMain(h.w.settleShow)
+			PostOnMain(h.w.settleShow)
 		}
 		return outcome
 	}

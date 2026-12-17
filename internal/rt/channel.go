@@ -467,9 +467,45 @@ func (b *ChannelBank) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelI
 	s.kind, s.exprOp = ChanExpr, op
 	s.exprArgA, s.exprArgB, s.exprArgT = argA, argB, argT
 	s.exprValA, s.exprValB = valA, valB
+	s.active = b.isOperandActiveLocked(argA) || b.isOperandActiveLocked(argB) || b.isOperandActiveLocked(argT)
+	out := b.evalExprLocked(op, argA, argB, argT, valA, valB)
+	s.prevValue, s.value = s.value, out
 	s.dirty, b.topoDirty = true, true
 	b.markChanged(slot)
 	return true
+}
+
+func (b *ChannelBank) isOperandActiveLocked(id ChannelID) bool {
+	if !id.Valid() {
+		return false
+	}
+	opS, _ := b.resolve(id)
+	return opS != nil && opS.active
+}
+
+func (b *ChannelBank) evalExprLocked(op ExprOp, argA, argB, argT ChannelID, valA, valB float32) float32 {
+	a, bv, t := b.evalOperand(argA, valA), b.evalOperand(argB, valB), b.evalOperand(argT, 0)
+	switch op {
+	case ExprLerp:
+		return a + (bv-a)*t
+	case ExprClamp:
+		return min(max(t, a), bv)
+	case ExprSmoothstep:
+		var u float32
+		if bv != a {
+			u = min(max((t-a)/(bv-a), 0), 1)
+		}
+		return u * u * (3 - 2*u)
+	case ExprAdd:
+		return a + bv
+	case ExprMul:
+		return a * bv
+	case ExprDiv:
+		if bv != 0 {
+			return a / bv
+		}
+	}
+	return 0
 }
 
 func bindStableKey(cb *ChannelBind) uint64 {
@@ -636,27 +672,19 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		if !s.alive || s.kind != ChanExpr {
 			continue
 		}
-		a, bv, t := b.evalOperand(s.exprArgA, s.exprValA), b.evalOperand(s.exprArgB, s.exprValB), b.evalOperand(s.exprArgT, 0)
-		var out float32
-		switch s.exprOp {
-		case ExprLerp:
-			out = a + (bv-a)*t
-		case ExprClamp:
-			out = min(max(t, a), bv)
-		case ExprSmoothstep:
-			var u float32
-			if bv != a {
-				u = min(max((t-a)/(bv-a), 0), 1)
-			}
-			out = u * u * (3 - 2*u)
-		case ExprAdd:
-			out = a + bv
-		case ExprMul:
-			out = a * bv
-		}
+		wasActive := s.active
+		nowActive := b.isOperandActiveLocked(s.exprArgA) || b.isOperandActiveLocked(s.exprArgB) || b.isOperandActiveLocked(s.exprArgT)
+		s.active = nowActive
+		out := b.evalExprLocked(s.exprOp, s.exprArgA, s.exprArgB, s.exprArgT, s.exprValA, s.exprValB)
 		if out != s.value {
 			s.prevValue, s.value, s.dirty = s.value, out, true
 			b.markChanged(slot)
+		}
+		if nowActive {
+			stillActive = true
+		} else if wasActive && s.notifySettle {
+			s.notifySettle = false
+			b.settledChannels = append(b.settledChannels, MakeChannelID(slot, uint32(s.gen)))
 		}
 	}
 
@@ -1017,11 +1045,77 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 				mutated++
 				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
 			}
-			if int(cb.ItemSlot) < len(work.Items) && work.Items[cb.ItemSlot].Color0 != col {
-				work.Items[cb.ItemSlot].Color0 = col
+			if int(cb.ItemSlot) < len(work.Items) {
+				it := &work.Items[cb.ItemSlot]
+				if it.Color0 != col {
+					it.Color0 = col
+					syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot)
 				b.emitItemPatch(work, cb.ItemSlot)
 				mutated++
 				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
+				} else if forceAll && syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot) {
+					b.emitItemPatch(work, cb.ItemSlot)
+				}
+			}
+		case TargetBorderColor:
+			col := mix4(cb.FromColor, cb.ToColor, val)
+			if int(cb.ItemSlot) < len(work.Items) {
+				it := &work.Items[cb.ItemSlot]
+				aux := scene.PackBorderAlpha(col[3])
+				k, pid, oldAux := scene.UnpackItemKind(it.Kind)
+				if it.Param[1] != col[0] || it.Param[2] != col[1] || it.Param[3] != col[2] || oldAux != aux {
+					it.Param[1], it.Param[2], it.Param[3] = col[0], col[1], col[2]
+					it.Kind = scene.PackItemKind(k, pid, aux)
+					syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot)
+					b.emitItemPatch(work, cb.ItemSlot)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, bindItemXF(work, &cb), cb.Bounds)
+				} else if forceAll && syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot) {
+					b.emitItemPatch(work, cb.ItemSlot)
+				}
+			}
+		case TargetItemRadius:
+			if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
+				rVal := max(val, 0)
+				it, bd := &work.Items[cb.ItemSlot], &work.Bounds[cb.ItemSlot]
+				xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
+				clearedPacked := flags&scene.FlagRadii4Packed != 0
+				if clearedPacked {
+					it.XFFlags = scene.PackXFFlags(xfIdx, flags&^scene.FlagRadii4Packed)
+					bd.XFFlags = it.XFFlags
+				}
+				if it.Extra0 != rVal || clearedPacked {
+					it.Extra0 = rVal
+					b.emitItemPatch(work, cb.ItemSlot)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
+				}
+			}
+		case TargetClipRadius:
+			if ci := int(cb.TargetSlot); ci >= 0 && ci < len(work.Clips) {
+				cl := &work.Clips[ci]
+				rVal := max(val-cb.FromScalar[0], 0)
+				newRadii := [4]float32{rVal, rVal, rVal, rVal}
+				newFlags := (cl.Flags &^ uint32(scene.ClipFlagAxisRect)) | uint32(scene.ClipFlagUniform)
+				if cl.Radii != newRadii || cl.Flags != newFlags {
+					cl.Radii = newRadii
+					cl.Flags = newFlags
+					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(ci), 1)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
+				}
+			}
+		case TargetBorderWidth:
+			if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
+				wVal := max(val, 0)
+				it := &work.Items[cb.ItemSlot]
+				if it.Param[0] != wVal {
+					it.Param[0] = wVal
+					syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot)
+					b.emitItemPatch(work, cb.ItemSlot)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, bindItemXF(work, &cb), cb.Bounds)
+				}
 			}
 		case TargetLayerOpacity:
 			if int(cb.TargetSlot) < len(work.LayerOps) {
@@ -1101,6 +1195,49 @@ func (b *ChannelBank) emitItemPatch(work *scene.GPUScene, slot uint32) {
 	if int(slot) < len(work.Items) {
 		work.Patches = append(work.Patches, scene.PatchRec{Item: work.Items[slot], Slot: slot, Flags: uint32(scene.PatchItem)})
 	}
+}
+
+// syncRectOpaqueAndAlphaBounds keeps FlagOpaqueRect in sync with live Item.Color0 alpha
+// and collapses CullBounds to empty when both fill and border alpha reach 0 so CPU/GPU
+// culling skips invisible leaf BindOpacity overlays (e.g. faded-out borders or veils).
+func syncRectOpaqueAndAlphaBounds(work *scene.GPUScene, slot uint32) bool {
+	if int(slot) >= len(work.Items) || int(slot) >= len(work.Bounds) {
+		return false
+	}
+	it := &work.Items[slot]
+	k, pid, aux := scene.UnpackItemKind(it.Kind)
+	if k != scene.KindRect || pid != 0 {
+		return false
+	}
+	bd := &work.Bounds[slot]
+	changed := false
+	xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
+	if it.Param[0] <= 0 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 {
+		wantOpq := it.Color0[3] >= 0.999
+		if hasOpq := flags&scene.FlagOpaqueRect != 0; wantOpq != hasOpq {
+			if wantOpq {
+				flags |= scene.FlagOpaqueRect
+			} else {
+				flags &^= scene.FlagOpaqueRect
+			}
+			packed := scene.PackXFFlags(xfIdx, flags)
+			it.XFFlags, bd.XFFlags = packed, packed
+			changed = true
+		}
+	}
+	fillZero := it.Color0[3] <= 1e-4
+	borderZero := it.Param[0] <= 0 || aux == 1
+	if fillZero && borderZero {
+		if bd.LX1 != bd.LX0 {
+			bd.LX1 = bd.LX0
+			changed = true
+		}
+	} else if bd.LX1 <= bd.LX0 && it.Geom[2] > 0 {
+		bd.LX0 = it.Geom[0]
+		bd.LX1 = it.Geom[0] + it.Geom[2]
+		changed = true
+	}
+	return changed
 }
 
 func (b *ChannelBank) resolve(id ChannelID) (*channelSlot, uint32) {

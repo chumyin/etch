@@ -1691,3 +1691,58 @@ func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
 		t.Fatalf("VVL reported %d errors", hostR.dev.ValidationErrors())
 	}
 }
+
+func TestVulkanTopLevelOpaqueOccluderSkipsScratchAndScissorEdges(t *testing.T) {
+	const w, h = 200, 160
+	// Build a scene with:
+	// - Span 0: red full-screen background rect on mainFB
+	// - Span 1: green semi-transparent ScratchGroup at (40, 40, 80, 60)
+	// - Span 2: blue top-level opaque rounded rect covering (16, 12, 168, 136) -> >50% of mainFB,
+	//   completely containing Span 1's ScratchGroup while leaving visible red border strips around the edges!
+	sc := &scene.GPUScene{
+		LayoutWidth: w, LayoutHeight: h, Scale: 1,
+		ClearColor: [4]float32{0, 0, 0, 1},
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, w, h}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: -1, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{40, 40, 80, 60}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: -1, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{16, 12, 168, 136}, Color0: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: -1, Extra0: 8, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		},
+		LayerOps: []scene.LayerOp{
+			{Kind: scene.LayerOpPush, SpanIdx: 1, Opacity: 0.6, Blend: scene.BlendNormal, Bounds: geom.RectF{X: 40, Y: 40, W: 80, H: 60}},
+			{Kind: scene.LayerOpPop, SpanIdx: 2},
+		},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: w, H: h}, DepthBiasPassA: true},
+			{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0, Bounds: geom.RectF{X: 40, Y: 40, W: 80, H: 60}, DepthBiasPassA: true},
+			{FirstItem: 2, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{X: 16, Y: 12, W: 168, H: 136}, DepthBiasPassA: true},
+		},
+	}
+	addTestBounds(sc)
+	sc.Bounds[0].SpanID, sc.Bounds[1].SpanID, sc.Bounds[2].SpanID = 0, 1, 2
+
+	pix, swPix, r := renderBothParity(t, w, h, 1, sc, gpu.Resources{}, scene.CullGPU)
+	defer r.Destroy()
+	if len(r.targetSkipped) == 0 || !r.targetSkipped[0] {
+		t.Fatalf("expected occluded ScratchGroup target 0 skipped, targetSkipped=%v", r.targetSkipped)
+	}
+	// Center (100, 80) must be pure blue (no green bleed from skipped scratch group).
+	if c := pxAt(pix, w, 100, 80); c[2] < 250 || c[0] > 5 || c[1] > 5 {
+		t.Fatalf("center pixel = %v, want pure blue", c)
+	}
+	// Outer border strips (4, 80), (195, 80), (100, 4), (100, 155) must still show red background!
+	for _, pt := range [][2]int{{4, 80}, {195, 80}, {100, 4}, {100, 155}} {
+		if c := pxAt(pix, w, pt[0], pt[1]); c[0] < 250 || c[1] > 5 || c[2] > 5 {
+			t.Fatalf("edge strip pixel (%d,%d) = %v, want pure red", pt[0], pt[1], c)
+		}
+	}
+	for i := range pix {
+		diff := int(pix[i]) - int(swPix[i])
+		if diff < -3 || diff > 3 {
+			t.Fatalf("pixel byte %d parity mismatch: vk=%d sw=%d", i, pix[i], swPix[i])
+		}
+	}
+	if r.dev.ValidationErrors() != 0 {
+		t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
+	}
+}

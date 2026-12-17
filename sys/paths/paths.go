@@ -26,6 +26,11 @@ const (
 	// UserData is AppData joined with the application name. It is
 	// created on first use.
 	UserData Name = "userData"
+	// Data is the per-user persistent application data directory:
+	// ~/Library/Application Support/<app> on macOS, $XDG_DATA_HOME/<app>
+	// (or ~/.local/share/<app>) on Linux, and %LocalAppData%\<app> (or
+	// %AppData%\<app>) on Windows. It is created on first use.
+	Data Name = "data"
 	// Cache is the per-user cache directory of this application. It is
 	// created on first use.
 	Cache Name = "cache"
@@ -77,6 +82,11 @@ func Get(name Name) (string, error) {
 	override := overrides[name]
 	mu.Unlock()
 	if override != "" {
+		if createsDirOnGet(name) {
+			if err := os.MkdirAll(override, 0o755); err != nil {
+				return "", err
+			}
+		}
 		return override, nil
 	}
 	p, create, err := defaultPath(name)
@@ -89,6 +99,14 @@ func Get(name Name) (string, error) {
 		}
 	}
 	return p, nil
+}
+
+func createsDirOnGet(name Name) bool {
+	switch name {
+	case UserData, Data, Cache, Logs:
+		return true
+	}
+	return false
 }
 
 // Set overrides a directory returned by Get. An empty path clears the override.
@@ -115,6 +133,9 @@ func defaultPath(name Name) (path string, create bool, err error) {
 		return dir, false, err
 	case UserData:
 		dir, err := os.UserConfigDir()
+		return filepath.Join(dir, appName()), true, err
+	case Data:
+		dir, err := userDataBaseDir(home)
 		return filepath.Join(dir, appName()), true, err
 	case Cache:
 		dir, err := os.UserCacheDir()
@@ -145,6 +166,26 @@ func defaultPath(name Name) (path string, create bool, err error) {
 		return userDir(home, name), false, nil
 	}
 	return "", false, fmt.Errorf("etch: unknown path %q", name)
+}
+
+func userDataBaseDir(home string) (string, error) {
+	switch runtime.GOOS {
+	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "illumos":
+		if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
+			return dir, nil
+		}
+		if home == "" {
+			return "", fmt.Errorf("etch: neither $XDG_DATA_HOME nor $HOME is defined")
+		}
+		return filepath.Join(home, ".local", "share"), nil
+	case "windows":
+		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
+			return dir, nil
+		}
+		return os.UserConfigDir()
+	default:
+		return os.UserConfigDir()
+	}
 }
 
 // resourcesDir returns the resource directory of the executable exe, given

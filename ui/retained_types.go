@@ -35,6 +35,7 @@ type segEmitCtx struct {
 	hasClip        bool
 	inDynamicXF    bool
 	inDynamicScale bool
+	inPassThrough  bool
 	scale          float32
 	parentXF       scene.TransformGPU
 	parClip        scene.ClipNode
@@ -65,7 +66,7 @@ func (rs *retainedSeg) active() bool {
 
 func (rs *retainedSeg) ctxMatches(sc *segEmitCtx, devOn, hasClip bool, clip geom.RectF) bool {
 	return rs.valid && rs.segID != 0 && rs.devOn == devOn &&
-		rs.ctx.scale == sc.scale && rs.ctx.inDynamicScale == sc.inDynamicScale &&
+		rs.ctx.scale == sc.scale && rs.ctx.inDynamicXF == sc.inDynamicXF && rs.ctx.inDynamicScale == sc.inDynamicScale &&
 		rs.ctx.parentXF == sc.parentXF && rs.ctx.hasParClip == sc.hasParClip &&
 		(!sc.hasParClip || rs.ctx.parClip == sc.parClip) &&
 		(!hasClip || (rs.ctx.hasClip && rs.ctx.clip == clip))

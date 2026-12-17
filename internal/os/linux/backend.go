@@ -884,6 +884,10 @@ func (t theme) IsDark() bool {
 	case "dark":
 		return true
 	}
+	return t.SystemIsDark()
+}
+
+func (t theme) SystemIsDark() bool {
 	if scheme, ok := t.b.portal.ColorScheme(); ok && scheme != portalColorSchemeNone {
 		return scheme == portalColorSchemeDark
 	}

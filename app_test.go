@@ -248,7 +248,7 @@ func endSession(mode string) {
 			App.Quit() // its loop does not stop (IgnoresQuit)
 		}
 		if mode == "preempt" {
-			postMain(func() {
+			PostOnMain(func() {
 				_ = App.prepareQuitWith(false)
 				if !w.IsDestroyed() {
 					fmt.Println("the window is open")
@@ -258,7 +258,7 @@ func endSession(mode string) {
 			})
 			return
 		}
-		postMain(func() {
+		PostOnMain(func() {
 			fb.EndSession()
 			if !w.IsDestroyed() {
 				fmt.Println("the window is open")
@@ -280,7 +280,7 @@ func stuckQuit() {
 	App.WhenReady(func() {
 		App.Quit()
 		App.Quit()
-		postMain(func() { fmt.Println("asked again:", fb.Quits) })
+		PostOnMain(func() { fmt.Println("asked again:", fb.Quits) })
 	})
 	App.Run()
 	fmt.Println("the loop stopped")

@@ -33,6 +33,7 @@ type SegmentedOpts[T any] struct {
 type SegmentedItemState struct {
 	Selected bool
 	Focused  bool
+	FocusVisible bool
 	Disabled bool
 	Index    int
 	Count    int
@@ -485,6 +486,7 @@ func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, i
 			itemRender(c, h, item, SegmentedItemState{
 				Selected: sel,
 				Focused:  foc,
+				FocusVisible: itemRef.IsFocusVisible(),
 				Disabled: dis,
 				Index:    idx,
 				Count:    count,

@@ -93,6 +93,15 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
 	return v.fireHoverDiff(prev, next, HoverPointer, ev, hitID)
 }
 
+func (v *View) hasPassThroughSubtreeAncestor(id NodeID) bool {
+	for cur := id; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+		if v.hdr(cur).Flags&nodeFlagPassThroughSubtree != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *View) refreshLayoutHover(wx, wy float32) {
 	if !v.hasPointerPos || (len(v.layoutHoverNodes) == 0 && v.layoutHoverCount == 0) {
 		return
@@ -109,7 +118,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 			continue
 		}
 		outLH = append(outLH, id)
-		if topModal == nil || v.isDescendantOrEqual(id, topModal.node) {
+		if !v.hasPassThroughSubtreeAncestor(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node)) {
 			if b, vis := v.nodeBoundsAndVisible(id); vis.W > 0 && vis.H > 0 {
 				if x0, y0 := float32(b.X+vis.X), float32(b.Y+vis.Y); wx >= x0 && wx < x0+float32(vis.W) && wy >= y0 && wy < y0+float32(vis.H) {
 					next = append(next, id)

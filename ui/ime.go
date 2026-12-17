@@ -112,12 +112,17 @@ func (v *View) syncTextInput() {
 	}
 	id := v.focusedNode
 	opts, ok := v.textInputs[id]
-	if id == 0 || !v.isNodeFocusable(id) || !ok || opts.Client == nil {
+	if id == 0 || !v.isNodeFocusable(id) || !ok || (opts.Client == nil && !opts.NoInputMethod) {
 		v.clearTextInputState()
 		return
 	}
 	if v.imeNode != id {
 		v.imeComp.Reset()
+	}
+	if opts.Client == nil {
+		v.imeActive, v.imeNode, v.imeClient = true, id, nil
+		v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, NoInputMethod: true})
+		return
 	}
 	client := opts.Client
 	tc := osinput.ClientTextContext(client)

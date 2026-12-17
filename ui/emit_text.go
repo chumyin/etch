@@ -486,7 +486,7 @@ func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState
 		}
 	}
 
-	scCtx := v.captureSegEmitCtx(scale, hasClip, clip, ws.dynamicXFDepth > 0, inDynScale)
+	scCtx := v.captureSegEmitCtx(scale, hasClip, clip, ws.dynamicXFDepth > 0, inDynScale, ws.inPassThrough)
 	ctxSame := tx.seg.ctx.scale == scCtx.scale && tx.seg.ctx.parentXF == scCtx.parentXF &&
 		tx.seg.ctx.hasParClip == scCtx.hasParClip && (!scCtx.hasParClip || tx.seg.ctx.parClip == scCtx.parClip) &&
 		tx.seg.ctx.inDynamicXF == scCtx.inDynamicXF && tx.seg.ctx.inDynamicScale == scCtx.inDynamicScale

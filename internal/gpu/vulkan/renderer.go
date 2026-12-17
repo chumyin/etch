@@ -118,6 +118,7 @@ type (
 		targetPerGroup                                                                             []bool
 		targetSkipped                                                                              []bool
 		targetROI                                                                                  []geom.RectF
+		passOccluder                                                                                          []geom.RectF
 		targetDst                                                                                  []int32
 		boundTexs                                                                                  [maxBoundTextures]vkImageView
 		texMetasHost                                                                               [64]texMetaGPU
@@ -515,7 +516,11 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.retireTex(r.offscreenTex)
 	r.offscreenTex = vkTex{}
 	var ok bool
-	if r.offscreenTex, ok = r.dev.createTexture2D(uint32(width), uint32(height), r.colorFmt, vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit|vkImageUsageInputAttachmentBit, vkComponentMapping{}); !ok {
+	usage := uint32(vkImageUsageColorAttachmentBit | vkImageUsageSampledBit | vkImageUsageTransferSrcBit | vkImageUsageTransferDstBit)
+	if r.dev.hasLazilyAllocated && r.dev.hasLocalRead {
+		usage |= vkImageUsageInputAttachmentBit
+	}
+	if r.offscreenTex, ok = r.dev.createTexture2D(uint32(width), uint32(height), r.colorFmt, usage, vkComponentMapping{}); !ok {
 		return fmt.Errorf("vulkan: offscreen color %dx%d failed", width, height)
 	}
 	return nil

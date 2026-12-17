@@ -25,10 +25,14 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick b
 	needLocal := ev.Kind <= input.PointerLookUp || ev.Kind == input.PointerScroll
 	setCur := func(nid NodeID) {
 		ie.currentID, ie.Current = nid, nodeKeySafe(v, nid)
+		if v.nodeAlive(nid) {
+			v.dispatchScope = v.hdr(nid).Scope
+		}
 		if needLocal {
 			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
 		}
 	}
+	defer func() { v.dispatchScope = 0 }()
 	ie.Phase = PhaseCapture
 	for i := len(path) - 1; i >= 0; i-- {
 		if in := v.nodeInteractIf(path[i]); in != nil && in.hasInput && in.input.OnCapture != nil {
@@ -213,6 +217,9 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 		v.updatePointerHover(0, ev)
 	case input.PointerDown:
 		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
+		if ev.Button == 0 {
+			v.downPointerX, v.downPointerY = float32(ev.X), float32(ev.Y)
+		}
 		target := v.resolveEventTarget(e.NodeID, e.NodeGen, lh)
 		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
 			return input.OutcomeHandled
@@ -228,7 +235,9 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 			if !handled && v.tryWindowDragOnPointerDown(target, ev.Clicks) {
 				return input.OutcomeHandled
 			}
+			if !handled && v.capturedNodeID() == 0 {
 			v.armPendingDrag(target, ev)
+			}
 		}
 		v.syncTextInputIfFocused()
 		if handled || prevented {
@@ -238,6 +247,10 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 		v.handlePointerUpEvent(ev, lh, 0, e.DropHits[:e.DropHitCount])
 		return input.OutcomeHandled
 	case input.PointerCancel, input.SurfaceBlur:
+		var downTarget NodeID
+		if len(v.pressedChain) > 0 {
+			downTarget = v.pressedChain[0]
+		}
 		v.pressedChain = v.pressedChain[:0]
 		capTarget := v.capturedNodeID()
 		v.setCapturedNode(0)
@@ -245,8 +258,11 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 			v.cancelActiveDrag(false)
 		}
 		if ev.Kind == input.PointerCancel {
-			v.dispatchInputPath(cmp.Or(capTarget, v.resolveEventTarget(0, 0, lh)), ev, false)
+			v.dispatchInputPath(cmp.Or(capTarget, downTarget, v.resolveEventTarget(0, 0, lh)), ev, false)
 			return input.OutcomeHandled
+		}
+		if cancelTarget := cmp.Or(capTarget, downTarget); cancelTarget != 0 {
+			v.dispatchInputPath(cancelTarget, input.SurfaceEvent{Kind: input.PointerCancel, X: float64(v.lastPointerX), Y: float64(v.lastPointerY), Timestamp: ev.Timestamp}, false)
 		}
 		v.windowFocused = false
 		v.hasPointerPos = false
@@ -368,6 +384,43 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	return false
 }
 
+func (v *View) dispatchPointerCancelChain(downTarget, upTarget NodeID, ev input.SurfaceEvent) {
+	if downTarget == 0 || !v.nodeAlive(downTarget) {
+		return
+	}
+	var pathBuf [32]NodeID
+	path := pathBuf[:0]
+	for cur := downTarget; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+		if upTarget != 0 && v.isDescendantOrEqual(upTarget, cur) {
+			break
+		}
+		path = append(path, cur)
+		if v.isModalPortalNode(cur) {
+			break
+		}
+	}
+	if len(path) == 0 {
+		return
+	}
+	cancelEv := ev
+	cancelEv.Kind = input.PointerCancel
+	cancelEv.Canceled = true
+	ie, slot := v.borrowInputEvent()
+	defer v.releaseInputEvent(slot)
+	v.fillInputEventBase(ie, cancelEv, downTarget)
+	for i := range path {
+		ie.Phase = PhaseBubble
+		if i == 0 {
+			ie.Phase = PhaseTarget
+		}
+		ie.currentID, ie.Current = path[i], nodeKeySafe(v, path[i])
+		ie.LocalX, ie.LocalY = v.nodeLocalCoords(path[i], ie.WindowX, ie.WindowY)
+		if v.invokeBubbleHandler(path[i], input.PointerCancel, false, ie) && ie.stopProp {
+			break
+		}
+	}
+}
+
 func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, explicitClick NodeID, dropHits []rt.DropHit) {
 	var downTarget NodeID
 	if ev.Button == 0 {
@@ -380,16 +433,32 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 			return
 		}
 	}
-	target := cmp.Or(v.capturedNodeID(), v.resolveEventTarget(0, 0, lh), explicitClick)
+	capID := v.capturedNodeID()
+	target := cmp.Or(capID, v.resolveEventTarget(0, 0, lh), explicitClick)
+	dx, dy := float32(ev.X)-v.downPointerX, float32(ev.Y)-v.downPointerY
+	stationaryOnGlidedDown := ev.Button == 0 && capID == 0 && downTarget != 0 && !lh.DragExceeded && dx*dx+dy*dy <= 16 &&
+		!v.isDescendantOrEqual(target, downTarget) && v.nodeAlive(downTarget) &&
+		v.isNodeVisibleInTree(downTarget) && !v.isNodeDisabled(downTarget)
+	if stationaryOnGlidedDown {
+		target = downTarget
+	}
 	if ev.Button == 0 {
 		v.setCapturedNode(0)
 		v.clearPendingDrag()
+		if capID == 0 && downTarget != 0 && !v.isDescendantOrEqual(target, downTarget) {
+			v.dispatchPointerCancelChain(downTarget, target, ev)
+		}
 	}
 	if _, upPrevented := v.dispatchInputPath(target, ev, false); !upPrevented && ev.Button == 0 && !ev.Canceled {
 		clickTarget := cmp.Or(explicitClick, v.resolveLiveNode(lh.ClickedNode, lh.ClickedGen))
-		if clickTarget == 0 && downTarget != 0 && lh.HasHit {
+		if clickTarget == 0 && downTarget != 0 {
+			if lh.HasHit {
 			if upHit := v.hitTargetNode(lh.Hit); upHit != 0 && upHit != downTarget {
 				clickTarget = v.resolveClickAncestor(downTarget, upHit, ev, lh)
+				}
+			}
+			if clickTarget == 0 && stationaryOnGlidedDown {
+				clickTarget = downTarget
 			}
 		}
 		v.dispatchInputPath(clickTarget, ev, true)

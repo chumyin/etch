@@ -281,6 +281,6 @@ func (w *Window) setFlyoutSize(width, height int) bool {
 // it. Main thread only.
 func (w *Window) escape() {
 	if w.flyout != nil || w.panel {
-		postMain(func() { w.close() })
+		PostOnMain(func() { w.close() })
 	}
 }

@@ -72,7 +72,7 @@ func (v *View) clearSubtreeEmitDirty(id NodeID) {
 func (v *View) resolvedTextResources() gpu.Resources {
 	var res gpu.Resources
 	if v.surf != nil {
-		res = v.surf.ResourcesIfInit()
+		res = v.surf.ResolvedResources()
 	}
 	if v.textSys != nil {
 		res.MaskAtlas, res.ShapeAtlas, res.ColorAtlas, res.AtlasLocker = textbridge.Atlases(v.textSys)
@@ -87,6 +87,7 @@ type emitWalkState struct {
 	accessOn          bool
 	devOn             bool
 	inExiting         bool
+	inPassThrough     bool
 	inPlaceOnly       bool
 	chromeIdx         int
 	dynamicXFDepth    int

@@ -223,6 +223,9 @@ func (w *window) RequestFrame(urgency driver.FrameUrgency) {
 		return
 	}
 	if urgency == driver.FrameImmediate {
+		if w.vulkanPresent && !driver.PacingUncapped && w.firstFrameDone && !w.unmapped && !w.Occluded() && !w.frameCallback.IsZero() {
+			return
+		}
 		w.scheduleImmediateFrame(false)
 		return
 	}

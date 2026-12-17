@@ -8,18 +8,24 @@ import (
 	"github.com/ekesti/etch/internal/rt/hit"
 )
 
-func remapBaseXF(xf, baseXF, globalBaseXF uint16) uint16 {
-	if xf == baseXF {
-		return globalBaseXF
+func remapSegXF(xf uint16, seg *storeSeg, effBaseXF uint16) uint16 {
+	if len(seg.Transforms) > 0 && xf >= seg.XFStart && int(xf-seg.XFStart) < len(seg.Transforms) {
+		return rebaseUint16(uint32(seg.xfOff), uint32(xf-seg.XFStart))
+	}
+	if xf == seg.BaseXF {
+		return effBaseXF
 	}
 	return xf
 }
 
-func remapBaseClip(clip, baseClip, globalBaseClip int32) int32 {
+func remapSegClip(clip int32, seg *storeSeg, globalBaseClip int32) int32 {
 	if clip == scene.ClipNone {
 		return scene.ClipNone
 	}
-	if clip == baseClip {
+	if len(seg.Clips) > 0 && clip >= seg.ClipStart && int(clip-seg.ClipStart) < len(seg.Clips) {
+		return seg.clipOff + (clip - seg.ClipStart)
+	}
+	if clip == seg.BaseClip {
 		return globalBaseClip
 	}
 	return clip
@@ -47,6 +53,9 @@ var targetKindSlotSpec = [...]bindSlotSpec{
 	TargetBorderColor:  {hasItem: true, target: domainNone},
 	TargetRectSize:     {hasItem: true, target: domainNone},
 	TargetClipSize:     {target: domainClip},
+	TargetItemRadius:   {hasItem: true, target: domainNone},
+	TargetClipRadius:   {target: domainClip},
+	TargetBorderWidth:  {hasItem: true, target: domainNone},
 	TargetTransform2D:  {target: domainTransform},
 	TargetTransform3D:  {target: domainTransform},
 	TargetLayerOpacity: {target: domainLayerOp},
@@ -72,17 +81,17 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 				cb.TargetSlot = uint32(rebaseUint16(seg.paramStartPool, cb.TargetSlot-seg.ParamStart))
 			}
 		case domainTransform:
-			cb.TargetSlot = uint32(remapBaseXF(uint16(cb.TargetSlot), seg.BaseXF, seg.globalBaseXF))
+			cb.TargetSlot = uint32(remapSegXF(uint16(cb.TargetSlot), seg, seg.globalBaseXF))
 		case domainLayerOp:
 			if len(seg.LayerOps) > 0 && int32(cb.TargetSlot) >= seg.LayerOpStart {
 				cb.TargetSlot = uint32(int32(seg.layerOpOff) + (int32(cb.TargetSlot) - seg.LayerOpStart))
 			}
 		case domainClip:
-			cb.TargetSlot = uint32(remapBaseClip(int32(cb.TargetSlot), seg.BaseClip, seg.globalBaseClip))
+			cb.TargetSlot = uint32(remapSegClip(int32(cb.TargetSlot), seg, seg.globalBaseClip))
 		}
 	}
 	if cb.ParentXF != 0 {
-		cb.ParentXF = remapBaseXF(cb.ParentXF, seg.BaseXF, seg.globalBaseXF)
+		cb.ParentXF = remapSegXF(cb.ParentXF, seg, seg.globalBaseXF)
 	}
 }
 
@@ -91,10 +100,10 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 		it, bd := &items[i], &bounds[i]
 		origSpan := bd.SpanID
 		oldXF, fl := scene.UnpackXFFlags(it.XFFlags)
-		newXF := remapBaseXF(oldXF, seg.BaseXF, effBaseXF)
+		newXF := remapSegXF(oldXF, seg, effBaseXF)
 		newXFFlags := scene.PackXFFlags(newXF, fl)
 		it.XFFlags = newXFFlags
-		it.ClipIdx = remapBaseClip(it.ClipIdx, seg.BaseClip, globalBaseClip)
+		it.ClipIdx = remapSegClip(it.ClipIdx, seg, globalBaseClip)
 		bd.XFFlags = newXFFlags
 		if !hasMultiSpan || int32(origSpan) < seg.SpanStart {
 			bd.SpanID = curSpan
@@ -239,6 +248,8 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			clear(work.Bounds[prev.itemEnd:])
 		}
 		work.Params, work.Glyphs, work.Brushes = work.Params[:prev.paramEnd], work.Glyphs[:prev.glyphEnd], work.Brushes[:prev.brushEnd]
+		work.Transforms, meta.TransformNodes = work.Transforms[:prev.xfEnd], meta.TransformNodes[:prev.xfEnd]
+		work.Clips = work.Clips[:prev.clipEnd]
 		work.GradStops, work.CustomBindings = work.GradStops[:prev.stopEnd], work.CustomBindings[:prev.customBindEnd]
 		work.Items, work.Bounds = work.Items[:prev.itemEnd], work.Bounds[:prev.itemEnd]
 		work.Spans, work.LayerOps, work.Anchors = work.Spans[:prev.spanEnd], work.LayerOps[:prev.layerOpEnd], work.Anchors[:prev.anchorEnd]
@@ -274,6 +285,42 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			seg.globalBaseClip = scene.ClipNone
 		}
 		effBaseXF := seg.globalBaseXF
+		seg.xfOff = uint16(len(work.Transforms))
+		if len(seg.Transforms) > 0 && len(work.Transforms)+len(seg.Transforms) <= math.MaxUint16+1 {
+			for k := range seg.Transforms {
+				var nd TransformNode
+				if k < len(seg.TransformNodes) {
+					nd = seg.TransformNodes[k]
+				} else {
+					nd = TransformNodeFromGPU(seg.Transforms[k], false)
+				}
+				nd.Parent = remapSegXF(nd.Parent, seg, effBaseXF)
+				var parGPU scene.TransformGPU
+				if int(nd.Parent) < len(work.Transforms) {
+					parGPU = work.Transforms[nd.Parent]
+				} else {
+					parGPU = scene.TransformGPUFrom2D(scene.IdentityTransform(), work.Scale, false)
+				}
+				work.Transforms = append(work.Transforms, ComposeTransformGPU(parGPU, nd, work.Scale, nd.SnapPixels))
+				meta.TransformNodes = append(meta.TransformNodes, nd)
+			}
+		}
+		seg.clipOff = int32(len(work.Clips))
+		if len(seg.Clips) > 0 {
+			for k := range seg.Clips {
+				cl := seg.Clips[k]
+				cl.ParentIdx = remapSegClip(cl.ParentIdx, seg, seg.globalBaseClip)
+				cl.XFIdx = uint32(remapSegXF(uint16(cl.XFIdx), seg, effBaseXF))
+				if cl.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+					if cl.XFIdx != 0 || cl.ParentIdx != scene.ClipNone {
+						cl.Flags &^= uint32(scene.ClipFlagAxisRect)
+					} else {
+						work.SceneFlags |= scene.SceneFlagHasAxisRectClips
+					}
+				}
+				work.Clips = append(work.Clips, cl)
+			}
+		}
 
 		pSlack := segPoolSlack(len(seg.Params), seg.needsHeadroom, 2)
 		seg.paramCap = uint32(pSlack)
@@ -381,8 +428,8 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			aBase := len(work.Anchors)
 			work.Anchors = append(work.Anchors, seg.Anchors...)
 			for i := aBase; i < len(work.Anchors); i++ {
-				work.Anchors[i].XFIdx = remapBaseXF(work.Anchors[i].XFIdx, seg.BaseXF, effBaseXF)
-				work.Anchors[i].ClipIdx = remapBaseClip(work.Anchors[i].ClipIdx, seg.BaseClip, seg.globalBaseClip)
+				work.Anchors[i].XFIdx = remapSegXF(work.Anchors[i].XFIdx, seg, effBaseXF)
+				work.Anchors[i].ClipIdx = remapSegClip(work.Anchors[i].ClipIdx, seg, seg.globalBaseClip)
 			}
 		}
 
@@ -416,7 +463,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			gBase := len(meta.AccessGeos)
 			meta.AccessGeos = append(meta.AccessGeos, seg.AccessGeos...)
 			for i := gBase; i < len(meta.AccessGeos); i++ {
-				meta.AccessGeos[i].XFIdx = remapBaseXF(meta.AccessGeos[i].XFIdx, seg.BaseXF, effBaseXF)
+				meta.AccessGeos[i].XFIdx = remapSegXF(meta.AccessGeos[i].XFIdx, seg, effBaseXF)
 			}
 		} else if len(seg.AccessNodes) > 0 {
 			for _, an := range seg.AccessNodes {
@@ -428,7 +475,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			meta.LayerGeos = append(meta.LayerGeos, seg.LayerGeos...)
 			for i := lgBase; i < len(meta.LayerGeos); i++ {
 				meta.LayerGeos[i].OpIdx = seg.layerOpOff + uint32(int32(meta.LayerGeos[i].OpIdx)-seg.LayerOpStart)
-				meta.LayerGeos[i].XFIdx = remapBaseXF(meta.LayerGeos[i].XFIdx, seg.BaseXF, effBaseXF)
+				meta.LayerGeos[i].XFIdx = remapSegXF(meta.LayerGeos[i].XFIdx, seg, effBaseXF)
 			}
 		}
 		seg.vpStart = uint32(len(meta.Viewports))
@@ -436,6 +483,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		meta.Viewports = append(meta.Viewports, seg.Viewports...)
 
 		seg.endSceneFlags, seg.endCurSpan, seg.endCursorsValid = work.SceneFlags, curSpan, true
+		seg.xfEnd, seg.clipEnd = uint32(len(work.Transforms)), uint32(len(work.Clips))
 		seg.paramEnd, seg.glyphEnd, seg.brushEnd = uint32(len(work.Params)), uint32(len(work.Glyphs)), uint32(len(work.Brushes))
 		seg.stopEnd, seg.customBindEnd, seg.itemEnd = uint32(len(work.GradStops)), uint32(len(work.CustomBindings)), uint32(len(work.Items))
 		seg.spanEnd, seg.layerOpEnd, seg.anchorEnd = uint32(len(work.Spans)), uint32(len(work.LayerOps)), uint32(len(work.Anchors))
@@ -461,6 +509,12 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 		if n := len(work.Params) - int(prev.paramEnd); n > 0 {
 			work.MarkPoolDirty(scene.DirtyTrackParams, prev.paramEnd, uint32(n))
+		}
+		if n := len(work.Transforms) - int(prev.xfEnd); n > 0 {
+			work.MarkPoolDirty(scene.DirtyTrackTransforms, prev.xfEnd, uint32(n))
+		}
+		if n := len(work.Clips) - int(prev.clipEnd); n > 0 {
+			work.MarkPoolDirty(scene.DirtyTrackClips, prev.clipEnd, uint32(n))
 		}
 		hitsChanged = hitsChanged || len(meta.Hits) > int(prev.hitEnd)
 		dropsChanged = dropsChanged || len(meta.DropTargets) > int(prev.dropEnd)

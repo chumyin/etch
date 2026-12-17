@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func (r *Renderer) addWaitSem(sem vkSemaphore, val uint64) {
@@ -207,6 +208,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		}
 	}
+	// Determine TBDR memoryless tier before backward pass culling so IMR top-level mainFB occlusion knows curTBDRTier.
 	if caps := r.Caps(); plan.Mode == gpu.RDGLowerTBDRMemoryless && len(sc.LayerOps) > 0 && caps.HasLazilyAllocated && caps.MaxMemorylessDepth > 0 {
 		d, maxD := 0, 0
 		for i := range plan.Passes {
@@ -242,6 +244,74 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		}
 	}
+	nPasses := len(plan.Passes)
+	if cap(r.passOccluder) < nPasses {
+		r.passOccluder = make([]geom.RectF, nPasses)
+	} else {
+		r.passOccluder = r.passOccluder[:nPasses]
+	}
+	clear(r.passOccluder)
+	// Cull offscreen IMR scratch groups whose live opacity is 0 (e.g. faded-out L1 BindOpacity layers),
+	// whose clipped viewport rect is empty, or whose mainFB destination rect is completely covered by a
+	// later top-level opaque rect on mainFB, along with any blur or child scratch pass feeding exclusively into them.
+	for t := range nTargets {
+		if !plan.Targets[t].Memoryless && plan.Targets[t].ExportID == 0 && (plan.Targets[t].Width == 0 || plan.Targets[t].Height == 0) {
+			r.targetSkipped[t] = true
+		}
+	}
+	var topOccluder geom.RectF
+	for i := nPasses - 1; i >= 0; i-- {
+		p := &plan.Passes[i]
+		isOffscreenTgt := p.TargetIdx >= 0 && int(p.TargetIdx) < nTargets && !plan.Targets[p.TargetIdx].Memoryless
+		switch p.Kind {
+		case gpu.RDGPassMainRender:
+			if !isOffscreenTgt && r.curTBDRTier < 0 {
+				r.passOccluder[i] = topOccluder
+				topOccluder = bestSpanOpaqueRect(sc, p.SpanStart, p.SpanCount, vpW, vpH, scale, topOccluder)
+			}
+		case gpu.RDGPassScratchGroup:
+			if isOffscreenTgt {
+				dstSkipped := p.DstTargetIdx >= 0 && int(p.DstTargetIdx) < nTargets && r.targetSkipped[p.DstTargetIdx]
+				if dstSkipped {
+					r.targetSkipped[p.TargetIdx] = true
+					continue
+				}
+				if p.Blend == scene.BlendNormal && p.Mask == 0 {
+					if alpha, cf, isMask := layerOpAttrs(p, sc); !isMask && alpha <= 1e-4 && cf == [4]float32{} {
+						r.targetSkipped[p.TargetIdx] = true
+						continue
+					}
+				}
+			}
+			if r.curTBDRTier < 0 && p.DstTargetIdx < 0 {
+				if p.Blend != scene.BlendNormal {
+					topOccluder = geom.RectF{}
+				} else {
+					r.passOccluder[i] = topOccluder
+					if isOffscreenTgt && !r.targetSkipped[p.TargetIdx] {
+						if ox0, oy0, ox1, oy1, okOcc := occluderPxRect(topOccluder, scale, r.width, r.height); okOcc {
+							dstOffPxX, dstOffPxY := p.CopyROI.X*float64(scale), p.CopyROI.Y*float64(scale)
+							roiPxW, roiPxH := max(int(math.Ceil(p.CopyROI.W*float64(scale)-1e-4)), 1), max(int(math.Ceil(p.CopyROI.H*float64(scale)-1e-4)), 1)
+							sox, soy := max(int(math.Floor(dstOffPxX+1e-4)), 0), max(int(math.Floor(dstOffPxY+1e-4)), 0)
+							scw, sch := min(roiPxW, r.width-sox), min(roiPxH, r.height-soy)
+							if scw <= 0 || sch <= 0 || (sox >= ox0 && soy >= oy0 && sox+scw <= ox1 && soy+sch <= oy1) {
+								r.targetSkipped[p.TargetIdx] = true
+							}
+						}
+					}
+				}
+			}
+		case gpu.RDGPassComputeROIBlur:
+			if isOffscreenTgt && r.targetSkipped[p.TargetIdx] && p.SecondaryTargetIdx >= 0 && int(p.SecondaryTargetIdx) < nTargets && !plan.Targets[p.SecondaryTargetIdx].Memoryless {
+				r.targetSkipped[p.SecondaryTargetIdx] = true
+			}
+			if (!isOffscreenTgt || !r.targetSkipped[p.TargetIdx]) && p.SecondaryTargetIdx < 0 {
+				topOccluder = geom.RectF{}
+			}
+		case gpu.RDGPassExport, gpu.RDGPassLayerPush, gpu.RDGPassLayerPop:
+			topOccluder = geom.RectF{}
+		}
+	}
 	sceneFlags := uint32(0)
 	if sc.SceneFlags&scene.SceneFlagHasAxisRectClips != 0 {
 		sceneFlags = 1
@@ -274,7 +344,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			batchEnd := i
 			for ; batchEnd < len(plan.Passes) && plan.Passes[batchEnd].Kind == gpu.RDGPassComputeROIBlur; batchEnd++ {
 				bp := &plan.Passes[batchEnd]
-				if bp.TargetIdx < 0 || int(bp.TargetIdx) >= nTargets || plan.Targets[bp.TargetIdx].Width <= 0 || plan.Targets[bp.TargetIdx].Height <= 0 {
+				if bp.TargetIdx < 0 || int(bp.TargetIdx) >= nTargets || plan.Targets[bp.TargetIdx].Width <= 0 || plan.Targets[bp.TargetIdx].Height <= 0 || r.targetSkipped[bp.TargetIdx] {
 					continue
 				}
 				roi := bp.CopyROI
@@ -334,10 +404,13 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			if r.curTBDRTier >= 0 && (p.DstTargetIdx < 0 || (int(p.DstTargetIdx) < nTargets && plan.Targets[p.DstTargetIdx].Memoryless)) {
 				r.encodeTBDRScratchPop(mainTex, p, sc, plan, psos, scale, seq, partialDirty, &stats)
 			} else {
-				r.encodeScratchGroupPop(mainTex, p, sc, plan, psos, scale, seq, partialDirty, activeDirty, &stats)
+				r.encodeScratchGroupPop(mainTex, p, sc, plan, psos, scale, seq, partialDirty, activeDirty, r.passOccluder[i], &stats)
 			}
 		case gpu.RDGPassMainRender:
 			if hasTgt && !plan.Targets[p.TargetIdx].Memoryless {
+				if r.targetSkipped[p.TargetIdx] {
+					continue
+				}
 				r.closeMainTarget()
 				if r.targetPerGroup[p.TargetIdx] {
 					if partialDirty && len(activeDirty) > 0 && !rectOverlapsDirty(p.CopyROI, activeDirty) {
@@ -352,6 +425,10 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				} else {
 					i = r.renderScratchBatch(plan, i, sc, useCPU, partialDirty, activeDirty, slot, psos, curTexDS, baseU, scale, seq, &stats, res)
 				}
+				continue
+			}
+			ox0, oy0, ox1, oy1, hasOcc := occluderPxRect(r.passOccluder[i], scale, r.width, r.height)
+			if hasOcc && r.curTBDRTier < 0 && ox0 <= 0 && oy0 <= 0 && ox1 >= r.width && oy1 >= r.height {
 				continue
 			}
 			r.ensureMainTarget(mainTex, sc, partialDirty, &stats)
@@ -369,7 +446,35 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 			u := baseU
 			u.BackdropCount = r.backdropCount
+			if hasOcc && r.curTBDRTier < 0 && int64(ox1-ox0)*int64(oy1-oy0)*2 >= int64(r.width)*int64(r.height) {
+				strips, nStrips := nonOccludedStrips(ox0, oy0, ox1, oy1, r.width, r.height)
+				if partialDirty && activeSlot == 0 && len(r.dirtyPxRects) > 0 {
+					for si := range nStrips {
+						st := strips[si]
+						sx0, sy0 := int(st.Offset.X), int(st.Offset.Y)
+						sx1, sy1 := sx0+int(st.Extent.Width), sy0+int(st.Extent.Height)
+						for _, rc := range r.dirtyPxRects {
+							ix0, iy0 := max(sx0, rc.Min.X), max(sy0, rc.Min.Y)
+							ix1, iy1 := min(sx1, rc.Max.X), min(sy1, rc.Max.Y)
+							if ix1 <= ix0 || iy1 <= iy0 {
+								continue
+							}
+							dr := vkRect2D{vkOffset2D{int32(ix0), int32(iy0)}, vkExtent2D{uint32(ix1 - ix0), uint32(iy1 - iy0)}}
+							r.setScissor(slot.cmd, dr.Offset.X, dr.Offset.Y, dr.Extent.Width, dr.Extent.Height)
+							r.encodeSpanRange(mainTex, &dr, mainTex, sc, useCPU, p, slot, uniPSO, ezPSO, curTexDS, u, useDepth, false, r.curTBDRNumAtts, activeSlot, seq, &stats, res)
+						}
+					}
+				} else {
+					for si := range nStrips {
+						st := strips[si]
+						r.setScissor(slot.cmd, st.Offset.X, st.Offset.Y, st.Extent.Width, st.Extent.Height)
+						r.encodeSpanRange(mainTex, &st, mainTex, sc, useCPU, p, slot, uniPSO, ezPSO, curTexDS, u, useDepth, false, r.curTBDRNumAtts, activeSlot, seq, &stats, res)
+					}
+				}
+				r.setScissor(slot.cmd, 0, 0, uint32(r.width), uint32(r.height))
+			} else {
 			r.encodeSpanRange(mainTex, nil, mainTex, sc, useCPU, p, slot, uniPSO, ezPSO, curTexDS, u, useDepth, partialDirty && activeSlot == 0, r.curTBDRNumAtts, activeSlot, seq, &stats, res)
+			}
 		}
 	}
 	if !r.mainOpened {
@@ -446,9 +551,17 @@ func (r *Renderer) Present() error {
 	}
 	r.sc.cbInfo = vkCommandBufferSubmitInfo{vkStructureTypeCommandBufferSubmitInfo, 0, uint64(slot.cmd)}
 	r.sc.sub = vkSubmitInfo2{vkStructureTypeSubmitInfo2, 0, u64(0, waitN), waitPtr, 1, uint64(uintptr(unsafe.Pointer(&r.sc.cbInfo))), uint64(sigN), uint64(uintptr(unsafe.Pointer(&r.sigSemInfos[0])))}
+	var notifier driver.PresentNotifier
+	if !r.isOffscreen && r.swap.swapchain != 0 {
+		if pn, ok := r.host.(driver.PresentNotifier); ok {
+			notifier = pn
+			notifier.WillPresent()
+		}
+	}
 	r.dev.queueMu.Lock()
 	res := vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.sc.sub)), 0)
 	var presRes vkResult
+	presented := false
 	if res == vkSuccess && !r.isOffscreen && r.swap.swapchain != 0 {
 		var piNext uint64
 		if r.dev.hasIncrementalPresent && !r.needFullFrame && len(r.dirtyPxRects) > 0 && len(r.dirtyPxRects) <= len(r.sc.presentRects) {
@@ -479,8 +592,12 @@ func (r *Renderer) Present() error {
 		}
 		r.sc.pi = vkPresentInfoKHR{vkStructureTypePresentInfoKHR, piNext, 1, uint64(uintptr(unsafe.Pointer(&r.swap.renderDoneSems[r.curImgIdx]))), 1, uint64(uintptr(unsafe.Pointer(&r.swap.swapchain))), uint64(uintptr(unsafe.Pointer(&r.curImgIdx)))}
 		presRes = vkCall2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.sc.pi)))
+		presented = presRes == vkSuccess || presRes == vkSuboptimalKHR
 	}
 	r.dev.queueMu.Unlock()
+	if notifier != nil {
+		notifier.DidPresent(presented)
+	}
 	if res == vkSuccess {
 		r.lastSubmittedFence.Store(slot.submitVal)
 	} else {
@@ -914,6 +1031,9 @@ func (r *Renderer) renderScratchBatch(plan *gpu.RDGPlan, start int, sc *scene.GP
 		if p.Kind != gpu.RDGPassMainRender || p.TargetIdx < 0 || int(p.TargetIdx) >= len(plan.Targets) || (int(p.TargetIdx) < len(r.targetPerGroup) && r.targetPerGroup[p.TargetIdx]) {
 			break
 		}
+		if r.targetSkipped[p.TargetIdx] {
+			continue
+		}
 		if partialDirty && len(activeDirty) > 0 && !rectOverlapsDirty(p.CopyROI, activeDirty) {
 			r.targetSkipped[p.TargetIdx] = true
 		} else {
@@ -990,13 +1110,172 @@ func (r *Renderer) resolveTargetTex(plan *gpu.RDGPlan, tgtIdx int32, mainTex *vk
 	return mainTex, geom.RectF{}, false
 }
 
-func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *scene.GPUScene, plan *gpu.RDGPlan, psos *corePSOs, scale float32, seq uint64, partialDirty bool, activeDirty []geom.RectF, stats *gpu.FrameStats) {
+func occluderPxRect(occ geom.RectF, scale float32, fbW, fbH int) (ox0, oy0, ox1, oy1 int, ok bool) {
+	if occ.W <= 0 || occ.H <= 0 || fbW <= 0 || fbH <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	sc := float64(scale)
+	ox0 = max(int(math.Ceil(occ.X*sc)), 0)
+	oy0 = max(int(math.Ceil(occ.Y*sc)), 0)
+	ox1 = min(int(math.Floor((occ.X+occ.W)*sc)), fbW)
+	oy1 = min(int(math.Floor((occ.Y+occ.H)*sc)), fbH)
+	return ox0, oy0, ox1, oy1, ox1 > ox0 && oy1 > oy0
+}
+
+func nonOccludedStrips(ox0, oy0, ox1, oy1, fbW, fbH int) (strips [4]vkRect2D, n int) {
+	if oy0 > 0 {
+		strips[n] = vkRect2D{vkOffset2D{0, 0}, vkExtent2D{uint32(fbW), uint32(oy0)}}
+		n++
+	}
+	if oy1 < fbH {
+		strips[n] = vkRect2D{vkOffset2D{0, int32(oy1)}, vkExtent2D{uint32(fbW), uint32(fbH - oy1)}}
+		n++
+	}
+	midY0, midY1 := max(oy0, 0), min(oy1, fbH)
+	if midH := midY1 - midY0; midH > 0 {
+		if ox0 > 0 {
+			strips[n] = vkRect2D{vkOffset2D{0, int32(midY0)}, vkExtent2D{uint32(ox0), uint32(midH)}}
+			n++
+		}
+		if ox1 < fbW {
+			strips[n] = vkRect2D{vkOffset2D{int32(ox1), int32(midY0)}, vkExtent2D{uint32(fbW - ox1), uint32(midH)}}
+			n++
+		}
+	}
+	return strips, n
+}
+
+func bestSpanOpaqueRect(sc *scene.GPUScene, spanStart, spanCount uint32, vpW, vpH, scale float32, best geom.RectF) geom.RectF {
+	if sc == nil || len(sc.Items) == 0 || len(sc.Bounds) == 0 || vpW <= 0 || vpH <= 0 {
+		return best
+	}
+	nItems := uint32(min(len(sc.Items), len(sc.Bounds)))
+	invScalePad := 1.5 / max(scale, 1e-4)
+	scanRange := func(start, end uint32) {
+		end = min(end, nItems)
+		for idx := start; idx < end; idx++ {
+			cb := sc.Bounds[idx]
+			if cb.LX1 <= cb.LX0 || cb.LY1 <= cb.LY0 {
+				continue
+			}
+			xfIdx, flags := scene.UnpackXFFlags(cb.XFFlags)
+			if flags&scene.FlagOpaqueRect == 0 || flags&(scene.FlagSquircle|scene.FlagBevel) != 0 || int(xfIdx) >= len(sc.Transforms) {
+				continue
+			}
+			xf := sc.Transforms[xfIdx]
+			if xf.FrontFacing == 0 || xf.IsAxisAligned == 0 || xf.IsPersp != 0 || xf.H[0][1] != 0 || xf.H[1][0] != 0 {
+				continue
+			}
+			it := sc.Items[idx]
+			if it.Param[0] != 0 {
+				continue
+			}
+			kind, pid, _ := scene.UnpackItemKind(it.Kind)
+			if kind != scene.KindRect {
+				continue
+			}
+			if flags&scene.FlagParamColor != 0 {
+				if pid == 0 || int(pid) >= len(sc.Params) || sc.Params[pid].Color[3] < 0.999 {
+					continue
+				}
+			} else if it.Color0[3] < 0.999 {
+				continue
+			}
+			maxRad := max(it.Extra0, 0)
+			if flags&scene.FlagRadii4Packed != 0 {
+				rp := math.Float32bits(it.Extra0)
+				maxRad = float32(max(max(rp&0xFF, (rp>>8)&0xFF), max((rp>>16)&0xFF, (rp>>24)&0xFF)))
+			}
+			inset := float32(math.Ceil(float64(maxRad))) + invScalePad*xf.InvScaleMax
+			lw, lh := it.Geom[2]-2*inset, it.Geom[3]-2*inset
+			if lw <= 0 || lh <= 0 {
+				continue
+			}
+			lx0, ly0 := it.Geom[0]+inset, it.Geom[1]+inset
+			px0, px1 := xf.H[0][0]*lx0+xf.H[0][3], xf.H[0][0]*(lx0+lw)+xf.H[0][3]
+			py0, py1 := xf.H[1][1]*ly0+xf.H[1][3], xf.H[1][1]*(ly0+lh)+xf.H[1][3]
+			wx0, wx1 := max(float64(min(px0, px1)), 0), min(float64(max(px0, px1)), float64(vpW))
+			wy0, wy1 := max(float64(min(py0, py1)), 0), min(float64(max(py0, py1)), float64(vpH))
+			clipOK := true
+			for cid, depth := it.ClipIdx, 0; cid >= 0; depth++ {
+				if depth >= 8 || int(cid) >= len(sc.Clips) {
+					clipOK = false
+					break
+				}
+				cn := sc.Clips[cid]
+				if cn.Flags&uint32(scene.ClipFlagSquircle|scene.ClipFlagBevel) != 0 {
+					clipOK = false
+					break
+				}
+				if cn.Flags&uint32(scene.ClipFlagAxisRect) != 0 && cn.XFIdx == 0 {
+					cr := cn.Rect
+					wx0, wy0 = max(wx0, float64(cr[0])), max(wy0, float64(cr[1]))
+					wx1, wy1 = min(wx1, float64(cr[0]+cr[2])), min(wy1, float64(cr[1]+cr[3]))
+				} else {
+					if int(cn.XFIdx) >= len(sc.Transforms) {
+						clipOK = false
+						break
+					}
+					cxf := sc.Transforms[cn.XFIdx]
+					if cxf.FrontFacing == 0 || cxf.IsAxisAligned == 0 || cxf.IsPersp != 0 || cxf.H[0][1] != 0 || cxf.H[1][0] != 0 {
+						clipOK = false
+						break
+					}
+					cMaxRad := max(max(cn.Radii[0], cn.Radii[1]), max(cn.Radii[2], cn.Radii[3]))
+					cInset := invScalePad * cxf.InvScaleMax
+					if cMaxRad > 0 {
+						cInset += float32(math.Ceil(float64(cMaxRad)))
+					}
+					clw, clh := cn.Rect[2]-2*cInset, cn.Rect[3]-2*cInset
+					if clw <= 0 || clh <= 0 {
+						clipOK = false
+						break
+					}
+					clx0, cly0 := cn.Rect[0]+cInset, cn.Rect[1]+cInset
+					cpx0, cpx1 := cxf.H[0][0]*clx0+cxf.H[0][3], cxf.H[0][0]*(clx0+clw)+cxf.H[0][3]
+					cpy0, cpy1 := cxf.H[1][1]*cly0+cxf.H[1][3], cxf.H[1][1]*(cly0+clh)+cxf.H[1][3]
+					wx0, wy0 = max(wx0, float64(min(cpx0, cpx1))), max(wy0, float64(min(cpy0, cpy1)))
+					wx1, wy1 = min(wx1, float64(max(cpx0, cpx1))), min(wy1, float64(max(cpy0, cpy1)))
+				}
+				if wx1 <= wx0 || wy1 <= wy0 {
+					clipOK = false
+					break
+				}
+				cid = cn.ParentIdx
+			}
+			if !clipOK {
+				continue
+			}
+			if wx1 > wx0 && wy1 > wy0 && (wx1-wx0)*(wy1-wy0) > best.W*best.H {
+				best = geom.RectF{X: wx0, Y: wy0, W: wx1 - wx0, H: wy1 - wy0}
+			}
+		}
+	}
+	if len(sc.Spans) == 0 {
+		scanRange(0, nItems)
+		return best
+	}
+	endSpan := min(int(spanStart+spanCount), len(sc.Spans))
+	for s := int(spanStart); s < endSpan; s++ {
+		sp := sc.Spans[s]
+		if !sp.DepthBiasPassA || sp.ItemCount == 0 {
+			continue
+		}
+		scanRange(sp.FirstItem, sp.FirstItem+sp.ItemCount)
+	}
+	return best
+}
+
+func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *scene.GPUScene, plan *gpu.RDGPlan, psos *corePSOs, scale float32, seq uint64, partialDirty bool, activeDirty []geom.RectF, occ geom.RectF, stats *gpu.FrameStats) {
 	alpha, cf, isMask := layerOpAttrs(p, sc)
 	if isMask {
 		return
 	}
+	if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSkipped) && r.targetSkipped[p.TargetIdx] {
+		return
+	}
 	if partialDirty && len(activeDirty) > 0 {
-		if !rectOverlapsDirty(p.CopyROI, activeDirty) || (p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSkipped) && r.targetSkipped[p.TargetIdx]) {
+		if !rectOverlapsDirty(p.CopyROI, activeDirty) {
 			return
 		}
 	}
@@ -1018,6 +1297,13 @@ func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *sce
 	cw, ch := min(roiPxW, dstTex.w-ox), min(roiPxH, dstTex.h-oy)
 	if cw <= 0 || ch <= 0 {
 		return
+	}
+	ox0, oy0, ox1, oy1, hasOcc := 0, 0, 0, 0, false
+	if dstTex == mainTex && r.curTBDRTier < 0 {
+		ox0, oy0, ox1, oy1, hasOcc = occluderPxRect(occ, scale, r.width, r.height)
+		if hasOcc && ox >= ox0 && oy >= oy0 && ox+cw <= ox1 && oy+ch <= oy1 {
+			return
+		}
 	}
 	maskView := zt.view
 	if maskTex != nil {
@@ -1081,10 +1367,43 @@ func (r *Renderer) encodeScratchGroupPop(mainTex *vkTex, p *gpu.RDGPass, sc *sce
 		cf, float32(dstTex.w), float32(dstTex.h), alpha, uint32(p.Blend), uint32(p.Mask), uint32(ox), uint32(oy), 0, 0, 0, float32(p.EffectPad), 0,
 	}
 	r.bindAndPush(r.activeSlot.cmd, vkPipelineBindPointGraphics, r.dev.plLayer, pso, 1, vkShaderStageVertexBit|vkShaderStageFragmentBit, unsafe.Pointer(&r.sc.gop), unsafe.Sizeof(r.sc.gop))
+	useOccStrips := hasOcc && useInMainPass && int64(ox1-ox0)*int64(oy1-oy0)*2 >= int64(r.width)*int64(r.height)
 	if partialDirty && dstTex == mainTex && len(r.dirtyPxRects) > 0 {
+		if useOccStrips {
+			strips, nStrips := nonOccludedStrips(ox0, oy0, ox1, oy1, r.width, r.height)
+			for si := range nStrips {
+				sx0, sy0 := int(strips[si].Offset.X), int(strips[si].Offset.Y)
+				sx1, sy1 := sx0+int(strips[si].Extent.Width), sy0+int(strips[si].Extent.Height)
+				for _, pr := range r.dirtyPxRects {
+					ix0, iy0 := max(ox, max(sx0, pr.Min.X)), max(oy, max(sy0, pr.Min.Y))
+					ix1, iy1 := min(ox+cw, min(sx1, pr.Max.X)), min(oy+ch, min(sy1, pr.Max.Y))
+					if ix1 <= ix0 || iy1 <= iy0 {
+						continue
+					}
+					r.setScissor(r.activeSlot.cmd, int32(ix0), int32(iy0), uint32(ix1-ix0), uint32(iy1-iy0))
+					vkCall5NoPtr(r.dev.dp.cmdDraw, r.activeSlot.cmd, 4, 1, 0, 0)
+					stats.Draws++
+				}
+			}
+		} else {
 		for _, pr := range r.dirtyPxRects {
 			ix0, iy0 := max(ox, pr.Min.X), max(oy, pr.Min.Y)
 			ix1, iy1 := min(ox+cw, pr.Max.X), min(oy+ch, pr.Max.Y)
+				if ix1 <= ix0 || iy1 <= iy0 {
+					continue
+				}
+				r.setScissor(r.activeSlot.cmd, int32(ix0), int32(iy0), uint32(ix1-ix0), uint32(iy1-iy0))
+				vkCall5NoPtr(r.dev.dp.cmdDraw, r.activeSlot.cmd, 4, 1, 0, 0)
+				stats.Draws++
+			}
+		}
+	} else if useOccStrips {
+		strips, nStrips := nonOccludedStrips(ox0, oy0, ox1, oy1, r.width, r.height)
+		for si := range nStrips {
+			sx0, sy0 := int(strips[si].Offset.X), int(strips[si].Offset.Y)
+			sx1, sy1 := sx0+int(strips[si].Extent.Width), sy0+int(strips[si].Extent.Height)
+			ix0, iy0 := max(ox, sx0), max(oy, sy0)
+			ix1, iy1 := min(ox+cw, sx1), min(oy+ch, sy1)
 			if ix1 <= ix0 || iy1 <= iy0 {
 				continue
 			}
@@ -1509,6 +1828,9 @@ func (r *Renderer) encodeSpanRange(targetTex *vkTex, targetScissor *vkRect2D, ma
 						continue
 					}
 				}
+				if !useCPU && spIdx < len(sc.Spans) && sc.Spans[spIdx].ItemCount == 0 {
+					continue
+				}
 				cnt, base := uint32(0), uint32(0)
 				if useCPU {
 					if len(sc.Spans) == 0 {
@@ -1867,6 +2189,9 @@ func vkPlanNeedsDepthPreserve(plan *gpu.RDGPlan, hasCustom bool) bool {
 				brokeAfterMain = true
 			}
 		case gpu.RDGPassScratchGroup:
+			if seenMain && p.Blend == scene.BlendNormal && p.DstTargetIdx < 0 && brokeAfterMain {
+				return true
+			}
 			if seenMain && (p.Blend != scene.BlendNormal || p.DstTargetIdx >= 0) {
 				brokeAfterMain = true
 			}

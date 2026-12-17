@@ -142,7 +142,7 @@ func (s *vkSwapchainState) probeSurface(d *Device) error {
 		u := caps.SupportedUsageFlags
 		s.canSample = u&vkImageUsageSampledBit != 0
 		s.canTransferSrc = u&vkImageUsageTransferSrcBit != 0
-		s.canInputAttachment = u&vkImageUsageInputAttachmentBit != 0
+		s.canInputAttachment = d.hasLazilyAllocated && d.hasLocalRead && u&vkImageUsageInputAttachmentBit != 0
 	}
 	return nil
 }
@@ -179,7 +179,13 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	if caps.MaxImageCount > 0 {
 		minImg = min(minImg, caps.MaxImageCount)
 	}
-	usage := uint32(vkImageUsageColorAttachmentBit) | (caps.SupportedUsageFlags & (vkImageUsageSampledBit | vkImageUsageTransferSrcBit | vkImageUsageTransferDstBit | vkImageUsageInputAttachmentBit))
+	// Only request INPUT_ATTACHMENT when TBDR local_read is actually enabled; on IMR GPUs
+	// (e.g. AMD RADV) setting INPUT_ATTACHMENT on the main color target disables DCC compression.
+	wantUsage := uint32(vkImageUsageSampledBit | vkImageUsageTransferSrcBit | vkImageUsageTransferDstBit)
+	if d.hasLazilyAllocated && d.hasLocalRead {
+		wantUsage |= vkImageUsageInputAttachmentBit
+	}
+	usage := uint32(vkImageUsageColorAttachmentBit) | (caps.SupportedUsageFlags & wantUsage)
 	compAlpha := uint32(vkCompositeAlphaOpaqueBitKHR)
 	if (!opaque || caps.SupportedCompositeAlpha&vkCompositeAlphaOpaqueBitKHR == 0) && caps.SupportedCompositeAlpha&vkCompositeAlphaPreMultipliedBitKHR != 0 {
 		compAlpha = vkCompositeAlphaPreMultipliedBitKHR

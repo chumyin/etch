@@ -57,6 +57,7 @@ const (
 	nodeFlagPadLogical
 	nodeFlagDirRow
 	nodeFlagDirCol
+	nodeFlagPassThroughSubtree
 
 	// nodeFlagsPersistent lists node header flags owned by node lifetime, layout deferral,
 	// or emit scheduling rather than declarative builder calls. Every other flag resets on reuse.
@@ -269,6 +270,7 @@ type transformNodeState struct {
 	chX, chY, chSX, chSY, chRot Float
 	chW, chH                    Float
 	chOpacity                   Float
+	chRadius, chBorderW, chBorderOp Float
 }
 
 type colorBindNode struct {
@@ -362,6 +364,8 @@ type scopeSlot struct {
 	unmounting      bool
 	readsViewport   bool
 	readsScale      bool
+	readsFocus      bool
+	readsActiveDrag bool
 	inEnvScopes     bool
 	readsEnvMask    uint32
 	depth           uint16
@@ -389,6 +393,9 @@ type scopeSlot struct {
 	scratchGen      uint32
 	colorScratch    []colorExpr
 	floatScratch    []floatExpr
+	wakeSlot        *scheduledTimerSlot
+	wakeDelay       time.Duration
+	hasWakeDelay    bool
 	seg             retainedSeg
 	segHasBounds    bool
 	segInsideClip   bool
@@ -423,6 +430,8 @@ type motionSlot struct {
 	leafState   *State[float32]
 	target      float32
 	curVal      float32
+	minBound    float32
+	maxBound    float32
 	used        bool
 	drivesScope bool
 	snapped     bool

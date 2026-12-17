@@ -93,11 +93,17 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	effZ := max(hdr.ZOrder, minZ)
 	prevExiting := ws.inExiting
 	exiting := prevExiting || hdr.Flags&nodeFlagExiting != 0
+	prevPassThrough := ws.inPassThrough
+	passThrough := prevPassThrough || hdr.Flags&nodeFlagPassThroughSubtree != 0
+	noHit := exiting || passThrough
 	box, st, vis := v.box(id), v.sty(id), v.vis(id)
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 
-	if handled, sk := v.tryEmitRetainedLeaf(id, ws, hdr, box, st, vis, effZ, exiting, hasClip, clip); handled {
-		return sk
+	ws.inPassThrough = passThrough
+	handledLeaf, skLeaf := v.tryEmitRetainedLeaf(id, ws, hdr, box, st, vis, effZ, exiting, hasClip, clip)
+	ws.inPassThrough = prevPassThrough
+	if handledLeaf {
+		return skLeaf
 	}
 	hdr.Flags |= nodeFlagEmitted
 	hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
@@ -261,10 +267,17 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		bdCF, bdHasCF = composeColorFilters(bdCF, matCF, bdHasCF, true)
 	}
 	backdropActive := (effBackdropBlur > 0 || bdHasCF) && rect.W > 0 && rect.H > 0
-	hoverOpacity := !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleOpacity != 0
-	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && !hasMat &&
+	hoverOpacity := !noHit && in != nil && in.hasHover && in.hover.Style.mask&styleOpacity != 0
+	leafSolidBorder := false
+	if hasOpCh && vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() && !b.Brush.Active() && (b.Position == BorderInside || b.Position == BorderOverlay) {
+			sides := borderSidesOrUniform(b)
+			leafSolidBorder = sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
+		}
+	}
+	leafOp := hasOpCh && !vis.Isolate && vis.Blend == BlendNormal && hdr.FirstChild == 0 && (!vis.HasBorder || leafSolidBorder) && !vis.HasShadow && !vis.HasBrush && !hasMat &&
 		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
-		vis.HasBg && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
+		(vis.HasBg || leafSolidBorder) && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
 	pushedExport := vis.HasExport
 	pushedEffectLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh || hoverOpacity)) || effBlur > 0 || hasEffCF
 	anyOuterLayer := pushedExport || pushedEffectLayer
@@ -377,7 +390,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 	var hoverBorder *Border
-	if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
+	if !noHit && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
 		hoverBorder = &in.hover.Style.border
 	}
 	bgItem, borderItem := v.emitBoxSurface(id, hdr, vis, rect, leafOp, opVal, hoverBorder, ws.devOn)
@@ -387,7 +400,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			col = [4]float32{}
 		}
 		if leafOp {
+			if vis.HasBg {
 			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
+			}
+			if leafSolidBorder && borderItem.Gen != 0 {
+				if b, ok := v.borders[id]; ok && b.active() {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetBorderColor, Channel: opCh, ItemSlot: borderItem.Slot, ToColor: b.Color.Premul(), Bounds: rect})
+				}
+			}
 		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.exprHandle() != 0 {
 			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
@@ -395,7 +415,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 
-	if !exiting && in != nil && in.hasHover {
+	if !noHit && in != nil && in.hasHover {
 		if in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
 			if bgItem.Gen == 0 {
 				bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
@@ -421,11 +441,44 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			v.enc.BindChannel(makeHoverBind(rt.ChannelBind{TargetKind: rt.TargetBorderColor, ItemSlot: borderItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(), Bounds: rect}, in.hover))
 		}
 	}
+	bindBorderDynChannels := func(bItem rt.ItemHandle) {
+		if exiting || bItem.Gen == 0 {
+			return
+		}
+		if tr != nil {
+			if tr.chRadius.handle != 0 && bItem.Slot != bgItem.Slot {
+				if rCh, _, okR := v.resolveFloatChannel(tr.chRadius, &v.ctx); okR {
+					dmg := v.expandVisualDamageBounds(id, vis, rect)
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetItemRadius, Channel: rCh, ItemSlot: bItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, Bounds: dmg})
+				}
+			}
+			if tr.chBorderW.handle != 0 {
+				if bwCh, _, okBW := v.resolveFloatChannel(tr.chBorderW, &v.ctx); okBW {
+					dmg := v.expandVisualDamageBounds(id, vis, rect)
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetBorderWidth, Channel: bwCh, ItemSlot: bItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, Bounds: dmg})
+				}
+			}
+			if tr.chBorderOp.handle != 0 && vis.HasBorder {
+				if bopCh, _, okBO := v.resolveFloatChannel(tr.chBorderOp, &v.ctx); okBO {
+					if b, ok := v.borders[id]; ok && b.active() {
+						dmg := v.expandVisualDamageBounds(id, vis, rect)
+						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetBorderColor, Channel: bopCh, ItemSlot: bItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, ToColor: b.Color.Premul(), Bounds: dmg})
+					}
+				}
+			}
+		}
+	}
+	if !exiting && tr != nil && tr.chRadius.handle != 0 && bgItem.Gen != 0 {
+		if rCh, _, okR := v.resolveFloatChannel(tr.chRadius, &v.ctx); okR {
+			dmg := v.expandVisualDamageBounds(id, vis, rect)
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetItemRadius, Channel: rCh, ItemSlot: bgItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, Bounds: dmg})
+		}
+	}
+	bindBorderDynChannels(borderItem)
 	flipSize := !exiting && vis.HasFLIP && vis.FLIPFlags&rt.FLIPFlagSize != 0
-	if !exiting && (bgItem.Gen != 0 || borderItem.Gen != 0) && ((tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0)) || flipSize) {
 		var chW, chH rt.ChannelID
 		var okW, okH bool
-		if tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) {
+	if !exiting && tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) {
 			chW, _, okW = v.resolveFloatChannel(tr.chW, &v.ctx)
 			chH, _, okH = v.resolveFloatChannel(tr.chH, &v.ctx)
 		}
@@ -443,11 +496,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 			v.enc.BindChannel(cb)
 		}
-		if okW || okH || flipSize {
+	if !exiting && (okW || okH || flipSize) {
 			bindSizeFor(bgItem)
 			if borderItem.Gen != 0 && borderItem.Slot != bgItem.Slot {
 				bindSizeFor(borderItem)
-			}
 		}
 	}
 
@@ -465,7 +517,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if st.HasScroll {
 		if scrollNode = v.scrolls[id]; scrollNode != nil {
 			scrollChX, scrollChY = ensureScrollChannels(v, id, scrollNode)
-			if !exiting {
+			if !noHit {
 				v.enc.AddHit(hit.Region{
 					NodeID: uint64(id), Gen: hdr.Gen, Bounds: rect, Radii: vis.Radii, HitSlop: box.HitSlop,
 					Cursor: hdr.Cursor, Flags: hitFlags | hit.FlagScrollable, ZOrder: effZ,
@@ -473,7 +525,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				})
 			}
 		}
-	} else if !exiting && (hitFlags != 0 || in != nil) {
+	} else if !noHit && (hitFlags != 0 || in != nil) {
 		hasHandler := hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || (in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil))
 		v.enc.AddHit(hit.Region{
 			NodeID: uint64(id), Gen: hdr.Gen, Bounds: rect, Radii: vis.Radii, HitSlop: box.HitSlop,
@@ -483,6 +535,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	// 4. Optional Clip (explicit ClipMode or Scroll container viewport clip), inset shadows, Custom Draw, SVG/Image, Text.
 	pushedClip := false
+	pushedDynamicClip := false
 	if hdr.ClipMode != ClipNone || st.HasScroll {
 		pushedClip = true
 		var clipFlags uint32
@@ -491,17 +544,25 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		var bt, br, bb, bl float32
 		if vis.HasBorder {
 			if b, ok := v.borders[id]; ok && b.active() {
+				if inward := borderInwardFactor(b.Position); inward > 0 {
 				if b.Sides != ([4]float32{}) {
-					bt, br, bb, bl = max(b.Sides[0], 0), max(b.Sides[1], 0), max(b.Sides[2], 0), max(b.Sides[3], 0)
+						bt, br, bb, bl = max(b.Sides[0], 0)*inward, max(b.Sides[1], 0)*inward, max(b.Sides[2], 0)*inward, max(b.Sides[3], 0)*inward
 				} else if b.Width > 0 {
-					bt, br, bb, bl = b.Width, b.Width, b.Width, b.Width
+						wIn := b.Width * inward
+						bt, br, bb, bl = wIn, wIn, wIn, wIn
 				}
 				cx, cy, cw, ch = cx+bl, cy+bt, max(cw-bl-br, 0), max(ch-bt-bb, 0)
 			}
 		}
+		}
+		var clipRadCh rt.ChannelID
+		hasClipRadCh := false
 		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
 			radii = [4]float32{}
 		} else {
+			if !exiting && tr != nil && tr.chRadius.handle != 0 {
+				clipRadCh, _, hasClipRadCh = v.resolveFloatChannel(tr.chRadius, &v.ctx)
+			}
 			if bl > 0 || bt > 0 || br > 0 || bb > 0 {
 				radii = [4]float32{max(radii[0]-max(bl, bt), 0), max(radii[1]-max(br, bt), 0), max(radii[2]-max(br, bb), 0), max(radii[3]-max(bl, bb), 0)}
 			}
@@ -514,8 +575,17 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				clipFlags |= uint32(scene.ClipFlagUniform)
 			}
 		}
-		if clipIdx := v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags); flipSize && clipIdx >= 0 {
+		if flipSize || hasClipRadCh {
+			pushedDynamicClip = true
+			v.enc.PushDynamicScope(false, true)
+		}
+		clipIdx := v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags)
+		if flipSize && clipIdx >= 0 {
 			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetClipSize, TargetSlot: uint32(clipIdx), ParentXF: v.enc.CurrentTransform(), FLIPKey: vis.FLIPKey, FromScalar: [4]float32{cw, ch}, Bounds: rect})
+		}
+		if hasClipRadCh && clipIdx >= 0 {
+			inset := max(max(bl, bt), max(br, bb))
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetClipRadius, Channel: clipRadCh, TargetSlot: uint32(clipIdx), ParentXF: v.enc.CurrentTransform(), FromScalar: [4]float32{inset}, Bounds: rect})
 		}
 	}
 
@@ -543,7 +613,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					}
 				}
 			}
-			if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleFg != 0 {
+			if !noHit && in != nil && in.hasHover && in.hover.Style.mask&styleFg != 0 {
 				baseFg := resolveFgRGBA(vis)
 				hoverFg := in.hover.Style.fg.Premul()
 				for slot := textItemStart; slot < textItemEnd; slot++ {
@@ -564,7 +634,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.emitImageNode(id, rect, im)
 	}
 	if sv := v.svgs[id]; sv != nil {
-		v.emitSVGNode(rect, sv)
+		svgStart, svgEnd := v.emitSVGNode(rect, sv)
+		if svgEnd > svgStart && sv.opts.Tint.exprHandle() != 0 {
+			if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.Tint, &v.ctx); okCh {
+				for slot := svgStart; slot < svgEnd; slot++ {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+				}
+			}
+		}
 	}
 	if ws.devOn {
 		v.enc.TagDevItemRange(itemStartNode, uint64(id))
@@ -636,12 +713,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	} else if hdr.ClipMode != ClipNone && childHasClip && rect.W > 0 && rect.H > 0 {
 		childClip = rectIntersectClip(childClip, rect)
 	}
-	if !exiting && hdr.SparseMask&sparseDropTarget != 0 {
+	if !noHit && hdr.SparseMask&sparseDropTarget != 0 {
 		if dt, ok := v.dropTargets[id]; ok {
 			v.enc.AddDropTarget(uint64(id), hdr.Gen, dt.AcceptFormats)
 		}
 	}
-	if !exiting && hdr.SparseMask&sparseHoverChannel != 0 {
+	if !noHit && hdr.SparseMask&sparseHoverChannel != 0 {
 		if hc, ok := v.hoverChannels[id]; ok && hc.ch.Valid() {
 			var stiff, damp, mass float32
 			if !hc.spec.Instant {
@@ -693,8 +770,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
 	ws.inExiting = exiting
+	ws.inPassThrough = passThrough
 	childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
 	ws.inExiting = prevExiting
+	ws.inPassThrough = prevPassThrough
 	ws.curScrollID, ws.curScrollBaseClip = prevScrollID, prevScrollBaseClip
 	if st.HasScroll {
 		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
@@ -722,7 +801,25 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 	if pushedClip {
+		if pushedDynamicClip {
+			v.enc.PopDynamicScope(false, true)
+		}
 		v.enc.PopClip()
+	}
+	if ovBorder := v.emitBoxOverlayBorder(id, hdr, vis, rect, hoverBorder, ws.devOn); ovBorder.Gen != 0 {
+		if !noHit && in != nil && in.hasHover && hoverBorder != nil {
+			baseBorderCol := [4]float32{}
+			if vis.HasBorder {
+				if b, ok := v.borders[id]; ok && b.active() {
+					baseBorderCol = b.Color.Premul()
+				}
+			}
+			v.enc.BindChannel(makeHoverBind(rt.ChannelBind{TargetKind: rt.TargetBorderColor, ItemSlot: ovBorder.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(), Bounds: rect}, in.hover))
+		}
+		bindBorderDynChannels(ovBorder)
+		if !exiting && (okW || okH || flipSize) {
+			bindSizeFor(ovBorder)
+		}
 	}
 	if pushedEffectLayer {
 		v.enc.PopLayer()
@@ -874,5 +971,18 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base sce
 		cb.OriginX, cb.OriginY = transformOriginXY(tr, box)
 	}
 	v.enc.BindChannel(cb)
-	return true, okSX || okSY || okRot
+	needsVectorScale := okRot || (okSX && v.scaleFloatExceedsUnit(tr.chSX)) || (okSY && v.scaleFloatExceedsUnit(tr.chSY))
+	return true, needsVectorScale
+}
+
+// scaleFloatExceedsUnit reports whether a dynamically bound scale channel may
+// exceed unit scale (>1.05x) or flip sign. Bounded downscale expressions
+// (e.g. 0.38..1.0 scene transitions or 0.8..1.0 popover reveals) stay crisp on
+// native surfScale bitmap glyphs without paying per-pixel Slug curve cost.
+func (v *View) scaleFloatExceedsUnit(f Float) bool {
+	if f.handle == 0 {
+		return f.val < 0 || f.val > 1.05
+	}
+	fe, ok := v.ctx.floatExprAt(f.handle)
+	return !ok || !fe.bounded || fe.lo < 0 || fe.hi > 1.05
 }

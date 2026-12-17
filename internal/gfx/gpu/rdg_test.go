@@ -119,6 +119,65 @@ func TestRDGCoalescedEffectPadScratchGroups(t *testing.T) {
 	}
 }
 
+func TestRDGHoistsAllTopLevelScratchPrePassesBeforeMainFB(t *testing.T) {
+	t.Parallel()
+	sc := &scene.GPUScene{Scale: 1, LayoutWidth: 2560, LayoutHeight: 1600}
+	addSpan := func() uint32 {
+		id := uint32(len(sc.Spans))
+		sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: id, ItemCount: 1, LayerOpIdx: -1})
+		return id
+	}
+	addSpan()
+	sp := addSpan()
+	sc.LayerOps = append(sc.LayerOps,
+		scene.LayerOp{Kind: scene.LayerOpPush, SpanIdx: sp, Opacity: 0.35, Bounds: geom.RectF{X: 10, Y: 10, W: 200, H: 40}},
+		scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: sp + 1},
+	)
+	addSpan()
+	sp = addSpan()
+	sc.LayerOps = append(sc.LayerOps,
+		scene.LayerOp{Kind: scene.LayerOpPush, SpanIdx: sp, Opacity: 0.55, Bounds: geom.RectF{X: 1000, Y: 0, W: 1200, H: 1600}},
+		scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: sp + 1},
+	)
+	addSpan()
+	sp = addSpan()
+	sc.LayerOps = append(sc.LayerOps,
+		scene.LayerOp{Kind: scene.LayerOpPush, SpanIdx: sp, Opacity: 0.35, Bounds: geom.RectF{X: 300, Y: 10, W: 160, H: 40}},
+		scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: sp + 1},
+	)
+	addSpan()
+
+	caps := Caps{Backend: BackendVulkan, IMRScratchBudgetBytes: DefaultIMRScratchBudgetBytes}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullCPU, geom.RectF{W: 2560, H: 1600}, &plan)
+
+	seenMainFB := false
+	preScratchAtlas, preScratchPerGroup := 0, 0
+	for i, p := range plan.Passes {
+		if p.Kind == RDGPassMainRender {
+			if p.TargetIdx < 0 {
+				seenMainFB = true
+				continue
+			}
+			if seenMainFB {
+				t.Fatalf("pass[%d] rendered into scratch target %d AFTER mainFB already opened", i, p.TargetIdx)
+			}
+			if plan.Targets[p.TargetIdx].Width >= 1000 {
+				preScratchPerGroup++
+			} else {
+				if preScratchPerGroup > 0 {
+					t.Fatalf("pass[%d] atlas pre-pass appeared after per-group pre-pass", i)
+				}
+				preScratchAtlas++
+			}
+		}
+	}
+	if !seenMainFB || preScratchAtlas != 2 || preScratchPerGroup != 1 {
+		t.Fatalf("unexpected hoisted layout: seenMainFB=%v atlas=%d perGroup=%d", seenMainFB, preScratchAtlas, preScratchPerGroup)
+	}
+}
+
 func TestRDGVulkanTBDRLocalReadAndAllBlendsMasks(t *testing.T) {
 	t.Parallel()
 	sc := &scene.GPUScene{Scale: 1, LayoutWidth: 1080, LayoutHeight: 2400}

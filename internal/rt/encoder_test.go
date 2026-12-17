@@ -317,3 +317,46 @@ func TestEncoderNestedOpacitySoftwareRender(t *testing.T) {
 	// Root continuation rect: 1.0 * 255 = 255
 	assertNear("root continuation rect", sampleR(110, 20), 255.0, 2)
 }
+
+func TestPushClipRectFractionalScaleAxisAndMerging(t *testing.T) {
+	// 1. Viewport-edge clip at 1.75x where 975*1.75 = 1706.25 >= round(1706.25)=1706
+	// must qualify as ClipFlagAxisRect so dynamic children (e.g. animated panels) keep Early-Z.
+	sc1, _ := testBuildScene(1, 1084, 975, 1.75, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		c0 := enc.PushClipRect([4]float32{0, 0, 1084, 975}, [4]float32{}, 0)
+		if c0 != 0 {
+			t.Fatalf("expected root clip idx 0, got %d", c0)
+		}
+		enc.PopClip()
+	})
+	if len(sc1.Clips) != 1 {
+		t.Fatalf("len(sc1.Clips) = %d, want 1", len(sc1.Clips))
+	}
+	wantFlags := uint32(scene.ClipFlagAxisRect | scene.ClipFlagUniform)
+	if sc1.Clips[0].Flags != wantFlags || sc1.Clips[0].ParentIdx != scene.ClipNone {
+		t.Fatalf("sc1.Clips[0] = %+v, want Flags=%#x ParentIdx=-1", sc1.Clips[0], wantFlags)
+	}
+	if sc1.SceneFlags&scene.SceneFlagHasAxisRectClips == 0 {
+		t.Fatalf("expected SceneFlagHasAxisRectClips set, got %#x", sc1.SceneFlags)
+	}
+
+	// 2. Non-pixel-aligned xf==0 clip (1645*1.75 = 2878.75 < 2879) must still set ClipFlagUniform,
+	// unwind strictly-inside static items, and merge/promote pixel-aligned child clips to ClipFlagAxisRect.
+	var innerItem ItemHandle
+	var childClip int32
+	sc2, _ := testBuildScene(2, 1645, 1028, 1.75, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		enc.PushClipRect([4]float32{0, 0, 1645, 1028}, [4]float32{}, 0)
+		innerItem = enc.FillRect(geom.RectF{X: 20, Y: 20, W: 100, H: 80}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+		childClip = enc.PushClipRect([4]float32{16, 16, 400, 400}, [4]float32{}, 0)
+		enc.PopClip()
+		enc.PopClip()
+	})
+	if sc2.Clips[0].Flags != uint32(scene.ClipFlagUniform) {
+		t.Fatalf("non-pixel-aligned outer clip flags = %#x, want ClipFlagUniform (%#x)", sc2.Clips[0].Flags, scene.ClipFlagUniform)
+	}
+	if sc2.Items[innerItem.Slot].ClipIdx != scene.ClipNone {
+		t.Fatalf("strictly-inside item ClipIdx = %d, want ClipNone (-1)", sc2.Items[innerItem.Slot].ClipIdx)
+	}
+	if sc2.Clips[childClip].ParentIdx != scene.ClipNone || sc2.Clips[childClip].Flags != wantFlags {
+		t.Fatalf("pixel-aligned child clip = %+v, want ParentIdx=-1 Flags=%#x", sc2.Clips[childClip], wantFlags)
+	}
+}

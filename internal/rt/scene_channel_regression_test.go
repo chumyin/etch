@@ -529,3 +529,95 @@ func TestPacerExecutionCostAndFirstPresentRetry(t *testing.T) {
 		t.Fatalf("expected warm follow-up wake to route through Pacer as FramePaced, got %v", ms.requests[reqBefore:])
 	}
 }
+
+func TestDirectBorderColorBindAndZeroAlphaBoundsCull(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 400, 300, 1)
+	borderOp := surf.CreateChannel(ChanSpring, 1)
+	fillOp := surf.CreateChannel(ChanSpring, 1)
+
+	var borderH, fillH ItemHandle
+	testCommitSurface(surf, 1, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		borderH = enc.FillRectBorderFlags(geom.RectF{X: 10, Y: 10, W: 200, H: 150}, [4]float32{8, 8, 8, 8}, [4]float32{}, 2, [4]float32{0.5, 0.5, 0.5, 1}, 0, scene.KindRect, 0, scene.BucketUnified)
+		enc.BindChannel(ChannelBind{TargetKind: TargetBorderColor, Channel: borderOp, ItemSlot: borderH.Slot, ToColor: [4]float32{0.5, 0.5, 0.5, 1}, Bounds: geom.RectF{X: 10, Y: 10, W: 200, H: 150}})
+
+		fillH = enc.FillRect(geom.RectF{X: 0, Y: 0, W: 400, H: 300}, [4]float32{}, [4]float32{0.2, 0.3, 0.4, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.BindChannel(ChannelBind{TargetKind: TargetParamColor, Channel: fillOp, ItemSlot: fillH.Slot, ToColor: [4]float32{0.2, 0.3, 0.4, 1}, Bounds: geom.RectF{W: 400, H: 300}})
+	})
+	_, _ = surf.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	// Fade fill to 0.5 -> FlagOpaqueRect must clear while bounds remain active.
+	surf.SetChannel(fillOp, 0.5)
+	_, _ = surf.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	ws := surf.WorkScene()
+	if _, fl := scene.UnpackXFFlags(ws.Items[fillH.Slot].XFFlags); fl&scene.FlagOpaqueRect != 0 {
+		t.Fatalf("expected FlagOpaqueRect cleared at alpha=0.5, flags=%v", fl)
+	}
+	if ws.Bounds[fillH.Slot].LX1 <= ws.Bounds[fillH.Slot].LX0 {
+		t.Fatalf("expected non-empty CullBounds at alpha=0.5: %+v", ws.Bounds[fillH.Slot])
+	}
+
+	// Fade both border and fill to 0 -> aux=1 (explicit 0 border alpha) and CullBounds collapsed!
+	surf.SetChannel(borderOp, 0)
+	surf.SetChannel(fillOp, 0)
+	_, _ = surf.StepFrame(16*time.Millisecond, 48*time.Millisecond)
+	ws = surf.WorkScene()
+	if _, _, aux := scene.UnpackItemKind(ws.Items[borderH.Slot].Kind); aux != 1 {
+		t.Fatalf("expected border aux=1 at opacity=0, got %d", aux)
+	}
+	if ws.Bounds[borderH.Slot].LX1 != ws.Bounds[borderH.Slot].LX0 {
+		t.Fatalf("expected border-only rect CullBounds collapsed at opacity=0: %+v", ws.Bounds[borderH.Slot])
+	}
+	if ws.Bounds[fillH.Slot].LX1 != ws.Bounds[fillH.Slot].LX0 {
+		t.Fatalf("expected fill rect CullBounds collapsed at opacity=0: %+v", ws.Bounds[fillH.Slot])
+	}
+
+	// Restore opacity to 1 -> CullBounds and FlagOpaqueRect restored!
+	surf.SetChannel(borderOp, 1)
+	surf.SetChannel(fillOp, 1)
+	_, _ = surf.StepFrame(16*time.Millisecond, 64*time.Millisecond)
+	ws = surf.WorkScene()
+	if ws.Bounds[borderH.Slot].LX1 <= ws.Bounds[borderH.Slot].LX0 {
+		t.Fatalf("expected border rect CullBounds restored at opacity=1: %+v", ws.Bounds[borderH.Slot])
+	}
+	if _, fl := scene.UnpackXFFlags(ws.Items[fillH.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
+		t.Fatalf("expected FlagOpaqueRect restored at opacity=1, flags=%v", fl)
+	}
+}
+
+func TestExprDivAndRadiusBorderWidthBinds(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 400, 300, 1)
+	scaleCh := surf.CreateChannel(ChanSpring, 0.25)
+	screenRadCh := surf.CreateChannel(ChanSpring, 10)
+	localRadCh := surf.CreateChannel(ChanExpr, 40)
+	widthCh := surf.CreateChannel(ChanExpr, 4)
+	surf.SetExpr(localRadCh, ExprDiv, screenRadCh, scaleCh, 0, 0, 0)
+	surf.SetExpr(widthCh, ExprDiv, 0, scaleCh, 0, 1, 0)
+
+	var rectH ItemHandle
+	var clipIdx int32
+	testCommitSurface(surf, 1, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+		rectH = enc.FillRectBorderFlags(geom.RectF{X: 0, Y: 0, W: 200, H: 150}, [4]float32{40, 40, 40, 40}, [4]float32{0.8, 0.8, 0.8, 1}, 4, [4]float32{0.3, 0.3, 0.3, 1}, 0, scene.KindRect, 0, scene.BucketUnified)
+		enc.BindChannel(ChannelBind{TargetKind: TargetItemRadius, Channel: localRadCh, ItemSlot: rectH.Slot, Bounds: geom.RectF{W: 200, H: 150}})
+		enc.BindChannel(ChannelBind{TargetKind: TargetBorderWidth, Channel: widthCh, ItemSlot: rectH.Slot, Bounds: geom.RectF{W: 200, H: 150}})
+		clipIdx = enc.PushClipRect([4]float32{0, 0, 200, 150}, [4]float32{}, uint32(scene.ClipFlagUniform))
+		enc.BindChannel(ChannelBind{TargetKind: TargetClipRadius, Channel: localRadCh, TargetSlot: uint32(clipIdx), FromScalar: [4]float32{1}, Bounds: geom.RectF{W: 200, H: 150}})
+		enc.PopClip()
+	})
+	_, _ = surf.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	surf.SetChannel(scaleCh, 0.5)
+	surf.SetChannel(screenRadCh, 8)
+	_, _ = surf.StepFrame(16*time.Millisecond, 32*time.Millisecond)
+	ws := surf.WorkScene()
+	if got := ws.Items[rectH.Slot].Extra0; math.Abs(float64(got-16)) > 1e-4 {
+		t.Fatalf("TargetItemRadius = %v, want 16", got)
+	}
+	if got := ws.Items[rectH.Slot].Param[0]; math.Abs(float64(got-2)) > 1e-4 {
+		t.Fatalf("TargetBorderWidth = %v, want 2", got)
+	}
+	if got := ws.Clips[clipIdx].Radii; math.Abs(float64(got[0]-15)) > 1e-4 || ws.Clips[clipIdx].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+		t.Fatalf("TargetClipRadius = %+v flags=%#x, want 15 non-axis", got, ws.Clips[clipIdx].Flags)
+	}
+}

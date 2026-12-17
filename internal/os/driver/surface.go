@@ -9,11 +9,9 @@ import (
 	"time"
 )
 
-var frameEpoch = time.Now()
-
 // MonotonicNow returns a monotonic duration since process startup for frame
 // pacing and SurfaceFrame timestamps.
-func MonotonicNow() time.Duration { return time.Since(frameEpoch) }
+func MonotonicNow() time.Duration { return time.Since(input.FrameEpoch) }
 
 // PacingUncapped reports whether ETCH_UNCAPPED enabled uncapped frame presentation
 // at process startup.

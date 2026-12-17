@@ -100,9 +100,10 @@ type View struct {
 	gridOccScratch                                                                                                       []uint64
 	glyphInputScratch                                                                                                    []scene.GlyphPosInput
 	lastResizeVP, lastEmitVP                                                                                             geom.RectF
-	lastResizeScale, lastTextScale, lastPointerX, lastPointerY, lastEmitScale                                            float32
+	lastResizeScale, lastTextScale, lastPointerX, lastPointerY, downPointerX, downPointerY, lastEmitScale                          float32
 	deferWinTop, deferWinBot, deferWinLeft, deferWinRight                                                                float32
 	baseTime                                                                                                             time.Time
+	hostClockOffset                                                                                                                time.Duration
 	frameSeq, snapGen, onLayoutGen, dragSeq, timerGen, taskNextID, lastSentCurveVer, lastAtlasRepackEpoch                uint64
 	childScopeCounter                                                                                                    uint64
 	layoutGen, portalSeq, svgEmitCount                                                                                   uint32
@@ -152,6 +153,10 @@ type View struct {
 	nextSegID                                                                                                            rt.SegmentID
 	chromeSegIDs, deletedSegIDs                                                                                          []rt.SegmentID
 	lastFitW, lastFitH                                                                                                   float64
+	parentView                                                                                                                     *View
+	childViews                                                                                                                     []*View
+	viewCtx                                                                                                                        []contextEntry
+	dispatchScope                                                                                                                  scopeID
 }
 
 type glyphPathKey struct {
@@ -232,7 +237,7 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	}
 	v := &View{
 		surf: surf, enc: rt.NewEncoder(), textSys: sharedText, rootFn: wrappedRoot, opts: opts,
-		baseTime: time.Now(), scopes: make([]scopeSlot, 2, 16), lastTextScale: 1, windowFocused: true,
+		baseTime: input.FrameEpoch, scopes: make([]scopeSlot, 2, 16), lastTextScale: 1, windowFocused: true,
 	}
 	v.headers.ensure(1)
 	v.styles.ensure(1)
@@ -436,6 +441,10 @@ func (v *View) rebuildFrame() {
 		v.reconcileFocusState()
 		v.flushPendingFocus()
 		v.resolvePendingFocusAndScroll()
+		if v.rebuildDirtyScopesInPlace() {
+			v.layoutPass()
+			v.reportFitContentSize()
+		}
 		v.emitSnapshot()
 		v.syncPostFrameLifecycle()
 	}
@@ -485,6 +494,9 @@ func (v *View) syncUIFont(font string, allowClear bool) {
 func (v *View) onAttach() {
 	if v != nil && !v.detached.Load() {
 		if v.surf != nil {
+			if v.surf.HasConn() {
+				v.advanceClock(time.Since(v.baseTime))
+			}
 			v.syncUIFont(v.surf.Env().UIFont, false)
 		}
 		v.rebuildFrame()
@@ -550,11 +562,18 @@ func (v *View) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		return input.OutcomeIgnored
 	}
 	if ev.Timestamp > 0 && v.surf != nil && v.surf.HasConn() {
+		localNow := time.Since(v.baseTime)
 		if !v.clockSynced {
-			v.baseTime = time.Now().Add(-ev.Timestamp)
+			if diff := ev.Timestamp - localNow; diff < -50*time.Millisecond || diff > 50*time.Millisecond {
+				v.hostClockOffset = localNow - ev.Timestamp
+			}
 			v.clockSynced = true
 		}
-		v.advanceClock(ev.Timestamp)
+		mappedTS := max(ev.Timestamp+v.hostClockOffset, 0)
+		if mappedTS > localNow {
+			v.baseTime = time.Now().Add(-mappedTS)
+		}
+		ev.Timestamp = v.advanceClock(mappedTS)
 	}
 	now := v.Now()
 	if ev.Kind == input.SurfaceFrame {
@@ -682,6 +701,12 @@ func (v *View) Detach() {
 	clear(v.onLayoutMemos)
 	clear(v.outsidePress)
 	v.shortcuts = nil
+	v.viewCtx = nil
+	if pv := v.parentView; pv != nil {
+		pv.childViews = slices.DeleteFunc(pv.childViews, func(cv *View) bool { return cv == v })
+		v.parentView = nil
+	}
+	v.childViews = nil
 }
 
 func (v *View) onHostChanged() {

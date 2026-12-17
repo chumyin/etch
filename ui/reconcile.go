@@ -97,7 +97,7 @@ func (v *View) hashSparseVisuals(id NodeID, mask uint32) uint64 {
 					h = fnvMixF32(h, tr.mat4[i])
 				}
 			}
-			h = fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(h, tr.chX), tr.chY), tr.chSX), tr.chSY), tr.chRot), tr.chW), tr.chH), tr.chOpacity)
+			h = fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(h, tr.chX), tr.chY), tr.chSX), tr.chSY), tr.chRot), tr.chW), tr.chH), tr.chOpacity), tr.chRadius), tr.chBorderW), tr.chBorderOp)
 		}
 	}
 	return h

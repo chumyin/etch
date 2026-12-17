@@ -50,7 +50,7 @@ func init() {
 	host.Backend = backend
 	host.IsMainThread = isMainThread
 	host.OnMain = onMain
-	host.PostMain = postMain
+	host.PostMain = PostOnMain
 	host.NeedsApp = needsApp
 	host.WaitReady = App.waitReady
 	host.WhenReady = App.WhenReady

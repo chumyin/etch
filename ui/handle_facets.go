@@ -132,6 +132,14 @@ func (h Handle) BindOpacity(alpha Float) Handle {
 
 func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
 
+func (h Handle) BindRadius(r Float) Handle {
+	h = h.Radius(r.val)
+	if h.ok() && r.handle != 0 {
+		h.c.v.ensureTransform(h.id).chRadius = r
+	}
+	return h
+}
+
 func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 	if h.ok() {
 		h.c.v.vis(h.id).Radii = [4]float32{max(tl, 0), max(tr, 0), max(br, 0), max(bl, 0)}
@@ -148,12 +156,61 @@ func (h Handle) CornerStyle(cs CornerStyle) Handle {
 	return h
 }
 
+func borderAffectsLayout(b Border) bool {
+	return b.active() && borderInwardFactor(b.Position) > 0
+}
+
 func (h Handle) Border(b Border) Handle {
 	if h.ok() {
 		v := h.c.v
+		prev := v.borders[h.id]
 		setNodeSparse(v, h.id, sparseBorder, &v.borders, b)
 		v.vis(h.id).HasBorder = b.active()
-		v.markFacetDirty(h.id, nodeDirtyLayout|nodeDirtySubtreeEmit)
+		dirty := nodeDirtySubtreeEmit
+		if borderAffectsLayout(prev) || borderAffectsLayout(b) {
+			dirty |= nodeDirtyLayout
+		}
+		v.markFacetDirty(h.id, dirty)
+	}
+	return h
+}
+
+func (h Handle) BindBorderWidth(w Float) Handle {
+	if h.ok() {
+		v := h.c.v
+		dirty := nodeDirtySubtreeEmit
+		if b, ok := v.borders[h.id]; ok {
+			prevLayout := borderAffectsLayout(b)
+			bw := max(w.val, 0)
+			if w.handle != 0 && bw <= 0 {
+				bw = 1e-4
+			}
+			b.Width = bw
+			v.borders[h.id] = b
+			v.vis(h.id).HasBorder = b.active()
+			if prevLayout || borderAffectsLayout(b) {
+				dirty |= nodeDirtyLayout
+			}
+		}
+		if w.handle != 0 {
+			v.ensureTransform(h.id).chBorderW = w
+		}
+		v.markFacetDirty(h.id, dirty)
+	}
+	return h
+}
+
+func (h Handle) BindBorderOpacity(alpha Float) Handle {
+	if h.ok() {
+		v := h.c.v
+		if alpha.handle != 0 {
+			v.ensureTransform(h.id).chBorderOp = alpha
+		} else if b, ok := v.borders[h.id]; ok {
+			b.Color = b.Color.ScaleAlpha(clamp01(alpha.val))
+			v.borders[h.id] = b
+			v.vis(h.id).HasBorder = b.active()
+		}
+		v.markVisualFacetDirty(h.id)
 	}
 	return h
 }

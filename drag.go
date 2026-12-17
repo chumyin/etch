@@ -81,7 +81,7 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 		HotX: options.Hotspot.X, HotY: options.Hotspot.Y, Done: src.finish}
 	// OLE tracks in a nested event loop. Enter it after the input callback
 	// returns, so UI input and frames are never suspended halfway through.
-	if !postMain(func() {
+	if !PostOnMain(func() {
 		if src.finished {
 			return
 		}

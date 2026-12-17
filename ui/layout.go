@@ -65,7 +65,7 @@ func borderInwardFactor(pos BorderPosition) float32 {
 	if pos == BorderCenter {
 		return 0.5
 	}
-	if pos == BorderOutside {
+	if pos == BorderOutside || pos == BorderOverlay {
 		return 0
 	}
 	return 1
@@ -276,8 +276,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 
 	szW, szH := st.W, st.H
-	wFixed := forceW || szW.Kind() == SizeFixed || szW.Kind() == SizePercent || szW.Kind() == SizeFill
-	hFixed := forceH || szH.Kind() == SizeFixed || szH.Kind() == SizePercent || szH.Kind() == SizeFill
+	wFixed := forceW || szW.Kind() == SizeFixed || szW.Kind() == SizePercent || (szW.Kind() == SizeFill && availW > 0)
+	hFixed := forceH || szH.Kind() == SizeFixed || szH.Kind() == SizePercent || (szH.Kind() == SizeFill && availH > 0)
 	w, h := resolveFixedSize(szW, availW, forceW), resolveFixedSize(szH, availH, forceH)
 	if wFixed {
 		w = min(max(w, minW), maxW)

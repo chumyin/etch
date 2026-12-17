@@ -33,7 +33,7 @@ type Surface struct {
 	hitIdx                                              *hit.Index
 	router                                              *hit.Router
 	dirty                                               DirtyGrid
-	pacerMu, residencyMu, rendererMu                    sync.Mutex // pacerMu: wake() may hit pacer directly when Conn.Post is nil
+	pacerMu, residencyMu, rendererMu, resMu             sync.Mutex // pacerMu: wake() may hit pacer directly when Conn.Post is nil
 	pacer                                               pacing.Pacer
 	clockZero, residencyAnchorWall                      time.Time
 	lastPacerNow, residencyDeadline, residencyAnchorNow time.Duration

@@ -56,6 +56,9 @@ const (
 	TargetBorderColor
 	TargetRectSize
 	TargetClipSize
+	TargetItemRadius
+	TargetClipRadius
+	TargetBorderWidth
 )
 
 const (
@@ -72,6 +75,7 @@ const (
 	ExprSmoothstep
 	ExprAdd
 	ExprMul
+	ExprDiv
 )
 
 // EventMask declares pointer triggers for Transient Hover Leasing & ChannelBinds.

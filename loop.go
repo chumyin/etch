@@ -160,8 +160,10 @@ func isMainThread() bool { return backend().IsMainThread() }
 // the application has quit.
 func RunOnMain(fn func()) { onMain(fn) }
 
-// postMain runs fn asynchronously on the main thread.
-func postMain(fn func()) bool { return loop.post(fn) }
+// PostOnMain schedules fn to run asynchronously on the main (UI) thread and
+// returns immediately without blocking the caller. It reports false when fn
+// is nil or the event loop has already shut down.
+func PostOnMain(fn func()) bool { return loop.post(fn) }
 
 var onMainWaitPool = sync.Pool{
 	New: func() any { return make(chan struct{}, 1) },

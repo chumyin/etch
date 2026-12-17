@@ -204,7 +204,9 @@ func (v *View) handleAccessAction(ev osinput.SurfaceEvent) bool {
 		return true
 	case input.AccessPress:
 		if !v.isNodeDisabled(id) {
-			handled, _ := v.dispatchInputPath(id, ev, true)
+			clickEv := ev
+			clickEv.Kind = osinput.PointerUp
+			handled, _ := v.dispatchInputPath(id, clickEv, true)
 			return handled
 		}
 	}
