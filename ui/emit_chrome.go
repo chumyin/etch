@@ -181,7 +181,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *nodeHeader, vis *visualFacet, rect
 		}
 	}
 	borderCol := border.Color.Premul()
-	if tr := v.transforms[id]; tr != nil && tr.chBorderOp.handle != 0 {
+	if tr := v.transforms[id]; tr != nil && (tr.hasBorderOp || tr.chBorderOp.handle != 0) {
 		a := clamp01(tr.chBorderOp.val)
 		borderCol = [4]float32{borderCol[0] * a, borderCol[1] * a, borderCol[2] * a, borderCol[3] * a}
 	}
@@ -347,7 +347,7 @@ func (v *View) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet
 		borderFlags |= scene.FlagBorderDashed
 	}
 	borderCol := border.Color.Premul()
-	if tr := v.transforms[id]; tr != nil && tr.chBorderOp.handle != 0 {
+	if tr := v.transforms[id]; tr != nil && (tr.hasBorderOp || tr.chBorderOp.handle != 0) {
 		a := clamp01(tr.chBorderOp.val)
 		borderCol = [4]float32{borderCol[0] * a, borderCol[1] * a, borderCol[2] * a, borderCol[3] * a}
 	}

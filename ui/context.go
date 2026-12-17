@@ -119,23 +119,8 @@ func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func()) {
 	body()
 }
 
-// ProvideView binds val for key at the View level so all scopes in c's View and any
-// child Flyout Views opened from it inherit val without wrapping a callback body.
-// Updating val marks dirty only scopes that read key.
-func ProvideView[T any](c *Ctx, key ContextKey[T], val T) {
-	if c == nil || c.v == nil {
-		return
-	}
-	c.v.setViewContextEntry(contextEntry{
-		keyID: key.id,
-		val:   val,
-		eq:    key.eq,
-	})
-}
-
 // Get returns the nearest ancestor Context value for k (subscribing if bound via
-// ProvideState), falling back to View-level ProvideView (including parent Flyout host Views),
-// or k's fallback.
+// ProvideState), or k's fallback.
 func (k ContextKey[T]) Get(c *Ctx) T {
 	if c == nil || c.v == nil {
 		return k.fallback
@@ -152,62 +137,7 @@ func (k ContextKey[T]) Get(c *Ctx) T {
 			return typed
 		}
 	}
-	for pv := c.v; pv != nil; pv = pv.parentView {
-		if entry, ok := lookupContextInSlice(pv.viewCtx, k.id); ok {
-			if entry.state != nil {
-				if st, ok := entry.state.(*State[T]); ok && st != nil {
-					return st.Get(c)
-				}
 	return k.fallback
-			}
-			if typed, ok := entry.val.(T); ok {
-				return typed
-			}
-		}
-	}
-	return k.fallback
-}
-
-func (v *View) setViewContextEntry(e contextEntry) {
-	if v == nil || v.detached.Load() {
-		return
-	}
-	for i := len(v.viewCtx) - 1; i >= 0; i-- {
-		if v.viewCtx[i].keyID == e.keyID {
-			same := e.eq != nil && e.eq(v.viewCtx[i].val, e.val) && v.viewCtx[i].state == e.state
-			v.viewCtx[i] = e
-			if !same {
-				v.notifyViewContextReaders(e.keyID)
-			}
-			return
-		}
-	}
-	v.viewCtx = append(v.viewCtx, e)
-	v.notifyViewContextReaders(e.keyID)
-}
-
-func (v *View) notifyViewContextReaders(keyID uint32) {
-	if v == nil || v.detached.Load() {
-		return
-	}
-	marked := false
-	for i := 1; i < len(v.scopes); i++ {
-		ss := &v.scopes[i]
-		if ss.alive && slices.Contains(ss.ctxReads, keyID) {
-			v.markScopeDirtyFlag(scopeID(i))
-			marked = true
-		}
-	}
-	if marked {
-		v.markBuildDirty()
-	}
-	for _, cv := range v.childViews {
-		if cv != nil && !cv.detached.Load() {
-			if _, shadowed := lookupContextInSlice(cv.viewCtx, keyID); !shadowed {
-				cv.notifyViewContextReaders(keyID)
-			}
-		}
-	}
 }
 
 func (c *Ctx) pushContextEntry(e contextEntry) {

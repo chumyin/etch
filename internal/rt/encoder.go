@@ -461,23 +461,23 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	meta := clipMetaEntry{}
 	if e.dynamicClipDepth == 0 && radii == [4]float32{} && flags == 0 {
 		pMetaIdx := len(e.clipMeta) - 1
-			r := rect
-			parMeta := pMetaIdx
+		r := rect
+		parMeta := pMetaIdx
 		if (!e.leafActive || pMetaIdx >= e.leafClipMetaBase) && pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == e.curTransform && e.clipMeta[pMetaIdx].dynXFDepth == e.dynamicXFDepth {
-				pr := e.clipMeta[pMetaIdx].rect
-				x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
-				x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
-				r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
-				parent = e.clipMeta[pMetaIdx].parentIdx
-				parMeta = e.clipMeta[pMetaIdx].parentMeta
-			}
-			rect = r
+			pr := e.clipMeta[pMetaIdx].rect
+			x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
+			x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
+			r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
+			parent = e.clipMeta[pMetaIdx].parentIdx
+			parMeta = e.clipMeta[pMetaIdx].parentMeta
+		}
+		rect = r
 		if e.curTransform == 0 && e.dynamicXFDepth == 0 && parent == scene.ClipNone && isPixelAlignedClip(r, e.scale, e.txn.LayoutWidth, e.txn.LayoutHeight) {
 			flags = uint32(scene.ClipFlagAxisRect)
 			e.txn.SceneFlags |= scene.SceneFlagHasAxisRectClips
 		}
-			meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: r, parentIdx: parent, parentMeta: parMeta}
-		}
+		meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: r, parentIdx: parent, parentMeta: parMeta}
+	}
 	if radii == [4]float32{} && flags&uint32(scene.ClipFlagSquircle|scene.ClipFlagBevel) == 0 {
 		flags |= uint32(scene.ClipFlagUniform)
 	}

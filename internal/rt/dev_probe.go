@@ -11,9 +11,9 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/os/input"
 )
 
 type surfaceDevState struct {

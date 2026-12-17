@@ -70,6 +70,7 @@ var ErrLoopStopped, ErrUnsupported, ErrWindowClosed error // match with errors.I
 var App *Application; var Screen *ScreenModule
 
 func RunOnMain(fn func()) // sync main-thread execution; dropped after quit
+func PostOnMain(fn func()) bool // async main-thread execution; non-blocking, false after quit
 func NewWindow(opts WindowOptions) (*Window, error) // native window once App is ready
 func NewFlyout(opts FlyoutOptions) (*Window, error) // frameless anchored flyout window
 func FocusedWindow() *Window; func WindowByID(id int) *Window; func Windows() []*Window
@@ -457,6 +458,8 @@ func (c *Ctx) Viewport() geom.RectF // subscribes active Scope/Memo
 func (c *Ctx) Now() time.Duration
 func (c *Ctx) WindowFocused() bool
 func (c *Ctx) RequestFrame()
+func (c *Ctx) WakeAfter(delay time.Duration) // re-wakes active Scope once after delay (earliest wins)
+func (c *Ctx) Resources() Resources // goroutine-safe GPU resource handle for c's View
 func (c *Ctx) TextSystem() *text.System
 func (c *Ctx) Blur()
 func (c *Ctx) FocusTakesText() bool
@@ -839,7 +842,7 @@ func ConicGradient(cx, cy, startRad, sweepRad float32, stops ...GradientStop) Br
 // Brush methods: Active() bool; StopCount() int; StopAt(i int) GradientStop; WithSpread(GradientSpread) Brush; WithSpace(MixSpace) Brush
 
 type BorderStyle uint8    // BorderSolid, BorderDashed, BorderDotted
-type BorderPosition uint8 // BorderInside, BorderCenter, BorderOutside
+type BorderPosition uint8 // BorderInside, BorderCenter, BorderOutside, BorderOverlay
 type Border struct {
 	Width float32; Sides [4]float32; Color Color; Brush Brush
 	Style BorderStyle; Position BorderPosition; DashPeriod, DashLen, DashPhase float32
@@ -1023,7 +1026,7 @@ type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool)
 // Handle Input, Focus, DnD, IME & Access methods (all return Handle):
 // Input: Input(Input), OnClick/OnPointerDown/OnKeyDown/OnOutsidePress(func(*InputEvent)),
 //   OnHover(func(bool)), OnShortcut(input.Key, input.Modifiers, func(*InputEvent)),
-//   Cursor(input.Cursor), HitSlop(Edge), Opaque(), PassThrough(), DragWindow(), Disabled(bool), SetInvalid(bool)
+//   Cursor(input.Cursor), HitSlop(Edge), Opaque(), PassThrough(), PassThroughSubtree(...bool), DragWindow(), Disabled(bool), SetInvalid(bool)
 // Focus & IME: Focusable(), FocusNode(FocusNode), FocusTrap(), TabIndex(int), PreserveFocus(),
 //   CaptureShortcuts(bool), OnFocus(func(bool)), OnBlur(func()), TextInput(TextInputOpts)
 // DnD & A11y: DragSource(DragSource), DropTarget(DropTarget), Access(Access), AccessVirtual(AccessProvider),
@@ -1190,10 +1193,11 @@ func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float
 func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float
 func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float
 func Pulse(c *Ctx, opts PulseOpts) Float
-func Add(c *Ctx, a, b Float) Float; func Mul(c *Ctx, a, b Float) Float; func Lerp(c *Ctx, a, b float32, t Float) Float
+func Add(c *Ctx, a, b Float) Float; func Mul(c *Ctx, a, b Float) Float; func Div(c *Ctx, a, b Float) Float; func Recip(c *Ctx, f Float) Float
+func Lerp(c *Ctx, a, b float32, t Float) Float
 func Clamp(c *Ctx, f Float, lo, hi float32) Float; func Smoothstep(c *Ctx, edge0, edge1 float32, f Float) Float
 func OnSettle(c *Ctx, f Float, fn func())
-// Float methods: Add(c, d), Mul(c, k), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Value() float32
+// Float methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
 func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
 
 type SpringState struct { /* unexported; goroutine-safe */ }
@@ -1235,7 +1239,8 @@ type FlyoutSpec struct {
 type Flyout struct { /* unexported */ } // Show(focus bool); Focus(); Close(); Invalidate(); SetAnchor(geom.RectF); OnClose(func()) func()
 
 // Handle Motion, Scroll & Pan methods (return Handle unless noted):
-// BindOpacity(Float), BindTranslate(x, y Float), BindTranslateX/Y(Float), BindScale(Float),
+// BindOpacity(Float), BindRadius(Float), BindBorderWidth(Float), BindBorderOpacity(Float),
+// BindTranslate(x, y Float), BindTranslateX/Y(Float), BindScale(Float),
 // BindScaleX/Y(Float), BindScaleXY(sx, sy Float), BindRotate(Float), BindWidth/Height(Float),
 // BindSize(w, h Float), HoverFloat(...SpringSpec) Float, LayoutTransition(LayoutTransitionOpts),
 // Scroll(...ScrollOpts), OnPan(PanOpts)

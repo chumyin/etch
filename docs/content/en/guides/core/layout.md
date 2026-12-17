@@ -40,6 +40,7 @@ When a node has a `Border`, how much it insets child content depends on `Border.
 - **`BorderInside`** (default): `100%` of border width insets content (matches CSS `box-sizing: border-box`).
 - **`BorderCenter`**: `50%` of border width insets content, `50%` extends outward.
 - **`BorderOutside`**: `0%` insets content (stroke paints purely outside the box).
+- **`BorderOverlay`**: `0%` insets content (stroke paints inward over children and clips).
 
 ### Directionality (`Dir`), `Collapsed`, and `RelayoutBoundary`
 

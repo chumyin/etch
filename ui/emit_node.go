@@ -275,7 +275,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			leafSolidBorder = sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
 		}
 	}
-	leafOp := hasOpCh && !vis.Isolate && vis.Blend == BlendNormal && hdr.FirstChild == 0 && (!vis.HasBorder || leafSolidBorder) && !vis.HasShadow && !vis.HasBrush && !hasMat &&
+	leafOp := hasOpCh && (tr == nil || tr.chBorderOp.handle == 0) && !vis.Isolate && vis.Blend == BlendNormal && hdr.FirstChild == 0 && (!vis.HasBorder || leafSolidBorder) && !vis.HasShadow && !vis.HasBrush && !hasMat &&
 		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
 		(vis.HasBg || leafSolidBorder) && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
 	pushedExport := vis.HasExport
@@ -401,7 +401,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 		if leafOp {
 			if vis.HasBg {
-			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
 			}
 			if leafSolidBorder && borderItem.Gen != 0 {
 				if b, ok := v.borders[id]; ok && b.active() {
@@ -476,30 +476,30 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	bindBorderDynChannels(borderItem)
 	flipSize := !exiting && vis.HasFLIP && vis.FLIPFlags&rt.FLIPFlagSize != 0
-		var chW, chH rt.ChannelID
-		var okW, okH bool
+	var chW, chH rt.ChannelID
+	var okW, okH bool
 	if !exiting && tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) {
-			chW, _, okW = v.resolveFloatChannel(tr.chW, &v.ctx)
-			chH, _, okH = v.resolveFloatChannel(tr.chH, &v.ctx)
+		chW, _, okW = v.resolveFloatChannel(tr.chW, &v.ctx)
+		chH, _, okH = v.resolveFloatChannel(tr.chH, &v.ctx)
+	}
+	bindSizeFor := func(it rt.ItemHandle) {
+		si := v.enc.ItemAt(it.Slot)
+		if it.Gen == 0 || si == nil {
+			return
 		}
-		bindSizeFor := func(it rt.ItemHandle) {
-			si := v.enc.ItemAt(it.Slot)
-			if it.Gen == 0 || si == nil {
-				return
-			}
-			cb := rt.ChannelBind{TargetKind: rt.TargetRectSize, NodeID: uint64(id), NodeGen: hdr.Gen, ItemSlot: it.Slot, Bounds: v.expandVisualDamageBounds(id, vis, rect)}
-			if okW || okH {
-				cb.Channel, cb.ChannelY = chW, chH
-				cb.FromScalar = [4]float32{si.Geom[2] - float32(rect.W), si.Geom[3] - float32(rect.H)}
-			} else {
-				cb.FLIPKey, cb.FromScalar = vis.FLIPKey, [4]float32{si.Geom[2], si.Geom[3]}
-			}
-			v.enc.BindChannel(cb)
+		cb := rt.ChannelBind{TargetKind: rt.TargetRectSize, NodeID: uint64(id), NodeGen: hdr.Gen, ItemSlot: it.Slot, Bounds: v.expandVisualDamageBounds(id, vis, rect)}
+		if okW || okH {
+			cb.Channel, cb.ChannelY = chW, chH
+			cb.FromScalar = [4]float32{si.Geom[2] - float32(rect.W), si.Geom[3] - float32(rect.H)}
+		} else {
+			cb.FLIPKey, cb.FromScalar = vis.FLIPKey, [4]float32{si.Geom[2], si.Geom[3]}
 		}
+		v.enc.BindChannel(cb)
+	}
 	if !exiting && (okW || okH || flipSize) {
-			bindSizeFor(bgItem)
-			if borderItem.Gen != 0 && borderItem.Slot != bgItem.Slot {
-				bindSizeFor(borderItem)
+		bindSizeFor(bgItem)
+		if borderItem.Gen != 0 && borderItem.Slot != bgItem.Slot {
+			bindSizeFor(borderItem)
 		}
 	}
 
@@ -545,15 +545,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		if vis.HasBorder {
 			if b, ok := v.borders[id]; ok && b.active() {
 				if inward := borderInwardFactor(b.Position); inward > 0 {
-				if b.Sides != ([4]float32{}) {
+					if b.Sides != ([4]float32{}) {
 						bt, br, bb, bl = max(b.Sides[0], 0)*inward, max(b.Sides[1], 0)*inward, max(b.Sides[2], 0)*inward, max(b.Sides[3], 0)*inward
-				} else if b.Width > 0 {
+					} else if b.Width > 0 {
 						wIn := b.Width * inward
 						bt, br, bb, bl = wIn, wIn, wIn, wIn
+					}
+					cx, cy, cw, ch = cx+bl, cy+bt, max(cw-bl-br, 0), max(ch-bt-bb, 0)
 				}
-				cx, cy, cw, ch = cx+bl, cy+bt, max(cw-bl-br, 0), max(ch-bt-bb, 0)
 			}
-		}
 		}
 		var clipRadCh rt.ChannelID
 		hasClipRadCh := false

@@ -181,7 +181,7 @@ func (s *ScrollState) move(x, y float32, delta, animate bool, spec SpringSpec) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.v == nil || (!s.ch[0].Valid() && !s.ch[1].Valid()) || len(s.v.ctx.buildFrames) > 0 {
+	if s.v == nil || (!s.ch[0].Valid() && !s.ch[1].Valid()) || s.v.buildDepth.Load() > 0 {
 		if delta {
 			s.pendDelta, s.pendD[0], s.pendD[1] = true, s.pendD[0]+x, s.pendD[1]+y
 		} else {

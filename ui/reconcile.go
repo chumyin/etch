@@ -91,6 +91,12 @@ func (v *View) hashSparseVisuals(id NodeID, mask uint32) uint64 {
 			if tr.hasMat4 {
 				flags |= 8
 			}
+			if tr.hasBorderW {
+				flags |= 16
+			}
+			if tr.hasBorderOp {
+				flags |= 32
+			}
 			h = fnvMixByte(h, flags)
 			if tr.hasMat4 {
 				for i := range 16 {
@@ -166,6 +172,7 @@ func (v *View) pushParent(c *Ctx, parent NodeID) {
 		reusedCheckStart: len(c.reusedChecks),
 		pathHash:         ph,
 	})
+	v.buildDepth.Store(int32(len(c.buildFrames)))
 	c.curParent = parent
 }
 
@@ -295,6 +302,7 @@ func (v *View) popParent(c *Ctx) {
 	c.oldSibScratch = c.oldSibScratch[:fr.oldStart]
 	clear(c.buildFrames[nFrames-1 : nFrames])
 	c.buildFrames = c.buildFrames[:nFrames-1]
+	v.buildDepth.Store(int32(len(c.buildFrames)))
 	if nFrames >= 2 {
 		c.curParent = c.buildFrames[nFrames-2].parent
 	} else {

@@ -345,7 +345,7 @@ func (h *Flyout) SetAnchor(a geom.RectF) {
 func (h *Flyout) Close() { h.with(func(f rt.Flyout) { f.Close(); h.handleClose() }) }
 
 // OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
-// sharing text, GPU resources, and active Provide / ProvideView context. Returns nil when headless or unsupported.
+// sharing text, GPU resources, and active Provide / ProvideState context. Returns nil when headless or unsupported.
 func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 	if v == nil || v.detached.Load() || root == nil || v.surf == nil {
 		return nil
@@ -371,10 +371,6 @@ func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 	childOpts := v.opts
 	childOpts.DisableDevControl = true
 	childView, _ := bindSurface(wrappedRoot, childOpts, func() (*rt.Surface, error) { return childSurf, nil }, v.textSys)
-	if childView != nil {
-		childView.parentView = v
-		v.childViews = append(v.childViews, childView)
-	}
 	rSpec := rt.FlyoutSpec{
 		Anchor: [4]float64{spec.Anchor.X, spec.Anchor.Y, spec.Anchor.W, spec.Anchor.H}, Placement: string(spec.Placement),
 		Gap: spec.Gap, Material: spec.Material, Radius: float64(spec.Radius), FadeIn: spec.FadeIn,

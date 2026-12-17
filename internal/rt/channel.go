@@ -7,8 +7,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/motion"
 )
 
 // channelSlot is 100% Go-pointer-free so ChannelBank.slots triggers zero GC scan work.
@@ -1050,9 +1050,9 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 				if it.Color0 != col {
 					it.Color0 = col
 					syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot)
-				b.emitItemPatch(work, cb.ItemSlot)
-				mutated++
-				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
+					b.emitItemPatch(work, cb.ItemSlot)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
 				} else if forceAll && syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot) {
 					b.emitItemPatch(work, cb.ItemSlot)
 				}
@@ -1212,8 +1212,8 @@ func syncRectOpaqueAndAlphaBounds(work *scene.GPUScene, slot uint32) bool {
 	bd := &work.Bounds[slot]
 	changed := false
 	xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
-	if it.Param[0] <= 0 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 {
-		wantOpq := it.Color0[3] >= 0.999
+	if flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 {
+		wantOpq := it.Param[0] <= 0 && it.Color0[3] >= 0.999
 		if hasOpq := flags&scene.FlagOpaqueRect != 0; wantOpq != hasOpq {
 			if wantOpq {
 				flags |= scene.FlagOpaqueRect

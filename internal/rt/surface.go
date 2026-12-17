@@ -1322,6 +1322,7 @@ func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 	s.access.flush(true, c.Surface)
 	s.hasAccessFlushed, s.pendingAccessFlush, s.lastAccessFlush = true, false, now
 }
+
 type residencyTimerOp struct {
 	cancelHost driver.IdleTimerHost
 	schedHost  driver.IdleTimerHost

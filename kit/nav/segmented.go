@@ -31,12 +31,12 @@ type SegmentedOpts[T any] struct {
 // SegmentedItemState describes the live per-item state passed to the item
 // render callback inside SegmentedParts[T].RenderItems.
 type SegmentedItemState struct {
-	Selected bool
-	Focused  bool
+	Selected     bool
+	Focused      bool
 	FocusVisible bool
-	Disabled bool
-	Index    int
-	Count    int
+	Disabled     bool
+	Index        int
+	Count        int
 }
 
 // SegmentedParts exposes the pre-wired Root, the spring-animated indicator
@@ -484,12 +484,12 @@ func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, i
 			}
 
 			itemRender(c, h, item, SegmentedItemState{
-				Selected: sel,
-				Focused:  foc,
+				Selected:     sel,
+				Focused:      foc,
 				FocusVisible: itemRef.IsFocusVisible(),
-				Disabled: dis,
-				Index:    idx,
-				Count:    count,
+				Disabled:     dis,
+				Index:        idx,
+				Count:        count,
 			})
 		})
 	}

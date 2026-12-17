@@ -780,9 +780,9 @@ Import path: `github.com/ekesti/etch/sys/theme` · Guide: [Shell & Desktop](../g
 +++
 name = "theme.IsDark / theme.SetSource / theme.Preferences / theme.OnUpdated"
 lang = "go"
-type = 'func IsDark() bool / func SetSource(Mode) / func Preferences() Prefs / func OnUpdated(func()) (off func())'
+type = 'func IsDark() bool / func SystemIsDark() bool / func SetSource(Mode) / func Preferences() Prefs / func OnUpdated(func()) (off func())'
 +++
-Reads OS appearance (`IsDark`), overrides light/dark/system mode (`SetSource`), queries accent color and accessibility `Prefs` (`ReduceMotion`, `ReduceTransparency`, `HighContrast`, `TextScale`), inspects window button placement (`WindowButtons`), and listens for live theme updates.
+Reads effective or OS appearance (`IsDark`, `SystemIsDark`), overrides light/dark/system mode (`SetSource`), queries accent color and accessibility `Prefs` (`ReduceMotion`, `ReduceTransparency`, `HighContrast`, `TextScale`), inspects window button placement (`WindowButtons`), and listens for live theme updates.
 ::
 
 ```go [sys_theme.go]
@@ -790,7 +790,7 @@ type Mode string // System, Light, Dark
 type Prefs struct { Accent color.NRGBA; ReduceMotion, ReduceTransparency, HighContrast bool; TextScale float64 }
 type WindowButton string // WindowButtonClose, WindowButtonMinimize, WindowButtonMaximize
 type ButtonLayout struct { Start, End []WindowButton } // Empty() bool; Has(WindowButton) bool
-func IsDark() bool; func Source() Mode; func SetSource(Mode)
+func IsDark() bool; func SystemIsDark() bool; func Source() Mode; func SetSource(Mode)
 func Preferences() Prefs; func WindowButtons() ButtonLayout; func OnUpdated(func()) (off func())
 ```
 

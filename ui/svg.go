@@ -69,6 +69,6 @@ func (v *View) emitSVGNode(rect geom.RectF, sv *svgNodeState) (uint32, uint32) {
 	end := v.enc.ItemCount()
 	if end <= start {
 		return 0, 0
-}
+	}
 	return uint32(start), uint32(end)
 }

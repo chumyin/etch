@@ -2,9 +2,9 @@ package ui
 
 import (
 	"cmp"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt"
 	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/internal/os/input"
 )
 
 func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
@@ -245,7 +245,7 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 				return input.OutcomeHandled
 			}
 			if !handled && v.capturedNodeID() == 0 {
-			v.armPendingDrag(target, ev)
+				v.armPendingDrag(target, ev)
 			}
 		}
 		v.syncTextInputIfFocused()
@@ -416,9 +416,11 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 	capID := v.capturedNodeID()
 	target := cmp.Or(capID, v.resolveEventTarget(0, 0, lh), explicitClick)
 	dx, dy := float32(ev.X)-v.downPointerX, float32(ev.Y)-v.downPointerY
+	topModal := v.topModalPortal()
 	stationaryOnGlidedDown := ev.Button == 0 && capID == 0 && downTarget != 0 && !lh.DragExceeded && dx*dx+dy*dy <= 16 &&
 		!v.isDescendantOrEqual(target, downTarget) && v.nodeAlive(downTarget) &&
-		v.isNodeVisibleInTree(downTarget) && !v.isNodeDisabled(downTarget)
+		v.isNodeVisibleInTree(downTarget) && !v.isNodeDisabled(downTarget) &&
+		(topModal == nil || v.isDescendantOrEqual(downTarget, topModal.node))
 	if stationaryOnGlidedDown {
 		target = downTarget
 	}
@@ -433,8 +435,8 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 		clickTarget := cmp.Or(explicitClick, v.resolveLiveNode(lh.ClickedNode, lh.ClickedGen))
 		if clickTarget == 0 && downTarget != 0 {
 			if lh.HasHit {
-			if upHit := v.hitTargetNode(lh.Hit); upHit != 0 && upHit != downTarget {
-				clickTarget = v.resolveClickAncestor(downTarget, upHit, ev, lh)
+				if upHit := v.hitTargetNode(lh.Hit); upHit != 0 && upHit != downTarget {
+					clickTarget = v.resolveClickAncestor(downTarget, upHit, ev, lh)
 				}
 			}
 			if clickTarget == 0 && stationaryOnGlidedDown {

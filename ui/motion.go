@@ -191,9 +191,18 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 		sl.minBound, sl.maxBound = min(sl.minBound, sl.curVal, target), max(sl.maxBound, sl.curVal, target)
 	}
 	lo, hi := sl.minBound, sl.maxBound
+	bounded := true
 	if kind == rt.ChanSpring && spec.Spring.Stiffness > 0 && spec.Spring.Damping*spec.Spring.Damping < 4*spec.Spring.Stiffness*max(spec.Spring.Mass, 1) {
 		pad := 0.08 * (hi - lo)
 		lo, hi = lo-pad, hi+pad
+	} else if kind == rt.ChanTransition {
+		if spec.Transition.Curve != nil {
+			bounded = false
+		} else if bz := spec.Transition.Bezier; bz != ([4]float32{}) && (bz[1] < 0 || bz[1] > 1 || bz[3] < 0 || bz[3] > 1) {
+			minY, maxY := cubicBezierYBounds(bz[1], bz[3])
+			span := hi - lo
+			lo, hi = lo+minY*span, hi+(maxY-1)*span
+		}
 	}
 	if drivesScope {
 		if active || (!instant && !almostEqual32(sl.curVal, target)) {
@@ -203,7 +212,31 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 			c.v.unregisterDrivenChan(sl.ch)
 		}
 	}
-	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: true, ch: sl.ch, val: sl.curVal, lo: lo, hi: hi})}
+	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: bounded, ch: sl.ch, val: sl.curVal, lo: lo, hi: hi})}
+}
+
+func cubicBezierYBounds(y1, y2 float32) (minY, maxY float32) {
+	minY, maxY = 0, 1
+	eval := func(u float64) {
+		if u > 0 && u < 1 {
+			omu := 1 - u
+			y := float32(3*omu*omu*u*float64(y1) + 3*omu*u*u*float64(y2) + u*u*u)
+			minY, maxY = min(minY, y), max(maxY, y)
+		}
+	}
+	a := float64(3*y1 - 3*y2 + 1)
+	b := float64(2 * (y2 - 2*y1))
+	c := float64(y1)
+	if math.Abs(a) < 1e-7 {
+		if math.Abs(b) > 1e-7 {
+			eval(-c / b)
+		}
+	} else if disc := b*b - 4*a*c; disc >= 0 {
+		sq := math.Sqrt(disc)
+		eval((-b - sq) / (2 * a))
+		eval((-b + sq) / (2 * a))
+	}
+	return minY, maxY
 }
 
 // Spring returns an L1 GPU-driven Float that springs toward target with spec.
