@@ -356,6 +356,11 @@ func composeLDFlags(opts Options, cfg *appconfig.Config, target string) (string,
 	if opts.Strip {
 		parts = append(parts, "-s -w")
 	}
+	if opts.Bundle || opts.Release {
+		if pkg := packageLDFlags(opts, cfg); pkg != "" {
+			parts = append(parts, pkg)
+		}
+	}
 	if cfg != nil && cfg.Updates != nil {
 		upd, err := updateLDFlags(cfg, target, opts.Version, opts.BundleID)
 		if err != nil {

@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,6 +49,90 @@ func TestUpdateLDFlagsContract(t *testing.T) {
 	} {
 		if !strings.Contains(flags, want) {
 			t.Fatalf("updateLDFlags missing %q:\n%s", want, flags)
+		}
+	}
+}
+
+func TestPackageLDFlagsContract(t *testing.T) {
+	t.Parallel()
+	cfg := &appconfig.Config{
+		Name:       "My App",
+		ID:         "com.example.myapp",
+		Version:    "v1.2.3",
+		URLSchemes: []string{"MyApp://", "etch+doc", "myapp"},
+		FileAssociations: []appconfig.FileAssociation{
+			{Ext: []string{".MD", "txt"}},
+			{Ext: []string{"md", "Note"}},
+		},
+	}
+	opts := Options{
+		Bundle:   true,
+		AppName:  "My App",
+		BundleID: "com.example.myapp",
+		Version:  "1.2.3",
+	}
+	flags, err := composeLDFlags(opts, cfg, "linux-amd64")
+	if err != nil {
+		t.Fatalf("composeLDFlags: %v", err)
+	}
+	for _, want := range []string{
+		"-X 'github.com/ekesti/etch.packageName=My App'",
+		"-X github.com/ekesti/etch.packageVersion=1.2.3",
+		"-X github.com/ekesti/etch.packageIdentifier=com.example.myapp",
+		"-X github.com/ekesti/etch.packageURLSchemes=myapp,etch+doc",
+		"-X github.com/ekesti/etch.packageFileExtensions=md,txt,note",
+	} {
+		if !strings.Contains(flags, want) {
+			t.Fatalf("composeLDFlags missing %q:\n%s", want, flags)
+		}
+	}
+
+	// Non-bundled, non-release build omits package* ldflags.
+	plain, err := composeLDFlags(Options{Strip: true}, cfg, "linux-amd64")
+	if err != nil {
+		t.Fatalf("composeLDFlags plain: %v", err)
+	}
+	if strings.Contains(plain, "github.com/ekesti/etch.package") {
+		t.Fatalf("non-packaged build should not inject package* ldflags:\n%s", plain)
+	}
+
+	// Quoting with single and double quotes.
+	if got := ldflagsQuote(`github.com/ekesti/etch.packageName=Bob's "App"`); got != `"github.com/ekesti/etch.packageName=Bob's \"App\""` {
+		t.Fatalf("unexpected ldflagsQuote result: %s", got)
+	}
+}
+
+func TestResolveSigningKeysEnvErrors(t *testing.T) {
+	k1, err := keygencmd.Generate(keygencmd.Options{OutDir: filepath.Join(t.TempDir(), "k1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &appconfig.Config{
+		Updates: &appconfig.UpdatesConfig{
+			PublicKey: k1.PublicKey,
+			URL:       "https://dl.example.com",
+		},
+	}
+
+	// Missing absolute .key path must report file read error, not key parse error.
+	missingPath := filepath.Join(t.TempDir(), "missing.key")
+	t.Setenv("ETCH_UPDATER_PRIVATE_KEY", missingPath)
+	if _, err := resolveSigningKeys(cfg, ""); err == nil || !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "ETCH_UPDATER_PRIVATE_KEY") {
+		t.Fatalf("expected fs.ErrNotExist reading ETCH_UPDATER_PRIVATE_KEY, got %v", err)
+	}
+
+	// Directory path must report file read error (non-ErrNotExist).
+	dirPath := t.TempDir()
+	t.Setenv("ETCH_UPDATER_PRIVATE_KEY", dirPath)
+	if _, err := resolveSigningKeys(cfg, ""); err == nil || !strings.Contains(err.Error(), "reading ETCH_UPDATER_PRIVATE_KEY") {
+		t.Fatalf("expected readKeyFile error for directory path, got %v", err)
+	}
+
+	// Malformed inline key (including slash-containing base64) must report key parse error.
+	for _, badInline := range []string{"not-a-valid-key", "e4/9vEg7YHXubs0aHgZYBZ2zv+SiAXIcWgbzNg3N29"} {
+		t.Setenv("ETCH_UPDATER_PRIVATE_KEY", badInline)
+		if _, err := resolveSigningKeys(cfg, ""); err == nil || strings.Contains(err.Error(), "reading ETCH_UPDATER_PRIVATE_KEY") {
+			t.Fatalf("expected key parse error for inline %q, got %v", badInline, err)
 		}
 	}
 }

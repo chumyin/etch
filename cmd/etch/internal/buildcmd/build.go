@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
@@ -285,8 +286,16 @@ func ExecuteAll(opts Options) (*Result, error) {
 
 	// Auto-compile *.etch.wgsl custom shaders AOT before go build.
 	if !opts.NoShaders {
+		hasDarwin := slices.ContainsFunc(targets, func(t targetSpec) bool { return t.goos == "darwin" })
+		minVer := "13.0"
+		if cfg != nil && strings.TrimSpace(cfg.MacOS.MinVersion) != "" {
+			minVer = cfg.MacOS.MinVersion
+		}
 		if _, serr := CompileShaders(ShaderOptions{
-			WorkDir: opts.WorkDir,
+			WorkDir:         opts.WorkDir,
+			MacOSMinVersion: minVer,
+			DisableMTLLib:   !hasDarwin,
+			PreserveDarwin:  !hasDarwin,
 		}); serr != nil {
 			return nil, fmt.Errorf("shaders gen: %w", serr)
 		}
@@ -589,17 +598,12 @@ func buildWindowsBundle(opts Options, cfg *appconfig.Config, name, ldflags strin
 		if err != nil {
 			return "", err
 		}
-		if err := copyResources(resFiles, stageDir); err != nil {
+		if err := copyResources(resFiles, filepath.Dir(outPath)); err != nil {
 			return "", err
 		}
 	}
 	if err := replacePath(stagedExe, outPath); err != nil {
 		return "", err
-	}
-	// Copy collected resources beside outPath as well.
-	if cfg != nil {
-		resFiles, _ := cfg.CollectResources(opts.TargetOS, opts.TargetArch)
-		_ = copyResources(resFiles, filepath.Dir(outPath))
 	}
 	return outPath, nil
 }

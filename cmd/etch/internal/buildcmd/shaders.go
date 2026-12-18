@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/format"
 	"go/parser"
 	"go/token"
@@ -53,11 +54,13 @@ var GeneratedShaderFileNames = []string{
 
 // ShaderOptions configures AOT compilation of *.etch.wgsl shaders.
 type ShaderOptions struct {
-	WorkDir       string
-	CacheDir      string // Defaults to <WorkDir>/.etch/cache/shaders when empty
-	NoCache       bool
-	ForceMTLLib   bool // Require xcrun -sdk macosx metal/metallib to emit MTLLib
-	DisableMTLLib bool // Always emit MSL source on darwin instead of invoking xcrun metal
+	WorkDir         string
+	CacheDir        string // Defaults to <WorkDir>/.etch/cache/shaders when empty
+	NoCache         bool
+	ForceMTLLib     bool   // Require xcrun -sdk macosx metal/metallib to emit MTLLib
+	DisableMTLLib   bool   // Always emit MSL source on darwin instead of invoking xcrun metal
+	MacOSMinVersion string // Deployment target for -mmacosx-version-min (default "13.0")
+	PreserveDarwin  bool   // Leave an existing shaders_darwin_gen.go untouched
 }
 
 // ShaderParamField describes one reflected field of a shader's optional `struct Params`.
@@ -764,15 +767,22 @@ func CompileShadersContext(ctx context.Context, opts ShaderOptions) (ShaderResul
 		if err != nil {
 			return ShaderResult{}, err
 		}
-		rendered, err := renderShaderPackageFiles(pkgName, compiled)
+		rendered, idents, err := renderShaderPackageFiles(pkgName, compiled)
 		if err != nil {
 			return ShaderResult{}, err
 		}
+		commonChanged := false
 		for _, name := range GeneratedShaderFileNames {
 			outPath := filepath.Join(dir, name)
+			if name == "shaders_darwin_gen.go" && shouldPreserveDarwinGen(opts, metalTools.hasMetalLib, commonChanged, outPath, idents) {
+				continue
+			}
 			wrote, werr := writeFileIfChanged(outPath, rendered[name])
 			if werr != nil {
 				return ShaderResult{}, werr
+			}
+			if name == "shaders_gen.go" {
+				commonChanged = wrote
 			}
 			if wrote {
 				res.Generated = append(res.Generated, outPath)
@@ -813,7 +823,14 @@ type shaderCacheEntry struct {
 	HLSL       string             `json:"hlsl"`
 }
 
-func computeShaderHashes(parsed ParsedShader, useMetalLib bool) (assetHash uint64, cacheKey string) {
+func effectiveMacOSMinVersion(v string) string {
+	if s := strings.TrimSpace(v); s != "" {
+		return s
+	}
+	return "13.0"
+}
+
+func computeShaderHashes(parsed ParsedShader, useMetalLib bool, minVer string) (assetHash uint64, cacheKey string) {
 	hAsset := sha256.New()
 	fmt.Fprintf(hAsset, "%s\x00%s\x00%d\x00%d\x00%t\x00%s",
 		parsed.Name, parsed.EntryPoint, parsed.BlendMode, parsed.ExpectsTextures, parsed.ReadsBackdrop, parsed.WGSLBody)
@@ -824,13 +841,18 @@ func computeShaderHashes(parsed ParsedShader, useMetalLib bool) (assetHash uint6
 	}
 
 	hCache := sha256.New()
-	fmt.Fprintf(hCache, "%s\x00mtllib=%t\x00%s\x00%s",
-		shaderCompilerVersion, useMetalLib, hex.EncodeToString(sumAsset), etchWGSLPrelude)
+	if useMetalLib {
+		fmt.Fprintf(hCache, "%s\x00mtllib=true\x00minver=%s\x00%s\x00%s",
+			shaderCompilerVersion, effectiveMacOSMinVersion(minVer), hex.EncodeToString(sumAsset), etchWGSLPrelude)
+	} else {
+		fmt.Fprintf(hCache, "%s\x00mtllib=false\x00%s\x00%s",
+			shaderCompilerVersion, hex.EncodeToString(sumAsset), etchWGSLPrelude)
+	}
 	cacheKey = hex.EncodeToString(hCache.Sum(nil))
 	return assetHash, cacheKey
 }
 
-func readShaderCache(cacheDir, key string) (shaderCacheEntry, bool) {
+func readShaderCache(cacheDir, key string, requireMTLLib bool) (shaderCacheEntry, bool) {
 	data, err := os.ReadFile(filepath.Join(cacheDir, key+".json"))
 	if err != nil {
 		return shaderCacheEntry{}, false
@@ -840,6 +862,9 @@ func readShaderCache(cacheDir, key string) (shaderCacheEntry, bool) {
 		return shaderCacheEntry{}, false
 	}
 	if len(entry.SPIRV) < 20 || entry.MSL == "" || entry.HLSL == "" {
+		return shaderCacheEntry{}, false
+	}
+	if requireMTLLib && len(entry.MTLLib) == 0 {
 		return shaderCacheEntry{}, false
 	}
 	return entry, true
@@ -886,10 +911,11 @@ func CompileShaderSource(ctx context.Context, parsed ParsedShader, opts ShaderOp
 
 func compileSingleShader(ctx context.Context, parsed ParsedShader, opts ShaderOptions, cacheDir string, metalTools shaderMetalTools) (CompiledShader, bool, error) {
 	useMetalLib := metalTools.hasMetalLib && !opts.DisableMTLLib
-	assetHash, cacheKey := computeShaderHashes(parsed, useMetalLib)
+	minVer := effectiveMacOSMinVersion(opts.MacOSMinVersion)
+	assetHash, cacheKey := computeShaderHashes(parsed, useMetalLib, minVer)
 
 	if !opts.NoCache && cacheDir != "" {
-		if cached, ok := readShaderCache(cacheDir, cacheKey); ok {
+		if cached, ok := readShaderCache(cacheDir, cacheKey, useMetalLib); ok {
 			return CompiledShader{
 				Path:            parsed.Path,
 				Name:            parsed.Name,
@@ -990,15 +1016,18 @@ func compileSingleShader(ctx context.Context, parsed ParsedShader, opts ShaderOp
 	}
 
 	var mtllib []byte
+	mtllibFailed := false
 	if useMetalLib {
 		var merr error
-		mtllib, merr = compileMTLLibFromMSL(ctx, metalTools.xcrunPath, mslCode, parsed.Path)
+		mtllib, merr = compileMTLLibFromMSL(ctx, metalTools.xcrunPath, mslCode, parsed.Path, minVer)
 		if merr != nil {
 			if opts.ForceMTLLib {
 				return CompiledShader{}, false, merr
 			}
-			// Fall back cleanly to MSL source if local Metal compiler fails unexpectedly.
+			// Fall back cleanly to MSL source if local Metal compiler fails unexpectedly,
+			// and do not cache MTLLib: nil under the mtllib=true key.
 			mtllib = nil
+			mtllibFailed = true
 		}
 	}
 
@@ -1033,7 +1062,7 @@ func compileSingleShader(ctx context.Context, parsed ParsedShader, opts ShaderOp
 		return CompiledShader{}, false, fmt.Errorf("%s: HLSL static sampler lowering failed: %w", parsed.Path, err)
 	}
 
-	if !opts.NoCache && cacheDir != "" {
+	if !opts.NoCache && cacheDir != "" && !mtllibFailed && (!useMetalLib || len(mtllib) > 0) {
 		writeShaderCache(cacheDir, cacheKey, shaderCacheEntry{
 			Version:    shaderCompilerVersion,
 			Hash:       assetHash,
@@ -1234,7 +1263,11 @@ func lowerHLSLStaticSamplers(src string) (string, error) {
 	return res, nil
 }
 
-func compileMTLLibFromMSL(ctx context.Context, xcrunPath, mslSrc, shaderPath string) ([]byte, error) {
+func metalCompileArgs(metalPath, airPath, minVersion string) []string {
+	return []string{"-sdk", "macosx", "metal", "-std=metal3.0", "-mmacosx-version-min=" + effectiveMacOSMinVersion(minVersion), "-c", metalPath, "-o", airPath}
+}
+
+func compileMTLLibFromMSL(ctx context.Context, xcrunPath, mslSrc, shaderPath, minVersion string) ([]byte, error) {
 	tmpDir, err := os.MkdirTemp("", "etch-mtl-*")
 	if err != nil {
 		return nil, err
@@ -1247,7 +1280,7 @@ func compileMTLLibFromMSL(ctx context.Context, xcrunPath, mslSrc, shaderPath str
 	if err := os.WriteFile(metalPath, []byte(mslSrc), 0o644); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, xcrunPath, "-sdk", "macosx", "metal", "-std=metal3.0", "-c", metalPath, "-o", airPath)
+	cmd := exec.CommandContext(ctx, xcrunPath, metalCompileArgs(metalPath, airPath, minVersion)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("%s: metal compile failed: %w\n%s", shaderPath, err, strings.TrimSpace(string(out)))
 	}
@@ -1317,7 +1350,73 @@ func sanitizeShaderPkgName(base string) string {
 	return b.String()
 }
 
-func renderShaderPackageFiles(pkgName string, shaders []CompiledShader) (map[string][]byte, error) {
+func shouldPreserveDarwinGen(opts ShaderOptions, hasMetalLib, commonChanged bool, outPath string, expectedIdents []string) bool {
+	if opts.PreserveDarwin {
+		if st, err := os.Stat(outPath); err == nil && !st.IsDir() {
+			return true
+		}
+		return false
+	}
+	if !opts.DisableMTLLib && !opts.ForceMTLLib && !hasMetalLib && !commonChanged {
+		return hasDarwinMTLLibPayloads(outPath, expectedIdents)
+	}
+	return false
+}
+
+func hasDarwinMTLLibPayloads(path string, expectedIdents []string) bool {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		return false
+	}
+	want := make(map[string]bool, len(expectedIdents))
+	for _, id := range expectedIdents {
+		want["_etchShaderPayload"+id] = false
+	}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+				continue
+			}
+			varName := vs.Names[0].Name
+			if _, ok := want[varName]; !ok {
+				return false
+			}
+			lit, ok := vs.Values[0].(*ast.CompositeLit)
+			if !ok {
+				return false
+			}
+			hasMTLLib := false
+			for _, elt := range lit.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "MTLLib" {
+					hasMTLLib = true
+					break
+				}
+			}
+			if !hasMTLLib {
+				return false
+			}
+			want[varName] = true
+		}
+	}
+	for _, found := range want {
+		if !found {
+			return false
+		}
+	}
+	return len(want) > 0
+}
+
+func renderShaderPackageFiles(pkgName string, shaders []CompiledShader) (map[string][]byte, []string, error) {
 	sorted := make([]CompiledShader, len(shaders))
 	copy(sorted, shaders)
 	slices.SortFunc(sorted, func(a, b CompiledShader) int {
@@ -1344,35 +1443,35 @@ func renderShaderPackageFiles(pkgName string, shaders []CompiledShader) (map[str
 
 	common, err := renderShadersCommonGen(pkgName, sorted, idents)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out["shaders_gen.go"] = common
 
 	darwinSrc, err := renderShadersPlatformGen(pkgName, "//go:build darwin", sorted, idents, "darwin")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out["shaders_darwin_gen.go"] = darwinSrc
 
 	linuxSrc, err := renderShadersPlatformGen(pkgName, "//go:build linux", sorted, idents, "linux")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out["shaders_linux_gen.go"] = linuxSrc
 
 	windowsSrc, err := renderShadersPlatformGen(pkgName, "//go:build windows", sorted, idents, "windows")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out["shaders_windows_gen.go"] = windowsSrc
 
 	otherSrc, err := renderShadersPlatformGen(pkgName, "//go:build !darwin && !linux && !windows", sorted, idents, "other")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out["shaders_other_gen.go"] = otherSrc
 
-	return out, nil
+	return out, idents, nil
 }
 
 func renderShadersCommonGen(pkgName string, shaders []CompiledShader, idents []string) ([]byte, error) {

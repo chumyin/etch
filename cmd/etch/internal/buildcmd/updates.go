@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ import (
 )
 
 const (
+	etchPkgPath    = "github.com/ekesti/etch"
 	updaterPkgPath = "github.com/ekesti/etch/sys/updater"
 	fetchAttempts  = 3
 	fetchStall     = 30 * time.Second
@@ -118,6 +120,61 @@ func joinArtifactURL(base, version, name string) string {
 	return strings.TrimSuffix(base, "/") + "/" + url.PathEscape(name)
 }
 
+// packageLDFlags builds the `-X github.com/ekesti/etch.package*` ldflags
+// injected into packaged binaries so unbundled targets (Linux) report package
+// metadata and URL scheme / file association CLI dispatch matches etch.json.
+func packageLDFlags(opts Options, cfg *appconfig.Config) string {
+	name := inferAppName(opts, cfg)
+	version := strings.TrimPrefix(strings.TrimSpace(opts.Version), "v")
+	if version == "" && cfg != nil {
+		version = strings.TrimPrefix(strings.TrimSpace(cfg.Version), "v")
+	}
+	identifier := strings.TrimSpace(opts.BundleID)
+	if identifier == "" && cfg != nil {
+		identifier = strings.TrimSpace(cfg.ID)
+	}
+
+	rawSchemes := opts.URLSchemes
+	if len(rawSchemes) == 0 && cfg != nil {
+		rawSchemes = cfg.URLSchemes
+	}
+	var schemes []string
+	for _, s := range rawSchemes {
+		s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "://"))
+		if s != "" && !slices.Contains(schemes, s) {
+			schemes = append(schemes, s)
+		}
+	}
+
+	var exts []string
+	if cfg != nil {
+		for _, fa := range cfg.FileAssociations {
+			for _, ext := range fa.Ext {
+				ext = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+				if ext != "" && !slices.Contains(exts, ext) {
+					exts = append(exts, ext)
+				}
+			}
+		}
+	}
+
+	var b strings.Builder
+	for _, kv := range [][2]string{
+		{"packageName", name},
+		{"packageVersion", version},
+		{"packageIdentifier", identifier},
+		{"packageURLSchemes", strings.Join(schemes, ",")},
+		{"packageFileExtensions", strings.Join(exts, ",")},
+	} {
+		if kv[1] == "" {
+			continue
+		}
+		b.WriteString(" -X ")
+		b.WriteString(ldflagsQuote(etchPkgPath + "." + kv[0] + "=" + kv[1]))
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // updateLDFlags builds the `-X github.com/ekesti/etch/sys/updater.*` ldflags
 // injected into binaries when etch.json configures "updates".
 func updateLDFlags(cfg *appconfig.Config, target, version, bundleID string) (string, error) {
@@ -154,12 +211,13 @@ func updateLDFlags(cfg *appconfig.Config, target, version, bundleID string) (str
 
 func ldflagsQuote(s string) string {
 	switch {
-	case !strings.ContainsAny(s, " \t'\""):
+	case !strings.ContainsAny(s, " \t'\"\\"):
 		return s
 	case !strings.Contains(s, "'"):
 		return "'" + s + "'"
 	default:
-		return `"` + s + `"`
+		esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
+		return `"` + esc + `"`
 	}
 }
 
@@ -184,8 +242,10 @@ func resolveSigningKeys(cfg *appconfig.Config, flagKey string) ([]ed25519.Privat
 		raw := strings.TrimSpace(os.Getenv("ETCH_UPDATER_PRIVATE_KEY"))
 		if _, err := update.ParsePrivateKeys(raw); err == nil {
 			text = raw
-		} else if b, err := readKeyFile(cfg, raw); err == nil {
+		} else if b, rerr := readKeyFile(cfg, raw); rerr == nil {
 			text = string(b)
+		} else if !errors.Is(rerr, fs.ErrNotExist) || looksLikeKeyPath(raw) {
+			return nil, fmt.Errorf("reading ETCH_UPDATER_PRIVATE_KEY %q: %w", raw, rerr)
 		} else {
 			text = raw
 		}
@@ -214,6 +274,18 @@ func resolveSigningKeys(cfg *appconfig.Config, flagKey string) ([]ed25519.Privat
 		}
 	}
 	return keys, nil
+}
+
+func looksLikeKeyPath(p string) bool {
+	if filepath.IsAbs(p) ||
+		strings.HasPrefix(p, "~/") ||
+		strings.HasPrefix(p, "./") ||
+		strings.HasPrefix(p, "../") ||
+		strings.ContainsRune(p, '\\') {
+		return true
+	}
+	lower := strings.ToLower(p)
+	return strings.HasSuffix(lower, ".key") || strings.HasSuffix(lower, ".pem")
 }
 
 func readKeyFile(cfg *appconfig.Config, p string) ([]byte, error) {

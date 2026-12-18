@@ -409,6 +409,63 @@ func TestBuildFromEtchJSONAndFeatures(t *testing.T) {
 	if !bytes.Contains(rsrcData, utf16Bytes("Copyright © 2026 Etch Labs")) {
 		t.Fatalf("expected LegalCopyright in Windows .rsrc")
 	}
+	// Verify collected resources were copied beside the Windows exe (and non-windows ones excluded).
+	winDir := filepath.Dir(exeOut)
+	if got, err := os.ReadFile(filepath.Join(winDir, "common.txt")); err != nil || string(got) != "common" {
+		t.Fatalf("expected common.txt beside Windows exe, got %q err=%v", string(got), err)
+	}
+	for _, excluded := range []string{"mac.txt", "lin.txt"} {
+		if _, err := os.Stat(filepath.Join(winDir, excluded)); !os.IsNotExist(err) {
+			t.Fatalf("non-windows resource %s should not be copied beside Windows exe", excluded)
+		}
+	}
+}
+
+func TestBuildWindowsBundlePropagatesResourceErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/winreserr\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+  "name": "WinResErr",
+  "slug": "winreserr",
+  "id": "com.example.winreserr",
+  "resources": ["missing-file.dat"]
+}`
+	if err := os.WriteFile(filepath.Join(dir, "etch.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(Options{
+		WorkDir:    dir,
+		Bundle:     true,
+		Platform:   "windows/amd64",
+		NoI18n:     true,
+		NoShaders:  true,
+	}); err == nil || !strings.Contains(err.Error(), "missing-file.dat") {
+		t.Fatalf("expected CollectResources error for missing-file.dat, got %v", err)
+	}
+
+	// Copy failure: pre-create a directory blocking the destination resource file.
+	if err := os.WriteFile(filepath.Join(dir, "missing-file.dat"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blockerDir := filepath.Join(dir, "dist", "windows-amd64", "missing-file.dat")
+	if err := os.MkdirAll(blockerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(Options{
+		WorkDir:    dir,
+		Bundle:     true,
+		Platform:   "windows/amd64",
+		NoI18n:     true,
+		NoShaders:  true,
+	}); err == nil {
+		t.Fatalf("expected copyResources error when destination is a directory")
+	}
 }
 
 func TestBuildBundleLinuxWithEtchJSONOut(t *testing.T) {
