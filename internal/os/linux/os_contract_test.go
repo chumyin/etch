@@ -242,3 +242,44 @@ func TestClipboardConcealedAndFormatFallback(t *testing.T) {
 		t.Fatalf("ReadData(nil) on empty clipboard = (%v, %v), want empty", empty.Formats(), err)
 	}
 }
+
+func TestDnDDefaultOperationAndFinishButtonMask(t *testing.T) {
+	if got := defaultDnDOperation(transfer.Copy | transfer.Move); got != transfer.Copy {
+		t.Errorf("defaultDnDOperation(Copy|Move) = %v, want Copy", got)
+	}
+	if got := defaultDnDOperation(transfer.Move); got != transfer.Move {
+		t.Errorf("defaultDnDOperation(Move) = %v, want Move", got)
+	}
+	if got := defaultDnDOperation(transfer.None); got != transfer.None {
+		t.Errorf("defaultDnDOperation(None) = %v, want None", got)
+	}
+
+	b := New().(*Backend)
+	c := newClipboard(b)
+	var seenOp transfer.Operation
+	h := &recordingWindowHandler{onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
+		if ev.Kind == driver.DataDragOver && ev.Drag != nil {
+			seenOp = ev.Drag.Operation
+			return driver.OutcomeHandled
+		}
+		return driver.OutcomeIgnored
+	}}
+	w := &window{b: b, h: h}
+	c.dndFormats = []transfer.Format{transfer.Text}
+	c.dndFirstMIME = "text/plain"
+	c.drag = &activeDrag{
+		win:        w,
+		req:        driver.DragRequest{Operations: transfer.Move},
+		buttonMask: 1 << etchMouseLeft,
+	}
+	_, chosenOp, _ := c.negotiateDnDTarget(w)
+	if seenOp != transfer.Move || chosenOp != transfer.Move {
+		t.Fatalf("move-only drag saw op=%v chosen=%v, want Move/Move", seenOp, chosenOp)
+	}
+
+	b.pointerButtons = (1 << etchMouseLeft) | (1 << etchMouseRight)
+	c.finishDrag(c.drag, transfer.Result{Canceled: true})
+	if b.pointerButtons != (1 << etchMouseRight) {
+		t.Fatalf("after finishDrag pointerButtons = %b, want right button preserved", b.pointerButtons)
+	}
+}

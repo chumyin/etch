@@ -4,6 +4,7 @@ package xdg
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -863,5 +864,31 @@ func TestBusSignalSubPartialFilterAndATSPISubtreeExport(t *testing.T) {
 	}
 	if btnActName != "click" {
 		t.Fatalf("AT-SPI button Action.GetName(0) = %q, want click", btnActName)
+	}
+}
+
+func TestAwaitSecretPromptSignal(t *testing.T) {
+	prompt := dbus.ObjectPath("/org/freedesktop/secrets/prompt/p1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan *dbus.Signal, 1)
+	cancel()
+	if err := awaitSecretPromptSignal(ctx, ch, prompt); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("canceled context: err = %v, want connection closed", err)
+	}
+
+	ch <- &dbus.Signal{Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{false}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, prompt); err != nil {
+		t.Fatalf("completed prompt: err = %v", err)
+	}
+
+	ch <- &dbus.Signal{Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{true}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, prompt); err == nil || !strings.Contains(err.Error(), "dismissed") {
+		t.Fatalf("dismissed prompt: err = %v, want dismissed", err)
+	}
+
+	ch <- &dbus.Signal{Path: dbusPath, Name: dbusDest + ".NameOwnerChanged", Body: []any{secretDest, ":1.1", ""}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, prompt); err == nil || !strings.Contains(err.Error(), "daemon exited") {
+		t.Fatalf("daemon exit: err = %v, want daemon exited", err)
 	}
 }

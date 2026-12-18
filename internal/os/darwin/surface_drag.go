@@ -340,6 +340,9 @@ func (s *surface) nativeDataEvent(info id, kind driver.SurfaceEventKind) bool {
 				}
 			}
 			if available != 0 {
+				if send(available, "length") > 64<<20 {
+					return false
+				}
 				b := goBytes(available)
 				if t == "public.file-url" {
 					b = filePathURLBytes(b)

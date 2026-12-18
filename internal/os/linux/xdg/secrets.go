@@ -3,6 +3,7 @@
 package xdg
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -121,8 +122,10 @@ func unlockObjects(conn *dbus.Conn, objs []dbus.ObjectPath) error {
 	return maybeWaitPrompt(conn, prompt)
 }
 
+const secretPromptSignalBuf = 64
+
 func waitSecretPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
-	ch := make(chan *dbus.Signal, 4)
+	ch := make(chan *dbus.Signal, secretPromptSignalBuf)
 	conn.Signal(ch)
 	defer conn.RemoveSignal(ch)
 
@@ -149,27 +152,39 @@ func waitSecretPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
 	if err := secretObj(conn, prompt).Call(secretPromptIface+".Prompt", 0, "").Err; err != nil {
 		return classifySecretErr(err)
 	}
-	for sig := range ch {
-		if sig == nil {
-			continue
-		}
-		if name, oldOwner, newOwner, ok := parseNameOwnerChanged(sig); ok {
-			if name == secretDest && oldOwner != newOwner {
-				return fmt.Errorf("secret service: daemon exited during prompt")
+	return awaitSecretPromptSignal(conn.Context(), ch, prompt)
+}
+
+func awaitSecretPromptSignal(ctx context.Context, ch <-chan *dbus.Signal, prompt dbus.ObjectPath) error {
+	done := ctx.Done()
+	for {
+		select {
+		case <-done:
+			return fmt.Errorf("secret service: prompt connection closed")
+		case sig, ok := <-ch:
+			if !ok {
+				return fmt.Errorf("secret service: prompt connection closed")
 			}
-			continue
-		}
-		if sig.Path != prompt || sig.Name != secretPromptIface+".Completed" {
-			continue
-		}
-		if len(sig.Body) > 0 {
-			if dismissed, ok := toBool(sig.Body[0]); ok && dismissed {
-				return fmt.Errorf("secret service: prompt dismissed by user")
+			if sig == nil {
+				continue
 			}
+			if name, oldOwner, newOwner, ok := parseNameOwnerChanged(sig); ok {
+				if name == secretDest && oldOwner != newOwner {
+					return fmt.Errorf("secret service: daemon exited during prompt")
+				}
+				continue
+			}
+			if sig.Path != prompt || sig.Name != secretPromptIface+".Completed" {
+				continue
+			}
+			if len(sig.Body) > 0 {
+				if dismissed, ok := toBool(sig.Body[0]); ok && dismissed {
+					return fmt.Errorf("secret service: prompt dismissed by user")
+				}
+			}
+			return nil
 		}
-		return nil
 	}
-	return fmt.Errorf("secret service: prompt connection closed")
 }
 
 func secretAttrs(service, account string) map[string]string {

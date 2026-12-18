@@ -115,6 +115,7 @@ func (b *Backend) emitTouchGestureEvents(w *window, ms uint32, ts time.Duration,
 func (b *Backend) onTouchDown(serial, ms uint32, surf core.Surface, slot int32, x, y float64) {
 	b.lastInputSerial = serial
 	b.lastPressSerial = serial
+	b.lastPressButtonMask = 0
 	surfID := surf.ID()
 	cs := b.chromeSurfaces[surfID]
 	if cs != nil && b.modalBlocksChrome(cs) {

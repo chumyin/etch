@@ -234,6 +234,7 @@ func (b *Backend) onPointerButton(serial, ms, evBtn uint32, pressed bool) {
 	}
 	if pressed {
 		b.pointerButtons |= mask
+		b.lastPressButtonMask = mask
 	} else {
 		b.pointerButtons &^= mask
 	}

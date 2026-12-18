@@ -79,6 +79,7 @@ type Backend struct {
 	lastEnterSerial      uint32
 	lastButtonSerial     uint32
 	lastPressSerial      uint32
+	lastPressButtonMask  uint8
 	lastInputSerial      uint32
 	repeatDelay          time.Duration
 	repeatRate           int

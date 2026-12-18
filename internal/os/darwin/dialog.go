@@ -100,7 +100,9 @@ func setupSavePanel(panel id, title, message, button, defaultPath string, filter
 				types = append(types, t)
 			}
 		}
-		send(panel, "setAllowedContentTypes:", uintptr(nsArray(types...)))
+		if len(types) > 0 {
+			send(panel, "setAllowedContentTypes:", uintptr(nsArray(types...)))
+		}
 		return
 	}
 	// Before macOS 11, file types are extensions or identifiers of types:

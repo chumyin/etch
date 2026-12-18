@@ -154,7 +154,11 @@ func (s *surface) acceptFileDrops() {
 	t := &dropTarget{vtbl: &dropTargetVtbl, refs: 1, s: s, helper: dragHelper(&iidIDropTargetHelper)}
 	p := uintptr(unsafe.Pointer(t))
 	dropTargets[p] = t
-	procRegisterDragDrop.Call(s.hwnd, p) // takes its own reference
+	if hr, _, _ := procRegisterDragDrop.Call(s.hwnd, p); failed(hr) { // takes its own reference on success
+		// release invokes the Release callback, which clears t.helper and deletes p from dropTargets.
+		release(p)
+		return
+	}
 	s.dropTarget = p
 }
 

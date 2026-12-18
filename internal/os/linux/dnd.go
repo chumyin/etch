@@ -16,13 +16,14 @@ import (
 )
 
 type activeDrag struct {
-	win     *window
-	req     driver.DragRequest
-	source  *wldata.DragSource
-	icon    core.Surface
-	iconShm *wlshm.Ring
-	action  transfer.Operation
-	done    func(transfer.Result)
+	win        *window
+	req        driver.DragRequest
+	source     *wldata.DragSource
+	icon       core.Surface
+	iconShm    *wlshm.Ring
+	action     transfer.Operation
+	buttonMask uint8
+	done       func(transfer.Result)
 }
 
 func (c *wlClipboard) dndTarget() *window {
@@ -178,6 +179,17 @@ func (c *wlClipboard) onDnDDrop(offer *wldata.Offer) {
 	}
 }
 
+func defaultDnDOperation(ops transfer.Operation) transfer.Operation {
+	switch {
+	case ops&transfer.Copy != 0:
+		return transfer.Copy
+	case ops&transfer.Move != 0:
+		return transfer.Move
+	default:
+		return ops & -ops
+	}
+}
+
 func (c *wlClipboard) negotiateDnDTarget(w *window) (mime string, op transfer.Operation, isFile bool) {
 	if c.drag == nil && c.dndHasURIList && w.send(driver.SurfaceEvent{
 		Kind: driver.FileDragOver,
@@ -196,11 +208,12 @@ func (c *wlClipboard) negotiateDnDTarget(w *window) (mime string, op transfer.Op
 			ops = allowed
 		}
 	}
+	defaultOp := defaultDnDOperation(ops)
 	c.dndDragEv = driver.DataDragEvent{
 		Offer:     transfer.Offer{Formats: c.dndFormats, Operations: ops},
 		Formats:   c.dndFormats,
 		HasFiles:  c.dndHasURIList,
-		Operation: transfer.Copy,
+		Operation: defaultOp,
 	}
 	if c.drag != nil {
 		c.dndDragEv.Data = c.drag.req.Data
@@ -220,7 +233,7 @@ func (c *wlClipboard) negotiateDnDTarget(w *window) (mime string, op transfer.Op
 	}
 	chosenOp := c.dndDragEv.Operation
 	if chosenOp == transfer.None {
-		chosenOp = transfer.Copy
+		chosenOp = defaultOp
 	}
 	return acceptedMIME, chosenOp, false
 }
@@ -327,11 +340,12 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 	}
 
 	drag := &activeDrag{
-		win:     w,
-		req:     req,
-		icon:    iconSurf,
-		iconShm: iconShm,
-		done:    req.Done,
+		win:        w,
+		req:        req,
+		icon:       iconSurf,
+		iconShm:    iconShm,
+		buttonMask: c.b.lastPressButtonMask,
+		done:       req.Done,
 	}
 	c.drag = drag
 
@@ -387,7 +401,7 @@ func (c *wlClipboard) finishDrag(d *activeDrag, res transfer.Result) {
 		return
 	}
 	c.drag = nil
-	c.b.pointerButtons = 0
+	c.b.pointerButtons &^= d.buttonMask
 	if d.source != nil {
 		d.source.Destroy()
 		d.source = nil
