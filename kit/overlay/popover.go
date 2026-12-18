@@ -231,12 +231,18 @@ func AttachPopover(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	// Handlers are registered in the caller's scope (which owns el) so a
-	// popover-only rebuild never chains duplicate handlers onto el.
-	slot := usePopoverSlot(c, open, o)
-	el = slot.wire(el).AddControls(slot.portalRef)
-	ui.Scope(c, func(c *ui.Ctx) {
-		renderPopover(c, slot, el, true, nil, renderContent)
+	// Key slot allocation and the portal scope by el.Key() (plus a widget tag
+	// so composing AttachPopover with AttachTooltip/AttachContextMenu on the same
+	// handle never collides). Handlers stay in the caller's scope (which owns el)
+	// so a popover-only rebuild never chains duplicate handlers onto el.
+	ui.Key(c, el.Key(), func() {
+		ui.Key(c, "popover", func() {
+			slot := usePopoverSlot(c, open, o)
+			el = slot.wire(el).AddControls(slot.portalRef)
+			ui.Scope(c, func(c *ui.Ctx) {
+				renderPopover(c, slot, el, true, nil, renderContent)
+			})
+		})
 	})
 	return el
 }

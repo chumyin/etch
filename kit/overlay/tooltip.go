@@ -313,12 +313,18 @@ func AttachTooltip(
 		o = opts[0]
 	}
 	anchor := defaultTooltipAnchor(o.Anchor)
-	// Attach handlers and DescribedBy in the caller's scope (which owns el) so
-	// hover/open/close boundary rebuilds never chain duplicate closures or refs.
-	slot := useTooltipSlot(c, o)
-	el = slot.wireTrigger(el)
-	ui.Scope(c, func(c *ui.Ctx) {
-		renderTooltipPortal(c, slot, anchor, renderTip)
+	// Key slot allocation and the portal scope by el.Key() (plus a widget tag
+	// so composing AttachTooltip with AttachPopover/AttachContextMenu on the same
+	// handle never collides). Handlers and DescribedBy stay in the caller's scope
+	// (which owns el) so hover/open/close rebuilds never chain duplicate closures.
+	ui.Key(c, el.Key(), func() {
+		ui.Key(c, "tooltip", func() {
+			slot := useTooltipSlot(c, o)
+			el = slot.wireTrigger(el)
+			ui.Scope(c, func(c *ui.Ctx) {
+				renderTooltipPortal(c, slot, anchor, renderTip)
+			})
+		})
 	})
 	return el
 }

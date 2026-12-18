@@ -192,34 +192,40 @@ func AttachContextMenu(
 	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	// Handlers are registered in the caller's scope (which owns el) so a
-	// context-menu-only rebuild never chains duplicate handlers onto el.
-	slot := useContextMenuSlot(c, o)
-	el = el.
-		Ref(slot.targetRef).
-		OnLayout(slot.onLayout).
-		OnPointerDown(slot.onPointerDown).
-		OnKeyDown(slot.onKeyDown)
+	// Key slot allocation and the portal scope by el.Key() (plus a widget tag
+	// so composing AttachContextMenu with AttachTooltip/AttachPopover on the same
+	// handle never collides). Handlers stay in the caller's scope (which owns el)
+	// so a context-menu-only rebuild never chains duplicate handlers onto el.
+	ui.Key(c, el.Key(), func() {
+		ui.Key(c, "context-menu", func() {
+			slot := useContextMenuSlot(c, o)
+			el = el.
+				Ref(slot.targetRef).
+				OnLayout(slot.onLayout).
+				OnPointerDown(slot.onPointerDown).
+				OnKeyDown(slot.onKeyDown)
 
-	ui.Scope(c, func(c *ui.Ctx) {
-		openState := slot.openState()
-		isOpen := openState.Get(c)
-		px := slot.posX.Get(c)
-		py := slot.posY.Get(c)
-		if o.Disabled && isOpen {
-			openState.Set(false)
-			isOpen = false
-		}
+			ui.Scope(c, func(c *ui.Ctx) {
+				openState := slot.openState()
+				isOpen := openState.Get(c)
+				px := slot.posX.Get(c)
+				py := slot.posY.Get(c)
+				if o.Disabled && isOpen {
+					openState.Set(false)
+					isOpen = false
+				}
 
-		anchor := ui.AnchorOpts{
-			Side:        ui.AnchorBottom,
-			Align:       ui.AnchorStart,
-			Offset:      py - float32(slot.targetBounds.Y+slot.targetBounds.H),
-			CrossOffset: px - float32(slot.targetBounds.X),
-			Margin:      8,
-			NoFlip:      false,
-		}
-		renderContextMenuPanel(c, isOpen, px, py, slot.targetRef, anchor, &slot.pendingFocus, slot.setOpen, items, renderItem, o, loop, subSide)
+				anchor := ui.AnchorOpts{
+					Side:        ui.AnchorBottom,
+					Align:       ui.AnchorStart,
+					Offset:      py - float32(slot.targetBounds.Y+slot.targetBounds.H),
+					CrossOffset: px - float32(slot.targetBounds.X),
+					Margin:      8,
+					NoFlip:      false,
+				}
+				renderContextMenuPanel(c, isOpen, px, py, slot.targetRef, anchor, &slot.pendingFocus, slot.setOpen, items, renderItem, o, loop, subSide)
+			})
+		})
 	})
 	return el
 }

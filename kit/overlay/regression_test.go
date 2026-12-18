@@ -384,3 +384,125 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 		t.Fatalf("expected toast dismiss click without closing modal dialog: dismissClicks=%d dlgOpen=%v", dismissClicks, dlgOpen.Peek())
 	}
 }
+
+func TestAttachOverlaysKeyedByHandle(t *testing.T) {
+	t.Parallel()
+	attachAll := ui.NewState(false)
+	useHandleB := ui.NewState(false)
+	popOpen := ui.NewState(false)
+	var afterStateVal int
+	var ctxPicked string
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			var el ui.Handle
+			if !useHandleB.Get(c) {
+				ui.Key(c, "handle-a", func() {
+					el = ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().
+						Access(ui.Access{Role: input.RoleButton, Label: "HandleA"})
+				})
+			} else {
+				ui.Key(c, "handle-b", func() {
+					el = ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().
+						Access(ui.Access{Role: input.RoleButton, Label: "HandleB"})
+				})
+			}
+
+			if attachAll.Get(c) {
+				el = overlay.AttachTooltip(c, el, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					h.Size(ui.Px(80), ui.Px(24)).Body(func() {
+						ui.Text(c, "Tip", text.Style{Size: 12})
+					})
+				}, overlay.TooltipOpts{OpenDelay: 0, HasOpenDelay: true, Label: "Tip"})
+				el = overlay.AttachPopover(c, el, popOpen, func(c *ui.Ctx, p overlay.PopoverContent) {
+					p.Handle.TestID("pop-panel").Size(ui.Px(100), ui.Px(40))
+				}, overlay.PopoverOpts{Label: "Pop"})
+				overlay.AttachContextMenu(c, el, []overlay.MenuItem{{ID: "copy", Label: "Copy"}},
+					func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+						h.TestID("ctx-" + item.ID).Size(ui.Px(80), ui.Px(24)).Body(func() {
+							ui.Text(c, item.Label, text.Style{Size: 12})
+						})
+					},
+					overlay.ContextMenuOpts{
+						Label:    "Ctx",
+						OnSelect: func(it overlay.MenuItem) { ctxPicked = it.ID },
+					},
+				)
+			}
+
+			// Must retain its value across conditional Attach* toggling.
+			s := ui.UseState(c, 42)
+			if s.Peek() == 42 {
+				s.Set(99)
+			}
+			afterStateVal = s.Get(c)
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.SetAccessibility(true)
+	tv.StepFrame(0)
+	if afterStateVal != 99 {
+		t.Fatalf("initial afterStateVal = %d, want 99", afterStateVal)
+	}
+
+	// 1. Toggle conditional attachment on -> subsequent UseState slot must not shift.
+	attachAll.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if afterStateVal != 99 {
+		t.Fatalf("after enabling Attach*: afterStateVal = %d, want 99 (hook slot shifted)", afterStateVal)
+	}
+
+	// 2. Composing AttachTooltip + AttachPopover + AttachContextMenu on one handle works without collision.
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 30, Y: 20, Timestamp: 20 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Tip"); !ok {
+		t.Fatal("expected composed AttachTooltip to open on hover")
+	}
+	tv.RightClickAt(30, 20)
+	tv.Settle(10)
+	copyItem, ok := tv.FindByRole(input.RoleMenuItem, "Copy")
+	if !ok {
+		t.Fatal("expected composed AttachContextMenu item Copy to open on right click")
+	}
+	tv.Click(copyItem)
+	tv.Settle(10)
+	if ctxPicked != "copy" {
+		t.Fatalf("expected composed AttachContextMenu pick=copy, got %q", ctxPicked)
+	}
+	tv.ClickAt(30, 20)
+	tv.Settle(10)
+	if !popOpen.Peek() {
+		t.Fatal("expected composed AttachPopover to open on click")
+	}
+	tv.MustFindByTestID(t, "pop-panel")
+
+	// 3. Re-open tooltip & context menu on handle-a, then swap to handle-b -> no state aliasing.
+	popOpen.Set(false)
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 250, Y: 180, Timestamp: 40 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 30, Y: 20, Timestamp: 60 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Tip"); !ok {
+		t.Fatal("expected tooltip open on handle-a before swap")
+	}
+	tv.RightClickAt(30, 20)
+	tv.Settle(10)
+	if _, ok := tv.FindByRole(input.RoleMenuItem, "Copy"); !ok {
+		t.Fatal("expected context menu open on handle-a before swap")
+	}
+
+	useHandleB.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleTooltip, "Tip"); ok {
+		t.Fatal("tooltip open state aliased from handle-a to handle-b")
+	}
+	if _, ok := tv.FindByRole(input.RoleMenuItem, "Copy"); ok {
+		t.Fatal("context menu open state aliased from handle-a to handle-b")
+	}
+	if afterStateVal != 99 {
+		t.Fatalf("after handle swap: afterStateVal = %d, want 99", afterStateVal)
+	}
+}
