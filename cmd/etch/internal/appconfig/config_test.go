@@ -152,3 +152,99 @@ func TestDiscoverLanguagesAndCollectResources(t *testing.T) {
 		t.Fatalf("CollectResources() = %v, want %v", got, wantRes)
 	}
 }
+
+func TestUpdatesConfigValidationAndDefaults(t *testing.T) {
+	t.Parallel()
+	const validPub = "e4/9vEg7YHXubs0aHgZYBZ2zv+SiAXIcWgbzNg3N29g="
+
+	// Valid production split-hosting config (Incipit shape).
+	dir := t.TempDir()
+	raw := `{
+  "name": "Incipit",
+  "slug": "incipit",
+  "id": "fm.elm.incipit",
+  "version": "1.0.0-alpha.15",
+  "macos": {
+    "signingIdentity": "Developer ID Application: Test (TEAM)",
+    "signCommand": "scripts/sign.sh %1",
+    "notarize": { "keychainProfile": "incipit-notarize" }
+  },
+  "linux": { "formats": ["deb", "rpm", "tar.gz"] },
+  "updates": {
+    "publicKey": "` + validPub + `",
+    "feedUrl": "https://incipit.updates.elm.fm",
+    "url": "https://incipit.data.elm.fm",
+    "artifactsUrl": "https://incipit.data.elm.fm/releases/v{version}",
+    "mirrors": ["https://github.com/caelyreth/incipit/releases/download/v{version}"],
+    "changelog": "changelogs"
+  }
+}`
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load valid updates config: %v", err)
+	}
+	if cfg.Updates == nil || cfg.Updates.DeltasCount() != 3 || cfg.Updates.TagPrefix != "v" {
+		t.Fatalf("unexpected updates defaults: %+v", cfg.Updates)
+	}
+	if cfg.MacOS.Notarize == nil || cfg.MacOS.Notarize.KeychainProfile != "incipit-notarize" {
+		t.Fatalf("unexpected macos.notarize: %+v", cfg.MacOS.Notarize)
+	}
+	if cfg.Updates.EffectiveFeed() != "https://incipit.updates.elm.fm" ||
+		cfg.Updates.EffectiveArtifacts() != "https://incipit.data.elm.fm/releases/v{version}" {
+		t.Fatalf("unexpected effective URLs: feed=%q artifacts=%q", cfg.Updates.EffectiveFeed(), cfg.Updates.EffectiveArtifacts())
+	}
+
+	// Loopback HTTP URLs allowed for local mock servers / smoke tests.
+	loopDir := t.TempDir()
+	loopRaw := `{
+  "name": "LocalTest",
+  "updates": {
+    "publicKeys": ["` + validPub + `"],
+    "feedUrl": "http://127.0.0.1:8080",
+    "url": "http://localhost:8080",
+    "artifactsUrl": "http://127.0.0.1:8080/releases/v{version}",
+    "deltas": 0
+  }
+}`
+	if err := os.WriteFile(filepath.Join(loopDir, FileName), []byte(loopRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loopCfg, err := Load(loopDir)
+	if err != nil {
+		t.Fatalf("Load loopback http config: %v", err)
+	}
+	if loopCfg.Updates.DeltasCount() != 0 {
+		t.Fatalf("DeltasCount() = %d, want 0", loopCfg.Updates.DeltasCount())
+	}
+
+	// Invalid updates configs must be rejected.
+	badCases := []struct {
+		name string
+		json string
+	}{
+		{"missing_key", `{"name":"A","updates":{"url":"https://dl.example.com"}}`},
+		{"bad_key", `{"name":"A","updates":{"publicKey":"not-base64","url":"https://dl.example.com"}}`},
+		{"missing_source", `{"name":"A","updates":{"publicKey":"` + validPub + `"}}`},
+		{"both_github_and_url", `{"name":"A","updates":{"publicKey":"` + validPub + `","github":"o/r","url":"https://dl.example.com"}}`},
+		{"bad_github", `{"name":"A","updates":{"publicKey":"` + validPub + `","github":"noslash"}}`},
+		{"non_loopback_http", `{"name":"A","updates":{"publicKey":"` + validPub + `","url":"http://dl.example.com"}}`},
+		{"url_with_query", `{"name":"A","updates":{"publicKey":"` + validPub + `","url":"https://dl.example.com?a=1"}}`},
+		{"feed_query_no_placeholder", `{"name":"A","updates":{"publicKey":"` + validPub + `","feedUrl":"https://updates.example.com?a=1"}}`},
+		{"negative_deltas", `{"name":"A","updates":{"publicKey":"` + validPub + `","url":"https://dl.example.com","deltas":-1}}`},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := t.TempDir()
+			if err := os.WriteFile(filepath.Join(d, FileName), []byte(tc.json), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(d); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}

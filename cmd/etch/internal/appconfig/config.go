@@ -3,11 +3,16 @@
 package appconfig
 
 import (
+	"cmp"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
 	"mime"
+	"net"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -40,6 +45,7 @@ type Config struct {
 	URLSchemes       []string          `json:"urlSchemes,omitempty"`
 	FileAssociations []FileAssociation `json:"fileAssociations,omitempty"`
 	I18n             *I18nConfig       `json:"i18n,omitzero"`
+	Updates          *UpdatesConfig    `json:"updates,omitzero"`
 	MacOS            MacOSConfig       `json:"macos,omitzero"`
 	Windows          WindowsConfig     `json:"windows,omitzero"`
 	Linux            LinuxConfig       `json:"linux,omitzero"`
@@ -63,15 +69,86 @@ type I18nConfig struct {
 	Lookup bool   `json:"lookup,omitzero"`
 }
 
+// UpdatesConfig configures signed application updates.
+type UpdatesConfig struct {
+	PublicKey    string   `json:"publicKey,omitempty"`
+	PublicKeys   []string `json:"publicKeys,omitempty"`
+	GitHub       string   `json:"github,omitempty"`
+	TagPrefix    string   `json:"tagPrefix,omitempty"`
+	FeedURL      string   `json:"feedUrl,omitempty"`
+	URL          string   `json:"url,omitempty"`
+	ArtifactsURL string   `json:"artifactsUrl,omitempty"`
+	Mirrors      []string `json:"mirrors,omitempty"`
+	Channel      string   `json:"channel,omitempty"`
+	PrivateKey   string   `json:"privateKey,omitempty"`
+	Changelog    string   `json:"changelog,omitempty"`
+	Deltas       *int     `json:"deltas,omitzero"`
+}
+
+// DeltasCount returns how many earlier versions receive delta updates (default 3).
+func (u *UpdatesConfig) DeltasCount() int {
+	if u == nil || u.Deltas == nil {
+		return 3
+	}
+	return *u.Deltas
+}
+
+// Tagged reports whether updates use a non-"v" GitHub release tag prefix.
+func (u *UpdatesConfig) Tagged() bool {
+	return u != nil && u.GitHub != "" && u.TagPrefix != "" && u.TagPrefix != "v"
+}
+
+// EffectiveFeed returns the configured manifest feed base URL.
+func (u *UpdatesConfig) EffectiveFeed() string {
+	if u == nil {
+		return ""
+	}
+	return cmp.Or(u.FeedURL, u.URL)
+}
+
+// EffectiveArtifacts returns the configured artifact base URL template.
+func (u *UpdatesConfig) EffectiveArtifacts() string {
+	if u == nil {
+		return ""
+	}
+	return cmp.Or(u.ArtifactsURL, u.URL, u.FeedURL)
+}
+
+// RawPublicKeys returns the configured base64 Ed25519 public key strings.
+func (u *UpdatesConfig) RawPublicKeys() []string {
+	if u == nil {
+		return nil
+	}
+	var raw []string
+	if k := strings.TrimSpace(u.PublicKey); k != "" {
+		raw = append(raw, k)
+	}
+	for _, k := range u.PublicKeys {
+		if k = strings.TrimSpace(k); k != "" {
+			raw = append(raw, k)
+		}
+	}
+	return raw
+}
+
+// NotarizeConfig configures Apple notarization credentials in etch.json.
+type NotarizeConfig struct {
+	KeychainProfile string `json:"keychainProfile,omitempty"`
+	Keychain        string `json:"keychain,omitempty"`
+}
+
 // MacOSConfig configures macOS bundle metadata and packaging.
 type MacOSConfig struct {
 	MinVersion         string            `json:"minVersion,omitempty"`
 	Icon               string            `json:"icon,omitempty"`
+	SigningIdentity    string            `json:"signingIdentity,omitempty"`
+	SignCommand        string            `json:"signCommand,omitempty"`
 	Entitlements       string            `json:"entitlements,omitempty"`
 	HelperEntitlements map[string]string `json:"helperEntitlements,omitempty"`
 	InfoPlist          map[string]any    `json:"infoPlist,omitempty"`
 	DMGTitle           string            `json:"dmgTitle,omitempty"`
 	Category           string            `json:"category,omitempty"`
+	Notarize           *NotarizeConfig   `json:"notarize,omitzero"`
 }
 
 // WindowsConfig configures Windows executable and package metadata.
@@ -233,6 +310,9 @@ func (c *Config) ApplyDefaults() {
 	if c.Windows.DisplayName == "" {
 		c.Windows.DisplayName = c.Name
 	}
+	if c.Updates != nil && c.Updates.TagPrefix == "" {
+		c.Updates.TagPrefix = "v"
+	}
 }
 
 // Validate checks manifest fields for structural and platform correctness.
@@ -293,8 +373,13 @@ func (c *Config) Validate() error {
 		}
 	}
 	for _, f := range c.Linux.Formats {
-		if f != "tar.gz" && f != "deb" {
-			return fmt.Errorf("linux.formats: unsupported format %q (supported: tar.gz, deb)", f)
+		if f != "tar.gz" && f != "deb" && f != "rpm" {
+			return fmt.Errorf("linux.formats: unsupported format %q (supported: tar.gz, deb, rpm)", f)
+		}
+	}
+	if c.Updates != nil {
+		if err := c.Updates.Validate(); err != nil {
+			return err
 		}
 	}
 	for _, p := range c.ResourcesExclude {
@@ -321,6 +406,126 @@ func (c *Config) PublisherName() string {
 // ExecutableName returns the platform executable base name derived from Name.
 func (c *Config) ExecutableName() string {
 	return c.Name
+}
+
+// WindowsDisplayName returns Windows.DisplayName or Name.
+func (c *Config) WindowsDisplayName() string {
+	if s := strings.TrimSpace(c.Windows.DisplayName); s != "" {
+		return s
+	}
+	return c.Name
+}
+
+// InstallDirName returns Windows.InstallDirName, WindowsDisplayName, or Name.
+func (c *Config) InstallDirName() string {
+	if s := strings.TrimSpace(c.Windows.InstallDirName); s != "" {
+		return s
+	}
+	return c.WindowsDisplayName()
+}
+
+// BuildsFormat reports whether Linux packaging should produce format ("deb" or "rpm").
+func (l *LinuxConfig) BuildsFormat(format string) bool {
+	return l.Formats == nil || slices.Contains(l.Formats, format)
+}
+
+// MimeType returns the MIME type for fa and whether it is an app-defined x- type.
+func (c *Config) MimeType(fa FileAssociation) (string, bool) {
+	if fa.MimeType != "" {
+		_, sub, _ := strings.Cut(fa.MimeType, "/")
+		return fa.MimeType, strings.HasPrefix(sub, "x-")
+	}
+	slug := c.Slug
+	if slug == "" {
+		slug = Slugify(c.Name)
+	}
+	if len(fa.Ext) == 0 {
+		return "", false
+	}
+	return "application/x-" + slug + "-" + strings.ToLower(fa.Ext[0]), true
+}
+
+// Validate validates the updates configuration block.
+func (u *UpdatesConfig) Validate() error {
+	rawKeys := u.RawPublicKeys()
+	if len(rawKeys) == 0 {
+		return errors.New("updates requires publicKey or publicKeys (generate one with `etch keygen`)")
+	}
+	for _, raw := range rawKeys {
+		tokens := strings.FieldsFunc(raw, func(r rune) bool {
+			return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
+		})
+		if len(tokens) == 0 {
+			return errors.New("updates publicKey must not be empty")
+		}
+		for _, tok := range tokens {
+			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(tok))
+			if err != nil || len(b) != ed25519.PublicKeySize {
+				return fmt.Errorf("updates keyring: invalid Ed25519 public key %q", tok)
+			}
+		}
+	}
+	hasCustom := u.URL != "" || u.FeedURL != "" || u.ArtifactsURL != ""
+	switch {
+	case (u.GitHub == "") == !hasCustom:
+		return errors.New("updates requires either github (owner/name) or url/feedUrl")
+	case u.GitHub != "" && (strings.Count(u.GitHub, "/") != 1 || strings.HasPrefix(u.GitHub, "/") || strings.HasSuffix(u.GitHub, "/")):
+		return fmt.Errorf("updates.github %q must be owner/name", u.GitHub)
+	}
+	if u.URL != "" {
+		if err := validateUpdateURL("updates.url", u.URL, false); err != nil {
+			return err
+		}
+	}
+	if u.ArtifactsURL != "" {
+		if err := validateUpdateURL("updates.artifactsUrl", u.ArtifactsURL, false); err != nil {
+			return err
+		}
+	}
+	if u.FeedURL != "" {
+		if err := validateUpdateURL("updates.feedUrl", u.FeedURL, true); err != nil {
+			return err
+		}
+	}
+	for _, m := range u.Mirrors {
+		if err := validateUpdateURL("updates.mirrors", m, false); err != nil {
+			return err
+		}
+	}
+	if u.Deltas != nil && *u.Deltas < 0 {
+		return fmt.Errorf("updates.deltas %d must be non-negative", *u.Deltas)
+	}
+	if u.TagPrefix == "" {
+		u.TagPrefix = "v"
+	}
+	return nil
+}
+
+func validateUpdateURL(field, raw string, allowQueryTemplate bool) error {
+	p, err := url.Parse(raw)
+	if err != nil || p.Host == "" {
+		return fmt.Errorf("%s %q is not a valid URL", field, raw)
+	}
+	isHTTPS := p.Scheme == "https"
+	isLocalHTTP := p.Scheme == "http" && (isLoopbackHost(p.Hostname()) || os.Getenv("ETCH_UPDATER_ALLOW_HTTP") == "1")
+	if !isHTTPS && !isLocalHTTP {
+		return fmt.Errorf("%s %q must use https (http is allowed only for loopback hosts)", field, raw)
+	}
+	if !allowQueryTemplate && strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("%s %q must not contain a query or fragment", field, raw)
+	}
+	if allowQueryTemplate && strings.Contains(raw, "?") && !strings.Contains(raw, "{") {
+		return fmt.Errorf("%s %q has a query without template placeholders", field, raw)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // DiscoverLanguages returns the catalog's configured languages (source first,
