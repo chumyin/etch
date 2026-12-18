@@ -531,6 +531,137 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 	}
 }
 
+func TestScrollAreaAutoHideNoPerTickRebuildAndAccurateDelay(t *testing.T) {
+	t.Parallel()
+	scroll := ui.NewScrollState()
+	var lastBar pane.ScrollbarParts
+	barBuilds := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
+			ui.Box(c).W(ui.Fill).H(ui.Px(2000)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			ScrollbarSize: 10,
+			Scrollbar: pane.ScrollbarStyle{
+				AutoHide:     true,
+				IdleDelay:    200 * time.Millisecond,
+				FadeDuration: 80 * time.Millisecond,
+			},
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				barBuilds++
+				lastBar = bar
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if lastBar.Active {
+		t.Fatal("expected AutoHide scrollbar initially inactive")
+	}
+
+	// First scroll tick wakes active: false -> true (1 rebuild).
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 80, Y: 80})
+	tv.SendEvent(uitest.Event{
+		Kind:        uitest.PointerScroll,
+		X:           80,
+		Y:           80,
+		DY:          20,
+		Precise:     true,
+		ScrollPhase: input.ScrollPhaseChanged,
+		Timestamp:   16 * time.Millisecond,
+	})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.StepFrame(16 * time.Millisecond)
+	if !lastBar.Active {
+		t.Fatal("expected scrollbar active after first scroll")
+	}
+	buildsAfterWake := barBuilds
+
+	// 10 more consecutive scroll ticks (total 160ms, still within 200ms IdleDelay) must NOT rebuild scrollbar scope.
+	for i := range 10 {
+		ts := time.Duration(48+i*16) * time.Millisecond
+		tv.SendEvent(uitest.Event{
+			Kind:        uitest.PointerScroll,
+			X:           80,
+			Y:           80,
+			DY:          20,
+			Precise:     true,
+			ScrollPhase: input.ScrollPhaseChanged,
+			Timestamp:   ts,
+		})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if barBuilds != buildsAfterWake {
+		t.Fatalf("scrollbar scope rebuilt during continuous scrolling: before=%d after=%d", buildsAfterWake, barBuilds)
+	}
+
+	// Last scroll ran around t=192ms. Stepping past the original deadline (t=232ms)
+	// must extend auto-hide rather than hiding early!
+	tv.StepFrame(80 * time.Millisecond)
+	if !lastBar.Active {
+		t.Fatal("expected scrollbar to stay active within IdleDelay after last scroll tick")
+	}
+
+	// After IdleDelay elapses past the last scroll tick, scrollbar hides promptly.
+	tv.StepFrame(180 * time.Millisecond)
+	tv.StepFrame(16 * time.Millisecond)
+	if lastBar.Active {
+		t.Fatal("expected scrollbar to become inactive after IdleDelay following last scroll tick")
+	}
+}
+
+func TestScrollAreaNonAutoHideZeroRebuildOnScroll(t *testing.T) {
+	t.Parallel()
+	scroll := ui.NewScrollState()
+	barBuilds := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
+			ui.Box(c).W(ui.Fill).H(ui.Px(2000)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			ScrollbarSize: 10,
+			Scrollbar: pane.ScrollbarStyle{
+				AutoHide: false,
+			},
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				barBuilds++
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	tv.StepFrame(16 * time.Millisecond)
+	baseBuilds := barBuilds
+
+	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 80, Y: 80})
+	for i := range 10 {
+		tv.SendEvent(uitest.Event{
+			Kind:        uitest.PointerScroll,
+			X:           80,
+			Y:           80,
+			DY:          30,
+			Precise:     true,
+			ScrollPhase: input.ScrollPhaseChanged,
+			Timestamp:   time.Duration(32+i*16) * time.Millisecond,
+		})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if barBuilds != baseBuilds {
+		t.Fatalf("non-AutoHide scrollbar rebuilt on scroll: before=%d after=%d", baseBuilds, barBuilds)
+	}
+}
+
 // Regression: any non-zero ScrollbarStyle (e.g. AutoHide or ReserveGutter
 // alone) activated the built-in styled renderer; only Enabled may.
 func TestScrollAreaBuiltinRendererRequiresEnabled(t *testing.T) {

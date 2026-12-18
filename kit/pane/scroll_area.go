@@ -76,6 +76,8 @@ type scrollAxisState struct {
 	active       *ui.State[bool]
 	fadeTick     *ui.State[uint64]
 	fadeSlot     uint8
+	lastWakeAt   time.Duration
+	hasWake      bool
 	trackLen     *ui.State[float32]
 	trackLenVal  float32
 	trackForVP   float32
@@ -97,15 +99,18 @@ func newScrollAxisState() scrollAxisState {
 	}
 }
 
-func (ax *scrollAxisState) wakeOnScroll() {
+func (ax *scrollAxisState) wakeOnScroll(now time.Duration, autoHide bool) {
 	if ax == nil || ax.active == nil {
 		return
 	}
-	ax.fadeSlot ^= 1
+	ax.lastWakeAt = now
+	ax.hasWake = true
+	if !autoHide {
+		return
+	}
 	if !ax.active.Peek() {
+		ax.fadeSlot ^= 1
 		ax.active.Set(true)
-	} else if ax.fadeTick != nil {
-		ax.fadeTick.Set(ax.fadeTick.Peek() + 1)
 	}
 }
 
@@ -222,13 +227,14 @@ func ScrollArea(
 		scrollOpts.Axes = axes
 		userOnOffset := o.ScrollOpts.OnOffset
 		scrollOpts.OnOffset = func(x, y float32) {
+			now := c.Now()
 			if x != st.lastOffX {
 				st.lastOffX = x
-				st.hAxis.wakeOnScroll()
+				st.hAxis.wakeOnScroll(now, o.Scrollbar.AutoHide)
 			}
 			if y != st.lastOffY {
 				st.lastOffY = y
-				st.vAxis.wakeOnScroll()
+				st.vAxis.wakeOnScroll(now, o.Scrollbar.AutoHide)
 			}
 			if userOnOffset != nil {
 				userOnOffset(x, y)
@@ -531,11 +537,27 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 	}
 
 	armIdle := cfg.autoHide && cfg.visible && cfg.active && !cfg.hovered && !cfg.dragging
+	delay := cfg.idleDelay
+	if cfg.ax.hasWake {
+		if elapsed := c.Now() - cfg.ax.lastWakeAt; elapsed > 0 && elapsed < cfg.idleDelay {
+			delay = cfg.idleDelay - elapsed
+		}
+	}
 	ui.Key(c, cfg.ax.fadeSlot, func() {
-		ui.After(c, armIdle, cfg.idleDelay, func() {
-			if cfg.ax.active != nil {
-				cfg.ax.active.Set(false)
+		ui.After(c, armIdle, delay, func() {
+			if cfg.ax.active == nil {
+				return
 			}
+			if cfg.ax.hasWake {
+				if elapsed := c.Now() - cfg.ax.lastWakeAt; elapsed >= 0 && elapsed < cfg.idleDelay {
+					cfg.ax.fadeSlot ^= 1
+					if cfg.ax.fadeTick != nil {
+						cfg.ax.fadeTick.Set(cfg.ax.fadeTick.Peek() + 1)
+					}
+					return
+				}
+			}
+			cfg.ax.active.Set(false)
 		})
 	})
 	stayVisible := !cfg.autoHide || cfg.active || cfg.hovered || cfg.dragging
@@ -626,14 +648,17 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 					hovered := cfg.ax.trackHovered || cfg.ax.thumbHovered
 					cfg.ax.hover.Set(hovered)
 					if hovered {
-						cfg.ax.wakeOnScroll()
+						cfg.ax.wakeOnScroll(c.Now(), cfg.autoHide)
+					} else {
+						cfg.ax.lastWakeAt = c.Now()
+						cfg.ax.hasWake = true
 					}
 				},
 				OnPointerDown: func(ev *ui.InputEvent) {
 					if ev.Button != 0 || !cfg.visible || travel <= 0 || cfg.maxOffset <= 0 {
 						return
 					}
-					cfg.ax.wakeOnScroll()
+					cfg.ax.wakeOnScroll(c.Now(), cfg.autoHide)
 					targetPos := clampRange(localPos(ev)-thumbSize*0.5, 0, travel)
 					scrollToAxis((targetPos / travel) * cfg.maxOffset)
 					ev.StopPropagation()
@@ -685,6 +710,8 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 				return
 			}
 			cfg.ax.dragging = false
+			cfg.ax.lastWakeAt = c.Now()
+			cfg.ax.hasWake = true
 			cfg.ax.dragState.Set(false)
 			ev.ReleaseCapture()
 			ev.StopPropagation()
@@ -698,7 +725,10 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 				hovered := cfg.ax.trackHovered || cfg.ax.thumbHovered
 				cfg.ax.hover.Set(hovered)
 				if hovered {
-					cfg.ax.wakeOnScroll()
+					cfg.ax.wakeOnScroll(c.Now(), cfg.autoHide)
+				} else {
+					cfg.ax.lastWakeAt = c.Now()
+					cfg.ax.hasWake = true
 				}
 			},
 			OnPointerDown: func(ev *ui.InputEvent) {
@@ -708,7 +738,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 				ev.SetCapture()
 				cfg.ax.dragging = true
 				cfg.ax.dragState.Set(true)
-				cfg.ax.wakeOnScroll()
+				cfg.ax.wakeOnScroll(c.Now(), cfg.autoHide)
 				cfg.ax.dragStartPos = pointerPos(ev)
 				sx, sy := cfg.sc.Offset()
 				if isVert {

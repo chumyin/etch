@@ -11,7 +11,7 @@ import (
 // and optional snap points for one axis of a scrollable container.
 type ScrollSpec struct {
 	MinOffset, MaxOffset, ViewportSize float32
-	Friction                           float64 // discrete wheel approach rate (1/s, default 18.0)
+	Friction                           float64 // discrete wheel slow decay rate (1/s, default 10.0 = 1/100ms)
 	BounceStiffness, BounceDamping     float64 // overscroll/snap return spring (default 280/34)
 	BounceMass                         float64 // return spring mass (default 1)
 	BounceSettleEps, BounceVelEps      float64 // DIP settle tolerances (default 0.25/1.0)
@@ -21,7 +21,10 @@ type ScrollSpec struct {
 }
 
 const (
-	defaultWheelFriction = 18.0
+	defaultWheelFriction = 10.0 // 1 / 100ms, matching Evil MyGo's wheelSlow
+	wheelTakeRatio       = 0.25 // wheelTake / wheelSlow (25ms / 100ms)
+	wheelSettleEps       = float32(0.25)
+	wheelStillVel        = float32(8.0)
 	rubberBandCoeff      = 0.55
 	maxReleaseSpeed      = float32(1200)
 	gestureRunGap        = 100 * time.Millisecond
@@ -304,10 +307,10 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 		if delta == 0 {
 			return false
 		}
-		if s.bouncing || s.wheelSmoothing {
-			s.velocity, s.gestVel, s.hasEventTime = 0, 0, false
-		}
+		wasMoving := s.bouncing || s.wheelSmoothing
+		priorVel := s.velocity
 		s.bouncing, s.wheelSmoothing, s.hasAnimSpring = false, false, false
+		s.velocity = 0
 		raw := s.unrubberOffset(lim, resist) + float64(delta)
 		if raw < float64(s.spec.MinOffset) {
 			s.offset = float32(float64(s.spec.MinOffset) - rubberBandOverscroll(float64(s.spec.MinOffset)-raw, lim, resist))
@@ -316,29 +319,60 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 		} else {
 			s.offset = float32(raw)
 		}
-		s.observeVelocity(s.offset-prev, now)
+		dOff := s.offset - prev
+		if wasMoving && !s.hasEventTime && now > 0 && priorVel*dOff > 0 {
+			const frameSpan = float32(1.0 / 60.0)
+			s.gestVel = priorVel + (dOff/frameSpan-priorVel)*0.5
+			s.lastEventTime = now
+			s.hasEventTime = true
+		} else {
+			s.observeVelocity(dOff, now)
+		}
 		s.target = clampF32(s.offset, s.spec.MinOffset, s.spec.MaxOffset)
 		return s.offset != prev
 	}
-	s.bouncing, s.coasting, s.hasAnimSpring = false, false, false
 	if delta == 0 {
-		return s.wheelSmoothing
+		return s.Active()
 	}
+	wasBouncing := s.bouncing
+	carryVel := float32(0)
+	if wasBouncing {
+		carryVel = s.velocity
+	}
+	s.bouncing, s.coasting, s.hasAnimSpring = false, false, false
 	base := s.offset
 	if s.wheelSmoothing {
 		if (s.target-s.offset)*delta >= 0 {
 			base = s.target
 		} else {
+			// Reversal: drop remaining travel and start fresh from current offset.
 			s.velocity = 0
 		}
+	} else if wasBouncing && carryVel*delta > 0 {
+		// Carry same-direction bounce velocity cleanly into the wheel glide.
+		s.velocity = carryVel
+	} else {
+		s.velocity = 0
 	}
 	s.target = clampF32(base+delta, s.spec.MinOffset, s.spec.MaxOffset)
 	if len(s.spec.SnapPoints) > 0 || s.spec.SnapInterval > 0 {
 		s.target = s.nearestSnap(s.target)
 	}
-	s.wheelSmoothing = math.Abs(float64(s.target-s.offset)) > 0.1
+	remaining := s.target - s.offset
+	if remaining == 0 {
+		s.offset, s.velocity, s.wheelSmoothing = s.target, 0, false
+		return s.offset != prev
+	}
+	slowSec, takeSec := s.wheelConstants()
+	glide := remaining / slowSec
+	if s.velocity*signF32(glide) < float32(math.Abs(float64(glide))) {
+		s.velocity = glide
+	}
+	bound := float32(math.Abs(float64(remaining))) / takeSec
+	s.velocity = clampF32(s.velocity, -bound, bound)
+	s.wheelSmoothing = math.Abs(float64(remaining)) > float64(wheelSettleEps) || math.Abs(float64(s.velocity)) > float64(wheelStillVel)
 	if !s.wheelSmoothing {
-		s.offset = s.target
+		s.offset, s.velocity = s.target, 0
 	}
 	return s.wheelSmoothing || s.offset != prev
 }
@@ -360,9 +394,18 @@ func (s *ScrollState) Step(dt time.Duration, reducedMotion bool) bool {
 		return s.offset != prev
 	}
 	if s.wheelSmoothing {
-		s.offset += float32(1.0-math.Exp(-s.spec.Friction*dtSec)) * (s.target - s.offset)
-		if math.Abs(float64(s.target-s.offset)) <= 0.25 {
-			s.offset, s.wheelSmoothing = s.target, false
+		// Exact overdamped 2-time-constant discrete wheel spring (Evil MyGo WheelSpring):
+		// slow decay holds the glide (default 100ms), quick decay absorbs excess carried velocity (default 25ms).
+		slowSec, takeSec := s.wheelConstants()
+		slow, quick := -1/float64(slowSec), -1/float64(takeSec)
+		x, v := float64(s.offset-s.target), float64(s.velocity)
+		b := (v - slow*x) / (quick - slow)
+		a := x - b
+		es, eq := math.Exp(slow*dtSec), math.Exp(quick*dtSec)
+		s.offset = s.target + float32(a*es+b*eq)
+		s.velocity = float32(slow*a*es + quick*b*eq)
+		if math.Abs(float64(s.target-s.offset)) <= float64(wheelSettleEps) && math.Abs(float64(s.velocity)) <= float64(wheelStillVel) {
+			s.offset, s.velocity, s.wheelSmoothing = s.target, 0, false
 		}
 	}
 	if s.bouncing {
@@ -423,6 +466,21 @@ func (s *ScrollState) nearestSnap(pos float32) float32 {
 		return clampF32(s.spec.MinOffset+k*s.spec.SnapInterval, s.spec.MinOffset, s.spec.MaxOffset)
 	}
 	return pos
+}
+
+func (s *ScrollState) wheelConstants() (slowSec, takeSec float32) {
+	slowSec = float32(1.0 / s.spec.Friction)
+	return slowSec, slowSec * wheelTakeRatio
+}
+
+func signF32(v float32) float32 {
+	switch {
+	case v > 0:
+		return 1
+	case v < 0:
+		return -1
+	}
+	return 0
 }
 
 func clampF32(v, lo, hi float32) float32 { return min(max(v, lo), hi) }
