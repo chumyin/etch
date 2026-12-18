@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -33,6 +34,7 @@ func (c *Client) loadStateLocked() {
 	}
 	var st persistedState
 	if err := json.Unmarshal(data, &st); err != nil {
+		log.Printf("updater: ignoring corrupt state file %s: %v", c.statePath(), err)
 		return
 	}
 	c.state = st
@@ -88,7 +90,10 @@ func (c *Client) checkAndRecordState(key string, seq uint64, etag string, raw []
 		c.state.Entries = make(map[string]persistedEntry)
 	}
 	c.state.Entries[key] = entry
-	_ = c.saveStateLocked()
+	if err := c.saveStateLocked(); err != nil {
+		log.Printf("updater: failed to persist update state %s: %v", c.statePath(), err)
+		return fmt.Errorf("updater: persisting update state: %w", err)
+	}
 	return nil
 }
 

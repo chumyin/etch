@@ -42,7 +42,7 @@ func availabilityFor(goos, exePath, explicitTarget string) Availability {
 			}
 			return Available
 		}
-		if !probeWritableDir(filepath.Dir(explicitTarget)) || !probeWritableDir(explicitTarget) {
+		if !probeWritableDir(explicitTarget) {
 			return UnavailableReadOnly
 		}
 		return Available
@@ -72,7 +72,7 @@ func availabilityFor(goos, exePath, explicitTarget string) Availability {
 	if !hasInstallMarker(dir) {
 		return UnavailableNotInstalled
 	}
-	if !probeWritableDir(filepath.Dir(dir)) || !probeWritableDir(dir) {
+	if !probeWritableDir(dir) {
 		return UnavailableReadOnly
 	}
 	return Available
@@ -148,9 +148,13 @@ func (c *Client) installUpdate(ctx context.Context, open mirrorOpener, m update.
 	if len(ring) == 0 {
 		return errors.New("no trusted update keys")
 	}
-	work, err := os.MkdirTemp(filepath.Dir(target), workPattern(target))
+	workParent := workDirParent(runtime.GOOS, target)
+	work, err := os.MkdirTemp(workParent, workPattern(target))
 	if err != nil {
-		return fmt.Errorf("cannot write next to the app: %w", err)
+		if runtime.GOOS == "darwin" {
+			return fmt.Errorf("cannot write next to the app: %w", err)
+		}
+		return fmt.Errorf("cannot write to the app directory: %w", err)
 	}
 	_ = os.WriteFile(filepath.Join(work, ".active"), []byte(strconv.Itoa(c.pid())+"\n"), 0o600)
 	staged := false
@@ -198,6 +202,13 @@ func (c *Client) installUpdate(ctx context.Context, open mirrorOpener, m update.
 		return err
 	}
 	return swap(unpacked, target)
+}
+
+func workDirParent(goos, target string) string {
+	if goos == "darwin" {
+		return filepath.Dir(target)
+	}
+	return target
 }
 
 func workPattern(target string) string {
@@ -320,6 +331,7 @@ func (c *Client) ApplyPendingOnRelaunch(args []string) bool {
 	}
 	if err := os.WriteFile(filepath.Join(p.work, "relaunch"), []byte(setArgs(openArgs(p.target, args))), 0o644); err != nil {
 		recordInstallError(p.errFile, fmt.Sprintf("could not prepare update relaunch: %v", err))
+		_ = os.RemoveAll(p.work)
 		return false
 	}
 	if err := c.spawnSwapper(p); err != nil {
@@ -452,10 +464,11 @@ func swapFiles(dir, target string) error {
 	}
 
 	running := runningEntry(target)
+	workPref := workPattern(target)
 	var left []string
 	for _, name := range installedEntries(target) {
 		dst := filepath.Join(target, name)
-		if ours[name] || name == running {
+		if ours[name] || name == running || strings.HasPrefix(name, workPref) {
 			continue
 		}
 		if _, err := os.Lstat(dst); err != nil {
@@ -547,7 +560,7 @@ func (c *Client) CleanLeftovers() {
 		}
 	}
 	if targetErr == nil {
-		if stages, err := filepath.Glob(filepath.Join(filepath.Dir(target), workPattern(target)+"*")); err == nil {
+		if stages, err := filepath.Glob(filepath.Join(workDirParent(runtime.GOOS, target), workPattern(target)+"*")); err == nil {
 			for _, p := range stages {
 				if workHasLivePID(p) {
 					continue

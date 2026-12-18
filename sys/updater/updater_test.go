@@ -1479,3 +1479,116 @@ func TestCheckRedirectPolicy(t *testing.T) {
 		t.Errorf("unexpected isLoopback results")
 	}
 }
+
+func TestAvailabilityForNonDarwinWritableTargetUnderReadOnlyParent(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires POSIX non-root directory permissions")
+	}
+	parent := t.TempDir()
+	target := filepath.Join(parent, "app")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(target, "myapp")
+	if err := os.WriteFile(exe, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := update.WriteFileList(target, []string{"myapp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+
+	for _, goos := range []string{"linux", "windows"} {
+		if got := availabilityFor(goos, exe, ""); got != Available {
+			t.Errorf("availabilityFor(%s) with read-only parent = %v, want Available", goos, got)
+		}
+		if got := availabilityFor(goos, exe, target); got != Available {
+			t.Errorf("availabilityFor(%s, explicitTarget) with read-only parent = %v, want Available", goos, got)
+		}
+		if got := workDirParent(goos, target); got != target {
+			t.Errorf("workDirParent(%s) = %q, want %q", goos, got, target)
+		}
+	}
+	if got := workDirParent("darwin", target); got != parent {
+		t.Errorf("workDirParent(darwin) = %q, want %q", got, parent)
+	}
+}
+
+func TestCleanLeftoversRemovesStaleStageDir(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	cacheDir := t.TempDir()
+	target := t.TempDir()
+	stale := filepath.Join(workDirParent(runtime.GOOS, target), workPattern(target)+"stale")
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(stale, past, past); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Options{
+		Feed:          "https://example.com/update.json",
+		PublicKeys:    base64.StdEncoding.EncodeToString(pub),
+		CacheDir:      cacheDir,
+		InstallTarget: target,
+	})
+	c.CleanLeftovers()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale stage dir %s was not removed (err=%v)", stale, err)
+	}
+}
+
+func TestApplyPendingOnRelaunchRemovesWorkOnError(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin pending bundle path")
+	}
+	work := t.TempDir()
+	// Make relaunch a directory so os.WriteFile fails.
+	if err := os.Mkdir(filepath.Join(work, "relaunch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	errFile := filepath.Join(t.TempDir(), "last-err.txt")
+	c := New(Options{CacheDir: t.TempDir()})
+	c.pending = &stagedUpdate{
+		work:    work,
+		target:  filepath.Join(t.TempDir(), "App.app"),
+		errFile: errFile,
+	}
+	if c.ApplyPendingOnRelaunch(nil) {
+		t.Fatal("expected ApplyPendingOnRelaunch to return false on write error")
+	}
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Fatalf("expected p.work %s to be removed on error, stat err = %v", work, err)
+	}
+	if b, err := os.ReadFile(errFile); err != nil || !strings.Contains(string(b), "relaunch") {
+		t.Fatalf("expected recorded install error, got %q, %v", b, err)
+	}
+}
+
+func TestStateCorruptAndPersistError(t *testing.T) {
+	cacheDir := t.TempDir()
+	stateFile := filepath.Join(cacheDir, "updates", "state.json")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New(Options{CacheDir: cacheDir})
+	if _, ok := c.getStateEntry("k"); ok {
+		t.Fatal("expected empty state after corrupt state.json")
+	}
+
+	// Point CacheDir at a regular file so MkdirAll fails deterministically.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c2 := New(Options{CacheDir: blocker})
+	if err := c2.checkAndRecordState("k", 5, "", nil, false); err == nil {
+		t.Fatal("expected checkAndRecordState to return error when saveStateLocked fails")
+	}
+}
