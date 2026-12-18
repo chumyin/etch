@@ -1023,3 +1023,35 @@ func TestSurfaceErrFrameSkippedAndRenderErrorAccounting(t *testing.T) {
 		t.Fatalf("error frame misaccounted: frames=%d comp=%d ovl=%d", surf.FramesRendered, compositorCalls, overlayCalls)
 	}
 }
+
+func TestSurfaceFirstScrollEventOutOfIdleRequestsFramePaced(t *testing.T) {
+	mr := &mockLiveRenderer{mockRenderer: mockRenderer{bufferAge: 1}}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	surf.AttachConn(&content.Conn{Surface: ms, Post: func(fn func()) { fn() }})
+	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
+
+	// Render initial frame at t=16ms, then sit idle well past the cold-idle gap.
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
+	}
+	reqBefore := len(ms.requests)
+	mr.mu.Lock()
+	mr.motionHints = nil
+	mr.mu.Unlock()
+
+	coldNow := 10 * time.Second
+	surf.noteScrollFrame(coldNow, input.ScrollPhaseBegan)
+	if len(ms.requests) != reqBefore+1 {
+		t.Fatalf("expected 1 frame request on first scroll event, got %d", len(ms.requests)-reqBefore)
+	}
+	if got := ms.requests[reqBefore]; got != input.FramePaced {
+		t.Fatalf("first scroll event out of idle urgency = %v, want FramePaced", got)
+	}
+	mr.mu.Lock()
+	hints := append([]bool(nil), mr.motionHints...)
+	mr.mu.Unlock()
+	if len(hints) == 0 || !hints[0] {
+		t.Fatalf("expected SetMotionActive(true) before Request on first scroll event, got %v", hints)
+	}
+}

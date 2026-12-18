@@ -621,3 +621,121 @@ func TestExprDivAndRadiusBorderWidthBinds(t *testing.T) {
 		t.Fatalf("TargetClipRadius = %+v flags=%#x, want 15 non-axis", got, ws.Clips[clipIdx].Flags)
 	}
 }
+
+func TestCurveTableAppendOnlyReusesPrefixAndSyncsTail(t *testing.T) {
+	store := &SceneStore{}
+	work := &scene.GPUScene{}
+	meta := &SceneMeta{}
+	dirty := &DirtyGrid{}
+	dirty.Resize(800, 600)
+	enc := NewEncoder()
+
+	s0 := scene.CurveShapeGPU{}
+	s1 := scene.CurveShapeGPU{BBox: [4]float32{0, 0, 10, 10}, SegStart: 0, Counts: 1 << 16}
+	s2 := scene.CurveShapeGPU{BBox: [4]float32{0, 0, 20, 20}, SegStart: 1, Counts: 1 << 16}
+	s3 := scene.CurveShapeGPU{BBox: [4]float32{0, 0, 30, 30}, SegStart: 2, Counts: 1 << 16}
+	seg1 := scene.CurveSegGPU{P0: [2]float32{0, 0}, P1: [2]float32{5, 5}, P2: [2]float32{10, 0}}
+	seg2 := scene.CurveSegGPU{P0: [2]float32{0, 0}, P1: [2]float32{10, 10}, P2: [2]float32{20, 0}}
+	seg3 := scene.CurveSegGPU{P0: [2]float32{0, 0}, P1: [2]float32{15, 15}, P2: [2]float32{30, 0}}
+	b1 := scene.CurveBandGPU{Start: 0, Count: 1}
+	b2 := scene.CurveBandGPU{Start: 1, Count: 1}
+	b3 := scene.CurveBandGPU{Start: 2, Count: 1}
+
+	// 1. Initial commit establishes curve table with sentinel + s1.
+	t1 := store.BeginTxn(nil)
+	t1.Gen, t1.LayoutWidth, t1.LayoutHeight, t1.Scale = 1, 800, 600, 1
+	t1.FullReplace, t1.HasExplicitDamage = true, true
+	t1.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+	t1.HasCurveTable, t1.CurveTableEpoch = true, 1
+	t1.CurveShapes = []scene.CurveShapeGPU{s0, s1}
+	t1.CurveSegs = []scene.CurveSegGPU{seg1}
+	t1.CurveBands = []scene.CurveBandGPU{b1}
+	t1.CurveIndices = []uint32{0}
+	enc.BeginScene(t1, true)
+	enc.FillRect(geom.RectF{X: 0, Y: 0, W: 10, H: 10}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, scene.BucketUnified)
+	enc.CommitSegment(1, 0, 0, false, false, nil)
+	enc.FillRect(geom.RectF{X: 20, Y: 0, W: 10, H: 10}, [4]float32{}, [4]float32{0, 1, 0, 1}, 0, scene.KindRect, scene.BucketUnified)
+	enc.CommitSegment(2, 0, 0, false, false, nil)
+	enc.EndScene()
+	res1 := store.ApplyTxn(t1, work, meta, nil, nil, dirty, false)
+	if !res1.FullMaterialize {
+		t.Fatalf("expected initial FullMaterialize=true")
+	}
+	cv1 := work.CurveVersion
+
+	// 2. Append-only curve growth with unchanged order -> in-place fast path, no full materialize.
+	t2 := store.BeginTxn(nil)
+	t2.Gen, t2.LayoutWidth, t2.LayoutHeight, t2.Scale = 2, 800, 600, 1
+	t2.HasExplicitDamage = true
+	t2.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+	t2.HasCurveTable, t2.CurveTableEpoch = true, 2
+	t2.CurveShapes = []scene.CurveShapeGPU{s0, s1, s2}
+	t2.CurveSegs = []scene.CurveSegGPU{seg1, seg2}
+	t2.CurveBands = []scene.CurveBandGPU{b1, b2}
+	t2.CurveIndices = []uint32{0, 1}
+	res2 := store.ApplyTxn(t2, work, meta, nil, nil, dirty, false)
+	if res2.FullMaterialize || !res2.AnyChange {
+		t.Fatalf("append-only curve growth: got FullMaterialize=%v AnyChange=%v, want false, true", res2.FullMaterialize, res2.AnyChange)
+	}
+	if len(work.CurveShapes) != 3 || work.CurveShapes[2] != s2 || len(work.CurveSegs) != 2 || len(work.CurveBands) != 2 || len(work.CurveIndices) != 2 {
+		t.Fatalf("append-only curve tail not synced to work scene: shapes=%d segs=%d bands=%d idx=%d", len(work.CurveShapes), len(work.CurveSegs), len(work.CurveBands), len(work.CurveIndices))
+	}
+	if work.CurveVersion <= cv1 {
+		t.Fatalf("expected CurveVersion bump on append-only growth: got %d, prev %d", work.CurveVersion, cv1)
+	}
+	cv2 := work.CurveVersion
+
+	// 3. Append-only curve growth + appended segment -> prefix reused (FullMaterialize=false).
+	t3 := store.BeginTxn(nil)
+	t3.Gen, t3.LayoutWidth, t3.LayoutHeight, t3.Scale = 3, 800, 600, 1
+	t3.HasExplicitDamage = true
+	t3.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}, {ID: 3, BaseClip: scene.ClipNone}}
+	t3.HasCurveTable, t3.CurveTableEpoch = true, 3
+	t3.CurveShapes = []scene.CurveShapeGPU{s0, s1, s2, s3}
+	t3.CurveSegs = []scene.CurveSegGPU{seg1, seg2, seg3}
+	t3.CurveBands = []scene.CurveBandGPU{b1, b2, b3}
+	t3.CurveIndices = []uint32{0, 1, 2}
+	enc.BeginScene(t3, false)
+	enc.FillRect(geom.RectF{X: 40, Y: 0, W: 10, H: 10}, [4]float32{}, [4]float32{0, 0, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+	enc.CommitSegment(3, 0, 0, false, false, nil)
+	enc.EndScene()
+	res3 := store.ApplyTxn(t3, work, meta, nil, nil, dirty, false)
+	if res3.FullMaterialize {
+		t.Fatalf("expected prefix reuse on append-only curve growth + appended segment, got FullMaterialize=true")
+	}
+	if len(work.CurveShapes) != 4 || work.CurveShapes[3] != s3 || work.CurveVersion <= cv2 {
+		t.Fatalf("unexpected work curve state after prefix-reused append: shapes=%d ver=%d (prev %d)", len(work.CurveShapes), work.CurveVersion, cv2)
+	}
+
+	// 4. Mutating an existing prefix entry must force FullMaterialize=true.
+	mutS1 := s1
+	mutS1.BBox[2] = 99
+	t4 := store.BeginTxn(nil)
+	t4.Gen, t4.LayoutWidth, t4.LayoutHeight, t4.Scale = 4, 800, 600, 1
+	t4.HasExplicitDamage = true
+	t4.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}, {ID: 3, BaseClip: scene.ClipNone}}
+	t4.HasCurveTable, t4.CurveTableEpoch = true, 4
+	t4.CurveShapes = []scene.CurveShapeGPU{s0, mutS1, s2, s3}
+	t4.CurveSegs = []scene.CurveSegGPU{seg1, seg2, seg3}
+	t4.CurveBands = []scene.CurveBandGPU{b1, b2, b3}
+	t4.CurveIndices = []uint32{0, 1, 2}
+	res4 := store.ApplyTxn(t4, work, meta, nil, nil, dirty, false)
+	if !res4.FullMaterialize {
+		t.Fatalf("expected FullMaterialize=true when existing curve prefix entry mutates")
+	}
+
+	// 5. Shrinking/compacting curve table must force FullMaterialize=true.
+	t5 := store.BeginTxn(nil)
+	t5.Gen, t5.LayoutWidth, t5.LayoutHeight, t5.Scale = 5, 800, 600, 1
+	t5.HasExplicitDamage = true
+	t5.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}, {ID: 3, BaseClip: scene.ClipNone}}
+	t5.HasCurveTable, t5.CurveTableEpoch = true, 5
+	t5.CurveShapes = []scene.CurveShapeGPU{s0, mutS1}
+	t5.CurveSegs = []scene.CurveSegGPU{seg1}
+	t5.CurveBands = []scene.CurveBandGPU{b1}
+	t5.CurveIndices = []uint32{0}
+	res5 := store.ApplyTxn(t5, work, meta, nil, nil, dirty, false)
+	if !res5.FullMaterialize {
+		t.Fatalf("expected FullMaterialize=true when curve table shrinks/compacts")
+	}
+}

@@ -844,10 +844,15 @@ func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
 	if now > s.lastPacerNow {
 		s.lastPacerNow = now
 	}
-	scrollActive, u := s.pacer.ScrollGestureActive(now), s.pacer.Request(now)
+	scrollActive := s.pacer.ScrollGestureActive(now)
 	s.pacerMu.Unlock()
 	s.dirtyRender = true
+	// Engage motion hint before calling Request(now) so the first scroll event out of idle
+	// returns FramePaced and starts CADisplayLink immediately instead of FrameImmediate.
 	s.syncMotionHint(s.motionActive.Load() || scrollActive)
+	s.pacerMu.Lock()
+	u := s.pacer.Request(now)
+	s.pacerMu.Unlock()
 	s.requestFrame(u, true)
 }
 func (s *Surface) pacerNowLocked() time.Duration {

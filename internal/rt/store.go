@@ -452,21 +452,43 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		len(txn.Transforms) > 0 && len(txn.Transforms) == len(st.sharedXFs) && len(txn.Transforms) <= len(work.Transforms) && len(meta.TransformNodes) == len(work.Transforms) &&
 		len(txn.Clips) == len(st.sharedClips) && len(txn.Clips) <= len(work.Clips)
 	curveSame := true
+	curveAppendOnly := false
 	if txn.HasCurveTable {
-		if txn.CurveTableEpoch != 0 && st.curveTableEpoch != 0 {
-			curveSame = st.hasCurveTable && txn.CurveTableEpoch == st.curveTableEpoch
+		if txn.CurveTableEpoch != 0 && st.curveTableEpoch != 0 && txn.CurveTableEpoch == st.curveTableEpoch {
+			curveSame = st.hasCurveTable
+		} else if st.hasCurveTable &&
+			len(txn.CurveShapes) >= len(st.curveShapes) &&
+			len(txn.CurveBands) >= len(st.curveBands) &&
+			len(txn.CurveIndices) >= len(st.curveIndices) &&
+			len(txn.CurveSegs) >= len(st.curveSegs) &&
+			slices.Equal(st.curveShapes, txn.CurveShapes[:len(st.curveShapes)]) &&
+			slices.Equal(st.curveBands, txn.CurveBands[:len(st.curveBands)]) &&
+			slices.Equal(st.curveIndices, txn.CurveIndices[:len(st.curveIndices)]) &&
+			slices.Equal(st.curveSegs, txn.CurveSegs[:len(st.curveSegs)]) {
+			if len(txn.CurveShapes) == len(st.curveShapes) &&
+				len(txn.CurveBands) == len(st.curveBands) &&
+				len(txn.CurveIndices) == len(st.curveIndices) &&
+				len(txn.CurveSegs) == len(st.curveSegs) {
+				curveSame = true
+			} else {
+				curveSame = false
+				curveAppendOnly = true
+			}
 		} else {
-			curveSame = st.hasCurveTable &&
-				slices.Equal(st.curveShapes, txn.CurveShapes) &&
-				slices.Equal(st.curveBands, txn.CurveBands) &&
-				slices.Equal(st.curveIndices, txn.CurveIndices) &&
-				slices.Equal(st.curveSegs, txn.CurveSegs)
+			curveSame = false
 		}
 	}
-	needMaterialize := !orderSame || (!sharedSame && !sharedInPlace) || !curveSame
+	curveCompat := curveSame || curveAppendOnly
+	needMaterialize := !orderSame || (!sharedSame && !sharedInPlace) || !curveCompat
 
+	prevCurveShapes, prevCurveBands, prevCurveIndices, prevCurveSegs := len(st.curveShapes), len(st.curveBands), len(st.curveIndices), len(st.curveSegs)
 	if txn.HasCurveTable {
-		if !curveSame {
+		if curveAppendOnly {
+			st.curveShapes = append(st.curveShapes, txn.CurveShapes[prevCurveShapes:]...)
+			st.curveBands = append(st.curveBands, txn.CurveBands[prevCurveBands:]...)
+			st.curveIndices = append(st.curveIndices, txn.CurveIndices[prevCurveIndices:]...)
+			st.curveSegs = append(st.curveSegs, txn.CurveSegs[prevCurveSegs:]...)
+		} else if !curveSame {
 			st.curveShapes = append(st.curveShapes[:0], txn.CurveShapes...)
 			st.curveBands = append(st.curveBands[:0], txn.CurveBands...)
 			st.curveIndices = append(st.curveIndices[:0], txn.CurveIndices...)
@@ -659,7 +681,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 
 	if needMaterialize {
 		prefixLen := 0
-		if !txn.FullReplace && !forceMetricCompact && work.StoreVersion != 0 && (sharedSame || sharedInPlace) && curveSame && len(st.order) > 0 {
+		if !txn.FullReplace && !forceMetricCompact && work.StoreVersion != 0 && (sharedSame || sharedInPlace) && curveCompat && len(st.order) > 0 {
 			switch {
 			case len(txn.Order) > 0:
 				limit := min(len(st.order), len(txn.Order))
@@ -724,6 +746,9 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 			st.flushSharedMovedDamage(work, st.order[:prefixLen], true)
 		}
 		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, txn.Gen, work, meta, hitIdx, access, explicitLocalDmg, txn.HasAccessFocus, accumulate)
+		if prefixLen > 0 && curveAppendOnly {
+			st.appendCurveTableToWork(work, prevCurveShapes, prevCurveBands, prevCurveIndices, prevCurveSegs)
+		}
 		if sharedInPlace && prefixLen > 0 {
 			syncAxisRectClipFlag(work)
 		}
@@ -787,7 +812,11 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 
 	st.version++
 	work.StoreVersion = st.version
-	work.CurveVersion = st.curveVersion
+	if curveAppendOnly {
+		st.appendCurveTableToWork(work, prevCurveShapes, prevCurveBands, prevCurveIndices, prevCurveSegs)
+	} else {
+		work.CurveVersion = st.curveVersion
+	}
 	work.MetricVersion = st.metricVersion
 	work.BrushVersion = st.brushVersion
 
@@ -798,13 +827,32 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	if accessChanged && access != nil {
 		st.rebuildAccess(meta, access)
 	}
-	res.AnyChange = len(txn.staged) > 0 || txn.FullDamage || osLayersChanged || sharedInPlace
+	res.AnyChange = len(txn.staged) > 0 || txn.FullDamage || osLayersChanged || sharedInPlace || curveAppendOnly
 	st.recordStagedLocalDamage(txn)
 	res.StructuralBindsDiff = bindsChanged
 	res.HitsChanged = hitsChanged
 	res.DropTargetsChanged = dropsChanged
 	res.AccessChanged = accessChanged
 	return res
+}
+
+func (st *SceneStore) appendCurveTableToWork(work *scene.GPUScene, prevShapes, prevBands, prevIndices, prevSegs int) {
+	if st.hasCurveTable && len(st.curveShapes) > 1 {
+		if len(work.CurveShapes) == prevShapes && len(work.CurveBands) == prevBands &&
+			len(work.CurveIndices) == prevIndices && len(work.CurveSegs) == prevSegs {
+			work.CurveShapes = append(work.CurveShapes, st.curveShapes[prevShapes:]...)
+			work.CurveBands = append(work.CurveBands, st.curveBands[prevBands:]...)
+			work.CurveIndices = append(work.CurveIndices, st.curveIndices[prevIndices:]...)
+			work.CurveSegs = append(work.CurveSegs, st.curveSegs[prevSegs:]...)
+		} else {
+			work.CurveShapes = append(work.CurveShapes[:0], st.curveShapes...)
+			work.CurveBands = append(work.CurveBands[:0], st.curveBands...)
+			work.CurveIndices = append(work.CurveIndices[:0], st.curveIndices...)
+			work.CurveSegs = append(work.CurveSegs[:0], st.curveSegs...)
+		}
+	}
+	st.curveVersion++
+	work.CurveVersion = st.curveVersion
 }
 
 func (st *SceneStore) clearTxnSegFlags(txn *SceneTxn, clearOrderFlags bool) {
