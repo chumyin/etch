@@ -39,9 +39,11 @@ type (
 		pdProps                                                              vkPhysicalDeviceProperties
 		memProps                                                             vkPhysicalDeviceMemoryProperties
 		qFamily                                                              uint32
+		queueFamilies                                                        []vkQueueFamilyProperties
 		dev                                                                  vkDevice
 		dp                                                                   deviceProcs
 		queue                                                                vkQueue
+		createdQueues                                                        map[uint32]vkQueue
 		queueMu, psoMu, customPSOMu                                          sync.Mutex
 		hasWaylandWSI, hasXlibWSI, hasMetalWSI, hasSwapchain                 bool
 		hasIncrementalPresent, hasSurfaceMaint1, hasSwapchainMaint1          bool
@@ -246,6 +248,100 @@ func vkDebugMessengerCallback(sev, _ vkFlags, cbData *vkDebugUtilsMessengerCallb
 	return vkFalse
 }
 
+func selectQueueFamilies(qfs []vkQueueFamilyProperties, canPresent func(idx uint32) bool) (gfx, present uint32, found, hasPresent bool) {
+	firstGfx, firstPresent := -1, -1
+	for i, qf := range qfs {
+		if qf.QueueCount == 0 {
+			continue
+		}
+		isGfx := qf.QueueFlags&vkQueueGraphicsBit != 0
+		if isGfx && firstGfx < 0 {
+			firstGfx = i
+		}
+		if canPresent != nil && canPresent(uint32(i)) {
+			if isGfx {
+				return uint32(i), uint32(i), true, true
+			}
+			if firstPresent < 0 {
+				firstPresent = i
+			}
+		}
+	}
+	if firstGfx < 0 {
+		return 0, 0, false, false
+	}
+	if firstPresent >= 0 {
+		return uint32(firstGfx), uint32(firstPresent), true, true
+	}
+	return uint32(firstGfx), uint32(firstGfx), true, canPresent == nil
+}
+
+func selectPresentQueueFamily(qfs []vkQueueFamilyProperties, gfxFamily uint32, canPresent, hasQueue func(idx uint32) bool) (uint32, bool) {
+	if canPresent == nil {
+		return gfxFamily, false
+	}
+	if canPresent(gfxFamily) && (hasQueue == nil || hasQueue(gfxFamily)) {
+		return gfxFamily, true
+	}
+	if len(qfs) == 0 {
+		return 0, false
+	}
+	fallback := -1
+	for i, qf := range qfs {
+		idx := uint32(i)
+		if qf.QueueCount == 0 || idx == gfxFamily || (hasQueue != nil && !hasQueue(idx)) {
+			continue
+		}
+		if !canPresent(idx) {
+			continue
+		}
+		if qf.QueueFlags&vkQueueGraphicsBit != 0 {
+			return idx, true
+		}
+		if fallback < 0 {
+			fallback = i
+		}
+	}
+	if fallback >= 0 {
+		return uint32(fallback), true
+	}
+	return 0, false
+}
+
+func buildDeviceQueueCreateInfos(gfxFamily uint32, qfs []vkQueueFamilyProperties, prio *float32) ([]vkDeviceQueueCreateInfo, []uint32) {
+	qcis := make([]vkDeviceQueueCreateInfo, 0, max(len(qfs), 1))
+	indices := make([]uint32, 0, max(len(qfs), 1))
+	seen := make(map[uint32]bool, len(qfs)+1)
+	add := func(idx uint32) {
+		if seen[idx] {
+			return
+		}
+		seen[idx] = true
+		indices = append(indices, idx)
+		qcis = append(qcis, vkDeviceQueueCreateInfo{vkStructureTypeDeviceQueueCreateInfo, 0, u64(0, idx), 1, uint64(uintptr(unsafe.Pointer(prio)))})
+	}
+	add(gfxFamily)
+	for i, qf := range qfs {
+		if qf.QueueCount == 0 {
+			continue
+		}
+		if qf.QueueFlags&(vkQueueGraphicsBit|vkQueueComputeBit|vkQueueTransferBit) != 0 || qf.QueueFlags == 0 {
+			add(uint32(i))
+		}
+	}
+	return qcis, indices
+}
+
+func (d *Device) hasCreatedQueue(idx uint32) bool {
+	if d == nil {
+		return false
+	}
+	if len(d.createdQueues) == 0 {
+		return idx == d.qFamily && d.queue != 0
+	}
+	return d.createdQueues[idx] != 0
+}
+
 func (d *Device) pickPhysicalDevice() error {
 	pds, res := vkEnum[vkPhysicalDevice](d.ip.enumeratePhysicalDevices, 3, d.inst, 0)
 	if res < 0 || len(pds) == 0 {
@@ -256,13 +352,12 @@ func (d *Device) pickPhysicalDevice() error {
 		var props vkPhysicalDeviceProperties
 		vkCall2(d.ip.getPhysicalDeviceProperties, pd, uintptr(unsafe.Pointer(&props)))
 		qfs, _ := vkEnum[vkQueueFamilyProperties](d.ip.getPhysicalDeviceQueueFamilies, 3, pd, 0)
-		for i, qf := range qfs {
-			if qf.QueueFlags&vkQueueGraphicsBit != 0 && qf.QueueCount > 0 {
-				if score := [5]int{10, 80, 100, 40, 10}[min(int(props.DeviceType), 4)]; score > bestScore {
-					bestScore, d.pd, d.pdProps, d.qFamily = score, pd, props, uint32(i)
-				}
-				break
-			}
+		gfxIdx, _, ok, _ := selectQueueFamilies(qfs, nil)
+		if !ok {
+			continue
+		}
+		if score := [5]int{10, 80, 100, 40, 10}[min(int(props.DeviceType), 4)]; score > bestScore {
+			bestScore, d.pd, d.pdProps, d.qFamily, d.queueFamilies = score, pd, props, gfxIdx, qfs
 		}
 	}
 	if d.pd == 0 || d.pdProps.APIVersion < vkAPIVersion1_3 {
@@ -317,7 +412,7 @@ func (d *Device) createLogicalDevice() error {
 		d.hasSwapchainMaint1 = addExt("VK_EXT_swapchain_maintenance1\x00")
 	}
 	prio := float32(1.0)
-	qci := vkDeviceQueueCreateInfo{vkStructureTypeDeviceQueueCreateInfo, 0, u64(0, d.qFamily), 1, uint64(uintptr(unsafe.Pointer(&prio)))}
+	qcis, qIndices := buildDeviceQueueCreateInfos(d.qFamily, d.queueFamilies, &prio)
 	sm1Feat := vkPhysicalDeviceSwapchainMaintenance1FeaturesEXT{SType: vkStructureTypePhysicalDeviceSwapchainMaintenance1FeaturesEXT, SwapchainMaintenance1: boolU32(d.hasSwapchainMaint1)}
 	lrFeat := vkPhysicalDeviceDynamicRenderingLocalReadFeatures{SType: vkStructureTypePhysicalDeviceDynamicRenderingLocalReadFeatures, DynamicRenderingLocalRead: boolU32(d.hasLocalRead)}
 	vk13 := vkPhysicalDeviceVulkan13Features{SType: vkStructureTypePhysicalDeviceVulkan13Features}
@@ -336,12 +431,15 @@ func (d *Device) createLogicalDevice() error {
 	vk12.B[9], vk12.B[14], vk12.B[21], vk12.B[27], vk12.B[29], vk12.B[37] = bl, bl, bl, bl, bl, boolU32(d.hasTimeline)
 	var coreFeats vkPhysicalDeviceFeatures
 	coreFeats.B[21], coreFeats.B[26] = boolU32(d.hasStorageExtFmts), boolU32(d.hasDynSampledIdx)
-	dci := vkDeviceCreateInfo{vkStructureTypeDeviceCreateInfo, uint64(uintptr(unsafe.Pointer(&vk12))), u64(0, 1), uint64(uintptr(unsafe.Pointer(&qci))), 0, 0, uint64(len(extPtrs)), 0, uint64(uintptr(unsafe.Pointer(&coreFeats)))}
+	dci := vkDeviceCreateInfo{vkStructureTypeDeviceCreateInfo, uint64(uintptr(unsafe.Pointer(&vk12))), u64(0, uint32(len(qcis))), uint64(uintptr(unsafe.Pointer(&qcis[0]))), 0, 0, uint64(len(extPtrs)), 0, uint64(uintptr(unsafe.Pointer(&coreFeats)))}
 	if len(extPtrs) > 0 {
 		dci[7] = uint64(uintptr(unsafe.Pointer(&extPtrs[0])))
 	}
 	var dev vkDevice
-	if res := vkCall4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev))); res != vkSuccess || dev == 0 {
+	res := vkCall4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
+	runtime.KeepAlive(qcis)
+	runtime.KeepAlive(&prio)
+	if res != vkSuccess || dev == 0 {
 		return vkErr("vkCreateDevice", res)
 	}
 	d.dev, d.dp = dev, resolveDeviceProcs(dev, d.inst)
@@ -351,7 +449,15 @@ func (d *Device) createLogicalDevice() error {
 	if d.dp.cmdSetRenderingAttachmentLocations == 0 {
 		d.hasLocalRead = false
 	}
-	vkCall4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
+	d.createdQueues = make(map[uint32]vkQueue, len(qIndices))
+	for _, idx := range qIndices {
+		var q vkQueue
+		vkCall4(d.dp.getDeviceQueue, dev, uintptr(idx), 0, uintptr(unsafe.Pointer(&q)))
+		if q != 0 {
+			d.createdQueues[idx] = q
+		}
+	}
+	d.queue = d.createdQueues[d.qFamily]
 	return nil
 }
 

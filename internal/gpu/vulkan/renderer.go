@@ -79,7 +79,7 @@ type (
 		dev                                                                                                   *Device
 		host                                                                                                  driver.RenderHost
 		isOffscreen, needFullFrame, offscreenRendered, offscreenExported                                      bool
-		firstSent, motionActive, swapDirty, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
+		firstSent, motionActive, swapDirty, surfaceLost, mainOpened, mainOpen, scratchCleared, hasCustomItems, exportDirty bool
 		mainUseDepth, mainPreserveDepth                                                                       bool
 		colorFmt, lastReportedAge                                                                             uint32
 		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                                           int
@@ -359,12 +359,17 @@ func (r *Renderer) initSlotDescriptors(slotIdx int) error {
 	return nil
 }
 
-func (r *Renderer) waitTimeline(sem vkSemaphore, val uint64) {
-	if val != 0 && sem != 0 && r.dev != nil && r.dev.dev != 0 {
+func (r *Renderer) waitTimeline(sem vkSemaphore, val uint64) error {
+	if val != 0 && sem != 0 && r.dev != nil && r.dev.dev != 0 && r.dev.dp.waitSemaphores != 0 {
+		if r.dev.lost.Load() {
+			return r.dev.vkErr("vkWaitSemaphores", vkErrorDeviceLost)
+		}
 		r.sc.wiSem, r.sc.wiVal = sem, val
 		r.sc.wi = vkSemaphoreWaitInfo{vkStructureTypeSemaphoreWaitInfo, 0, u64(0, 1), uint64(uintptr(unsafe.Pointer(&r.sc.wiSem))), uint64(uintptr(unsafe.Pointer(&r.sc.wiVal)))}
-		_ = vkCall3(r.dev.dp.waitSemaphores, r.dev.dev, uintptr(unsafe.Pointer(&r.sc.wi)), ^uintptr(0))
+		res := vkCall3(r.dev.dp.waitSemaphores, r.dev.dev, uintptr(unsafe.Pointer(&r.sc.wi)), ^uintptr(0))
+		return r.dev.vkErr("vkWaitSemaphores", res)
 	}
+	return nil
 }
 
 func (r *Renderer) completedTimeline(sem vkSemaphore) uint64 {
@@ -378,7 +383,7 @@ func (r *Renderer) completedTimeline(sem vkSemaphore) uint64 {
 
 func (r *Renderer) waitAllInFlight() {
 	if r != nil && r.dev != nil && r.dev.dev != 0 {
-		r.waitTimeline(r.timelineSem, r.timelineVal.Load())
+		_ = r.waitTimeline(r.timelineSem, r.timelineVal.Load())
 		for i := range maxInFlight {
 			r.slots[i].submitVal = 0
 		}
@@ -460,17 +465,60 @@ func (r *Renderer) BufferAge() uint32 {
 	return maxAge
 }
 
+func (r *Renderer) recreateSurface() error {
+	if r.isOffscreen || r.host == nil || r.dev == nil {
+		return fmt.Errorf("vulkan: cannot recreate surface without host/device")
+	}
+	r.surfaceLost = true
+	r.swapDirty = true
+	r.swap.destroyAll(r.dev)
+	surf, err := createPlatformSurface(r.dev, r.host.Native())
+	if err != nil {
+		return err
+	}
+	r.swap.surface = surf
+	if err := r.swap.probeSurface(r.dev); err != nil {
+		r.swap.destroyAll(r.dev)
+		return err
+	}
+	r.colorFmt = r.swap.chosenFormat.Format
+	r.surfaceLost = false
+	r.needFullFrame = true
+	return nil
+}
+
 func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	if r.acquirer.invalidate() {
 		r.nextAcqSem = (r.nextAcqSem + 1) % len(r.acqSems)
+	}
+	recreated := false
+	if r.surfaceLost {
+		if err := r.recreateSurface(); err != nil {
+			return err
+		}
+		recreated = true
 	}
 	opaque, paced := true, true
 	if r.host != nil {
 		opaque, paced = !r.host.ShowsMaterial(), r.host.Caps()&driver.CapDisplayLink != 0
 	}
-	if err := r.swap.initOrRebuild(r.dev, w, h, opaque, paced, r.timelineVal.Load()); err != nil {
+	err := r.swap.initOrRebuild(r.dev, w, h, opaque, paced, r.timelineVal.Load())
+	if err != nil && r.swap.surfaceLost && !recreated {
+		r.surfaceLost = true
+		r.swapDirty = true
+		if recErr := r.recreateSurface(); recErr != nil {
+			return recErr
+		}
+		err = r.swap.initOrRebuild(r.dev, w, h, opaque, paced, r.timelineVal.Load())
+	}
+	if err != nil {
+		if r.swap.surfaceLost {
+			r.surfaceLost = true
+			r.swapDirty = true
+		}
 		return err
 	}
+	r.surfaceLost = false
 	r.swapDirty = false
 	if r.swap.swapchain != 0 {
 		r.colorFmt, r.width, r.height = r.swap.format, int(r.swap.width), int(r.swap.height)
@@ -710,13 +758,16 @@ func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (int, int, in
 
 func (r *Renderer) readbackTexture(t *vkTex, w, h int, dst []byte) (int, int, int, bool) {
 	stride, need := w*4, w*4*h
-	if t == nil || t.img == 0 || w <= 0 || h <= 0 || len(dst) < need {
+	if t == nil || t.img == 0 || w <= 0 || h <= 0 || len(dst) < need || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() {
 		return stride, w, h, false
 	}
 	if r.activeSlot != nil {
 		_ = r.Present()
 	}
 	r.waitAllInFlight()
+	if r.dev.lost.Load() {
+		return stride, w, h, false
+	}
 	r.readbackBuf.ensure(r.dev, uint64(need), vkBufferUsageTransferDstBit, 0)
 	if r.readbackBuf.ptr == nil {
 		return stride, w, h, false
@@ -724,21 +775,30 @@ func (r *Renderer) readbackTexture(t *vkTex, w, h int, dst []byte) (int, int, in
 	slot := &r.slots[r.curSlot]
 	vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(slot.cmdPool), 0)
 	r.sc.cbi = vkCommandBufferBeginInfo{vkStructureTypeCommandBufferBeginInfo, 0, vkCommandBufferUsageOneTimeSubmitBit}
-	vkCall2(r.dev.dp.beginCommandBuffer, slot.cmd, uintptr(unsafe.Pointer(&r.sc.cbi)))
+	if r.dev.vkErr("vkBeginCommandBuffer", vkCall2(r.dev.dp.beginCommandBuffer, slot.cmd, uintptr(unsafe.Pointer(&r.sc.cbi)))) != nil {
+		return stride, w, h, false
+	}
 	cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, slot.cmd, t.img, vkImageAspectColorBit, t.layout, vkImageLayoutTransferSrcOptimal, vkPipelineStage2AllCommandsBit, vkAccess2ColorAttachmentWriteBit|vkAccess2ShaderWriteBit|vkAccess2TransferWriteBit, vkPipelineStage2AllTransferBit, vkAccess2TransferReadBit)
 	bic := vkBufferImageCopy{ImageSubresource: vkImageSubresourceLayers{vkImageAspectColorBit, 0, 0, 1}, ImageExtent: vkExtent3D{uint32(w), uint32(h), 1}}
 	vkCall6(r.dev.dp.cmdCopyImageToBuffer, slot.cmd, uintptr(t.img), vkImageLayoutTransferSrcOptimal, uintptr(r.readbackBuf.buf), 1, uintptr(unsafe.Pointer(&bic)))
 	cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, slot.cmd, t.img, vkImageAspectColorBit, vkImageLayoutTransferSrcOptimal, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2AllTransferBit, vkAccess2TransferReadBit, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
 	t.layout = vkImageLayoutShaderReadOnlyOptimal
-	vkCall1(r.dev.dp.endCommandBuffer, slot.cmd)
+	if r.dev.vkErr("vkEndCommandBuffer", vkCall1(r.dev.dp.endCommandBuffer, slot.cmd)) != nil {
+		return stride, w, h, false
+	}
 	val := r.timelineVal.Add(1)
 	r.sc.cbInfo = vkCommandBufferSubmitInfo{vkStructureTypeCommandBufferSubmitInfo, 0, uint64(slot.cmd)}
 	r.sigSemInfos[0] = vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, r.timelineSem, val, vkPipelineStage2AllCommandsBit}
 	r.sc.sub = vkSubmitInfo2{vkStructureTypeSubmitInfo2, 0, 0, 0, 1, uint64(uintptr(unsafe.Pointer(&r.sc.cbInfo))), 1, uint64(uintptr(unsafe.Pointer(&r.sigSemInfos[0])))}
 	r.dev.queueMu.Lock()
-	_ = vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.sc.sub)), 0)
+	res := vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.sc.sub)), 0)
 	r.dev.queueMu.Unlock()
-	r.waitTimeline(r.timelineSem, val)
+	if r.dev.vkErr("vkQueueSubmit2", res) != nil {
+		return stride, w, h, false
+	}
+	if r.waitTimeline(r.timelineSem, val) != nil {
+		return stride, w, h, false
+	}
 	copy(dst[:need], unsafe.Slice((*byte)(r.readbackBuf.ptr), need))
 	if t.fmt == vkFormatB8G8R8A8Unorm {
 		for i := 0; i+3 < need; i += 4 {

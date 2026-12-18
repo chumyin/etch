@@ -4,6 +4,7 @@ package vulkan
 
 import (
 	"math"
+	"runtime"
 	"time"
 	"unsafe"
 
@@ -38,7 +39,7 @@ func (r *Renderer) acquireRenderTarget(seq uint64) (*vkTex, uint32, error) {
 		age := uint32(bool2Int(r.offscreenRendered && !r.needFullFrame))
 		return &r.offscreenTex, age, nil
 	}
-	if r.swapDirty || r.swap.swapchain == 0 || r.swap.width != uint32(r.width) || r.swap.height != uint32(r.height) {
+	if r.surfaceLost || r.swapDirty || r.swap.swapchain == 0 || r.swap.width != uint32(r.width) || r.swap.height != uint32(r.height) {
 		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
 			return nil, 0, err
 		}
@@ -57,15 +58,25 @@ func (r *Renderer) acquireRenderTarget(seq uint64) (*vkTex, uint32, error) {
 	if acqRes == vkSuccess || acqRes == vkSuboptimalKHR {
 		r.curAcquireSem = acqSem
 	}
-	if acqRes == vkErrorOutOfDateKHR || acqRes == vkErrorSurfaceLostKHR {
+	if acqRes == vkErrorSurfaceLostKHR {
+		r.surfaceLost = true
+		r.swapDirty = true
+		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
+			return nil, 0, err
+		}
+		return nil, 0, gpu.ErrFrameSkipped
+	}
+	if acqRes == vkErrorOutOfDateKHR {
 		_ = r.rebuildSwapchain(uint32(r.width), uint32(r.height))
 		return nil, 0, gpu.ErrFrameSkipped
 	}
 	if acqRes < 0 || int(imgIdx) >= len(r.swap.images) {
+		r.drainAcquireSem()
 		return nil, 0, gpu.ErrFrameSkipped
 	}
 	imgView, err := r.swap.ensureImageView(r.dev, imgIdx)
 	if err != nil {
+		r.drainAcquireSem()
 		return nil, 0, err
 	}
 	prevSeq := r.swap.lastFrames[imgIdx]
@@ -102,7 +113,10 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	}
 	slot := &r.slots[r.curSlot]
 	if slot.submitVal > 0 {
-		r.waitTimeline(r.timelineSem, slot.submitVal)
+		if err := r.waitTimeline(r.timelineSem, slot.submitVal); err != nil {
+			slot.submitVal = 0
+			return stats, err
+		}
 		if r.lastTexReg != nil {
 			r.lastTexReg.CompleteFence(slot.submitVal)
 		}
@@ -126,6 +140,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(slot.cmdPool), 0)
 	r.sc.cbi = vkCommandBufferBeginInfo{vkStructureTypeCommandBufferBeginInfo, 0, vkCommandBufferUsageOneTimeSubmitBit}
 	if err := r.dev.vkErr("vkBeginCommandBuffer", vkCall2(r.dev.dp.beginCommandBuffer, slot.cmd, uintptr(unsafe.Pointer(&r.sc.cbi)))); err != nil {
+		r.abortFrame()
 		return stats, err
 	}
 	r.activeSlot, r.activeDS = slot, &r.dsSlots[r.curSlot]
@@ -425,29 +440,67 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	return stats, nil
 }
 
-func (r *Renderer) abortFrame() {
-	if r == nil || r.activeSlot == nil {
+func (r *Renderer) drainAcquireSem() {
+	if r == nil || r.curAcquireSem == 0 {
 		return
 	}
-	slot := r.activeSlot
-	slot.upload.Invalidate()
-	if r.mainOpen && r.dev != nil && r.dev.dp.cmdEndRendering != 0 {
-		vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
-		r.mainOpen = false
+	sem := r.curAcquireSem
+	r.curAcquireSem = 0
+	if !r.isOffscreen {
+		r.swapDirty = true
 	}
-	if r.dev != nil && r.dev.dev != 0 {
-		if r.dev.dp.endCommandBuffer != 0 {
-			_ = vkCall1(r.dev.dp.endCommandBuffer, slot.cmd)
+	if r.dev == nil || r.dev.dev == 0 || r.dev.queue == 0 || r.dev.closed.Load() || r.dev.lost.Load() || r.dev.dp.queueSubmit2 == 0 {
+		return
+	}
+	waitInfo := vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, sem, 0, vkPipelineStage2ColorAttOutputBit}
+	var val uint64
+	var sigInfo vkSemaphoreSubmitInfo
+	var sigN, sigPtr uint64
+	if r.timelineSem != 0 {
+		val = r.timelineVal.Add(1)
+		sigInfo = vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, r.timelineSem, val, vkPipelineStage2AllCommandsBit}
+		sigN, sigPtr = 1, uint64(uintptr(unsafe.Pointer(&sigInfo)))
+	}
+	sub := vkSubmitInfo2{vkStructureTypeSubmitInfo2, 0, u64(0, 1), uint64(uintptr(unsafe.Pointer(&waitInfo))), 0, 0, sigN, sigPtr}
+	r.dev.queueMu.Lock()
+	res := vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&sub)), 0)
+	r.dev.queueMu.Unlock()
+	runtime.KeepAlive(&waitInfo)
+	runtime.KeepAlive(&sigInfo)
+	runtime.KeepAlive(&sub)
+	if r.dev.vkErr("vkQueueSubmit2(drainAcquire)", res) != nil {
+		return
+	}
+	if r.timelineSem != 0 {
+		_ = r.waitTimeline(r.timelineSem, val)
+	}
+}
+
+func (r *Renderer) abortFrame() {
+	if r == nil || (r.activeSlot == nil && r.curAcquireSem == 0) {
+		return
+	}
+	if slot := r.activeSlot; slot != nil {
+		slot.upload.Invalidate()
+		if r.mainOpen && r.dev != nil && r.dev.dp.cmdEndRendering != 0 {
+			vkCall1(r.dev.dp.cmdEndRendering, slot.cmd)
+			r.mainOpen = false
 		}
-		if r.dev.dp.resetCommandPool != 0 && slot.cmdPool != 0 {
-			vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(slot.cmdPool), 0)
+		if r.dev != nil && r.dev.dev != 0 {
+			if r.dev.dp.endCommandBuffer != 0 {
+				_ = vkCall1(r.dev.dp.endCommandBuffer, slot.cmd)
+			}
+			if r.dev.dp.resetCommandPool != 0 && slot.cmdPool != 0 {
+				vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(slot.cmdPool), 0)
+			}
 		}
+		if r.store != nil {
+			r.store.activeCmd, r.store.dirtyTransfers = 0, r.store.dirtyTransfers[:0]
+		}
+		r.activeSlot, r.activeDS, r.activeTex, r.waitSems, r.exportDirty, r.needFullFrame = nil, nil, nil, r.waitSems[:0], false, true
+		r.setRenderBusy(false)
 	}
-	if r.store != nil {
-		r.store.activeCmd, r.store.dirtyTransfers = 0, r.store.dirtyTransfers[:0]
-	}
-	r.activeSlot, r.activeDS, r.activeTex, r.curAcquireSem, r.waitSems, r.exportDirty, r.needFullFrame = nil, nil, nil, 0, r.waitSems[:0], false, true
-	r.setRenderBusy(false)
+	r.drainAcquireSem()
 }
 
 func (r *Renderer) Present() error {
@@ -455,10 +508,11 @@ func (r *Renderer) Present() error {
 		return nil
 	}
 	slot := r.activeSlot
-	r.activeSlot, slot.submitVal = nil, r.timelineVal.Add(1)
+	acqSem := r.curAcquireSem
+	r.activeSlot, r.curAcquireSem, slot.submitVal = nil, 0, r.timelineVal.Add(1)
 	r.waitSemInfos = r.waitSemInfos[:0]
-	if r.curAcquireSem != 0 {
-		r.waitSemInfos = append(r.waitSemInfos, vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, r.curAcquireSem, 0, vkPipelineStage2ColorAttOutputBit})
+	if acqSem != 0 {
+		r.waitSemInfos = append(r.waitSemInfos, vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, acqSem, 0, vkPipelineStage2ColorAttOutputBit})
 	}
 	for _, ws := range r.waitSems {
 		r.waitSemInfos = append(r.waitSemInfos, vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, ws.sem, ws.val, vkPipelineStage2FragmentShaderBit})
@@ -519,7 +573,11 @@ func (r *Renderer) Present() error {
 			}
 		}
 		r.sc.pi = vkPresentInfoKHR{vkStructureTypePresentInfoKHR, piNext, 1, uint64(uintptr(unsafe.Pointer(&r.swap.renderDoneSems[r.curImgIdx]))), 1, uint64(uintptr(unsafe.Pointer(&r.swap.swapchain))), uint64(uintptr(unsafe.Pointer(&r.curImgIdx)))}
-		presRes = vkCall2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.sc.pi)))
+		presentQ := r.swap.presentQueue
+		if presentQ == 0 {
+			presentQ = r.dev.queue
+		}
+		presRes = vkCall2(r.dev.dp.queuePresentKHR, presentQ, uintptr(unsafe.Pointer(&r.sc.pi)))
 		presented = presRes == vkSuccess || presRes == vkSuboptimalKHR
 	}
 	r.dev.queueMu.Unlock()
@@ -532,9 +590,16 @@ func (r *Renderer) Present() error {
 		slot.submitVal = 0
 		slot.upload.Invalidate()
 		r.needFullFrame = true
+		if acqSem != 0 {
+			r.swapDirty = true
+		}
 	}
 	r.setRenderBusy(false)
-	if presRes == vkErrorOutOfDateKHR || presRes == vkSuboptimalKHR {
+	if presRes == vkErrorSurfaceLostKHR {
+		r.surfaceLost = true
+		r.swapDirty = true
+		r.needFullFrame = true
+	} else if presRes == vkErrorOutOfDateKHR || presRes == vkSuboptimalKHR {
 		r.swapDirty = true
 	} else if presRes < 0 {
 		return r.dev.vkErr("vkQueuePresentKHR", presRes)

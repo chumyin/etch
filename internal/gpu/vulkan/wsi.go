@@ -5,6 +5,7 @@ package vulkan
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"unsafe"
 )
 
@@ -17,11 +18,13 @@ type (
 	}
 	vkSwapchainState struct {
 		surface, swapchain                                           vkSurfaceKHR
+		presentQueue                                                 vkQueue
+		presentQFamily                                               uint32
 		gen                                                          uint64
 		format, colorSpace, presentMode                              uint32
 		width, height, fallbackMode                                  uint32
 		canSample, canTransferSrc, canInputAttachment, surfaceProbed bool
-		deferredAlloc                                                bool
+		deferredAlloc, surfaceLost                                   bool
 		chosenFormat                                                 vkSurfaceFormatKHR
 		supportedModes                                               uint8
 		images                                                       []vkImage
@@ -83,7 +86,8 @@ func (s *vkSwapchainState) destroySwapchain(d *Device) {
 
 func (s *vkSwapchainState) destroyAll(d *Device) {
 	s.destroySwapchain(d)
-	s.surfaceProbed, s.chosenFormat, s.supportedModes, s.fallbackMode, s.presentMode = false, vkSurfaceFormatKHR{}, 0, 0, 0
+	s.surfaceProbed, s.surfaceLost, s.chosenFormat, s.supportedModes, s.fallbackMode, s.presentMode = false, false, vkSurfaceFormatKHR{}, 0, 0, 0
+	s.presentQFamily, s.presentQueue = 0, 0
 	if s.surface != 0 && d != nil && d.ip.destroySurfaceKHR != 0 {
 		vkCall3(d.ip.destroySurfaceKHR, d.inst, uintptr(s.surface), 0)
 		s.surface = 0
@@ -107,9 +111,29 @@ func (s *vkSwapchainState) probeSurface(d *Device) error {
 	if s.surfaceProbed {
 		return nil
 	}
-	var sup vkBool32
-	if res := vkCall4(d.ip.getPhysicalDeviceSurfaceSupport, d.pd, uintptr(d.qFamily), uintptr(s.surface), uintptr(unsafe.Pointer(&sup))); res != vkSuccess || sup == 0 {
-		return fmt.Errorf("vulkan: queue family %d lacks present support", d.qFamily)
+	var surfaceErr error
+	canPresent := func(idx uint32) bool {
+		var sup vkBool32
+		res := vkCall4(d.ip.getPhysicalDeviceSurfaceSupport, d.pd, uintptr(idx), uintptr(s.surface), uintptr(unsafe.Pointer(&sup)))
+		if res == vkErrorSurfaceLostKHR {
+			s.surfaceLost = true
+			surfaceErr = d.vkErr("vkGetPhysicalDeviceSurfaceSupportKHR", res)
+			return false
+		}
+		return res == vkSuccess && sup != 0
+	}
+	presentIdx, ok := selectPresentQueueFamily(d.queueFamilies, d.qFamily, canPresent, d.hasCreatedQueue)
+	if surfaceErr != nil {
+		return surfaceErr
+	}
+	if !ok {
+		return fmt.Errorf("vulkan: no queue family supports present on surface")
+	}
+	s.presentQFamily = presentIdx
+	if q := d.createdQueues[presentIdx]; q != 0 {
+		s.presentQueue = q
+	} else {
+		s.presentQueue = d.queue
 	}
 	fmts, res := vkEnum[vkSurfaceFormatKHR](d.ip.getPhysicalDeviceSurfaceFormats, 4, d.pd, uintptr(s.surface))
 	if res < 0 || len(fmts) == 0 {
@@ -166,8 +190,11 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 		return err
 	}
 	var caps vkSurfaceCapabilitiesKHR
-	if err := d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps)))); err != nil {
-		return err
+	if res := vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))); res != vkSuccess {
+		if res == vkErrorSurfaceLostKHR {
+			s.surfaceLost = true
+		}
+		return d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", res)
 	}
 	ext, ok := resolveSwapchainExtent(caps, width, height)
 	if !ok {
@@ -199,9 +226,20 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	if deferred {
 		scFlags = vkSwapchainCreateDeferredMemoryAllocationBitEXT
 	}
-	sci := vkSwapchainCreateInfoKHR{vkStructureTypeSwapchainCreateInfoKHR, 0, uint64(scFlags), s.surface, u64(minImg, chosen.Format), u64(chosen.ColorSpace, ext.Width), u64(ext.Height, 1), u64(usage, 0), 0, 0, u64(caps.CurrentTransform, compAlpha), u64(pm, vkTrue), oldSC}
+	sharingMode := uint32(vkSharingModeExclusive)
+	var qFams [2]uint32
+	var qFamCount uint32
+	var qFamPtr uint64
+	if s.presentQFamily != d.qFamily {
+		sharingMode = vkSharingModeConcurrent
+		qFams = [2]uint32{d.qFamily, s.presentQFamily}
+		qFamCount = 2
+		qFamPtr = uint64(uintptr(unsafe.Pointer(&qFams[0])))
+	}
+	sci := vkSwapchainCreateInfoKHR{vkStructureTypeSwapchainCreateInfoKHR, 0, uint64(scFlags), s.surface, u64(minImg, chosen.Format), u64(chosen.ColorSpace, ext.Width), u64(ext.Height, 1), u64(usage, sharingMode), uint64(qFamCount), qFamPtr, u64(caps.CurrentTransform, compAlpha), u64(pm, vkTrue), oldSC}
 	var newSC vkSwapchainKHR
 	res := vkCall4(d.dp.createSwapchainKHR, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&newSC)))
+	runtime.KeepAlive(&qFams)
 	if oldSC != 0 {
 		// Defer destruction of oldSwapchain + views + semaphores until retireVal completes on timelineSem,
 		// avoiding synchronous vkDeviceWaitIdle() stalls on every resize event.
@@ -217,8 +255,12 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, width, height uint32, opaque
 	}
 	if res != vkSuccess || newSC == 0 {
 		s.swapchain = 0
+		if res == vkErrorSurfaceLostKHR {
+			s.surfaceLost = true
+		}
 		return d.vkErr("vkCreateSwapchainKHR", res)
 	}
+	s.surfaceLost = false
 	s.swapchain, s.format, s.colorSpace, s.presentMode, s.width, s.height = newSC, chosen.Format, chosen.ColorSpace, pm, ext.Width, ext.Height
 	s.canSample, s.canTransferSrc, s.canInputAttachment, s.deferredAlloc = usage&vkImageUsageSampledBit != 0, usage&vkImageUsageTransferSrcBit != 0, usage&vkImageUsageInputAttachmentBit != 0, deferred
 	s.gen++
