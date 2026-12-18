@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -139,6 +140,9 @@ func (p *testInstance) exit(t *testing.T) {
 // named name, which the test removes when it ends.
 func testInstancePaths(t *testing.T, name string) (socket, lock string) {
 	socket = singleInstanceSocket(singleInstanceKey(name))
+	if err := prepareSingleInstanceDir(socket); err != nil {
+		t.Fatal(err)
+	}
 	lock = singleInstanceLockPath(socket)
 	t.Cleanup(func() {
 		_ = os.Remove(socket)
@@ -362,4 +366,106 @@ func TestSingleInstanceTimeoutOnDeadSocket(t *testing.T) {
 		t.Fatalf("second instance printed %q, want error: ...", got)
 	}
 	next.exit(t)
+}
+
+func TestForwardToFirstInstanceRequiresAck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if runtime.GOOS != "windows" {
+		var err error
+		dir, err = os.MkdirTemp("/tmp", "etch-ack-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	}
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	// Closing without sending the 1-byte ack must return false.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		conn.Close()
+	}()
+	if forwardToFirstInstance(sock, []byte(`{"args":[],"workingDir":"/"}`)) {
+		t.Fatal("forwardToFirstInstance returned true without ack")
+	}
+	<-done
+
+	// Sending the 1-byte ack must return true.
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = readSecondInstance(conn)
+	}()
+	if !forwardToFirstInstance(sock, []byte(`{"args":[],"workingDir":"/"}`)) {
+		t.Fatal("forwardToFirstInstance returned false despite ack")
+	}
+}
+
+func TestSingleInstanceSocketPermissionsAndFallbackDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket permissions")
+	}
+	sock := singleInstanceSocketFor("linux", "", "/tmp", 1234, "com.example.App")
+	if got := filepath.Dir(sock); got != "/tmp/etch-1234" {
+		t.Fatalf("linux fallback socket dir = %q, want /tmp/etch-1234", got)
+	}
+	if xdgSock := singleInstanceSocketFor("linux", "/run/user/1234", "/tmp", 1234, "com.example.App"); filepath.Dir(xdgSock) != "/run/user/1234" {
+		t.Fatalf("linux XDG socket dir = %q, want /run/user/1234", filepath.Dir(xdgSock))
+	}
+
+	dir, err := os.MkdirTemp("/tmp", "etch-perm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	privateDir := filepath.Join(dir, "p")
+	if err := preparePrivateDir(privateDir); err != nil {
+		t.Fatal(err)
+	}
+	dirInfo, err := os.Stat(privateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Fatalf("private dir mode = %04o, want 0700", got)
+	}
+
+	singleInstance.Lock()
+	origPath, origLn, origSock := singleInstance.path, singleInstance.listener, singleInstance.socket
+	singleInstance.path = filepath.Join(privateDir, "app.sock")
+	singleInstance.listener = nil
+	singleInstance.socket = nil
+	listenSecondInstances()
+	ln := singleInstance.listener
+	sockPath := singleInstance.path
+	singleInstance.path, singleInstance.listener, singleInstance.socket = origPath, origLn, origSock
+	singleInstance.Unlock()
+	if ln == nil {
+		t.Fatal("listenSecondInstances did not start listener")
+	}
+	defer func() {
+		ln.Close()
+		_ = os.Remove(sockPath)
+	}()
+	fi, err := os.Stat(sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o600 {
+		t.Fatalf("socket mode = %04o, want 0600", got)
+	}
 }

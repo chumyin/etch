@@ -56,6 +56,9 @@ func RequestSingleInstanceLock() (bool, error) {
 		return true, nil
 	}
 	path := singleInstanceSocket(singleInstanceKey(host.AppName()))
+	if err := prepareSingleInstanceDir(path); err != nil {
+		return false, err
+	}
 	wd, _ := os.Getwd()
 	token := os.Getenv("XDG_ACTIVATION_TOKEN")
 	if token == "" {
@@ -120,14 +123,14 @@ func forwardToFirstInstance(path string, msg []byte) bool {
 		}
 	}
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	_, _ = conn.Write(msg)
+	_, werr := conn.Write(msg)
 	if uc, ok := conn.(*net.UnixConn); ok {
 		_ = uc.CloseWrite()
 	}
 	var ack [1]byte
-	_, _ = conn.Read(ack[:])
+	_, rerr := io.ReadFull(conn, ack[:])
 	conn.Close()
-	return true
+	return werr == nil && rerr == nil && ack[0] == 1
 }
 
 func readSecondInstance(conn net.Conn) (secondInstanceMessage, error) {
@@ -148,6 +151,14 @@ func listenSecondInstances() {
 		return
 	}
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o600); err != nil {
+			ln.Close()
+			_ = os.Remove(path)
+			log.Printf("etch: later instances cannot hand their command line over: %v (RequestSingleInstanceLock)", err)
+			return
+		}
+	}
 	singleInstance.socket, _ = os.Stat(path)
 	singleInstance.listener = ln
 	go acceptSecondInstances(ln)
@@ -208,6 +219,17 @@ func singleInstanceSocket(name string) string {
 	return singleInstanceSocketFor(runtime.GOOS, os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), os.Getuid(), name)
 }
 
+func prepareSingleInstanceDir(socketPath string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir := filepath.Dir(socketPath)
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" && filepath.Clean(dir) == filepath.Clean(xdg) {
+		return nil
+	}
+	return preparePrivateDir(dir)
+}
+
 func singleInstanceSocketFor(goos, xdgRuntime, tempDir string, uid int, name string) string {
 	sum := sha256.Sum256([]byte(name))
 	if goos == "windows" {
@@ -227,12 +249,21 @@ func singleInstanceSocketFor(goos, xdgRuntime, tempDir string, uid int, name str
 		return filepath.Join(dir, hex.EncodeToString(sum[:3])+".s")
 	}
 	file := "etch-" + strconv.Itoa(uid) + "-" + hex.EncodeToString(sum[:6]) + ".sock"
-	for _, dir := range []string{xdgRuntime, tempDir, "/tmp"} {
-		if dir != "" && len(filepath.Join(dir, file)) < 100 {
-			return filepath.Join(dir, file)
+	if xdgRuntime != "" {
+		if p := filepath.Join(xdgRuntime, file); len(p) < 100 {
+			return p
 		}
 	}
-	return filepath.Join("/tmp", file)
+	userDir := "etch-" + strconv.Itoa(uid)
+	userFile := "etch-" + hex.EncodeToString(sum[:6]) + ".sock"
+	for _, dir := range []string{tempDir, "/tmp"} {
+		if dir != "" {
+			if p := filepath.Join(dir, userDir, userFile); len(p) < 100 {
+				return p
+			}
+		}
+	}
+	return filepath.Join("/tmp", userDir, userFile)
 }
 
 func singleInstanceLockPath(socket string) string {

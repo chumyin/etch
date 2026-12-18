@@ -106,10 +106,10 @@ func Set(name Name, path string) {
 }
 
 func defaultPath(name Name) (path string, create bool, err error) {
-	home, _ := os.UserHomeDir()
 	switch name {
 	case Home:
-		return home, false, nil
+		home, err := os.UserHomeDir()
+		return home, false, err
 	case AppData:
 		dir, err := os.UserConfigDir()
 		return dir, false, err
@@ -121,6 +121,10 @@ func defaultPath(name Name) (path string, create bool, err error) {
 		return filepath.Join(dir, appName()), true, err
 	case Logs:
 		if runtime.GOOS == "darwin" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", false, err
+			}
 			return filepath.Join(home, "Library", "Logs", appName()), true, nil
 		}
 		dir, err := os.UserConfigDir()
@@ -142,7 +146,8 @@ func defaultPath(name Name) (path string, create bool, err error) {
 		exe, err := os.Executable()
 		return exe, false, err
 	case Desktop, Documents, Downloads, Music, Pictures, Videos:
-		return userDir(home, name), false, nil
+		dir, err := userDir(name)
+		return dir, false, err
 	}
 	return "", false, fmt.Errorf("etch: unknown path %q", name)
 }
@@ -179,15 +184,25 @@ func goBuildTemp(dir string) bool {
 // Windows, wherever the user or their administrator moved them (OneDrive
 // among them), and on Linux the XDG user dirs, from the environment or
 // their configuration.
-func userDir(home string, name Name) string {
+func userDir(name Name) (string, error) {
 	if dir := bootstrap.KnownFolder(string(name)); dir != "" {
-		return dir
+		return dir, nil
 	}
 	folder := userFolderName(name)
+	expandHome := func(v string) (string, error) {
+		if !strings.Contains(v, "$HOME") {
+			return v, nil
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return strings.Replace(v, "$HOME", home, 1), nil
+	}
 	if runtime.GOOS == "linux" {
 		key := xdgUserDirKey(name)
 		if v := os.Getenv(key); v != "" {
-			return strings.Replace(v, "$HOME", home, 1)
+			return expandHome(v)
 		}
 		config, err := os.UserConfigDir()
 		if err == nil {
@@ -197,14 +212,17 @@ func userDir(home string, name Name) string {
 				for s.Scan() {
 					k, v, ok := strings.Cut(strings.TrimSpace(s.Text()), "=")
 					if ok && k == key {
-						v = strings.Trim(v, `"`)
-						return strings.Replace(v, "$HOME", home, 1)
+						return expandHome(strings.Trim(v, `"`))
 					}
 				}
 			}
 		}
 	}
-	return filepath.Join(home, folder)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, folder), nil
 }
 
 func userFolderName(name Name) string {

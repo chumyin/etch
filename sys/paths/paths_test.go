@@ -92,3 +92,31 @@ func TestResourcesDir(t *testing.T) {
 		t.Errorf("plain binary resourcesDir = %q", got)
 	}
 }
+
+func TestHomeDirErrorPropagated(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("unix HOME env behavior")
+	}
+	origHome, hadHome := os.LookupEnv("HOME")
+	if err := os.Unsetenv("HOME"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if hadHome {
+			_ = os.Setenv("HOME", origHome)
+		}
+	})
+	if runtime.GOOS == "linux" {
+		t.Setenv("XDG_DESKTOP_DIR", "")
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	}
+	names := []Name{Home, Desktop}
+	if runtime.GOOS == "darwin" {
+		names = append(names, Logs)
+	}
+	for _, name := range names {
+		if p, err := Get(name); err == nil {
+			t.Errorf("Get(%q) with unset HOME = %q, want error", name, p)
+		}
+	}
+}

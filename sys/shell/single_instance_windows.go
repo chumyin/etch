@@ -24,3 +24,5 @@ func lockFile(f *os.File) error {
 func lockBusy(err error) bool {
 	return errors.Is(err, syscall.Errno(33))
 }
+
+func preparePrivateDir(string) error { return nil }
