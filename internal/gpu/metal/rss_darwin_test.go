@@ -46,6 +46,36 @@ func vmStats() string {
 	return fmt.Sprintf("footprint=%-8s IOAccel=%-12s ownedUnmappedGfx=%s", fp, ioa, unm)
 }
 
+func makeS4Scene() *scene.GPUScene {
+	const W, H = 2560, 1600
+	sc := testScene(W, H, 1)
+	sc.ClearColor = [4]float32{0.05, 0.06, 0.08, 1}
+	for i := range 1500 {
+		col := float32((i % 25) * 100)
+		row := float32((i / 25) * 26)
+		w, h := float32(92), float32(22)
+		fl := scene.FlagOpaqueRect
+		if i%5 == 4 {
+			fl = scene.FlagRadii4Packed | scene.FlagSquircle
+		}
+		sc.Items = append(sc.Items, scene.Item{
+			Geom: [4]float32{col, row, w, h},
+			Color0: [4]float32{
+				float32(20+(i*13)%180) / 255.0,
+				float32(30+(i*29)%180) / 255.0,
+				float32(50+(i*47)%180) / 255.0,
+				1,
+			},
+			Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+			ClipIdx: scene.ClipNone,
+			Extra0:  testRadii4(6, 6, 6, 6),
+			XFFlags: scene.PackXFFlags(0, fl),
+		})
+	}
+	addTestBounds(sc)
+	return sc
+}
+
 func TestMetalRSSFootprintAndTransientHygiene(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping RSS footprint audit under -short")

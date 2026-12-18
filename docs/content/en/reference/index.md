@@ -190,14 +190,14 @@ type = 'errors.Is(err, target)'
 
 ### 8. 1.0 Stability, Compatibility & Experimental Surface
 
-Etch enforces strict semantic-tier boundaries via automated tests (`TestSemanticTierImportDAG`, `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go), and `ui/api_freeze_test.go`). No public package may expose any `internal/*` type in an exported signature.
+Etch enforces strict semantic-tier boundaries via automated tests (`TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go)). No public package may expose any `internal/*` type in an exported signature.
 
 ::param-field
 +++
 name = "All 31 public packages"
 type = 'Stable 1.x'
 +++
-Covers `etch`, `ui`, `ui/uitest`, `motion`, `kit/*`, `gfx/*`, `sys/*`, `native/*`, `i18n`, and `cmd/etch`. Backwards-compatible within 1.x. Includes frozen `sys/input.TextInputClient` and `ui.Color` `IsZero`/`Transparent` invariants (`ui/api_freeze_test.go`).
+Covers `etch`, `ui`, `ui/uitest`, `motion`, `kit/*`, `gfx/*`, `sys/*`, `native/*`, `i18n`, and `cmd/etch`. Backwards-compatible within 1.x.
 ::
 
 ::param-field

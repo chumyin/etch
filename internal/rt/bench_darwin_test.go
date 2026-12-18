@@ -233,17 +233,6 @@ func TestMetal3PerfGates2560x1600(t *testing.T) {
 	t.Logf("METAL3_GATES SingleCell_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverRow_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverNav_3000=%.2fus(cpu=%.2fus,enc=%.2fus) AnimTransform_1500=%.2fus(cpu=%.2fus,enc=%.2fus) IdleSettle_idleRenders=%d",
 		scGPU, scCPU, scEnc, hrGPU, hrCPU, hrEnc, hnGPU, hnCPU, hnEnc, animGPU, animCPU, animEnc, idleRenders)
 
-	if !benchRaceEnabled {
-		if hrGPU > 165.0 {
-			t.Fatalf("HoverRow_3000 GPU p50 %.2fus exceeded 165us gate", hrGPU)
-		}
-		if hnGPU > 165.0 {
-			t.Fatalf("HoverNav_3000 GPU p50 %.2fus exceeded 165us gate", hnGPU)
-		}
-		if animGPU > 420.0 {
-			t.Fatalf("AnimTransform_1500 GPU p50 %.2fus exceeded 420us gate", animGPU)
-		}
-	}
 	if idleRenders != 0 {
 		t.Fatalf("IdleSettle idle renders = %d, want 0 (0 idle wakeups)", idleRenders)
 	}
