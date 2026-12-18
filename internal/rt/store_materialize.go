@@ -282,8 +282,10 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			meta.AccessFocus = st.accessFocus
 			accessChanged = true
 		}
+		prefixPatched := false
 		for _, id := range st.order[:prefixLen] {
 			if seg := st.byID[id]; seg != nil && seg.touchedInBatch {
+				prefixPatched = true
 				bDiff, hDiff, dDiff, aDiff := st.patchSegmentInPlace(seg, work, meta)
 				bindsChanged = bindsChanged || bDiff
 				hitsChanged = hitsChanged || hDiff
@@ -315,6 +317,11 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.Spans, work.LayerOps, work.Anchors = work.Spans[:prev.spanEnd], work.LayerOps[:prev.layerOpEnd], work.Anchors[:prev.anchorEnd]
 		st.syncOSLayers(work, meta)
 		work.SceneFlags, curSpan = prev.endSceneFlags, prev.endCurSpan
+		if prefixPatched {
+			st.syncSceneFlags(work, prefixLen)
+			syncAxisRectClipFlag(work)
+			prev.endSceneFlags = work.SceneFlags
+		}
 		if int(curSpan) < len(work.Spans) {
 			work.Spans[curSpan].ItemCount = uint32(len(work.Items)) - work.Spans[curSpan].FirstItem
 		}

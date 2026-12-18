@@ -594,7 +594,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		}
 	}
 
-	var accessChanged, hitsChanged, dropsChanged, bindsChanged bool
+	var accessChanged, hitsChanged, dropsChanged, bindsChanged, sceneFlagsChanged bool
 	pendingNewMetrics := 0
 	for i := range txn.staged {
 		ss := &txn.staged[i]
@@ -625,6 +625,9 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 				recordItemDmg := !txn.FullDamage && txn.HasExplicitDamage && len(ss.localDamage) == 0
 				ic, gc, pc := st.collectSegItemDamage(work, seg, p, recordItemDmg)
 				seg.itemsChanged, seg.glyphsChanged, seg.paramsChanged = ic, gc, pc
+				if seg.HasImages != p.HasImages || seg.HasCustom != p.HasCustom {
+					sceneFlagsChanged = true
+				}
 				canPatch := st.canPatchInPlace(seg, p)
 				seg.touchedInBatch = true
 				seg.canPrefixPatch = canPatch
@@ -778,6 +781,9 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		dropsChanged = dropsChanged || dropsDiff
 		accessChanged = accessChanged || accessDiff
 	}
+	if sceneFlagsChanged {
+		st.syncSceneFlags(work, len(st.order))
+	}
 
 	st.version++
 	work.StoreVersion = st.version
@@ -835,6 +841,26 @@ func (st *SceneStore) syncOSLayers(work *scene.GPUScene, meta *SceneMeta) {
 	work.OverlayLayers = append(work.OverlayLayers[:0], st.overlayLayers...)
 	meta.OverlayGeos = append(meta.OverlayGeos[:0], st.overlayGeos...)
 	meta.DriverOverlays = append(meta.DriverOverlays[:0], st.driverOverlays...)
+}
+
+const segItemSceneFlags = scene.SceneFlagHasImages | scene.SceneFlagHasCustom
+
+func (st *SceneStore) syncSceneFlags(work *scene.GPUScene, count int) {
+	var cum uint8
+	for _, id := range st.order[:count] {
+		seg := st.byID[id]
+		if seg == nil {
+			continue
+		}
+		if seg.HasImages {
+			cum |= scene.SceneFlagHasImages
+		}
+		if seg.HasCustom {
+			cum |= scene.SceneFlagHasCustom
+		}
+		seg.endSceneFlags = (seg.endSceneFlags &^ segItemSceneFlags) | cum
+	}
+	work.SceneFlags = (work.SceneFlags &^ segItemSceneFlags) | cum
 }
 
 func syncAxisRectClipFlag(work *scene.GPUScene) {

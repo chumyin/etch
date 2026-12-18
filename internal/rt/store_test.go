@@ -607,3 +607,137 @@ func TestStoreSharedXFInPlacePatchAndL1ClearsFullPoolDirty(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreInPlaceSceneFlagsPreservedAcrossPartialMaterialize(t *testing.T) {
+	st := &SceneStore{}
+	enc := NewEncoder()
+	work := &scene.GPUScene{}
+	meta := &SceneMeta{}
+
+	emitPrefix := func(txn *SceneTxn, withImage, withCustom bool) {
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 100, H: 140}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
+		if withImage {
+			enc.EmitItem(scene.KindImage, 0, 0, 0, [4]float32{10, 10, 100, 140}, [4]float32{1, 1, 1, 1}, [4]float32{0, 0, 1, 1}, 0, [4]float32{10, 10, 110, 150}, scene.BucketUnified)
+		}
+		if withCustom {
+			enc.EmitItem(scene.KindCustom, 0, 0, 0, [4]float32{10, 10, 100, 140}, [4]float32{1, 1, 1, 1}, [4]float32{}, 0, [4]float32{10, 10, 110, 150}, scene.BucketUnified)
+		}
+		// dynamic=true gives seg 1 itemCap headroom so adding/removing items patches in-place.
+		enc.CommitSegment(1, 0, 0, false, true, nil)
+	}
+
+	emitTail := func(id SegmentID, itemCount int) {
+		for i := range itemCount {
+			y := float64(200 + i*20)
+			enc.FillRect(geom.RectF{X: 10, Y: y, W: 80, H: 16}, [4]float32{}, [4]float32{0.5, 0.5, 0.5, 1}, 0, scene.KindRect, scene.BucketUnified)
+		}
+		enc.CommitSegment(id, 0, 0, false, false, nil)
+	}
+
+	apply := func(gen uint64, full bool, order []OrderEntry, build func(txn *SceneTxn)) CommitResult {
+		txn := st.BeginTxn(nil)
+		txn.Gen = gen
+		txn.LayoutWidth = 800
+		txn.LayoutHeight = 600
+		txn.Scale = 1
+		txn.FullReplace = full
+		txn.FullDamage = full
+		txn.HasExplicitDamage = true
+		txn.Order = order
+		enc.BeginScene(txn, true)
+		build(txn)
+		enc.EndScene()
+		return st.Apply(txn, work, meta, nil, nil, nil)
+	}
+
+	order12 := []OrderEntry{
+		{ID: 1, BaseXF: 0, BaseClip: scene.ClipNone},
+		{ID: 2, BaseXF: 0, BaseClip: scene.ClipNone},
+	}
+
+	// Frame 1: Initial materialize. Seg 1 has 1 rect (dynamic headroom -> itemCap >= 4), seg 2 has 1 rect.
+	res := apply(1, true, order12, func(txn *SceneTxn) {
+		emitPrefix(txn, false, false)
+		emitTail(2, 1)
+	})
+	if !res.FullMaterialize {
+		t.Fatal("frame 1: expected FullMaterialize")
+	}
+	if work.SceneFlags&(scene.SceneFlagHasImages|scene.SceneFlagHasCustom) != 0 {
+		t.Fatalf("frame 1: expected no image/custom flags, got %#x", work.SceneFlags)
+	}
+	if st.byID[1].itemCap < 3 {
+		t.Fatalf("frame 1: expected seg 1 headroom itemCap >= 3, got %d", st.byID[1].itemCap)
+	}
+
+	// (a) Frame 2: Pure in-place patch adds KindImage to seg 1.
+	res = apply(2, false, nil, func(txn *SceneTxn) {
+		emitPrefix(txn, true, false)
+	})
+	if res.FullMaterialize {
+		t.Fatal("frame 2: expected pure in-place patch, got FullMaterialize")
+	}
+	if work.SceneFlags&scene.SceneFlagHasImages == 0 {
+		t.Fatalf("frame 2: expected SceneFlagHasImages set after pure in-place add, got %#x", work.SceneFlags)
+	}
+
+	// (a) Frame 3: Tail-only partial materializeFrom(prefixLen=1) must preserve seg 1's SceneFlagHasImages.
+	res = apply(3, false, order12, func(txn *SceneTxn) {
+		emitTail(2, 2)
+	})
+	if res.FullMaterialize {
+		t.Fatal("frame 3: expected partial materialize (prefixLen=1), got FullMaterialize")
+	}
+	if work.SceneFlags&scene.SceneFlagHasImages == 0 {
+		t.Fatalf("frame 3: tail-only materializeFrom clobbered SceneFlagHasImages: got %#x", work.SceneFlags)
+	}
+
+	// (a) Frame 4: Pure in-place patch removes the last KindImage from seg 1 -> flag must clear.
+	res = apply(4, false, nil, func(txn *SceneTxn) {
+		emitPrefix(txn, false, false)
+	})
+	if res.FullMaterialize {
+		t.Fatal("frame 4: expected pure in-place patch, got FullMaterialize")
+	}
+	if work.SceneFlags&scene.SceneFlagHasImages != 0 {
+		t.Fatalf("frame 4: expected SceneFlagHasImages cleared after pure in-place remove, got %#x", work.SceneFlags)
+	}
+
+	// (a) Frame 5: Subsequent tail-only materializeFrom(prefixLen=1) must keep SceneFlagHasImages cleared.
+	res = apply(5, false, order12, func(txn *SceneTxn) {
+		emitTail(2, 6)
+	})
+	if res.FullMaterialize {
+		t.Fatal("frame 5: expected partial materialize (prefixLen=1), got FullMaterialize")
+	}
+	if work.SceneFlags&scene.SceneFlagHasImages != 0 {
+		t.Fatalf("frame 5: stale endSceneFlags resurrected SceneFlagHasImages: got %#x", work.SceneFlags)
+	}
+
+	// (b) Frame 6: Same-txn in-place prefix patch adding KindImage+KindCustom + tail-only materializeFrom(prefixLen=1).
+	order123 := append(append([]OrderEntry{}, order12...), OrderEntry{ID: 3, BaseXF: 0, BaseClip: scene.ClipNone})
+	res = apply(6, false, order123, func(txn *SceneTxn) {
+		emitPrefix(txn, true, true)
+		emitTail(3, 1)
+	})
+	if res.FullMaterialize {
+		t.Fatal("frame 6: expected partial materialize (prefixLen=1), got FullMaterialize")
+	}
+	wantBoth := scene.SceneFlagHasImages | scene.SceneFlagHasCustom
+	if work.SceneFlags&wantBoth != wantBoth {
+		t.Fatalf("frame 6: same-txn prefix patch + tail materialize lost flags: got %#x, want bits %#x", work.SceneFlags, wantBoth)
+	}
+
+	// (b) Frame 7: Same-txn in-place prefix patch removing KindImage+KindCustom + tail-only materializeFrom(prefixLen=1).
+	order1234 := append(append([]OrderEntry{}, order123...), OrderEntry{ID: 4, BaseXF: 0, BaseClip: scene.ClipNone})
+	res = apply(7, false, order1234, func(txn *SceneTxn) {
+		emitPrefix(txn, false, false)
+		emitTail(4, 1)
+	})
+	if res.FullMaterialize {
+		t.Fatal("frame 7: expected partial materialize (prefixLen=1), got FullMaterialize")
+	}
+	if work.SceneFlags&wantBoth != 0 {
+		t.Fatalf("frame 7: same-txn prefix remove + tail materialize failed to clear flags: got %#x", work.SceneFlags)
+	}
+}
