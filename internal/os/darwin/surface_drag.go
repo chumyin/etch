@@ -352,6 +352,7 @@ func (s *surface) nativeDataEvent(info id, kind driver.SurfaceEventKind) bool {
 		}
 	}
 	d.Data = transfer.New(dataItems...)
+	d.Resolved = false
 	return s.send(driver.SurfaceEvent{Kind: driver.DataDrop, X: x, Y: y, Drag: d}).Consumed()
 }
 

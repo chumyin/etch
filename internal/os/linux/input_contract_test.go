@@ -399,8 +399,8 @@ func TestTrayName(t *testing.T) {
 }
 
 func TestParseURIListNoDoubleUnescape(t *testing.T) {
-	got := parseURIList("# comment\r\nfile:///tmp/hello%20world.txt\r\nfile:///tmp/100%2520.txt\nfile://remote.host/etc/passwd\nhttps://example.com/x\n")
-	want := []string{"/tmp/hello world.txt", "/tmp/100%20.txt"}
+	got := parseURIList("# comment\r\nfile:///tmp/hello%20world.txt\r\nfile:///tmp/100%2520.txt\nfile://remote.host/etc/passwd\nhttps://example.com/x\nfile:///tmp/nul.png\x00")
+	want := []string{"/tmp/hello world.txt", "/tmp/100%20.txt", "/tmp/nul.png"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseURIList = %q, want %q", got, want)
 	}

@@ -1315,10 +1315,22 @@ func (h *Host) forwardSurfaceEventMode(winID uint32, ev driver.SurfaceEvent, for
 		reqID, waitCh = h.allocSyncWaiter()
 	}
 
+	wireEv := ev
+	var wireDrag driver.DataDragEvent
+	if ev.Drag != nil {
+		wireDrag = *ev.Drag
+		if len(wireDrag.Formats) == 0 && len(wireDrag.Offer.Formats) > 0 {
+			wireDrag.Formats = wireDrag.Offer.Formats
+		}
+		if len(ev.Drag.Data.Items()) > 0 {
+			wireDrag.Resolved = false
+		}
+		wireEv.Drag = &wireDrag
+	}
 	msg := proto.SurfaceEventMsg{
 		WinID: winID,
 		ReqID: reqID,
-		Event: ev,
+		Event: wireEv,
 	}
 	if ev.Drag != nil && len(ev.Drag.Data.Items()) > 0 {
 		msg.DragItems = transferToWire(ev.Drag.Data)

@@ -89,6 +89,7 @@ func (c *wlClipboard) onDnDLeave() {
 
 func (c *wlClipboard) deliverDataDrop(w *window, data transfer.Data, fmts []transfer.Format, session string, op transfer.Operation) bool {
 	ev := &driver.DataDragEvent{
+		Offer:     transfer.Offer{Formats: fmts, Operations: op},
 		Data:      data,
 		Formats:   fmts,
 		Session:   session,
@@ -189,7 +190,14 @@ func (c *wlClipboard) negotiateDnDTarget(w *window) (mime string, op transfer.Op
 	if len(c.dndFormats) == 0 {
 		return "", transfer.None, false
 	}
+	ops := transfer.Copy | transfer.Move
+	if c.drag != nil {
+		if allowed := c.drag.req.Operations.Allowed(); allowed != 0 {
+			ops = allowed
+		}
+	}
 	c.dndDragEv = driver.DataDragEvent{
+		Offer:     transfer.Offer{Formats: c.dndFormats, Operations: ops},
 		Formats:   c.dndFormats,
 		HasFiles:  c.dndHasURIList,
 		Operation: transfer.Copy,

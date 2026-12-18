@@ -127,3 +127,53 @@ func TestScreenSnapshotNilSafe(t *testing.T) {
 	_ = Screen.snapshot()
 	_ = Screen.rawSnapshot()
 }
+
+func TestResolveDataDragPreservesExternalDataAfterDragOver(t *testing.T) {
+	files, err := transfer.FileData("/tmp/sample.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// External OS drop: DataDragOver sets Resolved=true on the reused event
+	// before native code populates Data and dispatches DataDrop.
+	ext := &driver.DataDragEvent{
+		Offer:    transfer.Offer{Formats: files.Formats(), Operations: transfer.Copy},
+		Formats:  files.Formats(),
+		Data:     files,
+		HasFiles: true,
+		Resolved: true,
+	}
+	resolveDataDrag(ext)
+	gotFiles, err := ext.Data.Files()
+	if err != nil || len(gotFiles) != 1 || gotFiles[0] != "/tmp/sample.png" {
+		t.Fatalf("external Data.Files() = %v, err=%v; want [/tmp/sample.png]", gotFiles, err)
+	}
+
+	// Stale in-process session must still have its resolved data cleared.
+	stale := &driver.DataDragEvent{
+		Session:  "stale-session-token",
+		Data:     transfer.TextData("secret"),
+		Local:    "stale-local",
+		Resolved: true,
+	}
+	resolveDataDrag(stale)
+	if stale.Local != nil || stale.Resolved || len(stale.Data.Formats()) != 0 {
+		t.Fatalf("stale session not cleared: local=%v resolved=%v formats=%v", stale.Local, stale.Resolved, stale.Data.Formats())
+	}
+
+	// Matching active in-process session resolves Local, Data, and Offer.Formats.
+	prev := activeDataDrag
+	activeDataDrag = &dataSource{
+		token: "live-session-token",
+		data:  transfer.TextData("live"),
+		local: "live-local",
+	}
+	defer func() { activeDataDrag = prev }()
+	live := &driver.DataDragEvent{Session: "live-session-token"}
+	resolveDataDrag(live)
+	if !live.Resolved || live.Local != "live-local" {
+		t.Fatalf("live session not resolved: resolved=%v local=%v", live.Resolved, live.Local)
+	}
+	if b, err := live.Data.Read(transfer.Text); err != nil || string(b) != "live" {
+		t.Fatalf("live Data.Read = %q, err=%v", b, err)
+	}
+}

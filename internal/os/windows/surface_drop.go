@@ -275,6 +275,7 @@ func (t *dropTarget) drop(data, pt, effect uintptr) {
 		d.Data = transfer.New(transfer.NewItem(reps...))
 	}
 	x, y := t.s.screenDIP(pt)
+	d.Resolved = false
 	if t.s.send(driver.SurfaceEvent{Kind: driver.DataDrop, X: x, Y: y, Drag: d, Files: nativeFiles}).Consumed() {
 		*(*uint32)(native(effect)) = uint32(d.Operation)
 	}

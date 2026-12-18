@@ -167,7 +167,7 @@ func resolveDataDrag(d *driver.DataDragEvent) {
 		return
 	}
 	d.Local = nil
-	if d.Resolved {
+	if d.Resolved && d.Session != "" {
 		d.Data, d.Resolved = transfer.Data{}, false
 	}
 	if s := activeDataDrag; s != nil && d.Session != "" && s.token == d.Session {

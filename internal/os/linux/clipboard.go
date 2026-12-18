@@ -392,7 +392,7 @@ func parseURIList(s string) []string {
 	}
 	var out []string
 	for line := range strings.SplitSeq(s, "\n") {
-		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		line = strings.TrimSpace(strings.TrimRight(line, "\r\x00"))
 		if line == "" || line[0] == '#' {
 			continue
 		}
