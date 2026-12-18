@@ -565,3 +565,67 @@ func TestEllipsisPreservesExplicitMaxLines(t *testing.T) {
 		t.Fatalf("Text().MaxLines(2).Ellipsis(): MaxLines=%d Truncate=%v, want 2, TruncateEnd", tx2.opts.MaxLines, tx2.opts.Truncate)
 	}
 }
+
+type stubAccessProvider struct {
+	hits int
+}
+
+func (p *stubAccessProvider) AccessChildCount() int { return 1 }
+func (p *stubAccessProvider) AccessChild(int) AccessChild {
+	return AccessChild{Access: Access{Role: input.RoleButton, Label: "Virtual"}}
+}
+func (p *stubAccessProvider) AccessAction(int, input.AccessActionKind, input.AccessActionEvent) bool {
+	p.hits++
+	return true
+}
+
+func TestAccessActionModalExemptPortal(t *testing.T) {
+	var rootRef, modalRef, exemptRef, virtRef Ref
+	var rootHits, modalHits, exemptHits int
+	virtProv := &stubAccessProvider{}
+
+	surf := rt.NewSurface(nil, 300, 200, 1)
+	v := newView(surf, func(c *Ctx) {
+		Box(c).Ref(&rootRef).Size(Px(80), Px(30)).Access(Access{
+			Role:     input.RoleButton,
+			Label:    "Root",
+			Actions:  input.ActionPress,
+			OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { rootHits++; return true },
+		})
+		Portal(c, PortalOpts{Modal: true}).Size(Px(120), Px(80)).Body(func() {
+			Box(c).Ref(&modalRef).Size(Px(80), Px(30)).Access(Access{
+				Role:     input.RoleButton,
+				Label:    "Modal",
+				Actions:  input.ActionPress,
+				OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { modalHits++; return true },
+			})
+		})
+		Portal(c, PortalOpts{ModalExempt: true}).Size(Px(120), Px(80)).Body(func() {
+			Box(c).Ref(&exemptRef).Size(Px(80), Px(30)).Access(Access{
+				Role:     input.RoleButton,
+				Label:    "Exempt",
+				Actions:  input.ActionPress,
+				OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { exemptHits++; return true },
+			})
+			Box(c).Ref(&virtRef).Size(Px(80), Px(30)).AccessVirtual(virtProv)
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	if v.handleAccessAction(osinput.SurfaceEvent{Kind: osinput.AccessAction, ID: uint64(rootRef.nodeID()), Action: input.AccessPress}) {
+		t.Fatal("expected AccessAction on non-exempt node behind modal to be blocked")
+	}
+	if !v.handleAccessAction(osinput.SurfaceEvent{Kind: osinput.AccessAction, ID: uint64(modalRef.nodeID()), Action: input.AccessPress}) {
+		t.Fatal("expected AccessAction inside modal portal to succeed")
+	}
+	if !v.handleAccessAction(osinput.SurfaceEvent{Kind: osinput.AccessAction, ID: uint64(exemptRef.nodeID()), Action: input.AccessPress}) {
+		t.Fatal("expected AccessAction inside ModalExempt portal to succeed")
+	}
+	if !v.handleAccessAction(osinput.SurfaceEvent{Kind: osinput.AccessAction, ID: virtualAccessID(virtRef.nodeID(), 0), Action: input.AccessPress}) {
+		t.Fatal("expected virtual AccessAction inside ModalExempt portal to succeed")
+	}
+	if rootHits != 0 || modalHits != 1 || exemptHits != 1 || virtProv.hits != 1 {
+		t.Fatalf("unexpected hit counts: root=%d modal=%d exempt=%d virt=%d", rootHits, modalHits, exemptHits, virtProv.hits)
+	}
+}

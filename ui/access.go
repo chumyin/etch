@@ -182,7 +182,7 @@ func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual 
 func (v *View) handleAccessAction(ev osinput.SurfaceEvent) bool {
 	topModal := v.topModalPortal()
 	allowed := func(id NodeID) bool {
-		return v.nodeAlive(id) && v.isNodeVisibleInTree(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node))
+		return v.nodeAlive(id) && v.isNodeVisibleInTree(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node) || v.isInModalExemptPortal(id))
 	}
 	aev := input.AccessActionEvent{Text: ev.Text, From: ev.From, To: ev.To}
 	if hostID, idx, isVirt := decodeVirtualAccessID(ev.ID); isVirt {
