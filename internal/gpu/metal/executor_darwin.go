@@ -98,6 +98,9 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	if r == nil || r.dev == nil || r.dev.closed.Load() || sc == nil || plan == nil {
 		return stats, nil
 	}
+	if r.deviceLost.Load() {
+		return stats, gpu.ErrDeviceLost
+	}
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
@@ -111,6 +114,9 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		}
 		releaseObj(r.curDrawable)
 		r.curCmd, r.curDrawable, r.curSync = 0, 0, false
+		if r.deviceLost.Load() {
+			return stats, gpu.ErrDeviceLost
+		}
 	}
 	tbdrAtts, tbdrTier, tbdrNeedPrivate, mainNeedStore, needDrawableRead := analyzeMainPassPlan(sc, plan, res, r.dev.supportsFramebufferFetch)
 	var targetTex, drawable id
@@ -148,6 +154,10 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	}
 	r.finishSlot(r.curSlot, r.slots[r.curSlot].cmd)
 	r.slots[r.curSlot].cmd = 0
+	if r.deviceLost.Load() {
+		releaseObj(drawable)
+		return stats, gpu.ErrDeviceLost
+	}
 	slot, seq := &r.slots[r.curSlot], r.frameSeq.Add(1)
 	r.curFrameSeq = seq
 	r.fence, r.computeFence = slot.fence, slot.computeFence
@@ -167,6 +177,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	tStart := time.Now()
 	cmd := msg0(r.dev.queue, selCommandBufferWithUnretainedRefs)
 	if cmd == 0 {
+		r.deviceLost.Store(true)
 		releaseObj(drawable)
 		return stats, gpu.ErrDeviceLost
 	}

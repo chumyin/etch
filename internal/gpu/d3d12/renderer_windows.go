@@ -709,6 +709,21 @@ func (r *Renderer) BufferAge() uint32 {
 	return 0
 }
 
+func (r *Renderer) targetsValid() bool {
+	if r.isOffscr {
+		return r.offscreenTex.res != 0
+	}
+	if r.swapChain == 0 {
+		return true
+	}
+	for i := range swapBufferCount {
+		if r.swapBufs[i].res == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Renderer) Resize(width, height int, scale float32) error {
 	if r == nil || r.dev == nil || r.dev.IsLost() {
 		return gpu.ErrDeviceLost
@@ -718,7 +733,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if scale > 0 {
 		r.scale = scale
 	}
-	sameSize := width == r.width && height == r.height && (!r.isOffscr || r.offscreenTex.res != 0)
+	sameSize := width == r.width && height == r.height && r.targetsValid()
 	if sameSize && !scaleChanged {
 		return nil
 	}
@@ -735,7 +750,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.completeLastTexReg()
 	r.store.drainRetired(0, true)
 	r.dev.psoRetirer.Drain(false, releaseCOM)
-	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
+	r.needFullFrame, r.offscreenRendered = true, false
 	r.seenGen, r.seenSeq = [swapBufferCount]uint64{}, [swapBufferCount]uint64{}
 	if err := r.ensureDepthBuffer(width, height); err != nil {
 		if r.dev.IsLost() {
@@ -758,6 +773,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 			}
 			return fmt.Errorf("d3d12: offscreen target %dx%d creation failed", width, height)
 		}
+		r.width, r.height = width, height
 		return nil
 	}
 	if r.swapChain != 0 {
@@ -775,6 +791,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 			return err
 		}
 	}
+	r.width, r.height = width, height
 	return nil
 }
 
@@ -1142,13 +1159,16 @@ func (r *Renderer) readbackTex(t *gpuTex, swapRB bool, dst []byte) (int, int, in
 		return 0, 0, 0, false
 	}
 	stride, need := t.w*4, t.w*4*t.h
-	if len(dst) < need {
+	if len(dst) < need || r.dev == nil || r.dev.IsLost() {
 		return stride, t.w, t.h, false
 	}
 	if r.hasPendingSubmit {
 		_ = r.Present()
 	}
 	r.waitAllInFlight()
+	if r.dev.IsLost() {
+		return stride, t.w, t.h, false
+	}
 	rowPitch := (stride + 255) &^ 255
 	totBytes := uint64(rowPitch * t.h)
 	if r.readbackBuf.res == 0 || r.readbackBuf.capBytes < totBytes {
@@ -1160,8 +1180,14 @@ func (r *Renderer) readbackTex(t *gpuTex, swapRB bool, dst []byte) (int, int, in
 		r.readbackBuf = gpuBuf{res: res, ptr: ptr, capBytes: totBytes}
 	}
 	slot := &r.slots[r.curSlot]
-	_ = com1(slot.alloc, slotAllocReset)
-	_ = com3(r.cl, slotCLReset, slot.alloc, 0)
+	if hr := com1(slot.alloc, slotAllocReset); failed(hr) {
+		_ = r.dev.checkDeviceLost("CommandAllocator::Reset", hr)
+		return stride, t.w, t.h, false
+	}
+	if hr := com3(r.cl, slotCLReset, slot.alloc, 0); failed(hr) {
+		_ = r.dev.checkDeviceLost("CommandList::Reset", hr)
+		return stride, t.w, t.h, false
+	}
 	prevState, prevLayout := t.curState, t.curLayout
 	r.transitionTex(t, d3d12ResStateCopySource, d3d12BarrierLayoutCopySource, d3d12BarrierSyncCopy, d3d12BarrierAccessCopySource)
 	srcLoc := d3d12TextureCopyLocation{Resource: t.res, Type: 0}
@@ -1171,11 +1197,21 @@ func (r *Renderer) readbackTex(t *gpuTex, swapRB bool, dst []byte) (int, int, in
 	}
 	com7(r.cl, slotCLCopyTextureRegion, uintptr(unsafe.Pointer(&dstLoc)), 0, 0, 0, uintptr(unsafe.Pointer(&srcLoc)), 0)
 	r.transitionTex(t, prevState, prevLayout, d3d12BarrierSyncAll, d3d12BarrierAccessCommon)
-	_ = com1(r.cl, slotCLClose)
+	if hr := com1(r.cl, slotCLClose); failed(hr) {
+		_ = r.dev.checkDeviceLost("CommandList::Close", hr)
+		return stride, t.w, t.h, false
+	}
 	com3(r.dev.queue, slotQueueExecuteCommandLists, 1, uintptr(unsafe.Pointer(&r.cl)))
 	fv := r.fenceSeq.Add(1)
-	_ = com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(fv))
+	if hr := com3(r.dev.queue, slotQueueSignal, r.fence, uintptr(fv)); failed(hr) {
+		_ = r.dev.checkDeviceLost("CommandQueue::Signal", hr)
+		return stride, t.w, t.h, false
+	}
 	waitFence(r.fence, fv)
+	if r.dev.IsLost() || uint64(com1(r.fence, slotFenceGetCompletedValue)) == ^uint64(0) {
+		r.dev.MarkLost()
+		return stride, t.w, t.h, false
+	}
 	src := unsafe.Slice((*byte)(r.readbackBuf.ptr), totBytes)
 	for y := range t.h {
 		copy(dst[y*stride:(y+1)*stride], src[y*rowPitch:y*rowPitch+stride])

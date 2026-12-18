@@ -5,6 +5,7 @@ package metal
 import (
 	"fmt"
 	"image"
+	"log"
 	"math"
 	"os"
 	"runtime"
@@ -48,6 +49,7 @@ type Renderer struct {
 	seenDrawableIDs                                                                                                                               [maxTrackedDrawables]uint32
 	seenDrawableSeq                                                                                                                               [maxTrackedDrawables]uint64
 	eventVal, frameSeq, startedSeq, completedSeq                                                                                                  atomic.Uint64
+	deviceLost                                                                                                                                    atomic.Bool
 	curFrameSeq                                                                                                                                   uint64
 	slotSeqs                                                                                                                                      [maxInFlight]uint64
 	sceneUpload                                                                                                                                   gpu.SceneUploadTracker
@@ -230,6 +232,9 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		}
 	}
 	r.waitAllInFlight()
+	if r.deviceLost.Load() {
+		return gpu.ErrDeviceLost
+	}
 	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext, r.lastQueriedSurfID, r.lastQueriedAge, r.needFullFrame, r.offscreenRendered = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0, 0, 0, true, false
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
@@ -430,6 +435,9 @@ func (r *Renderer) Destroy() {
 }
 func (r *Renderer) Present() error {
 	if r.curCmd == 0 {
+		if r != nil && r.deviceLost.Load() {
+			return gpu.ErrDeviceLost
+		}
 		return nil
 	}
 	runtime.LockOSThread()
@@ -468,6 +476,9 @@ func (r *Renderer) Present() error {
 		r.firstSent = true
 		r.host.FirstFrame()
 	}
+	if r.deviceLost.Load() {
+		return gpu.ErrDeviceLost
+	}
 	return nil
 }
 func (r *Renderer) FrameFenceState() (uint64, uint64, uint64, bool) {
@@ -491,9 +502,22 @@ func (r *Renderer) finishSlot(slotIdx int, cmd id) {
 		r.slotRetireVals[slotIdx] = 0
 	}
 }
+func (r *Renderer) checkCmdStatus(cmd id) bool {
+	if cmd == 0 {
+		return true
+	}
+	if status := uint64(msg0(cmd, selStatus)); status == mtlCommandBufferStatusError {
+		errObj := msg0(cmd, selError)
+		log.Printf("metal: command buffer failed: %s", nsErrorMessage(errObj))
+		r.deviceLost.Store(true)
+		return false
+	}
+	return true
+}
 func (r *Renderer) finishCmd(cmd id) {
 	if cmd != 0 {
 		msg0(cmd, selWaitUntilCompleted)
+		r.checkCmdStatus(cmd)
 		if t0, t1 := msgF64(cmd, selGPUStartTime), msgF64(cmd, selGPUEndTime); t1 > t0 {
 			r.lastGPUDurationUS = (t1 - t0) * 1e6
 		}
@@ -559,16 +583,26 @@ func (r *Renderer) readbackTexture(tex id, w, h int, swapRB bool, dst []byte) (i
 	} else {
 		r.waitAllInFlight()
 	}
+	if r.deviceLost.Load() {
+		return stride, w, h, false
+	}
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	r.readbackBuf.ensureExact(r.dev.mtlDev, r.resSet, uint64(need))
 	cmd := msg0(r.dev.queue, selCommandBuffer)
+	if cmd == 0 {
+		r.deviceLost.Store(true)
+		return stride, w, h, false
+	}
 	blit := msg0(cmd, selBlitCommandEncoder)
 	blitCopyTextureToBuffer(blit, tex, 0, 0, mtlOrigin{}, mtlSize{uint64(w), uint64(h), 1}, r.readbackBuf.buf, 0, uint64(stride), uint64(need))
 	msg0(blit, selEndEncoding)
 	msg0(cmd, selCommit)
 	msg0(cmd, selWaitUntilCompleted)
+	if !r.checkCmdStatus(cmd) {
+		return stride, w, h, false
+	}
 	copy(dst[:need], unsafe.Slice((*byte)(r.readbackBuf.ptr), need))
 	if need > 1<<20 {
 		msg1(r.readbackBuf.buf, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
