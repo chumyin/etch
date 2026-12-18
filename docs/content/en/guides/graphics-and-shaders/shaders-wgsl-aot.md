@@ -22,19 +22,19 @@ import (
 
 ```mermaid
 flowchart LR
-    WGSL["glow_card.etch.wgsl<br/>(Standard W3C WGSL +<br/>// etch:shader directive)"]
-    CLI["go tool etch shaders / build / dev<br/>(Pure-Go gogpu/naga AOT)"]
-    CACHE[".etch/cache/shaders/<br/>Content-Addressed Cache"]
+    WGSL["*.etch.wgsl"]
+    CLI["go tool etch shaders"]
+    CACHE["Shader Cache"]
 
-    subgraph Generated["Generated Per-Package Go Files"]
-        COMMON["shaders_gen.go<br/>var GlowCard gpu.ShaderAsset<br/>type GlowCardParams struct"]
-        DARWIN["shaders_darwin_gen.go<br/>//go:build darwin<br/>MTLLib or MSL 3.0"]
-        LINUX["shaders_linux_gen.go<br/>//go:build linux<br/>SPIR-V 1.6"]
-        WIN["shaders_windows_gen.go<br/>//go:build windows<br/>HLSL SM 5.1"]
-        OTHER["shaders_other_gen.go<br/>//go:build !darwin && !linux && !windows"]
+    subgraph Generated["Generated Go Files"]
+        COMMON["shaders_gen.go"]
+        DARWIN["Metal · darwin"]
+        LINUX["SPIR-V · linux"]
+        WIN["HLSL · windows"]
+        OTHER["Stub · other"]
     end
 
-    APP["Your Go App Binary<br/>(Zero naga bloat;<br/>only target OS payload linked)"]
+    APP["Go App Binary"]
 
     WGSL --> CLI
     CACHE <--> CLI
@@ -44,10 +44,10 @@ flowchart LR
     CLI --> WIN
     CLI --> OTHER
     COMMON --> APP
-    DARWIN -.->|"darwin build"| APP
-    LINUX -.->|"linux build"| APP
-    WIN -.->|"windows build"| APP
-    OTHER -.->|"other build"| APP
+    DARWIN -.-> APP
+    LINUX -.-> APP
+    WIN -.-> APP
+    OTHER -.-> APP
 ```
 
 ---

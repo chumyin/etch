@@ -295,11 +295,11 @@ Standard in-window [`ui.Portal`](../core/flyouts-and-portals.md) menus are clipp
 
 ```mermaid
 flowchart LR
-    MENU["Menu / ContextMenu / MenuBar"] --> CHK{"Flyout: true?"}
-    CHK -- "No" --> PORTAL["In-window ui.Portal (InFlyout: false)"]
-    CHK -- "Yes" --> OPEN["c.OpenFlyout(FlyoutSpec)"]
-    OPEN -- "Supported" --> OS["OS-backed ui.Flyout Window (InFlyout: true, HasMaterial)"]
-    OPEN -- "Returns nil (headless / unsupported)" --> PORTAL
+    MENU["Menu / ContextMenu"] --> CHK{"Flyout?"}
+    CHK -- "No" --> PORTAL["ui.Portal"]
+    CHK -- "Yes" --> OPEN["OpenFlyout"]
+    OPEN -- "Supported" --> OS["OS Flyout Window"]
+    OPEN -- "Fallback" --> PORTAL
 ```
 
 | Flyout Option | Type | Description |

@@ -27,21 +27,21 @@ Etch ships a self-contained, pure-Go toolchain (`cmd/etch`), a two-process live 
 
 ```mermaid
 flowchart LR
-    Code["Go + *.etch.wgsl + locales/*.json"] --> Dev["go tool etch dev / go tool etch dev --live"]
-    Code --> Shaders["go tool etch shaders (AOT WGSL)"]
-    Code --> I18n["go tool etch i18n (gen / sync / check)"]
-    Code --> Build["go tool etch build --bundle"]
+    Code["Source"] --> Dev["etch dev --live"]
+    Code --> Shaders["etch shaders"]
+    Code --> I18n["etch i18n"]
+    Code --> Build["etch build"]
 
-    Dev --> Host["Process A: Persistent OS/GPU Host + DevTools"]
-    Host <-->|"ETCHFRM2 SHM + IPC"| App["Process B: Your Etch App"]
-    Ctl["go tool etch ctl"] <-->|"Unix sock / loopback TCP"| Host
+    Dev --> Host["Scene Host & DevTools"]
+    Host <-->|"SHM + IPC"| App["Etch App"]
+    Ctl["etch ctl"] <--> Host
 
-    Ctl -->|"trace stop -o trace.json"| Trace["go tool etch trace (export / gen-test)"]
-    Trace -->|"Perfetto JSON"| Perfetto["Chrome / Perfetto UI"]
-    Trace -->|"Go replay helper"| UITest["go test (ui/uitest)"]
+    Ctl --> Trace["etch trace"]
+    Trace --> Perfetto["Perfetto UI"]
+    Trace --> UITest["ui/uitest"]
 
-    Build --> Sign["go tool etch sign / go tool etch notarize"]
-    Sign --> Pkg["go tool etch package (.dmg / .deb / .tar.gz / .zip)"]
+    Build --> Sign["etch sign / notarize"]
+    Sign --> Pkg["etch package"]
 ```
 
 ## Quick Workflow Index

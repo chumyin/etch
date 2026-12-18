@@ -17,15 +17,15 @@ The Core section documents the two foundational packages every Etch 1.0 desktop 
 
 ```mermaid
 flowchart TD
-    App["etch.App (OS Main Thread Event Loop)"] --> Win["etch.Window & Screen / WindowState"]
-    App --> Flyout["etch.NewFlyout (OS Child Windows & FitContent)"]
-    Win -- "WindowOptions.Content: view.Content()" --> View["ui.View (Retained Arena Tree)"]
-    View --> State["Scopes, Memo, ui.State, Context, ui.Task & Timers"]
-    View --> Layout["Layout: Flex (Row/Col), Wrap, Grid, ZStack, Sticky, Custom, Viewport"]
-    View --> Style["Styling & Chrome: Color, Brush, Border, Squircle, Shadows, Filters, Material"]
-    View --> Input["Input, Focus Traps, IME, Drag & Drop, Accessibility"]
-    View --> Text["Text, TextState, TextSource, RichText, Selectable -> gfx/text"]
-    View --> Portal["In-Window ui.Portal & AnchorTo / c.OpenFlyout"]
+    App["etch.App"] --> Win["Window & Screen"]
+    App --> Flyout["Flyout Windows"]
+    Win --> View["ui.View"]
+    View --> State["Scopes & State"]
+    View --> Layout["Layout"]
+    View --> Style["Styling & Chrome"]
+    View --> Input["Input, Focus & DnD"]
+    View --> Text["Text & RichText"]
+    View --> Portal["Portals & Anchors"]
 ```
 
 ### How the Pieces Connect

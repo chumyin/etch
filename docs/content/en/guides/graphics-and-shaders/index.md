@@ -14,27 +14,27 @@ Every layer of the graphics stack is :badge[CGO_ENABLED=0]{variant="accent"} :ba
 
 ```mermaid
 flowchart LR
-    subgraph Public["Public Application APIs"]
-        UI["ui.Canvas / ui.Image / ui.SVG<br/>ui.Texture / ui.Shader / ui.Material"]
-        GFX["gfx/geom · gfx/svg · gfx/gpu"]
-        WGSL["*.etch.wgsl<br/>(go tool etch shaders AOT via gogpu/naga)"]
+    subgraph Public["Public APIs"]
+        UI["Canvas · Image · SVG · Shader"]
+        GFX["gfx/*"]
+        WGSL["*.etch.wgsl"]
     end
 
-    subgraph Runtime["Engine Runtime (L1 → L0 Internals)"]
-        SCENE["Retained GPUScene<br/>Pool Deltas & Dirty Rects"]
-        RDG["RDG Compiler<br/>TBDR Memoryless vs IMR L2 Scratch"]
+    subgraph Runtime["Runtime"]
+        SCENE["Retained GPUScene"]
+        RDG["RDG Compiler"]
     end
 
-    subgraph Backends["GPU & CPU Backends"]
-        MTL["Metal 3.0+<br/>(macOS TBDR / UMA)"]
-        D3D["Direct3D 12<br/>(Windows IMR + DComp)"]
-        VK["Vulkan 1.3<br/>(Linux IMR / TBDR Local Read)"]
-        SW["Software Rasterizer<br/>(Deterministic CPU / uitest)"]
+    subgraph Backends["Backends"]
+        MTL["Metal 3"]
+        D3D["Direct3D 12"]
+        VK["Vulkan 1.3"]
+        SW["Software"]
     end
 
     UI --> SCENE
     GFX --> UI
-    WGSL -->|"gpu.ShaderAsset"| UI
+    WGSL --> UI
     SCENE --> RDG
     RDG --> MTL
     RDG --> D3D

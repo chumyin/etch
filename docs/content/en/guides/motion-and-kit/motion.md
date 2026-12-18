@@ -41,10 +41,10 @@ Unless you explicitly subscribe to a numeric value via `ui.AnimateFloat` or regi
 
 ```mermaid
 flowchart LR
-    L2["L2 ui Scope Build (runs once on state change)"] -- "Set target / bind ChannelID" --> CB["L1 ChannelBank (pointer-free slots + expr DAG)"]
-    CB -- "120 Hz vsync step (0 L2 rebuilds)" --> Patch["In-place GPU Scene Patch + Dirty Rects"]
-    Patch --> L0["L0 Renderer (Metal / D3D12 / Vulkan / Software)"]
-    CB -. "Optional OnSettle / Presence unmount" .-> L2
+    L2["L2 ui Scope"] -- "Bind Channel" --> CB["L1 ChannelBank"]
+    CB -- "Vsync Step" --> Patch["Scene Patch"]
+    Patch --> L0["L0 Renderer"]
+    CB -. "OnSettle" .-> L2
 ```
 
 ## The `motion` Package: Specs & Value Steppers

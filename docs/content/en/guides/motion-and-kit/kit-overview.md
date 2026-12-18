@@ -32,19 +32,19 @@ L3 Kit encapsulates all of that behavior so your design system owns **100% of th
 
 ```mermaid
 flowchart TD
-    DS["Your Design System (Visual Craft & Layout)"]
+    DS["Design System"]
     DS --> CTRL["kit/control"]
     DS --> EDIT["kit/edit"]
     DS --> COLL["kit/collection"]
     DS --> NAV["kit/nav"]
     DS --> OVR["kit/overlay"]
     DS --> PANE["kit/pane"]
-    CTRL --> FOCUS["kit/focus (Roving, Selection, Typeahead, HoverDelay)"]
+    CTRL --> FOCUS["kit/focus"]
     COLL --> FOCUS
     NAV --> FOCUS
     OVR --> FOCUS
     EDIT --> OVR
-    FOCUS --> PUB["Public L0–L2 APIs (ui, gfx, sys — zero internal/*)"]
+    FOCUS --> PUB["Public APIs"]
     EDIT --> PUB
     PANE --> PUB
 ```

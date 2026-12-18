@@ -110,12 +110,12 @@ Etch separates headless widgets, retained UI, display-rate motion, GPU rendering
 
 ```mermaid
 flowchart TB
-    L3["L3 Headless Kit (kit/control, edit, collection, nav, overlay, pane, focus)"]
-    L2["L2 Retained UI (ui: View, Ctx, Scopes, State, Layout, Styling, Text, Canvas, Shader)"]
-    L1["L1 Motion & Compositor (motion, ChannelBank, Hover Leasing, FLIP, Scroll, HitIndex)"]
-    L0["L0 GPU Scene & RDG (Metal 3.0+ / Direct3D 12 / Vulkan 1.3 / Software)"]
-    OS["Zero-CGO OS, Text & i18n (etch, sys/*, native/*, gfx/text, i18n)"]
-    Tools["Toolchain & Testing (go tool etch dev --live, DevTools, go tool etch ctl, go tool etch shaders, ui/uitest)"]
+    L3["L3 Headless Kit"]
+    L2["L2 Retained UI"]
+    L1["L1 Motion & Compositor"]
+    L0["L0 GPU Scene & RDG"]
+    OS["OS, Text & i18n"]
+    Tools["CLI, DevTools & UITest"]
 
     L3 --> L2
     L2 --> L1

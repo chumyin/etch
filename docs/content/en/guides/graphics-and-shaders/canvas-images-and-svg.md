@@ -392,11 +392,11 @@ ui.AsyncImage(c, imageURL, func(ctx context.Context) (image.Image, error) {
 
 ```mermaid
 flowchart LR
-    XML["SVG XML Bytes"] --> DOM["DOM Parser<br/>(max 128 depth, 100k nodes)"]
-    DOM --> CSS["CSS Cascade<br/>(tag/#id/.class, combinators,<br/>@media prefers-color-scheme)"]
-    CSS --> COMP["IR Compiler<br/>(Paths, Strokes, Gradients,<br/>Clips, &lt;use&gt;, &lt;marker&gt;, &lt;text&gt;)"]
-    COMP --> DOC["Immutable *svg.Doc<br/>(Light + optional Dark IR ops)"]
-    DOC --> EMIT["ui.SVG / cv.DrawSVG<br/>(0-alloc Emit → GPU CurveTable)"]
+    XML["SVG XML"] --> DOM["DOM Parser"]
+    DOM --> CSS["CSS Cascade"]
+    CSS --> COMP["IR Compiler"]
+    COMP --> DOC["svg.Doc"]
+    DOC --> EMIT["GPU CurveTable"]
 ```
 
 ### Parsing Once, Rendering Everywhere

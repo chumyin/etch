@@ -23,33 +23,33 @@ Etch enforces a strict acyclic import graph (`TestSemanticTierImportDAG` in [`im
 
 ```mermaid
 flowchart TD
-    App["Your Application"]
+    App["Application"]
 
-    subgraph L3["L3: Headless Primitives"]
-        Kit["kit/{control, edit, collection, nav, overlay, pane, focus}"]
+    subgraph L3["L3 Kit"]
+        Kit["kit/*"]
     end
 
-    subgraph L2["L2: Retained Arena UI"]
-        UI["ui (View, Ctx, Scope, State, Layout, Retained Emit)"]
-        UITest["ui/uitest (Headless Virtual-Clock Harness)"]
+    subgraph L2["L2 UI"]
+        UI["ui"]
+        UITest["ui/uitest"]
     end
 
-    subgraph L1["L1: Motion & Compositor Runtime"]
-        Motion["motion (Springs, Tweens, Transitions, Scroll Physics)"]
-        RT["internal/rt (Surface, ChannelBank, SceneStore, HitIndex, DirtyGrid, Pacer, Residency)"]
+    subgraph L1["L1 Runtime"]
+        Motion["motion"]
+        RT["internal/rt"]
     end
 
-    subgraph L0["L0: Scene, Text, Shaders & GPU"]
-        GFX["gfx/{geom, gpu, svg, text}"]
-        Scene["internal/gfx/{scene, gpu} (GPUScene, RDGCompiler, DirtyRects)"]
-        Backends["internal/gpu/{metal, d3d12, vulkan, software}"]
+    subgraph L0["L0 Graphics"]
+        GFX["gfx/*"]
+        Scene["internal/gfx/*"]
+        Backends["internal/gpu/*"]
     end
 
-    subgraph OS["Platform, System & Zero-CGO Substrate"]
-        RootEtch["etch (App, Window, Flyout, Main Loop)"]
-        Sys["sys/{menu, dialog, clipboard, input, locale, theme, shell, paths, spelling, transfer} + i18n"]
-        Native["native/{macos, windows, linux}"]
-        OSDrv["internal/os/{darwin, windows, linux} via c0 + purego + wlx"]
+    subgraph OS["OS Substrate"]
+        RootEtch["etch"]
+        Sys["sys/* · i18n"]
+        Native["native/*"]
+        OSDrv["internal/os/*"]
     end
 
     App --> Kit
@@ -85,28 +85,28 @@ When an input event, reactive `State.Set`, or VSync tick arrives, Etch runs only
 
 ```mermaid
 sequenceDiagram
-    participant OS as OS Event / VSync
-    participant L1 as L1 Surface (Router + ChannelBank)
-    participant L2 as L2 ui.View (Scopes + Layout + Emit)
-    participant RDG as L0 RDGCompiler + Culling
-    participant GPU as L0 GPU Backend (Metal / D3D12 / Vulkan / SW)
+    participant OS as OS / VSync
+    participant L1 as L1 Surface
+    participant L2 as L2 ui.View
+    participant RDG as RDG Compiler
+    participant GPU as GPU Backend
 
-    OS->>L1: SurfaceEvent (Pointer / Scroll / Key / Frame)
-    alt L1-only interaction (scroll wheel, hover lease, active spring/FLIP)
-        L1->>L1: Router.Handle + ChannelBank.StepAll (0 L2 rebuilds)
-        L1->>L1: Patch GPUScene pools in-place + DirtyGrid.MarkRect
-    else Structural or State change
-        L1->>L2: Deliver event / wake dirty scopes
-        L2->>L2: Rebuild dirty Scopes only -> Scope-local relayout -> Retained segment emit
-        L2->>L1: Surface.CommitScene(SceneTxn)
+    OS->>L1: SurfaceEvent
+    alt L1-only interaction
+        L1->>L1: Route & step channels
+        L1->>L1: Patch scene & mark dirty
+    else State or structure change
+        L1->>L2: Deliver event
+        L2->>L2: Rebuild, relayout & emit
+        L2->>L1: CommitScene
     end
-    alt Completely idle (no damage, no active channels)
-        L1-->>OS: IdleSkip (0 GPU work) + Residency timer
-    else Dirty damage or motion active
-        L1->>RDG: DirtyGrid.CommitAndResolve(BufferAge) + SelectSceneCullMode
-        RDG->>RDG: RDGCompiler.Compile(GPUScene, Caps, CullMode)
-        RDG->>GPU: Renderer.Render(GPUScene, RDGPlan, Resources)
-        GPU-->>OS: Present swapchain (partial or full damage)
+    alt Idle
+        L1-->>OS: IdleSkip
+    else Dirty
+        L1->>RDG: Resolve damage & cull mode
+        RDG->>RDG: Compile plan
+        RDG->>GPU: Render
+        GPU-->>OS: Present
     end
 ```
 
@@ -180,21 +180,21 @@ Every frame, `gpu.RDGCompiler.Compile` lowers `GPUScene` into a zero-allocation 
 
 ```mermaid
 flowchart LR
-    Scene["GPUScene (Spans + LayerOps)"] --> Mode{"Hardware Caps Check"}
+    Scene["GPUScene"] --> Mode{"GPU Caps"}
 
-    Mode -->|"Metal UMA or Vulkan LazilyAllocated\n(MaxMemorylessDepth = 4)"| TBDR["RDGLowerTBDRMemoryless"]
-    Mode -->|"Desktop D3D12 or Vulkan IMR\n(IMRScratchBudgetBytes = 2 MiB)"| IMR["RDGLowerIMRL2Scratch"]
+    Mode -->|"TBDR / UMA"| TBDR["Memoryless Lowering"]
+    Mode -->|"Desktop IMR"| IMR["L2 Scratch Lowering"]
 
-    TBDR --> T1["RDGPassLayerPush / Pop\nOn-chip Tile-SRAM (Memoryless)"]
-    TBDR --> T2["Framebuffer Fetch / Local Read\n0 offscreen DRAM traffic"]
+    TBDR --> T1["On-chip Tile SRAM"]
+    TBDR --> T2["Framebuffer Fetch"]
 
-    IMR --> I1["2048x2048 L2 Scratch Atlas\n(Scissored per-group RT for nested layers)"]
-    IMR --> I2["coalesceScratchPasses\nBatch non-overlapping groups"]
-    IMR --> I3["hoistScratchPrePasses\nAvoid mid-frame mainFB Store+Load flush"]
+    IMR --> I1["Scratch Atlas"]
+    IMR --> I2["Coalesce Passes"]
+    IMR --> I3["Hoist Pre-Passes"]
 
-    T1 --> Blur["RDGPassComputeROIBlur\n(Pixel-snapped 1:1 ROI Gaussian / Progressive Blur)"]
+    T1 --> Blur["ROI Blur Pass"]
     I3 --> Blur
-    Blur --> Main["RDGPassMainRender\n(Pass A Early-Z Opaque + Pass B Unified Blend)"]
+    Blur --> Main["Main Render"]
 ```
 
 - **TBDR Memoryless path (`RDGLowerTBDRMemoryless`):** On Apple Silicon (Metal UMA) and TBDR Vulkan GPUs supporting lazily allocated attachments + dynamic rendering local read, up to `4` nested opacity/blend layers stay entirely inside on-chip Tile-SRAM with zero offscreen texture allocations or DRAM store/load round-trips.

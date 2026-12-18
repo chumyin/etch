@@ -236,19 +236,19 @@ Etch solves this with two mechanisms in `TextureRegistry`:
 
 ```mermaid
 sequenceDiagram
-    participant Producer as Video / 3D Producer
+    participant Producer as Producer
     participant Reg as TextureRegistry
-    participant GPU as Etch GPU Backend (Metal/D3D12/VK)
+    participant GPU as GPU Backend
 
-    Producer->>Reg: UpdateTexture(h, Frame N + OnRelease_N)
-    Reg-->>Producer: h' (gen+1)
-    GPU->>Reg: Get(id) during Frame F encode
-    GPU->>GPU: Wait(SyncFence, SyncValue) → Sample Frame N
-    GPU->>Reg: RetireOnFence(id, fence_F)
-    Producer->>Reg: UpdateTexture(h', Frame N+1 + OnRelease_N+1)
-    Note over Reg: OnRelease_N enters retire ring<br/>(gated on fence_F / 3 frames)
-    GPU-->>Reg: CompleteFence(fence_F)
-    Reg->>Producer: Invoke OnRelease_N() (safe to recycle Frame N!)
+    Producer->>Reg: UpdateTexture N
+    Reg-->>Producer: Handle gen+1
+    GPU->>Reg: Get frame N
+    GPU->>GPU: Wait fence & sample
+    GPU->>Reg: RetireOnFence
+    Producer->>Reg: UpdateTexture N+1
+    Note over Reg: OnRelease waits for fence
+    GPU-->>Reg: CompleteFence
+    Reg->>Producer: OnRelease N
 ```
 
 ---

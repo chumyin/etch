@@ -45,30 +45,30 @@ In standard desktop development, restarting an application tears down the OS win
 
 ```mermaid
 flowchart LR
-    subgraph ProcA["Process A — Persistent Scene Host (go tool etch dev --live)"]
-        OSWin["OS Window(s) + Native Menus + Focus"]
-        GPU["Metal / D3D12 / Vulkan Renderer & Swapchain"]
-        Vault["Session StateVault (bounded 64 MiB)"]
-        DT["DevTools Workbench + Status Pill + Diff Overlay"]
-        CtlA["Public Control Server (go tool etch ctl)"]
+    subgraph ProcA["Process A — Host"]
+        OSWin["OS Window & Menus"]
+        GPU["GPU Swapchain"]
+        Vault["StateVault"]
+        DT["DevTools"]
+        CtlA["Control Server"]
     end
 
-    subgraph IPC["Local IPC + Zero-Copy Shared Memory"]
-        SHM["2-Slot Double-Buffered SHM Ring\n(8 MiB/slot, ETCHFRM2 frames)"]
-        Sock["Unix Socket / Loopback TCP\n(FrameReady / FrameAck / Input / RPC)"]
+    subgraph IPC["IPC & SHM"]
+        SHM["SHM Ring"]
+        Sock["Local Socket"]
     end
 
-    subgraph ProcB["Process B — Your Compiled Etch App"]
-        UI["ui.View + L1 Surface + ChannelBank"]
-        AppState["App Logic & State"]
-        CtlB["Child Control Server (proxied by Process A)"]
+    subgraph ProcB["Process B — App"]
+        UI["ui.View & L1"]
+        AppState["App State"]
+        CtlB["Child Control"]
     end
 
-    UI -->|"Encode ETCHFRM2"| SHM
-    SHM -->|"Decode on OS main thread"| GPU
-    ProcB <-->|"32B FrameReady / 56B FrameAck + Input"| Sock
+    UI --> SHM
+    SHM --> GPU
+    ProcB <--> Sock
     Sock <--> ProcA
-    CtlA <-->|"Upstream proxy for L2 tree/node/input"| CtlB
+    CtlA <--> CtlB
 ```
 
 ### Why Windows & GPU Context Survive Reloads with Zero Flicker

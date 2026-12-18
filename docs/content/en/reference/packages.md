@@ -361,16 +361,16 @@ Etch organizes its packages into a strict acyclic dependency graph verified on e
 
 ```mermaid
 flowchart TD
-    kit["L3: kit/* (control, edit, collection, nav, overlay, pane, focus)"]
-    uitest["Testing: ui/uitest"]
+    kit["L3: kit/*"]
+    uitest["ui/uitest"]
     ui["L2: ui"]
-    etch["App & Windowing: github.com/ekesti/etch"]
-    native["OS Escape Hatches: native/{macos,windows,linux}"]
-    sys["System Services: sys/*"]
-    i18n["Localization: i18n"]
-    motion["Motion: motion"]
-    gfx["Graphics: gfx/{gpu,svg,text}"]
-    leaf["Zero-Dep Leaves: gfx/geom, sys/transfer"]
+    etch["etch"]
+    native["native/*"]
+    sys["sys/*"]
+    i18n["i18n"]
+    motion["motion"]
+    gfx["gfx/*"]
+    leaf["gfx/geom · sys/transfer"]
 
     kit --> ui
     kit --> motion

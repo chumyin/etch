@@ -85,14 +85,14 @@ Every frame, `RDGCompiler.Compile` lowers the retained `GPUScene` into a linear 
 
 ```mermaid
 flowchart TD
-    SCENE["GPUScene<br/>(Items, Spans, LayerOps)"] --> MODE{"Backend Caps?"}
-    MODE -->|"Metal UMA or<br/>Vulkan LazilyAllocated + LocalRead"| TBDR["RDGLowerTBDRMemoryless<br/>(Tile-SRAM depth ≤ 4)"]
-    MODE -->|"D3D12 / Desktop Vulkan IMR"| IMR["RDGLowerIMRL2Scratch<br/>(2 MiB L2 Scratch Atlas +<br/>Per-Group RT Overflow)"]
-    TBDR --> PASSES["Emit Pass Sequence<br/>(GPUCull, MainRender, LayerPush/Pop,<br/>ComputeROIBlur, Export)"]
+    SCENE["GPUScene"] --> MODE{"GPU Caps"}
+    MODE -->|"TBDR / UMA"| TBDR["Memoryless Lowering"]
+    MODE -->|"IMR"| IMR["L2 Scratch Lowering"]
+    TBDR --> PASSES["Emit Pass Sequence"]
     IMR --> PASSES
-    PASSES --> COAL["1. coalesceScratchPasses<br/>Batch non-overlapping scratch pre-renders"]
-    COAL --> HOIST["2. hoistScratchPrePasses<br/>Hoist top-level scratch renders before<br/>MainRender(mainFB)"]
-    HOIST --> EXEC["Backend Executor<br/>(Metal / D3D12 / Vulkan / Software)"]
+    PASSES --> COAL["Coalesce Scratch"]
+    COAL --> HOIST["Hoist Pre-Passes"]
+    HOIST --> EXEC["Backend Executor"]
 ```
 
 ### Key RDG Optimizations
@@ -264,18 +264,18 @@ Production desktop apps always use the OS-native backend order above; there is *
 
 ```mermaid
 stateDiagram-v2
-    [*] --> StartupGPU: darwin Metal->Vulkan | windows D3D12 | linux Vulkan
+    [*] --> StartupGPU
     StartupGPU --> ActiveGPU: Init OK
-    StartupGPU --> PermanentSoftware: All GPU backends failed
+    StartupGPU --> PermanentSoftware: All backends failed
 
-    ActiveGPU --> ActiveGPU: Frame OK (firstPresented = true)
-    ActiveGPU --> PermanentSoftware: Non-skipped error BEFORE firstPresented
-    ActiveGPU --> SingleGPURetry: ErrDeviceLost (Render / Resize / Present)
+    ActiveGPU --> ActiveGPU: Frame OK
+    ActiveGPU --> PermanentSoftware: Early error
+    ActiveGPU --> SingleGPURetry: ErrDeviceLost
 
-    SingleGPURetry --> ActiveGPU: Recreate GPU + FullPoolDirty + Render OK
-    SingleGPURetry --> PermanentSoftware: Repeated ErrDeviceLost or GPU recreate failed
+    SingleGPURetry --> ActiveGPU: Recreate OK
+    SingleGPURetry --> PermanentSoftware: Retry failed
 
-    PermanentSoftware --> PermanentSoftware: Software host renderer (CPU blit)
+    PermanentSoftware --> PermanentSoftware: CPU blit
 ```
 
 - **First-frame safety net:** If the GPU renderer returns a non-skipped error before the surface has presented its very first frame (`!firstPresented`), Etch logs the error, destroys the GPU renderer, and switches that surface permanently to the Software host renderer so users never get stuck on a blank window.

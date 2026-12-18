@@ -31,14 +31,14 @@ Unlike an immediate-mode GUI that discards and recreates every widget each frame
 
 ```mermaid
 flowchart TD
-    State["ui.State[T].Set(v)"] --> Decision{"Subscriber type?"}
-    Decision -- "Scope subscriber (st.Get(c))" --> Scope["Mark owning Scope dirty (L2)"]
-    Scope --> Reconcile["Reconcile only dirty Scope subtree"]
-    Reconcile --> Layout["Incremental Layout (cached clean subtrees)"]
-    Layout --> Emit["Retained Segment Emit -> L1 Surface"]
-    Decision -- "Leaf subscriber (TextState / StateColor)" --> Leaf["Direct Leaf Patch (zero Go closure rebuild)"]
+    State["State.Set"] --> Decision{"Subscriber"}
+    Decision -- "Scope" --> Scope["Mark Scope Dirty"]
+    Scope --> Reconcile["Reconcile Subtree"]
+    Reconcile --> Layout["Incremental Layout"]
+    Layout --> Emit["Emit Segment"]
+    Decision -- "Leaf" --> Leaf["Patch Leaf"]
     Leaf --> Emit
-    Decision -- "Channel subscriber (StateFloat / Bind*)" --> Chan["Push directly to L1 ChannelBank (zero L2 work)"]
+    Decision -- "Channel" --> Chan["Update L1 ChannelBank"]
 ```
 
 ### Constructing a `ui.View`

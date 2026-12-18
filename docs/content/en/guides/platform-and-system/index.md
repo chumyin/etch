@@ -18,11 +18,11 @@ All `sys/*` and `native/*` packages run with **`CGO_ENABLED=0`** via Etch's zero
 
 ```mermaid
 flowchart TB
-    App["Application & ui.View"]
-    Sys["sys/* (menu, dialog, clipboard, transfer, shell, paths, theme, spelling, locale, input)"]
-    I18n["i18n (Compiled Catalogs, CLDR Plurals, Formatters, Pseudo-Locales)"]
-    Native["native/* (macos, windows, linux — universal compilation)"]
-    Bindings["Zero-CGO Platform Bindings (c0: AppKit/Metal · Win32/D3D12 · Wayland/Vulkan)"]
+    App["App & ui.View"]
+    Sys["sys/*"]
+    I18n["i18n"]
+    Native["native/*"]
+    Bindings["Zero-CGO OS Bindings"]
 
     App --> Sys
     App --> I18n

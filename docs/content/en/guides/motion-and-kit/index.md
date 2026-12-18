@@ -43,19 +43,19 @@ Etch separates **display-refresh animation** and **headless component behavior**
 
 ```mermaid
 flowchart TD
-    A["What are you building?"] --> B{"Animating a property?"}
-    B -- "Hover style (Bg/Fg/Border/Opacity)" --> C["Handle.Interactive / InteractiveOpts"]
-    B -- "Driven by state change" --> D["ui.Spring / ui.Transition / ui.Tween / ui.Pulse"]
-    B -- "Mount / Unmount animation" --> E["ui.Presence"]
-    B -- "Layout position or size change" --> F["Handle.LayoutTransition (FLIP)"]
-    A --> G{"Building a UI widget?"}
-    G -- "Buttons, toggles, sliders, forms, colors" --> H["kit/control"]
-    G -- "Single/multi-line text or numeric input" --> I["kit/edit"]
-    G -- "Lists, dropdowns, tables, trees" --> J["kit/collection"]
-    G -- "Tabs, segmented, breadcrumbs, toolbars" --> K["kit/nav"]
-    G -- "Dialogs, popovers, tooltips, menus, toasts" --> L["kit/overlay"]
-    G -- "Scrollbars & resizable split panes" --> M["kit/pane"]
-    G -- "Custom accessible widget" --> N["kit/focus + ui"]
+    A["What are you building?"] --> B{"Animation?"}
+    B -- "Hover style" --> C["Handle.Interactive"]
+    B -- "State-driven" --> D["Spring / Transition / Tween"]
+    B -- "Mount / Unmount" --> E["ui.Presence"]
+    B -- "Layout change" --> F["FLIP LayoutTransition"]
+    A --> G{"Widget?"}
+    G -- "Controls" --> H["kit/control"]
+    G -- "Text & numbers" --> I["kit/edit"]
+    G -- "Lists & tables" --> J["kit/collection"]
+    G -- "Navigation" --> K["kit/nav"]
+    G -- "Overlays" --> L["kit/overlay"]
+    G -- "Scroll & split" --> M["kit/pane"]
+    G -- "Custom focus" --> N["kit/focus"]
 ```
 
 ## See Also

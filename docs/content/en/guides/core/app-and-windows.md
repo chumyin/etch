@@ -41,11 +41,10 @@ Etch handles this in package `init()`:
 
 ```mermaid
 flowchart LR
-    BG["Background Goroutine"] -- "etch.RunOnMain / Window.SetTitle" --> Q["mainLoop FIFO Queue"]
-    BG -- "Window.Update / Window.Invalidate" --> Q
-    Q -- "backend().Signal()" --> Main["OS Main Thread (App.Run)"]
-    Main -- "drain()" --> Native["AppKit / Win32 / Wayland"]
-    Main -- "SurfaceFrame / Events" --> UI["ui.View (Retained Tree)"]
+    BG["Background Goroutine"] --> Q["Main Queue"]
+    Q --> Main["App.Run"]
+    Main --> Native["AppKit / Win32 / Wayland"]
+    Main --> UI["ui.View"]
 ```
 
 ### Startup Ordering (`App.WhenReady`)
@@ -382,16 +381,16 @@ A graceful quit is triggered by `etch.App.Quit()`, `SIGINT`/`SIGTERM` (a **secon
 
 ```mermaid
 flowchart TD
-    Start["Quit Triggered"] --> BQ["App.OnBeforeQuit(e)"]
-    BQ -- "e.PreventDefault()" --> Cancel["App.OnQuitCanceled()"]
-    BQ -- "allowed" --> Close["For each Window: w.OnClose(e)"]
-    Close -- "any e.PreventDefault()" --> Cancel
-    Close -- "all closed" --> Save1["Flush WindowStateStore"]
-    Save1 --> WQ["App.OnWillQuit(e)"]
-    WQ -- "e.PreventDefault()" --> Cancel
-    WQ -- "allowed" --> Clip["Flush Clipboard Providers"]
-    Clip --> Stop["Stop Native Event Loop (3s grace)"]
-    Stop --> Quit["Save WindowStateStore -> App.OnQuit() -> Cleanup"]
+    Start["Quit"] --> BQ["OnBeforeQuit"]
+    BQ -- "Prevent" --> Cancel["OnQuitCanceled"]
+    BQ -- "Allow" --> Close["Window OnClose"]
+    Close -- "Prevent" --> Cancel
+    Close -- "Allow" --> Save1["Flush WindowState"]
+    Save1 --> WQ["OnWillQuit"]
+    WQ -- "Prevent" --> Cancel
+    WQ -- "Allow" --> Clip["Flush Clipboard"]
+    Clip --> Stop["Stop Event Loop"]
+    Stop --> Quit["OnQuit & Cleanup"]
 ```
 
 - **OS Session Shutdown (`e.SessionEnding == true`):** On Windows (`WM_ENDSESSION`) and macOS (`applicationWillTerminate:`), the OS is logging out or shutting down. Etch fires `OnBeforeQuit`, each window's `OnClose`, `OnWillQuit`, and `OnQuit` with `e.SessionEnding = true`. Calling `e.PreventDefault()` is **ignored**, and all cleanup must complete **synchronously** without opening dialogs or waiting on goroutines. On Linux, logout/shutdown delivers `SIGTERM`, which runs the normal cancelable quit flow.
