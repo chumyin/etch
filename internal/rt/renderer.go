@@ -21,6 +21,9 @@ func init() {
 		return
 	}
 	switch runtime.GOOS {
+	case "darwin":
+		// Asynchronously prewarm the shared Metal device and core/compute/TBDR PSOs without blocking frame 1.
+		metal.PrewarmSharedDevice()
 	case "windows":
 		// Asynchronously prewarm the shared D3D12 device and SM 5.1 pipelines without blocking window show.
 		d3d12.PrewarmSharedDevice()

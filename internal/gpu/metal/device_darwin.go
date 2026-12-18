@@ -47,12 +47,15 @@ type (
 		psoCull, psoCullSpans, psoCullScatter, psoROIBlur                   atomic.Uintptr
 		fnCustomVS                                                          id
 		libMode                                                             librarySourceMode
-		psoMu, customPSOMu                                                  sync.Mutex
-		psoSets                                                             map[uint64]*corePSOs
-		funcs                                                               map[string]id
-		customPSOs                                                          map[customPSOKey]customPSOEntry
-		psoRetirer                                                          gpu.PSORetirer[customPSOEntry]
-		hasUnifiedMemory, supportsFramebufferFetch, hasResidencySet, closed bool
+		psoMu, customPSOMu                                    sync.Mutex
+		psoSets                                               map[uint64]*corePSOs
+		funcs                                                 map[string]id
+		customPSOs                                            map[customPSOKey]customPSOEntry
+		psoRetirer                                            gpu.PSORetirer[customPSOEntry]
+		prewarmOnce                                           sync.Once
+		prewarmWG                                             sync.WaitGroup
+		prewarmStop, closed                                   atomic.Bool
+		hasUnifiedMemory, supportsFramebufferFetch, hasResidencySet bool
 	}
 )
 
@@ -69,18 +72,85 @@ const (
 	corePSOCount
 )
 
-func PrewarmSharedDevice() { prewarmOnce.Do(func() { go func() { _, _ = SharedDevice() }() }) }
+func PrewarmSharedDevice() {
+	prewarmOnce.Do(func() {
+		go func() {
+			if dev, err := SharedDevice(); err == nil {
+				dev.startPrewarm(mtlPixelFormatBGRA8Unorm)
+			}
+		}()
+	})
+}
 func SharedDevice() (*Device, error) {
 	sharedMu.Lock()
 	defer sharedMu.Unlock()
-	if sharedDevice != nil && !sharedDevice.closed {
+	if sharedDevice != nil && !sharedDevice.closed.Load() {
 		return sharedDevice, nil
 	}
 	dev, err := NewDevice()
 	if err == nil {
 		sharedDevice = dev
+		dev.startPrewarm(mtlPixelFormatBGRA8Unorm)
 	}
 	return dev, err
+}
+func (d *Device) startPrewarm(colorFmt uint64) {
+	if d == nil {
+		return
+	}
+	d.prewarmOnce.Do(func() {
+		d.psoMu.Lock()
+		if d.closed.Load() {
+			d.psoMu.Unlock()
+			return
+		}
+		d.prewarmWG.Add(1)
+		d.psoMu.Unlock()
+		go func() {
+			defer d.prewarmWG.Done()
+			d.prewarmPSOs(colorFmt)
+		}()
+	})
+}
+func (d *Device) waitPrewarm() {
+	if d != nil {
+		d.prewarmWG.Wait()
+	}
+}
+func (d *Device) prewarmPSOs(colorFmt uint64) {
+	if d == nil || d.prewarmStop.Load() || d.closed.Load() {
+		return
+	}
+	psos, err := d.ensurePSOSet(colorFmt, 0)
+	if err != nil || psos == nil {
+		return
+	}
+	for _, fn := range [2]func() error{
+		func() error { _, _, _, e := d.ensureCullPSOs(); return e },
+		func() error { _, e := d.ensureROIBlurPSO(); return e },
+	} {
+		if d.prewarmStop.Load() || d.closed.Load() {
+			return
+		}
+		_ = fn()
+	}
+	for kind := range corePSOCount {
+		if d.prewarmStop.Load() || d.closed.Load() {
+			return
+		}
+		_ = d.corePSO(psos, kind)
+	}
+	for tier := range tbdrSpec {
+		numAtts := tbdrSpec[tier].numAtts
+		for _, kind := range [5]tbdrPSOKind{tbdrPSOUnified, tbdrPSOEarlyZ, tbdrPSOPush, tbdrPSOPop, tbdrPSOScratchPop} {
+			for att := range numAtts {
+				if d.prewarmStop.Load() || d.closed.Load() {
+					return
+				}
+				_ = d.tbdrPSO(psos, tier, kind, att)
+			}
+		}
+	}
 }
 func (d *Device) MTLDevice() uintptr {
 	if d == nil {
@@ -141,7 +211,7 @@ func (d *Device) ensureComputePSO(slot *atomic.Uintptr, name string) (id, error)
 	}
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
-	if d.closed {
+	if d.closed.Load() {
 		return 0, fmt.Errorf("metal: device closed")
 	}
 	if p := id(slot.Load()); p != 0 {
@@ -181,7 +251,7 @@ func (d *Device) ensureROIBlurPSO() (id, error) {
 	return d.ensureComputePSO(&d.psoROIBlur, "cs_roi_blur_fused")
 }
 func (d *Device) funcByName(name string) (id, error) {
-	if d == nil || d.closed {
+	if d == nil || d.closed.Load() {
 		return 0, fmt.Errorf("metal: device closed")
 	}
 	if fn := d.funcs[name]; fn != 0 {
@@ -251,6 +321,9 @@ var tbdrSpec = [3]struct {
 func (d *Device) ensurePSOSet(colorFmt uint64, _ int) (*corePSOs, error) {
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
+	if d.closed.Load() {
+		return nil, fmt.Errorf("metal: device closed")
+	}
 	if s := d.psoSets[colorFmt]; s != nil {
 		return s, nil
 	}
@@ -283,7 +356,7 @@ func (d *Device) corePSO(s *corePSOs, kind corePSOKind) id {
 	}
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
-	if d.closed {
+	if d.closed.Load() {
 		return 0
 	}
 	if p := id(slot.Load()); p != 0 {
@@ -334,6 +407,9 @@ func (d *Device) tbdrPSO(s *corePSOs, tier int, kind tbdrPSOKind, activeAtt int)
 	}
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
+	if d.closed.Load() {
+		return 0
+	}
 	if p := id(slot.Load()); p != 0 {
 		return p
 	}
@@ -385,10 +461,18 @@ func releasePSOSet(s *corePSOs) {
 	}
 }
 func (d *Device) Close() {
-	if d == nil || d.closed {
+	if d == nil {
 		return
 	}
-	d.closed = true
+	d.prewarmStop.Store(true)
+	d.psoMu.Lock()
+	if d.closed.Load() {
+		d.psoMu.Unlock()
+		return
+	}
+	d.closed.Store(true)
+	d.psoMu.Unlock()
+	d.prewarmWG.Wait()
 	d.customPSOMu.Lock()
 	for _, e := range d.customPSOs {
 		e.release()
@@ -427,7 +511,7 @@ func releaseCustomPSO(e customPSOEntry) {
 	}
 }
 func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, numAtts, activeAtt int, useDepth bool) (id, error) {
-	if d == nil || d.closed || entry.ID == 0 {
+	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("metal: invalid custom pipeline device/material")
 	}
 	if numAtts <= 0 {

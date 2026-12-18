@@ -18,7 +18,12 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-const maxTrackedDrawables, maxTrackedBufferAge = 4, 4
+const (
+	maxTrackedDrawables    = 4
+	maxTrackedBufferAge    = 4
+	backdropReleaseFrames  = 60
+	privateDowngradeFrames = 180
+)
 
 type waitEventRec struct {
 	evt id
@@ -30,13 +35,13 @@ type Renderer struct {
 	dev                                                                                                                                           *Device
 	binds                                                                                                                                         bindScratch
 	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, txMode, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
-	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate             bool
+	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate, layerBackdrop bool
 	host                                                                                                                                          driver.RenderHost
 	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex                         id
 	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                        id
 	resSet                                                                                                                                        *residencySet
 	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                            uint64
-	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx, frameBlurIdx                                                        int
+	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx, frameBlurIdx, noBackdropFrames, depthPrivateIdle, memPrivateIdle    int
 	backdropCount, lastQueriedSurfID, lastQueriedAge                                                                                              uint32
 	scale                                                                                                                                         float32
 	lastCPUEncodeUS, lastGPUDurationUS                                                                                                            float64
@@ -104,7 +109,7 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		sync = 0
 	}
 	layer := id(host.Native().MetalLayer)
-	for _, kv := range [7][2]uintptr{{uintptr(selSetDevice), uintptr(dev.mtlDev)}, {uintptr(selSetPixelFormat), uintptr(mtlPixelFormatBGRA8Unorm)}, {uintptr(selSetMaximumDrawableCount), 3}, {uintptr(selSetDisplaySyncEnabled), sync}, {uintptr(selSetFramebufferOnly), 0}, {uintptr(selSetAllowsNextDrawableTimeout), 1}, {uintptr(selSetPresentsWithTransaction), 1}} {
+	for _, kv := range [7][2]uintptr{{uintptr(selSetDevice), uintptr(dev.mtlDev)}, {uintptr(selSetPixelFormat), uintptr(mtlPixelFormatBGRA8Unorm)}, {uintptr(selSetMaximumDrawableCount), 3}, {uintptr(selSetDisplaySyncEnabled), sync}, {uintptr(selSetFramebufferOnly), 1}, {uintptr(selSetAllowsNextDrawableTimeout), 1}, {uintptr(selSetPresentsWithTransaction), 1}} {
 		msg1(layer, sel(kv[0]), kv[1])
 	}
 	setLayerDrawableSizeAtomic(layer, float64(physW), float64(physH))
@@ -253,6 +258,7 @@ func (r *Renderer) releaseSizeTargets() {
 		r.resSet.releaseTex(*p)
 		*p = 0
 	}
+	r.depthIsPrivate, r.memIsPrivate, r.depthPrivateIdle, r.memPrivateIdle = false, false, 0, 0
 	cfRelease(r.offscreenIOSurf)
 	r.offscreenIOSurf = 0
 }
@@ -315,14 +321,17 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 		r.releaseTransientTargets()
 		if r.depthTex != 0 && r.depthIsPrivate {
 			r.resSet.releaseTex(r.depthTex)
-			r.depthTex, r.depthIsPrivate = 0, false
+			r.depthTex, r.depthIsPrivate, r.depthPrivateIdle = 0, false, 0
 		}
 		if r.memIsPrivate {
 			for i := range r.memColorTex {
 				r.resSet.releaseTex(r.memColorTex[i])
 				r.memColorTex[i] = 0
 			}
-			r.memIsPrivate = false
+			r.memIsPrivate, r.memPrivateIdle = false, 0
+		}
+		if r.setLayerBackdrop(false) {
+			r.layerChanged = true
 		}
 		for i := range r.slots {
 			for _, b := range r.slots[i].allBufs() {
@@ -599,6 +608,58 @@ func setPassAtt(att id, curTex *id, wantTex id, curLoad *uint64, wantLoad uint64
 		*curLoad = wantLoad
 	}
 }
+func (r *Renderer) setLayerBackdrop(on bool) bool {
+	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.layerBackdrop == on {
+		return false
+	}
+	fbOnly := uintptr(1)
+	if on {
+		fbOnly = 0
+	}
+	if clsCATransaction != 0 {
+		msg0(id(clsCATransaction), selBegin)
+		msg1(id(clsCATransaction), selSetDisableActions, 1)
+		msg1(r.metalLayer, selSetFramebufferOnly, fbOnly)
+		msg0(id(clsCATransaction), selCommit)
+	} else {
+		msg1(r.metalLayer, selSetFramebufferOnly, fbOnly)
+	}
+	r.layerBackdrop = on
+	if !on {
+		r.noBackdropFrames = 0
+	}
+	return true
+}
+func (r *Renderer) updatePrivateStorageHysteresis(tbdrAtts int) {
+	if r.mainPassStore {
+		r.depthPrivateIdle = 0
+	} else if r.depthIsPrivate {
+		r.depthPrivateIdle++
+		if r.depthPrivateIdle >= privateDowngradeFrames {
+			if r.depthTex != 0 {
+				r.store.retireObj(r.depthTex)
+				r.depthTex = 0
+				r.mainDepthTex = 0
+			}
+			r.depthIsPrivate, r.depthPrivateIdle = false, 0
+		}
+	}
+	if tbdrAtts > 0 && r.tbdrForcePrivate {
+		r.memPrivateIdle = 0
+	} else if r.memIsPrivate {
+		r.memPrivateIdle++
+		if r.memPrivateIdle >= privateDowngradeFrames {
+			for i := range 4 {
+				if r.memColorTex[i] != 0 {
+					r.store.retireObj(r.memColorTex[i])
+					r.memColorTex[i] = 0
+					r.boundMemTex[i] = 0
+				}
+			}
+			r.memIsPrivate, r.memPrivateIdle = false, 0
+		}
+	}
+}
 func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64, cc [4]float32, dLoad uint64, tbdrAtts int) id {
 	if r.mainRPD == 0 {
 		r.mainRPD = msg0(msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
@@ -612,18 +673,22 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 	var dTex id
 	depthStore := uint64(mtlStoreActionDontCare)
 	if dLoad != 0 {
-		if r.depthTex != 0 && r.depthIsPrivate != r.mainPassStore {
+		// Upgrade Memoryless -> Private immediately when store is required; keep Private
+		// across animation start/end (with hysteresis in updatePrivateStorageHysteresis)
+		// while still using StoreActionDontCare when !mainPassStore for TBDR efficiency.
+		if r.depthTex != 0 && r.mainPassStore && !r.depthIsPrivate {
 			r.store.retireObj(r.depthTex)
 			r.depthTex = 0
 			r.mainDepthTex = 0
 		}
 		if r.depthTex == 0 {
+			wantPriv := r.mainPassStore || r.depthIsPrivate
 			sm := uint64(mtlStorageModeMemoryless)
-			if r.mainPassStore {
+			if wantPriv {
 				sm = mtlStorageModePrivate
 			}
 			r.depthTex = createTexture2DWithSwizzle(r.dev.mtlDev, mtlPixelFormatDepth32Float, w, h, sm, mtlTextureUsageRenderTarget, 0)
-			r.depthIsPrivate = r.mainPassStore
+			r.depthIsPrivate = wantPriv
 		}
 		dTex = r.depthTex
 		if r.mainPassStore {
@@ -641,7 +706,10 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 	if dLoad == mtlLoadActionClear {
 		setClearDepth(r.mainDepthAtt, 1.0)
 	}
-	if (tbdrAtts == 0 && r.memIsPrivate) || (tbdrAtts > 0 && r.memIsPrivate != r.tbdrForcePrivate) {
+	// Only upgrade existing Memoryless attachments to Private when required. Keep Private
+	// attachments alive across tbdrAtts==0 and !tbdrForcePrivate transitions until hysteresis
+	// expires, detaching unused slots and keeping Load/Store DontCare for TBDR bandwidth.
+	if tbdrAtts > 0 && r.tbdrForcePrivate && !r.memIsPrivate {
 		for i := range 4 {
 			if r.memColorTex[i] != 0 {
 				r.store.retireObj(r.memColorTex[i])
@@ -649,34 +717,38 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 				r.boundMemTex[i] = 0
 			}
 		}
-		r.memIsPrivate = tbdrAtts > 0 && r.tbdrForcePrivate
+		r.memIsPrivate = true
 	}
-	memSM, memLoad, memStore, memUsage := uint64(mtlStorageModeMemoryless), uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare), uint64(mtlTextureUsageRenderTarget)
+	memSM, memUsage := uint64(mtlStorageModeMemoryless), uint64(mtlTextureUsageRenderTarget)
+	if r.memIsPrivate {
+		memSM, memUsage = mtlStorageModePrivate, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead
+	}
+	memLoad, memStore := uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare)
 	if r.tbdrForcePrivate {
-		memSM, memLoad, memStore, memUsage = mtlStorageModePrivate, mtlLoadActionLoad, mtlStoreActionStore, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead
+		memLoad, memStore = mtlLoadActionLoad, mtlStoreActionStore
 		if cLoad == mtlLoadActionClear {
 			memLoad = mtlLoadActionClear
 		}
 	}
 	for i := range 4 {
 		var want id
+		slotLoad, slotStore := uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare)
 		if i < tbdrAtts {
 			if r.memColorTex[i] == 0 {
 				r.memColorTex[i] = createTexture2DWithSwizzle(r.dev.mtlDev, r.pixelFmt, w, h, memSM, memUsage, 0)
-				r.memIsPrivate = r.tbdrForcePrivate
-				if r.tbdrForcePrivate {
+				if r.memIsPrivate {
 					r.resSet.add(r.memColorTex[i])
 					r.resSet.commit()
 				}
 			}
-			want = r.memColorTex[i]
+			want, slotLoad, slotStore = r.memColorTex[i], memLoad, memStore
 		}
 		if r.boundMemTex[i] != want {
 			msg1(r.memColorAtt[i], selSetTexture, uintptr(want))
 			r.boundMemTex[i] = want
 		}
-		msg1(r.memColorAtt[i], selSetLoadAction, uintptr(memLoad))
-		msg1(r.memColorAtt[i], selSetStoreAction, uintptr(memStore))
+		msg1(r.memColorAtt[i], selSetLoadAction, uintptr(slotLoad))
+		msg1(r.memColorAtt[i], selSetStoreAction, uintptr(slotStore))
 	}
 	re := msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.mainRPD))
 	setViewport(re, mtlViewport{Width: float64(w), Height: float64(h), ZFar: 1.0})

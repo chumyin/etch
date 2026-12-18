@@ -15,9 +15,87 @@ import (
 )
 
 // Render executes sc according to plan and res on Metal 3.0/3.2 with 0 steady-state allocs.
+func analyzeMainPassPlan(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources, supportsFBF bool) (tbdrAtts, tbdrTier int, tbdrNeedPrivate, mainNeedStore, needDrawableRead bool) {
+	tbdrTier = -1
+	mainNeedStore = !supportsFBF && len(sc.LayerOps) > 0
+	if plan.Mode == gpu.RDGLowerTBDRMemoryless && len(sc.LayerOps) > 0 {
+		d, maxD := 0, 0
+		for i := range plan.Passes {
+			switch p := &plan.Passes[i]; p.Kind {
+			case gpu.RDGPassLayerPush:
+				d++
+				maxD = max(maxD, d)
+			case gpu.RDGPassLayerPop:
+				d = max(d-1, 0)
+			case gpu.RDGPassComputeROIBlur:
+				mainNeedStore, tbdrNeedPrivate = true, tbdrNeedPrivate || d > 0
+				if p.SecondaryTargetIdx < 0 || int(p.SecondaryTargetIdx) >= len(plan.Targets) || plan.Targets[p.SecondaryTargetIdx].Memoryless {
+					needDrawableRead = true
+				}
+			case gpu.RDGPassExport:
+				mainNeedStore, tbdrNeedPrivate = true, tbdrNeedPrivate || d > 0
+				exportOnly := p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[p.LayerOpIdx].ExportOnly && p.SpanCount > 0
+				if !exportOnly {
+					needDrawableRead = true
+				}
+			case gpu.RDGPassScratchGroup:
+				mainNeedStore, tbdrNeedPrivate = true, tbdrNeedPrivate || d > 0
+			case gpu.RDGPassMainRender:
+				if tIdx := p.TargetIdx; tIdx >= 0 && int(tIdx) < len(plan.Targets) && !plan.Targets[tIdx].Memoryless {
+					mainNeedStore, tbdrNeedPrivate = true, tbdrNeedPrivate || d > 0
+				}
+			}
+		}
+		tbdrAtts, tbdrTier = [4]int{0, 1, 2, 4}[min(maxD, 3)], [4]int{-1, 0, 1, 2}[min(maxD, 3)]
+	} else {
+		for i := range plan.Passes {
+			p := &plan.Passes[i]
+			switch p.Kind {
+			case gpu.RDGPassComputeROIBlur:
+				mainNeedStore = true
+				if p.SecondaryTargetIdx < 0 || int(p.SecondaryTargetIdx) >= len(plan.Targets) || plan.Targets[p.SecondaryTargetIdx].Memoryless {
+					needDrawableRead = true
+				}
+			case gpu.RDGPassExport:
+				mainNeedStore = true
+				exportOnly := p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[p.LayerOpIdx].ExportOnly && p.SpanCount > 0
+				if !exportOnly {
+					needDrawableRead = true
+				}
+			case gpu.RDGPassScratchGroup:
+				if !supportsFBF {
+					mainNeedStore = true
+					if p.DstTargetIdx < 0 || int(p.DstTargetIdx) >= len(plan.Targets) || plan.Targets[p.DstTargetIdx].Memoryless {
+						needDrawableRead = true
+					}
+				}
+			}
+		}
+	}
+	if !needDrawableRead && (sc.SnapGen == 0 || len(sc.CustomBindings) > 0 || sc.SceneFlags&scene.SceneFlagHasCustom != 0) {
+		for i := range sc.Items {
+			if kind, _, _ := scene.UnpackItemKind(sc.Items[i].Kind); kind != scene.KindCustom {
+				continue
+			}
+			matID, bindID := scene.ResolveCustomItem(sc, uint32(i))
+			if res.Materials != nil {
+				if me, ok := res.Materials.Get(matID); ok && me.Desc.ReadsBackdrop {
+					needDrawableRead = true
+					break
+				}
+			}
+			if int(bindID) > 0 && int(bindID) < len(sc.CustomBindings) && sc.CustomBindings[bindID].Flags&scene.CustomBindBackdrop != 0 {
+				needDrawableRead = true
+				break
+			}
+		}
+	}
+	return
+}
+
 func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources) (gpu.FrameStats, error) {
 	var stats gpu.FrameStats
-	if r == nil || r.dev == nil || r.dev.closed || sc == nil || plan == nil {
+	if r == nil || r.dev == nil || r.dev.closed.Load() || sc == nil || plan == nil {
 		return stats, nil
 	}
 	runtime.LockOSThread()
@@ -34,6 +112,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		releaseObj(r.curDrawable)
 		r.curCmd, r.curDrawable, r.curSync = 0, 0, false
 	}
+	tbdrAtts, tbdrTier, tbdrNeedPrivate, mainNeedStore, needDrawableRead := analyzeMainPassPlan(sc, plan, res, r.dev.supportsFramebufferFetch)
 	var targetTex, drawable id
 	inLive := !r.isOffscreen && r.inLiveResize()
 	if r.isOffscreen {
@@ -41,6 +120,19 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			return stats, gpu.ErrFrameSkipped
 		}
 	} else {
+		if r.metalLayer != 0 {
+			if needDrawableRead {
+				r.noBackdropFrames = 0
+			} else if r.layerBackdrop {
+				r.noBackdropFrames++
+			}
+			wantBackdrop := needDrawableRead || (r.layerBackdrop && r.noBackdropFrames < backdropReleaseFrames)
+			if r.setLayerBackdrop(wantBackdrop) {
+				r.fetcher.drain()
+				r.layerChanged = true
+				r.needFullFrame = true
+			}
+		}
 		wantSync := r.layerChanged || r.needFullFrame || inLive
 		if inLive && !r.txMode {
 			r.fetcher.drain()
@@ -122,35 +214,9 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.frameBlurIdx, r.waitEvents = 0, r.waitEvents[:0]
 	r.nextTexIdx, r.nextMetaIdx, r.backdropCount, r.curLayerDepth = 0, 8, 0, 0
 	r.hasCustomItems, r.mainRE, r.mainOpened, r.waitCompute, r.waitRenderFence, r.scratchCleared, r.uniBound = false, 0, false, false, false, false, false
-	tbdrAtts, tbdrTier, tbdrNeedPrivate, mainNeedStore := 0, -1, false, !r.dev.supportsFramebufferFetch && len(sc.LayerOps) > 0
-	if plan.Mode == gpu.RDGLowerTBDRMemoryless && len(sc.LayerOps) > 0 {
-		d, maxD := 0, 0
-		for i := range plan.Passes {
-			switch plan.Passes[i].Kind {
-			case gpu.RDGPassLayerPush:
-				d++
-				maxD = max(maxD, d)
-			case gpu.RDGPassLayerPop:
-				d = max(d-1, 0)
-			case gpu.RDGPassComputeROIBlur, gpu.RDGPassExport, gpu.RDGPassScratchGroup:
-				mainNeedStore, tbdrNeedPrivate = true, tbdrNeedPrivate || d > 0
-			case gpu.RDGPassMainRender:
-				if tIdx := plan.Passes[i].TargetIdx; tIdx >= 0 && int(tIdx) < len(plan.Targets) && !plan.Targets[tIdx].Memoryless {
-					mainNeedStore, tbdrNeedPrivate = true, tbdrNeedPrivate || d > 0
-				}
-			}
-		}
-		tbdrAtts, tbdrTier = [4]int{0, 1, 2, 4}[min(maxD, 3)], [4]int{-1, 0, 1, 2}[min(maxD, 3)]
-	} else {
-		for i := range plan.Passes {
-			if pk := plan.Passes[i].Kind; pk == gpu.RDGPassComputeROIBlur || pk == gpu.RDGPassExport || (pk == gpu.RDGPassScratchGroup && !r.dev.supportsFramebufferFetch) {
-				mainNeedStore = true
-				break
-			}
-		}
-	}
 	r.resolveSceneTextures(sc, res, seq, slot, &mainNeedStore)
 	r.tbdrForcePrivate, r.mainPassStore = tbdrNeedPrivate, mainNeedStore || tbdrNeedPrivate
+	r.updatePrivateStorageHysteresis(tbdrAtts)
 	var activeDirty []geom.RectF
 	var dirtyPx []image.Rectangle
 	partialDirty := false
