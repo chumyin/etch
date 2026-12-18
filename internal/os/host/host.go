@@ -36,31 +36,34 @@ const (
 
 var (
 	// Core callbacks registered by package etch at init time.
-	Backend               func() driver.Backend
-	IsMainThread          func() bool
-	OnMain                func(func())
-	PostMain              func(func()) bool
-	NeedsApp              func(call string)
-	WaitReady             func()
-	WhenReady             func(func())
-	IsReady               func() bool
-	Stopped               func() bool
-	Initialized           func() bool
-	OnQuit                func(func()) func()
-	AppName               func() string
-	AppPath               func(name string) (string, error)
-	PackageInfo           func() (driver.PackageInfo, bool)
-	SetPackageMeta        func(name, version, id, schemes, exts string)
-	MenuSnapshot          func(menu any) *driver.Menu
-	ClearRecentLabel      func() string
-	FireOpenFile          func(string)
-	FireNotificationClick func(string)
-	DeliverArgs           func(args []string, wd string)
-	URLArgs               func(args []string) []string
-	HandleScheme          func(scheme string) bool
-	RefreshMenus          func()
-	MakeTrayAnchor        func(native func() (driver.Tray, bool)) any
-	MakeContent           func(attach func(*content.Conn)) any
+	Backend                   func() driver.Backend
+	IsMainThread              func() bool
+	OnMain                    func(func())
+	PostMain                  func(func()) bool
+	NeedsApp                  func(call string)
+	WaitReady                 func()
+	WhenReady                 func(func())
+	IsReady                   func() bool
+	Stopped                   func() bool
+	Initialized               func() bool
+	OnQuit                    func(func()) func()
+	AppName                   func() string
+	AppVersion                func() string
+	AppIdentifier             func() string
+	IsDev                     func() bool
+	AppPath                   func(name string) (string, error)
+	PackageInfo               func() (driver.PackageInfo, bool)
+	SetPackageMeta            func(name, version, id, schemes, exts string)
+	MenuSnapshot              func(menu any) *driver.Menu
+	ClearRecentLabel          func() string
+	FireOpenFile              func(string)
+	FireNotificationClick     func(string)
+	DeliverArgs               func(args []string, wd string)
+	URLArgs                   func(args []string) []string
+	HandleScheme              func(scheme string) bool
+	RefreshMenus              func()
+	MakeTrayAnchor            func(native func() (driver.Tray, bool)) any
+	MakeContent               func(attach func(*content.Conn)) any
 	SetWindowThumbBar         func(win any, buttons []driver.ThumbButton, onClick func(int)) error
 	WindowThumbButtons        func(win any) []driver.ThumbButton
 	SetWindowActiveAppearance func(win any, active bool)
@@ -116,6 +119,9 @@ var (
 	PreparePopupMenu      func(menu any, win any, dispatch func(func())) (*driver.Menu, func(int))
 	ClickPopupItem        func(id int) bool
 	DockMenuSnapshot      func() *driver.Menu
+	UpdaterRelaunch       func(args []string) bool
+	UpdaterQuit           func()
+	UpdaterReady          func()
 )
 
 // IsURLScheme reports whether s satisfies RFC 3986 URL scheme syntax.

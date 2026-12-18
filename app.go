@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	hostdevparam "github.com/ekesti/etch/internal/devhost/devparam"
 	"github.com/ekesti/etch/internal/os/bootstrap"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
@@ -327,6 +328,8 @@ func (a *Application) finish() {
 			// instances: the new one waits for this process to exit, which
 			// holds the single instance lock until then.
 			relaunchNow()
+		} else if host.UpdaterQuit != nil {
+			host.UpdaterQuit()
 		}
 		loop.shutdown()
 	})
@@ -369,6 +372,9 @@ func (a *Application) handleReady() {
 
 	if host.AppMenuSnapshot != nil {
 		backend().SetApplicationMenu(host.AppMenuSnapshot())
+	}
+	if host.UpdaterReady != nil {
+		host.UpdaterReady()
 	}
 	fire(&a.onReady)
 	for _, fn := range fns {
@@ -452,6 +458,19 @@ func (a *Application) SetVersion(v string) {
 	a.mu.Lock()
 	a.version = v
 	a.mu.Unlock()
+}
+
+// Identifier returns the application's bundle or package identifier, if packaged.
+func (a *Application) Identifier() string {
+	if info, ok := packageInfo(); ok {
+		return info.Identifier
+	}
+	return ""
+}
+
+// IsDev reports whether the application is running under an Etch dev session.
+func (a *Application) IsDev() bool {
+	return hostdevparam.IsDev()
 }
 
 // IsPackaged reports whether the application runs from an app bundle

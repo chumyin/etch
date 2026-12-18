@@ -45,6 +45,12 @@ type packageMeta struct {
 
 var pkgMetaOverride atomic.Pointer[packageMeta]
 
+func init() {
+	host.AppVersion = App.Version
+	host.AppIdentifier = App.Identifier
+	host.IsDev = App.IsDev
+}
+
 func currentPackageMeta() packageMeta {
 	if p := pkgMetaOverride.Load(); p != nil {
 		return *p
@@ -153,6 +159,9 @@ func relaunchArguments() []string {
 
 func relaunchNow() {
 	args := relaunchArguments()
+	if host.UpdaterRelaunch != nil && host.UpdaterRelaunch(args) {
+		return
+	}
 	if runtime.GOOS == "darwin" {
 		if openBundle(args) {
 			return
