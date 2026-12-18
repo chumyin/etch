@@ -1,8 +1,8 @@
 +++
 title = "Package Map & Import Rules"
 nav_title = "Package Map"
-description = "Complete directory of all 31 public packages in github.com/ekesti/etch, their architectural tiers, and the TestSemanticTierImportDAG boundary rules."
-badge = "31 Pkgs"
+description = "Complete directory of all 32 public packages in github.com/ekesti/etch, their architectural tiers, and the TestSemanticTierImportDAG boundary rules."
+badge = "32 Pkgs"
 +++
 
 # Package Map & Import Rules
@@ -287,6 +287,16 @@ type = "Leaf"
 Zero-dep DnD & clipboard types (`Data`, `Item`, `Representation`, `Format`, `Operation`, `Offer`).
 
 Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-systransfer) · Deep-Dive Guide: [Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+::
+
+::param-field
++++
+name = "github.com/ekesti/etch/sys/updater"
+type = "System"
++++
+Ed25519-signed auto-updater with VCDIFF deltas, persistent ETag cache, anti-rollback `Sequence`, and lazy macOS / atomic Windows & Linux swaps.
+
+Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysupdater) · Deep-Dive Guide: [CLI Reference & Signed Releases](../guides/tooling-and-testing/cli-reference.md#etch-keygen)
 ::
 
 ::param-field

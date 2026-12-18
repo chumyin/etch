@@ -137,8 +137,8 @@ type Application interface { // (concrete *Application)
 	Quit() // graceful cancelable quit (runs quit hooks)
 	Exit(code int) // immediate exit; skips quit hooks & WaitTasks
 	Relaunch(args ...string) // quits and spawns a fresh instance
-	IsReady() bool; WhenReady(fn func()); IsPackaged() bool
-	Name() string; SetName(name string); Version() string; SetVersion(v string)
+	IsReady() bool; WhenReady(fn func()); IsPackaged() bool; IsDev() bool
+	Name() string; SetName(name string); Version() string; SetVersion(v string); Identifier() string
 	Focus(); IsActive() bool; Hide(); Show(); IsHidden() bool
 	Badge() string; SetBadge(text string); SetBadgeCount(n int); ShowAboutPanel(opts AboutPanelOptions)
 	SetWindowStateStore(s WindowStateStore); ClearWindowStates() error

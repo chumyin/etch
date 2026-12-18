@@ -1,13 +1,13 @@
 +++
 title = "Graphics, System, Native & i18n API Reference"
 nav_title = "Graphics, Sys, Native & i18n"
-description = "Complete symbol reference for gfx/{geom,gpu,svg,text}, all 10 sys/* packages, native/{macos,windows,linux}, and i18n localization."
+description = "Complete symbol reference for gfx/{geom,gpu,svg,text}, all 11 sys/* packages, native/{macos,windows,linux}, and i18n localization."
 badge = "gfx · sys · native"
 +++
 
 # Graphics, System, Native & i18n API Reference
 
-Complete symbol reference for graphics (`gfx/*`), system services (`sys/*`), OS escape hatches (`native/*`), and localization (`i18n`) :badge[CGO_ENABLED=0]{variant="info"} :badge[18 Packages]{variant="accent"}. Guides: [Graphics & Shaders](../guides/graphics-and-shaders/index.md), [Platform & System](../guides/platform-and-system/index.md).
+Complete symbol reference for graphics (`gfx/*`), system services (`sys/*`), OS escape hatches (`native/*`), and localization (`i18n`) :badge[CGO_ENABLED=0]{variant="info"} :badge[19 Packages]{variant="accent"}. Guides: [Graphics & Shaders](../guides/graphics-and-shaders/index.md), [Platform & System](../guides/platform-and-system/index.md).
 
 ## Section & Symbol Quick Index
 
@@ -27,6 +27,7 @@ Complete symbol reference for graphics (`gfx/*`), system services (`sys/*`), OS 
 | `sys/spelling` | [Package `sys/spelling`](#package-sysspelling) | `Available`, `Check`, `Guesses`, `Correction`, `LearnWord`, `Predict` |
 | `sys/theme` | [Package `sys/theme`](#package-systheme) | `Mode`, `IsDark`, `SetSource`, `Preferences`, `WindowButtons`, `OnUpdated` |
 | `sys/transfer` | [Package `sys/transfer`](#package-systransfer) | `Format`, `Operation`, `Representation`, `Bytes`, `Lazy`, `Item`, `Data`, `DragOptions`, `Drop` |
+| `sys/updater` | [Package `sys/updater`](#package-sysupdater) | `Default`, `New`, `Client`, `Options`, `Availability`, `CheckOptions`, `Update`, `Source` |
 | `native/*` | [`macos`](#package-nativemacos) / [`windows`](#package-nativewindows) / [`linux`](#package-nativelinux) | `Dock`, `Vibrancy*`, `MetalDevice`, `CreateIOSurface*`, `JumpList`, `SetThumbBar`, `VulkanHandles` |
 | `i18n` | [Package `i18n`](#package-i18n) | `Locale`, `T`, `Text`, `Plural`, `FormatInt`, `FormatNumber`, `FormatDate`, `FormatRelativeTime` |
 
@@ -835,6 +836,96 @@ type DragOptions struct { Operations Operation; Preview image.Image; Hotspot ima
 type DropOptions struct { Formats []Format; Operations Operation }
 type Drop struct { Data Data; Operation Operation }
 type Result struct { Operation Operation; Canceled, Escaped bool; Point image.Point; Err error }
+```
+
+### Package `sys/updater`
+
+Import path: `github.com/ekesti/etch/sys/updater` :badge[Signed Ed25519 + VCDIFF]{variant="tip"} · Guide: [CLI Reference & Signed Releases](../guides/tooling-and-testing/cli-reference.md#etch-keygen)
+
+::param-field
++++
+name = "updater.Default / updater.New / (*Client).Check"
+lang = "go"
+type = 'Signed auto-update client with persistent ETag cache & anti-rollback'
++++
+`Default()` lazily initializes a `*Client` from build-time `-ldflags -X` metadata injected by `go tool etch build` when `etch.json` configures `"updates"`, wiring `etch.App` relaunch/quit hooks automatically. `Check` verifies Ed25519-signed Envelope v2 manifests, persists ETags (`304 Not Modified`) and monotonic `Sequence` high-water marks in `<CacheDir>/updates/state.json`, and returns `*Update` with localized release notes (`NotesFor`).
+::
+
+::param-field
++++
+name = "(*Update).Install / (*Client).Availability"
+lang = "go"
+type = 'Resilient mirror downloads, VCDIFF deltas, and lazy OS swap'
++++
+Downloads VCDIFF `.delta` patches (with automatic fallback to signed `.tar.zst`), supports HTTP `Range` resume and mirror failover over HTTPS (plus loopback HTTP for local testing), and verifies signatures and SHA-256 digests before staging. On macOS, `Install` stages the `.app` with zero idle helper processes and swaps lazily on `etch.App.Relaunch()` or `Quit()`. On Windows/Linux, `Availability()` requires `.app-files` next to the installed binary (`UnavailableNotInstalled` otherwise) and performs atomic `swapFiles` with rollback and desktop/uninstall metadata refresh.
+::
+
+```go [sys_updater.go]
+const (
+	DefaultChannel    = "release"
+	PrereleaseChannel = "prerelease"
+)
+
+var (
+	ErrDisabled             error
+	ErrManualUpdateRequired error
+	ErrRollback             error
+)
+
+type Availability uint8 // String() string
+const (
+	Available Availability = iota
+	UnavailableUnconfigured
+	UnavailableDev
+	UnavailableTranslocated
+	UnavailableNotBundle
+	UnavailableAppImage
+	UnavailableNotInstalled
+	UnavailableReadOnly
+)
+
+type ManifestQuery struct { Target, Channel, Current, Locale, ETag string }
+type ManifestResult struct { Body io.ReadCloser; ETag string; NotModified bool }
+type CheckOptions struct { Channel, Locale string }
+type Source interface {
+	Manifest(ctx context.Context, q ManifestQuery) (ManifestResult, error)
+	Open(ctx context.Context, url string, offset int64) (body io.ReadCloser, partial bool, err error)
+}
+
+type Options struct {
+	Feed, PublicKeys, Target, DefaultChannel string
+	CurrentVersion, Identifier               string
+	CacheDir, InstallTarget                  string
+	HTTPClient                               *http.Client
+	Source                                   Source
+	IsDev                                    bool
+}
+
+func New(opts Options) *Client
+func Default() *Client
+
+// *Client methods:
+// Availability() Availability; Enabled() bool
+// Target() string; CurrentVersion() string
+// Channel() string; DefaultChannel() string; SetChannel(ch string)
+// SetSource(src Source)
+// Check(ctx context.Context, opts CheckOptions) (*Update, error)
+// HasPending() bool
+// ApplyPendingOnRelaunch(args []string) bool
+// ApplyPendingOnQuit()
+// TakeLastInstallError() error
+// CleanLeftovers()
+
+type Update struct {
+	Version, Channel     string
+	Sequence             uint64
+	Notes                string
+	Date                 time.Time
+	RequiresManualUpdate bool
+	Sources              []string
+}
+// NotesFor(locale string) string
+// Install(ctx context.Context, progress func(downloaded, total int64)) error
 ```
 
 ---

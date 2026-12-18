@@ -1,7 +1,7 @@
 +++
 title = "CLI Reference (etch)"
 nav_title = "CLI Reference"
-description = "Complete reference for all 12 etch CLI commands, etch.json project manifest, release shipping checklist, CI/CD runner requirements, and every ETCH_* environment variable."
+description = "Complete reference for all 13 etch CLI commands, etch.json project manifest, signed auto-updates, release shipping checklist, CI/CD runner requirements, and every ETCH_* environment variable."
 badge = "CLI"
 +++
 
@@ -56,7 +56,7 @@ go tool etch [global-flags] <command> [command-flags] [args...]
 | Group | Commands |
 | :--- | :--- |
 | **Development** | [`etch dev`](#etch-dev), [`etch ctl`](#etch-ctl), [`etch trace`](#etch-trace) |
-| **Build & Release** | [`etch build`](#etch-build), [`etch shaders`](#etch-shaders), [`etch icon`](#etch-icon), [`etch sign`](#etch-sign), [`etch notarize`](#etch-notarize), [`etch package`](#etch-package) |
+| **Build & Release** | [`etch build`](#etch-build), [`etch keygen`](#etch-keygen), [`etch shaders`](#etch-shaders), [`etch icon`](#etch-icon), [`etch sign`](#etch-sign), [`etch notarize`](#etch-notarize), [`etch package`](#etch-package) |
 | **Tooling** | [`etch i18n`](#etch-i18n), [`etch version`](#etch-version), [`etch completion`](#etch-completion) |
 
 ---
@@ -93,13 +93,26 @@ Commands such as `go tool etch dev`, `go tool etch build`, `go tool etch icon`, 
     "source": "en",
     "lookup": false
   },
+  "updates": {
+    "publicKey": "<base64-ed25519-pub-from-etch-keygen>",
+    "feedUrl": "https://updates.acme.example",
+    "url": "https://dl.acme.example",
+    "artifactsUrl": "https://dl.acme.example/releases/v{version}",
+    "mirrors": ["https://github.com/acme/notes/releases/download/v{version}"],
+    "changelog": "changelogs",
+    "deltas": 3
+  },
   "macos": {
     "minVersion": "13.0",
     "icon": "resources/AppIcon.icon",
+    "signingIdentity": "Developer ID Application: Acme Inc. (TEAMID)",
     "entitlements": "build/entitlements.plist",
     "helperEntitlements": {},
     "dmgTitle": "Notes",
     "category": "public.app-category.productivity",
+    "notarize": {
+      "keychainProfile": "notes-notarize"
+    },
     "infoPlist": {}
   },
   "windows": {
@@ -113,7 +126,7 @@ Commands such as `go tool etch dev`, `go tool etch build`, `go tool etch icon`, 
     "comment": "Fast desktop notes",
     "categories": ["Utility", "Office"],
     "command": ["notes"],
-    "formats": ["tar.gz", "deb"]
+    "formats": ["tar.gz", "deb", "rpm"]
   }
 }
 ```
@@ -211,18 +224,25 @@ go tool etch build [flags] [package]
 | `--tags` | `string` | `""` | Build tags forwarded to `go build -tags`. |
 | `--ldflags` | `string` | `""` | Additional `-ldflags` forwarded to `go build`. |
 | `--strip` | `bool` | `true` | Strip DWARF and symbol tables (`-s -w`). Pass `--strip=false` to retain symbols. |
-| `--bundle` | `bool` | `false` | Package target-OS bundle (`.app` on macOS, `.exe` + embedded `.syso` manifest/icon + resources on Windows, `.AppDir` on Linux). |
+| `--bundle` | `bool` | `false` | Package target-OS bundle (`.app` on macOS, `.exe` + embedded `.syso` manifest/icon + resources on Windows, `.AppDir` on Linux). When `updates` is configured in `etch.json`, automatically runs full release packaging. |
+| `--release` | `bool` | `false` | Build full release deliverables for every target in `--platform`: installers (`.dmg`, NSIS `-setup-.exe`, `.deb`, `.rpm`), `install.sh` / `install.ps1`, signed `.tar.zst` (+ Linux `.tar.gz`), VCDIFF `.delta`s, `update-<target>.json`, `history-<target>.json`, and `SHA256SUMS`. |
 | `--name` | `string` | manifest/dir | Application display and bundle name. |
 | `--id` | `string` | manifest or `com.ekesti.etch.app` | Reverse-DNS bundle identifier (e.g. `com.acme.notes`). |
-| `--version` | `string` | manifest or `0.1.0` | Bundle short version string (`CFBundleShortVersionString` / Windows version resource). |
+| `--version` | `string` | manifest or `0.1.0` | Bundle short version string (leading `v` optional). |
 | `--icon` | `string` | manifest | Application icon source (`.png`, `.icns`, `.ico`, `.svg`, or macOS `.icon` bundle). |
 | `--console` | `bool` | `false` | Keep the Windows console subsystem instead of linking with `-H=windowsgui`. |
 | `--url-scheme` | `string` | manifest | Comma-separated custom URL schemes registered in `Info.plist` / `.desktop`. |
-| `--platform` | `string` | host OS/arch | Target `GOOS/GOARCH` (e.g. `darwin/arm64`, `darwin/amd64`, `darwin/universal`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`). |
+| `--platform` | `string` | host OS/arch | Comma-separated `GOOS/GOARCH` targets (e.g. `darwin/arm64,darwin/amd64`, `darwin/universal`, `linux/amd64,linux/arm64`, `windows/amd64,windows/arm64`). |
 | `--config` | `string` | `<workdir>/etch.json` | Path to a custom `etch.json` manifest. |
 | `--no-i18n` | `bool` | `false` | Skip automatic `go tool etch i18n gen` before building. |
 | `--no-shaders` | `bool` | `false` | Skip automatic `*.etch.wgsl` AOT shader compilation before building. |
-| `--skip-sign` | `bool` | `false` | Skip automatic ad-hoc `codesign --force --sign -` on macOS `.app` bundles. |
+| `--sign` | `string` | manifest / env / `"-"` | macOS code signing identity (`macos.signingIdentity`, `$ETCH_APPLE_SIGN_IDENTITY`, or `"-"` ad-hoc). |
+| `--skip-sign` | `bool` | `false` | Skip automatic `codesign` on macOS `.app` bundles. |
+| `--notarize` | `bool` | `false` | Notarize macOS `.app` and `.dmg` via Apple notary service (also enabled automatically when `macos.notarize` is set in `etch.json`). |
+| `--skip-notarize` | `bool` | `false` | Skip notarization even when `macos.notarize` is configured in `etch.json`. |
+| `--skip-dmg` | `bool` | `false` | Skip macOS `.dmg` creation in release mode. |
+| `--skip-installer` | `bool` | `false` | Skip Windows NSIS installer creation (`<slug>-setup-<ver>-<arch>.exe`) in release mode. |
+| `--update-key` | `string` | `$ETCH_UPDATER_PRIVATE_KEY` | Ed25519 update private key string(s) or `.key` file path (overrides `$ETCH_UPDATER_PRIVATE_KEY` and `updates.privateKey`). |
 
 ### Platform Bundle Layouts
 
@@ -283,6 +303,36 @@ go tool etch build --bundle --platform windows/amd64 -o dist/windows-amd64 ./cmd
 
 # Build a raw binary skipping AOT shader regeneration
 go tool etch build --no-shaders -o bin/notes ./cmd/notes
+
+# Build full signed multi-platform release with VCDIFF deltas and SHA256SUMS
+ETCH_UPDATER_PRIVATE_KEY=... go tool etch build --release --platform darwin/arm64,darwin/amd64 --version 1.2.0 --sign "Developer ID Application: Acme Inc. (TEAMID)"
+```
+
+---
+
+## `etch keygen`
+
+Generates an Ed25519 signing key pair (`etch-update.key` with mode `0600` and `etch-update.pub` with mode `0644`) for signed updates consumed by [`sys/updater`](../../reference/gfx-sys-native-api.md#package-sysupdater), and prints the Key ID and ready-to-paste `etch.json` `"updates"` snippet.
+
+```text
+go tool etch keygen [flags]
+```
+
+### Flags
+
+| Flag | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `-o`, `--out` | `string` | `<UserConfigDir>/etch/update-keys` | Output directory for `etch-update.key` and `etch-update.pub`. |
+| `--force` | `bool` | `false` | Overwrite existing key files in the target directory. |
+
+### Examples
+
+```bash [keygen-examples.sh]
+# Generate keys in the default user config directory
+go tool etch keygen
+
+# Generate keys in a custom directory
+go tool etch keygen -o ./keys
 ```
 
 ---
@@ -690,6 +740,8 @@ All environment variables read directly by the Etch CLI, runtime, GPU backends, 
 | `ETCH_WINDOWS_CERT` | `go tool etch sign` | Default Windows `.pfx` code-signing certificate path. |
 | `ETCH_WINDOWS_CERT_PASSWORD` | `go tool etch sign` | Password for `ETCH_WINDOWS_CERT`. |
 | `ETCH_WINDOWS_TIMESTAMP_URL` | `go tool etch sign` | RFC 3161 timestamp server URL. |
+| `ETCH_UPDATER_PRIVATE_KEY` | `go tool etch build` | Base64 Ed25519 private key(s) (or key file path) for signing update manifests, `.tar.zst`/`.tar.gz` archives, and VCDIFF `.delta` patches. |
+| `ETCH_UPDATER_ALLOW_HTTP` | `go tool etch build` | When `1`, allows non-loopback `http://` update URLs during manifest validation (loopback `http://127.0.0.1` / `http://localhost` is always permitted for local tests). |
 
 ---
 
