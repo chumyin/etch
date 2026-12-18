@@ -4,9 +4,9 @@ import "github.com/ekesti/etch/internal/os/driver"
 
 // PopupMenuReq asks Process A to show a native OS popup menu anchored on win_id.
 type PopupMenuReq struct {
-	WinID uint32        `json:"win_id,omitempty"`
+	WinID uint32        `json:"win_id,omitzero"`
 	Menu  *driver.Menu  `json:"menu"`
-	Pos   *driver.Point `json:"pos,omitempty"`
+	Pos   *driver.Point `json:"pos,omitzero"`
 }
 
 // SetAppMenuReq installs the application-wide native menu bar in Process A.
@@ -27,6 +27,6 @@ type UpdateMenuItemReq struct {
 
 // MenuClickMsg notifies Process B that the user chose a native menu item ID.
 type MenuClickMsg struct {
-	WinID  uint32 `json:"win_id,omitempty"`
+	WinID  uint32 `json:"win_id,omitzero"`
 	ItemID int    `json:"item_id"`
 }

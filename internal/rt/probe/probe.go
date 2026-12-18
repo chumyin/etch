@@ -232,27 +232,27 @@ type FrameRecord struct {
 	FullDamage         bool
 	ImageCacheBytes    uint64
 	PurgeableBytes     uint64
-	GCCycles           uint32        `json:"gc_cycles,omitempty"`
-	GCPauseNS          uint64        `json:"gc_pause_ns,omitempty"`
-	TextShapesCold     uint32        `json:"text_shapes_cold,omitempty"`
-	TextShapeNS        int64         `json:"text_shape_ns,omitempty"`
-	GlyphsRasterized   uint32        `json:"glyphs_rasterized,omitempty"`
-	LayoutNodesVisited uint32        `json:"layout_nodes_visited,omitempty"`
-	UploadBytesSlab    uint64        `json:"upload_bytes_slab,omitempty"`
-	UploadBytesAtlas   uint64        `json:"upload_bytes_atlas,omitempty"`
-	HostWait           time.Duration `json:"host_wait_ns,omitempty"`
-	ItemCount          uint32        `json:"item_count,omitempty"`
-	ParamCount         uint32        `json:"param_count,omitempty"`
-	TransformCount     uint32        `json:"transform_count,omitempty"`
-	ClipCount          uint32        `json:"clip_count,omitempty"`
-	GlyphRunCount      uint32        `json:"glyph_run_count,omitempty"`
-	ActiveChannels     uint32        `json:"active_channels,omitempty"`
-	ActiveHoverLeases  uint32        `json:"active_hover_leases,omitempty"`
-	BufferAgeHits      uint32        `json:"buffer_age_hits,omitempty"`
-	CullMode           uint8         `json:"cull_mode,omitempty"`
-	MemorylessDepth    uint8         `json:"memoryless_depth,omitempty"`
-	ScratchRTBytes     uint64        `json:"scratch_rt_bytes,omitempty"`
-	SnapshotBuildNS    int64         `json:"snapshot_build_ns,omitempty"`
+	GCCycles           uint32        `json:"gc_cycles,omitzero"`
+	GCPauseNS          uint64        `json:"gc_pause_ns,omitzero"`
+	TextShapesCold     uint32        `json:"text_shapes_cold,omitzero"`
+	TextShapeNS        int64         `json:"text_shape_ns,omitzero"`
+	GlyphsRasterized   uint32        `json:"glyphs_rasterized,omitzero"`
+	LayoutNodesVisited uint32        `json:"layout_nodes_visited,omitzero"`
+	UploadBytesSlab    uint64        `json:"upload_bytes_slab,omitzero"`
+	UploadBytesAtlas   uint64        `json:"upload_bytes_atlas,omitzero"`
+	HostWait           time.Duration `json:"host_wait_ns,omitzero"`
+	ItemCount          uint32        `json:"item_count,omitzero"`
+	ParamCount         uint32        `json:"param_count,omitzero"`
+	TransformCount     uint32        `json:"transform_count,omitzero"`
+	ClipCount          uint32        `json:"clip_count,omitzero"`
+	GlyphRunCount      uint32        `json:"glyph_run_count,omitzero"`
+	ActiveChannels     uint32        `json:"active_channels,omitzero"`
+	ActiveHoverLeases  uint32        `json:"active_hover_leases,omitzero"`
+	BufferAgeHits      uint32        `json:"buffer_age_hits,omitzero"`
+	CullMode           uint8         `json:"cull_mode,omitzero"`
+	MemorylessDepth    uint8         `json:"memoryless_depth,omitzero"`
+	ScratchRTBytes     uint64        `json:"scratch_rt_bytes,omitzero"`
+	SnapshotBuildNS    int64         `json:"snapshot_build_ns,omitzero"`
 }
 
 // ScopeAttribution records why a specific retained scope ran on a frame.

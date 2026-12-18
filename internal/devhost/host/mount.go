@@ -1,7 +1,7 @@
 package host
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/devtools"
+	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
@@ -48,7 +48,7 @@ func (c *hostDevClient) DoJSON(cmdLine string, dst any) error {
 		return errors.New("ctl: command failed")
 	}
 	if dst != nil && len(resp.Data) > 0 {
-		return json.Unmarshal(resp.Data, dst)
+		return json.Unmarshal(resp.Data, dst, ctl.JSONOptions())
 	}
 	return nil
 }

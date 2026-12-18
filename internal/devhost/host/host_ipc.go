@@ -1,7 +1,8 @@
 package host
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net"
 	"strings"
@@ -749,7 +750,7 @@ func setRPCErr(rep *proto.HostRPCReply, err error) {
 	}
 }
 
-func rawJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+func rawJSON(v any) jsontext.Value { b, _ := json.Marshal(v); return jsontext.Value(b) }
 
 func transferToWire(data transfer.Data) []proto.DragItemWire {
 	var out []proto.DragItemWire

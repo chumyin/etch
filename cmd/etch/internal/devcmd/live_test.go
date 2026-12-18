@@ -57,7 +57,7 @@ func TestLiveSupervisorTwoProcessReloadAndStateHandover(t *testing.T) {
 		src := fmt.Sprintf(`package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -261,7 +261,7 @@ func TestLiveSupervisorTier0InstantPatchTier1PromotionAndColdReset(t *testing.T)
 		src := fmt.Sprintf(`package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 

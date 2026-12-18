@@ -2,7 +2,9 @@ package tier0
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"go/ast"
 	goimporter "go/importer"
@@ -147,7 +149,7 @@ func EtchTier0Param[T __devparam.DevParamScalar](id uint32, def T) T {
 	overlayPath := filepath.Join(e.overlayDir, "overlay.json")
 	ovPayload, err := json.Marshal(struct {
 		Replace map[string]string `json:"Replace"`
-	}{Replace: replaceMap})
+	}{Replace: replaceMap}, json.Deterministic(true))
 	if err != nil {
 		return "", 0, err
 	}
@@ -326,11 +328,14 @@ func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[str
 	exportMap := make(map[string]string, 64)
 	etchDeps := make(map[string]struct{})
 	var etchDir string
-	dec := json.NewDecoder(stdoutPipe)
+	dec := jsontext.NewDecoder(stdoutPipe)
 	var decodeErr error
-	for dec.More() {
+	for {
 		var lp listedPackage
-		if derr := dec.Decode(&lp); derr != nil {
+		if derr := json.UnmarshalDecode(dec, &lp); derr != nil {
+			if errors.Is(derr, io.EOF) {
+				break
+			}
 			decodeErr = derr
 			_, _ = io.Copy(io.Discard, stdoutPipe)
 			break

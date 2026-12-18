@@ -3,7 +3,8 @@ package devcmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
@@ -155,7 +158,7 @@ func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
 		return `package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"os/signal"
 	"sync"
@@ -720,7 +723,7 @@ func TestInteractiveHotkeyLocaleVsRTLDispatch(t *testing.T) {
 			if cmdLine == "i18n" {
 				return ctl.Response{
 					OK:   true,
-					Data: json.RawMessage(`{"supported_languages":["en","ja"]}`),
+					Data: jsontext.Value(`{"supported_languages":["en","ja"]}`),
 				}, nil
 			}
 			return ctl.Response{OK: true}, nil
@@ -767,5 +770,33 @@ func TestInteractiveHotkeyLocaleVsRTLDispatch(t *testing.T) {
 	}
 	if len(sent) != 1 || sent[0] != "env set rtl=false" {
 		t.Fatalf("commands after line 'l' = %v, want [env set rtl=false]", sent)
+	}
+}
+
+func TestMarshalCompactJSONTraceEvents(t *testing.T) {
+	t.Parallel()
+	in := []probe.TraceEvent{
+		{
+			OffsetNS: 12_500_000,
+			Event: input.SurfaceEvent{
+				Kind:          input.PointerDown,
+				X:             42,
+				Y:             84,
+				Timestamp:     150 * time.Millisecond,
+				TargetPresent: 166 * time.Millisecond,
+				RefreshPeriod: 16666667 * time.Nanosecond,
+			},
+		},
+	}
+	raw, err := marshalCompactJSON(in)
+	if err != nil {
+		t.Fatalf("marshalCompactJSON(TraceEvent): %v", err)
+	}
+	var out []probe.TraceEvent
+	if err := json.Unmarshal([]byte(raw), &out, ctl.JSONOptions()); err != nil {
+		t.Fatalf("unmarshal compact TraceEvent JSON %q: %v", raw, err)
+	}
+	if len(out) != 1 || out[0].OffsetNS != in[0].OffsetNS || out[0].Event.Timestamp != in[0].Event.Timestamp || out[0].Event.TargetPresent != in[0].Event.TargetPresent || out[0].Event.RefreshPeriod != in[0].Event.RefreshPeriod {
+		t.Fatalf("round-trip mismatch: got %+v, want %+v", out, in)
 	}
 }

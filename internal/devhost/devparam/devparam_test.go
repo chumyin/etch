@@ -1,7 +1,7 @@
 package devparam
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 
 	lowdevparam "github.com/ekesti/etch/internal/devparam"

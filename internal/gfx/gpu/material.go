@@ -22,8 +22,8 @@ type MaterialInfo struct {
 	Name            string   `json:"name"`
 	EntryPoint      string   `json:"entry_point"`
 	BlendMode       string   `json:"blend_mode"`
-	ExpectsTextures int      `json:"expects_textures,omitempty"`
-	ReadsBackdrop   bool     `json:"reads_backdrop,omitempty"`
+	ExpectsTextures int      `json:"expects_textures,omitzero"`
+	ReadsBackdrop   bool     `json:"reads_backdrop,omitzero"`
 	Backends        []string `json:"backends,omitempty"`
 }
 

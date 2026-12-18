@@ -2,7 +2,7 @@ package ctlcmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"io"
 	"strings"
 	"testing"
@@ -41,7 +41,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 	colorSt := term.Styler{Enabled: true}
 	plainSt := term.Styler{Enabled: false}
 
-	statusRaw := json.RawMessage(`{
+	statusRaw := jsontext.Value(`{
 		"mask": 3,
 		"mask_names": "frames+scopes",
 		"overlay": "damage",
@@ -64,7 +64,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 		t.Fatalf("unexpected plain status output: %q", plainOut)
 	}
 
-	summaryRaw := json.RawMessage(`{
+	summaryRaw := jsontext.Value(`{
 		"Epoch": 2,
 		"TotalFrames": 60,
 		"Wakeups": 62,
@@ -86,7 +86,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 		t.Fatalf("unexpected summary output: %s", sumOut)
 	}
 
-	memRaw := json.RawMessage(`{
+	memRaw := jsontext.Value(`{
 		"snapshot": {
 			"Frame": 44,
 			"AtlasMaskBytes": 2097152,
@@ -120,7 +120,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 		t.Fatalf("unexpected FormatMemoryHuman output: %s", memOut)
 	}
 
-	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2,"label":"header-bar","via":"State.Set","trigger":"State.Set","callsite":"ui/header.go:42"},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
+	scopesRaw := jsontext.Value(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2,"label":"header-bar","via":"State.Set","trigger":"State.Set","callsite":"ui/header.go:42"},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
 	scopesOut := formatScopesHuman(scopesRaw, plainSt, 0)
 	if !strings.Contains(scopesOut, "header-bar") || !strings.Contains(scopesOut, "via=State.Set") || !strings.Contains(scopesOut, "ui/header.go:42") {
 		t.Fatalf("expected scope metadata in formatScopesHuman output, got: %s", scopesOut)
@@ -130,13 +130,13 @@ func TestCtlHumanFormatters(t *testing.T) {
 		t.Fatalf("unexpected scopes output: %s", scopesOut)
 	}
 
-	winsRaw := json.RawMessage(`[{"id":1,"title":"Etch Demo","state_key":"main","x":10,"y":20,"width":1200,"height":800,"focused":true}]`)
+	winsRaw := jsontext.Value(`[{"id":1,"title":"Etch Demo","state_key":"main","x":10,"y":20,"width":1200,"height":800,"focused":true}]`)
 	winsOut := formatWindowsHuman(winsRaw, plainSt)
 	if !strings.Contains(winsOut, "Etch Demo") || !strings.Contains(winsOut, "1200x800") || !strings.Contains(winsOut, "focused") {
 		t.Fatalf("unexpected windows output: %s", winsOut)
 	}
 
-	i18nRaw := json.RawMessage(`{"locale":"en-XA","dev_override":"en-XA","pseudo":true,"supported_languages":["en","ja","zh-Hans"],"catalogs":[{"name":"locales","source":"en","messages":10,"languages":["en","ja","zh-Hans"]}]}`)
+	i18nRaw := jsontext.Value(`{"locale":"en-XA","dev_override":"en-XA","pseudo":true,"supported_languages":["en","ja","zh-Hans"],"catalogs":[{"name":"locales","source":"en","messages":10,"languages":["en","ja","zh-Hans"]}]}`)
 	i18nOut := formatI18nHuman(i18nRaw, plainSt)
 	for _, want := range []string{"en-XA", "[pseudo]", "en, ja, zh-Hans", "messages=10"} {
 		if !strings.Contains(i18nOut, want) {
@@ -144,7 +144,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 		}
 	}
 
-	genericOut := formatGenericJSONHuman(json.RawMessage(`{"dark":true,"scale":2}`), plainSt, 10)
+	genericOut := formatGenericJSONHuman(jsontext.Value(`{"dark":true,"scale":2}`), plainSt, 10)
 	if !strings.Contains(genericOut, "dark: true") || !strings.Contains(genericOut, "scale: 2") {
 		t.Fatalf("unexpected generic output: %s", genericOut)
 	}

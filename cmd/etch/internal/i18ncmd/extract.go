@@ -2,7 +2,7 @@ package i18ncmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -69,7 +69,7 @@ func Extract(opts ExtractOptions) (ExtractResult, error) {
 			Locale:       opts.Source,
 			Messages:     make(map[string]string),
 			Descriptions: make(map[string]string),
-			Meta:         make(map[string]json.RawMessage),
+			Meta:         make(map[string]jsontext.Value),
 		}
 	} else {
 		return ExtractResult{}, rerr
@@ -256,9 +256,8 @@ func writeSourceCatalog(path, source string, cf *catalogFile) error {
 		if desc := cf.Descriptions[key]; desc != "" {
 			b.WriteString(",\n  " + quoteJSON("@"+key) + ": {\n    \"description\": " + quoteJSON(desc) + "\n  }")
 		} else if raw, ok := cf.Meta["@"+key]; ok {
-			var indented bytes.Buffer
-			if json.Indent(&indented, raw, "  ", "  ") == nil {
-				b.WriteString(fmt.Sprintf(",\n  %s: %s", quoteJSON("@"+key), indented.String()))
+			if indented, err := jsontext.AppendFormat(nil, raw, jsontext.WithIndentPrefix("  "), jsontext.WithIndent("  ")); err == nil {
+				b.WriteString(fmt.Sprintf(",\n  %s: %s", quoteJSON("@"+key), indented))
 			}
 		}
 	}

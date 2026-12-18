@@ -2,7 +2,7 @@ package host
 
 import (
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image"
@@ -22,13 +22,13 @@ import (
 )
 
 type hostScreenshotCapture struct {
-	rgba   []byte
-	stride int
-	fullW  int
-	fullH  int
-	scale  float32
+	rgba    []byte
+	stride  int
+	fullW   int
+	fullH   int
+	scale   float32
 	backend string
-	seq    uint64
+	seq     uint64
 }
 
 func (b *ctlBridge) resolveUpstreamNodeBounds(nodeID uint64) (ctl.Rect, error) {
@@ -145,11 +145,11 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 
 func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture, error) {
 	type mainSnap struct {
-		direct   hostScreenshotCapture
-		hasPix   bool
-		hasPkt   bool
-		pkt      proto.FramePacket
-		res      gpu.Resources
+		direct hostScreenshotCapture
+		hasPix bool
+		hasPkt bool
+		pkt    proto.FramePacket
+		res    gpu.Resources
 	}
 	snap, ok := runOnMainResult(h, func() mainSnap {
 		var out mainSnap

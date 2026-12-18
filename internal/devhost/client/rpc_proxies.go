@@ -1,7 +1,8 @@
 package client
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"time"
 
@@ -173,7 +174,7 @@ func rpcErrFrom(rep proto.HostRPCReply, err error) error {
 	return nil
 }
 
-func mustRawJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+func mustRawJSON(v any) jsontext.Value { b, _ := json.Marshal(v); return jsontext.Value(b) }
 func winIDOf(w driver.Window) uint32 {
 	if rw, ok := w.(*remoteWindow); ok && rw != nil {
 		return rw.id
@@ -181,15 +182,35 @@ func winIDOf(w driver.Window) uint32 {
 	return 0
 }
 
-func (b *Backend) rpcVoid(op string, r proto.HostRPCReq)        { r.Op = op; _, _ = b.callRPC(r) }
-func (b *Backend) rpcErr(op string, r proto.HostRPCReq) error   { r.Op = op; rep, err := b.callRPC(r); return rpcErrFrom(rep, err) }
-func (b *Backend) rpcBool(op string, r proto.HostRPCReq) bool   { r.Op = op; rep, _ := b.callRPC(r); return rep.Bool }
-func (b *Backend) rpcStr(op string, r proto.HostRPCReq) string  { r.Op = op; rep, _ := b.callRPC(r); return rep.Text }
-func (b *Backend) rpcInt(op string, r proto.HostRPCReq) int     { r.Op = op; rep, _ := b.callRPC(r); return rep.Int }
-func (b *Backend) rpcStrs(op string, r proto.HostRPCReq) []string { r.Op = op; rep, _ := b.callRPC(r); return rep.Strings }
+func (b *Backend) rpcVoid(op string, r proto.HostRPCReq) { r.Op = op; _, _ = b.callRPC(r) }
+func (b *Backend) rpcErr(op string, r proto.HostRPCReq) error {
+	r.Op = op
+	rep, err := b.callRPC(r)
+	return rpcErrFrom(rep, err)
+}
+func (b *Backend) rpcBool(op string, r proto.HostRPCReq) bool {
+	r.Op = op
+	rep, _ := b.callRPC(r)
+	return rep.Bool
+}
+func (b *Backend) rpcStr(op string, r proto.HostRPCReq) string {
+	r.Op = op
+	rep, _ := b.callRPC(r)
+	return rep.Text
+}
+func (b *Backend) rpcInt(op string, r proto.HostRPCReq) int {
+	r.Op = op
+	rep, _ := b.callRPC(r)
+	return rep.Int
+}
+func (b *Backend) rpcStrs(op string, r proto.HostRPCReq) []string {
+	r.Op = op
+	rep, _ := b.callRPC(r)
+	return rep.Strings
+}
 
-func (b *Backend) Dialogs() driver.Dialogs { return remoteDialogs{b} }
-func (b *Backend) Shell() driver.Shell     { return remoteShell{b} }
+func (b *Backend) Dialogs() driver.Dialogs   { return remoteDialogs{b} }
+func (b *Backend) Shell() driver.Shell       { return remoteShell{b} }
 func (b *Backend) App() driver.AppController { return remoteApp{b} }
 func (b *Backend) Spelling() driver.Spelling {
 	if !b.snapshotAck().Spelling {
@@ -227,18 +248,26 @@ func (d remoteDialogs) ShowMessageBox(p driver.Window, opts *driver.MessageBoxOp
 
 type remoteShell struct{ b *Backend }
 
-func (s remoteShell) OpenExternal(u string) error    { return s.b.rpcErr("shell.open_external", proto.HostRPCReq{Text: u}) }
-func (s remoteShell) OpenPath(p string) error        { return s.b.rpcErr("shell.open_path", proto.HostRPCReq{Text: p}) }
+func (s remoteShell) OpenExternal(u string) error {
+	return s.b.rpcErr("shell.open_external", proto.HostRPCReq{Text: u})
+}
+func (s remoteShell) OpenPath(p string) error {
+	return s.b.rpcErr("shell.open_path", proto.HostRPCReq{Text: p})
+}
 func (s remoteShell) ShowItemInFolder(p string) error {
 	return s.b.rpcErr("shell.show_in_folder", proto.HostRPCReq{Text: p})
 }
-func (s remoteShell) TrashItem(p string) error       { return s.b.rpcErr("shell.trash", proto.HostRPCReq{Text: p}) }
+func (s remoteShell) TrashItem(p string) error {
+	return s.b.rpcErr("shell.trash", proto.HostRPCReq{Text: p})
+}
 func (s remoteShell) TrashItemResult(p string) (string, error) {
 	rep, err := s.b.callRPC(proto.HostRPCReq{Op: "shell.trash_result", Text: p})
 	return rep.Text, rpcErrFrom(rep, err)
 }
-func (s remoteShell) PreviewItem(p string) error { return s.b.rpcErr("shell.preview", proto.HostRPCReq{Text: p}) }
-func (s remoteShell) Beep()                      { s.b.rpcVoid("shell.beep", proto.HostRPCReq{}) }
+func (s remoteShell) PreviewItem(p string) error {
+	return s.b.rpcErr("shell.preview", proto.HostRPCReq{Text: p})
+}
+func (s remoteShell) Beep() { s.b.rpcVoid("shell.beep", proto.HostRPCReq{}) }
 func (s remoteShell) FileIcon(p string, sz int) ([]byte, error) {
 	rep, err := s.b.callRPC(proto.HostRPCReq{Op: "shell.file_icon", Text: p, Int: sz})
 	return rep.Bytes, rpcErrFrom(rep, err)
@@ -247,7 +276,9 @@ func (s remoteShell) TypeIcon(ext string, sz int) ([]byte, error) {
 	rep, err := s.b.callRPC(proto.HostRPCReq{Op: "shell.type_icon", Text: ext, Int: sz})
 	return rep.Bytes, rpcErrFrom(rep, err)
 }
-func (s remoteShell) OpenApplication(p string) error { return s.b.rpcErr("shell.open_app", proto.HostRPCReq{Text: p}) }
+func (s remoteShell) OpenApplication(p string) error {
+	return s.b.rpcErr("shell.open_app", proto.HostRPCReq{Text: p})
+}
 func (s remoteShell) DefaultApp(u string) (driver.Application, error) {
 	rep, err := s.b.callRPC(proto.HostRPCReq{Op: "shell.default_app", Text: u})
 	var app driver.Application
@@ -257,21 +288,31 @@ func (s remoteShell) DefaultApp(u string) (driver.Application, error) {
 
 type remoteApp struct{ b *Backend }
 
-func (a remoteApp) SetActivationPolicy(p string)           { a.b.rpcVoid("app.set_policy", proto.HostRPCReq{Text: p}) }
-func (a remoteApp) Activate()                              { a.b.rpcVoid("app.activate", proto.HostRPCReq{}) }
-func (a remoteApp) AllowForeground()                       { a.b.rpcVoid("app.allow_fg", proto.HostRPCReq{}) }
+func (a remoteApp) SetActivationPolicy(p string) {
+	a.b.rpcVoid("app.set_policy", proto.HostRPCReq{Text: p})
+}
+func (a remoteApp) Activate()                               { a.b.rpcVoid("app.activate", proto.HostRPCReq{}) }
+func (a remoteApp) AllowForeground()                        { a.b.rpcVoid("app.allow_fg", proto.HostRPCReq{}) }
 func (a remoteApp) WithActivationToken(_ string, fn func()) { fn() }
-func (a remoteApp) Hide()                                  { a.b.rpcVoid("app.hide", proto.HostRPCReq{}) }
-func (a remoteApp) Unhide()                                { a.b.rpcVoid("app.unhide", proto.HostRPCReq{}) }
-func (a remoteApp) IsHidden() bool                         { return a.b.rpcBool("app.is_hidden", proto.HostRPCReq{}) }
-func (a remoteApp) IsActive() bool                         { return a.b.rpcBool("app.is_active", proto.HostRPCReq{}) }
-func (a remoteApp) SetBadge(l string)                      { a.b.rpcVoid("app.set_badge", proto.HostRPCReq{Text: l}) }
-func (a remoteApp) Badge() string                          { return a.b.rpcStr("app.badge", proto.HostRPCReq{}) }
-func (a remoteApp) Bounce(crit bool) int                   { return a.b.rpcInt("app.bounce", proto.HostRPCReq{Bool: crit}) }
-func (a remoteApp) CancelBounce(id int)                    { a.b.rpcVoid("app.cancel_bounce", proto.HostRPCReq{Int: id}) }
-func (a remoteApp) SetDockIcon(png []byte) error           { return a.b.rpcErr("app.set_dock_icon", proto.HostRPCReq{Bytes: png}) }
-func (a remoteApp) SetDockMenu(m *driver.Menu)             { a.b.rpcVoid("app.set_dock_menu", proto.HostRPCReq{Arg: mustRawJSON(m)}) }
-func (a remoteApp) ShowAboutPanel(o driver.AboutPanelOptions) { a.b.rpcVoid("app.show_about", proto.HostRPCReq{Arg: mustRawJSON(o)}) }
+func (a remoteApp) Hide()                                   { a.b.rpcVoid("app.hide", proto.HostRPCReq{}) }
+func (a remoteApp) Unhide()                                 { a.b.rpcVoid("app.unhide", proto.HostRPCReq{}) }
+func (a remoteApp) IsHidden() bool                          { return a.b.rpcBool("app.is_hidden", proto.HostRPCReq{}) }
+func (a remoteApp) IsActive() bool                          { return a.b.rpcBool("app.is_active", proto.HostRPCReq{}) }
+func (a remoteApp) SetBadge(l string)                       { a.b.rpcVoid("app.set_badge", proto.HostRPCReq{Text: l}) }
+func (a remoteApp) Badge() string                           { return a.b.rpcStr("app.badge", proto.HostRPCReq{}) }
+func (a remoteApp) Bounce(crit bool) int {
+	return a.b.rpcInt("app.bounce", proto.HostRPCReq{Bool: crit})
+}
+func (a remoteApp) CancelBounce(id int) { a.b.rpcVoid("app.cancel_bounce", proto.HostRPCReq{Int: id}) }
+func (a remoteApp) SetDockIcon(png []byte) error {
+	return a.b.rpcErr("app.set_dock_icon", proto.HostRPCReq{Bytes: png})
+}
+func (a remoteApp) SetDockMenu(m *driver.Menu) {
+	a.b.rpcVoid("app.set_dock_menu", proto.HostRPCReq{Arg: mustRawJSON(m)})
+}
+func (a remoteApp) ShowAboutPanel(o driver.AboutPanelOptions) {
+	a.b.rpcVoid("app.show_about", proto.HostRPCReq{Arg: mustRawJSON(o)})
+}
 func (a remoteApp) PreferredLanguages() []string {
 	if s := a.b.rpcStrs("app.pref_langs", proto.HostRPCReq{}); len(s) > 0 {
 		return s
@@ -289,16 +330,28 @@ func (a remoteApp) SavedLocale() (string, bool) {
 	rep, err := a.b.callRPC(proto.HostRPCReq{Op: "app.saved_locale"})
 	return rep.Text, err == nil && rep.Bool
 }
-func (a remoteApp) SaveLocale(tag string) bool               { return a.b.rpcBool("app.save_locale", proto.HostRPCReq{Text: tag}) }
-func (a remoteApp) SetLanguages(tags []string, rtl bool)     { a.b.rpcVoid("app.set_langs", proto.HostRPCReq{Strings: tags, Bool: rtl}) }
-func (a remoteApp) RegisterURLScheme(s, id, n string) error  { return a.b.rpcErr("app.reg_scheme", proto.HostRPCReq{Text: s, Text2: id, Text3: n}) }
-func (a remoteApp) UnregisterURLScheme(s, id, n string) error { return a.b.rpcErr("app.unreg_scheme", proto.HostRPCReq{Text: s, Text2: id, Text3: n}) }
-func (a remoteApp) IsURLSchemeRegistered(s, id, n string) bool { return a.b.rpcBool("app.is_scheme", proto.HostRPCReq{Text: s, Text2: id, Text3: n}) }
+func (a remoteApp) SaveLocale(tag string) bool {
+	return a.b.rpcBool("app.save_locale", proto.HostRPCReq{Text: tag})
+}
+func (a remoteApp) SetLanguages(tags []string, rtl bool) {
+	a.b.rpcVoid("app.set_langs", proto.HostRPCReq{Strings: tags, Bool: rtl})
+}
+func (a remoteApp) RegisterURLScheme(s, id, n string) error {
+	return a.b.rpcErr("app.reg_scheme", proto.HostRPCReq{Text: s, Text2: id, Text3: n})
+}
+func (a remoteApp) UnregisterURLScheme(s, id, n string) error {
+	return a.b.rpcErr("app.unreg_scheme", proto.HostRPCReq{Text: s, Text2: id, Text3: n})
+}
+func (a remoteApp) IsURLSchemeRegistered(s, id, n string) bool {
+	return a.b.rpcBool("app.is_scheme", proto.HostRPCReq{Text: s, Text2: id, Text3: n})
+}
 func (a remoteApp) SetOpenAtLogin(o bool, id, n, arg string) error {
 	return a.b.rpcErr("app.set_login", proto.HostRPCReq{Bool: o, Text: id, Text2: n, Text3: arg})
 }
-func (a remoteApp) OpenAtLogin(id, n, arg string) bool { return a.b.rpcBool("app.open_login", proto.HostRPCReq{Text: id, Text2: n, Text3: arg}) }
-func (a remoteApp) OpenedAtLogin() bool                { return a.b.rpcBool("app.opened_login", proto.HostRPCReq{}) }
+func (a remoteApp) OpenAtLogin(id, n, arg string) bool {
+	return a.b.rpcBool("app.open_login", proto.HostRPCReq{Text: id, Text2: n, Text3: arg})
+}
+func (a remoteApp) OpenedAtLogin() bool { return a.b.rpcBool("app.opened_login", proto.HostRPCReq{}) }
 func (a remoteApp) Package() (driver.PackageInfo, bool) {
 	rep, err := a.b.callRPC(proto.HostRPCReq{Op: "app.package"})
 	var info driver.PackageInfo
@@ -308,9 +361,15 @@ func (a remoteApp) Package() (driver.PackageInfo, bool) {
 	}
 	return info, false
 }
-func (a remoteApp) AddRecentDocument(p string) error     { return a.b.rpcErr("app.add_recent", proto.HostRPCReq{Text: p}) }
-func (a remoteApp) ClearRecentDocuments() error          { return a.b.rpcErr("app.clear_recent", proto.HostRPCReq{}) }
-func (a remoteApp) SetJumpList(l driver.JumpList) error  { return a.b.rpcErr("app.set_jumplist", proto.HostRPCReq{Arg: mustRawJSON(l)}) }
+func (a remoteApp) AddRecentDocument(p string) error {
+	return a.b.rpcErr("app.add_recent", proto.HostRPCReq{Text: p})
+}
+func (a remoteApp) ClearRecentDocuments() error {
+	return a.b.rpcErr("app.clear_recent", proto.HostRPCReq{})
+}
+func (a remoteApp) SetJumpList(l driver.JumpList) error {
+	return a.b.rpcErr("app.set_jumplist", proto.HostRPCReq{Arg: mustRawJSON(l)})
+}
 
 type remoteSpelling struct{ b *Backend }
 
@@ -329,11 +388,19 @@ func (s remoteSpelling) Guesses(text string, from, to int) []string {
 func (s remoteSpelling) Correction(text string, from, to int) string {
 	return s.b.rpcStr("spell.correction", proto.HostRPCReq{Text: text, Int: from, Int2: to})
 }
-func (s remoteSpelling) LearnWord(w string)          { s.b.rpcVoid("spell.learn", proto.HostRPCReq{Text: w}) }
-func (s remoteSpelling) UnlearnWord(w string)        { s.b.rpcVoid("spell.unlearn", proto.HostRPCReq{Text: w}) }
-func (s remoteSpelling) HasLearnedWord(w string) bool { return s.b.rpcBool("spell.has_learned", proto.HostRPCReq{Text: w}) }
-func (s remoteSpelling) CorrectsAutomatically() bool { return s.b.rpcBool("spell.auto_correct", proto.HostRPCReq{}) }
-func (s remoteSpelling) PredictsInline() bool        { return s.b.rpcBool("spell.predicts_inline", proto.HostRPCReq{}) }
+func (s remoteSpelling) LearnWord(w string) { s.b.rpcVoid("spell.learn", proto.HostRPCReq{Text: w}) }
+func (s remoteSpelling) UnlearnWord(w string) {
+	s.b.rpcVoid("spell.unlearn", proto.HostRPCReq{Text: w})
+}
+func (s remoteSpelling) HasLearnedWord(w string) bool {
+	return s.b.rpcBool("spell.has_learned", proto.HostRPCReq{Text: w})
+}
+func (s remoteSpelling) CorrectsAutomatically() bool {
+	return s.b.rpcBool("spell.auto_correct", proto.HostRPCReq{})
+}
+func (s remoteSpelling) PredictsInline() bool {
+	return s.b.rpcBool("spell.predicts_inline", proto.HostRPCReq{})
+}
 func (s remoteSpelling) Predict(text string, at int, cb func(string)) {
 	if cb == nil {
 		return

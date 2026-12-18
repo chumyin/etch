@@ -1,7 +1,8 @@
 package ctlcmd
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
-func formatCapabilitiesHuman(data json.RawMessage, st term.Styler) string {
+func formatCapabilitiesHuman(data jsontext.Value, st term.Styler) string {
 	var caps ctl.Capabilities
 	if err := json.Unmarshal(data, &caps); err != nil {
 		return ""
@@ -40,7 +41,7 @@ func formatCapabilitiesHuman(data json.RawMessage, st term.Styler) string {
 	return b.String()
 }
 
-func formatAuditLayoutHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatAuditLayoutHuman(data jsontext.Value, st term.Styler, limit int) string {
 	if !hasJSONKey(data, "node_count", "issues") {
 		return ""
 	}
@@ -91,7 +92,7 @@ func formatAuditLayoutHuman(data json.RawMessage, st term.Styler, limit int) str
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
+func formatAuditIdleHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "idle", "pending_scopes", "blockers") {
 		return ""
 	}
@@ -128,7 +129,7 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatAuditParityHuman(data json.RawMessage, st term.Styler) string {
+func formatAuditParityHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "backend", "pixel_checked") {
 		return ""
 	}
@@ -153,7 +154,7 @@ func formatAuditParityHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatExplainPixelHuman(data json.RawMessage, st term.Styler) string {
+func formatExplainPixelHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "rgba", "hex") {
 		return ""
 	}
@@ -177,7 +178,7 @@ func formatExplainPixelHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatJankBundleHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var res ctl.JankBundleResult
 	if err := json.Unmarshal(data, &res); err != nil {
 		return ""
@@ -227,7 +228,7 @@ func formatRenderTelemetryLines(b *strings.Builder, st term.Styler, t *ctl.Rende
 	)
 }
 
-func formatL1Human(data json.RawMessage, st term.Styler) string {
+func formatL1Human(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "surface", "pacer", "probe") {
 		return ""
 	}
@@ -245,7 +246,7 @@ func formatL1Human(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatXrayHuman(data json.RawMessage, st term.Styler) string {
+func formatXrayHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "telemetry") {
 		return ""
 	}
@@ -260,7 +261,7 @@ func formatXrayHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatExplainInputHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatExplainInputHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var events []ctl.InputEventRecord
 	switch {
 	case data[0] == '[':
@@ -339,7 +340,7 @@ func formatExplainInputHuman(data json.RawMessage, st term.Styler, limit int) st
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatNodeOverrideHuman(data json.RawMessage, st term.Styler) string {
+func formatNodeOverrideHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "active", "go_snippet") {
 		return formatKVTitle("Node Overrides", data, st)
 	}
@@ -401,7 +402,7 @@ func formatNodeOverrideHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatVaultHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatVaultHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var val any
 	if err := json.Unmarshal(data, &val); err != nil {
 		return ""
@@ -483,7 +484,7 @@ func formatVaultSliceHuman(title string, items []any, meta map[string]any, st te
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatTasksHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatTasksHuman(data jsontext.Value, st term.Styler, limit int) string {
 	if !hasJSONKey(data, "active_count", "total_started") {
 		return ""
 	}
@@ -581,7 +582,7 @@ func formatTasksHuman(data json.RawMessage, st term.Styler, limit int) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatDevMountHuman(data json.RawMessage, st term.Styler) string {
+func formatDevMountHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "mode", "open", "edge") {
 		return formatKVTitle("DevTools Mount", data, st)
 	}
@@ -611,8 +612,8 @@ func formatDevMountHuman(data json.RawMessage, st term.Styler) string {
 	return b.String()
 }
 
-func hasJSONKey(data json.RawMessage, keys ...string) bool {
-	var m map[string]json.RawMessage
+func hasJSONKey(data jsontext.Value, keys ...string) bool {
+	var m map[string]jsontext.Value
 	if err := json.Unmarshal(data, &m); err != nil {
 		return false
 	}
@@ -692,7 +693,7 @@ func colorOutcome(st term.Styler, padded, raw string) string {
 	}
 }
 
-func formatWarningsHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatWarningsHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var res ctl.DevWarningsResult
 	if err := json.Unmarshal(data, &res); err != nil {
 		return ""
@@ -728,7 +729,7 @@ func formatWarningsHuman(data json.RawMessage, st term.Styler, limit int) string
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatFocusHuman(data json.RawMessage, st term.Styler) string {
+func formatFocusHuman(data jsontext.Value, st term.Styler) string {
 	var res ctl.FocusStateResult
 	if err := json.Unmarshal(data, &res); err != nil {
 		return ""
@@ -761,7 +762,7 @@ func formatFocusHuman(data json.RawMessage, st term.Styler) string {
 	return b.String()
 }
 
-func formatInputActionHuman(data json.RawMessage, st term.Styler) string {
+func formatInputActionHuman(data jsontext.Value, st term.Styler) string {
 	var res ctl.InputActionResult
 	if err := json.Unmarshal(data, &res); err != nil || res.Action == "" {
 		return ""

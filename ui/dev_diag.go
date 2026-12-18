@@ -12,13 +12,13 @@ import (
 
 // DevWarning records a non-fatal runtime invariant warning captured in dev/uitest builds.
 type DevWarning struct {
-	Kind       string  `json:"kind"`
-	Severity   string  `json:"severity"`
-	Key        string  `json:"key"`
-	Message    string  `json:"message"`
-	Suggestion string  `json:"suggestion,omitempty"`
-	NodeID     NodeID `json:"node_id,omitempty"`
-	ScopeID    uint32 `json:"scope_id,omitempty"`
+	Kind       string `json:"kind"`
+	Severity   string `json:"severity"`
+	Key        string `json:"key"`
+	Message    string `json:"message"`
+	Suggestion string `json:"suggestion,omitempty"`
+	NodeID     NodeID `json:"node_id,omitzero"`
+	ScopeID    uint32 `json:"scope_id,omitzero"`
 	Callsite   string `json:"callsite,omitempty"`
 }
 

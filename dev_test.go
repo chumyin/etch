@@ -1,7 +1,8 @@
 package etch
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -76,8 +77,8 @@ func TestDevOnReloadHandoverAndOneShotStateFile(t *testing.T) {
 		Windows: map[string]WindowState{
 			"main": {X: 120, Y: 140, Width: 960, Height: 640},
 		},
-		State: map[string]json.RawMessage{
-			"app.route": json.RawMessage(`"/orders"`),
+		State: map[string]jsontext.Value{
+			"app.route": jsontext.Value(`"/orders"`),
 		},
 	})
 
@@ -121,11 +122,11 @@ func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 
 	tmp := t.TempDir()
 	stateFile := writeDevStateSnapshotFile(t, tmp, devReloadSnapshot{
-		State: map[string]json.RawMessage{
-			"k.a":    json.RawMessage(`"alpha"`),
-			"k.b":    json.RawMessage(`"beta"`),
-			"k.fail": json.RawMessage(`"corrupt"`),
-			"k.c":    json.RawMessage(`"gamma"`),
+		State: map[string]jsontext.Value{
+			"k.a":    jsontext.Value(`"alpha"`),
+			"k.b":    jsontext.Value(`"beta"`),
+			"k.fail": jsontext.Value(`"corrupt"`),
+			"k.c":    jsontext.Value(`"gamma"`),
 		},
 	})
 

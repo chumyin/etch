@@ -3,8 +3,7 @@
 package appconfig
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,10 +39,10 @@ type Config struct {
 	ResourcesExclude []string          `json:"resourcesExclude,omitempty"`
 	URLSchemes       []string          `json:"urlSchemes,omitempty"`
 	FileAssociations []FileAssociation `json:"fileAssociations,omitempty"`
-	I18n             *I18nConfig       `json:"i18n,omitempty"`
-	MacOS            MacOSConfig       `json:"macos,omitempty"`
-	Windows          WindowsConfig     `json:"windows,omitempty"`
-	Linux            LinuxConfig       `json:"linux,omitempty"`
+	I18n             *I18nConfig       `json:"i18n,omitzero"`
+	MacOS            MacOSConfig       `json:"macos,omitzero"`
+	Windows          WindowsConfig     `json:"windows,omitzero"`
+	Linux            LinuxConfig       `json:"linux,omitzero"`
 
 	root string
 	file string
@@ -61,7 +60,7 @@ type FileAssociation struct {
 type I18nConfig struct {
 	Dir    string `json:"dir,omitempty"`
 	Source string `json:"source,omitempty"`
-	Lookup bool   `json:"lookup,omitempty"`
+	Lookup bool   `json:"lookup,omitzero"`
 }
 
 // MacOSConfig configures macOS bundle metadata and packaging.
@@ -79,7 +78,7 @@ type MacOSConfig struct {
 type WindowsConfig struct {
 	DisplayName      string `json:"displayName,omitempty"`
 	InstallDirName   string `json:"installDirName,omitempty"`
-	Console          bool   `json:"console,omitempty"`
+	Console          bool   `json:"console,omitzero"`
 	InstallerInclude string `json:"installerInclude,omitempty"`
 }
 
@@ -151,9 +150,7 @@ func LoadFile(filePath string) (*Config, error) {
 		root: filepath.Dir(absFile),
 		file: absFile,
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(c); err != nil {
+	if err := json.Unmarshal(data, c, json.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(absFile), err)
 	}
 	c.ApplyDefaults()

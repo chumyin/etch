@@ -1,7 +1,8 @@
 package host
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strconv"
 	"strings"
@@ -440,7 +441,7 @@ func populateTreeActivity(act *devtools.CtlActivityEvent, ev ctl.CommandEvent) {
 	act.Category = devtools.CtlCatInspect
 	act.HintKind = devtools.CtlHintViewport
 	if ev.Response.OK && len(ev.Response.Data) > 0 {
-		var nodes []json.RawMessage
+		var nodes []jsontext.Value
 		if json.Unmarshal(ev.Response.Data, &nodes) == nil {
 			s := fmt.Sprintf("%d nodes", len(nodes))
 			if raw := strings.TrimSpace(ev.RawArgs); raw != "" {

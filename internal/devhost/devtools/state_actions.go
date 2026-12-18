@@ -1,7 +1,8 @@
 package devtools
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"math"
 	"slices"
@@ -55,9 +56,9 @@ func (s *Store) ExportPerfTraceJSON() (string, error) {
 		Frames        []probe.FrameRecord       `json:"frames"`
 		JankBundle    ctl.JankBundleResult      `json:"jank_bundle"`
 		Captures      []ctl.FrameCaptureSummary `json:"captures,omitempty"`
-		ActiveCapture ctl.FrameCaptureSummary   `json:"active_capture,omitempty"`
-		L1State       ctl.L1Bundle              `json:"l1_bundle,omitempty"`
-		Xray          ctl.XrayBundle            `json:"xray,omitempty"`
+		ActiveCapture ctl.FrameCaptureSummary   `json:"active_capture,omitzero"`
+		L1State       ctl.L1Bundle              `json:"l1_bundle,omitzero"`
+		Xray          ctl.XrayBundle            `json:"xray,omitzero"`
 	}{
 		ExportedAt:    time.Now().UTC().Format(time.RFC3339),
 		Slice:         sliceLabel,
@@ -69,7 +70,7 @@ func (s *Store) ExportPerfTraceJSON() (string, error) {
 		L1State:       l1,
 		Xray:          xray,
 	}
-	raw, err := json.MarshalIndent(payloadStruct, "", "  ")
+	raw, err := json.Marshal(payloadStruct, ctl.JSONOptions(), jsontext.WithIndent("  "))
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +104,7 @@ func (s *Store) ExportCaptureJSON(captureID uint64) (string, error) {
 		}
 		s.mu.RUnlock()
 	}
-	raw, err := json.MarshalIndent(dump, "", "  ")
+	raw, err := json.Marshal(dump, jsontext.WithIndent("  "))
 	if err != nil {
 		return "", err
 	}

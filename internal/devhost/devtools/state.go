@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ekesti/etch/internal/devhost/widgets"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/devhost/widgets"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -18,12 +18,24 @@ var (
 	rootViewRenderer func(c *ui.Ctx, st *Store)
 )
 
-func RegisterL1Tab(fn func(c *ui.Ctx, st *Store))       { l1TabRenderer = fn }
-func RenderL1Tab(c *ui.Ctx, st *Store)                 { if l1TabRenderer != nil { l1TabRenderer(c, st) } }
-func RegisterPerfTab(fn func(c *ui.Ctx, st *Store))     { perfTabRenderer = fn }
-func RenderPerfTab(c *ui.Ctx, st *Store)               { if perfTabRenderer != nil { perfTabRenderer(c, st) } }
+func RegisterL1Tab(fn func(c *ui.Ctx, st *Store)) { l1TabRenderer = fn }
+func RenderL1Tab(c *ui.Ctx, st *Store) {
+	if l1TabRenderer != nil {
+		l1TabRenderer(c, st)
+	}
+}
+func RegisterPerfTab(fn func(c *ui.Ctx, st *Store)) { perfTabRenderer = fn }
+func RenderPerfTab(c *ui.Ctx, st *Store) {
+	if perfTabRenderer != nil {
+		perfTabRenderer(c, st)
+	}
+}
 func RegisterRootRenderer(fn func(c *ui.Ctx, st *Store)) { rootViewRenderer = fn }
-func RenderView(c *ui.Ctx, st *Store)                  { if rootViewRenderer != nil { rootViewRenderer(c, st) } }
+func RenderView(c *ui.Ctx, st *Store) {
+	if rootViewRenderer != nil {
+		rootViewRenderer(c, st)
+	}
+}
 
 // TabID identifies the active DevTools workbench section.
 type TabID string
@@ -82,8 +94,8 @@ type AtlasKindStats struct {
 type AtlasSnapshot struct {
 	TotalBytes uint64           `json:"total_bytes"`
 	Kinds      []AtlasKindStats `json:"kinds,omitempty"`
-	ImageCount int              `json:"image_count,omitempty"`
-	ImageBytes uint64           `json:"image_bytes,omitempty"`
+	ImageCount int              `json:"image_count,omitzero"`
+	ImageBytes uint64           `json:"image_bytes,omitzero"`
 }
 
 // TokenSnapshot lists registered runtime DevColor and DevFloat design tokens.
@@ -165,29 +177,29 @@ type Store struct {
 	NodeChildren map[uint64][]uint64
 	RootIDs      []uint64
 
-	AuditLayout   ctl.AuditLayoutResult
-	AuditIdle     ctl.AuditIdleResult
-	AuditParity   ctl.AuditParityResult
-	Overrides     ctl.NodeOverrideResult
-	Frames        []probe.FrameRecord
-	HostTimings   map[uint64]ctl.HostFrameTiming
-	JankBundle    ctl.JankBundleResult
-	Captures      []ctl.FrameCaptureSummary
-	ActiveCapture ctl.FrameCaptureSummary
-	ActiveDump    ctl.FrameCaptureDump
-	PixelExplain  ctl.ExplainPixelResult
-	Env           EnvState
-	Motion        MotionClockState
-	OverlayMask   string
-	Inputs        ctl.ExplainInputResult
-	VaultKeys     []string
-	VaultBytes    int
-	Atlas         AtlasSnapshot
-	L1State       ctl.L1Bundle
-	Xray          ctl.XrayBundle
-	Tasks         ctl.TasksResult
-	Warnings      ctl.DevWarningsResult
-	Tokens        TokenSnapshot
+	AuditLayout    ctl.AuditLayoutResult
+	AuditIdle      ctl.AuditIdleResult
+	AuditParity    ctl.AuditParityResult
+	Overrides      ctl.NodeOverrideResult
+	Frames         []probe.FrameRecord
+	HostTimings    map[uint64]ctl.HostFrameTiming
+	JankBundle     ctl.JankBundleResult
+	Captures       []ctl.FrameCaptureSummary
+	ActiveCapture  ctl.FrameCaptureSummary
+	ActiveDump     ctl.FrameCaptureDump
+	PixelExplain   ctl.ExplainPixelResult
+	Env            EnvState
+	Motion         MotionClockState
+	OverlayMask    string
+	Inputs         ctl.ExplainInputResult
+	VaultKeys      []string
+	VaultBytes     int
+	Atlas          AtlasSnapshot
+	L1State        ctl.L1Bundle
+	Xray           ctl.XrayBundle
+	Tasks          ctl.TasksResult
+	Warnings       ctl.DevWarningsResult
+	Tokens         TokenSnapshot
 	PinnedFlexIDs  map[uint64]struct{}
 	CtlHistory     []CtlActivityEvent
 	ctlActivitySeq uint64

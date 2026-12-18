@@ -1,7 +1,7 @@
 package ctl
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"reflect"
 	"slices"
 	"testing"
@@ -124,6 +124,7 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 	gap := float32(12)
 	bg := "#18181B"
+	emptyBg := ""
 	hidden := false
 	samples := []any{
 		MountConfig{Mode: MountAttachedPanel, Edge: "right", Open: true, Width: 360, Height: 640},
@@ -140,7 +141,10 @@ func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 			}},
 		},
 		NodeOverrideResult{
-			Active:    []NodeOverridePatch{{NodeID: 7, TestID: "card", Gap: &gap, Bg: &bg, Hidden: &hidden}},
+			Active: []NodeOverridePatch{
+				{NodeID: 7, TestID: "card", Gap: &gap, Bg: &bg, Hidden: &hidden},
+				{NodeID: 8, Bg: &emptyBg},
+			},
 			GoSnippet: `.Gap(12).Bg(ui.Hex(0x18181B))`,
 		},
 		ExplainPixelResult{

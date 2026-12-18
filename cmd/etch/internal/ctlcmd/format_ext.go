@@ -1,7 +1,8 @@
 package ctlcmd
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
-func formatScreenshotHuman(data json.RawMessage, st term.Styler) string {
+func formatScreenshotHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "width", "height", "sha256") {
 		return ""
 	}
@@ -57,7 +58,7 @@ func formatScreenshotHuman(data json.RawMessage, st term.Styler) string {
 	return b.String()
 }
 
-func formatChainHuman(data json.RawMessage, st term.Styler) string {
+func formatChainHuman(data jsontext.Value, st term.Styler) string {
 	if !hasJSONKey(data, "executed", "succeeded", "steps") {
 		return ""
 	}
@@ -131,7 +132,7 @@ func summarizeStepOutcome(s ctl.ChainStepResult, st term.Styler) string {
 	return st.Dim(term.TruncateEnd(string(s.Data), 52))
 }
 
-func formatRuleHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatRuleHuman(data jsontext.Value, st term.Styler, limit int) string {
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" || trimmed == "null" {
 		return ""

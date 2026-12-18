@@ -21,10 +21,10 @@ type NodeTargetCandidate struct {
 	ID           uint64 `json:"id"`
 	Kind         string `json:"kind,omitempty"`
 	Bounds       Rect   `json:"bounds"`
-	ScreenBounds Rect   `json:"screen_bounds,omitempty"`
-	VisibleRect  Rect   `json:"visible_rect,omitempty"`
+	ScreenBounds Rect   `json:"screen_bounds,omitzero"`
+	VisibleRect  Rect   `json:"visible_rect,omitzero"`
 	Visible      bool   `json:"visible"`
-	Disabled     bool   `json:"disabled,omitempty"`
+	Disabled     bool   `json:"disabled,omitzero"`
 	Text         string `json:"text,omitempty"`
 	TestID       string `json:"test_id,omitempty"`
 	Label        string `json:"label,omitempty"`
@@ -286,10 +286,10 @@ func ExecuteInputCommand(args []string, rawArgs string, deps InputExecDeps) (any
 }
 
 // SynthesizeTypeEvents builds realistic OS-order keyboard + text input events for text:
-// - Printable ASCII runes emit KeyPressed -> TextInput -> KeyReleased (matching WM_KEYDOWN/WM_CHAR/WM_KEYUP
-//   so both IME TextInputClient controls and OnKeyDown editors receive each character once without duplicates).
-// - '\n'/'\r' emit KeyEnter and '\t' emits KeyTab.
-// - Consecutive non-ASCII runes (CJK, emoji, etc.) emit a single TextInput event.
+//   - Printable ASCII runes emit KeyPressed -> TextInput -> KeyReleased (matching WM_KEYDOWN/WM_CHAR/WM_KEYUP
+//     so both IME TextInputClient controls and OnKeyDown editors receive each character once without duplicates).
+//   - '\n'/'\r' emit KeyEnter and '\t' emits KeyTab.
+//   - Consecutive non-ASCII runes (CJK, emoji, etc.) emit a single TextInput event.
 func SynthesizeTypeEvents(text string, nextTS func(time.Duration) time.Duration) []driver.SurfaceEvent {
 	if nextTS == nil {
 		var ts time.Duration

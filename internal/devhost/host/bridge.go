@@ -1,7 +1,8 @@
 package host
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -13,13 +14,13 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/input"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/os/input"
 )
 
 type vaultListEntry struct {
@@ -32,7 +33,7 @@ type vaultStatusResult struct {
 	TotalBytes int              `json:"total_bytes"`
 	Keys       []string         `json:"keys"`
 	Entries    []vaultListEntry `json:"entries,omitempty"`
-	Cleared    bool             `json:"cleared,omitempty"`
+	Cleared    bool             `json:"cleared,omitzero"`
 }
 
 // ctlBridge exposes Process A's DevTools control server, handles host-owned L0/L1
@@ -319,7 +320,7 @@ func (b *ctlBridge) runRuleStreamPump(addr string, needMask probe.Mask, stopCh, 
 				continue
 			}
 			tick.Frames, tick.Inputs, tick.Scopes = tick.Frames[:0], tick.Inputs[:0], tick.Scopes[:0]
-			if json.Unmarshal(resp.Data, &tick) != nil {
+			if json.Unmarshal(resp.Data, &tick, ctl.JSONOptions()) != nil {
 				continue
 			}
 			for _, f := range tick.Frames {
@@ -426,7 +427,7 @@ func (b *ctlBridge) forwardUpstreamJSON(cmdLine string) (any, error) {
 	if len(resp.Data) == 0 {
 		return nil, nil
 	}
-	return json.RawMessage(resp.Data), nil
+	return jsontext.Value(resp.Data), nil
 }
 
 func (b *ctlBridge) snapshotLivePacketAndPixels(needPixels bool) (pkt proto.FramePacket, hasPkt bool, pix []byte, stride, w, h int, scale float32) {
@@ -590,12 +591,12 @@ func (b *ctlBridge) handleXrayBundle() (ctl.XrayBundle, error) {
 		return out, nil
 	}
 	type hostXraySnap struct {
-		backend   string
-		surfaces  int
-		hasPkt    bool
-		sum       ctl.FrameCaptureSummary
-		passes    []ctl.RDGPassSummary
-		tel       ctl.RenderTelemetry
+		backend  string
+		surfaces int
+		hasPkt   bool
+		sum      ctl.FrameCaptureSummary
+		passes   []ctl.RDGPassSummary
+		tel      ctl.RenderTelemetry
 	}
 	snap, ran := runOnMainResult(b.h, func() hostXraySnap {
 		hs := hostXraySnap{
@@ -843,7 +844,7 @@ func (b *ctlBridge) hostFallbackFrames(rawArgs string) []map[string]any {
 		if len(recs) > 0 {
 			out := make([]map[string]any, 0, len(recs))
 			for _, rec := range recs {
-				raw, err := json.Marshal(rec)
+				raw, err := json.Marshal(rec, ctl.JSONOptions())
 				if err != nil {
 					continue
 				}
@@ -910,7 +911,7 @@ func (b *ctlBridge) handleFrames(_ []string, rawArgs string) (any, error) {
 	}
 	var items []map[string]any
 	if err := json.Unmarshal(resp.Data, &items); err != nil {
-		return json.RawMessage(resp.Data), nil
+		return jsontext.Value(resp.Data), nil
 	}
 	if len(items) == 0 {
 		return b.hostFallbackFrames(rawArgs), nil

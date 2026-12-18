@@ -2,7 +2,7 @@ package devcmd
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -208,7 +208,7 @@ func (s *devSupervisor) replayTraceAsync() {
 }
 
 func marshalCompactJSON(v any) (string, error) {
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(v, ctl.JSONOptions())
 	if err != nil {
 		return "", err
 	}

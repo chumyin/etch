@@ -2,7 +2,7 @@ package ctl
 
 import (
 	"bufio"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
@@ -91,7 +91,7 @@ func (c *Client) DoJSON(line string, dst any) error {
 		return errors.New("ctl: command failed")
 	}
 	if dst != nil && len(resp.Data) > 0 {
-		if err := json.Unmarshal(resp.Data, dst); err != nil {
+		if err := json.Unmarshal(resp.Data, dst, ctlJSONOptions); err != nil {
 			return err
 		}
 	}

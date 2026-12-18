@@ -1,7 +1,8 @@
 package ctl
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -215,14 +216,14 @@ func (s *Server) execChainStep(idx int, step ChainStep, ctx TemplateContext, cha
 	}
 
 	finishOK := func(data any) (ChainStepResult, any) {
-		raw, _ := json.Marshal(data)
+		raw, _ := json.Marshal(data, ctlJSONOptions)
 		out.Status = "ok"
 		out.OK = true
-		out.Data = raw
+		out.Data = jsontext.Value(raw)
 		out.DurationMS = float64(time.Since(t0).Microseconds()) / 1000.0
-		return out, buildStepContextVal(true, "", raw)
+		return out, buildStepContextVal(true, "", out.Data)
 	}
-	finishErr := func(msg string, raw json.RawMessage) (ChainStepResult, any) {
+	finishErr := func(msg string, raw jsontext.Value) (ChainStepResult, any) {
 		out.Status = "error"
 		out.OK = false
 		out.Error = msg
@@ -330,7 +331,7 @@ func (s *Server) execWaitUntil(out ChainStepResult, spec *WaitUntilSpec, ctx Tem
 	}
 	pollDur := time.Duration(interval) * time.Millisecond
 
-	var lastData json.RawMessage
+	var lastData jsontext.Value
 	var lastErr string
 	for {
 		resp := s.execLine(cmdLine, depth)
@@ -478,7 +479,7 @@ func (s *Server) sleepUntil(deadline time.Time) error {
 	return s.sleepCancellable(time.Until(deadline))
 }
 
-func buildStepContextVal(ok bool, errMsg string, raw json.RawMessage) map[string]any {
+func buildStepContextVal(ok bool, errMsg string, raw jsontext.Value) map[string]any {
 	m := map[string]any{
 		"ok":    ok,
 		"error": errMsg,

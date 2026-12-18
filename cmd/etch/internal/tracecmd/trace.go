@@ -2,7 +2,8 @@ package tracecmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,9 +13,24 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/probe"
+)
+
+var durationNanoOpts = json.JoinOptions(
+	json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, d time.Duration) error {
+		return enc.WriteToken(jsontext.Int(int64(d)))
+	})),
+	json.WithUnmarshalers(json.UnmarshalFromFunc(func(dec *jsontext.Decoder, d *time.Duration) error {
+		var n int64
+		if err := json.UnmarshalDecode(dec, &n); err != nil {
+			return err
+		}
+		*d = time.Duration(n)
+		return nil
+	})),
 )
 
 // Run executes the `etch trace` subcommand and returns an exit code.
@@ -66,7 +82,7 @@ func ParseTraceFile(data []byte) ([]probe.TraceEvent, []probe.FrameRecord, error
 	}
 	if data[0] == '[' {
 		var out []probe.TraceEvent
-		if err := json.Unmarshal(data, &out); err != nil {
+		if err := json.Unmarshal(data, &out, durationNanoOpts); err != nil {
 			return nil, nil, err
 		}
 		return out, nil, nil
@@ -75,7 +91,7 @@ func ParseTraceFile(data []byte) ([]probe.TraceEvent, []probe.FrameRecord, error
 		Events []probe.TraceEvent  `json:"events"`
 		Frames []probe.FrameRecord `json:"frames"`
 	}
-	if err := json.Unmarshal(data, &env); err != nil {
+	if err := json.Unmarshal(data, &env, durationNanoOpts); err != nil {
 		return nil, nil, err
 	}
 	return env.Events, env.Frames, nil
@@ -90,7 +106,7 @@ type perfettoEvent struct {
 	Cat  string         `json:"cat"`
 	Ph   string         `json:"ph"`
 	Ts   int64          `json:"ts"`
-	Dur  int64          `json:"dur,omitempty"`
+	Dur  int64          `json:"dur,omitzero"`
 	Pid  int            `json:"pid"`
 	Tid  int            `json:"tid"`
 	Args map[string]any `json:"args,omitempty"`
@@ -153,7 +169,7 @@ func ExportPerfettoJSON(events []probe.TraceEvent, frames ...[]probe.FrameRecord
 			},
 		})
 	}
-	return json.MarshalIndent(out, "", "  ")
+	return json.Marshal(out, jsontext.WithIndent("  "), json.Deterministic(true))
 }
 
 // GenerateUITest formats a runnable Go helper targeting github.com/ekesti/etch/ui/uitest.

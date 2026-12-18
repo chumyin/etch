@@ -1,7 +1,7 @@
 package client
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
@@ -27,7 +27,7 @@ func transferToWire(data transfer.Data) ([]proto.DragItemWire, error) {
 
 type remoteClipboard struct{ b *Backend }
 
-func (b *Backend) Clipboard() driver.Clipboard             { return remoteClipboard{b} }
+func (b *Backend) Clipboard() driver.Clipboard              { return remoteClipboard{b} }
 func (remoteClipboard) WatchChanges(func()) (func(), error) { return func() {}, driver.ErrUnsupported }
 
 func (c remoteClipboard) ReadData(formats []transfer.Format) (transfer.Data, error) {
@@ -72,13 +72,24 @@ func (c remoteClipboard) Formats() []transfer.Format {
 	return out
 }
 
-func (c remoteClipboard) Flush() error                { return c.b.rpcErr("clip.flush", proto.HostRPCReq{}) }
-func (c remoteClipboard) Close()                      { c.b.rpcVoid("clip.close", proto.HostRPCReq{}) }
-func (c remoteClipboard) ReadText() string            { return c.b.rpcStr("clip.read_text", proto.HostRPCReq{}) }
-func (c remoteClipboard) WriteText(t string)          { c.b.rpcVoid("clip.write_text", proto.HostRPCReq{Text: t}) }
-func (c remoteClipboard) ReadHTML() string            { return c.b.rpcStr("clip.read_html", proto.HostRPCReq{}) }
-func (c remoteClipboard) WriteHTML(m string)          { c.b.rpcVoid("clip.write_html", proto.HostRPCReq{Text: m}) }
-func (c remoteClipboard) ReadImage() []byte           { rep, _ := c.b.callRPC(proto.HostRPCReq{Op: "clip.read_image"}); return rep.Bytes }
-func (c remoteClipboard) WriteImage(png []byte) error { return c.b.rpcErr("clip.write_image", proto.HostRPCReq{Bytes: png}) }
-func (c remoteClipboard) Clear()                      { c.b.rpcVoid("clip.clear", proto.HostRPCReq{}) }
-func (c remoteClipboard) AvailableFormats() []string  { return c.b.rpcStrs("clip.available_formats", proto.HostRPCReq{}) }
+func (c remoteClipboard) Flush() error     { return c.b.rpcErr("clip.flush", proto.HostRPCReq{}) }
+func (c remoteClipboard) Close()           { c.b.rpcVoid("clip.close", proto.HostRPCReq{}) }
+func (c remoteClipboard) ReadText() string { return c.b.rpcStr("clip.read_text", proto.HostRPCReq{}) }
+func (c remoteClipboard) WriteText(t string) {
+	c.b.rpcVoid("clip.write_text", proto.HostRPCReq{Text: t})
+}
+func (c remoteClipboard) ReadHTML() string { return c.b.rpcStr("clip.read_html", proto.HostRPCReq{}) }
+func (c remoteClipboard) WriteHTML(m string) {
+	c.b.rpcVoid("clip.write_html", proto.HostRPCReq{Text: m})
+}
+func (c remoteClipboard) ReadImage() []byte {
+	rep, _ := c.b.callRPC(proto.HostRPCReq{Op: "clip.read_image"})
+	return rep.Bytes
+}
+func (c remoteClipboard) WriteImage(png []byte) error {
+	return c.b.rpcErr("clip.write_image", proto.HostRPCReq{Bytes: png})
+}
+func (c remoteClipboard) Clear() { c.b.rpcVoid("clip.clear", proto.HostRPCReq{}) }
+func (c remoteClipboard) AvailableFormats() []string {
+	return c.b.rpcStrs("clip.available_formats", proto.HostRPCReq{})
+}

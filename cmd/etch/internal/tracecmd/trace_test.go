@@ -2,7 +2,7 @@ package tracecmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"go/parser"
 	"go/token"
 	"os"
@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/probe"
 )
 
 func TestTraceExportPerfettoAndGenUITest(t *testing.T) {
@@ -35,7 +35,7 @@ func TestTraceExportPerfettoAndGenUITest(t *testing.T) {
 			{Seq: 1, Timestamp: 10 * time.Millisecond, Total: 4 * time.Millisecond, Draws: 7},
 		},
 	}
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(payload, durationNanoOpts)
 	if err != nil {
 		t.Fatal(err)
 	}

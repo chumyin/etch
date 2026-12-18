@@ -566,16 +566,16 @@ type TextureInfo struct {
 	ColorSpace   string `json:"color_space,omitempty"`
 	Range        string `json:"range,omitempty"`
 	BackendHint  string `json:"backend_hint,omitempty"`
-	WatcherCount int    `json:"watcher_count,omitempty"`
-	HasSyncFence bool   `json:"has_sync_fence,omitempty"`
-	KeyedMutex   bool   `json:"keyed_mutex,omitempty"`
+	WatcherCount int    `json:"watcher_count,omitzero"`
+	HasSyncFence bool   `json:"has_sync_fence,omitzero"`
+	KeyedMutex   bool   `json:"keyed_mutex,omitzero"`
 }
 
 // TextureRegistrySnapshot captures DevTools metadata for all live external textures
 // without copying pixel buffers.
 type TextureRegistrySnapshot struct {
 	Frame          uint64        `json:"frame"`
-	CompletedFence uint64        `json:"completed_fence,omitempty"`
+	CompletedFence uint64        `json:"completed_fence,omitzero"`
 	WriteEpoch     uint64        `json:"write_epoch"`
 	EvictEpoch     uint64        `json:"evict_epoch"`
 	RetiredPending int           `json:"retired_pending"`

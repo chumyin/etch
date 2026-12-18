@@ -2,7 +2,8 @@ package ctlcmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -761,23 +762,22 @@ func buildSeqLimitCommand(name string, rest []string, opts ctlCLIOpts) (string, 
 	return cmd, nil
 }
 
-func writeTraceOutFile(path string, data json.RawMessage) error {
+func writeTraceOutFile(path string, data jsontext.Value) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
 		trimmed = []byte("{}")
 	}
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, trimmed, "", "  "); err != nil {
-		pretty.Reset()
-		pretty.Write(trimmed)
+	pretty, err := jsontext.AppendFormat(nil, trimmed, jsontext.WithIndent("  "))
+	if err != nil {
+		pretty = append([]byte(nil), trimmed...)
 	}
-	pretty.WriteByte('\n')
+	pretty = append(pretty, '\n')
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(path, pretty.Bytes(), 0o644)
+	return os.WriteFile(path, pretty, 0o644)
 }
 
 func buildLimitCommand(name string, rest []string, opts ctlCLIOpts) (string, error) {
@@ -803,22 +803,19 @@ func isFiniteNumber(s string) bool {
 }
 
 func compactJSONArg(raw string) (string, error) {
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, []byte(strings.TrimSpace(raw))); err != nil {
+	val := jsontext.Value(strings.TrimSpace(raw))
+	if err := val.Compact(); err != nil {
 		return "", fmt.Errorf("invalid JSON payload: %w", err)
 	}
-	return buf.String(), nil
+	return string(val), nil
 }
 
 func marshalJSONLine(v any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		b, _ := json.Marshal(v)
-		return string(b)
+	b, err := json.Marshal(v, ctl.JSONOptions(), json.Deterministic(true))
+	if err != nil {
+		return ""
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	return string(b)
 }
 
 type ctlStreamTick struct {
@@ -854,7 +851,7 @@ func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler, s
 			continue
 		}
 		var tick ctlStreamTick
-		if err := json.Unmarshal(resp.Data, &tick); err != nil {
+		if err := json.Unmarshal(resp.Data, &tick, ctl.JSONOptions()); err != nil {
 			fmt.Fprintln(stdout, string(resp.Data))
 			continue
 		}
@@ -877,11 +874,11 @@ func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler, s
 }
 
 type ctlDiagBundle struct {
-	Status     json.RawMessage   `json:"status,omitempty"`
-	Env        json.RawMessage   `json:"env,omitempty"`
-	L1         json.RawMessage   `json:"l1,omitempty"`
-	Audit      json.RawMessage   `json:"audit,omitempty"`
-	JankBundle json.RawMessage   `json:"jank_bundle,omitempty"`
+	Status     jsontext.Value    `json:"status,omitzero"`
+	Env        jsontext.Value    `json:"env,omitzero"`
+	L1         jsontext.Value    `json:"l1,omitzero"`
+	Audit      jsontext.Value    `json:"audit,omitzero"`
+	JankBundle jsontext.Value    `json:"jank_bundle,omitzero"`
 	Errors     map[string]string `json:"errors,omitempty"`
 }
 
@@ -926,7 +923,7 @@ func runCtlSessions(args []string, jsonOut bool, st term.Styler, stdout, stderr 
 
 func runCtlDiag(cl *ctl.Client, jsonOut bool, st term.Styler, opts ctlFormatOpts, stdout io.Writer) int {
 	var bundle ctlDiagBundle
-	query := func(key, cmdLine string, dst *json.RawMessage) {
+	query := func(key, cmdLine string, dst *jsontext.Value) {
 		resp, err := cl.Command(cmdLine)
 		if err != nil {
 			if bundle.Errors == nil {
@@ -951,7 +948,7 @@ func runCtlDiag(cl *ctl.Client, jsonOut bool, st term.Styler, opts ctlFormatOpts
 	query("jank_bundle", ctl.CmdJank+" bundle --limit 5", &bundle.JankBundle)
 
 	if jsonOut {
-		b, _ := json.Marshal(bundle)
+		b, _ := json.Marshal(bundle, json.Deterministic(true))
 		fmt.Fprintln(stdout, marshalJSONLine(ctl.Response{OK: true, Data: b}))
 		return 0
 	}

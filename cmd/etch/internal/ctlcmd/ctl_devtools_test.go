@@ -2,7 +2,8 @@ package ctlcmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -637,28 +638,28 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 	t.Parallel()
 	plain := term.Styler{Enabled: false}
 
-	if out := formatAuditLayoutHuman(json.RawMessage(`{"node_count":15,"issues":[]}`), plain, 20); !strings.Contains(out, "no layout issues detected") {
+	if out := formatAuditLayoutHuman(jsontext.Value(`{"node_count":15,"issues":[]}`), plain, 20); !strings.Contains(out, "no layout issues detected") {
 		t.Fatalf("unexpected empty audit-layout output: %s", out)
 	}
-	if out := formatAuditIdleHuman(json.RawMessage(`{"idle":true,"active_channels":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
+	if out := formatAuditIdleHuman(jsontext.Value(`{"idle":true,"active_channels":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
 		t.Fatalf("unexpected idle audit-idle output: %s", out)
 	}
-	if out := formatL1Human(json.RawMessage(`{"surface":{"frame_seq":7},"pacer":{"frames":7},"probe":{"total_frames":7},"telemetry":{"item_count":10,"param_count":4,"transform_count":2,"clip_count":1,"glyph_run_count":3,"active_channels":5,"active_hover_leases":2,"buffer_age_hits":6,"cull_mode":1,"memoryless_depth":2,"scratch_rt_bytes":4096,"snapshot_build_ns":250000}}`), plain); !strings.Contains(out, "items=10") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "active_ch=5") {
+	if out := formatL1Human(jsontext.Value(`{"surface":{"frame_seq":7},"pacer":{"frames":7},"probe":{"total_frames":7},"telemetry":{"item_count":10,"param_count":4,"transform_count":2,"clip_count":1,"glyph_run_count":3,"active_channels":5,"active_hover_leases":2,"buffer_age_hits":6,"cull_mode":1,"memoryless_depth":2,"scratch_rt_bytes":4096,"snapshot_build_ns":250000}}`), plain); !strings.Contains(out, "items=10") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "active_ch=5") {
 		t.Fatalf("unexpected L1 telemetry output: %s", out)
 	}
-	if out := formatXrayHuman(json.RawMessage(`{"backend":"metal","surfaces":1,"telemetry":{"item_count":8,"param_count":3,"transform_count":2,"clip_count":1,"glyph_run_count":1,"active_channels":2,"active_hover_leases":1,"buffer_age_hits":3,"cull_mode":0,"memoryless_depth":1,"scratch_rt_bytes":2048,"snapshot_build_ns":120000}}`), plain); !strings.Contains(out, "Scene X-Ray") || !strings.Contains(out, "items=8") {
+	if out := formatXrayHuman(jsontext.Value(`{"backend":"metal","surfaces":1,"telemetry":{"item_count":8,"param_count":3,"transform_count":2,"clip_count":1,"glyph_run_count":1,"active_channels":2,"active_hover_leases":1,"buffer_age_hits":3,"cull_mode":0,"memoryless_depth":1,"scratch_rt_bytes":2048,"snapshot_build_ns":120000}}`), plain); !strings.Contains(out, "Scene X-Ray") || !strings.Contains(out, "items=8") {
 		t.Fatalf("unexpected Xray telemetry output: %s", out)
 	}
-	if out := formatTasksHuman(json.RawMessage(`{"active_count":1,"canceling_count":1,"leak_suspects":1,"total_started":3,"total_completed":1,"total_canceled":1,"total_restarts":1,"active":[{"id":3,"scope_id":4,"node_id":9,"test_id":"feed","key":"page=2","status":"canceling","cancel_reason":"unmount","age_ms":900,"drain_ms":650,"leak_suspect":true}]}`), plain, 20); !strings.Contains(out, "LEAK SUSPECTS") || !strings.Contains(out, "page=2") {
+	if out := formatTasksHuman(jsontext.Value(`{"active_count":1,"canceling_count":1,"leak_suspects":1,"total_started":3,"total_completed":1,"total_canceled":1,"total_restarts":1,"active":[{"id":3,"scope_id":4,"node_id":9,"test_id":"feed","key":"page=2","status":"canceling","cancel_reason":"unmount","age_ms":900,"drain_ms":650,"leak_suspect":true}]}`), plain, 20); !strings.Contains(out, "LEAK SUSPECTS") || !strings.Contains(out, "page=2") {
 		t.Fatalf("unexpected tasks human output: %s", out)
 	}
-	if out := formatTasksHuman(json.RawMessage(`{"active_count":0,"total_started":0,"total_completed":0,"total_canceled":0,"total_restarts":0}`), plain, 20); !strings.Contains(out, "no active ui.Task goroutines") {
+	if out := formatTasksHuman(jsontext.Value(`{"active_count":0,"total_started":0,"total_completed":0,"total_canceled":0,"total_restarts":0}`), plain, 20); !strings.Contains(out, "no active ui.Task goroutines") {
 		t.Fatalf("unexpected empty tasks output: %s", out)
 	}
-	if out := formatExplainInputHuman(json.RawMessage(`{"events":[]}`), plain, 20); !strings.Contains(out, "no input events recorded") {
+	if out := formatExplainInputHuman(jsontext.Value(`{"events":[]}`), plain, 20); !strings.Contains(out, "no input events recorded") {
 		t.Fatalf("unexpected empty explain-input output: %s", out)
 	}
-	if out := formatVaultHuman(json.RawMessage(`["alpha","beta","gamma"]`), plain, 2); !strings.Contains(out, "showing 2 of 3") {
+	if out := formatVaultHuman(jsontext.Value(`["alpha","beta","gamma"]`), plain, 2); !strings.Contains(out, "showing 2 of 3") {
 		t.Fatalf("unexpected sliced vault string-list output: %s", out)
 	}
 }
@@ -759,7 +760,7 @@ func TestCtlCallsitesTreeDisplayAndTraceStopReplayFile(t *testing.T) {
 	}
 
 	// Format dev warnings response.
-	warnFormatted := formatCtlResponse(ctl.CmdWarnings, json.RawMessage(`{"warnings":[{"code":"duplicate_key","severity":"warning","message":"dup key","hint":"use distinct keys","callsite":"app.go:10","count":2,"last_seen_ns":1}],"total":2}`), term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
+	warnFormatted := formatCtlResponse(ctl.CmdWarnings, jsontext.Value(`{"warnings":[{"code":"duplicate_key","severity":"warning","message":"dup key","hint":"use distinct keys","callsite":"app.go:10","count":2,"last_seen_ns":1}],"total":2}`), term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
 	if !strings.Contains(warnFormatted, "Dev Warnings") || !strings.Contains(warnFormatted, "duplicate_key") || !strings.Contains(warnFormatted, "(x2)") {
 		t.Fatalf("unexpected formatWarningsHuman output:\n%s", warnFormatted)
 	}
@@ -815,7 +816,7 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 	}
 
 	// Interactive input shorthand formatting & CLI wire construction.
-	actOut := formatCtlResponse(ctl.CmdInput, json.RawMessage(`{"action":"click","x":50,"y":30,"node_id":12,"test_id":"save-btn","events":3,"outcome":"Handled"}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
+	actOut := formatCtlResponse(ctl.CmdInput, jsontext.Value(`{"action":"click","x":50,"y":30,"node_id":12,"test_id":"save-btn","events":3,"outcome":"Handled"}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
 	if !strings.Contains(actOut, "Input click") || !strings.Contains(actOut, "save-btn") || !strings.Contains(actOut, "Handled") {
 		t.Fatalf("unexpected formatInputActionHuman output: %s", actOut)
 	}
@@ -838,7 +839,7 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 	}
 
 	// Verify summary phase labels align 1:1 with probe.Phase[0..7] (including "compile" at index 4).
-	sumJSON := json.RawMessage(`{"Epoch":1,"TotalFrames":10,"Buffered":10,"PhaseP95":[0,0,0,0,500000,1000000,2000000,300000],"PhaseMax":[0,0,0,0,600000,1500000,2500000,400000]}`)
+	sumJSON := jsontext.Value(`{"Epoch":1,"TotalFrames":10,"Buffered":10,"PhaseP95":[0,0,0,0,500000,1000000,2000000,300000],"PhaseMax":[0,0,0,0,600000,1500000,2500000,400000]}`)
 	sumOut := FormatSummaryHuman(sumJSON, term.NewStyler(io.Discard, true))
 	for _, want := range []string{"compile", "gpu-encode", "gpu-present", "access"} {
 		if !strings.Contains(sumOut, want) {
@@ -855,12 +856,12 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 		t.Fatalf("parseCtlArgs negative scroll delta failed: pos=%v err=%v", posScroll, serr)
 	}
 
-	hostFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)
+	hostFrameOut := formatFramesHuman(jsontext.Value(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)
 	if !strings.Contains(hostFrameOut, "host=") || !strings.Contains(hostFrameOut, "+dt") || strings.Contains(hostFrameOut, "host=q:") {
 		t.Fatalf("expected compact host timing split in frames output without q: when queue wait <500us:\n%s", hostFrameOut)
 	}
 
-	queuedFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":2,"Frame":10,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":10,"host_queue_wait_ns":8200000,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000}}]`), term.NewStyler(io.Discard, true), 10)
+	queuedFrameOut := formatFramesHuman(jsontext.Value(`[{"Seq":2,"Frame":10,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":10,"host_queue_wait_ns":8200000,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000}}]`), term.NewStyler(io.Discard, true), 10)
 	if !strings.Contains(queuedFrameOut, "host=q:") {
 		t.Fatalf("expected host=q: queue wait tag when host_queue_wait_ns >= 500us:\n%s", queuedFrameOut)
 	}

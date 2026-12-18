@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
 
 type devEnvView struct {
@@ -16,7 +16,7 @@ type devEnvView struct {
 	ReduceMotion bool    `json:"reduce_motion"`
 	RightToLeft  bool    `json:"right_to_left"`
 	HighContrast bool    `json:"high_contrast"`
-	TextScale    float64 `json:"text_scale,omitempty"`
+	TextScale    float64 `json:"text_scale,omitzero"`
 	Scale        float64 `json:"scale"`
 	Locale       string  `json:"locale,omitempty"`
 	AccessOn     bool    `json:"access_on"`

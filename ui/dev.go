@@ -22,50 +22,50 @@ func (v *View) Dev() DevView { return DevView{v: v} }
 // DevNodeInfo describes a retained UI node in inspector snapshots, DevTools Workbench, and uitest queries.
 type DevNodeInfo struct {
 	ID             NodeID              `json:"id"`
-	Parent         NodeID              `json:"parent,omitempty"`
-	Key            uint64              `json:"key,omitempty"`
+	Parent         NodeID              `json:"parent,omitzero"`
+	Key            uint64              `json:"key,omitzero"`
 	Kind           string              `json:"kind"`
 	Bounds         geom.RectF          `json:"bounds"`
-	ScreenBounds   geom.RectF          `json:"screen_bounds,omitempty"`
-	VisibleRect    geom.RectF          `json:"visible_rect,omitempty"`
-	Portal         bool                `json:"portal,omitempty"`
-	ScopeID        uint32              `json:"scope_id,omitempty"`
-	SegmentID      uint64              `json:"segment_id,omitempty"`
-	TransformIdx   uint16              `json:"transform_idx,omitempty"`
-	LayerID        uint32              `json:"layer_id,omitempty"`
-	Focused        bool                `json:"focused,omitempty"`
-	Hovered        bool                `json:"hovered,omitempty"`
-	Pressed        bool                `json:"pressed,omitempty"`
-	Disabled       bool                `json:"disabled,omitempty"`
+	ScreenBounds   geom.RectF          `json:"screen_bounds,omitzero"`
+	VisibleRect    geom.RectF          `json:"visible_rect,omitzero"`
+	Portal         bool                `json:"portal,omitzero"`
+	ScopeID        uint32              `json:"scope_id,omitzero"`
+	SegmentID      uint64              `json:"segment_id,omitzero"`
+	TransformIdx   uint16              `json:"transform_idx,omitzero"`
+	LayerID        uint32              `json:"layer_id,omitzero"`
+	Focused        bool                `json:"focused,omitzero"`
+	Hovered        bool                `json:"hovered,omitzero"`
+	Pressed        bool                `json:"pressed,omitzero"`
+	Disabled       bool                `json:"disabled,omitzero"`
 	Visible        bool                `json:"visible"`
-	Deferred       bool                `json:"deferred,omitempty"`
-	OverrideActive bool                `json:"override_active,omitempty"`
+	Deferred       bool                `json:"deferred,omitzero"`
+	OverrideActive bool                `json:"override_active,omitzero"`
 	Text           string              `json:"text,omitempty"`
 	TestID         string              `json:"test_id,omitempty"`
-	Role           input.AccessRole    `json:"role,omitempty"`
+	Role           input.AccessRole    `json:"role,omitzero"`
 	RoleName       string              `json:"role_name,omitempty"`
 	Label          string              `json:"label,omitempty"`
 	Value          string              `json:"value,omitempty"`
-	States         input.AccessStates  `json:"states,omitempty"`
-	Actions        input.AccessActions `json:"actions,omitempty"`
-	Pad            [4]float32          `json:"pad,omitempty"`
-	Border         [4]float32          `json:"border,omitempty"`
-	Gap            float32             `json:"gap,omitempty"`
+	States         input.AccessStates  `json:"states,omitzero"`
+	Actions        input.AccessActions `json:"actions,omitzero"`
+	Pad            [4]float32          `json:"pad,omitzero"`
+	Border         [4]float32          `json:"border,omitzero"`
+	Gap            float32             `json:"gap,omitzero"`
 	FlexDir        string              `json:"flex_dir,omitempty"`
 	MainAlign      string              `json:"main_align,omitempty"`
 	CrossAlign     string              `json:"cross_align,omitempty"`
 	Clip           string              `json:"clip,omitempty"`
-	HasBg          bool                `json:"has_bg,omitempty"`
+	HasBg          bool                `json:"has_bg,omitzero"`
 	BgHex          string              `json:"bg_hex,omitempty"`
-	Radius         [4]float32          `json:"radius,omitempty"`
-	Opacity        float32             `json:"opacity,omitempty"`
-	ScrollX        float32             `json:"scroll_x,omitempty"`
-	ScrollY        float32             `json:"scroll_y,omitempty"`
-	ContentW       float32             `json:"content_w,omitempty"`
-	ContentH       float32             `json:"content_h,omitempty"`
-	ChildCount     int                 `json:"child_count,omitempty"`
-	RebuildCount   uint64              `json:"rebuild_count,omitempty"`
-	ActiveTasks    int                 `json:"active_tasks,omitempty"`
+	Radius         [4]float32          `json:"radius,omitzero"`
+	Opacity        float32             `json:"opacity,omitzero"`
+	ScrollX        float32             `json:"scroll_x,omitzero"`
+	ScrollY        float32             `json:"scroll_y,omitzero"`
+	ContentW       float32             `json:"content_w,omitzero"`
+	ContentH       float32             `json:"content_h,omitzero"`
+	ChildCount     int                 `json:"child_count,omitzero"`
+	RebuildCount   uint64              `json:"rebuild_count,omitzero"`
+	ActiveTasks    int                 `json:"active_tasks,omitzero"`
 	Callsite       string              `json:"callsite,omitempty"`
 }
 

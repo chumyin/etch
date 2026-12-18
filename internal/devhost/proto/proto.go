@@ -3,7 +3,8 @@ package proto
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -299,83 +300,83 @@ type Hello struct {
 	Version      uint32 `json:"version"`
 	PID          int    `json:"pid"`
 	AppName      string `json:"app_name"`
-	ClientMonoNS int64  `json:"client_mono_ns,omitempty"`
+	ClientMonoNS int64  `json:"client_mono_ns,omitzero"`
 }
 
 type HelloAck struct {
-	Version     uint32             `json:"version"`
-	Dark        bool               `json:"dark"`
-	RefreshRate float64            `json:"refresh_rate"`
-	WideGamut   bool               `json:"wide_gamut"`
-	Scale       float64            `json:"scale"`
-	Displays    []driver.Display   `json:"displays,omitempty"`
-	Prefs       driver.Preferences `json:"prefs"`
-	GPUCaps     gpu.Caps           `json:"gpu_caps"`
-	SHMPath     string             `json:"shm_path,omitempty"`
-	SHMSlotSize int                `json:"shm_slot_size,omitempty"`
-	HostMonoNS    int64                `json:"host_mono_ns,omitempty"`
-	Spelling      bool                 `json:"spelling,omitempty"`
+	Version       uint32               `json:"version"`
+	Dark          bool                 `json:"dark"`
+	RefreshRate   float64              `json:"refresh_rate"`
+	WideGamut     bool                 `json:"wide_gamut"`
+	Scale         float64              `json:"scale"`
+	Displays      []driver.Display     `json:"displays,omitempty"`
+	Prefs         driver.Preferences   `json:"prefs"`
+	GPUCaps       gpu.Caps             `json:"gpu_caps"`
+	SHMPath       string               `json:"shm_path,omitempty"`
+	SHMSlotSize   int                  `json:"shm_slot_size,omitzero"`
+	HostMonoNS    int64                `json:"host_mono_ns,omitzero"`
+	Spelling      bool                 `json:"spelling,omitzero"`
 	UIFont        string               `json:"ui_font,omitempty"`
-	FontRendering driver.FontRendering `json:"font_rendering,omitempty"`
-	Capabilities  driver.Capability    `json:"capabilities,omitempty"`
+	FontRendering driver.FontRendering `json:"font_rendering,omitzero"`
+	Capabilities  driver.Capability    `json:"capabilities,omitzero"`
 }
 
 // AppEventMsg forwards host driver.AppHandler lifecycle and desktop events to Process B.
 type AppEventMsg struct {
 	Kind          string                `json:"kind"`
-	Bool          bool                  `json:"bool,omitempty"`
-	Int           int                   `json:"int,omitempty"`
+	Bool          bool                  `json:"bool,omitzero"`
+	Int           int                   `json:"int,omitzero"`
 	Text          string                `json:"text,omitempty"`
 	Strings       []string              `json:"strings,omitempty"`
-	Network       driver.NetworkStatus  `json:"network,omitempty"`
-	Dark          *bool                 `json:"dark,omitempty"`
-	Prefs         *driver.Preferences   `json:"prefs,omitempty"`
-	UIFont        *string               `json:"ui_font,omitempty"`
-	FontRendering *driver.FontRendering `json:"font_rendering,omitempty"`
+	Network       driver.NetworkStatus  `json:"network,omitzero"`
+	Dark          *bool                 `json:"dark,omitzero"`
+	Prefs         *driver.Preferences   `json:"prefs,omitzero"`
+	UIFont        *string               `json:"ui_font,omitzero"`
+	FontRendering *driver.FontRendering `json:"font_rendering,omitzero"`
 	Displays      []driver.Display      `json:"displays,omitempty"`
-	Scale         float64               `json:"scale,omitempty"`
+	Scale         float64               `json:"scale,omitzero"`
 }
 
 // HostRPCReq forwards Process B Clipboard/Dialogs/Shell/App/Theme/Definition/Spelling calls to Process A.
 type HostRPCReq struct {
-	ReqID   uint64          `json:"req_id"`
-	WinID   uint32          `json:"win_id,omitempty"`
-	Op      string          `json:"op"`
-	Text    string          `json:"text,omitempty"`
-	Text2   string          `json:"text2,omitempty"`
-	Text3   string          `json:"text3,omitempty"`
-	Bool    bool            `json:"bool,omitempty"`
-	Int     int             `json:"int,omitempty"`
-	Int2    int             `json:"int2,omitempty"`
-	X       float64         `json:"x,omitempty"`
-	Y       float64         `json:"y,omitempty"`
-	Strings []string        `json:"strings,omitempty"`
-	Bytes   []byte          `json:"bytes,omitempty"`
-	Arg     json.RawMessage `json:"arg,omitempty"`
+	ReqID   uint64         `json:"req_id"`
+	WinID   uint32         `json:"win_id,omitzero"`
+	Op      string         `json:"op"`
+	Text    string         `json:"text,omitempty"`
+	Text2   string         `json:"text2,omitempty"`
+	Text3   string         `json:"text3,omitempty"`
+	Bool    bool           `json:"bool,omitzero"`
+	Int     int            `json:"int,omitzero"`
+	Int2    int            `json:"int2,omitzero"`
+	X       float64        `json:"x,omitzero"`
+	Y       float64        `json:"y,omitzero"`
+	Strings []string       `json:"strings,omitempty"`
+	Bytes   []byte         `json:"bytes,omitempty"`
+	Arg     jsontext.Value `json:"arg,omitzero"`
 }
 
 // HostRPCReply returns the Process A result for HostRPCReq.ReqID.
 type HostRPCReply struct {
-	ReqID       uint64          `json:"req_id"`
-	Text        string          `json:"text,omitempty"`
-	Bool        bool            `json:"bool,omitempty"`
-	Int         int             `json:"int,omitempty"`
-	Strings     []string        `json:"strings,omitempty"`
-	Bytes       []byte          `json:"bytes,omitempty"`
-	Data        json.RawMessage `json:"data,omitempty"`
-	Err         string          `json:"err,omitempty"`
-	Unsupported bool            `json:"unsupported,omitempty"`
+	ReqID       uint64         `json:"req_id"`
+	Text        string         `json:"text,omitempty"`
+	Bool        bool           `json:"bool,omitzero"`
+	Int         int            `json:"int,omitzero"`
+	Strings     []string       `json:"strings,omitempty"`
+	Bytes       []byte         `json:"bytes,omitempty"`
+	Data        jsontext.Value `json:"data,omitzero"`
+	Err         string         `json:"err,omitempty"`
+	Unsupported bool           `json:"unsupported,omitzero"`
 }
 
 type FlyoutWire struct {
 	Anchor    driver.Rect  `json:"anchor"`
-	Side      driver.Side  `json:"side,omitempty"`
-	Align     driver.Align `json:"align,omitempty"`
-	Gap       int          `json:"gap,omitempty"`
-	Focusable bool         `json:"focusable,omitempty"`
-	Popover   bool         `json:"popover,omitempty"`
-	Radius    int          `json:"radius,omitempty"`
-	FadeIn    bool         `json:"fade_in,omitempty"`
+	Side      driver.Side  `json:"side,omitzero"`
+	Align     driver.Align `json:"align,omitzero"`
+	Gap       int          `json:"gap,omitzero"`
+	Focusable bool         `json:"focusable,omitzero"`
+	Popover   bool         `json:"popover,omitzero"`
+	Radius    int          `json:"radius,omitzero"`
+	FadeIn    bool         `json:"fade_in,omitzero"`
 }
 
 func FlyoutToWire(f *driver.Flyout) *FlyoutWire {
@@ -408,7 +409,7 @@ type CreateWindow struct {
 	UseContentSize         bool          `json:"use_content_size"`
 	MinSize                driver.Size   `json:"min_size"`
 	MaxSize                driver.Size   `json:"max_size"`
-	StateBounds            *driver.Rect  `json:"state_bounds,omitempty"`
+	StateBounds            *driver.Rect  `json:"state_bounds,omitzero"`
 	Resizable              bool          `json:"resizable"`
 	Movable                bool          `json:"movable"`
 	Minimizable            bool          `json:"minimizable"`
@@ -425,18 +426,18 @@ type CreateWindow struct {
 	Frameless              bool          `json:"frameless"`
 	Transparent            bool          `json:"transparent"`
 	ConsumeActivationClick bool          `json:"consume_activation_click"`
-	BackgroundColor        *driver.Color `json:"bg,omitempty"`
+	BackgroundColor        *driver.Color `json:"bg,omitzero"`
 	TitleBarStyle          string        `json:"titlebar_style"`
 	TitleBarHeight         int           `json:"titlebar_height"`
 	HideWindowButtons      bool          `json:"hide_window_buttons"`
-	TrafficLightPosition   *driver.Point `json:"traffic_light_pos,omitempty"`
+	TrafficLightPosition   *driver.Point `json:"traffic_light_pos,omitzero"`
 	Vibrancy               string        `json:"vibrancy"`
-	VibrancyTint           *driver.Color `json:"vibrancy_tint,omitempty"`
+	VibrancyTint           *driver.Color `json:"vibrancy_tint,omitzero"`
 	CornerRadius           int           `json:"corner_radius"`
 	Opacity                float64       `json:"opacity"`
-	ParentWinID            uint32        `json:"parent_win_id,omitempty"`
-	Hidden                 bool          `json:"hidden,omitempty"`
-	Flyout                 *FlyoutWire   `json:"flyout,omitempty"`
+	ParentWinID            uint32        `json:"parent_win_id,omitzero"`
+	Hidden                 bool          `json:"hidden,omitzero"`
+	Flyout                 *FlyoutWire   `json:"flyout,omitzero"`
 	Panel                  bool          `json:"panel"`
 	Surface                bool          `json:"surface"`
 }
@@ -539,13 +540,13 @@ const (
 type WindowOp struct {
 	WinID  uint32        `json:"win_id"`
 	Kind   WindowOpKind  `json:"kind"`
-	Bool   bool          `json:"bool,omitempty"`
+	Bool   bool          `json:"bool,omitzero"`
 	Text   string        `json:"text,omitempty"`
-	Rect   driver.Rect   `json:"rect,omitempty"`
-	Size   driver.Size   `json:"size,omitempty"`
-	Float  float64       `json:"float,omitempty"`
-	Color  *driver.Color `json:"color,omitempty"`
-	Flyout *FlyoutWire   `json:"flyout,omitempty"`
+	Rect   driver.Rect   `json:"rect,omitzero"`
+	Size   driver.Size   `json:"size,omitzero"`
+	Float  float64       `json:"float,omitzero"`
+	Color  *driver.Color `json:"color,omitzero"`
+	Flyout *FlyoutWire   `json:"flyout,omitzero"`
 }
 
 type SurfaceOpKind string
@@ -595,15 +596,15 @@ type TextInputWire struct {
 type SurfaceOp struct {
 	WinID       uint32               `json:"win_id"`
 	Kind        SurfaceOpKind        `json:"kind"`
-	Urgency     driver.FrameUrgency  `json:"urgency,omitempty"`
-	FPS         float64              `json:"fps,omitempty"`
-	Residency   driver.ResidencyTier `json:"residency,omitempty"`
-	Color       driver.Color         `json:"color,omitempty"`
-	Bool        bool                 `json:"bool,omitempty"`
-	Cursor      driver.Cursor        `json:"cursor,omitempty"`
-	TextInput   *TextInputWire       `json:"text_input,omitempty"`
+	Urgency     driver.FrameUrgency  `json:"urgency,omitzero"`
+	FPS         float64              `json:"fps,omitzero"`
+	Residency   driver.ResidencyTier `json:"residency,omitzero"`
+	Color       driver.Color         `json:"color,omitzero"`
+	Bool        bool                 `json:"bool,omitzero"`
+	Cursor      driver.Cursor        `json:"cursor,omitzero"`
+	TextInput   *TextInputWire       `json:"text_input,omitzero"`
 	DropFormats []transfer.Format    `json:"drop_formats,omitempty"`
-	Drag        *DragStartWire       `json:"drag,omitempty"`
+	Drag        *DragStartWire       `json:"drag,omitzero"`
 }
 
 type WindowEventKind string
@@ -626,7 +627,7 @@ const (
 
 type WindowEvent struct {
 	WinID   uint32          `json:"win_id"`
-	ReqID   uint64          `json:"req_id,omitempty"`
+	ReqID   uint64          `json:"req_id,omitzero"`
 	Kind    WindowEventKind `json:"kind"`
 	Metrics WindowMetrics   `json:"metrics"`
 }

@@ -43,8 +43,8 @@ type MountConfig struct {
 	Mode   MountMode `json:"mode"`
 	Edge   string    `json:"edge,omitempty"`
 	Open   bool      `json:"open"`
-	Width  int       `json:"width,omitempty"`
-	Height int       `json:"height,omitempty"`
+	Width  int       `json:"width,omitzero"`
+	Height int       `json:"height,omitzero"`
 }
 
 // Capabilities advertises which DevTools features the connected endpoint supports.
@@ -54,9 +54,9 @@ type Capabilities struct {
 	FrameCapture  bool     `json:"frame_capture"`
 	ExplainPixel  bool     `json:"explain_pixel"`
 	StateVault    bool     `json:"state_vault"`
-	Screenshot    bool     `json:"screenshot,omitempty"`
-	Chain         bool     `json:"chain,omitempty"`
-	Rules         bool     `json:"rules,omitempty"`
+	Screenshot    bool     `json:"screenshot,omitzero"`
+	Chain         bool     `json:"chain,omitzero"`
+	Rules         bool     `json:"rules,omitzero"`
 	Commands      []string `json:"commands,omitempty"`
 }
 
@@ -84,7 +84,7 @@ type LayoutIssue struct {
 	Label        string `json:"label,omitempty"`
 	Detail       string `json:"detail"`
 	Bounds       Rect   `json:"bounds"`
-	ParentBounds Rect   `json:"parent_bounds,omitempty"`
+	ParentBounds Rect   `json:"parent_bounds,omitzero"`
 	Callsite     string `json:"callsite,omitempty"`
 }
 
@@ -94,8 +94,8 @@ type DevDiagnostic struct {
 	Severity   string `json:"severity"`
 	Message    string `json:"message"`
 	Hint       string `json:"hint,omitempty"`
-	NodeID     uint64 `json:"node_id,omitempty"`
-	ScopeID    uint32 `json:"scope_id,omitempty"`
+	NodeID     uint64 `json:"node_id,omitzero"`
+	ScopeID    uint32 `json:"scope_id,omitzero"`
 	Callsite   string `json:"callsite,omitempty"`
 	Count      uint64 `json:"count"`
 	LastSeenNS int64  `json:"last_seen_ns"`
@@ -123,11 +123,11 @@ type IdleBlocker struct {
 // AuditIdleResult is returned by CmdAudit idle.
 type AuditIdleResult struct {
 	Idle              bool          `json:"idle"`
-	ActiveChannels    int           `json:"active_channels,omitempty"`
-	ActiveHoverLeases int           `json:"active_hover_leases,omitempty"`
+	ActiveChannels    int           `json:"active_channels,omitzero"`
+	ActiveHoverLeases int           `json:"active_hover_leases,omitzero"`
 	PendingScopes     int           `json:"pending_scopes"`
-	ActiveTasks       int           `json:"active_tasks,omitempty"`
-	ActiveTimers      int           `json:"active_timers,omitempty"`
+	ActiveTasks       int           `json:"active_tasks,omitzero"`
+	ActiveTimers      int           `json:"active_timers,omitzero"`
 	Blockers          []IdleBlocker `json:"blockers,omitempty"`
 }
 
@@ -152,14 +152,14 @@ type ScopeAttributionOut struct {
 
 // FocusStateResult is returned by CmdFocus.
 type FocusStateResult struct {
-	FocusedNodeID uint64   `json:"focused_node_id,omitempty"`
-	RouterFocused uint64   `json:"router_focused,omitempty"`
+	FocusedNodeID uint64   `json:"focused_node_id,omitzero"`
+	RouterFocused uint64   `json:"router_focused,omitzero"`
 	TestID        string   `json:"test_id,omitempty"`
 	Label         string   `json:"label,omitempty"`
 	Kind          string   `json:"kind,omitempty"`
 	Role          string   `json:"role,omitempty"`
 	TextEditing   bool     `json:"text_editing"`
-	IMEActive     bool     `json:"ime_active,omitempty"`
+	IMEActive     bool     `json:"ime_active,omitzero"`
 	ModalStack    []uint64 `json:"modal_stack,omitempty"`
 	Bounds        *Rect    `json:"bounds,omitempty"`
 	ScreenBounds  *Rect    `json:"screen_bounds,omitempty"`
@@ -176,30 +176,30 @@ type AuditAllResult struct {
 type TaskInfo struct {
 	ID           uint64  `json:"id"`
 	ScopeID      uint32  `json:"scope_id"`
-	NodeID       uint64  `json:"node_id,omitempty"`
+	NodeID       uint64  `json:"node_id,omitzero"`
 	TestID       string  `json:"test_id,omitempty"`
 	Label        string  `json:"label,omitempty"`
-	SlotKey      uint64  `json:"slot_key,omitempty"`
+	SlotKey      uint64  `json:"slot_key,omitzero"`
 	Key          string  `json:"key"`
 	KeyType      string  `json:"key_type,omitempty"`
 	Status       string  `json:"status"`
 	CancelReason string  `json:"cancel_reason,omitempty"`
 	StartedAtNS  int64   `json:"started_at_ns"`
-	CanceledAtNS int64   `json:"canceled_at_ns,omitempty"`
-	EndedAtNS    int64   `json:"ended_at_ns,omitempty"`
-	AgeMS        float64 `json:"age_ms,omitempty"`
-	DurationMS   float64 `json:"duration_ms,omitempty"`
-	DrainMS      float64 `json:"drain_ms,omitempty"`
-	Restarts     uint32  `json:"restarts,omitempty"`
-	LeakSuspect  bool    `json:"leak_suspect,omitempty"`
+	CanceledAtNS int64   `json:"canceled_at_ns,omitzero"`
+	EndedAtNS    int64   `json:"ended_at_ns,omitzero"`
+	AgeMS        float64 `json:"age_ms,omitzero"`
+	DurationMS   float64 `json:"duration_ms,omitzero"`
+	DrainMS      float64 `json:"drain_ms,omitzero"`
+	Restarts     uint32  `json:"restarts,omitzero"`
+	LeakSuspect  bool    `json:"leak_suspect,omitzero"`
 	Callsite     string  `json:"callsite,omitempty"`
 }
 
 // TasksResult is returned by CmdTasks with active goroutines, recent lifecycle history, and leak counters.
 type TasksResult struct {
 	ActiveCount    int        `json:"active_count"`
-	CancelingCount int        `json:"canceling_count,omitempty"`
-	LeakSuspects   int        `json:"leak_suspects,omitempty"`
+	CancelingCount int        `json:"canceling_count,omitzero"`
+	LeakSuspects   int        `json:"leak_suspects,omitzero"`
 	TotalStarted   uint64     `json:"total_started"`
 	TotalCompleted uint64     `json:"total_completed"`
 	TotalCanceled  uint64     `json:"total_canceled"`
@@ -213,14 +213,14 @@ type InputEventRecord struct {
 	Seq          uint64   `json:"seq"`
 	TimestampNS  int64    `json:"ts_ns"`
 	Kind         string   `json:"kind"`
-	X            float32  `json:"x,omitempty"`
-	Y            float32  `json:"y,omitempty"`
+	X            float32  `json:"x,omitzero"`
+	Y            float32  `json:"y,omitzero"`
 	Key          string   `json:"key,omitempty"`
 	Outcome      string   `json:"outcome"`
-	TargetNodeID uint64   `json:"target_node_id,omitempty"`
+	TargetNodeID uint64   `json:"target_node_id,omitzero"`
 	TargetTestID string   `json:"target_test_id,omitempty"`
 	HitStack     []uint64 `json:"hit_stack,omitempty"`
-	CapturedBy   uint64   `json:"captured_by,omitempty"`
+	CapturedBy   uint64   `json:"captured_by,omitzero"`
 	BlockedBy    string   `json:"blocked_by,omitempty"`
 }
 
@@ -231,7 +231,7 @@ type ExplainInputResult struct {
 
 // NodeTargetQuery locates a UI node by NodeID, TestID, Label, or Text.
 type NodeTargetQuery struct {
-	NodeID uint64 `json:"node_id,omitempty"`
+	NodeID uint64 `json:"node_id,omitzero"`
 	TestID string `json:"test_id,omitempty"`
 	Label  string `json:"label,omitempty"`
 	Text   string `json:"text,omitempty"`
@@ -250,11 +250,11 @@ type NodeTargetMatch struct {
 // InputActionResult summarizes a synthesized pointer, key, or scroll action via CmdInput.
 type InputActionResult struct {
 	Action  string  `json:"action"`
-	X       float32 `json:"x,omitempty"`
-	Y       float32 `json:"y,omitempty"`
-	DX      float32 `json:"dx,omitempty"`
-	DY      float32 `json:"dy,omitempty"`
-	NodeID  uint64  `json:"node_id,omitempty"`
+	X       float32 `json:"x,omitzero"`
+	Y       float32 `json:"y,omitzero"`
+	DX      float32 `json:"dx,omitzero"`
+	DY      float32 `json:"dy,omitzero"`
+	NodeID  uint64  `json:"node_id,omitzero"`
 	TestID  string  `json:"test_id,omitempty"`
 	Key     string  `json:"key,omitempty"`
 	Text    string  `json:"text,omitempty"`
@@ -266,14 +266,14 @@ type InputActionResult struct {
 type NodeOverridePatch struct {
 	NodeID  uint64      `json:"node_id"`
 	TestID  string      `json:"test_id,omitempty"`
-	Pad     *[4]float32 `json:"pad,omitempty"`
-	Gap     *float32    `json:"gap,omitempty"`
-	W       *float32    `json:"w,omitempty"`
-	H       *float32    `json:"h,omitempty"`
-	Radius  *float32    `json:"radius,omitempty"`
-	Opacity *float32    `json:"opacity,omitempty"`
-	Bg      *string     `json:"bg,omitempty"`
-	Hidden  *bool       `json:"hidden,omitempty"`
+	Pad     *[4]float32 `json:"pad,omitzero"`
+	Gap     *float32    `json:"gap,omitzero"`
+	W       *float32    `json:"w,omitzero"`
+	H       *float32    `json:"h,omitzero"`
+	Radius  *float32    `json:"radius,omitzero"`
+	Opacity *float32    `json:"opacity,omitzero"`
+	Bg      *string     `json:"bg,omitzero"`
+	Hidden  *bool       `json:"hidden,omitzero"`
 }
 
 // NodeOverrideResult is returned by CmdNodeOverride along with an exportable Go snippet.
@@ -285,47 +285,47 @@ type NodeOverrideResult struct {
 // HostFrameTiming breaks down Process A compositor, decode, overlay, present, and DevTools timings.
 type HostFrameTiming struct {
 	FrameSeq            uint64 `json:"frame_seq"`
-	HostDecodeNS        int64  `json:"host_decode_ns,omitempty"`
-	HostRenderAppNS     int64  `json:"host_render_app_ns,omitempty"`
-	HostRenderOverlayNS int64  `json:"host_render_overlay_ns,omitempty"`
-	HostPresentNS       int64  `json:"host_present_ns,omitempty"`
-	HostDevToolsNS      int64  `json:"host_devtools_ns,omitempty"`
-	HostQueueWaitNS     int64  `json:"host_queue_wait_ns,omitempty"`
-	HostDraws           uint32 `json:"host_draws,omitempty"`
-	HostInstances       uint32 `json:"host_instances,omitempty"`
-	DevToolsContended   bool   `json:"devtools_contended,omitempty"`
+	HostDecodeNS        int64  `json:"host_decode_ns,omitzero"`
+	HostRenderAppNS     int64  `json:"host_render_app_ns,omitzero"`
+	HostRenderOverlayNS int64  `json:"host_render_overlay_ns,omitzero"`
+	HostPresentNS       int64  `json:"host_present_ns,omitzero"`
+	HostDevToolsNS      int64  `json:"host_devtools_ns,omitzero"`
+	HostQueueWaitNS     int64  `json:"host_queue_wait_ns,omitzero"`
+	HostDraws           uint32 `json:"host_draws,omitzero"`
+	HostInstances       uint32 `json:"host_instances,omitzero"`
+	DevToolsContended   bool   `json:"devtools_contended,omitzero"`
 }
 
 // JankFrameEntry summarizes one captured slow frame for Tier 0 triage and Tier 0.5 replay.
 type JankFrameEntry struct {
 	Seq           uint64           `json:"seq"`
-	Frame         uint64           `json:"frame,omitempty"`
+	Frame         uint64           `json:"frame,omitzero"`
 	TimestampNS   int64            `json:"ts_ns"`
 	TotalNS       int64            `json:"total_ns"`
-	InputNS       int64            `json:"input_ns,omitempty"`
-	AnimateNS     int64            `json:"animate_ns,omitempty"`
+	InputNS       int64            `json:"input_ns,omitzero"`
+	AnimateNS     int64            `json:"animate_ns,omitzero"`
 	BuildNS       int64            `json:"build_ns"`
 	LayoutNS      int64            `json:"layout_ns"`
 	CompileNS     int64            `json:"compile_ns"`
 	RenderNS      int64            `json:"render_ns"`
-	AccessNS      int64            `json:"access_ns,omitempty"`
+	AccessNS      int64            `json:"access_ns,omitzero"`
 	WakeReason    string           `json:"wake_reason,omitempty"`
 	WakeSource    string           `json:"wake_source,omitempty"`
 	DirtyMask     []string         `json:"dirty_mask,omitempty"`
-	RebuiltScopes uint32           `json:"rebuilt_scopes,omitempty"`
-	RootRebuild   bool             `json:"root_rebuild,omitempty"`
+	RebuiltScopes uint32           `json:"rebuilt_scopes,omitzero"`
+	RootRebuild   bool             `json:"root_rebuild,omitzero"`
 	ResidencyTier string           `json:"residency_tier,omitempty"`
-	UploadedBytes uint64           `json:"uploaded_bytes,omitempty"`
-	DamageRects   uint32           `json:"damage_rects,omitempty"`
-	BlurPasses    uint32           `json:"blur_passes,omitempty"`
-	FullDamage    bool             `json:"full_damage,omitempty"`
+	UploadedBytes uint64           `json:"uploaded_bytes,omitzero"`
+	DamageRects   uint32           `json:"damage_rects,omitzero"`
+	BlurPasses    uint32           `json:"blur_passes,omitzero"`
+	FullDamage    bool             `json:"full_damage,omitzero"`
 	DirtyScopes   []string         `json:"dirty_scopes,omitempty"`
 	ScopeIDs      []uint32         `json:"scope_ids,omitempty"`
-	PrimCount     int              `json:"prim_count,omitempty"`
-	BatchCount    int              `json:"batch_count,omitempty"`
-	CaptureID     uint64           `json:"capture_id,omitempty"`
-	GCCycles      uint32           `json:"gc_cycles,omitempty"`
-	GCPauseNS     uint64           `json:"gc_pause_ns,omitempty"`
+	PrimCount     int              `json:"prim_count,omitzero"`
+	BatchCount    int              `json:"batch_count,omitzero"`
+	CaptureID     uint64           `json:"capture_id,omitzero"`
+	GCCycles      uint32           `json:"gc_cycles,omitzero"`
+	GCPauseNS     uint64           `json:"gc_pause_ns,omitzero"`
 	Host          *HostFrameTiming `json:"host,omitempty"`
 	Cause         string           `json:"cause,omitempty"`
 }
@@ -340,7 +340,7 @@ type JankBundleResult struct {
 type L1TimerInfo struct {
 	ID         uint64  `json:"id"`
 	Name       string  `json:"name,omitempty"`
-	RepeatMS   float64 `json:"repeat_ms,omitempty"`
+	RepeatMS   float64 `json:"repeat_ms,omitzero"`
 	NextFireMS float64 `json:"next_fire_ms"`
 }
 
@@ -354,13 +354,13 @@ type L1SurfaceInfo struct {
 	AccessOn         bool          `json:"access_on"`
 	AXNodeCount      int           `json:"ax_node_count"`
 	AXLastSyncReason string        `json:"ax_last_sync_reason,omitempty"`
-	AXLastSyncNS     int64         `json:"ax_last_sync_ns,omitempty"`
+	AXLastSyncNS     int64         `json:"ax_last_sync_ns,omitzero"`
 	ResidencyTier    string        `json:"residency_tier"`
-	ResidencyIdleNS  int64         `json:"residency_idle_ns,omitempty"`
-	ResidencyNextNS  int64         `json:"residency_next_ns,omitempty"`
+	ResidencyIdleNS  int64         `json:"residency_idle_ns,omitzero"`
+	ResidencyNextNS  int64         `json:"residency_next_ns,omitzero"`
 	DirtyBits        []string      `json:"dirty_bits,omitempty"`
 	LastWakeReason   string        `json:"last_wake_reason,omitempty"`
-	PendingScopes    int           `json:"pending_scopes,omitempty"`
+	PendingScopes    int           `json:"pending_scopes,omitzero"`
 	PendingScopeIDs  []uint32      `json:"pending_scope_ids,omitempty"`
 	ActiveTimers     []L1TimerInfo `json:"active_timers,omitempty"`
 	FrameSeq         uint64        `json:"frame_seq"`
@@ -386,25 +386,25 @@ type L1MotionTrack struct {
 	Active   bool    `json:"active"`
 	Value    float32 `json:"value"`
 	Target   float32 `json:"target"`
-	Velocity float32 `json:"velocity,omitempty"`
-	Dragging bool    `json:"dragging,omitempty"`
-	Bouncing bool    `json:"bouncing,omitempty"`
+	Velocity float32 `json:"velocity,omitzero"`
+	Dragging bool    `json:"dragging,omitzero"`
+	Bouncing bool    `json:"bouncing,omitzero"`
 }
 
 // L1HitInfo reports L1 hit index size, router state, pointer coordinates, and recent inputs.
 type L1HitInfo struct {
 	RegionCount   int                `json:"region_count"`
-	Hovered       uint64             `json:"hovered,omitempty"`
+	Hovered       uint64             `json:"hovered,omitzero"`
 	HoveredChain  []uint64           `json:"hovered_chain,omitempty"`
-	Pressed       uint64             `json:"pressed,omitempty"`
-	Captured      uint64             `json:"captured,omitempty"`
-	Focused       uint64             `json:"focused,omitempty"`
-	ModalDepth    int                `json:"modal_depth,omitempty"`
-	ActiveModalID uint64             `json:"active_modal_id,omitempty"`
+	Pressed       uint64             `json:"pressed,omitzero"`
+	Captured      uint64             `json:"captured,omitzero"`
+	Focused       uint64             `json:"focused,omitzero"`
+	ModalDepth    int                `json:"modal_depth,omitzero"`
+	ActiveModalID uint64             `json:"active_modal_id,omitzero"`
 	Cursor        string             `json:"cursor,omitempty"`
 	HasPointerPos bool               `json:"has_pointer_pos"`
-	PointerX      float32            `json:"pointer_x,omitempty"`
-	PointerY      float32            `json:"pointer_y,omitempty"`
+	PointerX      float32            `json:"pointer_x,omitzero"`
+	PointerY      float32            `json:"pointer_y,omitzero"`
 	RecentInput   []InputEventRecord `json:"recent_input,omitempty"`
 }
 
@@ -424,15 +424,15 @@ type L1ProbeInfo struct {
 	Wakeups      uint64               `json:"wakeups"`
 	RootRebuilds uint64               `json:"root_rebuilds"`
 	JankCount    uint64               `json:"jank_count"`
-	TotalP50NS   int64                `json:"total_p50_ns,omitempty"`
-	TotalP95NS   int64                `json:"total_p95_ns,omitempty"`
-	TotalMaxNS   int64                `json:"total_max_ns,omitempty"`
-	WakeInput    uint64               `json:"wake_input,omitempty"`
-	WakeMotion   uint64               `json:"wake_motion,omitempty"`
-	WakeDirty    uint64               `json:"wake_dirty,omitempty"`
-	WakeEnv      uint64               `json:"wake_env,omitempty"`
-	WakeResize   uint64               `json:"wake_resize,omitempty"`
-	WakeExplicit uint64               `json:"wake_explicit,omitempty"`
+	TotalP50NS   int64                `json:"total_p50_ns,omitzero"`
+	TotalP95NS   int64                `json:"total_p95_ns,omitzero"`
+	TotalMaxNS   int64                `json:"total_max_ns,omitzero"`
+	WakeInput    uint64               `json:"wake_input,omitzero"`
+	WakeMotion   uint64               `json:"wake_motion,omitzero"`
+	WakeDirty    uint64               `json:"wake_dirty,omitzero"`
+	WakeEnv      uint64               `json:"wake_env,omitzero"`
+	WakeResize   uint64               `json:"wake_resize,omitzero"`
+	WakeExplicit uint64               `json:"wake_explicit,omitzero"`
 	Attributions []L1ScopeAttribution `json:"attributions,omitempty"`
 }
 
@@ -475,8 +475,8 @@ type SceneStoreStats struct {
 	Segments       int    `json:"segments"`
 	OrderLen       int    `json:"order_len"`
 	StoreVersion   uint64 `json:"store_version"`
-	FullPoolDirty  bool   `json:"full_pool_dirty,omitempty"`
-	DirtyItemRange int    `json:"dirty_item_ranges,omitempty"`
+	FullPoolDirty  bool   `json:"full_pool_dirty,omitzero"`
+	DirtyItemRange int    `json:"dirty_item_ranges,omitzero"`
 }
 
 // RDGPassSummary describes a compiled RDG pass for X-Ray & Scrubber views.
@@ -487,20 +487,20 @@ type RDGPassSummary struct {
 	Mask       string `json:"mask,omitempty"`
 	SpanStart  uint32 `json:"span_start"`
 	SpanCount  uint32 `json:"span_count"`
-	TargetW    uint32 `json:"target_w,omitempty"`
-	TargetH    uint32 `json:"target_h,omitempty"`
-	Memoryless bool   `json:"memoryless,omitempty"`
+	TargetW    uint32 `json:"target_w,omitzero"`
+	TargetH    uint32 `json:"target_h,omitzero"`
+	Memoryless bool   `json:"memoryless,omitzero"`
 }
 
 // L1Bundle summarizes live L1 Surface, Pacer, ChannelBank, Hit, Probe, and GPU telemetry.
 type L1Bundle struct {
-	Surface       L1SurfaceInfo      `json:"surface"`
-	Pacer         L1PacerInfo        `json:"pacer"`
-	Channels      []L1MotionTrack    `json:"channels,omitempty"`
-	Hit           L1HitInfo          `json:"hit"`
-	Probe         L1ProbeInfo        `json:"probe"`
-	SceneStore    *SceneStoreStats   `json:"scene_store,omitempty"`
-	DirtyAreaFrac float32            `json:"dirty_area_frac,omitempty"`
+	Surface       L1SurfaceInfo    `json:"surface"`
+	Pacer         L1PacerInfo      `json:"pacer"`
+	Channels      []L1MotionTrack  `json:"channels,omitempty"`
+	Hit           L1HitInfo        `json:"hit"`
+	Probe         L1ProbeInfo      `json:"probe"`
+	SceneStore    *SceneStoreStats `json:"scene_store,omitempty"`
+	DirtyAreaFrac float32          `json:"dirty_area_frac,omitzero"`
 	Telemetry     *RenderTelemetry `json:"telemetry,omitempty"`
 }
 
@@ -510,7 +510,7 @@ type XrayBundle struct {
 	Surfaces     int                   `json:"surfaces"`
 	CullMode     string                `json:"cull_mode,omitempty"`
 	RDGMode      string                `json:"rdg_mode,omitempty"`
-	DirtyArea    float32               `json:"dirty_area_frac,omitempty"`
+	DirtyArea    float32               `json:"dirty_area_frac,omitzero"`
 	Passes       []RDGPassSummary      `json:"passes,omitempty"`
 	SceneStore   *SceneStoreStats      `json:"scene_store,omitempty"`
 	Telemetry    RenderTelemetry       `json:"telemetry"`
@@ -523,11 +523,11 @@ type XrayBundle struct {
 type PixelPrimHit struct {
 	Index     int     `json:"index"`
 	Kind      string  `json:"kind"`
-	LayerID   uint32  `json:"layer_id,omitempty"`
-	NodeID    uint64  `json:"node_id,omitempty"`
-	Transform uint16  `json:"transform,omitempty"`
+	LayerID   uint32  `json:"layer_id,omitzero"`
+	NodeID    uint64  `json:"node_id,omitzero"`
+	Transform uint16  `json:"transform,omitzero"`
 	Bounds    Rect    `json:"bounds"`
-	Opacity   float32 `json:"opacity,omitempty"`
+	Opacity   float32 `json:"opacity,omitzero"`
 }
 
 // ExplainPixelResult is returned by CmdPixel (`etch ctl pixel <x> <y>`).
@@ -559,11 +559,11 @@ type FrameCaptureSummary struct {
 	PassCount      int     `json:"pass_count"`
 	CullMode       string  `json:"cull_mode,omitempty"`
 	RDGMode        string  `json:"rdg_mode,omitempty"`
-	DirtyAreaFrac  float32 `json:"dirty_area_frac,omitempty"`
-	DamageRects    int     `json:"damage_rects,omitempty"`
-	FullDamage     bool    `json:"full_damage,omitempty"`
-	ScratchRTBytes uint64  `json:"scratch_rt_bytes,omitempty"`
-	EarlyZPrims    int     `json:"early_z_prims,omitempty"`
+	DirtyAreaFrac  float32 `json:"dirty_area_frac,omitzero"`
+	DamageRects    int     `json:"damage_rects,omitzero"`
+	FullDamage     bool    `json:"full_damage,omitzero"`
+	ScratchRTBytes uint64  `json:"scratch_rt_bytes,omitzero"`
+	EarlyZPrims    int     `json:"early_z_prims,omitzero"`
 }
 
 // FrameCaptureSpan summarizes one GPUScene draw span inside a captured frame.
@@ -572,7 +572,7 @@ type FrameCaptureSpan struct {
 	LayerOpIdx     int32  `json:"layer_op_idx"`
 	FirstItem      uint32 `json:"first_item"`
 	ItemCount      uint32 `json:"item_count"`
-	DepthBiasPassA bool   `json:"depth_bias_pass_a,omitempty"`
+	DepthBiasPassA bool   `json:"depth_bias_pass_a,omitzero"`
 	Bounds         Rect   `json:"bounds"`
 }
 
@@ -580,12 +580,12 @@ type FrameCaptureSpan struct {
 type FrameCaptureItem struct {
 	Index   int     `json:"index"`
 	Kind    string  `json:"kind"`
-	Aux     uint16  `json:"aux,omitempty"`
+	Aux     uint16  `json:"aux,omitzero"`
 	ClipIdx int32   `json:"clip_idx"`
 	XFIdx   uint16  `json:"xf_idx"`
-	NodeID  uint64  `json:"node_id,omitempty"`
+	NodeID  uint64  `json:"node_id,omitzero"`
 	Bounds  Rect    `json:"bounds"`
-	Opacity float32 `json:"opacity,omitempty"`
+	Opacity float32 `json:"opacity,omitzero"`
 }
 
 // FrameCaptureDump carries a full captured L0 frame breakdown for Scrubber and X-Ray views.
@@ -608,9 +608,9 @@ type AuditParityResult struct {
 	MismatchPixels       int      `json:"mismatch_pixels"`
 	TotalPixels          int      `json:"total_pixels"`
 	MismatchPct          float64  `json:"mismatch_pct"`
-	FirstMismatchXY      [2]int   `json:"first_mismatch_xy,omitempty"`
-	GotRGBA              [4]uint8 `json:"got_rgba,omitempty"`
-	WantRGBA             [4]uint8 `json:"want_rgba,omitempty"`
+	FirstMismatchXY      [2]int   `json:"first_mismatch_xy,omitzero"`
+	GotRGBA              [4]uint8 `json:"got_rgba,omitzero"`
+	WantRGBA             [4]uint8 `json:"want_rgba,omitzero"`
 	UnrenderedOverwrites uint64   `json:"unrendered_overwrites"`
 	DrawableDeferrals    uint64   `json:"drawable_deferrals"`
 	RenderErrors         uint64   `json:"render_errors"`

@@ -1,7 +1,8 @@
 package ctl
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,7 +95,7 @@ func writeSessionsLocked(path string, recs []SessionRecord) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(recs, "", "  ")
+	data, err := json.Marshal(recs, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

@@ -2,7 +2,8 @@ package i18ncmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -45,8 +46,8 @@ type targetEntryState struct {
 
 type stateEntry struct {
 	SourceHash string                      `json:"source_hash"`
-	Inline     bool                        `json:"inline,omitempty"`
-	Stale      bool                        `json:"stale,omitempty"`
+	Inline     bool                        `json:"inline,omitzero"`
+	Stale      bool                        `json:"stale,omitzero"`
 	Targets    map[string]targetEntryState `json:"targets,omitempty"`
 }
 
@@ -77,14 +78,12 @@ func readStateFile(path, source string) (*catalogStateFile, error) {
 }
 
 func writeStateFile(path string, st *catalogStateFile) error {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(st); err != nil {
+	data, err := json.Marshal(st, jsontext.WithIndent("  "), json.Deterministic(true))
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b.Bytes(), 0o644)
+	data = append(data, '\n')
+	return os.WriteFile(path, data, 0o644)
 }
 
 // Sync synchronizes all target locale JSON files with the source catalog, trims

@@ -1,7 +1,8 @@
 package devtools
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -19,13 +20,13 @@ type mockDevClient struct {
 func (m *mockDevClient) Command(line string) (ctl.Response, error) {
 	m.cmds = append(m.cmds, line)
 	if v, ok := m.resp[line]; ok {
-		b, err := json.Marshal(v)
-		return ctl.Response{OK: true, Data: b}, err
+		b, err := json.Marshal(v, ctl.JSONOptions())
+		return ctl.Response{OK: true, Data: jsontext.Value(b)}, err
 	}
 	for k, v := range m.resp {
 		if strings.HasPrefix(line, k) {
-			b, err := json.Marshal(v)
-			return ctl.Response{OK: true, Data: b}, err
+			b, err := json.Marshal(v, ctl.JSONOptions())
+			return ctl.Response{OK: true, Data: jsontext.Value(b)}, err
 		}
 	}
 	return ctl.Response{OK: true}, nil
@@ -39,7 +40,7 @@ func (m *mockDevClient) DoJSON(line string, dst any) error {
 	if len(resp.Data) == 0 || dst == nil {
 		return nil
 	}
-	return json.Unmarshal(resp.Data, dst)
+	return json.Unmarshal(resp.Data, dst, ctl.JSONOptions())
 }
 
 func (m *mockDevClient) Capabilities() (ctl.Capabilities, error) {
@@ -94,8 +95,8 @@ func TestStoreRefreshAllTabsAndActions(t *testing.T) {
 				Items:   []ctl.FrameCaptureItem{{Index: 0, Kind: "rect", NodeID: 2}},
 			},
 			ctl.CmdVault + " list": map[string]any{"keys": []string{"k1", "k2"}, "total_bytes": 128},
-			"env":                   EnvState{Dark: true, Scale: 2},
-			ctl.CmdTasks:            ctl.TasksResult{ActiveCount: 1},
+			"env":                  EnvState{Dark: true, Scale: 2},
+			ctl.CmdTasks:           ctl.TasksResult{ActiveCount: 1},
 		},
 	}
 

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -226,7 +228,7 @@ type catalogFile struct {
 	Keys         []string
 	Messages     map[string]string
 	Descriptions map[string]string
-	Meta         map[string]json.RawMessage
+	Meta         map[string]jsontext.Value
 }
 
 func readCatalogFile(path string) (*catalogFile, error) {
@@ -234,29 +236,30 @@ func readCatalogFile(path string) (*catalogFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.ReadToken()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+	if tok.Kind() != '{' {
 		return nil, fmt.Errorf("%s: expected JSON object", path)
 	}
 	cf := &catalogFile{
 		Messages:     make(map[string]string),
 		Descriptions: make(map[string]string),
-		Meta:         make(map[string]json.RawMessage),
+		Meta:         make(map[string]jsontext.Value),
 	}
-	for dec.More() {
-		kt, err := dec.Token()
+	for dec.PeekKind() != '}' {
+		kt, err := dec.ReadToken()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		k, _ := kt.(string)
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
+		k := kt.String()
+		raw, err := dec.ReadValue()
+		if err != nil {
 			return nil, fmt.Errorf("%s: key %q: %w", path, k, err)
 		}
+		raw = raw.Clone()
 		switch {
 		case k == "@@locale":
 			var s string
@@ -287,6 +290,15 @@ func readCatalogFile(path string) (*catalogFile, error) {
 			}
 			cf.Messages[k] = s
 		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if _, err := dec.ReadToken(); err != io.EOF {
+		if err == nil {
+			err = fmt.Errorf("unexpected trailing JSON token")
+		}
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return cf, nil
 }
@@ -336,11 +348,8 @@ func loadAllCatalogs(dir, source string) (srcTag string, src *catalogFile, targe
 }
 
 func quoteJSON(s string) string {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	return strings.TrimSuffix(b.String(), "\n")
+	b, _ := jsontext.AppendQuote(nil, s)
+	return string(b)
 }
 
 func hashText(s string) string {

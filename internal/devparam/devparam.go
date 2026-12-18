@@ -1,7 +1,7 @@
 package devparam
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -56,9 +56,9 @@ var (
 	tbl        atomic.Pointer[paramTable]
 	buildDepth atomic.Int32
 
-	mu         sync.Mutex
-	nextSubID  uint64
-	listeners  []listenerEntry
+	mu        sync.Mutex
+	nextSubID uint64
+	listeners []listenerEntry
 )
 
 // EnterBuild marks the start of an active retained UI build pass so DevParam

@@ -2,7 +2,8 @@ package ctlcmd
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"sort"
 	"strings"
@@ -41,7 +42,7 @@ var probeWakeNames = [...]string{
 	"explicit",
 }
 
-func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ctlFormatOpts) string {
+func formatCtlResponse(sub string, data jsontext.Value, st term.Styler, opts ctlFormatOpts) string {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return st.Green("ok")
@@ -181,7 +182,7 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 	return formatGenericJSONHuman(trimmed, st, opts.Limit)
 }
 
-func formatAuditAllOrSubHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatAuditAllOrSubHuman(data jsontext.Value, st term.Styler, limit int) string {
 	if !hasJSONKey(data, "node_count", "issues", "active_channels", "backend", "pixel_checked") && hasJSONKey(data, "layout", "idle", "parity") {
 		var all ctl.AuditAllResult
 		if err := json.Unmarshal(data, &all); err != nil {
@@ -220,7 +221,7 @@ func formatAuditAllOrSubHuman(data json.RawMessage, st term.Styler, limit int) s
 	return ""
 }
 
-func formatCallsitesHuman(data json.RawMessage, st term.Styler) string {
+func formatCallsitesHuman(data jsontext.Value, st term.Styler) string {
 	var cs struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -265,7 +266,7 @@ type ctlStatusPayload struct {
 	Telemetry *ctl.RenderTelemetry `json:"telemetry,omitempty"`
 }
 
-func formatStatusHuman(data json.RawMessage, st term.Styler) string {
+func formatStatusHuman(data jsontext.Value, st term.Styler) string {
 	var s ctlStatusPayload
 	if err := json.Unmarshal(data, &s); err != nil {
 		return ""
@@ -374,9 +375,9 @@ type ctlSummaryPayload struct {
 	EffectiveFPS    float64         `json:"EffectiveFPS"`
 }
 
-func FormatSummaryHuman(data json.RawMessage, st term.Styler) string {
+func FormatSummaryHuman(data jsontext.Value, st term.Styler) string {
 	var s ctlSummaryPayload
-	if err := json.Unmarshal(data, &s); err != nil {
+	if err := json.Unmarshal(data, &s, ctl.JSONOptions()); err != nil {
 		return ""
 	}
 	var b strings.Builder
@@ -501,7 +502,7 @@ type ctlMemoryBundle struct {
 	Recent   []ctlMemSample `json:"recent"`
 }
 
-func FormatMemoryHuman(data json.RawMessage, st term.Styler) string {
+func FormatMemoryHuman(data jsontext.Value, st term.Styler) string {
 	var m ctlMemoryBundle
 	if err := json.Unmarshal(data, &m); err != nil {
 		return ""
@@ -582,9 +583,9 @@ type ctlFramePayload struct {
 	Host               *ctl.HostFrameTiming `json:"host"`
 }
 
-func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatFramesHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var frames []ctlFramePayload
-	if err := json.Unmarshal(data, &frames); err != nil {
+	if err := json.Unmarshal(data, &frames, ctl.JSONOptions()); err != nil {
 		return ""
 	}
 	if len(frames) == 0 {
@@ -688,7 +689,7 @@ type ctlScopePayload struct {
 	Trigger  string `json:"trigger"`
 }
 
-func formatScopesHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatScopesHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var scopes []ctlScopePayload
 	if err := json.Unmarshal(data, &scopes); err != nil {
 		return ""
@@ -745,7 +746,7 @@ type ctlWindowPayload struct {
 	Focused    bool   `json:"focused,omitempty"`
 }
 
-func formatWindowsHuman(data json.RawMessage, st term.Styler) string {
+func formatWindowsHuman(data jsontext.Value, st term.Styler) string {
 	var wins []ctlWindowPayload
 	if err := json.Unmarshal(data, &wins); err != nil {
 		return ""
@@ -782,11 +783,11 @@ func formatWindowsHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatEnvHuman(data json.RawMessage, st term.Styler) string {
+func formatEnvHuman(data jsontext.Value, st term.Styler) string {
 	return formatKVTitle("Environment Overrides", data, st)
 }
 
-func formatI18nHuman(data json.RawMessage, st term.Styler) string {
+func formatI18nHuman(data jsontext.Value, st term.Styler) string {
 	var p struct {
 		Locale             string   `json:"locale"`
 		ChosenLocale       string   `json:"chosen_locale"`
@@ -836,19 +837,19 @@ func formatI18nHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatMotionHuman(data json.RawMessage, st term.Styler) string {
+func formatMotionHuman(data jsontext.Value, st term.Styler) string {
 	return formatKVTitle("Motion Clock", data, st)
 }
 
-func formatPickHuman(data json.RawMessage, st term.Styler) string {
+func formatPickHuman(data jsontext.Value, st term.Styler) string {
 	return formatKVTitle("Hit Pick", data, st)
 }
 
-func formatTokenHuman(data json.RawMessage, st term.Styler) string {
+func formatTokenHuman(data jsontext.Value, st term.Styler) string {
 	return formatKVTitle("Theme Tokens", data, st)
 }
 
-func formatKVTitle(title string, data json.RawMessage, st term.Styler) string {
+func formatKVTitle(title string, data jsontext.Value, st term.Styler) string {
 	var obj map[string]any
 	if err := json.Unmarshal(data, &obj); err != nil {
 		return ""
@@ -863,7 +864,7 @@ func formatKVTitle(title string, data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func formatGenericJSONHuman(data json.RawMessage, st term.Styler, limit int) string {
+func formatGenericJSONHuman(data jsontext.Value, st term.Styler, limit int) string {
 	var val any
 	if err := json.Unmarshal(data, &val); err != nil {
 		return string(data)

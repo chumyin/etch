@@ -4,7 +4,8 @@
 package devparam
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 	"slices"
 	"strings"
@@ -36,8 +37,8 @@ func DevParam[T DevParamScalar](id uint32, def T) T {
 }
 
 type reloadSnapshot struct {
-	Windows map[string]json.RawMessage `json:"windows,omitempty"`
-	State   map[string]json.RawMessage `json:"state,omitempty"`
+	Windows map[string]jsontext.Value `json:"windows,omitempty"`
+	State   map[string]jsontext.Value `json:"state,omitempty"`
 }
 
 type reloadHookEntry struct {
@@ -57,7 +58,7 @@ var (
 	loadedPath     string
 	pendingAt      time.Time
 	pendingState   map[string][]byte
-	pendingWindows map[string]json.RawMessage
+	pendingWindows map[string]jsontext.Value
 	vaultHydrated  bool
 	claimedKeys    map[string]struct{}
 	claimedWindows map[string]struct{}
@@ -169,13 +170,13 @@ func EnsureStateLoaded() {
 			}
 			if len(snap.Windows) > 0 {
 				if pendingWindows == nil {
-					pendingWindows = make(map[string]json.RawMessage, len(snap.Windows))
+					pendingWindows = make(map[string]jsontext.Value, len(snap.Windows))
 				}
 				for k, raw := range snap.Windows {
 					if _, already := claimedWindows[k]; already {
 						continue
 					}
-					pendingWindows[k] = append(json.RawMessage(nil), raw...)
+					pendingWindows[k] = raw.Clone()
 				}
 			}
 			if len(snap.State) > 0 || len(snap.Windows) > 0 {
@@ -237,9 +238,9 @@ func HydrateFromVault() {
 			}
 			if _, exists := pendingWindows[winKey]; !exists {
 				if pendingWindows == nil {
-					pendingWindows = make(map[string]json.RawMessage, 4)
+					pendingWindows = make(map[string]jsontext.Value, 4)
 				}
-				pendingWindows[winKey] = append(json.RawMessage(nil), raw...)
+				pendingWindows[winKey] = jsontext.Value(raw).Clone()
 				loadedAny = true
 			}
 		}
@@ -348,7 +349,7 @@ func ClaimWindowState(key string) ([]byte, bool) {
 						claimedWindows = make(map[string]struct{}, 4)
 					}
 					claimedWindows[key] = struct{}{}
-					raw = append(json.RawMessage(nil), vraw...)
+					raw = jsontext.Value(vraw).Clone()
 					ok = true
 				}
 				mu.Unlock()
@@ -363,7 +364,7 @@ func ClaimWindowState(key string) ([]byte, bool) {
 
 // CaptureState runs all registered OnReload save hooks, persists them to the
 // active Host State Vault if connected, and returns the captured JSON map.
-func CaptureState() map[string]json.RawMessage {
+func CaptureState() map[string]jsontext.Value {
 	vaultBackend := devclient.ActiveBackend()
 	mu.Lock()
 	snapHooks := append([]reloadHookEntry(nil), hooks...)
@@ -372,7 +373,7 @@ func CaptureState() map[string]json.RawMessage {
 	if len(snapHooks) == 0 {
 		return nil
 	}
-	out := make(map[string]json.RawMessage, len(snapHooks))
+	out := make(map[string]jsontext.Value, len(snapHooks))
 	for _, h := range snapHooks {
 		if h.save == nil {
 			continue
@@ -384,10 +385,10 @@ func CaptureState() map[string]json.RawMessage {
 		if vaultBackend != nil {
 			_ = vaultBackend.StatePut(VaultStatePrefix+h.key, b)
 		}
-		if json.Valid(b) {
-			out[h.key] = json.RawMessage(append([]byte(nil), b...))
+		if jsontext.Value(b).IsValid() {
+			out[h.key] = jsontext.Value(b).Clone()
 		} else if encoded, merr := json.Marshal(string(b)); merr == nil {
-			out[h.key] = encoded
+			out[h.key] = jsontext.Value(encoded)
 		}
 	}
 	if len(out) == 0 {

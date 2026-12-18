@@ -1,14 +1,13 @@
 package host
 
 import (
-	"encoding/json"
 	"math"
 	"path/filepath"
 	"testing"
 
+	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/rt/probe"
 	"github.com/ekesti/etch/internal/rt/probe/ctl"
 )
@@ -245,8 +244,6 @@ func TestCtlBridgeCapabilitiesVaultMountAndCapture(t *testing.T) {
 	if !resEmpty {
 		t.Fatal("expected curPkt.Resources to be cleared after ApplyResourcesWithOffset")
 	}
-
-	_ = json.RawMessage{}
 }
 
 func TestCheckSceneIntegrityKindGlyphRunFloat32Count(t *testing.T) {

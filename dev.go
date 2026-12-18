@@ -1,7 +1,8 @@
 package etch
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -20,8 +21,8 @@ import (
 )
 
 type devReloadSnapshot struct {
-	Windows map[string]WindowState     `json:"windows,omitempty"`
-	State   map[string]json.RawMessage `json:"state,omitempty"`
+	Windows map[string]WindowState    `json:"windows,omitempty"`
+	State   map[string]jsontext.Value `json:"state,omitempty"`
 }
 
 type devWindowInfo struct {
@@ -32,9 +33,9 @@ type devWindowInfo struct {
 	Y          int    `json:"y"`
 	Width      int    `json:"width"`
 	Height     int    `json:"height"`
-	Maximized  bool   `json:"maximized,omitempty"`
-	FullScreen bool   `json:"fullscreen,omitempty"`
-	Focused    bool   `json:"focused,omitempty"`
+	Maximized  bool   `json:"maximized,omitzero"`
+	FullScreen bool   `json:"fullscreen,omitzero"`
+	Focused    bool   `json:"focused,omitzero"`
 }
 
 type devI18nInfo struct {
@@ -44,7 +45,7 @@ type devI18nInfo struct {
 	PreferredLanguages []string `json:"preferred_languages,omitempty"`
 	SupportedLanguages []string `json:"supported_languages,omitempty"`
 	RightToLeft        bool     `json:"right_to_left"`
-	Pseudo             bool     `json:"pseudo,omitempty"`
+	Pseudo             bool     `json:"pseudo,omitzero"`
 	Catalogs           any      `json:"catalogs,omitempty"`
 }
 

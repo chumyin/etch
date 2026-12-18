@@ -1,7 +1,8 @@
 package ctl
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -758,16 +759,16 @@ var ruleFieldTable = map[string]ruleFieldMeta{
 	"phase.build_ms": {rfPhaseBuildMS, "frame", probe.MaskPhases}, "phase.layout_ms": {rfPhaseLayoutMS, "frame", probe.MaskPhases},
 	"phase.compile_ms": {rfPhaseCompileMS, "frame", probe.MaskPhases}, "phase.gpu_encode_ms": {rfPhaseGPUEncodeMS, "frame", probe.MaskPhases},
 	"phase.gpu_present_ms": {rfPhaseGPUPresentMS, "frame", probe.MaskPhases}, "phase.render_ms": {rfPhaseRenderMS, "frame", probe.MaskPhases},
-	"phase.access_ms":  {rfPhaseAccessMS, "frame", probe.MaskPhases},
-	"input.seq":        {rfInputSeq, "input", probe.MaskInput}, "input.duration_ms": {rfInputDurationMS, "input", probe.MaskInput},
-	"input.kind":       {rfInputKind, "input", probe.MaskInput}, "input.outcome": {rfInputOutcome, "input", probe.MaskInput},
-	"input.x":          {rfInputX, "input", probe.MaskInput}, "input.y": {rfInputY, "input", probe.MaskInput},
-	"input.hit_node":   {rfInputHitNode, "input", probe.MaskInput}, "input.layer_id": {rfInputLayerID, "input", probe.MaskInput},
-	"input.z_order":    {rfInputZOrder, "input", probe.MaskInput}, "input.has_hit": {rfInputHasHit, "input", probe.MaskInput},
-	"input.needs_l2":   {rfInputNeedsL2, "input", probe.MaskInput}, "input.hover_changed": {rfInputHoverChanged, "input", probe.MaskInput},
+	"phase.access_ms": {rfPhaseAccessMS, "frame", probe.MaskPhases},
+	"input.seq":       {rfInputSeq, "input", probe.MaskInput}, "input.duration_ms": {rfInputDurationMS, "input", probe.MaskInput},
+	"input.kind": {rfInputKind, "input", probe.MaskInput}, "input.outcome": {rfInputOutcome, "input", probe.MaskInput},
+	"input.x": {rfInputX, "input", probe.MaskInput}, "input.y": {rfInputY, "input", probe.MaskInput},
+	"input.hit_node": {rfInputHitNode, "input", probe.MaskInput}, "input.layer_id": {rfInputLayerID, "input", probe.MaskInput},
+	"input.z_order": {rfInputZOrder, "input", probe.MaskInput}, "input.has_hit": {rfInputHasHit, "input", probe.MaskInput},
+	"input.needs_l2": {rfInputNeedsL2, "input", probe.MaskInput}, "input.hover_changed": {rfInputHoverChanged, "input", probe.MaskInput},
 	"input.press_changed": {rfInputPressChanged, "input", probe.MaskInput}, "input.focus_changed": {rfInputFocusChanged, "input", probe.MaskInput},
-	"scope.seq":    {rfScopeSeq, "scope", probe.MaskAttribution}, "scope.frame": {rfScopeFrame, "scope", probe.MaskAttribution},
-	"scope.id":     {rfScopeID, "scope", probe.MaskAttribution}, "scope.reason": {rfScopeReason, "scope", probe.MaskAttribution},
+	"scope.seq": {rfScopeSeq, "scope", probe.MaskAttribution}, "scope.frame": {rfScopeFrame, "scope", probe.MaskAttribution},
+	"scope.id": {rfScopeID, "scope", probe.MaskAttribution}, "scope.reason": {rfScopeReason, "scope", probe.MaskAttribution},
 }
 
 func resolveRuleField(raw string) (rf ruleFieldID, ev string, mask probe.Mask, err error) {
@@ -1148,7 +1149,7 @@ func scopeFieldNumber(rf ruleFieldID, attr *probe.ScopeAttribution) (float64, bo
 }
 
 // EvalPollJSON evaluates a poll rule predicate against decoded JSON response data.
-func (p *CompiledRulePred) EvalPollJSON(raw json.RawMessage) bool {
+func (p *CompiledRulePred) EvalPollJSON(raw jsontext.Value) bool {
 	if p == nil || p.event != "poll" {
 		return false
 	}

@@ -1,7 +1,8 @@
 package host
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 	"time"
 
@@ -24,12 +25,12 @@ func TestBuildCtlActivityEventSpatialHints(t *testing.T) {
 		ScreenBounds: geom.RectF{X: 120, Y: 80, W: 96, H: 32},
 	}
 
-	mustJSON := func(v any) json.RawMessage {
+	mustJSON := func(v any) jsontext.Value {
 		b, err := json.Marshal(v)
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		return b
+		return jsontext.Value(b)
 	}
 
 	t.Run("full screenshot viewport capture", func(t *testing.T) {
@@ -125,7 +126,7 @@ func TestBuildCtlActivityEventSpatialHints(t *testing.T) {
 			RawLine:  "highlight 42",
 			Command:  "highlight",
 			Args:     []string{"42"},
-			Response: ctl.Response{OK: true, Data: json.RawMessage(`{"highlighted":42}`)},
+			Response: ctl.Response{OK: true, Data: jsontext.Value(`{"highlighted":42}`)},
 		}, st)
 		if ev.HintKind != devtools.CtlHintRect || !ev.HasRect || ev.Rect.W != 96 {
 			t.Fatalf("expected highlight rect hint from store cache, got %+v", ev)

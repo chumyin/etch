@@ -1,7 +1,8 @@
 package ctl
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -11,13 +12,13 @@ import (
 // ScreenshotRequest configures an on-demand native dev-mode screenshot.
 type ScreenshotRequest struct {
 	Out     string  `json:"out,omitempty"`
-	Inline  bool    `json:"inline,omitempty"`
+	Inline  bool    `json:"inline,omitzero"`
 	Backend string  `json:"backend,omitempty"` // "auto" (default), "metal", "vulkan", "software"
 	Crop    *Rect   `json:"crop,omitempty"`    // DIP crop rect
 	CropPx  *[4]int `json:"crop_px,omitempty"` // physical pixel crop [x, y, w, h]
-	NodeID  uint64  `json:"node_id,omitempty"`
-	Pad     float32 `json:"pad,omitempty"`   // extra DIP padding around node bounds
-	Scale   float32 `json:"scale,omitempty"` // optional render scale override
+	NodeID  uint64  `json:"node_id,omitzero"`
+	Pad     float32 `json:"pad,omitzero"`   // extra DIP padding around node bounds
+	Scale   float32 `json:"scale,omitzero"` // optional render scale override
 }
 
 // ScreenshotResult describes a rendered and PNG-encoded screenshot artifact.
@@ -33,8 +34,8 @@ type ScreenshotResult struct {
 	Format     string  `json:"format"`
 	Bytes      int     `json:"bytes"`
 	SHA256     string  `json:"sha256"`
-	FrameSeq   uint64  `json:"frame_seq,omitempty"`
-	NodeID     uint64  `json:"node_id,omitempty"`
+	FrameSeq   uint64  `json:"frame_seq,omitzero"`
+	NodeID     uint64  `json:"node_id,omitzero"`
 	Crop       *Rect   `json:"crop,omitempty"`
 	RenderMS   float64 `json:"render_ms"`
 	EncodeMS   float64 `json:"encode_ms"`
@@ -44,17 +45,17 @@ type ScreenshotResult struct {
 type WaitUntilSpec struct {
 	Cmd        string `json:"cmd"`
 	Predicate  string `json:"predicate"`
-	TimeoutMS  int    `json:"timeout_ms,omitempty"`
-	IntervalMS int    `json:"interval_ms,omitempty"`
+	TimeoutMS  int    `json:"timeout_ms,omitzero"`
+	IntervalMS int    `json:"interval_ms,omitzero"`
 }
 
 // ChainStep describes a single step in a chained ctl execution pipeline.
 type ChainStep struct {
 	ID         string         `json:"id,omitempty"`
 	Cmd        string         `json:"cmd,omitempty"`
-	WaitMS     int            `json:"wait_ms,omitempty"`
-	WaitFrames int            `json:"wait_frames,omitempty"`
-	WaitIdleMS int            `json:"wait_idle_ms,omitempty"`
+	WaitMS     int            `json:"wait_ms,omitzero"`
+	WaitFrames int            `json:"wait_frames,omitzero"`
+	WaitIdleMS int            `json:"wait_idle_ms,omitzero"`
 	WaitUntil  *WaitUntilSpec `json:"wait_until,omitempty"`
 	If         string         `json:"if,omitempty"`
 	Unless     string         `json:"unless,omitempty"`
@@ -65,21 +66,21 @@ type ChainStep struct {
 type ChainSpec struct {
 	Steps     []ChainStep       `json:"steps"`
 	StopOnErr *bool             `json:"stop_on_error,omitempty"`
-	TimeoutMS int               `json:"timeout_ms,omitempty"`
+	TimeoutMS int               `json:"timeout_ms,omitzero"`
 	Vars      map[string]string `json:"vars,omitempty"`
 }
 
 // ChainStepResult captures the outcome of one executed or skipped step.
 type ChainStepResult struct {
-	Index      int             `json:"index"`
-	ID         string          `json:"id,omitempty"`
-	Kind       string          `json:"kind"` // cmd|wait|wait_frames|wait_idle|wait_until
-	Cmd        string          `json:"cmd,omitempty"`
-	Status     string          `json:"status"` // ok|skipped|error
-	OK         bool            `json:"ok"`
-	DurationMS float64         `json:"duration_ms"`
-	Data       json.RawMessage `json:"data,omitempty"`
-	Error      string          `json:"error,omitempty"`
+	Index      int            `json:"index"`
+	ID         string         `json:"id,omitempty"`
+	Kind       string         `json:"kind"` // cmd|wait|wait_frames|wait_idle|wait_until
+	Cmd        string         `json:"cmd,omitempty"`
+	Status     string         `json:"status"` // ok|skipped|error
+	OK         bool           `json:"ok"`
+	DurationMS float64        `json:"duration_ms"`
+	Data       jsontext.Value `json:"data,omitzero"`
+	Error      string         `json:"error,omitempty"`
 }
 
 // ChainResult aggregates step outcomes for CmdChain and trigger rule executions.
@@ -101,33 +102,33 @@ type RuleSpec struct {
 	Event          string      `json:"event,omitempty"` // ""/auto, frame, input, scope, poll, manual
 	When           string      `json:"when,omitempty"`  // compiled predicate expression
 	PollCmd        string      `json:"poll_cmd,omitempty"`
-	PollMS         int         `json:"poll_ms,omitempty"`
-	PostFrames     int         `json:"post_frames,omitempty"`
-	DebounceFrames int         `json:"debounce_frames,omitempty"`
-	CooldownMS     int         `json:"cooldown_ms,omitempty"`
-	CooldownFrames int         `json:"cooldown_frames,omitempty"`
-	MaxFires       int         `json:"max_fires,omitempty"`
-	IncludeCold    bool        `json:"include_cold,omitempty"`
-	Disabled       bool        `json:"disabled,omitempty"`
+	PollMS         int         `json:"poll_ms,omitzero"`
+	PostFrames     int         `json:"post_frames,omitzero"`
+	DebounceFrames int         `json:"debounce_frames,omitzero"`
+	CooldownMS     int         `json:"cooldown_ms,omitzero"`
+	CooldownFrames int         `json:"cooldown_frames,omitzero"`
+	MaxFires       int         `json:"max_fires,omitzero"`
+	IncludeCold    bool        `json:"include_cold,omitzero"`
+	Disabled       bool        `json:"disabled,omitzero"`
 	Actions        []ChainStep `json:"actions"`
 	StopOnErr      *bool       `json:"stop_on_error,omitempty"`
 }
 
 // RuleEventSummary holds key telemetry attributes captured when a rule fired.
 type RuleEventSummary struct {
-	TotalMS     float64 `json:"total_ms,omitempty"`
-	Jank        bool    `json:"jank,omitempty"`
-	RootRebuild bool    `json:"root_rebuild,omitempty"`
-	FullDamage  bool    `json:"full_damage,omitempty"`
+	TotalMS     float64 `json:"total_ms,omitzero"`
+	Jank        bool    `json:"jank,omitzero"`
+	RootRebuild bool    `json:"root_rebuild,omitzero"`
+	FullDamage  bool    `json:"full_damage,omitzero"`
 	Wake        string  `json:"wake,omitempty"`
-	Draws       uint32  `json:"draws,omitempty"`
-	Instances   uint32  `json:"instances,omitempty"`
-	InputKind   uint8   `json:"input_kind,omitempty"`
-	HitNode     uint64  `json:"hit_node,omitempty"`
-	ScopeID     uint32  `json:"scope_id,omitempty"`
+	Draws       uint32  `json:"draws,omitzero"`
+	Instances   uint32  `json:"instances,omitzero"`
+	InputKind   uint8   `json:"input_kind,omitzero"`
+	HitNode     uint64  `json:"hit_node,omitzero"`
+	ScopeID     uint32  `json:"scope_id,omitzero"`
 	ScopeReason string  `json:"scope_reason,omitempty"`
-	Manual      bool    `json:"manual,omitempty"`
-	PollMatched bool    `json:"poll_matched,omitempty"`
+	Manual      bool    `json:"manual,omitzero"`
+	PollMatched bool    `json:"poll_matched,omitzero"`
 }
 
 // RuleStatus summarizes a registered rule's configuration and counters.
@@ -137,17 +138,17 @@ type RuleStatus struct {
 	Event          string    `json:"event"`
 	When           string    `json:"when,omitempty"`
 	PollCmd        string    `json:"poll_cmd,omitempty"`
-	PollMS         int       `json:"poll_ms,omitempty"`
+	PollMS         int       `json:"poll_ms,omitzero"`
 	Enabled        bool      `json:"enabled"`
-	PostFrames     int       `json:"post_frames,omitempty"`
-	DebounceFrames int       `json:"debounce_frames,omitempty"`
-	CooldownMS     int       `json:"cooldown_ms,omitempty"`
-	CooldownFrames int       `json:"cooldown_frames,omitempty"`
-	MaxFires       int       `json:"max_fires,omitempty"`
+	PostFrames     int       `json:"post_frames,omitzero"`
+	DebounceFrames int       `json:"debounce_frames,omitzero"`
+	CooldownMS     int       `json:"cooldown_ms,omitzero"`
+	CooldownFrames int       `json:"cooldown_frames,omitzero"`
+	MaxFires       int       `json:"max_fires,omitzero"`
 	Fires          uint64    `json:"fires"`
-	Dropped        uint64    `json:"dropped,omitempty"`
-	PendingPost    int       `json:"pending_post,omitempty"`
-	LastFireNS     int64     `json:"last_fire_ns,omitempty"`
+	Dropped        uint64    `json:"dropped,omitzero"`
+	PendingPost    int       `json:"pending_post,omitzero"`
+	LastFireNS     int64     `json:"last_fire_ns,omitzero"`
 	ActionCount    int       `json:"action_count"`
 	Spec           *RuleSpec `json:"spec,omitempty"`
 }
@@ -160,8 +161,8 @@ type RuleFireRecord struct {
 	Hit         uint64           `json:"hit"`
 	Event       string           `json:"event"`
 	TimestampNS int64            `json:"ts_ns"`
-	Frame       uint64           `json:"frame,omitempty"`
-	Seq         uint64           `json:"seq,omitempty"`
+	Frame       uint64           `json:"frame,omitzero"`
+	Seq         uint64           `json:"seq,omitzero"`
 	Summary     RuleEventSummary `json:"summary"`
 	Chain       ChainResult      `json:"chain"`
 }

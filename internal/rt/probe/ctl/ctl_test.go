@@ -1,7 +1,8 @@
 package ctl
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -86,7 +87,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("probe trigger dump failed: %v %+v", err, resp)
 	}
 	var inc probe.IncidentSnapshot
-	if err := json.Unmarshal(resp.Data, &inc); err != nil {
+	if err := json.Unmarshal(resp.Data, &inc, ctlJSONOptions); err != nil {
 		t.Fatalf("unmarshal incident: %v", err)
 	}
 	if len(inc.Frames) != 3 || len(inc.Inputs) != 1 || len(inc.Spans) != 1 {
@@ -106,7 +107,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("probe capture dump: %v %+v", err, resp)
 	}
 	var capFrames []probe.FrameRecord
-	if err := json.Unmarshal(resp.Data, &capFrames); err != nil || len(capFrames) != 1 {
+	if err := json.Unmarshal(resp.Data, &capFrames, ctlJSONOptions); err != nil || len(capFrames) != 1 {
 		t.Fatalf("expected 1 captured frame: err=%v len=%d", err, len(capFrames))
 	}
 	if _, err := cl.Command("probe capture release"); err != nil {
@@ -118,7 +119,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("frames --limit 2 failed: %v %+v", err, resp)
 	}
 	var limFrames []probe.FrameRecord
-	if err := json.Unmarshal(resp.Data, &limFrames); err != nil || len(limFrames) != 2 {
+	if err := json.Unmarshal(resp.Data, &limFrames, ctlJSONOptions); err != nil || len(limFrames) != 2 {
 		t.Fatalf("expected 2 limited frames: err=%v len=%d", err, len(limFrames))
 	}
 
@@ -127,7 +128,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("buckets failed: %v", err)
 	}
 	var buckets []probe.SecondBucket
-	if err := json.Unmarshal(resp.Data, &buckets); err != nil || len(buckets) < 3 {
+	if err := json.Unmarshal(resp.Data, &buckets, ctlJSONOptions); err != nil || len(buckets) < 3 {
 		t.Fatalf("expected >=3 second buckets: err=%v len=%d", err, len(buckets))
 	}
 
@@ -136,7 +137,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("memory failed: %v", err)
 	}
 	var mbNoFlag memoryBundle
-	if err := json.Unmarshal(resp.Data, &mbNoFlag); err != nil || !mbNoFlag.Snapshot.HasGoMemStats || mbNoFlag.Snapshot.HeapAlloc == 0 || mbNoFlag.Snapshot.HeapSys == 0 {
+	if err := json.Unmarshal(resp.Data, &mbNoFlag, ctlJSONOptions); err != nil || !mbNoFlag.Snapshot.HasGoMemStats || mbNoFlag.Snapshot.HeapAlloc == 0 || mbNoFlag.Snapshot.HeapSys == 0 {
 		t.Fatalf("expected live Go MemStats on default memory query: err=%v mb=%+v", err, mbNoFlag)
 	}
 
@@ -145,7 +146,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("memory gc failed: %v", err)
 	}
 	var mb memoryBundle
-	if err := json.Unmarshal(resp.Data, &mb); err != nil || !mb.Snapshot.HasGoMemStats || mb.Snapshot.HeapAlloc == 0 || mb.Snapshot.HeapSys == 0 {
+	if err := json.Unmarshal(resp.Data, &mb, ctlJSONOptions); err != nil || !mb.Snapshot.HasGoMemStats || mb.Snapshot.HeapAlloc == 0 || mb.Snapshot.HeapSys == 0 {
 		t.Fatalf("unexpected memory gc payload: err=%v mb=%+v", err, mb)
 	}
 
@@ -167,7 +168,7 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("delta stream tick failed: %v %+v", err, r1)
 	}
 	var tick streamTick
-	if err := json.Unmarshal(r1.Data, &tick); err != nil || len(tick.Frames) != 1 {
+	if err := json.Unmarshal(r1.Data, &tick, ctlJSONOptions); err != nil || len(tick.Frames) != 1 {
 		t.Fatalf("expected 1 delta frame in stream tick: err=%v tick=%+v", err, tick)
 	}
 
@@ -434,5 +435,34 @@ func TestControlServerScopesEnrichment(t *testing.T) {
 	}
 	if len(out) != 1 || out[0].ScopeID != 12 || out[0].Label != "inspector-panel" || out[0].Trigger != "State.Set" || out[0].Callsite != "dev/panel.go:18" {
 		t.Fatalf("unexpected enriched scopes payload: %+v", out)
+	}
+}
+
+func TestResponseDataOmitzeroSemantics(t *testing.T) {
+	// Nil Data is omitted cleanly.
+	b, err := json.Marshal(Response{OK: true})
+	if err != nil {
+		t.Fatalf("marshal nil data: %v", err)
+	}
+	if string(b) != `{"ok":true}` {
+		t.Fatalf("nil data marshaled as %s, want {\"ok\":true}", b)
+	}
+
+	// Empty array/object/null JSON values must be preserved (not dropped by omitempty).
+	for _, tc := range []struct {
+		raw  jsontext.Value
+		want string
+	}{
+		{jsontext.Value(`[]`), `{"ok":true,"data":[]}`},
+		{jsontext.Value(`{}`), `{"ok":true,"data":{}}`},
+		{jsontext.Value(`null`), `{"ok":true,"data":null}`},
+	} {
+		got, err := json.Marshal(Response{OK: true, Data: tc.raw})
+		if err != nil {
+			t.Fatalf("marshal %s: %v", tc.raw, err)
+		}
+		if string(got) != tc.want {
+			t.Fatalf("marshal %s = %s, want %s", tc.raw, got, tc.want)
+		}
 	}
 }

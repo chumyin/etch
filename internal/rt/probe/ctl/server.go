@@ -5,7 +5,8 @@ package ctl
 
 import (
 	"bufio"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,39 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/rt/probe"
 )
+
+var ctlJSONOptions = json.JoinOptions(
+	json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, d time.Duration) error {
+		return enc.WriteToken(jsontext.Int(int64(d)))
+	})),
+	json.WithUnmarshalers(json.UnmarshalFromFunc(func(dec *jsontext.Decoder, d *time.Duration) error {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		switch tok.Kind() {
+		case 'n':
+			*d = 0
+			return nil
+		case '0':
+			n, err := tok.Int()
+			if err != nil {
+				return err
+			}
+			*d = time.Duration(n)
+			return nil
+		default:
+			return fmt.Errorf("ctl: cannot unmarshal JSON %v into time.Duration", tok.Kind())
+		}
+	})),
+)
+
+// JSONOptions returns the shared encoding/json/v2 options used by the ctl wire
+// protocol, encoding and decoding time.Duration values in probe telemetry
+// records as integer nanoseconds.
+func JSONOptions() json.Options {
+	return ctlJSONOptions
+}
 
 const (
 	defaultStreamInterval = 250 * time.Millisecond
@@ -47,24 +81,24 @@ type Hooks struct {
 
 // Response is the single-line JSON envelope returned for every control command.
 type Response struct {
-	OK    bool            `json:"ok"`
-	Error string          `json:"error,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"`
+	OK    bool           `json:"ok"`
+	Error string         `json:"error,omitempty"`
+	Data  jsontext.Value `json:"data,omitzero"`
 }
 
 type statusView struct {
-	Mask        uint32             `json:"mask"`
-	MaskNames   string             `json:"mask_names"`
-	Overlay     string             `json:"overlay"`
-	HasStorage  bool               `json:"has_storage"`
-	Epoch       uint64             `json:"epoch"`
-	Frames      uint64             `json:"frames"`
-	Wakeups     uint64             `json:"wakeups"`
-	RootRebuild uint64             `json:"root_rebuilds"`
-	JankCount   uint64             `json:"jank_count"`
-	Trigger     triggerView        `json:"trigger"`
-	Capture     captureView        `json:"capture"`
-	Runtime     *RuntimeInfo       `json:"runtime,omitempty"`
+	Mask        uint32           `json:"mask"`
+	MaskNames   string           `json:"mask_names"`
+	Overlay     string           `json:"overlay"`
+	HasStorage  bool             `json:"has_storage"`
+	Epoch       uint64           `json:"epoch"`
+	Frames      uint64           `json:"frames"`
+	Wakeups     uint64           `json:"wakeups"`
+	RootRebuild uint64           `json:"root_rebuilds"`
+	JankCount   uint64           `json:"jank_count"`
+	Trigger     triggerView      `json:"trigger"`
+	Capture     captureView      `json:"capture"`
+	Runtime     *RuntimeInfo     `json:"runtime,omitempty"`
 	Telemetry   *RenderTelemetry `json:"telemetry,omitempty"`
 }
 
@@ -146,10 +180,10 @@ type Server struct {
 	onRulesChanged    func(active bool, needMask probe.Mask)
 	onExternalCommand func(CommandEvent)
 	disableGlobals    bool
-	network        string
-	addr           string
-	unixPath       string
-	ln             net.Listener
+	network           string
+	addr              string
+	unixPath          string
+	ln                net.Listener
 
 	closed atomic.Bool
 	done   chan struct{}
@@ -239,12 +273,12 @@ func ListenWithOptions(addr string, rec *probe.Recorder, opts ServerOptions) (*S
 		onRulesChanged:    opts.OnRulesChanged,
 		onExternalCommand: opts.OnExternalCommand,
 		disableGlobals:    opts.DisableGlobals,
-		network:        network,
-		addr:           ln.Addr().String(),
-		unixPath:       unixPath,
-		ln:             ln,
-		done:           make(chan struct{}),
-		conns:          make(map[net.Conn]struct{}, 4),
+		network:           network,
+		addr:              ln.Addr().String(),
+		unixPath:          unixPath,
+		ln:                ln,
+		done:              make(chan struct{}),
+		conns:             make(map[net.Conn]struct{}, 4),
 	}
 	s.wg.Add(1)
 	go s.acceptLoop()
@@ -357,8 +391,7 @@ func (s *Server) serveConn(conn net.Conn) {
 
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 4096), 8*1024*1024)
-	enc := json.NewEncoder(conn)
-	enc.SetEscapeHTML(false)
+	enc := jsontext.NewEncoder(conn)
 
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -447,20 +480,20 @@ func (s *Server) listCommands() []string {
 	return out
 }
 
-func (s *Server) dispatchLine(enc *json.Encoder, rawLine string) error {
+func (s *Server) dispatchLine(enc *jsontext.Encoder, rawLine string) error {
 	resp := s.execLineObserved(rawLine, 0, true)
-	return enc.Encode(resp)
+	return json.MarshalEncode(enc, resp, ctlJSONOptions)
 }
 
 func responseOK(v any) Response {
 	if v == nil {
 		return Response{OK: true}
 	}
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(v, ctlJSONOptions)
 	if err != nil {
 		return Response{OK: false, Error: err.Error()}
 	}
-	return Response{OK: true, Data: b}
+	return Response{OK: true, Data: jsontext.Value(b)}
 }
 
 func responseErr(err error) Response {
@@ -930,7 +963,7 @@ func (s *Server) execCapture(args []string) (any, error) {
 	}
 }
 
-func (s *Server) handleStream(conn net.Conn, enc *json.Encoder, args []string) {
+func (s *Server) handleStream(conn net.Conn, enc *jsontext.Encoder, args []string) {
 	interval := defaultStreamInterval
 	if len(args) > 0 {
 		if ms, err := strconv.Atoi(args[0]); err == nil {
@@ -1024,7 +1057,7 @@ func (s *Server) handleStream(conn net.Conn, enc *json.Encoder, args []string) {
 		}
 		sinceSeq = nextSeq
 
-		if err := enc.Encode(Response{OK: true, Data: mustMarshalRaw(tick)}); err != nil {
+		if err := json.MarshalEncode(enc, Response{OK: true, Data: mustMarshalRaw(tick)}, ctlJSONOptions); err != nil {
 			return
 		}
 		select {
@@ -1400,25 +1433,25 @@ func overlayName(o probe.OverlayMode) string {
 	return "off"
 }
 
-func writeOK(enc *json.Encoder, v any) error {
-	var raw json.RawMessage
+func writeOK(enc *jsontext.Encoder, v any) error {
+	var raw jsontext.Value
 	if v != nil {
-		b, err := json.Marshal(v)
+		b, err := json.Marshal(v, ctlJSONOptions)
 		if err != nil {
 			return writeErr(enc, err.Error())
 		}
-		raw = b
+		raw = jsontext.Value(b)
 	}
-	return enc.Encode(Response{OK: true, Data: raw})
+	return json.MarshalEncode(enc, Response{OK: true, Data: raw}, ctlJSONOptions)
 }
 
-func writeErr(enc *json.Encoder, msg string) error {
-	return enc.Encode(Response{OK: false, Error: msg})
+func writeErr(enc *jsontext.Encoder, msg string) error {
+	return json.MarshalEncode(enc, Response{OK: false, Error: msg}, ctlJSONOptions)
 }
 
-func mustMarshalRaw(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
+func mustMarshalRaw(v any) jsontext.Value {
+	b, _ := json.Marshal(v, ctlJSONOptions)
+	return jsontext.Value(b)
 }
 
 // Keep io referenced across all builds cleanly if only scanner/conn reads are used.

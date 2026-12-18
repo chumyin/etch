@@ -1,7 +1,7 @@
 package client
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net"
@@ -813,7 +813,7 @@ func (t remoteTheme) SetSource(source string) {
 }
 func (t remoteTheme) UIFont() string                      { return t.b.snapshotAck().UIFont }
 func (t remoteTheme) FontRendering() driver.FontRendering { return t.b.snapshotAck().FontRendering }
-func (t remoteTheme) Preferences() driver.Preferences   { return t.b.snapshotAck().Prefs }
+func (t remoteTheme) Preferences() driver.Preferences     { return t.b.snapshotAck().Prefs }
 
 func goroutineID() uint64 {
 	var buf [64]byte

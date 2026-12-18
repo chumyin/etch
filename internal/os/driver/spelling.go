@@ -5,7 +5,7 @@ package driver
 type TextIssue struct {
 	From        int    `json:"from"`
 	To          int    `json:"to"`
-	Grammar     bool   `json:"grammar,omitempty"`
+	Grammar     bool   `json:"grammar,omitzero"`
 	Description string `json:"description,omitempty"`
 }
 
