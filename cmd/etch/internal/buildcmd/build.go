@@ -17,27 +17,34 @@ import (
 // Options configures `etch build`. Zero values fall back to etch.json and
 // project conventions.
 type Options struct {
-	WorkDir     string
-	ConfigPath  string
-	Pkg         string
-	Out         string
-	Tags        string
-	LDFlags     string
-	Strip       bool
-	Bundle      bool
-	AppName     string
-	BundleID    string
-	Version     string
-	TargetOS    string
-	TargetArch  string
-	Platform    string
-	Icon        string
-	MacOSIcon   string
-	Console     bool
-	URLSchemes  []string
-	NoI18n    bool
-	NoShaders bool
-	SkipSign  bool
+	WorkDir       string
+	ConfigPath    string
+	Pkg           string
+	Out           string
+	Tags          string
+	LDFlags       string
+	Strip         bool
+	Bundle        bool
+	AppName       string
+	BundleID      string
+	Version       string
+	TargetOS      string
+	TargetArch    string
+	Platform      string
+	Icon          string
+	MacOSIcon     string
+	Console       bool
+	URLSchemes    []string
+	NoI18n        bool
+	NoShaders     bool
+	SkipSign      bool
+	Release       bool
+	Sign          string
+	Notarize      bool
+	SkipNotarize  bool
+	SkipDMG       bool
+	SkipInstaller bool
+	UpdateKey     string
 }
 
 // Run executes the `etch build` CLI subcommand.
@@ -54,11 +61,18 @@ func Run(args []string) int {
 	icon := fs.String("icon", "", "application icon (.png, .icns, .ico, .svg, or .icon)")
 	console := fs.Bool("console", false, "keep Windows console subsystem instead of -H=windowsgui")
 	schemes := fs.String("url-scheme", "", "comma-separated custom URL schemes to register in bundle metadata")
-	platform := fs.String("platform", "", "target platform GOOS/GOARCH (e.g. darwin/universal, darwin/arm64, linux/amd64, windows/amd64)")
+	platform := fs.String("platform", "", "comma-separated target platforms GOOS/GOARCH (e.g. darwin/arm64,darwin/amd64 or darwin/universal)")
 	cfgPath := fs.String("config", "", "path to etch.json (default <workdir>/etch.json)")
 	noI18n := fs.Bool("no-i18n", false, "skip automatic i18n catalog compilation before building")
 	noShaders := fs.Bool("no-shaders", false, "skip automatic *.etch.wgsl AOT shader compilation before building")
-	skipSign := fs.Bool("skip-sign", false, "skip automatic ad-hoc codesign on macOS bundles")
+	skipSign := fs.Bool("skip-sign", false, "skip automatic codesign on macOS bundles")
+	release := fs.Bool("release", false, "build full release deliverables (installers, signed update archives, deltas, manifests, SHA256SUMS)")
+	sign := fs.String("sign", "", `macOS signing identity (default macos.signingIdentity, $ETCH_APPLE_SIGN_IDENTITY, or "-" ad-hoc)`)
+	notarize := fs.Bool("notarize", false, "notarize macOS .app and .dmg with Apple notary service")
+	skipNotarize := fs.Bool("skip-notarize", false, "skip notarization even when macos.notarize is configured")
+	skipDMG := fs.Bool("skip-dmg", false, "skip macOS .dmg creation in release mode")
+	skipInstaller := fs.Bool("skip-installer", false, "skip Windows NSIS installer creation in release mode")
+	updateKey := fs.String("update-key", "", "Ed25519 update private key or key file path (overrides $ETCH_UPDATER_PRIVATE_KEY)")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -83,31 +97,40 @@ func Run(args []string) int {
 	}
 
 	opts := Options{
-		WorkDir:     wd,
-		ConfigPath:  strings.TrimSpace(*cfgPath),
-		Pkg:         pkg,
-		Out:         strings.TrimSpace(*out),
-		Tags:        strings.TrimSpace(*tags),
-		LDFlags:     strings.TrimSpace(*ldflags),
-		Strip:       *strip,
-		Bundle:      *bundle,
-		AppName:     strings.TrimSpace(*appName),
-		BundleID:    strings.TrimSpace(*bundleID),
-		Version:     strings.TrimSpace(*version),
-		Platform:    strings.TrimSpace(*platform),
-		Icon:        strings.TrimSpace(*icon),
-		Console:     *console,
-		URLSchemes:  schemeList,
-		NoI18n:     *noI18n,
-		NoShaders:  *noShaders,
-		SkipSign:   *skipSign,
+		WorkDir:       wd,
+		ConfigPath:    strings.TrimSpace(*cfgPath),
+		Pkg:           pkg,
+		Out:           strings.TrimSpace(*out),
+		Tags:          strings.TrimSpace(*tags),
+		LDFlags:       strings.TrimSpace(*ldflags),
+		Strip:         *strip,
+		Bundle:        *bundle,
+		AppName:       strings.TrimSpace(*appName),
+		BundleID:      strings.TrimSpace(*bundleID),
+		Version:       strings.TrimSpace(*version),
+		Platform:      strings.TrimSpace(*platform),
+		Icon:          strings.TrimSpace(*icon),
+		Console:       *console,
+		URLSchemes:    schemeList,
+		NoI18n:        *noI18n,
+		NoShaders:     *noShaders,
+		SkipSign:      *skipSign,
+		Release:       *release,
+		Sign:          strings.TrimSpace(*sign),
+		Notarize:      *notarize,
+		SkipNotarize:  *skipNotarize,
+		SkipDMG:       *skipDMG,
+		SkipInstaller: *skipInstaller,
+		UpdateKey:     strings.TrimSpace(*updateKey),
 	}
-	target, err := Execute(opts)
+	res, err := ExecuteAll(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "etch build: %v\n", err)
 		return 1
 	}
-	fmt.Printf("built %s\n", target)
+	for _, a := range res.Artifacts {
+		fmt.Printf("built %s\n", a)
+	}
 	return 0
 }
 
@@ -163,18 +186,28 @@ func effectiveTarget(opts Options) (string, string, error) {
 	return goos, goarch, nil
 }
 
-// Execute runs a configured Etch build and returns the built binary or bundle path.
+// Execute runs a configured Etch build and returns the primary built binary or bundle path.
 func Execute(opts Options) (string, error) {
+	res, err := ExecuteAll(opts)
+	if err != nil {
+		return "", err
+	}
+	return res.Primary, nil
+}
+
+// ExecuteAll runs a configured Etch build (single target, multi-target, or full
+// release packaging) and returns all built artifacts.
+func ExecuteAll(opts Options) (*Result, error) {
 	if opts.WorkDir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		opts.WorkDir = wd
 	}
 	cfg, err := loadManifest(opts)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	if opts.Pkg == "" {
@@ -198,6 +231,7 @@ func Execute(opts Options) (string, error) {
 			opts.Version = "0.1.0"
 		}
 	}
+	opts.Version = strings.TrimPrefix(strings.TrimSpace(opts.Version), "v")
 	if opts.Icon == "" && cfg.HasFile() && cfg.Icon != "" {
 		opts.Icon = cfg.ResolvePath(cfg.Icon)
 	}
@@ -218,16 +252,14 @@ func Execute(opts Options) (string, error) {
 		opts.MacOSIcon = filepath.Join(opts.WorkDir, opts.MacOSIcon)
 	}
 
-	goos, goarch, err := effectiveTarget(opts)
+	targets, err := parsePlatforms(opts)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	opts.TargetOS = goos
-	opts.TargetArch = goarch
 
 	name := inferAppName(opts, cfg)
 	if err := validateBundleName(name); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	// Auto-compile i18n catalogs before go build when configured.
@@ -242,7 +274,7 @@ func Execute(opts Options) (string, error) {
 				Lookup: cfg.I18n.Lookup,
 			})
 			if gerr != nil {
-				return "", fmt.Errorf("i18n gen: %w", gerr)
+				return nil, fmt.Errorf("i18n gen: %w", gerr)
 			}
 			langs = res.Languages
 		}
@@ -256,67 +288,93 @@ func Execute(opts Options) (string, error) {
 		if _, serr := CompileShaders(ShaderOptions{
 			WorkDir: opts.WorkDir,
 		}); serr != nil {
-			return "", fmt.Errorf("shaders gen: %w", serr)
+			return nil, fmt.Errorf("shaders gen: %w", serr)
 		}
 	}
 
-	if opts.Out == "" && cfg.HasFile() && cfg.Out != "" {
-		// Inside etch.json ("out": "dist"), write into dist/<os>-<arch>/...
-		opts.Out = filepath.Join(cfg.Path(cfg.Out), goos+"-"+goarch)
+	if opts.Release || (opts.Bundle && cfg.Updates != nil) {
+		return executeRelease(opts, cfg, name, targets, langs)
 	}
 
-	ldflags := opts.LDFlags
-	if opts.Strip {
-		if ldflags != "" {
-			ldflags = "-s -w " + ldflags
-		} else {
-			ldflags = "-s -w"
+	var built []string
+	for _, t := range targets {
+		targetOpts := opts
+		targetOpts.TargetOS = t.goos
+		targetOpts.TargetArch = t.goarch
+		if targetOpts.Out == "" && cfg.HasFile() && cfg.Out != "" {
+			// Inside etch.json ("out": "dist"), write into dist/<os>-<arch>/...
+			targetOpts.Out = filepath.Join(cfg.Path(cfg.Out), t.goos+"-"+t.goarch)
+		} else if len(targets) > 1 && targetOpts.Out != "" {
+			baseOut := targetOpts.Out
+			if !filepath.IsAbs(baseOut) {
+				baseOut = filepath.Join(targetOpts.WorkDir, baseOut)
+			}
+			targetOpts.Out = filepath.Join(baseOut, t.goos+"-"+t.goarch)
 		}
-	}
 
-	if opts.Bundle {
-		switch goos {
-		case "darwin":
-			return buildDarwinAppBundle(opts, cfg, name, ldflags, langs)
-		case "windows":
-			return buildWindowsBundle(opts, cfg, name, ldflags)
-		case "linux":
-			return buildLinuxAppDir(opts, cfg, name, ldflags)
-		default:
-			return "", fmt.Errorf("etch build --bundle: unsupported target OS %q (supported: darwin, windows, linux)", goos)
+		ldflags, err := composeLDFlags(targetOpts, cfg, t.String())
+		if err != nil {
+			return nil, err
 		}
-	}
 
-	outPath := opts.Out
-	if outPath == "" {
-		outPath = filepath.Join(opts.WorkDir, name)
-		if goos == "windows" && !strings.HasSuffix(strings.ToLower(outPath), ".exe") {
-			outPath += ".exe"
+		var outPath string
+		if targetOpts.Bundle {
+			switch t.goos {
+			case "darwin":
+				outPath, err = buildDarwinAppBundle(targetOpts, cfg, name, ldflags, langs)
+			case "windows":
+				outPath, err = buildWindowsBundle(targetOpts, cfg, name, ldflags)
+			case "linux":
+				outPath, err = buildLinuxAppDir(targetOpts, cfg, name, ldflags)
+			default:
+				return nil, fmt.Errorf("etch build --bundle: unsupported target OS %q (supported: darwin, windows, linux)", t.goos)
+			}
+			if err != nil {
+				return nil, err
+			}
+			built = append(built, outPath)
+			continue
 		}
-	} else {
-		if !filepath.IsAbs(outPath) {
-			outPath = filepath.Join(opts.WorkDir, outPath)
-		}
-		if st, err := os.Stat(outPath); err == nil && st.IsDir() {
-			outPath = filepath.Join(outPath, name)
-			if goos == "windows" && !strings.HasSuffix(strings.ToLower(outPath), ".exe") {
+
+		outPath = targetOpts.Out
+		if outPath == "" {
+			outPath = filepath.Join(targetOpts.WorkDir, name)
+			if t.goos == "windows" && !strings.HasSuffix(strings.ToLower(outPath), ".exe") {
 				outPath += ".exe"
 			}
+		} else {
+			if !filepath.IsAbs(outPath) {
+				outPath = filepath.Join(targetOpts.WorkDir, outPath)
+			}
+			if st, serr := os.Stat(outPath); serr == nil && st.IsDir() {
+				outPath = filepath.Join(outPath, name)
+				if t.goos == "windows" && !strings.HasSuffix(strings.ToLower(outPath), ".exe") {
+					outPath += ".exe"
+				}
+			} else if len(targets) > 1 {
+				outPath = filepath.Join(outPath, name)
+				if t.goos == "windows" && !strings.HasSuffix(strings.ToLower(outPath), ".exe") {
+					outPath += ".exe"
+				}
+			}
 		}
-	}
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-		return "", err
-	}
-	if goos == "darwin" && goarch == "universal" {
-		if err := buildDarwinUniversalBinary(opts, outPath, ldflags); err != nil {
-			return "", err
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			return nil, err
 		}
-		return outPath, nil
+		if t.goos == "darwin" && t.goarch == "universal" {
+			if err := buildDarwinUniversalBinary(targetOpts, outPath, ldflags); err != nil {
+				return nil, err
+			}
+		} else if err := runGoBuild(targetOpts.WorkDir, targetOpts.Pkg, outPath, targetOpts.Tags, ldflags, t.goos, t.goarch); err != nil {
+			return nil, err
+		}
+		built = append(built, outPath)
 	}
-	if err := runGoBuild(opts.WorkDir, opts.Pkg, outPath, opts.Tags, ldflags, goos, goarch); err != nil {
-		return "", err
+	primary := ""
+	if len(built) > 0 {
+		primary = built[0]
 	}
-	return outPath, nil
+	return &Result{Primary: primary, Artifacts: built}, nil
 }
 
 func buildDarwinUniversalBinary(opts Options, outPath, ldflags string) error {

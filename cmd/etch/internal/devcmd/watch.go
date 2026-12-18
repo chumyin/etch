@@ -26,10 +26,10 @@ type fileSig struct {
 }
 
 type watchEvent struct {
-	Kind          changeKind
-	GoFiles       []string
-	TokenFiles    []string
-	NativeFiles   []string
+	Kind        changeKind
+	GoFiles     []string
+	TokenFiles  []string
+	NativeFiles []string
 	LocaleFiles []string
 	ShaderFiles []string
 }

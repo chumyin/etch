@@ -91,15 +91,19 @@ func registerCompletions(root *cobra.Command) {
 	}
 
 	if cmd := findSub(root, "build"); cmd != nil {
-		_ = cmd.RegisterFlagCompletionFunc("platform", fixedCompletions(
-			"darwin/arm64\tmacOS Apple Silicon",
-			"darwin/amd64\tmacOS Intel",
-			"darwin/universal\tmacOS Universal (arm64 + amd64)",
-			"linux/amd64\tLinux x86_64",
-			"linux/arm64\tLinux ARM64",
-			"windows/amd64\tWindows x64",
-			"windows/arm64\tWindows ARM64",
-		))
+		_ = cmd.RegisterFlagCompletionFunc("platform", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+			return completeCSV(toComplete, []string{
+				"darwin/arm64\tmacOS Apple Silicon",
+				"darwin/amd64\tmacOS Intel",
+				"darwin/universal\tmacOS Universal (arm64 + amd64)",
+				"linux/amd64\tLinux x86_64",
+				"linux/arm64\tLinux ARM64",
+				"windows/amd64\tWindows x64",
+				"windows/arm64\tWindows ARM64",
+			})
+		})
+		_ = cmd.RegisterFlagCompletionFunc("sign", completeSigningIdentities)
+		_ = cmd.RegisterFlagCompletionFunc("update-key", extCompletions("key"))
 		_ = cmd.RegisterFlagCompletionFunc("icon", extCompletions("icon", "png", "svg", "icns", "ico"))
 		_ = cmd.RegisterFlagCompletionFunc("config", extCompletions("json"))
 	}

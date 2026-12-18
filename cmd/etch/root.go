@@ -54,6 +54,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newCtlCmd(),
 		newTraceCmd(),
 		newBuildCmd(),
+		newKeygenCmd(),
 		newShadersCmd(),
 		newIconCmd(),
 		newSignCmd(),
@@ -71,7 +72,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 
 func executeCLI(args []string, stdout, stderr io.Writer) int {
 	root := newRootCmd(stdout, stderr)
-	root.SetArgs(args)
+	root.SetArgs(normalizeSingleDashLongFlags(root, args))
 
 	target, err := root.ExecuteC()
 	if err == nil {
@@ -101,6 +102,62 @@ func hasNoColorArg(args []string) bool {
 		}
 	}
 	return false
+}
+
+// normalizeSingleDashLongFlags allows standard Go-style single-dash long flags
+// (e.g. -platform, -version, -skip-notarize) alongside POSIX double-dash flags
+// whenever the flag name exactly matches a registered long flag on the resolved
+// command or its persistent ancestors.
+func normalizeSingleDashLongFlags(root *cobra.Command, args []string) []string {
+	if len(args) == 0 {
+		return args
+	}
+	// Resolve the active subcommand chain to inspect its registered flags.
+	cur := root
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if sub := findSub(cur, a); sub != nil {
+			cur = sub
+			continue
+		}
+		break
+	}
+	hasLongFlag := func(name string) bool {
+		if name == "help" || (cur == root && name == "version") {
+			return true
+		}
+		if cur.Flags().Lookup(name) != nil || cur.PersistentFlags().Lookup(name) != nil {
+			return true
+		}
+		for p := cur.Parent(); p != nil; p = p.Parent() {
+			if p.PersistentFlags().Lookup(name) != nil {
+				return true
+			}
+		}
+		return false
+	}
+
+	out := make([]string, len(args))
+	copy(out, args)
+	for i, a := range out {
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") || strings.HasPrefix(a, "--") || len(a) <= 2 {
+			continue
+		}
+		rest := a[1:]
+		name, _, _ := strings.Cut(rest, "=")
+		if len(name) > 1 && hasLongFlag(name) {
+			out[i] = "--" + rest
+		}
+	}
+	return out
 }
 
 func forwardChangedFlags(cmd *cobra.Command, names ...string) []string {

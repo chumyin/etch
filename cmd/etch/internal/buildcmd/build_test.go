@@ -433,9 +433,9 @@ func TestBuildBundleLinuxWithEtchJSONOut(t *testing.T) {
 	// First build when dist/linux-amd64 does not exist yet must create
 	// dist/linux-amd64/<Name>.AppDir (not dist/linux-amd64.AppDir).
 	appDir, err := Execute(Options{
-		WorkDir:     dir,
-		Bundle:      true,
-		Platform:    "linux/amd64",
+		WorkDir:   dir,
+		Bundle:    true,
+		Platform:  "linux/amd64",
 		NoI18n:    true,
 		NoShaders: true,
 	})

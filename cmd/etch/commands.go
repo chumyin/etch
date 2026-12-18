@@ -13,6 +13,7 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
 	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/keygencmd"
 	"github.com/ekesti/etch/cmd/etch/internal/pkgcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/signcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
@@ -121,6 +122,7 @@ func newBuildCmd() *cobra.Command {
 		Example: strings.TrimSpace(`
   $ etch build --bundle
   $ etch build --bundle --platform darwin/universal
+  $ etch build --release --platform darwin/arm64,darwin/amd64 --version 1.2.0
   $ etch build --bundle -o dist/Demo.app ./cmd/demo
 `),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -140,12 +142,14 @@ func newBuildCmd() *cobra.Command {
 					}
 				}
 			}
-			target, err := buildcmd.Execute(runOpts)
+			res, err := buildcmd.ExecuteAll(runOpts)
 			if err != nil {
 				return &exitError{code: 1, msg: err.Error()}
 			}
 			st := stylerFor(cmd.OutOrStdout(), cmd)
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", st.BoldGreen("built"), target)
+			for _, target := range res.Artifacts {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", st.BoldGreen("built"), target)
+			}
 			return nil
 		},
 	}
@@ -154,18 +158,53 @@ func newBuildCmd() *cobra.Command {
 	f.StringVar(&opts.Tags, "tags", "", "build tags forwarded to go build")
 	f.StringVar(&opts.LDFlags, "ldflags", "", "additional ldflags")
 	f.BoolVar(&opts.Strip, "strip", true, "strip DWARF/symbol tables (-s -w)")
-	f.BoolVar(&opts.Bundle, "bundle", false, "package output for target OS (.app / .exe / .AppDir)")
+	f.BoolVar(&opts.Bundle, "bundle", false, "package output for target OS (.app / .exe / .AppDir; full release if updates configured)")
+	f.BoolVar(&opts.Release, "release", false, "build full release deliverables (installers, signed update archives, deltas, manifests, SHA256SUMS)")
 	f.StringVar(&opts.AppName, "name", "", "application display/bundle name")
 	f.StringVar(&opts.BundleID, "id", "", "bundle identifier")
-	f.StringVar(&opts.Version, "version", "", "bundle version string")
+	f.StringVar(&opts.Version, "version", "", "bundle version string (leading v optional)")
 	f.StringVar(&opts.Icon, "icon", "", "application icon (.png, .icns, .ico, .svg, or .icon)")
 	f.BoolVar(&opts.Console, "console", false, "keep Windows console subsystem instead of -H=windowsgui")
 	f.StringVar(&schemesRaw, "url-scheme", "", "comma-separated custom URL schemes")
-	f.StringVar(&opts.Platform, "platform", "", "target platform GOOS/GOARCH (e.g. darwin/universal)")
+	f.StringVar(&opts.Platform, "platform", "", "comma-separated target platforms GOOS/GOARCH (e.g. darwin/arm64,darwin/amd64)")
 	f.StringVar(&opts.ConfigPath, "config", "", "path to etch.json")
 	f.BoolVar(&opts.NoI18n, "no-i18n", false, "skip automatic i18n catalog compilation")
 	f.BoolVar(&opts.NoShaders, "no-shaders", false, "skip automatic *.etch.wgsl AOT shader compilation")
-	f.BoolVar(&opts.SkipSign, "skip-sign", false, "skip automatic ad-hoc codesign on macOS")
+	f.BoolVar(&opts.SkipSign, "skip-sign", false, "skip automatic codesign on macOS")
+	f.StringVar(&opts.Sign, "sign", "", `macOS signing identity (default macos.signingIdentity, $ETCH_APPLE_SIGN_IDENTITY, or "-" ad-hoc)`)
+	f.BoolVar(&opts.Notarize, "notarize", false, "notarize macOS .app and .dmg with Apple notary service")
+	f.BoolVar(&opts.SkipNotarize, "skip-notarize", false, "skip notarization even when macos.notarize is set")
+	f.BoolVar(&opts.SkipDMG, "skip-dmg", false, "skip macOS .dmg creation in release mode")
+	f.BoolVar(&opts.SkipInstaller, "skip-installer", false, "skip Windows NSIS installer creation in release mode")
+	f.StringVar(&opts.UpdateKey, "update-key", "", "Ed25519 update private key or key file path (overrides $ETCH_UPDATER_PRIVATE_KEY)")
+	return cmd
+}
+
+func newKeygenCmd() *cobra.Command {
+	var opts keygencmd.Options
+	cmd := &cobra.Command{
+		Use:     "keygen [flags]",
+		GroupID: "build",
+		Short:   "Generate an Ed25519 key pair for signed application updates",
+		Long:    "Generates etch-update.key (0600) and etch-update.pub (0644) for signing update manifests, archives, and VCDIFF deltas, and prints the etch.json updates snippet.",
+		Args:    cobra.NoArgs,
+		Example: strings.TrimSpace(`
+  $ etch keygen
+  $ etch keygen -o ./keys
+  $ etch keygen -o ./keys --force
+`),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := keygencmd.Generate(opts)
+			if err != nil {
+				return &exitError{code: 1, msg: err.Error()}
+			}
+			keygencmd.WriteSummary(cmd.OutOrStdout(), res)
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVarP(&opts.OutDir, "out", "o", keygencmd.DefaultDir(), "directory to write etch-update.key and etch-update.pub")
+	f.BoolVar(&opts.Force, "force", false, "overwrite existing keys")
 	return cmd
 }
 

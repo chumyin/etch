@@ -25,7 +25,7 @@ func TestRootHelpGroupsAndColorControl(t *testing.T) {
 	if !strings.Contains(colored, "\x1b[") {
 		t.Fatalf("expected ANSI escape codes with CLICOLOR_FORCE=1")
 	}
-	for _, want := range []string{"DEVELOPMENT", "BUILD & RELEASE", "TOOLING", "dev", "ctl", "build", "shaders", "icon", "sign", "notarize", "package", "i18n", "completion"} {
+	for _, want := range []string{"DEVELOPMENT", "BUILD & RELEASE", "TOOLING", "dev", "ctl", "build", "keygen", "shaders", "icon", "sign", "notarize", "package", "i18n", "completion"} {
 		if !strings.Contains(colored, want) {
 			t.Fatalf("root --help missing %q:\n%s", want, colored)
 		}
@@ -367,5 +367,36 @@ func TestGoToolInvocationFormatting(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "Run 'go tool etch --help'") {
 		t.Fatalf("typo error hint missing go tool etch prefix:\n%s", errBuf.String())
+	}
+}
+
+func TestKeygenAndSingleDashLongFlags(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	keyDir := filepath.Join(t.TempDir(), "keys")
+
+	var out, errBuf bytes.Buffer
+	if code := executeCLI([]string{"keygen", "-o", keyDir}, &out, &errBuf); code != 0 {
+		t.Fatalf("etch keygen exited %d: stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"publicKey":`) || !strings.Contains(out.String(), "etch.json") {
+		t.Fatalf("unexpected keygen output:\n%s", out.String())
+	}
+	// Single-dash long flag `-force` must work identically to `--force`.
+	out.Reset()
+	errBuf.Reset()
+	if code := executeCLI([]string{"keygen", "-o", keyDir, "-force"}, &out, &errBuf); code != 0 {
+		t.Fatalf("etch keygen -force exited %d: stderr=%s", code, errBuf.String())
+	}
+
+	// Single-dash long flag `-help` / build flags normalize cleanly.
+	out.Reset()
+	errBuf.Reset()
+	if code := executeCLI([]string{"build", "-help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("etch build -help exited %d: stderr=%s", code, errBuf.String())
+	}
+	for _, want := range []string{"--release", "--sign", "--notarize", "--skip-notarize", "--skip-installer", "--update-key"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("build --help missing %q:\n%s", want, out.String())
+		}
 	}
 }

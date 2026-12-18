@@ -120,15 +120,15 @@ type devSupervisor struct {
 	keyCh      chan string
 	ctlFn      func(string) (ctl.Response, error)
 
-	darkOverride      bool
-	rtlOverride       bool
-	motionMode        int // 0=1.0x, 1=0.25x, 2=paused
-	localeIx          int
+	darkOverride    bool
+	rtlOverride     bool
+	motionMode      int // 0=1.0x, 1=0.25x, 2=paused
+	localeIx        int
 	lastLocaleGenAt time.Time
 	lastShaderGenAt time.Time
-	reloads           int
-	readyDur          time.Duration
-	buildErr          bool
+	reloads         int
+	readyDur        time.Duration
+	buildErr        bool
 
 	mu    sync.Mutex
 	child *childProc
