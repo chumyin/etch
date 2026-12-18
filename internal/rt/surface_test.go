@@ -12,9 +12,10 @@ import (
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/motion"
 	"github.com/ekesti/etch/internal/os/input"
+	"github.com/ekesti/etch/internal/rt/hit"
+	"github.com/ekesti/etch/internal/rt/pacing"
+	"github.com/ekesti/etch/motion"
 )
 
 type mockRenderer struct {
@@ -65,10 +66,13 @@ func (m *mockRenderer) Destroy()                         {}
 
 type mockDriverSurface struct {
 	driver.Surface
-	requests     []input.FrameUrgency
-	frameNows    int
-	accessTrees  int
-	accessDeltas int
+	mu             sync.Mutex
+	requests       []input.FrameUrgency
+	frameNows      int
+	accessTrees    int
+	accessDeltas   int
+	residencyCalls int
+	lastResidency  driver.ResidencyTier
 }
 
 func (m *mockDriverSurface) RequestFrame(u input.FrameUrgency) { m.requests = append(m.requests, u) }
@@ -78,6 +82,12 @@ func (m *mockDriverSurface) UpdateAccessibility(t *driver.AccessTree) {
 }
 func (m *mockDriverSurface) ApplyAccessibilityDelta(d *driver.AccessDelta) {
 	m.accessDeltas++
+}
+func (m *mockDriverSurface) SetResidency(tier driver.ResidencyTier) {
+	m.mu.Lock()
+	m.residencyCalls++
+	m.lastResidency = tier
+	m.mu.Unlock()
 }
 
 func TestChaos120HzAndConcurrentChannels(t *testing.T) {
@@ -170,6 +180,7 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 		SyncOverlays:   func(l []scene.DriverOverlayLayer) bool { overlayCalls++; return true },
 	}
 	surf.AttachConn(conn)
+	defer surf.Destroy()
 
 	vpCh := surf.CreateChannel(ChanScroll, 0)
 	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
@@ -238,6 +249,7 @@ func TestSurfaceAccessThrottleDuringMotionAndTrailingFlush(t *testing.T) {
 	ms := &mockDriverSurface{}
 	surf := NewSurface(mr, 800, 600, 1)
 	surf.AttachConn(&content.Conn{Surface: ms})
+	defer surf.Destroy()
 	scCh := surf.CreateChannel(ChanScroll, 0)
 
 	pushTree := func(gen uint64, label string) {
@@ -311,6 +323,7 @@ func TestSurfaceFirstFrameHoldAndResizePresent(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 	var readyCount int
 	surf.AttachConn(&content.Conn{Surface: &mockDriverSurface{}, Ready: func() { readyCount++ }})
+	defer surf.Destroy()
 
 	pub := func(gen uint64, w, h float32) {
 		testCommitSurface(surf, 1, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true, nil)
@@ -370,6 +383,7 @@ func TestSurfaceLiveContinuationMotionHintAndFrameWaiter(t *testing.T) {
 		},
 	}
 	surf.AttachConn(conn)
+	defer surf.Destroy()
 
 	ch := surf.CreateChannel(ChanTween, 0)
 	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
@@ -576,6 +590,7 @@ func TestPreciseScrollRequestsFramePaced(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
+	defer surf.Destroy()
 
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 2000, ViewportSize: 600})
@@ -644,6 +659,7 @@ func TestConfigureScrollNoOpDoesNotRender(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
+	defer surf.Destroy()
 
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 600})
@@ -699,6 +715,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
+	defer surf.Destroy()
 	surf.SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAll)
 
 	chMove := surf.CreateChannel(ChanTween, 0)
@@ -920,6 +937,7 @@ func TestSurfaceNoticesDrainWithoutUnboundedLeak(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms})
+	defer surf.Destroy()
 
 	commitOnce := func(gen uint64) {
 		testCommitSurface(surf, 1, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
@@ -982,6 +1000,7 @@ func TestSurfaceErrFrameSkippedAndRenderErrorAccounting(t *testing.T) {
 		SyncCompositor: func([]scene.CompositorLayer) bool { compositorCalls++; return true },
 		SyncOverlays:   func([]scene.DriverOverlayLayer) bool { overlayCalls++; return true },
 	})
+	defer surf.Destroy()
 
 	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 		enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
@@ -1029,6 +1048,7 @@ func TestSurfaceFirstScrollEventOutOfIdleRequestsFramePaced(t *testing.T) {
 	surf := NewSurface(mr, 800, 600, 1)
 	ms := &mockDriverSurface{}
 	surf.AttachConn(&content.Conn{Surface: ms, Post: func(fn func()) { fn() }})
+	defer surf.Destroy()
 	testCommitSurface(surf, 1, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, nil)
 
 	// Render initial frame at t=16ms, then sit idle well past the cold-idle gap.
@@ -1053,5 +1073,79 @@ func TestSurfaceFirstScrollEventOutOfIdleRequestsFramePaced(t *testing.T) {
 	mr.mu.Unlock()
 	if len(hints) == 0 || !hints[0] {
 		t.Fatalf("expected SetMotionActive(true) before Request on first scroll event, got %v", hints)
+	}
+}
+
+type blockingResidencyRenderer struct {
+	mockRenderer
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingResidencyRenderer) SetResidency(t gpu.ResidencyTier) {
+	b.once.Do(func() {
+		close(b.entered)
+		<-b.release
+	})
+	b.mockRenderer.SetResidency(t)
+}
+
+func TestSurfaceResidencyTimerDoesNotCallRenderHostOffThread(t *testing.T) {
+	mr := &residencyRecorder{ch: make(chan gpu.ResidencyTier, 8)}
+	ms := &mockDriverSurface{}
+	surf := NewSurface(mr, 400, 300, 1)
+	surf.AttachConn(&content.Conn{Surface: ms})
+	defer surf.Destroy()
+
+	surf.SetResidencyConfig(pacing.ResidencyConfig{HiddenDelay: 20 * time.Millisecond})
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceHidden}, 0)
+	waitForResidencyTier(t, mr.ch, gpu.ResidencyHidden, 500*time.Millisecond)
+
+	ms.mu.Lock()
+	hostCalls := ms.residencyCalls
+	ms.mu.Unlock()
+	if hostCalls != 0 {
+		t.Fatalf("expected timer with conn.Post==nil not to call RenderHost.SetResidency off-thread, got %d calls", hostCalls)
+	}
+}
+
+func TestSurfaceDestroyWaitsForInFlightApplyResidencyTier(t *testing.T) {
+	mr := &blockingResidencyRenderer{
+		mockRenderer: mockRenderer{bufferAge: 1},
+		entered:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	ms := &mockDriverSurface{}
+	surf := NewSurface(mr, 400, 300, 1)
+	surf.AttachConn(&content.Conn{Surface: ms})
+
+	applyDone := make(chan struct{})
+	go func() {
+		surf.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceLowMemory}, 0)
+		close(applyDone)
+	}()
+	<-mr.entered
+
+	destroyDone := make(chan struct{})
+	go func() {
+		surf.Destroy()
+		close(destroyDone)
+	}()
+	select {
+	case <-destroyDone:
+		t.Fatal("Surface.Destroy returned while applyResidencyTier was still in flight")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(mr.release)
+	<-applyDone
+	<-destroyDone
+
+	ms.mu.Lock()
+	calls, last := ms.residencyCalls, ms.lastResidency
+	ms.mu.Unlock()
+	if calls != 1 || last != driver.ResidencyLowMemory {
+		t.Fatalf("expected host SetResidency(LowMemory) to complete before Destroy returned, got calls=%d last=%v", calls, last)
 	}
 }

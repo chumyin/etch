@@ -1341,7 +1341,7 @@ func (op residencyTimerOp) run(s *Surface) {
 	}
 	if op.schedHost != nil {
 		gen := op.gen
-		op.schedHost.ScheduleIdleTimer(op.delay, func() { s.evalResidencyWall(gen, true) })
+		op.schedHost.ScheduleIdleTimer(op.delay, func() { s.evalResidencyWall(gen, true, true) })
 	}
 }
 
@@ -1402,7 +1402,7 @@ func (s *Surface) armResidencyTimerLocked(now, nextCheck time.Duration, forceRes
 	s.residencyTimer = time.AfterFunc(nextCheck, func() { s.onResidencyTimer(gen) })
 	return residencyTimerOp{cancelHost: prevHost}
 }
-func (s *Surface) applyResidencyTier(r gpu.Renderer, tier gpu.ResidencyTier) {
+func (s *Surface) applyResidencyTier(r gpu.Renderer, tier gpu.ResidencyTier, allowHost bool) {
 	s.rendererMu.Lock()
 	s.residencyMu.Lock()
 	apply := !s.residencyDestroyed && s.residencyRenderer == r && s.residency.Tier() == tier && s.appliedResidency != tier
@@ -1412,15 +1412,15 @@ func (s *Surface) applyResidencyTier(r gpu.Renderer, tier gpu.ResidencyTier) {
 	s.residencyMu.Unlock()
 	if apply {
 		r.SetResidency(tier)
-	}
-	s.rendererMu.Unlock()
-	if apply {
-		if conn := s.connPtr.Load(); conn != nil && conn.Surface != nil {
-			if rh, ok := conn.Surface.(driver.RenderHost); ok {
-				rh.SetResidency(driver.ResidencyTier(tier))
+		if allowHost {
+			if conn := s.connPtr.Load(); conn != nil && conn.Surface != nil {
+				if rh, ok := conn.Surface.(driver.RenderHost); ok {
+					rh.SetResidency(driver.ResidencyTier(tier))
+				}
 			}
 		}
 	}
+	s.rendererMu.Unlock()
 }
 func (s *Surface) updateResidency(now time.Duration, forceReset bool, eval func(*pacing.Residency) (gpu.ResidencyTier, time.Duration, bool)) {
 	s.residencyMu.Lock()
@@ -1434,7 +1434,7 @@ func (s *Surface) updateResidency(now time.Duration, forceReset bool, eval func(
 	s.residencyMu.Unlock()
 	timerOp.run(s)
 	if needApply {
-		s.applyResidencyTier(r, tier)
+		s.applyResidencyTier(r, tier, true)
 	}
 }
 func (s *Surface) markResidencyActive(now time.Duration) {
@@ -1455,13 +1455,14 @@ func (s *Surface) applyResidency(now time.Duration) {
 func (s *Surface) onResidencyTimer(gen uint64) {
 	if conn := s.connPtr.Load(); conn != nil && conn.Post != nil {
 		if s.residencyPosted.CompareAndSwap(false, true) {
-			conn.Post(func() { s.residencyPosted.Store(false); s.evalResidencyWall(0, false) })
+			conn.Post(func() { s.residencyPosted.Store(false); s.evalResidencyWall(0, false, true) })
 		}
 		return
 	}
-	s.evalResidencyWall(gen, true)
+	// time.AfterFunc runs off the main thread; skip driver.RenderHost.SetResidency when conn.Post is nil.
+	s.evalResidencyWall(gen, true, false)
 }
-func (s *Surface) evalResidencyWall(gen uint64, checkGen bool) {
+func (s *Surface) evalResidencyWall(gen uint64, checkGen, allowHost bool) {
 	s.residencyMu.Lock()
 	if s.residencyDestroyed || !s.residencyArmed || (checkGen && gen != s.residencyGen) {
 		s.residencyMu.Unlock()
@@ -1475,7 +1476,7 @@ func (s *Surface) evalResidencyWall(gen uint64, checkGen bool) {
 	s.residencyMu.Unlock()
 	timerOp.run(s)
 	if needApply {
-		s.applyResidencyTier(r, tier)
+		s.applyResidencyTier(r, tier, allowHost)
 	}
 }
 func (s *Surface) pushEvent(ev Event) {
