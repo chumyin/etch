@@ -42,6 +42,9 @@ func WriteFileList(dir string, entries []string) error {
 		return err
 	}
 	_, err = f.WriteString(b.String())
+	if err == nil && runtime.GOOS != "windows" {
+		err = f.Chmod(0o644)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

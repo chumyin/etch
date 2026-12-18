@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -23,6 +24,15 @@ func TestFileList(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("writing the list left %v", entries)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(dir, FileList))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o644 {
+			t.Errorf("%s mode = %04o, want 0644", FileList, got)
+		}
 	}
 	got := ParseFileList([]byte("a\r\nb\n\n../up\n..\n.\nsub/x\nsub\\x\n" + FileList + "\nc"))
 	if want := []string{"a", "b", "c"}; !slices.Equal(got, want) {

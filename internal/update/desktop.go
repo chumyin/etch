@@ -45,7 +45,7 @@ func RefreshDesktopEntry(dir, name string) error {
 		return err
 	}
 	if entry := desktopEntry(string(packaged), dir, name); entry != string(registered) {
-		if err := os.WriteFile(entryPath, []byte(entry), 0o644); err != nil {
+		if err := writeFileAtomic(entryPath, []byte(entry), 0o644); err != nil {
 			return err
 		}
 		runTool("update-desktop-database", filepath.Join(data, "applications"))
@@ -59,7 +59,7 @@ func RefreshDesktopEntry(dir, name string) error {
 		if err := os.MkdirAll(filepath.Dir(mimePath), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(mimePath, mime, 0o644); err != nil {
+		if err := writeFileAtomic(mimePath, mime, 0o644); err != nil {
 			return err
 		}
 	case errors.Is(err, fs.ErrNotExist) && oldErr == nil:
@@ -79,17 +79,55 @@ func RefreshDesktopEntry(dir, name string) error {
 // desktopEntry returns packaged, the desktop entry of the app in dir whose
 // executable is name, with Exec and Icon rewritten to absolute paths.
 func desktopEntry(packaged, dir, name string) string {
-	icon := dir + "/" + name + ".png"
-	_, err := os.Stat(icon)
+	icon := findDesktopIcon(dir, name)
 	var b strings.Builder
 	for line := range strings.Lines(packaged) {
 		line = strings.TrimSuffix(line, "\n")
-		if rest, ok := strings.CutPrefix(line, "Exec="+name); ok && (rest == "" || rest[0] == ' ') {
-			line = `Exec="` + dir + "/" + name + `"` + rest
-		} else if line == "Icon="+name && err == nil {
+		if rest, ok := cutDesktopExec(line, name); ok {
+			line = `Exec="` + escapeDesktopQuoted(dir+"/"+name) + `"` + rest
+		} else if line == "Icon="+name && icon != "" {
 			line = "Icon=" + icon
 		}
 		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+func findDesktopIcon(dir, name string) string {
+	for _, ext := range []string{".svg", ".png"} {
+		icon := dir + "/" + name + ext
+		if _, err := os.Stat(icon); err == nil {
+			return icon
+		}
+	}
+	return ""
+}
+
+func cutDesktopExec(line, name string) (string, bool) {
+	if rest, ok := strings.CutPrefix(line, "Exec="+name); ok && (rest == "" || rest[0] == ' ') {
+		return rest, true
+	}
+	if quoted := escapeDesktopQuoted(name); quoted != name {
+		if rest, ok := strings.CutPrefix(line, `Exec="`+quoted+`"`); ok && (rest == "" || rest[0] == ' ') {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+// escapeDesktopQuoted escapes characters that are special inside a
+// double-quoted argument of a Desktop Entry Exec key.
+func escapeDesktopQuoted(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '"', '\\', '$', '`':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
 	}
 	return b.String()
 }
@@ -98,13 +136,53 @@ func desktopEntry(packaged, dir, name string) string {
 // the quoted absolute path of its Exec key.
 func registeredExec(entry string) string {
 	for line := range strings.SplitSeq(entry, "\n") {
-		if rest, ok := strings.CutPrefix(line, `Exec="`); ok {
-			if exe, _, ok := strings.Cut(rest, `"`); ok && filepath.IsAbs(exe) {
-				return exe
+		rest, ok := strings.CutPrefix(line, `Exec="`)
+		if !ok {
+			continue
+		}
+		var b strings.Builder
+		closed := false
+		for i := 0; i < len(rest); i++ {
+			c := rest[i]
+			if c == '\\' && i+1 < len(rest) {
+				i++
+				b.WriteByte(rest[i])
+				continue
 			}
+			if c == '"' {
+				closed = true
+				break
+			}
+			b.WriteByte(c)
+		}
+		if exe := b.String(); closed && filepath.IsAbs(exe) {
+			return exe
 		}
 	}
 	return ""
+}
+
+func writeFileAtomic(path string, data []byte, perm fs.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 func sameFile(a, b string) bool {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 )
@@ -24,6 +25,24 @@ func TestDesktopEntry(t *testing.T) {
 	}
 	if got := desktopEntry("[Desktop Entry]\nExec=my-app-helper\n", dir, "my-app"); got != "[Desktop Entry]\nExec=my-app-helper\n" {
 		t.Errorf("another executable: %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "my-app.svg"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want = "[Desktop Entry]\nName=My App\nExec=\"" + dir + "/my-app\"\nIcon=" + dir + "/my-app.svg\n"
+	if got := desktopEntry("[Desktop Entry]\nName=My App\nExec=my-app\nIcon=my-app\n", dir, "my-app"); got != want {
+		t.Errorf("with svg icon:\n%s\nwant:\n%s", got, want)
+	}
+	if runtime.GOOS != "windows" {
+		specialDir := `/opt/my "quoted" $app\` + "`" + `dir`
+		entry := desktopEntry("[Desktop Entry]\nExec=my-app %U\n", specialDir, "my-app")
+		wantExec := `Exec="/opt/my \"quoted\" \$app\\` + "\\`" + `dir/my-app" %U`
+		if entry != "[Desktop Entry]\n"+wantExec+"\n" {
+			t.Errorf("escaped Exec:\n%s\nwant:\n%s", entry, wantExec)
+		}
+		if got := registeredExec(entry); got != specialDir+"/my-app" {
+			t.Errorf("registeredExec round-trip = %q, want %q", got, specialDir+"/my-app")
+		}
 	}
 }
 
@@ -102,6 +121,17 @@ func TestRefreshDesktopEntry(t *testing.T) {
 	}
 	if got := read(mimePath); got != "<note/><todo/>" {
 		t.Errorf("MIME package %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		for _, p := range []string{entryPath, mimePath} {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o644 {
+				t.Errorf("%s mode = %04o, want 0644", p, got)
+			}
+		}
 	}
 
 	// Update drops MIME types.

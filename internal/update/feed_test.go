@@ -32,6 +32,8 @@ func TestResolveFeed(t *testing.T) {
 
 	pages = [][]string{{
 		rel("cli-v2.0.0", false, false),
+		rel("desktop-v-tools", false, false),
+		rel("desktop-v", false, false),
 		rel("desktop-v1.3.0", true, false),
 		rel("desktop-v1.2.0-beta.1", false, true),
 		rel("desktop-v1.1.0", false, false),

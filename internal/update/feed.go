@@ -107,7 +107,7 @@ func latestTagged(ctx context.Context, get Getter, repo, prefix string) (string,
 			return "", err
 		}
 		for _, r := range releases {
-			if !r.Draft && !r.Prerelease && strings.HasPrefix(r.TagName, prefix) {
+			if _, ok := tagVersion(r.TagName, prefix); !r.Draft && !r.Prerelease && ok {
 				return r.TagName, nil
 			}
 		}
@@ -167,8 +167,8 @@ func highestTagged(ctx context.Context, get Getter, repo, prefix string) (string
 		}
 		stable := false
 		for _, r := range releases {
-			v, ok := strings.CutPrefix(r.TagName, prefix)
-			if r.Draft || !ok || v == "" || v[0] < '0' || v[0] > '9' {
+			v, ok := tagVersion(r.TagName, prefix)
+			if r.Draft || !ok {
 				continue
 			}
 			stable = stable || !r.Prerelease
@@ -184,6 +184,14 @@ func highestTagged(ctx context.Context, get Getter, repo, prefix string) (string
 		return "", fmt.Errorf("%w in %s tagged %s", ErrNotPublished, repo, prefix)
 	}
 	return best, nil
+}
+
+func tagVersion(tag, prefix string) (string, bool) {
+	v, ok := strings.CutPrefix(tag, prefix)
+	if !ok || v == "" || v[0] < '0' || v[0] > '9' {
+		return "", false
+	}
+	return v, true
 }
 
 type release struct {
