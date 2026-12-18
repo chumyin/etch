@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/sys/input"
@@ -133,5 +134,40 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	}
 	if len(changes) == 0 || len(inputChanges) == 0 {
 		t.Fatalf("expected OnChange & OnInputChange calls, got changes=%v input=%v", changes, inputChanges)
+	}
+}
+
+func TestComboboxPreservesCallerRootPropsAcrossInternalRebuild(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("")
+	query := ui.NewState("")
+	var rootBounds geom.RectF
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.Combobox(c, val, query, []string{"Alpha", "Beta"},
+				func(c *ui.Ctx, h ui.Handle, item string, _ collection.ComboboxItemState) {
+					h.Size(ui.Px(160), ui.Px(24)).Body(func() { ui.Text(c, item, text.Style{Size: 13}) })
+				},
+				collection.ComboboxOpts[string]{Placeholder: "Pick...", Style: text.Style{Size: 13}},
+			).Pos(16, 20).Size(ui.Px(210), ui.Px(34)).OnLayout(func(b, _ geom.RectF) {
+				rootBounds = b
+			})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	if rootBounds.W != 210 || rootBounds.H != 34 {
+		t.Fatalf("initial rootBounds = %+v, want 210x34", rootBounds)
+	}
+
+	// Internal query change triggers Combobox's inner Scope rebuild without rebuilding caller.
+	query.Set("a")
+	tv.StepFrame(16 * time.Millisecond)
+	if rootBounds.W != 210 || rootBounds.H != 34 {
+		t.Fatalf("after internal rebuild rootBounds = %+v, want 210x34", rootBounds)
 	}
 }

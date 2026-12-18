@@ -3,6 +3,7 @@ package collection
 import (
 	"strings"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/focus"
@@ -131,499 +132,531 @@ func Combobox[T any](
 	}
 
 	var root ui.Handle
-	ui.Scope(c, func(c *ui.Ctx) {
-		ctrl := ui.Use(c, func() *comboboxController[T] {
-			var zero T
-			return &comboboxController[T]{
-				comparable:    isComparable[T](),
-				open:          ui.NewState(false),
-				hilite:        ui.NewState(-1),
-				fallbackVal:   ui.NewState(zero),
-				fallbackQuery: ui.NewState(""),
+	if o.Inline {
+		root = ui.Col(c).Disabled(o.Disabled)
+	} else {
+		root = ui.Row(c).Disabled(o.Disabled)
+	}
+	root.Body(func() {
+		ui.Scope(c, func(c *ui.Ctx) {
+			ctrl := ui.Use(c, func() *comboboxController[T] {
+				var zero T
+				return &comboboxController[T]{
+					comparable:    isComparable[T](),
+					open:          ui.NewState(false),
+					hilite:        ui.NewState(-1),
+					fallbackVal:   ui.NewState(zero),
+					fallbackQuery: ui.NewState(""),
+				}
+			})
+			inputRef := ui.UseRef(c)
+			listRef := ui.UseRef(c)
+
+			valState := value
+			if valState == nil {
+				valState = ctrl.fallbackVal
 			}
-		})
-		inputRef := ui.UseRef(c)
-		listRef := ui.UseRef(c)
-
-		valState := value
-		if valState == nil {
-			valState = ctrl.fallbackVal
-		}
-		qState := query
-		if qState == nil {
-			qState = ctrl.fallbackQuery
-		}
-
-		curVal := valState.Get(c)
-		curQuery := qState.Get(c)
-		isOpen := o.Inline || ctrl.open.Get(c)
-		curHilite := ctrl.hilite.Get(c)
-		keys := newItemKeys("Combobox", "ComboboxOpts.ItemKey", ctrl.comparable, o.ItemKey)
-		hasVal := keys.indexOf(items, curVal) >= 0
-
-		matchesQuery := func(q string, item T) bool {
-			if o.Filter != nil {
-				return o.Filter(q, item)
+			qState := query
+			if qState == nil {
+				qState = ctrl.fallbackQuery
 			}
-			return defaultComboboxFilter(q, item, o.ItemLabel)
-		}
 
-		filtered := ctrl.filteredIdxBuf[:0]
-		for i, it := range items {
-			if matchesQuery(curQuery, it) {
-				filtered = append(filtered, i)
+			curVal := valState.Get(c)
+			curQuery := qState.Get(c)
+			isOpen := o.Inline || ctrl.open.Get(c)
+			curHilite := ctrl.hilite.Get(c)
+			keys := newItemKeys("Combobox", "ComboboxOpts.ItemKey", ctrl.comparable, o.ItemKey)
+			hasVal := keys.indexOf(items, curVal) >= 0
+
+			matchesQuery := func(q string, item T) bool {
+				if o.Filter != nil {
+					return o.Filter(q, item)
+				}
+				return defaultComboboxFilter(q, item, o.ItemLabel)
 			}
-		}
-		ctrl.filteredIdxBuf = filtered
 
-		isItemDisabled := func(origIdx int) bool {
-			if origIdx < 0 || origIdx >= len(items) {
-				return true
-			}
-			return o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[origIdx]))
-		}
-
-		firstEnabledFiltered := func() int {
-			for fi, origIdx := range filtered {
-				if !isItemDisabled(origIdx) {
-					return fi
+			filtered := ctrl.filteredIdxBuf[:0]
+			for i, it := range items {
+				if matchesQuery(curQuery, it) {
+					filtered = append(filtered, i)
 				}
 			}
-			return -1
-		}
-		if curHilite >= 0 && curHilite < len(filtered) && isItemDisabled(filtered[curHilite]) {
-			curHilite = firstEnabledFiltered()
-			ctrl.hilite.Set(curHilite)
-		}
-		lastEnabledFiltered := func() int {
-			for fi := len(filtered) - 1; fi >= 0; fi-- {
-				if !isItemDisabled(filtered[fi]) {
-					return fi
+			ctrl.filteredIdxBuf = filtered
+
+			isItemDisabled := func(origIdx int) bool {
+				if origIdx < 0 || origIdx >= len(items) {
+					return true
 				}
+				return o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[origIdx]))
 			}
-			return -1
-		}
-		stepFiltered := func(cur, dir int) int {
-			if len(filtered) == 0 {
+
+			firstEnabledFiltered := func() int {
+				for fi, origIdx := range filtered {
+					if !isItemDisabled(origIdx) {
+						return fi
+					}
+				}
 				return -1
 			}
-			if cur < 0 || cur >= len(filtered) {
-				if dir < 0 {
-					return lastEnabledFiltered()
-				}
-				return firstEnabledFiltered()
+			if curHilite >= 0 && curHilite < len(filtered) && isItemDisabled(filtered[curHilite]) {
+				curHilite = firstEnabledFiltered()
+				ctrl.hilite.Set(curHilite)
 			}
-			for off := 1; off <= len(filtered); off++ {
-				cand := (cur + off*dir) % len(filtered)
-				if cand < 0 {
-					cand += len(filtered)
-				}
-				if !isItemDisabled(filtered[cand]) {
-					return cand
-				}
-			}
-			return cur
-		}
-
-		commitFiltered := func(fi int) {
-			if fi < 0 || fi >= len(filtered) || o.Disabled || o.ReadOnly {
-				return
-			}
-			origIdx := filtered[fi]
-			if isItemDisabled(origIdx) {
-				return
-			}
-			chosen := items[origIdx]
-			lbl := resolveItemLabel(chosen, o.ItemLabel)
-			valState.Set(chosen)
-			ctrl.committing = true
-			qState.Set(lbl)
-			ctrl.committing = false
-			ctrl.hilite.Set(fi)
-			ctrl.open.Set(false)
-			if o.OnChange != nil {
-				o.OnChange(chosen, true)
-			}
-		}
-
-		buildComboAccess := func(st edit.TextInputRenderState, openNow bool) ui.Access {
-			var states input.AccessStates
-			if o.Disabled {
-				states |= input.AccessDisabled
-			} else {
-				states |= input.AccessFocusable
-			}
-			if o.ReadOnly {
-				states |= input.AccessReadOnly
-			}
-			if o.Invalid {
-				states |= input.AccessInvalid
-			}
-			if openNow {
-				states |= input.AccessExpanded
-			}
-			var actions input.AccessActions
-			if !o.Disabled && !o.ReadOnly {
-				actions = input.ActionSetValue | input.ActionExpand | input.ActionCollapse
-			}
-			var errMsg []*ui.Ref
-			if o.Invalid {
-				errMsg = o.ErrorMessage
-			}
-			return ui.Access{
-				Role:         input.RoleComboBox,
-				Label:        o.Label,
-				Value:        st.Text,
-				Placeholder:  o.Placeholder,
-				Description:  o.Description,
-				TestID:       o.TestID,
-				States:       states,
-				Actions:      actions,
-				AutoComplete: autoComplete,
-				HasPopup:     input.PopupListBox,
-				DescribedBy:  o.DescribedBy,
-				ErrorMessage: errMsg,
-				SelStart:     st.RuneSelection[0],
-				SelEnd:       st.RuneSelection[1],
-				OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
-					if o.Disabled {
-						return false
+			lastEnabledFiltered := func() int {
+				for fi := len(filtered) - 1; fi >= 0; fi-- {
+					if !isItemDisabled(filtered[fi]) {
+						return fi
 					}
-					switch kind {
-					case input.AccessExpand:
-						if !o.ReadOnly {
-							ctrl.open.Set(true)
-							if ctrl.hilite.Peek() < 0 {
-								ctrl.hilite.Set(firstEnabledFiltered())
+				}
+				return -1
+			}
+			stepFiltered := func(cur, dir int) int {
+				if len(filtered) == 0 {
+					return -1
+				}
+				if cur < 0 || cur >= len(filtered) {
+					if dir < 0 {
+						return lastEnabledFiltered()
+					}
+					return firstEnabledFiltered()
+				}
+				for off := 1; off <= len(filtered); off++ {
+					cand := (cur + off*dir) % len(filtered)
+					if cand < 0 {
+						cand += len(filtered)
+					}
+					if !isItemDisabled(filtered[cand]) {
+						return cand
+					}
+				}
+				return cur
+			}
+
+			commitFiltered := func(fi int) {
+				if fi < 0 || fi >= len(filtered) || o.Disabled || o.ReadOnly {
+					return
+				}
+				origIdx := filtered[fi]
+				if isItemDisabled(origIdx) {
+					return
+				}
+				chosen := items[origIdx]
+				lbl := resolveItemLabel(chosen, o.ItemLabel)
+				valState.Set(chosen)
+				ctrl.committing = true
+				qState.Set(lbl)
+				ctrl.committing = false
+				ctrl.hilite.Set(fi)
+				ctrl.open.Set(false)
+				if o.OnChange != nil {
+					o.OnChange(chosen, true)
+				}
+			}
+
+			buildComboAccess := func(st edit.TextInputRenderState, openNow bool) ui.Access {
+				var states input.AccessStates
+				if o.Disabled {
+					states |= input.AccessDisabled
+				} else {
+					states |= input.AccessFocusable
+				}
+				if o.ReadOnly {
+					states |= input.AccessReadOnly
+				}
+				if o.Invalid {
+					states |= input.AccessInvalid
+				}
+				if openNow {
+					states |= input.AccessExpanded
+				}
+				var actions input.AccessActions
+				if !o.Disabled && !o.ReadOnly {
+					actions = input.ActionSetValue | input.ActionExpand | input.ActionCollapse
+				}
+				var errMsg []*ui.Ref
+				if o.Invalid {
+					errMsg = o.ErrorMessage
+				}
+				return ui.Access{
+					Role:         input.RoleComboBox,
+					Label:        o.Label,
+					Value:        st.Text,
+					Placeholder:  o.Placeholder,
+					Description:  o.Description,
+					TestID:       o.TestID,
+					States:       states,
+					Actions:      actions,
+					AutoComplete: autoComplete,
+					HasPopup:     input.PopupListBox,
+					DescribedBy:  o.DescribedBy,
+					ErrorMessage: errMsg,
+					SelStart:     st.RuneSelection[0],
+					SelEnd:       st.RuneSelection[1],
+					OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
+						if o.Disabled {
+							return false
+						}
+						switch kind {
+						case input.AccessExpand:
+							if !o.ReadOnly {
+								ctrl.open.Set(true)
+								if ctrl.hilite.Peek() < 0 {
+									ctrl.hilite.Set(firstEnabledFiltered())
+								}
+								return true
 							}
+						case input.AccessCollapse:
+							ctrl.open.Set(false)
+							return true
+						case input.AccessSetValue:
+							if o.ReadOnly {
+								return false
+							}
+							st.Buffer.SetText(ev.Text)
+							c.SyncTextInput()
+							return true
+						case input.AccessInsertText:
+							if o.ReadOnly {
+								return false
+							}
+							st.Buffer.ReplaceText(nil, ev.Text)
+							c.SyncTextInput()
+							return true
+						case input.AccessSelectText:
+							st.Buffer.SetSelectionRunes(ev.From, ev.To)
+							c.SyncTextInput()
 							return true
 						}
-					case input.AccessCollapse:
-						ctrl.open.Set(false)
-						return true
-					case input.AccessSetValue:
-						if o.ReadOnly {
-							return false
-						}
-						st.Buffer.SetText(ev.Text)
-						c.SyncTextInput()
-						return true
-					case input.AccessInsertText:
-						if o.ReadOnly {
-							return false
-						}
-						st.Buffer.ReplaceText(nil, ev.Text)
-						c.SyncTextInput()
-						return true
-					case input.AccessSelectText:
-						st.Buffer.SetSelectionRunes(ev.From, ev.To)
-						c.SyncTextInput()
-						return true
-					}
-					return false
-				},
+						return false
+					},
+				}
 			}
-		}
 
-		if o.Inline {
-			root = ui.Col(c).Disabled(o.Disabled)
-		} else {
-			root = ui.Row(c).Disabled(o.Disabled)
-		}
-
-		virtualized := o.Scroll != nil && o.ItemHeight > 0
-		setHighlight := func(fi int) {
-			ctrl.hilite.Set(fi)
-			if virtualized && fi >= 0 {
-				scrollRowIntoView(o.Scroll, fi, o.ItemHeight, o.MaxHeight)
+			virtualized := o.Scroll != nil && o.ItemHeight > 0
+			setHighlight := func(fi int) {
+				ctrl.hilite.Set(fi)
+				if virtualized && fi >= 0 {
+					scrollRowIntoView(o.Scroll, fi, o.ItemHeight, o.MaxHeight)
+				}
 			}
-		}
 
-		root.Body(func() {
-			var inpErrMsg []*ui.Ref
-			if o.Invalid {
-				inpErrMsg = o.ErrorMessage
-			}
-			inputH := edit.TextInput(c, qState, edit.TextInputOpts{
-				Placeholder:  o.Placeholder,
-				Style:        o.Style,
-				Disabled:     o.Disabled,
-				ReadOnly:     o.ReadOnly,
-				Invalid:      o.Invalid,
-				Label:        o.Label,
-				Description:  o.Description,
-				TestID:       o.TestID,
-				DescribedBy:  o.DescribedBy,
-				ErrorMessage: inpErrMsg,
-				OnChange: func(s string) {
-					if !ctrl.committing && !o.Disabled && !o.ReadOnly {
-						ctrl.open.Set(true)
-						best := -1
-						idxMatch := 0
-						for i, it := range items {
-							if matchesQuery(s, it) {
-								if !isItemDisabled(i) {
-									best = idxMatch
-									break
+			{
+				var inpErrMsg []*ui.Ref
+				if o.Invalid {
+					inpErrMsg = o.ErrorMessage
+				}
+				inputH := edit.TextInput(c, qState, edit.TextInputOpts{
+					Placeholder:  o.Placeholder,
+					Style:        o.Style,
+					Disabled:     o.Disabled,
+					ReadOnly:     o.ReadOnly,
+					Invalid:      o.Invalid,
+					Label:        o.Label,
+					Description:  o.Description,
+					TestID:       o.TestID,
+					DescribedBy:  o.DescribedBy,
+					ErrorMessage: inpErrMsg,
+					OnChange: func(s string) {
+						if !ctrl.committing && !o.Disabled && !o.ReadOnly {
+							ctrl.open.Set(true)
+							best := -1
+							idxMatch := 0
+							for i, it := range items {
+								if matchesQuery(s, it) {
+									if !isItemDisabled(i) {
+										best = idxMatch
+										break
+									}
+									idxMatch++
 								}
-								idxMatch++
+							}
+							setHighlight(best)
+						}
+						if o.OnInputChange != nil {
+							o.OnInputChange(s)
+						}
+					},
+					OnFocus: func(bool) {
+						if o.OpenOnFocus && !o.Disabled && !o.ReadOnly {
+							ctrl.open.Set(true)
+							if ctrl.hilite.Peek() < 0 {
+								setHighlight(firstEnabledFiltered())
 							}
 						}
-						setHighlight(best)
-					}
-					if o.OnInputChange != nil {
-						o.OnInputChange(s)
-					}
-				},
-				OnFocus: func(bool) {
-					if o.OpenOnFocus && !o.Disabled && !o.ReadOnly {
-						ctrl.open.Set(true)
-						if ctrl.hilite.Peek() < 0 {
-							setHighlight(firstEnabledFiltered())
+					},
+					Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
+						openNow := ctrl.open.Get(c)
+						if o.Inline {
+							openNow = true
 						}
-					}
-				},
-				Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
-					openNow := ctrl.open.Get(c)
-					if o.Inline {
-						openNow = true
-					}
-					st.Handle.Access(buildComboAccess(st, openNow))
-					if o.Inline {
-						st.Handle.W(ui.Fill)
-					} else {
-						st.Handle.Fill()
-					}
-					if o.RenderInput != nil {
-						o.RenderInput(c, ComboboxInputParts{TextInputRenderState: st, Open: openNow})
-						return
-					}
-					shown := st.DisplayText
-					if st.Empty {
-						shown = st.Placeholder
-					}
-					ui.Text(c, shown, o.Style).NoWrap()
-				},
-			}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if o.Disabled {
-						return
-					}
-					switch ev.Key {
-					case input.KeyDown:
-						if o.ReadOnly {
+						st.Handle.Access(buildComboAccess(st, openNow))
+						if o.Inline {
+							st.Handle.W(ui.Fill)
+						} else {
+							st.Handle.Fill()
+						}
+						if o.RenderInput != nil {
+							o.RenderInput(c, ComboboxInputParts{TextInputRenderState: st, Open: openNow})
 							return
 						}
-						if !(o.Inline || ctrl.open.Peek()) {
-							ctrl.open.Set(true)
-							setHighlight(firstEnabledFiltered())
-						} else {
-							cur := ctrl.hilite.Peek()
-							if o.Inline && cur < 0 {
-								cur = firstEnabledFiltered()
-							}
-							setHighlight(stepFiltered(cur, 1))
+						shown := st.DisplayText
+						if st.Empty {
+							shown = st.Placeholder
 						}
-						ev.StopPropagation()
-					case input.KeyUp:
-						if o.ReadOnly {
+						if st.Focused && len(st.SelectionRects) > 0 {
+							selCol := ui.RGBA(0.35, 0.58, 0.98, 0.35)
+							ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+								for _, sr := range st.SelectionRects {
+									cv.FillRect(geom.RectF{X: rect.X + sr.X, Y: rect.Y + sr.Y, W: sr.W, H: sr.H}, selCol)
+								}
+							})
+						}
+						th := ui.Text(c, shown, o.Style).NoWrap().
+							OnLayout(func(bounds, _ geom.RectF) {
+								if st.OnTextLayout != nil {
+									st.OnTextLayout(bounds)
+								}
+							})
+						if st.ScrollX != 0 {
+							th.TranslateX(-st.ScrollX)
+						}
+						if st.CaretVisible || st.HasMarked {
+							caretCol := ui.Hex(0x60A5FA)
+							ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+								if st.HasMarked {
+									markCol := caretCol.WithAlpha(0.85)
+									for _, mr := range st.MarkedRects {
+										cv.FillRect(geom.RectF{X: rect.X + mr.X, Y: rect.Y + mr.Y + max(mr.H-1.5, 0), W: mr.W, H: 1.5}, markCol)
+									}
+								}
+								if st.CaretVisible {
+									cr := st.CaretRect
+									cv.FillRect(geom.RectF{X: rect.X + cr.X, Y: rect.Y + cr.Y, W: max(cr.W, 1.5), H: max(cr.H, 12)}, caretCol)
+								}
+							})
+						}
+					},
+				}).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if o.Disabled {
 							return
 						}
-						if !(o.Inline || ctrl.open.Peek()) {
-							ctrl.open.Set(true)
-							setHighlight(lastEnabledFiltered())
-						} else {
-							cur := ctrl.hilite.Peek()
-							if o.Inline && cur < 0 {
-								cur = lastEnabledFiltered()
-							}
-							setHighlight(stepFiltered(cur, -1))
-						}
-						ev.StopPropagation()
-					case input.KeyEnter:
-						if o.Inline || ctrl.open.Peek() {
-							hi := ctrl.hilite.Peek()
-							if o.Inline && hi < 0 {
-								hi = firstEnabledFiltered()
-							}
-							if hi >= 0 && hi < len(filtered) && !isItemDisabled(filtered[hi]) {
-								commitFiltered(hi)
-								ev.StopPropagation()
+						switch ev.Key {
+						case input.KeyDown:
+							if o.ReadOnly {
 								return
 							}
-							if o.AllowCustomValue {
-								ctrl.open.Set(false)
+							if !(o.Inline || ctrl.open.Peek()) {
+								ctrl.open.Set(true)
+								setHighlight(firstEnabledFiltered())
+							} else {
+								cur := ctrl.hilite.Peek()
+								if o.Inline && cur < 0 {
+									cur = firstEnabledFiltered()
+								}
+								setHighlight(stepFiltered(cur, 1))
+							}
+							ev.StopPropagation()
+						case input.KeyUp:
+							if o.ReadOnly {
+								return
+							}
+							if !(o.Inline || ctrl.open.Peek()) {
+								ctrl.open.Set(true)
+								setHighlight(lastEnabledFiltered())
+							} else {
+								cur := ctrl.hilite.Peek()
+								if o.Inline && cur < 0 {
+									cur = lastEnabledFiltered()
+								}
+								setHighlight(stepFiltered(cur, -1))
+							}
+							ev.StopPropagation()
+						case input.KeyEnter:
+							if o.Inline || ctrl.open.Peek() {
+								hi := ctrl.hilite.Peek()
+								if o.Inline && hi < 0 {
+									hi = firstEnabledFiltered()
+								}
+								if hi >= 0 && hi < len(filtered) && !isItemDisabled(filtered[hi]) {
+									commitFiltered(hi)
+									ev.StopPropagation()
+									return
+								}
+								if o.AllowCustomValue {
+									ctrl.open.Set(false)
+									if o.OnChange != nil {
+										var zero T
+										o.OnChange(zero, false)
+									}
+									ev.StopPropagation()
+									return
+								}
+							} else if o.AllowCustomValue {
 								if o.OnChange != nil {
 									var zero T
 									o.OnChange(zero, false)
 								}
 								ev.StopPropagation()
-								return
 							}
-						} else if o.AllowCustomValue {
-							if o.OnChange != nil {
-								var zero T
-								o.OnChange(zero, false)
-							}
-							ev.StopPropagation()
-						}
-					case input.KeyEscape:
-						if !o.Inline && ctrl.open.Peek() {
-							ctrl.open.Set(false)
-							if o.OnDismiss != nil {
-								o.OnDismiss(focus.DismissEscape)
-							}
-							ev.StopPropagation()
-						} else if o.ClearOnEscape && qState.Peek() != "" && !o.ReadOnly {
-							qState.Set("")
-							ev.StopPropagation()
-						}
-					}
-				}).Ref(inputRef)
-
-			renderOptionsList := func(lc *ui.Ctx) {
-				optCol := ui.Col(lc).
-					Ref(listRef).
-					Access(ui.Access{
-						Role:   input.RoleList,
-						Label:  o.Label,
-						States: input.AccessVertical,
-					})
-
-				effHilite := curHilite
-				if o.Inline && (effHilite < 0 || effHilite >= len(filtered)) {
-					effHilite = firstEnabledFiltered()
-				}
-
-				buildOption := func(oc *ui.Ctx, fIdx int) {
-					if renderOption == nil || fIdx < 0 || fIdx >= len(filtered) {
-						return
-					}
-					origIdx := filtered[fIdx]
-					item := items[origIdx]
-					dis := isItemDisabled(origIdx)
-					selected := hasVal && keys.eq(item, curVal)
-					highlighted := !dis && fIdx == effHilite
-					lbl := resolveItemLabel(item, o.ItemLabel)
-					var itemTestID string
-					if o.ItemTestID != nil {
-						itemTestID = o.ItemTestID(item)
-					}
-
-					var states input.AccessStates
-					if dis {
-						states |= input.AccessDisabled
-					}
-					states |= input.AccessSelectable
-					if selected {
-						states |= input.AccessSelected | input.AccessChecked
-					}
-					var actions input.AccessActions
-					if !dis {
-						actions = input.ActionPress
-					}
-
-					buildRow := func() {
-						optH := ui.Row(oc).
-							PreserveFocus().
-							Disabled(dis).
-							Access(ui.Access{
-								Role:     input.RoleListItem,
-								Label:    lbl,
-								TestID:   itemTestID,
-								PosInSet: fIdx + 1,
-								SetSize:  len(filtered),
-								States:   states,
-								Actions:  actions,
-								OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
-									if dis || kind != input.AccessPress {
-										return false
-									}
-									commitFiltered(fIdx)
-									return true
-								},
-							}).
-							OnClick(func(*ui.InputEvent) {
-								if !dis {
-									commitFiltered(fIdx)
-								}
-							}).
-							OnHover(func(entered bool) {
-								if entered && !dis {
-									ctrl.hilite.Set(fIdx)
-								}
-							})
-
-						if !dis {
-							optH = optH.Cursor(input.CursorPointer)
-						}
-						renderOption(oc, optH, item, ComboboxItemState{
-							Highlighted: highlighted,
-							Selected:    selected,
-							Disabled:    dis,
-							Index:       fIdx,
-							Count:       len(filtered),
-						})
-					}
-					ui.Key(oc, origIdx, buildRow)
-				}
-
-				buildOptions := func() {
-					if renderOption == nil {
-						return
-					}
-					if virtualized {
-						var vpOpts ui.ViewportOpts
-						if o.Overscan > 0 {
-							vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
-						}
-						src := ui.FixedViewportSource(len(filtered), o.ItemHeight, buildOption)
-						vpH := ui.Viewport(lc, o.Scroll, src, vpOpts)
-						if o.MaxHeight > 0 {
-							vpH.H(ui.Px(min(o.MaxHeight, float32(len(filtered))*o.ItemHeight)))
-						}
-						return
-					}
-					for fi := range filtered {
-						buildOption(lc, fi)
-					}
-				}
-				if o.RenderPopup != nil {
-					o.RenderPopup(lc, ComboboxPopupParts{List: optCol, Options: buildOptions, Count: len(filtered), Inline: o.Inline})
-				} else {
-					optCol.Body(buildOptions)
-				}
-			}
-
-			if o.Inline {
-				inputH.AddControls(listRef)
-				renderOptionsList(c)
-				return
-			}
-
-			if isOpen {
-				inputH.AddControls(listRef)
-				ui.Portal(c, ui.PortalOpts{
-					ZOrder:           o.ZOrder,
-					AnchorRef:        inputRef,
-					Anchor:           anchor,
-					DismissOnOutside: true,
-					DismissOnEscape:  true,
-					OnDismiss: func(r ui.DismissReason) {
-						if ctrl.open.Peek() {
-							ctrl.open.Set(false)
-							if o.OnDismiss != nil {
-								if r == ui.DismissEscape {
+						case input.KeyEscape:
+							if !o.Inline && ctrl.open.Peek() {
+								ctrl.open.Set(false)
+								if o.OnDismiss != nil {
 									o.OnDismiss(focus.DismissEscape)
-								} else {
-									o.OnDismiss(focus.DismissOutside)
 								}
+								ev.StopPropagation()
+							} else if o.ClearOnEscape && qState.Peek() != "" && !o.ReadOnly {
+								qState.Set("")
+								ev.StopPropagation()
 							}
 						}
-					},
-				}).Body(func() {
+					}).Ref(inputRef)
+
+				renderOptionsList := func(lc *ui.Ctx) {
+					optCol := ui.Col(lc).
+						Ref(listRef).
+						Access(ui.Access{
+							Role:   input.RoleList,
+							Label:  o.Label,
+							States: input.AccessVertical,
+						})
+
+					effHilite := curHilite
+					if o.Inline && (effHilite < 0 || effHilite >= len(filtered)) {
+						effHilite = firstEnabledFiltered()
+					}
+
+					buildOption := func(oc *ui.Ctx, fIdx int) {
+						if renderOption == nil || fIdx < 0 || fIdx >= len(filtered) {
+							return
+						}
+						origIdx := filtered[fIdx]
+						item := items[origIdx]
+						dis := isItemDisabled(origIdx)
+						selected := hasVal && keys.eq(item, curVal)
+						highlighted := !dis && fIdx == effHilite
+						lbl := resolveItemLabel(item, o.ItemLabel)
+						var itemTestID string
+						if o.ItemTestID != nil {
+							itemTestID = o.ItemTestID(item)
+						}
+
+						var states input.AccessStates
+						if dis {
+							states |= input.AccessDisabled
+						}
+						states |= input.AccessSelectable
+						if selected {
+							states |= input.AccessSelected | input.AccessChecked
+						}
+						var actions input.AccessActions
+						if !dis {
+							actions = input.ActionPress
+						}
+
+						buildRow := func() {
+							optH := ui.Row(oc).
+								PreserveFocus().
+								Disabled(dis).
+								Access(ui.Access{
+									Role:     input.RoleListItem,
+									Label:    lbl,
+									TestID:   itemTestID,
+									PosInSet: fIdx + 1,
+									SetSize:  len(filtered),
+									States:   states,
+									Actions:  actions,
+									OnAction: func(kind input.AccessActionKind, _ input.AccessActionEvent) bool {
+										if dis || kind != input.AccessPress {
+											return false
+										}
+										commitFiltered(fIdx)
+										return true
+									},
+								}).
+								OnClick(func(*ui.InputEvent) {
+									if !dis {
+										commitFiltered(fIdx)
+									}
+								}).
+								OnHover(func(entered bool) {
+									if entered && !dis {
+										ctrl.hilite.Set(fIdx)
+									}
+								})
+
+							if !dis {
+								optH = optH.Cursor(input.CursorPointer)
+							}
+							renderOption(oc, optH, item, ComboboxItemState{
+								Highlighted: highlighted,
+								Selected:    selected,
+								Disabled:    dis,
+								Index:       fIdx,
+								Count:       len(filtered),
+							})
+						}
+						ui.Key(oc, origIdx, buildRow)
+					}
+
+					buildOptions := func() {
+						if renderOption == nil {
+							return
+						}
+						if virtualized {
+							var vpOpts ui.ViewportOpts
+							if o.Overscan > 0 {
+								vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+							}
+							src := ui.FixedViewportSource(len(filtered), o.ItemHeight, buildOption)
+							vpH := ui.Viewport(lc, o.Scroll, src, vpOpts)
+							if o.MaxHeight > 0 {
+								vpH.H(ui.Px(min(o.MaxHeight, float32(len(filtered))*o.ItemHeight)))
+							}
+							return
+						}
+						for fi := range filtered {
+							buildOption(lc, fi)
+						}
+					}
+					if o.RenderPopup != nil {
+						o.RenderPopup(lc, ComboboxPopupParts{List: optCol, Options: buildOptions, Count: len(filtered), Inline: o.Inline})
+					} else {
+						optCol.Body(buildOptions)
+					}
+				}
+
+				if o.Inline {
+					inputH.AddControls(listRef)
 					renderOptionsList(c)
-				})
+					return
+				}
+
+				if isOpen {
+					inputH.AddControls(listRef)
+					ui.Portal(c, ui.PortalOpts{
+						ZOrder:           o.ZOrder,
+						AnchorRef:        inputRef,
+						Anchor:           anchor,
+						DismissOnOutside: true,
+						DismissOnEscape:  true,
+						OnDismiss: func(r ui.DismissReason) {
+							if ctrl.open.Peek() {
+								ctrl.open.Set(false)
+								if o.OnDismiss != nil {
+									if r == ui.DismissEscape {
+										o.OnDismiss(focus.DismissEscape)
+									} else {
+										o.OnDismiss(focus.DismissOutside)
+									}
+								}
+							}
+						},
+					}).Body(func() {
+						renderOptionsList(c)
+					})
+				}
 			}
 		})
 	})

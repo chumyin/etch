@@ -42,8 +42,22 @@ func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).customLayout(l) }
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
-		h.c.v.sty(h.id).W = Fill
-		h.c.v.sty(h.id).H = Fill
+		v := h.c.v
+		st := v.sty(h.id)
+		st.W = Fill
+		st.H = Fill
+		for p := v.hdr(h.id).Parent; p != 0 && v.nodeAlive(p); p = v.hdr(p).Parent {
+			pk := v.hdr(p).Kind
+			if pk == nodeScope {
+				continue
+			}
+			if pk == nodeRow {
+				st.H = Px(0)
+			} else if pk == nodeCol {
+				st.W = Px(0)
+			}
+			break
+		}
 	}
 	return h
 }
