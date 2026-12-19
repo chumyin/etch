@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -450,6 +451,9 @@ func TestSigningKeyMismatchRejected(t *testing.T) {
 }
 
 func TestDarwinDeltaAndSignCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX printf in macos.signCommand")
+	}
 	t.Parallel()
 
 	keyDir := filepath.Join(t.TempDir(), "keys")

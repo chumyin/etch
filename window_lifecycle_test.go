@@ -2,6 +2,7 @@ package etch
 
 import (
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -129,7 +130,8 @@ func TestScreenSnapshotNilSafe(t *testing.T) {
 }
 
 func TestResolveDataDragPreservesExternalDataAfterDragOver(t *testing.T) {
-	files, err := transfer.FileData("/tmp/sample.png")
+	sample := filepath.Join(t.TempDir(), "sample.png")
+	files, err := transfer.FileData(sample)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +146,8 @@ func TestResolveDataDragPreservesExternalDataAfterDragOver(t *testing.T) {
 	}
 	resolveDataDrag(ext)
 	gotFiles, err := ext.Data.Files()
-	if err != nil || len(gotFiles) != 1 || gotFiles[0] != "/tmp/sample.png" {
-		t.Fatalf("external Data.Files() = %v, err=%v; want [/tmp/sample.png]", gotFiles, err)
+	if err != nil || len(gotFiles) != 1 || gotFiles[0] != sample {
+		t.Fatalf("external Data.Files() = %v, err=%v; want [%s]", gotFiles, err, sample)
 	}
 
 	// Stale in-process session must still have its resolved data cleared.
