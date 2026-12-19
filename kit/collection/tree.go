@@ -64,6 +64,16 @@ func NewKeyedTreeState[T any](mode focus.SelectionMode, key func(T) string, init
 	return s
 }
 
+// UseTreeState pins a TreeState created with NewTreeState to the active ui.Scope.
+func UseTreeState[T any](c *ui.Ctx, mode focus.SelectionMode, initialExpanded ...T) *TreeState[T] {
+	return ui.Use(c, func() *TreeState[T] { return NewTreeState(mode, initialExpanded...) })
+}
+
+// UseKeyedTreeState pins a TreeState created with NewKeyedTreeState to the active ui.Scope.
+func UseKeyedTreeState[T any](c *ui.Ctx, mode focus.SelectionMode, key func(T) string, initialExpanded ...T) *TreeState[T] {
+	return ui.Use(c, func() *TreeState[T] { return NewKeyedTreeState(mode, key, initialExpanded...) })
+}
+
 // init lazily completes a zero-value TreeState; comparability of T is decided
 // here exactly once.
 func (s *TreeState[T]) init(mode focus.SelectionMode) {
@@ -786,6 +796,9 @@ func TreeView[T any](
 										ev.StopPropagation()
 									}
 								case input.KeySpace:
+									if !isPlainKey(ev, input.KeySpace) {
+										return
+									}
 									if selMode == focus.SelectionMultiple {
 										if shift {
 											sel.SelectFromAnchor(ordered, nd.item, o.ItemDisabled)
@@ -802,6 +815,9 @@ func TreeView[T any](
 									}
 									ev.StopPropagation()
 								case input.KeyEnter:
+									if ev.Mods&input.ModAlt != 0 || (selMode != focus.SelectionMultiple && cmd) {
+										return
+									}
 									if selMode == focus.SelectionMultiple {
 										if shift {
 											sel.SelectFromAnchor(ordered, nd.item, o.ItemDisabled)

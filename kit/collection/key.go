@@ -3,7 +3,20 @@ package collection
 import (
 	"fmt"
 	"reflect"
+
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
+
+func isPlainKey(ev *ui.InputEvent, key input.Key) bool {
+	return ev != nil && ev.Key == key && ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0
+}
+
+// isPlainActivateKey reports whether ev is Enter or Space without shortcut
+// modifiers (Ctrl, Super, or Alt) so modified presses reach window shortcuts.
+func isPlainActivateKey(ev *ui.InputEvent) bool {
+	return isPlainKey(ev, input.KeyEnter) || isPlainKey(ev, input.KeySpace)
+}
 
 // itemKeys decides how a widget identifies items of T.
 //

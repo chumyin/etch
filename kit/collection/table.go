@@ -57,6 +57,11 @@ func NewTableState(cols []TableColumn, mode focus.SelectionMode) *TableState {
 	}
 }
 
+// UseTableState pins a TableState created with NewTableState to the active ui.Scope.
+func UseTableState(c *ui.Ctx, cols []TableColumn, mode focus.SelectionMode) *TableState {
+	return ui.Use(c, func() *TableState { return NewTableState(cols, mode) })
+}
+
 // Selection returns the row selection, keyed by TableOpts.RowKey.
 func (s *TableState) Selection() *focus.SelectionModel[string] {
 	if s == nil {
@@ -460,7 +465,7 @@ func Table[T any](
 													toggleSort(col)
 												}).
 												OnKeyDown(func(ev *ui.InputEvent) {
-													if ev.Key == input.KeyEnter || ev.Key == input.KeySpace {
+													if isPlainActivateKey(ev) {
 														toggleSort(col)
 														ev.StopPropagation()
 													}

@@ -406,7 +406,7 @@ func Listbox[T any](
 								ev.StopPropagation()
 							}
 						case input.KeySpace:
-							if !dis {
+							if !dis && isPlainKey(ev, input.KeySpace) {
 								if selMode == focus.SelectionMultiple {
 									if shift {
 										sel.SelectFromAnchor(items, item, o.ItemDisabled)
@@ -424,7 +424,7 @@ func Listbox[T any](
 								ev.StopPropagation()
 							}
 						case input.KeyEnter:
-							if !dis {
+							if !dis && ev.Mods&input.ModAlt == 0 && (selMode == focus.SelectionMultiple || !cmd) {
 								if selMode == focus.SelectionMultiple {
 									if shift {
 										sel.SelectFromAnchor(items, item, o.ItemDisabled)
@@ -809,8 +809,14 @@ func Select[T any](
 					return
 				}
 				switch ev.Key {
-				case input.KeyDown, input.KeyEnter, input.KeySpace:
+				case input.KeyDown:
 					if !ctrl.open.Peek() {
+						ctrl.suppressNextClick = false
+						openPopup(false)
+						ev.StopPropagation()
+					}
+				case input.KeyEnter, input.KeySpace:
+					if !ctrl.open.Peek() && isPlainActivateKey(ev) {
 						ctrl.suppressNextClick = false
 						openPopup(false)
 						ev.StopPropagation()
@@ -975,7 +981,7 @@ func Select[T any](
 					}
 					switch ev.Key {
 					case input.KeyEnter, input.KeySpace:
-						if !dis {
+						if !dis && isPlainActivateKey(ev) {
 							commitIndex(idx)
 							ev.StopPropagation()
 						}

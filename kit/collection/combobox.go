@@ -473,6 +473,9 @@ func Combobox[T any](
 							}
 							ev.StopPropagation()
 						case input.KeyEnter:
+							if !isPlainKey(ev, input.KeyEnter) {
+								return
+							}
 							if o.Inline || ctrl.open.Peek() {
 								hi := ctrl.hilite.Peek()
 								if o.Inline && hi < 0 {
