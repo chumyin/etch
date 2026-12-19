@@ -415,6 +415,18 @@ Diagnostics are enabled by default in `uitest` (unless `TestViewOptions.DisableD
 6. **Handle `ui.Task` deterministically:** Pass a test context or call `tv.WaitTasks(t, 5*time.Second)` before assertions (or set `DisableTasks: true` when testing pure synchronous rendering).
 7. **Account for cross-OS font shaping in goldens:** Because [`gfx/text`](../core/text-and-rich-text.md) shapes text via native platform shapers (CoreText on macOS, DirectWrite on Windows, Pango on Linux), golden PNGs that contain text can vary slightly by OS. Either pin golden suites to a single CI OS runner (e.g. Linux), store per-OS golden suffixes, or use `GoldenOptions{MaxDiff: ..., ChannelTolerance: ...}` appropriately.
 8. **Keep golden diff artifacts in CI:** Set `ETCH_GOLDEN_DIFF_DIR=$RUNNER_TEMP/golden-diffs` and upload that directory as a CI artifact on failure so reviewers can inspect `.diff.png` immediately.
+9. **Run independent UI tests in parallel (`t.Parallel()`):** `ui/uitest` keeps no mutable package globals, so each `TestView` is isolated and safe to run concurrently under `-race` (see `kit/pane/split_test.go` and `kit/pane/scroll_area_test.go`). Keep each parallel test self-contained with its own `TestView`, state, and fake/injected system hooks — avoid shared global state or `t.Setenv`.
+   ```go
+   func TestWidgetParallel(t *testing.T) {
+   	t.Parallel()
+   	tv, err := uitest.NewTestView(root, uitest.TestViewOptions{Backend: uitest.BackendNoop})
+   	if err != nil {
+   		t.Fatal(err)
+   	}
+   	t.Cleanup(tv.Close)
+   	// ...
+   }
+   ```
 
 ---
 
