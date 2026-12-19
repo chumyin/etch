@@ -1,7 +1,7 @@
 package scene
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 // AtlasKind identifies which paged atlas sheet a Primitive samples from.

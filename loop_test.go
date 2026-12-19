@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 // TestLoopInsideQueuedFunction checks that a function on the main thread

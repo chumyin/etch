@@ -3,7 +3,7 @@
 package main
 
 import (
-	"github.com/ekesti/etch/gfx/gpu"
+	"ekesti.dev/etch/gfx/gpu"
 )
 
 // AuroraParams holds typed uniform parameters for shader "aurora".

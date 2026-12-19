@@ -4,11 +4,11 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func approxEq(a, b, tol float32) bool {

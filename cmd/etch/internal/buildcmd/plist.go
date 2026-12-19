@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/i18n"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/i18n"
 )
 
 // BuildInfoPlist serializes the macOS bundle Info.plist from app metadata and

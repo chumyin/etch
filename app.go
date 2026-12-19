@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	hostdevparam "github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/internal/os/bootstrap"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	hostdevparam "ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/internal/os/bootstrap"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // Application controls the event loop and the lifecycle of the process.

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/internal/version"
+	"ekesti.dev/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/internal/version"
 )
 
 type devUIStatus struct {

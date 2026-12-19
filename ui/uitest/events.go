@@ -3,9 +3,9 @@ package uitest
 import (
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/gfx/geom"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/input"
 )
 
 // EventKind identifies the kind of synthetic event dispatched through uitest.

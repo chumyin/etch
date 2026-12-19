@@ -10,7 +10,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // A window's thumbnail toolbar (ThumbBarWindow): the row of small buttons

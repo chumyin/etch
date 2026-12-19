@@ -10,9 +10,9 @@ import (
 	"sync"
 	"weak"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // MenuItemType is the kind of a menu item.

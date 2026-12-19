@@ -40,7 +40,7 @@ func buildTier0TestGoMod(t testing.TB, repoRoot string) string {
 	}
 	var sb strings.Builder
 	sb.WriteString(strings.TrimRight(strings.Join(lines, "\n"), "\n"))
-	sb.WriteString("\n\nrequire github.com/ekesti/etch v0.0.0\n\nreplace github.com/ekesti/etch => ")
+	sb.WriteString("\n\nrequire ekesti.dev/etch v0.0.0\n\nreplace ekesti.dev/etch => ")
 	sb.WriteString(repoRoot)
 	sb.WriteByte('\n')
 	return sb.String()
@@ -68,9 +68,9 @@ const sampleTier0Source = `package main
 import (
 	"time"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/ui"
 )
 
 const buildConst = "v1"

@@ -4,13 +4,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/collection"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/kit/collection"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {

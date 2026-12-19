@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {

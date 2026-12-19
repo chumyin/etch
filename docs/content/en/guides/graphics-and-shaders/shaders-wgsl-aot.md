@@ -14,9 +14,9 @@ Application Go code never sees backend shader formats, never bundles a shader co
 import (
 	"myapp/fx" // package containing your *.etch.wgsl and generated shaders*_gen.go
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -108,7 +108,7 @@ package main
 
 import (
 	"myapp/fx"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/ui"
 )
 
 func HeroBadge(c *ui.Ctx, elapsedSec float32) ui.Handle {
@@ -342,7 +342,7 @@ go tool etch build --no-shaders
 
 ### `go:generate` Integration
 
-With `tool github.com/ekesti/etch/cmd/etch` added to your `go.mod` (`go get -tool github.com/ekesti/etch/cmd/etch`), you can wire shader compilation directly into standard `go generate ./...`:
+With `tool ekesti.dev/etch/cmd/etch` added to your `go.mod` (`go get -tool ekesti.dev/etch/cmd/etch`), you can wire shader compilation directly into standard `go generate ./...`:
 
 ```go [fx/doc.go]
 //go:generate go tool etch shaders .

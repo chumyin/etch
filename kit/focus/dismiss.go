@@ -3,7 +3,7 @@ package focus
 import (
 	"time"
 
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/ui"
 )
 
 // DismissReason aliases ui.DismissReason so all overlays share one dismiss-reason type.

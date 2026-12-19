@@ -4,7 +4,7 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 const (

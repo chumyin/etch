@@ -14,7 +14,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	xdraw "golang.org/x/image/draw"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 const (

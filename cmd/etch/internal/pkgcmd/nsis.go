@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/iconcmd"
 )
 
 // InstallerMark separates the app slug from version and arch in Windows setup filenames.

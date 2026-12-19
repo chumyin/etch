@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // EnvOverride selectively overrides fields of the surface input.Env in tests.

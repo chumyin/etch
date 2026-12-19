@@ -15,10 +15,10 @@ package ui
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/gfx/textbridge"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gfx/textbridge"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func (v *View) invalidateAllRetainedSegments() {

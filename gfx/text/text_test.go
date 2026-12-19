@@ -14,9 +14,9 @@ import (
 	"unicode/utf16"
 	"weak"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/testutil"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/gomedium"

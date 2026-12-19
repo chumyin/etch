@@ -1,10 +1,10 @@
 package rt
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 func (s *Surface) rebuildDropTargets(targets []DropTargetDesc) {

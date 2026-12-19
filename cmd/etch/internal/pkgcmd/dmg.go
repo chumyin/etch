@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/signcmd"
+	"ekesti.dev/etch/cmd/etch/internal/signcmd"
 )
 
 const finderHasCustomIcon = 0x0400

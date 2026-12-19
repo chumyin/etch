@@ -3,9 +3,9 @@ package rt
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt/hit"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt/hit"
 )
 
 func remapSegXF(xf uint16, seg *storeSeg, effBaseXF uint16) uint16 {

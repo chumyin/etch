@@ -3,7 +3,7 @@ package svg
 import (
 	"sync"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 var emitOpPool = sync.Pool{

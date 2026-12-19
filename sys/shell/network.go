@@ -3,8 +3,8 @@ package shell
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // NetworkModule reports whether the computer is online.

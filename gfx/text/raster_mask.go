@@ -1,8 +1,8 @@
 package text
 
 import (
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // mask returns a coverage mask cached under key in the shape atlas.

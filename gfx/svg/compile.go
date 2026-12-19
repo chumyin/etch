@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 const (

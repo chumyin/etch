@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {

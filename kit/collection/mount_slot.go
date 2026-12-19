@@ -1,6 +1,6 @@
 package collection
 
-import "github.com/ekesti/etch/ui"
+import "ekesti.dev/etch/ui"
 
 // refMountSlot tracks one realized item/cell Ref in a collection map and evicts it
 // strictly on scope unmount so mounted-ref maps stay bounded to the viewport window

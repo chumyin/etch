@@ -1,13 +1,13 @@
 +++
 title = "Core & UI API Reference"
 nav_title = "Core & UI (etch · ui)"
-description = "Complete exported symbol reference for github.com/ekesti/etch and github.com/ekesti/etch/ui — application lifecycle, windows, flyouts, scopes, state, layout, styling, input, Canvas, motion, and DevView."
+description = "Complete exported symbol reference for ekesti.dev/etch and ekesti.dev/etch/ui — application lifecycle, windows, flyouts, scopes, state, layout, styling, input, Canvas, motion, and DevView."
 badge = "etch · ui"
 +++
 
 # Core & UI API Reference
 
-Symbol reference for [`github.com/ekesti/etch`](#package-etch) and [`github.com/ekesti/etch/ui`](#package-ui) :badge[Stable 1.x]{variant="tip"} :badge[CGO_ENABLED=0]{variant="info"}.
+Symbol reference for [`ekesti.dev/etch`](#package-etch) and [`ekesti.dev/etch/ui`](#package-ui) :badge[Stable 1.x]{variant="tip"} :badge[CGO_ENABLED=0]{variant="info"}.
 For `motion` and `ui/uitest`, see [Motion & UITest API Reference](./motion-and-testing-api.md). Guides: [Core App & UI](../guides/core/index.md), [Motion & Kit](../guides/motion-and-kit/index.md).
 
 ## Section & Symbol Quick Index
@@ -33,7 +33,7 @@ For `motion` and `ui/uitest`, see [Motion & UITest API Reference](./motion-and-t
 
 ## Package `etch`
 
-Import path: `github.com/ekesti/etch` :badge[App / Windowing]{variant="accent"} :badge[Main-Thread Marshaled]{variant="tip"} · Guides: [App & Windows](../guides/core/app-and-windows.md), [Flyouts & Portals](../guides/core/flyouts-and-portals.md)
+Import path: `ekesti.dev/etch` :badge[App / Windowing]{variant="accent"} :badge[Main-Thread Marshaled]{variant="tip"} · Guides: [App & Windows](../guides/core/app-and-windows.md), [Flyouts & Portals](../guides/core/flyouts-and-portals.md)
 
 ### Constants, Errors, Singletons & Top-Level Functions
 
@@ -313,7 +313,7 @@ type Display struct { ID int64; Label string; Bounds, WorkArea Rectangle; ScaleF
 
 ## Package `ui`
 
-Import path: `github.com/ekesti/etch/ui` :badge[L2 Retained UI]{variant="accent"} :badge[UI-Thread Builders]{variant="warning"} · Guides: [Core App & UI](../guides/core/index.md), [Motion](../guides/motion-and-kit/motion.md), [Canvas & Shaders](../guides/graphics-and-shaders/index.md)
+Import path: `ekesti.dev/etch/ui` :badge[L2 Retained UI]{variant="accent"} :badge[UI-Thread Builders]{variant="warning"} · Guides: [Core App & UI](../guides/core/index.md), [Motion](../guides/motion-and-kit/motion.md), [Canvas & Shaders](../guides/graphics-and-shaders/index.md)
 
 ### View, Ctx, Scopes, Identity & Lifecycle
 

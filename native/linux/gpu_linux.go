@@ -3,8 +3,8 @@
 package linux
 
 import (
-	"github.com/ekesti/etch/internal/gpu/vulkan"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/gpu/vulkan"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // VulkanHandles returns Etch's shared VkInstance, VkPhysicalDevice, VkDevice,

@@ -10,8 +10,8 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/ekesti/etch/internal/os/accel"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/accel"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // Native menu items are tracked per owner (the app menu, a tray, a popup)

@@ -1,6 +1,6 @@
 package proto
 
-import "github.com/ekesti/etch/internal/os/driver"
+import "ekesti.dev/etch/internal/os/driver"
 
 // PopupMenuReq asks Process A to show a native OS popup menu anchored on win_id.
 type PopupMenuReq struct {

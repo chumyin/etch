@@ -5,10 +5,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/os/mock"
-	"github.com/ekesti/etch/sys/menu"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/mock"
+	"ekesti.dev/etch/sys/menu"
 )
 
 var fb *mock.Backend

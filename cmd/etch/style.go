@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/cmd/etch/internal/term"
 )
 
 func stylerFor(w io.Writer, cmd *cobra.Command) term.Styler {

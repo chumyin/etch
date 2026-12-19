@@ -14,9 +14,9 @@ Etch treats animation as a first-class L1 runtime concern rather than an L2 UI t
 import (
 	"time"
 
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 ```
 
@@ -49,7 +49,7 @@ flowchart LR
 
 ## The `motion` Package: Specs & Value Steppers
 
-Package `github.com/ekesti/etch/motion` provides pure, deterministic, pointer-free animation specifications and value-type steppers. Everyday UI code can also use the zero-cost type and preset aliases re-exported directly on package `ui` (`ui.SpringSpec`, `ui.TransitionSpec`, `ui.SpringSnappy()`, etc.).
+Package `ekesti.dev/etch/motion` provides pure, deterministic, pointer-free animation specifications and value-type steppers. Everyday UI code can also use the zero-cost type and preset aliases re-exported directly on package `ui` (`ui.SpringSpec`, `ui.TransitionSpec`, `ui.SpringSnappy()`, etc.).
 
 ### Springs (`motion.SpringSpec` & `motion.SpringState`)
 

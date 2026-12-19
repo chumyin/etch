@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // OpenExternal opens a URL with the default application.

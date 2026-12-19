@@ -5,14 +5,14 @@ import (
 	"math"
 	"sync"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gfx/svgbridge"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/svgbridge"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
 )
 
 type strokeExpandKey struct {

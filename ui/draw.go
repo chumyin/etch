@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 type drawNodeState struct {

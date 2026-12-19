@@ -7,13 +7,13 @@ badge = "L3 Kit"
 
 # L3 Kit Overview
 
-Etch's **L3 Kit** (`github.com/ekesti/etch/kit/*`) is an optional collection of **pure headless, accessible UI primitives** organized into seven focused packages :badge[Zero internal/*]{variant="tip"} :badge[Headless]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. Every `kit/*` widget is built strictly on Etch's public `ui`, `gfx`, and `sys` APIs — importing **zero `internal/*` packages** and imposing **zero visual themes, colors, or fonts**.
+Etch's **L3 Kit** (`ekesti.dev/etch/kit/*`) is an optional collection of **pure headless, accessible UI primitives** organized into seven focused packages :badge[Zero internal/*]{variant="tip"} :badge[Headless]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. Every `kit/*` widget is built strictly on Etch's public `ui`, `gfx`, and `sys` APIs — importing **zero `internal/*` packages** and imposing **zero visual themes, colors, or fonts**.
 
 ```go [imports.go]
 // Imports used on this page
 import (
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/ui"
 )
 ```
 

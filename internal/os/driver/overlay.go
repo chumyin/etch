@@ -1,6 +1,6 @@
 package driver
 
-import "github.com/ekesti/etch/internal/gfx/scene"
+import "ekesti.dev/etch/internal/gfx/scene"
 
 type (
 	OverlayProp  = scene.OverlayProp

@@ -8,10 +8,10 @@ description = "Native OS menus (sys/menu), file and alert dialogs (sys/dialog), 
 
 This guide covers Etch's four core user-interaction system packages :badge[sys/menu]{variant="info"} :badge[sys/dialog]{variant="info"} :badge[sys/clipboard]{variant="info"} :badge[sys/transfer]{variant="info"}:
 
-- **`github.com/ekesti/etch/sys/menu`** — Native application menu bars, per-window menu bars, and popup/context menus.
-- **`github.com/ekesti/etch/sys/dialog`** — Native file open, file save, directory picker, and alert/confirmation dialogs.
-- **`github.com/ekesti/etch/sys/clipboard`** — System clipboard reading, writing, lazy data providers, confidential writes, flushing, and live change watching.
-- **`github.com/ekesti/etch/sys/transfer`** — The immutable, format-negotiated data model shared by the clipboard and cross-app native drag-and-drop.
+- **`ekesti.dev/etch/sys/menu`** — Native application menu bars, per-window menu bars, and popup/context menus.
+- **`ekesti.dev/etch/sys/dialog`** — Native file open, file save, directory picker, and alert/confirmation dialogs.
+- **`ekesti.dev/etch/sys/clipboard`** — System clipboard reading, writing, lazy data providers, confidential writes, flushing, and live change watching.
+- **`ekesti.dev/etch/sys/transfer`** — The immutable, format-negotiated data model shared by the clipboard and cross-app native drag-and-drop.
 
 ### Imports Used on This Page
 
@@ -19,13 +19,13 @@ This guide covers Etch's four core user-interaction system packages :badge[sys/m
 import (
 	"image"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/clipboard"
-	"github.com/ekesti/etch/sys/dialog"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/sys/transfer"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/clipboard"
+	"ekesti.dev/etch/sys/dialog"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/sys/transfer"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -70,8 +70,8 @@ Use `menu.NewMenu([]*menu.MenuItem{...})` and `menu.Separator()` to build a menu
 package main
 
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/menu"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/menu"
 )
 
 func buildAppMenu(onNew func(*etch.Window), onToggleSidebar func(bool)) *menu.Menu {
@@ -210,10 +210,10 @@ After a `MenuItem` is added to a `Menu`, **always mutate it via its setter metho
 
 ```go [attach_menus.go]
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/ui"
 )
 
 func attachMenus(win *etch.Window, appMenu, docMenu, ctxMenu *menu.Menu) {

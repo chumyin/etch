@@ -5,7 +5,7 @@ package darwin
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // TestCursors gives every cursor an NSCursor: AppKit's own, a private

@@ -1,8 +1,8 @@
-module github.com/ekesti/etch
+module ekesti.dev/etch
 
 go 1.27.3
 
-tool github.com/ekesti/etch/cmd/etch
+tool ekesti.dev/etch/cmd/etch
 
 require (
 	github.com/ebitengine/purego v0.11.1

@@ -14,7 +14,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // The text of a text field is UI Automation's Text pattern: the field is

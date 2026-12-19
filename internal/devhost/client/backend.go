@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/stub"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/stub"
 )
 
 var (

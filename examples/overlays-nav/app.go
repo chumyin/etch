@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/ui"
 )
 
 type WorkspaceTab string

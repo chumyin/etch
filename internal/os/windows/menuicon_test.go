@@ -9,7 +9,7 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func testIcon(t *testing.T, w, h int, c color.NRGBA, template bool) *driver.MenuIcon {

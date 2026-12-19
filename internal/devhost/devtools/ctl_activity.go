@@ -3,9 +3,9 @@ package devtools
 import (
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/ui"
 )
 
 const maxCtlActivityHistory = 64

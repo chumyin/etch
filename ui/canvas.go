@@ -4,15 +4,15 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/gfx/text"
-	igpu "github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gfx/svgbridge"
-	"github.com/ekesti/etch/internal/gfx/textbridge"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/gfx/text"
+	igpu "ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/svgbridge"
+	"ekesti.dev/etch/internal/gfx/textbridge"
+	"ekesti.dev/etch/internal/rt"
 )
 
 // TextColorSpan overrides the text foreground color for rune offsets [Start, End).

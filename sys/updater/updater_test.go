@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/internal/update"
 )
 
 func testTarget() string { return runtime.GOOS + "-" + runtime.GOARCH }

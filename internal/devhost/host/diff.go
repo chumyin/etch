@@ -4,8 +4,8 @@ import (
 	"image"
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 const (

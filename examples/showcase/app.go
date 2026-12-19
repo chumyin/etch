@@ -3,12 +3,12 @@ package showcase
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/ui"
 )
 
 // TabPage identifies a page in the native Etch 1.0 showcase app.

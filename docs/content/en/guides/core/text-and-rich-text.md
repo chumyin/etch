@@ -16,8 +16,8 @@ Etch's typography pipeline has two layers:
 import (
 	_ "embed"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/ui"
 )
 ```
 

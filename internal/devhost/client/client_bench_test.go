@@ -4,8 +4,8 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func BenchmarkClientSurfaceEventRoundTrip(b *testing.B) {

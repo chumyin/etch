@@ -4,8 +4,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func TestRasterizeSVG(t *testing.T) {

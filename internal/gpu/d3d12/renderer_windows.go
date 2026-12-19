@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 const swapBufferCount = 3

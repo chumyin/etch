@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	modulePath   = "github.com/ekesti/etch"
+	modulePath   = "ekesti.dev/etch"
 	modulePrefix = modulePath + "/"
 )
 

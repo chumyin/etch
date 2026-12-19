@@ -1,6 +1,6 @@
 package input
 
-import pub "github.com/ekesti/etch/sys/input"
+import pub "ekesti.dev/etch/sys/input"
 
 // Zero-cost aliases to public sys/input vocabulary types.
 type (

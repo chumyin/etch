@@ -9,8 +9,8 @@ import (
 	wlime "github.com/ekesti/wlx/ime"
 	"github.com/ekesti/wlx/proto/core"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 // TestKeyRepeatModifierIsolationAndLeaveLiftAll ports legacy keyrepeat_test.go

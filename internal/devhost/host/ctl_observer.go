@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func shouldIgnoreExternalCtlCommand(ev ctl.CommandEvent) bool {

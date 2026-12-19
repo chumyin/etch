@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/atlas"
 )
 
 // TestStrokeBitmap strokes a square: around its edge, centered on it,

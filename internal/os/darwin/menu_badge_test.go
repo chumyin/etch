@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // titleTab returns the x the badge of item starts at, zero when it has none.

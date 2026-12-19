@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
 )
 
 // Switching a scheduledTimerSlot to a different *View must not unlock an unlocked mutex.

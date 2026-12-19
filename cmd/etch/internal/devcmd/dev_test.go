@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type safeBuffer struct {
@@ -132,14 +132,14 @@ func writeTestModule(t *testing.T, dir string) {
 		t.Fatalf("read repo go.mod: %v", err)
 	}
 	var reqLines strings.Builder
-	reqLines.WriteString("module github.com/ekesti/etch/devharness\n\ngo 1.27.3\n\nrequire github.com/ekesti/etch v0.0.0\n")
+	reqLines.WriteString("module ekesti.dev/etch/devharness\n\ngo 1.27.3\n\nrequire ekesti.dev/etch v0.0.0\n")
 	for _, line := range strings.Split(string(goModBytes), "\n") {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "github.com/") || strings.HasPrefix(trim, "golang.org/") {
 			reqLines.WriteString("require " + trim + "\n")
 		}
 	}
-	reqLines.WriteString("replace github.com/ekesti/etch => " + root + "\n")
+	reqLines.WriteString("replace ekesti.dev/etch => " + root + "\n")
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(reqLines.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +165,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type savedState struct {
@@ -510,8 +510,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func main() {

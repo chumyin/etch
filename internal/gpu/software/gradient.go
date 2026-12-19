@@ -3,7 +3,7 @@ package software
 import (
 	"math"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 func srgbToLinear(c float32) float32 {

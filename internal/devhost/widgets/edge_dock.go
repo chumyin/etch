@@ -3,9 +3,9 @@ package widgets
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/ui"
 )
 
 // DockEdge identifies the viewport boundary an EdgeDock is currently anchored against.

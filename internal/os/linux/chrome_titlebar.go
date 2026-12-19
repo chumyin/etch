@@ -11,7 +11,7 @@ import (
 	wlxdg "github.com/ekesti/wlx/proto/xdg"
 	wlsurf "github.com/ekesti/wlx/surface"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 const (

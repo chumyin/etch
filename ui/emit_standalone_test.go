@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
 )
 
 // TestStandaloneLeafInPlacePatchHighXFAndClipSlot regresses Bug #1:

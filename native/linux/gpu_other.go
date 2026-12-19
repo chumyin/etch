@@ -2,7 +2,7 @@
 
 package linux
 
-import "github.com/ekesti/etch/internal/os/driver"
+import "ekesti.dev/etch/internal/os/driver"
 
 // VulkanHandles returns false on non-Linux platforms.
 func VulkanHandles() (VulkanContext, bool) {

@@ -4,9 +4,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // ThumbButton is a button of a window's taskbar thumbnail toolbar (Windows).

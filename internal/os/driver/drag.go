@@ -1,8 +1,8 @@
 package driver
 
 import (
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 const DragSessionFormat transfer.Format = input.DragSessionFormat

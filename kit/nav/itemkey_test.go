@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 // navItem is deliberately non-comparable (slice field) to exercise ItemKey.

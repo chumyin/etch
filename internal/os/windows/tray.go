@@ -14,8 +14,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/accel"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/accel"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // notifyIconData is NOTIFYICONDATAW.

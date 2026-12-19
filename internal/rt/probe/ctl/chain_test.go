@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 func TestChainConditionalsWaitFramesAndTemplates(t *testing.T) {

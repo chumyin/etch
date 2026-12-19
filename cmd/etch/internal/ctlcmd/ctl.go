@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/cmd/etch/internal/term"
 )
 
 type ctlCLIOpts struct {

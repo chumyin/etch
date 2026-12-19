@@ -1,9 +1,9 @@
 package rt
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 const (

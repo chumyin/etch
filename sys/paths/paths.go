@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ekesti/etch/internal/os/bootstrap"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/bootstrap"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // Name identifies a well-known directory for Get and Set.

@@ -7,12 +7,12 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 const maxIntegrityIssues = 32

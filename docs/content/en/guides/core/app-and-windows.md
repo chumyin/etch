@@ -6,7 +6,7 @@ description = "Manage the OS main thread event loop, etch.App lifecycle, native 
 
 # Application Lifecycle and Windows
 
-The root `etch` package (`github.com/ekesti/etch`) manages the native event loop, process lifecycle, OS windows, display metrics, and thread marshaling. Every Etch desktop application starts with the `etch.App` singleton, creates one or more `*etch.Window`{.ts-type} instances once ready, and attaches a retained `ui.View` via `WindowOptions.Content`.
+The root `etch` package (`ekesti.dev/etch`) manages the native event loop, process lifecycle, OS windows, display metrics, and thread marshaling. Every Etch desktop application starts with the `etch.App` singleton, creates one or more `*etch.Window`{.ts-type} instances once ready, and attaches a retained `ui.View` via `WindowOptions.Content`.
 
 ```go [imports.go]
 // Imports used on this page
@@ -16,8 +16,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -63,8 +63,8 @@ package main
 import (
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {
@@ -429,7 +429,7 @@ package main
 import (
 	"runtime"
 
-	"github.com/ekesti/etch"
+	"ekesti.dev/etch"
 )
 
 func setupLifecycle(openMainWindow func()) {

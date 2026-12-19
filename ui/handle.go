@@ -3,8 +3,8 @@ package ui
 import (
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
 )
 
 // Handle is a 16 B pointer-free value identifying a reconciled node during build.

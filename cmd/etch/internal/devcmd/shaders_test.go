@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func TestWatcherAndTierShaderChanges(t *testing.T) {
@@ -82,9 +82,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ekesti/etch/devharness/shaders"
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/devharness/shaders"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type shaderStatus struct {

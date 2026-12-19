@@ -3,8 +3,8 @@ package client
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func (b *Backend) PopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Point) {

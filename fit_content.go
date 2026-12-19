@@ -3,8 +3,8 @@ package etch
 import (
 	"math"
 
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // fitContent tracks sizing state for FlyoutOptions.FitContent windows whose

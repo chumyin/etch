@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	pubgpu "github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/menu"
+	"ekesti.dev/etch/gfx/geom"
+	pubgpu "ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/sys/menu"
 )
 
 func TestShaderCustomBindingsAndCtxResources(t *testing.T) {

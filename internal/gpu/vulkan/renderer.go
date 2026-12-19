@@ -10,10 +10,10 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 const initLayerDSPerSlot, initTBDRDSPerSlot, initBlurDSPerSlot, initCustomDSPerSlot, initTexDSPerSlot = 64, 32, 16, 32, 8

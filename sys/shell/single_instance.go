@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 var singleInstance struct {

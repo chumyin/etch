@@ -20,8 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 var ctlJSONOptions = json.JoinOptions(

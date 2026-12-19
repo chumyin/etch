@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/motion"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/motion"
 )
 
 func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {

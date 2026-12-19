@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func TestChannelBankAsymmetricHoverAndPressSuppression(t *testing.T) {

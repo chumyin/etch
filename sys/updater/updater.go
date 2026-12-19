@@ -23,9 +23,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/update"
-	"github.com/ekesti/etch/sys/paths"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/update"
+	"ekesti.dev/etch/sys/paths"
 )
 
 // Build-time metadata injected via `etch build -ldflags -X`.

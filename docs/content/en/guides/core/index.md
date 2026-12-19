@@ -10,8 +10,8 @@ collapsed = true
 
 The Core section documents the two foundational packages every Etch 1.0 desktop application builds on:
 
-- **Root `etch`** (`github.com/ekesti/etch`) — Process lifecycle (`etch.App`), native event loop and main-thread dispatch, OS windows (`*etch.Window`{.ts-type}), child flyouts (`etch.NewFlyout`), display metrics (`etch.Screen`), window state persistence, and native data drags.
-- **Declarative UI `ui`** (`github.com/ekesti/etch/ui`) — Retained-arena node tree (`ui.View`, `*ui.Ctx`{.ts-type}), fine-grained `ui.Scope`/`ui.Memo` reactivity, `ui.State[T]`{.ts-type}, Flex/Wrap/Grid/Custom layout, wide-gamut styling and GPU materials, input/focus/IME/DnD/accessibility, and native-shaped text backed by `gfx/text`.
+- **Root `etch`** (`ekesti.dev/etch`) — Process lifecycle (`etch.App`), native event loop and main-thread dispatch, OS windows (`*etch.Window`{.ts-type}), child flyouts (`etch.NewFlyout`), display metrics (`etch.Screen`), window state persistence, and native data drags.
+- **Declarative UI `ui`** (`ekesti.dev/etch/ui`) — Retained-arena node tree (`ui.View`, `*ui.Ctx`{.ts-type}), fine-grained `ui.Scope`/`ui.Memo` reactivity, `ui.State[T]`{.ts-type}, Flex/Wrap/Grid/Custom layout, wide-gamut styling and GPU materials, input/focus/IME/DnD/accessibility, and native-shaped text backed by `gfx/text`.
 
 ## Mental Map of Core App & UI
 

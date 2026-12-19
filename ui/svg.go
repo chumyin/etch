@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/sys/input"
 )
 
 type SVGOpts struct {

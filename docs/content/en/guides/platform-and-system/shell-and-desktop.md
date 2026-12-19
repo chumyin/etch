@@ -8,10 +8,10 @@ description = "Desktop shell services (sys/shell), standard OS paths (sys/paths)
 
 This guide covers Etch's desktop integration, standard filesystem locations, system appearance/accessibility preferences, and native spell-checking :badge[sys/shell]{variant="info"} :badge[sys/paths]{variant="info"} :badge[sys/theme]{variant="info"} :badge[sys/spelling]{variant="info"}:
 
-- **`github.com/ekesti/etch/sys/shell`** — Capability probing, system tray icons, native notifications, URL/file deep links, single-instance locking, recent documents, login items, power/session monitoring, network reachability, OS keychain secrets, global hotkeys, and desktop shell actions.
-- **`github.com/ekesti/etch/sys/paths`** — Standard per-user OS config, data, cache, logs, resources, and media directories.
-- **`github.com/ekesti/etch/sys/theme`** — Dark/light appearance tracking & overrides, desktop accent color, accessibility preferences, and titlebar window button layouts.
-- **`github.com/ekesti/etch/sys/spelling`** — Native OS spell-checking, grammar checking, user dictionary, and inline predictive text.
+- **`ekesti.dev/etch/sys/shell`** — Capability probing, system tray icons, native notifications, URL/file deep links, single-instance locking, recent documents, login items, power/session monitoring, network reachability, OS keychain secrets, global hotkeys, and desktop shell actions.
+- **`ekesti.dev/etch/sys/paths`** — Standard per-user OS config, data, cache, logs, resources, and media directories.
+- **`ekesti.dev/etch/sys/theme`** — Dark/light appearance tracking & overrides, desktop accent color, accessibility preferences, and titlebar window button layouts.
+- **`ekesti.dev/etch/sys/spelling`** — Native OS spell-checking, grammar checking, user dictionary, and inline predictive text.
 
 ### Imports Used on This Page
 
@@ -22,12 +22,12 @@ import (
 	"log"
 	"time"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/sys/paths"
-	"github.com/ekesti/etch/sys/shell"
-	"github.com/ekesti/etch/sys/spelling"
-	"github.com/ekesti/etch/sys/theme"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/sys/paths"
+	"ekesti.dev/etch/sys/shell"
+	"ekesti.dev/etch/sys/spelling"
+	"ekesti.dev/etch/sys/theme"
 )
 ```
 
@@ -101,9 +101,9 @@ Create a tray/menu-bar icon inside `etch.App.WhenReady` (calling `NewTray` on th
 
 ```go [tray.go]
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/sys/shell"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/sys/shell"
 )
 
 func setupTray(trayIconPNG []byte, trayMenu *menu.Menu) error {

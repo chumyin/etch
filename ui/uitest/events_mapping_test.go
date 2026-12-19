@@ -3,7 +3,7 @@ package uitest
 import (
 	"testing"
 
-	osinput "github.com/ekesti/etch/internal/os/input"
+	osinput "ekesti.dev/etch/internal/os/input"
 )
 
 func TestToOSSurfaceEventKindExplicitMapping(t *testing.T) {

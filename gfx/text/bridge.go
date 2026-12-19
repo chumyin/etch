@@ -3,9 +3,9 @@ package text
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gfx/textbridge"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/textbridge"
 )
 
 func init() {

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/gfx/textbridge"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gfx/textbridge"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func runWithDeadlockWatchdog(t *testing.T, name string, fn func() error) {

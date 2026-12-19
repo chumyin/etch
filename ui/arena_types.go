@@ -3,10 +3,10 @@ package ui
 import (
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/sys/input"
 )
 
 // NodeID identifies a retained slot inside View's dense 5-table arena (0 is invalid).

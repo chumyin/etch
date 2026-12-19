@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type devtoolsTestHarness struct {

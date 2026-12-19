@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/collection"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/kit/collection"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {

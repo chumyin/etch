@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	pubgpu "github.com/ekesti/etch/gfx/gpu"
+	pubgpu "ekesti.dev/etch/gfx/gpu"
 )
 
 func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {

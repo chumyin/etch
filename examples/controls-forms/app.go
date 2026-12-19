@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/kit/collection"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/kit/collection"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 type Plan string

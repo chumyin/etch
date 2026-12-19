@@ -1,6 +1,6 @@
 package input
 
-import "github.com/ekesti/etch/gfx/geom"
+import "ekesti.dev/etch/gfx/geom"
 
 // AccessLineBox is where a line of the Value of a text field shows
 // (AccessNode.LineBoxes).

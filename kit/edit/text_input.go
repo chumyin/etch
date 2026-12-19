@@ -4,13 +4,13 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/sys/clipboard"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/sys/clipboard"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/ui"
 )
 
 const caretBlinkInterval = 530 * time.Millisecond

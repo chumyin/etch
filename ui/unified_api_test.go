@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func TestScopeRebuildsOnParentPropsAndIsolatesInnerState(t *testing.T) {

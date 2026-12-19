@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func TestResponsiveRerunsOnParentPropUpdateAndIsolatesResize(t *testing.T) {

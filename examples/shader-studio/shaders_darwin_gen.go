@@ -4,7 +4,7 @@
 
 package main
 
-import "github.com/ekesti/etch/gfx/gpu"
+import "ekesti.dev/etch/gfx/gpu"
 
 var _etchShaderPayloadAurora = gpu.CompiledPayload{
 	EntryPoint: "_etch_custom_fs",

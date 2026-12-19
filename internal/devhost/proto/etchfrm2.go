@@ -7,11 +7,11 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // ETCHFRM2 magic, version, and section identifiers (6 flat binary sections).

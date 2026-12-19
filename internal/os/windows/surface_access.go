@@ -15,7 +15,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // Assistive technology, such as Narrator, reads native UI through UI

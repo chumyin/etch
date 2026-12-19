@@ -1,13 +1,13 @@
 +++
 title = "Etch 1.0 API Reference"
 nav_title = "Overview & Conventions"
-description = "Exhaustive symbol-level API reference for Etch 1.0 (github.com/ekesti/etch) plus ownership, thread-safety, panic, coordinate, color, and stability contracts."
+description = "Exhaustive symbol-level API reference for Etch 1.0 (ekesti.dev/etch) plus ownership, thread-safety, panic, coordinate, color, and stability contracts."
 badge = "v1.0"
 +++
 
 # Etch 1.0 API Reference
 
-This section is the exhaustive, symbol-level API reference for **Etch 1.0** (`github.com/ekesti/etch`) :badge[31 Public Packages]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} :badge[Stable 1.x]{variant="tip"}. Every package, type, function, method, variable, and constant listed here is extracted directly from the Go source tree.
+This section is the exhaustive, symbol-level API reference for **Etch 1.0** (`ekesti.dev/etch`) :badge[31 Public Packages]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} :badge[Stable 1.x]{variant="tip"}. Every package, type, function, method, variable, and constant listed here is extracted directly from the Go source tree.
 
 ::callout
 +++

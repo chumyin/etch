@@ -3,9 +3,9 @@ package host
 import (
 	"runtime"
 
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func isDevToolsToggleShortcut(ev driver.SurfaceEvent) bool {

@@ -1,15 +1,15 @@
 +++
 title = "Motion & UITest API Reference"
 nav_title = "Motion & UITest"
-description = "Complete symbol reference for github.com/ekesti/etch/motion (springs, tweens, transitions, scroll physics) and github.com/ekesti/etch/ui/uitest (headless testing harness)."
+description = "Complete symbol reference for ekesti.dev/etch/motion (springs, tweens, transitions, scroll physics) and ekesti.dev/etch/ui/uitest (headless testing harness)."
 badge = "motion · uitest"
 +++
 
 # Motion & UITest API Reference
 
 Complete symbol reference for:
-- [`github.com/ekesti/etch/motion`](#package-motion) :badge[Pure Go]{variant="tip"} — Pure-Go springs, tweens, transitions, and scroll physics
-- [`github.com/ekesti/etch/ui/uitest`](#package-uiuitest) :badge[Headless Testing]{variant="info"} — Deterministic headless UI testing harness
+- [`ekesti.dev/etch/motion`](#package-motion) :badge[Pure Go]{variant="tip"} — Pure-Go springs, tweens, transitions, and scroll physics
+- [`ekesti.dev/etch/ui/uitest`](#package-uiuitest) :badge[Headless Testing]{variant="info"} — Deterministic headless UI testing harness
 
 ::callout
 +++
@@ -37,7 +37,7 @@ For conceptual walkthroughs and worked examples, see [Motion & Springs](../guide
 
 ## Package `motion`
 
-Import path: `github.com/ekesti/etch/motion` :badge[Zero Runtime Deps]{variant="tip"} · Guides: [Motion](../guides/motion-and-kit/motion.md), [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
+Import path: `ekesti.dev/etch/motion` :badge[Zero Runtime Deps]{variant="tip"} · Guides: [Motion](../guides/motion-and-kit/motion.md), [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
 
 ### Constants, Easing & Enums
 
@@ -267,7 +267,7 @@ func (s *ScrollState) Step(dt time.Duration, reducedMotion bool) bool
 
 ## Package `ui/uitest`
 
-Import path: `github.com/ekesti/etch/ui/uitest` :badge[Headless · No Display Server]{variant="tip"} · Guide: [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
+Import path: `ekesti.dev/etch/ui/uitest` :badge[Headless · No Display Server]{variant="tip"} · Guide: [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
 
 ### Setup, Backends & Environment
 

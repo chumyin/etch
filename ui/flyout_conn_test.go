@@ -3,13 +3,13 @@ package ui_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
 )
 
 type fakeConnFlyout struct {

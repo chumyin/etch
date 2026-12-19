@@ -1,6 +1,6 @@
 package macos
 
-import "github.com/ekesti/etch"
+import "ekesti.dev/etch"
 
 // Vibrancy is a translucent material that blurs what is behind a window,
 // shown behind a transparent window or flyout (see etch.WindowOptions.Vibrancy).

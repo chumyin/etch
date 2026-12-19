@@ -3,7 +3,7 @@ package input
 import (
 	"time"
 
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 const (

@@ -3,7 +3,7 @@ package ui
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 func (v *View) layoutAll() {

@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // IsPanel reports whether the window was created with

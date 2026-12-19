@@ -5,8 +5,8 @@ package metal
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // TestMetalNagaCompiledWGSLShaderEndToEnd verifies that real gogpu/naga-emitted

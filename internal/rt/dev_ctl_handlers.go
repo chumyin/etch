@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type devEnvView struct {

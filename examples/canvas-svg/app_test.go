@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestCanvasSVGInteractions(t *testing.T) {

@@ -3,16 +3,16 @@ package overlay_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/os/content"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/os/content"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 type mockFlyout struct {

@@ -4,9 +4,9 @@ import (
 	"image"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 // ResidencyTier aliases gfx/gpu.ResidencyTier so OS drivers and L0/L1 share one tier type.

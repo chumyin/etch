@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 type inspSubTabID string

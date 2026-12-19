@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {

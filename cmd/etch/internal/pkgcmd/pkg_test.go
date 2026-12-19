@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
 )
 
 func TestDSStoreEncoding(t *testing.T) {

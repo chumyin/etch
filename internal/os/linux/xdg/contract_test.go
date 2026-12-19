@@ -11,8 +11,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func atspiMsgForPath(p dbus.ObjectPath) dbus.Message {

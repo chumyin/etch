@@ -17,7 +17,7 @@ Animating elements as they enter, exit, or move across layout passes is notoriou
 import (
 	"time"
 
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/ui"
 )
 ```
 

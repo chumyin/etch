@@ -7,7 +7,7 @@ import (
 
 	"github.com/ekesti/wlx/proto/core"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 const (

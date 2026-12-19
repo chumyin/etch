@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func TestHandleBlurProgressiveBackdropEmit(t *testing.T) {

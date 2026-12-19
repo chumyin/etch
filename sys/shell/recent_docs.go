@@ -12,8 +12,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ekesti/etch/internal/os/appfile"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/appfile"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 var recentDocs struct {

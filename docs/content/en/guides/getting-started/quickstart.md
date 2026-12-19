@@ -12,13 +12,13 @@ Before starting, make sure you have Go 1.27.3+ installed ([Installation & Enviro
 
 ::::steps
 :::step{title="Create the Module"}
-Create a new directory and add `github.com/ekesti/etch` along with the project-scoped `etch` CLI tool:
+Create a new directory and add `ekesti.dev/etch` along with the project-scoped `etch` CLI tool:
 
 ```sh [terminal]
 mkdir counter-app && cd counter-app
 go mod init example.com/counter-app
-go get github.com/ekesti/etch
-go get -tool github.com/ekesti/etch/cmd/etch
+go get ekesti.dev/etch
+go get -tool ekesti.dev/etch/cmd/etch
 ```
 :::
 :::step{title="Build a Minimal 25-Line Counter (etch + ui)"}
@@ -37,8 +37,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {
@@ -88,11 +88,11 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {

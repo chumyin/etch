@@ -5,7 +5,7 @@ package darwin
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // TestOcclusionChange tells a popover flyout's surface shown and hidden once

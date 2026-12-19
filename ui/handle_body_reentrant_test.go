@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
 )
 
 // TestHandleBodyReentrantAppendsAndReusesPositionally verifies that calling

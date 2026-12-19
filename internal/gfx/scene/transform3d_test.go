@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 func TestTransform3DProjectUnprojectRoundTrip(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ebitengine/purego/objc"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // paletteItem is a Palette item of three swatches, the second checked.

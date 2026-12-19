@@ -3,8 +3,8 @@ package etch
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/mock"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/mock"
 )
 
 func testFlyout(t *testing.T, opts FlyoutOptions) (*Window, *mock.Window) {

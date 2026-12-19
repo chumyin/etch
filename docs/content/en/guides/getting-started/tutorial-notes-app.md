@@ -34,7 +34,7 @@ Create the module and folder structure *(optional Steps 7 and 8 add `locales/` a
 +++
 title = "folio/"
 +++
-- `go.mod` — Go 1.27.3+ module manifest (including `tool github.com/ekesti/etch/cmd/etch`)
+- `go.mod` — Go 1.27.3+ module manifest (including `tool ekesti.dev/etch/cmd/etch`)
 - `etch.json` — App bundle metadata for `go tool etch dev` and `go tool etch build`
 - `main.go` — Native menus, dialogs, and `etch.App` entry point
 - `notes/`
@@ -51,8 +51,8 @@ Initialize the module, add the project-scoped `etch` CLI tool, and create `etch.
 mkdir -p folio/notes
 cd folio
 go mod init example.com/folio
-go get github.com/ekesti/etch
-go get -tool github.com/ekesti/etch/cmd/etch
+go get ekesti.dev/etch
+go get -tool ekesti.dev/etch/cmd/etch
 ```
 
 ```json [etch.json]
@@ -102,7 +102,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/ui"
 )
 
 type Note struct {
@@ -256,11 +256,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // Actions injects OS-backed operations (menus/dialogs) so notes.Root stays
@@ -642,10 +642,10 @@ import (
 
 	"example.com/folio/notes"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/dialog"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/dialog"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {
@@ -783,8 +783,8 @@ import (
 
 	"example.com/folio/notes"
 
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestFolioCreateEditPinAndFilter(t *testing.T) {
@@ -979,7 +979,7 @@ ui.Provide(c, themeCtx, th, func() {
 Then read `msg := msgCtx.Get(c)` inside `renderSidebar`, `renderNoteRow`, `renderEditor`, and the footer counter `ui.Scope` (replacing `"Folio Notes"` with `msg.AppTitle()`, `noteCountText(count)` with `msg.NoteCount(count)`, etc.).
 :::
 :::step{title="Add a Language menu in main.go"}
-In `main.go`, import `"example.com/folio/locales"` and `"github.com/ekesti/etch/sys/locale"`, use `locales.In(locale.Locale())` inside `exportNote` and `confirmDelete`, and add a **Language** menu to `menu.SetAppMenu`:
+In `main.go`, import `"example.com/folio/locales"` and `"ekesti.dev/etch/sys/locale"`, use `locales.In(locale.Locale())` inside `exportNote` and `confirmDelete`, and add a **Language** menu to `menu.SetAppMenu`:
 
 ```go [main.go]
 {

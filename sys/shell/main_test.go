@@ -7,9 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/os/mock"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/mock"
 )
 
 var fb *mock.Backend

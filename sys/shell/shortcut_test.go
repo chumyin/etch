@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 func TestGlobalShortcut(t *testing.T) {

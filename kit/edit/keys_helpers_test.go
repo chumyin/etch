@@ -3,7 +3,7 @@ package edit_test
 import (
 	"runtime"
 
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/sys/input"
 )
 
 // macKeys mirrors kit/edit's platform editing conventions.

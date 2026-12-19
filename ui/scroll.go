@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"sync"
 
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/sys/input"
 )
 
 type pendingScrollIntoReq struct {

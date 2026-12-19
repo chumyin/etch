@@ -91,17 +91,17 @@ title = "GPU Prewarming & Diagnostics"
 
 The `etch` CLI (`cmd/etch`) provides live development ([`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md)), runtime inspection ([`go tool etch ctl`](../tooling-and-testing/ctl-automation-and-probing.md)), AOT WGSL shader compilation (`go tool etch shaders`), `i18n` catalog codegen ([`go tool etch i18n`](../platform-and-system/i18n-and-localization.md)), icon conversion (`go tool etch icon`), OS bundle builds (`go tool etch build --bundle`), signing/notarization (`go tool etch sign`, `go tool etch notarize`), and release packaging (`go tool etch package`).
 
-**Recommended: project-scoped `go tool etch`.** Register `github.com/ekesti/etch/cmd/etch` as a Go `tool` directive in your project's `go.mod` with `go get -tool github.com/ekesti/etch/cmd/etch`. Prefer this over a global `go install`:
+**Recommended: project-scoped `go tool etch`.** Register `ekesti.dev/etch/cmd/etch` as a Go `tool` directive in your project's `go.mod` with `go get -tool ekesti.dev/etch/cmd/etch`. Prefer this over a global `go install`:
 
-- **Exact version lockstep:** The CLI version is pinned in `go.mod` to the exact same revision as `github.com/ekesti/etch`, preventing protocol or codegen mismatches.
+- **Exact version lockstep:** The CLI version is pinned in `go.mod` to the exact same revision as `ekesti.dev/etch`, preventing protocol or codegen mismatches.
 - **Zero version drift:** Every teammate and CI runner automatically builds and invokes the identical CLI version.
 - **No `PATH` setup:** Works out of the box without adding `$GOPATH/bin` to your shell `PATH`.
 
 ::code-group
 
 ```sh [Project-scoped (recommended)]
-# Adds `tool github.com/ekesti/etch/cmd/etch` to your project's go.mod
-go get -tool github.com/ekesti/etch/cmd/etch
+# Adds `tool ekesti.dev/etch/cmd/etch` to your project's go.mod
+go get -tool ekesti.dev/etch/cmd/etch
 go tool etch version
 # Example output: etch v0.10.0 (darwin/arm64)
 ```
@@ -119,7 +119,7 @@ etch() { go tool etch "$@"; }
 ```sh [Global install (optional)]
 # Optional fallback: installs a single global binary into $GOPATH/bin
 # (may drift from a project's go.mod version)
-CGO_ENABLED=0 go install github.com/ekesti/etch/cmd/etch@latest
+CGO_ENABLED=0 go install ekesti.dev/etch/cmd/etch@latest
 etch version
 ```
 
@@ -127,15 +127,15 @@ etch version
 
 ## 4. Creating a New Project
 
-Etch applications are standard Go modules. Create a directory, initialize `go.mod`, add `github.com/ekesti/etch` along with the project-scoped `etch` CLI tool, and optionally add an `etch.json` manifest so `go tool etch build`, `go tool etch dev`, `go tool etch i18n`, `go tool etch icon`, `go tool etch sign`, and `go tool etch package` read project defaults automatically:
+Etch applications are standard Go modules. Prefer the `ekesti.dev/*` vanity import paths (for example, `ekesti.dev/etch`) unless your proxy, mirror, or tooling has issues resolving them. Create a directory, initialize `go.mod`, add `ekesti.dev/etch` along with the project-scoped `etch` CLI tool, and optionally add an `etch.json` manifest so `go tool etch build`, `go tool etch dev`, `go tool etch i18n`, `go tool etch icon`, `go tool etch sign`, and `go tool etch package` read project defaults automatically:
 
 ::code-group
 
 ```sh [init.sh]
 mkdir hello-etch && cd hello-etch
 go mod init example.com/hello-etch
-go get github.com/ekesti/etch
-go get -tool github.com/ekesti/etch/cmd/etch
+go get ekesti.dev/etch
+go get -tool ekesti.dev/etch/cmd/etch
 ```
 
 ```json [etch.json]

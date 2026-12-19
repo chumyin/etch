@@ -14,10 +14,10 @@ Etch executes scrolling, overscroll rubber-banding, momentum edge capture, discr
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -367,7 +367,7 @@ func PanZoomCanvas(c *ui.Ctx, content func()) ui.Handle {
 
 ## `kit/pane`: Headless `ScrollArea` & `SplitPane`
 
-Package `github.com/ekesti/etch/kit/pane` builds two essential desktop layout primitives on top of `ui.ScrollState`, `ui.Float`, and [`kit/focus`](./kit-overlays-and-focus.md).
+Package `ekesti.dev/etch/kit/pane` builds two essential desktop layout primitives on top of `ui.ScrollState`, `ui.Float`, and [`kit/focus`](./kit-overlays-and-focus.md).
 
 ### `pane.ScrollArea`
 

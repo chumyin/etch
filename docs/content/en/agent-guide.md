@@ -7,54 +7,54 @@ badge = "Agents"
 
 # Etch 1.0 AI Agent Guide
 
-High-density operational reference for coding agents building and verifying **Etch 1.0** (`github.com/ekesti/etch`) apps :badge[Anti-Hallucination]{variant="accent"} :badge[Hard Invariants]{variant="warning"} :badge[Autonomous Verification]{variant="tip"}. Read this file + [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) + [Package Map](./reference/packages.md) before loading task-specific docs.
+High-density operational reference for coding agents building and verifying **Etch 1.0** (`ekesti.dev/etch`) apps :badge[Anti-Hallucination]{variant="accent"} :badge[Hard Invariants]{variant="warning"} :badge[Autonomous Verification]{variant="tip"}. Read this file + [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) + [Package Map](./reference/packages.md) before loading task-specific docs.
 
 ---
 
 ## 1. Canonical Import Map
 
-All public packages in `github.com/ekesti/etch` (`internal/*` is forbidden by Go and `TestSemanticTierImportDAG`):
+All public packages in `ekesti.dev/etch` (`internal/*` is forbidden by Go and `TestSemanticTierImportDAG`). Prefer `ekesti.dev/*` vanity import paths unless a proxy, mirror, or tool cannot resolve them:
 
 ```go [imports.go]
 import (
 	// Core app, retained UI, motion & headless testing
-	"github.com/ekesti/etch"           // App, Window, WindowOptions, NewFlyout, Screen, RunOnMain
-	"github.com/ekesti/etch/ui"        // View, Ctx, Handle, Scope, Memo, State[T], Layout, Style, Canvas
-	"github.com/ekesti/etch/motion"    // SpringSpec/State, TweenSpec/State, TransitionSpec/State, ScrollSpec/State
-	"github.com/ekesti/etch/ui/uitest" // TestView, queries, input, virtual clock, MockFlyoutHost, goldens
+	"ekesti.dev/etch"           // App, Window, WindowOptions, NewFlyout, Screen, RunOnMain
+	"ekesti.dev/etch/ui"        // View, Ctx, Handle, Scope, Memo, State[T], Layout, Style, Canvas
+	"ekesti.dev/etch/motion"    // SpringSpec/State, TweenSpec/State, TransitionSpec/State, ScrollSpec/State
+	"ekesti.dev/etch/ui/uitest" // TestView, queries, input, virtual clock, MockFlyoutHost, goldens
 
 	// L3 headless accessible widgets (built purely on public APIs)
-	"github.com/ekesti/etch/kit/control"    // Button, Link, Checkbox, Switch, RadioGroup, Slider, FormField, ColorPicker
-	"github.com/ekesti/etch/kit/edit"       // TextBuffer, TextInput, TextArea, NumberInput
-	"github.com/ekesti/etch/kit/collection" // Listbox, Select, Combobox, Table, TreeView
-	"github.com/ekesti/etch/kit/nav"        // Tabs, Toolbar, Breadcrumb, Segmented
-	"github.com/ekesti/etch/kit/overlay"    // Dialog, AlertDialog, Sheet, Popover, Tooltip, Menu, ContextMenu, Toaster
-	"github.com/ekesti/etch/kit/pane"       // SplitPane, ScrollArea
-	"github.com/ekesti/etch/kit/focus"      // roving focus, selection models, typeahead, dismiss reasons
+	"ekesti.dev/etch/kit/control"    // Button, Link, Checkbox, Switch, RadioGroup, Slider, FormField, ColorPicker
+	"ekesti.dev/etch/kit/edit"       // TextBuffer, TextInput, TextArea, NumberInput
+	"ekesti.dev/etch/kit/collection" // Listbox, Select, Combobox, Table, TreeView
+	"ekesti.dev/etch/kit/nav"        // Tabs, Toolbar, Breadcrumb, Segmented
+	"ekesti.dev/etch/kit/overlay"    // Dialog, AlertDialog, Sheet, Popover, Tooltip, Menu, ContextMenu, Toaster
+	"ekesti.dev/etch/kit/pane"       // SplitPane, ScrollArea
+	"ekesti.dev/etch/kit/focus"      // roving focus, selection models, typeahead, dismiss reasons
 
 	// Graphics, geometry, SVG & native text shaping
-	"github.com/ekesti/etch/gfx/geom" // Point, Size, Insets, RectF, Transform2D
-	"github.com/ekesti/etch/gfx/gpu"  // ImageHandle, MaterialHandle, TextureHandle, ShaderAsset, MaterialDesc
-	"github.com/ekesti/etch/gfx/svg"  // Doc, Parse, Path, PathBuilder, StrokeStyle
-	"github.com/ekesti/etch/gfx/text" // System, Layout, DocLayout, Style (ui.TextStyle aliases text.Style)
+	"ekesti.dev/etch/gfx/geom" // Point, Size, Insets, RectF, Transform2D
+	"ekesti.dev/etch/gfx/gpu"  // ImageHandle, MaterialHandle, TextureHandle, ShaderAsset, MaterialDesc
+	"ekesti.dev/etch/gfx/svg"  // Doc, Parse, Path, PathBuilder, StrokeStyle
+	"ekesti.dev/etch/gfx/text" // System, Layout, DocLayout, Style (ui.TextStyle aliases text.Style)
 
 	// Zero-CGO cross-platform system services & localization
-	"github.com/ekesti/etch/sys/clipboard" // text/HTML/image/file/MIME read, write, watch
-	"github.com/ekesti/etch/sys/dialog"    // Open, Save, SaveCopy, Message, Error
-	"github.com/ekesti/etch/sys/input"     // Key*, ModPrimary, Cursor*, AccessRole/States, TextInputState
-	"github.com/ekesti/etch/sys/locale"    // OS locale, preferred languages, change listeners
-	"github.com/ekesti/etch/sys/menu"      // SetAppMenu, NewMenu, MenuItem, Role*, accelerators
-	"github.com/ekesti/etch/sys/paths"     // Get(paths.AppData/UserData/Cache/Logs/Resources/Temp/Home)
-	"github.com/ekesti/etch/sys/shell"     // Tray, notifications, deeplinks, single-instance, keychain, hotkeys
-	"github.com/ekesti/etch/sys/spelling"  // OS spell-check (macOS; no-op elsewhere)
-	"github.com/ekesti/etch/sys/theme"     // OS light/dark, accent, SetSource(System|Light|Dark)
-	"github.com/ekesti/etch/sys/transfer"  // Data, Item, TextData, URLData, FileData, Lazy
-	"github.com/ekesti/etch/i18n"          // compiled message catalogs, plurals, formatting, pseudo-l10n
+	"ekesti.dev/etch/sys/clipboard" // text/HTML/image/file/MIME read, write, watch
+	"ekesti.dev/etch/sys/dialog"    // Open, Save, SaveCopy, Message, Error
+	"ekesti.dev/etch/sys/input"     // Key*, ModPrimary, Cursor*, AccessRole/States, TextInputState
+	"ekesti.dev/etch/sys/locale"    // OS locale, preferred languages, change listeners
+	"ekesti.dev/etch/sys/menu"      // SetAppMenu, NewMenu, MenuItem, Role*, accelerators
+	"ekesti.dev/etch/sys/paths"     // Get(paths.AppData/UserData/Cache/Logs/Resources/Temp/Home)
+	"ekesti.dev/etch/sys/shell"     // Tray, notifications, deeplinks, single-instance, keychain, hotkeys
+	"ekesti.dev/etch/sys/spelling"  // OS spell-check (macOS; no-op elsewhere)
+	"ekesti.dev/etch/sys/theme"     // OS light/dark, accent, SetSource(System|Light|Dark)
+	"ekesti.dev/etch/sys/transfer"  // Data, Item, TextData, URLData, FileData, Lazy
+	"ekesti.dev/etch/i18n"          // compiled message catalogs, plurals, formatting, pseudo-l10n
 
 	// OS-specific escape hatches (compile safely as stubs on other OSes)
-	"github.com/ekesti/etch/native/macos"   // Dock, Vibrancy/Liquid Glass, Metal/IOSurface
-	"github.com/ekesti/etch/native/windows" // DWM Mica/Acrylic, JumpList, ThumbBar
-	"github.com/ekesti/etch/native/linux"   // VulkanHandles, SupportsDMABuf, WithVulkanQueue
+	"ekesti.dev/etch/native/macos"   // Dock, Vibrancy/Liquid Glass, Metal/IOSurface
+	"ekesti.dev/etch/native/windows" // DWM Mica/Acrylic, JumpList, ThumbBar
+	"ekesti.dev/etch/native/linux"   // VulkanHandles, SupportsDMABuf, WithVulkanQueue
 )
 ```
 
@@ -86,7 +86,7 @@ Do **not** invent React/Flutter/CSS/Web names. Use exact HEAD Etch 1.0 APIs:
 | `transfer.NewData(...)` | `transfer.New(items...)`, `transfer.TextData(s)`, `transfer.URLData(u)`, `transfer.FileData(paths...)`. |
 | `input.KeyArrowDown`/`Up`/`Left`/`Right` | `input.KeyDown`, `input.KeyUp`, `input.KeyLeft`, `input.KeyRight` (`input.KeyEnter`, `input.KeyEscape`). |
 | `*.etch.mat` | `*.etch.wgsl` fragment shaders compiled via `go tool etch shaders`. |
-| `etch init` | Nonexistent (12 commands under `go tool etch`: `dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`). Use `go mod init` + `go get github.com/ekesti/etch` + `go get -tool github.com/ekesti/etch/cmd/etch`. |
+| `etch init` | Nonexistent (12 commands under `go tool etch`: `dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`). Use `go mod init` + `go get ekesti.dev/etch` + `go get -tool ekesti.dev/etch/cmd/etch`. |
 | `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Update` (goroutine-safe), `(*ui.View).Post(fn)`, `etch.RunOnMain(fn)`, `ui.Task(c, key, fn)`. |
 | `tv.DumpTree()` | `tv.View().Dev().TreeSnapshot()` (`[]ui.DevNodeInfo`) or `tv.AccessTree()`. |
 | Linux X11 / `Xvfb` | **Wayland-only** (`xdg-shell`, requires `WAYLAND_DISPLAY`). Headless Linux CI must use `ui/uitest`. |
@@ -116,7 +116,7 @@ Verified Etch 1.0 contracts that compile cleanly yet silently misbehave or deadl
 | **Shaders & `WithSoftware`** | Inline closures in `asset.WithSoftware(...)` leak global `shaderAssetSlots`/`MaterialRegistry` (hard cap **`65,535`**). GPU pipeline failures silently drop draws. | Pass a **package-level function** to `WithSoftware`. Debug with `go tool etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
 | **UTF-16 vs Runes** | `gfx/text`/`ui.RichText` use **rune** offsets; IME (`sys/input.TextInputClient`) uses **UTF-16 code units** (emoji = 2). | Convert explicitly at IME boundaries. |
 | **Lifecycle & Panics** | No `etch.NewWindow` before `App.WhenReady`. `c.OpenFlyout` returns `nil` in `uitest` without `tv.EnableFlyouts()`. Unrecovered panics exit process. `App.Exit` skips quit hooks/`WaitTasks`. | Create windows in `WhenReady`; call `tv.EnableFlyouts()` in flyout tests; call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. |
-| **CGO & Codegen** | Normal build/test uses `CGO_ENABLED=0`; `-race` needs `CGO_ENABLED=1`. Raw `go build`/`go test` do **NOT** run shader/i18n codegen. | Register the CLI once with `go get -tool github.com/ekesti/etch/cmd/etch`, then run `go tool etch shaders` after `*.etch.wgsl` edits and `go tool etch i18n gen` after `locales/*.json` edits. |
+| **CGO & Codegen** | Normal build/test uses `CGO_ENABLED=0`; `-race` needs `CGO_ENABLED=1`. Raw `go build`/`go test` do **NOT** run shader/i18n codegen. | Register the CLI once with `go get -tool ekesti.dev/etch/cmd/etch`, then run `go tool etch shaders` after `*.etch.wgsl` edits and `go tool etch i18n gen` after `locales/*.json` edits. |
 
 ### Thread-Safety Quick Check
 
@@ -136,7 +136,7 @@ Run all applicable stages before completing any task.
 :::step{title="Stage 1: Codegen & Compile"}
 ```sh [stage1-build.sh]
 # Once per module, pin cmd/etch in go.mod:
-# go get -tool github.com/ekesti/etch/cmd/etch
+# go get -tool ekesti.dev/etch/cmd/etch
 
 go tool etch shaders                               # required after editing any *.etch.wgsl
 go tool etch i18n check && go tool etch i18n gen   # required after editing any locales/*.json
@@ -155,9 +155,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestFeatureFlow(t *testing.T) {

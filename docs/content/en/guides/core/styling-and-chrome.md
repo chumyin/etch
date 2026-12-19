@@ -11,10 +11,10 @@ Etch styles UI nodes through fluent, allocation-free modifiers on `ui.Handle`. R
 ```go [imports.go]
 // Imports used on this page
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/sys/theme"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/sys/theme"
+	"ekesti.dev/etch/ui"
 )
 ```
 

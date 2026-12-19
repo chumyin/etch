@@ -3,8 +3,8 @@ package hit
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func TestRouterCursorInheritance(t *testing.T) {

@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/theme"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/theme"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestWorkspaceAppEndToEndAndSecondaryPrefsWindow(t *testing.T) {

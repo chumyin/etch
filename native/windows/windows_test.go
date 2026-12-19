@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 func TestJumpListSetTasks(t *testing.T) {

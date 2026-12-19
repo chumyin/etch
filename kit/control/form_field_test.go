@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {

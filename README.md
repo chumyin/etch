@@ -6,11 +6,11 @@ Native cross-platform desktop UI framework for pure Go (`CGO_ENABLED=0`) on macO
 
 ### Quick Start
 
-Requires Go 1.27.3+ (`CGO_ENABLED=0`). On Linux, desktop windows require Wayland (`WAYLAND_DISPLAY`); use `ui/uitest` for headless CI.
+Requires Go 1.27.3+ (`CGO_ENABLED=0`). Prefer `ekesti.dev/*` vanity import paths unless a proxy or tool cannot resolve them. On Linux, desktop windows require Wayland (`WAYLAND_DISPLAY`); use `ui/uitest` for headless CI.
 
 ```sh
-go get github.com/ekesti/etch
-go get -tool github.com/ekesti/etch/cmd/etch
+go get ekesti.dev/etch
+go get -tool ekesti.dev/etch/cmd/etch
 go tool etch dev --live
 ```
 

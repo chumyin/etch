@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/appfile"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/appfile"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // Window state is what WindowOptions.StateKey remembers of a window, kept

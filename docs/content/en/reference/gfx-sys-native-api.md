@@ -37,7 +37,7 @@ Complete symbol reference for graphics (`gfx/*`), system services (`sys/*`), OS 
 
 ### Package `gfx/geom`
 
-Import path: `github.com/ekesti/etch/gfx/geom` :badge[Zero Module Deps]{variant="tip"} · Guide: [Canvas, Images & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
+Import path: `ekesti.dev/etch/gfx/geom` :badge[Zero Module Deps]{variant="tip"} · Guide: [Canvas, Images & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
 
 ::param-field
 +++
@@ -74,7 +74,7 @@ func Scale(sx, sy float32) Transform2D; func Rotate(rad float32) Transform2D
 
 ### Package `gfx/gpu`
 
-Import path: `github.com/ekesti/etch/gfx/gpu` :badge[GPU Resources]{variant="accent"} · Guides: [WGSL Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md), [External Textures](../guides/graphics-and-shaders/external-textures-gpu-io.md)
+Import path: `ekesti.dev/etch/gfx/gpu` :badge[GPU Resources]{variant="accent"} · Guides: [WGSL Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md), [External Textures](../guides/graphics-and-shaders/external-textures-gpu-io.md)
 
 ::param-field
 +++
@@ -168,7 +168,7 @@ type ExternalTextureDesc struct {
 
 ### Package `gfx/svg`
 
-Import path: `github.com/ekesti/etch/gfx/svg` :badge[Pure Go SVG]{variant="tip"} · Guide: [Canvas, Images & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
+Import path: `ekesti.dev/etch/gfx/svg` :badge[Pure Go SVG]{variant="tip"} · Guide: [Canvas, Images & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
 
 ::param-field
 +++
@@ -264,7 +264,7 @@ func ParseTransform(s string) (geom.Transform2D, error)
 
 ### Package `gfx/text`
 
-Import path: `github.com/ekesti/etch/gfx/text` :badge[Goroutine-Safe System]{variant="tip"} · Guide: [Text & Rich Text](../guides/core/text-and-rich-text.md)
+Import path: `ekesti.dev/etch/gfx/text` :badge[Goroutine-Safe System]{variant="tip"} · Guide: [Text & Rich Text](../guides/core/text-and-rich-text.md)
 
 ::param-field
 +++
@@ -414,7 +414,7 @@ func IsCombiningMark(r rune) bool; func IsWordRune(r rune) bool; func StandsAlon
 
 ### Package `sys/clipboard`
 
-Import path: `github.com/ekesti/etch/sys/clipboard` :badge[Goroutine-Safe]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+Import path: `ekesti.dev/etch/sys/clipboard` :badge[Goroutine-Safe]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 ::param-field
 +++
@@ -448,7 +448,7 @@ func WatchSupported() bool; func Watch(fn func()) (off func())
 
 ### Package `sys/dialog`
 
-Import path: `github.com/ekesti/etch/sys/dialog` :badge[Goroutine-Safe]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+Import path: `ekesti.dev/etch/sys/dialog` :badge[Goroutine-Safe]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 ::param-field
 +++
@@ -494,7 +494,7 @@ func Message(opts MessageOptions) (MessageResult, error); func Error(title, cont
 
 ### Package `sys/input`
 
-Import path: `github.com/ekesti/etch/sys/input` :badge[Frozen 1.x IME/A11y]{variant="info"} · Guides: [Input, Focus & DnD](../guides/core/input-focus-and-dnd.md), [Native Platform](../guides/platform-and-system/native-platform.md)
+Import path: `ekesti.dev/etch/sys/input` :badge[Frozen 1.x IME/A11y]{variant="info"} · Guides: [Input, Focus & DnD](../guides/core/input-focus-and-dnd.md), [Native Platform](../guides/platform-and-system/native-platform.md)
 
 ::param-field
 +++
@@ -587,7 +587,7 @@ type AccessTextRun struct {
 
 ### Package `sys/locale`
 
-Import path: `github.com/ekesti/etch/sys/locale` · Guide: [i18n & Localization](../guides/platform-and-system/i18n-and-localization.md)
+Import path: `ekesti.dev/etch/sys/locale` · Guide: [i18n & Localization](../guides/platform-and-system/i18n-and-localization.md)
 
 ::param-field
 +++
@@ -608,7 +608,7 @@ func OnLocaleChanged(fn func(locale string)) (off func()); func OnRegionChanged(
 
 ### Package `sys/menu`
 
-Import path: `github.com/ekesti/etch/sys/menu` :badge[Thread-Safe Mutation]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+Import path: `ekesti.dev/etch/sys/menu` :badge[Thread-Safe Mutation]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 ::param-field
 +++
@@ -657,7 +657,7 @@ func Separator() *MenuItem
 
 ### Package `sys/paths`
 
-Import path: `github.com/ekesti/etch/sys/paths` · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
+Import path: `ekesti.dev/etch/sys/paths` · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 ::param-field
 +++
@@ -675,7 +675,7 @@ func Get(name Name) (string, error); func Set(name Name, path string)
 
 ### Package `sys/shell`
 
-Import path: `github.com/ekesti/etch/sys/shell` :badge[Capability Probes]{variant="info"} · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
+Import path: `ekesti.dev/etch/sys/shell` :badge[Capability Probes]{variant="info"} · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 ::param-field
 +++
@@ -753,7 +753,7 @@ var Secrets SecretsModule // Service(string) SecretsModule; Get(string) ([]byte,
 
 ### Package `sys/spelling`
 
-Import path: `github.com/ekesti/etch/sys/spelling` :badge[macOS · No-Op Elsewhere]{variant="warning"} · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
+Import path: `ekesti.dev/etch/sys/spelling` :badge[macOS · No-Op Elsewhere]{variant="warning"} · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 ::param-field
 +++
@@ -775,7 +775,7 @@ func PredictsInline() bool; func Predict(text string, at int, cb func(string))
 
 ### Package `sys/theme`
 
-Import path: `github.com/ekesti/etch/sys/theme` · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
+Import path: `ekesti.dev/etch/sys/theme` · Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 ::param-field
 +++
@@ -797,7 +797,7 @@ func Preferences() Prefs; func WindowButtons() ButtonLayout; func OnUpdated(func
 
 ### Package `sys/transfer`
 
-Import path: `github.com/ekesti/etch/sys/transfer` :badge[Zero Module Deps]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+Import path: `ekesti.dev/etch/sys/transfer` :badge[Zero Module Deps]{variant="tip"} · Guide: [Menus, Dialogs & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 ::param-field
 +++
@@ -840,7 +840,7 @@ type Result struct { Operation Operation; Canceled, Escaped bool; Point image.Po
 
 ### Package `sys/updater`
 
-Import path: `github.com/ekesti/etch/sys/updater` :badge[Signed Ed25519 + VCDIFF]{variant="tip"} · Guide: [CLI Reference & Signed Releases](../guides/tooling-and-testing/cli-reference.md#etch-keygen)
+Import path: `ekesti.dev/etch/sys/updater` :badge[Signed Ed25519 + VCDIFF]{variant="tip"} · Guide: [CLI Reference & Signed Releases](../guides/tooling-and-testing/cli-reference.md#etch-keygen)
 
 ::param-field
 +++
@@ -942,7 +942,7 @@ All three `native/*` packages compile on **every** OS; calls on non-matching pla
 
 ### Package `native/macos`
 
-Import path: `github.com/ekesti/etch/native/macos` :badge[macOS · Stubs Elsewhere]{variant="warning"}
+Import path: `ekesti.dev/etch/native/macos` :badge[macOS · Stubs Elsewhere]{variant="warning"}
 
 ::param-field
 +++
@@ -985,7 +985,7 @@ type Vibrancy = etch.Vibrancy // VibrancyNone, Window, Content, Sidebar, Header,
 
 ### Package `native/windows`
 
-Import path: `github.com/ekesti/etch/native/windows` :badge[Windows · Stubs Elsewhere]{variant="warning"}
+Import path: `ekesti.dev/etch/native/windows` :badge[Windows · Stubs Elsewhere]{variant="warning"}
 
 ::param-field
 +++
@@ -1006,7 +1006,7 @@ type Vibrancy = etch.Vibrancy // VibrancyNone, VibrancyMica ("mica"), VibrancyAc
 
 ### Package `native/linux`
 
-Import path: `github.com/ekesti/etch/native/linux` :badge[Linux · Stubs Elsewhere]{variant="warning"}
+Import path: `ekesti.dev/etch/native/linux` :badge[Linux · Stubs Elsewhere]{variant="warning"}
 
 ::param-field
 +++
@@ -1026,7 +1026,7 @@ func VulkanHandles() (VulkanContext, bool); func SupportsDMABuf() bool; func Wit
 
 ## Package `i18n`
 
-Import path: `github.com/ekesti/etch/i18n` :badge[CLDR · ICU · Pseudo-l10n]{variant="tip"} · Guide: [i18n & Localization](../guides/platform-and-system/i18n-and-localization.md)
+Import path: `ekesti.dev/etch/i18n` :badge[CLDR · ICU · Pseudo-l10n]{variant="tip"} · Guide: [i18n & Localization](../guides/platform-and-system/i18n-and-localization.md)
 
 ::param-field
 +++

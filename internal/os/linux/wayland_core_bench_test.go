@@ -18,7 +18,7 @@ import (
 	wlxdg "github.com/ekesti/wlx/proto/xdg"
 	"golang.org/x/sys/unix"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // coreBenchTransport is a zero-socket in-process wlx.Transport for deterministic

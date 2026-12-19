@@ -3,10 +3,10 @@ package devtools
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
 )
 
 func TestL1TabRenderCleanly(t *testing.T) {

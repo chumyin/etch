@@ -16,9 +16,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/keygencmd"
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/keygencmd"
+	"ekesti.dev/etch/internal/update"
 )
 
 func TestUpdateLDFlagsContract(t *testing.T) {
@@ -41,12 +41,12 @@ func TestUpdateLDFlagsContract(t *testing.T) {
 		t.Fatalf("updateLDFlags: %v", err)
 	}
 	for _, want := range []string{
-		"-X github.com/ekesti/etch/sys/updater.buildFeed=https://incipit.updates.elm.fm",
-		"-X github.com/ekesti/etch/sys/updater.buildKeys=" + pub,
-		"-X github.com/ekesti/etch/sys/updater.buildTarget=darwin-arm64",
-		"-X github.com/ekesti/etch/sys/updater.buildChannel=prerelease",
-		"-X github.com/ekesti/etch/sys/updater.buildVersion=1.0.0-alpha.15",
-		"-X github.com/ekesti/etch/sys/updater.buildIdentifier=fm.elm.incipit",
+		"-X ekesti.dev/etch/sys/updater.buildFeed=https://incipit.updates.elm.fm",
+		"-X ekesti.dev/etch/sys/updater.buildKeys=" + pub,
+		"-X ekesti.dev/etch/sys/updater.buildTarget=darwin-arm64",
+		"-X ekesti.dev/etch/sys/updater.buildChannel=prerelease",
+		"-X ekesti.dev/etch/sys/updater.buildVersion=1.0.0-alpha.15",
+		"-X ekesti.dev/etch/sys/updater.buildIdentifier=fm.elm.incipit",
 	} {
 		if !strings.Contains(flags, want) {
 			t.Fatalf("updateLDFlags missing %q:\n%s", want, flags)
@@ -77,11 +77,11 @@ func TestPackageLDFlagsContract(t *testing.T) {
 		t.Fatalf("composeLDFlags: %v", err)
 	}
 	for _, want := range []string{
-		"-X 'github.com/ekesti/etch.packageName=My App'",
-		"-X github.com/ekesti/etch.packageVersion=1.2.3",
-		"-X github.com/ekesti/etch.packageIdentifier=com.example.myapp",
-		"-X github.com/ekesti/etch.packageURLSchemes=myapp,etch+doc",
-		"-X github.com/ekesti/etch.packageFileExtensions=md,txt,note",
+		"-X 'ekesti.dev/etch.packageName=My App'",
+		"-X ekesti.dev/etch.packageVersion=1.2.3",
+		"-X ekesti.dev/etch.packageIdentifier=com.example.myapp",
+		"-X ekesti.dev/etch.packageURLSchemes=myapp,etch+doc",
+		"-X ekesti.dev/etch.packageFileExtensions=md,txt,note",
 	} {
 		if !strings.Contains(flags, want) {
 			t.Fatalf("composeLDFlags missing %q:\n%s", want, flags)
@@ -93,12 +93,12 @@ func TestPackageLDFlagsContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("composeLDFlags plain: %v", err)
 	}
-	if strings.Contains(plain, "github.com/ekesti/etch.package") {
+	if strings.Contains(plain, "ekesti.dev/etch.package") {
 		t.Fatalf("non-packaged build should not inject package* ldflags:\n%s", plain)
 	}
 
 	// Quoting with single and double quotes.
-	if got := ldflagsQuote(`github.com/ekesti/etch.packageName=Bob's "App"`); got != `"github.com/ekesti/etch.packageName=Bob's \"App\""` {
+	if got := ldflagsQuote(`ekesti.dev/etch.packageName=Bob's "App"`); got != `"ekesti.dev/etch.packageName=Bob's \"App\""` {
 		t.Fatalf("unexpected ldflagsQuote result: %s", got)
 	}
 }

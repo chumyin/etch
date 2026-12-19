@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 const (

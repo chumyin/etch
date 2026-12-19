@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func (v *View) buildDirty() {

@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"github.com/ebitengine/purego/objc"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // A Palette submenu shows in place of its item as a row of swatches Etch

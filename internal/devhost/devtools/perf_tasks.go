@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/ui"
 )
 
 func renderTasksSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {

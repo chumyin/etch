@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gfx/textbridge"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/textbridge"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func TestAtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {

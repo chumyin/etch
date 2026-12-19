@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/sys/input"
 )
 
 type tagged struct {

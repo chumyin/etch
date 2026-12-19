@@ -8,7 +8,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gpu/d3d12"
+	"ekesti.dev/etch/internal/gpu/d3d12"
 )
 
 var (

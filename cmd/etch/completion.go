@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/ctlcmd"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func newCompletionCmd(root *cobra.Command) *cobra.Command {

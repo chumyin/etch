@@ -3,7 +3,7 @@ package scene
 import (
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 // CompositorLayerKind identifies the OS compositor promotion role of a layer.

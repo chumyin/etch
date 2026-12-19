@@ -3,11 +3,11 @@ package ui
 import (
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	igpu "github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/gpu"
+	igpu "ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt"
 )
 
 // MaterialKind selects the surface material backing a node.

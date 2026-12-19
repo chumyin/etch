@@ -1,6 +1,6 @@
 package scene
 
-import "github.com/ekesti/etch/gfx/geom"
+import "ekesti.dev/etch/gfx/geom"
 
 // CullMode selects whether per-frame visibility culling runs on CPU or GPU compute.
 type CullMode uint8

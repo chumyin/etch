@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 type customGrid2Col struct{}

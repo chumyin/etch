@@ -1,9 +1,9 @@
 package etch
 
 import (
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // OnClose is called when the window is about to close. Call

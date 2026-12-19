@@ -1,6 +1,6 @@
 package gpu
 
-import pubgpu "github.com/ekesti/etch/gfx/gpu"
+import pubgpu "ekesti.dev/etch/gfx/gpu"
 
 // MaxCustomTextures aliases the public gfx/gpu limit.
 const MaxCustomTextures = pubgpu.MaxCustomTextures

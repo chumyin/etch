@@ -1,8 +1,8 @@
 package gpu
 
 import (
-	pubgpu "github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/gpubridge"
+	pubgpu "ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpubridge"
 )
 
 func MakeImageHandle(id uint16, gen uint64) pubgpu.ImageHandle {

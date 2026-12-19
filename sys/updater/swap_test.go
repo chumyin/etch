@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/internal/update"
 )
 
 func swapTree(t *testing.T, files map[string]string, list []string) string {

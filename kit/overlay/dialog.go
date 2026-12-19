@@ -1,8 +1,8 @@
 package overlay
 
 import (
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // OverlayState reports the visibility and ChannelBank-driven transition progress

@@ -5,8 +5,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/sys/input"
 )
 
 type PanPhase uint8

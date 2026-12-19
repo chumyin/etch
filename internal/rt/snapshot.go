@@ -3,12 +3,12 @@ package rt
 import (
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 const ScaleHysteresisRatio = float32(1.25)

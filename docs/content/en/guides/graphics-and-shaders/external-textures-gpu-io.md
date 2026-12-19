@@ -12,9 +12,9 @@ Etch's External Texture pipeline lets applications composite externally produced
 import (
 	"myapp/fx" // generated *.etch.wgsl shader package (when binding Tex0..Tex3)
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/ui"
 )
 ```
 

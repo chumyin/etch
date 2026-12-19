@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/cmd/etch/internal/term"
 )
 
 type ctlRect struct {

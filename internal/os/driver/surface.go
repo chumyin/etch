@@ -1,8 +1,8 @@
 package driver
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/input"
 	"log"
 	"os"
 	"strings"

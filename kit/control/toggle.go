@@ -3,9 +3,9 @@ package control
 import (
 	"slices"
 
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // CheckState represents the three states of a checkbox (unchecked, checked, mixed).

@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 type scrubSyncMem struct {

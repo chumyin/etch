@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 func TestPower(t *testing.T) {

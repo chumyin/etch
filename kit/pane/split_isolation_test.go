@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestSplitPaneSashHoverFocusIsolatesPaneBodies(t *testing.T) {

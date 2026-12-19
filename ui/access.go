@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/ekesti/etch/gfx/geom"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/gfx/geom"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/input"
 )
 
 type Access struct {

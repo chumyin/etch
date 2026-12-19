@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/widgets"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/widgets"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {

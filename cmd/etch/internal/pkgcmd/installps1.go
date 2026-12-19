@@ -9,7 +9,7 @@ import (
 	"text/template"
 	"unicode/utf16"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
 )
 
 // InstallPS1Name is the Windows PowerShell installer script filename.

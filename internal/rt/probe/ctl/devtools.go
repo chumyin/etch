@@ -1,6 +1,6 @@
 package ctl
 
-import "github.com/ekesti/etch/internal/rt/probe"
+import "ekesti.dev/etch/internal/rt/probe"
 
 // Canonical DevTools control-plane command names shared by Tier 0 agents (etch ctl)
 // and Tier 0.5 GUI (DevToolsView) across standalone Process B and --live Process A.

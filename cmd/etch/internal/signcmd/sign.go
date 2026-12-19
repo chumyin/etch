@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
 )
 
 const codesignPatience = 15 * time.Second

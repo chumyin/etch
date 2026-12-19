@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // Node is a snapshot handle to an element in the retained UI / accessibility tree.

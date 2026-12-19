@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func TestSpellingCheckAndGuesses(t *testing.T) {

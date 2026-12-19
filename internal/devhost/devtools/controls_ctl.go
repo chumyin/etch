@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 const defaultVisibleCtlHistory = 10

@@ -3,7 +3,7 @@ package gpu
 import (
 	"slices"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // PoolSyncKind selects one epoch-tracked GPUScene pool (see the pool upload

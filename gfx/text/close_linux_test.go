@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 // Systems made with New (as per-surface Systems are) release their Pango font

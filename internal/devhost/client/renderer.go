@@ -5,11 +5,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // SendFrameAsync encodes pkt as ETCHFRM2 into the double-buffered SHM ring (or inline MsgFrame

@@ -3,9 +3,9 @@ package ui
 import (
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/sys/menu"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/sys/menu"
 )
 
 // EnvPreferences holds desktop accessibility and motion preferences exposed on Env.

@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestLayoutGalleryPrimitivesResponsiveAndScroll(t *testing.T) {

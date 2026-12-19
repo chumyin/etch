@@ -2,9 +2,9 @@
 //
 // Core package etch covers App, Window/Flyout, Screen, Content, and the main
 // event loop. Unified cross-platform desktop capabilities live in
-// github.com/ekesti/etch/sys/* (theme, menu, dialog, clipboard, locale, paths,
+// ekesti.dev/etch/sys/* (theme, menu, dialog, clipboard, locale, paths,
 // shell, input, transfer) and OS-specific escape hatches live in
-// github.com/ekesti/etch/native/{macos,windows,linux}.
+// ekesti.dev/etch/native/{macos,windows,linux}.
 //
 // # Threading
 //
@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/bootstrap"
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/version"
+	"ekesti.dev/etch/internal/os/bootstrap"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/version"
 )
 
 // Version is the Etch framework version.

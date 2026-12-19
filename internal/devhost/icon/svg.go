@@ -2,7 +2,7 @@
 // by gfx/svg path compilation, plus a curated catalog of crisp 24x24 icons.
 package icon
 
-import "github.com/ekesti/etch/gfx/svg"
+import "ekesti.dev/etch/gfx/svg"
 
 // ParsePath parses an SVG 1.1 path data string (d attribute) into svg.PathCmds.
 func ParsePath(d string) ([]svg.PathCmd, error) {

@@ -5,9 +5,9 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	igpu "github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/gpu"
+	igpu "ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func TestColorExplicitTransparentAndIsZero(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"math"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // A Shade is how light the color of text is, from 0 (dark) to Shades-1

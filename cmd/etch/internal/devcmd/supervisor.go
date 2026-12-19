@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/cmd/etch/internal/tier0"
-	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/cmd/etch/internal/tier0"
+	"ekesti.dev/etch/cmd/etch/internal/tracecmd"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type stringSliceFlag []string

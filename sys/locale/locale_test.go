@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 func TestLocaleHelpers(t *testing.T) {

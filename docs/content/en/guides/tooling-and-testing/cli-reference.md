@@ -7,18 +7,18 @@ badge = "CLI"
 
 # CLI Reference (`etch`)
 
-The `etch` command-line tool (`github.com/ekesti/etch/cmd/etch`) is the unified pure-Go toolchain for developing, inspecting, compiling shaders and localization catalogs, building OS bundles, code-signing, notarizing, and packaging Etch desktop applications :badge[Pure Go]{variant="tip"} :badge[CGO_ENABLED=0]{variant="accent"}.
+The `etch` command-line tool (`ekesti.dev/etch/cmd/etch`) is the unified pure-Go toolchain for developing, inspecting, compiling shaders and localization catalogs, building OS bundles, code-signing, notarizing, and packaging Etch desktop applications :badge[Pure Go]{variant="tip"} :badge[CGO_ENABLED=0]{variant="accent"}.
 
 ## Installing the CLI
 
 Add `cmd/etch` as a **project-scoped Go tool** in your `go.mod` (recommended, zero CGO required):
 
 ```bash [install.sh]
-go get -tool github.com/ekesti/etch/cmd/etch
+go get -tool ekesti.dev/etch/cmd/etch
 go tool etch version
 ```
 
-This records `tool github.com/ekesti/etch/cmd/etch` in your `go.mod`, pinning the exact CLI version alongside your `github.com/ekesti/etch` module dependency so every developer and CI runner invokes the same toolchain via `go tool etch <command>` with no global installation or `PATH` setup.
+This records `tool ekesti.dev/etch/cmd/etch` in your `go.mod`, pinning the exact CLI version alongside your `ekesti.dev/etch` module dependency so every developer and CI runner invokes the same toolchain via `go tool etch <command>` with no global installation or `PATH` setup.
 
 Example output (matches `internal/version/version.go`):
 
@@ -31,7 +31,7 @@ etch v0.10.0 (darwin/arm64)
 type = "note"
 title = "Optional global install fallback"
 +++
-If you occasionally want `etch` on your `PATH` outside a Go module, you can optionally install it globally with `go install github.com/ekesti/etch/cmd/etch@latest`. For project repositories, `//go:generate`, and CI pipelines, prefer `go get -tool github.com/ekesti/etch/cmd/etch` and `go tool etch` so the CLI version stays locked to `go.mod`.
+If you occasionally want `etch` on your `PATH` outside a Go module, you can optionally install it globally with `go install ekesti.dev/etch/cmd/etch@latest`. For project repositories, `//go:generate`, and CI pipelines, prefer `go get -tool ekesti.dev/etch/cmd/etch` and `go tool etch` so the CLI version stays locked to `go.mod`.
 ::
 
 ## Global Flags & Exit Codes
@@ -546,7 +546,7 @@ go tool etch package --format tar.gz,deb --arch amd64 --checksums dist/linux-amd
 
 ## CI/CD Runner & Tooling Requirements Matrix
 
-Because Etch builds with `CGO_ENABLED=0` and `tool github.com/ekesti/etch/cmd/etch` is pinned in `go.mod`, CI runners do not need a separate global `go install` step — invoke `go tool etch ...` directly with only the Go toolchain installed. Most release steps are 100% pure Go and cross-compile from any OS runner; only OS-vendor signing, notarization, DMG creation, and optional precompiled `.metallib` shaders require a host OS runner:
+Because Etch builds with `CGO_ENABLED=0` and `tool ekesti.dev/etch/cmd/etch` is pinned in `go.mod`, CI runners do not need a separate global `go install` step — invoke `go tool etch ...` directly with only the Go toolchain installed. Most release steps are 100% pure Go and cross-compile from any OS runner; only OS-vendor signing, notarization, DMG creation, and optional precompiled `.metallib` shaders require a host OS runner:
 
 | Command / Artifact | Runner OS Required | External Host Tools Needed | Notes |
 | :--- | :--- | :--- | :--- |

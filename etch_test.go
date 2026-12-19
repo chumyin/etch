@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/mock"
+	"ekesti.dev/etch/internal/os/mock"
 )
 
 var fb *mock.Backend

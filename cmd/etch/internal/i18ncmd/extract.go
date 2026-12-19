@@ -157,7 +157,7 @@ func scanInlineCalls(dirs []string, excludeDir string) ([]extractedString, error
 			}
 			aliases := make(map[string]bool)
 			for _, imp := range f.Imports {
-				if strings.Trim(imp.Path.Value, `"`) == "github.com/ekesti/etch/i18n" {
+				if strings.Trim(imp.Path.Value, `"`) == "ekesti.dev/etch/i18n" {
 					name := "i18n"
 					if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
 						name = imp.Name.Name

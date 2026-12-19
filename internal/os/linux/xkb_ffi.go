@@ -7,7 +7,7 @@ import (
 
 	wlxkb "github.com/ekesti/wlx/xkb"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // XKB keysym constants (xkbcommon/xkbcommon-keysyms.h).

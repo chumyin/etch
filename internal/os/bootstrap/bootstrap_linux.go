@@ -3,8 +3,8 @@
 package bootstrap
 
 import (
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/linux"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/linux"
 )
 
 // NewBackend constructs the native OS backend for this host.

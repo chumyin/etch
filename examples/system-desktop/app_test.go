@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/sys/dialog"
-	"github.com/ekesti/etch/sys/spelling"
-	"github.com/ekesti/etch/sys/theme"
-	"github.com/ekesti/etch/sys/updater"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/sys/dialog"
+	"ekesti.dev/etch/sys/spelling"
+	"ekesti.dev/etch/sys/theme"
+	"ekesti.dev/etch/sys/updater"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func mockHooks(recorded *[]string) DesktopHooks {

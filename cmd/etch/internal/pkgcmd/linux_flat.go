@@ -18,8 +18,8 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/iconcmd"
 )
 
 // WriteLinuxDesktopFiles writes the flat self-update Linux metadata files into

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 type exprTokKind uint8

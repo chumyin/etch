@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/pkgcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/signcmd"
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/iconcmd"
+	"ekesti.dev/etch/cmd/etch/internal/pkgcmd"
+	"ekesti.dev/etch/cmd/etch/internal/signcmd"
+	"ekesti.dev/etch/internal/update"
 )
 
 // Result holds the outputs produced by ExecuteAll.

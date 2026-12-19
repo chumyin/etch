@@ -10,7 +10,7 @@ import (
 	"github.com/ekesti/wlx/proto/wlr"
 	wlxdg "github.com/ekesti/wlx/proto/xdg"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 const (

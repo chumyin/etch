@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestCrossPlatformShortcutMatchingAndLabels(t *testing.T) {

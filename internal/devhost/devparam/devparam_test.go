@@ -4,9 +4,9 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	lowdevparam "github.com/ekesti/etch/internal/devparam"
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	lowdevparam "ekesti.dev/etch/internal/devparam"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func TestDevParamCtlPatchAndClearReset(t *testing.T) {

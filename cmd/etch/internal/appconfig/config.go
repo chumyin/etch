@@ -21,7 +21,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ekesti/etch/i18n"
+	"ekesti.dev/etch/i18n"
 )
 
 // FileName is the standard project manifest filename looked up in the working directory.

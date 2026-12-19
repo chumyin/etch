@@ -3,7 +3,7 @@ package windows
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func TestApplicationByExecutable(t *testing.T) {

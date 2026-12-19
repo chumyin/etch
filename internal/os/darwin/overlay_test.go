@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func TestSyncOverlaysCoreAnimationHelpers(t *testing.T) {

@@ -3,11 +3,11 @@ package ui
 import (
 	"time"
 
-	igpu "github.com/ekesti/etch/internal/gfx/gpu"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/uibridge"
+	igpu "ekesti.dev/etch/internal/gfx/gpu"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/uibridge"
 )
 
 func unpackBridgeViewArgs(root, opts any) (fn func(*Ctx), o ViewOptions) {

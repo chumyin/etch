@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/internal/update"
 )
 
 type mirrorOpener func(ctx context.Context, url string, offset int64) (io.ReadCloser, bool, error)

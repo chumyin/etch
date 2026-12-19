@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 // MaxSpanTags caps the fixed process-wide span tag registry so Probe storage

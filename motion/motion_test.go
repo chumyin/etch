@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/sys/input"
 )
 
 func assertZeroPointers(t *testing.T, v any, name string) {

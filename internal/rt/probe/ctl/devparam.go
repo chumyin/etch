@@ -1,6 +1,6 @@
 package ctl
 
-import "github.com/ekesti/etch/internal/devparam"
+import "ekesti.dev/etch/internal/devparam"
 
 // EnterDevParamBuild marks entry into an active UI build pass for Tier 0 live-patching.
 func EnterDevParamBuild() {

@@ -3,7 +3,7 @@ package text_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/text"
+	"ekesti.dev/etch/gfx/text"
 )
 
 func TestIntrinsicWidths(t *testing.T) {

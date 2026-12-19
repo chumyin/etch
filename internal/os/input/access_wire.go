@@ -1,7 +1,7 @@
 package input
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 	"slices"
 	// AccessTree is the content of a surface for assistive technology, such as
 	// screen readers: the elements a user can perceive and act on.

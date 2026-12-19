@@ -20,10 +20,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ekesti/etch/internal/devparam"
+	"ekesti.dev/etch/internal/devparam"
 )
 
-const etchImportPath = "github.com/ekesti/etch"
+const etchImportPath = "ekesti.dev/etch"
 
 type listedModule struct {
 	Path string `json:"Path"`
@@ -133,7 +133,7 @@ func (e *Engine) prepareOverlayWork(ctx context.Context) (overlayJSONPath string
 	if len(replaceMap) > 0 {
 		const bridgeSrc = `package etch
 
-import __devparam "github.com/ekesti/etch/internal/devhost/devparam"
+import __devparam "ekesti.dev/etch/internal/devhost/devparam"
 
 func EtchTier0Param[T __devparam.DevParamScalar](id uint32, def T) T {
 	return __devparam.DevParam(id, def)

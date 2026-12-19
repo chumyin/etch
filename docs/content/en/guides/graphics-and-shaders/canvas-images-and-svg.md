@@ -22,11 +22,11 @@ import (
 	_ "image/jpeg" // register JPEG decoder for image.Decode
 	_ "image/png"  // register PNG decoder for image.Decode
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -34,7 +34,7 @@ import (
 
 ## Geometry Primitives (`gfx/geom`)
 
-`github.com/ekesti/etch/gfx/geom` defines DIP-space (device-independent pixel) geometry types used across layout, hit-testing, `Canvas`, and `svg`.
+`ekesti.dev/etch/gfx/geom` defines DIP-space (device-independent pixel) geometry types used across layout, hit-testing, `Canvas`, and `svg`.
 
 ### Core Types
 
@@ -85,9 +85,9 @@ When only canvas visuals change (for example, a live oscilloscope, waveform, or 
 
 ```go [waveform.go]
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/ui"
 )
 
 func WaveformPanel(c *ui.Ctx, samples *AtomicSamples) ui.Handle {
@@ -277,7 +277,7 @@ import (
 	"image"
 	_ "image/png"
 
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/ui"
 )
 
 //go:embed logo.png
@@ -309,9 +309,9 @@ import (
 	_ "image/png"
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/ui"
 )
 
 //go:embed hero.png
@@ -388,7 +388,7 @@ ui.AsyncImage(c, imageURL, func(ctx context.Context) (image.Image, error) {
 
 ## Pure-Go Vector SVG (`gfx/svg` & `ui.SVG`)
 
-`github.com/ekesti/etch/gfx/svg` is a pure-Go, zero-dependency SVG parser and compiler that lowers SVG documents into a flat, immutable, goroutine-safe `*svg.Doc` IR ready for **zero-allocation emission** onto Etch's GPU curve pipeline.
+`ekesti.dev/etch/gfx/svg` is a pure-Go, zero-dependency SVG parser and compiler that lowers SVG documents into a flat, immutable, goroutine-safe `*svg.Doc` IR ready for **zero-allocation emission** onto Etch's GPU curve pipeline.
 
 ```mermaid
 flowchart LR

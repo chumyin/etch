@@ -1,10 +1,10 @@
 package uitest
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/ui"
 )
 
 // MockFlyoutHost captures OS flyouts opened by a TestView through the real

@@ -2,7 +2,7 @@
 
 package macos
 
-import "github.com/ekesti/etch/internal/gpu/metal"
+import "ekesti.dev/etch/internal/gpu/metal"
 
 // MetalDevice returns Etch's shared id<MTLDevice> pointer for zero-copy native
 // Metal encoding, or 0 if Metal is unavailable.

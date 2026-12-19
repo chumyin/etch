@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/svg"
+	"ekesti.dev/etch/gfx/svg"
 )
 
 func TestNeedsStrokeExpansion(t *testing.T) {

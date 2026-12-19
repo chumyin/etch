@@ -46,7 +46,7 @@ flowchart LR
 
 ## Quick Workflow Index
 
-- **Add the project-scoped CLI to `go.mod`:** Run `go get -tool github.com/ekesti/etch/cmd/etch` once to pin `tool github.com/ekesti/etch/cmd/etch` in your module, then run any command with `go tool etch <command>`. See [Installing the CLI](./cli-reference.md#installing-the-cli).
+- **Add the project-scoped CLI to `go.mod`:** Run `go get -tool ekesti.dev/etch/cmd/etch` once to pin `tool ekesti.dev/etch/cmd/etch` in your module, then run any command with `go tool etch <command>`. See [Installing the CLI](./cli-reference.md#installing-the-cli).
 - **Iterate with zero-flicker hot reload:** Run `go tool etch dev --live` to keep OS windows and the GPU context alive across edits while automatically hot-patching scalar literals (Tier 0) or swapping the compiled binary (Tier 1). See [Live Mode & DevTools Workbench](./live-mode-and-devtools.md).
 - **Compile custom WGSL shaders ahead of time:** Place `*.etch.wgsl` files in any Go package and run `go tool etch shaders` (or let `go tool etch dev` and `go tool etch build` run it automatically). See [CLI Reference](./cli-reference.md#etch-shaders) and [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md).
 - **Inspect or automate a running app from your terminal or agent:** Run `go tool etch ctl status`, `go tool etch ctl tree`, `go tool etch ctl pixel <x> <y>`, `go tool etch ctl audit all`, or `go tool etch ctl screenshot -o frame.png`. See [Automation, Control Plane & Probing](./ctl-automation-and-probing.md).

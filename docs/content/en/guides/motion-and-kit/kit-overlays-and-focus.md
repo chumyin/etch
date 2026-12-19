@@ -7,17 +7,17 @@ badge = "L3"
 
 # Overlays (`kit/overlay`) & Focus Primitives (`kit/focus`)
 
-This guide covers all transient overlay widgets in `github.com/ekesti/etch/kit/overlay` — including how menus seamlessly upgrade to OS-backed `ui.Flyout` windows — and the reusable focus, selection, typeahead, and hover-coordination primitives in `github.com/ekesti/etch/kit/focus`.
+This guide covers all transient overlay widgets in `ekesti.dev/etch/kit/overlay` — including how menus seamlessly upgrade to OS-backed `ui.Flyout` windows — and the reusable focus, selection, typeahead, and hover-coordination primitives in `ekesti.dev/etch/kit/focus`.
 
 ```go [imports.go]
 // Imports used on this page
 import (
 	"time"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -481,7 +481,7 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 
 ## Part 2: `kit/focus`
 
-Package `github.com/ekesti/etch/kit/focus` provides the standalone headless building blocks you can use directly when authoring custom accessible widgets.
+Package `ekesti.dev/etch/kit/focus` provides the standalone headless building blocks you can use directly when authoring custom accessible widgets.
 
 ### `focus.RovingController`
 

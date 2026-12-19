@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	sysinput "github.com/ekesti/etch/sys/input"
+	sysinput "ekesti.dev/etch/sys/input"
 )
 
 type EventPhase uint8

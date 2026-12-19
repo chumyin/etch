@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 func TestSetAndGetOverride(t *testing.T) {

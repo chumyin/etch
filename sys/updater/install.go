@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/internal/update"
 )
 
 // Availability reports whether this client can currently self-update and, if

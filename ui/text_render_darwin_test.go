@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gpu/metal"
+	"ekesti.dev/etch/internal/gpu/software"
 )
 
 func TestUITextMaskAtlasRenderParityMetal3(t *testing.T) {

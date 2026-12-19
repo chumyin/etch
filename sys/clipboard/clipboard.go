@@ -7,9 +7,9 @@ import (
 	"image/png"
 	"slices"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 // Options configures a clipboard write: the lifetime of its

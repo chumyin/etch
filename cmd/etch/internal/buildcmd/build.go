@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
-	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/i18ncmd"
+	"ekesti.dev/etch/cmd/etch/internal/iconcmd"
 )
 
 // Options configures `etch build`. Zero values fall back to etch.json and

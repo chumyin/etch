@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ekesti/etch/gfx/text"
+	"ekesti.dev/etch/gfx/text"
 )
 
 type layoutChildItem struct {

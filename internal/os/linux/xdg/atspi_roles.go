@@ -5,7 +5,7 @@ package xdg
 import (
 	"strconv"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // Standard AT-SPI2 role numbers (verified directly against atspi-constants.h).

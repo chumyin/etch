@@ -1,6 +1,6 @@
 package svg
 
-import "github.com/ekesti/etch/gfx/text"
+import "ekesti.dev/etch/gfx/text"
 
 type textSystemShaper struct {
 	sys *text.System

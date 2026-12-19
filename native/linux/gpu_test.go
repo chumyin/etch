@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ekesti/etch"
+	"ekesti.dev/etch"
 )
 
 func TestLinuxGPUInteropDescriptors(t *testing.T) {

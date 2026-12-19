@@ -5,9 +5,9 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/sys/input"
 )
 
 // SetSelection sets the active UTF-16 anchor and caret offsets.

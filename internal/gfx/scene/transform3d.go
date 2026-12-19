@@ -4,7 +4,7 @@ import (
 	"math"
 	"structs"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 const nearWMin = float32(1e-3)

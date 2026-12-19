@@ -3,8 +3,8 @@ package ui
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gpu/software"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gpu/software"
 )
 
 func TestSpacerMainAxisOnlyInRowAndCol(t *testing.T) {

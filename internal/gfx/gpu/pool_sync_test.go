@@ -3,7 +3,7 @@ package gpu
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 func TestPoolSyncMultiSlotRangesAndFallbacks(t *testing.T) {

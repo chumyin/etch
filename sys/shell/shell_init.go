@@ -1,13 +1,13 @@
 // Package shell provides OS-level desktop integrations for Etch apps
-// (github.com/ekesti/etch/sys/shell): system tray icons, global shortcuts,
+// (ekesti.dev/etch/sys/shell): system tray icons, global shortcuts,
 // desktop notifications, shell helpers, power and network monitoring, keychain
 // secrets, login items, deep-link URL registration, recent documents, and
 // single-instance locking.
 package shell
 
 import (
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 func init() {

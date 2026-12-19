@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/ui"
 )
 
 // renderCtlOverlayHints renders temporary, strictly PassThrough animated visual

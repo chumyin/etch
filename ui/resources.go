@@ -7,8 +7,8 @@ import (
 	"image/draw"
 	"sync"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	igpu "github.com/ekesti/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/gfx/gpu"
+	igpu "ekesti.dev/etch/internal/gfx/gpu"
 )
 
 type shaderAssetKey struct {

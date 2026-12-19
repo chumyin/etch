@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 // CommandHandler handles one registered dev/control command on the control server.

@@ -22,7 +22,7 @@ import (
 	"github.com/ekesti/wlx/proto/zwp"
 	"golang.org/x/sys/unix"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 var fakeAllIfaces = []*wlx.InterfaceDesc{

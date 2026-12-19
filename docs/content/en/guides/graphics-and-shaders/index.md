@@ -70,10 +70,10 @@ flowchart LR
 
 Application code imports only the stable public graphics packages:
 
-- `github.com/ekesti/etch/ui` — declarative widgets (`Image`, `AsyncImage`, `Texture`, `SVG`, `Shader`, `Draw`), `Canvas`, `Brush`, `Shadow`, `Material`, and resource lifecycle methods on `c.Resources()` / `*ui.View`.
-- `github.com/ekesti/etch/gfx/geom` — `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`.
-- `github.com/ekesti/etch/gfx/gpu` — lightweight generational handles (`ImageHandle`, `TextureHandle`, `MaterialHandle`), opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`.
-- `github.com/ekesti/etch/gfx/svg` — pure-Go SVG parser, CSS cascade, path builder, stroke expander, and `Doc` emitter.
+- `ekesti.dev/etch/ui` — declarative widgets (`Image`, `AsyncImage`, `Texture`, `SVG`, `Shader`, `Draw`), `Canvas`, `Brush`, `Shadow`, `Material`, and resource lifecycle methods on `c.Resources()` / `*ui.View`.
+- `ekesti.dev/etch/gfx/geom` — `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`.
+- `ekesti.dev/etch/gfx/gpu` — lightweight generational handles (`ImageHandle`, `TextureHandle`, `MaterialHandle`), opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`.
+- `ekesti.dev/etch/gfx/svg` — pure-Go SVG parser, CSS cascade, path builder, stroke expander, and `Doc` emitter.
 
 ::callout
 +++

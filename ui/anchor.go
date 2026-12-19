@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/rt"
 )
 
 type NodeAnchor struct {

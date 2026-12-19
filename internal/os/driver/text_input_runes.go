@@ -1,7 +1,7 @@
 package driver
 
 import (
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 // RunesInUTF16 returns how many runes of s the first units UTF-16 units hold.

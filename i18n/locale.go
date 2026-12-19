@@ -7,9 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ekesti/etch/internal/localeutil"
-	"github.com/ekesti/etch/internal/os/host"
-	syslocale "github.com/ekesti/etch/sys/locale"
+	"ekesti.dev/etch/internal/localeutil"
+	"ekesti.dev/etch/internal/os/host"
+	syslocale "ekesti.dev/etch/sys/locale"
 )
 
 // Dir is the layout/reading direction of a locale.

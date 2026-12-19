@@ -3,9 +3,9 @@ package menu
 import (
 	"strings"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // menuColor parses a badge or swatch CSS color, returning nil for empty or invalid.

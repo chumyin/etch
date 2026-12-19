@@ -1,6 +1,6 @@
 package rt
 
-import "github.com/ekesti/etch/internal/gfx/scene"
+import "ekesti.dev/etch/internal/gfx/scene"
 
 func testBuildScene(gen uint64, w, h, scale float32, clearColor [4]float32, opaque bool, build func(*Encoder)) (*scene.GPUScene, *SceneMeta) {
 	var store SceneStore

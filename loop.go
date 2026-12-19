@@ -3,7 +3,7 @@ package etch
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // mainLoop is a FIFO of functions waiting to run on the main thread. The

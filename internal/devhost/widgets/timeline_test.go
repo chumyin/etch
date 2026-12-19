@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/widgets"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/internal/devhost/widgets"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func assertClose(t *testing.T, name string, got, want, tol float64) {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 func TestRuleEngineJankPostFramesDebounceCooldownAndMaxFires(t *testing.T) {

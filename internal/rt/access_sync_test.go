@@ -3,9 +3,9 @@ package rt
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/driver"
-	sysinput "github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/driver"
+	sysinput "ekesti.dev/etch/internal/os/input"
 )
 
 type captureDeltaSurface struct {

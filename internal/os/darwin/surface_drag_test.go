@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 // Format translation needs Foundation/AppKit, but no application or window.

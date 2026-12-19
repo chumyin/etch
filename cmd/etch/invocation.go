@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/ekesti/etch/internal/version"
+	"ekesti.dev/etch/internal/version"
 )
 
 // invokedViaGoTool reports whether arg0 looks like an executable launched by

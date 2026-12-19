@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
+	"ekesti.dev/etch/gfx/text"
 )
 
 func TestFlexRowInHugColWithMinHeightAndRelayoutTextSync(t *testing.T) {

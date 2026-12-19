@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 func (c *clientConn) sendMsg(kind proto.MsgKind, payload []byte) error {

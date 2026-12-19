@@ -1,7 +1,7 @@
 package input
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 	"unicode/utf16"
 )
 

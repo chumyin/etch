@@ -4,8 +4,8 @@
 package svgbridge
 
 import (
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // PaintToBrushGPU converts a gradient svg.Paint into a scene.BrushGPU and ItemFlags,

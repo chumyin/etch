@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ekesti/etch/internal/os/bootstrap"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/bootstrap"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func init() {

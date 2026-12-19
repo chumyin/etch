@@ -5,10 +5,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // Preset identifies a built-in motion spring preset.

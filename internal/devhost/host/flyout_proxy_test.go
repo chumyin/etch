@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/devhost/client"
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/mock"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/devhost/client"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/mock"
+	"ekesti.dev/etch/internal/rt"
 )
 
 type spyFlyoutHandler struct {

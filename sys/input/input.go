@@ -2,7 +2,7 @@
 // text-input, and accessibility vocabulary types.
 package input
 
-import "github.com/ekesti/etch/gfx/geom"
+import "ekesti.dev/etch/gfx/geom"
 
 // Canonical mouse button indices (0=primary/left, 1=secondary/right, 2=middle).
 const (

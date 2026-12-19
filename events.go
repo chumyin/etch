@@ -1,6 +1,6 @@
 package etch
 
-import "github.com/ekesti/etch/internal/os/host"
+import "ekesti.dev/etch/internal/os/host"
 
 // Preventable is embedded in events whose default action listeners can
 // cancel.

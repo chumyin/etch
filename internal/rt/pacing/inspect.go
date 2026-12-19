@@ -3,7 +3,7 @@ package pacing
 import (
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpu"
 )
 
 // PacerStats reports a read-only snapshot of per-surface frame pacing telemetry.

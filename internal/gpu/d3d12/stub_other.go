@@ -5,9 +5,9 @@ package d3d12
 import (
 	"errors"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // ErrUnsupported is returned by the D3D12 backend on non-Windows platforms.

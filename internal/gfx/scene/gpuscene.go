@@ -1,6 +1,6 @@
 package scene
 
-import "github.com/ekesti/etch/gfx/geom"
+import "ekesti.dev/etch/gfx/geom"
 
 // LayerOpKind identifies a compositing, mask, effect, or export operation wrapping a span.
 type LayerOpKind uint8

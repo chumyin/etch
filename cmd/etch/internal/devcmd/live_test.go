@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/host"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/mock"
+	"ekesti.dev/etch/internal/devhost/host"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/mock"
 )
 
 func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
@@ -23,7 +23,7 @@ func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	b.WriteString("module github.com/ekesti/etch/liveapp\n\n")
+	b.WriteString("module ekesti.dev/etch/liveapp\n\n")
 	for _, line := range strings.Split(string(rootMod), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "module ") {
 			continue
@@ -31,7 +31,7 @@ func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	fmt.Fprintf(&b, "\nrequire github.com/ekesti/etch v0.0.0\n\nreplace github.com/ekesti/etch => %s\n", filepath.ToSlash(repoRoot))
+	fmt.Fprintf(&b, "\nrequire ekesti.dev/etch v0.0.0\n\nreplace ekesti.dev/etch => %s\n", filepath.ToSlash(repoRoot))
 	if err := os.WriteFile(filepath.Join(appDir, "go.mod"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +61,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/ui"
 )
 
 const tagLabel = %q
@@ -263,9 +263,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {

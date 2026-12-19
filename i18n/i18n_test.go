@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/host"
-	syslocale "github.com/ekesti/etch/sys/locale"
+	"ekesti.dev/etch/internal/os/host"
+	syslocale "ekesti.dev/etch/sys/locale"
 )
 
 func TestNormalizeBaseDirectionAutonymAndMatch(t *testing.T) {

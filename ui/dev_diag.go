@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 // DevWarning records a non-fatal runtime invariant warning captured in dev/uitest builds.
@@ -261,14 +261,14 @@ func captureCallerLoc(skip int) string {
 		fr, more := frames.Next()
 		isRt := strings.HasPrefix(fr.Function, "runtime.") || strings.HasPrefix(fr.Function, "testing.")
 		isTest := strings.HasSuffix(fr.File, "_test.go") || strings.Contains(fr.Function, ".Test") || strings.Contains(fr.Function, ".Benchmark")
-		isUI := (strings.Contains(fr.Function, "github.com/ekesti/etch/ui.") || strings.Contains(fr.Function, "github.com/ekesti/etch/ui.(*")) && !isTest
+		isUI := (strings.Contains(fr.Function, "ekesti.dev/etch/ui.") || strings.Contains(fr.Function, "ekesti.dev/etch/ui.(*")) && !isTest
 		if !isRt && !isUI {
 			file := filepath.Base(fr.File)
 			if dir := filepath.Base(filepath.Dir(fr.File)); dir != "" && dir != "." {
 				file = dir + "/" + file
 			}
 			loc := fmt.Sprintf("%s:%d", file, fr.Line)
-			if !strings.Contains(fr.Function, "github.com/ekesti/etch/kit/") {
+			if !strings.Contains(fr.Function, "ekesti.dev/etch/kit/") {
 				return loc
 			}
 			if kitLoc == "" {

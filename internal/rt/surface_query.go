@@ -1,9 +1,9 @@
 package rt
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt/hit"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt/hit"
 )
 
 func (s *Surface) projectWithXF(xfIdx uint16, r geom.RectF) geom.RectF {

@@ -9,10 +9,10 @@ import (
 	"time"
 	"weak"
 
-	"github.com/ekesti/etch/internal/devhost/client"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/mock"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/devhost/client"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/mock"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 type menuCountAppHandler struct {

@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/svg"
 )
 
 func evalCubicPt(p0x, p0y, c1x, c1y, c2x, c2y, p3x, p3y, t float64) (float64, float64) {

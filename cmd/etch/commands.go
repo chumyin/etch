@@ -9,14 +9,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
-	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/keygencmd"
-	"github.com/ekesti/etch/cmd/etch/internal/pkgcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/signcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
+	"ekesti.dev/etch/cmd/etch/internal/buildcmd"
+	"ekesti.dev/etch/cmd/etch/internal/devcmd"
+	"ekesti.dev/etch/cmd/etch/internal/i18ncmd"
+	"ekesti.dev/etch/cmd/etch/internal/iconcmd"
+	"ekesti.dev/etch/cmd/etch/internal/keygencmd"
+	"ekesti.dev/etch/cmd/etch/internal/pkgcmd"
+	"ekesti.dev/etch/cmd/etch/internal/signcmd"
+	"ekesti.dev/etch/cmd/etch/internal/tracecmd"
 )
 
 func newDevCmd() *cobra.Command {

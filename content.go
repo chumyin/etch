@@ -9,11 +9,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 // Content is an opaque handle to a retained user interface rendered by Etch

@@ -3,8 +3,8 @@ package etch
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/mock"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/mock"
 )
 
 // setDisplays gives the app the displays d until the test is over.

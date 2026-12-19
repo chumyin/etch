@@ -5,14 +5,14 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/kit/control"
-	kitoverlay "github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/kit/control"
+	kitoverlay "ekesti.dev/etch/kit/overlay"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/ui"
 )
 
 func (o *Overlay) renderRoot(c *ui.Ctx) {

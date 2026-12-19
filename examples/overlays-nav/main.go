@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {

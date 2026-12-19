@@ -3,11 +3,11 @@ package collection
 import (
 	"slices"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/transfer"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/transfer"
+	"ekesti.dev/etch/ui"
 )
 
 // MoveItem returns a new slice with the element at index from moved to final

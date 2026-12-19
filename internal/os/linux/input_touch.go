@@ -8,7 +8,7 @@ import (
 
 	"github.com/ekesti/wlx/proto/core"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // touchPoints is the single source of truth for active touch contacts,

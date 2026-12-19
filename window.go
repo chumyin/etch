@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	hostdevparam "github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
+	hostdevparam "ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // TitleBarStyle selects how the title bar of a framed window looks.

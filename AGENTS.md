@@ -1,6 +1,6 @@
 # Etch — AI Coding Agent Guide
 
-Start here before editing or generating Go code for `github.com/ekesti/etch`.
+Start here before editing or generating Go code for `ekesti.dev/etch`.
 
 **Read first:**
 - [`llms.txt`](llms.txt) — token-budgeted task-to-file router across all docs.
@@ -16,7 +16,7 @@ Etch is strictly layered and pure Go (`CGO_ENABLED=0`) across macOS, Windows, an
 - **L1 Motion:** `motion` (springs, tweens, scroll physics, hover leases, FLIP)
 - **L2 Retained UI:** `ui` (reactive scopes, arena layout, `Canvas`, `Image`, `Shader`, `ui/uitest`)
 - **L3 Headless Kit:** `kit/control`, `kit/edit`, `kit/focus`, `kit/nav`, `kit/overlay`, `kit/pane`, `kit/collection`
-- **Toolchain:** `cmd/etch` (use via `go tool etch`, added once with `go get -tool github.com/ekesti/etch/cmd/etch`)
+- **Toolchain:** `cmd/etch` (use via `go tool etch`, added once with `go get -tool ekesti.dev/etch/cmd/etch`)
 
 **State style (MV):** prefer SwiftUI-style Model + View over separate ViewModels.
 - For view-local state, call `ui.UseState`, `ui.UseScrollState`, and `state.Update(...)` directly in the view function.
@@ -25,7 +25,7 @@ Etch is strictly layered and pure Go (`CGO_ENABLED=0`) across macOS, Windows, an
 
 ## Non-Negotiable Rules
 
-1. **Verify exact public APIs:** never import `internal/*` from app or example code. Check [`docs/content/en/reference/`](docs/content/en/reference/index.md) before inventing names: children mount inside `.Body(func() { ... })`, padding is `.PadAll`/`.PadXY`/`.Pad`, colors use `ui.Hex`/`ui.RGBA` (0..1 floats)/`ui.Transparent()`, image uploads use `c.Resources()` (`ImageStore`), and window state persistence uses `etch.WindowOptions.StateKey`.
+1. **Verify exact public APIs:** always use `ekesti.dev/etch` (prefer `ekesti.dev/*` vanity import paths unless a proxy/tool has issues resolving them), and never import `internal/*` from app or example code. Check [`docs/content/en/reference/`](docs/content/en/reference/index.md) before inventing names: children mount inside `.Body(func() { ... })`, padding is `.PadAll`/`.PadXY`/`.Pad`, colors use `ui.Hex`/`ui.RGBA` (0..1 floats)/`ui.Transparent()`, image uploads use `c.Resources()` (`ImageStore`), and window state persistence uses `etch.WindowOptions.StateKey`.
 2. **Respect layout & style invariants:** `ui.Pct(0.5)` is `[0, 1]` (not `0..100`), flex `Shrink` defaults to `0`, `GridPlacement` is 1-based, `ui.Style` is an immutable value type (always assign returns), `.Radius` does not clip without `.Clip(ui.ClipRounded)`, and avoid `Fill`/`Pct`/`Spacer` along a `.Scroll()` axis (`scrollUnbounded = 1e6` DIP). Multi-child `ui.Scope` inside `Row`/`Col` inherits direction, gap, and cross-alignment.
 3. **Preserve scope, threading & lock safety:** read with `st.Get(c)` inside narrow `ui.Scope`s (or `ui.Memo(c, deps, fn)`) and `st.Peek()` in event handlers; `c.Env()`/`c.TextScale()`/`c.HighContrast()` auto-subscribe active scopes (`ui.Provide` for shared tokens); never re-enter `State.Update` on the same `State`; only `Ref.RequestDraw()` is goroutine-safe (marshal other `Ref` calls through `view.Post`).
 4. **Run codegen before raw `go` commands:** `go tool etch dev` and `go tool etch build` run codegen automatically, while raw `go build`/`go test` do **not**. Run `go tool etch shaders` after editing `*.etch.wgsl` and `go tool etch i18n gen` after editing `locales/*.json`. Never pass inline closures to `WithSoftware`.

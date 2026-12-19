@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/i18n"
-	"github.com/ekesti/etch/internal/i18nicu"
+	"ekesti.dev/etch/i18n"
+	"ekesti.dev/etch/internal/i18nicu"
 )
 
 // GenOptions configures Go catalog compilation in Generate.
@@ -142,7 +142,7 @@ func Generate(opts GenOptions) (GenResult, error) {
 	if needStrings {
 		b.WriteString("\t\"strings\"\n")
 	}
-	b.WriteString("\n\t\"github.com/ekesti/etch/i18n\"\n")
+	b.WriteString("\n\t\"ekesti.dev/etch/i18n\"\n")
 	b.WriteString(")\n\n")
 
 	fmt.Fprintf(&b, "var catalogLanguages = %#v\n\n", langs)

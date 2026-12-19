@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/ui"
 )
 
 func init() {

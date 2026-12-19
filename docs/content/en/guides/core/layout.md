@@ -15,8 +15,8 @@ All lengths and coordinates are in **DIPs** (device-independent pixels, `float32
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/ui"
 )
 ```
 

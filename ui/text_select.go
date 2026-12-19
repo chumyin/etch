@@ -3,9 +3,9 @@ package ui
 import (
 	"unicode"
 
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/clipboard"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/sys/clipboard"
+	"ekesti.dev/etch/sys/input"
 )
 
 var defaultSelectionColor = RGBA(0.24, 0.52, 0.96, 0.35)

@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/motion"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/motion"
 )
 
 // Zero-cost type and preset aliases so everyday apps need only import ui.

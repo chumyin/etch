@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/cmd/etch/internal/term"
 )
 
 func TestParseCtlArgsPostSubcommand(t *testing.T) {

@@ -5,12 +5,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/sys/clipboard"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/transfer"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/sys/clipboard"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/transfer"
+	"ekesti.dev/etch/ui"
 )
 
 // Clipboard abstracts sys/clipboard so headless tests never clobber the OS clipboard.

@@ -9,9 +9,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // Render executes sc according to plan and res on Metal 3.0/3.2 with 0 steady-state allocs.

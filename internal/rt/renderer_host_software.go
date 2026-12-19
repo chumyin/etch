@@ -3,9 +3,9 @@ package rt
 import (
 	"math"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // softwareHostRenderer adapts the CPU Reference Oracle software.Renderer to a

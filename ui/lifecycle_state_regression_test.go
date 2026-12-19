@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 func TestUnifiedClockAndTimerHeap(t *testing.T) {

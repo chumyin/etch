@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/i18n"
-	"github.com/ekesti/etch/internal/i18nicu"
+	"ekesti.dev/etch/i18n"
+	"ekesti.dev/etch/internal/i18nicu"
 )
 
 // SyncOptions configures `etch i18n sync`.

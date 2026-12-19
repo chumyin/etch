@@ -5,8 +5,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ekesti/etch/gfx/geom"
-	osinput "github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	osinput "ekesti.dev/etch/internal/os/input"
 )
 
 func (c *Ctx) Viewport() geom.RectF {

@@ -5,8 +5,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/motion"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/motion"
 )
 
 type flipEntry struct {

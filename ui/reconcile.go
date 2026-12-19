@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ekesti/etch/internal/rt/hit"
+	"ekesti.dev/etch/internal/rt/hit"
 )
 
 const sparseVisualCheckMask = sparseBrush | sparseShadow | sparseFilter | sparseTransform

@@ -3,9 +3,9 @@ package hit
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func makeBench50K() (*Index, []scene.TransformGPU, []scene.ClipNode, geom.RectF) {

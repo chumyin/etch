@@ -7,18 +7,18 @@ badge = "L3"
 
 # Collections (`kit/collection`) & Navigation (`kit/nav`)
 
-This guide covers Etch's headless data-display and selection widgets in `github.com/ekesti/etch/kit/collection` (`Listbox`, `Select`, `Combobox`, `Table` / `GridMode`, `TreeView`) and navigation widgets in `github.com/ekesti/etch/kit/nav` (`Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`).
+This guide covers Etch's headless data-display and selection widgets in `ekesti.dev/etch/kit/collection` (`Listbox`, `Select`, `Combobox`, `Table` / `GridMode`, `TreeView`) and navigation widgets in `ekesti.dev/etch/kit/nav` (`Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`).
 
 ```go [imports.go]
 // Imports used on this page
 import (
-	"github.com/ekesti/etch/kit/collection"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/collection"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -288,9 +288,9 @@ type = 'struct'
 
 ```go [file_table.go]
 import (
-	"github.com/ekesti/etch/kit/collection"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/collection"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/ui"
 )
 
 func FileTable(c *ui.Ctx, sortedRows []FileRow, cols []collection.TableColumn, resort func(string, collection.SortDir)) {
@@ -537,9 +537,9 @@ Heterogeneous `RoleToolbar` container (`Row` for horizontal, `Col` for vertical)
 
 ```go [formatting_toolbar.go]
 import (
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/ui"
 )
 
 func FormattingToolbar(c *ui.Ctx, onBold, onItalic, onLink func()) {
@@ -562,11 +562,11 @@ Etch does not require a separate router package: views are ordinary Go functions
 
 ```go [app_shell.go]
 import (
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/kit/pane"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 type AppRoute int

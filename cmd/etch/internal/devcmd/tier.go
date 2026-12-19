@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/tier0"
-	"github.com/ekesti/etch/internal/devparam"
+	"ekesti.dev/etch/cmd/etch/internal/tier0"
+	"ekesti.dev/etch/internal/devparam"
 )
 
 type reloadTier uint8

@@ -7,7 +7,7 @@ badge = "L3"
 
 # Controls (`kit/control`) & Text Editing (`kit/edit`)
 
-This guide covers every interactive control in `github.com/ekesti/etch/kit/control` and the complete text and numeric editing stack in `github.com/ekesti/etch/kit/edit`.
+This guide covers every interactive control in `ekesti.dev/etch/kit/control` and the complete text and numeric editing stack in `ekesti.dev/etch/kit/edit`.
 
 ```go [imports.go]
 // Imports used on this page
@@ -15,11 +15,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 ```
 
@@ -211,9 +211,9 @@ Call `p.Label()` before `p.BindControl(...)` whenever `opts.Label == ""` so `Bin
 
 ```go [email_field.go]
 import (
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/ui"
 )
 
 func EmailField(c *ui.Ctx, email *ui.State[string], errText string) {
@@ -268,7 +268,7 @@ Headless HSV/Alpha color picker pre-wired with immediate-response [`Handle.OnPan
 
 ## Part 2: `kit/edit`
 
-Package `github.com/ekesti/etch/kit/edit` provides full desktop text editing backed by [`gfx/text`](../core/text-and-rich-text.md) shaping, UTF-16 IME (`input.TextInputClient`), pointer capture drag selection (char, double-click word, triple-click line), clipboard integration, context menus, and undo/redo history.
+Package `ekesti.dev/etch/kit/edit` provides full desktop text editing backed by [`gfx/text`](../core/text-and-rich-text.md) shaping, UTF-16 IME (`input.TextInputClient`), pointer capture drag selection (char, double-click word, triple-click line), clipboard integration, context menus, and undo/redo history.
 
 ### `edit.TextBuffer` (`buffer.go` & `buffer_ops.go`)
 
@@ -481,10 +481,10 @@ Combining controlled `edit.TextInput`, `control.FormField`, `control.Switch`, `c
 import (
 	"strings"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 type signupErrors struct {

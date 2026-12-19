@@ -3,7 +3,7 @@ package focus_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/kit/focus"
+	"ekesti.dev/etch/kit/focus"
 )
 
 type anyFieldItem struct {

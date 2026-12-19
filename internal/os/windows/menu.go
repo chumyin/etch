@@ -3,8 +3,8 @@
 package windows
 
 import (
-	accelerator "github.com/ekesti/etch/internal/os/accel"
-	"github.com/ekesti/etch/internal/os/driver"
+	accelerator "ekesti.dev/etch/internal/os/accel"
+	"ekesti.dev/etch/internal/os/driver"
 	"strings"
 	"unsafe"
 )

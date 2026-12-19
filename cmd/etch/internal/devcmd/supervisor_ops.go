@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
-	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/internal/devparam"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/cmd/etch/internal/buildcmd"
+	"ekesti.dev/etch/cmd/etch/internal/ctlcmd"
+	"ekesti.dev/etch/cmd/etch/internal/i18ncmd"
+	"ekesti.dev/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/internal/devparam"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func (s *devSupervisor) cancelInFlightBuild() {

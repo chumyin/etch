@@ -3,8 +3,8 @@ package d3d12
 import (
 	"os"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // CalConfig holds Windows D3D12 SM 6.6 IMR/TBDR calibration parameters.

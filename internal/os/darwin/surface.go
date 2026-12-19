@@ -17,8 +17,8 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 // The surface of a window that shows content Etch draws itself is a

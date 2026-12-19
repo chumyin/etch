@@ -6,8 +6,8 @@ package textbridge
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 // GlyphRaster holds atlas placement metrics for one rasterized glyph.

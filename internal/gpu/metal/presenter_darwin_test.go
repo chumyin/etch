@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func TestDrawableFetcherPrefetchDrainStopAndZero(t *testing.T) {

@@ -1,9 +1,9 @@
 package devtools
 
 import (
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // Cosmofi Starfield visual system tokens: warm cosmic obsidian plates,

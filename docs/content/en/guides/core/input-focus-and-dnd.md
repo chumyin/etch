@@ -11,11 +11,11 @@ Etch unifies pointer routing, keyboard dispatch, focus scopes, IME text composit
 ```go [imports.go]
 // Imports used on this page
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/geom"
-	sysinput "github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/transfer"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/geom"
+	sysinput "ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/transfer"
+	"ekesti.dev/etch/ui"
 )
 ```
 

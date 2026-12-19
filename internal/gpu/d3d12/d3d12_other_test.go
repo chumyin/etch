@@ -5,7 +5,7 @@ package d3d12
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpu"
 )
 
 func TestNonWindowsStubCompliance(t *testing.T) {

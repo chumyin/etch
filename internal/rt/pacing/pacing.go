@@ -6,7 +6,7 @@
 // the previous one presents.
 package pacing
 
-import "github.com/ekesti/etch/internal/os/driver"
+import "ekesti.dev/etch/internal/os/driver"
 
 // Uncapped reports whether ETCH_UNCAPPED enabled uncapped frame presentation
 // at process startup.

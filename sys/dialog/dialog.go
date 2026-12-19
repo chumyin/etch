@@ -10,10 +10,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/os/l10n"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/l10n"
 )
 
 // FileFilter limits the files a file dialog shows, e.g.

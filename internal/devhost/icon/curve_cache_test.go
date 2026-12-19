@@ -3,10 +3,10 @@ package icon_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestIconSharedCurveInterningAndStrokeCache(t *testing.T) {

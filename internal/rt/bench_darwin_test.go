@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gpu/metal"
+	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func medianUS(vals []float64) float64 {

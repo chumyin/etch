@@ -3,10 +3,10 @@ package main
 import (
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/i18n"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/i18n"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {

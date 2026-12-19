@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/sys/input"
 )
 
 // ScrollSpec configures 1:1 tracking, rubber-band bounce, discrete wheel smoothing,

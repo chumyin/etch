@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
 )
 
 func makeTestPNG(t *testing.T, sz int) []byte {

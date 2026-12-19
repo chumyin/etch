@@ -4,13 +4,13 @@ import (
 	"math"
 	"unicode/utf8"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/gfx/svgbridge"
-	"github.com/ekesti/etch/internal/gfx/textbridge"
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/svgbridge"
+	"ekesti.dev/etch/internal/gfx/textbridge"
+	"ekesti.dev/etch/internal/rt"
 )
 
 func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *layoutStyle, vis *visualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {

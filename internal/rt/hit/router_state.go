@@ -4,9 +4,9 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func pickNG(ok bool, ng nodeGen) nodeGen {

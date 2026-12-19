@@ -5,10 +5,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 type devTaskRecord struct {

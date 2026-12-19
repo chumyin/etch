@@ -9,7 +9,7 @@ import (
 	"hash/fnv"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gfx/gpubridge"
+	"ekesti.dev/etch/internal/gfx/gpubridge"
 )
 
 func init() {

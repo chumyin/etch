@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpu"
 )
 
 type customPSOKey struct {

@@ -5,8 +5,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/text"
 )
 
 // FitMode controls how Doc.Emit fits the SVG's natural viewBox/size into target bounds.

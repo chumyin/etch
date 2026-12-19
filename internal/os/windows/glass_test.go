@@ -5,7 +5,7 @@ package windows
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // TestGlassMargins checks that a frame extended from the bottom covers the

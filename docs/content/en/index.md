@@ -7,7 +7,7 @@ badge = "v1.0"
 
 # Etch 1.0 Documentation
 
-Welcome to the official documentation for **Etch 1.0** (`github.com/ekesti/etch`) — a native, cross-platform desktop UI framework written in pure Go :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} :badge[Metal · D3D12 · Vulkan 1.3 · Software]{variant="tip"}.
+Welcome to the official documentation for **Etch 1.0** (`ekesti.dev/etch`) — a native, cross-platform desktop UI framework written in pure Go :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} :badge[Metal · D3D12 · Vulkan 1.3 · Software]{variant="tip"}.
 
 - **Pure-Go native apps with zero CGO:** Direct **Metal**, **Direct3D 12**, **Vulkan 1.3**, and deterministic **Software** rendering plus native OS windows, menus, dialogs, clipboard, accessibility, and system text shaping — no Electron, no webview, and no C compiler.
 - **Declarative Go UI with 120+ Hz GPU motion:** Retained UI scopes (`ui.Scope` and `ui.Memo`), reactive `ui.State[T]` bindings, Flex/Wrap/Grid layout, headless accessible `kit/*` widgets, pure-Go AOT `*.etch.wgsl` shaders, and smooth springs/FLIP animations that run without rebuilding Go UI trees.
@@ -55,8 +55,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/ui"
 )
 
 func main() {
@@ -81,8 +81,8 @@ func main() {
 ```sh [setup.sh]
 mkdir hello-etch && cd hello-etch
 go mod init example.com/hello-etch
-go get github.com/ekesti/etch
-go get -tool github.com/ekesti/etch/cmd/etch
+go get ekesti.dev/etch
+go get -tool ekesti.dev/etch/cmd/etch
 
 # Run with Build-Before-Swap or persistent zero-flicker live mode + DevTools (F12)
 go tool etch dev

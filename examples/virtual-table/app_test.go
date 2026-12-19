@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestVirtualTable50kSortFilterKeyboardAndCSV(t *testing.T) {

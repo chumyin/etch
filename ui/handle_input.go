@@ -3,8 +3,8 @@ package ui
 import (
 	"slices"
 
-	"github.com/ekesti/etch/internal/rt/hit"
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/sys/input"
 )
 
 func (v *View) ensureInteract(id NodeID) *interactNodeState {

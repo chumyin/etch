@@ -5,7 +5,7 @@ package darwin
 import (
 	"unicode/utf16"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // attributedAccessString returns the attributed string of the UTF-16

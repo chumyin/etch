@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/widgets"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/internal/devhost/widgets"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func findAccessByLabel(tree *uitest.AccessTree, label string) (uitest.AccessNode, bool) {

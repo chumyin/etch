@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/probe"
 )
 
 var durationNanoOpts = json.JoinOptions(
@@ -172,7 +172,7 @@ func ExportPerfettoJSON(events []probe.TraceEvent, frames ...[]probe.FrameRecord
 	return json.Marshal(out, jsontext.WithIndent("  "), json.Deterministic(true))
 }
 
-// GenerateUITest formats a runnable Go helper targeting github.com/ekesti/etch/ui/uitest.
+// GenerateUITest formats a runnable Go helper targeting ekesti.dev/etch/ui/uitest.
 func GenerateUITest(events []probe.TraceEvent, pkgName, funcName string) ([]byte, error) {
 	if pkgName == "" {
 		pkgName = "app_test"
@@ -236,9 +236,9 @@ func GenerateUITest(events []probe.TraceEvent, pkgName, funcName string) ([]byte
 	b.WriteString("\t\"testing\"\n")
 	b.WriteString("\t\"time\"\n\n")
 	if usesInput {
-		b.WriteString("\t\"github.com/ekesti/etch/sys/input\"\n")
+		b.WriteString("\t\"ekesti.dev/etch/sys/input\"\n")
 	}
-	b.WriteString("\t\"github.com/ekesti/etch/ui/uitest\"\n")
+	b.WriteString("\t\"ekesti.dev/etch/ui/uitest\"\n")
 	b.WriteString(")\n\n")
 	paramType := "testing.TB"
 	if strings.HasPrefix(funcName, "Test") {

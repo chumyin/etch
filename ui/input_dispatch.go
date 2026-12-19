@@ -2,9 +2,9 @@ package ui
 
 import (
 	"cmp"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/hit"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/hit"
 )
 
 func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {

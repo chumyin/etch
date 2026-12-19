@@ -6,10 +6,10 @@ package uibridge
 import (
 	"time"
 
-	igpu "github.com/ekesti/etch/internal/gfx/gpu"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	igpu "ekesti.dev/etch/internal/gfx/gpu"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 // Hooks registered by package ui at init time (mirroring internal/os/host).

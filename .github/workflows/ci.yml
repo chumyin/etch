@@ -48,7 +48,7 @@ jobs:
 
       - name: check examples use public APIs only
         run: |
-          if grep -rn "github.com/ekesti/etch/internal/" examples/; then
+          if grep -rn "ekesti.dev/etch/internal/" examples/; then
             echo "::error::examples must not import internal/ packages"
             exit 1
           fi

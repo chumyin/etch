@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 func formatCapabilitiesHuman(data jsontext.Value, st term.Styler) string {

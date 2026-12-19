@@ -5,7 +5,7 @@ package windows
 import (
 	"syscall"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // Tables, grids and tree grids have UI Automation's Grid and Table

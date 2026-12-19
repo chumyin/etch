@@ -3,7 +3,7 @@ package hit
 import (
 	"math"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 type preparedRegion struct {

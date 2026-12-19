@@ -1,13 +1,13 @@
 +++
 title = "L3 Kit API Reference"
 nav_title = "L3 Kit (kit/*)"
-description = "Complete symbol reference for all 7 headless L3 UI packages under github.com/ekesti/etch/kit/*: control, edit, collection, nav, overlay, pane, and focus."
+description = "Complete symbol reference for all 7 headless L3 UI packages under ekesti.dev/etch/kit/*: control, edit, collection, nav, overlay, pane, and focus."
 badge = "7 Pkgs"
 +++
 
 # L3 Kit API Reference
 
-Complete symbol reference for Etch's 7 headless L3 UI packages under `github.com/ekesti/etch/kit/*` :badge[Headless L3]{variant="accent"} :badge[WAI-ARIA]{variant="tip"} :badge[Zero internal/* Imports]{variant="info"}:
+Complete symbol reference for Etch's 7 headless L3 UI packages under `ekesti.dev/etch/kit/*` :badge[Headless L3]{variant="accent"} :badge[WAI-ARIA]{variant="tip"} :badge[Zero internal/* Imports]{variant="info"}:
 
 - [`kit/control`](#package-kitcontrol) — Buttons, links, toggles, checkboxes, radios, sliders, color picker, progress/meter, form fields, disclosure & accordion
 - [`kit/edit`](#package-kitedit) — `TextBuffer`, `TextInput`, `TextArea`, `NumberInput`
@@ -31,7 +31,7 @@ For guides, see [Kit Overview](../guides/motion-and-kit/kit-overview.md), [Contr
 
 ## Package `kit/control`
 
-Import path: `github.com/ekesti/etch/kit/control` :badge[L3 Kit]{variant="info"} · Guide: [Kit Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
+Import path: `ekesti.dev/etch/kit/control` :badge[L3 Kit]{variant="info"} · Guide: [Kit Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
 
 ### Component Functions & Helpers
 
@@ -339,7 +339,7 @@ type ColorPickerParts struct {
 
 ## Package `kit/edit`
 
-Import path: `github.com/ekesti/etch/kit/edit` :badge[L3 Kit]{variant="info"} :badge[UTF-16 IME]{variant="tip"} · Guide: [Kit Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
+Import path: `ekesti.dev/etch/kit/edit` :badge[L3 Kit]{variant="info"} :badge[UTF-16 IME]{variant="tip"} · Guide: [Kit Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
 
 ### Component Functions
 
@@ -468,7 +468,7 @@ type NumberInputParts struct {
 
 ## Package `kit/collection`
 
-Import path: `github.com/ekesti/etch/kit/collection` :badge[L3 Kit]{variant="info"} :badge[Virtualization]{variant="tip"} · Guide: [Kit Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
+Import path: `ekesti.dev/etch/kit/collection` :badge[L3 Kit]{variant="info"} :badge[Virtualization]{variant="tip"} · Guide: [Kit Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
 
 ### Component Functions
 
@@ -612,7 +612,7 @@ func (s *TreeState[T]) Version(c *ui.Ctx) uint64
 
 ## Package `kit/nav`
 
-Import path: `github.com/ekesti/etch/kit/nav` :badge[L3 Kit]{variant="info"} · Guide: [Kit Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
+Import path: `ekesti.dev/etch/kit/nav` :badge[L3 Kit]{variant="info"} · Guide: [Kit Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
 
 ::param-field
 +++
@@ -696,7 +696,7 @@ func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Handle
 
 ## Package `kit/overlay`
 
-Import path: `github.com/ekesti/etch/kit/overlay` :badge[L3 Kit]{variant="info"} :badge[Portals & OS Flyouts]{variant="accent"} · Guide: [Kit Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
+Import path: `ekesti.dev/etch/kit/overlay` :badge[L3 Kit]{variant="info"} :badge[Portals & OS Flyouts]{variant="accent"} · Guide: [Kit Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
 
 ### Variables & Component Functions
 
@@ -946,7 +946,7 @@ func (s *ToastStore) Items(c *ui.Ctx) []ToastItem; func (s *ToastStore) Len() in
 
 ## Package `kit/pane`
 
-Import path: `github.com/ekesti/etch/kit/pane` :badge[L3 Kit]{variant="info"} · Guide: [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
+Import path: `ekesti.dev/etch/kit/pane` :badge[L3 Kit]{variant="info"} · Guide: [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
 
 ::param-field
 +++
@@ -998,7 +998,7 @@ type ScrollAreaOpts struct {
 
 ## Package `kit/focus`
 
-Import path: `github.com/ekesti/etch/kit/focus` :badge[L3 Kit]{variant="info"} · Guide: [Kit Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
+Import path: `ekesti.dev/etch/kit/focus` :badge[L3 Kit]{variant="info"} · Guide: [Kit Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
 
 ::param-field
 +++

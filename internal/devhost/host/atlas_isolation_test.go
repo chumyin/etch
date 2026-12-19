@@ -5,10 +5,10 @@ import (
 	"image"
 	"testing"
 
-	"github.com/ekesti/etch/internal/devhost/proto"
-	"github.com/ekesti/etch/internal/gfx/atlas"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/gfx/atlas"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func TestDevHostAtlasIsolationAcrossWindowsAndPrimaryFullReset(t *testing.T) {

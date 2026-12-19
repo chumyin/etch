@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	devclient "github.com/ekesti/etch/internal/devhost/client"
-	lowdevparam "github.com/ekesti/etch/internal/devparam"
+	devclient "ekesti.dev/etch/internal/devhost/client"
+	lowdevparam "ekesti.dev/etch/internal/devparam"
 )
 
 const (

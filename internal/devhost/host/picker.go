@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/ui"
 )
 
 const (

@@ -3,8 +3,8 @@ package menu
 import (
 	"runtime"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // menuItemClicked runs on the main thread when the backend reports a click.

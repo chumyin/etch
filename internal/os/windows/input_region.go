@@ -5,7 +5,7 @@ package windows
 import (
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // An input region (SetInputRegion) lets the mouse through a window but

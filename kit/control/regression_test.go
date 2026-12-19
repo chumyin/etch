@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/kit/focus"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 // SliderOpts{Min: 0, Max: 1} with unset Step must step fractionally (not snap to 0 or 1),

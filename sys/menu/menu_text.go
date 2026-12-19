@@ -1,9 +1,9 @@
 package menu
 
 import (
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/os/l10n"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/l10n"
 )
 
 // The labels menu items take from their role (MenuItem.Role) are Etch's

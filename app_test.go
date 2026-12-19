@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 // TestAppSetters checks what the app says of itself: the name and version

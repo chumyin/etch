@@ -5,7 +5,7 @@ package windows
 import (
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // A flyout (WindowOptions.Flyout) is a WS_POPUP window owned by its

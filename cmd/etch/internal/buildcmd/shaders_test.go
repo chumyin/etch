@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"ekesti.dev/etch/gfx/gpu"
 )
 
 func etchRepoRootForTest(t *testing.T) string {
@@ -288,7 +288,7 @@ func TestCompileShadersCodegenCrossPlatformCacheAndCleanup(t *testing.T) {
 
 	etchRoot := etchRepoRootForTest(t)
 	dir := t.TempDir()
-	goMod := "module example.com/shadertest\n\ngo 1.24\n\nrequire github.com/ekesti/etch v0.0.0\n\nreplace github.com/ekesti/etch => " + etchRoot + "\n"
+	goMod := "module example.com/shadertest\n\ngo 1.24\n\nrequire ekesti.dev/etch v0.0.0\n\nreplace ekesti.dev/etch => " + etchRoot + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"ekesti.dev/etch/gfx/gpu"
 )
 
 func TestGeneratedShaders(t *testing.T) {
@@ -553,7 +553,7 @@ func TestShaderMetalMinVersionAndCacheBehavior(t *testing.T) {
 func TestShaderPreserveDarwinGen(t *testing.T) {
 	etchRoot := etchRepoRootForTest(t)
 	dir := t.TempDir()
-	goMod := "module example.com/preserveshader\n\ngo 1.24\n\nrequire github.com/ekesti/etch v0.0.0\n\nreplace github.com/ekesti/etch => " + etchRoot + "\n"
+	goMod := "module example.com/preserveshader\n\ngo 1.24\n\nrequire ekesti.dev/etch v0.0.0\n\nreplace ekesti.dev/etch => " + etchRoot + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +579,7 @@ func TestShaderPreserveDarwinGen(t *testing.T) {
 
 package fx
 
-import "github.com/ekesti/etch/gfx/gpu"
+import "ekesti.dev/etch/gfx/gpu"
 
 var _etchShaderPayloadGlow = gpu.CompiledPayload{
 	EntryPoint: "_etch_custom_fs",

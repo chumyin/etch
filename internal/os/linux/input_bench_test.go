@@ -13,9 +13,9 @@ import (
 	wlseat "github.com/ekesti/wlx/seat"
 	wlxkb "github.com/ekesti/wlx/xkb"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 const benchXKBKeymapFixed = `xkb_keymap {

@@ -22,10 +22,10 @@ The RDG compiler, `Caps`, `DirtyGrid`, `AtlasSync`, `PagedAtlas`, and `SceneUplo
 import (
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/ui"
 )
 ```
 

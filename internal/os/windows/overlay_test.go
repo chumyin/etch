@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // TestOverlayCOMVtableSlots verifies MSVC reverse-overload vtable indices for

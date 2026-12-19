@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/iconcmd"
 )
 
 func buildLinuxAppDir(opts Options, cfg *appconfig.Config, name, ldflags string) (string, error) {

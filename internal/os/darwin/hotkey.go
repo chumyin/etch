@@ -8,7 +8,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
-	"github.com/ekesti/etch/internal/os/accel"
+	"ekesti.dev/etch/internal/os/accel"
 )
 
 // Global shortcuts use Carbon's RegisterEventHotKey, which needs no

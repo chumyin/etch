@@ -121,7 +121,7 @@ func TestExtractAndUnusedKeyScan(t *testing.T) {
 	}
 	srcGo := `package app
 
-import "github.com/ekesti/etch/i18n"
+import "ekesti.dev/etch/i18n"
 
 func Title() string {
 	return i18n.T("Open Notebook", "Window title")
@@ -192,7 +192,7 @@ func TestGenerateCompilesAndExecutesZeroAllocCatalog(t *testing.T) {
 	if sumData, serr := os.ReadFile(filepath.Join(repoRoot, "go.sum")); serr == nil {
 		_ = os.WriteFile(filepath.Join(tmp, "go.sum"), sumData, 0o644)
 	}
-	goMod := "module example.com/testcat\n\ngo 1.26\n\nrequire github.com/ekesti/etch v0.0.0\nreplace github.com/ekesti/etch => " + repoRoot + "\n"
+	goMod := "module example.com/testcat\n\ngo 1.26\n\nrequire ekesti.dev/etch v0.0.0\nreplace ekesti.dev/etch => " + repoRoot + "\n"
 	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // Pens and fingers come as WM_POINTER messages. The surface leaves a

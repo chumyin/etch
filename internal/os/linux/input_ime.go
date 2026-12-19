@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/wlx/proto/core"
 	"github.com/ekesti/wlx/proto/zwp"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // imeSyncCache tracks the last zwp_text_input_v3 state committed to the

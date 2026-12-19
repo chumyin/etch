@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
 )
 
 var debArch = map[string]string{

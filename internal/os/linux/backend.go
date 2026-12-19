@@ -24,8 +24,8 @@ import (
 	wlxkb "github.com/ekesti/wlx/xkb"
 	"github.com/godbus/dbus/v5"
 
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/linux/xdg"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/linux/xdg"
 )
 
 type errWayland string

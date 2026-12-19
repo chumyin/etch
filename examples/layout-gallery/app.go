@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/ui"
 )
 
 type galleryPalette struct {

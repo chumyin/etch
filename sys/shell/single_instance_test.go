@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/os/mock"
-	"github.com/ekesti/etch/internal/testutil"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/mock"
+	"ekesti.dev/etch/internal/testutil"
 )
 
 // singleInstanceTestHelper is the instance that the helper process of the

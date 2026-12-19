@@ -1,6 +1,6 @@
 package windows
 
-import "github.com/ekesti/etch"
+import "ekesti.dev/etch"
 
 // Vibrancy is a Windows 11 system backdrop material drawn behind a
 // transparent window (see etch.WindowOptions.Vibrancy and Window.SetVibrancy).

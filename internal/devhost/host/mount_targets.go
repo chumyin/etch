@@ -7,14 +7,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/ui"
 )
 
 func parseCompanionEdge(edge string) driver.CompanionEdge {

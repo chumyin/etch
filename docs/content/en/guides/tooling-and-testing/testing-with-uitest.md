@@ -1,13 +1,13 @@
 +++
 title = "Testing with ui/uitest"
 nav_title = "Testing with ui/uitest"
-description = "Deterministic headless UI testing with github.com/ekesti/etch/ui/uitest: TestView, node queries, synthetic input and IME, virtual clock settling, MockFlyoutHost, DevWarning checks, and golden-image testing."
+description = "Deterministic headless UI testing with ekesti.dev/etch/ui/uitest: TestView, node queries, synthetic input and IME, virtual clock settling, MockFlyoutHost, DevWarning checks, and golden-image testing."
 badge = "Headless"
 +++
 
 # Testing with `ui/uitest`
 
-`github.com/ekesti/etch/ui/uitest` is Etch's public headless UI testing harness :badge[Zero Display Server]{variant="tip"} :badge[Virtual Clock]{variant="info"} :badge[go test]{variant="accent"}. It drives real retained `ui.View` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering deterministically inside standard `go test` suites — with **no OS windows**, **no display server**, and **no live GPU required**.
+`ekesti.dev/etch/ui/uitest` is Etch's public headless UI testing harness :badge[Zero Display Server]{variant="tip"} :badge[Virtual Clock]{variant="info"} :badge[go test]{variant="accent"}. It drives real retained `ui.View` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering deterministically inside standard `go test` suites — with **no OS windows**, **no display server**, and **no live GPU required**.
 
 ```go [imports.go]
 // Imports used on this page
@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 ```
 
@@ -44,9 +44,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestCounter(t *testing.T) {
@@ -126,9 +126,9 @@ All query methods return `uitest.Node`{.ts-type} snapshots containing geometry, 
 package uitest
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 type Node struct {

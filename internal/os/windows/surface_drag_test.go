@@ -10,7 +10,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 func TestTransferDataUnicodeText(t *testing.T) {

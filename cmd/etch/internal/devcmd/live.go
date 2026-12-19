@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/devhost/host"
-	"github.com/ekesti/etch/internal/os/bootstrap"
+	"ekesti.dev/etch/internal/devhost/host"
+	"ekesti.dev/etch/internal/os/bootstrap"
 )
 
 func runLiveDevCmd(ctx context.Context, stop context.CancelFunc, cfg supervisorConfig) int {

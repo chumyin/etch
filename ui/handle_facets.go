@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/internal/rt/hit"
+	"ekesti.dev/etch/internal/rt/hit"
 )
 
 func (h Handle) ok() bool {

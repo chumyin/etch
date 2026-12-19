@@ -7,7 +7,7 @@ badge = "L2"
 
 # Views, Scopes, and State
 
-Package `ui` (`github.com/ekesti/etch/ui`) is Etch's declarative, retained-arena UI layer :badge[L2]{variant="info"}. You describe your interface as ordinary Go functions taking `*ui.Ctx`{.ts-type}, while under the hood `ui.View` maintains a persistent, cache-friendly arena of nodes, scopes, layout caches, and GPU scene segments—rebuilding only the minimal subtrees whose state actually changed, and bypassing Go rebuilds entirely for leaf text, color, and motion updates.
+Package `ui` (`ekesti.dev/etch/ui`) is Etch's declarative, retained-arena UI layer :badge[L2]{variant="info"}. You describe your interface as ordinary Go functions taking `*ui.Ctx`{.ts-type}, while under the hood `ui.View` maintains a persistent, cache-friendly arena of nodes, scopes, layout caches, and GPU scene segments—rebuilding only the minimal subtrees whose state actually changed, and bypassing Go rebuilds entirely for leaf text, color, and motion updates.
 
 ```go [imports.go]
 // Imports used on this page
@@ -15,9 +15,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/kit/edit"
+	"ekesti.dev/etch/ui"
 )
 ```
 

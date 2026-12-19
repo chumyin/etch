@@ -3,7 +3,7 @@ package software
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 func TestSoftwareAllBlendModesAndZeroSrcAlphaEdge(t *testing.T) {

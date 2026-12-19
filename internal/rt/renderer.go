@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	"github.com/ekesti/etch/internal/gpu/d3d12"
-	"github.com/ekesti/etch/internal/gpu/metal"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/gpu/vulkan"
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gpu/d3d12"
+	"ekesti.dev/etch/internal/gpu/metal"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/gpu/vulkan"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 func init() {

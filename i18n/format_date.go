@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	syslocale "github.com/ekesti/etch/sys/locale"
+	syslocale "ekesti.dev/etch/sys/locale"
 )
 
 // DateStyle picks a standard localized date or time length.

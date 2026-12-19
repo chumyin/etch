@@ -32,7 +32,7 @@ import (
 	"github.com/gogpu/naga/valid"
 	"github.com/gogpu/naga/wgsl"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"ekesti.dev/etch/gfx/gpu"
 )
 
 const (
@@ -1493,7 +1493,7 @@ func renderShadersCommonGen(pkgName string, shaders []CompiledShader, idents []s
 	if needMath {
 		b.WriteString("\t\"math\"\n\n")
 	}
-	b.WriteString("\t\"github.com/ekesti/etch/gfx/gpu\"\n)\n\n")
+	b.WriteString("\t\"ekesti.dev/etch/gfx/gpu\"\n)\n\n")
 
 	for i, s := range shaders {
 		id := idents[i]
@@ -1567,7 +1567,7 @@ func renderShadersPlatformGen(pkgName, buildTag string, shaders []CompiledShader
 	b.WriteString(generatedShaderHeader)
 	b.WriteString("\n\npackage ")
 	b.WriteString(pkgName)
-	b.WriteString("\n\nimport \"github.com/ekesti/etch/gfx/gpu\"\n\n")
+	b.WriteString("\n\nimport \"ekesti.dev/etch/gfx/gpu\"\n\n")
 
 	for i, s := range shaders {
 		id := idents[i]

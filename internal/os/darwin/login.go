@@ -9,7 +9,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // Starting at login uses SMAppService (macOS 13+, System Settings > General >

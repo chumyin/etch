@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/ui"
 )
 
 func Root(c *ui.Ctx) {

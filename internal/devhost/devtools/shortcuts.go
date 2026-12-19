@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ekesti/etch/sys/input"
+	"ekesti.dev/etch/sys/input"
 )
 
 // PlatformPrimaryModLabel returns the human-readable primary modifier key name for goos.

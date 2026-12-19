@@ -5,7 +5,7 @@ package windows
 import (
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // WindowStateBounds is the window's rectangle in the screen's pixels,

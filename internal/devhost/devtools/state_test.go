@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
+	"ekesti.dev/etch/ui"
 )
 
 type mockDevClient struct {

@@ -1,13 +1,13 @@
 +++
 title = "Package Map & Import Rules"
 nav_title = "Package Map"
-description = "Complete directory of all 32 public packages in github.com/ekesti/etch, their architectural tiers, and the TestSemanticTierImportDAG boundary rules."
+description = "Complete directory of all 32 public packages in ekesti.dev/etch, their architectural tiers, and the TestSemanticTierImportDAG boundary rules."
 badge = "32 Pkgs"
 +++
 
 # Package Map & Import Rules
 
-This page maps every public package in `github.com/ekesti/etch`, its architectural layer/tier, the compile-time import DAG enforced by `TestSemanticTierImportDAG`, and the companion deep-dive guide for each package.
+This page maps every public package in `ekesti.dev/etch`, its architectural layer/tier, the compile-time import DAG enforced by `TestSemanticTierImportDAG`, and the companion deep-dive guide for each package.
 
 ::callout
 +++
@@ -25,7 +25,7 @@ Packages under `internal/*` are **not** part of Etch's public API and are blocke
 
 ::param-field
 +++
-name = "github.com/ekesti/etch"
+name = "ekesti.dev/etch"
 type = "App / Windowing"
 +++
 `App`, native `Window`, `NewFlyout`, `Screen`, `Content`, `RunOnMain`, OS drag-out, and window state.
@@ -35,7 +35,7 @@ Reference: [Core & UI API](./etch-and-ui-api.md#package-etch) · Deep-Dive Guide
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/ui"
+name = "ekesti.dev/etch/ui"
 type = "L2 UI"
 +++
 `View`, `Ctx`, `Handle`, `Scope`, `Memo`, `State[T]`, Flex/Grid, styling, input/IME/a11y, `Canvas`, motion, and `Dev()`.
@@ -45,7 +45,7 @@ Reference: [Core & UI API](./etch-and-ui-api.md#package-ui) · Deep-Dive Guide: 
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/motion"
+name = "ekesti.dev/etch/motion"
 type = "Motion"
 +++
 Pure-Go `SpringSpec`/`State`, `TweenSpec`/`State`, `TransitionSpec`/`State`, and `ScrollSpec`/`State`.
@@ -55,7 +55,7 @@ Reference: [Motion & UITest](./motion-and-testing-api.md#package-motion) · Deep
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/ui/uitest"
+name = "ekesti.dev/etch/ui/uitest"
 type = "Testing"
 +++
 Headless `TestView`, node queries, synthetic events, virtual clock, `MockFlyoutHost`, and golden assertions.
@@ -67,7 +67,7 @@ Reference: [Motion & UITest API](./motion-and-testing-api.md#package-uiuitest) �
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit"
+name = "ekesti.dev/etch/kit"
 type = "L3 Overview"
 +++
 Package documentation index for optional L3 headless UI primitives (no runtime symbols).
@@ -77,7 +77,7 @@ Reference: [Kit API](./kit-api.md) · Deep-Dive Guide: [Kit Overview](../guides/
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/control"
+name = "ekesti.dev/etch/kit/control"
 type = "L3 Kit"
 +++
 `Button`, `Link`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `Progress`, `Meter`, `Accordion`, `FormField`, and `ColorPicker`.
@@ -87,7 +87,7 @@ Reference: [Kit API](./kit-api.md#package-kitcontrol) · Deep-Dive Guide: [Kit C
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/edit"
+name = "ekesti.dev/etch/kit/edit"
 type = "L3 Kit"
 +++
 `gfx/text`-backed `TextBuffer` (UTF-16/IME, undo/redo, word boundaries), `TextInput`, `TextArea`, and `NumberInput`.
@@ -97,7 +97,7 @@ Reference: [Kit API](./kit-api.md#package-kitedit) · Deep-Dive Guide: [Kit Cont
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/collection"
+name = "ekesti.dev/etch/kit/collection"
 type = "L3 Kit"
 +++
 `Listbox`, `Select`, `Combobox`, `Table` (and interactive grid), `TreeView`, virtualization, and selection.
@@ -107,7 +107,7 @@ Reference: [Kit API](./kit-api.md#package-kitcollection) · Deep-Dive Guide: [Ki
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/nav"
+name = "ekesti.dev/etch/kit/nav"
 type = "L3 Kit"
 +++
 `Tabs`, `Toolbar`, `Breadcrumb`, and `Segmented`.
@@ -117,7 +117,7 @@ Reference: [Kit API](./kit-api.md#package-kitnav) · Deep-Dive Guide: [Kit Colle
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/overlay"
+name = "ekesti.dev/etch/kit/overlay"
 type = "L3 Kit"
 +++
 `Popover`, `Tooltip`, `Menu`, `ContextMenu`, `MenuBar` (incl. OS `Flyout: true`), `Dialog`, `AlertDialog`, `Sheet`, and `Toaster`.
@@ -127,7 +127,7 @@ Reference: [Kit API](./kit-api.md#package-kitoverlay) · Deep-Dive Guide: [Kit O
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/pane"
+name = "ekesti.dev/etch/kit/pane"
 type = "L3 Kit"
 +++
 `SplitPane` (resizable split views) and `ScrollArea`.
@@ -137,7 +137,7 @@ Reference: [Kit API](./kit-api.md#package-kitpane) · Deep-Dive Guide: [Scroll &
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/kit/focus"
+name = "ekesti.dev/etch/kit/focus"
 type = "L3 Kit"
 +++
 Roving focus controllers, WAI-ARIA typeahead, selection models, dismiss reasons, and hover-delay groups.
@@ -149,7 +149,7 @@ Reference: [Kit API](./kit-api.md#package-kitfocus) · Deep-Dive Guide: [Kit Ove
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/gfx/geom"
+name = "ekesti.dev/etch/gfx/geom"
 type = "Leaf"
 +++
 Zero-dependency 2D geometry (`Point`, `Size`, `Insets`, `RectF`, `Transform2D`).
@@ -159,7 +159,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxgeom) · Deep
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/gfx/gpu"
+name = "ekesti.dev/etch/gfx/gpu"
 type = "GPU"
 +++
 `ImageHandle`, `MaterialHandle`, `TextureHandle`, `ShaderAsset`, `MaterialDesc`, and `ExternalTextureDesc`.
@@ -169,7 +169,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxgpu) · Deep-
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/gfx/svg"
+name = "ekesti.dev/etch/gfx/svg"
 type = "Graphics SVG"
 +++
 Pure-Go SVG parser, CSS cascade, and path/stroke/paint compiler (`Doc`, `Parse`, `Path`, `PathBuilder`, `StrokeStyle`).
@@ -179,7 +179,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxsvg) · Deep-
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/gfx/text"
+name = "ekesti.dev/etch/gfx/text"
 type = "Graphics Text"
 +++
 Native text shaping (CoreText/DirectWrite/Pango), wrapping, `DocLayout`, caret/selection, and glyph outlines.
@@ -191,7 +191,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxtext) · Deep
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/clipboard"
+name = "ekesti.dev/etch/sys/clipboard"
 type = "System"
 +++
 Read/write text, HTML, images, files, custom MIME/UTI formats, and clipboard watching.
@@ -201,7 +201,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysclipboard) ·
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/dialog"
+name = "ekesti.dev/etch/sys/dialog"
 type = "System"
 +++
 Native file open/save, directory picker, and alert/confirmation dialogs.
@@ -211,7 +211,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysdialog) · De
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/input"
+name = "ekesti.dev/etch/sys/input"
 type = "System"
 +++
 Keycodes, `ModPrimary`, pointer/touch events, IME `TextInputState`, UTF-16 helpers, and accessibility roles.
@@ -221,7 +221,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysinput) · Dee
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/locale"
+name = "ekesti.dev/etch/sys/locale"
 type = "System"
 +++
 OS locale, preferred languages, region, calendar/time settings, and locale change listeners.
@@ -231,7 +231,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-syslocale) · De
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/menu"
+name = "ekesti.dev/etch/sys/menu"
 type = "System"
 +++
 Declarative native menu bars & context menus, roles, accelerators, icons, and live mutation.
@@ -241,7 +241,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysmenu) · Deep
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/paths"
+name = "ekesti.dev/etch/sys/paths"
 type = "System"
 +++
 Standard OS directories for config, cache, data, logs, resources, temp, and user folders.
@@ -251,7 +251,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-syspaths) · Dee
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/shell"
+name = "ekesti.dev/etch/sys/shell"
 type = "System"
 +++
 Capability probes, tray, notifications, deeplinks, single-instance, login, power, network, keychain, and hotkeys.
@@ -261,7 +261,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysshell) · Dee
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/spelling"
+name = "ekesti.dev/etch/sys/spelling"
 type = "System"
 +++
 Native OS spell-checking, suggestions, and learned words (macOS; no-op elsewhere).
@@ -271,7 +271,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysspelling) · 
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/theme"
+name = "ekesti.dev/etch/sys/theme"
 type = "System"
 +++
 OS appearance (light/dark), accent color, high-contrast, reduced-motion, and change observers.
@@ -281,7 +281,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-systheme) · Dee
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/transfer"
+name = "ekesti.dev/etch/sys/transfer"
 type = "Leaf"
 +++
 Zero-dep DnD & clipboard types (`Data`, `Item`, `Representation`, `Format`, `Operation`, `Offer`).
@@ -291,7 +291,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-systransfer) · 
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/sys/updater"
+name = "ekesti.dev/etch/sys/updater"
 type = "System"
 +++
 Ed25519-signed auto-updater with VCDIFF deltas, persistent ETag cache, anti-rollback `Sequence`, and lazy macOS / atomic Windows & Linux swaps.
@@ -301,7 +301,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysupdater) · D
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/i18n"
+name = "ekesti.dev/etch/i18n"
 type = "Localization"
 +++
 Message catalogs, interpolation, CLDR plurals, number/date/relative-time formatting, and pseudo-l10n.
@@ -313,7 +313,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-i18n) · Deep-Di
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/native/macos"
+name = "ekesti.dev/etch/native/macos"
 type = "Native Escape · macOS (stubs elsewhere)"
 +++
 `Dock`, `ActivationPolicy`, macOS `Vibrancy*` & Liquid Glass, and Metal/IOSurface interop.
@@ -323,7 +323,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-nativemacos) · 
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/native/windows"
+name = "ekesti.dev/etch/native/windows"
 type = "Native Escape · Windows (stubs elsewhere)"
 +++
 DWM Mica/Acrylic/Tabbed `Vibrancy*`, `JumpList`, and `SetThumbBar` / `ThumbButton`.
@@ -333,7 +333,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-nativewindows) �
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/native/linux"
+name = "ekesti.dev/etch/native/linux"
 type = "Native Escape · Linux (stubs elsewhere)"
 +++
 `VulkanHandles` (`VulkanContext`), `SupportsDMABuf`, and `WithVulkanQueue`.
@@ -345,7 +345,7 @@ Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-nativelinux) · 
 
 ::param-field
 +++
-name = "github.com/ekesti/etch/cmd/etch"
+name = "ekesti.dev/etch/cmd/etch"
 type = "CLI"
 +++
 `etch` (`dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`).
@@ -398,7 +398,7 @@ flowchart TD
 
 | Package / Tier | Allowed Module Dependencies | Explicitly Forbidden Imports |
 | :--- | :--- | :--- |
-| `gfx/geom`, `sys/transfer` | **None** (pure stdlib leaf packages) | Any `github.com/ekesti/etch/*` package |
+| `gfx/geom`, `sys/transfer` | **None** (pure stdlib leaf packages) | Any `ekesti.dev/etch/*` package |
 | `gfx/*` (`gpu`, `svg`, `text`) | Only `gfx/*` and `internal/gfx/*` | `etch`, `ui`, `kit`, `motion`, `sys`, `native`, `i18n`, `internal/rt`, `internal/gpu`, `internal/os` |
 | `motion` | Only `gfx/geom` and `sys/input` | Everything else in the module |
 | `sys/input` | Only `gfx/geom`, `sys/transfer`, `internal/os/input` | Everything else in the module |

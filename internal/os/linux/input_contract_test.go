@@ -13,10 +13,10 @@ import (
 	wlxdg "github.com/ekesti/wlx/proto/xdg"
 	wlseat "github.com/ekesti/wlx/seat"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/linux/xdg"
-	"github.com/ekesti/etch/sys/transfer"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/linux/xdg"
+	"ekesti.dev/etch/sys/transfer"
 )
 
 func fakeSurface(id uint32) core.Surface {

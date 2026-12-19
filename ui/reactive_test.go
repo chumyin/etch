@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/rt"
+	"ekesti.dev/etch/internal/rt"
 )
 
 type tableRow struct {

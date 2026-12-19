@@ -14,9 +14,9 @@ Floating UI—context menus, dropdowns, popovers, tooltips, modals, and command 
 ```go [imports.go]
 // Imports used on this page
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/ui"
 )
 ```
 

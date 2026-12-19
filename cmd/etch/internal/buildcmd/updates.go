@@ -22,13 +22,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/internal/update"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/internal/update"
 )
 
 const (
-	etchPkgPath    = "github.com/ekesti/etch"
-	updaterPkgPath = "github.com/ekesti/etch/sys/updater"
+	etchPkgPath    = "ekesti.dev/etch"
+	updaterPkgPath = "ekesti.dev/etch/sys/updater"
 	fetchAttempts  = 3
 	fetchStall     = 30 * time.Second
 	fetchTimeout   = 10 * time.Minute
@@ -120,7 +120,7 @@ func joinArtifactURL(base, version, name string) string {
 	return strings.TrimSuffix(base, "/") + "/" + url.PathEscape(name)
 }
 
-// packageLDFlags builds the `-X github.com/ekesti/etch.package*` ldflags
+// packageLDFlags builds the `-X ekesti.dev/etch.package*` ldflags
 // injected into packaged binaries so unbundled targets (Linux) report package
 // metadata and URL scheme / file association CLI dispatch matches etch.json.
 func packageLDFlags(opts Options, cfg *appconfig.Config) string {
@@ -175,7 +175,7 @@ func packageLDFlags(opts Options, cfg *appconfig.Config) string {
 	return strings.TrimSpace(b.String())
 }
 
-// updateLDFlags builds the `-X github.com/ekesti/etch/sys/updater.*` ldflags
+// updateLDFlags builds the `-X ekesti.dev/etch/sys/updater.*` ldflags
 // injected into binaries when etch.json configures "updates".
 func updateLDFlags(cfg *appconfig.Config, target, version, bundleID string) (string, error) {
 	if cfg == nil || cfg.Updates == nil {

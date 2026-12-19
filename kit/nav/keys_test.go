@@ -3,10 +3,10 @@ package nav_test
 import (
 	"testing"
 
-	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
+	"ekesti.dev/etch/kit/nav"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
+	"ekesti.dev/etch/ui/uitest"
 )
 
 func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {

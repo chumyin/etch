@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 func TestMeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // touchHandler records what a surface sends, and answers DragRegionAt

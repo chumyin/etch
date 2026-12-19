@@ -8,10 +8,10 @@ description = "Platform-scoped escape hatches (native/macos, native/windows, nat
 
 When cross-platform abstractions aren't enough—for macOS Liquid Glass and Dock menus, Windows 11 Mica backdrops and taskbar toolbars, or zero-copy Metal/Vulkan GPU interop—Etch exposes explicitly scoped packages under `native/*`, alongside the low-level input and accessibility vocabulary in `sys/input` :badge[native/macos]{variant="default"} :badge[native/windows]{variant="default"} :badge[native/linux]{variant="default"} :badge[sys/input]{variant="info"}:
 
-- **`github.com/ekesti/etch/native/macos`** — macOS Vibrancy & Liquid Glass materials, Dock controller, activation policy, window active-appearance override, and Metal/IOSurface interop.
-- **`github.com/ekesti/etch/native/windows`** — Windows 11 DWM backdrops (Mica, Acrylic, Tabbed), Taskbar JumpList, and Taskbar Thumbnail Toolbars.
-- **`github.com/ekesti/etch/native/linux`** — Shared Vulkan handles (`VkInstance`, `VkPhysicalDevice`, `VkDevice`, `VkQueue`), queue mutex helper, and DMA-BUF support probing.
-- **`github.com/ekesti/etch/sys/input`** — Layout-aware `Key`, physical USB HID `KeyCode`, platform-normalized `ModPrimary`, pointer/scroll/cursor enums, `TextInputState` & `TextInputClient` (IME), and `Access*` accessibility vocabulary.
+- **`ekesti.dev/etch/native/macos`** — macOS Vibrancy & Liquid Glass materials, Dock controller, activation policy, window active-appearance override, and Metal/IOSurface interop.
+- **`ekesti.dev/etch/native/windows`** — Windows 11 DWM backdrops (Mica, Acrylic, Tabbed), Taskbar JumpList, and Taskbar Thumbnail Toolbars.
+- **`ekesti.dev/etch/native/linux`** — Shared Vulkan handles (`VkInstance`, `VkPhysicalDevice`, `VkDevice`, `VkQueue`), queue mutex helper, and DMA-BUF support probing.
+- **`ekesti.dev/etch/sys/input`** — Layout-aware `Key`, physical USB HID `KeyCode`, platform-normalized `ModPrimary`, pointer/scroll/cursor enums, `TextInputState` & `TextInputClient` (IME), and `Access*` accessibility vocabulary.
 
 ::callout
 +++
@@ -27,13 +27,13 @@ All three `native/*` packages compile cleanly on macOS, Windows, and Linux with 
 import (
 	"log"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/native/linux"
-	"github.com/ekesti/etch/native/macos"
-	"github.com/ekesti/etch/native/windows"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/sys/menu"
-	"github.com/ekesti/etch/sys/paths"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/native/linux"
+	"ekesti.dev/etch/native/macos"
+	"ekesti.dev/etch/native/windows"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/sys/menu"
+	"ekesti.dev/etch/sys/paths"
 )
 ```
 
@@ -66,9 +66,9 @@ Use `macos.Dock` (package-level `*macos.DockController`) and `macos.SetActivatio
 
 ```go [macos_dock.go]
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/native/macos"
-	"github.com/ekesti/etch/sys/menu"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/native/macos"
+	"ekesti.dev/etch/sys/menu"
 )
 
 func configureMacOSDock(customPNG []byte) {

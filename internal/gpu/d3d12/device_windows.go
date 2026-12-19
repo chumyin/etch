@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpu"
 )
 
 var (

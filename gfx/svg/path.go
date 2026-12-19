@@ -7,7 +7,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 // PathOp identifies an SVG/vector path command.

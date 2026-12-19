@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/motion"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/motion"
 )
 
 func (v *View) configureScrollChannel(ch rt.ChannelID, maxOff, vp, snapInt float32, snapPts []float32, opts ScrollOpts) {

@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
-	devclient "github.com/ekesti/etch/internal/devhost/client"
-	hostdevparam "github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/internal/devparam"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt/probe"
-	"github.com/ekesti/etch/internal/rt/probe/ctl"
+	devclient "ekesti.dev/etch/internal/devhost/client"
+	hostdevparam "ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/internal/devparam"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/host"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/probe"
+	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
 type devReloadSnapshot struct {

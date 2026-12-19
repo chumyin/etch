@@ -16,8 +16,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
-	"github.com/ekesti/etch/i18n"
+	"ekesti.dev/etch/cmd/etch/internal/appconfig"
+	"ekesti.dev/etch/i18n"
 )
 
 // Run dispatches `etch i18n <subcommand> [flags]`.

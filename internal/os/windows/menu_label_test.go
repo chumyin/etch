@@ -5,7 +5,7 @@ package windows
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 // TestMenuLabel keeps the mnemonic of the label, shows the subtitle's and

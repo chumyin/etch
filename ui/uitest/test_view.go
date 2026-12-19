@@ -7,14 +7,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
-	pubgpu "github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/gfx/gpu"
-	osinput "github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	pubgpu "ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/internal/gfx/gpu"
+	osinput "ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/sys/input"
+	"ekesti.dev/etch/ui"
 )
 
 // Backend selects the offscreen rendering backend for a TestView.

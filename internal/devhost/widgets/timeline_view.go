@@ -4,12 +4,12 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/gfx/scene"
-	"github.com/ekesti/etch/internal/rt"
-	"github.com/ekesti/etch/internal/os/input"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt"
+	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
 )
 
 // TimelineChart renders an interactive, horizontally zoomable and draggable

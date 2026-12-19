@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/ekesti/etch/internal/devhost/proto"
+	"ekesti.dev/etch/internal/devhost/proto"
 )
 
 var (

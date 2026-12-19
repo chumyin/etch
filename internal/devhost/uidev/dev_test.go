@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/devhost/devparam"
-	"github.com/ekesti/etch/internal/devhost/uidev"
-	"github.com/ekesti/etch/internal/uibridge"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/devhost/devparam"
+	"ekesti.dev/etch/internal/devhost/uidev"
+	"ekesti.dev/etch/internal/uibridge"
+	"ekesti.dev/etch/ui"
 )
 
 func writeDevStateJSON(t *testing.T, dir string, state map[string]any) string {

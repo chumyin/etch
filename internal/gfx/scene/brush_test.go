@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gfx/scene"
 )
 
 func TestOklabPremulLerpPreservesWideGamutDisplayP3(t *testing.T) {

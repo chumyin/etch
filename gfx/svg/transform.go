@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/ekesti/etch/gfx/geom"
+	"ekesti.dev/etch/gfx/geom"
 )
 
 // Align specifies viewBox alignment within its destination viewport.

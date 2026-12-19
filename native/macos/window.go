@@ -1,8 +1,8 @@
 package macos
 
 import (
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/os/host"
+	"ekesti.dev/etch"
+	"ekesti.dev/etch/internal/os/host"
 )
 
 // SetWindowActiveAppearance keeps w drawn as active (the key window of the

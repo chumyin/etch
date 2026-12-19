@@ -5,13 +5,13 @@ import (
 	"math"
 	"runtime"
 
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/devhost/devtools"
-	"github.com/ekesti/etch/kit/control"
-	"github.com/ekesti/etch/internal/devhost/icon"
-	"github.com/ekesti/etch/motion"
-	"github.com/ekesti/etch/internal/devhost/widgets"
-	"github.com/ekesti/etch/ui"
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/devhost/devtools"
+	"ekesti.dev/etch/kit/control"
+	"ekesti.dev/etch/internal/devhost/icon"
+	"ekesti.dev/etch/motion"
+	"ekesti.dev/etch/internal/devhost/widgets"
+	"ekesti.dev/etch/ui"
 )
 
 func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {

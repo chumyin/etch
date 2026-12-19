@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/os/content"
-	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/input"
+	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/input"
 )
 
 // WindowHandle pairs an *etch.Window (as any) with its native driver.Window.

@@ -10,7 +10,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/ekesti/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/os/driver"
 )
 
 var _ driver.SpellingProvider = (*Backend)(nil)
