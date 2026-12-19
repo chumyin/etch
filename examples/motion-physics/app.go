@@ -157,14 +157,17 @@ func tunerSlider(c *ui.Ctx, p palette, testID, label string, val *ui.State[float
 		control.Slider(c, val, func(c *ui.Ctx, sp control.SliderParts) {
 			frac := sp.Fraction
 			sp.Root.W(ui.Fill).H(ui.Px(26)).Cross(ui.AlignCenter).Cursor(input.CursorPointer).Body(func() {
-				sp.Track().W(ui.Fill).H(ui.Px(8)).Radius(4).Bg(p.track).Cross(ui.AlignCenter).Body(func() {
-					ui.Box(c).W(ui.Pct(frac)).H(ui.Px(8)).Radius(4).Bg(p.accent)
-					sp.Thumb().
-						Size(ui.Px(18), ui.Px(18)).
-						Radius(9).
-						Bg(ui.Hex(0xFFFFFF)).
-						Border(ui.Stroke(2, p.accent)).
-						Shadow(ui.Shadow{OffsetY: 1, Blur: 4, Color: ui.HexA(0x00000033)})
+				sp.Track().W(ui.Fill).H(ui.Px(8)).Radius(4).Bg(p.track).Body(func() {
+					ui.Row(c).Fill().Cross(ui.AlignCenter).Body(func() {
+						ui.Box(c).W(ui.Pct(frac)).H(ui.Px(8)).Radius(4).Bg(p.accent)
+						sp.Thumb().
+							Size(ui.Px(18), ui.Px(18)).
+							Radius(9).
+							TranslateX(-9).
+							Bg(ui.Hex(0xFFFFFF)).
+							Border(ui.Stroke(2, p.accent)).
+							Shadow(ui.Shadow{OffsetY: 1, Blur: 4, Color: ui.HexA(0x00000033)})
+					})
 				})
 			})
 		}, control.SliderOpts{

@@ -188,13 +188,16 @@ func uniformSlider(c *ui.Ctx, p palette, testID, label string, val *ui.State[flo
 		control.Slider(c, val, func(c *ui.Ctx, sp control.SliderParts) {
 			frac := sp.Fraction
 			sp.Root.W(ui.Fill).H(ui.Px(24)).Cross(ui.AlignCenter).Cursor(input.CursorPointer).Body(func() {
-				sp.Track().W(ui.Fill).H(ui.Px(8)).Radius(4).Bg(p.track).Cross(ui.AlignCenter).Body(func() {
-					ui.Box(c).W(ui.Pct(frac)).H(ui.Px(8)).Radius(4).Bg(p.accent)
-					sp.Thumb().
-						Size(ui.Px(16), ui.Px(16)).
-						Radius(8).
-						Bg(ui.Hex(0xFFFFFF)).
-						Border(ui.Stroke(2, p.accent))
+				sp.Track().W(ui.Fill).H(ui.Px(8)).Radius(4).Bg(p.track).Body(func() {
+					ui.Row(c).Fill().Cross(ui.AlignCenter).Body(func() {
+						ui.Box(c).W(ui.Pct(frac)).H(ui.Px(8)).Radius(4).Bg(p.accent)
+						sp.Thumb().
+							Size(ui.Px(16), ui.Px(16)).
+							Radius(8).
+							TranslateX(-8).
+							Bg(ui.Hex(0xFFFFFF)).
+							Border(ui.Stroke(2, p.accent))
+					})
 				})
 			})
 		}, control.SliderOpts{

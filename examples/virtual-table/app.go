@@ -578,9 +578,11 @@ func Root(c *ui.Ctx, m *Model) {
 		ui.Row(c).W(ui.Fill).Bg(p.surface).Radius(8).PadXY(12, 8).Gap(10).
 			Border(ui.Border{Width: 1, Color: p.border}).Cross(ui.AlignCenter).Body(func() {
 			edit.TextInput(c, m.Query, edit.TextInputOpts{
-				Label:       "Filter rows",
-				Placeholder: "Filter by service, region, level, message…",
-				TestID:      "filter-input",
+				Label:            "Filter rows",
+				Placeholder:      "Filter by service, region, level, message…",
+				TextColor:        p.fg,
+				PlaceholderColor: p.muted,
+				TestID:           "filter-input",
 				OnChange: func(_ string) {
 					m.Recompute()
 					m.Scroll.ScrollTo(0, 0)
