@@ -361,37 +361,19 @@ Etch organizes its packages into a strict acyclic dependency graph verified on e
 
 ```mermaid
 flowchart TD
-    kit["L3: kit/*"]
-    uitest["ui/uitest"]
-    ui["L2: ui"]
-    etch["etch"]
-    native["native/*"]
-    sys["sys/*"]
-    i18n["i18n"]
-    motion["motion"]
-    gfx["gfx/*"]
-    leaf["gfx/geom · sys/transfer"]
+    L3["L3 · kit/*"]
+    L2["L2 · ui · ui/uitest"]
+    Native["native/*"]
+    Core["motion · sys/* · i18n · etch"]
+    Gfx["gfx/*"]
+    Leaf["gfx/geom · sys/transfer"]
 
-    kit --> ui
-    kit --> motion
-    kit --> sys
-    kit --> gfx
-    kit --> i18n
-
-    uitest --> ui
-    ui --> etch
-    ui --> motion
-    ui --> sys
-    ui --> gfx
-    ui --> i18n
-
-    native --> etch
-    sys --> etch
-    sys --> leaf
-    i18n --> sys
-    motion --> leaf
-    motion --> sys
-    gfx --> leaf
+    L3 --> L2
+    L2 --> Core
+    L2 --> Gfx
+    Native --> Core
+    Core --> Leaf
+    Gfx --> Leaf
 ```
 
 ### Enforced Boundary Rules

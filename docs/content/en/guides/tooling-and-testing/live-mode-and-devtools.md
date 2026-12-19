@@ -45,30 +45,12 @@ In standard desktop development, restarting an application tears down the OS win
 
 ```mermaid
 flowchart LR
-    subgraph ProcA["Process A — Host"]
-        OSWin["OS Window & Menus"]
-        GPU["GPU Swapchain"]
-        Vault["StateVault"]
-        DT["DevTools"]
-        CtlA["Control Server"]
-    end
+    Host["Host (Process A) · Window · GPU · DevTools"]
+    IPC["SHM Ring · Local Socket"]
+    App["App (Process B) · ui.View · State"]
 
-    subgraph IPC["IPC & SHM"]
-        SHM["SHM Ring"]
-        Sock["Local Socket"]
-    end
-
-    subgraph ProcB["Process B — App"]
-        UI["ui.View & L1"]
-        AppState["App State"]
-        CtlB["Child Control"]
-    end
-
-    UI --> SHM
-    SHM --> GPU
-    ProcB <--> Sock
-    Sock <--> ProcA
-    CtlA <--> CtlB
+    Host <--> IPC
+    IPC <--> App
 ```
 
 ### Why Windows & GPU Context Survive Reloads with Zero Flicker

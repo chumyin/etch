@@ -13,33 +13,13 @@ Etch 1.0 renders declarative UI trees, vector paths, decoded bitmaps, external v
 Every layer of the graphics stack is :badge[CGO_ENABLED=0]{variant="accent"} :badge[Metal 3.0+]{variant="info"} :badge[Direct3D 12]{variant="info"} :badge[Vulkan 1.3]{variant="info"} :badge[Software]{variant="tip"} and designed so application code remains completely backend-agnostic — even when authoring custom shaders or binding zero-copy GPU textures.
 
 ```mermaid
-flowchart LR
-    subgraph Public["Public APIs"]
-        UI["Canvas · Image · SVG · Shader"]
-        GFX["gfx/*"]
-        WGSL["*.etch.wgsl"]
-    end
-
-    subgraph Runtime["Runtime"]
-        SCENE["Retained GPUScene"]
-        RDG["RDG Compiler"]
-    end
-
-    subgraph Backends["Backends"]
-        MTL["Metal 3"]
-        D3D["Direct3D 12"]
-        VK["Vulkan 1.3"]
-        SW["Software"]
-    end
-
-    UI --> SCENE
-    GFX --> UI
-    WGSL --> UI
-    SCENE --> RDG
-    RDG --> MTL
-    RDG --> D3D
-    RDG --> VK
-    RDG --> SW
+flowchart TD
+    API["Public APIs · gfx/* · *.etch.wgsl"] --> Scene["Retained GPUScene"]
+    Scene --> RDG["RDG Compiler"]
+    RDG --> MTL["Metal 3"]
+    RDG --> D3D["Direct3D 12"]
+    RDG --> VK["Vulkan 1.3"]
+    RDG --> SW["Software"]
 ```
 
 ## Guides in This Section

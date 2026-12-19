@@ -33,20 +33,16 @@ L3 Kit encapsulates all of that behavior so your design system owns **100% of th
 ```mermaid
 flowchart TD
     DS["Design System"]
-    DS --> CTRL["kit/control"]
-    DS --> EDIT["kit/edit"]
-    DS --> COLL["kit/collection"]
-    DS --> NAV["kit/nav"]
-    DS --> OVR["kit/overlay"]
-    DS --> PANE["kit/pane"]
-    CTRL --> FOCUS["kit/focus"]
-    COLL --> FOCUS
-    NAV --> FOCUS
-    OVR --> FOCUS
-    EDIT --> OVR
-    FOCUS --> PUB["Public APIs"]
-    EDIT --> PUB
-    PANE --> PUB
+    Shared["control · collection · nav · overlay"]
+    Direct["edit · pane"]
+    Focus["kit/focus"]
+    Pub["Public APIs"]
+
+    DS --> Shared
+    DS --> Direct
+    Shared --> Focus
+    Focus --> Pub
+    Direct --> Pub
 ```
 
 ## The Seven `kit/*` Packages

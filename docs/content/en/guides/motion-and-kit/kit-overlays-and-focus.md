@@ -294,10 +294,10 @@ Etch's menu family shares one full-featured menu engine (`menu.go`) supporting:
 Standard in-window [`ui.Portal`](../core/flyouts-and-portals.md) menus are clipped by the host window's bounds. By enabling **`Flyout: true`** on `MenuOpts`, `ContextMenuOpts`, or `MenuBarOpts`, Etch automatically upgrades the menu and all its nested submenus into **real OS-backed child `ui.Flyout` windows** via `c.OpenFlyout(ui.FlyoutSpec{...}, ...)`:
 
 ```mermaid
-flowchart LR
+flowchart TD
     MENU["Menu / ContextMenu"] --> CHK{"Flyout?"}
     CHK -- "No" --> PORTAL["ui.Portal"]
-    CHK -- "Yes" --> OPEN["OpenFlyout"]
+    CHK -- "Yes" --> OPEN{"OpenFlyout"}
     OPEN -- "Supported" --> OS["OS Flyout Window"]
     OPEN -- "Fallback" --> PORTAL
 ```

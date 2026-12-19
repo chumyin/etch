@@ -27,21 +27,13 @@ Etch ships a self-contained, pure-Go toolchain (`cmd/etch`), a two-process live 
 
 ```mermaid
 flowchart LR
-    Code["Source"] --> Dev["etch dev --live"]
-    Code --> Shaders["etch shaders"]
-    Code --> I18n["etch i18n"]
-    Code --> Build["etch build"]
+    Src["Source"] --> Dev["etch dev --live"]
+    Src --> Ctl["etch ctl"]
+    Src --> Build["shaders · i18n · build"]
 
-    Dev --> Host["Scene Host & DevTools"]
-    Host <-->|"SHM + IPC"| App["Etch App"]
-    Ctl["etch ctl"] <--> Host
-
-    Ctl --> Trace["etch trace"]
-    Trace --> Perfetto["Perfetto UI"]
-    Trace --> UITest["ui/uitest"]
-
-    Build --> Sign["etch sign / notarize"]
-    Sign --> Pkg["etch package"]
+    Dev <--> App["App (SHM + IPC)"]
+    Ctl --> Trace["etch trace · uitest"]
+    Build --> Ship["sign · notarize · package"]
 ```
 
 ## Quick Workflow Index

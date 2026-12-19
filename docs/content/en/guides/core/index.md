@@ -16,16 +16,12 @@ The Core section documents the two foundational packages every Etch 1.0 desktop 
 ## Mental Map of Core App & UI
 
 ```mermaid
-flowchart TD
-    App["etch.App"] --> Win["Window & Screen"]
-    App --> Flyout["Flyout Windows"]
+flowchart LR
+    App["etch.App"] --> Win["Window · Screen · Flyout"]
     Win --> View["ui.View"]
-    View --> State["Scopes & State"]
-    View --> Layout["Layout"]
-    View --> Style["Styling & Chrome"]
-    View --> Input["Input, Focus & DnD"]
-    View --> Text["Text & RichText"]
-    View --> Portal["Portals & Anchors"]
+    View --> Core["Scopes · State · Layout"]
+    View --> Look["Styling · Chrome · Portals"]
+    View --> IO["Input · Focus · DnD · Text"]
 ```
 
 ### How the Pieces Connect

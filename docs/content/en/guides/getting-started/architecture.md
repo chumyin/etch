@@ -24,53 +24,17 @@ Etch enforces a strict acyclic import graph (`TestSemanticTierImportDAG` in [`im
 ```mermaid
 flowchart TD
     App["Application"]
+    L3["L3 · kit/*"]
+    L2["L2 · ui · ui/uitest"]
+    L1["L1 · motion · internal/rt"]
+    L0["L0 · gfx/* · internal/gfx/* · internal/gpu/*"]
+    OS["OS · etch · sys/* · native/* · i18n · internal/os/*"]
 
-    subgraph L3["L3 Kit"]
-        Kit["kit/*"]
-    end
-
-    subgraph L2["L2 UI"]
-        UI["ui"]
-        UITest["ui/uitest"]
-    end
-
-    subgraph L1["L1 Runtime"]
-        Motion["motion"]
-        RT["internal/rt"]
-    end
-
-    subgraph L0["L0 Graphics"]
-        GFX["gfx/*"]
-        Scene["internal/gfx/*"]
-        Backends["internal/gpu/*"]
-    end
-
-    subgraph OS["OS Substrate"]
-        RootEtch["etch"]
-        Sys["sys/* · i18n"]
-        Native["native/*"]
-        OSDrv["internal/os/*"]
-    end
-
-    App --> Kit
-    App --> UI
-    App --> RootEtch
-    App --> Sys
-    App --> Native
-    Kit --> UI
-    Kit --> Sys
-    UITest --> UI
-    UI --> RT
-    UI --> Motion
-    UI --> GFX
-    UI --> RootEtch
-    RT --> Scene
-    RT --> Backends
-    RT --> Motion
-    Backends --> Scene
-    RootEtch --> OSDrv
-    Sys --> RootEtch
-    Native --> RootEtch
+    App --> L3
+    L3 --> L2
+    L2 --> L1
+    L1 --> L0
+    L0 --> OS
 ```
 
 Key architectural boundaries:
@@ -179,22 +143,14 @@ L2 emits into L1 `SceneStore` using a **unified retained-segment model** (`emit_
 Every frame, `gpu.RDGCompiler.Compile` lowers `GPUScene` into a zero-allocation `RDGPlan` tailored to the active hardware `gpu.Caps`:
 
 ```mermaid
-flowchart LR
+flowchart TD
     Scene["GPUScene"] --> Mode{"GPU Caps"}
-
-    Mode -->|"TBDR / UMA"| TBDR["Memoryless Lowering"]
-    Mode -->|"Desktop IMR"| IMR["L2 Scratch Lowering"]
-
-    TBDR --> T1["On-chip Tile SRAM"]
-    TBDR --> T2["Framebuffer Fetch"]
-
-    IMR --> I1["Scratch Atlas"]
-    IMR --> I2["Coalesce Passes"]
-    IMR --> I3["Hoist Pre-Passes"]
-
-    T1 --> Blur["ROI Blur Pass"]
-    I3 --> Blur
-    Blur --> Main["Main Render"]
+    Mode -- "TBDR / UMA" --> TBDR["Memoryless Lowering"]
+    TBDR --> Tile["On-chip Tile SRAM · FB Fetch"]
+    Mode -- "Desktop IMR" --> IMR["L2 Scratch Lowering"]
+    IMR --> Scratch["Scratch Atlas · Coalesce · Hoist"]
+    Tile --> Blur["ROI Blur → Main Render"]
+    Scratch --> Blur
 ```
 
 - **TBDR Memoryless path (`RDGLowerTBDRMemoryless`):** On Apple Silicon (Metal UMA) and TBDR Vulkan GPUs supporting lazily allocated attachments + dynamic rendering local read, up to `4` nested opacity/blend layers stay entirely inside on-chip Tile-SRAM with zero offscreen texture allocations or DRAM store/load round-trips.

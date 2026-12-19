@@ -42,20 +42,15 @@ Etch separates **display-refresh animation** and **headless component behavior**
 ## Choosing the Right Primitive
 
 ```mermaid
-flowchart TD
-    A["What are you building?"] --> B{"Animation?"}
-    B -- "Hover style" --> C["Handle.Interactive"]
-    B -- "State-driven" --> D["Spring / Transition / Tween"]
-    B -- "Mount / Unmount" --> E["ui.Presence"]
-    B -- "Layout change" --> F["FLIP LayoutTransition"]
-    A --> G{"Widget?"}
-    G -- "Controls" --> H["kit/control"]
-    G -- "Text & numbers" --> I["kit/edit"]
-    G -- "Lists & tables" --> J["kit/collection"]
-    G -- "Navigation" --> K["kit/nav"]
-    G -- "Overlays" --> L["kit/overlay"]
-    G -- "Scroll & split" --> M["kit/pane"]
-    G -- "Custom focus" --> N["kit/focus"]
+flowchart LR
+    A["Need"] --> B["Animation"]
+    A --> G["Widget"]
+    B --> C["Hover · Handle.Interactive"]
+    B --> D["State · Spring / Tween"]
+    B --> E["Mount · ui.Presence"]
+    B --> F["Layout · FLIP Transition"]
+    G --> H["control · edit · collection"]
+    G --> I["nav · overlay · pane · focus"]
 ```
 
 ## See Also

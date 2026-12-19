@@ -109,7 +109,7 @@ Choose the sequence that matches what you want to build or understand right now:
 Etch separates headless widgets, retained UI, display-rate motion, GPU rendering, and pure-Go OS integration into strict tiers (see [Architecture Overview](./guides/getting-started/architecture.md) for the full breakdown):
 
 ```mermaid
-flowchart TB
+flowchart TD
     L3["L3 Headless Kit"]
     L2["L2 Retained UI"]
     L1["L1 Motion & Compositor"]
@@ -120,11 +120,8 @@ flowchart TB
     L3 --> L2
     L2 --> L1
     L1 --> L0
-    L2 --> OS
     L0 --> OS
-    Tools -.-> L2
-    Tools -.-> L1
-    Tools -.-> L0
+    Tools -. "drives & inspects" .-> L2
 ```
 
 ## Feature-to-docs quick finder

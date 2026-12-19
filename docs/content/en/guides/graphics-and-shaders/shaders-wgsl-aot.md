@@ -21,33 +21,12 @@ import (
 ```
 
 ```mermaid
-flowchart LR
-    WGSL["*.etch.wgsl"]
-    CLI["go tool etch shaders"]
-    CACHE["Shader Cache"]
-
-    subgraph Generated["Generated Go Files"]
-        COMMON["shaders_gen.go"]
-        DARWIN["Metal · darwin"]
-        LINUX["SPIR-V · linux"]
-        WIN["HLSL · windows"]
-        OTHER["Stub · other"]
-    end
-
-    APP["Go App Binary"]
-
-    WGSL --> CLI
-    CACHE <--> CLI
-    CLI --> COMMON
-    CLI --> DARWIN
-    CLI --> LINUX
-    CLI --> WIN
-    CLI --> OTHER
-    COMMON --> APP
-    DARWIN -.-> APP
-    LINUX -.-> APP
-    WIN -.-> APP
-    OTHER -.-> APP
+flowchart TD
+    WGSL["*.etch.wgsl"] --> CLI["go tool etch shaders"]
+    CACHE["Shader Cache"] -.-> CLI
+    CLI --> GEN["shaders_gen.go"]
+    GEN --> PLAT["darwin (Metal) · linux (SPIR-V) · windows (HLSL) · stub"]
+    PLAT --> APP["Go App Binary"]
 ```
 
 ---

@@ -11,14 +11,8 @@ default = "en"
 locales = ["en"]
 
 [[nav]]
-to = "guides"
-
-[[nav]]
-to = "reference"
-
-[[nav]]
-to = "agent-guide"
-label = "Agent Guide"
+to = "/"
+label = "Docs"
 
 [repo]
 url = "https://github.com/ekesti/etch"

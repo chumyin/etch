@@ -266,16 +266,11 @@ Production desktop apps always use the OS-native backend order above; there is *
 stateDiagram-v2
     [*] --> StartupGPU
     StartupGPU --> ActiveGPU: Init OK
-    StartupGPU --> PermanentSoftware: All backends failed
-
-    ActiveGPU --> ActiveGPU: Frame OK
-    ActiveGPU --> PermanentSoftware: Early error
+    StartupGPU --> Software: Init failed
     ActiveGPU --> SingleGPURetry: ErrDeviceLost
-
+    ActiveGPU --> Software: Early error
     SingleGPURetry --> ActiveGPU: Recreate OK
-    SingleGPURetry --> PermanentSoftware: Retry failed
-
-    PermanentSoftware --> PermanentSoftware: CPU blit
+    SingleGPURetry --> Software: Retry failed
 ```
 
 - **First-frame safety net:** If the GPU renderer returns a non-skipped error before the surface has presented its very first frame (`!firstPresented`), Etch logs the error, destroys the GPU renderer, and switches that surface permanently to the Software host renderer so users never get stuck on a blank window.

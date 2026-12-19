@@ -17,19 +17,13 @@ Etch separates portable UI rendering from operating-system integration into thre
 All `sys/*` and `native/*` packages run with **`CGO_ENABLED=0`** via Etch's zero-CGO platform bindings (`c0`). Unless otherwise noted, functions are safe to call from any goroutine and automatically marshal work onto the OS main thread when required.
 
 ```mermaid
-flowchart TB
+flowchart TD
     App["App & ui.View"]
-    Sys["sys/*"]
-    I18n["i18n"]
-    Native["native/*"]
+    Mid["sys/* · i18n · native/*"]
     Bindings["Zero-CGO OS Bindings"]
 
-    App --> Sys
-    App --> I18n
-    App --> Native
-    I18n --> Sys
-    Sys --> Bindings
-    Native --> Bindings
+    App --> Mid
+    Mid --> Bindings
 ```
 
 ## Guides in This Section

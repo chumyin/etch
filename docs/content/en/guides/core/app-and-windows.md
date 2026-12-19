@@ -381,16 +381,14 @@ A graceful quit is triggered by `etch.App.Quit()`, `SIGINT`/`SIGTERM` (a **secon
 
 ```mermaid
 flowchart TD
-    Start["Quit"] --> BQ["OnBeforeQuit"]
-    BQ -- "Prevent" --> Cancel["OnQuitCanceled"]
-    BQ -- "Allow" --> Close["Window OnClose"]
-    Close -- "Prevent" --> Cancel
-    Close -- "Allow" --> Save1["Flush WindowState"]
-    Save1 --> WQ["OnWillQuit"]
-    WQ -- "Prevent" --> Cancel
-    WQ -- "Allow" --> Clip["Flush Clipboard"]
-    Clip --> Stop["Stop Event Loop"]
-    Stop --> Quit["OnQuit & Cleanup"]
+    Start["Quit"] --> BQ{"OnBeforeQuit"}
+    BQ -- "Allow" --> Close{"Window OnClose"}
+    BQ -- "Prevent" --> C1["OnQuitCanceled"]
+    Close -- "Allow" --> Save["Flush WindowState"]
+    Close -- "Prevent" --> C2["OnQuitCanceled"]
+    Save --> WQ{"OnWillQuit"}
+    WQ -- "Allow" --> Quit["Flush Clipboard · Stop · OnQuit"]
+    WQ -- "Prevent" --> C3["OnQuitCanceled"]
 ```
 
 - **OS Session Shutdown (`e.SessionEnding == true`):** On Windows (`WM_ENDSESSION`) and macOS (`applicationWillTerminate:`), the OS is logging out or shutting down. Etch fires `OnBeforeQuit`, each window's `OnClose`, `OnWillQuit`, and `OnQuit` with `e.SessionEnding = true`. Calling `e.PreventDefault()` is **ignored**, and all cleanup must complete **synchronously** without opening dialogs or waiting on goroutines. On Linux, logout/shutdown delivers `SIGTERM`, which runs the normal cancelable quit flow.
