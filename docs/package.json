@@ -1,0 +1,18 @@
+{
+  "name": "etch-docs",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "prophecy dev",
+    "build": "prophecy build",
+    "check": "prophecy check --strict"
+  },
+  "devDependencies": {
+    "@ekesti/prophecy": "^0.1.7",
+    "@sveltejs/adapter-vercel": "^7.0.5"
+  },
+  "engines": {
+    "bun": ">=1.4.2"
+  }
+}
