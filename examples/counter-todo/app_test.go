@@ -4,15 +4,11 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/sys/input"
-	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestTodoAddToggleFilterDeleteAndClear(t *testing.T) {
-	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		Root(c, m)
-	}, uitest.TestViewOptions{
+	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
 		Backend: uitest.BackendSoftware,
 		Width:   520,
 		Height:  600,
@@ -35,20 +31,21 @@ func TestTodoAddToggleFilterDeleteAndClear(t *testing.T) {
 	if r2.Bounds.Y < r1.Bounds.Y+r1.Bounds.H {
 		t.Fatalf("todo-row-2 (%v) overlaps todo-row-1 (%v)", r2.Bounds, r1.Bounds)
 	}
+	tv.AssertAuditParity(t, 0)
 
 	// Add inline via Enter key submit.
 	tv.TypeInto(t, "todo-input", "Ship Etch examples")
 	tv.PressKey(input.KeyEnter)
 	tv.Settle()
 
-	if got := len(m.Items.Peek()); got != 4 {
-		t.Fatalf("item count after add = %d, want 4", got)
-	}
-	if got := m.Draft.Peek(); got != "" {
+	if got := tv.TextInputState().Text; got != "" {
 		t.Fatalf("draft after submit = %q, want empty", got)
 	}
 	if got := tv.MustFindByTestID(t, "items-left").Text; got != "3 items left" {
 		t.Fatalf("items-left after add = %q, want %q", got, "3 items left")
+	}
+	if got := tv.MustFindByTestID(t, "todo-summary").Text; got != "3 active · 1 done" {
+		t.Fatalf("summary after add = %q, want %q", got, "3 active · 1 done")
 	}
 	if got := tv.MustFindByTestID(t, "todo-title-4").Text; got != "Ship Etch examples" {
 		t.Fatalf("new item title = %q, want %q", got, "Ship Etch examples")
@@ -96,22 +93,18 @@ func TestTodoAddToggleFilterDeleteAndClear(t *testing.T) {
 	tv.Settle()
 	tv.ClickTestID(t, "delete-2")
 	tv.Settle()
-	if got := len(m.Items.Peek()); got != 1 {
-		t.Fatalf("item count after delete = %d, want 1", got)
+	if got := tv.MustFindByTestID(t, "todo-summary").Text; got != "1 active · 0 done" {
+		t.Fatalf("summary after delete = %q, want %q", got, "1 active · 0 done")
 	}
 	if got := tv.MustFindByTestID(t, "items-left").Text; got != "1 item left" {
 		t.Fatalf("items-left after delete = %q, want %q", got, "1 item left")
 	}
 
 	tv.AssertNoDevWarnings(t)
-	tv.AssertAuditParity(t, 0)
 }
 
-func TestTodoEmptyInitialState(t *testing.T) {
-	m := NewEmptyModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		Root(c, m)
-	}, uitest.TestViewOptions{
+func TestTodoEmptyStateAfterClearingAll(t *testing.T) {
+	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
 		Backend: uitest.BackendNoop,
 		Width:   480,
 		Height:  400,
@@ -123,8 +116,16 @@ func TestTodoEmptyInitialState(t *testing.T) {
 	t.Cleanup(tv.Close)
 
 	tv.StepFrame(0)
+	tv.ClickTestID(t, "toggle-2")
+	tv.ClickTestID(t, "toggle-3")
+	tv.ClickTestID(t, "clear-completed-btn")
+	tv.Settle()
+
 	if _, ok := tv.FindByTestID("empty-state"); !ok {
-		t.Fatal("expected empty-state for empty model")
+		t.Fatal("expected empty-state after clearing all tasks")
+	}
+	if _, ok := tv.FindByText("No tasks yet — add one above."); !ok {
+		t.Fatal("expected All-filter empty message")
 	}
 	if got := tv.MustFindByTestID(t, "items-left").Text; got != "0 items left" {
 		t.Fatalf("items-left = %q, want %q", got, "0 items left")

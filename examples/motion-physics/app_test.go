@@ -83,3 +83,23 @@ func TestMotionPhysicsInteractionsAndReducedMotion(t *testing.T) {
 		t.Fatalf("expected presence-panel unmounted immediately under ReduceMotion")
 	}
 }
+
+func TestMotionPhysicsNilModelPersistsState(t *testing.T) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		Root(c, nil)
+	}, uitest.TestViewOptions{
+		Width:        880,
+		Height:       660,
+		DisableTasks: true,
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.ClickTestID(t, "toggle-presence")
+	tv.Settle(4)
+	if _, ok := tv.FindByText("Show Panel"); !ok {
+		t.Fatal("expected presence toggle state to persist across rebuilds when model is nil")
+	}
+}

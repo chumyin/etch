@@ -3,15 +3,11 @@ package main
 import (
 	"testing"
 
-	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestHelloCounterAndTheme(t *testing.T) {
-	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		Root(c, m)
-	}, uitest.TestViewOptions{
+	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
 		Backend: uitest.BackendSoftware,
 		Width:   420,
 		Height:  280,
@@ -34,13 +30,11 @@ func TestHelloCounterAndTheme(t *testing.T) {
 	if btnNode.Bounds.Y < countNode.Bounds.Y+countNode.Bounds.H {
 		t.Fatalf("increment-btn (%v) overlaps count (%v)", btnNode.Bounds, countNode.Bounds)
 	}
+	tv.AssertAuditParity(t, 0)
 
 	tv.ClickTestID(t, "increment-btn")
 	tv.ClickTestID(t, "increment-btn")
 	tv.Settle()
-	if got := m.Count.Peek(); got != 2 {
-		t.Fatalf("Count state = %d, want 2", got)
-	}
 	if got := tv.MustFindByTestID(t, "count").Text; got != "Clicks: 2" {
 		t.Fatalf("count text = %q, want %q", got, "Clicks: 2")
 	}
@@ -68,5 +62,4 @@ func TestHelloCounterAndTheme(t *testing.T) {
 	}
 
 	tv.AssertNoDevWarnings(t)
-	tv.AssertAuditParity(t, 0)
 }

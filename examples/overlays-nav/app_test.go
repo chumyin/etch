@@ -154,3 +154,25 @@ func TestOverlaysNavAnchoredFlyout(t *testing.T) {
 	host.Opened[0].Close()
 	tv.Settle(2)
 }
+
+func TestOverlaysNavNilModelPersistsState(t *testing.T) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		Root(c, nil)
+	}, uitest.TestViewOptions{
+		Backend: "software",
+		Width:   1080,
+		Height:  720,
+		Scale:   1,
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Settle(4)
+
+	tv.ClickTestID(t, "btn-toggle-inspector")
+	tv.Settle(4)
+	if _, ok := tv.FindByText("Show Inspector"); !ok {
+		t.Fatal("expected inspector toggle state to persist across rebuilds when model is nil")
+	}
+}

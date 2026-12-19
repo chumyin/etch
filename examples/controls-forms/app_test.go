@@ -133,3 +133,25 @@ func TestControlsFormsTabFocusNavigation(t *testing.T) {
 		t.Fatalf("expected Tab to move focus to input-password, got %q", focused.TestID)
 	}
 }
+
+func TestControlsFormsNilModelPersistsState(t *testing.T) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		Root(c, nil)
+	}, uitest.TestViewOptions{
+		Backend: "software",
+		Width:   1040,
+		Height:  780,
+		Scale:   1,
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Settle(4)
+
+	tv.ClickTestID(t, "btn-toggle-pin")
+	tv.Settle(4)
+	if _, ok := tv.FindByText("Pinned"); !ok {
+		t.Fatal("expected Pinned state to persist across rebuilds when model is nil")
+	}
+}

@@ -266,27 +266,27 @@ func (m *Model) CreateNote() string {
 }
 
 func (m *Model) recordEditActivity() {
-	cur := m.Activity.Peek()
-	next := slices.Clone(cur)
-	if len(next) >= 16 {
-		next = next[1:]
-	}
-	last := float32(6)
-	if len(next) > 0 {
-		last = min(next[len(next)-1]+2, 24)
-	}
-	next = append(next, last)
-	m.Activity.Set(next)
+	m.Activity.Update(func(cur *[]float32) {
+		next := slices.Clone(*cur)
+		if len(next) >= 16 {
+			next = next[1:]
+		}
+		last := float32(6)
+		if len(next) > 0 {
+			last = min(next[len(next)-1]+2, 24)
+		}
+		*cur = append(next, last)
+	})
 }
 
 // TogglePreview flips the formatted Markdown preview pane.
 func (m *Model) TogglePreview() {
-	m.ShowPreview.Set(!m.ShowPreview.Peek())
+	m.ShowPreview.Update(func(v *bool) { *v = !*v })
 }
 
 // ToggleInspector flips the right inspector pane.
 func (m *Model) ToggleInspector() {
-	m.ShowInspect.Set(!m.ShowInspect.Peek())
+	m.ShowInspect.Update(func(v *bool) { *v = !*v })
 }
 
 // OpenPreferences opens or focuses the secondary preferences window.
@@ -453,7 +453,7 @@ func toolbarBtn(c *ui.Ctx, p wsPalette, label, tip, testID string, active bool, 
 // Root builds the main 3-column workspace window UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 	mode := m.ThemeMode.Get(c)
 	loc := m.LocaleTag.Get(c)
@@ -466,7 +466,7 @@ func Root(c *ui.Ctx, m *Model) {
 
 	ui.Col(c).Fill().Dir(dir).Bg(p.bg).
 		OnShortcut(input.KeyK, input.ModPrimary, func(_ *ui.InputEvent) {
-			m.PaletteOpen.Set(!m.PaletteOpen.Peek())
+			m.PaletteOpen.Update(func(v *bool) { *v = !*v })
 		}).Body(func() {
 		// Top toolbar with tooltips & palette trigger.
 		ui.Row(c).W(ui.Fill).H(ui.Px(42)).Bg(p.surface).PadXY(12, 0).Gap(8).

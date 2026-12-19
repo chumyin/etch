@@ -208,7 +208,7 @@ func clampF32(v, lo, hi float32) float32 {
 // Root builds the DnD, Gestures & Clipboard showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel(nil)
+		m = ui.Use(c, func() *Model { return NewModel(nil) })
 	}
 	pal := paletteFor(c.Env().Dark)
 	cards := m.Cards.Get(c)

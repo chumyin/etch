@@ -276,7 +276,7 @@ func renderFieldShell(c *ui.Ctx, p control.FormFieldParts, pal palette, title st
 // Root builds the Controls & Forms showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 
 	// Keyboard submit/reset shortcuts (active even while editing form fields).
@@ -329,7 +329,7 @@ func Root(c *ui.Ctx, m *Model) {
 					// Username (single-line TextInput + validation).
 					control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 						renderFieldShell(c, p, pal, "Username", func() {
-							focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+							focused := ui.UseState(c, false)
 							borderCol := pal.border
 							if p.Invalid {
 								borderCol = pal.danger
@@ -360,7 +360,7 @@ func Root(c *ui.Ctx, m *Model) {
 					// Password input.
 					control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 						renderFieldShell(c, p, pal, "Password", func() {
-							focused := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+							focused := ui.UseState(c, false)
 							borderCol := pal.border
 							if p.Invalid {
 								borderCol = pal.danger

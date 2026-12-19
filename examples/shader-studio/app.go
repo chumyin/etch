@@ -210,7 +210,7 @@ func uniformSlider(c *ui.Ctx, p palette, testID, label string, val *ui.State[flo
 // Root builds the Shader Studio interactive UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 	p := themePalette(c.Env().Dark)
 	playing := m.Playing.Get(c)
@@ -223,7 +223,7 @@ func Root(c *ui.Ctx, m *Model) {
 	py := m.PointerY.Get(c)
 
 	ui.Every(c, playing, 33*time.Millisecond, func() {
-		m.Time.Set(m.Time.Peek() + 0.033)
+		m.Time.Update(func(v *float32) { *v += 0.033 })
 	})
 
 	params := AuroraParams{
@@ -251,7 +251,7 @@ func Root(c *ui.Ctx, m *Model) {
 						playLbl = "Play"
 					}
 					studioButton(c, p, "toggle-play", playLbl, playing, func() {
-						m.Playing.Set(!m.Playing.Peek())
+						m.Playing.Update(func(v *bool) { *v = !*v })
 					})
 					studioButton(c, p, "reset-time", "Reset", false, func() {
 						m.Time.Set(0)

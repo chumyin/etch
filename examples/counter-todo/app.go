@@ -21,127 +21,11 @@ const (
 
 // TodoItem represents a single reactive todo entry.
 // Done is its own *ui.State[bool] so toggling an item inside a keyed ui.For
-// updates only that row's scope (plus derived summaries via Model.Items.Touch).
+// updates only that row's scope (plus derived summaries via items.Touch).
 type TodoItem struct {
 	ID    int
 	Title string
 	Done  *ui.State[bool]
-}
-
-// Model holds application state and mutations for the Todo example.
-type Model struct {
-	Items  *ui.State[[]*TodoItem]
-	Draft  *ui.State[string]
-	Filter *ui.State[Filter]
-	Scroll *ui.ScrollState
-	nextID int
-}
-
-// NewModel creates a Model seeded with a few sample tasks.
-func NewModel() *Model {
-	return &Model{
-		Items: ui.NewState([]*TodoItem{
-			{ID: 1, Title: "Inspect Etch public APIs", Done: ui.NewState(true)},
-			{ID: 2, Title: "Build reactive Todo list", Done: ui.NewState(false)},
-			{ID: 3, Title: "Write headless uitest suite", Done: ui.NewState(false)},
-		}),
-		Draft:  ui.NewState(""),
-		Filter: ui.NewState(FilterAll),
-		Scroll: ui.NewScrollState(),
-		nextID: 4,
-	}
-}
-
-// NewEmptyModel creates a Model with no initial tasks.
-func NewEmptyModel() *Model {
-	return &Model{
-		Items:  ui.NewState([]*TodoItem(nil)),
-		Draft:  ui.NewState(""),
-		Filter: ui.NewState(FilterAll),
-		Scroll: ui.NewScrollState(),
-		nextID: 1,
-	}
-}
-
-// Add trims text and appends a new active todo item if non-empty.
-func (m *Model) Add(raw string) bool {
-	title := strings.TrimSpace(raw)
-	if title == "" {
-		return false
-	}
-	id := m.nextID
-	m.nextID++
-	item := &TodoItem{ID: id, Title: title, Done: ui.NewState(false)}
-	m.Items.Update(func(list *[]*TodoItem) {
-		*list = append(*list, item)
-	})
-	m.Draft.Set("")
-	return true
-}
-
-// Toggle flips the completion state of the item with the given ID.
-func (m *Model) Toggle(id int) {
-	for _, it := range m.Items.Peek() {
-		if it.ID == id {
-			it.Done.Set(!it.Done.Peek())
-			m.Items.Touch()
-			return
-		}
-	}
-}
-
-// Delete removes the item with the given ID.
-func (m *Model) Delete(id int) {
-	m.Items.Update(func(list *[]*TodoItem) {
-		out := make([]*TodoItem, 0, len(*list))
-		for _, it := range *list {
-			if it.ID != id {
-				out = append(out, it)
-			}
-		}
-		*list = out
-	})
-}
-
-// ClearCompleted removes all completed items.
-func (m *Model) ClearCompleted() {
-	m.Items.Update(func(list *[]*TodoItem) {
-		out := make([]*TodoItem, 0, len(*list))
-		for _, it := range *list {
-			if !it.Done.Peek() {
-				out = append(out, it)
-			}
-		}
-		*list = out
-	})
-}
-
-// Visible returns the derived filtered slice and active/done counts.
-func (m *Model) derived(c *ui.Ctx) (visible []*TodoItem, active, done int) {
-	items := m.Items.Get(c)
-	filter := m.Filter.Get(c)
-	visible = make([]*TodoItem, 0, len(items))
-	for _, it := range items {
-		isDone := it.Done.Peek()
-		if isDone {
-			done++
-		} else {
-			active++
-		}
-		switch filter {
-		case FilterActive:
-			if !isDone {
-				visible = append(visible, it)
-			}
-		case FilterDone:
-			if isDone {
-				visible = append(visible, it)
-			}
-		default:
-			visible = append(visible, it)
-		}
-	}
-	return visible, active, done
 }
 
 type todoPalette struct {
@@ -178,10 +62,93 @@ func paletteFor(dark bool) todoPalette {
 }
 
 // Root builds the reactive Todo UI.
-func Root(c *ui.Ctx, m *Model) {
-	if m == nil {
-		m = NewModel()
+func Root(c *ui.Ctx) {
+	items := ui.UseState(c, []*TodoItem{
+		{ID: 1, Title: "Inspect Etch public APIs", Done: ui.NewState(true)},
+		{ID: 2, Title: "Build reactive Todo list", Done: ui.NewState(false)},
+		{ID: 3, Title: "Write headless uitest suite", Done: ui.NewState(false)},
+	})
+	draft := ui.UseState(c, "")
+	filter := ui.UseState(c, FilterAll)
+	scroll := ui.UseScrollState(c)
+	nextID := ui.UseState(c, 4)
+
+	add := func(raw string) bool {
+		title := strings.TrimSpace(raw)
+		if title == "" {
+			return false
+		}
+		id := nextID.Peek()
+		nextID.Set(id + 1)
+		item := &TodoItem{ID: id, Title: title, Done: ui.NewState(false)}
+		items.Update(func(list *[]*TodoItem) {
+			*list = append(*list, item)
+		})
+		draft.Set("")
+		return true
 	}
+
+	toggle := func(id int) {
+		for _, it := range items.Peek() {
+			if it.ID == id {
+				it.Done.Set(!it.Done.Peek())
+				items.Touch()
+				return
+			}
+		}
+	}
+
+	remove := func(id int) {
+		items.Update(func(list *[]*TodoItem) {
+			out := make([]*TodoItem, 0, len(*list))
+			for _, it := range *list {
+				if it.ID != id {
+					out = append(out, it)
+				}
+			}
+			*list = out
+		})
+	}
+
+	clearCompleted := func() {
+		items.Update(func(list *[]*TodoItem) {
+			out := make([]*TodoItem, 0, len(*list))
+			for _, it := range *list {
+				if !it.Done.Peek() {
+					out = append(out, it)
+				}
+			}
+			*list = out
+		})
+	}
+
+	derived := func(c *ui.Ctx) (visible []*TodoItem, active, done int) {
+		list := items.Get(c)
+		f := filter.Get(c)
+		visible = make([]*TodoItem, 0, len(list))
+		for _, it := range list {
+			isDone := it.Done.Peek()
+			if isDone {
+				done++
+			} else {
+				active++
+			}
+			switch f {
+			case FilterActive:
+				if !isDone {
+					visible = append(visible, it)
+				}
+			case FilterDone:
+				if isDone {
+					visible = append(visible, it)
+				}
+			default:
+				visible = append(visible, it)
+			}
+		}
+		return visible, active, done
+	}
+
 	pal := paletteFor(c.Env().Dark)
 
 	ui.Col(c).Fill().Bg(pal.bg).PadAll(20).Cross(ui.AlignCenter).Body(func() {
@@ -203,7 +170,7 @@ func Root(c *ui.Ctx, m *Model) {
 					ui.Text(c, "Tasks").FontSize(24).Weight(700).Fg(pal.fg).TestID("todo-heading")
 					ui.Spacer(c)
 					ui.Scope(c, func(c *ui.Ctx) {
-						_, active, done := m.derived(c)
+						_, active, done := derived(c)
 						ui.Text(c, fmt.Sprintf("%d active · %d done", active, done)).
 							FontSize(12).
 							Weight(600).
@@ -214,7 +181,7 @@ func Root(c *ui.Ctx, m *Model) {
 
 				// Inline add row (Enter key submit or Add button)
 				ui.Row(c).W(ui.Fill).Gap(8).Cross(ui.AlignCenter).Body(func() {
-					edit.TextInput(c, m.Draft, edit.TextInputOpts{
+					edit.TextInput(c, draft, edit.TextInputOpts{
 						Placeholder:      "Add a task and press Enter...",
 						Label:            "New task",
 						TestID:           "todo-input",
@@ -223,13 +190,13 @@ func Root(c *ui.Ctx, m *Model) {
 						CaretColor:       pal.accent,
 						SelectionColor:   pal.accent.WithAlpha(0.28),
 						OnSubmit: func(val string) {
-							m.Add(val)
+							add(val)
 						},
 					}).W(ui.Flex(1)).MinW(ui.Px(0)).Shrink(1).H(ui.Px(38)).
 						Bg(pal.itemBg).Border(ui.Stroke(1, pal.border)).Radius(8).PadXY(12, 0)
 
 					control.Button(c, func() {
-						m.Add(m.Draft.Peek())
+						add(draft.Peek())
 					}, control.ButtonOpts{Label: "Add task", TestID: "add-btn"}).
 						H(ui.Px(38)).PadXY(16, 0).Bg(pal.accent).Radius(8).Center().Body(func() {
 						ui.Text(c, "Add").FontSize(13).Weight(600).Fg(pal.white)
@@ -238,8 +205,8 @@ func Root(c *ui.Ctx, m *Model) {
 
 				// Filter pills + Clear completed
 				ui.Scope(c, func(c *ui.Ctx) {
-					activeFilter := m.Filter.Get(c)
-					_, _, doneCount := m.derived(c)
+					activeFilter := filter.Get(c)
+					_, _, doneCount := derived(c)
 					ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
 						for _, f := range []Filter{FilterAll, FilterActive, FilterDone} {
 							selected := activeFilter == f
@@ -252,7 +219,7 @@ func Root(c *ui.Ctx, m *Model) {
 								states = input.AccessSelected
 							}
 							control.Button(c, func() {
-								m.Filter.Set(f)
+								filter.Set(f)
 							}, control.ButtonOpts{
 								Label:  string(f),
 								States: states,
@@ -263,7 +230,7 @@ func Root(c *ui.Ctx, m *Model) {
 						}
 						ui.Spacer(c)
 						control.Button(c, func() {
-							m.ClearCompleted()
+							clearCompleted()
 						}, control.ButtonOpts{
 							Label:    "Clear completed",
 							Disabled: doneCount == 0,
@@ -287,16 +254,16 @@ func Root(c *ui.Ctx, m *Model) {
 					MinH(ui.Px(0)).
 					Shrink(1).
 					Clip(ui.ClipRect).
-					Scroll(ui.ScrollOpts{State: m.Scroll, Axes: ui.ScrollVertical}).
+					Scroll(ui.ScrollOpts{State: scroll, Axes: ui.ScrollVertical}).
 					Gap(8).
 					Body(func() {
 						ui.Scope(c, func(c *ui.Ctx) {
-							visible, _, _ := m.derived(c)
+							visible, _, _ := derived(c)
 							if len(visible) == 0 {
 								msg := "No tasks yet — add one above."
-								if m.Filter.Peek() == FilterActive {
+								if filter.Peek() == FilterActive {
 									msg = "All caught up! No active tasks."
-								} else if m.Filter.Peek() == FilterDone {
+								} else if filter.Peek() == FilterDone {
 									msg = "No completed tasks yet."
 								}
 								ui.Col(c).W(ui.Fill).PadXY(16, 40).Center().Bg(pal.itemBg).Radius(10).
@@ -309,7 +276,7 @@ func Root(c *ui.Ctx, m *Model) {
 							}
 							ui.Col(c).W(ui.Fill).Gap(8).Body(func() {
 								ui.For(c, visible, func(it *TodoItem) int { return it.ID }, func(c *ui.Ctx, it *TodoItem) {
-									todoRow(c, m, it, pal)
+									todoRow(c, it, toggle, remove, pal)
 								})
 							})
 						})
@@ -317,7 +284,7 @@ func Root(c *ui.Ctx, m *Model) {
 
 				// Footer readout
 				ui.Scope(c, func(c *ui.Ctx) {
-					_, active, _ := m.derived(c)
+					_, active, _ := derived(c)
 					unit := "items"
 					if active == 1 {
 						unit = "item"
@@ -329,7 +296,7 @@ func Root(c *ui.Ctx, m *Model) {
 	})
 }
 
-func todoRow(c *ui.Ctx, m *Model, it *TodoItem, pal todoPalette) {
+func todoRow(c *ui.Ctx, it *TodoItem, onToggle, onDelete func(int), pal todoPalette) {
 	done := it.Done.Get(c)
 	checkBg := ui.Transparent()
 	checkBorder := ui.Stroke(1.5, pal.border)
@@ -351,7 +318,7 @@ func todoRow(c *ui.Ctx, m *Model, it *TodoItem, pal todoPalette) {
 		TestID(fmt.Sprintf("todo-row-%d", it.ID)).
 		Body(func() {
 			control.Button(c, func() {
-				m.Toggle(it.ID)
+				onToggle(it.ID)
 			}, control.ButtonOpts{
 				Label:  "Toggle " + it.Title,
 				Role:   input.RoleToggleButton,
@@ -375,7 +342,7 @@ func todoRow(c *ui.Ctx, m *Model, it *TodoItem, pal todoPalette) {
 			}).W(ui.Flex(1)).MinW(ui.Px(0)).Shrink(1).TestID(fmt.Sprintf("todo-title-%d", it.ID))
 
 			control.Button(c, func() {
-				m.Delete(it.ID)
+				onDelete(it.ID)
 			}, control.ButtonOpts{
 				Label:  "Delete " + it.Title,
 				TestID: fmt.Sprintf("delete-%d", it.ID),

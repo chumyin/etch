@@ -144,3 +144,27 @@ func TestDnDClipboardAllInteractions(t *testing.T) {
 		t.Fatalf("expected HoveredCursor CursorGrab, got %q", m.HoveredCursor.Peek())
 	}
 }
+
+func TestDnDClipboardNilModelPersistsState(t *testing.T) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		Root(c, nil)
+	}, uitest.TestViewOptions{
+		Backend: "software",
+		Width:   1080,
+		Height:  760,
+		Scale:   1,
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Settle(4)
+
+	// Avoid clipboard actions here so tests never touch the OS clipboard.
+	grabSwatch := tv.MustFindByTestID(t, "cursor-Grab")
+	tv.Hover(grabSwatch)
+	tv.Settle(4)
+	if _, ok := tv.FindByText("CursorGrab"); !ok {
+		t.Fatal("expected hovered cursor readout to persist across rebuilds when model is nil")
+	}
+}

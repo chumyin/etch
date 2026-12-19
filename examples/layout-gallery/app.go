@@ -7,24 +7,6 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-// Model tracks scroll and responsive breakpoint state for the layout gallery.
-type Model struct {
-	PageScroll *ui.ScrollState
-	ListScroll *ui.ScrollState
-	Width      *ui.State[float32]
-	Compact    *ui.State[bool]
-}
-
-// NewModel initializes deterministic gallery state.
-func NewModel() *Model {
-	return &Model{
-		PageScroll: ui.NewScrollState(),
-		ListScroll: ui.NewScrollState(),
-		Width:      ui.NewState(float32(0)),
-		Compact:    ui.NewState(false),
-	}
-}
-
 type galleryPalette struct {
 	bg, card, surface, fg, muted, border, accent, accent2, warm, white ui.Color
 }
@@ -86,10 +68,11 @@ func chip(c *ui.Ctx, label string, bg, fg ui.Color) ui.Handle {
 }
 
 // Root builds a responsive gallery showcasing Etch's core layout and visual primitives.
-func Root(c *ui.Ctx, m *Model) {
-	if m == nil {
-		m = NewModel()
-	}
+func Root(c *ui.Ctx) {
+	pageScroll := ui.UseScrollState(c)
+	listScroll := ui.UseScrollState(c)
+	width := ui.UseState(c, float32(0))
+	compact := ui.UseState(c, false)
 	p := paletteFor(c.Env().Dark)
 
 	ui.Col(c).
@@ -100,12 +83,12 @@ func Root(c *ui.Ctx, m *Model) {
 			if w <= 0 {
 				return
 			}
-			if prev := m.Width.Peek(); prev != w {
-				m.Width.Set(w)
+			if prev := width.Peek(); prev != w {
+				width.Set(w)
 			}
-			compact := w < 680
-			if m.Compact.Peek() != compact {
-				m.Compact.Set(compact)
+			isCompact := w < 680
+			if compact.Peek() != isCompact {
+				compact.Set(isCompact)
 			}
 		}).
 		Body(func() {
@@ -116,10 +99,10 @@ func Root(c *ui.Ctx, m *Model) {
 				ui.Text(c, "Layout & Visual Gallery").FontSize(18).Weight(700).Fg(p.fg).TestID("gallery-title")
 				ui.Spacer(c)
 				ui.Scope(c, func(c *ui.Ctx) {
-					compact := m.Compact.Get(c)
-					w := m.Width.Get(c)
+					isCompact := compact.Get(c)
+					w := width.Get(c)
 					mode := "Wide (2-col)"
-					if compact {
+					if isCompact {
 						mode = "Compact (1-col)"
 					}
 					chip(c, fmt.Sprintf("%s · %.0fdp", mode, w), p.accent.WithAlpha(0.16), p.accent).
@@ -134,15 +117,15 @@ func Root(c *ui.Ctx, m *Model) {
 				MinH(ui.Px(0)).
 				Shrink(1).
 				Clip(ui.ClipRect).
-				Scroll(ui.ScrollOpts{State: m.PageScroll, Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: pageScroll, Axes: ui.ScrollVertical}).
 				PadAll(18).
 				Gap(14).
 				TestID("gallery-scroll").
 				Body(func() {
 					ui.Scope(c, func(c *ui.Ctx) {
-						compact := m.Compact.Get(c)
+						isCompact := compact.Get(c)
 						pairRow := func(left, right func()) {
-							if compact {
+							if isCompact {
 								ui.Col(c).W(ui.Fill).Gap(14).Body(func() {
 									left()
 									right()
@@ -311,7 +294,7 @@ func Root(c *ui.Ctx, m *Model) {
 											Radius(10).
 											Border(ui.Stroke(1, p.border)).
 											Clip(ui.ClipRounded).
-											Scroll(ui.ScrollOpts{State: m.ListScroll, Axes: ui.ScrollVertical}).
+											Scroll(ui.ScrollOpts{State: listScroll, Axes: ui.ScrollVertical}).
 											PadAll(8).
 											Gap(6).
 											TestID("inner-scroll").

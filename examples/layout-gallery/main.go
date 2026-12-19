@@ -9,8 +9,7 @@ import (
 
 func main() {
 	etch.App.SetName("Etch Layout Gallery")
-	m := NewModel()
-	view := ui.New(func(c *ui.Ctx) { Root(c, m) })
+	view := ui.New(Root)
 
 	etch.App.WhenReady(func() {
 		if _, err := etch.NewWindow(etch.WindowOptions{

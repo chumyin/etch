@@ -3,15 +3,11 @@ package main
 import (
 	"testing"
 
-	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestLayoutGalleryPrimitivesResponsiveAndScroll(t *testing.T) {
-	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		Root(c, m)
-	}, uitest.TestViewOptions{
+	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
 		Backend: uitest.BackendSoftware,
 		Width:   920,
 		Height:  720,
@@ -25,8 +21,11 @@ func TestLayoutGalleryPrimitivesResponsiveAndScroll(t *testing.T) {
 	tv.Settle()
 
 	// Wide viewport selects 2-column mode via OnLayout.
-	if m.Compact.Peek() {
-		t.Fatalf("expected wide layout at 920dp, got compact (width=%v)", m.Width.Peek())
+	if _, ok := tv.FindByText("Wide (2-col)"); !ok {
+		t.Fatal("expected wide layout badge at 920dp")
+	}
+	if _, ok := tv.FindByText("920dp"); !ok {
+		t.Fatal("expected badge width readout to contain 920dp")
 	}
 	if got := tv.MustFindByTestID(t, "layout-mode-badge").Bounds.W; got <= 0 {
 		t.Fatalf("expected positive badge width, got %v", got)
@@ -56,31 +55,40 @@ func TestLayoutGalleryPrimitivesResponsiveAndScroll(t *testing.T) {
 		t.Fatalf("expected zstack row (%v) below flex row (%v)", zs.Bounds, f1.Bounds)
 	}
 
-	// Scroll the outer page down so the inner scroll card is visible, then scroll it.
+	// Scroll the outer page down so the inner scroll card moves up, then scroll it.
+	innerBefore := tv.MustFindByTestID(t, "inner-scroll")
 	outer := tv.MustFindByTestID(t, "gallery-scroll")
 	ocx, ocy := outer.Center()
 	tv.Scroll(ocx, ocy, 0, 400)
 	tv.Settle()
-	_, pageSY := m.PageScroll.Offset()
-	if pageSY <= 0 {
-		t.Fatalf("expected outer gallery scroll Y offset > 0, got %v", pageSY)
+	innerAfterPage := tv.MustFindByTestID(t, "inner-scroll")
+	if innerAfterPage.Bounds.Y >= innerBefore.Bounds.Y {
+		t.Fatalf("expected inner-scroll to move up after outer scroll (before=%v after=%v)", innerBefore.Bounds.Y, innerAfterPage.Bounds.Y)
 	}
 
-	inner := tv.MustFindByTestID(t, "inner-scroll")
-	cx, cy := inner.Center()
+	row1Before := tv.MustFindByTestID(t, "scroll-row-1")
+	cx, cy := innerAfterPage.Center()
 	tv.Scroll(cx, cy, 0, 120)
 	tv.Settle()
-	_, sy := m.ListScroll.Offset()
-	if sy <= 0 {
-		_, pageSY2 := m.PageScroll.Offset()
-		t.Fatalf("expected inner scroll Y offset > 0 after wheel scroll (inner=%v pageSY=%v->%v), got %v", inner.Bounds, pageSY, pageSY2, sy)
+	row1After := tv.MustFindByTestID(t, "scroll-row-1")
+	if row1After.Bounds.Y >= row1Before.Bounds.Y {
+		t.Fatalf("expected scroll-row-1 to move up after inner scroll (before=%v after=%v)", row1Before.Bounds.Y, row1After.Bounds.Y)
 	}
+
+	// Scroll back to origin to verify clean scroll reset.
+	tv.Scroll(cx, cy, 0, -400)
+	tv.Settle()
+	tv.Scroll(ocx, ocy, 0, -800)
+	tv.Settle()
 
 	// Resize below 680dp breakpoint -> responsive OnLayout switches to Compact (1-col).
 	tv.Resize(480, 720, 1)
 	tv.Settle()
-	if !m.Compact.Peek() {
-		t.Fatalf("expected compact layout at 480dp, got wide (width=%v)", m.Width.Peek())
+	if _, ok := tv.FindByText("Compact (1-col)"); !ok {
+		t.Fatal("expected compact layout badge at 480dp")
+	}
+	if _, ok := tv.FindByText("480dp"); !ok {
+		t.Fatal("expected badge width readout to contain 480dp")
 	}
 
 	// Confirm non-blank software framebuffer.
@@ -100,8 +108,5 @@ func TestLayoutGalleryPrimitivesResponsiveAndScroll(t *testing.T) {
 	}
 
 	tv.AssertNoDevWarnings(t)
-	m.PageScroll.ScrollTo(0, 0)
-	m.ListScroll.ScrollTo(0, 0)
-	tv.Settle()
 	tv.AssertAuditParity(t, 0)
 }

@@ -392,7 +392,7 @@ func drawFreehand(cv *ui.Canvas, rect geom.RectF, strokes []inkStroke, p palette
 // Root builds the Canvas, SVG & Procedural Image showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 	p := themePalette(c.Env().Dark)
 	dsIdx := m.DatasetIdx.Get(c) % len(datasets)
@@ -576,7 +576,7 @@ func Root(c *ui.Ctx, m *Model) {
 					ui.Row(c).W(ui.Fill).Justify(ui.AlignSpaceBetween).Cross(ui.AlignCenter).Body(func() {
 						ui.Text(c, "Procedural ui.Image").FontSize(14).Weight(700).Fg(p.fg)
 						chipButton(c, p, "next-pattern", "Next Pattern", false, func() {
-							m.PatternMode.Set((m.PatternMode.Peek() + 1) % 3)
+							m.PatternMode.Update(func(v *int) { *v = (*v + 1) % 3 })
 						})
 					})
 					ui.Row(c).W(ui.Fill).Gap(10).Cross(ui.AlignCenter).Body(func() {

@@ -60,3 +60,28 @@ func TestCanvasSVGInteractions(t *testing.T) {
 		t.Fatalf("expected updated procedural pattern label")
 	}
 }
+
+func TestCanvasSVGNilModelPersistsState(t *testing.T) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		Root(c, nil)
+	}, uitest.TestViewOptions{
+		Width:        920,
+		Height:       660,
+		DisableTasks: true,
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.ClickTestID(t, "next-pattern")
+	tv.Settle(4)
+	if _, ok := tv.FindByText("Gradient Checker"); !ok {
+		t.Fatal("expected pattern mode to persist across rebuilds when model is nil")
+	}
+	tv.ClickTestID(t, "next-pattern")
+	tv.Settle(4)
+	if _, ok := tv.FindByText("Harmonic Mesh"); !ok {
+		t.Fatal("expected second pattern update to persist across rebuilds when model is nil")
+	}
+}

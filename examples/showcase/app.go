@@ -52,7 +52,7 @@ func NewModel() *Model {
 // Root builds the declarative multi-page Showcase UI cleanly on Etch 1.0 Shape B+.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 	dark := m.DarkMode.Get(c)
 	bg := ui.Hex(0xF8FAFC)

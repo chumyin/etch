@@ -591,7 +591,7 @@ func (m *Model) ToggleFullscreen() {
 	if m.Hooks.ToggleFullscreen != nil {
 		m.Hooks.ToggleFullscreen()
 	} else {
-		m.Fullscreen.Set(!m.Fullscreen.Peek())
+		m.Fullscreen.Update(func(v *bool) { *v = !*v })
 	}
 	m.LastAction.Set(fmt.Sprintf("Fullscreen toggled: %v", m.Fullscreen.Peek()))
 }
@@ -601,15 +601,18 @@ func (m *Model) ToggleMaximize() {
 	if m.Hooks.ToggleMaximize != nil {
 		m.Hooks.ToggleMaximize()
 	} else {
-		m.Maximized.Set(!m.Maximized.Peek())
+		m.Maximized.Update(func(v *bool) { *v = !*v })
 	}
 	m.LastAction.Set(fmt.Sprintf("Maximize toggled: %v", m.Maximized.Peek()))
 }
 
 // ToggleMinSize toggles enforcing a 900x640 minimum window size.
 func (m *Model) ToggleMinSize() {
-	next := !m.EnforceMin.Peek()
-	m.EnforceMin.Set(next)
+	var next bool
+	m.EnforceMin.Update(func(v *bool) {
+		*v = !*v
+		next = *v
+	})
 	w, h := 0, 0
 	if next {
 		w, h = 900, 640
@@ -750,8 +753,11 @@ func (m *Model) CheckUpdates() {
 		m.UpdateStatus.Set("Check failed: " + err.Error())
 		return
 	}
-	prevChecks := m.UpdateChecks.Peek()
-	m.UpdateChecks.Set(prevChecks + 1)
+	var prevChecks int
+	m.UpdateChecks.Update(func(v *int) {
+		prevChecks = *v
+		*v++
+	})
 	m.UpdateETagHit.Set(prevChecks > 0)
 	if up == nil {
 		m.UpdateStatus.Set("Already up to date")
@@ -843,7 +849,7 @@ func kvRow(c *ui.Ctx, p palette, k, v string) {
 // Root builds the full System & Desktop Integration UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel(nil)
+		m = ui.Use(c, func() *Model { return NewModel(nil) })
 	}
 	mode := m.ThemeMode.Get(c)
 	loc := m.LocaleTag.Get(c)

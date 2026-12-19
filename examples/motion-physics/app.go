@@ -194,7 +194,7 @@ func dampingLabel(stiffness, damping float64) string {
 // Root builds the Motion & Physics interactive showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 	env := c.Env()
 	p := themePalette(env.Dark)

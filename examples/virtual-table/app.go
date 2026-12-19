@@ -269,7 +269,7 @@ func (m *Model) Recompute() {
 // ToggleSort switches sort column or reverses direction when clicking the active column.
 func (m *Model) ToggleSort(col SortColumn) {
 	if m.SortCol.Peek() == col {
-		m.SortAsc.Set(!m.SortAsc.Peek())
+		m.SortAsc.Update(func(v *bool) { *v = !*v })
 	} else {
 		m.SortCol.Set(col)
 		m.SortAsc.Set(true)
@@ -397,7 +397,7 @@ func (m *Model) HandleKey(ev *ui.InputEvent) bool {
 		moved = true
 	case input.KeyEnter:
 		if cur >= 0 && cur < len(rows) {
-			m.DrawerOpen.Set(!m.DrawerOpen.Peek())
+			m.DrawerOpen.Update(func(v *bool) { *v = !*v })
 		}
 		ev.StopPropagation()
 		return true
@@ -562,7 +562,7 @@ var tableCols = []colSpec{
 // Root builds the 50,000-row virtualized data table UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel(DefaultRowCount)
+		m = ui.Use(c, func() *Model { return NewModel(DefaultRowCount) })
 	}
 	p := makePalette(c.Env().Dark)
 	rows := m.FilteredRows.Get(c)
@@ -613,7 +613,7 @@ func Root(c *ui.Ctx, m *Model) {
 				msFg = ui.Hex(0xFFFFFF)
 			}
 			control.Button(c, func() {
-				m.MultiSelect.Set(!m.MultiSelect.Peek())
+				m.MultiSelect.Update(func(v *bool) { *v = !*v })
 			}, control.ButtonOpts{
 				Label:  "Multi-Select",
 				TestID: "btn-multiselect",

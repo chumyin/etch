@@ -209,7 +209,7 @@ func renderTooltipBubble(c *ui.Ctx, h ui.Handle, st overlay.OverlayState, msg st
 // Root builds the Overlays, Split Panes & Navigation showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = NewModel()
+		m = ui.Use(c, NewModel)
 	}
 
 	dark := m.DarkMode.Get(c)
