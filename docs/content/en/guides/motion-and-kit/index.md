@@ -8,58 +8,67 @@ collapsed = true
 
 # Motion & L3 Kit
 
-Etch separates **display-refresh animation** and **headless component behavior** into two clean, opt-in layers built on top of the L1 runtime and L2 `ui` core :badge[60–120+ Hz]{variant="accent"} :badge[Zero L2 Rebuilds]{variant="tip"} :badge[WAI-ARIA]{variant="info"}:
+Two opt-in layers sit above L1 and L2 `ui` :badge[60–120+ Hz]{variant="accent"} :badge[Zero L2 Rebuilds]{variant="tip"} :badge[WAI-ARIA]{variant="info"}:
 
-- **L1 Motion & Gestures (`motion`, `ui`)**: Springs, tweens, choreography transitions, hover leasing, enter/exit presence, declarative FLIP layout transitions, inertial scrolling, sticky headers, and pan gestures run directly inside L1's pointer-free `ChannelBank` at native display refresh (60–120+ Hz) with **zero L2 rebuilds**.
-- **L3 Headless Kit (`kit/*`)**: Seven composable, zero-theme packages (`kit/focus`, `kit/control`, `kit/edit`, `kit/nav`, `kit/collection`, `kit/overlay`, `kit/pane`) that provide complete WAI-ARIA accessibility, keyboard navigation, focus management, IME text editing, virtualization, and OS flyout menus while leaving 100% of visual design to your application.
+- **L1 Motion & Gestures (`motion`, `ui`)**: Springs, transitions, tweens, hover leasing, presence, FLIP layout moves, scroll physics, sticky headers, and pan gestures step in the pointer-free :hl[`ChannelBank`]{color="accent" variant="soft"} with zero L2 rebuilds.
+- **L3 Headless Kit (`kit/*`)**: Seven unstyled packages (`focus`, `control`, `edit`, `nav`, `collection`, `overlay`, `pane`) supplying WAI-ARIA roles, roving focus, IME editing, virtualization, and OS flyout menus — built exclusively on public APIs (see [L3 Kit Overview](./kit-overview.md)).
 
-## Guides in This Section
+## Choosing the Right Primitive
 
-### Motion, Transitions & Viewport Navigation
+::blueprint
++++
+label = "Decision map from interaction need to L1 motion primitive or L3 headless kit package."
+grid = [56, 17]
+parts = [
+  { id = "need", at = [0.5, 7], size = [7, 3], label = "Need", note = "what changes?", fill = "solid" },
+  { id = "motion", kind = "region", at = [11.5, 0.8], size = [21.5, 15.2], label = "L1 Motion (zero L2 rebuilds)" },
+  { id = "hover", at = [13, 2.3], size = [18.5, 2.4], label = "Handle.Interactive", note = "transient hover lease" },
+  { id = "chan", at = [13, 5.7], size = [18.5, 2.4], label = "Spring / Transition / Tween", note = "ui.Float + Bind*", accent = true },
+  { id = "pres", at = [13, 9.1], size = [18.5, 2.4], label = "ui.Presence", note = "enter / exit lifecycle" },
+  { id = "flip", at = [13, 12.5], size = [18.5, 2.4], label = "Handle.LayoutTransition", note = "2D FLIP reflows" },
+  { id = "kit", kind = "region", at = [36, 0.8], size = [19.5, 15.2], label = "L3 Headless Kit (kit/*)" },
+  { id = "ctrl", at = [37.5, 2.3], size = [16.5, 2.4], label = "control · edit", note = "inputs, forms, IME" },
+  { id = "coll", at = [37.5, 5.7], size = [16.5, 2.4], label = "collection · nav", note = "lists, tables, tabs" },
+  { id = "ovl", at = [37.5, 9.1], size = [16.5, 2.4], label = "overlay · focus", note = "modals, menus, roving" },
+  { id = "pane", at = [37.5, 12.5], size = [16.5, 2.4], label = "pane", note = "ScrollArea, SplitPane" },
+]
+links = [
+  { from = "need.e", to = "motion.w", label = "animate", style = "signal" },
+  { from = "need.s", to = "kit.s", via = [[4, 16.5], [45.75, 16.5]], label = "widget", style = "dashed" },
+]
++++
+::
+
+## Guides
+
+### Motion, Transitions & Viewport
 
 :::cards{cols=2}
-::card{title="Motion & ChannelBank" href="/guides/motion-and-kit/motion" badge="L1" description="Why ChannelBank animates at display refresh with zero L2 rebuilds; motion specs & steppers (SpringSpec, TweenSpec, TransitionSpec, ScrollSpec); ui.Float channels, expression graphs, color mixing, canonical Handle.Interactive / InteractiveOpts hover leasing, Group / HoverFloat, ReduceMotion, deterministic clock testing, and production pitfalls."}
+::card{title="Motion & ChannelBank" href="/guides/motion-and-kit/motion" badge="L1" description="Spring, transition, and tween specs; ui.Float expressions; Interactive hover leasing; ReduceMotion; deterministic clock control."}
 ::
-::card{title="Presence & Layout Transitions (FLIP)" href="/guides/motion-and-kit/presence-and-flip" badge="L1" description="Mount/unmount animations with ui.Presence (PresenceSpec, PresenceState, KeepMounted, SkipInitialEnter, settle-driven cleanup) and declarative L1 FLIP position/size choreography with Handle.LayoutTransition (LayoutTransitionOpts, retargeting, and scroll/resize pitfalls)."}
+::card{title="Presence & Layout Transitions (FLIP)" href="/guides/motion-and-kit/presence-and-flip" badge="L1" description="Mount/unmount lifecycles with ui.Presence and zero-rebuild 2D FLIP transitions via Handle.LayoutTransition."}
 ::
-::card{title="Scroll, Pan, Sticky & Panes" href="/guides/motion-and-kit/scroll-and-pan" badge="L1 + L3" description="GPU-bound inertial scrolling (Handle.Scroll, ui.ScrollState, bounded scrollports & 1e6 DIP rules, rubber-band bounce, snap points, ScrollIntoView), canonical Handle.Sticky headers, drag-to-pan gestures (Handle.OnPan), kit/pane (ScrollArea and SplitPane), and production pitfalls (ScrollState thread-safety, ui.Viewport vs ui.For)."}
+::card{title="Scroll, Pan, Sticky & Panes" href="/guides/motion-and-kit/scroll-and-pan" badge="L1 + L3" description="Inertial Handle.Scroll, sticky headers, Handle.OnPan gestures, and headless ScrollArea / SplitPane."}
 ::
 :::
 
 ### L3 Headless Kit
 
 :::cards{cols=2}
-::card{title="L3 Kit Overview" href="/guides/motion-and-kit/kit-overview" badge="L3" description="Headless design philosophy, strict public-API-only dependency boundary, styling patterns (Handle chaining, lazy *Parts slot builders, Attach* decorators), ui.Scope isolation, generic [T any] ItemKey/RowKey identity rules, and keyboard/accessibility architecture."}
+::card{title="L3 Kit Overview" href="/guides/motion-and-kit/kit-overview" badge="L3" description="Public-API-only boundary, 4 composition patterns (*Parts, callbacks, Attach*), scope isolation, and ItemKey/RowKey rules."}
 ::
-::card{title="Controls & Text Editing" href="/guides/motion-and-kit/kit-controls-and-edit" badge="L3" description="Complete guide and styled recipes for kit/control (Button, ToggleButton, Link, Checkbox, Toggle, Switch, CheckboxGroup, RadioGroup, Slider, RangeSlider, Progress, Meter, Disclosure, Accordion, FormField, ColorPicker), kit/edit (TextBuffer, TextInput, TextArea, NumberInput), and a complete Validated Form recipe."}
+::card{title="Controls & Text Editing" href="/guides/motion-and-kit/kit-controls-and-edit" badge="kit/control · kit/edit" description="Interactive controls, FormField, ColorPicker, UTF-16 IME TextBuffer/TextInput/TextArea, and NumberInput."}
 ::
-::card{title="Collections & Navigation" href="/guides/motion-and-kit/kit-collections-and-nav" badge="L3" description="Complete guide and recipes for kit/collection (Listbox, Select, Combobox, Table & GridMode, TreeView, ui.Viewport virtualization), kit/nav (Tabs, Segmented, Breadcrumb, Toolbar), and Multi-View Navigation / Sidebar Routing with Back/Forward history."}
+::card{title="Collections & Navigation" href="/guides/motion-and-kit/kit-collections-and-nav" badge="kit/collection · kit/nav" description="Virtualized Listbox, Select, Combobox, Table/GridMode, TreeView, Tabs, spring Segmented, Breadcrumb, and Toolbar."}
 ::
-::card{title="Overlays & Focus Primitives" href="/guides/motion-and-kit/kit-overlays-and-focus" badge="L3" description="Complete guide and recipes for kit/overlay (Dialog, AlertDialog, Sheet, Popover/AttachPopover, Tooltip/AttachTooltip/ProvideTooltipGroup, Menu, ContextMenu/AttachContextMenu, MenuBar, OS-backed MenuFlyout windows, ToastStore & Toaster) and kit/focus (RovingController, DismissReason, HoverDelayGroup, SelectionModel[T], Typeahead)."}
+::card{title="Overlays & Focus Primitives" href="/guides/motion-and-kit/kit-overlays-and-focus" badge="kit/overlay · kit/focus" description="Dialogs, Sheets, Popovers, Tooltips, Menus with OS Flyouts, Toasts, RovingController, SelectionModel, and Typeahead."}
 ::
 :::
 
-## Choosing the Right Primitive
-
-```mermaid
-flowchart LR
-    A["Need"] --> B["Animation"]
-    A --> G["Widget"]
-    B --> C["Hover · Handle.Interactive"]
-    B --> D["State · Spring / Tween"]
-    B --> E["Mount · ui.Presence"]
-    B --> F["Layout · FLIP Transition"]
-    G --> H["control · edit · collection"]
-    G --> I["nav · overlay · pane · focus"]
-```
-
 ## See Also
 
-- [Architecture](../getting-started/architecture.md) — How L0 GPU, L1 `Surface`/`ChannelBank`, L2 `ui`, and L3 `kit` fit together
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Scope`, `ui.Memo`, and fine-grained reactivity
-- [Flyouts & Portals](../core/flyouts-and-portals.md) — Underlying `ui.Portal` and `Ctx.OpenFlyout` primitives used by `kit/overlay`
-- [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md) — Focus scopes, pointer capture, and event routing
-- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Deterministic frame stepping, motion settling, and accessibility assertions
-- [Kit API Reference](../../reference/kit-api.md) — Compact signature reference for all `kit/*` packages
-- [Etch & UI API Reference](../../reference/etch-and-ui-api.md) — Compact signature reference for `etch` and `ui`
-- [Motion & UITest API Reference](../../reference/motion-and-testing-api.md) — Compact signature reference for `motion` and `ui/uitest`
+- [Architecture](../getting-started/architecture.md) — L0 GPU, L1 `Surface`/`ChannelBank`, L2 `ui`, and L3 `kit`
+- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Scope`, `ui.Memo`
+- [Flyouts & Portals](../core/flyouts-and-portals.md) — `ui.Portal` and `Ctx.OpenFlyout`
+- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Deterministic frame stepping and settling
+- [API References](../../reference/kit-api.md) — `kit/*`, [`etch`/`ui`](../../reference/etch-and-ui-api.md), and [`motion`/`uitest`](../../reference/motion-and-testing-api.md)

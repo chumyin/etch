@@ -6,20 +6,27 @@ description = "Render native-shaped typography with ui.Text, zero-rebuild ui.Tex
 
 # Text and Rich Text
 
-Etch's typography pipeline has two layers:
+Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextState`, `ui.TextSource`, `ui.RichText`, `Handle.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
 
-- **Declarative UI primitives (`ui`)**: `ui.Text`, `ui.TextState`, `ui.TextSource`, `ui.RichText`, and `Handle.Selectable`—fast, cache-aware nodes that inherit ambient `WithTextStyle`/`WithFg` cascade defaults.
-- **Native shaping & layout engine (`gfx/text`)**: Pure-Go, zero-CGO (`c0`) bindings directly to each operating system's native text stack (**CoreText** on macOS, **DirectWrite** on Windows, **Pango** on Linux) for authentic platform shaping, kerning, bidirectional (BiDi) layout, CJK/complex script handling, color emoji, font fallback, and GPU glyph-atlas rasterization.
-
-```go [imports.go]
-// Imports used on this page
-import (
-	_ "embed"
-
-	"ekesti.dev/etch/gfx/text"
-	"ekesti.dev/etch/ui"
-)
-```
+::blueprint
++++
+label = "Typography pipeline: ui.Text, TextState, TextSource, or RichText feeds the native Platform Shaper (CoreText/DirectWrite/Pango), runs Line Break, BiDi, and Truncation, and rasterizes to the shared GPU Glyph Atlas or extracts Vector Outlines."
+grid = [56, 13]
+parts = [
+  { id = "src", at = [0.5, 4.3], size = [11.5, 4.4], label = "ui.Text / Source", note = "TextState · RichText", fill = "solid" },
+  { id = "shape", at = [15, 4.3], size = [12, 4.4], label = "Native Shaper", note = "CoreText · DW · Pango", accent = true },
+  { id = "wrap", at = [30, 4.3], size = [11, 4.4], label = "Break & BiDi", note = "Balance · Ellipsis" },
+  { id = "atlas", at = [44, 1.4], size = [11.5, 3.8], label = "Glyph Atlas", note = "GPU bitmap pages", fill = "dots" },
+  { id = "vec", at = [44, 7.6], size = [11.5, 3.8], label = "Vector Outlines", note = "text.GlyphPath", fill = "hatch" },
+]
+links = [
+  { from = "src.e", to = "shape.w", style = "signal" },
+  { from = "shape.e", to = "wrap.w", style = "signal" },
+  { from = "wrap.e:0.3", to = "atlas.w", label = "body", style = "signal" },
+  { from = "wrap.e:0.7", to = "vec.w", label = "large / rot" },
+]
++++
+::
 
 ## `ui.Text`, `ui.TextState`, and `ui.TextSource`
 
@@ -247,9 +254,5 @@ Pass a `*text.Source` straight to `ui.TextSource(c, src, style)` to use this inc
 
 ## See Also
 
-- [Styling and Chrome](./styling-and-chrome.md) — `WithTextStyle`, `WithFg`, and color constructors.
-- [Input, Focus, IME, Drag & Drop, and Accessibility](./input-focus-and-dnd.md) — `Handle.TextInput`, `TextInputClient`, and `AccessTextRun`/`AccessLineBox`.
-- [Kit Controls and Edit](../motion-and-kit/kit-controls-and-edit.md) — Editable `TextInput` and `TextArea` built on `gfx/text` and `Handle.TextInput`.
-- [Canvas, Images, and SVG](../graphics-and-shaders/canvas-images-and-svg.md) — Drawing custom `text.Layout` and glyph outlines on `ui.Canvas`.
-- [i18n and Localization](../platform-and-system/i18n-and-localization.md) — Locale-aware typography, RTL mirroring, and `Style.Lang`.
-- [API Reference: `ui` Text & Rich Text](../../reference/etch-and-ui-api.md) & [`gfx/text`](../../reference/gfx-sys-native-api.md) — Complete typography and shaping symbol reference.
+- [Styling & Chrome](./styling-and-chrome.md) · [Input, Focus & DnD](./input-focus-and-dnd.md) · [Kit Controls & Edit](../motion-and-kit/kit-controls-and-edit.md)
+- [Canvas, Images & SVG](../graphics-and-shaders/canvas-images-and-svg.md) · [i18n](../platform-and-system/i18n-and-localization.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`gfx/text` API](../../reference/gfx-sys-native-api.md)

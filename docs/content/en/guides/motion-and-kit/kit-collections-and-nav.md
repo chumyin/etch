@@ -1,16 +1,15 @@
 +++
 title = "Collections & Navigation"
 nav_title = "Collections & Nav"
-description = "Headless data-display and selection widgets in kit/collection (Listbox, Select, Combobox, Table/GridMode, TreeView) and navigation primitives in kit/nav (Tabs, Segmented, Breadcrumb, Toolbar)."
+description = "Headless data-display and selection widgets in kit/collection and navigation primitives in kit/nav."
 badge = "L3"
 +++
 
 # Collections (`kit/collection`) & Navigation (`kit/nav`)
 
-This guide covers Etch's headless data-display and selection widgets in `ekesti.dev/etch/kit/collection` (`Listbox`, `Select`, `Combobox`, `Table` / `GridMode`, `TreeView`) and navigation widgets in `ekesti.dev/etch/kit/nav` (`Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`).
+Data-display/selection widgets (`ekesti.dev/etch/kit/collection`) and navigation primitives (`ekesti.dev/etch/kit/nav`). See [L3 Kit Overview](./kit-overview.md) for headless architecture, scope isolation, and `ItemKey`/`RowKey` identity rules.
 
 ```go [imports.go]
-// Imports used on this page
 import (
 	"ekesti.dev/etch/kit/collection"
 	"ekesti.dev/etch/kit/control"
@@ -22,14 +21,39 @@ import (
 )
 ```
 
+## Virtualized Viewport Windowing (`ui.Viewport` + `refMountSlot`)
+
+Passing `Scroll *ui.ScrollState` and a fixed `ItemHeight` / `RowHeight` switches `Listbox`, `Select`, `Combobox`, `Table`, and `TreeView` to `O(visible)` rendering. Only visible rows plus `Overscan` buffers mount; `refMountSlot` tracks live refs in a bounded map and evicts them on unmount so keyboard jumps (`pendingFocusIdx`) never leak memory.
+
+::blueprint
++++
+label = "Virtualized viewport windowing: unmounted prefixH and suffixH gaps bracket the mounted overscan buffers and visible ViewportHeight window, with refMountSlot tracking only live realized rows."
+grid = [56, 17.5]
+parts = [
+  { id = "pre", kind = "region", at = [8, 1.2], size = [24, 2.4], label = "prefixH (unmounted · 0 nodes)" },
+  { id = "ov1", at = [8, 3.8], size = [24, 2.2], label = "Top Overscan buffer", note = "mounted off-screen", fill = "dots" },
+  { id = "vp", kind = "region", at = [7, 6.2], size = [26, 5.2], label = "Visible viewport", accent = true },
+  { id = "r1", at = [8, 7.2], size = [24, 1.7], label = "Row i  · refMountSlot[i]", accent = true },
+  { id = "r2", at = [8, 9.1], size = [24, 1.7], label = "Row i+1 · refMountSlot[i+1]", accent = true },
+  { id = "ov2", at = [8, 11.6], size = [24, 2.2], label = "Bottom Overscan buffer", note = "mounted off-screen", fill = "dots" },
+  { id = "suf", kind = "region", at = [8, 14], size = [24, 2.4], label = "suffixH (unmounted · 0 nodes)" },
+  { id = "ctrl", at = [37, 5.8], size = [18, 3.6], label = "RovingController", note = "BeginVirtual(N) · O(1) memory", accent = true },
+  { id = "jump", at = [37, 11], size = [18, 3.4], label = "pendingFocusIdx", note = "scrolls into view → focuses", fill = "hatch" },
+]
+links = [
+  { from = "ctrl.w", to = "r1.e", style = "signal" },
+  { from = "jump.n", to = "ctrl.s", style = "dashed" },
+  { from = "jump.w", to = "ov2.e", style = "dashed" },
+]
+dims = [
+  { from = [7, 3.8], to = [7, 6], label = "ov", offset = -1.1 },
+  { from = [7, 6.2], to = [7, 11.4], label = "ViewportHeight", offset = -1.1, accent = true },
+  { from = [7, 11.6], to = [7, 13.8], label = "ov", offset = -1.1 },
+]
++++
+::
+
 ## Part 1: `kit/collection`
-
-### Identity (`ItemKey` / `RowKey`) & Pull-Based Virtualization
-
-Two shared foundations power all five `kit/collection` widgets:
-
-1. **Zero-allocation identity (`key.go`)**: Every generic widget accepts `[T any]`. Comparable `T` matches by value (`==`) with zero reflection per frame; non-comparable `T` (or structs with mutable fields) requires **`ItemKey func(T) string`** (or **`RowKey func(T) string`** on `Table`, so row selection survives sorting and filtering).
-2. **Pull-based [`ui.Viewport`](../core/layout.md) virtualization & bounded refs (`mount_slot.go`)**: Pass `Scroll *ui.ScrollState` plus a fixed row height (`ItemHeight` on `Listbox`/`Select`/`Combobox`, or `RowHeight` on `Table`/`TreeView`) to enable `O(visible)` rendering over tens or hundreds of thousands of rows. Virtualized widgets track only currently realized row/cell refs in a bounded map using `refMountSlot`, evicting refs immediately on scope unmount so off-screen keyboard focus jumps (`pendingFocusIdx`) scroll smoothly and never leak memory.
 
 ### `collection.Listbox[T]`
 
@@ -43,30 +67,51 @@ func Listbox[T any](
 ) ui.Handle
 ```
 
-Headless WAI-ARIA `RoleList` + `RoleListItem` supporting single-select, multi-select (`focus.SelectionModel[T]`), roving tabindex, typeahead search, and optional `ui.Viewport` virtualization.
+`RoleList` / `RoleListItem` with single/multi-select, roving tabindex, typeahead, and optional virtualization. `ListboxItemState{Selected, Focused, Disabled bool; Index, Count int}`.
 
-| Option (`ListboxOpts[T]`) | Type | Description |
-| --- | --- | --- |
-| `Orientation` | `focus.Orientation` | `Vertical` (default `Col`), `Horizontal` (`Row`), or `Both`. |
-| `SelectionMode` | `focus.SelectionMode` | `SelectionSingle`, `SelectionMultiple`, or `SelectionNone`. |
-| `Selection` | `*focus.SelectionModel[T]` | Optional external selection model (overrides `SelectionMode` with `Selection.Mode()`). |
-| `ItemKey` | `func(T) string` | Stable string identity (required for non-comparable `T`; also installed on `Selection`). |
-| `Scroll`, `ItemHeight`, `ViewportHeight`, `Overscan` | `*ui.ScrollState`, `float32`, `int` | Setting `Scroll != nil && ItemHeight > 0` (vertical) enables `ui.Viewport` virtualization. |
-| `Loop`, `Disabled`, `Invalid` | `bool` | Arrow wrapping and ARIA states. |
-| `ItemDisabled`, `ItemLabel`, `ItemTestID` | funcs | Per-item disable state, label (used for ARIA + typeahead), and test ID. |
-| `Label`, `Description`, `TestID`, `DescribedBy`, `ErrorMessage` | strings / refs | Listbox accessibility metadata. |
-| `TypeaheadReset` | `time.Duration` | Typeahead buffer timeout (default `500ms`). |
-| `OnChange func([]T)`, `OnActivate func(T)` | funcs | Selection change callback and double-click / :kbd[Enter] activation callback. |
+::param-field
++++
+name = "Orientation / SelectionMode / Selection"
+type = 'focus.Orientation / SelectionMode / *SelectionModel[T]'
+default = "Vertical"
++++
+Axis, selection mode (`Single`, `Multiple`, `None`), or external model (overrides `SelectionMode`).
+::
 
-**`ListboxItemState`**: `{Selected, Focused, Disabled bool; Index, Count int}`.
+::param-field
++++
+name = "Scroll / ItemHeight / ViewportHeight / Overscan"
+type = '*ui.ScrollState / float32 / int'
++++
+Setting `Scroll != nil && ItemHeight > 0` enables vertical `ui.Viewport` virtualization.
+::
 
-**Keyboard & Pointer Behavior**:
-- :kbd[↑] / :kbd[↓] (or :kbd[←] / :kbd[→]), :kbd[Home], :kbd[End], :kbd[PageUp], :kbd[PageDown] move focus and scroll items into view.
-- In `SelectionMultiple`: :kbd[Shift] + Arrow or :kbd[Shift] + Click extends range from anchor; :kbd[⌘] / :kbd[Ctrl] + Click or :kbd[Space] toggles; :kbd[⌘] :kbd[A] / :kbd[Ctrl] :kbd[A] selects all non-disabled items.
-- :kbd[Enter] selects and calls `OnActivate`; double-click calls `OnActivate`.
-- Typing characters jumps focus via `focus.Typeahead`.
+::param-field
++++
+name = "ItemKey / ItemDisabled / ItemLabel / ItemTestID"
+type = 'funcs'
++++
+Identity, disable state, ARIA/typeahead label, and test ID.
+::
 
-#### Example: Virtualized `collection.Listbox`
+::param-field
++++
+name = "Loop / Disabled / Invalid / TypeaheadReset"
+type = 'bool / time.Duration'
+default = "500ms reset"
++++
+Wrapping, ARIA states, and typeahead timeout.
+::
+
+::param-field
++++
+name = "OnChange / OnActivate"
+type = 'func([]T) / func(T)'
++++
+Selection callback and :kbd[Enter] / double-click activation.
+::
+
+Keys: Arrows, :kbd[Home], :kbd[End], :kbd[PageUp], :kbd[PageDown]; in multi-select, :kbd[Shift]+Arrow/Click extends range, :kbd[⌘]/:kbd[Ctrl]+Click or :kbd[Space] toggles, :kbd[⌘]/:kbd[Ctrl]+:kbd[A] selects all.
 
 ```go [virtualized_listbox.go]
 active := ui.UseState(c, items[0])
@@ -109,14 +154,9 @@ func Select[T any](
 ) ui.Handle
 ```
 
-Accessible dropdown pairing a `RolePopUpButton` trigger (`HasPopup: PopupListBox`, `AccessExpanded`, `Controls`) with an anchored [`ui.Portal`](../core/flyouts-and-portals.md) listbox popup (supporting `ui.Viewport` virtualization when `Scroll` and `ItemHeight` are supplied, capped by `MaxHeight`).
+`RolePopUpButton` trigger (`HasPopup: PopupListBox`, `AccessExpanded`, `Controls`) paired with an anchored [`ui.Portal`](../core/flyouts-and-portals.md) listbox. Supports virtualization (`Scroll`, `ItemHeight`, `MaxHeight`), typeahead selection while closed, and focus restoration on :kbd[Enter]/:kbd[Space]/:kbd[Esc].
 
-- **`SelectTriggerParts[T]`**: `{Handle, Value, HasValue, Label, Placeholder, Open, Disabled, ReadOnly, Invalid}`.
-- **`SelectPopupParts`**: `{List ui.Handle, Options func(), Count int}` passed to `SelectOpts.RenderPopup` so you can style the popup panel and call `p.List.Body(p.Options)`.
-- **`SelectOpts[T]`**: `Placeholder`, `Anchor` (default bottom-start, offset 4, margin 8), `ZOrder`, `Scroll`, `ItemHeight`, `MaxHeight`, `Overscan`, `Disabled`, `ReadOnly`, `Invalid`, `ItemKey`, `ItemDisabled`, `ItemLabel`, `ItemTestID`, `Label`, `Description`, `TestID`, `DescribedBy`, `ErrorMessage`, `TypeaheadReset`, `OnChange func(T)`, `OnDismiss func(focus.DismissReason)`, `RenderPopup`.
-- **Keyboard**: When closed, :kbd[↓] / :kbd[Enter] / :kbd[Space] opens focused on current (or first) option; :kbd[↑] opens on last option; typing characters selects the next matching option directly without opening! When open, arrows, :kbd[Home], :kbd[End], :kbd[PageUp], :kbd[PageDown], and typeahead navigate, :kbd[Enter] / :kbd[Space] commits and restores focus to trigger, and :kbd[Esc] dismisses and restores focus. Outside click dismisses without re-triggering if you click the trigger itself.
-
-#### Example: Styled `collection.Select`
+Parts: `SelectTriggerParts[T]{Handle, Value, HasValue, Label, Placeholder, Open, Disabled, ReadOnly, Invalid}` · `SelectPopupParts{List, Options(), Count}`.
 
 ```go [region_select.go]
 region := ui.UseState(c, "us-east-1")
@@ -173,12 +213,7 @@ func Combobox[T any](
 ) ui.Handle
 ```
 
-Filterable autocomplete composing `edit.TextInput` (`RoleComboBox`, `HasPopup: PopupListBox`, `AutoComplete`) with an anchored portal option list (or an inline list when `Inline: true`, ideal for command palettes). Keyboard focus stays in the text input while :kbd[↑] / :kbd[↓] move the highlighted option (`ComboboxItemState{Highlighted, Selected, Disabled, Index, Count}`).
-
-- **Key `ComboboxOpts[T]`**: `Placeholder`, `AutoComplete` (default `AutoCompleteList`), `Anchor`, `ZOrder`, `Scroll`, `ItemHeight`, `MaxHeight`, `Overscan`, `Style`, `Disabled`, `ReadOnly`, `Invalid`, `Inline`, `OpenOnFocus`, `AllowCustomValue`, `ClearOnEscape`, `ItemKey`, `ItemLabel`, `ItemDisabled`, `ItemTestID`, `Filter func(query string, item T) bool` (defaults to case-insensitive substring match), `OnChange func(item T, matched bool)`, `OnInputChange func(string)`, `OnDismiss`, `RenderInput func(*ui.Ctx, ComboboxInputParts)`, `RenderPopup func(*ui.Ctx, ComboboxPopupParts)`.
-- **Keyboard**: Typing opens the popup and highlights the first matching enabled item; :kbd[↓] / :kbd[↑] open or wrap highlight (scrolling virtualized lists into view); :kbd[Enter] commits the highlighted option (or calls `OnChange(zero, false)` if `AllowCustomValue`); :kbd[Esc] closes the popup (or clears the query when `ClearOnEscape: true` and already closed).
-
-#### Example: Filterable `collection.Combobox`
+Composes `edit.TextInput` (`RoleComboBox`) with a portal option list (or `Inline: true` for command palettes). Focus stays in the input while :kbd[↑] / :kbd[↓] highlight options (`ComboboxItemState{Highlighted, Selected, Disabled, Index, Count}`). Key options: `Filter` (default case-insensitive substring), `OpenOnFocus`, `AllowCustomValue`, `ClearOnEscape`, `RenderInput`, `RenderPopup`, `Scroll`/`ItemHeight`/`MaxHeight`.
 
 ```go [city_combobox.go]
 city := ui.UseState(c, "")
@@ -214,7 +249,7 @@ collection.Combobox(c, city, query, cities,
 	Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x334155)))
 ```
 
-### `collection.Table[T]` & Interactive `GridMode`
+### `collection.Table[T]` & `GridMode`
 
 ```go [table_sig.go]
 func Table[T any](
@@ -228,71 +263,58 @@ func Table[T any](
 ) ui.Handle
 ```
 
-Headless WAI-ARIA `RoleTable` (or `RoleGrid` when `GridMode: true`) with:
-
-- **Sticky header row** (`ui.StickyTop(0)`, ARIA `RowIndex: 1`, `RoleColumnHeader` with `AccessSortAscending`/`AccessSortDescending`)
-- **Per-column width signals** so dragging a column resize handle (`RoleSplitter`, pointer capture, or :kbd[←] / :kbd[→] arrow keys for ±10 DIP / :kbd[Shift]: ±25 DIP) updates only that column's header and visible cells without rebuilding the table
-- **Keyed row selection** (`TableState.Selection() *focus.SelectionModel[string]`, keyed by `TableOpts.RowKey`, surviving sorting and filtering; supports click, :kbd[Shift] + Click range, :kbd[⌘] / :kbd[Ctrl] + Click toggle, and double-click `OnActivate`)
-- **2D Cell Keyboard Navigation (`GridMode: true`)**: Makes every `RoleCell` focusable with :kbd[←] / :kbd[→] / :kbd[↑] / :kbd[↓] / :kbd[Home] / :kbd[End], automatically scrolling virtualized rows into view and focusing newly mounted cells
-- **Pull-based virtualization** when `Scroll != nil && RowHeight > 0`
+`RoleTable` (or `RoleGrid` when `GridMode: true`) with sticky header (`ui.StickyTop(0)`), per-column width signals (resizing updates only that column; arrows ±10 DIP, :kbd[Shift] ±25 DIP), keyed row selection (`RowKey`), 2D cell navigation in `GridMode`, and virtualization (`Scroll != nil && RowHeight > 0`).
 
 ::param-field
 +++
-name = "TableColumn"
-type = 'struct'
+name = "ID / Label"
+type = 'string'
 +++
-`ID`, `Label`, `Width` (default `120`), `MinWidth` (default `32`), `MaxWidth`, `Sortable`, `Resizable`.
+`TableColumn` identifier and header label.
 ::
 
 ::param-field
 +++
-name = "TableState"
-type = 'struct'
+name = "Width / MinWidth / MaxWidth"
+type = 'float32'
+default = "120 / 32 / 0"
 +++
-`NewTableState(cols, mode)`, `Selection()`, `Sort(c) (colID, SortDir)`, `SetSort(colID, dir)`, `ColWidths()`, `Version(c)`, `BumpVersion()`. (`SortDir`: `SortNone`, `SortAsc`, `SortDesc`).
+`TableColumn` width bounds in DIPs.
 ::
 
 ::param-field
 +++
-name = "TableHeaderCellParts"
-type = 'struct'
+name = "Sortable / Resizable"
+type = 'bool'
 +++
-`Handle`, `Column`, `ColIndex`, `SortDir`, `Width`, `ResizeHandle` (collapsed when `!Column.Resizable`).
+Enables sort header toggling and `ResizeHandle` splitter.
 ::
 
 ::param-field
 +++
-name = "TableCellParts[T]"
-type = 'struct'
+name = "RowKey / Scroll / RowHeight / ViewportHeight / Overscan"
+type = 'func / *ScrollState / float32 / int'
 +++
-`Handle`, `Row`, `RowIndex`, `RowKey`, `Column`, `ColIndex`, `Width`, `Selected`.
+`TableOpts[T]` identity and virtualization config.
 ::
 
 ::param-field
 +++
-name = "TableRowParts[T]"
-type = 'struct'
+name = "GridMode"
+type = 'bool'
+default = "false"
 +++
-`Handle`, `Row`, `RowIndex`, `RowKey`, `Selected`, `ColWidths` (passed to optional `TableOpts.RenderRow`).
+Switches to `RoleGrid` with 2D arrow / :kbd[Home] / :kbd[End] cell focus.
 ::
 
-::param-field
-+++
-name = "TableOpts[T]"
-type = 'struct'
-+++
-`RowKey`, `Scroll`, `RowHeight`, `ViewportHeight`, `Overscan`, `GridMode`, `Label`, `Description`, `TestID`, `OnSort`, `OnResize`, `OnResizeEnd`, `OnRowClick`, `OnActivate`, `AccessRow`, `RowTestID`, `RenderRow`.
-::
-
-#### Example: Virtualized Sortable Table
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `NewTableState` | `NewTableState(cols, mode) *TableState` | Allocates sort, width, selection, and version state |
+| `Sort` / `SetSort` | `Sort(c) (string, SortDir)` | Reactive sort column/direction (`SortNone`, `SortAsc`, `SortDesc`) |
+| `Selection` | `Selection() *focus.SelectionModel[string]` | Keyed row selection surviving sorts/filters |
+| `ColWidths` / `Version` / `BumpVersion` | controller helpers | Width signals and table data version |
 
 ```go [file_table.go]
-import (
-	"ekesti.dev/etch/kit/collection"
-	"ekesti.dev/etch/kit/focus"
-	"ekesti.dev/etch/ui"
-)
-
 func FileTable(c *ui.Ctx, sortedRows []FileRow, cols []collection.TableColumn, resort func(string, collection.SortDir)) {
 	tblState := ui.Use(c, func() *collection.TableState {
 		return collection.NewTableState(cols, focus.SelectionMultiple)
@@ -322,7 +344,7 @@ func FileTable(c *ui.Ctx, sortedRows []FileRow, cols []collection.TableColumn, r
 }
 ```
 
-### `collection.TreeView[T]` & `collection.TreeState[T]`
+### `collection.TreeView[T]` & `TreeState[T]`
 
 ```go [treeview_sig.go]
 func TreeView[T any](
@@ -334,21 +356,17 @@ func TreeView[T any](
 ) ui.Handle
 ```
 
-Flattens visible expanded descendants on demand (with cycle/duplicate protection and stable interned `uint64` row keys) into a `RoleTree` / `RoleTreeItem` hierarchy supporting full WAI-ARIA tree navigation and optional `ui.Viewport` virtualization (`Scroll != nil && RowHeight > 0`).
+Flattens visible expanded descendants on demand (cycle/duplicate-safe) into `RoleTree`/`RoleTreeItem` with optional virtualization (`Scroll != nil && RowHeight > 0`).
 
-- **`TreeState[T]`**: `NewTreeState[T](mode, initialExpanded...)` or `NewKeyedTreeState[T](mode, keyFn, initialExpanded...)`; methods `SetItemKey`, `Selection()`, `Version(c)`, `IsExpanded`, `ExpandedItems`, `Expand`, `Collapse`, `Toggle`, `ExpandAll(roots, getChildren)`, `CollapseAll`, and **`Reveal(item)`** (scrolls an expanded descendant into view on the next build, even in virtualized trees).
-- **`TreeNodeState`**: `{Level (1-based), PosInSet, SetSize, Expandable, Expanded, Selected, Focused, Disabled, HasChildren}`.
-- **`TreeOpts[T]`**: `ItemKey`, `GetChildren func(T) []T`, `IsExpandable func(T) bool` (useful for lazy-loaded folders before children are fetched), `ItemLabel`, `ItemDisabled`, `ItemTestID`, `Scroll`, `RowHeight`, `ViewportHeight`, `Overscan`, `Disabled`, `SelectionMode`, `Loop`, `TypeaheadReset`, `Label`, `Description`, `TestID`, `OnActivate`, `OnChange`, `OnExpandChange func(T, bool)`.
-- **WAI-ARIA Tree Keyboarding**:
-  - :kbd[↑] / :kbd[↓] / :kbd[Home] / :kbd[End] / :kbd[PageUp] / :kbd[PageDown]: rove across visible nodes (hold :kbd[Shift] + Arrow to extend multi-selection).
-  - :kbd[→]: expands a collapsed expandable node; on an already-expanded node, moves focus to its first enabled direct child.
-  - :kbd[←]: collapses an expanded node; on a collapsed or leaf node, moves focus to its parent node.
-  - :kbd[*]: expands all expandable siblings at the current level.
-  - :kbd[Space] / :kbd[Enter]: selects (with :kbd[Shift] range / :kbd[⌘] or :kbd[Ctrl] toggle in multi-select) and invokes `OnActivate`.
-  - :kbd[⌘] :kbd[A] / :kbd[Ctrl] :kbd[A]: selects all visible non-disabled nodes in `SelectionMultiple`.
-  - Printable characters: typeahead search across visible nodes.
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `NewTreeState` / `NewKeyedTreeState` | `(mode, [keyFn,] initialExpanded...)` | Creates expansion + selection controller |
+| `Expand` / `Collapse` / `Toggle` | `(item T)` | Mutates node expansion |
+| `ExpandAll` / `CollapseAll` | `ExpandAll(roots, getChildren)` | Bulk expansion |
+| `Reveal` | `Reveal(item T)` | Scrolls expanded descendant into view on next build (even when virtualized) |
+| `IsExpanded` / `ExpandedItems` / `Selection` / `Version` | query/reactivity | Reads expansion and selection |
 
-#### Example: File Explorer `collection.TreeView`
+Keys: :kbd[↑]/:kbd[↓]/:kbd[Home]/:kbd[End]/:kbd[PageUp]/:kbd[PageDown] rove (+ :kbd[Shift] multi-select); :kbd[→] expands or enters first child; :kbd[←] collapses or moves to parent; :kbd[*] expands siblings; :kbd[Space]/:kbd[Enter] selects/activates; typeahead jumps.
 
 ```go [file_tree.go]
 type FileNode struct {
@@ -358,7 +376,6 @@ type FileNode struct {
 }
 
 func FileTree(c *ui.Ctx, roots []FileNode, onOpen func(FileNode)) {
-	// FileNode contains a slice, so supply a stable ItemKey to NewKeyedTreeState and TreeOpts.
 	keyFn := func(n FileNode) string { return n.Path }
 	treeSt := ui.Use(c, func() *collection.TreeState[FileNode] {
 		return collection.NewKeyedTreeState(focus.SelectionSingle, keyFn)
@@ -415,13 +432,13 @@ func Tabs[T any](
 )
 ```
 
-Composable WAI-ARIA `RoleTabList` / `RoleTab` / `RoleTabPanel` with `Controls` linkage, roving focus, typeahead, `TabAutomatic` vs `TabManual` activation, and [`ui.Presence`](./presence-and-flip.md)-powered panel transitions (`Transition`, `KeepMounted`, `SkipInitialEnter: true`).
+`RoleTabList` / `RoleTab` / `RoleTabPanel` with `Controls` linkage, `TabAutomatic` (default) vs `TabManual` activation, and [`ui.Presence`](./presence-and-flip.md) panel transitions (`SkipInitialEnter: true`, `KeepMounted`, `Transition`).
 
-- **`TabsOpts[T]`**: `Orientation`, `Activation` (`TabAutomatic` default: arrows select immediately; `TabManual`: arrows move focus only and :kbd[Enter] / :kbd[Space] activates), `NoLoop`, `RTL`, `Disabled`, `ItemDisabled`, `ItemLabel`, `ItemTestID`, `ItemKey` (required for non-comparable `T`), `KeepMounted`, `Transition`, `Label`, `Description`, `TestID`, `OnChange`.
-- **`TabsAPI[T]`**:
-  - `api.Active() T`
-  - `api.TabList(c, func(renderTabItems func(func(*ui.Ctx, ui.Handle, T, TabState)))) ui.Handle` — builds the `RoleTabList` (`Row` or `Col`), returning its handle for styling. `TabState` provides `{Selected, Focused, Disabled, Index, Count}`.
-  - `api.Panel(c, item, func(*ui.Ctx, ui.Handle, TabPanelState))` — mounts the `RoleTabPanel` for `item` with `TabPanelState{Shown, Entering, Exiting, Progress}`.
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `api.Active` | `func() T` | Currently active tab value |
+| `api.TabList` | `func(c, func(renderItems)) ui.Handle` | Builds `RoleTabList` (`Row`/`Col`); `TabState{Selected, Focused, Disabled, Index, Count}` |
+| `api.Panel` | `func(c, item, func(*Ctx, Handle, TabPanelState))` | Mounts `RoleTabPanel` with `TabPanelState{Shown, Entering, Exiting, Progress}` |
 
 ```go [settings_tabs.go]
 tab := ui.UseState(c, "general")
@@ -467,22 +484,15 @@ func Segmented[T any](
 ) ui.Handle
 ```
 
-Headless segmented control (`RoleRadioGroup` root, `RoleRadio` items with `AccessSegment | AccessChecked`, roving keyboard navigation) featuring a **zero-L2-rebuild L1 spring-animated selection indicator**.
-
-- **`SegmentedOpts[T]`**: `Orientation`, `NoLoop`, `RTL`, `Disabled`, `ItemDisabled`, `ItemLabel`, `ItemTestID`, `ItemKey` (required for non-comparable `T`), `Label`, `Description`, `TestID`, `DescribedBy`, `Spring ui.SpringSpec` (automatically `.ForDIP()`-adjusted), `OnChange`.
-- **`SegmentedParts[T]`**: `Root`, `IndicatorX`/`Y`/`W`/`H`, `HasIndicator`, `Active`, plus lazy slot methods:
-  - `p.Indicator() ui.Handle` — builds a floating, pass-through indicator `Box` pre-bound with `BindTranslate` and `BindSize` to the active segment's measured bounds.
-  - `p.RenderItems(func(*ui.Ctx, ui.Handle, T, SegmentedItemState))` — emits the pre-wired segment handles.
+`RoleRadioGroup` with `AccessSegment` items and a zero-rebuild L1 spring indicator (`Spring` is `.ForDIP()`-adjusted automatically).
 
 ::callout
 +++
 type = "important"
-title = "Paint the sliding indicator beneath segment labels"
+title = "Call p.Indicator() before p.RenderItems(...)"
 +++
-Call **`p.Indicator()` before `p.RenderItems(...)`** so the floating spring-driven pill paints underneath the segment labels rather than covering them.
+So the floating spring-driven pill paints beneath the segment labels instead of covering them.
 ::
-
-#### Example: Spring-Animated `nav.Segmented`
 
 ```go [time_range_segmented.go]
 rangeMode := ui.UseState(c, "Week")
@@ -490,11 +500,7 @@ ranges := []string{"Day", "Week", "Month", "Year"}
 
 nav.Segmented(c, rangeMode, ranges, func(c *ui.Ctx, p nav.SegmentedParts[string]) {
 	p.Root.PadAll(3).Gap(2).Radius(8).Bg(ui.Hex(0x0F172A))
-
-	// IMPORTANT: Call p.Indicator() BEFORE p.RenderItems(...) so the sliding pill
-	// paints underneath the segment labels.
 	p.Indicator().Radius(6).Bg(ui.Hex(0x2563EB))
-
 	p.RenderItems(func(c *ui.Ctx, h ui.Handle, item string, st nav.SegmentedItemState) {
 		fg := ui.Hex(0x94A3B8)
 		if st.Selected {
@@ -510,38 +516,17 @@ nav.Segmented(c, rangeMode, ranges, func(c *ui.Ctx, p nav.SegmentedParts[string]
 })
 ```
 
-### `nav.Breadcrumb[T]`
+### `nav.Breadcrumb[T]` & `nav.Toolbar`
 
-```go [breadcrumb_sig.go]
-func Breadcrumb[T any](
-	c *ui.Ctx,
-	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st BreadcrumbItemState),
-	opts ...BreadcrumbOpts[T],
-) ui.Handle
-```
-
-Builds a `RoleNavigation` `Row` (default label `"Breadcrumb"`) where every entry receives `RoleLink` with `PosInSet`/`SetSize`. The final item is automatically marked `Current: input.CurrentPage` (non-interactive); all earlier enabled items are focusable and trigger `OnNavigate(item, index)` on click, :kbd[Enter], or `AccessPress`. Provide `RenderSeparator func(*ui.Ctx, int)` to render chevrons or slashes between items.
-
-### `nav.Toolbar`
-
-```go [toolbar_sig.go]
+```go [breadcrumb_toolbar_sigs.go]
+func Breadcrumb[T any](c *ui.Ctx, items []T, render func(*ui.Ctx, ui.Handle, T, BreadcrumbItemState), opts ...BreadcrumbOpts[T]) ui.Handle
 func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Handle
 ```
 
-Heterogeneous `RoleToolbar` container (`Row` for horizontal, `Col` for vertical) that coordinates roving `TabIndex` and arrow / :kbd[Home] / :kbd[End] navigation across arbitrary mixed child controls (buttons, toggle buttons, dropdown triggers, inputs):
-
-- **`ToolbarOpts`**: `Orientation`, `NoLoop`, `RTL`, `Label`, `TestID`.
-- **`tb.Item(h ui.Handle, disabled ...bool) ui.Handle`**: Registers any handle `h` as a roving toolbar item, attaches `Focusable`/`Disabled`/`TabIndex`, and returns `h`.
-- **`tb.Separator(c *ui.Ctx) ui.Handle`**: Emits a `RoleSeparator` `Box` with perpendicular orientation (`AccessVertical` inside a horizontal toolbar, `AccessHorizontal` inside a vertical toolbar).
+- **`Breadcrumb`**: `RoleNavigation` row of `RoleLink` entries; final entry gets `Current: input.CurrentPage`. Earlier entries invoke `OnNavigate(item, idx)`. Use `RenderSeparator` for slashes/chevrons.
+- **`Toolbar`**: `RoleToolbar` roving across mixed controls via `tb.Item(h, disabled...)` and perpendicular `tb.Separator(c)`.
 
 ```go [formatting_toolbar.go]
-import (
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/kit/nav"
-	"ekesti.dev/etch/ui"
-)
-
 func FormattingToolbar(c *ui.Ctx, onBold, onItalic, onLink func()) {
 	nav.Toolbar(c, func(tb *nav.ToolbarScope) {
 		tb.Item(control.Button(c, onBold, control.ButtonOpts{Label: "Bold", PreserveFocus: true}).PadAll(6))
@@ -552,23 +537,11 @@ func FormattingToolbar(c *ui.Ctx, onBold, onItalic, onLink func()) {
 }
 ```
 
-## Multi-View Navigation, Sidebar Routing & Back/Forward Stack
+## Recipe: Multi-View Shell with History
 
-Etch does not require a separate router package: views are ordinary Go functions switched declaratively from a `ui.State` route value. Combine:
-
-- **`ui.State[Route]` + `switch` + `ui.Key(c, route, ...)`** so switching screens cleanly resets local screen state when desired.
-- **`ui.Presence` with `KeepMounted: true` + `.Collapsed()`** for heavy views (such as an editor or log viewer) whose scroll offset and form inputs should survive tab switches.
-- **`pane.SplitPane`** for a resizable sidebar + detail layout, **`nav.Breadcrumb`** for the active location trail, and **`ui.OnWindowShortcut`** with `input.KeyBack` / `input.KeyForward` (plus `Cmd/Ctrl+[` and `Cmd/Ctrl+]`) for browser-style history navigation.
+No router package is needed: combine `ui.State[Route]`, `ui.Key` (reset transient views), `ui.Presence{KeepMounted: true}` + `.Collapsed()` (preserve editor scroll/draft), `pane.SplitPane`, `nav.Breadcrumb`, and `ui.OnWindowShortcut` (`KeyBack`/`KeyForward` + `Cmd/Ctrl+[` / `]`).
 
 ```go [app_shell.go]
-import (
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/kit/nav"
-	"ekesti.dev/etch/kit/pane"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
-)
-
 type AppRoute int
 
 const (
@@ -606,7 +579,6 @@ func AppShell(c *ui.Ctx) {
 			if s.Current() == next {
 				return
 			}
-			// Truncate forward branch and push the new route
 			s.Entries = append(append([]AppRoute(nil), s.Entries[:s.Index+1]...), next)
 			s.Index = len(s.Entries) - 1
 		})
@@ -626,7 +598,6 @@ func AppShell(c *ui.Ctx) {
 		})
 	}
 
-	// Wire hardware Back/Forward keys and Cmd/Ctrl+[ / ] window shortcuts
 	ui.OnWindowShortcut(c, input.KeyBack, 0, goBack)
 	ui.OnWindowShortcut(c, input.KeyForward, 0, goForward)
 	ui.OnWindowShortcut(c, input.KeyBracketLeft, input.ModPrimary, goBack)
@@ -637,7 +608,6 @@ func AppShell(c *ui.Ctx) {
 	sidebarItems := []AppRoute{RouteInbox, RouteEditor, RouteSettings}
 
 	pane.SplitPane(c, splitRatio,
-		// Left sidebar
 		func(c *ui.Ctx, h ui.Handle) {
 			h.PadAll(10).Gap(4).Bg(ui.Hex(0x0F172A)).Body(func() {
 				for _, r := range sidebarItems {
@@ -654,23 +624,16 @@ func AppShell(c *ui.Ctx) {
 				}
 			})
 		},
-		// Main content area: header bar (Back/Forward + Breadcrumb) + active view
 		func(c *ui.Ctx, h ui.Handle) {
 			h.Bg(ui.Hex(0x111827)).Body(func() {
 				ui.Col(c).Fill().Body(func() {
-					// Top navigation bar
 					ui.Row(c).W(ui.Fill).PadXY(14, 10).Gap(8).Cross(ui.AlignCenter).
 						Border(ui.Stroke(1, ui.Hex(0x1E293B))).
 						Body(func() {
-							control.Button(c, goBack, control.ButtonOpts{
-								Label:    "Back",
-								Disabled: !cur.CanBack(),
-							}).PadXY(8, 4).Radius(4).Body(func() { ui.Text(c, "←", ui.TextStyle{Size: 13}) })
-
-							control.Button(c, goForward, control.ButtonOpts{
-								Label:    "Forward",
-								Disabled: !cur.CanForward(),
-							}).PadXY(8, 4).Radius(4).Body(func() { ui.Text(c, "→", ui.TextStyle{Size: 13}) })
+							control.Button(c, goBack, control.ButtonOpts{Label: "Back", Disabled: !cur.CanBack()}).
+								PadXY(8, 4).Radius(4).Body(func() { ui.Text(c, "←", ui.TextStyle{Size: 13}) })
+							control.Button(c, goForward, control.ButtonOpts{Label: "Forward", Disabled: !cur.CanForward()}).
+								PadXY(8, 4).Radius(4).Body(func() { ui.Text(c, "→", ui.TextStyle{Size: 13}) })
 
 							trail := []string{"Workspace", route.Label()}
 							nav.Breadcrumb(c, trail, func(c *ui.Ctx, bh ui.Handle, seg string, st nav.BreadcrumbItemState) {
@@ -687,9 +650,7 @@ func AppShell(c *ui.Ctx) {
 							})
 						})
 
-					// Body: mount transient routes by ui.Key, and keep stateful Editor mounted
 					ui.Box(c).W(ui.Fill).H(ui.Flex(1)).Body(func() {
-						// Preserve Editor scroll & draft state across route changes:
 						ui.Presence(c, route == RouteEditor, ui.PresenceSpec{
 							KeepMounted:      true,
 							SkipInitialEnter: true,
@@ -701,7 +662,6 @@ func AppShell(c *ui.Ctx) {
 							panel.Body(func() { renderEditorScreen(c) })
 						})
 
-						// Transient routes reset cleanly via ui.Key when switched:
 						if route != RouteEditor {
 							ui.Key(c, route, func() {
 								switch route {
@@ -716,7 +676,6 @@ func AppShell(c *ui.Ctx) {
 				})
 			})
 		},
-		// Resizable sash
 		func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
 			col := ui.Hex(0x1E293B)
 			if st.Dragging || st.Hovered || st.Focused {
@@ -731,8 +690,8 @@ func AppShell(c *ui.Ctx) {
 
 ## See Also
 
-- [L3 Kit Overview](./kit-overview.md) — `ItemKey` comparability rules and scope isolation
-- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — `ui.ScrollState`, `Handle.Sticky`, and `pane.ScrollArea`
-- [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — `kit/focus.SelectionModel`, `RovingController`, and `Typeahead`
-- [Layout](../core/layout.md) — `ui.Viewport` and `ui.FixedViewportSource`
-- [Kit API Reference](../../reference/kit-api.md) — Complete `kit/collection` and `kit/nav` symbol and option reference
+- [L3 Kit Overview](./kit-overview.md) — `ItemKey`, composition patterns, scope isolation
+- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — `ui.ScrollState`, `Sticky`, `ScrollArea`, `SplitPane`
+- [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — `SelectionModel`, `RovingController`, `Typeahead`
+- [Layout](../core/layout.md) — `ui.Viewport` & `FixedViewportSource`
+- [Kit API Reference](../../reference/kit-api.md) — Complete `kit/collection` & `kit/nav` signatures

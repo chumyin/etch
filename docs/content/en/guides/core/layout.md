@@ -6,19 +6,7 @@ description = "Master Etch's single-pass retained layout engine: border-box and 
 
 # Layout
 
-Etch's layout engine lives directly inside `ui.View` :badge[L2]{variant="info"} and solves Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack` & floating overlays, `Sticky` pinned headers, intrinsic sizing, custom two-pass containers, responsive container queries, and virtualized viewports—all in a single retained-arena pass with per-node measure caching and zero steady-state allocations.
-
-All lengths and coordinates are in **DIPs** (device-independent pixels, `float32`{.ts-type}).
-
-```go [imports.go]
-// Imports used on this page
-import (
-	"fmt"
-
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/ui"
-)
-```
+Single-pass retained layout inside `ui.View` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/floats, `Sticky`, `CustomLayout`, `ui.Responsive`, and virtualized viewports. All coordinates and lengths are **DIPs** (`float32`).
 
 ## Box Model and Directionality
 
@@ -81,32 +69,38 @@ ui.Box(c).
 	Aspect(16.0 / 9.0)             // width / height ratio (derives the unconstrained axis)
 ```
 
-::callout
-+++
-type = "warning"
-title = "Pct takes [0, 1] fractions and constraints must be consistent"
-+++
-- `ui.Pct` takes a **0..1 fraction** (`ui.Pct(0.5)` is 50%, `ui.Pct(1.0)` is 100%), not `0..100`.
-- In dev builds, setting `MaxW < MinW` or non-finite bounds emits a `constraint_conflict` warning and clamps `max = max(max, min)`.
+::callout{type="warning" title="Pct takes [0, 1] fractions and constraints must be consistent"}
+`ui.Pct` takes a :hl[`0..1` fraction]{color="amber"} (`ui.Pct(0.5)` = 50%), not `0..100`. Setting `MaxW < MinW` or non-finite bounds emits `constraint_conflict` and clamps `max = max(max, min)`.
 ::
 
 ## Flex Layout (`Row`, `Col`, and `Spacer`)
 
-- **`ui.Row(c)`** lays out children horizontally along the main axis; **`ui.Col(c)`** lays out children vertically. You can also flip direction dynamically on any `Box` via `.Row()` or `.Col()`.
-- **`ui.Spacer(c)`** is a convenience leaf preconfigured with `W(ui.Fill)` and `H(ui.Fill)` to push siblings apart.
+- **`ui.Row(c)`** arranges children along the horizontal main axis; **`ui.Col(c)`** along the vertical main axis (or flip via `.Row()` / `.Col()`).
+- **`ui.Spacer(c)`** is a leaf with `Size(ui.Fill, ui.Fill)` that pushes siblings apart.
 
-```text
-Row (main = horizontal ->, cross = vertical v)    Col (main = vertical v, cross = horizontal ->)
-+--------------------------------------------+    +---------------+
-|  [A]   [B]           [C]                   |    | [A]           |  Cross(AlignStart/Center/End/Stretch)
-+--------------------------------------------+    | [B]           |
-   <---- Justify(main) along horizontal ---->     | [C]           |
-                                                  +---------------+
-
-Spacer vs. Justify(AlignSpaceBetween) in a W(ui.Fill) Row:
-  [Left] [Spacer] [Right1] [Right2]          -> pushes Right1+Right2 together to the end
-  Justify(AlignSpaceBetween): [A]   [B]   [C] -> spreads equal gaps between every sibling
-```
+::blueprint
++++
+label = "Border-box layout and Flex Row axes: declared W/H includes BorderInside and Pad, Row distributes children along the horizontal main axis with Justify and Gap, and aligns along the vertical cross axis with Cross."
+grid = [56, 17]
+parts = [
+  { id = "row", kind = "region", at = [1, 3], size = [33, 9.5], label = "ui.Row · border-box (BorderInside + Pad)" },
+  { id = "pad", kind = "region", at = [2.2, 4.4], size = [30.6, 6.9], label = "content box" },
+  { id = "a", at = [3.5, 5.8], size = [6, 4.2], label = "A", note = "Auto / Px" },
+  { id = "b", at = [11, 5.8], size = [6, 4.2], label = "B", note = "Shrink(1)" },
+  { id = "sp", kind = "bar", at = [18.5, 6.6], size = [6.5, 2.6], label = "Spacer", note = "Fill", fill = "dots", accent = true },
+  { id = "c", at = [26.5, 5.8], size = [5, 4.2], label = "C", note = "Hug" },
+  { id = "col", kind = "region", at = [38, 3], size = [16.5, 11.5], label = "ui.Col · main ↓" },
+  { id = "c1", at = [39.5, 4.6], size = [13.5, 2.5], label = "Header", note = "Px(40)" },
+  { id = "c2", at = [39.5, 8], size = [13.5, 5.2], label = "Flex(1) + Scroll", note = "bounded viewport", accent = true },
+]
+dims = [
+  { from = [1, 3], to = [34, 3], label = "Justify · main axis (W includes border + pad)", offset = -1.2 },
+  { from = [34, 3], to = [34, 12.5], label = "Cross", offset = 1.6 },
+  { from = [9.5, 10], to = [11, 10], label = "Gap", offset = 3.2, accent = true },
+  { from = [18.5, 5.8], to = [25, 5.8], label = "free space", offset = 5.4, accent = true },
+]
++++
+::
 
 ### Alignment and Spacing
 
@@ -405,10 +399,5 @@ Choose carefully—`ui.Viewport` and `ui.For` have distinct performance and iden
 
 ## See Also
 
-- [Views, Scopes, and State](./views-scopes-and-state.md) — `ui.For` keyed virtualization and scope invalidation.
-- [Flyouts and Portals](./flyouts-and-portals.md) — `ui.Portal` viewport insets and `Handle.AnchorTo`.
-- [Styling and Chrome](./styling-and-chrome.md) — Borders, rounded corners, clipping, and RTL environment cascade.
-- [Scroll and Pan](../motion-and-kit/scroll-and-pan.md) — `ScrollOpts`, `ScrollState`, snap points, and `OnPan`.
-- [Kit Collections and Nav](../motion-and-kit/kit-collections-and-nav.md) — High-level `List`, `Table`, `Tree`, and `Split` panes in `kit`.
-- [API Reference: `ui` Layout, Sizing, Grid & Viewport](../../reference/etch-and-ui-api.md) — Complete layout constructor and modifier signatures.
-- [Notes App Tutorial (Step 3)](../getting-started/tutorial-notes-app.md#step-3-multi-pane-ui-lists-editors-motion-presence-and-flip-notesviewgo) — Multi-pane Flex, `SplitPane`, and `ScrollArea` layout in practice.
+- [Views, Scopes & State](./views-scopes-and-state.md) · [Flyouts & Portals](./flyouts-and-portals.md) · [Styling & Chrome](./styling-and-chrome.md)
+- [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) · [Kit Collections & Nav](../motion-and-kit/kit-collections-and-nav.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

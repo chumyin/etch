@@ -7,10 +7,9 @@ badge = "L1"
 
 # Motion & L1 ChannelBank
 
-Etch treats animation as a first-class L1 runtime concern rather than an L2 UI tree rebuild loop. Springs, transitions, tweens, scroll offsets, derived math expressions, and transient hover effects execute inside L1's pointer-free **`ChannelBank`** at native display refresh (60–120+ Hz) with **zero L2 rebuilds** and **zero GC scan overhead**.
+Springs, transitions, tweens, scroll offsets, derived math expressions, and transient hover effects execute inside L1's pointer-free :hl[`ChannelBank`]{color="accent" variant="soft"} at display refresh :badge[60–120+ Hz]{variant="accent"} with :hl[zero L2 rebuilds]{color="green" variant="soft"} and zero GC write barriers.
 
 ```go [imports.go]
-// Imports used on this page
 import (
 	"time"
 
@@ -20,42 +19,77 @@ import (
 )
 ```
 
-## Why L1 `ChannelBank` Runs with Zero L2 Rebuilds
+## Compositor Stepping & Channel Flow
 
-In conventional reactive UI frameworks, animating opacity, translation, or color at 120 Hz either re-runs component builders every frame or mutates ad-hoc DOM/widget properties outside the scene graph. In Etch:
+L2 allocates channel IDs once during build and writes lightweight bind records into `SceneMeta`. On every vsync tick, L1 steps only active slots, evaluates the topologically sorted expression graph, patches `Transform2D` / `LayerOps.Opacity` / `Item` colors in place, and marks only projected bounding rects dirty.
 
-:::steps
-::step{title="L2 builds once and binds channel IDs"}
-When you call `ui.Spring`, `ui.Transition`, `ui.Tween`, `ui.Pulse`, or `Handle.BindOpacity` / `Handle.BindTranslate`, L2 allocates (or reuses) a persistent channel slot in `ChannelBank` and emits a lightweight bind record in the L1 `SceneMeta`.
+::blueprint
++++
+label = "L2 ui Scope binds persistent channel IDs once. L1 ChannelBank steps pointer-free motion tracks and expression nodes on vsync, patches the GPU scene in place, and submits only dirty rects to L0. OnSettle and Presence wake L2 once when a track finishes."
+grid = [56, 15.5]
+parts = [
+  { id = "l2", at = [0.5, 4.5], size = [10, 4.2], label = "L2 ui Scope", note = "builds once" },
+  { id = "cb", kind = "region", at = [14.5, 1.4], size = [20.5, 11.4], label = "L1 ChannelBank (pointer-free)" },
+  { id = "step", at = [16, 3], size = [17.5, 2.5], label = "Steppers", note = "Spring · Transition · Tween", accent = true },
+  { id = "expr", at = [16, 6.4], size = [17.5, 2.5], label = "Expression Graph", note = "Lerp · Clamp · Mix" },
+  { id = "lease", at = [16, 9.6], size = [17.5, 2.3], label = "Hover Leases", note = "allocated on enter, freed on settle", fill = "dots" },
+  { id = "patch", at = [38.5, 4.5], size = [8.5, 4.2], label = "Scene Patch", note = "dirty rects", accent = true },
+  { id = "l0", at = [49.5, 4.5], size = [6, 4.2], label = "L0 GPU", note = "draw", fill = "solid" },
+]
+links = [
+  { from = "l2.e", to = "step.w", label = "bind ID" },
+  { from = "step.s", to = "expr.n", style = "signal" },
+  { from = "expr.e", to = "patch.w", style = "signal" },
+  { from = "lease.e", to = "patch.s", via = [[42.75, 10.75]], style = "dashed" },
+  { from = "patch.e", to = "l0.w", style = "signal" },
+  { from = "step.n", to = "l2.n", via = [[24.75, 0.7], [5.5, 0.7]], label = "OnSettle (once)", style = "dashed" },
+]
+notes = [
+  { to = "l0", at = [41, 13.8], text = "Zero L2 runs while active" },
+]
++++
 ::
-::step{title="L1 steps pointer-free value steppers on vsync"}
-Each channel slot embeds Go-pointer-free steppers from package `motion` (`motion.SpringState`, `motion.TweenState`, `motion.TransitionState`) plus a topologically sorted expression graph (`Lerp`, `Clamp`, `Smoothstep`, `Mul`, `Add`). Because channel slots contain zero Go pointers, scanning or stepping hundreds of channels produces zero GC write barriers.
-::
-::step{title="L1 patches the GPU scene in place and computes exact dirty rects"}
-On each display tick, `ChannelBank` advances only active slots, evaluates dependent expressions, patches the target `Transform2D`, `LayerOps.Opacity`, or `Item` color slots directly in the working GPU scene, and marks only the projected bounding rects dirty for partial redraw.
-::
-::step{title="L2 wakes only when you ask it to"}
-Unless you explicitly subscribe to a numeric value via `ui.AnimateFloat` or register a settle notification via `ui.OnSettle` / [`ui.Presence`](./presence-and-flip.md), your Go builder functions do not run at all while an animation is in flight.
-::
-:::
 
-```mermaid
-flowchart LR
-    L2["L2 ui Scope"] -- "Bind Channel" --> CB["L1 ChannelBank"]
-    CB -- "Vsync Step" --> Patch["Scene Patch"]
-    Patch --> L0["L0 Renderer"]
-    CB -. "OnSettle" .-> L2
-```
+### Track Cadence & Timing Timeline
 
-## The `motion` Package: Specs & Value Steppers
+::blueprint
++++
+label = "Timeline over 400 ms comparing a 120 Hz spring settling, an interrupted transition reversing proportionally, an ambient 30 Hz cosine pulse, and a transient hover lease freeing its slot on settle."
+grid = [56, 15.8]
+parts = [
+  { kind = "label", at = [0.5, 3.2], size = [9, 2], label = "Spring (120 Hz)" },
+  { kind = "label", at = [0.5, 6.2], size = [9, 2], label = "Transition" },
+  { kind = "label", at = [0.5, 9.2], size = [9, 2], label = "Tween (ambient)" },
+  { kind = "label", at = [0.5, 12.2], size = [9, 2], label = "Hover lease" },
+  { id = "sp", kind = "bar", at = [11, 3.2], size = [19, 2], label = "RK4 step", note = "settles at eps", accent = true },
+  { id = "sp_idle", kind = "region", at = [30.5, 3.2], size = [24.5, 2], label = "idle (0 CPU)" },
+  { id = "tr1", kind = "bar", at = [11, 6.2], size = [9, 2], label = "0 → 0.45", note = "interrupted" },
+  { id = "tr2", kind = "bar", at = [20.2, 6.2], size = [9, 2], label = "0.45 → 0", note = "proportional reverse", fill = "hatch" },
+  { id = "tw1", kind = "bar", at = [11, 9.2], size = [10, 2], label = "30 Hz", note = "CadenceAmbient", fill = "dots" },
+  { id = "tw2", kind = "bar", at = [22, 9.2], size = [10, 2], label = "30 Hz", fill = "dots" },
+  { id = "tw3", kind = "bar", at = [33, 9.2], size = [10, 2], label = "30 Hz", fill = "dots" },
+  { id = "tw4", kind = "bar", at = [44, 9.2], size = [10, 2], label = "30 Hz", fill = "dots" },
+  { id = "hv_off", kind = "region", at = [11, 12.2], size = [8, 2], label = "0 slots" },
+  { id = "hv_on", kind = "bar", at = [19.4, 12.2], size = [14.6, 2], label = "leased", note = "enter → leave", accent = true },
+  { id = "hv_free", kind = "region", at = [34.4, 12.2], size = [20.6, 2], label = "freed on settle (0 slots)" },
+]
+marks = [
+  { kind = "axis", at = [11, 14.8], to = [55, 14.8], ticks = 4, labels = ["0 ms", "100", "200", "300", "400 ms"] },
+]
+dims = [
+  { from = [11, 2.2], to = [30, 2.2], label = "active window", offset = 0, accent = true },
+  { from = [11, 11.4], to = [19, 11.4], label = "at rest", offset = 0 },
+]
++++
+::
 
-Package `ekesti.dev/etch/motion` provides pure, deterministic, pointer-free animation specifications and value-type steppers. Everyday UI code can also use the zero-cost type and preset aliases re-exported directly on package `ui` (`ui.SpringSpec`, `ui.TransitionSpec`, `ui.SpringSnappy()`, etc.).
+## The `motion` Package: Specs & Steppers
+
+`ekesti.dev/etch/motion` provides pure, deterministic, pointer-free specs and value steppers. Package `ui` re-exports common types and presets (`ui.SpringSpec`, `ui.TransitionSpec`, `ui.SpringSnappy()`, etc.).
 
 ### Springs (`motion.SpringSpec` & `motion.SpringState`)
 
-Springs integrate a damped harmonic oscillator using an adaptive-substepped 4th-order Runge-Kutta (RK4) solver (at most 1/240 s substeps, capped at 256 substeps per step) with NaN/Inf sanitization.
-
-#### `SpringSpec` Fields
+Adaptive-substepped 4th-order Runge-Kutta (RK4) damped oscillator (max 1/240 s substeps, capped at 256 per step) with NaN/Inf sanitization.
 
 ::param-field
 +++
@@ -63,7 +97,7 @@ name = "Stiffness"
 type = 'float64'
 default = "300"
 +++
-Spring constant `k`. Values `<= 0` default to `300` (with `Damping` defaulting to `34` if also `<= 0`).
+Spring constant `k`. Values `<= 0` default to `300` (with `Damping = 34` when also `<= 0`).
 ::
 
 ::param-field
@@ -72,7 +106,7 @@ name = "Damping"
 type = 'float64'
 default = "34 (when Stiffness <= 0)"
 +++
-Damping coefficient `c` (clamped to `>= 0`).
+Damping coefficient `c`, clamped to `>= 0`.
 ::
 
 ::param-field
@@ -90,7 +124,7 @@ name = "InitialVelocity"
 type = 'float64'
 default = "0"
 +++
-Velocity injected when starting from rest (or on `RetargetLateTurn` reversal).
+Velocity injected when starting from rest or on a `RetargetLateTurn` reversal.
 ::
 
 ::param-field
@@ -99,7 +133,7 @@ name = "RetargetMode"
 type = 'motion.RetargetMode'
 default = "RetargetPreserveVelocity"
 +++
-Controls velocity when retargeted mid-flight: `RetargetPreserveVelocity` (default), `RetargetLateTurn`, or `RetargetResetVelocity`.
+`RetargetPreserveVelocity`, `RetargetLateTurn`, or `RetargetResetVelocity` when retargeted mid-flight.
 ::
 
 ::param-field
@@ -108,7 +142,7 @@ name = "LateTurnRatio"
 type = 'float64'
 default = "0.65"
 +++
-Fraction in `(0, 1)` used by `RetargetLateTurn`: if a reversal exceeds this fraction of the previous span, velocity resets to `InitialVelocity` to avoid sluggish turnaround.
+Fraction in `(0, 1)` for `RetargetLateTurn`: resets velocity to `InitialVelocity` if a reversal exceeds this fraction of the prior span.
 ::
 
 ::param-field
@@ -126,7 +160,7 @@ name = "VelocityEps"
 type = 'float64'
 default = "max(0.001, SettleEps*sqrt(Stiffness/Mass))"
 +++
-Velocity settle threshold. Values `<= 0` default to `max(0.001, SettleEps*sqrt(Stiffness/Mass))`.
+Velocity settle threshold.
 ::
 
 ::param-field
@@ -141,53 +175,39 @@ Jumps immediately to target with zero velocity.
 ::callout
 +++
 type = "tip"
-title = "Always call .ForDIP() for pixel/DIP coordinate springs"
+title = "Call .ForDIP() for pixel/DIP coordinate springs"
 +++
-The default `SettleEps`/`VelocityEps` (`0.001`) are tuned for normalized `[0..1]` channels (opacity, color mix, scale). Calling `spec.ForDIP()` returns a copy with `SettleEps: 0.25` DIP and `VelocityEps: 1.0` DIP/s so translation and size springs settle cleanly without burning sub-pixel tail frames.
+Default tolerances target normalized `[0..1]` channels. :hl[`spec.ForDIP()`]{color="green" variant="soft"} sets `SettleEps: 0.25` DIP and `VelocityEps: 1.0` DIP/s so translation and size springs settle without burning sub-pixel tail frames.
 ::
 
-#### Built-in Spring Presets
-
-Available on both `motion` and `ui`:
-
-| Preset | Stiffness | Damping | Mass | RetargetMode | Character |
-| --- | --- | --- | --- | --- | --- |
-| `SpringSnappy()` | `420` | `36` | `1` | `RetargetLateTurn` (`0.65`) | Crisp desktop micro-interactions and hover states |
-| `SpringGentle()` | `220` | `28` | `1` | `RetargetPreserveVelocity` | Smooth panels, drawers, and ambient glides |
-| `SpringBouncy()` | `340` | `18` | `1` | `RetargetPreserveVelocity` | Underdamped playful overshoot |
-| `SpringCritical()` | `400` | `40` | `1` | `RetargetPreserveVelocity` | Critically damped; fastest approach with zero overshoot |
-
-#### Standalone `motion.SpringState`
-
-Use `motion.SpringState` directly in custom simulations, canvas animations, or tests:
+| Preset | Stiffness / Damping / Mass | Behavior |
+| --- | --- | --- |
+| `SpringSnappy()` | `420 / 36 / 1` · `RetargetLateTurn` (`0.65`) | Crisp desktop micro-interactions and hover states |
+| `SpringGentle()` | `220 / 28 / 1` · `RetargetPreserveVelocity` | Smooth panels, drawers, and ambient glides |
+| `SpringBouncy()` | `340 / 18 / 1` · `RetargetPreserveVelocity` | Underdamped overshoot |
+| `SpringCritical()` | `400 / 40 / 1` · `RetargetPreserveVelocity` | Critically damped; fastest approach without overshoot |
 
 ```go [spring_state.go]
 sp := motion.NewSpringState(0, motion.SpringSnappy().ForDIP())
 sp.SetTarget(120, motion.SpringSnappy().ForDIP())
 
 for sp.Active() {
-    changed := sp.Step(16*time.Millisecond, false)
-    if changed {
-        x := sp.Value()
-        _ = x
-    }
+	if sp.Step(16*time.Millisecond, false) {
+		_ = sp.Value()
+	}
 }
 ```
 
-Key methods on `*motion.SpringState`: `Value()`, `Target()`, `Velocity()`, `Active()`, `Spec()`, `SetTarget(target, spec)`, `OffsetValue(delta)`, `Snap(val)`, `Step(dt, reducedMotion)`.
-
 ### Transitions (`motion.TransitionSpec` & `motion.TransitionState`)
 
-Transitions are time-based choreography tracks designed for interruptible UI state changes (disclosures, dialogs, popovers, fade-ins). When interrupted mid-flight and sent back toward the origin, `TransitionState` automatically applies **proportional reverse scaling** so reversing from 30% progress takes 30% of `Duration` instead of crawling back slowly (unless `NoProportionalReverse: true`).
-
-#### `TransitionSpec` Fields
+Time-based choreography tracks for interruptible state changes. Reversing mid-flight applies **proportional reverse scaling** (reversing from 30% takes 30% of `Duration`) unless `NoProportionalReverse: true`.
 
 ::param-field
 +++
 name = "Duration"
 type = 'time.Duration'
 +++
-Total transition duration (`<= 0` snaps immediately).
+Total duration (`<= 0` snaps immediately).
 ::
 
 ::param-field
@@ -213,7 +233,7 @@ Cubic-bezier `[x1, y1, x2, y2]`. Zero value selects linear easing.
 name = "Curve"
 type = 'func(float32) float32'
 +++
-Optional arbitrary normalized curve `f(u)` for `u` in `[0..1]`; baked into a 65-sample pointer-free LUT when started.
+Custom normalized curve `f(u)` for `u` in `[0..1]`; baked into a 65-sample pointer-free LUT.
 ::
 
 ::param-field
@@ -234,23 +254,17 @@ default = "false"
 Disables proportional duration scaling on mid-flight reversals.
 ::
 
-#### Built-in Easing Curves & Transition Presets
-
-| Function | Value / Description |
-| --- | --- |
-| `EaseStandard()` | `[4]float32{0.2, 0.0, 0.0, 1.0}` — fast-out, slow-in desktop standard |
-| `EaseInOut()` | `[4]float32{0.42, 0.0, 0.58, 1.0}` — symmetric ease-in-out |
-| `EaseOutCubic()` | `[4]float32{0.33, 1.0, 0.68, 1.0}` — crisp ease-out |
-| `motion.DefaultTransitionSpec()` / `ui.TransitionDefault()` | `180ms` with `EaseStandard()` |
-| `ui.TransitionInstant()` | `TransitionSpec{Instant: true}` |
-
-Key methods on `*motion.TransitionState`: `motion.NewTransitionState(initial)`, `Value()`, `Target()`, `Active()`, `Spec()`, `Initialized()`, `SetTarget(target, spec)`, `Snap(val)`, `Step(dt, reducedMotion)`.
+| Symbol | Signature / Value | Behavior |
+| --- | --- | --- |
+| `EaseStandard()` | `[4]float32{0.2, 0.0, 0.0, 1.0}` | Fast-out, slow-in desktop standard |
+| `EaseInOut()` | `[4]float32{0.42, 0.0, 0.58, 1.0}` | Symmetric ease-in-out |
+| `EaseOutCubic()` | `[4]float32{0.33, 1.0, 0.68, 1.0}` | Crisp ease-out |
+| `motion.DefaultTransitionSpec()` | `ui.TransitionDefault()` | `180ms` with `EaseStandard()` |
+| `ui.TransitionInstant()` | `TransitionSpec{Instant: true}` | Immediate snap |
 
 ### Tweens & Ambient Pacing (`motion.TweenSpec` & `motion.TweenState`)
 
-Tweens run explicit `from -> to` timed waveforms with optional delays, looping (`Repeat: -1` for infinite), ping-pong reversal (`Reverse: true`), and **ambient FPS pacing**.
-
-#### `TweenSpec` Fields
+Explicit `from -> to` waveforms with repeat (`-1` infinite), ping-pong (`Reverse: true`), and battery-friendly **ambient FPS pacing**.
 
 ::param-field
 +++
@@ -266,7 +280,7 @@ name = "Delay"
 type = 'time.Duration'
 default = "0"
 +++
-Initial delay before cycle 0 begins.
+Initial delay before cycle 0.
 ::
 
 ::param-field
@@ -274,7 +288,7 @@ Initial delay before cycle 0 begins.
 name = "Bezier"
 type = '[4]float32'
 +++
-Cubic-bezier control points when `Curve == nil` and `CurveKind == CurveBezier`.
+Cubic-bezier points when `Curve == nil` and `CurveKind == CurveBezier`.
 ::
 
 ::param-field
@@ -282,7 +296,7 @@ Cubic-bezier control points when `Curve == nil` and `CurveKind == CurveBezier`.
 name = "Curve"
 type = 'func(float32) float32'
 +++
-Custom easing function baked into a 65-entry pointer-free LUT on `Start`.
+Custom easing baked into a 65-entry pointer-free LUT on `Start`.
 ::
 
 ::param-field
@@ -291,7 +305,7 @@ name = "CurveKind"
 type = 'motion.CurveKind'
 default = "CurveBezier"
 +++
-`CurveBezier` (default) or `CurveCosine` (`0.5 - 0.5*cos(2*pi*u)`).
+`CurveBezier` or `CurveCosine` (`0.5 - 0.5*cos(2*pi*u)`).
 ::
 
 ::param-field
@@ -300,7 +314,7 @@ name = "Repeat"
 type = 'int'
 default = "0"
 +++
-Additional repetitions after the first cycle (`0` = play once, `-1` = repeat forever).
+Extra cycles after cycle 0 (`0` = once, `-1` = forever).
 ::
 
 ::param-field
@@ -327,7 +341,7 @@ name = "Cadence"
 type = 'motion.Cadence'
 default = "CadenceDefault"
 +++
-`CadenceDefault` (native display refresh) or `CadenceAmbient` (caps at `motion.AmbientFPS = 30` Hz to save battery on decorative pulses/spinners).
+`CadenceDefault` (native refresh) or `CadenceAmbient` (caps at `motion.AmbientFPS = 30` Hz).
 ::
 
 ::param-field
@@ -336,271 +350,245 @@ name = "MaxFPS"
 type = 'float32'
 default = "0"
 +++
-Explicit FPS cap; overrides `Cadence` when `> 0`. Query via `spec.EffectiveFPS()`.
+Explicit FPS cap; overrides `Cadence` when `> 0`. Read via `spec.EffectiveFPS()`.
 ::
 
-Key methods on `*motion.TweenState`: `Start(from, to, spec)`, `Value()`, `Target()`, `Active()`, `Spec()`, `IsAmbientPaced()`, `Snap(val)`, `Step(dt, reducedMotion)`.
+:::accordion
+::accordion-item{title="Standalone value stepper methods (motion package)"}
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `SpringState` | `NewSpringState(init, spec)` · `Value()`, `Target()`, `Velocity()`, `Active()`, `Spec()`, `SetTarget(t, spec)`, `OffsetValue(d)`, `Snap(v)`, `Step(dt, rm)` | Pure RK4 spring stepper |
+| `TransitionState` | `NewTransitionState(init)` · `Value()`, `Target()`, `Active()`, `Spec()`, `Initialized()`, `SetTarget(t, spec)`, `Snap(v)`, `Step(dt, rm)` | Interruptible transition stepper |
+| `TweenState` | `Start(from, to, spec)` · `Value()`, `Target()`, `Active()`, `Spec()`, `IsAmbientPaced()`, `Snap(v)`, `Step(dt, rm)` | Looped/ambient tween stepper |
+::
+:::
 
 ## Declarative `ui` Motion Bindings
 
-Package `ui` exposes `ui.Float` — an 8-byte pointer-free handle pointing to an L1 channel (or a static constant via `ui.ConstFloat(v)`). When passed to `Handle.Bind*` or reactive color helpers, `ui.Float` drives GPU scene properties with **zero L2 rebuilds**.
+`ui.Float` is an 8-byte pointer-free handle to an L1 channel (or static constant via `ui.ConstFloat(v)`).
 
 ### Creating Animated `ui.Float` Channels
 
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `ui.Spring` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) Float` | Scoped spring channel; initializes at `target` (or `from[0]`) on mount |
+| `ui.Transition` | `func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float` | Scoped master-clock transition channel |
+| `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float` | Runs while `active`; changing `resetKey` restarts from `from` |
+| `ui.Pulse` | `func(c *Ctx, opts PulseOpts) Float` | Infinite cosine pulse (`CadenceAmbient` 30 Hz, `1200ms` default) |
+| `ui.StateFloat` | `func(c *Ctx, st *State[float32]) Float` | Binds `st.Set(v)` straight to an L1 leaf channel with zero scope rebuild |
+| `ui.UseSpringState` | `func(c *Ctx, initial float32, spec SpringSpec) *SpringState` | Imperative controller (`AnimateTo`, `Set`, `Float`, `Value`, `Target`, `Dispose`) |
+| `ui.AnimateFloat` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; use only for layout/text |
+
+#### `ui.PulseOpts`
+
 ::param-field
 +++
-name = "ui.Spring"
-type = 'func(c *Ctx, target float32, spec SpringSpec, from ...float32) Float'
+name = "From / To"
+type = 'float32'
+default = "From = 1 (when both 0)"
 +++
-Allocates a scoped spring channel initialized at `target` (or optional `from[0]`) on first mount, then springs to subsequent `target` changes.
+Pulse waveform bounds.
 ::
 
 ::param-field
 +++
-name = "ui.Transition"
-type = 'func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float'
+name = "Period"
+type = 'time.Duration'
+default = "1200ms"
 +++
-Scoped master-clock transition channel; starts settled at `target` (or optional `from[0]`) on mount and transitions on subsequent changes.
+Duration of one cosine cycle.
 ::
 
 ::param-field
 +++
-name = "ui.Tween"
-type = 'func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float'
+name = "Delay"
+type = 'time.Duration'
+default = "0"
 +++
-Runs a tween while `active` is true; changing `resetKey` restarts from `from`. When `!active`, rests at `from`.
+Initial delay before pulsing.
 ::
 
 ::param-field
 +++
-name = "ui.Pulse"
-type = 'func(c *Ctx, opts PulseOpts) Float'
+name = "Cadence"
+type = 'motion.Cadence'
+default = "CadenceAmbient (30 Hz)"
 +++
-Convenience infinite cosine pulse (`CadenceAmbient` 30 Hz and `1200ms` period by default).
+Refresh pacing tier unless `MaxFPS > 0`.
 ::
 
 ::param-field
 +++
-name = "ui.StateFloat"
-type = 'func(c *Ctx, st *State[float32]) Float'
+name = "MaxFPS"
+type = 'float32'
+default = "0"
 +++
-Binds a `ui.State[float32]` directly to an L1 leaf channel so calling `st.Set(v)` updates the GPU scene without rebuilding the enclosing scope.
+Explicit FPS cap overriding `Cadence`.
 ::
 
 ::param-field
 +++
-name = "ui.UseSpringState"
-type = 'func(c *Ctx, initial float32, spec SpringSpec) *SpringState'
+name = "Active / ResetKey"
+type = 'bool / uint64'
 +++
-Retains an imperative `*ui.SpringState` (`AnimateTo(target, spec...)`, `Set(v)`, `Float(c)`, `Value()`, `Target()`, `Dispose()`) that can be driven from event handlers or goroutines with zero L2 rebuilds.
+Starts/stops pulsing; changing `ResetKey` restarts phase.
 ::
 
-::param-field
-+++
-name = "ui.AnimateFloat"
-type = 'func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32'
-+++
-:badge[Escape Hatch]{variant="warning"} Returns a plain `float32` (starting from optional `from[0]` on mount) and marks the current [`ui.Scope`](../core/views-scopes-and-state.md) dirty on every frame while the spring is active. Use only when layout or text must depend on the animated value; prefer `ui.Float` + `Bind*` everywhere else.
-::
+### Expression Graphs & `Handle.Bind*`
 
-#### `ui.PulseOpts` Fields
+All operations compile into L1 `ChanExpr` nodes evaluated topologically inside `ChannelBank` — zero L2 rebuilds.
 
-`From`, `To` (`float32`; if both are 0, `From` defaults to `1`), `Period` (`time.Duration`, default `1200ms`), `Delay`, `Cadence` (`motion.Cadence`, default `CadenceAmbient`), `MaxFPS` (`float32`), `Active` (`bool`), `ResetKey` (`uint64`).
-
-### Derived L1 Expression Graphs (`ui.Float` & `ui.Color`)
-
-You can derive multiple animated outputs from a single spring, transition, or scroll channel. Every operation compiles into an L1 `ChanExpr` node evaluated topologically in `ChannelBank` — still with zero L2 rebuilds:
-
-- **Scalar math**:
-  - `ui.Lerp(c, a, b, t)` — linear interpolation `a + (b-a)*t`
-  - `f.Clamp(c, lo, hi)`
-  - `f.Smoothstep(c, edge0, edge1)`
-  - `f.Mul(c, k)` / `ui.Mul(c, a, b)`
-  - `f.Add(c, d)` / `ui.Add(c, a, b)`
-  - `f.Remap(c, inMin, inMax, outMin, outMax)`
-- **Reactive color expressions** (pass directly to `Handle.Bg` or `Handle.Fg`):
-  - `ui.Mix(c, colorA, colorB, t, space...)` — interpolates between two colors (`ui.MixOklab` perceptual default, or `ui.MixSRGB`)
-  - `ui.WithAlpha(c, col, alphaFloat)` — sets absolute alpha from a `ui.Float`
-  - `ui.ScaleAlpha(c, col, factorFloat)` — multiplies existing alpha by a `ui.Float`
-  - `ui.StateColor(c, st)` — binds a `*ui.State[ui.Color]` directly as a leaf color update
-
-### Binding Channels to `ui.Handle`
-
-| Handle Method | Animated Property |
-| --- | --- |
-| `h.BindOpacity(alpha Float)` | Layer opacity in `[0..1]` |
-| `h.BindTranslate(x, y Float)` | 2D translation in DIPs |
-| `h.BindTranslateX(x Float)` / `h.BindTranslateY(y Float)` | Single-axis translation in DIPs |
-| `h.BindScale(s Float)` | Uniform scale (around `TransformOrigin`) |
-| `h.BindScaleX(sx Float)` / `h.BindScaleY(sy Float)` | Single-axis scale (chain `.BindScaleX(sx).BindScaleY(sy)` for independent X/Y) |
-| `h.BindRotate(rad Float)` | 2D rotation in radians (around `TransformOrigin`) |
-| `h.BindSize(w, h Float)` / `h.BindWidth(w Float)` / `h.BindHeight(h Float)` | GPU box/clip dimensions without re-running L2 layout |
-| `h.Bg(ui.Mix(c, a, b, t))` / `h.Fg(ui.Mix(c, a, b, t))` | Fill or text color interpolation |
-
-### Example: Zero-Rebuild Card Expand & Color Shift
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `ui.Lerp` | `func(c *Ctx, a, b float32, t Float) Float` | Linear interpolation `a + (b-a)*t` |
+| `f.Clamp` | `func(c *Ctx, lo, hi float32) Float` | Clamps channel value to `[lo, hi]` |
+| `f.Smoothstep` | `func(c *Ctx, edge0, edge1 float32) Float` | Hermite smoothstep in `[0..1]` |
+| `f.Mul` / `ui.Mul` | `Mul(c, k)` / `Mul(c, a, b)` | Scalar or channel multiply |
+| `f.Add` / `ui.Add` | `Add(c, d)` / `Add(c, a, b)` | Scalar or channel add |
+| `f.Remap` | `func(c *Ctx, inMin, inMax, outMin, outMax float32) Float` | Affine range remap |
+| `ui.Mix` | `func(c *Ctx, a, b Color, t Float, space ...MixSpace) Color` | Color interpolation (`ui.MixOklab` default, or `ui.MixSRGB`) |
+| `ui.WithAlpha` | `func(c *Ctx, col Color, alpha Float) Color` | Replaces alpha channel with `alpha` |
+| `ui.ScaleAlpha` | `func(c *Ctx, col Color, factor Float) Color` | Multiplies existing alpha by `factor` |
+| `ui.StateColor` | `func(c *Ctx, st *State[Color]) Color` | Leaf color channel update with zero rebuild |
+| `h.BindOpacity` | `func(alpha Float) Handle` | Layer opacity in `[0..1]` |
+| `h.BindTranslate` / `X` / `Y` | `func(x, y Float) Handle` | 2D or single-axis translation in DIPs |
+| `h.BindScale` / `X` / `Y` | `func(s Float) Handle` | Uniform or independent axis scale around `TransformOrigin` |
+| `h.BindRotate` | `func(rad Float) Handle` | 2D rotation in radians around `TransformOrigin` |
+| `h.BindSize` / `Width` / `Height` | `func(w, h Float) Handle` | GPU box/clip size without L2 layout |
 
 ```go [animated_badge.go]
 func AnimatedBadge(c *ui.Ctx, active *ui.State[bool]) ui.Handle {
-    on := active.Get(c)
-    target := float32(0)
-    if on {
-        target = 1
-    }
+	on := active.Get(c)
+	target := float32(0)
+	if on {
+		target = 1
+	}
 
-    // One L1 spring drives scale, Y lift, opacity, and Oklab background color.
-    t := ui.Spring(c, target, ui.SpringSnappy())
-    liftY := ui.Lerp(c, 0, -4, t)
-    scale := ui.Lerp(c, 0.96, 1.0, t)
-    bg := ui.Mix(c, ui.Hex(0x1E293B), ui.Hex(0x2563EB), t)
+	// One L1 spring drives lift, scale, and Oklab background color.
+	t := ui.Spring(c, target, ui.SpringSnappy())
+	liftY := ui.Lerp(c, 0, -4, t)
+	scale := ui.Lerp(c, 0.96, 1.0, t)
+	bg := ui.Mix(c, ui.Hex(0x1E293B), ui.Hex(0x2563EB), t)
 
-    return ui.Row(c).
-        PadXY(14, 8).
-        Radius(8).
-        Bg(bg).
-        TransformOrigin(0.5, 0.5).
-        BindTranslateY(liftY).
-        BindScale(scale).
-        OnClick(func(*ui.InputEvent) {
-            active.Set(!active.Peek())
-        }).
-        Body(func() {
-            ui.Text(c, "Boost", ui.TextStyle{Size: 13}).Fg(ui.Hex(0xF8FAFC))
-        })
+	return ui.Row(c).
+		PadXY(14, 8).
+		Radius(8).
+		Bg(bg).
+		TransformOrigin(0.5, 0.5).
+		BindTranslateY(liftY).
+		BindScale(scale).
+		OnClick(func(*ui.InputEvent) {
+			active.Set(!active.Peek())
+		}).
+		Body(func() {
+			ui.Text(c, "Boost", ui.TextStyle{Size: 13}).Fg(ui.Hex(0xF8FAFC))
+		})
 }
 ```
 
-### Observing Channel Settlement (`ui.OnSettle`)
-
-When you need a one-shot callback after an L1 channel finishes settling (for example, to trigger a follow-up step or clear transient state), attach `ui.OnSettle(c, f, fn)`:
+### Observing Settlement (`ui.OnSettle`)
 
 ```go [on_settle.go]
 progress := ui.Spring(c, target, ui.SpringGentle())
 ui.OnSettle(c, progress, func() {
-    // Fires once when progress reaches its current target and stops animating.
+	// Fires once when progress reaches its current target and stops animating.
 })
 ```
 
-`OnSettle` arms L1's settle notification only while the channel is active and cleans up automatically when the enclosing scope unmounts.
+Arms L1's settle notification only while active and cleans up automatically on scope unmount.
 
-## Interactive Hover and Press States
-
-This is the canonical guide for **`Handle.Interactive`**, **`Handle.InteractiveOpts`**, **`ui.Style`**, and **`ui.Group`** hover animation.
+## Interactive Hover & Press States
 
 ::callout
 +++
 type = "info"
-title = "L1 Transient Hover Leasing (zero idle channel cost)"
+title = "L1 Transient Hover Leasing (0 idle slots)"
 +++
-Allocating persistent animation channels for every hoverable row in a 10,000-row table or button-dense toolbar would waste memory and CPU. With Etch's **L1 Transient Hover Leasing**:
-
-- At rest, an `Interactive` node allocates **zero** `ChannelBank` slots (`ActiveHoverLeases == 0`).
-- When the pointer enters the node's hit chain, L1 dynamically leases a temporary `motion.SpringState` for that node, animates its `Bg`, `Fg`, `Border`, and/or `Opacity` directly in the GPU scene, and **retires and frees the lease** as soon as the pointer leaves and the return spring settles back to `0`.
-- L2 never rebuilds on hover enter or leave.
+At rest, `Handle.Interactive` allocates :hl[zero `ChannelBank` slots]{color="green" variant="soft"} (`ActiveHoverLeases == 0`). Entering the node leases a temporary `motion.SpringState`, animates `Bg`, `Fg`, `Border`, and/or `Opacity` in the GPU scene, and **frees the lease** as soon as the pointer leaves and the return spring settles to `0`.
 ::
 
-### `ui.Style` & `ui.InteractiveOpts`
-
-`ui.Style` is a compact, pointer-free value bundle built fluently from `ui.Style{}`:
-
-| Method | Description |
-| --- | --- |
-| `Style{}.Bg(col)` | Target hovered background color (captures build-time RGBA) |
-| `Style{}.Fg(col)` | Target hovered foreground/text color |
-| `Style{}.Border(b)` | Target hovered border color (gradient `Border.Brush` is not carried in `Style`) |
-| `Style{}.Opacity(a)` | Target hovered layer opacity in `[0..1]` |
-| `Style{}.HoverOut(sp)` | Asymmetric return spring when pointer leaves |
-| `Style{}.SuppressHover(on)` | Suppresses hover application (e.g. while pressed) while preserving the lease |
-| `Style.Merge(over)` | Overlays fields set in `over` onto `s` |
-
-Use `Handle.Interactive(spec, spring...)` for symmetric hover springs (omitting `spring` snaps instantaneously), or `Handle.InteractiveOpts(opts)` for asymmetric enter/exit springs and press suppression:
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `Style{}.Bg` | `func(col Color) Style` | Target hover background color (captures build-time RGBA) |
+| `Style{}.Fg` | `func(col Color) Style` | Target hover foreground/text color |
+| `Style{}.Border` | `func(b Border) Style` | Target hover border color (gradient `Border.Brush` omitted) |
+| `Style{}.Opacity` | `func(a float32) Style` | Target hover layer opacity in `[0..1]` |
+| `Style{}.HoverOut` | `func(sp SpringSpec) Style` | Asymmetric return spring on pointer exit |
+| `Style{}.SuppressHover` | `func(on bool) Style` | Suppresses hover while keeping the lease alive (e.g. pressed) |
+| `Style.Merge` | `func(over Style) Style` | Overlays fields set in `over` onto receiver |
+| `h.Interactive` | `func(spec Style, spring ...SpringSpec) Handle` | Symmetric hover spring (omitting `spring` snaps) |
+| `h.InteractiveOpts` | `func(opts InteractiveOpts) Handle` | Asymmetric `HoverIn` / `HoverOut` springs and `Pressed` suppression |
 
 ```go [interactive_button.go]
 btn := ui.Row(c).
-    PadXY(12, 8).
-    Radius(6).
-    Bg(ui.Hex(0x1E293B)).
-    Border(ui.Stroke(1, ui.Hex(0x334155))).
-    InteractiveOpts(ui.InteractiveOpts{
-        Hover: ui.Style{}.
-            Bg(ui.Hex(0x334155)).
-            Border(ui.Stroke(1, ui.Hex(0x60A5FA))),
-        HoverIn:  ui.SpringSnappy(),
-        HoverOut: ui.SpringGentle(),
-        Pressed:  isPressed,
-    })
+	PadXY(12, 8).
+	Radius(6).
+	Bg(ui.Hex(0x1E293B)).
+	Border(ui.Stroke(1, ui.Hex(0x334155))).
+	InteractiveOpts(ui.InteractiveOpts{
+		Hover: ui.Style{}.
+			Bg(ui.Hex(0x334155)).
+			Border(ui.Stroke(1, ui.Hex(0x60A5FA))),
+		HoverIn:  ui.SpringSnappy(),
+		HoverOut: ui.SpringGentle(),
+		Pressed:  isPressed,
+	})
 ```
 
-### Multi-Node Hover Groups (`ui.Group`, `ui.GroupHover`, `Handle.HoverFloat`)
+### Multi-Node Hover Groups
 
-When hovering a parent card needs to animate a child's transform, opacity, or custom expression (such as revealing an action icon or sliding a chevron) without rebuilding L2:
-
-- **`ui.Group(c, fn, spec...)`**: Wraps `fn` in a container whose pointer-hover chain drives an L1 `Float` in `[0..1]` (`defaultHoverFloatSpring`: stiffness `380`, damping `32`, mass `1`, or custom optional `spec`). Descendants read it with **`ui.GroupHover(c)`**.
-- **`h.HoverFloat(spec...)`**: Attaches an L1 hover-driven `Float` `[0..1]` directly to handle `h`.
+- `ui.Group(c, fn, spec...)`: Drives a shared L1 `Float` `[0..1]` on container hover (default spring: `380 / 32 / 1`). Descendants read it via `ui.GroupHover(c)`.
+- `h.HoverFloat(spec...)`: Attaches a hover-driven L1 `Float` `[0..1]` directly to `h`.
 
 ```go [hover_group.go]
 ui.Group(c, func(c *ui.Ctx) {
-    h := ui.GroupHover(c)
-    ui.Row(c).Gap(8).PadAll(10).Body(func() {
-        ui.Text(c, "Open Settings", ui.TextStyle{Size: 14})
-        // Slides 4 DIPs right and fades in on parent hover with zero L2 rebuilds
-        ui.Text(c, "→", ui.TextStyle{Size: 14}).
-            BindOpacity(ui.Lerp(c, 0.4, 1.0, h)).
-            BindTranslateX(ui.Lerp(c, 0, 4, h))
-    })
+	h := ui.GroupHover(c)
+	ui.Row(c).Gap(8).PadAll(10).Body(func() {
+		ui.Text(c, "Open Settings", ui.TextStyle{Size: 14})
+		ui.Text(c, "→", ui.TextStyle{Size: 14}).
+			BindOpacity(ui.Lerp(c, 0.4, 1.0, h)).
+			BindTranslateX(ui.Lerp(c, 0, 4, h))
+	})
 })
 ```
 
 ## Respecting `ReduceMotion`
 
-Etch integrates the OS "Reduce Motion" accessibility preference end-to-end:
-
-1. **Automatic L1 snapping**: When `ReduceMotion` is active on the surface, `motion.SpringState.Step`, `motion.TransitionState.Step`, `motion.TweenState.Step`, `motion.ScrollState.Step`, hover leases, and FLIP transitions immediately snap to their target values with zero velocity.
-2. **Reading the preference in L2**: Check `c.Env().Preferences.ReduceMotion` when choosing whether to disable decorative motion, cursor blinking, or auto-playing effects:
+1. **L1 auto-snap**: `SpringState`, `TransitionState`, `TweenState`, `ScrollState`, hover leases, and FLIP snap immediately to target with zero velocity.
+2. **L2 check**: Gate decorative loops or cursor blinking on `c.Env().Preferences.ReduceMotion` (automatically subscribes the enclosing scope).
+3. **View override**: Pass `ReducedMotion: &flag` in `ui.ViewOptions` or `uitest.TestViewOptions`.
 
 ```go [reduce_motion.go]
 spec := ui.SpringSnappy()
 if c.Env().Preferences.ReduceMotion {
-    spec.Instant = true
+	spec.Instant = true
 }
 ```
 
-3. **View-level override**: Pass `ReducedMotion: &flag` in `ui.ViewOptions` (or `uitest.TestViewOptions`) to force reduced motion on or off regardless of host OS settings.
-
-## Testing & Controlling Motion Clocks
-
-Etch provides deterministic clock control in both headless unit tests and live [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) sessions.
+## Controlling Motion Clocks
 
 :::tabs{group="motion-clock" label="Motion clock control"}
 ::tab{label="Headless (ui/uitest)" value="uitest" badge="Go"}
-In tests, `uitest.TestView` owns a virtual clock so animations are 100% deterministic with zero `time.Sleep`:
-
 ```go [motion_test.go]
 tv, err := uitest.NewTestView(myRoot, uitest.TestViewOptions{
-    Width:  400,
-    Height: 300,
+	Width:  400,
+	Height: 300,
 })
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 defer tv.Close()
 
 tv.StepFrame(0) // initial commit
 tv.ClickTestID(t, "toggle-btn")
+tv.StepFrame(16 * time.Millisecond) // mid-flight frame
 
-// Step an exact duration to inspect mid-flight state:
-tv.StepFrame(16 * time.Millisecond)
-
-// Or run frames until all active channels, hover leases, and timers settle:
-frames := tv.Settle(120)
-_ = frames
-
+_ = tv.Settle(120)
 status := tv.IdleStatus()
 if !status.Idle || status.ActiveChannels != 0 || status.ActiveHoverLeases != 0 {
-    t.Fatalf("expected settled idle view, got %+v", status)
+	t.Fatalf("expected settled idle view, got %+v", status)
 }
 ```
-
-To test reduced-motion behavior dynamically inside a test:
 
 ```go [reduced_motion_test.go]
 rm := true
@@ -608,56 +596,41 @@ tv.OverrideEnv(uitest.EnvOverride{ReduceMotion: &rm})
 ```
 ::
 ::tab{label="Live CLI (go tool etch ctl)" value="ctl" badge="CLI"}
-While inspecting a running `go tool etch dev` app, you can inspect active tracks, slow down time, pause the motion clock, and single-step frames from the CLI:
-
 ```sh [motion_ctl.sh]
-# Inspect paused state, time scale, reduced motion, active tracks, and hover leases
-go tool etch ctl motion status
-
-# Pause all L1 motion and step forward deterministically by 16ms
+go tool etch ctl motion status        # paused, scale, reduced motion, active tracks/leases
 go tool etch ctl motion pause
 go tool etch ctl motion step 16ms
-
-# Run animations at 25% speed (slow motion)
 go tool etch ctl motion resume
-go tool etch ctl motion scale 0.25
-
-# Toggle reduced motion at runtime
+go tool etch ctl motion scale 0.25    # slow motion
 go tool etch ctl motion reduced true
-
-# Reset clock scale (1.0), unpause, and restore defaults
 go tool etch ctl motion reset
 ```
 ::
 :::
 
-## Common Pitfalls & Production Checklist
+## Pitfalls & Limits
 
-| Pitfall / Limit | What Happens in Etch | Recommended Pattern |
+| Pitfall | Effect | Fix |
 | --- | --- | --- |
-| **Per-scope expression caps (`511` color / `1,023` float)** | Each `ui.Scope` / `ui.Memo` scratch table encodes up to **511** reactive color expressions (`ui.Mix`, `ui.WithAlpha`, `ui.ScaleAlpha`, `ui.StateColor`) and **1,023** reactive float expressions (`ui.Lerp`, `Clamp`, `Smoothstep`, `Mul`, `Add`, `Remap`, `ScrollState.Offset*`). Exceeding a scope's cap silently degrades extra expressions to static build-time values. | Keep per-row animated bindings inside `ui.Key` / `ui.Scope` boundaries (or use `Handle.Interactive`, which allocates zero idle channels) rather than building thousands of expressions in one flat scope. |
-| **Driving 120 Hz animations through `ui.State.Set` or root `ui.AnimateFloat`** | Calling `state.Set(...)` on a timer or reading `ui.AnimateFloat` in a parent scope forces full L2 rebuilds every frame, defeating `ChannelBank`. | Drive transforms, opacity, size, and color through `ui.Float` (`ui.Spring`, `ui.Transition`, `ui.Tween`, `ui.UseSpringState`, `ui.StateFloat`) + `Handle.Bind*` or `Handle.Interactive`. Confine `ui.AnimateFloat` inside a small `ui.Scope` only when text or layout geometry truly depends on the value. |
-| **Forgetting `.ForDIP()` on pixel/DIP springs** | Default `SpringSpec` settle tolerances (`SettleEps: 0.0005`, `VelocityEps: 0.001`) assume normalized `[0..1]` channels. Using them on `0..400` DIP translations burns sub-pixel tail frames before settling. | Always call `spec.ForDIP()` (`SettleEps: 0.25` DIP, `VelocityEps: 1.0` DIP/s) on position and size springs. |
-| **Live frame `dt` clamped to `[1ms, 33ms]`** | On live surfaces, `View` clamps per-frame `dt` to `[1ms, 33ms]` (`ui/view.go`) so window drags, sleep/wake, or GC stalls never explode spring integrators. Do not assume wall-clock elapsed time equals accumulated animation `dt` after a stall. | For real-time clocks or media scrubbers, derive progress from wall time / timestamps rather than counting spring frames; in tests, step explicitly via `tv.StepFrame(dt)`. |
-| **Ignoring `c.Env().Preferences.ReduceMotion` in decorative loops** | L1 springs, transitions, tweens, scroll physics, hover leases, and FLIP snap automatically under OS Reduce Motion, but L2 code that gates decorative pulses or custom canvas loops still runs unless checked. | Check `c.Env().Preferences.ReduceMotion` to disable decorative `ui.Pulse` / ambient loops (`c.Env()` automatically subscribes the enclosing `Scope`/`Memo` to preference updates). |
-| **Unpaced decorative loops pinning 120 Hz** | An infinite `ui.Tween` with `CadenceDefault` wakes the GPU at full ProMotion/120+ Hz even when the user is idle. | Use `ui.Pulse` (defaults to `motion.CadenceAmbient` = 30 Hz) or set `Cadence: motion.CadenceAmbient` / explicit `MaxFPS` on decorative spinners and glows. |
+| **Scope expression caps** (`511` color / `1,023` float) | Extra reactive `ui.Mix`/`ui.Lerp`/etc. inside one flat `Scope`/`Memo` silently degrade to static values (`allocScopedExpr` returns `0`). | Split rows into `ui.Key` / `ui.Scope` boundaries or use `Handle.Interactive`. |
+| **`ui.State.Set` / root `ui.AnimateFloat` at 120 Hz** | Rebuilds L2 every frame, bypassing `ChannelBank`. | Use `ui.Float` + `Bind*`; confine `ui.AnimateFloat` to a tiny `ui.Scope` only when layout/text depends on it. |
+| **Missing `.ForDIP()` on pixel springs** | Unit `[0..1]` tolerances burn tail frames on `0..400` DIP moves. | Call `spec.ForDIP()` (`SettleEps: 0.25`, `VelocityEps: 1.0`). |
+| **Frame `dt` clamp (`[1ms, 33ms]`)** | Live `View` clamps `dt` in `ui/view.go` so stalls never explode integrators. | Base wall clocks/scrubbers on timestamps, not accumulated spring frames. |
+| **Unpaced infinite tweens** | `CadenceDefault` pins the GPU at 120+ Hz when idle. | Use `ui.Pulse` or `Cadence: motion.CadenceAmbient` (30 Hz) / explicit `MaxFPS`. |
 
 ::callout
 +++
 type = "important"
-title = "Production Checklist"
+title = "Idle verification"
 +++
-- **Verify zero idle burn in `uitest`:** After `tv.Settle(120)`, assert `status := tv.IdleStatus()` has `status.Idle == true`, `status.ActiveChannels == 0`, and `status.ActiveHoverLeases == 0`.
-- **Test Reduce Motion:** Run key interactions with `uitest.EnvOverride{ReduceMotion: &on}` and confirm animations settle in 1 frame with zero visual artifacts.
-- **Inspect live tracks:** Run `go tool etch ctl motion status` while the app sits idle to ensure no forgotten infinite tween or unsettled spring is keeping the render loop awake.
+After `tv.Settle(120)` in `uitest`, assert `Idle == true`, `ActiveChannels == 0`, and `ActiveHoverLeases == 0`. In live runs, verify with `go tool etch ctl motion status`.
 ::
 
 ## See Also
 
-- [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Mount/unmount animations and declarative FLIP choreography
+- [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Mount/unmount and 2D FLIP choreography
 - [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Scroll physics and scroll-linked `ui.Float` channels
 - [Architecture](../getting-started/architecture.md) — L1 `Surface` and `ChannelBank` internals
-- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Full `TestView` API and golden-image testing
-- [`ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Complete `go tool etch ctl motion` and diagnostics reference
-- [API Reference: `motion`](../../reference/motion-and-testing-api.md) & [`ui` Motion Bindings](../../reference/etch-and-ui-api.md) — Exact specs, steppers, and `Bind*` signatures
-- [Notes App Tutorial](../getting-started/tutorial-notes-app.md) — Using `ui.Spring`, `ui.Presence`, and `LayoutTransition` together
+- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Virtual clock and golden tests
+- [`ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl motion` reference
+- [Motion & UITest API Reference](../../reference/motion-and-testing-api.md) — Exact specs and steppers

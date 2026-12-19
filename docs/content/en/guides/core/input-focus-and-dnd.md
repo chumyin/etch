@@ -6,18 +6,31 @@ description = "Handle pointer, wheel, and keyboard routing, hit-testing, shortcu
 
 # Input, Focus, IME, Drag & Drop, and Accessibility
 
-Etch unifies pointer routing, keyboard dispatch, focus scopes, IME text composition, internal + native OS drag and drop, and assistive accessibility trees directly inside `ui.View` :badge[L2]{variant="info"} and `rt.Surface` :badge[L1]{variant="tip"}, backed by cross-platform types in [`sys/input`](../platform-and-system/native-platform.md) and [`sys/transfer`](../platform-and-system/menus-dialogs-and-clipboard.md).
+Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.View` :badge[L2]{variant="info"} and `rt.Surface` :badge[L1]{variant="tip"}, over `sys/input` and `sys/transfer`.
 
-```go [imports.go]
-// Imports used on this page
-import (
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/gfx/geom"
-	sysinput "ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/sys/transfer"
-	"ekesti.dev/etch/ui"
-)
-```
+::blueprint
++++
+label = "Input dispatch flow: OS event enters L1 HitIndex (checking ModalScope, Clip, HitSlop, Opaque, PassThrough), runs Capture -> Target -> Bubble in L2 ui.View, or routes directly to the captured node / active FocusTrap."
+grid = [56, 14]
+parts = [
+  { id = "ev", at = [0.5, 4.8], size = [8.5, 4], label = "OS Event", note = "pointer / key / wheel", fill = "solid" },
+  { id = "hit", at = [12, 4.8], size = [10, 4], label = "L1 HitIndex", note = "ModalScope · HitSlop", accent = true },
+  { id = "cap", at = [25, 1.5], size = [8.5, 3.4], label = "PhaseCapture", note = "root → target" },
+  { id = "tgt", at = [35.5, 1.5], size = [8.5, 3.4], label = "PhaseTarget", note = "hit / focused", accent = true },
+  { id = "bub", at = [46, 1.5], size = [9.5, 3.4], label = "PhaseBubble", note = "target → root" },
+  { id = "ptr", at = [25, 8.8], size = [13.5, 3.6], label = "Pointer Capture", note = "e.SetCapture() bypass", fill = "dots" },
+  { id = "trap", at = [41.5, 8.8], size = [14, 3.6], label = "FocusTrap / Restore", note = "Tab wraps in subtree", fill = "hatch" },
+]
+links = [
+  { from = "ev.e", to = "hit.w", style = "signal" },
+  { from = "hit.e:0.25", to = "cap.w", style = "signal" },
+  { from = "cap.e", to = "tgt.w", style = "signal" },
+  { from = "tgt.e", to = "bub.w", style = "signal" },
+  { from = "hit.e:0.75", to = "ptr.w", style = "dashed", label = "dragging" },
+  { from = "tgt.s", to = "trap.n", style = "dashed", label = "Tab" },
+]
++++
+::
 
 ## Pointer, Wheel, and Keyboard Handlers on `ui.Handle`
 
@@ -361,10 +374,6 @@ type AccessFocusedProvider interface {
 
 ## See Also
 
-- [Flyouts and Portals](./flyouts-and-portals.md) — Modal hit-testing, `FocusTrap`, and `DismissOnOutside` / `DismissOnEscape`.
-- [Text and Rich Text](./text-and-rich-text.md) — `Handle.Selectable` (`ui.SelectableOpts`) copy/selection and caret geometry.
-- [Kit Controls and Edit](../motion-and-kit/kit-controls-and-edit.md) — Pre-built accessible `Button`, `Slider`, `TextInput`, and `TextArea`.
-- [Kit Overlays and Focus](../motion-and-kit/kit-overlays-and-focus.md) — Roving focus groups and focus-restoring overlays.
-- [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) — Sharing `sys/transfer.Data` with the system clipboard.
-- [Testing with uitest](../tooling-and-testing/testing-with-uitest.md) — Simulating clicks, keys, focus, drag-and-drop, and inspecting `TestID` / `Access` trees.
-- [API Reference: `ui` Input, Focus, DnD, IME & Accessibility](../../reference/etch-and-ui-api.md) & [`sys/input` / `sys/transfer`](../../reference/gfx-sys-native-api.md) — Full event, focus, and accessibility signatures.
+- [Flyouts & Portals](./flyouts-and-portals.md) · [Text & Rich Text](./text-and-rich-text.md) · [Kit Controls & Edit](../motion-and-kit/kit-controls-and-edit.md)
+- [Kit Overlays & Focus](../motion-and-kit/kit-overlays-and-focus.md) · [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md)
+- [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`sys/input` / `sys/transfer`](../../reference/gfx-sys-native-api.md)

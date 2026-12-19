@@ -7,10 +7,9 @@ badge = "L1 + L3"
 
 # Scroll, Pan, Sticky & Panes
 
-Etch executes scrolling, overscroll rubber-banding, momentum edge capture, discrete wheel smoothing, and sticky clamping directly inside L1 [`ChannelBank`](./motion.md) — delivering 120 Hz scroll smoothness with **zero L2 rebuilds**. On top of those L1 primitives, `ui` provides pointer pan gestures (`Handle.OnPan`) and `kit/pane` provides headless `ScrollArea` (scrollbars) and `SplitPane` (resizable splitters).
+Scrolling, rubber-band overscroll, momentum edge capture, discrete wheel smoothing, and sticky clamping run directly inside L1 [`ChannelBank`](./motion.md) with :hl[zero L2 rebuilds]{color="green" variant="soft"}. Package `ui` adds `Handle.OnPan` drag gestures, and `kit/pane` supplies headless `ScrollArea` and `SplitPane` (see [L3 Kit Overview](./kit-overview.md)).
 
 ```go [imports.go]
-// Imports used on this page
 import (
 	"fmt"
 
@@ -21,17 +20,48 @@ import (
 )
 ```
 
+## Scroll Geometry, Sticky Clamping & Rubber-Band Physics
+
+::blueprint
++++
+label = "Scroll container geometry showing bounded ViewportSize, ContentSize, rubber-band OverscrollLimit clamped to 32..180 DIPs, a StickyTop header clamped inside its section parent, and the 1e6 DIP unbounded scroll axis."
+grid = [56, 18.2]
+parts = [
+  { id = "over_top", kind = "region", at = [6, 1.4], size = [22, 2.2], label = "overscroll (rubber-band)", accent = true },
+  { id = "vp", kind = "region", at = [6, 3.8], size = [22, 9.6], label = "viewport (ClipRect / ClipRounded)" },
+  { id = "sticky", at = [7.2, 4.7], size = [19.6, 2.1], label = "StickyTop(0) · ZOrder(10)", accent = true },
+  { id = "sec", kind = "region", at = [7.2, 7.1], size = [19.6, 5.6], label = "section bounds" },
+  { id = "row1", at = [8.2, 8.2], size = [17.6, 1.7], label = "Row (Hug / Px)", fill = "dots" },
+  { id = "row2", at = [8.2, 10.3], size = [17.6, 1.7], label = "Row (Hug / Px)", fill = "dots" },
+  { id = "over_bot", kind = "region", at = [6, 13.7], size = [22, 2.5], label = "ContentSize below fold", fill = "hatch" },
+  { id = "phys", at = [33, 2], size = [22, 4.2], label = "motion.ScrollState", note = "wheel decay 10.0/s · spring 280/34", accent = true },
+  { id = "chan", at = [33, 7.5], size = [22, 3.6], label = "OffsetY / ProgressY", note = "live ui.Float (zero L2 rebuild)" },
+  { id = "trap", at = [33, 12.6], size = [22, 3.6], label = "scrollUnbounded = 1e6", note = "never put Fill / Pct / Spacer here", fill = "hatch" },
+]
+links = [
+  { from = "phys.w", to = "vp.e:0.2", label = "1:1 + bounce", style = "signal" },
+  { from = "vp.e:0.55", to = "chan.w", style = "signal" },
+  { from = "trap.w", to = "over_bot.e", style = "dashed" },
+]
+dims = [
+  { from = [6, 1.4], to = [6, 3.6], label = "limit", offset = -1.2, accent = true },
+  { from = [6, 3.8], to = [6, 13.4], label = "ViewportSize", offset = -1.2 },
+  { from = [6, 16.2], to = [28, 16.2], label = "clamped [MinOffset, MaxOffset]", offset = 0.8 },
+]
++++
+::
+
 ## GPU-Bound Scrolling (`Handle.Scroll` & `ui.ScrollState`)
 
-Attach `.Scroll(opts...)` to any container handle with a **bounded viewport size** to make it scrollable. `.Scroll()` **automatically clips** its children to the container's rect (`ui.ClipRect`) when no explicit clip mode is set — you only need `.Clip(ui.ClipRounded)` when pairing scrolling with `.Radius(...)` for rounded corners:
+`.Scroll()` automatically clips children with `ui.ClipRect` unless an explicit clip mode is set (add `.Clip(ui.ClipRounded)` only when pairing with `.Radius(...)`).
 
 ```go [scroll_list.go]
 scroll := ui.UseScrollState(c)
 
 ui.Col(c).
-	Size(ui.Fill, ui.Px(320)). // Bounded height is required for vertical scrolling
+	Size(ui.Fill, ui.Px(320)). // Bounded height required for vertical scrolling
 	Radius(8).
-	Clip(ui.ClipRounded). // Only needed for rounded corners; rectangular clip is automatic
+	Clip(ui.ClipRounded).
 	Scroll(ui.ScrollOpts{
 		State: scroll,
 		Axes:  ui.ScrollVertical,
@@ -46,29 +76,24 @@ ui.Col(c).
 ::callout
 +++
 type = "warning"
-title = "Two critical scrollport layout rules (ui/layout.go)"
+title = "Two scrollport layout rules (ui/layout.go)"
 +++
-1. **Always bound the scroll container's size on its scroll axis.** A vertical `.Scroll()` with `H(ui.Auto)` or `H(ui.Hug)` (or inside an unbounded `Auto`/`Hug` parent) expands to hug all of its children (`h = contentH`), so `maxScroll == 0`, it **never scrolls**, and `ui.For` deferred virtualization is disabled. Give the scroll container a concrete height (`H(ui.Px(...))`, `H(ui.Flex(1))` / `H(ui.Fill)` inside a bounded parent, or `.MaxH(...)`).
-2. **Never put `Fill`, `Pct`, or `ui.Spacer` on the scroll axis inside `.Scroll()` (the `1e6` DIP trap).** During layout, `.Scroll()` passes `scrollUnbounded = 1e6` DIPs as the available extent along its scroll axis. Placing `H(ui.Fill)`, `H(ui.Pct(...))`, or `ui.Spacer` inside a vertical `.Scroll()` (or `W(ui.Fill)` / `W(ui.Pct(...))` inside a horizontal `.Scroll()`) inflates the child — and the scrollable content extent — to **1,000,000 DIPs**. Size children along the scroll axis with `ui.Hug`, `ui.Auto`, or `ui.Px(...)`.
+1. **Bound the scroll axis.** A vertical `.Scroll()` with `H(ui.Auto)` / `H(ui.Hug)` expands to hug all children (`maxScroll == 0`), never scrolls, and disables `ui.For` virtualization. Use `Px`, `Flex(1)`/`Fill` inside a bounded parent, or `MaxH`.
+2. **Never place `Fill`, `Pct`, or `ui.Spacer` along the scroll axis (:hl[`1e6` DIP trap]{color="red" variant="soft"}).** `.Scroll()` passes `scrollUnbounded = 1e6` DIPs on its scroll axis, inflating those children to 1,000,000 DIPs. Size scroll-axis children with `Hug`, `Auto`, or `Px`.
 ::
 
-### Scroll Physics (`motion.ScrollSpec`)
+- **Trackpad / touch**: 1:1 tracking inside `[MinOffset, MaxOffset]`, hyperbolic rubber-band resistance (`OverscrollResist: 0.55`, auto `OverscrollLimit = clamp(viewport * 0.30, 32, 180)` DIPs), and momentum edge capture into the bounce spring.
+- **Discrete wheel**: Exponential smoothing (`defaultWheelFriction = 10.0` `1/s`, i.e. `1/100ms`), accumulating same-direction clicks and resetting on reversal.
+- **Reduce motion**: Wheel smoothing, bounce, and programmatic springs snap straight to the clamped target.
 
-Under the hood, each scroll axis is backed by a `motion.ScrollState` inside L1 `ChannelBank`:
-
-- **Precise trackpad / touch gestures**: 1:1 direct tracking inside `[MinOffset, MaxOffset]`, hyperbolic rubber-band resistance beyond bounds (`OverscrollResist`, default `0.55`; automatic `OverscrollLimit` of `clamp(viewport * 0.30, 32, 180)` DIPs), and momentum edge capture that smoothly hands off velocity into the bounce-back spring.
-- **Discrete mouse wheels**: Exponential approach smoothing (`1 - exp(-Friction * dt)`, default `Friction: 18.0`) that accumulates same-direction clicks and resets velocity on direction reversal.
-- **Snap points**: Supports uniform intervals (`SnapIntervalX`/`SnapIntervalY`) or arbitrary sorted offsets (`SnapPointsX`/`SnapPointsY`) that engage automatically at gesture end, momentum end, or discrete wheel steps.
-- **Reduced motion**: When `ReduceMotion` is active, discrete wheel smoothing and bounce/programmatic springs snap immediately to the clamped target.
-
-### `ui.ScrollOpts` Fields
+### `ui.ScrollOpts`
 
 ::param-field
 +++
 name = "State"
 type = '*ui.ScrollState'
 +++
-External scroll controller (from `ui.UseScrollState(c)` or `ui.NewScrollState()`). Optional; omit for uncontrolled scrolling.
+External controller from `ui.UseScrollState(c)` or `ui.NewScrollState()`. Omit for uncontrolled scrolling.
 ::
 
 ::param-field
@@ -77,16 +102,16 @@ name = "Axes"
 type = 'ui.ScrollAxes'
 default = "ScrollVertical"
 +++
-`ScrollVertical` (default when `0`), `ScrollHorizontal`, `ScrollBoth`, or `ScrollNone`.
+`ScrollVertical`, `ScrollHorizontal`, `ScrollBoth`, or `ScrollNone`.
 ::
 
 ::param-field
 +++
 name = "Friction"
 type = 'float64'
-default = "18.0"
+default = "10.0"
 +++
-Discrete wheel exponential approach rate in `1/s`.
+Discrete wheel decay rate in `1/s` (`1 / 100ms`, `motion/scroll.go`).
 ::
 
 ::param-field
@@ -95,7 +120,7 @@ name = "BounceStiffness / BounceDamping"
 type = 'float64'
 default = "280 / 34"
 +++
-Overscroll/snap return spring parameters.
+Overscroll and snap return spring parameters.
 ::
 
 ::param-field
@@ -103,7 +128,7 @@ Overscroll/snap return spring parameters.
 name = "Spring"
 type = 'ui.SpringSpec'
 +++
-Full spring override (when `Stiffness > 0`, overrides `BounceStiffness`/`BounceDamping` and also sets default spring for animated `ScrollIntoView`).
+Overrides `BounceStiffness`/`BounceDamping` when `Stiffness > 0` and sets default spring for animated `ScrollIntoView`.
 ::
 
 ::param-field
@@ -112,7 +137,7 @@ name = "OverscrollResist"
 type = 'float64'
 default = "0.55"
 +++
-Rubber-band compression factor.
+Rubber-band compression coefficient.
 ::
 
 ::param-field
@@ -121,7 +146,7 @@ name = "OverscrollLimit"
 type = 'float64'
 default = "0 (auto)"
 +++
-Maximum overscroll excursion in DIPs (`0` = automatic `clamp(viewport*0.30, 32, 180)`).
+Max overscroll DIPs (`0` = `clamp(viewport * 0.30, 32, 180)`).
 ::
 
 ::param-field
@@ -137,7 +162,7 @@ Uniform snap grid interval in DIPs per axis.
 name = "SnapPointsX / SnapPointsY"
 type = '[]float32'
 +++
-Explicit snap target offsets in DIPs per axis (takes precedence over interval when non-empty).
+Explicit sorted snap target offsets (takes precedence over interval).
 ::
 
 ::param-field
@@ -145,76 +170,63 @@ Explicit snap target offsets in DIPs per axis (takes precedence over interval wh
 name = "OnOffset"
 type = 'func(x, y float32)'
 +++
-Callback invoked when scroll offset changes.
+Invoked when scroll offset changes. Avoid mutating root `ui.State` inside; prefer L1 `OffsetY(c)` / `ProgressY(c)`.
 ::
 
-### Controlling Scroll Programmatically (`*ui.ScrollState`)
+### `*ui.ScrollState` & Scroll-Linked Channels
 
-`ui.ScrollState` is safe to call from event handlers or background goroutines; commands issued before the container's first layout pass are queued and applied automatically once bounds are measured.
+`*ui.ScrollState` mutation and query methods are mutex-protected and **goroutine-safe** (commands before first layout are queued). `OffsetX/Y(c)` and `ProgressX/Y(c)` require an active UI-thread `*ui.Ctx`.
 
-| Method | Description |
-| --- | --- |
-| `ui.NewScrollState()` / `ui.UseScrollState(c)` | Allocates or retains a scroll controller (automatically releases its L1 channels on unmount). |
-| `s.ScrollTo(x, y float32)` | Immediately jumps to clamped `(x, y)` in DIPs. |
-| `s.AnimateTo(x, y float32, opts ...SpringSpec)` | Smoothly springs to clamped `(x, y)` using `opts[0]` or the container's default spring. |
-| `s.ScrollBy(dx, dy float32)` | Relative jump by `(dx, dy)` DIPs. |
-| `s.ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool)` | Feeds a synthetic scroll delta through the container's physics pipeline. |
-| `s.Offset() (x, y float32)` | Reads the latest live L1 scroll offset in DIPs. |
-| `s.ContentSize() (w, h float32)` | Last measured scrollable content extent in DIPs. |
-| `s.ViewportSize() (w, h float32)` | Last measured visible viewport extent in DIPs. |
-| `s.OffsetX(c)` / `s.OffsetY(c)` | Returns a live L1 `ui.Float` of the scroll offset (drives parallax/headers with **zero L2 rebuilds**). |
-| `s.ProgressX(c)` / `s.ProgressY(c)` | Returns a live L1 `ui.Float` clamped to `[0..1]` (`offset / maxOffset`, zero L2 rebuilds). |
-
-### Scroll-Linked Animations (Zero L2 Rebuilds)
-
-Because `OffsetY(c)` and `ProgressY(c)` return L1 `ui.Float` channels, you can drive progress bars, collapsing headers, or parallax banners directly in L1:
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `ui.NewScrollState` / `ui.UseScrollState` | `UseScrollState(c *Ctx) *ScrollState` | Allocates or retains controller (auto-releases L1 channels on unmount) |
+| `s.ScrollTo` | `func(x, y float32)` | Jumps to clamped `(x, y)` DIPs |
+| `s.AnimateTo` | `func(x, y float32, opts ...SpringSpec)` | Springs to clamped `(x, y)` DIPs |
+| `s.ScrollBy` | `func(dx, dy float32)` | Relative jump by `(dx, dy)` DIPs |
+| `s.ApplyScroll` | `func(dx, dy float32, phase input.ScrollPhase, precise bool)` | Feeds synthetic delta into physics pipeline |
+| `s.Offset` | `func() (x, y float32)` | Latest live L1 offset in DIPs |
+| `s.ContentSize` / `s.ViewportSize` | `func() (w, h float32)` | Last measured extent in DIPs |
+| `s.OffsetX` / `s.OffsetY` | `func(c *Ctx) Float` | Live L1 scroll offset channel (zero L2 rebuilds) |
+| `s.ProgressX` / `s.ProgressY` | `func(c *Ctx) Float` | Live L1 `[0..1]` progress channel (`offset / maxOffset`) |
 
 ```go [scroll_progress.go]
 scroll := ui.UseScrollState(c)
 prog := scroll.ProgressY(c)
-headerShadowOpacity := scroll.OffsetY(c).Smoothstep(c, 0, 24)
+_ = scroll.OffsetY(c).Smoothstep(c, 0, 24) // e.g. header shadow opacity
 
-// Reading progress bar pinned at top:
 ui.Box(c).H(ui.Px(3)).W(ui.Fill).Bg(ui.Hex(0x3B82F6)).
-    TransformOrigin(0, 0.5).
-    BindScaleX(prog)
+	TransformOrigin(0, 0.5).
+	BindScaleX(prog)
 ```
 
-### Programmatic `ScrollIntoView`
+### `ScrollIntoView`
 
-Both `*ui.Ref` and `*ui.View` support scrolling any descendant into view across nested scroll containers (stopping at portal boundaries):
+UI-thread-only on `*ui.Ref` (and supported on `*ui.View`); walks nested scroll containers up to any portal boundary:
 
 ```go [scroll_into_view.go]
 targetRef.ScrollIntoView(ui.ScrollIntoOpts{
-    Margin:  ui.PadAll(12),
-    Animate: true,
-    Spring:  ui.SpringSnappy().ForDIP(),
+	Margin:  ui.PadAll(12),
+	Animate: true,
+	Spring:  ui.SpringSnappy().ForDIP(),
 })
 ```
 
-Calling `targetRef.ScrollIntoView()` with no arguments scrolls immediately with zero margin.
+## Sticky Headers (`Handle.Sticky`)
 
-## Sticky Headers
+Pins a descendant inside `.Scroll(...)` purely in L1, clamped within its direct parent section bounds (just like CSS `position: sticky`). Direct children of the scroll container stay pinned across the entire scroll range.
 
-This is the canonical guide for **`Handle.Sticky`** and **`ui.StickyOpts`**. Attach `.Sticky(opts)` to any descendant inside a `.Scroll(...)` container to pin it to one or more viewport edges purely in L1 (with **zero L2 rebuilds** while scrolling).
-
-### Convenience Constructors & `ui.StickyOpts`
-
-| Constructor / Field | Description |
-| --- | --- |
-| `ui.StickyTop(dp)` | Pins to top edge of enclosing scroll viewport with `dp` inset (`PinTop: true, Top: dp`). |
-| `ui.StickyBottom(dp)` | Pins to bottom edge (`PinBottom: true, Bottom: dp`). |
-| `ui.StickyLeft(dp)` | Pins to left edge (`PinLeft: true, Left: dp`). |
-| `ui.StickyRight(dp)` | Pins to right edge (`PinRight: true, Right: dp`). |
-| `ui.StickyOpts` | Combine fields (`PinTop`, `Top`, `PinBottom`, `Bottom`, `PinLeft`, `Left`, `PinRight`, `Right`) to pin on both axes (e.g. a frozen top-left table corner cell). If opposing pins are both set on one axis, `PinTop` takes precedence over `PinBottom` and `PinLeft` takes precedence over `PinRight`. |
-
-**Section clamping**: Just like CSS `position: sticky`, a sticky node is automatically clamped within its direct parent container's bounds! When the parent section scrolls off screen, the sticky header pushes cleanly out of view with its section. If the sticky node is a direct child of the scroll container itself, it stays pinned across the entire scrollable extent.
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `ui.StickyTop` | `func(dp float32) StickyOpts` | Pins top edge with `dp` inset |
+| `ui.StickyBottom` | `func(dp float32) StickyOpts` | Pins bottom edge with `dp` inset |
+| `ui.StickyLeft` | `func(dp float32) StickyOpts` | Pins left edge with `dp` inset |
+| `ui.StickyRight` | `func(dp float32) StickyOpts` | Pins right edge with `dp` inset |
+| `ui.StickyOpts` | `{Top, Bottom, Left, Right float32; PinTop, PinBottom, PinLeft, PinRight bool}` | Combine axes (e.g. frozen table corner). `PinTop` beats `PinBottom`; `PinLeft` beats `PinRight`. |
 
 ```go [sticky_sections.go]
 ui.Col(c).Size(ui.Fill, ui.Px(400)).Scroll().Body(func() {
 	for _, section := range sections {
 		ui.Col(c).W(ui.Fill).Body(func() {
-			// Stays pinned at top while this section is in view, then scrolls away with it
 			ui.Row(c).W(ui.Fill).PadXY(12, 6).
 				Bg(ui.Hex(0x0F172A)).
 				Sticky(ui.StickyTop(0)).
@@ -230,11 +242,11 @@ ui.Col(c).Size(ui.Fill, ui.Px(400)).Scroll().Body(func() {
 })
 ```
 
-## Drag-to-Pan Gestures (`Handle.OnPan`)
+## Drag-to-Pan (`Handle.OnPan`)
 
-`Handle.OnPan(opts ui.PanOpts)` provides pointer-captured drag gestures with configurable slop threshold, EMA-smoothed release velocity, automatic cursor switching (`CursorGrab` -> `CursorGrabbing`), and click fallback when the pointer releases before crossing the slop threshold.
+Pointer-captured drag gestures with slop disambiguation, EMA-smoothed velocity (`0.55*prev + 0.45*inst`), automatic cursor switching, and click fallback when release happens before `Slop`.
 
-### `ui.PanOpts` Fields
+### `ui.PanOpts`
 
 ::param-field
 +++
@@ -242,7 +254,7 @@ name = "Button"
 type = 'int'
 default = "0"
 +++
-Mouse button index (`0` = primary left button).
+Mouse button index (`0` = primary).
 ::
 
 ::param-field
@@ -251,7 +263,7 @@ name = "Slop"
 type = 'float32'
 default = "4"
 +++
-Movement threshold in DIPs before `PanStart` fires. `0` defaults to `4` DIPs; set `< 0` (e.g. `-1`) for immediate drag start on first move (used by `kit/control.ColorPicker`).
+DIP threshold before `PanStart`. Set `< 0` (e.g. `-1`) for immediate drag start.
 ::
 
 ::param-field
@@ -260,25 +272,16 @@ name = "Disabled"
 type = 'bool'
 default = "false"
 +++
-Disables panning (also inherits `ui.EnvDisabled` automatically).
+Disables panning (inherits `ui.EnvDisabled`).
 ::
 
 ::param-field
 +++
-name = "Cursor"
+name = "Cursor / DragCursor"
 type = 'input.Cursor'
-default = "input.CursorGrab"
+default = "CursorGrab / CursorGrabbing"
 +++
-Idle cursor shown when hovering the pannable region.
-::
-
-::param-field
-+++
-name = "DragCursor"
-type = 'input.Cursor'
-default = "input.CursorGrabbing"
-+++
-Active drag cursor shown while panning.
+Idle and active drag cursors.
 ::
 
 ::param-field
@@ -286,7 +289,7 @@ Active drag cursor shown while panning.
 name = "OnPan"
 type = 'func(*ui.PanEvent)'
 +++
-Fires for `PanStart`, `PanMove`, `PanEnd`, and `PanCancel`.
+Fires for `PanStart`, `PanMove`, `PanEnd`, `PanCancel`.
 ::
 
 ::param-field
@@ -294,7 +297,7 @@ Fires for `PanStart`, `PanMove`, `PanEnd`, and `PanCancel`.
 name = "OnClick"
 type = 'func(*ui.InputEvent)'
 +++
-Fires on release if pointer never crossed `Slop` (clean click-vs-drag disambiguation).
+Fires on release if pointer never crossed `Slop`.
 ::
 
 ::param-field
@@ -305,136 +308,168 @@ type = 'func(bool)'
 Optional hover callback.
 ::
 
-### `ui.PanEvent` Fields
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `Phase` | `ui.PanPhase` | `PanStart`, `PanMove`, `PanEnd`, or `PanCancel`. |
-| `WindowX`, `WindowY` | `float32` | Current pointer position in window DIPs. |
-| `StartX`, `StartY` | `float32` | Pointer-down origin in window DIPs. |
-| `DX`, `DY` | `float32` | Cumulative displacement (`Window - Start`) in DIPs. |
-| `StepX`, `StepY` | `float32` | Incremental delta since previous event (on `PanStart`, equals `(DX, DY)`). |
-| `VelX`, `VelY` | `float32` | Exponentially smoothed velocity (`0.55*prev + 0.45*inst`) in DIPs/second. |
-| `Button` | `int` | Pointer button index. |
-| `Mods` | `input.Modifiers` | Active keyboard modifiers (e.g. `ModShift`, `ModCtrl`, `ModSuper`). |
-| `Timestamp` | `time.Duration` | Monotonic event timestamp. |
-
-### Example: Zero-Rebuild Pan & Zoom Canvas
-
-Combine `Handle.OnPan` with `ui.UseSpringState` (or `ui.StateFloat`) to pan and zoom a canvas at 120 Hz without L2 rebuilds during drags:
+`ui.PanEvent` fields: `Phase` (`PanPhase`), `WindowX`/`WindowY`, `StartX`/`StartY`, `DX`/`DY` (cumulative), `StepX`/`StepY` (incremental), `VelX`/`VelY` (DIPs/s), `Button`, `Mods`, `Timestamp`.
 
 ```go [pan_zoom_canvas.go]
 func PanZoomCanvas(c *ui.Ctx, content func()) ui.Handle {
-    panX := ui.UseSpringState(c, 0, ui.SpringSnappy().ForDIP())
-    panY := ui.UseSpringState(c, 0, ui.SpringSnappy().ForDIP())
-    zoom := ui.UseSpringState(c, 1, ui.SpringSnappy())
+	panX := ui.UseSpringState(c, 0, ui.SpringSnappy().ForDIP())
+	panY := ui.UseSpringState(c, 0, ui.SpringSnappy().ForDIP())
+	zoom := ui.UseSpringState(c, 1, ui.SpringSnappy())
 
-    return ui.Box(c).
-        Fill().
-        Clip(ui.ClipRect).
-        OnPan(ui.PanOpts{
-            Slop: 3,
-            OnPan: func(ev *ui.PanEvent) {
-                switch ev.Phase {
-                case ui.PanMove:
-                    panX.Set(panX.Value() + ev.StepX)
-                    panY.Set(panY.Value() + ev.StepY)
-                case ui.PanEnd:
-                    // Optional inertial coast using release velocity:
-                    panX.AnimateTo(panX.Value() + ev.VelX*0.12)
-                    panY.AnimateTo(panY.Value() + ev.VelY*0.12)
-                }
-            },
-        }).
-        Input(ui.Input{
-            OnScroll: func(ev *ui.InputEvent) {
-                if ev.Mods&(input.ModCtrl|input.ModSuper) != 0 {
-                    next := min(max(zoom.Target()*(1-ev.DY*0.002), 0.25), 4.0)
-                    zoom.AnimateTo(next)
-                    ev.StopPropagation()
-                }
-            },
-        }).
-        Body(func() {
-            ui.Box(c).
-                TransformOrigin(0, 0).
-                BindTranslate(panX.Float(c), panY.Float(c)).
-                BindScale(zoom.Float(c)).
-                Body(content)
-        })
+	return ui.Box(c).
+		Fill().
+		Clip(ui.ClipRect).
+		OnPan(ui.PanOpts{
+			Slop: 3,
+			OnPan: func(ev *ui.PanEvent) {
+				switch ev.Phase {
+				case ui.PanMove:
+					panX.Set(panX.Value() + ev.StepX)
+					panY.Set(panY.Value() + ev.StepY)
+				case ui.PanEnd:
+					panX.AnimateTo(panX.Value() + ev.VelX*0.12)
+					panY.AnimateTo(panY.Value() + ev.VelY*0.12)
+				}
+			},
+		}).
+		Input(ui.Input{
+			OnScroll: func(ev *ui.InputEvent) {
+				if ev.Mods&(input.ModCtrl|input.ModSuper) != 0 {
+					next := min(max(zoom.Target()*(1-ev.DY*0.002), 0.25), 4.0)
+					zoom.AnimateTo(next)
+					ev.StopPropagation()
+				}
+			},
+		}).
+		Body(func() {
+			ui.Box(c).
+				TransformOrigin(0, 0).
+				BindTranslate(panX.Float(c), panY.Float(c)).
+				BindScale(zoom.Float(c)).
+				Body(content)
+		})
 }
 ```
 
-## `kit/pane`: Headless `ScrollArea` & `SplitPane`
-
-Package `ekesti.dev/etch/kit/pane` builds two essential desktop layout primitives on top of `ui.ScrollState`, `ui.Float`, and [`kit/focus`](./kit-overlays-and-focus.md).
+## `kit/pane`: `ScrollArea` & `SplitPane`
 
 ### `pane.ScrollArea`
 
 ```go
 func ScrollArea(
-    c *ui.Ctx,
-    scroll *ui.ScrollState,
-    renderContent func(c *ui.Ctx),
-    opts ...ScrollAreaOpts,
+	c *ui.Ctx,
+	scroll *ui.ScrollState,
+	renderContent func(c *ui.Ctx),
+	opts ...ScrollAreaOpts,
 ) ui.Handle
 ```
 
-`ScrollArea` wraps `renderContent` in a clipped, GPU-scrollable viewport (`RoleScroll`) overlaid with vertical and/or horizontal scrollbar tracks and draggable thumbs whose positions bind directly to `scroll.ProgressY(c)` / `scroll.ProgressX(c)` via `BindTranslateY` / `BindTranslateX` — so wheel scrolling moves the thumb smoothly in L1 with **zero L2 rebuilds**. Clicking the track jumps directly to that offset, dragging the thumb captures pointer input, and RTL layouts automatically move the vertical scrollbar to the left edge.
+`RoleScroll` viewport with overlaid scrollbars bound directly to `scroll.ProgressY(c)` / `ProgressX(c)` (zero L2 rebuilds during wheel/trackpad scrolling). Track click jumps, thumb drag captures pointer, and RTL flips vertical bars to the left edge.
 
-#### `pane.ScrollAreaOpts` & `pane.ScrollbarStyle`
+::param-field
++++
+name = "Axes"
+type = 'ui.ScrollAxes'
+default = "ScrollVertical"
++++
+Scrollable axes.
+::
 
-| Option | Type | Default / Behavior |
-| --- | --- | --- |
-| `Axes` | `ui.ScrollAxes` | Scroll axes (`ScrollVertical` default). |
-| `Dir` | `ui.Dir` | Explicit LTR/RTL override (`DirAuto` follows `c.Env().RightToLeft`). |
-| `MinThumbSize` | `float32` | Minimum thumb length in DIPs (default `24`). |
-| `ScrollbarSize` | `float32` | Track thickness in DIPs (default `8`, or derived from `Scrollbar.Thickness`/`HoverThickness`). |
-| `ScrollOpts` | `ui.ScrollOpts` | Physics, snap points, and `OnOffset` forwarded to `Handle.Scroll`. |
-| `Scrollbar` | `pane.ScrollbarStyle` | Built-in styled scrollbar config: set `Enabled: true` to use the built-in overlay renderer when `RenderVBar`/`RenderHBar` are nil. Supports `ThumbColor`, `HoverColor`, `TrackColor`, `Thickness` (`6`), `HoverThickness`, `Inset` (`2`), `EndInset`, `Radius`, `AutoHide`, `IdleDelay` (`800ms`), `FadeDuration` (`200ms`), and `ReserveGutter` (adds content padding so bars never overlap text). |
-| `Label`, `Description`, `TestID` | `string` | Accessibility metadata on the `RoleScroll` viewport. |
-| `RenderVBar`, `RenderHBar` | `func(*ui.Ctx, ScrollbarParts)` | Custom headless scrollbar renderers receiving `ScrollbarParts` (`Orientation`, `Track`, `Thumb`, `Progress`, `Opacity`, `ThumbSize`, `ThumbOffset`, `MaxOffset`, `Visible`, `Dragging`, `Hovered`, `Active`). |
+::param-field
++++
+name = "Dir"
+type = 'ui.Dir'
+default = "DirAuto"
++++
+Explicit LTR/RTL override (`DirAuto` reads `c.Env().RightToLeft`).
+::
 
-#### Example: Auto-Hiding Built-In Scrollbar & Custom Scrollbar
+::param-field
++++
+name = "MinThumbSize"
+type = 'float32'
+default = "24"
++++
+Minimum thumb length in DIPs.
+::
+
+::param-field
++++
+name = "ScrollbarSize"
+type = 'float32'
+default = "8"
++++
+Track thickness in DIPs (or derived from `Scrollbar.Thickness`/`HoverThickness`).
+::
+
+::param-field
++++
+name = "ScrollOpts"
+type = 'ui.ScrollOpts'
++++
+Physics, snap points, and `OnOffset` forwarded to `Handle.Scroll`.
+::
+
+::param-field
++++
+name = "Scrollbar"
+type = 'pane.ScrollbarStyle'
++++
+Built-in overlay config (`Enabled`, `ThumbColor`, `HoverColor`, `TrackColor`, `Thickness: 6`, `HoverThickness`, `Inset: 2`, `EndInset`, `Radius`, `AutoHide`, `IdleDelay: 800ms`, `FadeDuration: 200ms`, `ReserveGutter`).
+::
+
+::param-field
++++
+name = "Label / Description / TestID"
+type = 'string'
++++
+Accessibility metadata on `RoleScroll`.
+::
+
+::param-field
++++
+name = "RenderVBar / RenderHBar"
+type = 'func(*ui.Ctx, ScrollbarParts)'
++++
+Custom renderers receiving `ScrollbarParts{Orientation, Track, Thumb, Progress, Opacity, ThumbSize, ThumbOffset, MaxOffset, Visible, Dragging, Hovered, Active}`.
+::
 
 ::code-group
 
 ```go [builtin_overlay.go]
-// 1. Built-in auto-hiding macOS-style overlay scrollbar:
 scroll := ui.UseScrollState(c)
 pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
-    renderDocument(c)
+	renderDocument(c)
 }, pane.ScrollAreaOpts{
-    Axes:  ui.ScrollVertical,
-    Label: "Document",
-    Scrollbar: pane.ScrollbarStyle{
-        Enabled:        true,
-        AutoHide:       true,
-        Thickness:      6,
-        HoverThickness: 8,
-        ReserveGutter:  false,
-    },
+	Axes:  ui.ScrollVertical,
+	Label: "Document",
+	Scrollbar: pane.ScrollbarStyle{
+		Enabled:        true,
+		AutoHide:       true,
+		Thickness:      6,
+		HoverThickness: 8,
+		ReserveGutter:  false,
+	},
 }).Fill()
 ```
 
 ```go [custom_headless.go]
-// 2. Custom headless scrollbar using ScrollbarParts:
 scroll := ui.UseScrollState(c)
 pane.ScrollArea(c, scroll, renderDocument, pane.ScrollAreaOpts{
-    Scrollbar: pane.ScrollbarStyle{AutoHide: true, ReserveGutter: true},
-    RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
-        if !bar.Visible {
-            return
-        }
-        bar.Track.Bg(ui.RGBA(1, 1, 1, 0.04))
-        col := ui.RGBA(1, 1, 1, 0.25)
-        if bar.Hovered || bar.Dragging {
-            col = ui.RGBA(1, 1, 1, 0.55)
-        }
-        bar.Thumb.PadXY(2, 0).Body(func() {
-            ui.Box(c).Fill().Radius(3).Bg(col)
-        })
-    },
+	Scrollbar: pane.ScrollbarStyle{AutoHide: true, ReserveGutter: true},
+	RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+		if !bar.Visible {
+			return
+		}
+		bar.Track.Bg(ui.RGBA(1, 1, 1, 0.04))
+		col := ui.RGBA(1, 1, 1, 0.25)
+		if bar.Hovered || bar.Dragging {
+			col = ui.RGBA(1, 1, 1, 0.55)
+		}
+		bar.Thumb.PadXY(2, 0).Body(func() {
+			ui.Box(c).Fill().Radius(3).Bg(col)
+		})
+	},
 }).Fill()
 ```
 
@@ -444,98 +479,138 @@ pane.ScrollArea(c, scroll, renderDocument, pane.ScrollAreaOpts{
 
 ```go
 func SplitPane(
-    c *ui.Ctx,
-    ratio *ui.State[float32],
-    renderFirst func(c *ui.Ctx, h ui.Handle),
-    renderSecond func(c *ui.Ctx, h ui.Handle),
-    renderSash func(c *ui.Ctx, h ui.Handle, st SashState),
-    opts ...SplitPaneOpts,
+	c *ui.Ctx,
+	ratio *ui.State[float32],
+	renderFirst func(c *ui.Ctx, h ui.Handle),
+	renderSecond func(c *ui.Ctx, h ui.Handle),
+	renderSash func(c *ui.Ctx, h ui.Handle, st SashState),
+	opts ...SplitPaneOpts,
 ) ui.Handle
 ```
 
-`SplitPane` builds a two-pane resizable split container (horizontal `Row` by default, or vertical `Col` when `Orientation: focus.Vertical`) with a focusable, pointer- and keyboard-driven `RoleSplitter` sash.
+Two-pane resizable container with a focusable `RoleSplitter` sash (`SashState{Ratio, Dragging, Hovered, Focused, Collapsed, Index}`).
 
-#### `pane.SplitPaneOpts` Fields
+::param-field
++++
+name = "Orientation"
+type = 'focus.Orientation'
+default = "focus.Horizontal"
++++
+`Horizontal` (left/right) or `Vertical` (top/bottom).
+::
 
-| Field | Type | Default / Behavior |
-| --- | --- | --- |
-| `Orientation` | `focus.Orientation` | `focus.Horizontal` (left/right panes, default) or `focus.Vertical` (top/bottom panes). |
-| `MinFirst`, `MinSecond` | `float32` | Minimum pixel/DIP size for first/second pane (converted to ratio bounds against live measured extent). |
-| `MinRatio`, `MaxRatio` | `float32` | Ratio clamps in `[0..1]` (default `0..1`). |
-| `SashSize` | `float32` | Divider thickness in DIPs (default `6`). |
-| `Step`, `LargeStep` | `float32` | Keyboard arrow step (`0.02` = 2%) and `Shift+Arrow` step (`0.10` = 10%). |
-| `DefaultRatio` | `float32` | Fallback initial ratio (default `0.5`) and double-click reset target when `> 0`. |
-| `Collapsible` | `bool` | Allows collapsing the first pane to `0` (and restoring `savedRatio`) via `Enter` or AT `AccessCollapse`/`AccessExpand`. |
-| `Disabled` | `bool` | Locks sash drag and keyboard resizing. |
-| `Label`, `Description`, `TestID` | `string` | Accessibility metadata on the `RoleSplitter` sash. |
-| `OnChange` | `func(float32)` | Called continuously as ratio changes. |
-| `OnDragEnd` | `func(float32)` | Called once when pointer drag finishes. |
+::param-field
++++
+name = "MinFirst / MinSecond"
+type = 'float32'
++++
+Minimum DIP extents converted to live ratio bounds.
+::
 
-#### `pane.SashState` & Keyboard / Accessibility Behavior
+::param-field
++++
+name = "MinRatio / MaxRatio"
+type = 'float32'
+default = "0 / 1"
++++
+Ratio clamps in `[0..1]`.
+::
 
-`renderSash` receives `SashState{Ratio, Dragging, Hovered, Focused, Collapsed, Index}`.
+::param-field
++++
+name = "SashSize"
+type = 'float32'
+default = "6"
++++
+Divider thickness in DIPs.
+::
 
-| Input | Behavior |
-| --- | --- |
-| Pointer drag | Captures pointer, shows `CursorResizeEW` / `CursorResizeNS`, updates ratio clamped to min/max bounds. |
-| Double-click sash | Resets ratio to `DefaultRatio` (when `DefaultRatio > 0`). |
-| :kbd[ArrowLeft] / :kbd[ArrowRight] (or :kbd[ArrowUp] / :kbd[ArrowDown] when vertical) | Adjusts ratio by `Step` (hold :kbd[Shift] for `LargeStep`). |
-| :kbd[Home] / :kbd[End] | Jumps to minimum / maximum allowed ratio. |
-| :kbd[Enter] | Toggles collapse of first pane when `Collapsible: true`. |
-| Assistive Technology | Exposes `RoleSplitter`, `Min`/`Max`/`Now`/`Step` in `0..100` percent, and `ActionIncrement`, `ActionDecrement`, `ActionSetValue` (accepts `"35"` or `"35%"`), plus `ActionExpand`/`ActionCollapse` when `Collapsible`. |
+::param-field
++++
+name = "Step / LargeStep"
+type = 'float32'
+default = "0.02 / 0.10"
++++
+Arrow and :kbd[Shift]+Arrow keyboard step fractions.
+::
 
-#### Example: Resizable Sidebar & Editor Split
+::param-field
++++
+name = "DefaultRatio"
+type = 'float32'
+default = "0.5"
++++
+Fallback initial ratio and double-click reset target (`> 0`).
+::
+
+::param-field
++++
+name = "Collapsible"
+type = 'bool'
+default = "false"
++++
+Lets :kbd[Enter] or AT `AccessCollapse`/`AccessExpand` collapse the first pane to `0`.
+::
+
+::param-field
++++
+name = "Disabled / Label / Description / TestID"
+type = 'bool / string'
++++
+Input lock and `RoleSplitter` accessibility metadata.
+::
+
+::param-field
++++
+name = "OnChange / OnDragEnd"
+type = 'func(float32)'
++++
+Continuous ratio callback and pointer-release callback.
+::
+
+- **Inputs**: Drag captures pointer (`CursorResizeEW` / `CursorResizeNS`); double-click resets to `DefaultRatio`; :kbd[←] / :kbd[→] (or :kbd[↑] / :kbd[↓]) step by `Step` (+ :kbd[Shift] for `LargeStep`); :kbd[Home] / :kbd[End] jump to bounds; :kbd[Enter] toggles collapse.
+- **AT**: `RoleSplitter` exposing `0..100%`, `ActionIncrement`, `ActionDecrement`, `ActionSetValue`, and `ActionExpand`/`ActionCollapse`.
 
 ```go [split_pane.go]
 ratio := ui.UseState(c, float32(0.25))
 
 pane.SplitPane(c, ratio,
-    func(c *ui.Ctx, h ui.Handle) {
-        h.Bg(ui.Hex(0x0F172A)).Body(func() { renderSidebar(c) })
-    },
-    func(c *ui.Ctx, h ui.Handle) {
-        h.Bg(ui.Hex(0x111827)).Body(func() { renderEditor(c) })
-    },
-    func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
-        col := ui.Hex(0x1E293B)
-        if st.Dragging || st.Hovered || st.Focused {
-            col = ui.Hex(0x3B82F6)
-        }
-        h.Bg(col)
-    },
-    pane.SplitPaneOpts{
-        MinFirst:     180,
-        MinSecond:    320,
-        DefaultRatio: 0.25,
-        Collapsible:  true,
-        Label:        "Resize sidebar",
-    },
+	func(c *ui.Ctx, h ui.Handle) {
+		h.Bg(ui.Hex(0x0F172A)).Body(func() { renderSidebar(c) })
+	},
+	func(c *ui.Ctx, h ui.Handle) {
+		h.Bg(ui.Hex(0x111827)).Body(func() { renderEditor(c) })
+	},
+	func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
+		col := ui.Hex(0x1E293B)
+		if st.Dragging || st.Hovered || st.Focused {
+			col = ui.Hex(0x3B82F6)
+		}
+		h.Bg(col)
+	},
+	pane.SplitPaneOpts{
+		MinFirst:     180,
+		MinSecond:    320,
+		DefaultRatio: 0.25,
+		Collapsible:  true,
+		Label:        "Resize sidebar",
+	},
 ).Fill()
 ```
 
-## Common Pitfalls & Production Checklist
+## Pitfalls
 
-| Pitfall / Boundary | What Happens in Etch | Recommended Pattern |
+| Pitfall | Detail | Fix |
 | --- | --- | --- |
-| **`ScrollState` vs `*ui.Ref` goroutine safety** | `*ui.ScrollState` (`Offset`, `ContentSize`, `ViewportSize`, `ScrollTo`, `AnimateTo`, `ScrollBy`, `ApplyScroll`) is mutex-protected and **goroutine-safe**. However, `OffsetX(c)`/`OffsetY(c)`/`ProgressX(c)`/`ProgressY(c)` require an active build `*ui.Ctx` (UI thread only), and **`*ui.Ref.ScrollIntoView(...)` is strictly UI-thread-only** (`ui/ref.go`) — calling it from a background goroutine is a data race. | Call `ScrollState.ScrollTo`/`AnimateTo` directly from any goroutine, or marshal `ref.ScrollIntoView(...)` onto the UI thread via `view.Post(...)`. |
-| **`Handle.Sticky` inside `ClipRounded` & `ZOrder`** | A scroll container's `.Clip(ui.ClipRounded)` clips sticky headers cleanly to the rounded viewport corners, while an intermediate section `.Clip(...)` moves with the section. Without a positive `.ZOrder(...)` and opaque `.Bg(...)`, scrolling siblings can paint over the sticky header. Also, sticky ancestor lookup stops at `ui.Portal` boundaries. | Put `.Clip(ui.ClipRounded)` on the `.Scroll()` container (not inner sticky sections), and always give sticky headers an opaque `.Bg(...)` and positive `.ZOrder(...)` (e.g. `10`). |
-| **`ui.Viewport` vs `ui.For` for large lists** | `ui.Viewport` is **vertical-only** (`ScrollVertical`), forces `Size(Fill, Fill)`, keys items by index with `dirty=false` (in-place mutations at visible indices do not rebuild unless `ViewportOpts.KeyPrefix` bumps or rows read `ui.State`), and **non-uniform `ViewportSource` scans all `N` items in `O(N)`** on every overscan shift without measured-height feedback. | Use **`ui.Viewport` + `ui.FixedViewportSource` / `UniformViewportSource`** for 100k–1M+ fixed-height rows (`O(1)` windowing). Use **`ui.For`** inside a bounded `.Scroll()` (Fenwick tree, `O(log N)` measured heights, keyed identity) for variable-height slices. |
-| **Unbounded `.Scroll()` or `1e6` DIP children** | `H(ui.Auto)` scroll containers hug their content (`maxScroll == 0`, never scroll, and disable `ui.For` deferred virtualization); `H(ui.Fill)`/`H(ui.Pct)`/`ui.Spacer` inside a vertical `.Scroll()` blow up to `1,000,000 DIP`. | Bound every `.Scroll()` axis explicitly (`Px`, `Flex(1)`/`Fill` inside a bounded parent, or `MaxH`) and size scroll-axis children with `Hug`, `Auto`, or `Px`. |
-
-::callout
-+++
-type = "important"
-title = "Production Checklist"
-+++
-- **Audit scrollports with `go tool etch ctl audit layout`:** Detects `parent_overflow`, `clipped_empty`, and accidental `1e6` DIP explosions inside `.Scroll()`.
-- **Prefer `pane.ScrollArea` over manual scrollbars:** `ScrollArea` binds thumb positions directly to `scroll.ProgressY(c)` / `ProgressX(c)` in L1 with zero L2 rebuilds during wheel or trackpad scrolling.
-- **Keep `OnOffset` lightweight:** `ScrollOpts.OnOffset` fires as offsets change; avoid mutating root `ui.State` inside `OnOffset` on every tick — prefer L1 `scroll.OffsetY(c)` / `ProgressY(c)` expressions for scroll-linked visual effects.
-::
+| **Goroutine safety** | `*ui.ScrollState` methods are mutex-safe; `OffsetX/Y(c)`, `ProgressX/Y(c)`, and **`*ui.Ref.ScrollIntoView`** are UI-thread-only. | Marshal `ref.ScrollIntoView` with `view.Post(...)`. |
+| **Sticky clipping & paint order** | `.Clip(ui.ClipRounded)` on an inner section moves with the section; missing `ZOrder` lets siblings paint over sticky headers; lookup stops at `ui.Portal`. | Put `.Clip(ui.ClipRounded)` on `.Scroll()`, and set opaque `.Bg(...)` + positive `.ZOrder(10)` on sticky headers. |
+| **`ui.Viewport` vs `ui.For`** | `ui.Viewport` is vertical-only, forces `Size(Fill, Fill)`, keys by index (`dirty=false`), and non-uniform sources scan `O(N)`. | Use `ui.Viewport` + `FixedViewportSource`/`UniformViewportSource` for 100k–1M+ fixed rows (`O(1)`); use `ui.For` inside bounded `.Scroll()` (`O(log N)`) for variable heights. |
+| **Layout audits** | Catch `parent_overflow`, `clipped_empty`, and accidental `1e6` DIP children. | Run `go tool etch ctl audit layout`. |
 
 ## See Also
 
 - [Motion & ChannelBank](./motion.md) — L1 `ui.Float` channels and spring specs
-- [Collections & Navigation](./kit-collections-and-nav.md) — Pairing `ui.ScrollState` with virtualized `Listbox`, `Table`, and `TreeView`
-- [Layout](../core/layout.md) — `ui.Viewport` pull-based virtualization and container sizing
-- [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md) — Pointer capture and event propagation
-- [API Reference: `kit/pane`](../../reference/kit-api.md) & [`ui` Scroll & Pan](../../reference/etch-and-ui-api.md) — Complete signatures for `ScrollState`, `ScrollArea`, and `SplitPane`
+- [Collections & Navigation](./kit-collections-and-nav.md) — Virtualized `Listbox`, `Table`, and `TreeView`
+- [Layout](../core/layout.md) — `ui.Viewport` and container sizing
+- [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md) — Pointer capture and event routing
+- [API References](../../reference/kit-api.md) — `kit/pane` and [`ui` Scroll & Pan](../../reference/etch-and-ui-api.md)

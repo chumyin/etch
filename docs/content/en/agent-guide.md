@@ -1,19 +1,17 @@
 +++
 title = "Etch 1.0 AI Agent Guide"
 nav_title = "Agent Guide"
-description = "High-density operational reference for AI coding agents building and verifying Etch 1.0 apps: canonical import map, anti-hallucination lookup, hard invariants, thread-safety matrix, and autonomous verification playbook."
+description = "Operational reference for AI coding agents building and verifying Etch 1.0 apps: canonical import map, anti-hallucination lookup, hard invariants, thread-safety matrix, and autonomous verification loop."
 badge = "Agents"
 +++
 
 # Etch 1.0 AI Agent Guide
 
-High-density operational reference for coding agents building and verifying **Etch 1.0** (`ekesti.dev/etch`) apps :badge[Anti-Hallucination]{variant="accent"} :badge[Hard Invariants]{variant="warning"} :badge[Autonomous Verification]{variant="tip"}. Read this file + [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) + [Package Map](./reference/packages.md) before loading task-specific docs.
-
----
+Operational contract for coding agents writing and verifying **Etch 1.0** (`ekesti.dev/etch`) apps :badge[Anti-Hallucination]{variant="accent"} :badge[Hard Invariants]{variant="warning"} :badge[Autonomous Verification]{variant="tip"}. Load this page, [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt), and [Package Map](./reference/packages.md) before reading task-specific guides.
 
 ## 1. Canonical Import Map
 
-All public packages in `ekesti.dev/etch` (`internal/*` is forbidden by Go and `TestSemanticTierImportDAG`). Prefer `ekesti.dev/*` vanity import paths unless a proxy, mirror, or tool cannot resolve them:
+Never import `internal/*` (blocked by Go and `TestSemanticTierImportDAG`). Prefer `ekesti.dev/*` vanity paths.
 
 ```go [imports.go]
 import (
@@ -23,7 +21,7 @@ import (
 	"ekesti.dev/etch/motion"    // SpringSpec/State, TweenSpec/State, TransitionSpec/State, ScrollSpec/State
 	"ekesti.dev/etch/ui/uitest" // TestView, queries, input, virtual clock, MockFlyoutHost, goldens
 
-	// L3 headless accessible widgets (built purely on public APIs)
+	// L3 headless accessible widgets (public APIs only)
 	"ekesti.dev/etch/kit/control"    // Button, Link, Checkbox, Switch, RadioGroup, Slider, FormField, ColorPicker
 	"ekesti.dev/etch/kit/edit"       // TextBuffer, TextInput, TextArea, NumberInput
 	"ekesti.dev/etch/kit/collection" // Listbox, Select, Combobox, Table, TreeView
@@ -49,9 +47,10 @@ import (
 	"ekesti.dev/etch/sys/spelling"  // OS spell-check (macOS; no-op elsewhere)
 	"ekesti.dev/etch/sys/theme"     // OS light/dark, accent, SetSource(System|Light|Dark)
 	"ekesti.dev/etch/sys/transfer"  // Data, Item, TextData, URLData, FileData, Lazy
+	"ekesti.dev/etch/sys/updater"   // Signed, resumable, delta-capable self-updates
 	"ekesti.dev/etch/i18n"          // compiled message catalogs, plurals, formatting, pseudo-l10n
 
-	// OS-specific escape hatches (compile safely as stubs on other OSes)
+	// OS escape hatches (compile safely as stubs on other OSes)
 	"ekesti.dev/etch/native/macos"   // Dock, Vibrancy/Liquid Glass, Metal/IOSurface
 	"ekesti.dev/etch/native/windows" // DWM Mica/Acrylic, JumpList, ThumbBar
 	"ekesti.dev/etch/native/linux"   // VulkanHandles, SupportsDMABuf, WithVulkanQueue
@@ -61,91 +60,109 @@ import (
 ::callout
 +++
 type = "tip"
-title = "Avoid unnecessary gfx/text imports"
+title = "Skip redundant gfx/text imports"
 +++
-Use `ui.TextStyle` instead of `text.Style` in UI code to avoid an unnecessary `gfx/text` import.
+Use `ui.TextStyle` instead of `text.Style` in UI code.
 ::
 
----
+## 2. Anti-Hallucination Lookup
 
-## 2. Anti-Hallucination Lookup Table
+Do not invent React, Flutter, CSS, or Web API names.
 
-Do **not** invent React/Flutter/CSS/Web names. Use exact HEAD Etch 1.0 APIs:
-
-| Do NOT Invent / Assume | Exact Etch 1.0 API |
-| :--- | :--- |
-| `ui.Row(c, child1, child2)` | `ui.Row(c).Body(func() { ... })` (constructors mount immediately; children go in `.Body(...)`). |
-| `h.Padding(...)` | `h.PadAll(dp)`, `h.PadXY(x, y)`, `h.PadTRBL(t, r, b, l)`, `h.Pad(ui.Edge{...})`, `h.PadStart`/`PadEnd`. |
-| `ui.OnUnmount(c, fn)` | `ui.Use(c, init)` returning `Dispose()` / `Close() error`, OR `h.Anchor(func(a *ui.NodeAnchor) { a.OnUnmount = fn })`. |
-| `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)` (`0..1` floats), `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)`, `ui.ParseHex("#...")`, `ui.DisplayP3(...)`, `ui.Oklch(...)`. |
-| `ui.Overlay(...)` | `ui.Portal(c, ui.PortalOpts{...})`, `c.OpenFlyout(...)`, or `kit/overlay`. |
-| `ui.Motion(...)` | `motion` specs + `ui.Spring`/`Transition`/`Tween`/`UseSpringState`/`Handle.Interactive`/`ui.Presence`/`Handle.LayoutTransition`. |
-| `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)`. |
-| `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` or L2 `c.OpenFlyout(...) *ui.Flyout`. |
-| `WindowProps.StateKey` | `etch.WindowOptions.StateKey`. |
-| `transfer.NewData(...)` | `transfer.New(items...)`, `transfer.TextData(s)`, `transfer.URLData(u)`, `transfer.FileData(paths...)`. |
-| `input.KeyArrowDown`/`Up`/`Left`/`Right` | `input.KeyDown`, `input.KeyUp`, `input.KeyLeft`, `input.KeyRight` (`input.KeyEnter`, `input.KeyEscape`). |
-| `*.etch.mat` | `*.etch.wgsl` fragment shaders compiled via `go tool etch shaders`. |
-| `etch init` | Nonexistent (12 commands under `go tool etch`: `dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`). Use `go mod init` + `go get ekesti.dev/etch` + `go get -tool ekesti.dev/etch/cmd/etch`. |
-| `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Update` (goroutine-safe), `(*ui.View).Post(fn)`, `etch.RunOnMain(fn)`, `ui.Task(c, key, fn)`. |
-| `tv.DumpTree()` | `tv.View().Dev().TreeSnapshot()` (`[]ui.DevNodeInfo`) or `tv.AccessTree()`. |
-| Linux X11 / `Xvfb` | **Wayland-only** (`xdg-shell`, requires `WAYLAND_DISPLAY`). Headless Linux CI must use `ui/uitest`. |
-| `ETCH_BACKEND` / `ETCH_SOFTWARE` | Nonexistent for live desktop apps; use `uitest.BackendSoftware` or `go tool etch ctl screenshot --backend software`. |
-
----
+| Avoid | Exact Etch 1.0 API | Notes |
+| :--- | :--- | :--- |
+| `ui.Row(c, child1, child2)` | `ui.Row(c).Body(func() { ... })` | Constructors mount immediately; children go in `.Body`. |
+| `h.Padding(...)` | `h.PadAll(dp)`, `h.PadXY(x, y)`, `h.PadTRBL(t, r, b, l)`, `h.Pad(ui.Edge{...})` | Also `h.PadStart` / `h.PadEnd` for RTL-aware padding. |
+| `ui.OnUnmount(c, fn)` | `ui.Use(c, init)` returning `Dispose()` / `Close() error` | Or `h.Anchor(func(a *ui.NodeAnchor) { a.OnUnmount = fn })`. |
+| `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)`, `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)` | Floats are `0..1`. Also `ui.ParseHex`, `ui.DisplayP3`, `ui.Oklch`. |
+| `ui.Overlay(...)` | `ui.Portal(c, ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
+| `ui.Motion(...)` | `motion` specs + `ui.Spring`/`Transition`/`Tween`/`UseSpringState` | Also `Handle.Interactive`, `ui.Presence`, `Handle.LayoutTransition`. |
+| `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)` | Method on `ui.Handle`. |
+| `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` | L2 in-view equivalent: `c.OpenFlyout(...) *ui.Flyout`. |
+| `WindowProps.StateKey` | `etch.WindowOptions.StateKey` | Persists bounds/maximized state via `SetWindowStateStore`. |
+| `transfer.NewData(...)` | `transfer.New(items...)` | Helpers: `TextData`, `URLData`, `FileData`. |
+| `input.KeyArrowDown`/`Up`/`Left`/`Right` | `input.KeyDown`, `input.KeyUp`, `input.KeyLeft`, `input.KeyRight` | Also `input.KeyEnter`, `input.KeyEscape`. |
+| `*.etch.mat` | `*.etch.wgsl` | Compiled ahead-of-time via `go tool etch shaders`. |
+| `etch init` | `go mod init` + `go get ekesti.dev/etch` + `go get -tool ekesti.dev/etch/cmd/etch` | 13 CLI commands: `dev`, `ctl`, `trace`, `build`, `keygen`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`. |
+| `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Update`, `(*ui.View).Post(fn)`, `etch.RunOnMain(fn)` | Or scoped async work via `ui.Task(c, key, fn)`. |
+| `tv.DumpTree()` | `tv.View().Dev().TreeSnapshot()` (`[]ui.DevNodeInfo`) | Also `tv.AccessTree()` for accessibility assertions. |
+| Linux X11 / `Xvfb` | Wayland (`WAYLAND_DISPLAY`) | Headless Linux CI must use `ui/uitest`. |
+| `ETCH_BACKEND` / `ETCH_SOFTWARE` | `uitest.BackendSoftware` | Or `go tool etch ctl screenshot --backend software`. |
 
 ## 3. Hard Invariants & Silent-Bug Traps
 
-Verified Etch 1.0 contracts that compile cleanly yet silently misbehave or deadlock if violated:
+These compile cleanly yet silently misbehave or deadlock if violated:
 
-| Topic | Trap / Invariant | Required Pattern |
+| Invariant | Trap | Required Pattern |
 | :--- | :--- | :--- |
-| **`ui.Pct`** | `ui.Pct(frac)` is a **`[0, 1]` fraction** (`Pct(50)` = 5000%). | Pass `ui.Pct(0.5)` for 50%. |
-| **`Shrink(0)`** | Flex `Shrink` defaults to **`0`** (unlike CSS `1`). | Add `.Shrink(1)` on flex children that must compress. |
-| **Flex 0px Collapse** | `ui.Fill`/`ui.Flex` start at `mMin = 0` and inherit `shrink = flex`, collapsing to **0px** under contention. | Add `.MinW(...)` / `.MinH(...)` on `Fill`/`Flex` children that must stay visible. |
-| **Grid Indices** | `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is **1-based** (`0` = auto). | Use `1` for first track, not `0`. |
-| **`ui.Style` Value** | `ui.Handle` mutates in-place; `ui.Style` is an **immutable value type**. | Always assign `ui.Style` returns (`s = s.Bg(...)`); discarding is a silent no-op. |
-| **Zero vs Clear** | `ui.Color{}` = unset/inherit (`IsZero() == true`). | Use `ui.Transparent()` for explicit clear. |
-| **Clip vs Radius** | `.Radius(...)` does **not** clip children. (`.Scroll()` auto-clips `ClipRect` only.) | Add `.Clip(ui.ClipRounded)` to clip children to rounded corners. |
-| **Scrollport `1e6` Trap** | Inside `.Scroll()`, child scroll-axis size is **`scrollUnbounded = 1e6` DIP** (`Fill`/`Pct`/`ui.Spacer` expand to 1,000,000 DIP). Unbounded `H(ui.Auto)`/`Hug` scroll containers never scroll and disable `ui.For` virtualization. | Bound the scroll container (`Fill`/`Px` in bounded parent) and give children intrinsic/fixed sizes along the scroll axis. |
-| **`Get` vs `Peek`** | `st.Get(c)` subscribes the enclosing scope; `st.Peek()` does not. Root `Get` rebuilds all; conditional hooks shift slots. | `st.Get(c)` in narrow `ui.Scope`; `st.Peek()` in handlers/tasks/timers; wrap conditional `UseState`/`Use` in `ui.Key`. |
-| **`State.Update` Deadlock** | `(*ui.State[T]).Update(fn)` holds `s.mu.Lock()` across `fn`. | Never call `s.Peek`/`Set`/`Update`/`Touch` on the same `State` inside `fn` (immediate self-deadlock). |
-| **`Scope` vs `Memo`** | `ui.Scope(c, fn)` always re-runs on parent rebuilds (safe for plain Go props) while isolating inner `State` updates. `ui.Memo(c, deps, fn)` skips `fn` whenever `deps == prevDeps` and inner `State`/context/`Env` are clean. | Put any plain Go props read by `ui.Memo` inside `deps` (or use `ui.Scope(c, fn)`). `c.Env()`, `c.TextScale()`, `c.HighContrast()`, `c.Viewport()`, and `c.Scale()` all auto-subscribe active scopes. |
-| **`*ui.Ref` Threading** | **Only `Ref.RequestDraw()` is goroutine-safe.** `Focus`, `Blur`, `IsFocused`, `ScrollIntoView`, `Bounds` are UI-thread-only (data race off UI thread). | Marshal `Ref` calls via `view.Post(...)`. Never store `*ui.Ctx`/`ui.Handle` across frames. |
-| **`ui.For` Memoization** | Clean keyed item scopes skip `render` if key/deps don't change. | Mutating plain struct fields under the same key won't rebuild; use `*ui.State[T]` or `Provide`. |
-| **Shaders & `WithSoftware`** | Inline closures in `asset.WithSoftware(...)` leak global `shaderAssetSlots`/`MaterialRegistry` (hard cap **`65,535`**). GPU pipeline failures silently drop draws. | Pass a **package-level function** to `WithSoftware`. Debug with `go tool etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
-| **UTF-16 vs Runes** | `gfx/text`/`ui.RichText` use **rune** offsets; IME (`sys/input.TextInputClient`) uses **UTF-16 code units** (emoji = 2). | Convert explicitly at IME boundaries. |
-| **Lifecycle & Panics** | No `etch.NewWindow` before `App.WhenReady`. `c.OpenFlyout` returns `nil` in `uitest` without `tv.EnableFlyouts()`. Unrecovered panics exit process. `App.Exit` skips quit hooks/`WaitTasks`. | Create windows in `WhenReady`; call `tv.EnableFlyouts()` in flyout tests; call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. |
-| **CGO & Codegen** | Normal build/test uses `CGO_ENABLED=0`; `-race` needs `CGO_ENABLED=1`. Raw `go build`/`go test` do **NOT** run shader/i18n codegen. | Register the CLI once with `go get -tool ekesti.dev/etch/cmd/etch`, then run `go tool etch shaders` after `*.etch.wgsl` edits and `go tool etch i18n gen` after `locales/*.json` edits. |
+| `ui.Pct` | Fraction in :hl[`[0, 1]`]{color="amber"} (`Pct(50)` = 5000%) | Pass `ui.Pct(0.5)` for 50%. |
+| `Shrink` default | Flex `Shrink` defaults to :hl[`0`]{color="amber"} (unlike CSS `1`) | Add `.Shrink(1)` on children that must compress. |
+| Flex 0px collapse | `Fill`/`Flex` start at `mMin = 0` and inherit `shrink = flex` | Add `.MinW(...)` / `.MinH(...)` under contention. |
+| Grid indices | `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is :hl[1-based]{color="amber"} | `0` means auto; use `1` for first track. |
+| `ui.Style` value | `ui.Handle` mutates in place; `ui.Style` is an immutable value | Always assign returns (`s = s.Bg(...)`). |
+| Zero vs clear | `ui.Color{}` means unset/inherit (`IsZero() == true`) | Use `ui.Transparent()` for explicit clear. |
+| Clip vs radius | `.Radius(...)` does **not** clip children (`.Scroll()` clips rect only) | Add `.Clip(ui.ClipRounded)`. |
+| Scrollport `1e6` | Inside `.Scroll()`, scroll-axis size is :hl[`scrollUnbounded = 1e6` DIP]{color="red"} | Bound the scroll container; give children intrinsic/fixed scroll-axis sizes. |
+| `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; wrap conditional hooks in `ui.Key`. |
+| `State.Update` lock | Holds `s.mu.Lock()` across `fn` (:hl[self-deadlock]{color="red"} on re-entry) | Never call `s.Peek`/`Set`/`Update`/`Touch` on the same `State` inside `fn`. |
+| `Scope` vs `Memo` | `Memo(c, deps, fn)` skips `fn` when `deps == prevDeps` and state/env are clean | Put plain Go props in `deps` or use `ui.Scope(c, fn)`. `c.Env()`/`TextScale()`/`HighContrast()`/`Viewport()`/`Scale()` auto-subscribe. |
+| `*ui.Ref` threading | :hl[Only `Ref.RequestDraw()` is goroutine-safe]{color="green"} | Marshal `Focus`/`Blur`/`IsFocused`/`ScrollIntoView`/`Bounds` via `view.Post`. Never store `*ui.Ctx`/`ui.Handle`. |
+| `ui.For` memoization | Clean keyed scopes skip `render` if key/deps match | Use `*ui.State[T]` or `Provide` for mutable row data. |
+| `WithSoftware` cap | Inline closures leak `shaderAssetSlots` (hard cap :hl[`65,535`]{color="red"}) | Pass a package-level function. Debug GPU drops with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
+| UTF-16 vs runes | `gfx/text`/`ui.RichText` use runes; IME uses :hl[UTF-16]{color="amber"} code units | Convert explicitly at `sys/input.TextInputClient` boundaries. |
+| Lifecycle & panics | No `NewWindow` before `WhenReady`; `OpenFlyout` returns `nil` in `uitest` without `EnableFlyouts()` | Call `tv.EnableFlyouts()` in flyout tests; call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. `App.Exit` skips quit hooks. |
+| CGO & codegen | Raw `go build`/`go test` skip shader/i18n codegen; `-race` needs `CGO_ENABLED=1` | Run `go tool etch shaders` / `i18n gen` after edits; default builds use :hl[`CGO_ENABLED=0`]{color="accent"}. |
 
-### Thread-Safety Quick Check
+### Thread-Safety Matrix
 
-| Context | Safe to Call Directly | Must Marshal / Never Call Off UI Thread |
+| Context | Safe Directly | Marshal / Forbidden |
 | :--- | :--- | :--- |
-| **Background goroutine** | `(*ui.State[T]).Peek`/`Set`/`Update`/`Touch`, `(*ui.View).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*ui.Ref).RequestDraw()`, `ui.ScrollState.*`, `ui.SpringState.*`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, `(*ui.State[T]).Get`, `(*ui.Ref).Focus`/`Blur`/`IsFocused`/`IsFocusVisible`/`FocusWithin`/`ScrollIntoView`/`Bounds`, `(*ui.View).Focus`/`Blur`/`SyncTextInput` (marshal via `view.Post`) |
-| **Inside `State.Update(fn)`** | Pure mutation of `*T` argument (`*v = ...`) | Any call to `s.Peek`/`Set`/`Update`/`Touch` on the same `State` (deadlocks), or locking another `State` (lock-order hazard) |
-| **Before `etch.App.Run()`** | `etch.App.SetName`, `etch.App.WhenReady`, `ui.New`, `ui.NewState`, `menu.SetAppMenu`, `log.SetOutput` | `etch.NewWindow` (must run inside `WhenReady`), `view.UploadImage` before `NewWindow` attaches `view.Content()` (`errViewNotAttached`) |
+| Background goroutine | `(*ui.State[T]).Peek`/`Set`/`Update`/`Touch`, `(*ui.View).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*ui.Ref).RequestDraw()`, `ui.ScrollState.*`, `ui.SpringState.*`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, `(*ui.State[T]).Get`, `(*ui.Ref).Focus`/`Blur`/`IsFocused`/`IsFocusVisible`/`FocusWithin`/`ScrollIntoView`/`Bounds`, `(*ui.View).Focus`/`Blur`/`SyncTextInput` |
+| Inside `State.Update(fn)` | Pure mutation of `*T` argument (`*v = ...`) | Same `State`'s `Peek`/`Set`/`Update`/`Touch` (deadlocks), or locking another `State` |
+| Before `etch.App.Run()` | `etch.App.SetName`, `etch.App.WhenReady`, `ui.New`, `ui.NewState`, `menu.SetAppMenu`, `log.SetOutput` | `etch.NewWindow` (use `WhenReady`), `view.UploadImage` before attaching `view.Content()` (`errViewNotAttached`) |
 
----
+## 4. Autonomous Verification Loop
 
-## 4. Autonomous Build → Test → Inspect Verification Playbook
-
-Run all applicable stages before completing any task.
+::blueprint
++++
+label = "Autonomous verification loop: Edit, Codegen and Build (CGO_ENABLED=0), headless ui/uitest with -race, live etch ctl probing, and Ship. Failures loop back to Edit."
+grid = [58, 13.5]
+parts = [
+  { id = "edit", at = [0.5, 3.5], size = [9, 3.2], label = "Edit", note = "go · wgsl · json" },
+  { id = "s1", at = [12.5, 3.5], size = [10, 3.2], label = "Codegen", note = "build (CGO=0)", fill = "hatch" },
+  { id = "s2", at = [25.5, 3.5], size = [10.5, 3.2], label = "ui/uitest", note = "Noop · SW · -race", accent = true },
+  { id = "s3", at = [39, 3.5], size = [10, 3.2], label = "etch ctl", note = "audit · warnings", fill = "grid" },
+  { id = "done", at = [51.8, 3.5], size = [5.7, 3.2], label = "Ship", note = "green", fill = "solid" },
+]
+links = [
+  { from = "edit.e", to = "s1.w", style = "signal" },
+  { from = "s1.e", to = "s2.w", style = "signal" },
+  { from = "s2.e", to = "s3.w", style = "signal" },
+  { from = "s3.e", to = "done.w", style = "signal" },
+  { from = "s1.s", to = "edit.s:0.8", via = [[17.5, 8.6], [7.7, 8.6]], style = "dashed", label = "compile / codegen" },
+  { from = "s2.s", to = "edit.s:0.5", via = [[30.75, 10.4], [5.0, 10.4]], style = "dashed", label = "assert / DevWarning / race" },
+  { from = "s3.s", to = "edit.s:0.2", via = [[44.0, 12.2], [2.3, 12.2]], style = "dashed", label = "layout / pixel / jank" },
+]
+dims = [
+  { from = [12.5, 2.2], to = [22.5, 2.2], label = "Stage 1", offset = 0 },
+  { from = [25.5, 2.2], to = [36, 2.2], label = "Stage 2 · CI", offset = 0, accent = true },
+  { from = [39, 2.2], to = [49, 2.2], label = "Stage 3 · Live", offset = 0 },
+]
++++
+::
 
 ::::steps
 :::step{title="Stage 1: Codegen & Compile"}
 ```sh [stage1-build.sh]
-# Once per module, pin cmd/etch in go.mod:
-# go get -tool ekesti.dev/etch/cmd/etch
-
-go tool etch shaders                               # required after editing any *.etch.wgsl
-go tool etch i18n check && go tool etch i18n gen   # required after editing any locales/*.json
+# Once per module: go get -tool ekesti.dev/etch/cmd/etch
+go tool etch shaders                             # after editing *.etch.wgsl
+go tool etch i18n check && go tool etch i18n gen # after editing locales/*.json
 CGO_ENABLED=0 go build ./...
 ```
 :::
 
-:::step{title="Stage 2: Deterministic Headless ui/uitest"}
-Use `uitest.BackendNoop` for fast logic/layout/a11y tests and `uitest.BackendSoftware` for visual parity and golden images (runs on macOS, Windows, and headless Linux CI with no display server):
+:::step{title="Stage 2: Headless ui/uitest"}
+Use `uitest.BackendNoop` for logic/layout/a11y and `uitest.BackendSoftware` for visual parity and goldens (no display server required). Key helpers: `ClickTestID`, `TypeInto`, `PressKey`, `SetDark`, `SetRTL`, `EnableFlyouts`, `WaitTasks`.
 
 ::code-group
 ```go [feature_flow_test.go]
@@ -176,7 +193,7 @@ func TestFeatureFlow(t *testing.T) {
 		Width:   360,
 		Height:  200,
 		Scale:   1,
-		Backend: uitest.BackendSoftware, // or uitest.BackendNoop
+		Backend: uitest.BackendSoftware,
 	})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
@@ -196,7 +213,7 @@ func TestFeatureFlow(t *testing.T) {
 
 	tv.AssertNoDevWarnings(t)
 	tv.AssertAuditParity(t, 0)
-	// Golden check (ETCH_UPDATE_GOLDENS=1 to update; ETCH_GOLDEN_DIFF_DIR=/tmp/diffs for diffs):
+	// ETCH_UPDATE_GOLDENS=1 to update; ETCH_GOLDEN_DIFF_DIR=/tmp/diffs for diffs:
 	// tv.AssertGolden(t, "testdata/feature_flow.png", 0.0)
 }
 ```
@@ -206,17 +223,13 @@ CGO_ENABLED=0 go test ./...
 CGO_ENABLED=1 go test -race ./...
 ```
 ::
-
-Key `TestView` helpers: `ClickTestID`, `TypeInto`, `PressKey`, `SetDark`, `SetRTL`, `EnableFlyouts`, `WaitTasks`.
 :::
 
 :::step{title="Stage 3: Live Probing via go tool etch ctl --json"}
 ```sh [stage3-probe.sh]
-# Start live host (required for screenshot/xray) or standalone probe-enabled app:
 go tool etch dev --live ./cmd/myapp &
-# ETCH_PROBE_ADDR=127.0.0.1:0 ETCH_PROBE=default go run ./cmd/myapp &
+# Or standalone: ETCH_PROBE_ADDR=127.0.0.1:0 ETCH_PROBE=default go run ./cmd/myapp &
 
-# Discover address and run single-round-trip verification gate (exits 1 on any failure):
 go tool etch ctl --json --no-color sessions
 go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
   'input click --test-id open-settings' \
@@ -226,7 +239,6 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
   'warnings' \
   'screenshot --out /tmp/check.png'
 
-# Targeted diagnostics:
 go tool etch ctl --json --no-color --addr "$ADDR" tree --depth 4
 go tool etch ctl --json --no-color --addr "$ADDR" warnings
 go tool etch ctl --json --no-color --addr "$ADDR" pixel 180 120
@@ -235,13 +247,10 @@ go tool etch ctl --json --no-color --addr "$ADDR" jank bundle 3
 :::
 ::::
 
----
-
 ## See Also
 
-- [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) — Minimum-token task router and full docs index with line/token counts.
-- [`AGENTS.md`](https://github.com/ekesti/etch/blob/main/AGENTS.md) — Concise root agent rules and verification commands.
-- [Package Map & Import Rules](./reference/packages.md) — All public packages and semantic tier DAG.
-- [Troubleshooting & FAQ](./guides/getting-started/troubleshooting.md) — Common failure fixes and all 6 `DevWarning` codes.
-- [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) — Full headless testing reference.
-- [`etch ctl` Automation & Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md) — Complete live control-plane reference.
+- [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) — Token-budgeted task router
+- [`AGENTS.md`](https://github.com/ekesti/etch/blob/main/AGENTS.md) — Root repo agent rules
+- [Package Map](./reference/packages.md) — Full public package list & import DAG
+- [Troubleshooting](./guides/getting-started/troubleshooting.md) — `DevWarning` codes & layout fixes
+- [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) · [`etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md)

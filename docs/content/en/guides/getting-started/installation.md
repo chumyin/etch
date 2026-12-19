@@ -6,35 +6,19 @@ description = "Install Go 1.27.3+, configure your zero-CGO environment, verify m
 
 # Installation & Environment Setup
 
-Etch 1.0 compiles and ships as **pure Go** :badge[CGO_ENABLED=0]{variant="accent"} across macOS, Windows, and Linux. You do not need Xcode's C compiler, MinGW, MSVC, or C/GTK development headers to build or cross-compile an Etch application.
+Etch builds and cross-compiles as pure Go :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} — no Xcode C compiler, MinGW, MSVC, or GTK headers required.
 
-## 1. Go Toolchain & Zero-CGO Requirement
+## 1. Go Toolchain & Zero-CGO
 
-Check the module's minimum Go toolchain in `go.mod`:
+- **Go:** **1.27.3+** (`go.mod` specifies `go 1.27.3`).
+- **CGO:** :hl[`CGO_ENABLED=0`]{color="accent"} for builds, tests, and cross-compiles (hermetic builds, no platform SDKs at compile time).
 
-- **Go version:** **Go 1.27.3** or newer (`go 1.27.3`).
-- **CGO:** **`CGO_ENABLED=0`** is the default and supported configuration for normal builds, unit tests, and cross-compilation.
-
-::callout
-+++
-type = "note"
-title = "Race detector requires CGO"
-+++
-Go's `-race` flag requires CGO and a host C compiler. Use `CGO_ENABLED=0` for normal builds, tests, and cross-compiles, and switch to `CGO_ENABLED=1 go test -race ./...` only when running the race detector locally or on a CI runner with a C toolchain installed.
+::callout{type="note" title="Race detector requires CGO"}
+Run `CGO_ENABLED=1 go test -race ./...` only when a host C toolchain is installed.
 ::
-
-Because Etch talks to native OS windowing and GPU libraries dynamically at runtime with zero CGO:
-
-- `go build` and `go test` remain fast and hermetic.
-- Cross-compiling from macOS to Windows or Linux (or vice versa) requires only `GOOS` and `GOARCH` (or `go tool etch build --platform`).
-- No C headers, `pkg-config`, or platform SDKs are required at compile time.
-
-Verify your Go toolchain:
 
 ```sh [terminal]
 go version
-# e.g. go version go1.27.3 ...
-
 go env CGO_ENABLED GOOS GOARCH
 ```
 
@@ -66,8 +50,7 @@ While building requires only Go, **running** an Etch app dynamically loads the h
 ::
 ::tab{label="Linux" value="linux" badge="Wayland + Vulkan 1.3"}
 - **Targets:** `linux/amd64`, `linux/arm64`
-- **Display Server:** **Wayland-only** (`xdg-shell`, requires `WAYLAND_DISPLAY`) with D-Bus / XDG Desktop Portal integration for themes, file dialogs, notifications, and shell services.
-  - Pure X11 sessions and `Xvfb` are **not** supported by Etch 1.0's Linux windowing driver (`App.Run()` returns `wayland: connect failed (is WAYLAND_DISPLAY set?)`). For headless Linux CI without a Wayland compositor, use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) instead of `Xvfb`.
+- **Display server:** :hl[Wayland-only]{color="red"} (`xdg-shell`, requires `WAYLAND_DISPLAY`) with D-Bus / XDG Desktop Portal integration. Pure X11 and `Xvfb` fail in `App.Run()` (`wayland: connect failed (is WAYLAND_DISPLAY set?)`); use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless Linux CI.
 - **Runtime shared libraries:** Standard desktop libraries loaded dynamically at runtime:
   - `libvulkan.so.1` (Vulkan 1.3 driver, e.g. Mesa RADV/ANV or NVIDIA) for hardware rendering.
   - `libxkbcommon.so.0` (keyboard layout/keymap handling), Fontconfig / system fonts.
@@ -89,13 +72,7 @@ title = "GPU Prewarming & Diagnostics"
 
 ## 3. Installing the `etch` CLI
 
-The `etch` CLI (`cmd/etch`) provides live development ([`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md)), runtime inspection ([`go tool etch ctl`](../tooling-and-testing/ctl-automation-and-probing.md)), AOT WGSL shader compilation (`go tool etch shaders`), `i18n` catalog codegen ([`go tool etch i18n`](../platform-and-system/i18n-and-localization.md)), icon conversion (`go tool etch icon`), OS bundle builds (`go tool etch build --bundle`), signing/notarization (`go tool etch sign`, `go tool etch notarize`), and release packaging (`go tool etch package`).
-
-**Recommended: project-scoped `go tool etch`.** Register `ekesti.dev/etch/cmd/etch` as a Go `tool` directive in your project's `go.mod` with `go get -tool ekesti.dev/etch/cmd/etch`. Prefer this over a global `go install`:
-
-- **Exact version lockstep:** The CLI version is pinned in `go.mod` to the exact same revision as `ekesti.dev/etch`, preventing protocol or codegen mismatches.
-- **Zero version drift:** Every teammate and CI runner automatically builds and invokes the identical CLI version.
-- **No `PATH` setup:** Works out of the box without adding `$GOPATH/bin` to your shell `PATH`.
+Register `ekesti.dev/etch/cmd/etch` as a project-scoped Go `tool` directive so the CLI stays pinned in lockstep with `ekesti.dev/etch` across teammates and CI (no `$GOPATH/bin` setup needed). It provides [`dev`](../tooling-and-testing/live-mode-and-devtools.md), [`ctl`](../tooling-and-testing/ctl-automation-and-probing.md), `shaders`, [`i18n`](../platform-and-system/i18n-and-localization.md), `icon`, `build --bundle`, `sign`, `notarize`, and `package`.
 
 ::code-group
 
@@ -235,10 +212,6 @@ direnv allow
 
 ## See Also
 
-- [Quickstart](./quickstart.md) — build and run your first interactive Etch app.
-- [Troubleshooting & FAQ](./troubleshooting.md) — common layout, state, blank-window, and Wayland/GPU fixes.
-- [CLI Reference](../tooling-and-testing/cli-reference.md) — full flag reference for `go tool etch dev`, `go tool etch build`, `go tool etch shaders`, `go tool etch sign`, `go tool etch notarize`, and `go tool etch package`.
-- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) — GPU backend architecture, fallback rules, and frame-budget profiling.
-- [Architecture Overview](./architecture.md) — how Etch's pure-Go OS bindings, motion runtime, and GPU renderers work under the hood.
-- [Packages](../../reference/packages.md) — public package map and import boundaries.
-- [API Reference Conventions](../../reference/index.md) — Ownership, main-thread rules, DIP vs. physical pixels, and import boundaries.
+- [Quickstart](./quickstart.md) · [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md)
+- [CLI Reference](../tooling-and-testing/cli-reference.md) · [Backends & Performance](../graphics-and-shaders/backends-and-performance.md)
+- [Packages](../../reference/packages.md) · [API Reference Conventions](../../reference/index.md)

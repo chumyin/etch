@@ -8,23 +8,33 @@ collapsed = true
 
 # Platform, System Services & Localization
 
-Etch separates portable UI rendering from operating-system integration into three clean layers :badge[CGO_ENABLED=0]{variant="accent"} :badge[sys/*]{variant="info"} :badge[i18n]{variant="tip"} :badge[native/*]{variant="default"}:
+Etch splits OS integration into three :badge[CGO_ENABLED=0]{variant="accent"} layers—portable system services (:badge[sys/*]{variant="info"}), compiled localization (:badge[i18n]{variant="tip"}), and platform-scoped escape hatches (:badge[native/*]{variant="default"}). All three compile on every desktop target and marshal OS callbacks onto the :hl[main thread]{color="accent" variant="soft"} automatically.
 
-- **`sys/*`** — Cross-platform OS services (native menus, file/message dialogs, clipboard, cross-app drag-and-drop transfer, desktop shell integration, standard paths, system theme & accessibility preferences, native spell-checking, locale tracking, and input/accessibility vocabulary types).
-- **`i18n`** — Compile-time zero-allocation message catalogs, lazy `i18n.Text` values, CLDR cardinal pluralization, deterministic number/date/relative-time formatting, and QA pseudo-localization (`en-XA` / `ar-XB`).
-- **`native/*`** — Explicitly platform-scoped escape hatches (`native/macos`, `native/windows`, `native/linux`) that **compile cleanly on every OS** while exposing native window vibrancy/backdrops, Dock/Taskbar controls, and zero-copy Metal/Vulkan GPU interop handles.
-
-All `sys/*` and `native/*` packages run with **`CGO_ENABLED=0`** via Etch's zero-CGO platform bindings (`c0`). Unless otherwise noted, functions are safe to call from any goroutine and automatically marshal work onto the OS main thread when required.
-
-```mermaid
-flowchart TD
-    App["App & ui.View"]
-    Mid["sys/* · i18n · native/*"]
-    Bindings["Zero-CGO OS Bindings"]
-
-    App --> Mid
-    Mid --> Bindings
-```
+::blueprint
++++
+label = "Platform layer stack: app code calls portable sys/* services, compiled i18n catalogs, or OS-scoped native/* escape hatches, all backed by zero-CGO bindings to macOS, Windows, Linux Wayland, or the Software backend."
+grid = [56, 19]
+parts = [
+  { id = "app", at = [19, 1], size = [18, 3], label = "App & ui.View", note = "any goroutine", accent = true },
+  { id = "mid", kind = "region", at = [2, 6], size = [52, 5.5], label = "zero-CGO platform layer" },
+  { id = "sys", at = [4, 7.2], size = [15, 3.2], label = "sys/*", note = "menus · shell · paths · input" },
+  { id = "i18n", at = [20.5, 7.2], size = [15, 3.2], label = "i18n & sys/locale", note = "catalogs · plurals · RTL" },
+  { id = "native", at = [37, 7.2], size = [15, 3.2], label = "native/*", note = "no build tags needed", fill = "dots" },
+  { id = "os", at = [10, 14], size = [36, 3.5], label = "Zero-CGO OS Bindings (c0)", note = "AppKit/Metal · Win32/D3D12 · Wayland/Vulkan · Software", fill = "solid" },
+]
+links = [
+  { from = "app.s:0.2", to = "sys.n", style = "signal" },
+  { from = "app.s:0.5", to = "i18n.n", style = "signal" },
+  { from = "app.s:0.8", to = "native.n", style = "dashed" },
+  { from = "sys.s", to = "os.n:0.22" },
+  { from = "i18n.s", to = "os.n:0.5" },
+  { from = "native.s", to = "os.n:0.78", style = "dashed" },
+]
+dims = [
+  { from = [10, 17.5], to = [46, 17.5], label = "macOS · Windows · Linux Wayland · Software", offset = 0.9 },
+]
++++
+::
 
 ## Guides in This Section
 
@@ -39,47 +49,39 @@ flowchart TD
 ::
 :::
 
-| Guide | Packages Covered | What You'll Learn |
-| :--- | :--- | :--- |
-| [Menus, Dialogs & Clipboard](./menus-dialogs-and-clipboard.md) | `sys/menu`, `sys/dialog`, `sys/clipboard`, `sys/transfer` | Declarative app/window/context menus, roles, accelerators, badges & icons, native file/folder/message dialogs, rich/lazy/concealed clipboard I/O, live clipboard watching, and cross-app drag-and-drop data transfer. |
-| [Shell & Desktop Integration](./shell-and-desktop.md) | `sys/shell`, `sys/paths`, `sys/theme`, `sys/spelling` | Capability probing, system tray icons, desktop notifications, URL schemes & deep links, single-instance locking, recent documents, login items, power/network monitoring, OS keychain secrets, global hotkeys, standard OS paths, theme/accessibility observation, and macOS spell-checking. |
-| [Internationalization & Localization](./i18n-and-localization.md) | `i18n`, `sys/locale` | `go tool etch i18n` compiled catalogs, `i18n.Text` & `i18n.T`, CLDR pluralization, locale-aware number/date/relative-time formatting, pseudo-localization (`en-XA`, `ar-XB`), OS locale/region detection, and live locale/RTL switching via `ui` and `go tool etch ctl i18n`. |
-| [Native Platform Escape Hatches & Input Types](./native-platform.md) | `native/macos`, `native/windows`, `native/linux`, `sys/input` | macOS Vibrancy/Liquid Glass, Dock & activation policy, Metal/IOSurface interop; Windows 11 Mica/Acrylic/Tabbed backdrops, JumpLists & ThumbBars; Linux Vulkan/DMA-BUF interop; and `sys/input` keycodes, platform modifiers, `TextInputClient`, and accessibility vocabulary. |
+## Design Conventions
 
-## Design Conventions Across `sys/*` and `native/*`
-
-1. **Zero-CGO, Universal Compilation**: Every `native/*` package compiles on all desktop targets (`darwin`, `windows`, `linux`) without requiring build tags in application code. Unsupported platform APIs degrade to documented no-ops, `false` capability checks, or `0` handles.
-2. **Runtime Capability Probing**: Because desktop environments vary—especially across Linux Wayland compositors (XDG portal availability, D-Bus session status, notification daemons) and macOS sandboxed vs. bundled runs—probe runtime support with `menu.AppMenuSupported()`, `menu.WindowMenuSupported()`, `clipboard.WatchSupported()`, `shell.*Supported()`, `spelling.Available()`, `windows.JumpList.Supported()`, and `linux.SupportsDMABuf()`.
-3. **App Lifecycle Preconditions**: Most OS-backed calls require an initialized `etch.App` (inside or after `etch.App.WhenReady` / `etch.App.Run`). Functions safe to call before `App.Run`—such as `sys/paths.Get`, `sys/locale.SetLanguages`, `sys/menu.NewMenu`, `sys/menu.SetAppMenu`, `sys/menu.AppMenuSupported`, `sys/spelling.Available`, and `native/macos.Dock.SetMenu`—are explicitly noted in each guide.
-4. **Main-Thread Marshaling**: Callbacks delivered by the OS (`MenuItem.Click`, `Tray.OnClick`, `Notification.OnClick`, `GlobalShortcut.Register`, `Power.OnSuspend`, `Network.OnChanged`, `locale.OnLocaleChanged`, `clipboard.Watch`, `DragOptions.Done`) always run on the main thread. Blocking dialogs (`sys/dialog`) and OS credential queries (`sys/shell.Secrets`) are safe from any goroutine; see each section for re-entrancy details.
+| Convention | Rule |
+| :--- | :--- |
+| **Universal compilation** | `native/macos`, `native/windows`, and `native/linux` compile on every OS with zero build tags; unsupported APIs degrade to no-ops, `false`, `0`, or `ErrUnsupported`. |
+| **Capability probing** | Probe runtime availability—especially on Linux Wayland compositors and unbundled macOS runs—via `menu.AppMenuSupported()`, `menu.WindowMenuSupported()`, `clipboard.WatchSupported()`, `shell.*Supported()`, `spelling.Available()`, `windows.JumpList.Supported()`, and `linux.SupportsDMABuf()`. |
+| **Lifecycle precondition** | Most OS-backed calls require an initialized `etch.App` (`WhenReady` / `Run`). Pre-`Run` safe exceptions (`paths.Get`, `locale.SetLanguages`, `menu.NewMenu`, `menu.SetAppMenu`, `menu.AppMenuSupported`, `spelling.Available`, `macos.Dock.SetMenu`) are noted per guide. |
+| **Threading** | OS-delivered callbacks (`MenuItem.Click`, `Tray.OnClick`, `Notification.OnClick`, `GlobalShortcut`, `Power.*`, `Network.OnChanged`, `locale.OnLocaleChanged`, `clipboard.Watch`, `DragOptions.Done`) run on the **main thread**. Blocking dialogs and `shell.Secrets` are safe from any goroutine. |
 
 ::callout
 +++
 type = "important"
 title = "Linux requires Wayland"
 +++
-Etch's Linux windowing backend is **Wayland-only** (`wlx` / `xdg-shell`, requiring `WAYLAND_DISPLAY`). Pure X11 sessions and `Xvfb` fail at `etch.App.Run`. For headless CI tests without a Wayland compositor, use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) with the deterministic Software backend.
+Etch's Linux windowing backend is :hl[Wayland-only]{color="amber" variant="soft"} (`wlx` / `xdg-shell`, requiring `WAYLAND_DISPLAY`). Pure X11 sessions and `Xvfb` fail at `etch.App.Run`. Use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) with the Software backend for headless CI tests.
 ::
 
-## Consolidated Cross-Platform OS Parity & Gotchas Matrix
-
-Use this matrix as a quick reference for platform differences across Etch 1.0's four runtime targets:
+## Cross-Platform Parity & Gotchas Matrix
 
 | Capability | macOS (Metal) | Windows (Direct3D 12) | Linux (Wayland / Vulkan) | Software (CPU / `uitest`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Windowing & Display Server** | AppKit (`NSWindow` + `CAMetalLayer`) | Win32 + `DirectComposition` (`dcomp.dll`) | **Wayland-only** (`wlx` / `xdg-shell`, requires `WAYLAND_DISPLAY`; pure X11 / `Xvfb` fails at `App.Run`) | Headless `ui/uitest` or GPU-fallback host blit |
-| **Vibrancy / Mica / Liquid Glass** | `NSVisualEffectView` (`macos.Vibrancy*`) + macOS 26+ Liquid Glass (`VibrancyGlass`, `VibrancyGlassClear`); honors `c.Env().ShowsMaterial` | Windows 11 22H2+ DWM backdrops (`windows.VibrancyMica`, `Acrylic`, `Tabbed`); honors `c.Env().ShowsMaterial` | No native OS backdrop material (`ShowsMaterial` false); draw your own surface or `BackdropBlur` | No OS material; CPU `BackdropBlur` supported |
-| **Frameless Chrome & Titlebar Buttons** | `TitleBarHidden` / `TitleBarHiddenInset` keeps traffic lights on start edge; `SetWindowButtonsTheme` ignored | `TitleBarHidden` + `TitleBarHeight` + `SetWindowButtonsTheme` draws controls on end edge; `HideWindowButtons` keeps top resize edge | Client-side buttons via `theme.WindowButtons()` (may be empty on tiling WMs); `SetWindowButtonsTheme` supported | No OS chrome |
-| **App & Window Menus (`sys/menu`)** | `SetAppMenu` supported (default menu bar auto-installed); `SetWindowMenu` unsupported (no-op) | Both `SetAppMenu` and `SetWindowMenu` (`AutoHideMenuBar`) supported | Both `SetAppMenu` and `SetWindowMenu` are no-ops; handle shortcuts in-window or use [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md) | No OS menu bar |
-| **Flyouts & Popups** | Native shadow & optional `NSPopover`; outside clicks **pass through** (except on `Anchor`); `OnClose` cancelable | Win11 rounded shadow & outline; outside clicks consumed; `OnClose` cancelable | Outside clicks consumed; **compositor dismisses popups directly (`OnClose` is non-cancelable)**; draw your own rounded border/shadow | Headless `ui/uitest` requires `tv.EnableFlyouts()` (else `c.OpenFlyout` returns `nil`) |
-| **Window Icon (`win.SetIcon`)** | No-op (macOS windows use bundle icon; override Dock icon via `macos.Dock.SetIcon`) | Supported (titlebar + taskbar icon) | **Returns `ErrUnsupported`** (Wayland uses the app's `.desktop` icon) | N/A |
-| **Native Spell-Checking (`sys/spelling`)** | Supported (`NSSpellChecker`, grammar, user dictionary, inline predictions) | Unsupported (`Available() == false`; all calls are safe no-ops) | Unsupported (`Available() == false`; all calls are safe no-ops) | Unsupported (`Available() == false`) |
-| **External GPU Textures (`ExternalTextureDesc`)** | `IOSurface` (`RGBA8Premul`, `BGRA8Premul`, `NV12`, `I420`) & `MTLTexture` + `MTLSharedEvent` | `DXGIShared` (`RGBA8Premul`, `BGRA8Premul`, `NV12`) + `ID3D12Fence`; **no `I420`**, **`HasKeyedMutex` unwired in 1.0** | `VkImage` & **single-plane `DMABuf` only** (`RGBA8Premul`/`BGRA8Premul`; no multi-plane `NV12`/`I420`, successful import transfers POSIX FD ownership) + timeline `VkSemaphore` | `ExternalHandleSoftwareBuffer` (`RGBA8Premul`, `BGRA8Premul`, `NV12`, `I420`) |
+| **Windowing** | AppKit (`NSWindow` + `CAMetalLayer`) | Win32 + `DirectComposition` (`dcomp.dll`) | Wayland-only (`wlx` / `xdg-shell`; X11/`Xvfb` fails at `App.Run`) | Headless `ui/uitest` or GPU-fallback blit |
+| **Vibrancy / Backdrop** | `NSVisualEffectView` (`macos.Vibrancy*`) + macOS 26+ Liquid Glass (`VibrancyGlass`, `VibrancyGlassClear`); honors `c.Env().ShowsMaterial` | Win11 22H2+ DWM (`windows.VibrancyMica`, `Acrylic`, `Tabbed`); honors `c.Env().ShowsMaterial` | No OS backdrop (`ShowsMaterial` false); draw surface or `BackdropBlur` | No OS material; CPU `BackdropBlur` supported |
+| **Frameless Chrome** | `TitleBarHidden` / `TitleBarHiddenInset` keeps traffic lights on start edge; `SetWindowButtonsTheme` ignored | `TitleBarHidden` + `TitleBarHeight` + `SetWindowButtonsTheme` on end edge; `HideWindowButtons` keeps top resize edge | Client-side buttons via `theme.WindowButtons()` (may be empty on tiling WMs); `SetWindowButtonsTheme` supported | No OS chrome |
+| **Menus (`sys/menu`)** | `SetAppMenu` supported (default bar auto-installed); `SetWindowMenu` is a no-op | `SetAppMenu` + `SetWindowMenu` (`AutoHideMenuBar`) supported | Both are no-ops; handle shortcuts in-window or use [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md) | No OS menu bar |
+| **Flyouts & Popups** | Native shadow & optional `NSPopover`; outside clicks **pass through** (except `Anchor`); `OnClose` cancelable | Win11 rounded shadow & outline; outside clicks consumed; `OnClose` cancelable | Outside clicks consumed; compositor dismisses directly (`OnClose` non-cancelable); draw own border/shadow | Requires `tv.EnableFlyouts()` (else `c.OpenFlyout` returns `nil`) |
+| **Window Icon (`SetIcon`)** | No-op (uses bundle icon; override Dock via `macos.Dock.SetIcon`) | Supported (titlebar + taskbar) | Returns `ErrUnsupported` (uses `.desktop` icon) | N/A |
+| **Spell-Check (`sys/spelling`)** | Supported (`NSSpellChecker`, grammar, dictionary, inline predictions) | `Available() == false`; safe no-ops | `Available() == false`; safe no-ops | `Available() == false` |
+| **External GPU Textures** | `IOSurface` (`RGBA8Premul`, `BGRA8Premul`, `NV12`, `I420`) & `MTLTexture` + `MTLSharedEvent` | `DXGIShared` (`RGBA8Premul`, `BGRA8Premul`, `NV12`) + `ID3D12Fence`; no `I420`, `HasKeyedMutex` unwired in 1.0 | `VkImage` & single-plane `DMABuf` only (`RGBA8Premul`/`BGRA8Premul`; no `NV12`/`I420`, import transfers FD ownership) + timeline `VkSemaphore` | `ExternalHandleSoftwareBuffer` (`RGBA8Premul`, `BGRA8Premul`, `NV12`, `I420`) |
 
 ## See Also
 
-- [Getting Started](../getting-started/index.md) — Installation, Quickstart, and Etch 1.0 architecture
-- [Core App & UI](../core/index.md) — `etch.App`, `etch.Window`, `Flyout`, input, focus, and UI drag-and-drop
-- [External Textures & GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — Importing `IOSurface` / `Vulkan` / `DMA-BUF` handles via `gfx/gpu.ExternalTextureDesc`
-- [Automation, Control Plane & Probing (`etch ctl`)](../tooling-and-testing/ctl-automation-and-probing.md) — Live inspection and `go tool etch ctl i18n` / `go tool etch ctl env` overrides
+- [Core App & UI](../core/index.md) — `etch.App`, `etch.Window`, `Flyout`, input, focus, and drag-and-drop
+- [External Textures & GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — `gfx/gpu.ExternalTextureDesc` interop
+- [`etch ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Live `ctl i18n` and `ctl env` overrides
 - [API Reference: `gfx`, `sys`, `native`, `i18n`](../../reference/gfx-sys-native-api.md) — Complete exported symbol tables

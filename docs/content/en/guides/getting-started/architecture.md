@@ -7,41 +7,48 @@ badge = "Deep Dive"
 
 # Etch 1.0 Architecture
 
-Etch 1.0 is a vertically integrated desktop UI and GPU runtime written in pure Go :badge[CGO_ENABLED=0]{variant="accent"}. Instead of wrapping a browser engine or bolting a retained scene graph onto a generic immediate-mode canvas, Etch co-designs **four strictly layered tiers** — :badge[L3]{variant="accent"} → :badge[L2]{variant="info"} → :badge[L1]{variant="tip"} → :badge[L0]{variant="important"} — alongside a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
+Vertically integrated pure-Go desktop UI and GPU runtime :badge[CGO_ENABLED=0]{variant="accent"}. Four strictly layered tiers — :badge[L3]{variant="accent"} → :badge[L2]{variant="info"} → :badge[L1]{variant="tip"} → :badge[L0]{variant="important"} — over a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
 
-::callout
-+++
-type = "important"
-title = "The Guiding Runtime Invariant"
-+++
-Steady-state interaction—scrolling, hovering, springing, FLIP layout transitions, and partial repaints—must run at display refresh rate with **zero Go UI rebuilds**, **zero per-frame heap allocations**, and **zero GC pointer-scan pressure**.
+::callout{type="important" title="The Guiding Runtime Invariant"}
+Steady-state scrolling, hovering, springing, FLIP transitions, and partial repaints run at display refresh rate with :hl[zero Go UI rebuilds]{color="green"}, :hl[zero per-frame heap allocations]{color="green"}, and :hl[zero GC pointer-scan pressure]{color="green"}.
 ::
 
-## 1. System Overview & Semantic Tier DAG
+## 1. Semantic Tier DAG
 
-Etch enforces a strict acyclic import graph (`TestSemanticTierImportDAG` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go)) so higher layers never leak into lower layers and public packages never export internal types.
+`TestSemanticTierImportDAG` ([`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go)) enforces strictly downward imports so higher layers never leak into lower ones:
 
-```mermaid
-flowchart TD
-    App["Application"]
-    L3["L3 · kit/*"]
-    L2["L2 · ui · ui/uitest"]
-    L1["L1 · motion · internal/rt"]
-    L0["L0 · gfx/* · internal/gfx/* · internal/gpu/*"]
-    OS["OS · etch · sys/* · native/* · i18n · internal/os/*"]
-
-    App --> L3
-    L3 --> L2
-    L2 --> L1
-    L1 --> L0
-    L0 --> OS
-```
-
-Key architectural boundaries:
-- **[`kit/*`](../motion-and-kit/kit-overview.md)** :badge[L3]{variant="accent"} imports only public packages (`ui`, `gfx/*`, `sys/*`, `motion`)—never `internal/*`. Every `kit` primitive is 100% reproducible by external user code.
-- **`ui`** :badge[L2]{variant="info"} owns the retained node arena, reactive subscriptions, layout engine, and retained-segment encoder. It pushes compact scene transactions (`SceneTxn`) into L1 `rt.Surface`.
-- **`internal/rt`** :badge[L1]{variant="tip"} owns display-rate motion ([`ChannelBank`](../motion-and-kit/motion.md)), hit-testing (`hit.Index` / `hit.Router`), dirty-rect tracking (`DirtyGrid`), frame pacing (`pacing.Pacer`), GPU memory residency (`pacing.Residency`), and accessibility synchronization (`AccessSync`). It never imports `ui` or `kit`.
-- **`internal/gfx/scene`, `internal/gfx/gpu`, and `internal/gpu/*`** :badge[L0]{variant="important"} compile pointer-free `GPUScene` snapshots into hardware-adapted render dependency graphs (`RDGPlan`) and execute them directly on Metal, Direct3D 12, Vulkan 1.3, or Software.
+::blueprint
++++
+label = "Etch's five-tier architecture stack from Application down to OS bindings. Imports only point down; L3 kit reaches L1 motion, L0 gfx, and OS sys packages directly via public APIs."
+grid = [42, 23]
+projection = "iso"
+origin = [11, 14]
+parts = [
+  { id = "os", at = [0, 0], size = [9, 7], z = 0, label = "OS · sys/* · native/*", fill = "solid" },
+  { id = "l0", at = [0, 0], size = [9, 7], z = 3.2, label = "L0 · gfx/* · gpu/*", fill = "hatch" },
+  { id = "l1", at = [0, 0], size = [9, 7], z = 6.4, label = "L1 · motion · internal/rt", accent = true },
+  { id = "l2", at = [0, 0], size = [9, 7], z = 9.6, label = "L2 · ui · ui/uitest", fill = "grid" },
+  { id = "l3", at = [0, 0], size = [9, 7], z = 12.8, label = "L3 · kit/*", fill = "dots" },
+  { id = "app", at = [0, 0], size = [9, 7], z = 16, label = "Application" },
+]
+links = [
+  { from = "l3", to = "l1", at = [8.2, 2.2], style = "signal" },
+  { from = "l3", to = "l0", at = [8.2, 4.0], style = "signal" },
+  { from = "l3", to = "os", at = [8.2, 5.8], style = "signal" },
+]
+notes = [
+  { to = "app", at = [24, 3.5], text = "Composes any public layer" },
+  { to = "l3", at = [24, 6.7], text = "Public imports only — zero internal/*" },
+  { to = "l2", at = [24, 9.9], text = "Retained arena, scopes, layout, segments" },
+  { to = "l1", at = [24, 13.1], text = "ChannelBank, HitIndex, DirtyGrid, Pacer" },
+  { to = "l0", at = [24, 16.3], text = "GPUScene, RDGCompiler, Metal/D3D12/VK/SW" },
+  { to = "os", at = [24, 19.5], text = "etch, sys/*, native/*, i18n, c0/purego/wlx" },
+]
+dims = [
+  { from = [1.5, 4], to = [1.5, 19], label = "imports only point down", offset = 0 },
+]
++++
+::
 
 ## 2. End-to-End Frame Lifecycle
 
@@ -140,18 +147,30 @@ L2 emits into L1 `SceneStore` using a **unified retained-segment model** (`emit_
 
 ### 5.2 Render Dependency Graph Compiler (`RDGCompiler`)
 
-Every frame, `gpu.RDGCompiler.Compile` lowers `GPUScene` into a zero-allocation `RDGPlan` tailored to the active hardware `gpu.Caps`:
+Every frame, `gpu.RDGCompiler.Compile` lowers `GPUScene` into a zero-allocation `RDGPlan` tailored to `gpu.Caps`:
 
-```mermaid
-flowchart TD
-    Scene["GPUScene"] --> Mode{"GPU Caps"}
-    Mode -- "TBDR / UMA" --> TBDR["Memoryless Lowering"]
-    TBDR --> Tile["On-chip Tile SRAM · FB Fetch"]
-    Mode -- "Desktop IMR" --> IMR["L2 Scratch Lowering"]
-    IMR --> Scratch["Scratch Atlas · Coalesce · Hoist"]
-    Tile --> Blur["ROI Blur → Main Render"]
-    Scratch --> Blur
-```
+::blueprint
++++
+label = "RDGCompiler lowering paths: GPU Caps selects TBDR memoryless on-chip tile SRAM or IMR L2 scratch atlas, then feeds ROI Blur and Main Render."
+grid = [54, 13]
+parts = [
+  { id = "scene", at = [1, 4.5], size = [8.5, 4], label = "GPUScene", note = "pointer-free pools", fill = "solid" },
+  { id = "caps", at = [12.5, 4.5], size = [7, 4], label = "gpu.Caps", note = "select path" },
+  { id = "tbdr", at = [22.5, 1.2], size = [12, 4], label = "TBDR Memoryless", note = "Tile SRAM · FB Fetch", accent = true },
+  { id = "imr", at = [22.5, 7.6], size = [12, 4], label = "IMR L2 Scratch", note = "2 MiB atlas · hoist", fill = "hatch" },
+  { id = "blur", at = [37.5, 4.5], size = [7, 4], label = "ROI Blur", note = "compute pass" },
+  { id = "main", at = [46.5, 4.5], size = [6.5, 4], label = "Main", note = "RDGPlan", accent = true },
+]
+links = [
+  { from = "scene.e", to = "caps.w", style = "signal" },
+  { from = "caps.e:0.25", to = "tbdr.w", label = "TBDR / UMA", style = "signal" },
+  { from = "caps.e:0.75", to = "imr.w", label = "Desktop IMR" },
+  { from = "tbdr.e", to = "blur.w:0.35", style = "signal" },
+  { from = "imr.e", to = "blur.w:0.65" },
+  { from = "blur.e", to = "main.w", style = "signal" },
+]
++++
+::
 
 - **TBDR Memoryless path (`RDGLowerTBDRMemoryless`):** On Apple Silicon (Metal UMA) and TBDR Vulkan GPUs supporting lazily allocated attachments + dynamic rendering local read, up to `4` nested opacity/blend layers stay entirely inside on-chip Tile-SRAM with zero offscreen texture allocations or DRAM store/load round-trips.
 - **IMR L2 Scratch path (`RDGLowerIMRL2Scratch`):** On discrete desktop GPUs (Direct3D 12 and IMR Vulkan), top-level layer groups are shelf-packed into a 2048×2048 scratch atlas capped at `2 MiB` (`DefaultIMRScratchBudgetBytes`) so working sets stay resident in GPU L2 cache. Nested offscreen layers automatically isolate into scissored per-group render targets to prevent scratch read/write hazards. Finally, `coalesceScratchPasses` batches non-overlapping offscreen renders together and `hoistScratchPrePasses` moves independent scratch pre-renders ahead of the main framebuffer pass so the main render target never flushes mid-frame.
@@ -187,10 +206,6 @@ Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl
 
 ## See Also
 
-- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) — GPU pipeline internals, telemetry, and performance tuning.
-- [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) — deep dive into the Naga compiler, `EtchFrag` ABI, and `Params` reflection.
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — practical patterns for `Scope`, `Memo`, `Key`, `For`, and `State`.
-- [Motion](../motion-and-kit/motion.md) & [Presence & FLIP](../motion-and-kit/presence-and-flip.md) — using L1 `ChannelBank` channels effectively.
-- [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) — how Process A + Process B shared-memory live hosting works on top of L1/L0.
-- [Packages](../../reference/packages.md) — complete public package index and import DAG rules.
-- [API Reference: `etch` & `ui`](../../reference/etch-and-ui-api.md) & [`motion` & `ui/uitest`](../../reference/motion-and-testing-api.md) — Complete exported symbols across L1/L2 and headless testing.
+- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Views, Scopes & State](../core/views-scopes-and-state.md)
+- [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md)
+- [Packages](../../reference/packages.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`motion` & `uitest` API](../../reference/motion-and-testing-api.md)

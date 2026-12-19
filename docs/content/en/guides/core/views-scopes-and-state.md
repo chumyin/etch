@@ -7,37 +7,43 @@ badge = "L2"
 
 # Views, Scopes, and State
 
-Package `ui` (`ekesti.dev/etch/ui`) is Etch's declarative, retained-arena UI layer :badge[L2]{variant="info"}. You describe your interface as ordinary Go functions taking `*ui.Ctx`{.ts-type}, while under the hood `ui.View` maintains a persistent, cache-friendly arena of nodes, scopes, layout caches, and GPU scene segments—rebuilding only the minimal subtrees whose state actually changed, and bypassing Go rebuilds entirely for leaf text, color, and motion updates.
+Package `ui` (`ekesti.dev/etch/ui`) :badge[L2]{variant="info"} is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.View` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes and bypassing Go rebuilds for leaf text, color, and motion updates.
 
-```go [imports.go]
-// Imports used on this page
-import (
-	"context"
-	"time"
+## Retained Arena & Invalidation Paths
 
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/kit/edit"
-	"ekesti.dev/etch/ui"
-)
-```
+`ui.View` stores live nodes in **256-slot paged parallel slabs** (SoA) with generation-tagged `NodeID`s:
 
-## Mental Model: The Retained Arena Tree
+- **Dense slabs:** `headers`, `styles`, `boxes`, `visuals`, `caches` (measure cache).
+- **Pooled tables:** `textPool` and `interactPool` (free-list recycled).
+- **Sparse facet maps:** `borders`, `shadows`, `brushes`, `transforms`, `scrolls`, `portals`, `materials`, `accesses` — tracked by `SparseMask` for O(facets) unmount cleanup.
 
-Unlike an immediate-mode GUI that discards and recreates every widget each frame, `ui.View` stores the live UI tree in **256-slot paged parallel slabs** (struct-of-arrays) with generation-tagged `NodeID`s:
-
-- **Dense slabs (every live node):** `headers` (parent/child/sibling links, key, flags, dirty bits, owned scope), `styles` (layout style), `boxes` (resolved geometry), `visuals` (background, radii, opacity, clip), and `caches` (measure cache slots).
-- **Pooled tables:** `textPool` and `interactPool` (free-list recycled slots for text nodes and interactive handlers).
-- **Sparse feature maps:** Optional facets (`borders`, `shadows`, `brushes`, `transforms`, `scrolls`, `portals`, `materials`, `accesses`, etc.) allocated only for nodes that opt in, tracked by a bitmask (`SparseMask`) so unmounting cleans up in O(facets) time.
-
-```mermaid
-flowchart TD
-    State["State.Set"] --> D{"Subscriber"}
-    D -- "Scope" --> S["Dirty Scope → Reconcile → Layout"]
-    D -- "Leaf" --> L["Patch Leaf"]
-    D -- "Channel" --> C["Update L1 ChannelBank"]
-    S --> Emit["Emit Segment"]
-    L --> Emit
-```
+::blueprint
++++
+label = "State.Set fans out by subscriber type: Scope rebuilds dirty scope, reconciles, lays out, and emits a retained segment; Leaf patches text or color directly with zero rebuild; Channel updates L1 ChannelBank directly."
+grid = [56, 15]
+parts = [
+  { id = "set", at = [0.5, 5.5], size = [8.5, 4], label = "State.Set(v)", note = "any goroutine", fill = "solid" },
+  { id = "scope", at = [13, 1.0], size = [11.5, 3.6], label = "Dirty Scope", note = "reconcile · layout" },
+  { id = "leaf", at = [13, 5.7], size = [11.5, 3.6], label = "Leaf Sub", note = "TextState / StateColor", accent = true },
+  { id = "chan", at = [13, 10.4], size = [11.5, 3.6], label = "L1 Channel", note = "StateFloat · Bind*", fill = "dots" },
+  { id = "seg", at = [28.5, 1.0], size = [12, 3.6], label = "Emit Segment", note = "reuse clean subtrees" },
+  { id = "patch", at = [28.5, 5.7], size = [12, 3.6], label = "Patch in Place", note = "zero Go rebuild", accent = true },
+  { id = "bank", at = [28.5, 10.4], size = [12, 3.6], label = "ChannelBank", note = "60–120 Hz GPU step", fill = "hatch" },
+  { id = "gpu", at = [44, 5.5], size = [11, 4], label = "GPUScene", note = "dirty ranges only", fill = "solid" },
+]
+links = [
+  { from = "set.e:0.25", to = "scope.w", label = "Get(c)" },
+  { from = "set.e:0.5", to = "leaf.w", style = "signal" },
+  { from = "set.e:0.75", to = "chan.w", style = "signal" },
+  { from = "scope.e", to = "seg.w" },
+  { from = "leaf.e", to = "patch.w", style = "signal" },
+  { from = "chan.e", to = "bank.w", style = "signal" },
+  { from = "seg.e", to = "gpu.w:0.25" },
+  { from = "patch.e", to = "gpu.w:0.5", style = "signal" },
+  { from = "bank.e", to = "gpu.w:0.75", style = "signal" },
+]
++++
+::
 
 ### Constructing a `ui.View`
 
@@ -58,13 +64,21 @@ win, err := etch.NewWindow(etch.WindowOptions{
 
 #### `ui.ViewOptions`
 
-| Field | Type | Default / Behavior |
-| :--- | :--- | :--- |
-| `ReducedMotion` | `*bool` | Overrides the OS reduced-motion preference when non-nil. |
-| `RespectTextScale` | `*bool` | Honors OS accessibility text scaling (defaults to `true` when `nil`). |
-| `Context` | `context.Context` | Parent context for all `ui.Task` goroutines spawned in this view (defaults to `context.Background()`). |
-| `DisableTasks` | `bool` | Prevents `ui.Task` from spawning goroutines (useful in deterministic snapshot tests). |
-| `DisableDevControl` | `bool` | Disables dev inspector / control hooks for this view (set automatically on child flyouts). |
+::param-field{name="ReducedMotion" type="*bool" default="nil"}
+Overrides OS reduced-motion preference when non-nil.
+::
+::param-field{name="RespectTextScale" type="*bool" default="true"}
+Honors OS accessibility text scaling when `nil` or `true`.
+::
+::param-field{name="Context" type="context.Context" default="context.Background()"}
+Parent context inherited by all `ui.Task` goroutines in this view.
+::
+::param-field{name="DisableTasks" type="bool" default="false"}
+Prevents `ui.Task` from spawning goroutines (deterministic snapshot tests).
+::
+::param-field{name="DisableDevControl" type="bool" default="false"}
+Disables dev inspector hooks (set automatically on child flyouts).
+::
 
 #### Key `*ui.View` and `*ui.Ctx` Lifecycle Methods
 
@@ -77,12 +91,8 @@ win, err := etch.NewWindow(etch.WindowOptions{
 
 ### Build-Pass Lifetimes Rule
 
-::callout
-+++
-type = "caution"
-title = "Build-pass scratch arena lifetimes"
-+++
-`*ui.Ctx`, `ui.Handle`, `ui.Float`, and reactive [`ui.Color`](./styling-and-chrome.md) values are backed by **per-frame scratch arenas** valid only during the synchronous build pass. Never store them in structs or capture them inside goroutines or async callbacks. Persistent, cross-frame handles are `*ui.State[T]`, `*ui.Ref`, `*ui.ScrollState`, and `*ui.SpringState`.
+::callout{type="caution" title="Build-pass scratch arena lifetimes"}
+`*ui.Ctx`, `ui.Handle`, `ui.Float`, and reactive `ui.Color` values point into :hl[per-frame scratch arenas]{color="red"} valid only during the synchronous build pass. Never store them in structs or goroutines — persist `*ui.State[T]`, `*ui.Ref`, `*ui.ScrollState`, and `*ui.SpringState` instead.
 ::
 
 ## Fine-Grained Invalidation: `Scope` and `Memo`
@@ -532,11 +542,5 @@ ui.Row(c).Gap(8).Cross(ui.AlignCenter).Body(func() {
 
 ## See Also
 
-- [Application Lifecycle and Windows](./app-and-windows.md) — `etch.App`, `etch.NewWindow`, and main-thread rules.
-- [Layout](./layout.md) — Box model, flex/grid/wrap, and how retained layout caching works.
-- [Motion](../motion-and-kit/motion.md) — `ui.Spring`, `ui.Transition`, `ui.StateFloat`, and zero-rebuild `.Bind*` channels.
-- [Presence and FLIP](../motion-and-kit/presence-and-flip.md) — Enter/exit lifecycles with `ui.Presence` and `LayoutTransition`.
-- [Architecture](../getting-started/architecture.md) — Deep dive into L2 -> L1 -> L0 slabs, segments, and `ChannelBank`.
-- [Testing with uitest](../tooling-and-testing/testing-with-uitest.md) — Virtual-clock testing for `ui.Every`/`ui.After`, `ui.Task`, and scopes.
-- [API Reference: `ui` Views, Scopes & State](../../reference/etch-and-ui-api.md) — Exact signatures for `View`, `Ctx`, `Scope`, `State[T]`, `Use`, `For`, and `Task`.
-- [Notes App Tutorial (Step 2)](../getting-started/tutorial-notes-app.md#step-2-reactive-state-model-notesmodelgo) — Real-world reactive state and scoped rebuilds.
+- [App & Windows](./app-and-windows.md) · [Layout](./layout.md) · [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md)
+- [Architecture](../getting-started/architecture.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

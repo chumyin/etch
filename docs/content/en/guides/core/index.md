@@ -8,52 +8,54 @@ collapsed = true
 
 # Core App and UI
 
-The Core section documents the two foundational packages every Etch 1.0 desktop application builds on:
+Foundational packages every Etch app imports: **`etch`** (`ekesti.dev/etch` — process, windows, flyouts, screens) and **`ui`** (`ekesti.dev/etch/ui` — retained-arena views, scopes, layout, styling, input, text) :badge[L2]{variant="info"}.
 
-- **Root `etch`** (`ekesti.dev/etch`) — Process lifecycle (`etch.App`), native event loop and main-thread dispatch, OS windows (`*etch.Window`{.ts-type}), child flyouts (`etch.NewFlyout`), display metrics (`etch.Screen`), window state persistence, and native data drags.
-- **Declarative UI `ui`** (`ekesti.dev/etch/ui`) — Retained-arena node tree (`ui.View`, `*ui.Ctx`{.ts-type}), fine-grained `ui.Scope`/`ui.Memo` reactivity, `ui.State[T]`{.ts-type}, Flex/Wrap/Grid/Custom layout, wide-gamut styling and GPU materials, input/focus/IME/DnD/accessibility, and native-shaped text backed by `gfx/text`.
+::blueprint
++++
+label = "Core architecture map: etch.App manages Window, Screen, and Flyout, which host ui.View containing Scopes/State/Layout, Styling/Chrome/Portals, and Input/Focus/DnD/Text."
+grid = [52, 13]
+parts = [
+  { id = "app", at = [0.5, 4.5], size = [8.5, 4], label = "etch.App", note = "main thread", fill = "solid" },
+  { id = "win", at = [12, 4.5], size = [10, 4], label = "Window · Flyout", note = "Screen metrics" },
+  { id = "view", at = [25, 4.5], size = [8.5, 4], label = "ui.View", note = "retained arena", accent = true },
+  { id = "core", at = [36.5, 0.8], size = [15, 3.2], label = "Scopes · State · Layout", note = "L2 reactivity" },
+  { id = "look", at = [36.5, 4.9], size = [15, 3.2], label = "Styling · Chrome · Portals", note = "materials · z-order" },
+  { id = "io", at = [36.5, 9.0], size = [15, 3.2], label = "Input · Focus · DnD · Text", note = "IME · a11y · shaping" },
+]
+links = [
+  { from = "app.e", to = "win.w", style = "signal" },
+  { from = "win.e", to = "view.w", style = "signal" },
+  { from = "view.e", to = "core.w" },
+  { from = "view.e", to = "look.w" },
+  { from = "view.e", to = "io.w" },
+]
++++
+::
 
-## Mental Map of Core App & UI
+1. :hl[One main thread, thread-safe everywhere else]{color="accent"} — `etch` locks `main()` to the OS main thread and marshals cross-goroutine calls and `ui.State.Set` automatically.
+2. **Retained L2, zero-rebuild L1 fast paths** — Isolate rebuilds with `ui.Scope`/`Memo`/`For`; skip Go rebuilds entirely for `ui.TextState`, `ui.StateColor`, `Interactive`, and `ui.Spring` + `Bind*`.
+3. **Plain Go composition** — Decorators are `func(ui.Handle) ui.Handle`; cleanup hooks bind via `ui.Use` (`Dispose()` / `Close() error`).
 
-```mermaid
-flowchart LR
-    App["etch.App"] --> Win["Window · Screen · Flyout"]
-    Win --> View["ui.View"]
-    View --> Core["Scopes · State · Layout"]
-    View --> Look["Styling · Chrome · Portals"]
-    View --> IO["Input · Focus · DnD · Text"]
-```
-
-### How the Pieces Connect
-
-1. **One Main Thread, Thread-Safe Everything Else:** `etch` pins `main()` to the OS main thread and forwards cross-goroutine `Window` calls and `ui.State.Set` notifications automatically.
-2. **Retained L2 Tree, Zero-Rebuild L1 Fast Paths:** Build your UI declaratively inside `ui.View`, isolate updates with `ui.Scope`/`ui.Memo`/`ui.For`, and bypass Go rebuilds entirely for live text (`ui.TextState`), colors (`ui.StateColor`), hover transitions (`Handle.Interactive`), and GPU motion (`ui.Spring` + `Bind*`).
-3. **Composable Go Functions, Not Template Languages:** Styling decorators are ordinary `func(ui.Handle) ui.Handle`{.ts-type} functions; containers compose via `.Body(func() { ... })`; cleanup hooks attach deterministically via `ui.Use` (`Dispose()` / `Close() error`).
-
-## Guides in This Section
+## Guides
 
 :::cards{cols=2}
-::card{title="Application Lifecycle and Windows" href="/guides/core/app-and-windows" badge="etch" description="etch.App, Run & WhenReady, WindowOptions, runtime window properties & events, WindowState/StateKey persistence, etch.Screen multi-DPI metrics, active window appearance, main-thread dispatch, teardown/panic contracts, graceful shutdown, and macOS Dock reopen."}
+::card{title="App & Windows" href="/guides/core/app-and-windows" badge="etch" description="etch.App, WhenReady/Run, WindowOptions, runtime props & events, StateKey persistence, Screen DPI, main-thread dispatch, shutdown, and Dock reopen."}
 ::
-::card{title="Views, Scopes, and State" href="/guides/core/views-scopes-and-state" badge="L2" description="Retained arena slabs, ui.New & *ui.Ctx lifetimes, ui.Scope/ui.Memo, auto-subscribed c.Env(), ui.State/ui.UseState, ui.Use unmount cleanup, ui.Key & virtualized ui.For, ui.Provide/ContextKey.Get, ui.Ref, ui.Task async recipes, timers, thread-safety matrix, and L2 vs. L1 update paths."}
+::card{title="Views, Scopes & State" href="/guides/core/views-scopes-and-state" badge="L2" description="Retained slabs, ui.New, Scope/Memo, c.Env(), State/UseState, ui.Use cleanup, Key & virtualized For, Provide/ContextKey, Ref, Task, timers, and thread safety."}
 ::
-::card{title="Layout" href="/guides/core/layout" badge="Layout" description="Border-box & logical RTL padding, Size (Px, Pct, Auto, Hug, Fill, Flex, Min/Max, Aspect), Flex (Row/Col, alignment, gap, shrink), Wrap, CSS-style Grid, ZStack/floats/insets, scrollport rules, intrinsic caching, RelayoutBoundary, ui.Custom, ui.Responsive, and ui.Viewport vs. ui.For."}
+::card{title="Layout" href="/guides/core/layout" badge="Layout" description="Border-box & RTL padding, Size modes, Flex (Row/Col), Wrap, Grid, ZStack/Float/Inset, scrollports, caching, RelayoutBoundary, Custom, Responsive, and Viewport."}
 ::
-::card{title="Styling and Chrome" href="/guides/core/styling-and-chrome" badge="Visuals" description="Extended-sRGB / Display P3 / Oklch ui.Color, gradient ui.Brush, borders, CornerStyle (circular, squircle, bevel), box shadows, opacity & BlendMode isolation, Clip, BackdropBlur & progressive blur filters, ui.Material, c.Env(), Light/Dark theme switching & design tokens, and WithFg/WithTextStyle/WithDisabled cascade."}
+::card{title="Styling & Chrome" href="/guides/core/styling-and-chrome" badge="Visuals" description="Extended-sRGB/P3/Oklch Color, Brush, Border, CornerStyle, Shadow, BlendMode, Clip, backdrop/progressive blur, Material, c.Env(), theming, and cascades."}
 ::
-::card{title="Text and Rich Text" href="/guides/core/text-and-rich-text" badge="Typography" description="ui.Text, ui.TextState, ui.TextSource, clickable ui.RichText spans, Handle.Selectable copy/selection, and gfx/text native shaping (CoreText / DirectWrite / Pango), word wrap & balancing, grapheme-safe ellipsis, incremental DocLayout, font registration/fallback, decorations, and vector glyph outlines."}
+::card{title="Text & Rich Text" href="/guides/core/text-and-rich-text" badge="Typography" description="ui.Text, TextState, TextSource, clickable RichText, Selectable, and gfx/text (CoreText/DirectWrite/Pango) shaping, wrap/balance, DocLayout, and glyph outlines."}
 ::
-::card{title="Input, Focus, IME, DnD & Accessibility" href="/guides/core/input-focus-and-dnd" badge="Interaction" description="Pointer/click/wheel/keyboard handlers, capture & hit-testing (HitSlop, Opaque, PassThrough, PreserveFocus), shortcuts, focus scopes & traps, Handle.TextInput IME composition, internal & native sys/transfer Drag & Drop, and ui.Access assistive trees & live regions."}
+::card{title="Input, Focus & DnD" href="/guides/core/input-focus-and-dnd" badge="Interaction" description="Pointer/wheel/key routing, capture & hit-testing, shortcuts, focus traps, Handle.TextInput IME, internal & native sys/transfer DnD, and ui.Access."}
 ::
-::card{title="Flyouts and Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout & c.OpenFlyout windows (FitContent, placement flipping, native shadows & NSPopover, live-mode proxying) vs. in-window ui.Portal (z-order bands, modal/focus-trap edge cases), Handle.AnchorTo, and Handle.Anchor."}
+::card{title="Flyouts & Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout / c.OpenFlyout (FitContent, flipping, NSPopover, live proxy) vs. in-window ui.Portal (z-order, modal/focus-trap), AnchorTo & Anchor."}
 ::
 :::
 
 ## See Also
 
-- [Getting Started](../getting-started/index.md) — Installation, Quickstart, end-to-end Notes App tutorial, and Etch architecture overview.
-- [Motion and Kit](../motion-and-kit/index.md) — Springs, transitions, FLIP layout animations, scroll physics, and headless `kit` components.
-- [Graphics and Shaders](../graphics-and-shaders/index.md) — 2D `ui.Canvas`, images/SVG, AOT `.etch.wgsl` shaders, external GPU textures, and backend performance.
-- [Platform and System](../platform-and-system/index.md) — Menus, dialogs, clipboard, desktop shell/tray, `i18n` localization, and OS-specific `native/*` escape hatches.
-- [Tooling and Testing](../tooling-and-testing/index.md) — `etch` CLI (`go tool etch`), `go tool etch dev` live mode, `go tool etch ctl` automation, and `ui/uitest` deterministic testing.
-- [Reference](../../reference/index.md) — Package map and complete public API indexes.
+- [Getting Started](../getting-started/index.md) · [Motion & Kit](../motion-and-kit/index.md) · [Graphics & Shaders](../graphics-and-shaders/index.md)
+- [Platform & System](../platform-and-system/index.md) · [Tooling & Testing](../tooling-and-testing/index.md) · [Reference](../../reference/index.md)

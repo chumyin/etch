@@ -6,17 +6,7 @@ description = "Style Etch nodes with extended-sRGB/P3/Oklch colors, gradient bru
 
 # Styling and Chrome
 
-Etch styles UI nodes through fluent, allocation-free modifiers on `ui.Handle`. Rather than introducing a separate stylesheet language or mutable style-sheet objects, reusable styling in Etch is written as ordinary Go decorator functions (`func(ui.Handle) ui.Handle`{.ts-type}), while reactive colors, hover states, backdrop blurs, and custom WGSL materials compile directly to L1/L0 GPU passes.
-
-```go [imports.go]
-// Imports used on this page
-import (
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/gfx/gpu"
-	"ekesti.dev/etch/sys/theme"
-	"ekesti.dev/etch/ui"
-)
-```
+Allocation-free styling modifiers on `ui.Handle`. Reusable styles are plain Go decorators (`func(ui.Handle) ui.Handle`); reactive colors, hover states, backdrop blurs, and WGSL materials compile directly to L1/L0 GPU passes.
 
 ## Color (`ui.Color`) and Wide-Gamut / Linear Handling
 
@@ -83,17 +73,29 @@ ui.Box(c).Size(ui.Fill, ui.Px(160)).Radius(16).BgBrush(heroBrush)
 
 ## Borders and Strokes (`ui.Border`)
 
-Attach a stroke with `.Border(ui.Border{...})`, or use the shorthand constructors `ui.Stroke(width, color)` and `ui.StrokeSides(top, right, bottom, left, color)`:
+Attach with `.Border(ui.Border{...})` or shorthand `ui.Stroke(width, color)` / `ui.StrokeSides(t, r, b, l, color)`:
 
-| Field | Type | Default / Behavior |
-| :--- | :--- | :--- |
-| `Width` | `float32` | Uniform stroke width in DIPs. |
-| `Sides` | `[4]float32` | Per-side `[Top, Right, Bottom, Left]` overrides when non-zero. |
-| `Color` | `ui.Color` | Solid stroke color. |
-| `Brush` | `ui.Brush` | Gradient stroke (overrides `Color` when active). |
-| `Style` | `ui.BorderStyle` | `BorderSolid` (default), `BorderDashed`, or `BorderDotted`. |
-| `Position` | `ui.BorderPosition` | `BorderInside` (default, insets content by `1.0×` width), `BorderCenter` (`0.5×`), or `BorderOutside` (`0×`). |
-| `DashPeriod`, `DashLen`, `DashPhase` | `float32` | Custom dash rhythm and animated phase offset in DIPs. |
+::param-field{name="Width" type="float32" default="0"}
+Uniform stroke width in DIPs.
+::
+::param-field{name="Sides" type="[4]float32"}
+Per-side `[Top, Right, Bottom, Left]` overrides when non-zero.
+::
+::param-field{name="Color" type="ui.Color"}
+Solid stroke color.
+::
+::param-field{name="Brush" type="ui.Brush"}
+Gradient stroke (overrides `Color` when active).
+::
+::param-field{name="Style" type="ui.BorderStyle" default="BorderSolid"}
+`BorderSolid`, `BorderDashed`, or `BorderDotted`.
+::
+::param-field{name="Position" type="ui.BorderPosition" default="BorderInside"}
+`BorderInside` (`1.0×` inset), `BorderCenter` (`0.5×`), or `BorderOutside` (`0×`).
+::
+::param-field{name="DashPeriod, DashLen, DashPhase" type="float32"}
+Custom dash rhythm and animated phase offset in DIPs.
+::
 
 ```go [border.go]
 ui.Box(c).Radius(12).Border(ui.Border{
@@ -404,10 +406,5 @@ CardChrome(ui.Col(c).PadAll(16).Gap(8), c.Env().Dark).Body(func() {
 
 ## See Also
 
-- [Application Lifecycle and Windows](./app-and-windows.md) — `WindowOptions.Vibrancy`, `TitleBarStyle`, `CornerRadius`, and `BackgroundColor`.
-- [Layout](./layout.md) — `BorderPosition` content insets, `Dir`, and logical padding.
-- [Text and Rich Text](./text-and-rich-text.md) — `TextStyle`, font weights, and span styling.
-- [WGSL Shaders and AOT Pipeline](../graphics-and-shaders/shaders-wgsl-aot.md) — Authoring `.etch.wgsl` shaders for `ui.MaterialShader` and `ui.Shader`.
-- [Motion](../motion-and-kit/motion.md) — Animating colors (`ui.Mix`), opacity (`BindOpacity`), and transforms (`BindTranslate`/`BindScale`/`BindRotate`).
-- [API Reference: `ui` Styling, Colors, Chrome & Materials](../../reference/etch-and-ui-api.md) — Full color, brush, border, filter, and material signatures.
-- [Native Platform Escape Hatches](../platform-and-system/native-platform.md) — macOS Liquid Glass vibrancy and Windows Mica/Acrylic backdrops.
+- [App & Windows](./app-and-windows.md) · [Layout](./layout.md) · [Text & Rich Text](./text-and-rich-text.md) · [Motion](../motion-and-kit/motion.md)
+- [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Native Platform](../platform-and-system/native-platform.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

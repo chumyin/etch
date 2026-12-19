@@ -8,49 +8,69 @@ collapsed = true
 
 # Tooling, DevTools & Testing
 
-Etch ships a self-contained, pure-Go toolchain (`cmd/etch`), a two-process live development host with an integrated GPU-rendered DevTools Workbench, a scriptable control plane (`go tool etch ctl`), and a deterministic headless UI testing library (`ui/uitest`) :badge[Zero-CGO Builds]{variant="accent"} :badge[Zero Inactive Overhead]{variant="tip"} :badge[macOS · Windows · Linux]{variant="info"}. Every layer is designed around **zero-CGO builds**, **zero runtime overhead when inactive**, and **identical behavior across macOS, Windows, and Linux**.
+Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-rendered DevTools Workbench, a scriptable control plane (`go tool etch ctl`), and a deterministic headless test harness (`ui/uitest`) :badge[Zero CGO]{variant="accent"} :badge[Zero Idle Overhead]{variant="tip"}.
 
 ## Section Guide
 
 :::cards{cols=2}
-::card{title="CLI Reference (etch)" href="/guides/tooling-and-testing/cli-reference" badge="12 Commands" description="Every etch command (dev, build, shaders, icon, sign, notarize, package, i18n, trace, ctl, version, completion), etch.json manifest, shipping checklist, and all ETCH_* env vars."}
+::card{title="CLI Reference (etch)" href="/guides/tooling-and-testing/cli-reference" badge="13 Commands" description="dev, ctl, trace, build, keygen, shaders, icon, sign, notarize, package, i18n, version, completion, etch.json, release checklist, and ETCH_* env vars."}
 ::
-::card{title="Live Mode & DevTools Workbench" href="/guides/tooling-and-testing/live-mode-and-devtools" badge="F12" description="Two-process --live architecture over ETCHFRM2 SHM, Tier 0/1/2/3 hot reload including *.etch.wgsl shaders, StateVault preservation, Reload Diff overlay, and all 5 DevTools tabs."}
+::card{title="Live Mode & DevTools Workbench" href="/guides/tooling-and-testing/live-mode-and-devtools" badge="F12" description="Two-process --live host over ETCHFRM2 SHM, Tier 0–3 hot reload including *.etch.wgsl shaders, StateVault preservation, Reload Diff, and 5 DevTools tabs."}
 ::
-::card{title="Automation & Probing (etch ctl)" href="/guides/tooling-and-testing/ctl-automation-and-probing" badge="JSON IPC" description="Complete etch ctl command reference, single-round-trip chain pipelines, zero-overhead rule triggers, screenshot, trace, and step-by-step debugging recipes."}
+::card{title="Automation & Probing (etch ctl)" href="/guides/tooling-and-testing/ctl-automation-and-probing" badge="JSON IPC" description="Command reference, single-round-trip chain pipelines, zero-overhead rule triggers, software PNG screenshots, trace recording, and debugging recipes."}
 ::
-::card{title="Testing with ui/uitest" href="/guides/tooling-and-testing/testing-with-uitest" badge="Headless" description="Headless TestView construction, querying by TestID/Role/Text, pointer/keyboard/IME/a11y synthesis, deterministic virtual clock, MockFlyoutHost, and golden-image assertions."}
+::card{title="Testing with ui/uitest" href="/guides/tooling-and-testing/testing-with-uitest" badge="Headless" description="TestView, TestID/Role/Text queries, synthetic pointer/keyboard/IME/a11y input, virtual clock settling, MockFlyoutHost, and golden-image assertions."}
 ::
 :::
 
-## How the Toolchain Fits Together
+## Toolchain Flow
 
-```mermaid
-flowchart LR
-    Src["Source"] --> Dev["etch dev --live"]
-    Src --> Ctl["etch ctl"]
-    Src --> Build["shaders · i18n · build"]
+::blueprint
++++
+label = "Source files feed etch dev --live (persistent host and app over SHM/IPC), etch ctl (local JSON IPC and traces for ui/uitest), and shaders/i18n/build (signing, notarizing, and release packaging)."
+grid = [54, 17]
+parts = [
+  { id = "src", at = [0.5, 6.5], size = [8, 3.5], label = "Source", note = "*.go · *.wgsl" },
+  { id = "dev", at = [13, 1], size = [12, 3.5], label = "etch dev --live", note = "watch · tier0 · host", accent = true },
+  { id = "ctl", at = [13, 6.5], size = [12, 3.5], label = "etch ctl", note = "JSON IPC · rules" },
+  { id = "bld", at = [13, 12], size = [12, 3.5], label = "shaders · i18n · build", note = "AOT codegen", fill = "solid" },
+  { id = "app", at = [30, 1], size = [11, 3.5], label = "App (SHM + IPC)", note = "Process A + B" },
+  { id = "trc", at = [30, 6.5], size = [11, 3.5], label = "etch trace", note = "Perfetto · gen-test" },
+  { id = "shp", at = [30, 12], size = [11, 3.5], label = "sign · notarize", note = "package · deltas" },
+  { id = "tst", at = [44, 6.5], size = [9, 3.5], label = "ui/uitest", note = "go test", fill = "hatch" },
+  { id = "rel", at = [44, 12], size = [9, 3.5], label = "Release", note = ".app · .exe · .deb", accent = true },
+]
+links = [
+  { from = "src.e", to = "dev.w", style = "signal" },
+  { from = "src.e", to = "ctl.w" },
+  { from = "src.e", to = "bld.w" },
+  { from = "dev.e", to = "app.w", label = "SHM + IPC", style = "signal" },
+  { from = "app.s", to = "ctl.n", style = "dashed" },
+  { from = "ctl.e", to = "trc.w", label = "trace" },
+  { from = "trc.e", to = "tst.w" },
+  { from = "bld.e", to = "shp.w", style = "signal" },
+  { from = "shp.e", to = "rel.w", style = "signal" },
+]
++++
+::
 
-    Dev <--> App["App (SHM + IPC)"]
-    Ctl --> Trace["etch trace · uitest"]
-    Build --> Ship["sign · notarize · package"]
-```
+## Common Workflows
 
-## Quick Workflow Index
-
-- **Add the project-scoped CLI to `go.mod`:** Run `go get -tool ekesti.dev/etch/cmd/etch` once to pin `tool ekesti.dev/etch/cmd/etch` in your module, then run any command with `go tool etch <command>`. See [Installing the CLI](./cli-reference.md#installing-the-cli).
-- **Iterate with zero-flicker hot reload:** Run `go tool etch dev --live` to keep OS windows and the GPU context alive across edits while automatically hot-patching scalar literals (Tier 0) or swapping the compiled binary (Tier 1). See [Live Mode & DevTools Workbench](./live-mode-and-devtools.md).
-- **Compile custom WGSL shaders ahead of time:** Place `*.etch.wgsl` files in any Go package and run `go tool etch shaders` (or let `go tool etch dev` and `go tool etch build` run it automatically). See [CLI Reference](./cli-reference.md#etch-shaders) and [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md).
-- **Inspect or automate a running app from your terminal or agent:** Run `go tool etch ctl status`, `go tool etch ctl tree`, `go tool etch ctl pixel <x> <y>`, `go tool etch ctl audit all`, or `go tool etch ctl screenshot -o frame.png`. See [Automation, Control Plane & Probing](./ctl-automation-and-probing.md).
-- **Record user flows and turn them into unit tests:** Capture events with `go tool etch ctl trace start` / `go tool etch ctl trace stop -o flow.json`, then generate a deterministic `ui/uitest` helper with `go tool etch trace gen-test flow.json -o flow_test.go`. See [Testing with `ui/uitest`](./testing-with-uitest.md).
-- **Ship signed, notarized release bundles:** Configure `etch.json`, then run `go tool etch build --bundle`, `go tool etch sign`, `go tool etch notarize`, and `go tool etch package --checksums`. See [End-to-End Shipping Checklist](./cli-reference.md#end-to-end-shipping-checklist-macos--windows--linux) and [CI/CD Runner & Tooling Requirements Matrix](./cli-reference.md#cicd-runner--tooling-requirements-matrix).
+| Task | Command | Guide |
+| :--- | :--- | :--- |
+| Pin CLI in `go.mod` | `go get -tool ekesti.dev/etch/cmd/etch` | [Installing the CLI](./cli-reference.md#installing-the-cli) |
+| Zero-flicker live reload | `go tool etch dev --live` | [Live Mode & DevTools](./live-mode-and-devtools.md) |
+| Compile `*.etch.wgsl` AOT | `go tool etch shaders` | [`etch shaders`](./cli-reference.md#etch-shaders) |
+| Inspect or probe a live app | `go tool etch ctl status \| tree \| pixel <x> <y> \| audit all` | [Automation & Probing](./ctl-automation-and-probing.md) |
+| Record flow to `ui/uitest` | `go tool etch trace gen-test flow.json -o flow_test.go` | [Testing with `ui/uitest`](./testing-with-uitest.md) |
+| Build, sign & ship bundles | `go tool etch build --bundle && sign && notarize && package` | [Shipping Checklist](./cli-reference.md#end-to-end-shipping-checklist) |
 
 ::callout
 +++
 type = "tip"
-title = "Agent / CI Verification Quick-Recipe"
+title = "Agent / CI Verification Gate"
 +++
-For non-interactive scripts and AI coding agents, always pass `--json --no-color --timeout 15s` (and `--addr` when targeting a specific session). Launch an app with `ETCH_PROBE_ADDR=127.0.0.1:0` (or `go tool etch dev --live`), discover its address via `go tool etch ctl --json sessions`, and run a deterministic single-round-trip verification gate:
+Pass `--json --no-color --timeout 20s` (and `--addr` for a specific session). On headless Linux CI without Wayland, run `go test ./...` with [`ui/uitest`](./testing-with-uitest.md) instead of launching a live window.
 
 ```bash [verify.sh]
 go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
@@ -61,13 +81,11 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
   'warnings' \
   'screenshot --out verify.png'
 ```
-
-For headless Linux CI without a Wayland compositor, run `go test ./...` with [`ui/uitest`](./testing-with-uitest.md) instead of launching a live window. See [Automation, Control Plane & Probing](./ctl-automation-and-probing.md#agent--ci-verification-quick-recipe) for full details.
 ::
 
 ## See Also
 
-- [Getting Started](../getting-started/index.md) — installation, quickstart, and architecture overview
-- [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md) — authoring `*.etch.wgsl` fragment shaders and typed `struct Params`
-- [Internationalization (`i18n`)](../platform-and-system/i18n-and-localization.md) — ICU message catalogs, plural rules, and locale switching
-- [API Reference](../../reference/index.md) — full exported symbol index for `etch`, `ui`, `ui/uitest`, `kit/*`, `gfx/*`, and `sys/*`
+- [Getting Started](../getting-started/index.md) — installation, quickstart, and architecture
+- [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md) — authoring `*.etch.wgsl` fragment shaders
+- [Internationalization (`i18n`)](../platform-and-system/i18n-and-localization.md) — ICU message catalogs and plural rules
+- [API Reference](../../reference/index.md) — exported symbols across `etch`, `ui`, `kit/*`, `gfx/*`, and `sys/*`

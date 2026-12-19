@@ -6,7 +6,7 @@ description = "Fast root-cause diagnoses and fixes for Etch 1.0 scroll container
 
 # Troubleshooting & FAQ
 
-This guide collects the highest-frequency layout, reactivity, lifecycle, windowing, and runtime-warning issues in Etch 1.0, along with their exact root causes and fixes.
+Root causes and fixes for layout, reactivity, lifecycle, blank windows, and runtime `DevWarning` codes.
 
 ## 1. Why didn't my `.Scroll()` container scroll?
 
@@ -28,9 +28,9 @@ ui.Col(c).Fill().Body(func() {
 })
 ```
 
-### Cause B: `Fill`, `Pct(...)`, or `ui.Spacer` inside a scroll container (`scrollUnbounded = 1e6` DIP trap)
+### Cause B: `Fill`, `Pct(...)`, or `ui.Spacer` inside a scroll container (:hl[`scrollUnbounded = 1e6`]{color="amber"})
 
-Along a container's scroll axis, Etch passes `scrollUnbounded = 1e6` DIP as the available child extent so content can grow past the viewport. Placing `H(ui.Fill)`, `H(ui.Pct(...))`, or `ui.Spacer` inside a vertical `.Scroll()` (or `W(ui.Fill)` / `W(ui.Pct(...))` / `ui.Spacer` inside a horizontal `.Scroll()`) expands that child to `1,000,000 DIP`, making the scroll range gigantic or pushing subsequent content offscreen.
+Along a container's scroll axis, Etch passes `scrollUnbounded = 1e6` DIP as the available child extent so content can grow past the viewport. Placing `H(ui.Fill)`, `H(ui.Pct(...))`, or `ui.Spacer` inside a vertical `.Scroll()` (or `W(ui.Fill)` / `W(ui.Pct(...))` / `ui.Spacer` inside a horizontal `.Scroll()`) expands that child to :hl[`1,000,000 DIP`]{color="amber"}, making the scroll range gigantic or pushing subsequent content offscreen.
 
 **Fix:** Size direct children of a scroll container with `ui.Auto` / `ui.Hug` or explicit `ui.Px(...)` along the scroll axis. Use `ui.Fill` only on the **cross** axis (e.g., `W(ui.Fill)` inside a vertical scroll container).
 
@@ -127,68 +127,33 @@ Etch logs internal backend errors (`"etch: ..."`, `"d3d12: ..."`, `"vulkan: ..."
 
 ## 6. Dev Warning Reference (`emitDevWarning` Codes)
 
-In dev mode (`go tool etch dev`) and headless tests (`ui/uitest`), Etch detects common runtime mistakes and records structured warnings (`DevWarning`). Inspect them live with `go tool etch ctl warnings` and fail CI automatically with `tv.AssertNoDevWarnings(t)` in [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md).
+In dev mode (`go tool etch dev`) and headless tests (`ui/uitest`), Etch records structured `DevWarning`s. Inspect live with `go tool etch ctl warnings` and fail CI with `tv.AssertNoDevWarnings(t)`.
 
-::param-field
-+++
-name = "layout_cycle"
-type = 'ui/build.go'
-+++
-**Trigger:** Mutating `ui.State` inside `OnLayout` caused more than 3 relayout passes in a single frame.
-**Fix:** Guard `State.Set(...)` inside `OnLayout` so it only fires when bounds actually changed.
+::param-field{name="layout_cycle" type="ui/build.go"}
+`State.Set` inside `OnLayout` triggered > 3 relayout passes in one frame. Guard writes so they fire only when bounds actually change.
 ::
 
-::param-field
-+++
-name = "constraint_conflict"
-type = 'ui/layout.go'
-+++
-**Trigger:** A node has `MinW > MaxW`, `MinH > MaxH`, or a `NaN` / `Inf` size constraint.
-**Fix:** Ensure `MinW <= MaxW`, `MinH <= MaxH`, and all constraint inputs are finite.
+::param-field{name="constraint_conflict" type="ui/layout.go"}
+`MinW > MaxW`, `MinH > MaxH`, or `NaN` / `Inf` size constraint. Keep `Min <= Max` and all inputs finite.
 ::
 
-::param-field
-+++
-name = "duplicate_ref"
-type = 'ui/ref.go'
-+++
-**Trigger:** The same `*ui.Ref` was attached via `.Ref(r)` to two different nodes in the same build pass.
-**Fix:** Create one `ui.UseRef(c)` / `ui.NewRef()` per target node.
+::param-field{name="duplicate_ref" type="ui/ref.go"}
+Same `*ui.Ref` bound via `.Ref(r)` to two nodes in one build pass. Allocate one `ui.UseRef(c)` / `ui.NewRef()` per target node.
 ::
 
-::param-field
-+++
-name = "duplicate_use_key"
-type = 'ui/scope.go'
-+++
-**Trigger:** Two `ui.Use*` calls inside the same parent and scope collided on the same key (Etch disambiguates them to prevent state aliasing).
-**Fix:** Give repeated items distinct `ui.Key(...)` keys or wrap them in `ui.For` / `ui.Scope`.
+::param-field{name="duplicate_use_key" type="ui/scope.go"}
+Two `ui.Use*` calls in the same parent and scope collided on the same key. Add distinct `ui.Key(...)` keys or wrap in `ui.For` / `ui.Scope`.
 ::
 
-::param-field
-+++
-name = "hook_type_mismatch"
-type = 'ui/scope.go'
-+++
-**Trigger:** A positional `Use` / `UseState` / `Task` / `UseRef` slot received a different Go type than on the previous build (old slot is disposed and replaced).
-**Fix:** Stop calling `Use*` conditionally without a key—wrap conditional branches in `ui.Key(c, ...)`.
+::param-field{name="hook_type_mismatch" type="ui/scope.go"}
+Positional `Use` / `UseState` / `Task` / `UseRef` slot received a different Go type than the previous build (old slot disposed). Wrap conditional branches in `ui.Key(c, ...)`.
 ::
 
-::param-field
-+++
-name = "duplicate_key"
-type = 'ui/reconcile.go'
-+++
-**Trigger:** Two sibling nodes under the same parent shared the same explicit `ui.Key` / `ui.For` key.
-**Fix:** Ensure every key returned by `ui.For` or passed to `ui.Key` is unique among siblings.
+::param-field{name="duplicate_key" type="ui/reconcile.go"}
+Two siblings under the same parent shared the same `ui.Key` / `ui.For` key. Return unique sibling keys.
 ::
 
 ## See Also
 
-- [Quickstart](./quickstart.md) — minimal 25-line counter and production-polished starter app.
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — reactive state, `Scope` vs `Memo`, `Provide`, `UseState`, and `Ref` thread-safety.
-- [Layout](../core/layout.md) — Flexbox, `Grid`, `Shrink`, `Fill`, `Pct`, and `RelayoutBoundary`.
-- [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) — bounded scroll viewports, `ui.ScrollState`, and `pane.ScrollArea`.
-- [`go tool etch ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — `go tool etch ctl audit layout`, `go tool etch ctl warnings`, `go tool etch ctl diag`, and `go tool etch ctl tree`.
-- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — `AssertNoDevWarnings`, `AssertAuditParity`, and headless CI without `Xvfb`.
-- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) — GPU backend fallback rules, frame-budget profiling, and logging.
+- [Quickstart](./quickstart.md) · [Views, Scopes & State](../core/views-scopes-and-state.md) · [Layout](../core/layout.md)
+- [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Backends](../graphics-and-shaders/backends-and-performance.md)

@@ -6,14 +6,7 @@ description = "Native OS menus (sys/menu), file and alert dialogs (sys/dialog), 
 
 # Menus, Dialogs & Clipboard
 
-This guide covers Etch's four core user-interaction system packages :badge[sys/menu]{variant="info"} :badge[sys/dialog]{variant="info"} :badge[sys/clipboard]{variant="info"} :badge[sys/transfer]{variant="info"}:
-
-- **`ekesti.dev/etch/sys/menu`** — Native application menu bars, per-window menu bars, and popup/context menus.
-- **`ekesti.dev/etch/sys/dialog`** — Native file open, file save, directory picker, and alert/confirmation dialogs.
-- **`ekesti.dev/etch/sys/clipboard`** — System clipboard reading, writing, lazy data providers, confidential writes, flushing, and live change watching.
-- **`ekesti.dev/etch/sys/transfer`** — The immutable, format-negotiated data model shared by the clipboard and cross-app native drag-and-drop.
-
-### Imports Used on This Page
+Four portable packages handle user interaction with the OS :badge[sys/menu]{variant="info"} :badge[sys/dialog]{variant="info"} :badge[sys/clipboard]{variant="info"} :badge[sys/transfer]{variant="info"}: native menus, blocking file/alert dialogs, rich/watched clipboard I/O, and the shared cross-app drag-and-drop data model.
 
 ```go [imports.go]
 import (
@@ -33,62 +26,42 @@ import (
 
 ## 1. Native Menus (`sys/menu`)
 
-`sys/menu` builds native OS menus from declarative `*menu.MenuItem` templates. Menus are thread-safe (internally synchronized) and can be used in five places:
-
-1. **Application menu bar**: `menu.SetAppMenu(m)` (screen-top bar on macOS; application default on Windows).
-2. **Per-window menu bar**: `menu.SetWindowMenu(win, m)` (Windows).
-3. **Context / popup menus**: `m.Popup(win)`, `m.PopupAt(win, x, y)`, or inside a `ui` build callback via `c.PopupMenu(m, x, y)`.
-4. **System tray menus**: `shell.TrayOptions{Menu: m}` / `tray.SetMenu(m)`.
-5. **macOS Dock menu**: `macos.Dock.SetMenu(m)`.
+`sys/menu` builds thread-safe native menus from `*menu.MenuItem` templates for app bars (`menu.SetAppMenu`), per-window bars (`menu.SetWindowMenu`), context popups (`m.Popup`, `m.PopupAt`, `c.PopupMenu`), system trays (`shell.Tray`), and the macOS Dock (`macos.Dock`).
 
 ### Platform Support Matrix
 
 | Feature | macOS | Windows | Linux |
 | :--- | :--- | :--- | :--- |
-| `AppMenuSupported()` (`SetAppMenu`) | Yes (default menu bar installed if none set) | Yes | No (`SetAppMenu` is a no-op; handle shortcuts in-window) |
-| `WindowMenuSupported()` (`SetWindowMenu`) | No (uses single app menu bar) | Yes (`AutoHideMenuBar` supported on [`etch.Window`](../core/app-and-windows.md)) | No (no-op) |
-| Context / Popup menus (`Popup`, `PopupAt`, `c.PopupMenu`) | Yes | Yes | Yes |
-| Item icons (`NewMenuIcon`) | Every menu (supports monochrome `template` tinting) | Submenus & popups (drawn in check column on Windows 10) | Submenus, popups, and tray menus (where panel supports it; template ignored) |
-| `Subtitle` | Second smaller line (macOS 14+); `"Label — Subtitle"` on earlier | Shown as `"Label — Subtitle"` | Shown as `"Label — Subtitle"` |
-| `Badge`, `BadgeAlign`, `BadgeShape`, `BadgeColor`, `BadgeTextColor` | Dedicated right-aligned monospaced-digit column; `KeepOpen` supports rounded/pill shapes | Appended after label/subtitle; shape/colors ignored | Appended after label/subtitle; shape/colors ignored |
-| `KeepOpen` | Yes (menu stays open after click; custom-drawn) | Ignored | Ignored |
-| `Palette` + `Swatch` | Inline color-swatch row in place of submenu | Rendered as normal submenu with swatch icons | Rendered as normal submenu with swatch icons |
+| `AppMenuSupported()` | Yes (default bar auto-installed) | Yes | No (no-op; handle shortcuts in-window) |
+| `WindowMenuSupported()` | No (single app menu bar) | Yes (`AutoHideMenuBar` supported) | No (no-op) |
+| Popups (`Popup`, `PopupAt`, `c.PopupMenu`) | Yes | Yes | Yes |
+| Icons (`NewMenuIcon`) | Every menu (supports `template` tinting) | Submenus & popups (check column on Win10) | Submenus, popups, tray (template ignored) |
+| `Subtitle` | Second line (macOS 14+); `"Label — Subtitle"` earlier | `"Label — Subtitle"` | `"Label — Subtitle"` |
+| `Badge*` fields | Dedicated right-aligned monospaced column; `KeepOpen` supports rounded/pill shapes | Appended inline; shape/colors ignored | Appended inline; shape/colors ignored |
+| `KeepOpen` | Yes (custom-drawn, stays open on click) | Ignored | Ignored |
+| `Palette` + `Swatch` | Inline color-swatch strip | Normal submenu with swatch icons | Normal submenu with swatch icons |
 
 ::callout
 +++
 type = "tip"
-title = "Runtime capability probing & macOS default menu bar"
+title = "Pre-Run probes & macOS default bar"
 +++
-Always check `menu.AppMenuSupported()` and `menu.WindowMenuSupported()` when building cross-platform apps. Both are safe to call before `etch.App.Run` and from any goroutine. On macOS, if your app does not call `menu.SetAppMenu`, Etch automatically installs a default menu bar (`RoleAppMenu`, `RoleFileMenu`, `RoleEditMenu`, `RoleViewMenu`, `RoleWindowMenu`) so standard shortcuts like Copy, Paste, and Quit work out of the box.
+`menu.AppMenuSupported()`, `menu.WindowMenuSupported()`, `menu.NewMenu`, and `menu.SetAppMenu` are safe before `etch.App.Run` and from any goroutine. On macOS, omitting `SetAppMenu` auto-installs a default bar (`RoleAppMenu`, `RoleFileMenu`, `RoleEditMenu`, `RoleViewMenu`, `RoleWindowMenu`).
 ::
 
-### Building Menus & Standard Roles
+### Building Menus, Types & Roles
 
-Use `menu.NewMenu([]*menu.MenuItem{...})` and `menu.Separator()` to build a menu tree. If `MenuItem.Type` is left empty, Etch infers `MenuItemSubmenu` when `Submenu` is non-nil and `MenuItemNormal` otherwise.
+Use `menu.NewMenu([]*menu.MenuItem{...})` and `menu.Separator()`. Empty `Type` infers `MenuItemSubmenu` when `Submenu != nil`, else `MenuItemNormal`.
 
 ```go [app_menu.go]
-package main
-
-import (
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/sys/menu"
-)
-
 func buildAppMenu(onNew func(*etch.Window), onToggleSidebar func(bool)) *menu.Menu {
 	return menu.NewMenu([]*menu.MenuItem{
-		{Role: menu.RoleAppMenu}, // Automatically hidden on Windows & Linux
+		{Role: menu.RoleAppMenu}, // hidden on Windows & Linux
 		{
 			Label: "File",
 			Submenu: []*menu.MenuItem{
-				{
-					ID:          "file.new",
-					Label:       "New Document",
-					Accelerator: "CmdOrCtrl+N",
-					Click: func(it *menu.MenuItem, win *etch.Window) {
-						onNew(win)
-					},
-				},
-				{Role: menu.RoleOpenRecent}, // Syncs with sys/shell.RecentDocuments()
+				{ID: "file.new", Label: "New Document", Accelerator: "CmdOrCtrl+N", Click: func(_ *menu.MenuItem, win *etch.Window) { onNew(win) }},
+				{Role: menu.RoleOpenRecent}, // synced with sys/shell.RecentDocuments()
 				menu.Separator(),
 				{Role: menu.RoleClose},
 				{Role: menu.RoleQuit},
@@ -99,15 +72,9 @@ func buildAppMenu(onNew func(*etch.Window), onToggleSidebar func(bool)) *menu.Me
 			Label: "View",
 			Submenu: []*menu.MenuItem{
 				{
-					ID:          "view.sidebar",
-					Label:       "Show Sidebar",
-					Type:        menu.MenuItemCheckbox,
-					Checked:     true,
-					Accelerator: "CmdOrCtrl+\\",
-					Click: func(it *menu.MenuItem, _ *etch.Window) {
-						// Checked is already toggled before Click runs.
-						onToggleSidebar(it.IsChecked())
-					},
+					ID: "view.sidebar", Label: "Show Sidebar", Type: menu.MenuItemCheckbox,
+					Checked: true, Accelerator: "CmdOrCtrl+\\",
+					Click: func(it *menu.MenuItem, _ *etch.Window) { onToggleSidebar(it.IsChecked()) }, // already toggled
 				},
 				menu.Separator(),
 				{ID: "density.compact", Label: "Compact", Type: menu.MenuItemRadio},
@@ -121,118 +88,83 @@ func buildAppMenu(onNew func(*etch.Window), onToggleSidebar func(bool)) *menu.Me
 }
 ```
 
-#### Item Types (`MenuItemType`)
-
-| Constant | Behavior |
-| :--- | :--- |
-| `MenuItemNormal` | Standard clickable action item (default when `Submenu == nil`). |
-| `MenuItemSeparator` | Visual divider (`menu.Separator()`). |
-| `MenuItemSubmenu` | Expands `Submenu` (default when `Submenu != nil`). |
-| `MenuItemCheckbox` | Toggles `Checked` automatically before `Click` is invoked. |
-| `MenuItemRadio` | Checks the clicked item and unchecks all adjacent `MenuItemRadio` siblings (delimited by non-radio items or separators) before `Click` is invoked. |
-
-#### Standard Menu Roles (`MenuRole`)
-
-Assigning a `Role` supplies a localized default `Label` (which automatically updates when [`sys/locale`](./i18n-and-localization.md) changes, unless you supplied a custom `Label`), a platform-appropriate `Accelerator`, built-in execution behavior, and—for container roles—a default `Submenu`. Roles marked **macOS only** are automatically set to `Hidden: true` on Windows and Linux.
-
-| Role Constant | Default Accelerator | Scope / Behavior |
+| Item Type | Constant | Behavior |
 | :--- | :--- | :--- |
-| `RoleUndo` | `CmdOrCtrl+Z` | Sends `"undo"` content command to active window |
-| `RoleRedo` | `Ctrl+Y` (Win) / `Shift+CmdOrCtrl+Z` | Sends `"redo"` content command |
-| `RoleCut`, `RoleCopy`, `RolePaste` | `CmdOrCtrl+X/C/V` | Sends `"cut"`, `"copy"`, `"paste"` |
-| `RolePasteAndMatchStyle` | `Shift+Alt+CmdOrCtrl+V` | **macOS only**; sends `"pasteAndMatchStyle"` |
-| `RoleDelete` | *(none)* | Sends `"delete"` |
-| `RoleSelectAll` | `CmdOrCtrl+A` | Sends `"selectAll"` |
-| `RoleToggleFullScreen` | `Ctrl+Cmd+F` (macOS) / `F11` | Toggles window fullscreen |
-| `RoleMinimize` | `CmdOrCtrl+M` | Minimizes target window |
-| `RoleZoom` | *(none)* | Toggles window maximize/unmaximize |
-| `RoleClose` | `CmdOrCtrl+W` | Closes target window |
-| `RoleOpenRecent` | *(none)* | Dynamic submenu populated from `sys/shell.RecentDocuments()` + "Clear Menu" |
-| `RoleQuit` | `Cmd+Q` (macOS) / `Ctrl+Q` (Linux) / *(none on Win)* | Calls `etch.App.Quit()` |
-| `RoleAbout`, `RoleHide` (`Cmd+H`), `RoleHideOthers` (`Alt+Cmd+H`), `RoleUnhide`, `RoleFront`, `RoleServices`, `RoleStartSpeaking`, `RoleStopSpeaking`, `RoleWindow`, `RoleHelp` | Per-role | **macOS only** standard AppKit roles & submenus |
-| `RoleAppMenu` | *(none)* | **macOS only** full application submenu (`About`, `Services`, `Hide*`, `Quit`) |
-| `RoleFileMenu` | *(none)* | Default File menu (`Close` on macOS, `Quit` elsewhere) |
-| `RoleEditMenu` | *(none)* | Default Edit menu (`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Delete`, `Select All`, + macOS `Paste and Match Style` & `Speech`) |
-| `RoleViewMenu` | *(none)* | Default View menu (`Toggle Full Screen`) |
-| `RoleWindowMenu` | *(none)* | Default Window menu (`Minimize`, `Zoom`, `Front` on macOS; `Minimize`, `Close` elsewhere) |
+| Action | `MenuItemNormal` | Clickable item (default when `Submenu == nil`). |
+| Divider | `MenuItemSeparator` | Visual divider (`menu.Separator()`). |
+| Submenu | `MenuItemSubmenu` | Expands `Submenu` (default when `Submenu != nil`). |
+| Toggle | `MenuItemCheckbox` | Toggles `Checked` before invoking `Click`. |
+| Radio | `MenuItemRadio` | Checks clicked item and unchecks adjacent `MenuItemRadio` siblings before `Click`. |
+
+Roles supply a localized default `Label` (auto-updated on [`sys/locale`](./i18n-and-localization.md) changes unless customized), platform `Accelerator`, and built-in handler. **macOS-only** roles are auto-hidden on Windows/Linux:
+
+| Role Constant | Default Accelerator | Behavior |
+| :--- | :--- | :--- |
+| `RoleUndo` | `CmdOrCtrl+Z` | Sends `"undo"` content command. |
+| `RoleRedo` | `Ctrl+Y` (Win) / `Shift+CmdOrCtrl+Z` | Sends `"redo"` content command. |
+| `RoleCut`, `RoleCopy`, `RolePaste` | `CmdOrCtrl+X/C/V` | Sends `"cut"`, `"copy"`, `"paste"`. |
+| `RolePasteAndMatchStyle` | `Shift+Alt+CmdOrCtrl+V` | macOS only; sends `"pasteAndMatchStyle"`. |
+| `RoleDelete` | *(none)* | Sends `"delete"`. |
+| `RoleSelectAll` | `CmdOrCtrl+A` | Sends `"selectAll"`. |
+| `RoleToggleFullScreen` | `Ctrl+Cmd+F` (macOS) / `F11` | Toggles fullscreen. |
+| `RoleMinimize` / `RoleZoom` / `RoleClose` | `CmdOrCtrl+M` / *(none)* / `CmdOrCtrl+W` | Minimizes, maximizes, or closes target window. |
+| `RoleOpenRecent` | *(none)* | Dynamic submenu from `shell.RecentDocuments()` + "Clear Menu". |
+| `RoleQuit` | `Cmd+Q` (macOS) / `Ctrl+Q` (Linux) / *(none Win)* | Calls `etch.App.Quit()`. |
+| `RoleAbout`, `RoleHide` (`Cmd+H`), `RoleHideOthers` (`Alt+Cmd+H`), `RoleUnhide`, `RoleFront`, `RoleServices`, `RoleStartSpeaking`, `RoleStopSpeaking`, `RoleWindow`, `RoleHelp` | Per-role | macOS-only AppKit roles & submenus. |
+| `RoleAppMenu`, `RoleFileMenu`, `RoleEditMenu`, `RoleViewMenu`, `RoleWindowMenu` | *(none)* | Standard container submenus (`RoleAppMenu` is macOS-only). |
 
 ::callout
 +++
 type = "note"
-title = "Main-thread Click callbacks & target window"
+title = "Main-thread Click callbacks"
 +++
-`Click` callbacks run on the **main thread**. On Windows and Linux, the `win *etch.Window` argument is the window whose menu bar or context menu was triggered; for application-level or tray menus, `win` is the currently focused window (which may be `nil`).
+`Click` runs on the **main thread**. On Windows/Linux, `win` is the window owning the menu bar or popup; for app-level or tray menus, `win` is the focused window (may be `nil`).
 ::
 
 ### Accelerator Syntax
 
-Accelerators use Electron-style `+`-separated strings (parsed by Etch's internal accelerator parser, shared with `sys/shell.GlobalShortcut`):
+Electron-style `+`-separated strings shared with `sys/shell.GlobalShortcut`:
 
-- **Modifiers**: `CmdOrCtrl` / `CommandOrControl` (resolves to `Super`/Command :kbd[⌘] on macOS/iOS, `Ctrl` :kbd[Ctrl] on Windows/Linux), `Cmd` / `Command` / `Super`, `Ctrl` / `Control`, `Alt` / `Option`, `Shift`.
-- **Keys**: Single characters (`A`–`Z`, `0`–`9`, `,`, `.`, `=`, `+`/`Plus`, etc.) or named keys: `F1`–`F24`, `Enter`/`Return`, `Tab`, `Space`, `Backspace`, `Delete`/`Del`, `Insert`/`Ins`, `Escape`/`Esc`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Num0`–`Num9`, `NumDec`, `NumAdd`, `NumSub`, `NumMult`, `NumDiv`, `CapsLock`, `NumLock`, `ScrollLock`, `PrintScreen`, `VolumeUp`, `VolumeDown`, `VolumeMute`, `MediaNextTrack`, `MediaPreviousTrack`, `MediaStop`, `MediaPlayPause`.
+- **Modifiers**: `CmdOrCtrl` / `CommandOrControl` (:kbd[⌘] on macOS/iOS, :kbd[Ctrl] on Windows/Linux), `Cmd` / `Command` / `Super`, `Ctrl` / `Control`, `Alt` / `Option`, `Shift`.
+- **Keys**: `A`–`Z`, `0`–`9`, punctuation (`,`, `.`, `=`, `+`/`Plus`, etc.), `F1`–`F24`, `Enter`/`Return`, `Tab`, `Space`, `Backspace`, `Delete`/`Del`, `Insert`/`Ins`, `Escape`/`Esc`, `Up`/`Down`/`Left`/`Right`, `Home`/`End`/`PageUp`/`PageDown`, `Num0`–`Num9`, `NumDec`/`Add`/`Sub`/`Mult`/`Div`, locks, `PrintScreen`, and media/volume keys.
 
-### Icons, Badges, Subtitles & Swatch Palettes
-
-Use `menu.NewMenuIcon(pngBytes, template)` to create reusable menu icons:
+### Icons, Badges, Palettes & Live Updates
 
 ```go [menu_icon.go]
-icon, err := menu.NewMenuIcon(folderPNG, true) // template=true tints to menu text color on macOS
+icon, err := menu.NewMenuIcon(folderPNG, true) // >=32x32 px PNG; template=true tints on macOS
 if err == nil {
 	item.SetIcon(icon)
 }
 ```
 
-- Provide PNG data at least **32×32 px** (fitted into a 16×16 pt box preserving aspect ratio for HiDPI screens).
-- `NewMenuIcon` deduplicates icons internally by FNV-1a content hash + `template` flag using weak references, so re-creating menus or sharing icons across many items decodes each PNG only once and frees it automatically when no longer referenced.
-- Badges support `BadgeAlign` (`BadgeAlignLeft`, `BadgeAlignCenter`, `BadgeAlignRight`), `BadgeShape` (`BadgeShapeSquare`, `BadgeShapeRounded`, `BadgeShapePill`), `BadgeColor`, and `BadgeTextColor` (CSS color strings).
-- Setting `Palette: true` on a parent item renders its `Submenu` items' `Swatch` CSS colors as an inline color-swatch strip on macOS (falling back to normal submenu items with generated swatch icons elsewhere).
+`NewMenuIcon` deduplicates by FNV-1a hash + `template` flag using weak references. Badge fields: `BadgeAlign` (`BadgeAlignLeft`, `Center`, `Right`), `BadgeShape` (`BadgeShapeSquare`, `Rounded`, `Pill`), `BadgeColor`, and `BadgeTextColor` (CSS strings). Setting `Palette: true` displays child `Swatch` colors as an inline strip on macOS.
 
-### Live Updates, Structural Mutations & Snapshotting
+After adding a `MenuItem` to a `Menu`, :hl[mutate only via setters]{color="amber" variant="soft"} so native menus receive targeted `UpdateMenuItem` patches (structural calls re-snapshot automatically; popups snapshot per invocation):
 
-After a `MenuItem` is added to a `Menu`, **always mutate it via its setter methods** rather than writing struct fields directly:
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `SetEnabled` / `IsEnabled` | `SetEnabled(bool)`, `IsEnabled() bool` | Toggles item interactivity. |
+| `SetVisible` / `IsVisible` | `SetVisible(bool)`, `IsVisible() bool` | Shows or hides the item. |
+| `SetChecked` / `IsChecked` | `SetChecked(bool)`, `IsChecked() bool` | Updates check state (auto-unchecks radio siblings). |
+| `SetLabel` / `GetLabel` | `SetLabel(string)`, `GetLabel() string` | Updates displayed title. |
+| `SetSubtitle` / `GetSubtitle` | `SetSubtitle(string)`, `GetSubtitle() string` | Updates secondary line. |
+| `SetBadge*` / `GetBadge` | `SetBadge(string)`, `SetBadgeAlign`, `SetBadgeShape`, `SetBadgeColor`, `SetBadgeTextColor` | Updates trailing badge text and style. |
+| `SetAccelerator` / `SetIcon` | `SetAccelerator(string)`, `SetIcon(*MenuIcon)` | Updates shortcut hint or icon. |
+| `Menu.Append` / `Insert` / `Remove` | `Append(...*MenuItem)`, `Insert(int, *MenuItem)`, `Remove(...string)` | Structural mutations; auto-reinstall active bars. |
+| `Menu.ItemByID` / `Items` | `ItemByID(string) *MenuItem`, `Items() []*MenuItem` | Tree lookup or shallow copy. |
 
-- `SetEnabled(bool)` / `IsEnabled() bool`
-- `SetVisible(bool)` / `IsVisible() bool`
-- `SetChecked(bool)` / `IsChecked() bool` (automatically unchecks radio siblings and pushes updates for every affected sibling)
-- `SetLabel(string)` / `GetLabel() string`
-- `SetSubtitle(string)` / `GetSubtitle() string`
-- `SetBadge(string)` / `GetBadge() string`, `SetBadgeAlign`, `SetBadgeShape`, `SetBadgeColor`, `SetBadgeTextColor`
-- `SetAccelerator(string)`
-- `SetIcon(*MenuIcon)`
-
-**How Etch updates native menus efficiently:**
-
-- **Property updates** (`SetEnabled`, `SetChecked`, `SetLabel`, etc.) acquire the internal menu lock, snapshot only the modified item (or radio group), and dispatch a targeted `UpdateMenuItem` call to the OS backend—avoiding a full menu bar rebuild.
-- **Structural mutations** (`m.Append(...)`, `m.Insert(pos, item)`, `m.Remove(ids...)`) re-snapshot and re-install active app/window menus automatically. Look up any item anywhere in a menu tree with `m.ItemByID(id)` or inspect shallow copies via `m.Items()`.
-- **Popup menus** take an immutable snapshot with fresh per-popup item IDs mapped back to your `*MenuItem`s, so concurrent or back-to-back popups never collide.
-
-### Attaching Menus to `etch.Window` and Presenting Context Menus
+### Attaching & Presenting Context Menus
 
 ```go [attach_menus.go]
-import (
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/sys/menu"
-	"ekesti.dev/etch/ui"
-)
-
-func attachMenus(win *etch.Window, appMenu, docMenu, ctxMenu *menu.Menu) {
-	// Application-wide menu bar (macOS + Windows)
-	menu.SetAppMenu(appMenu)
-	_ = menu.AppMenu()
-
-	// Per-window menu bar (Windows; automatically cleaned up on win.OnClosed)
-	if menu.WindowMenuSupported() {
-		menu.SetWindowMenu(win, docMenu)
-		win.SetAutoHideMenuBar(true) // Reveal on Alt (Windows)
-	}
-
-	// Programmatic popup relative to a window:
-	ctxMenu.Popup(win)            // At current pointer position; blocks until closed
-	ctxMenu.PopupAt(win, 120, 80) // At (120, 80) DIPs from window's top-left page area
+menu.SetAppMenu(appMenu)
+if menu.WindowMenuSupported() {
+	menu.SetWindowMenu(win, docMenu)
+	win.SetAutoHideMenuBar(true) // reveal on Alt (Windows)
 }
+ctxMenu.Popup(win)            // at pointer; blocks until closed
+ctxMenu.PopupAt(win, 120, 80) // (120, 80) DIPs from window top-left
 
-// Inside a ui.View builder (recommended for UI context menus):
+// Recommended inside ui.View:
 func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Handle {
 	return ui.Box(c).Input(ui.Input{
 		OnPointerDown: func(ev *ui.InputEvent) {
@@ -244,148 +176,138 @@ func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Handle {
 }
 ```
 
-### Choosing Native `sys/menu` vs. Headless `kit/overlay.Menu` / `ContextMenu`
+### Native `sys/menu` vs. Headless `kit/overlay.Menu`
 
-| Dimension | Native `sys/menu` | Headless `kit/overlay.Menu` / `ContextMenu` (`Flyout: true`) |
+| Dimension | `sys/menu` | `kit/overlay.Menu` / `ContextMenu` |
 | :--- | :--- | :--- |
-| **OS Menu Bars & Tray / Dock** | **Yes** (`SetAppMenu`, `SetWindowMenu`, `shell.Tray`, `macos.Dock`) | No (renders inside your window or an OS flyout) |
-| **Look & Custom Content** | Native OS look, standard roles (`RoleEditMenu`, `RoleOpenRecent`), macOS badges & swatches | 100% custom Etch styling, search inputs, rich previews, arbitrary `ui` widgets |
-| **Window-Edge Escape** | Native OS popup surface | Set `Flyout: true` to render in an OS-backed [`ui.Flyout`](../core/flyouts-and-portals.md) that escapes window bounds |
-| **Linux Parity** | Popup/tray menus work; `SetAppMenu`/`SetWindowMenu` are no-ops | Identical behavior & styling across macOS, Windows, and Linux Wayland |
-| **Headless `ui/uitest`** | Not rendered in `ui.View` scene | Fully testable via `ui/uitest` (enable `tv.EnableFlyouts()` when `Flyout: true`) |
+| **App/Window Bars & Tray/Dock** | Yes | No (in-window or OS flyout) |
+| **Styling & Content** | Native chrome, roles, macOS badges/swatches | Full custom Etch widgets, search, previews |
+| **Window-Edge Escape** | Native OS surface | Set `Flyout: true` for OS-backed [`ui.Flyout`](../core/flyouts-and-portals.md) |
+| **Linux Parity** | Popups/tray work; bars are no-ops | Identical across macOS, Windows, Linux Wayland |
+| **Headless `ui/uitest`** | Not in `ui.View` scene | Fully testable (`tv.EnableFlyouts()` for flyouts) |
 
 ---
 
 ## 2. Native Dialogs (`sys/dialog`)
 
-`sys/dialog` presents OS-native file open, directory picker, file save, and alert/confirmation dialogs.
-
-### Threading & Re-Entrancy Semantics
-
 ::callout
 +++
 type = "important"
-title = "Blocking & re-entrancy behavior"
+title = "Blocking & re-entrancy"
 +++
-Every function in `sys/dialog` **blocks until the user dismisses the dialog** and is **safe to call from any goroutine**:
-
-- If called from the **main thread**, Etch pumps native OS events while awaiting the dialog result (so windows keep painting and remain responsive, but other UI events may run re-entrantly).
-- If re-entrant event delivery is undesirable in your handler, invoke `dialog.*` inside a **background goroutine** (or a [`ui.Task`](../core/views-scopes-and-state.md)) and publish the result back via thread-safe `(*ui.State[T]).Set` / `Update`, `v.Post(...)`, or `etch.RunOnMain(...)`.
-- If the application loop stops while a dialog is open, dialog calls return `etch.ErrLoopStopped`.
+All `sys/dialog` calls **block until dismissed** and are safe from any goroutine. On the **main thread**, Etch pumps OS events while waiting (other UI handlers may run re-entrantly). Run dialogs in a background goroutine (or [`ui.Task`](../core/views-scopes-and-state.md)) to avoid re-entrancy, publishing results via `State.Set`, `v.Post`, or `etch.RunOnMain`. Loop exit returns `etch.ErrLoopStopped`.
 ::
 
 ### File Open & Directory Picker (`dialog.Open`)
 
+::param-field{name="Parent" type="*etch.Window" default="nil"}
+Owner window (sheet on macOS; modal owner on Windows/Linux).
+::
+::param-field{name="Directory" type="bool" default="false"}
+Pick folders instead of files (resolves Windows Libraries to backing save folder).
+::
+::param-field{name="Multiple" type="bool" default="false"}
+Allow selecting multiple entries.
+::
+::param-field{name="Filters" type="[]dialog.FileFilter" default="nil"}
+`Extensions` (`"png"`, `".png"`, `"*"`) and/or `MIMETypes` (`"image/png"`, `"image/*"`, mapped to `UTType` / GTK / Windows registry).
+::
+::param-field{name="CreateDirectories" type="bool" default="false"}
+Shows "New Folder" button (macOS).
+::
+::param-field{name="TreatPackagesAsDirectories" type="bool" default="false"}
+Lets users browse inside `.app` or document bundles (macOS).
+::
+
 ```go [open_dialog.go]
 paths, err := dialog.Open(dialog.OpenOptions{
-	Parent:            win, // Sheet on macOS; modal owner on Windows/Linux
-	Title:             "Open Project Files",
-	DefaultPath:       lastDir,
-	ButtonLabel:       "Import",
-	Message:           "Choose Markdown or image files to import.", // macOS header
-	Multiple:          true,
-	ShowHiddenFiles:   false,
-	CreateDirectories: true, // macOS "New Folder" button
+	Parent: win, Title: "Open Project Files", DefaultPath: lastDir,
+	ButtonLabel: "Import", Message: "Choose Markdown or image files.",
+	Multiple: true, CreateDirectories: true,
 	Filters: []dialog.FileFilter{
 		{Name: "Documents", Extensions: []string{"md", "txt"}},
 		{Name: "Images", MIMETypes: []string{"image/*"}},
 	},
 })
-if err != nil {
-	return err
-}
-if len(paths) == 0 {
-	return nil // User canceled (paths is nil, err is nil)
+if err != nil || len(paths) == 0 {
+	return err // paths == nil, err == nil on cancel
 }
 ```
-
-To pick a folder instead of files, set `Directory: true` in `OpenOptions`. On Windows, selecting a Windows Library (e.g., *Documents*) resolves to its backing save folder. On macOS, set `TreatPackagesAsDirectories: true` if users need to navigate inside `.app` or document package bundles.
-
-**`FileFilter` details:**
-
-- `Extensions` accepts extensions with or without a leading dot (`"png"` or `".png"`), or `"*"` for all files.
-- `MIMETypes` accepts exact types (`"image/png"`) or wildcards (`"image/*"`, `"audio/*"`, `"video/*"`, `"text/*"`, `"font/*"`), mapped natively to `UTType` on macOS 11+, GTK MIME patterns on Linux, and Windows registry/PerceivedType extensions.
 
 ### File Save & Save Copy (`dialog.Save`, `dialog.SaveCopy`)
 
+`SaveOptions` shares `Parent`, `Title`, `DefaultPath`, `ButtonLabel`, `Message`, `Filters`, `ShowHiddenFiles`, `CreateDirectories`, and `TreatPackagesAsDirectories`, plus `NameFieldLabel` (macOS label before filename field). Empty string return means canceled.
+
 ```go [save_dialog.go]
 dst, err := dialog.Save(dialog.SaveOptions{
-	Parent:         win,
-	Title:          "Export Report",
-	DefaultPath:    "report.pdf",
-	ButtonLabel:    "Export",
-	NameFieldLabel: "Export As:", // macOS label before filename field
-	Filters: []dialog.FileFilter{
-		{Name: "PDF Document", Extensions: []string{"pdf"}},
-	},
+	Parent: win, Title: "Export Report", DefaultPath: "report.pdf",
+	ButtonLabel: "Export", NameFieldLabel: "Export As:",
+	Filters: []dialog.FileFilter{{Name: "PDF Document", Extensions: []string{"pdf"}}},
 })
 if err != nil || dst == "" {
-	return err // Empty string means canceled
+	return err
 }
 ```
 
-For copying an existing file (such as an export artifact or attachment) to a user-chosen path, `dialog.SaveCopy(srcPath, suggestedName, dialog.SaveCopyOptions{Parent: win, Title: "Save Copy"})` opens a save dialog, copies the file preserving permissions, handles same-file no-ops safely, and returns the destination path (or `""` on cancel).
+`dialog.SaveCopy(srcPath, suggestedName, dialog.SaveCopyOptions{Parent: win, Title: "Save Copy"})` prompts for a destination, copies preserving permissions, and handles same-file no-ops.
 
-### Alert, Confirm & Error Dialogs (`dialog.Message`, `dialog.Error`)
+### Alert, Confirm & Error (`dialog.Message`, `dialog.Error`)
+
+::param-field{name="Type" type="MessageKind" default="MessageNone"}
+`MessageNone`, `MessageInfo`, `MessageWarning`, `MessageError`, or `MessageQuestion`.
+::
+::param-field{name="Buttons" type="[]string" default='["OK"]'}
+Defaults to a single localized `"OK"` button when empty.
+::
+::param-field{name="DefaultButton" type="int" default="0"}
+Button triggered by :kbd[Enter] (`-1` disables on macOS; maps to `0` on Windows; GTK uses focused control).
+::
+::param-field{name="CancelButton / HasCancelButton" type="int / bool" default="auto / false"}
+Button triggered by :kbd[Esc] / :kbd[Cmd+.]. When `0` and `HasCancelButton == false`, auto-selects first `"Cancel"`/`"No"` button (else `0`). Set `-1` for none.
+::
+::param-field{name="DestructiveButtons" type="[]int" default="nil"}
+Styled destructively on macOS 11+ & Linux (macOS may block :kbd[Enter] activation).
+::
+::param-field{name="CheckboxLabel / CheckboxChecked" type="string / bool" default='"" / false'}
+Optional checkbox returned in `MessageResult.CheckboxChecked`.
+::
 
 ```go [message_dialog.go]
 res, err := dialog.Message(dialog.MessageOptions{
-	Parent:             win,
-	Type:               dialog.MessageWarning, // None, Info, Warning, Error, Question
-	Title:              "Unsaved Changes",
-	Message:            "Discard changes to notes.md?",
-	Detail:             "Your edits since 10:15 AM will be permanently lost.",
-	Buttons:            []string{"Discard", "Cancel", "Save"},
-	DefaultButton:      2,          // Activated by Enter ("Save")
-	CancelButton:       1,          // Activated by Escape / Cmd+. ("Cancel")
-	DestructiveButtons: []int{0},   // Styled destructively on macOS 11+ & Linux
-	CheckboxLabel:      "Apply to all open documents",
-	CheckboxChecked:    false,
+	Parent: win, Type: dialog.MessageWarning,
+	Title: "Unsaved Changes", Message: "Discard changes to notes.md?",
+	Buttons: []string{"Discard", "Cancel", "Save"},
+	DefaultButton: 2, CancelButton: 1, DestructiveButtons: []int{0},
+	CheckboxLabel: "Apply to all open documents",
 })
 if err == nil && res.Button == 0 {
 	discardChanges(res.CheckboxChecked)
 }
 
-// Convenience wrapper for a single-button modal error alert:
 dialog.Error("Could Not Save File", err.Error(), dialog.ErrorOptions{Parent: win})
 ```
-
-::callout
-+++
-type = "note"
-title = "Important MessageOptions nuances"
-+++
-- If `Buttons` is empty, Etch supplies a single localized `"OK"` button.
-- If `CancelButton == 0` and `HasCancelButton == false`, Etch automatically selects the first button labeled `"Cancel"`, `"No"`, or the localized cancel string (falling back to button `0`). Set `HasCancelButton: true` to explicitly bind button `0` as Cancel, or set `CancelButton: -1` for no cancel button (dismissing via window close then returns `Button: -1` on Windows/Linux; :kbd[Esc] does nothing on macOS).
-- `DefaultButton: -1` disables :kbd[Enter] activation on macOS (Windows maps `-1` to button `0`; GTK routes :kbd[Enter] to the focused control).
-- On macOS 11+, `DestructiveButtons` may prevent :kbd[Enter] from activating a destructive default button.
-::
 
 ---
 
 ## 3. System Clipboard (`sys/clipboard`)
 
-`sys/clipboard` provides both high-level convenience helpers and full multi-format, lazy-provider clipboard access built on `sys/transfer`.
-
 ### Quick Convenience API
 
-| Function | Description |
-| :--- | :--- |
-| `clipboard.ReadText() string` | Reads plain text. On Windows, converts `CRLF` to `LF` (use `Read(transfer.Text)` to preserve raw bytes). |
-| `clipboard.WriteText(text string) error` | Writes `text/plain`. |
-| `clipboard.ReadHTML() string` | Reads `text/html`. |
-| `clipboard.WriteHTML(markup string) error` | Writes `text/html` only. Use `clipboard.Write(...)` to provide both HTML and plain-text fallbacks together. |
-| `clipboard.ReadImage() []byte` | Reads clipboard image encoded as PNG, or `nil`. |
-| `clipboard.WriteImage(pngBytes []byte) error` | Validates PNG header and writes `image/png`. |
-| `clipboard.ReadFiles() ([]string, error)` | Returns local file paths from `FileList`/`URIList` (ignores remote URLs; never touches disk). |
-| `clipboard.WriteFiles(paths ...string) error` | Copies absolute file paths as native file URLs/lists. |
-| `clipboard.Formats() []transfer.Format` | Lists currently advertised formats **without** invoking lazy providers in other apps. |
-| `clipboard.ReadFormat(format) ([]byte, error)` | Reads a single format, returning `transfer.ErrFormat` if absent. |
-| `clipboard.Clear()` | Empties the system clipboard. |
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `clipboard.ReadText` | `ReadText() string` | Reads plain text (normalizes `CRLF` -> `LF` on Windows; use `Read(transfer.Text)` for raw bytes). |
+| `clipboard.WriteText` | `WriteText(text string) error` | Writes `text/plain`. |
+| `clipboard.ReadHTML` | `ReadHTML() string` | Reads `text/html`. |
+| `clipboard.WriteHTML` | `WriteHTML(markup string) error` | Writes `text/html` only (use `Write` to pair plain-text fallback). |
+| `clipboard.ReadImage` | `ReadImage() []byte` | Reads clipboard image as PNG bytes, or `nil`. |
+| `clipboard.WriteImage` | `WriteImage(png []byte) error` | Validates PNG header and writes `image/png`. |
+| `clipboard.ReadFiles` | `ReadFiles() ([]string, error)` | Returns local paths from `FileList`/`URIList` (ignores remote URLs). |
+| `clipboard.WriteFiles` | `WriteFiles(paths ...string) error` | Writes absolute paths as native file lists/URLs. |
+| `clipboard.Formats` | `Formats() []transfer.Format` | Lists advertised formats without triggering remote lazy providers. |
+| `clipboard.ReadFormat` | `ReadFormat(f transfer.Format) ([]byte, error)` | Reads one format; returns `transfer.ErrFormat` if absent. |
+| `clipboard.Clear` | `Clear()` | Empties the clipboard. |
 
-### Rich, Multi-Format, Lazy & Concealed Writes (`clipboard.Write`, `clipboard.Read`)
-
-Use `clipboard.Write(data, opts...)` when offering multiple representations (for example, custom JSON + HTML + plain text), lazy generation for large exports, or confidential data like passwords:
+### Rich, Lazy, Concealed Writes & Negotiation
 
 ::code-group
 
@@ -394,17 +316,11 @@ var customNoteFormat = transfer.Format("application/vnd.myapp.note+json")
 
 data := transfer.New(transfer.NewItem(
 	transfer.Bytes(customNoteFormat, serializedJSON),
-	transfer.Lazy(transfer.HTML, func() ([]byte, error) {
-		return renderNoteToHTML(note), nil
-	}),
+	transfer.Lazy(transfer.HTML, func() ([]byte, error) { return renderNoteToHTML(note), nil }),
 	transfer.Bytes(transfer.Text, []byte(note.PlainText)),
 ))
-
 err := clipboard.Write(data, clipboard.Options{
-	OnRelease: func() {
-		// Runs once on the main thread when replaced, cleared, flushed, or on app quit.
-		// Safe to release scratch buffers or even write a new clipboard here.
-	},
+	OnRelease: func() { /* main thread; fires once on replace/clear/flush/quit */ },
 })
 ```
 
@@ -415,11 +331,9 @@ err := clipboard.Write(transfer.TextData(secretToken), clipboard.Options{
 ```
 
 ```go [negotiate_read.go]
-// Negotiate on read without triggering unnecessary lazy providers:
 offered := clipboard.Formats()
 if fmt, ok := transfer.PreferredFormat(offered, customNoteFormat, transfer.HTML, transfer.Text); ok {
-	raw, err := clipboard.ReadFormat(fmt)
-	if err == nil {
+	if raw, err := clipboard.ReadFormat(fmt); err == nil {
 		handlePaste(fmt, raw)
 	}
 }
@@ -427,145 +341,114 @@ if fmt, ok := transfer.PreferredFormat(offered, customNoteFormat, transfer.HTML,
 
 ::
 
-Setting `Options.Concealed = true` attaches the platform's confidential marker so clipboard managers and cloud sync exclude it:
+`Options.Concealed = true` marks confidential payloads for clipboard managers and cloud sync:
 
 :::tabs{group="os" label="Platform"}
 ::tab{label="macOS" value="macos"}
-Adds `org.nspasteboard.ConcealedType` and writes for the current host only (excludes Universal Clipboard).
+Adds `org.nspasteboard.ConcealedType` and limits to current host (excludes Universal Clipboard).
 ::
 ::tab{label="Windows" value="windows"}
-Adds `ExcludeClipboardContentFromMonitorProcessing` (excludes Windows Clipboard History and cross-device sync).
+Adds `ExcludeClipboardContentFromMonitorProcessing` (excludes Clipboard History & sync).
 ::
 ::tab{label="Linux" value="linux"}
 Offers KDE's `x-kde-passwordManagerHint`.
 ::
 :::
 
-### Flushing, Persistence & Errors
+### Flushing, Errors & Watching
 
-`clipboard.Flush() error` materializes all lazy providers for Etch's current clipboard ownership and hands the bytes to the OS so data survives after your app exits. `etch.App.Quit()` calls `Flush` automatically on a best-effort basis; closing a window does not release clipboard ownership.
+`clipboard.Flush() error` materializes lazy providers so data persists after exit (called automatically on `etch.App.Quit()`; closing a window preserves ownership).
 
-::param-field
-+++
-name = "clipboard.ErrReentrant"
-type = 'error'
-+++
-Returned if a `transfer.Lazy` provider attempts to read or write the clipboard while the OS is requesting its bytes.
+::param-field{name="clipboard.ErrReentrant" type="error"}
+Returned when a `transfer.Lazy` provider reads or writes the clipboard while the OS fetches its bytes.
 ::
-
-::param-field
-+++
-name = "clipboard.ErrChanged"
-type = 'error'
-+++
-Ownership changed mid-read; Etch fails rather than mixing bytes from two different owners.
+::param-field{name="clipboard.ErrChanged" type="error"}
+Ownership changed mid-read; Etch fails instead of mixing two owners' bytes.
 ::
-
-::param-field
-+++
-name = "clipboard.ErrPersistence"
-type = 'error'
-+++
-On Linux without a running clipboard manager, `Flush` still materializes providers but returns `ErrPersistence` because Wayland cannot persist clipboard data after process exit.
+::param-field{name="clipboard.ErrPersistence" type="error"}
+Linux without a clipboard manager: providers still materialize, but Wayland cannot persist data after exit.
 ::
-
-### Live Clipboard Watching (`sys/clipboard/clipboard_watch.go`)
 
 ```go [clipboard_watch.go]
 if clipboard.WatchSupported() {
 	off := clipboard.Watch(func() {
-		// Runs on the main thread after the system clipboard changes.
-		// Coalesced while clipboard operations are in flight.
-		formats := clipboard.Formats()
-		updatePasteButtonState(formats)
+		updatePasteButtonState(clipboard.Formats()) // main thread, coalesced
 	})
-	defer off()
+	defer off() // stops OS observation automatically when last listener unregisters
 }
 ```
-
-`clipboard.Watch` starts OS observation lazily when the first listener is added and stops it automatically when the last listener is removed (or on app quit).
 
 ---
 
 ## 4. Transfer Data & Cross-App Drag-and-Drop (`sys/transfer`)
 
-`sys/transfer` defines the immutable payload and negotiation types shared by `sys/clipboard`, `etch.Window`, and `ui` drag-and-drop. Payloads carry explicit byte representations—never raw Go object pointers—across OS boundaries.
+Immutable byte payloads shared by `sys/clipboard`, `etch.Window`, and `ui` DnD—never raw Go pointers across OS boundaries.
 
-### Standard Formats & Builders
-
-| Constant | MIME String | Notes |
+| Constant | MIME String | Behavior |
 | :--- | :--- | :--- |
-| `transfer.Text` | `"text/plain"` | Plain UTF-8 text |
-| `transfer.HTML` | `"text/html"` | HTML markup |
-| `transfer.Markdown` | `"text/markdown"` | RFC 7763 Markdown (`net.daringfireball.markdown` on macOS) |
-| `transfer.PNG` | `"image/png"` | PNG image bytes |
-| `transfer.URIList` | `"text/uri-list"` | CRLF-separated URIs |
-| `transfer.FileList` | `"application/x-etch-file-list"` | Local file URI list; exposed natively as OS file lists + `text/uri-list` |
+| `transfer.Text` | `"text/plain"` | Plain UTF-8 text. |
+| `transfer.HTML` | `"text/html"` | HTML markup. |
+| `transfer.Markdown` | `"text/markdown"` | RFC 7763 Markdown (`net.daringfireball.markdown` on macOS). |
+| `transfer.PNG` | `"image/png"` | PNG image bytes. |
+| `transfer.URIList` | `"text/uri-list"` | CRLF-separated URIs. |
+| `transfer.FileList` | `"application/x-etch-file-list"` | Local file list; exposed natively as OS file lists + `text/uri-list`. |
 
-**Core types & helpers:**
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `transfer.Bytes` / `Lazy` | `Bytes(Format, []byte)`, `Lazy(Format, func() ([]byte, error))` | Representation builders; lazy runs at most once per snapshot on main thread (panics -> `ErrProviderPanic`). |
+| `transfer.NewItem` / `New` | `NewItem(...Representation) Item`, `New(...Item) Data` | Builds immutable payload (panics on duplicate formats or empty item). |
+| `transfer.TextData` / `URLData` / `FileData` | `TextData(string)`, `URLData(string)`, `FileData(...string)` | Convenience payload constructors. |
+| `Data` helpers | `Items()`, `Formats()`, `Preferred(...)`, `Read(Format)`, `URLs()`, `Files()`, `Snapshot()`, `Materialize(...)` | Inspection and extraction (`Files()` accepts local `file://` URLs only). |
+| `transfer.Negotiate` | `Negotiate(src, dst, suggested Operation) Operation` | Bitmask `None` (`0`), `Copy` (`1`), `Move` (`2`); `suggested` wins if allowed, else `Copy` > `Move` > `None`. |
 
-- `transfer.Bytes(format, b)` / `transfer.Lazy(format, provider)` — Create a `Representation`. Lazy providers run **at most once per snapshot** on the main thread, must return promptly without blocking on main-thread operations, and have panics caught and converted to `transfer.ErrProviderPanic`.
-- `transfer.NewItem(reps...)` — Combines alternative representations of a single item (panics on duplicate formats or zero representations).
-- `transfer.New(items...)` — Builds an immutable `transfer.Data`. Helpers: `transfer.TextData(s)`, `transfer.URLData(rawURL)`, `transfer.FileData(absPaths...)`.
-- Inspection & extraction: `d.Items()`, `d.Formats()`, `d.Preferred(formats...)`, `transfer.PreferredFormat(offered, preferred...)`, `d.Read(format)`, `d.URLs()`, `d.Files()` (filters to local `file://` URLs only—remote authorities are ignored), `d.Snapshot()`, and `d.Materialize(formats)`.
+### Starting & Accepting Cross-App Drags
 
-### Drag Operations & Negotiation
-
-- `transfer.Operation` bitmask: `transfer.None` (`0`), `transfer.Copy` (`1`), `transfer.Move` (`2`).
-- `op.Allowed()` normalizes `None` to `Copy` and strips unsupported bits.
-- `transfer.Negotiate(source, destination, suggested)` chooses a single effect: the user's modifier-key `suggested` effect wins if allowed by both sides, otherwise `Copy` precedes `Move`, else `None`.
-
-### Cross-App Drag Sources & Drop Targets
-
-You can start a native OS drag either directly from an `etch.Window` or declaratively inside `ui` (which automatically handles movement thresholds and optional process-local Go values):
+::param-field{name="Operations" type="transfer.Operation" default="transfer.Copy"}
+Bitmask of allowed drag effects (`Copy`, `Move`).
+::
+::param-field{name="Preview" type="image.Image" default="nil"}
+Copied at drag start (1..4096 px; displayed at 1 px per DIP).
+::
+::param-field{name="Hotspot" type="image.Point" default="zero"}
+Cursor anchor in preview image pixels.
+::
+::param-field{name="Done" type="func(transfer.Result)" default="nil"}
+Main-thread callback invoked exactly once; remove source only on confirmed `Move`.
+::
 
 ::code-group
 
 ```go [window_drag.go]
-// Starting a native drag from etch.Window:
 data, err := transfer.FileData("/Users/alex/notes/spec.md")
 if err != nil {
 	return err
 }
 err = win.StartDataDrag(data, transfer.DragOptions{
 	Operations: transfer.Copy | transfer.Move,
-	Preview:    thumbnailRGBA,        // 1..4096 px; displayed at 1 px per DIP
-	Hotspot:    image.Pt(16, 16),     // In preview image pixels
+	Preview:    thumbnailRGBA,
+	Hotspot:    image.Pt(16, 16),
 	Done: func(res transfer.Result) {
-		// Guaranteed to run on the main thread exactly once.
-		if res.Err != nil || res.Canceled {
-			return
-		}
-		if res.Operation == transfer.Move {
-			// Etch never deletes source files; remove only on confirmed Move.
-			removeItemFromList()
+		if res.Err == nil && !res.Canceled && res.Operation == transfer.Move {
+			removeItemFromList() // Etch never deletes source files
 		}
 	},
 })
-// Cancel programmatically from any goroutine if needed:
-// win.CancelDataDrag() // Sets Result.Canceled=true, Result.Escaped=true
+// Cancel from any goroutine: win.CancelDataDrag()
 ```
 
 ```go [ui_dnd.go]
-// Declarative ui Drag Source (in-app + cross-app via Native: true):
 ui.Box(c).DragSource(ui.DragSource{
-	OnDragStart: func(ev *ui.InputEvent) (ui.DragPayload, bool) {
+	OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) {
 		return ui.DragPayload{
-			Data:       transfer.TextData(note.Markdown),
-			Local:      note.ID, // Resolved only inside this process via random session token
-			Operations: transfer.Copy | transfer.Move,
-			Native:     true,
+			Data: transfer.TextData(note.Markdown), Local: note.ID,
+			Operations: transfer.Copy | transfer.Move, Native: true,
 		}, true
 	},
-	OnDragEnd: func(res transfer.Result) { /* ... */ },
 })
 
-// Drop target accepts external files or text using transfer.Format:
 ui.Box(c).DropTarget(ui.DropTarget{
 	AcceptFormats: []transfer.Format{transfer.FileList, transfer.Text},
-	OnDragOver: func(ev *ui.DragEvent) transfer.Operation {
-		return transfer.Negotiate(ev.Allowed, transfer.Copy, ev.Effect)
-	},
+	OnDragOver:    func(ev *ui.DragEvent) transfer.Operation { return transfer.Negotiate(ev.Allowed, transfer.Copy, ev.Effect) },
 	OnDrop: func(ev *ui.DragEvent) bool {
 		if files, err := ev.Data.Files(); err == nil && len(files) > 0 {
 			importFiles(files)
@@ -578,13 +461,11 @@ ui.Box(c).DropTarget(ui.DropTarget{
 
 ::
 
-For simple whole-window OS file drops (e.g., dragging files from Finder or Explorer onto the window), you can also subscribe to `win.OnFileDrop(func(e *etch.FileDropEvent) { ... })`.
+For whole-window OS file drops, subscribe to `win.OnFileDrop(func(e *etch.FileDropEvent) { ... })`.
 
 ## See Also
 
-- [Shell & Desktop Integration](./shell-and-desktop.md) — Tray menus (`shell.Tray`), recent documents (`RoleOpenRecent`), and file opening
-- [Internationalization & Localization](./i18n-and-localization.md) — How menu role labels and dialog buttons localize automatically
-- [Core: Input, Focus & DnD](../core/input-focus-and-dnd.md) — Full `ui.DragSource` / `ui.DropTarget` lifecycle and hit-testing
-- [Core: Flyouts & Portals](../core/flyouts-and-portals.md) — Custom OS-backed popovers when a native menu isn't flexible enough
-- [API Reference: `sys/menu`, `sys/dialog`, `sys/clipboard` & `sys/transfer`](../../reference/gfx-sys-native-api.md) — Complete symbol tables
-- [Notes App Tutorial](../getting-started/tutorial-notes-app.md) — Wiring native menus and save/open dialogs in a full app
+- [Shell & Desktop Integration](./shell-and-desktop.md) — Tray menus, `RoleOpenRecent`, and file opening
+- [Internationalization & Localization](./i18n-and-localization.md) — Auto-localizing menu roles and dialog buttons
+- [Core: Input, Focus & DnD](../core/input-focus-and-dnd.md) — Full `ui.DragSource` / `ui.DropTarget` lifecycle
+- [API Reference: `sys/menu`, `dialog`, `clipboard`, `transfer`](../../reference/gfx-sys-native-api.md) — Complete symbol tables

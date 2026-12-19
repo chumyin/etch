@@ -1,20 +1,48 @@
 +++
 title = "Package Map & Import Rules"
 nav_title = "Package Map"
-description = "Complete directory of all 32 public packages in ekesti.dev/etch, their architectural tiers, and the TestSemanticTierImportDAG boundary rules."
+description = "Directory of all 32 public packages in ekesti.dev/etch, architectural tiers, and TestSemanticTierImportDAG import boundary rules."
 badge = "32 Pkgs"
 +++
 
 # Package Map & Import Rules
 
-This page maps every public package in `ekesti.dev/etch`, its architectural layer/tier, the compile-time import DAG enforced by `TestSemanticTierImportDAG`, and the companion deep-dive guide for each package.
+Directory of all **32 public packages** in `ekesti.dev/etch` :badge[Strict Acyclic DAG]{variant="accent"} :badge[Zero internal/* Leaks]{variant="tip"}, enforced on every `go test` run by `TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go).
 
-::callout
+---
+
+## Semantic-Tier Import DAG
+
+::blueprint
 +++
-type = "important"
-title = "Strict internal/* isolation"
+label = "Etch compile-time semantic-tier import DAG verified by TestSemanticTierImportDAG"
+grid = [56, 20]
+parts = [
+  { id = "ext", kind = "region", at = [0.5, 0.5], size = [12, 18.5], label = "Public only" },
+  { id = "ex", at = [1.5, 3], size = [10, 3.2], label = "examples/*", note = "no native/uitest" },
+  { id = "cmd", at = [1.5, 8], size = [10, 3.2], label = "cmd/etch", note = "CLI toolchain", fill = "solid" },
+  { id = "native", at = [1.5, 13.5], size = [10, 3.5], label = "native/*", note = "OS escape hatches", fill = "hatch" },
+
+  { id = "l3", at = [16.5, 1.5], size = [16, 3.2], label = "L3 · kit/*", note = "7 headless pkgs · no internal/*", fill = "dots" },
+  { id = "l2", at = [16.5, 6.2], size = [16, 3.2], label = "L2 · ui · ui/uitest", note = "retained UI & test harness", accent = true },
+  { id = "core", at = [16.5, 11], size = [16, 3.2], label = "Core · etch · motion · sys/* · i18n", note = "app runtime & OS services" },
+  { id = "leaf", at = [16.5, 15.8], size = [16, 3.2], label = "Leaf · gfx/geom · sys/transfer", note = "zero module imports", fill = "solid" },
+
+  { id = "gfx", at = [37, 11], size = [17.5, 3.2], label = "gfx/{gpu,svg,text}", note = "only gfx/* & internal/gfx/*" },
+  { id = "priv", kind = "region", at = [37, 1.5], size = [17.5, 7.9], label = "Blocked for external" },
+  { id = "int", at = [38.2, 3.5], size = [15.1, 4.4], label = "internal/*", note = "rt · gpu · os · devhost (unexported)", fill = "hatch" },
+]
+links = [
+  { from = "l3.s", to = "l2.n", style = "signal" },
+  { from = "l2.s", to = "core.n", style = "signal" },
+  { from = "l2.e", to = "gfx.n", via = [[45.75, 7.8]], style = "line" },
+  { from = "core.s", to = "leaf.n" },
+  { from = "gfx.s", to = "leaf.e", via = [[45.75, 17.4]] },
+  { from = "native.e", to = "core.w", via = [[14, 15.25], [14, 12.6]] },
+  { from = "ex.e", to = "l3.w", via = [[14, 4.6], [14, 3.1]], style = "dashed" },
+  { from = "l2.e", to = "int.w", style = "dashed", label = "whitelisted" },
+]
 +++
-Packages under `internal/*` are **not** part of Etch's public API and are blocked by Go for external modules. `TestNoExportedInternalTypeLeaks` guarantees that no exported symbol in any public package references an `internal/*` type.
 ::
 
 ---
@@ -23,391 +51,93 @@ Packages under `internal/*` are **not** part of Etch's public API and are blocke
 
 ### Core Application, UI, Motion & Testing
 
-::param-field
-+++
-name = "ekesti.dev/etch"
-type = "App / Windowing"
-+++
-`App`, native `Window`, `NewFlyout`, `Screen`, `Content`, `RunOnMain`, OS drag-out, and window state.
-
-Reference: [Core & UI API](./etch-and-ui-api.md#package-etch) · Deep-Dive Guide: [App & Windows](../guides/core/app-and-windows.md), [Flyouts](../guides/core/flyouts-and-portals.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/ui"
-type = "L2 UI"
-+++
-`View`, `Ctx`, `Handle`, `Scope`, `Memo`, `State[T]`, Flex/Grid, styling, input/IME/a11y, `Canvas`, motion, and `Dev()`.
-
-Reference: [Core & UI API](./etch-and-ui-api.md#package-ui) · Deep-Dive Guide: [Core App & UI](../guides/core/index.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/motion"
-type = "Motion"
-+++
-Pure-Go `SpringSpec`/`State`, `TweenSpec`/`State`, `TransitionSpec`/`State`, and `ScrollSpec`/`State`.
-
-Reference: [Motion & UITest](./motion-and-testing-api.md#package-motion) · Deep-Dive Guide: [Motion](../guides/motion-and-kit/motion.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/ui/uitest"
-type = "Testing"
-+++
-Headless `TestView`, node queries, synthetic events, virtual clock, `MockFlyoutHost`, and golden assertions.
-
-Reference: [Motion & UITest API](./motion-and-testing-api.md#package-uiuitest) · Deep-Dive Guide: [Testing with UITest](../guides/tooling-and-testing/testing-with-uitest.md)
-::
+| Package | Tier | Summary |
+| :--- | :--- | :--- |
+| [`ekesti.dev/etch`](./etch-and-ui-api.md#etch) | App / Windowing | `App`, native `Window`, `NewFlyout`, `Screen`, `Content`, `RunOnMain`, OS drag-out, window state. ([App & Windows](../guides/core/app-and-windows.md)) |
+| [`ekesti.dev/etch/ui`](./etch-and-ui-api.md#ui) | L2 UI | `View`, `Ctx`, `Handle`, `Scope`, `Memo`, `State[T]`, Flex/Grid, styling, input/IME/a11y, `Canvas`, motion, `DevView`. ([Core App & UI](../guides/core/index.md)) |
+| [`ekesti.dev/etch/motion`](./motion-and-testing-api.md#motion) | Motion | Pure-Go `SpringSpec`/`State`, `TweenSpec`/`State`, `TransitionSpec`/`State`, `ScrollSpec`/`State`. ([Motion](../guides/motion-and-kit/motion.md)) |
+| [`ekesti.dev/etch/ui/uitest`](./motion-and-testing-api.md#uiuitest) | Testing | Headless `TestView`, node queries, synthetic events, virtual clock, `MockFlyoutHost`, goldens. ([Testing](../guides/tooling-and-testing/testing-with-uitest.md)) |
 
 ### L3 Headless Component Kit (`kit/*`)
 
-::param-field
-+++
-name = "ekesti.dev/etch/kit"
-type = "L3 Overview"
-+++
-Package documentation index for optional L3 headless UI primitives (no runtime symbols).
-
-Reference: [Kit API](./kit-api.md) · Deep-Dive Guide: [Kit Overview](../guides/motion-and-kit/kit-overview.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/control"
-type = "L3 Kit"
-+++
-`Button`, `Link`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `Progress`, `Meter`, `Accordion`, `FormField`, and `ColorPicker`.
-
-Reference: [Kit API](./kit-api.md#package-kitcontrol) · Deep-Dive Guide: [Kit Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/edit"
-type = "L3 Kit"
-+++
-`gfx/text`-backed `TextBuffer` (UTF-16/IME, undo/redo, word boundaries), `TextInput`, `TextArea`, and `NumberInput`.
-
-Reference: [Kit API](./kit-api.md#package-kitedit) · Deep-Dive Guide: [Kit Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/collection"
-type = "L3 Kit"
-+++
-`Listbox`, `Select`, `Combobox`, `Table` (and interactive grid), `TreeView`, virtualization, and selection.
-
-Reference: [Kit API](./kit-api.md#package-kitcollection) · Deep-Dive Guide: [Kit Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/nav"
-type = "L3 Kit"
-+++
-`Tabs`, `Toolbar`, `Breadcrumb`, and `Segmented`.
-
-Reference: [Kit API](./kit-api.md#package-kitnav) · Deep-Dive Guide: [Kit Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/overlay"
-type = "L3 Kit"
-+++
-`Popover`, `Tooltip`, `Menu`, `ContextMenu`, `MenuBar` (incl. OS `Flyout: true`), `Dialog`, `AlertDialog`, `Sheet`, and `Toaster`.
-
-Reference: [Kit API](./kit-api.md#package-kitoverlay) · Deep-Dive Guide: [Kit Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/pane"
-type = "L3 Kit"
-+++
-`SplitPane` (resizable split views) and `ScrollArea`.
-
-Reference: [Kit API](./kit-api.md#package-kitpane) · Deep-Dive Guide: [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/kit/focus"
-type = "L3 Kit"
-+++
-Roving focus controllers, WAI-ARIA typeahead, selection models, dismiss reasons, and hover-delay groups.
-
-Reference: [Kit API](./kit-api.md#package-kitfocus) · Deep-Dive Guide: [Kit Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
-::
+| Package | Tier | Summary |
+| :--- | :--- | :--- |
+| [`ekesti.dev/etch/kit`](./kit-api.md) | L3 Overview | Package documentation index for optional L3 headless primitives (no runtime symbols). ([Kit Overview](../guides/motion-and-kit/kit-overview.md)) |
+| [`ekesti.dev/etch/kit/control`](./kit-api.md#kitcontrol) | L3 Kit | `Button`, `Link`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `Progress`, `Meter`, `Accordion`, `FormField`, `ColorPicker`, `Calendar`, `DatePicker`. ([Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)) |
+| [`ekesti.dev/etch/kit/edit`](./kit-api.md#kitedit) | L3 Kit | `gfx/text`-backed `TextBuffer` (UTF-16/IME, undo/redo), `TextInput`, `TextArea`, `NumberInput`. ([Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)) |
+| [`ekesti.dev/etch/kit/collection`](./kit-api.md#kitcollection) | L3 Kit | `Listbox`, `Select`, `Combobox`, `Table`, `TreeView`, `Sortable`, `TagInput`. ([Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)) |
+| [`ekesti.dev/etch/kit/nav`](./kit-api.md#kitnav) | L3 Kit | `Tabs`, `Toolbar`, `Breadcrumb`, `Segmented`. ([Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)) |
+| [`ekesti.dev/etch/kit/overlay`](./kit-api.md#kitoverlay) | L3 Kit | `Popover`, `HoverCard`, `Tooltip`, `Menu`, `ContextMenu`, `MenuBar`, `Dialog`, `AlertDialog`, `Sheet`, `CommandPalette`, `Toaster`. ([Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)) |
+| [`ekesti.dev/etch/kit/pane`](./kit-api.md#kitpane) | L3 Kit | `SplitPane`, `PanelGroup`, `Sidebar`, `ScrollArea`. ([Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)) |
+| [`ekesti.dev/etch/kit/focus`](./kit-api.md#kitfocus) | L3 Kit | Roving focus controllers, WAI-ARIA typeahead, selection models, dismiss reasons, hover-delay groups. ([Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)) |
 
 ### Graphics & Text (`gfx/*`)
 
-::param-field
-+++
-name = "ekesti.dev/etch/gfx/geom"
-type = "Leaf"
-+++
-Zero-dependency 2D geometry (`Point`, `Size`, `Insets`, `RectF`, `Transform2D`).
+| Package | Tier | Summary |
+| :--- | :--- | :--- |
+| [`ekesti.dev/etch/gfx/geom`](./gfx-sys-native-api.md#gfxgeom) | Leaf | Zero-dependency 2D geometry (`Point`, `Size`, `Insets`, `RectF`, `Transform2D`). ([Canvas & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)) |
+| [`ekesti.dev/etch/gfx/gpu`](./gfx-sys-native-api.md#gfxgpu) | GPU | `ImageHandle`, `MaterialHandle`, `TextureHandle`, `ShaderAsset`, `MaterialDesc`, `ExternalTextureDesc`. ([Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md)) |
+| [`ekesti.dev/etch/gfx/svg`](./gfx-sys-native-api.md#gfxsvg) | Graphics | Pure-Go SVG parser, CSS cascade, path/stroke/paint compiler (`Doc`, `Parse`, `PathBuilder`). ([Canvas & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)) |
+| [`ekesti.dev/etch/gfx/text`](./gfx-sys-native-api.md#gfxtext) | Graphics | Native shaping (CoreText/DirectWrite/Pango), wrapping, `DocLayout`, caret/selection, glyph outlines. ([Text](../guides/core/text-and-rich-text.md)) |
 
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxgeom) · Deep-Dive Guide: [Canvas & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
-::
+### System Services (`sys/*`) & Localization (`i18n`)
 
-::param-field
-+++
-name = "ekesti.dev/etch/gfx/gpu"
-type = "GPU"
-+++
-`ImageHandle`, `MaterialHandle`, `TextureHandle`, `ShaderAsset`, `MaterialDesc`, and `ExternalTextureDesc`.
+| Package | Tier | Summary |
+| :--- | :--- | :--- |
+| [`ekesti.dev/etch/sys/clipboard`](./gfx-sys-native-api.md#sysclipboard) | System | Multi-format read/write (text, HTML, image, files, custom MIME/UTI) and change watching. ([Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)) |
+| [`ekesti.dev/etch/sys/dialog`](./gfx-sys-native-api.md#sysdialog) | System | Native file open/save, directory picker, and alert/confirmation dialogs. ([Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)) |
+| [`ekesti.dev/etch/sys/input`](./gfx-sys-native-api.md#sysinput) | System | Keycodes, `ModPrimary`, pointer/touch events, IME `TextInputClient`, UTF-16 helpers, a11y roles. ([Input & Focus](../guides/core/input-focus-and-dnd.md)) |
+| [`ekesti.dev/etch/sys/locale`](./gfx-sys-native-api.md#syslocale) | System | OS locale, preferred languages, region settings, change listeners. ([i18n](../guides/platform-and-system/i18n-and-localization.md)) |
+| [`ekesti.dev/etch/sys/menu`](./gfx-sys-native-api.md#sysmenu) | System | Declarative native menu bars and context menus, roles, accelerators, icons, live mutation. ([Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)) |
+| [`ekesti.dev/etch/sys/paths`](./gfx-sys-native-api.md#syspaths) | System | Standard OS dirs for config, cache, data, logs, resources, temp, user folders. ([Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
+| [`ekesti.dev/etch/sys/shell`](./gfx-sys-native-api.md#sysshell) | System | Capability probes, tray, notifications, deeplinks, single-instance, login, power, network, secrets, hotkeys. ([Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
+| [`ekesti.dev/etch/sys/spelling`](./gfx-sys-native-api.md#sysspelling) | System | Native spell-checking, suggestions, learned words (macOS; no-op elsewhere). ([Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
+| [`ekesti.dev/etch/sys/theme`](./gfx-sys-native-api.md#systheme) | System | OS appearance (light/dark), accent color, high-contrast, reduced-motion, observers. ([Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)) |
+| [`ekesti.dev/etch/sys/transfer`](./gfx-sys-native-api.md#systransfer) | Leaf | Zero-dep DnD & clipboard types (`Data`, `Item`, `Representation`, `Format`, `Operation`, `Offer`). ([Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)) |
+| [`ekesti.dev/etch/sys/updater`](./gfx-sys-native-api.md#sysupdater) | System | Ed25519-signed auto-updater with VCDIFF deltas, ETag cache, anti-rollback `Sequence`, lazy/atomic swap. ([CLI Reference](../guides/tooling-and-testing/cli-reference.md#etch-keygen)) |
+| [`ekesti.dev/etch/i18n`](./gfx-sys-native-api.md#i18n) | Localization | Catalogs, interpolation, CLDR plurals, number/date/relative-time formatting, pseudo-l10n. ([i18n](../guides/platform-and-system/i18n-and-localization.md)) |
 
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxgpu) · Deep-Dive Guide: [Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md)
-::
+### OS Escape Hatches (`native/*`)
 
-::param-field
-+++
-name = "ekesti.dev/etch/gfx/svg"
-type = "Graphics SVG"
-+++
-Pure-Go SVG parser, CSS cascade, and path/stroke/paint compiler (`Doc`, `Parse`, `Path`, `PathBuilder`, `StrokeStyle`).
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxsvg) · Deep-Dive Guide: [Canvas & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/gfx/text"
-type = "Graphics Text"
-+++
-Native text shaping (CoreText/DirectWrite/Pango), wrapping, `DocLayout`, caret/selection, and glyph outlines.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-gfxtext) · Deep-Dive Guide: [Text & Rich Text](../guides/core/text-and-rich-text.md)
-::
-
-### Cross-Platform System Services (`sys/*`) & Localization (`i18n`)
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/clipboard"
-type = "System"
-+++
-Read/write text, HTML, images, files, custom MIME/UTI formats, and clipboard watching.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysclipboard) · Deep-Dive Guide: [Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/dialog"
-type = "System"
-+++
-Native file open/save, directory picker, and alert/confirmation dialogs.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysdialog) · Deep-Dive Guide: [Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/input"
-type = "System"
-+++
-Keycodes, `ModPrimary`, pointer/touch events, IME `TextInputState`, UTF-16 helpers, and accessibility roles.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysinput) · Deep-Dive Guide: [Input & Focus](../guides/core/input-focus-and-dnd.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/locale"
-type = "System"
-+++
-OS locale, preferred languages, region, calendar/time settings, and locale change listeners.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-syslocale) · Deep-Dive Guide: [i18n](../guides/platform-and-system/i18n-and-localization.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/menu"
-type = "System"
-+++
-Declarative native menu bars & context menus, roles, accelerators, icons, and live mutation.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysmenu) · Deep-Dive Guide: [Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/paths"
-type = "System"
-+++
-Standard OS directories for config, cache, data, logs, resources, temp, and user folders.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-syspaths) · Deep-Dive Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/shell"
-type = "System"
-+++
-Capability probes, tray, notifications, deeplinks, single-instance, login, power, network, keychain, and hotkeys.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysshell) · Deep-Dive Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/spelling"
-type = "System"
-+++
-Native OS spell-checking, suggestions, and learned words (macOS; no-op elsewhere).
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysspelling) · Deep-Dive Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/theme"
-type = "System"
-+++
-OS appearance (light/dark), accent color, high-contrast, reduced-motion, and change observers.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-systheme) · Deep-Dive Guide: [Shell & Desktop](../guides/platform-and-system/shell-and-desktop.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/transfer"
-type = "Leaf"
-+++
-Zero-dep DnD & clipboard types (`Data`, `Item`, `Representation`, `Format`, `Operation`, `Offer`).
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-systransfer) · Deep-Dive Guide: [Menus & Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/sys/updater"
-type = "System"
-+++
-Ed25519-signed auto-updater with VCDIFF deltas, persistent ETag cache, anti-rollback `Sequence`, and lazy macOS / atomic Windows & Linux swaps.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-sysupdater) · Deep-Dive Guide: [CLI Reference & Signed Releases](../guides/tooling-and-testing/cli-reference.md#etch-keygen)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/i18n"
-type = "Localization"
-+++
-Message catalogs, interpolation, CLDR plurals, number/date/relative-time formatting, and pseudo-l10n.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-i18n) · Deep-Dive Guide: [i18n](../guides/platform-and-system/i18n-and-localization.md)
-::
-
-### OS-Specific Escape Hatches (`native/*`)
-
-::param-field
-+++
-name = "ekesti.dev/etch/native/macos"
-type = "Native Escape · macOS (stubs elsewhere)"
-+++
-`Dock`, `ActivationPolicy`, macOS `Vibrancy*` & Liquid Glass, and Metal/IOSurface interop.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-nativemacos) · Deep-Dive Guide: [Native Platform](../guides/platform-and-system/native-platform.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/native/windows"
-type = "Native Escape · Windows (stubs elsewhere)"
-+++
-DWM Mica/Acrylic/Tabbed `Vibrancy*`, `JumpList`, and `SetThumbBar` / `ThumbButton`.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-nativewindows) · Deep-Dive Guide: [Native Platform](../guides/platform-and-system/native-platform.md)
-::
-
-::param-field
-+++
-name = "ekesti.dev/etch/native/linux"
-type = "Native Escape · Linux (stubs elsewhere)"
-+++
-`VulkanHandles` (`VulkanContext`), `SupportsDMABuf`, and `WithVulkanQueue`.
-
-Reference: [Graphics & Sys API](./gfx-sys-native-api.md#package-nativelinux) · Deep-Dive Guide: [Native Platform](../guides/platform-and-system/native-platform.md)
-::
+| Package | Tier | Summary |
+| :--- | :--- | :--- |
+| [`ekesti.dev/etch/native/macos`](./gfx-sys-native-api.md#nativemacos) | Native · macOS | `Dock`, `ActivationPolicy`, macOS `Vibrancy*` & Liquid Glass, Metal/IOSurface interop (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
+| [`ekesti.dev/etch/native/windows`](./gfx-sys-native-api.md#nativewindows) | Native · Windows | DWM Mica/Acrylic/Tabbed `Vibrancy*`, `JumpList`, `SetThumbBar` (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
+| [`ekesti.dev/etch/native/linux`](./gfx-sys-native-api.md#nativelinux) | Native · Linux | `VulkanHandles` (`VulkanContext`), `SupportsDMABuf`, `WithVulkanQueue` (stubs elsewhere). ([Native Platform](../guides/platform-and-system/native-platform.md)) |
 
 ### Developer CLI (`cmd/*`)
 
-::param-field
-+++
-name = "ekesti.dev/etch/cmd/etch"
-type = "CLI"
-+++
-`etch` (`dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`).
-
-Deep-Dive Guide: [CLI Reference](../guides/tooling-and-testing/cli-reference.md), [DevTools](../guides/tooling-and-testing/live-mode-and-devtools.md)
-::
+| Package | Tier | Summary |
+| :--- | :--- | :--- |
+| `ekesti.dev/etch/cmd/etch` | CLI | `etch` (`dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `keygen`, `release`, `i18n`, `version`, `completion`). ([CLI Reference](../guides/tooling-and-testing/cli-reference.md)) |
 
 ---
 
-## Semantic-Tier Import DAG (`TestSemanticTierImportDAG`)
+## Enforced Boundary Rules
 
-Etch organizes its packages into a strict acyclic dependency graph verified on every `go test` run by `TestSemanticTierImportDAG` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go).
-
-```mermaid
-flowchart TD
-    L3["L3 · kit/*"]
-    L2["L2 · ui · ui/uitest"]
-    Native["native/*"]
-    Core["motion · sys/* · i18n · etch"]
-    Gfx["gfx/*"]
-    Leaf["gfx/geom · sys/transfer"]
-
-    L3 --> L2
-    L2 --> Core
-    L2 --> Gfx
-    Native --> Core
-    Core --> Leaf
-    Gfx --> Leaf
-```
-
-### Enforced Boundary Rules
-
-| Package / Tier | Allowed Module Dependencies | Explicitly Forbidden Imports |
+| Package / Tier | Allowed Module Imports | Forbidden Imports |
 | :--- | :--- | :--- |
-| `gfx/geom`, `sys/transfer` | **None** (pure stdlib leaf packages) | Any `ekesti.dev/etch/*` package |
-| `gfx/*` (`gpu`, `svg`, `text`) | Only `gfx/*` and `internal/gfx/*` | `etch`, `ui`, `kit`, `motion`, `sys`, `native`, `i18n`, `internal/rt`, `internal/gpu`, `internal/os` |
-| `motion` | Only `gfx/geom` and `sys/input` | Everything else in the module |
-| `sys/input` | Only `gfx/geom`, `sys/transfer`, `internal/os/input` | Everything else in the module |
+| `gfx/geom`, `sys/transfer` | None (pure stdlib) | Any `ekesti.dev/etch/*` |
+| `gfx/*` (`gpu`, `svg`, `text`) | `gfx/*`, `internal/gfx/*` | `etch`, `ui`, `kit`, `motion`, `sys`, `native`, `i18n`, `internal/rt`, `internal/gpu`, `internal/os` |
+| `motion` | `gfx/geom`, `sys/input` | Everything else |
+| `sys/input` | `gfx/geom`, `sys/transfer`, `internal/os/input` | Everything else |
 | `sys/*` (other) | `gfx/*`, `sys/*`, `etch` (`dialog`/`menu`/`shell`), non-OS internal helpers | `ui`, `kit`, `native`, `internal/rt`, `internal/gpu`, `internal/os/{darwin,windows,linux,mock}` |
 | `i18n` | `sys/*`, `internal/i18nicu`, `internal/localeutil` | `etch`, `ui`, `kit`, `native`, `internal/rt`, `internal/gpu`, `internal/os/{darwin,windows,linux,mock}` |
 | Root `etch` | `gfx/*`, `sys/*`, `internal/rt`, `internal/os/{bootstrap,content,driver,host}`, `internal/devhost/{client,devparam}` | `ui`, `kit`, `native`, `examples`, `internal/gpu`, `internal/os/{darwin,windows,linux,mock}` |
-| `ui` | `etch`, `gfx/*`, `motion`, `sys/*`, `i18n`, whitelisted runtime bridges (`internal/{gfx,rt,probe,uibridge}/*`, `internal/os/{input,host}`) | `kit/*`, `native/*`, `internal/gpu/*`, `internal/os/{darwin,windows,linux,mock}`, `internal/devhost/*`, `cmd/*` |
-| `ui/uitest` | Same as `ui` (excluding `cmd/*`) | `kit/*`, `native/*`, `cmd/*` |
-| `kit/*` | Public packages only (`ui`, `motion`, `gfx/*`, `sys/*`, `i18n`, other `kit/*`) | **Any** `internal/*` package, `ui/uitest`, root `etch` |
-| `native/*` | `etch` (`native/macos`, `native/windows`), `gfx/*`, `sys/*` | `ui`, `kit`, `internal/rt`, `internal/os/{darwin,windows,linux,mock}` |
-| `examples/*` | Public cross-platform APIs only | **Any** `internal/*`, `native/*`, or `ui/uitest` |
+| `ui` | `etch`, `gfx/*`, `motion`, `sys/*`, `i18n`, whitelisted bridges (`internal/{gfx,rt,probe,uibridge}/*`, `internal/os/{input,host}`) | `kit/*`, `native/*`, `internal/gpu/*`, `internal/os/{darwin,windows,linux,mock}`, `internal/devhost/*`, `cmd/*` |
+| `ui/uitest` | Same as `ui` (excl. `cmd/*`) | `kit/*`, `native/*`, `cmd/*` |
+| `kit/*` | Public packages only (`ui`, `motion`, `gfx/*`, `sys/*`, `i18n`, `kit/*`) | Any `internal/*`, `ui/uitest`, root `etch` |
+| `native/*` | `etch` (`macos`/`windows`), `gfx/*`, `sys/*` | `ui`, `kit`, `internal/rt`, `internal/os/{darwin,windows,linux,mock}` |
+| `examples/*` | Public cross-platform APIs only | Any `internal/*`, `native/*`, `ui/uitest` |
 
 ::callout
 +++
 type = "tip"
-title = "Why kit/* is forbidden from importing internal/*"
+title = "Why kit/* cannot import internal/*"
 +++
-Every component in `kit/*` is built strictly on the public `ui`, `motion`, `gfx/*`, and `sys/*` APIs available to your app. Custom components you write get identical performance, virtualization, and WAI-ARIA accessibility.
+Every `kit/*` widget runs strictly on the same public `ui`, `motion`, `gfx/*`, and `sys/*` APIs your app uses — custom components you build get identical performance, virtualization, and WAI-ARIA fidelity.
 ::
-
----
 
 ## See Also
 
-- [API Reference Hub & Conventions](./index.md)
-- [Core & UI API Reference](./etch-and-ui-api.md)
-- [Motion & UITest API Reference](./motion-and-testing-api.md)
-- [Kit API Reference](./kit-api.md)
-- [Graphics, System, Native & i18n API Reference](./gfx-sys-native-api.md)
-- [Architecture Overview](../guides/getting-started/architecture.md)
+- [Overview & Conventions](./index.md) · [Core & UI API](./etch-and-ui-api.md) · [Motion & UITest API](./motion-and-testing-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native & i18n API](./gfx-sys-native-api.md)

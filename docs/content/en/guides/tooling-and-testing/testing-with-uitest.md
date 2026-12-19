@@ -7,35 +7,46 @@ badge = "Headless"
 
 # Testing with `ui/uitest`
 
-`ekesti.dev/etch/ui/uitest` is Etch's public headless UI testing harness :badge[Zero Display Server]{variant="tip"} :badge[Virtual Clock]{variant="info"} :badge[go test]{variant="accent"}. It drives real retained `ui.View` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering deterministically inside standard `go test` suites — with **no OS windows**, **no display server**, and **no live GPU required**.
+`ekesti.dev/etch/ui/uitest` drives real retained `ui.View` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — with :hl[no OS windows, no display server, and no live GPU]{color="green" variant="soft"} :badge[Virtual Clock]{variant="info"} :badge[Race-Clean]{variant="tip"}.
 
-```go [imports.go]
-// Imports used on this page
-import (
-	"fmt"
-	"testing"
-	"time"
+## How `TestView` Executes
 
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
-	"ekesti.dev/etch/ui/uitest"
-)
-```
+::blueprint
++++
+label = "Headless ui/uitest loop: TestView initializes an isolated virtual clock, pumps synthetic input events, steps L2 rebuilds and L1 layout/hit-test/motion via StepFrame(dt), rasterizes with Software or skips rasterization with Noop, and runs node, golden-image, parity, and DevWarning assertions."
+grid = [56, 14]
+parts = [
+  { id = "tv", at = [0.5, 4.5], size = [9.5, 4], label = "TestView", note = "virtual clock = 0" },
+  { id = "ev", at = [12.5, 4.5], size = [9, 4], label = "Pump Input", note = "Click · Key · IME" },
+  { id = "stp", at = [24, 4.5], size = [9.5, 4], label = "StepFrame(dt)", note = "L2 + L1 · motion", accent = true },
+  { id = "rnd", at = [36, 2], size = [9, 3.5], label = "Software", note = "RGBA8 readback", fill = "solid" },
+  { id = "nop", at = [36, 7.5], size = [9, 3.5], label = "Noop", note = "layout / a11y only", fill = "hatch" },
+  { id = "asr", at = [47, 4.5], size = [8.5, 4], label = "Assert", note = "Find · Golden", accent = true },
+]
+links = [
+  { from = "tv.e", to = "ev.w", style = "signal" },
+  { from = "ev.e", to = "stp.w", style = "signal" },
+  { from = "stp.e:0.3", to = "rnd.w", style = "signal" },
+  { from = "stp.e:0.7", to = "nop.w", style = "dashed" },
+  { from = "rnd.e", to = "asr.w:0.3" },
+  { from = "nop.e", to = "asr.w:0.7", style = "dashed" },
+  { from = "stp.s", to = "ev.s", via = [[28.75, 11.2], [17, 11.2]], label = "Settle() loop", style = "dashed" },
+]
+dims = [
+  { from = [0.5, 4.5], to = [55.5, 4.5], label = "zero OS windows · zero display server · t.Parallel() safe", offset = -3.3, accent = true },
+]
++++
+::
 
 ::callout
 +++
-type = "note"
-title = "Headless Linux CI"
+type = "warning"
+title = "Headless Linux CI: do not use Xvfb"
 +++
-Etch's Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY` required for live windows) — do **not** run tests under `Xvfb`. Always use `ui/uitest` (`BackendNoop` or `BackendSoftware`) for headless Linux CI; it requires no Wayland compositor or display server. For a complete runnable in-repo example, see [`examples/showcase/showcase_test.go`](https://github.com/ekesti/etch/blob/main/examples/showcase/showcase_test.go) (`go test ./examples/showcase`).
+Etch's Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY`). Run headless CI tests with `ui/uitest` (`BackendNoop` or `BackendSoftware`) instead of `Xvfb`. Complete runnable example: [`examples/showcase/showcase_test.go`](https://github.com/ekesti/etch/blob/main/examples/showcase/showcase_test.go) (`go test ./examples/showcase`).
 ::
 
----
-
 ## Creating a `TestView`
-
-Construct an isolated test surface with `uitest.NewTestView`:
 
 ```go [counter_test.go]
 package myapp_test
@@ -97,40 +108,57 @@ func TestCounter(t *testing.T) {
 }
 ```
 
-### `TestViewOptions` & Rendering Backends
+### `TestViewOptions`
 
-| Field | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `Width` | `int` | `800` | Logical viewport width in DIPs. |
-| `Height` | `int` | `600` | Logical viewport height in DIPs. |
-| `Scale` | `float64` | `1` | Display scale factor (e.g. `2` for Retina / HiDPI). |
-| `Backend` | `uitest.Backend` | `BackendSoftware` | Offscreen renderer backend. |
-| `ReducedMotion` | `*bool` | `nil` | Initial `ReduceMotion` accessibility preference. |
-| `RespectTextScale` | `*bool` | `nil` | Whether text respects `Env.Preferences.TextScale`. |
-| `Context` | `context.Context` | `nil` | Parent context for [`ui.Task`](../core/views-scopes-and-state.md) goroutines bound to scopes. |
-| `DisableTasks` | `bool` | `false` | Suppress `ui.Task` background goroutine launches. |
-| `DisableDiagnostics` | `bool` | `false` | Disable `ui.DevView` warning/callsite diagnostics (enabled by default in `uitest`). |
+::param-field{name="Width" type="int" default="800"}
+Logical viewport width in DIPs.
+::
 
-Available `Backend` constants:
-- `uitest.BackendSoftware` (`"software"`) :badge[Default]{variant="tip"} — Deterministic CPU software renderer. Ideal for golden-image and parity tests on headless CI.
-- `uitest.BackendNoop` (`"noop"`) :badge[Fastest]{variant="accent"} — Skips rasterization entirely. Fastest option for unit tests covering layout, events, state, focus, and accessibility. (Calling `tv.Readback()` or `tv.Screenshot()` on a `BackendNoop` view lazily renders a one-shot software frame.)
-- `uitest.BackendMetal` (`"metal"`), `uitest.BackendVulkan` (`"vulkan"`), `uitest.BackendD3D12` (`"d3d12"`) — Hardware offscreen GPU rendering backends where supported (convert from `gfx/gpu.BackendKind` with `uitest.BackendFromGPU(kind)`).
+::param-field{name="Height" type="int" default="600"}
+Logical viewport height in DIPs.
+::
 
----
+::param-field{name="Scale" type="float64" default="1"}
+Display scale factor (e.g. `2` for Retina / HiDPI).
+::
+
+::param-field{name="Backend" type="uitest.Backend" default="BackendSoftware"}
+Offscreen rendering backend.
+::
+
+::param-field{name="ReducedMotion" type="*bool" default="nil"}
+Initial `ReduceMotion` accessibility preference.
+::
+
+::param-field{name="RespectTextScale" type="*bool" default="nil"}
+Whether text respects `Env.Preferences.TextScale`.
+::
+
+::param-field{name="Context" type="context.Context" default="nil"}
+Parent context for [`ui.Task`](../core/views-scopes-and-state.md) goroutines bound to scopes.
+::
+
+::param-field{name="DisableTasks" type="bool" default="false"}
+Suppress `ui.Task` background goroutine launches.
+::
+
+::param-field{name="DisableDiagnostics" type="bool" default="false"}
+Disable `ui.DevView` warning and callsite diagnostics (enabled by default in `uitest`).
+::
+
+### Rendering Backends
+
+| Symbol | Value | Behavior |
+| :--- | :--- | :--- |
+| `BackendSoftware` | `"software"` | Default. Deterministic CPU rasterizer for golden-image and parity tests. |
+| `BackendNoop` | `"noop"` | Fastest. Skips rasterization; `Readback()` / `Screenshot()` lazily renders one software frame. |
+| `BackendMetal` / `BackendVulkan` / `BackendD3D12` | `"metal"` / `"vulkan"` / `"d3d12"` | Hardware offscreen GPU rendering where supported (`BackendFromGPU(kind)` converts from `gfx/gpu.BackendKind`). |
 
 ## Querying Nodes
 
-All query methods return `uitest.Node`{.ts-type} snapshots containing geometry, identity, text, and accessibility state:
+Queries return `uitest.Node` snapshots (`Center()`, `IsFocused()`, `IsDisabled()`, `IsSelected()`, `IsChecked()`, `IsExpanded()`):
 
 ```go [node.go]
-package uitest
-
-import (
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
-)
-
 type Node struct {
 	ID      uint64
 	Key     ui.NodeKey
@@ -146,65 +174,52 @@ type Node struct {
 }
 ```
 
-Convenience helpers on `Node`:
-- `n.Center() (x, y float64)` — Logical DIP center coordinates.
-- `n.IsFocused() bool`
-- `n.IsDisabled() bool`
-- `n.IsSelected() bool`
-- `n.IsChecked() bool`
-- `n.IsExpanded() bool`
-
-### Query Methods on `*TestView`
-
-| Method | Matches | Behavior |
+| Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `FindByTestID(testID)` / `FindAllByTestID(testID)` / `MustFindByTestID(t, testID)` | Exact `TestID` (from `.TestID(...)` or `ui.Access.TestID`) | Deterministic DFS tree order; `Must*` calls `t.Fatalf` if missing. |
-| `FindByRole(role, label)` / `MustFindByRole(t, role, label)` / `FindAllByRole(role)` | Accessibility `input.AccessRole` (and exact `label` if non-empty) | Automatically enables accessibility and syncs the accessibility tree if not already on. |
-| `FindByText(substr)` / `FindAllByText(substr)` / `MustFindByText(t, substr)` | Substring match across `Text`, `Label`, or `Value` | Matches both retained UI nodes and virtual accessibility children. |
-| `FocusedNode()` | Currently focused node | Returns `(Node, bool)`. |
-| `AccessTree()` | Full `*uitest.AccessTree` snapshot | Includes `Nodes`, `Focus`, `Announcements`, and `Alerts`. |
-| `Announcements()` / `Alerts()` / `ClearAnnouncements()` | Accessibility live-region notices | Inspect or reset recorded screen-reader announcements and alerts. |
-| `TextInputState()` | Active `input.TextInputState` | Inspect IME active state, committed text, selection, and caret. |
-| `Cursor()` | Active `input.Cursor` shape | Verify hover cursor changes (e.g. `input.CursorPointer`, `input.CursorText`). |
-| `Definitions()` | Recorded `ShowDefinition` lookups | Inspect dictionary lookup invocations triggered by `tv.LookUp(x, y)`. |
+| `FindByTestID` | `FindByTestID(id)` · `FindAllByTestID(id)` · `MustFindByTestID(t, id)` | Exact match on `.TestID(...)` or `ui.Access.TestID` in DFS order; `Must*` calls `t.Fatalf`. |
+| `FindByRole` | `FindByRole(role, label)` · `MustFindByRole(t, role, label)` · `FindAllByRole(role)` | Matches `input.AccessRole` (and exact `label` if non-empty); auto-enables and syncs accessibility. |
+| `FindByText` | `FindByText(substr)` · `FindAllByText(substr)` · `MustFindByText(t, substr)` | Substring match across `Text`, `Label`, `Value`, including virtual a11y children. |
+| `FocusedNode` | `FocusedNode() (Node, bool)` | Currently focused node, if any. |
+| `AccessTree` | `AccessTree() *uitest.AccessTree` | Full snapshot: `Nodes`, `Focus`, `Announcements`, `Alerts`. |
+| `Announcements` | `Announcements()` · `Alerts()` · `ClearAnnouncements()` | Inspect or clear recorded live-region notices. |
+| `TextInputState` | `TextInputState() input.TextInputState` | Active IME state, committed text, selection, and caret. |
+| `Cursor` | `Cursor() input.Cursor` | Active hover cursor shape (e.g. `CursorPointer`, `CursorText`). |
+| `Definitions` | `Definitions() []DefinitionRecord` | Dictionary lookups recorded by `LookUp(x, y)`. |
 
-Need to inspect low-level retained attributes (e.g., by `ui.NodeKey`, `ui.NodeID`, padding, clip, or rebuild counts)? Access `tv.View().Dev().TreeSnapshot()` directly to inspect every `ui.DevNodeInfo`.
+For low-level retained attributes (`NodeID`, padding, clip, rebuild counts), call `tv.View().Dev().TreeSnapshot()`.
 
----
+## Synthetic Input & Environment Overrides
 
-## Driving Interactions & Synthetic Events
-
-High-level action helpers advance the virtual clock realistically, dispatch the corresponding input events, and step a `16ms` frame automatically.
+High-level helpers advance the virtual clock realistically, dispatch OS-ordered events, and step a `16ms` frame automatically.
 
 ### Pointer Actions
 
-| Method | Description |
-| :--- | :--- |
-| `MoveTo(x, y)` / `Hover(n)` | Move pointer to `(x, y)` DIPs or `n.Center()`. Updates `tv.Cursor()`. |
-| `Down(x, y, button...)` / `Up(x, y, button...)` | Dispatch `PointerDown` / `PointerUp` (default button `0`). |
-| `ClickAt(x, y)` / `Click(n)` / `ClickTestID(t, testID)` | Primary click (`PointerMove → PointerDown → +16ms → PointerUp → StepFrame`). |
-| `RightClickAt(x, y)` / `RightClick(n)` | Secondary (`input.ButtonSecondary`) click. |
-| `DoubleClickAt(x, y)` / `DoubleClick(n)` | Two rapid clicks (`Clicks: 1` then `+32ms` `Clicks: 2`). |
-| `Drag(fromX, fromY, toX, toY)` | Presses at start, interpolates 4 intermediate `PointerMove` steps (`+16ms` each), releases at end. |
-| `Scroll(x, y, dx, dy)` | Moves to `(x, y)` and dispatches a precise `PointerScroll` delta. |
-| `LookUp(x, y)` | Dispatches `PointerLookUp` (macOS Force Touch / three-finger tap dictionary lookup). |
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `MoveTo` / `Hover` | `MoveTo(x, y)` · `Hover(n)` | Move pointer to DIP coordinates or `n.Center()`, updating `Cursor()`. |
+| `Down` / `Up` | `Down(x, y, btn...)` · `Up(x, y, btn...)` | Dispatch `PointerDown` / `PointerUp` (default button `0`). |
+| `Click` | `ClickAt(x, y)` · `Click(n)` · `ClickTestID(t, id)` | `PointerMove → PointerDown → +16ms → PointerUp → StepFrame`. |
+| `RightClick` | `RightClickAt(x, y)` · `RightClick(n)` | Secondary (`input.ButtonSecondary`) click. |
+| `DoubleClick` | `DoubleClickAt(x, y)` · `DoubleClick(n)` | Two rapid clicks (`Clicks: 1`, then `+32ms` `Clicks: 2`). |
+| `Drag` | `Drag(x1, y1, x2, y2)` | Press, 4 interpolated moves (`+16ms` each), release. |
+| `Scroll` | `Scroll(x, y, dx, dy)` | Move and dispatch `PointerScroll` delta. |
+| `LookUp` | `LookUp(x, y)` | Dispatch `PointerLookUp` (dictionary lookup). |
 
-### Keyboard, Focus, Text & Accessibility Actions
+### Keyboard, Focus, Text & Accessibility
 
-| Method | Description |
-| :--- | :--- |
-| `KeyDown(key, mods...)` / `KeyUp(key, mods...)` | Send `KeyPressed` or `KeyReleased` with optional `input.Modifiers`. |
-| `PressKey(key, mods...)` | `KeyPressed` followed `+16ms` later by `KeyReleased` (auto-populates `Text` for printable ASCII without Ctrl/Alt/Super). |
-| `TypeText(s)` | Deliver committed `TextInput` string `s`. |
-| `TypeInto(t, testID, s)` | Click `testID` to focus it, then call `TypeText(s)`. |
-| `Focus(key ui.NodeKey)` / `FocusTestID(t, testID)` | Move focus programmatically by `ui.NodeKey` or `TestID`. |
-| `Tab(shift bool)` | Send `Tab` (or `Shift+Tab` when `shift == true`). |
-| `SetAccessibility(on bool)` | Toggle accessibility tree emission on the test surface. |
-| `DispatchAccessAction(id, action)` | Dispatch an assistive action (`input.AccessActionKind`) to node `id`. |
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `KeyDown` / `KeyUp` | `KeyDown(key, mods...)` · `KeyUp(key, mods...)` | Dispatch `KeyPressed` / `KeyReleased` with optional `input.Modifiers`. |
+| `PressKey` | `PressKey(key, mods...)` | Press, `+16ms`, release (auto-fills `Text` for unmodified printable ASCII). |
+| `TypeText` / `TypeInto` | `TypeText(s)` · `TypeInto(t, id, s)` | Deliver committed `TextInput` string (with optional click-to-focus). |
+| `Focus` | `Focus(key)` · `FocusTestID(t, id)` | Focus programmatically by `ui.NodeKey` or `TestID`. |
+| `Tab` | `Tab(shift bool)` | Send `Tab` (or `Shift+Tab`). |
+| `SetAccessibility` | `SetAccessibility(on bool)` | Toggle accessibility tree emission. |
+| `DispatchAccessAction` | `DispatchAccessAction(id, action)` | Dispatch `input.AccessActionKind` to node `id`. |
 
-### Low-Level `SendEvent` & `uitest.Event`
+### Low-Level `SendEvent`
 
-For custom gestures, IME composition (`TextComposition`), file/data drag-and-drop (`FileDragOver`, `FileDrop`, `DataDrop`), touch events (`TouchDown`/`TouchMove`/`TouchUp`), pinch zoom (`PointerZoom`), or surface lifecycle events (`SurfaceFocus`, `SurfaceBlur`, `SurfaceLowMemory`), call `tv.SendEvent(ev)` directly:
+Use `tv.SendEvent(ev)` for `TextComposition`, `FileDragOver`, `FileDrop`, `DataDrop`, `TouchDown`/`TouchMove`/`TouchUp`, `PointerZoom`, `SurfaceFocus`, `SurfaceBlur`, or `SurfaceLowMemory`. Returns `EventOutcome` (`OutcomeIgnored`, `OutcomeHandled`, `OutcomeTextInput`, `OutcomeDeferred`).
 
 ```go [ime_composition_test.go]
 out := tv.SendEvent(uitest.Event{
@@ -219,63 +234,50 @@ if !out.Consumed() {
 }
 ```
 
-`SendEvent` returns `uitest.EventOutcome`{.ts-type} (`OutcomeIgnored`, `OutcomeHandled`, `OutcomeTextInput`, `OutcomeDeferred`).
-
 ### Environment & Viewport Overrides
 
-Test responsive layouts, dark mode, RTL mirroring, and accessibility preferences without rebuilding the `TestView`:
-
 ```go [env_override_test.go]
-tv.Resize(480, 800, 2.0) // resize DIPs + DPI scale
+tv.Resize(480, 800, 2.0) // DIPs + DPI scale
 tv.SetDark(true)
 tv.SetRTL(true)
 tv.SetTextScale(1.5)
 tv.SetHighContrast(true)
 
-// Or apply multiple fields atomically via EnvOverride:
 reduce := true
 tv.OverrideEnv(uitest.EnvOverride{
 	Dark:         &reduce,
 	ReduceMotion: &reduce,
 })
-
-// Restore original environment
 tv.ResetEnvOverrides()
 ```
 
----
+## Virtual Clock, Motion & Async Tasks
 
-## Deterministic Virtual Clock, Motion & Async Tasks
+The virtual clock starts at `0`, making springs, tweens, and presence lifecycles deterministic across machines.
 
-`TestView` uses an isolated virtual clock starting at `0`, making spring animations, transitions, and presence lifecycles 100% deterministic across machines and CPU loads.
-
-| Method | Description |
-| :--- | :--- |
-| `tv.StepFrame(dt time.Duration) bool` | Advances the virtual clock by `dt`, steps L2 rebuilds, L1 [`ChannelBank`](../motion-and-kit/motion.md) springs/tweens/scrolls, and offscreen rendering. Returns `true` if a frame was rendered. |
-| `tv.Advance(dt time.Duration) time.Duration` | Advances the virtual clock by `dt` without stepping a frame (useful for simulating delays between input timestamps). |
-| `tv.Settle(maxFrames ...int) int` | Repeatedly calls `tv.StepFrame(16 * time.Millisecond)` until `StepFrame` reports no dirty render or `maxFrames` (default `60`) is reached. Returns frames stepped. |
-| `tv.IdleStatus() uitest.IdleStatus` | Returns exact activity counters: `Idle`, `ActiveChannels`, `ActiveHoverLeases`, `PendingScopes`, `ActiveTasks`, `ActiveTimers`. |
-| `tv.WaitTasks(t, timeout)` / `tv.WaitTasksCtx(ctx)` | Drives `16ms` frames until all scope-bound `ui.Task` goroutines finish and animations settle. |
-| `tv.WaitFor(t, timeout, pred)` | Drives `16ms` frames until `pred()` returns `true` or `timeout` (default `2s`) expires. |
+| Symbol | Signature | Behavior |
+| :--- | :--- | :--- |
+| `StepFrame` | `StepFrame(dt time.Duration) bool` | Advance clock, run L2 rebuilds, L1 [`ChannelBank`](../motion-and-kit/motion.md), and offscreen render; returns `true` if rendered. |
+| `Advance` | `Advance(dt time.Duration) time.Duration` | Advance clock without stepping a frame. |
+| `Settle` | `Settle(maxFrames ...int) int` | Step `16ms` frames until clean or `maxFrames` (default `60`). |
+| `IdleStatus` | `IdleStatus() uitest.IdleStatus` | Counters: `Idle`, `ActiveChannels`, `ActiveHoverLeases`, `PendingScopes`, `ActiveTasks`, `ActiveTimers`. |
+| `WaitTasks` | `WaitTasks(t, timeout)` · `WaitTasksCtx(ctx)` | Step `16ms` frames until `ui.Task` goroutines finish and animations settle. |
+| `WaitFor` | `WaitFor(t, timeout, pred)` | Step `16ms` frames until `pred()` returns `true` (default timeout `2s`). |
 
 ```go [motion_settle_test.go]
-// Trigger a spring-driven drawer open and sample mid-flight + settled states
 tv.ClickTestID(t, "open-drawer")
+tv.StepFrame(16 * time.Millisecond) // mid-animation
+tv.StepFrame(16 * time.Millisecond)
 
-tv.StepFrame(16 * time.Millisecond) // mid-animation frame 1
-tv.StepFrame(16 * time.Millisecond) // mid-animation frame 2
-
-frames := tv.Settle(120) // settle up to ~2 seconds of virtual time
+frames := tv.Settle(120)
 if st := tv.IdleStatus(); !st.Idle {
-	t.Fatalf("expected view to settle after %d frames, blockers: %+v", frames, st)
+	t.Fatalf("expected idle after %d frames, blockers: %+v", frames, st)
 }
 ```
 
----
-
 ## Testing OS-Backed `Flyout`s (`MockFlyoutHost`)
 
-OS-backed flyouts (menus, popovers, and context menus created via `ui.Flyout` / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md)) open separate OS surfaces at runtime. Call `tv.EnableFlyouts()` to attach a `MockFlyoutHost` through the real `Surface` flyout bridge so you can inspect, interact with, and assert on flyouts completely headlessly:
+Call `tv.EnableFlyouts()` to intercept `ui.Flyout` / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md) windows headlessly through the real `Surface` bridge. Each `*MockFlyout` exposes `Spec`, `Parent`, `Width`, `Height`, `Shown`, `Closed`, and `Show`, `Focus`, `SetAnchor`, `Invalidate`, `Close`, `OnClose`, `StepFrame`, `DispatchEvent`, and `AccessTree`.
 
 ```go [flyout_test.go]
 func TestContextMenuFlyout(t *testing.T) {
@@ -291,8 +293,6 @@ func TestContextMenuFlyout(t *testing.T) {
 
 	flyouts := tv.EnableFlyouts()
 	tv.StepFrame(0)
-
-	// Trigger an OS-backed menu/popover
 	tv.ClickTestID(t, "more-menu-btn")
 
 	if len(flyouts.Opened) != 1 {
@@ -300,16 +300,12 @@ func TestContextMenuFlyout(t *testing.T) {
 	}
 	f := flyouts.Opened[0]
 	if !f.Shown || f.Closed {
-		t.Fatalf("unexpected flyout state: shown=%v closed=%v", f.Shown, f.Closed)
+		t.Fatalf("unexpected state: shown=%v closed=%v", f.Shown, f.Closed)
 	}
-
-	// Inspect the flyout's accessibility tree and size
-	ax := f.AccessTree()
-	if ax == nil || len(ax.Nodes) == 0 {
+	if ax := f.AccessTree(); ax == nil || len(ax.Nodes) == 0 {
 		t.Fatal("expected accessible menu items inside flyout")
 	}
 
-	// Drive keyboard or pointer input directly into the flyout child view
 	f.DispatchEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	f.DispatchEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	f.StepFrame()
@@ -321,122 +317,72 @@ func TestContextMenuFlyout(t *testing.T) {
 }
 ```
 
-`MockFlyout` exposes `Spec` (`ui.FlyoutSpec`), `Parent` (`*MockFlyout`, for nested submenus), `Width`, `Height`, `Shown`, `Closed`, and methods `Show`, `Focus`, `SetAnchor`, `Invalidate`, `Close`, `OnClose`, `StepFrame`, `DispatchEvent`, and `AccessTree`.
+## Golden-Image & Parity Testing
 
----
+`tv.Screenshot()` returns an unpremultiplied `*image.NRGBA`. For custom comparisons, use `uitest.CompareGolden(got, want, opts)` → `(diffCount, maxDelta, firstX, firstY)`.
 
-## Golden-Image Regression & Parity Testing
+### `GoldenOptions`
 
-### Capturing & Asserting Goldens
+::param-field{name="MaxDiff" type="float64" default="0"}
+Maximum tolerated fraction of differing pixels in `[0, 1]`.
+::
 
-`tv.Screenshot()` reads back the rendered framebuffer and converts premultiplied RGBA8 into a standard `*image.NRGBA`. Compare against checked-in reference PNGs with `AssertGolden` or `AssertGoldenWithOpts`:
+::param-field{name="ChannelTolerance" type="uint8" default="0"}
+Ignores per-channel RGBA deltas `<= ChannelTolerance`.
+::
 
 ```go [golden_test.go]
-func TestCardGolden(t *testing.T) {
-	tv, err := uitest.NewTestView(renderCard, uitest.TestViewOptions{
-		Width:   320,
-		Height:  180,
-		Scale:   2,
-		Backend: uitest.BackendSoftware,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(tv.Close)
-
-	tv.Settle()
-
-	// Exact match (maxDiff = 0):
-	tv.AssertGolden(t, "testdata/card.golden.png")
-
-	// Or with explicit pixel-fraction and per-channel tolerance:
-	tv.AssertGoldenWithOpts(t, "testdata/card.golden.png", uitest.GoldenOptions{
-		MaxDiff:          0.002, // tolerate up to 0.2% differing pixels
-		ChannelTolerance: 2,     // ignore <= 2/255 per-channel rounding deltas
-	})
-}
+tv.Settle()
+tv.AssertGolden(t, "testdata/card.golden.png") // exact match
+tv.AssertGoldenWithOpts(t, "testdata/card.golden.png", uitest.GoldenOptions{
+	MaxDiff:          0.002,
+	ChannelTolerance: 2,
+})
 ```
-
-### Updating Goldens & Inspecting Visual Diffs
 
 ```bash [goldens.sh]
-# Generate or regenerate reference PNGs
-ETCH_UPDATE_GOLDENS=1 go test ./...
-
-# Run tests and save visual diff PNGs (actual / expected / red-highlighted diff) on failure
-ETCH_GOLDEN_DIFF_DIR=/tmp/golden-diffs go test ./...
+ETCH_UPDATE_GOLDENS=1 go test ./...                 # write/update reference PNGs
+ETCH_GOLDEN_DIFF_DIR=/tmp/golden-diffs go test ./... # write .actual/.expected/.diff PNGs
 ```
 
-On mismatch with `ETCH_GOLDEN_DIFF_DIR` set, `AssertGoldenWithOpts` writes three files into that directory:
-- `<stem>.actual.png`
-- `<stem>.expected.png`
-- `<stem>.diff.png` (dimmed actual image with differing pixels highlighted in crimson `#FF2040`)
+### Incremental vs. Full-Rebuild Parity
 
-For custom comparisons, call `uitest.CompareGolden(got, want, opts)` directly to get `(diffCount int, maxDelta uint8, firstX, firstY int)`.
-
-### Incremental vs. Full-Rebuild Parity Auditing
-
-`tv.AssertAuditParity(t, maxDelta...)` renders a brand-new `TestView` from scratch at the current state and compares every pixel against `tv`'s incremental state — catching subtle dirty-rect, retained-segment, or scope-invalidation bugs automatically:
+`tv.AssertAuditParity(t, maxDelta...)` rebuilds a fresh `TestView` at the current state and compares every pixel against `tv`'s incremental state:
 
 ```go [parity_test.go]
 tv.ClickTestID(t, "toggle-sidebar")
 tv.Settle()
-tv.AssertAuditParity(t, 0) // require pixel-identical output to a fresh rebuild
+tv.AssertAuditParity(t, 0)
 ```
-
----
 
 ## Runtime `DevWarning` Assertions
 
-Diagnostics are enabled by default in `uitest` (unless `TestViewOptions.DisableDiagnostics` is `true`). Call `tv.AssertNoDevWarnings(t)` at the end of tests (or inspect `tv.DevWarnings()` / `tv.View().Dev().Diagnostics().Warnings`) to catch all 6 runtime UI invariant warnings in CI:
+Diagnostics default to **on** in `uitest` (disable via `TestViewOptions.DisableDiagnostics`). Call `tv.AssertNoDevWarnings(t)` or inspect `tv.DevWarnings()`:
 
 | Code | Trigger | Fix |
 | :--- | :--- | :--- |
-| `layout_cycle` | `OnLayout` state mutation exceeded 3 relayout passes in one frame | Guard `State.Set` in `OnLayout` so unchanged bounds do not re-trigger state updates. |
-| `constraint_conflict` | Conflicting or non-finite size constraints (`MinW > MaxW`, `MinH > MaxH`, `NaN`/`Inf`) | Keep `MinW <= MaxW`, `MinH <= MaxH`, and finite dimensions. |
-| `duplicate_ref` | The same `*ui.Ref` was attached to more than one node in a single build pass | Allocate one `ui.UseRef(c)` / `ui.NewRef()` per target node. |
-| `duplicate_use_key` | Duplicate `ui.Use` key under the same parent in a scope | Assign distinct `ui.Key(...)` keys or wrap repeated items in `ui.For` / `ui.Scope`. |
-| `hook_type_mismatch` | Conditional `Use` / `UseState` / `Task` shifted a positional hook slot onto a different Go type | Keep hooks unconditional or isolate conditional subtrees with `ui.Key(...)`. |
-| `duplicate_key` | Duplicate sibling `ui.NodeKey` under the same parent | Supply unique stable keys in `ui.For` / `ui.Key`. |
+| `layout_cycle` | `OnLayout` state write exceeded 3 relayout passes in one frame | Guard `State.Set` so unchanged bounds do not re-trigger. |
+| `constraint_conflict` | `MinW > MaxW`, `MinH > MaxH`, or `NaN`/`Inf` bounds | Keep bounds ordered and finite. |
+| `duplicate_ref` | Same `*ui.Ref` attached to multiple nodes in one build | Use one `ui.UseRef(c)` / `ui.NewRef()` per node. |
+| `duplicate_use_key` | Duplicate `ui.Use` key under one parent in a scope | Assign distinct `ui.Key(...)` or wrap in `ui.For` / `ui.Scope`. |
+| `hook_type_mismatch` | Conditional hook shifted a positional slot onto another type | Keep hooks unconditional or isolate with `ui.Key(...)`. |
+| `duplicate_key` | Duplicate sibling `ui.NodeKey` under one parent | Use unique stable keys in `ui.For` / `ui.Key`. |
 
----
+## CI Checklist
 
-## CI Best Practices
-
-1. **Always run with `-race`:** Etch views, `ui.Task` goroutines, and state mutations are race-detector clean. Run:
-   ```bash
-   CGO_ENABLED=1 go test -race ./...
-   ```
-   (And also verify zero-CGO production compilation with `CGO_ENABLED=0 go build ./...`.)
-2. **Use `ui/uitest` (not `Xvfb`) on headless Linux CI:** Etch's Linux OS driver is Wayland-only and fails in pure X11 / `Xvfb` sessions without `WAYLAND_DISPLAY`. `ui/uitest` runs natively on headless Linux runners with zero display server dependencies.
-3. **Choose the right backend per test:** Use `uitest.BackendNoop` for behavioral/layout/accessibility tests (milliseconds per test) and `uitest.BackendSoftware` for visual golden and `AssertAuditParity` tests.
-4. **Always `t.Cleanup(tv.Close)`:** Ensures the offscreen renderer, `ui.View`, and any scope-bound `ui.Task` goroutines detach cleanly even if assertions fail early.
-5. **Gate on `AssertNoDevWarnings(t)`:** Diagnostics are enabled by default in `uitest`. Adding `tv.AssertNoDevWarnings(t)` catches all 6 `DevWarning` invariant violations in CI.
-6. **Handle `ui.Task` deterministically:** Pass a test context or call `tv.WaitTasks(t, 5*time.Second)` before assertions (or set `DisableTasks: true` when testing pure synchronous rendering).
-7. **Account for cross-OS font shaping in goldens:** Because [`gfx/text`](../core/text-and-rich-text.md) shapes text via native platform shapers (CoreText on macOS, DirectWrite on Windows, Pango on Linux), golden PNGs that contain text can vary slightly by OS. Either pin golden suites to a single CI OS runner (e.g. Linux), store per-OS golden suffixes, or use `GoldenOptions{MaxDiff: ..., ChannelTolerance: ...}` appropriately.
-8. **Keep golden diff artifacts in CI:** Set `ETCH_GOLDEN_DIFF_DIR=$RUNNER_TEMP/golden-diffs` and upload that directory as a CI artifact on failure so reviewers can inspect `.diff.png` immediately.
-9. **Run independent UI tests in parallel (`t.Parallel()`):** `ui/uitest` keeps no mutable package globals, so each `TestView` is isolated and safe to run concurrently under `-race` (see `kit/pane/split_test.go` and `kit/pane/scroll_area_test.go`). Keep each parallel test self-contained with its own `TestView`, state, and fake/injected system hooks — avoid shared global state or `t.Setenv`.
-   ```go
-   func TestWidgetParallel(t *testing.T) {
-   	t.Parallel()
-   	tv, err := uitest.NewTestView(root, uitest.TestViewOptions{Backend: uitest.BackendNoop})
-   	if err != nil {
-   		t.Fatal(err)
-   	}
-   	t.Cleanup(tv.Close)
-   	// ...
-   }
-   ```
-
----
+- **Run with `-race`:** `CGO_ENABLED=1 go test -race ./...` (plus `CGO_ENABLED=0 go build ./...`).
+- **Skip `Xvfb` on Linux:** `ui/uitest` runs natively without `WAYLAND_DISPLAY`.
+- **Pick the cheapest backend:** `BackendNoop` for logic/layout/a11y; `BackendSoftware` for goldens and `AssertAuditParity`.
+- **Always `t.Cleanup(tv.Close)`** and gate on `tv.AssertNoDevWarnings(t)`.
+- **Run independent tests with `t.Parallel()`:** `ui/uitest` holds no mutable package globals; avoid shared state and `t.Setenv`.
+- **Cross-OS font shaping:** CoreText, DirectWrite, and Pango differ slightly; pin text goldens to one CI OS, suffix per OS, or set `GoldenOptions`.
+- **Upload `ETCH_GOLDEN_DIFF_DIR`** on failure so reviewers see `.diff.png` immediately.
 
 ## See Also
 
-- [CLI Reference (`etch`)](./cli-reference.md) — `go tool etch trace gen-test` for generating `uitest` replay tests from live recordings
+- [CLI Reference (`etch`)](./cli-reference.md) — `go tool etch trace gen-test`
 - [Automation, Control Plane & Probing (`etch ctl`)](./ctl-automation-and-probing.md)
 - [Live Mode & DevTools Workbench](./live-mode-and-devtools.md)
 - [Flyouts & Portals](../core/flyouts-and-portals.md)
 - [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md)
-- [API Reference: `ui/uitest`](../../reference/motion-and-testing-api.md#package-uiuitest) — Complete `TestView`, `Node`, `Event`, and `GoldenOptions` signatures.
-- [Runnable In-Repo Example (`examples/showcase/showcase_test.go`)](https://github.com/ekesti/etch/blob/main/examples/showcase/showcase_test.go) — End-to-end `uitest` test covering tabs, popovers, scrolling, readback, and `DevView.TreeSnapshot()`.
-- [Notes App Tutorial](../getting-started/tutorial-notes-app.md) — Writing headless tests for a multi-pane app.
+- [API Reference: `ui/uitest`](../../reference/motion-and-testing-api.md#uiuitest)

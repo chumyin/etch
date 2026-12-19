@@ -7,44 +7,42 @@ badge = "v1.0"
 
 # Etch 1.0 Documentation
 
-Welcome to the official documentation for **Etch 1.0** (`ekesti.dev/etch`) — a native, cross-platform desktop UI framework written in pure Go :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} :badge[Metal · D3D12 · Vulkan 1.3 · Software]{variant="tip"}.
+Pure-Go native desktop UI framework (`ekesti.dev/etch`) rendering directly on **Metal**, **Direct3D 12**, **Vulkan 1.3**, and deterministic **Software** :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} :badge[Wayland-only Linux]{variant="warning"}.
 
-- **Pure-Go native apps with zero CGO:** Direct **Metal**, **Direct3D 12**, **Vulkan 1.3**, and deterministic **Software** rendering plus native OS windows, menus, dialogs, clipboard, accessibility, and system text shaping — no Electron, no webview, and no C compiler.
-- **Declarative Go UI with 120+ Hz GPU motion:** Retained UI scopes (`ui.Scope` and `ui.Memo`), reactive `ui.State[T]` bindings, Flex/Wrap/Grid layout, headless accessible `kit/*` widgets, pure-Go AOT `*.etch.wgsl` shaders, and smooth springs/FLIP animations that run without rebuilding Go UI trees.
-- **Built-in hot reload, DevTools & headless testing:** Zero-flicker `go tool etch dev --live` reloading, scriptable `go tool etch ctl` live inspection, deterministic headless `ui/uitest` suites in standard `go test`, and pure-Go `.app`/`.exe`/`.deb`/`.tar.gz` packaging.
+- **Zero CGO:** Native windows, menus, dialogs, clipboard, accessibility, and text shaping — no Electron, webview, or C compiler.
+- **Display-rate motion:** Retained `ui.Scope`/`ui.Memo`, reactive `ui.State[T]`, Flex/Wrap/Grid layout, headless `kit/*`, AOT `*.etch.wgsl` shaders, and :hl[120+ Hz GPU motion]{color="green"} with zero UI rebuilds.
+- **Built-in DX:** `go tool etch dev --live` hot reload, `go tool etch ctl` JSON IPC inspection, headless `ui/uitest` in `go test`, and pure-Go `.app`/`.exe`/`.deb`/`.tar.gz` packaging.
 
 ::callout
 +++
 type = "tip"
-title = "Using an AI coding agent?"
+title = "AI coding agents"
 +++
-Start with [llms.txt](https://github.com/ekesti/etch/blob/main/llms.txt) (compact task router + token-budgeted doc index), [AGENTS.md](https://github.com/ekesti/etch/blob/main/AGENTS.md), and the [AI Agent Guide](./agent-guide.md) (canonical import map, anti-hallucination lookup, hard invariants, and autonomous `ui/uitest` + `go tool etch ctl` verification loop). Press :kbd[/] or :kbd[⌘] :kbd[K] anywhere to search the full documentation.
+Start with [llms.txt](https://github.com/ekesti/etch/blob/main/llms.txt) and the [AI Agent Guide](./agent-guide.md) (canonical import map, anti-hallucination lookup, hard invariants, and autonomous verification loop). Press :kbd[/] or :kbd[⌘] :kbd[K] to search.
 ::
 
-## Explore the documentation
+## Documentation tracks
 
 :::cards{cols=2}
-::card{title="Getting Started" href="/guides/getting-started" badge="Start" description="Install Go 1.27.3+ with CGO_ENABLED=0, build your first GPU window, complete a multi-pane Notes app tutorial, and explore the layered architecture."}
+::card{title="Getting Started" href="/guides/getting-started" badge="Start" description="Install Go 1.27.3+, build your first window, complete the Notes app tutorial, and inspect the architecture."}
 ::
-::card{title="Core App & UI" href="/guides/core" badge="L2 UI" description="Master etch.App, windows and flyouts, retained ui.Scope/ui.Memo and reactive state, Flex/Wrap/Grid layout, styling, rich text, input, IME, and accessibility."}
+::card{title="Core App & UI" href="/guides/core" badge="L2 UI" description="etch.App, windows, flyouts, ui.Scope/Memo, reactive state, layout, styling, rich text, input, IME, and a11y."}
 ::
-::card{title="Motion & L3 Kit" href="/guides/motion-and-kit" badge="L1 + L3" description="Animate at 120+ Hz on ChannelBank with zero UI rebuilds, choreograph Presence and FLIP transitions, configure GPU scroll, and compose all 7 headless kit/* packages."}
+::card{title="Motion & L3 Kit" href="/guides/motion-and-kit" badge="L1 + L3" description="ChannelBank springs/tweens, Presence, FLIP, GPU scroll, and all 7 headless kit/* widget packages."}
 ::
-::card{title="Graphics & Shaders" href="/guides/graphics-and-shaders" badge="L0 GPU" description="Draw with retained 2D ui.Canvas, embed PNG/JPEG/SVG assets, author pure-Go AOT *.etch.wgsl fragment shaders, and composite zero-copy external textures."}
+::card{title="Graphics & Shaders" href="/guides/graphics-and-shaders" badge="L0 GPU" description="Retained ui.Canvas, PNG/JPEG/SVG assets, AOT *.etch.wgsl shaders, and zero-copy external textures."}
 ::
-::card{title="Platform & System" href="/guides/platform-and-system" badge="Zero-CGO" description="Integrate native menus, dialogs, clipboard, drag-and-drop, system tray, notifications, keychain, compiled i18n/RTL, and OS escape hatches."}
+::card{title="Platform & System" href="/guides/platform-and-system" badge="Zero-CGO" description="Native menus, dialogs, clipboard, DnD, tray, notifications, keychain, updater, i18n/RTL, and OS escape hatches."}
 ::
-::card{title="Tooling & Testing" href="/guides/tooling-and-testing" badge="DX" description="Run zero-flicker go tool etch dev --live, inspect frames with DevTools (F12) and go tool etch ctl, write headless ui/uitest suites, and package releases."}
+::card{title="Tooling & Testing" href="/guides/tooling-and-testing" badge="DX" description="go tool etch dev --live, DevTools (F12), etch ctl probing, headless ui/uitest, and release packaging."}
 ::
-::card{title="API Reference" href="/reference" badge="Specs" description="Exact exported Go signatures, package boundaries, ownership and thread-safety contracts across etch, ui, motion, kit/*, gfx/*, sys/*, native/*, and i18n."}
+::card{title="API Reference" href="/reference" badge="Specs" description="Exported Go signatures, package boundaries, ownership, and thread-safety contracts across all public packages."}
 ::
-::card{title="AI Agent Guide" href="/agent-guide" badge="Agents" description="Canonical import map, anti-hallucination lookup table, consolidated hard invariants, and autonomous build/test/probe verification workflow."}
+::card{title="AI Agent Guide" href="/agent-guide" badge="Agents" description="Import map, anti-hallucination table, hard invariants, and autonomous build → test → probe playbook."}
 ::
 :::
 
 ## Quickstart in 25 lines
-
-Create a pure-Go native counter window with `etch` and `ui`, then run it with live hot reload:
 
 ::code-group
 
@@ -84,144 +82,115 @@ go mod init example.com/hello-etch
 go get ekesti.dev/etch
 go get -tool ekesti.dev/etch/cmd/etch
 
-# Run with Build-Before-Swap or persistent zero-flicker live mode + DevTools (F12)
+# Build-Before-Swap or persistent zero-flicker live mode + DevTools (F12)
 go tool etch dev
 go tool etch dev --live
 ```
 
 ::
 
-## Reading paths by role & goal
+## Package & layer map
 
-Choose the sequence that matches what you want to build or understand right now:
+Imports flow strictly downward and are enforced on every `go test` by `TestSemanticTierImportDAG` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go). See [Architecture Overview](./guides/getting-started/architecture.md) for the frame lifecycle and [Package Map](./reference/packages.md) for every package rule.
 
-1. **New to Etch** — [Installation](./guides/getting-started/installation.md) → [Quickstart](./guides/getting-started/quickstart.md) → [Notes App Tutorial](./guides/getting-started/tutorial-notes-app.md) → [Troubleshooting & FAQ](./guides/getting-started/troubleshooting.md) → [Architecture Overview](./guides/getting-started/architecture.md)
-2. **Building Desktop UIs** — [App & Windows](./guides/core/app-and-windows.md) → [Views, Scopes & State](./guides/core/views-scopes-and-state.md) → [Layout](./guides/core/layout.md) → [Styling & Chrome](./guides/core/styling-and-chrome.md) → [Text & Rich Text](./guides/core/text-and-rich-text.md) → [Input, Focus & DnD](./guides/core/input-focus-and-dnd.md) → [Flyouts & Portals](./guides/core/flyouts-and-portals.md)
-3. **Motion & Headless Kit** — [Motion & ChannelBank](./guides/motion-and-kit/motion.md) → [Presence & FLIP](./guides/motion-and-kit/presence-and-flip.md) → [Scroll, Pan, Sticky & Panes](./guides/motion-and-kit/scroll-and-pan.md) → [L3 Kit Overview](./guides/motion-and-kit/kit-overview.md) → [Controls & Edit](./guides/motion-and-kit/kit-controls-and-edit.md) → [Collections & Nav](./guides/motion-and-kit/kit-collections-and-nav.md) → [Overlays & Focus](./guides/motion-and-kit/kit-overlays-and-focus.md)
-4. **Custom WGSL Shaders & GPU IO** — [Canvas, Images & SVG](./guides/graphics-and-shaders/canvas-images-and-svg.md) → [Custom Shaders & AOT WGSL](./guides/graphics-and-shaders/shaders-wgsl-aot.md) → [External Textures & GPU IO](./guides/graphics-and-shaders/external-textures-gpu-io.md) → [GPU Backends & Performance](./guides/graphics-and-shaders/backends-and-performance.md)
-5. **Native OS Integration & i18n** — [Menus, Dialogs & Clipboard](./guides/platform-and-system/menus-dialogs-and-clipboard.md) → [Shell & Desktop Integration](./guides/platform-and-system/shell-and-desktop.md) → [Internationalization & Localization](./guides/platform-and-system/i18n-and-localization.md) → [Native Platform Escape Hatches](./guides/platform-and-system/native-platform.md)
-6. **DevTools, Testing & Packaging** — [CLI Reference](./guides/tooling-and-testing/cli-reference.md) → [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) → [Automation & Probing (`go tool etch ctl`)](./guides/tooling-and-testing/ctl-automation-and-probing.md) → [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md)
-7. **API Reference** — [Reference Hub & Conventions](./reference/index.md) → [Package Map & Import DAG](./reference/packages.md) → [`etch` & `ui` API](./reference/etch-and-ui-api.md) → [`motion` & `ui/uitest` API](./reference/motion-and-testing-api.md) → [L3 Kit API](./reference/kit-api.md) → [Graphics, System, Native & i18n API](./reference/gfx-sys-native-api.md)
-8. **AI Coding Agents** — [llms.txt](https://github.com/ekesti/etch/blob/main/llms.txt) → [AI Agent Guide](./agent-guide.md) → [Package Map & Import DAG](./reference/packages.md) → [`go tool etch ctl` Automation](./guides/tooling-and-testing/ctl-automation-and-probing.md)
-
-## Architecture at a glance
-
-Etch separates headless widgets, retained UI, display-rate motion, GPU rendering, and pure-Go OS integration into strict tiers (see [Architecture Overview](./guides/getting-started/architecture.md) for the full breakdown):
-
-```mermaid
-flowchart TD
-    L3["L3 Headless Kit"]
-    L2["L2 Retained UI"]
-    L1["L1 Motion & Compositor"]
-    L0["L0 GPU Scene & RDG"]
-    OS["OS, Text & i18n"]
-    Tools["CLI, DevTools & UITest"]
-
-    L3 --> L2
-    L2 --> L1
-    L1 --> L0
-    L0 --> OS
-    Tools -. "drives & inspects" .-> L2
-```
+::blueprint
++++
+label = "Etch package layers and strict acyclic import DAG. kit/* and ui/uitest sit on public APIs only; cmd/etch runs and probes the app externally."
+grid = [58, 19.6]
+parts = [
+  { id = "core", kind = "region", at = [13, 0.5], size = [32, 17.5], label = "imports point down · TestSemanticTierImportDAG" },
+  { id = "kit", at = [14.5, 2.2], size = [29, 2.5], label = "L3 · kit/*", note = "control · edit · collection · nav · overlay · pane · focus", fill = "dots" },
+  { id = "etch", at = [14.5, 6.2], size = [11.5, 2.5], label = "etch", note = "App · Window · Flyout" },
+  { id = "ui", at = [27.5, 6.2], size = [16, 2.5], label = "L2 · ui", note = "Scope · State · Layout · Canvas", accent = true },
+  { id = "sys", at = [14.5, 10.2], size = [11.5, 2.5], label = "sys/* · i18n", note = "menu · dialog · shell · updater" },
+  { id = "motion", at = [27.5, 10.2], size = [8, 2.5], label = "L1 · motion", note = "specs · scroll", fill = "grid" },
+  { id = "native", at = [36.5, 10.2], size = [7, 2.5], label = "native/*", note = "OS stubs" },
+  { id = "gfx", at = [14.5, 14.2], size = [20.5, 2.5], label = "L0 · gfx/*", note = "geom · gpu · svg · text", fill = "hatch" },
+  { id = "gpu", at = [36.5, 14.2], size = [7, 2.5], label = "GPU / OS", note = "VK·DX·M·SW", fill = "solid" },
+  { id = "cli", at = [0.5, 6.2], size = [10, 2.5], label = "cmd/etch", note = "dev · ctl · build" },
+  { id = "uitest", at = [47.5, 6.2], size = [10, 2.5], label = "ui/uitest", note = "headless test", accent = true },
+]
+links = [
+  { from = "cli.e", to = "etch.w", style = "dashed", label = "runs" },
+  { from = "uitest.w", to = "ui.e", style = "signal", label = "drives" },
+  { from = "kit.s:0.198", to = "etch.n:0.5" },
+  { from = "kit.s:0.724", to = "ui.n:0.5" },
+  { from = "etch.s:0.5", to = "sys.n:0.5" },
+  { from = "ui.s:0.25", to = "motion.n:0.5" },
+  { from = "sys.s:0.5", to = "gfx.n:0.28" },
+  { from = "motion.s:0.5", to = "gfx.n:0.83" },
+  { from = "motion.w", to = "sys.e", style = "dashed" },
+  { from = "native.s:0.5", to = "gpu.n:0.5", style = "dashed" },
+]
+dims = [
+  { from = [14.5, 18.6], to = [43.5, 18.6], label = "no internal/* imports from app or kit/*", offset = 0, accent = true },
+]
++++
+::
 
 ## Feature-to-docs quick finder
 
-Jump directly from a concrete development task to the conceptual guide and API reference page:
-
 | Task / Goal | Guide | API Reference |
 | :--- | :--- | :--- |
-| Install Go 1.27.3+, `go tool etch` CLI & `etch.json` | [Installation & Environment Setup](./guides/getting-started/installation.md) | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
-| Build your first Etch window & counter | [Quickstart](./guides/getting-started/quickstart.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Study a complete multi-pane desktop app | [Notes App Tutorial](./guides/getting-started/tutorial-notes-app.md) | [Package Map & Import DAG](./reference/packages.md) |
-| Troubleshoot scroll, 0px boxes, stale UI & dev warnings | [Troubleshooting & FAQ](./guides/getting-started/troubleshooting.md) | [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) |
-| Run background HTTP/DB work (`ui.Task`, `State.Set`, `view.Post`) | [Views, Scopes & State](./guides/core/views-scopes-and-state.md) · [App & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Embed `//go:embed` PNG/JPEG images, SVGs & fonts | [Canvas, Images & SVG](./guides/graphics-and-shaders/canvas-images-and-svg.md) · [Text & Rich Text](./guides/core/text-and-rich-text.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) · [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Switch Light/Dark themes & custom design tokens | [Styling & Chrome](./guides/core/styling-and-chrome.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) · [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Build validated forms & accessible inputs | [Controls & Edit](./guides/motion-and-kit/kit-controls-and-edit.md) | [L3 Kit API](./reference/kit-api.md) |
-| Build multi-view navigation, sidebar routing & back/forward stack | [Collections & Nav](./guides/motion-and-kit/kit-collections-and-nav.md) | [L3 Kit API](./reference/kit-api.md) |
-| Manage windows, DPI screens & state persistence | [Application Lifecycle & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Build OS popovers, menus, modals & tooltips | [Flyouts & Portals](./guides/core/flyouts-and-portals.md) · [Overlays & Focus](./guides/motion-and-kit/kit-overlays-and-focus.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) · [L3 Kit API](./reference/kit-api.md) |
-| Isolate rebuilds, manage state & unmount cleanup | [Views, Scopes & State](./guides/core/views-scopes-and-state.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Build Flex, Wrap, Grid, Sticky & virtualized layouts | [Layout](./guides/core/layout.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Style colors, gradients, squircles, blur & glass | [Styling & Chrome](./guides/core/styling-and-chrome.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Handle keyboard shortcuts, focus traps, IME & DnD | [Input, Focus, IME, DnD & Accessibility](./guides/core/input-focus-and-dnd.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Render rich text, selectable copy & custom shaping | [Text & Rich Text](./guides/core/text-and-rich-text.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) · [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Animate springs, tweens & zero-cost hover states | [Motion & L1 ChannelBank](./guides/motion-and-kit/motion.md) | [`motion` & `ui/uitest` API](./reference/motion-and-testing-api.md) · [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Animate enter/exit & FLIP layout transitions | [Presence & Layout Transitions (FLIP)](./guides/motion-and-kit/presence-and-flip.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Add inertial scroll, pan gestures & split panes | [Scroll, Pan, Sticky & Panes](./guides/motion-and-kit/scroll-and-pan.md) | [L3 Kit API](./reference/kit-api.md) |
-| Use headless buttons, sliders, inputs, tables & trees | [Controls & Edit](./guides/motion-and-kit/kit-controls-and-edit.md) · [Collections & Nav](./guides/motion-and-kit/kit-collections-and-nav.md) | [L3 Kit API](./reference/kit-api.md) |
-| Draw custom 2D vector charts, images & SVGs | [Canvas, Images & SVG](./guides/graphics-and-shaders/canvas-images-and-svg.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) · [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Write a custom GPU shader (`*.etch.wgsl`) | [Custom Shaders & AOT WGSL](./guides/graphics-and-shaders/shaders-wgsl-aot.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) · [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
-| Composite live video or zero-copy external GPU textures | [External Textures & GPU IO](./guides/graphics-and-shaders/external-textures-gpu-io.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Add a native menu bar, file dialog or clipboard watch | [Menus, Dialogs & Clipboard](./guides/platform-and-system/menus-dialogs-and-clipboard.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Add system tray, notifications, hotkeys or keychain | [Shell & Desktop Integration](./guides/platform-and-system/shell-and-desktop.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Localize text, plurals & live RTL switching | [Internationalization & Localization](./guides/platform-and-system/i18n-and-localization.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Use macOS Liquid Glass, Windows Mica or Vulkan handles | [Native Platform Escape Hatches](./guides/platform-and-system/native-platform.md) | [Graphics & System API](./reference/gfx-sys-native-api.md) |
-| Debug frame jank, dirty rects & GPU passes | [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) · [`go tool etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md) · [Backends & Performance](./guides/graphics-and-shaders/backends-and-performance.md) | [`etch` & `ui` API](./reference/etch-and-ui-api.md) |
-| Test UI headlessly with virtual clocks & goldens | [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) | [`motion` & `ui/uitest` API](./reference/motion-and-testing-api.md) |
-| Ship & CI/CD: build, sign, notarize & package `.app` / `.exe` / `.deb` | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) · [Installation](./guides/getting-started/installation.md) | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
-| AI coding agent workflow, anti-hallucination rules & verification loop | [AI Agent Guide](./agent-guide.md) | [Package Map & Import DAG](./reference/packages.md) · [`go tool etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md) |
+| Install Go 1.27.3+, `go tool etch` & `etch.json` | [Installation](./guides/getting-started/installation.md) | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
+| First window & counter app | [Quickstart](./guides/getting-started/quickstart.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Complete multi-pane desktop app | [Notes App Tutorial](./guides/getting-started/tutorial-notes-app.md) | [Package Map](./reference/packages.md) |
+| Scroll, 0px boxes, stale UI & `DevWarning` codes | [Troubleshooting](./guides/getting-started/troubleshooting.md) | [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) |
+| Background work (`ui.Task`, `State.Set`, `view.Post`) | [Views, Scopes & State](./guides/core/views-scopes-and-state.md) · [App & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Windows, DPI screens & `StateKey` persistence | [App & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| OS flyouts, portals, dialogs & focus traps | [Flyouts & Portals](./guides/core/flyouts-and-portals.md) · [Overlays & Focus](./guides/motion-and-kit/kit-overlays-and-focus.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) · [L3 Kit](./reference/kit-api.md) |
+| Rebuilds, memoization & unmount cleanup | [Views, Scopes & State](./guides/core/views-scopes-and-state.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Flex, Wrap, Grid, Sticky & virtualized lists | [Layout](./guides/core/layout.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Colors, gradients, squircles, blur & Light/Dark themes | [Styling & Chrome](./guides/core/styling-and-chrome.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) · [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Shortcuts, focus, IME, DnD & accessibility | [Input, Focus & DnD](./guides/core/input-focus-and-dnd.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Rich text, selection & native shaping | [Text & Rich Text](./guides/core/text-and-rich-text.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) · [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Springs, tweens, hover leases & `ReduceMotion` | [Motion & ChannelBank](./guides/motion-and-kit/motion.md) | [`motion` & `uitest`](./reference/motion-and-testing-api.md) |
+| Enter/exit & FLIP layout transitions | [Presence & FLIP](./guides/motion-and-kit/presence-and-flip.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Inertial scroll, pan & split panes | [Scroll, Pan & Panes](./guides/motion-and-kit/scroll-and-pan.md) | [L3 Kit](./reference/kit-api.md) |
+| Buttons, forms, inputs, tables, trees & nav | [Controls & Edit](./guides/motion-and-kit/kit-controls-and-edit.md) · [Collections & Nav](./guides/motion-and-kit/kit-collections-and-nav.md) | [L3 Kit](./reference/kit-api.md) |
+| 2D vector canvas, `//go:embed` images & SVG | [Canvas, Images & SVG](./guides/graphics-and-shaders/canvas-images-and-svg.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) · [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Custom AOT `*.etch.wgsl` shaders | [Shaders & AOT WGSL](./guides/graphics-and-shaders/shaders-wgsl-aot.md) | [gfx/sys/native](./reference/gfx-sys-native-api.md) · [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
+| Video & zero-copy external GPU textures | [External Textures](./guides/graphics-and-shaders/external-textures-gpu-io.md) | [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Frame jank, dirty rects & GPU pass triage | [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) · [Backends & Perf](./guides/graphics-and-shaders/backends-and-performance.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Native menus, dialogs, clipboard & DnD | [Menus, Dialogs & Clipboard](./guides/platform-and-system/menus-dialogs-and-clipboard.md) | [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Tray, notifications, hotkeys, keychain & updater | [Shell & Desktop](./guides/platform-and-system/shell-and-desktop.md) | [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Compiled i18n, plurals & live RTL | [i18n & Localization](./guides/platform-and-system/i18n-and-localization.md) | [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Liquid Glass, Mica, Vulkan & DMA-BUF handles | [Native Escape Hatches](./guides/platform-and-system/native-platform.md) | [gfx/sys/native](./reference/gfx-sys-native-api.md) |
+| Headless tests, virtual clocks & goldens | [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) | [`motion` & `uitest`](./reference/motion-and-testing-api.md) |
+| Scriptable live inspection (`etch ctl`) | [`etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md) | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
+| Sign, notarize & package `.app`/`.exe`/`.deb` | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) | [CLI Reference](./guides/tooling-and-testing/cli-reference.md) |
+| AI agent rules & anti-hallucination map | [AI Agent Guide](./agent-guide.md) | [Package Map](./reference/packages.md) |
 
-## Complete section & page directory
+## Full page directory
 
-Every guide and reference page in the Etch 1.0 documentation tree:
+:::accordion
 
-### AI Agent Entrypoint
-- [AI Agent Guide](./agent-guide.md) — Canonical import map, anti-hallucination lookup table, consolidated hard invariants & silent-bug traps, and autonomous build/test/probe verification playbook
+::accordion-item{title="1. Getting Started (5 guides)" name="dir"}
+- [Hub](./guides/getting-started/index.md) · [Installation](./guides/getting-started/installation.md) · [Quickstart](./guides/getting-started/quickstart.md) · [Notes App Tutorial](./guides/getting-started/tutorial-notes-app.md) · [Troubleshooting & FAQ](./guides/getting-started/troubleshooting.md) · [Architecture Overview](./guides/getting-started/architecture.md)
+::
 
-### 1. [Getting Started](./guides/getting-started/index.md)
-- [Getting Started Hub](./guides/getting-started/index.md) — Learning path overview and prerequisites
-- [Installation & Environment Setup](./guides/getting-started/installation.md) — Go 1.27.3+, `CGO_ENABLED=0`, platform runtimes (including Linux Wayland), `etch` CLI, and cross-compilation
-- [Quickstart](./guides/getting-started/quickstart.md) — Minimal 25-line counter upgraded to production polish with dark mode, `kit/control`, motion, menus, and hot reload
-- [Tutorial: Build a Multi-Pane Notes App](./guides/getting-started/tutorial-notes-app.md) — Complete end-to-end app covering scopes, `kit/*`, motion/FLIP, menus, `ui/uitest`, bundling, plus optional `i18n` and `.etch.wgsl` shader extensions
-- [Troubleshooting & FAQ](./guides/getting-started/troubleshooting.md) — Fast fixes for scroll containers, 0px/overflowing boxes, stale UI updates, state/focus resets, blank windows, and all 6 runtime `DevWarning` codes
-- [Architecture Overview](./guides/getting-started/architecture.md) — Semantic tier DAG, frame lifecycle, L0 GPU/RDG, L1 `ChannelBank`, L2 arena UI, L3 `kit`, and pure-Go platform bindings
+::accordion-item{title="2. Core App & UI (7 guides)" name="dir"}
+- [Hub](./guides/core/index.md) · [App & Windows](./guides/core/app-and-windows.md) · [Views, Scopes & State](./guides/core/views-scopes-and-state.md) · [Layout](./guides/core/layout.md) · [Styling & Chrome](./guides/core/styling-and-chrome.md) · [Text & Rich Text](./guides/core/text-and-rich-text.md) · [Input, Focus & DnD](./guides/core/input-focus-and-dnd.md) · [Flyouts & Portals](./guides/core/flyouts-and-portals.md)
+::
 
-### 2. [Core App & UI](./guides/core/index.md)
-- [Core App & UI Hub](./guides/core/index.md) — Mental map of `etch` and `ui`
-- [Application Lifecycle and Windows](./guides/core/app-and-windows.md) — `etch.App`, `etch.Window`, `WindowState`, `etch.Screen`, main-thread dispatch (`view.Post` vs `win.Update`), teardown & panic contracts
-- [Views, Scopes, and State](./guides/core/views-scopes-and-state.md) — Retained arena, `ui.Scope`/`ui.Memo`, auto-subscribed `c.Env()`, `ui.State[T]`, `ui.Use` cleanup, unified `ui.For`, `ui.Provide`/`ContextKey.Get`, `ui.Ref`, `ui.Task`, timers, and thread-safety matrix
-- [Layout](./guides/core/layout.md) — Box model, sizing (`Auto`/`Hug`/`Fill`/`Flex`/`Pct`), Flex (`Row`/`Col`), `Wrap`, `Grid`, `ZStack`/`Float`, `Sticky`, `ui.Custom`, `ui.Responsive`, and `ui.Viewport` vs `ui.For`
-- [Styling and Chrome](./guides/core/styling-and-chrome.md) — Extended-sRGB/P3/Oklch colors, gradient brushes, borders, squircles, shadows, filters, `ui.Material`, and Light/Dark theme switching with custom design tokens
-- [Text and Rich Text](./guides/core/text-and-rich-text.md) — `ui.Text`, `ui.TextState`, `ui.RichText`, `Handle.Selectable`, and `gfx/text` native platform shaping
-- [Input, Focus, IME, Drag & Drop, and Accessibility](./guides/core/input-focus-and-dnd.md) — Pointer/keyboard routing, shortcuts, focus scopes/traps, IME `TextInput` edge cases, DnD, and `ui.Access`
-- [Flyouts and Portals](./guides/core/flyouts-and-portals.md) — OS-backed `etch.NewFlyout` / `c.OpenFlyout` windows vs. in-window `ui.Portal`, anchoring, and focus-trap edge cases
+::accordion-item{title="3. Motion & L3 Kit (7 guides)" name="dir"}
+- [Hub](./guides/motion-and-kit/index.md) · [Motion & ChannelBank](./guides/motion-and-kit/motion.md) · [Presence & FLIP](./guides/motion-and-kit/presence-and-flip.md) · [Scroll, Pan & Panes](./guides/motion-and-kit/scroll-and-pan.md) · [L3 Kit Overview](./guides/motion-and-kit/kit-overview.md) · [Controls & Edit](./guides/motion-and-kit/kit-controls-and-edit.md) · [Collections & Nav](./guides/motion-and-kit/kit-collections-and-nav.md) · [Overlays & Focus](./guides/motion-and-kit/kit-overlays-and-focus.md)
+::
 
-### 3. [Motion & L3 Kit](./guides/motion-and-kit/index.md)
-- [Motion & L3 Kit Hub](./guides/motion-and-kit/index.md) — Decision guide for animation and headless widget primitives
-- [Motion & L1 ChannelBank](./guides/motion-and-kit/motion.md) — Zero-rebuild display-rate motion, `motion` specs, unified `Spring`/`Transition`/`AnimateFloat`, `ui.Float` expressions, `Handle.Interactive` hover leasing, `ReduceMotion`, and pitfalls checklist
-- [Presence & Layout Transitions (FLIP)](./guides/motion-and-kit/presence-and-flip.md) — Mount/unmount animations with `ui.Presence` and L1 FLIP choreography with `Handle.LayoutTransition`
-- [Scroll, Pan, Sticky & Panes](./guides/motion-and-kit/scroll-and-pan.md) — GPU-bound inertial scroll, `Handle.Sticky`, `Handle.OnPan`, scrollport sizing traps, and `kit/pane` (`ScrollArea`, `SplitPane`)
-- [L3 Kit Overview](./guides/motion-and-kit/kit-overview.md) — Headless philosophy, public-API-only boundary, `*Parts` slot styling, `ui.Scope` isolation, and WAI-ARIA guarantees
-- [Controls (`kit/control`) & Text Editing (`kit/edit`)](./guides/motion-and-kit/kit-controls-and-edit.md) — Buttons, toggles, sliders, validated forms, color pickers, and `TextBuffer`/`TextInput`/`TextArea`/`NumberInput`
-- [Collections (`kit/collection`) & Navigation (`kit/nav`)](./guides/motion-and-kit/kit-collections-and-nav.md) — `Listbox`, `Select`, `Combobox`, `Table`/`GridMode`, `TreeView`, `Tabs`, `Segmented`, `Breadcrumb`, `Toolbar`, and multi-view sidebar routing
-- [Overlays (`kit/overlay`) & Focus Primitives (`kit/focus`)](./guides/motion-and-kit/kit-overlays-and-focus.md) — `Dialog`, `AlertDialog`, `Sheet`, `Popover`, `Tooltip`, `Menu`/`ContextMenu`/`MenuBar` (`Flyout`), `Toaster`, roving focus, selection, and typeahead
+::accordion-item{title="4. Graphics, Shaders & GPU IO (4 guides)" name="dir"}
+- [Hub](./guides/graphics-and-shaders/index.md) · [Canvas, Images & SVG](./guides/graphics-and-shaders/canvas-images-and-svg.md) · [Shaders & AOT WGSL](./guides/graphics-and-shaders/shaders-wgsl-aot.md) · [External Textures](./guides/graphics-and-shaders/external-textures-gpu-io.md) · [Backends & Performance](./guides/graphics-and-shaders/backends-and-performance.md)
+::
 
-### 4. [Graphics, Shaders & GPU IO](./guides/graphics-and-shaders/index.md)
-- [Graphics, Shaders & GPU IO Hub](./guides/graphics-and-shaders/index.md) — Pipeline overview and choosing the right graphics primitive
-- [Canvas, Images & SVG](./guides/graphics-and-shaders/canvas-images-and-svg.md) — Retained `ui.Canvas` drawing, `//go:embed` images (`ui.AsyncImage` & `UploadImage`), pure-Go `gfx/svg`, and `gfx/geom`
-- [Custom Shaders & AOT WGSL](./guides/graphics-and-shaders/shaders-wgsl-aot.md) — Pure-Go `gogpu/naga` AOT `*.etch.wgsl` pipeline, directives, typed `struct Params`, `gpu.ShaderAsset`, `WithSoftware`, `gpu.MaterialDesc`, and runtime failure pitfalls
-- [External Textures & GPU IO](./guides/graphics-and-shaders/external-textures-gpu-io.md) — Zero-copy `RegisterTexture`/`UpdateTexture`, RGBA/BGRA/NV12/I420 formats, native handles & fences, and shader sampling (`Tex0..Tex3`)
-- [GPU Backends & Performance](./guides/graphics-and-shaders/backends-and-performance.md) — Metal TBDR vs. D3D12/Vulkan IMR RDG lowering, 60/120/240 Hz frame-budget triage, profiling loop, device-loss recovery, and residency observability
+::accordion-item{title="5. Platform, System & i18n (4 guides)" name="dir"}
+- [Hub](./guides/platform-and-system/index.md) · [Menus, Dialogs & Clipboard](./guides/platform-and-system/menus-dialogs-and-clipboard.md) · [Shell & Desktop](./guides/platform-and-system/shell-and-desktop.md) · [i18n & Localization](./guides/platform-and-system/i18n-and-localization.md) · [Native Escape Hatches](./guides/platform-and-system/native-platform.md)
+::
 
-### 5. [Platform, System Services & Localization](./guides/platform-and-system/index.md)
-- [Platform, System & Localization Hub](./guides/platform-and-system/index.md) — Zero-CGO `sys/*`, `i18n`, `native/*` conventions, and consolidated cross-platform OS parity matrix
-- [Menus, Dialogs & Clipboard](./guides/platform-and-system/menus-dialogs-and-clipboard.md) — Native `sys/menu` vs `kit/overlay` menus, `sys/dialog`, rich/watched `sys/clipboard`, and `sys/transfer` DnD payloads
-- [Shell & Desktop Integration](./guides/platform-and-system/shell-and-desktop.md) — `sys/shell` (tray, notifications, deep links, single-instance, power/network, keychain, hotkeys), `sys/paths`, `sys/theme`, and `sys/spelling`
-- [Internationalization & Localization](./guides/platform-and-system/i18n-and-localization.md) — `go tool etch i18n` compiled catalogs, CLDR plurals, number/date formatting, pseudo-localization, `sys/locale`, and live RTL switching
-- [Native Platform Escape Hatches & Input Types](./guides/platform-and-system/native-platform.md) — `native/macos` (Vibrancy/Liquid Glass, Dock, Metal/IOSurface), `native/windows` (Mica/Acrylic, JumpList, ThumbBar), `native/linux` (Vulkan/DMA-BUF), and `sys/input`
+::accordion-item{title="6. Tooling, DevTools & Testing (4 guides)" name="dir"}
+- [Hub](./guides/tooling-and-testing/index.md) · [CLI Reference (13 commands)](./guides/tooling-and-testing/cli-reference.md) · [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) · [`etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md) · [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md)
+::
 
-### 6. [Tooling, DevTools & Testing](./guides/tooling-and-testing/index.md)
-- [Tooling, DevTools & Testing Hub](./guides/tooling-and-testing/index.md) — End-to-end toolchain architecture, quick workflows, and agent/CI verification recipe
-- [CLI Reference (`etch`)](./guides/tooling-and-testing/cli-reference.md) — All 12 `etch` commands, `etch.json` manifest schema, shipping checklist, CI/CD runner matrix, and `ETCH_*` environment variables
-- [Live Mode & DevTools Workbench](./guides/tooling-and-testing/live-mode-and-devtools.md) — `go tool etch dev` vs `go tool etch dev --live` decision table, Tier 0/1/2/3 reload, `StateVault`, DevTools Workbench tabs (`F12`), and `DevWarning` codes
-- [Automation, Control Plane & Probing (`go tool etch ctl`)](./guides/tooling-and-testing/ctl-automation-and-probing.md) — Scriptable live inspection, `chain` verification gate, `input` synthesis, `audit`, `pixel` X-Ray, `rule` triggers, and `screenshot`
-- [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) — Headless `TestView`, node queries, synthetic events, virtual clocks & motion settling, `MockFlyoutHost`, `DevWarning` assertions, and golden-image testing
+::accordion-item{title="7. API Reference & Agent Entrypoint (7 pages)" name="dir"}
+- [AI Agent Guide](./agent-guide.md) · [Reference Hub](./reference/index.md) · [Package Map](./reference/packages.md) · [`etch` & `ui`](./reference/etch-and-ui-api.md) · [`motion` & `ui/uitest`](./reference/motion-and-testing-api.md) · [L3 Kit](./reference/kit-api.md) · [gfx, sys, native & i18n](./reference/gfx-sys-native-api.md)
+::
 
-### 7. [API Reference](./reference/index.md)
-- [API Reference Hub & Conventions](./reference/index.md) — Ownership/lifetimes, thread safety, panic & teardown contracts, handle validity, zero-value defaults, DIP vs. physical pixels, and 1.0 stability table
-- [Package Map & Import Rules](./reference/packages.md) — Complete public package index and `TestSemanticTierImportDAG` boundary rules
-- [Core & UI API Reference](./reference/etch-and-ui-api.md) — Exported symbols for `etch` and `ui`
-- [Motion & UITest API Reference](./reference/motion-and-testing-api.md) — Exported symbols for `motion` and `ui/uitest`
-- [L3 Kit API Reference](./reference/kit-api.md) — Exported symbols for all 7 `kit/*` packages
-- [Graphics, System, Native & i18n API Reference](./reference/gfx-sys-native-api.md) — Exported symbols for `gfx/*`, `sys/*`, `native/*`, and `i18n`
+:::

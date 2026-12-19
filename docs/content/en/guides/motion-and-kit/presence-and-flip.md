@@ -7,13 +7,12 @@ badge = "L1"
 
 # Presence & Layout Transitions (FLIP)
 
-Animating elements as they enter, exit, or move across layout passes is notoriously tricky in retained-mode UI systems: exiting nodes disappear too early, and layout reflows jump instantaneously. Etch provides two declarative, zero-L2-rebuild L1 primitives to handle both cleanly:
+Two declarative L1 primitives animate lifecycle and layout changes with :hl[zero L2 rebuilds during flight]{color="green" variant="soft"}:
 
-- **`ui.Presence`**: Keeps an exiting subtree mounted until its L1 exit spring or transition settles, then unmounts it and releases its channel automatically.
-- **`Handle.LayoutTransition`**: Automatically detects position and/or size shifts across commits in L1 [`ChannelBank`](./motion.md) and animates them via 2D FLIP springs with zero L2 rebuilds during flight.
+- **`ui.Presence`**: Keeps exiting subtrees mounted until their L1 exit animation settles, then unmounts and releases the channel.
+- **`Handle.LayoutTransition`**: Detects parent-relative position/size shifts across commits in [`ChannelBank`](./motion.md) and plays 2D FLIP springs.
 
 ```go [imports.go]
-// Imports used on this page
 import (
 	"time"
 
@@ -21,15 +20,46 @@ import (
 )
 ```
 
-## Enter & Exit Animations with `ui.Presence`
+## Enter & Exit with `ui.Presence`
 
 ```go
 func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Handle
 ```
 
-When `visible` flips from `false` to `true`, `ui.Presence` allocates an L1 channel, drives `Progress` from `0 -> 1`, and mounts `fn`. When `visible` flips back to `false`, `Presence` keeps `fn` mounted while L1 animates `Progress` from `1 -> 0` (with **zero L2 rebuilds** during the exit flight). The instant L1 signals channel settlement, `Presence` marks its isolated scope dirty once, unmounts `fn`, and releases the L1 channel so idle hidden presence blocks have **zero active channels and zero retained child nodes**.
+When `visible` becomes `false`, L1 animates `Progress` from `1 -> 0` while keeping `fn` mounted. On settle, `Presence` marks its scope dirty once, unmounts `fn`, and releases the channel — idle hidden blocks hold **zero active channels and zero child nodes**.
 
-### `ui.PresenceSpec` Options
+::blueprint
++++
+label = "ui.Presence lifecycle timeline showing visible state, ChannelBank progress slot animating enter 0 to 1, reversing mid-exit if re-entered, and releasing on exit settle while the mounted subtree clears or collapses with KeepMounted."
+grid = [56, 15.2]
+parts = [
+  { kind = "label", at = [0.5, 3], size = [8.5, 2], label = "visible" },
+  { kind = "label", at = [0.5, 6.2], size = [8.5, 2], label = "ChannelBank" },
+  { kind = "label", at = [0.5, 9.4], size = [8.5, 2], label = "Subtree" },
+  { id = "v_on", kind = "bar", at = [10, 3], size = [16, 2], label = "true", accent = true },
+  { id = "v_off", kind = "region", at = [26.4, 3], size = [14.6, 2], label = "false" },
+  { id = "v_re", kind = "bar", at = [41.4, 3], size = [13.6, 2], label = "false (settled)", fill = "hatch" },
+  { id = "c_en", kind = "bar", at = [10, 6.2], size = [7.5, 2], label = "enter 0→1", accent = true },
+  { id = "c_st", kind = "bar", at = [17.8, 6.2], size = [8.2, 2], label = "present (1)" },
+  { id = "c_ex", kind = "bar", at = [26.4, 6.2], size = [11.5, 2], label = "exit 1→0", note = "zero L2 runs", fill = "dots" },
+  { id = "c_free", kind = "region", at = [38.3, 6.2], size = [16.7, 2], label = "released (0 slots)" },
+  { id = "m_on", kind = "bar", at = [10, 9.4], size = [16, 2], label = "mounted", note = "Entering → idle" },
+  { id = "m_ex", kind = "bar", at = [26.4, 9.4], size = [11.5, 2], label = "exiting guard", note = "exitingDepth > 0", fill = "hatch" },
+  { id = "m_off", kind = "region", at = [38.3, 9.4], size = [16.7, 2], label = "unmounted (or .Collapsed)" },
+]
+links = [
+  { from = "c_ex.s", to = "m_off.n:0.15", label = "OnSettle", style = "signal" },
+]
+marks = [
+  { kind = "axis", at = [10, 12.6], to = [55, 12.6], ticks = 4, labels = ["mount", "present", "hide", "settle", "idle"] },
+]
+dims = [
+  { from = [26.4, 1.9], to = [37.9, 1.9], label = "re-entry cancels unmount", offset = 0, accent = true },
+]
++++
+::
+
+### `ui.PresenceSpec`
 
 ::param-field
 +++
@@ -37,7 +67,7 @@ name = "Enter"
 type = 'ui.SpringSpec'
 default = "SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}"
 +++
-Enter spring when `EnterTransition == nil`. Zero value defaults to `SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}`.
+Enter spring when `EnterTransition == nil`.
 ::
 
 ::param-field
@@ -46,7 +76,7 @@ name = "Exit"
 type = 'ui.SpringSpec'
 default = "SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}"
 +++
-Exit spring when `ExitTransition == nil`. Zero value defaults to `SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}`.
+Exit spring when `ExitTransition == nil`.
 ::
 
 ::param-field
@@ -54,7 +84,7 @@ Exit spring when `ExitTransition == nil`. Zero value defaults to `SpringSpec{Sti
 name = "EnterTransition"
 type = '*ui.TransitionSpec'
 +++
-When non-nil, uses a timed `TransitionSpec` for enter instead of `Enter` spring.
+Timed enter transition overriding `Enter`.
 ::
 
 ::param-field
@@ -62,7 +92,7 @@ When non-nil, uses a timed `TransitionSpec` for enter instead of `Enter` spring.
 name = "ExitTransition"
 type = '*ui.TransitionSpec'
 +++
-When non-nil, uses a timed `TransitionSpec` for exit instead of `Exit` spring.
+Timed exit transition overriding `Exit`.
 ::
 
 ::param-field
@@ -71,7 +101,7 @@ name = "KeepMounted"
 type = 'bool'
 default = "false"
 +++
-Keeps `fn` mounted even after exit settles (passing `PresenceState{Progress: ConstFloat(0), Closed: true}` so callers can apply `.Collapsed()` while preserving internal state).
+Keeps `fn` mounted after exit settles (`Progress: ConstFloat(0), Closed: true`) so callers can apply `.Collapsed()` while preserving internal state.
 ::
 
 ::param-field
@@ -80,102 +110,111 @@ name = "SkipInitialEnter"
 type = 'bool'
 default = "false"
 +++
-When `visible` is already `true` on the very first render, snaps `Progress` immediately to `1` instead of playing an enter animation on initial mount.
+Snaps `Progress` to `1` when already `visible == true` on initial mount.
 ::
 
-To convert a single `ui.TransitionSpec` into a symmetric `PresenceSpec`, use **`ui.PresenceSpecFromTransition(spec)`** (used internally by `kit/control.Disclosure`, `kit/nav.Tabs`, and [`kit/overlay`](./kit-overlays-and-focus.md)).
+Use `ui.PresenceSpecFromTransition(spec)` to adapt a single `ui.TransitionSpec` into a symmetric `PresenceSpec`.
 
-### `ui.PresenceState` Fields
+### `ui.PresenceState`
 
-| Field | Type | Meaning |
+| Field | Type | Behavior |
 | --- | --- | --- |
-| `Progress` | `ui.Float` | L1 channel in `[0..1]`. Bind to `BindOpacity`, `BindScale`, `BindTranslateY`, `ui.Lerp`, or `ui.Mix`. |
-| `Entering` | `bool` | `true` when `visible` is true, enter is not instant, and `Progress` has not yet reached `1`. |
-| `Exiting` | `bool` | `true` while `visible` is false and the exit animation is still running. |
-| `Closed` | `bool` | `true` only when `KeepMounted: true` and the subtree has finished exiting (`Progress == 0`). |
-
-### Mid-Exit Re-Entry & Input Safety
+| `Progress` | `ui.Float` | L1 channel in `[0..1]` for `BindOpacity`, `BindScale`, `BindTranslate*`, `ui.Lerp`, or `ui.Mix` |
+| `Entering` | `bool` | `true` while `visible` is true, enter is non-instant, and `Progress < 1` |
+| `Exiting` | `bool` | `true` while `visible` is false and the exit animation is still running |
+| `Closed` | `bool` | `true` only when `KeepMounted: true` and exit has settled (`Progress == 0`) |
 
 ::callout
 +++
 type = "info"
-title = "Interruptible lifecycle & zero-idle guarantees"
+title = "Interruptible re-entry & input guard"
 +++
-- **Interruptible re-entry**: If `visible` flips back to `true` before the exit animation finishes, `Presence` cancels the pending unmount settle callback, bumps its generation counter, and smoothly reverses the L1 channel from its current in-flight progress back toward `1` — no flicker or lost state.
-- **Exiting subtree guard**: While `ps.Exiting` is true, `Presence` increments `c.exitingDepth` so exiting subtrees do not steal focus or leave stale interactive state; combine with `h.PassThrough()` on exiting overlays when clicks should pass through immediately.
-- **Zero-idle allocation**: When `visible == false` and `KeepMounted == false`, `Presence` creates no channel in `ChannelBank` and emits no child nodes.
+- Flipping `visible` back to `true` mid-exit cancels the unmount callback, bumps the generation counter, and reverses the active L1 channel from its current progress toward `1`.
+- While `ps.Exiting` is true, `c.exitingDepth` prevents exiting subtrees from stealing focus; add `h.PassThrough()` on exiting overlays so clicks pass underneath immediately.
 ::
 
-### Example: Spring-Animated Notification Banner
+### Examples
+
+::code-group
 
 ```go [banner.go]
 func Banner(c *ui.Ctx, show *ui.State[bool]) {
-    visible := show.Get(c)
-    ui.Presence(c, visible, ui.PresenceSpec{
-        Enter: ui.SpringSnappy(),
-        Exit:  ui.SpringGentle(),
-    }, func(c *ui.Ctx, ps ui.PresenceState) {
-        h := ui.Row(c).
-            PadXY(16, 12).
-            Radius(8).
-            Bg(ui.Hex(0x1E293B)).
-            BindOpacity(ps.Progress).
-            BindTranslateY(ui.Lerp(c, -12, 0, ps.Progress)).
-            BindScale(ui.Lerp(c, 0.96, 1.0, ps.Progress))
-        if ps.Exiting {
-            h = h.PassThrough()
-        }
-        h.Body(func() {
-            ui.Text(c, "Changes saved", ui.TextStyle{Size: 13}).Fg(ui.Hex(0xF8FAFC))
-        })
-    })
+	visible := show.Get(c)
+	ui.Presence(c, visible, ui.PresenceSpec{
+		Enter: ui.SpringSnappy(),
+		Exit:  ui.SpringGentle(),
+	}, func(c *ui.Ctx, ps ui.PresenceState) {
+		h := ui.Row(c).
+			PadXY(16, 12).
+			Radius(8).
+			Bg(ui.Hex(0x1E293B)).
+			BindOpacity(ps.Progress).
+			BindTranslateY(ui.Lerp(c, -12, 0, ps.Progress)).
+			BindScale(ui.Lerp(c, 0.96, 1.0, ps.Progress))
+		if ps.Exiting {
+			h = h.PassThrough()
+		}
+		h.Body(func() {
+			ui.Text(c, "Changes saved", ui.TextStyle{Size: 13}).Fg(ui.Hex(0xF8FAFC))
+		})
+	})
 }
 ```
 
-### Example: Preserving State with `KeepMounted`
-
 ```go [keep_mounted.go]
 ui.Presence(c, isOpen, ui.PresenceSpec{
-    EnterTransition: &ui.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: ui.EaseStandard()},
-    ExitTransition:  &ui.TransitionSpec{Duration: 140 * time.Millisecond, Bezier: ui.EaseStandard()},
-    KeepMounted:     true,
+	EnterTransition: &ui.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: ui.EaseStandard()},
+	ExitTransition:  &ui.TransitionSpec{Duration: 140 * time.Millisecond, Bezier: ui.EaseStandard()},
+	KeepMounted:     true,
 }, func(c *ui.Ctx, ps ui.PresenceState) {
-    panel := ui.Col(c).BindOpacity(ps.Progress)
-    if ps.Closed {
-        panel = panel.Collapsed()
-    }
-    panel.Body(func() {
-        // Internal input/scroll state survives collapse/expand cycles
-    })
+	panel := ui.Col(c).BindOpacity(ps.Progress)
+	if ps.Closed {
+		panel = panel.Collapsed()
+	}
+	panel.Body(func() {
+		// Internal input/scroll state survives collapse/expand cycles
+	})
 })
 ```
 
-## Declarative L1 FLIP with `Handle.LayoutTransition`
+::
 
-FLIP (*First, Last, Invert, Play*) animates layout changes — such as reordering a list, moving a badge between slots, or expanding a card's height — without running L2 layout every frame.
+## Declarative L1 FLIP (`Handle.LayoutTransition`)
 
 ```go
 func (h Handle) LayoutTransition(opts LayoutTransitionOpts) Handle
 ```
 
-### How Etch's L1 FLIP Works
+On each commit, `ChannelBank` records parent-relative bounds `(X, Y, W, H)` keyed by `(FLIPKey, FLIPParentKey)`. When a sibling shifts by `> 0.5` DIP under the same parent, L1 computes the inverse delta `(dx, dy, dw, dh) = prev - curr` and spawns up to four pointer-free springs decaying back to `0`.
 
-:::steps
-::step{title="Record parent-relative bounds on commit"}
-On each committed scene, L1 `ChannelBank` records each FLIP-bound node's parent-relative bounding rect `(X, Y, W, H)` keyed by `FLIPKey` and `FLIPParentKey`.
+::blueprint
++++
+label = "FLIP measure, invert, and play pipeline in L1 ChannelBank: previous commit bounds minus current commit bounds yield inverse deltas applied as decaying Transform2D and size springs with zero L2 layout reruns."
+grid = [56, 16.5]
+parts = [
+  { id = "r1", kind = "region", at = [0.5, 1.2], size = [16.5, 13.8], label = "1 · First (prev commit)" },
+  { id = "prev", at = [2.5, 3.2], size = [12, 3.2], label = "card (key=42)", note = "(x0, y0, w0, h0)", fill = "dots" },
+  { id = "r2", kind = "region", at = [19, 1.2], size = [17.5, 13.8], label = "2 · Last + Invert" },
+  { id = "ghost", kind = "region", at = [21, 3.2], size = [12, 3.2], label = "prev rect" },
+  { id = "curr", at = [21, 9.2], size = [13.5, 4.4], label = "new rect", note = "(x1, y1, w1, h1)", accent = true },
+  { id = "r3", kind = "region", at = [38.5, 1.2], size = [17, 13.8], label = "3 · Play (L1 vsync)" },
+  { id = "play", at = [40.5, 5.2], size = [13, 3.2], label = "Transform2D += Δ", note = "springs → 0", accent = true },
+  { id = "mid", at = [40.5, 10.2], size = [13, 3], label = "retarget", note = "OffsetValue(new Δ)", fill = "hatch" },
+]
+links = [
+  { from = "prev.e", to = "ghost.w", style = "dashed" },
+  { from = "ghost.s", to = "curr.n", label = "Δ = prev - curr", style = "signal" },
+  { from = "curr.e", to = "play.w", label = "spawn ≤ 4", style = "signal" },
+  { from = "mid.n", to = "play.s", label = "mid-flight", style = "dashed" },
+]
+dims = [
+  { from = [21, 6.4], to = [21, 9.2], label = "dy", offset = -0.8, accent = true },
+  { from = [21, 13.6], to = [34.5, 13.6], label = "dw (> 0.5 DIP)", offset = 0.7 },
+]
++++
 ::
-::step{title="Compute inverse delta and spawn pointer-free springs"}
-On the next commit, if the same `FLIPKey` remains under the same parent and its position or size changed by more than `0.5` DIP, `ChannelBank` computes the inverse delta `(dx, dy, dw, dh) = prev - curr` and spawns up to four pointer-free `motion.SpringState` tracks animating from the inverse offset back to `0`.
-::
-::step{title="Apply decaying offsets in L1 with zero L2 rebuilds"}
-Every vsync frame, L1 applies the decaying offset directly to the node's `Transform2D` (and for `Size: true`, to its background, border, and clip rect) with **zero L2 rebuilds**.
-::
-::step{title="Retarget seamlessly on mid-flight layout commits"}
-If another layout commit arrives mid-flight, `ChannelBank` shifts the active spring's value by the new delta (`OffsetValue`) and retargets to `0` so velocity is preserved seamlessly.
-::
-:::
 
-### `ui.LayoutTransitionOpts` Fields
+### `ui.LayoutTransitionOpts`
 
 ::param-field
 +++
@@ -183,7 +222,7 @@ name = "Key"
 type = 'uint64'
 default = "NodeKey (ui.Key)"
 +++
-Stable FLIP identity key. When `0`, automatically uses the node's own `ui.Key` (`NodeKey`). If both are `0`, `LayoutTransition` is a no-op.
+Stable FLIP identity. When `0`, uses the enclosing `ui.Key`; if both are `0`, `LayoutTransition` is a no-op.
 ::
 
 ::param-field
@@ -192,7 +231,7 @@ name = "Position"
 type = 'bool'
 default = "true (when Position and Size are both false)"
 +++
-Animates X/Y translation deltas. **Defaults to `true`** when both `Position` and `Size` are `false`.
+Animates X/Y translation deltas.
 ::
 
 ::param-field
@@ -201,7 +240,7 @@ name = "Size"
 type = 'bool'
 default = "false"
 +++
-Animates W/H deltas (interpolating the node's background, border, and clip rect). Set both `Position: true, Size: true` to animate position and size together.
+Animates W/H deltas (interpolating background, border, and clip rect). Set both `Position: true, Size: true` to animate both.
 ::
 
 ::param-field
@@ -210,66 +249,62 @@ name = "Spring"
 type = 'ui.SpringSpec'
 default = "SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}.ForDIP()"
 +++
-Custom spring spec. Zero value defaults to `SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}.ForDIP()`. If a custom `Spring` leaves `SettleEps <= 0`, `.ForDIP()` is applied automatically. Setting `Spring: ui.SpringSpec{Instant: true}` suppresses FLIP spawning while still recording the new bounds.
+Custom spring. Applies `.ForDIP()` automatically if `SettleEps <= 0`. Pass `Instant: true` to suppress spawning while still recording bounds.
 ::
-
-### Example: Reorderable List & Expanding Card
 
 ```go [task_list.go]
 func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
-    exp := expandedID.Get(c)
-    ui.Col(c).Gap(8).Body(func() {
-        for _, task := range tasks {
-            t := task
-            // ui.Key provides both stable reconciliation identity AND the default FLIP Key.
-            ui.Key(c, t.ID, func() {
-                isExp := exp == t.ID
-                card := ui.Col(c).
-                    W(ui.Fill).
-                    PadAll(12).
-                    Radius(8).
-                    Clip(ui.ClipRounded).
-                    Bg(ui.Hex(0x1E293B)).
-                    LayoutTransition(ui.LayoutTransitionOpts{
-                        Position: true,
-                        Size:     true,
-                        Spring:   ui.SpringSnappy(),
-                    }).
-                    OnClick(func(*ui.InputEvent) {
-                        if exp == t.ID {
-                            expandedID.Set(0)
-                        } else {
-                            expandedID.Set(t.ID)
-                        }
-                    })
-                card.Body(func() {
-                    ui.Text(c, t.Title, ui.TextStyle{Size: 14})
-                    if isExp {
-                        ui.Text(c, t.Details, ui.TextStyle{Size: 12}).Fg(ui.Hex(0x94A3B8))
-                    }
-                })
-            })
-        }
-    })
+	exp := expandedID.Get(c)
+	ui.Col(c).Gap(8).Body(func() {
+		for _, task := range tasks {
+			t := task
+			ui.Key(c, t.ID, func() {
+				isExp := exp == t.ID
+				card := ui.Col(c).
+					W(ui.Fill).
+					PadAll(12).
+					Radius(8).
+					Clip(ui.ClipRounded).
+					Bg(ui.Hex(0x1E293B)).
+					LayoutTransition(ui.LayoutTransitionOpts{
+						Position: true,
+						Size:     true,
+						Spring:   ui.SpringSnappy(),
+					}).
+					OnClick(func(*ui.InputEvent) {
+						if exp == t.ID {
+							expandedID.Set(0)
+						} else {
+							expandedID.Set(t.ID)
+						}
+					})
+				card.Body(func() {
+					ui.Text(c, t.Title, ui.TextStyle{Size: 14})
+					if isExp {
+						ui.Text(c, t.Details, ui.TextStyle{Size: 12}).Fg(ui.Hex(0x94A3B8))
+					}
+				})
+			})
+		}
+	})
 }
 ```
 
-## Pitfalls & Best Practices
+## Pitfalls
 
-| Scenario | Behavior / Pitfall | Recommended Pattern |
+| Scenario | Behavior | Pattern |
 | --- | --- | --- |
-| **Window resize** | `ChannelBank` explicitly cancels active FLIPs when the viewport/surface resizes (`resized == true`), so nodes snap crisply with the window edge instead of lagging behind a drag-resize. | No workaround needed — this is intentional. Avoid faking layout changes during resize. |
-| **Scrolling inside a Scroll container** | Scroll offsets live on the scroll container's L1 transform channel, while FLIP tracks parent-relative layout rects (`FLIPRelRect`). Normal scrolling does **not** falsely trigger FLIP animations. However, if you manually reposition items based on scroll offset in L2, every scroll tick will spawn FLIPs. | Let [`Handle.Scroll`](./scroll-and-pan.md) / [`ui.Viewport`](../core/layout.md) handle scrolling in L1 instead of mutating item `.Pos()` from scroll offsets. |
-| **Reparenting across different containers** | L1 compares `prev.parentKey == cb.FLIPParentKey`. Moving a node to a different parent container does **not** trigger a cross-parent FLIP (to avoid teleport glitches across unrelated coordinate spaces). | Keep FLIP siblings under the same parent container (e.g., a single `Grid`, `Wrap`, `Row`, or `Col`), or use an explicit `Key` inside a shared `ZStack` host. |
-| **Missing or unstable keys** | Calling `LayoutTransition(LayoutTransitionOpts{})` on a node with no enclosing `ui.Key` (or inside a loop keyed by slice index `i` when reordering) means either no FLIP runs or the wrong items swap. | Always wrap dynamic items in `ui.Key(c, item.StableID, ...)` or pass an explicit non-zero `LayoutTransitionOpts{Key: item.StableID}`. |
-| **Size FLIP with inner text/content** | `Size: true` interpolates the node's own background, border, and clip rect in L1 without re-wrapping text every frame. | Pair `Size: true` with `.Clip(ui.ClipRect)` or `.Clip(ui.ClipRounded)` so newly revealed content clips cleanly while the container expands. |
-| **Combining `Presence` + `LayoutTransition`** | When a sibling exits inside `Presence`, it still occupies layout flow until exit settles unless collapsed or floated. | Float exiting items or animate container height via `Presence` + `LayoutTransition` on siblings once removed from flow. |
+| **Window resize** | `ChannelBank` cancels active FLIPs when `resized == true` so nodes snap cleanly to edges. | Intentional — no workaround needed. |
+| **Scrolling** | FLIP tracks parent-relative `FLIPRelRect`; L1 scroll transforms do not trigger false FLIPs. | Let [`Handle.Scroll`](./scroll-and-pan.md) scroll in L1; never mutate `.Pos()` from scroll offsets. |
+| **Reparenting** | Cross-parent moves (`prev.parentKey != FLIPParentKey`) do not FLIP. | Keep siblings under the same parent (`Grid`, `Wrap`, `Row`, `Col`, or shared `ZStack`). |
+| **Missing / index keys** | No `ui.Key` means no-op; slice index keys swap the wrong items on reorder. | Wrap items in `ui.Key(c, item.StableID, ...)` or set `LayoutTransitionOpts.Key`. |
+| **Size FLIP + text** | `Size: true` interpolates bg/border/clip without re-wrapping text each frame. | Pair with `.Clip(ui.ClipRect)` or `.Clip(ui.ClipRounded)`. |
+| **`Presence` + FLIP** | Exiting siblings keep occupying layout flow until exit settles. | Float exiting items or trigger sibling FLIP once removed from flow. |
 
 ## See Also
 
-- [Motion & ChannelBank](./motion.md) — Springs, transitions, `ReduceMotion`, and `ui.OnSettle`
-- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers safely
+- [Motion & ChannelBank](./motion.md) — Springs, transitions, `ReduceMotion`, `ui.OnSettle`
+- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers
 - [Views, Scopes & State](../core/views-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
-- [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — How `Dialog`, `Popover`, `Tooltip`, `Menu`, and `Toaster` use `ui.Presence`
-- [API Reference: `ui` Presence & FLIP](../../reference/etch-and-ui-api.md) — Full `PresenceSpec`, `PresenceState`, and `LayoutTransitionOpts` signatures
-- [Notes App Tutorial](../getting-started/tutorial-notes-app.md) — Real-world enter/exit and FLIP list reordering
+- [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — Overlay transitions built on `ui.Presence`
+- [Etch & UI API Reference](../../reference/etch-and-ui-api.md) — Full `Presence*` and `LayoutTransitionOpts` signatures

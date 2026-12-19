@@ -6,19 +6,38 @@ description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.
 
 # Flyouts and Portals
 
-Floating UI—context menus, dropdowns, popovers, tooltips, modals, and command palettes—comes in two fundamentally different flavors in Etch:
+Floating UI comes in two forms:
 
-1. **OS-backed Flyouts** (`etch.NewFlyout` and `c.OpenFlyout`): Real borderless OS child windows owned by a parent `*etch.Window`{.ts-type} (or a system tray icon). They can **escape the parent window's bounds**, cast genuine OS shadows, use native macOS `NSPopover` / Liquid Glass / vibrancy chrome, and stay clamped to the monitor's work area.
-2. **In-window Portals and Anchors** (`ui.Portal`, `Handle.Portal`, `Handle.AnchorTo`, and `Handle.Anchor`): Retained UI subtrees inside the existing window surface that break out of ancestor clipping/scroll containers, participate in a managed z-order and modal stack, flip and clamp against the window viewport, and share the same `ui.View` state and GPU frame with zero OS window overhead.
+1. **OS-backed Flyouts** (`etch.NewFlyout`, `c.OpenFlyout`) — Real borderless child OS windows (or tray popovers) that escape parent window bounds, cast OS shadows, and support native macOS `NSPopover`/vibrancy.
+2. **In-window Portals** (`ui.Portal`, `Handle.AnchorTo`) — Retained subtrees inside the existing `ui.View` that break out of clipping/scroll containers and join a managed z-order and modal stack.
 
-```go [imports.go]
-// Imports used on this page
-import (
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/ui"
-)
-```
+::blueprint
++++
+label = "Overlay z-order stack: App View at base, auto-assigned Portals at 1000+seq, ModalScope blocking lower pointer input, Toaster at 10000 (modal-exempt), Tooltip at 20000 (modal-exempt), and OS Flyout as a separate child window above the host."
+grid = [46, 22]
+projection = "iso"
+origin = [12, 13.5]
+parts = [
+  { id = "app", at = [0, 0], size = [9, 6.5], z = 0, label = "App View", fill = "solid" },
+  { id = "portal", at = [0, 0], size = [9, 6.5], z = 3, label = "Portal (1000+seq)", fill = "grid" },
+  { id = "modal", at = [0, 0], size = [9, 6.5], z = 6, label = "ModalScope", accent = true },
+  { id = "toast", at = [0, 0], size = [9, 6.5], z = 9, label = "Toaster (10000)", fill = "dots" },
+  { id = "tip", at = [0, 0], size = [9, 6.5], z = 12, label = "Tooltip (20000)", fill = "hatch" },
+  { id = "flyout", at = [1.2, -0.8], size = [9, 6.5], z = 15, label = "OS Flyout Window", accent = true },
+]
+links = [
+  { from = "flyout", to = "app", at = [8, 2.2], style = "signal" },
+]
+notes = [
+  { to = "flyout", at = [26, 2.8], text = "Escapes window bounds (WorkArea clamp)" },
+  { to = "tip", at = [26, 6.0], text = "kit/overlay.Tooltip · ModalExempt" },
+  { to = "toast", at = [26, 9.0], text = "kit/overlay.Toaster · ModalExempt" },
+  { to = "modal", at = [26, 12.0], text = "Blocks pointer below; add FocusTrap for Tab" },
+  { to = "portal", at = [26, 15.0], text = "Viewport-relative when Inset* is set" },
+  { to = "app", at = [26, 18.0], text = "Base ui.View surface" },
+]
++++
+::
 
 ## When to Choose Flyout vs. Portal
 
@@ -52,24 +71,54 @@ A flyout created by `etch.NewFlyout` returns a regular `*etch.Window` with `IsFl
 
 Every flyout must specify **exactly one** of `Parent` or `Tray`; passing neither or both returns an error.
 
-| Field | Type | Default / Behavior |
-| :--- | :--- | :--- |
-| `Parent` | `*etch.Window` | Owner window. The flyout stays above `Parent`, repositions automatically when `Parent` moves or resizes, and closes when `Parent` closes. |
-| `Tray` | `*etch.TrayAnchor` | Anchors to a system tray icon (obtained from `shell.Tray.Anchor()`). |
-| `Anchor` | `etch.Rectangle` | Anchor box in **content-area DIPs** relative to `Parent` (e.g., from `ref.Bounds()`), or a zero-size rect `{X, Y, 0, 0}` for a cursor point. |
-| `Placement` | `etch.Placement` | Preferred side + alignment (default `PlacementBottomStart`). Twelve constants: `Placement{Bottom,Top,Left,Right}{Start,"",End}`. |
-| `Gap` | `int` | Distance in DIPs between `Anchor` and the flyout. |
-| `Width`, `Height` | `int` | Fixed initial DIP dimensions (default `200×200` when `FitContent` is false). |
-| `FitContent` | `bool` | Automatically sizes the flyout to its `ui.View`'s measured content size and tracks dynamic changes. |
-| `MinWidth`, `MinHeight`, `MaxWidth`, `MaxHeight` | `int` | DIP bounds clamping `FitContent` (`0` = unbounded; always further bounded by the display's `WorkArea`). |
-| `Focusable` | `bool` | See [Flyout Focus and Dismissal](#flyout-focus-and-dismissal) below. |
-| `Hidden` | `bool` | Creates the flyout hidden; call `Show()` or `ShowInactive()` later. |
-| `Shadow` | `bool` | Enables the native OS window shadow (macOS & Windows). See [Shadows, Corners, and Vibrancy](#shadows-corners-and-vibrancy). |
-| `Popover` | `bool` | On macOS, renders inside a genuine `NSPopover` with system material, rounded corners, shadow, open/close animation, and arrow pointing to `Anchor`'s center. Ignored on other OSes. |
-| `Vibrancy` | `etch.Vibrancy` | Translucent backdrop material (e.g., `VibrancyMenu`, `VibrancyPopover`). Check `c.Env().ShowsMaterial` inside the view to avoid painting an opaque background over it. |
-| `CornerRadius` | `int` | Corner radius in DIPs on macOS (clips content & material, shapes shadow). Windows 11 applies native menu corner rounding; Linux does not round. |
-| `FadeIn` | `bool` | Smoothly fades material, shadow, and content in together on macOS (instant when Reduce Motion is enabled or on other platforms). |
-| `Content` | `etch.Content` | Retained UI from `view.Content()`. |
+::param-field{name="Parent" type="*etch.Window"}
+Owner window. Stays above `Parent`, follows move/resize, and closes with it.
+::
+::param-field{name="Tray" type="*etch.TrayAnchor"}
+Anchors to a system tray icon (`shell.Tray.Anchor()`).
+::
+::param-field{name="Anchor" type="etch.Rectangle"}
+Target box in **content-area DIPs** relative to `Parent` (or zero-size rect for a cursor point).
+::
+::param-field{name="Placement" type="etch.Placement" default="PlacementBottomStart"}
+One of 12 constants: `Placement{Bottom,Top,Left,Right}{Start,"",End}`.
+::
+::param-field{name="Gap" type="int" default="0"}
+Distance in DIPs between `Anchor` and the flyout.
+::
+::param-field{name="Width, Height" type="int" default="200, 200"}
+Initial DIP size when `FitContent` is `false`.
+::
+::param-field{name="FitContent" type="bool" default="false"}
+Auto-sizes to `ui.View` measured content and tracks dynamic changes.
+::
+::param-field{name="MinWidth, MinHeight, MaxWidth, MaxHeight" type="int" default="0"}
+DIP bounds clamping `FitContent` (`0` = unbounded; further clamped by `WorkArea`).
+::
+::param-field{name="Focusable" type="bool" default="false"}
+Takes focus and auto-closes on outside press/blur; `false` never steals focus.
+::
+::param-field{name="Hidden" type="bool" default="false"}
+Creates hidden; call `Show()` or `ShowInactive()` later.
+::
+::param-field{name="Shadow" type="bool" default="false"}
+Enables native OS drop shadow (macOS & Windows 11).
+::
+::param-field{name="Popover" type="bool" default="false"}
+macOS `NSPopover` with material, arrow, corners, and open/close animation (ignored elsewhere).
+::
+::param-field{name="Vibrancy" type="etch.Vibrancy"}
+Translucent backdrop material (check `c.Env().ShowsMaterial` before painting `.Bg`).
+::
+::param-field{name="CornerRadius" type="int" default="0"}
+Corner radius in DIPs on macOS (Win 11 uses system rounding; Linux does not round).
+::
+::param-field{name="FadeIn" type="bool" default="false"}
+Fades material, shadow, and content in on macOS (instant when Reduce Motion is on).
+::
+::param-field{name="Content" type="etch.Content"}
+Retained UI handle from `view.Content()`.
+::
 
 ### Placement, Flipping, and Repositioning
 
@@ -358,9 +407,5 @@ Use `Handle.Anchor` when embedding external/native views or syncing an external 
 
 ## See Also
 
-- [Application Lifecycle and Windows](./app-and-windows.md) — `etch.NewWindow`, `WindowOptions`, active appearance, and child windows.
-- [Views, Scopes, and State](./views-scopes-and-state.md) — `ui.Ref`, `ui.Use` cleanup (`Dispose`/`Close`), and sharing `ui.State` across views.
-- [Layout](./layout.md) — `Float()`, absolute insets, and overlay positioning.
-- [Kit Overlays and Focus](../motion-and-kit/kit-overlays-and-focus.md) — Ready-made `Popover`, `Menu`, `Tooltip`, and `Dialog` primitives in `kit/overlay`.
-- [Testing with uitest](../tooling-and-testing/testing-with-uitest.md) — Testing OS flyouts deterministically with `uitest.MockFlyoutHost`.
-- [API Reference: `etch` Flyouts & `ui` Portals](../../reference/etch-and-ui-api.md) — Exact types and options for `FlyoutOptions`, `Placement`, and `Portal`.
+- [App & Windows](./app-and-windows.md) · [Views, Scopes & State](./views-scopes-and-state.md) · [Layout](./layout.md)
+- [Kit Overlays & Focus](../motion-and-kit/kit-overlays-and-focus.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

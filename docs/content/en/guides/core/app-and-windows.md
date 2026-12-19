@@ -6,46 +6,40 @@ description = "Manage the OS main thread event loop, etch.App lifecycle, native 
 
 # Application Lifecycle and Windows
 
-The root `etch` package (`ekesti.dev/etch`) manages the native event loop, process lifecycle, OS windows, display metrics, and thread marshaling. Every Etch desktop application starts with the `etch.App` singleton, creates one or more `*etch.Window`{.ts-type} instances once ready, and attaches a retained `ui.View` via `WindowOptions.Content`.
+Root `etch` (`ekesti.dev/etch`) owns the native event loop, process lifecycle, `*etch.Window`, child flyouts, display metrics, and main-thread marshaling.
 
-```go [imports.go]
-// Imports used on this page
-import (
-	"context"
-	"log"
-	"runtime"
-	"time"
+## Main Thread & Event Loop
 
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/ui"
-)
-```
+AppKit, Win32, and Wayland require event loops and native calls on the **OS main thread**.
 
-## Mental Model: Main Thread and Event Loop
-
-Platform windowing toolkits (AppKit on macOS, Win32 on Windows, Wayland `xdg-shell` on Linux) require their event loop and native calls to execute on the **OS main thread**—the thread that started the process.
-
-::callout
-+++
-type = "important"
-title = "Linux display server requirement"
-+++
-Etch 1.0's Linux OS driver is **Wayland-only** (`xdg-shell`, requiring `WAYLAND_DISPLAY`). Running under a pure X11 session or `Xvfb` without a Wayland compositor fails immediately in `App.Run()` with `wayland: connect failed (is WAYLAND_DISPLAY set?)`. For headless Linux CI, use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) rather than `Xvfb`.
+::callout{type="important" title="Linux display server requirement"}
+Linux is :hl[Wayland-only]{color="red"} (`xdg-shell`, requires `WAYLAND_DISPLAY`). Pure X11 or `Xvfb` fails immediately in `App.Run()` (`wayland: connect failed (is WAYLAND_DISPLAY set?)`). Use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless CI.
 ::
 
-Etch handles this in package `init()`:
+`etch.init()` locks the main goroutine via `runtime.LockOSThread()`. `App.Run()` **must** run on `main()` once; **every other `etch` call is goroutine-safe** and marshals transparently over the FIFO `mainLoop` queue:
 
-1. `etch` calls `runtime.LockOSThread()` on the main goroutine during package initialization.
-2. `etch.App.Run()` **must** be called from `main()` (the main goroutine). Calling it from another goroutine or calling it twice returns an error.
-3. **Every other function and method in `etch` is safe to call from any goroutine.** Calls made off the main thread are transparently posted to the internal FIFO dispatch queue (`mainLoop`), signaled to the native backend, and awaited synchronously (or asynchronously for fire-and-forget operations like `App.Quit` and `Window.Update`).
-
-```mermaid
-flowchart LR
-    BG["Background Goroutine"] --> Q["Main Queue"]
-    Q --> Main["App.Run"]
-    Main --> Native["AppKit / Win32 / Wayland"]
-    Main --> UI["ui.View"]
-```
+::blueprint
++++
+label = "Main-thread marshaling: background goroutines send State.Set or Post/RunOnMain through the FIFO mainLoop queue drained by App.Run on the OS main thread, driving Native OS toolkits and ui.View."
+grid = [56, 13]
+parts = [
+  { id = "bg", at = [0.5, 4.5], size = [11.5, 4], label = "Goroutine", note = "any worker / ui.Task" },
+  { id = "q", at = [15.5, 4.5], size = [9, 4], label = "mainLoop FIFO", note = "lock-safe queue", fill = "dots" },
+  { id = "main", at = [28, 4.5], size = [11.5, 4], label = "App.Run()", note = "OS main thread", fill = "solid" },
+  { id = "os", at = [43, 1.2], size = [12, 3.8], label = "Native Toolkit", note = "AppKit / Win32 / WL" },
+  { id = "ui", at = [43, 7.8], size = [12, 3.8], label = "ui.View", note = "scopes · layout · emit", accent = true },
+]
+links = [
+  { from = "bg.e", to = "q.w", label = "Post/RunOnMain", style = "signal" },
+  { from = "q.e", to = "main.w", style = "signal" },
+  { from = "main.e:0.25", to = "os.w", style = "signal" },
+  { from = "main.e:0.75", to = "ui.w", style = "signal" },
+]
+notes = [
+  { to = "q", at = [15.5, 11.4], text = "State.Set wakes scopes directly" },
+]
++++
+::
 
 ### Startup Ordering (`App.WhenReady`)
 
@@ -149,63 +143,114 @@ The target `*etch.Window` (or its `Parent`) has been closed or destroyed.
 
 ### Application Lifecycle Events
 
-All `On*` registration methods return an `off func()`{.ts-type} unsubscribe closure:
+All `On*` listeners return `off func()`:
 
-| Listener | Signature | Notes |
+| Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `OnReady` | `func()` | Fires once when the backend finishes launching (before queued `WhenReady` callbacks). |
+| `OnReady` | `func()` | Fires once when backend launch finishes (before queued `WhenReady` callbacks). |
 | `OnWindowCreated` | `func(w *Window)` | Fires for every newly created window and flyout. |
-| `OnWindowAllClosed` | `func()` | Fires when the last open window closes (unless already quitting). **Without a listener, Etch calls `App.Quit()` automatically.** |
-| `OnActivate` | `func(hasVisibleWindows bool)` | Fires when the app is re-activated (e.g., clicking the macOS Dock icon). Open a new window when `!hasVisibleWindows`. |
-| `OnDidBecomeActive` | `func()` | Fires when the application becomes the frontmost/active app. |
-| `OnDidResignActive` | `func()` | Fires when the application loses active status. |
-| `OnBeforeQuit` | `func(e *QuitEvent)` | Runs before windows are closed. Call `e.PreventDefault()` to abort quit (unless `e.SessionEnding` is true). |
-| `OnWillQuit` | `func(e *QuitEvent)` | Runs after all windows close, right before the event loop stops. Cancelable unless `e.SessionEnding` is true. |
-| `OnQuitCanceled` | `func()` | Fires when a quit is aborted by `OnBeforeQuit`, any `Window.OnClose`, or `OnWillQuit`. Use this to reset any `"isQuitting"` flag you set in `OnBeforeQuit`. |
-| `OnQuit` | `func()` | Final synchronous hook after the event loop has stopped and window states have been saved. |
-| `OnOpenURL` | `func(url string)` | Receives custom URL-scheme invocations. Register **before `Run()`** to catch launch-time URLs. |
-| `OnOpenFile` | `func(path string)` | Receives associated files, macOS Dock drops, or CLI file arguments. Register **before `Run()`**. |
-| `OnNotificationClick` | `func(id string)` | Receives clicked notification IDs (including cold-launch clicks on macOS). Register **before `Run()`**. |
+| `OnWindowAllClosed` | `func()` | Fires when the last open window closes. **Without a listener, `App.Quit()` runs automatically.** |
+| `OnActivate` | `func(hasVisibleWindows bool)` | App re-activated (e.g. Dock click). Open a window when `!hasVisibleWindows`. |
+| `OnDidBecomeActive` / `OnDidResignActive` | `func()` | App gains or loses active/frontmost status. |
+| `OnBeforeQuit` | `func(e *QuitEvent)` | Runs before windows close. Call `e.PreventDefault()` to abort (ignored when `e.SessionEnding`). |
+| `OnWillQuit` | `func(e *QuitEvent)` | Runs after all windows close, before loop stop. Cancelable unless `e.SessionEnding`. |
+| `OnQuitCanceled` | `func()` | Fires when quit is aborted by `OnBeforeQuit`, `Window.OnClose`, or `OnWillQuit`. |
+| `OnQuit` | `func()` | Final synchronous hook after loop stops and window states flush. |
+| `OnOpenURL` | `func(url string)` | Custom URL-scheme invocations. Register **before `Run()`**. |
+| `OnOpenFile` | `func(path string)` | Associated files, Dock drops, or CLI paths. Register **before `Run()`**. |
+| `OnNotificationClick` | `func(id string)` | Clicked notification IDs (incl. cold-launch on macOS). Register **before `Run()`**. |
 | `OnMemoryWarning` | `func()` | Main-thread low-memory pressure notification to release regenerable caches. |
 
 ## Creating and Managing Windows
 
 ### `etch.WindowOptions`
 
-`etch.NewWindow(opts WindowOptions) (*Window, error)`{.ts-type} creates a native window. The zero value produces a visible, resizable `800×600` window centered on the primary screen with title set to `App.Name()`.
+`etch.NewWindow(opts WindowOptions) (*Window, error)` creates a native window (zero value: visible, resizable `800×600` centered window titled `App.Name()`).
 
-| Field | Type | Default / Behavior |
-| :--- | :--- | :--- |
-| `Title` | `string` | Defaults to `App.Name()`. |
-| `Width`, `Height` | `int` | Size in DIPs (`800×600` if zero). |
-| `UseContentSize` | `bool` | When `true`, `Width`/`Height` specify the client content area instead of the outer frame. |
-| `Position` | `*Point` | Screen coordinates (DIPs) for top-left corner. `nil` centers on screen; `&Point{0, 0}` places at origin. |
-| `MinWidth`, `MinHeight` | `int` | Minimum resize bounds in DIPs (`0` = unconstrained). |
-| `MaxWidth`, `MaxHeight` | `int` | Maximum resize bounds in DIPs (`0` = unconstrained). |
-| `Hidden` | `bool` | Creates window hidden. Combine with `OnReadyToShow` + `Show()` to prevent first-frame flash. |
-| `Content` | `Content` | Retained UI attached via `view.Content()`. |
-| `Frameless` | `bool` | Removes OS title bar and window frame. |
-| `TitleBarStyle` | `TitleBarStyle` | `TitleBarDefault` (`"default"`), `TitleBarHidden` (`"hidden"`), or `TitleBarHiddenInset` (`"hiddenInset"`, macOS inset traffic lights). Keeps OS controls while letting content fill the entire window. |
-| `TrafficLightPosition` | `*Point` | Custom offset of the close button from top-left when using a hidden title bar (macOS). |
-| `TitleBarHeight` | `int` | Height of the hidden title bar strip on Windows (`0` = 32 DIP) and Linux (`0` = desktop header height). |
-| `HideWindowButtons` | `bool` | Hides OS controls on a hidden-title-bar window while keeping shadow, rounded corners, and resize edges (including the top resize edge on Windows). |
-| `BackgroundColor` | `string` | Paint color before first frame. Accepts CSS hex (`"#1e1e1e"`, `"#rgba"`), `rgb(...)`, or `"light-dark(#light, #dark)"` which automatically updates on theme change. Ignored when `Transparent: true`. |
-| `Transparent` | `bool` | Makes the window surface transparent so alpha pixels reveal the desktop or vibrancy material behind it. |
-| `Vibrancy` | `Vibrancy` | Translucent OS backdrop material behind transparent content (macOS and Windows 11 22H2+). Cross-platform constants: `VibrancyNone`, `VibrancyWindow`, `VibrancyContent`, `VibrancySidebar`, `VibrancyHeader`, `VibrancyTitlebar`, `VibrancyMenu`, `VibrancyPopover`, `VibrancyHUD`, `VibrancySheet`, `VibrancyGlass`, `VibrancyGlassClear`. |
-| `VibrancyTint` | `string` | CSS color or `light-dark(...)` tint for macOS 26 Liquid Glass vibrancy (ignored elsewhere). |
-| `CornerRadius` | `int` | Custom corner radius in DIPs on macOS (frameless and titled); Windows 11 uses system rounded corners when non-zero; transparent frameless Windows 10 clips content corners to this radius. |
-| `Opacity` | `*float64` | Window alpha clamped to `[0, 1]`. `nil` defaults to `1.0`. |
-| `DisableResize`, `DisableMove`, `DisableMinimize`, `DisableMaximize`, `DisableClose`, `DisableFullScreen`, `DisableShadow` | `bool` | Opt-out flags for window capabilities (all enabled by default). |
-| `AlwaysOnTop` | `bool` | Keeps window above normal windows. |
-| `FullScreen`, `Maximized` | `bool` | Starts window in full-screen or maximized state. |
-| `SkipTaskbar` | `bool` | Omits window from taskbar (Windows, Linux). |
-| `AutoHideMenuBar` | `bool` | Hides menu bar until :kbd[Alt] / :kbd[F10] is pressed (Windows, Linux); accelerators remain active. |
-| `ConsumeActivationClick` | `bool` | Eats the click that focuses an inactive window instead of passing it to UI content (macOS, Windows). |
-| `IgnoreMouseEvents` | `bool` | Click-through overlay mode from creation (no race window before `SetIgnoreMouseEvents(true)`). |
-| `Parent` | `*Window` | Creates a child window ordered above `Parent` that closes automatically when `Parent` closes. Can also parent to a flyout. |
-| `Modal` | `bool` | Makes a child window modal to `Parent` (native sheet on macOS when `Parent` is a regular window; keeps a parent flyout open while shown). |
-| `Panel` | `bool` | Floating launcher/Spotlight-style panel: stays above all apps and Spaces/virtual desktops, skips Dock/taskbar/app-switcher, cannot minimize/maximize/fullscreen, and on macOS takes keyboard focus without activating the owning app. |
-| `StateKey` | `string` | Persists and restores window geometry, maximized, and fullscreen state under this key. |
+::param-field{name="Title" type="string" default="App.Name()"}
+Window title string.
+::
+::param-field{name="Width, Height" type="int" default="800, 600"}
+Initial size in DIPs.
+::
+::param-field{name="UseContentSize" type="bool" default="false"}
+Interpret `Width`/`Height` as client content area rather than outer frame.
+::
+::param-field{name="Position" type="*Point" default="nil"}
+Top-left screen DIPs (`nil` centers; `&Point{0, 0}` places at origin).
+::
+::param-field{name="MinWidth, MinHeight" type="int" default="0"}
+Minimum resize bounds in DIPs (`0` = unconstrained).
+::
+::param-field{name="MaxWidth, MaxHeight" type="int" default="0"}
+Maximum resize bounds in DIPs (`0` = unconstrained).
+::
+::param-field{name="Hidden" type="bool" default="false"}
+Creates hidden; pair with `OnReadyToShow` + `Show()` to avoid first-frame flash.
+::
+::param-field{name="Content" type="Content" default="nil"}
+Retained UI handle from `view.Content()`.
+::
+::param-field{name="Frameless" type="bool" default="false"}
+Removes OS title bar and window frame.
+::
+::param-field{name="TitleBarStyle" type="TitleBarStyle" default="TitleBarDefault"}
+`"default"`, `"hidden"`, or `"hiddenInset"` (macOS inset traffic lights).
+::
+::param-field{name="TrafficLightPosition" type="*Point" default="nil"}
+Close-button offset from top-left for hidden title bars (macOS).
+::
+::param-field{name="TitleBarHeight" type="int" default="0"}
+Hidden title bar strip height (`0` = 32 DIP on Windows, desktop header height on Linux).
+::
+::param-field{name="HideWindowButtons" type="bool" default="false"}
+Hides OS buttons on a hidden title bar while keeping shadow, corners, and resize edges.
+::
+::param-field{name="BackgroundColor" type="string"}
+Pre-first-frame fill: hex (`"#1e1e1e"`), `rgb(...)`, or `"light-dark(#light, #dark)"` (ignored if `Transparent`).
+::
+::param-field{name="Transparent" type="bool" default="false"}
+Transparent surface revealing desktop or vibrancy behind alpha pixels.
+::
+::param-field{name="Vibrancy" type="Vibrancy" default="VibrancyNone"}
+OS backdrop material (macOS, Win 11 22H2+): `Window`, `Content`, `Sidebar`, `Header`, `Titlebar`, `Menu`, `Popover`, `HUD`, `Sheet`, `Glass`, `GlassClear`.
+::
+::param-field{name="VibrancyTint" type="string"}
+CSS color or `light-dark(...)` tint for macOS 26 Liquid Glass (ignored elsewhere).
+::
+::param-field{name="CornerRadius" type="int" default="0"}
+Corner radius in DIPs (macOS frameless/titled; Win 11 system corners; Win 10 transparent frameless clip).
+::
+::param-field{name="Opacity" type="*float64" default="1.0"}
+Window alpha clamped to `[0, 1]`.
+::
+::param-field{name="DisableResize / Move / Minimize / Maximize / Close / FullScreen / Shadow" type="bool" default="false"}
+Opt-out flags for default window capabilities.
+::
+::param-field{name="AlwaysOnTop / FullScreen / Maximized / SkipTaskbar" type="bool" default="false"}
+Initial window z-band, screen mode, and taskbar visibility flags.
+::
+::param-field{name="AutoHideMenuBar" type="bool" default="false"}
+Hides menu bar until :kbd[Alt] / :kbd[F10] (Windows, Linux); accelerators stay active.
+::
+::param-field{name="ConsumeActivationClick" type="bool" default="false"}
+Eats the click that focuses an inactive window (macOS, Windows).
+::
+::param-field{name="IgnoreMouseEvents" type="bool" default="false"}
+Click-through overlay mode from creation (no race window).
+::
+::param-field{name="Parent" type="*Window" default="nil"}
+Child window ordered above `Parent` (closes with it). May be a flyout.
+::
+::param-field{name="Modal" type="bool" default="false"}
+Modal to `Parent` (native sheet on macOS; keeps parent flyout open).
+::
+::param-field{name="Panel" type="bool" default="false"}
+Launcher/Spotlight panel: floats over all Spaces, skips Dock/taskbar, takes keyboard without app activation on macOS.
+::
+::param-field{name="StateKey" type="string"}
+Persists and restores normal bounds, `Maximized`, and `FullScreen` under this key.
+::
 
 ::callout
 +++
@@ -379,17 +424,31 @@ Regular windows (`NewWindow`) are sized by the user or `WindowOptions`. OS-backe
 
 A graceful quit is triggered by `etch.App.Quit()`, `SIGINT`/`SIGTERM` (a **second** signal exits immediately), the OS application menu Quit action, or closing the last window when no `OnWindowAllClosed` listener is registered:
 
-```mermaid
-flowchart TD
-    Start["Quit"] --> BQ{"OnBeforeQuit"}
-    BQ -- "Allow" --> Close{"Window OnClose"}
-    BQ -- "Prevent" --> C1["OnQuitCanceled"]
-    Close -- "Allow" --> Save["Flush WindowState"]
-    Close -- "Prevent" --> C2["OnQuitCanceled"]
-    Save --> WQ{"OnWillQuit"}
-    WQ -- "Allow" --> Quit["Flush Clipboard · Stop · OnQuit"]
-    WQ -- "Prevent" --> C3["OnQuitCanceled"]
-```
+::blueprint
++++
+label = "Graceful quit sequence: Quit passes through OnBeforeQuit, Window.OnClose, Flush WindowState, OnWillQuit, and final teardown (OnQuit); any PreventDefault veto routes to OnQuitCanceled."
+grid = [56, 13]
+parts = [
+  { id = "start", at = [0.5, 2], size = [5.5, 3.2], label = "Quit", fill = "solid" },
+  { id = "bq", at = [8, 2], size = [8.5, 3.2], label = "OnBeforeQuit", note = "vetoable" },
+  { id = "cl", at = [18.5, 2], size = [9, 3.2], label = "Window.OnClose", note = "vetoable" },
+  { id = "sv", at = [29.5, 2], size = [7, 3.2], label = "Save State", note = "WindowState" },
+  { id = "wq", at = [38.5, 2], size = [7.5, 3.2], label = "OnWillQuit", note = "vetoable" },
+  { id = "end", at = [48, 2], size = [7.5, 3.2], label = "Stop · OnQuit", note = "flush clipboard", accent = true },
+  { id = "cancel", at = [20, 8.6], size = [14, 3], label = "OnQuitCanceled", note = "reset isQuitting flag", fill = "hatch" },
+]
+links = [
+  { from = "start.e", to = "bq.w", style = "signal" },
+  { from = "bq.e", to = "cl.w", style = "signal" },
+  { from = "cl.e", to = "sv.w", style = "signal" },
+  { from = "sv.e", to = "wq.w", style = "signal" },
+  { from = "wq.e", to = "end.w", style = "signal" },
+  { from = "bq.s", to = "cancel.w", label = "Prevent", style = "dashed" },
+  { from = "cl.s", to = "cancel.n", style = "dashed" },
+  { from = "wq.s", to = "cancel.e", label = "Prevent", style = "dashed" },
+]
++++
+::
 
 - **OS Session Shutdown (`e.SessionEnding == true`):** On Windows (`WM_ENDSESSION`) and macOS (`applicationWillTerminate:`), the OS is logging out or shutting down. Etch fires `OnBeforeQuit`, each window's `OnClose`, `OnWillQuit`, and `OnQuit` with `e.SessionEnding = true`. Calling `e.PreventDefault()` is **ignored**, and all cleanup must complete **synchronously** without opening dialogs or waiting on goroutines. On Linux, logout/shutdown delivers `SIGTERM`, which runs the normal cancelable quit flow.
 - **Dev Live Reload (`e.Reloading == true`):** When `go tool etch dev` reloads your app, `QuitEvent.Reloading` is `true`. Check `if !e.Reloading` before prompting the user with an "Unsaved changes?" dialog so hot reload swaps cleanly without blocking.
@@ -464,10 +523,5 @@ func setupLifecycle(openMainWindow func()) {
 
 ## See Also
 
-- [Flyouts and Portals](./flyouts-and-portals.md) — OS-backed child flyouts, `FitContent`, and in-window `ui.Portal` overlays.
-- [Views, Scopes, and State](./views-scopes-and-state.md) — `ui.New`, `ui.View.Content()`, reactive `ui.State`, and fine-grained invalidation.
-- [Styling and Chrome](./styling-and-chrome.md) — `c.Env()` cascade, native glass/vibrancy materials, and custom title bars.
-- [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) — Native application menus, tray icons, and system dialogs.
-- [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) — How `go tool etch dev` preserves window state and reloads cleanly.
-- [API Reference: `etch` (`Application`, `Window`, `Screen`)](../../reference/etch-and-ui-api.md) — Full signatures for `etch.App`, `WindowOptions`, `WindowState`, and `Screen`.
-- [Quickstart](../getting-started/quickstart.md) & [Notes App Tutorial (Step 4)](../getting-started/tutorial-notes-app.md#step-4-native-menus-dialogs-and-entry-point-maingo) — Complete runnable window setup examples.
+- [Flyouts & Portals](./flyouts-and-portals.md) · [Views, Scopes & State](./views-scopes-and-state.md) · [Styling & Chrome](./styling-and-chrome.md)
+- [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

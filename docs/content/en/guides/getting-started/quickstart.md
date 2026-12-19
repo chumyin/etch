@@ -6,9 +6,7 @@ description = "Go from an empty directory to a GPU-rendered desktop application 
 
 # Quickstart
 
-In this guide you will go from an empty folder to a running, GPU-rendered desktop application in pure Go—starting with a **25-line minimal counter** using just `etch` and `ui`, then upgrading it with production polish (dark mode, accessible buttons, smooth hover animations, native menus, and shortcuts), live hot-reload with [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md), and a release build with [`go tool etch build`](../tooling-and-testing/cli-reference.md).
-
-Before starting, make sure you have Go 1.27.3+ installed ([Installation & Environment Setup](./installation.md)).
+Build a 25-line GPU-rendered counter, upgrade it with dark mode, accessible buttons, hover springs, native menus, live reload, and release bundles. Requires Go 1.27.3+ ([Installation](./installation.md)).
 
 ::::steps
 :::step{title="Create the Module"}
@@ -292,22 +290,16 @@ go tool etch build --bundle --platform linux/amd64 -o dist/Counter.AppDir
 :::
 ::::
 
-## What Just Happened?
+## Key Mechanics
 
-- **`c.Env().Dark`**: Automatically subscribes the active scope to OS Light/Dark mode changes and rebuilds the root theme palette without extra listeners.
-- **`BackgroundColor: "light-dark(#f8fafc, #0f172a)"`**: Paints the native window background immediately at launch before the first GPU frame so there is zero white/black startup flash.
-- **`ui.Scope(c, ...)`**: Subscribes only the inner counter display to `count.Get(c)`. When you click `+`, the outer card and button row do not rebuild.
-- **`control.Button`**: A headless primitive that wires focusability, pointer clicks, :kbd[Enter] / :kbd[Space] keyboard activation, pointer cursor, and WAI-ARIA `RoleButton` accessibility while letting you style the returned `ui.Handle` directly.
-- **`.Interactive(ui.Style{}.Bg(...), ui.SpringSnappy())`**: Animates the hover background color smoothly at display refresh rate without rebuilding the Go UI tree or allocating memory while idle (see [Motion](../motion-and-kit/motion.md) and [Architecture Overview](./architecture.md) for how Etch's compositor runtime executes hover animations).
+- **`c.Env().Dark`** auto-subscribes the active scope to OS light/dark toggles.
+- **`BackgroundColor: "light-dark(#f8fafc, #0f172a)"`** paints the native window before frame 0 (no startup flash).
+- **`ui.Scope`** isolates `count.Get(c)` so clicks never rebuild the outer card.
+- **`control.Button`** wires focus, pointer click, :kbd[Enter] / :kbd[Space], cursor, and `RoleButton` ARIA while leaving styling to you.
+- **`.Interactive(..., ui.SpringSnappy())`** animates hover on L1 with :hl[zero Go UI rebuilds]{color="green"} and zero idle channels (see [Motion](../motion-and-kit/motion.md)).
 
 ## See Also
 
-- [Tutorial: Build a Multi-Pane Notes App](./tutorial-notes-app.md) — build a realistic multi-pane application with lists, editors, animations, menus, tests, and optional localization/shaders.
-- [Troubleshooting & FAQ](./troubleshooting.md) — quick fixes for scrolling, zero-size boxes, stale state, blank windows, and runtime dev warnings.
-- [Architecture Overview](./architecture.md) — understand how Etch's retained UI, motion runtime, and GPU renderers work together.
-- [App & Windows](../core/app-and-windows.md) — window lifecycle, vibrancy, title bars, and state persistence.
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — `State[T]`, `Scope`, `Memo`, `Key`, and `Context[T]`.
-- [Motion](../motion-and-kit/motion.md) — springs, tweens, and `.Interactive(...)` hover animations.
-- [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) — deep dive into `go tool etch dev --live`, DevTools Workbench, and `StateVault`.
-- [API Reference: `etch` & `ui`](../../reference/etch-and-ui-api.md) — Complete signatures for `App`, `Window`, `View`, `Ctx`, and `State`.
-- [CLI Reference (`etch`)](../tooling-and-testing/cli-reference.md) — Full flag reference for `go tool etch dev` and `go tool etch build --bundle`.
+- [Tutorial: Multi-Pane Notes App](./tutorial-notes-app.md) · [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md)
+- [App & Windows](../core/app-and-windows.md) · [Views, Scopes & State](../core/views-scopes-and-state.md) · [Motion](../motion-and-kit/motion.md)
+- [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [CLI Reference](../tooling-and-testing/cli-reference.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

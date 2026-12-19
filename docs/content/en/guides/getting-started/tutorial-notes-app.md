@@ -7,9 +7,7 @@ badge = "Tutorial"
 
 # Tutorial: Build a Multi-Pane Notes App
 
-This end-to-end tutorial walks through building **Folio**, a realistic, production-structured multi-pane desktop Notes app in Etch 1.0.
-
-Steps **1–6** build, test, and package a complete pure-Go desktop app (reactive state, multi-pane layout, editors, spring/FLIP animations, native menus & dialogs, headless `ui/uitest`, and release bundling). Steps **7–8** are **optional extensions** that layer compiled multi-locale `i18n` and a custom `.etch.wgsl` GPU shader onto the working app.
+Build **Folio**, a pure-Go multi-pane Notes app. Steps **1–6** produce a tested, bundled desktop app; Steps **7–8** add optional compiled `i18n` and a custom `.etch.wgsl` shader.
 
 ## Step-to-Topic Quick Index
 
@@ -23,8 +21,6 @@ Steps **1–6** build, test, and package a complete pure-Go desktop app (reactiv
 | **Step 6** | [Bundle and Package for Release](#step-6-bundle-and-package-for-release) | `dist/` | `go tool etch build --bundle`, `go tool etch package` |
 | **Step 7** :badge[Optional]{variant="info"} | [Compiled `i18n` Localization Catalogs](#step-7-optional-compiled-i18n-localization-catalogs) | `locales/*.json` | `go tool etch i18n gen`, `go tool etch i18n check --strict`, `sys/locale` |
 | **Step 8** :badge[Optional]{variant="info"} | [Custom `.etch.wgsl` AOT Shader](#step-8-optional-custom-etchwgsl-aot-shader-with-typed-params) | `shaders/paper_glow.etch.wgsl`, `shaders/doc.go` | `go tool etch shaders`, `ui.Shader`, `ui.AnimateFloat`, typed `Params` |
-
-Each step links to the corresponding deep-dive guide in the documentation tree.
 
 ## Step 1: Project Layout and `etch.json`
 
@@ -76,13 +72,7 @@ go get -tool ekesti.dev/etch/cmd/etch
 
 ::
 
-::callout
-+++
-type = "info"
-title = "Deep Dive"
-+++
-See the [CLI Reference](../tooling-and-testing/cli-reference.md) for the complete `etch.json` manifest schema.
-::
+See the [CLI Reference](../tooling-and-testing/cli-reference.md) for the full `etch.json` schema.
 
 ## Step 2: Reactive State Model (`notes/model.go`)
 
@@ -226,13 +216,7 @@ func (s *Store) Filtered(all []*Note, query string) []*Note {
 }
 ```
 
-::callout
-+++
-type = "info"
-title = "Deep Dive"
-+++
-Learn how `ui.State[T]`, `ui.Scope`, and `ui.Memo` isolate rebuilds in [Views, Scopes & State](../core/views-scopes-and-state.md).
-::
+Deep dive: [Views, Scopes & State](../core/views-scopes-and-state.md).
 
 ## Step 3: Multi-Pane UI, Lists, Editors, Motion, Presence, and FLIP (`notes/view.go`)
 
@@ -617,13 +601,7 @@ func boolToFloat(b bool) float32 {
 }
 ```
 
-::callout
-+++
-type = "info"
-title = "Deep Dives"
-+++
-[Layout](../core/layout.md) · [Kit Overview](../motion-and-kit/kit-overview.md) · [Kit Controls & Edit](../motion-and-kit/kit-controls-and-edit.md) · [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Scroll & Pan](../motion-and-kit/scroll-and-pan.md)
-::
+Deep dives: [Layout](../core/layout.md) · [Kit Overview](../motion-and-kit/kit-overview.md) · [Controls & Edit](../motion-and-kit/kit-controls-and-edit.md) · [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Scroll & Pan](../motion-and-kit/scroll-and-pan.md).
 
 ## Step 4: Native Menus, Dialogs, and Entry Point (`main.go`)
 
@@ -758,15 +736,7 @@ func main() {
 }
 ```
 
-Run it live with `go tool etch dev --live` and try pinning notes, resizing the split pane, or toggling dark mode with `go tool etch ctl env set dark`!
-
-::callout
-+++
-type = "info"
-title = "Deep Dives"
-+++
-[Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [App & Windows](../core/app-and-windows.md)
-::
+Run with `go tool etch dev --live` and try pinning notes, resizing the split pane, or `go tool etch ctl env set dark`. Deep dives: [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [App & Windows](../core/app-and-windows.md).
 
 ## Step 5: Headless Deterministic Tests with `ui/uitest`
 
@@ -849,13 +819,7 @@ CGO_ENABLED=0 go test -v ./...
 # CGO_ENABLED=1 go test -race -v ./...
 ```
 
-::callout
-+++
-type = "info"
-title = "Deep Dive"
-+++
-Learn about virtual clocks, queries, `MockFlyoutHost`, and golden-image testing in [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md).
-::
+Deep dive: [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) (virtual clocks, `MockFlyoutHost`, golden images).
 
 ## Step 6: Bundle and Package for Release
 
@@ -1091,13 +1055,7 @@ title = "Recompiling shaders before raw go build / go test"
 
 ## See Also
 
-- [Troubleshooting & FAQ](./troubleshooting.md) — quick fixes for scrolling, layout sizing, stale scopes, blank windows, and runtime dev warnings.
-- [Architecture Overview](./architecture.md) — understand why `ui.For`, `LayoutTransition`, `ChannelBank`, and the RDG compiler make Folio fast and low-memory.
-- [Core UI Guides](../core/views-scopes-and-state.md) — dive deeper into `Scope`, `Memo`, `Key`, `Context`, and `Ref`.
-- [Kit API Reference](../../reference/kit-api.md) — all 7 headless `kit/*` packages.
-- [`go tool etch ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — inspect your live app's UI tree, frame telemetry, and motion clocks.
-- [Custom Shaders & AOT WGSL](../graphics-and-shaders/shaders-wgsl-aot.md) — Deep dive into `*.etch.wgsl`, directives, typed `Params`, and `gpu.ShaderAsset`.
-- [Internationalization & Localization](../platform-and-system/i18n-and-localization.md) & [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) — Compiled `i18n` catalogs, native menus, and file dialogs.
-- [Motion & ChannelBank](../motion-and-kit/motion.md) & [Presence & FLIP](../motion-and-kit/presence-and-flip.md) — Zero-rebuild springs, presence transitions, and `LayoutTransition`.
-- [Testing with `ui/uitest`](../tooling-and-testing/testing-with-uitest.md) — Virtual clocks, queries, and golden tests used in Step 5.
-- [Core & UI API Reference](../../reference/etch-and-ui-api.md) & [Motion & UITest API Reference](../../reference/motion-and-testing-api.md) — Exact signatures for every `etch`, `ui`, `motion`, and `ui/uitest` symbol used in Folio.
+- [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md) · [Views, Scopes & State](../core/views-scopes-and-state.md)
+- [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Kit API](../../reference/kit-api.md)
+- [i18n](../platform-and-system/i18n-and-localization.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md)
+- [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`motion` & `uitest` API](../../reference/motion-and-testing-api.md)

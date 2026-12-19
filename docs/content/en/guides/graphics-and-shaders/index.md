@@ -8,65 +8,75 @@ collapsed = true
 
 # Graphics, Shaders & GPU IO
 
-Etch 1.0 renders declarative UI trees, vector paths, decoded bitmaps, external video/GPU textures, and custom WGSL fragment shaders through a single unified GPU scene pipeline across **Metal** (macOS), **Direct3D 12** (Windows), **Vulkan 1.3** (Linux & cross-platform), and a deterministic **Software** CPU rasterizer.
+Declarative UI nodes, vector paths, decoded bitmaps, external video/GPU textures, and custom WGSL fragment shaders all flow through one :hl[zero-CGO]{color="accent"} retained GPU scene pipeline. Application code stays backend-agnostic.
 
-Every layer of the graphics stack is :badge[CGO_ENABLED=0]{variant="accent"} :badge[Metal 3.0+]{variant="info"} :badge[Direct3D 12]{variant="info"} :badge[Vulkan 1.3]{variant="info"} :badge[Software]{variant="tip"} and designed so application code remains completely backend-agnostic — even when authoring custom shaders or binding zero-copy GPU textures.
-
-```mermaid
-flowchart TD
-    API["Public APIs · gfx/* · *.etch.wgsl"] --> Scene["Retained GPUScene"]
-    Scene --> RDG["RDG Compiler"]
-    RDG --> MTL["Metal 3"]
-    RDG --> D3D["Direct3D 12"]
-    RDG --> VK["Vulkan 1.3"]
-    RDG --> SW["Software"]
-```
+::blueprint
++++
+label = "Public graphics APIs and AOT WGSL shaders lower through GPUScene and the RDG compiler onto Metal 3, Direct3D 12, Vulkan 1.3, or the deterministic Software rasterizer"
+grid = [56, 18]
+parts = [
+  { id = "ui", at = [0.5, 2], size = [10, 3], label = "ui", note = "Canvas · Image · SVG" },
+  { id = "gfx", at = [0.5, 7.5], size = [10, 3], label = "gfx/*", note = "geom · gpu · svg" },
+  { id = "wgsl", at = [0.5, 13], size = [10, 3], label = "*.etch.wgsl", note = "AOT compiled" },
+  { id = "scene", at = [15, 7], size = [10, 4], label = "GPUScene", note = "retained deltas", fill = "grid" },
+  { id = "rdg", at = [29, 7], size = [9, 4], label = "RDG", note = "pass lowering", accent = true },
+  { id = "backends", kind = "region", at = [41, 0.75], size = [14, 16.5], label = "backends" },
+  { id = "mtl", at = [42, 2], size = [12, 2.8], label = "Metal 3", note = "macOS · TBDR" },
+  { id = "d3d", at = [42, 5.7], size = [12, 2.8], label = "Direct3D 12", note = "Windows · IMR" },
+  { id = "vk", at = [42, 9.4], size = [12, 2.8], label = "Vulkan 1.3", note = "Linux · IMR/TBDR" },
+  { id = "sw", at = [42, 13.1], size = [12, 2.8], label = "Software", note = "deterministic CPU", fill = "hatch" },
+]
+links = [
+  { from = "ui.e", to = "scene.w" },
+  { from = "gfx.e", to = "scene.w" },
+  { from = "wgsl.e", to = "scene.w", style = "signal" },
+  { from = "scene.e", to = "rdg.w", style = "signal" },
+  { from = "rdg.e", to = "mtl.w", style = "signal" },
+  { from = "rdg.e", to = "d3d.w", style = "signal" },
+  { from = "rdg.e", to = "vk.w", style = "signal" },
+  { from = "rdg.e", to = "sw.w", style = "dashed" },
+]
++++
+::
 
 ## Guides in This Section
 
 :::cards{cols=2}
-::card{title="Canvas, Images & SVG" href="/guides/graphics-and-shaders/canvas-images-and-svg" badge="2D & Vector" description="Retained drawing with ui.Canvas (Draw, DrawOver, Ref.RequestDraw), LRU-cached bitmaps (UploadImage, ui.Image, ui.AsyncImage), pure-Go gfx/svg compilation, and gfx/geom primitives."}
+::card{title="Canvas, Images & SVG" href="/guides/graphics-and-shaders/canvas-images-and-svg" badge="2D & Vector" description="Retained ui.Canvas drawing, 128 MiB LRU ImageCache, pure-Go gfx/svg compilation, and gfx/geom primitives."}
 ::
-::card{title="Custom Shaders & AOT WGSL" href="/guides/graphics-and-shaders/shaders-wgsl-aot" badge="WGSL" description="Flagship 1.0 pure-Go gogpu/naga AOT WGSL pipeline: *.etch.wgsl directives, EtchFrag prelude, typed struct Params reflection, OS-build-tagged codegen, WithSoftware, and gpu.MaterialDesc."}
+::card{title="Custom Shaders & AOT WGSL" href="/guides/graphics-and-shaders/shaders-wgsl-aot" badge="WGSL" description="Pure-Go gogpu/naga AOT pipeline: *.etch.wgsl directives, EtchFrag prelude, Params reflection, and WithSoftware."}
 ::
-::card{title="External Textures & GPU IO" href="/guides/graphics-and-shaders/external-textures-gpu-io" badge="Zero-Copy" description="Inbound GPU textures (RegisterTexture, UpdateTexture, ui.Texture, shader Tex0..Tex3), RGBA/BGRA/NV12/I420 formats, native handles & sync fences, and 3-frame retire rings."}
+::card{title="External Textures & GPU IO" href="/guides/graphics-and-shaders/external-textures-gpu-io" badge="Zero-Copy" description="Inbound RGBA/BGRA/NV12/I420 textures, native handles and sync fences, shader slots Tex0..Tex3, and 3-frame retire rings."}
 ::
-::card{title="GPU Backends & Performance" href="/guides/graphics-and-shaders/backends-and-performance" badge="120 Hz" description="Metal, D3D12, Vulkan 1.3, and Software architectures; RDG lowering & culling; 60/120/240 Hz frame-budget triage; ChannelBank vs State limits; profiling; and device-loss recovery."}
+::card{title="GPU Backends & Performance" href="/guides/graphics-and-shaders/backends-and-performance" badge="120 Hz" description="Metal/D3D12/Vulkan/Software architectures, RDG lowering, dirty rects, culling thresholds, frame-budget triage, and device-loss recovery."}
 ::
 :::
 
-## Choosing the Right Graphics Primitive
+## Choosing a Primitive
 
-| Use Case | Recommended API | Why |
+| Use Case | API | Why |
 | :--- | :--- | :--- |
-| Cards, chrome, borders, gradients, shadows, backdrop blur | Declarative `ui.Handle` facets (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropBlur`) | Zero-rebuild L1 motion/hover leasing and automatic dirty-rect tracking. |
-| Charts, waveforms, custom vector overlays, bespoke 2D graphics | `ui.Draw` / `Handle.Draw` / `Handle.DrawOver` with `*ui.Canvas` | Retained per-node command segments; redraw on demand with `ref.RequestDraw()` without running layout. |
-| Static or decoded raster assets (PNG/JPEG/WebP, thumbnails) | `c.Resources().UploadImage` / `c.Resources().UploadImageBytes` + `ui.Image` or `ui.AsyncImage` | Managed 128 MiB LRU `ImageCache` with automatic pinning and eviction. |
-| Icons, illustrations, theme-aware diagrams | `svg.Parse` / `svg.ParseBasic` + `ui.SVG` | Pure-Go DOM/CSS compilation, zero-alloc emission, resolution-independent GPU curve rendering. |
-| Procedural effects, color grading, custom glass, video shaders | `*.etch.wgsl` + `go tool etch shaders` + `ui.Shader` / `ui.MaterialShader` | Standard W3C WGSL compiled AOT to SPIR-V 1.6, MSL 3.0/`MTLLib`, and HLSL SM 5.1 with zero runtime compiler bloat. |
-| Live video frames, camera feeds, external 3D/OpenGL/Metal/Vulkan/D3D12 surfaces | `c.Resources().RegisterTexture` / `c.Resources().UpdateTexture` + `ui.Texture` or WGSL `Tex0..Tex3` | Zero-copy native handle import (`IOSurface`, `MTLTexture`, `DXGIShared`, `VkImage`, `DMABuf`) with hardware sync & fence-gated `OnRelease`. |
+| Chrome, borders, gradients, shadows, backdrop blur | `ui.Handle` (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropBlur`) | Zero-rebuild L1 hover/motion leasing and automatic dirty-rect tracking. |
+| Charts, waveforms, vector overlays | `ui.Draw` / `Handle.Draw` / `Handle.DrawOver` (`*ui.Canvas`) | Retained per-node segments; `ref.RequestDraw()` redraws without layout. |
+| PNG/JPEG/WebP bitmaps and thumbnails | `c.Resources().UploadImage` / `UploadImageBytes` + `ui.Image` / `ui.AsyncImage` | Managed :hl[128 MiB]{color="blue"} LRU `ImageCache` with pinning and eviction. |
+| Icons, illustrations, themed diagrams | `svg.Parse` / `svg.ParseBasic` + `ui.SVG` | Pure-Go DOM/CSS compilation and GPU curve rendering. |
+| Procedural effects, glass, color grading | `*.etch.wgsl` + `go tool etch shaders` + `ui.Shader` / `ui.MaterialShader` | AOT-compiled SPIR-V 1.6, MSL 3.0/`MTLLib`, and HLSL SM 5.1; zero runtime compiler bloat. |
+| Video frames, camera feeds, external 3D surfaces | `c.Resources().RegisterTexture` / `UpdateTexture` + `ui.Texture` or `Tex0..Tex3` | Zero-copy native handle import with fence-gated `OnRelease`. |
 
-## Public Packages vs. Engine Internals
+## Public Packages
 
-Application code imports only the stable public graphics packages:
+| Symbol | Import Path | Behavior |
+| :--- | :--- | :--- |
+| `ui` | `ekesti.dev/etch/ui` | Widgets (`Image`, `AsyncImage`, `Texture`, `SVG`, `Shader`, `Draw`), `Canvas`, `Brush`, `Shadow`, `Material`, and `c.Resources()`. |
+| `geom` | `ekesti.dev/etch/gfx/geom` | `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`. |
+| `gpu` | `ekesti.dev/etch/gfx/gpu` | Generational handles, opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`. |
+| `svg` | `ekesti.dev/etch/gfx/svg` | Pure-Go SVG parser, CSS cascade, path builder, stroke expander, and immutable `*svg.Doc`. |
 
-- `ekesti.dev/etch/ui` — declarative widgets (`Image`, `AsyncImage`, `Texture`, `SVG`, `Shader`, `Draw`), `Canvas`, `Brush`, `Shadow`, `Material`, and resource lifecycle methods on `c.Resources()` / `*ui.View`.
-- `ekesti.dev/etch/gfx/geom` — `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`.
-- `ekesti.dev/etch/gfx/gpu` — lightweight generational handles (`ImageHandle`, `TextureHandle`, `MaterialHandle`), opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`.
-- `ekesti.dev/etch/gfx/svg` — pure-Go SVG parser, CSS cascade, path builder, stroke expander, and `Doc` emitter.
-
-::callout
-+++
-type = "note"
-title = "Engine internals are documented for mental models, not direct import"
-+++
-Packages under `internal/gfx/gpu` and `internal/gpu/{metal,d3d12,vulkan,software}` are engine internals. These guides document their internal behavior (such as RDG lowering, culling thresholds, and backend synchronization) solely so you can reason accurately about performance, memory residency, and cross-platform interop.
+::callout{type="note" title="Internal Packages"}
+`internal/gfx/gpu` and `internal/gpu/{metal,d3d12,vulkan,software}` are engine internals — documented here strictly for performance and interop mental models, not direct import.
 ::
 
 ## See Also
 
-- [Architecture Overview](../getting-started/architecture.md) — end-to-end L0 → L1 → L2 → L3 mental model.
-- [Styling & Chrome](../core/styling-and-chrome.md) — declarative colors, brushes, corner styles, shadows, filters, and materials.
-- [Text & Rich Text](../core/text-and-rich-text.md) — platform text shaping (`gfx/text`) and glyph atlas rendering.
-- [CLI Reference](../tooling-and-testing/cli-reference.md) — `go tool etch shaders`, `go tool etch build`, and `go tool etch dev` flags.
-- [GFX, Sys & Native API Reference](../../reference/gfx-sys-native-api.md) — full symbol catalog for `gfx/*`.
+- [Architecture Overview](../getting-started/architecture.md) · [Styling & Chrome](../core/styling-and-chrome.md) · [Text & Rich Text](../core/text-and-rich-text.md)
+- [CLI Reference](../tooling-and-testing/cli-reference.md) · [GFX, Sys & Native API Reference](../../reference/gfx-sys-native-api.md)

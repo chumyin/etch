@@ -1,45 +1,111 @@
 +++
 title = "Motion & UITest API Reference"
 nav_title = "Motion & UITest"
-description = "Complete symbol reference for ekesti.dev/etch/motion (springs, tweens, transitions, scroll physics) and ekesti.dev/etch/ui/uitest (headless testing harness)."
+description = "Symbol reference for ekesti.dev/etch/motion (springs, tweens, transitions, scroll physics) and ekesti.dev/etch/ui/uitest (headless testing harness)."
 badge = "motion · uitest"
 +++
 
 # Motion & UITest API Reference
 
-Complete symbol reference for:
-- [`ekesti.dev/etch/motion`](#package-motion) :badge[Pure Go]{variant="tip"} — Pure-Go springs, tweens, transitions, and scroll physics
-- [`ekesti.dev/etch/ui/uitest`](#package-uiuitest) :badge[Headless Testing]{variant="info"} — Deterministic headless UI testing harness
-
-::callout
-+++
-type = "tip"
-title = "Companion guides"
-+++
-For conceptual walkthroughs and worked examples, see [Motion & Springs](../guides/motion-and-kit/motion.md), [Presence & FLIP](../guides/motion-and-kit/presence-and-flip.md), [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md), and [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md).
-::
-
-## Section & Symbol Quick Index
-
-| Section | Key Symbols |
-| :--- | :--- |
-| [`motion` Constants, Easing & Enums](#constants-easing--enums) | `AmbientFPS`, `EaseStandard`, `EaseInOut`, `EaseOutCubic`, `Cadence`, `CurveKind`, `RetargetMode` |
-| [`motion` Springs](#springs) | `SpringSpec`, `SpringSnappy`/`Gentle`/`Bouncy`/`Critical`, `SpringState`, `NewSpringState` |
-| [`motion` Transitions](#transitions) | `TransitionSpec`, `DefaultTransitionSpec`, `TransitionState`, `NewTransitionState` |
-| [`motion` Tweens](#tweens) | `TweenSpec`, `TweenState` |
-| [`motion` Scroll Physics](#scroll-physics) | `ScrollSpec`, `ScrollState` (`ApplyWheel`, `ApplyWheelEvent`, `AnimateTo`, `Step`) |
-| [`ui/uitest` Setup & Environment](#setup-backends--environment) | `Backend`, `BackendFromGPU`, `TestViewOptions`, `NewTestView`, `EnvOverride`, `IdleStatus` |
-| [`ui/uitest` `TestView` Methods](#testview-methods) | Lifecycle/clock, queries, pointer/scroll, keyboard/IME, env overrides, a11y, goldens, audits |
-| [`ui/uitest` Flyouts & `Harness`](#flyouts-mockflyouthost--harness) | `MockFlyoutHost`, `MockFlyout`, `Harness` |
-| [`ui/uitest` `Node`, `AccessNode`, `Event` & Goldens](#node-accessnode-event--goldenoptions) | `Node`, `AccessTree`, `AccessNode`, `EventKind`, `Event`, `EventOutcome`, `GoldenOptions`, `CompareGolden` |
+Source-verified symbol reference for [`motion`](#motion) and [`ui/uitest`](#uiuitest). Guides: [Motion & Springs](../guides/motion-and-kit/motion.md), [Presence & FLIP](../guides/motion-and-kit/presence-and-flip.md), [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md), [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md).
 
 ---
 
-## Package `motion`
+## `motion`
 
-Import path: `ekesti.dev/etch/motion` :badge[Zero Runtime Deps]{variant="tip"} · Guides: [Motion](../guides/motion-and-kit/motion.md), [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
+`ekesti.dev/etch/motion` · :badge[Pure Go]{variant="tip"} :badge[Zero Runtime Deps]{variant="info"} · [Motion & Springs](../guides/motion-and-kit/motion.md)
 
-### Constants, Easing & Enums
+Pure-Go physics integrators for damped springs, bezier/cosine transitions, repeating tweens, and single-axis scroll physics with overscroll rubber-banding and snap points.
+
+### Symbol Index
+
+| Symbol | Signature | Notes |
+| :--- | :--- | :--- |
+| `AmbientFPS` | `const AmbientFPS float32 = 30` | Default frame-rate cap for `CadenceAmbient` tracks. |
+| `EaseStandard` / `EaseInOut` / `EaseOutCubic` | `func() [4]float32` | Standard cubic-bezier `[x1, y1, x2, y2]` presets. |
+| `SpringSnappy` / `Gentle` / `Bouncy` / `Critical` | `func() SpringSpec` | Tuned spring presets for UI motion. |
+| `NewSpringState` | `func(initial float64, spec SpringSpec) SpringState` | Value-type damped harmonic oscillator (`Step(dt, reducedMotion)`). |
+| `DefaultTransitionSpec` | `func() TransitionSpec` | Default duration/bezier transition preset. |
+| `NewTransitionState` | `func(initial float32) TransitionState` | Duration-based interpolator with proportional reverse timing. |
+| `TweenState` | `type TweenState struct` | Repeating/reversing keyframe driver with ambient pacing. |
+| `ScrollState` | `type ScrollState struct` | Single-axis wheel, bounce, overscroll, and snap integrator. |
+
+### Key Configuration Fields
+
+#### `SpringSpec`
+
+::param-field
++++
+name = "Stiffness / Damping / Mass"
+type = "float64"
++++
+Harmonic oscillator parameters controlling response speed and overshoot. Prefer presets (`SpringSnappy`, `SpringGentle`, `SpringBouncy`, `SpringCritical`).
+::
+
+::param-field
++++
+name = "RetargetMode"
+type = "RetargetMode"
+default = "RetargetPreserveVelocity"
++++
+Mid-flight retargeting policy: `RetargetPreserveVelocity`, `RetargetLateTurn`, or `RetargetResetVelocity` (uses `LateTurnRatio` when `RetargetLateTurn`).
+::
+
+::param-field
++++
+name = "SettleEps / VelocityEps"
+type = "float64"
++++
+Convergence tolerances. Call `spec.ForDIP()` for pixel-scale positions and sizes instead of `[0, 1]` unit floats.
+::
+
+#### `ScrollSpec`
+
+::param-field
++++
+name = "Friction"
+type = "float64"
+default = "18.0"
++++
+Discrete wheel approach rate (`1/s`).
+::
+
+::param-field
++++
+name = "BounceStiffness / BounceDamping / BounceMass"
+type = "float64"
+default = "280 / 34 / 1"
++++
+Overscroll and snap-point return spring parameters.
+::
+
+::param-field
++++
+name = "BounceSettleEps / BounceVelEps"
+type = "float64"
+default = "0.25 / 1.0"
++++
+DIP settle tolerances for the return spring.
+::
+
+::param-field
++++
+name = "OverscrollResist / OverscrollLimit"
+type = "float64"
+default = "0.55 / 0 (auto)"
++++
+Rubber-band resistance coefficient and max overscroll DIPs (`0` computes automatically from `ViewportSize`).
+::
+
+::param-field
++++
+name = "SnapInterval / SnapPoints"
+type = "float32 / []float32"
++++
+Optional uniform snap step or explicit target offsets aligned on release.
+::
+
+### Full API Surface
 
 ```go [motion_enums.go]
 const AmbientFPS float32 = 30
@@ -67,35 +133,6 @@ const (
 	RetargetResetVelocity
 )
 ```
-
-### Springs
-
-::param-field
-+++
-name = "motion.SpringSpec"
-lang = "go"
-type = 'struct { Stiffness, Damping, Mass, InitialVelocity, LateTurnRatio, SettleEps, VelocityEps float64; RetargetMode RetargetMode; Instant bool }'
-+++
-Damped harmonic oscillator configuration. Use presets `SpringSnappy()`, `SpringGentle()`, `SpringBouncy()`, or `SpringCritical()`, and tune mid-flight retargeting via `RetargetMode` (`RetargetPreserveVelocity`, `RetargetLateTurn`, `RetargetResetVelocity`).
-::
-
-::param-field
-+++
-name = "SpringSpec.ForDIP"
-lang = "go"
-type = 'func (s SpringSpec) ForDIP() SpringSpec'
-+++
-Returns a copy of `s` with DIP-calibrated settle tolerances (`SettleEps` / `VelocityEps`) suitable for pixel-scale positions and sizes rather than `[0, 1]` unit floats.
-::
-
-::param-field
-+++
-name = "motion.NewSpringState"
-lang = "go"
-type = 'func(initial float64, spec SpringSpec) SpringState'
-+++
-Initializes a value-type spring integrator at `initial` with zero velocity. Drive it with `SetTarget`, `OffsetValue`, `Snap`, and `Step(dt, reducedMotion)` (returns `true` while still active).
-::
 
 ```go [motion_spring.go]
 type SpringSpec struct {
@@ -125,30 +162,10 @@ func (s *SpringState) Snap(val float64)
 func (s *SpringState) Step(dt time.Duration, reducedMotion bool) bool
 ```
 
-### Transitions
-
-::param-field
-+++
-name = "motion.TransitionSpec"
-lang = "go"
-type = 'struct { Duration, Delay time.Duration; Bezier [4]float32; Curve func(float32) float32; Instant, NoProportionalReverse bool }'
-+++
-Duration-based interpolation descriptor supporting cubic-bezier easing (`Bezier`), custom normalized `Curve`, `Delay`, and automatic proportional duration scaling when reversing mid-flight (disable with `NoProportionalReverse`).
-::
-
-::param-field
-+++
-name = "motion.NewTransitionState"
-lang = "go"
-type = 'func(initial float32) TransitionState'
-+++
-Creates a `TransitionState` initialized at `initial`. Call `SetTarget(target, spec)` to begin interpolating and advance frames via `Step(dt, reducedMotion)` (snaps immediately when `reducedMotion` or `spec.Instant` is `true`).
-::
-
 ```go [motion_transition.go]
 type TransitionSpec struct {
 	Duration, Delay       time.Duration
-	Bezier                [4]float32            // cubic-bezier [x1, y1, x2, y2]; zero = Linear
+	Bezier                [4]float32            // zero = linear
 	Curve                 func(float32) float32 // optional normalized curve f(u in [0..1])
 	Instant               bool
 	NoProportionalReverse bool
@@ -167,26 +184,6 @@ func (tr *TransitionState) Snap(val float32)
 func (tr *TransitionState) SetTarget(target float32, spec TransitionSpec)
 func (tr *TransitionState) Step(dt time.Duration, reducedMotion bool) bool
 ```
-
-### Tweens
-
-::param-field
-+++
-name = "motion.TweenSpec"
-lang = "go"
-type = 'struct { Duration, Delay time.Duration; Bezier [4]float32; Curve func(float32) float32; Repeat int; Reverse, Instant bool; Cadence Cadence; MaxFPS float32; CurveKind CurveKind }'
-+++
-Keyframe tween configuration supporting finite or infinite `Repeat`, ping-pong `Reverse`, `CurveKind` (`CurveBezier` / `CurveCosine`), and ambient frame-rate pacing (`CadenceAmbient` = 30 Hz or explicit `MaxFPS`).
-::
-
-::param-field
-+++
-name = "motion.TweenState"
-lang = "go"
-type = 'struct (Start, Step, Value, Target, Active, Snap, IsAmbientPaced)'
-+++
-Stateful tween driver. Launch a cycle with `Start(from, to, spec)`, advance via `Step(dt, reducedMotion)`, and query `IsAmbientPaced()` to schedule lower-frequency wakeups for ambient effects.
-::
 
 ```go [motion_tween.go]
 type TweenSpec struct {
@@ -213,34 +210,14 @@ func (t *TweenState) IsAmbientPaced() bool
 func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool
 ```
 
-### Scroll Physics
-
-::param-field
-+++
-name = "motion.ScrollSpec"
-lang = "go"
-type = 'struct { MinOffset, MaxOffset, ViewportSize float32; Friction, BounceStiffness, BounceDamping, BounceMass, BounceSettleEps, BounceVelEps, OverscrollResist, OverscrollLimit float64; SnapInterval float32; SnapPoints []float32 }'
-+++
-Defines scrollable bounds, discrete-wheel smoothing `Friction`, overscroll rubber-band resistance (`OverscrollResist`, `OverscrollLimit`), return spring physics, and snap-interval / explicit `SnapPoints` alignment.
-::
-
-::param-field
-+++
-name = "motion.ScrollState"
-lang = "go"
-type = 'struct (Configure, ApplyWheel, ApplyWheelEvent, AnimateTo, AnimateToSpec, Snap, Step)'
-+++
-Single-axis scroll physics engine. Update bounds with `Configure(spec)`, feed trackpad/wheel input through `ApplyWheel` or `ApplyWheelEvent`, animate programmatically via `AnimateTo`/`AnimateToSpec`, and advance each frame with `Step(dt, reducedMotion)`.
-::
-
 ```go [motion_scroll.go]
 type ScrollSpec struct {
 	MinOffset, MaxOffset, ViewportSize float32
-	Friction                           float64 // discrete wheel approach rate (1/s, default 18.0)
-	BounceStiffness, BounceDamping     float64 // overscroll/snap return spring (default 280/34)
-	BounceMass                         float64 // return spring mass (default 1)
-	BounceSettleEps, BounceVelEps      float64 // DIP settle tolerances (default 0.25/1.0)
-	OverscrollResist, OverscrollLimit  float64 // rubber-band coeff (default 0.55) & max DIPs (0 = auto)
+	Friction                           float64
+	BounceStiffness, BounceDamping     float64
+	BounceMass                         float64
+	BounceSettleEps, BounceVelEps      float64
+	OverscrollResist, OverscrollLimit  float64
 	SnapInterval                       float32
 	SnapPoints                         []float32
 }
@@ -265,54 +242,90 @@ func (s *ScrollState) Step(dt time.Duration, reducedMotion bool) bool
 
 ---
 
-## Package `ui/uitest`
+## `ui/uitest`
 
-Import path: `ekesti.dev/etch/ui/uitest` :badge[Headless · No Display Server]{variant="tip"} · Guide: [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
+`ekesti.dev/etch/ui/uitest` · :badge[Headless Testing]{variant="info"} :badge[No Display Server]{variant="tip"} · [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
 
-### Setup, Backends & Environment
+Deterministic headless UI testing harness with a virtual clock starting at `0`, node/a11y queries, synthetic input dispatch, in-memory flyouts, software golden comparisons, and parity audits.
+
+### Symbol Index
+
+| Symbol | Signature | Notes |
+| :--- | :--- | :--- |
+| `NewTestView` | `func(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error)` | Isolated surface with virtual clock `0`; always register `t.Cleanup(tv.Close)`. |
+| `BackendFromGPU` | `func(kind gpu.BackendKind) Backend` | Maps a `gfx/gpu` backend kind to `uitest.Backend`. |
+| `TestView.StepFrame` / `Advance` / `Settle` | clock & frame stepping | Drive deterministic animation/timer frames until `IdleStatus.Idle`. |
+| `TestView.WaitFor` / `WaitTasks` / `WaitTasksCtx` | async sync | Wait for goroutine `ui.Task` completion or arbitrary predicate. |
+| `TestView.FindByTestID` / `FindByRole` / `FindByText` | node queries | With `FindAll*`, `MustFind*`, `FocusedNode`, `AccessTree`, `Announcements`, `Alerts`. |
+| `TestView.Click` / `Drag` / `Scroll` / `PressKey` / `TypeInto` | input synthesis | Pointer, wheel, keyboard, tab traversal, IME, and `DispatchAccessAction`. |
+| `TestView.AssertGolden` / `AssertAuditParity` / `AssertNoDevWarnings` | assertions | Pixel diffing, render/a11y parity audits, and dev warning checks. |
+| `TestView.EnableFlyouts` | `func() *MockFlyoutHost` | In-memory flyout host capturing `*MockFlyout` instances. |
+| `TestView.Harness` | `func() *Harness` | Low-level driver without `testing.TB` assertions. |
+| `CompareGolden` | `func(got, want *image.NRGBA, opts GoldenOptions) (int, uint8, int, int)` | Returns `(diffCount, maxDelta, firstX, firstY)`. |
+
+### Key Configuration Fields
+
+#### `TestViewOptions`
 
 ::param-field
 +++
-name = "uitest.NewTestView"
-lang = "go"
-type = 'func(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error)'
+name = "Width / Height / Scale"
+type = "int / int / float64"
 +++
-Creates an isolated headless test surface with a deterministic virtual clock starting at `0`. Diagnostics are enabled by default unless `DisableDiagnostics` is `true`. Always register `t.Cleanup(tv.Close)`.
+Initial viewport DIP dimensions and DPI scale factor.
 ::
 
 ::param-field
 +++
-name = "uitest.Backend"
-lang = "go"
-type = 'Backend ("software" | "noop" | "metal" | "vulkan" | "d3d12")'
+name = "Backend"
+type = "Backend"
 default = '"software"'
 +++
-Select `BackendNoop` for fastest logic/layout/a11y unit tests and `BackendSoftware` for deterministic golden-image and `AssertAuditParity` regression tests on headless CI.
+`BackendSoftware` (deterministic CPU rasterizer for goldens and parity audits), `BackendNoop` (fastest for logic/layout/a11y), `BackendMetal`, `BackendVulkan`, or `BackendD3D12`.
 ::
 
 ::param-field
 +++
-name = "uitest.TestViewOptions"
-lang = "go"
-type = 'struct { Width, Height int; Scale float64; Backend Backend; ReducedMotion, RespectTextScale *bool; Context context.Context; DisableTasks, DisableDiagnostics bool }'
+name = "ReducedMotion / RespectTextScale"
+type = "*bool"
 +++
-Configures initial viewport size, DPI `Scale`, rendering `Backend`, accessibility/motion preferences, task cancellation `Context`, and diagnostic collection for `NewTestView`.
+Optional overrides for initial motion and dynamic type preferences.
 ::
 
 ::param-field
 +++
-name = "uitest.EnvOverride"
-lang = "go"
-type = 'struct { Dark, RightToLeft, HighContrast, ReduceMotion, Active, Focused, Occluded *bool; TitleBar *ui.TitleBar; TextScale, Scale *float64 }'
+name = "DisableTasks / DisableDiagnostics"
+type = "bool"
+default = "false"
 +++
-Partial environment override struct passed to `tv.OverrideEnv(ov)` to simulate dark mode, RTL layout, high contrast, reduced motion, window focus/occlusion, or dynamic type scaling mid-test. Clear with `tv.ResetEnvOverrides()`.
+Diagnostics are enabled by default; set `DisableDiagnostics: true` to skip warning collection.
 ::
+
+#### `EnvOverride` & `GoldenOptions`
+
+::param-field
++++
+name = "EnvOverride"
+type = "*bool / *ui.TitleBar / *float64 fields"
++++
+Partial overrides applied via `tv.OverrideEnv(ov)` (`Dark`, `RightToLeft`, `HighContrast`, `ReduceMotion`, `Active`, `Focused`, `Occluded`, `TitleBar`, `TextScale`, `Scale`). Clear with `tv.ResetEnvOverrides()`.
+::
+
+::param-field
++++
+name = "GoldenOptions.MaxDiff / ChannelTolerance"
+type = "float64 / uint8"
++++
+Allowed fraction of differing pixels and per-channel uint8 tolerance used by `CompareGolden` and `AssertGoldenWithOpts`.
+::
+
+### Full API Surface
 
 ```go [uitest_setup.go]
 type Backend string
 const (
-	BackendSoftware Backend = "software" // default deterministic CPU rasterizer
-	BackendNoop     Backend = "noop"     // skips rasterization; fastest for logic/a11y tests
+	BackendSoftware Backend = "software"
+	BackendNoop     Backend = "noop"
 	BackendMetal    Backend = "metal"
 	BackendVulkan   Backend = "vulkan"
 	BackendD3D12    Backend = "d3d12"
@@ -348,44 +361,6 @@ type IdleStatus struct {
 	ActiveTimers      int
 }
 ```
-
-### `TestView` Methods
-
-::param-field
-+++
-name = "TestView.StepFrame / Advance / Settle / WaitTasks"
-lang = "go"
-type = 'Lifecycle, Virtual Clock & Async Task Helpers'
-+++
-Deterministic time and async synchronization controls: advance the virtual clock (`Advance`, `StepFrame`), run frames until springs/timers/scopes settle (`Settle`), inspect pending work (`FramePending`, `IdleStatus`), and block for goroutine `ui.Task` completion (`WaitTasks`, `WaitFor`).
-::
-
-::param-field
-+++
-name = "TestView.FindByTestID / FindByRole / FindByText"
-lang = "go"
-type = 'Node & Accessibility Tree Queries'
-+++
-Locates rendered elements by `TestID`, WAI-ARIA `AccessRole` + label, or text substring (with `FindAll*` and test-failing `MustFind*` variants), plus `FocusedNode()`, `AccessTree()`, `Announcements()`, and `Alerts()`.
-::
-
-::param-field
-+++
-name = "TestView.Click / Drag / Scroll / PressKey / TypeInto"
-lang = "go"
-type = 'Pointer, Scroll, Keyboard & IME Input Synthesis'
-+++
-High-level interaction drivers that synthesize realistic pointer, wheel, keyboard, tab-traversal, and IME text events (`Click`, `ClickTestID`, `DoubleClick`, `RightClick`, `Drag`, `Scroll`, `PressKey`, `Tab`, `TypeText`, `TypeInto`, `SendEvent`, `DispatchAccessAction`).
-::
-
-::param-field
-+++
-name = "TestView.AssertGolden / AssertAuditParity / AssertNoDevWarnings"
-lang = "go"
-type = 'Screenshot Goldens, Parity Audits & Dev Diagnostics'
-+++
-Visual and structural verification helpers: capture RGBA pixels (`Readback`, `Screenshot`), compare against reference PNGs (`AssertGolden`, `AssertGoldenWithOpts`), audit accessibility/render parity (`AuditParity`, `AssertAuditParity`), and fail on runtime warnings (`DevWarnings`, `AssertNoDevWarnings`).
-::
 
 ```go [uitest_testview.go]
 // Lifecycle, Clock & Async Tasks:
@@ -472,40 +447,17 @@ func (tv *TestView) DevWarnings() []ui.DevWarning
 func (tv *TestView) AssertNoDevWarnings(t testing.TB)
 ```
 
-### Flyouts (`MockFlyoutHost`) & `Harness`
-
-::param-field
-+++
-name = "uitest.MockFlyoutHost"
-lang = "go"
-type = 'func (tv *TestView) EnableFlyouts() *MockFlyoutHost'
-+++
-Installs an in-memory flyout host on `tv` so `View.OpenFlyout` / `Ctx.OpenFlyout` calls record `*MockFlyout` instances in `Opened`, allowing tests to step frames, dispatch events, and inspect each flyout's `AccessTree()` headlessly.
-::
-
-::param-field
-+++
-name = "uitest.Harness"
-lang = "go"
-type = 'func (tv *TestView) Harness() *Harness'
-+++
-Low-level headless surface driver underlying `TestView`, exposing direct frame stepping, raw `SendEvent`, pixel `Readback`, `AccessTree`, `TextInputState`, `Cursor`, and dictionary `Definitions` without `testing.TB` assertions.
-::
-
 ```go [uitest_flyouts_harness.go]
 type MockFlyoutHost struct {
 	Opened []*MockFlyout
 }
 
 type MockFlyout struct {
-	Spec   ui.FlyoutSpec
-	Parent *MockFlyout
-	Width  float64
-	Height float64
-	Shown  bool
-	Closed bool
+	Spec          ui.FlyoutSpec
+	Parent        *MockFlyout
+	Width, Height float64
+	Shown, Closed bool
 }
-
 func (f *MockFlyout) Show(focus bool)
 func (f *MockFlyout) Focus()
 func (f *MockFlyout) SetAnchor(a geom.RectF)
@@ -516,7 +468,6 @@ func (f *MockFlyout) StepFrame()
 func (f *MockFlyout) DispatchEvent(ev Event)
 func (f *MockFlyout) AccessTree() *AccessTree
 
-// Low-level surface harness returned by tv.Harness():
 type Harness struct { /* unexported */ }
 func (h *Harness) View() *ui.View
 func (h *Harness) StepFrame(dt time.Duration) bool
@@ -536,17 +487,6 @@ func (h *Harness) FramePending() bool
 func (h *Harness) Close()
 ```
 
-### `Node`, `AccessNode`, `Event` & `GoldenOptions`
-
-::param-field
-+++
-name = "uitest.CompareGolden"
-lang = "go"
-type = 'func(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, maxDelta uint8, firstX, firstY int)'
-+++
-Per-channel pixel diff comparator underlying `TestView.AssertGolden` / `AssertGoldenWithOpts`. Returns the number of pixels exceeding `opts.ChannelTolerance`, the maximum channel delta observed, and the first differing pixel coordinate `(firstX, firstY)`.
-::
-
 ```go [uitest_types.go]
 type Node struct {
 	ID      uint64
@@ -561,7 +501,6 @@ type Node struct {
 	Text    string
 	Focused bool
 }
-
 func (n Node) Center() (x, y float64)
 func (n Node) IsFocused() bool
 func (n Node) IsDisabled() bool
@@ -727,13 +666,6 @@ type GoldenOptions struct {
 func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, maxDelta uint8, firstX, firstY int)
 ```
 
----
-
 ## See Also
 
-- [API Reference Hub & Conventions](./index.md)
-- [Package Map & Import Rules](./packages.md)
-- [Core & UI API Reference](./etch-and-ui-api.md)
-- [Kit API Reference](./kit-api.md)
-- [Graphics, System, Native & i18n API Reference](./gfx-sys-native-api.md)
-- [Motion & Springs](../guides/motion-and-kit/motion.md) · [Presence & FLIP](../guides/motion-and-kit/presence-and-flip.md) · [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
+- [Overview & Conventions](./index.md) · [Package Map](./packages.md) · [Core & UI API](./etch-and-ui-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native & i18n API](./gfx-sys-native-api.md)

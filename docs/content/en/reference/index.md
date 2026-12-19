@@ -1,248 +1,147 @@
 +++
 title = "Etch 1.0 API Reference"
 nav_title = "Overview & Conventions"
-description = "Exhaustive symbol-level API reference for Etch 1.0 (ekesti.dev/etch) plus ownership, thread-safety, panic, coordinate, color, and stability contracts."
+description = "Symbol-level API reference for Etch 1.0 (ekesti.dev/etch) plus ownership, thread-safety, panic, coordinate, color, and stability contracts."
 badge = "v1.0"
 +++
 
 # Etch 1.0 API Reference
 
-This section is the exhaustive, symbol-level API reference for **Etch 1.0** (`ekesti.dev/etch`) :badge[31 Public Packages]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} :badge[Stable 1.x]{variant="tip"}. Every package, type, function, method, variable, and constant listed here is extracted directly from the Go source tree.
+Exhaustive, source-verified API reference for **Etch 1.0** (`ekesti.dev/etch`) :badge[32 Public Packages]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} :badge[Stable 1.x]{variant="tip"}.
 
-::callout
-+++
-type = "note"
-title = "Looking for conceptual guides?"
-+++
-If you want mental models, walkthroughs, and end-to-end tutorials, start with [Getting Started](../guides/getting-started/index.md), or jump directly to any conceptual guide in the [Conceptual Documentation Map](#conceptual-documentation-map) below.
-::
+For mental models and walkthroughs, start at [Getting Started](../guides/getting-started/index.md) or browse the [Conceptual Guides](#conceptual-guides).
 
 ## Reference Pages
 
 :::cards{cols=2}
-::card{title="Package Map & Import Rules" href="/reference/packages" badge="31 Pkgs" description="All 31 public Etch packages, semantic layer/tier breakdown, and TestSemanticTierImportDAG boundary rules."}
+::card{title="Package Map & Import Rules" href="/reference/packages" badge="32 Pkgs" description="All 32 public packages, semantic tiers, and TestSemanticTierImportDAG rules."}
 ::
-::card{title="Core & UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="Application lifecycle, native windows, flyouts, screens, retained View/Ctx/Scope/Memo, layout, styling, input, Canvas, motion, and DevView."}
+::card{title="Core & UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained View/Ctx/Scope/Memo, layout, styling, input, Canvas, motion, and DevView."}
 ::
 ::card{title="Motion & UITest API" href="/reference/motion-and-testing-api" badge="motion · uitest" description="Pure-Go springs, tweens, transitions, scroll physics, and the deterministic headless ui/uitest harness."}
 ::
-::card{title="L3 Kit API" href="/reference/kit-api" badge="7 kit/* Pkgs" description="All 7 headless L3 kit/* packages: control, edit, collection, nav, overlay, pane, and focus."}
+::card{title="L3 Kit API" href="/reference/kit-api" badge="7 kit/* Pkgs" description="Headless L3 kit/* packages: control, edit, collection, nav, overlay, pane, and focus."}
 ::
-::card{title="Graphics, System, Native & i18n API" href="/reference/gfx-sys-native-api" badge="gfx · sys · native" description="gfx/{geom,gpu,svg,text}, all 10 sys/* packages, native/{macos,windows,linux}, and i18n localization."}
+::card{title="Graphics, System, Native & i18n API" href="/reference/gfx-sys-native-api" badge="gfx · sys · native" description="gfx/{geom,gpu,svg,text}, all 11 sys/* packages, native/{macos,windows,linux}, and i18n."}
 ::
 :::
 
 ---
 
+## Reference Entry Contract
+
+Every package section across this reference follows one fixed layout:
+
+1. Heading `## \`pkg\`` (e.g., `## \`etch\``, `## \`kit/control\``).
+2. One metadata line: import path, 1–2 concise `:badge` pills (layer & thread rule), and companion guide link.
+3. One-sentence package summary.
+4. Uniform `Symbol | Signature | Notes` index tables, grouped `go` blocks for full API surface, and `::param-field` strictly for major config/options structs where defaults or constraints matter.
+5. Critical invariants and traps in a concise `::callout` or bullet list.
+
+---
+
 ## API Conventions
 
-The rules below apply consistently across all public Etch packages.
+### Ownership, Lifetimes & Thread Boundary
 
-### 1. Ownership & Lifetimes
-
-Etch splits values into **per-frame build values** and **retained controllers/handles**:
-
-::param-field
+::blueprint
 +++
-name = "Per-frame build values"
-type = '*ui.Ctx | ui.Handle | reactive ui.Float / ui.Color | *ui.Canvas'
+label = "Value lifetime tiers and thread-safety boundary in Etch"
+grid = [56, 17]
+parts = [
+  { id = "ui_zone", kind = "region", at = [0.5, 0.5], size = [26.5, 16], label = "UI thread only (build / Draw)" },
+  { id = "frame", at = [2, 2.5], size = [23.5, 3.8], label = "Per-frame build values", note = "*ui.Ctx · Handle · Float · *Canvas", accent = true },
+  { id = "ref_ui", at = [2, 7.2], size = [23.5, 3.8], label = "UI-only Ref & View calls", note = "Ref.Focus/Bounds · State.Get" },
+  { id = "main", at = [2, 11.9], size = [23.5, 3.6], label = "etch.App.Run()", note = "must run on main()", fill = "solid" },
+
+  { id = "safe_zone", kind = "region", at = [29, 0.5], size = [26.5, 16], label = "Cross-frame / goroutine-safe" },
+  { id = "plain", at = [30.5, 2.5], size = [23.5, 3.8], label = "Plain immutable values", note = "Size · Color literal · RectF · Spec" },
+  { id = "retained", at = [30.5, 7.2], size = [23.5, 3.8], label = "Retained controllers", note = "State[T] · ScrollState · text.System", fill = "dots" },
+  { id = "os_gpu", at = [30.5, 11.9], size = [23.5, 3.6], label = "OS & GPU handles", note = "Window · Flyout · View · ImageHandle", fill = "hatch" },
+]
+links = [
+  { from = "retained.w", to = "ref_ui.e", style = "signal", label = "Post / Set" },
+  { from = "os_gpu.w", to = "main.e", style = "dashed", label = "marshal" },
+]
 +++
-Backed by per-frame scratch arenas. Valid **only** during the active build or `Draw` callback. Never store across frames or goroutines.
 ::
 
-::param-field
-+++
-name = "Plain immutable values"
-type = 'ui.Size | literal ui.Color | ui.Edge | ui.TextStyle | geom.RectF | motion.SpringSpec | gpu.ShaderAsset'
-+++
-Value types with no frame-arena references; safe to store, copy, and share across frames and goroutines.
-::
+| Category | Representative Types | Lifetime & Thread Rule |
+| :--- | :--- | :--- |
+| Per-frame build values | `*ui.Ctx`, `ui.Handle`, reactive `ui.Float` / `ui.Color`, `*ui.Canvas` | Backed by frame scratch arenas; valid :hl[only during active build or `Draw`]{color="amber"}. Never store across frames or goroutines. |
+| Plain immutable values | `ui.Size`, literal `ui.Color`, `ui.Edge`, `ui.TextStyle`, `geom.RectF`, `motion.SpringSpec`, `gpu.ShaderAsset` | No frame-arena pointers; safe to copy and share across frames and goroutines. |
+| Retained controllers | `*ui.State[T]`, `*ui.Ref`, `*ui.ScrollState`, `*ui.SpringState`, `kit/*` controllers | Persist across frames. `New*` is caller-owned; `Use*` is scope-owned (auto-cleaned on unmount). |
+| OS & runtime objects | `*etch.Window`, `*ui.Flyout`, `*ui.View`, `*shell.Tray` | Live until explicit close/destroy (`Close`, `Detach`, `Destroy`) or process exit. |
+| GPU resource handles | `gpu.ImageHandle`, `gpu.MaterialHandle`, `gpu.TextureHandle` | Generational `uint32` handles scoped to a `*ui.View`; auto-freed on `View.Detach()` or early via `Delete*`. |
 
-::param-field
-+++
-name = "Retained controllers"
-type = '*ui.State[T] | *ui.Ref | *ui.ScrollState | *ui.SpringState | kit/* state controllers'
-+++
-Persist across frames. Created via `New*` (caller-owned) or `Use*` (scope-owned, auto-cleaned on unmount).
-::
+### Thread Safety Rules
 
-::param-field
-+++
-name = "OS & runtime objects"
-type = '*etch.Window | *ui.Flyout | *ui.View | *shell.Tray'
-+++
-Owned until explicitly closed/destroyed (`Window.Close`, `Flyout.Close`, `View.Detach`, `Tray.Destroy`) or process exit.
-::
-
-::param-field
-+++
-name = "GPU resource handles"
-type = 'gpu.ImageHandle | gpu.MaterialHandle | gpu.TextureHandle'
-+++
-Generational `uint32` handles scoped to a `*ui.View`{.ts-type}. Auto-freed on `View.Detach()`; release early via `Delete*`. `gpu.ShaderAsset`{.ts-type} auto-registers and cleans up lazily.
-::
-
-### 2. Thread Safety & Main-Thread Rules
-
-::param-field
-+++
-name = "Root etch & sys/* packages"
-type = 'Goroutine-safe (except App.Run on main())'
-+++
-During `init()`, `etch` calls `runtime.LockOSThread()` to pin the main goroutine to the OS main thread (required by AppKit, Win32, and Wayland). **`etch.App.Run` must be called from `main()`.** Every other `etch` and `sys/*` function/method is goroutine-safe — off-main calls marshal to the main thread automatically (or marshal explicitly via `etch.RunOnMain`). On Linux, Etch's OS driver is **Wayland-only** (`WAYLAND_DISPLAY` required; use `ui/uitest` for headless Linux CI).
-::
-
-::param-field
-+++
-name = "ui package — strictly UI-thread-only"
-type = 'UI-thread-only'
-+++
-- Build functions (`func(*ui.Ctx)`{.ts-type}), `*ui.Ctx`{.ts-type}, `ui.Handle`{.ts-type}, `*ui.Canvas`{.ts-type}, `State.Get(c)`, and `View.{Focus,Blur,SyncTextInput}` must run on the UI thread only.
-- **`*ui.Ref` methods:** **Only `Ref.RequestDraw()` is goroutine-safe.** `Ref.Focus()`, `Ref.ScrollIntoView()`, `Ref.Blur()`, `Ref.IsFocused()`, `Ref.IsFocusVisible()`, `Ref.FocusWithin()`, and `Ref.Bounds()` read/mutate unprotected `View` fields and **must** run on the UI thread (marshal via `view.Post`).
-::
-
-::param-field
-+++
-name = "ui & gfx/text — goroutine-safe"
-type = 'Goroutine-safe'
-+++
-- `*ui.State[T]`{.ts-type} (`Peek`/`Set`/`Update`/`Touch`), `*ui.ScrollState`{.ts-type}, `*ui.SpringState`{.ts-type}, `Ref.RequestDraw()`, and `gfx/text.System`{.ts-type}.
-- `*ui.View`{.ts-type} (`Post`, `RequestFrame`, `UploadImage*`/`DeleteImage`, `Register`/`Update`/`DeleteTexture`, `Register`/`Update`/`DeleteMaterial`, `UseShader`, `ActiveTasks`/`WaitTasks`).
-- For component-scoped async work, prefer `ui.Task` (auto-canceled when its key changes or the owning scope unmounts).
-::
+| Scope | Rule | Notes |
+| :--- | :--- | :--- |
+| `etch` & `sys/*` | Goroutine-safe | `etch`'s `init()` calls `runtime.LockOSThread()`. **`etch.App.Run()` must be called from `main()`.** All other calls marshal automatically (or explicitly via `etch.RunOnMain`). Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY`); use `ui/uitest` for headless CI. |
+| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, `State.Get(c)`, and `View.{Focus,Blur,SyncTextInput}`. |
+| `*ui.Ref` | :hl[Only `RequestDraw()`]{color="amber"} is goroutine-safe | `Focus`, `ScrollIntoView`, `Blur`, `IsFocused`, `IsFocusVisible`, `FocusWithin`, and `Bounds` touch unprotected `View` fields; marshal via `view.Post`. |
+| Goroutine-safe `ui` / `gfx/text` | Goroutine-safe | `*ui.State[T]` (`Peek`/`Set`/`Update`/`Touch`), `*ui.ScrollState`, `*ui.SpringState`, `Ref.RequestDraw()`, `gfx/text.System`, `*ui.View` (`Post`, `RequestFrame`, GPU upload/register/delete, `ActiveTasks`, `WaitTasks`). Prefer `ui.Task` for scope-bound async work. |
 
 ::callout
 +++
 type = "warning"
-title = "Lock re-entrancy, OnRelease deferral & event handlers"
+title = "Deadlocks, deferred GPU release & event handlers"
 +++
-- **Lock re-entrancy warning:** `State[T].Update(fn)` holds `State`'s mutex across `fn(&val)`. Calling `Peek`/`Set`/`Update`/`Touch` on the **same** `State` inside `fn` deadlocks immediately; locking a second `State` inside `fn` risks lock-order inversion.
-- **`gpu` & `OnRelease` callbacks:** When deleting or updating an external texture or custom material, Etch defers `OnRelease` until the GPU fence completes (3-frame retire ring). Do not assume `OnRelease` runs synchronously or on a specific thread.
-- **Event handlers:** Window, menu, tray, and UI input callbacks run on the main/UI thread. Never block inside them; offload I/O or CPU work to goroutines (`ui.Task`) and push results back via `State.Set`, `view.Post`, or `etch.RunOnMain`.
+- **`State[T].Update(fn)`:** Holds `State`'s mutex across `fn(&val)`. Calling `Peek`/`Set`/`Update`/`Touch` on the :hl[same `State` inside `fn` deadlocks immediately]{color="red"}; locking a second `State` risks lock-order inversion.
+- **`OnRelease` callbacks:** Deleting or updating external textures/materials defers `OnRelease` until the GPU fence clears (**3-frame retire ring**). Do not assume synchronous execution or a specific thread.
+- **Event handlers:** Window, menu, tray, and input callbacks run on the main/UI thread. Never block inside them; offload I/O to goroutines (`ui.Task`) and push updates via `State.Set`, `view.Post`, or `etch.RunOnMain`.
 ::
 
-### 3. Panic Recovery & Teardown Contract
+### Panic Recovery & Teardown
 
 ::callout
 +++
 type = "caution"
 title = "No global panic recovery"
 +++
-Etch does **not** install `recover()` around UI builders, event handlers, timers (`ui.Every`/`ui.After`), `ui.Task` goroutines, `Window.Update`, `View.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process.
-
-The only internal recovery boundaries are `sys/transfer.Lazy` providers (converted to `transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
+Etch does **not** install `recover()` around UI builders, event handlers, timers (`Every`/`After`), `ui.Task` goroutines, `Window.Update`, `View.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process. The only internal recovery boundaries are `sys/transfer.Lazy` providers (`transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
 ::
 
-- **Teardown & background tasks:**
-  - `Window.Destroy()` and `App.Exit(code)` synchronously run `View.Detach()` (invoking `ui.Use` disposers in LIFO order and canceling `ui.Task` contexts).
-  - **`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`**, and calls `os.Exit` immediately without waiting for `ui.Task` goroutines to finish.
-  - Apps that need to flush background work cleanly on quit should use `App.Quit()` and call `view.WaitTasks(ctx)` inside `OnWillQuit` or `OnQuit`.
+- `Window.Destroy()` and `App.Exit(code)` synchronously run `View.Detach()` (LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
+- :hl[`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`]{color="amber"} and calls `os.Exit` without waiting for `ui.Task` goroutines. Use `App.Quit()` and call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit` to flush background work.
 
-### 4. Handle Validity & Sentinel Errors
+### Handle Validity, Sentinel Errors & Zero Values
 
-::param-field
-+++
-name = "ui.Handle"
-type = 'Zero value is an invalid no-op'
-+++
-Zero value `ui.Handle{}` is an invalid no-op (`h.Valid() == false`). All styling, layout, and event methods on an invalid `Handle` are safe no-ops returning an invalid `Handle`.
-::
+| Item | Contract |
+| :--- | :--- |
+| `ui.Handle{}` | Invalid no-op (`Valid() == false`). All methods on an invalid `Handle` safely return an invalid `Handle`. |
+| GPU handles & `gpu.ShaderAsset` | Zero value is invalid; all expose `.Valid() bool`. |
+| `etch.ErrLoopStopped` | Main event loop has stopped (match with `errors.Is`). |
+| `etch.ErrUnsupported` | Operation unsupported on the current OS, display server, or GPU backend. |
+| `etch.ErrWindowClosed` | Target `*etch.Window` has been closed or destroyed. |
+| `ui.Color{}` vs `ui.Transparent()` | Zero `ui.Color{}` is **unset/inherit** (`IsZero() == true`); `ui.Transparent()` is explicit zero-alpha clear (`IsZero() == false`). |
+| `ui.Size(0)` | Equivalent to `ui.Auto` (intrinsic/content sizing). |
+| Option structs | `WindowOptions{}`, `FlyoutOptions{}`, `ViewOptions{}`, and `kit/*` option structs apply idiomatic defaults when omitted. |
+| Style decorators | Prefer plain Go functions `func(ui.Handle) ui.Handle` over mutable style structs. |
 
-::param-field
-+++
-name = "GPU handles & shaders"
-type = 'gpu.ImageHandle | gpu.MaterialHandle | gpu.TextureHandle | gpu.ShaderAsset'
-+++
-All GPU handles and `gpu.ShaderAsset` use their zero value as invalid and expose `.Valid() bool`.
-::
+### Coordinates & Colors
 
-::param-field
-+++
-name = "Sentinel errors"
-type = 'errors.Is(err, target)'
-+++
-- `etch.ErrLoopStopped` — main event loop has stopped.
-- `etch.ErrUnsupported` — operation is unsupported on the current OS, windowing system, or GPU backend.
-- `etch.ErrWindowClosed` — target `*etch.Window`{.ts-type} has been closed or destroyed.
-::
+- **DIP (default):** Window geometry (`WindowOptions`, `Window.Size`, `Display.Bounds`/`WorkArea`), layout lengths (`ui.Px`), `ui.Canvas`, `gfx/geom`, `sys/input` pointer coords, and `kit/*` metrics use top-left `(0, 0)` DIPs (`+X` right, `+Y` down). Layout edges snap to physical pixels during L1/L2 lowering.
+- **Physical pixels / texels (explicit):** `Display.ScaleFactor`, `Ctx.Scale()`, and `Env.Scale` give DIP-to-physical scale. `View.UploadImageBytes`, `gpu.ExternalTextureDesc.{Width,Height}`, `WindowState.Pixel{X,Y,Width,Height}`, and `gpu.CustomFragInput.{LocalPx,SizePx}` operate in physical units.
+- **Premultiplied alpha:** `ui.Color` is a pointer-free 20-byte **premultiplied extended-sRGB** value with a `ColorSpace` tag (`SRGB`, `DisplayP3`, `Oklab`) and reactive expression handle bits. Straight-alpha constructors (`RGBA`, `Hex`, `HexA`, `ParseHex`, `DisplayP3`, `Oklch`) premultiply automatically; use `PremulRGBA` only for already-premultiplied channels. `gpu.TexFormatRGBA8Premul`/`BGRA8Premul` and default `blend=premul` `.etch.wgsl` shaders expect premultiplied output (`vec4f(r*a, g*a, b*a, a)`).
 
-### 5. Zero-Value Defaults
+### 1.0 Stability & Caveated Surface
 
-- **`ui.Color{}` vs `ui.Transparent()`:** Zero `ui.Color{}` means **unset / inherit** (`c.IsZero() == true`), whereas `ui.Transparent()` is an explicit zero-alpha color (`IsZero() == false`). Passing `ui.Color{}` to `Bg`/`Fg` inherits or leaves unset; `ui.Transparent()` explicitly clears it.
-- **`ui.Size(0)`:** Zero value is `ui.Auto` (intrinsic/content sizing).
-- **Option structs:** `etch.WindowOptions{}`, `etch.FlyoutOptions{}`, `ui.ViewOptions{}`, and `kit/*` option structs select idiomatic defaults when omitted.
-- **Style decorators:** Prefer plain Go functions `func(ui.Handle) ui.Handle`{.ts-type} over mutable style structs.
+`TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go) enforce strict package boundaries and zero `internal/*` type leaks on every `go test` run.
 
-### 6. Coordinates: DIP vs Physical Pixels
-
-- **Device-Independent Points (DIP):** Window positions/sizes (`WindowOptions`, `Window.Size`, `Display.Bounds`/`WorkArea`), layout lengths (`ui.Px`), `ui.Canvas` geometry, `gfx/geom`, `sys/input` pointer positions, and `kit/*` metrics use **DIP** with `(0, 0)` at top-left (`+X` right, `+Y` down).
-- **Physical pixels / texels** (explicitly labeled in APIs):
-  - `Display.ScaleFactor`, `Ctx.Scale()`, and `Env.Scale` report DIP-to-physical scale (e.g., `2.0` on Retina / 200% HiDPI).
-  - `View.UploadImageBytes` and `gpu.ExternalTextureDesc.Width` / `Height` operate in physical texels.
-  - `WindowState.PixelX` / `PixelY` / `PixelWidth` / `PixelHeight` and `gpu.CustomFragInput.LocalPx` / `SizePx` operate in physical pixels.
-- **Pixel snapping:** Etch snaps layout edges to the physical pixel grid during L1/L2 lowering to prevent blurry 1px borders at fractional DPI scales (125%, 150%).
-
-### 7. Colors & Premultiplied Alpha
-
-- `ui.Color`{.ts-type} is a pointer-free 20-byte value holding **premultiplied extended-sRGB** `(r, g, b, a float32)` channels, a `ColorSpace` tag (`ColorSpaceSRGB`, `ColorSpaceDisplayP3`, `ColorSpaceOklab`), and reactive expression handle bits.
-- Straight-alpha constructors (`ui.RGBA`, `ui.Hex`, `ui.HexA`, `ui.ParseHex`, `ui.DisplayP3`, `ui.Oklch`) automatically premultiply RGB by alpha. Use `ui.PremulRGBA` only for already-premultiplied channels.
-- **GPU textures & shaders:** `gpu.TexFormatRGBA8Premul` and `gpu.TexFormatBGRA8Premul` expect premultiplied texels. Custom `.etch.wgsl` shaders with default `blend=premul` must return `vec4f(r*a, g*a, b*a, a)` (see [WGSL AOT Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md)).
-
-### 8. 1.0 Stability, Compatibility & Experimental Surface
-
-Etch enforces strict semantic-tier boundaries via automated tests (`TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go)). No public package may expose any `internal/*` type in an exported signature.
-
-::param-field
-+++
-name = "All 31 public packages"
-type = 'Stable 1.x'
-+++
-Covers `etch`, `ui`, `ui/uitest`, `motion`, `kit/*`, `gfx/*`, `sys/*`, `native/*`, `i18n`, and `cmd/etch`. Backwards-compatible within 1.x.
-::
-
-::param-field
-+++
-name = "native/macos.SetWindowActiveAppearance"
-type = 'Caveated'
-+++
-Uses private AppKit SPI (`_setForceMainAppearance:`) — **not permitted in Mac App Store submissions**.
-::
-
-::param-field
-+++
-name = "gpu.ExternalTextureDesc.HasKeyedMutex / KeyedMutexKey"
-type = 'Caveated'
-+++
-Forward-compatibility fields; **unwired in 1.0** (D3D12 keyed-mutex sync is not yet executed).
-::
-
-::param-field
-+++
-name = "sys/spelling"
-type = 'Caveated'
-+++
-Implemented on macOS (`NSSpellChecker`); safe no-ops (`Available() == false`) on Windows and Linux.
-::
-
-::param-field
-+++
-name = "ETCH_D3D12_ROV=1"
-type = 'Experimental'
-+++
-Experimental opt-in D3D12 Rasterizer Ordered Views path on Windows.
-::
-
-::param-field
-+++
-name = "internal/* & private wire formats"
-type = 'Internal'
-+++
-`internal/*` packages, outbound texture export (`OffscreenTargetExporter`/`ExportPassReader`), `ETCHFRM2` SHM wire format, and `etch ctl` JSON schema. Subject to change without notice; external modules must not depend on internal wire formats or unexported hooks.
-::
+| Surface | Status | Notes |
+| :--- | :--- | :--- |
+| All 32 public packages | :badge[Stable 1.x]{variant="tip"} | Covers `etch`, `ui`, `ui/uitest`, `motion`, `kit` + 7 `kit/*`, `gfx/*`, `sys/*`, `native/*`, `i18n`, `cmd/etch`. Backwards-compatible within 1.x. |
+| `native/macos.SetWindowActiveAppearance` | :badge[Caveated]{variant="warning"} | Private AppKit SPI (`_setForceMainAppearance:`) — not permitted in Mac App Store submissions. |
+| `gpu.ExternalTextureDesc.HasKeyedMutex` / `KeyedMutexKey` | :badge[Caveated]{variant="warning"} | Forward-compatibility fields; **unwired in 1.0** (D3D12 keyed-mutex sync not executed). |
+| `sys/spelling` | :badge[Caveated]{variant="warning"} | Implemented on macOS (`NSSpellChecker`); safe no-ops (`Available() == false`) on Windows and Linux. |
+| `ETCH_D3D12_ROV=1` | :badge[Experimental]{variant="note"} | Opt-in D3D12 Rasterizer Ordered Views path on Windows. |
+| `internal/*` & private wire formats | :badge[Internal]{variant="danger"} | `internal/*`, outbound export hooks (`OffscreenTargetExporter`/`ExportPassReader`), `ETCHFRM2` SHM, and `etch ctl` JSON schema may change without notice. |
 
 ---
 
-## Conceptual Documentation Map
+## Conceptual Guides
 
 - [Getting Started](../guides/getting-started/index.md) — installation, quickstart, Notes app tutorial, architecture
 - [Core App & UI](../guides/core/index.md) — windows, flyouts, scopes/state, layout, styling, input/focus/DnD, text
