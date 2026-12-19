@@ -129,6 +129,11 @@ func NewTextBuffer(initial string) *TextBuffer {
 	}
 }
 
+// UseTextBuffer pins a TextBuffer created with NewTextBuffer to the active ui.Scope.
+func UseTextBuffer(c *ui.Ctx, initial string) *TextBuffer {
+	return ui.Use(c, func() *TextBuffer { return NewTextBuffer(initial) })
+}
+
 func (b *TextBuffer) effectiveMaxUndo() int {
 	if b.MaxUndo < 0 {
 		return 0

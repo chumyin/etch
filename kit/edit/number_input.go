@@ -394,7 +394,7 @@ func NumberInput(
 							}
 						}).
 						OnKeyDown(func(ev *ui.InputEvent) {
-							if canDecNow(currentVal()) && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+							if canDecNow(currentVal()) && ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0 && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
 								stepBy(-step)
 								ev.StopPropagation()
 							}
@@ -470,8 +470,10 @@ func NumberInput(
 								ev.StopPropagation()
 							}
 						case input.KeyEnter:
-							commitText(true)
-							ev.StopPropagation()
+							if ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0 {
+								commitText(true)
+								ev.StopPropagation()
+							}
 						}
 					}).Ref(ctrl.inputRef)
 
@@ -497,7 +499,7 @@ func NumberInput(
 							}
 						}).
 						OnKeyDown(func(ev *ui.InputEvent) {
-							if canIncNow(currentVal()) && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+							if canIncNow(currentVal()) && ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0 && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
 								stepBy(step)
 								ev.StopPropagation()
 							}

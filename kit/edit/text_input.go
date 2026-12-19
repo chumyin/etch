@@ -1200,6 +1200,9 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				}
 				switch ev.Key {
 				case input.KeyEnter:
+					if ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) != 0 {
+						return
+					}
 					if o.OnSubmit != nil {
 						o.OnSubmit(buf.Text())
 						ev.StopPropagation()
