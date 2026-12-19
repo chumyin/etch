@@ -43,10 +43,10 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 				255, 255, 0, 255, 255, 255, 0, 255,
 				255, 255, 0, 255, 255, 255, 0, 255,
 			}
-			imgHandle, _ = c.UploadImageBytes(2, 2, pix, gpu.TexFormatRGBA8Premul)
+			imgHandle, _ = c.Resources().UploadImageBytes(2, 2, pix, gpu.TexFormatRGBA8Premul)
 		}
 		if !texHandle.Valid() {
-			texHandle, _ = c.RegisterTexture(gpu.ExternalTextureDesc{
+			texHandle, _ = c.Resources().RegisterTexture(gpu.ExternalTextureDesc{
 				Kind:          gpu.ExternalHandleSoftwareBuffer,
 				Width:         1,
 				Height:        1,

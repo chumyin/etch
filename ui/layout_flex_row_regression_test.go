@@ -240,3 +240,185 @@ func TestFixedColStretchAutoWidthRowWithFlexWrappingText(t *testing.T) {
 		t.Fatalf("desc right %.1f overlaps control left %.1f", descBox.AbsX+descBox.Rect[2], ctrlBox.AbsX)
 	}
 }
+
+func TestScopeInheritsLinearDirectionAndGap(t *testing.T) {
+	t.Parallel()
+	var (
+		rowID, rA, rB, rC               NodeID
+		colID, cA, cB, cC               NodeID
+		stretchColID, sA, sB            NodeID
+		centerRowID, crA, crB           NodeID
+		nestedRowID, nrA, nrB, nrC      NodeID
+		nestedColID, ncA, ncB, ncC      NodeID
+		boxID, bA, bB, zstackID, zA, zB NodeID
+	)
+	wide := NewState(false)
+	useRow := NewState(true)
+	gapVal := NewState[float32](6)
+	var mA, mB NodeID
+
+	v := newHeadlessView(nil, 600, 500, 1, func(c *Ctx) {
+		Col(c).Fill().Align(AlignStart, AlignStart).Gap(10).Body(func() {
+			r := Row(c).Gap(8).Body(func() {
+				Scope(c, func(c *Ctx) {
+					w := float32(20)
+					if wide.Get(c) {
+						w = 45
+					}
+					rA = Box(c).Size(Px(w), Px(14)).id
+					rB = Box(c).Size(Px(30), Px(14)).id
+				})
+				rC = Box(c).Size(Px(15), Px(14)).id
+			})
+			rowID = r.id
+
+			cl := Col(c).Gap(6).Body(func() {
+				Scope(c, func(c *Ctx) {
+					cA = Box(c).Size(Px(25), Px(10)).id
+					cB = Box(c).Size(Px(40), Px(12)).id
+				})
+				cC = Box(c).Size(Px(20), Px(8)).id
+			})
+			colID = cl.id
+
+			sc := Col(c).W(Px(180)).Gap(4).Align(AlignStart, AlignStretch).Body(func() {
+				Scope(c, func(c *Ctx) {
+					sA = Box(c).H(Px(10)).id
+					sB = Box(c).H(Px(16)).id
+				})
+			})
+			stretchColID = sc.id
+
+			cr := Row(c).Gap(5).Align(AlignStart, AlignCenter).Body(func() {
+				Scope(c, func(c *Ctx) {
+					crA = Box(c).Size(Px(20), Px(10)).id
+					crB = Box(c).Size(Px(20), Px(30)).id
+				})
+			})
+			centerRowID = cr.id
+
+			nr := Row(c).Gap(7).Body(func() {
+				Scope(c, func(c *Ctx) {
+					Scope(c, func(c *Ctx) {
+						nrA = Box(c).Size(Px(10), Px(10)).id
+						nrB = Box(c).Size(Px(12), Px(10)).id
+					})
+				})
+				Scope(c, func(c *Ctx) {
+					nrC = Box(c).Size(Px(14), Px(10)).id
+				})
+			})
+			nestedRowID = nr.id
+
+			nc := Col(c).Gap(5).Body(func() {
+				Scope(c, func(c *Ctx) {
+					ncA = Box(c).Size(Px(10), Px(8)).id
+					Scope(c, func(c *Ctx) {
+						ncB = Box(c).Size(Px(10), Px(9)).id
+						ncC = Box(c).Size(Px(10), Px(11)).id
+					})
+				})
+			})
+			nestedColID = nc.id
+
+			bx := Box(c).Body(func() {
+				Scope(c, func(c *Ctx) {
+					bA = Box(c).Size(Px(20), Px(10)).id
+					bB = Box(c).Size(Px(30), Px(15)).id
+				})
+			})
+			boxID = bx.id
+
+			zs := ZStack(c).Body(func() {
+				Scope(c, func(c *Ctx) {
+					zA = Box(c).Size(Px(20), Px(10)).id
+					zB = Box(c).Size(Px(30), Px(15)).id
+				})
+			})
+			zstackID = zs.id
+
+			h := Box(c).Gap(gapVal.Get(c))
+			if useRow.Get(c) {
+				h = h.Row()
+			} else {
+				h = h.Col()
+			}
+			h.Body(func() {
+				Memo(c, struct{}{}, func(c *Ctx) {
+					mA = Box(c).Size(Px(16), Px(10)).id
+					mB = Box(c).Size(Px(20), Px(12)).id
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	// Row + Gap(8)
+	if br := v.box(rowID).Rect; br[2] != 20+8+30+8+15 || br[3] != 14 {
+		t.Fatalf("row rect = %v, want width=81 height=14", br)
+	}
+	if ba, bb, bc := v.box(rA), v.box(rB), v.box(rC); bb.AbsX != ba.AbsX+28 || bc.AbsX != bb.AbsX+38 || ba.AbsY != bb.AbsY {
+		t.Fatalf("row scope children mismatch: a=(%v,%v) b=(%v,%v) c=(%v,%v)", ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY, bc.AbsX, bc.AbsY)
+	}
+
+	// Col + Gap(6)
+	if bc := v.box(colID).Rect; bc[2] != 40 || bc[3] != 10+6+12+6+8 {
+		t.Fatalf("col rect = %v, want width=40 height=42", bc)
+	}
+	if ba, bb, bc := v.box(cA), v.box(cB), v.box(cC); bb.AbsY != ba.AbsY+16 || bc.AbsY != bb.AbsY+18 || ba.AbsX != bb.AbsX {
+		t.Fatalf("col scope children mismatch: a=(%v,%v) b=(%v,%v) c=(%v,%v)", ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY, bc.AbsX, bc.AbsY)
+	}
+
+	// Col + AlignStretch
+	if ba, bb := v.box(sA), v.box(sB); ba.Rect[2] != 180 || bb.Rect[2] != 180 || bb.AbsY != ba.AbsY+14 {
+		t.Fatalf("stretch col scope mismatch: col=%v a=%v(absY=%v) b=%v(absY=%v)", v.box(stretchColID).Rect, ba.Rect, ba.AbsY, bb.Rect, bb.AbsY)
+	}
+
+	// Row + AlignCenter
+	if ba, bb := v.box(crA), v.box(crB); bb.AbsX != ba.AbsX+25 || ba.AbsY != bb.AbsY+10 {
+		t.Fatalf("center row scope mismatch: row=%v a=(%v,%v) b=(%v,%v)", v.box(centerRowID).Rect, ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY)
+	}
+
+	// Nested Scope inside Row (Scope -> Scope -> [A, B])
+	if ba, bb, bc := v.box(nrA), v.box(nrB), v.box(nrC); bb.AbsX != ba.AbsX+17 || bc.AbsX != bb.AbsX+19 {
+		t.Fatalf("nested row scope mismatch: row=%v a=%v b=%v c=%v", v.box(nestedRowID).Rect, ba.AbsX, bb.AbsX, bc.AbsX)
+	}
+
+	// Nested Scope inside Col (Scope -> [A, Scope -> [B, C]])
+	if ba, bb, bc := v.box(ncA), v.box(ncB), v.box(ncC); bb.AbsY != ba.AbsY+13 || bc.AbsY != bb.AbsY+14 {
+		t.Fatalf("nested col scope mismatch: col=%v a=%v b=%v c=%v", v.box(nestedColID).Rect, ba.AbsY, bb.AbsY, bc.AbsY)
+	}
+
+	// Box and ZStack still stack Scope children at (0, 0)
+	if ba, bb := v.box(bA), v.box(bB); ba.AbsX != bb.AbsX || ba.AbsY != bb.AbsY || v.box(boxID).Rect[2] != 30 || v.box(boxID).Rect[3] != 15 {
+		t.Fatalf("box scope should stack: box=%v a=(%v,%v) b=(%v,%v)", v.box(boxID).Rect, ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY)
+	}
+	if ba, bb := v.box(zA), v.box(zB); ba.AbsX != bb.AbsX || ba.AbsY != bb.AbsY || v.box(zstackID).Rect[2] != 30 || v.box(zstackID).Rect[3] != 15 {
+		t.Fatalf("zstack scope should stack: zstack=%v a=(%v,%v) b=(%v,%v)", v.box(zstackID).Rect, ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY)
+	}
+
+	// Memo child inside container initially Row + Gap(6)
+	if ba, bb := v.box(mA), v.box(mB); bb.AbsX != ba.AbsX+22 || ba.AbsY != bb.AbsY {
+		t.Fatalf("memo initial Row+Gap(6) mismatch: a=(%v,%v) b=(%v,%v)", ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY)
+	}
+
+	// Reactive Scope update inside Row keeps inherited direction and gap
+	wide.Set(true)
+	_, _ = v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
+	if br := v.box(rowID).Rect; br[2] != 45+8+30+8+15 {
+		t.Fatalf("row rect after inner scope update = %v, want width=106", br)
+	}
+	if ba, bb, bc := v.box(rA), v.box(rB), v.box(rC); bb.AbsX != ba.AbsX+53 || bc.AbsX != bb.AbsX+38 {
+		t.Fatalf("row scope children after update mismatch: a=%v b=%v c=%v", ba.AbsX, bb.AbsX, bc.AbsX)
+	}
+
+	// Parent Row->Col and Gap change invalidates clean Memo child cache
+	useRow.Set(false)
+	gapVal.Set(12)
+	_, _ = v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
+	if ba, bb := v.box(mA), v.box(mB); bb.AbsY != ba.AbsY+22 || ba.AbsX != bb.AbsX {
+		t.Fatalf("memo after parent Col+Gap(12) mismatch: a=(%v,%v) b=(%v,%v)", ba.AbsX, ba.AbsY, bb.AbsX, bb.AbsY)
+	}
+}

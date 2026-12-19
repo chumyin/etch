@@ -297,13 +297,12 @@ func (h Handle) BindTranslateX(x Float) Handle {
 func (h Handle) BindTranslateY(y Float) Handle {
 	return h.setXF(func(t *transformNodeState) { t.ty, t.chY = y.val, y })
 }
-func (h Handle) Scale(s float32) Handle   { return h.ScaleXY(s, s) }
-func (h Handle) BindScale(s Float) Handle { return h.BindScaleXY(s, s) }
+func (h Handle) Scale(s float32) Handle { return h.ScaleXY(s, s) }
+func (h Handle) BindScale(s Float) Handle {
+	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale, t.chSX, t.chSY = s.val, s.val, true, s, s })
+}
 func (h Handle) ScaleXY(sx, sy float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale = sx, sy, true })
-}
-func (h Handle) BindScaleXY(sx, sy Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale, t.chSX, t.chSY = sx.val, sy.val, true, sx, sy })
 }
 func (h Handle) BindScaleX(sx Float) Handle {
 	return h.setXF(func(t *transformNodeState) { t.sx, t.hasScale, t.chSX = sx.val, true, sx })

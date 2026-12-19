@@ -583,14 +583,12 @@ func evalExprBounds(c *Ctx, op rt.ExprOp, argA, argB, argT Float, va, vb float32
 func Lerp(c *Ctx, a, b float32, t Float) Float {
 	return makeExprFloat(c, rt.ExprLerp, Float{}, Float{}, t, a, b, a+(b-a)*t.val)
 }
-func Clamp(c *Ctx, f Float, lo, hi float32) Float { return f.Clamp(c, lo, hi) }
 func (f Float) Clamp(c *Ctx, lo, hi float32) Float {
 	if lo > hi {
 		lo, hi = hi, lo
 	}
 	return makeExprFloat(c, rt.ExprClamp, Float{}, Float{}, f, lo, hi, min(max(f.val, lo), hi))
 }
-func Smoothstep(c *Ctx, edge0, edge1 float32, f Float) Float { return f.Smoothstep(c, edge0, edge1) }
 func (f Float) Smoothstep(c *Ctx, edge0, edge1 float32) Float {
 	var u float32
 	if edge1 != edge0 {

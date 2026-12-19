@@ -129,7 +129,6 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		return w, h, 0, indepW, indepH
 	}
 
-	gapCol, gapRow := st.GapCol, st.GapRow
 	innerAvailW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
 	innerAvailH := max(min(availH, maxH)-insets.Top-insets.Bottom, 0)
 	if w >= 0 {
@@ -145,7 +144,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	wFixedOwn := szW.Kind() == SizeFixed && !forceW && !hasPctLimitW
 	hFixedOwn := szH.Kind() == SizeFixed && !forceH && !hasPctLimitH
 
-	lk := hdr.layoutKind()
+	lk, gapCol, gapRow, crossAl := v.effectiveScopeLayout(id, hdr, st)
 	switch lk {
 	case nodeWrap:
 		type wrapMItem struct {
@@ -254,10 +253,10 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		}
 		childForce := func(ch NodeID) (fw, fh bool) {
 			ew, eh := v.effectiveAxis(ch, 0).Kind(), v.effectiveAxis(ch, 1).Kind()
-			if hdr.Kind == nodeScope {
+			if lk == nodeScope {
 				return forceW && (ew == SizeAuto || ew == SizeFill), forceH && (eh == SizeAuto || eh == SizeFill)
 			}
-			ca := st.CrossAlign
+			ca := crossAl
 			if cst := v.sty(ch); cst.HasAlignSelf {
 				ca = cst.AlignSelf
 			}

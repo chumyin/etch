@@ -24,7 +24,7 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		if !mat.Valid() {
 			var err error
-			mat, err = c.RegisterMaterial(gpu.MaterialDesc{
+			mat, err = c.Resources().RegisterMaterial(gpu.MaterialDesc{
 				Name:            "test-tex0-u1",
 				ExpectsTextures: 1,
 				BlendMode:       gpu.MaterialBlendPremul,
@@ -45,7 +45,7 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 		if !tex.Valid() {
 			// 1x1 bright red RGBA8 premul texture.
 			var err error
-			tex, err = c.RegisterTexture(gpu.ExternalTextureDesc{
+			tex, err = c.Resources().RegisterTexture(gpu.ExternalTextureDesc{
 				Kind:      gpu.ExternalHandleSoftwareBuffer,
 				Width:     1,
 				Height:    1,
@@ -128,12 +128,12 @@ func TestShaderAssetAutoRegistrationAndDetach(t *testing.T) {
 
 	v := newHeadlessView(sr, 128, 64, 1, func(c *Ctx) {
 		// Repeated UseShader with inline WithSoftware(pkgFunc) must hit cache.
-		used1 = c.UseShader(baseAsset.WithSoftware(testAssetFragRed))
-		used2 = c.UseShader(redAsset)
-		usedGreen = c.UseShader(greenAsset)
+		used1 = c.Resources().UseShader(baseAsset.WithSoftware(testAssetFragRed))
+		used2 = c.Resources().UseShader(redAsset)
+		usedGreen = c.Resources().UseShader(greenAsset)
 
 		// Zero / nil shader sources safely no-op.
-		if h := c.UseShader(zeroAsset); h.Valid() {
+		if h := c.Resources().UseShader(zeroAsset); h.Valid() {
 			t.Fatalf("expected invalid handle for zero ShaderAsset, got %+v", h)
 		}
 		_ = Shader(c, zeroAsset, ShaderOpts{Width: 10, Height: 10})

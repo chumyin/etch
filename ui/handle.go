@@ -197,14 +197,20 @@ func (h Handle) PadEnd(dp float32) Handle {
 	}
 	return h
 }
+func (v *View) setDirFlag(id NodeID, flag uint32) {
+	hdr := v.hdr(id)
+	next := (hdr.Flags &^ (nodeFlagDirRow | nodeFlagDirCol)) | flag
+	if hdr.Flags != next {
+		hdr.Flags = next
+		if hdr.FirstChild != 0 {
+			v.invalidateChildScopeCaches(id)
+		}
+		v.markLayoutFacetDirty(id)
+	}
+}
 func (h Handle) setDirFlag(flag uint32) Handle {
 	if h.ok() {
-		hdr := h.c.v.hdr(h.id)
-		next := (hdr.Flags &^ (nodeFlagDirRow | nodeFlagDirCol)) | flag
-		if hdr.Flags != next {
-			hdr.Flags = next
-			h.c.v.markLayoutFacetDirty(h.id)
-		}
+		h.c.v.setDirFlag(h.id, flag)
 	}
 	return h
 }
@@ -215,6 +221,9 @@ func (h Handle) RowColGap(row, col float32) Handle {
 	if h.ok() {
 		if st := h.c.v.sty(h.id); st.GapRow != row || st.GapCol != col {
 			st.GapRow, st.GapCol = row, col
+			if h.c.v.hdr(h.id).FirstChild != 0 {
+				h.c.v.invalidateChildScopeCaches(h.id)
+			}
 			h.c.v.markLayoutFacetDirty(h.id)
 		}
 	}
@@ -223,7 +232,11 @@ func (h Handle) RowColGap(row, col float32) Handle {
 func (h Handle) Align(main, cross Align) Handle {
 	if h.ok() {
 		if st := h.c.v.sty(h.id); st.MainAlign != main || st.CrossAlign != cross {
+			crossChanged := st.CrossAlign != cross
 			st.MainAlign, st.CrossAlign = main, cross
+			if crossChanged && h.c.v.hdr(h.id).FirstChild != 0 {
+				h.c.v.invalidateChildScopeCaches(h.id)
+			}
 			h.c.v.markLayoutFacetDirty(h.id)
 		}
 	}
@@ -276,23 +289,17 @@ func (h Handle) MinH(s Size) Handle {
 	}
 	return h
 }
-func (h Handle) MaxSize(w, hSz Size) Handle {
-	if h.ok() {
-		st := h.c.v.sty(h.id)
-		st.MaxW, st.MaxH = w, hSz
-		h.c.v.markLayoutFacetDirty(h.id)
-	}
-	return h
-}
 func (h Handle) MaxW(w Size) Handle {
 	if h.ok() {
-		return h.MaxSize(w, h.c.v.sty(h.id).MaxH)
+		h.c.v.sty(h.id).MaxW = w
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
 func (h Handle) MaxH(s Size) Handle {
 	if h.ok() {
-		return h.MaxSize(h.c.v.sty(h.id).MaxW, s)
+		h.c.v.sty(h.id).MaxH = s
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }

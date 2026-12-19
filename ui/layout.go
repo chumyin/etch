@@ -363,10 +363,15 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 		var usedW, usedH, childBase float32
 		solved := true
-		switch lk := hdr.layoutKind(); lk {
+		lk, gapCol, gapRow, crossAl := v.effectiveScopeLayout(id, hdr, st)
+		switch lk {
 		case nodeRow, nodeCol:
 			horizontal := lk == nodeRow
-			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
+			gap := gapRow
+			if horizontal {
+				gap = gapCol
+			}
+			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, gap, crossAl)
 			hasFloat, childBase = hf, cb
 			usedW, usedH = axisSplit(horizontal, usedMain, maxCross)
 		case nodeWrap:
@@ -579,6 +584,71 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 		}
 	}
 	return true
+}
+
+func (v *View) scopeHasMultipleFlowChildren(id NodeID) bool {
+	seen := 0
+	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+			continue
+		}
+		seen++
+		if seen >= 2 {
+			return true
+		}
+	}
+	return false
+}
+
+// effectiveScopeLayout returns the layout kind, gaps, and cross alignment for id.
+// A multi-child nodeScope inside a Row/Col inherits the enclosing linear container's
+// direction, matching gap, and cross alignment while keeping its own relayout boundary.
+func (v *View) effectiveScopeLayout(id NodeID, hdr *nodeHeader, st *layoutStyle) (lk nodeKind, gapCol, gapRow float32, crossAl Align) {
+	lk = hdr.layoutKind()
+	gapCol, gapRow, crossAl = st.GapCol, st.GapRow, st.CrossAlign
+	if lk != nodeScope || st.HasCustom || id == v.rootNode || !v.scopeHasMultipleFlowChildren(id) {
+		return lk, gapCol, gapRow, crossAl
+	}
+	for p := hdr.Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
+		ph, pst := v.hdr(p), v.sty(p)
+		if pst.HasCustom {
+			return lk, gapCol, gapRow, crossAl
+		}
+		pk := ph.layoutKind()
+		if pk == nodeRow || pk == nodeCol {
+			lk = pk
+			if pk == nodeRow && gapCol == 0 {
+				gapCol = pst.GapCol
+			} else if pk == nodeCol && gapRow == 0 {
+				gapRow = pst.GapRow
+			}
+			if crossAl == AlignStart {
+				crossAl = pst.CrossAlign
+			}
+			return lk, gapCol, gapRow, crossAl
+		}
+		if pk != nodeScope || p == v.rootNode {
+			return lk, gapCol, gapRow, crossAl
+		}
+	}
+	return lk, gapCol, gapRow, crossAl
+}
+
+func (v *View) invalidateChildScopeCaches(id NodeID) {
+	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		chHdr := v.hdr(ch)
+		if chHdr.Kind != nodeScope {
+			continue
+		}
+		if chHdr.Flags&nodeFlagDeferredLayout == 0 {
+			c := v.cache(ch)
+			c.flags, c.arrFlags = 0, 0
+			chHdr.Dirty |= nodeDirtyCacheCleared
+		}
+		if chHdr.FirstChild != 0 {
+			v.invalidateChildScopeCaches(ch)
+		}
+	}
 }
 
 func (v *View) effectiveAxis(id NodeID, axis int) Size {

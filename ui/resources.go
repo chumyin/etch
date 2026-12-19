@@ -367,37 +367,3 @@ func (c *Ctx) Resources() Resources {
 	}
 	return c.v
 }
-
-func (c *Ctx) view() *View {
-	if c == nil {
-		return nil
-	}
-	return c.v
-}
-func (c *Ctx) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
-	return c.view().RegisterMaterial(desc)
-}
-func (c *Ctx) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
-	return c.view().UpdateMaterial(h, desc)
-}
-func (c *Ctx) DeleteMaterial(h gpu.MaterialHandle) bool { return c.view().DeleteMaterial(h) }
-
-// UseShader lazily registers an AOT-compiled ShaderAsset with the current view
-// and returns its cached MaterialHandle (released automatically on View.Detach).
-func (c *Ctx) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
-	return c.view().UseShader(asset)
-}
-func (c *Ctx) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
-	return c.view().RegisterTexture(desc)
-}
-func (c *Ctx) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
-	return c.view().UpdateTexture(h, desc)
-}
-func (c *Ctx) DeleteTexture(h gpu.TextureHandle) bool { return c.view().DeleteTexture(h) }
-func (c *Ctx) UploadImage(img image.Image) (gpu.ImageHandle, error) {
-	return c.view().UploadImage(img)
-}
-func (c *Ctx) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error) {
-	return c.view().UploadImageBytes(w, h, data, format)
-}
-func (c *Ctx) DeleteImage(h gpu.ImageHandle) bool { return c.view().DeleteImage(h) }

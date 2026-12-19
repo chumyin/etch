@@ -195,16 +195,15 @@ func (v *View) linearChildAxes(ch NodeID, horizontal bool) (mainAxis, crossAxis 
 	return v.effectiveAxis(ch, mainIdx), v.effectiveAxis(ch, crossIdx)
 }
 
-func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	hdr, st := v.hdr(parent), v.sty(parent)
-	gap := axisGap(st, horizontal)
 	availMain, availCross := axisSplit(horizontal, innerW, innerH)
 	hugMain, hugCross := hugH, hugW
 	if horizontal {
 		hugMain, hugCross = hugW, hugH
 	}
 	startMain, startCross := axisSplit(horizontal, insets.Left, insets.Top)
-	mainAl, crossAl := st.MainAlign, st.CrossAlign
+	mainAl := st.MainAlign
 
 	if hugMain {
 		return v.layoutLinearHugMain(parent, horizontal, rtl, insets, innerW, innerH, availMain, availCross, hugCross, gap, crossAl)

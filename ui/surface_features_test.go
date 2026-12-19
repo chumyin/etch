@@ -129,7 +129,7 @@ func TestMaterialSeam(t *testing.T) {
 	// 3. MaterialShader emits KindCustom with uniforms.
 	surf3 := rt.NewSurface(nil, 200, 120, 1)
 	v3 := newView(surf3, func(c *Ctx) {
-		mat, err := c.RegisterMaterial(gpu.MaterialDesc{Name: "test-mat"})
+		mat, err := c.Resources().RegisterMaterial(gpu.MaterialDesc{Name: "test-mat"})
 		if err != nil {
 			t.Fatalf("RegisterMaterial failed: %v", err)
 		}
@@ -344,7 +344,7 @@ func TestImageIntrinsicSizeFit(t *testing.T) {
 		if !imgH.Valid() {
 			pix := make([]byte, 400*100*4) // 4:1 aspect ratio
 			var err error
-			imgH, err = c.UploadImageBytes(400, 100, pix, gpu.TexFormatRGBA8Premul)
+			imgH, err = c.Resources().UploadImageBytes(400, 100, pix, gpu.TexFormatRGBA8Premul)
 			if err != nil {
 				t.Fatalf("UploadImageBytes failed: %v", err)
 			}

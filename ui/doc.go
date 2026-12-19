@@ -27,7 +27,7 @@
 //   - Imperative controllers: UseScrollState/NewScrollState, UseSpringState/NewSpringState.
 //   - GPU-bound zero-rebuild motion: Spring(c, target, spec, from...), Transition(c, target, spec, from...), Presence,
 //     LayoutTransition, and Handle.BindOpacity / BindTranslate / BindTranslateX / BindTranslateY /
-//     BindScale / BindScaleX / BindScaleY / BindScaleXY / BindRotate / BindWidth / BindHeight drive L1 tracks directly on the GPU without Go rebuilds.
+//     BindScale / BindScaleX / BindScaleY / BindRotate / BindWidth / BindHeight drive L1 tracks directly on the GPU without Go rebuilds.
 //   - Scope-rebuilding layout motion: AnimateFloat(c, target, spec, from...) rebuilds the calling Scope per tick so animated
 //     values can drive layout geometry (width, height, padding) when GPU transform bindings are insufficient.
 //
@@ -38,7 +38,7 @@
 //
 // Tier 3 — Escape Hatches & Diagnostics:
 //   - Custom containers & rendering: Custom (with CustomLayout), Handle.Draw, Handle.DrawOver, Shader, Portal, AnchorTo, Responsive,
-//     Handle.Filters, Handle.BackdropFilters, and View/Ctx resource registration
+//     Handle.Filters, Handle.BackdropFilters, and View/Ctx.Resources() resource registration
 //     (RegisterMaterial, RegisterTexture, UploadImage).
 //   - Dev & diagnostics: View.Dev() (inspector, overrides, AuditParity, Diagnostics) and ui/uitest for deterministic virtual-clock testing.
 package ui
