@@ -540,6 +540,9 @@ func Menu(
 				}
 				switch ev.Key {
 				case input.KeyEnter, input.KeySpace, input.KeyDown:
+					if ev.Key != input.KeyDown && !isPlainActivateKey(ev) {
+						return
+					}
 					slot.suppressNextClick = false
 					slot.pendingFocus = 1
 					setOpen(true, focus.DismissProgrammatic, true)
@@ -1019,6 +1022,9 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 				}
 			}
 		case input.KeyEnter, input.KeySpace:
+			if !isPlainActivateKey(ev) {
+				return
+			}
 			if cur >= 0 {
 				activateIdx(cur, ev)
 				ev.StopPropagation()

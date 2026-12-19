@@ -113,12 +113,27 @@ func (s *popoverSlot) onClick(*ui.InputEvent) {
 	s.toggle()
 }
 
+// isPlainKey reports whether ev matches key without shortcut modifiers (Ctrl,
+// Super, or Alt) so modified presses reach window shortcuts.
+func isPlainKey(ev *ui.InputEvent, key input.Key) bool {
+	return ev != nil && ev.Key == key && ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0
+}
+
+// isPlainActivateKey reports whether ev is Enter or Space without shortcut
+// modifiers (Ctrl, Super, or Alt) so modified presses reach window shortcuts.
+func isPlainActivateKey(ev *ui.InputEvent) bool {
+	return isPlainKey(ev, input.KeyEnter) || isPlainKey(ev, input.KeySpace)
+}
+
 func (s *popoverSlot) onTriggerKey(ev *ui.InputEvent) {
 	if s.o.Disabled {
 		return
 	}
 	switch ev.Key {
 	case input.KeyEnter, input.KeySpace:
+		if !isPlainActivateKey(ev) {
+			return
+		}
 		s.suppressNextClick = false
 		s.toggle()
 		ev.StopPropagation()

@@ -506,3 +506,172 @@ func TestAttachOverlaysKeyedByHandle(t *testing.T) {
 		t.Fatalf("after handle swap: afterStateVal = %d, want 99", afterStateVal)
 	}
 }
+
+// Modified Enter/Space on Popover, Menu trigger, Menu item, and MenuBar trigger
+// must NOT activate them and MUST allow ui.OnWindowShortcut to fire.
+func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
+	t.Parallel()
+	mods := []input.Modifiers{input.ModCtrl, input.ModSuper, input.ModAlt}
+
+	t.Run("Popover", func(t *testing.T) {
+		t.Parallel()
+		open := ui.NewState(false)
+		var trigKey ui.NodeKey
+		var hits int
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			ui.Box(c).Fill().Body(func() {
+				for _, m := range mods {
+					ui.OnWindowShortcut(c, input.KeyEnter, m, func() { hits++ })
+					ui.OnWindowShortcut(c, input.KeySpace, m, func() { hits++ })
+				}
+				trigKey = overlay.Popover(c, open,
+					func(c *ui.Ctx, h ui.Handle, _ bool) {
+						h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
+					},
+					func(c *ui.Ctx, p overlay.PopoverContent) {
+						p.Handle.Size(ui.Px(100), ui.Px(40))
+					},
+					overlay.PopoverOpts{Label: "Pop"},
+				).Key()
+			})
+		}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
+		if err != nil {
+			t.Fatalf("NewTestView: %v", err)
+		}
+		defer tv.Close()
+		tv.StepFrame(0)
+		tv.View().Focus(trigKey)
+		for _, m := range mods {
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: m})
+		}
+		tv.StepFrame(16 * time.Millisecond)
+		if open.Peek() || hits != len(mods)*2 {
+			t.Fatalf("Popover modified Enter/Space: open=%v hits=%d, want false %d", open.Peek(), hits, len(mods)*2)
+		}
+		// Plain Enter still opens.
+		tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
+		tv.StepFrame(16 * time.Millisecond)
+		if !open.Peek() {
+			t.Fatal("expected plain Enter to open Popover")
+		}
+		tv.AssertNoDevWarnings(t)
+	})
+
+	t.Run("MenuTriggerAndItem", func(t *testing.T) {
+		t.Parallel()
+		open := ui.NewState(false)
+		var trigKey ui.NodeKey
+		var hits, picked int
+		items := []overlay.MenuItem{
+			{ID: "run", Label: "Run", OnSelect: func() { picked++ }},
+		}
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			ui.Box(c).Fill().Body(func() {
+				for _, m := range mods {
+					ui.OnWindowShortcut(c, input.KeyEnter, m, func() { hits++ })
+					ui.OnWindowShortcut(c, input.KeySpace, m, func() { hits++ })
+				}
+				trigKey = overlay.Menu(c, open, items,
+					func(c *ui.Ctx, h ui.Handle, _ bool) {
+						h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
+					},
+					func(c *ui.Ctx, h ui.Handle, _ overlay.MenuItem, _ overlay.MenuRenderItemState) {
+						h.Size(ui.Px(100), ui.Px(24))
+					},
+					overlay.MenuOpts{Label: "Actions"},
+				).Key()
+			})
+		}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
+		if err != nil {
+			t.Fatalf("NewTestView: %v", err)
+		}
+		defer tv.Close()
+		tv.StepFrame(0)
+		tv.View().Focus(trigKey)
+		// Trigger: modified Enter/Space must not open menu.
+		for _, m := range mods {
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: m})
+		}
+		tv.StepFrame(16 * time.Millisecond)
+		if open.Peek() || hits != len(mods)*2 {
+			t.Fatalf("Menu trigger modified Enter/Space: open=%v hits=%d, want false %d", open.Peek(), hits, len(mods)*2)
+		}
+		// Plain Enter opens menu and highlights first item.
+		tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
+		tv.Settle(10)
+		if !open.Peek() {
+			t.Fatal("expected plain Enter to open Menu")
+		}
+		// Item: modified Enter/Space must not activate item and must fire OnWindowShortcut.
+		hits = 0
+		for _, m := range mods {
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: m})
+		}
+		tv.StepFrame(16 * time.Millisecond)
+		if picked != 0 || !open.Peek() || hits != len(mods)*2 {
+			t.Fatalf("Menu item modified Enter/Space: picked=%d open=%v hits=%d, want 0 true %d", picked, open.Peek(), hits, len(mods)*2)
+		}
+		// Plain Enter activates item.
+		tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
+		tv.Settle(10)
+		if picked != 1 || open.Peek() {
+			t.Fatalf("expected plain Enter to activate Menu item: picked=%d open=%v", picked, open.Peek())
+		}
+		tv.AssertNoDevWarnings(t)
+	})
+
+	t.Run("MenuBarTrigger", func(t *testing.T) {
+		t.Parallel()
+		var trigKey ui.NodeKey
+		var activeIdx = -1
+		var hits int
+		sections := []overlay.MenuBarSection{
+			{ID: "file", Label: "File", Items: []overlay.MenuItem{{ID: "new", Label: "New"}}},
+		}
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			ui.Box(c).Fill().Body(func() {
+				for _, m := range mods {
+					ui.OnWindowShortcut(c, input.KeyEnter, m, func() { hits++ })
+					ui.OnWindowShortcut(c, input.KeySpace, m, func() { hits++ })
+				}
+				overlay.MenuBar(c, sections,
+					func(c *ui.Ctx, p overlay.MenuBarTriggerParts) {
+						trigKey = p.Handle.Key()
+						p.Handle.Pos(10, 10).Size(ui.Px(60), ui.Px(24))
+					},
+					func(c *ui.Ctx, h ui.Handle, _ overlay.MenuItem, _ overlay.MenuRenderItemState) {
+						h.Size(ui.Px(100), ui.Px(24))
+					},
+					overlay.MenuBarOpts{
+						Label:        "Main",
+						OnOpenChange: func(i int) { activeIdx = i },
+					},
+				)
+			})
+		}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
+		if err != nil {
+			t.Fatalf("NewTestView: %v", err)
+		}
+		defer tv.Close()
+		tv.StepFrame(0)
+		tv.View().Focus(trigKey)
+		for _, m := range mods {
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
+			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: m})
+		}
+		tv.StepFrame(16 * time.Millisecond)
+		if activeIdx != -1 || hits != len(mods)*2 {
+			t.Fatalf("MenuBar trigger modified Enter/Space: activeIdx=%d hits=%d, want -1 %d", activeIdx, hits, len(mods)*2)
+		}
+		// Plain Space opens section.
+		tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
+		tv.Settle(10)
+		if activeIdx != 0 {
+			t.Fatalf("expected plain Space to open MenuBar section, activeIdx=%d", activeIdx)
+		}
+		tv.AssertNoDevWarnings(t)
+	})
+}

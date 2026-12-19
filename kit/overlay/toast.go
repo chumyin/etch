@@ -64,6 +64,12 @@ func NewToastStore() *ToastStore {
 	}
 }
 
+// UseToastStore creates and retains an empty reactive ToastStore for the
+// lifetime of c's current scope.
+func UseToastStore(c *ui.Ctx) *ToastStore {
+	return ui.Use(c, NewToastStore)
+}
+
 func (s *ToastStore) bumpLocked() {
 	v := s.ver.Peek() + 1
 	s.ver.Set(v)

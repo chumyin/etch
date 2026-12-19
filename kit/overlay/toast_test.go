@@ -192,3 +192,28 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	store.DismissAll()
 	tv.Settle(10)
 }
+
+func TestUseToastStoreRetainsAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	if s := overlay.UseToastStore(nil); s == nil {
+		t.Fatal("UseToastStore(nil) returned nil")
+	}
+	tick := ui.NewState(0)
+	var seen []*overlay.ToastStore
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = tick.Get(c)
+		s := overlay.UseToastStore(c)
+		seen = append(seen, s)
+	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	tick.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(seen) < 2 || seen[0] == nil || seen[0] != seen[1] {
+		t.Fatalf("UseToastStore did not retain same instance across rebuilds: %v", seen)
+	}
+	tv.AssertNoDevWarnings(t)
+}

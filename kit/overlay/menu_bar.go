@@ -543,6 +543,9 @@ func MenuBar(
 							moveSection(idx, 1, slot.activeIdx.Peek() >= 0)
 							ev.StopPropagation()
 						case input.KeyDown, input.KeyEnter, input.KeySpace:
+							if ev.Key != input.KeyDown && !isPlainActivateKey(ev) {
+								return
+							}
 							slot.suppressNextClick = false
 							slot.roving.SetActive(idx)
 							slot.pendingMenuFocus = 1

@@ -155,6 +155,23 @@ func renderDialog(
 	render func(c *ui.Ctx, d DialogParts),
 	o DialogOpts,
 ) {
+	if render == nil {
+		renderDialogWith(c, open, docked, side, nil, o)
+		return
+	}
+	renderDialogWith(c, open, docked, side, func(c *ui.Ctx, d DialogParts, _ func(ui.DismissReason)) {
+		render(c, d)
+	}, o)
+}
+
+func renderDialogWith(
+	c *ui.Ctx,
+	open *ui.State[bool],
+	docked bool,
+	side SheetSide,
+	render func(c *ui.Ctx, d DialogParts, dismiss func(ui.DismissReason)),
+	o DialogOpts,
+) {
 	modal := !o.NonModal
 	dismissOutside := !o.NoDismissOnOutside && !o.Alert
 	dismissEscape := !o.NoDismissOnEscape
@@ -292,7 +309,7 @@ func renderDialog(
 					},
 				}
 				if !hold && render != nil {
-					render(c, d)
+					render(c, d, dismissWith)
 				}
 				if isOpen && !slot.wasOpen {
 					slot.wasOpen = true
