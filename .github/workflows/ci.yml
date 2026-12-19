@@ -84,23 +84,34 @@ jobs:
           GOOS=windows GOARCH=arm64 go vet ./...
 
   test:
-    name: test ${{ matrix.name }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux
+          - name: test linux
             os: ubuntu-latest
-            race_pkgs: "./ui/... ./kit/... ./internal/rt/... ./internal/update/... ./sys/... ./examples/... ./cmd/etch/..."
-          - name: macos
+            cgo: "0"
+            cmd: go test -count=1 ./...
+          - name: race linux
+            os: ubuntu-latest
+            cgo: "1"
+            cmd: go test -race -count=1 ./ui/... ./kit/... ./internal/rt/... ./internal/update/... ./sys/... ./examples/... ./cmd/etch/...
+          - name: test macos
             os: macos-latest
-            race_pkgs: "./internal/os/darwin/... ./internal/gpu/metal/... ./internal/rt/... ./ui/... ./kit/... ./sys/... ./internal/update/... ./examples/... ./cmd/etch/..."
-          - name: windows
+            cgo: "0"
+            cmd: go test -count=1 ./...
+          - name: race macos
+            os: macos-latest
+            cgo: "1"
+            cmd: go test -race -count=1 ./internal/os/darwin/... ./internal/gpu/metal/... ./internal/rt/... ./ui/... ./kit/... ./sys/... ./internal/update/... ./examples/... ./cmd/etch/...
+          - name: test windows
             os: windows-latest
-            race_pkgs: ""
+            cgo: "0"
+            cmd: go test -count=1 ./...
     env:
-      CGO_ENABLED: "0"
+      CGO_ENABLED: ${{ matrix.cgo }}
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -110,13 +121,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: test
+      - name: run tests
         shell: bash
-        run: go test -count=1 ./...
-
-      - name: test race
-        if: matrix.race_pkgs != ''
-        shell: bash
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race -count=1 ${{ matrix.race_pkgs }}
+        run: ${{ matrix.cmd }}
