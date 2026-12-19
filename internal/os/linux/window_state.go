@@ -5,6 +5,8 @@ package linux
 import (
 	"math"
 
+	"github.com/ekesti/wlx"
+	"github.com/ekesti/wlx/proto/core"
 	wlsurf "github.com/ekesti/wlx/surface"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -329,7 +331,7 @@ func (w *window) applyOpaqueRegion() {
 	if !w.opaque {
 		wlsurf.ClearOpaqueRegion(w.surface)
 	} else {
-		wlsurf.SetOpaqueRegion(w.b.wl.Compositor, w.surface, int32(w.width), int32(w.height))
+		setOpaqueRegion(w.b.wl.Compositor, w.surface, int32(w.width), int32(w.height))
 	}
 	w.opaqueApplied = true
 	w.appliedOpaque = w.opaque
@@ -377,8 +379,57 @@ func (w *window) applyInputRegion() {
 				rects = append(rects, wlsurf.Rect{X: int32(r.X), Y: int32(r.Y), W: int32(r.Width), H: int32(r.Height)})
 			}
 		}
-		wlsurf.SetInputRegion(w.b.wl.Compositor, w.surface, rects)
+		setInputRegion(w.b.wl.Compositor, w.surface, rects)
 	}
 	_ = w.surface.Commit()
 	w.b.flush()
+}
+
+// createRegion creates a wl_region clamped to version 1.
+// wlx's generated core.RegionInterface carries Wayland 1.25's version 7 while
+// older libwayland-client builds (e.g. Ubuntu 24.04's 1.22) expose wl_region v1,
+// causing wl_compositor.CreateRegion (which passes compositor.Version()) to fail
+// wlx/sys's core version check even though wl_region only defines v1 requests.
+func createRegion(comp core.Compositor) (core.Region, error) {
+	if comp.IsZero() {
+		return core.Region{}, wlx.ErrDestroyed
+	}
+	args := wlx.AcquireArgs()
+	args[0] = wlx.NewIDArg()
+	obj, err := comp.Marshal(1, &core.RegionInterface, 1, args[:1])
+	wlx.ReleaseArgs(args, 1)
+	if err != nil {
+		return core.Region{}, err
+	}
+	return core.RegionFromObject(obj), nil
+}
+
+func setOpaqueRegion(comp core.Compositor, surf core.Surface, w, h int32) {
+	if comp.IsZero() || surf.IsZero() {
+		return
+	}
+	reg, err := createRegion(comp)
+	if err != nil {
+		return
+	}
+	_ = reg.Add(0, 0, w, h)
+	_ = surf.SetOpaqueRegion(reg)
+	_ = reg.Destroy()
+}
+
+func setInputRegion(comp core.Compositor, surf core.Surface, rects []wlsurf.Rect) {
+	if comp.IsZero() || surf.IsZero() {
+		return
+	}
+	reg, err := createRegion(comp)
+	if err != nil {
+		return
+	}
+	for _, r := range rects {
+		if r.W > 0 && r.H > 0 {
+			_ = reg.Add(r.X, r.Y, r.W, r.H)
+		}
+	}
+	_ = surf.SetInputRegion(reg)
+	_ = reg.Destroy()
 }

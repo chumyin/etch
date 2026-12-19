@@ -248,7 +248,7 @@ func (ov *windowButtonsOverlay) setIgnoreMouse(ignore bool) {
 	if !ignore {
 		wlsurf.ClearInputRegion(ov.layer.surface)
 	} else {
-		wlsurf.SetInputRegion(ov.w.b.wl.Compositor, ov.layer.surface, nil)
+		setInputRegion(ov.w.b.wl.Compositor, ov.layer.surface, nil)
 	}
 	ov.layer.commit()
 }
