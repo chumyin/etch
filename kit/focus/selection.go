@@ -52,6 +52,11 @@ func NewSelectionModel[T any](mode SelectionMode, initial ...T) *SelectionModel[
 	return NewKeyedSelectionModel(mode, nil, initial...)
 }
 
+// UseSelectionModel pins a SelectionModel created with NewSelectionModel to the active ui.Scope.
+func UseSelectionModel[T any](c *ui.Ctx, mode SelectionMode, initial ...T) *SelectionModel[T] {
+	return ui.Use(c, func() *SelectionModel[T] { return NewSelectionModel(mode, initial...) })
+}
+
 func isStrictlyComparable(t reflect.Type) bool {
 	if t == nil || !t.Comparable() {
 		return false
@@ -98,6 +103,11 @@ func NewKeyedSelectionModel[T any](mode SelectionMode, key func(T) string, initi
 		m.hasAnchor = true
 	}
 	return m
+}
+
+// UseKeyedSelectionModel pins a keyed SelectionModel created with NewKeyedSelectionModel to the active ui.Scope.
+func UseKeyedSelectionModel[T any](c *ui.Ctx, mode SelectionMode, key func(T) string, initial ...T) *SelectionModel[T] {
+	return ui.Use(c, func() *SelectionModel[T] { return NewKeyedSelectionModel(mode, key, initial...) })
 }
 
 // SetKey installs (or replaces) the function that identifies items. The key

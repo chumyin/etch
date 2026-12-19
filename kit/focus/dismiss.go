@@ -54,6 +54,11 @@ func NewHoverDelayGroup(opts ...HoverDelayOpts) *HoverDelayGroup {
 	}
 }
 
+// UseHoverDelayGroup pins a HoverDelayGroup created with NewHoverDelayGroup to the active ui.Scope.
+func UseHoverDelayGroup(c *ui.Ctx, opts ...HoverDelayOpts) *HoverDelayGroup {
+	return ui.Use(c, func() *HoverDelayGroup { return NewHoverDelayGroup(opts...) })
+}
+
 // AllocID allocates a unique non-zero member ID within this group.
 func (g *HoverDelayGroup) AllocID() uint64 {
 	if g == nil {

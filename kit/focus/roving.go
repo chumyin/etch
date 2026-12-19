@@ -50,6 +50,11 @@ func NewRovingController(opts RovingOpts, activeIndex ...int) *RovingController 
 	}
 }
 
+// UseRovingController pins a RovingController created with NewRovingController to the active ui.Scope.
+func UseRovingController(c *ui.Ctx, opts RovingOpts, activeIndex ...int) *RovingController {
+	return ui.Use(c, func() *RovingController { return NewRovingController(opts, activeIndex...) })
+}
+
 // SetOpts updates roving configuration while preserving item registrations and state.
 func (r *RovingController) SetOpts(opts RovingOpts) {
 	if r != nil {
