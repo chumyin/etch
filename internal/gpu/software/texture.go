@@ -3,8 +3,8 @@ package software
 import (
 	"math"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 )
@@ -87,12 +87,14 @@ func (s *texSampler) sampleNormalized(u, v float32) [4]float32 {
 	if !s.ready {
 		return [4]float32{}
 	}
-	su, sv := s.u0+clamp01(u)*s.uw, s.v0+clamp01(v)*s.vh
 	if s.isYCbCr {
+		su, sv := s.u0+clamp01(u)*s.uw, s.v0+clamp01(v)*s.vh
 		r, g, b, a := sampleYCbCr(&s.desc, s.yStride, s.uvStride, s.sb, s.uvSB, su, sv, s.uvScaleX, s.uvScaleY, s.nearest)
 		return [4]float32{r, g, b, a}
 	}
-	r, g, b, a := sampleImage(s.img, s.sb, su, sv, s.nearest)
+	ru := (s.u0 - float32(s.sb.minX)) + clamp01(u)*s.uw
+	rv := (s.v0 - float32(s.sb.minY)) + clamp01(v)*s.vh
+	r, g, b, a := sampleImageRel(s.img, s.sb, ru, rv, s.nearest)
 	return [4]float32{r, g, b, a}
 }
 
@@ -102,6 +104,16 @@ func bilinearTapCoords(sb sampleBox, su, sv float32) (x0, y0, x1, y1 int, fx, fy
 	x, y := su-0.5, sv-0.5
 	fxInt, fyInt := fastFloor32(x), fastFloor32(y)
 	x0, y0 = min(max(fxInt, sb.minX), sb.maxX), min(max(fyInt, sb.minY), sb.maxY)
+	return x0, y0, min(x0+1, sb.maxX), min(y0+1, sb.maxY), clamp01(x - float32(fxInt)), clamp01(y - float32(fyInt))
+}
+
+func bilinearTapCoordsRel(sb sampleBox, ru, rv float32) (x0, y0, x1, y1 int, fx, fy float32) {
+	maxU, maxV := float32(sb.maxX-sb.minX)+0.5, float32(sb.maxY-sb.minY)+0.5
+	ru = min(max(ru, 0.5), maxU)
+	rv = min(max(rv, 0.5), maxV)
+	x, y := ru-0.5, rv-0.5
+	fxInt, fyInt := fastFloor32(x), fastFloor32(y)
+	x0, y0 = min(max(sb.minX+fxInt, sb.minX), sb.maxX), min(max(sb.minY+fyInt, sb.minY), sb.maxY)
 	return x0, y0, min(x0+1, sb.maxX), min(y0+1, sb.maxY), clamp01(x - float32(fxInt)), clamp01(y - float32(fyInt))
 }
 
@@ -120,8 +132,27 @@ func sampleChannelBox(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv floa
 	return bilerpU8(pix[y0Off+x0*bpp], pix[y0Off+x1*bpp], pix[y1Off+x0*bpp], pix[y1Off+x1*bpp], fx, fy)
 }
 
+func sampleChannelBoxRel(pix []byte, stride, bpp, ch int, sb sampleBox, ru, rv float32, nearest bool) float32 {
+	if nearest {
+		x := min(max(sb.minX+fastFloor32(ru), sb.minX), sb.maxX)
+		y := min(max(sb.minY+fastFloor32(rv), sb.minY), sb.maxY)
+		return float32(pix[y*stride+x*bpp+ch]) * inv255
+	}
+	x0, y0, x1, y1, fx, fy := bilinearTapCoordsRel(sb, ru, rv)
+	y0Off, y1Off := y0*stride+ch, y1*stride+ch
+	return bilerpU8(pix[y0Off+x0*bpp], pix[y0Off+x1*bpp], pix[y1Off+x0*bpp], pix[y1Off+x1*bpp], fx, fy)
+}
+
 func sampleRGBA8Box(pix []byte, stride int, sb sampleBox, su, sv float32) (r, g, b, a float32) {
 	x0, y0, x1, y1, fx, fy := bilinearTapCoords(sb, su, sv)
+	row0, row1, x0Off, x1Off := y0*stride, y1*stride, x0*4, x1*4
+	p00, p10, p01, p11 := pix[row0+x0Off:], pix[row0+x1Off:], pix[row1+x0Off:], pix[row1+x1Off:]
+	return bilerpU8(p00[0], p10[0], p01[0], p11[0], fx, fy), bilerpU8(p00[1], p10[1], p01[1], p11[1], fx, fy),
+		bilerpU8(p00[2], p10[2], p01[2], p11[2], fx, fy), bilerpU8(p00[3], p10[3], p01[3], p11[3], fx, fy)
+}
+
+func sampleRGBA8BoxRel(pix []byte, stride int, sb sampleBox, ru, rv float32) (r, g, b, a float32) {
+	x0, y0, x1, y1, fx, fy := bilinearTapCoordsRel(sb, ru, rv)
 	row0, row1, x0Off, x1Off := y0*stride, y1*stride, x0*4, x1*4
 	p00, p10, p01, p11 := pix[row0+x0Off:], pix[row0+x1Off:], pix[row1+x0Off:], pix[row1+x1Off:]
 	return bilerpU8(p00[0], p10[0], p01[0], p11[0], fx, fy), bilerpU8(p00[1], p10[1], p01[1], p11[1], fx, fy),
@@ -133,15 +164,20 @@ func sampleRGBA8Nearest(pix []byte, stride int, sb sampleBox, su, sv float32) (r
 	return float32(pix[off+0]) * inv255, float32(pix[off+1]) * inv255, float32(pix[off+2]) * inv255, float32(pix[off+3]) * inv255
 }
 
-func sampleImage(img gpu.ImageEntry, sb sampleBox, su, sv float32, nearest bool) (r, g, b, a float32) {
+func sampleRGBA8NearestRel(pix []byte, stride int, sb sampleBox, ru, rv float32) (r, g, b, a float32) {
+	off := min(max(sb.minY+fastFloor32(rv), sb.minY), sb.maxY)*stride + min(max(sb.minX+fastFloor32(ru), sb.minX), sb.maxX)*4
+	return float32(pix[off+0]) * inv255, float32(pix[off+1]) * inv255, float32(pix[off+2]) * inv255, float32(pix[off+3]) * inv255
+}
+
+func sampleImageRel(img gpu.ImageEntry, sb sampleBox, ru, rv float32, nearest bool) (r, g, b, a float32) {
 	if img.Format == gpu.FormatA8 {
-		cov := sampleChannelBox(img.Pix, img.Stride, 1, 0, sb, su, sv, nearest)
+		cov := sampleChannelBoxRel(img.Pix, img.Stride, 1, 0, sb, ru, rv, nearest)
 		return cov, cov, cov, cov
 	}
 	if nearest {
-		r, g, b, a = sampleRGBA8Nearest(img.Pix, img.Stride, sb, su, sv)
+		r, g, b, a = sampleRGBA8NearestRel(img.Pix, img.Stride, sb, ru, rv)
 	} else {
-		r, g, b, a = sampleRGBA8Box(img.Pix, img.Stride, sb, su, sv)
+		r, g, b, a = sampleRGBA8BoxRel(img.Pix, img.Stride, sb, ru, rv)
 	}
 	if img.Format == gpu.FormatBGRA8Premul {
 		r, b = b, r
@@ -229,23 +265,24 @@ func (r *Renderer) rasterizeGlyphRect(
 		ch = 3
 	}
 	invGW, invGH := 1.0/gw, 1.0/gh
+	ox, oy := u0-float32(sb.minX), v0-float32(sb.minY)
 	r.rasterizeItemPixels(sc, tgt, xf, clipIdx, zB, scale, bounds, func(_, _ int, dst []byte, lx, ly, clipCov float32) bool {
 		rx, ry := (lx-gx)*invGW, (ly-gy)*invGH
 		if rx < 0 || rx > 1 || ry < 0 || ry > 1 {
 			return false
 		}
-		su, sv := u0+rx*uw, v0+ry*vh
+		ru, rv := ox+rx*uw, oy+ry*vh
 		var sr, sg, sbC, sa float32
 		if isEmoji && pg.BPP == 4 {
 			if nearest {
-				sr, sg, sbC, sa = sampleRGBA8Nearest(pix, pStride, sb, su, sv)
+				sr, sg, sbC, sa = sampleRGBA8NearestRel(pix, pStride, sb, ru, rv)
 			} else {
-				sr, sg, sbC, sa = sampleRGBA8Box(pix, pStride, sb, su, sv)
+				sr, sg, sbC, sa = sampleRGBA8BoxRel(pix, pStride, sb, ru, rv)
 			}
 			a := ink[3] * clipCov
 			sr, sg, sbC, sa = sr*a, sg*a, sbC*a, sa*a
 		} else {
-			cov := sampleChannelBox(pix, pStride, pg.BPP, ch, sb, su, sv, nearest)
+			cov := sampleChannelBoxRel(pix, pStride, pg.BPP, ch, sb, ru, rv, nearest)
 			if cov <= 0 {
 				return false
 			}
