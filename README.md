@@ -1,3 +1,5 @@
+![Etch — Native desktop UI in pure Go](.github/assets/banner.svg)
+
 ## Etch
 
 Native cross-platform desktop UI framework for pure Go (`CGO_ENABLED=0`) on macOS, Windows, and Linux Wayland. Etch renders directly via **Metal**, **Direct3D 12**, **Vulkan 1.3**, and a deterministic **Software** backend — with native OS windows, text shaping, 120+ Hz GPU animations, AOT WGSL shaders, and headless `go test` support. No Electron, webviews, or C compiler.
