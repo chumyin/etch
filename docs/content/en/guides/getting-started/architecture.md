@@ -20,9 +20,9 @@ Steady-state scrolling, hovering, springing, FLIP transitions, and partial repai
 ::blueprint
 +++
 label = "Etch's five-tier architecture stack from Application down to OS bindings. Imports only point down; L3 kit reaches L1 motion, L0 gfx, and OS sys packages directly via public APIs."
-grid = [42, 23]
+grid = [42, 26]
 projection = "iso"
-origin = [11, 14]
+origin = [11, 17]
 parts = [
   { id = "os", at = [0, 0], size = [9, 7], z = 0, label = "OS · sys/* · native/*", fill = "solid" },
   { id = "l0", at = [0, 0], size = [9, 7], z = 3.2, label = "L0 · gfx/* · gpu/*", fill = "hatch" },
@@ -37,15 +37,15 @@ links = [
   { from = "l3", to = "os", at = [8.2, 5.8], style = "signal" },
 ]
 notes = [
-  { to = "app", at = [24, 3.5], text = "Composes any public layer" },
-  { to = "l3", at = [24, 6.7], text = "Public imports only — zero internal/*" },
-  { to = "l2", at = [24, 9.9], text = "Retained arena, scopes, layout, segments" },
-  { to = "l1", at = [24, 13.1], text = "ChannelBank, HitIndex, DirtyGrid, Pacer" },
-  { to = "l0", at = [24, 16.3], text = "GPUScene, RDGCompiler, Metal/D3D12/VK/SW" },
-  { to = "os", at = [24, 19.5], text = "etch, sys/*, native/*, i18n, c0/purego/wlx" },
+  { to = "app", at = [24, 6.5], text = "Composes any public layer" },
+  { to = "l3", at = [24, 9.7], text = "Public imports only — zero internal/*" },
+  { to = "l2", at = [24, 12.9], text = "Retained arena, scopes, layout, segments" },
+  { to = "l1", at = [24, 16.1], text = "ChannelBank, HitIndex, DirtyGrid, Pacer" },
+  { to = "l0", at = [24, 19.3], text = "GPUScene, RDGCompiler, Metal/D3D12/VK/SW" },
+  { to = "os", at = [24, 22.5], text = "etch, sys/*, native/*, i18n, c0/purego/wlx" },
 ]
 dims = [
-  { from = [1.5, 4], to = [1.5, 19], label = "imports only point down", offset = 0 },
+  { from = [1.5, 7], to = [1.5, 22], label = "imports only point down", offset = 0 },
 ]
 +++
 ::

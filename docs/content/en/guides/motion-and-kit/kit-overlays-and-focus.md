@@ -27,9 +27,9 @@ Every overlay wraps its lifecycle in [`ui.Presence`](./presence-and-flip.md) and
 ::blueprint
 +++
 label = "Isometric overlay layer stack: App Root at base, modal Backdrop and FocusTrap Dialog portal above, ModalExempt Toaster at ZOrder 10000 and Tooltip at ZOrder 20000, and OS-backed ui.Flyout menu windows escaping the host window frame."
-grid = [36, 25.5]
+grid = [36, 26.5]
 projection = "iso"
-origin = [10.5, 16]
+origin = [10.5, 17]
 parts = [
   { id = "app", at = [0, 0], size = [8, 8], z = 0, label = "App Root", fill = "solid" },
   { id = "back", at = [0, 0], size = [8, 8], z = 3.2, label = "Backdrop", fill = "hatch" },
@@ -43,12 +43,12 @@ links = [
   { from = "fly", to = "app", at = [7.2, 5.8], style = "dashed" },
 ]
 notes = [
-  { to = "fly", at = [20.5, 4.5], text = "Escapes frame · native shadow/material" },
-  { to = "tip", at = [20.5, 7.7], text = "ZOrder 20000 · ModalExempt · PassThrough" },
-  { to = "toast", at = [20.5, 10.9], text = "ZOrder 10000 · ModalExempt · RoleStatus/Alert" },
-  { to = "dlg", at = [20.5, 14.1], text = "FocusTrap · return focus on close" },
-  { to = "back", at = [20.5, 17.3], text = "Dimmed click-to-dismiss (unless Alert)" },
-  { to = "app", at = [20.5, 20.5], text = "Host window scene" },
+  { to = "fly", at = [20.5, 5.5], text = "Escapes frame · native shadow/material" },
+  { to = "tip", at = [20.5, 8.7], text = "ZOrder 20000 · ModalExempt · PassThrough" },
+  { to = "toast", at = [20.5, 11.9], text = "ZOrder 10000 · ModalExempt · RoleStatus/Alert" },
+  { to = "dlg", at = [20.5, 15.1], text = "FocusTrap · return focus on close" },
+  { to = "back", at = [20.5, 18.3], text = "Dimmed click-to-dismiss (unless Alert)" },
+  { to = "app", at = [20.5, 21.5], text = "Host window scene" },
 ]
 +++
 ::

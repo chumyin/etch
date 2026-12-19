@@ -14,9 +14,9 @@ Floating UI comes in two forms:
 ::blueprint
 +++
 label = "Overlay z-order stack: App View at base, auto-assigned Portals at 1000+seq, ModalScope blocking lower pointer input, Toaster at 10000 (modal-exempt), Tooltip at 20000 (modal-exempt), and OS Flyout as a separate child window above the host."
-grid = [46, 22]
+grid = [46, 24.5]
 projection = "iso"
-origin = [12, 13.5]
+origin = [12, 16]
 parts = [
   { id = "app", at = [0, 0], size = [9, 6.5], z = 0, label = "App View", fill = "solid" },
   { id = "portal", at = [0, 0], size = [9, 6.5], z = 3, label = "Portal (1000+seq)", fill = "grid" },
@@ -29,12 +29,12 @@ links = [
   { from = "flyout", to = "app", at = [8, 2.2], style = "signal" },
 ]
 notes = [
-  { to = "flyout", at = [26, 2.8], text = "Escapes window bounds (WorkArea clamp)" },
-  { to = "tip", at = [26, 6.0], text = "kit/overlay.Tooltip · ModalExempt" },
-  { to = "toast", at = [26, 9.0], text = "kit/overlay.Toaster · ModalExempt" },
-  { to = "modal", at = [26, 12.0], text = "Blocks pointer below; add FocusTrap for Tab" },
-  { to = "portal", at = [26, 15.0], text = "Viewport-relative when Inset* is set" },
-  { to = "app", at = [26, 18.0], text = "Base ui.View surface" },
+  { to = "flyout", at = [26, 5.3], text = "Escapes window bounds (WorkArea clamp)" },
+  { to = "tip", at = [26, 8.5], text = "kit/overlay.Tooltip · ModalExempt" },
+  { to = "toast", at = [26, 11.5], text = "kit/overlay.Toaster · ModalExempt" },
+  { to = "modal", at = [26, 14.5], text = "Blocks pointer below; add FocusTrap for Tab" },
+  { to = "portal", at = [26, 17.5], text = "Viewport-relative when Inset* is set" },
+  { to = "app", at = [26, 20.5], text = "Base ui.View surface" },
 ]
 +++
 ::
