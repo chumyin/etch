@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
@@ -50,8 +51,26 @@ func (s *devSupervisor) compile(parent context.Context, outPath string) (string,
 
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = s.cfg.WorkDir
+	cmd.Env = devBuildEnv(os.Environ(), s.cfg.WorkDir)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// devBuildEnv enforces Etch's pure-Go CGO_ENABLED=0 build contract and keeps
+// PWD aligned with cmd.Dir so `go build -overlay` matches canonical file paths.
+func devBuildEnv(env []string, workDir string) []string {
+	out := make([]string, 0, len(env)+2)
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "CGO_ENABLED=") || strings.HasPrefix(entry, "PWD=") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = append(out, "CGO_ENABLED=0")
+	if workDir != "" {
+		out = append(out, "PWD="+workDir)
+	}
+	return out
 }
 
 func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string, coldReset bool) {

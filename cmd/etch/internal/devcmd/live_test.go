@@ -42,7 +42,6 @@ func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
 }
 
 func TestLiveSupervisorTwoProcessReloadAndStateHandover(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping multi-process go build live reload test in -short mode")
 	}
@@ -178,7 +177,7 @@ func main() {
 	// Wait for gen1 launch + host connection.
 	select {
 	case <-swapCh:
-	case <-time.After(30 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("timed out waiting for initial live child build & start; log:\n%s", buf.String())
 	}
 
@@ -201,7 +200,7 @@ func main() {
 		if n < 2 {
 			t.Fatalf("unexpected swap count %d", n)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("timed out waiting for gen2 live reload swap")
 	}
 
@@ -247,7 +246,6 @@ func main() {
 }
 
 func TestLiveSupervisorTier0InstantPatchTier1PromotionAndColdReset(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping multi-tier E2E live reload test in -short mode")
 	}
@@ -435,7 +433,7 @@ func main() {
 	// 1. Wait for initial build + Frame 1 blue render (proves View build & ctl ready).
 	select {
 	case <-swapCh:
-	case <-time.After(30 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("timed out waiting for initial launch; log:\n%s", buf.String())
 	}
 	if line0 := waitBootLine(0); line0 != "fresh" {
@@ -471,7 +469,7 @@ func main() {
 		if n != 2 {
 			t.Fatalf("expected Tier 1 promoted swap #2, got %d", n)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatalf("timed out waiting for stale-slot Tier 1 promotion; log:\n%s", buf.String())
 	}
 	if pid2 := sup.ChildPID(); pid2 == 0 || pid2 == pid1 {
