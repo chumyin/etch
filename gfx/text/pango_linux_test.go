@@ -389,10 +389,16 @@ func TestGrayGlyphsWhereFontconfigAsksForSubpixels(t *testing.T) {
 				if b.pix == nil {
 					continue
 				}
-				drawn++
 				if b.color {
 					t.Errorf("settings %+v: glyph %d drawn as a color glyph", r, g.ID)
 				}
+				// Pango emits PANGO_GLYPH_UNKNOWN_FLAG for missing characters
+				// (e.g. CJK without fonts-noto-cjk); glyph renders those via
+				// missingGlyphTofu, a grayscale outline without subpixels.
+				if g.ID&pangoGlyphUnknow != 0 {
+					continue
+				}
+				drawn++
 				if b.subpixel != subpixel {
 					t.Errorf("settings %+v: glyph %d drawn with subpixels %v, want %v", r, g.ID, b.subpixel, subpixel)
 				}

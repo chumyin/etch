@@ -1208,7 +1208,9 @@ func TestTruncateMiddleSpans(t *testing.T) {
 	text := "src/components/settings/theme/picker.go"
 	name := strings.Index(text, "picker")
 	spans := []Span{{End: name}, {End: len(text), Size: 20}}
-	l := s.Layout(Params{Text: text, Style: Style{Size: 12}, Spans: spans, Width: 180, MaxLines: 1, TruncateMiddle: true})
+	// Wide enough for the balanced tail half to hold "picker.go" at Size 20
+	// in wider sans-serif fonts such as DejaVu Sans (~93px).
+	l := s.Layout(Params{Text: text, Style: Style{Size: 12}, Spans: spans, Width: 220, MaxLines: 1, TruncateMiddle: true})
 	cut, resume := checkMiddleCut(t, l)
 	if resume > name {
 		t.Fatalf("resumes at %d, after the name at %d", resume, name)
