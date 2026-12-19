@@ -128,7 +128,7 @@ func Checkbox(
 				toggle()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
-				if !o.Disabled && ev.Key == input.KeySpace {
+				if !o.Disabled && isPlainKey(ev, input.KeySpace) {
 					if !o.ReadOnly {
 						toggle()
 					}
@@ -241,7 +241,7 @@ func Toggle(
 				flip()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
-				if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+				if !o.Disabled && isPlainActivateKey(ev) {
 					if !o.ReadOnly {
 						flip()
 					}
@@ -477,7 +477,7 @@ func CheckboxGroup[T any](
 								toggle()
 							}).
 							OnKeyDown(func(ev *ui.InputEvent) {
-								if !itemDis && ev.Key == input.KeySpace {
+								if !itemDis && isPlainKey(ev, input.KeySpace) {
 									if !o.ReadOnly {
 										toggle()
 									}

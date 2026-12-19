@@ -115,7 +115,7 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 				}
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
-				if !o.Disabled && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+				if !o.Disabled && isPlainActivateKey(ev) {
 					firePress(press, onClick, ev)
 					ev.StopPropagation()
 				} else if o.StopPropagation && ev != nil {
@@ -236,7 +236,7 @@ func ToggleButton(
 				flip()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
-				if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+				if !o.Disabled && isPlainActivateKey(ev) {
 					flip()
 					ev.StopPropagation()
 				} else if o.StopPropagation && ev != nil {
@@ -325,7 +325,7 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 				}
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
-				if !o.Disabled && ev.Key == input.KeyEnter {
+				if !o.Disabled && isPlainKey(ev, input.KeyEnter) {
 					firePress(press, onNavigate, ev)
 					ev.StopPropagation()
 				}
@@ -335,6 +335,16 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 		}
 	}
 	return h
+}
+
+func isPlainKey(ev *ui.InputEvent, key input.Key) bool {
+	return ev != nil && ev.Key == key && ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0
+}
+
+// isPlainActivateKey reports whether ev is Enter or Space without shortcut
+// modifiers (Ctrl, Super, or Alt) so modified presses reach window shortcuts.
+func isPlainActivateKey(ev *ui.InputEvent) bool {
+	return isPlainKey(ev, input.KeyEnter) || isPlainKey(ev, input.KeySpace)
 }
 
 func firePress(press func(*ui.InputEvent), fn func(), ev *ui.InputEvent) {

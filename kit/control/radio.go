@@ -257,7 +257,7 @@ func RadioGroup[T any](
 									}
 									return
 								}
-								if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
+								if isPlainActivateKey(ev) {
 									if !o.ReadOnly {
 										selectIndex(idx)
 									}

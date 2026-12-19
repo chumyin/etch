@@ -119,7 +119,7 @@ func Disclosure(
 					toggle()
 				}).
 				OnKeyDown(func(ev *ui.InputEvent) {
-					if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+					if !o.Disabled && isPlainActivateKey(ev) {
 						toggle()
 						ev.StopPropagation()
 					}
@@ -401,7 +401,7 @@ func Accordion[T any](
 									if _, moved := st.roving.HandleKey(c, idx, ev); moved {
 										return
 									}
-									if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
+									if isPlainActivateKey(ev) {
 										toggleItem(v)
 										ev.StopPropagation()
 									}
