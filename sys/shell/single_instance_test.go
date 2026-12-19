@@ -370,15 +370,16 @@ func TestSingleInstanceTimeoutOnDeadSocket(t *testing.T) {
 
 func TestForwardToFirstInstanceRequiresAck(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	if runtime.GOOS != "windows" {
-		var err error
-		dir, err = os.MkdirTemp("/tmp", "etch-ack-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if runtime.GOOS == "windows" {
+		// Windows t.TempDir() paths exceed the 108-byte AF_UNIX sun_path limit;
+		// TestSingleInstanceWindowsLongTempDir covers Windows forwarding.
+		t.Skip("unix socket path length")
 	}
+	dir, err := os.MkdirTemp("/tmp", "etch-ack-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

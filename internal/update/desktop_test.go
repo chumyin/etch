@@ -12,14 +12,14 @@ import (
 func TestDesktopEntry(t *testing.T) {
 	dir := t.TempDir()
 	packaged := "[Desktop Entry]\nName=My App\nExec=my-app %U\nIcon=my-app\nX-Other=Exec=my-app\nTryExec=my-app-helper\nKeywords=a;b;"
-	want := "[Desktop Entry]\nName=My App\nExec=\"" + dir + "/my-app\" %U\nIcon=my-app\nX-Other=Exec=my-app\nTryExec=my-app-helper\nKeywords=a;b;\n"
+	want := "[Desktop Entry]\nName=My App\nExec=\"" + escapeDesktopQuoted(dir+"/my-app") + "\" %U\nIcon=my-app\nX-Other=Exec=my-app\nTryExec=my-app-helper\nKeywords=a;b;\n"
 	if got := desktopEntry(packaged, dir, "my-app"); got != want {
 		t.Errorf("without an icon:\n%s\nwant:\n%s", got, want)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "my-app.png"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want = "[Desktop Entry]\nName=My App\nExec=\"" + dir + "/my-app\"\nIcon=" + dir + "/my-app.png\n"
+	want = "[Desktop Entry]\nName=My App\nExec=\"" + escapeDesktopQuoted(dir+"/my-app") + "\"\nIcon=" + dir + "/my-app.png\n"
 	if got := desktopEntry("[Desktop Entry]\nName=My App\nExec=my-app\nIcon=my-app\n", dir, "my-app"); got != want {
 		t.Errorf("with an icon:\n%s\nwant:\n%s", got, want)
 	}
@@ -29,7 +29,7 @@ func TestDesktopEntry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "my-app.svg"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want = "[Desktop Entry]\nName=My App\nExec=\"" + dir + "/my-app\"\nIcon=" + dir + "/my-app.svg\n"
+	want = "[Desktop Entry]\nName=My App\nExec=\"" + escapeDesktopQuoted(dir+"/my-app") + "\"\nIcon=" + dir + "/my-app.svg\n"
 	if got := desktopEntry("[Desktop Entry]\nName=My App\nExec=my-app\nIcon=my-app\n", dir, "my-app"); got != want {
 		t.Errorf("with svg icon:\n%s\nwant:\n%s", got, want)
 	}
@@ -115,7 +115,7 @@ func TestRefreshDesktopEntry(t *testing.T) {
 	if err := RefreshDesktopEntry(dir, "my-app"); err != nil {
 		t.Fatal(err)
 	}
-	want := "[Desktop Entry]\nType=Application\nName=My App\nExec=\"" + linked + "/my-app\" %U\nIcon=" + linked + "/my-app.png\nMimeType=application/x-note;application/x-todo;\n"
+	want := "[Desktop Entry]\nType=Application\nName=My App\nExec=\"" + escapeDesktopQuoted(linked+"/my-app") + "\" %U\nIcon=" + linked + "/my-app.png\nMimeType=application/x-note;application/x-todo;\n"
 	if got := read(entryPath); got != want {
 		t.Errorf("entry:\n%s\nwant:\n%s", got, want)
 	}
