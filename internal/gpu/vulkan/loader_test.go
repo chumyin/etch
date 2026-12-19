@@ -253,6 +253,10 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 	runtime.KeepAlive(layerPtrs)
 	runtime.KeepAlive(extPtrs)
 	runtime.KeepAlive(keepC)
+	const vkErrorIncompatibleDriver vkResult = -9
+	if res == vkErrorIncompatibleDriver {
+		t.Skipf("vulkan unavailable: vkCreateInstance returned VK_ERROR_INCOMPATIBLE_DRIVER (%d)", res)
+	}
 	if res != vkSuccess || inst == 0 {
 		t.Fatalf("vkCreateInstance failed: res=%d inst=%#x extCount=%d hasPortability=%v flags=%#x exts=%d", res, inst, extCount, hasPortability, ci[2], len(extPtrs))
 	}

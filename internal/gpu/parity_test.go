@@ -6,17 +6,29 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/gfx/atlas"
 	"github.com/ekesti/etch/internal/gfx/gpu"
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/gpu/vulkan"
 )
+
+func isVulkanUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "dlopen failed") ||
+		strings.Contains(s, "VkResult=-9") ||
+		strings.Contains(s, "no compatible physical device") ||
+		strings.Contains(s, "no physical devices found")
+}
 
 func compilePlanFor(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode) *gpu.RDGPlan {
 	var c gpu.RDGCompiler
@@ -426,6 +438,9 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 	defer mtlR.Destroy()
 	vkR, err := vulkan.NewOffscreenRenderer(W, H, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("vulkan.NewOffscreenRenderer: %v", err)
 	}
 	defer vkR.Destroy()
@@ -720,6 +735,9 @@ func TestRendererFeaturesThreeWayParity(t *testing.T) {
 	defer mtlR.Destroy()
 	vkR, err := vulkan.NewOffscreenRenderer(W, H, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("vulkan.NewOffscreenRenderer: %v", err)
 	}
 	defer vkR.Destroy()

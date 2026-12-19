@@ -4,6 +4,7 @@ package vulkan
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -12,6 +13,17 @@ import (
 	"github.com/ekesti/etch/internal/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
 )
+
+func isVulkanUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "dlopen failed") ||
+		strings.Contains(s, "VkResult=-9") ||
+		strings.Contains(s, "no compatible physical device") ||
+		strings.Contains(s, "no physical devices found")
+}
 
 func testScene(w, h int, scale float32) *scene.GPUScene {
 	return &scene.GPUScene{
@@ -84,6 +96,9 @@ func renderBothParity(t *testing.T, w, h int, scale float32, sc *scene.GPUScene,
 	var err error
 	r, err = NewOffscreenRenderer(w, h, scale)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	sw := software.NewRenderer(w, h, scale)
@@ -141,6 +156,9 @@ func assertRegionParity(t *testing.T, label string, vkPix, swPix []byte, strideW
 func TestVulkanLifecycleCapsExportResidencyAndVVL(t *testing.T) {
 	r, err := NewOffscreenRenderer(32, 24, 2)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer func() {
@@ -502,6 +520,9 @@ func TestVulkanBlurPoolReuseNoSquashAndNoStaleHijack(t *testing.T) {
 	const W, H = 128, 256
 	r, err := NewOffscreenRenderer(W, H, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer func() {
@@ -698,6 +719,9 @@ func TestVulkanPartialDirtyOverlapAndFullPoolDirtySameVersion(t *testing.T) {
 	const W, H = 128, 128
 	r, err := NewOffscreenRenderer(W, H, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer func() {
@@ -780,6 +804,9 @@ func TestVulkanTBDRMemorylessLayersMasksBlendsAndMixedBlur(t *testing.T) {
 	const w, h = 352, 128
 	r, err := NewOffscreenRenderer(w, h, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer func() {
@@ -1032,6 +1059,9 @@ func TestVulkanPoolSyncSparseUploadsAndSinglePatchAuthority(t *testing.T) {
 	const w, h = 128, 128
 	r, err := NewOffscreenRenderer(w, h, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer func() {
@@ -1161,6 +1191,9 @@ func TestVulkanGPUCullToCPUDrawListTransitionVVL(t *testing.T) {
 	const w, h = 256, 256
 	r, err := NewOffscreenRenderer(w, h, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer func() {
@@ -1294,6 +1327,9 @@ func TestVulkanAtlas16PagesAndGenBumpClear(t *testing.T) {
 
 	r2, err := NewOffscreenRenderer(64, 64, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer r2.Destroy()
@@ -1357,11 +1393,17 @@ func TestVulkanSharedTextureRegistryFenceAndMultiWindowCustomPSO(t *testing.T) {
 
 	r1, err := NewOffscreenRenderer(32, 32, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer r1: %v", err)
 	}
 	defer r1.Destroy()
 	r2, err := NewOffscreenRenderer(32, 32, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer r2: %v", err)
 	}
 
@@ -1461,6 +1503,9 @@ func TestVulkanMinimizedSwapchainExtentAndYCbCrOverflow(t *testing.T) {
 	// Verify NV12/I420 cannot partially bind and wrap/alias chroma to slot 0 when nextTexIdx == maxBoundTextures-1.
 	r, err := NewOffscreenRenderer(32, 32, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer r.Destroy()
@@ -1517,6 +1562,9 @@ func TestVulkanMinimizedSwapchainExtentAndYCbCrOverflow(t *testing.T) {
 func BenchmarkVulkanCPUEncode(b *testing.B) {
 	r, err := NewOffscreenRenderer(1280, 720, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			b.Skipf("vulkan unavailable: %v", err)
+		}
 		b.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer r.Destroy()
@@ -1559,11 +1607,17 @@ func BenchmarkVulkanCPUEncode(b *testing.B) {
 func TestVulkanOffscreenExportCompositeAndResizeVVL(t *testing.T) {
 	ovR, err := NewOffscreenRenderer(128, 128, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer(overlay): %v", err)
 	}
 	defer ovR.Destroy()
 	hostR, err := NewOffscreenRenderer(128, 128, 1)
 	if err != nil {
+		if isVulkanUnavailable(err) {
+			t.Skipf("vulkan unavailable: %v", err)
+		}
 		t.Fatalf("NewOffscreenRenderer(host): %v", err)
 	}
 	defer hostR.Destroy()
