@@ -15,7 +15,7 @@ Run on DGX Spark (`ARM64` · `Vulkan 1.4.341` · `fakeland` 1280×800 @ 144 Hz �
 +++
 source = "benchmarks/gui-bench.json"
 highlight = ["etch", "nsh", "mygo"]
-colors = { etch = "orange", mygo = "blue", nsh = "green" }
+colors = { etch = "accent", mygo = "blue", nsh = "green" }
 details = "#conditions"
 default_size = "3000"
 default_scale = "linear"
@@ -30,7 +30,7 @@ Medians at the selected size. Best value in each column is green, worst is red; 
 +++
 source = "benchmarks/gui-bench.json"
 section = "metrics"
-colors = { etch = "orange", mygo = "blue", nsh = "green" }
+colors = { etch = "accent", mygo = "blue", nsh = "green" }
 default_size = "3000"
 +++
 ::
@@ -43,7 +43,7 @@ Per-frame CPU cost, vblank slack, GPU fence latency, and partial damage inside t
 +++
 source = "benchmarks/gui-bench.json"
 section = "headroom"
-colors = { etch = "orange", mygo = "blue", nsh = "green" }
+colors = { etch = "accent", mygo = "blue", nsh = "green" }
 default_size = "3000"
 +++
 ::
@@ -53,7 +53,7 @@ default_size = "3000"
 ::benchmark-meta
 +++
 source = "benchmarks/gui-bench.json"
-colors = { etch = "orange", mygo = "blue", nsh = "green" }
+colors = { etch = "accent", mygo = "blue", nsh = "green" }
 +++
 ::
 

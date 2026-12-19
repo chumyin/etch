@@ -28,6 +28,7 @@ branch = "main"
 dir = "docs"
 
 [theme]
+accent = "#9a88dc"
 scheme = "auto"
 
 [footer]
