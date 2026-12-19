@@ -218,21 +218,21 @@ Etch stores decoded raster images in a per-surface `ImageCache` bounded by a **1
 
 ### Uploading & Deleting Images
 
-Both `*ui.Ctx` (inside builders) and `*ui.View` expose identical image lifecycle methods:
+Both `c.Resources()` (safe inside builders and across frames, e.g. in `ui.Use` disposers) and `*ui.View` expose identical image lifecycle methods:
 
 ```go [image_upload.go]
 // Upload any standard Go image.Image (PNG, JPEG, WebP, etc.).
 // Automatically converts non-premultiplied or arbitrary formats to premultiplied RGBA8.
 // Fast-paths tightly-packed *image.RGBA at origin (0,0) with zero extra copy.
-imgHandle, err := c.UploadImage(decodedImg)
+imgHandle, err := c.Resources().UploadImage(decodedImg)
 
 // Upload tightly-packed premultiplied RGBA8 or BGRA8 bytes directly.
 // len(data) MUST equal w * h * 4.
 // Only gpu.TexFormatRGBA8Premul and gpu.TexFormatBGRA8Premul are accepted.
-imgHandle, err := c.UploadImageBytes(w, h, pixels, gpu.TexFormatRGBA8Premul)
+imgHandle, err := c.Resources().UploadImageBytes(w, h, pixels, gpu.TexFormatRGBA8Premul)
 
 // Release an image handle when no longer needed.
-c.DeleteImage(imgHandle)
+c.Resources().DeleteImage(imgHandle)
 ```
 
 ::callout
@@ -241,7 +241,7 @@ type = "warning"
 title = "Two Important UploadImage Lifecycle Traps"
 +++
 1. **`errViewNotAttached` before window creation:** Calling `view.UploadImage` or `view.UploadImageBytes` *before* `etch.NewWindow` attaches `view.Content()` fails immediately with `errViewNotAttached` (`"ui: view is not attached to a surface"`).
-2. **No `c.View()` accessor:** `*ui.Ctx` does not expose a `View()` method and must never be stored across frames — so a `ui.Use` disposer inside a component cannot call `DeleteImage` unless you plumb `*ui.View` in manually.
+2. **Never retain `*ui.Ctx` across frames:** `*ui.Ctx` does not expose a `View()` method or direct resource methods — capture `res := c.Resources()` (which *is* goroutine-safe and valid across frames until detach) when calling `DeleteImage` inside a `ui.Use` disposer, or use `*ui.View` directly.
 
 **Never call `UploadImage` unconditionally on every frame inside a builder.** For component-scoped images (including `//go:embed` PNG/JPEG assets), use `ui.AsyncImage`, which handles decoding, cache pinning, and automatic `Dispose()` on unmount. For app-wide preloaded handles, call `view.UploadImage` inside `etch.App.WhenReady` *after* `etch.NewWindow` attaches the view.
 ::

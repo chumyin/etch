@@ -22,20 +22,20 @@ import (
 
 ## Inbound Public API Overview
 
-Both `*ui.Ctx` (inside builders) and `*ui.View` expose the inbound external texture lifecycle:
+Both `c.Resources()` (safe inside builders and across frames) and `*ui.View` expose the inbound external texture lifecycle:
 
 ```go [texture_lifecycle.go]
 // 1. Register a new external texture slot and initial frame descriptor.
-tex, err := c.RegisterTexture(desc)
+tex, err := c.Resources().RegisterTexture(desc)
 
 // 2. Atomically swap the backing descriptor when a new producer frame arrives.
 //    Returns a new generational gpu.TextureHandle; queues the previous frame's
 //    OnRelease callback in the GPU retire ring.
-tex, err = c.UpdateTexture(tex, nextDesc)
+tex, err = c.Resources().UpdateTexture(tex, nextDesc)
 
 // 3. Delete the slot when done (matching generation required).
 //    Queues the active frame's OnRelease callback in the GPU retire ring.
-c.DeleteTexture(tex)
+c.Resources().DeleteTexture(tex)
 ```
 
 ::callout
@@ -199,7 +199,7 @@ nextHandle, err := view.UpdateTexture(texHandle, gpu.ExternalTextureDesc{
 Works identically across Metal, D3D12, Vulkan, and Software without platform-specific code:
 
 ```go [video_cpu_buffer.go]
-tex, err := c.RegisterTexture(gpu.ExternalTextureDesc{
+tex, err := c.Resources().RegisterTexture(gpu.ExternalTextureDesc{
 	Kind:            gpu.ExternalHandleSoftwareBuffer,
 	Width:           w,
 	Height:          h,

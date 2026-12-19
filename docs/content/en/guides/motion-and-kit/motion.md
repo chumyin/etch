@@ -413,8 +413,8 @@ You can derive multiple animated outputs from a single spring, transition, or sc
 
 - **Scalar math**:
   - `ui.Lerp(c, a, b, t)` — linear interpolation `a + (b-a)*t`
-  - `f.Clamp(c, lo, hi)` / `ui.Clamp(c, f, lo, hi)`
-  - `f.Smoothstep(c, edge0, edge1)` / `ui.Smoothstep(c, edge0, edge1, f)`
+  - `f.Clamp(c, lo, hi)`
+  - `f.Smoothstep(c, edge0, edge1)`
   - `f.Mul(c, k)` / `ui.Mul(c, a, b)`
   - `f.Add(c, d)` / `ui.Add(c, a, b)`
   - `f.Remap(c, inMin, inMax, outMin, outMax)`
@@ -431,8 +431,8 @@ You can derive multiple animated outputs from a single spring, transition, or sc
 | `h.BindOpacity(alpha Float)` | Layer opacity in `[0..1]` |
 | `h.BindTranslate(x, y Float)` | 2D translation in DIPs |
 | `h.BindTranslateX(x Float)` / `h.BindTranslateY(y Float)` | Single-axis translation in DIPs |
-| `h.BindScale(s Float)` / `h.BindScaleXY(sx, sy Float)` | Uniform or independent X/Y scale (around `TransformOrigin`) |
-| `h.BindScaleX(sx Float)` / `h.BindScaleY(sy Float)` | Single-axis scale |
+| `h.BindScale(s Float)` | Uniform scale (around `TransformOrigin`) |
+| `h.BindScaleX(sx Float)` / `h.BindScaleY(sy Float)` | Single-axis scale (chain `.BindScaleX(sx).BindScaleY(sy)` for independent X/Y) |
 | `h.BindRotate(rad Float)` | 2D rotation in radians (around `TransformOrigin`) |
 | `h.BindSize(w, h Float)` / `h.BindWidth(w Float)` / `h.BindHeight(h Float)` | GPU box/clip dimensions without re-running L2 layout |
 | `h.Bg(ui.Mix(c, a, b, t))` / `h.Fg(ui.Mix(c, a, b, t))` | Fill or text color interpolation |

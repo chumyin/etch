@@ -332,7 +332,7 @@ name = "ui.Scope"
 lang = "go"
 type = 'func(c *Ctx, fn func(*Ctx))'
 +++
-Reactive isolation boundary: isolates inner `State[T]`{.ts-type} subscriptions so child updates do not rebuild parent scopes, while always re-running `fn` when the parent rebuilds (safe for reading plain Go props).
+Reactive isolation boundary: isolates inner `State[T]`{.ts-type} subscriptions so child updates do not rebuild parent scopes, while always re-running `fn` when the parent rebuilds (safe for reading plain Go props). Multi-child `Scope` inside `Row`/`Col` inherits the enclosing container's direction and matching gap (when unset) while preserving its relayout and retained-segment boundary.
 ::
 
 ::param-field
@@ -471,8 +471,9 @@ func (c *Ctx) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout
 func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool
 func (c *Ctx) CanShowDefinition() bool
 func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool
-// *Ctx also mirrors *View's GPU/image methods (UploadImage*, DeleteImage, Register/Update/DeleteMaterial,
-// Register/Update/DeleteTexture, UseShader) with identical signatures.
+// Access GPU/image/material/texture/shader lifecycle methods via c.Resources() (returns Resources,
+// which mirrors *View's UploadImage*, DeleteImage, Register/Update/DeleteMaterial,
+// Register/Update/DeleteTexture, and UseShader methods and is safe to retain across frames/goroutines).
 
 // Scopes, Keys, Slots, Tasks & Timers:
 type ForVirtualizeMode uint8 // ForVirtualizeAuto, ForVirtualizeAlways, ForVirtualizeNever
@@ -776,7 +777,7 @@ func FixedViewportSource(count int, itemHeight float32, build func(*Ctx, int)) V
 // Structure: Body(func()), Valid() bool, Key() NodeKey, Ref(*Ref), TestID(string),
 //   Anchor(func(*NodeAnchor)), OnLayout(func(bounds, visible geom.RectF)), Collapsed(), RelayoutBoundary()
 // Sizing: Size(w, h Size), W(Size), H(Size), Fill(), MinSize(w, h Size), MinW(Size), MinH(Size),
-//   MaxSize(w, h Size), MaxW(Size), MaxH(Size), Aspect(float32),
+//   MaxW(Size), MaxH(Size), Aspect(float32),
 //   Shrink(weight float32) // default is 0, unlike CSS flexbox
 // Flex & Align: Row(), Col(), Gap(float32), RowColGap(row, col float32), Align(main, cross Align),
 //   Justify(Align), Cross(Align), Center(), AlignSelf(Align), AlignContent(Align), Dir(Dir)
@@ -1195,7 +1196,6 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 func Pulse(c *Ctx, opts PulseOpts) Float
 func Add(c *Ctx, a, b Float) Float; func Mul(c *Ctx, a, b Float) Float; func Div(c *Ctx, a, b Float) Float; func Recip(c *Ctx, f Float) Float
 func Lerp(c *Ctx, a, b float32, t Float) Float
-func Clamp(c *Ctx, f Float, lo, hi float32) Float; func Smoothstep(c *Ctx, edge0, edge1 float32, f Float) Float
 func OnSettle(c *Ctx, f Float, fn func())
 // Float methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
 func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
@@ -1241,7 +1241,7 @@ type Flyout struct { /* unexported */ } // Show(focus bool); Focus(); Close(); I
 // Handle Motion, Scroll & Pan methods (return Handle unless noted):
 // BindOpacity(Float), BindRadius(Float), BindBorderWidth(Float), BindBorderOpacity(Float),
 // BindTranslate(x, y Float), BindTranslateX/Y(Float), BindScale(Float),
-// BindScaleX/Y(Float), BindScaleXY(sx, sy Float), BindRotate(Float), BindWidth/Height(Float),
+// BindScaleX/Y(Float), BindRotate(Float), BindWidth/Height(Float),
 // BindSize(w, h Float), HoverFloat(...SpringSpec) Float, LayoutTransition(LayoutTransitionOpts),
 // Scroll(...ScrollOpts), OnPan(PanOpts)
 ```

@@ -61,16 +61,16 @@ flowchart LR
 | :--- | :--- | :--- |
 | Cards, chrome, borders, gradients, shadows, backdrop blur | Declarative `ui.Handle` facets (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropBlur`) | Zero-rebuild L1 motion/hover leasing and automatic dirty-rect tracking. |
 | Charts, waveforms, custom vector overlays, bespoke 2D graphics | `ui.Draw` / `Handle.Draw` / `Handle.DrawOver` with `*ui.Canvas` | Retained per-node command segments; redraw on demand with `ref.RequestDraw()` without running layout. |
-| Static or decoded raster assets (PNG/JPEG/WebP, thumbnails) | `c.UploadImage` / `c.UploadImageBytes` + `ui.Image` or `ui.AsyncImage` | Managed 128 MiB LRU `ImageCache` with automatic pinning and eviction. |
+| Static or decoded raster assets (PNG/JPEG/WebP, thumbnails) | `c.Resources().UploadImage` / `c.Resources().UploadImageBytes` + `ui.Image` or `ui.AsyncImage` | Managed 128 MiB LRU `ImageCache` with automatic pinning and eviction. |
 | Icons, illustrations, theme-aware diagrams | `svg.Parse` / `svg.ParseBasic` + `ui.SVG` | Pure-Go DOM/CSS compilation, zero-alloc emission, resolution-independent GPU curve rendering. |
 | Procedural effects, color grading, custom glass, video shaders | `*.etch.wgsl` + `go tool etch shaders` + `ui.Shader` / `ui.MaterialShader` | Standard W3C WGSL compiled AOT to SPIR-V 1.6, MSL 3.0/`MTLLib`, and HLSL SM 5.1 with zero runtime compiler bloat. |
-| Live video frames, camera feeds, external 3D/OpenGL/Metal/Vulkan/D3D12 surfaces | `c.RegisterTexture` / `c.UpdateTexture` + `ui.Texture` or WGSL `Tex0..Tex3` | Zero-copy native handle import (`IOSurface`, `MTLTexture`, `DXGIShared`, `VkImage`, `DMABuf`) with hardware sync & fence-gated `OnRelease`. |
+| Live video frames, camera feeds, external 3D/OpenGL/Metal/Vulkan/D3D12 surfaces | `c.Resources().RegisterTexture` / `c.Resources().UpdateTexture` + `ui.Texture` or WGSL `Tex0..Tex3` | Zero-copy native handle import (`IOSurface`, `MTLTexture`, `DXGIShared`, `VkImage`, `DMABuf`) with hardware sync & fence-gated `OnRelease`. |
 
 ## Public Packages vs. Engine Internals
 
 Application code imports only the stable public graphics packages:
 
-- `github.com/ekesti/etch/ui` — declarative widgets (`Image`, `AsyncImage`, `Texture`, `SVG`, `Shader`, `Draw`), `Canvas`, `Brush`, `Shadow`, `Material`, and resource lifecycle methods on `*ui.Ctx` / `*ui.View`.
+- `github.com/ekesti/etch/ui` — declarative widgets (`Image`, `AsyncImage`, `Texture`, `SVG`, `Shader`, `Draw`), `Canvas`, `Brush`, `Shadow`, `Material`, and resource lifecycle methods on `c.Resources()` / `*ui.View`.
 - `github.com/ekesti/etch/gfx/geom` — `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`.
 - `github.com/ekesti/etch/gfx/gpu` — lightweight generational handles (`ImageHandle`, `TextureHandle`, `MaterialHandle`), opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`.
 - `github.com/ekesti/etch/gfx/svg` — pure-Go SVG parser, CSS cascade, path builder, stroke expander, and `Doc` emitter.

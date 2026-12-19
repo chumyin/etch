@@ -96,6 +96,8 @@ Every `ui.View` starts with a root scope. If you read `state.Get(c)` directly in
 | **`ui.Scope(c, fn)`** | **Re-runs `fn`** with fresh Go props from the parent. | Rebuilds **only `fn`** (parent stays untouched). | Safe default reactive isolation boundary—components that accept plain Go arguments from a parent *and* also read local/reactive `ui.State`. Never silently stale on parent props. |
 | **`ui.Memo(c, deps, fn)`** | **Skips `fn` completely** whenever `deps == prevDeps` and no inner `State`, read `ContextKey`, or subscribed `Env` changed. | Rebuilds **only `fn`** (parent stays untouched). | Explicit subtree memoization with comparable `deps` (e.g., `ui.Memo(c, struct{}{}, fn)` for pure-`State` sidebars/panels, or `ui.Memo(c, propsStruct, fn)` for prop-keyed memoization—zero heap allocations in steady state). |
 
+A multi-child `ui.Scope` inside a `ui.Row` or `ui.Col` inherits the enclosing container's direction and matching gap (when unset on the scope) instead of stacking children at `(0, 0)`, while preserving its relayout boundary and retained segment. Inside a `ui.Box` or `ui.ZStack`, children continue to stack; `Scope` does not flatten into `Wrap`, `Grid`, or cross-boundary `SpaceBetween`.
+
 ```go [dashboard.go]
 func Dashboard(c *ui.Ctx, m *Model) {
 	ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {

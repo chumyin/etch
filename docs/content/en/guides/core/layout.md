@@ -77,7 +77,7 @@ When a node has a `Border`, how much it insets child content depends on `Border.
 ui.Box(c).
 	Size(ui.Px(320), ui.Auto).     // Sets both W and H (shorthands: .W(...), .H(...), .Fill())
 	MinSize(ui.Px(200), ui.Px(80)). // Also .MinW(...), .MinH(...) — accepts Px or Pct
-	MaxSize(ui.Pct(0.8), ui.Px(480)). // Also .MaxW(...), .MaxH(...) — accepts Px or Pct
+	MaxW(ui.Pct(0.8)).MaxH(ui.Px(480)). // Accepts Px or Pct
 	Aspect(16.0 / 9.0)             // width / height ratio (derives the unconstrained axis)
 ```
 

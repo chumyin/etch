@@ -399,11 +399,11 @@ ui.Draw(c, func(cv *ui.Canvas, rect geom.RectF) {
 })
 ```
 ::
-::tab{label="c.UseShader" value="handle" badge="Explicit Handle"}
+::tab{label="c.Resources().UseShader" value="handle" badge="Explicit Handle"}
 If you want the underlying `gpu.MaterialHandle` directly (for example to share or inspect it):
 
 ```go [use_shader.go]
-matHandle := c.UseShader(fx.BrandGlow)
+matHandle := c.Resources().UseShader(fx.BrandGlow)
 ```
 ::
 :::
@@ -412,7 +412,7 @@ matHandle := c.UseShader(fx.BrandGlow)
 
 Every `ui.View` maintains an internal thread-safe cache (`shaderAssets`) keyed by `(asset.Hash(), softwareFallbackIdentity, name, blend, expectsTextures, readsBackdrop)`:
 
-1. The first time a `gpu.ShaderAsset` is passed to `ui.Shader`, `ui.MaterialShader`, `cv.DrawShader`, or `c.UseShader`, the view lazily registers it with the surface's `MaterialRegistry` and caches the `gpu.MaterialHandle`.
+1. The first time a `gpu.ShaderAsset` is passed to `ui.Shader`, `ui.MaterialShader`, `cv.DrawShader`, or `c.Resources().UseShader`, the view lazily registers it with the surface's `MaterialRegistry` and caches the `gpu.MaterialHandle`.
 2. Subsequent frames hit the cache in O(1) with zero duplicate GPU pipeline allocations.
 3. When the view detaches (`View.Detach()`), Etch automatically deletes all auto-registered material handles and frees GPU pipelines cleanly.
 
@@ -469,16 +469,16 @@ func brandGlowSoftware(in gpu.CustomFragInput) [4]float32 {
 var BrandGlowWithCPU = fx.BrandGlow.WithSoftware(brandGlowSoftware)
 ```
 
-`WithSoftware` returns an immutable copy of the `ShaderAsset` with the fallback attached. Passing a package-level function preserves cache identity across rebuilds — `c.UseShader(fx.BrandGlow.WithSoftware(brandGlowSoftware))` hits the view's cache without creating duplicate material registrations.
+`WithSoftware` returns an immutable copy of the `ShaderAsset` with the fallback attached. Passing a package-level function preserves cache identity across rebuilds — `c.Resources().UseShader(fx.BrandGlow.WithSoftware(brandGlowSoftware))` hits the view's cache without creating duplicate material registrations.
 
 ---
 
 ## Low-Level Escape Hatch: `gpu.MaterialDesc`
 
-For dynamic runtime-generated shaders (such as a node-based shader graph editor or a plugin supplying precompiled native shader bytecode), Etch exposes `gpu.MaterialDesc` and manual registration on `*ui.Ctx` / `*ui.View`:
+For dynamic runtime-generated shaders (such as a node-based shader graph editor or a plugin supplying precompiled native shader bytecode), Etch exposes `gpu.MaterialDesc` and manual registration on `c.Resources()` / `*ui.View`:
 
 ```go [manual_material.go]
-mat, err := c.RegisterMaterial(gpu.MaterialDesc{
+mat, err := c.Resources().RegisterMaterial(gpu.MaterialDesc{
 	Name:            "runtime-effect",
 	EntryPoint:      "_etch_custom_fs", // defaults to "etch_main" if empty
 	BlendMode:       gpu.MaterialBlendPremul,
@@ -500,7 +500,7 @@ mat, err := c.RegisterMaterial(gpu.MaterialDesc{
 
 ::param-field
 +++
-name = "c.RegisterMaterial"
+name = "c.Resources().RegisterMaterial"
 type = 'func(desc gpu.MaterialDesc) (gpu.MaterialHandle, error)'
 +++
 Allocates a generational material handle in the surface's `MaterialRegistry`.
@@ -508,7 +508,7 @@ Allocates a generational material handle in the surface's `MaterialRegistry`.
 
 ::param-field
 +++
-name = "c.UpdateMaterial"
+name = "c.Resources().UpdateMaterial"
 type = 'func(handle gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error)'
 +++
 Hot-swaps the descriptor, bumps the generation so backends recompile pipelines, and retires the previous `OnRelease` hook after the 3-frame GPU retire window.
@@ -516,7 +516,7 @@ Hot-swaps the descriptor, bumps the generation so backends recompile pipelines, 
 
 ::param-field
 +++
-name = "c.DeleteMaterial"
+name = "c.Resources().DeleteMaterial"
 type = 'func(handle gpu.MaterialHandle) bool'
 +++
 Deletes the handle (only if generation matches) and queues `OnRelease` in the retire ring.
