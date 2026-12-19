@@ -1,20 +1,96 @@
-# Etch 1.0 — AI Coding Agent Instructions
+# Etch — AI Coding Agent Guide
 
-Start here before editing or generating Go code for `github.com/ekesti/etch`:
-- **Read first:** [`llms.txt`](llms.txt) (task-to-file router + token-budgeted doc map) and [`docs/content/en/agent-guide.md`](docs/content/en/agent-guide.md) (canonical import map, anti-hallucination lookup, invariants, and `ui/uitest` + `go tool etch ctl` verification loop).
+Start here before editing or generating Go code for `github.com/ekesti/etch`.
 
-## Top 5 Non-Negotiable Etch Rules
-1. **Use exact public APIs only:** Never import `internal/*`. Verify symbols against `docs/content/en/agent-guide.md` and `docs/content/en/reference/*.md` — children mount inside `.Body(func() { ... })`, padding is `.PadAll`/`.PadXY`/`.Pad`, colors use `ui.Hex`/`ui.RGBA` (0..1 floats)/`ui.Transparent()`, and window state key is `etch.WindowOptions.StateKey`.
-2. **Respect layout & style invariants:** `ui.Pct(0.5)` is `[0, 1]` (not `0..100`), flex `Shrink` defaults to `0`, `GridPlacement` is 1-based, `ui.Style` is an immutable value type (always assign returns), `.Radius` does not clip without `.Clip(ui.ClipRounded)`, and avoid `Fill`/`Pct`/`Spacer` along a `.Scroll()` axis (`scrollUnbounded = 1e6` DIP).
-3. **Preserve scope, threading & lock safety:** Use `st.Get(c)` in narrow `ui.Scope`s (or `ui.Memo(c, deps, fn)` for memoized subtrees) and `st.Peek()` in handlers; `c.Env()`/`c.TextScale()`/`c.HighContrast()` auto-subscribe active scopes (use `ui.Provide` for shared theme tokens); never re-enter `State.Update` on the same `State`; only `Ref.RequestDraw()` is goroutine-safe (marshal other `Ref` methods via `view.Post`).
-4. **Run codegen before raw `go` commands:** `go tool etch dev`/`go tool etch build` compile shaders and locales automatically, but raw `go build`/`go test` do **not** — run `go tool etch shaders` after editing `*.etch.wgsl` and `go tool etch i18n gen` after editing `locales/*.json` (add the CLI to `go.mod` once with `go get -tool github.com/ekesti/etch/cmd/etch`). Never pass inline closures to `WithSoftware`.
-5. **Pure Go & Wayland-only Linux:** Default to `CGO_ENABLED=0` (`-race` requires `CGO_ENABLED=1`). Linux desktop windows require Wayland (`WAYLAND_DISPLAY`); always use headless `ui/uitest` (never `Xvfb`) for tests and CI.
+**Read first:**
+- [`llms.txt`](llms.txt) — token-budgeted task-to-file router across all docs.
+- [`docs/content/en/agent-guide.md`](docs/content/en/agent-guide.md) — canonical import map, anti-hallucination rules, invariants, and verification loop.
+- [`docs/content/en/reference/packages.md`](docs/content/en/reference/packages.md) — package layout and tier import DAG (`internal/*` is forbidden for apps and examples).
 
-## Verification Commands
+## Architecture & Conventions
+
+Etch is strictly layered and pure Go (`CGO_ENABLED=0`) across macOS, Windows, and Linux Wayland:
+
+- **Platform, System & Text:** `etch`, `sys/*`, `native/*`, `gfx/text`, `i18n`
+- **L0 GPU Scene & Graphics:** `gfx/gpu`, `gfx/geom`, `gfx/svg`, AOT `*.etch.wgsl` shaders
+- **L1 Motion:** `motion` (springs, tweens, scroll physics, hover leases, FLIP)
+- **L2 Retained UI:** `ui` (reactive scopes, arena layout, `Canvas`, `Image`, `Shader`, `ui/uitest`)
+- **L3 Headless Kit:** `kit/control`, `kit/edit`, `kit/focus`, `kit/nav`, `kit/overlay`, `kit/pane`, `kit/collection`
+- **Toolchain:** `cmd/etch` (use via `go tool etch`, added once with `go get -tool github.com/ekesti/etch/cmd/etch`)
+
+**State style (MV):** prefer SwiftUI-style Model + View over separate ViewModels.
+- For view-local state, call `ui.UseState`, `ui.UseScrollState`, and `state.Update(...)` directly in the view function.
+- For shared app state or services, use a plain `Model` struct pinned with `ui.Use(c, NewModel)` — never `if m == nil { m = NewModel() }`, which resets state on rebuild.
+- Reusable headless controller/state helpers (`Use*` such as `UseTableState`, `UseTreeState`, `UseToastStore`, `UseSidebarState`, `UsePanelGroupState`, `UseTextBuffer`, `UseSelectionModel`) live in L3 `kit/*`, not L2 `ui`.
+
+## Non-Negotiable Rules
+
+1. **Verify exact public APIs:** never import `internal/*` from app or example code. Check [`docs/content/en/reference/`](docs/content/en/reference/index.md) before inventing names: children mount inside `.Body(func() { ... })`, padding is `.PadAll`/`.PadXY`/`.Pad`, colors use `ui.Hex`/`ui.RGBA` (0..1 floats)/`ui.Transparent()`, image uploads use `c.Resources()` (`ImageStore`), and window state persistence uses `etch.WindowOptions.StateKey`.
+2. **Respect layout & style invariants:** `ui.Pct(0.5)` is `[0, 1]` (not `0..100`), flex `Shrink` defaults to `0`, `GridPlacement` is 1-based, `ui.Style` is an immutable value type (always assign returns), `.Radius` does not clip without `.Clip(ui.ClipRounded)`, and avoid `Fill`/`Pct`/`Spacer` along a `.Scroll()` axis (`scrollUnbounded = 1e6` DIP). Multi-child `ui.Scope` inside `Row`/`Col` inherits direction, gap, and cross-alignment.
+3. **Preserve scope, threading & lock safety:** read with `st.Get(c)` inside narrow `ui.Scope`s (or `ui.Memo(c, deps, fn)`) and `st.Peek()` in event handlers; `c.Env()`/`c.TextScale()`/`c.HighContrast()` auto-subscribe active scopes (`ui.Provide` for shared tokens); never re-enter `State.Update` on the same `State`; only `Ref.RequestDraw()` is goroutine-safe (marshal other `Ref` calls through `view.Post`).
+4. **Run codegen before raw `go` commands:** `go tool etch dev` and `go tool etch build` run codegen automatically, while raw `go build`/`go test` do **not**. Run `go tool etch shaders` after editing `*.etch.wgsl` and `go tool etch i18n gen` after editing `locales/*.json`. Never pass inline closures to `WithSoftware`.
+5. **Pure Go & Wayland-only Linux:** keep builds `CGO_ENABLED=0` (`-race` requires `CGO_ENABLED=1`). Linux desktop windows require Wayland (`WAYLAND_DISPLAY`); always use headless `ui/uitest` (never `Xvfb`) in tests and CI. When changing platform code, check `*_darwin.go`, `*_windows.go`, and `*_linux.go` counterparts.
+
+## Documentation Map
+
+| Topic | In-Repo Doc |
+| :--- | :--- |
+| Full docs hub & reading paths | [`docs/content/en/index.md`](docs/content/en/index.md) |
+| Install, quickstart & troubleshooting | [`installation.md`](docs/content/en/guides/getting-started/installation.md) · [`quickstart.md`](docs/content/en/guides/getting-started/quickstart.md) · [`troubleshooting.md`](docs/content/en/guides/getting-started/troubleshooting.md) |
+| Architecture & notes tutorial | [`architecture.md`](docs/content/en/guides/getting-started/architecture.md) · [`tutorial-notes-app.md`](docs/content/en/guides/getting-started/tutorial-notes-app.md) |
+| App, windows, flyouts & portals | [`app-and-windows.md`](docs/content/en/guides/core/app-and-windows.md) · [`flyouts-and-portals.md`](docs/content/en/guides/core/flyouts-and-portals.md) |
+| Views, scopes, state, layout & styling | [`views-scopes-and-state.md`](docs/content/en/guides/core/views-scopes-and-state.md) · [`layout.md`](docs/content/en/guides/core/layout.md) · [`styling-and-chrome.md`](docs/content/en/guides/core/styling-and-chrome.md) |
+| Input, focus, IME, DnD & text | [`input-focus-and-dnd.md`](docs/content/en/guides/core/input-focus-and-dnd.md) · [`text-and-rich-text.md`](docs/content/en/guides/core/text-and-rich-text.md) |
+| Motion, presence, FLIP & scroll | [`motion.md`](docs/content/en/guides/motion-and-kit/motion.md) · [`presence-and-flip.md`](docs/content/en/guides/motion-and-kit/presence-and-flip.md) · [`scroll-and-pan.md`](docs/content/en/guides/motion-and-kit/scroll-and-pan.md) |
+| Headless `kit/*` widgets | [`kit-overview.md`](docs/content/en/guides/motion-and-kit/kit-overview.md) · [`kit-controls-and-edit.md`](docs/content/en/guides/motion-and-kit/kit-controls-and-edit.md) · [`kit-collections-and-nav.md`](docs/content/en/guides/motion-and-kit/kit-collections-and-nav.md) · [`kit-overlays-and-focus.md`](docs/content/en/guides/motion-and-kit/kit-overlays-and-focus.md) |
+| Canvas, images, SVG, WGSL & GPU IO | [`canvas-images-and-svg.md`](docs/content/en/guides/graphics-and-shaders/canvas-images-and-svg.md) · [`shaders-wgsl-aot.md`](docs/content/en/guides/graphics-and-shaders/shaders-wgsl-aot.md) · [`external-textures-gpu-io.md`](docs/content/en/guides/graphics-and-shaders/external-textures-gpu-io.md) · [`backends-and-performance.md`](docs/content/en/guides/graphics-and-shaders/backends-and-performance.md) |
+| Menus, dialogs, shell, i18n & native | [`menus-dialogs-and-clipboard.md`](docs/content/en/guides/platform-and-system/menus-dialogs-and-clipboard.md) · [`shell-and-desktop.md`](docs/content/en/guides/platform-and-system/shell-and-desktop.md) · [`i18n-and-localization.md`](docs/content/en/guides/platform-and-system/i18n-and-localization.md) · [`native-platform.md`](docs/content/en/guides/platform-and-system/native-platform.md) |
+| CLI, DevTools, `ctl` & `ui/uitest` | [`cli-reference.md`](docs/content/en/guides/tooling-and-testing/cli-reference.md) · [`live-mode-and-devtools.md`](docs/content/en/guides/tooling-and-testing/live-mode-and-devtools.md) · [`ctl-automation-and-probing.md`](docs/content/en/guides/tooling-and-testing/ctl-automation-and-probing.md) · [`testing-with-uitest.md`](docs/content/en/guides/tooling-and-testing/testing-with-uitest.md) |
+| API Reference | [`etch-and-ui-api.md`](docs/content/en/reference/etch-and-ui-api.md) · [`motion-and-testing-api.md`](docs/content/en/reference/motion-and-testing-api.md) · [`kit-api.md`](docs/content/en/reference/kit-api.md) · [`gfx-sys-native-api.md`](docs/content/en/reference/gfx-sys-native-api.md) |
+
+## Reference Examples
+
+See [`examples/README.md`](examples/README.md) for the full 13-example index and feature coverage matrix. Start from the closest example when implementing a pattern:
+
+| Pattern | Example |
+| :--- | :--- |
+| Minimal counter & light/dark `Env` | [`examples/hello`](examples/hello) |
+| Keyed `ui.For`, forms & todo state | [`examples/counter-todo`](examples/counter-todo) · [`examples/controls-forms`](examples/controls-forms) |
+| Flex / `ZStack` / `Wrap` / clipping / scroll | [`examples/layout-gallery`](examples/layout-gallery) |
+| Tabs, split panes, menus, dialogs, sheet, toasts, flyouts | [`examples/overlays-nav`](examples/overlays-nav) |
+| Drag-and-drop, file drop, `OnPan`, clipboard | [`examples/dnd-clipboard`](examples/dnd-clipboard) |
+| Springs, `Bind*`, `Presence`, `ReduceMotion` | [`examples/motion-physics`](examples/motion-physics) |
+| `Canvas`, SVG tinting, procedural `ui.Image` | [`examples/canvas-svg`](examples/canvas-svg) |
+| AOT `*.etch.wgsl` shader + software fallback | [`examples/shader-studio`](examples/shader-studio) |
+| Theme, `i18n`, dialogs, shell, updater | [`examples/system-desktop`](examples/system-desktop) |
+| Virtualized 50k-row table | [`examples/virtual-table`](examples/virtual-table) |
+| Full multi-window workspace app | [`examples/workspace-app`](examples/workspace-app) |
+
+Run any binary example with `go run ./examples/<name>` and test all with `CGO_ENABLED=0 go test ./examples/...` (`examples/showcase` is a library package tested via `go test`).
+
+## Verification Workflow
+
+In this repo, enter the reproducible Nix dev shell from [`flake.nix`](flake.nix) via `direnv exec . <cmd>` (or `direnv allow`).
+
 ```sh
 go tool etch shaders && go tool etch i18n gen  # whenever *.etch.wgsl or locales/*.json changed
 CGO_ENABLED=0 go build ./...                   # zero-CGO compile gate
-CGO_ENABLED=0 go test ./...                    # standard headless uitest suite
-CGO_ENABLED=1 go test -race ./...              # race detector suite
+CGO_ENABLED=0 go vet ./...                     # static checks (add GOOS/GOARCH to cross-vet)
+CGO_ENABLED=0 go test -count=1 ./...           # headless uitest suite (supports t.Parallel())
+CGO_ENABLED=1 go test -race -count=1 ./ui/... ./kit/... ./internal/rt/... ./internal/update/... ./sys/... ./examples/... ./cmd/etch/...
 ```
-For live UI verification, run `go tool etch dev --live` (or `ETCH_PROBE_ADDR=127.0.0.1:0`) and gate with `go tool etch ctl --json chain 'audit layout' 'audit idle' 'warnings' 'screenshot --out /tmp/check.png'`.
+
+For cross-platform changes, verify `GOOS=linux`, `GOOS=darwin`, and `GOOS=windows` with `CGO_ENABLED=0 go build ./... && go vet ./...` (matching [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+For live UI inspection, run `go tool etch dev --live` (or set `ETCH_PROBE_ADDR=127.0.0.1:0`) and gate with:
+
+```sh
+go tool etch ctl --json chain 'audit layout' 'audit idle' 'warnings' 'screenshot --out /tmp/check.png'
+```
+
+## Contributing Changes
+
+- Keep `examples/` free of `internal/` imports (enforced by CI).
+- Preserve existing `gofmt` formatting; only format files you touch.
+- For `internal/gpu/software`, keep sampling and rendering deterministic and slot-invariant.
+- For `cmd/etch/internal/devcmd`, keep child builds pure Go (`CGO_ENABLED=0`) with `PWD` aligned to `cmd.Dir`.
