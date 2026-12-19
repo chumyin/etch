@@ -119,7 +119,7 @@ func Breadcrumb[T any](
 							trigger()
 						}).
 						OnKeyDown(func(ev *ui.InputEvent) {
-							if !disabled && ev.Key == input.KeyEnter {
+							if !disabled && isPlainKey(ev, input.KeyEnter) {
 								trigger()
 								ev.StopPropagation()
 							}

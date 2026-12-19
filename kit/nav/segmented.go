@@ -464,7 +464,7 @@ func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, i
 						ctrl.selectIndex(nxt)
 						return
 					}
-					if !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+					if !dis && isPlainActivateKey(ev) {
 						ctrl.selectIndex(idx)
 						ev.StopPropagation()
 						return

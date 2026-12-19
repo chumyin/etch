@@ -332,7 +332,7 @@ func (a TabsAPI[T]) TabList(
 								}
 								return
 							}
-							if a.opts.Activation == TabManual && !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+							if a.opts.Activation == TabManual && !dis && isPlainActivateKey(ev) {
 								ctrl.ta.Clear()
 								selectIndex(idx)
 								ev.StopPropagation()
@@ -419,4 +419,14 @@ func resolveTabLabel[T any](item T, fn func(T) string) string {
 		return s.String()
 	}
 	return ""
+}
+
+func isPlainKey(ev *ui.InputEvent, key input.Key) bool {
+	return ev != nil && ev.Key == key && ev.Mods&(input.ModCtrl|input.ModSuper|input.ModAlt) == 0
+}
+
+// isPlainActivateKey reports whether ev is Enter or Space without shortcut
+// modifiers (Ctrl, Super, or Alt) so modified presses reach window shortcuts.
+func isPlainActivateKey(ev *ui.InputEvent) bool {
+	return isPlainKey(ev, input.KeyEnter) || isPlainKey(ev, input.KeySpace)
 }
