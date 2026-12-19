@@ -19,12 +19,8 @@ to = "/guides/getting-started"
 label = "Guides"
 
 [[nav]]
-to = "/reference"
-label = "Reference"
-
-[[nav]]
-to = "/agent-guide"
-label = "Agent guide"
+to = "/benchmark"
+label = "Benchmark"
 
 [repo]
 url = "https://github.com/ekesti/etch"
