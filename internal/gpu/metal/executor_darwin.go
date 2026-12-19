@@ -160,7 +160,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	}
 	slot, seq := &r.slots[r.curSlot], r.frameSeq.Add(1)
 	r.curFrameSeq = seq
-	r.fence, r.computeFence = slot.fence, slot.computeFence
+	r.fence, r.computeFence, r.blitFence = slot.fence, slot.computeFence, slot.blitFence
 	slot.ensureAllStatic(r.dev.mtlDev, r.resSet)
 	if res.Textures != nil {
 		r.lastTexReg = res.Textures
@@ -224,7 +224,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	resetSlice(len(plan.Targets))
 	r.frameBlurIdx, r.waitEvents = 0, r.waitEvents[:0]
 	r.nextTexIdx, r.nextMetaIdx, r.backdropCount, r.curLayerDepth = 0, 8, 0, 0
-	r.hasCustomItems, r.mainRE, r.mainOpened, r.waitCompute, r.waitRenderFence, r.scratchCleared, r.uniBound = false, 0, false, false, false, false, false
+	r.hasCustomItems, r.mainRE, r.mainOpened, r.waitCompute, r.waitRenderFence, r.waitBlit, r.scratchCleared, r.uniBound = false, 0, false, false, false, false, false, false
 	r.resolveSceneTextures(sc, res, seq, slot, &mainNeedStore)
 	r.tbdrForcePrivate, r.mainPassStore = tbdrNeedPrivate, mainNeedStore || tbdrNeedPrivate
 	r.updatePrivateStorageHysteresis(tbdrAtts)
@@ -241,7 +241,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.uploadScenePools(sc, activeDirty, slot, seq, &stats)
 	useCPU, nItems, nSpans, dirtyCount := plan.CullMode == scene.CullCPU || r.hasCustomItems, uint32(len(sc.Items)), uint32(len(sc.Spans)), uint32(len(activeDirty))
 	r.prepareSpansAndCull(sc, activeDirty, useCPU, slot, nItems, nSpans, vpW, vpH, &stats)
-	r.store.endBlitIfOpen()
+	r.waitBlit = r.store.endBlitWithFence(r.blitFence)
 	r.resSet.commit()
 	for _, we := range r.waitEvents {
 		msg2(cmd, selEncodeWaitForEventValue, uintptr(we.evt), uintptr(we.val))
@@ -455,6 +455,9 @@ type activePassCtx struct {
 }
 
 func (r *Renderer) waitFences(enc id, computeStages uint64) {
+	if r.waitBlit && r.blitFence != 0 {
+		msg2(enc, selWaitForFenceBeforeStages, uintptr(r.blitFence), uintptr(mtlRenderStageFragment))
+	}
 	if r.waitCompute {
 		msg2(enc, selWaitForFenceBeforeStages, uintptr(r.computeFence), uintptr(computeStages))
 		r.waitCompute = false
@@ -639,6 +642,9 @@ func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, clearPSO id
 		}
 		scale := posOr(sc.Scale, max(r.scale, 1))
 		sre := r.beginSimplePass(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear)
+		if r.waitBlit && r.blitFence != 0 {
+			msg2(sre, selWaitForFenceBeforeStages, uintptr(r.blitFence), uintptr(mtlRenderStageFragment))
+		}
 		if r.waitCompute {
 			msg2(sre, selWaitForFenceBeforeStages, uintptr(r.computeFence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
 		}

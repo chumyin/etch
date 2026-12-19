@@ -36,9 +36,9 @@ type Renderer struct {
 	dev                                                                                                                                           *Device
 	binds                                                                                                                                         bindScratch
 	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, txMode, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
-	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate, layerBackdrop bool
-	host                                                                                                                                          driver.RenderHost
-	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex                         id
+	mainOpened, waitCompute, waitRenderFence, waitBlit, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate, layerBackdrop bool
+	host                                                                                                                                                       driver.RenderHost
+	metalLayer, fence, computeFence, blitFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex                           id
 	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                        id
 	resSet                                                                                                                                        *residencySet
 	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                            uint64
@@ -153,6 +153,7 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 	for i := range r.slots {
 		r.slots[i].fence = msg0(dev.mtlDev, selNewFence)
 		r.slots[i].computeFence = msg0(dev.mtlDev, selNewFence)
+		r.slots[i].blitFence = msg0(dev.mtlDev, selNewFence)
 		r.slots[i].initWriteCombined()
 	}
 	dev.psoRetirer.Register(r)
@@ -430,7 +431,7 @@ func (r *Renderer) Destroy() {
 		releaseObj(*p)
 		*p = 0
 	}
-	r.fence = 0
+	r.fence, r.computeFence, r.blitFence = 0, 0, 0
 	r.curSync = false
 }
 func (r *Renderer) Present() error {

@@ -58,7 +58,7 @@ type (
 		Pad0                              uint32
 	}
 	frameSlot struct {
-		cmd, fence, computeFence                                                                                         id
+		cmd, fence, computeFence, blitFence                                                                              id
 		upload                                                                                                           gpu.SceneSlotState
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
 		brushes, gradStops, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds          umaBuffer
@@ -171,7 +171,8 @@ func bufOr(b, fallback id) id {
 func (s *frameSlot) destroy(rs *residencySet) {
 	releaseObj(s.fence)
 	releaseObj(s.computeFence)
-	s.fence, s.computeFence = 0, 0
+	releaseObj(s.blitFence)
+	s.fence, s.computeFence, s.blitFence = 0, 0, 0
 	for _, b := range s.allBufs() {
 		b.destroy(rs)
 	}

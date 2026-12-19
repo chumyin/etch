@@ -152,11 +152,19 @@ func (s *stagedUploadStore) ensureZeroTex() id {
 	return s.ensureFallbackTex(&s.zeroTex, mtlPixelFormatRGBA8Unorm, 0)
 }
 func (s *stagedUploadStore) endBlitIfOpen() {
+	s.endBlitWithFence(0)
+}
+func (s *stagedUploadStore) endBlitWithFence(fence id) bool {
 	if s.activeBlit != 0 {
+		if fence != 0 {
+			msg1(s.activeBlit, selUpdateFence, uintptr(fence))
+		}
 		msg0(s.activeBlit, selEndEncoding)
 		releaseObj(s.activeBlit)
 		s.activeBlit = 0
+		return true
 	}
+	return false
 }
 func (s *stagedUploadStore) ensureBlit() id {
 	if s.activeBlit == 0 && s.activeCmd == 0 && s.queue != 0 {
