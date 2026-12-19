@@ -22,7 +22,7 @@ parts = [
   { id = "native", at = [37, 7.2], size = [15, 3.2], label = "native/*", note = "no build tags needed", fill = "dots" },
   { id = "os", at = [10, 14], size = [36, 3.5], label = "Zero-CGO OS Bindings (c0)", note = "AppKit/Metal · Win32/D3D12 · Wayland/Vulkan · Software", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "app.s:0.2", to = "sys.n", style = "signal" },
   { from = "app.s:0.5", to = "i18n.n", style = "signal" },
   { from = "app.s:0.8", to = "native.n", style = "dashed" },

@@ -23,7 +23,7 @@ parts = [
   { id = "nop", at = [36, 7.5], size = [9, 3.5], label = "Noop", note = "layout / a11y only", fill = "hatch" },
   { id = "asr", at = [47, 4.5], size = [8.5, 4], label = "Assert", note = "Find · Golden", accent = true },
 ]
-links = [
+wires = [
   { from = "tv.e", to = "ev.w", style = "signal" },
   { from = "ev.e", to = "stp.w", style = "signal" },
   { from = "stp.e:0.3", to = "rnd.w", style = "signal" },

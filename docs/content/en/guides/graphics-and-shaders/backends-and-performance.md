@@ -74,7 +74,7 @@ parts = [
   { id = "coal", at = [30, 6], size = [12.5, 4], label = "Coalesce & Hoist", note = "snap ROI · merge passes" },
   { id = "exec", at = [47, 6], size = [10, 4], label = "Executor", note = "GPU cmd buffer", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "scene.e", to = "tbdr.w", style = "signal" },
   { from = "scene.e", to = "imr.w", style = "signal" },
   { from = "tbdr.e", to = "coal.w", style = "signal" },

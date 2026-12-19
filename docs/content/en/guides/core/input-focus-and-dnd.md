@@ -21,7 +21,7 @@ parts = [
   { id = "ptr", at = [25, 8.8], size = [13.5, 3.6], label = "Pointer Capture", note = "e.SetCapture() bypass", fill = "dots" },
   { id = "trap", at = [41.5, 8.8], size = [14, 3.6], label = "FocusTrap / Restore", note = "Tab wraps in subtree", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "ev.e", to = "hit.w", style = "signal" },
   { from = "hit.e:0.25", to = "cap.w", style = "signal" },
   { from = "cap.e", to = "tgt.w", style = "signal" },

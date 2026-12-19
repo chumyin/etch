@@ -110,7 +110,7 @@ parts = [
   { id = "cli", at = [0.5, 6.2], size = [10, 2.5], label = "cmd/etch", note = "dev · ctl · build" },
   { id = "uitest", at = [47.5, 6.2], size = [10, 2.5], label = "ui/uitest", note = "headless test", accent = true },
 ]
-links = [
+wires = [
   { from = "cli.e", to = "etch.w", style = "dashed", label = "runs" },
   { from = "uitest.w", to = "ui.e", style = "signal", label = "drives" },
   { from = "kit.s:0.198", to = "etch.n:0.5" },

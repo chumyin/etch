@@ -51,7 +51,7 @@ parts = [
   { id = "a2", kind = "bar", at = [31, 12], size = [13.2, 2], label = "pin last frame", note = "Building… pill" },
   { id = "a3", kind = "bar", at = [44.5, 12], size = [11.2, 2], label = "ETCHFRM2 + diff", note = "1.8s flash", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "s1.s", to = "w1.n", style = "signal" },
   { from = "w1.s", to = "b1.n", style = "signal" },
   { from = "b1.s", to = "a1.n", style = "signal" },

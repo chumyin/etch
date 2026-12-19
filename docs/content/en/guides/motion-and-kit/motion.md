@@ -36,7 +36,7 @@ parts = [
   { id = "patch", at = [38.5, 4.5], size = [8.5, 4.2], label = "Scene Patch", note = "dirty rects", accent = true },
   { id = "l0", at = [49.5, 4.5], size = [6, 4.2], label = "L0 GPU", note = "draw", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "l2.e", to = "step.w", label = "bind ID" },
   { from = "step.s", to = "expr.n", style = "signal" },
   { from = "expr.e", to = "patch.w", style = "signal" },

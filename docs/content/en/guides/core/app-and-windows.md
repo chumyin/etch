@@ -29,7 +29,7 @@ parts = [
   { id = "os", at = [43, 1.2], size = [12, 3.8], label = "Native Toolkit", note = "AppKit / Win32 / WL" },
   { id = "ui", at = [43, 7.8], size = [12, 3.8], label = "ui.View", note = "scopes · layout · emit", accent = true },
 ]
-links = [
+wires = [
   { from = "bg.e", to = "q.w", label = "Post/RunOnMain", style = "signal" },
   { from = "q.e", to = "main.w", style = "signal" },
   { from = "main.e:0.25", to = "os.w", style = "signal" },
@@ -437,7 +437,7 @@ parts = [
   { id = "end", at = [48, 2], size = [7.5, 3.2], label = "Stop · OnQuit", note = "flush clipboard", accent = true },
   { id = "cancel", at = [20, 8.6], size = [14, 3], label = "OnQuitCanceled", note = "reset isQuitting flag", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "start.e", to = "bq.w", style = "signal" },
   { from = "bq.e", to = "cl.w", style = "signal" },
   { from = "cl.e", to = "sv.w", style = "signal" },

@@ -47,7 +47,7 @@ parts = [
   { id = "m_ex", kind = "bar", at = [26.4, 9.4], size = [11.5, 2], label = "exiting guard", note = "exitingDepth > 0", fill = "hatch" },
   { id = "m_off", kind = "region", at = [38.3, 9.4], size = [16.7, 2], label = "unmounted (or .Collapsed)" },
 ]
-links = [
+wires = [
   { from = "c_ex.s", to = "m_off.n:0.15", label = "OnSettle", style = "signal" },
 ]
 marks = [
@@ -201,7 +201,7 @@ parts = [
   { id = "play", at = [40.5, 5.2], size = [13, 3.2], label = "Transform2D += Δ", note = "springs → 0", accent = true },
   { id = "mid", at = [40.5, 10.2], size = [13, 3], label = "retarget", note = "OffsetValue(new Δ)", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "prev.e", to = "ghost.w", style = "dashed" },
   { from = "ghost.s", to = "curr.n", label = "Δ = prev - curr", style = "signal" },
   { from = "curr.e", to = "play.w", label = "spawn ≤ 4", style = "signal" },

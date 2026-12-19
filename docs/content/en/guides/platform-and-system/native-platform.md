@@ -34,7 +34,7 @@ parts = [
   { id = "b_lin", at = [44.6, 15.6], size = [8.6, 2.8], label = "VkQueue / FD", fill = "solid" },
   { id = "b_all", at = [3, 15.6], size = [17, 2.8], label = "All Desktop OSes", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "app.s:0.25", to = "sys_zone.n", style = "signal" },
   { from = "app.s:0.75", to = "nat_zone.n", style = "dashed" },
   { from = "sys_zone.s", to = "b_all.n" },

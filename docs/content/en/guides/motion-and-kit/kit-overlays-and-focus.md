@@ -38,7 +38,7 @@ parts = [
   { id = "tip", at = [0, 0], size = [8, 8], z = 12.8, label = "Tooltip" },
   { id = "fly", at = [0, 0], size = [8, 8], z = 16, label = "OS Flyout", accent = true },
 ]
-links = [
+wires = [
   { from = "dlg", to = "app", at = [7.2, 2.5], style = "signal" },
   { from = "fly", to = "app", at = [7.2, 5.8], style = "dashed" },
 ]

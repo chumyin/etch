@@ -29,7 +29,7 @@ parts = [
   { id = "l3", at = [0, 0], size = [8, 8], z = 12, label = "Headless kit", fill = "dots" },
   { id = "app", at = [0, 0], size = [8, 8], z = 15, label = "Your app" },
 ]
-links = [
+wires = [
   { from = "l3", to = "l1", at = [7.3, 2.6], style = "signal" },
   { from = "l3", to = "l0", at = [7.3, 4.6], style = "signal" },
   { from = "l3", to = "os", at = [7.3, 6.6], style = "signal" },
@@ -71,7 +71,7 @@ parts = [
   { id = "vk", at = [39, 9.25], size = [13.5, 3], label = "Vulkan 1.3", note = "Linux" },
   { id = "sw", at = [39, 13], size = [13.5, 3], label = "Software", note = "anywhere else", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "src.e", to = "build.w" },
   { from = "etch.e", to = "build.w" },
   { from = "build.e", to = "bin.w", label = "cross-compile", style = "signal" },
@@ -120,7 +120,7 @@ parts = [
   { id = "idle", kind = "region", at = [41.6, 2.6], size = [15, 12.2], label = "settled: nothing runs, nothing is drawn" },
   { id = "g3", kind = "bar", at = [46.5, 12.2], size = [9.6, 2], label = "frees spare memory", note = "after a few idle seconds" },
 ]
-links = [
+wires = [
   { from = "in1.s", to = "ui1.n", style = "signal" },
   { from = "ui1.s", to = "c1.n", style = "signal" },
   { from = "c1.s", to = "g1.n", style = "signal" },
@@ -166,7 +166,7 @@ parts = [
   { id = "env", at = [45, 4.6], size = [10.5, 2.6], label = "Dark mode on", note = "an environment change" },
   { id = "leaf", at = [45, 14.6], size = [10.5, 2.6], label = "rpm.Set(4200)", note = "a leaf change" },
 ]
-links = [
+wires = [
   { from = "root.e", to = "side.w", arrow = false },
   { from = "root.e", to = "tool.w", arrow = false },
   { from = "root.e", to = "edit.w", arrow = false },
@@ -206,7 +206,7 @@ parts = [
   { id = "e2", kind = "bar", at = [19.5, 15.4], size = [8.5, 2.4], label = "Change the code", note = "add a widget" },
   { id = "e3", kind = "bar", at = [42, 15.4], size = [9.5, 2.4], label = "Change theme tokens", note = "colours, spacing" },
 ]
-links = [
+wires = [
   { from = "v1.n:0.5", to = "host.s:0.2316", label = "frames", style = "signal" },
   { from = "v2.n:0.5", to = "host.s:0.7684", label = "frames", style = "signal" },
   { from = "e1.n", to = "v1.s:0.2045", label = "patched in place", style = "signal" },

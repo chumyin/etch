@@ -59,7 +59,7 @@ parts = [
   { id = "retained", at = [30.5, 7.2], size = [23.5, 3.8], label = "Retained controllers", note = "State[T] · ScrollState · text.System", fill = "dots" },
   { id = "os_gpu", at = [30.5, 11.9], size = [23.5, 3.6], label = "OS & GPU handles", note = "Window · Flyout · View · ImageHandle", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "retained.w", to = "ref_ui.e", style = "signal", label = "Post / Set" },
   { from = "os_gpu.w", to = "main.e", style = "dashed", label = "marshal" },
 ]

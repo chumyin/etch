@@ -40,7 +40,7 @@ parts = [
   { id = "tst", at = [44, 6.5], size = [9, 3.5], label = "ui/uitest", note = "go test", fill = "hatch" },
   { id = "rel", at = [44, 12], size = [9, 3.5], label = "Release", note = ".app · .exe · .deb", accent = true },
 ]
-links = [
+wires = [
   { from = "src.e", to = "dev.w", style = "signal" },
   { from = "src.e", to = "ctl.w" },
   { from = "src.e", to = "bld.w" },

@@ -31,7 +31,7 @@ parts = [
   { id = "l3", at = [0, 0], size = [9, 7], z = 12.8, label = "L3 · kit/*", fill = "dots" },
   { id = "app", at = [0, 0], size = [9, 7], z = 16, label = "Application" },
 ]
-links = [
+wires = [
   { from = "l3", to = "l1", at = [8.2, 2.2], style = "signal" },
   { from = "l3", to = "l0", at = [8.2, 4.0], style = "signal" },
   { from = "l3", to = "os", at = [8.2, 5.8], style = "signal" },
@@ -161,7 +161,7 @@ parts = [
   { id = "blur", at = [37.5, 4.5], size = [7, 4], label = "ROI Blur", note = "compute pass" },
   { id = "main", at = [46.5, 4.5], size = [6.5, 4], label = "Main", note = "RDGPlan", accent = true },
 ]
-links = [
+wires = [
   { from = "scene.e", to = "caps.w", style = "signal" },
   { from = "caps.e:0.25", to = "tbdr.w", label = "TBDR / UMA", style = "signal" },
   { from = "caps.e:0.75", to = "imr.w", label = "Desktop IMR" },

@@ -19,7 +19,7 @@ parts = [
   { id = "atlas", at = [44, 1.4], size = [11.5, 3.8], label = "Glyph Atlas", note = "GPU bitmap pages", fill = "dots" },
   { id = "vec", at = [44, 7.6], size = [11.5, 3.8], label = "Vector Outlines", note = "text.GlyphPath", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "src.e", to = "shape.w", style = "signal" },
   { from = "shape.e", to = "wrap.w", style = "signal" },
   { from = "wrap.e:0.3", to = "atlas.w", label = "body", style = "signal" },

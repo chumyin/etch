@@ -40,7 +40,7 @@ parts = [
   { id = "ctrl", at = [37, 5.8], size = [18, 3.6], label = "RovingController", note = "BeginVirtual(N) · O(1) memory", accent = true },
   { id = "jump", at = [37, 11], size = [18, 3.4], label = "pendingFocusIdx", note = "scrolls into view → focuses", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "ctrl.w", to = "r1.e", style = "signal" },
   { from = "jump.n", to = "ctrl.s", style = "dashed" },
   { from = "jump.w", to = "ov2.e", style = "dashed" },

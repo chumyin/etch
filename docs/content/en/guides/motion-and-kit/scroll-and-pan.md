@@ -38,7 +38,7 @@ parts = [
   { id = "chan", at = [33, 7.5], size = [22, 3.6], label = "OffsetY / ProgressY", note = "live ui.Float (zero L2 rebuild)" },
   { id = "trap", at = [33, 12.6], size = [22, 3.6], label = "scrollUnbounded = 1e6", note = "never put Fill / Pct / Spacer here", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "phys.w", to = "vp.e:0.2", label = "1:1 + bounce", style = "signal" },
   { from = "vp.e:0.55", to = "chan.w", style = "signal" },
   { from = "trap.w", to = "over_bot.e", style = "dashed" },

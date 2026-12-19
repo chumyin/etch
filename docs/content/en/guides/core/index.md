@@ -22,7 +22,7 @@ parts = [
   { id = "look", at = [36.5, 4.9], size = [15, 3.2], label = "Styling · Chrome · Portals", note = "materials · z-order" },
   { id = "io", at = [36.5, 9.0], size = [15, 3.2], label = "Input · Focus · DnD · Text", note = "IME · a11y · shaping" },
 ]
-links = [
+wires = [
   { from = "app.e", to = "win.w", style = "signal" },
   { from = "win.e", to = "view.w", style = "signal" },
   { from = "view.e", to = "core.w" },

@@ -54,7 +54,7 @@ parts = [
   { id = "g2", kind = "bar", at = [40.5, 9.1], size = [8, 2], label = "CompleteFence", note = "GPU done with N", fill = "solid" },
   { id = "ret", kind = "region", at = [31, 12.4], size = [16.5, 2], label = "wait fence (or 3 frames)" },
 ]
-links = [
+wires = [
   { from = "p1.s", to = "r1.n", style = "signal" },
   { from = "r1.s", to = "g1.n", style = "signal" },
   { from = "p2.s", to = "r2.n" },

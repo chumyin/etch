@@ -32,7 +32,7 @@ parts = [
   { id = "ovl", at = [37.5, 9.1], size = [16.5, 2.4], label = "overlay · focus", note = "modals, menus, roving" },
   { id = "pane", at = [37.5, 12.5], size = [16.5, 2.4], label = "pane", note = "ScrollArea, SplitPane" },
 ]
-links = [
+wires = [
   { from = "need.e", to = "motion.w", label = "animate", style = "signal" },
   { from = "need.s", to = "kit.s", via = [[4, 16.5], [45.75, 16.5]], label = "widget", style = "dashed" },
 ]

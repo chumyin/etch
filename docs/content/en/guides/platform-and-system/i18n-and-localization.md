@@ -24,7 +24,7 @@ parts = [
   { id = "plur", at = [32, 12], size = [10, 3.8], label = "CLDR plural", note = "Format*" },
   { id = "rtl", at = [45, 12], size = [8.5, 3.8], label = "RTL layout", note = "onEnvChanged", accent = true },
 ]
-links = [
+wires = [
   { from = "json.e", to = "gen.w" },
   { from = "gen.e", to = "cat.w", style = "signal" },
   { from = "cat.s", to = "pick.n", via = [[46.5, 8.4], [23.25, 8.4]], style = "dashed" },

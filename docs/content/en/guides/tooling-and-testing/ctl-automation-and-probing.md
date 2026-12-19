@@ -26,7 +26,7 @@ parts = [
   { id = "shot", at = [41, 9.2], size = [13, 3], label = "Offscreen PNG", note = "software default" },
   { id = "vault", at = [41, 12.8], size = [13, 3], label = "State & Env", note = "vault · token · i18n", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "cli.e", to = "ipc.w:0.3", style = "signal" },
   { from = "dt.e", to = "ipc.w:0.7", style = "dashed" },
   { from = "ipc.e", to = "srv.w", label = "JSON", style = "signal" },

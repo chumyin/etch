@@ -25,7 +25,7 @@ parts = [
   { id = "vk", at = [45.5, 10.5], size = [11.5, 3], label = "Vulkan 1.3", note = "Linux", fill = "solid" },
   { id = "sw", at = [45.5, 15], size = [11.5, 3], label = "Software", note = "uitest & fallback", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "wgsl.e", to = "naga.w", style = "signal" },
   { from = "cache.n", to = "naga.s", style = "dashed" },
   { from = "naga.e", to = "msl.w", style = "signal" },

@@ -31,7 +31,7 @@ parts = [
   { id = "bank", at = [28.5, 10.4], size = [12, 3.6], label = "ChannelBank", note = "60–120 Hz GPU step", fill = "hatch" },
   { id = "gpu", at = [44, 5.5], size = [11, 4], label = "GPUScene", note = "dirty ranges only", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "set.e:0.25", to = "scope.w", label = "Get(c)" },
   { from = "set.e:0.5", to = "leaf.w", style = "signal" },
   { from = "set.e:0.75", to = "chan.w", style = "signal" },

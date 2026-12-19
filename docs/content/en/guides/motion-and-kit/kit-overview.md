@@ -35,7 +35,7 @@ parts = [
   { id = "gfx", at = [43, 7], size = [10.5, 2.5], label = "gfx", note = "text · canvas" },
   { id = "sys", at = [43, 10.2], size = [10.5, 2.5], label = "sys", note = "input · clipboard" },
 ]
-links = [
+wires = [
   { from = "ds.e", to = "shared.w", style = "signal" },
   { from = "ds.e", to = "direct.w" },
   { from = "shared.s", to = "focus.n" },
@@ -114,7 +114,7 @@ parts = [
   { id = "omit", kind = "region", at = [19.5, 9.6], size = [22.5, 2], label = "omitted optional slot → 0 nodes allocated" },
   { id = "at", at = [46.5, 4.4], size = [9, 4], label = "AT / Pointer", note = "linked via refs", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "fn.e", to = "root.w", label = "parts", style = "signal" },
   { from = "track.e", to = "at.w", style = "dashed" },
 ]

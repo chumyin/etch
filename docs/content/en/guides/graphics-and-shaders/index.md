@@ -26,7 +26,7 @@ parts = [
   { id = "vk", at = [42, 9.4], size = [12, 2.8], label = "Vulkan 1.3", note = "Linux · IMR/TBDR" },
   { id = "sw", at = [42, 13.1], size = [12, 2.8], label = "Software", note = "deterministic CPU", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "ui.e", to = "scene.w" },
   { from = "gfx.e", to = "scene.w" },
   { from = "wgsl.e", to = "scene.w", style = "signal" },

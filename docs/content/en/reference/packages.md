@@ -32,7 +32,7 @@ parts = [
   { id = "priv", kind = "region", at = [37, 1.5], size = [17.5, 7.9], label = "Blocked for external" },
   { id = "int", at = [38.2, 3.5], size = [15.1, 4.4], label = "internal/*", note = "rt · gpu · os · devhost (unexported)", fill = "hatch" },
 ]
-links = [
+wires = [
   { from = "l3.s", to = "l2.n", style = "signal" },
   { from = "l2.s", to = "core.n", style = "signal" },
   { from = "l2.e", to = "gfx.n", via = [[45.75, 7.8]], style = "line" },

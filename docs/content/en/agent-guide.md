@@ -134,7 +134,7 @@ parts = [
   { id = "s3", at = [39, 3.5], size = [10, 3.2], label = "etch ctl", note = "audit · warnings", fill = "grid" },
   { id = "done", at = [51.8, 3.5], size = [5.7, 3.2], label = "Ship", note = "green", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "edit.e", to = "s1.w", style = "signal" },
   { from = "s1.e", to = "s2.w", style = "signal" },
   { from = "s2.e", to = "s3.w", style = "signal" },

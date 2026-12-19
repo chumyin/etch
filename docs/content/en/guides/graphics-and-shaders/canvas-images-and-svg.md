@@ -266,7 +266,7 @@ parts = [
   { id = "doc", at = [35, 4], size = [8.5, 4], label = "*svg.Doc IR", note = "immutable · cached", accent = true },
   { id = "gpu", at = [46.5, 4], size = [9, 4], label = "CurveTable", note = "zero-alloc emit", fill = "solid" },
 ]
-links = [
+wires = [
   { from = "xml.e", to = "dom.w", style = "signal" },
   { from = "dom.e", to = "css.w", style = "signal" },
   { from = "css.e", to = "doc.w", style = "signal" },

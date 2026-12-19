@@ -25,7 +25,7 @@ parts = [
   { id = "tip", at = [0, 0], size = [9, 6.5], z = 12, label = "Tooltip (20000)", fill = "hatch" },
   { id = "flyout", at = [1.2, -0.8], size = [9, 6.5], z = 15, label = "OS Flyout Window", accent = true },
 ]
-links = [
+wires = [
   { from = "flyout", to = "app", at = [8, 2.2], style = "signal" },
 ]
 notes = [
