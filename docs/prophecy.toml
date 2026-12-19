@@ -3,7 +3,7 @@ prophecy = 1
 [site]
 id = "etch-docs"
 title = "Etch"
-description = "Native cross-platform desktop UI framework for pure Go (CGO_ENABLED=0) on Metal, Direct3D 12, Vulkan 1.3, and Software."
+description = "Native, cross-platform desktop UI for Go: pure Go from the widgets down to the GPU."
 preset = "docs"
 
 [i18n]
@@ -11,8 +11,20 @@ default = "en"
 locales = ["en"]
 
 [[nav]]
-to = "/"
-label = "Docs"
+to = "/overview"
+label = "Overview"
+
+[[nav]]
+to = "/guides/getting-started"
+label = "Guides"
+
+[[nav]]
+to = "/reference"
+label = "Reference"
+
+[[nav]]
+to = "/agent-guide"
+label = "Agent guide"
 
 [repo]
 url = "https://github.com/ekesti/etch"
@@ -22,9 +34,36 @@ dir = "docs"
 [theme]
 scheme = "auto"
 
-[[versions]]
-label = "v1.0"
-current = true
+[footer]
+note = "Copyright © 2026 Ekesti Labs · Apache-2.0"
+
+[[footer.groups]]
+title = "Start"
+links = [
+  { label = "Overview", to = "/overview" },
+  { label = "Installation", to = "/guides/getting-started/installation" },
+  { label = "Quickstart", to = "/guides/getting-started/quickstart" },
+  { label = "Tutorial", to = "/guides/getting-started/tutorial-notes-app" },
+]
+
+[[footer.groups]]
+title = "Guides"
+links = [
+  { label = "Core app & UI", to = "/guides/core" },
+  { label = "Motion & kit", to = "/guides/motion-and-kit" },
+  { label = "Graphics & shaders", to = "/guides/graphics-and-shaders" },
+  { label = "Platform & i18n", to = "/guides/platform-and-system" },
+  { label = "Tooling & testing", to = "/guides/tooling-and-testing" },
+]
+
+[[footer.groups]]
+title = "Reference"
+links = [
+  { label = "API reference", to = "/reference" },
+  { label = "Packages", to = "/reference/packages" },
+  { label = "Agent guide", to = "/agent-guide" },
+  { label = "GitHub", to = "https://github.com/ekesti/etch" },
+]
 
 [build]
 adapter = "static"
