@@ -121,6 +121,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: install linux test deps (lavapipe vulkan + cjk font)
+        if: matrix.name == 'test linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers fonts-noto-cjk
+
       - name: run tests
         shell: bash
         run: ${{ matrix.cmd }}
