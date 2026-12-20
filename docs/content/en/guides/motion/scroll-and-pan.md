@@ -72,7 +72,7 @@ title = "Two scrollport layout rules (ui/layout.go)"
 ::
 
 - **Trackpad / touch**: 1:1 tracking inside `[MinOffset, MaxOffset]`, hyperbolic rubber-band resistance (`OverscrollResist: 0.55`, auto `OverscrollLimit = clamp(viewport * 0.30, 32, 180)` DIPs), and momentum edge capture into the bounce spring.
-- **Discrete wheel**: Exponential smoothing (`defaultWheelFriction = 10.0` `1/s`, i.e. `1/100ms`), accumulating same-direction clicks and resetting on reversal.
+- **Discrete wheel**: Exponential smoothing (`defaultWheelFriction = 10.0` `1/s`, i.e. `1/100ms`), accumulating same-direction clicks and resetting on reversal. Clamps at edges by default; set `WheelOverscroll: true` for opt-in non-sticky edge rubber-banding (bounded to `0.35 * OverscrollLimit`, releasing into a crisp critically-damped return spring after `60ms` of notch quiet).
 - **Reduce motion**: Wheel smoothing, bounce, and programmatic springs snap straight to the clamped target.
 
 ### `ui.ScrollOpts`
@@ -136,6 +136,15 @@ type = 'float64'
 default = "0 (auto)"
 +++
 Max overscroll DIPs (`0` = `clamp(viewport * 0.30, 32, 180)`).
+::
+
+::param-field
++++
+name = "WheelOverscroll"
+type = 'bool'
+default = "false"
++++
+Enables non-sticky L1 rubber-band overscroll for discrete mouse-wheel notches (`!precise`). When `false`, discrete wheel notches clamp at `[0, maxScroll]`.
 ::
 
 ::param-field

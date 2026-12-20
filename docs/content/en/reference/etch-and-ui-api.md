@@ -376,9 +376,9 @@ Nearest-neighbor sampling toggle and fit mode (`Contain`, `Cover`, `Fill`, `None
 ::param-field
 +++
 name = "ScrollOpts"
-type = "State, Axes, Friction, Bounce*, Overscroll*, Snap*, OnOffset"
+type = "State, Axes, Friction, Bounce*, Overscroll*, WheelOverscroll, Snap*, OnOffset"
 +++
-Scroll physics and optional shared `*ScrollState`. `Axes` selects `ScrollNone`/`Vertical`/`Horizontal`/`Both`.
+Scroll physics and optional shared `*ScrollState`. `Axes` selects `ScrollNone`/`Vertical`/`Horizontal`/`Both`; `WheelOverscroll` enables opt-in non-sticky rubber-band edge bounce for discrete mouse wheels.
 ::
 
 ::param-field
@@ -813,7 +813,7 @@ type ScrollAxes uint8 // ScrollNone, ScrollVertical, ScrollHorizontal, ScrollBot
 type ScrollIntoOpts struct { Margin Edge; Animate bool; Spring SpringSpec }
 type ScrollOpts struct {
 	State *ScrollState; Axes ScrollAxes; Friction, BounceStiffness, BounceDamping float64; Spring SpringSpec
-	OverscrollResist, OverscrollLimit float64; SnapIntervalX, SnapIntervalY float32
+	OverscrollResist, OverscrollLimit float64; WheelOverscroll bool; SnapIntervalX, SnapIntervalY float32
 	SnapPointsX, SnapPointsY []float32; OnOffset func(x, y float32)
 }
 type ScrollState struct { /* unexported; zero-value embeddable & goroutine-safe */ }

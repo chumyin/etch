@@ -97,6 +97,15 @@ Rubber-band resistance coefficient and max overscroll DIPs (`0` computes automat
 
 ::param-field
 +++
+name = "WheelOverscroll"
+type = "bool"
+default = "false"
++++
+Opt-in non-sticky rubber-band overscroll for discrete mouse-wheel notches (`!precise`). When `false`, discrete notches clamp at `[MinOffset, MaxOffset]`.
+::
+
+::param-field
++++
 name = "SnapInterval / SnapPoints"
 type = "float32 / []float32"
 +++
@@ -216,6 +225,7 @@ type ScrollSpec struct {
 	BounceMass                         float64
 	BounceSettleEps, BounceVelEps      float64
 	OverscrollResist, OverscrollLimit  float64
+	WheelOverscroll                    bool
 	SnapInterval                       float32
 	SnapPoints                         []float32
 }
