@@ -4,6 +4,7 @@ import (
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/svg"
 	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/gfx/scene"
 	"ekesti.dev/etch/internal/rt"
 	"ekesti.dev/etch/sys/input"
 )
@@ -91,7 +92,7 @@ func (v *Root) emitSVGText(x, y float32, layout *text.Layout, col [4]float32) {
 	v.emitShapedTextLayout(layout, x, y, col, false, geom.RectF{}, false)
 }
 
-func (v *Root) emitSVGNode(rect geom.RectF, sv *svgNodeState, vis *visualFacet) (uint32, uint32) {
+func (v *Root) emitSVGNode(rect geom.RectF, sv *svgNodeState, vis *visualFacet, dynamicColor bool) (scene.ParamID, uint16) {
 	if sv == nil || sv.doc == nil || v.enc == nil || rect.W <= 0 || rect.H <= 0 {
 		return 0, 0
 	}
@@ -122,12 +123,8 @@ func (v *Root) emitSVGNode(rect geom.RectF, sv *svgNodeState, vis *visualFacet) 
 		}
 		drawText = sv.drawText
 	}
-	start := v.enc.ItemCount()
 	v.enc.SetCurveTable(v.ensureCurveTable())
-	v.svgEmitCount += rt.EmitSVG(v.enc, sv.doc, rect, 1, opts, drawText)
-	end := v.enc.ItemCount()
-	if end <= start {
-		return 0, 0
-	}
-	return uint32(start), uint32(end)
+	emitted, paramStart, paramCount := rt.EmitSVGParams(v.enc, sv.doc, rect, 1, opts, drawText, dynamicColor)
+	v.svgEmitCount += emitted
+	return paramStart, paramCount
 }

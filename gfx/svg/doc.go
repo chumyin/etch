@@ -97,18 +97,20 @@ const maxInlinePaintStops = 8
 // Paint describes a resolved solid or gradient fill/stroke paint delivered in an Op.
 // All colors are premultiplied RGBA.
 type Paint struct {
-	Kind        PaintKind
-	Color       [4]float32
-	Spread      GradientSpread
-	Interp      GradientInterp
-	P0          [2]float32
-	P1          [2]float32
-	InnerRadius float32
-	Radius      float32
-	Transform   geom.Transform2D
-	stops       []PaintStop
-	inlineStops [maxInlinePaintStops]PaintStop
-	numStops    uint8
+	Kind         PaintKind
+	Color        [4]float32
+	CurrentColor bool
+	AlphaScale   float32
+	Spread       GradientSpread
+	Interp       GradientInterp
+	P0           [2]float32
+	P1           [2]float32
+	InnerRadius  float32
+	Radius       float32
+	Transform    geom.Transform2D
+	stops        []PaintStop
+	inlineStops  [maxInlinePaintStops]PaintStop
+	numStops     uint8
 }
 
 // StopCount returns the number of gradient stops on p.
@@ -268,21 +270,21 @@ const (
 )
 
 type drawOp struct {
-	kind       opKind
-	mat        geom.Transform2D
-	rect       geom.RectF
-	radii      [4]float32
-	opacity    float32
+	kind         opKind
+	mat          geom.Transform2D
+	rect         geom.RectF
+	radii        [4]float32
+	opacity      float32
 	path         Path
 	strokeSource Path // original unexpanded path when pre-expanded from a stroked shape
 	fillRule     FillRule
 	stroke       StrokeStyle
-	nonScaling bool
-	paint      compiledPaint
-	textStr    string
-	textPos    [2]float32
-	textStyle  TextStyle
-	textAnchor textAnchor
+	nonScaling   bool
+	paint        compiledPaint
+	textStr      string
+	textPos      [2]float32
+	textStyle    TextStyle
+	textAnchor   textAnchor
 }
 
 // Parse parses and compiles a full SVG document (including <style>, <text>, and <marker>).

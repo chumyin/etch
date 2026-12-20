@@ -735,3 +735,120 @@ func TestCurveTableAppendOnlyReusesPrefixAndSyncsTail(t *testing.T) {
 		t.Fatalf("expected FullMaterialize=true when curve table shrinks/compacts")
 	}
 }
+
+func TestComposeTransformGPU2DReflectionAnd3DBackfacePropagation(t *testing.T) {
+	idParent := scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)
+	flipNode := TransformNode{Parent: 1, Local2D: scene.Transform2D{-1, 0, 0, 1, 24, 0}}
+	composedFlip := ComposeTransformGPU(idParent, flipNode, 1, false)
+	if composedFlip.FrontFacing != 1 {
+		t.Fatalf("composed 2D reflection FrontFacing = %d, want 1", composedFlip.FrontFacing)
+	}
+
+	// 2D child inside a 3D backface-culled parent must inherit FrontFacing=0.
+	backParent := scene.TransformGPUFromMat4(scene.MulMat4(scene.PerspectiveMat4(600), scene.RotateYMat4(math.Pi)), 1, true)
+	if backParent.FrontFacing != 0 {
+		t.Fatalf("expected 3D rotated parent FrontFacing=0, got %d", backParent.FrontFacing)
+	}
+	childNode := TransformNode{Parent: 1, Local2D: scene.Transform2D{1, 0, 0, 1, 10, 0}}
+	if childComposed := ComposeTransformGPU(backParent, childNode, 1, false); childComposed.FrontFacing != 0 {
+		t.Fatalf("2D child under 3D backface-culled parent FrontFacing = %d, want 0", childComposed.FrontFacing)
+	}
+	if flipUnderBack := ComposeTransformGPU(backParent, flipNode, 1, false); flipUnderBack.FrontFacing != 0 {
+		t.Fatalf("2D reflected child under 3D backface-culled parent FrontFacing = %d, want 0", flipUnderBack.FrontFacing)
+	}
+}
+
+func TestAnimNodeFgParamsInPlacePatchAndSegmentRebasing(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 400, 200, 1)
+
+	commit := func(gen uint64, fg [4]float32, full bool) CommitResult {
+		txn := surf.BeginScene()
+		txn.Gen = gen
+		txn.LayoutWidth, txn.LayoutHeight, txn.Scale = 400, 200, 1
+		txn.FullReplace = full
+		txn.HasExplicitDamage = true
+		txn.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+		enc := NewEncoder()
+		enc.BeginScene(txn, full)
+		if full {
+			// Segment 1 allocates a ParamEntry so Segment 2's FgParamStart must rebase cleanly.
+			_ = enc.AllocParam(scene.ParamEntry{Color: [4]float32{0.5, 0.5, 0.5, 1}, Scalars: [4]float32{1}})
+			enc.FillRect(geom.RectF{X: 0, Y: 0, W: 40, H: 40}, [4]float32{}, [4]float32{0.5, 0.5, 0.5, 1}, 0, scene.KindRect, scene.BucketUnified)
+			enc.CommitSegment(1, 0, 0, false, false, nil)
+		}
+		pPrimary := enc.AllocParam(scene.ParamEntry{Color: fg, Scalars: [4]float32{1}})
+		pDuotone := enc.AllocParam(scene.ParamEntry{
+			Color:   [4]float32{fg[0] * 0.25, fg[1] * 0.25, fg[2] * 0.25, fg[3] * 0.25},
+			Scalars: [4]float32{0.25},
+		})
+		_ = pDuotone
+		itP := enc.FillRect(geom.RectF{X: 100, Y: 10, W: 20, H: 20}, [4]float32{}, fg, 0, scene.KindRect, scene.BucketUnified)
+		enc.SetItemParam(itP.Slot, pPrimary)
+		itD := enc.FillRect(geom.RectF{X: 120, Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{fg[0] * 0.25, fg[1] * 0.25, fg[2] * 0.25, fg[3] * 0.25}, 0, scene.KindRect, scene.BucketUnified)
+		enc.SetItemParam(itD.Slot, pDuotone)
+		enc.FillRect(geom.RectF{X: 140, Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{0, 1, 0, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.AddAnimNode(AnimNode{
+			Key:          909,
+			Flags:        AnimFlagFg,
+			Spring:       motion.SpringSpec{Stiffness: 600, Damping: 40, Mass: 1},
+			Rect:         geom.RectF{X: 100, Y: 10, W: 60, H: 20},
+			Fg:           fg,
+			FgParamStart: uint32(pPrimary),
+			FgParamCount: 2,
+		})
+		enc.CommitSegment(2, 100, 10, false, true, nil)
+		enc.EndScene()
+		return surf.CommitScene(txn)
+	}
+
+	commit(1, [4]float32{1, 0, 0, 1}, true)
+	_, _ = surf.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	res := commit(2, [4]float32{0, 0, 1, 1}, false)
+	if res.FullMaterialize {
+		t.Fatal("expected in-place patch for AnimNode FgParam update, got FullMaterialize")
+	}
+	if !res.StructuralBindsDiff {
+		t.Fatal("expected StructuralBindsDiff true when AnimNode Fg changed")
+	}
+
+	// Step mid-flight: primary and duotone Params animate with preserved 0.25 alpha ratio; seg1 & explicit green stay untouched.
+	_, _ = surf.StepFrame(24*time.Millisecond, 40*time.Millisecond)
+	ws := surf.WorkScene()
+	if ws.Params[1].Color != ([4]float32{0.5, 0.5, 0.5, 1}) {
+		t.Fatalf("segment 1 param 1 corrupted: %v", ws.Params[1].Color)
+	}
+	meta := surf.ActiveMeta()
+	if len(meta.AnimNodes) != 1 || meta.AnimNodes[0].FgParamCount != 2 {
+		t.Fatalf("unexpected materialized AnimNodes: %+v", meta.AnimNodes)
+	}
+	pSlot := meta.AnimNodes[0].FgParamStart
+	dSlot := pSlot + 1
+	pCol, dCol := ws.Params[pSlot].Color, ws.Params[dSlot].Color
+	if pCol[0] <= 0.05 || pCol[2] <= 0.05 {
+		t.Fatalf("expected mid-flight primary param blending red->blue, got %v", pCol)
+	}
+	if math.Abs(float64(dCol[0]-pCol[0]*0.25)) > 1e-4 || math.Abs(float64(dCol[2]-pCol[2]*0.25)) > 1e-4 || math.Abs(float64(dCol[3]-pCol[3]*0.25)) > 1e-4 {
+		t.Fatalf("duotone param did not preserve 0.25 alpha scale: primary=%v duotone=%v", pCol, dCol)
+	}
+	// Explicit green item in segment 2 has no ParamID and stays exact green.
+	eCol := ws.Items[3].Color0
+	if eCol != ([4]float32{0, 1, 0, 1}) {
+		t.Fatalf("explicit green item clobbered: %v", eCol)
+	}
+
+	// Step until settled -> 0 active leases, final colors exact.
+	now := 40 * time.Millisecond
+	for range 60 {
+		now += 16 * time.Millisecond
+		_, _ = surf.StepFrame(16*time.Millisecond, now)
+	}
+	if got := surf.ChannelBank().ActiveAnimLeaseCount(); got != 0 {
+		t.Fatalf("expected 0 idle anim leases after settle, got %d", got)
+	}
+	ws = surf.WorkScene()
+	if math.Abs(float64(ws.Params[pSlot].Color[2]-1)) > 0.01 || math.Abs(float64(ws.Params[dSlot].Color[2]-0.25)) > 0.01 || ws.Items[3].Color0 != ([4]float32{0, 1, 0, 1}) {
+		t.Fatalf("settled colors mismatch: primary=%v duotone=%v explicit=%v", ws.Params[pSlot].Color, ws.Params[dSlot].Color, ws.Items[3].Color0)
+	}
+}

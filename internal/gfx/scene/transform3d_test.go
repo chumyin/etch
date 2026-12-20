@@ -59,3 +59,48 @@ func TestTransform3DProjectRectNearPlaneClipping(t *testing.T) {
 		t.Fatal("expected behind-camera quad to be rejected")
 	}
 }
+
+func TestTransformGPUFrom2DReflectionAndBackfaceCull(t *testing.T) {
+	t.Parallel()
+	// Horizontal 2D reflection around x = 12 (e.g. RTL icon mirror / SVG scale(-1 1)).
+	flipX := Transform2D{-1, 0, 0, 1, 24, 0}
+	gpuX := TransformGPUFrom2D(flipX, 1, false)
+	if gpuX.FrontFacing != 1 {
+		t.Fatalf("2D horizontal reflection FrontFacing = %d, want 1", gpuX.FrontFacing)
+	}
+	if gpuX.IsAxisAligned != 0 {
+		t.Fatalf("2D horizontal reflection IsAxisAligned = %d, want 0", gpuX.IsAxisAligned)
+	}
+
+	// Vertical 2D reflection around y = 12.
+	flipY := Transform2D{1, 0, 0, -1, 0, 24}
+	gpuY := TransformGPUFrom2D(flipY, 1, false)
+	if gpuY.FrontFacing != 1 {
+		t.Fatalf("2D vertical reflection FrontFacing = %d, want 1", gpuY.FrontFacing)
+	}
+
+	// ProjectRectH and TransformRect must yield positive W/H with mirrored coordinates.
+	src := geom.RectF{X: 2, Y: 3, W: 8, H: 10}
+	wantX := geom.RectF{X: 14, Y: 3, W: 8, H: 10}
+	if got, ok := ProjectRectH(gpuX, src); !ok || math.Abs(got.X-wantX.X) > 1e-4 || math.Abs(got.Y-wantX.Y) > 1e-4 || math.Abs(got.W-wantX.W) > 1e-4 || math.Abs(got.H-wantX.H) > 1e-4 {
+		t.Fatalf("ProjectRectH(flipX, %+v) = (%+v, %v), want %+v", src, got, ok, wantX)
+	}
+	if got := TransformRect(flipX, src); math.Abs(got.X-wantX.X) > 1e-4 || math.Abs(got.Y-wantX.Y) > 1e-4 || math.Abs(got.W-wantX.W) > 1e-4 || math.Abs(got.H-wantX.H) > 1e-4 {
+		t.Fatalf("TransformRect(flipX, %+v) = %+v, want %+v", src, got, wantX)
+	}
+	if lx, ly, ok := UnprojectPoint(gpuX, 18, 7); !ok || math.Abs(float64(lx-6)) > 1e-4 || math.Abs(float64(ly-7)) > 1e-4 {
+		t.Fatalf("UnprojectPoint(flipX, 18, 7) = (%v, %v, %v), want (6, 7, true)", lx, ly, ok)
+	}
+
+	// Mat4 negative scale must also keep IsAxisAligned=0 and respect backfaceCull.
+	gpuMatFlip := TransformGPUFromMat4(Scale3DMat4(-1, 1, 1), 1, false)
+	if gpuMatFlip.FrontFacing != 1 || gpuMatFlip.IsAxisAligned != 0 {
+		t.Fatalf("Mat4 flip without backfaceCull: FrontFacing=%d IsAxisAligned=%d, want 1, 0", gpuMatFlip.FrontFacing, gpuMatFlip.IsAxisAligned)
+	}
+
+	// 3D backface-culled rotation (180 deg around Y) must still report FrontFacing=0.
+	mBack := MulMat4(PerspectiveMat4(600), RotateYMat4(math.Pi))
+	if gpuBack := TransformGPUFromMat4(mBack, 1, true); gpuBack.FrontFacing != 0 {
+		t.Fatalf("3D backface-culled 180deg RotateY FrontFacing = %d, want 0", gpuBack.FrontFacing)
+	}
+}

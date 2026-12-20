@@ -64,8 +64,9 @@ func (st *storedInteractiveState) view() InteractiveState {
 }
 
 type interactiveTargetKey struct {
-	kind TargetKind
-	slot uint32
+	kind    TargetKind
+	slot    uint32
+	isParam bool
 }
 
 func interactiveBindPriority(kind TargetKind, mask EventMask) uint8 {
@@ -423,6 +424,10 @@ func (b *ChannelBank) wasAnimMutItem(slot uint32) bool {
 	return len(b.animMutItems) > 0 && slices.Contains(b.animMutItems, slot)
 }
 
+func (b *ChannelBank) wasAnimMutParam(slot uint32) bool {
+	return len(b.animMutParams) > 0 && slices.Contains(b.animMutParams, slot)
+}
+
 func (b *ChannelBank) wasAnimMutLayer(slot uint32) bool {
 	return len(b.animMutLayers) > 0 && slices.Contains(b.animMutLayers, slot)
 }
@@ -441,10 +446,15 @@ func (b *ChannelBank) applyInteractiveLeases(meta *SceneMeta, work *scene.GPUSce
 		}
 		cb := &meta.ChannelBinds[il.bindIdx]
 		slot := cb.ItemSlot
-		if cb.TargetKind == TargetLayerOpacity {
+		isParam := false
+		switch {
+		case cb.TargetKind == TargetLayerOpacity:
 			slot = cb.TargetSlot
+		case cb.TargetKind == TargetParamColor && cb.TargetSlot != 0:
+			slot = cb.TargetSlot
+			isParam = true
 		}
-		key := interactiveTargetKey{kind: cb.TargetKind, slot: slot}
+		key := interactiveTargetKey{kind: cb.TargetKind, slot: slot, isParam: isParam}
 		if !slices.Contains(b.interTargets, key) {
 			b.interTargets = append(b.interTargets, key)
 		}
@@ -594,12 +604,24 @@ func (b *ChannelBank) applyInteractiveLeases(meta *SceneMeta, work *scene.GPUSce
 			}
 
 		default: // TargetParamColor (Bg / Fg)
-			animTouched := b.wasAnimMutItem(tk.slot)
+			var animTouched bool
+			if tk.isParam {
+				animTouched = b.wasAnimMutParam(tk.slot)
+			} else {
+				animTouched = b.wasAnimMutItem(tk.slot)
+			}
 			var col [4]float32
 			var firstCB *ChannelBind
 			var lastApplied [4]float32
 			allApplied := true
 			anyContrib := false
+
+			matchesParamOrItem := func(cb *ChannelBind) bool {
+				if tk.isParam {
+					return cb.TargetSlot == tk.slot
+				}
+				return cb.TargetSlot == 0 && cb.ItemSlot == tk.slot
+			}
 
 			for prio := uint8(1); prio <= 3; prio++ {
 				for i := range b.interactiveLeases {
@@ -608,7 +630,7 @@ func (b *ChannelBank) applyInteractiveLeases(meta *SceneMeta, work *scene.GPUSce
 						continue
 					}
 					cb := &meta.ChannelBinds[il.bindIdx]
-					if cb.ItemSlot != tk.slot || interactiveBindPriority(tk.kind, il.eventMask) != prio {
+					if !matchesParamOrItem(cb) || interactiveBindPriority(tk.kind, il.eventMask) != prio {
 						continue
 					}
 					if il.nodeGen != cb.NodeGen {
@@ -621,8 +643,14 @@ func (b *ChannelBank) applyInteractiveLeases(meta *SceneMeta, work *scene.GPUSce
 					}
 					if !anyContrib {
 						firstCB = cb
-						if animTouched && int(tk.slot) < len(work.Items) {
-							col = work.Items[tk.slot].Color0
+						if animTouched {
+							if tk.isParam && int(tk.slot) < len(work.Params) {
+								col = work.Params[tk.slot].Color
+							} else if !tk.isParam && int(tk.slot) < len(work.Items) {
+								col = work.Items[tk.slot].Color0
+							} else {
+								col = cb.FromColor
+							}
 						} else {
 							col = cb.FromColor
 						}
@@ -644,12 +672,21 @@ func (b *ChannelBank) applyInteractiveLeases(meta *SceneMeta, work *scene.GPUSce
 					il := &b.interactiveLeases[i]
 					if il.targetKind == tk.kind && il.bindIdx >= 0 && il.bindIdx < len(meta.ChannelBinds) {
 						cb := &meta.ChannelBinds[il.bindIdx]
-						if cb.ItemSlot == tk.slot && il.nodeGen == cb.NodeGen && !(il.eventMask == EventHover && cb.SuppressHover) {
+						if matchesParamOrItem(cb) && il.nodeGen == cb.NodeGen && !(il.eventMask == EventHover && cb.SuppressHover) {
 							il.lastColor, il.hasApplied = col, true
 						}
 					}
 				}
-				if int(tk.slot) < len(work.Items) {
+				if tk.isParam {
+					if int(tk.slot) < len(work.Params) && work.Params[tk.slot].Color != col {
+						work.Params[tk.slot].Color = col
+						work.MarkPoolDirty(scene.DirtyTrackParams, tk.slot, 1)
+						mutated++
+						if firstCB != nil {
+							damage = projectSceneDamage(work, grid, damage, firstCB.ParentXF, firstCB.Bounds)
+						}
+					}
+				} else if int(tk.slot) < len(work.Items) {
 					work.Items[tk.slot].Color0 = col
 					syncRectOpaqueAndAlphaBounds(work, tk.slot)
 					b.emitItemPatch(work, tk.slot)

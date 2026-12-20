@@ -227,14 +227,14 @@ func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op
 						x -= lay.Width
 					}
 					y := op.textPos[1] - lay.Lines[0].Baseline
-					col := resolveSolidPaint(op.paint, curCol, opts)
+					col, isCur, alphaScale := resolveSolidPaint(op.paint, curCol, opts)
 					if col[3] > 0 || col[0] > 0 || col[1] > 0 || col[2] > 0 {
 						*out = Op{
 							Kind:       OpDrawText,
 							TextX:      x,
 							TextY:      y,
 							TextLayout: lay,
-							Paint:      Paint{Kind: PaintSolid, Color: col},
+							Paint:      Paint{Kind: PaintSolid, Color: col, CurrentColor: isCur, AlphaScale: alphaScale},
 						}
 						fn(out)
 					}
@@ -249,7 +249,7 @@ func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op
 	}
 }
 
-func resolveSolidPaint(cp compiledPaint, curCol [4]float32, o DrawOptions) [4]float32 {
+func resolveSolidPaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (col [4]float32, isCurrent bool, alphaScale float32) {
 	if o.HasOverride {
 		a := float32(1)
 		if cp.hasColor {
@@ -257,31 +257,31 @@ func resolveSolidPaint(cp compiledPaint, curCol [4]float32, o DrawOptions) [4]fl
 		} else if cp.hasGrad && len(cp.stops) > 0 {
 			a = cp.stops[0].opacity
 		}
-		return mulPremulAlpha(o.OverrideColor, a)
+		return mulPremulAlpha(o.OverrideColor, a), false, a
 	}
 	if cp.isCurrent {
-		return mulPremulAlpha(curCol, cp.color[3])
+		return mulPremulAlpha(curCol, cp.color[3]), true, cp.color[3]
 	}
 	if cp.hasColor {
-		return cp.color
+		return cp.color, false, cp.color[3]
 	}
 	if cp.hasGrad && len(cp.stops) > 0 {
 		st := cp.stops[0]
 		if st.isCurrent {
-			return mulPremulAlpha(curCol, st.opacity)
+			return mulPremulAlpha(curCol, st.opacity), true, st.opacity
 		}
-		return st.color
+		return st.color, false, st.opacity
 	}
-	return [4]float32{}
+	return [4]float32{}, false, 0
 }
 
 func resolvePaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (Paint, bool) {
 	if o.HasOverride || !cp.hasGrad {
-		col := resolveSolidPaint(cp, curCol, o)
+		col, isCur, alphaScale := resolveSolidPaint(cp, curCol, o)
 		if col[3] <= 0 && col[0] <= 0 && col[1] <= 0 && col[2] <= 0 {
 			return Paint{}, false
 		}
-		return Paint{Kind: PaintSolid, Color: col}, true
+		return Paint{Kind: PaintSolid, Color: col, CurrentColor: isCur, AlphaScale: alphaScale}, true
 	}
 	p := Paint{
 		Kind:        cp.gradKind,

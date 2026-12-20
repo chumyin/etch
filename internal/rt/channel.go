@@ -75,6 +75,7 @@ type ChannelBank struct {
 	animLeases      []propLease
 	animNodeScratch []int
 	animMutItems    []uint32
+	animMutParams   []uint32
 	animMutLayers   []uint32
 	animLayerBase   map[uint64]animLayerBaseEntry
 
@@ -1105,13 +1106,14 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 		switch cb.TargetKind {
 		case TargetParamColor:
 			col := mix4(cb.FromColor, cb.ToColor, val)
-			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != col {
-				work.Params[pid].Color = col
-				work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
-				mutated++
-				damage = projectItemDamage(work, grid, damage, cb.ItemSlot, cb.ParentXF, cb.Bounds)
-			}
-			if int(cb.ItemSlot) < len(work.Items) {
+			if pid := scene.ParamID(cb.TargetSlot); pid > 0 {
+				if int(pid) < len(work.Params) && work.Params[pid].Color != col {
+					work.Params[pid].Color = col
+					work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, cb.ParentXF, cb.Bounds)
+				}
+			} else if int(cb.ItemSlot) < len(work.Items) {
 				it := &work.Items[cb.ItemSlot]
 				if it.Color0 != col {
 					it.Color0 = col

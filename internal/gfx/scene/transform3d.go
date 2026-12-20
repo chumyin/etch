@@ -18,7 +18,7 @@ type TransformGPU struct {
 	IsPersp       uint32        //  4 B: non-zero when H[2][0] != 0 || H[2][1] != 0
 	IsAxisAligned uint32        //  4 B: non-zero for pure scale/translate 2D transforms
 	InvScaleMax   float32       //  4 B: inverse max local-to-DIP scale for AA / Early-Break
-	FrontFacing   uint32        //  4 B: 1 when front-facing (det > 0 or !backfaceCull)
+	FrontFacing   uint32        //  4 B: 1 when visible (always 1 for 2D; for 3D, det > 0 or !backfaceCull)
 }
 
 // TransformGPUFrom2D builds a 112-byte TransformGPU from an affine Transform2D.
@@ -47,7 +47,7 @@ func TransformGPUFrom2D(t Transform2D, scale float32, snap bool) TransformGPU {
 		},
 		IsAxisAligned: boolU32(aa),
 		InvScaleMax:   invScale,
-		FrontFacing:   boolU32(det >= 0),
+		FrontFacing:   1,
 	}
 	if math.Abs(float64(det)) > 1e-12 {
 		invDet := 1.0 / det
@@ -73,7 +73,7 @@ func TransformGPUFromMat4(m [16]float32, scale float32, backfaceCull bool) Trans
 	det := h00*c00 + h01*c01 + h02*c02
 
 	isPersp := h20 != 0 || h21 != 0 || math.Abs(float64(h22-1)) > 1e-6
-	aa := !isPersp && math.Abs(float64(h01)) <= 1e-6 && math.Abs(float64(h10)) <= 1e-6
+	aa := !isPersp && math.Abs(float64(h01)) <= 1e-6 && math.Abs(float64(h10)) <= 1e-6 && h00 >= 0 && h11 >= 0
 	wRef := h22
 	if math.Abs(float64(wRef)) < float64(nearWMin) {
 		wRef = 1

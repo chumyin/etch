@@ -189,8 +189,10 @@ type AnimNode struct {
 	BgBaseW     float32 // Committed Bg item Geom[2] (for Size FLIP; defaults to RelRect.W)
 	BgBaseH     float32 // Committed Bg item Geom[3] (for Size FLIP; defaults to RelRect.H)
 
-	FgItemStart uint32 // First Work.Items slot for Fg glyph run chunks
-	FgItemCount uint32 // Number of contiguous Fg item slots
+	FgItemStart  uint32 // First Work.Items slot for Fg glyph run chunks
+	FgItemCount  uint32 // Number of contiguous Fg item slots
+	FgParamStart uint32 // First Work.Params slot for dynamic Fg ParamEntry buckets (0 = none)
+	FgParamCount uint32 // Number of contiguous Fg ParamEntry slots (Scalars[0] holds opacity weight)
 
 	HasBorderItem  bool
 	BorderItemSlot uint32 // Work.Items slot for Border color, Size FLIP, Radius (may equal BgItemSlot)
@@ -252,6 +254,7 @@ type TransformNode struct {
 
 // ComposeTransformGPU composes node's local transform onto parGPU at device scale.
 func ComposeTransformGPU(parGPU scene.TransformGPU, node TransformNode, scale float32, snapAllowed bool) scene.TransformGPU {
+	var xf scene.TransformGPU
 	if !node.Is3D && parGPU.IsPersp == 0 {
 		par2D := scene.Transform2D{parGPU.H[0][0], parGPU.H[1][0], parGPU.H[0][1], parGPU.H[1][1], parGPU.H[0][3], parGPU.H[1][3]}
 		loc, snap := node.Local2D, snapAllowed && node.SnapPixels
@@ -261,21 +264,27 @@ func ComposeTransformGPU(parGPU scene.TransformGPU, node TransformNode, scale fl
 				loc[4] = float32(math.Round(float64(loc[4]*scale))) * invS
 				loc[5] = float32(math.Round(float64(loc[5]*scale))) * invS
 			}
-			return scene.TransformGPUFrom2D(scene.MulTransform(par2D, loc), scale, false)
+			xf = scene.TransformGPUFrom2D(scene.MulTransform(par2D, loc), scale, false)
+		} else {
+			xf = scene.TransformGPUFrom2D(scene.MulTransform(par2D, loc), scale, snap)
 		}
-		return scene.TransformGPUFrom2D(scene.MulTransform(par2D, loc), scale, snap)
+	} else {
+		parMat := [16]float32{
+			parGPU.H[0][0], parGPU.H[1][0], 0, parGPU.H[2][0],
+			parGPU.H[0][1], parGPU.H[1][1], 0, parGPU.H[2][1],
+			0, 0, 1, 0,
+			parGPU.H[0][3], parGPU.H[1][3], 0, parGPU.H[2][3],
+		}
+		locMat := node.LocalMat4
+		if !node.Is3D {
+			locMat = scene.FromTransform2D(node.Local2D)
+		}
+		xf = scene.TransformGPUFromMat4(scene.MulMat4(parMat, locMat), scale, node.BackfaceCull)
 	}
-	parMat := [16]float32{
-		parGPU.H[0][0], parGPU.H[1][0], 0, parGPU.H[2][0],
-		parGPU.H[0][1], parGPU.H[1][1], 0, parGPU.H[2][1],
-		0, 0, 1, 0,
-		parGPU.H[0][3], parGPU.H[1][3], 0, parGPU.H[2][3],
+	if parGPU.FrontFacing == 0 {
+		xf.FrontFacing = 0
 	}
-	locMat := node.LocalMat4
-	if !node.Is3D {
-		locMat = scene.FromTransform2D(node.Local2D)
-	}
-	return scene.TransformGPUFromMat4(scene.MulMat4(parMat, locMat), scale, node.BackfaceCull)
+	return xf
 }
 
 // TransformNodeFromGPU converts a standalone world TransformGPU into an unparented TransformNode.

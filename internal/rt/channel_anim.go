@@ -364,7 +364,7 @@ func (b *ChannelBank) recordAnimNodeLocked(an *AnimNode, nodeIdx int, resized bo
 			b.diffValuePropLocked(an.Key, nodeIdx, animPropBgR+animProp(c), prev.bg[c], an.Bg[c], 1e-4, false, an)
 		}
 	}
-	if an.Flags&AnimFlagFg != 0 && an.FgItemCount > 0 {
+	if an.Flags&AnimFlagFg != 0 && (an.FgItemCount > 0 || an.FgParamCount > 0) {
 		for c := range 4 {
 			b.diffValuePropLocked(an.Key, nodeIdx, animPropFgR+animProp(c), prev.fg[c], an.Fg[c], 1e-4, false, an)
 		}
@@ -547,6 +547,7 @@ func (b *ChannelBank) evalAnimTransformLocked(an *AnimNode, nodeIdx int, evalNod
 
 func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid) (mutated int, damage geom.RectF) {
 	b.animMutItems = b.animMutItems[:0]
+	b.animMutParams = b.animMutParams[:0]
 	b.animMutLayers = b.animMutLayers[:0]
 	if len(b.animLeases) == 0 || meta == nil || len(meta.AnimNodes) == 0 {
 		return 0, geom.RectF{}
@@ -610,6 +611,7 @@ func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene
 			if pid := scene.ParamID(an.BgParamSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != bg {
 				work.Params[pid].Color = bg
 				work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
+				b.animMutParams = append(b.animMutParams, uint32(pid))
 				mutated++
 				damage = projectSceneDamage(work, grid, damage, animItemXF(work, an.BgItemSlot, an.ParentXF), an.Rect)
 			}
@@ -789,7 +791,26 @@ func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene
 			mutated++
 		}
 
-		if hasFg && an.FgItemCount > 0 {
+		if hasFg && an.FgParamCount > 0 {
+			dmgXF := an.TransformSlot
+			if dmgXF == 0 {
+				dmgXF = an.ParentXF
+			}
+			end := an.FgParamStart + an.FgParamCount
+			for pid := an.FgParamStart; pid < end && int(pid) < len(work.Params); pid++ {
+				col := fg
+				if a := work.Params[pid].Scalars[0]; a > 0 && a < 0.9999 {
+					col = [4]float32{fg[0] * a, fg[1] * a, fg[2] * a, fg[3] * a}
+				}
+				if work.Params[pid].Color != col {
+					work.Params[pid].Color = col
+					work.MarkPoolDirty(scene.DirtyTrackParams, pid, 1)
+					b.animMutParams = append(b.animMutParams, pid)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, dmgXF, an.Rect)
+				}
+			}
+		} else if hasFg && an.FgItemCount > 0 {
 			end := an.FgItemStart + an.FgItemCount
 			for slot := an.FgItemStart; slot < end && int(slot) < len(work.Items); slot++ {
 				if work.Items[slot].Color0 != fg {

@@ -646,42 +646,47 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if im := v.images[id]; im != nil {
 		v.emitImageNode(id, rect, im)
 	}
-	svgItemStart, svgItemEnd := uint32(0), uint32(0)
+	var svgParamStart scene.ParamID
+	var svgParamCount uint16
 	if sv := v.svgs[id]; sv != nil {
-		svgItemStart, svgItemEnd = v.emitSVGNode(rect, sv, vis)
-		if svgItemEnd > svgItemStart {
-			boundExplicitColor := false
-			if !sv.opts.Tint.IsZero() {
-				if sv.opts.Tint.exprHandle() != 0 {
-					if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.Tint, &v.ctx); okCh {
-						boundExplicitColor = true
-						for slot := svgItemStart; slot < svgItemEnd; slot++ {
-							v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
-						}
-					}
-				}
-			} else if !sv.opts.CurrentColor.IsZero() {
-				if sv.opts.CurrentColor.exprHandle() != 0 {
-					if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.CurrentColor, &v.ctx); okCh {
-						boundExplicitColor = true
-						for slot := svgItemStart; slot < svgItemEnd; slot++ {
-							v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
-						}
-					}
-				}
-			} else if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
-				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
-					for slot := svgItemStart; slot < svgItemEnd; slot++ {
-						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
-					}
+		hasTint := !sv.opts.Tint.IsZero()
+		var dynCh rt.ChannelID
+		var dynFrom, dynTo [4]float32
+		hasDynExpr := false
+		boundExplicitColor := false
+		if hasTint {
+			if sv.opts.Tint.exprHandle() != 0 {
+				if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.Tint, &v.ctx); okCh {
+					dynCh, dynFrom, dynTo, hasDynExpr, boundExplicitColor = ch, fromC, toC, true, true
 				}
 			}
-			if !boundExplicitColor && !noHit && in != nil && in.hasInteractive {
-				hasInterFg := in.interactive.Hover.mask&styleFg != 0 || in.interactive.Press.mask&styleFg != 0 || in.interactive.Focus.mask&styleFg != 0
-				if hasInterFg {
-					baseFg := resolveSVGBaseColor(sv, vis)
-					v.bindInteractiveFg(id, hdr.Gen, svgItemStart, svgItemEnd, baseFg, rect, in.interactive)
+		} else if !sv.opts.CurrentColor.IsZero() {
+			if sv.opts.CurrentColor.exprHandle() != 0 {
+				if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.CurrentColor, &v.ctx); okCh {
+					dynCh, dynFrom, dynTo, hasDynExpr, boundExplicitColor = ch, fromC, toC, true, true
 				}
+			}
+		} else if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
+			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
+				dynCh, dynFrom, dynTo, hasDynExpr = ch, fromC, toC, true
+			}
+		}
+		hasInterFg := !boundExplicitColor && !noHit && in != nil && in.hasInteractive &&
+			(in.interactive.Hover.mask&styleFg != 0 || in.interactive.Press.mask&styleFg != 0 || in.interactive.Focus.mask&styleFg != 0)
+		hasAnimFg := hasAnim && animSpec.flags&rt.AnimFlagFg != 0 && !hasDynExpr
+
+		svgParamStart, svgParamCount = v.emitSVGNode(rect, sv, vis, hasDynExpr || hasInterFg || hasAnimFg)
+		if svgParamCount > 0 {
+			parXF := v.enc.CurrentTransform()
+			if hasDynExpr {
+				v.bindParamColorRange(dynCh, svgParamStart, svgParamCount, dynFrom, dynTo, parXF, rect)
+			}
+			if hasInterFg {
+				baseFg := resolveSVGBaseColor(sv, vis)
+				v.bindInteractiveParamFg(id, hdr.Gen, svgParamStart, svgParamCount, baseFg, parXF, rect, in.interactive)
+			}
+			if !hasAnimFg {
+				svgParamStart, svgParamCount = 0, 0
 			}
 		}
 	}
@@ -896,14 +901,10 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		if finalBorder.Gen == 0 {
 			finalBorder = ovBorder
 		}
-		fgStart, fgEnd := textItemStart, textItemEnd
-		if fgEnd <= fgStart && svgItemEnd > svgItemStart {
-			fgStart, fgEnd = svgItemStart, svgItemEnd
-		}
 		v.emitAnimNode(
 			id, animSpec, vis, box, tr, rect, dmgRect,
 			animXFSlot, animParXF, initOpacity, animHasLayerOp, animLayerOpSlot,
-			bgItem, finalBorder, fgStart, fgEnd,
+			bgItem, finalBorder, textItemStart, textItemEnd, svgParamStart, svgParamCount,
 			animHasClip, animClipSlot, animClipBaseW, animClipBaseH, animClipRadInset,
 		)
 	}
@@ -993,7 +994,7 @@ func (v *Root) emitAnimNode(
 	id NodeID, spec animNodeSpec, vis *visualFacet, box *layoutBox, tr *transformNodeState,
 	rect, dmgRect geom.RectF, xfSlot, parXF uint16,
 	initOpacity float32, hasLayerOp bool, layerOpSlot uint32,
-	bgItem, borderItem rt.ItemHandle, textStart, textEnd uint32,
+	bgItem, borderItem rt.ItemHandle, textStart, textEnd uint32, fgParamStart scene.ParamID, fgParamCount uint16,
 	hasClip bool, clipSlot int32, clipBaseW, clipBaseH, clipRadInset float32,
 ) {
 	flags := spec.flags
@@ -1111,9 +1112,14 @@ func (v *Root) emitAnimNode(
 			an.BgBaseW, an.BgBaseH = si.Geom[2], si.Geom[3]
 		}
 	}
-	if textEnd > textStart {
-		an.FgItemStart = textStart
-		an.FgItemCount = textEnd - textStart
+	if flags&rt.AnimFlagFg != 0 {
+		if fgParamCount > 0 {
+			an.FgParamStart = uint32(fgParamStart)
+			an.FgParamCount = uint32(fgParamCount)
+		} else if textEnd > textStart {
+			an.FgItemStart = textStart
+			an.FgItemCount = textEnd - textStart
+		}
 	}
 	if borderItem.Gen != 0 {
 		an.HasBorderItem = true
@@ -1235,6 +1241,61 @@ func (v *Root) bindInteractiveBorder(id NodeID, gen uint32, itemSlot uint32, bas
 			NodeID: uint64(id), NodeGen: gen,
 			FromColor: baseBorder, ToColor: st.border.Color.Premul(), Bounds: bounds,
 		}, mask, st, spec.Spring))
+	}
+	emit(rt.EventHover, spec.Hover)
+	emit(rt.EventPress, spec.Press)
+	emit(rt.EventFocusVisible, spec.Focus)
+}
+
+func scalePremulRGBA(c [4]float32, alpha float32) [4]float32 {
+	if alpha <= 0 || alpha >= 0.9999 {
+		return c
+	}
+	return [4]float32{c[0] * alpha, c[1] * alpha, c[2] * alpha, c[3] * alpha}
+}
+
+func (v *Root) bindParamColorRange(ch rt.ChannelID, start scene.ParamID, count uint16, fromC, toC [4]float32, parXF uint16, bounds geom.RectF) {
+	for i := uint16(0); i < count; i++ {
+		pid := start + scene.ParamID(i)
+		var alpha float32
+		if pe := v.enc.ParamAt(pid); pe != nil {
+			alpha = pe.Scalars[0]
+		}
+		v.enc.BindChannel(rt.ChannelBind{
+			TargetKind: rt.TargetParamColor,
+			Channel:    ch,
+			TargetSlot: uint32(pid),
+			ParentXF:   parXF,
+			FromColor:  scalePremulRGBA(fromC, alpha),
+			ToColor:    scalePremulRGBA(toC, alpha),
+			Bounds:     bounds,
+		})
+	}
+}
+
+func (v *Root) bindInteractiveParamFg(id NodeID, gen uint32, start scene.ParamID, count uint16, baseFg [4]float32, parXF uint16, bounds geom.RectF, spec Interactive) {
+	emit := func(mask rt.EventMask, st Visual) {
+		if st.mask&styleFg == 0 {
+			return
+		}
+		toFg := st.fg.Premul()
+		for i := uint16(0); i < count; i++ {
+			pid := start + scene.ParamID(i)
+			var alpha float32
+			if pe := v.enc.ParamAt(pid); pe != nil {
+				alpha = pe.Scalars[0]
+			}
+			v.enc.BindChannel(makeInteractiveBind(rt.ChannelBind{
+				TargetKind: rt.TargetParamColor,
+				TargetSlot: uint32(pid),
+				ParentXF:   parXF,
+				NodeID:     uint64(id),
+				NodeGen:    gen,
+				FromColor:  scalePremulRGBA(baseFg, alpha),
+				ToColor:    scalePremulRGBA(toFg, alpha),
+				Bounds:     bounds,
+			}, mask, st, spec.Spring))
+		}
 	}
 	emit(rt.EventHover, spec.Hover)
 	emit(rt.EventPress, spec.Press)

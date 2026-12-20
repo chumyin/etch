@@ -328,6 +328,31 @@ func (e *Encoder) AllocParam(entry scene.ParamEntry) scene.ParamID {
 	return scene.ParamID(raw)
 }
 
+// ParamAt returns a pointer to the ParamEntry at 1-based paramID in the active segment, or nil.
+func (e *Encoder) ParamAt(pid scene.ParamID) *scene.ParamEntry {
+	if !e.active() || pid == 0 || uint32(pid) < e.seg.ParamStart {
+		return nil
+	}
+	idx := int(uint32(pid) - e.seg.ParamStart)
+	if idx < 0 || idx >= len(e.seg.Params) {
+		return nil
+	}
+	return &e.seg.Params[idx]
+}
+
+// SetItemParam binds a dynamic ParamID (with FlagParamColor) to a previously emitted item in the active segment.
+func (e *Encoder) SetItemParam(slot uint32, paramID scene.ParamID) {
+	if !e.active() || paramID == 0 || int(slot) >= len(e.seg.Items) {
+		return
+	}
+	it := &e.seg.Items[slot]
+	kind, _, aux := scene.UnpackItemKind(it.Kind)
+	xf, fl := scene.UnpackXFFlags(it.XFFlags)
+	it.Kind = scene.PackItemKind(kind, paramID, aux)
+	it.XFFlags = scene.PackXFFlags(xf, fl|scene.FlagParamColor)
+	e.seg.Bounds[slot].XFFlags = it.XFFlags
+}
+
 // AllocCustomBinding appends a CustomTexBinding slot and returns its 1-based index.
 func (e *Encoder) AllocCustomBinding(bind scene.CustomTexBinding) uint16 {
 	if !e.active() {

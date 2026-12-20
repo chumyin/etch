@@ -131,7 +131,7 @@ func rebaseUint16(base, off uint32) uint16 {
 func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	if int(cb.TargetKind) < len(targetKindSlotSpec) {
 		spec := targetKindSlotSpec[cb.TargetKind]
-		if spec.hasItem && len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
+		if spec.hasItem && !(cb.TargetKind == TargetParamColor && cb.TargetSlot != 0) && len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
 			cb.ItemSlot = seg.itemStart + (cb.ItemSlot - seg.ItemStart)
 		}
 		switch spec.target {
@@ -169,6 +169,9 @@ func rebaseSegAnimNode(an *AnimNode, seg *storeSeg) {
 	}
 	if an.FgItemCount > 0 && len(seg.Items) > 0 && an.FgItemStart >= seg.ItemStart {
 		an.FgItemStart = seg.itemStart + (an.FgItemStart - seg.ItemStart)
+	}
+	if an.FgParamCount > 0 && len(seg.Params) > 0 && an.FgParamStart >= seg.ParamStart {
+		an.FgParamStart = uint32(rebaseUint16(seg.paramStartPool, an.FgParamStart-seg.ParamStart))
 	}
 	if an.HasBorderItem && len(seg.Items) > 0 && an.BorderItemSlot >= seg.ItemStart {
 		an.BorderItemSlot = seg.itemStart + (an.BorderItemSlot - seg.ItemStart)
