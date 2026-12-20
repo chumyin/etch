@@ -332,7 +332,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, storedJank int, s
 				cCol = ColTextDim
 			}
 			ui.Key(c, id, func() {
-				ui.Row(c).W(ui.Flex(1)).H(ui.Px(17)).Gap(4).Cross(ui.AlignCenter).Body(func() {
+				ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(17)).Gap(4).Cross(ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 					ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(cCol)
 					ui.Text(c, name, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 					ui.Text(c, fmt.Sprintf("%d", cnt), StyleMonoSmall()).Fg(cCol).Truncate(ui.TruncateEnd)
@@ -426,13 +426,13 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, spotlight, wid
 			modTxt = fmt.Sprintf("Modal: %d (#%d)", h.ModalDepth, h.ActiveModalID)
 			modCol = ColCoral
 		}
-		ui.Row(c).W(ui.Fill).H(ui.Px(16)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+		ui.Row(c).W(ui.Fill).H(ui.Px(16)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 			ui.Text(c, ptrTxt, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 			ui.Text(c, modTxt, StyleMonoSmall()).Fg(modCol).NoWrap()
 		})
 
 		if len(h.HoveredChain) > 1 {
-			ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
+			ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 				ui.Text(c, "Chain:", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 				limit := min(len(h.HoveredChain), 5)
 				for i := range limit {
@@ -612,8 +612,8 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, mot MotionClockSt
 				stateTxt, stateCol = "active", ColEmerald
 			}
 			ui.Key(c, i, func() {
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
+					ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6).Cross(ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 						Chip(c, tr.Kind, kindCol, ColTrackBg)
 						ui.Text(c, fmt.Sprintf("#%d:%d", tr.Slot, tr.Gen), StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 						ui.Text(c, fmt.Sprintf("%.2f → %.2f (v=%.1f)", tr.Value, tr.Target, tr.Velocity), StyleMonoSmall()).Fg(ColText).Truncate(ui.TruncateEnd)

@@ -80,15 +80,15 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 
 				HairlineH(c)
 
-				ui.Row(c).W(ui.Fill).H(ui.Px(30)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Row(c).Gap(8).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(30)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
+					ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(8).Cross(ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 						ui.Box(c).Size(ui.Px(22), ui.Px(22)).Radius(4).Bg(swatchCol).Border(ui.Stroke(1, ColBorderHi))
-						ui.Col(c).H(ui.Hug).Gap(1).Body(func() {
+						ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Hug).Gap(1).Body(func() {
 							ui.RichText(c,
 								ui.TextSpan{Text: nonEmptyOr(px.Hex, "#00000000") + " ", Color: ColTextStrong},
 								ui.TextSpan{Text: fmt.Sprintf("RGBA(%d,%d,%d,%d)", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3]), Color: ColTextMuted},
-							).TextStyle(StyleMonoSmall()).NoWrap()
-							ui.Text(c, fmt.Sprintf("%d primitives · %d L2 hits", len(px.Primitives), len(px.L2HitIDs)), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
+							).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
+							ui.Text(c, fmt.Sprintf("%d primitives · %d L2 hits", len(px.Primitives), len(px.L2HitIDs)), StyleMonoSmall()).Fg(ColTextDim).Truncate(ui.TruncateEnd)
 						})
 					})
 

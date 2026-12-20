@@ -803,8 +803,8 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 		Access(ui.Access{Role: input.RoleGroup, Label: "Inspected Frame Breakdown", TestID: "perf-frame-breakdown"}).
 		Body(func() {
 			if vpW >= 660 {
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
+					ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 						DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45))
 						ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).NoWrap()
 						ui.Text(c, fmt.Sprintf("B:%.1f L:%.1f A:%.1f S:%.1f E:%.1f P:%.1f",
@@ -837,8 +837,8 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 				return
 			}
 			ui.Col(c).W(ui.Fill).H(ui.Px(44)).Gap(4).Body(func() {
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
+					ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 						DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45))
 						ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).Truncate(ui.TruncateEnd)
 					})

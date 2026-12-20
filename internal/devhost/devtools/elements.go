@@ -424,6 +424,7 @@ func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Node, id uint64,
 		Gap(4).
 		Bg(bg).
 		Cross(ui.AlignCenter).
+		Clip(ui.ClipRect).
 		OnHover(func(entered bool) {
 			if entered {
 				st.HoverNode(id)
@@ -445,9 +446,11 @@ func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Node, id uint64,
 func renderTreeRowLeft(c *ui.Ctx, tree *collection.TreeState[uint64], nd ui.DevNodeInfo, ns collection.TreeNodeState) {
 	ui.Row(c).
 		W(ui.Flex(1)).
+		MinW(ui.Px(0)).
 		Shrink(1).
 		Gap(2).
 		Cross(ui.AlignCenter).
+		Clip(ui.ClipRect).
 		Body(func() {
 			if ns.Expandable {
 				chevIco := icon.ChevronRight
@@ -509,13 +512,17 @@ func renderTreeRowLeft(c *ui.Ctx, tree *collection.TreeState[uint64], nd ui.DevN
 			spans[n] = ui.TextSpan{Text: ">", Color: ColTextDim}
 			n++
 
-			ui.RichText(c, spans[:n]...).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
+			ui.RichText(c, spans[:n]...).
+				TextStyle(StyleMonoSmall()).
+				W(ui.Flex(1)).
+				MinW(ui.Px(0)).
+				Truncate(ui.TruncateEnd)
 		})
 }
 
 func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, hasIssue bool) {
 	hasFlex := nd.FlexDir != ""
-	hasScroll := nd.Kind == "Scroll" || nd.ContentW > 0 || nd.ContentH > 0
+	hasScroll := nd.Scrollable || nd.Kind == "Scroll"
 	hasTasks := nd.ActiveTasks > 0
 	if !hasFlex && !hasScroll && !hasTasks && !hasIssue && !nd.Deferred {
 		return
@@ -731,6 +738,7 @@ func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
 								Gap(6).
 								Bg(bg).
 								Cross(ui.AlignCenter).
+								Clip(ui.ClipRect).
 								Cursor(input.CursorPointer).
 								OnHover(func(entered bool) {
 									if entered {
@@ -872,7 +880,7 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 						for i, sp := range spans {
 							span := sp
 							ui.Key(c, "sp-"+strconv.Itoa(i), func() {
-								ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Cross(ui.AlignCenter).Body(func() {
+								ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Cross(ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 									ui.Text(c, fmt.Sprintf("Span#%d", span.Index), StyleMonoSmall()).Fg(ColViolet).NoWrap()
 									ui.Text(c, fmt.Sprintf("[%d..%d]", span.FirstItem, span.FirstItem+span.ItemCount), StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 									if span.DepthBiasPassA {
@@ -896,6 +904,7 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 								Gap(6).
 								Bg(ColPlate).
 								Cross(ui.AlignCenter).
+								Clip(ui.ClipRect).
 								Cursor(input.CursorPointer).
 								Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 								OnHover(func(entered bool) {
@@ -929,8 +938,8 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 					}
 
 					if truncatedCount > 0 {
-						ui.Row(c).W(ui.Fill).H(ui.Px(28)).PadXY(8, 0).Align(ui.AlignSpaceBetween, ui.AlignCenter).Bg(ColWell).Body(func() {
-							ui.Text(c, fmt.Sprintf("+%d more items in capture", truncatedCount), StyleMonoSmall()).Fg(ColTextDim)
+						ui.Row(c).W(ui.Fill).H(ui.Px(28)).PadXY(8, 0).Align(ui.AlignSpaceBetween, ui.AlignCenter).Bg(ColWell).Clip(ui.ClipRect).Body(func() {
+							ui.Text(c, fmt.Sprintf("+%d more items in capture", truncatedCount), StyleMonoSmall()).Fg(ColTextDim).Truncate(ui.TruncateEnd)
 							DevButton(c, "Open Scrubber", BtnQuiet, DevButtonOpts{Compact: true}, func() {
 								st.JumpTo(TabPerf, "scrubber", "", "L0 Scene")
 							})

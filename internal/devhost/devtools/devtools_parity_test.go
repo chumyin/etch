@@ -578,3 +578,142 @@ func TestDevTreeSnapshotSurfaceVisibleRectParityInStore(t *testing.T) {
 		t.Fatalf("Store DevNodeInfo.VisibleRect = %+v, want surface-space {400, 300, 80, 24}", found.VisibleRect)
 	}
 }
+
+func TestElementsNarrowTreeNoWrapAndAccurateScrollBadge(t *testing.T) {
+	// First verify Dev().TreeSnapshot() sets Scrollable accurately (true only on
+	// actual Scroll nodes, false on ordinary Box/Row nodes with non-zero ContentW/H).
+	probeSR, err := rt.NewOffscreenRenderer("software", 320, 240, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(probe): %v", err)
+	}
+	defer probeSR.Destroy()
+
+	probeView := uibridge.NewHeadlessView(probeSR, 320, 240, 1, func(c *ui.Ctx) {
+		ui.Col(c).Fill().Body(func() {
+			ui.Row(c).W(ui.Fill).H(ui.Px(32)).TestID("plain-row").Body(func() {
+				ui.Text(c, "hello")
+			})
+			ui.Box(c).Scroll().W(ui.Fill).H(ui.Px(80)).TestID("real-scroll").Body(func() {
+				ui.Box(c).W(ui.Fill).H(ui.Px(200))
+			})
+		})
+	}, ui.RootOpts{}).(*ui.Root)
+	defer probeView.Detach()
+	probeView.Dev().SetDiagnostics(true)
+	uibridge.RebuildFrame(probeView)
+	if _, err := uibridge.StepFrame(probeView, 16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame(probe): %v", err)
+	}
+	var sawPlain, sawScroll bool
+	for _, n := range probeView.Dev().TreeSnapshot() {
+		switch n.TestID {
+		case "plain-row":
+			sawPlain = true
+			if n.Scrollable {
+				t.Fatalf("plain-row unexpectedly marked Scrollable=true (ContentW=%v ContentH=%v)", n.ContentW, n.ContentH)
+			}
+		case "real-scroll":
+			sawScroll = true
+			if !n.Scrollable {
+				t.Fatalf("real-scroll expected Scrollable=true")
+			}
+		}
+	}
+	if !sawPlain || !sawScroll {
+		t.Fatalf("missing snapshot nodes: sawPlain=%v sawScroll=%v", sawPlain, sawScroll)
+	}
+
+	// Render DevTools Elements tab at narrow side-pane width (340px) with deeply
+	// nested nodes, long #TestIDs, and non-zero ContentW/ContentH on non-scroll nodes.
+	nodes := []ui.DevNodeInfo{
+		{ID: 1, Kind: "Col", Bounds: geom.RectF{W: 1080, H: 654}, ContentW: 1080, ContentH: 654, FlexDir: "Col", Visible: true, ChildCount: 1},
+		{ID: 2, Parent: 1, Kind: "Row", Bounds: geom.RectF{W: 1080, H: 654}, ContentW: 1080, ContentH: 654, FlexDir: "Row", Visible: true, ChildCount: 1},
+		{ID: 3, Parent: 2, Kind: "Box", Bounds: geom.RectF{W: 590, H: 654}, ContentW: 590, ContentH: 654, Visible: true, ChildCount: 1},
+		{ID: 4, Parent: 3, Kind: "Col", Bounds: geom.RectF{W: 590, H: 654}, ContentW: 590, ContentH: 654, FlexDir: "Col", Visible: true, ChildCount: 1},
+		{ID: 5, Parent: 4, Kind: "Col", Bounds: geom.RectF{W: 590, H: 77}, ContentW: 590, ContentH: 77, FlexDir: "Col", Visible: true, ChildCount: 1},
+		{ID: 6, Parent: 5, Kind: "Row", Bounds: geom.RectF{W: 542, H: 48}, ContentW: 542, ContentH: 48, FlexDir: "Row", Visible: true, ChildCount: 3},
+		{ID: 30, Parent: 6, Kind: "Box", TestID: "table-composer", Bounds: geom.RectF{W: 466, H: 38}, ContentW: 466, ContentH: 38, Visible: true},
+		{ID: 222, Parent: 6, Kind: "Row", TestID: "drop-note-btn", Bounds: geom.RectF{W: 51, H: 32}, ContentW: 51, ContentH: 32, FlexDir: "Row", Visible: true},
+		{ID: 223, Parent: 6, Kind: "Scroll", TestID: "note-stream-scroll", Bounds: geom.RectF{W: 542, H: 300}, ContentW: 542, ContentH: 1200, Scrollable: true, Visible: true},
+	}
+	cli := &mockDevClient{
+		caps: ctl.Capabilities{LiveHost: true, AttachedPanel: true},
+		resp: map[string]any{"tree": nodes},
+	}
+	st := NewStore(cli)
+	if err := st.RefreshAll(); err != nil {
+		t.Fatalf("RefreshAll: %v", err)
+	}
+	st.ActiveTab.Set(TabElements)
+	st.ActiveLens.Set(LensL2)
+	st.SelectNode(30)
+
+	sr, err := rt.NewOffscreenRenderer("software", 340, 640, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	view := uibridge.NewHeadlessView(sr, 340, 640, 1, func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, ui.RootOpts{}).(*ui.Root)
+	defer view.Detach()
+	renderTestViewPass(t, view, "narrow-elements")
+
+	snap := view.Dev().TreeSnapshot()
+	byParent := make(map[ui.NodeID][]ui.DevNodeInfo, len(snap))
+	byTestID := make(map[string]ui.DevNodeInfo, len(snap))
+	for _, n := range snap {
+		byParent[n.Parent] = append(byParent[n.Parent], n)
+		if n.TestID != "" {
+			byTestID[n.TestID] = n
+		}
+	}
+
+	var collectTexts func(id ui.NodeID, out *[]ui.DevNodeInfo)
+	collectTexts = func(id ui.NodeID, out *[]ui.DevNodeInfo) {
+		for _, ch := range byParent[id] {
+			if ch.Kind == "Text" {
+				*out = append(*out, ch)
+			}
+			collectTexts(ch.ID, out)
+		}
+	}
+
+	for _, tc := range []struct {
+		testID     string
+		wantScroll bool
+	}{
+		{"devtools-tree-node-30", false},
+		{"devtools-tree-node-222", false},
+		{"devtools-tree-node-223", true},
+	} {
+		row, ok := byTestID[tc.testID]
+		if !ok {
+			t.Fatalf("missing tree row %s", tc.testID)
+		}
+		if row.Bounds.H > l2TreeRowH+0.5 {
+			t.Fatalf("%s height = %.2f, want <= %d", tc.testID, row.Bounds.H, l2TreeRowH)
+		}
+		var texts []ui.DevNodeInfo
+		collectTexts(row.ID, &texts)
+		if len(texts) == 0 {
+			t.Fatalf("%s has no Text descendants", tc.testID)
+		}
+		sawScrollBadge := false
+		for _, tx := range texts {
+			if tx.Text == "scroll" {
+				sawScrollBadge = true
+			}
+			if tx.Bounds.H > l2TreeRowH+0.5 {
+				t.Fatalf("%s text %q wrapped to height %.2f (row height %.2f)", tc.testID, tx.Text, tx.Bounds.H, row.Bounds.H)
+			}
+			if tx.Bounds.Y < row.Bounds.Y-1 || tx.Bounds.Y+tx.Bounds.H > row.Bounds.Y+row.Bounds.H+1 {
+				t.Fatalf("%s text %q bounds %+v overflow row bounds %+v", tc.testID, tx.Text, tx.Bounds, row.Bounds)
+			}
+		}
+		if sawScrollBadge != tc.wantScroll {
+			t.Fatalf("%s scroll badge present = %v, want %v", tc.testID, sawScrollBadge, tc.wantScroll)
+		}
+	}
+}

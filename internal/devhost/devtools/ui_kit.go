@@ -294,8 +294,9 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 					Gap(6).
 					Bg(hdrBg).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
+					Clip(ui.ClipRect).
 					Body(func() {
-						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+						ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 							if hasIcon {
 								ui.Key(c, "ico", func() {
 									icon.Icon(c, titleIcon, icon.IconOpts{Size: 13, Color: ColIce})
@@ -348,7 +349,7 @@ func DevStatusBanner(
 		h = h.Access(ui.Access{Role: input.RoleGroup, Label: msg, TestID: bannerTestID})
 	}
 	return h.Body(func() {
-		ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+		ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 			icon.Icon(c, ico, icon.IconOpts{Size: 12, Color: accent})
 			ui.Text(c, msg, StyleMonoSmall()).Fg(accent).Truncate(ui.TruncateEnd)
 		})
@@ -436,8 +437,9 @@ func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Node {
 		PadXY(2, 4).
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Clip(ui.ClipRect).
 		Body(func() {
-			ui.Col(c).W(ui.Flex(1)).H(ui.Hug).Gap(1).Body(func() {
+			ui.Col(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Hug).Gap(1).Body(func() {
 				ui.Text(c, title, StyleLabel()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
 				if desc != "" {
 					ui.Key(c, "desc", func() {
@@ -481,6 +483,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 			Bg(bg).
 			Border(ui.Stroke(1, borderCol)).
 			Cross(ui.AlignCenter).
+			Clip(ui.ClipRect).
 			Body(func() {
 				ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol)
 				ui.Text(c, label, StyleMonoSmall()).Fg(fgCol).Truncate(ui.TruncateEnd)
@@ -517,6 +520,7 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Node {
 		H(ui.Px(22)).
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Clip(ui.ClipRect).
 		Body(func() {
 			ui.Text(c, label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Truncate(ui.TruncateEnd)

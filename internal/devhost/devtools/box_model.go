@@ -122,7 +122,7 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							renderPropKV(c, "align", alignStr, ColAttr)
 						})
 					}
-					if node.Kind == "Scroll" || node.ContentW > 0 || node.ContentH > 0 {
+					if node.Scrollable || node.Kind == "Scroll" {
 						ui.Key(c, "ct-scroll", func() {
 							renderPropKV(c, "scroll", fmt.Sprintf("(%.0f, %.0f) / %.0f×%.0f", node.ScrollX, node.ScrollY, node.ContentW, node.ContentH), ColOrange)
 						})

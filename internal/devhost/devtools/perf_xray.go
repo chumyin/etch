@@ -54,7 +54,7 @@ func renderXraySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 				for _, p := range xr.Passes {
 					pass := p
 					ui.Key(c, pass.Index, func() {
-						ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(6, 0).Gap(6).Radius(4).Bg(ColWell).Cross(ui.AlignCenter).Body(func() {
+						ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(6, 0).Gap(6).Radius(4).Bg(ColWell).Cross(ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 							Chip(c, fmt.Sprintf("#%d", pass.Index), ColTextMuted, ColChrome)
 							Chip(c, pass.Kind, ColIce, ColIceFill)
 							ui.Text(c, fmt.Sprintf("spans [%d+%d]", pass.SpanStart, pass.SpanCount), StyleMonoSmall()).Fg(ColTextStrong).NoWrap()

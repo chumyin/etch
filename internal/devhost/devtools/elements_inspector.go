@@ -218,6 +218,7 @@ func renderNoSelectionSummary(c *ui.Ctx, st *Store, roots []uint64) {
 								Radius(4).
 								Bg(ColCoralFill).
 								Cross(ui.AlignCenter).
+								Clip(ui.ClipRect).
 								Cursor(input.CursorPointer).
 								Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColCoral.WithAlpha(0.28)), Spring: ui.SpringSnappy()}).
 								OnClick(func(*ui.InputEvent) { st.SelectNode(nid) }).
@@ -241,11 +242,23 @@ func renderNoSelectionSummary(c *ui.Ctx, st *Store, roots []uint64) {
 
 func renderSelectedNodeHeader(c *ui.Ctx, n ui.DevNodeInfo) {
 	ui.Col(c).W(ui.Fill).H(ui.Hug).PadXY(8, 6).Gap(4).Radius(CardRadius).Bg(ColTrackBg).Border(ui.Stroke(1, ColHairline)).Body(func() {
-		ui.Row(c).W(ui.Fill).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+		ui.Row(c).W(ui.Fill).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
+			ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).Gap(6).Cross(ui.AlignCenter).Shrink(1).Clip(ui.ClipRect).Body(func() {
 				Chip(c, n.Kind, KindColor(n.Kind), ColWell)
 				if n.TestID != "" {
-					Chip(c, "#"+n.TestID, ColIce, ColIceFill)
+					ui.Box(c).
+						H(ui.Px(16)).
+						MinW(ui.Px(0)).
+						Shrink(1).
+						Radius(3).
+						PadXY(5, 0).
+						Bg(ColIceFill).
+						Border(ui.Stroke(1, ColHairline)).
+						Cross(ui.AlignCenter).
+						Clip(ui.ClipRect).
+						Body(func() {
+							ui.Text(c, "#"+n.TestID, StyleMonoSmall()).Fg(ColIce).Truncate(ui.TruncateEnd)
+						})
 				}
 				if n.SegmentID != 0 {
 					Chip(c, fmt.Sprintf("seg:%d", n.SegmentID), ColEmerald, ColEmeraldFill)
@@ -256,7 +269,7 @@ func renderSelectedNodeHeader(c *ui.Ctx, n ui.DevNodeInfo) {
 			})
 			ui.Text(c, fmt.Sprintf("#%d", n.ID), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 		})
-		ui.Row(c).W(ui.Fill).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+		ui.Row(c).W(ui.Fill).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Clip(ui.ClipRect).Body(func() {
 			ui.Text(c, fmt.Sprintf("%.1f×%.1f @ (%.1f, %.1f)", n.Bounds.W, n.Bounds.H, n.Bounds.X, n.Bounds.Y), StyleMonoSmall()).Fg(ColText).NoWrap()
 			if n.Callsite != "" {
 				ui.Text(c, n.Callsite, StyleMonoSmall()).Fg(ColViolet).Truncate(ui.TruncateEnd)
