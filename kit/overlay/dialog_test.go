@@ -280,3 +280,49 @@ func TestModalDialogStopsEscapeBubbleToRoot(t *testing.T) {
 		t.Fatalf("dialog open=%v dismissed=%d, want open=false dismissed=1", open.Peek(), dismissed)
 	}
 }
+
+func TestModalDialogStaysCenteredWhileExiting(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(true)
+	var panelRef ui.Ref
+
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		ui.Box(c).Fill().Body(func() {
+			overlay.Dialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
+				p := d.Panel.Ref(&panelRef).Size(ui.Px(160), ui.Px(80))
+				p.Bind().Opacity(d.State.Progress)
+				p.Body(func() {
+					ui.Text(c, "Dialog", text.Style{Size: 13})
+				})
+			}, overlay.DialogOpts{
+				Label:      "Modal",
+				Transition: ui.TransitionSpec{Duration: 200 * time.Millisecond},
+			})
+		})
+	}, uitest.TestRootOpts{Width: 400, Height: 300, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestRoot: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	openBounds, ok := panelRef.Bounds()
+	if !ok {
+		t.Fatal("expected mounted modal dialog panel while open")
+	}
+	// Centered in 400x300: X=(400-160)/2=120, Y=(300-80)/2=110.
+	if openBounds.X != 120 || openBounds.Y != 110 {
+		t.Fatalf("open dialog bounds = %+v, want X=120 Y=110", openBounds)
+	}
+
+	// Begin closing: dialog must remain centered during the exit transition (not jump to 0,0).
+	open.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	exitBounds, ok := panelRef.Bounds()
+	if !ok {
+		t.Fatal("expected modal dialog panel to remain mounted during exit transition")
+	}
+	if exitBounds.X != 120 || exitBounds.Y != 110 {
+		t.Fatalf("exiting dialog jumped to %+v, want centered X=120 Y=110", exitBounds)
+	}
+}
