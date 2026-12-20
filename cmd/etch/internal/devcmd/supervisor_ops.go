@@ -16,6 +16,7 @@ import (
 	"ekesti.dev/etch/cmd/etch/internal/ctlcmd"
 	"ekesti.dev/etch/cmd/etch/internal/i18ncmd"
 	"ekesti.dev/etch/cmd/etch/internal/term"
+	"ekesti.dev/etch/cmd/etch/internal/tier0"
 	"ekesti.dev/etch/internal/devparam"
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
@@ -39,13 +40,15 @@ func (s *devSupervisor) compile(parent context.Context, outPath string) (string,
 	defer cancel()
 
 	args := []string{"build"}
-	if s.cfg.Tags != "" {
-		args = append(args, "-tags", s.cfg.Tags)
-	}
+	buildTags := s.cfg.Tags
 	if s.tier0 != nil {
 		if ovPath, _, oerr := s.tier0.PrepareOverlay(ctx); oerr == nil && ovPath != "" {
+			buildTags = tier0.BuildTags(buildTags)
 			args = append(args, "-overlay", ovPath)
 		}
+	}
+	if buildTags != "" {
+		args = append(args, "-tags", buildTags)
 	}
 	args = append(args, "-o", outPath, s.cfg.Pkg)
 

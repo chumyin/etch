@@ -2,6 +2,7 @@ package tier0
 
 import (
 	"context"
+	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,9 +155,29 @@ func TestTier0OverlayInstrumentBuildAndDiff(t *testing.T) {
 		t.Fatalf("overlay altered line count: orig=%d inst=%d", origLines, gotLines)
 	}
 
-	// Verify generated -overlay file compiles cleanly via `go build -overlay`.
+	// Verify overlay.json only replaces files inside the user's module (never inside
+	// etch / GOMODCACHE, which Go rejects with "Files beneath GOMODCACHE must not be replaced").
+	ovRaw, err := os.ReadFile(ovJSON)
+	if err != nil {
+		t.Fatalf("read overlay.json: %v", err)
+	}
+	var parsedOverlay struct {
+		Replace map[string]string `json:"Replace"`
+	}
+	if err := json.Unmarshal(ovRaw, &parsedOverlay); err != nil {
+		t.Fatalf("unmarshal overlay.json: %v", err)
+	}
+	cleanAppDir := filepath.Clean(appDir)
+	for origPath := range parsedOverlay.Replace {
+		rel, rerr := filepath.Rel(cleanAppDir, origPath)
+		if rerr != nil || strings.HasPrefix(rel, "..") {
+			t.Fatalf("overlay replaces file outside user module (%s): %s", cleanAppDir, origPath)
+		}
+	}
+
+	// Verify generated -overlay file compiles cleanly via `go build -tags etch_dev_param -overlay`.
 	outBin := filepath.Join(t.TempDir(), "tier0app")
-	buildCmd := exec.Command("go", "build", "-overlay", ovJSON, "-o", outBin, ".")
+	buildCmd := exec.Command("go", "build", "-tags", BuildTags(""), "-overlay", ovJSON, "-o", outBin, ".")
 	buildCmd.Dir = appDir
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build -overlay failed: %v\n%s\n--- instrumented source ---\n%s", err, out, instContent)
@@ -295,5 +316,27 @@ func TestTier0PrepareOverlayReleasesTypecheckHeap(t *testing.T) {
 	patches, canTier0, reason := eng.DiffFiles([]string{mainPath})
 	if !canTier0 || len(patches) != 1 {
 		t.Fatalf("expected 1 Tier 0 literal patch after cleanup, got %+v canTier0=%v reason=%q", patches, canTier0, reason)
+	}
+}
+
+func TestTier0BuildTags(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "etch_dev_param"},
+		{"   ", "etch_dev_param"},
+		{"foo", "foo,etch_dev_param"},
+		{"foo bar", "foo,bar,etch_dev_param"},
+		{"foo,bar", "foo,bar,etch_dev_param"},
+		{"etch_dev_param", "etch_dev_param"},
+		{"foo,etch_dev_param,bar", "foo,etch_dev_param,bar"},
+		{"foo etch_dev_param bar", "foo,etch_dev_param,bar"},
+	}
+	for _, tc := range cases {
+		if got := BuildTags(tc.in); got != tc.want {
+			t.Errorf("BuildTags(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

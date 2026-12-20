@@ -41,7 +41,7 @@ func applyInstrumentSplices(orig []byte, pkgNameEnd int, slots []*tier0Slot) []b
 		splices = append(splices, splice{
 			start: sl.start,
 			end:   sl.end,
-			text:  fmt.Sprintf("__etchdev.EtchTier0Param[%s](%d, %s)", sl.typeExpr, sl.id, orig[sl.start:sl.end]),
+			text:  fmt.Sprintf("__etchdev.DevParam[%s](%d, %s)", sl.typeExpr, sl.id, orig[sl.start:sl.end]),
 		})
 	}
 	// Apply in ascending byte order via clean streaming buffer copy.
