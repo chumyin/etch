@@ -1263,6 +1263,19 @@ func (h *Host) forwardSurfaceEventSync(winID uint32, ev driver.SurfaceEvent) dri
 	return h.forwardSurfaceEventMode(winID, ev, true)
 }
 
+func surfaceEventNeedsSyncReply(kind driver.SurfaceEventKind) bool {
+	switch kind {
+	case driver.DataDragOver, driver.DataDrop,
+		driver.FileDragOver, driver.FileDrop,
+		driver.SurfaceCommandEnabled,
+		driver.DragRegionAt,
+		driver.PointerLookUp:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Host) forwardSurfaceEventMode(winID uint32, ev driver.SurfaceEvent, forceSync bool) driver.EventOutcome {
 	c := h.activeClient()
 	if c == nil {
@@ -1308,7 +1321,7 @@ func (h *Host) forwardSurfaceEventMode(winID uint32, ev driver.SurfaceEvent, for
 		}
 	}
 
-	needSync := forceSync || ev.Kind == driver.DataDragOver || ev.Kind == driver.DataDrop || ev.Kind == driver.FileDragOver || ev.Kind == driver.FileDrop || ev.Kind == driver.SurfaceCommandEnabled
+	needSync := forceSync || surfaceEventNeedsSyncReply(ev.Kind)
 	var reqID uint64
 	var waitCh chan proto.SyncReply
 	if needSync {

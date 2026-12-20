@@ -878,11 +878,12 @@ func (o *Overlay) ReadbackPixels(dst []byte) (pix []byte, stride, w, h int, ok b
 }
 
 // RouteEvent delivers host surface events to interactive Overlay elements (Pill 2.0,
-// Error Card, In-Window Drawer) and passes canvas events cleanly through to Process B.
+// Error Card, In-Window Drawer) and reports both the OS driver outcome and whether
+// the overlay intercepted the event instead of passing it through to Process B.
 // Main thread only.
-func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
+func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) (driver.EventOutcome, bool) {
 	if o == nil {
-		return false
+		return driver.OutcomeIgnored, false
 	}
 	now := o.nowFn()
 	o.mu.Lock()
@@ -894,20 +895,26 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 	o.mu.Unlock()
 	view := o.view
 
-	if !active || view == nil {
-		return false
+	if !active {
+		return driver.OutcomeIgnored, false
 	}
 	switch ev.Kind {
-	case input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll,
+	case input.DragRegionAt, input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll,
 		input.KeyPressed, input.KeyReleased, input.TextInput, input.TextComposition:
 	default:
 		// Never swallow lifecycle/pacing/drag events (e.g. SurfaceFrame, SurfaceResize, DataDrag*).
-		return false
+		return driver.OutcomeIgnored, false
 	}
 	if mode == OverlayError {
+		if ev.Kind == input.DragRegionAt {
+			return driver.OutcomeIgnored, true
+		}
+		if view == nil {
+			return driver.OutcomeIgnored, false
+		}
 		if ev.Kind == input.KeyPressed && ev.Key == input.KeyEscape {
 			o.triggerDismiss()
-			return true
+			return driver.OutcomeHandled, true
 		}
 		o.mu.Lock()
 		o.inRouteEvent = true
@@ -916,22 +923,36 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		actions := o.takePendingRouteActionsLocked()
 		o.notifyDirty()
 		runActions(actions)
-		return true
+		return driver.OutcomeHandled, true
+	}
+	if view == nil {
+		return driver.OutcomeIgnored, false
 	}
 	if scrubActive && ev.Kind == input.KeyPressed && ev.Key == input.KeyEscape {
 		if onExitScrub != nil {
 			onExitScrub()
 		}
-		return true
+		return driver.OutcomeHandled, true
 	}
 
 	switch ev.Kind {
-	case input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll:
+	case input.DragRegionAt, input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll:
 		surf := uibridge.Surface(view)
 		if surf == nil {
-			return false
+			return driver.OutcomeIgnored, false
 		}
-		if surf.Router().Captured() != 0 {
+		captured := surf.Router().Captured() != 0
+		if ev.Kind == input.DragRegionAt {
+			if captured {
+				return driver.OutcomeIgnored, true
+			}
+			top, hitOK := surf.HitIndex().TopHit(ev.X, ev.Y, surf.WorkScene().Transforms, surf.WorkScene().Clips, surf.DIPViewport())
+			if hitOK && top.Flags&hit.FlagPassThrough == 0 {
+				return driver.OutcomeIgnored, true
+			}
+			return driver.OutcomeIgnored, false
+		}
+		if captured {
 			o.mu.Lock()
 			o.inRouteEvent = true
 			o.mu.Unlock()
@@ -939,7 +960,7 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			actions := o.takePendingRouteActionsLocked()
 			o.notifyDirty()
 			runActions(actions)
-			return true
+			return driver.OutcomeHandled, true
 		}
 		top, hitOK := surf.HitIndex().TopHit(ev.X, ev.Y, surf.WorkScene().Transforms, surf.WorkScene().Clips, surf.DIPViewport())
 		if hitOK && top.Flags&hit.FlagPassThrough == 0 {
@@ -952,18 +973,18 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			if out != input.OutcomeIgnored || ev.Kind != input.PointerMove || len(actions) > 0 {
 				o.notifyDirty()
 				runActions(actions)
-				return true
+				return driver.OutcomeHandled, true
 			}
-			return false
+			return driver.OutcomeIgnored, false
 		}
-		return false
+		return driver.OutcomeIgnored, false
 	case input.KeyPressed, input.KeyReleased, input.TextInput, input.TextComposition:
 		if !inWindowOpen {
-			return false
+			return driver.OutcomeIgnored, false
 		}
 		surf := uibridge.Surface(view)
 		if surf == nil || (surf.Router().Focused() == 0 && !view.FocusTakesText()) {
-			return false
+			return driver.OutcomeIgnored, false
 		}
 		o.mu.Lock()
 		o.inRouteEvent = true
@@ -972,9 +993,9 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		actions := o.takePendingRouteActionsLocked()
 		o.notifyDirty()
 		runActions(actions)
-		return true
+		return driver.OutcomeHandled, true
 	default:
-		return false
+		return driver.OutcomeIgnored, false
 	}
 }
 

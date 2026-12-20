@@ -90,32 +90,35 @@ func (p *HostPicker) SetActive(active bool) {
 	}
 }
 
-// HandleEvent intercepts pointer hover/click and Esc when picker mode is active.
-func (p *HostPicker) HandleEvent(ev driver.SurfaceEvent) bool {
+// HandleEvent intercepts pointer hover/click, drag-region queries, and Esc when picker mode is active.
+func (p *HostPicker) HandleEvent(ev driver.SurfaceEvent) (driver.EventOutcome, bool) {
 	if p == nil {
-		return false
+		return driver.OutcomeIgnored, false
 	}
 	p.mu.Lock()
 	if !p.active {
 		p.mu.Unlock()
-		return false
+		return driver.OutcomeIgnored, false
 	}
 	now := time.Now()
 	switch ev.Kind {
+	case input.DragRegionAt:
+		p.mu.Unlock()
+		return driver.OutcomeIgnored, true
 	case input.KeyPressed:
 		if ev.Key == input.KeyEscape {
 			p.mu.Unlock()
 			p.SetActive(false)
-			return true
+			return driver.OutcomeHandled, true
 		}
 		p.mu.Unlock()
-		return false
+		return driver.OutcomeIgnored, false
 	case input.PointerMove:
 		if !p.lastMoveAt.IsZero() && now.Sub(p.lastMoveAt) < pickerThrottleInterval &&
 			math.Abs(ev.X-p.lastX) < pickerMinMoveDeltaDIPs &&
 			math.Abs(ev.Y-p.lastY) < pickerMinMoveDeltaDIPs {
 			p.mu.Unlock()
-			return true
+			return driver.OutcomeHandled, true
 		}
 		p.lastMoveAt = now
 		p.lastX, p.lastY = ev.X, ev.Y
@@ -137,7 +140,7 @@ func (p *HostPicker) HandleEvent(ev driver.SurfaceEvent) bool {
 		if nid != prevHover && syncFn != nil {
 			syncFn(nid)
 		}
-		return true
+		return driver.OutcomeHandled, true
 	case input.PointerDown:
 		pickFn, selectFn := p.pickFn, p.selectFn
 		nid := p.hoverNodeID
@@ -152,13 +155,13 @@ func (p *HostPicker) HandleEvent(ev driver.SurfaceEvent) bool {
 			selectFn(nid)
 		}
 		p.SetActive(false)
-		return true
+		return driver.OutcomeHandled, true
 	case input.PointerUp, input.PointerCancel:
 		p.mu.Unlock()
-		return true
+		return driver.OutcomeHandled, true
 	default:
 		p.mu.Unlock()
-		return false
+		return driver.OutcomeIgnored, false
 	}
 }
 

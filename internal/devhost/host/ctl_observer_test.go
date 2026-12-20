@@ -278,7 +278,7 @@ func TestOverlayCtlHintsLifecyclePassThroughAndLayoutAudit(t *testing.T) {
 
 	// All ctl hints (reticle, rect, HUD toasts) must be strictly PassThrough.
 	for _, pt := range [][2]float64{{200, 150}, {680, 22}, {350, 120}, {12, 12}} {
-		if ov.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: pt[0], Y: pt[1], Button: 1}) {
+		if _, ok := ov.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: pt[0], Y: pt[1], Button: 1}); ok {
 			t.Fatalf("expected ctl hint at %v to be PassThrough", pt)
 		}
 	}

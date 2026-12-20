@@ -75,7 +75,7 @@ func TestOverlayPillErrorDiffScrubInspectorAndPassThrough(t *testing.T) {
 	}
 
 	// Pass-through test: clicking empty canvas top-left should NOT be consumed by Overlay.
-	if ov.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 8, Y: 8, Button: 1}) {
+	if _, ok := ov.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 8, Y: 8, Button: 1}); ok {
 		t.Fatal("expected top-left canvas click to pass through Overlay")
 	}
 
@@ -84,7 +84,7 @@ func TestOverlayPillErrorDiffScrubInspectorAndPassThrough(t *testing.T) {
 	ov.SetCallbacks(OverlayCallbacks{OnExitScrub: func() { exited = true }})
 	ov.SetScrubActive(true)
 	ov.Render(720, 480, 1, false, now.Add(16*time.Millisecond))
-	if !ov.RouteEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}) || !exited {
+	if _, ok := ov.RouteEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}); !ok || !exited {
 		t.Fatal("expected Esc to exit scrub mode via Overlay.RouteEvent")
 	}
 
@@ -93,10 +93,10 @@ func TestOverlayPillErrorDiffScrubInspectorAndPassThrough(t *testing.T) {
 	ov.SetCallbacks(OverlayCallbacks{OnDismiss: func() { dismissed = true }})
 	ov.SetError("Build Failed", "syntax error in ui/app.go:42")
 	ov.Render(720, 480, 1, false, now.Add(32*time.Millisecond))
-	if !ov.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10, Button: 1}) {
+	if _, ok := ov.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10, Button: 1}); !ok {
 		t.Fatal("expected Error Card scrim to intercept pointer events")
 	}
-	if !ov.RouteEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}) || !dismissed {
+	if _, ok := ov.RouteEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}); !ok || !dismissed {
 		t.Fatal("expected Esc to dismiss Error Card")
 	}
 
@@ -215,13 +215,13 @@ func TestHostPickerHoverSelectAndEscCancel(t *testing.T) {
 	)
 
 	picker.SetActive(true)
-	if !picker.HandleEvent(driver.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 90}) {
+	if _, ok := picker.HandleEvent(driver.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 90}); !ok {
 		t.Fatal("expected PointerMove consumed by active HostPicker")
 	}
 	if len(hovered) == 0 || hovered[len(hovered)-1] != 42 {
 		t.Fatalf("expected hover node 42, got %v", hovered)
 	}
-	if !picker.HandleEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 80, Y: 90, Button: 1}) {
+	if _, ok := picker.HandleEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 80, Y: 90, Button: 1}); !ok {
 		t.Fatal("expected PointerDown consumed by active HostPicker")
 	}
 	if len(selected) != 1 || selected[0] != 42 || picker.Active() {
@@ -229,7 +229,7 @@ func TestHostPickerHoverSelectAndEscCancel(t *testing.T) {
 	}
 
 	picker.SetActive(true)
-	if !picker.HandleEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}) || picker.Active() {
+	if _, ok := picker.HandleEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}); !ok || picker.Active() {
 		t.Fatal("expected Esc to deactivate HostPicker")
 	}
 }

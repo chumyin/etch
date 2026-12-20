@@ -436,3 +436,115 @@ func TestHostSnapshotMetricsForwardsTitleBarAndCornerRadius(t *testing.T) {
 		return win.TitleBar() == wantTB && win.CornerRadius() == 16
 	}, "client receives updated TitleBar and CornerRadius metrics")
 }
+
+type dragRegionHandler struct {
+	noopWinHandler
+	maxY float64
+}
+
+func (h *dragRegionHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
+	switch ev.Kind {
+	case driver.DragRegionAt:
+		if ev.Y < h.maxY {
+			return driver.OutcomeHandled
+		}
+		return driver.OutcomeIgnored
+	case driver.PointerLookUp:
+		if ev.X < 200 {
+			return driver.OutcomeHandled
+		}
+		return driver.OutcomeIgnored
+	}
+	return driver.OutcomeHandled
+}
+
+func TestHostDragRegionAtSyncReplyAndOverlayIsolation(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	liveHost, err := New(Config{
+		Backend: mockB,
+		Addr:    shortSocketAddr(t),
+		CtlAddr: shortSocketAddr(t),
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "DragRegionTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+
+	cli := client.NewBackend(liveHost.Addr())
+	if err := cli.Init(&noopAppHandler{}, driver.AppOptions{Name: "DragRegionChild"}); err != nil {
+		t.Fatalf("cli.Init: %v", err)
+	}
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- cli.Run() }()
+	defer func() {
+		cli.Quit()
+		<-cliDone
+	}()
+
+	win, err := cli.NewWindow(&driver.WindowOptions{
+		Title:   "DragRegion",
+		Width:   800,
+		Height:  600,
+		Surface: true,
+	}, &dragRegionHandler{maxY: 40})
+	if err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	defer win.Close()
+
+	queryDrag := func(x, y float64) driver.EventOutcome {
+		var out driver.EventOutcome
+		liveHost.runOnMainSafe(func() {
+			out = liveHost.SurfaceEvent(driver.SurfaceEvent{
+				Kind: driver.DragRegionAt,
+				X:    x,
+				Y:    y,
+			})
+		})
+		return out
+	}
+
+	// Normal canvas clicks must receive OutcomeIgnored so OS backends deliver PointerDown.
+	if got := queryDrag(120, 120); got != driver.OutcomeIgnored {
+		t.Fatalf("DragRegionAt(120, 120) = %v, want OutcomeIgnored", got)
+	}
+	// Genuine app drag regions must still receive OutcomeHandled synchronously.
+	if got := queryDrag(120, 16); got != driver.OutcomeHandled {
+		t.Fatalf("DragRegionAt(120, 16) = %v, want OutcomeHandled", got)
+	}
+	// PointerLookUp must likewise propagate Process B's real outcome synchronously.
+	var lookHandled, lookIgnored driver.EventOutcome
+	liveHost.runOnMainSafe(func() {
+		lookHandled = liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerLookUp, X: 80, Y: 120})
+		lookIgnored = liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerLookUp, X: 320, Y: 120})
+	})
+	if lookHandled != driver.OutcomeHandled || lookIgnored != driver.OutcomeIgnored {
+		t.Fatalf("PointerLookUp outcomes = (%v, %v), want (OutcomeHandled, OutcomeIgnored)", lookHandled, lookIgnored)
+	}
+
+	// Active HostPicker must never fall through to an app drag region.
+	liveHost.picker.SetActive(true)
+	if got := queryDrag(120, 16); got != driver.OutcomeIgnored {
+		t.Fatalf("DragRegionAt(120, 16) with active picker = %v, want OutcomeIgnored", got)
+	}
+	liveHost.picker.SetActive(false)
+
+	// Active Error overlay covers the surface and must block window drag queries.
+	liveHost.SetError("build failed", "compile error")
+	if got := queryDrag(120, 16); got != driver.OutcomeIgnored {
+		t.Fatalf("DragRegionAt(120, 16) with error overlay = %v, want OutcomeIgnored", got)
+	}
+	liveHost.overlay.DismissError()
+	if got := queryDrag(120, 16); got != driver.OutcomeHandled {
+		t.Fatalf("DragRegionAt(120, 16) after DismissError = %v, want OutcomeHandled", got)
+	}
+}

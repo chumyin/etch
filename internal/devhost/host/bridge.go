@@ -1181,22 +1181,8 @@ func (b *ctlBridge) handleInput(args []string, rawArgs string) (any, error) {
 			out      driver.EventOutcome
 		}
 		intercepted, ran := runOnMainResult(b.h, func() hostInterceptRes {
-			if isDevToolsToggleShortcut(ev) && b.h.mount != nil {
-				b.h.mount.Toggle()
-				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
-			}
-			if isInspectorToggleShortcut(ev) && b.h.picker != nil &&
-				((b.h.mount != nil && b.h.mount.IsOpen()) || b.h.picker.Active()) {
-				b.h.picker.SetActive(!b.h.picker.Active())
-				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
-			}
-			if b.h.picker != nil && b.h.picker.HandleEvent(ev) {
-				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
-			}
-			if b.h.overlay != nil && b.h.overlay.RouteEvent(ev) {
-				return hostInterceptRes{consumed: true, out: driver.OutcomeHandled}
-			}
-			return hostInterceptRes{}
+			out, ok := b.h.interceptHostSurfaceEvent(ev)
+			return hostInterceptRes{consumed: ok, out: out}
 		})
 		if !ran {
 			return driver.OutcomeIgnored, errors.New("input: main thread unavailable")
