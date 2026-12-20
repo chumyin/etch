@@ -1,7 +1,7 @@
 +++
 title = "Presence & Layout Transitions (FLIP)"
 nav_title = "Presence & FLIP"
-description = "Animate mount/unmount lifecycles with ui.Presence (including declarative From styles) and choreograph zero-rebuild implicit visual & 2D FLIP animations with Handle.Animate."
+description = "Animate mount/unmount lifecycles with ui.Presence (including declarative From styles) and choreograph zero-rebuild implicit visual & 2D FLIP animations with Node.Animate."
 badge = "L1"
 +++
 
@@ -10,7 +10,7 @@ badge = "L1"
 Two declarative L1 primitives animate lifecycle and layout changes with :hl[zero L2 rebuilds during flight]{color="green" variant="soft"}:
 
 - **`ui.Presence`**: Keeps exiting subtrees mounted until their L1 exit animation settles, then unmounts and releases the channel; supports declarative `From` visual overrides alongside `PresenceState.Progress`.
-- **`Handle.Animate`**: SwiftUI-style implicit L1 animation in [`ChannelBank`](./motion.md) that diffs visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional parent-relative 2D FLIP `Layout`/`Size` shifts across commits.
+- **`Node.Animate`**: SwiftUI-style implicit L1 animation in [`ChannelBank`](./motion.md) that diffs visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional parent-relative 2D FLIP `Layout`/`Size` shifts across commits.
 
 ```go [imports.go]
 import (
@@ -24,7 +24,7 @@ import (
 ## Enter & Exit with `ui.Presence`
 
 ```go
-func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Handle
+func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Node
 ```
 
 When `visible` becomes `false`, L1 animates `Progress` from `1 -> 0` while keeping `fn` mounted. On settle, `Presence` marks its scope dirty once, unmounts `fn`, and releases the channel — idle hidden blocks hold **zero active channels and zero child nodes**.
@@ -99,7 +99,7 @@ Timed exit transition overriding `Exit`.
 ::param-field
 +++
 name = "From"
-type = 'ui.Style'
+type = 'ui.Visual'
 +++
 Declarative enter-from / exit-to overrides (`Opacity`, `Scale`/`ScaleXY`, `Translate`/`TranslateX`/`TranslateY`) automatically bound on direct child nodes of `fn`, interpolating from `From` toward each node's committed values across `Progress` `[0..1]`.
 ::
@@ -110,7 +110,7 @@ name = "KeepMounted"
 type = 'bool'
 default = "false"
 +++
-Keeps `fn` mounted after exit settles (`Progress: ConstFloat(0), Closed: true`) so callers can apply `.Collapsed()` while preserving internal state.
+Keeps `fn` mounted after exit settles (`Progress: ConstChannel(0), Closed: true`) so callers can apply `.Collapsed()` while preserving internal state.
 ::
 
 ::param-field
@@ -122,13 +122,13 @@ default = "false"
 Snaps `Progress` to `1` when already `visible == true` on initial mount.
 ::
 
-Use `ui.PresenceSpecFromTransition(spec)` to adapt a single `ui.TransitionSpec` into a symmetric `PresenceSpec`.
+Use `ui.PresenceTransition(spec)` to adapt a single `ui.TransitionSpec` into a symmetric `PresenceSpec`.
 
 ### `ui.PresenceState`
 
 | Field | Type | Behavior |
 | --- | --- | --- |
-| `Progress` | `ui.Float` | L1 channel in `[0..1]` for `h.Bind().Opacity`, `.Scale`, `.TranslateX`/`.TranslateY`, `ui.Lerp`, or `ui.Mix` (optional when using `PresenceSpec.From`) |
+| `Progress` | `ui.Channel` | L1 channel in `[0..1]` for `h.Bind().Opacity`, `.Scale`, `.TranslateX`/`.TranslateY`, `ui.Lerp`, or `ui.Mix` (optional when using `PresenceSpec.From`) |
 | `Entering` | `bool` | `true` while `visible` is true, enter is non-instant, and `Progress < 1` |
 | `Exiting` | `bool` | `true` while `visible` is false and the exit animation is still running |
 | `Closed` | `bool` | `true` only when `KeepMounted: true` and exit has settled (`Progress == 0`) |
@@ -152,7 +152,7 @@ func Banner(c *ui.Ctx, show *ui.State[bool]) {
 	ui.Presence(c, visible, ui.PresenceSpec{
 		Enter: ui.SpringSnappy(),
 		Exit:  ui.SpringGentle(),
-		From:  ui.Style{}.Opacity(0).TranslateY(-12).Scale(0.96),
+		From:  ui.Visual{}.Opacity(0).TranslateY(-12).Scale(0.96),
 	}, func(c *ui.Ctx, ps ui.PresenceState) {
 		h := ui.Row(c).
 			PadXY(16, 12).
@@ -187,10 +187,10 @@ ui.Presence(c, isOpen, ui.PresenceSpec{
 
 ::
 
-## Implicit Property Animation & FLIP (`Handle.Animate`)
+## Implicit Property Animation & FLIP (`Node.Animate`)
 
 ```go
-func (h Handle) Animate(a Anim) Handle
+func (n Node) Animate(a Anim) Node
 ```
 
 On each commit, `ChannelBank` snapshots previous vs. current committed properties for nodes carrying `.Animate(...)` keyed by `Anim.Key` (defaulting to the node's `ui.Key`). Any changed visual property (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) spawns or retargets a pointer-free L1 `propLease` (preserving velocity on interruption) with zero idle channels at rest.
@@ -317,7 +317,7 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 | Scenario | Behavior | Pattern |
 | --- | --- | --- |
 | **Window resize** | `ChannelBank` cancels active FLIPs when `resized == true` so nodes snap cleanly to edges. | Intentional — no workaround needed. |
-| **Scrolling** | FLIP tracks parent-relative bounds; L1 scroll transforms do not trigger false FLIPs. | Let [`Handle.Scroll`](./scroll-and-pan.md) scroll in L1; never mutate `.Pos()` from scroll offsets. |
+| **Scrolling** | FLIP tracks parent-relative bounds; L1 scroll transforms do not trigger false FLIPs. | Let [`Node.Scroll`](./scroll-and-pan.md) scroll in L1; never mutate `.Pos()` from scroll offsets. |
 | **Reparenting** | Cross-parent moves do not FLIP. | Keep siblings under the same parent (`Grid`, `Wrap`, `Row`, `Col`, or shared `ZStack`). |
 | **Missing / index keys** | No `ui.Key` means no-op; slice index keys swap the wrong items on reorder. | Wrap items in `ui.Key(c, item.StableID, ...)` or set `Anim.Key`. |
 | **Size FLIP + text** | `Size: true` interpolates bg/border/clip without re-wrapping text each frame. | Pair with `.Clip(ui.ClipRect)` or `.Clip(ui.ClipRounded)`. |

@@ -31,16 +31,16 @@ Buttons, links, toggles, checkboxes, radios, sliders, progress/meter gauges, dis
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `Button` / `ToggleButton` / `Link` | `func(*ui.Ctx, ..., ...Opts) ui.Handle` | `RoleButton` (:kbd[Enter]/:kbd[Space]), pressable toggle, `RoleLink` (:kbd[Enter] only). |
-| `Toggle` / `Switch` / `Checkbox` | `func(*ui.Ctx, *ui.State[...], render, ...Opts) ui.Handle` | Two-state boolean, `RoleSwitch`, and tri-state (`Unchecked`/`Checked`/`Mixed`). |
+| `Button` / `ToggleButton` / `Link` | `func(*ui.Ctx, ..., ...Opts) ui.Node` | `RoleButton` (:kbd[Enter]/:kbd[Space]), pressable toggle, `RoleLink` (:kbd[Enter] only). |
+| `Toggle` / `Switch` / `Checkbox` | `func(*ui.Ctx, *ui.State[...], render, ...Opts) ui.Node` | Two-state boolean, `RoleSwitch`, and tri-state (`Unchecked`/`Checked`/`Mixed`). |
 | `CheckboxGroup` / `GroupCheckState` | generic multi-select group | Bound to `*focus.SelectionModel[T]` + aggregate tri-state helper. |
-| `RadioGroup` | `func[T any](*ui.Ctx, *ui.State[T], []T, render, ...RadioGroupOpts[T]) ui.Handle` | `RoleRadioGroup` with `RovingController` Arrow/:kbd[Home]/:kbd[End]. |
+| `RadioGroup` | `func[T any](*ui.Ctx, *ui.State[T], []T, render, ...RadioGroupOpts[T]) ui.Node` | `RoleRadioGroup` with `RovingController` Arrow/:kbd[Home]/:kbd[End]. |
 | `Slider` / `RangeSlider` | single / dual-thumb slider | Drag capture, keyboard stepping, `MinGap`, independent thumb a11y. |
 | `Progress` / `Meter` / `ClassifyMeter` | `RoleProgress` / `RoleMeter` | Determinate/indeterminate progress and HTML `<meter>` optimum rules. |
 | `Disclosure` / `Accordion` | expandable sections | `ChannelBank` enter/exit transitions; `Multiple`/`Collapsible`/`KeepMounted`. |
-| `FormField` | `func(*ui.Ctx, func(*ui.Ctx, FormFieldParts), ...FormFieldOpts) ui.Handle` | Links `Label`, `Control`, `Description`, and `Error` with alerts. |
+| `FormField` | `func(*ui.Ctx, func(*ui.Ctx, FormFieldParts), ...FormFieldOpts) ui.Node` | Links `Label`, `Control`, `Description`, and `Error` with alerts. |
 | `ColorPicker` / `HSVToRGB` / `RGBToHSV` / `FormatHexRGBA` | HSV/Alpha color picker | `SVPlane`, `HueBar`, optional `AlphaBar`, premultiplied color helpers. |
-| `Calendar` / `DatePicker` | `func(*ui.Ctx, ...Opts) ui.Handle` | Single-date and inclusive `DateRange` month grid + anchored portal picker. |
+| `Calendar` / `DatePicker` | `func(*ui.Ctx, ...Opts) ui.Node` | Single-date and inclusive `DateRange` month grid + anchored portal picker. |
 | `MonthGrid` / `NormalizeDate` / `NormalizeMonth` | pure calendar helpers | `6×7` UTC midnight grid and date/month normalization. |
 
 ### Key Configuration Fields
@@ -89,29 +89,29 @@ type CheckState uint8    // CheckUnchecked, CheckChecked, CheckMixed
 type MeterStatus uint8   // MeterOptimum, MeterSuboptimum, MeterCritical
 type CalendarMode uint8  // CalendarSingle, CalendarRange
 
-func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle
-func ToggleButton(c *ui.Ctx, pressed *ui.State[bool], render func(*ui.Ctx, ui.Handle, bool), opts ...ToggleButtonOpts) ui.Handle
-func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle
-func Toggle(c *ui.Ctx, checked *ui.State[bool], render func(*ui.Ctx, ui.Handle, bool), opts ...ToggleOpts) ui.Handle
-func Switch(c *ui.Ctx, checked *ui.State[bool], render func(*ui.Ctx, ui.Handle, bool), opts ...SwitchOpts) ui.Handle
-func Checkbox(c *ui.Ctx, state *ui.State[CheckState], render func(*ui.Ctx, ui.Handle, CheckState), opts ...CheckboxOpts) ui.Handle
-func CheckboxGroup[T any](c *ui.Ctx, sel *focus.SelectionModel[T], items []T, render func(*ui.Ctx, ui.Handle, T, bool), opts ...CheckboxGroupOpts[T]) ui.Handle
+func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Node
+func ToggleButton(c *ui.Ctx, pressed *ui.State[bool], render func(*ui.Ctx, ui.Node, bool), opts ...ToggleButtonOpts) ui.Node
+func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Node
+func Toggle(c *ui.Ctx, checked *ui.State[bool], render func(*ui.Ctx, ui.Node, bool), opts ...ToggleOpts) ui.Node
+func Switch(c *ui.Ctx, checked *ui.State[bool], render func(*ui.Ctx, ui.Node, bool), opts ...SwitchOpts) ui.Node
+func Checkbox(c *ui.Ctx, state *ui.State[CheckState], render func(*ui.Ctx, ui.Node, CheckState), opts ...CheckboxOpts) ui.Node
+func CheckboxGroup[T any](c *ui.Ctx, sel *focus.SelectionModel[T], items []T, render func(*ui.Ctx, ui.Node, T, bool), opts ...CheckboxGroupOpts[T]) ui.Node
 func GroupCheckState[T any](sel *focus.SelectionModel[T], items []T, disabled func(T) bool) CheckState
-func RadioGroup[T any](c *ui.Ctx, active *ui.State[T], items []T, render func(*ui.Ctx, ui.Handle, T, RadioItemState), opts ...RadioGroupOpts[T]) ui.Handle
-func Slider(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, SliderParts), opts ...SliderOpts) ui.Handle
-func RangeSlider(c *ui.Ctx, low, high *ui.State[float64], render func(*ui.Ctx, RangeSliderParts), opts ...RangeSliderOpts) ui.Handle
-func Progress(c *ui.Ctx, value float64, opts ...ProgressOpts) ui.Handle
-func Meter(c *ui.Ctx, value float64, opts ...MeterOpts) ui.Handle
+func RadioGroup[T any](c *ui.Ctx, active *ui.State[T], items []T, render func(*ui.Ctx, ui.Node, T, RadioItemState), opts ...RadioGroupOpts[T]) ui.Node
+func Slider(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, SliderParts), opts ...SliderOpts) ui.Node
+func RangeSlider(c *ui.Ctx, low, high *ui.State[float64], render func(*ui.Ctx, RangeSliderParts), opts ...RangeSliderOpts) ui.Node
+func Progress(c *ui.Ctx, value float64, opts ...ProgressOpts) ui.Node
+func Meter(c *ui.Ctx, value float64, opts ...MeterOpts) ui.Node
 func ClassifyMeter(val float64, opts MeterOpts) MeterStatus
-func Disclosure(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Handle, bool), renderContent func(*ui.Ctx, ui.Handle, DisclosureState), opts ...DisclosureOpts) ui.Handle
-func Accordion[T any](c *ui.Ctx, openItems *ui.State[[]T], items []T, renderItem func(*ui.Ctx, T, AccordionItemParts), opts ...AccordionOpts[T]) ui.Handle
-func FormField(c *ui.Ctx, render func(*ui.Ctx, FormFieldParts), opts ...FormFieldOpts) ui.Handle
-func ColorPicker(c *ui.Ctx, color *ui.State[ui.Color], render func(*ui.Ctx, ColorPickerParts), opts ...ColorPickerOpts) ui.Handle
+func Disclosure(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Node, bool), renderContent func(*ui.Ctx, ui.Node, DisclosureState), opts ...DisclosureOpts) ui.Node
+func Accordion[T any](c *ui.Ctx, openItems *ui.State[[]T], items []T, renderItem func(*ui.Ctx, T, AccordionItemParts), opts ...AccordionOpts[T]) ui.Node
+func FormField(c *ui.Ctx, render func(*ui.Ctx, FormFieldParts), opts ...FormFieldOpts) ui.Node
+func ColorPicker(c *ui.Ctx, color *ui.State[ui.Color], render func(*ui.Ctx, ColorPickerParts), opts ...ColorPickerOpts) ui.Node
 func HSVToRGB(h, s, v, a float32) ui.Color
 func RGBToHSV(c ui.Color) (h, s, v float32)
 func FormatHexRGBA(c ui.Color) string
-func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle
-func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Handle
+func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Node
+func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Node
 func MonthGrid(month time.Time, weekStart time.Weekday) [6][7]time.Time
 func NormalizeDate(t time.Time) time.Time
 func NormalizeMonth(t time.Time) time.Time
@@ -149,13 +149,13 @@ type CheckboxGroupOpts[T any] struct {
 	Orientation focus.Orientation; Disabled, ReadOnly, Invalid bool
 	Label, Description, TestID string; DescribedBy, ErrorMessage []*ui.Ref
 	ItemKey, ItemLabel, ItemTestID func(T) string; ItemDisabled func(T) bool
-	Container func(*ui.Ctx) ui.Handle; OnChange func([]T)
+	Container func(*ui.Ctx) ui.Node; OnChange func([]T)
 }
 type RadioGroupOpts[T any] struct {
 	Orientation focus.Orientation; NoLoop, RTL, Disabled, ReadOnly, Invalid, Segment bool
 	Label, Description, TestID string; DescribedBy, ErrorMessage []*ui.Ref
 	ItemKey, ItemLabel, ItemTestID func(T) string; ItemDisabled func(T) bool
-	Container func(*ui.Ctx) ui.Handle; OnChange func(T)
+	Container func(*ui.Ctx) ui.Node; OnChange func(T)
 }
 type RadioItemState struct { Selected, Focused, Disabled bool; Index, Count int }
 
@@ -166,7 +166,7 @@ type SliderOpts struct {
 	ValueText func(float64) string; OnChange, OnChangeEnd func(float64)
 }
 type SliderParts struct {
-	Root ui.Handle; Track, Thumb func() ui.Handle
+	Root ui.Node; Track, Thumb func() ui.Node
 	Value float64; Fraction float32; Dragging, Disabled bool
 }
 type RangeSliderOpts struct {
@@ -176,7 +176,7 @@ type RangeSliderOpts struct {
 	ValueText func(float64) string; OnChange, OnChangeEnd func(low, high float64)
 }
 type RangeSliderParts struct {
-	Root ui.Handle; Track, LowThumb, HighThumb func() ui.Handle
+	Root ui.Node; Track, LowThumb, HighThumb func() ui.Node
 	Low, High float64; LowFraction, HighFraction float32
 	DraggingLow, DraggingHigh, Disabled bool
 }
@@ -190,7 +190,7 @@ type DisclosureOpts struct {
 	Label, Description, TestID string; Disabled, KeepMounted bool
 	Transition ui.TransitionSpec; OnOpenChange func(bool)
 }
-type DisclosureState struct { Open, Entering, Exiting bool; Progress ui.Float }
+type DisclosureState struct { Open, Entering, Exiting bool; Progress ui.Channel }
 type AccordionOpts[T any] struct {
 	Multiple, Collapsible, NoLoop, Disabled, KeepMounted bool
 	Orientation focus.Orientation; Label, Description, TestID string
@@ -198,19 +198,19 @@ type AccordionOpts[T any] struct {
 	Transition ui.TransitionSpec; OnOpenChange func([]T)
 }
 type AccordionItemParts struct {
-	Header ui.Handle; Open, Focused, Disabled bool; Index, Count int
-	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st DisclosureState))
+	Header ui.Node; Open, Focused, Disabled bool; Index, Count int
+	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Node, st DisclosureState))
 }
 type FormFieldOpts struct { Label, Description, Error, TestID string; Required, Disabled, Invalid, NoLiveError bool }
 type FormFieldParts struct {
-	Root ui.Handle; Label, Description, Error func() ui.Handle
+	Root ui.Node; Label, Description, Error func() ui.Node
 	LabelRef, DescRef, ErrorRef, ControlRef *ui.Ref
 	HasDescription, HasError, Invalid, Required, Disabled bool
-	BindControl func(ui.Handle) ui.Handle
+	BindControl func(ui.Node) ui.Node
 }
 type ColorPickerOpts struct { ShowAlpha, Disabled bool; Label, TestID string; OnChange func(ui.Color) }
 type ColorPickerParts struct {
-	Root ui.Handle; SVPlane, HueBar, AlphaBar func() ui.Handle
+	Root ui.Node; SVPlane, HueBar, AlphaBar func() ui.Node
 	Color ui.Color; Hex string; Hue, Sat, Val, Alpha float32
 }
 
@@ -227,9 +227,9 @@ type CalendarOpts struct {
 	IsDisabled func(time.Time) bool; Disabled, AutoFocus bool
 	Label, Description, TestID string
 	OnSelect func(time.Time); OnRangeSelect func(DateRange); OnEscape func(); OnDateFocus func(time.Time)
-	RenderHeader func(*ui.Ctx, ui.Handle, CalendarHeaderState)
-	RenderWeekday func(*ui.Ctx, ui.Handle, time.Weekday)
-	RenderCell func(*ui.Ctx, ui.Handle, CalendarCellState)
+	RenderHeader func(*ui.Ctx, ui.Node, CalendarHeaderState)
+	RenderWeekday func(*ui.Ctx, ui.Node, time.Weekday)
+	RenderCell func(*ui.Ctx, ui.Node, CalendarCellState)
 }
 type DatePickerTriggerState struct { Open, Disabled bool; Selected time.Time; Range DateRange; Text string }
 type DatePickerOpts struct {
@@ -239,11 +239,11 @@ type DatePickerOpts struct {
 	IsDisabled func(time.Time) bool; Disabled bool; Placeholder string; FormatDate func(time.Time) string
 	Label, Description, TestID string; Anchor ui.AnchorOpts; ZOrder int32
 	OnSelect func(time.Time); OnRangeSelect func(DateRange); OnOpenChange func(bool); OnDismiss func(focus.DismissReason)
-	RenderTrigger func(*ui.Ctx, ui.Handle, DatePickerTriggerState)
-	RenderPopup func(*ui.Ctx, ui.Handle, func())
-	RenderHeader func(*ui.Ctx, ui.Handle, CalendarHeaderState)
-	RenderWeekday func(*ui.Ctx, ui.Handle, time.Weekday)
-	RenderCell func(*ui.Ctx, ui.Handle, CalendarCellState)
+	RenderTrigger func(*ui.Ctx, ui.Node, DatePickerTriggerState)
+	RenderPopup func(*ui.Ctx, ui.Node, func())
+	RenderHeader func(*ui.Ctx, ui.Node, CalendarHeaderState)
+	RenderWeekday func(*ui.Ctx, ui.Node, time.Weekday)
+	RenderCell func(*ui.Ctx, ui.Node, CalendarCellState)
 }
 ```
 
@@ -259,9 +259,9 @@ Headless `gfx/text`-backed UTF-16/IME text buffer plus single-line `TextInput`, 
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `TextInput` | `func(*ui.Ctx, *ui.State[string], ...TextInputOpts) ui.Handle` | Scope-isolated IME-aware single-line input. |
-| `TextArea` | `func(*ui.Ctx, *ui.State[string], ...TextAreaOpts) ui.Handle` | Multi-line scrollable input; :kbd[Cmd+Enter] / :kbd[Ctrl+Enter] submits. |
-| `NumberInput` | `func(*ui.Ctx, *ui.State[float64], render, ...NumberInputOpts) ui.Handle` | Numeric field with stepper buttons, wheel/scrubbing, `RoleStepper` a11y. |
+| `TextInput` | `func(*ui.Ctx, *ui.State[string], ...TextInputOpts) ui.Node` | Scope-isolated IME-aware single-line input. |
+| `TextArea` | `func(*ui.Ctx, *ui.State[string], ...TextAreaOpts) ui.Node` | Multi-line scrollable input; :kbd[Cmd+Enter] / :kbd[Ctrl+Enter] submits. |
+| `NumberInput` | `func(*ui.Ctx, *ui.State[float64], render, ...NumberInputOpts) ui.Node` | Numeric field with stepper buttons, wheel/scrubbing, `RoleStepper` a11y. |
 | `NewTextBuffer` / `UseTextBuffer` | `func(initial string) *TextBuffer` | Implements `input.TextInputClient` (UTF-16 offsets, undo/redo, word boundaries). |
 
 ### Key Configuration Fields
@@ -287,9 +287,9 @@ Input masking, length cap, and live character filter (`TextAreaOpts` adds `Accep
 ### Full API Surface
 
 ```go [kit_edit.go]
-func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Handle
-func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handle
-func NumberInput(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, NumberInputParts), opts ...NumberInputOpts) ui.Handle
+func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Node
+func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node
+func NumberInput(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, NumberInputParts), opts ...NumberInputOpts) ui.Node
 
 // TextBuffer (implements input.TextInputClient; exported fields: Multiline, ReadOnly bool;
 // MaxLength int; MaskChar rune; MaxUndo int; Filter func(string) string; OnChange func(string)):
@@ -336,7 +336,7 @@ type TextInputOpts struct {
 	Render func(*ui.Ctx, TextInputRenderState); RenderContextMenu func(*ui.Ctx, TextContextMenuParts)
 }
 type TextInputRenderState struct {
-	Handle ui.Handle; Text, DisplayText, Placeholder string
+	Handle ui.Node; Text, DisplayText, Placeholder string
 	Empty, Focused, CaretVisible, HasMarked, Disabled, ReadOnly, Invalid bool
 	Selection, MarkedRange input.TextRange; RuneSelection [2]int
 	CaretRect geom.RectF; ScrollX float32; SelectionRects, MarkedRects []geom.RectF
@@ -368,7 +368,7 @@ type NumberInputOpts struct {
 	ValueText, Format func(float64) string; Parse func(string) (float64, bool); OnChange func(float64)
 }
 type NumberInputParts struct {
-	Root ui.Handle; Input, IncrementBtn, DecrementBtn, ScrubHandle func() ui.Handle
+	Root ui.Node; Input, IncrementBtn, DecrementBtn, ScrubHandle func() ui.Node
 	Text *ui.State[string]; Value float64; CanIncrement, CanDecrement, Scrubbing bool
 }
 ```
@@ -385,13 +385,13 @@ Listbox, Select, Combobox, Table/Grid, TreeView, reorderable `Sortable`, and `Ta
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `Listbox` | `func[T any](*ui.Ctx, *ui.State[T], []T, render, ...ListboxOpts[T]) ui.Handle` | Single/multi-select list with roving focus, typeahead, virtualization. |
-| `Select` | `func[T any](*ui.Ctx, *ui.State[T], []T, trigger, option, ...SelectOpts[T]) ui.Handle` | `RolePopUpButton` + anchored listbox portal. |
-| `Combobox` | `func[T any](*ui.Ctx, *ui.State[T], *ui.State[string], []T, option, ...ComboboxOpts[T]) ui.Handle` | Filterable `edit.TextInput` + anchored popup (`RoleComboBox`). |
+| `Listbox` | `func[T any](*ui.Ctx, *ui.State[T], []T, render, ...ListboxOpts[T]) ui.Node` | Single/multi-select list with roving focus, typeahead, virtualization. |
+| `Select` | `func[T any](*ui.Ctx, *ui.State[T], []T, trigger, option, ...SelectOpts[T]) ui.Node` | `RolePopUpButton` + anchored listbox portal. |
+| `Combobox` | `func[T any](*ui.Ctx, *ui.State[T], *ui.State[string], []T, option, ...ComboboxOpts[T]) ui.Node` | Filterable `edit.TextInput` + anchored popup (`RoleComboBox`). |
 | `Table` / `NewTableState` / `UseTableState` | sortable/resizable table | Optional `GridMode`, column resize, virtualization. |
 | `TreeView` / `NewTreeState` / `UseTreeState` / `NewKeyedTreeState` / `UseKeyedTreeState` | hierarchical tree | Flattened visible-node tree, expand/collapse keyboarding, typeahead. |
-| `Sortable` / `MoveItem` | `func[T any](*ui.Ctx, []T, render, ...SortableOpts[T]) ui.Handle` | Reorderable list with DnD drop indicators, drag handles, :kbd[Alt+Arrow]. |
-| `TagInput` | `func(*ui.Ctx, ...TagInputOpts) ui.Handle` | Inline removable chips, delimiter commits, paste-to-split, suggestions popup. |
+| `Sortable` / `MoveItem` | `func[T any](*ui.Ctx, []T, render, ...SortableOpts[T]) ui.Node` | Reorderable list with DnD drop indicators, drag handles, :kbd[Alt+Arrow]. |
+| `TagInput` | `func(*ui.Ctx, ...TagInputOpts) ui.Node` | Inline removable chips, delimiter commits, paste-to-split, suggestions popup. |
 
 ### Key Configuration Fields
 
@@ -420,14 +420,14 @@ Token commit delimiters (default `","`), duplicate rejection, and maximum chip c
 type SortDir uint8             // SortNone, SortAsc, SortDesc
 type SortableOrientation uint8 // SortableVertical, SortableHorizontal
 
-func Listbox[T any](c *ui.Ctx, active *ui.State[T], items []T, render func(*ui.Ctx, ui.Handle, T, ListboxItemState), opts ...ListboxOpts[T]) ui.Handle
-func Select[T any](c *ui.Ctx, value *ui.State[T], items []T, renderTrigger func(*ui.Ctx, SelectTriggerParts[T]), renderOption func(*ui.Ctx, ui.Handle, T, ListboxItemState), opts ...SelectOpts[T]) ui.Handle
-func Combobox[T any](c *ui.Ctx, value *ui.State[T], query *ui.State[string], items []T, renderOption func(*ui.Ctx, ui.Handle, T, ComboboxItemState), opts ...ComboboxOpts[T]) ui.Handle
-func Table[T any](c *ui.Ctx, rows []T, cols []TableColumn, state *TableState, renderHeader func(*ui.Ctx, TableHeaderCellParts), renderCell func(*ui.Ctx, TableCellParts[T]), opts ...TableOpts[T]) ui.Handle
-func TreeView[T any](c *ui.Ctx, roots []T, state *TreeState[T], renderNode func(*ui.Ctx, ui.Handle, T, TreeNodeState), opts ...TreeOpts[T]) ui.Handle
-func Sortable[T any](c *ui.Ctx, items []T, render func(*ui.Ctx, ui.Handle, T, SortableItemState), opts ...SortableOpts[T]) ui.Handle
+func Listbox[T any](c *ui.Ctx, active *ui.State[T], items []T, render func(*ui.Ctx, ui.Node, T, ListboxItemState), opts ...ListboxOpts[T]) ui.Node
+func Select[T any](c *ui.Ctx, value *ui.State[T], items []T, renderTrigger func(*ui.Ctx, SelectTriggerParts[T]), renderOption func(*ui.Ctx, ui.Node, T, ListboxItemState), opts ...SelectOpts[T]) ui.Node
+func Combobox[T any](c *ui.Ctx, value *ui.State[T], query *ui.State[string], items []T, renderOption func(*ui.Ctx, ui.Node, T, ComboboxItemState), opts ...ComboboxOpts[T]) ui.Node
+func Table[T any](c *ui.Ctx, rows []T, cols []TableColumn, state *TableState, renderHeader func(*ui.Ctx, TableHeaderCellParts), renderCell func(*ui.Ctx, TableCellParts[T]), opts ...TableOpts[T]) ui.Node
+func TreeView[T any](c *ui.Ctx, roots []T, state *TreeState[T], renderNode func(*ui.Ctx, ui.Node, T, TreeNodeState), opts ...TreeOpts[T]) ui.Node
+func Sortable[T any](c *ui.Ctx, items []T, render func(*ui.Ctx, ui.Node, T, SortableItemState), opts ...SortableOpts[T]) ui.Node
 func MoveItem[T any](items []T, from, to int) []T
-func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Handle
+func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Node
 
 type ListboxItemState struct { Selected, Focused, Disabled bool; Index, Count int }
 type ListboxOpts[T any] struct {
@@ -439,10 +439,10 @@ type ListboxOpts[T any] struct {
 	OnChange func([]T); OnActivate func(T)
 }
 type SelectTriggerParts[T any] struct {
-	Handle ui.Handle; Value T; HasValue, Open, Disabled, ReadOnly, Invalid bool
+	Handle ui.Node; Value T; HasValue, Open, Disabled, ReadOnly, Invalid bool
 	Label, Placeholder string
 }
-type SelectPopupParts struct { List ui.Handle; Options func(); Count int }
+type SelectPopupParts struct { List ui.Node; Options func(); Count int }
 type SelectOpts[T any] struct {
 	Placeholder string; Anchor ui.AnchorOpts; ZOrder int32
 	Scroll *ui.ScrollState; ItemHeight, MaxHeight float32; Overscan int
@@ -454,7 +454,7 @@ type SelectOpts[T any] struct {
 }
 type ComboboxInputParts struct { edit.TextInputRenderState; Open bool }
 type ComboboxItemState struct { Highlighted, Selected, Disabled bool; Index, Count int }
-type ComboboxPopupParts struct { List ui.Handle; Options func(); Count int; Inline bool }
+type ComboboxPopupParts struct { List ui.Node; Options func(); Count int; Inline bool }
 type ComboboxOpts[T any] struct {
 	Placeholder string; AutoComplete input.AccessAutoComplete; Anchor ui.AnchorOpts; ZOrder int32
 	Scroll *ui.ScrollState; ItemHeight, MaxHeight float32; Overscan int; Style text.Style
@@ -467,9 +467,9 @@ type ComboboxOpts[T any] struct {
 }
 
 type TableColumn struct { ID, Label string; Width, MinWidth, MaxWidth float32; Sortable, Resizable bool }
-type TableHeaderCellParts struct { Handle, ResizeHandle ui.Handle; Column TableColumn; ColIndex int; SortDir SortDir; Width float32 }
-type TableRowParts[T any] struct { Handle ui.Handle; Row T; RowIndex int; RowKey string; Selected bool; ColWidths []float32 }
-type TableCellParts[T any] struct { Handle ui.Handle; Row T; RowIndex int; RowKey string; Column TableColumn; ColIndex int; Width float32; Selected bool }
+type TableHeaderCellParts struct { Handle, ResizeHandle ui.Node; Column TableColumn; ColIndex int; SortDir SortDir; Width float32 }
+type TableRowParts[T any] struct { Handle ui.Node; Row T; RowIndex int; RowKey string; Selected bool; ColWidths []float32 }
+type TableCellParts[T any] struct { Handle ui.Node; Row T; RowIndex int; RowKey string; Column TableColumn; ColIndex int; Width float32; Selected bool }
 type TableOpts[T any] struct {
 	RowKey func(T) string; Scroll *ui.ScrollState; RowHeight, ViewportHeight float32; Overscan int
 	GridMode bool; Label, Description, TestID string
@@ -510,7 +510,7 @@ type SortableItemState struct {
 	Focused, Dragging, DropBefore, DropAfter bool
 	DropIndex int // [0..Count], or -1 when idle
 	Disabled bool
-	DragHandle func(ui.Handle) ui.Handle
+	DragHandle func(ui.Node) ui.Node
 }
 type SortableOpts[T any] struct {
 	Orientation SortableOrientation
@@ -521,8 +521,8 @@ type SortableOpts[T any] struct {
 }
 
 type TagChipParts struct {
-	Handle ui.Handle; Tag string; Index int; Disabled bool
-	Remove func(ui.Handle) ui.Handle; OnRemove func()
+	Handle ui.Node; Tag string; Index int; Disabled bool
+	Remove func(ui.Node) ui.Node; OnRemove func()
 }
 type TagSuggestionState struct { Highlighted bool; Index, Count int }
 type TagInputOpts struct {
@@ -534,8 +534,8 @@ type TagInputOpts struct {
 	Suggestions []string; FilterSuggestion func(query, candidate string) bool
 	MaxHeight float32; ZOrder int32; Anchor ui.AnchorOpts
 	RenderTag func(*ui.Ctx, TagChipParts); RenderInput func(*ui.Ctx, edit.TextInputRenderState)
-	RenderSuggestion func(*ui.Ctx, ui.Handle, string, TagSuggestionState)
-	RenderPopup func(*ui.Ctx, ui.Handle, func())
+	RenderSuggestion func(*ui.Ctx, ui.Node, string, TagSuggestionState)
+	RenderPopup func(*ui.Ctx, ui.Node, func())
 	OnAdd func(string); OnRemove func(string, int); OnChange func([]string); OnReject func(tag, reason string)
 }
 ```
@@ -553,16 +553,16 @@ Navigation primitives: `Tabs`, spring-animated `Segmented` control, `Breadcrumb`
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
 | `Tabs` | `func[T any](*ui.Ctx, *ui.State[T], []T, func(*ui.Ctx, TabsAPI[T]), ...TabsOpts[T])` | Scope-isolated `RoleTabList` + `Panel` (`TabAutomatic`/`TabManual`). |
-| `Segmented` | `func[T any](*ui.Ctx, *ui.State[T], []T, func(*ui.Ctx, SegmentedParts[T]), ...SegmentedOpts[T]) ui.Handle` | `RoleRadioGroup` with spring-animated floating `Indicator()`. |
-| `Breadcrumb` | `func[T any](*ui.Ctx, []T, render, ...BreadcrumbOpts[T]) ui.Handle` | `RoleNavigation` trail marking last item `CurrentPage`. |
-| `Toolbar` | `func(*ui.Ctx, func(*ToolbarScope), ...ToolbarOpts) ui.Handle` | `RoleToolbar` with roving focus via `tb.Item(h)` / `tb.Separator(c)`. |
+| `Segmented` | `func[T any](*ui.Ctx, *ui.State[T], []T, func(*ui.Ctx, SegmentedParts[T]), ...SegmentedOpts[T]) ui.Node` | `RoleRadioGroup` with spring-animated floating `Indicator()`. |
+| `Breadcrumb` | `func[T any](*ui.Ctx, []T, render, ...BreadcrumbOpts[T]) ui.Node` | `RoleNavigation` trail marking last item `CurrentPage`. |
+| `Toolbar` | `func(*ui.Ctx, func(*ToolbarScope), ...ToolbarOpts) ui.Node` | `RoleToolbar` with roving focus via `tb.Item(h)` / `tb.Separator(c)`. |
 
 ### Full API Surface
 
 ```go [kit_nav.go]
 type TabActivationMode uint8 // TabAutomatic, TabManual
 type TabState struct { Selected, Focused, Disabled bool; Index, Count int }
-type TabPanelState struct { Shown, Entering, Exiting bool; Progress ui.Float }
+type TabPanelState struct { Shown, Entering, Exiting bool; Progress ui.Channel }
 type TabsOpts[T any] struct {
 	Orientation focus.Orientation; Activation TabActivationMode
 	NoLoop, RTL, Disabled, KeepMounted bool
@@ -571,8 +571,8 @@ type TabsOpts[T any] struct {
 }
 type TabsAPI[T any] struct { /* unexported */ }
 func (a TabsAPI[T]) Active() T
-func (a TabsAPI[T]) TabList(c *ui.Ctx, body func(renderTabItems func(func(*ui.Ctx, ui.Handle, T, TabState)))) ui.Handle
-func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(*ui.Ctx, ui.Handle, TabPanelState))
+func (a TabsAPI[T]) TabList(c *ui.Ctx, body func(renderTabItems func(func(*ui.Ctx, ui.Node, T, TabState)))) ui.Node
+func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(*ui.Ctx, ui.Node, TabPanelState))
 
 type SegmentedItemState struct { Selected, Focused, FocusVisible, Disabled bool; Index, Count int }
 type SegmentedOpts[T any] struct {
@@ -582,11 +582,11 @@ type SegmentedOpts[T any] struct {
 	Spring ui.SpringSpec; OnChange func(T)
 }
 type SegmentedParts[T any] struct {
-	Root ui.Handle; IndicatorX, IndicatorY, IndicatorW, IndicatorH float32
+	Root ui.Node; IndicatorX, IndicatorY, IndicatorW, IndicatorH float32
 	HasIndicator bool; Active T
 }
-func (p SegmentedParts[T]) Indicator() ui.Handle
-func (p SegmentedParts[T]) RenderItems(itemRender func(*ui.Ctx, ui.Handle, T, SegmentedItemState))
+func (p SegmentedParts[T]) Indicator() ui.Node
+func (p SegmentedParts[T]) RenderItems(itemRender func(*ui.Ctx, ui.Node, T, SegmentedItemState))
 
 type BreadcrumbItemState struct { Index, Count int; IsCurrent, Disabled bool }
 type BreadcrumbOpts[T any] struct {
@@ -597,8 +597,8 @@ type BreadcrumbOpts[T any] struct {
 
 type ToolbarOpts struct { Orientation focus.Orientation; NoLoop, RTL bool; Label, TestID string }
 type ToolbarScope struct { /* unexported */ }
-func (tb *ToolbarScope) Item(h ui.Handle, disabled ...bool) ui.Handle
-func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Handle
+func (tb *ToolbarScope) Item(h ui.Node, disabled ...bool) ui.Node
+func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Node
 ```
 
 ---
@@ -614,7 +614,7 @@ Dialogs, sheets, popovers, interactive hover cards, tooltips, menus, menu bars, 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
 | `Dialog` / `AlertDialog` / `Sheet` | modal / edge-docked overlays | Backdrop, focus trap, :kbd[Escape] dismiss, focus restoration. |
-| `Popover` / `AttachPopover` | anchored portal overlay | Built-in trigger or attaches directly to an existing `ui.Handle`. |
+| `Popover` / `AttachPopover` | anchored portal overlay | Built-in trigger or attaches directly to an existing `ui.Node`. |
 | `HoverCard` / `AttachHoverCard` | interactive hover card | Opens after `OpenDelay`; stays open while bridging trigger↔card. |
 | `Tooltip` / `AttachTooltip` / `TooltipGroup` / `ProvideTooltipGroup` | non-interactive `RoleTooltip` | Virtual-clock hover/focus tooltip with `DescribedBy` and warmup group. |
 | `Menu` / `ContextMenu` / `AttachContextMenu` / `PopupContextMenu` / `MenuBar` / `EditMenuItems` | menu suite | Submenus, typeahead, OS `Flyout: true`, standard Edit menu items. |
@@ -664,48 +664,48 @@ default = "false"
 ### Full API Surface
 
 ```go [kit_overlay.go]
-var TooltipGroup ui.ContextKey[*focus.HoverDelayGroup]
+var TooltipGroup ui.EnvKey[*focus.HoverDelayGroup]
 func ProvideTooltipGroup(c *ui.Ctx, opts focus.HoverDelayOpts, body func())
 
 func Dialog(c *ui.Ctx, open *ui.State[bool], render func(*ui.Ctx, DialogParts), opts ...DialogOpts)
 func AlertDialog(c *ui.Ctx, open *ui.State[bool], render func(*ui.Ctx, DialogParts), opts ...DialogOpts)
 func Sheet(c *ui.Ctx, open *ui.State[bool], side SheetSide, render func(*ui.Ctx, DialogParts), opts ...DialogOpts)
-func Popover(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Handle, bool), renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Handle
-func AttachPopover(c *ui.Ctx, el ui.Handle, open *ui.State[bool], renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Handle
-func HoverCard(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Handle, bool), renderContent func(*ui.Ctx, HoverCardContent), opts ...HoverCardOpts) ui.Handle
-func AttachHoverCard(c *ui.Ctx, el ui.Handle, renderContent func(*ui.Ctx, HoverCardContent), opts ...HoverCardOpts) ui.Handle
-func Tooltip(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Handle), renderTip func(*ui.Ctx, ui.Handle, OverlayState), opts ...TooltipOpts) ui.Handle
-func AttachTooltip(c *ui.Ctx, el ui.Handle, renderTip func(*ui.Ctx, ui.Handle, OverlayState), opts ...TooltipOpts) ui.Handle
-func Menu(c *ui.Ctx, open *ui.State[bool], items []MenuItem, renderTrigger func(*ui.Ctx, ui.Handle, bool), renderItem func(*ui.Ctx, ui.Handle, MenuItem, MenuRenderItemState), opts ...MenuOpts) ui.Handle
-func ContextMenu(c *ui.Ctx, items []MenuItem, renderTarget func(*ui.Ctx, ui.Handle), renderItem func(*ui.Ctx, ui.Handle, MenuItem, MenuRenderItemState), opts ...ContextMenuOpts) ui.Handle
-func AttachContextMenu(c *ui.Ctx, el ui.Handle, items []MenuItem, renderItem func(*ui.Ctx, ui.Handle, MenuItem, MenuRenderItemState), opts ...ContextMenuOpts) ui.Handle
+func Popover(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Node, bool), renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Node
+func AttachPopover(c *ui.Ctx, el ui.Node, open *ui.State[bool], renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Node
+func HoverCard(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Node, bool), renderContent func(*ui.Ctx, HoverCardContent), opts ...HoverCardOpts) ui.Node
+func AttachHoverCard(c *ui.Ctx, el ui.Node, renderContent func(*ui.Ctx, HoverCardContent), opts ...HoverCardOpts) ui.Node
+func Tooltip(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Node), renderTip func(*ui.Ctx, ui.Node, OverlayState), opts ...TooltipOpts) ui.Node
+func AttachTooltip(c *ui.Ctx, el ui.Node, renderTip func(*ui.Ctx, ui.Node, OverlayState), opts ...TooltipOpts) ui.Node
+func Menu(c *ui.Ctx, open *ui.State[bool], items []MenuItem, renderTrigger func(*ui.Ctx, ui.Node, bool), renderItem func(*ui.Ctx, ui.Node, MenuItem, MenuRenderItemState), opts ...MenuOpts) ui.Node
+func ContextMenu(c *ui.Ctx, items []MenuItem, renderTarget func(*ui.Ctx, ui.Node), renderItem func(*ui.Ctx, ui.Node, MenuItem, MenuRenderItemState), opts ...ContextMenuOpts) ui.Node
+func AttachContextMenu(c *ui.Ctx, el ui.Node, items []MenuItem, renderItem func(*ui.Ctx, ui.Node, MenuItem, MenuRenderItemState), opts ...ContextMenuOpts) ui.Node
 func PopupContextMenu(c *ui.Ctx, opts PopupContextMenuOpts)
-func MenuBar(c *ui.Ctx, sections []MenuBarSection, renderTrigger func(*ui.Ctx, MenuBarTriggerParts), renderItem func(*ui.Ctx, ui.Handle, MenuItem, MenuRenderItemState), opts ...MenuBarOpts) ui.Handle
+func MenuBar(c *ui.Ctx, sections []MenuBarSection, renderTrigger func(*ui.Ctx, MenuBarTriggerParts), renderItem func(*ui.Ctx, ui.Node, MenuItem, MenuRenderItemState), opts ...MenuBarOpts) ui.Node
 func EditMenuItems(enabled func(cmd string) bool, run func(cmd string)) []MenuItem
 func CommandPalette(c *ui.Ctx, open *ui.State[bool], query *ui.State[string], items []CommandItem, opts ...CommandPaletteOpts)
 func Toaster(c *ui.Ctx, store *ToastStore, renderToast func(*ui.Ctx, ToastParts), opts ...ToasterOpts)
 
-type OverlayState struct { Open, Entering, Exiting, InFlyout, HasMaterial bool; Progress ui.Float }
+type OverlayState struct { Open, Entering, Exiting, InFlyout, HasMaterial bool; Progress ui.Channel }
 type SheetSide uint8     // SheetRight, SheetLeft, SheetTop, SheetBottom
 type CtrlClickMode uint8 // CtrlClickAuto, CtrlClickEnable, CtrlClickDisable
 type MenuCloseMode uint8 // MenuCloseDefault, MenuCloseAlways, MenuCloseNever
 type MenuItemKind uint8  // MenuAction, MenuCheckbox, MenuRadio, MenuSeparator, MenuGroup, MenuSubmenu, MenuPalette
 
-type DialogParts struct { Backdrop, Panel ui.Handle; State OverlayState; Close func(); SetInitialFocus func(*ui.Ref) }
+type DialogParts struct { Backdrop, Panel ui.Node; State OverlayState; Close func(); SetInitialFocus func(*ui.Ref) }
 type DialogOpts struct {
 	Label, Description, TestID string
 	Alert, NonModal, NoDismissOnOutside, NoDismissOnEscape, NoFocusTrap bool
 	InitialFocus, ReturnFocus *ui.Ref; ZOrder int32; Transition ui.TransitionSpec
 	OnBeforeDismiss func(ui.DismissReason) bool; OnDismiss func(ui.DismissReason)
 }
-type PopoverContent struct { Handle ui.Handle; State OverlayState; TriggerKey ui.NodeKey; Close func() }
+type PopoverContent struct { Handle ui.Node; State OverlayState; TriggerKey ui.NodeKey; Close func() }
 type PopoverOpts struct {
 	Anchor ui.AnchorOpts; ZOrder int32
 	Modal, Disabled, NoDismissOnOutside, NoDismissOnEscape, FocusTrap bool
 	HasPopup input.AccessPopup; Label, Description, TestID string; Transition ui.TransitionSpec
 	OnBeforeDismiss func(ui.DismissReason) bool; OnDismiss func(ui.DismissReason)
 }
-type HoverCardContent struct { Handle ui.Handle; State OverlayState; TriggerKey ui.NodeKey; Close func() }
+type HoverCardContent struct { Handle ui.Node; State OverlayState; TriggerKey ui.NodeKey; Close func() }
 type HoverCardOpts struct {
 	OpenDelay, CloseDelay time.Duration; HasOpenDelay, HasCloseDelay bool
 	OpenOnFocus, NoDismissOnEscape, Disabled bool; ZOrder int32
@@ -732,7 +732,7 @@ type MenuOpts struct {
 	CloseOnSelect MenuCloseMode; SubmenuSide ui.AnchorSide; TypeaheadReset time.Duration
 	Label, Description, TestID string; Transition ui.TransitionSpec
 	Flyout, FlyoutMaterial, FlyoutFadeIn bool; FlyoutRadius, FlyoutSubmenuPad float32
-	RenderContainer func(*ui.Ctx, ui.Handle, OverlayState)
+	RenderContainer func(*ui.Ctx, ui.Node, OverlayState)
 	OnSelect func(MenuItem); OnOpenChange func(bool)
 	OnBeforeDismiss func(focus.DismissReason) bool; OnDismiss func(focus.DismissReason)
 }
@@ -741,36 +741,36 @@ type ContextMenuOpts struct {
 	CloseOnSelect MenuCloseMode; SubmenuSide ui.AnchorSide; TypeaheadReset time.Duration
 	Label, Description, TestID string; CtrlClick CtrlClickMode; Transition ui.TransitionSpec
 	Flyout, FlyoutMaterial, FlyoutFadeIn bool; FlyoutRadius, FlyoutSubmenuPad float32
-	RenderContainer func(*ui.Ctx, ui.Handle, OverlayState)
+	RenderContainer func(*ui.Ctx, ui.Node, OverlayState)
 	OnNativeOpen func(x, y float32) bool; OnSelect func(MenuItem); OnOpenChange func(bool)
 	OnBeforeDismiss func(focus.DismissReason) bool; OnDismiss func(focus.DismissReason)
 }
 type PopupContextMenuOpts struct {
 	ContextMenuOpts; X, Y float32; Target *ui.Ref; TargetBounds geom.RectF
-	Items []MenuItem; RenderItem func(*ui.Ctx, ui.Handle, MenuItem, MenuRenderItemState)
+	Items []MenuItem; RenderItem func(*ui.Ctx, ui.Node, MenuItem, MenuRenderItemState)
 }
 type MenuBarSection struct { ID, Label string; Disabled bool; Items []MenuItem }
-type MenuBarTriggerParts struct { Handle ui.Handle; Section MenuBarSection; Index int; Open bool }
+type MenuBarTriggerParts struct { Handle ui.Node; Section MenuBarSection; Index int; Open bool }
 type MenuBarOpts struct {
 	ZOrder int32; CloseOnSelect MenuCloseMode; NoLoop bool; SubmenuSide ui.AnchorSide
 	TypeaheadReset time.Duration; Label, Description, TestID string; Transition ui.TransitionSpec
 	Flyout, FlyoutMaterial, FlyoutFadeIn bool; FlyoutRadius, FlyoutSubmenuPad float32
-	RenderContainer func(*ui.Ctx, ui.Handle, OverlayState)
+	RenderContainer func(*ui.Ctx, ui.Node, OverlayState)
 	OnSelect func(MenuBarSection, MenuItem); OnOpenChange func(activeIndex int)
 }
 
 type CommandItem struct { ID, Label, Group string; Keywords []string; Shortcut string; Disabled bool; OnSelect func() }
 type CommandItemState struct { Active, Disabled bool; Index, Count int }
-type CommandPaletteInputParts struct { Handle ui.Handle; Query, Placeholder string; SetQuery func(string) }
-type CommandPaletteParts struct { Backdrop, Panel ui.Handle; State OverlayState; Query string; Close, RenderInput, RenderList func() }
+type CommandPaletteInputParts struct { Handle ui.Node; Query, Placeholder string; SetQuery func(string) }
+type CommandPaletteParts struct { Backdrop, Panel ui.Node; State OverlayState; Query string; Close, RenderInput, RenderList func() }
 type CommandPaletteOpts struct {
 	Label, Description, Placeholder, TestID string; ZOrder int32
 	NoDismissOnOutside, NoDismissOnEscape, NoFocusTrap, KeepOpenOnSelect, NoResetQueryOnClose bool
 	Transition ui.TransitionSpec; ReturnFocus *ui.Ref; Filter func(query string, item CommandItem) bool
 	RenderPanel func(*ui.Ctx, CommandPaletteParts); RenderInput func(*ui.Ctx, CommandPaletteInputParts)
-	RenderList func(*ui.Ctx, ui.Handle, func()); RenderGroup func(*ui.Ctx, ui.Handle, string)
-	RenderItem func(*ui.Ctx, ui.Handle, CommandItem, CommandItemState)
-	RenderEmpty func(*ui.Ctx, ui.Handle, string)
+	RenderList func(*ui.Ctx, ui.Node, func()); RenderGroup func(*ui.Ctx, ui.Node, string)
+	RenderItem func(*ui.Ctx, ui.Node, CommandItem, CommandItemState)
+	RenderEmpty func(*ui.Ctx, ui.Node, string)
 	OnSelect func(CommandItem); OnQueryChange func(string)
 	OnBeforeDismiss func(ui.DismissReason) bool; OnDismiss func(ui.DismissReason)
 }
@@ -779,7 +779,7 @@ type ToastSeverity uint8 // ToastInfo, ToastSuccess, ToastWarning, ToastError
 type ToastPosition uint8 // ToastBottomRight, ToastBottomLeft, ToastTopRight, ToastTopLeft, ToastTopCenter, ToastBottomCenter
 type ToastSpec struct { Title, Description string; Severity ToastSeverity; Duration time.Duration; Data any; NonDismissible bool; OnDismiss func() }
 type ToastItem struct { ID uint64; Spec ToastSpec; Elapsed time.Duration; Paused bool }
-type ToastParts struct { Handle ui.Handle; Item ToastItem; State OverlayState; Dismiss func() }
+type ToastParts struct { Handle ui.Node; Item ToastItem; State OverlayState; Dismiss func() }
 type ToasterOpts struct {
 	MaxVisible int; ZOrder int32; NoModalExempt, NoPauseOnHover, NoPauseOnFocus bool
 	Position ToastPosition; Margin ui.Edge; Gap float32; Label, TestID string; Transition ui.TransitionSpec
@@ -803,10 +803,10 @@ Split views, multi-pane resizable `PanelGroup`, collapsible `Sidebar`, and clipp
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `SplitPane` | `func(*ui.Ctx, *ui.State[float32], first, second, sash, ...SplitPaneOpts) ui.Handle` | Two-pane ARIA splitter. |
+| `SplitPane` | `func(*ui.Ctx, *ui.State[float32], first, second, sash, ...SplitPaneOpts) ui.Node` | Two-pane ARIA splitter. |
 | `PanelGroup` / `NewPanelGroupState` / `UsePanelGroupState` | multi-pane splitter | Normalized pane shares preserved across drags and collapses. |
 | `Sidebar` / `NewSidebarState` / `UseSidebarState` | collapsible sidebar | Leading/trailing sidebar with optional resize handle and `ToggleButton`. |
-| `ScrollArea` | `func(*ui.Ctx, *ui.ScrollState, func(*ui.Ctx), ...ScrollAreaOpts) ui.Handle` | GPU-scrollable container with headless or built-in overlay scrollbars. |
+| `ScrollArea` | `func(*ui.Ctx, *ui.ScrollState, func(*ui.Ctx), ...ScrollAreaOpts) ui.Node` | GPU-scrollable container with headless or built-in overlay scrollbars. |
 
 ### Key Configuration Fields
 
@@ -834,10 +834,10 @@ Built-in overlay scrollbar styling (`AutoHide`, `IdleDelay`, `ReserveGutter`) or
 type SidebarSide uint8          // SidebarLeading, SidebarTrailing
 type ScrollbarOrientation uint8 // ScrollVertical, ScrollHorizontal
 
-func SplitPane(c *ui.Ctx, ratio *ui.State[float32], renderFirst func(*ui.Ctx, ui.Handle), renderSecond func(*ui.Ctx, ui.Handle), renderSash func(*ui.Ctx, ui.Handle, SashState), opts ...SplitPaneOpts) ui.Handle
-func PanelGroup(c *ui.Ctx, state *PanelGroupState, specs []PanelSpec, opts ...PanelGroupOpts) ui.Handle
-func Sidebar(c *ui.Ctx, renderSidebar func(*ui.Ctx, ui.Handle, SidebarAPI), renderContent func(*ui.Ctx, ui.Handle), renderHandle func(*ui.Ctx, ui.Handle, SidebarHandleState), opts ...SidebarOpts) ui.Handle
-func ScrollArea(c *ui.Ctx, scroll *ui.ScrollState, renderContent func(*ui.Ctx), opts ...ScrollAreaOpts) ui.Handle
+func SplitPane(c *ui.Ctx, ratio *ui.State[float32], renderFirst func(*ui.Ctx, ui.Node), renderSecond func(*ui.Ctx, ui.Node), renderSash func(*ui.Ctx, ui.Node, SashState), opts ...SplitPaneOpts) ui.Node
+func PanelGroup(c *ui.Ctx, state *PanelGroupState, specs []PanelSpec, opts ...PanelGroupOpts) ui.Node
+func Sidebar(c *ui.Ctx, renderSidebar func(*ui.Ctx, ui.Node, SidebarAPI), renderContent func(*ui.Ctx, ui.Node), renderHandle func(*ui.Ctx, ui.Node, SidebarHandleState), opts ...SidebarOpts) ui.Node
+func ScrollArea(c *ui.Ctx, scroll *ui.ScrollState, renderContent func(*ui.Ctx), opts ...ScrollAreaOpts) ui.Node
 
 type SashState struct { Ratio float32; Dragging, Hovered, Focused, Collapsed bool; Index int }
 type SplitPaneOpts struct {
@@ -848,13 +848,13 @@ type SplitPaneOpts struct {
 
 type PanelSpec struct {
 	ID string; InitialSize, MinSize, MaxSize float32; Collapsed, Collapsible bool
-	Label, TestID string; Render func(*ui.Ctx, ui.Handle, PanelState)
+	Label, TestID string; Render func(*ui.Ctx, ui.Node, PanelState)
 }
 type PanelState struct { ID string; Index int; Size, PixelSize float32; Collapsed bool }
 type PanelHandleState struct { Index int; Dragging, Hovered, Focused bool }
 type PanelGroupOpts struct {
 	Orientation focus.Orientation; HandleSize, Step, LargeStep float32; Disabled bool
-	Label, Description, TestID string; RenderHandle func(*ui.Ctx, ui.Handle, PanelHandleState)
+	Label, Description, TestID string; RenderHandle func(*ui.Ctx, ui.Node, PanelHandleState)
 	HandleLabel func(int) string; OnChange, OnDragEnd func([]float32)
 }
 type PanelGroupState struct { /* unexported */ }
@@ -863,7 +863,7 @@ func UsePanelGroupState(c *ui.Ctx, specs []PanelSpec) *PanelGroupState
 // Sizes() []float32; Collapsed() []bool; ToggleCollapse(idx int) bool; Reset()
 
 type SidebarAPI struct { Collapsed bool; Width float32; Toggle func(); SetWidth func(float32) /* unexported */ }
-func (a SidebarAPI) ToggleButton(c *ui.Ctx) ui.Handle
+func (a SidebarAPI) ToggleButton(c *ui.Ctx) ui.Node
 type SidebarHandleState struct { Width float32; Dragging, Hovered, Focused, Collapsed bool }
 type SidebarOpts struct {
 	Side SidebarSide; Width *ui.State[float32]; Collapsed *ui.State[bool]
@@ -877,8 +877,8 @@ func NewSidebarState(defaultWidth float32, collapsed bool) *SidebarState
 func UseSidebarState(c *ui.Ctx, defaultWidth float32, collapsed bool) *SidebarState
 
 type ScrollbarParts struct {
-	Orientation ScrollbarOrientation; Track, Thumb ui.Handle
-	Progress, Opacity ui.Float; ThumbSize, ThumbOffset, MaxOffset float32
+	Orientation ScrollbarOrientation; Track, Thumb ui.Node
+	Progress, Opacity ui.Channel; ThumbSize, ThumbOffset, MaxOffset float32
 	Visible, Dragging, Hovered, Active bool
 }
 type ScrollbarStyle struct {

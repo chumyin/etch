@@ -62,9 +62,9 @@ func Listbox[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState),
+	render func(c *ui.Ctx, h ui.Node, item T, st ListboxItemState),
 	opts ...ListboxOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
 `RoleList` / `RoleListItem` with single/multi-select, roving tabindex, typeahead, and optional virtualization. `ListboxItemState{Selected, Focused, Disabled bool; Index, Count int}`.
@@ -118,7 +118,7 @@ active := ui.UseState(c, items[0])
 scroll := ui.Use[ui.ScrollState](c)
 
 collection.Listbox(c, active, items,
-	func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+	func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 		bg := ui.Transparent()
 		if st.Selected {
 			bg = ui.Hex(0x1D4ED8)
@@ -149,12 +149,12 @@ func Select[T any](
 	value *ui.State[T],
 	items []T,
 	renderTrigger func(c *ui.Ctx, p SelectTriggerParts[T]),
-	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState),
+	renderOption func(c *ui.Ctx, h ui.Node, item T, st ListboxItemState),
 	opts ...SelectOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
-`RolePopUpButton` trigger (`HasPopup: PopupListBox`, `AccessExpanded`, `Controls`) paired with an anchored [`Handle.Portal`](../core/flyouts-and-portals.md) listbox. Supports virtualization (`Scroll`, `ItemHeight`, `MaxHeight`), typeahead selection while closed, and focus restoration on :kbd[Enter]/:kbd[Space]/:kbd[Esc].
+`RolePopUpButton` trigger (`HasPopup: PopupListBox`, `AccessExpanded`, `Controls`) paired with an anchored [`Node.Portal`](../core/flyouts-and-portals.md) listbox. Supports virtualization (`Scroll`, `ItemHeight`, `MaxHeight`), typeahead selection while closed, and focus restoration on :kbd[Enter]/:kbd[Space]/:kbd[Esc].
 
 Parts: `SelectTriggerParts[T]{Handle, Value, HasValue, Label, Placeholder, Open, Disabled, ReadOnly, Invalid}` · `SelectPopupParts{List, Options(), Count}`.
 
@@ -168,7 +168,7 @@ collection.Select(c, region, regions,
 		if p.HasValue {
 			label = p.Label
 		}
-		p.Handle.Size(ui.Px(200), ui.Px(32)).PadXY(10, 0).Radius(6).
+		p.Node.Size(ui.Px(200), ui.Px(32)).PadXY(10, 0).Radius(6).
 			Cross(ui.AlignCenter).Justify(ui.AlignSpaceBetween).
 			Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x334155))).
 			Body(func() {
@@ -176,7 +176,7 @@ collection.Select(c, region, regions,
 				ui.Text(c, "▾", ui.TextStyle{Size: 11}).Fg(ui.Hex(0x94A3B8))
 			})
 	},
-	func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+	func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 		bg := ui.Transparent()
 		if st.Selected {
 			bg = ui.Hex(0x1D4ED8)
@@ -208,9 +208,9 @@ func Combobox[T any](
 	value *ui.State[T],
 	query *ui.State[string],
 	items []T,
-	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ComboboxItemState),
+	renderOption func(c *ui.Ctx, h ui.Node, item T, st ComboboxItemState),
 	opts ...ComboboxOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
 Composes `edit.TextInput` (`RoleComboBox`) with a portal option list (or `Inline: true` for command palettes). Focus stays in the input while :kbd[↑] / :kbd[↓] highlight options (`ComboboxItemState{Highlighted, Selected, Disabled, Index, Count}`). Key options: `Filter` (default case-insensitive substring), `OpenOnFocus`, `AllowCustomValue`, `ClearOnEscape`, `RenderInput`, `RenderPopup`, `Scroll`/`ItemHeight`/`MaxHeight`.
@@ -221,7 +221,7 @@ query := ui.UseState(c, "")
 cities := []string{"Berlin", "Boston", "Chicago", "Seattle", "Sydney", "Tokyo"}
 
 collection.Combobox(c, city, query, cities,
-	func(c *ui.Ctx, h ui.Handle, item string, st collection.ComboboxItemState) {
+	func(c *ui.Ctx, h ui.Node, item string, st collection.ComboboxItemState) {
 		bg := ui.Transparent()
 		if st.Highlighted {
 			bg = ui.Hex(0x2563EB)
@@ -260,7 +260,7 @@ func Table[T any](
 	renderHeader func(c *ui.Ctx, p TableHeaderCellParts),
 	renderCell func(c *ui.Ctx, p TableCellParts[T]),
 	opts ...TableOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
 `RoleTable` (or `RoleGrid` when `GridMode: true`) with sticky header (`ui.StickyTop(0)`), per-column width signals (resizing updates only that column; arrows ±10 DIP, :kbd[Shift] ±25 DIP), keyed row selection (`RowKey`), 2D cell navigation in `GridMode`, and virtualization (`Scroll != nil && RowHeight > 0`).
@@ -321,13 +321,13 @@ func FileTable(c *ui.Ctx, sortedRows []FileRow, cols []collection.TableColumn, r
 
 	collection.Table(c, sortedRows, cols, tblState,
 		func(c *ui.Ctx, p collection.TableHeaderCellParts) {
-			p.Handle.PadXY(8, 6).Body(func() {
+			p.Node.PadXY(8, 6).Body(func() {
 				ui.Text(c, p.Column.Label, ui.TextStyle{Size: 12, Weight: 600})
 			})
 			p.ResizeHandle.Bg(ui.RGBA(1, 1, 1, 0.12))
 		},
 		func(c *ui.Ctx, p collection.TableCellParts[FileRow]) {
-			p.Handle.PadXY(8, 0).Cross(ui.AlignCenter).Body(func() {
+			p.Node.PadXY(8, 0).Cross(ui.AlignCenter).Body(func() {
 				ui.Text(c, cellText(p.Row, p.Column.ID), ui.TextStyle{Size: 13})
 			})
 		},
@@ -349,9 +349,9 @@ func TreeView[T any](
 	c *ui.Ctx,
 	roots []T,
 	state *TreeState[T],
-	renderNode func(c *ui.Ctx, h ui.Handle, item T, st TreeNodeState),
+	renderNode func(c *ui.Ctx, h ui.Node, item T, st TreeNodeState),
 	opts ...TreeOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
 Flattens visible expanded descendants on demand (cycle/duplicate-safe) into `RoleTree`/`RoleTreeItem` with optional virtualization (`Scroll != nil && RowHeight > 0`).
@@ -379,7 +379,7 @@ func FileTree(c *ui.Ctx, roots []FileNode, onOpen func(FileNode)) {
 	scroll := ui.Use[ui.ScrollState](c)
 
 	collection.TreeView(c, roots, treeSt,
-		func(c *ui.Ctx, h ui.Handle, node FileNode, st collection.TreeNodeState) {
+		func(c *ui.Ctx, h ui.Node, node FileNode, st collection.TreeNodeState) {
 			bg := ui.Transparent()
 			if st.Selected {
 				bg = ui.Hex(0x1D4ED8)
@@ -433,7 +433,7 @@ func Tabs[T any](
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
 | `api.Active` | `func() T` | Currently active tab value |
-| `api.TabList` | `func(c, func(renderItems)) ui.Handle` | Builds `RoleTabList` (`Row`/`Col`); `TabState{Selected, Focused, Disabled, Index, Count}` |
+| `api.TabList` | `func(c, func(renderItems)) ui.Node` | Builds `RoleTabList` (`Row`/`Col`); `TabState{Selected, Focused, Disabled, Index, Count}` |
 | `api.Panel` | `func(c, item, func(*Ctx, Handle, TabPanelState))` | Mounts `RoleTabPanel` with `TabPanelState{Shown, Entering, Exiting, Progress}` |
 
 ```go [settings_tabs.go]
@@ -442,8 +442,8 @@ tabs := []string{"general", "editor", "shortcuts"}
 
 nav.Tabs(c, tab, tabs, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 	ui.Col(c).Fill().Body(func() {
-		api.TabList(c, func(renderItems func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
-			renderItems(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+		api.TabList(c, func(renderItems func(func(*ui.Ctx, ui.Node, string, nav.TabState))) {
+			renderItems(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState) {
 				bg := ui.Transparent()
 				if st.Selected {
 					bg = ui.Hex(0x1E293B)
@@ -455,7 +455,7 @@ nav.Tabs(c, tab, tabs, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 		}).Gap(4)
 
 		for _, t := range tabs {
-			api.Panel(c, t, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+			api.Panel(c, t, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 				h = h.Fill()
 				h.Bind().Opacity(st.Progress)
 				h.Body(func() {
@@ -479,7 +479,7 @@ func Segmented[T any](
 	items []T,
 	render func(c *ui.Ctx, parts SegmentedParts[T]),
 	opts ...SegmentedOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
 `RoleRadioGroup` with `AccessSegment` items and a zero-rebuild L1 spring indicator (`Spring` is `.ForDIP()`-adjusted automatically).
@@ -499,7 +499,7 @@ ranges := []string{"Day", "Week", "Month", "Year"}
 nav.Segmented(c, rangeMode, ranges, func(c *ui.Ctx, p nav.SegmentedParts[string]) {
 	p.Root.PadAll(3).Gap(2).Radius(8).Bg(ui.Hex(0x0F172A))
 	p.Indicator().Radius(6).Bg(ui.Hex(0x2563EB))
-	p.RenderItems(func(c *ui.Ctx, h ui.Handle, item string, st nav.SegmentedItemState) {
+	p.RenderItems(func(c *ui.Ctx, h ui.Node, item string, st nav.SegmentedItemState) {
 		fg := ui.Hex(0x94A3B8)
 		if st.Selected {
 			fg = ui.Hex(0xFFFFFF)
@@ -517,8 +517,8 @@ nav.Segmented(c, rangeMode, ranges, func(c *ui.Ctx, p nav.SegmentedParts[string]
 ### `nav.Breadcrumb[T]` & `nav.Toolbar`
 
 ```go [breadcrumb_toolbar_sigs.go]
-func Breadcrumb[T any](c *ui.Ctx, items []T, render func(*ui.Ctx, ui.Handle, T, BreadcrumbItemState), opts ...BreadcrumbOpts[T]) ui.Handle
-func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Handle
+func Breadcrumb[T any](c *ui.Ctx, items []T, render func(*ui.Ctx, ui.Node, T, BreadcrumbItemState), opts ...BreadcrumbOpts[T]) ui.Node
+func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Node
 ```
 
 - **`Breadcrumb`**: `RoleNavigation` row of `RoleLink` entries; final entry gets `Current: input.CurrentPage`. Earlier entries invoke `OnNavigate(item, idx)`. Use `RenderSeparator` for slashes/chevrons.
@@ -605,7 +605,7 @@ func AppShell(c *ui.Ctx) {
 	sidebarItems := []AppRoute{RouteInbox, RouteEditor, RouteSettings}
 
 	pane.SplitPane(c, splitRatio,
-		func(c *ui.Ctx, h ui.Handle) {
+		func(c *ui.Ctx, h ui.Node) {
 			h.PadAll(10).Gap(4).Bg(ui.Hex(0x0F172A)).Body(func() {
 				for _, r := range sidebarItems {
 					item := r
@@ -621,7 +621,7 @@ func AppShell(c *ui.Ctx) {
 				}
 			})
 		},
-		func(c *ui.Ctx, h ui.Handle) {
+		func(c *ui.Ctx, h ui.Node) {
 			h.Bg(ui.Hex(0x111827)).Body(func() {
 				ui.Col(c).Fill().Body(func() {
 					ui.Row(c).W(ui.Fill).PadXY(14, 10).Gap(8).Cross(ui.AlignCenter).
@@ -633,7 +633,7 @@ func AppShell(c *ui.Ctx) {
 								PadXY(8, 4).Radius(4).Body(func() { ui.Text(c, "→", ui.TextStyle{Size: 13}) })
 
 							trail := []string{"Workspace", route.Label()}
-							nav.Breadcrumb(c, trail, func(c *ui.Ctx, bh ui.Handle, seg string, st nav.BreadcrumbItemState) {
+							nav.Breadcrumb(c, trail, func(c *ui.Ctx, bh ui.Node, seg string, st nav.BreadcrumbItemState) {
 								bh.Body(func() { ui.Text(c, seg, ui.TextStyle{Size: 13}) })
 							}, nav.BreadcrumbOpts[string]{
 								RenderSeparator: func(c *ui.Ctx, _ int) {
@@ -674,7 +674,7 @@ func AppShell(c *ui.Ctx) {
 				})
 			})
 		},
-		func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
+		func(c *ui.Ctx, h ui.Node, st pane.SashState) {
 			col := ui.Hex(0x1E293B)
 			if st.Dragging || st.Hovered || st.Focused {
 				col = ui.Hex(0x3B82F6)

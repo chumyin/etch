@@ -1,17 +1,17 @@
 +++
 title = "Views, Scopes, and State"
 nav_title = "Views, Scopes & State"
-description = "Understand ui.View's retained arena, fine-grained ui.Scope and ui.Memo invalidation, zero-value embeddable State/Ref/ScrollState, ui.Use[T], keyed virtualized ui.For/ui.ForN, top-down Context, targeted O(1) focus reads, ui.Task, c.WakeAfter, and thread-safety rules."
+description = "Understand ui.Root's retained arena, fine-grained ui.Scope and ui.Memo invalidation, zero-value embeddable State/Ref/ScrollState, ui.Use[T], keyed virtualized ui.For/ui.ForN, top-down Context, targeted O(1) focus reads, ui.Task, c.WakeAfter, and thread-safety rules."
 badge = "L2"
 +++
 
 # Views, Scopes, and State
 
-Package `ui` (`ekesti.dev/etch/ui`) :badge[L2]{variant="info"} is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.View` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes while delegating 60–120 Hz physics, hover/press/focus transitions, and scroll inertia directly to L1 `ChannelBank`.
+Package `ui` (`ekesti.dev/etch/ui`) :badge[L2]{variant="info"} is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.Root` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes while delegating 60–120 Hz physics, hover/press/focus transitions, and scroll inertia directly to L1 `ChannelBank`.
 
 ## Two-Tier Execution Architecture & The One Signature Rule
 
-`ui.View` stores live nodes in **256-slot paged parallel slabs** (SoA) with generation-tagged `NodeID`s:
+`ui.Root` stores live nodes in **256-slot paged parallel slabs** (SoA) with generation-tagged `NodeID`s:
 
 - **Dense slabs:** `headers`, `styles`, `boxes`, `visuals`, `caches` (measure cache).
 - **Pooled tables:** `textPool` and `interactPool` (free-list recycled).
@@ -20,7 +20,7 @@ Package `ui` (`ekesti.dev/etch/ui`) :badge[L2]{variant="info"} is Etch's retaine
 Everything runs across **two clean execution tiers**:
 
 1. **L2 Reactive Scopes (`State[T]` + `Scope` / `Memo` / `For` / `ForN`):** All data, text, color, layout, and structural updates. Dirty scopes reconcile and emit retained GPU segments, reusing clean subtrees untouched.
-2. **L1 `ChannelBank` (`Handle.Animate`, `Handle.Interactive`, `ui.Presence`, `Handle.Bind`):** All 60–120 Hz springs, implicit visual/FLIP property transitions, hover/press/focus leases, scroll inertia, and continuous GPU curves—zero L2 Go rebuilds and zero idle channels.
+2. **L1 `ChannelBank` (`Node.Animate`, `Node.Interactive`, `ui.Presence`, `Node.Bind`):** All 60–120 Hz springs, implicit visual/FLIP property transitions, hover/press/focus leases, scroll inertia, and continuous GPU curves—zero L2 Go rebuilds and zero idle channels.
 
 ::blueprint
 +++
@@ -51,12 +51,12 @@ Every reactive primitive in `package ui` follows one uniform rule:
 - **Takes `c *ui.Ctx`** → participates in the synchronous build pass (subscribes the active scope or binds an L1 channel). Examples: `st.Get(c)`, `ref.IsFocused(c)`, `ctxKey.Get(c)`, `scroll.OffsetY(c)`.
 - **Takes no `c *ui.Ctx`** → non-subscribing and goroutine-safe. Examples: `st.Peek()`, `st.Set(v)`, `st.Touch()`, `ref.Focus()`, `ref.Blur()`, `ref.ScrollIntoView()`, `ref.RequestDraw()`, `scroll.ScrollTo(x, y)`.
 
-### Constructing a `ui.View`
+### Constructing a `ui.Root`
 
 ```go [view.go]
 view := ui.New(func(c *ui.Ctx) {
 	AppRoot(c, model)
-}, ui.ViewOptions{
+}, ui.RootOpts{
 	Context: appCtx, // Base context inherited by all ui.Task goroutines
 })
 
@@ -68,7 +68,7 @@ win, err := etch.NewWindow(etch.WindowOptions{
 })
 ```
 
-#### `ui.ViewOptions`
+#### `ui.RootOpts`
 
 ::param-field{name="ReducedMotion" type="*bool" default="nil"}
 Overrides OS reduced-motion preference when non-nil.
@@ -86,11 +86,11 @@ Prevents `ui.Task` from spawning goroutines (deterministic snapshot tests).
 Disables dev inspector hooks (set automatically on child flyouts).
 ::
 
-#### Key `*ui.View` and `*ui.Ctx` Lifecycle Methods
+#### Key `*ui.Root` and `*ui.Ctx` Lifecycle Methods
 
 - **`v.Content() etch.Content`** — Returns the opaque content handle to attach to `etch.WindowOptions.Content` or `etch.FlyoutOptions.Content`.
 - **`v.Post(fn func())`** — Thread-safe queue to run `fn` on the view's UI thread and wake the surface.
-- **`v.Detach()`** — Unmounts the entire tree, runs `Handle.OnUnmount` callbacks and `ui.Use` disposers in LIFO order, cancels all `ui.Task` contexts, stops all `WakeAfter` deadlines, and releases L1 channels and auto-registered shader assets. Called automatically when the owning [`etch.Window`](./app-and-windows.md) closes.
+- **`v.Detach()`** — Unmounts the entire tree, runs `Node.OnUnmount` callbacks and `ui.Use` disposers in LIFO order, cancels all `ui.Task` contexts, stops all `WakeAfter` deadlines, and releases L1 channels and auto-registered shader assets. Called automatically when the owning [`etch.Window`](./app-and-windows.md) closes.
 - **`c.Now() time.Duration`** / **`v.Now() time.Duration`** — Monotonic view clock (uses the virtual clock in headless `uitest` runs).
 - **`c.RequestFrame()`** / **`v.RequestFrame()`** — Schedules the current scope (or root) to rebuild on the next frame.
 - **`c.Env() ui.Env`** — Current reactive environment snapshot (dark mode, RTL, scale, active/focused state, titlebar insets, vibrancy material state, accessibility flags). Automatically subscribes the active scope (including `Memo` and `For` item scopes).
@@ -98,14 +98,14 @@ Disables dev inspector hooks (set automatically on child flyouts).
 ### Build-Pass Lifetimes Rule
 
 ::callout{type="caution" title="Build-pass scratch arena lifetimes"}
-`*ui.Ctx`, `ui.Handle`, `ui.Float`, and reactive `ui.Color` values point into :hl[per-frame scratch arenas]{color="red"} valid only during the synchronous build pass. Never store them in structs or goroutines — persist `*ui.State[T]`, `*ui.Ref`, and `*ui.ScrollState` instead.
+`*ui.Ctx`, `ui.Node`, `ui.Channel`, and reactive `ui.Color` values point into :hl[per-frame scratch arenas]{color="red"} valid only during the synchronous build pass. Never store them in structs or goroutines — persist `*ui.State[T]`, `*ui.Ref`, and `*ui.ScrollState` instead.
 ::
 
 ## Fine-Grained Invalidation: `Scope` and `Memo`
 
-Every `ui.View` starts with a root scope. Placing **scope boundaries** lets Etch isolate reactive updates and skip clean subtrees during rebuilds, preserving their retained nodes, layout cache, and emitted GPU segments.
+Every `ui.Root` starts with a root scope. Placing **scope boundaries** lets Etch isolate reactive updates and skip clean subtrees during rebuilds, preserving their retained nodes, layout cache, and emitted GPU segments.
 
-| Function | When Parent Rebuilds | When Inner `State.Get` / `Env` / `ContextKey` / `Ref.IsFocused` Changes | Use Case |
+| Function | When Parent Rebuilds | When Inner `State.Get` / `Env` / `EnvKey` / `Ref.IsFocused` Changes | Use Case |
 | :--- | :--- | :--- | :--- |
 | **`ui.Scope(c, fn func(*Ctx))`** | **Re-runs `fn`** with fresh Go props/closures from the parent. | Rebuilds **only `fn`** (parent stays untouched). | Inline reactive isolation boundary — accepts closures/callbacks freely, isolates inner `State` reads, never silently stale on parent props. |
 | **`ui.Memo[P comparable](c, props P, fn func(*Ctx, P))`** | **Skips `fn` completely in O(1)** whenever `props == prevProps` and inner reactive reads are clean. | Rebuilds **only `fn`** (parent stays untouched). | Prop/model-keyed memoized component boundary. Pass a **named function** (e.g. `ui.Memo(c, m, Sidebar)`) for **0 closure allocations** and **0 steady-state allocations**. |
@@ -177,10 +177,10 @@ func SearchBox(c *ui.Ctx) {
 }
 ```
 
-### Retaining Values and Unmount Cleanup (`ui.Use` & `Handle.OnUnmount`)
+### Retaining Values and Unmount Cleanup (`ui.Use` & `Node.OnUnmount`)
 
-- **`ui.Use[T any](c *ui.Ctx, init ...func(*T)) *T`** — Allocates and retains a single `*T` once on mount (zero closure allocation when `init` is omitted), runs optional `init(ptr)` once on mount, automatically binds `*View` for types implementing the internal view binder (such as `ui.Ref`), and deterministically invokes **`Dispose()`** or **`Close() error`** in **LIFO (reverse creation) order** when the slot disappears, the scope unmounts, or `view.Detach()` runs.
-- **`h.OnUnmount(fn func()) ui.Handle`** — Attaches an unmount cleanup callback directly to a retained node (stored via `SparseMask` on `NodeID`). Because it is attached to a node rather than a positional hook slot, it is **non-positional and conditional-safe**!
+- **`ui.Use[T any](c *ui.Ctx, init ...func(*T)) *T`** — Allocates and retains a single `*T` once on mount (zero closure allocation when `init` is omitted), runs optional `init(ptr)` once on mount, automatically binds `*Root` for types implementing the internal view binder (such as `ui.Ref`), and deterministically invokes **`Dispose()`** or **`Close() error`** in **LIFO (reverse creation) order** when the slot disappears, the scope unmounts, or `view.Detach()` runs.
+- **`h.OnUnmount(fn func()) ui.Node`** — Attaches an unmount cleanup callback directly to a retained node (stored via `SparseMask` on `NodeID`). Because it is attached to a node rather than a positional hook slot, it is **non-positional and conditional-safe**!
 
 ```go [live_feed.go]
 type subscriptionGuard struct {
@@ -196,7 +196,7 @@ func (g *subscriptionGuard) Dispose() {
 func LiveFeed(c *ui.Ctx, bus *EventBus) {
 	latest := ui.UseState(c, "")
 
-	// Subscribes once on mount; calls Dispose() automatically on unmount or View.Detach().
+	// Subscribes once on mount; calls Dispose() automatically on unmount or Root.Detach().
 	ui.Use(c, func(g *subscriptionGuard) {
 		g.unsub = bus.Subscribe(func(msg string) {
 			latest.Set(msg)
@@ -316,7 +316,7 @@ ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 | `Overscan` | `float32` | Extra main-axis prefetch padding (DIPs) beyond the visible scroll viewport (`0` uses the automatic overscan heuristic). |
 | `Virtualize` | `ForVirtualizeMode` | `ForVirtualizeAuto` (default), `ForVirtualizeAlways`, or `ForVirtualizeNever`. |
 
-## Top-Down Context (`ui.NewContext`, `ui.Provide`, `ContextKey.Get`)
+## Top-Down Context (`ui.NewEnvKey`, `ui.Provide`, `EnvKey.Get`)
 
 Context passes typed values down the tree without threading parameters through every intermediate function, while participating cleanly in `ui.Scope` and `ui.Memo` invalidation.
 
@@ -327,7 +327,7 @@ type Theme struct {
 	Text    ui.Color
 }
 
-var ThemeCtx = ui.NewContext(Theme{
+var ThemeCtx = ui.NewEnvKey(Theme{
 	Surface: ui.Hex(0xFFFFFF),
 	Accent:  ui.Hex(0x4F46E5),
 	Text:    ui.Hex(0x0F172A),
@@ -336,7 +336,7 @@ var ThemeCtx = ui.NewContext(Theme{
 
 - **`ui.Provide[T](c, key, val, body)`** — Pushes `val` for `key`. When a parent rebuilds with a changed `val`, Etch automatically invalidates any clean descendant `Memo`/`For` scope that read `key`.
 - **High-fanout reactive context:** To skip intermediate `Memo` scopes completely when a global value changes, provide a `*ui.State[Theme]` via `ui.Provide(c, ThemeStateCtx, model.Theme, body)` and let leaf components call `ThemeStateCtx.Get(c).Get(c)`!
-- **Built-in cascading keys:** `ui.EnvFg()` (`ContextKey[Color]`), `ui.EnvDisabled()` (`ContextKey[bool]`), `ui.EnvTextStyle()` (`ContextKey[TextStyle]`), and `ui.WithTextStyle(c, style, body)` (which merges non-zero fields over the inherited `EnvTextStyle`).
+- **Built-in cascading keys:** `ui.EnvFg()` (`EnvKey[Color]`), `ui.EnvDisabled()` (`EnvKey[bool]`), `ui.EnvTextStyle()` (`EnvKey[TextStyle]`), and `ui.WithTextStyle(c, style, body)` (which merges non-zero fields over the inherited `EnvTextStyle`).
 
 ```go [provide_example.go]
 // Top of app — push comparable Theme derived from c.Env().Dark:
@@ -375,7 +375,7 @@ ui.Box(c).Ref(inputRef).Focusable().
 | Method on `*ui.Ref` | Thread Safety | Behavior |
 | :--- | :--- | :--- |
 | `h.Ref(r)` | UI thread (build) | Binds node `h` to `r`. Binding the same `Ref` to two live nodes in the same frame triggers a `duplicate_ref` dev warning. |
-| `r.Focus(opts ...FocusOpts)` | **Goroutine-safe** | Moves keyboard focus to the node (inline fast-path on UI thread; marshals via `View.Post` off-thread). Safe during build (queues post-layout same frame). |
+| `r.Focus(opts ...FocusOpts)` | **Goroutine-safe** | Moves keyboard focus to the node (inline fast-path on UI thread; marshals via `Root.Post` off-thread). Safe during build (queues post-layout same frame). |
 | `r.Blur()` | **Goroutine-safe** | Clears focus if `r`'s node is currently focused. |
 | `r.ScrollIntoView(opts ...ScrollIntoOpts)` | **Goroutine-safe** | Scrolls ancestor `Scroll` containers to reveal `r`'s node. |
 | `r.RequestDraw()` | **Goroutine-safe** | Schedules a zero-rebuild commit of the node's `Draw`/`DrawOver` hook without touching the UI tree. |
@@ -391,7 +391,7 @@ ui.Box(c).Ref(inputRef).Focusable().
 
 - **Unchanged key:** Rebuilding the scope with the same `key` is a no-op (no duplicate goroutines).
 - **Changed key:** Cancels the previous task's `ctx` (non-blocking) and immediately launches `fn` with a fresh `context.Context`.
-- **Unmount or `View.Detach()`:** Cancels `ctx` deterministically without blocking the UI thread.
+- **Unmount or `Root.Detach()`:** Cancels `ctx` deterministically without blocking the UI thread.
 - **Returning data to UI:** Mutate goroutine-safe `*ui.State[T]`{.ts-type} cells (`Set`, `Touch`) or call goroutine-safe `*ui.Ref` commands. **Never** capture `*ui.Ctx` inside `fn`.
 
 ```go [user_profile.go]
@@ -429,7 +429,7 @@ func UserProfile(c *ui.Ctx, userID string) {
 }
 ```
 
-For testing and graceful shutdown, `*ui.View` exposes:
+For testing and graceful shutdown, `*ui.Root` exposes:
 - `v.ActiveTasks() int` — Count of currently running `ui.Task` goroutines.
 - `v.WaitTasks(ctx context.Context) error` — Blocks until all running tasks exit or `ctx` expires.
 
@@ -482,7 +482,7 @@ func SaveDocumentBar(c *ui.Ctx, doc *ui.State[string]) {
 
 ## Declarative Time & Deadlines (`c.WakeAfter`)
 
-Instead of spawning `time.Ticker` goroutines or juggling positional timer hooks, Etch runs a **single min-heap timer scheduler** per `ui.View`, integrated directly with `c.Now()` and `uitest`'s deterministic virtual clock.
+Instead of spawning `time.Ticker` goroutines or juggling positional timer hooks, Etch runs a **single min-heap timer scheduler** per `ui.Root`, integrated directly with `c.Now()` and `uitest`'s deterministic virtual clock.
 
 ::param-field
 +++
@@ -533,17 +533,17 @@ Etch has **no `ui.Dispatch` function**—background goroutines push state direct
 | Surface | Thread Safety | Safe Operations / Notes |
 | :--- | :--- | :--- |
 | `*ui.State[T]` (`Peek`, `Set`, `Touch`) | :badge[Goroutine-safe]{variant="tip"} | Mutex-protected; wakes subscribed scopes automatically. |
-| `*ui.Ref` commands (`Focus`, `Blur`, `ScrollIntoView`, `RequestDraw`) | :badge[Goroutine-safe]{variant="tip"} | Zero-alloc inline fast-path on UI thread; auto-marshals via `View.Post` from background goroutines. |
+| `*ui.Ref` commands (`Focus`, `Blur`, `ScrollIntoView`, `RequestDraw`) | :badge[Goroutine-safe]{variant="tip"} | Zero-alloc inline fast-path on UI thread; auto-marshals via `Root.Post` from background goroutines. |
 | `*ui.ScrollState` (`Offset`, `ScrollTo`, `AnimateTo`, `ScrollBy`, `ApplyScroll`, `ContentSize`, `ViewportSize`) | :badge[Goroutine-safe]{variant="tip"} | Mutex-protected. (`OffsetX/Y(c)` and `ProgressX/Y(c)` take `*ui.Ctx` and are build-pass only.) |
-| `*ui.View` resource, post & task methods | :badge[Goroutine-safe]{variant="tip"} | `Post`, `RequestFrame`, `UploadImage`, `UploadImageBytes`, `DeleteImage`, `Register/Update/DeleteTexture`, `Register/Update/DeleteMaterial`, `UseShader`, `ActiveTasks`, `WaitTasks`. |
+| `*ui.Root` resource, post & task methods | :badge[Goroutine-safe]{variant="tip"} | `Post`, `RequestFrame`, `UploadImage`, `UploadImageBytes`, `DeleteImage`, `Register/Update/DeleteTexture`, `Register/Update/DeleteMaterial`, `UseShader`, `ActiveTasks`, `WaitTasks`. |
 | `*text.System` (`gfx/text`) | :badge[Goroutine-safe]{variant="tip"} | Internally synchronized for shaping and font lookup. |
 | `etch.App` / `*etch.Window` / `etch.Screen` | :badge[Goroutine-safe]{variant="tip"} | Transparently marshaled to the OS main thread (except `etch.App.Run()`, which must run on `main()`). |
-| `*ui.Ctx`, `ui.Handle`, `ui.Float`, reactive `ui.Color`, `*ui.Canvas`, and any method taking `c *ui.Ctx` | :badge[UI thread only]{variant="warning"} | Build/draw pass only; per-frame scratch arenas. Never store across frames or pass to goroutines. |
-| `(*ui.Ref).Bounds()`, `(*ui.Ref).Key()`, `(*ui.View).Blur()`, `FocusedKey()`, `FocusTakesText()`, `SyncTextInput()` | :badge[UI thread only]{variant="warning"} | Marshal via `view.Post(...)` if needed from a background goroutine. |
+| `*ui.Ctx`, `ui.Node`, `ui.Channel`, reactive `ui.Color`, `*ui.Canvas`, and any method taking `c *ui.Ctx` | :badge[UI thread only]{variant="warning"} | Build/draw pass only; per-frame scratch arenas. Never store across frames or pass to goroutines. |
+| `(*ui.Ref).Bounds()`, `(*ui.Ref).Key()`, `(*ui.Root).Blur()`, `FocusedKey()`, `FocusTakesText()`, `SyncTextInput()` | :badge[UI thread only]{variant="warning"} | Marshal via `view.Post(...)` if needed from a background goroutine. |
 
 ### Panic Boundaries
 
-Etch does **not** recover panics inside UI builders, event handlers, `ui.Task` goroutines, `View.Post`, `Window.Update`, or `OnRelease` hooks—an unrecovered panic terminates the process. Only `sys/transfer.Lazy` providers (returned as `transfer.ErrProviderPanic`) and `Handle.Selectable`'s default clipboard write recover panics.
+Etch does **not** recover panics inside UI builders, event handlers, `ui.Task` goroutines, `Root.Post`, `Window.Update`, or `OnRelease` hooks—an unrecovered panic terminates the process. Only `sys/transfer.Lazy` providers (returned as `transfer.ErrProviderPanic`) and `Node.Selectable`'s default clipboard write recover panics.
 
 ## Choosing L2 Scopes vs. L1 GPU Motion
 
@@ -553,13 +553,13 @@ Etch does **not** recover panics inside UI builders, event handlers, `ui.Task` g
 | **`h.Animate(ui.Anim{...})`** | **No** (after commit) | **No** | Implicit GPU transitions on `Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, and FLIP `Layout`/`Size`. |
 | **`h.Interactive(ui.Interactive{...})`** | **No** | **No** | Zero-idle-cost GPU hover, press, and focus-visible transitions (`Bg`, `Fg`, `Border`, `Opacity`, `Scale`, `Translate`). |
 | **`ui.Spring` / `ui.Transition` + `h.Bind().*`** | **No** | **No** | Synchronized multi-node 60–120 Hz curves, scroll-linked parallax, custom progress tracks in L1 [`ChannelBank`](../motion-and-kit/motion.md). |
-| **`ref.RequestDraw()`** | **No** | **No** | Re-recording a custom [`Handle.Draw`](../graphics-and-shaders/canvas-images-and-svg.md) / `DrawOver` canvas (charts, waveforms, CAD viewports). |
+| **`ref.RequestDraw()`** | **No** | **No** | Re-recording a custom [`Node.Draw`](../graphics-and-shaders/canvas-images-and-svg.md) / `DrawOver` canvas (charts, waveforms, CAD viewports). |
 | **`win.Invalidate()` / `win.Update(fn)`** | Yes (marks root scope dirty) | Yes | Coarse fallback when mutating non-`ui.State` Go structs. |
 
 ## Common Anti-Patterns
 
 1. **Reading high-frequency `State.Get(c)` at the root:** Calling `elapsed.Get(c)` or `counter.Get(c)` in your root view rebuilds the whole application every tick. Push reads down into a leaf `ui.Scope`, or use `h.Animate` / `h.Interactive` / `h.Bind()` for 60–120 Hz visual motion.
-2. **Storing `ui.Handle`, `ui.Float`, or reactive `ui.Color` in structs:** They point into per-frame scratch storage and become invalid after the build pass ends. Store `*ui.State[T]`, `*ui.Ref`, or `*ui.ScrollState`.
+2. **Storing `ui.Node`, `ui.Channel`, or reactive `ui.Color` in structs:** They point into per-frame scratch storage and become invalid after the build pass ends. Store `*ui.State[T]`, `*ui.Ref`, or `*ui.ScrollState`.
 3. **Calling `st.Get(c)` inside an event handler:** Event handlers run outside build passes—use `st.Peek()` inside `OnClick`, `OnKeyDown`, and `ui.Task` callbacks.
 4. **Conditional `ui.UseState` / `ui.Use` without `ui.Key`:** Skipping a positional hook call conditionally shifts the ordinal of subsequent hooks in the same scope. Embed fields in a single top-of-component `ui.Use[stateStruct](c)`, or wrap conditional hook branches in `ui.Key(c, id, func() { ... })`.
 5. **Passing inline closures to `ui.Memo` when a named function works:** `ui.Memo(c, props, NamedFn)` avoids closure allocation on every parent rebuild and makes the prop dependency explicit in `props`.

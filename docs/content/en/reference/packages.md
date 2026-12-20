@@ -54,9 +54,9 @@ wires = [
 | Package | Tier | Summary |
 | :--- | :--- | :--- |
 | [`ekesti.dev/etch`](./etch-and-ui-api.md#etch) | App / Windowing | `App`, native `Window`, `NewFlyout`, `Screen`, `Content`, `RunOnMain`, OS drag-out, window state. ([App & Windows](../guides/core/app-and-windows.md)) |
-| [`ekesti.dev/etch/ui`](./etch-and-ui-api.md#ui) | L2 UI | `View`, `Ctx`, `Handle`, `Scope`, `Memo`, `State[T]`, Flex/Grid, styling, input/IME/a11y, `Canvas`, motion, `DevView`. ([Core App & UI](../guides/core/index.md)) |
+| [`ekesti.dev/etch/ui`](./etch-and-ui-api.md#ui) | L2 UI | `Root`, `Ctx`, `Node`, `Scope`, `Memo`, `State[T]`, Flex/Grid, styling, input/IME/a11y, `Canvas`, motion, `DevRoot`. ([Core App & UI](../guides/core/index.md)) |
 | [`ekesti.dev/etch/motion`](./motion-and-testing-api.md#motion) | Motion | Pure-Go `SpringSpec`/`State`, `TweenSpec`/`State`, `TransitionSpec`/`State`, `ScrollSpec`/`State`. ([Motion](../guides/motion-and-kit/motion.md)) |
-| [`ekesti.dev/etch/ui/uitest`](./motion-and-testing-api.md#uiuitest) | Testing | Headless `TestView`, node queries, synthetic events, virtual clock, `MockFlyoutHost`, goldens. ([Testing](../guides/tooling-and-testing/testing-with-uitest.md)) |
+| [`ekesti.dev/etch/ui/uitest`](./motion-and-testing-api.md#uiuitest) | Testing | Headless `TestRoot`, node queries, synthetic events, virtual clock, `MockFlyoutHost`, goldens. ([Testing](../guides/tooling-and-testing/testing-with-uitest.md)) |
 
 ### L3 Headless Component Kit (`kit/*`)
 

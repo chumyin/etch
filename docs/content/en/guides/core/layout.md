@@ -6,7 +6,7 @@ description = "Master Etch's single-pass retained layout engine: border-box and 
 
 # Layout
 
-Single-pass retained layout inside `ui.View` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/floats, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
+Single-pass retained layout inside `ui.Root` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/floats, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
 
 ## Box Model and Directionality
 
@@ -57,7 +57,7 @@ When a node has a `Border`, how much it insets child content depends on `Border.
 | **`ui.Flex(w)`** | — (fills proportionally) | **Yes** (weight `w`) | **Danger on scroll axis:** resolves to `1,000,000 DIP`! | Proportional split columns/rows (e.g., `Flex(1)` sidebar + `Flex(3)` editor). |
 | **`ui.Pct(f)`** | No | No (fixed fraction `[0, 1]` of parent inner size) | **Danger on scroll axis:** fraction of `1,000,000 DIP`! | Responsive fractional widths/heights (`Pct(0.5)` = 50%, **not** `Pct(50)`). |
 
-### Size Modifiers on `Handle`
+### Size Modifiers on `Node`
 
 ```go [sizing.go]
 ui.Box(c).
@@ -191,7 +191,7 @@ ui.Grid(c).W(ui.Fill).
 	})
 ```
 
-## Absolute Positioning and Overlays (`ZStack`, `Float`, `Pos`, `Inset`)
+## Absolute Positioning and Overlays (`ZStack`, `Channel`, `Pos`, `Inset`)
 
 ### `ui.ZStack`
 
@@ -201,9 +201,9 @@ ui.Grid(c).W(ui.Fill).
 
 Any child inside *any* container (`Box`, `Row`, `Col`, `Grid`, `ZStack`) can be pulled out of normal flow so it does not affect sibling positions or parent hugging size:
 
-- **`.Float()`**: Removes the node from normal flow and aligns it inside the parent using the parent's alignment (or child `.AlignSelf`).
-- **`.Pos(x, y)`**: Implicitly sets `Float()` and pins the node's top-left corner to `(x, y)` DIPs inside the parent.
-- **`.Inset(ui.Edge)`** / **`.InsetTop(dp)`** / **`.InsetRight(dp)`** / **`.InsetBottom(dp)`** / **`.InsetLeft(dp)`**: Implicitly sets `Float()` and anchors the specified edges to the parent's box (or to the **entire window viewport** when combined with `.Portal(...)`). Setting both opposite edges (e.g., `InsetLeft(12).InsetRight(12)`) stretches the node across the span between them.
+- **`.Absolute()`**: Removes the node from normal flow and aligns it inside the parent using the parent's alignment (or child `.AlignSelf`).
+- **`.Pos(x, y)`**: Implicitly sets `Absolute()` and pins the node's top-left corner to `(x, y)` DIPs inside the parent.
+- **`.Inset(ui.Edge)`** / **`.InsetTop(dp)`** / **`.InsetRight(dp)`** / **`.InsetBottom(dp)`** / **`.InsetLeft(dp)`**: Implicitly sets `Absolute()` and anchors the specified edges to the parent's box (or to the **entire window viewport** when combined with `.Portal(...)`). Setting both opposite edges (e.g., `InsetLeft(12).InsetRight(12)`) stretches the node across the span between them.
 
 ```go [overlay_badge.go]
 // Badge pinned 8 DIPs from the top-right corner of a card:
@@ -215,7 +215,7 @@ ui.Box(c).Size(ui.Px(240), ui.Px(140)).Radius(12).Bg(ui.Hex(0x1E293B)).Body(func
 })
 ```
 
-### Observing Resolved Layout (`Handle.OnLayout`)
+### Observing Resolved Layout (`Node.OnLayout`)
 
 Attach `.OnLayout(func(bounds, visible geom.RectF))` to be notified whenever a node's resolved layout `bounds` or clipped `visible` rectangle changes (deduplicated per frame via `onLayoutMemo`). Multiple `OnLayout` calls on the same handle chain cleanly.
 
@@ -237,7 +237,7 @@ A scrollable container (`.Scroll(...)`) follows two critical layout rules:
 - **The `1e6` DIP scrollport trap:** Inside `.Scroll()`, children receive `scrollUnbounded = 1,000,000 DIP` as available space along the scroll axis. Placing `H(ui.Fill)`, `H(ui.Pct(...))`, or `ui.Spacer` inside a vertical `.Scroll()` blows content height up to **`1,000,000 DIP`**! Use `H(ui.Auto)` / `H(ui.Hug)` or fixed `Px` sizes along the scroll axis (`W(ui.Fill)` is fine on the *cross* axis of a vertical scroll).
 - **Implicit clipping:** `.Scroll()` automatically clips descendants to its rectangular bounds (`ClipRect`) when `ClipMode == ClipNone`—you do **not** need `.Clip(ui.ClipRect)` alongside `.Scroll()`. Only add `.Clip(ui.ClipRounded)` when the scrollport has rounded corners.
 
-### Sticky Positioning (`Handle.Sticky`)
+### Sticky Positioning (`Node.Sticky`)
 
 `.Sticky(opts ui.StickyOpts)` pins a node (via `ui.StickyTop`, `StickyBottom`, `StickyLeft`, `StickyRight`, or multi-edge `ui.StickyOpts`) against the viewport edge of its nearest ancestor `.Scroll()` container while clamping it inside its immediate parent section—driven purely on L1 scroll offsets with zero L2 rebuilds. Wrap each section in its own `Col` and set a positive `.ZOrder(...)` on sticky headers.
 
@@ -299,7 +299,7 @@ ui.Custom(c, DiagonalLayout{Step: 20}).Body(func() {
 })
 ```
 
-## Responsive Breakpoints (`c.Viewport` and `Handle.OnLayout`)
+## Responsive Breakpoints (`c.Viewport` and `Node.OnLayout`)
 
 Etch supports both **window-level** and **pane-level** responsive layouts:
 
@@ -309,7 +309,7 @@ All window and environment getters on `*ui.Ctx` automatically subscribe the acti
 
 - **`c.Viewport() geom.RectF`** — Current window surface dimensions in DIPs.
 - **`c.Scale() float32`** — Current display DPI scale factor (e.g., `1.0`, `2.0`).
-- **`c.TextScale() float32`** — Effective OS accessibility text scale (`1.0` if `ViewOptions.RespectTextScale` is false).
+- **`c.TextScale() float32`** — Effective OS accessibility text scale (`1.0` if `RootOpts.RespectTextScale` is false).
 - **`c.HighContrast() bool`** — Whether OS high-contrast mode is active.
 - **`c.Env() ui.Env`** — Full desktop environment snapshot (`Dark`, `RightToLeft`, `Active`, `ShowsMaterial`, etc.).
 

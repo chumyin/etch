@@ -58,7 +58,7 @@ type OverlayState struct {
 	Open        bool
 	Entering    bool
 	Exiting     bool
-	Progress    ui.Float // L1 channel in [0..1]
+	Progress    ui.Channel // L1 channel in [0..1]
 	InFlyout    bool     // true inside an OS-backed ui.Flyout window
 	HasMaterial bool     // true when native material vibrancy is active
 }
@@ -214,8 +214,8 @@ overlay.Sheet(c, inspectorOpen, overlay.SheetRight, func(c *ui.Ctx, d overlay.Di
 ### `Popover` & `AttachPopover`
 
 ```go [popover_sigs.go]
-func Popover(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Handle, bool), renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Handle
-func AttachPopover(c *ui.Ctx, el ui.Handle, open *ui.State[bool], renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Handle
+func Popover(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Node, bool), renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Node
+func AttachPopover(c *ui.Ctx, el ui.Node, open *ui.State[bool], renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Node
 ```
 
 Anchored (`AnchorBottom`, `AnchorStart`, `Offset: 4`, `Margin: 8`) with trigger click suppression (clicking trigger while open closes cleanly) and focus return on :kbd[Esc]. `PopoverContent{Handle, State, TriggerKey, Close}`.
@@ -259,13 +259,13 @@ Enter/exit choreography and dismiss hooks.
 ```go [popover.go]
 filterOpen := ui.UseState(c, false)
 overlay.Popover(c, filterOpen,
-	func(c *ui.Ctx, h ui.Handle, open bool) {
+	func(c *ui.Ctx, h ui.Node, open bool) {
 		h.PadXY(10, 6).Radius(6).Bg(ui.Hex(0x1E293B)).Body(func() {
 			ui.Text(c, "Filters", ui.TextStyle{Size: 13})
 		})
 	},
 	func(c *ui.Ctx, p overlay.PopoverContent) {
-		pop := p.Handle.W(ui.Px(220)).PadAll(12).Gap(8).Radius(8).
+		pop := p.Node.W(ui.Px(220)).PadAll(12).Gap(8).Radius(8).
 			Bg(ui.Hex(0x1E293B)).Border(ui.Stroke(1, ui.Hex(0x334155))).
 			Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6})
 		pop.Bind().Opacity(p.State.Progress)
@@ -286,7 +286,7 @@ badge := ui.Row(c).PadXY(8, 4).Radius(6).Bg(ui.Hex(0x1E293B)).Body(func() {
 	ui.Text(c, "ℹ", ui.TextStyle{Size: 13})
 })
 overlay.AttachPopover(c, badge, infoOpen, func(c *ui.Ctx, p overlay.PopoverContent) {
-	pop := p.Handle.W(ui.Px(200)).PadAll(10).Radius(8).
+	pop := p.Node.W(ui.Px(200)).PadAll(10).Radius(8).
 		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x334155)))
 	pop.Bind().Opacity(p.State.Progress)
 	pop.Body(func() {
@@ -300,8 +300,8 @@ overlay.AttachPopover(c, badge, infoOpen, func(c *ui.Ctx, p overlay.PopoverConte
 ### `Tooltip`, `AttachTooltip` & `ProvideTooltipGroup`
 
 ```go [tooltip_sigs.go]
-func Tooltip(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Handle), renderTip func(*ui.Ctx, ui.Handle, OverlayState), opts ...TooltipOpts) ui.Handle
-func AttachTooltip(c *ui.Ctx, el ui.Handle, renderTip func(*ui.Ctx, ui.Handle, OverlayState), opts ...TooltipOpts) ui.Handle
+func Tooltip(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Node), renderTip func(*ui.Ctx, ui.Node, OverlayState), opts ...TooltipOpts) ui.Node
+func AttachTooltip(c *ui.Ctx, el ui.Node, renderTip func(*ui.Ctx, ui.Node, OverlayState), opts ...TooltipOpts) ui.Node
 func ProvideTooltipGroup(c *ui.Ctx, opts focus.HoverDelayOpts, body func())
 ```
 
@@ -314,12 +314,12 @@ overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 }, func() {
 	ui.Row(c).Gap(6).Body(func() {
 		overlay.Tooltip(c,
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.PadXY(8, 6).Radius(6).Bg(ui.Hex(0x1E293B)).Body(func() {
 					ui.Text(c, "⌘S", ui.TextStyle{Size: 12})
 				})
 			},
-			func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+			func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 				tip := h.PadXY(8, 5).Radius(6).Bg(ui.Hex(0x020617)).
 					Border(ui.Stroke(1, ui.Hex(0x334155)))
 				tip.Bind().Opacity(st.Progress)
@@ -334,7 +334,7 @@ overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 			PadXY(8, 6).Radius(6).Bg(ui.Hex(0x1E293B)).
 			Body(func() { ui.Text(c, "Share", ui.TextStyle{Size: 12}) })
 
-		overlay.AttachTooltip(c, shareBtn, func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+		overlay.AttachTooltip(c, shareBtn, func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 			tip := h.PadXY(8, 5).Radius(6).Bg(ui.Hex(0x020617)).
 				Border(ui.Stroke(1, ui.Hex(0x334155)))
 			tip.Bind().Opacity(st.Progress)
@@ -352,14 +352,14 @@ Shared engine supporting 7 `MenuItemKind` entries (`MenuAction`, `MenuCheckbox`,
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
-| `overlay.Menu` | `Menu(c, open, items, renderTrigger, renderItem, opts...) ui.Handle` | Trigger-anchored dropdown menu |
-| `overlay.ContextMenu` | `ContextMenu(c, items, renderTarget, renderItem, opts...) ui.Handle` | Right-click / :kbd[Ctrl]+Click (macOS) / :kbd[⇧] :kbd[F10]; optional `OnNativeOpen` |
-| `overlay.AttachContextMenu` | `AttachContextMenu(c, el, items, renderItem, opts...) ui.Handle` | Attaches trigger without altering `el`'s ARIA role |
+| `overlay.Menu` | `Menu(c, open, items, renderTrigger, renderItem, opts...) ui.Node` | Trigger-anchored dropdown menu |
+| `overlay.ContextMenu` | `ContextMenu(c, items, renderTarget, renderItem, opts...) ui.Node` | Right-click / :kbd[Ctrl]+Click (macOS) / :kbd[⇧] :kbd[F10]; optional `OnNativeOpen` |
+| `overlay.AttachContextMenu` | `AttachContextMenu(c, el, items, renderItem, opts...) ui.Node` | Attaches trigger without altering `el`'s ARIA role |
 | `overlay.PopupContextMenu` | `PopupContextMenu(c, PopupContextMenuOpts)` | Controlled menu at window DIP `(X, Y)` |
-| `overlay.MenuBar` | `MenuBar(c, sections, renderTrigger, renderItem, opts...) ui.Handle` | Horizontal `RoleMenuBar` with hover-switch while open |
+| `overlay.MenuBar` | `MenuBar(c, sections, renderTrigger, renderItem, opts...) ui.Node` | Horizontal `RoleMenuBar` with hover-switch while open |
 | `overlay.EditMenuItems` | `EditMenuItems(enabled, run) []MenuItem` | Standard Cut / Copy / Paste / Select All with platform shortcuts |
 
-Setting :hl[`Flyout: true`]{color="accent" variant="soft"} upgrades root and nested submenus into OS-backed `ui.Flyout` windows via `c.OpenFlyout` (auto-falls back to `Handle.Portal` in headless `uitest` or when unsupported).
+Setting :hl[`Flyout: true`]{color="accent" variant="soft"} upgrades root and nested submenus into OS-backed `ui.Flyout` windows via `c.OpenFlyout` (auto-falls back to `Node.Portal` in headless `uitest` or when unsupported).
 
 ::param-field
 +++
@@ -396,7 +396,7 @@ overlay.Menu(c, menuOpen, items, renderTrigger, renderItem, overlay.MenuOpts{
 	FlyoutMaterial: true,
 	FlyoutRadius:   8,
 	FlyoutFadeIn:   true,
-	RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+	RenderContainer: func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 		h = h.Radius(8).PadAll(4)
 		if !st.HasMaterial {
 			h = h.Bg(ui.Hex(0x1E293B)).Border(ui.Stroke(1, ui.Hex(0x334155)))
@@ -416,7 +416,7 @@ menuItems := []overlay.MenuItem{
 	{ID: "del", Kind: overlay.MenuAction, Label: "Delete", OnSelect: onDelete},
 }
 
-renderMenuItem := func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+renderMenuItem := func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 	if it.Kind == overlay.MenuSeparator {
 		h.W(ui.Fill).H(ui.Px(1)).Bg(ui.RGBA(1, 1, 1, 0.12))
 		return
@@ -434,7 +434,7 @@ renderMenuItem := func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.M
 }
 
 overlay.ContextMenu(c, menuItems,
-	func(c *ui.Ctx, h ui.Handle) {
+	func(c *ui.Ctx, h ui.Node) {
 		h.Size(ui.Px(260), ui.Px(120)).PadAll(12).Radius(8).Bg(ui.Hex(0x0F172A)).Body(func() {
 			ui.Text(c, "Right-click anywhere on this card", ui.TextStyle{Size: 13})
 		})
@@ -445,7 +445,7 @@ overlay.ContextMenu(c, menuItems,
 		Flyout:         true,
 		FlyoutMaterial: true,
 		FlyoutRadius:   8,
-		RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+		RenderContainer: func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 			h = h.W(ui.Px(180)).PadAll(4).Radius(8)
 			if !st.HasMaterial {
 				h = h.Bg(ui.Hex(0x1E293B)).Border(ui.Stroke(1, ui.Hex(0x334155)))
@@ -464,7 +464,7 @@ row := ui.Row(c).W(ui.Fill).PadXY(10, 6).Radius(6).Body(func() {
 })
 overlay.AttachContextMenu(c, row, menuItems, renderMenuItem, overlay.ContextMenuOpts{
 	Label: "File actions",
-	RenderContainer: func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+	RenderContainer: func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 		h.W(ui.Px(180)).PadAll(4).Radius(8).
 			Bg(ui.Hex(0x1E293B)).Border(ui.Stroke(1, ui.Hex(0x334155))).
 			Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6})
@@ -552,7 +552,7 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 		accent = ui.Hex(0xEF4444)
 	}
 
-	toast := p.Handle.W(ui.Px(300)).PadXY(14, 10).Gap(10).Radius(8).Cross(ui.AlignCenter).
+	toast := p.Node.W(ui.Px(300)).PadXY(14, 10).Gap(10).Radius(8).Cross(ui.AlignCenter).
 		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, accent)).
 		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6})
 	toast.Bind().
@@ -574,7 +574,7 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 		})
 }, overlay.ToasterOpts{
 	Position:   overlay.ToastBottomRight,
-	Margin:     ui.PadAll(16),
+	Margin:     ui.EdgeAll(16),
 	Gap:        8,
 	MaxVisible: 5,
 	Transition: ui.TransitionDefault(),
@@ -599,6 +599,6 @@ Standalone building blocks for custom accessible widgets (retain controllers via
 
 - [L3 Kit Overview](./kit-overview.md) — Composing `kit/*` widgets
 - [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Overlay enter/exit transitions
-- [Flyouts & Portals](../core/flyouts-and-portals.md) — `Handle.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
+- [Flyouts & Portals](../core/flyouts-and-portals.md) — `Node.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Testing overlays, traps, and flyouts
 - [Kit API Reference](../../reference/kit-api.md) — Complete `kit/overlay` & `kit/focus` signatures

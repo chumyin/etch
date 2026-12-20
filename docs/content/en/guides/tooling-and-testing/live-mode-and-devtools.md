@@ -139,7 +139,7 @@ Cycle placement via the toolbar button or `go tool etch ctl mount`: **`in_window
 
 | Tab | What It Shows |
 | :--- | :--- |
-| **Elements (`Elem`)** | L2 `ui.View` / L1 surface / L0 GPU scene tree, search filter, layout badges, callsites toggle; right pane shows box model, clipped rects, a11y, flex/grid, rebuild counts, and live overrides (`Pad`, `Gap`, `W`, `H`, `Radius`, `Opacity`, `Bg`, `Hidden`) with Go export. |
+| **Elements (`Elem`)** | L2 `ui.Root` / L1 surface / L0 GPU scene tree, search filter, layout badges, callsites toggle; right pane shows box model, clipped rects, a11y, flex/grid, rebuild counts, and live overrides (`Pad`, `Gap`, `W`, `H`, `Radius`, `Opacity`, `Bg`, `Hidden`) with Go export. |
 | **L1 Runtime (`L1`)** | Cards for **Pacer** (Hz, P95, cold wakes), **Wakeups** (residency, wake reason, dirty bits, timers), **Hit Router** (regions, hover/press/focus, cursor), **Motion** ([`ChannelBank`](../motion-and-kit/motion.md) tracks, hover leases), and **SceneStore** (segments, dirty ranges/area). |
 | **Perf (`Perf`)** | 7 sub-tabs listed below. |
 | **Controls (`Ctrl`)** | External `etch ctl` feed, env simulator (dark, RTL, high contrast, reduce motion, DPI, locale including `en-XA`/`ar-XB`), motion clock (`pause`/`0.1x`/`0.25x`/`1x`/step), overlay masks, Layout/Idle/Parity audits, and `DevWarning` list. |
@@ -157,9 +157,9 @@ Cycle placement via the toolbar button or `go tool etch ctl mount`: **`in_window
 | **Tasks** | [`ui.Task`](../core/views-scopes-and-state.md) | Active/historical goroutines: scope ID, key, status, cancel reason, age, restarts, leak suspects, callsite. |
 | **Atlas** | Memory & heaps | UMA pools, glyph/color/shape atlas pages, image residency, hit regions, UI arena bytes, and Go heap. |
 
-## Programmatic Diagnostics (`ui.View.Dev()`)
+## Programmatic Diagnostics (`ui.Root.Dev()`)
 
-`(*ui.View).Dev()` returns a zero-allocation `ui.DevView` handle. When `ETCH_DEV` and `ETCH_PROBE_ADDR` are unset, callsite capture, warning tracking, and `DevItemToNode` emission are skipped with zero overhead.
+`(*ui.Root).Dev()` returns a zero-allocation `ui.DevRoot` handle. When `ETCH_DEV` and `ETCH_PROBE_ADDR` are unset, callsite capture, warning tracking, and `DevItemToNode` emission are skipped with zero overhead.
 
 ```go [dev_diagnostics.go]
 dv := view.Dev()
@@ -217,4 +217,4 @@ Process B writes frames to the `8 MiB`/slot `mmap` ring in 6 sections:
 - [Testing with `ui/uitest`](./testing-with-uitest.md)
 - [Views, Scopes & State](../core/views-scopes-and-state.md)
 - [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md)
-- [API Reference: `ui.View.Dev()`](../../reference/etch-and-ui-api.md#dev--diagnostics-devview)
+- [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev--diagnostics-devroot)

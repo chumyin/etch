@@ -387,6 +387,6 @@ Mapped to macOS NSAccessibility, Windows UI Automation, and Linux AT-SPI:
 
 - [Shell & Desktop Integration](./shell-and-desktop.md) — Tray, notifications, secrets, and capability probing
 - [Core: App & Windows](../core/app-and-windows.md) — `WindowOptions.Vibrancy`, `App.SetBadge`, and lifecycle
-- [Core: Input, Focus & DnD](../core/input-focus-and-dnd.md) — `ui.Input`, `ui.Access`, and `Handle.TextInput`
+- [Core: Input, Focus & DnD](../core/input-focus-and-dnd.md) — `ui.Input`, `ui.Access`, and `Node.TextInput`
 - [External Textures & GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — Importing `IOSurfaceRef` and Vulkan/DMA-BUF handles
 - [API Reference: `native/*` & `sys/input`](../../reference/gfx-sys-native-api.md) — Full exported symbol tables

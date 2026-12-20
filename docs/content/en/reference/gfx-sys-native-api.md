@@ -14,7 +14,7 @@ Source-verified symbol reference for graphics (`gfx/*`), system services (`sys/*
 | [`gfx/geom`](#gfxgeom) | Leaf | `Point`, `Size`, `Insets`, `RectF`, `Transform2D` |
 | [`gfx/gpu`](#gfxgpu) | GPU | `ImageHandle`, `MaterialHandle`, `TextureHandle`, `ShaderAsset`, `MaterialDesc`, `ExternalTextureDesc` |
 | [`gfx/svg`](#gfxsvg) | Graphics | `Doc`, `Parse`, `DrawOptions`, `Op`, `Path`, `PathBuilder`, `StrokeStyle`, `Paint` |
-| [`gfx/text`](#gfxtext) | Graphics | `System`, `Style`, `Span`, `Params`, `Layout`, `Source`, `DocLayout`, `Boundaries` |
+| [`gfx/text`](#gfxtext) | Graphics | `System`, `Visual`, `Span`, `Params`, `Layout`, `Source`, `DocLayout`, `Boundaries` |
 | [`sys/clipboard`](#sysclipboard) | System | `Read`, `Write`, `ReadText`, `WriteText`, `Watch`, `Options`, `ErrChanged` |
 | [`sys/dialog`](#sysdialog) | System | `Open`, `Save`, `SaveCopy`, `Message`, `Error`, `FileFilter` |
 | [`sys/input`](#sysinput) | System | `Key`, `KeyCode`, `Modifiers`, `ModPrimary`, `Cursor`, `TextInputClient`, `AccessRole` |
@@ -280,7 +280,7 @@ type Antialias uint8         // AntialiasDefault, AntialiasNone, AntialiasGray, 
 type Hinting uint8           // HintingDefault, HintingNone, HintingSlight, HintingMedium, HintingFull
 type SubpixelOrder uint8     // SubpixelDefault, SubpixelRGB, SubpixelBGR, SubpixelVRGB, SubpixelVBGR
 
-type Style struct {
+type Visual struct {
 	Family string; Size float32; Weight int; Italic bool
 	LineHeight, LetterSpacing float32; Features, Lang string; TabSize float32
 } // FontSize() float32

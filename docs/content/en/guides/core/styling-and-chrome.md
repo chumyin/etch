@@ -6,7 +6,7 @@ description = "Style Etch nodes with extended-sRGB/P3/Oklch colors, gradient bru
 
 # Styling and Chrome
 
-Allocation-free styling modifiers on `ui.Handle`. Reusable styles are plain Go decorators (`func(ui.Handle) ui.Handle`); reactive colors, hover states, backdrop blurs, and WGSL materials compile directly to L1/L0 GPU passes.
+Allocation-free styling modifiers on `ui.Node`. Reusable styles are plain Go decorators (`func(ui.Node) ui.Node`); reactive colors, hover states, backdrop blurs, and WGSL materials compile directly to L1/L0 GPU passes.
 
 ## Color (`ui.Color`) and Wide-Gamut / Linear Handling
 
@@ -27,7 +27,7 @@ Allocation-free styling modifiers on `ui.Handle`. Reusable styles are plain Go d
 
 ### Color Manipulation: Static vs. Reactive
 
-Static methods evaluate immediately during build; `ui.Mix` blends colors along an L1 `ui.Float` channel without rebuilding your Go closure:
+Static methods evaluate immediately during build; `ui.Mix` blends colors along an L1 `ui.Channel` channel without rebuilding your Go closure:
 
 | Operation | Static (Literal) | Reactive (L1 Channel / Zero-Rebuild) |
 | :--- | :--- | :--- |
@@ -148,11 +148,11 @@ ui.Box(c).Radius(12).Bg(ui.Hex(0x1E293B)).Shadow(
 
 ### Opacity and Transforms
 
-- **`.Opacity(alpha float32)`** / **`.Bind().Opacity(alpha ui.Float)`** — Multiplies subtree opacity in `[0, 1]`. Use `.Bind().Opacity(...)` with [`ui.Spring`](../motion-and-kit/motion.md)/`ui.Transition` (or implicit `.Animate(ui.Anim{...})`) for zero-rebuild fades.
+- **`.Opacity(alpha float32)`** / **`.Bind().Opacity(alpha ui.Channel)`** — Multiplies subtree opacity in `[0, 1]`. Use `.Bind().Opacity(...)` with [`ui.Spring`](../motion-and-kit/motion.md)/`ui.Transition` (or implicit `.Animate(ui.Anim{...})`) for zero-rebuild fades.
 - **Transforms:** `.Translate(x, y)`, `.TranslateX(x)`, `.TranslateY(y)`, `.Scale(s)`, `.ScaleXY(sx, sy)`, `.Rotate(rad)`, `.TransformOrigin(ox, oy)` (normalized `[0, 1]`), `.Transform3D([16]float32)`, and their zero-rebuild `.Bind().TranslateX/Y / Scale/ScaleX/ScaleY / Rotate` counterparts.
 - **Stacking order:** `.ZOrder(z int32)` reorders a node relative to its siblings (supports both positive and negative values).
 
-### Layer Isolation & Blend Modes (`Handle.Isolate`)
+### Layer Isolation & Blend Modes (`Node.Isolate`)
 
 `.Isolate(blend ui.BlendMode)` forces an isolated offscreen render pass for the subtree and composites it using `blend`:
 
@@ -160,7 +160,7 @@ ui.Box(c).Radius(12).Bg(ui.Hex(0x1E293B)).Shadow(
 - **Non-separable HSL:** `BlendHue`, `BlendSaturation`, `BlendColor`, `BlendLuminosity`.
 - **Porter-Duff / Additive:** `BlendPlus`, `BlendPlusLighter`, `BlendSrcIn`, `BlendDstIn`, `BlendSrcOut`.
 
-### Clipping (`Handle.Clip`)
+### Clipping (`Node.Clip`)
 
 - **`ui.ClipNone`** (default) — Children may paint outside the node's bounds.
 - **`ui.ClipRect`** — Clips descendants to the node's rectangular bounds.
@@ -194,11 +194,11 @@ ui.Box(c).W(ui.Fill).H(ui.Px(64)).
 	Bg(ui.RGBA(0.08, 0.10, 0.14, 0.55))
 ```
 
-## Zero-Idle-Cost Interactive Styling (`Handle.Interactive`)
+## Zero-Idle-Cost Interactive Styling (`Node.Interactive`)
 
-For hover, press, and keyboard focus-visible transitions across backgrounds, foregrounds, borders, opacity, scale, and translation, prefer **`.Interactive(ui.Interactive{Hover: ..., Press: ..., Focus: ..., Spring: ...})`** over `OnHover` + [`ui.State`](./views-scopes-and-state.md). L1 Transient Interactive Leasing allocates GPU channels *only while the node is hovered, pressed, focused, or settling*—running at display refresh rate with zero L2 Go rebuilds and zero idle channels. (`ui.Style` captures build-time RGBA values; for multi-property reusable styling, write a Go decorator function taking and returning `ui.Handle`.)
+For hover, press, and keyboard focus-visible transitions across backgrounds, foregrounds, borders, opacity, scale, and translation, prefer **`.Interactive(ui.Interactive{Hover: ..., Press: ..., Focus: ..., Spring: ...})`** over `OnHover` + [`ui.State`](./views-scopes-and-state.md). L1 Transient Interactive Leasing allocates GPU channels *only while the node is hovered, pressed, focused, or settling*—running at display refresh rate with zero L2 Go rebuilds and zero idle channels. (`ui.Visual` captures build-time RGBA values; for multi-property reusable styling, write a Go decorator function taking and returning `ui.Node`.)
 
-See [Motion](../motion-and-kit/motion.md) for full `ui.Interactive` / `ui.Style` options, spring presets, implicit `Handle.Animate`, and examples.
+See [Motion](../motion-and-kit/motion.md) for full `ui.Interactive` / `ui.Visual` options, spring presets, implicit `Node.Animate`, and examples.
 
 ## Surface Materials (`ui.Material`)
 
@@ -225,7 +225,7 @@ Always renders an in-surface GPU frosted glass backdrop blur of `blur` DIPs with
 name = "ui.MaterialShader"
 type = 'func(shader gpu.ShaderSource, uniforms ...[3][4]float32) ui.Material'
 +++
-Renders a custom fragment shader directly as the node's surface. Accepts either an AOT-compiled `gpu.ShaderAsset` (generated by [`go tool etch shaders`](../tooling-and-testing/cli-reference.md) from `.etch.wgsl`) or a dynamic `gpu.MaterialHandle`—**auto-registering `gpu.ShaderAsset` lazily on `ui.View` with zero manual registration or cleanup boilerplate**. Set `m.BlurRadius > 0` to bind a blurred backdrop texture, and `m.Tint` to tint output.
+Renders a custom fragment shader directly as the node's surface. Accepts either an AOT-compiled `gpu.ShaderAsset` (generated by [`go tool etch shaders`](../tooling-and-testing/cli-reference.md) from `.etch.wgsl`) or a dynamic `gpu.MaterialHandle`—**auto-registering `gpu.ShaderAsset` lazily on `ui.Root` with zero manual registration or cleanup boilerplate**. Set `m.BlurRadius > 0` to bind a blurred backdrop texture, and `m.Tint` to tint output.
 ::
 
 ```go [materials.go]
@@ -275,13 +275,13 @@ Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. Cal
 
 ### Subtree Environment Cascade (`env_cascade.go`)
 
-Built on top of `ui.ContextKey`, three built-in context keys cascade defaults down any subtree and merge cleanly across `ui.Scope` boundaries:
+Built on top of `ui.EnvKey`, three built-in context keys cascade defaults down any subtree and merge cleanly across `ui.Scope` boundaries:
 
 | Context Key / Helper | Value Type | Effect |
 | :--- | :--- | :--- |
-| `ui.Provide(c, ui.EnvDisabled(), true, body)` | `ContextKey[bool]` | Disables descendant interactive controls / kits without threading `disabled` through every call. |
-| `ui.Provide(c, ui.EnvFg(), color, body)` | `ContextKey[Color]` | Sets default foreground color for descendant `Text`, `TextSource`, and `RichText` (unless overridden by `.Fg(...)`). |
-| `ui.WithTextStyle(c, style, body)` (`ui.EnvTextStyle()`) | `ContextKey[TextStyle]` | Merges non-zero `ui.TextStyle` fields (`Family`, `Size`, `Weight`, `Italic`, `LineHeight`, `LetterSpacing`, `Features`, `Lang`, `TabSize`) over the inherited `EnvTextStyle`. |
+| `ui.Provide(c, ui.EnvDisabled(), true, body)` | `EnvKey[bool]` | Disables descendant interactive controls / kits without threading `disabled` through every call. |
+| `ui.Provide(c, ui.EnvFg(), color, body)` | `EnvKey[Color]` | Sets default foreground color for descendant `Text`, `TextSource`, and `RichText` (unless overridden by `.Fg(...)`). |
+| `ui.WithTextStyle(c, style, body)` (`ui.EnvTextStyle()`) | `EnvKey[TextStyle]` | Merges non-zero `ui.TextStyle` fields (`Family`, `Size`, `Weight`, `Italic`, `LineHeight`, `LetterSpacing`, `Features`, `Lang`, `TabSize`) over the inherited `EnvTextStyle`. |
 
 ```go [cascade.go]
 ui.Provide(c, ui.EnvFg(), ui.Hex(0xE2E8F0), func() {
@@ -302,7 +302,7 @@ type Tokens struct {
 	Bg, Surface, Border, Text, Muted, Accent ui.Color
 }
 
-var TokensCtx = ui.NewContext(tokensFor(false))
+var TokensCtx = ui.NewEnvKey(tokensFor(false))
 
 func tokensFor(dark bool) Tokens {
 	if dark {
@@ -373,10 +373,10 @@ When `theme.SetSource(...)` or the OS toggles dark mode, `c.Env().Dark` invalida
 
 ### Reusable Styling Pattern: Go Decorator Functions
 
-Because `ui.Handle` is a 16-byte value type, compose reusable design-system tokens as plain Go functions:
+Because `ui.Node` is a 16-byte value type, compose reusable design-system tokens as plain Go functions:
 
 ```go [decorators.go]
-func CardChrome(h ui.Handle, dark bool) ui.Handle {
+func CardChrome(h ui.Node, dark bool) ui.Node {
 	bg, border := ui.Hex(0xFFFFFF), ui.Hex(0xE2E8F0)
 	if dark {
 		bg, border = ui.Hex(0x1E293B), ui.Hex(0x334155)
@@ -398,7 +398,7 @@ CardChrome(ui.Col(c).PadAll(16).Gap(8), c.Env().Dark).Body(func() {
 
 1. **Passing `ui.Color{}` instead of `ui.Transparent()`:** Zero `ui.Color{}` means "unset" (`IsZero() == true`), which does not override a default tint in `MaterialNativeGlass` or clear an inherited foreground. Use `ui.Transparent()`.
 2. **Expecting `.Corners(...)` or `.Radius(...)` to clip children automatically:** Rounding a node only shapes its own background, border, and shadow. Add `.Clip(ui.ClipRounded)` whenever child images or backgrounds must be clipped to the rounded/squircle contour.
-3. **Using `OnHover` + `ui.State[bool]` for simple hover/press/focus styling:** That triggers L2 Go rebuilds on every mouse enter/leave. Use `.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(...)})` for zero-rebuild GPU transitions.
+3. **Using `OnHover` + `ui.State[bool]` for simple hover/press/focus styling:** That triggers L2 Go rebuilds on every mouse enter/leave. Use `.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(...)})` for zero-rebuild GPU transitions.
 4. **Painting an opaque `.Bg(...)` on top of `MaterialNativeGlass` or `MaterialFrosted`:** An opaque fill hides the blurred glass behind it; pass a translucent tint to the material constructor instead.
 5. **Forgetting `c.Env().TitleBar` insets with `TitleBarHidden`:** When drawing a custom title bar, pad the leading/trailing edges by `c.Env().TitleBar.Left` and `c.Env().TitleBar.Right` and size the header to at least `c.Env().TitleBar.Height` so your buttons never collide with macOS traffic lights or Windows/Linux window controls.
 

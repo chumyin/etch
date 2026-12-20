@@ -17,10 +17,10 @@ Build **Folio**, a pure-Go multi-pane Notes app. Steps **1–6** produce a teste
 | **Step 2** | [Reactive State Model](#step-2-reactive-state-model-notesmodelgo) | `notes/model.go` | `ui.NewState`, zero-value `ui.ScrollState`, `ShowToast` revision counter |
 | **Step 3** | [Multi-Pane UI, Editors, Motion & FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence-and-flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `c.WakeAfter`, `h.Animate` |
 | **Step 4** | [Native Menus, Dialogs & Entry Point](#step-4-native-menus-dialogs-and-entry-point-maingo) | `main.go` | `etch.App`, `etch.NewWindow`, `sys/menu`, `sys/dialog` |
-| **Step 5** | [Headless Deterministic Tests (`ui/uitest`)](#step-5-headless-deterministic-tests-with-uiuitest) | `notes/view_test.go` | `uitest.NewTestView`, `ClickTestID`, `TypeInto`, `Settle`, `AssertNoDevWarnings`, `AssertAuditParity` |
+| **Step 5** | [Headless Deterministic Tests (`ui/uitest`)](#step-5-headless-deterministic-tests-with-uiuitest) | `notes/view_test.go` | `uitest.NewTestRoot`, `ClickTestID`, `TypeInto`, `Settle`, `AssertNoDevWarnings`, `AssertAuditParity` |
 | **Step 6** | [Bundle and Package for Release](#step-6-bundle-and-package-for-release) | `dist/` | `go tool etch build --bundle`, `go tool etch package` |
 | **Step 7** :badge[Optional]{variant="info"} | [Compiled `i18n` Localization Catalogs](#step-7-optional-compiled-i18n-localization-catalogs) | `locales/*.json` | `go tool etch i18n gen`, `go tool etch i18n check --strict`, `sys/locale` |
-| **Step 8** :badge[Optional]{variant="info"} | [Custom `.etch.wgsl` AOT Shader](#step-8-optional-custom-etchwgsl-aot-shader-with-typed-params) | `shaders/paper_glow.etch.wgsl`, `shaders/doc.go` | `go tool etch shaders`, `ui.Shader`, `ui.AnimateFloat`, typed `Params` |
+| **Step 8** :badge[Optional]{variant="info"} | [Custom `.etch.wgsl` AOT Shader](#step-8-optional-custom-etchwgsl-aot-shader-with-typed-params) | `shaders/paper_glow.etch.wgsl`, `shaders/doc.go` | `go tool etch shaders`, `ui.Shader`, `ui.AnimateValue`, typed `Params` |
 
 ## Step 1: Project Layout and `etch.json`
 
@@ -256,7 +256,7 @@ type theme struct {
 	bg, sidebarBg, surfaceBg, fg, muted, border, accent, accentSoft ui.Color
 }
 
-var themeCtx = ui.NewContext(themeFor(false))
+var themeCtx = ui.NewEnvKey(themeFor(false))
 
 func themeFor(dark bool) theme {
 	if dark {
@@ -297,9 +297,9 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 			pane.SplitPane(
 				c,
 				store.SplitRatio,
-				func(c *ui.Ctx, h ui.Handle) { renderSidebar(c, h, store) },
-				func(c *ui.Ctx, h ui.Handle) { renderEditor(c, h, store, act) },
-				func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
+				func(c *ui.Ctx, h ui.Node) { renderSidebar(c, h, store) },
+				func(c *ui.Ctx, h ui.Node) { renderEditor(c, h, store, act) },
+				func(c *ui.Ctx, h ui.Node, st pane.SashState) {
 					col := th.border
 					if st.Dragging || st.Hovered || st.Focused {
 						col = th.accent
@@ -341,10 +341,10 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 				ui.Presence(c, visible, ui.PresenceSpec{
 					Enter: ui.SpringSnappy(),
 					Exit:  ui.SpringGentle(),
-					From:  ui.Style{}.Opacity(0).TranslateY(16),
+					From:  ui.Visual{}.Opacity(0).TranslateY(16),
 				}, func(c *ui.Ctx, _ ui.PresenceState) {
 					ui.Box(c).
-						Float().
+						Absolute().
 						InsetBottom(20).
 						InsetRight(20).
 						Bg(th.surfaceBg).
@@ -361,7 +361,7 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 	})
 }
 
-func renderSidebar(c *ui.Ctx, h ui.Handle, store *Store) {
+func renderSidebar(c *ui.Ctx, h ui.Node, store *Store) {
 	th := themeCtx.Get(c)
 	// Leave top inset for macOS hidden-inset traffic lights when present.
 	topPad := max(float32(c.Env().TitleBar.Height), 12)
@@ -379,7 +379,7 @@ func renderSidebar(c *ui.Ctx, h ui.Handle, store *Store) {
 				}).
 					H(ui.Px(28)).PadXY(10, 0).Center().
 					Bg(th.accent).Radius(7).
-					Interactive(ui.Interactive{Hover: ui.Style{}.Opacity(0.88), Spring: ui.SpringSnappy()}).
+					Interactive(ui.Interactive{Hover: ui.Visual{}.Opacity(0.88), Spring: ui.SpringSnappy()}).
 					Body(func() {
 						ui.Text(c, "+ New Note").FontSize(12).Weight(600).Fg(ui.Hex(0xFFFFFF))
 					})
@@ -458,7 +458,7 @@ func renderNoteRow(c *ui.Ctx, store *Store, n *Note) {
 			Spring: ui.SpringSnappy(),
 		}).
 		Interactive(ui.Interactive{
-			Hover:  ui.Style{}.Bg(th.fg.WithAlpha(0.06)),
+			Hover:  ui.Visual{}.Bg(th.fg.WithAlpha(0.06)),
 			Spring: ui.SpringSnappy(),
 		}).
 		OnClick(func(*ui.InputEvent) {
@@ -477,7 +477,7 @@ func renderNoteRow(c *ui.Ctx, store *Store, n *Note) {
 		})
 }
 
-func renderEditor(c *ui.Ctx, h ui.Handle, store *Store, act Actions) {
+func renderEditor(c *ui.Ctx, h ui.Node, store *Store, act Actions) {
 	th := themeCtx.Get(c)
 	h.Bg(th.bg).Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
@@ -574,14 +574,14 @@ func renderEditor(c *ui.Ctx, h ui.Handle, store *Store, act Actions) {
 	})
 }
 
-func toolbarButton(c *ui.Ctx, label, testID string, th theme, onClick func()) ui.Handle {
+func toolbarButton(c *ui.Ctx, label, testID string, th theme, onClick func()) ui.Node {
 	return control.Button(c, onClick, control.ButtonOpts{
 		Label:  label,
 		TestID: testID,
 	}).
 		H(ui.Px(28)).PadXY(10, 0).Center().
 		Bg(th.surfaceBg).Border(ui.Stroke(1, th.border)).Radius(7).
-		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(th.accentSoft), Spring: ui.SpringSnappy()}).
+		Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(th.accentSoft), Spring: ui.SpringSnappy()}).
 		Body(func() {
 			ui.Text(c, label).FontSize(12).Weight(500).Fg(th.fg)
 		})
@@ -771,15 +771,15 @@ import (
 
 func TestFolioCreateEditPinAndFilter(t *testing.T) {
 	store := notes.NewStore()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		notes.Root(c, store, notes.Actions{})
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Width:  960,
 		Height: 640,
 		Scale:  2,
 	})
 	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
+		t.Fatalf("NewTestRoot: %v", err)
 	}
 	defer tv.Close()
 
@@ -934,12 +934,12 @@ go tool etch i18n check --strict
 
 `go tool etch i18n gen` generates package `locales` with `locales.In(locale)` returning a typed `Messages` struct (`AppTitle()`, `NoteCount(n int)`, `ConfirmDeleteTitle(title string)`, etc.) and automatically calls `i18n.RegisterCatalog(...)` in `init()`.
 :::
-:::step{title="Wire locales into notes/view.go via ContextKey"}
-Wire `locales` into `notes/view.go` via `ui.ContextKey[locales.Messages]`{.ts-type} (so switching locales updates every inner `ui.Scope` and `ui.For` row cleanly):
+:::step{title="Wire locales into notes/view.go via EnvKey"}
+Wire `locales` into `notes/view.go` via `ui.EnvKey[locales.Messages]`{.ts-type} (so switching locales updates every inner `ui.Scope` and `ui.For` row cleanly):
 
 ```go [notes/view.go]
 // In notes/view.go — import "example.com/folio/locales"
-var msgCtx = ui.NewContext(locales.In("en"))
+var msgCtx = ui.NewEnvKey(locales.In("en"))
 
 // Inside Root(c, store, act):
 env := c.Env()
@@ -1031,10 +1031,10 @@ Wrap the editor header `ui.Row` inside `notes/view.go` (`renderEditor`) in a `ui
 ```go [notes/view.go]
 // Inside ui.Key(c, note.ID, func() { ... }) in renderEditor:
 pinned := note.Pinned.Get(c)
-// AnimateFloat drives the enclosing scope per tick so custom shader uniforms
+// AnimateValue drives the enclosing scope per tick so custom shader uniforms
 // animate smoothly; use ui.Spring + h.Bind() (like pinScale below) when driving
 // transforms/opacity directly on the compositor without scope rebuilds.
-pinPhase := ui.AnimateFloat(c, boolToFloat(pinned), ui.SpringGentle())
+pinPhase := ui.AnimateValue(c, boolToFloat(pinned), ui.SpringGentle())
 pinScale := ui.Spring(c, 0.9+0.15*boolToFloat(pinned), ui.SpringBouncy())
 
 // Replace the plain header ui.Row with a ZStack holding ui.Shader + ui.Row:

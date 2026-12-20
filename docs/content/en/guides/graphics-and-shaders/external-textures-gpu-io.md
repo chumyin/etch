@@ -22,7 +22,7 @@ import (
 
 ## Lifecycle API
 
-Both `c.Resources()` (safe in builders and across frames) and `*ui.View` expose the inbound external texture API:
+Both `c.Resources()` (safe in builders and across frames) and `*ui.Root` expose the inbound external texture API:
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -174,10 +174,10 @@ Invoked outside registry locks once all in-flight GPU frames referencing this ge
 
 | Backend | `Kind` | Handle & Sync Primitive | Formats |
 | :--- | :--- | :--- | :--- |
-| **Metal** | `ExternalHandleIOSurface` | `Handle`: `IOSurfaceRef` (increments/decrements use count). Sync: `MTLSharedEvent` (`encodeWaitForEvent:value:`). | `RGBA8`, `BGRA8`, `NV12` (`420v`/`420f`), `I420` (`y420`/`f420`) |
-| **Metal** | `ExternalHandleMTLTexture` | `Handle`: `id<MTLTexture>` (retained). Sync: `MTLSharedEvent`. | `RGBA8`, `BGRA8` |
-| **D3D12** | `ExternalHandleDXGIShared` | `Handle`: NT shared `HANDLE` (`OpenSharedHandle`); `AuxHandle`: UID for SRV reuse. Sync: shared `ID3D12Fence` (`BackendHint: BackendD3D12`). | `RGBA8`, `BGRA8`, `NV12` |
-| **Vulkan** | `ExternalHandleVkImage` | `Handle`: intra-process `VkImage` (`SHADER_READ_ONLY_OPTIMAL`); `AuxHandle`: view key. Sync: timeline `VkSemaphore` (`BackendHint: BackendVulkan`). | `RGBA8`, `BGRA8` |
+| **Metal** | `ExternalHandleIOSurface` | `Node`: `IOSurfaceRef` (increments/decrements use count). Sync: `MTLSharedEvent` (`encodeWaitForEvent:value:`). | `RGBA8`, `BGRA8`, `NV12` (`420v`/`420f`), `I420` (`y420`/`f420`) |
+| **Metal** | `ExternalHandleMTLTexture` | `Node`: `id<MTLTexture>` (retained). Sync: `MTLSharedEvent`. | `RGBA8`, `BGRA8` |
+| **D3D12** | `ExternalHandleDXGIShared` | `Node`: NT shared `HANDLE` (`OpenSharedHandle`); `AuxHandle`: UID for SRV reuse. Sync: shared `ID3D12Fence` (`BackendHint: BackendD3D12`). | `RGBA8`, `BGRA8`, `NV12` |
+| **Vulkan** | `ExternalHandleVkImage` | `Node`: intra-process `VkImage` (`SHADER_READ_ONLY_OPTIMAL`); `AuxHandle`: view key. Sync: timeline `VkSemaphore` (`BackendHint: BackendVulkan`). | `RGBA8`, `BGRA8` |
 | **Vulkan** | `ExternalHandleDMABuf` | `FD`: DMA-BUF fd (`>= 0`), `DRMModifier`, `Offsets[0]`, `Strides[0]`. Sync: timeline `VkSemaphore`. | `RGBA8`, `BGRA8` (single-plane) |
 | **All / CPU** | `ExternalHandleSoftwareBuffer` | `CPUPixels` / `CPUChroma` / `CPUChromaV`. Synchronous CPU upload/sample. | `RGBA8`, `BGRA8`, `NV12`, `I420` |
 
@@ -227,7 +227,7 @@ tex, err := c.Resources().RegisterTexture(gpu.ExternalTextureDesc{
 ## Limitations & Outbound Status
 
 ::callout{type="note" title="Outbound export is internal-only in Etch 1.0"}
-Inbound APIs (`RegisterTexture`, `UpdateTexture`, `DeleteTexture`, `ui.Texture`, `Canvas.DrawTexture`, `Tex0..Tex3`) are stable public API. Outbound texture export (`OffscreenTargetExporter`, `RDGPassExport`, unexported `Handle.exportLayer`) is internal-only in 1.0, powering offscreen compositing and [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md).
+Inbound APIs (`RegisterTexture`, `UpdateTexture`, `DeleteTexture`, `ui.Texture`, `Canvas.DrawTexture`, `Tex0..Tex3`) are stable public API. Outbound texture export (`OffscreenTargetExporter`, `RDGPassExport`, unexported `Node.exportLayer`) is internal-only in 1.0, powering offscreen compositing and [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md).
 ::
 
 | Backend | Limitation | Workaround |

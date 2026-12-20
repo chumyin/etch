@@ -16,7 +16,7 @@ For mental models and walkthroughs, start at [Getting Started](../guides/getting
 :::cards{cols=2}
 ::card{title="Package Map & Import Rules" href="/reference/packages" badge="32 Pkgs" description="All 32 public packages, semantic tiers, and TestSemanticTierImportDAG rules."}
 ::
-::card{title="Core & UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained View/Ctx/Scope/Memo, layout, styling, input, Canvas, motion, and DevView."}
+::card{title="Core & UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained View/Ctx/Scope/Memo, layout, styling, input, Canvas, motion, and DevRoot."}
 ::
 ::card{title="Motion & UITest API" href="/reference/motion-and-testing-api" badge="motion · uitest" description="Pure-Go springs, tweens, transitions, scroll physics, and the deterministic headless ui/uitest harness."}
 ::
@@ -68,20 +68,20 @@ wires = [
 
 | Category | Representative Types | Lifetime & Thread Rule |
 | :--- | :--- | :--- |
-| Per-frame build values | `*ui.Ctx`, `ui.Handle`, reactive `ui.Float` / `ui.Color`, `*ui.Canvas` | Backed by frame scratch arenas; valid :hl[only during active build or `Draw`]{color="amber"}. Never store across frames or goroutines. |
+| Per-frame build values | `*ui.Ctx`, `ui.Node`, reactive `ui.Channel` / `ui.Color`, `*ui.Canvas` | Backed by frame scratch arenas; valid :hl[only during active build or `Draw`]{color="amber"}. Never store across frames or goroutines. |
 | Plain immutable values | `ui.Size`, literal `ui.Color`, `ui.Edge`, `ui.TextStyle`, `geom.RectF`, `motion.SpringSpec`, `gpu.ShaderAsset` | No frame-arena pointers; safe to copy and share across frames and goroutines. |
 | Retained controllers | `*ui.State[T]`, `*ui.Ref`, `*ui.ScrollState`, `kit/*` controllers | Persist across frames; `State[T]`, `Ref`, and `ScrollState` are zero-value embeddable (retain structs via `ui.Use[T](c)` with LIFO `Dispose()` / `Close()`). |
-| OS & runtime objects | `*etch.Window`, `*ui.Flyout`, `*ui.View`, `*shell.Tray` | Live until explicit close/destroy (`Close`, `Detach`, `Destroy`) or process exit. |
-| GPU resource handles | `gpu.ImageHandle`, `gpu.MaterialHandle`, `gpu.TextureHandle` | Generational `uint32` handles scoped to a `*ui.View`; auto-freed on `View.Detach()` or early via `Delete*`. |
+| OS & runtime objects | `*etch.Window`, `*ui.Flyout`, `*ui.Root`, `*shell.Tray` | Live until explicit close/destroy (`Close`, `Detach`, `Destroy`) or process exit. |
+| GPU resource handles | `gpu.ImageHandle`, `gpu.MaterialHandle`, `gpu.TextureHandle` | Generational `uint32` handles scoped to a `*ui.Root`; auto-freed on `Root.Detach()` or early via `Delete*`. |
 
 ### Thread Safety Rules
 
 | Scope | Rule | Notes |
 | :--- | :--- | :--- |
 | `etch` & `sys/*` | Goroutine-safe | `etch`'s `init()` calls `runtime.LockOSThread()`. **`etch.App.Run()` must be called from `main()`.** All other calls marshal automatically (or explicitly via `etch.RunOnMain`). Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY`); use `ui/uitest` for headless CI. |
-| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `Ref.Bounds`/`Key`, and `View.{Blur,FocusedKey,SyncTextInput}`. |
-| `*ui.Ref` commands | :hl[Goroutine-safe]{color="green"} | `Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` run inline on the UI thread and marshal via `View.Post` from background goroutines. |
-| Goroutine-safe `ui` / `gfx/text` | Goroutine-safe | `*ui.State[T]` (`Peek`/`Set`/`Touch`), `*ui.Ref` commands, `*ui.ScrollState` (non-`Ctx` methods), `gfx/text.System`, `*ui.View` (`Post`, `RequestFrame`, GPU upload/register/delete, `ActiveTasks`, `WaitTasks`). Prefer `ui.Task` for scope-bound async work. |
+| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Node`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `Ref.Bounds`/`Key`, and `View.{Blur,FocusedKey,SyncTextInput}`. |
+| `*ui.Ref` commands | :hl[Goroutine-safe]{color="green"} | `Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` run inline on the UI thread and marshal via `Root.Post` from background goroutines. |
+| Goroutine-safe `ui` / `gfx/text` | Goroutine-safe | `*ui.State[T]` (`Peek`/`Set`/`Touch`), `*ui.Ref` commands, `*ui.ScrollState` (non-`Ctx` methods), `gfx/text.System`, `*ui.Root` (`Post`, `RequestFrame`, GPU upload/register/delete, `ActiveTasks`, `WaitTasks`). Prefer `ui.Task` for scope-bound async work. |
 
 ::callout
 +++
@@ -99,30 +99,30 @@ title = "Deferred GPU release & event handlers"
 type = "caution"
 title = "No global panic recovery"
 +++
-Etch does **not** install `recover()` around UI builders, event handlers, `ui.Task` goroutines, `Window.Update`, `View.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process. The only internal recovery boundaries are `sys/transfer.Lazy` providers (`transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
+Etch does **not** install `recover()` around UI builders, event handlers, `ui.Task` goroutines, `Window.Update`, `Root.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process. The only internal recovery boundaries are `sys/transfer.Lazy` providers (`transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
 ::
 
-- `Window.Destroy()` and `App.Exit(code)` synchronously run `View.Detach()` (running `Handle.OnUnmount` callbacks and LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
+- `Window.Destroy()` and `App.Exit(code)` synchronously run `Root.Detach()` (running `Node.OnUnmount` callbacks and LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
 - :hl[`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`]{color="amber"} and calls `os.Exit` without waiting for `ui.Task` goroutines. Use `App.Quit()` and call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit` to flush background work.
 
 ### Handle Validity, Sentinel Errors & Zero Values
 
 | Item | Contract |
 | :--- | :--- |
-| `ui.Handle{}` | Invalid no-op (`Valid() == false`). All methods on an invalid `Handle` safely return an invalid `Handle`. |
+| `ui.Node{}` | Invalid no-op (`Valid() == false`). All methods on an invalid `Node` safely return an invalid `Node`. |
 | GPU handles & `gpu.ShaderAsset` | Zero value is invalid; all expose `.Valid() bool`. |
 | `etch.ErrLoopStopped` | Main event loop has stopped (match with `errors.Is`). |
 | `etch.ErrUnsupported` | Operation unsupported on the current OS, display server, or GPU backend. |
 | `etch.ErrWindowClosed` | Target `*etch.Window` has been closed or destroyed. |
 | `ui.Color{}` vs `ui.Transparent()` | Zero `ui.Color{}` is **unset/inherit** (`IsZero() == true`); `ui.Transparent()` is explicit zero-alpha clear (`IsZero() == false`). |
 | `ui.Size(0)` | Equivalent to `ui.Auto` (intrinsic/content sizing). |
-| Option structs | `WindowOptions{}`, `FlyoutOptions{}`, `ViewOptions{}`, and `kit/*` option structs apply idiomatic defaults when omitted. |
-| Style decorators | Prefer plain Go functions `func(ui.Handle) ui.Handle` over mutable style structs. |
+| Option structs | `WindowOptions{}`, `FlyoutOptions{}`, `RootOpts{}`, and `kit/*` option structs apply idiomatic defaults when omitted. |
+| Style decorators | Prefer plain Go functions `func(ui.Node) ui.Node` over mutable style structs. |
 
 ### Coordinates & Colors
 
 - **DIP (default):** Window geometry (`WindowOptions`, `Window.Size`, `Display.Bounds`/`WorkArea`), layout lengths (`ui.Px`), `ui.Canvas`, `gfx/geom`, `sys/input` pointer coords, and `kit/*` metrics use top-left `(0, 0)` DIPs (`+X` right, `+Y` down). Layout edges snap to physical pixels during L1/L2 lowering.
-- **Physical pixels / texels (explicit):** `Display.ScaleFactor`, `Ctx.Scale()`, and `Env.Scale` give DIP-to-physical scale. `View.UploadImageBytes`, `gpu.ExternalTextureDesc.{Width,Height}`, `WindowState.Pixel{X,Y,Width,Height}`, and `gpu.CustomFragInput.{LocalPx,SizePx}` operate in physical units.
+- **Physical pixels / texels (explicit):** `Display.ScaleFactor`, `Ctx.Scale()`, and `Env.Scale` give DIP-to-physical scale. `Root.UploadImageBytes`, `gpu.ExternalTextureDesc.{Width,Height}`, `WindowState.Pixel{X,Y,Width,Height}`, and `gpu.CustomFragInput.{LocalPx,SizePx}` operate in physical units.
 - **Premultiplied alpha:** `ui.Color` is a pointer-free 20-byte **premultiplied extended-sRGB** value with a `ColorSpace` tag (`SRGB`, `DisplayP3`, `Oklab`) and reactive expression handle bits. Straight-alpha constructors (`RGBA`, `Hex`, `HexA`, `ParseHex`, `DisplayP3`, `Oklch`) premultiply automatically; use `PremulRGBA` only for already-premultiplied channels. `gpu.TexFormatRGBA8Premul`/`BGRA8Premul` and default `blend=premul` `.etch.wgsl` shaders expect premultiplied output (`vec4f(r*a, g*a, b*a, a)`).
 
 ### 1.0 Stability & Caveated Surface

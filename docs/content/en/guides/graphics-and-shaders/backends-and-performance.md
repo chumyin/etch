@@ -163,7 +163,7 @@ Three incremental trackers minimize uploads:
 | :--- | :--- | :--- |
 | `phase.input_ms` | Hit-test, routing, L2 handlers | Sync I/O or heavy work inside event handlers. Move I/O to `ui.Task`; target nodes directly via O(1) `Ref.Focus()`. |
 | `phase.animate_ms` | `ChannelBank` tick & patch | Thousands of active channels or heavy `OnSettle`. Inspect `active_channels`. |
-| `phase.build_ms` | L2 builders & reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, or `AnimateFloat`. Run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
+| `phase.build_ms` | L2 builders & reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, or `AnimateValue`. Run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
 | `phase.layout_ms` | Flex/grid, shaping, virtualization | `layout_cycle`, unvirtualized text/lists, or oversized dirty scopes. Check `etch ctl warnings`; use `TextSource` / `DocLayout` / `ui.For` / `ui.ForN` (`ForOpts{UniformExtent: ...}`). |
 | `phase.compile_ms` | Delta packing + `RDGCompiler` | Deep `Isolate` nesting (`> 4`), `full_damage` (> 55%), high item count. |
 | `phase.render_ms` | Resource sync + `gpu_encode_ms` | Compare to `gpu_encode_ms` and `UploadedBytes` / `StagedCopies`. |
@@ -179,7 +179,7 @@ Three incremental trackers minimize uploads:
 | :--- | :---: | :---: | :--- | :--- |
 | `ChannelBank` (`Animate`, `Interactive`, `Presence`, `Spring`, `Transition`, `Tween`, `Bind`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press/focus, implicit property & FLIP transitions, scroll physics. |
 | `ui.State[T]` | **L2** | **Yes** (reading scopes) | `SceneUploadDelta` | Discrete state changes, selection, text, routes. |
-| `ui.AnimateFloat` | **L1 → L2** | **Yes** (every moving frame) | `SceneUploadDelta` | Rare animated values driving layout geometry. |
+| `ui.AnimateValue` | **L1 → L2** | **Yes** (every moving frame) | `SceneUploadDelta` | Rare animated values driving layout geometry. |
 
 ::callout{type="important" title="Verified runtime limits"}
 - **Per-scope expression caps (`ui/view.go`):** Max :hl[511]{color="amber"} reactive color expressions and :hl[1,023]{color="amber"} reactive float expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.

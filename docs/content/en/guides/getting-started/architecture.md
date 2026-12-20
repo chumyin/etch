@@ -58,7 +58,7 @@ When an input event, reactive `State.Set`, or VSync tick arrives, Etch runs only
 sequenceDiagram
     participant OS as OS / VSync
     participant L1 as L1 Surface
-    participant L2 as L2 ui.View
+    participant L2 as L2 ui.Root
     participant RDG as RDG Compiler
     participant GPU as GPU Backend
 
@@ -83,7 +83,7 @@ sequenceDiagram
 
 ## 3. L2: Retained Arena UI (`ui`)
 
-Unlike immediate-mode frameworks that allocate a fresh widget tree every frame—or virtual-DOM frameworks that diff heap-allocated object graphs—`ui.View` stores the live UI tree in **flat, 256-slot paged parallel slabs** (Structure-of-Arrays):
+Unlike immediate-mode frameworks that allocate a fresh widget tree every frame—or virtual-DOM frameworks that diff heap-allocated object graphs—`ui.Root` stores the live UI tree in **flat, 256-slot paged parallel slabs** (Structure-of-Arrays):
 
 - **Core dense tables (`pagedTable`):** `headers` (`nodeHeader`), `styles` (`layoutStyle`), `boxes` (`layoutBox`), `visuals` (`visualFacet`), and `caches` (`measureCacheSlot`).
 - **Pooled tables:** `textPool` and `interactPool` with free lists, allocated only for nodes that render text or handle input.
@@ -91,14 +91,14 @@ Unlike immediate-mode frameworks that allocate a fresh widget tree every frame�
 
 ### Value Handles & Fine-Grained Scopes
 
-- **`ui.Handle`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Float` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
+- **`ui.Node`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Channel` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
 - **Zero-value embeddable controllers:** `ui.State[T]`, `ui.Ref`, and `ui.ScrollState` are usable at their zero value inside plain Go structs. Combined with `ui.Use[T](c, init...) *T`, a stateful widget allocates a single struct on mount instead of separate per-hook allocations.
 - **[`ui.Scope`](../core/views-scopes-and-state.md) & `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `Context`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
 - **Keyed & auto-virtualized `ui.For` / `ui.ForN`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items; for comparable item types, `ui.For` automatically diffs `item != prevItem` on parent rebuild. Both `ui.For` (slice-backed) and `ui.ForN` (count-indexed) share the same Fenwick/uniform prefix tree (`forList`) inside scrollable `Col` or `Row` containers to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
 
 ### Layout Cache & Scope-Local Relayout
 
-- `ui.View.layoutAll` checks `nodeDirtyAnyLayout` and caches per-node measure/arrange results in `measureCacheSlot`.
+- `ui.Root.layoutAll` checks `nodeDirtyAnyLayout` and caches per-node measure/arrange results in `measureCacheSlot`.
 - When only inner scopes rebuilt and did not alter their outer box constraints, **scope-local relayout (`tryScopeLocalRelayout`)** finishes layout without walking the full tree.
 - Layout supports Flexbox (`Row`/`Col`), `Wrap`, CSS-style `Grid` (`TrackFixed`, `TrackFr`, `TrackMinMax`, `TrackAuto`, `TrackMinContent`, `TrackMaxContent`, `TrackFitContent`), `ZStack`, floating/inset overlays, viewport-clamped anchored portals (`PortalOpts.AnchorRef`), and `CustomLayout`.
 
@@ -110,7 +110,7 @@ L2 emits into L1 `SceneStore` using a **unified retained-segment model** (`emit_
 
 ## 4. L1: Motion & Compositor Runtime (`motion`, `internal/rt`)
 
-`rt.Surface` is the L1 compositor sitting between L2 `ui.View` and L0 `gpu.Renderer`. It owns six tightly integrated subsystems:
+`rt.Surface` is the L1 compositor sitting between L2 `ui.Root` and L0 `gpu.Renderer`. It owns six tightly integrated subsystems:
 
 ### 4.1 `ChannelBank`: Zero-L2-Rebuild Motion, Hover Leasing & FLIP
 

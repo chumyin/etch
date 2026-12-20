@@ -1,22 +1,22 @@
 +++
 title = "Testing with ui/uitest"
 nav_title = "Testing with ui/uitest"
-description = "Deterministic headless UI testing with ekesti.dev/etch/ui/uitest: TestView, node queries, synthetic input and IME, virtual clock settling, MockFlyoutHost, DevWarning checks, and golden-image testing."
+description = "Deterministic headless UI testing with ekesti.dev/etch/ui/uitest: TestRoot, node queries, synthetic input and IME, virtual clock settling, MockFlyoutHost, DevWarning checks, and golden-image testing."
 badge = "Headless"
 +++
 
 # Testing with `ui/uitest`
 
-`ekesti.dev/etch/ui/uitest` drives real retained `ui.View` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — with :hl[no OS windows, no display server, and no live GPU]{color="green" variant="soft"} :badge[Virtual Clock]{variant="info"} :badge[Race-Clean]{variant="tip"}.
+`ekesti.dev/etch/ui/uitest` drives real retained `ui.Root` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — with :hl[no OS windows, no display server, and no live GPU]{color="green" variant="soft"} :badge[Virtual Clock]{variant="info"} :badge[Race-Clean]{variant="tip"}.
 
-## How `TestView` Executes
+## How `TestRoot` Executes
 
 ::blueprint
 +++
-label = "Headless ui/uitest loop: TestView initializes an isolated virtual clock, pumps synthetic input events, steps L2 rebuilds and L1 layout/hit-test/motion via StepFrame(dt), rasterizes with Software or skips rasterization with Noop, and runs node, golden-image, parity, and DevWarning assertions."
+label = "Headless ui/uitest loop: TestRoot initializes an isolated virtual clock, pumps synthetic input events, steps L2 rebuilds and L1 layout/hit-test/motion via StepFrame(dt), rasterizes with Software or skips rasterization with Noop, and runs node, golden-image, parity, and DevWarning assertions."
 grid = [56, 14]
 parts = [
-  { id = "tv", at = [0.5, 4.5], size = [9.5, 4], label = "TestView", note = "virtual clock = 0" },
+  { id = "tv", at = [0.5, 4.5], size = [9.5, 4], label = "TestRoot", note = "virtual clock = 0" },
   { id = "ev", at = [12.5, 4.5], size = [9, 4], label = "Pump Input", note = "Click · Key · IME" },
   { id = "stp", at = [24, 4.5], size = [9.5, 4], label = "StepFrame(dt)", note = "L2 + L1 · motion", accent = true },
   { id = "rnd", at = [36, 2], size = [9, 3.5], label = "Software", note = "RGBA8 readback", fill = "solid" },
@@ -46,7 +46,7 @@ title = "Headless Linux CI: do not use Xvfb"
 Etch's Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY`). Run headless CI tests with `ui/uitest` (`BackendNoop` or `BackendSoftware`) instead of `Xvfb`. Complete runnable example: [`examples/showcase/showcase_test.go`](https://github.com/ekesti/etch/blob/main/examples/showcase/showcase_test.go) (`go test ./examples/showcase`).
 ::
 
-## Creating a `TestView`
+## Creating a `TestRoot`
 
 ```go [counter_test.go]
 package myapp_test
@@ -63,8 +63,8 @@ import (
 func TestCounter(t *testing.T) {
 	count := ui.NewState(0)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(12)).Gap(8).Body(func() {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.EdgeAll(12)).Gap(8).Body(func() {
 			ui.Box(c).
 				Size(ui.Px(140), ui.Px(36)).
 				Bg(ui.Hex(0x2563EB)).
@@ -86,14 +86,14 @@ func TestCounter(t *testing.T) {
 			ui.Text(c, fmt.Sprintf("Count: %d", count.Get(c)), ui.TextStyle{Size: 14}).
 				TestID("count-label")
 		})
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Width:   320,
 		Height:  160,
 		Scale:   1,
 		Backend: uitest.BackendSoftware,
 	})
 	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
+		t.Fatalf("NewTestRoot: %v", err)
 	}
 	t.Cleanup(tv.Close)
 
@@ -108,7 +108,7 @@ func TestCounter(t *testing.T) {
 }
 ```
 
-### `TestViewOptions`
+### `TestRootOpts`
 
 ::param-field{name="Width" type="int" default="800"}
 Logical viewport width in DIPs.
@@ -143,7 +143,7 @@ Suppress `ui.Task` background goroutine launches.
 ::
 
 ::param-field{name="DisableDiagnostics" type="bool" default="false"}
-Disable `ui.DevView` warning and callsite diagnostics (enabled by default in `uitest`).
+Disable `ui.DevRoot` warning and callsite diagnostics (enabled by default in `uitest`).
 ::
 
 ### Rendering Backends
@@ -186,7 +186,7 @@ type Node struct {
 | `Cursor` | `Cursor() input.Cursor` | Active hover cursor shape (e.g. `CursorPointer`, `CursorText`). |
 | `Definitions` | `Definitions() []DefinitionRecord` | Dictionary lookups recorded by `LookUp(x, y)`. |
 
-For low-level retained attributes (`NodeID`, padding, clip, rebuild counts), call `tv.View().Dev().TreeSnapshot()`.
+For low-level retained attributes (`NodeID`, padding, clip, rebuild counts), call `tv.Root().Dev().TreeSnapshot()`.
 
 ## Synthetic Input & Environment Overrides
 
@@ -281,7 +281,7 @@ Call `tv.EnableFlyouts()` to intercept `ui.Flyout` / [`kit/overlay`](../motion-a
 
 ```go [flyout_test.go]
 func TestContextMenuFlyout(t *testing.T) {
-	tv, err := uitest.NewTestView(myAppRoot, uitest.TestViewOptions{
+	tv, err := uitest.NewTestRoot(myAppRoot, uitest.TestRootOpts{
 		Width:   640,
 		Height:  400,
 		Backend: uitest.BackendNoop,
@@ -347,7 +347,7 @@ ETCH_GOLDEN_DIFF_DIR=/tmp/golden-diffs go test ./... # write .actual/.expected/.
 
 ### Incremental vs. Full-Rebuild Parity
 
-`tv.AssertAuditParity(t, maxDelta...)` rebuilds a fresh `TestView` at the current state and compares every pixel against `tv`'s incremental state:
+`tv.AssertAuditParity(t, maxDelta...)` rebuilds a fresh `TestRoot` at the current state and compares every pixel against `tv`'s incremental state:
 
 ```go [parity_test.go]
 tv.ClickTestID(t, "toggle-sidebar")
@@ -357,7 +357,7 @@ tv.AssertAuditParity(t, 0)
 
 ## Runtime `DevWarning` Assertions
 
-Diagnostics default to **on** in `uitest` (disable via `TestViewOptions.DisableDiagnostics`). Call `tv.AssertNoDevWarnings(t)` or inspect `tv.DevWarnings()`:
+Diagnostics default to **on** in `uitest` (disable via `TestRootOpts.DisableDiagnostics`). Call `tv.AssertNoDevWarnings(t)` or inspect `tv.DevWarnings()`:
 
 | Code | Trigger | Fix |
 | :--- | :--- | :--- |

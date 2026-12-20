@@ -6,11 +6,11 @@ description = "Handle pointer, wheel, and keyboard routing, hit-testing, shortcu
 
 # Input, Focus, IME, Drag & Drop, and Accessibility
 
-Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.View` :badge[L2]{variant="info"} and `rt.Surface` :badge[L1]{variant="tip"}, over `sys/input` and `sys/transfer`.
+Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.Root` :badge[L2]{variant="info"} and `rt.Surface` :badge[L1]{variant="tip"}, over `sys/input` and `sys/transfer`.
 
 ::blueprint
 +++
-label = "Input dispatch flow: OS event enters L1 HitIndex (checking ModalScope, Clip, HitSlop, Opaque, PassThrough), runs Capture -> Target -> Bubble in L2 ui.View, or routes directly to the captured node / active FocusNode.Trap."
+label = "Input dispatch flow: OS event enters L1 HitIndex (checking ModalScope, Clip, HitSlop, Opaque, PassThrough), runs Capture -> Target -> Bubble in L2 ui.Root, or routes directly to the captured node / active FocusNode.Trap."
 grid = [56, 14]
 parts = [
   { id = "ev", at = [0.5, 4.8], size = [8.5, 4], label = "OS Event", note = "pointer / key / wheel", fill = "solid" },
@@ -32,11 +32,11 @@ wires = [
 +++
 ::
 
-## Pointer, Wheel, and Keyboard Handlers on `ui.Handle`
+## Pointer, Wheel, and Keyboard Handlers on `ui.Node`
 
 ### Quick Shorthand Modifiers
 
-Multiple calls to any `On*` handler on the same `Handle` **chain cleanly** rather than overwriting earlier listeners:
+Multiple calls to any `On*` handler on the same `Node` **chain cleanly** rather than overwriting earlier listeners:
 
 | Method | Signature | Notes |
 | :--- | :--- | :--- |
@@ -49,7 +49,7 @@ Multiple calls to any `On*` handler on the same `Handle` **chain cleanly** rathe
 | `.Cursor(cur)` | `sys/input.Cursor` | Sets OS pointer cursor (`CursorPointer`, `CursorText`, `CursorResizeEW`, etc.) and marks node hoverable. |
 | `.DragWindow()` | — | Marks a custom title-bar region as an OS window drag handle (double-click maximizes/zooms natively). |
 
-### Full `Handle.Input(ui.Input)` Struct
+### Full `Node.Input(ui.Input)` Struct
 
 For full lifecycle control (capture phase, move/up/cancel, wheel/scroll, key up, text input, OS edit commands, Look Up, layout hover, or custom hit-testing), attach `ui.Input`:
 
@@ -85,7 +85,7 @@ Events follow standard **Capture (`PhaseCapture`) -> Target (`PhaseTarget`) -> B
 
 ### Hit-Testing Modifiers
 
-- **`.HitSlop(ui.PadAll(8))`**: Expands a small icon button's invisible hit box without affecting visual layout.
+- **`.HitSlop(ui.EdgeAll(8))`**: Expands a small icon button's invisible hit box without affecting visual layout.
 - **`.Opaque()`**: Stops hit-testing from passing through to nodes painted behind this node.
 - **`.PassThrough()`**: Makes this node invisible to pointer hit-testing (events fall through to whatever sits underneath).
 - **`.PreserveFocus()`**: Clicking this node (e.g., a formatting toolbar button) does **not** steal keyboard focus away from an active text editor.
@@ -117,7 +117,7 @@ ui.OnWindowShortcut(c, sysinput.KeyK, sysinput.ModPrimary, func() {
 | `.OnFocus(func(visible bool))` | Fires when focus enters this node; `visible` is `true` when keyboard focus rings should be drawn (keyboard navigation or programmatic non-quiet focus) and `false` on mouse click. |
 | `.OnBlur(func())` | Fires when focus leaves this node. |
 | `.Disabled(bool)` | Removes the node from focusability, disables click/shortcut activation, and sets `AccessDisabled` in the assistive tree. |
-| `.FocusNode(ui.FocusNode{...})` | Combined struct configuring `TabIndex`, `Disabled`, `Trap` (constrains :kbd[Tab] / :kbd[Shift] + :kbd[Tab] inside this subtree), `RestoreFocus`, `CaptureShortcuts` (suppresses window-level shortcuts while focused, e.g. hotkey recorders), `OnFocus`, and `OnBlur`. |
+| `.Focus(ui.FocusNode{...})` | Combined struct configuring `TabIndex`, `Disabled`, `Trap` (constrains :kbd[Tab] / :kbd[Shift] + :kbd[Tab] inside this subtree), `RestoreFocus`, `CaptureShortcuts` (suppresses window-level shortcuts while focused, e.g. hotkey recorders), `OnFocus`, and `OnBlur`. |
 
 ### Focus Traps and Focus Restoration
 
@@ -147,9 +147,9 @@ ringVisible := searchRef.IsFocusVisible(c)
 subtreeFocused := searchRef.FocusWithin(c)
 ```
 
-`*ui.View` / `*ui.Ctx` also provide `c.Blur()`, `c.FocusTakesText()`, and `v.FocusedKey()`. (For deterministic `uitest` inspection by `NodeKey`, `v.Dev().FocusKey(key, opts...)` is available on `DevView`.)
+`*ui.Root` / `*ui.Ctx` also provide `c.Blur()`, `c.FocusTakesText()`, and `v.FocusedKey()`. (For deterministic `uitest` inspection by `NodeKey`, `v.Dev().FocusKey(key, opts...)` is available on `DevRoot`.)
 
-## IME Composition and Text Input (`Handle.TextInput`)
+## IME Composition and Text Input (`Node.TextInput`)
 
 For everyday text inputs and multiline editors, use [`kit/edit`](../motion-and-kit/kit-controls-and-edit.md) (`TextInput` / `TextArea`). When building a custom text editor (code editor, rich document, terminal), attach `.TextInput(ui.TextInputOpts{...})` to connect your node to native OS Input Method Editors (CJK pinyin/kana, dead keys, macOS accent popup, Emoji picker, dictation, and touch keyboards):
 
@@ -183,7 +183,7 @@ type TextInputClient interface {
 
 - **Window blur clears composition:** When the window loses focus (`!windowFocused`), Etch immediately clears active IME state (`clearTextInputState`) and resets uncommitted composition so stale marked text never lingers across window switches.
 - **`CaretInWindow: false` (default) vs. `CaretInWindow: true`:**
-  - With `CaretInWindow: false`, `ui.View` wraps your client in `viewTextInputClient`, which automatically projects `BoundsForRange` from node-local DIPs into window-space DIPs through L1 scroll offsets and GPU transforms (`ProjectNodeRect`), inverse-transforms `IndexForPoint` into node-local coordinates, and **automatically calls `SyncTextInput()`** after every `ReplaceText`, `SetMarkedText`, and `UnmarkText` callback.
+  - With `CaretInWindow: false`, `ui.Root` wraps your client in `viewTextInputClient`, which automatically projects `BoundsForRange` from node-local DIPs into window-space DIPs through L1 scroll offsets and GPU transforms (`ProjectNodeRect`), inverse-transforms `IndexForPoint` into node-local coordinates, and **automatically calls `SyncTextInput()`** after every `ReplaceText`, `SetMarkedText`, and `UnmarkText` callback.
   - With `CaretInWindow: true`, `viewTextInputClient` skips projection—your editor is responsible for applying ancestor scroll offsets and transforms in `BoundsForRange` and `IndexForPoint`.
 - **Programmatic edits & caret moves:** Whenever your editor moves the caret, changes selection, or mutates text *outside* an IME callback, call `c.SyncTextInput()` (or `v.SyncTextInput()` on the UI thread) so the OS candidate window tracks the new caret rectangle.
 - **Automatic defaults:** Calling `.TextInput(opts)` automatically sets `CursorText` (unless a custom cursor was already set) and makes the node focusable.
@@ -198,7 +198,7 @@ Supplementary-plane characters—such as emoji (`🚀`, ZWJ sequences) and CJK E
 
 ## Drag and Drop (`ui/dnd.go`, `etch/drag.go`, `sys/transfer`)
 
-Etch supports **two seamlessly unified drag modes** sharing the same `Handle.DragSource`, `Handle.DropTarget`, and `sys/transfer` data model:
+Etch supports **two seamlessly unified drag modes** sharing the same `Node.DragSource`, `Node.DropTarget`, and `sys/transfer` data model:
 
 1. **In-window internal drag (`Payload.Native == false`):** Zero OS overhead, supports arbitrary Go values in `Payload.Local`, renders a live **GPU-translated declarative preview portal** (`DragSource.Preview func(*ui.Ctx)`{.ts-type} driven via L1 channels with zero L2 rebuilds during motion), and automatically **edge-scrolls** nested `Scroll` containers (`40 DIP` quadratic auto-scroll zones).
 2. **Native cross-window / cross-app OS drag (`Payload.Native == true`, or `win.StartDataDrag`):** Starts a real OS drag session (AppKit `NSDraggingSession`, Windows OLE `DoDragDrop`, Linux Wayland DnD) carrying `sys/transfer.Data` formats (`Text`, `HTML`, `Markdown`, `PNG`, `URIList`, `FileList`, or custom MIME types) across windows and external apps (Finder, Explorer, browsers). Same-process drops still resolve `Payload.Local` securely via a random per-session token—never passing Go pointers through OS APIs.
@@ -291,7 +291,7 @@ ui.Box(c).Fill().Radius(12).
 
 Etch maintains a lazy, zero-overhead native assistive tree (macOS NSAccessibility, Windows UI Automation, Linux AT-SPI2) that activates automatically whenever a screen reader or assistive client attaches (`c.Env().AccessibilityOn == true`).
 
-### Automatic Semantics + Explicit `Handle.Access`
+### Automatic Semantics + Explicit `Node.Access`
 
 Even without explicit `.Access(...)`, Etch automatically infers basic accessibility nodes for:
 - [`ui.Text`](./text-and-rich-text.md) -> `RoleText` with its string as `Label`.
@@ -333,7 +333,7 @@ ui.Box(c).Focusable().
 
 ### Relationship & Validation Shorthands
 
-You can also wire ARIA-style relationships incrementally onto any `Handle` (especially useful when composing `kit` primitives):
+You can also wire ARIA-style relationships incrementally onto any `Node` (especially useful when composing `kit` primitives):
 
 - `.AddControls(refs ...*ui.Ref)`
 - `.AddDescribedBy(refs ...*ui.Ref)`
@@ -341,7 +341,7 @@ You can also wire ARIA-style relationships incrementally onto any `Handle` (espe
 - `.SetInvalid(bool)` (sets `input.AccessInvalid`)
 - `.TestID(id string)` (stable identifier for `uitest` and `ctl` automation probes)
 
-### Virtual Accessibility Children (`Handle.AccessVirtual`)
+### Virtual Accessibility Children (`Node.AccessVirtual`)
 
 For canvas-rendered or virtualized custom widgets (code editors, spreadsheets, node graphs) whose logical items are not individual arena nodes, implement `ui.AccessProvider` (and optionally `ui.AccessFocusedProvider` to report logical virtual focus) and attach it with `.AccessVirtual(provider)`:
 

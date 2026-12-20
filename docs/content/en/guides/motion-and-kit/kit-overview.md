@@ -62,16 +62,16 @@ wires = [
 
 :::tabs{label="Composition patterns"}
 ::tab{label="1. Direct Handle" value="handle" badge="Simple"}
-`Button`, `Link`, `Progress`, `Meter`, `Breadcrumb`, `Toolbar`, `TextInput`, `TextArea` allocate their root node first (preserving enclosing `ui.Key`) and return a pre-wired `ui.Handle`.
+`Button`, `Link`, `Progress`, `Meter`, `Breadcrumb`, `Toolbar`, `TextInput`, `TextArea` allocate their root node first (preserving enclosing `ui.Key`) and return a pre-wired `ui.Node`.
 
 ```go [primary_button.go]
-func PrimaryButton(c *ui.Ctx, label string, onClick func()) ui.Handle {
+func PrimaryButton(c *ui.Ctx, label string, onClick func()) ui.Node {
 	return control.Button(c, onClick, control.ButtonOpts{Label: label}).
 		PadXY(14, 8).
 		Radius(6).
 		Bg(ui.Hex(0x2563EB)).
 		Interactive(ui.Interactive{
-			Hover:  ui.Style{}.Bg(ui.Hex(0x1D4ED8)),
+			Hover:  ui.Visual{}.Bg(ui.Hex(0x1D4ED8)),
 			Spring: ui.SpringSnappy(),
 		}).
 		Body(func() {
@@ -91,14 +91,14 @@ control.Slider(c, vol, func(c *ui.Ctx, p control.SliderParts) {
 	p.Root.Size(ui.Px(220), ui.Px(24)).Cross(ui.AlignCenter).Body(func() {
 		p.Track().W(ui.Fill).H(ui.Px(4)).Radius(2).Bg(ui.Hex(0x334155)).Body(func() {
 			ui.Box(c).Size(ui.Pct(p.Fraction), ui.Fill).Radius(2).Bg(ui.Hex(0x3B82F6))
-			p.Thumb().Float().Pos(0, -6).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xF8FAFC))
+			p.Thumb().Absolute().Pos(0, -6).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xF8FAFC))
 		})
 	})
 }, control.SliderOpts{Label: "Volume", Min: 0, Max: 100})
 ```
 ::
 ::tab{label="4. Attach* Decorators" value="attach" badge="Overlays"}
-`AttachPopover`, `AttachTooltip`, `AttachContextMenu` wire overlay triggers onto an existing `ui.Handle` in the same build pass, keeping handlers in the caller's scope so open/close rebuilds never duplicate trigger listeners.
+`AttachPopover`, `AttachTooltip`, `AttachContextMenu` wire overlay triggers onto an existing `ui.Node` in the same build pass, keeping handlers in the caller's scope so open/close rebuilds never duplicate trigger listeners.
 ::
 :::
 

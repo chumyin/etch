@@ -323,10 +323,10 @@ When `sys/locale` changes (via `SetLocale`, OS settings, or `go tool etch ctl i1
 Updates built-in dialog buttons (`OK`, `Cancel`, `Open`, `Save`, `Select Folder`) and relabels [`sys/menu`](./menus-dialogs-and-clipboard.md) role items without a custom `Label`.
 ::
 ::step{title="ui Environment Cascade"}
-Delivers `onEnvChanged` to every attached `ui.View` with updated `c.Env().Locale` and `c.Env().RightToLeft`, invalidating the root and any clean child scopes (`ui.Memo` / `ui.For`) that read `c.Env()`.
+Delivers `onEnvChanged` to every attached `ui.Root` with updated `c.Env().Locale` and `c.Env().RightToLeft`, invalidating the root and any clean child scopes (`ui.Memo` / `ui.For`) that read `c.Env()`.
 ::
 ::step{title="Logical Layout & Mirroring"}
-`ui.Row`, [`ui.Grid`](../core/layout.md), horizontal [`ui.For`](../core/views-scopes-and-state.md), [`Handle.Portal`](../core/flyouts-and-portals.md) / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md), and text shaping mirror automatically. Use `PadStart` / `PadEnd` instead of `PadTRBL`, and override subtrees via `.Dir(ui.DirLTR|DirRTL|DirAuto)`.
+`ui.Row`, [`ui.Grid`](../core/layout.md), horizontal [`ui.For`](../core/views-scopes-and-state.md), [`Node.Portal`](../core/flyouts-and-portals.md) / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md), and text shaping mirror automatically. Use `PadStart` / `PadEnd` instead of `PadTRBL`, and override subtrees via `.Dir(ui.DirLTR|DirRTL|DirAuto)`.
 ::
 :::
 

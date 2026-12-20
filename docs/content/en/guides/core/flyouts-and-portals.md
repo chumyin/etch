@@ -1,7 +1,7 @@
 +++
 title = "Flyouts and Portals"
 nav_title = "Flyouts & Portals"
-description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.OpenFlyout, FitContent) and in-window Handle.Portal layers, with anchoring, modal stacks, focus traps, and live-mode proxying."
+description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.OpenFlyout, FitContent) and in-window Node.Portal layers, with anchoring, modal stacks, focus traps, and live-mode proxying."
 +++
 
 # Flyouts and Portals
@@ -9,7 +9,7 @@ description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.
 Floating UI comes in two forms:
 
 1. **OS-backed Flyouts** (`etch.NewFlyout`, `c.OpenFlyout`) — Real borderless child OS windows (or tray popovers) that escape parent window bounds, cast OS shadows, and support native macOS `NSPopover`/vibrancy.
-2. **In-window Portals** (`Handle.Portal`, `PortalOpts.AnchorRef`) — Retained subtrees inside the existing `ui.View` that break out of clipping/scroll containers and join a managed z-order and modal stack.
+2. **In-window Portals** (`Node.Portal`, `PortalOpts.AnchorRef`) — Retained subtrees inside the existing `ui.Root` that break out of clipping/scroll containers and join a managed z-order and modal stack.
 
 ::blueprint
 +++
@@ -34,19 +34,19 @@ notes = [
   { to = "toast", at = [26, 11.5], text = "kit/overlay.Toaster · ModalExempt" },
   { to = "modal", at = [26, 14.5], text = "Blocks pointer below; set FocusTrap for Tab" },
   { to = "portal", at = [26, 17.5], text = "Viewport-relative when Inset* is set" },
-  { to = "app", at = [26, 20.5], text = "Base ui.View surface" },
+  { to = "app", at = [26, 20.5], text = "Base ui.Root surface" },
 ]
 +++
 ::
 
 ## When to Choose Flyout vs. Portal
 
-| Criterion | OS Flyout (`etch.NewFlyout` / `c.OpenFlyout`) | In-Window Portal (`Handle.Portal`) |
+| Criterion | OS Flyout (`etch.NewFlyout` / `c.OpenFlyout`) | In-Window Portal (`Node.Portal`) |
 | :--- | :--- | :--- |
 | **Can overflow parent window edges?** | **Yes** — clamped to the display's `WorkArea`, not the window. | **No** — clamped to the window's DIP viewport. |
 | **System tray menus / popovers** | **Yes** (`FlyoutOptions.Tray`). | No (requires an existing window surface). |
 | **Native OS shadow & `NSPopover` arrow** | **Yes** (`Shadow: true`, `Popover: true` on macOS). | No — draw shadows and arrows via `ui` styling. |
-| **Shared `ui.View` context & [`ui.State`](./views-scopes-and-state.md)** | Separate child `ui.View` (shares GPU/text resources when opened via `c.OpenFlyout`; shares `ui.State` pointers directly). | Same `ui.View`, same `ui.Provide`/`ui.Use` context, single layout & paint pass. |
+| **Shared `ui.Root` context & [`ui.State`](./views-scopes-and-state.md)** | Separate child `ui.Root` (shares GPU/text resources when opened via `c.OpenFlyout`; shares `ui.State` pointers directly). | Same `ui.Root`, same `ui.Provide`/`ui.Use` context, single layout & paint pass. |
 | **Headless `uitest` / zero-latency animation** | Needs `uitest.MockFlyoutHost` for OS-flyout testing; window creation crosses OS boundary. | Instant single-frame mount, FLIP/Spring animations, and direct `uitest` hit-testing. |
 | **Best for** | Context menus, select dropdowns near window edges, tray popovers, hover cards that must escape compact toolbars. | Modal dialogs, sheets, drawers, command palettes, in-app toasts, tooltips that fit inside the window. |
 
@@ -62,8 +62,8 @@ Higher-level `kit/overlay` primitives (`Popover`, `Menu`, `Tooltip`, `Dialog`) b
 
 Etch provides two entry points for OS flyouts:
 
-- **`etch.NewFlyout(opts etch.FlyoutOptions) (*etch.Window, error)`** — Top-level API in package `etch` for tray popovers or windows managed outside a `ui.View`.
-- **`c.OpenFlyout(spec ui.FlyoutSpec, root func(*ui.Ctx)) *ui.Flyout`** (and `view.OpenFlyout`) — High-level `ui` API that spawns a child flyout anchored to the current `ui.View`'s window (or a parent `*ui.Flyout` for cascading submenus), **automatically sharing GPU and text-shaping resources** with the parent view and enabling `FitContent: true`.
+- **`etch.NewFlyout(opts etch.FlyoutOptions) (*etch.Window, error)`** — Top-level API in package `etch` for tray popovers or windows managed outside a `ui.Root`.
+- **`c.OpenFlyout(spec ui.FlyoutSpec, root func(*ui.Ctx)) *ui.Flyout`** (and `view.OpenFlyout`) — High-level `ui` API that spawns a child flyout anchored to the current `ui.Root`'s window (or a parent `*ui.Flyout` for cascading submenus), **automatically sharing GPU and text-shaping resources** with the parent view and enabling `FitContent: true`.
 
 ### `etch.NewFlyout` and `FlyoutOptions`
 
@@ -90,7 +90,7 @@ Distance in DIPs between `Anchor` and the flyout.
 Initial DIP size when `FitContent` is `false`.
 ::
 ::param-field{name="FitContent" type="bool" default="false"}
-Auto-sizes to `ui.View` measured content and tracks dynamic changes.
+Auto-sizes to `ui.Root` measured content and tracks dynamic changes.
 ::
 ::param-field{name="MinWidth, MinHeight, MaxWidth, MaxHeight" type="int" default="0"}
 DIP bounds clamping `FitContent` (`0` = unbounded; further clamped by `WorkArea`).
@@ -133,10 +133,10 @@ If the anchor element moves (for example, while scrolling or dragging), call `wi
 
 ### `FitContent` Sizing Lifecycle
 
-When `FitContent: true` is enabled on a flyout hosting native `ui.View` content:
+When `FitContent: true` is enabled on a flyout hosting native `ui.Root` content:
 
 1. **Before `Show()` / `ShowInactive()`:** Because hidden windows do not receive display-link frames, `Window.Show()` synchronously invokes `fitBeforeShow`, running one layout measurement pass so the flyout appears on screen at its exact content size on frame 1—never flashing at `200×200`.
-2. **During live updates:** On every frame where content changes, `ui.View` measures the root child's max-content width (within `[MinWidth, min(MaxWidth, WorkArea.Width)]`) and resulting height (within `[MinHeight, min(MaxHeight, WorkArea.Height)]`). Floating children (`Float()`) do not inflate fit-content size.
+2. **During live updates:** On every frame where content changes, `ui.Root` measures the root child's max-content width (within `[MinWidth, min(MaxWidth, WorkArea.Width)]`) and resulting height (within `[MinHeight, min(MaxHeight, WorkArea.Height)]`). Absolutely positioned children (`Absolute()`) do not inflate fit-content size.
 3. **Resize & Re-place:** If the measured size differs by more than `0.25` DIPs, Etch posts a resize + re-placement (`setFlyoutSize`), and the next frame lays out content at the settled size. Scrollable regions (`Scroll()`) inside the flyout naturally scroll once `MaxHeight` or `WorkArea.Height` is reached.
 
 ### Flyout Focus and Dismissal
@@ -170,7 +170,7 @@ Wayland compositors do not clip flyouts to `CornerRadius` or draw system menu bo
 
 ### Opening Flyouts from `ui.Ctx` (`c.OpenFlyout`)
 
-Inside any `ui.View`, prefer `c.OpenFlyout` over calling `etch.NewFlyout` directly. It reuses the parent's GPU/text caches, wires `FitContent: true` automatically, and returns a `*ui.Flyout`{.ts-type} handle (`Show(focus bool)`, `Focus()`, `SetAnchor(geom.RectF)`, `Invalidate()`, `Close()`, `OnClose(func()) (off func())`):
+Inside any `ui.Root`, prefer `c.OpenFlyout` over calling `etch.NewFlyout` directly. It reuses the parent's GPU/text caches, wires `FitContent: true` automatically, and returns a `*ui.Flyout`{.ts-type} handle (`Show(focus bool)`, `Focus()`, `SetAnchor(geom.RectF)`, `Invalidate()`, `Close()`, `OnClose(func()) (off func())`):
 
 ```go [menu_button.go]
 type menuButtonState struct {
@@ -240,9 +240,9 @@ Under [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) liv
 - `PlaceFlyout` updates cached surface metrics locally and sends a `WinOpPlaceFlyout` message so anchor updates and `FitContent` resizes stay in sync.
 - Flyouts are excluded from dev hot-reload window-geometry snapshots (`captureDevReloadSnapshot`) and do not overwrite the active main window tracking ID in the dev client.
 
-## In-Window Portals (`Handle.Portal`)
+## In-Window Portals (`Node.Portal`)
 
-A **Portal** is a floating UI subtree (`ui.Box(c).Portal(opts)`) inside the current `ui.View`. Marking a node as a portal automatically sets both `nodeFlagPortal` and `nodeFlagFloat`, makes it hit-test opaque (`hit.FlagOpaque`), and registers it in the view's managed portal stack.
+A **Portal** is a floating UI subtree (`ui.Box(c).Portal(opts)`) inside the current `ui.Root`. Marking a node as a portal automatically sets both `nodeFlagPortal` and `nodeFlagFloat`, makes it hit-test opaque (`hit.FlagOpaque`), and registers it in the view's managed portal stack.
 
 ### `ui.PortalOpts` and `DismissReason`
 
@@ -273,7 +273,7 @@ type PortalOpts struct {
 ### Z-Order, Viewport Insets, and Modal Stack Semantics
 
 - **Stack ordering:** Portals are sorted ascending by `(ZOrder, seq)`. When `ZOrder == 0`, Etch automatically assigns `1000 + seq`, so newly opened portals naturally stack above earlier ones without manual z-index bookkeeping.
-- **Viewport-relative positioning:** Unlike ordinary `Float()` nodes (whose `Top`/`Right`/`Bottom`/`Left` insets resolve against their immediate parent), a **Portal with any edge inset** resolves its insets against the **entire window viewport**, even if the portal was declared deep inside a scrolled or clipped subtree!
+- **Viewport-relative positioning:** Unlike ordinary `Absolute()` nodes (whose `Top`/`Right`/`Bottom`/`Left` insets resolve against their immediate parent), a **Portal with any edge inset** resolves its insets against the **entire window viewport**, even if the portal was declared deep inside a scrolled or clipped subtree!
 - **Modal hit-testing & dismissal:**
   - When `Modal: true` and the portal is visible, `syncPortalStack` pushes a `hit.ModalScope` onto the surface router, blocking pointer interaction with everything below `MinZOrder` (except portals marked `ModalExempt: true`, such as toast notifications).
   - On a left-button press (`Button == 0`) outside a portal, Etch walks `portalStack` top-down: each visible portal with `DismissOnOutside: true` receives `OnDismiss(DismissOutside)`, stopping at the first `Modal: true` portal (which consumes the click).
@@ -292,7 +292,7 @@ title = "Critical Portal & FocusTrap semantics"
 - **Positioning rule (`Inset*` switches to viewport):** Declaring **any** `Inset*` modifier (`Inset`, `InsetTop`, `InsetRight`, `InsetBottom`, `InsetLeft`) switches the portal from parent-relative positioning to the **full window viewport**—even when declared deep inside a clipped or scrolled subtree. Without any `Inset*` (and without `AnchorRef`), the portal lays out relative to its parent box.
 ::
 
-### Modal Dialog Example with `Handle.Portal`
+### Modal Dialog Example with `Node.Portal`
 
 ```go [confirm_modal.go]
 func ConfirmModal(c *ui.Ctx, open *ui.State[bool], onConfirm func()) {
@@ -330,7 +330,7 @@ func ConfirmModal(c *ui.Ctx, open *ui.State[bool], onConfirm func()) {
 }
 ```
 
-## Anchoring In-Window Overlays (`PortalOpts.AnchorRef` and `Handle.OnLayout` / `OnUnmount`)
+## Anchoring In-Window Overlays (`PortalOpts.AnchorRef` and `Node.OnLayout` / `OnUnmount`)
 
 ### 1. Anchoring a Portal with `PortalOpts.AnchorRef` + `ui.AnchorOpts`
 
@@ -379,7 +379,7 @@ if showTip.Get(c) {
 }
 ```
 
-### 2. Tracking Live Geometry & Lifecycle (`Handle.OnLayout` + `Handle.OnUnmount`)
+### 2. Tracking Live Geometry & Lifecycle (`Node.OnLayout` + `Node.OnUnmount`)
 
 To sync an external OS flyout's `SetAnchor(bounds)` continuously as a scrolled element moves (or clean up native/external resources when a node unmounts), combine `.OnLayout(func(bounds, visible geom.RectF))` and `.OnUnmount(func())`:
 
@@ -400,9 +400,9 @@ ui.Box(c).
 ## Common Pitfalls
 
 1. **Drawing an opaque background inside a vibrant/popover flyout:** Always check `c.Env().ShowsMaterial` inside a flyout built with `Popover: true` or `Vibrancy != ""` and paint `ui.Transparent()` when `true`, falling back to an opaque surface color only when `false` (e.g., Linux or reduced transparency).
-2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.View` and OS window. Close it via a `ui.Use` `Dispose()` method or `Handle.OnUnmount` when the triggering scope unmounts.
+2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.Root` and OS window. Close it via a `ui.Use` `Dispose()` method or `Node.OnUnmount` when the triggering scope unmounts.
 3. **Forgetting `c.OpenFlyout` can return `nil`:** In headless mode (or tests without `uitest.MockFlyoutHost`), `OpenFlyout` returns `nil`. Guard the returned handle before calling `Show`/`OnClose`.
-4. **Modal backdrop click bubbling into dialog content:** When placing a modal card inside a full-viewport `Handle.Portal` with `DismissOnOutside: true`, the click-outside check tests whether the clicked node is a descendant of the portal root. If your backdrop *is* the portal root, clicking the backdrop is *inside* the portal—either handle backdrop clicks explicitly on the backdrop (with `e.StopPropagation()` on the card) or put the backdrop in a sibling node below the portal card.
+4. **Modal backdrop click bubbling into dialog content:** When placing a modal card inside a full-viewport `Node.Portal` with `DismissOnOutside: true`, the click-outside check tests whether the clicked node is a descendant of the portal root. If your backdrop *is* the portal root, clicking the backdrop is *inside* the portal—either handle backdrop clicks explicitly on the backdrop (with `e.StopPropagation()` on the card) or put the backdrop in a sibling node below the portal card.
 
 ## See Also
 

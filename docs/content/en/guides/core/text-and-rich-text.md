@@ -1,12 +1,12 @@
 +++
 title = "Text and Rich Text"
 nav_title = "Text & Rich Text"
-description = "Render native-shaped typography with ui.Text, incremental ui.TextSource, clickable ui.RichText, Handle.Selectable, and gfx/text (CoreText, DirectWrite, Pango)."
+description = "Render native-shaped typography with ui.Text, incremental ui.TextSource, clickable ui.RichText, Node.Selectable, and gfx/text (CoreText, DirectWrite, Pango)."
 +++
 
 # Text and Rich Text
 
-Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Handle.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
+Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Node.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
 
 ::blueprint
 +++
@@ -38,14 +38,14 @@ wires = [
 | **`ui.TextSource`** | `ui.TextSource(c, src, styles...)` | Large, incrementally editable multi-paragraph documents backed by a `*text.Source` B-tree rope and lazy `text.DocLayout`. |
 | **`ui.RichText`** | `ui.RichText(c, spans...)` | Inline mixed-style text (colors, weights, italics, backgrounds, underlines, strikethroughs, and clickable inline links). |
 
-All three inherit ambient `ui.WithTextStyle` and `ui.Provide(c, ui.EnvFg(), ...)` defaults from `env_cascade.go` and return a standard `ui.Handle`.
+All three inherit ambient `ui.WithTextStyle` and `ui.Provide(c, ui.EnvFg(), ...)` defaults from `env_cascade.go` and return a standard `ui.Node`.
 
-### Styling and Typography Modifiers on `Handle`
+### Styling and Typography Modifiers on `Node`
 
 `ui.TextStyle` aliases `text.Style`:
 
 ```go [style.go]
-type Style struct {
+type Visual struct {
 	Family        string  // Comma-separated fallback list; "" or "system-ui", "monospace"
 	Size          float32 // DIPs (0 defaults to 14)
 	Weight        int     // 100 (thin)..900 (black); 0 defaults to 400
@@ -134,7 +134,7 @@ For advanced typography via `TextOpts{Spans: ...}` or direct `gfx/text` calls, `
 - **Inline Objects (`ObjectWidth`, `ObjectHeight`, `ObjectDescent`)** on `U+FFFC` (Object Replacement Character) to reserve exact inline boxes for icons, pills, or math widgets that wrap with surrounding prose.
 - **Inline Box Padding (`PaddingX`, `PaddingStart`)** to reserve space inside a span for pill backgrounds or leading link icons (RTL-aware).
 
-## Selectable Text (`Handle.Selectable`)
+## Selectable Text (`Node.Selectable`)
 
 Call `.Selectable(opts ...ui.SelectableOpts)` on a `ui.Text`, `ui.TextSource`, `ui.RichText`, or an enclosing container box (it locates the first descendant text node automatically) to add full read-only text selection and copy support:
 
@@ -169,12 +169,12 @@ ui.Text(c, "Error 0x4F2A: connection reset by peer").
 type = "note"
 title = "Read-only selection vs. editable inputs"
 +++
-`Handle.Selectable` is for **read-only** selectable prose and logs. For editable text fields with carets, undo/redo, and IME composition, use `kit/edit.TextInput` or `kit/edit.TextArea` (see [Kit Controls and Edit](../motion-and-kit/kit-controls-and-edit.md)).
+`Node.Selectable` is for **read-only** selectable prose and logs. For editable text fields with carets, undo/redo, and IME composition, use `kit/edit.TextInput` or `kit/edit.TextArea` (see [Kit Controls and Edit](../motion-and-kit/kit-controls-and-edit.md)).
 ::
 
 ## Inside `gfx/text`: Platform Shaping, Wrapping, Documents, and Outlines
 
-Every `ui.View` owns a `*text.System`{.ts-type} (accessible via `c.TextSystem()`), and child flyouts share their parent view's `*text.System` and GPU glyph/color atlas pages automatically.
+Every `ui.Root` owns a `*text.System`{.ts-type} (accessible via `c.TextSystem()`), and child flyouts share their parent view's `*text.System` and GPU glyph/color atlas pages automatically.
 
 ### Platform Text Engines (Zero-CGO)
 

@@ -203,7 +203,7 @@ func primaryButton(c *ui.Ctx, text, label, testID string, bg, hoverBg ui.Color, 
 		Radius(10).
 		CornerStyle(ui.CornerContinuous).
 		// Smooth GPU hover animation without rebuilding the Go UI tree.
-		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(hoverBg), Spring: ui.SpringSnappy()}).
+		Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(hoverBg), Spring: ui.SpringSnappy()}).
 		Body(func() {
 			ui.Text(c, text).FontSize(15).Weight(600).Fg(ui.Hex(0xFFFFFF))
 		})
@@ -221,7 +221,7 @@ func actionButton(c *ui.Ctx, text, label, testID string, border, bg, fg ui.Color
 		Border(ui.Stroke(1, border)).
 		Radius(10).
 		CornerStyle(ui.CornerContinuous).
-		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(fg.WithAlpha(0.08)), Spring: ui.SpringSnappy()}).
+		Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(fg.WithAlpha(0.08)), Spring: ui.SpringSnappy()}).
 		Body(func() {
 			ui.Text(c, text).FontSize(14).Weight(600).Fg(fg)
 		})

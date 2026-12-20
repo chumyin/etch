@@ -5,8 +5,8 @@ description = "Retained 2D ui.Canvas drawing, 128 MiB LRU GPU image cache with U
 
 # Canvas, Images & SVG
 
-Three graphics workflows alongside declarative `ui.Handle` nodes, all sharing DIP-space primitives from `ekesti.dev/etch/gfx/geom`:
-- **`ui.Canvas`** :badge[Retained 2D]{variant="accent"} — encodes GPU primitives into a per-node retained scene segment (`Handle.Draw`, `Handle.DrawOver`).
+Three graphics workflows alongside declarative `ui.Node` nodes, all sharing DIP-space primitives from `ekesti.dev/etch/gfx/geom`:
+- **`ui.Canvas`** :badge[Retained 2D]{variant="accent"} — encodes GPU primitives into a per-node retained scene segment (`Node.Draw`, `Node.DrawOver`).
 - **`ui.Image`** :badge[128 MiB LRU]{variant="info"} — decoded raster bitmaps managed by Etch's per-surface `ImageCache` (pair with `ui.Task` + `c.Resources().UploadImage` for async decoding).
 - **`ui.SVG` / `gfx/svg`** :badge[Pure Go]{variant="tip"} — zero-dependency SVG parser, CSS cascade, and GPU curve emitter.
 
@@ -63,15 +63,15 @@ Unchanged nodes reuse their retained scene segment with zero callback invocation
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `Handle.Draw` | `(fn func(*ui.Canvas, geom.RectF)) ui.Handle` | Renders **before** children (after node bg/border). Use `ui.Box(c).Draw(fn)` for a standalone canvas box. |
-| `Handle.DrawOver` | `(fn func(*ui.Canvas, geom.RectF)) ui.Handle` | Renders **after** children inside node clip/layer. |
+| `Node.Draw` | `(fn func(*ui.Canvas, geom.RectF)) ui.Node` | Renders **before** children (after node bg/border). Use `ui.Box(c).Draw(fn)` for a standalone canvas box. |
+| `Node.DrawOver` | `(fn func(*ui.Canvas, geom.RectF)) ui.Node` | Renders **after** children inside node clip/layer. |
 
 ### Zero-Layout Redraws (`Ref.RequestDraw`)
 
 For live waveforms, charts, or crosshairs whose bounds don't change, bind a `ui.Ref` and call `ref.RequestDraw()` (goroutine-safe; skips builder and layout):
 
 ```go [waveform.go]
-func WaveformPanel(c *ui.Ctx, samples *AtomicSamples) ui.Handle {
+func WaveformPanel(c *ui.Ctx, samples *AtomicSamples) ui.Node {
 	canvasRef := ui.Use[ui.Ref](c)
 
 	return ui.Box(c).Draw(func(cv *ui.Canvas, r geom.RectF) {
@@ -144,14 +144,14 @@ Use `PushOpacity` whenever shapes don't overlap — zero offscreen render target
 | `DrawShader` | `(dst geom.RectF, shader gpu.ShaderSource, opts ...ui.ShaderOpts)` | Draws AOT `ShaderAsset` or `MaterialHandle` with uniforms and `Tex0..Tex3`. |
 
 ::callout{type="note" title="Squircle & bevel corners inside Canvas"}
-`FillRoundedRect` and `PushRoundedClip` use circular SDF arcs. For `CornerContinuous` (squircle) or `CornerBevel`, apply `CornerStyle` + `Clip(ui.ClipRounded)` on the host `ui.Handle`, or draw an `svg.Path`.
+`FillRoundedRect` and `PushRoundedClip` use circular SDF arcs. For `CornerContinuous` (squircle) or `CornerBevel`, apply `CornerStyle` + `Clip(ui.ClipRounded)` on the host `ui.Node`, or draw an `svg.Path`.
 ::
 
 ---
 
 ## Images & 128 MiB LRU Cache
 
-Every surface owns an `ImageCache` capped at :hl[128 MiB]{color="blue"} (`DefaultImageCacheBudget`) and :hl[65,535]{color="red"} `uint16` slots. Both `c.Resources()` (safe across frames) and `*ui.View` expose:
+Every surface owns an `ImageCache` capped at :hl[128 MiB]{color="blue"} (`DefaultImageCacheBudget`) and :hl[65,535]{color="red"} `uint16` slots. Both `c.Resources()` (safe across frames) and `*ui.Root` expose:
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -188,7 +188,7 @@ func (a *asyncLogo) Dispose() {
 	}
 }
 
-func AppLogo(c *ui.Ctx) ui.Handle {
+func AppLogo(c *ui.Ctx) ui.Node {
 	res := c.Resources()
 	st := ui.Use[asyncLogo](c)
 	st.res = res
@@ -324,7 +324,7 @@ var sparkleSVGBytes []byte
 
 var sparkleIcon = svg.MustParseBasic(sparkleSVGBytes)
 
-func IconButton(c *ui.Ctx, accent ui.Color) ui.Handle {
+func IconButton(c *ui.Ctx, accent ui.Color) ui.Node {
 	return ui.Box(c).PadAll(8).Body(func() {
 		ui.SVG(c, sparkleIcon, ui.SVGOpts{
 			Width: 20, Height: 20, CurrentColor: accent, Fit: svg.FitContain, Alt: "Enhance",

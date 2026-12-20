@@ -19,7 +19,7 @@ import (
 	"ekesti.dev/etch"           // App, Window, WindowOptions, NewFlyout, Screen, RunOnMain
 	"ekesti.dev/etch/ui"        // View, Ctx, Handle, Scope, Memo, State[T], Layout, Style, Canvas
 	"ekesti.dev/etch/motion"    // SpringSpec/State, TweenSpec/State, TransitionSpec/State, ScrollSpec/State
-	"ekesti.dev/etch/ui/uitest" // TestView, queries, input, virtual clock, MockFlyoutHost, goldens
+	"ekesti.dev/etch/ui/uitest" // TestRoot, queries, input, virtual clock, MockFlyoutHost, goldens
 
 	// L3 headless accessible widgets (public APIs only)
 	"ekesti.dev/etch/kit/control"    // Button, Link, Checkbox, Switch, RadioGroup, Slider, FormField, ColorPicker
@@ -77,15 +77,15 @@ Do not invent React, Flutter, CSS, or Web API names.
 | `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)`, `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)` | Floats are `0..1`. Also `ui.ParseHex`, `ui.DisplayP3`, `ui.Oklch`. |
 | `ui.Overlay(...)` | `h.Portal(ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
 | `ui.Motion(...)` | `h.Animate(ui.Anim{...})`, `h.Interactive(ui.Interactive{...})`, `ui.Presence`, `ui.Spring`/`Transition`/`Tween` + `h.Bind()` | Implicit L1 visual/FLIP animation + transient Hover/Press/Focus leases. |
-| `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)` | Method on `ui.Handle`. |
+| `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)` | Method on `ui.Node`. |
 | `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` | L2 in-view equivalent: `c.OpenFlyout(...) *ui.Flyout`. |
 | `WindowProps.StateKey` | `etch.WindowOptions.StateKey` | Persists bounds/maximized state via `SetWindowStateStore`. |
 | `transfer.NewData(...)` | `transfer.New(items...)` | Helpers: `TextData`, `URLData`, `FileData`. |
 | `input.KeyArrowDown`/`Up`/`Left`/`Right` | `input.KeyDown`, `input.KeyUp`, `input.KeyLeft`, `input.KeyRight` | Also `input.KeyEnter`, `input.KeyEscape`. |
 | `*.etch.mat` | `*.etch.wgsl` | Compiled ahead-of-time via `go tool etch shaders`. |
 | `etch init` | `go mod init` + `go get ekesti.dev/etch` + `go get -tool ekesti.dev/etch/cmd/etch` | 13 CLI commands: `dev`, `ctl`, `trace`, `build`, `keygen`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`. |
-| `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.View).Post(fn)`, `etch.RunOnMain(fn)` | Or scoped async work via `ui.Task(c, key, fn)` and deadlines via `c.WakeAfter(delay)`. |
-| `tv.DumpTree()` | `tv.View().Dev().TreeSnapshot()` (`[]ui.DevNodeInfo`) | Also `tv.AccessTree()` for accessibility assertions. |
+| `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.Root).Post(fn)`, `etch.RunOnMain(fn)` | Or scoped async work via `ui.Task(c, key, fn)` and deadlines via `c.WakeAfter(delay)`. |
+| `tv.DumpTree()` | `tv.Root().Dev().TreeSnapshot()` (`[]ui.DevNodeInfo`) | Also `tv.AccessTree()` for accessibility assertions. |
 | Linux X11 / `Xvfb` | Wayland (`WAYLAND_DISPLAY`) | Headless Linux CI must use `ui/uitest`. |
 | `ETCH_BACKEND` / `ETCH_SOFTWARE` | `uitest.BackendSoftware` | Or `go tool etch ctl screenshot --backend software`. |
 
@@ -99,13 +99,13 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 | `Shrink` default | Flex `Shrink` defaults to :hl[`0`]{color="amber"} (unlike CSS `1`) | Add `.Shrink(1)` on children that must compress. |
 | Flex 0px collapse | `Fill`/`Flex` start at `mMin = 0` and inherit `shrink = flex` | Add `.MinW(...)` / `.MinH(...)` under contention. |
 | Grid indices | `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is :hl[1-based]{color="amber"} | `0` means auto; use `1` for first track. |
-| `ui.Style` value | `ui.Handle` mutates in place; `ui.Style` is an immutable value | Always assign returns (`s = s.Bg(...)`). |
+| `ui.Visual` value | `ui.Node` mutates in place; `ui.Visual` is an immutable value | Always assign returns (`s = s.Bg(...)`). |
 | Zero vs clear | `ui.Color{}` means unset/inherit (`IsZero() == true`) | Use `ui.Transparent()` for explicit clear. |
 | Clip vs radius | `.Radius(...)` does **not** clip children (`.Scroll()` clips rect only) | Add `.Clip(ui.ClipRounded)`. |
 | Scrollport `1e6` | Inside `.Scroll()`, scroll-axis size is :hl[`scrollUnbounded = 1e6` DIP]{color="red"} | Bound the scroll container; give children intrinsic/fixed scroll-axis sizes. |
 | `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; embed widget fields in one `ui.Use[state](c)` or wrap conditional hooks in `ui.Key`. (`c.WakeAfter` and `h.OnUnmount` are non-positional.) |
 | `Scope` vs `Memo` | `Memo[P](c, props, fn)` skips `fn` when `props == prevProps` and reactive reads are clean | Pass a named function (`ui.Memo(c, props, Sidebar)`) for 0 closure allocs, or use `ui.Scope(c, fn)` for inline closures. `c.Env()`/`TextScale()`/`HighContrast()`/`Viewport()`/`Scale()` auto-subscribe. |
-| `*ui.Ref` queries | `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` take `c *ui.Ctx` | Pass `c` during build for O(1) targeted focus subscription, or `nil` in handlers. Commands (`Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`) are goroutine-safe. Never store `*ui.Ctx`/`ui.Handle`. |
+| `*ui.Ref` queries | `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` take `c *ui.Ctx` | Pass `c` during build for O(1) targeted focus subscription, or `nil` in handlers. Commands (`Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`) are goroutine-safe. Never store `*ui.Ctx`/`ui.Node`. |
 | `ui.For` & `ui.ForN` | Comparable `T` in `ui.For` auto-diffs `item != prevItem` in O(1); pointers/non-comparables skip when clean | Use value structs, `*ui.State[T]`, or `Provide` for mutable row data; use `ui.ForN` with `ForOpts{UniformExtent, Overscan}` for index-addressed 100k+ lists. |
 | `WithSoftware` cap | Inline closures leak `shaderAssetSlots` (hard cap :hl[`65,535`]{color="red"}) | Pass a package-level function. Debug GPU drops with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
 | UTF-16 vs runes | `gfx/text`/`ui.RichText` use runes; IME uses :hl[UTF-16]{color="amber"} code units | Convert explicitly at `sys/input.TextInputClient` boundaries. |
@@ -116,7 +116,7 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 
 | Context | Safe Directly | Marshal / Forbidden |
 | :--- | :--- | :--- |
-| Background goroutine | `(*ui.State[T]).Peek`/`Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.ScrollState).Offset`/`ScrollTo`/`AnimateTo`/`ScrollBy`/`ApplyScroll`/`ContentSize`/`ViewportSize`, `(*ui.View).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Handle`, `ui.Float`, reactive `ui.Color`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `(*ui.Ref).Bounds`/`Key`, `(*ui.View).Blur`/`FocusedKey`/`SyncTextInput` |
+| Background goroutine | `(*ui.State[T]).Peek`/`Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.ScrollState).Offset`/`ScrollTo`/`AnimateTo`/`ScrollBy`/`ApplyScroll`/`ContentSize`/`ViewportSize`, `(*ui.Root).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Node`, `ui.Channel`, reactive `ui.Color`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `(*ui.Ref).Bounds`/`Key`, `(*ui.Root).Blur`/`FocusedKey`/`SyncTextInput` |
 | Before `etch.App.Run()` | `etch.App.SetName`, `etch.App.WhenReady`, `ui.New`, `ui.NewState`, `menu.SetAppMenu`, `log.SetOutput` | `etch.NewWindow` (use `WhenReady`), `view.UploadImage` before attaching `view.Content()` (`errViewNotAttached`) |
 
 ## 4. Autonomous Verification Loop
@@ -178,7 +178,7 @@ import (
 func TestFeatureFlow(t *testing.T) {
 	count := ui.NewState(0)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Fill().PadAll(12).Gap(8).Body(func() {
 			ui.Text(c, fmt.Sprintf("Count: %d", count.Get(c)), ui.TextStyle{Size: 14}).TestID("count")
 			ui.Box(c).Size(ui.Px(120), ui.Px(36)).Bg(ui.Hex(0x2563EB)).Focusable().
@@ -187,14 +187,14 @@ func TestFeatureFlow(t *testing.T) {
 				OnClick(func(*ui.InputEvent) { count.Set(count.Peek() + 1) }).
 				Body(func() { ui.Text(c, "Increment", ui.TextStyle{Size: 14}) })
 		})
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Width:   360,
 		Height:  200,
 		Scale:   1,
 		Backend: uitest.BackendSoftware,
 	})
 	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
+		t.Fatalf("NewTestRoot: %v", err)
 	}
 	t.Cleanup(tv.Close)
 
@@ -203,7 +203,7 @@ func TestFeatureFlow(t *testing.T) {
 	tv.Settle()
 
 	if got := tv.MustFindByTestID(t, "count").Text; got != "Count: 1" {
-		for _, n := range tv.View().Dev().TreeSnapshot() {
+		for _, n := range tv.Root().Dev().TreeSnapshot() {
 			t.Logf("id=%d kind=%s testid=%q bounds=%v text=%q", n.ID, n.Kind, n.TestID, n.Bounds, n.Text)
 		}
 		t.Fatalf("got %q, want %q", got, "Count: 1")

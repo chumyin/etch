@@ -111,7 +111,7 @@ import (
 	"ekesti.dev/etch/ui"
 )
 
-func HeroBadge(c *ui.Ctx, elapsedSec float32) ui.Handle {
+func HeroBadge(c *ui.Ctx, elapsedSec float32) ui.Node {
 	params := fx.BrandGlowParams{
 		Time:      elapsedSec,
 		Intensity: 1.0,
@@ -356,7 +356,7 @@ matHandle := c.Resources().UseShader(fx.BrandGlow)
 ::
 :::
 
-`ui.View` lazily caches registered assets in `shaderAssets` keyed by `(asset.Hash(), swID, name, blend, expectsTextures, readsBackdrop)`. Subsequent frames hit in O(1); `View.Detach()` automatically deletes auto-registered materials and frees GPU pipelines.
+`ui.Root` lazily caches registered assets in `shaderAssets` keyed by `(asset.Hash(), swID, name, blend, expectsTextures, readsBackdrop)`. Subsequent frames hit in O(1); `Root.Detach()` automatically deletes auto-registered materials and frees GPU pipelines.
 
 ### Backdrop-Reading Shaders
 
@@ -414,7 +414,7 @@ var BrandGlowWithCPU = fx.BrandGlow.WithSoftware(brandGlowSoftware)
 
 ## Low-Level Escape Hatch: `gpu.MaterialDesc`
 
-For runtime-generated shaders or plugins supplying native bytecode, register manually via `c.Resources()` or `*ui.View`. `gpu.MaterialHandle` implements `gpu.ShaderSource` identically to `gpu.ShaderAsset`.
+For runtime-generated shaders or plugins supplying native bytecode, register manually via `c.Resources()` or `*ui.Root`. `gpu.MaterialHandle` implements `gpu.ShaderSource` identically to `gpu.ShaderAsset`.
 
 ```go [manual_material.go]
 mat, err := c.Resources().RegisterMaterial(gpu.MaterialDesc{

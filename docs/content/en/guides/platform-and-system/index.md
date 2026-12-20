@@ -15,7 +15,7 @@ Etch splits OS integration into three :badge[CGO_ENABLED=0]{variant="accent"} la
 label = "Platform layer stack: app code calls portable sys/* services, compiled i18n catalogs, or OS-scoped native/* escape hatches, all backed by zero-CGO bindings to macOS, Windows, Linux Wayland, or the Software backend."
 grid = [56, 19]
 parts = [
-  { id = "app", at = [19, 1], size = [18, 3], label = "App & ui.View", note = "any goroutine", accent = true },
+  { id = "app", at = [19, 1], size = [18, 3], label = "App & ui.Root", note = "any goroutine", accent = true },
   { id = "mid", kind = "region", at = [2, 6], size = [52, 5.5], label = "zero-CGO platform layer" },
   { id = "sys", at = [4, 7.2], size = [15, 3.2], label = "sys/*", note = "menus · shell · paths · input" },
   { id = "i18n", at = [20.5, 7.2], size = [15, 3.2], label = "i18n & sys/locale", note = "catalogs · plurals · RTL" },

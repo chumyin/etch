@@ -19,7 +19,7 @@ Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-re
 ::
 ::card{title="Automation & Probing (etch ctl)" href="/guides/tooling-and-testing/ctl-automation-and-probing" badge="JSON IPC" description="Command reference, single-round-trip chain pipelines, zero-overhead rule triggers, software PNG screenshots, trace recording, and debugging recipes."}
 ::
-::card{title="Testing with ui/uitest" href="/guides/tooling-and-testing/testing-with-uitest" badge="Headless" description="TestView, TestID/Role/Text queries, synthetic pointer/keyboard/IME/a11y input, virtual clock settling, MockFlyoutHost, and golden-image assertions."}
+::card{title="Testing with ui/uitest" href="/guides/tooling-and-testing/testing-with-uitest" badge="Headless" description="TestRoot, TestID/Role/Text queries, synthetic pointer/keyboard/IME/a11y input, virtual clock settling, MockFlyoutHost, and golden-image assertions."}
 ::
 :::
 

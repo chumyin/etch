@@ -28,7 +28,7 @@ go tool etch shaders ./examples/shader-studio
 
 Etch favors a SwiftUI-style **Model + View** shape over dedicated ViewModels:
 
-- **View-local state** (`hello`, `counter-todo`, `layout-gallery`): `func Root(c *ui.Ctx)` owns reactive state directly with `ui.UseState`, `ui.Use[ui.ScrollState](c)`, and `state.Set(...)` — no wrapper `Model` struct needed.
+- **Root-local state** (`hello`, `counter-todo`, `layout-gallery`): `func Root(c *ui.Ctx)` owns reactive state directly with `ui.UseState`, `ui.Use[ui.ScrollState](c)`, and `state.Set(...)` — no wrapper `Model` struct needed.
 - **Shared domain state / injectable services** (`showcase` through `workspace-app`): keep a plain `Model` struct when holding multi-field app state, lifecycle resources, or test hooks, and pin default creation with `ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })` rather than `if m == nil { m = NewModel() }` (which would reset state on every rebuild).
 
 ## Index (Simple to Complex)

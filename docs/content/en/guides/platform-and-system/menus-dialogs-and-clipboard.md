@@ -164,8 +164,8 @@ if menu.WindowMenuSupported() {
 ctxMenu.Popup(win)            // at pointer; blocks until closed
 ctxMenu.PopupAt(win, 120, 80) // (120, 80) DIPs from window top-left
 
-// Recommended inside ui.View:
-func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Handle {
+// Recommended inside ui.Root:
+func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Node {
 	return ui.Box(c).Input(ui.Input{
 		OnPointerDown: func(ev *ui.InputEvent) {
 			if ev.Button == input.ButtonSecondary {
@@ -184,7 +184,7 @@ func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Handle {
 | **Styling & Content** | Native chrome, roles, macOS badges/swatches | Full custom Etch widgets, search, previews |
 | **Window-Edge Escape** | Native OS surface | Set `Flyout: true` for OS-backed [`ui.Flyout`](../core/flyouts-and-portals.md) |
 | **Linux Parity** | Popups/tray work; bars are no-ops | Identical across macOS, Windows, Linux Wayland |
-| **Headless `ui/uitest`** | Not in `ui.View` scene | Fully testable (`tv.EnableFlyouts()` for flyouts) |
+| **Headless `ui/uitest`** | Not in `ui.Root` scene | Fully testable (`tv.EnableFlyouts()` for flyouts) |
 
 ---
 

@@ -7,7 +7,7 @@ badge = "L1"
 
 # Motion & L1 ChannelBank
 
-Implicit property animations (`Handle.Animate`), unified hover/press/focus states (`Handle.Interactive`), springs, transitions, tweens, scroll offsets, and derived math expressions execute inside L1's pointer-free :hl[`ChannelBank`]{color="accent" variant="soft"} at display refresh :badge[60–120+ Hz]{variant="accent"} with :hl[zero L2 rebuilds]{color="green" variant="soft"} and zero GC write barriers.
+Implicit property animations (`Node.Animate`), unified hover/press/focus states (`Node.Interactive`), springs, transitions, tweens, scroll offsets, and derived math expressions execute inside L1's pointer-free :hl[`ChannelBank`]{color="accent" variant="soft"} at display refresh :badge[60–120+ Hz]{variant="accent"} with :hl[zero L2 rebuilds]{color="green" variant="soft"} and zero GC write barriers.
 
 ```go [imports.go]
 import (
@@ -365,9 +365,9 @@ Explicit FPS cap; overrides `Cadence` when `> 0`. Read via `spec.EffectiveFPS()`
 
 ## Declarative `ui` Motion & Implicit Animation
 
-### Implicit L1 Animation (`Handle.Animate`)
+### Implicit L1 Animation (`Node.Animate`)
 
-For everyday visual and layout transitions, attach `Handle.Animate(ui.Anim{...})` to a keyed node instead of manually creating channels. On commit, L1 diffs the previous vs. current committed properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, plus optional FLIP `Layout` / `Size`) and leases zero-pointer GPU springs or transitions only while values are in flight (zero idle channels). See [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) for full `ui.Anim` and FLIP details.
+For everyday visual and layout transitions, attach `Node.Animate(ui.Anim{...})` to a keyed node instead of manually creating channels. On commit, L1 diffs the previous vs. current committed properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, plus optional FLIP `Layout` / `Size`) and leases zero-pointer GPU springs or transitions only while values are in flight (zero idle channels). See [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) for full `ui.Anim` and FLIP details.
 
 ```go [implicit_animate.go]
 bg := ui.Hex(0x1E293B)
@@ -390,39 +390,39 @@ ui.Key(c, item.ID, func() {
 })
 ```
 
-### Creating Animated `ui.Float` Channels
+### Creating Animated `ui.Channel` Channels
 
-When you need synchronized multi-node curves, scroll-linked expressions, or explicit channel graphs, `ui.Float` is an 8-byte pointer-free handle to an L1 channel (or static constant via `ui.ConstFloat(v)`).
-
-| Symbol | Signature | Behavior |
-| --- | --- | --- |
-| `ui.Spring` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) Float` | Scoped spring channel; initializes at `target` (or `from[0]`) on mount |
-| `ui.Transition` | `func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float` | Scoped master-clock transition channel |
-| `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses) |
-| `ui.AnimateFloat` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; use only for layout/text |
-
-### Expression Graphs & `Handle.Bind()`
-
-All operations compile into L1 `ChanExpr` nodes evaluated topologically inside `ChannelBank` — zero L2 rebuilds. Call `h.Bind()` to obtain a zero-allocation `ui.HandleBindings` value wrapper for binding `ui.Float` channels to GPU properties.
+When you need synchronized multi-node curves, scroll-linked expressions, or explicit channel graphs, `ui.Channel` is an 8-byte pointer-free handle to an L1 channel (or static constant via `ui.ConstChannel(v)`).
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
-| `ui.Lerp` | `func(c *Ctx, a, b float32, t Float) Float` | Linear interpolation `a + (b-a)*t` |
-| `f.Clamp` | `func(c *Ctx, lo, hi float32) Float` | Clamps channel value to `[lo, hi]` |
-| `f.Smoothstep` | `func(c *Ctx, edge0, edge1 float32) Float` | Hermite smoothstep in `[0..1]` |
+| `ui.Spring` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel` | Scoped spring channel; initializes at `target` (or `from[0]`) on mount |
+| `ui.Transition` | `func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel` | Scoped master-clock transition channel |
+| `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses) |
+| `ui.AnimateValue` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; use only for layout/text |
+
+### Expression Graphs & `Node.Bind()`
+
+All operations compile into L1 `ChanExpr` nodes evaluated topologically inside `ChannelBank` — zero L2 rebuilds. Call `h.Bind()` to obtain a zero-allocation `ui.NodeBindings` value wrapper for binding `ui.Channel` channels to GPU properties.
+
+| Symbol | Signature | Behavior |
+| --- | --- | --- |
+| `ui.Lerp` | `func(c *Ctx, a, b float32, t Channel) Channel` | Linear interpolation `a + (b-a)*t` |
+| `f.Clamp` | `func(c *Ctx, lo, hi float32) Channel` | Clamps channel value to `[lo, hi]` |
+| `f.Smoothstep` | `func(c *Ctx, edge0, edge1 float32) Channel` | Hermite smoothstep in `[0..1]` |
 | `f.Add` / `f.Mul` / `f.Div` | `Add(c, d)` / `Mul(c, k)` / `Div(c, d)` | Scalar arithmetic on a channel (`ui.Div`, `ui.Recip` for channel division) |
-| `f.Remap` | `func(c *Ctx, inMin, inMax, outMin, outMax float32) Float` | Affine range remap |
-| `ui.Mix` | `func(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color` | Color interpolation (`ui.MixOklab` default, or `ui.MixSRGB`) |
-| `h.Bind().Opacity` | `func(alpha Float) HandleBindings` | Layer opacity in `[0..1]` |
-| `h.Bind().Radius` | `func(r Float) HandleBindings` | Corner radius in DIPs |
-| `h.Bind().BorderWidth` / `.BorderOpacity` | `func(w Float)` / `func(alpha Float)` | Animated border width and border opacity |
+| `f.Remap` | `func(c *Ctx, inMin, inMax, outMin, outMax float32) Channel` | Affine range remap |
+| `ui.Mix` | `func(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color` | Color interpolation (`ui.MixOklab` default, or `ui.MixSRGB`) |
+| `h.Bind().Opacity` | `func(alpha Channel) NodeBindings` | Layer opacity in `[0..1]` |
+| `h.Bind().Radius` | `func(r Channel) NodeBindings` | Corner radius in DIPs |
+| `h.Bind().BorderWidth` / `.BorderOpacity` | `func(w Channel)` / `func(alpha Channel)` | Animated border width and border opacity |
 | `h.Bind().TranslateX` / `.TranslateY` | `func(x Float)` / `func(y Float)` | Single-axis translation in DIPs |
-| `h.Bind().Scale` / `.ScaleX` / `.ScaleY` | `func(s Float)` / `func(sx Float)` / `func(sy Float)` | Uniform or independent axis scale around `TransformOrigin` |
-| `h.Bind().Rotate` | `func(rad Float) HandleBindings` | 2D rotation in radians around `TransformOrigin` |
-| `h.Bind().Width` / `.Height` | `func(w Float)` / `func(hF Float)` | GPU box/clip width or height without L2 layout |
+| `h.Bind().Scale` / `.ScaleX` / `.ScaleY` | `func(s Channel)` / `func(sx Float)` / `func(sy Float)` | Uniform or independent axis scale around `TransformOrigin` |
+| `h.Bind().Rotate` | `func(rad Channel) NodeBindings` | 2D rotation in radians around `TransformOrigin` |
+| `h.Bind().Width` / `.Height` | `func(w Channel)` / `func(hF Channel)` | GPU box/clip width or height without L2 layout |
 
 ```go [animated_badge.go]
-func AnimatedBadge(c *ui.Ctx, active *ui.State[bool]) ui.Handle {
+func AnimatedBadge(c *ui.Ctx, active *ui.State[bool]) ui.Node {
 	on := active.Get(c)
 	target := float32(0)
 	if on {
@@ -468,21 +468,21 @@ Arms L1's settle notification only while active and cleans up automatically on s
 type = "info"
 title = "L1 Transient Interactive Leasing (0 idle slots)"
 +++
-At rest, `Handle.Interactive(ui.Interactive{...})` allocates :hl[zero `ChannelBank` slots]{color="green" variant="soft"} (`ActiveInteractiveLeaseCount() == 0`). Entering, pressing, or keyboard-focusing (`FocusVisible`) the node leases temporary `motion.SpringState` slots independently for `Hover`, `Press`, and `Focus`, animates `Bg`, `Fg`, `Border`, `Opacity`, `Scale`/`ScaleXY`, and `Translate`/`TranslateX`/`TranslateY` in the GPU scene, and **frees the lease** as soon as the return spring settles to `0`.
+At rest, `Node.Interactive(ui.Interactive{...})` allocates :hl[zero `ChannelBank` slots]{color="green" variant="soft"} (`ActiveInteractiveLeaseCount() == 0`). Entering, pressing, or keyboard-focusing (`FocusVisible`) the node leases temporary `motion.SpringState` slots independently for `Hover`, `Press`, and `Focus`, animates `Bg`, `Fg`, `Border`, `Opacity`, `Scale`/`ScaleXY`, and `Translate`/`TranslateX`/`TranslateY` in the GPU scene, and **frees the lease** as soon as the return spring settles to `0`.
 ::
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
-| `h.Interactive` | `func(spec Interactive) Handle` | Attaches unified `ui.Interactive{Hover, Press, Focus, Spring, Source}` L1 leases |
-| `Style{}.Bg` | `func(col Color) Style` | Target background color (captures build-time RGBA) |
-| `Style{}.Fg` | `func(col Color) Style` | Target foreground/text color |
-| `Style{}.Border` | `func(b Border) Style` | Target border color (gradient `Border.Brush` omitted) |
-| `Style{}.Opacity` | `func(a float32) Style` | Target layer opacity in `[0..1]` |
-| `Style{}.Scale` / `.ScaleXY` | `func(v float32)` / `func(sx, sy float32)` | Target uniform or per-axis scale around `TransformOrigin` |
-| `Style{}.Translate` / `X` / `Y` | `func(dx, dy float32)` / `func(d float32)` | Target 2D or single-axis translation in DIPs |
-| `Style{}.HoverOut` | `func(sp SpringSpec) Style` | Asymmetric return spring on pointer exit |
-| `Style{}.SuppressHover` | `func(on bool) Style` | Suppresses hover while keeping the lease alive |
-| `Style.Merge` | `func(over Style) Style` | Overlays fields set in `over` onto receiver |
+| `h.Interactive` | `func(spec Interactive) Node` | Attaches unified `ui.Interactive{Hover, Press, Focus, Spring, Source}` L1 leases |
+| `Visual{}.Bg` | `func(col Color) Visual` | Target background color (captures build-time RGBA) |
+| `Visual{}.Fg` | `func(col Color) Visual` | Target foreground/text color |
+| `Visual{}.Border` | `func(b Border) Visual` | Target border color (gradient `Border.Brush` omitted) |
+| `Visual{}.Opacity` | `func(a float32) Visual` | Target layer opacity in `[0..1]` |
+| `Visual{}.Scale` / `.ScaleXY` | `func(v float32)` / `func(sx, sy float32)` | Target uniform or per-axis scale around `TransformOrigin` |
+| `Visual{}.Translate` / `X` / `Y` | `func(dx, dy float32)` / `func(d float32)` | Target 2D or single-axis translation in DIPs |
+| `Visual{}.HoverOut` | `func(sp SpringSpec) Visual` | Asymmetric return spring on pointer exit |
+| `Visual{}.SuppressHover` | `func(on bool) Visual` | Suppresses hover while keeping the lease alive |
+| `Style.Merge` | `func(over Style) Visual` | Overlays fields set in `over` onto receiver |
 
 ```go [interactive_button.go]
 btn := ui.Row(c).
@@ -492,26 +492,26 @@ btn := ui.Row(c).
 	Border(ui.Stroke(1, ui.Hex(0x334155))).
 	TransformOrigin(0.5, 0.5).
 	Interactive(ui.Interactive{
-		Hover: ui.Style{}.
+		Hover: ui.Visual{}.
 			Bg(ui.Hex(0x334155)).
 			Border(ui.Stroke(1, ui.Hex(0x60A5FA))).
 			HoverOut(ui.SpringGentle()),
-		Press: ui.Style{}.
+		Press: ui.Visual{}.
 			Bg(ui.Hex(0x1D4ED8)).
 			Scale(0.97),
-		Focus: ui.Style{}.
+		Focus: ui.Visual{}.
 			Border(ui.Stroke(2, ui.Hex(0x93C5FD))),
 		Spring: ui.SpringSnappy(),
 	})
 ```
 
-### Hover-Driven Custom Expressions (`Handle.HoverFloat`)
+### Hover-Driven Custom Expressions (`Node.HoverChannel`)
 
-When a hover on one container needs to drive arbitrary derived expressions on descendants, attach `h.HoverFloat(spec ...SpringSpec) Float` to the container and pass that `ui.Float` to child `Bind()` calls:
+When a hover on one container needs to drive arbitrary derived expressions on descendants, attach `h.HoverChannel(spec ...SpringSpec) Channel` to the container and pass that `ui.Channel` to child `Bind()` calls:
 
 ```go [hover_float.go]
 row := ui.Row(c).Gap(8).PadAll(10)
-hover := row.HoverFloat(ui.SpringSnappy())
+hover := row.HoverChannel(ui.SpringSnappy())
 row.Body(func() {
 	ui.Text(c, "Open Settings", ui.TextStyle{Size: 14})
 	arrow := ui.Text(c, "→", ui.TextStyle{Size: 14})
@@ -525,7 +525,7 @@ row.Body(func() {
 
 1. **L1 auto-snap**: `SpringState`, `TransitionState`, `TweenState`, `ScrollState`, interactive leases, and implicit `Animate` / FLIP snap immediately to target with zero velocity.
 2. **L2 check**: Gate decorative loops or cursor blinking on `c.Env().Preferences.ReduceMotion` (automatically subscribes the enclosing scope).
-3. **View override**: Pass `ReducedMotion: &flag` in `ui.ViewOptions` or `uitest.TestViewOptions`.
+3. **Root override**: Pass `ReducedMotion: &flag` in `ui.RootOpts` or `uitest.TestRootOpts`.
 
 ```go [reduce_motion.go]
 spec := ui.SpringSnappy()
@@ -539,7 +539,7 @@ if c.Env().Preferences.ReduceMotion {
 :::tabs{group="motion-clock" label="Motion clock control"}
 ::tab{label="Headless (ui/uitest)" value="uitest" badge="Go"}
 ```go [motion_test.go]
-tv, err := uitest.NewTestView(myRoot, uitest.TestViewOptions{
+tv, err := uitest.NewTestRoot(myRoot, uitest.TestRootOpts{
 	Width:  400,
 	Height: 300,
 })
@@ -581,10 +581,10 @@ go tool etch ctl motion reset
 
 | Pitfall | Effect | Fix |
 | --- | --- | --- |
-| **Scope expression caps** (`511` color / `1,023` float) | Extra reactive `ui.Mix`/`ui.Lerp`/etc. inside one flat `Scope`/`Memo` silently degrade to static values (`allocScopedExpr` returns `0`). | Split rows into `ui.Key` / `ui.Scope` boundaries or use `Handle.Interactive`. |
-| **`ui.State.Set` / root `ui.AnimateFloat` at 120 Hz** | Rebuilds L2 every frame, bypassing `ChannelBank`. | Use `Handle.Animate`, `ui.Float` + `h.Bind()`; confine `ui.AnimateFloat` to a tiny `ui.Scope` only when layout/text depends on it. |
+| **Scope expression caps** (`511` color / `1,023` float) | Extra reactive `ui.Mix`/`ui.Lerp`/etc. inside one flat `Scope`/`Memo` silently degrade to static values (`allocScopedExpr` returns `0`). | Split rows into `ui.Key` / `ui.Scope` boundaries or use `Node.Interactive`. |
+| **`ui.State.Set` / root `ui.AnimateValue` at 120 Hz** | Rebuilds L2 every frame, bypassing `ChannelBank`. | Use `Node.Animate`, `ui.Channel` + `h.Bind()`; confine `ui.AnimateValue` to a tiny `ui.Scope` only when layout/text depends on it. |
 | **Missing `.ForDIP()` on pixel springs** | Unit `[0..1]` tolerances burn tail frames on `0..400` DIP moves. | Call `spec.ForDIP()` (`SettleEps: 0.25`, `VelocityEps: 1.0`). |
-| **Frame `dt` clamp (`[1ms, 33ms]`)** | Live `View` clamps `dt` in `ui/view.go` so stalls never explode integrators. | Base wall clocks/scrubbers on timestamps, not accumulated spring frames. |
+| **Frame `dt` clamp (`[1ms, 33ms]`)** | Live `Root` clamps `dt` in `ui/view.go` so stalls never explode integrators. | Base wall clocks/scrubbers on timestamps, not accumulated spring frames. |
 | **Unpaced infinite tweens** | `CadenceDefault` pins the GPU at 120+ Hz when idle. | Use `ui.Tween` with `Cadence: motion.CadenceAmbient` (30 Hz) or explicit `MaxFPS`. |
 
 ::callout
@@ -598,7 +598,7 @@ After `tv.Settle(120)` in `uitest`, assert `Idle == true`, `ActiveChannels == 0`
 ## See Also
 
 - [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Mount/unmount and 2D FLIP choreography
-- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Scroll physics and scroll-linked `ui.Float` channels
+- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Scroll physics and scroll-linked `ui.Channel` channels
 - [Architecture](../getting-started/architecture.md) — L1 `Surface` and `ChannelBank` internals
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Virtual clock and golden tests
 - [`ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl motion` reference

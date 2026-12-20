@@ -109,7 +109,7 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `tree` | `tree [--filter <s>] [--depth <N>] [--max-children <N>] [-i] [--flat]` | Dump retained `ui.View` tree. `-i` opens interactive TTY navigator (highlights live node). |
+| `tree` | `tree [--filter <s>] [--depth <N>] [--max-children <N>] [-i] [--flat]` | Dump retained `ui.Root` tree. `-i` opens interactive TTY navigator (highlights live node). |
 | `node` | `node get <id> \| focus <id> \| override [get\|set <json>\|clear] \| reset <id> \| clear` | Inspect `DevNodeInfo`, focus (`0` blurs), or apply transient overrides (`bg`, `opacity`, `pad`, `gap`, `w`, `h`, `radius`, `hidden`). |
 | `pick` | `pick <x> <y>` | Hit-test DIP coordinates and return topmost alive `ui.NodeID` + `DevNodeInfo`. |
 | `highlight` | `highlight <node-id\|off>` | Highlight node bounds in the live overlay. |
@@ -332,4 +332,4 @@ go tool etch trace gen-test flows/edit-note.json -o edit_note_replay_test.go --p
 - [Testing with `ui/uitest`](./testing-with-uitest.md)
 - [Motion & Springs](../motion-and-kit/motion.md)
 - [Backends & Performance](../graphics-and-shaders/backends-and-performance.md)
-- [API Reference: `ui.View.Dev()`](../../reference/etch-and-ui-api.md#dev--diagnostics-devview)
+- [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev--diagnostics-devroot)

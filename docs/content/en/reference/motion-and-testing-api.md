@@ -252,20 +252,20 @@ Deterministic headless UI testing harness with a virtual clock starting at `0`, 
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `NewTestView` | `func(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error)` | Isolated surface with virtual clock `0`; always register `t.Cleanup(tv.Close)`. |
+| `NewTestRoot` | `func(root func(*ui.Ctx), opts TestRootOpts) (*TestRoot, error)` | Isolated surface with virtual clock `0`; always register `t.Cleanup(tv.Close)`. |
 | `BackendFromGPU` | `func(kind gpu.BackendKind) Backend` | Maps a `gfx/gpu` backend kind to `uitest.Backend`. |
-| `TestView.StepFrame` / `Advance` / `Settle` | clock & frame stepping | Drive deterministic animation/timer frames until `IdleStatus.Idle`. |
-| `TestView.WaitFor` / `WaitTasks` / `WaitTasksCtx` | async sync | Wait for goroutine `ui.Task` completion or arbitrary predicate. |
-| `TestView.FindByTestID` / `FindByRole` / `FindByText` | node queries | With `FindAll*`, `MustFind*`, `FocusedNode`, `AccessTree`, `Announcements`, `Alerts`. |
-| `TestView.Click` / `Drag` / `Scroll` / `PressKey` / `TypeInto` | input synthesis | Pointer, wheel, keyboard, tab traversal, IME, and `DispatchAccessAction`. |
-| `TestView.AssertGolden` / `AssertAuditParity` / `AssertNoDevWarnings` | assertions | Pixel diffing, render/a11y parity audits, and dev warning checks. |
-| `TestView.EnableFlyouts` | `func() *MockFlyoutHost` | In-memory flyout host capturing `*MockFlyout` instances. |
-| `TestView.Harness` | `func() *Harness` | Low-level driver without `testing.TB` assertions. |
+| `TestRoot.StepFrame` / `Advance` / `Settle` | clock & frame stepping | Drive deterministic animation/timer frames until `IdleStatus.Idle`. |
+| `TestRoot.WaitFor` / `WaitTasks` / `WaitTasksCtx` | async sync | Wait for goroutine `ui.Task` completion or arbitrary predicate. |
+| `TestRoot.FindByTestID` / `FindByRole` / `FindByText` | node queries | With `FindAll*`, `MustFind*`, `FocusedNode`, `AccessTree`, `Announcements`, `Alerts`. |
+| `TestRoot.Click` / `Drag` / `Scroll` / `PressKey` / `TypeInto` | input synthesis | Pointer, wheel, keyboard, tab traversal, IME, and `DispatchAccessAction`. |
+| `TestRoot.AssertGolden` / `AssertAuditParity` / `AssertNoDevWarnings` | assertions | Pixel diffing, render/a11y parity audits, and dev warning checks. |
+| `TestRoot.EnableFlyouts` | `func() *MockFlyoutHost` | In-memory flyout host capturing `*MockFlyout` instances. |
+| `TestRoot.Harness` | `func() *Harness` | Low-level driver without `testing.TB` assertions. |
 | `CompareGolden` | `func(got, want *image.NRGBA, opts GoldenOptions) (int, uint8, int, int)` | Returns `(diffCount, maxDelta, firstX, firstY)`. |
 
 ### Key Configuration Fields
 
-#### `TestViewOptions`
+#### `TestRootOpts`
 
 ::param-field
 +++
@@ -333,7 +333,7 @@ const (
 
 func BackendFromGPU(kind gpu.BackendKind) Backend
 
-type TestViewOptions struct {
+type TestRootOpts struct {
 	Width, Height      int
 	Scale              float64
 	Backend            Backend
@@ -344,7 +344,7 @@ type TestViewOptions struct {
 	DisableDiagnostics bool
 }
 
-func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error)
+func NewTestRoot(root func(*ui.Ctx), opts TestRootOpts) (*TestRoot, error)
 
 type EnvOverride struct {
 	Dark, RightToLeft, HighContrast, ReduceMotion, Active, Focused, Occluded *bool
@@ -364,87 +364,87 @@ type IdleStatus struct {
 
 ```go [uitest_testview.go]
 // Lifecycle, Clock & Async Tasks:
-func (tv *TestView) Close()
-func (tv *TestView) View() *ui.View
-func (tv *TestView) Harness() *Harness
-func (tv *TestView) Advance(dt time.Duration) time.Duration
-func (tv *TestView) StepFrame(dt time.Duration) bool
-func (tv *TestView) Settle(maxFrames ...int) int
-func (tv *TestView) FramePending() bool
-func (tv *TestView) IdleStatus() IdleStatus
-func (tv *TestView) WaitFor(t testing.TB, timeout time.Duration, pred func() bool)
-func (tv *TestView) WaitTasks(t testing.TB, timeout time.Duration)
-func (tv *TestView) WaitTasksCtx(ctx context.Context) error
+func (tv *TestRoot) Close()
+func (tv *TestRoot) Root() *ui.Root
+func (tv *TestRoot) Harness() *Harness
+func (tv *TestRoot) Advance(dt time.Duration) time.Duration
+func (tv *TestRoot) StepFrame(dt time.Duration) bool
+func (tv *TestRoot) Settle(maxFrames ...int) int
+func (tv *TestRoot) FramePending() bool
+func (tv *TestRoot) IdleStatus() IdleStatus
+func (tv *TestRoot) WaitFor(t testing.TB, timeout time.Duration, pred func() bool)
+func (tv *TestRoot) WaitTasks(t testing.TB, timeout time.Duration)
+func (tv *TestRoot) WaitTasksCtx(ctx context.Context) error
 
 // Node Queries:
-func (tv *TestView) FindByTestID(testID string) (Node, bool)
-func (tv *TestView) FindAllByTestID(testID string) []Node
-func (tv *TestView) MustFindByTestID(t testing.TB, testID string) Node
-func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool)
-func (tv *TestView) FindAllByRole(role input.AccessRole) []Node
-func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node
-func (tv *TestView) FindByText(substr string) (Node, bool)
-func (tv *TestView) FindAllByText(substr string) []Node
-func (tv *TestView) MustFindByText(t testing.TB, substr string) Node
-func (tv *TestView) FocusedNode() (Node, bool)
+func (tv *TestRoot) FindByTestID(testID string) (Node, bool)
+func (tv *TestRoot) FindAllByTestID(testID string) []Node
+func (tv *TestRoot) MustFindByTestID(t testing.TB, testID string) Node
+func (tv *TestRoot) FindByRole(role input.AccessRole, label string) (Node, bool)
+func (tv *TestRoot) FindAllByRole(role input.AccessRole) []Node
+func (tv *TestRoot) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node
+func (tv *TestRoot) FindByText(substr string) (Node, bool)
+func (tv *TestRoot) FindAllByText(substr string) []Node
+func (tv *TestRoot) MustFindByText(t testing.TB, substr string) Node
+func (tv *TestRoot) FocusedNode() (Node, bool)
 
 // Pointer, Scroll & Dictionary Lookup:
-func (tv *TestView) MoveTo(x, y float64)
-func (tv *TestView) Hover(n Node)
-func (tv *TestView) Down(x, y float64, button ...int)
-func (tv *TestView) Up(x, y float64, button ...int)
-func (tv *TestView) Click(n Node)
-func (tv *TestView) ClickAt(x, y float64)
-func (tv *TestView) ClickTestID(t testing.TB, testID string)
-func (tv *TestView) RightClick(n Node)
-func (tv *TestView) RightClickAt(x, y float64)
-func (tv *TestView) DoubleClick(n Node)
-func (tv *TestView) DoubleClickAt(x, y float64)
-func (tv *TestView) Drag(fromX, fromY, toX, toY float64)
-func (tv *TestView) Scroll(x, y, dx, dy float64)
-func (tv *TestView) LookUp(x, y float64)
+func (tv *TestRoot) MoveTo(x, y float64)
+func (tv *TestRoot) Hover(n Node)
+func (tv *TestRoot) Down(x, y float64, button ...int)
+func (tv *TestRoot) Up(x, y float64, button ...int)
+func (tv *TestRoot) Click(n Node)
+func (tv *TestRoot) ClickAt(x, y float64)
+func (tv *TestRoot) ClickTestID(t testing.TB, testID string)
+func (tv *TestRoot) RightClick(n Node)
+func (tv *TestRoot) RightClickAt(x, y float64)
+func (tv *TestRoot) DoubleClick(n Node)
+func (tv *TestRoot) DoubleClickAt(x, y float64)
+func (tv *TestRoot) Drag(fromX, fromY, toX, toY float64)
+func (tv *TestRoot) Scroll(x, y, dx, dy float64)
+func (tv *TestRoot) LookUp(x, y float64)
 
 // Keyboard, Focus & Text Input:
-func (tv *TestView) KeyDown(key input.Key, mods ...input.Modifiers)
-func (tv *TestView) KeyUp(key input.Key, mods ...input.Modifiers)
-func (tv *TestView) PressKey(key input.Key, mods ...input.Modifiers)
-func (tv *TestView) Tab(shift bool)
-func (tv *TestView) TypeText(s string)
-func (tv *TestView) TypeInto(t testing.TB, testID, s string)
-func (tv *TestView) Focus(key ui.NodeKey)
-func (tv *TestView) FocusTestID(t testing.TB, testID string)
-func (tv *TestView) TextInputState() input.TextInputState
+func (tv *TestRoot) KeyDown(key input.Key, mods ...input.Modifiers)
+func (tv *TestRoot) KeyUp(key input.Key, mods ...input.Modifiers)
+func (tv *TestRoot) PressKey(key input.Key, mods ...input.Modifiers)
+func (tv *TestRoot) Tab(shift bool)
+func (tv *TestRoot) TypeText(s string)
+func (tv *TestRoot) TypeInto(t testing.TB, testID, s string)
+func (tv *TestRoot) Focus(key ui.NodeKey)
+func (tv *TestRoot) FocusTestID(t testing.TB, testID string)
+func (tv *TestRoot) TextInputState() input.TextInputState
 
 // Low-Level Events & Accessibility:
-func (tv *TestView) SendEvent(ev Event) EventOutcome
-func (tv *TestView) SetAccessibility(on bool)
-func (tv *TestView) AccessTree() *AccessTree
-func (tv *TestView) Announcements() []string
-func (tv *TestView) Alerts() []string
-func (tv *TestView) ClearAnnouncements()
-func (tv *TestView) DispatchAccessAction(id uint64, action input.AccessActionKind) EventOutcome
+func (tv *TestRoot) SendEvent(ev Event) EventOutcome
+func (tv *TestRoot) SetAccessibility(on bool)
+func (tv *TestRoot) AccessTree() *AccessTree
+func (tv *TestRoot) Announcements() []string
+func (tv *TestRoot) Alerts() []string
+func (tv *TestRoot) ClearAnnouncements()
+func (tv *TestRoot) DispatchAccessAction(id uint64, action input.AccessActionKind) EventOutcome
 
 // Environment, Viewport & Cursor:
-func (tv *TestView) Resize(w, h int, scale float64)
-func (tv *TestView) SetDark(dark bool)
-func (tv *TestView) SetRTL(rtl bool)
-func (tv *TestView) SetHighContrast(hc bool)
-func (tv *TestView) SetTextScale(scale float64)
-func (tv *TestView) OverrideEnv(ov EnvOverride)
-func (tv *TestView) ResetEnvOverrides()
-func (tv *TestView) Cursor() input.Cursor
-func (tv *TestView) Definitions() []DefinitionRecord
+func (tv *TestRoot) Resize(w, h int, scale float64)
+func (tv *TestRoot) SetDark(dark bool)
+func (tv *TestRoot) SetRTL(rtl bool)
+func (tv *TestRoot) SetHighContrast(hc bool)
+func (tv *TestRoot) SetTextScale(scale float64)
+func (tv *TestRoot) OverrideEnv(ov EnvOverride)
+func (tv *TestRoot) ResetEnvOverrides()
+func (tv *TestRoot) Cursor() input.Cursor
+func (tv *TestRoot) Definitions() []DefinitionRecord
 
 // Flyouts, Screenshots, Goldens & Diagnostics:
-func (tv *TestView) EnableFlyouts() *MockFlyoutHost
-func (tv *TestView) Readback() (w, h int, rgba []byte)
-func (tv *TestView) Screenshot() *image.NRGBA
-func (tv *TestView) AssertGolden(t testing.TB, path string, maxDiff ...float64)
-func (tv *TestView) AssertGoldenWithOpts(t testing.TB, path string, opts GoldenOptions)
-func (tv *TestView) AuditParity(maxDelta float64) error
-func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...float64)
-func (tv *TestView) DevWarnings() []ui.DevWarning
-func (tv *TestView) AssertNoDevWarnings(t testing.TB)
+func (tv *TestRoot) EnableFlyouts() *MockFlyoutHost
+func (tv *TestRoot) Readback() (w, h int, rgba []byte)
+func (tv *TestRoot) Screenshot() *image.NRGBA
+func (tv *TestRoot) AssertGolden(t testing.TB, path string, maxDiff ...float64)
+func (tv *TestRoot) AssertGoldenWithOpts(t testing.TB, path string, opts GoldenOptions)
+func (tv *TestRoot) AuditParity(maxDelta float64) error
+func (tv *TestRoot) AssertAuditParity(t testing.TB, maxDelta ...float64)
+func (tv *TestRoot) DevWarnings() []ui.DevWarning
+func (tv *TestRoot) AssertNoDevWarnings(t testing.TB)
 ```
 
 ```go [uitest_flyouts_harness.go]
@@ -469,7 +469,7 @@ func (f *MockFlyout) DispatchEvent(ev Event)
 func (f *MockFlyout) AccessTree() *AccessTree
 
 type Harness struct { /* unexported */ }
-func (h *Harness) View() *ui.View
+func (h *Harness) Root() *ui.Root
 func (h *Harness) StepFrame(dt time.Duration) bool
 func (h *Harness) Advance(dt time.Duration) time.Duration
 func (h *Harness) Resize(w, height int, scale float64)

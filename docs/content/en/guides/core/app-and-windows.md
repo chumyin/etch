@@ -20,14 +20,14 @@ Linux is :hl[Wayland-only]{color="red"} (`xdg-shell`, requires `WAYLAND_DISPLAY`
 
 ::blueprint
 +++
-label = "Main-thread marshaling: background goroutines send State.Set or Post/RunOnMain through the FIFO mainLoop queue drained by App.Run on the OS main thread, driving Native OS toolkits and ui.View."
+label = "Main-thread marshaling: background goroutines send State.Set or Post/RunOnMain through the FIFO mainLoop queue drained by App.Run on the OS main thread, driving Native OS toolkits and ui.Root."
 grid = [56, 13]
 parts = [
   { id = "bg", at = [0.5, 4.5], size = [11.5, 4], label = "Goroutine", note = "any worker / ui.Task" },
   { id = "q", at = [15.5, 4.5], size = [9, 4], label = "mainLoop FIFO", note = "lock-safe queue", fill = "dots" },
   { id = "main", at = [28, 4.5], size = [11.5, 4], label = "App.Run()", note = "OS main thread", fill = "solid" },
   { id = "os", at = [43, 1.2], size = [12, 3.8], label = "Native Toolkit", note = "AppKit / Win32 / WL" },
-  { id = "ui", at = [43, 7.8], size = [12, 3.8], label = "ui.View", note = "scopes · layout · emit", accent = true },
+  { id = "ui", at = [43, 7.8], size = [12, 3.8], label = "ui.Root", note = "scopes · layout · emit", accent = true },
 ]
 wires = [
   { from = "bg.e", to = "q.w", label = "Post/RunOnMain", style = "signal" },
@@ -387,12 +387,12 @@ Read `c.Env().Active` in your UI when styling accent fills, selection highlights
 
 ## Main-Thread Dispatch Rules (`RunOnMain`, `Update`, `Invalidate`)
 
-Etch has **no `ui.Dispatch` function**—choose the dispatch primitive below based on whether you are mutating reactive `ui.State`, running UI-thread-only `ui.View`/`ui.Ref` calls, or touching native OS handles:
+Etch has **no `ui.Dispatch` function**—choose the dispatch primitive below based on whether you are mutating reactive `ui.State`, running UI-thread-only `ui.Root`/`ui.Ref` calls, or touching native OS handles:
 
 | API | Execution | Triggers UI Rebuild? | When to Use |
 | :--- | :--- | :--- | :--- |
 | `state.Set(v)` / `Touch()` (`*ui.State[T]`) | **Thread-safe** from any goroutine | Fine-grained (subscribed `Scope`s only) | **Preferred** for UI state: marks only dependent [`ui.Scope`](./views-scopes-and-state.md)s dirty without rebuilding the whole window tree. |
-| `view.Post(fn)` (`*ui.View`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only queries (`ref.Bounds()`, `view.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. (`ref.Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` are directly goroutine-safe.) |
+| `view.Post(fn)` (`*ui.Root`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only queries (`ref.Bounds()`, `view.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. (`ref.Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` are directly goroutine-safe.) |
 | `win.Update(fn)` (`*etch.Window`) | Asynchronous (`postMain`), runs `fn` then calls `win.Invalidate()` | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Mutating plain non-reactive Go structs shared with your UI root from a background goroutine. |
 | `win.Invalidate()` (`*etch.Window`) | Thread-safe, atomic-coalesced dirty mark (`DirtyTree`) | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Requesting a root redraw after external non-reactive state changed. Multiple calls before the next frame coalesce into a single frame. |
 | `etch.PostOnMain(fn)` | Asynchronous on main thread (non-blocking; returns `false` after quit) | **No** | Scheduling main-thread work from background goroutines or shutdown paths without blocking the caller. |
@@ -416,7 +416,7 @@ title = "Contrast win.Update(fn) vs. view.Post(fn)"
 
 ## Fit-to-Content Windows (`FitContent`)
 
-Regular windows (`NewWindow`) are sized by the user or `WindowOptions`. OS-backed **flyout** windows (`NewFlyout`) additionally support `FlyoutOptions.FitContent: true`, where the retained `ui.View` measures its own max-content width (bounded by `MinWidth`/`MaxWidth` and the display's `WorkArea`) and resizes the native flyout automatically—including laying out hidden flyouts right before `Show()` so they open at the exact right dimensions. See [Flyouts and Portals](./flyouts-and-portals.md) for the complete `FitContent` lifecycle.
+Regular windows (`NewWindow`) are sized by the user or `WindowOptions`. OS-backed **flyout** windows (`NewFlyout`) additionally support `FlyoutOptions.FitContent: true`, where the retained `ui.Root` measures its own max-content width (bounded by `MinWidth`/`MaxWidth` and the display's `WorkArea`) and resizes the native flyout automatically—including laying out hidden flyouts right before `Show()` so they open at the exact right dimensions. See [Flyouts and Portals](./flyouts-and-portals.md) for the complete `FitContent` lifecycle.
 
 ## Graceful Shutdown and macOS Dock Reopen
 
@@ -458,8 +458,8 @@ wires = [
 
 Understanding what runs synchronously versus asynchronously during teardown prevents data loss and leaked resources:
 
-- **`Window.Destroy()` and `View.Detach()`:** Closing or destroying a window synchronously invokes `View.Detach()`, which unmounts the entire retained tree, runs `Handle.OnUnmount` callbacks and [`ui.Use`](./views-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse--handleonunmount) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all view timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./views-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
-- **`App.Exit(code)`:** Destroys open windows (running `View.Detach()`), saves `WindowStateStore`, and calls `os.Exit(code)` immediately. It **skips** `OnBeforeQuit`, `Window.OnClose`, `OnWillQuit`, and `OnQuit`, and it does **not** wait for canceled `ui.Task` goroutines to finish exiting.
+- **`Window.Destroy()` and `Root.Detach()`:** Closing or destroying a window synchronously invokes `Root.Detach()`, which unmounts the entire retained tree, runs `Node.OnUnmount` callbacks and [`ui.Use`](./views-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse--nodeonunmount) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all view timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./views-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
+- **`App.Exit(code)`:** Destroys open windows (running `Root.Detach()`), saves `WindowStateStore`, and calls `os.Exit(code)` immediately. It **skips** `OnBeforeQuit`, `Window.OnClose`, `OnWillQuit`, and `OnQuit`, and it does **not** wait for canceled `ui.Task` goroutines to finish exiting.
 - **Flushing background `ui.Task` work cleanly:** If background tasks must finish writing to disk or closing network connections before process exit, wait for them with a bounded timeout inside `App.OnWillQuit` or `App.OnQuit`:
 
 ```go [shutdown.go]
@@ -474,7 +474,7 @@ etch.App.OnQuit(func() {
 
 ### Panic Boundaries
 
-Etch does **not** wrap UI builders, event handlers, `Window.Update`, `View.Post`, `App.WhenReady`, `ui.Task` goroutines, or `OnRelease` hooks in `recover()`. An unrecovered panic anywhere in application callbacks terminates the process with a standard Go stack trace. The only two framework-level panic recovery boundaries in Etch 1.0 are `sys/transfer.Lazy` data providers (converted into `transfer.ErrProviderPanic`) and `Handle.Selectable`'s default clipboard write. If a background worker or plugin callback can panic, guard it explicitly with `defer recover()`.
+Etch does **not** wrap UI builders, event handlers, `Window.Update`, `Root.Post`, `App.WhenReady`, `ui.Task` goroutines, or `OnRelease` hooks in `recover()`. An unrecovered panic anywhere in application callbacks terminates the process with a standard Go stack trace. The only two framework-level panic recovery boundaries in Etch 1.0 are `sys/transfer.Lazy` data providers (converted into `transfer.ErrProviderPanic`) and `Node.Selectable`'s default clipboard write. If a background worker or plugin callback can panic, guard it explicitly with `defer recover()`.
 
 ### macOS Dock Reopen Pattern
 

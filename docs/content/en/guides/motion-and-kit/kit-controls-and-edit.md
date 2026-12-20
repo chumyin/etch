@@ -28,13 +28,13 @@ import (
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
-| `control.Button` | `Button(c, onClick, opts ...ButtonOpts) ui.Handle` | `RoleButton` (override via `Role`); click, :kbd[Enter], :kbd[Space], middle-click (`OnPress`), AT `AccessPress` |
-| `control.ToggleButton` | `ToggleButton(c, pressed, render, opts ...ToggleButtonOpts) ui.Handle` | `RoleToggleButton` + `AccessChecked` inside an isolated `ui.Scope` |
-| `control.Link` | `Link(c, onNavigate, opts ...LinkOpts) ui.Handle` | `RoleLink` (+ `Current`); click, :kbd[Enter], `AccessPress` (**not** :kbd[Space]) |
-| `control.Checkbox` | `Checkbox(c, state *ui.State[CheckState], render, opts ...CheckboxOpts) ui.Handle` | Tri-state (`CheckUnchecked`, `CheckChecked`, `CheckMixed`); `AllowMixedCycle` cycles all three |
-| `control.Toggle` | `Toggle(c, checked *ui.State[bool], render, opts ...ToggleOpts) ui.Handle` | Two-state (`RoleCheckBox` default; override via `Role`); click, :kbd[Space], :kbd[Enter] |
-| `control.Switch` | `Switch(c, checked *ui.State[bool], render, opts ...SwitchOpts) ui.Handle` | Thin wrapper over `Toggle` with `RoleSwitch` |
-| `control.CheckboxGroup[T]` | `CheckboxGroup(c, sel, items, render, opts ...CheckboxGroupOpts[T]) ui.Handle` | `RoleGroup` with per-item isolated `RoleCheckBox` (`PosInSet`/`SetSize`); pair with `GroupCheckState` |
+| `control.Button` | `Button(c, onClick, opts ...ButtonOpts) ui.Node` | `RoleButton` (override via `Role`); click, :kbd[Enter], :kbd[Space], middle-click (`OnPress`), AT `AccessPress` |
+| `control.ToggleButton` | `ToggleButton(c, pressed, render, opts ...ToggleButtonOpts) ui.Node` | `RoleToggleButton` + `AccessChecked` inside an isolated `ui.Scope` |
+| `control.Link` | `Link(c, onNavigate, opts ...LinkOpts) ui.Node` | `RoleLink` (+ `Current`); click, :kbd[Enter], `AccessPress` (**not** :kbd[Space]) |
+| `control.Checkbox` | `Checkbox(c, state *ui.State[CheckState], render, opts ...CheckboxOpts) ui.Node` | Tri-state (`CheckUnchecked`, `CheckChecked`, `CheckMixed`); `AllowMixedCycle` cycles all three |
+| `control.Toggle` | `Toggle(c, checked *ui.State[bool], render, opts ...ToggleOpts) ui.Node` | Two-state (`RoleCheckBox` default; override via `Role`); click, :kbd[Space], :kbd[Enter] |
+| `control.Switch` | `Switch(c, checked *ui.State[bool], render, opts ...SwitchOpts) ui.Node` | Thin wrapper over `Toggle` with `RoleSwitch` |
+| `control.CheckboxGroup[T]` | `CheckboxGroup(c, sel, items, render, opts ...CheckboxGroupOpts[T]) ui.Node` | `RoleGroup` with per-item isolated `RoleCheckBox` (`PosInSet`/`SetSize`); pair with `GroupCheckState` |
 
 :::accordion
 ::accordion-item{title="Shared ButtonOpts / ToggleButtonOpts / LinkOpts fields"}
@@ -52,7 +52,7 @@ import (
 ```go [switch_example.go]
 notifications := ui.UseState(c, true)
 
-control.Switch(c, notifications, func(c *ui.Ctx, h ui.Handle, on bool) {
+control.Switch(c, notifications, func(c *ui.Ctx, h ui.Node, on bool) {
 	t := float32(0)
 	if on {
 		t = 1
@@ -80,9 +80,9 @@ func RadioGroup[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st RadioItemState),
+	render func(c *ui.Ctx, h ui.Node, item T, st RadioItemState),
 	opts ...RadioGroupOpts[T],
-) ui.Handle
+) ui.Node
 ```
 
 `RoleRadioGroup` with roving `RoleRadio` items (`RadioItemState{Selected, Focused, Disabled bool; Index, Count int}`). Arrows rove and immediately select (unless `ReadOnly`); :kbd[Home] / :kbd[End] jump to first/last enabled.
@@ -115,7 +115,7 @@ Per-item callbacks (`ItemKey` required if `T` is non-comparable; see [L3 Kit Ove
 ::param-field
 +++
 name = "Container / OnChange"
-type = 'func(*ui.Ctx) ui.Handle / func(T)'
+type = 'func(*ui.Ctx) ui.Node / func(T)'
 +++
 Optional root container builder and selection callback.
 ::
@@ -124,14 +124,14 @@ Optional root container builder and selection callback.
 plan := ui.UseState(c, "Pro")
 plans := []string{"Free", "Pro", "Team"}
 
-control.RadioGroup(c, plan, plans, func(c *ui.Ctx, h ui.Handle, item string, st control.RadioItemState) {
+control.RadioGroup(c, plan, plans, func(c *ui.Ctx, h ui.Node, item string, st control.RadioItemState) {
 	ringCol := ui.Hex(0x475569)
 	if st.Selected {
 		ringCol = ui.Hex(0x3B82F6)
 	}
 	h.Gap(8).PadXY(10, 6).Radius(6).Cross(ui.AlignCenter).
 		Interactive(ui.Interactive{
-			Hover:  ui.Style{}.Bg(ui.RGBA(1, 1, 1, 0.05)),
+			Hover:  ui.Visual{}.Bg(ui.RGBA(1, 1, 1, 0.05)),
 			Spring: ui.SpringSnappy(),
 		}).
 		Body(func() {
@@ -153,8 +153,8 @@ control.RadioGroup(c, plan, plans, func(c *ui.Ctx, h ui.Handle, item string, st 
 ### `Slider` & `RangeSlider`
 
 ```go [slider_signatures.go]
-func Slider(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, SliderParts), opts ...SliderOpts) ui.Handle
-func RangeSlider(c *ui.Ctx, low, high *ui.State[float64], render func(*ui.Ctx, RangeSliderParts), opts ...RangeSliderOpts) ui.Handle
+func Slider(c *ui.Ctx, value *ui.State[float64], render func(*ui.Ctx, SliderParts), opts ...SliderOpts) ui.Node
+func RangeSlider(c *ui.Ctx, low, high *ui.State[float64], render func(*ui.Ctx, RangeSliderParts), opts ...RangeSliderOpts) ui.Node
 ```
 
 Lazy `*Parts` slot builders with pointer capture, track measurement, `RoleSlider`, and AT `ActionIncrement | ActionDecrement | ActionSetValue`. Arrows step by `Step`, :kbd[PageUp] / :kbd[PageDown] by `LargeStep`, :kbd[Home] / :kbd[End] jump to bounds.
@@ -208,8 +208,8 @@ Parts: `SliderParts{Root, Track(), Thumb(), Value, Fraction, Dragging, Disabled}
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
-| `control.Progress` | `Progress(c, value float64, opts ...ProgressOpts) ui.Handle` | `RoleProgress` (`0..100` default); `Indeterminate: true` sets `Now = Min - 1` |
-| `control.Meter` | `Meter(c, value float64, opts ...MeterOpts) ui.Handle` | `RoleMeter` with `Low`/`High`/`Optimum` (`Has*` flags for explicit `0`) |
+| `control.Progress` | `Progress(c, value float64, opts ...ProgressOpts) ui.Node` | `RoleProgress` (`0..100` default); `Indeterminate: true` sets `Now = Min - 1` |
+| `control.Meter` | `Meter(c, value float64, opts ...MeterOpts) ui.Node` | `RoleMeter` with `Low`/`High`/`Optimum` (`Has*` flags for explicit `0`) |
 | `control.ClassifyMeter` | `ClassifyMeter(val float64, opts MeterOpts) MeterStatus` | Classifies `MeterOptimum`, `MeterSuboptimum`, `MeterCritical` |
 | `control.Disclosure` | `Disclosure(c, open, renderHeader, renderPanel, opts ...DisclosureOpts)` | `RoleDisclosure` + `Controls` + [`ui.Presence`](./presence-and-flip.md) (`Transition`, `KeepMounted`) |
 | `control.Accordion[T]` | `Accordion(c, items, renderItem, opts ...AccordionOpts[T])` | Roving `RoleDisclosure` sections; single-open unless `Multiple: true`, `Collapsible: true` allows closing last |
@@ -264,10 +264,10 @@ func ColorPicker(
 	color *ui.State[ui.Color],
 	render func(c *ui.Ctx, parts ColorPickerParts),
 	opts ...ColorPickerOpts,
-) ui.Handle
+) ui.Node
 ```
 
-HSV/Alpha picker using immediate [`Handle.OnPan`](./scroll-and-pan.md) (`Slop: -1`) and GPU gradient `FillBrush` slots: `SVPlane()`, `HueBar()`, optional `AlphaBar()` (`ShowAlpha: true`). Retains internal hue/sat when `Val`/`Alpha` hits `0`.
+HSV/Alpha picker using immediate [`Node.OnPan`](./scroll-and-pan.md) (`Slop: -1`) and GPU gradient `FillBrush` slots: `SVPlane()`, `HueBar()`, optional `AlphaBar()` (`ShowAlpha: true`). Retains internal hue/sat when `Val`/`Alpha` hits `0`.
 
 - **Keys**: `SVPlane` arrows `±0.05` (:kbd[Shift]: `±0.01`); `HueBar` (`0..360`) arrows `±5°` (:kbd[Shift]: `±1°`); `AlphaBar` (`0..100%`) arrows `±5%` (:kbd[Shift]: `±1%`); :kbd[Home] / :kbd[End] jump to bounds.
 - **Helpers**: `control.RGBToHSV(c)`, `control.HSVToRGB(h, s, v, a)`, `control.FormatHexRGBA(c)`.
@@ -339,8 +339,8 @@ Incoming text filter and mutation callback.
 ### `edit.TextInput` & `edit.TextArea`
 
 ```go [text_signatures.go]
-func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Handle
-func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handle
+func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Node
+func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node
 ```
 
 Both bind bidirectionally to `value` inside an inner `ui.Memo` and return the root handle (`Row` / `Col`).
@@ -349,7 +349,7 @@ Both bind bidirectionally to `value` inside an inner `ui.Memo` and return the ro
 | --- | --- | --- |
 | `Buffer *TextBuffer` | Both | External buffer (unset opts never clobber caller-set fields) |
 | `Purpose`, `Password`, `MaskChar` | `TextInput` | IME/AT hint; masks text (`'•'`), sets `AccessPassword`, blocks Cut/Copy |
-| `Dir`, `Placeholder`, `Style` | Both | Text direction, placeholder, base font style (auto-scaled by `c.TextScale()`) |
+| `Dir`, `Placeholder`, `Visual` | Both | Text direction, placeholder, base font style (auto-scaled by `c.TextScale()`) |
 | `AcceptTab`, `NoWrap`, `Scroll` | `TextArea` | Inserts `\t`, disables soft wrap, attaches GPU scrolling following caret |
 | `OnSubmit`, `OnCancel` | Both | `OnSubmit`: :kbd[Enter] (`TextInput`) / :kbd[⌘] :kbd[Enter] or :kbd[Ctrl] :kbd[Enter] (`TextArea`); `OnCancel`: :kbd[Esc] |
 | `Render`, `RenderContextMenu` | Both | Custom renderer (wire `st.OnTextLayout`!) and context menu override |
@@ -399,7 +399,7 @@ ui.Row(c).W(ui.Px(280)).Cross(ui.AlignCenter).Radius(6).
 			Style:       ui.TextStyle{Size: 13},
 		}).W(ui.Flex(1)).PadXY(10, 7)
 
-		control.ToggleButton(c, reveal, func(c *ui.Ctx, h ui.Handle, shown bool) {
+		control.ToggleButton(c, reveal, func(c *ui.Ctx, h ui.Node, shown bool) {
 			txt := "Show"
 			if shown {
 				txt = "Hide"
@@ -437,7 +437,7 @@ func NumberInput(
 	value *ui.State[float64],
 	render func(c *ui.Ctx, parts NumberInputParts),
 	opts ...NumberInputOpts,
-) ui.Handle
+) ui.Node
 ```
 
 Lazy `*Parts` numeric stepper (`Input()`, `IncrementBtn()`, `DecrementBtn()`, `ScrubHandle()`) with `RoleStepper` AT support, wheel stepping, and horizontal drag scrubbing.
@@ -632,7 +632,7 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 				}
 			}, control.FormFieldOpts{Label: "Password", Error: curErr.Password, Required: true})
 
-			control.Switch(c, updates, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.Switch(c, updates, func(c *ui.Ctx, h ui.Node, on bool) {
 				bg := ui.Hex(0x334155)
 				if on {
 					bg = ui.Hex(0x2563EB)
@@ -646,7 +646,7 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 			control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 				p.Root.Gap(4)
 				p.BindControl(
-					control.Checkbox(c, terms, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
+					control.Checkbox(c, terms, func(c *ui.Ctx, h ui.Node, st control.CheckState) {
 						checked := st == control.CheckChecked
 						boxBg := ui.Transparent()
 						if checked {
@@ -678,7 +678,7 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 				W(ui.Fill).Center().PadXY(14, 9).Radius(6).
 				Bg(ui.Hex(0x2563EB)).
 				Interactive(ui.Interactive{
-					Hover:  ui.Style{}.Bg(ui.Hex(0x1D4ED8)),
+					Hover:  ui.Visual{}.Bg(ui.Hex(0x1D4ED8)),
 					Spring: ui.SpringSnappy(),
 				}).
 				Body(func() {

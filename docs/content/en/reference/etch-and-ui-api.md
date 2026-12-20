@@ -1,7 +1,7 @@
 +++
 title = "Core & UI API Reference"
 nav_title = "Core & UI (etch · ui)"
-description = "Exported symbol reference for ekesti.dev/etch and ekesti.dev/etch/ui — app lifecycle, windows, flyouts, scopes, state, layout, styling, input, Canvas, motion, and DevView."
+description = "Exported symbol reference for ekesti.dev/etch and ekesti.dev/etch/ui — app lifecycle, windows, flyouts, scopes, state, layout, styling, input, Canvas, motion, and DevRoot."
 badge = "etch · ui"
 +++
 
@@ -258,7 +258,7 @@ type Display struct {
 
 `ekesti.dev/etch/ui` · :badge[L2 Retained UI]{variant="accent"} :badge[UI-Thread Builders]{variant="warning"} · [Core App & UI](../guides/core/index.md)
 
-Retained, scope-isolated UI tree with reactive state, Flex/Grid layout, premultiplied styling and materials, input/focus/IME/a11y, immediate-mode `Canvas`, L1 `ChannelBank` motion, and `DevView` diagnostics.
+Retained, scope-isolated UI tree with reactive state, Flex/Grid layout, premultiplied styling and materials, input/focus/IME/a11y, immediate-mode `Canvas`, L1 `ChannelBank` motion, and `DevRoot` diagnostics.
 
 ::callout
 +++
@@ -266,32 +266,32 @@ type = "warning"
 title = "Critical UI invariants"
 +++
 - :hl[`ui.Pct(frac)` takes a `[0, 1]` fraction]{color="amber"} (`ui.Pct(0.5)` = 50%, **not** `50`).
-- :hl[`Handle.Shrink(weight)` defaults to `0`]{color="amber"}, unlike CSS flexbox (`1`).
-- `Handle.GridPlacement(colStart, rowStart, colSpan, rowSpan)` uses **1-based** track indices (`0` = auto).
-- :hl[`ui.Style` is an immutable value type]{color="amber"} (unlike `ui.Handle`) — always assign `s = s.Bg(...)`.
-- One call-signature rule: methods taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`, `ContextKey.Get(c)`, `ScrollState.OffsetY(c)`) run in the synchronous build pass; non-`Ctx` commands (`State.Peek`/`Set`/`Touch`, `Ref.Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `ScrollState.ScrollTo`/`AnimateTo`) are goroutine-safe.
+- :hl[`Node.Shrink(weight)` defaults to `0`]{color="amber"}, unlike CSS flexbox (`1`).
+- `Node.GridPlacement(colStart, rowStart, colSpan, rowSpan)` uses **1-based** track indices (`0` = auto).
+- :hl[`ui.Visual` is an immutable value type]{color="amber"} (unlike `ui.Node`) — always assign `s = s.Bg(...)`.
+- One call-signature rule: methods taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`, `EnvKey.Get(c)`, `ScrollState.OffsetY(c)`) run in the synchronous build pass; non-`Ctx` commands (`State.Peek`/`Set`/`Touch`, `Ref.Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `ScrollState.ScrollTo`/`AnimateTo`) are goroutine-safe.
 ::
 
 ### Symbol Index
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `New` | `func(root func(*Ctx), opts ...ViewOptions) *View` | Creates a retained L2 view; mount via `v.Content()`. |
+| `New` | `func(root func(*Ctx), opts ...RootOpts) *Root` | Creates a retained L2 view; mount via `v.Content()`. |
 | `Scope` / `Memo` / `Key` / `For` / `ForN` | reactive scope & list builders | Isolate `State` subscriptions, prop-keyed O(1) memoization, lexical identity, and unified auto-virtualized lists. |
-| `Use` / `Task` / `Ctx.WakeAfter` / `Handle.OnUnmount` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines, non-positional deadlines & node unmount cleanup. |
+| `Use` / `Task` / `Ctx.WakeAfter` / `Node.OnUnmount` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines, non-positional deadlines & node unmount cleanup. |
 | `State[T]` / `NewState` / `UseState` | zero-value embeddable reactive cell | `Get(c)` is build-pass only; `Peek`/`Set`/`Touch` are goroutine-safe. |
 | `Ref` | zero-value embeddable node handle | Attach via `h.Ref(&r)` or `ui.Use[ui.Ref](c)`; goroutine-safe commands + O(1) targeted focus queries (`IsFocused(c)`). |
-| `NewContext` / `Provide` | context cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
-| `Box` / `Row` / `Col` / `Wrap` / `Grid` / `ZStack` / `Spacer` / `Custom` | `func(*Ctx) Handle` | Core Flex, 2D Grid, layered stack, and custom layout containers. |
-| `Handle.Portal` / `Presence` | specialized overlays & transitions | Elevated overlay layer (`PortalOpts.AnchorRef`) and animated enter/exit host (`PresenceSpec.From`). |
+| `NewEnvKey` / `Provide` | context cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
+| `Box` / `Row` / `Col` / `Wrap` / `Grid` / `ZStack` / `Spacer` / `Custom` | `func(*Ctx) Node` | Core Flex, 2D Grid, layered stack, and custom layout containers. |
+| `Node.Portal` / `Presence` | specialized overlays & transitions | Elevated overlay layer (`PortalOpts.AnchorRef`) and animated enter/exit host (`PresenceSpec.From`). |
 | `Text` / `TextSource` / `RichText` | text constructors | Static/scoped, incremental doc (`*text.Source`), and multi-span interactive text. |
-| `Image` / `Texture` / `SVG` / `Shader` / `Handle.Draw` | media & custom draw | Uploaded raster, external GPU texture, SVG, WGSL shader, retained `*Canvas`. |
+| `Image` / `Texture` / `SVG` / `Shader` / `Node.Draw` | media & custom draw | Uploaded raster, external GPU texture, SVG, WGSL shader, retained `*Canvas`. |
 | `Size` / `Track` | `Px`/`Pct`/`Flex`/`Auto`/`Hug`/`Fill` | Layout dimensions and Grid track sizing. |
 | `OnWindowShortcut` | `func(*Ctx, input.Key, input.Modifiers, func(), ...ShortcutOpts)` | Scope-bound shortcut; suppressed in text inputs unless `AllowInTextInput`. |
-| `Handle.Animate` / `Handle.Interactive` / `Handle.Bind` | L1 GPU motion & interactive leases | Implicit visual + FLIP animation (`Anim`), Hover/Press/Focus leases (`Interactive`), and continuous `Float` channel bindings. |
-| `Spring` / `Transition` / `Tween` / `AnimateFloat` | motion channel & layout drivers | L1 `ChannelBank` `Float` tracks (zero rebuilds) and scope-rebuilding layout springs (`AnimateFloat`). |
-| `ScrollState` | zero-value embeddable scroll controller | Embed directly or retain via `ui.Use[ui.ScrollState](c)` for `Handle.Scroll`. |
-| `View.Dev()` | `func() DevView` | Live node snapshots, picking, `FocusKey`, parity audits, and diagnostics. |
+| `Node.Animate` / `Node.Interactive` / `Node.Bind` | L1 GPU motion & interactive leases | Implicit visual + FLIP animation (`Anim`), Hover/Press/Focus leases (`Interactive`), and continuous `Channel` channel bindings. |
+| `Spring` / `Transition` / `Tween` / `AnimateValue` | motion channel & layout drivers | L1 `ChannelBank` `Channel` tracks (zero rebuilds) and scope-rebuilding layout springs (`AnimateValue`). |
+| `ScrollState` | zero-value embeddable scroll controller | Embed directly or retain via `ui.Use[ui.ScrollState](c)` for `Node.Scroll`. |
+| `Root.Dev()` | `func() DevRoot` | Live node snapshots, picking, `FocusKey`, parity audits, and diagnostics. |
 
 ### Key Configuration Fields
 
@@ -398,7 +398,7 @@ Pointer pan gesture with drag threshold `Slop`, velocity (`PanEvent.VelX`/`VelY`
 name = "FlyoutSpec"
 type = "Parent, Anchor, Placement, Gap, Material, FadeIn, Radius, NoFocus, Popover, NoShadow, Min*/Max*"
 +++
-Declarative OS-backed flyout spec for `View.OpenFlyout` / `Ctx.OpenFlyout`.
+Declarative OS-backed flyout spec for `Root.OpenFlyout` / `Ctx.OpenFlyout`.
 ::
 
 ### Full API Surface
@@ -408,41 +408,41 @@ Declarative OS-backed flyout spec for `View.OpenFlyout` / `Ctx.OpenFlyout`.
 ```go [ui_view_ctx_scopes.go]
 type NodeID uint32
 type NodeKey uint64
-type ViewOptions struct {
+type RootOpts struct {
 	ReducedMotion, RespectTextScale *bool
 	Context                         context.Context
 	DisableTasks, DisableDevControl bool
 }
-func New(root func(*Ctx), opts ...ViewOptions) *View
+func New(root func(*Ctx), opts ...RootOpts) *Root
 
-// *View methods:
-func (v *View) Content() etch.Content
-func (v *View) Detach()
-func (v *View) Dev() DevView
-func (v *View) Now() time.Duration
-func (v *View) Post(fn func())                         // goroutine-safe; no root rebuild
-func (v *View) RequestFrame()                          // goroutine-safe
-func (v *View) ActiveTasks() int                       // goroutine-safe
-func (v *View) WaitTasks(ctx context.Context) error    // goroutine-safe
-func (v *View) ActiveDrag() (DragState, bool)
-func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout
-func (v *View) WindowFocused() bool
-func (v *View) Blur()                                  // UI-thread-only
-func (v *View) FocusedKey() (NodeKey, bool)
-func (v *View) FocusTakesText() bool
-func (v *View) SyncTextInput()                         // UI-thread-only
-func (v *View) Announce(msg string)
-func (v *View) Alert(msg string)
-func (v *View) UploadImage(img image.Image) (gpu.ImageHandle, error)
-func (v *View) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error)
-func (v *View) DeleteImage(h gpu.ImageHandle) bool
-func (v *View) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
-func (v *View) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
-func (v *View) DeleteMaterial(h gpu.MaterialHandle) bool
-func (v *View) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error)
-func (v *View) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error)
-func (v *View) DeleteTexture(h gpu.TextureHandle) bool
-func (v *View) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle
+// *Root methods:
+func (v *Root) Content() etch.Content
+func (v *Root) Detach()
+func (v *Root) Dev() DevRoot
+func (v *Root) Now() time.Duration
+func (v *Root) Post(fn func())                         // goroutine-safe; no root rebuild
+func (v *Root) RequestFrame()                          // goroutine-safe
+func (v *Root) ActiveTasks() int                       // goroutine-safe
+func (v *Root) WaitTasks(ctx context.Context) error    // goroutine-safe
+func (v *Root) ActiveDrag() (DragState, bool)
+func (v *Root) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout
+func (v *Root) WindowFocused() bool
+func (v *Root) Blur()                                  // UI-thread-only
+func (v *Root) FocusedKey() (NodeKey, bool)
+func (v *Root) FocusTakesText() bool
+func (v *Root) SyncTextInput()                         // UI-thread-only
+func (v *Root) Announce(msg string)
+func (v *Root) Alert(msg string)
+func (v *Root) UploadImage(img image.Image) (gpu.ImageHandle, error)
+func (v *Root) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error)
+func (v *Root) DeleteImage(h gpu.ImageHandle) bool
+func (v *Root) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
+func (v *Root) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error)
+func (v *Root) DeleteMaterial(h gpu.MaterialHandle) bool
+func (v *Root) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error)
+func (v *Root) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error)
+func (v *Root) DeleteTexture(h gpu.TextureHandle) bool
+func (v *Root) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle
 
 // *Ctx methods (build-time only; never store across frames):
 func (c *Ctx) Env() Env                    // subscribes active Scope/Memo
@@ -454,7 +454,7 @@ func (c *Ctx) Now() time.Duration
 func (c *Ctx) WindowFocused() bool
 func (c *Ctx) RequestFrame()
 func (c *Ctx) WakeAfter(delay time.Duration) // non-positional, conditional-safe deadline wake on active Scope
-func (c *Ctx) Resources() Resources          // goroutine-safe GPU resource facade (mirrors *View)
+func (c *Ctx) Resources() Resources          // goroutine-safe GPU resource facade (mirrors *Root)
 func (c *Ctx) TextSystem() *text.System
 func (c *Ctx) Blur()
 func (c *Ctx) FocusTakesText() bool
@@ -494,14 +494,14 @@ func NewState[T any](initial T) *State[T]
 func UseState[T any](c *Ctx, initial T) *State[T]
 // Get(c *Ctx) T (build pass; subscribes active scope); Peek() T; Set(v T); Touch() (goroutine-safe)
 
-type ContextKey[T any] struct { /* unexported */ }
-func NewContext[T any](fallback T) ContextKey[T]
-func (k ContextKey[T]) Get(c *Ctx) T
-func Provide[T any](c *Ctx, key ContextKey[T], val T, body func())
+type EnvKey[T any] struct { /* unexported */ }
+func NewEnvKey[T any](fallback T) EnvKey[T]
+func (k EnvKey[T]) Get(c *Ctx) T
+func Provide[T any](c *Ctx, key EnvKey[T], val T, body func())
 
-func EnvDisabled() ContextKey[bool]
-func EnvFg() ContextKey[Color]
-func EnvTextStyle() ContextKey[TextStyle]
+func EnvDisabled() EnvKey[bool]
+func EnvFg() EnvKey[Color]
+func EnvTextStyle() EnvKey[TextStyle]
 func WithTextStyle(c *Ctx, style TextStyle, body func()) // merges non-zero fields over inherited EnvTextStyle
 
 type TitleBar struct{ Height, Left, Right, Bottom int }
@@ -519,17 +519,17 @@ type Env struct {
 #### Elements & Layout
 
 ```go [ui_elements_layout.go]
-func Box(c *Ctx) Handle; func Row(c *Ctx) Handle; func Col(c *Ctx) Handle
-func Wrap(c *Ctx) Handle; func ZStack(c *Ctx) Handle; func Grid(c *Ctx) Handle; func Spacer(c *Ctx) Handle
-func Custom(c *Ctx, l CustomLayout) Handle
-func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Handle
-func Text(c *Ctx, s string, styles ...TextStyle) Handle
-func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle
-func RichText(c *Ctx, spans ...TextSpan) Handle
-func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle
-func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle
-func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle
-func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Handle
+func Box(c *Ctx) Node; func Row(c *Ctx) Node; func Col(c *Ctx) Node
+func Wrap(c *Ctx) Node; func ZStack(c *Ctx) Node; func Grid(c *Ctx) Node; func Spacer(c *Ctx) Node
+func Custom(c *Ctx, l CustomLayout) Node
+func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Node
+func Text(c *Ctx, s string, styles ...TextStyle) Node
+func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Node
+func RichText(c *Ctx, spans ...TextSpan) Node
+func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Node
+func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Node
+func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Node
+func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Node
 
 type SizeKind uint8 // SizeAuto, SizeFixed, SizePercent, SizeHug, SizeFill
 type Size uint64
@@ -540,7 +540,7 @@ func Flex(weight float32) Size
 func (s Size) Kind() SizeKind; func (s Size) Value() float32
 
 type Edge struct{ Top, Right, Bottom, Left float32 }
-func PadAll(dp float32) Edge; func PadXY(x, y float32) Edge; func PadTRBL(t, r, b, l float32) Edge
+func EdgeAll(dp float32) Edge; func EdgeXY(x, y float32) Edge; func EdgeTRBL(t, r, b, l float32) Edge
 type Align uint8 // AlignStart, AlignCenter, AlignEnd, AlignStretch, AlignBaseline, AlignSpaceBetween, AlignSpaceAround, AlignSpaceEvenly
 type Dir uint8   // DirAuto, DirLTR, DirRTL
 
@@ -569,7 +569,7 @@ type PortalOpts struct {
 	AnchorRef *Ref; Anchor AnchorOpts; OnDismiss func(DismissReason)
 }
 
-// Handle Layout & Structure methods (return Handle unless noted):
+// Node Layout & Structure methods (return Node unless noted):
 // Structure: Body(func()), Valid() bool, Key() NodeKey, Ref(*Ref), TestID(string),
 //   OnLayout(func(bounds, visible geom.RectF)), OnUnmount(func()), Collapsed()
 // Sizing: Size(w, h Size), W(Size), H(Size), Fill(), MinW(Size), MinH(Size),
@@ -578,7 +578,7 @@ type PortalOpts struct {
 //   Justify(Align), Cross(Align), Center(), AlignSelf(Align), AlignContent(Align), Dir(Dir)
 // Padding: Pad(Edge), PadAll(float32), PadXY(x, y float32), PadTRBL(t, r, b, l float32),
 //   PadStart(float32), PadEnd(float32)
-// Positioning: Float(), Pos(x, y float32), Inset(Edge),
+// Positioning: Absolute(), Pos(x, y float32), Inset(Edge),
 //   InsetTop(float32), InsetRight(float32), InsetBottom(float32), InsetLeft(float32),
 //   ZOrder(int32), Sticky(StickyOpts), Portal(PortalOpts)
 // Grid: GridCols(...Track), GridRows(...Track), GridAutoCols(Track), GridAutoRows(Track),
@@ -595,7 +595,7 @@ func Transparent() Color // explicit zero-alpha clear; zero Color{} = unset/inhe
 func RGBA(r, g, b, a float32) Color; func PremulRGBA(r, g, b, a float32) Color
 func Hex(rgb uint32) Color; func HexA(rgba uint32) Color; func ParseHex(s string) (Color, bool)
 func DisplayP3(r, g, b, a float32) Color; func Oklch(l, c, h, a float32) Color
-func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color
+func Mix(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color
 // Color methods: IsZero() bool; Space() ColorSpace; RGBA() (r, g, b, a float32); Premul() [4]float32;
 // Mix(other Color, t float32, space ...MixSpace) Color; WithAlpha(float32) Color; ScaleAlpha(float32) Color
 
@@ -638,12 +638,12 @@ type Material struct { Kind MaterialKind; Tint Color; BlurRadius, Saturation flo
 func MaterialNativeGlass(tint ...Color) Material; func MaterialFrosted(blur float32, tint Color) Material
 func MaterialShader(shader gpu.ShaderSource, uniforms ...[3][4]float32) Material
 
-type Style struct { /* unexported; immutable value type — always assign return value */ }
-// Style methods: Bg(Color), Fg(Color), Border(Border), Opacity(float32), Scale(float32), ScaleXY(sx, sy float32),
-//   Translate(dx, dy float32), TranslateX(float32), TranslateY(float32), HoverOut(SpringSpec), SuppressHover(bool), Merge(Style)
-type Interactive struct { Hover, Press, Focus Style; Spring SpringSpec; Source HoverSource }
+type Visual struct { /* unexported; immutable value type — always assign return value */ }
+// Visual methods: Bg(Color), Fg(Color), Border(Border), Opacity(float32), Scale(float32), ScaleXY(sx, sy float32),
+//   Translate(dx, dy float32), TranslateX(float32), TranslateY(float32), HoverOut(SpringSpec), SuppressHover(bool), Merge(Visual)
+type Interactive struct { Hover, Press, Focus Visual; Spring SpringSpec; Source HoverSource }
 
-// Handle Styling, Transform & Compositing methods (return Handle):
+// Node Styling, Transform & Compositing methods (return Node):
 // Background & Borders: Bg(Color), BgBrush(Brush), Fg(Color), Border(Border), Radius(float32),
 //   Corners(tl, tr, br, bl float32), CornerStyle(CornerStyle), Shadow(...Shadow)
 // Layers & Effects: Opacity(float32), Clip(ClipMode), Isolate(BlendMode),
@@ -734,11 +734,11 @@ type AccessProvider interface {
 }
 type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool) }
 
-// Handle Input, Focus, DnD, IME & Access methods (return Handle):
+// Node Input, Focus, DnD, IME & Access methods (return Node):
 // Input: Input(Input), OnClick/OnPointerDown/OnKeyDown/OnOutsidePress(func(*InputEvent)),
 //   OnHover(func(bool)), Cursor(input.Cursor), HitSlop(Edge), Opaque(), PassThrough(),
 //   PassThroughSubtree(...bool), DragWindow(), Disabled(bool), SetInvalid(bool)
-// Focus & IME: Focusable(), FocusNode(FocusNode), TabIndex(int), PreserveFocus(),
+// Focus & IME: Focusable(), Focus(FocusNode), TabIndex(int), PreserveFocus(),
 //   OnFocus(func(bool)), OnBlur(func()), TextInput(TextInputOpts)
 // DnD & A11y: DragSource(DragSource), DropTarget(DropTarget), Access(Access), AccessVirtual(AccessProvider),
 //   AddControls(...*Ref), AddDescribedBy(...*Ref), AddErrorMessage(...*Ref)
@@ -793,25 +793,25 @@ type Anim struct {
 	Size       bool   // animate size (FLIP)
 }
 
-type Float struct { /* unexported */ }
-func ConstFloat(v float32) Float
-func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float
-func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float
-func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float
-func Div(c *Ctx, a, b Float) Float; func Recip(c *Ctx, f Float) Float
-func Lerp(c *Ctx, a, b float32, t Float) Float
-func OnSettle(c *Ctx, f Float, fn func())
+type Channel struct { /* unexported */ }
+func ConstChannel(v float32) Channel
+func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel
+func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel
+func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel
+func Div(c *Ctx, a, b Channel) Channel; func Recip(c *Ctx, f Channel) Channel
+func Lerp(c *Ctx, a, b float32, t Channel) Channel
+func OnSettle(c *Ctx, f Channel, fn func())
 // Float methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
-func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
+func AnimateValue(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
 
 type PresenceSpec struct {
 	Enter, Exit                     SpringSpec
 	EnterTransition, ExitTransition *TransitionSpec
-	From                            Style // declarative enter-from / exit-to (Opacity, Scale, Translate)
+	From Visual // declarative enter-from / exit-to (Opacity, Scale, Translate)
 	KeepMounted, SkipInitialEnter   bool
 }
-func PresenceSpecFromTransition(spec TransitionSpec) PresenceSpec
-type PresenceState struct { Progress Float; Entering, Exiting, Closed bool }
+func PresenceTransition(spec TransitionSpec) PresenceSpec
+type PresenceState struct { Progress Channel; Entering, Exiting, Closed bool }
 
 type ScrollAxes uint8 // ScrollNone, ScrollVertical, ScrollHorizontal, ScrollBoth
 type ScrollIntoOpts struct { Margin Edge; Animate bool; Spring SpringSpec }
@@ -821,7 +821,7 @@ type ScrollOpts struct {
 	SnapPointsX, SnapPointsY []float32; OnOffset func(x, y float32)
 }
 type ScrollState struct { /* unexported; zero-value embeddable & goroutine-safe */ }
-// Offset() (x, y float32); OffsetX(*Ctx) Float; OffsetY(*Ctx) Float; ProgressX(*Ctx) Float; ProgressY(*Ctx) Float;
+// Offset() (x, y float32); OffsetX(*Ctx) Channel; OffsetY(*Ctx) Channel; ProgressX(*Ctx) Channel; ProgressY(*Ctx) Channel;
 // ViewportSize() (w, h float32); ContentSize() (w, h float32); ScrollTo(x, y float32); ScrollBy(dx, dy float32);
 // AnimateTo(x, y float32, opts ...SpringSpec); ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool); Dispose()
 
@@ -839,17 +839,17 @@ type FlyoutSpec struct {
 }
 type Flyout struct { /* unexported */ } // Show(focus bool); Focus(); Close(); Invalidate(); SetAnchor(geom.RectF); OnClose(func()) func()
 
-type HandleBindings struct { /* unexported; zero-alloc value wrapper returned by Handle.Bind() */ }
-// HandleBindings methods: Opacity(Float), Radius(Float), BorderWidth(Float), BorderOpacity(Float),
+type NodeBindings struct { /* unexported; zero-alloc value wrapper returned by Node.Bind() */ }
+// NodeBindings methods: Opacity(Float), Radius(Float), BorderWidth(Float), BorderOpacity(Float),
 //   TranslateX(Float), TranslateY(Float), Scale(Float), ScaleX(Float), ScaleY(Float), Rotate(Float),
 //   Width(Float), Height(Float)
 
 // Handle Motion, Scroll & Pan methods:
-// Animate(Anim), Interactive(Interactive), Bind() HandleBindings, HoverFloat(...SpringSpec) Float,
+// Animate(Anim), Interactive(Interactive), Bind() NodeBindings, HoverChannel(...SpringSpec) Channel,
 // Scroll(...ScrollOpts), OnPan(PanOpts)
 ```
 
-### Dev & Diagnostics (`DevView`)
+### Dev & Diagnostics (`DevRoot`)
 
 ```go [ui_dev_view.go]
 type DevWarning struct { Kind, Severity, Key, Message, Suggestion string; NodeID NodeID; ScopeID uint32; Callsite string }
@@ -863,7 +863,7 @@ type DevNodeInfo struct {
 	FlexDir, MainAlign, CrossAlign, Clip string; HasBg bool; BgHex string; Radius [4]float32; Opacity float32
 	ScrollX, ScrollY, ContentW, ContentH float32; ChildCount int; RebuildCount uint64; ActiveTasks int; Callsite string
 }
-type DevView struct { /* unexported */ }
+type DevRoot struct { /* unexported */ }
 // TreeSnapshot() []DevNodeInfo; Pick(x, y float32) (NodeID, bool); FocusKey(key NodeKey, opts ...FocusOpts);
 // AuditParity(maxDelta float64) error; Diagnostics() DevDiagnostics; SetDiagnostics(bool); ClearDiagnostics();
 // SetCallsites(bool); CallsitesEnabled() bool; ClearNodeOverride(NodeID); ClearAllOverrides(); ClearTaskHistory()

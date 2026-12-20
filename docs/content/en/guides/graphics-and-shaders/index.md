@@ -56,8 +56,8 @@ wires = [
 
 | Use Case | API | Why |
 | :--- | :--- | :--- |
-| Chrome, borders, gradients, shadows, backdrop blur | `ui.Handle` (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropFilters`) | Zero-rebuild L1 interactive/motion leasing and automatic dirty-rect tracking. |
-| Charts, waveforms, vector overlays | `Handle.Draw` / `Handle.DrawOver` (`*ui.Canvas`) | Retained per-node segments; `ref.RequestDraw()` redraws without layout. |
+| Chrome, borders, gradients, shadows, backdrop blur | `ui.Node` (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropFilters`) | Zero-rebuild L1 interactive/motion leasing and automatic dirty-rect tracking. |
+| Charts, waveforms, vector overlays | `Node.Draw` / `Node.DrawOver` (`*ui.Canvas`) | Retained per-node segments; `ref.RequestDraw()` redraws without layout. |
 | PNG/JPEG/WebP bitmaps and thumbnails | `c.Resources().UploadImage` / `UploadImageBytes` + `ui.Image` (+ `ui.Task` for async decode) | Managed :hl[128 MiB]{color="blue"} LRU `ImageCache` with pinning and eviction. |
 | Icons, illustrations, themed diagrams | `svg.Parse` / `svg.ParseBasic` + `ui.SVG` | Pure-Go DOM/CSS compilation and GPU curve rendering. |
 | Procedural effects, glass, color grading | `*.etch.wgsl` + `go tool etch shaders` + `ui.Shader` / `ui.MaterialShader` | AOT-compiled SPIR-V 1.6, MSL 3.0/`MTLLib`, and HLSL SM 5.1; zero runtime compiler bloat. |
@@ -67,7 +67,7 @@ wires = [
 
 | Symbol | Import Path | Behavior |
 | :--- | :--- | :--- |
-| `ui` | `ekesti.dev/etch/ui` | Widgets & draw hooks (`Image`, `Texture`, `SVG`, `Shader`, `Handle.Draw`/`DrawOver`), `Canvas`, `Brush`, `Shadow`, `Material`, and `c.Resources()`. |
+| `ui` | `ekesti.dev/etch/ui` | Widgets & draw hooks (`Image`, `Texture`, `SVG`, `Shader`, `Node.Draw`/`DrawOver`), `Canvas`, `Brush`, `Shadow`, `Material`, and `c.Resources()`. |
 | `geom` | `ekesti.dev/etch/gfx/geom` | `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`. |
 | `gpu` | `ekesti.dev/etch/gfx/gpu` | Generational handles, opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`. |
 | `svg` | `ekesti.dev/etch/gfx/svg` | Pure-Go SVG parser, CSS cascade, path builder, stroke expander, and immutable `*svg.Doc`. |

@@ -298,7 +298,7 @@ paths.Set(paths.UserData, "")                 // clear override
 
 ## 3. Theme & Accessibility (`sys/theme`)
 
-Atomic, thread-safe reads; inside `ui.View`, prefer `c.Env()` (which auto-updates and rebuilds).
+Atomic, thread-safe reads; inside `ui.Root`, prefer `c.Env()` (which auto-updates and rebuilds).
 
 ::param-field{name="Accent" type="color.NRGBA" default="system"}
 Desktop accent color.
