@@ -53,7 +53,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 		rootBuilds++
 		widgets.StackedBarChart(c, samplesState.Get(c), func(c *ui.Ctx, parts widgets.StackedBarChartParts) {
 			lastParts = parts
-			canvasRef = ui.UseRef(c)
+			canvasRef = ui.Use[ui.Ref](c)
 			parts.Canvas.Ref(canvasRef).Size(ui.Px(480), ui.Px(100)).Pos(10, 10)
 		}, widgets.StackedBarChartOpts{
 			MaxValue:      20,

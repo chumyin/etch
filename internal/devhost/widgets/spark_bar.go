@@ -63,7 +63,7 @@ type stackedBarMem struct {
 	maxVal          float32
 	samples         []BarSample
 	opts            StackedBarChartOpts
-	rev             *ui.State[uint64]
+	rev             ui.State[uint64]
 }
 
 // StackedBarChart renders a high-density interactive stacked bar histogram
@@ -83,13 +83,10 @@ func StackedBarChart(
 	}
 
 	ui.Scope(c, func(c *ui.Ctx) {
-		mem := ui.Use(c, func() *stackedBarMem {
-			return &stackedBarMem{
-				hoveredIdx:      -1,
-				selectedIdx:     o.SelectedIndex,
-				lastOptSelected: o.SelectedIndex,
-				rev:             ui.NewState(uint64(0)),
-			}
+		mem := ui.Use[stackedBarMem](c, func(s *stackedBarMem) {
+			s.hoveredIdx = -1
+			s.selectedIdx = o.SelectedIndex
+			s.lastOptSelected = o.SelectedIndex
 		})
 		_ = mem.rev.Get(c)
 

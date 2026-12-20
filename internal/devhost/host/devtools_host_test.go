@@ -484,14 +484,12 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 	var drawRef *ui.Ref
 	var drawTick atomic.Int32
 	v := uibridge.NewView(surf, func(c *ui.Ctx) {
-		if drawRef == nil {
-			drawRef = ui.UseRef(c)
-		}
+		drawRef = ui.Use[ui.Ref](c)
 		ui.Col(c).Size(ui.Px(800), ui.Px(600)).Body(func() {
 			ui.Scope(c, func(sc *ui.Ctx) {
 				ui.Box(sc).TestID("live-card").Pos(20, 30).Size(ui.Px(160), ui.Px(80)).Bg(cardColor.Get(sc))
 			})
-			ui.Draw(c, func(cv *ui.Canvas, r geom.RectF) {
+			ui.Box(c).Draw(func(cv *ui.Canvas, r geom.RectF) {
 				alpha := float32(0.5)
 				if drawTick.Load() > 0 {
 					alpha = 0.9

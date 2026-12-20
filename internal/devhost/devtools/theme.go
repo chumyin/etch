@@ -198,7 +198,7 @@ func StyleUnderlineTabHandle(
 		Gap(5).
 		Center()
 	if !active {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+		h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 	}
 	indTarget := float32(0)
 	if active {
@@ -240,8 +240,9 @@ func StyleUnderlineTabHandle(
 			Radius(1).
 			Bg(accent).
 			TransformOrigin(0.5, 1.0).
-			BindScaleX(indProg).
-			BindOpacity(indProg)
+			Bind().
+			ScaleX(indProg).
+			Opacity(indProg)
 	})
 }
 

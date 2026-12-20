@@ -11,7 +11,7 @@ import (
 )
 
 func renderTasksSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	tasks := snap.tasks
 
 	var jumpFocus JumpFocus
@@ -156,7 +156,7 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 				if ti.Restarts > 0 {
 					Chip(c, fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill)
 				}
-				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
+				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
 			})
 			ownerMeta := timeText
 			if ti.Callsite != "" {
@@ -167,7 +167,7 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 			} else if ti.Label != "" {
 				ownerMeta += fmt.Sprintf(" · %q", ti.Label)
 			}
-			ui.Text(c, ownerMeta, StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
+			ui.Text(c, ownerMeta, StyleMonoSmall()).Fg(ColTextDim).Truncate(ui.TruncateEnd)
 		})
 
 		if ti.NodeID != 0 || ti.ScopeID != 0 {

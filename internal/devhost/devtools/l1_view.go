@@ -38,9 +38,9 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 	jankCount := len(st.JankBundle.Frames)
 	st.mu.RUnlock()
 
-	l1Scroll := ui.UseScrollState(c)
-	navMem := ui.Use(c, func() *l1NavMem {
-		return &l1NavMem{cardY: make(map[string]float32, 6)}
+	l1Scroll := ui.Use[ui.ScrollState](c)
+	navMem := ui.Use[l1NavMem](c, func(s *l1NavMem) {
+		s.cardY = make(map[string]float32, 6)
 	})
 
 	activeSpot := ""
@@ -65,7 +65,7 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 		Bg(ColWell).
 		Access(ui.Access{Role: input.RoleGroup, Label: "L1 Runtime Observability", TestID: "devtools-l1-tab"}).
 		Body(func() {
-			ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
+			devResponsive(c, func(c *ui.Ctx, w, _ float32) {
 				narrow := w < 420
 				wide := w >= 580
 
@@ -260,7 +260,7 @@ func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, xray ctl.Xr
 			if len(l1.Surface.DirtyBits) > 0 {
 				metaParts = append(metaParts, strings.Join(l1.Surface.DirtyBits, ","))
 			}
-			ui.Text(c, strings.Join(metaParts, " · "), StyleMonoSmall()).W(ui.Fill).Fg(ColTextMuted).Ellipsis()
+			ui.Text(c, strings.Join(metaParts, " · "), StyleMonoSmall()).W(ui.Fill).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 		})
 	})
 }
@@ -335,7 +335,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, storedJank int, s
 				ui.Row(c).W(ui.Flex(1)).H(ui.Px(17)).Gap(4).Cross(ui.AlignCenter).Body(func() {
 					ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(cCol)
 					ui.Text(c, name, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-					ui.Text(c, fmt.Sprintf("%d", cnt), StyleMonoSmall()).Fg(cCol).Ellipsis()
+					ui.Text(c, fmt.Sprintf("%d", cnt), StyleMonoSmall()).Fg(cCol).Truncate(ui.TruncateEnd)
 				})
 			})
 		}
@@ -371,7 +371,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, storedJank int, s
 			attr := a
 			ui.Key(c, 100+i, func() {
 				ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(6, 0).Radius(3).Bg(ColWell).
-					Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 					Cursor(input.CursorPointer).
 					OnClick(func(*ui.InputEvent) {
 						if attr.ScopeID != 0 {
@@ -427,7 +427,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, spotlight, wid
 			modCol = ColCoral
 		}
 		ui.Row(c).W(ui.Fill).H(ui.Px(16)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Text(c, ptrTxt, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+			ui.Text(c, ptrTxt, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 			ui.Text(c, modTxt, StyleMonoSmall()).Fg(modCol).NoWrap()
 		})
 
@@ -480,7 +480,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, spotlight, wid
 							ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap()
 							ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap()
 							if ev.BlockedBy != "" {
-								ui.Text(c, ev.BlockedBy, StyleMonoSmall()).Fg(ColCoral).Ellipsis()
+								ui.Text(c, ev.BlockedBy, StyleMonoSmall()).Fg(ColCoral).Truncate(ui.TruncateEnd)
 							}
 						})
 						if targetID != 0 {
@@ -616,7 +616,7 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, mot MotionClockSt
 					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 						Chip(c, tr.Kind, kindCol, ColTrackBg)
 						ui.Text(c, fmt.Sprintf("#%d:%d", tr.Slot, tr.Gen), StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-						ui.Text(c, fmt.Sprintf("%.2f → %.2f (v=%.1f)", tr.Value, tr.Target, tr.Velocity), StyleMonoSmall()).Fg(ColText).Ellipsis()
+						ui.Text(c, fmt.Sprintf("%.2f → %.2f (v=%.1f)", tr.Value, tr.Target, tr.Velocity), StyleMonoSmall()).Fg(ColText).Truncate(ui.TruncateEnd)
 					})
 					ui.Text(c, stateTxt, StyleMonoSmall()).Fg(stateCol).NoWrap()
 				})

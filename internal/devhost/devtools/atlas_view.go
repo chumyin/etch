@@ -20,7 +20,7 @@ type memSlice struct {
 }
 
 func renderAtlasSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	atlas := snap.atlas
 	tel := snap.xray.Telemetry
 	if tel.ItemCount == 0 && snap.l1.Telemetry != nil {
@@ -108,7 +108,7 @@ func renderAtlasSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 									ui.Row(c).W(ui.Flex(1)).H(ui.Fill).Cross(ui.AlignCenter).Gap(4).Body(func() {
 										ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(s.color)
 										ui.Text(c, s.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-										ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
+										ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
 									})
 								})
 							}
@@ -198,7 +198,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 		W(ui.Fill).
 		H(ui.Hug).
 		Bg(ColPlate).
-		Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 		PadXY(10, 6).
 		Gap(4).
 		Body(func() {
@@ -211,7 +211,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 						metaTxt = "Idle (0 pages)"
 						metaCol = ColTextDim
 					}
-					ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).Ellipsis()
+					ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).Truncate(ui.TruncateEnd)
 				})
 
 				ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {

@@ -14,7 +14,7 @@ import (
 )
 
 func renderJankTabView(c *ui.Ctx, st *Store, snap perfSnapshot) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	pane.ScrollArea(c, scrollSt, func(c *ui.Ctx) {
 		ui.Col(c).W(ui.Fill).H(ui.Hug).PadAll(10).Gap(10).Body(func() {
 			renderJankTriageSection(c, st, snap)
@@ -164,7 +164,7 @@ func renderJankRow(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, key uint64,
 			toggleSelect()
 		})
 	if !selected {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+		h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 	}
 	h.Body(func() {
 		ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
@@ -174,7 +174,7 @@ func renderJankRow(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, key uint64,
 					ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", key), Color: ColTextStrong},
 					ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 					ui.TextSpan{Text: fmt.Sprintf("· Peak %s (%.1fms) · %dp/%db", topName, float64(topNS)/1e6, entry.PrimCount, entry.BatchCount), Color: ColTextMuted},
-				).TextStyle(StyleMonoSmall()).Ellipsis()
+				).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
 			})
 
 			if entry.CaptureID != 0 {
@@ -195,7 +195,7 @@ func renderJankRow(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, key uint64,
 		})
 
 		if entry.Cause != "" {
-			ui.Text(c, entry.Cause, StyleMonoSmall()).Fg(ColAmber).Ellipsis().W(ui.Fill)
+			ui.Text(c, entry.Cause, StyleMonoSmall()).Fg(ColAmber).Truncate(ui.TruncateEnd).W(ui.Fill)
 		}
 
 		// Proportional 4px phase micro-bar.
@@ -305,7 +305,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, snap perfSnapshot, entr
 					ui.TextSpan{Text: fmt.Sprintf("WATERFALL · Seq #%d ", entry.Seq), Color: ColIce},
 					ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 					ui.TextSpan{Text: fmt.Sprintf("(+%.2fms > %.1fms)", overMS, thr), Color: ColTextMuted},
-				).TextStyle(StyleMonoSmall()).Ellipsis()
+				).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
 
 				DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 					Compact:   true,

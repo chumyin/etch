@@ -149,7 +149,7 @@ func renderPropKV(c *ui.Ctx, key, val string, valCol ui.Color) {
 			ui.RichText(c,
 				ui.TextSpan{Text: key + ": ", Color: ColAttr},
 				ui.TextSpan{Text: val + ";", Color: valCol},
-			).TextStyle(StyleMonoSmall()).Ellipsis()
+			).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -164,12 +164,10 @@ func renderInlineScrubToken(
 	dashZero bool,
 	onChange func(float64),
 ) ui.Handle {
-	mem := ui.Use(c, func() *scrubSyncMem {
-		return &scrubSyncMem{
-			val:     ui.NewState(extVal),
-			lastExt: extVal,
-			inited:  true,
-		}
+	mem := ui.Use[scrubSyncMem](c, func(s *scrubSyncMem) {
+		s.val = ui.NewState(extVal)
+		s.lastExt = extVal
+		s.inited = true
 	})
 	if !mem.inited || math.Abs(extVal-mem.lastExt) > 1e-4 {
 		mem.lastExt = extVal

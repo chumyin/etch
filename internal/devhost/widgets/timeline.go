@@ -276,8 +276,8 @@ type timelineMem struct {
 	samples          []BarSample
 	opts             TimelineChartOpts
 	vpState          *ui.State[TimelineViewport]
-	localVP          *ui.State[TimelineViewport]
-	rev              *ui.State[uint64]
+	localVP          ui.State[TimelineViewport]
+	rev              ui.State[uint64]
 	dragMode         timelineDragMode
 	downX            float32
 	downY            float32

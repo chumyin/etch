@@ -116,7 +116,7 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 	}
 	st.mu.RUnlock()
 
-	ui.Responsive(c, func(c *ui.Ctx, vpW, _ float32) {
+	devResponsive(c, func(c *ui.Ctx, vpW, _ float32) {
 		compact := vpW < 560
 		showIcons := vpW >= 640
 
@@ -225,7 +225,7 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 }
 
 func renderTimelineSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selFrameIdx int, vpW float32) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	hoveredHistIdx := ui.UseState(c, -1)
 	hoveredAllIdx := hoveredHistIdx.Get(c)
 
@@ -645,7 +645,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 		}
 
 		renderPhaseLegendWrap(c)
-		ui.Text(c, "Drag to pan (Select tool or Shift+Drag for range) · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
+		ui.Text(c, "Drag to pan (Select tool or Shift+Drag for range) · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).Fg(ColTextDim).Truncate(ui.TruncateEnd)
 	})
 }
 
@@ -759,7 +759,7 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 		ui.Row(c).W(ui.Flex(1)).H(ui.Px(18)).Gap(3).Cross(ui.AlignCenter).Body(func() {
 			ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(col)
 			ui.Text(c, name, StyleMonoSmall()).Fg(ColTextDim).NoWrap()
-			ui.Text(c, val, StyleMonoSmall()).Fg(col).Ellipsis()
+			ui.Text(c, val, StyleMonoSmall()).Fg(col).Truncate(ui.TruncateEnd)
 		})
 	}
 
@@ -768,7 +768,7 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 			Access(ui.Access{Role: input.RoleGroup, Label: "Inspected Frame Breakdown", TestID: "perf-frame-breakdown"}).
 			Body(func() {
 				ui.Row(c).Fill().Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Text(c, "No frames recorded yet — interact with app.", StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
+					ui.Text(c, "No frames recorded yet — interact with app.", StyleMonoSmall()).Fg(ColTextDim).Truncate(ui.TruncateEnd)
 					renderQuickSubButtons(c, st, true)
 				})
 			})
@@ -814,7 +814,7 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 							durMS(rec.Phases[probe.PhaseCompile]),
 							durMS(rec.Phases[probe.PhaseGPUEncode]),
 							durMS(rec.Phases[probe.PhaseGPUPresent])),
-							StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+							StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 					})
 					ToolbarGroup(c, func() {
 						if hasCap {
@@ -840,7 +840,7 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 						DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45))
-						ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).Ellipsis()
+						ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).Truncate(ui.TruncateEnd)
 					})
 					ToolbarGroup(c, func() {
 						if hasCap {

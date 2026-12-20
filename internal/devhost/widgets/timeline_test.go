@@ -130,7 +130,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 		rootBuilds++
 		widgets.TimelineChart(c, samplesState.Get(c), vpState, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
 			lastParts = parts
-			canvasRef = ui.UseRef(c)
+			canvasRef = ui.Use[ui.Ref](c)
 			parts.Canvas.Ref(canvasRef).Size(ui.Px(400), ui.Px(140)).Pos(20, 10)
 		}, widgets.TimelineChartOpts{
 			MaxValue:       20,

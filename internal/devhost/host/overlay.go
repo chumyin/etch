@@ -198,7 +198,7 @@ func NewOverlay(nowFn func() time.Time) *Overlay {
 		nowFn:     nowFn,
 		baseTime:  nowFn(),
 		dockState: ui.NewState(widgets.DockState{Edge: widgets.DockBottom, Offset: 0.5}),
-		errScroll: ui.NewScrollState(),
+		errScroll: &ui.ScrollState{},
 		rev:       ui.NewState[uint64](1),
 	}
 }

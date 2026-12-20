@@ -63,22 +63,26 @@ func TestDevTokensAndHotPatch(t *testing.T) {
 	defer unregF()
 
 	builds := 0
+	innerBuilds := 0
 	v := ui.New(func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Gap(8).Body(func() {
-			ui.Box(c).Size(ui.Px(120), ui.Px(40)).
-				Bg(ui.StateColor(c, accent)).
-				BindOpacity(ui.StateFloat(c, opacity)).
-				Access(ui.Access{TestID: "hero-card", Label: "Hero Card"}).
-				Body(func() {
-					ui.Text(c, "Etch", text.Style{Size: 14})
-				})
+			ui.Scope(c, func(c *ui.Ctx) {
+				innerBuilds++
+				h := ui.Box(c).Size(ui.Px(120), ui.Px(40)).
+					Bg(accent.Get(c)).
+					Access(ui.Access{TestID: "hero-card", Label: "Hero Card"}).
+					Body(func() {
+						ui.Text(c, "Etch", text.Style{Size: 14})
+					})
+				h.Bind().Opacity(ui.Spring(c, opacity.Get(c), ui.SpringSpec{Instant: true}))
+			})
 		})
 	}, ui.ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	uibridge.RebuildFrame(v)
-	if builds != 1 {
-		t.Fatalf("expected 1 initial build, got %d", builds)
+	if builds != 1 || innerBuilds != 1 {
+		t.Fatalf("expected 1 initial root/inner build, got root=%d inner=%d", builds, innerBuilds)
 	}
 
 	accent.Set(ui.Hex(0xff8800))
@@ -88,6 +92,9 @@ func TestDevTokensAndHotPatch(t *testing.T) {
 	}
 	if builds != 1 {
 		t.Fatalf("token color/opacity hot-patch should not rebuild root scope (builds=%d)", builds)
+	}
+	if innerBuilds != 2 {
+		t.Fatalf("expected scoped hero-card rebuild on token patch, got innerBuilds=%d", innerBuilds)
 	}
 }
 

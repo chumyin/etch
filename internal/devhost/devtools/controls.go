@@ -59,11 +59,11 @@ type ctrlNavMem struct {
 }
 
 func renderControlsTabImpl(c *ui.Ctx, st *Store) {
-	ctrlScroll := ui.UseScrollState(c)
-	navMem := ui.Use(c, func() *ctrlNavMem { return &ctrlNavMem{} })
+	ctrlScroll := ui.Use[ui.ScrollState](c)
+	navMem := ui.Use[ctrlNavMem](c)
 
 	ui.Col(c).Fill().Bg(ColWell).Body(func() {
-		ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
+		devResponsive(c, func(c *ui.Ctx, w, _ float32) {
 			_ = st.Rev.Get(c)
 			var jumpFocus JumpFocus
 			if st.JumpFocus != nil {
@@ -143,7 +143,7 @@ func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState, wide bool) {
 	case math.Abs(env.Scale-1.5) < 0.2:
 		scaleStr = "1.5x"
 	}
-	scaleState := ui.Use(c, func() *ui.State[string] { return ui.NewState(scaleStr) })
+	scaleState := ui.UseState(c, scaleStr)
 	if scaleState.Peek() != scaleStr {
 		scaleState.Set(scaleStr)
 	}
@@ -234,7 +234,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 	case mot.TimeScale > 0 && math.Abs(mot.TimeScale-0.25) < 0.05:
 		curSpeed = speed025x
 	}
-	speedState := ui.Use(c, func() *ui.State[motionSpeedOption] { return ui.NewState(curSpeed) })
+	speedState := ui.UseState(c, curSpeed)
 	if speedState.Peek() != curSpeed {
 		speedState.Set(curSpeed)
 	}
@@ -340,11 +340,11 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 		if auditIdle.Idle && len(auditIdle.Blockers) == 0 {
 			ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
 				icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
-				ui.Text(c, "Surface idle (0 active channels, 0 timers)", StyleMonoSmall()).Fg(ColEmerald).Ellipsis()
+				ui.Text(c, "Surface idle (0 active channels, 0 timers)", StyleMonoSmall()).Fg(ColEmerald).Truncate(ui.TruncateEnd)
 			})
 		} else if len(auditIdle.Blockers) == 0 {
 			ui.Text(c, fmt.Sprintf("Ticking: %d channels, %d leases, %d timers, %d tasks",
-				auditIdle.ActiveChannels, auditIdle.ActiveHoverLeases, auditIdle.ActiveTimers, auditIdle.ActiveTasks), StyleMonoSmall()).Fg(ColAmber).Ellipsis()
+				auditIdle.ActiveChannels, auditIdle.ActiveHoverLeases, auditIdle.ActiveTimers, auditIdle.ActiveTasks), StyleMonoSmall()).Fg(ColAmber).Truncate(ui.TruncateEnd)
 		} else {
 			limit := min(len(auditIdle.Blockers), 4)
 			for i := range limit {
@@ -353,7 +353,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 				ui.Key(c, i, func() {
 					row := ui.Row(c).W(ui.Fill).H(ui.Px(24)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if hasNode {
-						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							st.JumpToElement(nid)
 						})
 					}
@@ -366,7 +366,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 							}
 							ui.Text(c, b.ID, StyleMonoSmall()).Fg(idCol).NoWrap()
 							if b.Detail != "" {
-								ui.Text(c, b.Detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+								ui.Text(c, b.Detail, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 							}
 						})
 						if hasNode {
@@ -477,7 +477,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Access(ui.Access{Role: input.RoleListItem, Label: w.Code + " " + w.Message, TestID: fmt.Sprintf("devtools-warning-row-%d", i)})
 					if nid != 0 || sid != 0 {
-						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							if nid != 0 {
 								st.JumpToElement(nid)
 							} else if sid != 0 {
@@ -498,7 +498,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 								detail = w.Callsite + " — " + detail
 							}
 							if detail != "" {
-								ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+								ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 							}
 						})
 						if nid != 0 || sid != 0 {
@@ -533,7 +533,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 		if len(audit.Issues) == 0 {
 			ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
 				icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
-				ui.Text(c, fmt.Sprintf("0 layout issues across %d nodes", audit.NodeCount), StyleMonoSmall()).Fg(ColEmerald).Ellipsis()
+				ui.Text(c, fmt.Sprintf("0 layout issues across %d nodes", audit.NodeCount), StyleMonoSmall()).Fg(ColEmerald).Truncate(ui.TruncateEnd)
 			})
 			return
 		}
@@ -544,7 +544,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 			ui.Key(c, i, func() {
 				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if nid != 0 {
-					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(nid)
 					})
 				}
@@ -554,7 +554,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 						if nid != 0 {
 							ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
 						}
-						ui.Text(c, iss.Detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+						ui.Text(c, iss.Detail, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 					})
 					if nid != 0 {
 						icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
@@ -601,7 +601,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 			ui.Key(c, i, func() {
 				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if targetID != 0 {
-					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(targetID)
 					})
 				}
@@ -610,9 +610,9 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 						ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 						ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap()
 						ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap()
-						ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+						ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 					})
-					ui.Text(c, strings.TrimSpace(targetTxt), StyleMonoSmall()).Fg(ColIce).Ellipsis()
+					ui.Text(c, strings.TrimSpace(targetTxt), StyleMonoSmall()).Fg(ColIce).Truncate(ui.TruncateEnd)
 				})
 			})
 		}

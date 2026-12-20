@@ -129,7 +129,7 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 		}
 
 		ui.Key(c, "insp-body", func() {
-			inspScroll := ui.UseScrollState(c)
+			inspScroll := ui.Use[ui.ScrollState](c)
 			pane.ScrollArea(c, inspScroll, func(c *ui.Ctx) {
 				ui.Col(c).
 					W(ui.Fill).
@@ -170,7 +170,7 @@ func renderNoSelectionSummary(c *ui.Ctx, st *Store, roots []uint64) {
 	issues := append([]ctl.LayoutIssue(nil), st.AuditLayout.Issues...)
 	st.mu.RUnlock()
 
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	pane.ScrollArea(c, scrollSt, func(c *ui.Ctx) {
 		ui.Col(c).W(ui.Fill).H(ui.Hug).PadAll(10).Gap(8).Body(func() {
 			DevCard(c, "ELEMENT INSPECTOR", icon.Layers, true, nil, func() {
@@ -219,11 +219,11 @@ func renderNoSelectionSummary(c *ui.Ctx, st *Store, roots []uint64) {
 								Bg(ColCoralFill).
 								Cross(ui.AlignCenter).
 								Cursor(input.CursorPointer).
-								Interactive(ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), ui.SpringSnappy()).
+								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), Spring: ui.SpringSnappy()}).
 								OnClick(func(*ui.InputEvent) { st.SelectNode(nid) }).
 								Body(func() {
 									Chip(c, issue.Kind, ColCoral, ColWell)
-									ui.Text(c, issue.Detail, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
+									ui.Text(c, issue.Detail, StyleMonoSmall()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
 								})
 						})
 					}
@@ -259,7 +259,7 @@ func renderSelectedNodeHeader(c *ui.Ctx, n ui.DevNodeInfo) {
 		ui.Row(c).W(ui.Fill).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 			ui.Text(c, fmt.Sprintf("%.1f×%.1f @ (%.1f, %.1f)", n.Bounds.W, n.Bounds.H, n.Bounds.X, n.Bounds.Y), StyleMonoSmall()).Fg(ColText).NoWrap()
 			if n.Callsite != "" {
-				ui.Text(c, n.Callsite, StyleMonoSmall()).Fg(ColViolet).Ellipsis()
+				ui.Text(c, n.Callsite, StyleMonoSmall()).Fg(ColViolet).Truncate(ui.TruncateEnd)
 			}
 		})
 	})

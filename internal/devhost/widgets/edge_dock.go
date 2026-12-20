@@ -60,15 +60,15 @@ type EdgeDockParts struct {
 }
 
 type edgeDockCtrl struct {
-	fallbackDock   *ui.State[DockState]
-	dragging       *ui.State[bool]
-	hovering       *ui.State[bool]
-	dragX          *ui.State[float32]
-	dragY          *ui.State[float32]
-	vpW            *ui.State[float32]
-	vpH            *ui.State[float32]
-	natW           *ui.State[float32]
-	natH           *ui.State[float32]
+	fallbackDock   ui.State[DockState]
+	dragging       ui.State[bool]
+	hovering       ui.State[bool]
+	dragX          ui.State[float32]
+	dragY          ui.State[float32]
+	vpW            ui.State[float32]
+	vpH            ui.State[float32]
+	natW           ui.State[float32]
+	natH           ui.State[float32]
 	hasMeasured    bool
 	posInitialized bool
 
@@ -114,23 +114,13 @@ func EdgeDock(
 
 	ui.Box(c).Float().Pos(0, 0).Fill().PassThrough().Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			ctrl := ui.Use(c, func() *edgeDockCtrl {
-				return &edgeDockCtrl{
-					fallbackDock: ui.NewState(DockState{Edge: DockBottom, Offset: 0.5}),
-					dragging:     ui.NewState(false),
-					hovering:     ui.NewState(false),
-					dragX:        ui.NewState[float32](0),
-					dragY:        ui.NewState[float32](0),
-					vpW:          ui.NewState[float32](0),
-					vpH:          ui.NewState[float32](0),
-					natW:         ui.NewState[float32](0),
-					natH:         ui.NewState[float32](0),
-				}
+			ctrl := ui.Use[edgeDockCtrl](c, func(s *edgeDockCtrl) {
+				s.fallbackDock.Set(DockState{Edge: DockBottom, Offset: 0.5})
 			})
 
 			dockSt := dock
 			if dockSt == nil {
-				dockSt = ctrl.fallbackDock
+				dockSt = &ctrl.fallbackDock
 			}
 
 			vp := c.Viewport()
@@ -244,7 +234,8 @@ func EdgeDock(
 					}
 				}).
 				Body(func() {
-					h := ui.Box(c).Float().Pos(0, 0).BindTranslate(posX, posY).Clip(ui.ClipRounded)
+					h := ui.Box(c).Float().Pos(0, 0).Clip(ui.ClipRounded)
+					h.Bind().TranslateX(posX).TranslateY(posY)
 					if measured {
 						h = h.Size(ui.Px(curW), ui.Px(curH))
 					} else {

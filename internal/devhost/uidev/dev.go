@@ -22,7 +22,7 @@ func init() {
 var noopFn = func() {}
 
 type devStateSlot[T any] struct {
-	state *ui.State[T]
+	state ui.State[T]
 	unsub func()
 }
 
@@ -56,22 +56,19 @@ func Persist[T any](key string, s *ui.State[T]) func() {
 	)
 }
 
-// UseState creates a scope-pinned ui.State[T] via ui.Use(c, ...) whose JSON value is
-// preserved across dev reloads under key and automatically unregistered when the
-// scope unmounts. Outside dev mode (devparam.IsDev() == false), it lowers directly to
-// ui.Use(c, func() *ui.State[T] { return ui.NewState(initial) }) with zero wrapper overhead.
+// UseState creates a scope-pinned ui.State[T] whose JSON value is preserved
+// across dev reloads under key and automatically unregistered when the scope
+// unmounts. Outside dev mode (devparam.IsDev() == false), it lowers directly to
+// ui.UseState(c, initial) with zero wrapper overhead.
 func UseState[T any](c *ui.Ctx, key string, initial T) *ui.State[T] {
 	if !devparam.IsDev() || strings.TrimSpace(key) == "" {
-		return ui.Use(c, func() *ui.State[T] { return ui.NewState(initial) })
+		return ui.UseState(c, initial)
 	}
-	slot := ui.Use(c, func() *devStateSlot[T] {
-		st := ui.NewState(initial)
-		return &devStateSlot[T]{
-			state: st,
-			unsub: Persist(key, st),
-		}
+	slot := ui.Use[devStateSlot[T]](c, func(s *devStateSlot[T]) {
+		s.state.Set(initial)
+		s.unsub = Persist(key, &s.state)
 	})
-	return slot.state
+	return &slot.state
 }
 
 type tokenEntry struct {

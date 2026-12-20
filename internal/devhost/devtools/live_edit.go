@@ -43,12 +43,10 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 	if parsed, ok := ui.ParseHex(curBgHex); ok {
 		curColor = parsed
 	}
-	colMem := ui.Use(c, func() *colorSyncMem {
-		return &colorSyncMem{
-			state:  ui.NewState(curColor),
-			lastID: nodeID,
-			lastBg: curBgHex,
-		}
+	colMem := ui.Use[colorSyncMem](c, func(s *colorSyncMem) {
+		s.state = ui.NewState(curColor)
+		s.lastID = nodeID
+		s.lastBg = curBgHex
 	})
 	if colMem.lastID != nodeID || (curTokenTarget == "" && colMem.lastBg != curBgHex) {
 		colMem.lastID = nodeID
@@ -156,7 +154,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				}
 				selSpans[sn] = ui.TextSpan{Text: " {", Color: ColTextDim}
 				sn++
-				ui.RichText(c, selSpans[:sn]...).TextStyle(StyleMonoSmall()).Ellipsis().W(ui.Fill)
+				ui.RichText(c, selSpans[:sn]...).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd).W(ui.Fill)
 
 				renderRuleLine(c, "size", func() {
 					renderInlineScrubToken(c, effW, 44, ColNum, "Edit Width", "devtools-edit-w", 0, 4096, 1, 0, false, func(v float64) {
@@ -210,7 +208,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							if node.MainAlign != "" {
 								flexVal += " · " + node.MainAlign
 							}
-							ui.Text(c, flexVal+";", StyleMonoSmall()).Fg(ColStr).Ellipsis()
+							ui.Text(c, flexVal+";", StyleMonoSmall()).Fg(ColStr).Truncate(ui.TruncateEnd)
 						})
 					})
 				}
@@ -237,7 +235,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						Gap(4).
 						Cross(ui.AlignCenter).
 						Cursor(input.CursorPointer).
-						Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 						OnClick(func(*ui.InputEvent) {
 							tokenTarget.Set("")
 							pickerOpen.Set(!isPickerOpen)
@@ -280,7 +278,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						Radius(2).
 						Bg(ColWell).
 						Border(ui.Stroke(1, ColHairline)).
-						Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 						Center().
 						Cursor(input.CursorPointer).
 						OnClick(func(*ui.InputEvent) {
@@ -449,7 +447,7 @@ func renderOverrideSlider(c *ui.Ctx, label string, cur, minV, maxV, step float32
 	ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 		ui.Text(c, label, StyleLabel()).W(ui.Px(84)).Fg(ColText).NoWrap()
 		ui.Box(c).W(ui.Flex(1)).H(ui.Px(18)).Body(func() {
-			ui.Responsive(c, func(c *ui.Ctx, rw, _ float32) {
+			devResponsive(c, func(c *ui.Ctx, rw, _ float32) {
 				trackW := max(rw, 32)
 				control.Slider(c, valSt, func(c *ui.Ctx, sp control.SliderParts) {
 					sp.Root.Size(ui.Px(trackW), ui.Px(18))

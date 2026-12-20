@@ -131,8 +131,8 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 }
 
 type inWindowSashState struct {
-	dragging *ui.State[bool]
-	hovered  *ui.State[bool]
+	dragging ui.State[bool]
+	hovered  ui.State[bool]
 	startExt float32
 }
 
@@ -206,12 +206,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 	if !initialized {
 		initState.Set(true)
 	}
-	sash := ui.Use(c, func() *inWindowSashState {
-		return &inWindowSashState{
-			dragging: ui.NewState(false),
-			hovered:  ui.NewState(false),
-		}
-	})
+	sash := ui.Use[inWindowSashState](c)
 	isDragging := sash.dragging.Get(c)
 	isHovered := sash.hovered.Get(c)
 	sp := spring
@@ -428,10 +423,10 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									Gap(8).
 									Body(func() {
 										ui.Box(c).Size(ui.Px(8), ui.Px(8)).Radius(4).Bg(devtools.ColCoral)
-										ui.Text(c, "Etch  ·  "+title, devtools.StyleTitle()).Fg(devtools.ColCoral).Ellipsis()
+										ui.Text(c, "Etch  ·  "+title, devtools.StyleTitle()).Fg(devtools.ColCoral).Truncate(ui.TruncateEnd)
 									})
 								ui.Text(c, "Window stayed live — fix and save a file to reload automatically", devtools.StyleBody()).
-									Fg(devtools.ColTextMuted).Ellipsis()
+									Fg(devtools.ColTextMuted).Truncate(ui.TruncateEnd)
 							})
 
 						ui.Row(c).
@@ -447,7 +442,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									PadXY(10, 6).
 									Bg(copyBg).
 									Border(ui.Stroke(1, copyBorder)).
-									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+									Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 									Body(func() {
 										ui.Text(c, copyLabel, devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
 									})
@@ -461,7 +456,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									PadXY(10, 6).
 									Bg(devtools.ColChrome).
 									Border(ui.Stroke(1, devtools.ColBorder)).
-									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+									Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 									Body(func() {
 										ui.Text(c, "Dismiss", devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
 									})
@@ -506,7 +501,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
 					Body(func() {
 						ui.Text(c, "Press Esc to dismiss overlay  ·  Save a file or press [r] in terminal to retry", devtools.StyleMuted()).
-							Fg(devtools.ColTextDim).Ellipsis()
+							Fg(devtools.ColTextDim).Truncate(ui.TruncateEnd)
 					})
 			})
 	}, kitoverlay.DialogOpts{
@@ -542,12 +537,12 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		Gap(6).
 		Radius(13).
 		Bg(devtools.ColChrome.WithAlpha(0.95)).
-		Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 		Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.85))).
 		Center().
 		Body(func() {
 			ui.Box(c).Size(ui.Px(7), ui.Px(7)).Radius(3.5).Bg(devtools.ColAmber)
 			ui.Text(c, "FROZEN SCRUB · Click or Esc to Exit", devtools.StyleMonoSmall()).
-				Fg(devtools.ColAmber).Ellipsis()
+				Fg(devtools.ColAmber).Truncate(ui.TruncateEnd)
 		})
 }

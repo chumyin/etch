@@ -66,7 +66,7 @@ func renderCtlActivitySection(c *ui.Ctx, st *Store, history []CtlActivityEvent) 
 				Body(func() {
 					ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(ColEmerald.WithAlpha(0.75))
 					ui.Text(c, "Listening for etch ctl commands in live mode…", StyleMonoSmall()).
-						Fg(ColTextDim).Ellipsis()
+						Fg(ColTextDim).Truncate(ui.TruncateEnd)
 				})
 			return
 		}
@@ -129,34 +129,36 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 		Duration: 150 * time.Millisecond,
 		Bezier:   [4]float32{0.22, 1, 0.36, 1},
 	})
+	detailSpec.From = ui.Style{}.Opacity(0).TranslateY(-4)
 
-	ui.Col(c).
+	rowCol := ui.Col(c).
 		W(ui.Fill).
 		Radius(CtrlRadius).
 		Bg(ColWell).
 		Border(ui.Stroke(1, borderCol)).
 		Clip(ui.ClipRounded).
 		TransformOrigin(0.5, 0.0).
-		BindOpacity(enter).
-		BindTranslateY(ui.Lerp(c, -10, 0, enter)).
-		BindScale(ui.Lerp(c, 0.965, 1.0, enter)).
-		LayoutTransition(ui.LayoutTransitionOpts{
-			Position: true,
-			Spring:   ui.SpringSnappy(),
+		Animate(ui.Anim{
+			Layout: true,
+			Spring: ui.SpringSnappy(),
 		}).
 		Access(ui.Access{
 			Role:   input.RoleListItem,
 			Label:  ev.VerbLabel() + " " + ev.Summary,
 			TestID: fmt.Sprintf("devtools-ctl-row-%d", ev.Seq),
-		}).
-		Body(func() {
+		})
+	rowCol.Bind().
+		Opacity(enter).
+		TranslateY(ui.Lerp(c, -10, 0, enter)).
+		Scale(ui.Lerp(c, 0.965, 1.0, enter))
+	rowCol.Body(func() {
 			ui.ZStack(c).W(ui.Fill).H(ui.Hug).Body(func() {
 				// Subtle animated arrival highlight veil that fades smoothly on L1.
 				ui.Box(c).
 					Fill().
 					PassThrough().
 					Bg(accent.WithAlpha(0.16)).
-					BindOpacity(flash)
+					Bind().Opacity(flash)
 
 				// Accent left rail on the newest / error message.
 				if isNewest || !ev.OK {
@@ -176,7 +178,7 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 					PadXY(8, 0).
 					Gap(6).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
-					Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 					Cursor(input.CursorPointer).
 					OnClick(func(*ui.InputEvent) {
 						if onActivate != nil {
@@ -215,7 +217,7 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 									msg = ev.Error
 								}
 								if msg != "" && msg != ev.VerbLabel() {
-									ui.Text(c, msg, StyleMonoSmall()).Fg(msgCol).Ellipsis()
+									ui.Text(c, msg, StyleMonoSmall()).Fg(msgCol).Truncate(ui.TruncateEnd)
 								}
 							})
 
@@ -256,19 +258,17 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 			})
 
 			// Smoothly revealed raw command + copy action on click.
-			ui.Presence(c, isExpanded, detailSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+			ui.Presence(c, isExpanded, detailSpec, func(c *ui.Ctx, _ ui.PresenceState) {
 				ui.Col(c).
 					W(ui.Fill).
 					PadXY(8, 5).
 					Gap(4).
 					Bg(ColChrome).
 					Border(ui.Stroke(1, ColHairline)).
-					BindOpacity(ps.Progress).
-					BindTranslateY(ui.Lerp(c, -4, 0, ps.Progress)).
 					Body(func() {
 						ui.Row(c).W(ui.Fill).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 							cmdTxt := "$ etch ctl " + strings.TrimSpace(ev.RawLine)
-							ui.Text(c, cmdTxt, StyleMonoSmall()).Fg(ColText).Ellipsis()
+							ui.Text(c, cmdTxt, StyleMonoSmall()).Fg(ColText).Truncate(ui.TruncateEnd)
 							DevButton(c, "Copy", BtnQuiet, DevButtonOpts{
 								Icon:      icon.Copy,
 								HasIcon:   true,
@@ -286,7 +286,7 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 							})
 						})
 						if !ev.OK && ev.Error != "" {
-							ui.Text(c, "error: "+ev.Error, StyleMonoSmall()).Fg(ColCoral).Ellipsis()
+							ui.Text(c, "error: "+ev.Error, StyleMonoSmall()).Fg(ColCoral).Truncate(ui.TruncateEnd)
 						}
 					})
 			})

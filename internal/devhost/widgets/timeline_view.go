@@ -34,14 +34,11 @@ func TimelineChart(
 		n := len(samples)
 		minS, maxS := resolveTimelineSpanBounds(n, o.MinSpan, o.MaxSpan)
 
-		mem := ui.Use(c, func() *timelineMem {
-			return &timelineMem{
-				hoveredIdx:      -1,
-				selectedIdx:     o.SelectedIndex,
-				lastOptSelected: o.SelectedIndex,
-				localVP:         ui.NewState(TimelineViewport{}.FitAll(n, minS).Clamp(n, minS, maxS)),
-				rev:             ui.NewState(uint64(0)),
-			}
+		mem := ui.Use[timelineMem](c, func(s *timelineMem) {
+			s.hoveredIdx = -1
+			s.selectedIdx = o.SelectedIndex
+			s.lastOptSelected = o.SelectedIndex
+			s.localVP.Set(TimelineViewport{}.FitAll(n, minS).Clamp(n, minS, maxS))
 		})
 		_ = mem.rev.Get(c)
 		if ts := c.TextSystem(); ts != nil {
@@ -50,7 +47,7 @@ func TimelineChart(
 
 		vpState := viewport
 		if vpState == nil {
-			vpState = mem.localVP
+			vpState = &mem.localVP
 		}
 		mem.vpState = vpState
 
@@ -89,7 +86,7 @@ func TimelineChart(
 		curHover := mem.hoveredIdx
 		curSelected := resolvedSelected
 
-		canvasRef := ui.UseRef(c)
+		canvasRef := ui.Use[ui.Ref](c)
 		root := ui.Box(c)
 		var canvas ui.Handle
 		root.Body(func() {

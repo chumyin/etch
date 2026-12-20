@@ -14,7 +14,7 @@ func init() {
 }
 
 func renderVaultTabImpl(c *ui.Ctx, st *Store) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	confirmClear := ui.UseState(c, false)
 	confirming := confirmClear.Get(c)
 	_ = st.Rev.Get(c)

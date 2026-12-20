@@ -1,6 +1,9 @@
 package devtools
 
 import (
+	"math"
+
+	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/devhost/icon"
 	"ekesti.dev/etch/kit/control"
 	"ekesti.dev/etch/kit/edit"
@@ -108,7 +111,7 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 		if hoverBorder.Premul()[3] > 0 {
 			hSt = hSt.Border(ui.Stroke(1, hoverBorder))
 		}
-		b = b.Interactive(hSt, ui.SpringSnappy())
+		b = b.Interactive(ui.Interactive{Hover: hSt, Spring: ui.SpringSnappy()})
 	}
 
 	lblStyle := StyleLabel()
@@ -231,7 +234,7 @@ func DevSegmented[T comparable](
 				Radius(CtrlRadius - 1).
 				Center()
 			if !st.Selected && !st.Disabled {
-				ih = ih.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+				ih = ih.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 			}
 			ih.Body(func() {
 				if iconFn != nil {
@@ -298,8 +301,8 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 									icon.Icon(c, titleIcon, icon.IconOpts{Size: 13, Color: ColIce})
 								})
 							}
-							ui.Text(c, title, StyleSection()).Fg(titleCol).Ellipsis()
-							ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(ColIce).BindOpacity(spotT)
+							ui.Text(c, title, StyleSection()).Fg(titleCol).Truncate(ui.TruncateEnd)
+							ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(ColIce).Bind().Opacity(spotT)
 						})
 						if rightSlot != nil {
 							ui.Key(c, "right", func() {
@@ -347,7 +350,7 @@ func DevStatusBanner(
 	return h.Body(func() {
 		ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 			icon.Icon(c, ico, icon.IconOpts{Size: 12, Color: accent})
-			ui.Text(c, msg, StyleMonoSmall()).Fg(accent).Ellipsis()
+			ui.Text(c, msg, StyleMonoSmall()).Fg(accent).Truncate(ui.TruncateEnd)
 		})
 		ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 			if primaryLabel != "" && onPrimary != nil {
@@ -386,7 +389,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 	}
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		checked := ui.Use(c, func() *ui.State[bool] { return ui.NewState(on) })
+		checked := ui.UseState(c, on)
 		if checked.Peek() != on {
 			checked.Set(on)
 		}
@@ -407,10 +410,10 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 				H(ui.Px(16)).
 				Radius(8).
 				Clip(ui.ClipRounded).
-				Interactive(ui.Style{}.Border(ui.Stroke(1, accent.WithAlpha(0.9))), ui.SpringSnappy()).
+				Interactive(ui.Interactive{Hover: ui.Style{}.Border(ui.Stroke(1, accent.WithAlpha(0.9))), Spring: ui.SpringSnappy()}).
 				Body(func() {
 					ui.Box(c).Fill().Radius(8).Bg(trackBg).Border(ui.Stroke(1, trackBorder))
-					ui.Box(c).Float().Pos(0, 2).BindTranslateX(thumbX).Size(ui.Px(12), ui.Px(12)).Radius(6).Bg(thumbCol)
+					ui.Box(c).Float().Pos(0, 2).Size(ui.Px(12), ui.Px(12)).Radius(6).Bg(thumbCol).Bind().TranslateX(thumbX)
 				})
 		}, control.SwitchOpts{
 			Label:  ariaLabel,
@@ -435,10 +438,10 @@ func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Handle {
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
 			ui.Col(c).W(ui.Flex(1)).H(ui.Hug).Gap(1).Body(func() {
-				ui.Text(c, title, StyleLabel()).Fg(ColTextStrong).Ellipsis()
+				ui.Text(c, title, StyleLabel()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
 				if desc != "" {
 					ui.Key(c, "desc", func() {
-						ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
+						ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextDim).Truncate(ui.TruncateEnd)
 					})
 				}
 			})
@@ -480,7 +483,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 			Cross(ui.AlignCenter).
 			Body(func() {
 				ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol)
-				ui.Text(c, label, StyleMonoSmall()).Fg(fgCol).Ellipsis()
+				ui.Text(c, label, StyleMonoSmall()).Fg(fgCol).Truncate(ui.TruncateEnd)
 			})
 	})
 }
@@ -499,8 +502,8 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		Bg(ColTrackBg).
 		Border(ui.Stroke(1, ColHairline)).
 		Body(func() {
-			ui.Text(c, label, StyleSection()).W(ui.Fill).Fg(ColTextDim).Ellipsis()
-			ui.Text(c, value, StyleMetricValue()).W(ui.Fill).Fg(accent).Ellipsis()
+			ui.Text(c, label, StyleSection()).W(ui.Fill).Fg(ColTextDim).Truncate(ui.TruncateEnd)
+			ui.Text(c, value, StyleMetricValue()).W(ui.Fill).Fg(accent).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -516,7 +519,7 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
 			ui.Text(c, label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Ellipsis()
+			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -570,7 +573,7 @@ func DevTextInput(c *ui.Ctx, val *ui.State[string], placeholder, label, testID s
 		Radius(CtrlRadius).
 		Bg(ColWell).
 		Border(ui.Stroke(1, ColHairline)).
-		Interactive(ui.Style{}.Border(ui.Stroke(1, ColBorder)), ui.SpringSnappy()).
+		Interactive(ui.Interactive{Hover: ui.Style{}.Border(ui.Stroke(1, ColBorder)), Spring: ui.SpringSnappy()}).
 		Clip(ui.ClipRounded).
 		PadXY(8, 0).
 		Align(ui.AlignStart, ui.AlignCenter)
@@ -597,7 +600,7 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 			Border(ui.Stroke(1, ColHairline)).
 			Clip(ui.ClipRounded).
 			Cross(ui.AlignCenter).
-			Interactive(ui.Style{}.Border(ui.Stroke(1, ColBorder)), ui.SpringSnappy())
+			Interactive(ui.Interactive{Hover: ui.Style{}.Border(ui.Stroke(1, ColBorder)), Spring: ui.SpringSnappy()})
 
 		decCol := ColTextDim
 		if parts.CanDecrement {
@@ -613,7 +616,7 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 				H(ui.Fill).
 				Bg(ColChrome).
 				Center().
-				Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+				Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 				Body(func() {
 					ui.Text(c, "-", StyleMonoSmall()).Fg(decCol).NoWrap()
 				})
@@ -629,7 +632,7 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 				H(ui.Fill).
 				Bg(ColChrome).
 				Center().
-				Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+				Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 				Body(func() {
 					ui.Text(c, "+", StyleMonoSmall()).Fg(incCol).NoWrap()
 				})
@@ -641,7 +644,7 @@ func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts
 				H(ui.Fill).
 				Bg(ColChrome).
 				Center().
-				Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+				Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 				Body(func() {
 					ui.Text(c, "↔", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 				})
@@ -668,4 +671,26 @@ func devScrollVBar(c *ui.Ctx, bar pane.ScrollbarParts) {
 		thumbCol = ColBorderHi
 	}
 	bar.Thumb.Bg(thumbCol).Radius(3)
+}
+
+func devResponsive(c *ui.Ctx, fn func(c *ui.Ctx, w, h float32)) ui.Handle {
+	box := ui.Box(c).Fill()
+	st := ui.UseState(c, ui.Size2D{})
+	box.OnLayout(func(bounds, _ geom.RectF) {
+		w, h, prev := float32(bounds.W), float32(bounds.H), st.Peek()
+		if (w <= 0 && h <= 0 && (prev.W > 0 || prev.H > 0)) ||
+			(math.Abs(float64(w-prev.W)) < 0.5 && math.Abs(float64(h-prev.H)) < 0.5) {
+			return
+		}
+		st.Set(ui.Size2D{W: w, H: h})
+	})
+	box.Body(func() {
+		ui.Scope(c, func(c *ui.Ctx) {
+			sz := st.Get(c)
+			if fn != nil {
+				fn(c, sz.W, sz.H)
+			}
+		})
+	})
+	return box
 }

@@ -12,13 +12,13 @@ import (
 )
 
 func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	px := snap.pixel
 
-	xVal := ui.Use(c, func() *ui.State[float64] { return ui.NewState(float64(px.X)) })
-	yVal := ui.Use(c, func() *ui.State[float64] { return ui.NewState(float64(px.Y)) })
-	lastExtX := ui.Use(c, func() *ui.State[float64] { return ui.NewState(float64(px.X)) })
-	lastExtY := ui.Use(c, func() *ui.State[float64] { return ui.NewState(float64(px.Y)) })
+	xVal := ui.UseState(c, float64(px.X))
+	yVal := ui.UseState(c, float64(px.Y))
+	lastExtX := ui.UseState(c, float64(px.X))
+	lastExtY := ui.UseState(c, float64(px.Y))
 	if math.Abs(float64(px.X)-lastExtX.Peek()) > 0.05 {
 		lastExtX.Set(float64(px.X))
 		xVal.Set(float64(px.X))
@@ -134,12 +134,12 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 								Gap(6).
 								Radius(4).
 								Bg(ColWell).
-								Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
 								Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) { st.JumpToElement(id) }).
 								Body(func() {
-									ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
+									ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
 									Chip(c, fmt.Sprintf("L2 #%d →", id), ColIce, ColIceFill)
 								})
 						})
@@ -157,7 +157,7 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 							Gap(6).
 							Radius(4).
 							Bg(ColWell).
-							Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+							Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 							Cross(ui.AlignCenter).
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {
@@ -168,7 +168,7 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 							Body(func() {
 								ui.Text(c, fmt.Sprintf("#%d", prim.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 								Chip(c, prim.Kind, KindColor(prim.Kind), ColChrome)
-								ui.Text(c, fmt.Sprintf("%.0fx%.0f@(%.0f,%.0f)", prim.Bounds.W, prim.Bounds.H, prim.Bounds.X, prim.Bounds.Y), StyleMonoSmall()).Fg(ColText).Ellipsis()
+								ui.Text(c, fmt.Sprintf("%.0fx%.0f@(%.0f,%.0f)", prim.Bounds.W, prim.Bounds.H, prim.Bounds.X, prim.Bounds.Y), StyleMonoSmall()).Fg(ColText).Truncate(ui.TruncateEnd)
 								ui.Spacer(c).W(ui.Flex(1)).H(ui.Px(1))
 								ui.Text(c, fmt.Sprintf("xf:%d α%.2f", prim.Transform, prim.Opacity), StyleMonoSmall()).Fg(ColViolet).NoWrap()
 								if prim.NodeID != 0 {

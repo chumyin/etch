@@ -365,7 +365,7 @@ func renderCtlSpatialTag(c *ui.Ctx, h overlayCtlHintSnap, x, y, alpha float32) {
 		Cross(ui.AlignCenter).
 		Body(func() {
 			ui.Box(c).PassThrough().Size(ui.Px(5.5), ui.Px(5.5)).Radius(2.75).Bg(accent.WithAlpha(alpha))
-			ui.Text(c, text, devtools.StyleMonoSmall()).PassThrough().Fg(devtools.ColTextStrong.WithAlpha(alpha)).Ellipsis()
+			ui.Text(c, text, devtools.StyleMonoSmall()).PassThrough().Fg(devtools.ColTextStrong.WithAlpha(alpha)).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -409,7 +409,7 @@ func renderCtlHUDToast(c *ui.Ctx, h overlayCtlHintSnap, alpha, maxW float32) {
 					PassThrough().
 					Shrink(1).
 					Fg(devtools.ColTextStrong.WithAlpha(0.95 * alpha)).
-					Ellipsis()
+					Truncate(ui.TruncateEnd)
 			}
 			if durTxt != "" {
 				ui.Text(c, durTxt, devtools.StyleMonoSmall()).

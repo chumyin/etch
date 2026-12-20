@@ -233,6 +233,7 @@ func renderShell(c *ui.Ctx, st *Store) {
 				Duration: 140 * time.Millisecond,
 				Bezier:   [4]float32{0.22, 1, 0.36, 1},
 			})
+			bannerSpec.From = ui.Style{}.Opacity(0).TranslateY(12)
 			hasJumpBanner := jumpFocus.SourceLabel != "" && jumpFocus.TargetKey != "" && jumpFocus.BackTab != ""
 			var scrubMsg string
 			if scrubActive {
@@ -281,7 +282,7 @@ func renderShell(c *ui.Ctx, st *Store) {
 						PadXY(10, 10).
 						Gap(6).
 						Body(func() {
-							ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+							ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, _ ui.PresenceState) {
 								DevStatusBanner(
 									c,
 									icon.AlertTriangle,
@@ -299,12 +300,10 @@ func renderShell(c *ui.Ctx, st *Store) {
 										st.bump()
 									},
 								).
-									MaxW(ui.Px(460)).
-									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									BindOpacity(ps.Progress)
+									MaxW(ui.Px(460))
 							})
 
-							ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+							ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, _ ui.PresenceState) {
 								DevStatusBanner(
 									c,
 									icon.Check,
@@ -321,12 +320,10 @@ func renderShell(c *ui.Ctx, st *Store) {
 										}
 									},
 								).
-									MaxW(ui.Px(460)).
-									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									BindOpacity(ps.Progress)
+									MaxW(ui.Px(460))
 							})
 
-							ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+							ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, _ ui.PresenceState) {
 								DevStatusBanner(
 									c,
 									icon.RotateCcw,
@@ -347,12 +344,10 @@ func renderShell(c *ui.Ctx, st *Store) {
 										}
 									},
 								).
-									MaxW(ui.Px(460)).
-									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									BindOpacity(ps.Progress)
+									MaxW(ui.Px(460))
 							})
 
-							ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+							ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, _ ui.PresenceState) {
 								DevStatusBanner(
 									c,
 									icon.Film,
@@ -367,9 +362,7 @@ func renderShell(c *ui.Ctx, st *Store) {
 									},
 									"", "", nil,
 								).
-									MaxW(ui.Px(460)).
-									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									BindOpacity(ps.Progress)
+									MaxW(ui.Px(460))
 							})
 						})
 				})
@@ -391,7 +384,7 @@ func renderWorkbenchHeader(
 		H(ui.Px(HeaderH)).
 		Bg(ColChrome).
 		Body(func() {
-			ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
+			devResponsive(c, func(c *ui.Ctx, w, _ float32) {
 				_ = st.Rev.Get(c)
 				activeTab = st.ActiveTab.Get(c)
 				pickerOn = st.PickerActive.Get(c)

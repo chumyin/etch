@@ -14,7 +14,7 @@ import (
 )
 
 func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, scrubItem, scrubSpan int) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	scrubbing := scrubItem >= 0 || scrubSpan >= 0
 	capSum := snap.activeCap
 	if capSum.CaptureID == 0 {
@@ -206,7 +206,7 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 										st.SetScrubLimit(spanEnd, span.Index)
 									})
 								if !selected {
-									h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+									h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 								}
 								h.Body(func() {
 									Chip(c, fmt.Sprintf("Span %d", span.Index), ColIce, ColIceFill)
@@ -226,11 +226,15 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 					DevCard(c, fmt.Sprintf("CAPTURED ITEMS (%d)", len(snap.dump.Items)), icon.Grid, true, nil, func() {
 						const rowH = float32(22)
 						if len(snap.dump.Items) > 64 {
-							itemScroll := ui.UseScrollState(c)
+							itemScroll := ui.Use[ui.ScrollState](c)
 							listH := min(float32(len(snap.dump.Items))*rowH, 220)
-							ui.Viewport(c, itemScroll, ui.FixedViewportSource(len(snap.dump.Items), rowH, func(c *ui.Ctx, idx int) {
-								renderScrubItemRow(c, st, snap.dump.Items[idx], scrubItem)
-							}), ui.ViewportOpts{Overscan: 120}).W(ui.Fill).H(ui.Px(listH)).MinH(ui.Px(0))
+							ui.Col(c).W(ui.Fill).H(ui.Px(listH)).MinH(ui.Px(0)).
+								Scroll(ui.ScrollOpts{State: itemScroll, Axes: ui.ScrollVertical}).
+								Body(func() {
+									ui.ForN(c, len(snap.dump.Items), func(c *ui.Ctx, idx int) {
+										renderScrubItemRow(c, st, snap.dump.Items[idx], scrubItem)
+									}, ui.ForOpts{UniformExtent: rowH, Overscan: 120})
+								})
 							return
 						}
 						for _, item := range snap.dump.Items {
@@ -274,12 +278,12 @@ func renderScrubItemRow(c *ui.Ctx, st *Store, it ctl.FrameCaptureItem, scrubItem
 			}
 		})
 	if !selected {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+		h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 	}
 	h.Body(func() {
 		ui.Text(c, fmt.Sprintf("#%d", it.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 		Chip(c, it.Kind, KindColor(it.Kind), ColChrome)
-		ui.Text(c, fmt.Sprintf("%.0f×%.0f@(%.0f,%.0f)", it.Bounds.W, it.Bounds.H, it.Bounds.X, it.Bounds.Y), StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+		ui.Text(c, fmt.Sprintf("%.0f×%.0f@(%.0f,%.0f)", it.Bounds.W, it.Bounds.H, it.Bounds.X, it.Bounds.Y), StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 		ui.Spacer(c).W(ui.Flex(1)).H(ui.Px(1))
 		if it.ClipIdx >= 0 {
 			ui.Text(c, fmt.Sprintf("c:%d", it.ClipIdx), StyleMonoSmall()).Fg(ColAmber).NoWrap()
@@ -310,7 +314,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 	if cfg.curVal >= 0 {
 		desired = min(max(float64(cfg.curVal), 0), float64(upper))
 	}
-	sliderVal := ui.Use(c, func() *ui.State[float64] { return ui.NewState(desired) })
+	sliderVal := ui.UseState(c, desired)
 	if sliderVal.Peek() != desired {
 		sliderVal.Set(desired)
 	}
@@ -332,7 +336,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 			ui.RichText(c,
 				ui.TextSpan{Text: cfg.title + " ", Color: ColTextMuted},
 				ui.TextSpan{Text: readout, Color: cfg.accent},
-			).TextStyle(StyleMonoSmall()).Ellipsis()
+			).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
 
 			ToolbarGroup(c, func() {
 				if upper >= 10 {
@@ -356,7 +360,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 
 		maxSlider := float64(max(upper, 1))
 		ui.Box(c).W(ui.Fill).H(ui.Px(22)).Body(func() {
-			ui.Responsive(c, func(c *ui.Ctx, rw, _ float32) {
+			devResponsive(c, func(c *ui.Ctx, rw, _ float32) {
 				tw := max(rw, 48)
 				control.Slider(c, sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
 					parts.Root.Size(ui.Px(tw), ui.Px(22))

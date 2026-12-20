@@ -123,7 +123,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					Radius(12).
 					Bg(badgeBg).
 					Border(ui.Stroke(1, badgeBorder)).
-					Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 					Center().
 					Body(func() {
 						devtools.RenderEtchMark(c, 15, badgeAccent)
@@ -151,7 +151,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					}
 				}
 				msgBody := func() {
-					ui.Text(c, msgText, devtools.StyleLabel()).Fg(msgFg).Ellipsis()
+					ui.Text(c, msgText, devtools.StyleLabel()).Fg(msgFg).Truncate(ui.TruncateEnd)
 				}
 				if hasDiag {
 					diagBg := devtools.ColAmberFill
@@ -210,7 +210,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						Radius(12).
 						Bg(pickBg).
 						Border(ui.Stroke(1, pickBorder)).
-						Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 						Center().
 						Body(func() {
 							icon.Icon(c, icon.Crosshair, icon.IconOpts{Size: 13.5, Color: reticleCol})
@@ -248,7 +248,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						Radius(12).
 						Bg(diffBg).
 						Border(ui.Stroke(1, diffBorder)).
-						Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 						Center().
 						Body(func() {
 							ui.Text(c, "DIFF", devtools.StyleMonoSmall()).Fg(diffFg).NoWrap()
@@ -292,7 +292,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 							Radius(12).
 							Bg(devtools.ColAmberFill).
 							Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.75))).
-							Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy()).
+							Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 							Center().
 							Body(func() {
 								ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(devtools.ColAmber)

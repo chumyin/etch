@@ -35,10 +35,10 @@ type l2TreeMem struct {
 const l2TreeRowH = 20
 
 func renderElementsTab(c *ui.Ctx, st *Store) {
-	splitRatioH := ui.Use(c, func() *ui.State[float32] { return ui.NewState[float32](0.50) })
-	splitRatioV := ui.Use(c, func() *ui.State[float32] { return ui.NewState[float32](0.54) })
+	splitRatioH := ui.UseState[float32](c, 0.50)
+	splitRatioV := ui.UseState[float32](c, 0.54)
 
-	ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
+	devResponsive(c, func(c *ui.Ctx, w, _ float32) {
 		_ = st.Rev.Get(c)
 		vertical := w < 620
 		ratio := splitRatioH
@@ -171,7 +171,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							Radius(3).
 							Bg(ColCoralFill).
 							Border(ui.Stroke(1, ColCoral.WithAlpha(0.45))).
-							Interactive(ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), ui.SpringSnappy()).
+							Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), Spring: ui.SpringSnappy()}).
 							Center().
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {
@@ -246,13 +246,11 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 }
 
 func renderL2TreeLens(c *ui.Ctx, st *Store) {
-	mem := ui.Use(c, func() *l2TreeMem {
-		return &l2TreeMem{
-			tree:     collection.NewTreeState[uint64](focus.SelectionSingle),
-			issueSet: make(map[uint64]bool),
-		}
+	mem := ui.Use[l2TreeMem](c, func(s *l2TreeMem) {
+		s.tree = collection.NewTreeState[uint64](focus.SelectionSingle)
+		s.issueSet = make(map[uint64]bool)
 	})
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	_ = st.Rev.Get(c)
 	selID := st.SelectedNodeID.Get(c)
 	if st.PinnedFlexRev != nil {
@@ -436,7 +434,7 @@ func renderL2TreeRow(c *ui.Ctx, st *Store, mem *l2TreeMem, h ui.Handle, id uint6
 	if isSpot {
 		h = h.Border(ui.StrokeSides(0, 0, 0, 2.5, ColIce))
 	} else if !ns.Selected {
-		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+		h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 	}
 	h.Body(func() {
 		renderTreeRowLeft(c, mem.tree, nd, ns)
@@ -511,7 +509,7 @@ func renderTreeRowLeft(c *ui.Ctx, tree *collection.TreeState[uint64], nd ui.DevN
 			spans[n] = ui.TextSpan{Text: ">", Color: ColTextDim}
 			n++
 
-			ui.RichText(c, spans[:n]...).TextStyle(StyleMonoSmall()).Ellipsis()
+			ui.RichText(c, spans[:n]...).TextStyle(StyleMonoSmall()).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -576,7 +574,7 @@ func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
 		b = b.Bg(bg)
 	}
 	if !pinned {
-		b = b.Interactive(ui.Style{}.Bg(ColHaloSurface.WithAlpha(0.55)), ui.SpringSnappy())
+		b = b.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHaloSurface.WithAlpha(0.55)), Spring: ui.SpringSnappy()})
 	}
 	b.Input(ui.Input{
 		Opaque: true,
@@ -619,7 +617,7 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 	if len(chain) > 5 {
 		chain = chain[len(chain)-5:]
 	}
-	crumbScroll := ui.UseScrollState(c)
+	crumbScroll := ui.Use[ui.ScrollState](c)
 	HairlineH(c)
 	ui.Box(c).
 		W(ui.Fill).
@@ -641,7 +639,7 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 				}
 				ih := h.H(ui.Px(18)).PadXY(4, 0).Radius(3).Center()
 				if !bs.IsCurrent {
-					ih = ih.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+					ih = ih.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 				}
 				ih.Body(func() {
 					ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap()
@@ -663,7 +661,7 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 }
 
 func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	_ = st.Rev.Get(c)
 	selID := st.SelectedNodeID.Get(c)
 	filter := strings.ToLower(strings.TrimSpace(st.TreeFilter.Get(c)))
@@ -689,7 +687,7 @@ func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
 			Gap(6).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Body(func() {
-				ui.Text(c, fmt.Sprintf("%d L1 scopes/segs · %d channels", len(segNodes), len(l1.Channels)), StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+				ui.Text(c, fmt.Sprintf("%d L1 scopes/segs · %d channels", len(segNodes), len(l1.Channels)), StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 				DevButton(c, "X-Ray →", BtnSecondary, DevButtonOpts{
 					Compact:   true,
 					TestID:    "devtools-l1-xray-btn",
@@ -745,7 +743,7 @@ func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
 									st.SelectNode(id)
 								})
 							if !isSel {
-								h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy())
+								h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 							}
 							h.Body(func() {
 								ui.Text(c, fmt.Sprintf("S%d", node.ScopeID), StyleMonoSmall()).Fg(ColAmber).NoWrap()
@@ -757,7 +755,7 @@ func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
 								}
 								ui.Text(c, node.Kind, StyleMonoSmall()).Fg(KindColor(node.Kind)).NoWrap()
 								if node.TestID != "" {
-									ui.Text(c, "#"+node.TestID, StyleMonoSmall()).Fg(ColIce).Ellipsis()
+									ui.Text(c, "#"+node.TestID, StyleMonoSmall()).Fg(ColIce).Truncate(ui.TruncateEnd)
 								}
 								ui.Spacer(c).W(ui.Flex(1)).H(ui.Px(1))
 								if node.TransformIdx != 0 {
@@ -777,7 +775,7 @@ func renderL1SegmentsLens(c *ui.Ctx, st *Store) {
 }
 
 func renderL0SceneLens(c *ui.Ctx, st *Store) {
-	scrollSt := ui.UseScrollState(c)
+	scrollSt := ui.Use[ui.ScrollState](c)
 	_ = st.Rev.Get(c)
 	filter := strings.ToLower(strings.TrimSpace(st.TreeFilter.Get(c)))
 
@@ -812,7 +810,7 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 			Gap(6).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Body(func() {
-				ui.Text(c, fmt.Sprintf("Cap #%d · %dP · %dS · %dI", sum.CaptureID, len(passes), len(spans), len(items)), StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+				ui.Text(c, fmt.Sprintf("Cap #%d · %dP · %dS · %dI", sum.CaptureID, len(passes), len(spans), len(items)), StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 				ToolbarGroup(c, func() {
 					DevButton(c, "Capture", BtnSecondary, DevButtonOpts{
 						Icon:      icon.Camera,
@@ -899,7 +897,7 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 								Bg(ColPlate).
 								Cross(ui.AlignCenter).
 								Cursor(input.CursorPointer).
-								Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy()).
+								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 								OnHover(func(entered bool) {
 									if it.NodeID == 0 {
 										return
@@ -918,7 +916,7 @@ func renderL0SceneLens(c *ui.Ctx, st *Store) {
 							h.Body(func() {
 								ui.Text(c, fmt.Sprintf("#%d", it.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 								Chip(c, it.Kind, ColIce, ColIceFill)
-								ui.Text(c, fmt.Sprintf("%.0f×%.0f@(%.0f,%.0f)", it.Bounds.W, it.Bounds.H, it.Bounds.X, it.Bounds.Y), StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+								ui.Text(c, fmt.Sprintf("%.0f×%.0f@(%.0f,%.0f)", it.Bounds.W, it.Bounds.H, it.Bounds.X, it.Bounds.Y), StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
 								ui.Spacer(c).W(ui.Flex(1)).H(ui.Px(1))
 								if it.ClipIdx >= 0 {
 									ui.Text(c, fmt.Sprintf("clip:%d", it.ClipIdx), StyleMonoSmall()).Fg(ColAmber).NoWrap()
