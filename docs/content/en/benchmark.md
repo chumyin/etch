@@ -9,7 +9,7 @@ layout = "landing"
 
 The same dashboard built in Etch and seven other frameworks, driven by real input in [GUI Bench](https://github.com/huacnlee/gui-bench).
 
-Run on DGX Spark (`ARM64` · `Vulkan 1.4.341` · `fakeland` 1280×800 @ 144 Hz · `iterations: 1`, `launches: 3`). [Test conditions & notes ↓](#conditions)
+Run on DGX Spark (`ARM64` · `NVIDIA Vulkan 1.4.341` · 1280×800 @ 144 Hz). [Test conditions & driver notes ↓](#conditions)
 
 ::benchmark
 +++
@@ -57,9 +57,23 @@ colors = { etch = "accent", mygo = "blue", nsh = "green" }
 +++
 ::
 
-- **2026-12-19 run:** `iterations: 1`, `launches: 3` on DGX Spark (`fakeland`, 1280×800 at 144 Hz, Vulkan 1.4.341). Compare numbers within this run rather than across hosts or with the [original article](https://blog.zortax.de/posts/benchmarking-gui-frameworks).
-- **etch** (`ekesti.dev/etch @ 6327b7bd`) is pure Go (`CGO_ENABLED=0`) on native Wayland + Vulkan 1.3 with explicit sync. In *app* it sets `ForVirtualizeNever` to build every order row and message card eagerly; in *list* it uses `ui.Viewport`.
-- **NSH culling in *app*:** `nsh` (`0.10.1`, prebuilt runner) and `nsh-rs` (`v0.10.1`, built without `js`/`updater`) only instantiate rows near the viewport by default (about 32 rows at 3,000, not switchable on Linux at v0.8.1), so they are excluded from full-tree *app* rankings. The *list* sizes (`List 10K`, `List 1M`) use each framework's virtual list for like-for-like comparison. Details: [NSH-CULLING.md](https://github.com/huacnlee/gui-bench/blob/main/NSH-CULLING.md).
-- **mygo** (`v1.0.0-beta.14`) was rebuilt with `GOARCH=arm64` and reported `0/147` explicit-sync frames.
+- **2026-12-19 run:** `iterations: 1`, `launches: 3` on DGX Spark (`fakeland`, 1280×800 at 144 Hz, Vulkan 1.4.341).
+- **etch** (`ekesti.dev/etch @ 6327b7bd`) is pure Go (`CGO_ENABLED=0`) on native Wayland + Vulkan 1.3 with explicit sync and partial damage (`1.79%` nav, `10%` row hover, `22.8%` sort at 3,000 rows vs `100%` for every other framework). In *app* it sets `ForVirtualizeNever` to build every order row and message card eagerly; in *list* it uses `ui.Viewport`.
+- **NSH (`nsh`, `nsh-rs`):** `nsh` (`0.10.1`, prebuilt runner) and `nsh-rs` (`v0.10.1`, built without `js`/`updater`) carry two structural differences in *app*:
+  - **Content culling:** only ~32 rows near the viewport are instantiated at 3,000 (not switchable on Linux at v0.8.1), so NSH is excluded from full-tree *app* rankings. The *list* sizes (`List 10K`, `List 1M`) use each framework's virtual list for like-for-like comparison ([NSH-CULLING.md](https://github.com/huacnlee/gui-bench/blob/main/NSH-CULLING.md)).
+  - **OpenGL on NVIDIA:** `nsh-platform-linux` checks `/proc/driver/nvidia/version` and forces `GSK_RENDERER=ngl` (OpenGL instead of Vulkan) to avoid NVIDIA's Vulkan main-thread cost, and calls `skip_idle_portal()` at startup to skip synchronous D-Bus portal queries. Every other framework stays on NVIDIA Vulkan.
+- **mygo** (`v1.0.0-beta.14`) was rebuilt with `GOARCH=arm64`. It stacks GTK 3 startup with NVIDIA Vulkan init (`762 ms` at 3,000 rows), builds the full tree with `100%` full-frame repaints (no partial damage), incurs higher runtime/loop wakeup rates, and pays `15.8 ms/frame` CPU on resize (vs `6.22 ms` for `etch`, `3.79 ms` for `nsh`). It also reports `0/147` explicit-sync frames, so its near-zero GPU fence timings aren't directly comparable.
 - **gpui** and **gpui-fast** use [gpui-kit](https://github.com/longbridge/gpui-component) (`apps/gpui-kit`). `gpui-fast` timed out 6/6 on `app/30` `click-menu`, so `app` 300/1000/3000 did not run.
 - **Response time** is the median from input event to finished frame (commit plus GPU), excluding the wait for the next refresh. **"skipped"** means the runner's budget rule (any response over 1 s, or hover over 250 ms) aborted the rest of the cell, or the step did not measure.
+
+### Reading DGX Spark fairly: UMA silicon vs NVIDIA driver
+
+For GUI benchmarks, split **hardware topology** from **driver stack**:
+
+| Metric group | Behaves like | Why |
+| --- | --- | --- |
+| Steady-state runtime (`scroll`, `fling`, `live`, `resize`, partial damage) | **iGPU / UMA** (like Apple Silicon) | GB10 shares 121 GB unified LPDDR5x with Grace — no PCIe bus separating RAM and VRAM. |
+| Cold-start & GPU memory footprint | **NVIDIA desktop dGPU** | Proprietary driver `580.173.02` adds heavier Vulkan device/pipeline init and baseline driver memory than Intel/AMD Mesa (`ANV`/`RADV`) or Metal. |
+| `nsh` / `nsh-rs` vs Vulkan frameworks (startup & GPU mem) | **OpenGL (`ngl`) vs Vulkan** | `nsh-platform-linux` forces `GSK_RENDERER=ngl` on NVIDIA, while `etch`, `mygo`, `zgui`, `gpui`, and `egui` run on NVIDIA Vulkan. |
+
+Compare **steady-state runtime** freely within this run. Treat **startup** (`193–207 ms` GL vs `478–762 ms` Vulkan at 3,000 rows) and **GPU memory** as reflecting the NVIDIA GL/Vulkan split rather than framework overhead alone, and avoid comparing absolute startup or RSS directly with Intel/AMD Mesa runs such as the [original article](https://blog.zortax.de/posts/benchmarking-gui-frameworks).

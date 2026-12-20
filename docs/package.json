@@ -9,7 +9,7 @@
     "check": "prophecy check --strict"
   },
   "devDependencies": {
-    "@ekesti/prophecy": "^0.1.14",
+    "@ekesti/prophecy": "^0.1.15",
     "@sveltejs/adapter-vercel": "^7.0.5"
   },
   "engines": {

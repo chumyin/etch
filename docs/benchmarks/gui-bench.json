@@ -452,7 +452,7 @@
       "label": "list 10,000 rows",
       "short": "list 10,000",
       "tab": "List 10K",
-      "note": "The list scenario puts the order rows in each framework's virtual list and measures startup, idle, hover and sort only.",
+      "note": "Each framework uses its virtual list for startup, idle, hover, and sort. On NVIDIA Linux, NSH still forces OpenGL (ngl) instead of Vulkan (plus skip_idle_portal()), skewing startup and GPU memory.",
       "values": {
         "startup": [
           199.0,
@@ -839,7 +839,7 @@
       "label": "list 1,000,000 rows",
       "short": "list 1,000,000",
       "tab": "List 1M",
-      "note": "The list scenario puts the order rows in each framework's virtual list and measures startup, idle, hover and sort only.",
+      "note": "Each framework uses its virtual list for startup, idle, hover, and sort. On NVIDIA Linux, NSH still forces OpenGL (ngl) instead of Vulkan (plus skip_idle_portal()), skewing startup and GPU memory.",
       "values": {
         "startup": [
           186.0,
@@ -1225,7 +1225,7 @@
       "scenario": "app",
       "elements": 558,
       "label": "30 rows \u00b7 558 elements",
-      "note": "NSH runs with its defaults: it builds only the rows near the viewport, while the other frameworks build every row.",
+      "note": "On NVIDIA Linux, NSH also forces OpenGL (ngl) instead of Vulkan (plus skip_idle_portal()), skewing startup and GPU memory against the Vulkan frameworks.",
       "culling": [
         "nsh",
         "nsh-rs"
@@ -1619,7 +1619,7 @@
       "scenario": "app",
       "elements": 3528,
       "label": "300 rows \u00b7 3,528 elements",
-      "note": "NSH runs with its defaults: it builds only the rows near the viewport, while the other frameworks build every row.",
+      "note": "On NVIDIA Linux, NSH also forces OpenGL (ngl) instead of Vulkan (plus skip_idle_portal()), skewing startup and GPU memory against the Vulkan frameworks.",
       "culling": [
         "nsh",
         "nsh-rs"
@@ -2012,7 +2012,7 @@
       "scenario": "app",
       "elements": 11228,
       "label": "1,000 rows \u00b7 11,228 elements",
-      "note": "NSH runs with its defaults: it builds only the rows near the viewport, while the other frameworks build every row.",
+      "note": "On NVIDIA Linux, NSH also forces OpenGL (ngl) instead of Vulkan (plus skip_idle_portal()), skewing startup and GPU memory against the Vulkan frameworks.",
       "culling": [
         "nsh",
         "nsh-rs"
@@ -2405,7 +2405,7 @@
       "scenario": "app",
       "elements": 33228,
       "label": "3,000 rows \u00b7 33,228 elements",
-      "note": "NSH runs with its defaults: it builds only the rows near the viewport, while the other frameworks build every row.",
+      "note": "On NVIDIA Linux, NSH also forces OpenGL (ngl) instead of Vulkan (plus skip_idle_portal()), skewing startup and GPU memory against the Vulkan frameworks.",
       "culling": [
         "nsh",
         "nsh-rs"
