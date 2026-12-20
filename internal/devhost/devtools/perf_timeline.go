@@ -23,18 +23,19 @@ func init() {
 }
 
 type perfSnapshot struct {
-	frames    []probe.FrameRecord
-	hostTimes map[uint64]ctl.HostFrameTiming
-	janks     ctl.JankBundleResult
-	captures  []ctl.FrameCaptureSummary
-	activeCap ctl.FrameCaptureSummary
-	dump      ctl.FrameCaptureDump
-	xray      ctl.XrayBundle
-	l1        ctl.L1Bundle
-	tasks     ctl.TasksResult
-	pixel     ctl.ExplainPixelResult
-	atlas     AtlasSnapshot
-	nodes     []ui.DevNodeInfo
+	frames      []probe.FrameRecord
+	hostTimes   map[uint64]ctl.HostFrameTiming
+	janks       ctl.JankBundleResult
+	overlayMask string
+	captures    []ctl.FrameCaptureSummary
+	activeCap   ctl.FrameCaptureSummary
+	dump        ctl.FrameCaptureDump
+	xray        ctl.XrayBundle
+	l1          ctl.L1Bundle
+	tasks       ctl.TasksResult
+	pixel       ctl.ExplainPixelResult
+	atlas       AtlasSnapshot
+	nodes       []ui.DevNodeInfo
 }
 
 var perfSubTabs = []string{"timeline", "scrubber", "jank", "xray", "pixel", "tasks", "atlas"}
@@ -100,19 +101,23 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 	}
 
 	st.mu.RLock()
+	frames := slices.Clone(st.Frames)
+	janks := st.JankBundle
+	janks.Frames = filterJankFrames(st.JankBundle.Frames, frames)
 	snap := perfSnapshot{
-		frames:    slices.Clone(st.Frames),
-		hostTimes: st.HostTimings,
-		janks:     st.JankBundle,
-		captures:  slices.Clone(st.Captures),
-		activeCap: st.ActiveCapture,
-		dump:      st.ActiveDump,
-		xray:      st.Xray,
-		l1:        st.L1State,
-		tasks:     st.Tasks,
-		pixel:     st.PixelExplain,
-		atlas:     st.Atlas,
-		nodes:     slices.Clone(st.Nodes),
+		frames:      frames,
+		hostTimes:   st.HostTimings,
+		janks:       janks,
+		overlayMask: NormalizeOverlayMask(st.OverlayMask),
+		captures:    slices.Clone(st.Captures),
+		activeCap:   st.ActiveCapture,
+		dump:        st.ActiveDump,
+		xray:        st.Xray,
+		l1:          st.L1State,
+		tasks:       st.Tasks,
+		pixel:       st.PixelExplain,
+		atlas:       st.Atlas,
+		nodes:       slices.Clone(st.Nodes),
 	}
 	st.mu.RUnlock()
 
@@ -138,7 +143,7 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 									hasIco = false
 								}
 								badge := ""
-								if item == "jank" && len(snap.janks.Frames) > 0 && !compact {
+								if item == "jank" && snap.overlayMask == "off" && len(snap.janks.Frames) > 0 && !compact {
 									badge = strconv.Itoa(len(snap.janks.Frames))
 								}
 								ui.Key(c, "psub-body", func() {
@@ -450,7 +455,7 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 		budgetMS = 16.6
 	}
 	budgetCol := ColEmerald
-	if len(snap.janks.Frames) > 0 {
+	if snap.overlayMask == "off" && len(snap.janks.Frames) > 0 {
 		budgetCol = ColCoral
 	}
 
@@ -552,7 +557,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, snap perfSnapshot, s
 				{Value: presMS, Color: ColOrange, Label: "Present"},
 			},
 		}
-		if rec.Flags&probe.FrameFlagJank != 0 || jankSeqByIdx[i] != 0 {
+		if !isOverlayActiveFrame(rec) && (rec.Flags&probe.FrameFlagJank != 0 || jankSeqByIdx[i] != 0) {
 			markers = append(markers, widgets.TimelineMarker{
 				Index: i,
 				Color: ColCoral,
@@ -664,7 +669,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 		if v > maxV {
 			maxV = v
 		}
-		if rec.Flags&probe.FrameFlagJank != 0 || v > 16.6 {
+		if !isOverlayActiveFrame(rec) && (rec.Flags&probe.FrameFlagJank != 0 || v > 16.6) {
 			janks++
 		}
 	}
@@ -797,6 +802,9 @@ func renderInspectedFrameStrip(c *ui.Ctx, st *Store, snap perfSnapshot, hoveredI
 	}
 	if rec.RootRebuild {
 		meta += " · Root"
+	}
+	if isOverlayActiveFrame(rec) {
+		meta += " · Overlay"
 	}
 
 	ui.Box(c).W(ui.Fill).H(ui.Hug).Bg(ColChrome).PadXY(10, 6).

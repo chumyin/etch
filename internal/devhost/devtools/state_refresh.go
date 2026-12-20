@@ -241,7 +241,7 @@ func (s *Store) refreshL1Data() error {
 	if motErr == nil {
 		s.Motion = mot
 	}
-	if xray.Telemetry.ItemCount > 0 || xray.SceneStore != nil || len(xray.Passes) > 0 {
+	if xray.Telemetry.ItemCount > 0 || xray.SceneStore != nil || len(xray.Passes) > 0 || len(xray.RecentScopes) > 0 {
 		s.Xray = xray
 	}
 	s.mu.Unlock()
@@ -345,6 +345,21 @@ func (s *Store) refreshCapturesAndDump() error {
 	return nil
 }
 
+func (s *Store) refreshXrayData() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var xray ctl.XrayBundle
+	if err := cli.DoJSON(ctl.CmdXray, &xray); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.Xray = xray
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *Store) refreshTasksData() error {
 	cli := s.Client()
 	if cli == nil {
@@ -377,6 +392,7 @@ func (s *Store) refreshControlsData() error {
 		Overlay string `json:"overlay"`
 	}
 	ovErr := cli.DoJSON(ctl.CmdProbe+" overlay", &ov)
+	var overlayChanged, needNodes, needXray bool
 	s.mu.Lock()
 	if err == nil {
 		s.Env = env
@@ -388,10 +404,28 @@ func (s *Store) refreshControlsData() error {
 		s.Motion = mot
 	}
 	if ovErr == nil && ov.Overlay != "" {
-		s.OverlayMask = ov.Overlay
+		next := NormalizeOverlayMask(ov.Overlay)
+		prev := NormalizeOverlayMask(s.OverlayMask)
+		s.OverlayMask = next
+		overlayChanged = next != prev
+		if overlayChanged {
+			needNodes = (next == "layout" || next == "hits" || next == "rebuilds" || next == "all") && len(s.Nodes) == 0
+			needXray = (next == "rebuilds" || next == "all") && len(s.Xray.RecentScopes) == 0
+		}
 	}
 	s.Inputs = inp
 	s.mu.Unlock()
+	if overlayChanged {
+		if needNodes {
+			_ = s.refreshTreeData(false)
+		}
+		if needXray {
+			_ = s.refreshXrayData()
+		}
+		if s.OnOverlayPinsChange != nil {
+			s.OnOverlayPinsChange()
+		}
+	}
 	return err
 }
 

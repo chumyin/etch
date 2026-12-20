@@ -479,18 +479,56 @@ func (s *Store) SetOverlayMask(mode string) error {
 	if s == nil {
 		return nil
 	}
-	if mode == "" {
-		mode = "off"
-	}
+	norm := NormalizeOverlayMask(mode)
 	s.mu.Lock()
-	s.OverlayMask = mode
+	s.OverlayMask = norm
+	needNodes := (norm == "layout" || norm == "hits" || norm == "rebuilds" || norm == "all") && len(s.Nodes) == 0
+	needXray := (norm == "rebuilds" || norm == "all") && len(s.Xray.RecentScopes) == 0
 	s.mu.Unlock()
-	var rpcErr error
+	if s.OnOverlayPinsChange != nil {
+		s.OnOverlayPinsChange()
+	}
+	s.bump()
+	var (
+		rpcErr     error
+		didRefresh bool
+	)
+	isAsync := s.RunAsync != nil
 	s.Dispatch(func() {
-		if cli := s.Client(); cli != nil {
-			_, rpcErr = cli.Command(ctl.CmdProbe + " overlay " + mode)
+		cli := s.Client()
+		if cli == nil {
+			return
 		}
-	}, s.bump)
+		_, err := cli.Command(ctl.CmdProbe + " overlay " + norm)
+		if !isAsync {
+			rpcErr = err
+		}
+		if needNodes {
+			if err := s.refreshTreeData(false); err == nil {
+				s.mu.RLock()
+				hasNodes := len(s.Nodes) > 0
+				s.mu.RUnlock()
+				if hasNodes {
+					didRefresh = true
+				}
+			}
+		}
+		if needXray {
+			if err := s.refreshXrayData(); err == nil {
+				s.mu.RLock()
+				hasScopes := len(s.Xray.RecentScopes) > 0
+				s.mu.RUnlock()
+				if hasScopes {
+					didRefresh = true
+				}
+			}
+		}
+	}, func() {
+		if didRefresh && s.OnOverlayPinsChange != nil {
+			s.OnOverlayPinsChange()
+		}
+		s.bump()
+	})
 	return rpcErr
 }
 

@@ -28,6 +28,77 @@ func renderJankTabView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	}).W(ui.Fill).H(ui.Flex(1)).MinH(ui.Px(0))
 }
 
+// isOverlayActiveFrame reports whether rec was recorded while a GPU debug overlay was active.
+func isOverlayActiveFrame(rec probe.FrameRecord) bool {
+	return rec.Flags&probe.FrameFlagOverlayActive != 0
+}
+
+// filterJankFrames excludes jank entries corresponding to frames flagged with
+// probe.FrameFlagOverlayActive so GPU debug overlays do not pollute jank triage
+// or status badges. Zero allocations when no overlay-active frames exist.
+func filterJankFrames(janks []ctl.JankFrameEntry, frames []probe.FrameRecord) []ctl.JankFrameEntry {
+	if len(janks) == 0 || len(frames) == 0 {
+		return janks
+	}
+	hasOverlay := false
+	for i := range frames {
+		if isOverlayActiveFrame(frames[i]) {
+			hasOverlay = true
+			break
+		}
+	}
+	if !hasOverlay {
+		return janks
+	}
+	var overlaySeqs map[uint64]struct{}
+	var overlayFrames map[uint64]struct{}
+	var overlayTS map[int64]struct{}
+	for i := range frames {
+		rec := frames[i]
+		if !isOverlayActiveFrame(rec) {
+			continue
+		}
+		if rec.Seq != 0 {
+			if overlaySeqs == nil {
+				overlaySeqs = make(map[uint64]struct{})
+			}
+			overlaySeqs[rec.Seq] = struct{}{}
+		}
+		if rec.Frame != 0 {
+			if overlayFrames == nil {
+				overlayFrames = make(map[uint64]struct{})
+			}
+			overlayFrames[rec.Frame] = struct{}{}
+		}
+		if rec.Timestamp > 0 {
+			if overlayTS == nil {
+				overlayTS = make(map[int64]struct{})
+			}
+			overlayTS[rec.Timestamp.Nanoseconds()] = struct{}{}
+		}
+	}
+	out := make([]ctl.JankFrameEntry, 0, len(janks))
+	for _, entry := range janks {
+		if entry.Seq != 0 {
+			if _, ok := overlaySeqs[entry.Seq]; ok {
+				continue
+			}
+		}
+		if entry.Frame != 0 {
+			if _, ok := overlayFrames[entry.Frame]; ok {
+				continue
+			}
+		}
+		if entry.TimestampNS > 0 {
+			if _, ok := overlayTS[entry.TimestampNS]; ok {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func findCaptureForFrame(rec probe.FrameRecord, jank ctl.JankBundleResult, captures []ctl.FrameCaptureSummary) (uint64, bool) {
 	for _, jf := range jank.Frames {
 		if jf.CaptureID != 0 && ((rec.Seq != 0 && jf.Seq == rec.Seq) || (rec.Timestamp > 0 && jf.TimestampNS == rec.Timestamp.Nanoseconds())) {
@@ -42,7 +113,7 @@ func findCaptureForFrame(rec probe.FrameRecord, jank ctl.JankBundleResult, captu
 			}
 		}
 	}
-	if rec.Flags&probe.FrameFlagJank != 0 && len(captures) > 0 && captures[0].CaptureID != 0 {
+	if !isOverlayActiveFrame(rec) && rec.Flags&probe.FrameFlagJank != 0 && len(captures) > 0 && captures[0].CaptureID != 0 {
 		return captures[0].CaptureID, true
 	}
 	return 0, false
@@ -63,8 +134,10 @@ func renderJankTriageSection(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	if thr <= 0 {
 		thr = 16.6
 	}
+	overlayMode := NormalizeOverlayMask(snap.overlayMask)
+	overlayActive := overlayMode != "off"
 	outCol, outBg := ColEmerald, ColEmeraldFill
-	if len(snap.janks.Frames) > 0 {
+	if !overlayActive && len(snap.janks.Frames) > 0 {
 		outCol, outBg = ColCoral, ColCoralFill
 	}
 	var selJankSeq uint64
@@ -73,8 +146,21 @@ func renderJankTriageSection(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	}
 
 	DevCard(c, fmt.Sprintf("JANK OUTLIERS > %.1fms", thr), icon.Flame, true, func() {
+		if overlayActive {
+			DevBadge(c, fmt.Sprintf("OVERLAY: %s · MUTED", strings.ToUpper(overlayMode)), ColIce, ColIceFill, ColIce.WithAlpha(0.45))
+			return
+		}
 		DevBadge(c, fmt.Sprintf("%d outliers", len(snap.janks.Frames)), outCol, outBg, outCol.WithAlpha(0.45))
 	}, func() {
+		if overlayActive {
+			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Cross(ui.AlignCenter).Body(func() {
+				icon.Icon(c, icon.Eye, icon.IconOpts{Size: 13, Color: ColIce})
+				ui.Text(c, fmt.Sprintf("GPU overlay (%s) active — overlay frames excluded from jank warnings.", overlayMode), StyleMonoSmall()).Fg(ColTextDim).Shrink(1)
+			})
+			if len(snap.janks.Frames) == 0 {
+				return
+			}
+		}
 		if len(snap.janks.Frames) == 0 {
 			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Cross(ui.AlignCenter).Body(func() {
 				icon.Icon(c, icon.Check, icon.IconOpts{Size: 13, Color: ColEmerald})

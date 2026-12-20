@@ -2,6 +2,7 @@ package devtools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -579,6 +580,47 @@ func (s *Store) NodeChildrenIDs(id uint64) []uint64 {
 	return ch
 }
 
+// NormalizeOverlayMask canonicalizes overlay mode strings (including "", "none" -> "off")
+// into the standard wire tokens: "off", "damage", "layout", "hits", "rebuilds", "all".
+func NormalizeOverlayMask(mode string) string {
+	return probe.ParseOverlayMode(mode).String()
+}
+
+// OverlayMaskSnapshot returns the normalized active GPU overlay mode
+// ("off", "damage", "layout", "hits", "rebuilds", "all").
+func (s *Store) OverlayMaskSnapshot() string {
+	if s == nil {
+		return "off"
+	}
+	s.mu.RLock()
+	m := s.OverlayMask
+	s.mu.RUnlock()
+	return NormalizeOverlayMask(m)
+}
+
+// NodesSnapshot returns a thread-safe shallow copy of the cached L2 node tree.
+func (s *Store) NodesSnapshot() []ui.DevNodeInfo {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	out := slices.Clone(s.Nodes)
+	s.mu.RUnlock()
+	return out
+}
+
+// RecentScopesSnapshot returns a thread-safe shallow copy of recent L1/L2 scope
+// rebuild attributions cached from X-Ray telemetry.
+func (s *Store) RecentScopesSnapshot() []ctl.ScopeAttributionOut {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	out := slices.Clone(s.Xray.RecentScopes)
+	s.mu.RUnlock()
+	return out
+}
+
 func (s *Store) AuditIssuesSnapshot() []ctl.LayoutIssue {
 	if s == nil {
 		return nil
@@ -595,7 +637,9 @@ func (s *Store) StatusCounts() (warnings, janks int, overrideActive bool) {
 	}
 	s.mu.RLock()
 	warnings = len(s.Warnings.Warnings)
-	janks = len(s.JankBundle.Frames)
+	if NormalizeOverlayMask(s.OverlayMask) == "off" {
+		janks = len(filterJankFrames(s.JankBundle.Frames, s.Frames))
+	}
 	overrideActive = len(s.Overrides.Active) > 0 ||
 		s.Env.Dark || s.Env.ReduceMotion || s.Env.RightToLeft || s.Env.HighContrast || s.Env.Scale > 0
 	s.mu.RUnlock()

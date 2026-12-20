@@ -79,7 +79,7 @@ func renderControlsTabImpl(c *ui.Ctx, st *Store) {
 			st.mu.RLock()
 			env := st.Env
 			mot := st.Motion
-			overlayMode := st.OverlayMask
+			overlayMode := NormalizeOverlayMask(st.OverlayMask)
 			auditIdle := st.AuditIdle
 			auditLayout := st.AuditLayout
 			auditParity := st.AuditParity
@@ -380,12 +380,17 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 }
 
 func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit, callsites bool, pinCount int, wide bool) {
-	if activeMode == "" {
-		activeMode = "off"
+	activeMode = NormalizeOverlayMask(activeMode)
+	badgeCol, badgeFill := ColTextMuted, ColWell
+	for _, sp := range overlayModes {
+		if sp.mode == activeMode {
+			badgeCol, badgeFill = sp.color, sp.fill
+			break
+		}
 	}
 
 	DevCard(c, "GPU OVERLAYS & PINS", icon.Eye, true, func() {
-		DevBadge(c, strings.ToUpper(activeMode), ColIce, ColIceFill, ColIce.WithAlpha(0.45))
+		DevBadge(c, strings.ToUpper(activeMode), badgeCol, badgeFill, badgeCol.WithAlpha(0.45))
 	}, func() {
 		renderModeBtn := func(i int, sp overlayModeSpec) ui.Node {
 			isSel := strings.EqualFold(activeMode, sp.mode)

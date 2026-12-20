@@ -35,7 +35,7 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 	l1 := st.L1State
 	xray := st.Xray
 	mot := st.Motion
-	jankCount := len(st.JankBundle.Frames)
+	jankCount := len(filterJankFrames(st.JankBundle.Frames, st.Frames))
 	st.mu.RUnlock()
 
 	l1Scroll := ui.Use[ui.ScrollState](c)
