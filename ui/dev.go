@@ -66,6 +66,7 @@ type DevNodeInfo struct {
 	BgHex          string              `json:"bg_hex,omitempty"`
 	Radius         [4]float32          `json:"radius,omitzero"`
 	Opacity        float32             `json:"opacity,omitzero"`
+	Scrollable     bool                `json:"scrollable,omitzero"`
 	ScrollX        float32             `json:"scroll_x,omitzero"`
 	ScrollY        float32             `json:"scroll_y,omitzero"`
 	ContentW       float32             `json:"content_w,omitzero"`
@@ -348,6 +349,7 @@ func (v *Root) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		BgHex:          bgHex,
 		Radius:         vis.Radii,
 		Opacity:        opacity,
+		Scrollable:     h.SparseMask&sparseScroll != 0,
 		ScrollX:        sx,
 		ScrollY:        sy,
 		ContentW:       box.ContentW,

@@ -25,7 +25,7 @@ func (v *Root) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *la
 	}
 	ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
 	contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
-	if tx.src != nil && tx.doc == nil && v.textSys != nil && len(tx.spans) == 0 && tx.opts.MaxLines == 0 {
+	if tx.src != nil && tx.doc == nil && v.textSys != nil && len(tx.spans) == 0 && effectiveMaxLines(tx.opts) == 0 {
 		v.ensureDocLayout(tx, contentW, v.effectiveDir(id) == DirRTL)
 	}
 	if tx.doc != nil {

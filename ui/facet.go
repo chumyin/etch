@@ -91,7 +91,8 @@ const (
 	DirRTL
 )
 
-// TruncateMode selects how MaxLines truncation places the ellipsis.
+// TruncateMode selects how truncation places the ellipsis. Setting a non-none
+// mode defaults MaxLines to 1 when MaxLines is unset (0).
 type TruncateMode uint8
 
 const (

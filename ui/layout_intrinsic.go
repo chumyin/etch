@@ -430,8 +430,18 @@ func (v *Root) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	return mw, mw
 }
 
+func effectiveMaxLines(o TextOpts) int {
+	if o.MaxLines > 0 {
+		return o.MaxLines
+	}
+	if o.Truncate != TruncateNone {
+		return 1
+	}
+	return 0
+}
+
 func (v *Root) ensureDocLayout(tx *textNodeState, maxW float32, rtl bool) *text.DocLayout {
-	if tx == nil || tx.src == nil || v.textSys == nil || len(tx.spans) > 0 || tx.opts.MaxLines > 0 {
+	if tx == nil || tx.src == nil || v.textSys == nil || len(tx.spans) > 0 || effectiveMaxLines(tx.opts) > 0 {
 		return nil
 	}
 	params := v.textParamsForRTL(tx, maxW, rtl)
@@ -453,10 +463,7 @@ func (v *Root) ensureDocLayout(tx *textNodeState, maxW float32, rtl bool) *text.
 }
 
 func (v *Root) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.Params {
-	maxLines := tx.opts.MaxLines
-	if maxLines <= 0 && tx.opts.NoWrap && tx.opts.Truncate != TruncateNone {
-		maxLines = 1
-	}
+	maxLines := effectiveMaxLines(tx.opts)
 	if tx.opts.NoWrap && tx.opts.Truncate == TruncateNone &&
 		((!rtl && tx.opts.Align == text.Start) || tx.opts.Align == text.Left) {
 		maxW = 0

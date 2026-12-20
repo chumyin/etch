@@ -557,6 +557,71 @@ func TestTruncatePreservesExplicitMaxLines(t *testing.T) {
 	}
 }
 
+// Truncate without explicit MaxLines or NoWrap defaults to a single ellipsized
+// line rather than wrapping onto multiple lines, while explicit MaxLines(N)
+// still allows multi-line clamping.
+func TestTruncateDefaultsToSingleLineWithoutNoWrap(t *testing.T) {
+	var plainID, richID, multiID, refID NodeID
+	const longLabel = "table-composer-very-long-identifier-that-must-truncate-on-narrow-panes"
+
+	surf := rt.NewSurface(nil, 120, 200, 1)
+	v := newView(surf, func(c *Ctx) {
+		Col(c).W(Px(120)).H(Hug).Body(func() {
+			refID = Text(c, "short").NoWrap().id
+			Row(c).W(Px(120)).H(Hug).Body(func() {
+				plainID = Text(c, longLabel).W(Flex(1)).MinW(Px(0)).Truncate(TruncateEnd).id
+			})
+			Row(c).W(Px(120)).H(Hug).Body(func() {
+				richID = RichText(c,
+					TextSpan{Text: "<Box#30 "},
+					TextSpan{Text: "#" + longLabel},
+					TextSpan{Text: " 466×38>"},
+				).W(Flex(1)).MinW(Px(0)).Truncate(TruncateEnd).id
+			})
+			Row(c).W(Px(120)).H(Hug).Body(func() {
+				multiID = Text(c, "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda").
+					W(Flex(1)).MinW(Px(0)).MaxLines(2).Truncate(TruncateEnd).id
+			})
+		})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	refLineH := v.nodeText(refID).layout.Height
+	for _, tc := range []struct {
+		name string
+		id   NodeID
+	}{
+		{"plain", plainID},
+		{"rich", richID},
+	} {
+		tx := v.nodeText(tc.id)
+		if tx == nil || tx.layout == nil {
+			t.Fatalf("%s text layout missing", tc.name)
+		}
+		if len(tx.layout.Lines) != 1 {
+			t.Fatalf("%s Truncate(TruncateEnd) produced %d lines, want 1", tc.name, len(tx.layout.Lines))
+		}
+		if !tx.layout.Truncated {
+			t.Fatalf("%s Truncate(TruncateEnd) expected Truncated=true on 120px width", tc.name)
+		}
+		if tx.layout.Height > refLineH+1 {
+			t.Fatalf("%s single-line height = %.2f, exceeds ref single-line height %.2f", tc.name, tx.layout.Height, refLineH)
+		}
+	}
+
+	multiTx := v.nodeText(multiID)
+	if multiTx == nil || multiTx.layout == nil {
+		t.Fatal("multi text layout missing")
+	}
+	if len(multiTx.layout.Lines) != 2 {
+		t.Fatalf("MaxLines(2).Truncate(TruncateEnd) produced %d lines, want 2", len(multiTx.layout.Lines))
+	}
+	if !multiTx.layout.Truncated {
+		t.Fatal("MaxLines(2).Truncate(TruncateEnd) expected Truncated=true")
+	}
+}
+
 type stubAccessProvider struct {
 	hits int
 }
