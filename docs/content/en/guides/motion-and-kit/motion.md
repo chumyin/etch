@@ -554,7 +554,7 @@ tv.StepFrame(16 * time.Millisecond) // mid-flight frame
 
 _ = tv.Settle(120)
 status := tv.IdleStatus()
-if !status.Idle || status.ActiveChannels != 0 || status.ActiveHoverLeases != 0 {
+if !status.Idle || status.ActiveChannels != 0 || status.ActiveInteractiveLeases != 0 {
 	t.Fatalf("expected settled idle view, got %+v", status)
 }
 ```
@@ -592,7 +592,7 @@ go tool etch ctl motion reset
 type = "important"
 title = "Idle verification"
 +++
-After `tv.Settle(120)` in `uitest`, assert `Idle == true`, `ActiveChannels == 0`, and `ActiveHoverLeases == 0`. In live runs, verify with `go tool etch ctl motion status`.
+After `tv.Settle(120)` in `uitest`, assert `Idle == true`, `ActiveChannels == 0`, and `ActiveInteractiveLeases == 0`. In live runs, verify with `go tool etch ctl motion status`.
 ::
 
 ## See Also

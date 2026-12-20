@@ -260,7 +260,7 @@ The virtual clock starts at `0`, making springs, tweens, and presence lifecycles
 | `StepFrame` | `StepFrame(dt time.Duration) bool` | Advance clock, run L2 rebuilds, L1 [`ChannelBank`](../motion-and-kit/motion.md), and offscreen render; returns `true` if rendered. |
 | `Advance` | `Advance(dt time.Duration) time.Duration` | Advance clock without stepping a frame. |
 | `Settle` | `Settle(maxFrames ...int) int` | Step `16ms` frames until clean or `maxFrames` (default `60`). |
-| `IdleStatus` | `IdleStatus() uitest.IdleStatus` | Counters: `Idle`, `ActiveChannels`, `ActiveHoverLeases`, `PendingScopes`, `ActiveTasks`, `ActiveTimers`. |
+| `IdleStatus` | `IdleStatus() uitest.IdleStatus` | Counters: `Idle`, `ActiveChannels`, `ActiveInteractiveLeases`, `PendingScopes`, `ActiveTasks`, `ActiveTimers`. |
 | `WaitTasks` | `WaitTasks(t, timeout)` · `WaitTasksCtx(ctx)` | Step `16ms` frames until `ui.Task` goroutines finish and animations settle. |
 | `WaitFor` | `WaitFor(t, timeout, pred)` | Step `16ms` frames until `pred()` returns `true` (default timeout `2s`). |
 

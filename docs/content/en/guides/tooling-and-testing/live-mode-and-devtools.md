@@ -204,7 +204,7 @@ Process B writes frames to the `8 MiB`/slot `mmap` ring in 6 sections:
 - **Sec 0 (`SecHeader`, 168 B):** Magic `"ETCHFRM2"`, version `2`, flags (`Opaque`, `Release`, `HasDevNodes`, `HasRes`, `FullReset`), `FrameSeq`, `SnapGen`, `TimestampNS`, layout dims, scale, clear color, directory.
 - **Sec 1 (`SecScenePools`):** Flat pools (`Items`, `Bounds`, `Params`, `Transforms`, `Clips`, `Glyphs`, `GlyphMetrics`, `Curve*`, `Brushes`, `GradStops`, `CustomBindings`, `Patches`, dirty ranges).
 - **Sec 2 (`SecLayersSpans`):** `LayerOps`, `Spans`, `DirtyRects`, `CompositorLayers`, `OverlayLayers`, `Anchors`.
-- **Sec 3 (`SecTelemetry`):** `ItemCount`, `ActiveChannels`, `ActiveHoverLeases`, `BufferAgeHits`, `CullMode`, `RDGMode`, `ScratchRTBytes`, channel samples.
+- **Sec 3 (`SecTelemetry`):** `ItemCount`, `ActiveChannels`, `ActiveInteractiveLeases`, `BufferAgeHits`, `CullMode`, `RDGMode`, `ScratchRTBytes`, channel samples.
 - **Sec 4 (`SecDevItemToNode`):** GPU item index → L2 `ui.NodeID` map (omitted in release frames).
 - **Sec 5 (`SecResources`):** Incremental atlas/image/external-texture deltas (stripped in Process A's 64-frame / 8 MiB `.etch-snap` history ring).
 ::

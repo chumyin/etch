@@ -355,7 +355,7 @@ type EnvOverride struct {
 type IdleStatus struct {
 	Idle              bool
 	ActiveChannels    int
-	ActiveHoverLeases int
+	ActiveInteractiveLeases int
 	PendingScopes     int
 	ActiveTasks       int
 	ActiveTimers      int
