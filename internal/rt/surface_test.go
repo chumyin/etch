@@ -110,7 +110,7 @@ func TestChaos120HzAndConcurrentChannels(t *testing.T) {
 				AxisX:         1.5,
 				Bounds:        r,
 			})
-			enc.BindTransientHover(item, 1, uint32(gen), 0, [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
+			testBindHoverColor(enc, item, 1, uint32(gen), [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
 			enc.AddHit(hit.Region{NodeID: 1, Gen: uint32(gen), Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: 1, Cursor: input.CursorPointer})
 		})
 	}
@@ -802,12 +802,13 @@ func TestSurfaceFLIPResizeCancelsInSyncL2(t *testing.T) {
 		var xf uint16
 		testCommitSurface(surf, 1, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 			xf = enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, x, 20}, false)
-			enc.BindChannel(ChannelBind{
-				TargetKind:    TargetTransform2D,
-				TargetSlot:    uint32(xf),
-				BaseTransform: scene.Transform2D{1, 0, 0, 1, x, 20},
-				FLIPKey:       99,
-				Bounds:        geom.RectF{X: float64(x), Y: 20, W: 80, H: 30},
+			r := geom.RectF{X: float64(x), Y: 20, W: 80, H: 30}
+			enc.AddAnimNode(AnimNode{
+				Key:           99,
+				Flags:         AnimFlagPos,
+				TransformSlot: xf,
+				Rect:          r,
+				RelRect:       r,
 			})
 			enc.PopTransform()
 		})
@@ -821,8 +822,8 @@ func TestSurfaceFLIPResizeCancelsInSyncL2(t *testing.T) {
 
 	// Same layout size -> FLIP spawns and pulls X back from 210 toward 10.
 	xf2 := commitFLIP(2, 800, 600, 210)
-	if len(surf.bank.flips) != 1 {
-		t.Fatalf("expected 1 active FLIP on same-size move, got %d", len(surf.bank.flips))
+	if surf.bank.ActiveAnimLeaseCount() != 1 {
+		t.Fatalf("expected 1 active FLIP on same-size move, got %d", surf.bank.ActiveAnimLeaseCount())
 	}
 	if _, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
 		t.Fatalf("frame 2: %v", err)
@@ -835,8 +836,8 @@ func TestSurfaceFLIPResizeCancelsInSyncL2(t *testing.T) {
 	// even though activeSnap.Scene is empty in SyncL2!
 	surf.Resize(1000, 700, 1)
 	xf3 := commitFLIP(3, 1000, 700, 320)
-	if len(surf.bank.flips) != 0 {
-		t.Fatalf("expected 0 active FLIPs after layout resize, got %d", len(surf.bank.flips))
+	if surf.bank.ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected 0 active FLIPs after layout resize, got %d", surf.bank.ActiveAnimLeaseCount())
 	}
 	if _, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil {
 		t.Fatalf("frame 3: %v", err)
@@ -884,7 +885,7 @@ func TestSurfaceRefreshHoverPass2PreservesPass1PatchesAndUnionsDamage(t *testing
 			AxisX:         1,
 			Bounds:        r1,
 		})
-		enc.BindTransientHover(item1, 200, 1, 0, base1, hover1, r1, 0, 0)
+		testBindHoverColor(enc, item1, 200, 1, base1, hover1, r1, 0, 0)
 		enc.AddHit(hit.Region{NodeID: 200, Gen: 1, XFIdx: xfMove, Bounds: r1, Flags: hit.FlagHoverable})
 		enc.PopTransform()
 	})

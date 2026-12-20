@@ -1,6 +1,9 @@
 package rt
 
-import "ekesti.dev/etch/internal/gfx/scene"
+import (
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+)
 
 func testBuildScene(gen uint64, w, h, scale float32, clearColor [4]float32, opaque bool, build func(*Encoder)) (*scene.GPUScene, *SceneMeta) {
 	var store SceneStore
@@ -34,13 +37,23 @@ func testCommitSurface(surf *Surface, segID SegmentID, gen uint64, w, h, scale f
 	return surf.CommitScene(txn)
 }
 
+func testBindHoverColor(enc *Encoder, item ItemHandle, nodeID uint64, nodeGen uint32, baseColor, hoverColor [4]float32, bounds geom.RectF, stiffness, damping float32) {
+	if stiffness > 0 && damping <= 0 {
+		damping = 34
+	}
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetParamColor, EventMask: EventHover, ItemSlot: item.Slot,
+		NodeID: nodeID, NodeGen: nodeGen,
+		FromColor: baseColor, ToColor: hoverColor,
+		SpringStiffness: stiffness, SpringDamping: damping, SpringMass: 1, Bounds: bounds,
+	})
+}
+
 func testSetHoverTarget(b *ChannelBank, meta *SceneMeta, hoveredNode uint64, hoveredGen uint32) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if hoveredNode == 0 {
-		return b.setHoverChainLocked(meta, nil, hoveredGen)
+		return b.SetInteractiveStateMeta(meta, InteractiveState{HoveredGen: hoveredGen})
 	}
 	var one [1]uint64
 	one[0] = hoveredNode
-	return b.setHoverChainLocked(meta, one[:], hoveredGen)
+	return b.SetInteractiveStateMeta(meta, InteractiveState{HoveredChain: one[:], HoveredGen: hoveredGen})
 }

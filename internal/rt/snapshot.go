@@ -56,15 +56,9 @@ const (
 	TargetHoverChannel
 	TargetBorderColor
 	TargetRectSize
-	TargetClipSize
 	TargetItemRadius
 	TargetClipRadius
 	TargetBorderWidth
-)
-
-const (
-	FLIPFlagPosition uint8 = 1 << iota
-	FLIPFlagSize
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.
@@ -245,10 +239,7 @@ type ChannelBind struct {
 	OutSpringMass, OutSpringSettleEps, OutSpringVelEps float32
 	HasOutSpring, OutSpringInstant, SuppressHover      bool
 
-	FLIPKey, FLIPParentKey   uint64
-	FLIPFlags                uint8
-	HasFLIPSpec, FLIPInstant bool
-	Bounds, FLIPRelRect      geom.RectF
+	Bounds geom.RectF
 }
 
 // TransformNode records a node's local transform and topological Parent slot parallel to GPUScene.Transforms.

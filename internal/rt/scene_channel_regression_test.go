@@ -234,15 +234,15 @@ func TestAncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	bank := NewChannelBank()
 	scrollCh := bank.Create(ChanScroll, 0)
 
-	// 1. Ancestor scroll change (FLIPRelRect unchanged) must NOT spawn FLIP flight even when window relRect changes.
+	// 1. Ancestor scroll change (RelRect unchanged) must NOT spawn FLIP flight even when window Rect changes.
 	w1, m1 := testBuildScene(1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 		sxf1 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
 		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, ChannelY: scrollCh, TargetSlot: uint32(sxf1), AxisY: -1, Bounds: geom.RectF{W: 800, H: 600}})
 		cxf1 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf1), ParentXF: sxf1,
-			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
-			Bounds: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+		enc.AddAnimNode(AnimNode{
+			Key: 501, ParentKey: 77, Flags: AnimFlagPos, TransformSlot: cxf1, ParentXF: sxf1,
+			RelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+			Rect:    geom.RectF{X: 16, Y: 40, W: 100, H: 32},
 		})
 		enc.PopTransform()
 		enc.PopTransform()
@@ -253,32 +253,32 @@ func TestAncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 		sxf2 := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
 		enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, ChannelY: scrollCh, TargetSlot: uint32(sxf2), AxisY: -1, Bounds: geom.RectF{W: 800, H: 600}})
 		cxf2 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-		// Simulate viewport/scroll shift in absolute Bounds while FLIPRelRect is identical!
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf2), ParentXF: sxf2,
-			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
-			Bounds: geom.RectF{X: 16, Y: -60, W: 100, H: 32},
+		// Simulate viewport/scroll shift in absolute Rect while RelRect is identical!
+		enc.AddAnimNode(AnimNode{
+			Key: 501, ParentKey: 77, Flags: AnimFlagPos, TransformSlot: cxf2, ParentXF: sxf2,
+			RelRect: geom.RectF{X: 16, Y: 40, W: 100, H: 32},
+			Rect:    geom.RectF{X: 16, Y: -60, W: 100, H: 32},
 		})
 		enc.PopTransform()
 		enc.PopTransform()
 	})
 	bank.InstallMeta(m2, w2)
-	if len(bank.flips) != 0 {
-		t.Fatalf("expected 0 FLIP spawns when ancestor-relative rect is unchanged, got %d", len(bank.flips))
+	if bank.ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected 0 FLIP spawns when ancestor-relative rect is unchanged, got %d", bank.ActiveAnimLeaseCount())
 	}
 
-	// 2. Move FLIPKey=501 X: 16 -> 216, step mid-flight, then retarget 216 -> 60 and verify velocity continuity.
+	// 2. Move Key=501 X: 16 -> 216, step mid-flight, then retarget 216 -> 60 and verify velocity continuity.
 	w3, m3 := testBuildScene(3, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 		pxf3 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetTransform2D, TargetSlot: uint32(pxf3),
-			FLIPKey: 77, FLIPRelRect: geom.RectF{X: 10, Y: 0, W: 300, H: 200}, Bounds: geom.RectF{X: 10, Y: 0, W: 300, H: 200},
+		enc.AddAnimNode(AnimNode{
+			Key: 77, Flags: AnimFlagPos, TransformSlot: pxf3,
+			RelRect: geom.RectF{X: 10, Y: 0, W: 300, H: 200}, Rect: geom.RectF{X: 10, Y: 0, W: 300, H: 200},
 		})
 		cxf3 := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf3), ParentXF: pxf3,
-			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 216, Y: 40, W: 100, H: 32},
-			Bounds: geom.RectF{X: 226, Y: 40, W: 100, H: 32},
+		enc.AddAnimNode(AnimNode{
+			Key: 501, ParentKey: 77, Flags: AnimFlagPos, TransformSlot: cxf3, ParentXF: pxf3,
+			RelRect: geom.RectF{X: 216, Y: 40, W: 100, H: 32},
+			Rect:    geom.RectF{X: 226, Y: 40, W: 100, H: 32},
 		})
 		enc.PopTransform()
 		enc.PopTransform()
@@ -288,10 +288,8 @@ func TestAncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 		bank.StepAll(8*time.Millisecond, false)
 	}
 	var midVelX float64
-	for i := range bank.flips {
-		if bank.flips[i].key == 501 {
-			midVelX = bank.flips[i].springX.Velocity()
-		}
+	if pl := bank.findPropLeaseLocked(501, animPropPosX); pl != nil {
+		midVelX = pl.spring.Velocity()
 	}
 	if midVelX == 0 {
 		t.Fatalf("expected non-zero mid-flight FLIP velocity")
@@ -300,25 +298,23 @@ func TestAncestorRelativeFLIPMidFlightRetargetAndNested(t *testing.T) {
 	var pxf4, cxf4 uint16
 	work4, m4 := testBuildScene(4, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 		pxf4 = enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetTransform2D, TargetSlot: uint32(pxf4),
-			FLIPKey: 77, FLIPRelRect: geom.RectF{X: 40, Y: 0, W: 300, H: 200}, Bounds: geom.RectF{X: 40, Y: 0, W: 300, H: 200},
+		enc.AddAnimNode(AnimNode{
+			Key: 77, Flags: AnimFlagPos, TransformSlot: pxf4,
+			RelRect: geom.RectF{X: 40, Y: 0, W: 300, H: 200}, Rect: geom.RectF{X: 40, Y: 0, W: 300, H: 200},
 		})
 		cxf4 = enc.PushLocalTransform2D(scene.IdentityTransform(), false)
-		enc.BindChannel(ChannelBind{
-			TargetKind: TargetTransform2D, TargetSlot: uint32(cxf4), ParentXF: pxf4,
-			FLIPKey: 501, FLIPParentKey: 77, FLIPRelRect: geom.RectF{X: 60, Y: 40, W: 100, H: 32},
-			Bounds: geom.RectF{X: 100, Y: 40, W: 100, H: 32},
+		enc.AddAnimNode(AnimNode{
+			Key: 501, ParentKey: 77, Flags: AnimFlagPos, TransformSlot: cxf4, ParentXF: pxf4,
+			RelRect: geom.RectF{X: 60, Y: 40, W: 100, H: 32},
+			Rect:    geom.RectF{X: 100, Y: 40, W: 100, H: 32},
 		})
 		enc.PopTransform()
 		enc.PopTransform()
 	})
 	bank.InstallMeta(m4, work4)
 	var retargetVelX float64
-	for i := range bank.flips {
-		if bank.flips[i].key == 501 {
-			retargetVelX = bank.flips[i].springX.Velocity()
-		}
+	if pl := bank.findPropLeaseLocked(501, animPropPosX); pl != nil {
+		retargetVelX = pl.spring.Velocity()
 	}
 	if retargetVelX != midVelX {
 		t.Fatalf("expected mid-flight FLIP retarget to preserve velocity (%v != %v)", retargetVelX, midVelX)
@@ -454,7 +450,7 @@ func TestStationaryHoverRefreshAndConcentricHitSlopExplicitZ(t *testing.T) {
 			Radii: [4]float32{10, 10, 10, 10}, HitSlop: [4]float32{4, 4, 4, 4},
 			Flags: hit.FlagHoverable, Cursor: input.CursorPointer,
 		})
-		enc.BindTransientHover(item, 55, 1, 0, [4]float32{0.1, 0.1, 0.1, 1}, [4]float32{0.9, 0.2, 0.2, 1}, geom.RectF{X: 100, Y: 10, W: 80, H: 40}, 0, 0)
+		testBindHoverColor(enc, item, 55, 1, [4]float32{0.1, 0.1, 0.1, 1}, [4]float32{0.9, 0.2, 0.2, 1}, geom.RectF{X: 100, Y: 10, W: 80, H: 40}, 0, 0)
 		enc.PopTransform()
 	})
 	surf.StepFrame(8*time.Millisecond, 16*time.Millisecond)

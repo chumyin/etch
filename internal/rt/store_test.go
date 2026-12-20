@@ -372,7 +372,7 @@ func TestRebaseSegBindBorderColorAfterDynamicTextHeadroom(t *testing.T) {
 	}
 
 	// Trigger hover on NodeID 200 and advance one frame so TargetBorderColor mutates target item.
-	surf.bank.SetHoverChainMeta(surf.curMeta, []uint64{200})
+	surf.bank.SetInteractiveStateMeta(surf.curMeta, InteractiveState{HoveredChain: []uint64{200}})
 	if _, err := surf.StepFrame(16*time.Millisecond, 17*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)
 	}

@@ -51,13 +51,6 @@ func (st *storedInteractiveState) setFrom(in InteractiveState) {
 	st.focusVisible = in.FocusVisible
 }
 
-func (st *storedInteractiveState) setHoverOnly(hoveredChain []uint64, hoveredGen uint32) {
-	n := min(len(hoveredChain), len(st.hoveredChain))
-	copy(st.hoveredChain[:n], hoveredChain[:n])
-	st.hoveredLen = n
-	st.hoveredGen = hoveredGen
-}
-
 func (st *storedInteractiveState) view() InteractiveState {
 	return InteractiveState{
 		HoveredChain: st.hoveredChain[:st.hoveredLen],
@@ -141,9 +134,7 @@ func (b *ChannelBank) reconcileInteractiveLeasesLocked(meta *SceneMeta) {
 }
 
 func (b *ChannelBank) syncInteractiveLeaseCountsLocked() {
-	n := len(b.interactiveLeases)
-	b.ActiveInteractiveLeases = n
-	b.ActiveHoverLeases = n
+	b.ActiveInteractiveLeases = len(b.interactiveLeases)
 }
 
 // SetInteractiveStateMeta updates unified Hover + Press + FocusVisible transient leases
@@ -153,14 +144,6 @@ func (b *ChannelBank) SetInteractiveStateMeta(meta *SceneMeta, state Interactive
 	defer b.mu.Unlock()
 	b.lastInteractive.setFrom(state)
 	return b.setInteractiveStateLocked(meta, state)
-}
-
-// SetHoverChainMeta updates hovered state in Transient Interactive Leasing while preserving
-// current press and focus-visible states.
-func (b *ChannelBank) SetHoverChainMeta(meta *SceneMeta, hoveredChain []uint64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.setHoverChainLocked(meta, hoveredChain, 0)
 }
 
 func interactiveSpringSpec(cb *ChannelBind, entering bool) motion.SpringSpec {
@@ -180,11 +163,6 @@ func interactiveSpringSpec(cb *ChannelBind, entering bool) motion.SpringSpec {
 		Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping),
 		Mass: float64(cb.SpringMass), SettleEps: float64(cb.SpringSettleEps), VelocityEps: float64(cb.SpringVelocityEps),
 	}
-}
-
-func (b *ChannelBank) setHoverChainLocked(meta *SceneMeta, hoveredChain []uint64, hoveredGen uint32) bool {
-	b.lastInteractive.setHoverOnly(hoveredChain, hoveredGen)
-	return b.setInteractiveStateLocked(meta, b.lastInteractive.view())
 }
 
 func stateMatchesMask(nodeID uint64, mask EventMask, state InteractiveState) bool {

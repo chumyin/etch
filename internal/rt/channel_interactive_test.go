@@ -177,8 +177,8 @@ func TestInteractiveCompositingHoverPressFocusAndScale(t *testing.T) {
 	// 5. Clear ALL interactive states -> settle to exact base values and 0 active leases!
 	bank.SetInteractiveStateMeta(meta, InteractiveState{})
 	stepUntilSettled(150)
-	if bank.ActiveInteractiveLeaseCount() != 0 || bank.ActiveHoverLeases != 0 {
-		t.Fatalf("expected 0 idle interactive leases after clear, got interactive=%d hover=%d", bank.ActiveInteractiveLeaseCount(), bank.ActiveHoverLeases)
+	if bank.ActiveInteractiveLeaseCount() != 0 {
+		t.Fatalf("expected 0 idle interactive leases after clear, got %d", bank.ActiveInteractiveLeaseCount())
 	}
 	if work.Items[0].Color0 != baseBg {
 		t.Fatalf("expected baseBg restored, got %v want %v", work.Items[0].Color0, baseBg)

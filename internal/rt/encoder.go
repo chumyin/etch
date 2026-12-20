@@ -898,23 +898,6 @@ func (e *Encoder) BindInteractiveTransform(
 	})
 }
 
-// BindTransientHover declares a zero-idle-cost transient hover/press color lease.
-// Idle rows allocate neither a ChannelBank slot nor a GPU ParamID until hovered.
-func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uint32, _ scene.ParamID, baseColor, hoverColor [4]float32, bounds geom.RectF, stiffness, damping float32) {
-	if !e.active() || nodeID == 0 {
-		return
-	}
-	if stiffness > 0 && damping <= 0 {
-		damping = 34
-	}
-	e.BindChannel(ChannelBind{
-		TargetKind: TargetParamColor, EventMask: EventHover, ItemSlot: item.Slot,
-		NodeID: nodeID, NodeGen: nodeGen,
-		FromColor: baseColor, ToColor: hoverColor,
-		SpringStiffness: stiffness, SpringDamping: damping, SpringMass: 1, Bounds: bounds,
-	})
-}
-
 // AddAnchor records a layout-resolved anchor descriptor for OS flyout/overlay placement.
 func (e *Encoder) AddAnchor(nodeID uint64, localRect geom.RectF, zOrder int32, visible bool) {
 	if !e.active() || nodeID == 0 {

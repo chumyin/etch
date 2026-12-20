@@ -112,7 +112,6 @@ var targetKindSlotSpec = [...]bindSlotSpec{
 	TargetParamColor:   {hasItem: true, target: domainParam},
 	TargetBorderColor:  {hasItem: true, target: domainNone},
 	TargetRectSize:     {hasItem: true, target: domainNone},
-	TargetClipSize:     {target: domainClip},
 	TargetItemRadius:   {hasItem: true, target: domainNone},
 	TargetClipRadius:   {target: domainClip},
 	TargetBorderWidth:  {hasItem: true, target: domainNone},

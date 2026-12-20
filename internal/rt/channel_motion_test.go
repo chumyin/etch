@@ -57,8 +57,8 @@ func TestChannelBankAsymmetricHoverAndPressSuppression(t *testing.T) {
 	if workP.Items[0].Color0 != pressed {
 		t.Fatalf("SuppressHover failed: got %v, want pressed %v", workP.Items[0].Color0, pressed)
 	}
-	if bank.ActiveHoverLeases != 1 {
-		t.Fatalf("expected hover lease kept alive while pressed, got %d", bank.ActiveHoverLeases)
+	if bank.ActiveInteractiveLeases != 1 {
+		t.Fatalf("expected hover lease kept alive while pressed, got %d", bank.ActiveInteractiveLeases)
 	}
 
 	// Release while still hovered: SuppressHover=false immediately restores hover fill without pointer motion.
@@ -117,9 +117,9 @@ func TestChannelBankFLIPSettlesWithDIPEpsilons(t *testing.T) {
 	build := func(snap uint64, x float64) (*scene.GPUScene, *SceneMeta) {
 		return testBuildScene(snap, 800, 600, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
 			xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
-			enc.BindChannel(ChannelBind{
-				TargetKind: TargetTransform2D, TargetSlot: uint32(xf), FLIPKey: 77,
-				Bounds: geom.RectF{X: x, Y: 20, W: 80, H: 40},
+			r := geom.RectF{X: x, Y: 20, W: 80, H: 40}
+			enc.AddAnimNode(AnimNode{
+				Key: 77, Flags: AnimFlagPos, TransformSlot: xf, Rect: r, RelRect: r,
 			})
 		})
 	}
@@ -164,7 +164,7 @@ func TestChannelBankHoverPreservesMassAndEpsilons(t *testing.T) {
 		})
 	})
 	bank.InstallMeta(meta, work)
-	bank.SetHoverChainMeta(meta, []uint64{1, 2})
+	bank.SetInteractiveStateMeta(meta, InteractiveState{HoveredChain: []uint64{1, 2}})
 	for range 6 {
 		bank.StepAll(8*time.Millisecond, false)
 		bank.applyMetaToScene(meta, work, nil, true)

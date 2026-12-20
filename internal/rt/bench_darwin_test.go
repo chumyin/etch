@@ -47,7 +47,7 @@ func commitRowsScene(surf *Surface, snapGen uint64, w, h float32, rows int, hove
 			enc.ItemAt(item.Slot).XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
 			nid := uint64(i + 1)
 			enc.AddHit(hit.Region{NodeID: nid, Gen: 1, Bounds: rect, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
-			enc.BindTransientHover(item, nid, 1, 0, base, hoverColor, rect, 420, 36)
+			testBindHoverColor(enc, item, nid, 1, base, hoverColor, rect, 420, 36)
 		}
 		if extra != nil {
 			extra(enc)
@@ -64,7 +64,7 @@ func BenchmarkChannelBank50kIdleHover(b *testing.B) {
 		for i := range rows {
 			r := geom.RectF{X: 0, Y: float64((i % 60) * 24), W: 400, H: 22}
 			item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
-			enc.BindTransientHover(item, uint64(i+1), 1, 0, base, hover, r, 400, 35)
+			testBindHoverColor(enc, item, uint64(i+1), 1, base, hover, r, 400, 35)
 		}
 	})
 	var grid DirtyGrid
@@ -255,13 +255,13 @@ func BenchmarkChannelBank10kHoverChannel(b *testing.B) {
 	grid.Resize(1280, 800)
 	bank.InstallMeta(meta, work)
 	chain := [3]uint64{100, 50, 1}
-	bank.SetHoverChainMeta(meta, chain[:])
+	bank.SetInteractiveStateMeta(meta, InteractiveState{HoveredChain: chain[:]})
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		chain[0] = uint64(100 + (i%50)*3)
-		bank.SetHoverChainMeta(meta, chain[:])
+		bank.SetInteractiveStateMeta(meta, InteractiveState{HoveredChain: chain[:]})
 		bank.StepAll(8*time.Millisecond, false)
 		bank.applyMetaToScene(meta, work, &grid, true)
 	}

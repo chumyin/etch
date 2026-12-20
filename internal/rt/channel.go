@@ -49,7 +49,6 @@ type ChannelBank struct {
 	xfStepGen        uint32
 	anyXFMutated     bool
 	xfBindIdx        []int
-	xfFlipIdx        []int
 	xfAnimIdx        []int
 	xfHasInteractive []bool
 	xfAnimating      []bool
@@ -70,9 +69,6 @@ type ChannelBank struct {
 	lastLayoutW, lastLayoutH float32
 	prevXFBounds             map[uint64]geom.RectF
 	activeXFKeys             map[uint64]struct{}
-	flipPrev                 map[uint64]flipEntry
-	flipCurr                 map[uint64]flipEntry
-	flips                    []activeFLIP
 
 	animPrev        map[uint64]animSnapshot
 	animCurr        map[uint64]animSnapshot
@@ -84,7 +80,6 @@ type ChannelBank struct {
 	settledChannels []ChannelID
 
 	ActiveChannelCount      int
-	ActiveHoverLeases       int
 	ActiveInteractiveLeases int
 	ActiveAnimLeases        int
 	DroppedStaleBinds       uint64
@@ -100,8 +95,6 @@ func NewChannelBank() *ChannelBank {
 		hoverChanBindByNode:   make(map[uint64]int, 16),
 		prevXFBounds:          make(map[uint64]geom.RectF, 16),
 		activeXFKeys:          make(map[uint64]struct{}, 16),
-		flipPrev:              make(map[uint64]flipEntry, 32),
-		flipCurr:              make(map[uint64]flipEntry, 32),
 		animPrev:              make(map[uint64]animSnapshot, 32),
 		animCurr:              make(map[uint64]animSnapshot, 32),
 	}
@@ -171,7 +164,7 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.flips) > 0 || len(b.animLeases) > 0 {
+	if len(b.animLeases) > 0 {
 		return true
 	}
 	for i := range b.interactiveLeases {
@@ -551,9 +544,6 @@ func bindStableKey(cb *ChannelBind) uint64 {
 	if cb.NodeID != 0 {
 		return cb.NodeID
 	}
-	if cb.FLIPKey != 0 {
-		return cb.FLIPKey | (uint64(1) << 63)
-	}
 	if cb.Channel != 0 {
 		return uint64(cb.Channel) | (uint64(2) << 62)
 	}
@@ -585,7 +575,6 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 	}
 	resized := b.lastLayoutW > 0 && b.lastLayoutH > 0 && (layoutW != b.lastLayoutW || layoutH != b.lastLayoutH)
 	b.lastLayoutW, b.lastLayoutH = layoutW, layoutH
-	b.beginFLIPInstallLocked(resized)
 	b.beginAnimInstallLocked(resized)
 
 	b.boundSnap, b.boundStoreVer, b.boundApplied = meta.SnapGen, storeVer, false
@@ -638,11 +627,8 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 		if isXF && cb.TargetSlot != 0 && int(cb.TargetSlot) < len(b.xfBindIdx) {
 			b.xfBindIdx[cb.TargetSlot] = i
 			b.activeXFKeys[bindStableKey(cb)] = struct{}{}
-		} else if hasChOrParent || cb.FLIPKey != 0 {
+		} else if hasChOrParent {
 			b.directBinds = append(b.directBinds, i)
-		}
-		if cb.FLIPKey != 0 && cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
-			b.recordFLIPBindLocked(cb, i, resized)
 		}
 	}
 	for i := range meta.AnimNodes {
@@ -653,7 +639,6 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 			delete(b.prevXFBounds, k)
 		}
 	}
-	b.finishFLIPInstallLocked(meta)
 	b.finishAnimInstallLocked(meta)
 	b.reconcileInteractiveLeasesLocked(meta)
 }
@@ -741,9 +726,6 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 	if b.stepInteractiveLeasesLocked(dt, reducedMotion) {
 		stillActive = true
 	}
-	if b.stepFLIPLocked(dt, reducedMotion) {
-		stillActive = true
-	}
 	if b.stepAnimLeasesLocked(dt, reducedMotion) {
 		stillActive = true
 	}
@@ -807,8 +789,13 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	if len(b.xfDirtyGen) < nXFs {
 		b.xfDirtyGen = append(b.xfDirtyGen, make([]uint32, nXFs-len(b.xfDirtyGen))...)
 	}
+	if cap(b.xfAnimating) < nXFs {
+		b.xfAnimating = make([]bool, nXFs)
+	} else {
+		b.xfAnimating = b.xfAnimating[:nXFs]
+	}
+	clear(b.xfAnimating)
 
-	b.prepareXFFlipIdxLocked(meta, nXFs)
 	b.prepareXFAnimIdxLocked(meta, nXFs)
 	b.prepareXFInteractiveLocked(meta, nXFs)
 
@@ -817,7 +804,6 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	m1, d1 := b.applyTransforms(meta, work, grid, forceAll)
 	m2, d2 := b.applyDirectBinds(meta, work, grid, forceAll)
 	m3, d3 := b.applyAnimPropsLocked(meta, work, grid)
-	b.compactSettledFLIPLocked(meta, nXFs)
 	b.compactSettledAnimLeasesLocked()
 	m4, d4 := b.applyInteractiveLeases(meta, work, grid)
 	mutated = mutated + m1 + m2 + m3 + m4
@@ -856,11 +842,6 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 				node.Parent = cb.ParentXF
 			}
 		}
-		flipIdx := b.xfFlipIdx[i]
-		var fl *activeFLIP
-		if flipIdx >= 0 {
-			fl = &b.flips[flipIdx]
-		}
 		animIdx := -1
 		if i < len(b.xfAnimIdx) {
 			animIdx = b.xfAnimIdx[i]
@@ -886,15 +867,12 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 			isAnimating = (s != nil && s.active) || (sY != nil && sY.active) || (sScale != nil && sScale.active) || (sScaleY != nil && sScaleY.active) || (sRot != nil && sRot.active)
 			isScroll = (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
 		}
-		if fl != nil && (fl.springX.Active() || fl.springY.Active() || fl.springW.Active() || fl.springH.Active()) {
-			isAnimating = true
-		}
 		if int(node.Parent) < len(b.xfAnimating) && b.xfAnimating[node.Parent] {
 			isAnimating = true
 		}
 
 		parentDirty := b.isXFDirty(node.Parent)
-		if !forceAll && !parentDirty && !chanDirty && fl == nil && an == nil && !hasInterXF {
+		if !forceAll && !parentDirty && !chanDirty && an == nil && !hasInterXF {
 			b.xfAnimating[i] = isAnimating
 			continue
 		}
@@ -970,19 +948,12 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 					ty += cb.AxisY * sY.value
 				}
 			}
-			if fl != nil {
-				tx += float32(fl.springX.Value())
-				ty += float32(fl.springY.Value())
-			}
 			xf2d[4], xf2d[5] = tx, ty
 			if cb.HasOrigin && (sScale != nil || sScaleY != nil || sRot != nil || cb.HasScale || cb.HasRot) {
 				xf2d[4] += cb.OriginX - (xf2d[0]*cb.OriginX + xf2d[2]*cb.OriginY)
 				xf2d[5] += cb.OriginY - (xf2d[1]*cb.OriginX + xf2d[3]*cb.OriginY)
 			}
 			evalNode.Local2D = xf2d
-		} else if fl != nil && !evalNode.Is3D {
-			evalNode.Local2D[4] += float32(fl.springX.Value())
-			evalNode.Local2D[5] += float32(fl.springY.Value())
 		}
 
 		if an != nil {
@@ -1072,56 +1043,26 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 			continue
 		}
 		cb := meta.ChannelBinds[bindIdx]
-		if cb.TargetKind == TargetRectSize || cb.TargetKind == TargetClipSize {
-			var newW, newH float32
-			haveW, haveH := false, false
-			if cb.FLIPKey != 0 {
-				fl := b.findActiveFLIP(cb.FLIPKey)
-				if fl == nil {
-					continue
-				}
-				newW, newH, haveW, haveH = max(cb.FromScalar[0]+float32(fl.springW.Value()), 0), max(cb.FromScalar[1]+float32(fl.springH.Value()), 0), true, true
-			} else {
-				sW, _ := b.resolve(cb.Channel)
-				sH, _ := b.resolve(cb.ChannelY)
-				if sW == nil && sH == nil {
-					b.DroppedStaleBinds++
-					continue
-				}
-				if !forceAll && (sW == nil || !sW.dirty) && (sH == nil || !sH.dirty) {
-					continue
-				}
+		if cb.TargetKind == TargetRectSize {
+			sW, _ := b.resolve(cb.Channel)
+			sH, _ := b.resolve(cb.ChannelY)
+			if sW == nil && sH == nil {
+				b.DroppedStaleBinds++
+				continue
+			}
+			if !forceAll && (sW == nil || !sW.dirty) && (sH == nil || !sH.dirty) {
+				continue
+			}
+			if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
+				it, bd := &work.Items[cb.ItemSlot], &work.Bounds[cb.ItemSlot]
+				w, h := it.Geom[2], it.Geom[3]
 				if sW != nil {
-					newW, haveW = max(sW.value+cb.FromScalar[0], 0), true
+					w = max(sW.value+cb.FromScalar[0], 0)
 				}
 				if sH != nil {
-					newH, haveH = max(sH.value+cb.FromScalar[1], 0), true
+					h = max(sH.value+cb.FromScalar[1], 0)
 				}
-			}
-			pickWH := func(oldW, oldH float32) (float32, float32) {
-				w, h := oldW, oldH
-				if haveW {
-					w = newW
-				}
-				if haveH {
-					h = newH
-				}
-				return w, h
-			}
-			if cb.TargetKind == TargetClipSize {
-				if ci := int(cb.TargetSlot); ci >= 0 && ci < len(work.Clips) {
-					cl := &work.Clips[ci]
-					if w, h := pickWH(cl.Rect[2], cl.Rect[3]); w != cl.Rect[2] || h != cl.Rect[3] {
-						oldR := geom.RectF{X: float64(cl.Rect[0]), Y: float64(cl.Rect[1]), W: float64(cl.Rect[2]), H: float64(cl.Rect[3])}
-						cl.Rect[2], cl.Rect[3] = w, h
-						work.MarkPoolDirty(scene.DirtyTrackClips, uint32(ci), 1)
-						mutated++
-						damage = projectSceneDamage(work, grid, projectSceneDamage(work, grid, damage, cb.ParentXF, oldR), cb.ParentXF, geom.RectF{X: oldR.X, Y: oldR.Y, W: float64(w), H: float64(h)})
-					}
-				}
-			} else if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
-				it, bd := &work.Items[cb.ItemSlot], &work.Bounds[cb.ItemSlot]
-				if w, h := pickWH(it.Geom[2], it.Geom[3]); w != it.Geom[2] || h != it.Geom[3] {
+				if w != it.Geom[2] || h != it.Geom[3] {
 					oldLocal, padR, padB := cullBoundsRect(bd), max(bd.LX1-(it.Geom[0]+it.Geom[2]), 0), max(bd.LY1-(it.Geom[1]+it.Geom[3]), 0)
 					it.Geom[2], it.Geom[3], bd.LX1, bd.LY1 = w, h, it.Geom[0]+w+padR, it.Geom[1]+h+padB
 					b.emitItemPatch(work, cb.ItemSlot)
