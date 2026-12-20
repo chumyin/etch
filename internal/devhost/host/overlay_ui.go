@@ -8,6 +8,7 @@ import (
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/devhost/devtools"
 	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt/probe"
 	"ekesti.dev/etch/kit/control"
 	kitoverlay "ekesti.dev/etch/kit/overlay"
 	"ekesti.dev/etch/kit/pane"
@@ -79,6 +80,14 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 					}
 				})
 			}
+		}
+
+		// GPU debug overlays (damage / layout / hits / rebuilds / all) in one single canvas pass.
+		if snap.debugMode != probe.OverlayOff && snap.mode != OverlayError {
+			appVP := inWindowAppViewport(snap)
+			ui.Key(c, "gpu-debug-overlay", func() {
+				renderDebugOverlayCanvas(c, st, snap, appVP)
+			})
 		}
 
 		// Canvas Inspector (0 primitives when drawer closed and picker off).

@@ -12,6 +12,7 @@ import (
 	"ekesti.dev/etch/internal/os/driver"
 	"ekesti.dev/etch/internal/rt"
 	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/internal/rt/probe"
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 	"ekesti.dev/etch/internal/os/input"
 	"ekesti.dev/etch/internal/devhost/widgets"
@@ -81,6 +82,9 @@ type overlayRenderSnap struct {
 	diffAlpha      float32
 	diffBoxes      []DiffBox
 	ctlHints       []overlayCtlHintSnap
+	debugMode      probe.OverlayMode
+	damageFlashes  []damageFlashSnap
+	rebuildFlashes []rebuildFlashSnap
 	alwaysShowPill bool
 	pickerActive   bool
 	devToolsOpen   bool
@@ -107,7 +111,9 @@ func (a overlayRenderSnap) equal(b overlayRenderSnap) bool {
 		a.overrideActive != b.overrideActive || a.scrubActive != b.scrubActive ||
 		a.warnCount != b.warnCount || a.jankCount != b.jankCount ||
 		a.vpW != b.vpW || a.vpH != b.vpH || a.inspectorRev != b.inspectorRev ||
-		len(a.diffBoxes) != len(b.diffBoxes) || len(a.ctlHints) != len(b.ctlHints) {
+		a.debugMode != b.debugMode ||
+		len(a.diffBoxes) != len(b.diffBoxes) || len(a.ctlHints) != len(b.ctlHints) ||
+		len(a.damageFlashes) != len(b.damageFlashes) || len(a.rebuildFlashes) != len(b.rebuildFlashes) {
 		return false
 	}
 	for i := range a.diffBoxes {
@@ -117,6 +123,16 @@ func (a overlayRenderSnap) equal(b overlayRenderSnap) bool {
 	}
 	for i := range a.ctlHints {
 		if !a.ctlHints[i].equal(b.ctlHints[i]) {
+			return false
+		}
+	}
+	for i := range a.damageFlashes {
+		if !a.damageFlashes[i].equal(b.damageFlashes[i]) {
+			return false
+		}
+	}
+	for i := range a.rebuildFlashes {
+		if !a.rebuildFlashes[i].equal(b.rebuildFlashes[i]) {
 			return false
 		}
 	}
@@ -138,11 +154,14 @@ type Overlay struct {
 	buildDur    time.Duration
 	copiedUntil time.Time
 
-	diffEnabled    bool
-	diffBoxes      []DiffBox
-	diffStarted    time.Time
-	ctlHints       []overlayCtlHintEntry
-	alwaysShowPill bool
+	diffEnabled      bool
+	diffBoxes        []DiffBox
+	diffStarted      time.Time
+	ctlHints         []overlayCtlHintEntry
+	damageFlashes    []damageFlashEntry
+	rebuildFlashes   []rebuildFlashEntry
+	lastSeenScopeSeq uint64
+	alwaysShowPill   bool
 
 	store          *devtools.Store
 	devToolsOpen   bool
@@ -450,6 +469,8 @@ func (o *Overlay) NeedsAnimation(now time.Time) bool {
 		o.mode == OverlaySynced ||
 		(o.diffEnabled && len(o.diffBoxes) > 0) ||
 		len(o.ctlHints) > 0 ||
+		len(o.damageFlashes) > 0 ||
+		len(o.rebuildFlashes) > 0 ||
 		(!o.copiedUntil.IsZero() && now.Before(o.copiedUntil))
 	hasView := o.view != nil
 	o.mu.Unlock()
@@ -493,7 +514,26 @@ func (o *Overlay) activeLocked(now time.Time) bool {
 		o.diffStarted = time.Time{}
 	}
 	o.pruneCtlHintsLocked(now)
-	if o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || o.scrubActive || o.pickerActive || len(o.ctlHints) > 0 {
+	debugMode := debugOverlayMode(o.store)
+	if debugMode == probe.OverlayOff {
+		o.damageFlashes = nil
+		o.rebuildFlashes = nil
+		o.lastSeenScopeSeq = 0
+	} else {
+		if debugModeHasDamage(debugMode) {
+			o.pruneDamageLocked(now)
+		} else {
+			o.damageFlashes = nil
+		}
+		if debugModeHasRebuilds(debugMode) {
+			o.pruneRebuildsLocked(now)
+			o.syncRebuildFlashesLocked(o.store, now)
+		} else {
+			o.rebuildFlashes = nil
+			o.lastSeenScopeSeq = 0
+		}
+	}
+	if o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || o.scrubActive || o.pickerActive || len(o.ctlHints) > 0 || debugMode != probe.OverlayOff {
 		return true
 	}
 	if o.diffEnabled && len(o.diffBoxes) > 0 {
@@ -541,10 +581,12 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 	}
 
 	var stRev uint64
+	debugMode := debugOverlayMode(o.store)
 	warnCnt, jankCnt, ovrActive := o.warnCount, o.jankCount, o.overrideActive || o.scrubActive
 	if o.store != nil {
 		hasCanvasHighlight := o.store.HoveredNodeID.Peek() != 0 ||
-			o.store.ShowAuditOverlay.Peek() || len(o.store.PinnedFlexNodes()) > 0
+			o.store.ShowAuditOverlay.Peek() || len(o.store.PinnedFlexNodes()) > 0 ||
+			debugModeNeedsStoreRev(debugMode)
 		if o.inWindowOpen || o.pickerActive || hasCanvasHighlight {
 			stRev = o.store.Rev.Peek()
 		}
@@ -606,6 +648,15 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 		}
 	}
 
+	var damageFlashes []damageFlashSnap
+	if debugModeHasDamage(debugMode) {
+		damageFlashes = o.snapshotDamageLocked(now)
+	}
+	var rebuildFlashes []rebuildFlashSnap
+	if debugModeHasRebuilds(debugMode) {
+		rebuildFlashes = o.snapshotRebuildsLocked(now)
+	}
+
 	return overlayRenderSnap{
 		mode:           o.mode,
 		title:          o.title,
@@ -618,6 +669,9 @@ func (o *Overlay) snapshotLocked(lw, lh int, now time.Time) overlayRenderSnap {
 		diffAlpha:      diffAlpha,
 		diffBoxes:      boxes,
 		ctlHints:       ctlHints,
+		debugMode:      debugMode,
+		damageFlashes:  damageFlashes,
+		rebuildFlashes: rebuildFlashes,
 		alwaysShowPill: o.alwaysShowPill,
 		pickerActive:   o.pickerActive,
 		devToolsOpen:   o.devToolsOpen,

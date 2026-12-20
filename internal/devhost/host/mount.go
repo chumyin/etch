@@ -13,6 +13,7 @@ import (
 	"ekesti.dev/etch/internal/gfx/gpu"
 	"ekesti.dev/etch/internal/os/content"
 	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/internal/rt/probe"
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 	"ekesti.dev/etch/internal/uibridge"
 	"ekesti.dev/etch/ui"
@@ -80,11 +81,13 @@ type mountManager struct {
 	closed       bool
 
 	// Frame-driven live refresh throttling (zero timers/wakeups when closed or app is idle).
-	liveMu           sync.Mutex
-	liveInterval     time.Duration
-	lastLiveRefresh  time.Time
-	liveTimer        *time.Timer
-	probeEnabledAddr string
+	liveMu                sync.Mutex
+	liveInterval          time.Duration
+	lastLiveRefresh       time.Time
+	liveTimer             *time.Timer
+	probeEnabledAddr      string
+	lastSyncedOverlay     string
+	lastSyncedOverlayAddr string
 
 	// External DevTools window state — strictly OS main-thread owned (zero mainMu locks).
 	winGen  atomic.Uint64
@@ -158,7 +161,10 @@ func newMountManager(h *Host) *mountManager {
 		}
 	}
 	st.OnHoverNodeChange = func(*ui.DevNodeInfo) { dirtyOverlay() }
-	st.OnOverlayPinsChange = dirtyOverlay
+	st.OnOverlayPinsChange = func() {
+		dirtyOverlay()
+		m.syncOverlayUpstreamAsync()
+	}
 	st.OnCopyText = func(txt string) {
 		if h != nil {
 			h.copyToClipboard(txt)
@@ -233,13 +239,77 @@ func (m *mountManager) ScheduleRefresh(mask uint32) {
 	m.wakeWorker()
 }
 
-// OnAppFrame notifies DevTools that Process A presented a new application frame.
-// When DevTools is closed it is a zero-cost no-op. When open, it schedules a
-// throttled RefreshMaskTab (with a single trailing-edge timer for bursts) so
-// Perf/L1/Elements stay live in sync while burning zero wakeups at idle.
-func (m *mountManager) OnAppFrame() {
-	if m == nil || m.closedAtomic.Load() || !m.IsOpen() {
+func (m *mountManager) activeOverlayRefreshMask() uint32 {
+	if m == nil || m.st == nil {
+		return devtools.RefreshMaskNone
+	}
+	switch debugOverlayMode(m.st) {
+	case probe.OverlayLayout, probe.OverlayHits:
+		return devtools.RefreshMaskTree
+	case probe.OverlayRebuildHotspots:
+		mask := devtools.RefreshMaskL1
+		if len(m.st.NodesSnapshot()) == 0 {
+			mask |= devtools.RefreshMaskTree
+		}
+		return mask
+	case probe.OverlayAll:
+		return devtools.RefreshMaskTree | devtools.RefreshMaskL1
+	default:
+		return devtools.RefreshMaskNone
+	}
+}
+
+func (m *mountManager) syncOverlayUpstreamAsync() {
+	if m == nil || m.st == nil || m.closedAtomic.Load() {
 		return
+	}
+	mode := m.st.OverlayMaskSnapshot()
+	var addr string
+	if m.h != nil && m.h.bridge != nil {
+		addr = m.h.bridge.upstreamAddr()
+	}
+	if addr == "" {
+		return
+	}
+	m.liveMu.Lock()
+	if m.lastSyncedOverlay == mode && m.lastSyncedOverlayAddr == addr {
+		m.liveMu.Unlock()
+		return
+	}
+	if m.lastSyncedOverlayAddr == "" && mode == "off" {
+		m.lastSyncedOverlay = mode
+		m.lastSyncedOverlayAddr = addr
+		m.liveMu.Unlock()
+		return
+	}
+	m.lastSyncedOverlay = mode
+	m.lastSyncedOverlayAddr = addr
+	m.liveMu.Unlock()
+	m.enqueueAsync(func() {
+		_, _ = m.h.bridge.upstreamCommand(ctl.CmdProbe + " overlay " + mode)
+		if mode == "rebuilds" || mode == "all" {
+			_, _ = m.h.bridge.upstreamCommand(ctl.CmdProbe + " mask add attr")
+		}
+	}, nil)
+}
+
+// OnAppFrame notifies DevTools that Process A presented a new application frame.
+// When DevTools is closed and no tree/scope overlay is active, it is a zero-cost no-op.
+// When open (or when layout/hits/rebuilds/all overlay needs fresh node/scope snapshots),
+// it schedules a throttled refresh (with a single trailing-edge timer for bursts) so
+// Perf/L1/Elements and active debug overlays stay in sync while burning zero wakeups at idle.
+func (m *mountManager) OnAppFrame() {
+	if m == nil || m.closedAtomic.Load() {
+		return
+	}
+	isOpen := m.IsOpen()
+	ovMask := m.activeOverlayRefreshMask()
+	if !isOpen && ovMask == devtools.RefreshMaskNone {
+		return
+	}
+	refreshMask := ovMask
+	if isOpen {
+		refreshMask |= devtools.RefreshMaskTab
 	}
 	now := time.Now()
 	if m.h != nil && m.h.nowFn != nil {
@@ -250,22 +320,20 @@ func (m *mountManager) OnAppFrame() {
 	if interval <= 0 {
 		interval = 250 * time.Millisecond
 	}
-	// Heavy structural tabs (Elements/Controls/Vault) poll slower during active app
-	// motion/typing so Process B isn't hammered with full-tree JSON serialization.
-	if interval >= 150*time.Millisecond && m.st != nil && m.st.ActiveTab != nil {
-		switch m.st.ActiveTab.Peek() {
-		case devtools.TabPerf, devtools.TabL1:
-		default:
-			if interval < 500*time.Millisecond {
-				interval = 500 * time.Millisecond
-			}
+	// Heavy structural tabs (Elements/Controls/Vault) and background debug overlay refreshes
+	// poll slower during active app motion/typing so Process B isn't hammered with full-tree JSON.
+	if interval >= 150*time.Millisecond {
+		fastTab := isOpen && m.st != nil && m.st.ActiveTab != nil &&
+			(m.st.ActiveTab.Peek() == devtools.TabPerf || m.st.ActiveTab.Peek() == devtools.TabL1)
+		if !fastTab && interval < 500*time.Millisecond {
+			interval = 500 * time.Millisecond
 		}
 	}
 	elapsed := now.Sub(m.lastLiveRefresh)
 	if elapsed >= interval && m.liveTimer == nil {
 		m.lastLiveRefresh = now
 		m.liveMu.Unlock()
-		m.ScheduleRefresh(devtools.RefreshMaskTab)
+		m.ScheduleRefresh(refreshMask)
 		return
 	}
 	if m.liveTimer == nil {
@@ -276,9 +344,18 @@ func (m *mountManager) OnAppFrame() {
 		m.liveTimer = time.AfterFunc(delay, func() {
 			m.liveMu.Lock()
 			m.liveTimer = nil
-			if m.closedAtomic.Load() || !m.IsOpen() {
+			if m.closedAtomic.Load() {
 				m.liveMu.Unlock()
 				return
+			}
+			openNow := m.IsOpen()
+			maskNow := m.activeOverlayRefreshMask()
+			if !openNow && maskNow == devtools.RefreshMaskNone {
+				m.liveMu.Unlock()
+				return
+			}
+			if openNow {
+				maskNow |= devtools.RefreshMaskTab
 			}
 			nowTick := time.Now()
 			if m.h != nil && m.h.nowFn != nil {
@@ -286,7 +363,7 @@ func (m *mountManager) OnAppFrame() {
 			}
 			m.lastLiveRefresh = nowTick
 			m.liveMu.Unlock()
-			m.ScheduleRefresh(devtools.RefreshMaskTab)
+			m.ScheduleRefresh(maskNow)
 		})
 	}
 	m.liveMu.Unlock()
@@ -551,7 +628,9 @@ func (m *mountManager) SetConfig(req ctl.MountConfig) (ctl.MountConfig, error) {
 		m.syncUpstreamProbeAsync(true)
 		m.ScheduleRefresh(devtools.RefreshMaskTab)
 	} else {
-		m.stopLiveTimer()
+		if m.activeOverlayRefreshMask() == devtools.RefreshMaskNone {
+			m.stopLiveTimer()
+		}
 		m.syncUpstreamProbeAsync(false)
 	}
 	if m.h != nil && m.h.cfg.Backend != nil {

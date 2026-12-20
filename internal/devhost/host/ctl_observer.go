@@ -44,6 +44,9 @@ func (b *ctlBridge) onExternalCommand(ev ctl.CommandEvent) {
 	}
 	if b.h.mount != nil {
 		b.h.mount.NotifyCtlActivity()
+		if ev.Command == ctl.CmdProbe && len(ev.Args) >= 2 && strings.EqualFold(ev.Args[0], "overlay") && ev.Response.OK {
+			b.h.mount.ScheduleRefresh(devtools.RefreshMaskControls)
+		}
 	}
 }
 

@@ -253,6 +253,8 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 	if h.scrubActive {
 		h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, h.scrubMaxItem, h.scrubMaxSpan)
 		activeScene = &h.scrubScene
+	} else if h.overlay != nil {
+		h.overlay.RecordFrameDamage(activeScene.DirtyRects, float64(activeScene.LayoutWidth), float64(activeScene.LayoutHeight), h.nowFn())
 	}
 
 	stats, renderNS, presentNS, bufAge, nextBufAge, rerr := h.renderSceneOnMain(activeScene, h.curPkt.Telemetry.CullMode)
@@ -573,6 +575,7 @@ func (h *Host) resetAppStateForNewClientOnMain(closeTransient bool) {
 	h.scrubMaxSpan = -1
 	if h.overlay != nil {
 		h.overlay.SetScrubActive(false)
+		h.overlay.ClearDebugOverlayState()
 	}
 	if h.mount != nil && h.mount.Store() != nil {
 		h.mount.Store().ResetForReload()

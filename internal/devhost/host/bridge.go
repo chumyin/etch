@@ -155,6 +155,7 @@ func (b *ctlBridge) SetUpstream(addr string) {
 		if b.h.mount.IsOpen() {
 			b.h.mount.syncUpstreamProbeAsync(true)
 		}
+		b.h.mount.syncOverlayUpstreamAsync()
 		b.h.mount.ScheduleRefresh(devtools.RefreshMaskAll)
 	}
 	if changed && b.rulesWanted.Load() {
