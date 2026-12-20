@@ -540,3 +540,202 @@ func TestSVGStrokeWidthForwarding(t *testing.T) {
 		}
 	}
 }
+
+func TestSVGNonOriginScaledPartialDamage(t *testing.T) {
+	// Multi-path stroked icon with a nested <g transform> in a 24x24 viewBox.
+	iconDoc := mustParseTestSVG(t, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+		<path d="M4 6H20M4 18H20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+		<g transform="translate(12 12) rotate(45)">
+			<rect x="-4" y="-4" width="8" height="8" fill="none" stroke="currentColor" stroke-width="2"/>
+		</g>
+	</svg>`)
+
+	countColorPixels := func(sr *software.Renderer) (blue, red, total int) {
+		pix := sr.Pixels()
+		for i := 0; i < len(pix); i += 4 {
+			r, g, b, a := pix[i], pix[i+1], pix[i+2], pix[i+3]
+			if a <= 16 {
+				continue
+			}
+			total++
+			if b > r+20 && b > g+20 {
+				blue++
+			}
+			if r > b+20 && r > g+20 {
+				red++
+			}
+		}
+		return blue, red, total
+	}
+
+	baseBlue := Hex(0x0000FF)
+	hoverRed := Hex(0xFF0000)
+
+	// 1. Upscaled (48x48, scale=2) non-origin SVG at (16, 16) under Interactive.Fg.
+	t.Run("UpscaledNonOriginInteractiveFg", func(t *testing.T) {
+		sr := software.NewRenderer(96, 96, 1)
+		surf := rt.NewSurface(sr, 96, 96, 1)
+		builds := 0
+		v := newView(surf, func(c *Ctx) {
+			builds++
+			Provide(c, EnvFg(), baseBlue, func() {
+				Box(c).Size(Px(96), Px(96)).PadAll(16).Body(func() {
+					SVG(c, iconDoc, SVGOpts{Width: 48, Height: 48, StrokeWidth: 2.5}).Interactive(Interactive{
+						Hover:  Visual{}.Fg(hoverRed),
+						Spring: SpringSpec{Instant: true},
+					})
+				})
+			})
+		}, RootOpts{DisableTasks: true})
+		defer v.Detach()
+
+		now := time.Duration(0)
+		_, _ = v.stepFrame(0, now)
+		initialBuilds := builds
+		blue0, red0, total0 := countColorPixels(sr)
+		if total0 == 0 || blue0 != total0 || red0 != 0 {
+			t.Fatalf("initial upscaled SVG pixels: blue=%d red=%d total=%d", blue0, red0, total0)
+		}
+
+		// Hover inside [16..64, 16..64] -> 100% of lit pixels must turn red (0 stale blue) with 0 L2 rebuilds.
+		surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 40}, now+8*time.Millisecond)
+		now += 16 * time.Millisecond
+		_, _ = v.stepFrame(16*time.Millisecond, now)
+		blue1, red1, total1 := countColorPixels(sr)
+		if total1 != total0 || red1 != total1 || blue1 != 0 {
+			t.Fatalf("hovered upscaled SVG pixels: blue=%d red=%d total=%d (want 0 blue, %d red)", blue1, red1, total1, total0)
+		}
+		if builds != initialBuilds {
+			t.Fatalf("expected 0 L2 rebuilds on upscaled SVG hover, got %d -> %d", initialBuilds, builds)
+		}
+	})
+
+	// 2. Downscaled (16x16, scale=0.667) non-origin SVG at (200, 100) under Interactive.Fg.
+	t.Run("DownscaledNonOriginInteractiveFg", func(t *testing.T) {
+		sr := software.NewRenderer(256, 160, 1)
+		surf := rt.NewSurface(sr, 256, 160, 1)
+		builds := 0
+		v := newView(surf, func(c *Ctx) {
+			builds++
+			Provide(c, EnvFg(), baseBlue, func() {
+				Box(c).Size(Px(256), Px(160)).Body(func() {
+					SVG(c, iconDoc, SVGOpts{Width: 16, Height: 16, StrokeWidth: 2.0}).
+						Pos(200, 100).
+						Interactive(Interactive{
+							Hover:  Visual{}.Fg(hoverRed),
+							Spring: SpringSpec{Instant: true},
+						})
+				})
+			})
+		}, RootOpts{DisableTasks: true})
+		defer v.Detach()
+
+		now := time.Duration(0)
+		_, _ = v.stepFrame(0, now)
+		initialBuilds := builds
+		blue0, _, total0 := countColorPixels(sr)
+		if total0 == 0 || blue0 != total0 {
+			t.Fatalf("initial downscaled SVG pixels: blue=%d total=%d", blue0, total0)
+		}
+
+		surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 208, Y: 108}, now+8*time.Millisecond)
+		now += 16 * time.Millisecond
+		_, _ = v.stepFrame(16*time.Millisecond, now)
+		blue1, red1, total1 := countColorPixels(sr)
+		if total1 != total0 || red1 != total1 || blue1 != 0 {
+			t.Fatalf("hovered downscaled SVG pixels: blue=%d red=%d total=%d (want 0 blue, %d red)", blue1, red1, total1, total0)
+		}
+		if builds != initialBuilds {
+			t.Fatalf("expected 0 L2 rebuilds on downscaled SVG hover, got %d -> %d", initialBuilds, builds)
+		}
+	})
+
+	// 3. Downscaled non-origin SVG at (200, 100) under dynamic ColorExpr (HoverChannel -> EnvFg(Mix)).
+	t.Run("DownscaledNonOriginColorExpr", func(t *testing.T) {
+		sr := software.NewRenderer(256, 160, 1)
+		surf := rt.NewSurface(sr, 256, 160, 1)
+		builds := 0
+		v := newView(surf, func(c *Ctx) {
+			builds++
+			Box(c).Size(Px(256), Px(160)).Body(func() {
+				btn := Box(c).Pos(196, 96).Size(Px(24), Px(24)).PadAll(4)
+				hv := btn.HoverChannel(SpringSpec{Instant: true})
+				btn.Body(func() {
+					Provide(c, EnvFg(), Mix(c, baseBlue, hoverRed, hv), func() {
+						SVG(c, iconDoc, SVGOpts{Width: 16, Height: 16, StrokeWidth: 2.0})
+					})
+				})
+			})
+		}, RootOpts{DisableTasks: true})
+		defer v.Detach()
+
+		now := time.Duration(0)
+		_, _ = v.stepFrame(0, now)
+		initialBuilds := builds
+		blue0, _, total0 := countColorPixels(sr)
+		if total0 == 0 || blue0 != total0 {
+			t.Fatalf("initial ColorExpr SVG pixels: blue=%d total=%d", blue0, total0)
+		}
+
+		surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 208, Y: 108}, now+8*time.Millisecond)
+		now += 16 * time.Millisecond
+		_, _ = v.stepFrame(16*time.Millisecond, now)
+		blue1, red1, total1 := countColorPixels(sr)
+		if total1 != total0 || red1 != total1 || blue1 != 0 {
+			t.Fatalf("hovered ColorExpr SVG pixels: blue=%d red=%d total=%d (want 0 blue, %d red)", blue1, red1, total1, total0)
+		}
+		if builds != initialBuilds {
+			t.Fatalf("expected 0 L2 rebuilds on ColorExpr hover, got %d -> %d", initialBuilds, builds)
+		}
+	})
+
+	// 4. Downscaled non-origin SVG at (200, 100) under Animate Fg transition.
+	t.Run("DownscaledNonOriginAnimateFg", func(t *testing.T) {
+		sr := software.NewRenderer(256, 160, 1)
+		surf := rt.NewSurface(sr, 256, 160, 1)
+		active := NewState(false)
+		builds := 0
+		tr := TransitionSpec{Duration: 80 * time.Millisecond}
+
+		v := newView(surf, func(c *Ctx) {
+			builds++
+			fg := baseBlue
+			if active.Get(c) {
+				fg = hoverRed
+			}
+			Box(c).Size(Px(256), Px(160)).Body(func() {
+				Key(c, "anim-icon", func() {
+					SVG(c, iconDoc, SVGOpts{Width: 16, Height: 16, StrokeWidth: 2.0}).
+						Pos(200, 100).
+						Fg(fg).
+						Animate(Anim{Transition: &tr})
+				})
+			})
+		}, RootOpts{DisableTasks: true})
+		defer v.Detach()
+
+		now := time.Duration(0)
+		_, _ = v.stepFrame(0, now)
+		blue0, _, total0 := countColorPixels(sr)
+		if total0 == 0 || blue0 != total0 {
+			t.Fatalf("initial Animate SVG pixels: blue=%d total=%d", blue0, total0)
+		}
+
+		active.Set(true)
+		now += 16 * time.Millisecond
+		_, _ = v.stepFrame(16*time.Millisecond, now)
+		buildsAfterCommit := builds
+
+		for range 12 {
+			now += 16 * time.Millisecond
+			_, _ = v.stepFrame(16*time.Millisecond, now)
+		}
+		blue1, red1, total1 := countColorPixels(sr)
+		if total1 != total0 || red1 != total1 || blue1 != 0 {
+			t.Fatalf("settled Animate SVG pixels: blue=%d red=%d total=%d (want 0 blue, %d red)", blue1, red1, total1, total0)
+		}
+		if builds != buildsAfterCommit {
+			t.Fatalf("expected 0 L2 rebuilds during Animate Fg flight, got %d -> %d", buildsAfterCommit, builds)
+		}
+	})
+}

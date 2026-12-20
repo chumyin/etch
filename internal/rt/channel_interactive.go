@@ -655,7 +655,7 @@ func (b *ChannelBank) applyInteractiveLeases(meta *SceneMeta, work *scene.GPUSce
 					b.emitItemPatch(work, tk.slot)
 					mutated++
 					if firstCB != nil {
-						damage = projectSceneDamage(work, grid, damage, bindItemXF(work, firstCB), firstCB.Bounds)
+						damage = projectItemDamage(work, grid, damage, tk.slot, firstCB.ParentXF, firstCB.Bounds)
 					}
 				}
 			}

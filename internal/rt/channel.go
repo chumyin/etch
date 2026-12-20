@@ -763,6 +763,23 @@ func bindItemXF(work *scene.GPUScene, cb *ChannelBind) uint16 {
 	return cb.ParentXF
 }
 
+// projectItemDamage projects work.Bounds[slot] through work.Items[slot].XFFlags so
+// items carrying local sub-transforms (e.g. EmitSVG FitTransform / <g transform> or
+// vector glyph offsets) never double-transform node-space fallbackRect.
+func projectItemDamage(work *scene.GPUScene, grid *DirtyGrid, damage geom.RectF, slot uint32, fallbackXF uint16, fallbackRect geom.RectF) geom.RectF {
+	if int(slot) < len(work.Items) {
+		xf, _ := scene.UnpackXFFlags(work.Items[slot].XFFlags)
+		if int(slot) < len(work.Bounds) {
+			b := &work.Bounds[slot]
+			if b.LX1 > b.LX0 && b.LY1 > b.LY0 {
+				return projectSceneDamage(work, grid, damage, xf, cullBoundsRect(b))
+			}
+		}
+		return projectSceneDamage(work, grid, damage, xf, fallbackRect)
+	}
+	return projectSceneDamage(work, grid, damage, fallbackXF, fallbackRect)
+}
+
 // applyMetaToScene mutates work in-place via topological TransformNode evaluation,
 // changed channels, transient hover leases, and 2D L1 FLIP transitions, emitting minimal
 // PatchRecs and marking world-projected bounds on DirtyGrid.
@@ -1088,12 +1105,11 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 		switch cb.TargetKind {
 		case TargetParamColor:
 			col := mix4(cb.FromColor, cb.ToColor, val)
-			xfIdx := bindItemXF(work, &cb)
 			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != col {
 				work.Params[pid].Color = col
 				work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
 				mutated++
-				damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
+				damage = projectItemDamage(work, grid, damage, cb.ItemSlot, cb.ParentXF, cb.Bounds)
 			}
 			if int(cb.ItemSlot) < len(work.Items) {
 				it := &work.Items[cb.ItemSlot]
@@ -1102,7 +1118,7 @@ func (b *ChannelBank) applyDirectBinds(meta *SceneMeta, work *scene.GPUScene, gr
 					syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot)
 					b.emitItemPatch(work, cb.ItemSlot)
 					mutated++
-					damage = projectSceneDamage(work, grid, damage, xfIdx, cb.Bounds)
+					damage = projectItemDamage(work, grid, damage, cb.ItemSlot, cb.ParentXF, cb.Bounds)
 				} else if forceAll && syncRectOpaqueAndAlphaBounds(work, cb.ItemSlot) {
 					b.emitItemPatch(work, cb.ItemSlot)
 				}

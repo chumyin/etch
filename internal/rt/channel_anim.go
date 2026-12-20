@@ -790,7 +790,6 @@ func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene
 		}
 
 		if hasFg && an.FgItemCount > 0 {
-			fgChanged := false
 			end := an.FgItemStart + an.FgItemCount
 			for slot := an.FgItemStart; slot < end && int(slot) < len(work.Items); slot++ {
 				if work.Items[slot].Color0 != fg {
@@ -798,11 +797,8 @@ func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene
 					b.emitItemPatch(work, slot)
 					b.animMutItems = append(b.animMutItems, slot)
 					mutated++
-					fgChanged = true
+					damage = projectItemDamage(work, grid, damage, slot, an.ParentXF, an.Rect)
 				}
-			}
-			if fgChanged {
-				damage = projectSceneDamage(work, grid, damage, animItemXF(work, an.FgItemStart, an.ParentXF), an.Rect)
 			}
 		}
 
