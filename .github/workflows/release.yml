@@ -1,0 +1,86 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: release tag (e.g. v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: create draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: generate notes and create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          raw="${{ inputs.tag }}"
+          if [ -z "$raw" ]; then
+            raw="$GITHUB_REF_NAME"
+          fi
+          ver="${raw#v}"
+          tag="v${ver}"
+
+          to="$GITHUB_SHA"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            to="$GITHUB_REF_NAME"
+          elif git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            to="$tag"
+          fi
+          target="$(git rev-parse "${to}^{commit}")"
+
+          if ! npx --yes changelogithub --no-emoji --to "$to" --output release-notes.md || [ ! -s release-notes.md ]; then
+            echo "changelogithub failed or empty; falling back to github generated notes"
+            if ! gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="$tag" -q .body > release-notes.md || [ ! -s release-notes.md ]; then
+              printf "Release %s\n" "$tag" > release-notes.md
+            fi
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const file = "release-notes.md";
+            const text = fs.readFileSync(file, "utf8");
+            const limit = 120000;
+            if (text.length > limit) {
+              const lines = text.split("\n");
+              const link = [...lines].reverse().find((l) => l.startsWith("##### [View changes on GitHub]"));
+              const suffix = "\n\n> Release notes truncated to fit the 125,000-character GitHub limit." + (link ? "\n\n" + link : "") + "\n";
+              let cut = text.slice(0, limit - suffix.length);
+              const nl = cut.lastIndexOf("\n");
+              if (nl > 0) cut = cut.slice(0, nl);
+              fs.writeFileSync(file, cut + suffix);
+            }
+          '
+
+          pre_flag=""
+          if [[ "$ver" == *-* ]]; then
+            pre_flag="--prerelease"
+          fi
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --draft $pre_flag --title "$tag" --notes-file release-notes.md
+          else
+            gh release create "$tag" --target "$target" --draft $pre_flag --title "$tag" --notes-file release-notes.md
+          fi
