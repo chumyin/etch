@@ -92,6 +92,7 @@ type emitWalkState struct {
 	chromeIdx         int
 	dynamicXFDepth    int
 	dynamicScaleDepth int
+	animSegDepth      int
 	curScrollID       NodeID
 	curScrollBaseClip geom.RectF
 }

@@ -780,7 +780,13 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
 	ws.inExiting = exiting
 	ws.inPassThrough = passThrough
+	if hasAnim {
+		ws.animSegDepth++
+	}
 	childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
+	if hasAnim {
+		ws.animSegDepth--
+	}
 	ws.inExiting = prevExiting
 	ws.inPassThrough = prevPassThrough
 	ws.curScrollID, ws.curScrollBaseClip = prevScrollID, prevScrollBaseClip

@@ -415,3 +415,81 @@ func TestHandleAnimateShrinkSizeAndConditionalOpacityLayer(t *testing.T) {
 		t.Fatalf("expected 0.3->1.0 mid-flight opacity in (0.32, 0.98), got %+v", ops)
 	}
 }
+
+func TestHandleAnimateSizeWithChildScopes(t *testing.T) {
+	// Regression test: an Animate(Anim{Size: true}) container with nested Scope children
+	// must NOT split its pre-children BgItem/ClipSlot and post-children AddAnimNode across
+	// separate retained segments (which breaks slot rebasing on grow and shrink).
+	wide := NewState(false)
+	surf := rt.NewSurface(nil, 300, 120, 1)
+	v := newView(surf, func(c *Ctx) {
+		isWide := wide.Get(c)
+		w := float32(76)
+		if isWide {
+			w = 156
+		}
+		Key(c, "dock-with-scopes", func() {
+			Row(c).Size(Px(w), Px(40)).Bg(Hex(0x222222)).Radius(12).Clip(ClipRounded).
+				Animate(Anim{Size: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}}).
+				Body(func() {
+					Scope(c, func(sc *Ctx) {
+						Box(sc).Size(Px(24), Px(24)).Bg(Hex(0x4F46E5))
+					})
+					if isWide {
+						Scope(c, func(sc *Ctx) {
+							Box(sc).Size(Px(60), Px(24)).Bg(Hex(0x22C55E))
+						})
+					}
+				})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	dockBgWidth := func() float32 {
+		ws := surf.WorkScene()
+		for _, it := range ws.Items {
+			if it.Geom[3] >= 39 && it.Geom[3] <= 41 {
+				return it.Geom[2]
+			}
+		}
+		return -1
+	}
+
+	now := time.Duration(0)
+	_, _ = v.stepFrame(0, now)
+	if w := dockBgWidth(); math.Abs(float64(w-76)) > 0.5 {
+		t.Fatalf("initial dock width = %v, want 76", w)
+	}
+
+	// Grow 76 -> 156: must start near 76 (not snap to 156) and glide smoothly.
+	wide.Set(true)
+	now += 16 * time.Millisecond
+	_, _ = v.stepFrame(16*time.Millisecond, now)
+	wGrow0 := dockBgWidth()
+	if wGrow0 <= 75 || wGrow0 >= 120 {
+		t.Fatalf("growing dock with child Scopes snapped instead of starting near 76: got %v", wGrow0)
+	}
+	for range 120 {
+		now += 8333 * time.Microsecond
+		_, _ = v.stepFrame(8333*time.Microsecond, now)
+	}
+	if w := dockBgWidth(); math.Abs(float64(w-156)) > 0.5 {
+		t.Fatalf("settled grown dock width = %v, want 156", w)
+	}
+
+	// Shrink 156 -> 76: must start near 156 (not snap to 76) and glide smoothly.
+	wide.Set(false)
+	now += 16 * time.Millisecond
+	_, _ = v.stepFrame(16*time.Millisecond, now)
+	wShrink0 := dockBgWidth()
+	if wShrink0 <= 110 || wShrink0 >= 157 {
+		t.Fatalf("shrinking dock with child Scopes snapped instead of starting near 156: got %v", wShrink0)
+	}
+	for range 120 {
+		now += 8333 * time.Microsecond
+		_, _ = v.stepFrame(8333*time.Microsecond, now)
+	}
+	if w := dockBgWidth(); math.Abs(float64(w-76)) > 0.5 {
+		t.Fatalf("settled shrunk dock width = %v, want 76", w)
+	}
+}

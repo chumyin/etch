@@ -574,7 +574,7 @@ func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *nodeHeader
 			break
 		}
 		ss := &v.scopes[hdr.OwnedScope]
-		if !exiting && v.enc.CurrentSpan() == 0 && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && v.nodeHasNoChrome(id, st, vis, hdr) {
+		if !exiting && v.enc.CurrentSpan() == 0 && ws.animSegDepth == 0 && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && v.nodeHasNoChrome(id, st, vis, hdr) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0, ws.inPassThrough)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 &&
@@ -612,7 +612,7 @@ func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *nodeHeader
 
 	case nodeText:
 		tx := v.nodeText(id)
-		if !exiting && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
+		if !exiting && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && ws.animSegDepth == 0 && !ws.accessOn && v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0, ws.inPassThrough)
 			col := resolveFgRGBA(vis)
@@ -638,7 +638,7 @@ func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *nodeHeader
 
 	case nodeBox:
 		ds := v.draws[id]
-		if !exiting && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
+		if !exiting && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && ws.animSegDepth == 0 && v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0, ws.inPassThrough)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && ds.segRect == box.Rect
