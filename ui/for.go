@@ -1009,9 +1009,9 @@ func forNUniformWindow(c *Ctx, parentNode, scrollNode NodeID, horizontal bool, c
 				return
 			}
 			if win.horizontal {
-				Box(sc).W(Px(ext))
+				Box(sc).Size(Px(ext), Fill)
 			} else {
-				Box(sc).H(Px(ext))
+				Box(sc).Size(Fill, Px(ext))
 			}
 		}
 

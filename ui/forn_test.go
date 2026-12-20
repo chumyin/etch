@@ -287,3 +287,48 @@ func TestForNVariableHeightFenwick(t *testing.T) {
 		t.Fatalf("variable ForN built all %d items, expected lazy virtualization < 200", built)
 	}
 }
+
+func TestForNUniformCrossAxisFillAndWideContent(t *testing.T) {
+	// 1. Cross-axis Fill items with zero intrinsic width must fill the scroll viewport width
+	//    even when prefix/suffix spacers are emitted.
+	var row0Ref Ref
+	var scroll ScrollState
+	surf := rt.NewSurface(nil, 300, 200, 1)
+	v := newView(surf, func(c *Ctx) {
+		Col(c).Size(Px(300), Px(200)).Scroll(ScrollOpts{State: &scroll, Axes: ScrollVertical}).Body(func() {
+			ForN(c, 500, func(ic *Ctx, i int) {
+				h := Box(ic).Size(Fill, Px(20))
+				if i == 0 {
+					h.Ref(&row0Ref)
+				}
+			}, ForOpts{UniformExtent: 20})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+	b0, ok := row0Ref.Bounds()
+	if !ok || math.Abs(b0.W-300) > 1 || math.Abs(b0.H-20) > 1 {
+		t.Fatalf("ForN Fill row0 bounds = (%+v, ok=%v), want W=300 H=20", b0, ok)
+	}
+
+	// 2. Fixed-width wide rows inside ScrollBoth must still report full ContentW = 600.
+	var scrollWide ScrollState
+	surf2 := rt.NewSurface(nil, 300, 200, 1)
+	v2 := newView(surf2, func(c *Ctx) {
+		Col(c).Size(Px(300), Px(200)).Scroll(ScrollOpts{State: &scrollWide, Axes: ScrollBoth}).Body(func() {
+			ForN(c, 500, func(ic *Ctx, _ int) {
+				Box(ic).Size(Px(600), Px(20))
+			}, ForOpts{UniformExtent: 20})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v2.Detach()
+	if _, err := v2.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	contW, _ := scrollWide.ContentSize()
+	if math.Abs(float64(contW-600)) > 1 {
+		t.Fatalf("ForN wide rows ContentW = %v, want 600", contW)
+	}
+}
