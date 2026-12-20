@@ -5,7 +5,7 @@
     "": {
       "name": "etch-docs",
       "devDependencies": {
-        "@ekesti/prophecy": "^0.1.13",
+        "@ekesti/prophecy": "^0.1.14",
         "@sveltejs/adapter-vercel": "^7.0.5",
       },
     },
@@ -13,7 +13,7 @@
   "packages": {
     "@comark/svelte": ["@comark/svelte@0.10.1", "", { "dependencies": { "comark": "0.10.1" }, "peerDependencies": { "svelte": "^5.57.1" } }, "sha512-+G/62mbHJrVQ/ZKeVFd9dew0WYiKbEHcqWYge17bYeEcgRWfZRZ31Cu76+YZg1olsVz0MC6W2bOgV2wkjtFsGg=="],
 
-    "@ekesti/prophecy": ["@ekesti/prophecy@0.1.13", "", { "dependencies": { "@comark/svelte": "^0.10.0", "@lucide/svelte": "^1.90.0", "@sveltejs/kit": "^3.5.2", "@sveltejs/vite-plugin-svelte": "^7.3.3", "beautiful-mermaid": "^1.1.3", "comark": "^0.10.0", "limn-hl": "^0.9.0", "smol-toml": "^1.9.1", "svelte": "^5.60.2", "vertin": "^0.4.0", "vite": "^8.4.2", "zod": "^4.6.7" }, "bin": { "prophecy": "src/cli.ts" } }, "sha512-qNn+FfsFndFwWRdLCV/4oqkh0klrYKHnAGGhSzO7Ky0RWi7YqR26hZLIDPxIqO04atXBYpaLvFfBzj0Ddova/g=="],
+    "@ekesti/prophecy": ["@ekesti/prophecy@0.1.14", "", { "dependencies": { "@comark/svelte": "^0.10.0", "@lucide/svelte": "^1.90.0", "@sveltejs/kit": "^3.5.2", "@sveltejs/vite-plugin-svelte": "^7.3.3", "beautiful-mermaid": "^1.1.3", "comark": "^0.10.0", "limn-hl": "^0.9.0", "smol-toml": "^1.9.1", "svelte": "^5.60.2", "vertin": "^0.4.0", "vite": "^8.4.2", "zod": "^4.6.7" }, "bin": { "prophecy": "src/cli.ts" } }, "sha512-v77EGeJobcqFaHyExdQIqtelMHvG432hezbHXGQjiEKhkgbFq1B3UWW71KghMrU+m7sLvg0Hn59P5xpO39DGjg=="],
 
     "@isaacs/fs-minipass": ["@isaacs/fs-minipass@4.0.1", "", { "dependencies": { "minipass": "^7.0.4" } }, "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w=="],
 
