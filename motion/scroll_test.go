@@ -668,4 +668,12 @@ func TestScrollConfigurePreservesActivePreciseOverscrollHold(t *testing.T) {
 	if sc.Offset() != 100 {
 		t.Fatalf("expected in-bounds Configure shrink to clamp to 100, got %v", sc.Offset())
 	}
+
+	// Phaseless precise event (ScrollPhaseNone, e.g. uitest.Scroll) does NOT leave holding stuck.
+	sc.Snap(0)
+	sc.ApplyWheelEvent(-80, true, input.ScrollPhaseNone, input.ScrollPhaseNone, 60*time.Millisecond)
+	sc.Configure(spec)
+	if sc.Offset() != 0 {
+		t.Fatalf("expected Configure after phaseless precise scroll to clamp back to 0, got %v", sc.Offset())
+	}
 }

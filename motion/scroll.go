@@ -359,7 +359,7 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 		} else {
 			s.offset = float32(raw)
 		}
-		s.holding = s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset
+		s.holding = (phase == input.ScrollPhaseBegan || phase == input.ScrollPhaseChanged) && (s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset)
 		dOff := s.offset - prev
 		if wasMoving && !s.hasEventTime && now > 0 && priorVel*dOff > 0 {
 			const frameSpan = float32(1.0 / 60.0)
