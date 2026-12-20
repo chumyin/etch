@@ -63,6 +63,7 @@ func renderCtlOverlayHints(c *ui.Ctx, hints []overlayCtlHintSnap, appVP geom.Rec
 			if scrubActive {
 				hudTop = 44
 			}
+			maxToastW := min(float32(340), max(vpW-24, 140))
 			startIdx := max(len(hints)-3, 0)
 			ui.Col(c).
 				Float().
@@ -70,7 +71,7 @@ func renderCtlOverlayHints(c *ui.Ctx, hints []overlayCtlHintSnap, appVP geom.Rec
 				ZOrder(11).
 				InsetTop(hudTop).
 				InsetRight(12).
-				MaxW(ui.Px(min(float32(340), max(vpW-24, 140)))).
+				MaxW(ui.Px(maxToastW)).
 				Gap(5).
 				Cross(ui.AlignEnd).
 				Body(func() {
@@ -86,7 +87,7 @@ func renderCtlOverlayHints(c *ui.Ctx, hints []overlayCtlHintSnap, appVP geom.Rec
 							key = uint64(i + 1)
 						}
 						ui.Key(c, key, func() {
-							renderCtlHUDToast(c, h, alpha)
+							renderCtlHUDToast(c, h, alpha, maxToastW)
 						})
 					}
 				})
@@ -368,7 +369,7 @@ func renderCtlSpatialTag(c *ui.Ctx, h overlayCtlHintSnap, x, y, alpha float32) {
 		})
 }
 
-func renderCtlHUDToast(c *ui.Ctx, h overlayCtlHintSnap, alpha float32) {
+func renderCtlHUDToast(c *ui.Ctx, h overlayCtlHintSnap, alpha, maxW float32) {
 	accent := h.ev.Accent()
 	slideX := (1 - h.enter) * 14
 	durTxt := formatCtlDur(h.ev.Duration)
@@ -376,6 +377,7 @@ func renderCtlHUDToast(c *ui.Ctx, h overlayCtlHintSnap, alpha float32) {
 		PassThrough().
 		TranslateX(slideX).
 		H(ui.Px(26)).
+		MaxW(ui.Px(maxW)).
 		PadXY(8, 0).
 		Gap(6).
 		Radius(8).
@@ -405,6 +407,7 @@ func renderCtlHUDToast(c *ui.Ctx, h overlayCtlHintSnap, alpha float32) {
 			if h.ev.Summary != "" && h.ev.Summary != h.ev.VerbLabel() {
 				ui.Text(c, h.ev.Summary, devtools.StyleMonoSmall()).
 					PassThrough().
+					Shrink(1).
 					Fg(devtools.ColTextStrong.WithAlpha(0.95 * alpha)).
 					Ellipsis()
 			}
