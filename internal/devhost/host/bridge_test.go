@@ -279,3 +279,24 @@ func TestCheckSceneIntegrityKindGlyphRunFloat32Count(t *testing.T) {
 		t.Fatalf("expected composited plan with overlay span to pass CheckSceneIntegrity, got %v", issues)
 	}
 }
+
+func TestBridgeHighlightCommand(t *testing.T) {
+	b, err := newCtlBridge(nil, shortSocketAddr(t), "", nil)
+	if err != nil {
+		t.Fatalf("newCtlBridge: %v", err)
+	}
+	defer b.Close()
+
+	resp := b.srv.ExecCommand("highlight 42")
+	if !resp.OK {
+		t.Fatalf("highlight 42 failed: %+v", resp)
+	}
+	resp = b.srv.ExecCommand("highlight clear")
+	if !resp.OK {
+		t.Fatalf("highlight clear failed: %+v", resp)
+	}
+	resp = b.srv.ExecCommand("highlight bogus")
+	if resp.OK {
+		t.Fatalf("expected invalid highlight id to fail, got %+v", resp)
+	}
+}

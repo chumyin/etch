@@ -106,6 +106,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string, rec *probe.Recorder) (*
 			ctl.CmdAudit:      b.handleAudit,
 			ctl.CmdScreenshot: b.handleScreenshot,
 			ctl.CmdInput:      b.handleInput,
+			"highlight":       b.handleHighlight,
 		},
 		Fallback: b.fallback,
 	})
@@ -1318,6 +1319,73 @@ func (b *ctlBridge) handleInput(args []string, rawArgs string) (any, error) {
 		TryMenuShortcut: tryMenuShortcut,
 		HandleLog:       handleLog,
 	})
+}
+
+func (b *ctlBridge) handleHighlight(args []string, _ string) (any, error) {
+	if len(args) == 0 {
+		return nil, errors.New("usage: highlight <node-id|clear|off>")
+	}
+	arg := strings.TrimSpace(args[0])
+	if strings.EqualFold(arg, "clear") || strings.EqualFold(arg, "off") {
+		if b.h != nil {
+			b.h.postMain(func() {
+				if b.h.mount != nil {
+					if st := b.h.mount.Store(); st != nil {
+						st.SelectNode(0)
+						st.HoverNode(0)
+					}
+				}
+				b.h.scheduleOverlayComposite()
+			})
+		}
+		return map[string]any{"cleared": true}, nil
+	}
+	id, err := strconv.ParseUint(arg, 10, 64)
+	if err != nil || id == 0 {
+		return nil, fmt.Errorf("invalid node id %q (usage: highlight <node-id|clear|off>)", arg)
+	}
+	var payload pickNodePayload
+	payload.ID = id
+	found := false
+	if b.h != nil && b.h.mount != nil {
+		if st := b.h.mount.Store(); st != nil {
+			if n, ok := st.GetNode(id); ok {
+				payload.TestID = n.TestID
+				payload.Label = n.Text
+				payload.Bounds = ctl.Rect{X: float32(n.Bounds.X), Y: float32(n.Bounds.Y), W: float32(n.Bounds.W), H: float32(n.Bounds.H)}
+				payload.ScreenBounds = ctl.Rect{X: float32(n.ScreenBounds.X), Y: float32(n.ScreenBounds.Y), W: float32(n.ScreenBounds.W), H: float32(n.ScreenBounds.H)}
+				found = true
+			}
+		}
+	}
+	if !found && b.hasUpstream() {
+		if resp, uerr := b.upstreamCommand("tree"); uerr == nil && resp.OK && len(resp.Data) > 0 {
+			var nodes []pickNodePayload
+			if json.Unmarshal(resp.Data, &nodes) == nil {
+				for _, n := range nodes {
+					if n.ID == id {
+						payload = n
+						found = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if b.h != nil {
+		b.h.postMain(func() {
+			if b.h.mount != nil {
+				if st := b.h.mount.Store(); st != nil {
+					st.SelectNode(id)
+				}
+			}
+			b.h.scheduleOverlayComposite()
+		})
+	}
+	if !found {
+		return map[string]any{"id": id, "highlighted": id}, nil
+	}
+	return payload, nil
 }
 
 var _ = geom.RectF{}
