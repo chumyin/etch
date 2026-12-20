@@ -1,7 +1,7 @@
 +++
 title = "Etch — Native Desktop UI in Pure Go"
 nav_title = "Home"
-description = "Native, cross-platform desktop UI for Go: pure Go from the widgets down to the GPU, on Metal, Direct3D 12, Vulkan and a software renderer."
+description = "Native desktop UI in pure Go, on Metal, Direct3D 12, Vulkan, and a software renderer."
 layout = "landing"
 +++
 
@@ -52,8 +52,8 @@ dims = [
 
 ::::chapter
 +++
-title = "One binary,\nevery desktop"
-lead = "Cross-compile from any machine. At startup the app takes the fastest GPU path the system has, and falls back to software."
+title = "Cross-compile with\nplain go build"
+lead = "Build for macOS, Windows, and Linux from any machine, with no C compiler. At startup the app picks the native GPU backend, or falls back to software."
 +++
 
 ::blueprint
@@ -96,8 +96,8 @@ dims = [
 
 ::::chapter
 +++
-title = "Smooth without\nwaking your code"
-lead = "Springs, transitions, scrolling, hover, press, focus and layout moves all step in the compositor at display rate. Your Go code runs only when state changes, and an idle window draws nothing at all."
+title = "Full refresh rate,\nzero idle draw"
+lead = "Springs, scrolling, hover, press, focus, and layout moves run at your screen's refresh rate in the compositor. Your Go code only runs when state changes, and an idle window draws nothing."
 +++
 
 ::blueprint
@@ -145,8 +145,8 @@ dims = [
 
 ::::chapter
 +++
-title = "Rebuild only\nwhat changed"
-lead = "Scopes are what Etch rebuilds. A change to state or to the environment, such as dark mode, re-runs only the scopes that read it. Everything else keeps its nodes, its layout and its GPU segments."
+title = "Only affected\nscopes rebuild"
+lead = "When state or the environment changes, like toggling dark mode, only the scopes that read it re-run. Everything else keeps its nodes, layout, and GPU segments."
 +++
 
 ::blueprint
@@ -185,8 +185,8 @@ wires = [
 
 ::::chapter
 +++
-title = "Edit it\nwhile it runs"
-lead = "In live mode a host process keeps the window, the GPU and DevTools, and your app runs beside it. Change a value and it is patched in place. Change the code and it builds first, then swaps in with its state, without a flicker."
+title = "Live reload\nthat keeps state"
+lead = "Live mode keeps the window, GPU, and DevTools in a host process while your app runs beside it. Value tweaks patch in place; code changes build in the background and swap in with your state intact."
 +++
 
 ::blueprint
@@ -204,7 +204,7 @@ parts = [
   { id = "build", kind = "bar", at = [19.5, 11.6], size = [11, 2.4], label = "go build", note = "in the background", fill = "hatch" },
   { id = "e1", kind = "bar", at = [8.5, 15.4], size = [8.5, 2.4], label = "Change a value", note = "padding 8 to 12" },
   { id = "e2", kind = "bar", at = [19.5, 15.4], size = [8.5, 2.4], label = "Change the code", note = "add a widget" },
-  { id = "e3", kind = "bar", at = [42, 15.4], size = [9.5, 2.4], label = "Change theme tokens", note = "colours, spacing" },
+  { id = "e3", kind = "bar", at = [42, 15.4], size = [9.5, 2.4], label = "Change theme tokens", note = "colors, spacing" },
 ]
 wires = [
   { from = "v1.n:0.5", to = "host.s:0.2316", label = "frames", style = "signal" },
@@ -222,7 +222,7 @@ wires = [
 
 ::::chapter
 +++
-title = "Everything a desktop app needs"
+title = "Batteries included"
 +++
 
 ::directory

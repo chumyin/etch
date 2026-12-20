@@ -3,7 +3,7 @@ prophecy = 1
 [site]
 id = "etch-docs"
 title = "Etch"
-description = "Native, cross-platform desktop UI for Go: pure Go from the widgets down to the GPU."
+description = "Native desktop UI in pure Go, from the widgets down to the GPU."
 preset = "docs"
 
 [i18n]
