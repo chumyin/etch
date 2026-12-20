@@ -371,7 +371,14 @@ func (v *Root) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			if horizontal {
 				gap = gapCol
 			}
-			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, gap, crossAl)
+			minInnerW, minInnerH := float32(0), float32(0)
+			if !scrollH && minW > 0 {
+				minInnerW = max(minW-insets.Left-insets.Right, 0)
+			}
+			if !scrollV && minH > 0 {
+				minInnerH = max(minH-insets.Top-insets.Bottom, 0)
+			}
+			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, minInnerW, minInnerH, hugW || scrollH, hugH || scrollV, gap, crossAl)
 			hasFloat, childBase = hf, cb
 			usedW, usedH = axisSplit(horizontal, usedMain, maxCross)
 		case nodeWrap:

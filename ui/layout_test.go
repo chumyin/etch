@@ -277,5 +277,59 @@ func TestLayoutWrapFlexMinWidthSingleAndWrapped(t *testing.T) {
 	}
 }
 
+func TestLayoutLinearMinSizeAlignment(t *testing.T) {
+	var rowCenterBadge, rowCenterIcon Ref
+	var colCenterBadge, colCenterIcon Ref
+	var rowCrossMin, rowCrossIcon Ref
+	var rowEndBadge, rowEndIcon Ref
+	var rowPadBadge, rowPadIcon Ref
+
+	v := newView(rt.NewSurface(nil, 400, 200, 1), func(c *Ctx) {
+		Col(c).Fill().Body(func() {
+			// 1. Hugging Row with MinW + Align(Center, Center) (circular icon badge)
+			Row(c).Ref(&rowCenterBadge).H(Px(16)).MinW(Px(16)).Align(AlignCenter, AlignCenter).Body(func() {
+				Box(c).Ref(&rowCenterIcon).Size(Px(10), Px(10))
+			})
+			// 2. Hugging Col with MinH + Align(Center, Center)
+			Col(c).Ref(&colCenterBadge).W(Px(16)).MinH(Px(16)).Align(AlignCenter, AlignCenter).Body(func() {
+				Box(c).Ref(&colCenterIcon).Size(Px(10), Px(10))
+			})
+			// 3. Fixed-W Row with hugging cross axis + MinH + Align(Center, Center)
+			Row(c).Ref(&rowCrossMin).W(Px(40)).MinH(Px(20)).Align(AlignCenter, AlignCenter).Body(func() {
+				Box(c).Ref(&rowCrossIcon).Size(Px(10), Px(10))
+			})
+			// 4. Hugging Row with MinW + Justify(End)
+			Row(c).Ref(&rowEndBadge).H(Px(16)).MinW(Px(40)).Align(AlignEnd, AlignCenter).Body(func() {
+				Box(c).Ref(&rowEndIcon).Size(Px(10), Px(10))
+			})
+			// 5. Hugging Row with MinW + PadXY + Align(Center, Center)
+			Row(c).Ref(&rowPadBadge).H(Px(20)).MinW(Px(40)).PadXY(4, 0).Align(AlignCenter, AlignCenter).Body(func() {
+				Box(c).Ref(&rowPadIcon).Size(Px(10), Px(10))
+			})
+		})
+	}, RootOpts{DisableTasks: true})
+	v.rebuildFrame()
+
+	checkRel := func(name string, parent, child *Ref, wantW, wantH, wantDX, wantDY float64) {
+		t.Helper()
+		pb, okP := parent.Bounds()
+		cb, okC := child.Bounds()
+		if !okP || !okC {
+			t.Fatalf("%s: missing bounds parent=%v child=%v", name, okP, okC)
+		}
+		dx, dy := cb.X-pb.X, cb.Y-pb.Y
+		if pb.W != wantW || pb.H != wantH || dx != wantDX || dy != wantDY {
+			t.Fatalf("%s: parent=%+v child=%+v rel=(%v,%v), want parent=(%v,%v) rel=(%v,%v)",
+				name, pb, cb, dx, dy, wantW, wantH, wantDX, wantDY)
+		}
+	}
+
+	checkRel("row-minW-center", &rowCenterBadge, &rowCenterIcon, 16, 16, 3, 3)
+	checkRel("col-minH-center", &colCenterBadge, &colCenterIcon, 16, 16, 3, 3)
+	checkRel("row-minH-cross-center", &rowCrossMin, &rowCrossIcon, 40, 20, 15, 5)
+	checkRel("row-minW-end", &rowEndBadge, &rowEndIcon, 40, 16, 30, 3)
+	checkRel("row-minW-pad-center", &rowPadBadge, &rowPadIcon, 40, 20, 15, 5)
+}
+
 var _ = geom.RectF{}
 var _ = input.DirtyLayout

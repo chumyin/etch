@@ -195,9 +195,10 @@ func (v *Root) linearChildAxes(ch NodeID, horizontal bool) (mainAxis, crossAxis 
 	return v.effectiveAxis(ch, mainIdx), v.effectiveAxis(ch, crossIdx)
 }
 
-func (v *Root) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, minInnerW, minInnerH float32, hugW, hugH bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	hdr, st := v.hdr(parent), v.sty(parent)
 	availMain, availCross := axisSplit(horizontal, innerW, innerH)
+	minMain, minCross := axisSplit(horizontal, minInnerW, minInnerH)
 	hugMain, hugCross := hugH, hugW
 	if horizontal {
 		hugMain, hugCross = hugW, hugH
@@ -206,7 +207,7 @@ func (v *Root) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	mainAl := st.MainAlign
 
 	if hugMain {
-		return v.layoutLinearHugMain(parent, horizontal, rtl, insets, innerW, innerH, availMain, availCross, hugCross, gap, crossAl)
+		return v.layoutLinearHugMain(parent, horizontal, rtl, insets, innerW, innerH, availMain, availCross, minMain, minCross, hugCross, gap, mainAl, crossAl)
 	}
 
 	startCh := hdr.FirstChild
@@ -437,8 +438,12 @@ func (v *Root) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
 		return usedMain, maxCross, outBaseline, hasFloat
 	}
+	finalCross := maxCross
+	if hugCross {
+		finalCross = max(maxCross, minCross)
+	}
 	leadExtra, stepExtra := justifyDistribution(mainAl, max(availMain-usedMain, 0), prefixVis+len(items))
-	outBaseline = v.finalizeLinearFixup(items, insets, horizontal, rtl, hugCross, availCross, maxCross, gap, tailStartMain, leadExtra, stepExtra, availMain, startCross, crossAl, maxAscentBase, hasBaselineChild, prefixVis == 0, outBaseline)
+	outBaseline = v.finalizeLinearFixup(items, insets, horizontal, rtl, hugCross, availCross, finalCross, gap, tailStartMain, leadExtra, stepExtra, availMain, startCross, crossAl, maxAscentBase, hasBaselineChild, prefixVis == 0, outBaseline)
 	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
 	return usedMain, maxCross, outBaseline, hasFloat
 }
@@ -497,10 +502,10 @@ func (v *Root) finalizeLinearFixup(
 	return outBaseline
 }
 
-func (v *Root) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, availMain, availCross float32, hugCross bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, availMain, availCross, minMain, minCross float32, hugCross bool, gap float32, mainAl, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	hdr := v.hdr(parent)
 	startMain, startCross := axisSplit(horizontal, insets.Left, insets.Top)
-	needFixup := rtl || (crossAl != AlignStart && (hugCross || crossAl != AlignStretch))
+	needFixup := rtl || (mainAl != AlignStart && minMain > 0) || (crossAl != AlignStart && (hugCross || crossAl != AlignStretch))
 	baseIdx := len(v.layoutChildScratch)
 	var maxAscentBase, maxDescentBase float32
 	hasBaselineChild := false
@@ -605,8 +610,14 @@ func (v *Root) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 	if !needFixup {
 		return usedMain, maxCross, outBaseline, hasFloat
 	}
+	finalMain := max(usedMain, minMain)
+	finalCross := maxCross
+	if hugCross {
+		finalCross = max(maxCross, minCross)
+	}
+	leadExtra, stepExtra := justifyDistribution(mainAl, max(finalMain-usedMain, 0), visCount)
 	items := v.layoutChildScratch[baseIdx:]
-	outBaseline = v.finalizeLinearFixup(items, insets, horizontal, rtl, hugCross, availCross, maxCross, gap, startMain, 0, 0, usedMain, startCross, crossAl, maxAscentBase, hasBaselineChild, true, outBaseline)
+	outBaseline = v.finalizeLinearFixup(items, insets, horizontal, rtl, hugCross, availCross, finalCross, gap, startMain, leadExtra, stepExtra, finalMain, startCross, crossAl, maxAscentBase, hasBaselineChild, true, outBaseline)
 	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
 	return usedMain, maxCross, outBaseline, hasFloat
 }
