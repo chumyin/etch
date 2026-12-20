@@ -13,7 +13,7 @@ Source-verified symbol reference for graphics (`gfx/*`), system services (`sys/*
 | :--- | :--- | :--- |
 | [`gfx/geom`](#gfxgeom) | Leaf | `Point`, `Size`, `Insets`, `RectF`, `Transform2D` |
 | [`gfx/gpu`](#gfxgpu) | GPU | `ImageHandle`, `MaterialHandle`, `TextureHandle`, `ShaderAsset`, `MaterialDesc`, `ExternalTextureDesc` |
-| [`gfx/svg`](#gfxsvg) | Graphics | `Doc`, `Parse`, `DrawOptions`, `Op`, `Path`, `PathBuilder`, `StrokeStyle`, `Paint` |
+| [`gfx/svg`](#gfxsvg) | Graphics | `Doc`, `Parse`, `NewDoc`, `DrawOptions`, `Op`, `Path`, `PathBuilder`, `StrokeStyle`, `Paint` |
 | [`gfx/text`](#gfxtext) | Graphics | `System`, `Style`, `Span`, `Params`, `Layout`, `Source`, `DocLayout`, `Boundaries` |
 | [`sys/clipboard`](#sysclipboard) | System | `Read`, `Write`, `ReadText`, `WriteText`, `Watch`, `Options`, `ErrChanged` |
 | [`sys/dialog`](#sysdialog) | System | `Open`, `Save`, `SaveCopy`, `Message`, `Error`, `FileFilter` |
@@ -171,7 +171,7 @@ type ExternalTextureDesc struct {
 
 `ekesti.dev/etch/gfx/svg` · :badge[Pure Go SVG]{variant="tip"} · [Canvas & SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
 
-Pure-Go SVG parser, CSS cascade, and vector path/stroke/paint compiler producing immutable `*svg.Doc` and `svg.Path` values.
+Pure-Go SVG parser, CSS cascade, programmatic `*svg.Doc` builder, and vector path/stroke/paint compiler producing immutable `*svg.Doc` and `svg.Path` values.
 
 ### Full API Surface
 
@@ -179,10 +179,25 @@ Pure-Go SVG parser, CSS cascade, and vector path/stroke/paint compiler producing
 type Doc struct { /* unexported */ }
 func Parse(data []byte) (*Doc, error); func MustParse(data []byte) *Doc
 func ParseBasic(data []byte) (*Doc, error); func MustParseBasic(data []byte) *Doc
+func NewDoc(w, h float32, ops ...DocOp) *Doc; func NewDocWith(cfg DocConfig, ops ...DocOp) *Doc
 // Size() (w, h float32); ViewBox() geom.RectF; OpCount() int; PathCount() int;
 // HasText() bool; UsesColorScheme() bool; UsesCurrentColor() bool; Unsupported() []string;
 // FitTransform(geom.RectF, DrawOptions) geom.Transform2D;
 // Emit(geom.RectF, DrawOptions, func(*Op)); EmitWith(geom.Transform2D, DrawOptions, func(*Op))
+
+type DocPaint struct { Color [4]float32; CurrentColor bool; Opacity float32; HasOpacity bool }
+func CurrentColorPaint() DocPaint; func CurrentColorPaintAlpha(alpha float32) DocPaint
+func SolidPaint(premulRGBA [4]float32) DocPaint
+type DocOp struct {
+	Kind OpKind; Path Path; FillRule FillRule; Stroke StrokeStyle; NonScaling bool
+	Paint DocPaint; Transform geom.Transform2D; Rect geom.RectF; Radii [4]float32; Opacity float32
+}
+func FillOp(path Path, paint DocPaint, rule ...FillRule) DocOp
+func StrokeOp(path Path, style StrokeStyle, paint DocPaint) DocOp
+func TransformOp(m geom.Transform2D) DocOp; func PopTransformOp() DocOp
+func OpacityOp(opacity float32) DocOp; func PopOpacityOp() DocOp
+func ClipRectOp(rect geom.RectF, radii ...[4]float32) DocOp; func PopClipOp() DocOp
+type DocConfig struct { ViewBox geom.RectF; Width, Height float32; Align Align; MeetOrSlice MeetOrSlice; DarkOps []DocOp }
 
 type FitMode uint8 // FitContain, FitCover, FitFill, FitNone, FitScaleDown
 type TextStyle struct { Family string; Size float32; Weight int; Italic bool; LetterSpacing float32 }
@@ -190,7 +205,7 @@ type TextShaper interface { Layout(content string, style TextStyle) *text.Layout
 func NewTextSystemShaper(sys *text.System) TextShaper
 type DrawOptions struct {
 	CurrentColor [4]float32; HasCurrentColor bool; OverrideColor [4]float32; HasOverride bool
-	Dark bool; Fit FitMode; AlignX, AlignY float32; HasAlign bool; TextShaper TextShaper
+	Dark bool; Fit FitMode; AlignX, AlignY float32; HasAlign bool; StrokeWidth float32; TextShaper TextShaper
 }
 
 type OpKind uint8 // OpPushTransform, OpPopTransform, OpPushClip, OpPopClip,
@@ -199,6 +214,7 @@ type Op struct {
 	Kind OpKind; Transform geom.Transform2D; Rect geom.RectF; Radii [4]float32; Opacity float32
 	Path Path; FillRule FillRule; Stroke StrokeStyle; Paint Paint; TextX, TextY float32; TextLayout *text.Layout
 }
+// (*Op).ExpandStroke() Path — concurrency-safe, bounded (8 widths/op) cached stroke expansion on *Doc
 
 type PathOp uint8   // PathMove, PathLine, PathQuad, PathCubic, PathClose
 type FillRule uint8 // FillNonZero, FillEvenOdd

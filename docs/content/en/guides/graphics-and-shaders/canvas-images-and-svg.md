@@ -292,7 +292,7 @@ Attaches `ui.Access{Role: input.RoleImage, Label: Alt}`.
 
 ## Pure-Go SVG (`gfx/svg` & `ui.SVG`)
 
-`ekesti.dev/etch/gfx/svg` compiles SVG XML into a flat, immutable, goroutine-safe `*svg.Doc` for zero-alloc emission onto the GPU curve pipeline:
+`ekesti.dev/etch/gfx/svg` compiles SVG XML — or programmatic Go vector ops (`svg.NewDoc` / `svg.NewDocWith`) — into a flat, immutable, goroutine-safe `*svg.Doc` for zero-alloc emission onto the GPU curve pipeline:
 
 ::blueprint
 +++
@@ -326,8 +326,11 @@ var sparkleIcon = svg.MustParseBasic(sparkleSVGBytes)
 
 func IconButton(c *ui.Ctx, accent ui.Color) ui.Node {
 	return ui.Box(c).PadAll(8).Body(func() {
+		// Inherits ambient ui.EnvFg() automatically; override with .Fg(), .Interactive(), or .Animate().
 		ui.SVG(c, sparkleIcon, ui.SVGOpts{
-			Width: 20, Height: 20, CurrentColor: accent, Fit: svg.FitContain, Alt: "Enhance",
+			Width: 20, Height: 20, StrokeWidth: 1.75, Fit: svg.FitContain, Alt: "Enhance",
+		}).Fg(accent).Interactive(ui.Interactive{
+			Hover: ui.Visual{}.Fg(ui.Hex(0xFFFFFF)),
 		})
 	})
 }
@@ -337,23 +340,33 @@ func IconButton(c *ui.Ctx, accent ui.Color) ui.Node {
 | :--- | :--- | :--- |
 | `svg.Parse` / `MustParse` | `(data []byte) (*svg.Doc, error)` | Full SVG: `<style>`, `@media (prefers-color-scheme: dark)`, `<text>`, `<marker>`, `<use>`, `<clipPath>`, gradients. |
 | `svg.ParseBasic` / `MustParseBasic` | `(data []byte) (*svg.Doc, error)` | Fast icon path: presentation attributes + inline `style=""` only. |
+| `svg.NewDoc` / `NewDocWith` | `(w, h float32, ops ...DocOp) *Doc` | Programmatic `*svg.Doc` builder (zero XML parsing) from `FillOp`, `StrokeOp`, `TransformOp`, `OpacityOp`, `ClipRectOp`, and `DocConfig` (optional `ViewBox`, `Align`, `DarkOps`). |
 | `Doc.Size` / `ViewBox` | `() (w, h float32)` / `() geom.RectF` | Intrinsic dimensions and resolved `viewBox`. |
 | `Doc.UsesCurrentColor` / `UsesColorScheme` / `HasText` | `() bool` | Feature flags for tinting, dark IR, and text shaping. |
 | `Doc.OpCount` / `PathCount` | `() int` | Compiled IR stats. |
 | `Doc.Unsupported` | `() []string` | Sorted list of omitted constructs (`<filter>`, `<mask>`, `<pattern>`, `<foreignobject>`, `<image>`, `<textpath>`, `<switch>`, `var()`). |
+| `(*svg.Op).ExpandStroke` | `() svg.Path` | Concurrency-safe, bounded (8 widths/op) cached stroke expansion on the owning `*svg.Doc` (0 allocs on hit across all dest sizes; used automatically by `ui.SVG` and `Canvas.DrawSVG`). |
 
-### `ui.SVGOpts`
+### `ui.SVGOpts` & Color Cascade
+
+`ui.SVG` diffs `doc` and `opts` in place with zero steady-state allocations. Color precedence is `opts.Tint` > `opts.CurrentColor` > `.Fg()` / ambient `ui.EnvFg()` > opaque black:
+- **Ambient `ui.EnvFg()` & `.Fg()`:** When `opts.Tint` and `opts.CurrentColor` are unset (`Color{}`), `ui.SVG` inherits `ui.EnvFg()` (overridable via `.Fg(col)`). Both map to `DrawOptions.CurrentColor`, so multi-color SVGs keep explicit paints intact.
+- **L1 GPU color binding:** Dynamic `ui.Mix` colors (on `Tint`, `CurrentColor`, `.Fg()`, or `EnvFg()`), `.Interactive(ui.Interactive{Hover/Press/Focus: ui.Visual{}.Fg(...)})`, and `.Animate(ui.Anim{...})` `Fg` transitions animate directly on the GPU with zero L2 rebuilds.
 
 ::param-field{name="Width / Height" type="float32" default="doc.Size()"}
 Setting one preserves aspect ratio; setting neither uses `doc.Size()` (default `300×150` if unspecified).
 ::
 
 ::param-field{name="CurrentColor / Tint" type="ui.Color" default="zero"}
-`CurrentColor` resolves CSS `currentColor`; non-transparent `Tint` overrides all paints preserving alpha.
+`CurrentColor` resolves CSS `currentColor` (overrides `.Fg()` / `ui.EnvFg()`); non-zero `Tint` overrides all paints preserving alpha.
+::
+
+::param-field{name="StrokeWidth" type="float32" default="0"}
+When `> 0`, overrides stroked op widths in viewBox/document units without mutating `*svg.Doc` (forwarded to `svg.DrawOptions.StrokeWidth`; `0` keeps compiled widths).
 ::
 
 ::param-field{name="Dark" type="bool" default="false"}
-Selects the compiled `@media (prefers-color-scheme: dark)` IR when present.
+Selects the compiled `@media (prefers-color-scheme: dark)` IR (or `DocConfig.DarkOps`) when present.
 ::
 
 ::param-field{name="Fit" type="svg.FitMode" default="svg.FitContain"}
@@ -364,22 +377,30 @@ Selects the compiled `@media (prefers-color-scheme: dark)` IR when present.
 Accessibility label and `ui/uitest` selector ID.
 ::
 
-### Programmatic Paths & Strokes
+### Programmatic `*svg.Doc`, Paths & Strokes
+
+For icon libraries or procedural vectors, construct `*svg.Doc` directly in Go with zero XML parsing and share it across windows and sizes:
 
 ```go [paths.go]
+var checkIcon = svg.NewDoc(24, 24,
+	svg.StrokeOp(
+		svg.WrapPath(svg.MustParsePath("M 4 12 L 10 18 L 20 6")),
+		svg.StrokeStyle{Width: 2, Cap: svg.CapRound, Join: svg.JoinRound},
+		svg.CurrentColorPaint(),
+	),
+)
+
 var pb svg.PathBuilder
 pb.MoveTo(10, 40)
 pb.CubicTo(30, 5, 70, 5, 90, 40)
 pb.Close()
 curve := pb.Build() // precomputes Bounds() and 64-bit Hash()
 
-cmds, err := svg.ParsePath("M 4 12 L 10 18 L 20 6")
-checkPath := svg.WrapPath(cmds)
 rounded := svg.WrapPath(svg.RectPath(0, 0, 80, 40, 8, 8))
 ring := svg.WrapPath(svg.CirclePath(40, 40, 24))
 ```
 
-`svg.StrokeStyle` supports caps (`CapButt`/`Round`/`Square`), joins (`JoinMiter`/`Round`/`Bevel`), `MiterLimit`, `DashArray`, and `DashOffset`. For static complex strokes, precompute `expanded := path.ExpandStroke(st)` once and draw with `cv.FillPath(expanded, svg.FillNonZero, col)`.
+`svg.StrokeStyle` supports caps (`CapButt`/`Round`/`Square`), joins (`JoinMiter`/`Round`/`Bevel`), `MiterLimit`, `DashArray`, and `DashOffset`. Inside `ui.SVG` and `Canvas.DrawSVG`, stroke contours are expanded lazily and cached per op and stroke width on `*svg.Doc` (`(*svg.Op).ExpandStroke()`, up to 8 widths/op, goroutine-safe). For standalone `Canvas.StrokePath` calls on static complex paths, precompute `expanded := path.ExpandStroke(st)` once and draw with `cv.FillPath(expanded, svg.FillNonZero, col)`.
 
 ---
 

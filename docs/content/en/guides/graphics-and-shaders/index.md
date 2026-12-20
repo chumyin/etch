@@ -59,7 +59,7 @@ wires = [
 | Chrome, borders, gradients, shadows, backdrop blur | `ui.Node` (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropFilters`) | Zero-rebuild L1 interactive/motion leasing and automatic dirty-rect tracking. |
 | Charts, waveforms, vector overlays | `Node.Draw` / `Node.DrawOver` (`*ui.Canvas`) | Retained per-node segments; `ref.RequestDraw()` redraws without layout. |
 | PNG/JPEG/WebP bitmaps and thumbnails | `c.Resources().UploadImage` / `UploadImageBytes` + `ui.Image` (+ `ui.Task` for async decode) | Managed :hl[128 MiB]{color="blue"} LRU `ImageCache` with pinning and eviction. |
-| Icons, illustrations, themed diagrams | `svg.Parse` / `svg.ParseBasic` + `ui.SVG` | Pure-Go DOM/CSS compilation and GPU curve rendering. |
+| Icons, illustrations, themed diagrams | `svg.Parse` / `svg.ParseBasic` / `svg.NewDoc` + `ui.SVG` | Pure-Go DOM/CSS or programmatic compilation, cached stroke expansion, `EnvFg()`/`Interactive` color cascade, and GPU curve rendering. |
 | Procedural effects, glass, color grading | `*.etch.wgsl` + `go tool etch shaders` + `ui.Shader` / `ui.MaterialShader` | AOT-compiled SPIR-V 1.6, MSL 3.0/`MTLLib`, and HLSL SM 5.1; zero runtime compiler bloat. |
 | Video frames, camera feeds, external 3D surfaces | `c.Resources().RegisterTexture` / `UpdateTexture` + `ui.Texture` or `Tex0..Tex3` | Zero-copy native handle import with fence-gated `OnRelease`. |
 

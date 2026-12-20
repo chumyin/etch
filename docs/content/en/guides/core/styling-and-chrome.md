@@ -280,7 +280,7 @@ Built on top of `ui.EnvKey`, three built-in environment keys cascade defaults do
 | Environment Key / Helper | Value Type | Effect |
 | :--- | :--- | :--- |
 | `ui.Provide(c, ui.EnvDisabled(), true, body)` | `EnvKey[bool]` | Disables descendant interactive controls / kits without threading `disabled` through every call. |
-| `ui.Provide(c, ui.EnvFg(), color, body)` | `EnvKey[Color]` | Sets default foreground color for descendant `Text`, `TextSource`, and `RichText` (unless overridden by `.Fg(...)`). |
+| `ui.Provide(c, ui.EnvFg(), color, body)` | `EnvKey[Color]` | Sets default foreground color for descendant `Text`, `TextSource`, `RichText`, and `SVG` (unless overridden by `.Fg(...)` or explicit `SVGOpts` color). |
 | `ui.WithTextStyle(c, style, body)` (`ui.EnvTextStyle()`) | `EnvKey[TextStyle]` | Merges non-zero `ui.TextStyle` fields (`Family`, `Size`, `Weight`, `Italic`, `LineHeight`, `LetterSpacing`, `Features`, `Lang`, `TabSize`) over the inherited `EnvTextStyle`. |
 
 ```go [cascade.go]

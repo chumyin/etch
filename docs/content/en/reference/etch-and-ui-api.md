@@ -750,7 +750,7 @@ type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool)
 type ImageFit uint8 // ImageFitContain, ImageFitCover, ImageFitFill, ImageFitNone, ImageFitScaleDown
 type ImageOpts struct { Fit ImageFit; Tint Color; Radius, Width, Height float32; Alt string }
 type TextureOpts struct { Fit ImageFit; Tint Color; Radius, Width, Height float32; FilterNearest bool; Alt string }
-type SVGOpts struct { Width, Height float32; CurrentColor, Tint Color; Dark bool; Fit svg.FitMode; Alt, TestID string }
+type SVGOpts struct { Width, Height float32; CurrentColor, Tint Color; StrokeWidth float32; Dark bool; Fit svg.FitMode; Alt, TestID string } // inherits ui.EnvFg() & .Fg(); supports Interactive.Fg / Animate Fg / Mix
 type ShaderOpts struct {
 	Width, Height, Radius, BackdropBlur float32; Radii [4]float32
 	Tint Color; Uniforms [3][4]float32; Tex0, Tex1, Tex2, Tex3 gpu.TextureHandle; FilterNearest bool; Alt string
