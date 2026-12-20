@@ -252,11 +252,19 @@ func ensureScrollChannels(v *Root, id NodeID, sn *scrollNodeState) (rt.ChannelID
 		st.ensureChannels(v, false)
 		st.mu.Lock()
 		st.axes = axes
-		if !sn.chX.Valid() {
-			sn.chX = st.ch[0]
+		if axes&ScrollHorizontal != 0 {
+			if !sn.chX.Valid() {
+				sn.chX = st.ch[0]
+			}
+		} else {
+			sn.chX = 0
 		}
-		if !sn.chY.Valid() {
-			sn.chY = st.ch[1]
+		if axes&ScrollVertical != 0 {
+			if !sn.chY.Valid() {
+				sn.chY = st.ch[1]
+			}
+		} else {
+			sn.chY = 0
 		}
 		st.mu.Unlock()
 	}
