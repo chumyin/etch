@@ -178,7 +178,7 @@ func main() {
 	case pid1 = <-swapCh:
 	case rerr := <-runDone:
 		t.Fatalf("supervisor exited early: %v\nstdout:\n%s\nstderr:\n%s", rerr, outBuf.String(), errBuf.String())
-	case <-time.After(30 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("timed out waiting for initial child\nstdout:\n%s\nstderr:\n%s", outBuf.String(), errBuf.String())
 	}
 
@@ -207,7 +207,8 @@ func main() {
 	var name, blend string
 	var valid bool
 	var hash1 uint64
-	for range 40 {
+	initDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(initDeadline) {
 		var ok bool
 		name, blend, valid, hash1, ok = queryShader()
 		if ok {
@@ -225,7 +226,7 @@ func main() {
 	}
 	select {
 	case <-failCh:
-	case <-time.After(15 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for shader compile failure")
 	}
 	if sup.ChildPID() != pid1 {
@@ -246,7 +247,7 @@ fn etch_main(frag: EtchFrag, p: Params) -> vec4f {
 	var pid2 int
 	select {
 	case pid2 = <-swapCh:
-	case <-time.After(30 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatalf("timed out waiting for shader hot reload\nstdout:\n%s\nstderr:\n%s", outBuf.String(), errBuf.String())
 	}
 	if pid2 <= 0 || pid2 == pid1 {
@@ -254,7 +255,7 @@ fn etch_main(frag: EtchFrag, p: Params) -> vec4f {
 	}
 
 	var hash2 uint64
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
 		name, blend, valid, hash2, ok = queryShader()

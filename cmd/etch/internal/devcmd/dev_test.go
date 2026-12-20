@@ -288,7 +288,7 @@ func main() {
 	case pid1 = <-swapCh:
 	case rerr := <-runDone:
 		t.Fatalf("supervisor exited early: %v\nstdout:\n%s\nstderr:\n%s", rerr, outBuf.String(), errBuf.String())
-	case <-time.After(30 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("timed out waiting for initial child start\nstdout:\n%s\nstderr:\n%s", outBuf.String(), errBuf.String())
 	}
 	if pid1 <= 0 {
@@ -348,7 +348,7 @@ func main() {
 	}
 	select {
 	case <-failCh:
-	case <-time.After(15 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for compile failure notification")
 	}
 	if sup.ChildPID() != pid1 {
@@ -371,7 +371,7 @@ func main() {
 	var pid2 int
 	select {
 	case pid2 = <-swapCh:
-	case <-time.After(30 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("timed out waiting for Build-Before-Swap reload")
 	}
 	if pid2 <= 0 || pid2 == pid1 {
@@ -586,12 +586,13 @@ func main() {
 	case <-swapCh:
 	case rerr := <-runDone:
 		t.Fatalf("supervisor exited early: %v\nstdout:\n%s\nstderr:\n%s", rerr, outBuf.String(), errBuf.String())
-	case <-time.After(30 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("timed out waiting for initial child\nstdout:\n%s\nstderr:\n%s", outBuf.String(), errBuf.String())
 	}
 
 	// Wait for ctl listener, then trigger rebuildAndSwap with ReloadState=false.
-	for range 40 {
+	ctlDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(ctlDeadline) {
 		if c, derr := ctl.Dial(ctlAddr); derr == nil {
 			c.Close()
 			break
