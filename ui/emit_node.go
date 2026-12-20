@@ -646,12 +646,41 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if im := v.images[id]; im != nil {
 		v.emitImageNode(id, rect, im)
 	}
+	svgItemStart, svgItemEnd := uint32(0), uint32(0)
 	if sv := v.svgs[id]; sv != nil {
-		svgStart, svgEnd := v.emitSVGNode(rect, sv)
-		if svgEnd > svgStart && sv.opts.Tint.exprHandle() != 0 {
-			if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.Tint, &v.ctx); okCh {
-				for slot := svgStart; slot < svgEnd; slot++ {
-					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+		svgItemStart, svgItemEnd = v.emitSVGNode(rect, sv, vis)
+		if svgItemEnd > svgItemStart {
+			boundExplicitColor := false
+			if !sv.opts.Tint.IsZero() {
+				if sv.opts.Tint.exprHandle() != 0 {
+					if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.Tint, &v.ctx); okCh {
+						boundExplicitColor = true
+						for slot := svgItemStart; slot < svgItemEnd; slot++ {
+							v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+						}
+					}
+				}
+			} else if !sv.opts.CurrentColor.IsZero() {
+				if sv.opts.CurrentColor.exprHandle() != 0 {
+					if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.CurrentColor, &v.ctx); okCh {
+						boundExplicitColor = true
+						for slot := svgItemStart; slot < svgItemEnd; slot++ {
+							v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+						}
+					}
+				}
+			} else if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
+				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
+					for slot := svgItemStart; slot < svgItemEnd; slot++ {
+						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+					}
+				}
+			}
+			if !boundExplicitColor && !noHit && in != nil && in.hasInteractive {
+				hasInterFg := in.interactive.Hover.mask&styleFg != 0 || in.interactive.Press.mask&styleFg != 0 || in.interactive.Focus.mask&styleFg != 0
+				if hasInterFg {
+					baseFg := resolveSVGBaseColor(sv, vis)
+					v.bindInteractiveFg(id, hdr.Gen, svgItemStart, svgItemEnd, baseFg, rect, in.interactive)
 				}
 			}
 		}
@@ -867,10 +896,14 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		if finalBorder.Gen == 0 {
 			finalBorder = ovBorder
 		}
+		fgStart, fgEnd := textItemStart, textItemEnd
+		if fgEnd <= fgStart && svgItemEnd > svgItemStart {
+			fgStart, fgEnd = svgItemStart, svgItemEnd
+		}
 		v.emitAnimNode(
 			id, animSpec, vis, box, tr, rect, dmgRect,
 			animXFSlot, animParXF, initOpacity, animHasLayerOp, animLayerOpSlot,
-			bgItem, finalBorder, textItemStart, textItemEnd,
+			bgItem, finalBorder, fgStart, fgEnd,
 			animHasClip, animClipSlot, animClipBaseW, animClipBaseH, animClipRadInset,
 		)
 	}
@@ -968,9 +1001,17 @@ func (v *Root) emitAnimNode(
 		if cb.bg.exprHandle() != 0 {
 			flags &^= rt.AnimFlagBg
 		}
-		if cb.fg.exprHandle() != 0 {
+	}
+	if sv := v.svgs[id]; sv != nil {
+		if sv.opts.Tint.exprHandle() != 0 || (sv.opts.Tint.IsZero() && sv.opts.CurrentColor.exprHandle() != 0) {
 			flags &^= rt.AnimFlagFg
+		} else if sv.opts.Tint.IsZero() && sv.opts.CurrentColor.IsZero() {
+			if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
+				flags &^= rt.AnimFlagFg
+			}
 		}
+	} else if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
+		flags &^= rt.AnimFlagFg
 	}
 	if tr != nil {
 		if tr.chOpacity.handle != 0 {
@@ -1008,6 +1049,8 @@ func (v *Root) emitAnimNode(
 	}
 	if v.hdr(id).Kind == nodeText {
 		fgCol = resolveFgRGBA(vis)
+	} else if sv := v.svgs[id]; sv != nil {
+		fgCol = resolveSVGBaseColor(sv, vis)
 	}
 	if vis.HasBorder {
 		if b, ok := v.borders[id]; ok && b.active() {

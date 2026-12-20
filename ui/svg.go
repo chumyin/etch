@@ -3,20 +3,24 @@ package ui
 import (
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/svg"
+	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/rt"
 	"ekesti.dev/etch/sys/input"
 )
 
 type SVGOpts struct {
 	Width, Height      float32
 	CurrentColor, Tint Color
+	StrokeWidth        float32
 	Dark               bool
 	Fit                svg.FitMode
 	Alt, TestID        string
 }
 
 type svgNodeState struct {
-	doc  *svg.Doc
-	opts SVGOpts
+	doc      *svg.Doc
+	opts     SVGOpts
+	drawText func(x, y float32, layout *text.Layout, col [4]float32)
 }
 
 func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Node {
@@ -46,26 +50,81 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Node {
 	if o.Alt != "" || o.TestID != "" {
 		handle = handle.Access(Access{Role: input.RoleImage, Label: o.Alt, TestID: o.TestID})
 	}
-	if handle.id != 0 && c != nil && c.v != nil && doc != nil {
-		v := c.v
-		setNodeSparse(v, handle.id, sparseSVG, &v.svgs, &svgNodeState{doc: doc, opts: o})
-		v.markNodeDirty(handle.id, nodeDirtySubtreeEmit)
+	if handle.id != 0 && c != nil && c.v != nil {
+		if o.Tint.IsZero() && o.CurrentColor.IsZero() && c.hasEnvFg {
+			if fg, ok := c.effectiveEnvFg(true); ok {
+				handle = handle.Fg(fg)
+			}
+		}
+		if doc != nil {
+			v := c.v
+			if existing := v.svgs[handle.id]; existing != nil {
+				v.hdr(handle.id).SparseMask |= sparseSVG
+				if existing.doc != doc || existing.opts != o {
+					existing.doc = doc
+					existing.opts = o
+					v.markNodeDirty(handle.id, nodeDirtySubtreeEmit)
+				}
+			} else {
+				setNodeSparse(v, handle.id, sparseSVG, &v.svgs, &svgNodeState{doc: doc, opts: o})
+				v.markNodeDirty(handle.id, nodeDirtySubtreeEmit)
+			}
+		}
 	}
 	return handle
 }
 
-func (v *Root) emitSVGNode(rect geom.RectF, sv *svgNodeState) (uint32, uint32) {
-	if sv == nil || sv.doc == nil {
+func resolveSVGBaseColor(sv *svgNodeState, vis *visualFacet) [4]float32 {
+	if !sv.opts.Tint.IsZero() {
+		return sv.opts.Tint.Premul()
+	}
+	if !sv.opts.CurrentColor.IsZero() {
+		return sv.opts.CurrentColor.Premul()
+	}
+	if vis != nil && vis.HasFg {
+		return vis.FgRGBA
+	}
+	return [4]float32{0, 0, 0, 1}
+}
+
+func (v *Root) emitSVGText(x, y float32, layout *text.Layout, col [4]float32) {
+	v.emitShapedTextLayout(layout, x, y, col, false, geom.RectF{}, false)
+}
+
+func (v *Root) emitSVGNode(rect geom.RectF, sv *svgNodeState, vis *visualFacet) (uint32, uint32) {
+	if sv == nil || sv.doc == nil || v.enc == nil || rect.W <= 0 || rect.H <= 0 {
 		return 0, 0
 	}
+	hasTint := !sv.opts.Tint.IsZero()
+	var curCol [4]float32
+	var hasCur bool
+	if !sv.opts.CurrentColor.IsZero() {
+		curCol = sv.opts.CurrentColor.Premul()
+		hasCur = true
+	} else if !hasTint && vis != nil && vis.HasFg {
+		curCol = vis.FgRGBA
+		hasCur = true
+	}
+	opts := svg.DrawOptions{
+		CurrentColor:    curCol,
+		HasCurrentColor: hasCur,
+		OverrideColor:   sv.opts.Tint.Premul(),
+		HasOverride:     hasTint,
+		StrokeWidth:     sv.opts.StrokeWidth,
+		Dark:            sv.opts.Dark,
+		Fit:             sv.opts.Fit,
+	}
+	var drawText func(x, y float32, layout *text.Layout, col [4]float32)
+	if v.textSys != nil {
+		opts.TextShaper = svg.NewTextSystemShaper(v.textSys)
+		if sv.drawText == nil {
+			sv.drawText = v.emitSVGText
+		}
+		drawText = sv.drawText
+	}
 	start := v.enc.ItemCount()
-	v.prepareCanvas().DrawSVG(sv.doc, rect, svg.DrawOptions{
-		CurrentColor:  sv.opts.CurrentColor.Premul(),
-		OverrideColor: sv.opts.Tint.Premul(),
-		HasOverride:   sv.opts.Tint.a > 0 || sv.opts.Tint.exprHandle() != 0,
-		Dark:          sv.opts.Dark,
-		Fit:           sv.opts.Fit,
-	})
+	v.enc.SetCurveTable(v.ensureCurveTable())
+	v.svgEmitCount += rt.EmitSVG(v.enc, sv.doc, rect, 1, opts, drawText)
 	end := v.enc.ItemCount()
 	if end <= start {
 		return 0, 0
