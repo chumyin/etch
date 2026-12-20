@@ -4,6 +4,7 @@ package darwin
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"ekesti.dev/etch/internal/os/driver"
@@ -74,5 +75,72 @@ func TestSpellingLearnUnlearnRoundTrip(t *testing.T) {
 	sp.UnlearnWord(word)
 	if sp.HasLearnedWord(word) {
 		t.Fatalf("expected HasLearnedWord(%q) == false after UnlearnWord", word)
+	}
+}
+
+func TestSpellingRussianCheckAndGuesses(t *testing.T) {
+	sp := New().Spelling()
+	var hasRussian bool
+	checking(func() {
+		hasRussian = langActive(spellChecker(), "ru")
+	})
+	if !hasRussian {
+		t.Skip("macOS Russian spelling dictionary (ru) not installed")
+	}
+
+	// Regression for ekesti/etch#15: short Cyrillic strings that cold NSSpellChecker
+	// previously misclassified as unsupported languages ("uk", "bg") and returned [].
+	for _, tc := range []struct {
+		text string
+		want string
+	}{
+		{"входить по пронускам", "пронускам"},
+		{"абвгд", "абвгд"},
+	} {
+		issues := sp.CheckText(tc.text, false)
+		found := false
+		for _, iss := range issues {
+			if !iss.Grammar && iss.From >= 0 && iss.To <= len(tc.text) && tc.text[iss.From:iss.To] == tc.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("CheckText(%q) = %+v, want misspelled %q", tc.text, issues, tc.want)
+		}
+	}
+
+	// Guesses must detect Russian orthography instead of hardcoding checker.language() ("en").
+	const ruLine = "входить по пронускам"
+	const ruWord = "пронускам"
+	from := strings.Index(ruLine, ruWord)
+	to := from + len(ruWord)
+	guesses := sp.Guesses(ruLine, from, to)
+	if len(guesses) == 0 {
+		t.Fatalf("expected non-empty Russian guesses for %q in %q", ruWord, ruLine)
+	}
+	if !slices.Contains(guesses, "пропускам") {
+		t.Logf("Russian guesses for %q: %v", ruWord, guesses)
+	}
+
+	// Mixed-language sentence: Cyrillic word inside English line should still get Russian guesses.
+	const mixedLine = "The word пронускам is misspelled"
+	mFrom := strings.Index(mixedLine, ruWord)
+	mTo := mFrom + len(ruWord)
+	mixedGuesses := sp.Guesses(mixedLine, mFrom, mTo)
+	if len(mixedGuesses) == 0 {
+		t.Fatalf("expected non-empty Russian guesses for %q in mixed line %q", ruWord, mixedLine)
+	}
+
+	// Isolated Cyrillic word fallback should also resolve Russian guesses.
+	isolated := sp.Guesses(ruWord, 0, len(ruWord))
+	if len(isolated) == 0 {
+		t.Fatalf("expected non-empty Russian guesses for isolated %q", ruWord)
+	}
+
+	// Correction should also use detected orthography instead of hardcoded checker.language().
+	corr := sp.Correction(ruLine, from, to)
+	if corr == "" {
+		t.Logf("Correction(%q, %q) returned empty (macOS lexicon choice)", ruLine, ruWord)
 	}
 }

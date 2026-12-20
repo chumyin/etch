@@ -22,9 +22,10 @@ type darwinSpelling struct{ b *Backend }
 
 // The checking types of NSTextCheckingResult.
 const (
-	nsTextCheckingTypeSpelling   = 1 << 1
-	nsTextCheckingTypeGrammar    = 1 << 2
-	nsTextCheckingTypeCorrection = 1 << 9
+	nsTextCheckingTypeOrthography = 1 << 0
+	nsTextCheckingTypeSpelling    = 1 << 1
+	nsTextCheckingTypeGrammar     = 1 << 2
+	nsTextCheckingTypeCorrection  = 1 << 9
 )
 
 // spellChecker is the application's shared NSSpellChecker.
@@ -52,16 +53,20 @@ func (darwinSpelling) CheckText(text string, grammar bool) []driver.TextIssue {
 		}
 		offs := utf16Offsets(text)
 		units := offs[len(offs)-1].units
+		checker := spellChecker()
+		nsText := nsString(text)
 		var orthography id
 		var words int
-		results := send(spellChecker(), "checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:",
-			uintptr(nsString(text)), 0, uintptr(units), types, 0, 0,
+		results := send(checker, "checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:",
+			uintptr(nsText), 0, uintptr(units), types, 0, 0,
 			uintptr(unsafe.Pointer(&orthography)), uintptr(unsafe.Pointer(&words)))
+		hasSpelling := false
 		for _, r := range arrayItems(results) {
 			kind := sendInt(r, "resultType")
 			rg := objc.Send[nsRange](r, sel("range"))
 			switch kind {
 			case nsTextCheckingTypeSpelling:
+				hasSpelling = true
 				out = append(out, driver.TextIssue{From: byteAt(offs, rg.Location), To: byteAt(offs, rg.Location+rg.Length)})
 			case nsTextCheckingTypeGrammar:
 				for _, d := range arrayItems(send(r, "grammarDetails")) {
@@ -75,6 +80,15 @@ func (darwinSpelling) CheckText(text string, grammar bool) []driver.TextIssue {
 						Description: goString(send(d, "objectForKey:", uintptr(nsString("NSGrammarUserDescription")))),
 					})
 				}
+			}
+		}
+		// When NSSpellChecker misclassifies a short phrase as a language with no
+		// active dictionary loaded (e.g. "uk" or "bg" for short Russian text),
+		// checkString: silently returns no spelling issues. Retry spelling with
+		// the best active dictionary matching the detected script.
+		if !hasSpelling {
+			if lang := fallbackCheckLanguage(checker, orthography); lang != "" {
+				out = append(out, checkSpellingInLanguage(checker, nsText, units, offs, lang)...)
 			}
 		}
 	})
@@ -91,9 +105,12 @@ func (darwinSpelling) Guesses(text string, from, to int) []string {
 	checking(func() {
 		offs := utf16Offsets(text)
 		lo, hi := unitAt(offs, from), unitAt(offs, to)
+		units := offs[len(offs)-1].units
 		checker := spellChecker()
+		nsText := nsString(text)
+		lang := languageForRange(checker, text, nsText, units, from, to)
 		guesses := send(checker, "guessesForWordRange:inString:language:inSpellDocumentWithTag:",
-			uintptr(lo), uintptr(hi-lo), uintptr(nsString(text)), uintptr(send(checker, "language")), 0)
+			uintptr(lo), uintptr(hi-lo), uintptr(nsText), uintptr(lang), 0)
 		for _, g := range arrayItems(guesses) {
 			out = append(out, goString(g))
 		}
@@ -111,14 +128,191 @@ func (darwinSpelling) Correction(text string, from, to int) string {
 	checking(func() {
 		offs := utf16Offsets(text)
 		lo, hi := unitAt(offs, from), unitAt(offs, to)
+		units := offs[len(offs)-1].units
 		checker := spellChecker()
+		nsText := nsString(text)
+		lang := languageForRange(checker, text, nsText, units, from, to)
 		corr := send(checker, "correctionForWordRange:inString:language:inSpellDocumentWithTag:",
-			uintptr(lo), uintptr(hi-lo), uintptr(nsString(text)), uintptr(send(checker, "language")), 0)
+			uintptr(lo), uintptr(hi-lo), uintptr(nsText), uintptr(lang), 0)
 		if corr != 0 {
 			out = goString(corr)
 		}
 	})
 	return out
+}
+
+// orthographyForText asks NSSpellChecker to identify the script and language
+// of nsText (length units in UTF-16).
+func orthographyForText(checker, nsText id, units int) id {
+	if checker == 0 || nsText == 0 || units <= 0 {
+		return 0
+	}
+	var ortho id
+	var words int
+	send(checker, "checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:",
+		uintptr(nsText), 0, uintptr(units), uintptr(nsTextCheckingTypeOrthography), 0, 0,
+		uintptr(unsafe.Pointer(&ortho)), uintptr(unsafe.Pointer(&words)))
+	return ortho
+}
+
+var (
+	langActiveMu    sync.Mutex
+	langActiveCache = map[string]bool{}
+)
+
+// langActive reports whether NSSpellChecker actually has an active spelling
+// dictionary loaded for lang. macOS lists downloadable languages in
+// availableLanguages even when no dictionary asset is installed (e.g. "uk"
+// and "bg"), causing checkString: and guessesForWordRange: to silently return
+// empty results when automatic detection guesses them.
+func langActive(checker id, lang string) bool {
+	if checker == 0 || lang == "" || lang == "und" {
+		return false
+	}
+	langActiveMu.Lock()
+	if ok, cached := langActiveCache[lang]; cached {
+		langActiveMu.Unlock()
+		return ok
+	}
+	langActiveMu.Unlock()
+
+	var words int
+	rg := objc.Send[nsRange](checker, sel("checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:"),
+		uintptr(nsString("zxqjvkpw")), uintptr(0), uintptr(nsString(lang)), uintptr(0), uintptr(0), uintptr(unsafe.Pointer(&words)))
+	active := rg.Location != nsNotFound && rg.Length > 0
+
+	langActiveMu.Lock()
+	langActiveCache[lang] = active
+	langActiveMu.Unlock()
+	return active
+}
+
+func checkSpellingInLanguage(checker, nsText id, units int, offs []offset, lang string) []driver.TextIssue {
+	nsLang := nsString(lang)
+	var out []driver.TextIssue
+	start := uint(0)
+	for start < uint(units) {
+		var words int
+		rg := objc.Send[nsRange](checker, sel("checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:"),
+			uintptr(nsText), uintptr(start), uintptr(nsLang), uintptr(0), uintptr(0), uintptr(unsafe.Pointer(&words)))
+		if rg.Location == nsNotFound || rg.Length == 0 || rg.Location+rg.Length > uint(units) {
+			break
+		}
+		out = append(out, driver.TextIssue{From: byteAt(offs, rg.Location), To: byteAt(offs, rg.Location+rg.Length)})
+		next := rg.Location + rg.Length
+		if next <= start {
+			break
+		}
+		start = next
+	}
+	return out
+}
+
+func checkerLanguages(checker id, selector string) []string {
+	if checker == 0 || !respondsTo(checker, selector) {
+		return nil
+	}
+	items := arrayItems(send(checker, selector))
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if s := goString(it); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func defaultOrthographyForLanguage(lang string) id {
+	if lang == "" {
+		return 0
+	}
+	cls := class("NSOrthography")
+	if cls == 0 || !respondsTo(cls, "defaultOrthographyForLanguage:") {
+		return 0
+	}
+	return send(cls, "defaultOrthographyForLanguage:", uintptr(nsString(lang)))
+}
+
+func preferredLanguageForScript(checker id, script string) string {
+	if script == "" || script == "Zyyy" || script == "Zinh" || script == "Zzzz" {
+		return ""
+	}
+	// Prefer the user's ordered spelling languages first, keeping only active dictionaries.
+	for _, lang := range checkerLanguages(checker, "userPreferredLanguages") {
+		if !langActive(checker, lang) {
+			continue
+		}
+		if o := defaultOrthographyForLanguage(lang); o != 0 && goString(send(o, "dominantScript")) == script {
+			return lang
+		}
+	}
+	// Fall back to any installed active dictionary matching the script.
+	for _, lang := range checkerLanguages(checker, "availableLanguages") {
+		if !langActive(checker, lang) {
+			continue
+		}
+		if o := defaultOrthographyForLanguage(lang); o != 0 && goString(send(o, "dominantScript")) == script {
+			return lang
+		}
+	}
+	return ""
+}
+
+// fallbackCheckLanguage returns an active spelling language when an automatic
+// CheckText call detected an undetermined or inactive language (such as "uk"
+// or "bg" for short Russian phrases on macOS) whose script has an active
+// dictionary installed.
+func fallbackCheckLanguage(checker, ortho id) string {
+	if checker == 0 || ortho == 0 || !sendBool(checker, "automaticallyIdentifiesLanguages") {
+		return ""
+	}
+	domLang := goString(send(ortho, "dominantLanguage"))
+	if langActive(checker, domLang) {
+		return ""
+	}
+	return preferredLanguageForScript(checker, goString(send(ortho, "dominantScript")))
+}
+
+// languageForRange chooses the spelling language for bytes [from:to] of text,
+// using orthography detection (with script-matched active-dictionary fallback
+// when automatic detection picks an inactive language or when a word uses a
+// different script than its enclosing line) instead of hardcoding checker.language().
+func languageForRange(checker id, text string, nsText id, totalUnits, from, to int) id {
+	fallback := send(checker, "language")
+	if checker == 0 || !sendBool(checker, "automaticallyIdentifiesLanguages") {
+		return fallback
+	}
+	lineOrtho := orthographyForText(checker, nsText, totalUnits)
+	lineScript := ""
+	if lineOrtho != 0 {
+		lineScript = goString(send(lineOrtho, "dominantScript"))
+	}
+
+	wordScript := lineScript
+	if word := text[from:to]; word != text && word != "" {
+		wordUnits := len(utf16.Encode([]rune(word)))
+		if wordOrtho := orthographyForText(checker, nsString(word), wordUnits); wordOrtho != 0 {
+			if ws := goString(send(wordOrtho, "dominantScript")); ws != "" && ws != "Zyyy" && ws != "Zinh" && ws != "Zzzz" {
+				wordScript = ws
+			}
+		}
+	}
+
+	if lineOrtho != 0 && wordScript != "" && wordScript != "Zyyy" {
+		if lang := goString(send(lineOrtho, "dominantLanguageForScript:", uintptr(nsString(wordScript)))); langActive(checker, lang) {
+			return nsString(lang)
+		}
+	}
+	if lineOrtho != 0 {
+		domLang := goString(send(lineOrtho, "dominantLanguage"))
+		if langActive(checker, domLang) && (wordScript == "" || wordScript == "Zyyy" || lineScript == wordScript) {
+			return nsString(domLang)
+		}
+	}
+	if lang := preferredLanguageForScript(checker, wordScript); lang != "" {
+		return nsString(lang)
+	}
+	return fallback
 }
 
 // LearnWord adds word to the user's dictionary, which every app shares.
