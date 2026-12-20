@@ -25,12 +25,12 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 		ui.Col(c).Size(ui.Px(220), ui.Hug).Body(func() {
 			control.Disclosure(c, open,
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
-					triggerRef = ui.UseRef(c)
+					triggerRef = ui.Use[ui.Ref](c)
 					h.Ref(triggerRef).Size(ui.Fill, ui.Px(30))
 				},
 				func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
 					contentBuilds++
-					ui.Box(c).Size(ui.Fill, ui.Px(40)).BindOpacity(st.Progress)
+					ui.Box(c).Size(ui.Fill, ui.Px(40)).Bind().Opacity(st.Progress)
 				},
 				control.DisclosureOpts{
 					Label:        "Details",
@@ -117,7 +117,7 @@ func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 					h.Size(ui.Fill, ui.Px(28))
 				},
 				func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
-					innerState = ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
+					innerState = ui.UseState(c, 0)
 					ui.Box(c).Size(ui.Fill, ui.Px(30))
 				},
 				control.DisclosureOpts{
@@ -157,7 +157,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Accordion(c, openSingle, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
-			ref := ui.UseRef(c)
+			ref := ui.Use[ui.Ref](c)
 			headerRefs[parts.Index] = ref
 			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(30))
 			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
@@ -189,7 +189,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	// ArrowDown -> Security(1), Space opens Security and closes General
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	if !headerRefs[1].IsFocused() {
+	if !headerRefs[1].IsFocused(nil) {
 		t.Fatal("ArrowDown did not focus Security header")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
@@ -201,14 +201,14 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	// ArrowDown skips disabled Billing(2) -> Danger(3)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	if !headerRefs[3].IsFocused() {
+	if !headerRefs[3].IsFocused(nil) {
 		t.Fatal("ArrowDown did not skip disabled Billing header to Danger")
 	}
 
 	// Home -> General(0)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
-	if !headerRefs[0].IsFocused() {
+	if !headerRefs[0].IsFocused(nil) {
 		t.Fatal("Home did not focus first header")
 	}
 
@@ -231,7 +231,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Accordion(c, openMulti, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
-			ref := ui.UseRef(c)
+			ref := ui.Use[ui.Ref](c)
 			headerRefs[parts.Index] = ref
 			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(28))
 			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {

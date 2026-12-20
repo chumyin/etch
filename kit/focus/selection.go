@@ -35,7 +35,7 @@ type SelectionModel[T any] struct {
 	order      []T
 	anchor     T
 	hasAnchor  bool
-	ver        *ui.State[uint64]
+	ver        ui.State[uint64]
 	onChange   func([]T)
 
 	// Dense integer range fast path (SelectionModel[int] without a key only).
@@ -54,7 +54,7 @@ func NewSelectionModel[T any](mode SelectionMode, initial ...T) *SelectionModel[
 
 // UseSelectionModel pins a SelectionModel created with NewSelectionModel to the active ui.Scope.
 func UseSelectionModel[T any](c *ui.Ctx, mode SelectionMode, initial ...T) *SelectionModel[T] {
-	return ui.Use(c, func() *SelectionModel[T] { return NewSelectionModel(mode, initial...) })
+	return ui.Use(c, func(m *SelectionModel[T]) { initKeyedSelectionModel(m, mode, nil, initial...) })
 }
 
 func isStrictlyComparable(t reflect.Type) bool {
@@ -78,19 +78,13 @@ func isStrictlyComparable(t reflect.Type) bool {
 	}
 }
 
-// NewKeyedSelectionModel creates a reactive SelectionModel whose items are
-// identified by key(item) instead of by value. A nil key keys comparable T by
-// value.
-func NewKeyedSelectionModel[T any](mode SelectionMode, key func(T) string, initial ...T) *SelectionModel[T] {
+func initKeyedSelectionModel[T any](m *SelectionModel[T], mode SelectionMode, key func(T) string, initial ...T) {
 	rt := reflect.TypeFor[T]()
-	m := &SelectionModel[T]{
-		mode:       mode,
-		keyFn:      key,
-		comparable: isStrictlyComparable(rt),
-		isInt:      rt == reflect.TypeFor[int](),
-		selected:   make(map[any]struct{}, len(initial)),
-		ver:        ui.NewState(uint64(0)),
-	}
+	m.mode = mode
+	m.keyFn = key
+	m.comparable = isStrictlyComparable(rt)
+	m.isInt = rt == reflect.TypeFor[int]()
+	m.selected = make(map[any]struct{}, len(initial))
 	if mode != SelectionNone && len(initial) > 0 {
 		m.checkKeyable()
 		if mode == SelectionSingle {
@@ -102,12 +96,20 @@ func NewKeyedSelectionModel[T any](mode SelectionMode, key func(T) string, initi
 		m.anchor = initial[0]
 		m.hasAnchor = true
 	}
+}
+
+// NewKeyedSelectionModel creates a reactive SelectionModel whose items are
+// identified by key(item) instead of by value. A nil key keys comparable T by
+// value.
+func NewKeyedSelectionModel[T any](mode SelectionMode, key func(T) string, initial ...T) *SelectionModel[T] {
+	m := &SelectionModel[T]{}
+	initKeyedSelectionModel(m, mode, key, initial...)
 	return m
 }
 
 // UseKeyedSelectionModel pins a keyed SelectionModel created with NewKeyedSelectionModel to the active ui.Scope.
 func UseKeyedSelectionModel[T any](c *ui.Ctx, mode SelectionMode, key func(T) string, initial ...T) *SelectionModel[T] {
-	return ui.Use(c, func() *SelectionModel[T] { return NewKeyedSelectionModel(mode, key, initial...) })
+	return ui.Use(c, func(m *SelectionModel[T]) { initKeyedSelectionModel(m, mode, key, initial...) })
 }
 
 // SetKey installs (or replaces) the function that identifies items. The key

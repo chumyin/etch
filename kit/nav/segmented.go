@@ -62,9 +62,9 @@ type segmentedRect struct {
 type segmentedCtrl[T any] struct {
 	comparable    bool
 	roving        *focus.RovingController
-	focusedIdx    *ui.State[int]
-	fallbackState *ui.State[T]
-	layoutGen     *ui.State[uint64]
+	focusedIdx    ui.State[int]
+	fallbackState ui.State[T]
+	layoutGen     ui.State[uint64]
 	rootBounds    geom.RectF
 	hasRootBounds bool
 	itemBounds    []geom.RectF
@@ -187,12 +187,11 @@ func Segmented[T any](
 
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		ctrl := ui.Use(c, func() *segmentedCtrl[T] {
+		ctrl := ui.Use(c, func(ctrl *segmentedCtrl[T]) {
 			eq := itemEq[T]{key: o.ItemKey, comparable: itemComparable[T]()}
 			eq.check("Segmented", "SegmentedOpts")
-			var initVal T
 			if len(items) > 0 {
-				initVal = items[0]
+				ctrl.fallbackState.Set(items[0])
 			}
 			initIdx := 0
 			if active != nil {
@@ -200,14 +199,10 @@ func Segmented[T any](
 					initIdx = idx
 				}
 			}
-			return &segmentedCtrl[T]{
-				comparable:    eq.comparable,
-				roving:        focus.NewRovingController(rovingOpts, initIdx),
-				focusedIdx:    ui.NewState(-1),
-				fallbackState: ui.NewState(initVal),
-				layoutGen:     ui.NewState[uint64](0),
-				curActiveIdx:  -1,
-			}
+			ctrl.comparable = eq.comparable
+			ctrl.roving = focus.NewRovingController(rovingOpts, initIdx)
+			ctrl.focusedIdx.Set(-1)
+			ctrl.curActiveIdx = -1
 		})
 		eq := itemEq[T]{key: o.ItemKey, comparable: ctrl.comparable}
 		eq.check("Segmented", "SegmentedOpts")
@@ -216,7 +211,7 @@ func Segmented[T any](
 
 		activeState := active
 		if activeState == nil {
-			activeState = ctrl.fallbackState
+			activeState = &ctrl.fallbackState
 		}
 		activeVal := activeState.Get(c)
 		_ = ctrl.layoutGen.Get(c)
@@ -348,7 +343,7 @@ func Segmented[T any](
 }
 
 // Indicator lazily builds the floating, pass-through indicator Box inside
-// Root, pre-wired with BindTranslate/BindSize to the spring-animated active
+// Root, pre-wired with Bind().TranslateX/TranslateY/Width/Height to the spring-animated active
 // item rect (or Collapsed while no item rect is known), and returns it for
 // styling. Repeated calls in the same build return the same handle; the Box
 // is not built at all unless Indicator is called.
@@ -368,9 +363,8 @@ func (p SegmentedParts[T]) Indicator() ui.Handle {
 			PassThrough().
 			Pos(0, 0)
 		if s.hasTarget {
-			ind = ind.Size(ui.Px(s.targetW), ui.Px(s.targetH)).
-				BindTranslate(s.indX, s.indY).
-				BindSize(s.indW, s.indH)
+			ind = ind.Size(ui.Px(s.targetW), ui.Px(s.targetH))
+			ind.Bind().TranslateX(s.indX).TranslateY(s.indY).Width(s.indW).Height(s.indH)
 		} else {
 			ind = ind.Size(ui.Px(0), ui.Px(0)).Collapsed()
 		}
@@ -416,7 +410,7 @@ func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, i
 		}
 
 		ui.Key(c, idx, func() {
-			itemRef := ui.UseRef(c)
+			itemRef := ui.Use[ui.Ref](c)
 			h := ui.Row(c).Ref(itemRef)
 			roving.Register(idx, itemRef, dis)
 
@@ -486,7 +480,7 @@ func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, i
 			itemRender(c, h, item, SegmentedItemState{
 				Selected:     sel,
 				Focused:      foc,
-				FocusVisible: itemRef.IsFocusVisible(),
+				FocusVisible: itemRef.IsFocusVisible(c),
 				Disabled:     dis,
 				Index:        idx,
 				Count:        count,

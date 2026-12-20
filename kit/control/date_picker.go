@@ -19,7 +19,7 @@ type DatePickerTriggerState struct {
 }
 
 // DatePickerOpts configures a headless DatePicker composing a trigger handle
-// and an anchored Calendar popup rendered via ui.Portal.
+// and an anchored Calendar popup rendered via ui.Handle.Portal.
 type DatePickerOpts struct {
 	Mode          CalendarMode
 	Selected      *ui.State[time.Time]
@@ -53,17 +53,17 @@ type DatePickerOpts struct {
 }
 
 type datePickerMem struct {
-	localSelected        *ui.State[time.Time]
-	localRange           *ui.State[DateRange]
-	localOpen            *ui.State[bool]
-	trigRef              *ui.Ref
-	popupRef             *ui.Ref
+	localSelected        ui.State[time.Time]
+	localRange           ui.State[DateRange]
+	localOpen            ui.State[bool]
+	trigRef              ui.Ref
+	popupRef             ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
 }
 
 // DatePicker renders a headless, accessible date picker composing a trigger
-// button and an anchored Calendar popup via ui.Portal. It supports both single
+// button and an anchored Calendar popup via ui.Handle.Portal. It supports both single
 // date and date range picking, dismisses on Escape or outside press, restores
 // focus to the trigger on Escape or selection close, and closes automatically
 // after a single date selection or a completed range.
@@ -100,27 +100,19 @@ func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Handle {
 	root := ui.Row(c).Disabled(o.Disabled)
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			mem := ui.Use(c, func() *datePickerMem {
-				return &datePickerMem{
-					localSelected: ui.NewState(time.Time{}),
-					localRange:    ui.NewState(DateRange{}),
-					localOpen:     ui.NewState(false),
-					trigRef:       ui.NewRef(),
-					popupRef:      ui.NewRef(),
-				}
-			})
+			mem := ui.Use[datePickerMem](c)
 
 			selState := o.Selected
 			if selState == nil {
-				selState = mem.localSelected
+				selState = &mem.localSelected
 			}
 			rangeState := o.Range
 			if rangeState == nil {
-				rangeState = mem.localRange
+				rangeState = &mem.localRange
 			}
 			openState := o.Open
 			if openState == nil {
-				openState = mem.localOpen
+				openState = &mem.localOpen
 			}
 
 			curSel := NormalizeDate(selState.Get(c))
@@ -208,7 +200,7 @@ func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Handle {
 			}
 
 			trig := ui.Row(c).
-				Ref(mem.trigRef).
+				Ref(&mem.trigRef).
 				Focusable().
 				Disabled(o.Disabled).
 				Access(ui.Access{
@@ -283,11 +275,11 @@ func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Handle {
 			}
 
 			if isOpen {
-				trig.AddControls(mem.popupRef)
+				trig.AddControls(&mem.popupRef)
 				ui.Key(c, "date-picker-popup", func() {
-					portal := ui.Portal(c, ui.PortalOpts{
+					portal := ui.Box(c).Portal(ui.PortalOpts{
 						ZOrder:           o.ZOrder,
-						AnchorRef:        mem.trigRef,
+						AnchorRef:        &mem.trigRef,
 						Anchor:           anchor,
 						DismissOnOutside: true,
 						DismissOnEscape:  true,
@@ -297,7 +289,7 @@ func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Handle {
 							}
 						},
 					}).
-						Ref(mem.popupRef).
+						Ref(&mem.popupRef).
 						Access(ui.Access{
 							Role:        input.RoleDialog,
 							Label:       label,

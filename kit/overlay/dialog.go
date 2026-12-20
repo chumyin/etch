@@ -96,7 +96,7 @@ type dialogSlot struct {
 	// hold keeps an instant (untransitioned) dialog mounted, invisible and
 	// untrapped, for exactly one frame after it closes so the focus trap can
 	// restore the previously focused element before the subtree is freed.
-	hold *ui.State[bool]
+	hold bool
 }
 
 // Dialog renders a centered modal (or NonModal) dialog overlay: a full-viewport
@@ -183,31 +183,29 @@ func renderDialogWith(
 	}
 
 	ui.Scope(c, func(c *ui.Ctx) {
-		slot := ui.Use(c, func() *dialogSlot { return &dialogSlot{hold: ui.NewState(false)} })
-		panelRef := ui.UseRef(c)
+		slot := ui.Use[dialogSlot](c)
+		panelRef := ui.Use[ui.Ref](c)
 		isOpen := false
 		if open != nil {
 			isOpen = open.Get(c)
 		}
-		hold := slot.hold.Get(c)
-		if isOpen && hold {
-			slot.hold.Set(false)
-			hold = false
+		if slot.hold {
+			slot.hold = false
 		}
 		if !isOpen && slot.wasOpen {
 			// Just closed: return focus only if it is still inside the dialog.
 			slot.wasOpen = false
-			if panelRef.FocusWithin() {
+			if panelRef.FocusWithin(c) {
 				switch {
 				case o.ReturnFocus != nil:
 					o.ReturnFocus.Focus()
 				case focusTrap && instant:
-					slot.hold.Set(true)
-					hold = true
+					slot.hold = true
+					c.WakeAfter(0)
 				}
 			}
 		}
-		ui.After(c, hold, 0, func() { slot.hold.Set(false) })
+		hold := slot.hold
 
 		dismissWith := func(reason ui.DismissReason) {
 			if open != nil && !open.Peek() {
@@ -229,7 +227,7 @@ func renderDialogWith(
 				st.Open, st.Exiting = false, true
 			}
 			portalModal := modal && isOpen
-			portal := ui.Portal(c, ui.PortalOpts{
+			portal := ui.Box(c).Portal(ui.PortalOpts{
 				ZOrder:           o.ZOrder,
 				Modal:            portalModal,
 				DismissOnOutside: !portalModal && dismissOutside && isOpen,

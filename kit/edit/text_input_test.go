@@ -70,7 +70,7 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 		}
 	}
 
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	st := tv.Harness().TextInputState()
 	if !st.Active {
 		t.Fatal("expected TextInput to become active on Focus")
@@ -163,7 +163,7 @@ func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 
 	steps := []struct {
 		ev   uitest.Event
@@ -205,7 +205,7 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Focus first to inspect shaped BoundsForRange in window coords.
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	st := tv.Harness().TextInputState()
 	r1, _, ok1 := st.Client.BoundsForRange(input.TextRange{Start: 1, End: 1})
 	r2, _, ok2 := st.Client.BoundsForRange(input.TextRange{Start: 9, End: 9})
@@ -218,7 +218,7 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: r1.X, Y: r1.Y + r1.H*0.5})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0})
-	if !tv.View().IsFocused(fieldKey) {
+	if fk, ok := tv.View().FocusedKey(); !ok || fk != fieldKey {
 		t.Fatal("expected PointerDown to focus TextInput")
 	}
 	if sel := st.Client.Selection().Range; sel.Start != 1 || sel.End != 1 {
@@ -302,7 +302,7 @@ func TestTextInputPasswordAndAccessActions(t *testing.T) {
 	}
 
 	// Copy on password field must not leak plaintext to clipboard.
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyC, Mods: primaryMod()})
 	if clipBuf != "" {
@@ -355,7 +355,7 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	st := tv.Harness().TextInputState()
 	// KeyUp handled in OnKeyDown must not be swallowed into Home by TextInput.
 	buf.SetSelectionRunes(3, 3)
@@ -365,7 +365,7 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 	}
 	// KeyTab handled in OnKeyDown must not move focus away from field.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View().IsFocused(fieldKey) {
+	if fk, ok := tv.View().FocusedKey(); !ok || fk != fieldKey {
 		t.Fatal("expected KeyTab intercepted by OnKeyDown to keep focus on TextInput")
 	}
 	// Click inside custom OnTextLayout bounds positions caret accurately near end of "hello".
@@ -411,7 +411,7 @@ func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
 	if textBounds.Y <= 4 || textBounds.Y+textBounds.H >= 36 {
 		t.Fatalf("expected vertically centered text inside 40px field, got %+v", textBounds)
 	}
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	for _, r := range "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" {
 		tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: string(r)})
 	}
@@ -469,7 +469,7 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 		t.Fatal("unfocused default TextInput must not paint caret")
 	}
 
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	tv.StepFrame(0)
 	caretEnd, ok := findItemWithColor(caretCol)
 	if !ok || caretEnd.Geom[2] < 1.5 || caretEnd.Geom[3] < 12 {
@@ -535,7 +535,7 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	tv.StepFrame(0)
 	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
 		t.Fatal("expected caret visible immediately on Focus")
@@ -601,7 +601,7 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 	}
 	defer tvRM.Close()
 	tvRM.StepFrame(0)
-	tvRM.View().Focus(keyRM)
+	tvRM.Focus(keyRM)
 	tvRM.StepFrame(700 * time.Millisecond)
 	if _, ok := findSceneRectByColor(tvRM, caretCol); !ok {
 		t.Fatal("expected ReducedMotion caret to stay solid past 530ms")
@@ -640,7 +640,7 @@ func TestTextInputOriginYAlignmentEnterPropagationCommandsAndContextMenu(t *test
 	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	tv.StepFrame(0)
 
 	// OriginX/Y alignment: PadX=12 and vertically centered inside 44px height -> caret Y > 10, X > 12.
@@ -750,7 +750,7 @@ func TestTextInputSilentExternalSyncAndOnChangeParentReactivity(t *testing.T) {
 	}
 
 	// User typing and clearing fires OnChange reliably and updates parent scope.
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "!"})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "ext2!" || len(changes) != 1 || changes[0] != "ext2!" {

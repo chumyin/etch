@@ -54,20 +54,18 @@ type ToastStore struct {
 	mu     sync.Mutex
 	items  []ToastItem
 	nextID uint64
-	ver    *ui.State[uint64]
+	ver    ui.State[uint64]
 }
 
 // NewToastStore allocates an empty reactive ToastStore.
 func NewToastStore() *ToastStore {
-	return &ToastStore{
-		ver: ui.NewState(uint64(0)),
-	}
+	return &ToastStore{}
 }
 
 // UseToastStore creates and retains an empty reactive ToastStore for the
 // lifetime of c's current scope.
 func UseToastStore(c *ui.Ctx) *ToastStore {
-	return ui.Use(c, NewToastStore)
+	return ui.Use[ToastStore](c)
 }
 
 func (s *ToastStore) bumpLocked() {
@@ -284,16 +282,17 @@ type toastRenderEntry struct {
 }
 
 type toasterSlot struct {
-	entries    []*toastRenderEntry
-	announced  map[uint64]string
-	pruneTick  *ui.State[int]
-	lastClock  time.Duration
-	wasRunning bool
-	timerEpoch uint64
+	entries     []*toastRenderEntry
+	announced   map[uint64]string
+	pruneTick   ui.State[int]
+	lastClock   time.Duration
+	wasRunning  bool
+	deadline    time.Duration
+	hasDeadline bool
 }
 
 // Toaster renders active toasts from store inside a pass-through portal corner,
-// scheduling a single deadline ui.After per earliest active countdown (zero 60Hz
+// scheduling a single deadline c.WakeAfter per earliest active countdown (zero 60Hz
 // polling wakeups), pausing on hover/focus, and wrapping each toast in Presence.
 func Toaster(
 	c *ui.Ctx,
@@ -324,13 +323,27 @@ func Toaster(
 	}
 
 	ui.Scope(c, func(c *ui.Ctx) {
-		slot := ui.Use(c, func() *toasterSlot {
-			return &toasterSlot{
-				announced: make(map[uint64]string, 8),
-				pruneTick: ui.NewState(0),
-			}
+		slot := ui.Use(c, func(s *toasterSlot) {
+			s.announced = make(map[uint64]string, 8)
 		})
 		_ = slot.pruneTick.Get(c)
+
+		flushElapsed := func() {
+			cur := c.Now()
+			slot.hasDeadline = false
+			if slot.wasRunning && cur > slot.lastClock {
+				dt := cur - slot.lastClock
+				slot.lastClock = cur
+				store.Step(dt)
+			} else {
+				slot.lastClock = cur
+			}
+		}
+
+		now := c.Now()
+		if slot.hasDeadline && now >= slot.deadline {
+			flushElapsed()
+		}
 
 		active := store.Items(c)
 		if len(active) > maxVis {
@@ -362,7 +375,6 @@ func Toaster(
 			}
 		}
 
-		now := c.Now()
 		hasRunningTimer := false
 		var minRem time.Duration
 		for _, it := range active {
@@ -381,32 +393,21 @@ func Toaster(
 			slot.lastClock = now
 		}
 		slot.wasRunning = hasRunningTimer
-		if hasRunningTimer && now > slot.lastClock {
-			elapsedSince := now - slot.lastClock
-			if minRem > elapsedSince {
-				minRem -= elapsedSince
-			} else {
-				minRem = time.Millisecond
+		if hasRunningTimer {
+			if now > slot.lastClock {
+				elapsedSince := now - slot.lastClock
+				if minRem > elapsedSince {
+					minRem -= elapsedSince
+				} else {
+					minRem = time.Millisecond
+				}
 			}
+			slot.deadline = now + minRem
+			slot.hasDeadline = true
+			c.WakeAfter(minRem)
+		} else {
+			slot.hasDeadline = false
 		}
-
-		flushElapsed := func() {
-			cur := c.Now()
-			if slot.wasRunning && cur > slot.lastClock {
-				dt := cur - slot.lastClock
-				slot.lastClock = cur
-				store.Step(dt)
-			} else {
-				slot.lastClock = cur
-			}
-		}
-
-		ui.Key(c, "deadline", func() {
-			ui.After(c, hasRunningTimer, minRem, func() {
-				slot.timerEpoch++
-				flushElapsed()
-			}, slot.timerEpoch)
-		})
 
 		if len(slot.entries) == 0 {
 			clear(slot.announced)
@@ -418,7 +419,7 @@ func Toaster(
 		if modalExempt && zOrder == 0 {
 			zOrder = 10000
 		}
-		p := ui.Portal(c, ui.PortalOpts{
+		p := ui.Box(c).Portal(ui.PortalOpts{
 			ZOrder:      zOrder,
 			ModalExempt: modalExempt,
 		}).PassThrough()

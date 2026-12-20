@@ -101,37 +101,40 @@ type TextBuffer struct {
 	cachedTextValid bool
 	useSourceView   bool
 	bound           *ui.State[string]
-	displayState    *ui.State[string]
-	rev             *ui.State[uint64]
+	displayState    ui.State[string]
+	rev             ui.State[uint64]
 	placeholder     string
 	lastSynced      string
 	hasSynced       bool
 }
 
-// NewTextBuffer constructs a detached TextBuffer initialized with text and caret at end.
-func NewTextBuffer(initial string) *TextBuffer {
+func initTextBuffer(b *TextBuffer, initial string) {
 	r := []rune(initial)
 	u := utf16.Encode(r)
 	n := len(u)
-	return &TextBuffer{
-		MaxUndo:      defaultMaxUndo,
-		units:        u,
-		runes:        r,
-		anchor:       n,
-		caret:        n,
-		preferredCol: -1,
-		lineHeight:   18,
-		charAdvance:  8,
-		displayState: ui.NewState(initial),
-		rev:          ui.NewState[uint64](0),
-		lastSynced:   initial,
-		hasSynced:    true,
-	}
+	b.MaxUndo = defaultMaxUndo
+	b.units = u
+	b.runes = r
+	b.anchor = n
+	b.caret = n
+	b.preferredCol = -1
+	b.lineHeight = 18
+	b.charAdvance = 8
+	b.displayState.Set(initial)
+	b.lastSynced = initial
+	b.hasSynced = true
+}
+
+// NewTextBuffer constructs a detached TextBuffer initialized with text and caret at end.
+func NewTextBuffer(initial string) *TextBuffer {
+	b := &TextBuffer{}
+	initTextBuffer(b, initial)
+	return b
 }
 
 // UseTextBuffer pins a TextBuffer created with NewTextBuffer to the active ui.Scope.
 func UseTextBuffer(c *ui.Ctx, initial string) *TextBuffer {
-	return ui.Use(c, func() *TextBuffer { return NewTextBuffer(initial) })
+	return ui.Use(c, func(b *TextBuffer) { initTextBuffer(b, initial) })
 }
 
 func (b *TextBuffer) effectiveMaxUndo() int {
@@ -159,18 +162,11 @@ func (b *TextBuffer) effectiveCharAdvance() float32 {
 }
 
 func (b *TextBuffer) ensureState() {
-	if b.displayState == nil {
-		b.displayState = ui.NewState(b.DisplayText())
-	}
-	if b.rev == nil {
-		b.rev = ui.NewState[uint64](0)
-	}
+	b.syncDisplayState()
 }
 
 func (b *TextBuffer) bumpRev() {
-	if b.rev != nil {
-		b.rev.Set(b.rev.Peek() + 1)
-	}
+	b.rev.Set(b.rev.Peek() + 1)
 }
 
 func (b *TextBuffer) clamp(i int) int {
@@ -747,9 +743,6 @@ func (b *TextBuffer) publish(notify bool) {
 }
 
 func (b *TextBuffer) syncDisplayState() {
-	if b.displayState == nil {
-		return
-	}
 	shown := b.DisplayText()
 	if shown == "" {
 		shown = b.placeholder

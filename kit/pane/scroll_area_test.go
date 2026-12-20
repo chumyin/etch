@@ -14,7 +14,7 @@ import (
 
 func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var lastVBar pane.ScrollbarParts
 	var rootKey ui.NodeKey
 	rootBuilds := 0
@@ -157,7 +157,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 
 func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	contentH := ui.NewState[float32](4000)
 	var lastVBar pane.ScrollbarParts
 
@@ -198,7 +198,7 @@ func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
 
 func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var lastVBar, lastHBar pane.ScrollbarParts
 
 	// Viewport 200x200, Content 600x600, ScrollbarSize=10.
@@ -250,7 +250,7 @@ func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 
 func TestScrollAreaRTLSidePlacement(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
@@ -311,7 +311,7 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 
 func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
@@ -339,7 +339,7 @@ func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 
 func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
@@ -403,7 +403,7 @@ func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
 	t.Parallel()
 	thumbCol := ui.RGBA(0.2, 0.7, 0.9, 1)
 	hoverCol := ui.RGBA(0.95, 0.4, 0.2, 1)
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var contentW float32
 	var onOffsetCalls int
 
@@ -468,7 +468,7 @@ func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
 
 func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var lastBar pane.ScrollbarParts
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -533,7 +533,7 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 
 func TestScrollAreaAutoHideNoPerTickRebuildAndAccurateDelay(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var lastBar pane.ScrollbarParts
 	barBuilds := 0
 
@@ -618,7 +618,7 @@ func TestScrollAreaAutoHideNoPerTickRebuildAndAccurateDelay(t *testing.T) {
 
 func TestScrollAreaNonAutoHideZeroRebuildOnScroll(t *testing.T) {
 	t.Parallel()
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	barBuilds := 0
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -669,7 +669,7 @@ func TestScrollAreaBuiltinRendererRequiresEnabled(t *testing.T) {
 	thumbCol := ui.RGBA(0.1, 0.8, 0.3, 1)
 	for _, enabled := range []bool{false, true} {
 		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-			pane.ScrollArea(c, ui.NewScrollState(), func(c *ui.Ctx) {
+			pane.ScrollArea(c, &ui.ScrollState{}, func(c *ui.Ctx) {
 				ui.Box(c).W(ui.Fill).H(ui.Px(800))
 			}, pane.ScrollAreaOpts{
 				Axes:      ui.ScrollVertical,

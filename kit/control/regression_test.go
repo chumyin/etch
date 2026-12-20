@@ -125,7 +125,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "ToggleButton",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				st := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+				st := ui.UseState(c, false)
 				control.ToggleButton(c, st, func(_ *ui.Ctx, h ui.Handle, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.ToggleButtonOpts{
@@ -146,7 +146,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "Disclosure",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				st := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+				st := ui.UseState(c, false)
 				control.Disclosure(c, st, func(_ *ui.Ctx, h ui.Handle, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, nil, control.DisclosureOpts{
@@ -159,7 +159,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "Accordion",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				st := ui.Use(c, func() *ui.State[[]string] { return ui.NewState[[]string](nil) })
+				st := ui.UseState[[]string](c, nil)
 				control.Accordion(c, st, []string{"One"}, func(_ *ui.Ctx, _ string, parts control.AccordionItemParts) {
 					parts.Header.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.AccordionOpts[string]{
@@ -172,7 +172,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "RadioGroup",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				st := ui.Use(c, func() *ui.State[string] { return ui.NewState("") })
+				st := ui.UseState(c, "")
 				control.RadioGroup(c, st, []string{"A"}, func(_ *ui.Ctx, h ui.Handle, _ string, _ control.RadioItemState) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.RadioGroupOpts[string]{
@@ -184,7 +184,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "Checkbox",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				st := ui.Use(c, func() *ui.State[control.CheckState] { return ui.NewState(control.CheckUnchecked) })
+				st := ui.UseState(c, control.CheckUnchecked)
 				control.Checkbox(c, st, func(_ *ui.Ctx, h ui.Handle, _ control.CheckState) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.CheckboxOpts{
@@ -197,7 +197,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "Toggle",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				st := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+				st := ui.UseState(c, false)
 				control.Toggle(c, st, func(_ *ui.Ctx, h ui.Handle, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.ToggleOpts{
@@ -210,9 +210,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 		{
 			name: "CheckboxGroup",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				sel := ui.Use(c, func() *focus.SelectionModel[string] {
-					return focus.NewSelectionModel[string](focus.SelectionMultiple)
-				})
+				sel := focus.UseSelectionModel[string](c, focus.SelectionMultiple)
 				control.CheckboxGroup(c, sel, []string{"X"}, func(_ *ui.Ctx, h ui.Handle, _ string, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.CheckboxGroupOpts[string]{
@@ -230,7 +228,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 				for _, key := range []input.Key{input.KeyEnter, input.KeySpace} {
 					activated := 0
 					shortcutHits := 0
-					ref := ui.NewRef()
+					ref := &ui.Ref{}
 					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 						ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 						tc.build(c, ref, &activated)
@@ -257,7 +255,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			for _, mod := range []input.Modifiers{0, input.ModShift} {
 				for _, key := range tc.allowKeys {
 					activated := 0
-					ref := ui.NewRef()
+					ref := &ui.Ref{}
 					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 						tc.build(c, ref, &activated)
 					}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})

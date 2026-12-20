@@ -60,7 +60,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 		t.Fatalf("LineBoxes count = %d, want 3", len(lastRender.LineBoxes))
 	}
 
-	tv.View().Focus(editorKey)
+	tv.Focus(editorKey)
 	st := tv.Harness().TextInputState()
 	if !st.Active {
 		t.Fatal("expected TextArea TextInput active on Focus")
@@ -109,7 +109,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState("line zero\nline one\nline two\nline three\nline four\nline five\nline six")
-	sc := ui.NewScrollState()
+	sc := &ui.ScrollState{}
 	var editorKey ui.NodeKey
 	var lastRender edit.TextAreaRenderState
 
@@ -129,7 +129,7 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(editorKey)
+	tv.Focus(editorKey)
 	st := tv.Harness().TextInputState()
 
 	// Triple-click on line 1 ("line one", starting at rune/UTF-16 offset 10) selects only line 1.
@@ -261,7 +261,7 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 		t.Fatal("unfocused default TextArea must not paint caret")
 	}
 
-	tv.View().Focus(areaKey)
+	tv.Focus(areaKey)
 	tv.StepFrame(0)
 	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
 		t.Fatal("focused default TextArea should paint caret")

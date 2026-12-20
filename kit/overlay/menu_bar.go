@@ -10,8 +10,8 @@ import (
 )
 
 type contextMenuSlot struct {
-	open         *ui.State[bool]
-	posX, posY   *ui.State[float32]
+	open         ui.State[bool]
+	posX, posY   ui.State[float32]
 	targetRef    *ui.Ref
 	o            ContextMenuOpts
 	ctrlClick    bool
@@ -23,7 +23,7 @@ func (s *contextMenuSlot) openState() *ui.State[bool] {
 	if s.o.Open != nil {
 		return s.o.Open
 	}
-	return s.open
+	return &s.open
 }
 
 func (s *contextMenuSlot) setOpen(next bool) {
@@ -75,14 +75,8 @@ func (s *contextMenuSlot) onKeyDown(ev *ui.InputEvent) {
 }
 
 func useContextMenuSlot(c *ui.Ctx, o ContextMenuOpts) *contextMenuSlot {
-	slot := ui.Use(c, func() *contextMenuSlot {
-		return &contextMenuSlot{
-			open: ui.NewState(false),
-			posX: ui.NewState(float32(0)),
-			posY: ui.NewState(float32(0)),
-		}
-	})
-	slot.targetRef = ui.UseRef(c)
+	slot := ui.Use[contextMenuSlot](c)
+	slot.targetRef = ui.Use[ui.Ref](c)
 	slot.o = o
 	ctrlClick := runtime.GOOS == "darwin"
 	switch o.CtrlClick {
@@ -261,7 +255,7 @@ func PopupContextMenu(c *ui.Ctx, opts PopupContextMenuOpts) {
 		if open != nil {
 			isOpen = open.Get(c) && !o.Disabled
 		}
-		pendingFocus := ui.Use(c, func() *int { v := 0; return &v })
+		pendingFocus := ui.Use[int](c)
 		setOpen := func(next bool) {
 			if open != nil {
 				if open.Peek() == next {
@@ -355,7 +349,7 @@ type MenuBarTriggerParts struct {
 }
 
 type menuBarSlot struct {
-	activeIdx            *ui.State[int]
+	activeIdx            ui.State[int]
 	roving               *focus.RovingController
 	triggerRefs          []*ui.Ref
 	justDismissedOutside bool
@@ -389,15 +383,13 @@ func MenuBar(
 			States:      input.AccessHorizontal,
 		})
 
-	slot := ui.Use(c, func() *menuBarSlot {
-		return &menuBarSlot{
-			activeIdx: ui.NewState(-1),
-			roving: focus.NewRovingController(focus.RovingOpts{
-				Orientation: focus.Horizontal,
-				Loop:        loop,
-			}, 0),
-			dismissedIdx: -1,
-		}
+	slot := ui.Use(c, func(s *menuBarSlot) {
+		s.activeIdx.Set(-1)
+		s.roving = focus.NewRovingController(focus.RovingOpts{
+			Orientation: focus.Horizontal,
+			Loop:        loop,
+		}, 0)
+		s.dismissedIdx = -1
 	})
 	slot.roving.SetOpts(focus.RovingOpts{
 		Orientation: focus.Horizontal,
@@ -413,7 +405,7 @@ func MenuBar(
 	}
 	for i := range sections {
 		if slot.triggerRefs[i] == nil {
-			slot.triggerRefs[i] = ui.NewRef()
+			slot.triggerRefs[i] = &ui.Ref{}
 		}
 	}
 

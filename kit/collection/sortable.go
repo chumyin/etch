@@ -196,16 +196,14 @@ func Sortable[T any](
 	})
 
 	ui.Scope(c, func(sc *ui.Ctx) {
-		ctrl := ui.Use(sc, func() *sortableController {
-			return &sortableController{
-				comparable:  isComparable[T](),
-				roving:      focus.NewRovingController(focus.RovingOpts{Orientation: orient, Loop: o.Loop, RTL: o.RTL}),
-				focusedIdx:  ui.NewState(-1),
-				dragFrom:    ui.NewState(-1),
-				dropIndex:   ui.NewState(-1),
-				mountedRefs: make(map[any]*ui.Ref),
-				itemRects:   make(map[any]geom.RectF),
-			}
+		ctrl := ui.Use(sc, func(c *sortableController) {
+			c.comparable = isComparable[T]()
+			c.roving = focus.NewRovingController(focus.RovingOpts{Orientation: orient, Loop: o.Loop, RTL: o.RTL})
+			c.focusedIdx = ui.NewState(-1)
+			c.dragFrom = ui.NewState(-1)
+			c.dropIndex = ui.NewState(-1)
+			c.mountedRefs = make(map[any]*ui.Ref)
+			c.itemRects = make(map[any]geom.RectF)
 		})
 		keys := newItemKeys("Sortable", "SortableOpts.ItemKey", ctrl.comparable, o.ItemKey)
 		ctrl.roving.SetOpts(focus.RovingOpts{Orientation: orient, Loop: o.Loop, RTL: o.RTL})
@@ -332,7 +330,7 @@ func Sortable[T any](
 						if o.ItemTestID != nil {
 							testID = o.ItemTestID(item)
 						}
-						ref := ui.UseRef(ic)
+						ref := ui.Use[ui.Ref](ic)
 						trackMountedRef(ic, ctrl.mountedRefs, k, ref)
 						ctrl.roving.Register(idx, ref, dis)
 

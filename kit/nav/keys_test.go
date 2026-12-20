@@ -31,7 +31,7 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 		{
 			name: "Segmented",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				active := ui.Use(c, func() *ui.State[string] { return ui.NewState("Day") })
+				active := ui.UseState(c, "Day")
 				nav.Segmented(c, active, []string{"Day", "Week"}, func(_ *ui.Ctx, parts nav.SegmentedParts[string]) {
 					parts.Root.Size(ui.Px(200), ui.Px(32))
 					parts.RenderItems(func(_ *ui.Ctx, h ui.Handle, item string, _ nav.SegmentedItemState) {
@@ -64,7 +64,7 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 		{
 			name: "TabsManual",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				active := ui.Use(c, func() *ui.State[string] { return ui.NewState("One") })
+				active := ui.UseState(c, "One")
 				nav.Tabs(c, active, []string{"One", "Two"}, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 					api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 						renderTabs(func(_ *ui.Ctx, h ui.Handle, item string, _ nav.TabState) {
@@ -90,7 +90,7 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 				for _, key := range []input.Key{input.KeyEnter, input.KeySpace} {
 					activated := 0
 					shortcutHits := 0
-					ref := ui.NewRef()
+					ref := &ui.Ref{}
 					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 						ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 						tc.build(c, ref, &activated)
@@ -117,7 +117,7 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 			for _, mod := range []input.Modifiers{0, input.ModShift} {
 				for _, key := range tc.allowKeys {
 					activated := 0
-					ref := ui.NewRef()
+					ref := &ui.Ref{}
 					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 						tc.build(c, ref, &activated)
 					}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})

@@ -25,7 +25,7 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 				p.Label().TestID("ff-label").Size(ui.Hug, ui.Px(20)).Body(func() {
 					ui.Text(c, "Email address", text.Style{Size: 13})
 				})
-				inpRef = ui.UseRef(c)
+				inpRef = ui.Use[ui.Ref](c)
 				p.BindControl(edit.TextInput(c, email, edit.TextInputOpts{
 					Label:  "Email address",
 					TestID: "ff-input",
@@ -65,7 +65,7 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	}
 	tv.Click(lbl)
 	tv.StepFrame(16 * time.Millisecond)
-	if !inpRef.IsFocused() {
+	if !inpRef.IsFocused(nil) {
 		t.Fatalf("clicking FormField label did not focus bound input")
 	}
 

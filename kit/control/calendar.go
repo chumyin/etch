@@ -118,16 +118,16 @@ type CalendarOpts struct {
 }
 
 type calendarMem struct {
-	localSelected    *ui.State[time.Time]
-	localRange       *ui.State[DateRange]
-	localMonth       *ui.State[time.Time]
-	localFocus       *ui.State[time.Time]
+	localSelected    ui.State[time.Time]
+	localRange       ui.State[DateRange]
+	localMonth       ui.State[time.Time]
+	localFocus       ui.State[time.Time]
 	defaultToday     time.Time
-	cellRefs         [6][7]*ui.Ref
+	cellRefs         [6][7]ui.Ref
 	pendingFocus     bool
 	pendingFocusDate time.Time
 	didAutoFocus     bool
-	focusedCell      *ui.State[time.Time]
+	focusedCell      ui.State[time.Time]
 }
 
 // Calendar renders a headless, accessible month calendar grid supporting
@@ -143,7 +143,7 @@ func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle {
 	root := ui.Col(c).Disabled(o.Disabled)
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			mem := ui.Use(c, func() *calendarMem {
+			mem := ui.Use(c, func(m *calendarMem) {
 				today := NormalizeDate(o.Today)
 				if today.IsZero() {
 					today = NormalizeDate(time.Now())
@@ -180,20 +180,9 @@ func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle {
 				} else if sameMonth(today, initMonth) {
 					initFocus = today
 				}
-				m := &calendarMem{
-					localSelected: ui.NewState(time.Time{}),
-					localRange:    ui.NewState(DateRange{}),
-					localMonth:    ui.NewState(initMonth),
-					localFocus:    ui.NewState(initFocus),
-					defaultToday:  today,
-					focusedCell:   ui.NewState(time.Time{}),
-				}
-				for r := range 6 {
-					for col := range 7 {
-						m.cellRefs[r][col] = ui.NewRef()
-					}
-				}
-				return m
+				m.localMonth.Set(initMonth)
+				m.localFocus.Set(initFocus)
+				m.defaultToday = today
 			})
 
 			today := NormalizeDate(o.Today)
@@ -205,19 +194,19 @@ func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle {
 
 			selState := o.Selected
 			if selState == nil {
-				selState = mem.localSelected
+				selState = &mem.localSelected
 			}
 			rangeState := o.Range
 			if rangeState == nil {
-				rangeState = mem.localRange
+				rangeState = &mem.localRange
 			}
 			monthState := o.Month
 			if monthState == nil {
-				monthState = mem.localMonth
+				monthState = &mem.localMonth
 			}
 			focusState := o.FocusedDate
 			if focusState == nil {
-				focusState = mem.localFocus
+				focusState = &mem.localFocus
 			}
 
 			curSel := NormalizeDate(selState.Get(c))
@@ -479,7 +468,7 @@ func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle {
 											colIdx := col
 											d := grid[rowIdx][colIdx]
 											ui.Key(c, rowIdx*7+colIdx, func() {
-												cellRef := mem.cellRefs[rowIdx][colIdx]
+												cellRef := &mem.cellRefs[rowIdx][colIdx]
 												cellDis := isDateDisabled(d)
 												outside := !sameMonth(d, curMonth)
 												isToday := sameDate(d, today)

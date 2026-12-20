@@ -227,7 +227,7 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tv.View().Focus(sashKey)
+	tv.Focus(sashKey)
 	tv.StepFrame(16 * time.Millisecond)
 	if !lastSash.Focused {
 		t.Fatal("expected SashState.Focused to be true when sash focused")
@@ -344,7 +344,7 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 103, Y: 50, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 150, Y: 50})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 150, Y: 50})
-	tv.View().Focus(sashKey)
+	tv.Focus(sashKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 

@@ -95,7 +95,7 @@ func TestTextInputModifiedEnterAllowsShortcutAndPreservesShift(t *testing.T) {
 			}
 			defer tv.Close()
 			tv.StepFrame(0)
-			tv.View().Focus(fieldKey)
+			tv.Focus(fieldKey)
 			tv.StepFrame(16 * time.Millisecond)
 
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: tc.mod})
@@ -169,7 +169,7 @@ func TestNumberInputModifiedEnterAndSpaceAllowShortcutAndPreserveShift(t *testin
 			tv.StepFrame(0)
 
 			// Decrement button: modified Enter/Space do not step and fire shortcuts.
-			tv.View().Focus(decKey)
+			tv.Focus(decKey)
 			tv.StepFrame(16 * time.Millisecond)
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: tc.mod})
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: tc.mod})
@@ -186,7 +186,7 @@ func TestNumberInputModifiedEnterAndSpaceAllowShortcutAndPreserveShift(t *testin
 			}
 
 			// Increment button: modified Enter/Space do not step and fire shortcuts.
-			tv.View().Focus(incKey)
+			tv.Focus(incKey)
 			tv.StepFrame(16 * time.Millisecond)
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: tc.mod})
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: tc.mod})
@@ -203,7 +203,7 @@ func TestNumberInputModifiedEnterAndSpaceAllowShortcutAndPreserveShift(t *testin
 			}
 
 			// Inner input: type uncommitted "99"; modified Enter must NOT commit/clamp and must fire shortcut.
-			tv.View().Focus(inpKey)
+			tv.Focus(inpKey)
 			tv.StepFrame(16 * time.Millisecond)
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 			tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "99"})

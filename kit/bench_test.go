@@ -23,7 +23,7 @@ func BenchmarkControlButtonHoverZeroAlloc(b *testing.B) {
 					control.Button(c, nil, control.ButtonOpts{Label: "Btn"}).
 						Size(ui.Px(60), ui.Px(30)).
 						Bg(ui.Hex(0xE5E7EB)).
-						Interactive(ui.Style{}.Bg(ui.Hex(0xC7D2FE)))
+						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ui.Hex(0xC7D2FE))})
 				})
 			}
 		})
@@ -182,7 +182,7 @@ func BenchmarkEditTextInputTyping(b *testing.B) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	tv.View().Focus(fieldKey)
+	tv.Focus(fieldKey)
 	cl := tv.Harness().TextInputState().Client
 
 	chars := []string{"a", "b", "c", "d", "e"}
@@ -212,7 +212,7 @@ func BenchmarkOverlayMenuToggle(b *testing.B) {
 					h.Size(ui.Px(80), ui.Px(30)).Bg(ui.Hex(0x4F46E5))
 				},
 				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
-					h.Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0xFFFFFF)).Interactive(ui.Style{}.Bg(ui.Hex(0xF3F4F6))).Body(func() {
+					h.Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0xFFFFFF)).Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ui.Hex(0xF3F4F6))}).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
 				},

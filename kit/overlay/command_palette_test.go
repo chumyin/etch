@@ -169,7 +169,7 @@ func TestCommandPaletteKeyboardNavigationDisabledAndFocusRestore(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Focus trigger, open palette -> initial active skips disabled "first" -> "second".
-	tv.View().Focus(trigKey)
+	tv.Focus(trigKey)
 	open.Set(true)
 	tv.Settle(10)
 	if activeID != "second" {
@@ -220,7 +220,7 @@ func TestCommandPaletteKeyboardNavigationDisabledAndFocusRestore(t *testing.T) {
 	if !slices.Equal(picked, []string{"fourth"}) || open.Peek() {
 		t.Fatalf("plain Enter: picked=%v open=%v, want [fourth] false", picked, open.Peek())
 	}
-	if !tv.View().IsFocused(trigKey) {
+	if !isFocused(tv, trigKey) {
 		t.Fatal("expected focus restored to trigger after CommandPalette selection close")
 	}
 
@@ -232,7 +232,7 @@ func TestCommandPaletteKeyboardNavigationDisabledAndFocusRestore(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("expected Escape to close CommandPalette")
 	}
-	if !tv.View().IsFocused(trigKey) {
+	if !isFocused(tv, trigKey) {
 		t.Fatal("expected focus restored to trigger after Escape close")
 	}
 	tv.AssertNoDevWarnings(t)

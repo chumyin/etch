@@ -122,7 +122,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	}
 
 	// Open via keyboard Enter on trigger, then close via Escape.
-	tv.View().Focus(trigKey)
+	tv.Focus(trigKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.Settle(60)
 	if !open.Peek() {
@@ -207,13 +207,13 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 	}
 
 	// FocusTrap keeps Tab cycling b1 <-> b2.
-	tv.View().Focus(b1)
+	tv.Focus(b1)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View().IsFocused(b2) {
+	if !isFocused(tv, b2) {
 		t.Fatal("expected Tab to move to b2")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if !tv.View().IsFocused(b1) {
+	if !isFocused(tv, b1) {
 		t.Fatal("expected Tab to wrap back to b1 inside FocusTrap")
 	}
 

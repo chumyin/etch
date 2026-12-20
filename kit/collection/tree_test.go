@@ -81,7 +81,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	}
 
 	// Focus "src": ArrowRight expands "src", second ArrowRight moves to first child "main.go".
-	tv.View().Focus(itemKeys["src"])
+	tv.Focus(itemKeys["src"])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if !treeSt.IsExpanded("src") {
@@ -134,7 +134,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	}
 
 	// End skips disabled "locked" and lands on "readme.md".
-	tv.View().Focus(itemKeys["src"])
+	tv.Focus(itemKeys["src"])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	if fk, _ := tv.View().FocusedKey(); fk != itemKeys["readme.md"] {
 		t.Fatalf("expected End to skip disabled 'locked' and land on 'readme.md', got %d", fk)
@@ -171,7 +171,7 @@ func TestTreeViewVirtualizedExpandCollapseAndReveal(t *testing.T) {
 		roots = append(roots, name)
 	}
 	treeSt := collection.NewTreeState[string](focus.SelectionSingle)
-	scrollSt := ui.NewScrollState()
+	scrollSt := &ui.ScrollState{}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(260), ui.Px(120)).Body(func() {

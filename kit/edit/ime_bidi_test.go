@@ -94,7 +94,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Verify RTL visual caret movement on TextInput ("אבג", caret starts at end rune=3 on visual left).
-	tv.View().Focus(inKey)
+	tv.Focus(inKey)
 	inState := tv.Harness().TextInputState()
 	if !inState.Active || inState.Client == nil {
 		t.Fatal("expected TextInput focused and active")
@@ -120,7 +120,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 	}
 
 	// Same MarkedRects lifecycle on TextArea.
-	tv.View().Focus(areaKey)
+	tv.Focus(areaKey)
 	areaState := tv.Harness().TextInputState()
 	if !areaState.Active || areaState.Client == nil {
 		t.Fatal("expected TextArea focused and active")

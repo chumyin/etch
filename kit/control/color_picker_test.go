@@ -73,7 +73,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 		rootBuilds++
 		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			lastParts = parts
-			svRef = ui.UseRef(c)
+			svRef = ui.Use[ui.Ref](c)
 			parts.Root.Gap(8).Pos(10, 10)
 			parts.SVPlane().Ref(svRef).Size(ui.Px(200), ui.Px(100))
 			parts.HueBar().Size(ui.Px(200), ui.Px(20))

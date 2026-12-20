@@ -194,9 +194,9 @@ func popoverContentRole(popup input.AccessPopup) input.AccessRole {
 }
 
 func usePopoverSlot(c *ui.Ctx, open *ui.State[bool], o PopoverOpts) *popoverSlot {
-	slot := ui.Use(c, func() *popoverSlot { return &popoverSlot{} })
-	slot.trigRef = ui.UseRef(c)
-	slot.portalRef = ui.UseRef(c)
+	slot := ui.Use[popoverSlot](c)
+	slot.trigRef = ui.Use[ui.Ref](c)
+	slot.portalRef = ui.Use[ui.Ref](c)
 	slot.open, slot.o = open, o
 	return slot
 }
@@ -331,7 +331,7 @@ func renderPopover(
 	contentRole := popoverContentRole(hasPopup)
 
 	runOverlayTransition(c, isOpen, o.Transition, func(c *ui.Ctx, st OverlayState) {
-		portal := ui.Portal(c, ui.PortalOpts{
+		portal := ui.Box(c).Portal(ui.PortalOpts{
 			ZOrder:           o.ZOrder,
 			Modal:            o.Modal && isOpen,
 			DismissOnOutside: dismissOutside && isOpen,

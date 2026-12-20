@@ -61,8 +61,8 @@ type tabsController[T any] struct {
 	comparable    bool
 	roving        *focus.RovingController
 	ta            focus.Typeahead
-	focusedIdx    *ui.State[int]
-	fallbackState *ui.State[T]
+	focusedIdx    ui.State[int]
+	fallbackState ui.State[T]
 	tabHandles    []ui.Handle
 	prevActive    T
 	hasPrevActive bool
@@ -110,12 +110,11 @@ func Tabs[T any](
 			RTL:         o.RTL,
 		}
 
-		ctrl := ui.Use(c, func() *tabsController[T] {
+		ctrl := ui.Use(c, func(ctrl *tabsController[T]) {
 			eq := itemEq[T]{key: o.ItemKey, comparable: itemComparable[T]()}
 			eq.check("Tabs", "TabsOpts")
-			var initVal T
 			if len(items) > 0 {
-				initVal = items[0]
+				ctrl.fallbackState.Set(items[0])
 			}
 			initIdx := 0
 			if active != nil {
@@ -124,12 +123,9 @@ func Tabs[T any](
 					initIdx = idx
 				}
 			}
-			return &tabsController[T]{
-				comparable:    eq.comparable,
-				roving:        focus.NewRovingController(rovingOpts, initIdx),
-				focusedIdx:    ui.NewState(-1),
-				fallbackState: ui.NewState(initVal),
-			}
+			ctrl.comparable = eq.comparable
+			ctrl.roving = focus.NewRovingController(rovingOpts, initIdx)
+			ctrl.focusedIdx.Set(-1)
 		})
 		ctrl.roving.SetOpts(rovingOpts)
 		eq := itemEq[T]{key: o.ItemKey, comparable: ctrl.comparable}
@@ -137,7 +133,7 @@ func Tabs[T any](
 
 		activeState := active
 		if activeState == nil {
-			activeState = ctrl.fallbackState
+			activeState = &ctrl.fallbackState
 		}
 		activeVal := activeState.Get(c)
 		activeIdx := eq.indexOf(items, activeVal)
@@ -277,7 +273,7 @@ func (a TabsAPI[T]) TabList(
 				}
 
 				ui.Key(c, idx, func() {
-					tabRef := ui.UseRef(c)
+					tabRef := ui.Use[ui.Ref](c)
 					h := ui.Row(c).Ref(tabRef)
 					roving.Register(idx, tabRef, dis)
 					if idx < len(ctrl.tabHandles) {
@@ -380,7 +376,7 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 		psSpec.KeepMounted = a.opts.KeepMounted
 		psSpec.SkipInitialEnter = true
 		ui.Presence(c, isSelected, psSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-			panelRef := ui.UseRef(c)
+			panelRef := ui.Use[ui.Ref](c)
 			p := ui.Col(c).
 				Access(ui.Access{
 					Role:  input.RoleTabPanel,

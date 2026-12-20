@@ -43,10 +43,10 @@ type FormFieldParts struct {
 }
 
 type formFieldCtrl struct {
-	labelRef   *ui.Ref
-	controlRef *ui.Ref
-	descRef    *ui.Ref
-	errorRef   *ui.Ref
+	labelRef   ui.Ref
+	controlRef ui.Ref
+	descRef    ui.Ref
+	errorRef   ui.Ref
 	lastAnnErr string
 	hasAnnErr  bool
 }
@@ -73,14 +73,7 @@ func FormField(
 
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		ctrl := ui.Use(c, func() *formFieldCtrl {
-			return &formFieldCtrl{
-				labelRef:   ui.NewRef(),
-				controlRef: ui.NewRef(),
-				descRef:    ui.NewRef(),
-				errorRef:   ui.NewRef(),
-			}
-		})
+		ctrl := ui.Use[formFieldCtrl](c)
 
 		if liveErr {
 			if o.Error != "" && (!ctrl.hasAnnErr || ctrl.lastAnnErr != o.Error) {
@@ -112,11 +105,11 @@ func FormField(
 
 		var descRef *ui.Ref
 		if hasDesc {
-			descRef = ctrl.descRef
+			descRef = &ctrl.descRef
 		}
 		var errRef *ui.Ref
 		if hasErr {
-			errRef = ctrl.errorRef
+			errRef = &ctrl.errorRef
 		}
 
 		root.Body(func() {
@@ -125,7 +118,7 @@ func FormField(
 				Label: func() ui.Handle {
 					labelBuilt = true
 					lblH := ui.Row(c).
-						Ref(ctrl.labelRef).
+						Ref(&ctrl.labelRef).
 						OnClick(func(*ui.InputEvent) {
 							if !o.Disabled {
 								ctrl.controlRef.Focus()
@@ -142,7 +135,7 @@ func FormField(
 					}
 					var descH ui.Handle
 					ui.Key(c, "desc", func() {
-						descH = ui.Row(c).Ref(ctrl.descRef)
+						descH = ui.Row(c).Ref(&ctrl.descRef)
 					})
 					return descH
 				},
@@ -153,7 +146,7 @@ func FormField(
 					var errH ui.Handle
 					ui.Key(c, "error", func() {
 						errH = ui.Row(c).
-							Ref(ctrl.errorRef).
+							Ref(&ctrl.errorRef).
 							Access(ui.Access{
 								Role:  input.RoleAlert,
 								Label: o.Error,
@@ -161,27 +154,27 @@ func FormField(
 					})
 					return errH
 				},
-				LabelRef:       ctrl.labelRef,
+				LabelRef:       &ctrl.labelRef,
 				DescRef:        descRef,
 				ErrorRef:       errRef,
-				ControlRef:     ctrl.controlRef,
+				ControlRef:     &ctrl.controlRef,
 				HasDescription: hasDesc,
 				HasError:       hasErr,
 				Invalid:        invalid,
 				Required:       o.Required,
 				Disabled:       o.Disabled,
 				BindControl: func(h ui.Handle) ui.Handle {
-					h = h.Ref(ctrl.controlRef)
+					h = h.Ref(&ctrl.controlRef)
 					if o.Label == "" && labelBuilt {
-						h = h.AddDescribedBy(ctrl.labelRef)
+						h = h.AddDescribedBy(&ctrl.labelRef)
 					}
 					if hasDesc {
-						h = h.AddDescribedBy(ctrl.descRef)
+						h = h.AddDescribedBy(&ctrl.descRef)
 					}
 					if invalid {
 						h = h.SetInvalid(true)
 						if hasErr {
-							h = h.AddErrorMessage(ctrl.errorRef)
+							h = h.AddErrorMessage(&ctrl.errorRef)
 						}
 					}
 					return h

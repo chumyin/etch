@@ -99,7 +99,7 @@ func TestSortableKeyboardReorderAndRovingFocus(t *testing.T) {
 	}
 
 	// Focus Alpha, move down with ArrowDown -> roving focus moves to Beta.
-	tv.View().Focus(alphaKey)
+	tv.Focus(alphaKey)
 	tv.StepFrame(16 * time.Millisecond)
 	if focused != "Alpha" {
 		t.Fatalf("focused = %q, want Alpha", focused)
@@ -276,7 +276,7 @@ func TestSortableHorizontalExplicitHandle(t *testing.T) {
 	}
 
 	// Keyboard Alt+ArrowRight moves A from 1 -> 2.
-	tv.View().Focus(keyA)
+	tv.Focus(keyA)
 	tv.StepFrame(16 * time.Millisecond)
 	if focused != "A" {
 		t.Fatalf("focused = %q, want A", focused)

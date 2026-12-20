@@ -25,7 +25,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
-			thumbRef = ui.UseRef(c)
+			thumbRef = ui.Use[ui.Ref](c)
 			lastDragging = parts.Dragging
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20)
 			parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
@@ -55,7 +55,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	if val.Peek() != 50 || !lastDragging {
 		t.Fatalf("on PointerDown at midpoint: val=%.1f dragging=%v, want 50 / true", val.Peek(), lastDragging)
 	}
-	if !thumbRef.IsFocused() {
+	if !thumbRef.IsFocused(nil) {
 		t.Fatal("Track PointerDown should focus Thumb")
 	}
 
@@ -130,7 +130,7 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			frac = parts.Fraction
-			thumbRef = ui.UseRef(c)
+			thumbRef = ui.Use[ui.Ref](c)
 			parts.Root.Size(ui.Px(24), ui.Px(100)).Pos(10, 10)
 			parts.Track().Size(ui.Px(6), ui.Px(100)).Pos(9, 0)
 			parts.Thumb().Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(4, parts.Fraction*84)
@@ -186,8 +186,8 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.RangeSlider(c, low, high, func(c *ui.Ctx, parts control.RangeSliderParts) {
-			lowRef = ui.UseRef(c)
-			highRef = ui.UseRef(c)
+			lowRef = ui.Use[ui.Ref](c)
+			highRef = ui.Use[ui.Ref](c)
 			dragLow = parts.DraggingLow
 			dragHigh = parts.DraggingHigh
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(0, 0)

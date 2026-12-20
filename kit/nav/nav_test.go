@@ -29,11 +29,11 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 			nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
-						tabRefs[st.Index] = ui.UseRef(c)
+						tabRefs[st.Index] = ui.Use[ui.Ref](c)
 						h.Ref(tabRefs[st.Index]).Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
 							if st.Selected {
-								ui.Box(c).LayoutTransition(ui.LayoutTransitionOpts{Key: 1}).Size(ui.Px(20), ui.Px(2))
+								ui.Box(c).Animate(ui.Anim{Key: 1, Layout: true}).Size(ui.Px(20), ui.Px(2))
 							}
 						})
 					})
@@ -113,7 +113,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 	if active.Peek() != "Security" {
 		t.Fatalf("ArrowRight active = %q, want Security", active.Peek())
 	}
-	if !tabRefs[2].IsFocused() {
+	if !tabRefs[2].IsFocused(nil) {
 		t.Fatal("expected focus to move to Security tab (index 2)")
 	}
 
@@ -170,7 +170,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 		nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
-					tabRefs[st.Index] = ui.UseRef(c)
+					tabRefs[st.Index] = ui.Use[ui.Ref](c)
 					focusedStates[st.Index] = st.Focused
 					h.Ref(tabRefs[st.Index]).Size(ui.Px(100), ui.Px(30))
 				})
@@ -211,7 +211,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tabRefs[1].IsFocused() {
+	if !tabRefs[1].IsFocused(nil) {
 		t.Fatal("ArrowDown in vertical Tabs did not move focus to Second")
 	}
 	if active.Peek() != "First" {
@@ -224,7 +224,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	// ArrowRight in vertical mode is ignored.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tabRefs[1].IsFocused() {
+	if !tabRefs[1].IsFocused(nil) {
 		t.Fatal("ArrowRight should not move focus in vertical Tabs")
 	}
 
@@ -263,7 +263,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				for i, item := range items {
 					idx := i
 					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
-						cnt := ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
+						cnt := ui.UseState(c, 0)
 						panelCounters[idx] = cnt
 						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func(*ui.InputEvent) {
 							cnt.Set(cnt.Peek() + 1)
@@ -331,7 +331,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				})
 				for _, item := range []string{"One", "Two"} {
 					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-						h.BindOpacity(st.Progress)
+						h.Bind().Opacity(st.Progress)
 						if item == "One" {
 							lastExiting = st.Exiting
 							lastProg = st.Progress
@@ -376,18 +376,18 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(360), ui.Px(120)).Body(func() {
 			tb := nav.Toolbar(c, func(tb *nav.ToolbarScope) {
-				rBold = ui.UseRef(c)
+				rBold = ui.Use[ui.Ref](c)
 				tb.Item(control.Button(c, func() { boldClicks++ })).Ref(rBold).Size(ui.Px(60), ui.Px(30))
 
 				// Disabled button must be skipped by roving navigation.
 				tb.Item(control.Button(c, nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
 
-				rItalic = ui.UseRef(c)
+				rItalic = ui.Use[ui.Ref](c)
 				tb.Item(control.Button(c, func() {})).Ref(rItalic).Size(ui.Px(60), ui.Px(30))
 
 				tb.Separator(c).Size(ui.Px(1), ui.Px(20))
 
-				rCustom = ui.UseRef(c)
+				rCustom = ui.Use[ui.Ref](c)
 				tb.Item(ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Ref(rCustom).Size(ui.Px(60), ui.Px(30))
 			}, nav.ToolbarOpts{
 				Label: "Formatting",
@@ -438,34 +438,34 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	// ArrowRight skips disabledBtn -> italic; ArrowRight skips separator -> custom; ArrowRight loops -> bold.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !rItalic.IsFocused() {
+	if !rItalic.IsFocused(nil) {
 		t.Fatal("ArrowRight from bold did not focus italic (skipping disabled)")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !rCustom.IsFocused() {
+	if !rCustom.IsFocused(nil) {
 		t.Fatal("ArrowRight from italic did not focus custom (skipping separator)")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !rBold.IsFocused() {
+	if !rBold.IsFocused(nil) {
 		t.Fatal("Loop ArrowRight from custom did not wrap to bold")
 	}
 
 	// End -> custom; Home -> bold; ArrowLeft wraps -> custom.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
-	if !rCustom.IsFocused() {
+	if !rCustom.IsFocused(nil) {
 		t.Fatal("End did not focus custom")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
-	if !rBold.IsFocused() {
+	if !rBold.IsFocused(nil) {
 		t.Fatal("Home did not focus bold")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
-	if !rCustom.IsFocused() {
+	if !rCustom.IsFocused(nil) {
 		t.Fatal("Loop ArrowLeft from bold did not wrap to custom")
 	}
 
@@ -522,7 +522,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 		sepCalls = 0
 		ui.Col(c).Size(ui.Px(320), ui.Px(100)).Body(func() {
 			bc := nav.Breadcrumb(c, crumbs, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
-				itemRefs[st.Index] = ui.UseRef(c)
+				itemRefs[st.Index] = ui.Use[ui.Ref](c)
 				h.Ref(itemRefs[st.Index]).Size(ui.Px(70), ui.Px(24)).Body(func() {
 					ui.Text(c, item, text.Style{Size: 12})
 				})

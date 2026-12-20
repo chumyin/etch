@@ -46,7 +46,7 @@ func Checkbox(
 	}
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		localState := ui.Use(c, func() *ui.State[CheckState] { return ui.NewState(CheckUnchecked) })
+		localState := ui.UseState(c, CheckUnchecked)
 		st := state
 		if st == nil {
 			st = localState
@@ -179,7 +179,7 @@ func Toggle(
 	}
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		localChecked := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+		localChecked := ui.UseState(c, false)
 		st := checked
 		if st == nil {
 			st = localChecked

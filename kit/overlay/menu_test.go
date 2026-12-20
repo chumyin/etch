@@ -81,7 +81,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Open via keyboard ArrowDown on trigger -> focuses first enabled item ("Show Grid", skipping Group header).
-	tv.View().Focus(trigKey)
+	tv.Focus(trigKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if !open.Peek() {
@@ -181,7 +181,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	if len(picked) == 0 || picked[len(picked)-1] != "pdf" {
 		t.Fatalf("picked=%v, want last 'pdf'", picked)
 	}
-	if !tv.View().IsFocused(trigKey) {
+	if !isFocused(tv, trigKey) {
 		t.Fatal("expected focus restored to Menu trigger on selection close")
 	}
 }
@@ -212,7 +212,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 					OnSelect:   func(it overlay.MenuItem) { picked = it.ID },
 					Transition: ui.TransitionSpec{Duration: 60 * time.Millisecond},
 					RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
-						h.Size(ui.Px(110), ui.Hug).BindOpacity(st.Progress)
+						h.Size(ui.Px(110), ui.Hug).Bind().Opacity(st.Progress)
 					},
 				},
 			)
@@ -257,7 +257,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	}
 
 	// Shift+F10 on focused target opens ContextMenu via keyboard.
-	tv.View().Focus(targetKey)
+	tv.Focus(targetKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyF10, Mods: input.ModShift})
 	tv.Settle(30)
 	if tree, _ := tv.Harness().AccessTree(); tree != nil {
@@ -273,7 +273,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
 	tv.Settle(30)
-	if !tv.View().IsFocused(targetKey) {
+	if !isFocused(tv, targetKey) {
 		t.Fatal("expected Escape on ContextMenu to restore focus to target")
 	}
 }
@@ -370,15 +370,15 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 	}
 
 	// Roving ArrowRight on closed bar from File skips disabled Help? From File -> Edit; from Edit -> loops to File (skipping disabled Help).
-	tv.View().Focus(secKeys[0])
+	tv.Focus(secKeys[0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View().IsFocused(secKeys[1]) {
+	if !isFocused(tv, secKeys[1]) {
 		t.Fatal("expected ArrowRight to focus Edit")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View().IsFocused(secKeys[0]) {
+	if !isFocused(tv, secKeys[0]) {
 		t.Fatal("expected ArrowRight from Edit to skip disabled Help and loop to File")
 	}
 }
@@ -582,12 +582,12 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(otherKey)
+	tv.Focus(otherKey)
 	// Clicking non-focusable ContextMenu target does not steal focus.
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 60})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 60, Button: 0, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 40, Y: 60, Button: 0})
-	if tv.View().IsFocused(targetKey) {
+	if isFocused(tv, targetKey) {
 		t.Fatal("non-focusable ContextMenu target must not become focused")
 	}
 

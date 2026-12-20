@@ -84,7 +84,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	}
 
 	// Keyboard stepping on Input: Up (+1), PageUp (+5 -> clamped at 10), Home (0), End (10).
-	tv.View().Focus(inpKey)
+	tv.Focus(inpKey)
 	buildsBefore := builds
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
 	tv.StepFrame(16 * time.Millisecond)
@@ -115,7 +115,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	if val.Peek() != 1 {
 		t.Fatalf("after IncrementBtn click: val=%v, want 1", val.Peek())
 	}
-	tv.View().Focus(incKey)
+	tv.Focus(incKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 2 {
@@ -123,7 +123,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	}
 
 	// Wheel scroll while Input is focused.
-	tv.View().Focus(inpKey)
+	tv.Focus(inpKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 80, Y: 16})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerScroll, X: 80, Y: 16, DY: -10})
 	tv.StepFrame(16 * time.Millisecond)
@@ -146,7 +146,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	}
 
 	// Typing invalid text "abc" then Enter reverts to current value ("10").
-	tv.View().Focus(inpKey)
+	tv.Focus(inpKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "abc"})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
@@ -200,7 +200,7 @@ func TestNumberInputPrecisionAndNoFloatNoise(t *testing.T) {
 	if textState.Peek() != "0.20" {
 		t.Fatalf("initial formatted text = %q, want 0.20", textState.Peek())
 	}
-	tv.View().Focus(inpKey)
+	tv.Focus(inpKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 0.3 || textState.Peek() != "0.30" {

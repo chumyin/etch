@@ -170,14 +170,12 @@ func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Handle {
 	})
 
 	ui.Scope(c, func(sc *ui.Ctx) {
-		ctrl := ui.Use(sc, func() *tagInputController {
-			return &tagInputController{
-				open:   ui.NewState(false),
-				hilite: ui.NewState(-1),
-			}
+		ctrl := ui.Use(sc, func(tc *tagInputController) {
+			tc.open = ui.NewState(false)
+			tc.hilite = ui.NewState(-1)
 		})
-		localTags := ui.Use(sc, func() *ui.State[[]string] { return ui.NewState([]string(nil)) })
-		localDraft := ui.Use(sc, func() *ui.State[string] { return ui.NewState("") })
+		localTags := ui.UseState[[]string](sc, nil)
+		localDraft := ui.UseState(sc, "")
 
 		tagsState := o.Tags
 		if tagsState == nil {
@@ -188,14 +186,13 @@ func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Handle {
 			draftState = localDraft
 		}
 
-		buf := ui.Use(sc, func() *edit.TextBuffer {
-			b := edit.NewTextBuffer(draftState.Peek())
+		buf := edit.UseTextBuffer(sc, draftState.Peek())
+		if !ctrl.syncing && ctrl.prevDraft == "" && draftState.Peek() != "" && buf.Text() == draftState.Peek() {
 			ctrl.prevDraft = draftState.Peek()
-			return b
-		})
+		}
 
-		inputRef := ui.UseRef(sc)
-		listRef := ui.UseRef(sc)
+		inputRef := ui.Use[ui.Ref](sc)
+		listRef := ui.Use[ui.Ref](sc)
 
 		tags := tagsState.Get(sc)
 		draft := draftState.Get(sc)
@@ -581,7 +578,7 @@ func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Handle {
 
 			if hasSuggestions && isOpen && len(filtered) > 0 && !o.Disabled && !o.ReadOnly {
 				inputH.AddControls(listRef)
-				ui.Portal(sc, ui.PortalOpts{
+				ui.Box(sc).Portal(ui.PortalOpts{
 					ZOrder:           o.ZOrder,
 					AnchorRef:        inputRef,
 					Anchor:           anchor,

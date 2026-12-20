@@ -55,7 +55,7 @@ func TestSplitPaneIgnoresModifiedEnterAndAllowsWindowShortcut(t *testing.T) {
 				t.Fatalf("NewTestView: %v", err)
 			}
 			tv.StepFrame(0)
-			tv.View().Focus(sashKey)
+			tv.Focus(sashKey)
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: key, Mods: sm.mod})
 			tv.StepFrame(0)
 			tv.AssertNoDevWarnings(t)
@@ -88,7 +88,7 @@ func TestSplitPaneIgnoresModifiedEnterAndAllowsWindowShortcut(t *testing.T) {
 			t.Fatalf("NewTestView: %v", err)
 		}
 		tv.StepFrame(0)
-		tv.View().Focus(sashKey)
+		tv.Focus(sashKey)
 		tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: mod})
 		tv.StepFrame(0)
 		tv.AssertNoDevWarnings(t)
@@ -109,7 +109,7 @@ func TestSidebarCollapseExpandAndARIA(t *testing.T) {
 		st = pane.UseSidebarState(c, 180, false)
 		pane.Sidebar(c,
 			func(c *ui.Ctx, h ui.Handle, api pane.SidebarAPI) {
-				toggleRef = ui.UseRef(c)
+				toggleRef = ui.Use[ui.Ref](c)
 				h.OnLayout(func(b, _ geom.RectF) { sideBounds = b }).Body(func() {
 					api.ToggleButton(c).Ref(toggleRef).Size(ui.Px(32), ui.Px(28))
 				})
@@ -287,7 +287,7 @@ func TestSidebarDragResizeClampTrailingAndKeyboard(t *testing.T) {
 	assertNear32(t, "double-click reset width", width.Peek(), 200, 0.5)
 
 	// Keyboard on trailing handle: ArrowLeft increases width (+10), Shift+ArrowRight decreases (-40).
-	tv.View().Focus(handleKey)
+	tv.Focus(handleKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "ArrowLeft width", width.Peek(), 210, 0.5)
@@ -504,7 +504,7 @@ func TestPanelGroupVerticalKeyboardResizeAndModifiedKeyPassthrough(t *testing.T)
 	tv.Harness().SetAccessibility(true)
 	tv.StepFrame(0)
 
-	tv.View().Focus(handleKey)
+	tv.Focus(handleKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	assertNear32(t, "ArrowDown top", st.Sizes()[0], 0.45, 0.001)

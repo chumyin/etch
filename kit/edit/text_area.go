@@ -124,19 +124,19 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		h = h.Dir(o.Dir)
 	}
 
-	ctrl := ui.Use(c, func() *textFieldCtrl {
+	ctrl := ui.Use(c, func(fc *textFieldCtrl) {
 		initStr := ""
 		if value != nil {
 			initStr = value.Peek()
 		}
-		return newTextFieldCtrl(initStr)
+		initTextFieldCtrl(fc, initStr)
 	})
-	fieldRef := ui.UseRef(c)
+	fieldRef := &ctrl.fieldRef
 	h = h.Ref(fieldRef)
 	if o.Buffer != nil {
 		o.Buffer.ensureState()
 		ctrl.buf = o.Buffer
-		ctrl.rev = o.Buffer.rev
+		ctrl.rev = &o.Buffer.rev
 	}
 	buf := ctrl.buf
 	buf.Multiline = true
@@ -477,7 +477,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				accessOn:         ctrl.accessOn,
 				forceEpoch:       ctrl.forceEpoch,
 			}
-			ui.Memo(c, optsKey, func(c *ui.Ctx) {
+			ui.Memo(c, optsKey, func(c *ui.Ctx, _ textFieldOptsKey) {
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -493,7 +493,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				h.Access(buildTextAccess(cfg))
 
 				empty := buf.RuneCount() == 0
-				focused := fieldRef.IsFocused()
+				focused := fieldRef.IsFocused(c)
 				caretShown := ctrl.syncCaretBlink(c, focused, o.Disabled)
 
 				if o.Render != nil {
@@ -566,30 +566,32 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					})
 				}
 
-				var th ui.Handle
-				if buf.Multiline && buf.MaskChar == 0 && buf.Len() >= 4096 {
-					buf.useSourceView = true
-					th = ui.TextSource(c, buf.ensureDocSource(), o.Style)
-				} else {
-					if buf.useSourceView {
-						buf.useSourceView = false
-						buf.syncDisplayState()
+				ui.Scope(c, func(c *ui.Ctx) {
+					var th ui.Handle
+					if buf.Multiline && buf.MaskChar == 0 && buf.Len() >= 4096 {
+						buf.useSourceView = true
+						th = ui.TextSource(c, buf.ensureDocSource(), o.Style)
+					} else {
+						if buf.useSourceView {
+							buf.useSourceView = false
+							buf.syncDisplayState()
+						}
+						th = ui.Text(c, buf.displayState.Get(c), o.Style)
 					}
-					th = ui.TextState(c, buf.displayState, o.Style)
-				}
-				th = th.OnLayout(func(bounds, _ geom.RectF) {
-					ctrl.textBounds = bounds
-					ctrl.hasTextBounds = true
-					ctrl.updateOrigin()
+					th = th.OnLayout(func(bounds, _ geom.RectF) {
+						ctrl.textBounds = bounds
+						ctrl.hasTextBounds = true
+						ctrl.updateOrigin()
+					})
+					if o.NoWrap {
+						th = th.NoWrap()
+					}
+					if empty && !o.PlaceholderColor.IsZero() {
+						th = th.Fg(o.PlaceholderColor)
+					} else if !o.TextColor.IsZero() {
+						th = th.Fg(o.TextColor)
+					}
 				})
-				if o.NoWrap {
-					th = th.NoWrap()
-				}
-				if empty && !o.PlaceholderColor.IsZero() {
-					th = th.Fg(o.PlaceholderColor)
-				} else if !o.TextColor.IsZero() {
-					th = th.Fg(o.TextColor)
-				}
 				if caretShown || hasMarked {
 					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						ox, oy := float64(buf.originX), float64(buf.originY)

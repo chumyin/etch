@@ -39,7 +39,7 @@ func TestNumberInputStopPropAndOptionNormalization(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(inpKey)
+	tv.Focus(inpKey)
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Step up past Max (20) -> clamps at 20 even though HasMax was false.

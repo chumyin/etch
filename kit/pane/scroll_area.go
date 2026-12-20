@@ -71,14 +71,12 @@ type ScrollAreaOpts struct {
 }
 
 type scrollAxisState struct {
-	dragState    *ui.State[bool]
-	hover        *ui.State[bool]
-	active       *ui.State[bool]
-	fadeTick     *ui.State[uint64]
-	fadeSlot     uint8
+	dragState    ui.State[bool]
+	hover        ui.State[bool]
+	active       ui.State[bool]
 	lastWakeAt   time.Duration
 	hasWake      bool
-	trackLen     *ui.State[float32]
+	trackLen     ui.State[float32]
 	trackLenVal  float32
 	trackForVP   float32
 	trackForGap  float32
@@ -89,18 +87,8 @@ type scrollAxisState struct {
 	thumbHovered bool
 }
 
-func newScrollAxisState() scrollAxisState {
-	return scrollAxisState{
-		dragState: ui.NewState(false),
-		hover:     ui.NewState(false),
-		active:    ui.NewState(false),
-		fadeTick:  ui.NewState[uint64](0),
-		trackLen:  ui.NewState[float32](0),
-	}
-}
-
 func (ax *scrollAxisState) wakeOnScroll(now time.Duration, autoHide bool) {
-	if ax == nil || ax.active == nil {
+	if ax == nil {
 		return
 	}
 	ax.lastWakeAt = now
@@ -109,14 +97,13 @@ func (ax *scrollAxisState) wakeOnScroll(now time.Duration, autoHide bool) {
 		return
 	}
 	if !ax.active.Peek() {
-		ax.fadeSlot ^= 1
 		ax.active.Set(true)
 	}
 }
 
 type scrollAreaState struct {
-	fallbackScroll *ui.ScrollState
-	layoutTick     *ui.State[int]
+	fallbackScroll ui.ScrollState
+	layoutTick     ui.State[int]
 	vpW, vpH       float32
 	cw, ch         float32
 	lastOffX       float32
@@ -193,21 +180,14 @@ func ScrollArea(
 	}
 
 	root.Body(func() {
-		st := ui.Use(c, func() *scrollAreaState {
-			return &scrollAreaState{
-				fallbackScroll: ui.NewScrollState(),
-				layoutTick:     ui.NewState(0),
-				vAxis:          newScrollAxisState(),
-				hAxis:          newScrollAxisState(),
-			}
-		})
+		st := ui.Use[scrollAreaState](c)
 
 		sc := scroll
 		if sc == nil {
 			sc = o.ScrollOpts.State
 		}
 		if sc == nil {
-			sc = st.fallbackScroll
+			sc = &st.fallbackScroll
 		}
 		if !st.offInit {
 			st.lastOffX, st.lastOffY = sc.Offset()
@@ -313,8 +293,6 @@ func ScrollArea(
 			hHovered := st.hAxis.hover.Get(c)
 			vActive := st.vAxis.active.Get(c)
 			hActive := st.hAxis.active.Get(c)
-			_ = st.vAxis.fadeTick.Get(c)
-			_ = st.hAxis.fadeTick.Get(c)
 			measuredVTrack := st.vAxis.trackLen.Get(c)
 			measuredHTrack := st.hAxis.trackLen.Get(c)
 
@@ -536,31 +514,22 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 		prog = cfg.sc.ProgressX(c)
 	}
 
-	armIdle := cfg.autoHide && cfg.visible && cfg.active && !cfg.hovered && !cfg.dragging
-	delay := cfg.idleDelay
-	if cfg.ax.hasWake {
-		if elapsed := c.Now() - cfg.ax.lastWakeAt; elapsed > 0 && elapsed < cfg.idleDelay {
-			delay = cfg.idleDelay - elapsed
+	active := cfg.active
+	if cfg.autoHide && cfg.visible && active && !cfg.hovered && !cfg.dragging {
+		now := c.Now()
+		if !cfg.ax.hasWake {
+			cfg.ax.lastWakeAt = now
+			cfg.ax.hasWake = true
+		}
+		deadline := cfg.ax.lastWakeAt + cfg.idleDelay
+		if now >= deadline {
+			active = false
+			cfg.ax.active.Set(false)
+		} else {
+			c.WakeAfter(deadline - now)
 		}
 	}
-	ui.Key(c, cfg.ax.fadeSlot, func() {
-		ui.After(c, armIdle, delay, func() {
-			if cfg.ax.active == nil {
-				return
-			}
-			if cfg.ax.hasWake {
-				if elapsed := c.Now() - cfg.ax.lastWakeAt; elapsed >= 0 && elapsed < cfg.idleDelay {
-					cfg.ax.fadeSlot ^= 1
-					if cfg.ax.fadeTick != nil {
-						cfg.ax.fadeTick.Set(cfg.ax.fadeTick.Peek() + 1)
-					}
-					return
-				}
-			}
-			cfg.ax.active.Set(false)
-		})
-	})
-	stayVisible := !cfg.autoHide || cfg.active || cfg.hovered || cfg.dragging
+	stayVisible := !cfg.autoHide || active || cfg.hovered || cfg.dragging
 	targetAlpha := float32(0)
 	if stayVisible {
 		targetAlpha = 1
@@ -578,7 +547,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 		PreserveFocus().
 		Cursor(input.CursorDefault)
 	if cfg.autoHide {
-		track = track.BindOpacity(opacity)
+		track.Bind().Opacity(opacity)
 	}
 	if isVert {
 		track = track.
@@ -696,13 +665,11 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 			return
 		}
 		if isVert {
-			thumb = thumb.
-				Size(ui.Fill, ui.Px(thumbSize)).
-				BindTranslateY(prog.Mul(c, travel))
+			thumb = thumb.Size(ui.Fill, ui.Px(thumbSize))
+			thumb.Bind().TranslateY(prog.Mul(c, travel))
 		} else {
-			thumb = thumb.
-				Size(ui.Px(thumbSize), ui.Fill).
-				BindTranslateX(prog.Mul(c, travel))
+			thumb = thumb.Size(ui.Px(thumbSize), ui.Fill)
+			thumb.Bind().TranslateX(prog.Mul(c, travel))
 		}
 
 		endDrag := func(ev *ui.InputEvent) {

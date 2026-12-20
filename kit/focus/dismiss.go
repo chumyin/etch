@@ -28,7 +28,7 @@ type HoverDelayOpts struct {
 // using virtual-clock timestamps (zero goroutines or wall-clock timers).
 type HoverDelayGroup struct {
 	opts       HoverDelayOpts
-	activeID   *ui.State[uint64]
+	activeID   ui.State[uint64]
 	lastClose  time.Duration
 	hasClosed  bool
 	warmUntil  time.Duration
@@ -36,8 +36,7 @@ type HoverDelayGroup struct {
 	nextID     uint64
 }
 
-// NewHoverDelayGroup returns a HoverDelayGroup ready to coordinate tooltip triggers.
-func NewHoverDelayGroup(opts ...HoverDelayOpts) *HoverDelayGroup {
+func initHoverDelayGroup(g *HoverDelayGroup, opts ...HoverDelayOpts) {
 	var o HoverDelayOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -48,15 +47,19 @@ func NewHoverDelayGroup(opts ...HoverDelayOpts) *HoverDelayGroup {
 	if o.SkipDelay == 0 {
 		o.SkipDelay = 300 * time.Millisecond
 	}
-	return &HoverDelayGroup{
-		opts:     o,
-		activeID: ui.NewState(uint64(0)),
-	}
+	g.opts = o
+}
+
+// NewHoverDelayGroup returns a HoverDelayGroup ready to coordinate tooltip triggers.
+func NewHoverDelayGroup(opts ...HoverDelayOpts) *HoverDelayGroup {
+	g := &HoverDelayGroup{}
+	initHoverDelayGroup(g, opts...)
+	return g
 }
 
 // UseHoverDelayGroup pins a HoverDelayGroup created with NewHoverDelayGroup to the active ui.Scope.
 func UseHoverDelayGroup(c *ui.Ctx, opts ...HoverDelayOpts) *HoverDelayGroup {
-	return ui.Use(c, func() *HoverDelayGroup { return NewHoverDelayGroup(opts...) })
+	return ui.Use(c, func(g *HoverDelayGroup) { initHoverDelayGroup(g, opts...) })
 }
 
 // AllocID allocates a unique non-zero member ID within this group.

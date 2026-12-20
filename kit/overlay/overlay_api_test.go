@@ -24,6 +24,11 @@ func newOverlayTV(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestVie
 	return tv
 }
 
+func isFocused(tv *uitest.TestView, key ui.NodeKey) bool {
+	k, ok := tv.View().FocusedKey()
+	return ok && k == key
+}
+
 func step(tv *uitest.TestView, d time.Duration) {
 	for el := time.Duration(0); el < d; el += 16 * time.Millisecond {
 		tv.StepFrame(16 * time.Millisecond)
@@ -70,11 +75,11 @@ func TestDialogInstantCloseRestoresPriorFocus(t *testing.T) {
 						}
 					})
 				})
-				tv.View().Focus(trigKey)
+				tv.Focus(trigKey)
 				tv.StepFrame(16 * time.Millisecond)
 				open.Set(true)
 				tv.Settle(30)
-				if tv.View().IsFocused(trigKey) {
+				if isFocused(tv, trigKey) {
 					t.Fatal("dialog did not take focus on open")
 				}
 				if viaEscape {
@@ -86,7 +91,7 @@ func TestDialogInstantCloseRestoresPriorFocus(t *testing.T) {
 				if open.Peek() {
 					t.Fatal("dialog still open")
 				}
-				if !tv.View().IsFocused(trigKey) {
+				if !isFocused(tv, trigKey) {
 					k, ok := tv.View().FocusedKey()
 					t.Fatalf("focus not restored to trigger after close: focused=%v ok=%v", k, ok)
 				}
@@ -113,7 +118,7 @@ func TestDialogReturnFocusRef(t *testing.T) {
 	var otherKey, inputKey ui.NodeKey
 	var closeFn func()
 	tv := newOverlayTV(t, 320, 240, func(c *ui.Ctx) {
-		ret := ui.UseRef(c)
+		ret := ui.Use[ui.Ref](c)
 		ui.Box(c).Fill().Body(func() {
 			ui.Col(c).Body(func() {
 				otherKey = ui.Box(c).Size(ui.Px(80), ui.Px(28)).Focusable().Key()
@@ -125,24 +130,24 @@ func TestDialogReturnFocusRef(t *testing.T) {
 			}, overlay.DialogOpts{Label: "rf", NonModal: true, NoFocusTrap: true, ReturnFocus: ret})
 		})
 	})
-	tv.View().Focus(otherKey)
+	tv.Focus(otherKey)
 	tv.StepFrame(16 * time.Millisecond)
 	open.Set(true)
 	tv.Settle(30)
 	closeFn()
 	tv.Settle(30)
-	if !tv.View().IsFocused(inputKey) {
+	if !isFocused(tv, inputKey) {
 		t.Fatal("expected ReturnFocus ref to receive focus on close")
 	}
 
 	// Focus moved outside the (non-modal) dialog before closing: no steal.
 	open.Set(true)
 	tv.Settle(30)
-	tv.View().Focus(otherKey)
+	tv.Focus(otherKey)
 	tv.StepFrame(16 * time.Millisecond)
 	open.Set(false)
 	tv.Settle(30)
-	if !tv.View().IsFocused(otherKey) {
+	if !isFocused(tv, otherKey) {
 		t.Fatal("dialog close stole focus that had already left the dialog")
 	}
 }
@@ -482,7 +487,7 @@ func TestDialogCloseDoesNotSwallowUnderlyingClick(t *testing.T) {
 	dlgClicks := 0
 	var triggerRef *ui.Ref
 	tv := newOverlayTV(t, 320, 240, func(c *ui.Ctx) {
-		triggerRef = ui.UseRef(c)
+		triggerRef = ui.Use[ui.Ref](c)
 		ui.Box(c).Fill().Center().Body(func() {
 			ui.Box(c).Ref(triggerRef).Size(ui.Px(140), ui.Px(40)).Focusable().
 				Access(ui.Access{Role: input.RoleButton, Label: "Underneath", TestID: "underneath"}).

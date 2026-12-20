@@ -22,9 +22,7 @@ func trackMountedRef[K comparable](c *ui.Ctx, m map[K]*ui.Ref, key K, ref *ui.Re
 		return
 	}
 	m[key] = ref
-	slot := ui.Use(c, func() *refMountSlot[K] {
-		return &refMountSlot[K]{}
-	})
+	slot := ui.Use[refMountSlot[K]](c)
 	if slot.m != nil && (slot.key != key || slot.ref != ref) {
 		if slot.m[slot.key] == slot.ref {
 			delete(slot.m, slot.key)

@@ -42,24 +42,28 @@ type TableState struct {
 	colWidthSigs []*ui.State[float32]
 }
 
-// NewTableState creates a reactive TableState seeded from cols and selection mode.
-func NewTableState(cols []TableColumn, mode focus.SelectionMode) *TableState {
+func initTableState(s *TableState, cols []TableColumn, mode focus.SelectionMode) {
 	widths := make([]float32, len(cols))
 	for i, col := range cols {
 		widths[i] = clampColWidth(defaultColWidth(col.Width), col)
 	}
-	return &TableState{
-		sortCol:   ui.NewState(""),
-		sortDir:   ui.NewState(SortNone),
-		colWidths: ui.NewState(widths),
-		selection: focus.NewSelectionModel[string](mode),
-		version:   ui.NewState(uint64(0)),
-	}
+	s.sortCol = ui.NewState("")
+	s.sortDir = ui.NewState(SortNone)
+	s.colWidths = ui.NewState(widths)
+	s.selection = focus.NewSelectionModel[string](mode)
+	s.version = ui.NewState(uint64(0))
+}
+
+// NewTableState creates a reactive TableState seeded from cols and selection mode.
+func NewTableState(cols []TableColumn, mode focus.SelectionMode) *TableState {
+	s := &TableState{}
+	initTableState(s, cols, mode)
+	return s
 }
 
 // UseTableState pins a TableState created with NewTableState to the active ui.Scope.
 func UseTableState(c *ui.Ctx, cols []TableColumn, mode focus.SelectionMode) *TableState {
-	return ui.Use(c, func() *TableState { return NewTableState(cols, mode) })
+	return ui.Use(c, func(s *TableState) { initTableState(s, cols, mode) })
 }
 
 // Selection returns the row selection, keyed by TableOpts.RowKey.
@@ -290,7 +294,7 @@ func scrollRowIntoView(scroll *ui.ScrollState, rowIdx int, rowHeight, viewportHe
 
 // Table renders a headless, WAI-ARIA compliant Table (or Grid when GridMode is
 // true) with sticky headers, sortable columns, pointer-capture resizable columns,
-// single/multi row selection, and pull-based ui.Viewport virtualization when
+// single/multi row selection, and pull-based ui.ForN virtualization when
 // Scroll and RowHeight are provided.
 func Table[T any](
 	c *ui.Ctx,
@@ -329,14 +333,12 @@ func Table[T any](
 
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			ctrl := ui.Use(c, func() *tableController {
+			ctrl := ui.Use(c, func(tc *tableController) {
 				_, isStr := any(*new(T)).(string)
-				return &tableController{
-					rowIsString:     isStr,
-					mountedCells:    make(map[uint64]*ui.Ref, 64),
-					pendingFocusRow: -1,
-					pendingFocusCol: -1,
-				}
+				tc.rowIsString = isStr
+				tc.mountedCells = make(map[uint64]*ui.Ref, 64)
+				tc.pendingFocusRow = -1
+				tc.pendingFocusCol = -1
 			})
 
 			st := state
@@ -653,7 +655,7 @@ func Table[T any](
 									cw := clampColWidth(colSig.Get(cc), col)
 									var cellH ui.Handle
 									if o.GridMode {
-										cellRef := ui.UseRef(cc)
+										cellRef := ui.Use[ui.Ref](cc)
 										if !virtualized {
 											cellID := rowIdx*len(cols) + colIdx
 											cellH = ui.Row(cc).
@@ -785,18 +787,22 @@ func Table[T any](
 				}
 
 				if virtualized {
-					var vpOpts ui.ViewportOpts
+					forOpts := ui.ForOpts{
+						UniformExtent: o.RowHeight,
+					}
 					if o.Overscan > 0 {
-						vpOpts.Overscan = float32(o.Overscan) * o.RowHeight
+						forOpts.Overscan = float32(o.Overscan) * o.RowHeight
 					}
-					src := ui.FixedViewportSource(len(rows), o.RowHeight, func(vc *ui.Ctx, rowIdx int) {
-						rowH := ui.Row(vc).Size(ui.Hug, ui.Px(o.RowHeight))
-						renderBodyRow(vc, rowH, rowIdx)
-					})
-					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+					vpH := ui.Col(c).Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
 					if o.ViewportHeight > 0 {
-						vpH.H(ui.Px(o.ViewportHeight))
+						vpH = vpH.H(ui.Px(o.ViewportHeight))
 					}
+					vpH.Body(func() {
+						ui.ForN(c, len(rows), func(vc *ui.Ctx, rowIdx int) {
+							rowH := ui.Row(vc).Size(ui.Hug, ui.Px(o.RowHeight))
+							renderBodyRow(vc, rowH, rowIdx)
+						}, forOpts)
+					})
 					return
 				}
 

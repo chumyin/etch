@@ -23,7 +23,7 @@ type ComboboxItemState struct {
 
 // ComboboxOpts configures a headless filterable Combobox composing
 // edit.TextInput and an anchored option popup with RoleComboBox semantics and
-// optional pull-based ui.Viewport virtualization.
+// optional pull-based ui.ForN virtualization.
 //
 // ItemKey identifies items of non-comparable T; comparable T is compared by
 // value when ItemKey is nil. Style feeds the text input's metrics. RenderInput
@@ -101,7 +101,7 @@ func defaultComboboxFilter[T any](query string, item T, itemLabel func(T) string
 }
 
 // Combobox renders a headless filterable combobox composing edit.TextInput and
-// an anchored listbox popup portal (optionally virtualized via ui.Viewport when
+// an anchored listbox popup portal (optionally virtualized via ui.ForN when
 // Scroll and ItemHeight are provided). The input keeps keyboard focus while
 // typing filters options, ArrowUp/ArrowDown navigate highlighted options,
 // Enter commits, and Escape dismisses.
@@ -139,18 +139,16 @@ func Combobox[T any](
 	}
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			ctrl := ui.Use(c, func() *comboboxController[T] {
+			ctrl := ui.Use(c, func(cc *comboboxController[T]) {
 				var zero T
-				return &comboboxController[T]{
-					comparable:    isComparable[T](),
-					open:          ui.NewState(false),
-					hilite:        ui.NewState(-1),
-					fallbackVal:   ui.NewState(zero),
-					fallbackQuery: ui.NewState(""),
-				}
+				cc.comparable = isComparable[T]()
+				cc.open = ui.NewState(false)
+				cc.hilite = ui.NewState(-1)
+				cc.fallbackVal = ui.NewState(zero)
+				cc.fallbackQuery = ui.NewState("")
 			})
-			inputRef := ui.UseRef(c)
-			listRef := ui.UseRef(c)
+			inputRef := ui.Use[ui.Ref](c)
+			listRef := ui.Use[ui.Ref](c)
 
 			valState := value
 			if valState == nil {
@@ -608,15 +606,19 @@ func Combobox[T any](
 							return
 						}
 						if virtualized {
-							var vpOpts ui.ViewportOpts
+							forOpts := ui.ForOpts{
+								UniformExtent: o.ItemHeight,
+							}
 							if o.Overscan > 0 {
-								vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+								forOpts.Overscan = float32(o.Overscan) * o.ItemHeight
 							}
-							src := ui.FixedViewportSource(len(filtered), o.ItemHeight, buildOption)
-							vpH := ui.Viewport(lc, o.Scroll, src, vpOpts)
+							vpH := ui.Col(lc).Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
 							if o.MaxHeight > 0 {
-								vpH.H(ui.Px(min(o.MaxHeight, float32(len(filtered))*o.ItemHeight)))
+								vpH = vpH.H(ui.Px(min(o.MaxHeight, float32(len(filtered))*o.ItemHeight)))
 							}
+							vpH.Body(func() {
+								ui.ForN(lc, len(filtered), buildOption, forOpts)
+							})
 							return
 						}
 						for fi := range filtered {
@@ -638,7 +640,7 @@ func Combobox[T any](
 
 				if isOpen {
 					inputH.AddControls(listRef)
-					ui.Portal(c, ui.PortalOpts{
+					ui.Box(c).Portal(ui.PortalOpts{
 						ZOrder:           o.ZOrder,
 						AnchorRef:        inputRef,
 						Anchor:           anchor,

@@ -143,7 +143,7 @@ func TestHoverCardEscapeDismissAndFocusRestore(t *testing.T) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 10 * time.Millisecond})
 	tv.Settle(10)
 	inner := tv.MustFindByTestID(t, "hc-inner")
-	tv.View().Focus(inner.Key)
+	tv.Focus(inner.Key)
 	tv.StepFrame(16 * time.Millisecond)
 
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEscape})
@@ -151,7 +151,7 @@ func TestHoverCardEscapeDismissAndFocusRestore(t *testing.T) {
 	if _, ok := tv.FindByTestID("hc-esc"); ok {
 		t.Fatal("expected Escape to dismiss HoverCard")
 	}
-	if !tv.View().IsFocused(trigKey) {
+	if !isFocused(tv, trigKey) {
 		t.Fatal("expected Escape dismissal from inside HoverCard to restore focus to trigger")
 	}
 	tv.AssertNoDevWarnings(t)

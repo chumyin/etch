@@ -94,7 +94,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		defer tv.Close()
 		tv.StepFrame(0)
 
-		tv.View().Focus(hdrKey)
+		tv.Focus(hdrKey)
 		tv.StepFrame(16 * time.Millisecond)
 
 		tv.PressKey(input.KeyEnter, input.ModPrimary)
@@ -159,7 +159,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		tv.StepFrame(0)
 
 		// Single-select: Ctrl+Enter, Alt+Enter, Ctrl+Space all fire window shortcuts without activating.
-		tv.View().Focus(singleKey)
+		tv.Focus(singleKey)
 		tv.StepFrame(16 * time.Millisecond)
 		tv.PressKey(input.KeyEnter, input.ModCtrl)
 		tv.PressKey(input.KeyEnter, input.ModAlt)
@@ -171,7 +171,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		}
 
 		// Multi-select: Ctrl+Enter preserves toggle semantics; Alt+Enter and Ctrl+Space hit shortcuts.
-		tv.View().Focus(multiKey)
+		tv.Focus(multiKey)
 		tv.StepFrame(16 * time.Millisecond)
 		tv.PressKey(input.KeyEnter, input.ModCtrl)
 		tv.StepFrame(16 * time.Millisecond)
@@ -217,7 +217,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		defer tv.Close()
 		tv.StepFrame(0)
 
-		tv.View().Focus(trigKey)
+		tv.Focus(trigKey)
 		tv.StepFrame(16 * time.Millisecond)
 		tv.PressKey(input.KeyEnter, input.ModPrimary)
 		tv.PressKey(input.KeySpace, input.ModPrimary)
@@ -229,7 +229,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		// Open with plain Enter, then modified keys on option must hit shortcuts without committing.
 		tv.PressKey(input.KeyEnter)
 		tv.StepFrame(16 * time.Millisecond)
-		tv.View().Focus(optKey)
+		tv.Focus(optKey)
 		tv.StepFrame(16 * time.Millisecond)
 		tv.PressKey(input.KeyEnter, input.ModPrimary)
 		tv.PressKey(input.KeySpace, input.ModPrimary)
@@ -283,7 +283,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		defer tv.Close()
 		tv.StepFrame(0)
 
-		tv.View().Focus(treeKey)
+		tv.Focus(treeKey)
 		tv.StepFrame(16 * time.Millisecond)
 		// Multi-select Ctrl+Enter toggles node selection.
 		tv.PressKey(input.KeyEnter, input.ModCtrl)
@@ -300,7 +300,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		}
 
 		// Combobox: ModPrimary+Enter and Alt+Enter fire window shortcuts without committing.
-		tv.View().Focus(comboKey)
+		tv.Focus(comboKey)
 		tv.StepFrame(16 * time.Millisecond)
 		tv.PressKey(input.KeyEnter, input.ModPrimary)
 		tv.PressKey(input.KeyEnter, input.ModAlt)

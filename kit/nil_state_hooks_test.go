@@ -91,7 +91,7 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 				func(c *ui.Ctx, p overlay.PopoverContent) {
 					popContainerSeen = true
 					p.Handle.Size(ui.Px(120), ui.Px(60)).Body(func() {
-						inRef := ui.UseRef(c)
+						inRef := ui.Use[ui.Ref](c)
 						ui.Box(c).Ref(inRef).TestID("pop-inner").Focusable().Size(ui.Px(60), ui.Px(24))
 						inRef.Focus()
 					})

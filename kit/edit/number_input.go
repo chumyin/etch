@@ -61,27 +61,24 @@ type NumberInputParts struct {
 }
 
 type numberInputCtrl struct {
-	text       *ui.State[string]
+	text       ui.State[string]
 	buf        *TextBuffer
-	localVal   *ui.State[float64]
-	scrubbing  *ui.State[bool]
+	localVal   ui.State[float64]
+	scrubbing  ui.State[bool]
 	lastVal    float64
 	hasSynced  bool
-	inputRef   *ui.Ref
+	inputRef   ui.Ref
+	rootRef    ui.Ref
 	scrubLastX float32
 	scrubAccum float64
 }
 
-func newNumberInputCtrl(initialText string, initialVal float64) *numberInputCtrl {
-	return &numberInputCtrl{
-		text:      ui.NewState(initialText),
-		buf:       NewTextBuffer(initialText),
-		localVal:  ui.NewState(initialVal),
-		scrubbing: ui.NewState(false),
-		lastVal:   initialVal,
-		hasSynced: true,
-		inputRef:  ui.NewRef(),
-	}
+func initNumberInputCtrl(ctrl *numberInputCtrl, initialText string, initialVal float64) {
+	ctrl.text.Set(initialText)
+	ctrl.buf = NewTextBuffer(initialText)
+	ctrl.localVal.Set(initialVal)
+	ctrl.lastVal = initialVal
+	ctrl.hasSynced = true
 }
 
 func decimalPlaces(v float64) int {
@@ -191,13 +188,13 @@ func NumberInput(
 		if value != nil {
 			initVal = value.Peek()
 		}
-		ctrl := ui.Use(c, func() *numberInputCtrl {
-			return newNumberInputCtrl(formatVal(initVal), initVal)
+		ctrl := ui.Use(c, func(s *numberInputCtrl) {
+			initNumberInputCtrl(s, formatVal(initVal), initVal)
 		})
 
 		valState := value
 		if valState == nil {
-			valState = ctrl.localVal
+			valState = &ctrl.localVal
 		}
 
 		currentVal := func() float64 {
@@ -338,7 +335,7 @@ func NumberInput(
 			}
 		}
 
-		rootRef := ui.UseRef(c)
+		rootRef := &ctrl.rootRef
 		root = ui.Row(c).Ref(rootRef)
 		root = root.
 			Disabled(o.Disabled).
@@ -347,7 +344,7 @@ func NumberInput(
 					if !o.AllowWheel || o.Disabled || o.ReadOnly || ev.DY == 0 {
 						return
 					}
-					focused := ctrl.inputRef.IsFocused() || rootRef.IsFocused()
+					focused := ctrl.inputRef.IsFocused(nil) || rootRef.IsFocused(nil)
 					if !focused {
 						return
 					}
@@ -426,7 +423,7 @@ func NumberInput(
 					if o.Invalid {
 						inpErrMsg = o.ErrorMessage
 					}
-					inp = TextInput(c, ctrl.text, TextInputOpts{
+					inp = TextInput(c, &ctrl.text, TextInputOpts{
 						Buffer:       ctrl.buf,
 						Purpose:      input.TextPurposeNumber,
 						Placeholder:  o.Placeholder,
@@ -475,7 +472,7 @@ func NumberInput(
 								ev.StopPropagation()
 							}
 						}
-					}).Ref(ctrl.inputRef)
+					}).Ref(&ctrl.inputRef)
 
 					return inp
 				}
@@ -605,7 +602,7 @@ func NumberInput(
 						IncrementBtn: buildInc,
 						DecrementBtn: buildDec,
 						ScrubHandle:  buildScrub,
-						Text:         ctrl.text,
+						Text:         &ctrl.text,
 						Value:        cur,
 						CanIncrement: canInc,
 						CanDecrement: canDec,

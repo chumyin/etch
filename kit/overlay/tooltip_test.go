@@ -132,7 +132,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	}
 
 	// Keyboard Focus opens immediately; Escape closes; Focus + PointerDown closes.
-	tv.View().Focus(trigKey)
+	tv.Focus(trigKey)
 	tv.Settle(30)
 	tree, _ = tv.Harness().AccessTree()
 	if countTooltipNodes(tree) != 1 {
@@ -148,7 +148,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	// Re-focus (blur first so Focus fires OnFocus again), then PointerDown on trigger closes it.
 	tv.View().Blur()
 	tv.StepFrame(16 * time.Millisecond)
-	tv.View().Focus(trigKey)
+	tv.Focus(trigKey)
 	tv.Settle(30)
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 40, Y: 30, Timestamp: 800 * time.Millisecond})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 40, Y: 30, Timestamp: 810 * time.Millisecond})
@@ -258,7 +258,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			hintRef := ui.UseRef(c)
+			hintRef := ui.Use[ui.Ref](c)
 			ui.Box(c).Ref(hintRef).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
 				Access(ui.Access{Role: input.RoleText, Label: "Extra hint"})
 
@@ -533,12 +533,12 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 	}
 
 	// Keyboard focus opens elA tooltip immediately; Blur closes it.
-	tv.View().Focus(keyA)
+	tv.Focus(keyA)
 	tv.StepFrame(16 * time.Millisecond)
 	if _, ok := tv.FindByRole(input.RoleTooltip, "Copy item"); !ok {
 		t.Fatal("expected AttachTooltip Copy item to open on Focus")
 	}
-	tv.View().Focus(keyB)
+	tv.Focus(keyB)
 	tv.StepFrame(16 * time.Millisecond)
 	if _, ok := tv.FindByRole(input.RoleTooltip, "Paste item"); !ok {
 		t.Fatal("expected AttachTooltip Paste item to open on Focus")

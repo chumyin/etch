@@ -77,10 +77,10 @@ type CommandPaletteOpts struct {
 }
 
 type commandPaletteSlot struct {
-	active         *ui.State[int]
-	fallbackQuery  *ui.State[string]
-	inputRef       *ui.Ref
-	listRef        *ui.Ref
+	active         ui.State[int]
+	fallbackQuery  ui.State[string]
+	inputRef       ui.Ref
+	listRef        ui.Ref
 	wasOpen        bool
 	activeValid    bool
 	activeQuery    string
@@ -195,18 +195,13 @@ func CommandPalette(
 		o = opts[0]
 	}
 	ui.Scope(c, func(c *ui.Ctx) {
-		slot := ui.Use(c, func() *commandPaletteSlot {
-			return &commandPaletteSlot{
-				active:         ui.NewState(-1),
-				fallbackQuery:  ui.NewState(""),
-				inputRef:       ui.NewRef(),
-				listRef:        ui.NewRef(),
-				resolvedActive: -1,
-			}
+		slot := ui.Use(c, func(s *commandPaletteSlot) {
+			s.active.Set(-1)
+			s.resolvedActive = -1
 		})
 		qState := query
 		if qState == nil {
-			qState = slot.fallbackQuery
+			qState = &slot.fallbackQuery
 		}
 
 		isOpen := open != nil && open.Get(c)
@@ -231,7 +226,7 @@ func CommandPalette(
 			NoDismissOnOutside: o.NoDismissOnOutside,
 			NoDismissOnEscape:  o.NoDismissOnEscape,
 			NoFocusTrap:        o.NoFocusTrap,
-			InitialFocus:       slot.inputRef,
+			InitialFocus:       &slot.inputRef,
 			ReturnFocus:        o.ReturnFocus,
 			ZOrder:             o.ZOrder,
 			Transition:         o.Transition,
@@ -256,7 +251,7 @@ func CommandPalette(
 			if isOpen {
 				slot.wasOpen = true
 			}
-			d.SetInitialFocus(slot.inputRef)
+			d.SetInitialFocus(&slot.inputRef)
 
 			q := qState.Get(c)
 			ordered := groupCommandItems(items, q, o.Filter)
@@ -369,7 +364,7 @@ func CommandPalette(
 					inputLabel = o.Placeholder
 				}
 				inputH := ui.Box(c).
-					Ref(slot.inputRef).
+					Ref(&slot.inputRef).
 					Focusable().
 					Access(ui.Access{
 						Role:         input.RoleComboBox,
@@ -379,7 +374,7 @@ func CommandPalette(
 						States:       input.AccessFocusable | input.AccessExpanded,
 						HasPopup:     input.PopupListBox,
 						AutoComplete: input.AutoCompleteList,
-						Controls:     []*ui.Ref{slot.listRef},
+						Controls:     []*ui.Ref{&slot.listRef},
 						Actions:      input.ActionSetValue,
 						OnAction: func(kind input.AccessActionKind, ev input.AccessActionEvent) bool {
 							if kind == input.AccessSetValue {
@@ -483,7 +478,7 @@ func CommandPalette(
 
 			renderList := func() {
 				listH := ui.Col(c).
-					Ref(slot.listRef).
+					Ref(&slot.listRef).
 					Access(ui.Access{
 						Role:  input.RoleList,
 						Label: o.Label,

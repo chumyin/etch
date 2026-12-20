@@ -35,7 +35,7 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			btnRef = ui.UseRef(c)
+			btnRef = ui.Use[ui.Ref](c)
 			control.Button(c, func() { clicks++ }, control.ButtonOpts{
 				Label:        "Save",
 				Description:  "Persist changes",
@@ -48,10 +48,10 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 				},
 			}).Ref(btnRef).Size(ui.Px(100), ui.Px(32)).Pos(0, 0)
 
-			fieldRef = ui.UseRef(c)
+			fieldRef = ui.Use[ui.Ref](c)
 			ui.Box(c).Ref(fieldRef).Size(ui.Px(100), ui.Px(32)).Pos(0, 40).Focusable()
 
-			toolbarRef = ui.UseRef(c)
+			toolbarRef = ui.Use[ui.Ref](c)
 			control.Button(c, func() { clicks++ }, control.ButtonOpts{
 				Label:         "Bold",
 				PreserveFocus: true,
@@ -98,13 +98,13 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 
 	// PreserveFocus toolbar button keeps focus on editor
 	fieldRef.Focus()
-	if !fieldRef.IsFocused() {
+	if !fieldRef.IsFocused(nil) {
 		t.Fatal("editor did not receive focus")
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 96})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: 20, Y: 96, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 20, Y: 96})
-	if !fieldRef.IsFocused() || toolbarRef.IsFocused() {
+	if !fieldRef.IsFocused(nil) || toolbarRef.IsFocused(nil) {
 		t.Fatal("PreserveFocus button should not steal focus from editor")
 	}
 	if clicks != 5 {
@@ -138,7 +138,7 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		control.ToggleButton(c, pressed, func(c *ui.Ctx, h ui.Handle, on bool) {
-			tbRef = ui.UseRef(c)
+			tbRef = ui.Use[ui.Ref](c)
 			h.Ref(tbRef).Size(ui.Px(80), ui.Px(30))
 		}, control.ToggleButtonOpts{
 			Label:    "Mute",
@@ -181,7 +181,7 @@ func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 	var linkRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		linkRef = ui.UseRef(c)
+		linkRef = ui.Use[ui.Ref](c)
 		control.Link(c, func() { navs++ }, control.LinkOpts{
 			Label:   "Docs",
 			Current: input.CurrentPage,
@@ -233,11 +233,11 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			errRef := ui.UseRef(c)
+			errRef := ui.Use[ui.Ref](c)
 			ui.Text(c, "Required", ui.TextStyle{}).Pos(0, 80).Ref(errRef)
 
 			control.Checkbox(c, cbState, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
-				cbRef = ui.UseRef(c)
+				cbRef = ui.Use[ui.Ref](c)
 				h.Ref(cbRef).Size(ui.Px(24), ui.Px(24)).Pos(0, 0)
 			}, control.CheckboxOpts{
 				Label:           "Agree",
@@ -248,7 +248,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 			})
 
 			control.Switch(c, swState, func(c *ui.Ctx, h ui.Handle, on bool) {
-				swRef = ui.UseRef(c)
+				swRef = ui.Use[ui.Ref](c)
 				h.Ref(swRef).Size(ui.Px(40), ui.Px(22)).Pos(0, 40)
 			}, control.SwitchOpts{
 				Label: "Notifications",
@@ -340,11 +340,11 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 	var itemRefs [3]*ui.Ref
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		grpRef = ui.UseRef(c)
+		grpRef = ui.Use[ui.Ref](c)
 		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, ih ui.Handle, item string, checked bool) {
 			for i, s := range items {
 				if s == item {
-					ref := ui.UseRef(c)
+					ref := ui.Use[ui.Ref](c)
 					itemRefs[i] = ref
 					ih.Ref(ref)
 				}
@@ -393,9 +393,9 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		segRef = ui.UseRef(c)
+		segRef = ui.Use[ui.Ref](c)
 		control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
-			ref := ui.UseRef(c)
+			ref := ui.Use[ui.Ref](c)
 			itemRefs[st.Index] = ref
 			states[st.Index] = st
 			ih.Ref(ref).Size(ui.Px(60), ui.Px(28))
@@ -437,8 +437,8 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if active.Peek() != "Month" || !itemRefs[2].IsFocused() {
-		t.Fatalf("ArrowRight active=%q focused2=%v", active.Peek(), itemRefs[2].IsFocused())
+	if active.Peek() != "Month" || !itemRefs[2].IsFocused(nil) {
+		t.Fatalf("ArrowRight active=%q focused2=%v", active.Peek(), itemRefs[2].IsFocused(nil))
 	}
 
 	// End -> Year(3), ArrowRight wraps -> Day(0)
@@ -468,7 +468,7 @@ func TestRadioGroupReadOnlyMovesFocusWithoutMutating(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
-			ref := ui.UseRef(c)
+			ref := ui.Use[ui.Ref](c)
 			refs[st.Index] = ref
 			ih.Ref(ref).Size(ui.Px(50), ui.Px(28))
 		}, control.RadioGroupOpts[string]{
@@ -484,7 +484,7 @@ func TestRadioGroupReadOnlyMovesFocusWithoutMutating(t *testing.T) {
 	refs[0].Focus()
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !refs[1].IsFocused() {
+	if !refs[1].IsFocused(nil) {
 		t.Fatal("ReadOnly RadioGroup should still rove focus")
 	}
 	if active.Peek() != "A" {
@@ -531,7 +531,7 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 	var pRef, mRef *ui.Ref
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
-			pRef = ui.UseRef(c)
+			pRef = ui.Use[ui.Ref](c)
 			control.Progress(c, 42, control.ProgressOpts{
 				Min:       10,
 				Max:       90,
@@ -547,7 +547,7 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 				Label:         "Syncing",
 			}).Size(ui.Px(120), ui.Px(8))
 
-			mRef = ui.UseRef(c)
+			mRef = ui.Use[ui.Ref](c)
 			control.Meter(c, 150, control.MeterOpts{
 				Min:       0,
 				Max:       100,

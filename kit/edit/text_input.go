@@ -255,11 +255,13 @@ const (
 type textFieldCtrl struct {
 	buf               *TextBuffer
 	rev               *ui.State[uint64]
-	caretVisible      *ui.State[bool]
-	blinkSlot         uint8
+	fieldRef          ui.Ref
+	caretVisible      bool
+	blinkActive       bool
+	blinkDeadline     time.Duration
 	blinkResetPending bool
 	lastBlinkRev      uint64
-	ctxMenuOpen       *ui.State[bool]
+	ctxMenuOpen       ui.State[bool]
 	ctxMenuPos        [2]float32
 	rootBounds        geom.RectF
 	hasRootBounds     bool
@@ -302,30 +304,22 @@ type textFieldOptsKey struct {
 	forceEpoch       uint64
 }
 
-func newTextFieldCtrl(initial string) *textFieldCtrl {
+func initTextFieldCtrl(fc *textFieldCtrl, initial string) {
 	buf := NewTextBuffer(initial)
-	return &textFieldCtrl{
-		buf:          buf,
-		rev:          buf.rev,
-		caretVisible: ui.NewState(true),
-		ctxMenuOpen:  ui.NewState(false),
-	}
+	fc.buf = buf
+	fc.rev = &buf.rev
+	fc.caretVisible = true
 }
 
 func (fc *textFieldCtrl) resetCaretBlink(bump bool) {
 	fc.blinkResetPending = true
-	if fc.caretVisible != nil && !fc.caretVisible.Peek() {
-		fc.caretVisible.Set(true)
-	}
+	fc.caretVisible = true
 	if bump && fc.rev != nil {
 		fc.rev.Set(fc.rev.Peek() + 1)
 	}
 }
 
 func (fc *textFieldCtrl) syncCaretBlink(c *ui.Ctx, focused, disabled bool) bool {
-	if fc.caretVisible == nil {
-		fc.caretVisible = ui.NewState(true)
-	}
 	curRev := uint64(0)
 	if fc.rev != nil {
 		curRev = fc.rev.Peek()
@@ -333,32 +327,37 @@ func (fc *textFieldCtrl) syncCaretBlink(c *ui.Ctx, focused, disabled bool) bool 
 	if curRev != fc.lastBlinkRev {
 		fc.lastBlinkRev = curRev
 		fc.blinkResetPending = true
-		if !fc.caretVisible.Peek() {
-			fc.caretVisible.Set(true)
-		}
+		fc.caretVisible = true
 	}
 	reduceMotion := c != nil && c.Env().Preferences.ReduceMotion
 	activeBlink := focused && !disabled && !fc.buf.HasSelection() && !fc.dragActive && !reduceMotion
 	if !activeBlink {
+		fc.blinkActive = false
 		fc.blinkResetPending = false
-		if !fc.caretVisible.Peek() {
-			fc.caretVisible.Set(true)
-		}
-	} else if fc.blinkResetPending {
-		fc.blinkResetPending = false
-		fc.blinkSlot ^= 1
-		if !fc.caretVisible.Peek() {
-			fc.caretVisible.Set(true)
-		}
+		fc.caretVisible = true
+		return focused && !disabled
 	}
-	visible := fc.caretVisible.Get(c)
-	ui.Key(c, fc.blinkSlot, func() {
-		ui.After(c, activeBlink, caretBlinkInterval, func() {
-			fc.caretVisible.Set(!fc.caretVisible.Peek())
-			fc.blinkSlot ^= 1
-		})
-	})
-	return focused && !disabled && (!activeBlink || visible)
+	now := time.Duration(0)
+	if c != nil {
+		now = c.Now()
+	}
+	if !fc.blinkActive || fc.blinkResetPending {
+		fc.blinkActive = true
+		fc.blinkResetPending = false
+		fc.caretVisible = true
+		fc.blinkDeadline = now + caretBlinkInterval
+	} else if now >= fc.blinkDeadline {
+		fc.caretVisible = !fc.caretVisible
+		fc.blinkDeadline = now + caretBlinkInterval
+	}
+	if c != nil {
+		rem := fc.blinkDeadline - now
+		if rem <= 0 {
+			rem = caretBlinkInterval
+		}
+		c.WakeAfter(rem)
+	}
+	return fc.caretVisible
 }
 
 func (fc *textFieldCtrl) updateOrigin() {
@@ -616,9 +615,7 @@ func (fc *textFieldCtrl) openContextMenu(c *ui.Ctx, x, y float32, canCmd func(st
 		}
 	}
 	fc.ctxMenuPos = [2]float32{x, y}
-	if fc.ctxMenuOpen != nil {
-		fc.ctxMenuOpen.Set(true)
-	}
+	fc.ctxMenuOpen.Set(true)
 }
 
 func renderEditContextMenu(
@@ -629,12 +626,9 @@ func renderEditContextMenu(
 	runCmd func(string),
 	custom func(c *ui.Ctx, p TextContextMenuParts),
 ) {
-	if fc.ctxMenuOpen == nil {
-		return
-	}
 	ui.Scope(c, func(c *ui.Ctx) {
 		p := TextContextMenuParts{
-			Open:         fc.ctxMenuOpen,
+			Open:         &fc.ctxMenuOpen,
 			IsOpen:       fc.ctxMenuOpen.Get(c),
 			X:            fc.ctxMenuPos[0],
 			Y:            fc.ctxMenuPos[1],
@@ -976,19 +970,19 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		maskChar = '•'
 	}
 
-	ctrl := ui.Use(c, func() *textFieldCtrl {
+	ctrl := ui.Use(c, func(fc *textFieldCtrl) {
 		initStr := ""
 		if value != nil {
 			initStr = value.Peek()
 		}
-		return newTextFieldCtrl(initStr)
+		initTextFieldCtrl(fc, initStr)
 	})
-	fieldRef := ui.UseRef(c)
+	fieldRef := &ctrl.fieldRef
 	h = h.Ref(fieldRef)
 	if o.Buffer != nil {
 		o.Buffer.ensureState()
 		ctrl.buf = o.Buffer
-		ctrl.rev = o.Buffer.rev
+		ctrl.rev = &o.Buffer.rev
 	}
 	buf := ctrl.buf
 	buf.Multiline = false
@@ -1260,7 +1254,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				accessOn:         ctrl.accessOn,
 				forceEpoch:       ctrl.forceEpoch,
 			}
-			ui.Memo(c, optsKey, func(c *ui.Ctx) {
+			ui.Memo(c, optsKey, func(c *ui.Ctx, _ textFieldOptsKey) {
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -1277,7 +1271,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 
 				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0
-				focused := fieldRef.IsFocused()
+				focused := fieldRef.IsFocused(c)
 				caretShown := ctrl.syncCaretBlink(c, focused, o.Disabled)
 
 				if o.Render != nil {
@@ -1338,21 +1332,23 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					})
 				}
 
-				th := ui.TextState(c, buf.displayState, o.Style).
-					NoWrap().
-					OnLayout(func(bounds, _ geom.RectF) {
-						ctrl.textBounds = bounds
-						ctrl.hasTextBounds = true
-						ctrl.updateOrigin()
-					})
-				if buf.scrollX != 0 {
-					th = th.TranslateX(-buf.scrollX)
-				}
-				if empty && !o.PlaceholderColor.IsZero() {
-					th = th.Fg(o.PlaceholderColor)
-				} else if !o.TextColor.IsZero() {
-					th = th.Fg(o.TextColor)
-				}
+				ui.Scope(c, func(c *ui.Ctx) {
+					th := ui.Text(c, buf.displayState.Get(c), o.Style).
+						NoWrap().
+						OnLayout(func(bounds, _ geom.RectF) {
+							ctrl.textBounds = bounds
+							ctrl.hasTextBounds = true
+							ctrl.updateOrigin()
+						})
+					if buf.scrollX != 0 {
+						th = th.TranslateX(-buf.scrollX)
+					}
+					if empty && !o.PlaceholderColor.IsZero() {
+						th = th.Fg(o.PlaceholderColor)
+					} else if !o.TextColor.IsZero() {
+						th = th.Fg(o.TextColor)
+					}
+				})
 				if caretShown || hasMarked {
 					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						ox, oy := float64(buf.originX), float64(buf.originY)

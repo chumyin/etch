@@ -45,33 +45,28 @@ type HoverCardContent struct {
 }
 
 type hoverCardSlot struct {
-	open         *ui.State[bool]
-	wantOpen     *ui.State[bool]
-	pendingOpen  *ui.State[bool]
-	pendingClose *ui.State[bool]
-	trigRef      *ui.Ref
-	cardRef      *ui.Ref
-	o            HoverCardOpts
-	openDelay    time.Duration
-	closeDelay   time.Duration
-	trigHover    bool
-	cardHover    bool
-	hoverWant    bool
-	focusWant    bool
-	wasDisabled  bool
+	open             ui.State[bool]
+	wantOpen         ui.State[bool]
+	pendingOpen      ui.State[bool]
+	pendingClose     ui.State[bool]
+	trigRef          ui.Ref
+	cardRef          ui.Ref
+	o                HoverCardOpts
+	openDelay        time.Duration
+	closeDelay       time.Duration
+	openDeadline     time.Duration
+	hasOpenDeadline  bool
+	closeDeadline    time.Duration
+	hasCloseDeadline bool
+	trigHover        bool
+	cardHover        bool
+	hoverWant        bool
+	focusWant        bool
+	wasDisabled      bool
 }
 
 func useHoverCardSlot(c *ui.Ctx, o HoverCardOpts) *hoverCardSlot {
-	slot := ui.Use(c, func() *hoverCardSlot {
-		return &hoverCardSlot{
-			open:         ui.NewState(false),
-			wantOpen:     ui.NewState(false),
-			pendingOpen:  ui.NewState(false),
-			pendingClose: ui.NewState(false),
-			trigRef:      ui.NewRef(),
-			cardRef:      ui.NewRef(),
-		}
-	})
+	slot := ui.Use[hoverCardSlot](c)
 	openDelay := defaultHoverCardOpenDelay
 	if o.OpenDelay > 0 || o.HasOpenDelay {
 		openDelay = max(o.OpenDelay, 0)
@@ -97,11 +92,13 @@ func (s *hoverCardSlot) setOpen(v bool) {
 }
 
 func (s *hoverCardSlot) closeImmediate(restoreFocus bool) {
-	wasInside := restoreFocus && s.cardRef.FocusWithin()
+	wasInside := restoreFocus && s.cardRef.FocusWithin(nil)
 	s.trigHover = false
 	s.cardHover = false
 	s.hoverWant = false
 	s.focusWant = false
+	s.hasOpenDeadline = false
+	s.hasCloseDeadline = false
 	s.wantOpen.Set(false)
 	s.pendingOpen.Set(false)
 	s.pendingClose.Set(false)
@@ -112,6 +109,8 @@ func (s *hoverCardSlot) closeImmediate(restoreFocus bool) {
 }
 
 func (s *hoverCardSlot) showImmediate() {
+	s.hasOpenDeadline = false
+	s.hasCloseDeadline = false
 	s.pendingOpen.Set(false)
 	s.pendingClose.Set(false)
 	s.setOpen(true)
@@ -122,6 +121,7 @@ func (s *hoverCardSlot) scheduleLeave() {
 	if s.hoverWant || s.focusWant {
 		return
 	}
+	s.hasOpenDeadline = false
 	s.wantOpen.Set(false)
 	s.pendingOpen.Set(false)
 	if !s.open.Peek() {
@@ -130,6 +130,7 @@ func (s *hoverCardSlot) scheduleLeave() {
 	if s.closeDelay <= 0 {
 		s.closeImmediate(false)
 	} else {
+		s.hasCloseDeadline = false
 		s.pendingClose.Set(true)
 	}
 }
@@ -141,6 +142,7 @@ func (s *hoverCardSlot) onTriggerHover(entered bool, _ *ui.InputEvent) {
 	if entered {
 		s.trigHover = true
 		s.hoverWant = true
+		s.hasCloseDeadline = false
 		s.pendingClose.Set(false)
 		s.wantOpen.Set(true)
 		if s.open.Peek() {
@@ -149,6 +151,7 @@ func (s *hoverCardSlot) onTriggerHover(entered bool, _ *ui.InputEvent) {
 		if s.openDelay <= 0 {
 			s.showImmediate()
 		} else {
+			s.hasOpenDeadline = false
 			s.pendingOpen.Set(true)
 		}
 		return
@@ -164,6 +167,7 @@ func (s *hoverCardSlot) onCardHover(entered bool, _ *ui.InputEvent) {
 	if entered {
 		s.cardHover = true
 		s.hoverWant = true
+		s.hasCloseDeadline = false
 		s.pendingClose.Set(false)
 		s.wantOpen.Set(true)
 		return
@@ -181,7 +185,7 @@ func (s *hoverCardSlot) onKeyDown(ev *ui.InputEvent) {
 
 func (s *hoverCardSlot) wireTrigger(h ui.Handle) ui.Handle {
 	return h.
-		Ref(s.trigRef).
+		Ref(&s.trigRef).
 		Input(ui.Input{
 			OnPointerHover: s.onTriggerHover,
 			OnKeyDown:      s.onKeyDown,
@@ -198,7 +202,7 @@ func (s *hoverCardSlot) wireTrigger(h ui.Handle) ui.Handle {
 			if !s.focusWant {
 				return
 			}
-			if s.cardRef.FocusWithin() {
+			if s.cardRef.FocusWithin(nil) {
 				return
 			}
 			s.focusWant = false
@@ -246,7 +250,7 @@ func HoverCard(
 			renderTrigger(c, trigH, isOpen)
 		}
 		if isOpen {
-			trigH.AddControls(slot.cardRef)
+			trigH.AddControls(&slot.cardRef)
 		}
 		out = trigH
 		renderHoverCardPortal(c, slot, trigH.Key(), anchor, renderContent)
@@ -275,7 +279,7 @@ func AttachHoverCard(
 	ui.Key(c, el.Key(), func() {
 		ui.Key(c, "hover-card", func() {
 			slot := useHoverCardSlot(c, o)
-			el = slot.wireTrigger(el).AddControls(slot.cardRef)
+			el = slot.wireTrigger(el).AddControls(&slot.cardRef)
 			ui.Scope(c, func(c *ui.Ctx) {
 				renderHoverCardPortal(c, slot, el.Key(), anchor, renderContent)
 			})
@@ -306,6 +310,8 @@ func renderHoverCardPortal(
 			slot.setOpen(false)
 			isOpen = false
 		}
+		slot.hasOpenDeadline = false
+		slot.hasCloseDeadline = false
 		slot.wantOpen.Set(false)
 		slot.pendingOpen.Set(false)
 		slot.pendingClose.Set(false)
@@ -314,37 +320,58 @@ func renderHoverCardPortal(
 		pendingClose = false
 	}
 
-	ui.Key(c, "open-timer", func() {
-		ui.After(c, pendingOpen && !isOpen && wantOpen && !o.Disabled, slot.openDelay, func() {
+	now := c.Now()
+	if pendingOpen && !isOpen && wantOpen && !o.Disabled {
+		if !slot.hasOpenDeadline {
+			slot.openDeadline = now + slot.openDelay
+			slot.hasOpenDeadline = true
+		}
+		if now >= slot.openDeadline {
+			slot.hasOpenDeadline = false
 			slot.pendingOpen.Set(false)
 			if slot.wantOpen.Peek() && !slot.o.Disabled {
 				slot.setOpen(true)
+				isOpen = true
 			}
-		})
-	})
+		} else {
+			c.WakeAfter(slot.openDeadline - now)
+		}
+	} else {
+		slot.hasOpenDeadline = false
+	}
 
-	ui.Key(c, "close-timer", func() {
-		ui.After(c, pendingClose && isOpen && !wantOpen, slot.closeDelay, func() {
+	if pendingClose && isOpen && !wantOpen {
+		if !slot.hasCloseDeadline {
+			slot.closeDeadline = now + slot.closeDelay
+			slot.hasCloseDeadline = true
+		}
+		if now >= slot.closeDeadline {
+			slot.hasCloseDeadline = false
 			slot.pendingClose.Set(false)
 			if !slot.wantOpen.Peek() && slot.open.Peek() {
 				slot.setOpen(false)
+				isOpen = false
 			}
-		})
-	})
+		} else {
+			c.WakeAfter(slot.closeDeadline - now)
+		}
+	} else {
+		slot.hasCloseDeadline = false
+	}
 
 	shown := isOpen && !o.Disabled
 	runOverlayTransition(c, shown, o.Transition, func(c *ui.Ctx, st OverlayState) {
-		portal := ui.Portal(c, ui.PortalOpts{
+		portal := ui.Box(c).Portal(ui.PortalOpts{
 			ZOrder:          o.ZOrder,
 			ModalExempt:     false,
 			DismissOnEscape: !o.NoDismissOnEscape && shown,
-			AnchorRef:       slot.trigRef,
+			AnchorRef:       &slot.trigRef,
 			Anchor:          anchor,
 			OnDismiss: func(ui.DismissReason) {
 				slot.closeImmediate(true)
 			},
 		}).
-			Ref(slot.cardRef).
+			Ref(&slot.cardRef).
 			Access(ui.Access{
 				Role:        input.RolePopup,
 				Label:       o.Label,

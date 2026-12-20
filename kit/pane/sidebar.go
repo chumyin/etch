@@ -25,20 +25,24 @@ type SidebarState struct {
 	Collapsed *ui.State[bool]
 }
 
-// NewSidebarState initializes a SidebarState with defaultWidth and collapsed.
-func NewSidebarState(defaultWidth float32, collapsed bool) *SidebarState {
+func initSidebarState(s *SidebarState, defaultWidth float32, collapsed bool) {
 	if defaultWidth <= 0 {
 		defaultWidth = 240
 	}
-	return &SidebarState{
-		Width:     ui.NewState(defaultWidth),
-		Collapsed: ui.NewState(collapsed),
-	}
+	s.Width = ui.NewState(defaultWidth)
+	s.Collapsed = ui.NewState(collapsed)
+}
+
+// NewSidebarState initializes a SidebarState with defaultWidth and collapsed.
+func NewSidebarState(defaultWidth float32, collapsed bool) *SidebarState {
+	s := &SidebarState{}
+	initSidebarState(s, defaultWidth, collapsed)
+	return s
 }
 
 // UseSidebarState creates or reuses a SidebarState scoped to c.
 func UseSidebarState(c *ui.Ctx, defaultWidth float32, collapsed bool) *SidebarState {
-	return ui.Use(c, func() *SidebarState { return NewSidebarState(defaultWidth, collapsed) })
+	return ui.Use(c, func(s *SidebarState) { initSidebarState(s, defaultWidth, collapsed) })
 }
 
 // SidebarHandleState describes the live interactive state of a Sidebar resize handle.
@@ -150,11 +154,11 @@ type SidebarOpts struct {
 }
 
 type sidebarCtrl struct {
-	fallbackWidth     *ui.State[float32]
-	fallbackCollapsed *ui.State[bool]
-	hovered           *ui.State[bool]
-	focused           *ui.State[bool]
-	dragState         *ui.State[bool]
+	fallbackWidth     ui.State[float32]
+	fallbackCollapsed ui.State[bool]
+	hovered           ui.State[bool]
+	focused           ui.State[bool]
+	dragState         ui.State[bool]
 	dragging          bool
 	moved             bool
 	startPos          float32
@@ -217,23 +221,17 @@ func Sidebar(
 
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			st := ui.Use(c, func() *sidebarCtrl {
-				return &sidebarCtrl{
-					fallbackWidth:     ui.NewState(defaultW),
-					fallbackCollapsed: ui.NewState(false),
-					hovered:           ui.NewState(false),
-					focused:           ui.NewState(false),
-					dragState:         ui.NewState(false),
-				}
+			st := ui.Use(c, func(s *sidebarCtrl) {
+				s.fallbackWidth.Set(defaultW)
 			})
 
 			widthState := o.Width
 			if widthState == nil {
-				widthState = st.fallbackWidth
+				widthState = &st.fallbackWidth
 			}
 			collapsedState := o.Collapsed
 			if collapsedState == nil {
-				collapsedState = st.fallbackCollapsed
+				collapsedState = &st.fallbackCollapsed
 			}
 
 			rawW := widthState.Get(c)
@@ -271,7 +269,7 @@ func Sidebar(
 				setCollapsed(!collapsedState.Peek())
 			}
 
-			sidebarRef := ui.UseRef(c)
+			sidebarRef := ui.Use[ui.Ref](c)
 			buildSidebar := func() {
 				var states input.AccessStates
 				if !isCollapsed {
@@ -584,8 +582,8 @@ type PanelGroupOpts struct {
 // PanelGroupState holds mutable normalized panel shares and collapsed flags for
 // a PanelGroup.
 type PanelGroupState struct {
-	sizes       *ui.State[[]float32]
-	collapsed   *ui.State[[]bool]
+	sizes       ui.State[[]float32]
+	collapsed   ui.State[[]bool]
 	initial     []float32
 	saved       []float32
 	mins        []float32
@@ -596,22 +594,19 @@ type PanelGroupState struct {
 
 // NewPanelGroupState initializes a PanelGroupState from specs.
 func NewPanelGroupState(specs []PanelSpec) *PanelGroupState {
-	s := &PanelGroupState{
-		sizes:     ui.NewState[[]float32](nil),
-		collapsed: ui.NewState[[]bool](nil),
-	}
+	s := &PanelGroupState{}
 	s.initFromSpecs(specs)
 	return s
 }
 
 // UsePanelGroupState creates or reuses a PanelGroupState scoped to c.
 func UsePanelGroupState(c *ui.Ctx, specs []PanelSpec) *PanelGroupState {
-	return ui.Use(c, func() *PanelGroupState { return NewPanelGroupState(specs) })
+	return ui.Use(c, func(s *PanelGroupState) { s.initFromSpecs(specs) })
 }
 
 // Sizes returns a copy of the current normalized panel shares (summing to 1).
 func (s *PanelGroupState) Sizes() []float32 {
-	if s == nil || s.sizes == nil {
+	if s == nil {
 		return nil
 	}
 	return cloneF32(s.sizes.Peek())
@@ -619,7 +614,7 @@ func (s *PanelGroupState) Sizes() []float32 {
 
 // Collapsed returns a copy of the current per-panel collapsed flags.
 func (s *PanelGroupState) Collapsed() []bool {
-	if s == nil || s.collapsed == nil {
+	if s == nil {
 		return nil
 	}
 	return cloneBool(s.collapsed.Peek())
@@ -708,8 +703,8 @@ func (s *PanelGroupState) syncSpecs(specs []PanelSpec) {
 }
 
 type panelGroupCtrl struct {
-	fallback    *PanelGroupState
-	extent      *ui.State[float32]
+	fallback    PanelGroupState
+	extent      ui.State[float32]
 	extentVal   float32
 	hovered     []*ui.State[bool]
 	focused     []*ui.State[bool]
@@ -780,17 +775,14 @@ func PanelGroup(
 
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			ctrl := ui.Use(c, func() *panelGroupCtrl {
-				return &panelGroupCtrl{
-					fallback:   NewPanelGroupState(specs),
-					extent:     ui.NewState[float32](0),
-					dragHandle: -1,
-				}
+			ctrl := ui.Use(c, func(p *panelGroupCtrl) {
+				p.fallback.initFromSpecs(specs)
+				p.dragHandle = -1
 			})
 
 			st := state
 			if st == nil {
-				st = ctrl.fallback
+				st = &ctrl.fallback
 			}
 			st.syncSpecs(specs)
 			ctrl.ensureHandleStates(max(len(specs)-1, 0))

@@ -44,13 +44,13 @@ type SplitPaneOpts struct {
 }
 
 type splitPaneState struct {
-	extent        *ui.State[float32]
+	extent        ui.State[float32]
 	extentVal     float32
-	hovered       *ui.State[bool]
-	focused       *ui.State[bool]
-	dragState     *ui.State[bool]
-	collapsed     *ui.State[bool]
-	fallbackRatio *ui.State[float32]
+	hovered       ui.State[bool]
+	focused       ui.State[bool]
+	dragState     ui.State[bool]
+	collapsed     ui.State[bool]
+	fallbackRatio ui.State[float32]
 	savedRatio    float32
 	dragging      bool
 	startPos      float32
@@ -97,24 +97,17 @@ func SplitPane(
 
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			st := ui.Use(c, func() *splitPaneState {
+			st := ui.Use(c, func(s *splitPaneState) {
 				initRatio := float32(0.5)
 				if o.DefaultRatio > 0 {
 					initRatio = clamp01(o.DefaultRatio)
 				}
-				return &splitPaneState{
-					extent:        ui.NewState[float32](0),
-					hovered:       ui.NewState(false),
-					focused:       ui.NewState(false),
-					dragState:     ui.NewState(false),
-					collapsed:     ui.NewState(false),
-					fallbackRatio: ui.NewState(initRatio),
-				}
+				s.fallbackRatio.Set(initRatio)
 			})
 
 			ratioState := ratio
 			if ratioState == nil {
-				ratioState = st.fallbackRatio
+				ratioState = &st.fallbackRatio
 			}
 
 			rawRatio := ratioState.Get(c)

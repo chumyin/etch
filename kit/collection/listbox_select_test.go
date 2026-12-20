@@ -106,7 +106,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	}
 
 	// Single Listbox keyboard: ArrowDown skips disabled "Banana" -> lands on "Cherry", Enter selects & activates.
-	tv.View().Focus(itemKeys[0])
+	tv.Focus(itemKeys[0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
@@ -215,7 +215,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	}
 
 	// Closed-trigger typeahead 'g' -> jumps straight to "Gamma".
-	tv.View().Focus(trigKey)
+	tv.Focus(trigKey)
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyG, Text: "g", Timestamp: 50 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "Gamma" {

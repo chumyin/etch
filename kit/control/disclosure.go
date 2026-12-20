@@ -45,13 +45,13 @@ func Disclosure(
 	}
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		localOpen := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+		localOpen := ui.UseState(c, false)
 		openState := open
 		if openState == nil {
 			openState = localOpen
 		}
 		isOpen := openState.Get(c)
-		panelRef := ui.UseRef(c)
+		panelRef := ui.Use[ui.Ref](c)
 
 		setOpen := func(next bool) {
 			if o.Disabled {
@@ -178,7 +178,7 @@ type AccordionItemParts struct {
 
 type accordionState struct {
 	roving     *focus.RovingController
-	focusedIdx *ui.State[int]
+	focusedIdx ui.State[int]
 	panelRefs  []*ui.Ref
 	comparable bool
 }
@@ -228,12 +228,10 @@ func Accordion[T any](
 				Orientation: orient,
 				Loop:        loop,
 			}
-			st := ui.Use(c, func() *accordionState {
-				return &accordionState{
-					roving:     focus.NewRovingController(rovingOpts),
-					focusedIdx: ui.NewState(-1),
-					comparable: itemComparable[T]("Accordion", o.ItemKey != nil),
-				}
+			st := ui.Use(c, func(st *accordionState) {
+				st.roving = focus.NewRovingController(rovingOpts)
+				st.focusedIdx.Set(-1)
+				st.comparable = itemComparable[T]("Accordion", o.ItemKey != nil)
 			})
 			match := itemMatcher[T]{key: o.ItemKey, comparable: st.comparable}
 			st.roving.SetOpts(rovingOpts)
@@ -246,7 +244,7 @@ func Accordion[T any](
 			}
 			for i := range items {
 				if st.panelRefs[i] == nil {
-					st.panelRefs[i] = ui.NewRef()
+					st.panelRefs[i] = &ui.Ref{}
 				}
 			}
 
@@ -314,7 +312,7 @@ func Accordion[T any](
 				v := itemVal
 				ui.Key(c, idx, func() {
 					ui.Scope(c, func(c *ui.Ctx) {
-						headerRef := ui.UseRef(c)
+						headerRef := ui.Use[ui.Ref](c)
 						var curOpen []T
 						if openItems != nil {
 							curOpen = openItems.Get(c)

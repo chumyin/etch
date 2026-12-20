@@ -46,7 +46,7 @@ type colorPickerMem struct {
 
 	h, s, v, a float32
 	lastExt    ui.Color
-	rev        *ui.State[uint64]
+	rev        ui.State[uint64]
 	colorState *ui.State[ui.Color]
 	opts       ColorPickerOpts
 }
@@ -78,17 +78,14 @@ func ColorPicker(
 			ext = ui.RGBA(1, 0, 0, 1)
 		}
 
-		mem := ui.Use(c, func() *colorPickerMem {
+		mem := ui.Use(c, func(m *colorPickerMem) {
 			h, s, v := RGBToHSV(ext)
 			_, _, _, ea := ext.RGBA()
-			return &colorPickerMem{
-				h:       h,
-				s:       s,
-				v:       v,
-				a:       clamp01f32(ea),
-				lastExt: ext,
-				rev:     ui.NewState(uint64(0)),
-			}
+			m.h = h
+			m.s = s
+			m.v = v
+			m.a = clamp01f32(ea)
+			m.lastExt = ext
 		})
 		_ = mem.rev.Get(c)
 		mem.colorState = color

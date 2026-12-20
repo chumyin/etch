@@ -41,7 +41,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 				indKey = ind.Key()
 				ind.Bg(ui.Hex(0x3366FF)).Radius(6)
 				parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
-					itemRefs[st.Index] = ui.UseRef(c)
+					itemRefs[st.Index] = ui.Use[ui.Ref](c)
 					ih.Ref(itemRefs[st.Index])
 					segStates[st.Index] = st
 					// Varying widths to verify both IndicatorX and IndicatorW animate smoothly.
@@ -149,7 +149,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if active.Peek() != "Month" {
 		t.Fatalf("ArrowRight active = %q, want Month", active.Peek())
 	}
-	if !itemRefs[2].IsFocused() {
+	if !itemRefs[2].IsFocused(nil) {
 		t.Fatal("expected focus on Month (index 2)")
 	}
 	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n == 0 {
@@ -250,7 +250,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 			lastParts = parts
 			parts.Root.PadAll(2).Gap(4)
 			parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
-				itemRefs[st.Index] = ui.UseRef(c)
+				itemRefs[st.Index] = ui.Use[ui.Ref](c)
 				ih.Ref(itemRefs[st.Index]).Size(ui.Px(80), ui.Px(28))
 			})
 		}, nav.SegmentedOpts[string]{
@@ -315,7 +315,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 		nav.Segmented(c, nil, []string{"One", "Two"}, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 			uncontrolledParts = parts
 			parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
-				uncontrolledRefs[st.Index] = ui.UseRef(c)
+				uncontrolledRefs[st.Index] = ui.Use[ui.Ref](c)
 				ih.Ref(uncontrolledRefs[st.Index]).Size(ui.Px(60), ui.Px(28))
 			})
 		}, nav.SegmentedOpts[string]{NoLoop: true})

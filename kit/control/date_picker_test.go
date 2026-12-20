@@ -17,7 +17,7 @@ func TestDatePickerSingleOpenSelectAutoCloseAndFocusRestore(t *testing.T) {
 
 	selected := ui.NewState(time.Time{})
 	open := ui.NewState(false)
-	trigRef := ui.NewRef()
+	trigRef := &ui.Ref{}
 	var dismissReasons []focus.DismissReason
 	var gotSelected []time.Time
 
@@ -110,7 +110,7 @@ func TestDatePickerSingleOpenSelectAutoCloseAndFocusRestore(t *testing.T) {
 	if len(dismissReasons) != 1 || dismissReasons[0] != focus.DismissSelection {
 		t.Fatalf("dismissReasons = %v, want [DismissSelection]", dismissReasons)
 	}
-	if !trigRef.IsFocused() {
+	if !trigRef.IsFocused(nil) {
 		t.Fatal("expected focus restored to trigger after selection close")
 	}
 
@@ -122,7 +122,7 @@ func TestDatePickerRangeStaysOpenUntilComplete(t *testing.T) {
 
 	rng := ui.NewState(control.DateRange{})
 	open := ui.NewState(false)
-	trigRef := ui.NewRef()
+	trigRef := &ui.Ref{}
 	cellRefs := map[string]*ui.Ref{}
 	var trigText string
 
@@ -144,7 +144,7 @@ func TestDatePickerRangeStaysOpenUntilComplete(t *testing.T) {
 					key := st.Date.Format("2006-01-02")
 					r, ok := cellRefs[key]
 					if !ok {
-						r = ui.NewRef()
+						r = &ui.Ref{}
 						cellRefs[key] = r
 					}
 					h.Ref(r).Size(ui.Px(24), ui.Px(22)).Body(func() {
@@ -193,7 +193,7 @@ func TestDatePickerRangeStaysOpenUntilComplete(t *testing.T) {
 	if trigText != "2026-04-12 – 2026-04-18" {
 		t.Fatalf("trigText = %q, want 2026-04-12 – 2026-04-18", trigText)
 	}
-	if !trigRef.IsFocused() {
+	if !trigRef.IsFocused(nil) {
 		t.Fatal("expected focus restored to trigger after range completion")
 	}
 
@@ -204,7 +204,7 @@ func TestDatePickerDismissEscapeOutsideAndTriggerToggle(t *testing.T) {
 	t.Parallel()
 
 	open := ui.NewState(false)
-	trigRef := ui.NewRef()
+	trigRef := &ui.Ref{}
 	var reasons []focus.DismissReason
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -240,7 +240,7 @@ func TestDatePickerDismissEscapeOutsideAndTriggerToggle(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("expected closed after Escape")
 	}
-	if !trigRef.IsFocused() {
+	if !trigRef.IsFocused(nil) {
 		t.Fatal("expected trigger focused after Escape")
 	}
 
@@ -290,7 +290,7 @@ func TestDatePickerTriggerIgnoresModifiedActivateKeys(t *testing.T) {
 	for _, mod := range []input.Modifiers{input.ModPrimary, input.ModCtrl, input.ModSuper, input.ModAlt} {
 		for _, key := range []input.Key{input.KeyEnter, input.KeySpace} {
 			open := ui.NewState(false)
-			trigRef := ui.NewRef()
+			trigRef := &ui.Ref{}
 			shortcutHits := 0
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, key, mod, func() { shortcutHits++ })

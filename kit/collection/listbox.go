@@ -20,7 +20,7 @@ type ListboxItemState struct {
 }
 
 // ListboxOpts configures a headless Listbox with roving focus, typeahead,
-// single or multi-item selection, and optional pull-based ui.Viewport virtualization.
+// single or multi-item selection, and optional pull-based ui.ForN virtualization.
 //
 // ItemKey identifies items of non-comparable T (e.g. structs holding slices);
 // comparable T is identified by value when ItemKey is nil. When set, ItemKey is
@@ -76,7 +76,7 @@ func resolveItemLabel[T any](item T, fn func(T) string) string {
 // Listbox renders a headless, WAI-ARIA compliant single- or multi-select list
 // inside an isolated ui.Scope with roving focus, typeahead search, Shift-range,
 // Ctrl/Cmd-toggle, Arrow/Home/End/PageUp/PageDown/Enter/Space keyboarding, and
-// pull-based ui.Viewport virtualization when Scroll and ItemHeight are provided.
+// pull-based ui.ForN virtualization when Scroll and ItemHeight are provided.
 func Listbox[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
@@ -158,7 +158,7 @@ func Listbox[T any](
 				Loop:        o.Loop,
 			}
 
-			ctrl := ui.Use(c, func() *listboxController[T] {
+			ctrl := ui.Use(c, func(lc *listboxController[T]) {
 				cmp := isComparable[T]()
 				keys := newItemKeys("Listbox", "ListboxOpts.ItemKey", cmp, o.ItemKey)
 				initIdx := -1
@@ -173,14 +173,12 @@ func Listbox[T any](
 						own = focus.NewKeyedSelectionModel[T](o.SelectionMode, o.ItemKey)
 					}
 				}
-				return &listboxController[T]{
-					comparable:      cmp,
-					roving:          focus.NewRovingController(rovingOpts, max(initIdx, 0)),
-					focusedIdx:      ui.NewState(-1),
-					ownSel:          own,
-					mountedRefs:     make(map[int]*ui.Ref, 32),
-					pendingFocusIdx: -1,
-				}
+				lc.comparable = cmp
+				lc.roving = focus.NewRovingController(rovingOpts, max(initIdx, 0))
+				lc.focusedIdx = ui.NewState(-1)
+				lc.ownSel = own
+				lc.mountedRefs = make(map[int]*ui.Ref, 32)
+				lc.pendingFocusIdx = -1
 			})
 			ctrl.roving.SetOpts(rovingOpts)
 			if o.TypeaheadReset > 0 {
@@ -316,7 +314,7 @@ func Listbox[T any](
 					itemTestID = o.ItemTestID(item)
 				}
 
-				itemRef := ui.UseRef(ic)
+				itemRef := ui.Use[ui.Ref](ic)
 				if virtualized {
 					trackMountedRef(ic, ctrl.mountedRefs, idx, itemRef)
 					if ctrl.pendingFocusIdx == idx {
@@ -468,15 +466,19 @@ func Listbox[T any](
 				return
 			}
 			if virtualized {
-				var vpOpts ui.ViewportOpts
+				forOpts := ui.ForOpts{
+					UniformExtent: o.ItemHeight,
+				}
 				if o.Overscan > 0 {
-					vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+					forOpts.Overscan = float32(o.Overscan) * o.ItemHeight
 				}
-				src := ui.FixedViewportSource(count, o.ItemHeight, buildItem)
-				vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+				vpH := ui.Col(c).Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
 				if o.ViewportHeight > 0 {
-					vpH.H(ui.Px(o.ViewportHeight))
+					vpH = vpH.H(ui.Px(o.ViewportHeight))
 				}
+				vpH.Body(func() {
+					ui.ForN(c, count, buildItem, forOpts)
+				})
 				return
 			}
 			inner := ui.Col(c).Size(ui.Fill, ui.Hug)
@@ -568,7 +570,7 @@ type selectController[T any] struct {
 }
 
 // Select renders an accessible RolePopUpButton trigger paired with an anchored
-// Listbox popup portal (optionally virtualized via ui.Viewport when Scroll and
+// Listbox popup portal (optionally virtualized via ui.ForN when Scroll and
 // ItemHeight are provided). Supports closed-trigger typeahead, Up/Down/Enter/Space
 // opening, option selection, Escape dismissal, and trigger focus restoration.
 func Select[T any](
@@ -595,20 +597,18 @@ func Select[T any](
 
 	var trigH ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		ctrl := ui.Use(c, func() *selectController[T] {
+		ctrl := ui.Use(c, func(sc *selectController[T]) {
 			var zero T
-			return &selectController[T]{
-				comparable:   isComparable[T](),
-				open:         ui.NewState(false),
-				fallbackVal:  ui.NewState(zero),
-				roving:       focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical, Loop: true}),
-				focusedIdx:   ui.NewState(-1),
-				mountedRefs:  make(map[int]*ui.Ref, 32),
-				pendingFocus: -1,
-			}
+			sc.comparable = isComparable[T]()
+			sc.open = ui.NewState(false)
+			sc.fallbackVal = ui.NewState(zero)
+			sc.roving = focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical, Loop: true})
+			sc.focusedIdx = ui.NewState(-1)
+			sc.mountedRefs = make(map[int]*ui.Ref, 32)
+			sc.pendingFocus = -1
 		})
-		trigRef := ui.UseRef(c)
-		listRef := ui.UseRef(c)
+		trigRef := ui.Use[ui.Ref](c)
+		listRef := ui.Use[ui.Ref](c)
 		if o.TypeaheadReset > 0 {
 			ctrl.ta.ResetDelay = o.TypeaheadReset
 		}
@@ -925,7 +925,7 @@ func Select[T any](
 				optActions = input.ActionPress
 			}
 
-			optRef := ui.UseRef(oc)
+			optRef := ui.Use[ui.Ref](oc)
 			if virtualized {
 				trackMountedRef(oc, ctrl.mountedRefs, idx, optRef)
 			} else {
@@ -1009,7 +1009,7 @@ func Select[T any](
 			})
 		}
 
-		ui.Portal(c, ui.PortalOpts{
+		ui.Box(c).Portal(ui.PortalOpts{
 			ZOrder:           o.ZOrder,
 			AnchorRef:        trigRef,
 			Anchor:           anchor,
@@ -1036,15 +1036,19 @@ func Select[T any](
 					return
 				}
 				if virtualized {
-					var vpOpts ui.ViewportOpts
+					forOpts := ui.ForOpts{
+						UniformExtent: o.ItemHeight,
+					}
 					if o.Overscan > 0 {
-						vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+						forOpts.Overscan = float32(o.Overscan) * o.ItemHeight
 					}
-					src := ui.FixedViewportSource(count, o.ItemHeight, buildOption)
-					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+					vpH := ui.Col(c).Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
 					if o.MaxHeight > 0 {
-						vpH.H(ui.Px(min(o.MaxHeight, float32(count)*o.ItemHeight)))
+						vpH = vpH.H(ui.Px(min(o.MaxHeight, float32(count)*o.ItemHeight)))
 					}
+					vpH.Body(func() {
+						ui.ForN(c, count, buildOption, forOpts)
+					})
 					return
 				}
 				for i := range count {

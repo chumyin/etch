@@ -182,46 +182,54 @@ type menuTriggerSlot struct {
 }
 
 type menuLevelState struct {
-	hilite          *ui.State[int]
-	openSub         *ui.State[int]
-	pendingSubClose *ui.State[bool]
-	paletteTick     *ui.State[uint64]
-	paletteCursors  map[int]int
-	roving          *focus.RovingController
-	ta              focus.Typeahead
-	itemRefs        []*ui.Ref
-	itemBounds      []geom.RectF
-	panelRef        *ui.Ref
-	subRect         geom.RectF
-	subInitialFocus int
-	lastPtrX        float32
-	lastPtrY        float32
-	prevPtrX        float32
-	prevPtrY        float32
-	closePtrX       float32
-	closePtrY       float32
-	hoverSubPanel   bool
-	hasSubRect      bool
-	hasLastPtr      bool
-	hasPrevPtr      bool
-	hasClosePtr     bool
-	graceSubClose   bool
+	hilite              ui.State[int]
+	openSub             ui.State[int]
+	pendingSubClose     ui.State[bool]
+	paletteTick         ui.State[uint64]
+	paletteCursors      map[int]int
+	roving              *focus.RovingController
+	ta                  focus.Typeahead
+	itemRefs            []*ui.Ref
+	itemBounds          []geom.RectF
+	panelRef            ui.Ref
+	subRect             geom.RectF
+	subInitialFocus     int
+	subCloseDeadline    time.Duration
+	hasSubCloseDeadline bool
+	lastPtrX            float32
+	lastPtrY            float32
+	prevPtrX            float32
+	prevPtrY            float32
+	closePtrX           float32
+	closePtrY           float32
+	hoverSubPanel       bool
+	hasSubRect          bool
+	hasLastPtr          bool
+	hasPrevPtr          bool
+	hasClosePtr         bool
+	graceSubClose       bool
+}
+
+func initMenuLevelState(s *menuLevelState, loop bool, typeaheadReset time.Duration) {
+	s.hilite.Set(-1)
+	s.openSub.Set(-1)
+	s.paletteCursors = make(map[int]int)
+	s.roving = focus.NewRovingController(focus.RovingOpts{
+		Orientation: focus.Vertical,
+		Loop:        loop,
+	}, 0)
+	s.ta = focus.Typeahead{ResetDelay: typeaheadReset}
 }
 
 func newMenuLevelState(loop bool, typeaheadReset time.Duration) *menuLevelState {
-	return &menuLevelState{
-		hilite:          ui.NewState(-1),
-		openSub:         ui.NewState(-1),
-		pendingSubClose: ui.NewState(false),
-		paletteTick:     ui.NewState[uint64](0),
-		paletteCursors:  make(map[int]int),
-		roving: focus.NewRovingController(focus.RovingOpts{
-			Orientation: focus.Vertical,
-			Loop:        loop,
-		}, 0),
-		ta:       focus.Typeahead{ResetDelay: typeaheadReset},
-		panelRef: ui.NewRef(),
-	}
+	s := &menuLevelState{}
+	initMenuLevelState(s, loop, typeaheadReset)
+	return s
+}
+
+func (s *menuLevelState) clearPendingSubClose() {
+	s.hasSubCloseDeadline = false
+	s.pendingSubClose.Set(false)
 }
 
 type menuLevelHost struct {
@@ -424,10 +432,8 @@ func Menu(
 
 	var out ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		slot := ui.Use(c, func() *menuTriggerSlot {
-			return &menuTriggerSlot{}
-		})
-		trigRef := ui.UseRef(c)
+		slot := ui.Use[menuTriggerSlot](c)
+		trigRef := ui.Use[ui.Ref](c)
 
 		isOpen := false
 		if open != nil {
@@ -684,16 +690,16 @@ func menuItemAccess(
 
 func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCfg) {
 	items := flattenMenuItems(cfg.items)
-	state := ui.Use(c, func() *menuLevelState {
-		return newMenuLevelState(cfg.loop, cfg.typeaheadReset)
+	state := ui.Use(c, func(s *menuLevelState) {
+		initMenuLevelState(s, cfg.loop, cfg.typeaheadReset)
 	})
-	prevShown := ui.Use(c, func() *bool { b := shown; return &b })
+	prevShown := ui.Use(c, func(b *bool) { *b = shown })
 	if *prevShown != shown {
 		*prevShown = shown
 		if !shown {
 			state.hilite.Set(-1)
 			state.openSub.Set(-1)
-			state.pendingSubClose.Set(false)
+			state.clearPendingSubClose()
 			state.hoverSubPanel = false
 			state.graceSubClose = false
 			state.hasPrevPtr = false
@@ -779,7 +785,7 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 					return
 				}
 				state.openSub.Set(-1)
-				state.pendingSubClose.Set(false)
+				state.clearPendingSubClose()
 				if r == focus.DismissEscape {
 					itemRef.Focus()
 				}
@@ -790,7 +796,7 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 			subCfg.onPanelHover = func(entered bool) {
 				state.hoverSubPanel = entered
 				if entered {
-					state.pendingSubClose.Set(false)
+					state.clearPendingSubClose()
 				}
 			}
 			renderMenuPanel(c, subOpen && active, cfg.transition, subCfg)
@@ -806,7 +812,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 	state.itemRefs = growSlice(state.itemRefs, len(items))
 	for i := range items {
 		if state.itemRefs[i] == nil {
-			state.itemRefs[i] = ui.NewRef()
+			state.itemRefs[i] = &ui.Ref{}
 		}
 	}
 	if host.recordBounds {
@@ -840,7 +846,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 
 	currentIdx := func() int {
 		for i, r := range state.itemRefs {
-			if r != nil && r.IsFocused() {
+			if r != nil && r.IsFocused(nil) {
 				return i
 			}
 		}
@@ -866,7 +872,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 
 	openSubmenu := func(idx int, takeFocus bool, initDir int) {
 		state.subInitialFocus = initDir
-		state.pendingSubClose.Set(false)
+		state.clearPendingSubClose()
 		state.openSub.Set(idx)
 		if host.onOpenSubmenu != nil {
 			host.onOpenSubmenu(idx, takeFocus, initDir)
@@ -878,7 +884,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 
 	closeSubmenu := func() {
 		state.openSub.Set(-1)
-		state.pendingSubClose.Set(false)
+		state.clearPendingSubClose()
 		if host.onCloseSubmenu != nil {
 			host.onCloseSubmenu()
 		}
@@ -1106,7 +1112,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		}
 	}
 
-	panel := ui.Col(c).Ref(state.panelRef)
+	panel := ui.Col(c).Ref(&state.panelRef)
 	if host.configurePanel != nil {
 		panel = host.configurePanel(panel)
 	}
@@ -1157,7 +1163,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		panel = panel.PassThrough()
 	}
 	if cfg.onMountedRef != nil {
-		cfg.onMountedRef(state.panelRef)
+		cfg.onMountedRef(&state.panelRef)
 	}
 
 	panel.Body(func() {
@@ -1169,11 +1175,24 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 		if state.graceSubClose {
 			subCloseDelay = submenuSafeTriangleDelay
 		}
-		ui.After(c, pendClose && openSub >= 0, subCloseDelay, func() {
-			if state.pendingSubClose.Peek() && !state.hoverSubPanel {
-				closeSubmenu()
+		if pendClose && openSub >= 0 {
+			now := c.Now()
+			if !state.hasSubCloseDeadline {
+				state.subCloseDeadline = now + subCloseDelay
+				state.hasSubCloseDeadline = true
 			}
-		})
+			if now >= state.subCloseDeadline {
+				state.hasSubCloseDeadline = false
+				if state.pendingSubClose.Peek() && !state.hoverSubPanel {
+					closeSubmenu()
+					openSub = -1
+				}
+			} else {
+				c.WakeAfter(state.subCloseDeadline - now)
+			}
+		} else {
+			state.hasSubCloseDeadline = false
+		}
 		posInSet := 0
 
 		for i := range items {
@@ -1266,7 +1285,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 									host.onItemHover()
 								}
 								if it.Kind == MenuSubmenu {
-									state.pendingSubClose.Set(false)
+									state.clearPendingSubClose()
 									if state.openSub.Peek() != idx {
 										openSubmenu(idx, false, 0)
 										changed = false
@@ -1276,6 +1295,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 										// Pointer heading toward the open submenu (inside the safe
 										// triangle) gets a longer grace before the submenu closes.
 										state.graceSubClose = headingToSubmenu(state, ev)
+										state.hasSubCloseDeadline = false
 										state.pendingSubClose.Set(true)
 										changed = true
 									}
@@ -1296,7 +1316,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 					palIdx := -1
 					var selectSwatch func(int)
 					if it.Kind == MenuPalette {
-						if idx == hi || itemRef.IsFocused() {
+						if idx == hi || itemRef.IsFocused(c) {
 							palIdx = ensurePaletteSwatch(state, idx, it)
 						}
 						selectSwatch = func(swIdx int) {
@@ -1305,7 +1325,7 @@ func renderMenuLevelBody(c *ui.Ctx, items []MenuItem, state *menuLevelState, hos
 					}
 					cfg.renderItem(c, itemH, it, MenuRenderItemState{
 						Highlighted:  idx == hi,
-						Focused:      itemRef.IsFocused(),
+						Focused:      itemRef.IsFocused(c),
 						Disabled:     it.Disabled,
 						Checked:      it.Checked,
 						SubmenuOpen:  subOpen,

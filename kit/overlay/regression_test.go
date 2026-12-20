@@ -149,7 +149,7 @@ func TestToasterSameDelayRearmAndStableEntryPointer(t *testing.T) {
 		t.Fatalf("after 110ms expected only Second (%d) remaining, got %+v (id1=%d)", id2, items, id1)
 	}
 
-	// Advance another 130ms -> Second must ALSO expire (re-armed via keyed ui.After).
+	// Advance another 130ms -> Second must ALSO expire (re-armed via c.WakeAfter).
 	stepDuration(tv, 130*time.Millisecond)
 	if got := store.Items(nil); len(got) != 0 {
 		t.Fatalf("Second toast with identical remaining delay never expired: %+v", got)
@@ -324,7 +324,7 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 			overlay.Dialog(c, dlgOpen,
 				func(c *ui.Ctx, d overlay.DialogParts) {
 					d.Panel.Size(ui.Px(220), ui.Px(120)).Body(func() {
-						fhRef := ui.UseRef(c)
+						fhRef := ui.Use[ui.Ref](c)
 						ui.Box(c).Ref(fhRef).TestID("dlg-field").Focusable().Size(ui.Px(120), ui.Px(28))
 						d.SetInitialFocus(fhRef)
 					})
@@ -540,7 +540,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 		}
 		defer tv.Close()
 		tv.StepFrame(0)
-		tv.View().Focus(trigKey)
+		tv.Focus(trigKey)
 		for _, m := range mods {
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: m})
@@ -588,7 +588,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 		}
 		defer tv.Close()
 		tv.StepFrame(0)
-		tv.View().Focus(trigKey)
+		tv.Focus(trigKey)
 		// Trigger: modified Enter/Space must not open menu.
 		for _, m := range mods {
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
@@ -657,7 +657,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 		}
 		defer tv.Close()
 		tv.StepFrame(0)
-		tv.View().Focus(trigKey)
+		tv.Focus(trigKey)
 		for _, m := range mods {
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnter, Mods: m})
 			tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeySpace, Mods: m})

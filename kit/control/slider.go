@@ -68,8 +68,8 @@ func (g *sliderGeom) bounds() (geom.RectF, bool) {
 
 type sliderDragMem struct {
 	sliderGeom
-	dragging    *ui.State[bool]
-	fallbackVal *ui.State[float64]
+	dragging    ui.State[bool]
+	fallbackVal ui.State[float64]
 }
 
 // Slider binds a continuous or stepped numeric value inside an isolated ui.Scope,
@@ -92,15 +92,12 @@ func Slider(
 
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		mem := ui.Use(c, func() *sliderDragMem {
-			return &sliderDragMem{
-				dragging:    ui.NewState(false),
-				fallbackVal: ui.NewState(minVal),
-			}
+		mem := ui.Use(c, func(m *sliderDragMem) {
+			m.fallbackVal.Set(minVal)
 		})
 		valState := value
 		if valState == nil {
-			valState = mem.fallbackVal
+			valState = &mem.fallbackVal
 		}
 		peekVal := func() float64 {
 			return clampFloat64(valState.Peek(), minVal, maxVal)
@@ -110,7 +107,7 @@ func Slider(
 		dragging := mem.dragging.Get(c)
 		frac := valueToFraction(curVal, minVal, maxVal, o.Inverted)
 
-		thumbRef := ui.UseRef(c)
+		thumbRef := ui.Use[ui.Ref](c)
 		parts := SliderParts{
 			Root:     ui.Box(c),
 			Value:    curVal,
@@ -326,10 +323,10 @@ const (
 type rangeSliderMem struct {
 	sliderGeom
 	activeThumb  rangeDragTarget
-	draggingLow  *ui.State[bool]
-	draggingHigh *ui.State[bool]
-	fallbackLow  *ui.State[float64]
-	fallbackHigh *ui.State[float64]
+	draggingLow  ui.State[bool]
+	draggingHigh ui.State[bool]
+	fallbackLow  ui.State[float64]
+	fallbackHigh ui.State[float64]
 }
 
 // RangeSlider binds dual lower/upper bounds inside an isolated ui.Scope, returning
@@ -370,21 +367,17 @@ func RangeSlider(
 
 	var root ui.Handle
 	ui.Scope(c, func(c *ui.Ctx) {
-		mem := ui.Use(c, func() *rangeSliderMem {
-			return &rangeSliderMem{
-				draggingLow:  ui.NewState(false),
-				draggingHigh: ui.NewState(false),
-				fallbackLow:  ui.NewState(minVal),
-				fallbackHigh: ui.NewState(maxVal),
-			}
+		mem := ui.Use(c, func(m *rangeSliderMem) {
+			m.fallbackLow.Set(minVal)
+			m.fallbackHigh.Set(maxVal)
 		})
 		lowSt := low
 		if lowSt == nil {
-			lowSt = mem.fallbackLow
+			lowSt = &mem.fallbackLow
 		}
 		highSt := high
 		if highSt == nil {
-			highSt = mem.fallbackHigh
+			highSt = &mem.fallbackHigh
 		}
 
 		curLow := clampFloat64(lowSt.Get(c), minVal, maxVal-minGap)
@@ -392,8 +385,8 @@ func RangeSlider(
 		dragLow := mem.draggingLow.Get(c)
 		dragHigh := mem.draggingHigh.Get(c)
 
-		lowRef := ui.UseRef(c)
-		highRef := ui.UseRef(c)
+		lowRef := ui.Use[ui.Ref](c)
+		highRef := ui.Use[ui.Ref](c)
 		parts := RangeSliderParts{
 			Root:         ui.Box(c),
 			Low:          curLow,

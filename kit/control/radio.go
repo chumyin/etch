@@ -41,7 +41,7 @@ type RadioGroupOpts[T any] struct {
 
 type radioGroupState[T any] struct {
 	roving     *focus.RovingController
-	focusedIdx *ui.State[int]
+	focusedIdx ui.State[int]
 	lastActive T
 	hasLast    bool
 	comparable bool
@@ -110,12 +110,10 @@ func RadioGroup[T any](
 				Loop:        loop,
 				RTL:         o.RTL,
 			}
-			st := ui.Use(c, func() *radioGroupState[T] {
-				return &radioGroupState[T]{
-					roving:     focus.NewRovingController(rovingOpts),
-					focusedIdx: ui.NewState(-1),
-					comparable: itemComparable[T]("RadioGroup", o.ItemKey != nil),
-				}
+			st := ui.Use(c, func(st *radioGroupState[T]) {
+				st.roving = focus.NewRovingController(rovingOpts)
+				st.focusedIdx.Set(-1)
+				st.comparable = itemComparable[T]("RadioGroup", o.ItemKey != nil)
 			})
 			match := itemMatcher[T]{key: o.ItemKey, comparable: st.comparable}
 			st.roving.SetOpts(rovingOpts)
@@ -176,7 +174,7 @@ func RadioGroup[T any](
 							}
 						}
 
-						itemRef := ui.UseRef(c)
+						itemRef := ui.Use[ui.Ref](c)
 						curFocused := st.focusedIdx.Get(c)
 						itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
 						isSel := idx == selectedIdx

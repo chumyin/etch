@@ -35,24 +35,26 @@ type RovingController struct {
 	virtual      bool
 	virtualCount int
 	isDisabledFn func(int) bool
-	active       *ui.State[int]
+	active       ui.State[int]
+}
+
+func initRovingController(r *RovingController, opts RovingOpts, activeIndex ...int) {
+	r.opts = opts
+	if len(activeIndex) > 0 && activeIndex[0] >= 0 {
+		r.active.Set(activeIndex[0])
+	}
 }
 
 // NewRovingController returns a RovingController initialized at activeIndex.
 func NewRovingController(opts RovingOpts, activeIndex ...int) *RovingController {
-	initIdx := 0
-	if len(activeIndex) > 0 && activeIndex[0] >= 0 {
-		initIdx = activeIndex[0]
-	}
-	return &RovingController{
-		opts:   opts,
-		active: ui.NewState(initIdx),
-	}
+	r := &RovingController{}
+	initRovingController(r, opts, activeIndex...)
+	return r
 }
 
 // UseRovingController pins a RovingController created with NewRovingController to the active ui.Scope.
 func UseRovingController(c *ui.Ctx, opts RovingOpts, activeIndex ...int) *RovingController {
-	return ui.Use(c, func() *RovingController { return NewRovingController(opts, activeIndex...) })
+	return ui.Use(c, func(r *RovingController) { initRovingController(r, opts, activeIndex...) })
 }
 
 // SetOpts updates roving configuration while preserving item registrations and state.

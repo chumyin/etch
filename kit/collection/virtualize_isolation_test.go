@@ -17,7 +17,7 @@ func TestVirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T) {
 	for i := range items {
 		items[i] = fmt.Sprintf("Item %05d", i)
 	}
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	active := ui.NewState("")
 	sel := focus.NewSelectionModel[string](focus.SelectionSingle)
 	mounted := make(map[int]*ui.Ref)
@@ -25,7 +25,7 @@ func TestVirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(260), ui.Px(200)).Body(func() {
 			Listbox(c, active, items, func(c *ui.Ctx, h ui.Handle, item string, st ListboxItemState) {
-				r := ui.UseRef(c)
+				r := ui.Use[ui.Ref](c)
 				trackMountedRef(c, mounted, st.Index, r)
 				h.Size(ui.Fill, ui.Px(20)).Body(func() {
 					ui.Box(c).Ref(r).Fill()

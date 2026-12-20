@@ -52,26 +52,31 @@ func NewTreeState[T any](mode focus.SelectionMode, initialExpanded ...T) *TreeSt
 	return NewKeyedTreeState(mode, nil, initialExpanded...)
 }
 
-// NewKeyedTreeState constructs a reactive TreeState whose items are identified
-// by key(item) instead of by value, seeded with optional initially expanded
-// items. A nil key keys comparable T by value.
-func NewKeyedTreeState[T any](mode focus.SelectionMode, key func(T) string, initialExpanded ...T) *TreeState[T] {
-	s := &TreeState[T]{keyFn: key}
+func initKeyedTreeState[T any](s *TreeState[T], mode focus.SelectionMode, key func(T) string, initialExpanded ...T) {
+	s.keyFn = key
 	s.init(mode)
 	for _, item := range initialExpanded {
 		s.expanded[s.mapKey(item)] = item
 	}
+}
+
+// NewKeyedTreeState constructs a reactive TreeState whose items are identified
+// by key(item) instead of by value, seeded with optional initially expanded
+// items. A nil key keys comparable T by value.
+func NewKeyedTreeState[T any](mode focus.SelectionMode, key func(T) string, initialExpanded ...T) *TreeState[T] {
+	s := &TreeState[T]{}
+	initKeyedTreeState(s, mode, key, initialExpanded...)
 	return s
 }
 
 // UseTreeState pins a TreeState created with NewTreeState to the active ui.Scope.
 func UseTreeState[T any](c *ui.Ctx, mode focus.SelectionMode, initialExpanded ...T) *TreeState[T] {
-	return ui.Use(c, func() *TreeState[T] { return NewTreeState(mode, initialExpanded...) })
+	return ui.Use(c, func(s *TreeState[T]) { initKeyedTreeState(s, mode, nil, initialExpanded...) })
 }
 
 // UseKeyedTreeState pins a TreeState created with NewKeyedTreeState to the active ui.Scope.
 func UseKeyedTreeState[T any](c *ui.Ctx, mode focus.SelectionMode, key func(T) string, initialExpanded ...T) *TreeState[T] {
-	return ui.Use(c, func() *TreeState[T] { return NewKeyedTreeState(mode, key, initialExpanded...) })
+	return ui.Use(c, func(s *TreeState[T]) { initKeyedTreeState(s, mode, key, initialExpanded...) })
 }
 
 // init lazily completes a zero-value TreeState; comparability of T is decided
@@ -265,7 +270,7 @@ func (s *TreeState[T]) CollapseAll() {
 }
 
 // TreeOpts configures a headless WAI-ARIA TreeView with optional pull-based
-// ui.Viewport virtualization when Scroll and RowHeight are provided.
+// ui.ForN virtualization when Scroll and RowHeight are provided.
 //
 // ItemKey identifies items of non-comparable T and is installed on the
 // TreeState (expansion + selection); comparable T is keyed by value when nil.
@@ -419,7 +424,7 @@ func flattenVisibleTree[T any](
 // TreeView renders a headless WAI-ARIA TreeView with flattened visible-node
 // projection, roving focus, typeahead search, full keyboard navigation
 // (ArrowUp/Down/Left/Right, Home/End, PageUp/PageDown, *, Enter/Space), and
-// pull-based ui.Viewport virtualization when Scroll and RowHeight are provided.
+// pull-based ui.ForN virtualization when Scroll and RowHeight are provided.
 func TreeView[T any](
 	c *ui.Ctx,
 	roots []T,
@@ -461,16 +466,14 @@ func TreeView[T any](
 
 	root.Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
-			ctrl := ui.Use(c, func() *treeController[T] {
-				return &treeController[T]{
-					comparable:       isComparable[T](),
-					focusedRef:       ui.NewState[*ui.Ref](nil),
-					mountedRefs:      make(map[int]*ui.Ref, 32),
-					pendingFocusIdx:  -1,
-					pendingRevealIdx: -1,
-					ids:              make(map[any]uint64, 64),
-					seen:             make(map[uint64]struct{}, 64),
-				}
+			ctrl := ui.Use(c, func(tc *treeController[T]) {
+				tc.comparable = isComparable[T]()
+				tc.focusedRef = ui.NewState[*ui.Ref](nil)
+				tc.mountedRefs = make(map[int]*ui.Ref, 32)
+				tc.pendingFocusIdx = -1
+				tc.pendingRevealIdx = -1
+				tc.ids = make(map[any]uint64, 64)
+				tc.seen = make(map[uint64]struct{}, 64)
 			})
 
 			st := state
@@ -637,7 +640,7 @@ func TreeView[T any](
 						if selected {
 							states |= input.AccessSelected | input.AccessChecked
 						}
-						itemRef := ui.UseRef(tc)
+						itemRef := ui.Use[ui.Ref](tc)
 						h := ui.Row(tc).Ref(itemRef)
 						if virtualized {
 							trackMountedRef(tc, ctrl.mountedRefs, idx, itemRef)
@@ -872,13 +875,14 @@ func TreeView[T any](
 			}
 			if virtualized {
 				ctrl.rowGen++
-				var vpOpts ui.ViewportOpts
-				if o.Overscan > 0 {
-					vpOpts.Overscan = float32(o.Overscan) * o.RowHeight
+				forOpts := ui.ForOpts{
+					UniformExtent: o.RowHeight,
 				}
-				src := ui.FixedViewportSource(count, o.RowHeight, buildTreeRow)
+				if o.Overscan > 0 {
+					forOpts.Overscan = float32(o.Overscan) * o.RowHeight
+				}
 				ui.Provide(c, treeSyncKey, ctrl.rowGen, func() {
-					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+					vpH := ui.Col(c).Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
 					if o.ViewportHeight > 0 {
 						vpH = vpH.H(ui.Px(o.ViewportHeight))
 					}
@@ -891,6 +895,9 @@ func TreeView[T any](
 							}
 						})
 					}
+					vpH.Body(func() {
+						ui.ForN(c, count, buildTreeRow, forOpts)
+					})
 				})
 				return
 			}

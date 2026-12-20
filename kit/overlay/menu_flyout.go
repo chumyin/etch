@@ -12,7 +12,7 @@ import (
 type menuFlyoutSession struct {
 	cfg        menuPanelCfg
 	parentCtx  *ui.Ctx
-	rev        *ui.State[int]
+	rev        ui.State[int]
 	rtl        bool
 	wasShown   bool
 	fallback   bool
@@ -32,7 +32,7 @@ type menuFlyoutLevel struct {
 func (s *menuFlyoutSession) Dispose() { s.closeFrom(0) }
 
 func renderMenuFlyout(c *ui.Ctx, shown bool, cfg menuPanelCfg) bool {
-	sess := ui.Use(c, func() *menuFlyoutSession { return &menuFlyoutSession{rev: ui.NewState(0)} })
+	sess := ui.Use[menuFlyoutSession](c)
 	_ = sess.rev.Get(c)
 	sess.cfg, sess.parentCtx, sess.rtl = cfg, c, c.Env().RightToLeft
 
@@ -64,7 +64,7 @@ func renderMenuFlyout(c *ui.Ctx, shown bool, cfg menuPanelCfg) bool {
 		sess.closeFrom(1)
 		if len(sess.levels) > 0 {
 			sess.levels[0].state.openSub.Set(-1)
-			sess.levels[0].state.pendingSubClose.Set(false)
+			sess.levels[0].state.clearPendingSubClose()
 			sess.levels[0].handle.SetAnchor(anchor)
 		}
 	}
@@ -211,7 +211,7 @@ func (s *menuFlyoutSession) closeFrom(k int) {
 func (s *menuFlyoutSession) resetParent(parentIdx int, focusParent bool) {
 	parent := s.levels[parentIdx]
 	parent.state.openSub.Set(-1)
-	parent.state.pendingSubClose.Set(false)
+	parent.state.clearPendingSubClose()
 	parent.state.hoverSubPanel = false
 	parent.needsFocus = true
 	if parent.handle != nil {
@@ -253,7 +253,7 @@ func (s *menuFlyoutSession) syncAndInvalidate() {
 		if _, _, ok := s.itemsForLevel(k); !ok {
 			s.closeFrom(k)
 			s.levels[k-1].state.openSub.Set(-1)
-			s.levels[k-1].state.pendingSubClose.Set(false)
+			s.levels[k-1].state.clearPendingSubClose()
 			break
 		}
 	}
@@ -321,7 +321,7 @@ func (s *menuFlyoutSession) buildLevel(fc *ui.Ctx, lv *menuFlyoutLevel) {
 				parent := s.levels[idx-1]
 				parent.state.hoverSubPanel = entered
 				if entered {
-					parent.state.pendingSubClose.Set(false)
+					parent.state.clearPendingSubClose()
 				}
 			}
 		},

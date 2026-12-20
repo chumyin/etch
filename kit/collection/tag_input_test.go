@@ -75,7 +75,7 @@ func TestTagInputEnterDelimiterBackspaceRemovePasteDupAndMax(t *testing.T) {
 		t.Fatalf("expected RoleGroup('Skills') and RoleButton('Remove go'), got group=%v remove=%v", foundGroup, foundRemove)
 	}
 
-	tv.View().Focus(inputKey)
+	tv.Focus(inputKey)
 	tv.StepFrame(16 * time.Millisecond)
 
 	// 1. Add on Enter.
@@ -140,7 +140,7 @@ func TestTagInputEnterDelimiterBackspaceRemovePasteDupAndMax(t *testing.T) {
 	}
 
 	// 6. Remove chip via its remove button (keyboard Enter on remove button).
-	tv.View().Focus(removeFirstKey)
+	tv.Focus(removeFirstKey)
 	tv.StepFrame(16 * time.Millisecond)
 	tv.PressKey(input.KeyEnter)
 	tv.StepFrame(16 * time.Millisecond)
@@ -208,7 +208,7 @@ func TestTagInputSuggestionsAndModifiedKeyPassthrough(t *testing.T) {
 		t.Fatal("expected RoleComboBox when Suggestions are configured")
 	}
 
-	tv.View().Focus(inputKey)
+	tv.Focus(inputKey)
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Filter to "al" -> ["Alpha", "Alabaster"], ArrowDown to "Alabaster", Enter commits.
@@ -286,7 +286,7 @@ func TestTagInputDisabled(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(removeKey)
+	tv.Focus(removeKey)
 	tv.StepFrame(16 * time.Millisecond)
 	tv.PressKey(input.KeyEnter)
 	tv.StepFrame(16 * time.Millisecond)

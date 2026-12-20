@@ -64,7 +64,7 @@ func TestExternalTextBufferConfigPreserved(t *testing.T) {
 func TestTextAreaRenderStateScrollAndTextLayout(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(strings.Repeat("line\n", 40))
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var last edit.TextAreaRenderState
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		edit.TextArea(c, val, edit.TextAreaOpts{

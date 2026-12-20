@@ -18,9 +18,7 @@ func ProvideTooltipGroup(c *ui.Ctx, opts focus.HoverDelayOpts, body func()) {
 	if body == nil {
 		return
 	}
-	grp := ui.Use(c, func() *focus.HoverDelayGroup {
-		return focus.NewHoverDelayGroup(opts)
-	})
+	grp := focus.UseHoverDelayGroup(c, opts)
 	ui.Provide(c, TooltipGroup, grp, body)
 }
 
@@ -43,24 +41,28 @@ type TooltipOpts struct {
 }
 
 type tooltipSlot struct {
-	open         *ui.State[bool]
-	wantOpen     *ui.State[bool]
-	pendingOpen  *ui.State[bool]
-	pendingClose *ui.State[bool]
-	trigRef      *ui.Ref
-	tipRef       *ui.Ref
-	o            TooltipOpts
-	grp          *focus.HoverDelayGroup
-	openDelay    time.Duration
-	closeDelay   time.Duration
-	leaveDelay   time.Duration
-	lastTS       time.Duration
-	groupID      uint64
-	groupBound   *focus.HoverDelayGroup
-	trigHover    bool
-	tipHover     bool
-	hoverWant    bool
-	focusWant    bool
+	open             ui.State[bool]
+	wantOpen         ui.State[bool]
+	pendingOpen      ui.State[bool]
+	pendingClose     ui.State[bool]
+	trigRef          ui.Ref
+	tipRef           ui.Ref
+	o                TooltipOpts
+	grp              *focus.HoverDelayGroup
+	openDelay        time.Duration
+	closeDelay       time.Duration
+	leaveDelay       time.Duration
+	openDeadline     time.Duration
+	hasOpenDeadline  bool
+	closeDeadline    time.Duration
+	hasCloseDeadline bool
+	lastTS           time.Duration
+	groupID          uint64
+	groupBound       *focus.HoverDelayGroup
+	trigHover        bool
+	tipHover         bool
+	hoverWant        bool
+	focusWant        bool
 }
 
 func (s *tooltipSlot) Dispose() {
@@ -76,16 +78,7 @@ func useTooltipSlot(c *ui.Ctx, o TooltipOpts) *tooltipSlot {
 	if grp == nil {
 		grp = TooltipGroup.Get(c)
 	}
-	slot := ui.Use(c, func() *tooltipSlot {
-		return &tooltipSlot{
-			open:         ui.NewState(false),
-			wantOpen:     ui.NewState(false),
-			pendingOpen:  ui.NewState(false),
-			pendingClose: ui.NewState(false),
-			trigRef:      ui.NewRef(),
-			tipRef:       ui.NewRef(),
-		}
-	})
+	slot := ui.Use[tooltipSlot](c)
 	if slot.groupBound != grp {
 		if slot.groupBound != nil && slot.groupID != 0 {
 			slot.groupBound.Deactivate(slot.groupID, slot.lastTS)
@@ -130,6 +123,8 @@ func (s *tooltipSlot) closeImmediate(ts time.Duration) {
 	s.tipHover = false
 	s.hoverWant = false
 	s.focusWant = false
+	s.hasOpenDeadline = false
+	s.hasCloseDeadline = false
 	s.wantOpen.Set(false)
 	s.pendingOpen.Set(false)
 	s.pendingClose.Set(false)
@@ -142,6 +137,8 @@ func (s *tooltipSlot) closeImmediate(ts time.Duration) {
 }
 
 func (s *tooltipSlot) showImmediate() {
+	s.hasOpenDeadline = false
+	s.hasCloseDeadline = false
 	s.pendingOpen.Set(false)
 	s.pendingClose.Set(false)
 	if s.grp != nil {
@@ -155,6 +152,7 @@ func (s *tooltipSlot) scheduleLeave(ts time.Duration) {
 	if s.hoverWant || s.focusWant {
 		return
 	}
+	s.hasOpenDeadline = false
 	s.wantOpen.Set(false)
 	s.pendingOpen.Set(false)
 	if !s.open.Peek() {
@@ -164,6 +162,7 @@ func (s *tooltipSlot) scheduleLeave(ts time.Duration) {
 		s.closeImmediate(ts)
 	} else {
 		s.closeDelay = s.leaveDelay
+		s.hasCloseDeadline = false
 		s.pendingClose.Set(true)
 	}
 }
@@ -180,6 +179,7 @@ func (s *tooltipSlot) onHoverChange(entered bool, ev *ui.InputEvent) {
 	if entered {
 		s.trigHover = true
 		s.hoverWant = true
+		s.hasCloseDeadline = false
 		s.pendingClose.Set(false)
 		s.wantOpen.Set(true)
 		if s.open.Peek() {
@@ -193,6 +193,7 @@ func (s *tooltipSlot) onHoverChange(entered bool, ev *ui.InputEvent) {
 			s.showImmediate()
 		} else {
 			s.openDelay = delay
+			s.hasOpenDeadline = false
 			s.pendingOpen.Set(true)
 		}
 		return
@@ -213,6 +214,7 @@ func (s *tooltipSlot) onTipHover(entered bool, ev *ui.InputEvent) {
 	if entered {
 		s.tipHover = true
 		s.hoverWant = true
+		s.hasCloseDeadline = false
 		s.pendingClose.Set(false)
 		s.wantOpen.Set(true)
 		return
@@ -223,7 +225,7 @@ func (s *tooltipSlot) onTipHover(entered bool, ev *ui.InputEvent) {
 
 func (s *tooltipSlot) wireTrigger(h ui.Handle) ui.Handle {
 	return h.
-		Ref(s.trigRef).
+		Ref(&s.trigRef).
 		Input(ui.Input{
 			OnPointerHover: s.onHoverChange,
 			OnPointerDown: func(ev *ui.InputEvent) {
@@ -253,7 +255,7 @@ func (s *tooltipSlot) wireTrigger(h ui.Handle) ui.Handle {
 			}
 			s.closeImmediate(s.lastTS)
 		}).
-		AddDescribedBy(s.tipRef)
+		AddDescribedBy(&s.tipRef)
 }
 
 func defaultTooltipAnchor(anchor ui.AnchorOpts) ui.AnchorOpts {
@@ -350,6 +352,8 @@ func renderTooltipPortal(
 			slot.tipHover = false
 			slot.hoverWant = false
 			slot.focusWant = false
+			slot.hasOpenDeadline = false
+			slot.hasCloseDeadline = false
 			slot.wantOpen.Set(false)
 			slot.pendingOpen.Set(false)
 			slot.pendingClose.Set(false)
@@ -363,6 +367,8 @@ func renderTooltipPortal(
 		slot.tipHover = false
 		slot.hoverWant = false
 		slot.focusWant = false
+		slot.hasOpenDeadline = false
+		slot.hasCloseDeadline = false
 		if isOpen {
 			slot.open.Set(false)
 			isOpen = false
@@ -378,27 +384,44 @@ func renderTooltipPortal(
 		pendingClose = false
 	}
 
-	ui.Key(c, "open-timer", func() {
-		ui.After(c, pendingOpen && !isOpen && wantOpen && !o.Disabled, slot.openDelay, func() {
+	now := c.Now()
+	if pendingOpen && !isOpen && wantOpen && !o.Disabled {
+		if !slot.hasOpenDeadline {
+			slot.openDeadline = now + slot.openDelay
+			slot.hasOpenDeadline = true
+		}
+		if now >= slot.openDeadline {
+			slot.hasOpenDeadline = false
 			slot.pendingOpen.Set(false)
 			if slot.wantOpen.Peek() && !slot.o.Disabled {
 				if slot.grp != nil {
 					slot.grp.Activate(slot.groupID)
 				}
 				slot.open.Set(true)
+				isOpen = true
 			}
-		})
-	})
+		} else {
+			c.WakeAfter(slot.openDeadline - now)
+		}
+	} else {
+		slot.hasOpenDeadline = false
+	}
 
 	closeTimerDelay := slot.closeDelay
 	if closeTimerDelay <= 0 {
 		closeTimerDelay = slot.leaveDelay
 	}
-	ui.Key(c, "close-timer", func() {
-		ui.After(c, pendingClose && isOpen && !wantOpen, closeTimerDelay, func() {
+	if pendingClose && isOpen && !wantOpen {
+		if !slot.hasCloseDeadline {
+			slot.closeDeadline = now + closeTimerDelay
+			slot.hasCloseDeadline = true
+		}
+		if now >= slot.closeDeadline {
+			slot.hasCloseDeadline = false
 			slot.pendingClose.Set(false)
 			if !slot.wantOpen.Peek() && slot.open.Peek() {
 				slot.open.Set(false)
+				isOpen = false
 				if slot.grp != nil {
 					ts := slot.lastTS
 					if ts > 0 {
@@ -407,8 +430,12 @@ func renderTooltipPortal(
 					slot.grp.Deactivate(slot.groupID, ts)
 				}
 			}
-		})
-	})
+		} else {
+			c.WakeAfter(slot.closeDeadline - now)
+		}
+	} else {
+		slot.hasCloseDeadline = false
+	}
 
 	zOrder := o.ZOrder
 	if zOrder == 0 {
@@ -416,17 +443,17 @@ func renderTooltipPortal(
 	}
 	shown := isOpen && !o.Disabled
 	runOverlayTransition(c, shown, o.Transition, func(c *ui.Ctx, st OverlayState) {
-		portal := ui.Portal(c, ui.PortalOpts{
+		portal := ui.Box(c).Portal(ui.PortalOpts{
 			ZOrder:          zOrder,
 			ModalExempt:     true,
 			DismissOnEscape: true,
-			AnchorRef:       slot.trigRef,
+			AnchorRef:       &slot.trigRef,
 			Anchor:          anchor,
 			OnDismiss: func(ui.DismissReason) {
 				slot.closeImmediate(slot.lastTS)
 			},
 		}).
-			Ref(slot.tipRef).
+			Ref(&slot.tipRef).
 			Access(ui.Access{
 				Role:        input.RoleTooltip,
 				Label:       o.Label,

@@ -146,7 +146,7 @@ func TestCalendarKeyboardNavigation(t *testing.T) {
 				key := st.Date.Format("2006-01-02")
 				r, ok := cellRefs[key]
 				if !ok {
-					r = ui.NewRef()
+					r = &ui.Ref{}
 					cellRefs[key] = r
 				}
 				h.Ref(r).Size(ui.Px(28), ui.Px(24)).Body(func() {
@@ -241,7 +241,7 @@ func TestCalendarMinMaxAndIsDisabled(t *testing.T) {
 				key := st.Date.Format("2006-01-02")
 				r, ok := cellRefs[key]
 				if !ok {
-					r = ui.NewRef()
+					r = &ui.Ref{}
 					cellRefs[key] = r
 				}
 				h.Ref(r).Size(ui.Px(28), ui.Px(24)).Body(func() {
@@ -326,7 +326,7 @@ func TestCalendarRangeSelectionAndNormalization(t *testing.T) {
 				cellStates[key] = st
 				r, ok := cellRefs[key]
 				if !ok {
-					r = ui.NewRef()
+					r = &ui.Ref{}
 					cellRefs[key] = r
 				}
 				h.Ref(r).Size(ui.Px(28), ui.Px(24)).Body(func() {
@@ -472,7 +472,7 @@ func TestCalendarIgnoresModifiedActivateKeys(t *testing.T) {
 		for _, key := range []input.Key{input.KeyEnter, input.KeySpace} {
 			selected := 0
 			shortcutHits := 0
-			targetRef := ui.NewRef()
+			targetRef := &ui.Ref{}
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 				control.Calendar(c, control.CalendarOpts{

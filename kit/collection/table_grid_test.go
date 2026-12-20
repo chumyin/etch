@@ -203,7 +203,7 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	}
 
 	// Focus cell (0,0), move Right -> (0,1), Down -> (1,1), End -> (1,2), Left -> (1,1), Up -> (0,1).
-	tv.View().Focus(cellKeys[0][0])
+	tv.Focus(cellKeys[0][0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Right focused=%d, want (0,1)=%d", fk, cellKeys[0][1])

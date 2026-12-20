@@ -47,7 +47,7 @@ func (tb *ToolbarScope) Item(h ui.Handle, disabled ...bool) ui.Handle {
 	if idx < len(tb.st.refs) {
 		ref = tb.st.refs[idx]
 	} else {
-		ref = ui.NewRef()
+		ref = &ui.Ref{}
 		tb.st.refs = append(tb.st.refs, ref)
 	}
 	h = h.Ref(ref)
@@ -119,10 +119,8 @@ func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Han
 			RTL:         o.RTL,
 		}
 
-		st := ui.Use(c, func() *toolbarState {
-			return &toolbarState{
-				roving: focus.NewRovingController(rovingOpts, 0),
-			}
+		st := ui.Use(c, func(st *toolbarState) {
+			st.roving = focus.NewRovingController(rovingOpts, 0)
 		})
 		st.roving.SetOpts(rovingOpts)
 		st.roving.Begin(0)
@@ -154,7 +152,7 @@ func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Han
 			curIdx := -1
 			for i := 0; i < len(st.entries); i++ {
 				ref := st.roving.RefAt(i)
-				if ref != nil && (ref.FocusWithin() || (ev.Target != 0 && ref.Key() == ev.Target)) {
+				if ref != nil && (ref.FocusWithin(nil) || (ev.Target != 0 && ref.Key() == ev.Target)) {
 					curIdx = i
 					break
 				}

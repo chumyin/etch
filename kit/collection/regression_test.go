@@ -76,7 +76,7 @@ func TestComboboxKeysDoNotLeakIntoTextInput(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View().Focus(inputKey)
+	tv.Focus(inputKey)
 	tv.StepFrame(16 * time.Millisecond)
 	// Put caret at start (index 0) via Home, then press Down: Combobox handles Down and stops propagation,
 	// so TextInput's KeyDown (which moves caret to End=2) must NOT run.
@@ -103,7 +103,7 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 		rows = append(rows, fmt.Sprintf("Row-%d", i))
 	}
 	tblState := collection.NewTableState(cols, focus.SelectionSingle)
-	scroll := ui.NewScrollState()
+	scroll := &ui.ScrollState{}
 	var resizeEvents []float32
 	var resizeEnds []float32
 
