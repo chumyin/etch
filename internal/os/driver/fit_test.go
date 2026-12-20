@@ -25,3 +25,27 @@ func TestFitWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestClampWindowSize(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		w, h         int
+		minS, maxS   Size
+		wantW, wantH int
+	}{
+		{"unconstrained", 800, 600, Size{}, Size{}, 800, 600},
+		{"below min", 340, 400, Size{640, 480}, Size{}, 640, 480},
+		{"above max", 2000, 1400, Size{}, Size{1200, 900}, 1200, 900},
+		{"mixed axes", 340, 1200, Size{640, 480}, Size{1280, 900}, 640, 900},
+		{"min overrides max", 400, 400, Size{640, 480}, Size{500, 300}, 640, 480},
+		{"negative limits ignored", 800, 600, Size{-100, -100}, Size{-50, -50}, 800, 600},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gotW, gotH := ClampWindowSize(tt.w, tt.h, tt.minS, tt.maxS)
+			if gotW != tt.wantW || gotH != tt.wantH {
+				t.Errorf("ClampWindowSize(%d, %d, %+v, %+v) = (%d, %d), want (%d, %d)",
+					tt.w, tt.h, tt.minS, tt.maxS, gotW, gotH, tt.wantW, tt.wantH)
+			}
+		})
+	}
+}

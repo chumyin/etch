@@ -351,6 +351,22 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 					if cw.Hidden {
 						existing.Hide()
 					}
+				} else if opts.MinSize.Width > 0 || opts.MinSize.Height > 0 || opts.MaxSize.Width > 0 || opts.MaxSize.Height > 0 {
+					if opts.MinSize.Width > 0 || opts.MinSize.Height > 0 {
+						existing.SetMinimumSize(opts.MinSize)
+					}
+					if opts.MaxSize.Width > 0 || opts.MaxSize.Height > 0 {
+						existing.SetMaximumSize(opts.MaxSize)
+					}
+					if !existing.IsMaximized() && !existing.IsFullScreen() {
+						b := existing.Bounds()
+						if b.Width > 0 && b.Height > 0 {
+							w, ht := driver.ClampWindowSize(b.Width, b.Height, opts.MinSize, opts.MaxSize)
+							if w != b.Width || ht != b.Height {
+								existing.SetBounds(driver.Rect{X: b.X, Y: b.Y, Width: w, Height: ht})
+							}
+						}
+					}
 				}
 			}
 			cc.claimWin(1)

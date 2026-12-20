@@ -185,7 +185,8 @@ func restoreWindowState(key string, p *driver.WindowOptions) {
 // the same scale: where scales differ, DIPs change with them, and
 // earlier versions' were in the scale of the window's display.
 func restoreWindowStateFrom(st WindowState, p *driver.WindowOptions, b driver.Backend) {
-	r := Rectangle{st.X, st.Y, st.Width, st.Height}
+	w, h := driver.ClampWindowSize(st.Width, st.Height, p.MinSize, p.MaxSize)
+	r := Rectangle{st.X, st.Y, w, h}
 	p.UseContentSize = false
 	p.Maximized, p.FullScreen = st.Maximized, st.FullScreen
 	p.Width, p.Height = r.Width, r.Height

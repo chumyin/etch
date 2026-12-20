@@ -185,7 +185,8 @@ func (w *window) create() {
 	hiddenTitleBar := o.Frameless || o.TitleBarStyle == "hidden" || o.TitleBarStyle == "hiddenInset"
 	style := windowStyleMask(o)
 
-	size := NSRect{Size: NSSize{float64(o.Width), float64(o.Height)}}
+	initW, initH := driver.ClampWindowSize(o.Width, o.Height, o.MinSize, o.MaxSize)
+	size := NSRect{Size: NSSize{float64(initW), float64(initH)}}
 	content := size
 	if !o.UseContentSize {
 		content = msgRectForRect(class("NSWindow"), sel("contentRectForFrameRect:styleMask:"), size, style&^styleNonactivatingPanel)

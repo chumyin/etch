@@ -1,7 +1,6 @@
 package etch
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"runtime"
@@ -605,16 +604,26 @@ func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
 	if o.Opacity != nil {
 		opacity = min(max(*o.Opacity, 0), 1)
 	}
+	width, height := o.Width, o.Height
+	if width <= 0 {
+		width = 800
+	}
+	if height <= 0 {
+		height = 600
+	}
+	minSize := driver.Size{Width: max(o.MinWidth, 0), Height: max(o.MinHeight, 0)}
+	maxSize := driver.Size{Width: max(o.MaxWidth, 0), Height: max(o.MaxHeight, 0)}
+	width, height = driver.ClampWindowSize(width, height, minSize, maxSize)
 	p := &driver.WindowOptions{
 		Title:                  o.Title,
 		X:                      x,
 		Y:                      y,
-		Width:                  cmp.Or(o.Width, 800),
-		Height:                 cmp.Or(o.Height, 600),
+		Width:                  width,
+		Height:                 height,
 		Center:                 center,
 		UseContentSize:         o.UseContentSize,
-		MinSize:                driver.Size{Width: o.MinWidth, Height: o.MinHeight},
-		MaxSize:                driver.Size{Width: o.MaxWidth, Height: o.MaxHeight},
+		MinSize:                minSize,
+		MaxSize:                maxSize,
 		Resizable:              !o.DisableResize,
 		Movable:                !o.DisableMove,
 		Minimizable:            !o.DisableMinimize,

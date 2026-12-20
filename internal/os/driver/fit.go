@@ -19,3 +19,22 @@ func FitWindow(r, work Rect, minW, minH int) Rect {
 	r.Y = max(work.Y, min(r.Y, work.Y+work.Height-minH))
 	return r
 }
+
+// ClampWindowSize clamps a window's width and height to [minS, maxS].
+// Zero or negative bounds in minS or maxS mean unconstrained; if minS
+// exceeds maxS on an axis, minS takes precedence.
+func ClampWindowSize(w, h int, minS, maxS Size) (int, int) {
+	if maxS.Width > 0 && w > maxS.Width {
+		w = maxS.Width
+	}
+	if maxS.Height > 0 && h > maxS.Height {
+		h = maxS.Height
+	}
+	if minS.Width > 0 && w < minS.Width {
+		w = minS.Width
+	}
+	if minS.Height > 0 && h < minS.Height {
+		h = minS.Height
+	}
+	return w, h
+}

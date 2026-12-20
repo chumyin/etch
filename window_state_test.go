@@ -573,3 +573,140 @@ func TestWindowExtras(t *testing.T) {
 		t.Error("SetIcon accepted a bad image")
 	}
 }
+
+func TestWindowStateClampsToMinAndMax(t *testing.T) {
+	builtIn := driver.Display{Primary: true, Bounds: driver.Rect{Width: 1800, Height: 1125}, WorkArea: driver.Rect{Y: 38, Width: 1800, Height: 1087}, ScaleFactor: 2}
+	tiny := driver.Display{Primary: true, Bounds: driver.Rect{Width: 500, Height: 400}, WorkArea: driver.Rect{Y: 24, Width: 500, Height: 376}, ScaleFactor: 1}
+
+	t.Run("dip restore", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			saved      WindowState
+			minS, maxS driver.Size
+			displays   []driver.Display
+			want       driver.WindowOptions
+		}{
+			{
+				name:     "below min size",
+				saved:    WindowState{X: 283, Y: 100, Width: 340, Height: 680},
+				minS:     driver.Size{Width: 640, Height: 480},
+				displays: []driver.Display{builtIn},
+				want:     driver.WindowOptions{X: 283, Y: 100, Width: 640, Height: 680, MinSize: driver.Size{Width: 640, Height: 480}},
+			},
+			{
+				name:     "above max size",
+				saved:    WindowState{X: 100, Y: 100, Width: 1600, Height: 1000},
+				maxS:     driver.Size{Width: 1000, Height: 700},
+				displays: []driver.Display{builtIn},
+				want:     driver.WindowOptions{X: 100, Y: 100, Width: 1000, Height: 700, MaxSize: driver.Size{Width: 1000, Height: 700}},
+			},
+			{
+				name:     "clamped to max leaves display and centers on primary",
+				saved:    WindowState{X: -1500, Y: 100, Width: 2000, Height: 600},
+				maxS:     driver.Size{Width: 1000, Height: 700},
+				displays: []driver.Display{builtIn},
+				want:     driver.WindowOptions{Center: true, Width: 1000, Height: 600, MaxSize: driver.Size{Width: 1000, Height: 700}},
+			},
+			{
+				name:     "offscreen below min centers with min size",
+				saved:    WindowState{X: 5000, Y: 100, Width: 340, Height: 300},
+				minS:     driver.Size{Width: 640, Height: 480},
+				displays: []driver.Display{builtIn},
+				want:     driver.WindowOptions{Center: true, Width: 640, Height: 480, MinSize: driver.Size{Width: 640, Height: 480}},
+			},
+			{
+				name:     "offscreen min larger than tiny work area caps to work area",
+				saved:    WindowState{X: 5000, Y: 100, Width: 340, Height: 300},
+				minS:     driver.Size{Width: 640, Height: 480},
+				displays: []driver.Display{tiny},
+				want:     driver.WindowOptions{Center: true, Width: 500, Height: 376, MinSize: driver.Size{Width: 640, Height: 480}},
+			},
+			{
+				name:     "min overrides max",
+				saved:    WindowState{X: 100, Y: 100, Width: 340, Height: 300},
+				minS:     driver.Size{Width: 640, Height: 480},
+				maxS:     driver.Size{Width: 500, Height: 400},
+				displays: []driver.Display{builtIn},
+				want:     driver.WindowOptions{X: 100, Y: 100, Width: 640, Height: 480, MinSize: driver.Size{Width: 640, Height: 480}, MaxSize: driver.Size{Width: 500, Height: 400}},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				p := &driver.WindowOptions{Center: true, MinSize: tt.minS, MaxSize: tt.maxS}
+				restoreWindowStateFrom(tt.saved, p, &dipBackend{displays: tt.displays})
+				if !reflect.DeepEqual(*p, tt.want) {
+					t.Errorf("restored options = %+v, want %+v", *p, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("pixel backend receives clamped DIPs", func(t *testing.T) {
+		b := &pixelBackend{
+			accept:   true,
+			displays: []driver.Display{{Primary: true, WorkArea: driver.Rect{Width: 1920, Height: 1040}, ScaleFactor: 2}},
+		}
+		p := &driver.WindowOptions{
+			Width:   1180,
+			Height:  780,
+			Center:  true,
+			MinSize: driver.Size{Width: 640, Height: 480},
+			MaxSize: driver.Size{Width: 1200, Height: 900},
+		}
+		st := WindowState{X: 200, Y: 100, Width: 340, Height: 1100, PixelX: 400, PixelY: 200, PixelWidth: 680, PixelHeight: 2200}
+		restoreWindowStateFrom(st, p, b)
+		if p.Width != 640 || p.Height != 900 {
+			t.Errorf("restored DIP size = %dx%d, want 640x900", p.Width, p.Height)
+		}
+		if p.Center || p.StateBounds == nil {
+			t.Errorf("expected pixel backend restore, got Center=%v StateBounds=%+v", p.Center, p.StateBounds)
+		}
+	})
+}
+
+func TestNewWindowClampsInitialSize(t *testing.T) {
+	tests := []struct {
+		name         string
+		opts         WindowOptions
+		wantW, wantH int
+	}{
+		{
+			name:  "below min",
+			opts:  WindowOptions{Width: 340, Height: 300, MinWidth: 640, MinHeight: 480},
+			wantW: 640, wantH: 480,
+		},
+		{
+			name:  "above max",
+			opts:  WindowOptions{Width: 1600, Height: 1200, MaxWidth: 1000, MaxHeight: 800},
+			wantW: 1000, wantH: 800,
+		},
+		{
+			name:  "default 800x600 clamped to min",
+			opts:  WindowOptions{MinWidth: 960, MinHeight: 720},
+			wantW: 960, wantH: 720,
+		},
+		{
+			name:  "default 800x600 clamped to max",
+			opts:  WindowOptions{MaxWidth: 500, MaxHeight: 400},
+			wantW: 500, wantH: 400,
+		},
+		{
+			name:  "negative size uses default then clamps",
+			opts:  WindowOptions{Width: -10, Height: -20, MinWidth: 900},
+			wantW: 900, wantH: 600,
+		},
+		{
+			name:  "min overrides max",
+			opts:  WindowOptions{Width: 400, Height: 400, MinWidth: 640, MaxWidth: 500, MinHeight: 480, MaxHeight: 300},
+			wantW: 640, wantH: 480,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, fw := testWindow(t, tt.opts)
+			if fw.Opts.Width != tt.wantW || fw.Opts.Height != tt.wantH {
+				t.Errorf("initial size = %dx%d, want %dx%d", fw.Opts.Width, fw.Opts.Height, tt.wantW, tt.wantH)
+			}
+		})
+	}
+}
