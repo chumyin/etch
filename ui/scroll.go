@@ -315,9 +315,14 @@ func updateScrollBounds(v *Root, id NodeID, contentW, contentH, vpW, vpH float32
 	}
 	st.mu.Lock()
 	st.v, st.axes, st.max = v, axes, maxXY
+	bank := v.surf.ChannelBank()
 	for a := range 2 {
 		if chs[a].Valid() {
 			st.ch[a] = chs[a]
+			if val, ok := bank.Value(chs[a]); ok {
+				st.offset[a] = val
+				continue
+			}
 		}
 		if clamped := min(max(st.offset[a], 0), maxXY[a]); clamped != st.offset[a] {
 			st.offset[a] = clamped

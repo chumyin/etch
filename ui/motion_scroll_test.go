@@ -389,3 +389,55 @@ func TestScrollOptsWheelOverscrollZeroRebuildsAndAllocs(t *testing.T) {
 		t.Fatalf("expected 0 L2 rebuilds across steady-state alloc test, got %d builds", builds)
 	}
 }
+
+func TestScrollRebuildPreservesActivePreciseOverscrollHold(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	surf := rt.NewSurface(nil, 400, 300, 1)
+	sc := &ScrollState{}
+	tick := NewState(0)
+	v := newView(surf, func(c *Ctx) {
+		_ = tick.Get(c)
+		Row(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{
+			State:           sc,
+			Axes:            ScrollHorizontal,
+			WheelOverscroll: true,
+		}).Body(func() {
+			Box(c).Size(Px(1000), Px(300)).Bg(Hex(0x222222))
+		})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	now := time.Duration(0)
+	_, _ = v.stepFrame(0, now)
+
+	// Precise overscroll hold at left edge.
+	now += dt16
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DX: -80, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, now)
+	pulledX, _ := sc.Offset()
+	if pulledX >= -10 {
+		t.Fatalf("expected held horizontal overscroll < -10, got %v", pulledX)
+	}
+
+	// Trigger an L2 rebuild while the precise gesture is still held.
+	tick.Set(1)
+	now += dt16
+	if _, err := v.stepFrame(dt16, now); err != nil {
+		t.Fatalf("stepFrame: %v", err)
+	}
+	afterRebuildX, _ := sc.Offset()
+	if afterRebuildX != pulledX {
+		t.Fatalf("L2 rebuild during precise overscroll hold snapped offset from %v to %v", pulledX, afterRebuildX)
+	}
+
+	// End gesture: bounces smoothly back to 0.
+	now += dt16
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, Precise: true, ScrollPhase: input.ScrollPhaseEnded}, now)
+	for range 60 {
+		now += dt16
+		_, _ = v.stepFrame(dt16, now)
+	}
+	finalX, _ := sc.Offset()
+	if finalX != 0 {
+		t.Fatalf("expected settled at 0 after ScrollPhaseEnded, got %v", finalX)
+	}
+}

@@ -101,7 +101,7 @@ type ScrollState struct {
 	offset, target, velocity float32
 	spec                     ScrollSpec
 	wheelSmoothing, bouncing bool
-	wheelBounce              bool
+	wheelBounce, holding     bool
 	coasting, hasAnimSpring  bool
 	animSpring               SpringSpec
 	wheelRem, wheelVel       float32
@@ -137,7 +137,7 @@ func (s *ScrollState) Snap(offset float32) {
 	v := sanitizeFloat32(offset)
 	s.offset, s.target, s.velocity = v, v, 0
 	s.clearWheelState()
-	s.bouncing, s.wheelBounce, s.coasting, s.hasAnimSpring = false, false, false, false
+	s.bouncing, s.wheelBounce, s.holding, s.coasting, s.hasAnimSpring = false, false, false, false, false
 }
 
 func (s *ScrollState) clearWheelState() {
@@ -187,9 +187,11 @@ func (s *ScrollState) activeSpringSpec() SpringSpec {
 // Configure updates scroll bounds and physics spec without clearing offset (clamps if idle).
 func (s *ScrollState) Configure(spec ScrollSpec) {
 	s.spec = resolveScrollSpec(spec)
-	if !s.bouncing && !s.wheelSmoothing {
+	if !s.bouncing && !s.wheelSmoothing && !s.holding {
 		s.offset = clampF32(s.offset, s.spec.MinOffset, s.spec.MaxOffset)
 		s.target = s.offset
+	} else if s.holding {
+		s.target = clampF32(s.offset, s.spec.MinOffset, s.spec.MaxOffset)
 	} else if s.bouncing {
 		s.target = clampF32(s.target, s.spec.MinOffset, s.spec.MaxOffset)
 		sp := s.activeSpringSpec()
@@ -208,7 +210,7 @@ func (s *ScrollState) AnimateToSpec(target float32, spec SpringSpec) bool {
 	prev := s.offset
 	s.target = clampF32(sanitizeFloat32(target), s.spec.MinOffset, s.spec.MaxOffset)
 	s.clearWheelState()
-	s.coasting, s.wheelBounce = false, false
+	s.coasting, s.wheelBounce, s.holding = false, false, false
 	if spec.Instant {
 		s.offset, s.velocity, s.bouncing, s.hasAnimSpring = s.target, 0, false, false
 		return s.offset != prev
@@ -256,6 +258,7 @@ func (s *ScrollState) observeVelocity(dVal float32, now time.Duration) {
 
 func (s *ScrollState) applyMomentum(delta float32, momentum input.ScrollPhase, now time.Duration, prev float32, resist float64) bool {
 	s.clearWheelState()
+	s.holding = false
 	if momentum == input.ScrollPhaseEnded || momentum == input.ScrollPhaseCancelled {
 		s.coasting = false
 		if s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset {
@@ -321,9 +324,11 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 		if phase == input.ScrollPhaseBegan {
 			s.clearWheelState()
 			s.bouncing, s.wheelBounce, s.hasAnimSpring = false, false, false
+			s.holding = s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset
 			s.velocity, s.gestVel, s.hasEventTime, s.lastEventTime = 0, 0, now > 0, now
 		}
 		if phase == input.ScrollPhaseEnded || phase == input.ScrollPhaseCancelled {
+			s.holding = false
 			if s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset {
 				vel := s.gestVel
 				if now > 0 && s.hasEventTime && now-s.lastEventTime > gestureRunGap {
@@ -354,6 +359,7 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 		} else {
 			s.offset = float32(raw)
 		}
+		s.holding = s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset
 		dOff := s.offset - prev
 		if wasMoving && !s.hasEventTime && now > 0 && priorVel*dOff > 0 {
 			const frameSpan = float32(1.0 / 60.0)
@@ -369,6 +375,7 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 	if delta == 0 {
 		return s.Active()
 	}
+	s.holding = false
 	if s.spec.WheelOverscroll {
 		return s.applyDiscreteWheelOverscroll(delta, prev)
 	}

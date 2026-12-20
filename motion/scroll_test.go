@@ -631,3 +631,41 @@ func TestScrollWheelOverscrollReducedMotionAndZeroAllocs(t *testing.T) {
 		t.Fatalf("expected 0 allocs for ApplyWheelEvent + Step with WheelOverscroll, got %v", allocs)
 	}
 }
+
+func TestScrollConfigurePreservesActivePreciseOverscrollHold(t *testing.T) {
+	var sc ScrollState
+	spec := ScrollSpec{MinOffset: 0, MaxOffset: 500, ViewportSize: 400}
+	sc.Configure(spec)
+
+	// Pull past MinOffset during a direct touchpad gesture (holding before ScrollPhaseEnded).
+	sc.ApplyWheelEvent(0, true, input.ScrollPhaseBegan, input.ScrollPhaseNone, 10*time.Millisecond)
+	sc.ApplyWheelEvent(-80, true, input.ScrollPhaseChanged, input.ScrollPhaseNone, 26*time.Millisecond)
+	pulled := sc.Offset()
+	if pulled >= -10 {
+		t.Fatalf("expected active precise overscroll hold < -10, got %v", pulled)
+	}
+
+	// Re-configuring bounds/spec while fingers hold overscroll must NOT snap offset back to 0.
+	sc.Configure(spec)
+	if sc.Offset() != pulled {
+		t.Fatalf("Configure snapped held overscroll from %v to %v", pulled, sc.Offset())
+	}
+
+	// Lifting fingers launches bounceback and settles cleanly at 0.
+	if !sc.ApplyWheelEvent(0, true, input.ScrollPhaseEnded, input.ScrollPhaseNone, 42*time.Millisecond) || !sc.Bouncing() {
+		t.Fatalf("expected ScrollPhaseEnded to start bounceback, got bouncing=%v", sc.Bouncing())
+	}
+	for range 120 {
+		sc.Step(time.Second/120, false)
+	}
+	if sc.Active() || sc.Offset() != 0 {
+		t.Fatalf("expected settled at 0 after lift, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+
+	// Pulling back in-bounds clears hold, so Configure clamps when content shrinks.
+	sc.ApplyWheelEvent(200, true, input.ScrollPhaseChanged, input.ScrollPhaseNone, 50*time.Millisecond)
+	sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 100, ViewportSize: 400})
+	if sc.Offset() != 100 {
+		t.Fatalf("expected in-bounds Configure shrink to clamp to 100, got %v", sc.Offset())
+	}
+}
