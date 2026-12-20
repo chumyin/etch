@@ -412,3 +412,80 @@ func TestBorderBindingOrderCompositionOpaqueFlagAndModalGlidedClick(t *testing.T
 		t.Fatalf("expected modal to block stationaryOnGlidedDown click, got bgClicks=%d", bgClicks)
 	}
 }
+
+func TestEffectiveDirInheritanceMemoAndForN(t *testing.T) {
+	outerDir := NewState(DirAuto)
+	unrelated := NewState(0)
+	var (
+		memoBuilds int
+		memoDir    Dir
+		forNBuilds int
+		forNDir    Dir
+		nestedLTR  Dir
+		nestedRTL  Dir
+	)
+
+	surf := rt.NewSurface(nil, 240, 160, 1)
+	v := newView(surf, func(c *Ctx) {
+		_ = unrelated.Get(c)
+		Col(c).Fill().Dir(outerDir.Get(c)).Body(func() {
+			Memo(c, struct{}{}, func(c *Ctx, _ struct{}) {
+				memoBuilds++
+				memoDir = c.EffectiveDir()
+				Box(c).Dir(DirLTR).Body(func() { nestedLTR = c.EffectiveDir() })
+				Box(c).Dir(DirRTL).Body(func() { nestedRTL = c.EffectiveDir() })
+			})
+			Col(c).W(Fill).H(Px(80)).Body(func() {
+				ForN(c, 2, func(c *Ctx, idx int) {
+					if idx == 0 {
+						forNBuilds++
+						forNDir = c.EffectiveDir()
+					}
+					Box(c).Size(Px(40), Px(20))
+				}, ForOpts{UniformExtent: 20})
+			})
+		})
+	}, RootOpts{})
+	defer v.Detach()
+
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+	if memoDir != DirLTR || forNDir != DirLTR || nestedLTR != DirLTR || nestedRTL != DirRTL {
+		t.Fatalf("initial dirs mismatch: memo=%v forN=%v nestedLTR=%v nestedRTL=%v", memoDir, forNDir, nestedLTR, nestedRTL)
+	}
+	if memoBuilds != 1 || forNBuilds != 1 {
+		t.Fatalf("expected 1 initial build, got memo=%d forN=%d", memoBuilds, forNBuilds)
+	}
+
+	// Unrelated root rebuild must keep Memo and ForN clean.
+	unrelated.Set(1)
+	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
+	if memoBuilds != 1 || forNBuilds != 1 {
+		t.Fatalf("unrelated root rebuild should keep Memo/ForN clean, got memo=%d forN=%d", memoBuilds, forNBuilds)
+	}
+
+	// Unrelated OS Env change (EnvDark) must NOT wake EffectiveDir subscribers.
+	surf.SetEnv(input.Env{Dark: true}, input.EnvDark)
+	v.stepFrame(16*time.Millisecond, 48*time.Millisecond)
+	if memoBuilds != 1 || forNBuilds != 1 {
+		t.Fatalf("EnvDark should not wake EffectiveDir subscribers, got memo=%d forN=%d", memoBuilds, forNBuilds)
+	}
+
+	// Ancestor Node.Dir change (DirAuto -> DirRTL) must invalidate both Memo and ForN.
+	outerDir.Set(DirRTL)
+	v.stepFrame(16*time.Millisecond, 64*time.Millisecond)
+	if memoDir != DirRTL || forNDir != DirRTL || memoBuilds != 2 || forNBuilds != 2 {
+		t.Fatalf("after outerDir=DirRTL: memo=(%v,%d) forN=(%v,%d)", memoDir, memoBuilds, forNDir, forNBuilds)
+	}
+
+	// Ancestor returns to DirAuto (resolves back to DirLTR from surface), then OS EnvRightToLeft flips to true.
+	outerDir.Set(DirAuto)
+	v.stepFrame(16*time.Millisecond, 80*time.Millisecond)
+	if memoDir != DirLTR || forNDir != DirLTR {
+		t.Fatalf("after outerDir=DirAuto: memo=%v forN=%v, want DirLTR", memoDir, forNDir)
+	}
+	surf.SetEnv(input.Env{Dark: true, RightToLeft: true}, input.EnvRightToLeft)
+	v.stepFrame(16*time.Millisecond, 96*time.Millisecond)
+	if memoDir != DirRTL || forNDir != DirRTL {
+		t.Fatalf("after EnvRightToLeft=true: memo=%v forN=%v, want DirRTL", memoDir, forNDir)
+	}
+}

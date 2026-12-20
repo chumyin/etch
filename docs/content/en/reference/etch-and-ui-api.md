@@ -445,6 +445,7 @@ func (c *Ctx) Env() Env                    // subscribes active Scope/Memo
 func (c *Ctx) Scale() float32              // subscribes active Scope/Memo
 func (c *Ctx) TextScale() float32          // subscribes active Scope/Memo
 func (c *Ctx) HighContrast() bool          // subscribes active Scope/Memo
+func (c *Ctx) EffectiveDir() Dir           // resolved DirLTR/DirRTL from enclosing Node.Dir or Env().RightToLeft; subscribes active Scope/Memo
 func (c *Ctx) Viewport() geom.RectF        // subscribes active Scope/Memo
 func (c *Ctx) Now() time.Duration
 func (c *Ctx) WindowFocused() bool

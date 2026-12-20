@@ -103,9 +103,9 @@ func (v *Root) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty boo
 	ss.fn = fn
 	ss.forBox = nil
 
-	// Check if any Context[T] read by this scope (or its descendants) changed.
+	// Check if any Context[T] or inherited Dir read by this scope (or its descendants) changed.
 	if !isNew {
-		if contextsChangedForScope(ss, c.ctxStack) {
+		if contextsChangedForScope(ss, c.ctxStack) || v.dirChangedForScope(ss) {
 			ss.dirty = true
 		}
 		if len(ss.inheritedCtx) > 0 || len(c.ctxStack) > 0 {
@@ -121,7 +121,7 @@ func (v *Root) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty boo
 
 	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
 		// Clean child scope: preserve its entire retained subtree without executing fn,
-		// while re-bubbling its recorded context dependencies to enclosing scopes.
+		// while re-bubbling its recorded context and Dir dependencies to enclosing scopes.
 		if len(ss.ctxReads) > 0 || len(ss.ctxSubtreeReads) > 0 {
 			for _, kid := range ss.ctxReads {
 				c.recordContextRead(kid)
@@ -129,6 +129,9 @@ func (v *Root) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty boo
 			for _, kid := range ss.ctxSubtreeReads {
 				propagateContextSubtreeRead(c.v, c.curScope, kid)
 			}
+		}
+		if ss.readsDir {
+			v.recordDirRead(c.curScope)
 		}
 		return Node{c: c, id: id, gen: v.hdr(id).Gen}
 	}

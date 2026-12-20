@@ -319,8 +319,14 @@ func (h Node) Collapsed() Node {
 }
 func (h Node) Dir(d Dir) Node {
 	if h.ok() {
-		h.c.v.hdr(h.id).Dir = d
-		h.c.v.markLayoutFacetDirty(h.id)
+		hdr := h.c.v.hdr(h.id)
+		if hdr.Dir != d {
+			hdr.Dir = d
+			if hdr.FirstChild != 0 {
+				h.c.v.invalidateChildScopeCaches(h.id)
+			}
+			h.c.v.markLayoutFacetDirty(h.id)
+		}
 	}
 	return h
 }

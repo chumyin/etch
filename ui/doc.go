@@ -20,7 +20,7 @@
 //   - Subtree boundaries: Scope(c, fn) isolates inner State updates while still accepting fresh parent props;
 //     Memo[P comparable](c, props, fn) memoizes subtrees when props and inner State/Env/Focus are unchanged.
 //   - Environment cascade: NewEnvKey, Provide, EnvKey.Get (built-in EnvDisabled(), EnvTextStyle(), EnvFg(),
-//     WithTextStyle); c.Env(), c.TextScale(), and c.HighContrast() auto-subscribe child scopes.
+//     WithTextStyle); c.Env(), c.TextScale(), c.HighContrast(), and c.EffectiveDir() auto-subscribe child scopes.
 //   - GPU-bound zero-rebuild motion: Spring(c, target, spec, from...), Transition(c, target, spec, from...), Presence,
 //     Animate, and h.Bind().Opacity / Radius / BorderWidth / BorderOpacity / TranslateX / TranslateY /
 //     Scale / ScaleX / ScaleY / Rotate / Width / Height drive L1 tracks directly on the GPU without Go rebuilds.

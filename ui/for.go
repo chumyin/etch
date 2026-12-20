@@ -1199,12 +1199,15 @@ func forNVariableImpl(c *Ctx, count int, opts ForOpts, render func(*Ctx, int)) {
 			ss.forExt, ss.forMeasured = 0, false
 			fl.extents[i], fl.measured[i] = 0, false
 		} else {
-			if !isNew && !ss.forDeferred && !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
+			if !isNew && !ss.forDeferred && !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) && !v.dirChangedForScope(ss) {
 				for _, kid := range ss.ctxReads {
 					c.recordContextRead(kid)
 				}
 				for _, kid := range ss.ctxSubtreeReads {
 					propagateContextSubtreeRead(v, c.curScope, kid)
+				}
+				if ss.readsDir {
+					v.recordDirRead(c.curScope)
 				}
 				fl.extents[i], fl.measured[i] = ss.forExt, ss.forMeasured
 			} else {
@@ -1473,12 +1476,15 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 			ss.forExt, ss.forMeasured = 0, false
 			fl.extents[i], fl.measured[i] = 0, false
 		} else {
-			if !isNew && !ss.forDeferred && !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
+			if !isNew && !ss.forDeferred && !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) && !v.dirChangedForScope(ss) {
 				for _, kid := range ss.ctxReads {
 					c.recordContextRead(kid)
 				}
 				for _, kid := range ss.ctxSubtreeReads {
 					propagateContextSubtreeRead(v, c.curScope, kid)
+				}
+				if ss.readsDir {
+					v.recordDirRead(c.curScope)
 				}
 				fl.extents[i], fl.measured[i] = ss.forExt, ss.forMeasured
 			} else {

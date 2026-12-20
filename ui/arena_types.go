@@ -128,7 +128,7 @@ type nodeHeader struct {
 
 func (n *nodeHeader) isAlive() bool            { return n.Flags&nodeFlagAlive != 0 }
 func (n *nodeHeader) isRelayoutBoundary() bool { return n.Flags&nodeFlagRelayoutBound != 0 }
-func (n *nodeHeader) layoutKind() nodeKind { return n.Kind }
+func (n *nodeHeader) layoutKind() nodeKind     { return n.Kind }
 
 // Table 2: layoutStyle holds dense layout constraints & grid placement (0 Go pointers).
 type layoutStyle struct {
@@ -358,6 +358,8 @@ type scopeSlot struct {
 	readsViewport   bool
 	readsScale      bool
 	readsActiveDrag bool
+	readsDir        bool
+	inheritedDir    Dir
 	inEnvScopes     bool
 	readsEnvMask    uint32
 	depth           uint16

@@ -184,6 +184,34 @@ func (c *Ctx) HighContrast() bool {
 	return c.v.surf.Env().Preferences.HighContrast
 }
 
+// EffectiveDir returns the resolved inline layout direction (DirLTR or DirRTL) at
+// the current build position, honoring the nearest enclosing Node.Dir override and
+// falling back to c.Env().RightToLeft. Subscribes the active Scope/Memo to ancestor
+// Node.Dir changes and surface RightToLeft environment updates.
+func (c *Ctx) EffectiveDir() Dir {
+	if c == nil || c.v == nil {
+		return DirLTR
+	}
+	c.subscribeEnvMask(osinput.EnvRightToLeft)
+	c.v.recordDirRead(c.curScope)
+	return c.v.effectiveDir(c.curParent)
+}
+
+func (v *Root) recordDirRead(scID scopeID) {
+	for cur := scID; cur >= 2 && int(cur) < len(v.scopes); cur = v.scopes[cur].parent {
+		ss := &v.scopes[cur]
+		if ss.readsDir {
+			return
+		}
+		ss.readsDir = true
+		ss.inheritedDir = v.effectiveDir(ss.node)
+	}
+}
+
+func (v *Root) dirChangedForScope(ss *scopeSlot) bool {
+	return ss.readsDir && v.effectiveDir(ss.node) != ss.inheritedDir
+}
+
 func (v *Root) filterDirtyScopes(ids []scopeID, pred func(*scopeSlot) bool) []scopeID {
 	kept := ids[:0]
 	for _, sc := range ids {
