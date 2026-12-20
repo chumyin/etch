@@ -1,13 +1,13 @@
 +++
 title = "Automation, Control Plane, and Probing (etch ctl)"
-nav_title = "Automation and Probing (ctl)"
+nav_title = "Probing"
 description = "etch ctl live control-plane reference: sessions, UI tree inspection, pixel X-Ray, synthetic input, audits, perf probing, screenshots, chain pipelines, rule triggers, and debugging recipes."
-badge = "JSON IPC"
+badge = "etch ctl"
 +++
 
 # Automation, Control Plane, and Probing (`etch ctl`)
 
-`go tool etch ctl` drives any Etch app exposing a local control server over line-delimited JSON IPC — the exact same local-only protocol used by the DevTools Workbench, with zero idle overhead.
+`go tool etch ctl` :badge[cmd/etch]{variant="info"} :badge[JSON IPC]{variant="tip"} drives any Etch app exposing a local control server over line-delimited JSON IPC — the exact same local-only protocol used by the DevTools Workbench, with zero idle overhead.
 
 ## Architecture
 
@@ -324,12 +324,3 @@ go tool etch ctl trace stop -o flows/edit-note.json
 go tool etch trace export flows/edit-note.json -o flows/edit-note.perfetto.json
 go tool etch trace gen-test flows/edit-note.json -o edit_note_replay_test.go --pkg notes_test --name replayEditNote
 ```
-
-## See Also
-
-- [CLI Reference (`etch`)](../../reference/cli.md)
-- [Live Mode and DevTools Workbench](./live-mode-and-devtools.md)
-- [Testing with `ui/uitest`](./testing-with-uitest.md)
-- [Motion and Springs](../motion/motion.md)
-- [Backends and Performance](../graphics-and-shaders/backends-and-performance.md)
-- [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev-and-diagnostics-devroot)

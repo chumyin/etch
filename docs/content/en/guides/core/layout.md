@@ -2,11 +2,12 @@
 title = "Layout"
 nav_title = "Layout"
 description = "Master Etch's single-pass retained layout engine: border-box and logical RTL padding, ui.Size modes, Flex (Row/Col), Wrap, CSS-style Grid, ZStack/Absolute/Inset, scrollport rules, Sticky, CustomLayout, responsive queries, and virtualized ui.For / ui.ForN."
+badge = "L2"
 +++
 
 # Layout
 
-Single-pass retained layout inside `ui.Root`: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/absolute positioning, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
+Single-pass retained layout inside `ui.Root` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/absolute positioning, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
 
 ## Box Model and Directionality
 
@@ -372,8 +373,3 @@ ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 4. **Using 0-based indices in `GridPlacement`:** `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is **1-based** (`0` means auto-place, `1` is the first column/row).
 5. **Forgetting `UniformExtent` on huge fixed-height `For`/`ForN` lists:** Setting `ui.ForOpts{UniformExtent: rowHeight}` unlocks instant O(1) window indexing and exact scrollbars for 100k–1M+ fixed-height rows.
 6. **Forgetting `W(ui.Fill)` on a `Row` containing `ui.Spacer(c)`:** If a `Row` hugs its content width (`W(ui.Auto)`), there is no extra space for `Spacer` or `AlignSpaceBetween` to distribute—give the `Row` `W(ui.Fill)` or a fixed width.
-
-## See Also
-
-- [Roots, Scopes, and State](./roots-scopes-and-state.md) · [Flyouts and Portals](./flyouts-and-portals.md) · [Styling and Chrome](./styling-and-chrome.md)
-- [Scroll and Pan](../motion/scroll-and-pan.md) · [Kit Collections and Nav](../kit/collection.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

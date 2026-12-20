@@ -7,9 +7,7 @@ badge = "32 Pkgs"
 
 # Package Map and Import Rules
 
-Directory of all **32 public packages** in `ekesti.dev/etch` — a strict acyclic DAG with zero `internal/*` leaks, enforced on every `go test` run by `TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go).
-
----
+Directory of all **32 public packages** in `ekesti.dev/etch` :badge[L3–L0]{variant="accent"} :badge[CGO_ENABLED=0]{variant="info"} — a strict acyclic DAG with zero `internal/*` leaks, enforced on every `go test` run by `TestSemanticTierImportDAG` and `TestNoExportedInternalTypeLeaks` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go).
 
 ## Semantic-Tier Import DAG
 
@@ -44,8 +42,6 @@ wires = [
 ]
 +++
 ::
-
----
 
 ## Complete Public Package Index
 
@@ -111,8 +107,6 @@ wires = [
 | :--- | :--- | :--- |
 | `ekesti.dev/etch/cmd/etch` | CLI | `etch` (`dev`, `ctl`, `trace`, `build`, `shaders`, `icon`, `sign`, `notarize`, `package`, `keygen`, `release`, `i18n`, `version`, `completion`). ([CLI Reference](./cli.md)) |
 
----
-
 ## Enforced Boundary Rules
 
 | Package / Tier | Allowed Module Imports | Forbidden Imports |
@@ -137,7 +131,3 @@ title = "Why kit/* cannot import internal/*"
 +++
 Every `kit/*` widget runs strictly on the same public `ui`, `motion`, `gfx/*`, and `sys/*` APIs your app uses — custom components you build get identical performance, virtualization, and WAI-ARIA fidelity.
 ::
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Architecture](./architecture.md) · [Core and UI API](./etch-and-ui-api.md) · [Motion and UITest API](./motion-and-testing-api.md) · [L3 Kit API](./kit-api.md) · [Graphics API](./gfx-api.md) · [System and i18n API](./sys-api.md) · [Native API](./native-api.md) · [CLI Reference](./cli.md)

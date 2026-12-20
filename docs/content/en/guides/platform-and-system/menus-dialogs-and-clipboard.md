@@ -2,27 +2,12 @@
 title = "Menus, Dialogs, and Clipboard"
 nav_title = "Menus, Dialogs, and Clipboard"
 description = "Native OS menus (sys/menu), file and alert dialogs (sys/dialog), rich and watched clipboard I/O (sys/clipboard), and cross-app drag-and-drop (sys/transfer)."
+badge = "sys/*"
 +++
 
 # Menus, Dialogs, and Clipboard
 
-Four portable packages handle user interaction with the OS (`sys/menu`, `sys/dialog`, `sys/clipboard`, `sys/transfer`): native menus, blocking file/alert dialogs, rich/watched clipboard I/O, and the shared cross-app drag-and-drop data model.
-
-```go [imports.go]
-import (
-	"image"
-
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/sys/clipboard"
-	"ekesti.dev/etch/sys/dialog"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/sys/menu"
-	"ekesti.dev/etch/sys/transfer"
-	"ekesti.dev/etch/ui"
-)
-```
-
----
+Four portable packages :badge[sys/*]{variant="info"} :badge[CGO_ENABLED=0]{variant="accent"} handle user interaction with the OS (`sys/menu`, `sys/dialog`, `sys/clipboard`, `sys/transfer`): native menus, blocking file/alert dialogs, rich/watched clipboard I/O, and the shared cross-app drag-and-drop data model.
 
 ## 1. Native Menus (`sys/menu`)
 
@@ -186,8 +171,6 @@ func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Node {
 | **Linux Parity** | Popups/tray work; bars are no-ops | Identical across macOS, Windows, Linux Wayland |
 | **Headless `ui/uitest`** | Not in `ui.Root` scene | Fully testable (`tv.EnableFlyouts()` for flyouts) |
 
----
-
 ## 2. Native Dialogs (`sys/dialog`)
 
 ::callout
@@ -287,8 +270,6 @@ if err == nil && res.Button == 0 {
 dialog.Error("Could Not Save File", err.Error(), dialog.ErrorOptions{Parent: win})
 ```
 
----
-
 ## 3. System Clipboard (`sys/clipboard`)
 
 ### Quick Convenience API
@@ -378,8 +359,6 @@ if clipboard.WatchSupported() {
 }
 ```
 
----
-
 ## 4. Transfer Data and Cross-App Drag-and-Drop (`sys/transfer`)
 
 Immutable byte payloads shared by `sys/clipboard`, `etch.Window`, and `ui` DnD—never raw Go pointers across OS boundaries.
@@ -462,10 +441,3 @@ ui.Box(c).DropTarget(ui.DropTarget{
 ::
 
 For whole-window OS file drops, subscribe to `win.OnFileDrop(func(e *etch.FileDropEvent) { ... })`.
-
-## See Also
-
-- [Shell and Desktop Integration](./shell-and-desktop.md) — Tray menus, `RoleOpenRecent`, and file opening
-- [Internationalization and Localization](./i18n-and-localization.md) — Auto-localizing menu roles and dialog buttons
-- [Core: Input, Focus, and DnD](../core/input-focus-and-dnd.md) — Full `ui.DragSource` / `ui.DropTarget` lifecycle
-- [API Reference: `sys/menu`, `dialog`, `clipboard`, `transfer`](../../reference/sys-api.md) — Complete symbol tables

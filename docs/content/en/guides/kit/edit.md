@@ -1,24 +1,13 @@
 +++
 title = "Text Editing (kit/edit)"
-nav_title = "Text Editing (kit/edit)"
+nav_title = "Text Editing"
 description = "UTF-16 IME TextBuffer, single-line TextInput, multiline TextArea, NumberInput, and validated form composition in kit/edit."
-badge = "L3"
+badge = "L3 · edit"
 +++
 
 # Text Editing (`kit/edit`)
 
-Headless UTF-16 IME text and numeric editors (`ekesti.dev/etch/kit/edit`). See [Headless Kit](./index.md) for composition patterns and [Text and Rich Text](../core/text-and-rich-text.md) for shaping fundamentals.
-
-```go [imports.go]
-import (
-	"strings"
-
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/kit/edit"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
-)
-```
+Headless UTF-16 IME text and numeric editors (`ekesti.dev/etch/kit/edit`) :badge[L3]{variant="accent"} :badge[UTF-16 IME]{variant="tip"}. See [Headless Kit](./index.md) for composition patterns and [Text and Rich Text](../core/text-and-rich-text.md) for shaping fundamentals.
 
 Desktop editing backed by [`gfx/text`](../core/text-and-rich-text.md) shaping, UTF-16 IME (`input.TextInputClient`), char/word/line pointer selection, clipboard, context menus, and undo/redo coalescing.
 
@@ -433,10 +422,3 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 		})
 }
 ```
-
-## See Also
-
-- [Headless Kit](./index.md) — Composition patterns and scope isolation
-- [Controls (`kit/control`)](./control.md) — `FormField`, buttons, sliders, and toggles
-- [Text and Rich Text](../core/text-and-rich-text.md) — Shaping, selection, and IME architecture
-- [Kit API Reference](../../reference/kit-api.md#kitedit) — Complete `kit/edit` signatures

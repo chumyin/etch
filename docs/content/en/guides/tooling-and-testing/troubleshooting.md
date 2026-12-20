@@ -1,12 +1,13 @@
 +++
 title = "Troubleshooting and FAQ"
-nav_title = "Troubleshooting and FAQ"
-description = "Fast root-cause diagnoses and fixes for Etch 1.0 scroll containers, 0px or overflowing boxes, stale UI updates, state resets, blank windows, and all 6 runtime DevWarning codes."
+nav_title = "Troubleshooting"
+description = "Fast root-cause diagnoses and fixes for Etch scroll containers, 0px or overflowing boxes, stale UI updates, state resets, blank windows, and all 6 runtime DevWarning codes."
+badge = "FAQ"
 +++
 
 # Troubleshooting and FAQ
 
-Root causes and fixes for layout, reactivity, lifecycle, blank windows, and runtime `DevWarning` codes.
+Root causes and fixes for layout, reactivity, lifecycle, blank windows, and runtime `DevWarning` codes :badge[FAQ]{variant="info"}.
 
 ## 1. Why didn't my `.Scroll()` container scroll?
 
@@ -144,8 +145,3 @@ Positional `Use` / `UseState` / `Task` slot received a different Go type than th
 ::param-field{name="duplicate_key" type="ui/reconcile.go"}
 Two siblings under the same parent shared the same `ui.Key` / `ui.For` key. Return unique sibling keys.
 ::
-
-## See Also
-
-- [Quickstart](../getting-started/quickstart.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md) · [Layout](../core/layout.md)
-- [Scroll and Pan](../motion/scroll-and-pan.md) · [Automation (`ctl`)](./ctl-automation-and-probing.md) · [Testing (`uitest`)](./testing-with-uitest.md) · [Backends](../graphics-and-shaders/backends-and-performance.md)

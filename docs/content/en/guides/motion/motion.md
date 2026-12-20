@@ -1,23 +1,13 @@
 +++
 title = "Motion and L1 ChannelBank"
-nav_title = "Motion and ChannelBank"
+nav_title = "Springs and Motion"
 description = "Display-refresh implicit animations, unified interactive states, springs, transitions, tweens, derived expressions, and deterministic clock testing with zero L2 rebuilds."
 badge = "L1"
 +++
 
 # Motion and L1 ChannelBank
 
-Implicit property animations (`Node.Animate`), unified hover/press/focus states (`Node.Interactive`), springs, transitions, tweens, scroll offsets, and derived math expressions execute inside L1's pointer-free `ChannelBank` at display refresh rate with **zero L2 rebuilds** and zero GC write barriers.
-
-```go [imports.go]
-import (
-	"time"
-
-	"ekesti.dev/etch/motion"
-	"ekesti.dev/etch/ui"
-	"ekesti.dev/etch/ui/uitest"
-)
-```
+Implicit property animations (`Node.Animate`), unified hover/press/focus states (`Node.Interactive`), springs, transitions, tweens, scroll offsets, and derived math expressions execute inside `ChannelBank` :badge[L1]{variant="tip"} at display refresh rate with **zero L2 rebuilds** and zero GC write barriers.
 
 ## Compositor Stepping and Channel Flow
 
@@ -594,12 +584,3 @@ title = "Idle verification"
 +++
 After `tv.Settle(120)` in `uitest`, assert `Idle == true`, `ActiveChannels == 0`, and `ActiveInteractiveLeases == 0`. In live runs, verify with `go tool etch ctl motion status`.
 ::
-
-## See Also
-
-- [Presence and Layout Transitions (FLIP)](./presence-and-flip.md) — Mount/unmount and 2D FLIP choreography
-- [Scroll, Pan, Sticky, and Panes](./scroll-and-pan.md) — Scroll physics and scroll-linked `ui.Channel` channels
-- [Architecture](../../reference/architecture.md) — L1 `Surface` and `ChannelBank` internals
-- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Virtual clock and golden tests
-- [`ctl` Automation and Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl motion` reference
-- [Motion and UITest API Reference](../../reference/motion-and-testing-api.md) — Exact specs and steppers

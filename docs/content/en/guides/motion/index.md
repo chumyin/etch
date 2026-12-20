@@ -8,7 +8,7 @@ collapsed = true
 
 # Motion and Scrolling
 
-Springs, transitions, keyframe tweens, enter/exit lifecycles, FLIP layout moves, inertial scrolling, sticky headers, and pan gestures step directly in L1 `ChannelBank` at display refresh rate with zero L2 UI rebuilds.
+Springs, transitions, keyframe tweens, enter/exit lifecycles, FLIP layout moves, inertial scrolling, sticky headers, and pan gestures step directly in `ChannelBank` :badge[L1]{variant="tip"} at display refresh rate with zero L2 UI rebuilds.
 
 ## Guides
 
@@ -20,9 +20,3 @@ Springs, transitions, keyframe tweens, enter/exit lifecycles, FLIP layout moves,
 ::card{title="Scroll, Sticky, and Pan" href="/guides/motion/scroll-and-pan" badge="L1" description="GPU-bound inertial Node.Scroll, scroll-linked channels, sticky headers, and Node.OnPan drag gestures."}
 ::
 :::
-
-## See Also
-
-- [Headless Kit](../kit/index.md) — Unstyled L3 widgets (`kit/*`), including `kit/pane` `ScrollArea` and `SplitPane`
-- [Roots, Scopes, and State](../core/roots-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Scope`, `ui.Memo`
-- [Motion and UITest API](../../reference/motion-and-testing-api.md) — Exported `motion` and `ui/uitest` signatures

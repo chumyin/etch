@@ -2,12 +2,12 @@
 title = "Live Mode and DevTools Workbench"
 nav_title = "Live Mode and DevTools"
 description = "Two-process etch dev --live Scene Host architecture, Tier 0–3 hot reload, StateVault preservation, Reload Diff overlay, DevTools Workbench tabs, and DevWarning diagnostics."
-badge = "F12"
+badge = "DevTools"
 +++
 
 # Live Mode and DevTools Workbench
 
-`go tool etch dev` supports two modes: **Standard** (Build-Before-Swap with one-shot `ETCH_DEV_STATE` handover) and **Always-Live (`--live`)**, which splits OS window/GPU ownership (**Process A**) from your Go app (**Process B**) for **zero-flicker reloads**, instant **Tier 0** scalar literal hot-patching, in-memory **`StateVault`** preservation, and the built-in DevTools Workbench.
+`go tool etch dev` :badge[cmd/etch]{variant="info"} :badge[DevTools]{variant="accent"} supports two modes: **Standard** (Build-Before-Swap with one-shot `ETCH_DEV_STATE` handover) and **Always-Live (`--live`)**, which splits OS window/GPU ownership (**Process A**) from your Go app (**Process B**) for **zero-flicker reloads**, instant **Tier 0** scalar literal hot-patching, in-memory **`StateVault`** preservation, and the built-in DevTools Workbench.
 
 ## Standard vs. Always-Live Mode
 
@@ -209,12 +209,3 @@ Process B writes frames to the `8 MiB`/slot `mmap` ring in 6 sections:
 - **Sec 5 (`SecResources`):** Incremental atlas/image/external-texture deltas (stripped in Process A's 64-frame / 8 MiB `.etch-snap` history ring).
 ::
 :::
-
-## See Also
-
-- [CLI Reference (`etch`)](../../reference/cli.md)
-- [Automation, Control Plane, and Probing (`etch ctl`)](./ctl-automation-and-probing.md)
-- [Testing with `ui/uitest`](./testing-with-uitest.md)
-- [Roots, Scopes, and State](../core/roots-scopes-and-state.md)
-- [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md)
-- [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev-and-diagnostics-devroot)

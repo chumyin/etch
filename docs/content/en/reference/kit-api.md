@@ -1,13 +1,13 @@
 +++
 title = "L3 Kit API Reference"
-nav_title = "L3 Kit (kit/*)"
-description = "Source-verified symbol reference for all 7 headless L3 UI packages under ekesti.dev/etch/kit/*: control, edit, collection, nav, overlay, pane, and focus."
-badge = "7 Pkgs"
+nav_title = "Headless Kit"
+description = "Symbol reference for all 7 headless L3 UI packages under ekesti.dev/etch/kit/*: control, edit, collection, nav, overlay, pane, and focus."
+badge = "L3 · kit/*"
 +++
 
 # L3 Kit API Reference
 
-Source-verified reference for Etch's 7 headless L3 UI packages under `ekesti.dev/etch/kit/*` (WAI-ARIA, zero `internal/*` imports).
+Symbol reference for Etch's 7 headless L3 UI packages under `ekesti.dev/etch/kit/*` :badge[L3]{variant="accent"} (WAI-ARIA, zero `internal/*` imports).
 
 ::callout
 +++
@@ -19,11 +19,9 @@ Every `kit/*` package supplies behavior, keyboard navigation, and WAI-ARIA seman
 Guides: [Headless Kit](../guides/kit/index.md) · [Controls](../guides/kit/control.md) · [Text Editing](../guides/kit/edit.md) · [Collections](../guides/kit/collection.md) · [Navigation](../guides/kit/nav.md) · [Overlays and Focus](../guides/kit/overlays-and-focus.md) · [Panes](../guides/kit/pane.md).
 ::
 
----
-
 ## `kit/control`
 
-`ekesti.dev/etch/kit/control` · L3 Kit · WAI-ARIA · [Controls](../guides/kit/control.md)
+`ekesti.dev/etch/kit/control` · :badge[L3]{variant="accent"} · [Controls](../guides/kit/control.md)
 
 Buttons, links, toggles, checkboxes, radios, sliders, progress/meter gauges, disclosure/accordion, form fields, HSV color picker, and calendar/date pickers.
 
@@ -247,11 +245,9 @@ type DatePickerOpts struct {
 }
 ```
 
----
-
 ## `kit/edit`
 
-`ekesti.dev/etch/kit/edit` · L3 Kit · UTF-16 IME · [Text Editing](../guides/kit/edit.md)
+`ekesti.dev/etch/kit/edit` · :badge[L3]{variant="accent"} · [Text Editing](../guides/kit/edit.md)
 
 Headless `gfx/text`-backed UTF-16/IME text buffer plus single-line `TextInput`, multi-line `TextArea`, and numeric `NumberInput`.
 
@@ -373,11 +369,9 @@ type NumberInputParts struct {
 }
 ```
 
----
-
 ## `kit/collection`
 
-`ekesti.dev/etch/kit/collection` · L3 Kit · Virtualized · [Collections](../guides/kit/collection.md)
+`ekesti.dev/etch/kit/collection` · :badge[L3]{variant="accent"} · [Collections](../guides/kit/collection.md)
 
 Listbox, Select, Combobox, Table/Grid, TreeView, reorderable `Sortable`, and `TagInput` token fields.
 
@@ -540,11 +534,9 @@ type TagInputOpts struct {
 }
 ```
 
----
-
 ## `kit/nav`
 
-`ekesti.dev/etch/kit/nav` · L3 Kit · [Navigation](../guides/kit/nav.md)
+`ekesti.dev/etch/kit/nav` · :badge[L3]{variant="accent"} · [Navigation](../guides/kit/nav.md)
 
 Navigation primitives: `Tabs`, spring-animated `Segmented` control, `Breadcrumb`, and `Toolbar`.
 
@@ -601,11 +593,9 @@ func (tb *ToolbarScope) Item(h ui.Node, disabled ...bool) ui.Node
 func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Node
 ```
 
----
-
 ## `kit/overlay`
 
-`ekesti.dev/etch/kit/overlay` · L3 Kit · Portals and Flyouts · [Overlays and Focus](../guides/kit/overlays-and-focus.md)
+`ekesti.dev/etch/kit/overlay` · :badge[L3]{variant="accent"} · [Overlays and Focus](../guides/kit/overlays-and-focus.md)
 
 Dialogs, sheets, popovers, interactive hover cards, tooltips, menus, menu bars, command palettes, and pass-through toasts.
 
@@ -791,11 +781,9 @@ func UseToastStore(c *ui.Ctx) *ToastStore
 // Pause(uint64, bool); Step(time.Duration); Items(*ui.Ctx) []ToastItem; Len() int
 ```
 
----
-
 ## `kit/pane`
 
-`ekesti.dev/etch/kit/pane` · L3 Kit · [Panes](../guides/kit/pane.md)
+`ekesti.dev/etch/kit/pane` · :badge[L3]{variant="accent"} · [Panes](../guides/kit/pane.md)
 
 Split views, multi-pane resizable `PanelGroup`, collapsible `Sidebar`, and clipped GPU-scrollable `ScrollArea`.
 
@@ -893,11 +881,9 @@ type ScrollAreaOpts struct {
 }
 ```
 
----
-
 ## `kit/focus`
 
-`ekesti.dev/etch/kit/focus` · L3 Kit · [Overlays and Focus](../guides/kit/overlays-and-focus.md)
+`ekesti.dev/etch/kit/focus` · :badge[L3]{variant="accent"} · [Overlays and Focus](../guides/kit/overlays-and-focus.md)
 
 Shared WAI-ARIA focus, selection, typeahead, dismiss reason, and tooltip hover-delay primitives used across `kit/*`.
 
@@ -952,7 +938,3 @@ func UseHoverDelayGroup(c *ui.Ctx, opts ...HoverDelayOpts) *HoverDelayGroup
 // AllocID() uint64; Activate(uint64); Deactivate(uint64, time.Duration); ActiveID(*ui.Ctx) uint64;
 // OpenDelay() time.Duration; CloseDelay() time.Duration; EffectiveOpenDelay(time.Duration) time.Duration; IsWarm(time.Duration) bool
 ```
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Core and UI API](./etch-and-ui-api.md) · [Motion and UITest API](./motion-and-testing-api.md) · [Graphics API](./gfx-api.md) · [System and i18n API](./sys-api.md) · [Native API](./native-api.md)

@@ -6,7 +6,7 @@ description = "Go from an empty directory to a GPU-rendered desktop application 
 
 # Quickstart
 
-Build a 25-line GPU-rendered counter, upgrade it with dark mode, accessible buttons, hover springs, native menus, live reload, and release bundles. Requires Go 1.27.3+ ([Installation](./installation.md)).
+Build a 25-line GPU-rendered counter :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"}, upgrade it with dark mode, accessible buttons, hover springs, native menus, live reload, and release bundles. Requires Go 1.27.3+ ([Installation](./installation.md)).
 
 ::::steps
 :::step{title="Create the Module"}
@@ -297,9 +297,3 @@ go tool etch build --bundle --platform linux/amd64 -o dist/Counter.AppDir
 - **`ui.Scope`** isolates `count.Get(c)` so clicks never rebuild the outer card.
 - **`control.Button`** wires focus, pointer click, :kbd[Enter] / :kbd[Space], cursor, and `RoleButton` ARIA while leaving styling to you.
 - **`.Interactive(ui.Interactive{...})`** animates hover, press, and focus-visible states on L1 with **zero Go UI rebuilds** and zero idle channels (see [Motion](../motion/motion.md)).
-
-## See Also
-
-- [Tutorial: Multi-Pane Notes App](./tutorial-notes-app.md) · [Troubleshooting and FAQ](../tooling-and-testing/troubleshooting.md) · [Architecture](../../reference/architecture.md)
-- [App and Windows](../core/app-and-windows.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md) · [Motion](../motion/motion.md)
-- [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [CLI Reference](../../reference/cli.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

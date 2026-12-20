@@ -2,13 +2,13 @@
 title = "Tooling, DevTools, and Testing"
 nav_title = "Tooling and Testing"
 description = "Pure-Go etch CLI toolchain, two-process live hot reload and GPU DevTools Workbench, scriptable etch ctl control plane, and deterministic headless ui/uitest testing."
-badge = "DX"
 collapsed = true
+badge = "cmd/etch"
 +++
 
 # Tooling, DevTools, and Testing
 
-Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-rendered DevTools Workbench, a scriptable control plane (`go tool etch ctl`), and a deterministic headless test harness (`ui/uitest`).
+Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-rendered DevTools Workbench, a scriptable control plane (`go tool etch ctl`), and a deterministic headless test harness (`ui/uitest`) :badge[CGO_ENABLED=0]{variant="accent"}.
 
 ## Section Guide
 
@@ -82,10 +82,3 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
   'screenshot --out verify.png'
 ```
 ::
-
-## See Also
-
-- [Getting Started](../getting-started/index.md) — installation, quickstart, and architecture
-- [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md) — authoring `*.etch.wgsl` fragment shaders
-- [Internationalization (`i18n`)](../platform-and-system/i18n-and-localization.md) — ICU message catalogs and plural rules
-- [API Reference](../../reference/index.md) — exported symbols across `etch`, `ui`, `kit/*`, `gfx/*`, and `sys/*`

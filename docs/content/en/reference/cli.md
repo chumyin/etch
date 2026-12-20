@@ -2,12 +2,12 @@
 title = "CLI Reference (etch)"
 nav_title = "CLI Reference"
 description = "Reference for all 13 etch CLI commands, etch.json project manifest, signed auto-updates, release shipping checklist, CI/CD runner requirements, and ETCH_* environment variables."
-badge = "CLI"
+badge = "cmd/etch"
 +++
 
 # CLI Reference (`etch`)
 
-`ekesti.dev/etch/cmd/etch` is Etch's pure-Go CLI (`CGO_ENABLED=0`) for dev watching, live probing, AOT shader and i18n codegen, OS bundling, code-signing, notarization, and release packaging.
+`ekesti.dev/etch/cmd/etch` is Etch's pure-Go CLI for dev watching, live probing, AOT shader and i18n codegen, OS bundling, code-signing, notarization, and release packaging :badge[CGO_ENABLED=0]{variant="accent"}.
 
 ## Installing the CLI
 
@@ -47,8 +47,6 @@ Exit codes: **`0`** success · **`1`** runtime, build, signing, or control-plane
 | **Development** | [`dev`](#etch-dev), [`ctl`](#etch-ctl), [`trace`](#etch-trace) |
 | **Build and Release** | [`build`](#etch-build), [`keygen`](#etch-keygen), [`shaders`](#etch-shaders), [`icon`](#etch-icon), [`sign`](#etch-sign), [`notarize`](#etch-notarize), [`package`](#etch-package) |
 | **Tooling** | [`i18n`](#etch-i18n), [`version`](#etch-version), [`completion`](#etch-completion) |
-
----
 
 ## Project Manifest (`etch.json`)
 
@@ -119,8 +117,6 @@ Read from the working directory (or `--config <path>`) by `dev`, `build`, `icon`
 2. Platform subdirs (`darwin`, `windows`, `linux`, `<os>-<arch>`, `darwin-universal`) are filtered to the build target and stripped of their prefix.
 3. Entries in `resources` copy under their basename.
 
----
-
 ## `etch dev`
 
 File watching, Build-Before-Swap reloads, state handover, automatic `*.etch.wgsl` and `locales/*.json` codegen, terminal shortcuts, and `--live` Scene Host + DevTools Workbench. Defaults `[package]` to `etch.json`'s `main` or `.`.
@@ -164,8 +160,6 @@ go tool etch dev --live --replay flows/onboarding.json
 ```
 
 See [Live Mode and DevTools Workbench](../guides/tooling-and-testing/live-mode-and-devtools.md) for architecture and :kbd[F12] shortcuts.
-
----
 
 ## `etch build`
 
@@ -256,8 +250,6 @@ ETCH_UPDATER_PRIVATE_KEY=... go tool etch build --release \
   --sign "Developer ID Application: Acme Inc. (TEAMID)"
 ```
 
----
-
 ## `etch keygen`
 
 Generates an Ed25519 key pair (`etch-update.key` `0600`, `etch-update.pub` `0644`) for [`sys/updater`](./sys-api.md#sysupdater) and prints the ready-to-paste `etch.json` `"updates"` snippet.
@@ -270,8 +262,6 @@ go tool etch keygen [flags]
 | :--- | :--- | :--- |
 | `-o`, `--out` (`string`) | `<UserConfigDir>/etch/update-keys` | Output directory. |
 | `--force` (`bool`) | `false` | Overwrite existing key files. |
-
----
 
 ## `etch shaders`
 
@@ -308,8 +298,6 @@ package theme
 
 See [Custom Shaders (AOT WGSL)](../guides/graphics-and-shaders/shaders-wgsl-aot.md).
 
----
-
 ## `etch icon`
 
 Converts `.icon`, `.png`, `.svg`, `.icns`, `.ico`, or `.car` inputs into target-OS icon formats.
@@ -330,8 +318,6 @@ go tool etch icon [flags]
 go tool etch icon --in resources/icon.png --format icns,ico,png --out dist/icons
 ```
 
----
-
 ## `etch sign`
 
 Signs and strictly verifies a macOS `.app` / `.dmg` (bottom-up nested binaries, hardened runtime, entitlements) or Windows `.exe`.
@@ -350,8 +336,6 @@ go tool etch sign [flags] <artifact>
 | `--cert-password` (`string`) | `$ETCH_WINDOWS_CERT_PASSWORD` | `.pfx` password. |
 | `--timestamp-url` (`string`) | `$ETCH_WINDOWS_TIMESTAMP_URL` | RFC 3161 timestamp server URL. |
 | `--config` (`string`) | `<workdir>/etch.json` | Custom manifest path. |
-
----
 
 ## `etch notarize`
 
@@ -372,8 +356,6 @@ go tool etch notarize [flags] <.app|.dmg|.pkg|.zip>
 | `--keychain-profile` (`string`) | `$ETCH_APPLE_KEYCHAIN_PROFILE` | `notarytool` keychain profile. |
 | `--keychain` (`string`) | `$ETCH_APPLE_KEYCHAIN` | Keychain path for profile. |
 | `--no-staple` (`bool`) | `false` | Skip `xcrun stapler staple`. |
-
----
 
 ## `etch package`
 
@@ -398,8 +380,6 @@ go tool etch package [flags] <bundle-or-exe>
 go tool etch package --checksums dist/darwin-universal/Notes.app
 go tool etch package --format tar.gz,deb --arch amd64 --checksums dist/linux-amd64/Notes.AppDir
 ```
-
----
 
 ## End-to-End Shipping Checklist
 
@@ -458,8 +438,6 @@ go tool etch package --format tar.gz,deb --arch amd64 --checksums dist/linux-amd
 | `notarize` | :badge[macOS]{variant="warning"} | `ditto`, `xcrun notarytool`, `xcrun stapler` (supports base64 `.p8` in `ETCH_APPLE_API_KEY`). |
 | `package --format dmg` | :badge[macOS]{variant="warning"} | `hdiutil`. |
 
----
-
 ## `etch i18n`
 
 Compiles `locales/*.json` ICU catalogs into zero-allocation Go tables (`catalog_gen.go`). Defaults read from `etch.json`'s `i18n` block.
@@ -473,8 +451,6 @@ Compiles `locales/*.json` ICU catalogs into zero-allocation Go tables (`catalog_
 
 See [Internationalization (`i18n`)](../guides/platform-and-system/i18n-and-localization.md).
 
----
-
 ## `etch trace`
 
 Converts recordings from `go tool etch ctl trace stop -o trace.json`:
@@ -484,19 +460,13 @@ Converts recordings from `go tool etch ctl trace stop -o trace.json`:
 | `export` | `trace export <input.json> [-o <file>]` | Chrome/Perfetto Trace Event JSON (stdout if no `-o`). |
 | `gen-test` | `trace gen-test <input.json> [-o <file>] [--pkg app_test] [--name replayTrace]` | Go [`ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md) replay helper. |
 
----
-
 ## `etch ctl`
 
 Connects to a running dev/probe session over local IPC. Persistent flags: `--addr`, `--json`, `--timeout`; utility commands: `sessions`, `raw <cmd> [args...]`. Full reference: [Automation, Control Plane, and Probing](../guides/tooling-and-testing/ctl-automation-and-probing.md).
 
----
-
 ## `etch version`
 
 Prints `etch v<version> (<os>/<arch>)`.
-
----
 
 ## `etch completion`
 
@@ -533,8 +503,6 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 ```
 :::
 ::::
-
----
 
 ## Environment Variables (`ETCH_*`)
 
@@ -593,13 +561,3 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 | `ETCH_WINDOWS_TIMESTAMP_URL` | `sign` | RFC 3161 timestamp server URL. |
 | `ETCH_UPDATER_PRIVATE_KEY` | `build` | Ed25519 key(s) or file path for signed archives, manifests, and deltas. |
 | `ETCH_UPDATER_ALLOW_HTTP` | `build` (`1`) | Permits non-loopback `http://` update URLs (loopback always allowed). |
-
-## See Also
-
-- [Installation and Setup](../guides/getting-started/installation.md)
-- [Live Mode and DevTools Workbench](../guides/tooling-and-testing/live-mode-and-devtools.md)
-- [Automation, Control Plane, and Probing (`etch ctl`)](../guides/tooling-and-testing/ctl-automation-and-probing.md)
-- [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
-- [Custom Shaders (AOT WGSL)](../guides/graphics-and-shaders/shaders-wgsl-aot.md)
-- [Internationalization (`i18n`)](../guides/platform-and-system/i18n-and-localization.md)
-- [Package Map: Developer CLI (`cmd/etch`)](./packages.md#developer-cli-cmd)

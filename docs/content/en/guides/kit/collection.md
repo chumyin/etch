@@ -1,21 +1,13 @@
 +++
 title = "Collections (kit/collection)"
-nav_title = "Collections (kit/collection)"
+nav_title = "Collections"
 description = "Virtualized Listbox, Select, Combobox, Table with GridMode, and TreeView widgets in ekesti.dev/etch/kit/collection."
-badge = "L3"
+badge = "L3 · collection"
 +++
 
 # Collections (`kit/collection`)
 
-Headless data-display and selection widgets (`ekesti.dev/etch/kit/collection`). See [Headless Kit](./index.md) for scope isolation and `ItemKey`/`RowKey` identity rules.
-
-```go [imports.go]
-import (
-	"ekesti.dev/etch/kit/collection"
-	"ekesti.dev/etch/kit/focus"
-	"ekesti.dev/etch/ui"
-)
-```
+Headless data-display and selection widgets (`ekesti.dev/etch/kit/collection`) :badge[L3]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. See [Headless Kit](./index.md) for scope isolation and `ItemKey`/`RowKey` identity rules.
 
 ## Virtualized Viewport Windowing (`ui.ForN` + `refMountSlot`)
 
@@ -407,10 +399,3 @@ func FileTree(c *ui.Ctx, roots []FileNode, onOpen func(FileNode)) {
 	).Fill()
 }
 ```
-
-## See Also
-
-- [Headless Kit](./index.md) — Composition patterns and `ItemKey`/`RowKey` rules
-- [Navigation (`kit/nav`)](./nav.md) — `Tabs`, `Segmented`, `Breadcrumb`, and `Toolbar`
-- [Scroll, Sticky, and Pan](../motion/scroll-and-pan.md) — Virtualized `ui.ForN` and `ui.ScrollState`
-- [Kit API Reference](../../reference/kit-api.md#kitcollection) — Complete `kit/collection` signatures

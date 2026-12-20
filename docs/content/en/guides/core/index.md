@@ -2,13 +2,13 @@
 title = "Core App and UI"
 nav_title = "Core App and UI"
 description = "Foundational guides for root etch process/window lifecycle and declarative ui retained-arena roots, scopes, layout, styling, text, input, and portals."
-badge = "L2 UI"
+badge = "L2"
 collapsed = true
 +++
 
 # Core App and UI
 
-Foundational packages every Etch app imports: **`etch`** (`ekesti.dev/etch` — process, windows, flyouts, screens) and **`ui`** (`ekesti.dev/etch/ui` — retained-arena roots, scopes, layout, styling, input, text).
+Foundational packages every Etch app imports: **`etch`** (`ekesti.dev/etch` — process, windows, flyouts, screens) and **`ui`** (`ekesti.dev/etch/ui` — retained-arena roots, scopes, layout, styling, input, text) :badge[L2]{variant="info"}.
 
 ::blueprint
 +++
@@ -54,8 +54,3 @@ wires = [
 ::card{title="Flyouts and Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout / c.OpenFlyout (FitContent, flipping, NSPopover, live proxy) vs. in-window Node.Portal (z-order, modal/focus-trap, AnchorRef), and Node.OnLayout."}
 ::
 :::
-
-## See Also
-
-- [Getting Started](../getting-started/index.md) · [Motion and Kit](../motion/index.md) · [Graphics and Shaders](../graphics-and-shaders/index.md)
-- [Platform and System](../platform-and-system/index.md) · [Tooling and Testing](../tooling-and-testing/index.md) · [Reference](../../reference/index.md)

@@ -1,33 +1,16 @@
 +++
 title = "Canvas, Images, and SVG"
+nav_title = "Canvas, Images, and SVG"
 description = "Retained 2D ui.Canvas drawing, 128 MiB LRU GPU image cache with UploadImage and ui.Task + ui.Image, pure-Go gfx/svg vector compilation, and gfx/geom primitives."
+badge = "L0"
 +++
 
 # Canvas, Images, and SVG
 
-Three graphics workflows alongside declarative `ui.Node` nodes, all sharing DIP-space primitives from `ekesti.dev/etch/gfx/geom`:
-- **`ui.Canvas` (retained 2D)** — encodes GPU primitives into a per-node retained scene segment (`Node.Draw`, `Node.DrawOver`).
-- **`ui.Image` (128 MiB LRU)** — decoded raster bitmaps managed by Etch's per-surface `ImageCache` (pair with `ui.Task` + `c.Resources().UploadImage` for async decoding).
-- **`ui.SVG` / `gfx/svg` (pure Go)** — zero-dependency SVG parser, CSS cascade, and GPU curve emitter.
-
-```go [imports.go]
-import (
-	"bytes"
-	"context"
-	_ "embed"
-	"image"
-	_ "image/jpeg"
-	_ "image/png"
-
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/gfx/gpu"
-	"ekesti.dev/etch/gfx/svg"
-	"ekesti.dev/etch/ui"
-)
-```
-
----
+Three graphics workflows :badge[L0]{variant="important"} :badge[L2]{variant="info"} alongside declarative `ui.Node` nodes, all sharing DIP-space primitives from `ekesti.dev/etch/gfx/geom`:
+- **`ui.Canvas`** (retained 2D) — encodes GPU primitives into a per-node retained scene segment (`Node.Draw`, `Node.DrawOver`).
+- **`ui.Image`** (128 MiB LRU) — decoded raster bitmaps managed by Etch's per-surface `ImageCache` (pair with `ui.Task` + `c.Resources().UploadImage` for async decoding).
+- **`ui.SVG` / `gfx/svg`** (pure Go) — zero-dependency SVG parser, CSS cascade, and GPU curve emitter.
 
 ## Geometry (`gfx/geom`)
 
@@ -54,8 +37,6 @@ import (
 | `Transform2D.Mul` / `Invert` | `(other)` / `() (Transform2D, bool)` | Matrix composition and inverse. |
 | `Transform2D.Apply` / `TransformRect` | `(x, y float32)` / `(r RectF) RectF` | Point mapping and tight axis-aligned AABB. |
 | `IsAxisAligned` / `IsUnitTranslation` | `() bool` | Fast-path predicates. |
-
----
 
 ## Retained Drawing (`ui.Canvas`)
 
@@ -146,8 +127,6 @@ Use `PushOpacity` whenever shapes don't overlap — zero offscreen render target
 ::callout{type="note" title="Squircle and bevel corners inside Canvas"}
 `FillRoundedRect` and `PushRoundedClip` use circular SDF arcs. For `CornerContinuous` (squircle) or `CornerBevel`, apply `CornerStyle` + `Clip(ui.ClipRounded)` on the host `ui.Node`, or draw an `svg.Path`.
 ::
-
----
 
 ## Images and 128 MiB LRU Cache
 
@@ -288,8 +267,6 @@ Zero leaves pixels untinted.
 Attaches `ui.Access{Role: input.RoleImage, Label: Alt}`.
 ::
 
----
-
 ## Pure-Go SVG (`gfx/svg` and `ui.SVG`)
 
 `ekesti.dev/etch/gfx/svg` compiles SVG XML — or programmatic Go vector ops (`svg.NewDoc` / `svg.NewDocWith`) — into a flat, immutable, goroutine-safe `*svg.Doc` for zero-alloc emission onto the GPU curve pipeline:
@@ -401,10 +378,3 @@ ring := svg.WrapPath(svg.CirclePath(40, 40, 24))
 ```
 
 `svg.StrokeStyle` supports caps (`CapButt`/`Round`/`Square`), joins (`JoinMiter`/`Round`/`Bevel`), `MiterLimit`, `DashArray`, and `DashOffset`. Inside `ui.SVG` and `Canvas.DrawSVG`, stroke contours are expanded lazily and cached per op and stroke width on `*svg.Doc` (`(*svg.Op).ExpandStroke()`, up to 8 widths/op, goroutine-safe). For standalone `Canvas.StrokePath` calls on static complex paths, precompute `expanded := path.ExpandStroke(st)` once and draw with `cv.FillPath(expanded, svg.FillNonZero, col)`.
-
----
-
-## See Also
-
-- [Custom Shaders and AOT WGSL](./shaders-wgsl-aot.md) · [External Textures and GPU IO](./external-textures-gpu-io.md) · [GPU Backends and Performance](./backends-and-performance.md)
-- [Styling and Chrome](../core/styling-and-chrome.md) · [Text and Rich Text](../core/text-and-rich-text.md) · [GFX, Sys, and Native API Reference](../../reference/gfx-api.md)

@@ -2,11 +2,12 @@
 title = "Styling and Chrome"
 nav_title = "Styling and Chrome"
 description = "Style Etch nodes with extended-sRGB/P3/Oklch colors, gradient brushes, borders, squircle corners, shadows, filters, GPU materials, c.Env(), Light/Dark theme tokens, and subtree cascades."
+badge = "L2"
 +++
 
 # Styling and Chrome
 
-Allocation-free styling modifiers on `ui.Node`. Reusable styles are plain Go decorators (`func(ui.Node) ui.Node`); reactive colors, hover states, backdrop blurs, and WGSL materials compile directly to L1/L0 GPU passes.
+Allocation-free styling modifiers on `ui.Node` :badge[L2]{variant="info"}. Reusable styles are plain Go decorators (`func(ui.Node) ui.Node`); reactive colors, hover states, backdrop blurs, and WGSL materials compile directly to L1/L0 GPU passes.
 
 ## Color (`ui.Color`) and Wide-Gamut / Linear Handling
 
@@ -401,8 +402,3 @@ CardChrome(ui.Col(c).PadAll(16).Gap(8), c.Env().Dark).Body(func() {
 3. **Using `OnHover` + `ui.State[bool]` for simple hover/press/focus styling:** That triggers L2 Go rebuilds on every mouse enter/leave. Use `.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(...)})` for zero-rebuild GPU transitions.
 4. **Painting an opaque `.Bg(...)` on top of `MaterialNativeGlass` or `MaterialFrosted`:** An opaque fill hides the blurred glass behind it; pass a translucent tint to the material constructor instead.
 5. **Forgetting `c.Env().TitleBar` insets with `TitleBarHidden`:** When drawing a custom title bar, pad the leading/trailing edges by `c.Env().TitleBar.Left` and `c.Env().TitleBar.Right` and size the header to at least `c.Env().TitleBar.Height` so your buttons never collide with macOS traffic lights or Windows/Linux window controls.
-
-## See Also
-
-- [App and Windows](./app-and-windows.md) · [Layout](./layout.md) · [Text and Rich Text](./text-and-rich-text.md) · [Motion](../motion/motion.md)
-- [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Native Platform](../platform-and-system/native-platform.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

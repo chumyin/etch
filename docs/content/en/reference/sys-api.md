@@ -1,13 +1,13 @@
 +++
 title = "System Services and i18n API Reference"
-nav_title = "System and i18n (sys/*)"
+nav_title = "System and i18n"
 description = "Symbol reference for all 11 portable sys/* packages and ekesti.dev/etch/i18n localization."
 badge = "sys/* · i18n"
 +++
 
 # System Services and i18n API Reference
 
-Symbol reference for all 11 portable system packages (`sys/*`) and compiled localization (`i18n`).
+Symbol reference for all 11 portable system packages (`sys/*`) :badge[System]{variant="info"} and compiled localization (`i18n`) :badge[i18n]{variant="tip"}.
 
 | Package | Tier | Key Symbols |
 | :--- | :--- | :--- |
@@ -24,11 +24,9 @@ Symbol reference for all 11 portable system packages (`sys/*`) and compiled loca
 | [`sys/updater`](#sysupdater) | System | `Default`, `New`, `Client`, `Options`, `Availability`, `CheckOptions`, `Update`, `Source` |
 | [`i18n`](#i18n) | Localization | `Locale`, `T`, `Text`, `Plural`, `FormatInt`, `FormatNumber`, `FormatDate`, `FormatRelativeTime` |
 
----
-
 ## `sys/clipboard`
 
-`ekesti.dev/etch/sys/clipboard` · System · Goroutine-Safe · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+`ekesti.dev/etch/sys/clipboard` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 Multi-format OS clipboard read/write (eager or lazy `transfer.Data`), sensitive `Concealed` writes, and external change watching.
 
@@ -44,11 +42,9 @@ func WriteImage(data []byte) error; func WriteFiles(paths ...string) error
 func WatchSupported() bool; func Watch(fn func()) (off func())
 ```
 
----
-
 ## `sys/dialog`
 
-`ekesti.dev/etch/sys/dialog` · System · Goroutine-Safe · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+`ekesti.dev/etch/sys/dialog` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 Native OS file/directory open, save, save-copy, and modal alert/confirmation dialogs (sheet-attached when `Parent` is set).
 
@@ -76,11 +72,9 @@ func SaveCopy(path, name string, opts ...SaveCopyOptions) (string, error)
 func Message(opts MessageOptions) (MessageResult, error); func Error(title, content string, opts ...ErrorOptions)
 ```
 
----
-
 ## `sys/input`
 
-`ekesti.dev/etch/sys/input` · Frozen 1.x IME/A11y · [Input and Focus](../guides/core/input-focus-and-dnd.md)
+`ekesti.dev/etch/sys/input` · :badge[Frozen 1.x IME/A11y]{variant="info"} · [Input and Focus](../guides/core/input-focus-and-dnd.md)
 
 Cross-platform keycodes, `ModPrimary`, cursors, frozen 1.x UTF-16 `TextInputClient` IME protocol, and 63-role WAI-ARIA accessibility taxonomy.
 
@@ -146,11 +140,9 @@ type AccessTextRun struct {
 }
 ```
 
----
-
 ## `sys/locale`
 
-`ekesti.dev/etch/sys/locale` · System · Goroutine-Safe · [i18n and Localization](../guides/platform-and-system/i18n-and-localization.md)
+`ekesti.dev/etch/sys/locale` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [i18n and Localization](../guides/platform-and-system/i18n-and-localization.md)
 
 Active BCP 47 locale, preferred languages, RTL flag, regional weekday/hour-cycle settings, overrides, and change listeners.
 
@@ -162,11 +154,9 @@ func SetLanguages(tags ...string) error; func SetLocale(tag string) error
 func OnLocaleChanged(fn func(locale string)) (off func()); func OnRegionChanged(fn func(Region)) (off func())
 ```
 
----
-
 ## `sys/menu`
 
-`ekesti.dev/etch/sys/menu` · System · Thread-Safe Mutation · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+`ekesti.dev/etch/sys/menu` · :badge[System]{variant="info"} :badge[Thread-Safe Mutation]{variant="tip"} · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 Declarative native OS app menus (macOS), window menus (Windows/Linux), and context menus with thread-safe live item mutators.
 
@@ -199,11 +189,9 @@ func Separator() *MenuItem
 // SetAccelerator, SetIcon, IsEnabled, SetEnabled, IsVisible, SetVisible, IsChecked, SetChecked
 ```
 
----
-
 ## `sys/paths`
 
-`ekesti.dev/etch/sys/paths` · System · Goroutine-Safe · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
+`ekesti.dev/etch/sys/paths` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 Resolves and overrides OS-standard application and user directories.
 
@@ -213,11 +201,9 @@ func Get(name Name) (string, error)
 func Set(name Name, path string)
 ```
 
----
-
 ## `sys/shell`
 
-`ekesti.dev/etch/sys/shell` · System · Capability Probes · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
+`ekesti.dev/etch/sys/shell` · :badge[System]{variant="info"} · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 OS desktop shell services: URL/file launch, Trash, icons, recent docs, login items, URL schemes, single-instance locks, tray, notifications, global shortcuts, power, network, and keychain (`Secrets`, max 2,560 bytes).
 
@@ -259,11 +245,9 @@ const MaxSecretSize = 2560; var ErrSecretNotFound error
 var Secrets SecretsModule // Service(string) SecretsModule; Get(string) ([]byte, error); Set(string, []byte) error; Delete(string) error
 ```
 
----
-
 ## `sys/spelling`
 
-`ekesti.dev/etch/sys/spelling` · macOS · No-Op Elsewhere · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
+`ekesti.dev/etch/sys/spelling` · :badge[macOS · No-Op Elsewhere]{variant="warning"} · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 Native `NSSpellChecker` bindings on macOS; safe no-ops returning `Available() == false` on Windows and Linux.
 
@@ -275,11 +259,9 @@ func CorrectsAutomatically() bool; func LearnWord(string); func UnlearnWord(stri
 func PredictsInline() bool; func Predict(text string, at int, cb func(string))
 ```
 
----
-
 ## `sys/theme`
 
-`ekesti.dev/etch/sys/theme` · System · Goroutine-Safe · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
+`ekesti.dev/etch/sys/theme` · :badge[System]{variant="info"} :badge[Goroutine-Safe]{variant="tip"} · [Shell and Desktop](../guides/platform-and-system/shell-and-desktop.md)
 
 Effective/OS appearance (`IsDark`/`SystemIsDark`), mode overrides, accent and accessibility `Prefs`, window button layout, and change observers.
 
@@ -292,11 +274,9 @@ func IsDark() bool; func SystemIsDark() bool; func Source() Mode; func SetSource
 func Preferences() Prefs; func WindowButtons() ButtonLayout; func OnUpdated(func()) (off func())
 ```
 
----
-
 ## `sys/transfer`
 
-`ekesti.dev/etch/sys/transfer` · Leaf · Zero Module Deps · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
+`ekesti.dev/etch/sys/transfer` · :badge[Leaf]{variant="tip"} · [Menus and Clipboard](../guides/platform-and-system/menus-dialogs-and-clipboard.md)
 
 Pure stdlib drag-and-drop and clipboard payload types (`Bytes`, panic-recovered `Lazy`, `Item`, `Data`, `DragOptions`, `Drop`, `Result`).
 
@@ -321,11 +301,9 @@ type Drop struct { Data Data; Operation Operation }
 type Result struct { Operation Operation; Canceled, Escaped bool; Point image.Point; Err error }
 ```
 
----
-
 ## `sys/updater`
 
-`ekesti.dev/etch/sys/updater` · Signed Ed25519 + VCDIFF · [CLI Reference and Signed Releases](./cli.md#etch-keygen)
+`ekesti.dev/etch/sys/updater` · :badge[System]{variant="info"} · [CLI Reference and Signed Releases](./cli.md#etch-keygen)
 
 Ed25519 Envelope v2 auto-updater with persistent ETag caching, anti-rollback `Sequence` high-water marks, VCDIFF `.delta` downloads (with `.tar.zst` fallback and HTTP `Range` resume), and lazy macOS / atomic Windows and Linux swaps.
 
@@ -413,12 +391,9 @@ type Update struct {
 // NotesFor(locale string) string; Install(ctx context.Context, progress func(downloaded, total int64)) error
 ```
 
----
-
-
 ## `i18n`
 
-`ekesti.dev/etch/i18n` · CLDR · ICU · Pseudo-l10n · [i18n and Localization](../guides/platform-and-system/i18n-and-localization.md)
+`ekesti.dev/etch/i18n` · :badge[i18n]{variant="info"} · [i18n and Localization](../guides/platform-and-system/i18n-and-localization.md)
 
 Pure-Go message catalog registration, BCP 47 locale matching, CLDR pluralization, number/date/relative-time formatting, and pseudo-localization.
 
@@ -450,9 +425,3 @@ type RelativeTimeStyle uint8 // RelativeLong, RelativeShort, RelativeNarrow
 type RelativeTimeOptions struct{ Auto bool; Style RelativeTimeStyle }
 func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit, opts RelativeTimeOptions) string
 ```
-
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Native Platform API](./native-api.md) · [CLI Reference](./cli.md)
-- [Platform and System Guides](../guides/platform-and-system/index.md)

@@ -1,13 +1,13 @@
 +++
 title = "Native Platform API Reference (native/*)"
-nav_title = "Native (native/*)"
+nav_title = "Native Platform"
 description = "Symbol reference for OS-scoped escape hatches in ekesti.dev/etch/native/{macos,windows,linux}. All packages compile on every OS with zero build tags."
 badge = "native/*"
 +++
 
 # Native Platform API Reference (`native/*`)
 
-OS-scoped escape hatches for macOS, Windows, and Linux. Every package compiles on all desktop targets with zero build tags; unsupported APIs return safe no-ops or `ErrUnsupported`.
+OS-scoped escape hatches :badge[native/*]{variant="warning"} :badge[CGO_ENABLED=0]{variant="accent"} for macOS, Windows, and Linux. Every package compiles on all desktop targets with zero build tags; unsupported APIs return safe no-ops or `ErrUnsupported`.
 
 | Package | Key Symbols |
 | :--- | :--- |
@@ -15,11 +15,9 @@ OS-scoped escape hatches for macOS, Windows, and Linux. Every package compiles o
 | [`native/windows`](#nativewindows) | `VibrancyMica`, `VibrancyAcrylic`, `VibrancyTabbed`, `JumpList`, `SetThumbBar` |
 | [`native/linux`](#nativelinux) | `VulkanHandles`, `SupportsDMABuf`, `WithVulkanQueue` |
 
----
-
 ## `native/macos`
 
-`ekesti.dev/etch/native/macos` · macOS · Stubs Elsewhere · [Native Platform](../guides/platform-and-system/native-platform.md)
+`ekesti.dev/etch/native/macos` · :badge[macOS · Stubs Elsewhere]{variant="warning"} · [Native Platform](../guides/platform-and-system/native-platform.md)
 
 AppKit Dock/activation policy controls, macOS `Vibrancy` constants, and Metal/`IOSurfaceRef` interop (compiles as safe stubs on other OSes).
 
@@ -43,11 +41,9 @@ type Vibrancy = etch.Vibrancy // VibrancyNone, Window, Content, Sidebar, Header,
                               // Menu, Popover, HUD, Sheet, Tooltip, Selection, FullScreenUI, Glass, GlassClear
 ```
 
----
-
 ## `native/windows`
 
-`ekesti.dev/etch/native/windows` · Windows · Stubs Elsewhere · [Native Platform](../guides/platform-and-system/native-platform.md)
+`ekesti.dev/etch/native/windows` · :badge[Windows · Stubs Elsewhere]{variant="warning"} · [Native Platform](../guides/platform-and-system/native-platform.md)
 
 Windows taskbar `JumpList`, thumbnail toolbar buttons (`SetThumbBar`), and DWM Mica/Acrylic/Tabbed vibrancy constants (safe stubs elsewhere).
 
@@ -59,11 +55,9 @@ func SetThumbBar(win *etch.Window, buttons []ThumbButton) error
 type Vibrancy = etch.Vibrancy // VibrancyNone, VibrancyMica ("mica"), VibrancyAcrylic ("acrylic"), VibrancyTabbed ("tabbed")
 ```
 
----
-
 ## `native/linux`
 
-`ekesti.dev/etch/native/linux` · Linux · Stubs Elsewhere · [Native Platform](../guides/platform-and-system/native-platform.md)
+`ekesti.dev/etch/native/linux` · :badge[Linux · Stubs Elsewhere]{variant="warning"} · [Native Platform](../guides/platform-and-system/native-platform.md)
 
 Active Vulkan instance/device/queue handles, DMA-BUF capability probe, and serialized queue execution helper (safe stubs elsewhere).
 
@@ -73,11 +67,3 @@ func VulkanHandles() (VulkanContext, bool)
 func SupportsDMABuf() bool
 func WithVulkanQueue(fn func()) error
 ```
-
----
-
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [System and i18n API](./sys-api.md) · [Graphics API](./gfx-api.md)
-- [Native Platform Guide](../guides/platform-and-system/native-platform.md)

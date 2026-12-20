@@ -2,18 +2,16 @@
 title = "Motion and UITest API Reference"
 nav_title = "Motion and UITest"
 description = "Symbol reference for ekesti.dev/etch/motion (springs, tweens, transitions, scroll physics) and ekesti.dev/etch/ui/uitest (headless testing harness)."
-badge = "motion · uitest"
+badge = "L1 · motion"
 +++
 
 # Motion and UITest API Reference
 
-Source-verified symbol reference for [`motion`](#motion) and [`ui/uitest`](#uiuitest). Guides: [Motion and Springs](../guides/motion/motion.md), [Presence and FLIP](../guides/motion/presence-and-flip.md), [Scroll and Pan](../guides/motion/scroll-and-pan.md), [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md).
-
----
+Symbol reference for [`motion`](#motion) :badge[L1]{variant="tip"} and [`ui/uitest`](#uiuitest) :badge[L2]{variant="info"}. Guides: [Motion and Springs](../guides/motion/motion.md), [Presence and FLIP](../guides/motion/presence-and-flip.md), [Scroll and Pan](../guides/motion/scroll-and-pan.md), [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md).
 
 ## `motion`
 
-`ekesti.dev/etch/motion` · Pure Go · Zero Runtime Deps · [Motion and Springs](../guides/motion/motion.md)
+`ekesti.dev/etch/motion` · :badge[L1]{variant="tip"} · [Motion and Springs](../guides/motion/motion.md)
 
 Pure-Go physics integrators for damped springs, bezier/cosine transitions, repeating tweens, and single-axis scroll physics with overscroll rubber-banding and snap points.
 
@@ -240,11 +238,9 @@ func (s *ScrollState) Active() bool
 func (s *ScrollState) Step(dt time.Duration, reducedMotion bool) bool
 ```
 
----
-
 ## `ui/uitest`
 
-`ekesti.dev/etch/ui/uitest` · Headless Testing · No Display Server · [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
+`ekesti.dev/etch/ui/uitest` · :badge[L2]{variant="info"} · [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
 
 Deterministic headless UI testing harness with a virtual clock starting at `0`, node/a11y queries, synthetic input dispatch, in-memory flyouts, software golden comparisons, and parity audits.
 
@@ -665,7 +661,3 @@ type GoldenOptions struct {
 
 func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, maxDelta uint8, firstX, firstY int)
 ```
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Core and UI API](./etch-and-ui-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native, and i18n API](./gfx-api.md)

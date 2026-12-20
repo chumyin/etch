@@ -2,11 +2,12 @@
 title = "Native Platform Escape Hatches and Input Types"
 nav_title = "Native and Input Types"
 description = "Platform-scoped escape hatches (native/macos, native/windows, native/linux) that compile on every OS, plus low-level sys/input keycodes, IME, and accessibility vocabulary."
+badge = "native/*"
 +++
 
 # Native Platform Escape Hatches and Input Types
 
-Use `native/*` (`native/macos`, `native/windows`, `native/linux`) when cross-platform APIs do not cover OS-specific chrome or GPU interop, and `sys/input` for low-level keycodes, IME, and accessibility vocabulary.
+Use `native/*` :badge[native/*]{variant="warning"} :badge[CGO_ENABLED=0]{variant="accent"} (`native/macos`, `native/windows`, `native/linux`) when cross-platform APIs do not cover OS-specific chrome or GPU interop, and `sys/input` for low-level keycodes, IME, and accessibility vocabulary.
 
 ::callout
 +++
@@ -47,22 +48,6 @@ dims = [
 ]
 +++
 ::
-
-```go [imports.go]
-import (
-	"log"
-
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/native/linux"
-	"ekesti.dev/etch/native/macos"
-	"ekesti.dev/etch/native/windows"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/sys/menu"
-	"ekesti.dev/etch/sys/paths"
-)
-```
-
----
 
 ## 1. macOS (`native/macos`)
 
@@ -155,8 +140,6 @@ if !macos.IOSurfaceInUse(surf) {
 	// Write next frame, then import surf via gfx/gpu.ExternalTextureDesc.Handle
 }
 ```
-
----
 
 ## 2. Windows (`native/windows`)
 
@@ -254,8 +237,6 @@ title = "ThumbBar constraints"
 - **Button count is fixed after the first call** (`ITaskbarList3` limit); later calls with the same slice length update items in place.
 ::
 
----
-
 ## 3. Linux (`native/linux`)
 
 Active on `linux && !android && (amd64 || arm64)`; returns `false` / `ErrUnsupported` elsewhere.
@@ -284,8 +265,6 @@ title = "Synchronize shared VkQueue submissions"
 +++
 Always wrap external `vk.Queue` submissions inside `linux.WithVulkanQueue(...)` to satisfy Vulkan's host-synchronization requirement.
 ::
-
----
 
 ## 4. Input and Accessibility Vocabulary (`sys/input`)
 
@@ -340,7 +319,7 @@ if ev.Key == input.KeyZ && ev.Mods == (input.ModPrimary|input.ModShift) {
 
 Supporting types: `TextInputPurpose` (`TextPurposeNormal`, `Password`, `Email`, `URL`, `Number`, `Search`, `Multiline`), `TextInputState` (`Active`, `Purpose`, `Caret`, `Text`, `Start`, `End`, `Client`, `NoInputMethod`), `CompositionClause` (`Start`, `End` rune offsets, `Selected`), and UTF-16 helpers (`UTF16Len`, `RunesInUTF16`, `UTF16ByteOffset`, `NormalizeTextRange`).
 
-#### `input.TextInputClient` (Frozen 1.x)
+#### `input.TextInputClient` :badge[Frozen 1.x]{variant="accent"}
 
 Synchronous main-thread callbacks using **UTF-16 code-unit offsets** (`TextRange{Start, End}`, `TextSelection{Range, Reversed}` with `Caret() int`):
 
@@ -382,11 +361,3 @@ Mapped to macOS NSAccessibility, Windows UI Automation, and Linux AT-SPI:
 | `AccessAutoComplete` | `AutoCompleteNone`, `Inline`, `List`, `Both`. | `String()` matches `aria-autocomplete`. |
 | `AccessActions` / `AccessActionKind` | Advertised mask (`ActionPress`, `Focus`, `Increment`, `Decrement`, `SetValue`, `ScrollIntoView`, `Expand`, `Collapse`, `ShowMenu`) and dispatched kinds (+ `AccessSelectText`, `InsertText`). | Event payload: `AccessActionEvent{Text, From, To}`. |
 | `AccessLineBox` / `AccessTextRun` | `{Line, Count, Bounds}` and `{Family, Link, Start, End, Weight, Heading, Size, Color, Background, Italic, Underline, Strikethrough}`. | Rich text geometry and run attributes for screen readers. |
-
-## See Also
-
-- [Shell and Desktop Integration](./shell-and-desktop.md) — Tray, notifications, secrets, and capability probing
-- [Core: App and Windows](../core/app-and-windows.md) — `WindowOptions.Vibrancy`, `App.SetBadge`, and lifecycle
-- [Core: Input, Focus, and DnD](../core/input-focus-and-dnd.md) — `ui.Input`, `ui.Access`, and `Node.TextInput`
-- [External Textures and GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — Importing `IOSurfaceRef` and Vulkan/DMA-BUF handles
-- [API Reference: `native/*` and `sys/input`](../../reference/native-api.md) — Full exported symbol tables

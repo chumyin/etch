@@ -7,7 +7,7 @@ badge = "L2"
 
 # Roots, Scopes, and State
 
-Package `ui` (`ekesti.dev/etch/ui`) is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.Root` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes while delegating 60–120 Hz physics, hover/press/focus transitions, and scroll inertia directly to L1 `ChannelBank`.
+Package `ui` (`ekesti.dev/etch/ui`) :badge[L2]{variant="info"} is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.Root` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes while delegating 60–120 Hz physics, hover/press/focus transitions, and scroll inertia directly to L1 `ChannelBank`.
 
 ## Two-Tier Execution Architecture and The One Signature Rule
 
@@ -553,8 +553,3 @@ Etch does **not** recover panics inside UI builders, event handlers, `ui.Task` g
 5. **Passing inline closures to `ui.Memo` when a named function works:** `ui.Memo(c, props, NamedFn)` avoids closure allocation on every parent rebuild and makes the prop dependency explicit in `props`.
 6. **Spawning raw `go func()` inside a builder function:** A raw `go` statement runs on every rebuild and leaks when the component unmounts. Use `ui.Task(c, key, func(ctx context.Context) { ... })`.
 7. **Calling `ui.NewState(...)` inside a builder function:** `ui.NewState` allocates a brand-new cell on every rebuild, silently wiping component state whenever the parent rebuilds. Use `ui.Use[widgetState](c)` or `ui.UseState(c, initial)` for component-local state, or embed `ui.State[T]` on your app model outside the builder.
-
-## See Also
-
-- [App and Windows](./app-and-windows.md) · [Layout](./layout.md) · [Motion](../motion/motion.md) · [Presence and FLIP](../motion/presence-and-flip.md)
-- [Architecture](../../reference/architecture.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

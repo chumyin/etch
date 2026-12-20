@@ -1,19 +1,17 @@
 +++
 title = "Core and UI API Reference"
-nav_title = "Core and UI (etch · ui)"
+nav_title = "Core and UI"
 description = "Exported symbol reference for ekesti.dev/etch and ekesti.dev/etch/ui — app lifecycle, windows, flyouts, scopes, state, layout, styling, input, Canvas, motion, and DevRoot."
-badge = "etch · ui"
+badge = "L2 · etch / ui"
 +++
 
 # Core and UI API Reference
 
-Source-verified symbol reference for [`etch`](#etch) and [`ui`](#ui) (stable 1.x, `CGO_ENABLED=0`). For `motion` and `ui/uitest`, see [Motion and UITest API](./motion-and-testing-api.md).
-
----
+Symbol reference for [`etch`](#etch) and [`ui`](#ui) :badge[Stable 1.x]{variant="tip"} :badge[CGO_ENABLED=0]{variant="info"}. For `motion` and `ui/uitest`, see [Motion and UITest API](./motion-and-testing-api.md).
 
 ## `etch`
 
-`ekesti.dev/etch` · App / Windowing · Main-Thread Marshaled · [App and Windows](../guides/core/app-and-windows.md)
+`ekesti.dev/etch` · :badge[Main-Thread Marshaled]{variant="tip"} · [App and Windows](../guides/core/app-and-windows.md)
 
 Process lifecycle singleton (`App`), native OS windows, anchored flyouts, multi-monitor queries (`Screen`), and main-thread marshaling.
 
@@ -252,11 +250,9 @@ type Display struct {
 // CursorScreenPoint() Point; OnDisplaysChanged(func()) (off func())
 ```
 
----
-
 ## `ui`
 
-`ekesti.dev/etch/ui` · L2 Retained UI · UI-Thread Builders · [Core App and UI](../guides/core/index.md)
+`ekesti.dev/etch/ui` · :badge[L2]{variant="info"} :badge[UI-Thread Builders]{variant="warning"} · [Core App and UI](../guides/core/index.md)
 
 Retained, scope-isolated UI tree with reactive state, Flex/Grid layout, premultiplied styling and materials, input/focus/IME/a11y, immediate-mode `Canvas`, L1 `ChannelBank` motion, and `DevRoot` diagnostics.
 
@@ -868,7 +864,3 @@ type DevRoot struct { /* unexported */ }
 // AuditParity(maxDelta float64) error; Diagnostics() DevDiagnostics; SetDiagnostics(bool); ClearDiagnostics();
 // SetCallsites(bool); CallsitesEnabled() bool; ClearNodeOverride(NodeID); ClearAllOverrides(); ClearTaskHistory()
 ```
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Motion and UITest API](./motion-and-testing-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native, and i18n API](./gfx-api.md)

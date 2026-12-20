@@ -94,7 +94,7 @@ Load these two files first (~7.1k tokens total) before reading any task-specific
 ## Reference (Architecture, CLI, and Exact Go Signatures)
 
 - [API Reference Hub and Conventions](docs/content/en/reference/index.md): Read when verifying ownership/lifetimes, threading contracts, panic/teardown guarantees, zero-value defaults, and 1.0 API stability.
-- [Architecture Overview](docs/content/en/reference/architecture.md): Read when you need the L3→L2→L1→L0→OS frame pipeline, arena layout, `ChannelBank`, RDG compiler, or zero-CGO `c0` bindings.
+- [Architecture Overview](docs/content/en/02-architecture.md): Read when you need the L3→L2→L1→L0→OS frame pipeline, arena layout, `ChannelBank`, RDG compiler, or zero-CGO `c0` bindings.
 - [CLI Reference (`etch`)](docs/content/en/reference/cli.md): Read when looking up any of the `etch` commands, `etch.json`, `ETCH_*` env vars, the shipping checklist, or the CI/CD runner matrix.
 - [Core and UI API Reference (`etch`, `ui`)](docs/content/en/reference/etch-and-ui-api.md): Read when looking up exact Go signatures for `etch` and `ui`.
 - [Motion and UITest API Reference (`motion`, `ui/uitest`)](docs/content/en/reference/motion-and-testing-api.md): Read when looking up exact Go signatures for `motion` specs/steppers and `uitest` `TestRoot`/`Node`/`AccessNode`/`Event`/`Harness`.

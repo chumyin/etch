@@ -7,19 +7,10 @@ badge = "L1"
 
 # Presence and Layout Transitions (FLIP)
 
-Two declarative L1 primitives animate lifecycle and layout changes with **zero L2 rebuilds during flight**:
+Two declarative primitives :badge[L1]{variant="tip"} animate lifecycle and layout changes with **zero L2 rebuilds during flight**:
 
 - **`ui.Presence`**: Keeps exiting subtrees mounted until their L1 exit animation settles, then unmounts and releases the channel; supports declarative `From` visual overrides alongside `PresenceState.Progress`.
 - **`Node.Animate`**: SwiftUI-style implicit L1 animation in [`ChannelBank`](./motion.md) that diffs visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional parent-relative 2D FLIP `Layout`/`Size` shifts across commits.
-
-```go [imports.go]
-import (
-	"time"
-
-	"ekesti.dev/etch/motion"
-	"ekesti.dev/etch/ui"
-)
-```
 
 ## Enter and Exit with `ui.Presence`
 
@@ -322,11 +313,3 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 | **Missing / index keys** | No `ui.Key` means no-op; slice index keys swap the wrong items on reorder. | Wrap items in `ui.Key(c, item.StableID, ...)` or set `Anim.Key`. |
 | **Size FLIP + text** | `Size: true` interpolates bg/border/clip without re-wrapping text each frame. | Pair with `.Clip(ui.ClipRect)` or `.Clip(ui.ClipRounded)`. |
 | **`Presence` + FLIP** | Exiting siblings keep occupying layout flow until exit settles. | Position exiting items with `.Absolute()` or trigger sibling FLIP once removed from flow. |
-
-## See Also
-
-- [Motion and ChannelBank](./motion.md) — Springs, transitions, `ReduceMotion`, `ui.OnSettle`
-- [Scroll, Pan, Sticky, and Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers
-- [Roots, Scopes, and State](../core/roots-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
-- [Overlays and Focus Primitives](../kit/overlays-and-focus.md) — Overlay transitions built on `ui.Presence`
-- [Etch and UI API Reference](../../reference/etch-and-ui-api.md) — Full `PresenceSpec` and `ui.Anim` signatures

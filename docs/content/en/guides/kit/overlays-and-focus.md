@@ -2,23 +2,12 @@
 title = "Overlays and Focus Primitives"
 nav_title = "Overlays and Focus"
 description = "Transient overlay widgets in kit/overlay (Dialogs, Sheets, Popovers, Tooltips, Menus with OS-backed Flyout windows, Toasts) and reusable kit/focus primitives."
-badge = "L3"
+badge = "L3 · overlay"
 +++
 
 # Overlays (`kit/overlay`) and Focus Primitives (`kit/focus`)
 
-Transient overlays (`ekesti.dev/etch/kit/overlay`), OS-backed `ui.Flyout` menu windows, and standalone focus/selection primitives (`ekesti.dev/etch/kit/focus`). See [L3 Kit Overview](./index.md) for headless architecture and composition patterns.
-
-```go [imports.go]
-import (
-	"time"
-
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/kit/focus"
-	"ekesti.dev/etch/kit/overlay"
-	"ekesti.dev/etch/ui"
-)
-```
+Transient overlays (`ekesti.dev/etch/kit/overlay`), OS-backed `ui.Flyout` menu windows, and standalone focus/selection primitives (`ekesti.dev/etch/kit/focus`) :badge[L3]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. See [L3 Kit Overview](./index.md) for headless architecture and composition patterns.
 
 ## Portal, Focus Trap and OS Flyout Layer Stack
 
@@ -64,7 +53,7 @@ type OverlayState struct {
 }
 ```
 
-## Part 1: `kit/overlay`
+## `kit/overlay`
 
 ### `Dialog`, `AlertDialog` and `Sheet`
 
@@ -583,7 +572,7 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 
 ::
 
-## Part 2: `kit/focus`
+## `kit/focus`
 
 Standalone building blocks for custom accessible widgets (retain controllers via their co-located `Use*` helpers or [`ui.Use[T]`](../core/roots-scopes-and-state.md)):
 
@@ -594,11 +583,3 @@ Standalone building blocks for custom accessible widgets (retain controllers via
 | `Typeahead` | `MatchKey(ev, ...)` / `MatchText(s, now, ...)` / `Clear()` | Buffered prefix matcher (`ResetDelay: 500ms`), repeated-char cycling, event-timestamp deterministic |
 | `DismissReason` | `type DismissReason = ui.DismissReason` | `DismissProgrammatic`, `DismissEscape`, `DismissOutside`, `DismissSelection`, `DismissBlur` |
 | `NewHoverDelayGroup` | `NewHoverDelayGroup(HoverDelayOpts{OpenDelay, CloseDelay, SkipDelay})` | Virtual-clock warmup/cooldown (`AllocID`, `EffectiveOpenDelay`, `IsWarm`, `ActiveID`, `Activate`, `Deactivate`) |
-
-## See Also
-
-- [L3 Kit Overview](./index.md) — Composing `kit/*` widgets
-- [Presence and Layout Transitions (FLIP)](../motion/presence-and-flip.md) — Overlay enter/exit transitions
-- [Flyouts and Portals](../core/flyouts-and-portals.md) — `Node.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
-- [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Testing overlays, traps, and flyouts
-- [Kit API Reference](../../reference/kit-api.md) — Complete `kit/overlay` and `kit/focus` signatures

@@ -1,13 +1,13 @@
 +++
-title = "Etch 1.0 Documentation"
+title = "Etch Documentation"
 nav_title = "Overview"
 description = "Native cross-platform desktop UI framework for pure Go (CGO_ENABLED=0) on Metal, Direct3D 12, Vulkan 1.3, and Software."
-badge = "v1.0"
+badge = "CGO_ENABLED=0"
 +++
 
-# Etch 1.0 Documentation
+# Etch Documentation
 
-Pure-Go native desktop UI framework (`ekesti.dev/etch`, `CGO_ENABLED=0`, Go 1.27.3+) rendering on **Metal**, **Direct3D 12**, **Vulkan 1.3**, and deterministic **Software** (Wayland-only on Linux).
+Pure-Go native desktop UI framework (`ekesti.dev/etch`) rendering on **Metal**, **Direct3D 12**, **Vulkan 1.3**, and deterministic **Software** :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} :badge[Wayland-only Linux]{variant="warning"}.
 
 - **Native OS integration without CGO:** Windows, menus, dialogs, clipboard, accessibility, and text shaping with no Electron, webview, or C compiler.
 - **Scoped UI and display-rate motion:** Retained `ui.Scope`/`ui.Memo`, reactive `ui.State[T]`, Flex/Wrap/Grid layout, headless `kit/*` widgets, AOT `*.etch.wgsl` shaders, and compositor-stepped GPU motion with zero UI rebuilds.
@@ -26,27 +26,27 @@ Start with [llms.txt](https://github.com/ekesti/etch/blob/main/llms.txt) and the
 ## Documentation tracks
 
 :::cards{cols=2}
-::card{title="Getting Started" href="/guides/getting-started" badge="Start" description="Install Go 1.27.3+, build your first 25-line window, and complete the multi-pane Notes app tutorial."}
+::card{title="Getting Started" href="/guides/getting-started" description="Install Go 1.27.3+, build your first 25-line window, and complete the multi-pane Notes app tutorial."}
 ::
-::card{title="Core App and UI" href="/guides/core" badge="L2 UI" description="etch.App, windows, flyouts, ui.Scope/Memo, reactive state, layout, styling, rich text, input, IME, and a11y."}
+::card{title="Core App and UI" href="/guides/core" badge="L2" description="etch.App, windows, flyouts, ui.Scope/Memo, reactive state, layout, styling, rich text, input, IME, and a11y."}
 ::
 ::card{title="Motion and Scrolling" href="/guides/motion" badge="L1" description="ChannelBank springs and tweens, Presence enter/exit, FLIP layout transitions, inertial scroll, sticky headers, and pan gestures."}
 ::
-::card{title="Headless Kit" href="/guides/kit" badge="L3 Kit" description="Unstyled, accessible widgets across 7 kit/* packages: control, edit, collection, nav, overlay, focus, and pane."}
+::card{title="Headless Kit" href="/guides/kit" badge="L3" description="Unstyled, accessible widgets across 7 kit/* packages: control, edit, collection, nav, overlay, focus, and pane."}
 ::
-::card{title="Graphics and Shaders" href="/guides/graphics-and-shaders" badge="L0 GPU" description="Retained ui.Canvas, PNG/JPEG/SVG assets, AOT *.etch.wgsl shaders, external textures, and backend performance."}
+::card{title="Graphics and Shaders" href="/guides/graphics-and-shaders" badge="L0" description="Retained ui.Canvas, PNG/JPEG/SVG assets, AOT *.etch.wgsl shaders, external textures, and backend performance."}
 ::
-::card{title="Platform and System" href="/guides/platform-and-system" badge="Zero-CGO" description="Native menus, dialogs, clipboard, DnD, tray, notifications, keychain, updater, i18n/RTL, and OS escape hatches."}
+::card{title="Platform and System" href="/guides/platform-and-system" description="Native menus, dialogs, clipboard, DnD, tray, notifications, keychain, updater, i18n/RTL, and OS escape hatches."}
 ::
-::card{title="Tooling and Testing" href="/guides/tooling-and-testing" badge="DX" description="Live reload, DevTools (F12), etch ctl probing, headless ui/uitest, and troubleshooting."}
+::card{title="Tooling and Testing" href="/guides/tooling-and-testing" description="Live reload, DevTools (F12), etch ctl probing, headless ui/uitest, and troubleshooting."}
 ::
-::card{title="API Reference" href="/reference" badge="Reference" description="Architecture deep dive, package map, exported Go signatures across all 32 public packages, and CLI reference."}
+::card{title="API Reference" href="/reference" description="Package map, exported Go signatures across all 32 public packages, and CLI reference."}
 ::
 :::
 
 ## Package and layer map
 
-Imports flow strictly downward and are enforced on every `go test` by `TestSemanticTierImportDAG` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go). See [Architecture](./reference/architecture.md) for the frame lifecycle and [Package Map](./reference/packages.md) for every package rule.
+Imports flow strictly downward and are enforced on every `go test` by `TestSemanticTierImportDAG` in [`imports_test.go`](https://github.com/ekesti/etch/blob/main/imports_test.go). See [Architecture](./02-architecture.md) for the frame lifecycle and [Package Map](./reference/packages.md) for every package rule.
 
 ::blueprint
 +++

@@ -1,24 +1,13 @@
 +++
 title = "External Textures and GPU IO"
+nav_title = "External Textures"
 description = "Zero-copy inbound GPU textures (IOSurface, MTLTexture, DXGIShared, VkImage, DMABuf, SoftwareBuffer), RGBA/BGRA/NV12/I420 formats, fence-gated 3-frame retirement, and shader slots Tex0..Tex3."
-badge = "Zero-Copy"
+badge = "L0 · GPU IO"
 +++
 
 # External Textures and GPU IO
 
-Composite externally produced frames — hardware video decode, camera capture, embedded 3D viewports, or CPU framebuffers — inside Etch widgets or WGSL shaders with **zero pixel copies** on native GPU handles and **fence-gated buffer recycling**.
-
-```go [imports.go]
-import (
-	"myapp/fx" // generated *.etch.wgsl package (when binding Tex0..Tex3)
-
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/gfx/gpu"
-	"ekesti.dev/etch/ui"
-)
-```
-
----
+Composite externally produced frames :badge[L0]{variant="important"} :badge[GPU IO]{variant="info"} — hardware video decode, camera capture, embedded 3D viewports, or CPU framebuffers — inside Etch widgets or WGSL shaders with **zero pixel copies** on native GPU handles and **fence-gated buffer recycling**.
 
 ## Lifecycle API
 
@@ -69,8 +58,6 @@ dims = [
 
 Each `gpu.TextureHandle` pairs a `uint16` slot ID (hard cap **65,535** per surface) with a `uint32` generation. Stale handles safely fail without touching newer frames. Fence-less CPU/software frames retire after `inFlightRetireFrames = 3` frames; surface `Close` flushes all remaining callbacks after GPU idle.
 
----
-
 ## Displaying External Textures
 
 :::tabs{group="display-texture" label="Displaying external textures"}
@@ -110,8 +97,6 @@ ui.Shader(c, fx.VideoGrade, ui.ShaderOpts{
 ```
 ::
 :::
-
----
 
 ## `gpu.ExternalTextureDesc`
 
@@ -168,8 +153,6 @@ Invoked outside registry locks once all in-flight GPU frames referencing this ge
 | `gpu.TexFormatNV12` | 2 | Bi-planar 4:2:0: Y (`W × H`, 1 B/px) + interleaved CbCr (`(W+1)/2 × (H+1)/2`, 2 B/px). |
 | `gpu.TexFormatI420` | 3 | Tri-planar 4:2:0: Y (`W × H`) + Cb/U (`(W+1)/2 × (H+1)/2`) + Cr/V (`(W+1)/2 × (H+1)/2`). |
 
----
-
 ## Per-Backend Native Handles and Sync
 
 | Backend | `Kind` | Handle and Sync Primitive | Formats |
@@ -222,8 +205,6 @@ tex, err := c.Resources().RegisterTexture(gpu.ExternalTextureDesc{
 ::
 :::
 
----
-
 ## Limitations and Outbound Status
 
 ::callout{type="note" title="Outbound export is internal-only in Etch 1.0"}
@@ -237,10 +218,3 @@ Inbound APIs (`RegisterTexture`, `UpdateTexture`, `DeleteTexture`, `ui.Texture`,
 | **Vulkan** | `DMABuf` imports single-plane `RGBA8`/`BGRA8` only. | Pass `NV12`/`I420` via `SoftwareBuffer` or convert before export. |
 | **Vulkan** | `vkImportMemoryFdInfoKHR` takes ownership of `FD` on success. | Pass a `dup()`'d FD if the producer keeps its handle (close only on error). |
 | **Vulkan** | Internal outbound export emits `VkImage`, not DMA-BUF FDs. | Cross-process DMA-BUF export planned with public outbound API. |
-
----
-
-## See Also
-
-- [Custom Shaders and AOT WGSL](./shaders-wgsl-aot.md) · [Canvas, Images, and SVG](./canvas-images-and-svg.md) · [GPU Backends and Performance](./backends-and-performance.md)
-- [Native Platform Escape Hatches](../platform-and-system/native-platform.md) · [API Reference: `gfx/gpu`](../../reference/gfx-api.md) · [`etch` and `ui`](../../reference/etch-and-ui-api.md)

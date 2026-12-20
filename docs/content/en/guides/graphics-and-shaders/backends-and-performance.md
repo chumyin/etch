@@ -1,18 +1,17 @@
 +++
 title = "GPU Backends and Performance"
-description = "Authoritative performance handbook: Metal, Direct3D 12, Vulkan 1.3, and Software architectures; RDG lowering and culling; 60/120/240 Hz frame-budget triage; ChannelBank limits; profiling; and GPU device-loss recovery."
-badge = "120 Hz"
+nav_title = "Backends and Performance"
+description = "Performance handbook: Metal, Direct3D 12, Vulkan 1.3, and Software architectures; RDG lowering and culling; 60/120/240 Hz frame-budget triage; ChannelBank limits; profiling; and GPU device-loss recovery."
+badge = "L0"
 +++
 
 # GPU Backends and Performance
 
-Etch targets **sustained 120 Hz (8.33 ms)** UI responsiveness with **zero steady-state heap allocations per frame**.
+Etch's rendering pipeline :badge[L0]{variant="important"} :badge[L1]{variant="tip"} targets **sustained 120 Hz (8.33 ms)** UI responsiveness with **zero steady-state heap allocations per frame**.
 
 ::callout{type="note" title="Internal scope"}
 RDG, `Caps`, `DirtyGrid`, `AtlasSync`, `PagedAtlas`, and `SceneUploadTracker` are engine internals (`internal/*`), documented so you can predict GPU costs and diagnose bottlenecks via DevTools and [`go tool etch ctl`](../tooling-and-testing/ctl-automation-and-probing.md).
 ::
-
----
 
 ## Backend Capability Matrix
 
@@ -56,8 +55,6 @@ RDG, `Caps`, `DirtyGrid`, `AtlasSync`, `PagedAtlas`, and `SceneUploadTracker` ar
 - Primary role: deterministic pixel oracle for [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) and no-GPU fallback.
 ::
 :::
-
----
 
 ## RDG Compiler and Frame Budget
 
@@ -130,8 +127,6 @@ dims = [
 - **Layer/blur expansion:** Iteratively expands dirty rects to cover intersecting `LayerOp`s (`BlurRadius * 3` pad).
 - ****55% full-frame cutoff**:** Switches to full-frame render if merged damage reaches ≥ 55% of framebuffer area, `BufferAge == 0`, `BufferAge > 4`, resize occurred, or a non-`ExportOnly` export pass is active.
 
----
-
 ## Visibility Culling and Incremental Uploads
 
 Etch picks `CullCPU` vs. `CullGPU` per frame (`internal/gfx/scene/cull.go`):
@@ -148,8 +143,6 @@ Three incremental trackers minimize uploads:
 - **`PagedAtlas` (`AtlasSync`):** `AtlasMask`, `AtlasShape`, `AtlasColor`. Starts at `256` px, grows to `MaxPageSize = 1024`, default `MaxPages = 16`, hard cap `64`. Uploads only dirty `Page.Changes` sub-rects.
 - **`SceneUploadTracker`:** `SceneUploadPatchOnly` (L1 animated slots only), `SceneUploadDelta` (dirty `ItemRanges`/`BoundRanges`/`GlyphRanges`), `SceneUploadFull` (init/growth/reset).
 - **`ImageCache`:** **128 MiB** LRU (`DefaultImageCacheBudget`), hard cap **65,535** `uint16` slots, lock-free `EvictEpoch`.
-
----
 
 ## Frame-Budget Triage
 
@@ -171,8 +164,6 @@ Three incremental trackers minimize uploads:
 | `phase.gpu_present_ms` | Drawable acquire and present wait | Overdraw, huge blur ROI, live-resize `presentsWithTransaction`, VSync backpressure. Export Perfetto trace. |
 | `phase.access_ms` | Accessibility diff and OS bridge | Unvirtualized giant lists. Virtualize with `ui.For` / `ui.ForN`. |
 
----
-
 ## Reactive Tiers and Engine Limits
 
 | Primitive | Tier | Rebuilds Go? | Upload Path | Best For |
@@ -186,8 +177,6 @@ Three incremental trackers minimize uploads:
 - **Frame `dt` clamp (`ui/view.go`):** Clamped to `[1ms, 33ms]` so springs never explode after OS sleep or debugger pauses.
 - **Focus lookup and subscriptions (`ui/focus.go`):** `Ref.Focus()` is O(1) (inline on the UI thread, auto-marshaled off-thread), and `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` subscribe only to that node or subtree's focus state.
 ::
-
----
 
 ## Profiling Loop (`etch ctl` + `etch trace`)
 
@@ -209,8 +198,6 @@ go tool etch ctl trace stop -o trace.json
 go tool etch trace export trace.json -o trace.perfetto.json
 go tool etch trace gen-test trace.json -o perf_replay_test.go --pkg myapp_test --name replayJankFlow
 ```
-
----
 
 ## Device-Loss and Backend Fallback
 
@@ -234,8 +221,6 @@ stateDiagram-v2
 - **First-frame safety net:** Any non-skipped GPU error before `firstPresented` switches that surface permanently to Software.
 - **Single retry:** `ErrDeviceLost` increments `DeviceLostCount`, marks full pool/damage dirty, destroys the lost renderer, and retries GPU creation once. Repeated failure falls back permanently to Software.
 
----
-
 ## Observability and Production Rules
 
 | Symbol | Signature | Behavior |
@@ -252,11 +237,3 @@ Rules to stay on the fast path:
 3. Redraw live canvases via `ref.RequestDraw()`.
 4. Keep `Isolate` nesting ≤ 4 (TBDR tile SRAM) and top-level IMR scratch area ≤ 2 MiB; prefer `PushOpacity` over `PushLayer`.
 5. Keep backdrop blur (`BackdropFilters(ui.FilterBlur(...))` / `ShaderOpts.BackdropBlur`) bounds tight; parse SVGs and upload images once; reuse package-level `WithSoftware` assets.
-
----
-
-## See Also
-
-- [Architecture Overview](../../reference/architecture.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md) · [Motion and Springs](../motion/motion.md)
-- [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch ctl` Automation](../tooling-and-testing/ctl-automation-and-probing.md)
-- [API Reference: `etch` and `ui`](../../reference/etch-and-ui-api.md) · [`gfx/gpu`](../../reference/gfx-api.md)

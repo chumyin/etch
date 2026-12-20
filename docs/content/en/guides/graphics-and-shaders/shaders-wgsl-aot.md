@@ -1,12 +1,13 @@
 +++
 title = "Custom Shaders and AOT WGSL"
+nav_title = "Shaders (WGSL)"
 description = "Etch's pure-Go gogpu/naga AOT WGSL shader pipeline: *.etch.wgsl authoring, directives, EtchFrag prelude, typed struct Params reflection, OS-build-tagged codegen, WithSoftware, and gpu.MaterialDesc."
-badge = "WGSL"
+badge = "L0 · WGSL"
 +++
 
 # Custom Shaders and AOT WGSL
 
-Author fragment shaders once in standard W3C WGSL (`*.etch.wgsl`). `go tool etch shaders` compiles them ahead of time via pure-Go `gogpu/naga` (`CGO_ENABLED=0`) into OS-build-tagged Go files with zero runtime compiler bloat.
+Author fragment shaders once in standard W3C WGSL (`*.etch.wgsl`). `go tool etch shaders` compiles them ahead of time via pure-Go `gogpu/naga` :badge[CGO_ENABLED=0]{variant="accent"} into OS-build-tagged Go files with **zero runtime compiler bloat**.
 
 ::blueprint
 +++
@@ -44,18 +45,6 @@ dims = [
 ]
 +++
 ::
-
-```go [imports.go]
-import (
-	"myapp/fx" // contains *.etch.wgsl and generated shaders*_gen.go
-
-	"ekesti.dev/etch/gfx/geom"
-	"ekesti.dev/etch/gfx/gpu"
-	"ekesti.dev/etch/ui"
-)
-```
-
----
 
 ## Quick Start
 
@@ -134,8 +123,6 @@ func HeroBadge(c *ui.Ctx, elapsedSec float32) ui.Node {
 [`go tool etch build`](../../reference/cli.md#etch-shaders) compiles shaders automatically (unless `--no-shaders` is set), and [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) hot-recompiles on save. After editing `*.etch.wgsl`, run `go tool etch shaders` (or wire `//go:generate go tool etch shaders .`) before raw `go build`, `go run`, or `go test`.
 ::
 
----
-
 ## Authoring `*.etch.wgsl`
 
 `go tool etch shaders` recursively walks the target directory (default: cwd), skipping hidden directories, `vendor`, `node_modules`, `dist`, `tmp`, `references`, and `testdata`. Generated files inherit the directory's Go package name (or sanitized directory name if no `.go` files exist yet). Deleting all `.etch.wgsl` files in a package removes stale generated files on the next run.
@@ -163,8 +150,6 @@ Directive lines are replaced with `//` during compilation so WGSL error line num
 | `entry` (`entry_point`) | `etch_main` | Fragment entry identifier (cannot be reserved `_etch_custom_fs`). |
 
 `wgsl-analyzer` parses `.etch.wgsl` files natively; the only Etch-injected symbols are the prelude types and helpers below.
-
----
 
 ## Built-In WGSL Prelude
 
@@ -198,8 +183,6 @@ The generated `_etch_custom_fs` wrapper automatically handles:
 - Analytic corner SDF coverage (`Radius`/`Radii`, `CornerContinuous`, `CornerBevel`) with 1 px AA
 - Up to **16 nested ancestor clips** (including transformed, perspective, rounded, squircle, and bevel clips)
 - Early `discard` when coverage `<= 0.0`, and premultiplied coverage masking
-
----
 
 ## Typed `struct Params` Reflection
 
@@ -243,8 +226,6 @@ func (p VideoFxParams) Uniforms() [3][4]float32 { /* ... */ }
 ```
 ::
 
----
-
 ## Backend Targets, Caching and CLI Flags
 
 | OS / Build Tag | Format | Resource Binding ABI |
@@ -268,8 +249,6 @@ go tool etch shaders ./internal/fx
 ```
 
 With `tool ekesti.dev/etch/cmd/etch` in `go.mod`, add `//go:generate go tool etch shaders .` in the package containing your `.etch.wgsl` files to run compilation via `go generate ./...`.
-
----
 
 ## Using `gpu.ShaderAsset` in Go
 
@@ -410,8 +389,6 @@ var BrandGlowWithCPU = fx.BrandGlow.WithSoftware(brandGlowSoftware)
 `WithSoftware` keys the cache on function identity (`swID`). An inline closure inside a builder allocates a new `swID` every rebuild — leaking process-global `shaderAssetSlots` (cap **65,535**), per-surface `MaterialRegistry` slots (cap **65,535**), and compiling a new GPU PSO every frame. Always use a package-level function or package-level `var`.
 ::
 
----
-
 ## Low-Level Escape Hatch: `gpu.MaterialDesc`
 
 For runtime-generated shaders or plugins supplying native bytecode, register manually via `c.Resources()` or `*ui.Root`. `gpu.MaterialHandle` implements `gpu.ShaderSource` identically to `gpu.ShaderAsset`.
@@ -439,8 +416,6 @@ mat, err := c.Resources().RegisterMaterial(gpu.MaterialDesc{
 | `UpdateMaterial` | `(handle gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error)` | Hot-swaps descriptor, bumps generation to recompile PSOs, retires previous `OnRelease`. |
 | `DeleteMaterial` | `(handle gpu.MaterialHandle) bool` | Removes slot if generation matches and queues `OnRelease` in the retire ring. |
 
----
-
 ## Failures, Limits and Debugging
 
 ::callout{type="warning" title="GPU pipeline failures silently skip custom shader draws"}
@@ -462,11 +437,3 @@ Debugging steps:
 ### Hard `65,535` Slot Caps
 
 Resource handles use `uint16` IDs (`1..65535`), capping process-global `shaderAssetSlots` and per-surface `MaterialRegistry`, `TextureRegistry`, and `ImageCache` at **65,535** active entries each. Exceeding the cap returns an invalid handle or `registry closed or full`.
-
----
-
-## See Also
-
-- [Canvas, Images, and SVG](./canvas-images-and-svg.md) · [External Textures and GPU IO](./external-textures-gpu-io.md) · [GPU Backends and Performance](./backends-and-performance.md)
-- [CLI Reference](../../reference/cli.md) · [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) · [Notes App Tutorial](../getting-started/tutorial-notes-app.md)
-- [API Reference: `gfx/gpu`](../../reference/gfx-api.md) · [`etch` and `ui`](../../reference/etch-and-ui-api.md)

@@ -2,11 +2,12 @@
 title = "Flyouts and Portals"
 nav_title = "Flyouts and Portals"
 description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.OpenFlyout, FitContent) and in-window Node.Portal layers, with anchoring, modal stacks, focus traps, and live-mode proxying."
+badge = "L2"
 +++
 
 # Flyouts and Portals
 
-Floating UI comes in two forms:
+Floating UI :badge[L2]{variant="info"} comes in two forms:
 
 1. **OS-backed Flyouts** (`etch.NewFlyout`, `c.OpenFlyout`) — Real borderless child OS windows (or tray popovers) that escape parent window bounds, cast OS shadows, and support native macOS `NSPopover`/vibrancy.
 2. **In-window Portals** (`Node.Portal`, `PortalOpts.AnchorRef`) — Retained subtrees inside the existing `ui.Root` that break out of clipping/scroll containers and join a managed z-order and modal stack.
@@ -409,8 +410,3 @@ ui.Box(c).OnLayout(func(bounds, _ geom.RectF) {
 2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.Root` and OS window. Close it via a `ui.Use` `Dispose()` / `Close()` method when the triggering scope unmounts.
 3. **Forgetting `c.OpenFlyout` can return `nil`:** In headless mode (or tests without `uitest.MockFlyoutHost`), `OpenFlyout` returns `nil`. Guard the returned handle before calling `Show`/`OnClose`.
 4. **Modal backdrop click bubbling into dialog content:** When placing a modal card inside a full-viewport `Node.Portal` with `DismissOnOutside: true`, the click-outside check tests whether the clicked node is a descendant of the portal root. If your backdrop *is* the portal root, clicking the backdrop is *inside* the portal—either handle backdrop clicks explicitly on the backdrop (with `e.StopPropagation()` on the card) or put the backdrop in a sibling node below the portal card.
-
-## See Also
-
-- [App and Windows](./app-and-windows.md) · [Roots, Scopes, and State](./roots-scopes-and-state.md) · [Layout](./layout.md)
-- [Kit Overlays and Focus](../kit/overlays-and-focus.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

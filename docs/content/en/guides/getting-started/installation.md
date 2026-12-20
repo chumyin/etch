@@ -2,11 +2,12 @@
 title = "Installation and Environment Setup"
 nav_title = "Installation"
 description = "Install Go 1.27.3+, configure your zero-CGO environment, verify macOS/Windows/Linux runtime requirements, add the project-scoped etch CLI via go tool etch, and cross-compile OS bundles."
+badge = "CGO_ENABLED=0"
 +++
 
 # Installation and Environment Setup
 
-Etch builds and cross-compiles as pure Go (`CGO_ENABLED=0`, Go 1.27.3+) — no Xcode C compiler, MinGW, MSVC, or GTK headers required.
+Etch builds and cross-compiles as pure Go :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} — no Xcode C compiler, MinGW, MSVC, or GTK headers required.
 
 ## 1. Go Toolchain and Zero-CGO
 
@@ -199,19 +200,3 @@ title = "Automatic AOT shader compilation"
 +++
 When your project contains [`*.etch.wgsl`](../graphics-and-shaders/shaders-wgsl-aot.md) custom shaders, `go tool etch build` automatically runs the pure-Go Naga AOT compiler (`go tool etch shaders`) before compiling Go, generating SPIR-V 1.6 (Linux), HLSL SM 5.1 (Windows), and MSL 3.0 / optional `.metallib` (macOS). Pass `--no-shaders` only if you have already run `go tool etch shaders` separately.
 ::
-
-## 6. Contributing to Etch (Optional Nix Shell)
-
-Application developers do **not** need Nix. If you are contributing directly to the Etch repository itself, it includes a reproducible [`flake.nix`](https://github.com/ekesti/etch/blob/main/flake.nix) shell pinning Go 1.27 (`CGO_ENABLED=0`), `golangci-lint`, `gopls`, and Vulkan loader/validation layers:
-
-```sh [terminal]
-nix develop
-# or, with direnv installed:
-direnv allow
-```
-
-## See Also
-
-- [Quickstart](./quickstart.md) · [Troubleshooting and FAQ](../tooling-and-testing/troubleshooting.md) · [Architecture](../../reference/architecture.md)
-- [CLI Reference](../../reference/cli.md) · [Backends and Performance](../graphics-and-shaders/backends-and-performance.md)
-- [Packages](../../reference/packages.md) · [API Reference Conventions](../../reference/index.md)

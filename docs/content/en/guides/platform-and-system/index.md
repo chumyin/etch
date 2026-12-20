@@ -2,13 +2,13 @@
 title = "Platform, System Services, and Localization"
 nav_title = "Platform and System"
 description = "Zero-CGO OS services (sys/*), compiled localization (i18n), cross-platform parity matrix, and native platform escape hatches (native/*)."
-badge = "Zero-CGO"
 collapsed = true
+badge = "sys/*"
 +++
 
 # Platform, System Services, and Localization
 
-Etch splits OS integration into three pure-Go (`CGO_ENABLED=0`) layers — portable system services (`sys/*`), compiled localization (`i18n`), and platform-scoped escape hatches (`native/*`). All three compile on every desktop target and marshal OS callbacks onto the **main thread** automatically.
+Etch splits OS integration into three :badge[CGO_ENABLED=0]{variant="accent"} layers—portable system services (`sys/*`), compiled localization (`i18n`), and platform-scoped escape hatches (`native/*`). All three compile on every desktop target and marshal OS callbacks onto the **main thread** automatically.
 
 ::blueprint
 +++
@@ -78,10 +78,3 @@ Etch's Linux windowing backend is **Wayland-only** (`wlx` / `xdg-shell`, requiri
 | **Window Icon (`SetIcon`)** | No-op (uses bundle icon; override Dock via `macos.Dock.SetIcon`) | Supported (titlebar + taskbar) | Returns `ErrUnsupported` (uses `.desktop` icon) | N/A |
 | **Spell-Check (`sys/spelling`)** | Supported (`NSSpellChecker`, grammar, dictionary, inline predictions) | `Available() == false`; safe no-ops | `Available() == false`; safe no-ops | `Available() == false` |
 | **External GPU Textures** | `IOSurface` (`RGBA8Premul`, `BGRA8Premul`, `NV12`, `I420`) and `MTLTexture` + `MTLSharedEvent` | `DXGIShared` (`RGBA8Premul`, `BGRA8Premul`, `NV12`) + `ID3D12Fence`; no `I420`, `HasKeyedMutex` unwired in 1.0 | `VkImage` and single-plane `DMABuf` only (`RGBA8Premul`/`BGRA8Premul`; no `NV12`/`I420`, import transfers FD ownership) + timeline `VkSemaphore` | `ExternalHandleSoftwareBuffer` (`RGBA8Premul`, `BGRA8Premul`, `NV12`, `I420`) |
-
-## See Also
-
-- [Core App and UI](../core/index.md) — `etch.App`, `etch.Window`, `Flyout`, input, focus, and drag-and-drop
-- [External Textures and GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — `gfx/gpu.ExternalTextureDesc` interop
-- [`etch ctl` Automation and Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Live `ctl i18n` and `ctl env` overrides
-- [API Reference: `gfx`, `sys`, `native`, `i18n`](../../reference/sys-api.md) — Complete exported symbol tables

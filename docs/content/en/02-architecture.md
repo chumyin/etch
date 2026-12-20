@@ -1,13 +1,13 @@
 +++
-title = "Etch 1.0 Architecture"
+title = "Architecture"
 nav_title = "Architecture"
-description = "Deep dive into Etch 1.0's four strictly layered tiers (L3 Kit, L2 Retained Arena UI, L1 ChannelBank and Compositor, L0 GPUScene and RDG Compiler) and zero-CGO platform bindings."
-badge = "Deep Dive"
+description = "Etch's four strictly layered tiers (L3 Kit, L2 Retained Arena UI, L1 ChannelBank and Compositor, L0 GPUScene and RDG Compiler) and zero-CGO platform bindings."
+badge = "L3–L0"
 +++
 
-# Etch 1.0 Architecture
+# Architecture
 
-Vertically integrated pure-Go desktop UI and GPU runtime (`CGO_ENABLED=0`). Four strictly layered tiers — **L3 → L2 → L1 → L0** — over a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
+Vertically integrated pure-Go desktop UI and GPU runtime :badge[CGO_ENABLED=0]{variant="accent"}. Four strictly layered tiers — :badge[L3]{variant="accent"} → :badge[L2]{variant="info"} → :badge[L1]{variant="tip"} → :badge[L0]{variant="important"} — over a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
 
 ::callout{type="important" title="The Guiding Runtime Invariant"}
 Steady-state scrolling, hovering, springing, FLIP transitions, and partial repaints run at display refresh rate with **zero Go UI rebuilds**, **zero per-frame heap allocations**, and **zero GC pointer-scan pressure**.
@@ -91,9 +91,9 @@ Unlike immediate-mode frameworks that allocate a fresh widget tree every frame�
 
 ### Value Nodes and Fine-Grained Scopes
 
-- **`ui.Node`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Channel` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../guides/core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
+- **`ui.Node`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Channel` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](./guides/core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
 - **Zero-value embeddable controllers:** `ui.State[T]`, `ui.Ref`, and `ui.ScrollState` are usable at their zero value inside plain Go structs. Combined with `ui.Use[T](c, init...) *T`, a stateful widget allocates a single struct on mount instead of separate per-hook allocations.
-- **[`ui.Scope`](../guides/core/roots-scopes-and-state.md) and `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `EnvKey`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
+- **[`ui.Scope`](./guides/core/roots-scopes-and-state.md) and `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `EnvKey`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
 - **Keyed and auto-virtualized `ui.For` / `ui.ForN`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items; for comparable item types, `ui.For` automatically diffs `item != prevItem` on parent rebuild. Both `ui.For` (slice-backed) and `ui.ForN` (count-indexed) share the same Fenwick/uniform prefix tree (`forList`) inside scrollable `Col` or `Row` containers to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
 
 ### Layout Cache and Scope-Local Relayout
@@ -191,21 +191,15 @@ wires = [
 | **Metal (`internal/gpu/metal`)** | macOS (`darwin`) | MSL 3.0 / precompiled `.metallib` | TBDR memoryless tile layers, framebuffer fetch, UMA zero-copy upload, residency sets, IOSurface zero-copy external textures |
 | **Direct3D 12 (`internal/gpu/d3d12`)** | Windows (`windows`) | HLSL SM 5.1 / DXBC | DirectComposition swapchain, IMR L2 scratch hoisting, async device prewarming, DXGI shared textures |
 | **Vulkan 1.3 (`internal/gpu/vulkan`)** | Linux (`linux`), macOS (`darwin` fallback) | SPIR-V 1.6 | Dynamic rendering, synchronization2, timeline semaphores, Wayland (`wlx` / `xdg-shell`, requires `WAYLAND_DISPLAY`) and Metal fallback WSI, DMA-BUF external textures, optional TBDR local read |
-| **Software (`internal/gpu/software`)** | All OSes | Pure Go CPU rasterizer | Deterministic pixel oracle for [`ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md), `go tool etch ctl screenshot`, headless CI, and automatic GPU fallback |
+| **Software (`internal/gpu/software`)** | All OSes | Pure Go CPU rasterizer | Deterministic pixel oracle for [`ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md), `go tool etch ctl screenshot`, headless CI, and automatic GPU fallback |
 
-Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl`](../guides/graphics-and-shaders/shaders-wgsl-aot.md)) and compiled ahead of time by [`go tool etch shaders`](./cli.md) via pure-Go `gogpu/naga` into OS-build-tagged `shaders_<os>_gen.go` files exposing opaque `gpu.ShaderAsset` values and typed `Params` structs.
+Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl`](./guides/graphics-and-shaders/shaders-wgsl-aot.md)) and compiled ahead of time by [`go tool etch shaders`](./reference/cli.md) via pure-Go `gogpu/naga` into OS-build-tagged `shaders_<os>_gen.go` files exposing opaque `gpu.ShaderAsset` values and typed `Params` structs.
 
 ## 6. L3 Kit, `sys`/`native`, and Zero-CGO (`c0`) Platform Bindings
 
 - **L3 Headless Kit (`kit/*`):** Seven focused packages (`control`, `edit`, `collection`, `nav`, `overlay`, `pane`, `focus`) implement complex interaction state machines—ARIA roles/states/actions, roving tabindex, keyboard navigation, IME composition, virtualized lists/tables/trees, anchored popovers/menus, and split/scroll panes—while leaving 100% of visual styling to the caller.
-- **Cross-Platform System Services (`sys/*` and `i18n`):** Native OS menus ([`sys/menu`](../guides/platform-and-system/menus-dialogs-and-clipboard.md)), file/message dialogs (`sys/dialog`), clipboard and drag transfer (`sys/clipboard`, `sys/transfer`), input vocabulary ([`sys/input`](../guides/platform-and-system/native-platform.md)), locale and compiled catalogs ([`sys/locale`](../guides/platform-and-system/i18n-and-localization.md), `i18n`), system themes (`sys/theme`), standard directories (`sys/paths`), spellchecking (`sys/spelling`), and desktop shell integration ([`sys/shell`](../guides/platform-and-system/shell-and-desktop.md): tray icons, notifications, power/network state, global hotkeys, single-instance lock, keychain secrets, deep links).
+- **Cross-Platform System Services (`sys/*` and `i18n`):** Native OS menus ([`sys/menu`](./guides/platform-and-system/menus-dialogs-and-clipboard.md)), file/message dialogs (`sys/dialog`), clipboard and drag transfer (`sys/clipboard`, `sys/transfer`), input vocabulary ([`sys/input`](./guides/platform-and-system/native-platform.md)), locale and compiled catalogs ([`sys/locale`](./guides/platform-and-system/i18n-and-localization.md), `i18n`), system themes (`sys/theme`), standard directories (`sys/paths`), spellchecking (`sys/spelling`), and desktop shell integration ([`sys/shell`](./guides/platform-and-system/shell-and-desktop.md): tray icons, notifications, power/network state, global hotkeys, single-instance lock, keychain secrets, deep links).
 - **OS Escape Hatches (`native/{macos,windows,linux}`):** Typed, build-tagged APIs for platform-exclusive features (such as macOS Dock/AppKit materials, Windows Mica/Acrylic and taskbar thumb bars, or Linux portal hooks) without breaking cross-platform code organization.
 - **Zero-CGO Substrate (`c0`, `purego`, `wlx`):**
   - **Threading model:** `etch.init()` pins the main goroutine to the process's OS main thread (`runtime.LockOSThread()`), satisfying AppKit, Win32, and Wayland thread affinity. All public `etch` and `sys/*` APIs are safe to call from any goroutine and automatically forward work to the main loop (`OnMain` / `PostMain`).
   - **Zero-CGO FFI:** Instead of CGO, Etch uses `c0`-generated Go/assembly ABI thunks (`c0_gen_*.go`, `c0_gen_*.s`) and `purego` for macOS AppKit/Metal/CoreFoundation, Windows Win32/COM/D3D12/DirectComposition/UIA, and Vulkan loader entry points, plus `ekesti/wlx` and `godbus/dbus` for pure-Go Linux Wayland + XDG Desktop Portal communication.
-
-## See Also
-
-- [Backends and Performance](../guides/graphics-and-shaders/backends-and-performance.md) · [WGSL AOT Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md) · [Roots, Scopes, and State](../guides/core/roots-scopes-and-state.md)
-- [Motion](../guides/motion/motion.md) · [Presence and FLIP](../guides/motion/presence-and-flip.md) · [Live Mode and DevTools](../guides/tooling-and-testing/live-mode-and-devtools.md)
-- [Packages](./packages.md) · [`etch` and `ui` API](./etch-and-ui-api.md) · [`motion` and `uitest` API](./motion-and-testing-api.md)

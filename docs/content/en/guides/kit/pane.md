@@ -1,21 +1,13 @@
 +++
 title = "Panes (kit/pane)"
-nav_title = "Panes (kit/pane)"
+nav_title = "Panes"
 description = "Headless ScrollArea with customizable scrollbars and resizable SplitPane containers in ekesti.dev/etch/kit/pane."
-badge = "L3"
+badge = "L3 · pane"
 +++
 
 # Panes (`kit/pane`)
 
-Headless scroll areas and resizable split panes (`ekesti.dev/etch/kit/pane`). Built on L1 [`Node.Scroll`](../motion/scroll-and-pan.md) and [`Node.OnPan`](../motion/scroll-and-pan.md) with zero internal imports. See [Headless Kit](./index.md) for composition patterns and scope isolation.
-
-```go [imports.go]
-import (
-	"ekesti.dev/etch/kit/focus"
-	"ekesti.dev/etch/kit/pane"
-	"ekesti.dev/etch/ui"
-)
-```
+Headless scroll areas and resizable split panes (`ekesti.dev/etch/kit/pane`) :badge[L3]{variant="accent"}. Built on L1 [`Node.Scroll`](../motion/scroll-and-pan.md) and [`Node.OnPan`](../motion/scroll-and-pan.md) with zero internal imports. See [Headless Kit](./index.md) for composition patterns and scope isolation.
 
 ## `pane.ScrollArea`
 
@@ -261,10 +253,3 @@ pane.SplitPane(c, ratio,
 	},
 ).Fill()
 ```
-
-
-## See Also
-
-- [Headless Kit](./index.md) — Composing `kit/*` widgets
-- [Scroll, Sticky, and Pan](../motion/scroll-and-pan.md) — Underlying `Node.Scroll`, `ui.ScrollState`, and `Node.OnPan`
-- [Kit API Reference](../../reference/kit-api.md#kitpane) — Complete `kit/pane` signatures

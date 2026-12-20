@@ -1,13 +1,13 @@
 +++
-title = "Etch 1.0 AI Agent Guide"
+title = "AI Agent Guide"
 nav_title = "Agent Guide"
-description = "Operational reference for AI coding agents building and verifying Etch 1.0 apps: canonical import map, anti-hallucination lookup, hard invariants, thread-safety matrix, and autonomous verification loop."
+description = "Operational reference for AI coding agents building and verifying Etch apps: canonical import map, anti-hallucination lookup, hard invariants, thread-safety matrix, and autonomous verification loop."
 badge = "Agents"
 +++
 
-# Etch 1.0 AI Agent Guide
+# AI Agent Guide
 
-Operational contract for coding agents writing and verifying **Etch 1.0** (`ekesti.dev/etch`) apps. Load this page, [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt), and [Package Map](./reference/packages.md) before reading task-specific guides.
+Operational contract for coding agents writing and verifying **Etch** (`ekesti.dev/etch`) apps. Load this page, [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt), and [Package Map](./reference/packages.md) before reading task-specific guides.
 
 ## 1. Canonical Import Map
 
@@ -244,11 +244,3 @@ go tool etch ctl --json --no-color --addr "$ADDR" jank bundle 3
 ```
 :::
 ::::
-
-## See Also
-
-- [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) — Token-budgeted task router
-- [`AGENTS.md`](https://github.com/ekesti/etch/blob/main/AGENTS.md) — Root repo agent rules
-- [Package Map](./reference/packages.md) — Full public package list and import DAG
-- [Troubleshooting](./guides/tooling-and-testing/troubleshooting.md) — `DevWarning` codes and layout fixes
-- [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) · [`etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md)

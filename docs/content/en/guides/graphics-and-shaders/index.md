@@ -2,13 +2,13 @@
 title = "Graphics, Shaders, and GPU IO"
 nav_title = "Graphics and Shaders"
 description = "Unified zero-CGO GPU pipeline for retained 2D Canvas, LRU-cached images, pure-Go SVG, AOT WGSL fragment shaders, zero-copy external textures, and multi-backend performance."
-badge = "L0 GPU"
+badge = "L0"
 collapsed = true
 +++
 
 # Graphics, Shaders, and GPU IO
 
-Declarative UI nodes, vector paths, decoded bitmaps, external video/GPU textures, and custom WGSL fragment shaders all flow through one **zero-CGO** retained GPU scene pipeline. Application code stays backend-agnostic.
+Declarative UI nodes, vector paths, decoded bitmaps, external video/GPU textures, and custom WGSL fragment shaders all flow through one retained GPU scene pipeline :badge[L0]{variant="important"} :badge[CGO_ENABLED=0]{variant="accent"}. Application code stays backend-agnostic.
 
 ::blueprint
 +++
@@ -75,8 +75,3 @@ wires = [
 ::callout{type="note" title="Internal Packages"}
 `internal/gfx/gpu` and `internal/gpu/{metal,d3d12,vulkan,software}` are engine internals — documented here strictly for performance and interop mental models, not direct import.
 ::
-
-## See Also
-
-- [Architecture Overview](../../reference/architecture.md) · [Styling and Chrome](../core/styling-and-chrome.md) · [Text and Rich Text](../core/text-and-rich-text.md)
-- [CLI Reference](../../reference/cli.md) · [GFX, Sys, and Native API Reference](../../reference/gfx-api.md)

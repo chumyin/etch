@@ -1,23 +1,13 @@
 +++
 title = "Navigation (kit/nav)"
-nav_title = "Navigation (kit/nav)"
+nav_title = "Navigation"
 description = "Headless Tabs, spring-animated Segmented controls, Breadcrumb, Toolbar, and multi-view shell patterns in ekesti.dev/etch/kit/nav."
-badge = "L3"
+badge = "L3 · nav"
 +++
 
 # Navigation (`kit/nav`)
 
-Headless navigation primitives (`ekesti.dev/etch/kit/nav`). See [Headless Kit](./index.md) for composition patterns and roving focus rules.
-
-```go [imports.go]
-import (
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/kit/nav"
-	"ekesti.dev/etch/kit/pane"
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
-)
-```
+Headless navigation primitives (`ekesti.dev/etch/kit/nav`) :badge[L3]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. See [Headless Kit](./index.md) for composition patterns and roving focus rules.
 
 ## `nav.Tabs[T]`
 
@@ -288,10 +278,3 @@ func AppShell(c *ui.Ctx) {
 	).Fill()
 }
 ```
-
-## See Also
-
-- [Headless Kit](./index.md) — Composition patterns and `kit/focus` roving tabindex
-- [Collections (`kit/collection`)](./collection.md) — `Listbox`, `Select`, `Combobox`, `Table`, and `TreeView`
-- [Panes (`kit/pane`)](./pane.md) — `ScrollArea` and `SplitPane`
-- [Kit API Reference](../../reference/kit-api.md#kitnav) — Complete `kit/nav` signatures

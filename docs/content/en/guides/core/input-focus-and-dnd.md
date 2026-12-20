@@ -2,11 +2,12 @@
 title = "Input, Focus, IME, Drag-and-Drop, and Accessibility"
 nav_title = "Input, Focus, and DnD"
 description = "Handle pointer, wheel, and keyboard routing, hit-testing, shortcuts, focus scopes and traps, OS IME composition, internal and native Drag-and-Drop, and native accessibility trees."
+badge = "L2"
 +++
 
 # Input, Focus, IME, Drag-and-Drop, and Accessibility
 
-Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.Root` (L2) and `rt.Surface` (L1), over `sys/input` and `sys/transfer`.
+Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.Root` :badge[L2]{variant="info"} and `rt.Surface` :badge[L1]{variant="tip"}, over `sys/input` and `sys/transfer`.
 
 ::blueprint
 +++
@@ -371,9 +372,3 @@ type AccessFocusedProvider interface {
 3. **Treating `TextRange` as UTF-8 byte offsets:** `sys/input.TextInputClient` always speaks **UTF-16 code units**. Always convert to/from UTF-8 using `sys/input.UTF16Len`, `RunesInUTF16`, and `UTF16ByteOffset`—especially when emoji or CJK characters are present.
 4. **Mutating `Payload.Local` across OS process boundaries:** `DragPayload.Local` is only resolved when dropping inside the **same process**. Always populate `DragPayload.Data` with `sys/transfer` representations when `Native: true` so external apps can read the drop.
 5. **Forgetting `AcceptFormats` on OS file drop targets:** Etch syncs the union of live `DropTarget.AcceptFormats` to the native OS window (`syncDropFormats`). Include `transfer.FileList` in `AcceptFormats` if you want Finder/Explorer file drags to light up your drop zone.
-
-## See Also
-
-- [Flyouts and Portals](./flyouts-and-portals.md) · [Text and Rich Text](./text-and-rich-text.md) · [Kit Controls and Edit](../kit/control.md)
-- [Kit Overlays and Focus](../kit/overlays-and-focus.md) · [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md)
-- [`etch` and `ui` API](../../reference/etch-and-ui-api.md) · [`sys/input` / `sys/transfer`](../../reference/gfx-api.md)

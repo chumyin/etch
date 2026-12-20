@@ -2,11 +2,12 @@
 title = "Text and Rich Text"
 nav_title = "Text and Rich Text"
 description = "Render native-shaped typography with ui.Text, incremental ui.TextSource, clickable ui.RichText, Node.Selectable, and gfx/text (CoreText, DirectWrite, Pango)."
+badge = "L2"
 +++
 
 # Text and Rich Text
 
-Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Node.Selectable`) over pure-Go `gfx/text` bindings (`CGO_ENABLED=0`) to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux).
+Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Node.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
 
 ::blueprint
 +++
@@ -248,8 +249,3 @@ Pass a `*text.Source` straight to `ui.TextSource(c, src, style)` to use this inc
 3. **Registering embedded fonts after creating windows:** Call `text.RegisterAppFont(...)` during startup (e.g., `init()` or before `App.Run()`) so the initial frame shapes with your custom font immediately rather than falling back and flashing.
 4. **Assuming byte offsets equal rune or UTF-16 offsets:** `ui.RichText` / `text.Span.End` / `text.Layout` carets use **rune offsets**; `sys/input.TextInputClient` (OS IME) uses **UTF-16 code units**. Never mix them when writing custom editors.
 5. **Shaping a 50,000-line file inside a single `ui.Text(c, hugeString)`:** A single `ui.Text` lays out as one block. Use `ui.TextSource(c, src)` (backed by `text.DocLayout`) or [`ui.ForN`](./layout.md) for huge multi-paragraph documents.
-
-## See Also
-
-- [Styling and Chrome](./styling-and-chrome.md) · [Input, Focus, and DnD](./input-focus-and-dnd.md) · [Kit Controls and Edit](../kit/control.md)
-- [Canvas, Images, and SVG](../graphics-and-shaders/canvas-images-and-svg.md) · [i18n](../platform-and-system/i18n-and-localization.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md) · [`gfx/text` API](../../reference/gfx-api.md)

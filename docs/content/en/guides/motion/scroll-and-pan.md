@@ -7,16 +7,7 @@ badge = "L1"
 
 # Scroll, Sticky, and Pan
 
-Scrolling, rubber-band overscroll, momentum edge capture, discrete wheel smoothing, and sticky clamping run directly inside L1 [`ChannelBank`](./motion.md) with zero L2 rebuilds. Package `ui` also provides `Node.OnPan` drag gestures. For headless scrollbars and resizable split views, see [`kit/pane`](../kit/pane.md).
-
-```go [imports.go]
-import (
-	"fmt"
-
-	"ekesti.dev/etch/sys/input"
-	"ekesti.dev/etch/ui"
-)
-```
+Scrolling, rubber-band overscroll, momentum edge capture, discrete wheel smoothing, and sticky clamping run directly inside [`ChannelBank`](./motion.md) :badge[L1]{variant="tip"} with zero L2 rebuilds. Package `ui` also provides `Node.OnPan` drag gestures. For headless scrollbars and resizable split views, see [`kit/pane`](../kit/pane.md).
 
 ## Scroll Geometry, Sticky Clamping and Rubber-Band Physics
 
@@ -375,11 +366,3 @@ func PanZoomCanvas(c *ui.Ctx, content func()) ui.Node {
 | **Sticky clipping and paint order** | `.Clip(ui.ClipRounded)` on an inner section moves with the section; missing `ZOrder` lets siblings paint over sticky headers; lookup stops at `Node.Portal`. | Put `.Clip(ui.ClipRounded)` on `.Scroll()`, and set opaque `.Bg(...)` + positive `.ZOrder(10)` on sticky headers. |
 | **`ui.For` vs `ui.ForN`** | Both share the same virtualized scroll engine inside a bounded `.Scroll()` container (`O(log N)` Fenwick tree for variable heights, `O(1)` when `UniformExtent > 0`). | Use `ui.For` for keyed slices; use `ui.ForN(c, count, render, ui.ForOpts{UniformExtent: rowH, Overscan: ...})` for count-indexed data sets of 100k–1M+ fixed rows. |
 | **Layout audits** | Catch `parent_overflow`, `clipped_empty`, and accidental `1e6` DIP children. | Run `go tool etch ctl audit layout`. |
-
-## See Also
-
-- [Motion and ChannelBank](./motion.md) — L1 `ui.Channel` values and spring specs
-- [Panes (`kit/pane`)](../kit/pane.md) — Headless `ScrollArea` and `SplitPane`
-- [Layout](../core/layout.md) — `ui.For`, `ui.ForN`, and container sizing
-- [Input, Focus, and Drag-and-Drop](../core/input-focus-and-dnd.md) — Pointer capture and event routing
-- [Core and UI API](../../reference/etch-and-ui-api.md) — `ui` scroll and pan signatures

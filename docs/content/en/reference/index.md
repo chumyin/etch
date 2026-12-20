@@ -1,21 +1,19 @@
 +++
-title = "Etch 1.0 API Reference"
-nav_title = "Overview and Conventions"
-description = "Symbol-level API reference for Etch 1.0 (ekesti.dev/etch) plus ownership, thread-safety, panic, coordinate, color, and stability contracts."
-badge = "v1.0"
+title = "API Reference"
+nav_title = "Conventions"
+description = "Symbol-level API reference for Etch (ekesti.dev/etch) plus ownership, thread-safety, panic, coordinate, color, and stability contracts."
+badge = "Stable 1.x"
 +++
 
-# Etch 1.0 API Reference
+# API Reference
 
-Source-verified reference for **Etch 1.0** (`ekesti.dev/etch`) across all 32 public packages (`CGO_ENABLED=0`, stable 1.x).
+API reference for **Etch** (`ekesti.dev/etch`) across all 32 public packages :badge[CGO_ENABLED=0]{variant="accent"} :badge[Stable 1.x]{variant="tip"}.
 
 For walkthroughs and mental models, start at [Getting Started](../guides/getting-started/index.md) or browse the [Conceptual Guides](#conceptual-guides).
 
 ## Reference Pages
 
 :::cards{cols=2}
-::card{title="Architecture" href="/reference/architecture" badge="L3–L0" description="Four-tier DAG, frame lifecycle, retained arena UI, ChannelBank compositor, RDG compiler, and pure-Go OS bindings."}
-::
 ::card{title="Package Map and Import Rules" href="/reference/packages" badge="32 Pkgs" description="All 32 public packages, semantic tiers, and TestSemanticTierImportDAG rules."}
 ::
 ::card{title="Core and UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained Root/Ctx/Node/Scope/Memo, layout, styling, input, Canvas, motion, and DevRoot."}
@@ -33,8 +31,6 @@ For walkthroughs and mental models, start at [Getting Started](../guides/getting
 ::card{title="CLI Reference (etch)" href="/reference/cli" badge="13 Commands" description="dev, ctl, trace, build, keygen, shaders, icon, sign, notarize, package, i18n, etch.json, and ETCH_* env vars."}
 ::
 :::
-
----
 
 ## API Conventions
 
@@ -133,8 +129,6 @@ Etch does **not** install `recover()` around UI builders, event handlers, `ui.Ta
 | `sys/spelling` | :badge[Caveated]{variant="warning"} | Implemented on macOS (`NSSpellChecker`); safe no-ops (`Available() == false`) on Windows and Linux. |
 | `ETCH_D3D12_ROV=1` | :badge[Experimental]{variant="note"} | Opt-in D3D12 Rasterizer Ordered Views path on Windows. |
 | `internal/*` and private wire formats | :badge[Internal]{variant="danger"} | `internal/*`, outbound export hooks (`OffscreenTargetExporter`/`ExportPassReader`), `ETCHFRM2` SHM, and `etch ctl` JSON schema may change without notice. |
-
----
 
 ## Conceptual Guides
 

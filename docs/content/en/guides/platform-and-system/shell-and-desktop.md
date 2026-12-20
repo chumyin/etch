@@ -2,29 +2,12 @@
 title = "Shell and Desktop Integration"
 nav_title = "Shell and Desktop"
 description = "Desktop shell services (sys/shell), standard OS paths (sys/paths), system theme and accessibility preferences (sys/theme), and native spell-checking (sys/spelling)."
+badge = "sys/*"
 +++
 
 # Shell and Desktop Integration
 
-Desktop OS integration spans four packages (`sys/shell`, `sys/paths`, `sys/theme`, `sys/spelling`): tray/notifications/secrets/hotkeys/power/network, standard OS directories, theme and accessibility prefs, and macOS spell-checking.
-
-```go [imports.go]
-import (
-	"context"
-	"errors"
-	"log"
-	"time"
-
-	"ekesti.dev/etch"
-	"ekesti.dev/etch/sys/menu"
-	"ekesti.dev/etch/sys/paths"
-	"ekesti.dev/etch/sys/shell"
-	"ekesti.dev/etch/sys/spelling"
-	"ekesti.dev/etch/sys/theme"
-)
-```
-
----
+Desktop OS integration :badge[sys/*]{variant="info"} :badge[CGO_ENABLED=0]{variant="accent"} spans four packages (`sys/shell`, `sys/paths`, `sys/theme`, `sys/spelling`): tray/notifications/secrets/hotkeys/power/network, standard OS directories, theme and accessibility prefs, and macOS spell-checking.
 
 ## 1. Desktop Shell Services (`sys/shell`)
 
@@ -271,8 +254,6 @@ if shell.GlobalShortcutsSupported() {
 | `IsRegistered` | `IsRegistered(acc string) bool` | Checks active binding state. |
 | `Unregister` / `UnregisterAll` | `Unregister(acc string)`, `UnregisterAll()` | Releases one or all shortcuts. |
 
----
-
 ## 2. Standard OS Paths (`sys/paths`)
 
 Safe before `etch.App.Run`. Override with `paths.Set(name, dir)` (empty string clears).
@@ -293,8 +274,6 @@ paths.Set(paths.UserData, "")                 // clear override
 | `paths.Resources` | No | `<Bundle>.app/Contents/Resources` (or `./resources`) | Exe dir (or `./resources`) | Exe dir (or `./resources`) |
 | `paths.Temp` / `Exe` | No | `os.TempDir()` / `os.Executable()` | `os.TempDir()` / `os.Executable()` | `os.TempDir()` / `os.Executable()` |
 | `Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Videos` | No | `~/<Folder>` (`Movies` for Videos) | Known Folders (follows OneDrive) | `$XDG_*_DIR` / `user-dirs.dirs`, else `~/<Folder>` |
-
----
 
 ## 3. Theme and Accessibility (`sys/theme`)
 
@@ -327,8 +306,6 @@ layout := theme.WindowButtons() // macOS: Start=[Close,Min,Max]; Win/Linux: End=
 if layout.Has(theme.WindowButtonMaximize) { /* render control */ }
 ```
 
----
-
 ## 4. Native Spell-Checking (`sys/spelling`)
 
 ::callout
@@ -360,11 +337,3 @@ if spelling.Available() {
 	_ = spelling.CorrectsAutomatically()
 }
 ```
-
-## See Also
-
-- [Menus, Dialogs, and Clipboard](./menus-dialogs-and-clipboard.md) — Tray menus, `RoleOpenRecent`, and accelerator syntax
-- [Native Platform Escape Hatches](./native-platform.md) — macOS Dock `Accessory` mode, Windows JumpList/ThumbBar
-- [Core: Styling and Chrome](../core/styling-and-chrome.md) — Reactive `ui.Env` cascade
-- [Core: Flyouts and Portals](../core/flyouts-and-portals.md) — Anchoring `etch.NewFlyout` to `tray.Anchor()`
-- [API Reference: `sys/shell`, `paths`, `theme`, `spelling`](../../reference/sys-api.md) — Complete symbol tables

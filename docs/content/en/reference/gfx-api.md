@@ -1,13 +1,13 @@
 +++
 title = "Graphics API Reference (gfx/*)"
-nav_title = "Graphics (gfx/*)"
+nav_title = "Graphics"
 description = "Symbol reference for ekesti.dev/etch/gfx/{geom,gpu,svg,text}: 2D geometry, GPU handles and shaders, pure-Go SVG, and native text shaping."
-badge = "gfx/*"
+badge = "L0 · gfx/*"
 +++
 
 # Graphics API Reference (`gfx/*`)
 
-Symbol reference for the four public graphics packages (`CGO_ENABLED=0`).
+Symbol reference for the four public graphics packages :badge[L0]{variant="important"} :badge[CGO_ENABLED=0]{variant="accent"}.
 
 | Package | Tier | Key Symbols |
 | :--- | :--- | :--- |
@@ -16,11 +16,9 @@ Symbol reference for the four public graphics packages (`CGO_ENABLED=0`).
 | [`gfx/svg`](#gfxsvg) | Graphics | `Doc`, `Parse`, `NewDoc`, `DrawOptions`, `Op`, `Path`, `PathBuilder`, `StrokeStyle`, `Paint` |
 | [`gfx/text`](#gfxtext) | Graphics | `System`, `Style`, `Span`, `Params`, `Layout`, `Source`, `DocLayout`, `Boundaries` |
 
----
-
 ## `gfx/geom`
 
-`ekesti.dev/etch/gfx/geom` · Leaf · Zero Module Deps · [Canvas and SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
+`ekesti.dev/etch/gfx/geom` · :badge[L0]{variant="important"} :badge[Leaf]{variant="tip"} · [Canvas and SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
 
 Pure stdlib 2D geometry primitives (`Point`, `Size`, `Insets`, `RectF`) and affine matrices (`Transform2D`) in logical DIPs.
 
@@ -40,11 +38,9 @@ func Scale(sx, sy float32) Transform2D; func Rotate(rad float32) Transform2D
 // Invert() (Transform2D, bool); IsAxisAligned() bool; IsUnitTranslation() bool; TransformRect(RectF) RectF
 ```
 
----
-
 ## `gfx/gpu`
 
-`ekesti.dev/etch/gfx/gpu` · GPU Resources · [WGSL Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md)
+`ekesti.dev/etch/gfx/gpu` · :badge[L0]{variant="important"} · [WGSL Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md)
 
 Opaque generational GPU handles, AOT-compiled `ShaderAsset` containers, runtime `MaterialDesc`, and zero-copy `ExternalTextureDesc` descriptors.
 
@@ -152,11 +148,9 @@ type ExternalTextureDesc struct {
 }
 ```
 
----
-
 ## `gfx/svg`
 
-`ekesti.dev/etch/gfx/svg` · Pure Go SVG · [Canvas and SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
+`ekesti.dev/etch/gfx/svg` · :badge[L0]{variant="important"} · [Canvas and SVG](../guides/graphics-and-shaders/canvas-images-and-svg.md)
 
 Pure-Go SVG parser, CSS cascade, programmatic `*svg.Doc` builder, and vector path/stroke/paint compiler producing immutable `*svg.Doc` and `svg.Path` values.
 
@@ -242,11 +236,9 @@ func ViewBoxTransform(vb, dst geom.RectF, align Align, mos MeetOrSlice) geom.Tra
 func ParseTransform(s string) (geom.Transform2D, error)
 ```
 
----
-
 ## `gfx/text`
 
-`ekesti.dev/etch/gfx/text` · Native Shaping · Goroutine-Safe System · [Text and Rich Text](../guides/core/text-and-rich-text.md)
+`ekesti.dev/etch/gfx/text` · :badge[L0]{variant="important"} :badge[Goroutine-Safe]{variant="tip"} · [Text and Rich Text](../guides/core/text-and-rich-text.md)
 
 Native CoreText/DirectWrite/Pango text shaping, paragraph layout, caret/selection geometry, glyph outlines, incremental `Source`, and viewport-windowed `DocLayout`.
 
@@ -376,11 +368,3 @@ func NewBoundaries() *Boundaries
 // NextWord(int) int; PrevWord(int) int; WordAt(int) (start, end int)
 func IsCombiningMark(r rune) bool; func IsWordRune(r rune) bool; func StandsAlone(r rune) bool; func WordBoundary(a, b rune) bool
 ```
-
----
-
-
-## See Also
-
-- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Core and UI API](./etch-and-ui-api.md) · [System and i18n API](./sys-api.md)
-- [Graphics and Shaders Guides](../guides/graphics-and-shaders/index.md) · [Text and Rich Text](../guides/core/text-and-rich-text.md)

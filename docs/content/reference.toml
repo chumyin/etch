@@ -8,7 +8,6 @@ search = true
 
 [order]
 "." = [
-  "architecture",
   "packages",
   "etch-and-ui-api",
   "motion-and-testing-api",

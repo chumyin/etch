@@ -1,13 +1,13 @@
 +++
 title = "Tutorial: Build a Multi-Pane Notes App"
-nav_title = "Tutorial: Notes App"
+nav_title = "Notes App Tutorial"
 description = "Build Folio, a complete pure-Go multi-pane desktop Notes app with reactive state, keyed FLIP lists, split panes, editors, native menus and dialogs, headless ui/uitest tests, plus optional i18n and custom WGSL shaders."
 badge = "Tutorial"
 +++
 
 # Tutorial: Build a Multi-Pane Notes App
 
-Build **Folio**, a pure-Go multi-pane Notes app. Steps **1–6** produce a tested, bundled desktop app; Steps **7–8** add optional compiled `i18n` and a custom `.etch.wgsl` shader.
+Build **Folio**, a pure-Go multi-pane Notes app :badge[CGO_ENABLED=0]{variant="accent"} :badge[L2 + L3]{variant="info"}. Steps **1–6** produce a tested, bundled desktop app; Steps **7–8** add optional compiled `i18n` and a custom `.etch.wgsl` shader.
 
 ## Step-to-Topic Quick Index
 
@@ -214,7 +214,7 @@ func (s *Store) Filtered(all []*Note, query string) []*Note {
 }
 ```
 
-Deep dive: [Roots, Scopes, and State](../core/roots-scopes-and-state.md).
+See [Roots, Scopes, and State](../core/roots-scopes-and-state.md).
 
 ## Step 3: Multi-Pane UI, Lists, Editors, Motion, Presence, and FLIP (`notes/view.go`)
 
@@ -831,7 +831,7 @@ CGO_ENABLED=0 go test -v ./...
 # CGO_ENABLED=1 go test -race -v ./...
 ```
 
-Deep dive: [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) (virtual clocks, `MockFlyoutHost`, golden images).
+See [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) (virtual clocks, `MockFlyoutHost`, golden images).
 
 ## Step 6: Bundle and Package for Release
 
@@ -1064,10 +1064,3 @@ title = "Recompiling shaders before raw go build / go test"
 +++
 `go tool etch dev` and `go tool etch build` compile `*.etch.wgsl` automatically, but raw `go build` / `go test` do not—run `go tool etch shaders` after editing any `.etch.wgsl` file. See [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) for the complete specification.
 ::
-
-## See Also
-
-- [Troubleshooting and FAQ](../tooling-and-testing/troubleshooting.md) · [Architecture](../../reference/architecture.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md)
-- [Motion](../motion/motion.md) · [Presence and FLIP](../motion/presence-and-flip.md) · [Kit API](../../reference/kit-api.md)
-- [i18n](../platform-and-system/i18n-and-localization.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md)
-- [`etch` and `ui` API](../../reference/etch-and-ui-api.md) · [`motion` and `uitest` API](../../reference/motion-and-testing-api.md)

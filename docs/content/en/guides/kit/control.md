@@ -1,23 +1,13 @@
 +++
 title = "Controls (kit/control)"
-nav_title = "Controls (kit/control)"
+nav_title = "Controls"
 description = "Headless buttons, links, checkboxes, switches, radio groups, sliders, accordions, form fields, and color pickers in kit/control."
-badge = "L3"
+badge = "L3 · control"
 +++
 
 # Controls (`kit/control`)
 
-Headless interactive controls (`ekesti.dev/etch/kit/control`). See [Headless Kit](./index.md) for composition patterns, scope isolation, and `ItemKey` rules.
-
-```go [imports.go]
-import (
-	"fmt"
-
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/kit/focus"
-	"ekesti.dev/etch/ui"
-)
-```
+Headless interactive controls (`ekesti.dev/etch/kit/control`) :badge[L3]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. See [Headless Kit](./index.md) for composition patterns, scope isolation, and `ItemKey` rules.
 
 ## Buttons, Links and Toggles
 
@@ -266,9 +256,3 @@ HSV/Alpha picker using immediate [`Node.OnPan`](../motion/scroll-and-pan.md) (`S
 
 - **Keys**: `SVPlane` arrows `±0.05` (:kbd[Shift]: `±0.01`); `HueBar` (`0..360`) arrows `±5°` (:kbd[Shift]: `±1°`); `AlphaBar` (`0..100%`) arrows `±5%` (:kbd[Shift]: `±1%`); :kbd[Home] / :kbd[End] jump to bounds.
 - **Helpers**: `control.RGBToHSV(c)`, `control.HSVToRGB(h, s, v, a)`, `control.FormatHexRGBA(c)`.
-
-## See Also
-
-- [Headless Kit](./index.md) — Composition patterns and `ItemKey` rules
-- [Text Editing (`kit/edit`)](./edit.md) — `TextBuffer`, `TextInput`, `TextArea`, `NumberInput`, and validated form recipe
-- [Kit API Reference](../../reference/kit-api.md#kitcontrol) — Complete `kit/control` signatures

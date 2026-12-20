@@ -2,11 +2,12 @@
 title = "Application Lifecycle and Windows"
 nav_title = "App and Windows"
 description = "Manage the OS main thread event loop, etch.App lifecycle, native windows, runtime properties and events, WindowState persistence, multi-DPI Screen metrics, dispatch rules, and graceful shutdown."
+badge = "etch"
 +++
 
 # Application Lifecycle and Windows
 
-Root `etch` (`ekesti.dev/etch`) owns the native event loop, process lifecycle, `*etch.Window`, child flyouts, display metrics, and main-thread marshaling.
+Root `etch` (`ekesti.dev/etch`) :badge[Main-Thread Marshaled]{variant="tip"} :badge[CGO_ENABLED=0]{variant="accent"} owns the native event loop, process lifecycle, `*etch.Window`, child flyouts, display metrics, and main-thread marshaling.
 
 ## Main Thread and Event Loop
 
@@ -520,8 +521,3 @@ func setupLifecycle(openMainWindow func()) {
 3. **Blocking hot reload in `OnBeforeQuit`:** If you show a confirmation dialog in `OnBeforeQuit`, check `e.Reloading` and `e.SessionEnding` first so neither `go tool etch dev` nor OS shutdown hangs.
 4. **Assuming `Window.Bounds()` equals `ui.Ctx` coordinates:** `Window.Bounds()` and `Screen` rectangles are in screen DIPs (including window frame); `ui` layout and `Window.SetInputRegion` use **content-area DIPs** starting at `(0, 0)`.
 5. **Dropping `Pixel*` fields in a custom `WindowStateStore`:** Always serialize all fields of `etch.WindowState` so multi-monitor mixed-DPI restore works on Windows.
-
-## See Also
-
-- [Flyouts and Portals](./flyouts-and-portals.md) · [Roots, Scopes, and State](./roots-scopes-and-state.md) · [Styling and Chrome](./styling-and-chrome.md)
-- [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

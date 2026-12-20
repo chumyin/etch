@@ -2,20 +2,13 @@
 title = "Headless Kit"
 nav_title = "Headless Kit"
 description = "Seven optional, unstyled, accessible L3 widget packages (kit/*) with WAI-ARIA behavior, roving focus, IME, and virtualization."
-badge = "L3 Kit"
+badge = "L3"
 collapsed = true
 +++
 
 # Headless Kit (`kit/*`)
 
-`ekesti.dev/etch/kit/*` provides seven optional, unstyled, accessible widget packages built strictly on public `ui`, `gfx`, and `sys` APIs — imposing zero themes, colors, or fonts.
-
-```go [imports.go]
-import (
-	"ekesti.dev/etch/kit/control"
-	"ekesti.dev/etch/ui"
-)
-```
+`ekesti.dev/etch/kit/*` provides seven optional, unstyled, accessible widget packages :badge[L3]{variant="accent"}. Every widget imports strictly public `ui`, `gfx`, and `sys` APIs — imposing **zero themes, colors, or fonts**.
 
 ## Guides
 
@@ -173,9 +166,3 @@ Provide `ItemKey` / `RowKey` even for comparable structs if fields like `Count` 
 | `Typeahead` | `focus.Typeahead` | Printable prefix buffer (`500ms` default reset) with repeated-letter cycling |
 | `DismissReason` | `type DismissReason = ui.DismissReason` | Unified close reason (`Programmatic`, `Escape`, `Outside`, `Selection`, `Blur`) + `OnBeforeDismiss` veto |
 | `HoverDelayGroup` | `focus.HoverDelayGroup` | Virtual-clock warmup/cooldown (`400ms` open / `300ms` `SkipDelay`) for toolbar tooltip groups |
-
-## See Also
-
-- [Motion and Scrolling](../motion/index.md) — L1 springs, Presence, FLIP, and inertial scrolling
-- [Kit API Reference](../../reference/kit-api.md) — Exported signatures across all 7 `kit/*` packages
-- [Package Map](../../reference/packages.md) — Semantic tier import DAG

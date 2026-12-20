@@ -2,12 +2,12 @@
 title = "Testing with ui/uitest"
 nav_title = "Testing with ui/uitest"
 description = "Deterministic headless UI testing with ekesti.dev/etch/ui/uitest: TestRoot, node queries, synthetic input and IME, virtual clock settling, MockFlyoutHost, DevWarning checks, and golden-image testing."
-badge = "Headless"
+badge = "uitest"
 +++
 
 # Testing with `ui/uitest`
 
-`ekesti.dev/etch/ui/uitest` drives real retained `ui.Root` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — race-clean, virtual-clock driven, with no OS windows, no display server, and no live GPU.
+`ekesti.dev/etch/ui/uitest` :badge[L2]{variant="info"} :badge[Headless]{variant="tip"} drives real retained `ui.Root` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — virtual-clock driven and race-clean, with **no OS windows, no display server, and no live GPU**.
 
 ## How `TestRoot` Executes
 
@@ -377,12 +377,3 @@ Diagnostics default to **on** in `uitest` (disable via `TestRootOpts.DisableDiag
 - **Run independent tests with `t.Parallel()`:** `ui/uitest` holds no mutable package globals; avoid shared state and `t.Setenv`.
 - **Cross-OS font shaping:** CoreText, DirectWrite, and Pango differ slightly; pin text goldens to one CI OS, suffix per OS, or set `GoldenOptions`.
 - **Upload `ETCH_GOLDEN_DIFF_DIR`** on failure so reviewers see `.diff.png` immediately.
-
-## See Also
-
-- [CLI Reference (`etch`)](../../reference/cli.md) — `go tool etch trace gen-test`
-- [Automation, Control Plane, and Probing (`etch ctl`)](./ctl-automation-and-probing.md)
-- [Live Mode and DevTools Workbench](./live-mode-and-devtools.md)
-- [Flyouts and Portals](../core/flyouts-and-portals.md)
-- [Input, Focus, and Drag-and-Drop](../core/input-focus-and-dnd.md)
-- [API Reference: `ui/uitest`](../../reference/motion-and-testing-api.md#uiuitest)
