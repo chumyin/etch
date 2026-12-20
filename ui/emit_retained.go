@@ -73,7 +73,7 @@ func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *se
 }
 
 func (v *View) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
-	return !st.HasScroll && !vis.HasTransform && !vis.HasFLIP && !vis.HasBg && !vis.HasBorder &&
+	return !st.HasScroll && !vis.HasTransform && !vis.HasAnim && !vis.HasBg && !vis.HasBorder &&
 		!vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
 		hdr.SparseMask&(sparseFilter|sparseMaterial) == 0 &&
@@ -82,7 +82,7 @@ func (v *View) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr
 
 func (v *View) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
 	return hdr.FirstChild == 0 &&
-		!st.HasScroll && !vis.HasTransform && !vis.HasFLIP &&
+		!st.HasScroll && !vis.HasTransform && !vis.HasAnim &&
 		!vis.HasOpacity && !vis.Isolate &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
 		hdr.SparseMask&(sparseFilter|sparseSticky|sparseMaterial) == 0 &&

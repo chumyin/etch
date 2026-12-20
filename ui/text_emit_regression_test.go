@@ -306,14 +306,14 @@ func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 			hb := Box(c).Pos(10, 220).Size(Px(140), Px(44)).
 				Bg(Hex(0x112233)).
 				Border(Stroke(2, Hex(0x445566))).
-				Interactive(
-					Style{}.Bg(Hex(0x446688)).Opacity(0.6).Border(Stroke(2, Hex(0xFFAA00))),
-					SpringSpec{Instant: true},
-				).
+				Interactive(Interactive{
+					Hover:  Style{}.Bg(Hex(0x446688)).Opacity(0.6).Border(Stroke(2, Hex(0xFFAA00))),
+					Spring: SpringSpec{Instant: true},
+				}).
 				Body(func() {
 					ht := Text(c, "HoverFg").
 						Fg(Hex(0xCCCCCC)).
-						Interactive(Style{}.Fg(Hex(0x00FF88)), SpringSpec{Instant: true})
+						Interactive(Interactive{Hover: Style{}.Fg(Hex(0x00FF88)), Spring: SpringSpec{Instant: true}})
 					hoverTextID = ht.id
 				})
 			hoverBoxID = hb.id

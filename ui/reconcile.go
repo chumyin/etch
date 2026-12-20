@@ -7,7 +7,7 @@ import (
 	"ekesti.dev/etch/internal/rt/hit"
 )
 
-const sparseVisualCheckMask = sparseBrush | sparseShadow | sparseFilter | sparseTransform
+const sparseVisualCheckMask = sparseBrush | sparseShadow | sparseFilter | sparseTransform | sparseAnim
 
 func fnvMixF32(h uint64, v float32) uint64 {
 	if v == 0 {
@@ -104,6 +104,25 @@ func (v *View) hashSparseVisuals(id NodeID, mask uint32) uint64 {
 				}
 			}
 			h = fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(fnvMixFloat(h, tr.chX), tr.chY), tr.chSX), tr.chSY), tr.chRot), tr.chW), tr.chH), tr.chOpacity), tr.chRadius), tr.chBorderW), tr.chBorderOp)
+		}
+	}
+	if mask&sparseAnim != 0 {
+		an := v.anims[id]
+		h = fnvMixU64(fnvMixU32(fnvMixByte(h, 6), uint32(an.flags)), an.key)
+		if an.useTransition {
+			h = fnvMixByte(h, 1)
+			h = fnvMixU64(fnvMixU64(h, uint64(an.transition.Duration)), uint64(an.transition.Delay))
+			for i := range 4 {
+				h = fnvMixF32(h, an.transition.Bezier[i])
+			}
+			if an.transition.Instant {
+				h = fnvMixByte(h, 1)
+			}
+		} else {
+			h = fnvMixF32(fnvMixF32(fnvMixF32(h, float32(an.spring.Stiffness)), float32(an.spring.Damping)), float32(an.spring.Mass))
+			if an.spring.Instant {
+				h = fnvMixByte(h, 1)
+			}
 		}
 	}
 	return h

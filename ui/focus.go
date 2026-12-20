@@ -402,12 +402,12 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	}
 	v.focusedNode, v.focusVisible = next, next != 0 && visible
 	v.notifyFocusTransition(prev, next)
-	if v.surf != nil && v.surf.Router() != nil {
+	if v.surf != nil {
 		var gen uint32
 		if next != 0 {
 			gen = v.hdr(next).Gen
 		}
-		v.surf.Router().SetFocused(uint64(next), gen)
+		v.surf.SetFocusState(uint64(next), gen, v.focusVisible)
 	}
 	if in := v.nodeInteractIf(prev); in != nil && prev != next {
 		for _, fn := range [2]func(){in.focusNode.OnBlur, in.onBlur} {

@@ -78,7 +78,7 @@ type View struct {
 	dropTargets                                                                                                                    map[NodeID]DropTarget
 	onLayouts                                                                                                                      map[NodeID]func(geom.RectF, geom.RectF)
 	onUnmounts                                                                                                                     map[NodeID]func()
-	flipSpecs                                                                                                                      map[NodeID]SpringSpec
+	anims                                                                                                                          map[NodeID]animNodeSpec
 	materials                                                                                                                      map[NodeID]Material
 	rootNode                                                                                                                       NodeID
 	builtOnce, detached, needsBuild, needsLayout, needsEmit, hasNextFrame, hasPendingDraws, hasPosts, hasDeferredScroll            atomic.Bool

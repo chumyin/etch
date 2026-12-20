@@ -317,7 +317,7 @@ func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 			ui.Box(c).Float().Pos(0, 0).TranslateY(200).Size(ui.Px(160), ui.Px(40)).Body(func() {
 				ui.Row(c).Size(ui.Px(160), ui.Px(40)).
 					Bg(ui.RGBA(0, 0, 1, 1)).
-					Interactive(ui.Style{}.Bg(ui.RGBA(0, 1, 0, 1)), ui.SpringSpec{Instant: true}).
+					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ui.RGBA(0, 1, 0, 1)), Spring: ui.SpringSpec{Instant: true}}).
 					OnClick(func(*ui.InputEvent) { clicked = true }).
 					Access(ui.Access{Role: input.RoleButton, Label: "Translated"}).
 					Body(func() {

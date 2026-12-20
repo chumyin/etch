@@ -247,6 +247,12 @@ func (v *View) emitSnapshot() {
 		txn.HasExplicitDamage = true
 		txn.FullDamage = fullDamage
 		txn.FullReplace = !inPlaceOnly && (!v.hasEmittedOnce || atlasRepacked || curveCompacted)
+		txn.HasFocusState = true
+		txn.FocusedNode = uint64(v.focusedNode)
+		if v.focusedNode != 0 && v.nodeAlive(v.focusedNode) {
+			txn.FocusedGen = v.hdr(v.focusedNode).Gen
+		}
+		txn.FocusVisible = v.focusVisible
 		if !inPlaceOnly {
 			txn.HasAccessFocus = accessOn
 			if accessOn {

@@ -513,28 +513,32 @@ const (
 )
 
 const (
-	styleBg uint8 = 1 << iota
+	styleBg uint16 = 1 << iota
 	styleFg
 	styleOpacity
 	styleBorder
 	styleSuppressHover
+	styleScale
+	styleTranslateX
+	styleTranslateY
 )
 
-// Style is a compact, pointer-free value bundle of GPU-animated interactive
-// visual overrides (Bg, Fg, Border, Opacity) passed to Handle.Interactive /
-// Handle.InteractiveOpts. Build fluently from ui.Style{}.
+// Style is a compact, pointer-free value bundle of GPU-animated visual overrides
+// (Bg, Fg, Border, Opacity, Scale, TranslateX, TranslateY) passed to Handle.Interactive
+// and PresenceSpec.From. Build fluently from ui.Style{}.
 //
-// Note: Style captures build-time RGBA values (reactive StateColor/Mix inputs
-// snapshot their current color, and Border.Brush is not carried inside Style).
+// Note: Style captures build-time RGBA values (Border.Brush is not carried inside Style).
 // For reusable multi-property component styling, prefer an ordinary Go function
 // taking and returning ui.Handle (e.g. func card(h ui.Handle) ui.Handle).
 type Style struct {
-	mask         uint8
-	bg, fg       Color
-	opacity      float32
-	border       Border
-	outSpring    SpringSpec
-	hasOutSpring bool
+	mask           uint16
+	bg, fg         Color
+	opacity        float32
+	scaleX, scaleY float32
+	tx, ty         float32
+	border         Border
+	outSpring      SpringSpec
+	hasOutSpring   bool
 }
 
 func (s Style) Bg(c Color) Style        { s.mask |= styleBg; s.bg = c; return s }
@@ -544,6 +548,31 @@ func (s Style) Border(b Border) Style {
 	s.mask |= styleBorder
 	b.Brush = Brush{}
 	s.border = b
+	return s
+}
+func (s Style) Scale(v float32) Style {
+	s.mask |= styleScale
+	s.scaleX, s.scaleY = v, v
+	return s
+}
+func (s Style) ScaleXY(sx, sy float32) Style {
+	s.mask |= styleScale
+	s.scaleX, s.scaleY = sx, sy
+	return s
+}
+func (s Style) Translate(dx, dy float32) Style {
+	s.mask |= styleTranslateX | styleTranslateY
+	s.tx, s.ty = dx, dy
+	return s
+}
+func (s Style) TranslateX(dx float32) Style {
+	s.mask |= styleTranslateX
+	s.tx = dx
+	return s
+}
+func (s Style) TranslateY(dy float32) Style {
+	s.mask |= styleTranslateY
+	s.ty = dy
 	return s
 }
 
@@ -557,23 +586,16 @@ func (s Style) SuppressHover(on bool) Style {
 	return s
 }
 
-// InteractiveOpts configures L1 Transient Hover Leasing with optional asymmetric
-// HoverIn/HoverOut springs and press-aware hover suppression.
-type InteractiveOpts struct {
-	Hover             Style
-	HoverIn, HoverOut SpringSpec
-	Pressed           bool
+func (s Style) hasTransform() bool {
+	return s.mask&(styleScale|styleTranslateX|styleTranslateY) != 0
 }
 
-func (h Handle) InteractiveOpts(opts InteractiveOpts) Handle {
-	st := opts.Hover
-	if opts.HoverOut != (SpringSpec{}) {
-		st = st.HoverOut(opts.HoverOut)
-	}
-	if opts.Pressed {
-		st = st.SuppressHover(true)
-	}
-	return h.Interactive(st, opts.HoverIn)
+// Interactive configures zero-idle-cost L1 transient leases for Hover, Press,
+// and FocusVisible states across Bg, Fg, Border, Opacity, Scale, and TranslateX/Y.
+type Interactive struct {
+	Hover, Press, Focus Style
+	Spring              SpringSpec
+	Source              HoverSource
 }
 
 // Merge overlays all fields set in over onto s and returns the combined Style.
@@ -590,6 +612,15 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleBorder != 0 {
 		s.border = over.border
+	}
+	if m&styleScale != 0 {
+		s.scaleX, s.scaleY = over.scaleX, over.scaleY
+	}
+	if m&styleTranslateX != 0 {
+		s.tx = over.tx
+	}
+	if m&styleTranslateY != 0 {
+		s.ty = over.ty
 	}
 	if over.hasOutSpring {
 		s.outSpring, s.hasOutSpring = over.outSpring, true

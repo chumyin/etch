@@ -98,7 +98,7 @@ const (
 	sparseOnUnmount
 	sparseNegZParent
 	sparseHoverChannel
-	sparseFLIPSpec
+	sparseAnim
 	sparseSticky
 	sparseMaterial
 	sparsePaintMask = sparseDraw | sparseImage | sparseSVG
@@ -171,7 +171,7 @@ type layoutBox struct {
 	HasHitSlop         bool
 }
 
-// Table 4: visualFacet holds dense background, foreground, radii, blend/mask/effect, FLIP, and Export metadata.
+// Table 4: visualFacet holds dense background, foreground, radii, blend/mask/effect, Anim, and Export metadata.
 type visualFacet struct {
 	BgRGBA         [4]float32
 	FgRGBA         [4]float32
@@ -183,10 +183,7 @@ type visualFacet struct {
 	Isolate        bool
 	ColorFilter    [4]float32
 	HasColorFilter bool
-	FLIPKey        uint64
-	FLIPFlags      uint8
-	HasFLIP        bool
-	HasFLIPSpec    bool
+	HasAnim        bool
 	ExportID       uint16
 	ExportOnly     bool
 	HasExport      bool
@@ -276,34 +273,36 @@ type gridTracksState struct {
 	autoCol    Track
 }
 
+type animNodeSpec struct {
+	key           uint64
+	flags         rt.AnimFlags
+	useTransition bool
+	spring        SpringSpec
+	transition    rt.AnimTransitionSpec
+}
+
 type interactNodeState struct {
-	input         Input
-	hasInput      bool
-	focusNode     FocusNode
-	hasFocusNode  bool
-	tabIndex      int
-	hasTabIndex   bool
-	hasHover      bool
-	hover         hoverSpec
-	onClick       func(*InputEvent)
-	onPointerDown func(*InputEvent)
-	onHover       func(bool)
-	onKeyDown     func(*InputEvent)
-	onFocus       func(bool)
-	onBlur        func()
+	input          Input
+	hasInput       bool
+	focusNode      FocusNode
+	hasFocusNode   bool
+	tabIndex       int
+	hasTabIndex    bool
+	hasInteractive bool
+	interactive    Interactive
+	onClick        func(*InputEvent)
+	onPointerDown  func(*InputEvent)
+	onHover        func(bool)
+	onKeyDown      func(*InputEvent)
+	onFocus        func(bool)
+	onBlur         func()
 }
 
 func (in *interactNodeState) isEmpty() bool {
 	return !in.hasInput && !in.hasFocusNode && !in.hasTabIndex &&
-		!in.hasHover && in.onClick == nil &&
+		!in.hasInteractive && in.onClick == nil &&
 		in.onPointerDown == nil && in.onHover == nil && in.onKeyDown == nil &&
 		in.onFocus == nil && in.onBlur == nil
-}
-
-// hoverSpec configures GPU-accelerated Transient Hover Leasing on interactive nodes.
-type hoverSpec struct {
-	Style  Style
-	Spring SpringSpec
 }
 
 type scrollNodeState struct {

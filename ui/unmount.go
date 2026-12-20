@@ -169,8 +169,8 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	if mask&sparseHoverChannel != 0 {
 		delSparse(v.hoverChannels, id)
 	}
-	if mask&sparseFLIPSpec != 0 {
-		delSparse(v.flipSpecs, id)
+	if mask&sparseAnim != 0 {
+		delSparse(v.anims, id)
 	}
 	if mask&sparseMaterial != 0 {
 		delSparse(v.materials, id)

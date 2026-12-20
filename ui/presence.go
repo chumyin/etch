@@ -3,12 +3,14 @@ package ui
 import "ekesti.dev/etch/internal/rt"
 
 // PresenceSpec configures enter and exit springs (or tween transitions when
-// EnterTransition/ExitTransition are non-nil) for ui.Presence.
+// EnterTransition/ExitTransition are non-nil) and optional declarative From styles
+// for ui.Presence.
 type PresenceSpec struct {
 	Enter            SpringSpec
 	Exit             SpringSpec
 	EnterTransition  *TransitionSpec
 	ExitTransition   *TransitionSpec
+	From             Style // declarative enter-from / exit-to (Opacity, Scale, Translate)
 	KeepMounted      bool
 	SkipInitialEnter bool
 }
@@ -167,7 +169,11 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 		renderClosedKeepMounted := func() {
 			mem.hasRendered = true
 			mem.keepMountedRendered = true
-			fn(c, PresenceState{Progress: ConstFloat(0), Closed: true})
+			closedProg := ConstFloat(0)
+			fn(c, PresenceState{Progress: closedProg, Closed: true})
+			if spec.From.mask&(styleOpacity|styleScale|styleTranslateX|styleTranslateY) != 0 {
+				applyPresenceFrom(c, c.curParent, spec.From, closedProg)
+			}
 		}
 		if !visible && !mem.mounted {
 			mem.hasRendered = true
@@ -289,5 +295,67 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 			defer func() { c.exitingDepth-- }()
 		}
 		fn(c, PresenceState{Progress: prog, Entering: entering, Exiting: mem.exiting})
+		if spec.From.mask&(styleOpacity|styleScale|styleTranslateX|styleTranslateY) != 0 {
+			applyPresenceFrom(c, c.curParent, spec.From, prog)
+		}
 	})
+}
+
+func applyPresenceFrom(c *Ctx, parentID NodeID, from Style, prog Float) {
+	if c == nil || c.v == nil || parentID == 0 {
+		return
+	}
+	v := c.v
+	for ch := v.hdr(parentID).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		hdr := v.hdr(ch)
+		if hdr.Kind == nodeScope {
+			applyPresenceFrom(c, ch, from, prog)
+			continue
+		}
+		h := Handle{c: c, id: ch, gen: hdr.Gen}
+		vis := v.vis(ch)
+		var tr *transformNodeState
+		if vis.HasTransform {
+			tr = v.transforms[ch]
+		}
+		b := h.Bind()
+		if from.mask&styleOpacity != 0 {
+			fromOp := clamp01(from.opacity)
+			targetOp := float32(1)
+			if vis.HasOpacity {
+				targetOp = vis.Opacity
+			}
+			if fromOp == 0 && targetOp == 1 {
+				b = b.Opacity(prog)
+			} else {
+				b = b.Opacity(Lerp(c, fromOp, targetOp, prog))
+			}
+		}
+		if from.mask&styleScale != 0 {
+			targetSX, targetSY := float32(1), float32(1)
+			if tr != nil && tr.hasScale {
+				targetSX, targetSY = tr.sx, tr.sy
+			}
+			if from.scaleX == from.scaleY && targetSX == targetSY {
+				b = b.Scale(Lerp(c, from.scaleX, targetSX, prog))
+			} else {
+				b = b.ScaleX(Lerp(c, from.scaleX, targetSX, prog)).
+					ScaleY(Lerp(c, from.scaleY, targetSY, prog))
+			}
+		}
+		if from.mask&styleTranslateX != 0 {
+			targetTX := float32(0)
+			if tr != nil {
+				targetTX = tr.tx
+			}
+			b = b.TranslateX(Lerp(c, from.tx, targetTX, prog))
+		}
+		if from.mask&styleTranslateY != 0 {
+			targetTY := float32(0)
+			if tr != nil {
+				targetTY = tr.ty
+			}
+			b = b.TranslateY(Lerp(c, from.ty, targetTY, prog))
+		}
+	}
 }

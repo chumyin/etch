@@ -16,62 +16,68 @@ func (h Handle) exportLayer(id uint16, exportOnly bool) Handle {
 	return h
 }
 
-// LayoutTransitionOpts configures declarative L1 FLIP position and/or size transitions on a Handle.
-// When Key is zero, the node's own ui.Key identity is used; when both Position and Size are false, Position defaults to true.
-type LayoutTransitionOpts struct {
-	Key            uint64
-	Position, Size bool
-	Spring         SpringSpec
+// Anim configures SwiftUI-style implicit L1 property animation on a Handle.
+// On commit, L1 diffs previous vs current committed visual properties (Bg, Fg,
+// Border, Opacity, Radius, Translate, Scale, Rotate) and optional FLIP Layout/Size
+// changes, leasing zero-pointer GPU springs or transitions with 0 idle channels.
+type Anim struct {
+	Spring     SpringSpec
+	Transition *TransitionSpec
+	Key        uint64 // optional explicit identity; defaults to node's NodeKey
+	Layout     bool   // animate position (FLIP)
+	Size       bool   // animate size (FLIP)
 }
 
-// LayoutTransition binds a stable L1 layout-transition so L1 ChannelBank smoothly
-// interpolates position and/or size (background, border, clip rect) shifts across commits without L2 rebuilds.
-func (h Handle) LayoutTransition(opts LayoutTransitionOpts) Handle {
+// Animate enables implicit L1 property animation on h for visual properties and,
+// when a.Layout or a.Size is set, 2D FLIP layout transitions.
+func (h Handle) Animate(a Anim) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	key := opts.Key
+	v := h.c.v
+	key := a.Key
 	if key == 0 {
-		key = uint64(h.c.v.hdr(h.id).Key)
+		key = uint64(v.hdr(h.id).Key)
 	}
 	if key == 0 {
 		return h
 	}
-	flags := uint8(0)
-	if opts.Position || !opts.Size {
-		flags |= rt.FLIPFlagPosition
+	flags := rt.AnimFlagsVisual
+	if a.Layout {
+		flags |= rt.AnimFlagPos
 	}
-	if opts.Size {
-		flags |= rt.FLIPFlagSize
+	if a.Size {
+		flags |= rt.AnimFlagSize
 	}
-	return h.setFLIP(key, flags, opts.Spring != (SpringSpec{}), opts.Spring)
-}
-
-func (h Handle) setFLIP(key uint64, flags uint8, hasSpec bool, sp SpringSpec) Handle {
-	v, vis := h.c.v, h.c.v.vis(h.id)
-	vis.FLIPKey, vis.FLIPFlags, vis.HasFLIP, vis.HasFLIPSpec = key, flags, true, hasSpec
-	if hasSpec {
-		setNodeSparse(v, h.id, sparseFLIPSpec, &v.flipSpecs, sp)
-	} else if v.hdr(h.id).SparseMask&sparseFLIPSpec != 0 {
-		delSparse(v.flipSpecs, h.id)
-		v.hdr(h.id).SparseMask &^= sparseFLIPSpec
+	spec := animNodeSpec{
+		key:    key,
+		flags:  flags,
+		spring: a.Spring,
 	}
+	if a.Transition != nil {
+		spec.useTransition = true
+		spec.transition = rt.AnimTransitionFromMotion(*a.Transition)
+		if a.Transition.Instant {
+			spec.flags |= rt.AnimFlagInstant
+		}
+	} else if a.Spring.Instant {
+		spec.flags |= rt.AnimFlagInstant
+	}
+	setNodeSparse(v, h.id, sparseAnim, &v.anims, spec)
+	v.vis(h.id).HasAnim = true
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }
 
-// Interactive configures zero-idle-cost L1 Transient Hover Leasing on h.
-func (h Handle) Interactive(spec Style, spring ...SpringSpec) Handle {
+// Interactive configures zero-idle-cost L1 transient interactive leasing
+// (Hover, Press, and FocusVisible states) on h.
+func (h Handle) Interactive(spec Interactive) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	var sp SpringSpec
-	if len(spring) > 0 {
-		sp = spring[0]
-	}
 	v := h.c.v
 	in := v.ensureInteract(h.id)
-	in.hover, in.hasHover = hoverSpec{Style: spec, Spring: sp}, true
+	in.interactive, in.hasInteractive = spec, true
 	v.hdr(h.id).HitFlags |= 1 // hit.FlagHoverable
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h

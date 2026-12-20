@@ -25,7 +25,7 @@ func TestForNList1MRSSAndVisibleNodesOnly(t *testing.T) {
 		scroll = Use[ScrollState](c)
 		Col(c).Fill().Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
 			ForN(c, count, func(c *Ctx, i int) {
-				Row(c).H(Px(24)).Bg(Hex(0x22262E)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
+				Row(c).H(Px(24)).Bg(Hex(0x22262E)).Interactive(Interactive{Hover: Style{}.Bg(Hex(0x334155))}).Body(func() {
 					Text(c, fmt.Sprintf("Row %d", i))
 				})
 			}, ForOpts{UniformExtent: 24})

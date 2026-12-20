@@ -22,7 +22,7 @@
 //   - Environment cascade: NewContext, Provide, ContextKey.Get (built-in EnvDisabled(), EnvTextStyle(), EnvFg(),
 //     WithTextStyle); c.Env(), c.TextScale(), and c.HighContrast() auto-subscribe child scopes.
 //   - GPU-bound zero-rebuild motion: Spring(c, target, spec, from...), Transition(c, target, spec, from...), Presence,
-//     LayoutTransition, and h.Bind().Opacity / Radius / BorderWidth / BorderOpacity / TranslateX / TranslateY /
+//     Animate, and h.Bind().Opacity / Radius / BorderWidth / BorderOpacity / TranslateX / TranslateY /
 //     Scale / ScaleX / ScaleY / Rotate / Width / Height drive L1 tracks directly on the GPU without Go rebuilds.
 //   - Scope-rebuilding layout motion: AnimateFloat(c, target, spec, from...) rebuilds the calling Scope per tick so animated
 //     values can drive layout geometry (width, height, padding) when GPU transform bindings are insufficient.

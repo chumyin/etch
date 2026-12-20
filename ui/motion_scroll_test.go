@@ -39,7 +39,7 @@ func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 	}
 }
 
-func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
+func TestInteractiveAsymmetricHoverAndPressedSuppression(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 200, 1)
 	pressed := NewState(false)
 	baseCol := RGBA(0.1, 0.1, 0.1, 1)
@@ -52,11 +52,9 @@ func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
 		if isPressed {
 			bg = pressCol
 		}
-		Box(c).Size(Px(120), Px(40)).Bg(bg).InteractiveOpts(InteractiveOpts{
-			Hover:    Style{}.Bg(hoverCol),
-			HoverIn:  SpringSpec{Stiffness: 900, Damping: 60, Mass: 1},
-			HoverOut: SpringSpec{Stiffness: 120, Damping: 22, Mass: 1},
-			Pressed:  isPressed,
+		Box(c).Size(Px(120), Px(40)).Bg(bg).Interactive(Interactive{
+			Hover:  Style{}.Bg(hoverCol).HoverOut(SpringSpec{Stiffness: 120, Damping: 22, Mass: 1}).SuppressHover(isPressed),
+			Spring: SpringSpec{Stiffness: 900, Damping: 60, Mass: 1},
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -144,7 +142,7 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 	}
 }
 
-func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
+func TestAnimatePositionSizeAndClip(t *testing.T) {
 	wSt := NewState[float32](120)
 	builds := 0
 	surf := rt.NewSurface(nil, 400, 120, 1)
@@ -159,10 +157,10 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 					Border(Border{Width: 1, Color: Hex(0x555555)}).
 					Radius(10).
 					Clip(ClipRounded).
-					LayoutTransition(LayoutTransitionOpts{
-						Position: true,
-						Size:     true,
-						Spring:   SpringSpec{Stiffness: 240, Damping: 26, Mass: 1},
+					Animate(Anim{
+						Layout: true,
+						Size:   true,
+						Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1},
 					})
 			})
 		})
@@ -218,14 +216,14 @@ func TestLayoutTransitionPositionSizeAndClip(t *testing.T) {
 	}
 }
 
-func TestLayoutTransitionIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
+func TestAnimateIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
 	posX := NewState(float32(40))
 	surf := rt.NewSurface(nil, 400, 120, 1)
 	v := newView(surf, func(c *Ctx) {
 		Box(c).Size(Px(400), Px(120)).Body(func() {
 			Key(c, "pill", func() {
 				Box(c).Float().Pos(posX.Get(c), 20).Size(Px(80), Px(32)).Bg(Hex(0x333333)).
-					LayoutTransition(LayoutTransitionOpts{Position: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}})
+					Animate(Anim{Layout: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}})
 			})
 		})
 	}, ViewOptions{DisableTasks: true})

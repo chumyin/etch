@@ -301,7 +301,7 @@ func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 			Box(c).Float().Pos(0, 0).Size(Px(200), Px(200)).TranslateY(120).Body(func() {
 				Box(c).Float().Pos(20, 10).Size(Px(60), Px(30)).
 					TranslateX(30).
-					Interactive(Style{}.Bg(Hex(0x2563EB)), SpringSpec{Instant: true}).
+					Interactive(Interactive{Hover: Style{}.Bg(Hex(0x2563EB)), Spring: SpringSpec{Instant: true}}).
 					OnHover(func(in bool) { hovered = in }).
 					Access(Access{Label: "NestedChild"})
 			})
