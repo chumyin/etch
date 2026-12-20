@@ -574,7 +574,7 @@ type ctlFramePayload struct {
 	ClipCount          uint32               `json:"clip_count,omitempty"`
 	GlyphRunCount      uint32               `json:"glyph_run_count,omitempty"`
 	ActiveChannels     uint32               `json:"active_channels,omitempty"`
-	ActiveHoverLeases  uint32               `json:"active_hover_leases,omitempty"`
+	ActiveInteractiveLeases uint32               `json:"active_interactive_leases,omitempty"`
 	BufferAgeHits      uint32               `json:"buffer_age_hits,omitempty"`
 	CullMode           uint8                `json:"cull_mode,omitempty"`
 	MemorylessDepth    uint8                `json:"memoryless_depth,omitempty"`

@@ -94,7 +94,7 @@ type (
 		ClipCount         uint32          `json:"clip_count"`
 		GlyphRunCount     uint32          `json:"glyph_run_count"`
 		ActiveChannels    uint32          `json:"active_channels"`
-		ActiveHoverLeases uint32          `json:"active_hover_leases"`
+		ActiveInteractiveLeases uint32          `json:"active_interactive_leases"`
 		BufferAgeHits     uint32          `json:"buffer_age_hits"`
 		CullMode          uint8           `json:"cull_mode"`
 		MemorylessDepth   uint8           `json:"memoryless_depth"`
@@ -655,7 +655,7 @@ func appendTelemetry(dst []byte, t *FrameTelemetry, sc *scene.GPUScene) []byte {
 		return uint32(n)
 	}
 	dst = apU32(apU32(apU32(apU32(dst, orLen(t.ItemCount, len(sc.Items))), orLen(t.ParamCount, len(sc.Params))), orLen(t.TransformCount, len(sc.Transforms))), orLen(t.ClipCount, len(sc.Clips)))
-	dst = apU32(apU32(apU32(apU32(dst, t.GlyphRunCount), t.ActiveChannels), t.ActiveHoverLeases), t.BufferAgeHits)
+	dst = apU32(apU32(apU32(apU32(dst, t.GlyphRunCount), t.ActiveChannels), t.ActiveInteractiveLeases), t.BufferAgeHits)
 	dst = append(dst, t.CullMode, t.MemorylessDepth, t.RDGMode, 0)
 	dst = apU32(apU32(apU32(apU32(apU32(dst, t.PassCount), t.TargetCount), t.Draws), t.Instances), t.BufferAge)
 	dst = apU64(apU64(dst, t.ScratchRTBytes), uint64(t.SnapshotBuildNS))
@@ -672,7 +672,7 @@ func decodeTelemetry(sec []byte, t *FrameTelemetry) error {
 	}
 	off := 0
 	t.ItemCount, t.ParamCount, t.TransformCount, t.ClipCount = rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off)
-	t.GlyphRunCount, t.ActiveChannels, t.ActiveHoverLeases, t.BufferAgeHits = rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off)
+	t.GlyphRunCount, t.ActiveChannels, t.ActiveInteractiveLeases, t.BufferAgeHits = rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off)
 	t.CullMode, t.MemorylessDepth, t.RDGMode = sec[off], sec[off+1], sec[off+2]
 	off += 4
 	t.PassCount, t.TargetCount, t.Draws, t.Instances, t.BufferAge = rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off), rdU32(sec, &off)

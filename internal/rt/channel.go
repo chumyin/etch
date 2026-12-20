@@ -102,7 +102,7 @@ func NewChannelBank() *ChannelBank {
 }
 
 // ActiveCounts returns the active channel and interactive-lease counts safely under lock.
-func (b *ChannelBank) ActiveCounts() (activeChannels, activeHoverLeases int) {
+func (b *ChannelBank) ActiveCounts() (activeChannels, activeInteractiveLeases int) {
 	if b == nil {
 		return 0, 0
 	}

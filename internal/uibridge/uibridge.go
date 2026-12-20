@@ -30,9 +30,6 @@ var (
 	// CanvasEncoder returns the underlying *rt.Encoder for a *ui.Canvas.
 	CanvasEncoder func(canvas any) *rt.Encoder
 
-	// AnchorSurface returns the underlying *rt.Surface for a *ui.NodeAnchor.
-	AnchorSurface func(anchor any) *rt.Surface
-
 	// DispatchEvent dispatches an internal OS SurfaceEvent to a *ui.View.
 	DispatchEvent func(view any, ev osinput.SurfaceEvent) osinput.EventOutcome
 

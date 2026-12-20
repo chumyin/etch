@@ -124,7 +124,7 @@ type IdleBlocker struct {
 type AuditIdleResult struct {
 	Idle              bool          `json:"idle"`
 	ActiveChannels    int           `json:"active_channels,omitzero"`
-	ActiveHoverLeases int           `json:"active_hover_leases,omitzero"`
+	ActiveInteractiveLeases int           `json:"active_interactive_leases,omitzero"`
 	PendingScopes     int           `json:"pending_scopes"`
 	ActiveTasks       int           `json:"active_tasks,omitzero"`
 	ActiveTimers      int           `json:"active_timers,omitzero"`
@@ -444,7 +444,7 @@ type RenderTelemetry struct {
 	ClipCount         uint32 `json:"clip_count"`
 	GlyphRunCount     uint32 `json:"glyph_run_count"`
 	ActiveChannels    uint32 `json:"active_channels"`
-	ActiveHoverLeases uint32 `json:"active_hover_leases"`
+	ActiveInteractiveLeases uint32 `json:"active_interactive_leases"`
 	BufferAgeHits     uint32 `json:"buffer_age_hits"`
 	CullMode          uint8  `json:"cull_mode"`
 	MemorylessDepth   uint8  `json:"memoryless_depth"`
@@ -461,7 +461,7 @@ func RenderTelemetryFromFrame(f probe.FrameRecord) RenderTelemetry {
 		ClipCount:         f.ClipCount,
 		GlyphRunCount:     f.GlyphRunCount,
 		ActiveChannels:    f.ActiveChannels,
-		ActiveHoverLeases: f.ActiveHoverLeases,
+		ActiveInteractiveLeases: f.ActiveInteractiveLeases,
 		BufferAgeHits:     f.BufferAgeHits,
 		CullMode:          f.CullMode,
 		MemorylessDepth:   f.MemorylessDepth,

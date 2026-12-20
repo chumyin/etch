@@ -73,8 +73,8 @@ func renderXraySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 			DevCard(c, "GPUSCENE & CHANNELBANK TELEMETRY", icon.Cpu, true, nil, func() {
 				DevKVRow(c, "Scene Pools", fmt.Sprintf("items=%d · params=%d · xforms=%d · clips=%d · glyph_runs=%d",
 					tel.ItemCount, tel.ParamCount, tel.TransformCount, tel.ClipCount, tel.GlyphRunCount), ColTextStrong)
-				DevKVRow(c, "L1 Channels", fmt.Sprintf("active=%d · hover_leases=%d · buf_age_hits=%d",
-					tel.ActiveChannels, tel.ActiveHoverLeases, tel.BufferAgeHits), ColViolet)
+				DevKVRow(c, "L1 Channels", fmt.Sprintf("active=%d · interactive_leases=%d · buf_age_hits=%d",
+					tel.ActiveChannels, tel.ActiveInteractiveLeases, tel.BufferAgeHits), ColViolet)
 				DevKVRow(c, "Snapshot Build", fmt.Sprintf("%.2f ms (depth_memless=%d)", float64(tel.SnapshotBuildNS)/1e6, tel.MemorylessDepth), ColEmerald)
 				if xr.SceneStore != nil {
 					ss := xr.SceneStore

@@ -114,7 +114,7 @@ func formatAuditIdleHuman(data jsontext.Value, st term.Styler) string {
 		tasksSeg += fmt.Sprintf("  active_timers=%d", res.ActiveTimers)
 	}
 	fmt.Fprintf(&b, "  %-12s active_channels=%d  active_hover=%d  pending_scopes=%d%s  blockers=%d",
-		st.Gray("counters:"), res.ActiveChannels, res.ActiveHoverLeases, res.PendingScopes, tasksSeg, len(res.Blockers),
+		st.Gray("counters:"), res.ActiveChannels, res.ActiveInteractiveLeases, res.PendingScopes, tasksSeg, len(res.Blockers),
 	)
 	if len(res.Blockers) > 0 {
 		fmt.Fprintf(&b, "\n  %s\n", st.Gray("blockers:"))
@@ -220,8 +220,8 @@ func formatRenderTelemetryLines(b *strings.Builder, st term.Styler, t *ctl.Rende
 	fmt.Fprintf(b, "\n  %-12s items=%d  params=%d  transforms=%d  clips=%d  glyph_runs=%d",
 		st.Gray("scene pools:"), t.ItemCount, t.ParamCount, t.TransformCount, t.ClipCount, t.GlyphRunCount,
 	)
-	fmt.Fprintf(b, "\n  %-12s active_ch=%d  hover_leases=%d  buf_age_hits=%d",
-		st.Gray("channels:"), t.ActiveChannels, t.ActiveHoverLeases, t.BufferAgeHits,
+	fmt.Fprintf(b, "\n  %-12s active_ch=%d  interactive_leases=%d  buf_age_hits=%d",
+		st.Gray("channels:"), t.ActiveChannels, t.ActiveInteractiveLeases, t.BufferAgeHits,
 	)
 	fmt.Fprintf(b, "\n  %-12s cull=%s  memless_depth=%d  scratch=%s  snap_build=%s",
 		st.Gray("rdg/gpu:"), st.Cyan(cull), t.MemorylessDepth, term.FormatBytes(t.ScratchRTBytes), term.FormatDuration(time.Duration(t.SnapshotBuildNS)),

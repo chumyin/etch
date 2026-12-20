@@ -101,7 +101,7 @@ const (
 	TruncateStart
 )
 
-// TextOpts configures wrapping, alignment, truncation, and span styling on Text/TextState.
+// TextOpts configures wrapping, alignment, truncation, and span styling on Text.
 type TextOpts struct {
 	MaxLines                 int
 	Ellipsis                 string
@@ -463,7 +463,7 @@ const (
 	AnchorEnd
 )
 
-// AnchorOpts configures AnchorTo positioning, flipping, and viewport clamping.
+// AnchorOpts configures Portal anchor positioning, flipping, and viewport clamping.
 type AnchorOpts struct {
 	Side        AnchorSide
 	Align       AnchorAlign

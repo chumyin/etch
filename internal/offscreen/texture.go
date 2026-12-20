@@ -35,10 +35,6 @@ type textureWatchSlot struct {
 	unmounted atomic.Bool
 }
 
-func newTextureWatchSlot() *textureWatchSlot {
-	return &textureWatchSlot{}
-}
-
 func (s *textureWatchSlot) Dispose() {
 	s.unmounted.Store(true)
 	if s.unwatch != nil {
@@ -94,7 +90,7 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	}
 	ver := ui.UseState(c, uint64(0))
 	_ = ver.Get(c)
-	slot := ui.Use(c, newTextureWatchSlot)
+	slot := ui.Use[textureWatchSlot](c)
 	slot.sync(reg, gpu.TextureID(tex), ver)
 
 	h := ui.Box(c)

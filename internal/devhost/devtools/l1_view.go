@@ -545,7 +545,7 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, mot MotionClockSt
 	}
 	var hoverLeases uint32
 	if l1.Telemetry != nil {
-		hoverLeases = l1.Telemetry.ActiveHoverLeases
+		hoverLeases = l1.Telemetry.ActiveInteractiveLeases
 	}
 	scaleVal := mot.TimeScale
 	if scaleVal <= 0 {

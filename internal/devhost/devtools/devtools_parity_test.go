@@ -195,7 +195,7 @@ func newRichParityStore() (*Store, *mockDevClient) {
 					ClipCount:         4,
 					GlyphRunCount:     14,
 					ActiveChannels:    1,
-					ActiveHoverLeases: 1,
+					ActiveInteractiveLeases: 1,
 					BufferAgeHits:     132,
 					MemorylessDepth:   1,
 					ScratchRTBytes:    65536,

@@ -508,7 +508,7 @@ func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.harness.StepFra
 type IdleStatus struct {
 	Idle              bool
 	ActiveChannels    int
-	ActiveHoverLeases int
+	ActiveInteractiveLeases int
 	PendingScopes     int
 	ActiveTasks       int
 	ActiveTimers      int
@@ -523,7 +523,7 @@ func (tv *TestView) IdleStatus() IdleStatus {
 	return IdleStatus{
 		Idle:              r.Idle,
 		ActiveChannels:    r.ActiveChannels,
-		ActiveHoverLeases: r.ActiveHoverLeases,
+		ActiveInteractiveLeases: r.ActiveInteractiveLeases,
 		PendingScopes:     r.PendingScopes,
 		ActiveTasks:       r.ActiveTasks,
 		ActiveTimers:      r.ActiveTimers,

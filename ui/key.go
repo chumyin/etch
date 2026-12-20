@@ -5,7 +5,7 @@ import (
 	"reflect"
 )
 
-// Key scopes all child nodes, ui.Use/ui.UseState/ui.UseRef slots, animations,
+// Key scopes all child nodes, ui.Use/ui.UseState slots, animations,
 // and ui.Presence calls within fn under key k relative to the active parent path.
 func Key[K comparable](c *Ctx, k K, fn func()) {
 	if fn == nil {

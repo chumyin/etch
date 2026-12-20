@@ -146,7 +146,7 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	rr.SetTelemetry(proto.FrameTelemetry{
 		GlyphRunCount:     2,
 		ActiveChannels:    3,
-		ActiveHoverLeases: 1,
+		ActiveInteractiveLeases: 1,
 		MemorylessDepth:   1,
 		SnapshotBuildNS:   450_000,
 		Channels: []proto.ChannelSample{
@@ -191,7 +191,7 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	// Verify ChannelBank + RDG telemetry captured on Host & Probe Recorder.
 	tel, ok := liveHost.LastTelemetry()
 	if !ok || tel.ItemCount != 1 || tel.ParamCount != 1 || tel.TransformCount != 2 || tel.ClipCount != 1 ||
-		tel.GlyphRunCount != 2 || tel.ActiveChannels != 3 || tel.ActiveHoverLeases != 1 || tel.BufferAgeHits == 0 ||
+		tel.GlyphRunCount != 2 || tel.ActiveChannels != 3 || tel.ActiveInteractiveLeases != 1 || tel.BufferAgeHits == 0 ||
 		tel.SnapshotBuildNS != 450_000 {
 		t.Fatalf("unexpected LastTelemetry: ok=%v %+v", ok, tel)
 	}

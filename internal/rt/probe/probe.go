@@ -247,7 +247,7 @@ type FrameRecord struct {
 	ClipCount          uint32        `json:"clip_count,omitzero"`
 	GlyphRunCount      uint32        `json:"glyph_run_count,omitzero"`
 	ActiveChannels     uint32        `json:"active_channels,omitzero"`
-	ActiveHoverLeases  uint32        `json:"active_hover_leases,omitzero"`
+	ActiveInteractiveLeases uint32        `json:"active_interactive_leases,omitzero"`
 	BufferAgeHits      uint32        `json:"buffer_age_hits,omitzero"`
 	CullMode           uint8         `json:"cull_mode,omitzero"`
 	MemorylessDepth    uint8         `json:"memoryless_depth,omitzero"`

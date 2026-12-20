@@ -83,7 +83,7 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 				idleRes := ctl.AuditIdleResult{
 					Idle:              false,
 					ActiveChannels:    1,
-					ActiveHoverLeases: 1,
+					ActiveInteractiveLeases: 1,
 					PendingScopes:     2,
 					Blockers: []ctl.IdleBlocker{
 						{Kind: "motion", ID: "dock-x", Detail: "v=12.4"},
@@ -644,10 +644,10 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 	if out := formatAuditIdleHuman(jsontext.Value(`{"idle":true,"active_channels":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
 		t.Fatalf("unexpected idle audit-idle output: %s", out)
 	}
-	if out := formatL1Human(jsontext.Value(`{"surface":{"frame_seq":7},"pacer":{"frames":7},"probe":{"total_frames":7},"telemetry":{"item_count":10,"param_count":4,"transform_count":2,"clip_count":1,"glyph_run_count":3,"active_channels":5,"active_hover_leases":2,"buffer_age_hits":6,"cull_mode":1,"memoryless_depth":2,"scratch_rt_bytes":4096,"snapshot_build_ns":250000}}`), plain); !strings.Contains(out, "items=10") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "active_ch=5") {
+	if out := formatL1Human(jsontext.Value(`{"surface":{"frame_seq":7},"pacer":{"frames":7},"probe":{"total_frames":7},"telemetry":{"item_count":10,"param_count":4,"transform_count":2,"clip_count":1,"glyph_run_count":3,"active_channels":5,"active_interactive_leases":2,"buffer_age_hits":6,"cull_mode":1,"memoryless_depth":2,"scratch_rt_bytes":4096,"snapshot_build_ns":250000}}`), plain); !strings.Contains(out, "items=10") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "active_ch=5") {
 		t.Fatalf("unexpected L1 telemetry output: %s", out)
 	}
-	if out := formatXrayHuman(jsontext.Value(`{"backend":"metal","surfaces":1,"telemetry":{"item_count":8,"param_count":3,"transform_count":2,"clip_count":1,"glyph_run_count":1,"active_channels":2,"active_hover_leases":1,"buffer_age_hits":3,"cull_mode":0,"memoryless_depth":1,"scratch_rt_bytes":2048,"snapshot_build_ns":120000}}`), plain); !strings.Contains(out, "Scene X-Ray") || !strings.Contains(out, "items=8") {
+	if out := formatXrayHuman(jsontext.Value(`{"backend":"metal","surfaces":1,"telemetry":{"item_count":8,"param_count":3,"transform_count":2,"clip_count":1,"glyph_run_count":1,"active_channels":2,"active_interactive_leases":1,"buffer_age_hits":3,"cull_mode":0,"memoryless_depth":1,"scratch_rt_bytes":2048,"snapshot_build_ns":120000}}`), plain); !strings.Contains(out, "Scene X-Ray") || !strings.Contains(out, "items=8") {
 		t.Fatalf("unexpected Xray telemetry output: %s", out)
 	}
 	if out := formatTasksHuman(jsontext.Value(`{"active_count":1,"canceling_count":1,"leak_suspects":1,"total_started":3,"total_completed":1,"total_canceled":1,"total_restarts":1,"active":[{"id":3,"scope_id":4,"node_id":9,"test_id":"feed","key":"page=2","status":"canceling","cancel_reason":"unmount","age_ms":900,"drain_ms":650,"leak_suspect":true}]}`), plain, 20); !strings.Contains(out, "LEAK SUSPECTS") || !strings.Contains(out, "page=2") {
@@ -882,7 +882,7 @@ func TestRenderTelemetryEndToEndCtlCommands(t *testing.T) {
 		ClipCount:         2,
 		GlyphRunCount:     5,
 		ActiveChannels:    7,
-		ActiveHoverLeases: 1,
+		ActiveInteractiveLeases: 1,
 		BufferAgeHits:     11,
 		CullMode:          1,
 		MemorylessDepth:   2,
@@ -909,7 +909,7 @@ func TestRenderTelemetryEndToEndCtlCommands(t *testing.T) {
 			t.Fatalf("ctl %v failed: code=%d out=%q err=%q", args, code, out, errOut)
 		}
 		if args[0] == "status" || args[0] == "l1" || args[0] == "xray" {
-			for _, want := range []string{"items=18", "params=6", "transforms=3", "clips=2", "glyph_runs=5", "active_ch=7", "hover_leases=1", "buf_age_hits=11", "cull=gpu", "memless_depth=2", "8.0 KiB"} {
+			for _, want := range []string{"items=18", "params=6", "transforms=3", "clips=2", "glyph_runs=5", "active_ch=7", "interactive_leases=1", "buf_age_hits=11", "cull=gpu", "memless_depth=2", "8.0 KiB"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("ctl %v missing %q in:\n%s", args, want, out)
 				}

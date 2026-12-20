@@ -152,7 +152,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	enc.CommitSegment(1, 0, 0, true, false, nil)
 	enc.EndScene()
 	rr.SetDevItemToNode([]uint64{heroID})
-	rr.SetTelemetry(proto.FrameTelemetry{GlyphRunCount: 1, ActiveChannels: 2, ActiveHoverLeases: 1})
+	rr.SetTelemetry(proto.FrameTelemetry{GlyphRunCount: 1, ActiveChannels: 2, ActiveInteractiveLeases: 1})
 	surf.CommitScene(txn)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame failed: rendered=%v err=%v", rendered, err)

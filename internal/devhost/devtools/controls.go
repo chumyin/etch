@@ -344,7 +344,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 			})
 		} else if len(auditIdle.Blockers) == 0 {
 			ui.Text(c, fmt.Sprintf("Ticking: %d channels, %d leases, %d timers, %d tasks",
-				auditIdle.ActiveChannels, auditIdle.ActiveHoverLeases, auditIdle.ActiveTimers, auditIdle.ActiveTasks), StyleMonoSmall()).Fg(ColAmber).Truncate(ui.TruncateEnd)
+				auditIdle.ActiveChannels, auditIdle.ActiveInteractiveLeases, auditIdle.ActiveTimers, auditIdle.ActiveTasks), StyleMonoSmall()).Fg(ColAmber).Truncate(ui.TruncateEnd)
 		} else {
 			limit := min(len(auditIdle.Blockers), 4)
 			for i := range limit {

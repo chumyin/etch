@@ -459,7 +459,7 @@ const (
 	rfFrameClipCount
 	rfFrameGlyphRunCount
 	rfFrameActiveChannels
-	rfFrameActiveHoverLeases
+	rfFrameActiveInteractiveLeases
 	rfFrameBufferAgeHits
 	rfFrameCullMode
 	rfFrameMemorylessDepth
@@ -751,7 +751,7 @@ var ruleFieldTable = map[string]ruleFieldMeta{
 	"wake": {rfFrameWake, "frame", probe.MaskFrame}, "item_count": {rfFrameItemCount, "frame", probe.MaskGPU},
 	"param_count": {rfFrameParamCount, "frame", probe.MaskGPU}, "transform_count": {rfFrameTransformCount, "frame", probe.MaskGPU},
 	"clip_count": {rfFrameClipCount, "frame", probe.MaskGPU}, "glyph_run_count": {rfFrameGlyphRunCount, "frame", probe.MaskGPU},
-	"active_channels": {rfFrameActiveChannels, "frame", probe.MaskGPU}, "active_hover_leases": {rfFrameActiveHoverLeases, "frame", probe.MaskGPU},
+	"active_channels": {rfFrameActiveChannels, "frame", probe.MaskGPU}, "active_interactive_leases": {rfFrameActiveInteractiveLeases, "frame", probe.MaskGPU},
 	"buffer_age_hits": {rfFrameBufferAgeHits, "frame", probe.MaskGPU}, "cull_mode": {rfFrameCullMode, "frame", probe.MaskGPU},
 	"memoryless_depth": {rfFrameMemorylessDepth, "frame", probe.MaskGPU}, "scratch_rt_bytes": {rfFrameScratchRTBytes, "frame", probe.MaskGPU},
 	"snapshot_build_ns": {rfFrameSnapshotBuildNS, "frame", probe.MaskGPU},
@@ -943,8 +943,8 @@ func frameFieldNumber(rf ruleFieldID, rec *probe.FrameRecord) (float64, bool) {
 		return float64(rec.GlyphRunCount), true
 	case rfFrameActiveChannels:
 		return float64(rec.ActiveChannels), true
-	case rfFrameActiveHoverLeases:
-		return float64(rec.ActiveHoverLeases), true
+	case rfFrameActiveInteractiveLeases:
+		return float64(rec.ActiveInteractiveLeases), true
 	case rfFrameBufferAgeHits:
 		return float64(rec.BufferAgeHits), true
 	case rfFrameCullMode:

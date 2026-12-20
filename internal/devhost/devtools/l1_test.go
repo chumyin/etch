@@ -56,7 +56,7 @@ func TestL1TabRenderCleanly(t *testing.T) {
 					ClipCount:         2,
 					GlyphRunCount:     18,
 					ActiveChannels:    1,
-					ActiveHoverLeases: 3,
+					ActiveInteractiveLeases: 3,
 					BufferAgeHits:     39,
 					MemorylessDepth:   1,
 					ScratchRTBytes:    131072,

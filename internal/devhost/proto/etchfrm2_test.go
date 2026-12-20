@@ -106,7 +106,7 @@ func buildRichTestPacket(seq uint64, tsNS int64, panX, panY float32, release boo
 			ClipCount:         1,
 			GlyphRunCount:     1,
 			ActiveChannels:    3,
-			ActiveHoverLeases: 1,
+			ActiveInteractiveLeases: 1,
 			BufferAgeHits:     4,
 			CullMode:          uint8(scene.CullGPU),
 			MemorylessDepth:   1,
