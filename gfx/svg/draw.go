@@ -1,18 +1,31 @@
 package svg
 
 import (
+	"math"
 	"sync"
+	"sync/atomic"
 
 	"ekesti.dev/etch/gfx/geom"
 )
+
+var emitOpFast atomic.Pointer[Op]
 
 var emitOpPool = sync.Pool{
 	New: func() any { return new(Op) },
 }
 
+func acquireEmitOp() *Op {
+	if op := emitOpFast.Swap(nil); op != nil {
+		return op
+	}
+	return emitOpPool.Get().(*Op)
+}
+
 func releaseEmitOp(op *Op) {
 	*op = Op{}
-	emitOpPool.Put(op)
+	if !emitOpFast.CompareAndSwap(nil, op) {
+		emitOpPool.Put(op)
+	}
 }
 
 // FitTransform computes the 2D affine matrix that fits d's viewBox into bounds
@@ -33,7 +46,7 @@ func (d *Doc) Emit(dst geom.RectF, opts DrawOptions, fn func(op *Op)) {
 	}
 	m := d.FitTransform(dst, opts)
 	needsClip := opts.Fit == FitCover || d.meetOrSlice == AspectSlice
-	out := emitOpPool.Get().(*Op)
+	out := acquireEmitOp()
 	defer releaseEmitOp(out)
 	if needsClip {
 		*out = Op{Kind: OpPushClip, Rect: dst}
@@ -124,15 +137,17 @@ func (d *Doc) EmitWith(m geom.Transform2D, opts DrawOptions, fn func(op *Op)) {
 	if d == nil || fn == nil {
 		return
 	}
-	out := emitOpPool.Get().(*Op)
+	out := acquireEmitOp()
 	defer releaseEmitOp(out)
 	d.emitWith(m, opts, out, fn)
 }
 
 func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op *Op)) {
 	ops := d.ops
+	opBase := 0
 	if opts.Dark && len(d.darkOps) > 0 {
 		ops = d.darkOps
+		opBase = len(d.ops)
 	}
 	if len(ops) == 0 {
 		return
@@ -197,9 +212,9 @@ func (d *Doc) emitWith(m geom.Transform2D, opts DrawOptions, out *Op, fn func(op
 			*out = Op{Kind: OpPopOpacity}
 			fn(out)
 		case opFillPath:
-			d.emitFillOp(out, fn, op, curCol, opts)
+			d.emitFillOp(out, fn, op, opBase+i, curCol, opts)
 		case opStrokePath:
-			d.emitStrokeOp(out, fn, op, curMat, curCol, opts)
+			d.emitStrokeOp(out, fn, op, opBase+i, curMat, curCol, opts)
 		case opText:
 			if opts.TextShaper != nil && op.textStr != "" {
 				lay := opts.TextShaper.Layout(op.textStr, op.textStyle)
@@ -308,25 +323,39 @@ func resolvePaint(cp compiledPaint, curCol [4]float32, o DrawOptions) (Paint, bo
 	return p, true
 }
 
-func (d *Doc) emitFillOp(out *Op, fn func(*Op), op *drawOp, curCol [4]float32, o DrawOptions) {
-	if p, ok := resolvePaint(op.paint, curCol, o); ok {
-		*out = Op{
-			Kind:     OpFillPath,
-			Path:     op.path,
-			FillRule: op.fillRule,
-			Paint:    p,
-		}
-		fn(out)
+func (d *Doc) emitFillOp(out *Op, fn func(*Op), op *drawOp, opIdx int, curCol [4]float32, o DrawOptions) {
+	p, ok := resolvePaint(op.paint, curCol, o)
+	if !ok {
+		return
 	}
+	path := op.path
+	if !op.strokeSource.Empty() && o.StrokeWidth > 0 && !math.IsInf(float64(o.StrokeWidth), 0) && o.StrokeWidth != op.stroke.Width {
+		st := op.stroke
+		st.Width = o.StrokeWidth
+		path = d.cachedExpandStroke(opIdx, op.strokeSource, st)
+		if path.Empty() {
+			return
+		}
+	}
+	*out = Op{
+		Kind:     OpFillPath,
+		Path:     path,
+		FillRule: op.fillRule,
+		Paint:    p,
+	}
+	fn(out)
 }
 
-func (d *Doc) emitStrokeOp(out *Op, fn func(*Op), op *drawOp, curMat geom.Transform2D, curCol [4]float32, o DrawOptions) {
+func (d *Doc) emitStrokeOp(out *Op, fn func(*Op), op *drawOp, opIdx int, curMat geom.Transform2D, curCol [4]float32, o DrawOptions) {
 	st := op.stroke
+	if o.StrokeWidth > 0 && !math.IsInf(float64(o.StrokeWidth), 0) {
+		st.Width = o.StrokeWidth
+	}
 	if op.nonScaling {
 		sc := transformScale(curMat)
 		st.Width /= sc
 	}
-	if st.Width <= 0 {
+	if !(st.Width > 0) || math.IsInf(float64(st.Width), 0) {
 		return
 	}
 	if p, ok := resolvePaint(op.paint, curCol, o); ok {
@@ -335,6 +364,8 @@ func (d *Doc) emitStrokeOp(out *Op, fn func(*Op), op *drawOp, curMat geom.Transf
 			Path:   op.path,
 			Stroke: st,
 			Paint:  p,
+			doc:    d,
+			opIdx:  opIdx,
 		}
 		fn(out)
 	}

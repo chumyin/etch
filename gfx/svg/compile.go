@@ -556,10 +556,12 @@ func (c *compiler) compileShape(n *xmlNode, vp geom.RectF, fontPx float64, overr
 			}
 			if !expandedStrokePath.Empty() {
 				c.ops = append(c.ops, drawOp{
-					kind:     opFillPath,
-					path:     expandedStrokePath,
-					fillRule: FillNonZero,
-					paint:    strokePaint,
+					kind:         opFillPath,
+					path:         expandedStrokePath,
+					strokeSource: compiledPath,
+					fillRule:     FillNonZero,
+					stroke:       strokeStyle,
+					paint:        strokePaint,
 				})
 				c.pathCount++
 			} else {

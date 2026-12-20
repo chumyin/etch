@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/text"
@@ -51,6 +53,9 @@ type DrawOptions struct {
 	AlignX   float32
 	AlignY   float32
 	HasAlign bool
+	// StrokeWidth overrides the stroke width (in viewBox/document units) of stroked operations when > 0.
+	// Zero keeps each operation's compiled stroke width.
+	StrokeWidth float32
 	// TextShaper shapes SVG <text> elements.
 	TextShaper TextShaper
 }
@@ -188,6 +193,9 @@ type Op struct {
 	TextX      float32
 	TextY      float32
 	TextLayout *text.Layout
+
+	doc   *Doc
+	opIdx int
 }
 
 // Doc is a compiled, immutable, goroutine-safe SVG document ready for zero-allocation
@@ -204,6 +212,9 @@ type Doc struct {
 	textCount        int
 	usesCurrentColor bool
 	unsupported      []string
+
+	strokeSlots atomic.Pointer[[]strokeCacheSlot]
+	strokeMu    sync.Mutex
 }
 
 type opKind uint8
@@ -262,9 +273,10 @@ type drawOp struct {
 	rect       geom.RectF
 	radii      [4]float32
 	opacity    float32
-	path       Path
-	fillRule   FillRule
-	stroke     StrokeStyle
+	path         Path
+	strokeSource Path // original unexpanded path when pre-expanded from a stroked shape
+	fillRule     FillRule
+	stroke       StrokeStyle
 	nonScaling bool
 	paint      compiledPaint
 	textStr    string
