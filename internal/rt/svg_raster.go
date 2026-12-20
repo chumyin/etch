@@ -3,6 +3,7 @@ package rt
 import (
 	"image"
 	"sync"
+	"sync/atomic"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/gpu"
@@ -70,22 +71,70 @@ func RasterizeSVG(doc *svg.Doc, px int, scale float32, opts svg.DrawOptions) *im
 	return img
 }
 
+var svgSinkFast atomic.Pointer[svgEncoderSink]
+
+var svgSinkPool = sync.Pool{
+	New: func() any {
+		s := new(svgEncoderSink)
+		s.visitFn = s.visit
+		s.buildCurveFn = s.buildCurve
+		s.appendGradStopFn = s.appendGradStop
+		return s
+	},
+}
+
+func acquireSVGSink() *svgEncoderSink {
+	if s := svgSinkFast.Swap(nil); s != nil {
+		return s
+	}
+	return svgSinkPool.Get().(*svgEncoderSink)
+}
+
+func releaseSVGSink(s *svgEncoderSink) {
+	s.enc = nil
+	s.drawText = nil
+	s.curPath = svg.Path{}
+	s.opStk = nil
+	if !svgSinkFast.CompareAndSwap(nil, s) {
+		svgSinkPool.Put(s)
+	}
+}
+
 // EmitSVG emits doc into enc within rect using curOp and opts, returning the curve count emitted.
 func EmitSVG(enc *Encoder, doc *svg.Doc, rect geom.RectF, curOp float32, opts svg.DrawOptions, drawText func(x, y float32, layout *text.Layout, col [4]float32)) uint32 {
 	if enc == nil || doc == nil || rect.W <= 0 || rect.H <= 0 || curOp <= 0 {
 		return 0
 	}
-	s := svgEncoderSink{enc: enc, curOp: curOp, drawText: drawText}
-	doc.Emit(rect, opts, s.visit)
+	s := acquireSVGSink()
+	s.enc = enc
+	s.curOp = curOp
+	s.opStk = s.opBuf[:0]
+	s.drawText = drawText
+	s.emitted = 0
+	defer releaseSVGSink(s)
+	doc.Emit(rect, opts, s.visitFn)
 	return s.emitted
 }
 
 type svgEncoderSink struct {
-	enc      *Encoder
-	curOp    float32
-	opStk    []float32
-	drawText func(x, y float32, layout *text.Layout, col [4]float32)
-	emitted  uint32
+	enc              *Encoder
+	curOp            float32
+	opBuf            [8]float32
+	opStk            []float32
+	drawText         func(x, y float32, layout *text.Layout, col [4]float32)
+	emitted          uint32
+	curPath          svg.Path
+	visitFn          func(*svg.Op)
+	buildCurveFn     func(*scene.CurveBuilder)
+	appendGradStopFn func(scene.GradientStopGPU)
+}
+
+func (s *svgEncoderSink) buildCurve(b *scene.CurveBuilder) {
+	svgbridge.PathBuildCurve(s.curPath, b)
+}
+
+func (s *svgEncoderSink) appendGradStop(st scene.GradientStopGPU) {
+	s.enc.AppendGradStop(st)
 }
 
 func (s *svgEncoderSink) visit(op *svg.Op) {
@@ -112,7 +161,7 @@ func (s *svgEncoderSink) visit(op *svg.Op) {
 	case svg.OpFillPath:
 		s.emitPath(op.Path, op.FillRule, op.Paint)
 	case svg.OpStrokePath:
-		if exp := op.Path.ExpandStroke(op.Stroke); !exp.Empty() {
+		if exp := op.ExpandStroke(); !exp.Empty() {
 			s.emitPath(exp, svg.FillNonZero, op.Paint)
 		}
 	case svg.OpDrawText:
@@ -126,7 +175,9 @@ func (s *svgEncoderSink) emitPath(p svg.Path, rule svg.FillRule, paint svg.Paint
 	if p.Empty() || s.curOp <= 0 {
 		return
 	}
-	shapeID, bbox, shared, ok := s.enc.InternCurve(p.Hash(), true, func(b *scene.CurveBuilder) { svgbridge.PathBuildCurve(p, b) })
+	s.curPath = p
+	shapeID, bbox, shared, ok := s.enc.InternCurve(p.Hash(), true, s.buildCurveFn)
+	s.curPath = svg.Path{}
 	if !ok || shapeID == 0 {
 		return
 	}
@@ -144,7 +195,7 @@ func (s *svgEncoderSink) emitPath(p svg.Path, rule svg.FillRule, paint svg.Paint
 	if bbox[2] <= bbox[0] || bbox[3] <= bbox[1] {
 		return
 	}
-	b, gFl, ok := svgbridge.PaintToBrushGPU(paint, uint16(s.enc.GradStopCount()), s.curOp, func(st scene.GradientStopGPU) { s.enc.AppendGradStop(st) })
+	b, gFl, ok := svgbridge.PaintToBrushGPU(paint, uint16(s.enc.GradStopCount()), s.curOp, s.appendGradStopFn)
 	if !ok {
 		return
 	}
