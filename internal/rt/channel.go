@@ -182,12 +182,72 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 		if !s.alive || !s.active {
 			continue
 		}
-		if s.kind == ChanTween && s.tween.IsAmbientPaced() {
-			continue
+		if s.kind == ChanTween {
+			if s.tween.IsAmbientPaced() {
+				continue
+			}
+			if d, ok := s.tween.NextWake(); !ok || d > 0 {
+				continue
+			}
+		} else if s.kind == ChanTransition {
+			if d, ok := s.trans.NextWake(); !ok || d > 0 {
+				continue
+			}
 		}
 		return true
 	}
 	return false
+}
+
+// NextWake returns the delay until the earliest active L1 channel or lease
+// needs another step: (0, true) when any continuous/display-rate animation is
+// active, (delay, true) when all active channels are sleeping until a sparse
+// deadline (Delay or CurveStep plateau), and (0, false) when idle.
+func (b *ChannelBank) NextWake() (time.Duration, bool) {
+	if b == nil {
+		return 0, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.animLeases) > 0 {
+		return 0, true
+	}
+	for i := range b.interactiveLeases {
+		if b.interactiveLeases[i].spring.Active() {
+			return 0, true
+		}
+	}
+	var minWake time.Duration
+	hasSparse := false
+	for _, slot := range b.activeList {
+		if int(slot) >= len(b.slots) {
+			continue
+		}
+		s := &b.slots[slot]
+		if !s.alive || !s.active {
+			continue
+		}
+		var d time.Duration
+		var ok bool
+		switch s.kind {
+		case ChanTween:
+			d, ok = s.tween.NextWake()
+		case ChanTransition:
+			d, ok = s.trans.NextWake()
+		default:
+			return 0, true
+		}
+		if !ok {
+			continue
+		}
+		if d <= 0 {
+			return 0, true
+		}
+		if !hasSparse || d < minWake {
+			minWake, hasSparse = d, true
+		}
+	}
+	return minWake, hasSparse
 }
 
 // SetNotifySettle arms or disarms a one-shot settle event when id becomes inactive.
@@ -648,6 +708,12 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 // StepAll advances active channels, topological ChanExpr nodes, transient hover leases,
 // and L1 FLIP springs, returning whether another animation frame is active.
 func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
+	return b.StepAllWithClock(dt, dt, reducedMotion)
+}
+
+// StepAllWithClock advances active channels using clamped dt for continuous
+// physics/interpolation and wallDT for sparse-scheduled holds (Delay and CurveStep).
+func (b *ChannelBank) StepAllWithClock(dt, wallDT time.Duration, reducedMotion bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.topoDirty {
@@ -670,10 +736,10 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 			s.spring.Step(dt, reducedMotion)
 			s.active, s.value = s.spring.Active(), float32(s.spring.Value())
 		case ChanTween:
-			s.tween.Step(dt, reducedMotion)
+			s.tween.StepWithWall(dt, wallDT, reducedMotion)
 			s.active, s.value = s.tween.Active(), s.tween.Value()
 		case ChanTransition:
-			s.trans.Step(dt, reducedMotion)
+			s.trans.StepWithWall(dt, wallDT, reducedMotion)
 			s.active, s.value = s.trans.Active(), s.trans.Value()
 		case ChanScroll:
 			if s.scrollIdx > 0 {

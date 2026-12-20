@@ -210,3 +210,62 @@ func TestSpringVelocityEpsScalesWithOmegaAndForDIP(t *testing.T) {
 		t.Fatalf("omega-scaled VelocityEps = %v, want 5.0", resolved.VelocityEps)
 	}
 }
+
+func TestTweenCurveStepAndSparseNextWake(t *testing.T) {
+	var tw TweenState
+	tw.Start(1, 0, TweenSpec{Duration: 1060 * time.Millisecond, Repeat: -1, CurveKind: CurveStep})
+	if tw.Value() != 1 || !tw.Active() {
+		t.Fatalf("initial CurveStep: val=%v active=%v, want 1, true", tw.Value(), tw.Active())
+	}
+	if d, ok := tw.NextWake(); !ok || d != 530*time.Millisecond {
+		t.Fatalf("initial NextWake = (%v, %v), want (530ms, true)", d, ok)
+	}
+
+	// Early wake (500ms < 530ms): stays 1, reports remaining 30ms.
+	if changed := tw.StepWithWall(16*time.Millisecond, 500*time.Millisecond, false); changed || tw.Value() != 1 {
+		t.Fatalf("at 500ms: changed=%v val=%v, want false, 1", changed, tw.Value())
+	}
+	if d, ok := tw.NextWake(); !ok || d != 30*time.Millisecond {
+		t.Fatalf("at 500ms NextWake = (%v, %v), want (30ms, true)", d, ok)
+	}
+
+	// Flip at 530ms: jumps to 0 and schedules next flip in 530ms.
+	if changed := tw.StepWithWall(16*time.Millisecond, 30*time.Millisecond, false); !changed || tw.Value() != 0 {
+		t.Fatalf("at 530ms: changed=%v val=%v, want true, 0", changed, tw.Value())
+	}
+	if d, ok := tw.NextWake(); !ok || d != 530*time.Millisecond {
+		t.Fatalf("at 530ms NextWake = (%v, %v), want (530ms, true)", d, ok)
+	}
+
+	// Flip back at 1060ms: returns to 1.
+	if changed := tw.StepWithWall(33*time.Millisecond, 530*time.Millisecond, false); !changed || tw.Value() != 1 {
+		t.Fatalf("at 1060ms: changed=%v val=%v, want true, 1", changed, tw.Value())
+	}
+
+	// Reduced motion settles repeating CurveStep back to resting from=1.
+	tw.StepWithWall(16*time.Millisecond, 530*time.Millisecond, false) // now 0
+	if changed := tw.Step(16*time.Millisecond, true); !changed || tw.Value() != 1 || tw.Active() {
+		t.Fatalf("reducedMotion: changed=%v val=%v active=%v, want true, 1, false", changed, tw.Value(), tw.Active())
+	}
+	if d, ok := tw.NextWake(); ok || d != 0 {
+		t.Fatalf("settled NextWake = (%v, %v), want (0, false)", d, ok)
+	}
+}
+
+func TestTransitionDelayNextWakeAndWallClock(t *testing.T) {
+	var tr TransitionState
+	tr.SetTarget(0, DefaultTransitionSpec())
+	tr.SetTarget(100, TransitionSpec{Duration: 200 * time.Millisecond, Delay: 400 * time.Millisecond})
+
+	if d, ok := tr.NextWake(); !ok || d != 400*time.Millisecond {
+		t.Fatalf("initial delay NextWake = (%v, %v), want (400ms, true)", d, ok)
+	}
+	// Sleep full 400ms delay (clamped dt=16ms, wallDT=400ms): consumes delay cleanly, then enters continuous phase.
+	tr.StepWithWall(16*time.Millisecond, 400*time.Millisecond, false)
+	if d, ok := tr.NextWake(); !ok || d != 0 {
+		t.Fatalf("post-delay NextWake = (%v, %v), want (0, true)", d, ok)
+	}
+	if tr.Value() != 0 || !tr.Active() {
+		t.Fatalf("at delay boundary: val=%v active=%v, want 0, true", tr.Value(), tr.Active())
+	}
+}

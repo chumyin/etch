@@ -295,7 +295,7 @@ name = "CurveKind"
 type = 'motion.CurveKind'
 default = "CurveBezier"
 +++
-`CurveBezier` or `CurveCosine` (`0.5 - 0.5*cos(2*pi*u)`).
+`CurveBezier`, `CurveCosine` (`0.5 - 0.5*cos(2*pi*u)`), or `CurveStep` (discrete 2-state hold: `0` for `u < 0.5`, `1` for `u >= 0.5`; sleeps VSync between flips).
 ::
 
 ::param-field
@@ -388,7 +388,7 @@ When you need synchronized multi-node curves, scroll-linked expressions, or expl
 | --- | --- | --- |
 | `ui.Spring` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel` | Scoped spring channel; initializes at `target` (or `from[0]`) on mount |
 | `ui.Transition` | `func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel` | Scoped master-clock transition channel |
-| `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses) |
+| `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses, or `CurveStep` for sparse discrete blinks) |
 | `ui.AnimateValue` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; use only for layout/text |
 
 ### Expression Graphs and `Node.Bind()`

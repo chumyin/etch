@@ -33,16 +33,17 @@ type Surface struct {
 	hitIdx                                              *hit.Index
 	router                                              *hit.Router
 	dirty                                               DirtyGrid
-	pacerMu, residencyMu, rendererMu, resMu             sync.Mutex // pacerMu: wake() may hit pacer directly when Conn.Post is nil
-	pacer                                               pacing.Pacer
-	clockZero, residencyAnchorWall                      time.Time
-	lastPacerNow, residencyDeadline, residencyAnchorNow time.Duration
-	residency                                           pacing.Residency
-	appliedResidency                                    gpu.ResidencyTier
-	renderer, residencyRenderer                         gpu.Renderer
-	residencyTimer                                      *time.Timer
-	residencyHostTimer                                  driver.IdleTimerHost
-	residencyGen                                        uint64
+	pacerMu, residencyMu, rendererMu, resMu, sparseWakeMu sync.Mutex // pacerMu: wake() may hit pacer directly when Conn.Post is nil
+	pacer                                                 pacing.Pacer
+	clockZero, residencyAnchorWall                        time.Time
+	lastPacerNow, residencyDeadline, residencyAnchorNow   time.Duration
+	lastStepNow                                           time.Duration
+	residency                                             pacing.Residency
+	appliedResidency                                      gpu.ResidencyTier
+	renderer, residencyRenderer                           gpu.Renderer
+	residencyTimer, sparseWakeTimer                       *time.Timer
+	residencyHostTimer                                    driver.IdleTimerHost
+	residencyGen, sparseWakeGen                           uint64
 	rdg                                                 gpu.RDGCompiler
 	plan                                                gpu.RDGPlan
 	access                                              *AccessSync
@@ -85,7 +86,7 @@ type Surface struct {
 	textInput                                           input.TextInputState
 	motionScale                                         float64
 	motionStepPending, lastAccessFlush                  time.Duration
-	hasClockZero, residencyArmed, residencyDestroyed    bool
+	hasClockZero, residencyArmed, residencyDestroyed, hasLastStepNow bool
 	dirtyAccum, hasCommitted, hadCompSync, hadOvSync    bool
 	lastPtrValid, nextFrameFollowUp, lastMotionHint     bool
 	reducedMotion, motionPaused, accessBoundsDirty      bool
@@ -466,6 +467,7 @@ func (s *Surface) Destroy() {
 	if cancelHost != nil {
 		cancelHost.CancelIdleTimer()
 	}
+	s.stopSparseWakeTimer()
 	s.DetachDev()
 }
 func (s *Surface) BeginScene() *SceneTxn { return s.store.BeginTxn(&s.txnBuf) }
@@ -980,21 +982,34 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if probeOn {
 		animStart = time.Now()
 	}
-	stepDT := dt
+	wallDT := dt
+	if s.hasLastStepNow && now > s.lastStepNow {
+		if d := now - s.lastStepNow; d > wallDT {
+			wallDT = d
+		}
+	}
+	s.lastStepNow, s.hasLastStepNow = now, true
+	stepDT, wallStepDT := dt, wallDT
 	if s.motionPaused {
 		if s.motionStepPending > 0 {
 			stepDT = s.motionStepPending
+			wallStepDT = s.motionStepPending
 			s.motionStepPending = 0
 		} else {
 			stepDT = 0
+			wallStepDT = 0
 		}
 	} else if s.motionScale > 0 && s.motionScale != 1 {
 		stepDT = time.Duration(float64(dt) * s.motionScale)
+		wallStepDT = time.Duration(float64(wallDT) * s.motionScale)
 	}
-	animating := s.bank.StepAll(stepDT, s.reducedMotion)
+	_ = s.bank.StepAllWithClock(stepDT, wallStepDT, s.reducedMotion)
+	nextWake, hasL1Wake := s.bank.NextWake()
 	if s.motionPaused {
-		animating = false
+		nextWake, hasL1Wake = 0, false
 	}
+	animating := hasL1Wake && nextWake == 0
+	sparseWake := hasL1Wake && nextWake > 0
 	s.settledChans = s.bank.TakeSettledChannels(s.settledChans[:0])
 	s.pacerMu.Lock()
 	if now > s.lastPacerNow {
@@ -1025,11 +1040,13 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		if hres.HoverChanged {
 			if s.syncInteractiveState() {
 				s.dirtyRender = true
-				anim2 := s.bank.StepAll(0, s.reducedMotion)
+				_ = s.bank.StepAll(0, s.reducedMotion)
 				mut2, dmg2 := s.bank.applyMetaToScene(s.curMeta, &s.workScene, &s.dirty, false)
 				xfMutated = xfMutated || s.bank.AnyXFMutated()
 				if !s.motionPaused {
-					animating = animating || anim2
+					nextWake, hasL1Wake = s.bank.NextWake()
+					animating = hasL1Wake && nextWake == 0
+					sparseWake = hasL1Wake && nextWake > 0
 				}
 				motionHint, mutated = animating || scrollActive || l2FollowUp, mutated+mut2
 				if dmg2.W > 0 && dmg2.H > 0 {
@@ -1051,8 +1068,14 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.IdleSkips++
 		s.syncMotionHint(motionHint)
 		if animating || l2FollowUp || s.bank.HasPendingChanges() {
+			s.stopSparseWakeTimer()
 			s.requestFrame(input.FramePaced, l2FollowUp || s.bank.HasPendingChanges() || s.bank.HasImmediateMotion())
 		} else {
+			if sparseWake {
+				s.armSparseWakeTimer(nextWake)
+			} else {
+				s.stopSparseWakeTimer()
+			}
 			if s.pendingAccessFlush || !s.accessActive.Load() {
 				s.syncAccess(now, false)
 			}
@@ -1069,11 +1092,16 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.dirtyRender, s.forceRender = false, false
 	scheduleFollowUp := func(retry bool) {
 		if animating || l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry {
+			s.stopSparseWakeTimer()
 			u := s.requestUrgency()
 			if animating || l2FollowUp {
 				u = input.FramePaced
 			}
 			s.requestFrame(u, l2FollowUp || s.dirtyRender || s.bank.HasPendingChanges() || retry || s.bank.HasImmediateMotion())
+		} else if sparseWake {
+			s.armSparseWakeTimer(nextWake)
+		} else {
+			s.stopSparseWakeTimer()
 		}
 	}
 	if s.renderer != nil && s.curMeta != nil {
@@ -1443,6 +1471,52 @@ func (s *Surface) stopResidencyTimer() {
 
 // StopResidencyTimer cancels any armed background residency idle timer on s.
 func (s *Surface) StopResidencyTimer() { s.stopResidencyTimer() }
+
+func (s *Surface) stopSparseWakeTimer() {
+	if s == nil {
+		return
+	}
+	s.sparseWakeMu.Lock()
+	s.sparseWakeGen++
+	if s.sparseWakeTimer != nil {
+		s.sparseWakeTimer.Stop()
+		s.sparseWakeTimer = nil
+	}
+	s.sparseWakeMu.Unlock()
+}
+
+func (s *Surface) armSparseWakeTimer(delay time.Duration) {
+	if s == nil || delay <= 0 || !s.hasConn.Load() {
+		s.stopSparseWakeTimer()
+		return
+	}
+	if s.motionScale > 0 && s.motionScale != 1 {
+		delay = time.Duration(float64(delay) / s.motionScale)
+		if delay < time.Millisecond {
+			delay = time.Millisecond
+		}
+	}
+	s.sparseWakeMu.Lock()
+	s.sparseWakeGen++
+	gen := s.sparseWakeGen
+	if s.sparseWakeTimer != nil {
+		s.sparseWakeTimer.Stop()
+	}
+	s.sparseWakeTimer = time.AfterFunc(delay, func() { s.onSparseWakeTimer(gen) })
+	s.sparseWakeMu.Unlock()
+}
+
+func (s *Surface) onSparseWakeTimer(gen uint64) {
+	s.sparseWakeMu.Lock()
+	match := gen == s.sparseWakeGen && s.hasConn.Load()
+	if match {
+		s.sparseWakeTimer = nil
+	}
+	s.sparseWakeMu.Unlock()
+	if match {
+		s.wake()
+	}
+}
 func (s *Surface) armResidencyTimerLocked(now, nextCheck time.Duration, forceReset bool) residencyTimerOp {
 	if s.residencyDestroyed || s.residencyRenderer == nil || nextCheck <= 0 {
 		return residencyTimerOp{cancelHost: s.stopResidencyTimerLocked()}

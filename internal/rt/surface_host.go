@@ -381,12 +381,14 @@ func (s *Surface) HasConn() bool { return s.hasConn.Load() }
 func (s *Surface) AttachConn(conn *content.Conn) {
 	s.connPtr.Store(conn)
 	s.hasConn.Store(conn != nil)
-	if conn != nil {
-		s.env = conn.Env
-		s.accessActive.Store(conn.Env.AccessibilityOn)
-		s.reducedMotion = conn.Env.Preferences.ReduceMotion
-		conn.Invalidate = s.wake
+	if conn == nil {
+		s.stopSparseWakeTimer()
+		return
 	}
+	s.env = conn.Env
+	s.accessActive.Store(conn.Env.AccessibilityOn)
+	s.reducedMotion = conn.Env.Preferences.ReduceMotion
+	conn.Invalidate = s.wake
 }
 
 // MakeContent constructs a sealed etch.Content handle for s via internal/os/host.
@@ -423,12 +425,14 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	if s.onDetachHook != nil {
 		conn.Detach = func() {
 			s.stopResidencyTimer()
+			s.stopSparseWakeTimer()
 			s.DetachDev()
 			s.onDetachHook()
 		}
 	} else {
 		conn.Detach = func() {
 			s.stopResidencyTimer()
+			s.stopSparseWakeTimer()
 			s.DetachDev()
 		}
 	}

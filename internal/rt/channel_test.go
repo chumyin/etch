@@ -921,3 +921,69 @@ func TestChannelBindNegativeScaleAndBaseSRT(t *testing.T) {
 		t.Fatalf("zero ScaleX = %v, want 0", got)
 	}
 }
+
+func TestSurfaceSparseCurveStepSleepsPacerAndFlipsOnWallClock(t *testing.T) {
+	ms := &mockDriverSurface{}
+	s := NewSurface(nil, 400, 200, 1)
+	defer s.Destroy()
+	s.AttachConn(&content.Conn{Surface: ms})
+
+	ch := s.CreateChannel(ChanTween, 1)
+	s.AnimateChannel(ch, 0, AnimSpec{
+		Kind:  ChanTween,
+		Tween: motion.TweenSpec{Duration: 1060 * time.Millisecond, Repeat: -1, CurveKind: motion.CurveStep},
+	})
+	testCommitSurface(s, 1, 1, 400, 200, 1, [4]float32{0.9, 0.2, 0.1, 1}, true, func(enc *Encoder) {
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetParamColor,
+			Channel:    ch,
+			ItemSlot:   0,
+			FromColor:  [4]float32{0, 0, 0, 0},
+			ToColor:    [4]float32{0.9, 0.2, 0.1, 1},
+			Bounds:     geom.RectF{X: 10, Y: 10, W: 2, H: 16},
+		})
+	})
+
+	// Initial frame renders visible caret, sleeps VSync pacer (motionActive=false), and arms sparse timer.
+	now := 100 * time.Millisecond
+	reqBefore := len(ms.requests)
+	rendered, err := s.StepFrame(0, now)
+	if err != nil || !rendered {
+		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if s.motionActive.Load() {
+		t.Fatal("expected motionActive=false while CurveStep holds plateau")
+	}
+	if len(ms.requests) != reqBefore {
+		t.Fatalf("expected 0 VSync requestFrame calls during CurveStep hold, got %d -> %d", reqBefore, len(ms.requests))
+	}
+	if d, ok := s.ChannelBank().NextWake(); !ok || d != 530*time.Millisecond {
+		t.Fatalf("NextWake = (%v, %v), want (530ms, true)", d, ok)
+	}
+	if s.ChannelBank().HasImmediateMotion() {
+		t.Fatal("expected HasImmediateMotion=false during CurveStep plateau")
+	}
+
+	// Simulate sleeping 530ms on an OS host where frame dt is clamped to 33ms while wall `now` advances 530ms.
+	now += 530 * time.Millisecond
+	rendered, err = s.StepFrame(33*time.Millisecond, now)
+	if err != nil || !rendered {
+		t.Fatalf("flip-off StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if v, ok := s.ChannelBank().Value(ch); !ok || v != 0 {
+		t.Fatalf("after 530ms wall wake: channel value = %v (ok=%v), want 0", v, ok)
+	}
+	if s.motionActive.Load() {
+		t.Fatal("expected motionActive=false after CurveStep flip")
+	}
+
+	// Another 530ms sleep flips back to 1.
+	now += 530 * time.Millisecond
+	rendered, err = s.StepFrame(33*time.Millisecond, now)
+	if err != nil || !rendered {
+		t.Fatalf("flip-on StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if v, ok := s.ChannelBank().Value(ch); !ok || v != 1 {
+		t.Fatalf("after 1060ms wall wake: channel value = %v (ok=%v), want 1", v, ok)
+	}
+}

@@ -204,18 +204,67 @@ func (t *TweenState) Start(from, to float32, spec TweenSpec) {
 // IsAmbientPaced reports whether t is actively running under an explicit ambient FPS cap.
 func (t *TweenState) IsAmbientPaced() bool { return t.active && t.Spec().EffectiveFPS() > 0 }
 
+// NextWake returns the delay until t's next value change: (0, true) when
+// continuously animating, (delay, true) while waiting out Delay or holding a
+// discrete CurveStep plateau, and (0, false) when settled.
+func (t *TweenState) NextWake() (time.Duration, bool) {
+	if !t.active {
+		return 0, false
+	}
+	if t.elapsed < t.delay {
+		return t.delay - t.elapsed, true
+	}
+	if !t.hasCurve && t.curveKind == CurveStep && t.duration > 0 {
+		half := t.duration / 2
+		if half <= 0 {
+			return 0, true
+		}
+		remInCycle := (t.elapsed - t.delay) % t.duration
+		if remInCycle < half {
+			return half - remInCycle, true
+		}
+		return t.duration - remInCycle, true
+	}
+	return 0, true
+}
+
 // Step advances t by dt and reports whether Value changed.
 func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool {
+	return t.StepWithWall(dt, dt, reducedMotion)
+}
+
+// StepWithWall advances t using wallDT for sparse-scheduled holds (Delay and
+// CurveStep plateaus) and clamped dt for continuous curve interpolation.
+func (t *TweenState) StepWithWall(dt, wallDT time.Duration, reducedMotion bool) bool {
 	if !t.active {
 		return false
 	}
 	prev := t.value
 	if reducedMotion || t.instant || t.duration <= 0 {
-		t.value, t.active = t.to, false
+		if reducedMotion && t.repeat < 0 {
+			t.value = t.from
+		} else {
+			t.value = t.to
+		}
+		t.active = false
 		return t.value != prev
 	}
-	if dt > 0 {
-		t.elapsed += dt
+	stepDT := dt
+	if wallDT < dt {
+		wallDT = dt
+	}
+	if !t.hasCurve && t.curveKind == CurveStep {
+		stepDT = wallDT
+	} else if t.elapsed < t.delay && wallDT > 0 {
+		remDelay := t.delay - t.elapsed
+		if wallDT <= remDelay {
+			stepDT = wallDT
+		} else {
+			stepDT = remDelay + min(wallDT-remDelay, max(dt, 0))
+		}
+	}
+	if stepDT > 0 {
+		t.elapsed += stepDT
 	}
 	if t.elapsed < t.delay {
 		return false
@@ -233,7 +282,7 @@ func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool {
 	if fps := sp.EffectiveFPS(); fps > 0 {
 		period := time.Duration(float64(time.Second) / float64(fps))
 		if t.stepped {
-			t.accum += dt
+			t.accum += stepDT
 			if t.accum < period-500*time.Microsecond {
 				return false
 			}
@@ -330,8 +379,27 @@ func (tr *TransitionState) SetTarget(target float32, spec TransitionSpec) {
 	}
 }
 
+// NextWake returns the delay until tr's next value change: (0, true) when
+// actively interpolating at display rate, (delay, true) while waiting out
+// Delay, and (0, false) when settled.
+func (tr *TransitionState) NextWake() (time.Duration, bool) {
+	if !tr.active {
+		return 0, false
+	}
+	if tr.elapsed < tr.delay {
+		return tr.delay - tr.elapsed, true
+	}
+	return 0, true
+}
+
 // Step advances tr by dt and reports whether Value changed.
 func (tr *TransitionState) Step(dt time.Duration, reducedMotion bool) bool {
+	return tr.StepWithWall(dt, dt, reducedMotion)
+}
+
+// StepWithWall advances tr using wallDT to consume Delay and clamped dt for
+// active curve interpolation.
+func (tr *TransitionState) StepWithWall(dt, wallDT time.Duration, reducedMotion bool) bool {
 	if !tr.active {
 		return false
 	}
@@ -340,8 +408,20 @@ func (tr *TransitionState) Step(dt time.Duration, reducedMotion bool) bool {
 		tr.value, tr.active = tr.target, false
 		return tr.value != prev
 	}
-	if dt > 0 {
-		tr.elapsed += dt
+	if wallDT < dt {
+		wallDT = dt
+	}
+	stepDT := dt
+	if tr.elapsed < tr.delay && wallDT > 0 {
+		remDelay := tr.delay - tr.elapsed
+		if wallDT <= remDelay {
+			stepDT = wallDT
+		} else {
+			stepDT = remDelay + min(wallDT-remDelay, max(dt, 0))
+		}
+	}
+	if stepDT > 0 {
+		tr.elapsed += stepDT
 	}
 	if tr.elapsed < tr.delay {
 		return false

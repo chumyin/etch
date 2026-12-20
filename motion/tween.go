@@ -21,6 +21,7 @@ type CurveKind uint8
 const (
 	CurveBezier CurveKind = iota
 	CurveCosine           // 0.5 - 0.5*cos(2*pi*u)
+	CurveStep             // discrete 2-state hold: 0 for u < 0.5, 1 for u >= 0.5
 )
 
 // TweenSpec configures a parameterized time-based easing or pulsing track.
@@ -62,6 +63,12 @@ func evalTweenCurve(spec TweenSpec, u float64) float32 {
 	}
 	if spec.CurveKind == CurveCosine {
 		return float32(0.5 - 0.5*math.Cos(2*math.Pi*u))
+	}
+	if spec.CurveKind == CurveStep {
+		if u < 0.5 {
+			return 0
+		}
+		return 1
 	}
 	if bz := spec.Bezier; bz != ([4]float32{}) {
 		return float32(solveCubicBezier(float64(bz[0]), float64(bz[1]), float64(bz[2]), float64(bz[3]), u))

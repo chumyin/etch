@@ -131,6 +131,7 @@ type CurveKind uint8
 const (
 	CurveBezier CurveKind = iota
 	CurveCosine // 0.5 - 0.5*cos(2*pi*u)
+	CurveStep   // discrete 2-state hold: 0 for u < 0.5, 1 for u >= 0.5 (sparse L1 wake)
 )
 
 type RetargetMode uint8
