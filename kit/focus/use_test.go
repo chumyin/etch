@@ -32,7 +32,7 @@ func TestUseHelpersPersistAcrossRebuilds(t *testing.T) {
 		builds int
 	)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		_ = tick.Get(c)
 		builds++
 
@@ -72,7 +72,7 @@ func TestUseHelpersPersistAcrossRebuilds(t *testing.T) {
 			}
 		}
 		ui.Box(c).Size(ui.Px(40), ui.Px(40))
-	}, uitest.TestViewOptions{Width: 80, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 80, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

@@ -89,7 +89,7 @@ func renderVaultTabImpl(c *ui.Ctx, st *Store) {
 							rest = k[dot+1:]
 						}
 						ui.Key(c, i, func() {
-							ui.Row(c).H(ui.Px(24)).Pad(ui.PadTRBL(0, 7, 0, 5)).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Cross(ui.AlignCenter).Body(func() {
+							ui.Row(c).H(ui.Px(24)).Pad(ui.EdgeTRBL(0, 7, 0, 5)).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Cross(ui.AlignCenter).Body(func() {
 								Chip(c, ns, ColIce, ColIceFill)
 								ui.Text(c, rest, StyleMonoSmall()).Fg(ColTextStrong).NoWrap()
 							})

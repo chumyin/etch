@@ -13,10 +13,10 @@ func TestAnimateFloatBouncyDrivesScopeThroughTargetCrossing(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	var samples []float32
 	v := newView(surf, func(c *Ctx) {
-		val := AnimateFloat(c, 100, SpringBouncy().ForDIP(), 0)
+		val := AnimateValue(c, 100, SpringBouncy().ForDIP(), 0)
 		samples = append(samples, val)
 		Box(c).Size(Px(100), Px(40))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -53,10 +53,10 @@ func TestInteractiveAsymmetricHoverAndPressedSuppression(t *testing.T) {
 			bg = pressCol
 		}
 		Box(c).Size(Px(120), Px(40)).Bg(bg).Interactive(Interactive{
-			Hover:  Style{}.Bg(hoverCol).HoverOut(SpringSpec{Stiffness: 120, Damping: 22, Mass: 1}).SuppressHover(isPressed),
+			Hover:  Visual{}.Bg(hoverCol).HoverOut(SpringSpec{Stiffness: 120, Damping: 22, Mass: 1}).SuppressHover(isPressed),
 			Spring: SpringSpec{Stiffness: 900, Damping: 60, Mass: 1},
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -106,14 +106,14 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 			Box(c).Size(Px(200), Px(40)).Ref(targetRef)
 			Box(c).Size(Px(200), Px(200))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
 	_, _ = v.stepFrame(0, now)
 
 	// Animated ScrollIntoView glides smoothly rather than snapping on frame 0.
-	targetRef.ScrollIntoView(ScrollIntoOpts{Margin: PadAll(4), Animate: true})
+	targetRef.ScrollIntoView(ScrollIntoOpts{Margin: EdgeAll(4), Animate: true})
 	_, y0 := sc.Offset()
 	if y0 != 0 {
 		t.Fatalf("expected animated ScrollIntoView to start gliding from 0, got %v", y0)
@@ -135,7 +135,7 @@ func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 
 	// Default (Animate: false) still snaps immediately.
 	sc.ScrollTo(0, 0)
-	targetRef.ScrollIntoView(ScrollIntoOpts{Margin: PadAll(4)})
+	targetRef.ScrollIntoView(ScrollIntoOpts{Margin: EdgeAll(4)})
 	_, ySnap := sc.Offset()
 	if ySnap < 340 || ySnap > 348 {
 		t.Fatalf("expected instant ScrollIntoView near 344, got %v", ySnap)
@@ -164,7 +164,7 @@ func TestAnimatePositionSizeAndClip(t *testing.T) {
 					})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -222,11 +222,11 @@ func TestAnimateIdleWakeZeroDtRequestsFollowUpFrame(t *testing.T) {
 	v := newView(surf, func(c *Ctx) {
 		Box(c).Size(Px(400), Px(120)).Body(func() {
 			Key(c, "pill", func() {
-				Box(c).Float().Pos(posX.Get(c), 20).Size(Px(80), Px(32)).Bg(Hex(0x333333)).
+				Box(c).Absolute().Pos(posX.Get(c), 20).Size(Px(80), Px(32)).Bg(Hex(0x333333)).
 					Animate(Anim{Layout: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(0, 0)
@@ -246,11 +246,11 @@ func TestScaleDefaultsToCenterOrigin(t *testing.T) {
 	dynScale := NewState(float32(0.5))
 	v := newHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
 		Box(c).Size(Px(400), Px(200)).Body(func() {
-			Box(c).Float().Pos(200, 100).Size(Px(40), Px(20)).Scale(0.5).Bg(Hex(0x112233))
-			Box(c).Float().Pos(300, 100).Size(Px(40), Px(20)).Bg(Hex(0x223344)).Bind().Scale(Spring(c, dynScale.Get(c), SpringSpec{Instant: true}))
-			Box(c).Float().Pos(100, 100).Size(Px(40), Px(20)).TransformOrigin(0, 0).Scale(0.5).Bg(Hex(0x334455))
+			Box(c).Absolute().Pos(200, 100).Size(Px(40), Px(20)).Scale(0.5).Bg(Hex(0x112233))
+			Box(c).Absolute().Pos(300, 100).Size(Px(40), Px(20)).Bg(Hex(0x223344)).Bind().Scale(Spring(c, dynScale.Get(c), SpringSpec{Instant: true}))
+			Box(c).Absolute().Pos(100, 100).Size(Px(40), Px(20)).TransformOrigin(0, 0).Scale(0.5).Bg(Hex(0x334455))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)

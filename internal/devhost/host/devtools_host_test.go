@@ -81,7 +81,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 				OnClick(func(*ui.InputEvent) {})
 			ui.Text(c, "Hello Etch", ui.TextStyle{Size: 13}).TestID("hero-title")
 		})
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
 	_, _ = uibridge.StepFrame(appView, 16*time.Millisecond, 16*time.Millisecond)
@@ -223,7 +223,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	defer wbSW.Destroy()
 	wbView := uibridge.NewHeadlessView(wbSW, 800, 560, 1, func(c *ui.Ctx) {
 		devtools.RenderView(c, st)
-	}, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
+	}, ui.RootOpts{DisableDevControl: true}).(*ui.Root)
 	defer wbView.Detach()
 
 	for _, tab := range []devtools.TabID{devtools.TabElements, devtools.TabL1, devtools.TabPerf, devtools.TabControls, devtools.TabVault} {
@@ -497,7 +497,7 @@ func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
 				cv.FillRect(geom.RectF{X: r.X, Y: r.Y, W: r.W, H: r.H}, ui.RGBA(0.2, 0.7, 0.4, alpha))
 			}).Ref(drawRef).TestID("live-draw").Pos(20, 140).Size(ui.Px(120), ui.Px(60))
 		})
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
 	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 16*time.Millisecond); err != nil {

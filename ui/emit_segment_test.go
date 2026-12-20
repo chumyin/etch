@@ -69,7 +69,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 			})
 			Scope(c, func(c *Ctx) {
 				if showMenu.Get(c) {
-					Box(c).Float().Portal(PortalOpts{ZOrder: 100}).Pos(580, 48).Size(Px(160), Px(96)).Bg(Hex(0x1E293B)).Radius(8).Clip(ClipRect).Body(func() {
+					Box(c).Absolute().Portal(PortalOpts{ZOrder: 100}).Pos(580, 48).Size(Px(160), Px(96)).Bg(Hex(0x1E293B)).Radius(8).Clip(ClipRect).Body(func() {
 						Col(c).Size(Fill, Fill).PadAll(6).Gap(4).Body(func() {
 							Text(c, "Export CSV", text.Style{Size: 12}).Fg(Hex(0xF8FAFC))
 							Text(c, "Export PDF", text.Style{Size: 12}).Fg(Hex(0xF8FAFC))
@@ -81,7 +81,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 	}
 
 	surf := rt.NewSurface(nil, 800, 600, 1)
-	v := newView(surf, buildApp, ViewOptions{DisableTasks: true})
+	v := newView(surf, buildApp, RootOpts{DisableTasks: true})
 	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	assertEquiv := func(step string, expectInPlace bool) {
@@ -94,7 +94,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 			t.Fatalf("%s: expected non-empty DirtyItemRanges on in-place patch", step)
 		}
 		surfRef := rt.NewSurface(nil, 800, 600, 1)
-		vRef := newView(surfRef, buildApp, ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, buildApp, RootOpts{DisableTasks: true})
 		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		wsRef := surfRef.WorkScene()
 
@@ -147,7 +147,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 		})
 	}
 	docSurf := rt.NewSurface(&software.Renderer{}, 800, 600, 1)
-	docView := newView(docSurf, docApp, ViewOptions{DisableTasks: true})
+	docView := newView(docSurf, docApp, RootOpts{DisableTasks: true})
 	docView.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Mutate 1 character in paragraph 10 -> stays in band 2, small damage.
@@ -197,7 +197,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	}
 	r1 := &software.Renderer{}
 	surf1 := rt.NewSurface(r1, 800, 600, 1)
-	v1 := newView(surf1, app1, ViewOptions{DisableTasks: true})
+	v1 := newView(surf1, app1, RootOpts{DisableTasks: true})
 	v1.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	for step, nextVal := range []string{"$654,321", "$1,234,567,890"} {
@@ -215,7 +215,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 		}
 		rRef := &software.Renderer{}
 		surfRef := rt.NewSurface(rRef, 800, 600, 1)
-		vRef := newView(surfRef, app1, ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, app1, RootOpts{DisableTasks: true})
 		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r1.Pixels(), rRef.Pixels()) {
 			t.Fatalf("TextState step %d (%q): pixel mismatch vs fresh rebuild", step, nextVal)
@@ -244,7 +244,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	}
 	r2 := &software.Renderer{}
 	surf2 := rt.NewSurface(r2, 800, 600, 1)
-	v2 := newView(surf2, mkDocApp(scSt), ViewOptions{DisableTasks: true})
+	v2 := newView(surf2, mkDocApp(scSt), RootOpts{DisableTasks: true})
 	v2.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	_, ch := scSt.ContentSize()
 	_, vh := scSt.ViewportSize()
@@ -283,7 +283,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	scRef := &ScrollState{}
 	rDocRef := &software.Renderer{}
 	surfDocRef := rt.NewSurface(rDocRef, 800, 600, 1)
-	vDocRef := newView(surfDocRef, mkDocApp(scRef), ViewOptions{DisableTasks: true})
+	vDocRef := newView(surfDocRef, mkDocApp(scRef), RootOpts{DisableTasks: true})
 	vDocRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scRef.ScrollTo(0, scrollTarget)
 	vDocRef.stepFrame(8*time.Millisecond, 16*time.Millisecond)
@@ -298,15 +298,15 @@ func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
 	surf := rt.NewSurface(software.NewRenderer(300, 300, 1), 300, 300, 1)
 	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(300), Px(300)).Body(func() {
-			Box(c).Float().Pos(0, 0).Size(Px(200), Px(200)).TranslateY(120).Body(func() {
-				Box(c).Float().Pos(20, 10).Size(Px(60), Px(30)).
+			Box(c).Absolute().Pos(0, 0).Size(Px(200), Px(200)).TranslateY(120).Body(func() {
+				Box(c).Absolute().Pos(20, 10).Size(Px(60), Px(30)).
 					TranslateX(30).
-					Interactive(Interactive{Hover: Style{}.Bg(Hex(0x2563EB)), Spring: SpringSpec{Instant: true}}).
+					Interactive(Interactive{Hover: Visual{}.Bg(Hex(0x2563EB)), Spring: SpringSpec{Instant: true}}).
 					OnHover(func(in bool) { hovered = in }).
 					Access(Access{Label: "NestedChild"})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.AccessibilityOn})
 	v.stepFrame(0, 0)

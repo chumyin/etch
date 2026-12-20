@@ -233,7 +233,7 @@ func badge(c *ui.Ctx, label string, bg, fg ui.Color, testID string) {
 	})
 }
 
-func focusRing(h ui.Handle, focused bool, accent ui.Color) ui.Handle {
+func focusRing(h ui.Node, focused bool, accent ui.Color) ui.Node {
 	if focused {
 		return h.Shadow(ui.Shadow{Color: accent, Spread: 2})
 	}
@@ -437,7 +437,7 @@ func Root(c *ui.Ctx, m *Model) {
 									ui.Text(c, lbl).FontSize(13).Fg(pal.text)
 									ui.Text(c, "▾").FontSize(12).Fg(pal.muted)
 								})
-							}, func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+							}, func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 								bg := pal.card
 								fg := pal.text
 								if st.Selected {
@@ -467,7 +467,7 @@ func Root(c *ui.Ctx, m *Model) {
 							p.Label().Body(func() {
 								ui.Text(c, "Timezone (Combobox)").FontSize(12).Weight(600).Fg(pal.text)
 							})
-							collection.Combobox(c, m.Region, m.RegionQuery, allRegions, func(c *ui.Ctx, h ui.Handle, item string, st collection.ComboboxItemState) {
+							collection.Combobox(c, m.Region, m.RegionQuery, allRegions, func(c *ui.Ctx, h ui.Node, item string, st collection.ComboboxItemState) {
 								bg := pal.card
 								fg := pal.text
 								if st.Selected {
@@ -552,7 +552,7 @@ func Root(c *ui.Ctx, m *Model) {
 							Bg(pal.inputBg).Radius(6).PadXY(10, 7).Center().Opacity(0.5).Body(func() {
 							ui.Text(c, "Disabled").FontSize(12).Fg(pal.muted)
 						})
-						control.ToggleButton(c, m.Pinned, func(c *ui.Ctx, h ui.Handle, on bool) {
+						control.ToggleButton(c, m.Pinned, func(c *ui.Ctx, h ui.Node, on bool) {
 							bg := pal.inputBg
 							fg := pal.text
 							label := "Pin"
@@ -571,7 +571,7 @@ func Root(c *ui.Ctx, m *Model) {
 
 					// Switch & Toggle.
 					ui.Row(c).Gap(20).Cross(ui.AlignCenter).Body(func() {
-						control.Switch(c, m.EmailAlerts, func(c *ui.Ctx, h ui.Handle, on bool) {
+						control.Switch(c, m.EmailAlerts, func(c *ui.Ctx, h ui.Node, on bool) {
 							track := pal.border
 							if on {
 								track = pal.accent
@@ -590,7 +590,7 @@ func Root(c *ui.Ctx, m *Model) {
 							})
 						}, control.SwitchOpts{Label: "Email alerts", TestID: "switch-alerts"})
 
-						control.Toggle(c, m.DarkMode, func(c *ui.Ctx, h ui.Handle, on bool) {
+						control.Toggle(c, m.DarkMode, func(c *ui.Ctx, h ui.Node, on bool) {
 							bg := pal.inputBg
 							label := "Theme: Light"
 							if on {
@@ -610,7 +610,7 @@ func Root(c *ui.Ctx, m *Model) {
 					// RadioGroup (Plan).
 					ui.Col(c).Gap(6).Body(func() {
 						ui.Text(c, "Plan Tier (RadioGroup)").FontSize(12).Weight(600).Fg(pal.text)
-						control.RadioGroup(c, m.Plan, allPlans, func(c *ui.Ctx, h ui.Handle, item Plan, st control.RadioItemState) {
+						control.RadioGroup(c, m.Plan, allPlans, func(c *ui.Ctx, h ui.Node, item Plan, st control.RadioItemState) {
 							bg := pal.inputBg
 							border := pal.border
 							fg := pal.text
@@ -639,7 +639,7 @@ func Root(c *ui.Ctx, m *Model) {
 							aggLabel = "partial"
 						}
 						ui.Text(c, fmt.Sprintf("Channels (%s selected)", aggLabel)).FontSize(12).Weight(600).Fg(pal.text)
-						control.CheckboxGroup(c, m.Channels, allChannels, func(c *ui.Ctx, h ui.Handle, item string, checked bool) {
+						control.CheckboxGroup(c, m.Channels, allChannels, func(c *ui.Ctx, h ui.Node, item string, checked bool) {
 							boxBg := pal.inputBg
 							mark := ""
 							if checked {
@@ -662,7 +662,7 @@ func Root(c *ui.Ctx, m *Model) {
 					// Accept Terms Checkbox with FormField validation.
 					control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 						p.Root.Gap(4).Body(func() {
-							cb := control.Checkbox(c, m.Terms, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
+							cb := control.Checkbox(c, m.Terms, func(c *ui.Ctx, h ui.Node, st control.CheckState) {
 								boxBg := pal.inputBg
 								mark := ""
 								if st == control.CheckChecked {
@@ -757,7 +757,7 @@ func Root(c *ui.Ctx, m *Model) {
 					})
 
 					// Collapsible Disclosure with ColorPicker.
-					control.Disclosure(c, m.AdvancedOpen, func(c *ui.Ctx, h ui.Handle, open bool) {
+					control.Disclosure(c, m.AdvancedOpen, func(c *ui.Ctx, h ui.Node, open bool) {
 						arrow := "▸"
 						if open {
 							arrow = "▾"
@@ -766,7 +766,7 @@ func Root(c *ui.Ctx, m *Model) {
 							ui.Text(c, arrow).FontSize(12).Fg(pal.muted)
 							ui.Text(c, fmt.Sprintf("Advanced: Accent Color (%s)", control.FormatHexRGBA(pal.accent))).FontSize(12).Weight(600).Fg(pal.text)
 						})
-					}, func(c *ui.Ctx, h ui.Handle, st control.DisclosureState) {
+					}, func(c *ui.Ctx, h ui.Node, st control.DisclosureState) {
 						h.W(ui.Fill).PadAll(8).Bg(pal.inputBg).Radius(6).Body(func() {
 							control.ColorPicker(c, m.AccentColor, func(c *ui.Ctx, cp control.ColorPickerParts) {
 								cp.Root.Gap(8).Body(func() {

@@ -75,8 +75,8 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 			Clip(ui.ClipRect).
 			Body(func() {
 				nav.Tabs(c, subTab, inspSubOrder, func(c *ui.Ctx, api nav.TabsAPI[inspSubTabID]) {
-					api.TabList(c, func(renderTabItems func(func(c *ui.Ctx, h ui.Handle, item inspSubTabID, ts nav.TabState))) {
-						renderTabItems(func(c *ui.Ctx, h ui.Handle, item inspSubTabID, ts nav.TabState) {
+					api.TabList(c, func(renderTabItems func(func(c *ui.Ctx, h ui.Node, item inspSubTabID, ts nav.TabState))) {
+						renderTabItems(func(c *ui.Ctx, h ui.Node, item inspSubTabID, ts nav.TabState) {
 							ui.Key(c, "insp-tab-body", func() {
 								StyleUnderlineTabHandle(c, h, inspSubLabel(item), icon.Def{}, false, ts.Selected, ColIce, "", true)
 							})
@@ -219,7 +219,7 @@ func renderNoSelectionSummary(c *ui.Ctx, st *Store, roots []uint64) {
 								Bg(ColCoralFill).
 								Cross(ui.AlignCenter).
 								Cursor(input.CursorPointer).
-								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColCoral.WithAlpha(0.28)), Spring: ui.SpringSnappy()}).
+								Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColCoral.WithAlpha(0.28)), Spring: ui.SpringSnappy()}).
 								OnClick(func(*ui.InputEvent) { st.SelectNode(nid) }).
 								Body(func() {
 									Chip(c, issue.Kind, ColCoral, ColWell)

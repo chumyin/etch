@@ -50,14 +50,14 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 				}
 				ui.Key(c, i, func() {
 					ui.Box(c).
-						Float().
+						Absolute().
 						PassThrough().
 						Pos(x-1, y-1).
 						Size(ui.Px(w+2), ui.Px(h+2)).
 						Radius(5).
 						Border(ui.Stroke(1, ui.RGBA(1, 1, 1, 0.48*snap.diffAlpha)))
 					ui.Box(c).
-						Float().
+						Absolute().
 						PassThrough().
 						Pos(x, y).
 						Size(ui.Px(w), ui.Px(h)).
@@ -66,7 +66,7 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 						Border(ui.Stroke(1.75, col.WithAlpha(0.88*snap.diffAlpha)))
 					if w >= 22 && h >= 14 {
 						ui.Box(c).
-							Float().
+							Absolute().
 							PassThrough().
 							Pos(x+2, max(y-14, 2)).
 							PadXY(4, 1).
@@ -220,7 +220,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 			reqW = 420
 		}
 		targetW := clampInWindowExtent(reqW, snap.vpW)
-		dw = ui.AnimateFloat(c, targetW, sp)
+		dw = ui.AnimateValue(c, targetW, sp)
 		dh = snap.vpH
 		dx = max(snap.vpW-dw, 0)
 		dy = 0
@@ -230,7 +230,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 			reqW = 420
 		}
 		targetW := clampInWindowExtent(reqW, snap.vpW)
-		dw = ui.AnimateFloat(c, targetW, sp)
+		dw = ui.AnimateValue(c, targetW, sp)
 		dh = snap.vpH
 		dx = 0
 		dy = 0
@@ -241,7 +241,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 		}
 		targetH := clampInWindowExtent(reqH, snap.vpH)
 		dw = snap.vpW
-		dh = ui.AnimateFloat(c, targetH, sp)
+		dh = ui.AnimateValue(c, targetH, sp)
 		dx = 0
 		dy = 0
 	default:
@@ -251,7 +251,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 		}
 		targetH := clampInWindowExtent(reqH, snap.vpH)
 		dw = snap.vpW
-		dh = ui.AnimateFloat(c, targetH, sp)
+		dh = ui.AnimateValue(c, targetH, sp)
 		dx = 0
 		dy = max(snap.vpH-dh, 0)
 	}
@@ -286,7 +286,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 	}
 
 	ui.Col(c).
-		Float().
+		Absolute().
 		Pos(dx, dy).
 		Size(ui.Px(dw), ui.Px(dh)).
 		Bg(devtools.ColPlate).
@@ -308,7 +308,7 @@ func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overl
 			devtools.RenderView(c, st)
 
 			ui.Box(c).
-				Float().
+				Absolute().
 				Pos(sx, sy).
 				Size(ui.Px(sw), ui.Px(sh)).
 				Clip(ui.ClipRect).
@@ -442,7 +442,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									PadXY(10, 6).
 									Bg(copyBg).
 									Border(ui.Stroke(1, copyBorder)).
-									Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+									Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 									Body(func() {
 										ui.Text(c, copyLabel, devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
 									})
@@ -456,7 +456,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 									PadXY(10, 6).
 									Bg(devtools.ColChrome).
 									Border(ui.Stroke(1, devtools.ColBorder)).
-									Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+									Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 									Body(func() {
 										ui.Text(c, "Dismiss", devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
 									})
@@ -528,7 +528,7 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		TestID:        "dev-scrub-canvas-banner",
 		PreserveFocus: true,
 	}).
-		Float().
+		Absolute().
 		ZOrder(12).
 		Pos(x, y).
 		W(ui.Px(w)).
@@ -537,7 +537,7 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		Gap(6).
 		Radius(13).
 		Bg(devtools.ColChrome.WithAlpha(0.95)).
-		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+		Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 		Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.85))).
 		Center().
 		Body(func() {

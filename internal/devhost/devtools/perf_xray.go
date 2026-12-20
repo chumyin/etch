@@ -92,7 +92,7 @@ func renderXraySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 						scopeRec := sc
 						ui.Key(c, i, func() {
 							ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(4, 0).Radius(3).
-								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+								Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 								Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) {
 									if scopeRec.ScopeID != 0 {
@@ -111,7 +111,7 @@ func renderXraySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 						inpRec := in
 						ui.Key(c, 100+i, func() {
 							ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(4, 0).Radius(3).
-								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+								Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 								Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) {
 									if inpRec.TargetNodeID != 0 {

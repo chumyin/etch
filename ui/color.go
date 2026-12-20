@@ -178,10 +178,10 @@ type colorExpr struct {
 	kind            colorExprKind
 	space           MixSpace
 	baseLit, mixLit [4]float32
-	mixFloat        Float
+	mixFloat        Channel
 }
 
-func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color {
+func Mix(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color {
 	space := MixOklab
 	if len(spaceOpt) > 0 {
 		space = spaceOpt[0]

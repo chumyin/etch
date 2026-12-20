@@ -95,10 +95,10 @@ func useContextMenuSlot(c *ui.Ctx, o ContextMenuOpts) *contextMenuSlot {
 func ContextMenu(
 	c *ui.Ctx,
 	items []MenuItem,
-	renderTarget func(c *ui.Ctx, h ui.Handle),
-	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	renderTarget func(c *ui.Ctx, h ui.Node),
+	renderItem func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState),
 	opts ...ContextMenuOpts,
-) ui.Handle {
+) ui.Node {
 	var o ContextMenuOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -106,7 +106,7 @@ func ContextMenu(
 	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	var out ui.Handle
+	var out ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		slot := useContextMenuSlot(c, o)
 		openState := slot.openState()
@@ -171,11 +171,11 @@ func ContextMenu(
 // It returns el.
 func AttachContextMenu(
 	c *ui.Ctx,
-	el ui.Handle,
+	el ui.Node,
 	items []MenuItem,
-	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	renderItem func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState),
 	opts ...ContextMenuOpts,
-) ui.Handle {
+) ui.Node {
 	if c == nil || el.Key() == 0 {
 		return el
 	}
@@ -235,7 +235,7 @@ type PopupContextMenuOpts struct {
 	Target       *ui.Ref
 	TargetBounds geom.RectF
 	Items        []MenuItem
-	RenderItem   func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
+	RenderItem   func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState)
 }
 
 // PopupContextMenu renders a controlled context-menu overlay anchored at
@@ -288,7 +288,7 @@ func renderContextMenuPanel(
 	pendingFocus *int,
 	setOpen func(bool),
 	items []MenuItem,
-	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	renderItem func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState),
 	o ContextMenuOpts,
 	loop bool,
 	subSide ui.AnchorSide,
@@ -342,7 +342,7 @@ func renderContextMenuPanel(
 // the pre-wired trigger Handle (RoleMenuItem, roving focus, hover-switch), the
 // section, its index, and whether its menu is open.
 type MenuBarTriggerParts struct {
-	Handle  ui.Handle
+	Handle  ui.Node
 	Section MenuBarSection
 	Index   int
 	Open    bool
@@ -364,9 +364,9 @@ func MenuBar(
 	c *ui.Ctx,
 	sections []MenuBarSection,
 	renderTrigger func(c *ui.Ctx, p MenuBarTriggerParts),
-	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	renderItem func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState),
 	opts ...MenuBarOpts,
-) ui.Handle {
+) ui.Node {
 	var o MenuBarOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -567,7 +567,7 @@ func MenuBar(
 			})
 		}
 
-		ui.Box(c).Float().Body(func() {
+		ui.Box(c).Absolute().Body(func() {
 			ui.Scope(c, func(c *ui.Ctx) {
 				openIdx := slot.activeIdx.Get(c)
 				for i := range sections {

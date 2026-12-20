@@ -124,17 +124,17 @@ func StyleMonoSmall() ui.TextStyle {
 }
 
 // HairlineH draws a crisp 1px horizontal etched divider.
-func HairlineH(c *ui.Ctx) ui.Handle {
+func HairlineH(c *ui.Ctx) ui.Node {
 	return ui.Box(c).W(ui.Fill).H(ui.Px(1)).Bg(ColHairline)
 }
 
 // HairlineV draws a crisp 1px vertical etched divider.
-func HairlineV(c *ui.Ctx) ui.Handle {
+func HairlineV(c *ui.Ctx) ui.Node {
 	return ui.Box(c).W(ui.Px(1)).H(ui.Fill).Bg(ColHairline)
 }
 
 // SectionHeader renders an uppercase tracked instrument section title with optional right slot.
-func SectionHeader(c *ui.Ctx, title string, right func()) ui.Handle {
+func SectionHeader(c *ui.Ctx, title string, right func()) ui.Node {
 	return ui.Row(c).W(ui.Fill).H(ui.Px(28)).Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		PadXY(10, 0).
 		Bg(ColChrome).
@@ -147,7 +147,7 @@ func SectionHeader(c *ui.Ctx, title string, right func()) ui.Handle {
 }
 
 // Chip renders a compact pill tag used for node kinds, IDs, layer badges, and metrics.
-func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Handle {
+func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Node {
 	return ui.Box(c).
 		H(ui.Px(16)).
 		Radius(3).
@@ -166,7 +166,7 @@ func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Handle {
 // owned by kit/nav.Tabs.
 func StyleUnderlineTabHandle(
 	c *ui.Ctx,
-	h ui.Handle,
+	h ui.Node,
 	label string,
 	ico icon.Def,
 	hasIcon bool,
@@ -174,7 +174,7 @@ func StyleUnderlineTabHandle(
 	accent ui.Color,
 	countBadge string,
 	compact bool,
-) ui.Handle {
+) ui.Node {
 	if accent.Premul()[3] <= 0 {
 		accent = ColIce
 	}
@@ -198,7 +198,7 @@ func StyleUnderlineTabHandle(
 		Gap(5).
 		Center()
 	if !active {
-		h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
+		h = h.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 	}
 	indTarget := float32(0)
 	if active {
@@ -232,7 +232,7 @@ func StyleUnderlineTabHandle(
 			})
 		}
 		ui.Box(c).
-			Float().
+			Absolute().
 			InsetLeft(4).
 			InsetRight(4).
 			InsetBottom(0).
@@ -255,7 +255,7 @@ func RenderUnderlineTab(
 	countBadge string,
 	compact bool,
 	onClick func(),
-) ui.Handle {
+) ui.Node {
 	return RenderUnderlineTabWithIcon(c, label, icon.Def{}, false, active, accent, countBadge, compact, onClick)
 }
 
@@ -270,7 +270,7 @@ func RenderUnderlineTabWithIcon(
 	countBadge string,
 	compact bool,
 	onClick func(),
-) ui.Handle {
+) ui.Node {
 	states := input.AccessFocusable | input.AccessSelectable
 	if active {
 		states |= input.AccessSelected
@@ -326,7 +326,7 @@ func KindColor(kind string) ui.Color {
 
 // RenderEtchMark draws the pure-geometry 3-tier Etch instrument emblem
 // (beveled frame + three engraved L2/L1/L0 plates reading as a crisp 'E').
-func RenderEtchMark(c *ui.Ctx, size float32, accent ui.Color) ui.Handle {
+func RenderEtchMark(c *ui.Ctx, size float32, accent ui.Color) ui.Node {
 	if size <= 0 {
 		size = 16
 	}
@@ -344,8 +344,8 @@ func RenderEtchMark(c *ui.Ctx, size float32, accent ui.Color) ui.Handle {
 		Bg(ColActive).
 		Border(ui.Stroke(1, ColBorder)).
 		Body(func() {
-			ui.Box(c).Float().Pos(left, top).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(accent)
-			ui.Box(c).Float().Pos(left, top+barH+gap).Size(ui.Px(midW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColText)
-			ui.Box(c).Float().Pos(left, top+2*(barH+gap)).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColTextMuted)
+			ui.Box(c).Absolute().Pos(left, top).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(accent)
+			ui.Box(c).Absolute().Pos(left, top+barH+gap).Size(ui.Px(midW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColText)
+			ui.Box(c).Absolute().Pos(left, top+2*(barH+gap)).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColTextMuted)
 		})
 }

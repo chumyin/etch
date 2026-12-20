@@ -31,7 +31,7 @@ type CommandItemState struct {
 // CommandPaletteInputParts passes the pre-wired RoleComboBox input handle and
 // live query helpers to CommandPaletteOpts.RenderInput.
 type CommandPaletteInputParts struct {
-	Handle      ui.Handle
+	Handle      ui.Node
 	Query       string
 	Placeholder string
 	SetQuery    func(string)
@@ -40,8 +40,8 @@ type CommandPaletteInputParts struct {
 // CommandPaletteParts passes the modal dialog backdrop/panel handles and slot
 // builders to CommandPaletteOpts.RenderPanel.
 type CommandPaletteParts struct {
-	Backdrop    ui.Handle
-	Panel       ui.Handle
+	Backdrop    ui.Node
+	Panel       ui.Node
 	State       OverlayState
 	Query       string
 	Close       func()
@@ -66,10 +66,10 @@ type CommandPaletteOpts struct {
 	Filter              func(query string, item CommandItem) bool
 	RenderPanel         func(c *ui.Ctx, p CommandPaletteParts)
 	RenderInput         func(c *ui.Ctx, p CommandPaletteInputParts)
-	RenderList          func(c *ui.Ctx, h ui.Handle, body func())
-	RenderGroup         func(c *ui.Ctx, h ui.Handle, group string)
-	RenderItem          func(c *ui.Ctx, h ui.Handle, item CommandItem, st CommandItemState)
-	RenderEmpty         func(c *ui.Ctx, h ui.Handle, query string)
+	RenderList          func(c *ui.Ctx, h ui.Node, body func())
+	RenderGroup         func(c *ui.Ctx, h ui.Node, group string)
+	RenderItem          func(c *ui.Ctx, h ui.Node, item CommandItem, st CommandItemState)
+	RenderEmpty         func(c *ui.Ctx, h ui.Node, query string)
 	OnSelect            func(CommandItem)
 	OnQueryChange       func(string)
 	OnBeforeDismiss     func(ui.DismissReason) bool

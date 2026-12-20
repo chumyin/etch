@@ -40,7 +40,7 @@ func TestHandleAnimateVisualAndInterruption(t *testing.T) {
 					Spring: SpringSpec{Stiffness: 220, Damping: 26, Mass: 1},
 				})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -128,7 +128,7 @@ func TestHandleAnimateTextFgTransition(t *testing.T) {
 		Key(c, "lbl", func() {
 			Text(c, "Status").Fg(fg).Animate(Anim{Transition: &tr})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -186,12 +186,12 @@ func TestHandleInteractiveHoverPressFocusAndTransform(t *testing.T) {
 			Border(Stroke(2, RGBA(0.3, 0.3, 0.3, 1))).
 			Focusable().
 			Interactive(Interactive{
-				Hover:  Style{}.Bg(hoverBg).Scale(1.08).TranslateY(-4),
-				Press:  Style{}.Bg(pressBg).Scale(0.92).TranslateY(2),
-				Focus:  Style{}.Border(Stroke(2, focusBrd)),
+				Hover:  Visual{}.Bg(hoverBg).Scale(1.08).TranslateY(-4),
+				Press:  Visual{}.Bg(pressBg).Scale(0.92).TranslateY(2),
+				Focus:  Visual{}.Border(Stroke(2, focusBrd)),
 				Spring: SpringSpec{Stiffness: 900, Damping: 60, Mass: 1},
 			})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -266,11 +266,11 @@ func TestPresenceSpecFromDeclarativeOpacityScaleTranslate(t *testing.T) {
 		Presence(c, open.Get(c), PresenceSpec{
 			Enter: SpringSpec{Stiffness: 260, Damping: 26, Mass: 1},
 			Exit:  SpringSpec{Stiffness: 260, Damping: 26, Mass: 1},
-			From:  Style{}.Opacity(0).Scale(0.85).TranslateY(16),
+			From:  Visual{}.Opacity(0).Scale(0.85).TranslateY(16),
 		}, func(c *Ctx, _ PresenceState) {
 			Box(c).Size(Px(100), Px(40)).Bg(Hex(0x3B82F6))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	// Frame 0 on enter starts at From values (Opacity=0, Scale=0.85, TranslateY=16).
@@ -342,7 +342,7 @@ func TestHandleAnimateShrinkSizeAndConditionalOpacityLayer(t *testing.T) {
 			Box(c).Size(Px(w), Px(40)).Bg(Hex(0x222222)).Radius(12).Clip(ClipRounded).
 				Animate(Anim{Size: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := time.Duration(0)
@@ -384,7 +384,7 @@ func TestHandleAnimateShrinkSizeAndConditionalOpacityLayer(t *testing.T) {
 			}
 			h.Animate(Anim{Spring: SpringSpec{Stiffness: 220, Damping: 26, Mass: 1}})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v2.Detach()
 
 	now = 0
@@ -442,7 +442,7 @@ func TestHandleAnimateSizeWithChildScopes(t *testing.T) {
 					}
 				})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	dockBgWidth := func() float32 {

@@ -18,7 +18,7 @@ const caretBlinkInterval = 530 * time.Millisecond
 // TextInputRenderState supplies live editing, geometry, and focus state to a
 // custom TextInput Render callback.
 type TextInputRenderState struct {
-	Handle         ui.Handle
+	Handle         ui.Node
 	Text           string
 	DisplayText    string
 	Placeholder    string
@@ -670,7 +670,7 @@ func renderEditContextMenuDefault(c *ui.Ctx, p TextContextMenuParts) {
 	}
 	muted, disabledFg := fg.ScaleAlpha(0.6), fg.ScaleAlpha(0.4)
 	hiBg, border := fg.ScaleAlpha(0.1), fg.ScaleAlpha(0.2)
-	opts.RenderItem = func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+	opts.RenderItem = func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 		row := h.MinW(ui.Px(150)).PadXY(10, 5).Radius(4).Justify(ui.AlignSpaceBetween).Gap(16)
 		if st.Highlighted && !st.Disabled {
 			row = row.Bg(hiBg)
@@ -686,7 +686,7 @@ func renderEditContextMenuDefault(c *ui.Ctx, p TextContextMenuParts) {
 			}
 		})
 	}
-	opts.RenderContainer = func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+	opts.RenderContainer = func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 		h.Bg(bg).Border(ui.Border{Width: 1, Color: border}).Radius(6).PadAll(4)
 	}
 	overlay.PopupContextMenu(c, opts)
@@ -946,7 +946,7 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 // bound bidirectionally to value. The root ui.Row is allocated first so the
 // enclosing ui.Key binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
-func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Handle {
+func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Node {
 	h := ui.Row(c).Cross(ui.AlignCenter).Clip(ui.ClipRect)
 	var o TextInputOpts
 	if len(opts) > 0 {
@@ -1319,7 +1319,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					}
 				}
 				if focused && buf.HasSelection() {
-					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						ox, oy := float64(buf.originX), float64(buf.originY)
 						for _, sr := range buf.SelectionRects() {
 							cv.FillRect(geom.RectF{
@@ -1350,7 +1350,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					}
 				})
 				if caretShown || hasMarked {
-					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						ox, oy := float64(buf.originX), float64(buf.originY)
 						if hasMarked {
 							markCol := caretCol.WithAlpha(0.85)

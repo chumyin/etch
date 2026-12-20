@@ -10,12 +10,12 @@ import (
 	"ekesti.dev/etch/internal/uibridge"
 )
 
-func unpackBridgeViewArgs(root, opts any) (fn func(*Ctx), o ViewOptions) {
+func unpackBridgeViewArgs(root, opts any) (fn func(*Ctx), o RootOpts) {
 	fn, _ = root.(func(*Ctx))
 	switch v := opts.(type) {
-	case ViewOptions:
+	case RootOpts:
 		o = v
-	case *ViewOptions:
+	case *RootOpts:
 		if v != nil {
 			o = *v
 		}
@@ -25,29 +25,29 @@ func unpackBridgeViewArgs(root, opts any) (fn func(*Ctx), o ViewOptions) {
 
 func init() {
 	uibridge.DispatchEvent = func(view any, ev osinput.SurfaceEvent) osinput.EventOutcome {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.dispatchEvent(ev)
 		}
 		return osinput.OutcomeIgnored
 	}
 	uibridge.ExportLayer = func(handle any, id uint16, exportOnly bool) {
-		if h, ok := handle.(Handle); ok {
+		if h, ok := handle.(Node); ok {
 			h.exportLayer(id, exportOnly)
 		}
 	}
 	uibridge.StepFrame = func(view any, dt, now time.Duration) (bool, error) {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.stepFrame(dt, now)
 		}
 		return false, nil
 	}
 	uibridge.RebuildFrame = func(view any) {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			v.rebuildFrame()
 		}
 	}
 	uibridge.MeasureFitContent = func(view any, maxW, maxH float32) (float32, float32) {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.measureFitContent(maxW, maxH)
 		}
 		return 0, 0
@@ -61,7 +61,7 @@ func init() {
 		return newHeadlessView(r, w, h, scale, fn, o)
 	}
 	uibridge.Surface = func(view any) *rt.Surface {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.surf
 		}
 		return nil
@@ -79,37 +79,37 @@ func init() {
 		return nil
 	}
 	uibridge.AuditLayout = func(view any) ctl.AuditLayoutResult {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.Dev().auditLayout()
 		}
 		return ctl.AuditLayoutResult{}
 	}
 	uibridge.AuditIdle = func(view any) ctl.AuditIdleResult {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.Dev().auditIdle()
 		}
 		return ctl.AuditIdleResult{Idle: true}
 	}
 	uibridge.TasksSnapshot = func(view any, limit int) ctl.TasksResult {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.Dev().tasksSnapshot(limit)
 		}
 		return ctl.TasksResult{}
 	}
 	uibridge.SetNodeOverride = func(view any, id uint32, patch ctl.NodeOverridePatch) error {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.Dev().setNodeOverride(NodeID(id), patch)
 		}
 		return nil
 	}
 	uibridge.FocusState = func(view any) ctl.FocusStateResult {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.Dev().focusState()
 		}
 		return ctl.FocusStateResult{}
 	}
 	uibridge.WarningsSnapshot = func(view any) ctl.DevWarningsResult {
-		if v, ok := view.(*View); ok && v != nil {
+		if v, ok := view.(*Root); ok && v != nil {
 			return v.Dev().warningsSnapshot()
 		}
 		return ctl.DevWarningsResult{}

@@ -23,10 +23,10 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 	var fieldKey ui.NodeKey
 	builds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		builds++
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			var h ui.Handle
+			var h ui.Node
 			ui.Key(c, "search", func() {
 				h = edit.TextInput(c, val, edit.TextInputOpts{
 					Purpose:        input.TextPurposeSearch,
@@ -44,7 +44,7 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 			})
 			fieldKey = h.Key()
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -153,11 +153,11 @@ func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState("")
 	var fieldKey ui.NodeKey
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{}).
 			Size(ui.Px(200), ui.Px(30)).
 			Key()
-	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 	var fieldKey ui.NodeKey
 	var lastRender edit.TextInputRenderState
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Style: text.Style{Size: 14},
 			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
@@ -197,7 +197,7 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 				ui.Text(c, st.DisplayText, text.Style{Size: 14})
 			},
 		}).Size(ui.Px(260), ui.Px(36)).PadXY(10, 8).Key()
-	}, uitest.TestViewOptions{Width: 300, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -214,11 +214,11 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 	}
 
 	// Single click inside already-focused field moves caret near offset 1.
-	tv.View().Blur()
+	tv.Root().Blur()
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: r1.X, Y: r1.Y + r1.H*0.5})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0})
-	if fk, ok := tv.View().FocusedKey(); !ok || fk != fieldKey {
+	if fk, ok := tv.Root().FocusedKey(); !ok || fk != fieldKey {
 		t.Fatal("expected PointerDown to focus TextInput")
 	}
 	if sel := st.Client.Selection().Range; sel.Start != 1 || sel.End != 1 {
@@ -263,14 +263,14 @@ func TestTextInputPasswordAndAccessActions(t *testing.T) {
 	var clipBuf string
 	var fieldKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Password:       true,
 			Label:          "Password",
 			Invalid:        true,
 			WriteClipboard: func(s string) { clipBuf = s },
 		}).Size(ui.Px(200), ui.Px(32)).Key()
-	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 	var intercepted []input.Key
 	var fieldKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Buffer: buf,
 			Style:  text.Style{Size: 14},
@@ -348,7 +348,7 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 					})
 			},
 		}).Size(ui.Px(200), ui.Px(32)).PadXY(8, 6).Key()
-	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 	}
 	// KeyTab handled in OnKeyDown must not move focus away from field.
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyTab})
-	if fk, ok := tv.View().FocusedKey(); !ok || fk != fieldKey {
+	if fk, ok := tv.Root().FocusedKey(); !ok || fk != fieldKey {
 		t.Fatal("expected KeyTab intercepted by OnKeyDown to keep focus on TextInput")
 	}
 	// Click inside custom OnTextLayout bounds positions caret accurately near end of "hello".
@@ -384,7 +384,7 @@ func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
 	var lastScrollX float32
 	var textBounds geom.RectF
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Style: text.Style{Size: 14},
 			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
@@ -400,7 +400,7 @@ func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
 					})
 			},
 		}).Size(ui.Px(100), ui.Px(40)).Key()
-	}, uitest.TestViewOptions{Width: 160, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 160, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -429,14 +429,14 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 	var fieldKey ui.NodeKey
 	parentBuilds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		parentBuilds++
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Style:          text.Style{Size: 14},
 			CaretColor:     caretCol,
 			SelectionColor: selCol,
 		}).Size(ui.Px(180), ui.Px(32)).PadXY(8, 4).Key()
-	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 220, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 
 	findItemWithColor := func(target ui.Color) (scene.Item, bool) {
 		want := target.Premul()
-		ws := uibridge.Surface(tv.View()).WorkScene()
+		ws := uibridge.Surface(tv.Root()).WorkScene()
 		for _, it := range ws.Items {
 			k, _, _ := scene.UnpackItemKind(it.Kind)
 			if k != scene.KindRect {
@@ -495,9 +495,9 @@ func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T)
 	}
 }
 
-func findSceneRectByColor(tv *uitest.TestView, target ui.Color) (scene.Item, bool) {
+func findSceneRectByColor(tv *uitest.TestRoot, target ui.Color) (scene.Item, bool) {
 	want := target.Premul()
-	ws := uibridge.Surface(tv.View()).WorkScene()
+	ws := uibridge.Surface(tv.Root()).WorkScene()
 	abs := func(v float32) float32 {
 		if v < 0 {
 			return -v
@@ -523,12 +523,12 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 	caretCol := ui.RGBA(0.95, 0.2, 0.3, 1)
 	var fieldKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Style:      text.Style{Size: 14},
 			CaretColor: caretCol,
 		}).Size(ui.Px(180), ui.Px(32)).PadXY(8, 4).Key()
-	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 220, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -580,7 +580,7 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 	}
 
 	// Blur hides caret.
-	tv.View().Blur()
+	tv.Root().Blur()
 	tv.StepFrame(16 * time.Millisecond)
 	if _, ok := findSceneRectByColor(tv, caretCol); ok {
 		t.Fatal("expected caret hidden when unfocused")
@@ -590,12 +590,12 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 	rm := true
 	valRM := ui.NewState("abc")
 	var keyRM ui.NodeKey
-	tvRM, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvRM, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		keyRM = edit.TextInput(c, valRM, edit.TextInputOpts{
 			Style:      text.Style{Size: 14},
 			CaretColor: caretCol,
 		}).Size(ui.Px(180), ui.Px(32)).Key()
-	}, uitest.TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software", ReducedMotion: &rm})
+	}, uitest.TestRootOpts{Width: 200, Height: 60, Scale: 1, Backend: "software", ReducedMotion: &rm})
 	if err != nil {
 		t.Fatalf("NewTestView RM: %v", err)
 	}
@@ -617,7 +617,7 @@ func TestTextInputOriginYAlignmentEnterPropagationCommandsAndContextMenu(t *test
 	parentEnters := 0
 	var fieldKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).OnKeyDown(func(ev *ui.InputEvent) {
 			if ev.Key == input.KeyEnter {
 				parentEnters++
@@ -632,7 +632,7 @@ func TestTextInputOriginYAlignmentEnterPropagationCommandsAndContextMenu(t *test
 				WriteClipboard: func(s string) { clipBuf = s },
 			}).Size(ui.Px(200), ui.Px(44)).PadXY(12, 4).Key()
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -720,7 +720,7 @@ func TestTextInputSilentExternalSyncAndOnChangeParentReactivity(t *testing.T) {
 	var fieldKey ui.NodeKey
 	parentShownClear := false
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		cur := val.Get(c)
 		parentShownClear = cur != ""
 		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
@@ -728,7 +728,7 @@ func TestTextInputSilentExternalSyncAndOnChangeParentReactivity(t *testing.T) {
 			Style:    text.Style{Size: 14},
 			OnChange: func(s string) { changes = append(changes, s) },
 		}).Size(ui.Px(180), ui.Px(32)).Key()
-	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 220, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

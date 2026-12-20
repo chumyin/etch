@@ -16,8 +16,8 @@ import (
 
 // Compile-time value-type size guardrails.
 var (
-	_ = [1]struct{}{}[unsafe.Sizeof(Handle{})-16]
-	_ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
+	_ = [1]struct{}{}[unsafe.Sizeof(Node{})-16]
+	_ = [1]struct{}{}[unsafe.Sizeof(Channel{})-8]
 	_ = [1]struct{}{}[unsafe.Sizeof(Color{})-20]
 	_ = [1]struct{}{}[unsafe.Sizeof(Size(0))-8]
 	_ = [1]struct{}{}[unsafe.Sizeof(Material{})-88]
@@ -82,7 +82,7 @@ func TestMaterialSeam(t *testing.T) {
 	surf := rt.NewSurface(nil, 200, 120, 1)
 	v := newView(surf, func(c *Ctx) {
 		Box(c).Size(Px(120), Px(60)).Radius(12).Material(MaterialFrosted(16, RGBA(1, 1, 1, 0.25)))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	ws := surf.WorkScene()
@@ -102,7 +102,7 @@ func TestMaterialSeam(t *testing.T) {
 	surf2 := rt.NewSurface(nil, 200, 120, 1)
 	v2 := newView(surf2, func(c *Ctx) {
 		Box(c).Size(Px(120), Px(60)).Material(MaterialNativeGlass())
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v2.Detach()
 	v2.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	fallbackBackdrop := false
@@ -135,7 +135,7 @@ func TestMaterialSeam(t *testing.T) {
 		}
 		u := [3][4]float32{{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}}
 		Box(c).Size(Px(100), Px(50)).Material(MaterialShader(mat, u))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v3.Detach()
 	v3.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	foundCustom := false
@@ -183,9 +183,9 @@ func TestScopedAndModalWindowShortcuts(t *testing.T) {
 		})
 
 		if modalOpen.Get(c) {
-			Box(c).Float().Size(Px(100), Px(100)).Portal(PortalOpts{Modal: true, DismissOnEscape: true})
+			Box(c).Absolute().Size(Px(100), Px(100)).Portal(PortalOpts{Modal: true, DismissOnEscape: true})
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -256,7 +256,7 @@ func TestConstSizeAndPortalDismissReason(t *testing.T) {
 				reasons = append(reasons, r)
 			},
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if len(v.portalStack) != 1 {
@@ -274,7 +274,7 @@ func TestConstSizeAndPortalDismissReason(t *testing.T) {
 }
 
 func TestColRowAndContextKeyGet(t *testing.T) {
-	themeKey := NewContext("light")
+	themeKey := NewEnvKey("light")
 	var gotTheme string
 	var colRef, rowRef *Ref
 	var childARef, childBRef, childCRef, childDRef *Ref
@@ -298,7 +298,7 @@ func TestColRowAndContextKeyGet(t *testing.T) {
 				Box(c).Ref(childDRef).Size(Px(30), Px(15))
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -331,7 +331,7 @@ func TestImageIntrinsicSizeFit(t *testing.T) {
 		}
 		// Omit Width/Height in ImageOpts and size via Handle.Size(200, 200) with ImageFitContain.
 		Image(c, imgH, ImageOpts{Fit: ImageFitContain}).Size(Px(200), Px(200))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -363,7 +363,7 @@ func TestScopeUnmountDetachesStateSub(t *testing.T) {
 				Box(c).Size(Px(50), Px(50)).Bind().TranslateX(f)
 			})
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -408,7 +408,7 @@ func TestAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 			Width(Spring(c, stW.Get(c), SpringSpec{Instant: true})).
 			Height(Spring(c, stH.Get(c), SpringSpec{Instant: true}))
 		boxID = h.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -428,7 +428,7 @@ func TestAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 	}
 }
 
-// Handle.OnPan must compose with existing pointer handlers rather than overwriting them.
+// Node.OnPan must compose with existing pointer handlers rather than overwriting them.
 func TestOnPanComposesExistingPointerHandlers(t *testing.T) {
 	var priorDown, inputDown, panStarts int
 	surf := rt.NewSurface(nil, 200, 200, 1)
@@ -444,7 +444,7 @@ func TestOnPanComposesExistingPointerHandlers(t *testing.T) {
 					}
 				},
 			})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -475,7 +475,7 @@ func TestReactiveMixWithAlphaVsScaleAlpha(t *testing.T) {
 		f2 := Spring(c, 0.8, SpringSnappy())
 		Box(c).Size(Px(50), Px(50)).Bg(Mix(c, Transparent(), base.WithAlpha(1), f1))
 		Box(c).Size(Px(50), Px(50)).Bg(Mix(c, Transparent(), base, f2))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -518,7 +518,7 @@ func TestPadLogicalHonorsRTL(t *testing.T) {
 				Box(c).Ref(&physChild).Fill()
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -543,7 +543,7 @@ func TestTruncatePreservesExplicitMaxLines(t *testing.T) {
 	v := newView(surf, func(c *Ctx) {
 		id1 = Text(c, "hello world").MaxLines(1).Truncate(TruncateEnd).id
 		id2 = Text(c, "hello world").MaxLines(2).Truncate(TruncateEnd).id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
@@ -583,7 +583,7 @@ func TestAccessActionModalExemptPortal(t *testing.T) {
 			Actions:  input.ActionPress,
 			OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { rootHits++; return true },
 		})
-		Box(c).Float().Size(Px(120), Px(80)).Portal(PortalOpts{Modal: true}).Body(func() {
+		Box(c).Absolute().Size(Px(120), Px(80)).Portal(PortalOpts{Modal: true}).Body(func() {
 			Box(c).Ref(&modalRef).Size(Px(80), Px(30)).Access(Access{
 				Role:     input.RoleButton,
 				Label:    "Modal",
@@ -591,7 +591,7 @@ func TestAccessActionModalExemptPortal(t *testing.T) {
 				OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { modalHits++; return true },
 			})
 		})
-		Box(c).Float().Size(Px(120), Px(80)).Portal(PortalOpts{ModalExempt: true}).Body(func() {
+		Box(c).Absolute().Size(Px(120), Px(80)).Portal(PortalOpts{ModalExempt: true}).Body(func() {
 			Box(c).Ref(&exemptRef).Size(Px(80), Px(30)).Access(Access{
 				Role:     input.RoleButton,
 				Label:    "Exempt",
@@ -600,7 +600,7 @@ func TestAccessActionModalExemptPortal(t *testing.T) {
 			})
 			Box(c).Ref(&virtRef).Size(Px(80), Px(30)).AccessVirtual(virtProv)
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 

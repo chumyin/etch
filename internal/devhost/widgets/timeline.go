@@ -238,8 +238,8 @@ type TimelineChartOpts struct {
 
 // TimelineChartParts exposes the pre-wired container and canvas handles plus live state.
 type TimelineChartParts struct {
-	Root          ui.Handle
-	Canvas        ui.Handle
+	Root          ui.Node
+	Canvas        ui.Node
 	Viewport      TimelineViewport
 	Selection     TimelineSelection
 	HoveredIndex  int

@@ -44,7 +44,7 @@ type TabPanelState struct {
 	Shown    bool
 	Entering bool
 	Exiting  bool
-	Progress ui.Float
+	Progress ui.Channel
 }
 
 // TabState describes the current state of an individual tab passed to the
@@ -63,7 +63,7 @@ type tabsController[T any] struct {
 	ta            focus.Typeahead
 	focusedIdx    ui.State[int]
 	fallbackState ui.State[T]
-	tabHandles    []ui.Handle
+	tabHandles    []ui.Node
 	prevActive    T
 	hasPrevActive bool
 }
@@ -149,7 +149,7 @@ func Tabs[T any](
 		focusedIdx := ctrl.focusedIdx.Get(c)
 
 		if cap(ctrl.tabHandles) < len(items) {
-			ctrl.tabHandles = make([]ui.Handle, len(items))
+			ctrl.tabHandles = make([]ui.Node, len(items))
 		} else {
 			ctrl.tabHandles = ctrl.tabHandles[:len(items)]
 			clear(ctrl.tabHandles)
@@ -174,9 +174,9 @@ func Tabs[T any](
 // navigation, and returns its ui.Handle for caller styling.
 func (a TabsAPI[T]) TabList(
 	c *ui.Ctx,
-	body func(renderTabItems func(func(c *ui.Ctx, h ui.Handle, item T, st TabState))),
-) ui.Handle {
-	var listHandle ui.Handle
+	body func(renderTabItems func(func(c *ui.Ctx, h ui.Node, item T, st TabState))),
+) ui.Node {
+	var listHandle ui.Node
 	if a.opts.Orientation == focus.Vertical {
 		listHandle = ui.Col(c)
 	} else {
@@ -211,7 +211,7 @@ func (a TabsAPI[T]) TabList(
 	}
 
 	return listHandle.Body(func() {
-		renderTabItems := func(itemRender func(c *ui.Ctx, h ui.Handle, item T, st TabState)) {
+		renderTabItems := func(itemRender func(c *ui.Ctx, h ui.Node, item T, st TabState)) {
 			if itemRender == nil {
 				return
 			}
@@ -362,7 +362,7 @@ func (a TabsAPI[T]) TabList(
 
 // Panel renders the tab panel for item inside an isolated ui.Scope with
 // optional ChannelBank-driven enter/exit transitions or KeepMounted collapsing.
-func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, st TabPanelState)) {
+func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Node, st TabPanelState)) {
 	idx := a.eq.indexOf(a.items, item)
 	if idx < 0 {
 		return
@@ -372,7 +372,7 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 	ctrl := a.ctrl
 
 	ui.Key(c, idx, func() {
-		psSpec := ui.PresenceSpecFromTransition(a.opts.Transition)
+		psSpec := ui.PresenceTransition(a.opts.Transition)
 		psSpec.KeepMounted = a.opts.KeepMounted
 		psSpec.SkipInitialEnter = true
 		ui.Presence(c, isSelected, psSpec, func(c *ui.Ctx, ps ui.PresenceState) {

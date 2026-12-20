@@ -19,7 +19,7 @@ type svgNodeState struct {
 	opts SVGOpts
 }
 
-func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
+func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Node {
 	var o SVGOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -54,7 +54,7 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	return handle
 }
 
-func (v *View) emitSVGNode(rect geom.RectF, sv *svgNodeState) (uint32, uint32) {
+func (v *Root) emitSVGNode(rect geom.RectF, sv *svgNodeState) (uint32, uint32) {
 	if sv == nil || sv.doc == nil {
 		return 0, 0
 	}

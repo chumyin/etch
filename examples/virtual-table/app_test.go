@@ -16,9 +16,9 @@ func TestVirtualTable50kSortFilterKeyboardAndCSV(t *testing.T) {
 		t.Fatalf("expected %d rows, got %d", DefaultRowCount, len(m.AllRows))
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1024,
 		Height:  640,

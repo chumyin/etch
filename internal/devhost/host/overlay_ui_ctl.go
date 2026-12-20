@@ -22,7 +22,7 @@ func renderCtlOverlayHints(c *ui.Ctx, hints []overlayCtlHintSnap, appVP geom.Rec
 	// Clip all spatial & HUD hints to the active application viewport so they never
 	// bleed over an in-window DevTools drawer.
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		ZOrder(9).
 		Pos(float32(appVP.X), float32(appVP.Y)).
@@ -66,7 +66,7 @@ func renderCtlOverlayHints(c *ui.Ctx, hints []overlayCtlHintSnap, appVP geom.Rec
 			maxToastW := min(float32(340), max(vpW-24, 140))
 			startIdx := max(len(hints)-3, 0)
 			ui.Col(c).
-				Float().
+				Absolute().
 				PassThrough().
 				ZOrder(11).
 				InsetTop(hudTop).
@@ -99,7 +99,7 @@ func renderCtlViewportHint(c *ui.Ctx, h overlayCtlHintSnap, vpW, vpH, alpha floa
 	// Subtle camera shutter veil flash on capture/screenshot commands.
 	if h.ev.Category == devtools.CtlCatCapture && h.flash > 0.01 {
 		ui.Box(c).
-			Float().
+			Absolute().
 			PassThrough().
 			Pos(0, 0).
 			Size(ui.Px(vpW), ui.Px(vpH)).
@@ -109,7 +109,7 @@ func renderCtlViewportHint(c *ui.Ctx, h overlayCtlHintSnap, vpW, vpH, alpha floa
 	// Perimeter pulse border.
 	borderAlpha := (0.28 + 0.35*h.flash) * alpha
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(2, 2).
 		Size(ui.Px(max(vpW-4, 1)), ui.Px(max(vpH-4, 1))).
@@ -126,19 +126,19 @@ func renderCtlViewportHint(c *ui.Ctx, h overlayCtlHintSnap, vpW, vpH, alpha floa
 	col := accent.WithAlpha(0.92 * alpha)
 
 	// Top-left bracket
-	ui.Box(c).Float().PassThrough().Pos(inset, inset).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
-	ui.Box(c).Float().PassThrough().Pos(inset, inset).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(inset, inset).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(inset, inset).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
 	// Top-right bracket
 	rx := max(vpW-inset-arm, 0)
-	ui.Box(c).Float().PassThrough().Pos(rx, inset).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
-	ui.Box(c).Float().PassThrough().Pos(max(vpW-inset-thick, 0), inset).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(rx, inset).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(max(vpW-inset-thick, 0), inset).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
 	// Bottom-left bracket
 	by := max(vpH-inset-thick, 0)
-	ui.Box(c).Float().PassThrough().Pos(inset, by).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
-	ui.Box(c).Float().PassThrough().Pos(inset, max(vpH-inset-arm, 0)).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(inset, by).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(inset, max(vpH-inset-arm, 0)).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
 	// Bottom-right bracket
-	ui.Box(c).Float().PassThrough().Pos(rx, by).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
-	ui.Box(c).Float().PassThrough().Pos(max(vpW-inset-thick, 0), max(vpH-inset-arm, 0)).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(rx, by).Size(ui.Px(arm), ui.Px(thick)).Radius(1).Bg(col)
+	ui.Box(c).Absolute().PassThrough().Pos(max(vpW-inset-thick, 0), max(vpH-inset-arm, 0)).Size(ui.Px(thick), ui.Px(arm)).Radius(1).Bg(col)
 }
 
 func renderCtlRectHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, alpha float32) {
@@ -157,7 +157,7 @@ func renderCtlRectHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, al
 
 	// Crisp outer contrast halo.
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(x-1, y-1).
 		Size(ui.Px(w+2), ui.Px(ht+2)).
@@ -167,7 +167,7 @@ func renderCtlRectHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, al
 	// Animated fill + accent stroke.
 	fillA := (0.14 + 0.12*h.flash) * alpha
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(x, y).
 		Size(ui.Px(w), ui.Px(ht)).
@@ -197,7 +197,7 @@ func renderCtlPointHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, a
 		rw := float32(h.ev.Rect.W)
 		rh := float32(h.ev.Rect.H)
 		ui.Box(c).
-			Float().
+			Absolute().
 			PassThrough().
 			Pos(rx, ry).
 			Size(ui.Px(rw), ui.Px(rh)).
@@ -214,7 +214,7 @@ func renderCtlPointHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, a
 	rippleAlpha := (1 - h.ripple*0.85) * h.fade * 0.85
 	if rippleAlpha > 0.02 {
 		ui.Box(c).
-			Float().
+			Absolute().
 			PassThrough().
 			Pos(cx-rippleD*0.5, cy-rippleD*0.5).
 			Size(ui.Px(rippleD), ui.Px(rippleD)).
@@ -253,7 +253,7 @@ func renderCtlDragHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, al
 
 	// Start anchor ring.
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(x1-5, y1-5).
 		Size(ui.Px(10), ui.Px(10)).
@@ -276,7 +276,7 @@ func renderCtlDragHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, al
 		dotA := (0.35 + 0.55*t) * alpha
 		ui.Key(c, i, func() {
 			ui.Box(c).
-				Float().
+				Absolute().
 				PassThrough().
 				Pos(px-2.25, py-2.25).
 				Size(ui.Px(4.5), ui.Px(4.5)).
@@ -290,7 +290,7 @@ func renderCtlDragHint(c *ui.Ctx, h overlayCtlHintSnap, offX, offY, vpW, vpH, al
 	rippleAlpha := (1 - h.ripple*0.85) * h.fade * 0.80
 	if rippleAlpha > 0.02 {
 		ui.Box(c).
-			Float().
+			Absolute().
 			PassThrough().
 			Pos(x2-rippleD*0.5, y2-rippleD*0.5).
 			Size(ui.Px(rippleD), ui.Px(rippleD)).
@@ -308,7 +308,7 @@ func renderReticleAt(c *ui.Ctx, cx, cy float32, accent ui.Color, alpha, enter fl
 	ringD := 14 + (1-enter)*6
 	// Dark contrast halo for legibility on light backgrounds.
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(cx-ringD*0.5-1, cy-ringD*0.5-1).
 		Size(ui.Px(ringD+2), ui.Px(ringD+2)).
@@ -316,7 +316,7 @@ func renderReticleAt(c *ui.Ctx, cx, cy float32, accent ui.Color, alpha, enter fl
 		Border(ui.Stroke(1.2, devtools.ColWell.WithAlpha(0.70*alpha)))
 	// Bright accent ring.
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(cx-ringD*0.5, cy-ringD*0.5).
 		Size(ui.Px(ringD), ui.Px(ringD)).
@@ -327,14 +327,14 @@ func renderReticleAt(c *ui.Ctx, cx, cy float32, accent ui.Color, alpha, enter fl
 	tickLen := float32(5)
 	tickGap := ringD*0.5 + 1.5
 	tickCol := accent.WithAlpha(0.88 * alpha)
-	ui.Box(c).Float().PassThrough().Pos(cx-0.75, cy-tickGap-tickLen).Size(ui.Px(1.5), ui.Px(tickLen)).Bg(tickCol)
-	ui.Box(c).Float().PassThrough().Pos(cx-0.75, cy+tickGap).Size(ui.Px(1.5), ui.Px(tickLen)).Bg(tickCol)
-	ui.Box(c).Float().PassThrough().Pos(cx-tickGap-tickLen, cy-0.75).Size(ui.Px(tickLen), ui.Px(1.5)).Bg(tickCol)
-	ui.Box(c).Float().PassThrough().Pos(cx+tickGap, cy-0.75).Size(ui.Px(tickLen), ui.Px(1.5)).Bg(tickCol)
+	ui.Box(c).Absolute().PassThrough().Pos(cx-0.75, cy-tickGap-tickLen).Size(ui.Px(1.5), ui.Px(tickLen)).Bg(tickCol)
+	ui.Box(c).Absolute().PassThrough().Pos(cx-0.75, cy+tickGap).Size(ui.Px(1.5), ui.Px(tickLen)).Bg(tickCol)
+	ui.Box(c).Absolute().PassThrough().Pos(cx-tickGap-tickLen, cy-0.75).Size(ui.Px(tickLen), ui.Px(1.5)).Bg(tickCol)
+	ui.Box(c).Absolute().PassThrough().Pos(cx+tickGap, cy-0.75).Size(ui.Px(tickLen), ui.Px(1.5)).Bg(tickCol)
 
 	// Center pin dot.
 	ui.Box(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(cx-2.5, cy-2.5).
 		Size(ui.Px(5), ui.Px(5)).
@@ -352,7 +352,7 @@ func renderCtlSpatialTag(c *ui.Ctx, h overlayCtlHintSnap, x, y, alpha float32) {
 		text += fmt.Sprintf(" · #%d", h.ev.NodeID)
 	}
 	ui.Row(c).
-		Float().
+		Absolute().
 		PassThrough().
 		Pos(x, y).
 		H(ui.Px(20)).

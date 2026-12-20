@@ -9,18 +9,18 @@ import (
 	"ekesti.dev/etch/motion"
 )
 
-type Float struct {
+type Channel struct {
 	val    float32
 	handle uint32
 }
 
-var _ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
+var _ = [1]struct{}{}[unsafe.Sizeof(Channel{})-8]
 
-func ConstFloat(v float32) Float { return Float{val: v} }
-func (f Float) Value() float32   { return f.val }
+func ConstChannel(v float32) Channel { return Channel{val: v} }
+func (f Channel) Value() float32   { return f.val }
 
 // Active reports whether f is backed by an actively animating L1 channel.
-func (f Float) Active(c *Ctx) bool {
+func (f Channel) Active(c *Ctx) bool {
 	if f.handle == 0 || c == nil || c.v == nil || c.v.surf == nil {
 		return false
 	}
@@ -122,16 +122,16 @@ func transitionSpecChanged(a, b TransitionSpec) bool {
 		(a.Curve == nil) != (b.Curve == nil)
 }
 
-func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, instant bool, spec rt.AnimSpec, drivesScope bool) Float {
+func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, instant bool, spec rt.AnimSpec, drivesScope bool) Channel {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		return Float{val: target}
+		return Channel{val: target}
 	}
 	if instant {
 		initial = target
 	}
 	sl, isNew := c.acquireMotionSlot(kind, initial)
 	if sl == nil {
-		return Float{val: target}
+		return Channel{val: target}
 	}
 	sl.drivesScope = sl.drivesScope || drivesScope
 	specChanged := !isNew && ((kind == rt.ChanSpring && sl.springSpec != spec.Spring) || (kind == rt.ChanTransition && transitionSpecChanged(sl.transSpec, spec.Transition)))
@@ -175,7 +175,7 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 			c.v.unregisterDrivenChan(sl.ch)
 		}
 	}
-	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: bounded, ch: sl.ch, val: sl.curVal, lo: lo, hi: hi})}
+	return Channel{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: bounded, ch: sl.ch, val: sl.curVal, lo: lo, hi: hi})}
 }
 
 func cubicBezierYBounds(y1, y2 float32) (minY, maxY float32) {
@@ -202,9 +202,9 @@ func cubicBezierYBounds(y1, y2 float32) (minY, maxY float32) {
 	return minY, maxY
 }
 
-// Spring returns an L1 GPU-driven Float that springs toward target with spec.
+// Spring returns an L1 GPU-driven Channel that springs toward target with spec.
 // On first mount, it starts at from[0] if provided, otherwise at target.
-func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float {
+func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel {
 	initial := target
 	if len(from) > 0 {
 		initial = from[0]
@@ -212,9 +212,9 @@ func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float {
 	return animateMotionFloat(c, rt.ChanSpring, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec}, false)
 }
 
-// Transition returns an L1 GPU-driven Float that interpolates toward target with spec.
+// Transition returns an L1 GPU-driven Channel that interpolates toward target with spec.
 // On first mount, it starts at from[0] if provided, otherwise at target.
-func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float {
+func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel {
 	initial := target
 	if len(from) > 0 {
 		initial = from[0]
@@ -222,9 +222,9 @@ func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Fl
 	return animateMotionFloat(c, rt.ChanTransition, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanTransition, Transition: spec}, false)
 }
 
-// AnimateFloat returns a scope-rebuilding spring-animated float32 toward target with spec.
+// AnimateValue returns a scope-rebuilding spring-animated float32 toward target with spec.
 // On first mount, it starts at from[0] if provided, otherwise at target.
-func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32 {
+func AnimateValue(c *Ctx, target float32, spec SpringSpec, from ...float32) float32 {
 	initial := target
 	if len(from) > 0 {
 		initial = from[0]
@@ -232,13 +232,13 @@ func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) floa
 	return animateMotionFloat(c, rt.ChanSpring, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec}, true).val
 }
 
-func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float {
+func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		return Float{val: from}
+		return Channel{val: from}
 	}
 	sl, isNew := c.acquireMotionSlot(rt.ChanTween, from)
 	if sl == nil {
-		return Float{val: from}
+		return Channel{val: from}
 	}
 	if !active || spec.Instant {
 		rest := from
@@ -255,11 +255,11 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 		c.v.surf.SetChannel(sl.ch, from)
 		c.v.surf.AnimateChannel(sl.ch, to, rt.AnimSpec{Kind: rt.ChanTween, Tween: spec})
 	}
-	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: true, ch: sl.ch, val: sl.curVal, lo: min(from, to), hi: max(from, to)})}
+	return Channel{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: true, ch: sl.ch, val: sl.curVal, lo: min(from, to), hi: max(from, to)})}
 }
 
 type settleObserver struct {
-	v      *View
+	v      *Root
 	ch     rt.ChannelID
 	target float32
 	armed  bool
@@ -280,7 +280,7 @@ func (o *settleObserver) Dispose() {
 	o.ch = 0
 }
 
-func OnSettle(c *Ctx, f Float, fn func()) {
+func OnSettle(c *Ctx, f Channel, fn func()) {
 	if c == nil || c.v == nil || c.v.surf == nil || fn == nil {
 		return
 	}
@@ -328,11 +328,11 @@ func OnSettle(c *Ctx, f Float, fn func()) {
 	}
 }
 
-func makeExprFloat(c *Ctx, op rt.ExprOp, argA, argB, argT Float, valA, valB, cur float32) Float {
+func makeExprFloat(c *Ctx, op rt.ExprOp, argA, argB, argT Channel, valA, valB, cur float32) Channel {
 	if c == nil || c.v == nil || c.v.surf == nil || (argA.handle == 0 && argB.handle == 0 && argT.handle == 0) {
-		return Float{val: cur}
+		return Channel{val: cur}
 	}
-	res := func(f Float, fb float32) (rt.ChannelID, float32) {
+	res := func(f Channel, fb float32) (rt.ChannelID, float32) {
 		if ch, v, ok := c.v.resolveFloatChannel(f, c); ok {
 			return ch, v
 		}
@@ -343,16 +343,16 @@ func makeExprFloat(c *Ctx, op rt.ExprOp, argA, argB, argT Float, valA, valB, cur
 	chT, _ := res(argT, 0)
 	sl, _ := c.acquireMotionSlot(rt.ChanExpr, cur)
 	if (!chA.Valid() && !chB.Valid() && !chT.Valid()) || sl == nil || !sl.ch.Valid() {
-		return Float{val: cur}
+		return Channel{val: cur}
 	}
 	c.v.surf.SetExpr(sl.ch, op, chA, chB, chT, va, vb)
 	sl.curVal = cur
 	lo, hi, bounded := evalExprBounds(c, op, argA, argB, argT, va, vb)
-	return Float{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprExpr, bounded: bounded, ch: sl.ch, exprOp: op, argA: argA.handle, argB: argB.handle, argT: argT.handle, valA: va, valB: vb, val: cur, lo: lo, hi: hi})}
+	return Channel{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprExpr, bounded: bounded, ch: sl.ch, exprOp: op, argA: argA.handle, argB: argB.handle, argT: argT.handle, valA: va, valB: vb, val: cur, lo: lo, hi: hi})}
 }
 
-func evalExprBounds(c *Ctx, op rt.ExprOp, argA, argB, argT Float, va, vb float32) (lo, hi float32, ok bool) {
-	opBounds := func(f Float, fb float32) (float32, float32, bool) {
+func evalExprBounds(c *Ctx, op rt.ExprOp, argA, argB, argT Channel, va, vb float32) (lo, hi float32, ok bool) {
+	opBounds := func(f Channel, fb float32) (float32, float32, bool) {
 		if f.handle == 0 {
 			return fb, fb, true
 		}
@@ -411,57 +411,57 @@ func evalExprBounds(c *Ctx, op rt.ExprOp, argA, argB, argT Float, va, vb float32
 	return lo, hi, true
 }
 
-func Lerp(c *Ctx, a, b float32, t Float) Float {
-	return makeExprFloat(c, rt.ExprLerp, Float{}, Float{}, t, a, b, a+(b-a)*t.val)
+func Lerp(c *Ctx, a, b float32, t Channel) Channel {
+	return makeExprFloat(c, rt.ExprLerp, Channel{}, Channel{}, t, a, b, a+(b-a)*t.val)
 }
-func (f Float) Clamp(c *Ctx, lo, hi float32) Float {
+func (f Channel) Clamp(c *Ctx, lo, hi float32) Channel {
 	if lo > hi {
 		lo, hi = hi, lo
 	}
-	return makeExprFloat(c, rt.ExprClamp, Float{}, Float{}, f, lo, hi, min(max(f.val, lo), hi))
+	return makeExprFloat(c, rt.ExprClamp, Channel{}, Channel{}, f, lo, hi, min(max(f.val, lo), hi))
 }
-func (f Float) Smoothstep(c *Ctx, edge0, edge1 float32) Float {
+func (f Channel) Smoothstep(c *Ctx, edge0, edge1 float32) Channel {
 	var u float32
 	if edge1 != edge0 {
 		u = clamp01((f.val - edge0) / (edge1 - edge0))
 	}
-	return makeExprFloat(c, rt.ExprSmoothstep, Float{}, Float{}, f, edge0, edge1, u*u*(3-2*u))
+	return makeExprFloat(c, rt.ExprSmoothstep, Channel{}, Channel{}, f, edge0, edge1, u*u*(3-2*u))
 }
-func (f Float) Mul(c *Ctx, k float32) Float {
-	return makeExprFloat(c, rt.ExprMul, f, Float{}, Float{}, f.val, k, f.val*k)
+func (f Channel) Mul(c *Ctx, k float32) Channel {
+	return makeExprFloat(c, rt.ExprMul, f, Channel{}, Channel{}, f.val, k, f.val*k)
 }
-func (f Float) Div(c *Ctx, d float32) Float {
+func (f Channel) Div(c *Ctx, d float32) Channel {
 	var cur float32
 	if d != 0 {
 		cur = f.val / d
 	}
-	return makeExprFloat(c, rt.ExprDiv, f, Float{}, Float{}, f.val, d, cur)
+	return makeExprFloat(c, rt.ExprDiv, f, Channel{}, Channel{}, f.val, d, cur)
 }
-func Div(c *Ctx, a, b Float) Float {
+func Div(c *Ctx, a, b Channel) Channel {
 	var cur float32
 	if b.val != 0 {
 		cur = a.val / b.val
 	}
-	return makeExprFloat(c, rt.ExprDiv, a, b, Float{}, a.val, b.val, cur)
+	return makeExprFloat(c, rt.ExprDiv, a, b, Channel{}, a.val, b.val, cur)
 }
-func Recip(c *Ctx, f Float) Float {
+func Recip(c *Ctx, f Channel) Channel {
 	var cur float32
 	if f.val != 0 {
 		cur = 1 / f.val
 	}
-	return makeExprFloat(c, rt.ExprDiv, Float{val: 1}, f, Float{}, 1, f.val, cur)
+	return makeExprFloat(c, rt.ExprDiv, Channel{val: 1}, f, Channel{}, 1, f.val, cur)
 }
-func (f Float) Add(c *Ctx, d float32) Float {
-	return makeExprFloat(c, rt.ExprAdd, f, Float{}, Float{}, f.val, d, f.val+d)
+func (f Channel) Add(c *Ctx, d float32) Channel {
+	return makeExprFloat(c, rt.ExprAdd, f, Channel{}, Channel{}, f.val, d, f.val+d)
 }
-func (f Float) Remap(c *Ctx, inMin, inMax, outMin, outMax float32) Float {
+func (f Channel) Remap(c *Ctx, inMin, inMax, outMin, outMax float32) Channel {
 	if inMax == inMin {
-		return Float{val: outMin}
+		return Channel{val: outMin}
 	}
 	return f.Add(c, -inMin).Mul(c, (outMax-outMin)/(inMax-inMin)).Add(c, outMin)
 }
 
-func (v *View) resolveFloatChannel(f Float, ctx *Ctx) (rt.ChannelID, float32, bool) {
+func (v *Root) resolveFloatChannel(f Channel, ctx *Ctx) (rt.ChannelID, float32, bool) {
 	if f.handle == 0 || ctx == nil || v == nil || v.surf == nil {
 		return 0, f.val, false
 	}
@@ -480,7 +480,7 @@ func (v *View) resolveFloatChannel(f Float, ctx *Ctx) (rt.ChannelID, float32, bo
 	return ch, fe.val, ch.Valid()
 }
 
-func (v *View) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, [4]float32, bool) {
+func (v *Root) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, [4]float32, bool) {
 	chHandle := col.exprHandle()
 	if chHandle == 0 || ctx == nil || v == nil || v.surf == nil {
 		p := col.Premul()

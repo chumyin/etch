@@ -8,15 +8,15 @@ import (
 
 var nextContextID atomic.Uint32
 
-// ContextKey identifies a typed top-down Context slot with a zero-allocation fallback.
-type ContextKey[T any] struct {
+// EnvKey identifies a typed top-down environment slot with a zero-allocation fallback.
+type EnvKey[T any] struct {
 	id       uint32
 	fallback T
 	eq       func(a, b any) bool
 }
 
-// NewContext allocates a unique typed ContextKey with default fallback value.
-func NewContext[T any](fallback T) ContextKey[T] {
+// NewEnvKey allocates a unique typed EnvKey with default fallback value.
+func NewEnvKey[T any](fallback T) EnvKey[T] {
 	var eq func(a, b any) bool
 	t := reflect.TypeFor[T]()
 	if isStrictlyComparable(t) {
@@ -24,7 +24,7 @@ func NewContext[T any](fallback T) ContextKey[T] {
 	} else if t != nil && t.Comparable() {
 		eq = safeDynamicContextEqual
 	}
-	return ContextKey[T]{
+	return EnvKey[T]{
 		id:       nextContextID.Add(1),
 		fallback: fallback,
 		eq:       eq,
@@ -78,7 +78,7 @@ type contextEntry struct {
 
 // Provide binds val for key during body execution and records the binding on the
 // enclosing scope so partial child-scope rebuilds observe identical ancestor context.
-func Provide[T any](c *Ctx, key ContextKey[T], val T, body func()) {
+func Provide[T any](c *Ctx, key EnvKey[T], val T, body func()) {
 	if body == nil {
 		return
 	}
@@ -96,7 +96,7 @@ func Provide[T any](c *Ctx, key ContextKey[T], val T, body func()) {
 }
 
 // Get returns the nearest ancestor Context value for k, or k's fallback.
-func (k ContextKey[T]) Get(c *Ctx) T {
+func (k EnvKey[T]) Get(c *Ctx) T {
 	if c == nil || c.v == nil {
 		return k.fallback
 	}
@@ -152,7 +152,7 @@ func (c *Ctx) recordContextRead(keyID uint32) {
 	propagateContextSubtreeRead(c.v, c.curScope, keyID)
 }
 
-func propagateContextSubtreeRead(v *View, from scopeID, keyID uint32) {
+func propagateContextSubtreeRead(v *Root, from scopeID, keyID uint32) {
 	if v == nil || from == 0 || int(from) >= len(v.scopes) {
 		return
 	}

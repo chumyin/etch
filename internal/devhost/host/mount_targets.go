@@ -183,7 +183,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	rtSurf := rt.NewSurface(nil, float32(w), float32(ht), scale)
 	devView := uibridge.NewView(rtSurf, func(c *ui.Ctx) {
 		devtools.RenderView(c, m.st)
-	}, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
+	}, ui.RootOpts{DisableDevControl: true}).(*ui.Root)
 
 	conn := &content.Conn{
 		Surface:               surf,

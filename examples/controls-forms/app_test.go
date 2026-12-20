@@ -12,9 +12,9 @@ import (
 
 func TestControlsFormsValidationAndSubmit(t *testing.T) {
 	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1040,
 		Height:  780,
@@ -108,9 +108,9 @@ func TestControlsFormsValidationAndSubmit(t *testing.T) {
 
 func TestControlsFormsTabFocusNavigation(t *testing.T) {
 	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1040,
 		Height:  780,
@@ -135,9 +135,9 @@ func TestControlsFormsTabFocusNavigation(t *testing.T) {
 }
 
 func TestControlsFormsNilModelPersistsState(t *testing.T) {
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, nil)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1040,
 		Height:  780,

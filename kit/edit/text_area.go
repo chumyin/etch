@@ -10,7 +10,7 @@ import (
 // TextAreaRenderState supplies live multiline editing, layout geometry, line
 // boxes, and focus state to a custom TextArea Render callback.
 type TextAreaRenderState struct {
-	Handle         ui.Handle
+	Handle         ui.Node
 	Text           string
 	DisplayText    string
 	Placeholder    string
@@ -113,7 +113,7 @@ func ensureTextAreaCaretVisible(buf *TextBuffer, scroll *ui.ScrollState, vpH flo
 // bound bidirectionally to value. The root ui.Box is allocated first so the
 // enclosing ui.Key binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
-func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handle {
+func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node {
 	h := ui.Box(c)
 	var o TextAreaOpts
 	if len(opts) > 0 {
@@ -552,7 +552,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					return float64(buf.scrollX), float64(buf.scrollY)
 				}
 				if focused && buf.HasSelection() {
-					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						ox, oy := float64(buf.originX), float64(buf.originY)
 						sx, sy := scrollCompensation()
 						for _, sr := range buf.SelectionRects() {
@@ -567,7 +567,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				}
 
 				ui.Scope(c, func(c *ui.Ctx) {
-					var th ui.Handle
+					var th ui.Node
 					if buf.Multiline && buf.MaskChar == 0 && buf.Len() >= 4096 {
 						buf.useSourceView = true
 						th = ui.TextSource(c, buf.ensureDocSource(), o.Style)
@@ -593,7 +593,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					}
 				})
 				if caretShown || hasMarked {
-					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						ox, oy := float64(buf.originX), float64(buf.originY)
 						sx, sy := scrollCompensation()
 						if hasMarked {

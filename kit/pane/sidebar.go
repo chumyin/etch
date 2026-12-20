@@ -71,7 +71,7 @@ type SidebarAPI struct {
 // ToggleButton builds a focusable RoleButton handle pre-wired with
 // AccessExpanded, AddControls targeting the sidebar region, click, plain
 // Enter/Space activation, and AccessPress handling.
-func (a SidebarAPI) ToggleButton(c *ui.Ctx) ui.Handle {
+func (a SidebarAPI) ToggleButton(c *ui.Ctx) ui.Node {
 	ctx := c
 	if ctx == nil {
 		ctx = a.c
@@ -169,11 +169,11 @@ type sidebarCtrl struct {
 // a filling content area and an optional resizable RoleSplitter handle.
 func Sidebar(
 	c *ui.Ctx,
-	renderSidebar func(c *ui.Ctx, h ui.Handle, api SidebarAPI),
-	renderContent func(c *ui.Ctx, h ui.Handle),
-	renderHandle func(c *ui.Ctx, h ui.Handle, st SidebarHandleState),
+	renderSidebar func(c *ui.Ctx, h ui.Node, api SidebarAPI),
+	renderContent func(c *ui.Ctx, h ui.Node),
+	renderHandle func(c *ui.Ctx, h ui.Node, st SidebarHandleState),
 	opts ...SidebarOpts,
-) ui.Handle {
+) ui.Node {
 	root := ui.Row(c)
 	if c == nil {
 		return root
@@ -362,7 +362,7 @@ func Sidebar(
 						}
 
 						hh = hh.
-							FocusNode(ui.FocusNode{
+							Focus(ui.FocusNode{
 								Disabled: o.Disabled,
 								OnFocus:  func(bool) { st.focused.Set(true) },
 								OnBlur:   func() { st.focused.Set(false) },
@@ -542,7 +542,7 @@ type PanelSpec struct {
 	Collapsible bool
 	Label       string
 	TestID      string
-	Render      func(c *ui.Ctx, h ui.Handle, st PanelState)
+	Render      func(c *ui.Ctx, h ui.Node, st PanelState)
 }
 
 // PanelState describes the live layout state of one panel inside a PanelGroup.
@@ -573,7 +573,7 @@ type PanelGroupOpts struct {
 	Label        string
 	Description  string
 	TestID       string
-	RenderHandle func(c *ui.Ctx, h ui.Handle, st PanelHandleState)
+	RenderHandle func(c *ui.Ctx, h ui.Node, st PanelHandleState)
 	HandleLabel  func(index int) string
 	OnChange     func(sizes []float32)
 	OnDragEnd    func(sizes []float32)
@@ -736,7 +736,7 @@ func PanelGroup(
 	state *PanelGroupState,
 	specs []PanelSpec,
 	opts ...PanelGroupOpts,
-) ui.Handle {
+) ui.Node {
 	var o PanelGroupOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -988,7 +988,7 @@ func PanelGroup(
 							}
 
 							hh = hh.
-								FocusNode(ui.FocusNode{
+								Focus(ui.FocusNode{
 									Disabled: o.Disabled,
 									OnFocus:  func(bool) { ctrl.focused[hIdx].Set(true) },
 									OnBlur:   func() { ctrl.focused[hIdx].Set(false) },

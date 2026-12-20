@@ -21,7 +21,7 @@ func fnvMixColor(h uint64, c Color) uint64 {
 	return fnvMixU32(h, c.meta)
 }
 
-func fnvMixFloat(h uint64, f Float) uint64 {
+func fnvMixFloat(h uint64, f Channel) uint64 {
 	return fnvMixU32(fnvMixF32(h, f.val), f.handle)
 }
 
@@ -46,7 +46,7 @@ func hashBorder(b Border) uint64 {
 	return fnvMixF32(fnvMixF32(fnvMixF32(h, b.DashPeriod), b.DashLen), b.DashPhase)
 }
 
-func (v *View) hashSparseVisuals(id NodeID, mask uint32) uint64 {
+func (v *Root) hashSparseVisuals(id NodeID, mask uint32) uint64 {
 	h := fnvOffset64
 	if mask&sparseBrush != 0 {
 		h = hashBrush(fnvMixByte(h, 1), v.brushes[id])
@@ -169,7 +169,7 @@ type buildFrame struct {
 	seenKeys             map[NodeKey]NodeID
 }
 
-func (v *View) pushParent(c *Ctx, parent NodeID) {
+func (v *Root) pushParent(c *Ctx, parent NodeID) {
 	v.hdr(parent).Dirty &^= nodeDirtyPendingChildren
 	oldStart := len(c.oldSibScratch)
 	for cur := v.hdr(parent).FirstChild; cur != 0; {
@@ -195,7 +195,7 @@ func (v *View) pushParent(c *Ctx, parent NodeID) {
 	c.curParent = parent
 }
 
-func (v *View) popParent(c *Ctx) {
+func (v *Root) popParent(c *Ctx) {
 	nFrames := len(c.buildFrames)
 	if nFrames == 0 {
 		return
@@ -330,7 +330,7 @@ func (v *View) popParent(c *Ctx) {
 	}
 }
 
-func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID, bool) {
+func (v *Root) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID, bool) {
 	if parent == 0 || len(v.ctx.buildFrames) == 0 {
 		return 0, false
 	}
@@ -492,7 +492,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	return id, wasReused
 }
 
-func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind nodeKind, explicit bool) NodeID {
+func (v *Root) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind nodeKind, explicit bool) NodeID {
 	if fr.oldCursor >= fr.oldEnd {
 		return 0
 	}

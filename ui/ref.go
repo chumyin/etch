@@ -12,7 +12,7 @@ import (
 // allocate as `&ui.Ref{}`, or retain inline via `ui.Use[ui.Ref](c)`.
 // All command methods (Focus, Blur, ScrollIntoView, RequestDraw) are goroutine-safe.
 type Ref struct {
-	v           atomic.Pointer[View]
+	v           atomic.Pointer[Root]
 	bound       atomic.Uint64 // (uint64(gen) << 32) | uint64(id)
 	lastBindSeq uint64
 }
@@ -25,7 +25,7 @@ func unpackRefBound(b uint64) (NodeID, uint32) {
 	return NodeID(uint32(b)), uint32(b >> 32)
 }
 
-func (r *Ref) bindView(v *View) {
+func (r *Ref) bindView(v *Root) {
 	if r != nil && v != nil && r.v.Load() == nil {
 		r.v.Store(v)
 	}
@@ -52,7 +52,7 @@ func (r *Ref) nodeID() NodeID {
 // Ref binds this node handle to r for imperative focus, portal anchoring, scrolling,
 // draw requests, and layout bounds queries. Binding the same Ref to multiple live
 // nodes in one build pass emits a duplicate_ref warning in dev/uitest builds.
-func (h Handle) Ref(r *Ref) Handle {
+func (h Node) Ref(r *Ref) Node {
 	if h.id == 0 || r == nil || h.c == nil || h.c.v == nil {
 		return h
 	}

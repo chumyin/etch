@@ -7,7 +7,7 @@ import (
 )
 
 type stateScopeSub struct {
-	view  *View
+	view  *Root
 	scope scopeID
 }
 
@@ -152,7 +152,7 @@ func (s *State[T]) notifyLocked() {
 	}
 }
 
-func (s *State[T]) attachScope(v *View, scope scopeID, ptr uintptr) {
+func (s *State[T]) attachScope(v *Root, scope scopeID, ptr uintptr) {
 	if v == nil || scope == 0 {
 		return
 	}
@@ -168,12 +168,12 @@ func (s *State[T]) attachScope(v *View, scope scopeID, ptr uintptr) {
 		s.scopeSubs = append(s.scopeSubs, stateScopeSub{view: v, scope: scope})
 	}
 	s.mu.Unlock()
-	v.registerScopeUnsub(scope, ptr, func(view *View, sc scopeID) {
+	v.registerScopeUnsub(scope, ptr, func(view *Root, sc scopeID) {
 		s.detachScope(view, sc)
 	})
 }
 
-func (s *State[T]) detachScope(v *View, scope scopeID) {
+func (s *State[T]) detachScope(v *Root, scope scopeID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := 0; i < len(s.scopeSubs); i++ {

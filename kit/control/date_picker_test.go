@@ -21,7 +21,7 @@ func TestDatePickerSingleOpenSelectAutoCloseAndFocusRestore(t *testing.T) {
 	var dismissReasons []focus.DismissReason
 	var gotSelected []time.Time
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			control.DatePicker(c, control.DatePickerOpts{
 				Selected:     selected,
@@ -32,14 +32,14 @@ func TestDatePickerSingleOpenSelectAutoCloseAndFocusRestore(t *testing.T) {
 				Placeholder:  "Pick a date",
 				OnSelect:     func(d time.Time) { gotSelected = append(gotSelected, d) },
 				OnDismiss:    func(r focus.DismissReason) { dismissReasons = append(dismissReasons, r) },
-				RenderTrigger: func(c *ui.Ctx, h ui.Handle, st control.DatePickerTriggerState) {
+				RenderTrigger: func(c *ui.Ctx, h ui.Node, st control.DatePickerTriggerState) {
 					h.Ref(trigRef).Size(ui.Px(160), ui.Px(32)).Body(func() {
 						ui.Text(c, st.Text, ui.TextStyle{})
 					})
 				},
 			}).Pos(20, 20)
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 360, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 360, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestDatePickerRangeStaysOpenUntilComplete(t *testing.T) {
 	cellRefs := map[string]*ui.Ref{}
 	var trigText string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			control.DatePicker(c, control.DatePickerOpts{
 				Mode:         control.CalendarRange,
@@ -134,13 +134,13 @@ func TestDatePickerRangeStaysOpenUntilComplete(t *testing.T) {
 				Open:         open,
 				DefaultMonth: utcDate(2026, time.April, 1),
 				Today:        utcDate(2026, time.April, 10),
-				RenderTrigger: func(c *ui.Ctx, h ui.Handle, st control.DatePickerTriggerState) {
+				RenderTrigger: func(c *ui.Ctx, h ui.Node, st control.DatePickerTriggerState) {
 					trigText = st.Text
 					h.Ref(trigRef).Size(ui.Px(200), ui.Px(32)).Body(func() {
 						ui.Text(c, st.Text, ui.TextStyle{})
 					})
 				},
-				RenderCell: func(c *ui.Ctx, h ui.Handle, st control.CalendarCellState) {
+				RenderCell: func(c *ui.Ctx, h ui.Node, st control.CalendarCellState) {
 					key := st.Date.Format("2006-01-02")
 					r, ok := cellRefs[key]
 					if !ok {
@@ -153,7 +153,7 @@ func TestDatePickerRangeStaysOpenUntilComplete(t *testing.T) {
 				},
 			}).Pos(20, 20)
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 360, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 360, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -207,21 +207,21 @@ func TestDatePickerDismissEscapeOutsideAndTriggerToggle(t *testing.T) {
 	trigRef := &ui.Ref{}
 	var reasons []focus.DismissReason
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			control.DatePicker(c, control.DatePickerOpts{
 				Open:         open,
 				DefaultMonth: utcDate(2026, time.April, 1),
 				Today:        utcDate(2026, time.April, 10),
 				OnDismiss:    func(r focus.DismissReason) { reasons = append(reasons, r) },
-				RenderTrigger: func(c *ui.Ctx, h ui.Handle, st control.DatePickerTriggerState) {
+				RenderTrigger: func(c *ui.Ctx, h ui.Node, st control.DatePickerTriggerState) {
 					h.Ref(trigRef).Size(ui.Px(160), ui.Px(32)).Body(func() {
 						ui.Text(c, st.Text, ui.TextStyle{})
 					})
 				},
 			}).Pos(20, 20)
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 360, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 360, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -292,15 +292,15 @@ func TestDatePickerTriggerIgnoresModifiedActivateKeys(t *testing.T) {
 			open := ui.NewState(false)
 			trigRef := &ui.Ref{}
 			shortcutHits := 0
-			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, key, mod, func() { shortcutHits++ })
 				control.DatePicker(c, control.DatePickerOpts{
 					Open: open,
-					RenderTrigger: func(c *ui.Ctx, h ui.Handle, st control.DatePickerTriggerState) {
+					RenderTrigger: func(c *ui.Ctx, h ui.Node, st control.DatePickerTriggerState) {
 						h.Ref(trigRef).Size(ui.Px(140), ui.Px(30))
 					},
 				})
-			}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+			}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView: %v", err)
 			}

@@ -494,11 +494,11 @@ func (fl *forList) windowRange(winStart, winEnd, gap float32) (first, last int) 
 	return first, last
 }
 
-func (v *View) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizontal bool, ok bool) {
+func (v *Root) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizontal bool, ok bool) {
 	return v.canWindowForParent(parentNode, false)
 }
 
-func (v *View) canWindowForParent(parentNode NodeID, allowInDev bool) (scrollNode NodeID, horizontal bool, ok bool) {
+func (v *Root) canWindowForParent(parentNode NodeID, allowInDev bool) (scrollNode NodeID, horizontal bool, ok bool) {
 	if v == nil || parentNode == 0 || int(parentNode) >= v.nodeLen() {
 		return 0, false, false
 	}
@@ -552,7 +552,7 @@ func (v *View) canWindowForParent(parentNode NodeID, allowInDev bool) (scrollNod
 	return 0, false, false
 }
 
-func (v *View) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) (vpMain, crossAvail, gap float32) {
+func (v *Root) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) (vpMain, crossAvail, gap float32) {
 	mainIdx, crossIdx := axisIndices(horizontal)
 	pst := v.sty(parentNode)
 	gap = axisGap(pst, horizontal)
@@ -601,7 +601,7 @@ func (v *View) forScrollMetrics(parentNode, scrollNode NodeID, horizontal bool) 
 	return vpMain, crossAvail, gap
 }
 
-func (v *View) probeForItemExtent(scopeNode NodeID, horizontal bool, crossAvail float32, rtl bool) (ext float32, cross Size) {
+func (v *Root) probeForItemExtent(scopeNode NodeID, horizontal bool, crossAvail float32, rtl bool) (ext float32, cross Size) {
 	mainIdx, crossIdx := axisIndices(horizontal)
 	mainAxis, crossAxis := v.effectiveAxis(scopeNode, mainIdx), v.effectiveAxis(scopeNode, crossIdx)
 	if mainAxis.Kind() == SizeFixed && mainAxis.Value() > 0 {
@@ -617,7 +617,7 @@ func (v *View) probeForItemExtent(scopeNode NodeID, horizontal bool, crossAvail 
 	return ext, crossAxis
 }
 
-func (v *View) activeForListAt(parentNode, ch NodeID) *forList {
+func (v *Root) activeForListAt(parentNode, ch NodeID) *forList {
 	chHdr := v.hdr(ch)
 	if chHdr.Kind != nodeScope || chHdr.OwnedScope == 0 || int(chHdr.OwnedScope) >= len(v.scopes) {
 		return nil
@@ -629,7 +629,7 @@ func (v *View) activeForListAt(parentNode, ch NodeID) *forList {
 	return ss.forList
 }
 
-func (v *View) realizeDeferredForScope(scID scopeID) {
+func (v *Root) realizeDeferredForScope(scID scopeID) {
 	if v == nil || scID == 0 || int(scID) >= len(v.scopes) {
 		return
 	}
@@ -687,7 +687,7 @@ func (v *View) realizeDeferredForScope(scID scopeID) {
 	}
 }
 
-func (v *View) deferCrossExtent(ch NodeID, horizontal bool, availCross float32, hugCross bool, deferCross Size) float32 {
+func (v *Root) deferCrossExtent(ch NodeID, horizontal bool, availCross float32, hugCross bool, deferCross Size) float32 {
 	if !hugCross && availCross > 0 {
 		return availCross
 	}
@@ -701,14 +701,14 @@ func (v *View) deferCrossExtent(ch NodeID, horizontal bool, availCross float32, 
 	return availCross
 }
 
-func (v *View) deferForItem(fl *forList, k int, horizontal bool, kPos, startCross, availCross float32, hugCross bool) float32 {
+func (v *Root) deferForItem(fl *forList, k int, horizontal bool, kPos, startCross, availCross float32, hugCross bool) float32 {
 	kExt := fl.itemExtent(k)
 	kCross := v.deferCrossExtent(fl.nodes[k], horizontal, availCross, hugCross, fl.deferCross)
 	v.deferLinearItem(fl.nodes[k], horizontal, kPos, startCross, kExt, kCross)
 	return kExt
 }
 
-func (v *View) deferForRange(fl *forList, lo, hi int, horizontal bool, basePos, gap, startCross, availCross float32, hugCross bool) {
+func (v *Root) deferForRange(fl *forList, lo, hi int, horizontal bool, basePos, gap, startCross, availCross float32, hugCross bool) {
 	if lo > hi {
 		return
 	}
@@ -718,7 +718,7 @@ func (v *View) deferForRange(fl *forList, lo, hi int, horizontal bool, basePos, 
 	}
 }
 
-func (v *View) layoutForListLinear(
+func (v *Root) layoutForListLinear(
 	fl *forList, parent NodeID, horizontal, rtl bool,
 	pos, startCross, availMain, availCross float32,
 	hugCross bool, gap float32, crossAl Align,
@@ -879,7 +879,7 @@ func ForN(c *Ctx, count int, render func(*Ctx, int), opts ...ForOpts) {
 }
 
 type forWindowState struct {
-	v               *View
+	v               *Root
 	scrollNode      NodeID
 	parentNode      NodeID
 	scopeID         scopeID
@@ -897,7 +897,7 @@ type forWindowState struct {
 	render          func(*Ctx, int)
 }
 
-func (w *forWindowState) bindView(v *View) {
+func (w *forWindowState) bindView(v *Root) {
 	if w != nil && v != nil {
 		w.v = v
 	}

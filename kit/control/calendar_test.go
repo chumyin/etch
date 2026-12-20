@@ -135,14 +135,14 @@ func TestCalendarKeyboardNavigation(t *testing.T) {
 	selected := ui.NewState(time.Time{})
 	cellRefs := map[string]*ui.Ref{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Calendar(c, control.CalendarOpts{
 			Month:       month,
 			FocusedDate: focused,
 			Selected:    selected,
 			Today:       utcDate(2024, time.January, 15),
 			WeekStart:   time.Monday,
-			RenderCell: func(c *ui.Ctx, h ui.Handle, st control.CalendarCellState) {
+			RenderCell: func(c *ui.Ctx, h ui.Node, st control.CalendarCellState) {
 				key := st.Date.Format("2006-01-02")
 				r, ok := cellRefs[key]
 				if !ok {
@@ -154,7 +154,7 @@ func TestCalendarKeyboardNavigation(t *testing.T) {
 				})
 			},
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestCalendarMinMaxAndIsDisabled(t *testing.T) {
 	var calls int
 	cellRefs := map[string]*ui.Ref{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Calendar(c, control.CalendarOpts{
 			DefaultMonth: utcDate(2026, time.April, 1),
 			Today:        utcDate(2026, time.April, 10),
@@ -237,7 +237,7 @@ func TestCalendarMinMaxAndIsDisabled(t *testing.T) {
 			IsDisabled:   func(d time.Time) bool { return d.Day() == 12 },
 			Selected:     selected,
 			OnSelect:     func(time.Time) { calls++ },
-			RenderCell: func(c *ui.Ctx, h ui.Handle, st control.CalendarCellState) {
+			RenderCell: func(c *ui.Ctx, h ui.Node, st control.CalendarCellState) {
 				key := st.Date.Format("2006-01-02")
 				r, ok := cellRefs[key]
 				if !ok {
@@ -249,7 +249,7 @@ func TestCalendarMinMaxAndIsDisabled(t *testing.T) {
 				})
 			},
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -314,14 +314,14 @@ func TestCalendarRangeSelectionAndNormalization(t *testing.T) {
 	cellRefs := map[string]*ui.Ref{}
 	cellStates := map[string]control.CalendarCellState{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Calendar(c, control.CalendarOpts{
 			Mode:          control.CalendarRange,
 			DefaultMonth:  utcDate(2026, time.April, 1),
 			Today:         utcDate(2026, time.April, 10),
 			Range:         rng,
 			OnRangeSelect: func(r control.DateRange) { events = append(events, r) },
-			RenderCell: func(c *ui.Ctx, h ui.Handle, st control.CalendarCellState) {
+			RenderCell: func(c *ui.Ctx, h ui.Node, st control.CalendarCellState) {
 				key := st.Date.Format("2006-01-02")
 				cellStates[key] = st
 				r, ok := cellRefs[key]
@@ -334,7 +334,7 @@ func TestCalendarRangeSelectionAndNormalization(t *testing.T) {
 				})
 			},
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestCalendarARIAGridSemantics(t *testing.T) {
 	t.Parallel()
 
 	selected := ui.NewState(utcDate(2026, time.April, 15))
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Calendar(c, control.CalendarOpts{
 			DefaultMonth: utcDate(2026, time.April, 1),
 			Today:        utcDate(2026, time.April, 10),
@@ -405,7 +405,7 @@ func TestCalendarARIAGridSemantics(t *testing.T) {
 			Label:        "Booking calendar",
 			Selected:     selected,
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -473,13 +473,13 @@ func TestCalendarIgnoresModifiedActivateKeys(t *testing.T) {
 			selected := 0
 			shortcutHits := 0
 			targetRef := &ui.Ref{}
-			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 				control.Calendar(c, control.CalendarOpts{
 					DefaultMonth: utcDate(2026, time.April, 1),
 					Today:        utcDate(2026, time.April, 10),
 					OnSelect:     func(time.Time) { selected++ },
-					RenderCell: func(c *ui.Ctx, h ui.Handle, st control.CalendarCellState) {
+					RenderCell: func(c *ui.Ctx, h ui.Node, st control.CalendarCellState) {
 						if st.Today {
 							h.Ref(targetRef)
 						}
@@ -488,7 +488,7 @@ func TestCalendarIgnoresModifiedActivateKeys(t *testing.T) {
 						})
 					},
 				})
-			}, uitest.TestViewOptions{Width: 280, Height: 220, Scale: 1, Backend: "software"})
+			}, uitest.TestRootOpts{Width: 280, Height: 220, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView: %v", err)
 			}

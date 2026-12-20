@@ -371,7 +371,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1Bundle, storedJank int, s
 			attr := a
 			ui.Key(c, 100+i, func() {
 				ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(6, 0).Radius(3).Bg(ColWell).
-					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+					Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 					Cursor(input.CursorPointer).
 					OnClick(func(*ui.InputEvent) {
 						if attr.ScopeID != 0 {

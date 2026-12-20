@@ -34,9 +34,9 @@ type BreadcrumbOpts[T any] struct {
 func Breadcrumb[T any](
 	c *ui.Ctx,
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st BreadcrumbItemState),
+	render func(c *ui.Ctx, h ui.Node, item T, st BreadcrumbItemState),
 	opts ...BreadcrumbOpts[T],
-) ui.Handle {
+) ui.Node {
 	root := ui.Row(c)
 	var o BreadcrumbOpts[T]
 	if len(opts) > 0 {

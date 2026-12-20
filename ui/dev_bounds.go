@@ -8,7 +8,7 @@ import (
 	"ekesti.dev/etch/internal/rt"
 )
 
-func (v *View) buildLiveLocalTransform2D(tr *transformNodeState, box *layoutBox, bank *rt.ChannelBank) scene.Transform2D {
+func (v *Root) buildLiveLocalTransform2D(tr *transformNodeState, box *layoutBox, bank *rt.ChannelBank) scene.Transform2D {
 	if tr == nil {
 		return scene.Transform2D{1, 0, 0, 1, 0, 0}
 	}
@@ -24,7 +24,7 @@ func (v *View) buildLiveLocalTransform2D(tr *transformNodeState, box *layoutBox,
 	rot := tr.rot
 	hasRot := tr.hasRot
 
-	readLive := func(f Float) (float32, bool) {
+	readLive := func(f Channel) (float32, bool) {
 		if f.handle == 0 {
 			return 0, false
 		}
@@ -74,7 +74,7 @@ func (v *View) buildLiveLocalTransform2D(tr *transformNodeState, box *layoutBox,
 	return t2
 }
 
-func (v *View) applyDevNodeLocalTransform(id NodeID, r geom.RectF, bank *rt.ChannelBank) geom.RectF {
+func (v *Root) applyDevNodeLocalTransform(id NodeID, r geom.RectF, bank *rt.ChannelBank) geom.RectF {
 	vis := v.vis(id)
 	if !vis.HasTransform {
 		return r
@@ -105,7 +105,7 @@ func (v *View) applyDevNodeLocalTransform(id NodeID, r geom.RectF, bank *rt.Chan
 	return r
 }
 
-func (v *View) resolveDevNodeBounds(id NodeID, local geom.RectF) geom.RectF {
+func (v *Root) resolveDevNodeBounds(id NodeID, local geom.RectF) geom.RectF {
 	if id == 0 || int(id) >= v.nodeLen() || !v.nodeAlive(id) {
 		return local
 	}
@@ -180,7 +180,7 @@ func intersectDevRect(a, b geom.RectF) geom.RectF {
 	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
-func (v *View) resolveDevNodeClipRect(p NodeID) geom.RectF {
+func (v *Root) resolveDevNodeClipRect(p NodeID) geom.RectF {
 	box := v.box(p)
 	cx, cy, cw, ch := float64(box.AbsX), float64(box.AbsY), float64(box.Rect[2]), float64(box.Rect[3])
 	var bt, br, bb, bl float64
@@ -225,7 +225,7 @@ func (v *View) resolveDevNodeClipRect(p NodeID) geom.RectF {
 }
 
 // resolveDevNodeVisibleRect computes a node's clipped visible rectangle in live surface-space DIPs.
-func (v *View) resolveDevNodeVisibleRect(id NodeID, screenBounds geom.RectF) geom.RectF {
+func (v *Root) resolveDevNodeVisibleRect(id NodeID, screenBounds geom.RectF) geom.RectF {
 	if id == 0 || int(id) >= v.nodeLen() || !v.nodeAlive(id) || screenBounds.W <= 0 || screenBounds.H <= 0 {
 		return geom.RectF{}
 	}

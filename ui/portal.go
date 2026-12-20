@@ -60,7 +60,7 @@ type portalEntry struct {
 	modalActive bool
 }
 
-func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
+func (v *Root) upsertPortalStack(id NodeID, opts PortalOpts) {
 	for i := range v.portalStack {
 		if v.portalStack[i].node == id {
 			v.portalStack[i].opts = opts
@@ -72,7 +72,7 @@ func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
 	v.portalStack = append(v.portalStack, portalEntry{node: id, seq: v.portalSeq, zOrder: cmp.Or(opts.ZOrder, 1000+int32(v.portalSeq)), opts: opts})
 }
 
-func (v *View) syncPortalStack() {
+func (v *Root) syncPortalStack() {
 	if v == nil {
 		return
 	}
@@ -127,15 +127,15 @@ func (v *View) syncPortalStack() {
 	_ = orderChanged
 }
 
-func (v *View) isPortalNode(id NodeID) bool {
+func (v *Root) isPortalNode(id NodeID) bool {
 	return id != 0 && v.nodeAlive(id) && v.hdr(id).Flags&nodeFlagPortal != 0
 }
-func (v *View) isModalPortalNode(id NodeID) bool { return v.isPortalNode(id) && v.portals[id].Modal }
-func (v *View) isVisiblePortal(p *portalEntry) bool {
+func (v *Root) isModalPortalNode(id NodeID) bool { return v.isPortalNode(id) && v.portals[id].Modal }
+func (v *Root) isVisiblePortal(p *portalEntry) bool {
 	return v.isPortalNode(p.node) && v.isNodeVisibleInTree(p.node)
 }
 
-func (v *View) topModalPortal() *portalEntry {
+func (v *Root) topModalPortal() *portalEntry {
 	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		if p := &v.portalStack[i]; p.opts.Modal && v.isVisiblePortal(p) {
@@ -145,14 +145,14 @@ func (v *View) topModalPortal() *portalEntry {
 	return nil
 }
 
-func (v *View) isInModalExemptPortal(id NodeID) bool {
+func (v *Root) isInModalExemptPortal(id NodeID) bool {
 	v.syncPortalStack()
 	return slices.ContainsFunc(v.portalStack, func(p portalEntry) bool {
 		return p.opts.ModalExempt && v.isVisiblePortal(&p) && v.isDescendantOrEqual(id, p.node)
 	})
 }
 
-func (v *View) dismissModalByID(id NodeID) {
+func (v *Root) dismissModalByID(id NodeID) {
 	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		if p := v.portalStack[i]; p.node == id && p.opts.DismissOnOutside && p.opts.OnDismiss != nil {
@@ -162,7 +162,7 @@ func (v *View) dismissModalByID(id NodeID) {
 	}
 }
 
-func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, _ hit.RouterResult, target NodeID) bool {
+func (v *Root) maybeDismissTopPortalOutside(ev input.SurfaceEvent, _ hit.RouterResult, target NodeID) bool {
 	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; ev.Button == 0 && i >= 0; i-- {
 		if p := &v.portalStack[i]; v.isVisiblePortal(p) {
@@ -183,8 +183,8 @@ func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, _ hit.RouterR
 	return false
 }
 
-func (v *View) dismissTopPortalOnEscape() bool { return v.dismissTopPortalAboveTargetOnEscape(0) }
-func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
+func (v *Root) dismissTopPortalOnEscape() bool { return v.dismissTopPortalAboveTargetOnEscape(0) }
+func (v *Root) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		if p := &v.portalStack[i]; v.isVisiblePortal(p) {
@@ -203,7 +203,7 @@ func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 	return false
 }
 
-func (v *View) measureFitContent(maxW, maxH float32) (w, h float32) {
+func (v *Root) measureFitContent(maxW, maxH float32) (w, h float32) {
 	if v == nil || v.detached.Load() {
 		return 0, 0
 	}
@@ -228,7 +228,7 @@ func (v *View) measureFitContent(maxW, maxH float32) (w, h float32) {
 	return w, h
 }
 
-func (v *View) reportFitContentSize() {
+func (v *Root) reportFitContentSize() {
 	if v == nil || v.surf == nil || !v.surf.HasContentSize() {
 		return
 	}
@@ -241,7 +241,7 @@ func (v *View) reportFitContentSize() {
 	}
 }
 
-func (v *View) fitContentFrame() bool {
+func (v *Root) fitContentFrame() bool {
 	if v == nil || v.detached.Load() {
 		return false
 	}
@@ -277,7 +277,7 @@ type flyoutCloseListener struct {
 // Flyout controls a child OS flyout window opened via Ctx.OpenFlyout.
 type Flyout struct {
 	f         rt.Flyout
-	view      *View
+	view      *Root
 	once      sync.Once
 	mu        sync.Mutex
 	closed    bool
@@ -342,7 +342,7 @@ func (h *Flyout) Close() { h.with(func(f rt.Flyout) { f.Close(); h.handleClose()
 
 // OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
 // sharing text, GPU resources, and active Provide context. Returns nil when headless or unsupported.
-func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
+func (v *Root) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 	if v == nil || v.detached.Load() || root == nil || v.surf == nil {
 		return nil
 	}

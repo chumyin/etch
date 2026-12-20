@@ -134,7 +134,7 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 								Gap(6).
 								Radius(4).
 								Bg(ColWell).
-								Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+								Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
 								Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) { st.JumpToElement(id) }).
@@ -157,7 +157,7 @@ func renderPixelSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 							Gap(6).
 							Radius(4).
 							Bg(ColWell).
-							Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+							Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 							Cross(ui.AlignCenter).
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {

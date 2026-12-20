@@ -61,7 +61,7 @@ func TestZeroValueEmbeddablePrimitivesAndUseT(t *testing.T) {
 				})
 			})
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -144,7 +144,7 @@ func TestForComparableAutoDiffAndZeroAlloc(t *testing.T) {
 		Col(c).Fill().Body(func() {
 			For(c, list, keyFn, renderRow)
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 	if rowBuilds[1] != 1 || rowBuilds[2] != 1 || rowBuilds[3] != 1 {
@@ -194,7 +194,7 @@ func TestForComparableAutoDiffAndZeroAlloc(t *testing.T) {
 				Box(ic).Size(Fill, Px(20))
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vNC.Detach()
 	vNC.rebuildFrame()
 	ncList.Set([]nonCompItem{{ID: 1, Tags: []string{"a", "b"}}, {ID: 2, Tags: []string{"c"}}})
@@ -217,7 +217,7 @@ func TestRefCommandsGoroutineSafe(t *testing.T) {
 				drawCount.Add(1)
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
@@ -307,7 +307,7 @@ func TestTargetedFocusReadsO1AndMountOrder(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
@@ -382,7 +382,7 @@ func TestHandleOnUnmount(t *testing.T) {
 			Box(c).Size(Px(20), Px(20)).
 				OnUnmount(func() { events = append(events, "root-sibling") })
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 	// Rebuilding while mounted reuses nodes — OnUnmount must NOT fire.
@@ -425,7 +425,7 @@ func TestHandleBindingsZeroAlloc(t *testing.T) {
 			Rotate(f).
 			Width(f).
 			Height(f)
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 

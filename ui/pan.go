@@ -57,7 +57,7 @@ func (st *panGestureState) emit(phase PanPhase, ev *InputEvent, stepX, stepY flo
 	st.opts.OnPan(&pe)
 }
 
-func (v *View) setPanCursor(id NodeID, cur input.Cursor) {
+func (v *Root) setPanCursor(id NodeID, cur input.Cursor) {
 	if v == nil {
 		return
 	}
@@ -69,7 +69,7 @@ func (v *View) setPanCursor(id NodeID, cur input.Cursor) {
 	}
 }
 
-func (h Handle) OnPan(opts PanOpts) Handle {
+func (h Node) OnPan(opts PanOpts) Node {
 	if !h.ok() {
 		return h
 	}

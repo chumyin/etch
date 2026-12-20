@@ -896,8 +896,8 @@ func Root(c *ui.Ctx, m *Model) {
 
 		// Main tabbed sections
 		nav.Tabs(c, m.Section, allSections, func(c *ui.Ctx, api nav.TabsAPI[Section]) {
-			api.TabList(c, func(render func(func(*ui.Ctx, ui.Handle, Section, nav.TabState))) {
-				render(func(c *ui.Ctx, h ui.Handle, item Section, st nav.TabState) {
+			api.TabList(c, func(render func(func(*ui.Ctx, ui.Node, Section, nav.TabState))) {
+				render(func(c *ui.Ctx, h ui.Node, item Section, st nav.TabState) {
 					tabBg := p.surface
 					tabFg := p.fg
 					if st.Selected {
@@ -913,31 +913,31 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 			}).Gap(8)
 
-			api.Panel(c, SectionOverview, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+			api.Panel(c, SectionOverview, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 				h.W(ui.Fill).H(ui.Flex(1)).Bg(p.surface).Radius(10).PadAll(16).
 					Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 					renderOverview(c, m, p, tr, env)
 				})
 			})
-			api.Panel(c, SectionPaths, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+			api.Panel(c, SectionPaths, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 				h.W(ui.Fill).H(ui.Flex(1)).Bg(p.surface).Radius(10).PadAll(16).
 					Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 					renderPaths(c, m, p, tr)
 				})
 			})
-			api.Panel(c, SectionActions, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+			api.Panel(c, SectionActions, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 				h.W(ui.Fill).H(ui.Flex(1)).Bg(p.surface).Radius(10).PadAll(16).
 					Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 					renderActions(c, m, p, tr)
 				})
 			})
-			api.Panel(c, SectionSpelling, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+			api.Panel(c, SectionSpelling, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 				h.W(ui.Fill).H(ui.Flex(1)).Bg(p.surface).Radius(10).PadAll(16).
 					Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 					renderSpelling(c, m, p, tr)
 				})
 			})
-			api.Panel(c, SectionUpdater, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+			api.Panel(c, SectionUpdater, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 				h.W(ui.Fill).H(ui.Flex(1)).Bg(p.surface).Radius(10).PadAll(16).
 					Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 					renderUpdater(c, m, p, tr)

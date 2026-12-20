@@ -93,9 +93,9 @@ func TestSystemDesktopAllSectionsAndMockHooks(t *testing.T) {
 	m := NewModel(&h)
 	defer m.Close()
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   960,
 		Height:  640,

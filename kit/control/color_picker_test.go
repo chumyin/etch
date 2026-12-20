@@ -69,7 +69,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	var lastParts control.ColorPickerParts
 	var svRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			lastParts = parts
@@ -85,7 +85,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 			TestID:    "accent-picker",
 			OnChange:  func(c ui.Color) { changes = append(changes, c) },
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 180, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 180, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestColorPickerWithoutAlpha(t *testing.T) {
 	colState := ui.NewState(ui.Hex(0x336699))
 	var partsOut control.ColorPickerParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			partsOut = parts
 			parts.Root.Gap(6)
@@ -248,7 +248,7 @@ func TestColorPickerWithoutAlpha(t *testing.T) {
 			ShowAlpha: false,
 			Label:     "Solid",
 		})
-	}, uitest.TestViewOptions{Width: 160, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 160, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

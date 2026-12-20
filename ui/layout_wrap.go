@@ -7,7 +7,7 @@ type wrapLineItem struct {
 	mainUsed, crossSize, maxBase float32
 }
 
-func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	hdr, st := v.hdr(parent), v.sty(parent)
 	colGap, rowGap := st.GapCol, st.GapRow
 	alignContent, mainAl, crossAl := st.AlignContent, st.MainAlign, st.CrossAlign

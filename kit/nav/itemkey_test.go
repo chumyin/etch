@@ -27,7 +27,7 @@ func navItems() []navItem {
 
 func navItemKey(it navItem) string { return it.ID }
 
-func clickAt(tv *uitest.TestView, x, y float64) {
+func clickAt(tv *uitest.TestRoot, x, y float64) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: y})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y})
@@ -43,17 +43,17 @@ func TestTabsNonComparableItemKeySwitching(t *testing.T) {
 	var shownPanel string
 	var changes []string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(300), ui.Px(120)).Body(func() {
 			nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[navItem]) {
-				api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Handle, navItem, nav.TabState))) {
-					renderTabs(func(c *ui.Ctx, h ui.Handle, _ navItem, st nav.TabState) {
+				api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Node, navItem, nav.TabState))) {
+					renderTabs(func(c *ui.Ctx, h ui.Node, _ navItem, st nav.TabState) {
 						selected[st.Index] = st.Selected
 						h.Size(ui.Px(80), ui.Px(32))
 					})
 				}).Size(ui.Fill, ui.Px(32))
 				for _, it := range items {
-					api.Panel(c, it, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+					api.Panel(c, it, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 						if st.Shown {
 							shownPanel = it.ID
 						}
@@ -65,7 +65,7 @@ func TestTabsNonComparableItemKeySwitching(t *testing.T) {
 				OnChange:  func(it navItem) { changes = append(changes, it.ID) },
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -100,12 +100,12 @@ func TestSegmentedNonComparableItemKeySwitching(t *testing.T) {
 	var lastParts nav.SegmentedParts[navItem]
 	var changes []string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(300), ui.Px(40)).Body(func() {
 			nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[navItem]) {
 				lastParts = parts
 				parts.Indicator()
-				parts.RenderItems(func(c *ui.Ctx, h ui.Handle, _ navItem, st nav.SegmentedItemState) {
+				parts.RenderItems(func(c *ui.Ctx, h ui.Node, _ navItem, st nav.SegmentedItemState) {
 					selected[st.Index] = st.Selected
 					h.Size(ui.Px(60), ui.Px(28))
 				})
@@ -114,7 +114,7 @@ func TestSegmentedNonComparableItemKeySwitching(t *testing.T) {
 				OnChange: func(it navItem) { changes = append(changes, it.ID) },
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 40, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 40, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -148,14 +148,14 @@ func TestSegmentedIndicatorIsLazy(t *testing.T) {
 	items := []string{"a", "b"}
 	active := ui.NewState("a")
 	var rootKey ui.NodeKey
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 			rootKey = parts.Root.Key()
-			parts.RenderItems(func(c *ui.Ctx, h ui.Handle, _ string, _ nav.SegmentedItemState) {
+			parts.RenderItems(func(c *ui.Ctx, h ui.Node, _ string, _ nav.SegmentedItemState) {
 				h.Size(ui.Px(40), ui.Px(20))
 			})
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 40, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 40, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -180,7 +180,7 @@ func expectNotComparablePanic(t *testing.T, want string, build func(c *ui.Ctx)) 
 			t.Fatalf("panic = %q, want substring %q", msg, want)
 		}
 	}()
-	tv, err := uitest.NewTestView(build, uitest.TestViewOptions{Width: 200, Height: 40, Scale: 1, Backend: "software"})
+	tv, err := uitest.NewTestRoot(build, uitest.TestRootOpts{Width: 200, Height: 40, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -206,8 +206,8 @@ func TestSegmentedNonComparableWithoutItemKeyPanics(t *testing.T) {
 	})
 }
 
-func countChildren(tv *uitest.TestView, key ui.NodeKey) int {
-	snap := tv.View().Dev().TreeSnapshot()
+func countChildren(tv *uitest.TestRoot, key ui.NodeKey) int {
+	snap := tv.Root().Dev().TreeSnapshot()
 	var id ui.NodeID
 	found := false
 	for _, n := range snap {

@@ -32,7 +32,7 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 				Box(c).Size(Px(100), Px(800))
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	scrollYOffset := float32(42)
@@ -119,7 +119,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	dt := 8 * time.Millisecond
@@ -199,7 +199,7 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 
 func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 	leafCol := NewState(Hex(0x2563EB))
-	var rowHandle Handle
+	var rowHandle Node
 
 	v := newHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
 		Col(c).Size(Px(400), Px(200)).Bg(Hex(0xFFFFFF)).Body(func() {
@@ -212,7 +212,7 @@ func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
 					})
 				})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	dt := 16 * time.Millisecond

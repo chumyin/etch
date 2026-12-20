@@ -19,13 +19,13 @@ import (
 func TestSliderUnitRangeDefaultStepAndExplicitZeroMax(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(0.0)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(10, 10)
 			parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
 			parts.Thumb().Size(ui.Px(16), ui.Px(16))
 		}, control.SliderOpts{Min: 0, Max: 1, Label: "Opacity"})
-	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -43,12 +43,12 @@ func TestSliderUnitRangeDefaultStepAndExplicitZeroMax(t *testing.T) {
 	// Explicit [0, 0] range with HasMax: true must stay clamped to 0.
 	zVal := ui.NewState(50.0)
 	var gotVal float64
-	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv2, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Slider(c, zVal, func(c *ui.Ctx, parts control.SliderParts) {
 			gotVal = parts.Value
 			parts.Root.Size(ui.Px(100), ui.Px(24))
 		}, control.SliderOpts{Min: 0, Max: 0, HasMax: true})
-	}, uitest.TestViewOptions{Width: 140, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 140, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -62,21 +62,21 @@ func TestSliderUnitRangeDefaultStepAndExplicitZeroMax(t *testing.T) {
 func TestColorPickerUsesGPUGradientsLowItemCount(t *testing.T) {
 	t.Parallel()
 	col := ui.NewState(ui.RGBA(0.9, 0.2, 0.1, 1))
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.ColorPicker(c, col, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			ui.Col(c).Size(ui.Px(220), ui.Px(220)).Gap(8).Body(func() {
 				parts.SVPlane().Size(ui.Px(200), ui.Px(160))
 				parts.HueBar().Size(ui.Px(200), ui.Px(18))
 			})
 		}, control.ColorPickerOpts{ShowAlpha: false})
-	}, uitest.TestViewOptions{Width: 240, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	ws := uibridge.Surface(tv.View()).WorkScene()
+	ws := uibridge.Surface(tv.Root()).WorkScene()
 	var gradCount, activeCount int
 	for _, it := range ws.Items {
 		if it.Geom[2] <= 0 || it.Geom[3] <= 0 {
@@ -126,7 +126,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			name: "ToggleButton",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				st := ui.UseState(c, false)
-				control.ToggleButton(c, st, func(_ *ui.Ctx, h ui.Handle, _ bool) {
+				control.ToggleButton(c, st, func(_ *ui.Ctx, h ui.Node, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.ToggleButtonOpts{
 					Label:    "Bold",
@@ -147,7 +147,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			name: "Disclosure",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				st := ui.UseState(c, false)
-				control.Disclosure(c, st, func(_ *ui.Ctx, h ui.Handle, _ bool) {
+				control.Disclosure(c, st, func(_ *ui.Ctx, h ui.Node, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, nil, control.DisclosureOpts{
 					Label:        "Details",
@@ -173,7 +173,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			name: "RadioGroup",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				st := ui.UseState(c, "")
-				control.RadioGroup(c, st, []string{"A"}, func(_ *ui.Ctx, h ui.Handle, _ string, _ control.RadioItemState) {
+				control.RadioGroup(c, st, []string{"A"}, func(_ *ui.Ctx, h ui.Node, _ string, _ control.RadioItemState) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.RadioGroupOpts[string]{
 					OnChange: func(string) { *activated++ },
@@ -185,7 +185,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			name: "Checkbox",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				st := ui.UseState(c, control.CheckUnchecked)
-				control.Checkbox(c, st, func(_ *ui.Ctx, h ui.Handle, _ control.CheckState) {
+				control.Checkbox(c, st, func(_ *ui.Ctx, h ui.Node, _ control.CheckState) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.CheckboxOpts{
 					Label:    "Accept",
@@ -198,7 +198,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			name: "Toggle",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				st := ui.UseState(c, false)
-				control.Toggle(c, st, func(_ *ui.Ctx, h ui.Handle, _ bool) {
+				control.Toggle(c, st, func(_ *ui.Ctx, h ui.Node, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.ToggleOpts{
 					Label:    "Notify",
@@ -211,7 +211,7 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 			name: "CheckboxGroup",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				sel := focus.UseSelectionModel[string](c, focus.SelectionMultiple)
-				control.CheckboxGroup(c, sel, []string{"X"}, func(_ *ui.Ctx, h ui.Handle, _ string, _ bool) {
+				control.CheckboxGroup(c, sel, []string{"X"}, func(_ *ui.Ctx, h ui.Node, _ string, _ bool) {
 					h.Ref(ref).Size(ui.Px(80), ui.Px(28))
 				}, control.CheckboxGroupOpts[string]{
 					OnChange: func([]string) { *activated++ },
@@ -229,10 +229,10 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 					activated := 0
 					shortcutHits := 0
 					ref := &ui.Ref{}
-					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+					tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 						ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 						tc.build(c, ref, &activated)
-					}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})
+					}, uitest.TestRootOpts{Width: 160, Height: 80, Scale: 1, Backend: "software"})
 					if err != nil {
 						t.Fatalf("NewTestView: %v", err)
 					}
@@ -256,9 +256,9 @@ func TestControlsIgnoreModifiedActivateKeysAndAllowWindowShortcuts(t *testing.T)
 				for _, key := range tc.allowKeys {
 					activated := 0
 					ref := &ui.Ref{}
-					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+					tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 						tc.build(c, ref, &activated)
-					}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})
+					}, uitest.TestRootOpts{Width: 160, Height: 80, Scale: 1, Backend: "software"})
 					if err != nil {
 						t.Fatalf("NewTestView: %v", err)
 					}

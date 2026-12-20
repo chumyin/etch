@@ -38,19 +38,19 @@ func TestSplitPaneIgnoresModifiedEnterAndAllowsWindowShortcut(t *testing.T) {
 			ratio := ui.NewState[float32](0.5)
 			shortcutHits := 0
 			var sashKey ui.NodeKey
-			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 				pane.SplitPane(c, ratio,
-					func(_ *ui.Ctx, _ ui.Handle) {},
-					func(_ *ui.Ctx, _ ui.Handle) {},
-					func(_ *ui.Ctx, h ui.Handle, _ pane.SashState) { sashKey = h.Key() },
+					func(_ *ui.Ctx, _ ui.Node) {},
+					func(_ *ui.Ctx, _ ui.Node) {},
+					func(_ *ui.Ctx, h ui.Node, _ pane.SashState) { sashKey = h.Key() },
 					pane.SplitPaneOpts{
 						Orientation: focus.Horizontal,
 						Collapsible: true,
 						SashSize:    6,
 					},
 				).Size(ui.Px(206), ui.Px(100))
-			}, uitest.TestViewOptions{Width: 206, Height: 100, Scale: 1, Backend: "software"})
+			}, uitest.TestRootOpts{Width: 206, Height: 100, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView: %v", err)
 			}
@@ -72,18 +72,18 @@ func TestSplitPaneIgnoresModifiedEnterAndAllowsWindowShortcut(t *testing.T) {
 	for _, mod := range []input.Modifiers{0, input.ModShift} {
 		ratio := ui.NewState[float32](0.5)
 		var sashKey ui.NodeKey
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			pane.SplitPane(c, ratio,
-				func(_ *ui.Ctx, _ ui.Handle) {},
-				func(_ *ui.Ctx, _ ui.Handle) {},
-				func(_ *ui.Ctx, h ui.Handle, _ pane.SashState) { sashKey = h.Key() },
+				func(_ *ui.Ctx, _ ui.Node) {},
+				func(_ *ui.Ctx, _ ui.Node) {},
+				func(_ *ui.Ctx, h ui.Node, _ pane.SashState) { sashKey = h.Key() },
 				pane.SplitPaneOpts{
 					Orientation: focus.Horizontal,
 					Collapsible: true,
 					SashSize:    6,
 				},
 			).Size(ui.Px(206), ui.Px(100))
-		}, uitest.TestViewOptions{Width: 206, Height: 100, Scale: 1, Backend: "software"})
+		}, uitest.TestRootOpts{Width: 206, Height: 100, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}
@@ -105,16 +105,16 @@ func TestSidebarCollapseExpandAndARIA(t *testing.T) {
 	var collapseEvents []bool
 	var st *pane.SidebarState
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		st = pane.UseSidebarState(c, 180, false)
 		pane.Sidebar(c,
-			func(c *ui.Ctx, h ui.Handle, api pane.SidebarAPI) {
+			func(c *ui.Ctx, h ui.Node, api pane.SidebarAPI) {
 				toggleRef = ui.Use[ui.Ref](c)
 				h.OnLayout(func(b, _ geom.RectF) { sideBounds = b }).Body(func() {
 					api.ToggleButton(c).Ref(toggleRef).Size(ui.Px(32), ui.Px(28))
 				})
 			},
-			func(_ *ui.Ctx, h ui.Handle) {
+			func(_ *ui.Ctx, h ui.Node) {
 				h.OnLayout(func(b, _ geom.RectF) { contentBounds = b })
 			},
 			nil,
@@ -132,7 +132,7 @@ func TestSidebarCollapseExpandAndARIA(t *testing.T) {
 				OnCollapse:     func(v bool) { collapseEvents = append(collapseEvents, v) },
 			},
 		).Size(ui.Px(600), ui.Px(300))
-	}, uitest.TestViewOptions{Width: 600, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 600, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -214,14 +214,14 @@ func TestSidebarDragResizeClampTrailingAndKeyboard(t *testing.T) {
 
 	// Width = 606, HandleSize = 6, trailing sidebar on the right:
 	// initial content=[0..400], handle=[400..406], sidebar=[406..606].
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.OnWindowShortcut(c, input.KeyEnter, input.ModPrimary, func() { shortcutHits++ })
 		pane.Sidebar(c,
-			func(_ *ui.Ctx, h ui.Handle, _ pane.SidebarAPI) {
+			func(_ *ui.Ctx, h ui.Node, _ pane.SidebarAPI) {
 				h.OnLayout(func(b, _ geom.RectF) { sideBounds = b })
 			},
-			func(_ *ui.Ctx, _ ui.Handle) {},
-			func(_ *ui.Ctx, h ui.Handle, st pane.SidebarHandleState) {
+			func(_ *ui.Ctx, _ ui.Node) {},
+			func(_ *ui.Ctx, h ui.Node, st pane.SidebarHandleState) {
 				lastHandle = st
 				handleKey = h.Key()
 				h.OnLayout(func(b, _ geom.RectF) { handleBounds = b })
@@ -241,7 +241,7 @@ func TestSidebarDragResizeClampTrailingAndKeyboard(t *testing.T) {
 				OnDragEnd:    func(w float32) { dragEnds = append(dragEnds, w) },
 			},
 		).Size(ui.Px(606), ui.Px(300))
-	}, uitest.TestViewOptions{Width: 606, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 606, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -362,18 +362,18 @@ func TestPanelGroupMultiPaneDragSpilloverAndReset(t *testing.T) {
 	// Initial sizes: 100, 200, 100. Handles at x=100..106 and x=306..312.
 	for i := range specs {
 		idx := i
-		specs[i].Render = func(_ *ui.Ctx, h ui.Handle, _ pane.PanelState) {
+		specs[i].Render = func(_ *ui.Ctx, h ui.Node, _ pane.PanelState) {
 			h.OnLayout(func(b, _ geom.RectF) { paneBounds[idx] = b })
 		}
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		st = pane.UsePanelGroupState(c, specs)
 		pane.PanelGroup(c, st, specs, pane.PanelGroupOpts{
 			Orientation: focus.Horizontal,
 			HandleSize:  6,
 			Label:       "Workbench",
-			RenderHandle: func(_ *ui.Ctx, h ui.Handle, s pane.PanelHandleState) {
+			RenderHandle: func(_ *ui.Ctx, h ui.Node, s pane.PanelHandleState) {
 				h.OnLayout(func(b, _ geom.RectF) { handleBounds[s.Index] = b })
 			},
 			OnDragEnd: func(sz []float32) {
@@ -381,7 +381,7 @@ func TestPanelGroupMultiPaneDragSpilloverAndReset(t *testing.T) {
 				lastDragEnd = sz
 			},
 		}).Size(ui.Px(412), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 412, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 412, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -484,7 +484,7 @@ func TestPanelGroupVerticalKeyboardResizeAndModifiedKeyPassthrough(t *testing.T)
 	var handleKey ui.NodeKey
 	shortcutHits := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.OnWindowShortcut(c, input.KeyEnter, input.ModPrimary, func() { shortcutHits++ })
 		ui.OnWindowShortcut(c, input.KeyDown, input.ModAlt, func() { shortcutHits++ })
 		pane.PanelGroup(c, st, specs, pane.PanelGroupOpts{
@@ -492,11 +492,11 @@ func TestPanelGroupVerticalKeyboardResizeAndModifiedKeyPassthrough(t *testing.T)
 			HandleSize:  6,
 			Step:        0.05,
 			LargeStep:   0.15,
-			RenderHandle: func(_ *ui.Ctx, h ui.Handle, _ pane.PanelHandleState) {
+			RenderHandle: func(_ *ui.Ctx, h ui.Node, _ pane.PanelHandleState) {
 				handleKey = h.Key()
 			},
 		}).Size(ui.Px(300), ui.Px(406))
-	}, uitest.TestViewOptions{Width: 300, Height: 406, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 406, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

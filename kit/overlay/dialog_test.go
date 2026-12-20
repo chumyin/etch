@@ -18,7 +18,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	var reasons []ui.DismissReason
 	var trigKey, btn1Key, btn2Key ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			trigKey = ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().OnClick(func(*ui.InputEvent) {
 				bgClicks++
@@ -39,7 +39,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 				},
 			})
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 	open := ui.NewState(true)
 	var closedByProgram bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.AlertDialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
 				d.Panel.Size(ui.Px(160), ui.Px(80)).Body(func() {
@@ -130,7 +130,7 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 				})
 			}, overlay.DialogOpts{Label: "Delete confirmation"})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestSheetDockingEdges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			open := ui.NewState(true)
-			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 				ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 					overlay.Sheet(c, open, tc.side, func(c *ui.Ctx, d overlay.DialogParts) {
 						if tc.w > 0 {
@@ -209,7 +209,7 @@ func TestSheetDockingEdges(t *testing.T) {
 						}
 					}, overlay.DialogOpts{Label: tc.name})
 				})
-			}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+			}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView: %v", err)
 			}
@@ -245,7 +245,7 @@ func TestModalDialogStopsEscapeBubbleToRoot(t *testing.T) {
 	rootEscape := 0
 	dismissed := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Fill().OnKeyDown(func(ev *ui.InputEvent) {
 			if ev.Key == input.KeyEscape {
 				rootEscape++
@@ -263,7 +263,7 @@ func TestModalDialogStopsEscapeBubbleToRoot(t *testing.T) {
 				},
 			})
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

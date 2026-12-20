@@ -21,7 +21,7 @@ import (
 	"ekesti.dev/etch/internal/rt"
 )
 
-func (v *View) invalidateAllRetainedSegments() {
+func (v *Root) invalidateAllRetainedSegments() {
 	for i := 2; i < len(v.scopes); i++ {
 		if v.scopes[i].alive {
 			v.scopes[i].seg.valid = false
@@ -41,12 +41,12 @@ func (v *View) invalidateAllRetainedSegments() {
 	}
 }
 
-func (v *View) invalidateRetainedSegmentsForAtlasRepack() {
+func (v *Root) invalidateRetainedSegmentsForAtlasRepack() {
 	v.invalidateAllRetainedSegments()
 	clear(v.glyphPathCache)
 }
 
-func (v *View) reuseRetainedSeg(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *nodeHeader) {
+func (v *Root) reuseRetainedSeg(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *nodeHeader) {
 	rs.ctx.xfIdx, rs.ctx.clipIdx = sc.xfIdx, sc.clipIdx
 	v.flushChrome(ws, false)
 	rs.orderIdx = uint32(len(ws.txn.Order))
@@ -55,7 +55,7 @@ func (v *View) reuseRetainedSeg(rs *retainedSeg, ws *emitWalkState, sc *segEmitC
 	hdr.Flags |= nodeFlagEmitted
 }
 
-func (v *View) prepareRetainedSegEmit(rs *retainedSeg, ws *emitWalkState) {
+func (v *Root) prepareRetainedSegEmit(rs *retainedSeg, ws *emitWalkState) {
 	v.flushChrome(ws, false)
 	if rs.segID == 0 {
 		rs.segID = v.allocSegID()
@@ -63,7 +63,7 @@ func (v *View) prepareRetainedSegEmit(rs *retainedSeg, ws *emitWalkState) {
 	v.enc.ResetOpenSegmentBase()
 }
 
-func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *nodeHeader) {
+func (v *Root) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *segEmitCtx, hdr *nodeHeader) {
 	rs.ctx = *sc
 	rs.orderIdx = uint32(len(ws.txn.Order))
 	ws.txn.Order = append(ws.txn.Order, rt.OrderEntry{ID: rs.segID, BaseXF: sc.xfIdx, BaseClip: sc.clipIdx})
@@ -72,7 +72,7 @@ func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *se
 	hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 }
 
-func (v *View) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
+func (v *Root) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
 	return !st.HasScroll && !vis.HasTransform && !vis.HasAnim && !vis.HasBg && !vis.HasBorder &&
 		!vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
@@ -80,7 +80,7 @@ func (v *View) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0
 }
 
-func (v *View) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
+func (v *Root) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
 	return hdr.FirstChild == 0 &&
 		!st.HasScroll && !vis.HasTransform && !vis.HasAnim &&
 		!vis.HasOpacity && !vis.Isolate &&
@@ -91,11 +91,11 @@ func (v *View) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFac
 		v.images[id] == nil && v.svgs[id] == nil
 }
 
-func (v *View) isPureRetainedTextLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, tx *textNodeState) bool {
+func (v *Root) isPureRetainedTextLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, tx *textNodeState) bool {
 	return false
 }
 
-func (v *View) isPureRetainedDrawLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, ds *drawNodeState) bool {
+func (v *Root) isPureRetainedDrawLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, ds *drawNodeState) bool {
 	if ds == nil || (ds.fn == nil && ds.overFn == nil) || hdr.Kind != nodeBox {
 		return false
 	}
@@ -105,7 +105,7 @@ func (v *View) isPureRetainedDrawLeaf(id NodeID, st *layoutStyle, vis *visualFac
 	return v.isPureRetainedLeafBase(id, st, vis, hdr)
 }
 
-func (v *View) invalidateNodeRetainedSeg(id NodeID, ws *emitWalkState) {
+func (v *Root) invalidateNodeRetainedSeg(id NodeID, ws *emitWalkState) {
 	hdr := v.hdr(id)
 	switch hdr.Kind {
 	case nodeScope:
@@ -133,7 +133,7 @@ func (v *View) invalidateNodeRetainedSeg(id NodeID, ws *emitWalkState) {
 	}
 }
 
-func (v *View) commitLeafRetainedSeg(seg *retainedSeg, absX, absY float32, emitLocalDmg, devOn, markValid bool) {
+func (v *Root) commitLeafRetainedSeg(seg *retainedSeg, absX, absY float32, emitLocalDmg, devOn, markValid bool) {
 	lb, hasLB := v.enc.OpenSegmentLocalBounds()
 	var dmgBuf [2]geom.RectF
 	var localDmg []geom.RectF
@@ -148,7 +148,7 @@ func (v *View) commitLeafRetainedSeg(seg *retainedSeg, absX, absY float32, emitL
 	}
 }
 
-func (v *View) emitDrawLeafSegment(txn *rt.SceneTxn, id NodeID, hdr *nodeHeader, box *layoutBox, vis *visualFacet, ds *drawNodeState, emitDamage, devOn bool) bool {
+func (v *Root) emitDrawLeafSegment(txn *rt.SceneTxn, id NodeID, hdr *nodeHeader, box *layoutBox, vis *visualFacet, ds *drawNodeState, emitDamage, devOn bool) bool {
 	v.enc.BeginLeafSegment()
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 	v.emitBoxShadows(id, hdr, vis, rect, false)
@@ -172,7 +172,7 @@ func (v *View) emitDrawLeafSegment(txn *rt.SceneTxn, id NodeID, hdr *nodeHeader,
 	return true
 }
 
-func (v *View) emitTextLeafSegment(txn *rt.SceneTxn, id NodeID, box *layoutBox, st *layoutStyle, vis *visualFacet, tx *textNodeState, col [4]float32, hasClip bool, clip geom.RectF, inDynScale, emitDamage, devOn bool) bool {
+func (v *Root) emitTextLeafSegment(txn *rt.SceneTxn, id NodeID, box *layoutBox, st *layoutStyle, vis *visualFacet, tx *textNodeState, col [4]float32, hasClip bool, clip geom.RectF, inDynScale, emitDamage, devOn bool) bool {
 	v.enc.BeginLeafSegment()
 	var insets Edge
 	if st.Pad != (Edge{}) || vis.HasBorder {
@@ -198,7 +198,7 @@ func (v *View) emitTextLeafSegment(txn *rt.SceneTxn, id NodeID, box *layoutBox, 
 	return true
 }
 
-func (v *View) emitDocBandSegment(txn *rt.SceneTxn, id NodeID, dl *text.DocLayout, bc *docBandCache, pStart, pEnd int, hash uint64, ox, oy, width, scale float32, col [4]float32, repackEpoch uint64, inDynScale, emitDamage, devOn bool) bool {
+func (v *Root) emitDocBandSegment(txn *rt.SceneTxn, id NodeID, dl *text.DocLayout, bc *docBandCache, pStart, pEnd int, hash uint64, ox, oy, width, scale float32, col [4]float32, repackEpoch uint64, inDynScale, emitDamage, devOn bool) bool {
 	startTxnXFs, startXFs, startClips := len(txn.Transforms), v.enc.TransformCount(), v.enc.ClipCount()
 	v.encodeDocBandLocked(dl, pStart, pEnd, ox, oy, col, inDynScale)
 	if devOn {
@@ -241,7 +241,7 @@ func (v *View) emitDocBandSegment(txn *rt.SceneTxn, id NodeID, dl *text.DocLayou
 	return true
 }
 
-func (v *View) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *layoutBox, ss *scopeSlot, scCtx *segEmitCtx, effZ int32, emitDamage bool) (skipped, retained bool) {
+func (v *Root) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *layoutBox, ss *scopeSlot, scCtx *segEmitCtx, effZ int32, emitDamage bool) (skipped, retained bool) {
 	startScopes, startOrder, svgStart := v.childScopeCounter, len(ws.txn.Order), v.svgEmitCount
 	v.enc.ResetOpenSegmentBase()
 	v.enc.BeginLeafSegment()
@@ -274,7 +274,7 @@ func (v *View) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *layoutBox
 	return skipped, true
 }
 
-func (v *View) captureSegEmitCtx(scale float32, hasClip bool, clip geom.RectF, inDynamicXF, inDynamicScale, inPassThrough bool) segEmitCtx {
+func (v *Root) captureSegEmitCtx(scale float32, hasClip bool, clip geom.RectF, inDynamicXF, inDynamicScale, inPassThrough bool) segEmitCtx {
 	curXF, curClip := v.enc.CurrentTransform(), v.enc.CurrentClip()
 	hasParClip, parClipNode := v.enc.CurrentClipSnap()
 	axisClip, axisRect := v.enc.AxisClipSnap()
@@ -296,7 +296,7 @@ func (v *View) captureSegEmitCtx(scale float32, hasClip bool, clip geom.RectF, i
 	}
 }
 
-func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, firstBand, lastBand int, ok bool) {
+func (v *Root) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, firstBand, lastBand int, ok bool) {
 	if tx == nil || tx.doc == nil || len(tx.docBands) == 0 || v.textSys == nil {
 		return nil, 0, 0, 0, false
 	}
@@ -350,7 +350,7 @@ func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, f
 	return dl, totalP, firstBand, lastBand, true
 }
 
-func (v *View) dirtySegOrder(id NodeID) uint32 {
+func (v *Root) dirtySegOrder(id NodeID) uint32 {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return math.MaxUint32
 	}
@@ -374,7 +374,7 @@ func (v *View) dirtySegOrder(id NodeID) uint32 {
 
 // canEmitRetainedSeedsInPlace checks whether every dirty node in dirtySegNodes is a valid
 // retained segment whose inherited transform/clip/layout context is unchanged.
-func (v *View) canEmitRetainedSeedsInPlace(scale float32, accessOn, devOn bool) bool {
+func (v *Root) canEmitRetainedSeedsInPlace(scale float32, accessOn, devOn bool) bool {
 	for _, id := range v.dirtySegNodes {
 		if id == 0 || int(id) >= v.nodeLen() {
 			return false
@@ -436,7 +436,7 @@ func (v *View) canEmitRetainedSeedsInPlace(scale float32, accessOn, devOn bool) 
 // emitDirtyRetainedSeeds re-emits each dirty retained segment directly into the store-backed
 // SceneTxn using the exact same leaf emitters as emitSubtreeZ (in orderIdx order).
 // Returns false if any segment breaks leaf constraints so emitSnapshot retries a root walk.
-func (v *View) emitDirtyRetainedSeeds(ws *emitWalkState) bool {
+func (v *Root) emitDirtyRetainedSeeds(ws *emitWalkState) bool {
 	if len(v.dirtySegNodes) > 1 {
 		for i := 1; i < len(v.dirtySegNodes); i++ {
 			id := v.dirtySegNodes[i]
@@ -559,7 +559,7 @@ func appendDocParaLocalDamage(dst []geom.RectF, ox, oy, width float32, bc *docBa
 
 // tryEmitRetainedLeaf is called by emitSubtreeZ to reuse a clean retained segment in O(1)
 // or re-encode a dirty retained segment directly into the store-backed SceneTxn.
-func (v *View) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *nodeHeader, box *layoutBox, st *layoutStyle, vis *visualFacet, effZ int32, exiting, hasClip bool, clip geom.RectF) (handled, skipped bool) {
+func (v *Root) tryEmitRetainedLeaf(id NodeID, ws *emitWalkState, hdr *nodeHeader, box *layoutBox, st *layoutStyle, vis *visualFacet, effZ int32, exiting, hasClip bool, clip geom.RectF) (handled, skipped bool) {
 	if ws.inPlaceOnly {
 		// Inside a scope leaf re-emit during seed-only mode: nested scopes/retained leaves
 		// cannot split order cleanly without a root walk; bump childScopeCounter to force fallback.

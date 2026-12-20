@@ -20,15 +20,15 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	var triggerRef *ui.Ref
 	var changes []bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Px(220), ui.Hug).Body(func() {
 			control.Disclosure(c, open,
-				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+				func(c *ui.Ctx, h ui.Node, isOpen bool) {
 					triggerRef = ui.Use[ui.Ref](c)
 					h.Ref(triggerRef).Size(ui.Fill, ui.Px(30))
 				},
-				func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
+				func(c *ui.Ctx, _ ui.Node, st control.DisclosureState) {
 					contentBuilds++
 					ui.Box(c).Size(ui.Fill, ui.Px(40)).Bind().Opacity(st.Progress)
 				},
@@ -39,7 +39,7 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -72,8 +72,8 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	for range 8 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	if uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount != 0 {
-		t.Fatalf("expected enter transition settled, active=%d", uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount)
+	if uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected enter transition settled, active=%d", uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount)
 	}
 
 	// Collapse via AccessCollapse -> stays mounted during Exiting, then unmounts cleanly
@@ -82,14 +82,14 @@ func TestDisclosureTransitionControlsAndActions(t *testing.T) {
 	if open.Peek() {
 		t.Fatal("AccessCollapse did not close Disclosure")
 	}
-	if uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount == 0 {
+	if uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount == 0 {
 		t.Fatal("expected active exit transition on close")
 	}
 	for range 8 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	if uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount != 0 {
-		t.Fatalf("expected 0 active tracks after exit settle, got %d", uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount)
+	if uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected 0 active tracks after exit settle, got %d", uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount)
 	}
 	tree, _ = tv.Harness().AccessTree()
 	trig, _ = findAccessByLabel(tree, "Details")
@@ -110,13 +110,13 @@ func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 	open := ui.NewState(true)
 	var innerState *ui.State[int]
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(200), ui.Hug).Body(func() {
 			control.Disclosure(c, open,
-				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+				func(c *ui.Ctx, h ui.Node, isOpen bool) {
 					h.Size(ui.Fill, ui.Px(28))
 				},
-				func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
+				func(c *ui.Ctx, _ ui.Node, st control.DisclosureState) {
 					innerState = ui.UseState(c, 0)
 					ui.Box(c).Size(ui.Fill, ui.Px(30))
 				},
@@ -126,7 +126,7 @@ func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -155,12 +155,12 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	var headerRefs [4]*ui.Ref
 	var changes [][]string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Accordion(c, openSingle, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
 			ref := ui.Use[ui.Ref](c)
 			headerRefs[parts.Index] = ref
 			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(30))
-			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
+			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Node, st control.DisclosureState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(40))
 			})
 		}, control.AccordionOpts[string]{
@@ -170,7 +170,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 			ItemDisabled: func(s string) bool { return s == "Billing" },
 			OnOpenChange: func(cur []string) { changes = append(changes, cur) },
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -229,18 +229,18 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 	openMulti := ui.NewState([]string{"One"})
 	var headerRefs [3]*ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Accordion(c, openMulti, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
 			ref := ui.Use[ui.Ref](c)
 			headerRefs[parts.Index] = ref
 			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(28))
-			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
+			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Node, st control.DisclosureState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(30))
 			})
 		}, control.AccordionOpts[string]{
 			Multiple: true,
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

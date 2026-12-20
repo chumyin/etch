@@ -45,11 +45,11 @@ type DatePickerOpts struct {
 	OnRangeSelect func(DateRange)
 	OnOpenChange  func(bool)
 	OnDismiss     func(focus.DismissReason)
-	RenderTrigger func(c *ui.Ctx, h ui.Handle, st DatePickerTriggerState)
-	RenderPopup   func(c *ui.Ctx, h ui.Handle, calendar func())
-	RenderHeader  func(c *ui.Ctx, h ui.Handle, st CalendarHeaderState)
-	RenderWeekday func(c *ui.Ctx, h ui.Handle, day time.Weekday)
-	RenderCell    func(c *ui.Ctx, h ui.Handle, st CalendarCellState)
+	RenderTrigger func(c *ui.Ctx, h ui.Node, st DatePickerTriggerState)
+	RenderPopup   func(c *ui.Ctx, h ui.Node, calendar func())
+	RenderHeader  func(c *ui.Ctx, h ui.Node, st CalendarHeaderState)
+	RenderWeekday func(c *ui.Ctx, h ui.Node, day time.Weekday)
+	RenderCell    func(c *ui.Ctx, h ui.Node, st CalendarCellState)
 }
 
 type datePickerMem struct {
@@ -67,7 +67,7 @@ type datePickerMem struct {
 // date and date range picking, dismisses on Escape or outside press, restores
 // focus to the trigger on Escape or selection close, and closes automatically
 // after a single date selection or a completed range.
-func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Handle {
+func DatePicker(c *ui.Ctx, opts ...DatePickerOpts) ui.Node {
 	var o DatePickerOpts
 	if len(opts) > 0 {
 		o = opts[0]

@@ -34,7 +34,7 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 				active := ui.UseState(c, "Day")
 				nav.Segmented(c, active, []string{"Day", "Week"}, func(_ *ui.Ctx, parts nav.SegmentedParts[string]) {
 					parts.Root.Size(ui.Px(200), ui.Px(32))
-					parts.RenderItems(func(_ *ui.Ctx, h ui.Handle, item string, _ nav.SegmentedItemState) {
+					parts.RenderItems(func(_ *ui.Ctx, h ui.Node, item string, _ nav.SegmentedItemState) {
 						h = h.Size(ui.Px(90), ui.Px(32))
 						if item == "Week" {
 							h.Ref(ref)
@@ -50,7 +50,7 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 		{
 			name: "Breadcrumb",
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
-				nav.Breadcrumb(c, []string{"Home", "Docs"}, func(_ *ui.Ctx, h ui.Handle, item string, _ nav.BreadcrumbItemState) {
+				nav.Breadcrumb(c, []string{"Home", "Docs"}, func(_ *ui.Ctx, h ui.Node, item string, _ nav.BreadcrumbItemState) {
 					h = h.Size(ui.Px(80), ui.Px(28))
 					if item == "Home" {
 						h.Ref(ref)
@@ -66,8 +66,8 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 			build: func(c *ui.Ctx, ref *ui.Ref, activated *int) {
 				active := ui.UseState(c, "One")
 				nav.Tabs(c, active, []string{"One", "Two"}, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-					api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
-						renderTabs(func(_ *ui.Ctx, h ui.Handle, item string, _ nav.TabState) {
+					api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState))) {
+						renderTabs(func(_ *ui.Ctx, h ui.Node, item string, _ nav.TabState) {
 							h = h.Size(ui.Px(80), ui.Px(28))
 							if item == "Two" {
 								h.Ref(ref)
@@ -91,10 +91,10 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 					activated := 0
 					shortcutHits := 0
 					ref := &ui.Ref{}
-					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+					tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 						ui.OnWindowShortcut(c, key, sm.mod, func() { shortcutHits++ })
 						tc.build(c, ref, &activated)
-					}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
+					}, uitest.TestRootOpts{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 					if err != nil {
 						t.Fatalf("NewTestView: %v", err)
 					}
@@ -118,9 +118,9 @@ func TestNavIgnoresModifiedActivateKeysAndAllowsWindowShortcuts(t *testing.T) {
 				for _, key := range tc.allowKeys {
 					activated := 0
 					ref := &ui.Ref{}
-					tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+					tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 						tc.build(c, ref, &activated)
-					}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
+					}, uitest.TestRootOpts{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 					if err != nil {
 						t.Fatalf("NewTestView: %v", err)
 					}

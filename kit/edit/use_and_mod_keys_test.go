@@ -26,7 +26,7 @@ func TestUseTextBufferPersistenceAndNilCtx(t *testing.T) {
 	var first *edit.TextBuffer
 	var builds int
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		_ = tick.Get(c)
 		builds++
 		buf := edit.UseTextBuffer(c, "hello")
@@ -36,7 +36,7 @@ func TestUseTextBufferPersistenceAndNilCtx(t *testing.T) {
 			t.Fatalf("UseTextBuffer returned new instance across rebuild")
 		}
 		ui.Box(c).Size(ui.Px(40), ui.Px(40))
-	}, uitest.TestViewOptions{Width: 80, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 80, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestTextInputModifiedEnterAllowsShortcutAndPreservesShift(t *testing.T) {
 			submits := 0
 			shortcutHits := 0
 
-			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, input.KeyEnter, tc.mod, func() {
 					shortcutHits++
 				}, ui.ShortcutOpts{AllowInTextInput: true})
@@ -89,7 +89,7 @@ func TestTextInputModifiedEnterAllowsShortcutAndPreservesShift(t *testing.T) {
 						submits++
 					},
 				}).Size(ui.Px(160), ui.Px(32)).Key()
-			}, uitest.TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software"})
+			}, uitest.TestRootOpts{Width: 200, Height: 60, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView: %v", err)
 			}
@@ -142,7 +142,7 @@ func TestNumberInputModifiedEnterAndSpaceAllowShortcutAndPreserveShift(t *testin
 			enterShortcuts := 0
 			spaceShortcuts := 0
 
-			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 				ui.OnWindowShortcut(c, input.KeyEnter, tc.mod, func() {
 					enterShortcuts++
 				}, ui.ShortcutOpts{AllowInTextInput: true})
@@ -161,7 +161,7 @@ func TestNumberInputModifiedEnterAndSpaceAllowShortcutAndPreserveShift(t *testin
 					Step:  1,
 					Style: text.Style{Size: 13},
 				})
-			}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
+			}, uitest.TestRootOpts{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView: %v", err)
 			}

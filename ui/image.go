@@ -42,7 +42,7 @@ type imageNodeState struct {
 	filterNearest, isTex bool
 }
 
-func sizeBox(c *Ctx, w, h float32) Handle {
+func sizeBox(c *Ctx, w, h float32) Node {
 	b := Box(c)
 	if w > 0 {
 		b = b.W(Px(w))
@@ -53,7 +53,7 @@ func sizeBox(c *Ctx, w, h float32) Handle {
 	return b
 }
 
-func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeState) Handle {
+func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeState) Node {
 	h := sizeBox(c, w, hSize)
 	if radius > 0 {
 		h = h.Radius(radius)
@@ -69,7 +69,7 @@ func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeSt
 	return h
 }
 
-func mediaIntrinsicSize(v *View, isTex bool, imgID, texID uint16, fbW, fbH float32) (float64, float64) {
+func mediaIntrinsicSize(v *Root, isTex bool, imgID, texID uint16, fbW, fbH float32) (float64, float64) {
 	w, h := float64(fbW), float64(fbH)
 	if v != nil && v.surf != nil {
 		res := v.surf.ResolvedResources()
@@ -86,12 +86,12 @@ func mediaIntrinsicSize(v *View, isTex bool, imgID, texID uint16, fbW, fbH float
 	return w, h
 }
 
-func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
+func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Node {
 	var o ImageOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var v *View
+	var v *Root
 	if c != nil {
 		v = c.v
 	}
@@ -99,12 +99,12 @@ func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{img: img, fit: o.Fit, tint: o.Tint, srcW: srcW, srcH: srcH})
 }
 
-func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle {
+func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Node {
 	var o TextureOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var v *View
+	var v *Root
 	if c != nil {
 		v = c.v
 	}
@@ -112,7 +112,7 @@ func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle {
 	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{tex: tex, fit: o.Fit, tint: o.Tint, srcW: srcW, srcH: srcH, filterNearest: o.FilterNearest, isTex: true})
 }
 
-func (v *View) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
+func (v *Root) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
 	if im == nil || rect.W <= 0 || rect.H <= 0 || (im.isTex && !im.tex.Valid()) || (!im.isTex && !im.img.Valid()) {
 		return
 	}

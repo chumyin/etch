@@ -23,12 +23,12 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 	var tabRefs [4]*ui.Ref
 	var changes []string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Px(400), ui.Px(200)).Body(func() {
 			nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
-					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState))) {
+					renderTabs(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState) {
 						tabRefs[st.Index] = ui.Use[ui.Ref](c)
 						h.Ref(tabRefs[st.Index]).Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
@@ -40,7 +40,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 				}).Gap(4)
 
 				for _, item := range items {
-					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+					api.Panel(c, item, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 						ui.Box(c).Size(ui.Px(360), ui.Px(80)).Body(func() {
 							ui.Text(c, "Panel:"+item, text.Style{Size: 14})
 						})
@@ -53,7 +53,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 				OnChange:     func(s string) { changes = append(changes, s) },
 			})
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -166,17 +166,17 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	var tabRefs [3]*ui.Ref
 	var focusedStates [3]bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
-				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState))) {
+				renderTabs(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState) {
 					tabRefs[st.Index] = ui.Use[ui.Ref](c)
 					focusedStates[st.Index] = st.Focused
 					h.Ref(tabRefs[st.Index]).Size(ui.Px(100), ui.Px(30))
 				})
 			})
 			for _, item := range items {
-				api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+				api.Panel(c, item, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 					ui.Box(c).Size(ui.Px(100), ui.Px(40))
 				})
 			}
@@ -184,7 +184,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 			Orientation: focus.Vertical,
 			Activation:  nav.TabManual,
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -252,17 +252,17 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	activeKM := ui.NewState("A")
 	var panelCounters [2]*ui.State[int]
 
-	tvKM, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvKM, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(200), ui.Px(140)).Body(func() {
 			nav.Tabs(c, activeKM, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
-					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState))) {
+					renderTabs(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState) {
 						h.Size(ui.Px(80), ui.Px(30))
 					})
 				})
 				for i, item := range items {
 					idx := i
-					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
+					api.Panel(c, item, func(c *ui.Ctx, h ui.Node, _ nav.TabPanelState) {
 						cnt := ui.UseState(c, 0)
 						panelCounters[idx] = cnt
 						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func(*ui.InputEvent) {
@@ -272,7 +272,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				}
 			}, nav.TabsOpts[string]{KeepMounted: true})
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView KeepMounted: %v", err)
 	}
@@ -320,17 +320,17 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	// Part 2: Non-KeepMounted with Transition animates exit via ChannelBank and unmounts on settle.
 	activeTr := ui.NewState("One")
 	var lastExiting bool
-	var lastProg ui.Float
-	tvTr, err := uitest.NewTestView(func(c *ui.Ctx) {
+	var lastProg ui.Channel
+	tvTr, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(200), ui.Px(140)).Body(func() {
 			nav.Tabs(c, activeTr, []string{"One", "Two"}, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
-					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState))) {
+					renderTabs(func(c *ui.Ctx, h ui.Node, item string, st nav.TabState) {
 						h.Size(ui.Px(80), ui.Px(30))
 					})
 				})
 				for _, item := range []string{"One", "Two"} {
-					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+					api.Panel(c, item, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 						h.Bind().Opacity(st.Progress)
 						if item == "One" {
 							lastExiting = st.Exiting
@@ -343,13 +343,13 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				Transition: ui.TransitionSpec{Duration: 150 * time.Millisecond},
 			})
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView Transition: %v", err)
 	}
 	defer tvTr.Close()
 	tvTr.StepFrame(0)
-	if n := uibridge.Surface(tvTr.View()).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tvTr.Root()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("initial Tabs transition ActiveChannelCount = %d, want 0", n)
 	}
 	activeTr.Set("Two")
@@ -357,11 +357,11 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 	if !lastExiting {
 		t.Fatalf("expected One Exiting=true during switch to Two, prog=%v", lastProg.Value())
 	}
-	if n := uibridge.Surface(tvTr.View()).ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tvTr.Root()).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active ChannelBank channels during Tabs panel switch")
 	}
 	tvTr.Settle(60)
-	if n := uibridge.Surface(tvTr.View()).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tvTr.Root()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("after settle Tabs ActiveChannelCount = %d, want 0", n)
 	}
 }
@@ -373,7 +373,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	var rBold, rItalic, rCustom *ui.Ref
 	var kRoot, kSibling ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(360), ui.Px(120)).Body(func() {
 			tb := nav.Toolbar(c, func(tb *nav.ToolbarScope) {
 				rBold = ui.Use[ui.Ref](c)
@@ -398,7 +398,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 			sib := ui.Box(c).Size(ui.Px(40), ui.Px(20))
 			kSibling = sib.Key()
 		})
-	}, uitest.TestViewOptions{Width: 360, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 360, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -480,13 +480,13 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	}
 
 	// Vertical toolbar + horizontal separator ARIA check.
-	tvV, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvV, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		nav.Toolbar(c, func(tb *nav.ToolbarScope) {
 			tb.Item(ui.Box(c)).Size(ui.Px(30), ui.Px(30))
 			tb.Separator(c).Size(ui.Px(20), ui.Px(1))
 			tb.Item(ui.Box(c)).Size(ui.Px(30), ui.Px(30))
 		}, nav.ToolbarOpts{Orientation: focus.Vertical, Label: "Tools"})
-	}, uitest.TestViewOptions{Width: 100, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 100, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView vertical toolbar: %v", err)
 	}
@@ -518,10 +518,10 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	var itemRefs [3]*ui.Ref
 	var bcKey, nextSibKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		sepCalls = 0
 		ui.Col(c).Size(ui.Px(320), ui.Px(100)).Body(func() {
-			bc := nav.Breadcrumb(c, crumbs, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
+			bc := nav.Breadcrumb(c, crumbs, func(c *ui.Ctx, h ui.Node, item string, st nav.BreadcrumbItemState) {
 				itemRefs[st.Index] = ui.Use[ui.Ref](c)
 				h.Ref(itemRefs[st.Index]).Size(ui.Px(70), ui.Px(24)).Body(func() {
 					ui.Text(c, item, text.Style{Size: 12})
@@ -541,7 +541,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 			sib := ui.Box(c).Size(ui.Px(20), ui.Px(20))
 			nextSibKey = sib.Key()
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -605,23 +605,23 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	// Disabled non-last item must not navigate, and single-item trail emits 0 separators.
 	disSepCalls := 0
 	disNavCalls := 0
-	tvDis, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvDis, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		disSepCalls = 0
 		ui.Col(c).Size(ui.Px(200), ui.Px(80)).Body(func() {
-			nav.Breadcrumb(c, []string{"Locked", "Current"}, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
+			nav.Breadcrumb(c, []string{"Locked", "Current"}, func(c *ui.Ctx, h ui.Node, item string, st nav.BreadcrumbItemState) {
 				h.Size(ui.Px(80), ui.Px(24))
 			}, nav.BreadcrumbOpts[string]{
 				Label:        "Path",
 				ItemDisabled: func(s string) bool { return s == "Locked" },
 				OnNavigate:   func(string, int) { disNavCalls++ },
 			})
-			nav.Breadcrumb(c, []string{"Only"}, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
+			nav.Breadcrumb(c, []string{"Only"}, func(c *ui.Ctx, h ui.Node, item string, st nav.BreadcrumbItemState) {
 				h.Size(ui.Px(80), ui.Px(24))
 			}, nav.BreadcrumbOpts[string]{
 				RenderSeparator: func(*ui.Ctx, int) { disSepCalls++ },
 			})
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView disabled breadcrumb: %v", err)
 	}

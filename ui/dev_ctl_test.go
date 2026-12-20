@@ -35,7 +35,7 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 
 	rootFn := func(c *Ctx) {
 		Col(c).W(Px(320)).H(Px(200)).Bg(Hex(0x1b1b19)).PadAll(12).Gap(8).Body(func() {
-			Box(c).W(Px(160)).H(Px(44)).Bg(Hex(0x2d2c3b)).TestID("target-card").FocusNode(FocusNode{}).Body(func() {
+			Box(c).W(Px(160)).H(Px(44)).Bg(Hex(0x2d2c3b)).TestID("target-card").Focus(FocusNode{}).Body(func() {
 				Text(c, "Hello Etch", TextStyle{Size: 13}).Fg(Hex(0xd9d7cd))
 			})
 			Task(c, "bg-task", func(ctx context.Context) {
@@ -44,7 +44,7 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 		})
 	}
 
-	v := newHeadlessView(sr, 320, 200, 1, rootFn, ViewOptions{})
+	v := newHeadlessView(sr, 320, 200, 1, rootFn, RootOpts{})
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
 	v.rebuildFrame()
@@ -182,7 +182,7 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 				Text(sc, "item", TextStyle{Size: 13})
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 
 	if v.dev == nil {
 		t.Fatalf("expected v.dev initialized")
@@ -228,7 +228,7 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 				_ = tick.Get(sc)
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer vCtl.Detach()
 	if _, err := vCtl.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("initial StepFrame: %v", err)
@@ -282,30 +282,30 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 	rootFn := func(c *Ctx) {
 		Box(c).W(Px(800)).H(Px(600)).Body(func() {
 			// 1. Element positioned far from origin where X >= W && Y >= H.
-			Box(c).Float().Pos(400, 300).W(Px(80)).H(Px(24)).Bg(Hex(0x336699)).TestID("offset-btn")
+			Box(c).Absolute().Pos(400, 300).W(Px(80)).H(Px(24)).Bg(Hex(0x336699)).TestID("offset-btn")
 
 			// 2. Element inside a bordered ClipRect container (partially clipped + completely clipped sibling).
-			Box(c).Float().Pos(100, 80).W(Px(120)).H(Px(60)).Border(Stroke(2, Hex(0xffffff))).Clip(ClipRect).Body(func() {
-				Box(c).Float().Pos(10, 40).W(Px(80)).H(Px(50)).Bg(Hex(0x4488aa)).TestID("clipped-partial")
-				Box(c).Float().Pos(10, 90).W(Px(80)).H(Px(30)).Bg(Hex(0xaa4444)).TestID("clipped-offscreen")
+			Box(c).Absolute().Pos(100, 80).W(Px(120)).H(Px(60)).Border(Stroke(2, Hex(0xffffff))).Clip(ClipRect).Body(func() {
+				Box(c).Absolute().Pos(10, 40).W(Px(80)).H(Px(50)).Bg(Hex(0x4488aa)).TestID("clipped-partial")
+				Box(c).Absolute().Pos(10, 90).W(Px(80)).H(Px(30)).Bg(Hex(0xaa4444)).TestID("clipped-offscreen")
 			})
 
 			// 3. Scrollable container with child that moves under pure-L1 scroll.
-			Col(c).Float().Pos(20, 200).W(Px(160)).H(Px(80)).Scroll(ScrollOpts{State: scrollSt}).Border(Stroke(1, Hex(0x555555))).TestID("scroll-host").Body(func() {
+			Col(c).Absolute().Pos(20, 200).W(Px(160)).H(Px(80)).Scroll(ScrollOpts{State: scrollSt}).Border(Stroke(1, Hex(0x555555))).TestID("scroll-host").Body(func() {
 				Box(c).W(Px(140)).H(Px(60)).Bg(Hex(0x223344)).TestID("scroll-item-0")
 				Box(c).W(Px(140)).H(Px(60)).Bg(Hex(0x334455)).TestID("scroll-item-1")
 				Box(c).W(Px(140)).H(Px(60)).Bg(Hex(0x445566)).TestID("scroll-item-2")
 			})
 
 			// 4. Non-interactive/non-accessible nodes with Translate and Scale inside a hit-tested ancestor.
-			Box(c).Float().Pos(300, 100).W(Px(200)).H(Px(120)).OnClick(func(*InputEvent) {}).Body(func() {
-				Box(c).Float().Pos(20, 10).W(Px(50)).H(Px(20)).Translate(35, 15).Bg(Hex(0x22aa66)).TestID("xf-translate")
-				Box(c).Float().Pos(10, 40).W(Px(40)).H(Px(20)).Scale(2).TransformOrigin(0.5, 0.5).Bg(Hex(0xaa6622)).TestID("xf-scale")
+			Box(c).Absolute().Pos(300, 100).W(Px(200)).H(Px(120)).OnClick(func(*InputEvent) {}).Body(func() {
+				Box(c).Absolute().Pos(20, 10).W(Px(50)).H(Px(20)).Translate(35, 15).Bg(Hex(0x22aa66)).TestID("xf-translate")
+				Box(c).Absolute().Pos(10, 40).W(Px(40)).H(Px(20)).Scale(2).TransformOrigin(0.5, 0.5).Bg(Hex(0xaa6622)).TestID("xf-scale")
 			})
 		})
 	}
 
-	v := newHeadlessView(sr, 800, 600, 1, rootFn, ViewOptions{})
+	v := newHeadlessView(sr, 800, 600, 1, rootFn, RootOpts{})
 	defer v.Detach()
 	v.Dev().SetDiagnostics(true)
 	v.rebuildFrame()

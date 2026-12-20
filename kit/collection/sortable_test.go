@@ -50,11 +50,11 @@ func TestSortableKeyboardReorderAndRovingFocus(t *testing.T) {
 	var alphaKey ui.NodeKey
 	var moves [][2]int
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		cur := items.Get(c)
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Sortable(c, cur,
-				func(c *ui.Ctx, h ui.Handle, it string, st collection.SortableItemState) {
+				func(c *ui.Ctx, h ui.Node, it string, st collection.SortableItemState) {
 					if st.Focused {
 						focused = it
 					}
@@ -74,7 +74,7 @@ func TestSortableKeyboardReorderAndRovingFocus(t *testing.T) {
 				},
 			).Pos(10, 10)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -155,11 +155,11 @@ func TestSortableDragDropReorderAndDisabledItems(t *testing.T) {
 	})
 	var seenIndicator bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		cur := items.Get(c)
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Sortable(c, cur,
-				func(c *ui.Ctx, h ui.Handle, it card, st collection.SortableItemState) {
+				func(c *ui.Ctx, h ui.Node, it card, st collection.SortableItemState) {
 					if st.DropBefore || st.DropAfter {
 						seenIndicator = true
 					}
@@ -179,7 +179,7 @@ func TestSortableDragDropReorderAndDisabledItems(t *testing.T) {
 				},
 			).Pos(0, 0)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -225,11 +225,11 @@ func TestSortableHorizontalExplicitHandle(t *testing.T) {
 	var focused string
 	var keyA ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		cur := items.Get(c)
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Sortable(c, cur,
-				func(c *ui.Ctx, h ui.Handle, it string, st collection.SortableItemState) {
+				func(c *ui.Ctx, h ui.Node, it string, st collection.SortableItemState) {
 					if st.Focused {
 						focused = it
 					}
@@ -254,7 +254,7 @@ func TestSortableHorizontalExplicitHandle(t *testing.T) {
 				},
 			).Pos(0, 0)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

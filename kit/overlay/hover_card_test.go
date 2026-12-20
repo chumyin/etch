@@ -18,10 +18,10 @@ func TestHoverCardDelayBridgeInteractiveClickAndClose(t *testing.T) {
 	cardBtnClicks := 0
 	var openChanges []bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.HoverCard(c,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(20, 20).Size(ui.Px(80), ui.Px(28)).Focusable().
 						Access(ui.Access{Role: input.RoleLink, Label: "Alice"}).
 						Body(func() {
@@ -49,7 +49,7 @@ func TestHoverCardDelayBridgeInteractiveClickAndClose(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -109,10 +109,10 @@ func TestHoverCardEscapeDismissAndFocusRestore(t *testing.T) {
 	t.Parallel()
 	var trigKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			trigKey = overlay.HoverCard(c,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(20, 20).Size(ui.Px(80), ui.Px(28)).Focusable().
 						Access(ui.Access{Role: input.RoleLink, Label: "User"})
 				},
@@ -131,7 +131,7 @@ func TestHoverCardEscapeDismissAndFocusRestore(t *testing.T) {
 				},
 			).Key()
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestHoverCardModalNotExempt(t *testing.T) {
 	dlgOpen := ui.NewState(false)
 	cardBtnClicks := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			el := ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().
 				Access(ui.Access{Role: input.RoleLink, Label: "Profile"})
@@ -183,7 +183,7 @@ func TestHoverCardModalNotExempt(t *testing.T) {
 				})
 			}, overlay.DialogOpts{Label: "Blocking modal"})
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -212,9 +212,9 @@ func TestAttachHoverCardKeyedByHandleSwapIsolation(t *testing.T) {
 	useHandleB := ui.NewState(false)
 	var afterStateVal int
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			var el ui.Handle
+			var el ui.Node
 			if !useHandleB.Get(c) {
 				ui.Key(c, "hc-a", func() {
 					el = ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().
@@ -240,7 +240,7 @@ func TestAttachHoverCardKeyedByHandleSwapIsolation(t *testing.T) {
 			}
 			afterStateVal = s.Get(c)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

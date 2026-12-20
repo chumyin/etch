@@ -59,20 +59,20 @@ func (p *pagedTable[T]) capBytes() int {
 	return len(p.pages) * int(unsafe.Sizeof(page))
 }
 
-func (v *View) nodeLen() int                  { return v.headers.n }
-func (v *View) hdr(id NodeID) *nodeHeader     { return &v.headers.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) sty(id NodeID) *layoutStyle    { return &v.styles.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) box(id NodeID) *layoutBox      { return &v.boxes.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) vis(id NodeID) *visualFacet    { return &v.visuals.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) cache(id NodeID) *measureCacheSlot { return &v.caches.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
-func (v *View) textSlot(idx uint32) *textNodeState { return &v.textPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
-func (v *View) interactSlot(idx uint32) *interactNodeState { return &v.interactPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
+func (v *Root) nodeLen() int                  { return v.headers.n }
+func (v *Root) hdr(id NodeID) *nodeHeader     { return &v.headers.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *Root) sty(id NodeID) *layoutStyle    { return &v.styles.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *Root) box(id NodeID) *layoutBox      { return &v.boxes.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *Root) vis(id NodeID) *visualFacet    { return &v.visuals.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *Root) cache(id NodeID) *measureCacheSlot { return &v.caches.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *Root) textSlot(idx uint32) *textNodeState { return &v.textPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
+func (v *Root) interactSlot(idx uint32) *interactNodeState { return &v.interactPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
 
-func (v *View) nodeAlive(id NodeID) bool {
+func (v *Root) nodeAlive(id NodeID) bool {
 	return v != nil && id != 0 && int(id) < v.headers.n && v.hdr(id).isAlive()
 }
 
-func (v *View) markScopeDirtyFlag(scID scopeID) {
+func (v *Root) markScopeDirtyFlag(scID scopeID) {
 	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		return
 	}
@@ -83,14 +83,14 @@ func (v *View) markScopeDirtyFlag(scID scopeID) {
 	}
 }
 
-func (v *View) enqueueDirtySegNode(id NodeID) {
+func (v *Root) enqueueDirtySegNode(id NodeID) {
 	if h := v.hdr(id); h.Flags&nodeFlagDirtySeg == 0 {
 		h.Flags |= nodeFlagDirtySeg
 		v.dirtySegNodes = append(v.dirtySegNodes, id)
 	}
 }
 
-func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
+func (v *Root) trackNodeEmitDirty(id NodeID, structural bool) {
 	if v == nil || !v.hasEmittedOnce || v.orderEmitDirty {
 		return
 	}
@@ -136,7 +136,7 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 	v.nonLeafEmitDirty = true
 }
 
-func (v *View) markNodeDirty(id NodeID, bits uint8) {
+func (v *Root) markNodeDirty(id NodeID, bits uint8) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
@@ -177,7 +177,7 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	}
 }
 
-func (v *View) allocNode(scope scopeID, key NodeKey, kind nodeKind) NodeID {
+func (v *Root) allocNode(scope scopeID, key NodeKey, kind nodeKind) NodeID {
 	var id NodeID
 	if n := len(v.freeNodes); n > 0 {
 		id = v.freeNodes[n-1]
@@ -217,7 +217,7 @@ func (v *View) allocNode(scope scopeID, key NodeKey, kind nodeKind) NodeID {
 	return id
 }
 
-func (v *View) reserveNodesAndScopes(newItems, estNodesPerItem int) {
+func (v *Root) reserveNodesAndScopes(newItems, estNodesPerItem int) {
 	if v == nil || newItems <= 0 {
 		return
 	}
@@ -238,7 +238,7 @@ func (v *View) reserveNodesAndScopes(newItems, estNodesPerItem int) {
 	}
 }
 
-func (v *View) allocScope() scopeID {
+func (v *Root) allocScope() scopeID {
 	var id scopeID
 	if n := len(v.freeScopes); n > 0 {
 		id = v.freeScopes[n-1]
@@ -253,7 +253,7 @@ func (v *View) allocScope() scopeID {
 }
 
 // arenaStats computes live memory footprint across the 5 core arena tables.
-func (dv DevView) arenaStats() devArenaStats {
+func (dv DevRoot) arenaStats() devArenaStats {
 	v := dv.v
 	if v == nil {
 		return devArenaStats{}
@@ -284,7 +284,7 @@ func (dv DevView) arenaStats() devArenaStats {
 
 func almostEqual32(a, b float32) bool { return math.Abs(float64(a-b)) <= 1e-6 }
 
-func (v *View) nodeText(id NodeID) *textNodeState {
+func (v *Root) nodeText(id NodeID) *textNodeState {
 	if v == nil || id == 0 || int(id) >= v.headers.n {
 		return nil
 	}
@@ -319,7 +319,7 @@ func setSparse[V any](m *map[NodeID]V, id NodeID, val V) {
 	(*m)[id] = val
 }
 
-func setNodeSparse[V any](v *View, id NodeID, bit uint32, m *map[NodeID]V, val V) {
+func setNodeSparse[V any](v *Root, id NodeID, bit uint32, m *map[NodeID]V, val V) {
 	v.hdr(id).SparseMask |= bit
 	setSparse(m, id, val)
 }
@@ -336,16 +336,16 @@ func ensureSparsePtr[V any](m *map[NodeID]*V, id NodeID) *V {
 	return p
 }
 
-func ensureNodeSparsePtr[V any](v *View, id NodeID, bit uint32, m *map[NodeID]*V) *V {
+func ensureNodeSparsePtr[V any](v *Root, id NodeID, bit uint32, m *map[NodeID]*V) *V {
 	v.hdr(id).SparseMask |= bit
 	return ensureSparsePtr(m, id)
 }
 
-func (v *View) ensureText(id NodeID) *textNodeState {
+func (v *Root) ensureText(id NodeID) *textNodeState {
 	return allocPooled(&v.textPool, &v.textFree, &v.hdr(id).TextIdx)
 }
 
-func (v *View) freeText(id NodeID) {
+func (v *Root) freeText(id NodeID) {
 	idx := v.hdr(id).TextIdx
 	if idx == 0 || int(idx) >= v.textPool.n {
 		return
@@ -381,7 +381,7 @@ func (v *View) freeText(id NodeID) {
 	v.textFree = append(v.textFree, idx)
 }
 
-func (v *View) resetInteractForReuse(id NodeID) {
+func (v *Root) resetInteractForReuse(id NodeID) {
 	idx := v.hdr(id).InteractIdx
 	if idx == 0 || int(idx) >= v.interactPool.n {
 		return
@@ -396,7 +396,7 @@ func (v *View) resetInteractForReuse(id NodeID) {
 	*slot = interactNodeState{}
 }
 
-func (v *View) freeInteract(id NodeID) {
+func (v *Root) freeInteract(id NodeID) {
 	idx := v.hdr(id).InteractIdx
 	if idx == 0 || int(idx) >= v.interactPool.n {
 		return

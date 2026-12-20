@@ -88,7 +88,7 @@ func TimelineChart(
 
 		canvasRef := ui.Use[ui.Ref](c)
 		root := ui.Box(c)
-		var canvas ui.Handle
+		var canvas ui.Node
 		root.Body(func() {
 			canvas = ui.Box(c).
 				Ref(canvasRef).

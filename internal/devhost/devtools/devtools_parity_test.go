@@ -264,7 +264,7 @@ func newRichParityStore() (*Store, *mockDevClient) {
 	return st, cli
 }
 
-func findTreeNodeByTestID(view *ui.View, testID string) (ui.DevNodeInfo, bool) {
+func findTreeNodeByTestID(view *ui.Root, testID string) (ui.DevNodeInfo, bool) {
 	for _, n := range view.Dev().TreeSnapshot() {
 		if n.TestID == testID {
 			return n, true
@@ -273,7 +273,7 @@ func findTreeNodeByTestID(view *ui.View, testID string) (ui.DevNodeInfo, bool) {
 	return ui.DevNodeInfo{}, false
 }
 
-func clickNodeCenter(view *ui.View, n ui.DevNodeInfo, tick *time.Duration) {
+func clickNodeCenter(view *ui.Root, n ui.DevNodeInfo, tick *time.Duration) {
 	cx := n.Bounds.X + n.Bounds.W*0.5
 	cy := n.Bounds.Y + n.Bounds.H*0.5
 	*tick += 16 * time.Millisecond
@@ -294,7 +294,7 @@ func TestAllTabsAndSubTabsZeroAuditIssues(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	tick := 16 * time.Millisecond
@@ -346,7 +346,7 @@ func TestKitChartsColorPickerAndSlidersRenderItems(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	tick := 16 * time.Millisecond
@@ -414,7 +414,7 @@ func TestLensL0ScrollableAndWheelScrolls(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 840, 320, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	st.ActiveTab.Set(TabElements)
@@ -486,7 +486,7 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 1040, 680, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	st.ActiveTab.Set(TabElements)
@@ -544,9 +544,9 @@ func TestDevTreeSnapshotSurfaceVisibleRectParityInStore(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 800, 600, 1, func(c *ui.Ctx) {
 		ui.Box(c).W(ui.Px(800)).H(ui.Px(600)).Body(func() {
-			ui.Box(c).Float().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x2d6cdf)).TestID("parity-offset-target")
+			ui.Box(c).Absolute().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x2d6cdf)).TestID("parity-offset-target")
 		})
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 	view.Dev().SetDiagnostics(true)
 	uibridge.RebuildFrame(view)

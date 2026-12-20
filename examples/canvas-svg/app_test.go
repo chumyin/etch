@@ -9,9 +9,9 @@ import (
 
 func TestCanvasSVGInteractions(t *testing.T) {
 	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Width:        920,
 		Height:       660,
 		DisableTasks: true,
@@ -62,9 +62,9 @@ func TestCanvasSVGInteractions(t *testing.T) {
 }
 
 func TestCanvasSVGNilModelPersistsState(t *testing.T) {
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, nil)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Width:        920,
 		Height:       660,
 		DisableTasks: true,

@@ -38,7 +38,7 @@ func newIssues(ids ...string) []issue {
 	return out
 }
 
-func click(tv *uitest.TestView, x, y float64, mods input.Modifiers) {
+func click(tv *uitest.TestRoot, x, y float64, mods input.Modifiers) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: y})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Mods: mods, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y})
@@ -52,23 +52,23 @@ func TestListboxNonComparableItemsWithItemKey(t *testing.T) {
 	multiSel := focus.NewSelectionModel[issue](focus.SelectionMultiple) // key installed by Listbox
 	var selectedRows [4]bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
 			collection.Listbox(c, active, items,
-				func(c *ui.Ctx, h ui.Handle, it issue, st collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, it issue, st collection.ListboxItemState) {
 					h.Size(ui.Px(100), ui.Px(28)).Body(func() { ui.Text(c, it.ID, text.Style{Size: 12}) })
 				},
 				collection.ListboxOpts[issue]{Label: "Single", ItemKey: issueKey, ItemLabel: issueKey},
 			).Size(ui.Px(110), ui.Hug)
 			collection.Listbox(c, nil, items,
-				func(c *ui.Ctx, h ui.Handle, it issue, st collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, it issue, st collection.ListboxItemState) {
 					selectedRows[st.Index] = st.Selected
 					h.Size(ui.Px(100), ui.Px(28))
 				},
 				collection.ListboxOpts[issue]{Label: "Multi", Selection: multiSel, ItemKey: issueKey},
 			).Size(ui.Px(110), ui.Hug)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -106,9 +106,9 @@ func TestListboxNonComparableWithoutItemKeyPanicsClearly(t *testing.T) {
 			t.Fatalf("expected descriptive panic naming ListboxOpts.ItemKey, got %v", r)
 		}
 	}()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		collection.Listbox(c, nil, newIssues("a"), func(*ui.Ctx, ui.Handle, issue, collection.ListboxItemState) {})
-	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		collection.Listbox(c, nil, newIssues("a"), func(*ui.Ctx, ui.Node, issue, collection.ListboxItemState) {})
+	}, uitest.TestRootOpts{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err == nil {
 		defer tv.Close()
 		tv.StepFrame(0)
@@ -123,7 +123,7 @@ func TestTableRowKeySelectionSurvivesSort(t *testing.T) {
 	selectedByID := map[string]bool{}
 	keyByIndex := map[int]string{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		cur := rows.Get(c)
 		collection.Table(c, cur, cols, st,
 			func(c *ui.Ctx, p collection.TableHeaderCellParts) {
@@ -136,7 +136,7 @@ func TestTableRowKeySelectionSurvivesSort(t *testing.T) {
 			},
 			collection.TableOpts[issue]{RowKey: issueKey},
 		).Size(ui.Px(200), ui.Hug)
-	}, uitest.TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -178,9 +178,9 @@ func TestTreeStateNonComparableItemKey(t *testing.T) {
 	st := collection.NewTreeState[issue](focus.SelectionSingle)
 	var rendered []string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		collection.TreeView(c, []issue{root}, st,
-			func(c *ui.Ctx, h ui.Handle, it issue, ns collection.TreeNodeState) {
+			func(c *ui.Ctx, h ui.Node, it issue, ns collection.TreeNodeState) {
 				rendered = append(rendered, it.ID)
 				h.Size(ui.Px(120), ui.Px(24))
 			},
@@ -194,7 +194,7 @@ func TestTreeStateNonComparableItemKey(t *testing.T) {
 				},
 			},
 		)
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -236,9 +236,9 @@ func TestNewKeyedTreeStateNonComparableInitialExpanded(t *testing.T) {
 	}
 
 	var rendered []string
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		collection.TreeView(c, []issue{root}, st,
-			func(c *ui.Ctx, h ui.Handle, it issue, ns collection.TreeNodeState) {
+			func(c *ui.Ctx, h ui.Node, it issue, ns collection.TreeNodeState) {
 				rendered = append(rendered, it.ID)
 				h.Size(ui.Px(120), ui.Px(24))
 			},
@@ -251,7 +251,7 @@ func TestNewKeyedTreeStateNonComparableInitialExpanded(t *testing.T) {
 				},
 			},
 		)
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

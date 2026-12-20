@@ -125,11 +125,11 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 		borderCol = accent.WithAlpha(0.55)
 	}
 
-	detailSpec := ui.PresenceSpecFromTransition(ui.TransitionSpec{
+	detailSpec := ui.PresenceTransition(ui.TransitionSpec{
 		Duration: 150 * time.Millisecond,
 		Bezier:   [4]float32{0.22, 1, 0.36, 1},
 	})
-	detailSpec.From = ui.Style{}.Opacity(0).TranslateY(-4)
+	detailSpec.From = ui.Visual{}.Opacity(0).TranslateY(-4)
 
 	rowCol := ui.Col(c).
 		W(ui.Fill).
@@ -163,7 +163,7 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 				// Accent left rail on the newest / error message.
 				if isNewest || !ev.OK {
 					ui.Box(c).
-						Float().
+						Absolute().
 						PassThrough().
 						InsetTop(0).
 						InsetBottom(0).
@@ -178,7 +178,7 @@ func renderCtlActivityRow(c *ui.Ctx, st *Store, ev CtlActivityEvent, isNewest, i
 					PadXY(8, 0).
 					Gap(6).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
-					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+					Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 					Cursor(input.CursorPointer).
 					OnClick(func(*ui.InputEvent) {
 						if onActivate != nil {

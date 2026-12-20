@@ -79,7 +79,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 		dropLocalX atomic.Int32
 		imeClient  = &testSyncIMEClient{text: "hello"}
 	)
-	tx := ConstFloat(0)
+	tx := ConstChannel(0)
 	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
 		anchorRef = Use[Ref](c)
 		portalRef = Use[Ref](c)
@@ -88,7 +88,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 		Col(c).Size(Px(400), Px(300)).Body(func() {
 			b := Box(c).Ref(anchorRef).Size(Px(100), Px(30))
 			b.Bind().TranslateX(tx)
-			Box(c).Ref(portalRef).Float().Size(Px(100), Px(30)).Portal(PortalOpts{AnchorRef: anchorRef})
+			Box(c).Ref(portalRef).Absolute().Size(Px(100), Px(30)).Portal(PortalOpts{AnchorRef: anchorRef})
 			Box(c).Size(Px(200), Px(40)).
 				Ref(imeRef).
 				Focusable().
@@ -108,7 +108,7 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 					},
 				})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	// 1. Synchronous anchor resolution via L1 ResolveAnchor (anchored Portal).
@@ -196,7 +196,7 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 		dropLocalY atomic.Int32
 		imeClient  = &testSyncIMEClient{text: "abc"}
 	)
-	ty := ConstFloat(50)
+	ty := ConstChannel(50)
 	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
 		imeRef = Use[Ref](c)
 		Col(c).Size(Px(400), Px(300)).Body(func() {
@@ -216,7 +216,7 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 				})
 			h.Bind().TranslateY(ty)
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -290,7 +290,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 					ev.StopPropagation()
 				},
 			})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	var wakes atomic.Int32
@@ -343,11 +343,11 @@ func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T)
 	sr := &software.Renderer{}
 	txSt := NewState(float32(25))
 	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
-		Box(c).Float().Pos(40, 50).Size(Px(100), Px(30)).
+		Box(c).Absolute().Pos(40, 50).Size(Px(100), Px(30)).
 			Border(Border{Width: 4, Position: BorderOutside, Color: Hex(0xffffff)}).
 			Shadow(Shadow{OffsetX: 2, OffsetY: 4, Blur: 10, Color: Hex(0x000000)}).
 			Bind().TranslateX(Spring(c, txSt.Get(c), SpringSpec{Instant: true}))
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {

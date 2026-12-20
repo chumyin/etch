@@ -22,7 +22,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	var thumbRef *ui.Ref
 	var lastDragging bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			thumbRef = ui.Use[ui.Ref](c)
@@ -40,7 +40,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 			OnChange:    func(v float64) { changed = append(changed, v) },
 			OnChangeEnd: func(v float64) { ended = append(ended, v) },
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 	var frac float32
 	var thumbRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			frac = parts.Fraction
 			thumbRef = ui.Use[ui.Ref](c)
@@ -142,7 +142,7 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 			Inverted:    true,
 			Label:       "Fader",
 		})
-	}, uitest.TestViewOptions{Width: 60, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 60, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 	var dragLow, dragHigh bool
 	var endLow, endHigh float64
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.RangeSlider(c, low, high, func(c *ui.Ctx, parts control.RangeSliderParts) {
 			lowRef = ui.Use[ui.Ref](c)
 			highRef = ui.Use[ui.Ref](c)
@@ -202,7 +202,7 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 			Label:       "Price",
 			OnChangeEnd: func(l, h float64) { endLow, endHigh = l, h },
 		})
-	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 220, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(20.0)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(28)).Pos(20, 20)
 			parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 11)
@@ -273,7 +273,7 @@ func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
 			Step:  1,
 			Label: "Scrub",
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

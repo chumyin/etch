@@ -6,7 +6,7 @@ import (
 	"ekesti.dev/etch/motion"
 )
 
-func (v *View) configureScrollChannel(ch rt.ChannelID, maxOff, vp, snapInt float32, snapPts []float32, opts ScrollOpts) {
+func (v *Root) configureScrollChannel(ch rt.ChannelID, maxOff, vp, snapInt float32, snapPts []float32, opts ScrollOpts) {
 	if ch.Valid() {
 		v.surf.ConfigureScroll(ch, motion.ScrollSpec{
 			MinOffset: 0, MaxOffset: maxOff, ViewportSize: vp,
@@ -16,7 +16,7 @@ func (v *View) configureScrollChannel(ch rt.ChannelID, maxOff, vp, snapInt float
 	}
 }
 
-func (v *View) syncScrollLayoutExtents(id NodeID, contentW, contentH, vpW, vpH float32) {
+func (v *Root) syncScrollLayoutExtents(id NodeID, contentW, contentH, vpW, vpH float32) {
 	sn := v.scrolls[id]
 	if sn == nil {
 		return
@@ -66,7 +66,7 @@ func (v *View) syncScrollLayoutExtents(id NodeID, contentW, contentH, vpW, vpH f
 	}
 }
 
-func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
+func (v *Root) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
 	sn := v.scrolls[id]
 	if id == 0 || sn == nil {
 		return 0, 0
@@ -101,7 +101,7 @@ func initialVPClipBounds(vpW, vpH float32) (clipX0, clipY0, clipX1, clipY1 float
 	return clipX0, clipY0, clipX1, clipY1
 }
 
-func (v *View) resolveAncestorFrame(p NodeID, vpW, vpH float32) (pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1 float32) {
+func (v *Root) resolveAncestorFrame(p NodeID, vpW, vpH float32) (pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1 float32) {
 	clipX0, clipY0, clipX1, clipY1 = initialVPClipBounds(vpW, vpH)
 	var chainBuf [32]NodeID
 	chain := chainBuf[:0]
@@ -131,7 +131,7 @@ func (v *View) resolveAncestorFrame(p NodeID, vpW, vpH float32) (pAbsX, pAbsY, p
 	return pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1
 }
 
-func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
+func (v *Root) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
 	p := v.hdr(id).Parent
 	if p == 0 {
 		v.walkAbsAndVisible(id, 0, 0, 0, 0, 0, 0, vpW, vpH, vpW, vpH)
@@ -141,7 +141,7 @@ func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
 	v.walkAbsAndVisible(id, pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH)
 }
 
-func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH float32) {
+func (v *Root) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH float32) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
@@ -187,7 +187,7 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 	}
 }
 
-func (v *View) computeNodeVisibleRect(id NodeID) geom.RectF {
+func (v *Root) computeNodeVisibleRect(id NodeID) geom.RectF {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return geom.RectF{}
 	}
@@ -211,7 +211,7 @@ func (v *View) computeNodeVisibleRect(id NodeID) geom.RectF {
 	return geom.RectF{X: float64(vx0 - worldX), Y: float64(vy0 - worldY), W: float64(vx1 - vx0), H: float64(vy1 - vy0)}
 }
 
-func (v *View) realizeDeferredAncestors(id NodeID) {
+func (v *Root) realizeDeferredAncestors(id NodeID) {
 	if v == nil || id == 0 || int(id) >= v.nodeLen() {
 		return
 	}

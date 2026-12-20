@@ -29,7 +29,7 @@ func TestWakeAfterConditionalAndLerpActive(t *testing.T) {
 		derived := Lerp(c, 10, 100, sp)
 		lerpActive = derived.Active(c)
 		Box(c).Size(Px(40), Px(40)).Bind().TranslateX(derived)
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -74,7 +74,7 @@ func TestBorderOverlayPassThroughSubtreeAndRetainedClipDraw(t *testing.T) {
 						cv.PopClip()
 					})
 			})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -142,7 +142,7 @@ func TestPointerCancelOnDragOutAndDragSourceChildClick(t *testing.T) {
 				},
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -180,7 +180,7 @@ func TestPointerCancelOnDragOutAndDragSourceChildClick(t *testing.T) {
 }
 
 func TestFocusScopeDirtyQuietBuildFocusAndPortalWithin(t *testing.T) {
-	ctxKey := NewContext(false)
+	ctxKey := NewEnvKey(false)
 	quietFocus := NewState(false)
 	var btnA, btnB, popItem, hostBox Ref
 	var aFocused, aVisible, hostWithin, gotCtx bool
@@ -200,11 +200,11 @@ func TestFocusScopeDirtyQuietBuildFocusAndPortalWithin(t *testing.T) {
 					Box(c).Ref(&btnB).Size(Px(80), Px(30)).Focusable().TextInput(TextInputOpts{NoInputMethod: true})
 				})
 			})
-			Box(c).Float().Portal(PortalOpts{AnchorRef: &btnA}).Body(func() {
+			Box(c).Absolute().Portal(PortalOpts{AnchorRef: &btnA}).Body(func() {
 				Box(c).Ref(&popItem).Size(Px(80), Px(30)).Focusable()
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.SurfaceFocus})
@@ -279,7 +279,7 @@ func TestAccessPressEventKindFloatExprBoundsAndConcurrentResources(t *testing.T)
 				OnClick(func(*InputEvent) { clicked = true })
 			Box(c).Size(Px(80), Px(600))
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.AccessibilityOn})
@@ -357,16 +357,16 @@ func TestBorderBindingOrderCompositionOpaqueFlagAndModalGlidedClick(t *testing.T
 			h.Border(Border{Color: RGBA(1, 0, 0, 1), Position: BorderOverlay})
 
 			// Glided target button underneath an optional modal portal.
-			Box(c).Float().Pos(10, glideY.Get(c)).Size(Px(80), Px(30)).
+			Box(c).Absolute().Pos(10, glideY.Get(c)).Size(Px(80), Px(30)).
 				OnClick(func(*InputEvent) { bgClicks++ })
 
 			if modalOpen.Get(c) {
-				Box(c).Float().Portal(PortalOpts{Modal: true}).Body(func() {
-					Box(c).Float().Pos(0, 0).Size(Px(300), Px(200)).Opaque()
+				Box(c).Absolute().Portal(PortalOpts{Modal: true}).Body(func() {
+					Box(c).Absolute().Pos(0, 0).Size(Px(300), Px(200)).Opaque()
 				})
 			}
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)

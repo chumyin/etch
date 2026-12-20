@@ -17,9 +17,9 @@ func TestWorkspaceAppEndToEndAndSecondaryPrefsWindow(t *testing.T) {
 	m.OpenPrefsWin = func() { prefsOpened++ }
 	m.ClosePrefsWin = func() { prefsClosed++ }
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1120,
 		Height:  720,
@@ -80,9 +80,9 @@ func TestWorkspaceAppEndToEndAndSecondaryPrefsWindow(t *testing.T) {
 	if prefsOpened != 1 || !m.PrefsOpen.Peek() {
 		t.Fatalf("expected secondary prefs window opened once, got count=%d open=%v", prefsOpened, m.PrefsOpen.Peek())
 	}
-	pv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	pv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		PrefsRoot(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   420,
 		Height:  340,

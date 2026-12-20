@@ -17,7 +17,7 @@ func TestAttachTooltipNoDuplicateClosuresOrDescribedBy(t *testing.T) {
 	t.Parallel()
 	callerHoverEnters := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			el := ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().
 				Access(ui.Access{Role: input.RoleButton, Label: "SaveBtn"}).
@@ -28,7 +28,7 @@ func TestAttachTooltipNoDuplicateClosuresOrDescribedBy(t *testing.T) {
 						}
 					},
 				})
-			overlay.AttachTooltip(c, el, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+			overlay.AttachTooltip(c, el, func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 				h.Size(ui.Px(90), ui.Px(24)).Body(func() {
 					ui.Text(c, "Save tip", text.Style{Size: 12})
 				})
@@ -38,7 +38,7 @@ func TestAttachTooltipNoDuplicateClosuresOrDescribedBy(t *testing.T) {
 				Label:        "Save tip",
 			})
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -78,16 +78,16 @@ func TestAttachTooltipNoDuplicateClosuresOrDescribedBy(t *testing.T) {
 // TooltipOpts explicit 0ms CloseDelay override via HasCloseDelay.
 func TestTooltipExplicitZeroCloseDelayOverride(t *testing.T) {
 	t.Parallel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 			OpenDelay:  200 * time.Millisecond,
 			CloseDelay: 300 * time.Millisecond,
 		}, func() {
 			overlay.Tooltip(c,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
 				},
-				func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+				func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 					h.Size(ui.Px(90), ui.Px(24)).Body(func() { ui.Text(c, "Instant", text.Style{Size: 12}) })
 				},
 				overlay.TooltipOpts{
@@ -99,7 +99,7 @@ func TestTooltipExplicitZeroCloseDelayOverride(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -128,14 +128,14 @@ func TestToasterSameDelayRearmAndStableEntryPointer(t *testing.T) {
 	id1 := store.Push(overlay.ToastSpec{Title: "First", Duration: 100 * time.Millisecond})
 	id2 := store.Push(overlay.ToastSpec{Title: "Second", Duration: 200 * time.Millisecond})
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill)
 		overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 			p.Handle.Size(ui.Px(180), ui.Px(32)).Body(func() {
 				ui.Text(c, p.Item.Spec.Title, text.Style{Size: 13})
 			})
-		}, overlay.ToasterOpts{Position: overlay.ToastTopLeft, Margin: ui.PadAll(10), Gap: 6})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+		}, overlay.ToasterOpts{Position: overlay.ToastTopLeft, Margin: ui.EdgeAll(10), Gap: 6})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestToasterZeroPollingDuringCountdown(t *testing.T) {
 	// Toaster with a 4s toast must NOT trigger intermediate builds across idle frame steps.
 	store := overlay.NewToastStore()
 	var renderCount int
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Body(func() {
 			overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 				h := p.Handle
@@ -185,7 +185,7 @@ func TestToasterZeroPollingDuringCountdown(t *testing.T) {
 				h.Size(ui.Px(160), ui.Px(36))
 			})
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView toaster: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 	ctxOpen := ui.NewState(false)
 	var picked string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		menuItems := []overlay.MenuItem{
 			{
 				ID:    "share",
@@ -229,26 +229,26 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Menu(c, menuOpen, menuItems,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(20, 20).Size(ui.Px(80), ui.Px(26))
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 					h.TestID("item-"+item.ID).Size(ui.Px(100), ui.Px(26)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 12})
 					})
 				},
 				overlay.MenuOpts{
-					RenderContainer: func(_ *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					RenderContainer: func(_ *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 						h.Size(ui.Px(110), ui.Hug)
 					},
 				},
 			)
 
 			overlay.ContextMenu(c, ctxItems,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					h.TestID("ctx-target").Pos(20, 120).Size(ui.Px(300), ui.Px(120))
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.TestID("ctx-"+item.ID).Size(ui.Px(100), ui.Px(28)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 12})
 					})
@@ -256,14 +256,14 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 				overlay.ContextMenuOpts{
 					Open:  ctxOpen,
 					Label: "Ctx",
-					RenderContainer: func(_ *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					RenderContainer: func(_ *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 						h.Size(ui.Px(110), ui.Hug)
 					},
 					OnSelect: func(it overlay.MenuItem) { picked = it.ID },
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 340, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 340, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 	store := overlay.NewToastStore()
 	dismissClicks := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Dialog(c, dlgOpen,
 				func(c *ui.Ctx, d overlay.DialogParts) {
@@ -346,7 +346,7 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -358,7 +358,7 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 	dlgOpen.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 	field := tv.MustFindByTestID(t, "dlg-field")
-	if fk, _ := tv.View().FocusedKey(); fk != field.Key {
+	if fk, _ := tv.Root().FocusedKey(); fk != field.Key {
 		t.Fatalf("InitialFocus failed: focused=%v, want %v", fk, field.Key)
 	}
 
@@ -393,9 +393,9 @@ func TestAttachOverlaysKeyedByHandle(t *testing.T) {
 	var afterStateVal int
 	var ctxPicked string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			var el ui.Handle
+			var el ui.Node
 			if !useHandleB.Get(c) {
 				ui.Key(c, "handle-a", func() {
 					el = ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().
@@ -409,7 +409,7 @@ func TestAttachOverlaysKeyedByHandle(t *testing.T) {
 			}
 
 			if attachAll.Get(c) {
-				el = overlay.AttachTooltip(c, el, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+				el = overlay.AttachTooltip(c, el, func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 					h.Size(ui.Px(80), ui.Px(24)).Body(func() {
 						ui.Text(c, "Tip", text.Style{Size: 12})
 					})
@@ -418,7 +418,7 @@ func TestAttachOverlaysKeyedByHandle(t *testing.T) {
 					p.Handle.TestID("pop-panel").Size(ui.Px(100), ui.Px(40))
 				}, overlay.PopoverOpts{Label: "Pop"})
 				overlay.AttachContextMenu(c, el, []overlay.MenuItem{{ID: "copy", Label: "Copy"}},
-					func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 						h.TestID("ctx-" + item.ID).Size(ui.Px(80), ui.Px(24)).Body(func() {
 							ui.Text(c, item.Label, text.Style{Size: 12})
 						})
@@ -437,7 +437,7 @@ func TestAttachOverlaysKeyedByHandle(t *testing.T) {
 			}
 			afterStateVal = s.Get(c)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -518,14 +518,14 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 		open := ui.NewState(false)
 		var trigKey ui.NodeKey
 		var hits int
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.Box(c).Fill().Body(func() {
 				for _, m := range mods {
 					ui.OnWindowShortcut(c, input.KeyEnter, m, func() { hits++ })
 					ui.OnWindowShortcut(c, input.KeySpace, m, func() { hits++ })
 				}
 				trigKey = overlay.Popover(c, open,
-					func(c *ui.Ctx, h ui.Handle, _ bool) {
+					func(c *ui.Ctx, h ui.Node, _ bool) {
 						h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
 					},
 					func(c *ui.Ctx, p overlay.PopoverContent) {
@@ -534,7 +534,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 					overlay.PopoverOpts{Label: "Pop"},
 				).Key()
 			})
-		}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
+		}, uitest.TestRootOpts{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}
@@ -566,23 +566,23 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 		items := []overlay.MenuItem{
 			{ID: "run", Label: "Run", OnSelect: func() { picked++ }},
 		}
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.Box(c).Fill().Body(func() {
 				for _, m := range mods {
 					ui.OnWindowShortcut(c, input.KeyEnter, m, func() { hits++ })
 					ui.OnWindowShortcut(c, input.KeySpace, m, func() { hits++ })
 				}
 				trigKey = overlay.Menu(c, open, items,
-					func(c *ui.Ctx, h ui.Handle, _ bool) {
+					func(c *ui.Ctx, h ui.Node, _ bool) {
 						h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
 					},
-					func(c *ui.Ctx, h ui.Handle, _ overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					func(c *ui.Ctx, h ui.Node, _ overlay.MenuItem, _ overlay.MenuRenderItemState) {
 						h.Size(ui.Px(100), ui.Px(24))
 					},
 					overlay.MenuOpts{Label: "Actions"},
 				).Key()
 			})
-		}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
+		}, uitest.TestRootOpts{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}
@@ -631,7 +631,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 		sections := []overlay.MenuBarSection{
 			{ID: "file", Label: "File", Items: []overlay.MenuItem{{ID: "new", Label: "New"}}},
 		}
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.Box(c).Fill().Body(func() {
 				for _, m := range mods {
 					ui.OnWindowShortcut(c, input.KeyEnter, m, func() { hits++ })
@@ -642,7 +642,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 						trigKey = p.Handle.Key()
 						p.Handle.Pos(10, 10).Size(ui.Px(60), ui.Px(24))
 					},
-					func(c *ui.Ctx, h ui.Handle, _ overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					func(c *ui.Ctx, h ui.Node, _ overlay.MenuItem, _ overlay.MenuRenderItemState) {
 						h.Size(ui.Px(100), ui.Px(24))
 					},
 					overlay.MenuBarOpts{
@@ -651,7 +651,7 @@ func TestModifiedActivateKeysPassThroughToWindowShortcut(t *testing.T) {
 					},
 				)
 			})
-		}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
+		}, uitest.TestRootOpts{Width: 240, Height: 160, Scale: 1, Backend: "noop"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}

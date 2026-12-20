@@ -39,11 +39,11 @@ type SliderOpts struct {
 // return the already-built (or zero) Handle. When Track is never built,
 // pointer positions map onto Root's bounds instead.
 type SliderParts struct {
-	Root ui.Handle
+	Root ui.Node
 	// Track builds the measured, pointer-capturing track.
-	Track func() ui.Handle
+	Track func() ui.Node
 	// Thumb builds the focusable RoleSlider thumb with keyboard stepping.
-	Thumb    func() ui.Handle
+	Thumb    func() ui.Node
 	Value    float64
 	Fraction float32
 	Dragging bool
@@ -82,7 +82,7 @@ func Slider(
 	value *ui.State[float64],
 	render func(c *ui.Ctx, parts SliderParts),
 	opts ...SliderOpts,
-) ui.Handle {
+) ui.Node {
 	var o SliderOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -90,7 +90,7 @@ func Slider(
 	minVal, maxVal, step, largeStep := normalizeSliderRange(o.Min, o.Max, o.HasMax, o.Step, o.LargeStep)
 	vertical := o.Orientation == focus.Vertical
 
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		mem := ui.Use(c, func(m *sliderDragMem) {
 			m.fallbackVal.Set(minVal)
@@ -208,9 +208,9 @@ func Slider(
 				parts.Root = parts.Root.Cursor(input.CursorPointer)
 			}
 
-			var track, thumb ui.Handle
+			var track, thumb ui.Node
 			var trackBuilt, thumbBuilt, sealed bool
-			parts.Track = func() ui.Handle {
+			parts.Track = func() ui.Node {
 				if trackBuilt || sealed {
 					return track
 				}
@@ -226,7 +226,7 @@ func Slider(
 				}
 				return track
 			}
-			parts.Thumb = func() ui.Handle {
+			parts.Thumb = func() ui.Node {
 				if thumbBuilt || sealed {
 					return thumb
 				}
@@ -299,10 +299,10 @@ type RangeSliderOpts struct {
 // where they are called (idempotent within a build), so the caller owns
 // nesting and child order.
 type RangeSliderParts struct {
-	Root         ui.Handle
-	Track        func() ui.Handle
-	LowThumb     func() ui.Handle
-	HighThumb    func() ui.Handle
+	Root         ui.Node
+	Track        func() ui.Node
+	LowThumb     func() ui.Node
+	HighThumb    func() ui.Node
 	Low          float64
 	High         float64
 	LowFraction  float32
@@ -339,7 +339,7 @@ func RangeSlider(
 	low, high *ui.State[float64],
 	render func(c *ui.Ctx, parts RangeSliderParts),
 	opts ...RangeSliderOpts,
-) ui.Handle {
+) ui.Node {
 	var o RangeSliderOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -365,7 +365,7 @@ func RangeSlider(
 		}
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		mem := ui.Use(c, func(m *rangeSliderMem) {
 			m.fallbackLow.Set(minVal)
@@ -550,9 +550,9 @@ func RangeSlider(
 				parts.Root = parts.Root.Cursor(input.CursorPointer)
 			}
 
-			var track, lowThumb, highThumb ui.Handle
+			var track, lowThumb, highThumb ui.Node
 			var trackBuilt, lowBuilt, highBuilt, sealed bool
-			parts.Track = func() ui.Handle {
+			parts.Track = func() ui.Node {
 				if trackBuilt || sealed {
 					return track
 				}
@@ -568,7 +568,7 @@ func RangeSlider(
 				}
 				return track
 			}
-			parts.LowThumb = func() ui.Handle {
+			parts.LowThumb = func() ui.Node {
 				if lowBuilt || sealed {
 					return lowThumb
 				}
@@ -595,7 +595,7 @@ func RangeSlider(
 				})
 				return lowThumb
 			}
-			parts.HighThumb = func() ui.Handle {
+			parts.HighThumb = func() ui.Node {
 				if highBuilt || sealed {
 					return highThumb
 				}
@@ -660,7 +660,7 @@ type sliderThumbConfig struct {
 	peekVal      func() float64
 }
 
-func wireSliderThumb(h ui.Handle, cfg sliderThumbConfig) ui.Handle {
+func wireSliderThumb(h ui.Node, cfg sliderThumbConfig) ui.Node {
 	var states input.AccessStates
 	if cfg.disabled {
 		states |= input.AccessDisabled

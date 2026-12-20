@@ -22,7 +22,7 @@ func TestTagInputEnterDelimiterBackspaceRemovePasteDupAndMax(t *testing.T) {
 	var inputKey ui.NodeKey
 	clipText := "rust, zig; extra"
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.TagInput(c, collection.TagInputOpts{
 				Tags:          tags,
@@ -52,7 +52,7 @@ func TestTagInputEnterDelimiterBackspaceRemovePasteDupAndMax(t *testing.T) {
 				},
 			}).Pos(10, 10)
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 420, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestTagInputSuggestionsAndModifiedKeyPassthrough(t *testing.T) {
 	var inputKey ui.NodeKey
 	shortcutHits := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.OnWindowShortcut(c, input.KeyEnter, input.ModPrimary, func() {
 			shortcutHits++
 		}, ui.ShortcutOpts{AllowInTextInput: true})
@@ -175,7 +175,7 @@ func TestTagInputSuggestionsAndModifiedKeyPassthrough(t *testing.T) {
 				Label:       "Labels",
 				Suggestions: []string{"Alpha", "Beta", "Gamma", "Alabaster"},
 				Style:       text.Style{Size: 13},
-				RenderSuggestion: func(c *ui.Ctx, h ui.Handle, item string, _ collection.TagSuggestionState) {
+				RenderSuggestion: func(c *ui.Ctx, h ui.Node, item string, _ collection.TagSuggestionState) {
 					h.Size(ui.Px(140), ui.Px(24)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
 					})
@@ -188,7 +188,7 @@ func TestTagInputSuggestionsAndModifiedKeyPassthrough(t *testing.T) {
 				},
 			}).Pos(20, 20)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestTagInputDisabled(t *testing.T) {
 	draft := ui.NewState("new")
 	var removeKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		collection.TagInput(c, collection.TagInputOpts{
 			Tags:     tags,
 			Draft:    draft,
@@ -279,7 +279,7 @@ func TestTagInputDisabled(t *testing.T) {
 				})
 			},
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

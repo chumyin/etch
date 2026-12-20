@@ -59,7 +59,7 @@ func TestPerfTimelineScrubberJankRenderCleanly(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	for _, sub := range []string{"timeline", "scrubber", "jank"} {

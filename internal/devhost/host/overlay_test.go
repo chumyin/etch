@@ -381,9 +381,9 @@ func TestOverlayInspectorHighlightVisibleAtOffsetWhereXGeWAndYGeH(t *testing.T) 
 
 	appView := uibridge.NewHeadlessView(sr, 640, 480, 1, func(c *ui.Ctx) {
 		ui.Box(c).W(ui.Px(640)).H(ui.Px(480)).Body(func() {
-			ui.Box(c).Float().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x336699)).TestID("far-target")
+			ui.Box(c).Absolute().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x336699)).TestID("far-target")
 		})
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
 	uibridge.RebuildFrame(appView)

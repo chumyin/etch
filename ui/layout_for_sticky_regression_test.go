@@ -24,7 +24,7 @@ func TestMeasureCacheDoesNotPoisonArrangedMemo(t *testing.T) {
 			})
 			childID = h.id
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -63,7 +63,7 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 		_ = tick.Get(c)
 		Box(c).Size(Px(128), Px(128)).Body(func() {
 			Box(c).Ref(refA).Size(Px(10), Px(10))
-			var h Handle
+			var h Node
 			bCol := RGBA(1, 0, 0, 1)
 			if !borderRed.Get(c) {
 				bCol = RGBA(0, 0, 1, 1)
@@ -90,7 +90,7 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 			}
 			nodeID = h.id
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -189,7 +189,7 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 			})
 		})
 		parentColID = cCol.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -234,7 +234,7 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 				}, ForOpts{UniformExtent: 30})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vU.Detach()
 	_, _ = vU.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if stats := vU.Dev().arenaStats(); stats.LiveNodes >= 250 {
@@ -251,7 +251,7 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 				Box(ic).Size(Px(200), Px(40))
 			}, ForOpts{UniformExtent: 40, Overscan: 40})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vVP.Detach()
 	_, _ = vVP.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	row5Before := itemBuilds[5].Load()
@@ -284,7 +284,7 @@ func TestStickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 
 			// Offset parent + inset portal positioned relative to finalized parent world coords.
 			Box(c).Pos(60, 40).Size(Px(100), Px(100)).Body(func() {
-				p := Box(c).Float().Portal(PortalOpts{}).InsetTop(10).InsetLeft(15).Size(Px(50), Px(20))
+				p := Box(c).Absolute().Portal(PortalOpts{}).InsetTop(10).InsetLeft(15).Size(Px(50), Px(20))
 				portalID = p.id
 			})
 
@@ -295,7 +295,7 @@ func TestStickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 				Text(c, "tall baseline text", text.Style{Size: 28})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -378,7 +378,7 @@ func TestRelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
 			})
 		})
 		colID = ch.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)

@@ -12,9 +12,9 @@ import (
 	"ekesti.dev/etch/ui/uitest"
 )
 
-func newOverlayTV(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestView {
+func newOverlayTV(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestRoot {
 	t.Helper()
-	tv, err := uitest.NewTestView(build, uitest.TestViewOptions{Width: w, Height: h, Scale: 1, Backend: "noop"})
+	tv, err := uitest.NewTestRoot(build, uitest.TestRootOpts{Width: w, Height: h, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -24,12 +24,12 @@ func newOverlayTV(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestVie
 	return tv
 }
 
-func isFocused(tv *uitest.TestView, key ui.NodeKey) bool {
-	k, ok := tv.View().FocusedKey()
+func isFocused(tv *uitest.TestRoot, key ui.NodeKey) bool {
+	k, ok := tv.Root().FocusedKey()
 	return ok && k == key
 }
 
-func step(tv *uitest.TestView, d time.Duration) {
+func step(tv *uitest.TestRoot, d time.Duration) {
 	for el := time.Duration(0); el < d; el += 16 * time.Millisecond {
 		tv.StepFrame(16 * time.Millisecond)
 	}
@@ -92,7 +92,7 @@ func TestDialogInstantCloseRestoresPriorFocus(t *testing.T) {
 					t.Fatal("dialog still open")
 				}
 				if !isFocused(tv, trigKey) {
-					k, ok := tv.View().FocusedKey()
+					k, ok := tv.Root().FocusedKey()
 					t.Fatalf("focus not restored to trigger after close: focused=%v ok=%v", k, ok)
 				}
 				want := ui.DismissProgrammatic
@@ -196,7 +196,7 @@ func TestAttachPopoverToggleDisabledAndVeto(t *testing.T) {
 	disabled := ui.NewState(false)
 	allowClose := true
 	var got []ui.DismissReason
-	var ret ui.Handle
+	var ret ui.Node
 	tv := newOverlayTV(t, 320, 240, func(c *ui.Ctx) {
 		dis := disabled.Get(c)
 		ui.Box(c).Fill().Body(func() {
@@ -259,7 +259,7 @@ func TestAttachPopoverToggleDisabledAndVeto(t *testing.T) {
 	}
 }
 
-func menuItemRender(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+func menuItemRender(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 	h.Size(ui.Px(100), ui.Px(26)).Body(func() {
 		ui.Text(c, item.Label, text.Style{Size: 13})
 	})
@@ -275,7 +275,7 @@ func TestMenuOnSelectEventVetoAndDisabled(t *testing.T) {
 	var selected int
 	var evs []*ui.InputEvent
 	var asked []focus.DismissReason
-	var ret ui.Handle
+	var ret ui.Node
 	tv := newOverlayTV(t, 420, 320, func(c *ui.Ctx) {
 		dis := disabled.Get(c)
 		items := []overlay.MenuItem{
@@ -283,7 +283,7 @@ func TestMenuOnSelectEventVetoAndDisabled(t *testing.T) {
 			{ID: "paste", Label: "Paste"},
 		}
 		ui.Box(c).Fill().Body(func() {
-			ret = overlay.Menu(c, open, items, func(c *ui.Ctx, h ui.Handle, _ bool) {
+			ret = overlay.Menu(c, open, items, func(c *ui.Ctx, h ui.Node, _ bool) {
 				h.Pos(20, 10).Size(ui.Px(90), ui.Px(28)).TestID("menu-trig")
 			}, menuItemRender, overlay.MenuOpts{
 				Label:           "Edit",
@@ -403,7 +403,7 @@ func TestMenuSafeTriangleHonored(t *testing.T) {
 			}
 			tv := newOverlayTV(t, 480, 360, func(c *ui.Ctx) {
 				ui.Box(c).Fill().Body(func() {
-					overlay.Menu(c, open, items, func(c *ui.Ctx, h ui.Handle, _ bool) {
+					overlay.Menu(c, open, items, func(c *ui.Ctx, h ui.Node, _ bool) {
 						h.Pos(20, 10).Size(ui.Px(90), ui.Px(28))
 					}, menuItemRender)
 				})

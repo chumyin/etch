@@ -25,10 +25,10 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	var expandEvents []string
 	itemKeys := make(map[string]ui.NodeKey)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.TreeView(c, roots, treeSt,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.TreeNodeState) {
 					itemKeys[item] = h.Key()
 					h.Size(ui.Px(220), ui.Px(24)).Pad(ui.Edge{Left: float32(st.Level-1) * 16}).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
@@ -49,7 +49,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 280, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 280, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if fk, _ := tv.View().FocusedKey(); fk != itemKeys["main.go"] {
+	if fk, _ := tv.Root().FocusedKey(); fk != itemKeys["main.go"] {
 		t.Fatalf("expected second ArrowRight to focus 'main.go', got %d vs %d", fk, itemKeys["main.go"])
 	}
 
@@ -106,7 +106,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 
 	// ArrowLeft on leaf "main.go" moves focus back to parent "src"; second ArrowLeft collapses "src".
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
-	if fk, _ := tv.View().FocusedKey(); fk != itemKeys["src"] {
+	if fk, _ := tv.Root().FocusedKey(); fk != itemKeys["src"] {
 		t.Fatalf("expected ArrowLeft on child to focus parent 'src', got %d", fk)
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
@@ -136,7 +136,7 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	// End skips disabled "locked" and lands on "readme.md".
 	tv.Focus(itemKeys["src"])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
-	if fk, _ := tv.View().FocusedKey(); fk != itemKeys["readme.md"] {
+	if fk, _ := tv.Root().FocusedKey(); fk != itemKeys["readme.md"] {
 		t.Fatalf("expected End to skip disabled 'locked' and land on 'readme.md', got %d", fk)
 	}
 
@@ -173,10 +173,10 @@ func TestTreeViewVirtualizedExpandCollapseAndReveal(t *testing.T) {
 	treeSt := collection.NewTreeState[string](focus.SelectionSingle)
 	scrollSt := &ui.ScrollState{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(260), ui.Px(120)).Body(func() {
 			collection.TreeView(c, roots, treeSt,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.TreeNodeState) {
 					h.Size(ui.Fill, ui.Px(24)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 12})
 					})
@@ -191,7 +191,7 @@ func TestTreeViewVirtualizedExpandCollapseAndReveal(t *testing.T) {
 				},
 			).Fill()
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

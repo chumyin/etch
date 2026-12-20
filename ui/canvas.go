@@ -24,14 +24,14 @@ type TextColorSpan struct {
 
 // Canvas is the retained scene-graph drawing context passed to Handle.Draw and Handle.DrawOver callbacks.
 type Canvas struct {
-	v     *View
+	v     *Root
 	enc   *rt.Encoder
 	now   time.Duration
 	curOp float32
 	opStk []float32
 }
 
-func (v *View) prepareCanvas() *Canvas {
+func (v *Root) prepareCanvas() *Canvas {
 	if v.drawCanvas == nil {
 		v.drawCanvas = &Canvas{v: v, curOp: 1}
 	}

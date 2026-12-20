@@ -66,7 +66,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 	var inMarked, areaMarked []geom.RectF
 	var inKey, areaKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			inKey = edit.TextInput(c, valIn, edit.TextInputOpts{
 				Dir:   ui.DirRTL,
@@ -86,7 +86,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 				},
 			}).Size(ui.Px(240), ui.Px(80)).Key()
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

@@ -19,7 +19,7 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	var dockChanges int
 	var lastVertical bool
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		isWide := wideContent.Get(c)
 		ui.Box(c).Fill().Bg(ui.Hex(0xF8FAFC)).Body(func() {
 			widgets.EdgeDock(c, dock, func(c *ui.Ctx, d widgets.EdgeDockParts) {
@@ -46,14 +46,14 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 				OnClick:      func(*ui.InputEvent) { clicks++ },
 			})
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
 
 	pillBounds := func() geom.RectF {
-		for _, n := range tv.View().Dev().TreeSnapshot() {
+		for _, n := range tv.Root().Dev().TreeSnapshot() {
 			if n.TestID == "dock-pill" {
 				return n.Bounds
 			}
@@ -143,7 +143,7 @@ func TestEdgeDockL1Translate(t *testing.T) {
 	t.Parallel()
 	dock := ui.NewState(widgets.DockState{Edge: widgets.DockBottom, Offset: 0.5})
 	var dockBuilds int
-	tvDock, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvDock, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Body(func() {
 			widgets.EdgeDock(c, dock, func(c *ui.Ctx, d widgets.EdgeDockParts) {
 				dockBuilds++
@@ -154,7 +154,7 @@ func TestEdgeDockL1Translate(t *testing.T) {
 				})
 			}, widgets.EdgeDockOpts{Margin: 16})
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView EdgeDock: %v", err)
 	}
@@ -169,11 +169,11 @@ func TestEdgeDockL1Translate(t *testing.T) {
 	if dockBuilds != buildsAfterStart {
 		t.Fatalf("expected 0 L2 EdgeDock rebuilds during L1 BindTranslate flight, got %d -> %d", buildsAfterStart, dockBuilds)
 	}
-	if n := uibridge.Surface(tvDock.View()).ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tvDock.Root()).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active L1 BindTranslate spring channels on EdgeDock")
 	}
 	tvDock.Settle(180)
-	if n := uibridge.Surface(tvDock.View()).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tvDock.Root()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("expected EdgeDock spring channels settled, got %d", n)
 	}
 }

@@ -359,10 +359,10 @@ func TestTextSourceUIAndTextAreaLargeDoc(t *testing.T) {
 	t.Parallel()
 	src := text.NewSource("hello\nworld")
 	rev := ui.NewState[uint64](0)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		_ = rev.Get(c)
 		ui.TextSource(c, src)
-	}, uitest.TestViewOptions{Width: 300, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView(TextSource): %v", err)
 	}
@@ -376,11 +376,11 @@ func TestTextSourceUIAndTextAreaLargeDoc(t *testing.T) {
 	large := strings.Repeat("alpha beta gamma delta\n", 300) // > 4096 bytes
 	buf := edit.NewTextBuffer(large)
 	buf.Multiline = true
-	tvArea, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvArea, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.TextArea(c, nil, edit.TextAreaOpts{
 			Buffer: buf,
 		}).Size(ui.Px(280), ui.Px(160))
-	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView(TextArea large): %v", err)
 	}

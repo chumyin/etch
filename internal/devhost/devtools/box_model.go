@@ -163,7 +163,7 @@ func renderInlineScrubToken(
 	precision int,
 	dashZero bool,
 	onChange func(float64),
-) ui.Handle {
+) ui.Node {
 	mem := ui.Use[scrubSyncMem](c, func(s *scrubSyncMem) {
 		s.val = ui.NewState(extVal)
 		s.lastExt = extVal

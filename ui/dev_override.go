@@ -26,7 +26,7 @@ type devNodeOverride struct {
 	origHidden bool
 }
 
-func (v *View) applyOverrideToNode(id NodeID, ov *devNodeOverride) {
+func (v *Root) applyOverrideToNode(id NodeID, ov *devNodeOverride) {
 	if !v.nodeAlive(id) || ov == nil {
 		return
 	}
@@ -99,7 +99,7 @@ func (v *View) applyOverrideToNode(id NodeID, ov *devNodeOverride) {
 	}
 }
 
-func (v *View) applyDevOverridesBeforeLayout() {
+func (v *Root) applyDevOverridesBeforeLayout() {
 	if v == nil || v.dev == nil || !v.dev.hasOverrides.Load() {
 		return
 	}
@@ -114,7 +114,7 @@ func (v *View) applyDevOverridesBeforeLayout() {
 }
 
 // SetNodeOverride applies a non-destructive transient layout/visual override onto nodeID.
-func (dv DevView) setNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error {
+func (dv DevRoot) setNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error {
 	v := dv.v
 	if v == nil || !v.nodeAlive(id) {
 		return fmt.Errorf("node #%d not found", id)
@@ -169,7 +169,7 @@ func (dv DevView) setNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error 
 }
 
 // ClearNodeOverride reverts any transient override on nodeID.
-func (dv DevView) ClearNodeOverride(id NodeID) {
+func (dv DevRoot) ClearNodeOverride(id NodeID) {
 	v := dv.v
 	if v == nil || v.dev == nil || v.dev.overrides == nil {
 		return
@@ -189,7 +189,7 @@ func (dv DevView) ClearNodeOverride(id NodeID) {
 }
 
 // ClearAllOverrides reverts all transient node overrides on View.
-func (dv DevView) ClearAllOverrides() {
+func (dv DevRoot) ClearAllOverrides() {
 	v := dv.v
 	if v == nil || v.dev == nil || len(v.dev.overrides) == 0 {
 		return
@@ -206,7 +206,7 @@ func (dv DevView) ClearAllOverrides() {
 	v.rebuildFrame()
 }
 
-func (dv DevView) overridesResult(filterID uint64) ctl.NodeOverrideResult {
+func (dv DevRoot) overridesResult(filterID uint64) ctl.NodeOverrideResult {
 	res := ctl.NodeOverrideResult{Active: []ctl.NodeOverridePatch{}}
 	if dv.v != nil && dv.v.dev != nil {
 		for _, ov := range dv.v.dev.overrides {
@@ -218,7 +218,7 @@ func (dv DevView) overridesResult(filterID uint64) ctl.NodeOverrideResult {
 	return res
 }
 
-func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
+func (v *Root) handleCtlNode(args []string, rawArgs string) (any, error) {
 	if len(args) == 0 {
 		return nil, errors.New("usage: node <get <id>|focus <id>|override [get [id]|set <json>|clear [id]]|reset <id>|clear>")
 	}

@@ -22,9 +22,9 @@ func TestVirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T) {
 	sel := focus.NewSelectionModel[string](focus.SelectionSingle)
 	mounted := make(map[int]*ui.Ref)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(260), ui.Px(200)).Body(func() {
-			Listbox(c, active, items, func(c *ui.Ctx, h ui.Handle, item string, st ListboxItemState) {
+			Listbox(c, active, items, func(c *ui.Ctx, h ui.Node, item string, st ListboxItemState) {
 				r := ui.Use[ui.Ref](c)
 				trackMountedRef(c, mounted, st.Index, r)
 				h.Size(ui.Fill, ui.Px(20)).Body(func() {
@@ -37,7 +37,7 @@ func TestVirtualizedMountedRefsBoundedAndHomeEndFocusRestore(t *testing.T) {
 				Selection:      sel,
 			}).Fill()
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -90,8 +90,8 @@ func TestTreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.T) {
 	var getChildrenCalls int
 	treeState := NewTreeState[string](focus.SelectionSingle, "Root")
 
-	tvTree, err := uitest.NewTestView(func(c *ui.Ctx) {
-		TreeView(c, roots, treeState, func(c *ui.Ctx, h ui.Handle, item string, _ TreeNodeState) {
+	tvTree, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		TreeView(c, roots, treeState, func(c *ui.Ctx, h ui.Node, item string, _ TreeNodeState) {
 			h.Size(ui.Px(160), ui.Px(24))
 		}, TreeOpts[string]{
 			GetChildren: func(k string) []string {
@@ -99,7 +99,7 @@ func TestTreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.T) {
 				return children[k]
 			},
 		})
-	}, uitest.TestViewOptions{Width: 220, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 220, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView tree: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestTreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.T) {
 	tblState := NewTableState(cols, focus.SelectionSingle)
 	var colAHdrBuilds, colBHdrBuilds, colBCellBuilds int
 
-	tvTbl, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tvTbl, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Table(c, rows, cols, tblState,
 			func(c *ui.Ctx, p TableHeaderCellParts) {
 				if p.ColIndex == 0 {
@@ -145,7 +145,7 @@ func TestTreeViewSelectionNoFlattenAndTableColResizeIsolation(t *testing.T) {
 				h.Size(ui.Fill, ui.Px(24))
 			},
 		)
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView table: %v", err)
 	}

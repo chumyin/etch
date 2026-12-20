@@ -157,7 +157,7 @@ func themePalette(dark bool) palette {
 	}
 }
 
-func studioButton(c *ui.Ctx, p palette, testID, label string, active bool, onClick func()) ui.Handle {
+func studioButton(c *ui.Ctx, p palette, testID, label string, active bool, onClick func()) ui.Node {
 	bg, fg, br := p.surface, p.fg, p.border
 	if active {
 		bg, fg, br = p.accent, ui.Hex(0xFFFFFF), p.accent

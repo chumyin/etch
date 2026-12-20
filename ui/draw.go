@@ -11,7 +11,7 @@ type drawNodeState struct {
 	segRect [4]float32
 }
 
-func (v *View) ensureDrawState(id NodeID) *drawNodeState {
+func (v *Root) ensureDrawState(id NodeID) *drawNodeState {
 	if v.draws == nil {
 		v.draws = make(map[NodeID]*drawNodeState)
 	}
@@ -25,7 +25,7 @@ func (v *View) ensureDrawState(id NodeID) *drawNodeState {
 	return ds
 }
 
-func (v *View) setDrawCallback(id NodeID, over bool, fn func(*Canvas, geom.RectF)) {
+func (v *Root) setDrawCallback(id NodeID, over bool, fn func(*Canvas, geom.RectF)) {
 	ds := v.draws[id]
 	if fn == nil {
 		if ds == nil {
@@ -57,7 +57,7 @@ func (v *View) setDrawCallback(id NodeID, over bool, fn func(*Canvas, geom.RectF
 }
 
 // Draw attaches a custom GPU drawing callback rendered before h's children.
-func (h Handle) Draw(fn func(*Canvas, geom.RectF)) Handle {
+func (h Node) Draw(fn func(*Canvas, geom.RectF)) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
@@ -66,7 +66,7 @@ func (h Handle) Draw(fn func(*Canvas, geom.RectF)) Handle {
 }
 
 // DrawOver attaches a custom GPU overlay callback rendered after h's children (within h's clip/layer).
-func (h Handle) DrawOver(fn func(*Canvas, geom.RectF)) Handle {
+func (h Node) DrawOver(fn func(*Canvas, geom.RectF)) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
@@ -74,6 +74,6 @@ func (h Handle) DrawOver(fn func(*Canvas, geom.RectF)) Handle {
 	return h
 }
 
-func (v *View) requestDrawRef(id NodeID, gen uint32) {
+func (v *Root) requestDrawRef(id NodeID, gen uint32) {
 	v.enqueuePendingDraw(pendingDraw{id: id, gen: gen})
 }

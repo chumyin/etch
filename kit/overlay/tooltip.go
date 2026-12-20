@@ -10,7 +10,7 @@ import (
 
 // TooltipGroup provides a shared HoverDelayGroup through ui.Context so sibling
 // tooltips coordinate warmup and instant handoff across triggers.
-var TooltipGroup = ui.NewContext[*focus.HoverDelayGroup](nil)
+var TooltipGroup = ui.NewEnvKey[*focus.HoverDelayGroup](nil)
 
 // ProvideTooltipGroup creates and retains a HoverDelayGroup for all Tooltip
 // descendants within body.
@@ -223,7 +223,7 @@ func (s *tooltipSlot) onTipHover(entered bool, ev *ui.InputEvent) {
 	s.scheduleLeave(ts)
 }
 
-func (s *tooltipSlot) wireTrigger(h ui.Handle) ui.Handle {
+func (s *tooltipSlot) wireTrigger(h ui.Node) ui.Node {
 	return h.
 		Ref(&s.trigRef).
 		Input(ui.Input{
@@ -276,16 +276,16 @@ func defaultTooltipAnchor(anchor ui.AnchorOpts) ui.AnchorOpts {
 // (style it inside renderTrigger).
 func Tooltip(
 	c *ui.Ctx,
-	renderTrigger func(c *ui.Ctx, h ui.Handle),
-	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
+	renderTrigger func(c *ui.Ctx, h ui.Node),
+	renderTip func(c *ui.Ctx, h ui.Node, st OverlayState),
 	opts ...TooltipOpts,
-) ui.Handle {
+) ui.Node {
 	var o TooltipOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
 	anchor := defaultTooltipAnchor(o.Anchor)
-	var out ui.Handle
+	var out ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		slot := useTooltipSlot(c, o)
 		trigH := ui.Box(c).Focusable().Disabled(o.Disabled)
@@ -303,10 +303,10 @@ func Tooltip(
 // pass-through, anchored portal with RoleTooltip and DescribedBy linkage.
 func AttachTooltip(
 	c *ui.Ctx,
-	el ui.Handle,
-	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
+	el ui.Node,
+	renderTip func(c *ui.Ctx, h ui.Node, st OverlayState),
 	opts ...TooltipOpts,
-) ui.Handle {
+) ui.Node {
 	if c == nil || el.Key() == 0 {
 		return el
 	}
@@ -335,7 +335,7 @@ func renderTooltipPortal(
 	c *ui.Ctx,
 	slot *tooltipSlot,
 	anchor ui.AnchorOpts,
-	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
+	renderTip func(c *ui.Ctx, h ui.Node, st OverlayState),
 ) {
 	o := slot.o
 	grp := slot.grp

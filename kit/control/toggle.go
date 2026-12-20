@@ -37,14 +37,14 @@ type CheckboxOpts struct {
 func Checkbox(
 	c *ui.Ctx,
 	state *ui.State[CheckState],
-	render func(c *ui.Ctx, h ui.Handle, st CheckState),
+	render func(c *ui.Ctx, h ui.Node, st CheckState),
 	opts ...CheckboxOpts,
-) ui.Handle {
+) ui.Node {
 	var o CheckboxOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		localState := ui.UseState(c, CheckUnchecked)
 		st := state
@@ -166,9 +166,9 @@ type ToggleOpts struct {
 func Toggle(
 	c *ui.Ctx,
 	checked *ui.State[bool],
-	render func(c *ui.Ctx, h ui.Handle, on bool),
+	render func(c *ui.Ctx, h ui.Node, on bool),
 	opts ...ToggleOpts,
-) ui.Handle {
+) ui.Node {
 	var o ToggleOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -177,7 +177,7 @@ func Toggle(
 	if role == 0 {
 		role = input.RoleCheckBox
 	}
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		localChecked := ui.UseState(c, false)
 		st := checked
@@ -278,9 +278,9 @@ type SwitchOpts struct {
 func Switch(
 	c *ui.Ctx,
 	checked *ui.State[bool],
-	render func(c *ui.Ctx, h ui.Handle, on bool),
+	render func(c *ui.Ctx, h ui.Node, on bool),
 	opts ...SwitchOpts,
-) ui.Handle {
+) ui.Node {
 	var o SwitchOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -317,7 +317,7 @@ type CheckboxGroupOpts[T any] struct {
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
 	ItemTestID   func(T) string
-	Container    func(c *ui.Ctx) ui.Handle
+	Container    func(c *ui.Ctx) ui.Node
 	OnChange     func([]T)
 }
 
@@ -355,9 +355,9 @@ func CheckboxGroup[T any](
 	c *ui.Ctx,
 	sel *focus.SelectionModel[T],
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, checked bool),
+	render func(c *ui.Ctx, h ui.Node, item T, checked bool),
 	opts ...CheckboxGroupOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o CheckboxGroupOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -366,7 +366,7 @@ func CheckboxGroup[T any](
 		sel.SetKey(o.ItemKey)
 	}
 
-	var container ui.Handle
+	var container ui.Node
 	if o.Container != nil {
 		container = o.Container(c)
 	} else if o.Orientation == focus.Horizontal {

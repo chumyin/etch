@@ -122,7 +122,7 @@ func themePalette(dark bool) palette {
 	}
 }
 
-func actionButton(c *ui.Ctx, p palette, testID, label string, active bool, onClick func()) ui.Handle {
+func actionButton(c *ui.Ctx, p palette, testID, label string, active bool, onClick func()) ui.Node {
 	bg := p.elevated
 	fg := p.fg
 	border := p.border
@@ -390,7 +390,7 @@ func Root(c *ui.Ctx, m *Model) {
 								pSpec := ui.PresenceSpec{
 									Enter: spec,
 									Exit:  motion.SpringSpec{Stiffness: 420, Damping: 36, Mass: 1, Instant: reduced},
-									From:  ui.Style{}.Opacity(0).TranslateY(24).Scale(0.88),
+									From:  ui.Visual{}.Opacity(0).TranslateY(24).Scale(0.88),
 								}
 								ui.Presence(c, cardVisible, pSpec, func(c *ui.Ctx, ps ui.PresenceState) {
 									stateText := "Mounted"
@@ -476,7 +476,7 @@ func Root(c *ui.Ctx, m *Model) {
 	})
 }
 
-func trackRow(c *ui.Ctx, p palette, label string, x ui.Float, dotCol ui.Color) {
+func trackRow(c *ui.Ctx, p palette, label string, x ui.Channel, dotCol ui.Color) {
 	ui.Row(c).W(ui.Fill).Cross(ui.AlignCenter).Gap(10).Body(func() {
 		ui.Text(c, label).W(ui.Px(108)).FontSize(11).Weight(600).Fg(p.muted).NoWrap()
 		ui.Box(c).W(ui.Px(252)).H(ui.Px(20)).Radius(10).Bg(p.track).PadXY(4, 0).Cross(ui.AlignCenter).Body(func() {

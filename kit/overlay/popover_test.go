@@ -18,11 +18,11 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	var reasons []ui.DismissReason
 	var trigKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Popover(c, open,
-				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+				func(c *ui.Ctx, h ui.Node, isOpen bool) {
 					trigKey = h.Key()
 					h.Pos(20, 20).Size(ui.Px(100), ui.Px(30)).Body(func() {
 						label := "Closed"
@@ -47,7 +47,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -158,13 +158,13 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 	bgClicks := 0
 	var b1, b2 ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Box(c).Pos(10, 10).Size(ui.Px(60), ui.Px(25)).OnClick(func(*ui.InputEvent) {
 				bgClicks++
 			})
 			overlay.Popover(c, open,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					// Place trigger near bottom edge so AnchorBottom flips to AnchorTop.
 					h.Pos(100, 195).Size(ui.Px(80), ui.Px(25))
 				},
@@ -181,7 +181,7 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 230, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 230, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -231,10 +231,10 @@ func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 	t.Parallel()
 	open := ui.NewState(false)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
 			overlay.Popover(c, open,
-				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+				func(c *ui.Ctx, h ui.Node, isOpen bool) {
 					h.Pos(10, 10).Size(ui.Px(90), ui.Px(30)).Bg(ui.Hex(0x16a34a))
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
@@ -242,7 +242,7 @@ func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

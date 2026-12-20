@@ -40,7 +40,7 @@ func paletteFor(dark bool) galleryPalette {
 	}
 }
 
-func card(c *ui.Ctx, p galleryPalette, title, subtitle string, body func()) ui.Handle {
+func card(c *ui.Ctx, p galleryPalette, title, subtitle string, body func()) ui.Node {
 	return ui.Col(c).
 		W(ui.Fill).
 		MinW(ui.Px(0)).
@@ -61,7 +61,7 @@ func card(c *ui.Ctx, p galleryPalette, title, subtitle string, body func()) ui.H
 		})
 }
 
-func chip(c *ui.Ctx, label string, bg, fg ui.Color) ui.Handle {
+func chip(c *ui.Ctx, label string, bg, fg ui.Color) ui.Node {
 	return ui.Box(c).PadXY(10, 6).Bg(bg).Radius(8).Center().Body(func() {
 		ui.Text(c, label).FontSize(11).Weight(600).Fg(fg)
 	})

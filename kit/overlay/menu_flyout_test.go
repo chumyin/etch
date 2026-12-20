@@ -115,7 +115,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 
 	host := &mockFlyoutHost{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		items := []overlay.MenuItem{
 			{ID: "open", Kind: overlay.MenuAction, Label: "Open"},
 			{
@@ -131,12 +131,12 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 		}
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Menu(c, open, items,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(24, 16).Size(ui.Px(90), ui.Px(28)).Body(func() {
 						ui.Text(c, "File", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 					if item.ID == "export" {
 						exportSubOpen = st.SubmenuOpen
 					}
@@ -151,7 +151,7 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 					FlyoutRadius:     10,
 					FlyoutFadeIn:     true,
 					FlyoutSubmenuPad: 5,
-					RenderContainer: func(_ *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+					RenderContainer: func(_ *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 						lastContainerSt = st
 						h.PadAll(4)
 					},
@@ -164,12 +164,12 @@ func TestMenuOSFlyoutRootSubmenuKeyboardAndDismiss(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 420, Height: 320, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
-	uibridge.Surface(tv.View()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View()).Env(), Flyout: host.open})
+	uibridge.Surface(tv.Root()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.Root()).Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Click trigger to open root OS flyout.
@@ -253,17 +253,17 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	var containerSt overlay.OverlayState
 	host := &mockFlyoutHost{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		items := []overlay.MenuItem{
 			{ID: "cut", Kind: overlay.MenuAction, Label: "Cut"},
 			{ID: "copy", Kind: overlay.MenuAction, Label: "Copy"},
 		}
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.ContextMenu(c, items,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					h.Pos(10, 10).Size(ui.Px(300), ui.Px(200))
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(140), ui.Px(24)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
@@ -275,7 +275,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 					FlyoutMaterial: true,
 					FlyoutRadius:   8,
 					FlyoutFadeIn:   true,
-					RenderContainer: func(_ *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+					RenderContainer: func(_ *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 						containerSt = st
 						h.PadAll(4)
 					},
@@ -285,13 +285,13 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 420, Height: 320, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
 	tv.Harness().SetAccessibility(true)
-	uibridge.Surface(tv.View()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View()).Env(), Flyout: host.open})
+	uibridge.Surface(tv.Root()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.Root()).Env(), Flyout: host.open})
 	tv.StepFrame(0)
 
 	// Right-click at (140, 88) opens ContextMenu OS flyout anchored at (140, 88, 0, 0).
@@ -331,7 +331,7 @@ func TestContextMenuOSFlyoutOutsideDismissEscapeAndFallback(t *testing.T) {
 	}
 
 	// Disable flyout opener -> seamless fallback to in-window ui.Portal!
-	uibridge.Surface(tv.View()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.View()).Env()})
+	uibridge.Surface(tv.Root()).AttachContent(&content.Conn{Env: uibridge.Surface(tv.Root()).Env()})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, Button: input.ButtonSecondary, X: 110, Y: 60})
 	tv.StepFrame(0)
 	if !open.Peek() {

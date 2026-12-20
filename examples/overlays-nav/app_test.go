@@ -11,9 +11,9 @@ import (
 
 func TestOverlaysNavSplitPanesDialogsAndToast(t *testing.T) {
 	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1080,
 		Height:  720,
@@ -131,9 +131,9 @@ func TestOverlaysNavSplitPanesDialogsAndToast(t *testing.T) {
 
 func TestOverlaysNavAnchoredFlyout(t *testing.T) {
 	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1080,
 		Height:  720,
@@ -156,9 +156,9 @@ func TestOverlaysNavAnchoredFlyout(t *testing.T) {
 }
 
 func TestOverlaysNavNilModelPersistsState(t *testing.T) {
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, nil)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1080,
 		Height:  720,

@@ -267,7 +267,7 @@ type ToasterOpts struct {
 // toast Item, its transition State, and a Dismiss callback (no-op for
 // NonDismissible toasts).
 type ToastParts struct {
-	Handle  ui.Handle
+	Handle  ui.Node
 	Item    ToastItem
 	State   OverlayState
 	Dismiss func()
@@ -315,7 +315,7 @@ func Toaster(
 	pauseFocus := !o.NoPauseOnFocus
 	margin := o.Margin
 	if margin == (ui.Edge{}) {
-		margin = ui.PadAll(16)
+		margin = ui.EdgeAll(16)
 	}
 	gap := o.Gap
 	if gap == 0 {

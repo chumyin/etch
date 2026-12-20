@@ -20,10 +20,10 @@ const (
 // geometry and interaction state to custom ScrollArea scrollbar renderers.
 type ScrollbarParts struct {
 	Orientation ScrollbarOrientation
-	Track       ui.Handle
-	Thumb       ui.Handle
-	Progress    ui.Float
-	Opacity     ui.Float
+	Track       ui.Node
+	Thumb       ui.Node
+	Progress    ui.Channel
+	Opacity     ui.Channel
 	ThumbSize   float32
 	ThumbOffset float32
 	MaxOffset   float32
@@ -120,7 +120,7 @@ func ScrollArea(
 	scroll *ui.ScrollState,
 	renderContent func(c *ui.Ctx),
 	opts ...ScrollAreaOpts,
-) ui.Handle {
+) ui.Node {
 	root := ui.ZStack(c)
 	if c == nil {
 		return root
@@ -338,7 +338,7 @@ func ScrollArea(
 
 			curX, curY := sc.Offset()
 
-			ui.Box(c).Float().InsetTop(0).InsetRight(0).InsetBottom(0).InsetLeft(0).PassThrough().Clip(ui.ClipRect).Body(func() {
+			ui.Box(c).Absolute().InsetTop(0).InsetRight(0).InsetBottom(0).InsetLeft(0).PassThrough().Clip(ui.ClipRect).Body(func() {
 				if renderV != nil {
 					buildScrollbar(c, scrollbarConfig{
 						orient:        ScrollVertical,
@@ -507,7 +507,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 		}
 	}
 
-	var prog ui.Float
+	var prog ui.Channel
 	if isVert {
 		prog = cfg.sc.ProgressY(c)
 	} else {
@@ -534,7 +534,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 	if stayVisible {
 		targetAlpha = 1
 	}
-	opacity := ui.Float{}
+	opacity := ui.Channel{}
 	if cfg.autoHide {
 		opacity = ui.Transition(c, targetAlpha, ui.TransitionSpec{
 			Duration: cfg.fadeDur,
@@ -543,7 +543,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 	}
 
 	track := ui.Box(c).
-		Float().
+		Absolute().
 		PreserveFocus().
 		Cursor(input.CursorDefault)
 	if cfg.autoHide {
@@ -635,7 +635,7 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 			})
 	}
 
-	var thumb ui.Handle
+	var thumb ui.Node
 	track.Body(func() {
 		// The custom renderer runs inside Track's body (on every exit path, including the
 		// collapsed-thumb one) so Track.Body(...) from the renderer composes with the thumb

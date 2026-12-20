@@ -89,7 +89,7 @@ func (c *Ctx) ActiveDrag() (DragState, bool) {
 	}
 	return c.v.ActiveDrag()
 }
-func (v *View) ActiveDrag() (DragState, bool) {
+func (v *Root) ActiveDrag() (DragState, bool) {
 	if v == nil {
 		return DragState{}, false
 	}
@@ -102,7 +102,7 @@ func (v *View) ActiveDrag() (DragState, bool) {
 	return v.activeDrag.state, true
 }
 
-func (v *View) notifyActiveDragReaders(forceRoot bool) {
+func (v *Root) notifyActiveDragReaders(forceRoot bool) {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -121,9 +121,9 @@ func (v *View) notifyActiveDragReaders(forceRoot bool) {
 		v.markBuildDirty()
 	}
 }
-func (v *View) clearPendingDrag() { v.pendingDrag = pendingDragReq{} }
+func (v *Root) clearPendingDrag() { v.pendingDrag = pendingDragReq{} }
 
-func (v *View) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
+func (v *Root) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
 	v.pendingDrag = pendingDragReq{}
 	for cur := hitID; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if ds, ok := v.dragSources[cur]; ok && ds.OnDragStart != nil {
@@ -141,7 +141,7 @@ func (v *View) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
 	}
 }
 
-func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit) bool {
+func (v *Root) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit) bool {
 	if !v.pendingDrag.armed || v.activeDrag.state.Active {
 		return false
 	}
@@ -215,7 +215,7 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit
 	return true
 }
 
-func (v *View) dropTargetAcceptsNode(id NodeID, formats []transfer.Format, isLocal bool, topModal *portalEntry) bool {
+func (v *Root) dropTargetAcceptsNode(id NodeID, formats []transfer.Format, isLocal bool, topModal *portalEntry) bool {
 	if id == 0 || !v.nodeAlive(id) || v.hdr(id).Flags&nodeFlagHidden != 0 {
 		return false
 	}
@@ -236,7 +236,7 @@ func (v *View) dropTargetAcceptsNode(id NodeID, formats []transfer.Format, isLoc
 	return okFmt
 }
 
-func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool, l1Hits []rt.DropHit) (NodeID, float32, float32) {
+func (v *Root) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool, l1Hits []rt.DropHit) (NodeID, float32, float32) {
 	topModal := v.topModalPortal()
 	for _, dh := range l1Hits {
 		if id := v.resolveLiveNode(dh.NodeID, dh.Gen); v.dropTargetAcceptsNode(id, formats, isLocal, topModal) {
@@ -254,13 +254,13 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 	return 0, 0, 0
 }
 
-func (v *View) callDragLeave(id NodeID) {
+func (v *Root) callDragLeave(id NodeID) {
 	if dt, ok := v.dropTargets[id]; id != 0 && ok && dt.OnDragLeave != nil {
 		dt.OnDragLeave()
 	}
 }
 
-func (v *View) negotiateDrop(hoverNode *NodeID, next NodeID, de *DragEvent, isDrop bool) (transfer.Operation, bool) {
+func (v *Root) negotiateDrop(hoverNode *NodeID, next NodeID, de *DragEvent, isDrop bool) (transfer.Operation, bool) {
 	if next == 0 {
 		v.callDragLeave(*hoverNode)
 		*hoverNode = 0
@@ -292,7 +292,7 @@ func (v *View) negotiateDrop(hoverNode *NodeID, next NodeID, de *DragEvent, isDr
 	return de.Effect, true
 }
 
-func (v *View) stepInternalDrag(ev input.SurfaceEvent, isDrop bool, dropHits []rt.DropHit) {
+func (v *Root) stepInternalDrag(ev input.SurfaceEvent, isDrop bool, dropHits []rt.DropHit) {
 	if !v.activeDrag.state.Active || (!isDrop && v.activeDrag.state.Payload.Native) {
 		return
 	}
@@ -318,20 +318,20 @@ func (v *View) stepInternalDrag(ev input.SurfaceEvent, isDrop bool, dropHits []r
 	}
 }
 
-func (v *View) dragGhostFloat(c *Ctx, ch rt.ChannelID, val float32) Float {
+func (v *Root) dragGhostFloat(c *Ctx, ch rt.ChannelID, val float32) Channel {
 	if c == nil || !ch.Valid() {
-		return Float{val: val}
+		return Channel{val: val}
 	}
-	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: val})}
+	return Channel{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: val})}
 }
 
-func (v *View) renderDragPreviewPortal(c *Ctx) {
+func (v *Root) renderDragPreviewPortal(c *Ctx) {
 	if v == nil || !v.activeDrag.state.Active || v.activeDrag.state.Payload.Native || v.activeDrag.preview == nil {
 		return
 	}
 	p := v.activeDrag.state.Payload
 	tx, ty := v.activeDrag.state.WindowX-float32(p.HotX), v.activeDrag.state.WindowY-float32(p.HotY)
-	h := Box(c).Float().Portal(PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThroughSubtree()
+	h := Box(c).Absolute().Portal(PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThroughSubtree()
 	h.Bind().TranslateX(v.dragGhostFloat(c, v.dragChX, tx)).TranslateY(v.dragGhostFloat(c, v.dragChY, ty))
 	h.Body(func() { v.activeDrag.preview(c) })
 }
@@ -355,7 +355,7 @@ func dragEdgeDelta(pos, start, size, dtSec float32) float32 {
 	return 0
 }
 
-func (v *View) stepDragAutoScroll(dt time.Duration, apply bool) bool {
+func (v *Root) stepDragAutoScroll(dt time.Duration, apply bool) bool {
 	if v == nil || !v.activeDrag.state.Active || v.activeDrag.state.Payload.Native || v.surf == nil || len(v.scrolls) == 0 {
 		return false
 	}
@@ -419,14 +419,14 @@ func (v *View) stepDragAutoScroll(dt time.Duration, apply bool) bool {
 	return true
 }
 
-func (v *View) dragInAutoScrollZone() bool { return v.stepDragAutoScroll(16*time.Millisecond, false) }
+func (v *Root) dragInAutoScrollZone() bool { return v.stepDragAutoScroll(16*time.Millisecond, false) }
 
-func (v *View) cancelActiveDrag(escaped bool) {
+func (v *Root) cancelActiveDrag(escaped bool) {
 	v.clearPendingDrag()
 	v.endActiveDrag(transfer.Result{Operation: transfer.None, Canceled: true, Escaped: escaped}, true)
 }
 
-func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
+func (v *Root) endActiveDrag(res transfer.Result, cancelNative bool) {
 	if !v.activeDrag.state.Active {
 		return
 	}
@@ -452,7 +452,7 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 	}
 }
 
-func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.DropHit) input.EventOutcome {
+func (v *Root) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.DropHit) input.EventOutcome {
 	if ev.Kind == input.DataDragLeave || ev.Kind == input.FileDragLeave {
 		if v.osDropTarget != 0 {
 			_, _ = v.negotiateDrop(&v.osDropTarget, 0, nil, false)
@@ -518,7 +518,7 @@ func dragPreviewBGRA(img image.Image) ([]byte, int, int) {
 	return rgba.Pix, w, h
 }
 
-func (v *View) syncDropFormats() {
+func (v *Root) syncDropFormats() {
 	if v.surf == nil {
 		return
 	}

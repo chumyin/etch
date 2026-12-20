@@ -33,7 +33,7 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	busy := ui.NewState(true)
 	var btnRef, fieldRef, toolbarRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			btnRef = ui.Use[ui.Ref](c)
 			control.Button(c, func() { clicks++ }, control.ButtonOpts{
@@ -57,7 +57,7 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 				PreserveFocus: true,
 			}).Ref(toolbarRef).Size(ui.Px(80), ui.Px(32)).Pos(0, 80)
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -135,16 +135,16 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 	var changes []bool
 	var tbRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
-		control.ToggleButton(c, pressed, func(c *ui.Ctx, h ui.Handle, on bool) {
+		control.ToggleButton(c, pressed, func(c *ui.Ctx, h ui.Node, on bool) {
 			tbRef = ui.Use[ui.Ref](c)
 			h.Ref(tbRef).Size(ui.Px(80), ui.Px(30))
 		}, control.ToggleButtonOpts{
 			Label:    "Mute",
 			OnChange: func(b bool) { changes = append(changes, b) },
 		})
-	}, uitest.TestViewOptions{Width: 120, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 120, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -180,13 +180,13 @@ func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 	navs := 0
 	var linkRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		linkRef = ui.Use[ui.Ref](c)
 		control.Link(c, func() { navs++ }, control.LinkOpts{
 			Label:   "Docs",
 			Current: input.CurrentPage,
 		}).Ref(linkRef).Size(ui.Px(100), ui.Px(28))
-	}, uitest.TestViewOptions{Width: 140, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 140, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -230,13 +230,13 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	var cbRef, swRef *ui.Ref
 	rootBuilds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			errRef := ui.Use[ui.Ref](c)
 			ui.Text(c, "Required", ui.TextStyle{}).Pos(0, 80).Ref(errRef)
 
-			control.Checkbox(c, cbState, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
+			control.Checkbox(c, cbState, func(c *ui.Ctx, h ui.Node, st control.CheckState) {
 				cbRef = ui.Use[ui.Ref](c)
 				h.Ref(cbRef).Size(ui.Px(24), ui.Px(24)).Pos(0, 0)
 			}, control.CheckboxOpts{
@@ -247,14 +247,14 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 				AllowMixedCycle: true,
 			})
 
-			control.Switch(c, swState, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.Switch(c, swState, func(c *ui.Ctx, h ui.Node, on bool) {
 				swRef = ui.Use[ui.Ref](c)
 				h.Ref(swRef).Size(ui.Px(40), ui.Px(22)).Pos(0, 40)
 			}, control.SwitchOpts{
 				Label: "Notifications",
 			})
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -338,10 +338,10 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 	rootBuilds := 0
 	var grpRef *ui.Ref
 	var itemRefs [3]*ui.Ref
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		grpRef = ui.Use[ui.Ref](c)
-		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, ih ui.Handle, item string, checked bool) {
+		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, ih ui.Node, item string, checked bool) {
 			for i, s := range items {
 				if s == item {
 					ref := ui.Use[ui.Ref](c)
@@ -355,7 +355,7 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 			ItemLabel:    func(s string) string { return s },
 			ItemDisabled: isDis,
 		}).Ref(grpRef)
-	}, uitest.TestViewOptions{Width: 160, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 160, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -391,10 +391,10 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 	var states [4]control.RadioItemState
 	var segRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		segRef = ui.Use[ui.Ref](c)
-		control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
+		control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Node, item string, st control.RadioItemState) {
 			ref := ui.Use[ui.Ref](c)
 			itemRefs[st.Index] = ref
 			states[st.Index] = st
@@ -406,7 +406,7 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 			ItemDisabled: func(s string) bool { return s == "Week" },
 			OnChange:     func(s string) { changes = append(changes, s) },
 		}).Ref(segRef)
-	}, uitest.TestViewOptions{Width: 280, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 280, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -466,15 +466,15 @@ func TestRadioGroupReadOnlyMovesFocusWithoutMutating(t *testing.T) {
 	active := ui.NewState("A")
 	var refs [3]*ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Node, item string, st control.RadioItemState) {
 			ref := ui.Use[ui.Ref](c)
 			refs[st.Index] = ref
 			ih.Ref(ref).Size(ui.Px(50), ui.Px(28))
 		}, control.RadioGroupOpts[string]{
 			ReadOnly: true,
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -529,7 +529,7 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 	}
 
 	var pRef, mRef *ui.Ref
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			pRef = ui.Use[ui.Ref](c)
 			control.Progress(c, 42, control.ProgressOpts{
@@ -555,7 +555,7 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 				ValueText: "100%",
 			}).Ref(mRef).Size(ui.Px(120), ui.Px(8))
 		})
-	}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 160, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -601,10 +601,10 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 		accOk        [3]bool
 	)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		parentBuilds++
 		ui.Col(c).Size(ui.Px(400), ui.Px(500)).Body(func() {
-			control.RadioGroup(c, activeNav, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, st control.RadioItemState) {
+			control.RadioGroup(c, activeNav, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Node, idx int, st control.RadioItemState) {
 				i := idx
 				h.Size(ui.Px(120), ui.Px(20)).OnLayout(func(b, _ geom.RectF) {
 					navBounds[i] = b
@@ -612,7 +612,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}, control.RadioGroupOpts[int]{Orientation: focus.Vertical}).Gap(6)
 
-			control.RadioGroup(c, activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, _ control.RadioItemState) {
+			control.RadioGroup(c, activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Node, idx int, _ control.RadioItemState) {
 				i := idx
 				h.Size(ui.Px(40), ui.Px(24)).OnLayout(func(b, _ geom.RectF) {
 					segBounds[i] = b
@@ -620,7 +620,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}, control.RadioGroupOpts[int]{Segment: true}).Gap(8)
 
-			control.CheckboxGroup(c, chkSel, []string{"A", "B", "C"}, func(_ *ui.Ctx, h ui.Handle, item string, _ bool) {
+			control.CheckboxGroup(c, chkSel, []string{"A", "B", "C"}, func(_ *ui.Ctx, h ui.Node, item string, _ bool) {
 				var idx int
 				switch item {
 				case "A":
@@ -652,7 +652,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}).Gap(5)
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 500, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 500, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

@@ -58,7 +58,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	lazyScroll := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 800, 240, 1)
-	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), RootOpts{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -79,7 +79,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	eagerScroll := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 800, 240, 1)
-	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), RootOpts{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
 	vEager.rebuildFrame()
@@ -146,7 +146,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 	sc := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surf := rt.NewSurface(rLazy, 640, 480, 1)
-	v := newView(surf, makeApp(sc), ViewOptions{DisableTasks: true})
+	v := newView(surf, makeApp(sc), RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -230,14 +230,14 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 	scLazy := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 600, 400, 1)
-	vLazy := newView(surfLazy, makeApp(scLazy), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(scLazy), RootOpts{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	scEager := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 600, 400, 1)
-	vEager := newView(surfEager, makeApp(scEager), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(scEager), RootOpts{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
 	vEager.rebuildFrame()
@@ -298,7 +298,7 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	lazyScroll := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 640, 400, 1)
-	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), RootOpts{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -312,7 +312,7 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	eagerScroll := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 640, 400, 1)
-	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), RootOpts{DisableTasks: true})
 	defer vEager.Detach()
 	vEager.Dev().SetDiagnostics(true)
 	vEager.rebuildFrame()
@@ -394,7 +394,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vBig.Detach()
 	vBig.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -422,7 +422,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vSmall.Detach()
 	vSmall.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -450,7 +450,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 					})
 				})
 			})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	// Warm up initial window and a wider scroll band so all items in [0..4000] are realized & memoized.
@@ -496,7 +496,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 					})
 				})
 			})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vH.Detach()
 
 	vH.stepFrame(8*time.Millisecond, 8*time.Millisecond)
@@ -552,7 +552,7 @@ func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
@@ -598,7 +598,7 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 	boxRef := &Ref{}
 	v := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Box(c).Ref(boxRef).Size(Px(40), Px(200))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	boxID := boxRef.nodeID()
@@ -628,7 +628,7 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vV.Detach()
 	vV.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scV.ScrollTo(0, 12000)
@@ -658,7 +658,7 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vH.Detach()
 	vH.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scH.ScrollTo(12000, 0)

@@ -43,7 +43,7 @@ func TestResourceErrorsAndUploadImagePremul(t *testing.T) {
 	t.Parallel()
 
 	// Unattached nil view returns descriptive errors and invokes OnRelease.
-	var nilView *View
+	var nilView *Root
 	released := 0
 	if _, err := nilView.RegisterMaterial(gpu.MaterialDesc{Name: "m", OnRelease: func() { released++ }}); err == nil {
 		t.Fatal("expected error from nil View.RegisterMaterial")
@@ -56,7 +56,7 @@ func TestResourceErrorsAndUploadImagePremul(t *testing.T) {
 	}
 
 	surf := rt.NewSurface(nil, 100, 100, 1)
-	v := newView(surf, func(c *Ctx) {}, ViewOptions{DisableTasks: true})
+	v := newView(surf, func(c *Ctx) {}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	// Invalid texture dimensions & short software buffer return errors.
@@ -151,7 +151,7 @@ func (s *stubRTFlyout) Close() {
 func TestFlyoutOnCloseUnsubscribe(t *testing.T) {
 	t.Parallel()
 	sf := &stubRTFlyout{}
-	v := newView(rt.NewSurface(nil, 100, 100, 1), func(c *Ctx) {}, ViewOptions{DisableTasks: true})
+	v := newView(rt.NewSurface(nil, 100, 100, 1), func(c *Ctx) {}, RootOpts{DisableTasks: true})
 	f := &Flyout{f: sf, view: v}
 	sf.OnClose(f.handleClose)
 

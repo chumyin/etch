@@ -44,7 +44,7 @@ type SegmentedItemState struct {
 // floating indicator Box only when called, and RenderItems emits the items.
 // Call p.Indicator() before p.RenderItems(...) to paint it beneath the items.
 type SegmentedParts[T any] struct {
-	Root         ui.Handle
+	Root         ui.Node
 	IndicatorX   float32
 	IndicatorY   float32
 	IndicatorW   float32
@@ -87,11 +87,11 @@ type segmentedCtrl[T any] struct {
 	hasTarget  bool
 	targetW    float32
 	targetH    float32
-	indX       ui.Float
-	indY       ui.Float
-	indW       ui.Float
-	indH       ui.Float
-	ind        ui.Handle
+	indX       ui.Channel
+	indY       ui.Channel
+	indW       ui.Channel
+	indH       ui.Channel
+	ind        ui.Node
 	indBuilt   bool
 }
 
@@ -171,7 +171,7 @@ func Segmented[T any](
 	items []T,
 	render func(c *ui.Ctx, parts SegmentedParts[T]),
 	opts ...SegmentedOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o SegmentedOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -185,7 +185,7 @@ func Segmented[T any](
 		RTL:         o.RTL,
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func(ctrl *segmentedCtrl[T]) {
 			eq := itemEq[T]{key: o.ItemKey, comparable: itemComparable[T]()}
@@ -226,7 +226,7 @@ func Segmented[T any](
 		ctrl.eq = eq
 		ctrl.active = activeState
 		ctrl.focusedVal = focusedIdx
-		ctrl.ind = ui.Handle{}
+		ctrl.ind = ui.Node{}
 		ctrl.indBuilt = false
 
 		if !ctrl.hasPrevActive || !eq.equal(ctrl.prevActive, activeVal) {
@@ -266,7 +266,7 @@ func Segmented[T any](
 		if snap {
 			sp.Instant = true
 		}
-		var indXCh, indYCh, indWCh, indHCh ui.Float
+		var indXCh, indYCh, indWCh, indHCh ui.Channel
 		if hasTarget {
 			indXCh = ui.Spring(c, targetX, sp)
 			indYCh = ui.Spring(c, targetY, sp)
@@ -332,7 +332,7 @@ func Segmented[T any](
 			if render != nil {
 				render(c, parts)
 			} else {
-				parts.RenderItems(func(*ui.Ctx, ui.Handle, T, SegmentedItemState) {})
+				parts.RenderItems(func(*ui.Ctx, ui.Node, T, SegmentedItemState) {})
 			}
 		})
 		// Slot builders are only valid during this build pass.
@@ -347,10 +347,10 @@ func Segmented[T any](
 // item rect (or Collapsed while no item rect is known), and returns it for
 // styling. Repeated calls in the same build return the same handle; the Box
 // is not built at all unless Indicator is called.
-func (p SegmentedParts[T]) Indicator() ui.Handle {
+func (p SegmentedParts[T]) Indicator() ui.Node {
 	s := p.ctrl
 	if s == nil || s.c == nil {
-		return ui.Handle{}
+		return ui.Node{}
 	}
 	if s.indBuilt {
 		return s.ind
@@ -359,7 +359,7 @@ func (p SegmentedParts[T]) Indicator() ui.Handle {
 	c := s.c
 	ui.Key(c, "nav.segmented.indicator", func() {
 		ind := ui.Box(c).
-			Float().
+			Absolute().
 			PassThrough().
 			Pos(0, 0)
 		if s.hasTarget {
@@ -375,7 +375,7 @@ func (p SegmentedParts[T]) Indicator() ui.Handle {
 
 // RenderItems emits one pre-wired RoleRadio item handle per item (keyed by
 // index) and calls itemRender with it so the caller can style and fill it.
-func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Handle, item T, st SegmentedItemState)) {
+func (p SegmentedParts[T]) RenderItems(itemRender func(c *ui.Ctx, h ui.Node, item T, st SegmentedItemState)) {
 	ctrl := p.ctrl
 	if itemRender == nil || ctrl == nil || ctrl.c == nil {
 		return

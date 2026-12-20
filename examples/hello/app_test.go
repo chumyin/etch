@@ -7,7 +7,7 @@ import (
 )
 
 func TestHelloCounterAndTheme(t *testing.T) {
-	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
+	tv, err := uitest.NewTestRoot(Root, uitest.TestRootOpts{
 		Backend: uitest.BackendSoftware,
 		Width:   420,
 		Height:  280,

@@ -19,7 +19,7 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 
 	var inpRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(12).Body(func() {
 			control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 				p.Label().TestID("ff-label").Size(ui.Hug, ui.Px(20)).Body(func() {
@@ -47,7 +47,7 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 				TestID:      "ff-root",
 			})
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 180, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 180, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

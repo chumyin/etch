@@ -72,7 +72,7 @@ func Root(c *ui.Ctx, m *Model) {
 				ui.SVG(c, m.SVGDoc).Size(ui.Px(28), ui.Px(28))
 			}
 			ui.Text(c, "Etch 1.0 Showcase").FontSize(18).Fg(fg)
-			overlay.Popover(c, m.PopOpen, func(c *ui.Ctx, h ui.Handle, open bool) {
+			overlay.Popover(c, m.PopOpen, func(c *ui.Ctx, h ui.Node, open bool) {
 				h.Size(ui.Px(90), ui.Px(28)).Bg(accent).Radius(6).PadXY(8, 0).Body(func() {
 					label := "Info"
 					if open {
@@ -88,8 +88,8 @@ func Root(c *ui.Ctx, m *Model) {
 		})
 
 		nav.Tabs(c, m.ActiveTab, []TabPage{TabControls, TabList, TabVector}, func(c *ui.Ctx, api nav.TabsAPI[TabPage]) {
-			api.TabList(c, func(render func(func(*ui.Ctx, ui.Handle, TabPage, nav.TabState))) {
-				render(func(c *ui.Ctx, h ui.Handle, item TabPage, st nav.TabState) {
+			api.TabList(c, func(render func(func(*ui.Ctx, ui.Node, TabPage, nav.TabState))) {
+				render(func(c *ui.Ctx, h ui.Node, item TabPage, st nav.TabState) {
 					tabBg := panelBg
 					if st.Selected {
 						tabBg = accent
@@ -100,7 +100,7 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 			}).Gap(8)
 
-			api.Panel(c, TabControls, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+			api.Panel(c, TabControls, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 				h.Bind().Opacity(st.Progress)
 				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(16).Body(func() {
 					ui.Col(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
@@ -114,7 +114,7 @@ func Root(c *ui.Ctx, m *Model) {
 								ui.Text(c, fmt.Sprintf("Count: %d", clicks)).Fg(ui.Hex(0xFFFFFF)).FontSize(13)
 							})
 							btn.Bind().TranslateX(shift)
-							control.Toggle(c, m.DarkMode, func(c *ui.Ctx, th ui.Handle, on bool) {
+							control.Toggle(c, m.DarkMode, func(c *ui.Ctx, th ui.Node, on bool) {
 								tBg := ui.Hex(0x475569)
 								if on {
 									tBg = ui.Hex(0x22C55E)
@@ -137,7 +137,7 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 			})
 
-			api.Panel(c, TabList, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+			api.Panel(c, TabList, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(8).Body(func() {
 					ui.Col(c).Size(ui.Fill, ui.Px(244)).Scroll(ui.ScrollOpts{State: m.Scroll, Axes: ui.ScrollVertical}).Body(func() {
 						ui.ForN(c, 10000, func(c *ui.Ctx, idx int) {
@@ -149,7 +149,7 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 			})
 
-			api.Panel(c, TabVector, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+			api.Panel(c, TabVector, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(16).Body(func() {
 					if m.SVGDoc != nil {
 						ui.SVG(c, m.SVGDoc).Size(ui.Px(120), ui.Px(120))

@@ -26,10 +26,10 @@ type FormFieldOpts struct {
 // FormFieldParts exposes lazy slot builders and BindControl for composing any L3
 // control inside a FormField in caller-defined visual order without duplicating A11y wiring.
 type FormFieldParts struct {
-	Root           ui.Handle
-	Label          func() ui.Handle
-	Description    func() ui.Handle
-	Error          func() ui.Handle
+	Root           ui.Node
+	Label          func() ui.Node
+	Description    func() ui.Node
+	Error          func() ui.Node
 	LabelRef       *ui.Ref
 	DescRef        *ui.Ref
 	ErrorRef       *ui.Ref
@@ -39,7 +39,7 @@ type FormFieldParts struct {
 	Invalid        bool
 	Required       bool
 	Disabled       bool
-	BindControl    func(ui.Handle) ui.Handle
+	BindControl    func(ui.Node) ui.Node
 }
 
 type formFieldCtrl struct {
@@ -61,7 +61,7 @@ func FormField(
 	c *ui.Ctx,
 	render func(c *ui.Ctx, p FormFieldParts),
 	opts ...FormFieldOpts,
-) ui.Handle {
+) ui.Node {
 	var o FormFieldOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -71,7 +71,7 @@ func FormField(
 	hasDesc := o.Description != ""
 	hasErr := o.Error != ""
 
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use[formFieldCtrl](c)
 
@@ -115,7 +115,7 @@ func FormField(
 		root.Body(func() {
 			parts := FormFieldParts{
 				Root: root,
-				Label: func() ui.Handle {
+				Label: func() ui.Node {
 					labelBuilt = true
 					lblH := ui.Row(c).
 						Ref(&ctrl.labelRef).
@@ -129,21 +129,21 @@ func FormField(
 					}
 					return lblH
 				},
-				Description: func() ui.Handle {
+				Description: func() ui.Node {
 					if !hasDesc {
-						return ui.Handle{}
+						return ui.Node{}
 					}
-					var descH ui.Handle
+					var descH ui.Node
 					ui.Key(c, "desc", func() {
 						descH = ui.Row(c).Ref(&ctrl.descRef)
 					})
 					return descH
 				},
-				Error: func() ui.Handle {
+				Error: func() ui.Node {
 					if !hasErr {
-						return ui.Handle{}
+						return ui.Node{}
 					}
-					var errH ui.Handle
+					var errH ui.Node
 					ui.Key(c, "error", func() {
 						errH = ui.Row(c).
 							Ref(&ctrl.errorRef).
@@ -163,7 +163,7 @@ func FormField(
 				Invalid:        invalid,
 				Required:       o.Required,
 				Disabled:       o.Disabled,
-				BindControl: func(h ui.Handle) ui.Handle {
+				BindControl: func(h ui.Node) ui.Node {
 					h = h.Ref(&ctrl.controlRef)
 					if o.Label == "" && labelBuilt {
 						h = h.AddDescribedBy(&ctrl.labelRef)

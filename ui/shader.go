@@ -16,7 +16,7 @@ type ShaderOpts struct {
 	Alt                                 string
 }
 
-func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Handle {
+func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Node {
 	var o ShaderOpts
 	if len(opts) > 0 {
 		o = opts[0]

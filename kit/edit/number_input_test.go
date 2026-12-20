@@ -20,7 +20,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	var changes []float64
 	builds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		builds++
 		h := edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
@@ -50,7 +50,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 			OnChange:   func(v float64) { changes = append(changes, v) },
 		})
 		rootKey = h.Key()
-	}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 	// Typing out-of-range "99" then blurring commits and clamps to Max (10).
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyA, Mods: primaryMod()})
 	tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "99"})
-	tv.View().Blur()
+	tv.Root().Blur()
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != 10 || partsSnap.Text.Peek() != "10" {
 		t.Fatalf("after blur clamp: val=%v text=%q, want 10 / \"10\"", val.Peek(), partsSnap.Text.Peek())
@@ -180,7 +180,7 @@ func TestNumberInputPrecisionAndNoFloatNoise(t *testing.T) {
 	var inpKey ui.NodeKey
 	var textState *ui.State[string]
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			inpKey = parts.Input().Key()
 			textState = parts.Text
@@ -190,7 +190,7 @@ func TestNumberInputPrecisionAndNoFloatNoise(t *testing.T) {
 			Step:      0.1,
 			Precision: 2,
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

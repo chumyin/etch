@@ -22,7 +22,7 @@ type OffscreenViewOptions struct {
 	Height         float64
 	Scale          float32
 	Env            input.Env
-	ViewOptions    ui.ViewOptions
+	ViewOptions    ui.RootOpts
 	Post           func(func())
 	OnRequestFrame func()
 	OnReady        func()
@@ -35,7 +35,7 @@ type OffscreenViewOptions struct {
 // OffscreenView pairs a retained ui.View with a headless L1 rt.Surface and L0 gpu.Renderer
 // supporting input routing, cursor tracking, readback, and zero-copy texture export.
 type OffscreenView struct {
-	v           *ui.View
+	v           *ui.Root
 	surf        *rt.Surface
 	renderer    gpu.Renderer
 	ownRenderer bool
@@ -115,12 +115,12 @@ func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenV
 			})
 		}
 	}
-	ov.v = uibridge.NewView(surf, wrappedRoot, &opts.ViewOptions).(*ui.View)
+	ov.v = uibridge.NewView(surf, wrappedRoot, &opts.ViewOptions).(*ui.Root)
 	return ov
 }
 
 // View returns the underlying retained ui.View.
-func (o *OffscreenView) View() *ui.View       { if o != nil { return o.v }; return nil }
+func (o *OffscreenView) View() *ui.Root       { if o != nil { return o.v }; return nil }
 func (o *OffscreenView) Surface() *rt.Surface { if o != nil { return o.surf }; return nil }
 func (o *OffscreenView) Renderer() gpu.Renderer { if o != nil { return o.renderer }; return nil }
 

@@ -1,6 +1,6 @@
 package ui
 
-func (v *View) resolveStickyClamp(id NodeID, st StickyOpts) (
+func (v *Root) resolveStickyClamp(id NodeID, st StickyOpts) (
 	scrollID NodeID,
 	hasX bool, offX, minDX, maxDX float32,
 	hasY bool, offY, minDY, maxDY float32,

@@ -11,7 +11,7 @@ import (
 	"ekesti.dev/etch/ui"
 )
 
-func renderTestViewPass(t *testing.T, v *ui.View, label string) {
+func renderTestViewPass(t *testing.T, v *ui.Root, label string) {
 	t.Helper()
 	uibridge.RebuildFrame(v)
 	if _, err := uibridge.StepFrame(v, 16*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -55,7 +55,7 @@ func TestElementsWorkbenchAndLensesRenderCleanly(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "elements-l2-styles")
@@ -109,7 +109,7 @@ func TestElementsTreeViewSelectionExpandAndReveal(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "initial-tree")

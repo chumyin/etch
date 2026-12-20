@@ -41,7 +41,7 @@ func TestDevInactiveNoOpAndUseState(t *testing.T) {
 	v := ui.New(func(c *ui.Ctx) {
 		scopedState = uidev.UseState(c, "inactive.count", 42)
 		uidev.Persist("inactive.direct", scopedState)()
-	}, ui.ViewOptions{DisableTasks: true})
+	}, ui.RootOpts{DisableTasks: true})
 	uibridge.RebuildFrame(v)
 	v.Detach()
 	if scopedState == nil || scopedState.Peek() != 42 {
@@ -78,7 +78,7 @@ func TestDevTokensAndHotPatch(t *testing.T) {
 				h.Bind().Opacity(ui.Spring(c, opacity.Get(c), ui.SpringSpec{Instant: true}))
 			})
 		})
-	}, ui.ViewOptions{DisableTasks: true})
+	}, ui.RootOpts{DisableTasks: true})
 	defer v.Detach()
 	uibridge.RebuildFrame(v)
 	if builds != 1 || innerBuilds != 1 {
@@ -158,7 +158,7 @@ func TestUseStateLazySubSceneAndUnmountCleanup(t *testing.T) {
 				ui.Text(c, tabBState.Get(c), text.Style{Size: 13})
 			})
 		}
-	}, ui.ViewOptions{DisableTasks: true})
+	}, ui.RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	// Frame 1: Tab B not mounted yet.

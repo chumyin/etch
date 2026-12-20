@@ -30,14 +30,14 @@ func axisSizeStyle(st *layoutStyle, axisIdx int) Size {
 	return st.H
 }
 
-func (v *View) deferAxisWindow(horizontal bool) (float32, float32) {
+func (v *Root) deferAxisWindow(horizontal bool) (float32, float32) {
 	if horizontal {
 		return v.deferWinLeft, v.deferWinRight
 	}
 	return v.deferWinTop, v.deferWinBot
 }
 
-func (v *View) clearDeferredLayoutFlag(ch NodeID) {
+func (v *Root) clearDeferredLayoutFlag(ch NodeID) {
 	chHdr := v.hdr(ch)
 	if chHdr.Flags&nodeFlagDeferredLayout != 0 {
 		chHdr.Flags &^= nodeFlagDeferredLayout
@@ -47,7 +47,7 @@ func (v *View) clearDeferredLayoutFlag(ch NodeID) {
 	}
 }
 
-func (v *View) axisSizeLimits(ch NodeID, horizontal bool, availMain, availCross float32) (mMin, mMax, cMin, cMax, aspect float32, hasExtra bool) {
+func (v *Root) axisSizeLimits(ch NodeID, horizontal bool, availMain, availCross float32) (mMin, mMax, cMin, cMax, aspect float32, hasExtra bool) {
 	mMax, cMax = math.MaxFloat32, math.MaxFloat32
 	if !hasSizeLimits(v.sty(ch)) {
 		return 0, mMax, 0, cMax, 0, false
@@ -93,7 +93,7 @@ func linearCrossParams(crossAxis Size, ca Align, hugCross bool, availCross float
 	return wantStretch, crossFill, pass1CrossAvail
 }
 
-func (v *View) layoutAxisChild(ch NodeID, horizontal bool, mainPos, crossPos, mainAvail, crossAvail float32, fillMain, fillCross, markPos, rtl bool) {
+func (v *Root) layoutAxisChild(ch NodeID, horizontal bool, mainPos, crossPos, mainAvail, crossAvail float32, fillMain, fillCross, markPos, rtl bool) {
 	x, y := axisSplit(horizontal, mainPos, crossPos)
 	aw, ah := axisSplit(horizontal, mainAvail, crossAvail)
 	fw, fh := fillCross, fillMain
@@ -110,7 +110,7 @@ func (v *View) layoutAxisChild(ch NodeID, horizontal bool, mainPos, crossPos, ma
 	v.layoutNodeAt(ch, x, y, aw, ah, fw, fh, markPos, rtl)
 }
 
-func (v *View) unwrapDeferTarget(ch NodeID) bool {
+func (v *Root) unwrapDeferTarget(ch NodeID) bool {
 	cur := ch
 	for {
 		hdr, st := v.hdr(cur), v.sty(cur)
@@ -130,7 +130,7 @@ func (v *View) unwrapDeferTarget(ch NodeID) bool {
 	}
 }
 
-func (v *View) markSubtreeDeferredUp(ch NodeID) {
+func (v *Root) markSubtreeDeferredUp(ch NodeID) {
 	for p := v.hdr(ch).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 		ph := v.hdr(p)
 		if ph.Flags&nodeFlagSubtreeDeferred != 0 {
@@ -143,7 +143,7 @@ func (v *View) markSubtreeDeferredUp(ch NodeID) {
 	}
 }
 
-func (v *View) deferLinearItem(ch NodeID, horizontal bool, mainPos, crossPos, cMain, cCross float32) {
+func (v *Root) deferLinearItem(ch NodeID, horizontal bool, mainPos, crossPos, cMain, cCross float32) {
 	chHdr := v.hdr(ch)
 	wasDeferred := chHdr.Flags&nodeFlagDeferredLayout != 0
 	x, y := axisSplit(horizontal, mainPos, crossPos)
@@ -166,7 +166,7 @@ func (v *View) deferLinearItem(ch NodeID, horizontal bool, mainPos, crossPos, cM
 	}
 }
 
-func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bool, mainAxis, crossAxis Size, pos, startCross, availCross, cMain, cMin, cMax float32, markPos bool) (bool, float32) {
+func (v *Root) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bool, mainAxis, crossAxis Size, pos, startCross, availCross, cMain, cMin, cMax float32, markPos bool) (bool, float32) {
 	if !v.deferClipActive || hugCross || (mainAxis.Kind() != SizeFixed && mainAxis.Kind() != SizePercent) {
 		return false, 0
 	}
@@ -190,12 +190,12 @@ func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bo
 	return false, 0
 }
 
-func (v *View) linearChildAxes(ch NodeID, horizontal bool) (mainAxis, crossAxis Size) {
+func (v *Root) linearChildAxes(ch NodeID, horizontal bool) (mainAxis, crossAxis Size) {
 	mainIdx, crossIdx := axisIndices(horizontal)
 	return v.effectiveAxis(ch, mainIdx), v.effectiveAxis(ch, crossIdx)
 }
 
-func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	hdr, st := v.hdr(parent), v.sty(parent)
 	availMain, availCross := axisSplit(horizontal, innerW, innerH)
 	hugMain, hugCross := hugH, hugW
@@ -443,7 +443,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	return usedMain, maxCross, outBaseline, hasFloat
 }
 
-func (v *View) finalizeLinearFixup(
+func (v *Root) finalizeLinearFixup(
 	items []layoutChildItem, insets Edge, horizontal, rtl, hugCross bool,
 	availCross, maxCross, gap, startMain, leadExtra, stepExtra, rtlExtent, startCross float32,
 	crossAl Align, maxAscentBase float32, hasBaselineChild, checkFirstBaseline bool, outBaseline float32,
@@ -497,7 +497,7 @@ func (v *View) finalizeLinearFixup(
 	return outBaseline
 }
 
-func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, availMain, availCross float32, hugCross bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, availMain, availCross float32, hugCross bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	hdr := v.hdr(parent)
 	startMain, startCross := axisSplit(horizontal, insets.Left, insets.Top)
 	needFixup := rtl || (crossAl != AlignStart && (hugCross || crossAl != AlignStretch))

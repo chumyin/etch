@@ -14,25 +14,25 @@ func TestSplitPaneSashHoverFocusIsolatesPaneBodies(t *testing.T) {
 	ratio := ui.NewState[float32](0.5)
 	var firstBuilds, secondBuilds, sashBuilds int
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(406), ui.Px(200)).Body(func() {
 			pane.SplitPane(c, ratio,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					firstBuilds++
 					h.Bg(ui.Hex(0x111111))
 				},
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					secondBuilds++
 					h.Bg(ui.Hex(0x222222))
 				},
-				func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {
+				func(c *ui.Ctx, h ui.Node, _ pane.SashState) {
 					sashBuilds++
 					h.Bg(ui.Hex(0x444444))
 				},
 				pane.SplitPaneOpts{SashSize: 6},
 			).Fill()
 		})
-	}, uitest.TestViewOptions{Width: 406, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 406, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

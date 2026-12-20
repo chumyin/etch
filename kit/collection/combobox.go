@@ -76,7 +76,7 @@ type ComboboxInputParts struct {
 // ComboboxOpts.RenderPopup. List is the RoleList container (ref +
 // accessibility attached): style it and call List.Body(Options).
 type ComboboxPopupParts struct {
-	List    ui.Handle
+	List    ui.Node
 	Options func()
 	Count   int
 	Inline  bool
@@ -110,9 +110,9 @@ func Combobox[T any](
 	value *ui.State[T],
 	query *ui.State[string],
 	items []T,
-	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ComboboxItemState),
+	renderOption func(c *ui.Ctx, h ui.Node, item T, st ComboboxItemState),
 	opts ...ComboboxOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o ComboboxOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -131,7 +131,7 @@ func Combobox[T any](
 		}
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	if o.Inline {
 		root = ui.Col(c).Disabled(o.Disabled)
 	} else {
@@ -403,7 +403,7 @@ func Combobox[T any](
 						}
 						if st.Focused && len(st.SelectionRects) > 0 {
 							selCol := ui.RGBA(0.35, 0.58, 0.98, 0.35)
-							ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+							ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 								for _, sr := range st.SelectionRects {
 									cv.FillRect(geom.RectF{X: rect.X + sr.X, Y: rect.Y + sr.Y, W: sr.W, H: sr.H}, selCol)
 								}
@@ -420,7 +420,7 @@ func Combobox[T any](
 						}
 						if st.CaretVisible || st.HasMarked {
 							caretCol := ui.Hex(0x60A5FA)
-							ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+							ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 								if st.HasMarked {
 									markCol := caretCol.WithAlpha(0.85)
 									for _, mr := range st.MarkedRects {

@@ -26,7 +26,7 @@ type CustomLayout interface {
 
 // LayoutCtx is passed synchronously to CustomLayout.Measure and Arrange during layout.
 type LayoutCtx struct {
-	v          *View
+	v          *Root
 	parent     NodeID
 	insets     Edge
 	childBase  int
@@ -86,7 +86,7 @@ func (lc *LayoutCtx) VisibleRect() geom.RectF {
 	return lc.v.computeNodeVisibleRect(lc.parent)
 }
 
-func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	base := len(v.customChildScratch)
 	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		collapsed := v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)
@@ -143,7 +143,7 @@ type onLayoutMemo struct {
 	firedOnce   bool
 }
 
-func (v *View) refreshOnLayoutNodes() {
+func (v *Root) refreshOnLayoutNodes() {
 	v.onLayoutNodes = v.onLayoutNodes[:0]
 	if len(v.onLayouts) == 0 {
 		return
@@ -164,7 +164,7 @@ func (v *View) refreshOnLayoutNodes() {
 	}
 }
 
-func (v *View) dispatchOnLayoutHooks() bool {
+func (v *Root) dispatchOnLayoutHooks() bool {
 	if len(v.onLayoutNodes) == 0 || len(v.onLayouts) == 0 {
 		return false
 	}

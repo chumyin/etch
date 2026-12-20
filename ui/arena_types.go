@@ -252,10 +252,10 @@ type transformNodeState struct {
 	hasOrigin, hasMat4              bool
 	hasBorderW, hasBorderOp         bool
 	mat4                            [16]float32
-	chX, chY, chSX, chSY, chRot     Float
-	chW, chH                        Float
-	chOpacity                       Float
-	chRadius, chBorderW, chBorderOp Float
+	chX, chY, chSX, chSY, chRot     Channel
+	chW, chH                        Channel
+	chOpacity                       Channel
+	chRadius, chBorderW, chBorderOp Channel
 }
 
 type colorBindNode struct {
@@ -339,7 +339,7 @@ type accessRelNode struct {
 
 type scopeSubSlot struct {
 	ptr   uintptr
-	unsub func(*View, scopeID)
+	unsub func(*Root, scopeID)
 	used  bool
 }
 

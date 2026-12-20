@@ -11,7 +11,7 @@ type OverlayState struct {
 	Open        bool
 	Entering    bool
 	Exiting     bool
-	Progress    ui.Float
+	Progress    ui.Channel
 	InFlyout    bool
 	HasMaterial bool
 }
@@ -25,7 +25,7 @@ func runOverlayTransition(
 	if fn == nil {
 		return false
 	}
-	ui.Presence(c, shown, ui.PresenceSpecFromTransition(spec), func(c *ui.Ctx, ps ui.PresenceState) {
+	ui.Presence(c, shown, ui.PresenceTransition(spec), func(c *ui.Ctx, ps ui.PresenceState) {
 		mounted = true
 		fn(c, OverlayState{
 			Open:     shown,
@@ -44,8 +44,8 @@ func transitionIsInstant(spec ui.TransitionSpec) bool {
 // DialogParts exposes the backdrop, content panel, transition state, and Close /
 // SetInitialFocus callbacks for Dialog, AlertDialog, and Sheet builders.
 type DialogParts struct {
-	Backdrop        ui.Handle
-	Panel           ui.Handle
+	Backdrop        ui.Node
+	Panel           ui.Node
 	State           OverlayState
 	Close           func()
 	SetInitialFocus func(*ui.Ref)
@@ -267,7 +267,7 @@ func renderDialogWith(
 			portal.Body(func() {
 				panel := ui.Col(c).
 					Ref(panelRef).
-					Float().
+					Absolute().
 					Focusable().
 					TabIndex(-1).
 					Access(ui.Access{

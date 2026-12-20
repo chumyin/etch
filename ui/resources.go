@@ -109,7 +109,7 @@ func validateExternalTextureDesc(desc *gpu.ExternalTextureDesc) error {
 }
 
 // RegisterMaterial registers a custom shader material with the view's GPU registry.
-func (v *View) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
+func (v *Root) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
 	if v == nil || v.surf == nil {
 		releaseMaterialOnErr(desc)
 		return gpu.MaterialHandle{}, errViewNotAttached
@@ -123,7 +123,7 @@ func (v *View) RegisterMaterial(desc gpu.MaterialDesc) (gpu.MaterialHandle, erro
 
 // UpdateMaterial replaces the descriptor on an existing material handle, returning
 // the updated generational handle or a descriptive error if h is invalid or stale.
-func (v *View) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
+func (v *Root) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.MaterialHandle, error) {
 	if v == nil || v.surf == nil {
 		releaseMaterialOnErr(desc)
 		return gpu.MaterialHandle{}, errViewNotAttached
@@ -140,7 +140,7 @@ func (v *View) UpdateMaterial(h gpu.MaterialHandle, desc gpu.MaterialDesc) (gpu.
 }
 
 // DeleteMaterial removes a registered material handle.
-func (v *View) DeleteMaterial(h gpu.MaterialHandle) bool {
+func (v *Root) DeleteMaterial(h gpu.MaterialHandle) bool {
 	if v == nil || v.surf == nil {
 		return false
 	}
@@ -151,7 +151,7 @@ func (v *View) DeleteMaterial(h gpu.MaterialHandle) bool {
 // UseShader lazily registers an AOT-compiled ShaderAsset with the view's GPU
 // material registry on first use and caches the resulting MaterialHandle for
 // the lifetime of the view (automatically released on Detach).
-func (v *View) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
+func (v *Root) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
 	if v == nil || v.surf == nil || v.detached.Load() || !asset.Valid() {
 		return gpu.MaterialHandle{}
 	}
@@ -192,7 +192,7 @@ func (v *View) UseShader(asset gpu.ShaderAsset) gpu.MaterialHandle {
 	return h
 }
 
-func (v *View) resolveShaderSource(src gpu.ShaderSource) gpu.MaterialHandle {
+func (v *Root) resolveShaderSource(src gpu.ShaderSource) gpu.MaterialHandle {
 	if src == nil || !src.Valid() {
 		return gpu.MaterialHandle{}
 	}
@@ -206,7 +206,7 @@ func (v *View) resolveShaderSource(src gpu.ShaderSource) gpu.MaterialHandle {
 	}
 }
 
-func (v *View) releaseShaderAssets() {
+func (v *Root) releaseShaderAssets() {
 	if v == nil {
 		return
 	}
@@ -227,7 +227,7 @@ func (v *View) releaseShaderAssets() {
 }
 
 // RegisterTexture registers an external GPU or CPU-backed texture with the view's registry.
-func (v *View) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
+func (v *Root) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
 	if v == nil || v.surf == nil {
 		releaseTextureOnErr(desc)
 		return gpu.TextureHandle{}, errViewNotAttached
@@ -245,7 +245,7 @@ func (v *View) RegisterTexture(desc gpu.ExternalTextureDesc) (gpu.TextureHandle,
 
 // UpdateTexture swaps the backing descriptor on an existing texture handle,
 // returning the updated generational handle or an error if h is invalid or stale.
-func (v *View) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
+func (v *Root) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) (gpu.TextureHandle, error) {
 	if v == nil || v.surf == nil {
 		releaseTextureOnErr(desc)
 		return gpu.TextureHandle{}, errViewNotAttached
@@ -266,7 +266,7 @@ func (v *View) UpdateTexture(h gpu.TextureHandle, desc gpu.ExternalTextureDesc) 
 }
 
 // DeleteTexture removes a registered external texture handle.
-func (v *View) DeleteTexture(h gpu.TextureHandle) bool {
+func (v *Root) DeleteTexture(h gpu.TextureHandle) bool {
 	if v == nil || v.surf == nil {
 		return false
 	}
@@ -276,7 +276,7 @@ func (v *View) DeleteTexture(h gpu.TextureHandle) bool {
 
 // UploadImage uploads img into the view's GPU image cache, automatically converting
 // non-premultiplied or arbitrary image.Image implementations to premultiplied RGBA8.
-func (v *View) UploadImage(img image.Image) (gpu.ImageHandle, error) {
+func (v *Root) UploadImage(img image.Image) (gpu.ImageHandle, error) {
 	if v == nil || v.surf == nil {
 		return gpu.ImageHandle{}, errViewNotAttached
 	}
@@ -305,7 +305,7 @@ func (v *View) UploadImage(img image.Image) (gpu.ImageHandle, error) {
 
 // UploadImageBytes uploads tightly-packed premultiplied RGBA8 or BGRA8 pixel bytes
 // into the view's GPU image cache. len(data) must equal w*h*4.
-func (v *View) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error) {
+func (v *Root) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat) (gpu.ImageHandle, error) {
 	if v == nil || v.surf == nil {
 		return gpu.ImageHandle{}, errViewNotAttached
 	}
@@ -333,7 +333,7 @@ func (v *View) UploadImageBytes(w, h int, data []byte, format gpu.TextureFormat)
 }
 
 // DeleteImage removes a retained uploaded image handle.
-func (v *View) DeleteImage(h gpu.ImageHandle) bool {
+func (v *Root) DeleteImage(h gpu.ImageHandle) bool {
 	if v == nil || v.surf == nil {
 		return false
 	}

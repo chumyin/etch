@@ -25,12 +25,12 @@ func TestForNList1MRSSAndVisibleNodesOnly(t *testing.T) {
 		scroll = Use[ScrollState](c)
 		Col(c).Fill().Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
 			ForN(c, count, func(c *Ctx, i int) {
-				Row(c).H(Px(24)).Bg(Hex(0x22262E)).Interactive(Interactive{Hover: Style{}.Bg(Hex(0x334155))}).Body(func() {
+				Row(c).H(Px(24)).Bg(Hex(0x22262E)).Interactive(Interactive{Hover: Visual{}.Bg(Hex(0x334155))}).Body(func() {
 					Text(c, fmt.Sprintf("Row %d", i))
 				})
 			}, ForOpts{UniformExtent: 24})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
@@ -86,7 +86,7 @@ func TestForNScrollRealizesNewRows(t *testing.T) {
 				})
 			}, ForOpts{UniformExtent: 24})
 		}).id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
@@ -137,7 +137,7 @@ func TestForNDeepScrollRendersRows(t *testing.T) {
 				})
 			}, ForOpts{UniformExtent: rowH, Overscan: 2 * rowH})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -228,7 +228,7 @@ func TestSubPaneForNPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing.T) 
 				}, ForOpts{UniformExtent: 20})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -277,7 +277,7 @@ func TestForNVariableHeightFenwick(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -303,7 +303,7 @@ func TestForNUniformCrossAxisFillAndWideContent(t *testing.T) {
 				}
 			}, ForOpts{UniformExtent: 20})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
@@ -322,7 +322,7 @@ func TestForNUniformCrossAxisFillAndWideContent(t *testing.T) {
 				Box(ic).Size(Px(600), Px(20))
 			}, ForOpts{UniformExtent: 20})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v2.Detach()
 	if _, err := v2.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 2: %v", err)

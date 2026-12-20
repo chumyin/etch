@@ -35,7 +35,7 @@ type RadioGroupOpts[T any] struct {
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
 	ItemTestID   func(T) string
-	Container    func(c *ui.Ctx) ui.Handle
+	Container    func(c *ui.Ctx) ui.Node
 	OnChange     func(T)
 }
 
@@ -55,16 +55,16 @@ func RadioGroup[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st RadioItemState),
+	render func(c *ui.Ctx, h ui.Node, item T, st RadioItemState),
 	opts ...RadioGroupOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o RadioGroupOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
 	}
 	loop := !o.NoLoop
 
-	var container ui.Handle
+	var container ui.Node
 	if o.Container != nil {
 		container = o.Container(c)
 	} else if o.Orientation == focus.Vertical {

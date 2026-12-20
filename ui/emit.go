@@ -10,7 +10,7 @@ import (
 	"ekesti.dev/etch/internal/rt"
 )
 
-func (v *View) allocSegID() rt.SegmentID {
+func (v *Root) allocSegID() rt.SegmentID {
 	v.nextSegID++
 	if v.nextSegID == 0 {
 		v.nextSegID = 1
@@ -18,13 +18,13 @@ func (v *View) allocSegID() rt.SegmentID {
 	return v.nextSegID
 }
 
-func (v *View) recordEmitDamage(r geom.RectF) {
+func (v *Root) recordEmitDamage(r geom.RectF) {
 	if v != nil && v.hasEmittedOnce && r.W > 0 && r.H > 0 {
 		v.pendingEmitDamage = append(v.pendingEmitDamage, r)
 	}
 }
 
-func (v *View) propagateEmitDirtyUp(id NodeID) {
+func (v *Root) propagateEmitDirtyUp(id NodeID) {
 	for p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 		if pn := v.hdr(p); !pn.isAlive() || pn.Dirty&nodeDirtySubtreeEmit != 0 {
 			break
@@ -34,7 +34,7 @@ func (v *View) propagateEmitDirtyUp(id NodeID) {
 	}
 }
 
-func (v *View) clearEmitDirtyUpIfClean(id NodeID) {
+func (v *Root) clearEmitDirtyUpIfClean(id NodeID) {
 	for p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 		pn := v.hdr(p)
 		if pn.Dirty&nodeDirtySubtreeEmit == 0 {
@@ -57,7 +57,7 @@ func (v *View) clearEmitDirtyUpIfClean(id NodeID) {
 	}
 }
 
-func (v *View) clearSubtreeEmitDirty(id NodeID) {
+func (v *Root) clearSubtreeEmitDirty(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return
 	}
@@ -69,7 +69,7 @@ func (v *View) clearSubtreeEmitDirty(id NodeID) {
 	}
 }
 
-func (v *View) resolvedTextResources() gpu.Resources {
+func (v *Root) resolvedTextResources() gpu.Resources {
 	var res gpu.Resources
 	if v.surf != nil {
 		res = v.surf.ResolvedResources()
@@ -97,21 +97,21 @@ type emitWalkState struct {
 	curScrollBaseClip geom.RectF
 }
 
-func (v *View) ensureCurveTable() *scene.CurveTable {
+func (v *Root) ensureCurveTable() *scene.CurveTable {
 	if v.svgCurveTbl == nil {
 		v.svgCurveTbl = scene.NewCurveTable()
 	}
 	return v.svgCurveTbl
 }
 
-func (v *View) ensureChromeSegID(idx int) rt.SegmentID {
+func (v *Root) ensureChromeSegID(idx int) rt.SegmentID {
 	for len(v.chromeSegIDs) <= idx {
 		v.chromeSegIDs = append(v.chromeSegIDs, v.allocSegID())
 	}
 	return v.chromeSegIDs[idx]
 }
 
-func (v *View) flushChrome(w *emitWalkState, force bool) {
+func (v *Root) flushChrome(w *emitWalkState, force bool) {
 	if w.inPlaceOnly {
 		return
 	}
@@ -129,7 +129,7 @@ func (v *View) flushChrome(w *emitWalkState, force bool) {
 	})
 }
 
-func (v *View) resetDirtyTrackingLists() {
+func (v *Root) resetDirtyTrackingLists() {
 	for _, id := range v.dirtySegNodes {
 		if id != 0 && int(id) < v.nodeLen() {
 			v.hdr(id).Flags &^= nodeFlagDirtySeg
@@ -141,7 +141,7 @@ func (v *View) resetDirtyTrackingLists() {
 	v.nonLeafEmitDirty = false
 }
 
-func (v *View) syncCurveTableToTxn(txn *rt.SceneTxn) {
+func (v *Root) syncCurveTableToTxn(txn *rt.SceneTxn) {
 	if v.svgCurveTbl == nil {
 		return
 	}
@@ -163,7 +163,7 @@ func (v *View) syncCurveTableToTxn(txn *rt.SceneTxn) {
 	}
 }
 
-func (v *View) compactCurveTableAfterCommit() bool {
+func (v *Root) compactCurveTableAfterCommit() bool {
 	if v.svgCurveTbl == nil || !v.svgCurveTbl.NeedsCompactCheck() {
 		return false
 	}
@@ -193,7 +193,7 @@ func resolveFgRGBA(vis *visualFacet) [4]float32 {
 // unified SceneTxn + Encoder model. When only retained leaf/scope segments are dirty and
 // frame order/shared transforms are unchanged, emitSceneWalk seeds directly at the dirty
 // retained nodes in O(dirty); otherwise it walks from the root reusing clean segments in O(1).
-func (v *View) emitSnapshot() {
+func (v *Root) emitSnapshot() {
 	if v == nil || v.surf == nil || v.rootNode == 0 || int(v.rootNode) >= v.nodeLen() {
 		return
 	}

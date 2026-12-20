@@ -26,13 +26,13 @@ func TestExternalTextBufferConfigPreserved(t *testing.T) {
 	val := ui.NewState("")
 	area := ui.NewState("")
 	readOnly := ui.NewState(false)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ro := readOnly.Get(c)
 		ui.Col(c).Body(func() {
 			edit.TextInput(c, val, edit.TextInputOpts{Buffer: inBuf, TestID: "in", ReadOnly: ro}).Size(ui.Px(200), ui.Px(24))
 			edit.TextArea(c, area, edit.TextAreaOpts{Buffer: areaBuf, TestID: "area"}).Size(ui.Px(200), ui.Px(60))
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestTextAreaRenderStateScrollAndTextLayout(t *testing.T) {
 	val := ui.NewState(strings.Repeat("line\n", 40))
 	scroll := &ui.ScrollState{}
 	var last edit.TextAreaRenderState
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.TextArea(c, val, edit.TextAreaOpts{
 			Scroll: scroll,
 			TestID: "area",
@@ -75,7 +75,7 @@ func TestTextAreaRenderStateScrollAndTextLayout(t *testing.T) {
 				ui.Text(c, st.DisplayText).OnLayout(func(b, _ geom.RectF) { st.OnTextLayout(b) })
 			},
 		}).Size(ui.Px(200), ui.Px(80))
-	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestTextInputRenderContextMenuReplacesDefault(t *testing.T) {
 	var openSeen, areaOpenSeen bool
 	var labels []string
 	clip := "pasted"
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			edit.TextInput(c, val, edit.TextInputOpts{
 				TestID:         "in",
@@ -114,7 +114,7 @@ func TestTextInputRenderContextMenuReplacesDefault(t *testing.T) {
 						}
 					}
 					opts := p.MenuOpts()
-					opts.RenderItem = func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					opts.RenderItem = func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 						h.TestID("menu-" + it.Label)
 					}
 					overlay.PopupContextMenu(c, opts)
@@ -129,14 +129,14 @@ func TestTextInputRenderContextMenuReplacesDefault(t *testing.T) {
 						areaOpenSeen = true
 					}
 					opts := p.MenuOpts()
-					opts.RenderItem = func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					opts.RenderItem = func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 						h.TestID("area-menu-" + it.Label)
 					}
 					overlay.PopupContextMenu(c, opts)
 				},
 			}).Size(ui.Px(200), ui.Px(60))
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

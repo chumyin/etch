@@ -25,7 +25,7 @@ func TestAtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 	v := newView(surf, func(c *Ctx) {
 		h := Text(c, label.Get(c), text.Style{Size: 28})
 		txtID = h.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	// Replace with an owned tiny AtlasPool so multi-glyph emission saturates page 0 and exercises MakeRoom + RepackEpoch.
@@ -95,7 +95,7 @@ func TestTextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) {
 				Text(c, "AnimScale", text.Style{Size: 20})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
@@ -174,7 +174,7 @@ func TestDocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 			h := TextSource(c, src, text.Style{Size: 14})
 			docID = h.id
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
@@ -266,7 +266,7 @@ func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 				Bg(Hex(0x223344))
 
 			// 1b. Canvas path-brush masking (real LayerOpMaskBegin/MaskEnd + pixel check).
-			Box(c).Float().Pos(400, 20).Size(Px(60), Px(60)).Draw(func(cv *Canvas, r geom.RectF) {
+			Box(c).Absolute().Pos(400, 20).Size(Px(60), Px(60)).Draw(func(cv *Canvas, r geom.RectF) {
 				var pb svg.PathBuilder
 				pb.MoveTo(float32(r.X)+10, float32(r.Y)+10)
 				pb.LineTo(float32(r.X)+50, float32(r.Y)+10)
@@ -307,13 +307,13 @@ func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 				Bg(Hex(0x112233)).
 				Border(Stroke(2, Hex(0x445566))).
 				Interactive(Interactive{
-					Hover:  Style{}.Bg(Hex(0x446688)).Opacity(0.6).Border(Stroke(2, Hex(0xFFAA00))),
+					Hover:  Visual{}.Bg(Hex(0x446688)).Opacity(0.6).Border(Stroke(2, Hex(0xFFAA00))),
 					Spring: SpringSpec{Instant: true},
 				}).
 				Body(func() {
 					ht := Text(c, "HoverFg").
 						Fg(Hex(0xCCCCCC)).
-						Interactive(Interactive{Hover: Style{}.Fg(Hex(0x00FF88)), Spring: SpringSpec{Instant: true}})
+						Interactive(Interactive{Hover: Visual{}.Fg(Hex(0x00FF88)), Spring: SpringSpec{Instant: true}})
 					hoverTextID = ht.id
 				})
 			hoverBoxID = hb.id
@@ -325,7 +325,7 @@ func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 				Box(c).Size(Px(40), Px(20)).Transform3D(mat3D).Bg(Hex(0x556677))
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	// Set selection highlight on Selectable node and run a frame.

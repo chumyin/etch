@@ -23,11 +23,11 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 	var itemKeys [5]ui.NodeKey
 	rootBuilds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
 			collection.Listbox(c, active, items,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 					itemKeys[st.Index] = h.Key()
 					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
@@ -42,7 +42,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 			).Size(ui.Px(150), ui.Hug)
 
 			collection.Listbox(c, nil, items,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
 					})
@@ -56,7 +56,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 				},
 			).Size(ui.Px(150), ui.Hug)
 		})
-	}, uitest.TestViewOptions{Width: 360, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 360, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	var changes []string
 	var trigKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			h := collection.Select(c, val, items,
 				func(c *ui.Ctx, p collection.SelectTriggerParts[string]) {
@@ -177,7 +177,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 						ui.Text(c, lbl, text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 					h.Size(ui.Px(140), ui.Px(26)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
 					})
@@ -190,7 +190,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 			)
 			trigKey = h.Key()
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	if val.Peek() != "Delta" {
 		t.Fatalf("after ArrowDown+Enter val = %q, want Delta", val.Peek())
 	}
-	if fk, ok := tv.View().FocusedKey(); !ok || fk != trigKey {
+	if fk, ok := tv.Root().FocusedKey(); !ok || fk != trigKey {
 		t.Fatalf("expected focus restored to trigger %d, got %d (ok=%v)", trigKey, fk, ok)
 	}
 
@@ -264,7 +264,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 	if val.Peek() != "Delta" {
 		t.Fatalf("Escape changed value unexpectedly to %q", val.Peek())
 	}
-	if fk, ok := tv.View().FocusedKey(); !ok || fk != trigKey {
+	if fk, ok := tv.Root().FocusedKey(); !ok || fk != trigKey {
 		t.Fatalf("expected focus restored to trigger after Escape, got %d (ok=%v)", fk, ok)
 	}
 	if len(changes) < 2 {
@@ -277,19 +277,19 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	items := []string{"Alpha", "Beta", "Gamma"}
 	val := ui.NewState("Alpha")
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(220)).Body(func() {
 			collection.Select(c, val, items,
 				func(c *ui.Ctx, p collection.SelectTriggerParts[string]) {
 					p.Handle.Pos(10, 10).Size(ui.Px(140), ui.Px(30)).Bg(ui.Hex(0xe2e8f0))
 				},
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.ListboxItemState) {
 					h.Size(ui.Px(140), ui.Px(24)).Bg(ui.Hex(0xffffff))
 				},
 				collection.SelectOpts[string]{Label: "Greek"},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

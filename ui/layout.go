@@ -29,11 +29,11 @@ const (
 	nodeDirtyAnyLayout    uint8 = nodeDirtyBuild | nodeDirtyLayout | nodeDirtySubtreeLayout
 )
 
-func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, forceH bool) {
+func (v *Root) layoutNode(id NodeID, x, y, availW, availH float32, forceW, forceH bool) {
 	v.layoutNodeAt(id, x, y, availW, availH, forceW, forceH, true, v.parentRTL(id))
 }
 
-func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
+func (v *Root) resolveRTL(id NodeID, parentRTL bool) bool {
 	if d := v.hdr(id).Dir; d == DirLTR {
 		return false
 	} else if d == DirRTL {
@@ -42,14 +42,14 @@ func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
 	return parentRTL
 }
 
-func (v *View) parentRTL(id NodeID) bool {
+func (v *Root) parentRTL(id NodeID) bool {
 	if p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen() {
 		return v.effectiveDir(p) == DirRTL
 	}
 	return v.surf != nil && v.surf.Env().RightToLeft
 }
 
-func (v *View) effectiveDir(id NodeID) Dir {
+func (v *Root) effectiveDir(id NodeID) Dir {
 	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
 		if d := v.hdr(cur).Dir; d != DirAuto {
 			return d
@@ -71,7 +71,7 @@ func borderInwardFactor(pos BorderPosition) float32 {
 	return 1
 }
 
-func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
+func (v *Root) nodeContentInsets(id NodeID, rtl bool) Edge {
 	e := v.sty(id).Pad
 	if rtl && v.hdr(id).Flags&nodeFlagPadLogical != 0 {
 		e.Left, e.Right = e.Right, e.Left
@@ -106,7 +106,7 @@ func resolveLimitBound(sz Size, avail, defVal float32) float32 {
 	return defVal
 }
 
-func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, maxH, aspect float32) {
+func (v *Root) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, maxH, aspect float32) {
 	st := v.sty(id)
 	minW = resolveLimitBound(st.MinW, availW, 0)
 	minH = resolveLimitBound(st.MinH, availH, 0)
@@ -197,7 +197,7 @@ func resolveFixedSize(sz Size, avail float32, force bool) float32 {
 	return resolveAxis(sz, avail, false)
 }
 
-func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty, parentRTL bool) {
+func (v *Root) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty, parentRTL bool) {
 	hdr := v.hdr(id)
 	st := v.sty(id)
 
@@ -429,7 +429,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	c.arrAvailW, c.arrAvailH, c.arrFlags = availW, availH, mf
 }
 
-func (v *View) layoutBoxOrStack(
+func (v *Root) layoutBoxOrStack(
 	id NodeID, x, y float32, w, h *float32,
 	minW, maxW, minH, maxH, aspect float32,
 	wFixed, hFixed, forceW, forceH, scrollH, scrollV, rtl bool,
@@ -533,14 +533,14 @@ func (v *View) layoutBoxOrStack(
 	return contentW, contentH, baseline, hasFloat
 }
 
-func (v *View) nodeBaseline(id NodeID) float32 {
+func (v *Root) nodeBaseline(id NodeID) float32 {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return 0
 	}
 	return v.box(id).Baseline
 }
 
-func (v *View) isEffectiveFloat(id NodeID) bool {
+func (v *Root) isEffectiveFloat(id NodeID) bool {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return false
 	}
@@ -551,7 +551,7 @@ func (v *View) isEffectiveFloat(id NodeID) bool {
 	return hdr.Kind == nodeScope && hdr.FirstChild != 0 && v.isScopeAllFloat(id)
 }
 
-func (v *View) isScopeAllFloat(id NodeID) bool {
+func (v *Root) isScopeAllFloat(id NodeID) bool {
 	hasFloatChild := false
 	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
@@ -565,7 +565,7 @@ func (v *View) isScopeAllFloat(id NodeID) bool {
 	return hasFloatChild
 }
 
-func (v *View) isTransparentEmptyScope(id NodeID) bool {
+func (v *Root) isTransparentEmptyScope(id NodeID) bool {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return false
 	}
@@ -586,7 +586,7 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 	return true
 }
 
-func (v *View) scopeHasMultipleFlowChildren(id NodeID) bool {
+func (v *Root) scopeHasMultipleFlowChildren(id NodeID) bool {
 	seen := 0
 	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
@@ -603,7 +603,7 @@ func (v *View) scopeHasMultipleFlowChildren(id NodeID) bool {
 // effectiveScopeLayout returns the layout kind, gaps, and cross alignment for id.
 // A multi-child nodeScope inside a Row/Col inherits the enclosing linear container's
 // direction, matching gap, and cross alignment while keeping its own relayout boundary.
-func (v *View) effectiveScopeLayout(id NodeID, hdr *nodeHeader, st *layoutStyle) (lk nodeKind, gapCol, gapRow float32, crossAl Align) {
+func (v *Root) effectiveScopeLayout(id NodeID, hdr *nodeHeader, st *layoutStyle) (lk nodeKind, gapCol, gapRow float32, crossAl Align) {
 	lk = hdr.layoutKind()
 	gapCol, gapRow, crossAl = st.GapCol, st.GapRow, st.CrossAlign
 	if lk != nodeScope || st.HasCustom || id == v.rootNode || !v.scopeHasMultipleFlowChildren(id) {
@@ -634,7 +634,7 @@ func (v *View) effectiveScopeLayout(id NodeID, hdr *nodeHeader, st *layoutStyle)
 	return lk, gapCol, gapRow, crossAl
 }
 
-func (v *View) invalidateChildScopeCaches(id NodeID) {
+func (v *Root) invalidateChildScopeCaches(id NodeID) {
 	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		chHdr := v.hdr(ch)
 		if chHdr.Kind != nodeScope {
@@ -651,7 +651,7 @@ func (v *View) invalidateChildScopeCaches(id NodeID) {
 	}
 }
 
-func (v *View) effectiveAxis(id NodeID, axis int) Size {
+func (v *Root) effectiveAxis(id NodeID, axis int) Size {
 	st := v.sty(id)
 	sz := st.W
 	if axis == 1 {
@@ -663,7 +663,7 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 	return v.effectiveAxisSlow(id, axis)
 }
 
-func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
+func (v *Root) effectiveAxisSlow(cur NodeID, axis int) Size {
 	for cur != 0 {
 		st, hdr := v.sty(cur), v.hdr(cur)
 		if hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) {
@@ -714,7 +714,7 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 	return Auto
 }
 
-func (v *View) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
+func (v *Root) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
 	st := v.sty(id)
 	if st.HasShrink {
 		return max(st.Shrink, 0)

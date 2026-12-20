@@ -18,7 +18,7 @@ type TextSpan struct {
 	OnClick                          func(*InputEvent)
 }
 
-func RichText(c *Ctx, spans ...TextSpan) Handle {
+func RichText(c *Ctx, spans ...TextSpan) Node {
 	var b strings.Builder
 	for i := range spans {
 		b.WriteString(spans[i].Text)
@@ -57,7 +57,7 @@ func textSpansVisualEqual(a, b []TextSpan) bool {
 	return true
 }
 
-func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
+func (v *Root) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
 	if v == nil || ie == nil || !v.nodeAlive(id) || v.nodeText(id) == nil || v.nodeText(id).layout == nil {
 		return
 	}
@@ -83,7 +83,7 @@ func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
 	}
 }
 
-func (h Handle) TextStyle(s TextStyle) Handle {
+func (h Node) TextStyle(s TextStyle) Node {
 	return h.updateTextStyle(func(dst *TextStyle) {
 		if h.c.hasEnvTextStyle {
 			*dst = mergeTextStyleOver(h.c.effectiveEnvTextStyle(true), s)
@@ -93,7 +93,7 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 	})
 }
 
-func (h Handle) updateTextStyle(fn func(*TextStyle)) Handle {
+func (h Node) updateTextStyle(fn func(*TextStyle)) Node {
 	if h.id != 0 && h.c != nil && h.c.v != nil && fn != nil && h.c.v.hdr(h.id).Kind == nodeText {
 		if tx := h.c.v.nodeText(h.id); tx != nil {
 			s := tx.style
@@ -107,9 +107,9 @@ func (h Handle) updateTextStyle(fn func(*TextStyle)) Handle {
 	return h
 }
 
-func (h Handle) FontSize(dp float32) Handle {
+func (h Node) FontSize(dp float32) Node {
 	return h.updateTextStyle(func(s *TextStyle) { s.Size = dp })
 }
-func (h Handle) Weight(weight int) Handle {
+func (h Node) Weight(weight int) Node {
 	return h.updateTextStyle(func(s *TextStyle) { s.Weight = weight })
 }

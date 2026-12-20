@@ -13,7 +13,7 @@ import (
 	"ekesti.dev/etch/internal/rt"
 )
 
-func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *layoutStyle, vis *visualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {
+func (v *Root) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *layoutStyle, vis *visualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {
 	tx := v.nodeText(id)
 	if tx == nil {
 		return 0, 0, false
@@ -62,7 +62,7 @@ func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *la
 	return itemStart, uint32(v.enc.ItemCount()), sk
 }
 
-func (v *View) resolveGlyphRenderMode(fontSize float32, inDynScale bool) (surfScale, rasterScale float32, vectorMode bool) {
+func (v *Root) resolveGlyphRenderMode(fontSize float32, inDynScale bool) (surfScale, rasterScale float32, vectorMode bool) {
 	surfScale = float32(1)
 	xfScale := float32(1)
 	var curXF scene.TransformGPU
@@ -93,7 +93,7 @@ func (v *View) resolveGlyphRenderMode(fontSize float32, inDynScale bool) (surfSc
 	return surfScale, rasterScale, vectorMode
 }
 
-func (v *View) cachedGlyphPath(f *text.Font, gid uint32) []text.PathSeg {
+func (v *Root) cachedGlyphPath(f *text.Font, gid uint32) []text.PathSeg {
 	if f == nil {
 		return nil
 	}
@@ -112,7 +112,7 @@ func (v *View) cachedGlyphPath(f *text.Font, gid uint32) []text.PathSeg {
 	return segs
 }
 
-func (v *View) appendGlyphOutlineCmds(segs []text.PathSeg, gx, gy float32) {
+func (v *Root) appendGlyphOutlineCmds(segs []text.PathSeg, gx, gy float32) {
 	for _, s := range segs {
 		switch s.Op {
 		case text.PathMove:
@@ -129,11 +129,11 @@ func (v *View) appendGlyphOutlineCmds(segs []text.PathSeg, gx, gy float32) {
 	}
 }
 
-func (v *View) flushGlyphCurveCmds(col [4]float32) {
+func (v *Root) flushGlyphCurveCmds(col [4]float32) {
 	v.flushGlyphCurveCmdsAt(0, 0, col)
 }
 
-func (v *View) flushGlyphCurveCmdsAt(ox, oy float32, col [4]float32) {
+func (v *Root) flushGlyphCurveCmdsAt(ox, oy float32, col [4]float32) {
 	if len(v.glyphCurveCmds) == 0 {
 		return
 	}
@@ -168,7 +168,7 @@ func textShadeForColor(col [4]float32) uint8 {
 	)
 }
 
-func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade uint8, lineSeq uint32) []scene.GlyphPosInput {
+func (v *Root) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade uint8, lineSeq uint32) []scene.GlyphPosInput {
 	img := textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, shade, false)
 	if !img.OK || img.W == 0 || img.H == 0 {
 		return buf
@@ -187,7 +187,7 @@ func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
 }
 
-func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, lineBaseY, rasterScale float32, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
+func (v *Root) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, lineBaseY, rasterScale float32, shade uint8, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
 	for gi := range line.Glyphs {
 		g := line.Glyphs[gi]
 		if g.Object || g.Font == nil {
@@ -205,7 +205,7 @@ func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line
 }
 
 type glyphRunSession struct {
-	v                   *View
+	v                   *Root
 	buf                 []scene.GlyphPosInput
 	ox, oy, rasterScale float32
 	col                 [4]float32
@@ -213,7 +213,7 @@ type glyphRunSession struct {
 	vectorMode          bool
 }
 
-func (v *View) beginGlyphRun(fontSize, ox, oy float32, col [4]float32, inDynScale bool) glyphRunSession {
+func (v *Root) beginGlyphRun(fontSize, ox, oy float32, col [4]float32, inDynScale bool) glyphRunSession {
 	_, rasterScale, vectorMode := v.resolveGlyphRenderMode(fontSize, inDynScale)
 	v.glyphCurveCmds = v.glyphCurveCmds[:0]
 	textbridge.Lock(v.textSys)
@@ -248,7 +248,7 @@ type docEmitLine struct {
 	line  *text.Line
 }
 
-func (v *View) emitDocLines(lines []docEmitLine, fontSize, ox, oy float32, col [4]float32, inDynScale bool) {
+func (v *Root) emitDocLines(lines []docEmitLine, fontSize, ox, oy float32, col [4]float32, inDynScale bool) {
 	if len(lines) > 0 {
 		run := v.beginGlyphRun(fontSize, ox, oy, col, inDynScale)
 		for li, it := range lines {
@@ -260,7 +260,7 @@ func (v *View) emitDocLines(lines []docEmitLine, fontSize, ox, oy float32, col [
 	v.docInlineScratch = lines[:0]
 }
 
-func (v *View) encodeDocBandLocked(dl *text.DocLayout, pStart, pEnd int, ox, oy float32, col [4]float32, inDynScale bool) {
+func (v *Root) encodeDocBandLocked(dl *text.DocLayout, pStart, pEnd int, ox, oy float32, col [4]float32, inDynScale bool) {
 	for p := pStart; p < pEnd; p++ {
 		dl.ParagraphLines(p)
 	}
@@ -274,7 +274,7 @@ func (v *View) encodeDocBandLocked(dl *text.DocLayout, pStart, pEnd int, ox, oy 
 	v.emitDocLines(lines, dl.Params().Style.Size, ox, oy, col, inDynScale)
 }
 
-func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (firstItem, endItem uint32, skipped bool) {
+func (v *Root) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (firstItem, endItem uint32, skipped bool) {
 	layout := tx.layout
 	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
 		return 0, 0, false
@@ -407,7 +407,7 @@ func (v *View) emitRichTextLayout(tx *textNodeState, ox, oy float32, defaultCol 
 	return firstItem, uint32(v.enc.ItemCount()), skipped
 }
 
-func (v *View) emitDocTextInline(dl *text.DocLayout, y0, y1, ox, oy float32, col [4]float32, inDynScale bool) {
+func (v *Root) emitDocTextInline(dl *text.DocLayout, y0, y1, ox, oy float32, col [4]float32, inDynScale bool) {
 	lines := v.docInlineScratch[:0]
 	dl.ForEachVisibleLine(y0, y1, func(_ int, _ int, paraY float32, line *text.Line) bool {
 		lines = append(lines, docEmitLine{paraY, line})
@@ -416,7 +416,7 @@ func (v *View) emitDocTextInline(dl *text.DocLayout, y0, y1, ox, oy float32, col
 	v.emitDocLines(lines, dl.Params().Style.Size, ox, oy, col, inDynScale)
 }
 
-func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
+func (v *Root) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
 	if dl == nil || v.textSys == nil {
 		return false
 	}
@@ -529,7 +529,7 @@ func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState
 	return skipped
 }
 
-func (v *View) emitShapedTextLayout(layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (skipped bool) {
+func (v *Root) emitShapedTextLayout(layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (skipped bool) {
 	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
 		return false
 	}

@@ -154,18 +154,18 @@ func (s *TableState) SetSort(colID string, dir SortDir) {
 
 // TableHeaderCellParts passes pre-wired header cell and resize handles to renderHeader.
 type TableHeaderCellParts struct {
-	Handle       ui.Handle
+	Handle       ui.Node
 	Column       TableColumn
 	ColIndex     int
 	SortDir      SortDir
 	Width        float32
-	ResizeHandle ui.Handle
+	ResizeHandle ui.Node
 }
 
 // TableCellParts passes a pre-wired body cell handle (RoleCell, sized to the
 // column width; focusable in GridMode) and its row/column context to renderCell.
 type TableCellParts[T any] struct {
-	Handle   ui.Handle
+	Handle   ui.Node
 	Row      T
 	RowIndex int
 	RowKey   string
@@ -177,7 +177,7 @@ type TableCellParts[T any] struct {
 
 // TableRowParts exposes live row handle, data, selection, and column widths.
 type TableRowParts[T any] struct {
-	Handle    ui.Handle
+	Handle    ui.Node
 	Row       T
 	RowIndex  int
 	RowKey    string
@@ -304,7 +304,7 @@ func Table[T any](
 	renderHeader func(c *ui.Ctx, p TableHeaderCellParts),
 	renderCell func(c *ui.Ctx, p TableCellParts[T]),
 	opts ...TableOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o TableOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -590,7 +590,7 @@ func Table[T any](
 					}
 				}
 
-				renderBodyRow := func(rc *ui.Ctx, rowH ui.Handle, rowIdx int) {
+				renderBodyRow := func(rc *ui.Ctx, rowH ui.Node, rowIdx int) {
 					row := rows[rowIdx]
 					key := rowKey(rowIdx)
 					selected := sel.IsSelected(key)
@@ -653,7 +653,7 @@ func Table[T any](
 							ui.Key(rc, colIdx, func() {
 								ui.Scope(rc, func(cc *ui.Ctx) {
 									cw := clampColWidth(colSig.Get(cc), col)
-									var cellH ui.Handle
+									var cellH ui.Node
 									if o.GridMode {
 										cellRef := ui.Use[ui.Ref](cc)
 										if !virtualized {

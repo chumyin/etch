@@ -53,7 +53,7 @@ func (a *mockFlyoutAdapter) SetAnchor(r [4]float64) {
 
 // EnableFlyouts attaches a mock OS flyout host to tv via its real Surface
 // flyout host bridge so external tests can verify OS flyout menus.
-func (tv *TestView) EnableFlyouts() *MockFlyoutHost {
+func (tv *TestRoot) EnableFlyouts() *MockFlyoutHost {
 	host := &MockFlyoutHost{}
 	surf := tv.harness.surface
 	env := surf.Env()

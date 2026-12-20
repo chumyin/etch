@@ -16,7 +16,7 @@ type ToolbarOpts struct {
 }
 
 type toolbarEntry struct {
-	h        ui.Handle
+	h        ui.Node
 	disabled bool
 }
 
@@ -37,7 +37,7 @@ type ToolbarScope struct {
 // Item registers h as a roving-focusable toolbar item and attaches Focusable,
 // Disabled, and roving TabIndex semantics before returning h for further
 // caller chaining.
-func (tb *ToolbarScope) Item(h ui.Handle, disabled ...bool) ui.Handle {
+func (tb *ToolbarScope) Item(h ui.Node, disabled ...bool) ui.Node {
 	if tb == nil || tb.st == nil {
 		return h
 	}
@@ -66,7 +66,7 @@ func (tb *ToolbarScope) Item(h ui.Handle, disabled ...bool) ui.Handle {
 // Separator emits a headless ui.Box with RoleSeparator and the opposite
 // orientation of the enclosing Toolbar (AccessVertical in horizontal toolbars,
 // AccessHorizontal in vertical toolbars).
-func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Handle {
+func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Node {
 	h := ui.Box(c)
 	sepOrient := input.AccessVertical
 	if tb != nil && tb.orientation == focus.Vertical {
@@ -82,12 +82,12 @@ func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Handle {
 // (preserving caller key binding), attaches RoleToolbar + orientation ARIA
 // metadata and roving keyboard navigation, isolates roving state via ui.Use,
 // and returns the root ui.Handle for caller styling.
-func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Handle {
+func Toolbar(c *ui.Ctx, body func(tb *ToolbarScope), opts ...ToolbarOpts) ui.Node {
 	var o ToolbarOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var root ui.Handle
+	var root ui.Node
 	if o.Orientation == focus.Vertical {
 		root = ui.Col(c)
 	} else {

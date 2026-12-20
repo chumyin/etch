@@ -131,7 +131,7 @@ func TestFormatBackendDisplayNameAndXrayRendering(t *testing.T) {
 		}
 		view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 			RenderView(c, st)
-		}, ui.ViewOptions{}).(*ui.View)
+		}, ui.RootOpts{}).(*ui.Root)
 
 		renderTestViewPass(t, view, "backend-"+backend)
 		wantText := FormatBackendDisplayName(backend)
@@ -170,7 +170,7 @@ func TestWorkbenchShortcutsCloseInspectorAndRefresh(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 800, 560, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "shortcuts-init")
@@ -223,9 +223,9 @@ func TestWorkbenchShortcutsCloseInspectorAndRefresh(t *testing.T) {
 	}
 
 	// Verify Close & Inspect buttons publish platform KeyShortcuts via accessibility tree.
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, uitest.TestViewOptions{Width: 800, Height: 560, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 800, Height: 560, Backend: "software"})
 	if err != nil {
 		t.Fatalf("uitest.NewTestView: %v", err)
 	}

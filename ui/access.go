@@ -58,11 +58,11 @@ func decodeVirtualAccessID(id uint64) (NodeID, int, bool) {
 }
 
 func (c *Ctx) Announce(msg string)  { c.v.Announce(msg) }
-func (v *View) Announce(msg string) { v.sendAccessNotice(msg, false) }
+func (v *Root) Announce(msg string) { v.sendAccessNotice(msg, false) }
 func (c *Ctx) Alert(msg string)     { c.v.Alert(msg) }
-func (v *View) Alert(msg string)    { v.sendAccessNotice(msg, true) }
+func (v *Root) Alert(msg string)    { v.sendAccessNotice(msg, true) }
 
-func (v *View) sendAccessNotice(msg string, alert bool) {
+func (v *Root) sendAccessNotice(msg string, alert bool) {
 	if v == nil || v.detached.Load() || v.surf == nil || !v.surf.AccessibilityOn() || msg == "" {
 		return
 	}
@@ -74,7 +74,7 @@ func (v *View) sendAccessNotice(msg string, alert bool) {
 	v.surf.RequestWake()
 }
 
-func (v *View) resolveAccessRefs(refs, extra []*Ref) []uint64 {
+func (v *Root) resolveAccessRefs(refs, extra []*Ref) []uint64 {
 	var out []uint64
 	for _, group := range [2][]*Ref{refs, extra} {
 		for _, r := range group {
@@ -88,7 +88,7 @@ func (v *View) resolveAccessRefs(refs, extra []*Ref) []uint64 {
 	return out
 }
 
-func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual bool) (osinput.AccessNode, bool) {
+func (v *Root) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual bool) (osinput.AccessNode, bool) {
 	if v == nil || v.surf == nil || !v.surf.AccessibilityOn() || !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) {
 		return osinput.AccessNode{}, false
 	}
@@ -179,7 +179,7 @@ func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual 
 	return an, true
 }
 
-func (v *View) handleAccessAction(ev osinput.SurfaceEvent) bool {
+func (v *Root) handleAccessAction(ev osinput.SurfaceEvent) bool {
 	topModal := v.topModalPortal()
 	allowed := func(id NodeID) bool {
 		return v.nodeAlive(id) && v.isNodeVisibleInTree(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node) || v.isInModalExemptPortal(id))
@@ -200,7 +200,7 @@ func (v *View) handleAccessAction(ev osinput.SurfaceEvent) bool {
 	case input.AccessFocus:
 		return v.setFocusedNode(id, FocusOpts{}, true)
 	case input.AccessScrollIntoView:
-		v.execScrollIntoViewID(id, ScrollIntoOpts{Margin: PadAll(8)})
+		v.execScrollIntoViewID(id, ScrollIntoOpts{Margin: EdgeAll(8)})
 		return true
 	case input.AccessPress:
 		if !v.isNodeDisabled(id) {

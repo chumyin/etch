@@ -69,7 +69,7 @@ func TestShaderCustomBindingsAndCtxResources(t *testing.T) {
 				Tex0: tex,
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	v.rebuildFrame()
@@ -157,7 +157,7 @@ func TestShaderAssetAutoRegistrationAndDetach(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 	if !used1.Valid() || used1 != used2 {

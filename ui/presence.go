@@ -10,14 +10,14 @@ type PresenceSpec struct {
 	Exit             SpringSpec
 	EnterTransition  *TransitionSpec
 	ExitTransition   *TransitionSpec
-	From             Style // declarative enter-from / exit-to (Opacity, Scale, Translate)
+	From             Visual // declarative enter-from / exit-to (Opacity, Scale, Translate)
 	KeepMounted      bool
 	SkipInitialEnter bool
 }
 
-// PresenceSpecFromTransition adapts a TransitionSpec into a PresenceSpec so kit
+// PresenceTransition adapts a TransitionSpec into a PresenceSpec so kit
 // overlays and disclosures share ui.Presence without duplicating transition logic.
-func PresenceSpecFromTransition(spec TransitionSpec) PresenceSpec {
+func PresenceTransition(spec TransitionSpec) PresenceSpec {
 	if spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0) {
 		inst := SpringSpec{Instant: true}
 		return PresenceSpec{Enter: inst, Exit: inst}
@@ -30,14 +30,14 @@ func PresenceSpecFromTransition(spec TransitionSpec) PresenceSpec {
 // channel [0..1], and whether the subtree is currently Entering, Exiting, or Closed
 // (KeepMounted only).
 type PresenceState struct {
-	Progress Float
+	Progress Channel
 	Entering bool
 	Exiting  bool
 	Closed   bool
 }
 
 type presenceMem struct {
-	v                   *View
+	v                   *Root
 	ch                  rt.ChannelID
 	gen                 uint64
 	curVal              float32
@@ -48,7 +48,7 @@ type presenceMem struct {
 	keepMountedRendered bool
 }
 
-func (m *presenceMem) bindView(v *View) {
+func (m *presenceMem) bindView(v *Root) {
 	if m != nil && m.v == nil {
 		m.v = v
 	}
@@ -78,7 +78,7 @@ func defaultPresenceSpring() SpringSpec {
 	return SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}
 }
 
-func (v *View) setSettleScope(ch rt.ChannelID, sc scopeID, mem *presenceMem, gen uint64) {
+func (v *Root) setSettleScope(ch rt.ChannelID, sc scopeID, mem *presenceMem, gen uint64) {
 	if v == nil || v.surf == nil || !ch.Valid() || sc == 0 {
 		return
 	}
@@ -89,7 +89,7 @@ func (v *View) setSettleScope(ch rt.ChannelID, sc scopeID, mem *presenceMem, gen
 	v.surf.SetChannelNotifySettle(ch, true)
 }
 
-func (v *View) clearSettleScope(ch rt.ChannelID) {
+func (v *Root) clearSettleScope(ch rt.ChannelID) {
 	if v == nil || !ch.Valid() {
 		return
 	}
@@ -103,7 +103,7 @@ func (v *View) clearSettleScope(ch rt.ChannelID) {
 	}
 }
 
-func (v *View) onChannelSettled(ch rt.ChannelID) {
+func (v *Root) onChannelSettled(ch rt.ChannelID) {
 	if v == nil || !ch.Valid() {
 		return
 	}
@@ -124,17 +124,17 @@ func (v *View) onChannelSettled(ch rt.ChannelID) {
 
 // Presence mounts fn while visible is true and keeps it mounted across its exit
 // animation, unmounting on L1 settle without intermediate L2 rebuilds or idle channel allocations.
-func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Handle {
+func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Node {
 	if fn == nil {
-		return Handle{}
+		return Node{}
 	}
 	if c == nil || c.v == nil || c.v.surf == nil {
 		if visible {
-			fn(c, PresenceState{Progress: ConstFloat(1)})
+			fn(c, PresenceState{Progress: ConstChannel(1)})
 		} else if spec.KeepMounted {
-			fn(c, PresenceState{Progress: ConstFloat(0), Closed: true})
+			fn(c, PresenceState{Progress: ConstChannel(0), Closed: true})
 		}
-		return Handle{}
+		return Node{}
 	}
 	enterSpec := spec.Enter
 	enterInstant := enterSpec.Instant
@@ -169,7 +169,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 		renderClosedKeepMounted := func() {
 			mem.hasRendered = true
 			mem.keepMountedRendered = true
-			closedProg := ConstFloat(0)
+			closedProg := ConstChannel(0)
 			fn(c, PresenceState{Progress: closedProg, Closed: true})
 			if spec.From.mask&(styleOpacity|styleScale|styleTranslateX|styleTranslateY) != 0 {
 				applyPresenceFrom(c, c.curParent, spec.From, closedProg)
@@ -215,7 +215,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 				mem.settled = false
 				mem.gen++
 				if !ensureCh() {
-					fn(c, PresenceState{Progress: ConstFloat(1)})
+					fn(c, PresenceState{Progress: ConstChannel(1)})
 					return
 				}
 				if enterInstant || snapInitialEnter {
@@ -232,7 +232,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 				mem.gen++
 				v.clearSettleScope(mem.ch)
 				if !ensureCh() {
-					fn(c, PresenceState{Progress: ConstFloat(1)})
+					fn(c, PresenceState{Progress: ConstChannel(1)})
 					return
 				}
 				if enterInstant || snapInitialEnter {
@@ -285,7 +285,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 			}
 			return
 		}
-		prog := Float{
+		prog := Channel{
 			val:    mem.curVal,
 			handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: mem.ch, val: mem.curVal}),
 		}
@@ -301,7 +301,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 	})
 }
 
-func applyPresenceFrom(c *Ctx, parentID NodeID, from Style, prog Float) {
+func applyPresenceFrom(c *Ctx, parentID NodeID, from Visual, prog Channel) {
 	if c == nil || c.v == nil || parentID == 0 {
 		return
 	}
@@ -312,7 +312,7 @@ func applyPresenceFrom(c *Ctx, parentID NodeID, from Style, prog Float) {
 			applyPresenceFrom(c, ch, from, prog)
 			continue
 		}
-		h := Handle{c: c, id: ch, gen: hdr.Gen}
+		h := Node{c: c, id: ch, gen: hdr.Gen}
 		vis := v.vis(ch)
 		var tr *transformNodeState
 		if vis.HasTransform {

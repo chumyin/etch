@@ -27,7 +27,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	var changes []string
 	var rootKey, indKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Px(420), ui.Px(120)).Body(func() {
 			h := nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
@@ -40,7 +40,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 				}
 				indKey = ind.Key()
 				ind.Bg(ui.Hex(0x3366FF)).Radius(6)
-				parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
+				parts.RenderItems(func(c *ui.Ctx, ih ui.Node, item string, st nav.SegmentedItemState) {
 					itemRefs[st.Index] = ui.Use[ui.Ref](c)
 					ih.Ref(itemRefs[st.Index])
 					segStates[st.Index] = st
@@ -59,7 +59,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 			})
 			rootKey = h.Key()
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 420, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 1. Initial frame must snap cleanly with ZERO active spring tracks.
-	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("initial ActiveChannelCount = %d, want 0", n)
 	}
 	if !lastParts.HasIndicator {
@@ -127,7 +127,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		t.Fatal("expected Day Focused=true")
 	}
 	indBounds := func() geom.RectF {
-		for _, n := range tv.View().Dev().TreeSnapshot() {
+		for _, n := range tv.Root().Dev().TreeSnapshot() {
 			if n.Key == uint64(indKey) {
 				return n.Bounds
 			}
@@ -152,7 +152,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !itemRefs[2].IsFocused(nil) {
 		t.Fatal("expected focus on Month (index 2)")
 	}
-	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n == 0 {
+	if n := uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active spring channels mid-flight")
 	}
 	mid := indBounds()
@@ -162,7 +162,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !(mid.W > 60 && mid.W < 90) {
 		t.Fatalf("expected mid-flight indicator W in (60, 90), got %+v", mid)
 	}
-	for i, xf := range uibridge.Surface(tv.View()).WorkScene().Transforms {
+	for i, xf := range uibridge.Surface(tv.Root()).WorkScene().Transforms {
 		if xf.H[0][0] != 1 || xf.H[1][1] != 1 {
 			t.Fatalf("expected unit transform scale on Segmented indicator (no border/radius distortion), got transform[%d]=(%.3f, %.3f)", i, xf.H[0][0], xf.H[1][1])
 		}
@@ -170,7 +170,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 
 	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveChannelCount == 0.
 	tv.Settle(120)
-	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("after settle ActiveChannelCount = %d, want 0", n)
 	}
 	if sb := indBounds(); sb != (geom.RectF{X: 151, Y: 4, W: 90, H: 32}) {
@@ -245,11 +245,11 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	var itemRefs [3]*ui.Ref
 	var lastParts nav.SegmentedParts[string]
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 			lastParts = parts
 			parts.Root.PadAll(2).Gap(4)
-			parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
+			parts.RenderItems(func(c *ui.Ctx, ih ui.Node, item string, st nav.SegmentedItemState) {
 				itemRefs[st.Index] = ui.Use[ui.Ref](c)
 				ih.Ref(itemRefs[st.Index]).Size(ui.Px(80), ui.Px(28))
 			})
@@ -259,7 +259,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 			Spring:      ui.SpringSpec{Instant: true},
 			Label:       "VerticalSeg",
 		})
-	}, uitest.TestViewOptions{Width: 120, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 120, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	if active.Peek() != "B" {
 		t.Fatalf("ArrowDown = %q, want B", active.Peek())
 	}
-	if n := uibridge.Surface(tv.View()).ChannelBank().ActiveChannelCount; n != 0 {
+	if n := uibridge.Surface(tv.Root()).ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("instant spring ActiveChannelCount = %d, want 0", n)
 	}
 	if lastParts.IndicatorY != 34 || lastParts.IndicatorX != 2 {
@@ -311,15 +311,15 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	// Space/Enter selection on focused item with uncontrolled active=nil and NoLoop=true.
 	var uncontrolledParts nav.SegmentedParts[string]
 	var uncontrolledRefs [2]*ui.Ref
-	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv2, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		nav.Segmented(c, nil, []string{"One", "Two"}, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 			uncontrolledParts = parts
-			parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
+			parts.RenderItems(func(c *ui.Ctx, ih ui.Node, item string, st nav.SegmentedItemState) {
 				uncontrolledRefs[st.Index] = ui.Use[ui.Ref](c)
 				ih.Ref(uncontrolledRefs[st.Index]).Size(ui.Px(60), ui.Px(28))
 			})
 		}, nav.SegmentedOpts[string]{NoLoop: true})
-	}, uitest.TestViewOptions{Width: 160, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 160, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView #2: %v", err)
 	}

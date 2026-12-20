@@ -26,7 +26,7 @@ func TestCommandPaletteFilterGroupsEmptyAndARIA(t *testing.T) {
 		{ID: "open", Label: "Open File", Group: "File", Keywords: []string{"load"}},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			renderedGroups = nil
 			emptyShown = false
@@ -38,18 +38,18 @@ func TestCommandPaletteFilterGroupsEmptyAndARIA(t *testing.T) {
 						ui.Text(c, p.Query, text.Style{Size: 13})
 					})
 				},
-				RenderGroup: func(c *ui.Ctx, h ui.Handle, group string) {
+				RenderGroup: func(c *ui.Ctx, h ui.Node, group string) {
 					renderedGroups = append(renderedGroups, group)
 					h.Size(ui.Px(240), ui.Px(20)).Body(func() {
 						ui.Text(c, group, text.Style{Size: 11})
 					})
 				},
-				RenderItem: func(c *ui.Ctx, h ui.Handle, item overlay.CommandItem, _ overlay.CommandItemState) {
+				RenderItem: func(c *ui.Ctx, h ui.Node, item overlay.CommandItem, _ overlay.CommandItemState) {
 					h.Size(ui.Px(240), ui.Px(24)).TestID("cmd-" + item.ID).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
 				},
-				RenderEmpty: func(c *ui.Ctx, h ui.Handle, q string) {
+				RenderEmpty: func(c *ui.Ctx, h ui.Node, q string) {
 					emptyShown = true
 					emptyQuery = q
 					h.Size(ui.Px(240), ui.Px(24)).TestID("cp-empty").Body(func() {
@@ -58,7 +58,7 @@ func TestCommandPaletteFilterGroupsEmptyAndARIA(t *testing.T) {
 				},
 			})
 		})
-	}, uitest.TestViewOptions{Width: 360, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 360, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestCommandPaletteKeyboardNavigationDisabledAndFocusRestore(t *testing.T) {
 		{ID: "fourth", Label: "Fourth", OnSelect: func() { picked = append(picked, "fourth") }},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModCtrl, func() {
 				shortcutFired++
@@ -152,7 +152,7 @@ func TestCommandPaletteKeyboardNavigationDisabledAndFocusRestore(t *testing.T) {
 
 			overlay.CommandPalette(c, open, query, items, overlay.CommandPaletteOpts{
 				Label: "Palette",
-				RenderItem: func(c *ui.Ctx, h ui.Handle, item overlay.CommandItem, st overlay.CommandItemState) {
+				RenderItem: func(c *ui.Ctx, h ui.Node, item overlay.CommandItem, st overlay.CommandItemState) {
 					if st.Active {
 						activeID = item.ID
 					}
@@ -160,7 +160,7 @@ func TestCommandPaletteKeyboardNavigationDisabledAndFocusRestore(t *testing.T) {
 				},
 			})
 		})
-	}, uitest.TestViewOptions{Width: 360, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 360, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

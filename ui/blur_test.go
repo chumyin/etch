@@ -25,7 +25,7 @@ func TestHandleBlurProgressiveBackdropEmit(t *testing.T) {
 		} else {
 			b.BackdropFilters(FilterBlur(14))
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	step := func() *scene.GPUScene {
 		v.rebuildFrame()

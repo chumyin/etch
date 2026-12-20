@@ -31,7 +31,7 @@ type PopoverOpts struct {
 // PopoverContent exposes the live overlay portal handle, transition lifecycle,
 // trigger key, and programmatic Close callback to renderContent.
 type PopoverContent struct {
-	Handle     ui.Handle
+	Handle     ui.Node
 	State      OverlayState
 	TriggerKey ui.NodeKey
 	Close      func()
@@ -51,7 +51,7 @@ type popoverSlot struct {
 
 // applyDisabled sets the disabled flag only when it is (or was) set, keeping the
 // common enabled path free of per-build focus/semantic invalidation.
-func applyDisabled(h ui.Handle, disabled bool, was *bool) ui.Handle {
+func applyDisabled(h ui.Node, disabled bool, was *bool) ui.Node {
 	if disabled || *was {
 		h = h.Disabled(disabled)
 		*was = disabled
@@ -167,7 +167,7 @@ func (s *popoverSlot) onPortalDismiss(r ui.DismissReason) {
 
 // wire registers the trigger's event handlers on h. Handlers chain in ui, so
 // wire must run in the scope that owns h's node (once per build of that node).
-func (s *popoverSlot) wire(h ui.Handle) ui.Handle {
+func (s *popoverSlot) wire(h ui.Node) ui.Node {
 	return h.
 		Ref(s.trigRef).
 		Focusable().
@@ -209,15 +209,15 @@ func usePopoverSlot(c *ui.Ctx, open *ui.State[bool], o PopoverOpts) *popoverSlot
 func Popover(
 	c *ui.Ctx,
 	open *ui.State[bool],
-	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
+	renderTrigger func(c *ui.Ctx, h ui.Node, open bool),
 	renderContent func(c *ui.Ctx, p PopoverContent),
 	opts ...PopoverOpts,
-) ui.Handle {
+) ui.Node {
 	var o PopoverOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var out ui.Handle
+	var out ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		slot := usePopoverSlot(c, open, o)
 		trigH := slot.wire(ui.Box(c))
@@ -234,11 +234,11 @@ func Popover(
 // created el. It returns el.
 func AttachPopover(
 	c *ui.Ctx,
-	el ui.Handle,
+	el ui.Node,
 	open *ui.State[bool],
 	renderContent func(c *ui.Ctx, p PopoverContent),
 	opts ...PopoverOpts,
-) ui.Handle {
+) ui.Node {
 	if c == nil || el.Key() == 0 {
 		return el
 	}
@@ -265,11 +265,11 @@ func AttachPopover(
 func renderPopover(
 	c *ui.Ctx,
 	slot *popoverSlot,
-	trigH ui.Handle,
+	trigH ui.Node,
 	attached bool,
-	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
+	renderTrigger func(c *ui.Ctx, h ui.Node, open bool),
 	renderContent func(c *ui.Ctx, p PopoverContent),
-) ui.Handle {
+) ui.Node {
 	o := slot.o
 	open := slot.open
 	dismissOutside := !o.NoDismissOnOutside

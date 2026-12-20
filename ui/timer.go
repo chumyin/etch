@@ -3,7 +3,7 @@ package ui
 import "time"
 
 type scheduledTimerSlot struct {
-	view     *View
+	view     *Root
 	heapIdx  int
 	delay    time.Duration
 	interval time.Duration
@@ -50,7 +50,7 @@ func (s *scheduledTimerSlot) Dispose() {
 	v.timersMu.Unlock()
 }
 
-func (s *scheduledTimerSlot) sync(active bool, v *View, resetKey uint64, delay, repeat time.Duration, oneShot bool, fn func()) {
+func (s *scheduledTimerSlot) sync(active bool, v *Root, resetKey uint64, delay, repeat time.Duration, oneShot bool, fn func()) {
 	if !active || fn == nil || v == nil || v.detached.Load() {
 		s.disarm()
 		return
@@ -85,7 +85,7 @@ func (s *scheduledTimerSlot) sync(active bool, v *View, resetKey uint64, delay, 
 	v.timersMu.Unlock()
 }
 
-func (v *View) currentTimerNowLocked() time.Duration {
+func (v *Root) currentTimerNowLocked() time.Duration {
 	now := time.Duration(v.nowNS.Load())
 	if v.surf != nil && v.surf.HasConn() {
 		if wall := time.Since(v.baseTime); wall > now {
@@ -95,7 +95,7 @@ func (v *View) currentTimerNowLocked() time.Duration {
 	return now
 }
 
-func (v *View) siftUpTimerLocked(idx int) {
+func (v *Root) siftUpTimerLocked(idx int) {
 	h := v.timerHeap
 	item := h[idx]
 	for idx > 0 {
@@ -111,7 +111,7 @@ func (v *View) siftUpTimerLocked(idx int) {
 	item.heapIdx = idx
 }
 
-func (v *View) siftDownTimerLocked(idx int) {
+func (v *Root) siftDownTimerLocked(idx int) {
 	h := v.timerHeap
 	n := len(h)
 	item := h[idx]
@@ -135,7 +135,7 @@ func (v *View) siftDownTimerLocked(idx int) {
 	item.heapIdx = idx
 }
 
-func (v *View) removeTimerHeapLocked(s *scheduledTimerSlot) {
+func (v *Root) removeTimerHeapLocked(s *scheduledTimerSlot) {
 	if !s.inHeap {
 		return
 	}
@@ -158,7 +158,7 @@ func (v *View) removeTimerHeapLocked(s *scheduledTimerSlot) {
 	s.inHeap, s.heapIdx = false, -1
 }
 
-func (v *View) armTimerScheduler() {
+func (v *Root) armTimerScheduler() {
 	if v == nil {
 		return
 	}
@@ -167,7 +167,7 @@ func (v *View) armTimerScheduler() {
 	v.timersMu.Unlock()
 }
 
-func (v *View) armTimerSchedulerLocked() {
+func (v *Root) armTimerSchedulerLocked() {
 	if v.osTimer != nil {
 		v.osTimer.Stop()
 		v.osTimer = nil
@@ -195,7 +195,7 @@ func (v *View) armTimerSchedulerLocked() {
 	})
 }
 
-func (v *View) stopTimers() {
+func (v *Root) stopTimers() {
 	if v == nil {
 		return
 	}
@@ -215,7 +215,7 @@ func (v *View) stopTimers() {
 	v.timersMu.Unlock()
 }
 
-func (v *View) advanceTimers(now time.Duration) {
+func (v *Root) advanceTimers(now time.Duration) {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -271,7 +271,7 @@ func (c *Ctx) WakeAfter(delay time.Duration) {
 	}
 }
 
-func (v *View) syncScopeWakeTimer(scID scopeID) {
+func (v *Root) syncScopeWakeTimer(scID scopeID) {
 	if v == nil || int(scID) >= len(v.scopes) {
 		return
 	}

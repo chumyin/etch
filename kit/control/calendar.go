@@ -112,9 +112,9 @@ type CalendarOpts struct {
 	OnEscape      func()
 	OnDateFocus   func(time.Time)
 	AutoFocus     bool
-	RenderHeader  func(c *ui.Ctx, h ui.Handle, st CalendarHeaderState)
-	RenderWeekday func(c *ui.Ctx, h ui.Handle, day time.Weekday)
-	RenderCell    func(c *ui.Ctx, h ui.Handle, st CalendarCellState)
+	RenderHeader  func(c *ui.Ctx, h ui.Node, st CalendarHeaderState)
+	RenderWeekday func(c *ui.Ctx, h ui.Node, day time.Weekday)
+	RenderCell    func(c *ui.Ctx, h ui.Node, st CalendarCellState)
 }
 
 type calendarMem struct {
@@ -134,7 +134,7 @@ type calendarMem struct {
 // single-date and date-range selection inside an isolated ui.Scope.
 // Callers own all visual styling via RenderHeader, RenderWeekday, and
 // RenderCell; minimal headless defaults are used when renderers are nil.
-func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle {
+func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Node {
 	var o CalendarOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -601,7 +601,7 @@ func Calendar(c *ui.Ctx, opts ...CalendarOpts) ui.Handle {
 	return root
 }
 
-func defaultCalendarHeader(c *ui.Ctx, h ui.Handle, st CalendarHeaderState) {
+func defaultCalendarHeader(c *ui.Ctx, h ui.Node, st CalendarHeaderState) {
 	h.Body(func() {
 		Button(c, st.PrevYear, ButtonOpts{Label: "Previous year", Disabled: st.Disabled}).
 			Body(func() { ui.Text(c, "«", ui.TextStyle{}) })

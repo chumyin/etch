@@ -149,7 +149,7 @@ func (c *Ctx) subscribeEnvMask(mask osinput.EnvMask) {
 	}
 }
 
-func (v *View) notifyEnvScopes(mask osinput.EnvMask) {
+func (v *Root) notifyEnvScopes(mask osinput.EnvMask) {
 	if v == nil || mask == 0 || len(v.envScopes) == 0 {
 		return
 	}
@@ -184,7 +184,7 @@ func (c *Ctx) HighContrast() bool {
 	return c.v.surf.Env().Preferences.HighContrast
 }
 
-func (v *View) filterDirtyScopes(ids []scopeID, pred func(*scopeSlot) bool) []scopeID {
+func (v *Root) filterDirtyScopes(ids []scopeID, pred func(*scopeSlot) bool) []scopeID {
 	kept := ids[:0]
 	for _, sc := range ids {
 		if int(sc) < len(v.scopes) && v.scopes[sc].alive && pred(&v.scopes[sc]) {
@@ -195,7 +195,7 @@ func (v *View) filterDirtyScopes(ids []scopeID, pred func(*scopeSlot) bool) []sc
 	return kept
 }
 
-func (v *View) notifyViewportAndScaleScopes() {
+func (v *Root) notifyViewportAndScaleScopes() {
 	if v == nil || v.surf == nil {
 		return
 	}

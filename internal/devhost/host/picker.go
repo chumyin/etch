@@ -275,7 +275,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, appV
 	}
 
 	canvasBox := ui.Box(c).
-		Float().
+		Absolute().
 		Pos(0, 0).
 		Size(ui.Px(vpW), ui.Px(vpH)).
 		Access(ui.Access{
@@ -557,7 +557,7 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, bounds, anchor ge
 	// canvasBox) so it always sits above the highlight canvas while sharing identical occlusion
 	// rules beneath the In-Window DevTools drawer and status chrome.
 	ui.Col(c).
-		Float().
+		Absolute().
 		Pos(hx, hy).
 		Size(ui.Hug, ui.Hug).
 		MaxW(ui.Px(max(float32(vp.W)-16, 160))).

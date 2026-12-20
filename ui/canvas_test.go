@@ -110,7 +110,7 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 				// Child paints solid green across [0,96,40,32].
 				Box(c).Ref(childRef).Pos(0, 96).Size(Px(40), Px(32)).Bg(RGBA(0, 1, 0, 1))
 			})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	wantNow := 125 * time.Millisecond
@@ -163,7 +163,7 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 				cv.FillRect(rect, col)
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -228,7 +228,7 @@ func BenchmarkRetainedDrawLeafRequestDraw(b *testing.B) {
 				cv.FillRect(rect, col)
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	b.ReportAllocs()
@@ -257,7 +257,7 @@ func TestRoundedClipBorderCornerPreservationAndSrcOver(t *testing.T) {
 					Box(c).Size(Pct(1), Pct(1)).Bg(RGBA(0, 1, 0, 1))
 				})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -304,14 +304,14 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 				Box(c).Size(Px(40), Px(ph)).Opacity(0.9).Bg(RGBA(0.2, 0.2, 0.2, 1))
 			})
 			Key(c, "shifted", func() {
-				h := Box(c).Float().Pos(0, 0).Size(Px(40), Px(30)).TranslateY(100)
+				h := Box(c).Absolute().Pos(0, 0).Size(Px(40), Px(30)).TranslateY(100)
 				h.Bind().Opacity(opVal)
 				h.Body(func() {
 					Box(c).Size(Pct(1), Pct(1)).Bg(RGBA(1, 1, 1, 1))
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
@@ -383,7 +383,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 				}
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	ms := &mockFrameSurface{}
@@ -450,13 +450,13 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 				contentNow = cv.Now()
 				cv.FillRect(rect, RGBA(0.1, 0.1, 0.1, 1))
 			})
-			Box(c).Ref(glideRef).Float().Fill().ZOrder(1).PassThrough().Draw(func(cv *Canvas, rect geom.RectF) {
+			Box(c).Ref(glideRef).Absolute().Fill().ZOrder(1).PassThrough().Draw(func(cv *Canvas, rect geom.RectF) {
 				order = append(order, "glide")
 				glideNow = cv.Now()
 				cv.FillRect(geom.RectF{X: 4, Y: 4, W: 2, H: 16}, RGBA(1, 1, 1, 1))
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	v.surf.SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAccessibility)
@@ -504,7 +504,7 @@ func TestCanvasNewAPIsAndViewResources(t *testing.T) {
 			// Punch a hole in the middle [20..44, 20..44].
 			cv.PunchHole(geom.RectF{X: 20, Y: 20, W: 24, H: 24}, [4]float32{4, 4, 4, 4})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	var err error

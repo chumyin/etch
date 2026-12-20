@@ -19,7 +19,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 	var picked []string
 	var trigKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		chk := gridChecked.Get(c)
 		zm := zoomMode.Get(c)
 		items := []overlay.MenuItem{
@@ -43,13 +43,13 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Menu(c, open, items,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					trigKey = h.Key()
 					h.Pos(20, 10).Size(ui.Px(90), ui.Px(28)).Body(func() {
 						ui.Text(c, "View", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 					switch item.Kind {
 					case overlay.MenuSeparator:
 						h.Size(ui.Fill, ui.Px(4))
@@ -72,7 +72,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 420, Height: 320, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -191,18 +191,18 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	var picked string
 	var targetKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		items := []overlay.MenuItem{
 			{ID: "copy", Kind: overlay.MenuAction, Label: "Copy"},
 			{ID: "paste", Kind: overlay.MenuAction, Label: "Paste"},
 		}
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.ContextMenu(c, items,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					targetKey = h.Key()
 					h.Pos(30, 30).Size(ui.Px(200), ui.Px(140))
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Fill, ui.Px(28)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
@@ -211,13 +211,13 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 					Label:      "Canvas context",
 					OnSelect:   func(it overlay.MenuItem) { picked = it.ID },
 					Transition: ui.TransitionSpec{Duration: 60 * time.Millisecond},
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+					RenderContainer: func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 						h.Size(ui.Px(110), ui.Hug).Bind().Opacity(st.Progress)
 					},
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 360, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 360, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 		{ID: "help", Label: "Help", Disabled: true},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.MenuBar(c, sections,
 				func(c *ui.Ctx, p overlay.MenuBarTriggerParts) {
@@ -304,7 +304,7 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 						ui.Text(c, sec.Label, text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Fill, ui.Px(26)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
@@ -316,7 +316,7 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 				},
 			).Size(ui.Hug, ui.Px(28))
 		})
-	}, uitest.TestViewOptions{Width: 360, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 360, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -391,18 +391,18 @@ func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 		{ID: "json", Kind: overlay.MenuAction, Label: "Export JSON"},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
 			overlay.Menu(c, open, items,
-				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+				func(c *ui.Ctx, h ui.Node, isOpen bool) {
 					h.Pos(10, 10).Size(ui.Px(90), ui.Px(30)).Bg(ui.Hex(0x4f46e5))
 				},
-				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(120), ui.Px(26)).Bg(ui.Hex(0xffffff))
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -475,13 +475,13 @@ func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 		},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(320), ui.Px(220)).Body(func() {
 			overlay.MenuBar(c, sections,
 				func(c *ui.Ctx, p overlay.MenuBarTriggerParts) {
 					p.Handle.Size(ui.Px(60), ui.Px(28)).Bg(ui.Hex(0x1e293b))
 				},
-				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(100), ui.Px(24)).Bg(ui.Hex(0xffffff))
 				},
 				overlay.MenuBarOpts{
@@ -489,7 +489,7 @@ func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 				},
 			).Size(ui.Px(200), ui.Px(28))
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -556,16 +556,16 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 	t.Parallel()
 	var targetKey, otherKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			otherKey = ui.Box(c).Size(ui.Px(120), ui.Px(30)).Focusable().Key()
 			overlay.ContextMenu(c,
 				[]overlay.MenuItem{{ID: "action-one", Kind: overlay.MenuAction, Label: "One"}},
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					targetKey = h.Key()
 					h.Size(ui.Px(200), ui.Px(120))
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Fill, ui.Px(26)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
@@ -575,7 +575,7 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 180, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 180, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -606,9 +606,9 @@ func TestContextMenuPreservedWhenTargetSetsInput(t *testing.T) {
 	items := []overlay.MenuItem{
 		{ID: "preserved-item", Label: "Preserved Item"},
 	}
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Handle) {
+			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Node) {
 				h.Size(ui.Px(160), ui.Px(80)).
 					Input(ui.Input{
 						OnPointerDown: func(ev *ui.InputEvent) {
@@ -616,11 +616,11 @@ func TestContextMenuPreservedWhenTargetSetsInput(t *testing.T) {
 						},
 					}).
 					Body(func() { ui.Text(c, "Target", text.Style{Size: 13}) })
-			}, func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+			}, func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 				h.Size(ui.Px(120), ui.Px(24)).Body(func() { ui.Text(c, it.Label, text.Style{Size: 13}) })
 			}, overlay.ContextMenuOpts{Label: "TargetMenu"})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -645,11 +645,11 @@ func TestContextMenuOnNativeOpenInterceptAndFallback(t *testing.T) {
 	items := []overlay.MenuItem{
 		{ID: "native-fallback", Label: "Fallback Item"},
 	}
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Handle) {
+			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Node) {
 				h.Size(ui.Px(160), ui.Px(80)).Body(func() { ui.Text(c, "Target", text.Style{Size: 13}) })
-			}, func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+			}, func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, st overlay.MenuRenderItemState) {
 				h.Size(ui.Px(120), ui.Px(24)).Body(func() { ui.Text(c, it.Label, text.Style{Size: 13}) })
 			}, overlay.ContextMenuOpts{
 				Label: "NativeMenu",
@@ -660,7 +660,7 @@ func TestContextMenuOnNativeOpenInterceptAndFallback(t *testing.T) {
 				},
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -696,13 +696,13 @@ func TestMenuOpenCloseReopenHasNoHookTypeMismatch(t *testing.T) {
 		{ID: "a", Kind: overlay.MenuAction, Label: "First"},
 		{ID: "b", Kind: overlay.MenuAction, Label: "Second"},
 	}
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
 			overlay.Menu(c, open, items,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
 				},
-				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(100), ui.Px(24)).Body(func() { ui.Text(c, it.Label, text.Style{Size: 13}) })
 				},
 				overlay.MenuOpts{
@@ -710,7 +710,7 @@ func TestMenuOpenCloseReopenHasNoHookTypeMismatch(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -738,15 +738,15 @@ func TestContextMenuReopensDuringExitTransition(t *testing.T) {
 		{ID: "one", Kind: overlay.MenuAction, Label: "One", OnSelect: func() { picked++ }},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Body(func() {
 			overlay.ContextMenu(c, items,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					h.Pos(20, 20).Size(ui.Px(100), ui.Px(40)).Body(func() {
 						ui.Text(c, "Target", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(100), ui.Px(24)).Body(func() {
 						ui.Text(c, it.Label, text.Style{Size: 13})
 					})
@@ -757,7 +757,7 @@ func TestContextMenuReopensDuringExitTransition(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -803,15 +803,15 @@ func TestMenuSubmenuResetsOnRapidCloseReopen(t *testing.T) {
 		},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Body(func() {
 			overlay.Menu(c, open, items,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(20, 10).Size(ui.Px(90), ui.Px(28)).Body(func() {
 						ui.Text(c, "MenuBtn", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
 					h.Size(ui.Px(100), ui.Px(26)).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
@@ -821,7 +821,7 @@ func TestMenuSubmenuResetsOnRapidCloseReopen(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 420, Height: 320, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -879,15 +879,15 @@ func TestMenuPaletteLeftRightArrowAndEnterSpaceSelection(t *testing.T) {
 		{ID: "delete", Label: "Delete"},
 	}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Body(func() {
 			overlay.Menu(c, open, items,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Body(func() {
 						ui.Text(c, "Menu", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+				func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 					if item.Kind == overlay.MenuPalette {
 						lastPaletteIdx = st.PaletteIndex
 					}
@@ -900,7 +900,7 @@ func TestMenuPaletteLeftRightArrowAndEnterSpaceSelection(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

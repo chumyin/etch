@@ -31,7 +31,7 @@ type selectableState struct {
 	dragging bool
 }
 
-func (h Handle) Selectable(opts ...SelectableOpts) Handle {
+func (h Node) Selectable(opts ...SelectableOpts) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
@@ -114,7 +114,7 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	return h
 }
 
-func (h Handle) findSelectableTextNode(root NodeID) NodeID {
+func (h Node) findSelectableTextNode(root NodeID) NodeID {
 	v := h.c.v
 	if !v.nodeAlive(root) || v.hdr(root).Kind == nodeText {
 		if v.nodeAlive(root) {
@@ -130,7 +130,7 @@ func (h Handle) findSelectableTextNode(root NodeID) NodeID {
 	return 0
 }
 
-func setNodeSelectionRange(v *View, textID NodeID, start, end int) {
+func setNodeSelectionRange(v *Root, textID NodeID, start, end int) {
 	tx := v.nodeText(textID)
 	if tx == nil {
 		return
@@ -145,7 +145,7 @@ func setNodeSelectionRange(v *View, textID NodeID, start, end int) {
 	}
 }
 
-func textStringOf(v *View, textID NodeID) string {
+func textStringOf(v *Root, textID NodeID) string {
 	tx := v.nodeText(textID)
 	if tx == nil {
 		return ""
@@ -156,7 +156,7 @@ func textStringOf(v *View, textID NodeID) string {
 	return tx.str
 }
 
-func selectedTextString(v *View, textID NodeID) string {
+func selectedTextString(v *Root, textID NodeID) string {
 	tx := v.nodeText(textID)
 	if tx == nil || !tx.hasSel || tx.selEnd <= tx.selStart {
 		return ""
@@ -168,7 +168,7 @@ func selectedTextString(v *View, textID NodeID) string {
 	return ""
 }
 
-func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY float32) (int, bool) {
+func textRuneAtLocalPoint(v *Root, textID, eventNodeID NodeID, localX, localY float32) (int, bool) {
 	tx := v.nodeText(textID)
 	if !v.nodeAlive(textID) || tx == nil || tx.layout == nil {
 		return 0, false

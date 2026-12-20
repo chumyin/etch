@@ -23,8 +23,8 @@ import (
 	"ekesti.dev/etch/sys/transfer"
 )
 
-// ViewOptions configures an L2 retained ui.View.
-type ViewOptions struct {
+// RootOpts configures an L2 retained ui.Root.
+type RootOpts struct {
 	ReducedMotion     *bool
 	RespectTextScale  *bool
 	Context           context.Context
@@ -32,13 +32,13 @@ type ViewOptions struct {
 	DisableDevControl bool
 }
 
-// View hosts a retained UI tree and renders frames into its attached surface.
-type View struct {
+// Root hosts a retained UI tree and renders frames into its attached surface.
+type Root struct {
 	surf    *rt.Surface
 	enc     *rt.Encoder
 	textSys *text.System
 	rootFn  func(*Ctx)
-	opts    ViewOptions
+	opts    RootOpts
 	ctx     Ctx
 
 	// Tables 1–4: 256-slot paged parallel slabs (index 0 = sentinel).
@@ -174,7 +174,7 @@ type drivenChanEntry struct {
 
 // Ctx is passed synchronously during UI scope execution.
 type Ctx struct {
-	v                 *View
+	v                 *Root
 	curScope          scopeID
 	curParent         NodeID
 	forceRebuild      bool
@@ -196,15 +196,15 @@ type Ctx struct {
 }
 
 // New constructs a retained View driven by root with optional ViewOptions.
-func New(root func(*Ctx), opts ...ViewOptions) *View {
-	var o ViewOptions
+func New(root func(*Ctx), opts ...RootOpts) *Root {
+	var o RootOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
 	return newView(nil, root, o)
 }
 
-func newView(surf *rt.Surface, root func(*Ctx), opts ViewOptions) *View {
+func newView(surf *rt.Surface, root func(*Ctx), opts RootOpts) *Root {
 	if surf == nil {
 		surf = rt.NewSurface(nil, 800, 600, 1)
 	}
@@ -213,11 +213,11 @@ func newView(surf *rt.Surface, root func(*Ctx), opts ViewOptions) *View {
 }
 
 // newHeadlessView constructs a View bound to a headless GPU/software renderer.
-func newHeadlessView(r igpu.Renderer, w, h, scale float32, root func(*Ctx), opts ViewOptions) *View {
+func newHeadlessView(r igpu.Renderer, w, h, scale float32, root func(*Ctx), opts RootOpts) *Root {
 	return newView(rt.NewSurface(r, w, h, scale), root, opts)
 }
 
-func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface, error), sharedText *text.System) (*View, error) {
+func bindSurface(root func(*Ctx), opts RootOpts, makeSurf func() (*rt.Surface, error), sharedText *text.System) (*Root, error) {
 	surf, err := makeSurf()
 	if err != nil {
 		return nil, err
@@ -235,7 +235,7 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 			c.v.renderDragPreviewPortal(c)
 		}
 	}
-	v := &View{
+	v := &Root{
 		surf: surf, enc: rt.NewEncoder(), textSys: sharedText, rootFn: wrappedRoot, opts: opts,
 		baseTime: input.FrameEpoch, scopes: make([]scopeSlot, 2, 16), lastTextScale: 1, windowFocused: true,
 	}
@@ -272,7 +272,7 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	v.attachDev()
 	return v, nil
 }
-func (v *View) Content() etch.Content {
+func (v *Root) Content() etch.Content {
 	if v == nil || v.surf == nil {
 		return etch.Content{}
 	}
@@ -281,9 +281,9 @@ func (v *View) Content() etch.Content {
 	}
 	return etch.Content{}
 }
-func (v *View) WindowFocused() bool { return v != nil && v.windowFocused }
+func (v *Root) WindowFocused() bool { return v != nil && v.windowFocused }
 func (c *Ctx) WindowFocused() bool  { return c != nil && c.v.WindowFocused() }
-func (v *View) advanceClock(now time.Duration) time.Duration {
+func (v *Root) advanceClock(now time.Duration) time.Duration {
 	for ns := now.Nanoseconds(); ; {
 		if cur := v.nowNS.Load(); ns <= cur {
 			return time.Duration(cur)
@@ -292,7 +292,7 @@ func (v *View) advanceClock(now time.Duration) time.Duration {
 		}
 	}
 }
-func (v *View) Now() time.Duration {
+func (v *Root) Now() time.Duration {
 	if v == nil {
 		return 0
 	}
@@ -312,7 +312,7 @@ func (c *Ctx) Now() time.Duration {
 	return c.v.Now()
 }
 
-func (v *View) RequestFrame() {
+func (v *Root) RequestFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -339,7 +339,7 @@ func (c *Ctx) RequestFrame() {
 	v.nextFrameMu.Unlock()
 	v.wakeSurface()
 }
-func (v *View) registerDrivenChan(ch rt.ChannelID, sc scopeID, curVal float32) {
+func (v *Root) registerDrivenChan(ch rt.ChannelID, sc scopeID, curVal float32) {
 	if v == nil || !ch.Valid() || sc == 0 {
 		return
 	}
@@ -354,7 +354,7 @@ func (v *View) registerDrivenChan(ch rt.ChannelID, sc scopeID, curVal float32) {
 	v.drivenChans = append(v.drivenChans, drivenChanEntry{ch: ch, scope: sc, lastVal: curVal})
 	v.drivenMu.Unlock()
 }
-func (v *View) unregisterDrivenChan(ch rt.ChannelID) {
+func (v *Root) unregisterDrivenChan(ch rt.ChannelID) {
 	if v == nil || !ch.Valid() {
 		return
 	}
@@ -363,7 +363,7 @@ func (v *View) unregisterDrivenChan(ch rt.ChannelID) {
 	v.drivenMu.Unlock()
 }
 
-func (v *View) promoteVSyncScopes() bool {
+func (v *Root) promoteVSyncScopes() bool {
 	if v == nil {
 		return false
 	}
@@ -443,13 +443,13 @@ func currentGoroutineID() uint64 {
 	return id
 }
 
-func (v *View) recordUIThread() {
+func (v *Root) recordUIThread() {
 	if v != nil && (v.surf == nil || !v.surf.HasConn()) && v.uiThreadGID.Load() == 0 {
 		v.uiThreadGID.Store(currentGoroutineID())
 	}
 }
 
-func (v *View) isUIThread() bool {
+func (v *Root) isUIThread() bool {
 	if v == nil {
 		return false
 	}
@@ -462,7 +462,7 @@ func (v *View) isUIThread() bool {
 	return gid == 0 || gid == currentGoroutineID()
 }
 
-func (v *View) rebuildFrame() {
+func (v *Root) rebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -493,7 +493,7 @@ func (v *View) rebuildFrame() {
 		v.syncPostFrameLifecycle()
 	}
 }
-func (v *View) syncPostFrameLifecycle() {
+func (v *Root) syncPostFrameLifecycle() {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -502,7 +502,7 @@ func (v *View) syncPostFrameLifecycle() {
 	v.notifyScrollOffsets()
 	v.syncTextInput()
 }
-func (v *View) notifyScrollOffsets() {
+func (v *Root) notifyScrollOffsets() {
 	if len(v.scrolls) == 0 {
 		return
 	}
@@ -525,7 +525,7 @@ func (v *View) notifyScrollOffsets() {
 		cb.fn(cb.x, cb.y)
 	}
 }
-func (v *View) syncUIFont(font string, allowClear bool) {
+func (v *Root) syncUIFont(font string, allowClear bool) {
 	if font == "" && !allowClear {
 		return
 	}
@@ -534,7 +534,7 @@ func (v *View) syncUIFont(font string, allowClear bool) {
 	}
 	text.Shared().SetUIFamily(font)
 }
-func (v *View) onAttach() {
+func (v *Root) onAttach() {
 	if v != nil && !v.detached.Load() {
 		if v.surf != nil {
 			if v.surf.HasConn() {
@@ -546,12 +546,12 @@ func (v *View) onAttach() {
 		v.armTimerScheduler()
 	}
 }
-func (v *View) hasPendingFrameWork() bool {
+func (v *Root) hasPendingFrameWork() bool {
 	return v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasNextFrame.Load() || v.hasPosts.Load() || v.hasAsyncDirtyScopes()
 }
 
 // stepFrame drives one synchronous L2+L1 frame tick on the OS main thread.
-func (v *View) stepFrame(dt, now time.Duration) (bool, error) {
+func (v *Root) stepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
@@ -601,7 +601,7 @@ func (v *View) stepFrame(dt, now time.Duration) (bool, error) {
 }
 
 // DispatchEvent handles host input.SurfaceEvents synchronously through L1 and L2.
-func (v *View) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
+func (v *Root) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
@@ -658,7 +658,7 @@ func (v *View) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	return out
 }
 
-func (v *View) onSurfaceEvent(e rt.Event) {
+func (v *Root) onSurfaceEvent(e rt.Event) {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -672,15 +672,15 @@ func (v *View) onSurfaceEvent(e rt.Event) {
 	}
 }
 
-func (v *View) markBuildDirty()  { v.needsBuild.Store(true); v.wakeSurface() }
-func (v *View) markLayoutDirty() { v.needsLayout.Store(true); v.wakeSurface() }
-func (v *View) markEmitDirty()   { v.needsEmit.Store(true); v.wakeSurface() }
-func (v *View) wakeSurface() {
+func (v *Root) markBuildDirty()  { v.needsBuild.Store(true); v.wakeSurface() }
+func (v *Root) markLayoutDirty() { v.needsLayout.Store(true); v.wakeSurface() }
+func (v *Root) markEmitDirty()   { v.needsEmit.Store(true); v.wakeSurface() }
+func (v *Root) wakeSurface() {
 	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
-func (v *View) Post(fn func()) {
+func (v *Root) Post(fn func()) {
 	if v == nil || fn == nil || v.detached.Load() {
 		return
 	}
@@ -691,7 +691,7 @@ func (v *View) Post(fn func()) {
 	v.wakeSurface()
 }
 
-func (v *View) drainPosts() {
+func (v *Root) drainPosts() {
 	v.postMu.Lock()
 	if len(v.postQueue) == 0 {
 		v.hasPosts.Store(false)
@@ -708,7 +708,7 @@ func (v *View) drainPosts() {
 }
 
 // Detach unmounts all scopes, cancels running ui.Tasks, and releases L1 channels.
-func (v *View) Detach() {
+func (v *Root) Detach() {
 	if v == nil || v.detached.Swap(true) {
 		return
 	}
@@ -751,7 +751,7 @@ func (v *View) Detach() {
 	v.shortcuts = nil
 }
 
-func (v *View) onHostChanged() {
+func (v *Root) onHostChanged() {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -759,7 +759,7 @@ func (v *View) onHostChanged() {
 	v.markBuildDirty()
 }
 
-func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
+func (v *Root) onEnvChanged(env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -773,7 +773,7 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	}
 }
 
-func (v *View) textScale() float32 {
+func (v *Root) textScale() float32 {
 	if v == nil || v.surf == nil || (v.opts.RespectTextScale != nil && !*v.opts.RespectTextScale) {
 		return 1
 	}
@@ -786,7 +786,7 @@ func (v *View) textScale() float32 {
 
 var nextScratchGen atomic.Uint32
 
-func (v *View) isScopeAncestorOrEqual(child, ancestor scopeID) bool {
+func (v *Root) isScopeAncestorOrEqual(child, ancestor scopeID) bool {
 	for cur := child; cur != 0 && int(cur) < len(v.scopes); cur = v.scopes[cur].parent {
 		if cur == ancestor {
 			return true
@@ -850,7 +850,7 @@ func (c *Ctx) allocFloatExpr(e floatExpr) uint32 {
 func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
 	return scopedExprAt(c, c.floatScratch, scopeFloatBuf, h, 10, 13, 9)
 }
-func (v *View) adjustNegZParent(parent NodeID, inc bool) {
+func (v *Root) adjustNegZParent(parent NodeID, inc bool) {
 	if v.negZParents == nil {
 		v.negZParents = make(map[NodeID]uint32, 4)
 	}
@@ -864,7 +864,7 @@ func (v *View) adjustNegZParent(parent NodeID, inc bool) {
 		v.negZParents[parent] = c - 1
 	}
 }
-func (v *View) resolvePendingFocusAndScroll() {
+func (v *Root) resolvePendingFocusAndScroll() {
 	if v.pendingFocus.pending && v.pendingFocus.ref != nil {
 		if id := v.pendingFocus.ref.nodeID(); id != 0 && v.isNodeFocusable(id) {
 			v.setFocusedNode(id, v.pendingFocus.opts, !v.pendingFocus.opts.Quiet)
@@ -880,7 +880,7 @@ func (v *View) resolvePendingFocusAndScroll() {
 	}
 	v.pendingScrolls = v.pendingScrolls[:0]
 }
-func (v *View) rebuildDirtyScopesInPlace() bool {
+func (v *Root) rebuildDirtyScopesInPlace() bool {
 	v.drainAsyncDirtyScopes()
 	if len(v.dirtyScopes) == 0 && !v.needsBuild.Load() {
 		return false
@@ -889,7 +889,7 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 	v.buildDirty()
 	return true
 }
-func (v *View) nodeBoundsAndVisible(id NodeID) (geom.RectF, geom.RectF) {
+func (v *Root) nodeBoundsAndVisible(id NodeID) (geom.RectF, geom.RectF) {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return geom.RectF{}, geom.RectF{}
 	}

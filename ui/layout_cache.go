@@ -6,7 +6,7 @@ import (
 	"ekesti.dev/etch/gfx/geom"
 )
 
-func (v *View) layoutAll() {
+func (v *Root) layoutAll() {
 	if v == nil || v.rootNode == 0 || int(v.rootNode) >= v.nodeLen() || !v.hdr(v.rootNode).isAlive() {
 		return
 	}
@@ -90,7 +90,7 @@ func (v *View) layoutAll() {
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 }
 
-func (v *View) finishLayoutPass(w, h float32) {
+func (v *Root) finishLayoutPass(w, h float32) {
 	if len(v.portals) > 0 {
 		v.resolvePortalFloats(w, h)
 	}
@@ -103,7 +103,7 @@ func (v *View) finishLayoutPass(w, h float32) {
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 }
 
-func (v *View) clearDirtyCaches(id NodeID) {
+func (v *Root) clearDirtyCaches(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() || v.hdr(id).Dirty&nodeDirtyAnyLayout == 0 {
 		return
 	}
@@ -116,7 +116,7 @@ func (v *View) clearDirtyCaches(id NodeID) {
 	}
 }
 
-func (v *View) invalidateTextCaches() {
+func (v *Root) invalidateTextCaches() {
 	for i := 1; i < v.nodeLen(); i++ {
 		if id := NodeID(i); v.hdr(id).TextIdx != 0 {
 			v.textSlot(v.hdr(id).TextIdx).dirty = true
@@ -125,7 +125,7 @@ func (v *View) invalidateTextCaches() {
 	}
 }
 
-func (v *View) clearDirtyBoundaries() {
+func (v *Root) clearDirtyBoundaries() {
 	for _, bid := range v.dirtyBoundaries {
 		if int(bid) < v.nodeLen() {
 			v.hdr(bid).Dirty &^= nodeDirtyBoundary
@@ -134,7 +134,7 @@ func (v *View) clearDirtyBoundaries() {
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
 }
 
-func (v *View) propagateDirtyBoundariesUp() {
+func (v *Root) propagateDirtyBoundariesUp() {
 	for _, bid := range v.dirtyBoundaries {
 		if bid == 0 || int(bid) >= v.nodeLen() || !v.hdr(bid).isAlive() || v.hdr(bid).Dirty&nodeDirtyAnyLayout == 0 {
 			continue
@@ -149,7 +149,7 @@ func (v *View) propagateDirtyBoundariesUp() {
 	}
 }
 
-func (v *View) nodeDepth(id NodeID) int {
+func (v *Root) nodeDepth(id NodeID) int {
 	d := 0
 	for p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 		d++
@@ -157,7 +157,7 @@ func (v *View) nodeDepth(id NodeID) int {
 	return d
 }
 
-func sortByViewDepth[T any](v *View, items []T, depthOf func(*View, T) int) {
+func sortByViewDepth[T any](v *Root, items []T, depthOf func(*Root, T) int) {
 	if len(items) < 2 {
 		return
 	}
@@ -182,8 +182,8 @@ func sortByViewDepth[T any](v *View, items []T, depthOf func(*View, T) int) {
 	}
 }
 
-func (v *View) sortNodesByDepth(ids []NodeID) {
-	sortByViewDepth(v, ids, (*View).nodeDepth)
+func (v *Root) sortNodesByDepth(ids []NodeID) {
+	sortByViewDepth(v, ids, (*Root).nodeDepth)
 }
 
 type deferWindowState struct {
@@ -193,7 +193,7 @@ type deferWindowState struct {
 	scrollNode NodeID
 }
 
-func (v *View) saveDeferWindow() deferWindowState {
+func (v *Root) saveDeferWindow() deferWindowState {
 	return deferWindowState{
 		active:     v.deferClipActive,
 		left:       v.deferWinLeft,
@@ -204,13 +204,13 @@ func (v *View) saveDeferWindow() deferWindowState {
 	}
 }
 
-func (v *View) restoreDeferWindow(s deferWindowState) {
+func (v *Root) restoreDeferWindow(s deferWindowState) {
 	v.deferClipActive = s.active
 	v.deferWinLeft, v.deferWinTop, v.deferWinRight, v.deferWinBot = s.left, s.top, s.right, s.bot
 	v.deferScrollNode = s.scrollNode
 }
 
-func (v *View) shiftDeferWindow(dx, dy float32) {
+func (v *Root) shiftDeferWindow(dx, dy float32) {
 	v.deferWinLeft -= dx
 	v.deferWinRight -= dx
 	v.deferWinTop -= dy
@@ -226,7 +226,7 @@ func axisOverscanDirty(s, lastS, ov float32) bool {
 	return ov > 0 && math.Abs(float64(s-lastS)) > float64(ov*0.25)
 }
 
-func (v *View) scrollOverscanDirty(sid NodeID, sn *scrollNodeState) bool {
+func (v *Root) scrollOverscanDirty(sid NodeID, sn *scrollNodeState) bool {
 	if sn == nil || !sn.hasDeferred {
 		return false
 	}
@@ -235,7 +235,7 @@ func (v *View) scrollOverscanDirty(sid NodeID, sn *scrollNodeState) bool {
 		axisOverscanDirty(sy, sn.lastLayoutScrollY, sn.lastOverscan)
 }
 
-func (v *View) setScrollDeferAxis(id NodeID, sn *scrollNodeState, horizontal bool, s, ext float32) {
+func (v *Root) setScrollDeferAxis(id NodeID, sn *scrollNodeState, horizontal bool, s, ext float32) {
 	if ext <= 0 {
 		return
 	}
@@ -255,7 +255,7 @@ func (v *View) setScrollDeferAxis(id NodeID, sn *scrollNodeState, horizontal boo
 	}
 }
 
-func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) deferWindowState {
+func (v *Root) computeDeferWindowForNode(id NodeID, vpW, vpH float32) deferWindowState {
 	if v == nil {
 		return deferWindowState{}
 	}
@@ -303,7 +303,7 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpW, vpH float32) deferWindo
 	return win
 }
 
-func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
+func (v *Root) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
 	if v.hdr(bid).Dirty&(nodeDirtyBuild|nodeDirtyLayout) != 0 && v.hdr(bid).Kind != nodeScope {
 		return false
 	}
@@ -342,7 +342,7 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 	return true
 }
 
-func (v *View) clearCleanSubtreeLayoutUp(id NodeID) {
+func (v *Root) clearCleanSubtreeLayoutUp(id NodeID) {
 	for p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 		ph := v.hdr(p)
 		if !ph.isAlive() || ph.Dirty&nodeDirtySubtreeLayout == 0 {
@@ -362,7 +362,7 @@ func (v *View) clearCleanSubtreeLayoutUp(id NodeID) {
 	}
 }
 
-func (v *View) tryLocalRelayoutNodes(nodes []NodeID, vpW, vpH float32, allowFixed, clearUp, clearBoundary bool) bool {
+func (v *Root) tryLocalRelayoutNodes(nodes []NodeID, vpW, vpH float32, allowFixed, clearUp, clearBoundary bool) bool {
 	v.sortNodesByDepth(nodes)
 	for _, id := range nodes {
 		if id == 0 || int(id) >= v.nodeLen() {
@@ -385,7 +385,7 @@ func (v *View) tryLocalRelayoutNodes(nodes []NodeID, vpW, vpH float32, allowFixe
 	return true
 }
 
-func (v *View) tryScopeLocalRelayout(vpW, vpH float32) bool {
+func (v *Root) tryScopeLocalRelayout(vpW, vpH float32) bool {
 	var buf [16]NodeID
 	nodes := buf[:0]
 	for _, scID := range v.rebuiltScopes {
@@ -410,7 +410,7 @@ func (v *View) tryScopeLocalRelayout(vpW, vpH float32) bool {
 	return v.tryLocalRelayoutNodes(nodes, vpW, vpH, false, true, false)
 }
 
-func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
+func (v *Root) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
 	if !v.tryLocalRelayoutNodes(v.dirtyBoundaries, vpW, vpH, true, false, true) {
 		return false
 	}
@@ -418,12 +418,12 @@ func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
 	return true
 }
 
-func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
+func (v *Root) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
 	c := v.cache(id)
 	c.availW, c.availH, c.outW, c.outH, c.baseline, c.flags = availW, availH, outW, outH, baseline, flags
 }
 
-func (v *View) isEmitNoopSpacer(id NodeID) bool {
+func (v *Root) isEmitNoopSpacer(id NodeID) bool {
 	hdr := v.hdr(id)
 	return (hdr.Kind == nodeBox || hdr.Kind == nodeSpacer) && hdr.FirstChild == 0 &&
 		hdr.Flags&(nodeFlagAnchor|nodeFlagAccess|nodeFlagPortal) == 0 &&
@@ -431,7 +431,7 @@ func (v *View) isEmitNoopSpacer(id NodeID) bool {
 		v.nodeHasNoChrome(id, v.sty(id), v.vis(id), hdr)
 }
 
-func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32) {
+func (v *Root) setNodeRectLayout(id NodeID, x, y, w, h float32) {
 	old := v.box(id).Rect
 	if v.hasEmittedOnce && (old[2] != w || old[3] != h) && !v.isEmitNoopSpacer(id) {
 		v.propagateEmitDirtyUp(id)

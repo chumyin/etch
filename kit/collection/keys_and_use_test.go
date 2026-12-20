@@ -25,7 +25,7 @@ func TestUseCollectionStateHelpersPersistAcrossRebuilds(t *testing.T) {
 	var firstTree, curTree *collection.TreeState[string]
 	var firstKeyed, curKeyed *collection.TreeState[node]
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		_ = tick.Get(c)
 		curTable = collection.UseTableState(c, cols, focus.SelectionSingle)
 		curTree = collection.UseTreeState(c, focus.SelectionMultiple, "root")
@@ -36,7 +36,7 @@ func TestUseCollectionStateHelpersPersistAcrossRebuilds(t *testing.T) {
 			firstKeyed = curKeyed
 		}
 		ui.Box(c).Size(ui.Px(10), ui.Px(10))
-	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		var hdrKey ui.NodeKey
 		enterHits, spaceHits, altEnterHits := 0, 0, 0
 
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModPrimary, func() { enterHits++ })
 			ui.OnWindowShortcut(c, input.KeySpace, input.ModPrimary, func() { spaceHits++ })
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModAlt, func() { altEnterHits++ })
@@ -87,7 +87,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 					p.Handle.Size(ui.Px(120), ui.Px(24))
 				},
 			)
-		}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+		}, uitest.TestRootOpts{Width: 200, Height: 120, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}
@@ -123,14 +123,14 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		ctrlEnterHits, altEnterHits, ctrlSpaceHits := 0, 0, 0
 		multiSel := focus.NewSelectionModel[string](focus.SelectionMultiple)
 
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModCtrl, func() { ctrlEnterHits++ })
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModAlt, func() { altEnterHits++ })
 			ui.OnWindowShortcut(c, input.KeySpace, input.ModCtrl, func() { ctrlSpaceHits++ })
 
 			ui.Row(c).Body(func() {
 				collection.Listbox(c, active, []string{"a", "b"},
-					func(c *ui.Ctx, h ui.Handle, it string, _ collection.ListboxItemState) {
+					func(c *ui.Ctx, h ui.Node, it string, _ collection.ListboxItemState) {
 						if it == "a" {
 							singleKey = h.Key()
 						}
@@ -142,7 +142,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 					},
 				)
 				collection.Listbox(c, nil, []string{"x", "y"},
-					func(c *ui.Ctx, h ui.Handle, it string, _ collection.ListboxItemState) {
+					func(c *ui.Ctx, h ui.Node, it string, _ collection.ListboxItemState) {
 						if it == "x" {
 							multiKey = h.Key()
 						}
@@ -151,7 +151,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 					collection.ListboxOpts[string]{Selection: multiSel},
 				)
 			})
-		}, uitest.TestViewOptions{Width: 220, Height: 120, Scale: 1, Backend: "software"})
+		}, uitest.TestRootOpts{Width: 220, Height: 120, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}
@@ -193,7 +193,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		enterHits, spaceHits := 0, 0
 		isOpen := false
 
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModPrimary, func() { enterHits++ })
 			ui.OnWindowShortcut(c, input.KeySpace, input.ModPrimary, func() { spaceHits++ })
 
@@ -203,14 +203,14 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 					isOpen = p.Open
 					p.Handle.Size(ui.Px(100), ui.Px(28))
 				},
-				func(c *ui.Ctx, h ui.Handle, it string, _ collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, it string, _ collection.ListboxItemState) {
 					if it == "b" {
 						optKey = h.Key()
 					}
 					h.Size(ui.Px(100), ui.Px(24))
 				},
 			).Pos(10, 10)
-		}, uitest.TestViewOptions{Width: 220, Height: 160, Scale: 1, Backend: "software"})
+		}, uitest.TestRootOpts{Width: 220, Height: 160, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}
@@ -247,14 +247,14 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 		val := ui.NewState("")
 		query := ui.NewState("Al")
 
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModAlt, func() { altEnterHits++ }, ui.ShortcutOpts{AllowInTextInput: true})
 			ui.OnWindowShortcut(c, input.KeySpace, input.ModCtrl, func() { ctrlSpaceHits++ })
 			ui.OnWindowShortcut(c, input.KeyEnter, input.ModPrimary, func() { primaryEnterHits++ }, ui.ShortcutOpts{AllowInTextInput: true})
 
 			ui.Row(c).Body(func() {
 				collection.TreeView(c, []string{"root"}, ts,
-					func(c *ui.Ctx, h ui.Handle, it string, _ collection.TreeNodeState) {
+					func(c *ui.Ctx, h ui.Node, it string, _ collection.TreeNodeState) {
 						treeKey = h.Key()
 						h.Size(ui.Px(80), ui.Px(24))
 					},
@@ -263,7 +263,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 					},
 				)
 				collection.Combobox(c, val, query, []string{"Alpha"},
-					func(c *ui.Ctx, h ui.Handle, it string, _ collection.ComboboxItemState) {
+					func(c *ui.Ctx, h ui.Node, it string, _ collection.ComboboxItemState) {
 						h.Size(ui.Px(80), ui.Px(24))
 					},
 					collection.ComboboxOpts[string]{
@@ -276,7 +276,7 @@ func TestModifiedEnterSpacePassThroughToWindowShortcuts(t *testing.T) {
 					},
 				)
 			})
-		}, uitest.TestViewOptions{Width: 260, Height: 160, Scale: 1, Backend: "software"})
+		}, uitest.TestRootOpts{Width: 260, Height: 160, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}

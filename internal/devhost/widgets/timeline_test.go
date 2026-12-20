@@ -126,7 +126,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	// Ruler: y in [10, 28) (local [0, 18))
 	// Main:  y in [28, 128) (local [18, 118))
 	// Minimap: y in [128, 150) (local [118, 140))
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		widgets.TimelineChart(c, samplesState.Get(c), vpState, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
 			lastParts = parts
@@ -162,7 +162,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 				vpChanges = append(vpChanges, vp)
 			},
 		})
-	}, uitest.TestViewOptions{Width: 460, Height: 170, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 460, Height: 170, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("initial rootBuilds = %d, want 1", rootBuilds)
 	}
-	if nodes := tv.View().Dev().TreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.Root().Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("expected single-canvas tree without per-bar nodes, got len(DevTreeSnapshot)=%d", len(nodes))
 	}
 
@@ -379,7 +379,7 @@ func TestTimelineChartNilViewportFallbackAndAuditParity(t *testing.T) {
 	samples := makeStackedSamples(48)
 	var gotParts widgets.TimelineChartParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		widgets.TimelineChart(c, samples, nil, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
 			gotParts = parts
 			parts.Root.Size(ui.Px(240), ui.Px(120)).Pos(10, 10)
@@ -391,7 +391,7 @@ func TestTimelineChartNilViewportFallbackAndAuditParity(t *testing.T) {
 			Thresholds:    []widgets.ThresholdLine{{Value: 8, Color: ui.Hex(0xFFFFFF)}},
 			Markers:       []widgets.TimelineMarker{{Index: 12, Color: ui.Hex(0x22C55E), Label: "OK"}},
 		})
-	}, uitest.TestViewOptions{Width: 280, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 280, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 	selState := ui.NewState(widgets.TimelineSelection{})
 	var lastParts widgets.TimelineChartParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		tool := toolState.Get(c)
 		sel := selState.Get(c)
 		widgets.TimelineChart(c, samples, vpState, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
@@ -433,7 +433,7 @@ func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
 				selState.Set(s)
 			},
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -509,7 +509,7 @@ func TestTimelineChartRootBodyPreservesCanvasAndAppendsCaller(t *testing.T) {
 	}
 	selected := -1
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		widgets.TimelineChart(c, samples, nil, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
 			parts.Root.Size(ui.Px(400), ui.Px(120)).Pos(0, 0).Body(func() {
 				parts.Canvas.Fill()
@@ -520,7 +520,7 @@ func TestTimelineChartRootBodyPreservesCanvasAndAppendsCaller(t *testing.T) {
 			TestID:   "timeline-canvas",
 			OnSelect: func(idx int) { selected = idx },
 		})
-	}, uitest.TestViewOptions{Width: 420, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 420, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestTimelineChartRulerLabelsRasterizeThroughCanvasText(t *testing.T) {
 		samples[i] = widgets.BarSample{Segments: []widgets.BarSegment{{Value: 1, Color: ui.Hex(0x000000)}}}
 	}
 	black := ui.RGBA(0, 0, 0, 1)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		widgets.TimelineChart(c, samples, nil, func(c *ui.Ctx, parts widgets.TimelineChartParts) {
 			parts.Root.Size(ui.Px(400), ui.Px(120)).Pos(0, 0)
 		}, widgets.TimelineChartOpts{
@@ -559,7 +559,7 @@ func TestTimelineChartRulerLabelsRasterizeThroughCanvasText(t *testing.T) {
 			TextColor: ui.RGBA(1, 1, 1, 1),
 			Label:     "Frames",
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

@@ -34,7 +34,7 @@ type ButtonOpts struct {
 // Button creates a focusable, keyboard-activated (Enter/Space), ARIA-labeled
 // button handle. Visual styling can be chained directly on the returned Handle.
 // onClick may be nil when ButtonOpts.OnPress handles activation.
-func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
+func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Node {
 	h := ui.Row(c)
 	var o ButtonOpts
 	if len(opts) > 0 {
@@ -166,14 +166,14 @@ type ToggleButtonOpts struct {
 func ToggleButton(
 	c *ui.Ctx,
 	pressed *ui.State[bool],
-	render func(c *ui.Ctx, h ui.Handle, pressed bool),
+	render func(c *ui.Ctx, h ui.Node, pressed bool),
 	opts ...ToggleButtonOpts,
-) ui.Handle {
+) ui.Node {
 	var o ToggleButtonOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		localPressed := ui.UseState(c, false)
 		st := pressed
@@ -279,7 +279,7 @@ type LinkOpts struct {
 
 // Link creates a focusable, WAI-ARIA compliant hyperlink handle (RoleLink)
 // activated on pointer click and KeyEnter (not KeySpace).
-func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
+func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Node {
 	h := ui.Row(c)
 	var o LinkOpts
 	if len(opts) > 0 {

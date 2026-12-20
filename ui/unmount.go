@@ -2,14 +2,14 @@ package ui
 
 import "slices"
 
-func (v *View) freeSubtree(id NodeID) {
+func (v *Root) freeSubtree(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
 	v.freeSubtreeRec(id)
 }
 
-func (v *View) freeSubtreeRec(id NodeID) {
+func (v *Root) freeSubtreeRec(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
@@ -75,7 +75,7 @@ func delSparse[V any](m map[NodeID]V, id NodeID) {
 	}
 }
 
-func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
+func (v *Root) clearSparseNodeState(id NodeID, mask uint32) {
 	if v.hdr(id).TextIdx != 0 {
 		v.freeText(id)
 	}
@@ -85,7 +85,7 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	v.clearSparseBits(id, mask)
 }
 
-func (v *View) clearSparseBits(id NodeID, mask uint32) {
+func (v *Root) clearSparseBits(id NodeID, mask uint32) {
 	if mask == 0 {
 		return
 	}
@@ -177,7 +177,7 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	}
 }
 
-func (v *View) resetSparseForReuse(id NodeID, prevSparse uint32) {
+func (v *Root) resetSparseForReuse(id NodeID, prevSparse uint32) {
 	if prevSparse == 0 {
 		return
 	}
@@ -218,7 +218,7 @@ func (v *View) resetSparseForReuse(id NodeID, prevSparse uint32) {
 	v.hdr(id).SparseMask &= sparseNegZParent
 }
 
-func (v *View) freeScope(scID scopeID) {
+func (v *Root) freeScope(scID scopeID) {
 	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		return
 	}

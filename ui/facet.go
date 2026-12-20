@@ -59,14 +59,14 @@ func Flex(weight float32) Size {
 // Edge holds per-side padding/margin insets in DIPs.
 type Edge struct{ Top, Right, Bottom, Left float32 }
 
-// PadAll returns uniform insets on all four sides.
-func PadAll(dp float32) Edge { return Edge{Top: dp, Right: dp, Bottom: dp, Left: dp} }
+// EdgeAll returns uniform insets on all four sides.
+func EdgeAll(dp float32) Edge { return Edge{Top: dp, Right: dp, Bottom: dp, Left: dp} }
 
-// PadXY returns symmetric horizontal and vertical insets.
-func PadXY(x, y float32) Edge { return Edge{Top: y, Right: x, Bottom: y, Left: x} }
+// EdgeXY returns symmetric horizontal and vertical insets.
+func EdgeXY(x, y float32) Edge { return Edge{Top: y, Right: x, Bottom: y, Left: x} }
 
-// PadTRBL returns explicit top, right, bottom, left insets.
-func PadTRBL(t, r, b, l float32) Edge { return Edge{Top: t, Right: r, Bottom: b, Left: l} }
+// EdgeTRBL returns explicit top, right, bottom, left insets.
+func EdgeTRBL(t, r, b, l float32) Edge { return Edge{Top: t, Right: r, Bottom: b, Left: l} }
 
 // Align selects main/cross alignment or distribution within containers.
 type Align uint8
@@ -523,14 +523,14 @@ const (
 	styleTranslateY
 )
 
-// Style is a compact, pointer-free value bundle of GPU-animated visual overrides
-// (Bg, Fg, Border, Opacity, Scale, TranslateX, TranslateY) passed to Handle.Interactive
-// and PresenceSpec.From. Build fluently from ui.Style{}.
+// Visual is a compact, pointer-free value bundle of GPU-animated visual overrides
+// (Bg, Fg, Border, Opacity, Scale, TranslateX, TranslateY) passed to Node.Interactive
+// and PresenceSpec.From. Build fluently from ui.Visual{}.
 //
-// Note: Style captures build-time RGBA values (Border.Brush is not carried inside Style).
+// Note: Visual captures build-time RGBA values (Border.Brush is not carried inside Visual).
 // For reusable multi-property component styling, prefer an ordinary Go function
-// taking and returning ui.Handle (e.g. func card(h ui.Handle) ui.Handle).
-type Style struct {
+// taking and returning ui.Node (e.g. func card(h ui.Node) ui.Node).
+type Visual struct {
 	mask           uint16
 	bg, fg         Color
 	opacity        float32
@@ -541,43 +541,43 @@ type Style struct {
 	hasOutSpring   bool
 }
 
-func (s Style) Bg(c Color) Style        { s.mask |= styleBg; s.bg = c; return s }
-func (s Style) Fg(c Color) Style        { s.mask |= styleFg; s.fg = c; return s }
-func (s Style) Opacity(a float32) Style { s.mask |= styleOpacity; s.opacity = a; return s }
-func (s Style) Border(b Border) Style {
+func (s Visual) Bg(c Color) Visual        { s.mask |= styleBg; s.bg = c; return s }
+func (s Visual) Fg(c Color) Visual        { s.mask |= styleFg; s.fg = c; return s }
+func (s Visual) Opacity(a float32) Visual { s.mask |= styleOpacity; s.opacity = a; return s }
+func (s Visual) Border(b Border) Visual {
 	s.mask |= styleBorder
 	b.Brush = Brush{}
 	s.border = b
 	return s
 }
-func (s Style) Scale(v float32) Style {
+func (s Visual) Scale(v float32) Visual {
 	s.mask |= styleScale
 	s.scaleX, s.scaleY = v, v
 	return s
 }
-func (s Style) ScaleXY(sx, sy float32) Style {
+func (s Visual) ScaleXY(sx, sy float32) Visual {
 	s.mask |= styleScale
 	s.scaleX, s.scaleY = sx, sy
 	return s
 }
-func (s Style) Translate(dx, dy float32) Style {
+func (s Visual) Translate(dx, dy float32) Visual {
 	s.mask |= styleTranslateX | styleTranslateY
 	s.tx, s.ty = dx, dy
 	return s
 }
-func (s Style) TranslateX(dx float32) Style {
+func (s Visual) TranslateX(dx float32) Visual {
 	s.mask |= styleTranslateX
 	s.tx = dx
 	return s
 }
-func (s Style) TranslateY(dy float32) Style {
+func (s Visual) TranslateY(dy float32) Visual {
 	s.mask |= styleTranslateY
 	s.ty = dy
 	return s
 }
 
-func (s Style) HoverOut(sp SpringSpec) Style { s.outSpring, s.hasOutSpring = sp, true; return s }
-func (s Style) SuppressHover(on bool) Style {
+func (s Visual) HoverOut(sp SpringSpec) Visual { s.outSpring, s.hasOutSpring = sp, true; return s }
+func (s Visual) SuppressHover(on bool) Visual {
 	if on {
 		s.mask |= styleSuppressHover
 	} else {
@@ -586,20 +586,20 @@ func (s Style) SuppressHover(on bool) Style {
 	return s
 }
 
-func (s Style) hasTransform() bool {
+func (s Visual) hasTransform() bool {
 	return s.mask&(styleScale|styleTranslateX|styleTranslateY) != 0
 }
 
 // Interactive configures zero-idle-cost L1 transient leases for Hover, Press,
 // and FocusVisible states across Bg, Fg, Border, Opacity, Scale, and TranslateX/Y.
 type Interactive struct {
-	Hover, Press, Focus Style
+	Hover, Press, Focus Visual
 	Spring              SpringSpec
 	Source              HoverSource
 }
 
 // Merge overlays all fields set in over onto s and returns the combined Style.
-func (s Style) Merge(over Style) Style {
+func (s Visual) Merge(over Visual) Visual {
 	m := over.mask
 	if m&styleBg != 0 {
 		s.bg = over.bg

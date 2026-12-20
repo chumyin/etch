@@ -33,7 +33,7 @@ type taskLaunchMeta struct {
 
 // AuditLayout inspects the live UI tree for zero-size interactive boxes, NaN/negative geometry,
 // parent overflow (unclipped non-scroll containers), and clipped-to-empty visible boxes.
-func (dv DevView) auditLayout() ctl.AuditLayoutResult {
+func (dv DevRoot) auditLayout() ctl.AuditLayoutResult {
 	v := dv.v
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
 		return ctl.AuditLayoutResult{}
@@ -135,7 +135,7 @@ func (dv DevView) auditLayout() ctl.AuditLayoutResult {
 }
 
 // AuditIdle reports active channels, hover leases, pending scopes, active tasks, and timers blocking idle settle.
-func (dv DevView) auditIdle() ctl.AuditIdleResult {
+func (dv DevRoot) auditIdle() ctl.AuditIdleResult {
 	v := dv.v
 	if v == nil || v.detached.Load() {
 		return ctl.AuditIdleResult{Idle: true}
@@ -202,7 +202,7 @@ func (dv DevView) auditIdle() ctl.AuditIdleResult {
 	return out
 }
 
-func (v *View) recordTaskStart(id uint64, meta taskLaunchMeta) {
+func (v *Root) recordTaskStart(id uint64, meta taskLaunchMeta) {
 	if v == nil || v.dev == nil || !meta.tracked {
 		return
 	}
@@ -236,7 +236,7 @@ func (v *View) recordTaskStart(id uint64, meta taskLaunchMeta) {
 	d.tasksMu.Unlock()
 }
 
-func (v *View) recordTaskEnd(id uint64, reason string) {
+func (v *Root) recordTaskEnd(id uint64, reason string) {
 	if v == nil || v.dev == nil || id == 0 {
 		return
 	}
@@ -250,7 +250,7 @@ func (v *View) recordTaskEnd(id uint64, reason string) {
 	d.tasksMu.Unlock()
 }
 
-func (v *View) activeTaskCountForScope(sc scopeID) int {
+func (v *Root) activeTaskCountForScope(sc scopeID) int {
 	if v == nil || v.dev == nil || sc == 0 {
 		return 0
 	}
@@ -267,7 +267,7 @@ func (v *View) activeTaskCountForScope(sc scopeID) int {
 }
 
 // ClearTaskHistory deletes completed task records from v.Dev().
-func (dv DevView) ClearTaskHistory() {
+func (dv DevRoot) ClearTaskHistory() {
 	if dv.v == nil || dv.v.dev == nil {
 		return
 	}
@@ -286,7 +286,7 @@ func (dv DevView) ClearTaskHistory() {
 }
 
 // TasksSnapshot returns active and historical scope-bound ui.Task records.
-func (dv DevView) tasksSnapshot(limit int) ctl.TasksResult {
+func (dv DevRoot) tasksSnapshot(limit int) ctl.TasksResult {
 	v := dv.v
 	if v == nil || v.dev == nil {
 		return ctl.TasksResult{}
@@ -348,7 +348,7 @@ func (dv DevView) tasksSnapshot(limit int) ctl.TasksResult {
 }
 
 // AuditParity verifies incremental View output against a fresh offscreen Reference Oracle build.
-func (dv DevView) AuditParity(maxDelta float64) error {
+func (dv DevRoot) AuditParity(maxDelta float64) error {
 	v := dv.v
 	if v == nil || v.surf == nil {
 		return fmt.Errorf("ui.DevView: nil view")

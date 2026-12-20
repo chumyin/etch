@@ -14,7 +14,7 @@ type DisclosureState struct {
 	Open     bool
 	Entering bool
 	Exiting  bool
-	Progress ui.Float
+	Progress ui.Channel
 }
 
 // DisclosureOpts configures a headless collapsible Disclosure control.
@@ -35,15 +35,15 @@ type DisclosureOpts struct {
 func Disclosure(
 	c *ui.Ctx,
 	open *ui.State[bool],
-	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
-	renderContent func(c *ui.Ctx, h ui.Handle, st DisclosureState),
+	renderTrigger func(c *ui.Ctx, h ui.Node, open bool),
+	renderContent func(c *ui.Ctx, h ui.Node, st DisclosureState),
 	opts ...DisclosureOpts,
-) ui.Handle {
+) ui.Node {
 	var o DisclosureOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		localOpen := ui.UseState(c, false)
 		openState := open
@@ -167,13 +167,13 @@ type AccordionOpts[T any] struct {
 // AccordionItemParts provides the pre-wired header Handle, item state, and
 // ChannelBank-backed RenderContent helper for each section of an Accordion.
 type AccordionItemParts struct {
-	Header        ui.Handle
+	Header        ui.Node
 	Open          bool
 	Focused       bool
 	Disabled      bool
 	Index         int
 	Count         int
-	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st DisclosureState))
+	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Node, st DisclosureState))
 }
 
 type accordionState struct {
@@ -192,7 +192,7 @@ func Accordion[T any](
 	items []T,
 	renderItem func(c *ui.Ctx, item T, parts AccordionItemParts),
 	opts ...AccordionOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o AccordionOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -410,7 +410,7 @@ func Accordion[T any](
 							st.roving.Register(idx, headerRef, itemDis)
 
 							panelRef := st.panelRefs[idx]
-							renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st DisclosureState)) {
+							renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Node, st DisclosureState)) {
 								if body == nil {
 									return
 								}
@@ -443,13 +443,13 @@ func renderCollapsiblePanel(
 	keepMounted bool,
 	label string,
 	panelRef *ui.Ref,
-	body func(c *ui.Ctx, h ui.Handle, st DisclosureState),
+	body func(c *ui.Ctx, h ui.Node, st DisclosureState),
 ) bool {
 	if body == nil {
 		return false
 	}
 	mountedOut := false
-	psSpec := ui.PresenceSpecFromTransition(spec)
+	psSpec := ui.PresenceTransition(spec)
 	psSpec.KeepMounted = keepMounted
 
 	ui.Presence(c, isOpen, psSpec, func(c *ui.Ctx, ps ui.PresenceState) {

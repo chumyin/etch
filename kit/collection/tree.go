@@ -311,7 +311,7 @@ type flatTreeNode[T any] struct {
 	hasKids    bool
 }
 
-var treeSyncKey = ui.NewContext[uint64](0)
+var treeSyncKey = ui.NewEnvKey[uint64](0)
 
 type treeController[T any] struct {
 	comparable       bool
@@ -429,9 +429,9 @@ func TreeView[T any](
 	c *ui.Ctx,
 	roots []T,
 	state *TreeState[T],
-	renderNode func(c *ui.Ctx, h ui.Handle, item T, st TreeNodeState),
+	renderNode func(c *ui.Ctx, h ui.Node, item T, st TreeNodeState),
 	opts ...TreeOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o TreeOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -564,7 +564,7 @@ func TreeView[T any](
 			focusAndScrollNode := func(targetIdx int) {
 				if !virtualized {
 					st.roving.FocusItem(targetIdx)
-					st.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+					st.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.EdgeAll(4)})
 					return
 				}
 				scrollRowIntoView(o.Scroll, targetIdx, o.RowHeight, o.ViewportHeight)
@@ -907,7 +907,7 @@ func TreeView[T any](
 				}
 			})
 			if revealIdx >= 0 {
-				st.roving.RefAt(revealIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+				st.roving.RefAt(revealIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.EdgeAll(4)})
 			}
 		})
 	})

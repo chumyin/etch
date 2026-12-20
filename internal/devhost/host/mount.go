@@ -89,7 +89,7 @@ type mountManager struct {
 	// External DevTools window state — strictly OS main-thread owned (zero mainMu locks).
 	winGen  atomic.Uint64
 	devWin  driver.Window
-	devView *ui.View
+	devView *ui.Root
 	devSW   gpu.Renderer
 	devPix  []byte
 	devBGRA []byte

@@ -4,11 +4,11 @@ import (
 	"ekesti.dev/etch/internal/rt/hit"
 )
 
-func (h Handle) ok() bool {
+func (h Node) ok() bool {
 	return h.id != 0 && h.c != nil && h.c.v != nil && h.c.v.nodeAlive(h.id) && h.c.v.hdr(h.id).Gen == h.gen
 }
 
-func (v *View) ensureTransform(id NodeID) *transformNodeState {
+func (v *Root) ensureTransform(id NodeID) *transformNodeState {
 	if v.transforms == nil {
 		v.transforms = make(map[NodeID]*transformNodeState, 8)
 	}
@@ -22,7 +22,7 @@ func (v *View) ensureTransform(id NodeID) *transformNodeState {
 	return tr
 }
 
-func (h Handle) Portal(opts PortalOpts) Handle {
+func (h Node) Portal(opts PortalOpts) Node {
 	if h.ok() {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparsePortal, &v.portals, opts)
@@ -42,7 +42,7 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 	return h
 }
 
-func (h Handle) BgBrush(b Brush) Handle {
+func (h Node) BgBrush(b Brush) Node {
 	if h.ok() {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparseBrush, &v.brushes, b.detached())
@@ -52,21 +52,21 @@ func (h Handle) BgBrush(b Brush) Handle {
 	return h
 }
 
-func (v *View) markFacetDirty(id NodeID, bits uint8) {
+func (v *Root) markFacetDirty(id NodeID, bits uint8) {
 	if !v.inScopeBuild || v.hdr(id).Flags&nodeFlagReusedBuild == 0 {
 		v.markNodeDirty(id, bits)
 	}
 }
 
-func (v *View) markVisualFacetDirty(id NodeID) {
+func (v *Root) markVisualFacetDirty(id NodeID) {
 	v.markFacetDirty(id, nodeDirtySubtreeEmit)
 }
 
-func (v *View) markLayoutFacetDirty(id NodeID) {
+func (v *Root) markLayoutFacetDirty(id NodeID) {
 	v.markFacetDirty(id, nodeDirtyLayout)
 }
 
-func (h Handle) setColorFacet(col Color, isBg bool) Handle {
+func (h Node) setColorFacet(col Color, isBg bool) Node {
 	if !h.ok() {
 		return h
 	}
@@ -88,10 +88,10 @@ func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 	v.markVisualFacetDirty(h.id)
 	return h
 }
-func (h Handle) Bg(col Color) Handle { return h.setColorFacet(col, true) }
-func (h Handle) Fg(col Color) Handle { return h.setColorFacet(col, false) }
+func (h Node) Bg(col Color) Node { return h.setColorFacet(col, true) }
+func (h Node) Fg(col Color) Node { return h.setColorFacet(col, false) }
 
-func (h Handle) Opacity(alpha float32) Handle {
+func (h Node) Opacity(alpha float32) Node {
 	if h.ok() {
 		h.c.v.vis(h.id).Opacity = clamp01(alpha)
 		h.c.v.vis(h.id).HasOpacity = true
@@ -100,9 +100,9 @@ func (h Handle) Opacity(alpha float32) Handle {
 	return h
 }
 
-func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
+func (h Node) Radius(r float32) Node { return h.Corners(r, r, r, r) }
 
-func (h Handle) Corners(tl, tr, br, bl float32) Handle {
+func (h Node) Corners(tl, tr, br, bl float32) Node {
 	if h.ok() {
 		h.c.v.vis(h.id).Radii = [4]float32{max(tl, 0), max(tr, 0), max(br, 0), max(bl, 0)}
 		h.c.v.markVisualFacetDirty(h.id)
@@ -110,7 +110,7 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 	return h
 }
 
-func (h Handle) CornerStyle(cs CornerStyle) Handle {
+func (h Node) CornerStyle(cs CornerStyle) Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).CornerStyle = cs
 		h.c.v.markVisualFacetDirty(h.id)
@@ -132,7 +132,7 @@ func applyBoundBorderWidth(b *Border, tr *transformNodeState) {
 	}
 }
 
-func (h Handle) Border(b Border) Handle {
+func (h Node) Border(b Border) Node {
 	if h.ok() {
 		v := h.c.v
 		prev := v.borders[h.id]
@@ -150,7 +150,7 @@ func (h Handle) Border(b Border) Handle {
 	return h
 }
 
-func (h Handle) Shadow(shadows ...Shadow) Handle {
+func (h Node) Shadow(shadows ...Shadow) Node {
 	if h.ok() {
 		v := h.c.v
 		if len(shadows) == 0 {
@@ -166,7 +166,7 @@ func (h Handle) Shadow(shadows ...Shadow) Handle {
 	return h
 }
 
-func (h Handle) Filters(filters ...Filter) Handle {
+func (h Node) Filters(filters ...Filter) Node {
 	if h.ok() {
 		f := h.c.v.filters[h.id]
 		f.filters = append(f.filters[:0], filters...)
@@ -177,7 +177,7 @@ func (h Handle) Filters(filters ...Filter) Handle {
 	return h
 }
 
-func (h Handle) BackdropFilters(filters ...Filter) Handle {
+func (h Node) BackdropFilters(filters ...Filter) Node {
 	if h.ok() {
 		f := h.c.v.filters[h.id]
 		f.backdrop = append(f.backdrop[:0], filters...)
@@ -187,7 +187,7 @@ func (h Handle) BackdropFilters(filters ...Filter) Handle {
 	return h
 }
 
-func (h Handle) Clip(mode ClipMode) Handle {
+func (h Node) Clip(mode ClipMode) Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).ClipMode = mode
 		h.c.v.markVisualFacetDirty(h.id)
@@ -195,7 +195,7 @@ func (h Handle) Clip(mode ClipMode) Handle {
 	return h
 }
 
-func (h Handle) Isolate(blend BlendMode) Handle {
+func (h Node) Isolate(blend BlendMode) Node {
 	if h.ok() {
 		h.c.v.vis(h.id).Blend, h.c.v.vis(h.id).Isolate = blend, true
 		h.c.v.markVisualFacetDirty(h.id)
@@ -203,46 +203,46 @@ func (h Handle) Isolate(blend BlendMode) Handle {
 	return h
 }
 
-func (h Handle) setXF(fn func(*transformNodeState)) Handle {
+func (h Node) setXF(fn func(*transformNodeState)) Node {
 	if h.ok() {
 		fn(h.c.v.ensureTransform(h.id))
 		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) Translate(x, y float32) Handle {
+func (h Node) Translate(x, y float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.tx, t.ty = x, y })
 }
-func (h Handle) TranslateX(x float32) Handle {
+func (h Node) TranslateX(x float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.tx = x })
 }
-func (h Handle) TranslateY(y float32) Handle {
+func (h Node) TranslateY(y float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.ty = y })
 }
-func (h Handle) Scale(s float32) Handle { return h.ScaleXY(s, s) }
-func (h Handle) ScaleXY(sx, sy float32) Handle {
+func (h Node) Scale(s float32) Node { return h.ScaleXY(s, s) }
+func (h Node) ScaleXY(sx, sy float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale = sx, sy, true })
 }
-func (h Handle) Rotate(rad float32) Handle {
+func (h Node) Rotate(rad float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot = rad, true })
 }
-func (h Handle) TransformOrigin(ox, oy float32) Handle {
+func (h Node) TransformOrigin(ox, oy float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.ox, t.oy, t.hasOrigin = ox, oy, true })
 }
-func (h Handle) Transform3D(m [16]float32) Handle {
+func (h Node) Transform3D(m [16]float32) Node {
 	return h.setXF(func(t *transformNodeState) { t.mat4, t.hasMat4 = m, true })
 }
 
-// HandleBindings is a zero-allocation value wrapper returned by Handle.Bind()
-// for binding continuous L1 Float channels directly to GPU-animated node properties.
-type HandleBindings struct {
-	h Handle
+// NodeBindings is a zero-allocation value wrapper returned by Node.Bind()
+// for binding continuous L1 Channel values directly to GPU-animated node properties.
+type NodeBindings struct {
+	h Node
 }
 
 // Bind returns a zero-allocation channel-binding wrapper for h.
-func (h Handle) Bind() HandleBindings { return HandleBindings{h: h} }
+func (h Node) Bind() NodeBindings { return NodeBindings{h: h} }
 
-func (b HandleBindings) Opacity(alpha Float) HandleBindings {
+func (b NodeBindings) Opacity(alpha Channel) NodeBindings {
 	b.h = b.h.Opacity(alpha.val)
 	if b.h.ok() && alpha.handle != 0 {
 		b.h.c.v.ensureTransform(b.h.id).chOpacity = alpha
@@ -250,7 +250,7 @@ func (b HandleBindings) Opacity(alpha Float) HandleBindings {
 	return b
 }
 
-func (b HandleBindings) Radius(r Float) HandleBindings {
+func (b NodeBindings) Radius(r Channel) NodeBindings {
 	b.h = b.h.Radius(r.val)
 	if b.h.ok() && r.handle != 0 {
 		b.h.c.v.ensureTransform(b.h.id).chRadius = r
@@ -258,7 +258,7 @@ func (b HandleBindings) Radius(r Float) HandleBindings {
 	return b
 }
 
-func (b HandleBindings) BorderWidth(w Float) HandleBindings {
+func (b NodeBindings) BorderWidth(w Channel) NodeBindings {
 	if b.h.ok() {
 		v := b.h.c.v
 		tr := v.ensureTransform(b.h.id)
@@ -279,7 +279,7 @@ func (b HandleBindings) BorderWidth(w Float) HandleBindings {
 	return b
 }
 
-func (b HandleBindings) BorderOpacity(alpha Float) HandleBindings {
+func (b NodeBindings) BorderOpacity(alpha Channel) NodeBindings {
 	if b.h.ok() {
 		v := b.h.c.v
 		tr := v.ensureTransform(b.h.id)
@@ -289,47 +289,47 @@ func (b HandleBindings) BorderOpacity(alpha Float) HandleBindings {
 	return b
 }
 
-func (b HandleBindings) TranslateX(x Float) HandleBindings {
+func (b NodeBindings) TranslateX(x Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.tx, t.chX = x.val, x })
 	return b
 }
 
-func (b HandleBindings) TranslateY(y Float) HandleBindings {
+func (b NodeBindings) TranslateY(y Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.ty, t.chY = y.val, y })
 	return b
 }
 
-func (b HandleBindings) Scale(s Float) HandleBindings {
+func (b NodeBindings) Scale(s Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale, t.chSX, t.chSY = s.val, s.val, true, s, s })
 	return b
 }
 
-func (b HandleBindings) ScaleX(sx Float) HandleBindings {
+func (b NodeBindings) ScaleX(sx Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.sx, t.hasScale, t.chSX = sx.val, true, sx })
 	return b
 }
 
-func (b HandleBindings) ScaleY(sy Float) HandleBindings {
+func (b NodeBindings) ScaleY(sy Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.sy, t.hasScale, t.chSY = sy.val, true, sy })
 	return b
 }
 
-func (b HandleBindings) Rotate(rad Float) HandleBindings {
+func (b NodeBindings) Rotate(rad Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.rot, t.hasRot, t.chRot = rad.val, true, rad })
 	return b
 }
 
-func (b HandleBindings) Width(w Float) HandleBindings {
+func (b NodeBindings) Width(w Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.chW = w })
 	return b
 }
 
-func (b HandleBindings) Height(hF Float) HandleBindings {
+func (b NodeBindings) Height(hF Channel) NodeBindings {
 	b.h = b.h.setXF(func(t *transformNodeState) { t.chH = hF })
 	return b
 }
 
-func (h Handle) ZOrder(z int32) Handle {
+func (h Node) ZOrder(z int32) Node {
 	if h.ok() {
 		old := h.c.v.hdr(h.id).ZOrder
 		h.c.v.hdr(h.id).ZOrder = z

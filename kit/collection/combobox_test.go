@@ -21,10 +21,10 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	var inputChanges []string
 	var highlightedSeen []string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Combobox(c, val, query, items,
-				func(c *ui.Ctx, h ui.Handle, item string, st collection.ComboboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, st collection.ComboboxItemState) {
 					if st.Highlighted {
 						highlightedSeen = append(highlightedSeen, item)
 					}
@@ -42,7 +42,7 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 				},
 			).Pos(20, 20).Size(ui.Px(180), ui.Px(32))
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 260, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -143,10 +143,10 @@ func TestComboboxPreservesCallerRootPropsAcrossInternalRebuild(t *testing.T) {
 	query := ui.NewState("")
 	var rootBounds geom.RectF
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Combobox(c, val, query, []string{"Alpha", "Beta"},
-				func(c *ui.Ctx, h ui.Handle, item string, _ collection.ComboboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, _ collection.ComboboxItemState) {
 					h.Size(ui.Px(160), ui.Px(24)).Body(func() { ui.Text(c, item, text.Style{Size: 13}) })
 				},
 				collection.ComboboxOpts[string]{Placeholder: "Pick...", Style: text.Style{Size: 13}},
@@ -154,7 +154,7 @@ func TestComboboxPreservesCallerRootPropsAcrossInternalRebuild(t *testing.T) {
 				rootBounds = b
 			})
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

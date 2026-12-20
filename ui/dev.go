@@ -11,16 +11,16 @@ import (
 	"ekesti.dev/etch/sys/input"
 )
 
-// DevView exposes Etch dev-mode tree inspection, audits, overrides, and diagnostics for ui.View.
-type DevView struct {
-	v *View
+// DevRoot exposes Etch dev-mode tree inspection, audits, overrides, and diagnostics for ui.Root.
+type DevRoot struct {
+	v *Root
 }
 
 // Dev returns a zero-allocation dev tooling handle for v.
-func (v *View) Dev() DevView { return DevView{v: v} }
+func (v *Root) Dev() DevRoot { return DevRoot{v: v} }
 
 // FocusKey moves keyboard focus to the node matching key (for uitest / dev tooling).
-func (dv DevView) FocusKey(key NodeKey, opts ...FocusOpts) {
+func (dv DevRoot) FocusKey(key NodeKey, opts ...FocusOpts) {
 	if dv.v != nil {
 		dv.v.focusKey(key, opts...)
 	}
@@ -102,7 +102,7 @@ type viewDevState struct {
 	taskOrder []uint64
 }
 
-func (v *View) attachDev() {
+func (v *Root) attachDev() {
 	if v == nil {
 		return
 	}
@@ -110,7 +110,7 @@ func (v *View) attachDev() {
 	v.attachDevControl()
 }
 
-func (v *View) devEmitItemNodesActive() bool {
+func (v *Root) devEmitItemNodesActive() bool {
 	if v == nil || v.dev == nil {
 		return false
 	}
@@ -118,7 +118,7 @@ func (v *View) devEmitItemNodesActive() bool {
 }
 
 // Pick returns the topmost alive UI NodeID at surface coordinates (x, y).
-func (dv DevView) Pick(x, y float32) (NodeID, bool) {
+func (dv DevRoot) Pick(x, y float32) (NodeID, bool) {
 	v := dv.v
 	if v == nil || v.surf == nil || v.surf.HitIndex() == nil {
 		return 0, false
@@ -138,7 +138,7 @@ func (dv DevView) Pick(x, y float32) (NodeID, bool) {
 }
 
 // TreeSnapshot returns a depth-first inspector snapshot of all live UI nodes.
-func (dv DevView) TreeSnapshot() []DevNodeInfo {
+func (dv DevRoot) TreeSnapshot() []DevNodeInfo {
 	v := dv.v
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
 		return nil
@@ -148,7 +148,7 @@ func (dv DevView) TreeSnapshot() []DevNodeInfo {
 	return out
 }
 
-func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
+func (v *Root) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return
 	}
@@ -191,7 +191,7 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	}
 }
 
-func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
+func (v *Root) buildDevNodeInfo(id NodeID) DevNodeInfo {
 	h := v.hdr(id)
 	st := v.sty(id)
 	vis := v.vis(id)

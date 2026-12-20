@@ -6,7 +6,7 @@ import (
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
-func (v *View) buildDirty() {
+func (v *Root) buildDirty() {
 	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
@@ -75,7 +75,7 @@ func (v *View) buildDirty() {
 		if len(v.scopeRunBuf) == 0 {
 			break
 		}
-		sortByViewDepth(v, v.scopeRunBuf, (*View).scopeDepth)
+		sortByViewDepth(v, v.scopeRunBuf, (*Root).scopeDepth)
 		for _, scID := range v.scopeRunBuf {
 			ss := &v.scopes[scID]
 			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
@@ -97,7 +97,7 @@ func (v *View) buildDirty() {
 	v.syncPortalStack()
 }
 
-func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
+func (v *Root) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
 	ss.forDeferred = false
@@ -261,11 +261,11 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	}
 }
 
-func (v *View) scopeDepth(sc scopeID) int {
+func (v *Root) scopeDepth(sc scopeID) int {
 	return int(v.scopes[sc].depth)
 }
 
-func (v *View) layoutPass() {
+func (v *Root) layoutPass() {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -296,7 +296,7 @@ func (v *View) layoutPass() {
 	v.viewportResized = false
 }
 
-func (v *View) drainAsyncDirtyScopes() {
+func (v *Root) drainAsyncDirtyScopes() {
 	v.dirtyMu.Lock()
 	if len(v.asyncDirtyScopes) > 0 {
 		for _, scID := range v.asyncDirtyScopes {
@@ -307,21 +307,21 @@ func (v *View) drainAsyncDirtyScopes() {
 	v.dirtyMu.Unlock()
 }
 
-func (v *View) takeScopeDirty(scID scopeID) bool {
+func (v *Root) takeScopeDirty(scID scopeID) bool {
 	if int(scID) < len(v.scopes) && v.scopes[scID].dirty {
 		return true
 	}
 	return false
 }
 
-func (v *View) hasAsyncDirtyScopes() bool {
+func (v *Root) hasAsyncDirtyScopes() bool {
 	v.dirtyMu.Lock()
 	has := len(v.asyncDirtyScopes) > 0
 	v.dirtyMu.Unlock()
 	return has
 }
 
-func (v *View) enqueueDirtyScope(scope scopeID) {
+func (v *Root) enqueueDirtyScope(scope scopeID) {
 	if v == nil || v.detached.Load() || scope == 0 {
 		return
 	}
@@ -334,7 +334,7 @@ func (v *View) enqueueDirtyScope(scope scopeID) {
 	}
 }
 
-func (v *View) enqueueDirtyScopeWithTrigger(scope scopeID, trigger string) {
+func (v *Root) enqueueDirtyScopeWithTrigger(scope scopeID, trigger string) {
 	if v == nil || v.detached.Load() || scope == 0 {
 		return
 	}
@@ -344,7 +344,7 @@ func (v *View) enqueueDirtyScopeWithTrigger(scope scopeID, trigger string) {
 	v.enqueueDirtyScope(scope)
 }
 
-func (v *View) touchScopeSub(scope scopeID, ptr uintptr) bool {
+func (v *Root) touchScopeSub(scope scopeID, ptr uintptr) bool {
 	if int(scope) >= len(v.scopes) || !v.scopes[scope].alive {
 		return false
 	}
@@ -358,7 +358,7 @@ func (v *View) touchScopeSub(scope scopeID, ptr uintptr) bool {
 	return false
 }
 
-func (v *View) registerScopeUnsub(scope scopeID, ptr uintptr, fn func(*View, scopeID)) {
+func (v *Root) registerScopeUnsub(scope scopeID, ptr uintptr, fn func(*Root, scopeID)) {
 	if int(scope) < len(v.scopes) && v.scopes[scope].alive {
 		v.scopes[scope].unsubs = append(v.scopes[scope].unsubs, scopeSubSlot{
 			ptr:   ptr,

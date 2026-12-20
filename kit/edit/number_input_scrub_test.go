@@ -18,7 +18,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 	var changes []float64
 	builds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		builds++
 		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
@@ -45,7 +45,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 			Label:            "Width",
 			OnChange:         func(v float64) { changes = append(changes, v) },
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 	readOnly := ui.NewState(true)
 	var partsSnap edit.NumberInputParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
 			parts.Root.Size(ui.Px(220), ui.Px(36)).Gap(4)
@@ -164,7 +164,7 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 			ReadOnly:   readOnly.Get(c),
 			AllowScrub: true,
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 	// AllowScrub=false leaves ScrubHandle collapsed/inert and preserves normal stepper clicks.
 	val2 := ui.NewState(5.0)
 	var parts2 edit.NumberInputParts
-	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv2, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.NumberInput(c, val2, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			parts2 = parts
 			parts.Root.Size(ui.Px(220), ui.Px(36)).Gap(4)
@@ -207,7 +207,7 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 			parts.Input().Size(ui.Px(100), ui.Px(32))
 			parts.IncrementBtn().Size(ui.Px(28), ui.Px(32))
 		}, edit.NumberInputOpts{AllowScrub: false})
-	}, uitest.TestViewOptions{Width: 260, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView #2: %v", err)
 	}

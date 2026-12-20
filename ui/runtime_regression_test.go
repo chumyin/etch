@@ -47,11 +47,11 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 		})
 		if showOuter.Get(c) {
 			Key(c, "trap-outer", func() {
-				Box(c).FocusNode(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
+				Box(c).Focus(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
 					Key(c, "outer-btn", func() { Box(c).Focusable() })
 					if showInner.Get(c) {
 						Key(c, "trap-inner", func() {
-							Box(c).FocusNode(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
+							Box(c).Focus(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
 								Key(c, "inner-btn", func() {
 									b := Box(c).Focusable()
 									innerBtnKey = b.Key()
@@ -97,7 +97,7 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	var origID, recycledID NodeID
 	var origGen uint32
 
-	var v2 *View
+	var v2 *Root
 	v2 = New(func(c *Ctx) {
 		if !showRecycled.Get(c) {
 			h := Box(c).Focusable()
@@ -109,7 +109,7 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 		}
 		if showTrap2.Get(c) {
 			Key(c, "trap2", func() {
-				Box(c).FocusNode(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
+				Box(c).Focus(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
 					Key(c, "t2-btn", func() { Box(c).Focusable() })
 				})
 			})
@@ -341,7 +341,7 @@ func TestScrollBothDiagonalAppliesBothAxes(t *testing.T) {
 func TestStaleHandleGenGuard(t *testing.T) {
 	t.Parallel()
 	phase := NewState(0)
-	var staleH, freshH Handle
+	var staleH, freshH Node
 
 	v := New(func(c *Ctx) {
 		if phase.Get(c) == 0 {
@@ -391,8 +391,8 @@ func TestColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 	tickA := NewState(0)
 	tickB := NewState(0)
 	var staleCol Color
-	var staleFloat Float
-	var leakedFromSiblingFloat Float
+	var staleFloat Channel
+	var leakedFromSiblingFloat Channel
 	var siblingLookupOK bool
 	var siblingColOK bool
 	var reactiveTransparentIsZero bool

@@ -81,9 +81,9 @@ func Listbox[T any](
 	c *ui.Ctx,
 	active *ui.State[T],
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState),
+	render func(c *ui.Ctx, h ui.Node, item T, st ListboxItemState),
 	opts ...ListboxOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o ListboxOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -123,7 +123,7 @@ func Listbox[T any](
 		errMsg = o.ErrorMessage
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	if orient == focus.Horizontal {
 		root = ui.Row(c)
 	} else {
@@ -250,7 +250,7 @@ func Listbox[T any](
 			focusAndScrollItem := func(targetIdx int) {
 				if !virtualized {
 					ctrl.roving.FocusItem(targetIdx)
-					ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+					ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.EdgeAll(4)})
 					return
 				}
 				scrollRowIntoView(o.Scroll, targetIdx, o.ItemHeight, o.ViewportHeight)
@@ -536,7 +536,7 @@ type SelectOpts[T any] struct {
 // SelectTriggerParts passes the pre-wired RolePopUpButton trigger handle and
 // the current value state to Select's renderTrigger callback.
 type SelectTriggerParts[T any] struct {
-	Handle      ui.Handle
+	Handle      ui.Node
 	Value       T
 	HasValue    bool
 	Label       string // resolved label of Value; empty when !HasValue
@@ -551,7 +551,7 @@ type SelectTriggerParts[T any] struct {
 // List is the RoleList container (ref + accessibility already attached): style
 // it and call List.Body(Options) to build the option rows inside it.
 type SelectPopupParts struct {
-	List    ui.Handle
+	List    ui.Node
 	Options func()
 	Count   int
 }
@@ -578,9 +578,9 @@ func Select[T any](
 	value *ui.State[T],
 	items []T,
 	renderTrigger func(c *ui.Ctx, p SelectTriggerParts[T]),
-	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ListboxItemState),
+	renderOption func(c *ui.Ctx, h ui.Node, item T, st ListboxItemState),
 	opts ...SelectOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o SelectOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -595,7 +595,7 @@ func Select[T any](
 		}
 	}
 
-	var trigH ui.Handle
+	var trigH ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func(sc *selectController[T]) {
 			var zero T
@@ -884,7 +884,7 @@ func Select[T any](
 		focusAndScrollOption := func(targetIdx int) {
 			if !virtualized {
 				ctrl.roving.FocusItem(targetIdx)
-				ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+				ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.EdgeAll(4)})
 				return
 			}
 			scrollRowIntoView(o.Scroll, targetIdx, o.ItemHeight, o.MaxHeight)

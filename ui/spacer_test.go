@@ -37,7 +37,7 @@ func TestSpacerMainAxisOnlyInRowAndCol(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 	if _, err := v.stepFrame(0, 0); err != nil {
 		t.Fatalf("stepFrame: %v", err)

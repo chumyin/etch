@@ -1,14 +1,14 @@
 package ui
 
 var (
-	envDisabledKey  = NewContext(false)
-	envTextStyleKey = NewContext(TextStyle{})
-	envFgKey        = NewContext(Color{})
+	envDisabledKey  = NewEnvKey(false)
+	envTextStyleKey = NewEnvKey(TextStyle{})
+	envFgKey        = NewEnvKey(Color{})
 )
 
-func EnvDisabled() ContextKey[bool]       { return envDisabledKey }
-func EnvTextStyle() ContextKey[TextStyle] { return envTextStyleKey }
-func EnvFg() ContextKey[Color]            { return envFgKey }
+func EnvDisabled() EnvKey[bool]       { return envDisabledKey }
+func EnvTextStyle() EnvKey[TextStyle] { return envTextStyleKey }
+func EnvFg() EnvKey[Color]            { return envFgKey }
 
 // WithTextStyle provides default TextStyle fields to descendant Text and
 // RichText nodes; non-zero fields override inherited EnvTextStyle fields.

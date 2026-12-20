@@ -68,7 +68,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 
 	r := &software.Renderer{}
 	surf := rt.NewSurface(r, 420, 300, 1)
-	v := newView(surf, mkApp(drawRef), ViewOptions{DisableTasks: true})
+	v := newView(surf, mkApp(drawRef), RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
@@ -141,7 +141,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 		// Pixel-exact parity against a fresh rebuild.
 		rRef := &software.Renderer{}
 		surfRef := rt.NewSurface(rRef, 420, 300, 1)
-		vRef := newView(surfRef, mkApp(&Ref{}), ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, mkApp(&Ref{}), RootOpts{DisableTasks: true})
 		defer vRef.Detach()
 		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r.Pixels(), rRef.Pixels()) {

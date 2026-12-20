@@ -34,7 +34,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	var sortEvents []string
 	var clickedRows []int
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Table(c, rows, cols, st,
 				func(c *ui.Ctx, p collection.TableHeaderCellParts) {
@@ -65,7 +65,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 				},
 			).Size(ui.Fill, ui.Fill)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	}
 	var cellKeys [2][3]ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Table(c, rows, cols, nil,
 				func(c *ui.Ctx, p collection.TableHeaderCellParts) {
@@ -182,7 +182,7 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -205,23 +205,23 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	// Focus cell (0,0), move Right -> (0,1), Down -> (1,1), End -> (1,2), Left -> (1,1), Up -> (0,1).
 	tv.Focus(cellKeys[0][0])
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyRight})
-	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[0][1] {
+	if fk, _ := tv.Root().FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Right focused=%d, want (0,1)=%d", fk, cellKeys[0][1])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyDown})
-	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[1][1] {
+	if fk, _ := tv.Root().FocusedKey(); fk != cellKeys[1][1] {
 		t.Fatalf("after Down focused=%d, want (1,1)=%d", fk, cellKeys[1][1])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyEnd})
-	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[1][2] {
+	if fk, _ := tv.Root().FocusedKey(); fk != cellKeys[1][2] {
 		t.Fatalf("after End focused=%d, want (1,2)=%d", fk, cellKeys[1][2])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyLeft})
-	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[1][1] {
+	if fk, _ := tv.Root().FocusedKey(); fk != cellKeys[1][1] {
 		t.Fatalf("after Left focused=%d, want (1,1)=%d", fk, cellKeys[1][1])
 	}
 	tv.SendEvent(uitest.Event{Kind: uitest.KeyPressed, Key: input.KeyUp})
-	if fk, _ := tv.View().FocusedKey(); fk != cellKeys[0][1] {
+	if fk, _ := tv.Root().FocusedKey(); fk != cellKeys[0][1] {
 		t.Fatalf("after Up focused=%d, want (0,1)=%d", fk, cellKeys[0][1])
 	}
 }

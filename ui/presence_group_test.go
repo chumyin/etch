@@ -22,7 +22,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 	var childBuilds atomic.Int32
 	var childMounted atomic.Bool
 	var lastExiting atomic.Bool
-	var progFloat Float
+	var progFloat Channel
 
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		visible := show.Get(c)
@@ -41,7 +41,7 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 				Box(c).Size(Px(40), Px(40)).Bg(RGBA(1, 0, 0, 1)).Bind().Opacity(ps.Progress)
 			})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -139,7 +139,7 @@ func TestPresenceInstantExit(t *testing.T) {
 			})
 			Box(c).Size(Px(32), Px(32)).Bg(RGBA(0, 1, 0, 1)).Bind().Opacity(ps.Progress)
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -168,13 +168,13 @@ func TestHoverFloatL1ZeroRebuilds(t *testing.T) {
 			Box(c).Size(Px(80), Px(60))
 
 			card := Box(c).Size(Px(80), Px(60)).Bg(RGBA(0, 0, 1, 1))
-			hf := card.HoverFloat(SpringSpec{Stiffness: 500, Damping: 35, Mass: 1})
+			hf := card.HoverChannel(SpringSpec{Stiffness: 500, Damping: 35, Mass: 1})
 			if ch, _, ok := vresolveFloatForTest(c, hf); ok {
 				leafCh = ch
 			}
 			card.Bind().Opacity(Lerp(c, 0.25, 1, hf))
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -209,6 +209,6 @@ func TestHoverFloatL1ZeroRebuilds(t *testing.T) {
 	}
 }
 
-func vresolveFloatForTest(c *Ctx, f Float) (rt.ChannelID, float32, bool) {
+func vresolveFloatForTest(c *Ctx, f Channel) (rt.ChannelID, float32, bool) {
 	return c.v.resolveFloatChannel(f, c)
 }

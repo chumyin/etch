@@ -19,7 +19,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 	var lastRender edit.TextAreaRenderState
 	builds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		builds++
 		h := edit.TextArea(c, val, edit.TextAreaOpts{
 			Style:     text.Style{Size: 14},
@@ -32,7 +32,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 			},
 		}).Size(ui.Px(260), ui.Px(140)).PadAll(8)
 		editorKey = h.Key()
-	}, uitest.TestViewOptions{Width: 300, Height: 180, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 180, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	var editorKey ui.NodeKey
 	var lastRender edit.TextAreaRenderState
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		editorKey = edit.TextArea(c, val, edit.TextAreaOpts{
 			Style:  text.Style{Size: 14},
 			Scroll: sc,
@@ -122,7 +122,7 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 				ui.Text(c, st.DisplayText, text.Style{Size: 14})
 			},
 		}).Size(ui.Px(220), ui.Px(60)).PadAll(4).Key()
-	}, uitest.TestViewOptions{Width: 260, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	val := ui.NewState("alpha beta\ngamma delta")
 	var lastRender edit.TextAreaRenderState
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.TextArea(c, val, edit.TextAreaOpts{
 			Style: text.Style{Size: 14},
 			Label: "ScaledNotes",
@@ -188,7 +188,7 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 				ui.Text(c, st.DisplayText, text.Style{Size: 14})
 			},
 		}).Size(ui.Px(220), ui.Px(120)).PadAll(6)
-	}, uitest.TestViewOptions{Width: 260, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 	clipBuf := "gamma"
 	var areaKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		areaKey = edit.TextArea(c, val, edit.TextAreaOpts{
 			Style:          text.Style{Size: 14},
 			CaretColor:     caretCol,
@@ -249,7 +249,7 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 			ReadClipboard:  func() string { return clipBuf },
 			WriteClipboard: func(s string) { clipBuf = s },
 		}).Size(ui.Px(200), ui.Px(100)).PadAll(6).Key()
-	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

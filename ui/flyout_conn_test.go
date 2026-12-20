@@ -84,7 +84,7 @@ func TestViewFlyoutConnFitEscapeMaterialAndLifecycle(t *testing.T) {
 	var childHasMaterial bool
 	var childBuilds int
 	boxH := ui.NewState(float32(96))
-	var parentView *ui.View
+	var parentView *ui.Root
 	parentView = uibridge.NewView(parentSurf, func(c *ui.Ctx) {
 		if opened == nil {
 			opened = c.OpenFlyout(ui.FlyoutSpec{
@@ -99,7 +99,7 @@ func TestViewFlyoutConnFitEscapeMaterialAndLifecycle(t *testing.T) {
 				ui.Box(fc).Size(ui.Px(180), ui.Px(boxH.Get(fc))).Bg(ui.RGBA(0.2, 0.2, 0.2, 0.85))
 			})
 		}
-	}, ui.ViewOptions{DisableTasks: true, DisableDevControl: true}).(*ui.View)
+	}, ui.RootOpts{DisableTasks: true, DisableDevControl: true}).(*ui.Root)
 	defer parentView.Detach()
 
 	uibridge.Surface(parentView).AttachContent(parentConn)

@@ -42,7 +42,7 @@ func TestVectorTextTranslationReusesCurveShapeAndPositionsAccurately(t *testing.
 				)
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
@@ -118,7 +118,7 @@ func TestCurveTableCompactsDeadPathsAndPreservesRetainedShapes(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)

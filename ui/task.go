@@ -6,7 +6,7 @@ import (
 )
 
 type taskSlot[K comparable] struct {
-	v        *View
+	v        *Root
 	key      K
 	cancel   context.CancelFunc
 	taskID   uint64
@@ -77,10 +77,10 @@ func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context)) {
 }
 
 // ActiveTasks returns the number of currently running ui.Task goroutines.
-func (v *View) ActiveTasks() int { return int(v.activeTasks.Load()) }
+func (v *Root) ActiveTasks() int { return int(v.activeTasks.Load()) }
 
 // WaitTasks blocks until all ui.Task goroutines exit or ctx ends.
-func (v *View) WaitTasks(ctx context.Context) error {
+func (v *Root) WaitTasks(ctx context.Context) error {
 	if v == nil {
 		return nil
 	}
@@ -107,7 +107,7 @@ func (v *View) WaitTasks(ctx context.Context) error {
 	}
 }
 
-func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (context.CancelFunc, uint64) {
+func (v *Root) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (context.CancelFunc, uint64) {
 	if v == nil || fn == nil {
 		return nil, 0
 	}
@@ -152,7 +152,7 @@ func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (co
 	return cancel, id
 }
 
-func (v *View) cancelTaskWithReason(id uint64, cancel context.CancelFunc, reason string) {
+func (v *Root) cancelTaskWithReason(id uint64, cancel context.CancelFunc, reason string) {
 	if cancel != nil {
 		cancel()
 	}

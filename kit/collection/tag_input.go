@@ -14,13 +14,13 @@ import (
 // TagChipParts supplies a tag chip renderer with its pre-wired container
 // handle, remove-button wiring helper, index, and tag value.
 type TagChipParts struct {
-	Handle   ui.Handle
+	Handle   ui.Node
 	Tag      string
 	Index    int
 	Disabled bool
 	// Remove wires a child handle as the chip's accessible remove button
 	// (RoleButton, "Remove <tag>", click and plain Enter/Space activation).
-	Remove func(ui.Handle) ui.Handle
+	Remove func(ui.Node) ui.Node
 	// OnRemove removes this tag directly when invoked by custom controls.
 	OnRemove func()
 }
@@ -63,8 +63,8 @@ type TagInputOpts struct {
 	Anchor           ui.AnchorOpts
 	RenderTag        func(c *ui.Ctx, p TagChipParts)
 	RenderInput      func(c *ui.Ctx, st edit.TextInputRenderState)
-	RenderSuggestion func(c *ui.Ctx, h ui.Handle, item string, st TagSuggestionState)
-	RenderPopup      func(c *ui.Ctx, list ui.Handle, renderItems func())
+	RenderSuggestion func(c *ui.Ctx, h ui.Node, item string, st TagSuggestionState)
+	RenderPopup      func(c *ui.Ctx, list ui.Node, renderItems func())
 	OnAdd            func(tag string)
 	OnRemove         func(tag string, index int)
 	OnChange         func(tags []string)
@@ -128,7 +128,7 @@ func tagContains(tags []string, target string, caseSensitive bool) bool {
 // chips, Enter and configurable delimiter commits, Backspace-on-empty pop,
 // paste-to-split on delimiters, duplicate prevention, MaxTags enforcement, and
 // an optional anchored suggestions popup with Arrow/Enter/Esc navigation.
-func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Handle {
+func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Node {
 	var o TagInputOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -340,7 +340,7 @@ func TagInput(c *ui.Ctx, opts ...TagInputOpts) ui.Handle {
 					onRemove := func() {
 						removeAt(idx)
 					}
-					attachRemove := func(bh ui.Handle) ui.Handle {
+					attachRemove := func(bh ui.Node) ui.Node {
 						var btnStates input.AccessStates
 						if o.Disabled || o.ReadOnly {
 							btnStates |= input.AccessDisabled

@@ -29,7 +29,7 @@ type gridItemState struct {
 	sizeChanged bool
 }
 
-func (v *View) gridCellPlacement(ch NodeID) (colStart, rowStart, colSpan, rowSpan uint16) {
+func (v *Root) gridCellPlacement(ch NodeID) (colStart, rowStart, colSpan, rowSpan uint16) {
 	st := v.sty(ch)
 	colSpan, rowSpan = max(st.GridColSpan, 1), max(st.GridRowSpan, 1)
 	if st.GridColStart > 0 {
@@ -48,14 +48,14 @@ func gridOccBitIdx(col, row, fixedDim int, colMajor bool) int {
 	return row*fixedDim + col
 }
 
-func (v *View) ensureGridOccBits(occBase, maxBit int) {
+func (v *Root) ensureGridOccBits(occBase, maxBit int) {
 	needWords := (maxBit + 64) / 64
 	for len(v.gridOccScratch)-occBase < needWords {
 		v.gridOccScratch = append(v.gridOccScratch, 0)
 	}
 }
 
-func (v *View) gridOccFree(occBase, col, row, colSpan, rowSpan, fixedDim int, colMajor bool) bool {
+func (v *Root) gridOccFree(occBase, col, row, colSpan, rowSpan, fixedDim int, colMajor bool) bool {
 	for dr := range rowSpan {
 		for dc := range colSpan {
 			bit := gridOccBitIdx(col+dc, row+dr, fixedDim, colMajor)
@@ -68,7 +68,7 @@ func (v *View) gridOccFree(occBase, col, row, colSpan, rowSpan, fixedDim int, co
 	return true
 }
 
-func (v *View) gridOccMark(occBase, col, row, colSpan, rowSpan, fixedDim int, colMajor bool) {
+func (v *Root) gridOccMark(occBase, col, row, colSpan, rowSpan, fixedDim int, colMajor bool) {
 	maxBit := (row+rowSpan-1)*fixedDim + (col + colSpan - 1)
 	if colMajor {
 		maxBit = (col+colSpan-1)*fixedDim + (row + rowSpan - 1)
@@ -257,7 +257,7 @@ func resolveGridTracks(tracks []gridTrackState, avail, gap float32, hug, hasFr b
 	return pos
 }
 
-func (v *View) buildGridPlacement(parent NodeID, g gridTracksState, hasGrid bool) (itemBase, numCols, numRows int, colMajor bool) {
+func (v *Root) buildGridPlacement(parent NodeID, g gridTracksState, hasGrid bool) (itemBase, numCols, numRows int, colMajor bool) {
 	itemBase, occBase := len(v.gridItemScratch), len(v.gridOccScratch)
 	flow := v.sty(parent).GridFlow
 	colMajor = flow == GridFlowColumn || flow == GridFlowColumnDense
@@ -355,11 +355,11 @@ func (v *View) buildGridPlacement(parent NodeID, g gridTracksState, hasGrid bool
 	return itemBase, numCols, numRows, colMajor
 }
 
-func (v *View) layoutGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
+func (v *Root) layoutGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	return v.solveGrid(parent, rtl, insets, innerW, innerH, hugW, hugH, false)
 }
 
-func (v *View) measureGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32) {
+func (v *Root) measureGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32) {
 	w, h, base, _ := v.solveGrid(parent, rtl, insets, innerW, innerH, hugW, hugH, true)
 	return w, h, base
 }
@@ -375,7 +375,7 @@ func gridSpanExtent(tracks []gridTrackState, start, span int, gap float32) float
 	return total
 }
 
-func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
+func (v *Root) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	hdr, st := v.hdr(parent), v.sty(parent)
 	g, hasGrid := v.grids[parent]
 	colGap, rowGap := st.GapCol, st.GapRow

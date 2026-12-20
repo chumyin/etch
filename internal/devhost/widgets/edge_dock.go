@@ -48,7 +48,7 @@ type EdgeDockOpts struct {
 // EdgeDockParts exposes the pre-positioned, drag-wired Handle and live orientation
 // state passed to EdgeDock's render callback.
 type EdgeDockParts struct {
-	Handle   ui.Handle
+	Handle   ui.Node
 	Edge     DockEdge
 	Vertical bool
 	Dragging bool
@@ -56,7 +56,7 @@ type EdgeDockParts struct {
 
 	// Content wraps the inner dock content so EdgeDock can measure its natural
 	// size without constraint clipping and smoothly spring-morph Handle's bounds.
-	Content func(body func()) ui.Handle
+	Content func(body func()) ui.Node
 }
 
 type edgeDockCtrl struct {
@@ -112,7 +112,7 @@ func EdgeDock(
 	}
 	allowMorph := !o.NoSideMorph
 
-	ui.Box(c).Float().Pos(0, 0).Fill().PassThrough().Body(func() {
+	ui.Box(c).Absolute().Pos(0, 0).Fill().PassThrough().Body(func() {
 		ui.Scope(c, func(c *ui.Ctx) {
 			ctrl := ui.Use[edgeDockCtrl](c, func(s *edgeDockCtrl) {
 				s.fallbackDock.Set(DockState{Edge: DockBottom, Offset: 0.5})
@@ -166,8 +166,8 @@ func EdgeDock(
 			var curW, curH float32
 			if measured {
 				ui.Key(c, "size", func() {
-					curW = ui.AnimateFloat(c, natW, sizeSpring)
-					curH = ui.AnimateFloat(c, natH, sizeSpring)
+					curW = ui.AnimateValue(c, natW, sizeSpring)
+					curH = ui.AnimateValue(c, natH, sizeSpring)
 				})
 				ctrl.lastShellW = curW
 				ctrl.lastShellH = curH
@@ -234,7 +234,7 @@ func EdgeDock(
 					}
 				}).
 				Body(func() {
-					h := ui.Box(c).Float().Pos(0, 0).Clip(ui.ClipRounded)
+					h := ui.Box(c).Absolute().Pos(0, 0).Clip(ui.ClipRounded)
 					h.Bind().TranslateX(posX).TranslateY(posY)
 					if measured {
 						h = h.Size(ui.Px(curW), ui.Px(curH))
@@ -326,7 +326,7 @@ func EdgeDock(
 						Vertical: vertical,
 						Dragging: isDragging,
 						Hovering: isHovering,
-						Content: func(body func()) ui.Handle {
+						Content: func(body func()) ui.Node {
 							box := ui.Box(c).Size(ui.Hug, ui.Hug).
 								OnLayout(func(bounds, _ geom.RectF) {
 									bw := float32(math.Round(bounds.W*2) / 2)
@@ -339,7 +339,7 @@ func EdgeDock(
 									}
 								})
 							if measured {
-								box = box.Float().Pos(contentFX, contentFY)
+								box = box.Absolute().Pos(contentFX, contentFY)
 							}
 							if body != nil {
 								box = box.Body(body)

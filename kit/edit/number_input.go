@@ -48,11 +48,11 @@ type NumberInputOpts struct {
 // not built. Builders are idempotent and must be called during render.
 // ScrubHandle is collapsed unless NumberInputOpts.AllowScrub is set.
 type NumberInputParts struct {
-	Root         ui.Handle
-	Input        func() ui.Handle
-	IncrementBtn func() ui.Handle
-	DecrementBtn func() ui.Handle
-	ScrubHandle  func() ui.Handle
+	Root         ui.Node
+	Input        func() ui.Node
+	IncrementBtn func() ui.Node
+	DecrementBtn func() ui.Node
+	ScrubHandle  func() ui.Node
 	Text         *ui.State[string]
 	Value        float64
 	CanIncrement bool
@@ -115,7 +115,7 @@ func NumberInput(
 	value *ui.State[float64],
 	render func(c *ui.Ctx, parts NumberInputParts),
 	opts ...NumberInputOpts,
-) ui.Handle {
+) ui.Node {
 	var o NumberInputOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -182,7 +182,7 @@ func NumberInput(
 		return v
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		initVal := float64(0)
 		if value != nil {
@@ -368,10 +368,10 @@ func NumberInput(
 				canInc := canIncNow(cur)
 				canDec := canDecNow(cur)
 
-				var decBtn, inp, incBtn ui.Handle
+				var decBtn, inp, incBtn ui.Node
 				var decBuilt, inpBuilt, incBuilt, scrubBuilt, sealed bool
-				var scrub ui.Handle
-				buildDec := func() ui.Handle {
+				var scrub ui.Node
+				buildDec := func() ui.Node {
 					if decBuilt || sealed {
 						return decBtn
 					}
@@ -414,7 +414,7 @@ func NumberInput(
 					}
 					return decBtn
 				}
-				buildInput := func() ui.Handle {
+				buildInput := func() ui.Node {
 					if inpBuilt || sealed {
 						return inp
 					}
@@ -476,7 +476,7 @@ func NumberInput(
 
 					return inp
 				}
-				buildInc := func() ui.Handle {
+				buildInc := func() ui.Node {
 					if incBuilt || sealed {
 						return incBtn
 					}
@@ -519,7 +519,7 @@ func NumberInput(
 					}
 					return incBtn
 				}
-				buildScrub := func() ui.Handle {
+				buildScrub := func() ui.Node {
 					if scrubBuilt || sealed {
 						return scrub
 					}

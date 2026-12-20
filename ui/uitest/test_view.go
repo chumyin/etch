@@ -47,8 +47,8 @@ func BackendFromGPU(kind pubgpu.BackendKind) Backend {
 	}
 }
 
-// TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
-type TestViewOptions struct {
+// TestRootOpts configures an isolated virtual-clock L2 test/benchmark harness.
+type TestRootOpts struct {
 	Width              int
 	Height             int
 	Scale              float64
@@ -61,11 +61,11 @@ type TestViewOptions struct {
 }
 
 // Harness owns the headless surface, virtual clock, and offscreen renderer
-// backing a TestView.
+// backing a TestRoot.
 type Harness struct {
 	surface  *rt.Surface
 	renderer gpu.Renderer
-	view     *ui.View
+	view     *ui.Root
 
 	resources         gpu.Resources
 	rdg               gpu.RDGCompiler
@@ -94,17 +94,17 @@ type Harness struct {
 	readbackBuf       []byte
 }
 
-// TestView pairs a ui.View with a deterministic virtual-clock Harness.
-type TestView struct {
-	view    *ui.View
+// TestRoot pairs a ui.Root with a deterministic virtual-clock Harness.
+type TestRoot struct {
+	view    *ui.Root
 	harness *Harness
 	backend Backend
 	rootFn  func(*ui.Ctx)
-	opts    TestViewOptions
+	opts    TestRootOpts
 }
 
-// View returns the underlying *ui.View driven by tv.
-func (tv *TestView) View() *ui.View {
+// Root returns the underlying *ui.Root driven by tv.
+func (tv *TestRoot) Root() *ui.Root {
 	if tv == nil {
 		return nil
 	}
@@ -112,16 +112,16 @@ func (tv *TestView) View() *ui.View {
 }
 
 // Harness returns the underlying virtual-clock *Harness backing tv.
-func (tv *TestView) Harness() *Harness {
+func (tv *TestRoot) Harness() *Harness {
 	if tv == nil {
 		return nil
 	}
 	return tv.harness
 }
 
-// NewTestView constructs an isolated virtual-clock TestView backed by a
+// NewTestRoot constructs an isolated virtual-clock TestRoot backed by a
 // headless surface and offscreen renderer ("software" by default).
-func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
+func NewTestRoot(root func(*ui.Ctx), opts TestRootOpts) (*TestRoot, error) {
 	w := opts.Width
 	if w <= 0 {
 		w = 800
@@ -189,18 +189,18 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 		return true
 	})
 
-	vOpts := ui.ViewOptions{
+	vOpts := ui.RootOpts{
 		ReducedMotion:    opts.ReducedMotion,
 		RespectTextScale: opts.RespectTextScale,
 		Context:          opts.Context,
 		DisableTasks:     opts.DisableTasks,
 	}
-	v := uibridge.NewView(surf, root, &vOpts).(*ui.View)
+	v := uibridge.NewView(surf, root, &vOpts).(*ui.Root)
 	harness.view = v
 	if !opts.DisableDiagnostics {
 		v.Dev().SetDiagnostics(true)
 	}
-	return &TestView{
+	return &TestRoot{
 		view:    v,
 		harness: harness,
 		backend: backend,
@@ -209,8 +209,8 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	}, nil
 }
 
-// View returns the *ui.View owned by h.
-func (h *Harness) View() *ui.View {
+// Root returns the *ui.Root owned by h.
+func (h *Harness) Root() *ui.Root {
 	if h == nil {
 		return nil
 	}
@@ -502,7 +502,7 @@ func (h *Harness) Close() {
 	}
 }
 
-func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.harness.StepFrame(dt) }
+func (tv *TestRoot) StepFrame(dt time.Duration) bool { return tv.harness.StepFrame(dt) }
 
 // IdleStatus summarizes active work preventing a view from settling idle.
 type IdleStatus struct {
@@ -515,7 +515,7 @@ type IdleStatus struct {
 }
 
 // IdleStatus returns the view's current idle/activity counters.
-func (tv *TestView) IdleStatus() IdleStatus {
+func (tv *TestRoot) IdleStatus() IdleStatus {
 	if tv == nil || tv.view == nil || uibridge.AuditIdle == nil {
 		return IdleStatus{Idle: true}
 	}
@@ -532,7 +532,7 @@ func (tv *TestView) IdleStatus() IdleStatus {
 
 // Settle steps frames until idle or maxFrames (default 60) is reached, returning
 // the number of frames stepped.
-func (tv *TestView) Settle(maxFrames ...int) int {
+func (tv *TestRoot) Settle(maxFrames ...int) int {
 	if tv == nil || tv.harness == nil {
 		return 0
 	}
@@ -550,16 +550,16 @@ func (tv *TestView) Settle(maxFrames ...int) int {
 	return stepped
 }
 
-func (tv *TestView) Advance(dt time.Duration) time.Duration {
+func (tv *TestRoot) Advance(dt time.Duration) time.Duration {
 	return tv.harness.Advance(dt)
 }
-func (tv *TestView) Resize(w, h int, scale float64) { tv.harness.Resize(w, h, scale) }
-func (tv *TestView) SendEvent(ev Event) EventOutcome {
+func (tv *TestRoot) Resize(w, h int, scale float64) { tv.harness.Resize(w, h, scale) }
+func (tv *TestRoot) SendEvent(ev Event) EventOutcome {
 	return tv.harness.SendEvent(ev)
 }
-func (tv *TestView) Readback() (w, h int, rgba []byte) { return tv.harness.Readback() }
+func (tv *TestRoot) Readback() (w, h int, rgba []byte) { return tv.harness.Readback() }
 
-func (tv *TestView) Close() {
+func (tv *TestRoot) Close() {
 	if tv == nil {
 		return
 	}
@@ -573,7 +573,7 @@ func (tv *TestView) Close() {
 
 // AuditParity renders a fresh full rebuild from scratch at current state and compares
 // pixel output against tv's incremental state, allowing per-channel deltas up to maxDelta.
-func (tv *TestView) AuditParity(maxDelta float64) error {
+func (tv *TestRoot) AuditParity(maxDelta float64) error {
 	w, hPx, got := tv.Readback()
 	if w <= 0 || hPx <= 0 || len(got) == 0 {
 		return tv.view.Dev().AuditParity(maxDelta)
@@ -584,7 +584,7 @@ func (tv *TestView) AuditParity(maxDelta float64) error {
 	}
 	dipW := max(int(float64(w)/sc+0.5), 1)
 	dipH := max(int(float64(hPx)/sc+0.5), 1)
-	fresh, err := NewTestView(tv.rootFn, TestViewOptions{
+	fresh, err := NewTestRoot(tv.rootFn, TestRootOpts{
 		Width:              dipW,
 		Height:             dipH,
 		Scale:              sc,

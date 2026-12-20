@@ -15,7 +15,7 @@ import (
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
-func (v *View) attachDevControl() {
+func (v *Root) attachDevControl() {
 	if v == nil || v.dev == nil || v.detached.Load() || v.opts.DisableDevControl || ctl.Active() == nil {
 		return
 	}
@@ -209,7 +209,7 @@ func (v *View) attachDevControl() {
 	d.mu.Unlock()
 }
 
-func (v *View) detachDev() {
+func (v *Root) detachDev() {
 	if v == nil || v.dev == nil {
 		return
 	}
@@ -228,7 +228,7 @@ func (v *View) detachDev() {
 	}
 }
 
-func (v *View) runOnViewThread(fn func() (any, error)) (any, error) {
+func (v *Root) runOnViewThread(fn func() (any, error)) (any, error) {
 	if v == nil || v.detached.Load() {
 		return nil, errors.New("ui: view detached")
 	}
@@ -268,7 +268,7 @@ func toCtlRect(r geom.RectF) ctl.Rect {
 }
 
 // FocusState returns detailed focus & IME state for `etch ctl focus`.
-func (dv DevView) focusState() ctl.FocusStateResult {
+func (dv DevRoot) focusState() ctl.FocusStateResult {
 	v := dv.v
 	if v == nil || v.detached.Load() {
 		return ctl.FocusStateResult{}
@@ -299,7 +299,7 @@ func (dv DevView) focusState() ctl.FocusStateResult {
 	return out
 }
 
-func (v *View) handleCtlInput(args []string, rawArgs string) (any, error) {
+func (v *Root) handleCtlInput(args []string, rawArgs string) (any, error) {
 	if v == nil || v.detached.Load() {
 		return nil, errors.New("input: view detached")
 	}

@@ -14,7 +14,7 @@ func defaultHoverFloatSpring() SpringSpec {
 	return SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}
 }
 
-func (v *View) bindHoverChannelNode(id NodeID, ch rt.ChannelID, spec SpringSpec) {
+func (v *Root) bindHoverChannelNode(id NodeID, ch rt.ChannelID, spec SpringSpec) {
 	if v == nil || id == 0 || !ch.Valid() {
 		return
 	}
@@ -23,24 +23,24 @@ func (v *View) bindHoverChannelNode(id NodeID, ch rt.ChannelID, spec SpringSpec)
 	v.markNodeDirty(id, nodeDirtySubtreeEmit)
 }
 
-func (c *Ctx) floatForChannel(ch rt.ChannelID) Float {
+func (c *Ctx) floatForChannel(ch rt.ChannelID) Channel {
 	if c == nil || c.v == nil || c.v.surf == nil || !ch.Valid() {
-		return ConstFloat(0)
+		return ConstChannel(0)
 	}
 	var cur float32
 	if val, ok := c.v.surf.ChannelBank().Value(ch); ok {
 		cur = val
 	}
-	return Float{
+	return Channel{
 		val:    cur,
 		handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: cur}),
 	}
 }
 
-// HoverFloat attaches an L1 hover-driven Float [0..1] directly to h with zero L2 rebuilds on hover.
-func (h Handle) HoverFloat(spec ...SpringSpec) Float {
+// HoverChannel attaches an L1 hover-driven Channel [0..1] directly to h with zero L2 rebuilds on hover.
+func (h Node) HoverChannel(spec ...SpringSpec) Channel {
 	if h.id == 0 || h.c == nil || h.c.v == nil || h.c.v.surf == nil {
-		return ConstFloat(0)
+		return ConstChannel(0)
 	}
 	sp := defaultHoverFloatSpring()
 	if len(spec) > 0 {
@@ -51,7 +51,7 @@ func (h Handle) HoverFloat(spec ...SpringSpec) Float {
 	}
 	sl, _ := h.c.acquireMotionSlot(rt.ChanSpring, 0)
 	if sl == nil || !sl.ch.Valid() {
-		return ConstFloat(0)
+		return ConstChannel(0)
 	}
 	h.c.v.bindHoverChannelNode(h.id, sl.ch, sp)
 	return h.c.floatForChannel(sl.ch)

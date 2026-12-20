@@ -7,12 +7,12 @@ import (
 	"ekesti.dev/etch/gfx/text"
 )
 
-func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32) {
+func (v *Root) measureNode(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32) {
 	w, h, baseline, _, _ = v.measureNodeIndep(id, availW, availH, forceW, forceH, parentRTL)
 	return w, h, baseline
 }
 
-func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32, indepW, indepH bool) {
+func (v *Root) measureNodeIndep(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32, indepW, indepH bool) {
 	hdr, st := v.hdr(id), v.sty(id)
 	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0, 0, true, true
@@ -382,7 +382,7 @@ func memoFlagBits(indepW, indepH, fitW bool) uint8 {
 	return f
 }
 
-func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW, maxW float32) {
+func (v *Root) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW, maxW float32) {
 	hdr := v.hdr(id)
 	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0
@@ -430,7 +430,7 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	return mw, mw
 }
 
-func (v *View) ensureDocLayout(tx *textNodeState, maxW float32, rtl bool) *text.DocLayout {
+func (v *Root) ensureDocLayout(tx *textNodeState, maxW float32, rtl bool) *text.DocLayout {
 	if tx == nil || tx.src == nil || v.textSys == nil || len(tx.spans) > 0 || tx.opts.MaxLines > 0 {
 		return nil
 	}
@@ -452,7 +452,7 @@ func (v *View) ensureDocLayout(tx *textNodeState, maxW float32, rtl bool) *text.
 	return tx.doc
 }
 
-func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.Params {
+func (v *Root) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.Params {
 	maxLines := tx.opts.MaxLines
 	if maxLines <= 0 && tx.opts.NoWrap && tx.opts.Truncate != TruncateNone {
 		maxLines = 1
@@ -516,12 +516,12 @@ func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.
 	}
 }
 
-func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
+func (v *Root) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 	w, h, _ = v.measureTextNodeBase(id, maxW, v.effectiveDir(id) == DirRTL)
 	return w, h
 }
 
-func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, baseline float32) {
+func (v *Root) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, baseline float32) {
 	tx := v.nodeText(id)
 	if tx == nil || v.textSys == nil {
 		return 0, 0, 0

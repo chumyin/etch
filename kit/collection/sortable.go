@@ -42,7 +42,7 @@ type SortableItemState struct {
 	Disabled  bool
 	// DragHandle attaches drag-source behavior and grab cursors to an explicit
 	// handle element when SortableOpts.UseDragHandle is true.
-	DragHandle func(ui.Handle) ui.Handle
+	DragHandle func(ui.Node) ui.Node
 }
 
 // SortableOrientation configures the layout and keyboard reorder axis of Sortable.
@@ -148,9 +148,9 @@ func sortableAxisDelta(orient focus.Orientation, rtl bool, key input.Key) (int, 
 func Sortable[T any](
 	c *ui.Ctx,
 	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st SortableItemState),
+	render func(c *ui.Ctx, h ui.Node, item T, st SortableItemState),
 	opts ...SortableOpts[T],
-) ui.Handle {
+) ui.Node {
 	var o SortableOpts[T]
 	if len(opts) > 0 {
 		o = opts[0]
@@ -180,7 +180,7 @@ func Sortable[T any](
 		keyShortcuts = "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	if orient == focus.Horizontal {
 		root = ui.Row(c)
 	} else {
@@ -444,7 +444,7 @@ func Sortable[T any](
 								},
 							})
 
-						attachHandle := func(gh ui.Handle) ui.Handle {
+						attachHandle := func(gh ui.Node) ui.Node {
 							if dis {
 								return gh
 							}

@@ -206,7 +206,7 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 										st.SetScrubLimit(spanEnd, span.Index)
 									})
 								if !selected {
-									h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
+									h = h.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 								}
 								h.Body(func() {
 									Chip(c, fmt.Sprintf("Span %d", span.Index), ColIce, ColIceFill)
@@ -278,7 +278,7 @@ func renderScrubItemRow(c *ui.Ctx, st *Store, it ctl.FrameCaptureItem, scrubItem
 			}
 		})
 	if !selected {
-		h = h.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()})
+		h = h.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()})
 	}
 	h.Body(func() {
 		ui.Text(c, fmt.Sprintf("#%d", it.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
@@ -364,7 +364,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 				tw := max(rw, 48)
 				control.Slider(c, sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
 					parts.Root.Size(ui.Px(tw), ui.Px(22))
-					parts.Track().Float().Pos(0, 8).Size(ui.Px(tw), ui.Px(6)).
+					parts.Track().Absolute().Pos(0, 8).Size(ui.Px(tw), ui.Px(6)).
 						Radius(3).
 						Bg(ColTrackBg).
 						Border(ui.Stroke(1, ColHairline)).
@@ -379,7 +379,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 						thumbCol = cfg.accent
 					}
 					thumbX := parts.Fraction * max(tw-14, 0)
-					parts.Thumb().Float().Pos(thumbX, 4).Size(ui.Px(14), ui.Px(14)).Radius(7).
+					parts.Thumb().Absolute().Pos(thumbX, 4).Size(ui.Px(14), ui.Px(14)).Radius(7).
 						Bg(thumbCol).Border(ui.Stroke(1.5, cfg.accent))
 				}, control.SliderOpts{
 					Min:      0,

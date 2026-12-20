@@ -27,7 +27,7 @@ func TestScopeRebuildsOnParentPropsAndIsolatesInnerState(t *testing.T) {
 			seenInner = innerCount.Get(sc)
 			Box(sc).Size(Px(40), Px(20))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	v.rebuildFrame()
@@ -81,7 +81,7 @@ func TestMemoSkipsCleanSubtreeAndZeroAllocs(t *testing.T) {
 			seenProps = props
 			Box(sc).Size(Px(40), Px(20))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	v.rebuildFrame()
@@ -125,7 +125,7 @@ func TestMemoSkipsCleanSubtreeAndZeroAllocs(t *testing.T) {
 		_ = parentTick.Get(c)
 		Memo(c, struct{}{}, pureFn)
 		Memo(c, dynProps, propFn)
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vAlloc.Detach()
 	vAlloc.rebuildFrame()
 
@@ -182,7 +182,7 @@ func TestEnvAutoSubscriptionInMemoAndCleanup(t *testing.T) {
 				})
 			})
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	v.rebuildFrame()
@@ -241,7 +241,7 @@ func TestEnvAutoSubscriptionInMemoAndCleanup(t *testing.T) {
 				Box(ic).Size(Fill, Px(24))
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vFor.Detach()
 	vFor.rebuildFrame()
 	if itemBuilds[1] != 1 || itemBuilds[2] != 1 || itemDark[1] || itemDark[2] {
@@ -273,7 +273,7 @@ func TestForUnifiedOpts(t *testing.T) {
 				}, ForOpts{Virtualize: ForVirtualizeNever})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vEager.Detach()
 	_, _ = vEager.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if eagerBuilds.Load() != 120 {
@@ -291,7 +291,7 @@ func TestForUnifiedOpts(t *testing.T) {
 				}, ForOpts{UniformExtent: 30})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer vLazy.Detach()
 	_, _ = vLazy.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if lazyBuilds.Load() >= 120 {
@@ -312,7 +312,7 @@ func TestWakeAfterRebuildsScopeOnce(t *testing.T) {
 			}
 			Box(sc).Size(Px(20), Px(20))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(0, 0)
@@ -333,7 +333,7 @@ func TestWakeAfterRebuildsScopeOnce(t *testing.T) {
 func TestUnifiedMotionConstructorsWithOptionalFrom(t *testing.T) {
 	t.Parallel()
 	surf := rt.NewSurface(nil, 200, 100, 1)
-	var spRest, spFrom, trRest, trFrom Float
+	var spRest, spFrom, trRest, trFrom Channel
 	var afRest, afFrom float32
 
 	v := newView(surf, func(c *Ctx) {
@@ -341,10 +341,10 @@ func TestUnifiedMotionConstructorsWithOptionalFrom(t *testing.T) {
 		spFrom = Spring(c, 1, SpringSnappy(), 0)
 		trRest = Transition(c, 1, TransitionSpec{Duration: 100 * time.Millisecond})
 		trFrom = Transition(c, 1, TransitionSpec{Duration: 100 * time.Millisecond}, 0)
-		afRest = AnimateFloat(c, 100, SpringSnappy().ForDIP())
-		afFrom = AnimateFloat(c, 100, SpringSnappy().ForDIP(), 0)
+		afRest = AnimateValue(c, 100, SpringSnappy().ForDIP())
+		afFrom = AnimateValue(c, 100, SpringSnappy().ForDIP(), 0)
 		Box(c).Size(Px(40), Px(40))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(0, 0)
@@ -378,7 +378,7 @@ func TestUnifiedMotionConstructorsWithOptionalFrom(t *testing.T) {
 }
 
 func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
-	key := NewContext("fallback")
+	key := NewEnvKey("fallback")
 	var gotFallback, gotProvided string
 
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
@@ -387,7 +387,7 @@ func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
 			gotProvided = key.Get(c)
 		})
 		Box(c).Size(Px(20), Px(20)).Bind().Opacity(Spring(c, 0.5, SpringSnappy()))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 	if gotFallback != "fallback" || gotProvided != "static" {
@@ -406,9 +406,9 @@ func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
 		_ = Spring(c, 1, specS, 0)
 		_ = Transition(c, 1, specT)
 		_ = Transition(c, 1, specT, 0)
-		_ = AnimateFloat(c, 1, specS)
-		_ = AnimateFloat(c, 1, specS, 0)
-	}, ViewOptions{DisableTasks: true})
+		_ = AnimateValue(c, 1, specS)
+		_ = AnimateValue(c, 1, specS, 0)
+	}, RootOpts{DisableTasks: true})
 	defer vA.Detach()
 	vA.rebuildFrame()
 
@@ -431,7 +431,7 @@ func BenchmarkMemoCleanSkip_StructEmpty(b *testing.B) {
 	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		_ = tick.Get(c)
 		Memo(c, struct{}{}, fn)
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 
@@ -458,7 +458,7 @@ func BenchmarkMemoCleanSkip_PropsStruct(b *testing.B) {
 	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		_ = tick.Get(c)
 		Memo(c, props, fn)
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
 

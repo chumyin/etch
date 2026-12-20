@@ -24,10 +24,10 @@ type ColorPickerOpts struct {
 // nesting and child order. AlphaBar returns a zero Handle unless
 // ColorPickerOpts.ShowAlpha is set.
 type ColorPickerParts struct {
-	Root     ui.Handle
-	SVPlane  func() ui.Handle
-	HueBar   func() ui.Handle
-	AlphaBar func() ui.Handle
+	Root     ui.Node
+	SVPlane  func() ui.Node
+	HueBar   func() ui.Node
+	AlphaBar func() ui.Node
 	Color    ui.Color
 	Hex      string
 	Hue      float32
@@ -62,13 +62,13 @@ func ColorPicker(
 	color *ui.State[ui.Color],
 	render func(c *ui.Ctx, parts ColorPickerParts),
 	opts ...ColorPickerOpts,
-) ui.Handle {
+) ui.Node {
 	var o ColorPickerOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
 
-	var root ui.Handle
+	var root ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		var ext ui.Color
 		hasExt := color != nil
@@ -179,7 +179,7 @@ func ColorPicker(
 		}
 
 		svAccessStates := sliderAccessStates(o.Disabled, false)
-		buildSV := func() ui.Handle {
+		buildSV := func() ui.Node {
 			return ui.Box(c).
 				Focusable().
 				Disabled(o.Disabled).
@@ -236,7 +236,7 @@ func ColorPicker(
 					drawSVPlane(cv, bounds, curH, curS, curV)
 				})
 		}
-		buildHue := func() ui.Handle {
+		buildHue := func() ui.Node {
 			return ui.Box(c).
 				Focusable().
 				Disabled(o.Disabled).
@@ -303,7 +303,7 @@ func ColorPicker(
 					drawHueBar(cv, bounds, curH)
 				})
 		}
-		buildAlpha := func() ui.Handle {
+		buildAlpha := func() ui.Node {
 			return ui.Box(c).
 				Focusable().
 				Disabled(o.Disabled).
@@ -385,9 +385,9 @@ func ColorPicker(
 			// create their nodes where the caller invokes them and a caller's
 			// parts.Root.Body(...) composes instead of replacing them.
 			Body(func() {
-				var sv, hue, alpha ui.Handle
+				var sv, hue, alpha ui.Node
 				var svBuilt, hueBuilt, alphaBuilt, sealed bool
-				parts.SVPlane = func() ui.Handle {
+				parts.SVPlane = func() ui.Node {
 					if svBuilt || sealed {
 						return sv
 					}
@@ -395,7 +395,7 @@ func ColorPicker(
 					sv = buildSV()
 					return sv
 				}
-				parts.HueBar = func() ui.Handle {
+				parts.HueBar = func() ui.Node {
 					if hueBuilt || sealed {
 						return hue
 					}
@@ -403,7 +403,7 @@ func ColorPicker(
 					hue = buildHue()
 					return hue
 				}
-				parts.AlphaBar = func() ui.Handle {
+				parts.AlphaBar = func() ui.Node {
 					if alphaBuilt || sealed || !o.ShowAlpha {
 						return alpha
 					}

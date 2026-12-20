@@ -8,7 +8,7 @@ import (
 )
 
 func TestTodoAddToggleFilterDeleteAndClear(t *testing.T) {
-	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
+	tv, err := uitest.NewTestRoot(Root, uitest.TestRootOpts{
 		Backend: uitest.BackendSoftware,
 		Width:   520,
 		Height:  600,
@@ -104,7 +104,7 @@ func TestTodoAddToggleFilterDeleteAndClear(t *testing.T) {
 }
 
 func TestTodoEmptyStateAfterClearingAll(t *testing.T) {
-	tv, err := uitest.NewTestView(Root, uitest.TestViewOptions{
+	tv, err := uitest.NewTestRoot(Root, uitest.TestRootOpts{
 		Backend: uitest.BackendNoop,
 		Width:   480,
 		Height:  400,

@@ -62,9 +62,9 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 				Box(c).Ref(rtlBox).Size(Px(80), Px(30))
 			})
 			// Explicit float / inset overlay.
-			Box(c).Ref(floatBox).Float().Pos(123, 234).Size(Px(50), Px(25))
+			Box(c).Ref(floatBox).Absolute().Pos(123, 234).Size(Px(50), Px(25))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 
@@ -123,7 +123,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 
@@ -193,7 +193,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	v2.rebuildFrame()
 	rev.Set(1)
 	v2.rebuildFrame()
@@ -213,7 +213,7 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 			Box(c).H(Px(60)).W(Fill).Bg(Hex(0x111827))
 			Scope(c, func(c *Ctx) {
 				bandRef = Use[Ref](c)
-				Row(c).Ref(bandRef).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(Px(40)).
+				Row(c).Ref(bandRef).Absolute().InsetTop(0).InsetLeft(0).InsetRight(0).H(Px(40)).
 					Align(AlignStart, AlignCenter).
 					Body(func() {
 						Box(c).Size(Px(24), Px(24))
@@ -224,7 +224,7 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 				Scope(c, func(c *Ctx) {})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	v.rebuildFrame()
 
 	bandB, ok1 := bandRef.Bounds()
@@ -254,7 +254,7 @@ func TestLayoutWrapFlexMinWidthSingleAndWrapped(t *testing.T) {
 					Box(c).Ref(cRef).Size(Px(44), Px(24))
 				})
 			})
-		}, ViewOptions{DisableTasks: true})
+		}, RootOpts{DisableTasks: true})
 		v.rebuildFrame()
 		labelB, _ = lRef.Bounds()
 		ctrlB, _ = cRef.Bounds()

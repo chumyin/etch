@@ -62,7 +62,7 @@ func MaterialShader(shader gpu.ShaderSource, uniforms ...[3][4]float32) Material
 	return m
 }
 
-func (h Handle) Material(m Material) Handle {
+func (h Node) Material(m Material) Node {
 	if !h.ok() {
 		return h
 	}
@@ -85,7 +85,7 @@ func (h Handle) Material(m Material) Handle {
 	return h
 }
 
-func (v *View) resolveMaterialEffects(id NodeID, hdr *nodeHeader) (mat Material, hasMat bool, extraBlur float32, cf [4]float32, hasCF bool, tint [4]float32, hasTint bool) {
+func (v *Root) resolveMaterialEffects(id NodeID, hdr *nodeHeader) (mat Material, hasMat bool, extraBlur float32, cf [4]float32, hasCF bool, tint [4]float32, hasTint bool) {
 	if hdr.SparseMask&sparseMaterial == 0 {
 		return
 	}
@@ -131,7 +131,7 @@ func (v *View) resolveMaterialEffects(id NodeID, hdr *nodeHeader) (mat Material,
 	return
 }
 
-func (v *View) emitMaterialShader(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, m Material, devOn bool) {
+func (v *Root) emitMaterialShader(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, m Material, devOn bool) {
 	if m.Kind != MaterialKindShader || rect.W <= 0 || rect.H <= 0 {
 		return
 	}

@@ -51,11 +51,11 @@ type DefinitionRecord struct {
 	Font DefinitionFont
 }
 
-func (tv *TestView) accessEnabled() bool {
+func (tv *TestRoot) accessEnabled() bool {
 	return tv != nil && tv.harness != nil && tv.harness.surface != nil && tv.harness.surface.AccessibilityOn()
 }
 
-func (tv *TestView) ensureAccessSynced() *AccessTree {
+func (tv *TestRoot) ensureAccessSynced() *AccessTree {
 	if tv == nil || tv.harness == nil {
 		return nil
 	}
@@ -69,7 +69,7 @@ func (tv *TestView) ensureAccessSynced() *AccessTree {
 	return tree
 }
 
-func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]AccessNode, *AccessTree) {
+func (tv *TestRoot) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]AccessNode, *AccessTree) {
 	if tv == nil || tv.view == nil {
 		return nil, nil, nil
 	}
@@ -121,11 +121,11 @@ func firstNode(nodes []Node) (Node, bool) {
 	return nodes[0], true
 }
 
-func (tv *TestView) FindByTestID(testID string) (Node, bool) {
+func (tv *TestRoot) FindByTestID(testID string) (Node, bool) {
 	return firstNode(tv.FindAllByTestID(testID))
 }
 
-func (tv *TestView) filterNodes(matchDev func(ui.DevNodeInfo, *AccessNode) bool, matchAx func(AccessNode) bool) []Node {
+func (tv *TestRoot) filterNodes(matchDev func(ui.DevNodeInfo, *AccessNode) bool, matchAx func(AccessNode) bool) []Node {
 	snap, axMap, tree := tv.devSnapshotAndAccess()
 	var out []Node
 	seen := make(map[uint64]struct{}, len(snap))
@@ -161,7 +161,7 @@ func mustNode(t testing.TB, n Node, ok bool, what string, arg any) Node {
 }
 
 // FindAllByTestID returns all nodes matching testID in deterministic tree order.
-func (tv *TestView) FindAllByTestID(testID string) []Node {
+func (tv *TestRoot) FindAllByTestID(testID string) []Node {
 	if tv == nil || testID == "" {
 		return nil
 	}
@@ -174,13 +174,13 @@ func (tv *TestView) FindAllByTestID(testID string) []Node {
 }
 
 // MustFindByTestID finds the node with testID or fails t immediately.
-func (tv *TestView) MustFindByTestID(t testing.TB, testID string) Node {
+func (tv *TestRoot) MustFindByTestID(t testing.TB, testID string) Node {
 	t.Helper()
 	n, ok := tv.FindByTestID(testID)
 	return mustNode(t, n, ok, "with TestID", testID)
 }
 
-func (tv *TestView) findRoles(role input.AccessRole, label string, single bool) []Node {
+func (tv *TestRoot) findRoles(role input.AccessRole, label string, single bool) []Node {
 	if tv == nil {
 		return nil
 	}
@@ -209,26 +209,26 @@ func (tv *TestView) findRoles(role input.AccessRole, label string, single bool) 
 	return out
 }
 
-func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool) {
+func (tv *TestRoot) FindByRole(role input.AccessRole, label string) (Node, bool) {
 	return firstNode(tv.findRoles(role, label, true))
 }
-func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node {
+func (tv *TestRoot) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node {
 	t.Helper()
 	n, ok := tv.FindByRole(role, label)
 	return mustNode(t, n, ok, fmt.Sprintf("with role %v label", role), label)
 }
-func (tv *TestView) FindAllByRole(role input.AccessRole) []Node { return tv.findRoles(role, "", false) }
-func (tv *TestView) FindByText(substr string) (Node, bool) {
+func (tv *TestRoot) FindAllByRole(role input.AccessRole) []Node { return tv.findRoles(role, "", false) }
+func (tv *TestRoot) FindByText(substr string) (Node, bool) {
 	return firstNode(tv.FindAllByText(substr))
 }
-func (tv *TestView) MustFindByText(t testing.TB, substr string) Node {
+func (tv *TestRoot) MustFindByText(t testing.TB, substr string) Node {
 	t.Helper()
 	n, ok := tv.FindByText(substr)
 	return mustNode(t, n, ok, "containing text", substr)
 }
 
 // FindAllByText returns all nodes in deterministic tree order matching substr.
-func (tv *TestView) FindAllByText(substr string) []Node {
+func (tv *TestRoot) FindAllByText(substr string) []Node {
 	if tv == nil || substr == "" {
 		return nil
 	}
@@ -246,7 +246,7 @@ func (tv *TestView) FindAllByText(substr string) []Node {
 }
 
 // FocusedNode returns the currently focused UI node, if any.
-func (tv *TestView) FocusedNode() (Node, bool) {
+func (tv *TestRoot) FocusedNode() (Node, bool) {
 	if tv == nil || tv.view == nil {
 		return Node{}, false
 	}
@@ -263,28 +263,28 @@ func (tv *TestView) FocusedNode() (Node, bool) {
 	return Node{}, false
 }
 
-func (tv *TestView) TextInputState() input.TextInputState {
+func (tv *TestRoot) TextInputState() input.TextInputState {
 	if tv != nil && tv.harness != nil {
 		return tv.harness.TextInputState()
 	}
 	return input.TextInputState{}
 }
-func (tv *TestView) Cursor() input.Cursor {
+func (tv *TestRoot) Cursor() input.Cursor {
 	if tv != nil && tv.harness != nil {
 		return tv.harness.Cursor()
 	}
 	return 0
 }
-func (tv *TestView) Definitions() []DefinitionRecord {
+func (tv *TestRoot) Definitions() []DefinitionRecord {
 	if tv != nil && tv.harness != nil {
 		return tv.harness.Definitions()
 	}
 	return nil
 }
-func (tv *TestView) FramePending() bool {
+func (tv *TestRoot) FramePending() bool {
 	return tv != nil && tv.harness != nil && tv.harness.FramePending()
 }
-func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...float64) {
+func (tv *TestRoot) AssertAuditParity(t testing.TB, maxDelta ...float64) {
 	t.Helper()
 	var md float64
 	if len(maxDelta) > 0 && maxDelta[0] > 0 {
@@ -294,13 +294,13 @@ func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...float64) {
 		t.Fatalf("uitest.AssertAuditParity: %v", err)
 	}
 }
-func (tv *TestView) DevWarnings() []ui.DevWarning {
+func (tv *TestRoot) DevWarnings() []ui.DevWarning {
 	if tv != nil && tv.view != nil {
 		return tv.view.Dev().Diagnostics().Warnings
 	}
 	return nil
 }
-func (tv *TestView) AssertNoDevWarnings(t testing.TB) {
+func (tv *TestRoot) AssertNoDevWarnings(t testing.TB) {
 	t.Helper()
 	if warns := tv.DevWarnings(); len(warns) > 0 {
 		t.Fatalf("uitest.AssertNoDevWarnings: unexpected %d dev warning(s): %+v", len(warns), warns)

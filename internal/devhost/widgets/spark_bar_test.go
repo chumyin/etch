@@ -49,7 +49,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	var lastParts widgets.StackedBarChartParts
 	var canvasRef *ui.Ref
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		widgets.StackedBarChart(c, samplesState.Get(c), func(c *ui.Ctx, parts widgets.StackedBarChartParts) {
 			lastParts = parts
@@ -70,7 +70,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 			OnHover:  func(idx int) { hovered = append(hovered, idx) },
 			OnSelect: func(idx int) { selected = append(selected, idx) },
 		})
-	}, uitest.TestViewOptions{Width: 520, Height: 140, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 520, Height: 140, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 
 	// Verify single-canvas rendering (zero per-bar ui.Box tree nodes):
 	// View has only root + scope + single canvas (<= 4 nodes total for 120 bars!).
-	if nodes := tv.View().Dev().TreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.Root().Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("expected single-canvas tree without per-bar nodes, got len(DevTreeSnapshot)=%d", len(nodes))
 	}
 
@@ -180,7 +180,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 		samplesState.Set(next)
 		tv.StepFrame(8 * time.Millisecond)
 	}
-	if nodes := tv.View().Dev().TreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.Root().Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("node leak after 120Hz updates: len(DevTreeSnapshot)=%d", len(nodes))
 	}
 
@@ -219,7 +219,7 @@ func TestStackedBarChartAutoMaxValue(t *testing.T) {
 	}
 	var gotMax float32
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		widgets.StackedBarChart(c, samples, func(c *ui.Ctx, parts widgets.StackedBarChartParts) {
 			gotMax = parts.MaxValue
 			parts.Canvas.Size(ui.Px(100), ui.Px(80))
@@ -230,7 +230,7 @@ func TestStackedBarChartAutoMaxValue(t *testing.T) {
 			SelectedColor: ui.RGBA(1, 1, 1, 0.25),
 			Thresholds:    []widgets.ThresholdLine{{Value: 15, Color: ui.Hex(0xFFFFFF)}},
 		})
-	}, uitest.TestViewOptions{Width: 120, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 120, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

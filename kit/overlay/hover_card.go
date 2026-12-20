@@ -38,7 +38,7 @@ type HoverCardOpts struct {
 // HoverCardContent exposes the live overlay portal handle, transition lifecycle,
 // trigger key, and programmatic Close callback to renderContent.
 type HoverCardContent struct {
-	Handle     ui.Handle
+	Handle     ui.Node
 	State      OverlayState
 	TriggerKey ui.NodeKey
 	Close      func()
@@ -183,7 +183,7 @@ func (s *hoverCardSlot) onKeyDown(ev *ui.InputEvent) {
 	}
 }
 
-func (s *hoverCardSlot) wireTrigger(h ui.Handle) ui.Handle {
+func (s *hoverCardSlot) wireTrigger(h ui.Node) ui.Node {
 	return h.
 		Ref(&s.trigRef).
 		Input(ui.Input{
@@ -231,16 +231,16 @@ func defaultHoverCardAnchor(anchor ui.AnchorOpts) ui.AnchorOpts {
 // It returns the trigger handle (style it inside renderTrigger).
 func HoverCard(
 	c *ui.Ctx,
-	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
+	renderTrigger func(c *ui.Ctx, h ui.Node, open bool),
 	renderContent func(c *ui.Ctx, hc HoverCardContent),
 	opts ...HoverCardOpts,
-) ui.Handle {
+) ui.Node {
 	var o HoverCardOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
 	anchor := defaultHoverCardAnchor(o.Anchor)
-	var out ui.Handle
+	var out ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		slot := useHoverCardSlot(c, o)
 		trigH := applyDisabled(ui.Box(c), o.Disabled, &slot.wasDisabled)
@@ -264,10 +264,10 @@ func HoverCard(
 // swaps never shift hook slots or alias state. It returns el.
 func AttachHoverCard(
 	c *ui.Ctx,
-	el ui.Handle,
+	el ui.Node,
 	renderContent func(c *ui.Ctx, hc HoverCardContent),
 	opts ...HoverCardOpts,
-) ui.Handle {
+) ui.Node {
 	if c == nil || el.Key() == 0 {
 		return el
 	}

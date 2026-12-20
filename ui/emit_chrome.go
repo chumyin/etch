@@ -125,7 +125,7 @@ func borderExpandedRectAndRadii(rect geom.RectF, radii [4]float32, w float32, po
 	return sr, r
 }
 
-func (v *View) emitBoxShadows(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, inset bool) {
+func (v *Root) emitBoxShadows(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, inset bool) {
 	if !vis.HasShadow {
 		return
 	}
@@ -148,7 +148,7 @@ func (v *View) emitBoxShadows(id NodeID, hdr *nodeHeader, vis *visualFacet, rect
 	}
 }
 
-func (v *View) emitBoxSurface(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
+func (v *Root) emitBoxSurface(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *Border, devOn bool) (bgItem, borderItem rt.ItemHandle) {
 	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
 	var border Border
 	hasBaseBorder := false
@@ -242,7 +242,7 @@ func (v *View) emitBoxSurface(id NodeID, hdr *nodeHeader, vis *visualFacet, rect
 	return bgItem, borderItem
 }
 
-func (v *View) emitBorderStroke(
+func (v *Root) emitBorderStroke(
 	id NodeID,
 	rect geom.RectF,
 	radii [4]float32,
@@ -320,7 +320,7 @@ func (v *View) emitBorderStroke(
 	return borderItem
 }
 
-func (v *View) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, hoverBorder *Border, devOn bool) rt.ItemHandle {
+func (v *Root) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet, rect geom.RectF, hoverBorder *Border, devOn bool) rt.ItemHandle {
 	if hdr.FirstChild == 0 || rect.W <= 0 || rect.H <= 0 {
 		return rt.ItemHandle{}
 	}
@@ -354,7 +354,7 @@ func (v *View) emitBoxOverlayBorder(id NodeID, hdr *nodeHeader, vis *visualFacet
 	return v.emitBorderStroke(id, rect, vis.Radii, border, borderCol, cornerStyleFlags(hdr.CornerStyle), borderFlags, sides, uniform, !needHoverBorder, devOn)
 }
 
-func (v *View) expandVisualDamageBounds(id NodeID, vis *visualFacet, rect geom.RectF) geom.RectF {
+func (v *Root) expandVisualDamageBounds(id NodeID, vis *visualFacet, rect geom.RectF) geom.RectF {
 	out := rect
 	if vis == nil || rect.W <= 0 || rect.H <= 0 {
 		return out
@@ -395,7 +395,7 @@ func (v *View) expandVisualDamageBounds(id NodeID, vis *visualFacet, rect geom.R
 	return out
 }
 
-func (v *View) emitBrushRectOpacity(rect geom.RectF, radii [4]float32, br Brush, op float32, cornerFlags scene.ItemFlags) rt.ItemHandle {
+func (v *Root) emitBrushRectOpacity(rect geom.RectF, radii [4]float32, br Brush, op float32, cornerFlags scene.ItemFlags) rt.ItemHandle {
 	stopStart := v.enc.GradStopCount()
 	stopCount := uint32(br.StopCount())
 	isOklab := br.Space == MixOklab

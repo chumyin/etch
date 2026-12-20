@@ -308,7 +308,7 @@ func (s *menuFlyoutSession) buildLevel(fc *ui.Ctx, lv *menuFlyoutLevel) {
 		initFocusDir: initDir,
 		needsFocus:   needsFocus,
 		recordBounds: true,
-		configurePanel: func(panel ui.Handle) ui.Handle {
+		configurePanel: func(panel ui.Node) ui.Node {
 			return panel.Focusable().TabIndex(-1)
 		},
 		invalidate: func() {

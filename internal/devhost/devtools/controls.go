@@ -176,7 +176,7 @@ func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState, wide bool) {
 
 		HairlineH(c)
 
-		renderSwitchCell := func(label string, on bool, accent ui.Color, testID, ariaLabel string, onToggle func()) ui.Handle {
+		renderSwitchCell := func(label string, on bool, accent ui.Color, testID, ariaLabel string, onToggle func()) ui.Node {
 			return DevSettingRow(c, label, "", func() {
 				DevSwitch(c, on, accent, testID, ariaLabel, onToggle)
 			}).H(ui.Px(26))
@@ -353,7 +353,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditI
 				ui.Key(c, i, func() {
 					row := ui.Row(c).W(ui.Fill).H(ui.Px(24)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if hasNode {
-						row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						row = row.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							st.JumpToElement(nid)
 						})
 					}
@@ -387,9 +387,9 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 	DevCard(c, "GPU OVERLAYS & PINS", icon.Eye, true, func() {
 		DevBadge(c, strings.ToUpper(activeMode), ColIce, ColIceFill, ColIce.WithAlpha(0.45))
 	}, func() {
-		renderModeBtn := func(i int, sp overlayModeSpec) ui.Handle {
+		renderModeBtn := func(i int, sp overlayModeSpec) ui.Node {
 			isSel := strings.EqualFold(activeMode, sp.mode)
-			var h ui.Handle
+			var h ui.Node
 			ui.Key(c, i, func() {
 				h = DevButton(c, sp.label, BtnToggle, DevButtonOpts{
 					Compact:   true,
@@ -477,7 +477,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Access(ui.Access{Role: input.RoleListItem, Label: w.Code + " " + w.Message, TestID: fmt.Sprintf("devtools-warning-row-%d", i)})
 					if nid != 0 || sid != 0 {
-						row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						row = row.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							if nid != 0 {
 								st.JumpToElement(nid)
 							} else if sid != 0 {
@@ -544,7 +544,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 			ui.Key(c, i, func() {
 				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if nid != 0 {
-					row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(nid)
 					})
 				}
@@ -601,7 +601,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 			ui.Key(c, i, func() {
 				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if targetID != 0 {
-					row = row.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(targetID)
 					})
 				}

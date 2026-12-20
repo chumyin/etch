@@ -198,7 +198,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 		W(ui.Fill).
 		H(ui.Hug).
 		Bg(ColPlate).
-		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+		Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 		PadXY(10, 6).
 		Gap(4).
 		Body(func() {

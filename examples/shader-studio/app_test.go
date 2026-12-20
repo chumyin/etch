@@ -12,9 +12,9 @@ func TestShaderStudioSoftwareRenderAndControls(t *testing.T) {
 	m := NewModel()
 	m.Playing.Set(false) // Keep time deterministic initially.
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Width:        860,
 		Height:       600,
 		DisableTasks: true,

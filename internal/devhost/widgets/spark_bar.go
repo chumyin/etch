@@ -48,7 +48,7 @@ type StackedBarChartOpts struct {
 // StackedBarChartParts exposes the single retained Canvas handle and live
 // hover/selection/scale state for a StackedBarChart.
 type StackedBarChartParts struct {
-	Canvas        ui.Handle
+	Canvas        ui.Node
 	HoveredIndex  int
 	SelectedIndex int
 	MaxValue      float32

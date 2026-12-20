@@ -52,9 +52,9 @@ func TestComboboxKeysDoNotLeakIntoTextInput(t *testing.T) {
 	var caretPos int
 	var inputKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		collection.Combobox(c, val, query, items,
-			func(c *ui.Ctx, h ui.Handle, it string, _ collection.ComboboxItemState) {
+			func(c *ui.Ctx, h ui.Node, it string, _ collection.ComboboxItemState) {
 				h.Size(ui.Px(140), ui.Px(24)).Body(func() {
 					ui.Text(c, it, text.Style{Size: 13})
 				})
@@ -69,7 +69,7 @@ func TestComboboxKeysDoNotLeakIntoTextInput(t *testing.T) {
 				},
 			},
 		)
-	}, uitest.TestViewOptions{Width: 260, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 	var resizeEvents []float32
 	var resizeEnds []float32
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		collection.Table(c, rows, cols, tblState,
 			func(c *ui.Ctx, p collection.TableHeaderCellParts) {
 				p.Handle.Size(ui.Px(p.Width-6), ui.Px(24))
@@ -129,7 +129,7 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 				OnResizeEnd:    func(_ string, w float32) { resizeEnds = append(resizeEnds, w) },
 			},
 		).Size(ui.Px(240), ui.Px(160))
-	}, uitest.TestViewOptions{Width: 260, Height: 180, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 180, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 		t.Fatalf("expected RoleSplitter on resize handle, got %v", spl.Role)
 	}
 	tv.FocusTestID(t, "resize-name")
-	if fk, _ := tv.View().FocusedKey(); fk != spl.Key {
+	if fk, _ := tv.Root().FocusedKey(); fk != spl.Key {
 		t.Fatalf("focus mismatch: fk=%v spl=%+v", fk, spl)
 	}
 	tv.PressKey(input.KeyRight)
@@ -163,14 +163,14 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 	tv.Focus(c00.Key)
 	tv.PressKey(input.KeyRight)
 	c01 := tv.MustFindByTestID(t, "cell-0-1")
-	if fk, _ := tv.View().FocusedKey(); fk != c01.Key {
+	if fk, _ := tv.Root().FocusedKey(); fk != c01.Key {
 		t.Fatalf("after Right in virtual grid focused=%v want (0,1)=%v", fk, c01.Key)
 	}
 	for range 8 {
 		tv.PressKey(input.KeyDown)
 	}
 	c81 := tv.MustFindByTestID(t, "cell-8-1")
-	if fk, _ := tv.View().FocusedKey(); fk != c81.Key {
+	if fk, _ := tv.Root().FocusedKey(); fk != c81.Key {
 		t.Fatalf("expected focused cell (8,1)=%v after scrolling down in virtual grid, got %v", c81.Key, fk)
 	}
 }

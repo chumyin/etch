@@ -200,7 +200,7 @@ type IconOpts struct {
 // Icon renders a GPU-native vector icon scaled uniformly to fit its bounds.
 // Size defaults to 16, Color defaults to opaque white when alpha <= 0, and
 // StrokeWidth defaults to def.DefaultStroke (or 1.75).
-func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
+func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Node {
 	var o IconOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -309,7 +309,7 @@ type ImageOpts struct {
 }
 
 // Image renders a retained GPU image into a box node using rt.Encoder.
-func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
+func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Node {
 	var o ImageOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -355,12 +355,12 @@ func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
 }
 
 // SVG renders a compiled *svg.Doc inside UI layout using native GPU curves.
-func SVG(c *ui.Ctx, doc *svg.Doc, opts ...ui.SVGOpts) ui.Handle {
+func SVG(c *ui.Ctx, doc *svg.Doc, opts ...ui.SVGOpts) ui.Node {
 	return ui.SVG(c, doc, opts...)
 }
 
 // IconFromSVG renders a compiled *svg.Doc as a monochrome square icon tinted with Color.
-func IconFromSVG(c *ui.Ctx, doc *svg.Doc, opts ...IconOpts) ui.Handle {
+func IconFromSVG(c *ui.Ctx, doc *svg.Doc, opts ...IconOpts) ui.Node {
 	var o IconOpts
 	if len(opts) > 0 {
 		o = opts[0]

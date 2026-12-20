@@ -32,16 +32,16 @@ func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
 
 	// Width = 406, SashSize = 6 -> avail = 400.
 	// Initial ratio 0.5 -> first=200, sash=[200..206], second=200.
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		h := pane.SplitPane(c, ratio,
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.Bg(ui.Hex(0xEF4444)).OnLayout(func(b, _ geom.RectF) { firstBounds = b })
 			},
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.Bg(ui.Hex(0x3B82F6)).OnLayout(func(b, _ geom.RectF) { secondBounds = b })
 			},
-			func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
+			func(c *ui.Ctx, h ui.Node, st pane.SashState) {
 				lastSash = st
 				h.Bg(ui.Hex(0x6B7280)).OnLayout(func(b, _ geom.RectF) { sashBounds = b })
 			},
@@ -63,7 +63,7 @@ func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
 			},
 		).Size(ui.Px(406), ui.Px(200))
 		rootKey = h.Key()
-	}, uitest.TestViewOptions{Width: 406, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 406, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -140,15 +140,15 @@ func TestSplitPaneVerticalDragAndRatioBounds(t *testing.T) {
 	var firstBounds, sashBounds, secondBounds geom.RectF
 
 	// Height = 310, SashSize = 10 -> avail = 300.
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.SplitPane(c, ratio,
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.OnLayout(func(b, _ geom.RectF) { firstBounds = b })
 			},
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.OnLayout(func(b, _ geom.RectF) { secondBounds = b })
 			},
-			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {
+			func(c *ui.Ctx, h ui.Node, _ pane.SashState) {
 				h.OnLayout(func(b, _ geom.RectF) { sashBounds = b })
 			},
 			pane.SplitPaneOpts{
@@ -158,7 +158,7 @@ func TestSplitPaneVerticalDragAndRatioBounds(t *testing.T) {
 				MaxRatio:    0.80,
 			},
 		).Size(ui.Px(200), ui.Px(310))
-	}, uitest.TestViewOptions{Width: 200, Height: 310, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 310, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -196,13 +196,13 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 	var firstBounds geom.RectF
 
 	// Width = 206, SashSize = 6 -> avail = 200.
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.SplitPane(c, ratio,
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.OnLayout(func(b, _ geom.RectF) { firstBounds = b })
 			},
-			func(c *ui.Ctx, h ui.Handle) {},
-			func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
+			func(c *ui.Ctx, h ui.Node) {},
+			func(c *ui.Ctx, h ui.Node, st pane.SashState) {
 				sashKey = h.Key()
 				lastSash = st
 			},
@@ -219,7 +219,7 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 				TestID:      "split-sash",
 			},
 		).Size(ui.Px(206), ui.Px(120))
-	}, uitest.TestViewOptions{Width: 206, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 206, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -319,11 +319,11 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 	ratio := ui.NewState[float32](0.5)
 	var sashKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.SplitPane(c, ratio,
-			func(c *ui.Ctx, h ui.Handle) {},
-			func(c *ui.Ctx, h ui.Handle) {},
-			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {
+			func(c *ui.Ctx, h ui.Node) {},
+			func(c *ui.Ctx, h ui.Node) {},
+			func(c *ui.Ctx, h ui.Node, _ pane.SashState) {
 				sashKey = h.Key()
 			},
 			pane.SplitPaneOpts{
@@ -332,7 +332,7 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 				Disabled:    true,
 			},
 		).Size(ui.Px(206), ui.Px(100))
-	}, uitest.TestViewOptions{Width: 206, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 206, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

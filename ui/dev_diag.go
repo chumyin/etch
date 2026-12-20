@@ -28,7 +28,7 @@ type DevDiagnostics struct {
 	ScopeRebuilds uint64
 }
 
-func (dv DevView) SetDiagnostics(on bool) {
+func (dv DevRoot) SetDiagnostics(on bool) {
 	if dv.v == nil {
 		return
 	}
@@ -43,7 +43,7 @@ func (dv DevView) SetDiagnostics(on bool) {
 	}
 }
 
-func (dv DevView) SetCallsites(on bool) {
+func (dv DevRoot) SetCallsites(on bool) {
 	if dv.v == nil {
 		return
 	}
@@ -67,11 +67,11 @@ func (dv DevView) SetCallsites(on bool) {
 	}
 }
 
-func (dv DevView) CallsitesEnabled() bool {
+func (dv DevRoot) CallsitesEnabled() bool {
 	return dv.v != nil && dv.v.dev != nil && dv.v.dev.callsitesEnabled.Load()
 }
 
-func (dv DevView) ClearDiagnostics() {
+func (dv DevRoot) ClearDiagnostics() {
 	if dv.v == nil || dv.v.dev == nil {
 		return
 	}
@@ -81,7 +81,7 @@ func (dv DevView) ClearDiagnostics() {
 	dv.v.dev.mu.Unlock()
 }
 
-func (dv DevView) Diagnostics() DevDiagnostics {
+func (dv DevRoot) Diagnostics() DevDiagnostics {
 	if dv.v == nil || dv.v.dev == nil {
 		return DevDiagnostics{}
 	}
@@ -95,7 +95,7 @@ func (dv DevView) Diagnostics() DevDiagnostics {
 }
 
 // warningsSnapshot converts View.Dev().Diagnostics() into ctl.DevWarningsResult.
-func (dv DevView) warningsSnapshot() ctl.DevWarningsResult {
+func (dv DevRoot) warningsSnapshot() ctl.DevWarningsResult {
 	diag := dv.Diagnostics()
 	out := ctl.DevWarningsResult{Total: uint64(len(diag.Warnings))}
 	for _, w := range diag.Warnings {
@@ -113,7 +113,7 @@ func (dv DevView) warningsSnapshot() ctl.DevWarningsResult {
 	return out
 }
 
-func (v *View) devCallsiteSafe(id NodeID) string {
+func (v *Root) devCallsiteSafe(id NodeID) string {
 	if v == nil || v.dev == nil || !v.dev.hasCallsites.Load() {
 		return ""
 	}
@@ -123,7 +123,7 @@ func (v *View) devCallsiteSafe(id NodeID) string {
 	return loc
 }
 
-func (v *View) devRecordScopeRebuild(sc scopeID) {
+func (v *Root) devRecordScopeRebuild(sc scopeID) {
 	if v.dev == nil {
 		return
 	}
@@ -173,7 +173,7 @@ func (v *View) devRecordScopeRebuild(sc scopeID) {
 	}
 }
 
-func (v *View) devSetScopeTrigger(sc scopeID, trigger string) {
+func (v *Root) devSetScopeTrigger(sc scopeID, trigger string) {
 	if v.dev == nil {
 		return
 	}
@@ -190,7 +190,7 @@ func (v *View) devSetScopeTrigger(sc scopeID, trigger string) {
 	v.dev.mu.Unlock()
 }
 
-func (v *View) hasNodeCallsite(id NodeID) bool {
+func (v *Root) hasNodeCallsite(id NodeID) bool {
 	if v.dev == nil || !v.dev.hasCallsites.Load() {
 		return false
 	}
@@ -200,7 +200,7 @@ func (v *View) hasNodeCallsite(id NodeID) bool {
 	return ok
 }
 
-func (v *View) captureNodeCallsite(id NodeID) {
+func (v *Root) captureNodeCallsite(id NodeID) {
 	if v.dev == nil || !v.dev.callsitesEnabled.Load() {
 		return
 	}
@@ -216,7 +216,7 @@ func (v *View) captureNodeCallsite(id NodeID) {
 	}
 }
 
-func (v *View) deleteNodeCallsite(id NodeID) {
+func (v *Root) deleteNodeCallsite(id NodeID) {
 	if v.dev != nil && v.dev.hasCallsites.Load() {
 		v.dev.mu.Lock()
 		delete(v.dev.callsites, id)
@@ -225,7 +225,7 @@ func (v *View) deleteNodeCallsite(id NodeID) {
 	}
 }
 
-func (v *View) emitDevWarning(kind, severity, key, msg, suggestion string, nid NodeID, scID scopeID, callsite string) {
+func (v *Root) emitDevWarning(kind, severity, key, msg, suggestion string, nid NodeID, scID scopeID, callsite string) {
 	if v == nil || v.dev == nil {
 		return
 	}

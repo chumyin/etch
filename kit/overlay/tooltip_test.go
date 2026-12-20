@@ -12,7 +12,7 @@ import (
 	"ekesti.dev/etch/ui/uitest"
 )
 
-func stepDuration(tv *uitest.TestView, d time.Duration) {
+func stepDuration(tv *uitest.TestRoot, d time.Duration) {
 	rem := d
 	for rem > 0 {
 		dt := 16 * time.Millisecond
@@ -44,16 +44,16 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	bgClicks := 0
 	var trigKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Tooltip(c,
-				func(c *ui.Ctx, h ui.Handle) {
+				func(c *ui.Ctx, h ui.Node) {
 					trigKey = h.Key()
 					h.Pos(20, 20).Size(ui.Px(80), ui.Px(28)).Body(func() {
 						ui.Text(c, "Save", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+				func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 					h.Size(ui.Px(100), ui.Px(28)).Body(func() {
 						ui.Text(c, "Save changes", text.Style{Size: 12})
 					})
@@ -69,7 +69,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 				bgClicks++
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	}
 
 	// Re-focus (blur first so Focus fires OnFocus again), then PointerDown on trigger closes it.
-	tv.View().Blur()
+	tv.Root().Blur()
 	tv.StepFrame(16 * time.Millisecond)
 	tv.Focus(trigKey)
 	tv.Settle(30)
@@ -164,25 +164,25 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 	t.Parallel()
 	disabled := ui.NewState(false)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 				OpenDelay: 160 * time.Millisecond,
 				SkipDelay: 200 * time.Millisecond,
 			}, func() {
 				overlay.Tooltip(c,
-					func(c *ui.Ctx, h ui.Handle) { h.Pos(10, 10).Size(ui.Px(60), ui.Px(25)) },
-					func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) { h.Size(ui.Px(60), ui.Px(20)) },
+					func(c *ui.Ctx, h ui.Node) { h.Pos(10, 10).Size(ui.Px(60), ui.Px(25)) },
+					func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) { h.Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "First", Disabled: disabled.Get(c)},
 				)
 				overlay.Tooltip(c,
-					func(c *ui.Ctx, h ui.Handle) { h.Pos(100, 10).Size(ui.Px(60), ui.Px(25)) },
-					func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) { h.Size(ui.Px(60), ui.Px(20)) },
+					func(c *ui.Ctx, h ui.Node) { h.Pos(100, 10).Size(ui.Px(60), ui.Px(25)) },
+					func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) { h.Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "Second"},
 				)
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 	showTip := ui.NewState(true)
 	openDelay := time.Duration(0)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			hintRef := ui.Use[ui.Ref](c)
 			ui.Box(c).Ref(hintRef).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
@@ -265,7 +265,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 			if showTip.Get(c) {
 				ui.Key(c, "tip", func() {
 					overlay.Tooltip(c,
-						func(c *ui.Ctx, h ui.Handle) {
+						func(c *ui.Ctx, h ui.Node) {
 							h.Pos(20, 20).Size(ui.Px(80), ui.Px(24)).
 								Access(ui.Access{
 									Role:        input.RoleLink,
@@ -273,7 +273,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 									DescribedBy: []*ui.Ref{hintRef},
 								})
 						},
-						func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+						func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 							h.Size(ui.Px(120), ui.Px(36)).Body(func() {
 								ui.Text(c, "Interactive tip", text.Style{Size: 12})
 							})
@@ -295,7 +295,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 				})
 			}
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -369,20 +369,20 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 	openDelay := time.Duration(0)
 	tipBuilt := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		_ = rev.Get(c)
 		overlay.Dialog(c, dlgOpen, func(c *ui.Ctx, d overlay.DialogParts) {
 			d.Backdrop.Size(ui.Fill, ui.Fill)
 			d.Panel.Pos(10, 10).Size(ui.Px(260), ui.Px(150)).Body(func() {
 				overlay.Tooltip(c,
-					func(c *ui.Ctx, h ui.Handle) {
+					func(c *ui.Ctx, h ui.Node) {
 						h.Pos(20, 20).Size(ui.Px(90), ui.Px(26)).
 							Access(ui.Access{
 								Role:  input.RoleButton,
 								Label: "InfoBtn",
 							})
 					},
-					func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 						tipBuilt++
 						h.Size(ui.Px(110), ui.Px(28)).Body(func() {
 							ui.Text(c, "Dialog hint", text.Style{Size: 12})
@@ -404,7 +404,7 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 			Label:  "Settings",
 			ZOrder: 100,
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -468,7 +468,7 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 	callerFocus := 0
 	callerBlur := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 			OpenDelay: openDelay,
 			SkipDelay: warmupWindow,
@@ -487,7 +487,7 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 					Body(func() {
 						ui.Text(c, "Copy", text.Style{Size: 13})
 					})
-				elA = overlay.AttachTooltip(c, elA, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+				elA = overlay.AttachTooltip(c, elA, func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 					h.Size(ui.Px(90), ui.Px(24)).Body(func() { ui.Text(c, "Copy item", text.Style{Size: 12}) })
 				}, overlay.TooltipOpts{Label: "Copy item"})
 				keyA = elA.Key()
@@ -495,13 +495,13 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 				elB := ui.Box(c).Pos(90, 10).Size(ui.Px(60), ui.Px(28)).Focusable().Body(func() {
 					ui.Text(c, "Paste", text.Style{Size: 13})
 				})
-				elB = overlay.AttachTooltip(c, elB, func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+				elB = overlay.AttachTooltip(c, elB, func(c *ui.Ctx, h ui.Node, _ overlay.OverlayState) {
 					h.Size(ui.Px(90), ui.Px(24)).Body(func() { ui.Text(c, "Paste item", text.Style{Size: 12}) })
 				}, overlay.TooltipOpts{Label: "Paste item"})
 				keyB = elB.Key()
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 180, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 180, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -543,7 +543,7 @@ func TestAttachTooltipWarmHandoffFocusAndDismiss(t *testing.T) {
 	if _, ok := tv.FindByRole(input.RoleTooltip, "Paste item"); !ok {
 		t.Fatal("expected AttachTooltip Paste item to open on Focus")
 	}
-	tv.View().Blur()
+	tv.Root().Blur()
 	tv.StepFrame(16 * time.Millisecond)
 	if tree, _ := tv.Harness().AccessTree(); countTooltipNodes(tree) != 0 {
 		t.Fatalf("expected AttachTooltip closed on Blur, got %d", countTooltipNodes(tree))

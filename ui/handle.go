@@ -7,39 +7,39 @@ import (
 	"ekesti.dev/etch/gfx/text"
 )
 
-// Handle is a 16 B pointer-free value identifying a reconciled node during build.
-type Handle struct {
+// Node is a 16 B pointer-free value identifying a reconciled node during build.
+type Node struct {
 	c   *Ctx
 	id  NodeID
 	gen uint32
 }
 
-var _ = [1]struct{}{}[unsafe.Sizeof(Handle{})-16]
+var _ = [1]struct{}{}[unsafe.Sizeof(Node{})-16]
 
-func (h Handle) Valid() bool { return h.ok() }
+func (h Node) Valid() bool { return h.ok() }
 
-func newHandle(c *Ctx, kind nodeKind) Handle {
+func newHandle(c *Ctx, kind nodeKind) Node {
 	h, _ := newHandleFlag(c, kind)
 	return h
 }
 
-func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
+func newHandleFlag(c *Ctx, kind nodeKind) (Node, bool) {
 	if c == nil || c.v == nil || c.curParent == 0 {
-		return Handle{}, false
+		return Node{}, false
 	}
 	id, reused := c.v.reconcileChild(c.curParent, 0, kind)
-	return Handle{c: c, id: id, gen: c.v.hdr(id).Gen}, reused
+	return Node{c: c, id: id, gen: c.v.hdr(id).Gen}, reused
 }
 
-func Box(c *Ctx) Handle                    { return newHandle(c, nodeBox) }
-func Row(c *Ctx) Handle                    { return newHandle(c, nodeRow) }
-func Col(c *Ctx) Handle                    { return newHandle(c, nodeCol) }
-func Wrap(c *Ctx) Handle                   { return newHandle(c, nodeWrap) }
-func Grid(c *Ctx) Handle                   { return newHandle(c, nodeGrid) }
-func ZStack(c *Ctx) Handle                 { return newHandle(c, nodeZStack) }
-func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).customLayout(l) }
+func Box(c *Ctx) Node                    { return newHandle(c, nodeBox) }
+func Row(c *Ctx) Node                    { return newHandle(c, nodeRow) }
+func Col(c *Ctx) Node                    { return newHandle(c, nodeCol) }
+func Wrap(c *Ctx) Node                   { return newHandle(c, nodeWrap) }
+func Grid(c *Ctx) Node                   { return newHandle(c, nodeGrid) }
+func ZStack(c *Ctx) Node                 { return newHandle(c, nodeZStack) }
+func Custom(c *Ctx, l CustomLayout) Node { return Box(c).customLayout(l) }
 
-func Spacer(c *Ctx) Handle {
+func Spacer(c *Ctx) Node {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
 		v := h.c.v
@@ -62,7 +62,7 @@ func Spacer(c *Ctx) Handle {
 	return h
 }
 
-func Text(c *Ctx, s string, styles ...TextStyle) Handle {
+func Text(c *Ctx, s string, styles ...TextStyle) Node {
 	var st TextStyle
 	for _, x := range styles {
 		st = mergeTextStyleOver(st, x)
@@ -70,7 +70,7 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 	return buildTextNode(c, s, nil, st)
 }
 
-func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
+func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Node {
 	var st TextStyle
 	for _, x := range styles {
 		st = mergeTextStyleOver(st, x)
@@ -78,7 +78,7 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 	return buildTextNode(c, "", src, st)
 }
 
-func buildTextNode(c *Ctx, s string, src *text.Source, style TextStyle) Handle {
+func buildTextNode(c *Ctx, s string, src *text.Source, style TextStyle) Node {
 	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
 		return h
@@ -109,7 +109,7 @@ func buildTextNode(c *Ctx, s string, src *text.Source, style TextStyle) Handle {
 	return h
 }
 
-func (h Handle) Size(w, hSize Size) Handle {
+func (h Node) Size(w, hSize Size) Node {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		if st.W != w || st.H != hSize {
@@ -119,20 +119,20 @@ func (h Handle) Size(w, hSize Size) Handle {
 	}
 	return h
 }
-func (h Handle) Fill() Handle { return h.Size(Fill, Fill) }
-func (h Handle) W(w Size) Handle {
+func (h Node) Fill() Node { return h.Size(Fill, Fill) }
+func (h Node) W(w Size) Node {
 	if h.ok() {
 		return h.Size(w, h.c.v.sty(h.id).H)
 	}
 	return h
 }
-func (h Handle) H(s Size) Handle {
+func (h Node) H(s Size) Node {
 	if h.ok() {
 		return h.Size(h.c.v.sty(h.id).W, s)
 	}
 	return h
 }
-func (h Handle) setPad(e Edge, logical bool) Handle {
+func (h Node) setPad(e Edge, logical bool) Node {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		hdr := h.c.v.hdr(h.id)
@@ -149,11 +149,11 @@ func (h Handle) setPad(e Edge, logical bool) Handle {
 	}
 	return h
 }
-func (h Handle) Pad(e Edge) Handle                 { return h.setPad(e, false) }
-func (h Handle) PadAll(dp float32) Handle          { return h.Pad(PadAll(dp)) }
-func (h Handle) PadXY(x, y float32) Handle         { return h.Pad(PadXY(x, y)) }
-func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
-func (h Handle) PadStart(dp float32) Handle {
+func (h Node) Pad(e Edge) Node                 { return h.setPad(e, false) }
+func (h Node) PadAll(dp float32) Node          { return h.Pad(EdgeAll(dp)) }
+func (h Node) PadXY(x, y float32) Node         { return h.Pad(EdgeXY(x, y)) }
+func (h Node) PadTRBL(t, r, b, l float32) Node { return h.Pad(EdgeTRBL(t, r, b, l)) }
+func (h Node) PadStart(dp float32) Node {
 	if h.ok() {
 		e := h.c.v.sty(h.id).Pad
 		e.Left = dp
@@ -161,7 +161,7 @@ func (h Handle) PadStart(dp float32) Handle {
 	}
 	return h
 }
-func (h Handle) PadEnd(dp float32) Handle {
+func (h Node) PadEnd(dp float32) Node {
 	if h.ok() {
 		e := h.c.v.sty(h.id).Pad
 		e.Right = dp
@@ -169,8 +169,8 @@ func (h Handle) PadEnd(dp float32) Handle {
 	}
 	return h
 }
-func (h Handle) Gap(dp float32) Handle { return h.RowColGap(dp, dp) }
-func (h Handle) RowColGap(row, col float32) Handle {
+func (h Node) Gap(dp float32) Node { return h.RowColGap(dp, dp) }
+func (h Node) RowColGap(row, col float32) Node {
 	if h.ok() {
 		if st := h.c.v.sty(h.id); st.GapRow != row || st.GapCol != col {
 			st.GapRow, st.GapCol = row, col
@@ -182,7 +182,7 @@ func (h Handle) RowColGap(row, col float32) Handle {
 	}
 	return h
 }
-func (h Handle) Align(main, cross Align) Handle {
+func (h Node) Align(main, cross Align) Node {
 	if h.ok() {
 		if st := h.c.v.sty(h.id); st.MainAlign != main || st.CrossAlign != cross {
 			crossChanged := st.CrossAlign != cross
@@ -195,76 +195,76 @@ func (h Handle) Align(main, cross Align) Handle {
 	}
 	return h
 }
-func (h Handle) Center() Handle { return h.Align(AlignCenter, AlignCenter) }
-func (h Handle) Cross(cross Align) Handle {
+func (h Node) Center() Node { return h.Align(AlignCenter, AlignCenter) }
+func (h Node) Cross(cross Align) Node {
 	if h.ok() {
 		return h.Align(h.c.v.sty(h.id).MainAlign, cross)
 	}
 	return h
 }
-func (h Handle) Justify(main Align) Handle {
+func (h Node) Justify(main Align) Node {
 	if h.ok() {
 		return h.Align(main, h.c.v.sty(h.id).CrossAlign)
 	}
 	return h
 }
-func (h Handle) AlignSelf(a Align) Handle {
+func (h Node) AlignSelf(a Align) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).AlignSelf, h.c.v.sty(h.id).HasAlignSelf = a, true
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) AlignContent(a Align) Handle {
+func (h Node) AlignContent(a Align) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).AlignContent = a
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) MinW(w Size) Handle {
+func (h Node) MinW(w Size) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).MinW = w
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) MinH(s Size) Handle {
+func (h Node) MinH(s Size) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).MinH = s
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) MaxW(w Size) Handle {
+func (h Node) MaxW(w Size) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).MaxW = w
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) MaxH(s Size) Handle {
+func (h Node) MaxH(s Size) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).MaxH = s
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) Aspect(ratio float32) Handle {
+func (h Node) Aspect(ratio float32) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).Aspect = max(ratio, 0)
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) Shrink(weight float32) Handle {
+func (h Node) Shrink(weight float32) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).Shrink, h.c.v.sty(h.id).HasShrink = max(weight, 0), true
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) setGrid(fn func(*gridTracksState)) Handle {
+func (h Node) setGrid(fn func(*gridTracksState)) Node {
 	if h.ok() {
 		v := h.c.v
 		g := v.grids[h.id]
@@ -274,26 +274,26 @@ func (h Handle) setGrid(fn func(*gridTracksState)) Handle {
 	}
 	return h
 }
-func (h Handle) GridCols(tracks ...Track) Handle {
+func (h Node) GridCols(tracks ...Track) Node {
 	return h.setGrid(func(g *gridTracksState) { g.cols = append(g.cols[:0], tracks...) })
 }
-func (h Handle) GridRows(tracks ...Track) Handle {
+func (h Node) GridRows(tracks ...Track) Node {
 	return h.setGrid(func(g *gridTracksState) { g.rows = append(g.rows[:0], tracks...) })
 }
-func (h Handle) GridAutoRows(t Track) Handle {
+func (h Node) GridAutoRows(t Track) Node {
 	return h.setGrid(func(g *gridTracksState) { g.autoRow = t })
 }
-func (h Handle) GridAutoCols(t Track) Handle {
+func (h Node) GridAutoCols(t Track) Node {
 	return h.setGrid(func(g *gridTracksState) { g.autoCol = t })
 }
-func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
+func (h Node) GridAutoFlow(f GridAutoFlow) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).GridFlow = f
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
+func (h Node) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Node {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		st.GridColStart, st.GridRowStart = int16(max(colStart, 0)), int16(max(rowStart, 0))
@@ -302,14 +302,14 @@ func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 	}
 	return h
 }
-func (h Handle) Span(cols, rows int) Handle {
+func (h Node) Span(cols, rows int) Node {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		return h.GridPlacement(int(st.GridColStart), int(st.GridRowStart), cols, rows)
 	}
 	return h
 }
-func (h Handle) Collapsed() Handle {
+func (h Node) Collapsed() Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).Flags |= nodeFlagCollapsed
 		h.c.v.markFocusNode(h.id)
@@ -317,7 +317,7 @@ func (h Handle) Collapsed() Handle {
 	}
 	return h
 }
-func (h Handle) Dir(d Dir) Handle {
+func (h Node) Dir(d Dir) Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).Dir = d
 		h.c.v.markLayoutFacetDirty(h.id)
@@ -325,14 +325,14 @@ func (h Handle) Dir(d Dir) Handle {
 	return h
 }
 
-func (h Handle) modText(fn func(*textNodeState) bool) Handle {
+func (h Node) modText(fn func(*textNodeState) bool) Node {
 	if tx := h.curText(); tx != nil && fn(tx) {
 		tx.dirty = true
 		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-func (h Handle) TextOpts(o TextOpts) Handle {
+func (h Node) TextOpts(o TextOpts) Node {
 	return h.modText(func(tx *textNodeState) bool {
 		if tx.opts.equal(o) {
 			return false
@@ -341,7 +341,7 @@ func (h Handle) TextOpts(o TextOpts) Handle {
 		return true
 	})
 }
-func (h Handle) MaxLines(n int) Handle {
+func (h Node) MaxLines(n int) Node {
 	return h.modText(func(tx *textNodeState) bool {
 		if tx.opts.MaxLines == n {
 			return false
@@ -350,7 +350,7 @@ func (h Handle) MaxLines(n int) Handle {
 		return true
 	})
 }
-func (h Handle) Truncate(m TruncateMode) Handle {
+func (h Node) Truncate(m TruncateMode) Node {
 	return h.modText(func(tx *textNodeState) bool {
 		if tx.opts.Truncate == m {
 			return false
@@ -359,7 +359,7 @@ func (h Handle) Truncate(m TruncateMode) Handle {
 		return true
 	})
 }
-func (h Handle) NoWrap() Handle {
+func (h Node) NoWrap() Node {
 	return h.modText(func(tx *textNodeState) bool {
 		if tx.opts.NoWrap {
 			return false
@@ -368,7 +368,7 @@ func (h Handle) NoWrap() Handle {
 		return true
 	})
 }
-func (h Handle) TextAlign(a TextAlign) Handle {
+func (h Node) TextAlign(a TextAlign) Node {
 	return h.modText(func(tx *textNodeState) bool {
 		if tx.opts.Align == a {
 			return false
@@ -377,13 +377,13 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 		return true
 	})
 }
-func (h Handle) curText() *textNodeState {
+func (h Node) curText() *textNodeState {
 	if h.ok() {
 		return h.c.v.nodeText(h.id)
 	}
 	return nil
 }
-func (h Handle) Pos(x, y float32) Handle {
+func (h Node) Pos(x, y float32) Node {
 	if h.ok() {
 		h.c.v.sty(h.id).PosX, h.c.v.sty(h.id).PosY = x, y
 		h.c.v.hdr(h.id).Flags |= nodeFlagExplicitPos | nodeFlagFloat
@@ -391,14 +391,14 @@ func (h Handle) Pos(x, y float32) Handle {
 	}
 	return h
 }
-func (h Handle) Float() Handle {
+func (h Node) Absolute() Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFloat
 		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
-func (h Handle) Inset(e Edge) Handle {
+func (h Node) Inset(e Edge) Node {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		st.Inset, st.InsetMask = e, 0xF
@@ -407,11 +407,11 @@ func (h Handle) Inset(e Edge) Handle {
 	}
 	return h
 }
-func (h Handle) InsetTop(dp float32) Handle    { return h.setInsetBit(0, dp) }
-func (h Handle) InsetRight(dp float32) Handle  { return h.setInsetBit(1, dp) }
-func (h Handle) InsetBottom(dp float32) Handle { return h.setInsetBit(2, dp) }
-func (h Handle) InsetLeft(dp float32) Handle   { return h.setInsetBit(3, dp) }
-func (h Handle) setInsetBit(axis uint8, dp float32) Handle {
+func (h Node) InsetTop(dp float32) Node    { return h.setInsetBit(0, dp) }
+func (h Node) InsetRight(dp float32) Node  { return h.setInsetBit(1, dp) }
+func (h Node) InsetBottom(dp float32) Node { return h.setInsetBit(2, dp) }
+func (h Node) InsetLeft(dp float32) Node   { return h.setInsetBit(3, dp) }
+func (h Node) setInsetBit(axis uint8, dp float32) Node {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		ptrs := [4]*float32{&st.Inset.Top, &st.Inset.Right, &st.Inset.Bottom, &st.Inset.Left}
@@ -422,7 +422,7 @@ func (h Handle) setInsetBit(axis uint8, dp float32) Handle {
 	}
 	return h
 }
-func (h Handle) anchorTo(target *Ref, opts ...AnchorOpts) Handle {
+func (h Node) anchorTo(target *Ref, opts ...AnchorOpts) Node {
 	if h.ok() && target != nil {
 		var o AnchorOpts
 		if len(opts) > 0 {
@@ -435,7 +435,7 @@ func (h Handle) anchorTo(target *Ref, opts ...AnchorOpts) Handle {
 	}
 	return h
 }
-func (h Handle) customLayout(l CustomLayout) Handle {
+func (h Node) customLayout(l CustomLayout) Node {
 	if h.ok() && l != nil {
 		setNodeSparse(h.c.v, h.id, sparseCustom, &h.c.v.customs, l)
 		h.c.v.sty(h.id).HasCustom = true
@@ -443,7 +443,7 @@ func (h Handle) customLayout(l CustomLayout) Handle {
 	}
 	return h
 }
-func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
+func (h Node) OnLayout(fn func(bounds, visible geom.RectF)) Node {
 	if h.ok() && fn != nil {
 		v := h.c.v
 		if v.sty(h.id).HasOnLayout {
@@ -459,7 +459,7 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 // when the node unmounts during reconciliation or on View.Detach(). Unlike
 // positional Use disposers, OnUnmount is attached to the node and safe inside
 // conditionals. Multiple OnUnmount calls on the same Handle chain in order.
-func (h Handle) OnUnmount(fn func()) Handle {
+func (h Node) OnUnmount(fn func()) Node {
 	if h.ok() && fn != nil {
 		v := h.c.v
 		if v.hdr(h.id).SparseMask&sparseOnUnmount != 0 {
@@ -469,7 +469,7 @@ func (h Handle) OnUnmount(fn func()) Handle {
 	}
 	return h
 }
-func (h Handle) Scroll(opts ...ScrollOpts) Handle {
+func (h Node) Scroll(opts ...ScrollOpts) Node {
 	if !h.ok() {
 		return h
 	}
@@ -488,7 +488,7 @@ func (h Handle) Scroll(opts ...ScrollOpts) Handle {
 	v.markLayoutFacetDirty(h.id)
 	return h
 }
-func (h Handle) Sticky(opts StickyOpts) Handle {
+func (h Node) Sticky(opts StickyOpts) Node {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseSticky, &h.c.v.stickies, opts)
 		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
@@ -496,7 +496,7 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 	return h
 }
 
-func (h Handle) Body(fn func()) Handle {
+func (h Node) Body(fn func()) Node {
 	if h.ok() && fn != nil {
 		// Re-entrant: when already declaring this node's children (e.g. a kit
 		// control declared internal parts and then invokes a caller render

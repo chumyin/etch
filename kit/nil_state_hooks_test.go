@@ -20,16 +20,16 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 	var popContainerSeen, rowHookSeen bool
 	var popDismiss []ui.DismissReason
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(6).Body(func() {
 			// Single-root controls with nil states and returned ui.Handle chaining.
-			control.ToggleButton(c, nil, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.ToggleButton(c, nil, func(c *ui.Ctx, h ui.Node, on bool) {
 				h.Size(ui.Px(80), ui.Px(24)).Body(func() { ui.Text(c, "TB", text.Style{Size: 12}) })
 			}).TestID("nil-tb")
-			control.Checkbox(c, nil, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
+			control.Checkbox(c, nil, func(c *ui.Ctx, h ui.Node, st control.CheckState) {
 				h.Size(ui.Px(80), ui.Px(24)).Body(func() { ui.Text(c, "CB", text.Style{Size: 12}) })
 			}).TestID("nil-cb")
-			control.Switch(c, nil, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.Switch(c, nil, func(c *ui.Ctx, h ui.Node, on bool) {
 				h.Size(ui.Px(80), ui.Px(24)).Body(func() { ui.Text(c, "SW", text.Style{Size: 12}) })
 			}).TestID("nil-sw")
 			control.Slider(c, nil, func(c *ui.Ctx, p control.SliderParts) {
@@ -39,10 +39,10 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 				p.Root.Size(ui.Px(100), ui.Px(20))
 			}).TestID("nil-rs")
 			control.Disclosure(c, nil,
-				func(c *ui.Ctx, h ui.Handle, open bool) {
+				func(c *ui.Ctx, h ui.Node, open bool) {
 					h.Size(ui.Px(100), ui.Px(24)).Body(func() { ui.Text(c, "Disc", text.Style{Size: 12}) })
 				},
-				func(c *ui.Ctx, h ui.Handle, _ control.DisclosureState) {
+				func(c *ui.Ctx, h ui.Node, _ control.DisclosureState) {
 					h.Bg(ui.Hex(0xEEEEEE)).Body(func() { ui.Text(c, "Body", text.Style{Size: 12}) })
 				},
 			).TestID("nil-disc")
@@ -54,7 +54,7 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 						ui.Text(c, p.Value, text.Style{Size: 12})
 					})
 				},
-				func(c *ui.Ctx, h ui.Handle, item string, _ collection.ListboxItemState) {
+				func(c *ui.Ctx, h ui.Node, item string, _ collection.ListboxItemState) {
 					h.Size(ui.Px(100), ui.Px(22)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 12})
 					})
@@ -85,7 +85,7 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 
 			// Popover Escape focus restore when child inside popover is focused
 			overlay.Popover(c, popOpen,
-				func(c *ui.Ctx, h ui.Handle, _ bool) {
+				func(c *ui.Ctx, h ui.Node, _ bool) {
 					h.TestID("pop-trig").Size(ui.Px(80), ui.Px(24))
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
@@ -101,7 +101,7 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 420, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 400, Height: 420, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestNilStateHandlesContainerAndRowHooks(t *testing.T) {
 		t.Fatalf("expected DismissEscape, got %v", popDismiss)
 	}
 	trig := tv.MustFindByTestID(t, "pop-trig")
-	if fk, _ := tv.View().FocusedKey(); fk != trig.Key {
+	if fk, _ := tv.Root().FocusedKey(); fk != trig.Key {
 		t.Fatalf("expected Popover Escape to restore focus to trigger %v, got %v", trig.Key, fk)
 	}
 }

@@ -14,9 +14,9 @@ import (
 	"ekesti.dev/etch/ui/uitest"
 )
 
-func newControlTestView(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestView {
+func newControlTestView(t *testing.T, w, h int, build func(c *ui.Ctx)) *uitest.TestRoot {
 	t.Helper()
-	tv, err := uitest.NewTestView(build, uitest.TestViewOptions{Width: w, Height: h, Scale: 1, Backend: "software"})
+	tv, err := uitest.NewTestRoot(build, uitest.TestRootOpts{Width: w, Height: h, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSliderLazySlotsCallerOwnsHierarchy(t *testing.T) {
 				ui.Col(c).Gap(6).Body(func() {
 					ui.Text(c, "Volume", text.Style{Size: 12}).TestID("sl-label")
 					p.Track().TestID("sl-track").Size(ui.Px(200), ui.Px(6)).Body(func() {
-						p.Thumb().Size(ui.Px(10), ui.Px(10)).Float().Pos(p.Fraction*190, -2)
+						p.Thumb().Size(ui.Px(10), ui.Px(10)).Absolute().Pos(p.Fraction*190, -2)
 					})
 				})
 				// Idempotent: a second call returns the same node.
@@ -214,7 +214,7 @@ func TestRadioGroupAndAccordionNonComparableItemKey(t *testing.T) {
 		selected = selected[:0]
 		openSeen = openSeen[:0]
 		ui.Col(c).Body(func() {
-			control.RadioGroup(c, active, items, func(c *ui.Ctx, h ui.Handle, it issue, st control.RadioItemState) {
+			control.RadioGroup(c, active, items, func(c *ui.Ctx, h ui.Node, it issue, st control.RadioItemState) {
 				if st.Selected {
 					selected = append(selected, it.ID)
 				}
@@ -257,7 +257,7 @@ func TestCheckboxGroupAndGroupCheckStateNonComparableItemKey(t *testing.T) {
 	var lastChanged []issue
 
 	tv := newControlTestView(t, 300, 300, func(c *ui.Ctx) {
-		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, h ui.Handle, it issue, checked bool) {
+		control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, h ui.Node, it issue, checked bool) {
 			checkedMap[it.ID] = checked
 			h.TestID("cb-"+it.ID).Size(ui.Px(80), ui.Px(24))
 		}, control.CheckboxGroupOpts[issue]{
@@ -306,9 +306,9 @@ func TestRadioGroupNonComparableWithoutItemKeyPanics(t *testing.T) {
 			t.Fatalf("expected ItemKey panic, got %v", r)
 		}
 	}()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		control.RadioGroup(c, nil, []issue{{ID: "a"}}, func(*ui.Ctx, ui.Handle, issue, control.RadioItemState) {})
-	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		control.RadioGroup(c, nil, []issue{{ID: "a"}}, func(*ui.Ctx, ui.Node, issue, control.RadioItemState) {})
+	}, uitest.TestRootOpts{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err == nil {
 		defer tv.Close()
 		tv.StepFrame(0)

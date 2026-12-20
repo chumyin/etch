@@ -57,7 +57,7 @@ type InputEvent struct {
 	ScrollPhase                sysinput.ScrollPhase
 	Timestamp                  time.Duration
 	HoverSource                HoverSource
-	v                          *View
+	v                          *Root
 	targetID, currentID        NodeID
 	stopProp, prevent, handled bool
 }
@@ -99,25 +99,25 @@ type viewInputAux struct {
 	layoutHoverChain []NodeID
 }
 
-func (v *View) inputAux(create bool) *viewInputAux {
+func (v *Root) inputAux(create bool) *viewInputAux {
 	if v == nil {
 		return nil
 	}
 	return &v.inputAuxState
 }
 
-func (v *View) setCapturedNode(id NodeID) {
+func (v *Root) setCapturedNode(id NodeID) {
 	if aux := v.inputAux(id != 0); aux != nil {
 		aux.captured = id
 	}
 }
-func (v *View) capturedNodeID() NodeID {
+func (v *Root) capturedNodeID() NodeID {
 	if aux := v.inputAux(false); aux != nil && v.nodeAlive(aux.captured) {
 		return aux.captured
 	}
 	return 0
 }
-func (v *View) eachSurface(fn func(any)) {
+func (v *Root) eachSurface(fn func(any)) {
 	if v == nil || v.surf == nil || fn == nil {
 		return
 	}
@@ -126,7 +126,7 @@ func (v *View) eachSurface(fn func(any)) {
 		fn(hs)
 	}
 }
-func (v *View) nodeInteractIf(id NodeID) *interactNodeState {
+func (v *Root) nodeInteractIf(id NodeID) *interactNodeState {
 	if !v.nodeAlive(id) {
 		return nil
 	}
@@ -136,7 +136,7 @@ func (v *View) nodeInteractIf(id NodeID) *interactNodeState {
 	}
 	return v.interactSlot(idx)
 }
-func (v *View) resolveLiveNode(raw uint64, gen uint32) NodeID {
+func (v *Root) resolveLiveNode(raw uint64, gen uint32) NodeID {
 	if v == nil || raw == 0 || raw >= uint64(v.nodeLen()) {
 		return 0
 	}
@@ -146,7 +146,7 @@ func (v *View) resolveLiveNode(raw uint64, gen uint32) NodeID {
 	}
 	return id
 }
-func (v *View) isNodeVisibleInTree(id NodeID) bool {
+func (v *Root) isNodeVisibleInTree(id NodeID) bool {
 	for cur := id; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if v.hdr(cur).Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 			return false
@@ -154,20 +154,20 @@ func (v *View) isNodeVisibleInTree(id NodeID) bool {
 	}
 	return id != 0 && v.nodeAlive(id)
 }
-func (v *View) isNodeDisabled(id NodeID) bool {
+func (v *Root) isNodeDisabled(id NodeID) bool {
 	if !v.nodeAlive(id) || v.hdr(id).Flags&nodeFlagDisabled != 0 {
 		return true
 	}
 	in := v.nodeInteractIf(id)
 	return in != nil && in.hasFocusNode && in.focusNode.Disabled
 }
-func nodeKeySafe(v *View, id NodeID) NodeKey {
+func nodeKeySafe(v *Root, id NodeID) NodeKey {
 	if v == nil || !v.nodeAlive(id) {
 		return 0
 	}
 	return v.hdr(id).Key
 }
-func (v *View) borrowInputEvent() (*InputEvent, int) {
+func (v *Root) borrowInputEvent() (*InputEvent, int) {
 	slot := v.eventDepth
 	if len(v.eventScratch) <= slot {
 		v.eventScratch = append(v.eventScratch, InputEvent{})
@@ -178,7 +178,7 @@ func (v *View) borrowInputEvent() (*InputEvent, int) {
 	return &v.eventScratch[slot], slot
 }
 
-func (v *View) releaseInputEvent(slot int) {
+func (v *Root) releaseInputEvent(slot int) {
 	if slot >= 0 && slot < len(v.eventScratch) {
 		v.eventScratch[slot] = InputEvent{}
 	}

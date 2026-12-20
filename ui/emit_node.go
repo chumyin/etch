@@ -10,7 +10,7 @@ import (
 	"ekesti.dev/etch/internal/rt/hit"
 )
 
-func (v *View) animParentAndRelRect(id NodeID, rect geom.RectF) (uint64, geom.RectF) {
+func (v *Root) animParentAndRelRect(id NodeID, rect geom.RectF) (uint64, geom.RectF) {
 	p := v.hdr(id).Parent
 	for p != 0 && int(p) < v.nodeLen() {
 		ph := v.hdr(p)
@@ -40,7 +40,7 @@ func rectIntersectClip(a, b geom.RectF) geom.RectF {
 	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
-func (v *View) emitChildrenZ(id NodeID, ws *emitWalkState, effZ int32, hasClip bool, clip geom.RectF) bool {
+func (v *Root) emitChildrenZ(id NodeID, ws *emitWalkState, effZ int32, hasClip bool, clip geom.RectF) bool {
 	first := v.hdr(id).FirstChild
 	if first == 0 {
 		return false
@@ -76,7 +76,7 @@ func (v *View) emitChildrenZ(id NodeID, ws *emitWalkState, effZ int32, hasClip b
 	return childSkipped
 }
 
-func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bool, clip geom.RectF) (skipped bool) {
+func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bool, clip geom.RectF) (skipped bool) {
 	if id == 0 || int(id) >= v.nodeLen() {
 		return false
 	}
@@ -956,7 +956,7 @@ func buildLocalTransform2D(tr *transformNodeState, box *layoutBox) (t2, baseT2 s
 	return t2, baseT2
 }
 
-func (v *View) emitAnimNode(
+func (v *Root) emitAnimNode(
 	id NodeID, spec animNodeSpec, vis *visualFacet, box *layoutBox, tr *transformNodeState,
 	rect, dmgRect geom.RectF, xfSlot, parXF uint16,
 	initOpacity float32, hasLayerOp bool, layerOpSlot uint32,
@@ -1112,7 +1112,7 @@ func packHoverSpring(sp SpringSpec) (stiff, damp, mass, sEps, vEps float32) {
 	return stiff, damp, mass, float32(sp.SettleEps), float32(sp.VelocityEps)
 }
 
-func makeInteractiveBind(cb rt.ChannelBind, mask rt.EventMask, st Style, sp SpringSpec) rt.ChannelBind {
+func makeInteractiveBind(cb rt.ChannelBind, mask rt.EventMask, st Visual, sp SpringSpec) rt.ChannelBind {
 	cb.EventMask = mask
 	cb.SuppressHover = mask == rt.EventHover && st.mask&styleSuppressHover != 0
 	cb.SpringStiffness, cb.SpringDamping, cb.SpringMass, cb.SpringSettleEps, cb.SpringVelocityEps = packHoverSpring(sp)
@@ -1124,9 +1124,9 @@ func makeInteractiveBind(cb rt.ChannelBind, mask rt.EventMask, st Style, sp Spri
 	return cb
 }
 
-func (v *View) bindInteractiveTransforms(id NodeID, gen uint32, xfSlot uint16, box *layoutBox, tr *transformNodeState, bounds geom.RectF, spec Interactive) {
+func (v *Root) bindInteractiveTransforms(id NodeID, gen uint32, xfSlot uint16, box *layoutBox, tr *transformNodeState, bounds geom.RectF, spec Interactive) {
 	ox, oy := transformOriginXY(tr, box)
-	emit := func(mask rt.EventMask, st Style) {
+	emit := func(mask rt.EventMask, st Visual) {
 		if !st.hasTransform() {
 			return
 		}
@@ -1149,8 +1149,8 @@ func (v *View) bindInteractiveTransforms(id NodeID, gen uint32, xfSlot uint16, b
 	emit(rt.EventFocusVisible, spec.Focus)
 }
 
-func (v *View) bindInteractiveOpacity(id NodeID, gen uint32, opSlot uint32, initOpacity float32, bounds geom.RectF, spec Interactive) {
-	emit := func(mask rt.EventMask, st Style) {
+func (v *Root) bindInteractiveOpacity(id NodeID, gen uint32, opSlot uint32, initOpacity float32, bounds geom.RectF, spec Interactive) {
+	emit := func(mask rt.EventMask, st Visual) {
 		if st.mask&styleOpacity == 0 {
 			return
 		}
@@ -1166,8 +1166,8 @@ func (v *View) bindInteractiveOpacity(id NodeID, gen uint32, opSlot uint32, init
 	emit(rt.EventFocusVisible, spec.Focus)
 }
 
-func (v *View) bindInteractiveBg(id NodeID, gen uint32, itemSlot uint32, baseBg [4]float32, bounds geom.RectF, spec Interactive) {
-	emit := func(mask rt.EventMask, st Style) {
+func (v *Root) bindInteractiveBg(id NodeID, gen uint32, itemSlot uint32, baseBg [4]float32, bounds geom.RectF, spec Interactive) {
+	emit := func(mask rt.EventMask, st Visual) {
 		if st.mask&styleBg == 0 {
 			return
 		}
@@ -1182,8 +1182,8 @@ func (v *View) bindInteractiveBg(id NodeID, gen uint32, itemSlot uint32, baseBg 
 	emit(rt.EventFocusVisible, spec.Focus)
 }
 
-func (v *View) bindInteractiveBorder(id NodeID, gen uint32, itemSlot uint32, baseBorder [4]float32, bounds geom.RectF, spec Interactive) {
-	emit := func(mask rt.EventMask, st Style) {
+func (v *Root) bindInteractiveBorder(id NodeID, gen uint32, itemSlot uint32, baseBorder [4]float32, bounds geom.RectF, spec Interactive) {
+	emit := func(mask rt.EventMask, st Visual) {
 		if st.mask&styleBorder == 0 {
 			return
 		}
@@ -1198,8 +1198,8 @@ func (v *View) bindInteractiveBorder(id NodeID, gen uint32, itemSlot uint32, bas
 	emit(rt.EventFocusVisible, spec.Focus)
 }
 
-func (v *View) bindInteractiveFg(id NodeID, gen uint32, startSlot, endSlot uint32, baseFg [4]float32, bounds geom.RectF, spec Interactive) {
-	emit := func(mask rt.EventMask, st Style) {
+func (v *Root) bindInteractiveFg(id NodeID, gen uint32, startSlot, endSlot uint32, baseFg [4]float32, bounds geom.RectF, spec Interactive) {
+	emit := func(mask rt.EventMask, st Visual) {
 		if st.mask&styleFg == 0 {
 			return
 		}
@@ -1217,7 +1217,7 @@ func (v *View) bindInteractiveFg(id NodeID, gen uint32, startSlot, endSlot uint3
 	emit(rt.EventFocusVisible, spec.Focus)
 }
 
-func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *layoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
+func (v *Root) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *layoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
 	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
 	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
 	chSX, _, okSX := v.resolveFloatChannel(tr.chSX, &v.ctx)
@@ -1253,7 +1253,7 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base sce
 // exceed unit scale (>1.05x) or flip sign. Bounded downscale expressions
 // (e.g. 0.38..1.0 scene transitions or 0.8..1.0 popover reveals) stay crisp on
 // native surfScale bitmap glyphs without paying per-pixel Slug curve cost.
-func (v *View) scaleFloatExceedsUnit(f Float) bool {
+func (v *Root) scaleFloatExceedsUnit(f Channel) bool {
 	if f.handle == 0 {
 		return f.val < 0 || f.val > 1.05
 	}

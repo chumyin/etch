@@ -7,11 +7,11 @@ import (
 	"ekesti.dev/etch/internal/rt/hit"
 )
 
-func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
+func (v *Root) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
 	return v.dispatchInputPathUntil(target, 0, ev, isClick, false)
 }
 
-func (v *View) dispatchInputPathUntil(target, stopBefore NodeID, ev input.SurfaceEvent, isClick, skipCapture bool) (handled, prevented bool) {
+func (v *Root) dispatchInputPathUntil(target, stopBefore NodeID, ev input.SurfaceEvent, isClick, skipCapture bool) (handled, prevented bool) {
 	if target == 0 {
 		return false, false
 	}
@@ -68,7 +68,7 @@ func (v *View) dispatchInputPathUntil(target, stopBefore NodeID, ev input.Surfac
 	return ie.handled, ie.prevent
 }
 
-func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isClick bool, ie *InputEvent) bool {
+func (v *Root) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isClick bool, ie *InputEvent) bool {
 	in := v.nodeInteractIf(nid)
 	var f1, f2 func(*InputEvent)
 	switch {
@@ -148,7 +148,7 @@ func eventKindFromSurface(k input.SurfaceEventKind) EventKind {
 	return 0
 }
 
-func (v *View) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target NodeID) {
+func (v *Root) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target NodeID) {
 	ts := ev.Timestamp
 	if ts == 0 && v != nil {
 		ts = v.Now()
@@ -162,7 +162,7 @@ func (v *View) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target 
 	}
 }
 
-func (v *View) resolveEventTarget(raw uint64, gen uint32, lh hit.RouterResult) NodeID {
+func (v *Root) resolveEventTarget(raw uint64, gen uint32, lh hit.RouterResult) NodeID {
 	if id := v.resolveLiveNode(raw, gen); id != 0 {
 		return id
 	}
@@ -172,7 +172,7 @@ func (v *View) resolveEventTarget(raw uint64, gen uint32, lh hit.RouterResult) N
 	return 0
 }
 
-func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
+func (v *Root) handleL1Event(e rt.Event) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
@@ -371,7 +371,7 @@ func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 	return input.OutcomeIgnored
 }
 
-func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
+func (v *Root) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	if v == nil || v.surf == nil || target == 0 {
 		return false
 	}
@@ -393,7 +393,7 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	return false
 }
 
-func (v *View) dispatchPointerCancelChain(downTarget, upTarget NodeID, ev input.SurfaceEvent) {
+func (v *Root) dispatchPointerCancelChain(downTarget, upTarget NodeID, ev input.SurfaceEvent) {
 	if downTarget != 0 && v.nodeAlive(downTarget) {
 		cancelEv := ev
 		cancelEv.Kind, cancelEv.Canceled = input.PointerCancel, true
@@ -401,7 +401,7 @@ func (v *View) dispatchPointerCancelChain(downTarget, upTarget NodeID, ev input.
 	}
 }
 
-func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, explicitClick NodeID, dropHits []rt.DropHit) {
+func (v *Root) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, explicitClick NodeID, dropHits []rt.DropHit) {
 	var downTarget NodeID
 	if ev.Button == 0 {
 		if len(v.pressedChain) > 0 {
@@ -451,13 +451,13 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 	v.syncTextInputIfFocused()
 }
 
-func (v *View) syncTextInputIfFocused() {
+func (v *Root) syncTextInputIfFocused() {
 	if v.imeActive || (v.focusedNode != 0 && v.hdr(v.focusedNode).Flags&nodeFlagTextInput != 0) {
 		v.syncTextInput()
 	}
 }
 
-func (v *View) dispatchOutsidePress(target NodeID, ev input.SurfaceEvent) {
+func (v *Root) dispatchOutsidePress(target NodeID, ev input.SurfaceEvent) {
 	if len(v.outsidePress) == 0 {
 		return
 	}
@@ -496,7 +496,7 @@ func (v *View) dispatchOutsidePress(target NodeID, ev input.SurfaceEvent) {
 	}
 }
 
-func (v *View) dispatchWindowShortcut(ev input.SurfaceEvent) bool {
+func (v *Root) dispatchWindowShortcut(ev input.SurfaceEvent) bool {
 	if len(v.shortcuts) == 0 || ev.Key == input.KeyUnknown || v.isShortcutCaptureActive() {
 		return false
 	}
@@ -526,7 +526,7 @@ func (v *View) dispatchWindowShortcut(ev input.SurfaceEvent) bool {
 	return false
 }
 
-func (v *View) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
+func (v *Root) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
 	if ev.Mods&input.ModShift != 0 && ev.DX == 0 && ev.DY != 0 {
 		ev.DX, ev.DY = ev.DY, 0
 	}
@@ -545,7 +545,7 @@ func (v *View) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, tar
 	return false
 }
 
-func (v *View) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {
+func (v *Root) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {
 	if !v.nodeAlive(down) || !v.nodeAlive(up) || (ev.Pointer == input.PointerTouch && lh.DragExceeded) {
 		return 0
 	}
@@ -572,7 +572,7 @@ func (v *View) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh h
 	return 0
 }
 
-func (v *View) defaultKeyTarget() NodeID {
+func (v *Root) defaultKeyTarget() NodeID {
 	topModal := v.topModalPortal()
 	allowed := func(id NodeID) bool {
 		return v.nodeAlive(id) && v.isNodeVisibleInTree(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node) || v.isInModalExemptPortal(id))
@@ -594,7 +594,7 @@ func (v *View) defaultKeyTarget() NodeID {
 	return v.rootNode
 }
 
-func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
+func (v *Root) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 	if v.surf == nil {
 		return false
 	}

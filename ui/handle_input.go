@@ -7,7 +7,7 @@ import (
 	"ekesti.dev/etch/sys/input"
 )
 
-func (v *View) ensureInteract(id NodeID) *interactNodeState {
+func (v *Root) ensureInteract(id NodeID) *interactNodeState {
 	return allocPooled(&v.interactPool, &v.interactFree, &v.hdr(id).InteractIdx)
 }
 
@@ -17,7 +17,7 @@ func addSparseNodeID(list *[]NodeID, id NodeID) {
 	}
 }
 
-func (v *View) markSemanticEmitDirty(id NodeID) {
+func (v *Root) markSemanticEmitDirty(id NodeID) {
 	v.markNodeDirty(id, nodeDirtySubtreeEmit)
 	if !v.inScopeBuild {
 		v.markEmitDirty()
@@ -79,7 +79,7 @@ func mergeInput(a, b Input) Input {
 	return out
 }
 
-func (h Handle) Input(inp Input) Handle {
+func (h Node) Input(inp Input) Node {
 	if !h.ok() {
 		return h
 	}
@@ -117,7 +117,7 @@ func (h Handle) Input(inp Input) Handle {
 	return h
 }
 
-func (h Handle) Cursor(cur input.Cursor) Handle {
+func (h Node) Cursor(cur input.Cursor) Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).Cursor = cur
 		if cur != 0 {
@@ -128,18 +128,18 @@ func (h Handle) Cursor(cur input.Cursor) Handle {
 	return h
 }
 
-func (h Handle) OnClick(fn func(*InputEvent)) Handle {
+func (h Node) OnClick(fn func(*InputEvent)) Node {
 	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onClick = chain1(in.onClick, fn) })
 }
 
-func (h Handle) setHitFlag(f hit.NodeFlags) Handle {
+func (h Node) setHitFlag(f hit.NodeFlags) Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).HitFlags |= uint16(f)
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
-func (h Handle) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Handle {
+func (h Node) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Node {
 	if h.ok() {
 		fn(h.c.v.ensureInteract(h.id))
 		h.c.v.hdr(h.id).HitFlags |= uint16(f)
@@ -147,7 +147,7 @@ func (h Handle) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Handle
 	}
 	return h
 }
-func (v *View) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) {
+func (v *Root) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) {
 	nowCap := in.hasFocusNode && in.focusNode.CaptureShortcuts
 	if wasCap != nowCap {
 		if nowCap {
@@ -158,17 +158,17 @@ func (v *View) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) 
 		}
 	}
 }
-func (h Handle) OnPointerDown(fn func(*InputEvent)) Handle {
+func (h Node) OnPointerDown(fn func(*InputEvent)) Node {
 	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onPointerDown = chain1(in.onPointerDown, fn) })
 }
-func (h Handle) OnHover(fn func(entered bool)) Handle {
+func (h Node) OnHover(fn func(entered bool)) Node {
 	return h.setInteract(hit.FlagHoverable, func(in *interactNodeState) { in.onHover = chain1(in.onHover, fn) })
 }
-func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
+func (h Node) OnKeyDown(fn func(*InputEvent)) Node {
 	return h.setInteract(0, func(in *interactNodeState) { in.onKeyDown = chain1(in.onKeyDown, fn) })
 }
 
-func (h Handle) OnOutsidePress(fn func(*InputEvent)) Handle {
+func (h Node) OnOutsidePress(fn func(*InputEvent)) Node {
 	if h.ok() && fn != nil {
 		v := h.c.v
 		if v.hdr(h.id).HitFlags&hitFlagOutsidePress != 0 {
@@ -188,7 +188,7 @@ type ShortcutOpts struct {
 }
 
 type shortcutEntry struct {
-	v      *View
+	v      *Root
 	key    input.Key
 	mods   input.Modifiers
 	fn     func()
@@ -223,7 +223,7 @@ func OnWindowShortcut(c *Ctx, key input.Key, mods input.Modifiers, fn func(), op
 	})
 	ent.key, ent.mods, ent.fn, ent.node, ent.opts = key, mods, fn, c.curParent, o
 }
-func (h Handle) HitSlop(e Edge) Handle {
+func (h Node) HitSlop(e Edge) Node {
 	if h.ok() {
 		h.c.v.box(h.id).HitSlop = [4]float32{e.Top, e.Right, e.Bottom, e.Left}
 		h.c.v.box(h.id).HasHitSlop = true
@@ -231,14 +231,14 @@ func (h Handle) HitSlop(e Edge) Handle {
 	}
 	return h
 }
-func (h Handle) Opaque() Handle        { return h.setHitFlag(hit.FlagOpaque) }
-func (h Handle) PassThrough() Handle   { return h.setHitFlag(hit.FlagPassThrough) }
-func (h Handle) PreserveFocus() Handle { return h.setHitFlag(hit.FlagPreserveFocus) }
+func (h Node) Opaque() Node        { return h.setHitFlag(hit.FlagOpaque) }
+func (h Node) PassThrough() Node   { return h.setHitFlag(hit.FlagPassThrough) }
+func (h Node) PreserveFocus() Node { return h.setHitFlag(hit.FlagPreserveFocus) }
 
 // PassThroughSubtree suppresses pointer hit-testing, hover tracking, and drop targets
 // on this node and all of its descendants (equivalent to CSS pointer-events: none),
 // without marking controls disabled or disturbing keyboard focus.
-func (h Handle) PassThroughSubtree(enabled ...bool) Handle {
+func (h Node) PassThroughSubtree(enabled ...bool) Node {
 	if h.ok() {
 		on := len(enabled) == 0 || enabled[0]
 		hdr := h.c.v.hdr(h.id)
@@ -254,34 +254,34 @@ func (h Handle) PassThroughSubtree(enabled ...bool) Handle {
 	}
 	return h
 }
-func (h Handle) Focusable() Handle {
+func (h Node) Focusable() Node {
 	if h.ok() {
 		h.c.v.markFocusNode(h.id)
 	}
 	return h.setHitFlag(hit.FlagFocusable)
 }
-func (h Handle) DragWindow() Handle { return h.setHitFlag(hit.FlagDragWindow) }
-func (h Handle) TabIndex(idx int) Handle {
+func (h Node) DragWindow() Node { return h.setHitFlag(hit.FlagDragWindow) }
+func (h Node) TabIndex(idx int) Node {
 	if h.ok() {
 		h.c.v.markFocusNode(h.id)
 	}
 	return h.setInteract(0, func(in *interactNodeState) { in.tabIndex, in.hasTabIndex = idx, true })
 }
-func (h Handle) OnFocus(fn func(visible bool)) Handle {
+func (h Node) OnFocus(fn func(visible bool)) Node {
 	if h.ok() && fn != nil {
 		h.c.v.markFocusNode(h.id)
 		return h.setInteract(0, func(in *interactNodeState) { in.onFocus = chain1(in.onFocus, fn) })
 	}
 	return h
 }
-func (h Handle) OnBlur(fn func()) Handle {
+func (h Node) OnBlur(fn func()) Node {
 	if h.ok() && fn != nil {
 		h.c.v.markFocusNode(h.id)
 		return h.setInteract(0, func(in *interactNodeState) { in.onBlur = chainVoid(in.onBlur, fn) })
 	}
 	return h
 }
-func (h Handle) FocusNode(fn FocusNode) Handle {
+func (h Node) Focus(fn FocusNode) Node {
 	if h.ok() {
 		v := h.c.v
 		in := v.ensureInteract(h.id)
@@ -300,13 +300,13 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 	}
 	return h
 }
-func (h Handle) Key() NodeKey {
+func (h Node) Key() NodeKey {
 	if h.ok() {
 		return h.c.v.hdr(h.id).Key
 	}
 	return 0
 }
-func (h Handle) Disabled(disabled bool) Handle {
+func (h Node) Disabled(disabled bool) Node {
 	if h.ok() {
 		if disabled {
 			h.c.v.hdr(h.id).Flags |= nodeFlagDisabled
@@ -318,7 +318,7 @@ func (h Handle) Disabled(disabled bool) Handle {
 	}
 	return h
 }
-func (h Handle) focusTrap() Handle {
+func (h Node) focusTrap() Node {
 	if h.ok() {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFocusTrap
 		h.c.v.hasFocusTraps = true
@@ -328,21 +328,21 @@ func (h Handle) focusTrap() Handle {
 	return h
 }
 
-func (h Handle) DragSource(ds DragSource) Handle {
+func (h Node) DragSource(ds DragSource) Node {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseDragSource, &h.c.v.dragSources, ds)
 		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagDraggable)
 	}
 	return h
 }
-func (h Handle) DropTarget(dt DropTarget) Handle {
+func (h Node) DropTarget(dt DropTarget) Node {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseDropTarget, &h.c.v.dropTargets, dt)
 		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagDropTarget)
 	}
 	return h
 }
-func (h Handle) TextInput(opts TextInputOpts) Handle {
+func (h Node) TextInput(opts TextInputOpts) Node {
 	if h.ok() {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparseTextInput, &v.textInputs, opts)
@@ -357,7 +357,7 @@ func (h Handle) TextInput(opts TextInputOpts) Handle {
 	}
 	return h
 }
-func (h Handle) Access(a Access) Handle {
+func (h Node) Access(a Access) Node {
 	if h.ok() {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparseAccess, &v.accesses, a)
@@ -371,7 +371,7 @@ func (h Handle) Access(a Access) Handle {
 	}
 	return h
 }
-func (h Handle) AccessVirtual(p AccessProvider) Handle {
+func (h Node) AccessVirtual(p AccessProvider) Node {
 	if h.ok() && p != nil {
 		setNodeSparse(h.c.v, h.id, sparseAccessProvider, &h.c.v.accessProviders, p)
 		h.c.v.hdr(h.id).Flags |= nodeFlagAccess
@@ -379,10 +379,10 @@ func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	}
 	return h
 }
-func (h Handle) AddControls(refs ...*Ref) Handle     { return h.addAccessRel(0, refs) }
-func (h Handle) AddDescribedBy(refs ...*Ref) Handle  { return h.addAccessRel(1, refs) }
-func (h Handle) AddErrorMessage(refs ...*Ref) Handle { return h.addAccessRel(2, refs) }
-func (h Handle) SetInvalid(inv bool) Handle {
+func (h Node) AddControls(refs ...*Ref) Node     { return h.addAccessRel(0, refs) }
+func (h Node) AddDescribedBy(refs ...*Ref) Node  { return h.addAccessRel(1, refs) }
+func (h Node) AddErrorMessage(refs ...*Ref) Node { return h.addAccessRel(2, refs) }
+func (h Node) SetInvalid(inv bool) Node {
 	if h.ok() {
 		r := h.c.v.accessRels[h.id]
 		r.invalid = inv
@@ -392,7 +392,7 @@ func (h Handle) SetInvalid(inv bool) Handle {
 	}
 	return h
 }
-func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
+func (h Node) addAccessRel(kind int, refs []*Ref) Node {
 	if h.ok() {
 		r := h.c.v.accessRels[h.id]
 		ptrs := [3]*[]*Ref{&r.controls, &r.describedBy, &r.errorMessage}
@@ -403,7 +403,7 @@ func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
 	}
 	return h
 }
-func (h Handle) TestID(id string) Handle {
+func (h Node) TestID(id string) Node {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseTestID, &h.c.v.testIDs, id)
 	}

@@ -172,7 +172,7 @@ func (m *Model) openQuickPickerFlyout(c *ui.Ctx) {
 	}
 }
 
-func renderMenuItem(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState, pal navPalette) {
+func renderMenuItem(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState, pal navPalette) {
 	if item.Kind == overlay.MenuSeparator {
 		h.W(ui.Fill).H(ui.Px(1)).Bg(pal.border).PadXY(0, 2)
 		return
@@ -198,7 +198,7 @@ func renderMenuItem(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.Me
 	})
 }
 
-func renderTooltipBubble(c *ui.Ctx, h ui.Handle, st overlay.OverlayState, msg string, pal navPalette) {
+func renderTooltipBubble(c *ui.Ctx, h ui.Node, st overlay.OverlayState, msg string, pal navPalette) {
 	h.Bg(pal.elevated).Radius(6).Border(ui.Stroke(1, pal.border)).PadXY(8, 5).
 		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.3), Blur: 10, OffsetY: 3}).
 		Body(func() {
@@ -267,7 +267,7 @@ func Root(c *ui.Ctx, m *Model) {
 					p.Handle.Bg(bg).Radius(5).PadXY(10, 4).Center().Body(func() {
 						ui.Text(c, p.Section.Label).FontSize(12).Fg(pal.text)
 					})
-				}, func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+				}, func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 					renderMenuItem(c, h, item, st, pal)
 				}, overlay.MenuBarOpts{Label: "Application menu", TestID: "menu-bar"})
 				ui.Spacer(c)
@@ -277,7 +277,7 @@ func Root(c *ui.Ctx, m *Model) {
 			// Toolbar with Breadcrumb, Attached Tooltip, Attached Popover, Flyout trigger, Segmented density control.
 			ui.Row(c).W(ui.Fill).Bg(pal.surface).Border(ui.Border{Sides: [4]float32{0, 0, 1, 0}, Color: pal.border}).PadXY(12, 8).Gap(12).Cross(ui.AlignCenter).Body(func() {
 				trail := []string{"Workspace", section, string(m.ActiveTab.Get(c))}
-				nav.Breadcrumb(c, trail, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
+				nav.Breadcrumb(c, trail, func(c *ui.Ctx, h ui.Node, item string, st nav.BreadcrumbItemState) {
 					fg := pal.muted
 					wt := 400
 					if st.IsCurrent {
@@ -315,7 +315,7 @@ func Root(c *ui.Ctx, m *Model) {
 						}
 						ui.Text(c, lbl).FontSize(12).Fg(pal.text)
 					}))
-					overlay.AttachTooltip(c, inspBtn, func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+					overlay.AttachTooltip(c, inspBtn, func(c *ui.Ctx, h ui.Node, st overlay.OverlayState) {
 						renderTooltipBubble(c, h, st, "Collapse or expand the right inspector pane", pal)
 					}, overlay.TooltipOpts{Label: "Toggle inspector tooltip"})
 
@@ -353,7 +353,7 @@ func Root(c *ui.Ctx, m *Model) {
 							if sp.HasIndicator {
 								sp.Indicator().Bg(pal.accent).Radius(5)
 							}
-							sp.RenderItems(func(c *ui.Ctx, h ui.Handle, item DensityMode, st nav.SegmentedItemState) {
+							sp.RenderItems(func(c *ui.Ctx, h ui.Node, item DensityMode, st nav.SegmentedItemState) {
 								fg := pal.muted
 								if st.Selected {
 									fg = ui.Hex(0xFFFFFF)
@@ -368,7 +368,7 @@ func Root(c *ui.Ctx, m *Model) {
 			})
 
 			// Outer SplitPane: Sidebar | (Main + optional Inspector).
-			pane.SplitPane(c, m.SplitRatio, func(c *ui.Ctx, h ui.Handle) {
+			pane.SplitPane(c, m.SplitRatio, func(c *ui.Ctx, h ui.Node) {
 				// Left Sidebar.
 				h.H(ui.Fill).Bg(pal.surface).PadAll(10).Gap(4).Body(func() {
 					ui.Text(c, "NAVIGATION").FontSize(10).Weight(700).Fg(pal.muted).PadXY(8, 4)
@@ -402,7 +402,7 @@ func Root(c *ui.Ctx, m *Model) {
 						ui.Text(c, "Push Toast").FontSize(12).Fg(pal.text)
 					})
 				})
-			}, func(c *ui.Ctx, h ui.Handle) {
+			}, func(c *ui.Ctx, h ui.Node) {
 				// Right side: Main workspace + collapsible inspector SplitPane.
 				if !showInsp {
 					h.H(ui.Fill).Body(func() {
@@ -411,11 +411,11 @@ func Root(c *ui.Ctx, m *Model) {
 					return
 				}
 				h.H(ui.Fill).Body(func() {
-					pane.SplitPane(c, m.MainRatio, func(c *ui.Ctx, mh ui.Handle) {
+					pane.SplitPane(c, m.MainRatio, func(c *ui.Ctx, mh ui.Node) {
 						mh.H(ui.Fill).Body(func() {
 							renderMainWorkspace(c, m, pal, pad)
 						})
-					}, func(c *ui.Ctx, ih ui.Handle) {
+					}, func(c *ui.Ctx, ih ui.Node) {
 						ih.H(ui.Fill).Bg(pal.surface).PadAll(12).Gap(10).Body(func() {
 							ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 								ui.Text(c, "Inspector").FontSize(13).Weight(700).Fg(pal.text)
@@ -437,7 +437,7 @@ func Root(c *ui.Ctx, m *Model) {
 								ui.Text(c, "Open Details Sheet").FontSize(12).Fg(pal.text)
 							})
 						})
-					}, func(c *ui.Ctx, sh ui.Handle, st pane.SashState) {
+					}, func(c *ui.Ctx, sh ui.Node, st pane.SashState) {
 						col := pal.border
 						if st.Hovered || st.Dragging {
 							col = pal.accent
@@ -445,7 +445,7 @@ func Root(c *ui.Ctx, m *Model) {
 						sh.Bg(col)
 					}, pane.SplitPaneOpts{MinFirst: 260, MinSecond: 180, SashSize: 4, Collapsible: true, Label: "Inspector split", TestID: "split-inspector"}).H(ui.Fill).W(ui.Fill)
 				})
-			}, func(c *ui.Ctx, sh ui.Handle, st pane.SashState) {
+			}, func(c *ui.Ctx, sh ui.Node, st pane.SashState) {
 				col := pal.border
 				if st.Hovered || st.Dragging {
 					col = pal.accent
@@ -546,7 +546,7 @@ func Root(c *ui.Ctx, m *Model) {
 		p.Handle.Bind().Opacity(p.State.Progress)
 	}, overlay.ToasterOpts{
 		Position: overlay.ToastBottomRight,
-		Margin:   ui.PadAll(16),
+		Margin:   ui.EdgeAll(16),
 		Gap:      8,
 		TestID:   "toaster",
 	})
@@ -555,8 +555,8 @@ func Root(c *ui.Ctx, m *Model) {
 func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 	nav.Tabs(c, m.ActiveTab, allTabs, func(c *ui.Ctx, api nav.TabsAPI[WorkspaceTab]) {
 		ui.Col(c).Fill().Bg(pal.bg).PadAll(pad).Gap(12).Body(func() {
-			api.TabList(c, func(render func(func(*ui.Ctx, ui.Handle, WorkspaceTab, nav.TabState))) {
-				render(func(c *ui.Ctx, h ui.Handle, item WorkspaceTab, st nav.TabState) {
+			api.TabList(c, func(render func(func(*ui.Ctx, ui.Node, WorkspaceTab, nav.TabState))) {
+				render(func(c *ui.Ctx, h ui.Node, item WorkspaceTab, st nav.TabState) {
 					bg := ui.Color{}
 					fg := pal.muted
 					if st.Selected {
@@ -570,7 +570,7 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 			}).Gap(6).Bg(pal.surface).PadAll(4).Radius(8).Border(ui.Stroke(1, pal.border))
 
 			pane.ScrollArea(c, m.MainScroll, func(c *ui.Ctx) {
-				api.Panel(c, TabOverview, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+				api.Panel(c, TabOverview, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 					h.Bind().Opacity(st.Progress)
 					h.W(ui.Fill).Gap(12).Body(func() {
 						// Context menu target card.
@@ -583,7 +583,7 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 							{ID: "dlg", Label: "Open Modal Dialog", OnSelect: func() { m.DialogOpen.Set(true) }},
 							{ID: "sep", Kind: overlay.MenuSeparator},
 							{ID: "del", Label: "Delete...", OnSelect: func() { m.AlertOpen.Set(true) }},
-						}, func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+						}, func(c *ui.Ctx, h ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 							renderMenuItem(c, h, item, st, pal)
 						}, overlay.ContextMenuOpts{Label: "Card context menu", TestID: "card-context-menu"})
 
@@ -617,7 +617,7 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 					})
 				})
 
-				api.Panel(c, TabOverlays, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+				api.Panel(c, TabOverlays, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 					h.Bind().Opacity(st.Progress)
 					h.W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(10).Body(func() {
 						ui.Text(c, "Overlay Primitives").FontSize(14).Weight(700).Fg(pal.text)
@@ -631,7 +631,7 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 					})
 				})
 
-				api.Panel(c, TabInspector, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+				api.Panel(c, TabInspector, func(c *ui.Ctx, h ui.Node, st nav.TabPanelState) {
 					h.Bind().Opacity(st.Progress)
 					h.W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(8).Body(func() {
 						ui.Text(c, "Activity Log").FontSize(14).Weight(700).Fg(pal.text)

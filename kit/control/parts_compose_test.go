@@ -16,7 +16,7 @@ import (
 // in place and/or append its own children) without the control's internal
 // parts (Track, Thumb, SVPlane, Canvas, ...) being detached, freed, or unwired.
 
-func click(tv *uitest.TestView, x, y float64) {
+func click(tv *uitest.TestRoot, x, y float64) {
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: x, Y: y})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerDown, X: x, Y: y, Button: 0, Clicks: 1})
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: x, Y: y, Button: 0})
@@ -27,7 +27,7 @@ func TestSliderRootBodyPreservesTrackThumbAndAppendsCaller(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(25.0)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20).Body(func() {
 				parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9).Body(func() {
@@ -37,7 +37,7 @@ func TestSliderRootBodyPreservesTrackThumbAndAppendsCaller(t *testing.T) {
 				ui.Box(c).TestID("slider-extra").Size(ui.Px(8), ui.Px(8)).Pos(0, 0)
 			})
 		}, control.SliderOpts{Min: 0, Max: 100, Step: 5, Label: "Volume", TestID: "slider-thumb"})
-	}, uitest.TestViewOptions{Width: 260, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestRangeSliderRootBodyPreservesTrackAndBothThumbs(t *testing.T) {
 	low := ui.NewState(20.0)
 	high := ui.NewState(80.0)
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.RangeSlider(c, low, high, func(c *ui.Ctx, parts control.RangeSliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20).Body(func() {
 				parts.Track().Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
@@ -89,7 +89,7 @@ func TestRangeSliderRootBodyPreservesTrackAndBothThumbs(t *testing.T) {
 				ui.Box(c).TestID("range-extra").Size(ui.Px(8), ui.Px(8)).Pos(0, 0)
 			})
 		}, control.RangeSliderOpts{Min: 0, Max: 100, Step: 5, Label: "Range"})
-	}, uitest.TestViewOptions{Width: 260, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 260, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestColorPickerRootBodyPreservesInternalPartsAndAppendsCaller(t *testing.T)
 	col := ui.NewState(ui.Hex(0xFF0000))
 	var last control.ColorPickerParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		control.ColorPicker(c, col, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			last = parts
 			parts.Root.Gap(8).Pos(10, 10).Body(func() {
@@ -127,7 +127,7 @@ func TestColorPickerRootBodyPreservesInternalPartsAndAppendsCaller(t *testing.T)
 				ui.Box(c).TestID("picker-extra").Size(ui.Px(200), ui.Px(10))
 			})
 		}, control.ColorPickerOpts{ShowAlpha: true, Label: "Accent", TestID: "picker"})
-	}, uitest.TestViewOptions{Width: 240, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

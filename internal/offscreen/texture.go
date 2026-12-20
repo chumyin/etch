@@ -9,7 +9,7 @@ import (
 	"ekesti.dev/etch/ui"
 )
 
-var textureRegistryCtx = ui.NewContext[*gpu.TextureRegistry](nil)
+var textureRegistryCtx = ui.NewEnvKey[*gpu.TextureRegistry](nil)
 
 // ProvideTextureRegistry binds reg to descendant offscreen.Texture nodes inside body.
 func ProvideTextureRegistry(c *ui.Ctx, reg *gpu.TextureRegistry, body func()) {
@@ -72,7 +72,7 @@ func (s *textureWatchSlot) sync(reg *gpu.TextureRegistry, id uint16, ver *ui.Sta
 // Texture renders a registered gpu.TextureHandle (zero-copy video/3D/IOSurface/DMA-BUF/DXGI
 // or offscreen exported UI surface) inside a declarative UI node, automatically invalidating
 // its enclosing scope when the producer calls TextureRegistry.Update.
-func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
+func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Node {
 	var o TextureOpts
 	if len(opts) > 0 {
 		o = opts[0]

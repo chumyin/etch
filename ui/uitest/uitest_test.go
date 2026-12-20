@@ -23,14 +23,14 @@ func TestUITestQueriesInputWaitTasksAndGolden(t *testing.T) {
 	hovered := false
 	var keys []input.Key
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		if clicks.Get(c) > 0 {
 			ui.Task(c, "bg-finish", func(ctx context.Context) {
 				time.Sleep(5 * time.Millisecond)
 				status.Set("done")
 			})
 		}
-		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(8)).Gap(8).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.EdgeAll(8)).Gap(8).Body(func() {
 			ui.Box(c).Size(ui.Px(120), ui.Px(32)).Bg(ui.Hex(0x2563eb)).
 				Focusable().
 				Cursor(input.CursorPointer).
@@ -61,7 +61,7 @@ func TestUITestQueriesInputWaitTasksAndGolden(t *testing.T) {
 				ui.Text(c, "Status: "+status.Get(c), text.Style{Size: 13})
 			})
 		})
-	}, uitest.TestViewOptions{Width: 280, Height: 160, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 280, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	dblClicks := 0
 	var keyTexts []string
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		bg := ui.RGBA(0.8, 0.4, 0.2, 0.5) // translucent red-orange over transparent canvas
 		if dark.Get(c) {
 			bg = ui.Hex(0x112233)
@@ -157,7 +157,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 				Access(ui.Access{Role: input.RoleButton, TestID: "dup", Label: "DupTwo"}).
 				Body(func() { ui.Text(c, "Item beta", text.Style{Size: 12}) })
 		})
-	}, uitest.TestViewOptions{Width: 160, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 160, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	if len(allDup) != 2 {
 		t.Fatalf("FindAllByTestID(dup) len = %d, want 2", len(allDup))
 	}
-	if uibridge.Surface(tv.View()).AccessibilityOn() {
+	if uibridge.Surface(tv.Root()).AccessibilityOn() {
 		t.Fatal("FindByTestID/FindAllByTestID must not silently enable AccessibilityOn()")
 	}
 	items := tv.FindAllByText("Item ")
@@ -245,7 +245,7 @@ func TestUITestShowDefinition(t *testing.T) {
 	canDef := false
 	shown := false
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		canDef = c.CanShowDefinition()
 		if trigger.Get(c) && !shown {
 			shown = true
@@ -260,7 +260,7 @@ func TestUITestShowDefinition(t *testing.T) {
 			}
 		}
 		ui.Box(c).Size(ui.Px(100), ui.Px(100))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,10 +288,10 @@ func TestUITestShowDefinition(t *testing.T) {
 
 func TestUITestDefaultEnvAndNoopLazyReadback(t *testing.T) {
 	var env ui.Env
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		env = c.Env()
 		ui.Box(c).Size(ui.Px(32), ui.Px(32)).Bg(ui.RGBA(1, 0, 0, 1))
-	}, uitest.TestViewOptions{Width: 64, Height: 64, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 64, Height: 64, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,12 +312,12 @@ func TestUITestDefaultEnvAndNoopLazyReadback(t *testing.T) {
 
 func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 	clicked := false
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Pos(0, 0).Size(ui.Px(300), ui.Px(300)).Body(func() {
-			ui.Box(c).Float().Pos(0, 0).TranslateY(200).Size(ui.Px(160), ui.Px(40)).Body(func() {
+			ui.Box(c).Absolute().Pos(0, 0).TranslateY(200).Size(ui.Px(160), ui.Px(40)).Body(func() {
 				ui.Row(c).Size(ui.Px(160), ui.Px(40)).
 					Bg(ui.RGBA(0, 0, 1, 1)).
-					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ui.RGBA(0, 1, 0, 1)), Spring: ui.SpringSpec{Instant: true}}).
+					Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ui.RGBA(0, 1, 0, 1)), Spring: ui.SpringSpec{Instant: true}}).
 					OnClick(func(*ui.InputEvent) { clicked = true }).
 					Access(ui.Access{Role: input.RoleButton, Label: "Translated"}).
 					Body(func() {
@@ -325,7 +325,7 @@ func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 					})
 			})
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,14 +375,14 @@ func TestReusedNodeFacetResetAndInputFlags(t *testing.T) {
 	bgClicks, fgClicks := 0, 0
 	var fgKey ui.NodeKey
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		m := mode.Get(c)
 		ui.Box(c).Pos(0, 0).Size(ui.Px(200), ui.Px(200)).Body(func() {
-			ui.Box(c).Float().Pos(0, 0).Size(ui.Px(200), ui.Px(200)).
+			ui.Box(c).Absolute().Pos(0, 0).Size(ui.Px(200), ui.Px(200)).
 				Focusable().
 				OnClick(func(*ui.InputEvent) { bgClicks++ }).
 				Access(ui.Access{Role: input.RoleButton, Label: "BG"})
-			fg := ui.Box(c).Float().Pos(20, 20)
+			fg := ui.Box(c).Absolute().Pos(20, 20)
 			fgKey = fg.Key()
 			if m {
 				fg.Size(ui.Px(80), ui.Px(40)).TransformOrigin(0, 0).Scale(1.5).Translate(10, 10).ZOrder(5).
@@ -393,7 +393,7 @@ func TestReusedNodeFacetResetAndInputFlags(t *testing.T) {
 				fg.Size(ui.Px(60), ui.Px(30)).PassThrough().Access(ui.Access{Role: input.RoleButton, Label: "FG"})
 			}
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestReusedNodeFacetResetAndInputFlags(t *testing.T) {
 func TestScrollStateOffsetClampOnShrink(t *testing.T) {
 	items := ui.NewState(40)
 	var ss *ui.ScrollState
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ss = ui.Use[ui.ScrollState](c)
 		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical, State: ss}).Body(func() {
 			n := items.Get(c)
@@ -436,7 +436,7 @@ func TestScrollStateOffsetClampOnShrink(t *testing.T) {
 				ui.Box(c).Size(ui.Px(120), ui.Px(30))
 			}
 		})
-	}, uitest.TestViewOptions{Width: 120, Height: 100, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 120, Height: 100, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestOnLayoutMultiPassAndRelayoutBoundarySelfResize(t *testing.T) {
 	targetH := ui.NewState[float32](60)
 	var measuredH float32
 	var boundBounds geom.RectF
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		h := targetH.Get(c)
 		ui.Box(c).Pos(0, 0).Size(ui.Px(100), ui.Px(h)).Clip(ui.ClipRect).
 			OnLayout(func(b, _ geom.RectF) {
@@ -475,7 +475,7 @@ func TestOnLayoutMultiPassAndRelayoutBoundarySelfResize(t *testing.T) {
 			Body(func() {
 				ui.Box(c).Fill().Access(ui.Access{Role: input.RoleGroup, Label: "Inner"})
 			})
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +491,7 @@ func TestSameFrameInstantSetChannelPreservedAcrossRelayoutPass(t *testing.T) {
 	phase := ui.NewState(0)
 	var hold bool
 	var samples []float32
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		p := phase.Get(c)
 		box := ui.Box(c).Pos(0, 0).Size(ui.Px(80), ui.Px(float32(40+p*20))).OnLayout(func(_, _ geom.RectF) {
 			if hold {
@@ -500,15 +500,15 @@ func TestSameFrameInstantSetChannelPreservedAcrossRelayoutPass(t *testing.T) {
 			}
 		})
 		if p == 0 {
-			ui.AnimateFloat(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20, Instant: true})
+			ui.AnimateValue(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20, Instant: true})
 		} else if hold {
-			ui.AnimateFloat(c, 0, ui.SpringSpec{Instant: true})
+			ui.AnimateValue(c, 0, ui.SpringSpec{Instant: true})
 		} else {
-			v := ui.AnimateFloat(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20})
+			v := ui.AnimateValue(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20})
 			samples = append(samples, v)
 		}
 		_ = box
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,11 +524,11 @@ func TestSameFrameInstantSetChannelPreservedAcrossRelayoutPass(t *testing.T) {
 }
 
 func TestUITestNoopReadbackRendersTextGlyphs(t *testing.T) {
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(160), ui.Px(48)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {
 			ui.Text(c, "MMMM", text.Style{Size: 20}).Fg(ui.RGBA(1, 1, 1, 1))
 		})
-	}, uitest.TestViewOptions{Width: 160, Height: 48, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 160, Height: 48, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,19 +550,19 @@ func TestUITestNoopReadbackRendersTextGlyphs(t *testing.T) {
 func TestUITestFindTextInsideScrolledTransformedColumn(t *testing.T) {
 	ss := &ui.ScrollState{}
 	hovered := false
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(200), ui.Px(100)).Scroll(ui.ScrollOpts{Axes: ui.ScrollHorizontal, State: ss}).Body(func() {
 			ui.Row(c).Size(ui.Px(400), ui.Px(100)).Body(func() {
 				ui.Box(c).Size(ui.Px(200), ui.Px(100))
 				col := ui.Col(c).Size(ui.Px(200), ui.Px(100)).
 					OnHover(func(on bool) { hovered = on })
-				col.Bind().TranslateX(ui.ConstFloat(-20))
+				col.Bind().TranslateX(ui.ConstChannel(-20))
 				col.Body(func() {
 					ui.Text(c, "Target", text.Style{Size: 16})
 				})
 			})
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 200, Height: 100, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,12 +589,12 @@ func TestUITestFindTextInsideScrolledTransformedColumn(t *testing.T) {
 func TestUITestAutoFlushesInitialFrameOnFirstQueryOrInput(t *testing.T) {
 	clicked := false
 	keyed := false
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.OnWindowShortcut(c, input.KeyK, input.ModPrimary, func() { keyed = true })
 		ui.Box(c).Size(ui.Px(100), ui.Px(40)).
 			Access(ui.Access{Role: input.RoleButton, Label: "Go", TestID: "go-btn"}).
 			OnClick(func(*ui.InputEvent) { clicked = true })
-	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 200, Height: 100, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ type refFocusCandidate struct {
 }
 
 // referenceBuildFocusOrder reproduces the pre-incremental O(N) full-tree walk + sort.
-func referenceBuildFocusOrder(v *View, trapRoot NodeID) ([]NodeID, map[NodeID]int) {
+func referenceBuildFocusOrder(v *Root, trapRoot NodeID) ([]NodeID, map[NodeID]int) {
 	var cands []refFocusCandidate
 	order := 0
 	var walk func(NodeID)
@@ -76,7 +76,7 @@ func referenceBuildFocusOrder(v *View, trapRoot NodeID) ([]NodeID, map[NodeID]in
 	return out, idxMap
 }
 
-func assertFocusOrderMatchesRef(t *testing.T, v *View, step string) {
+func assertFocusOrderMatchesRef(t *testing.T, v *Root, step string) {
 	t.Helper()
 	trapRoot := v.activeTrapRoot()
 	wantOrder, wantIdx := referenceBuildFocusOrder(v, trapRoot)
@@ -192,13 +192,13 @@ func renderSimChild(c *Ctx, sp simChildSpec, nodeMap map[int]NodeID) {
 			h = h.Focusable()
 		}
 		if sp.useFN {
-			h = h.FocusNode(FocusNode{
+			h = h.Focus(FocusNode{
 				TabIndex: sp.fnTabIdx,
 				Disabled: sp.fnDisabled,
 				Trap:     sp.trap,
 			})
 		} else if sp.trap {
-			h = h.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
+			h = h.Focus(FocusNode{Trap: true, RestoreFocus: true})
 		}
 		if sp.hasTabIdx {
 			h = h.TabIndex(sp.tabIdx)
@@ -222,7 +222,7 @@ func renderSimChild(c *Ctx, sp simChildSpec, nodeMap map[int]NodeID) {
 	})
 }
 
-func applyHiddenFlags(v *View, items []simChildSpec, nodeMap map[int]NodeID) {
+func applyHiddenFlags(v *Root, items []simChildSpec, nodeMap map[int]NodeID) {
 	for _, sp := range items {
 		if id, ok := nodeMap[sp.key]; ok && v.nodeAlive(id) {
 			was := v.hdr(id).Flags&nodeFlagHidden != 0
@@ -298,7 +298,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 						scopeNodes[idx] = sc.curParent
 						h := Box(sc).Size(Px(100), Px(50))
 						if st.trap {
-							h = h.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
+							h = h.Focus(FocusNode{Trap: true, RestoreFocus: true})
 						}
 						if st.collapsed {
 							h = h.Collapsed()
@@ -312,14 +312,14 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 				})
 			}
 			if modalOpen.Get(c) {
-				Box(c).Float().Portal(PortalOpts{Modal: true, FocusTrap: true}).Body(func() {
+				Box(c).Absolute().Portal(PortalOpts{Modal: true, FocusTrap: true}).Body(func() {
 					for _, sp := range modalItems.Get(c) {
 						renderSimChild(c, sp, modalNodeMap)
 					}
 				})
 			}
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 	for i := range numScopes {
@@ -403,7 +403,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 			if len(st.items) > 0 {
 				sp := st.items[rng.Intn(len(st.items))]
 				if id, ok := nodeMaps[si][sp.key]; ok && v.nodeAlive(id) {
-					h := Handle{c: &v.ctx, id: id, gen: v.hdr(id).Gen}
+					h := Node{c: &v.ctx, id: id, gen: v.hdr(id).Gen}
 					switch rng.Intn(4) {
 					case 0:
 						h.Disabled(rng.Intn(2) == 0)
@@ -491,11 +491,11 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 				ti = ti.TextInput(TextInputOpts{Client: dummyTextInputClient{}})
 			}
 
-			Box(c).Float().Portal(PortalOpts{Modal: true}).Body(func() {
+			Box(c).Absolute().Portal(PortalOpts{Modal: true}).Body(func() {
 				Box(c).Size(Px(20), Px(20)).Focusable()
 				inner := Box(c).Size(Px(20), Px(20))
 				if nestedTrap.Get(c) {
-					inner = inner.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
+					inner = inner.Focus(FocusNode{Trap: true, RestoreFocus: true})
 				}
 				inner.Body(func() {
 					Box(c).Size(Px(10), Px(10)).Focusable().TabIndex(3)
@@ -503,7 +503,7 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "edge-init")
@@ -556,7 +556,7 @@ func TestFocusOrderMultiBlockTrap(t *testing.T) {
 			}
 			trap := Box(c).Size(Px(200), Px(200))
 			if trapOn.Get(c) {
-				trap = trap.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
+				trap = trap.Focus(FocusNode{Trap: true, RestoreFocus: true})
 			}
 			trap.Body(func() {
 				for i := 0; i < 140; i++ {
@@ -582,7 +582,7 @@ func TestFocusOrderMultiBlockTrap(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 	assertFocusOrderMatchesRef(t, v, "multiblock-trap-on")
@@ -596,14 +596,14 @@ func TestFocusOrderMultiBlockTrap(t *testing.T) {
 	assertFocusOrderMatchesRef(t, v, "multiblock-trap-off")
 }
 
-func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*View, *State[bool], NodeID, NodeID) {
+func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*Root, *State[bool], NodeID, NodeID) {
 	mutToggle := NewState(false)
 	var targetNode, secondNode NodeID
 	surf := rt.NewSurface(nil, 800, 600, 1)
 	v := newView(surf, func(c *Ctx) {
 		root := Col(c).Size(Px(800), Px(600))
 		if withTraps {
-			root = root.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
+			root = root.Focus(FocusNode{Trap: true, RestoreFocus: true})
 		}
 		root.Body(func() {
 			for s := range numScopes {
@@ -637,7 +637,7 @@ func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*View, *
 				})
 			}
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	v.rebuildFrame()
 	return v, mutToggle, targetNode, secondNode
 }
@@ -665,7 +665,7 @@ func TestFocusOrderZeroAllocs(t *testing.T) {
 	disabled := false
 	allocsNodeToggle := testing.AllocsPerRun(100, func() {
 		disabled = !disabled
-		Handle{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
+		Node{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
 		v.handleTabNavigation(false)
 	})
 	if allocsNodeToggle != 0 {
@@ -746,7 +746,7 @@ func BenchmarkFocusOrderSingleSubtreeMutation(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				disabled = !disabled
-				Handle{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
+				Node{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
 				v.handleTabNavigation(false)
 			}
 		})
@@ -759,7 +759,7 @@ func BenchmarkFocusOrderSingleSubtreeMutation(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				disabled = !disabled
-				Handle{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
+				Node{c: &v.ctx, id: targetNode, gen: v.hdr(targetNode).Gen}.Disabled(disabled)
 				cands, _ := referenceBuildFocusOrder(v, v.activeTrapRoot())
 				if len(cands) == 0 {
 					b.Fatal("empty")

@@ -18,7 +18,7 @@ type ProgressOpts struct {
 
 // Progress creates a RoleProgress container handle with Min/Max/Now accessibility
 // semantics. When Indeterminate is true, Now is set to Min - 1 per platform AT convention.
-func Progress(c *ui.Ctx, value float64, opts ...ProgressOpts) ui.Handle {
+func Progress(c *ui.Ctx, value float64, opts ...ProgressOpts) ui.Node {
 	h := ui.Box(c)
 	var o ProgressOpts
 	if len(opts) > 0 {
@@ -110,7 +110,7 @@ func ClassifyMeter(val float64, opts MeterOpts) MeterStatus {
 }
 
 // Meter creates a RoleMeter container handle with clamped Min/Max/Now accessibility semantics.
-func Meter(c *ui.Ctx, value float64, opts ...MeterOpts) ui.Handle {
+func Meter(c *ui.Ctx, value float64, opts ...MeterOpts) ui.Node {
 	h := ui.Box(c)
 	var o MeterOpts
 	if len(opts) > 0 {

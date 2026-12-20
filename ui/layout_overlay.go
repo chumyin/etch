@@ -1,6 +1,6 @@
 package ui
 
-func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
+func (v *Root) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 	pSt := v.sty(parent)
 	mainAl, crossAl := pSt.MainAlign, pSt.CrossAlign
 
@@ -87,7 +87,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 	}
 }
 
-func (v *View) resolvePortalFloats(vpW, vpH float32) {
+func (v *Root) resolvePortalFloats(vpW, vpH float32) {
 	if vpW <= 0 && v.surf != nil {
 		vp := v.surf.DIPViewport()
 		vpW, vpH = float32(vp.W), float32(vp.H)
@@ -192,7 +192,7 @@ func oppositeAnchorSide(side AnchorSide) AnchorSide {
 	return AnchorTop
 }
 
-func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
+func (v *Root) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
 		wx += v.box(cur).Rect[0]
 		wy += v.box(cur).Rect[1]
@@ -205,7 +205,7 @@ func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 	return wx, wy
 }
 
-func (v *View) resolveAnchors(vpW, vpH float32) {
+func (v *Root) resolveAnchors(vpW, vpH float32) {
 	for aid, anc := range v.anchors {
 		if aid == 0 || int(aid) >= v.nodeLen() || !v.hdr(aid).isAlive() ||
 			v.hdr(aid).Flags&nodeFlagCollapsed != 0 || anc.target == nil {

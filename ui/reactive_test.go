@@ -16,7 +16,7 @@ type tableRow struct {
 }
 
 func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
-	themeCtx := NewContext("light")
+	themeCtx := NewEnvKey("light")
 	rows := NewState([]tableRow(nil))
 	initRows := make([]tableRow, 3000)
 	for i := range initRows {
@@ -46,7 +46,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	v.rebuildFrame()
 	if seenTheme != "dark" || !focusedRef.IsFocused(nil) {
@@ -79,7 +79,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 			x = 200
 		}
 		Box(c).Pos(x, 10).Size(Px(80), Px(40)).Animate(Anim{Key: 42, Layout: true}).exportLayer(7, false).Filters(FilterBlur(4), FilterSaturate(1)).BackdropFilters(FilterBlur(6)).Bg(Hex(0x3B82F6))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	v2.rebuildFrame()
 	_, _ = v2.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 	flipKey.Set(true)

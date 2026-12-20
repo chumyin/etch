@@ -11,9 +11,9 @@ import (
 
 func TestShowcaseEndToEndAllPagesAndControls(t *testing.T) {
 	m := NewModel()
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   640,
 		Height:  480,
@@ -54,7 +54,7 @@ func TestShowcaseEndToEndAllPagesAndControls(t *testing.T) {
 	m.PopOpen.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
 
-	if devSnap := tv.View().Dev().TreeSnapshot(); len(devSnap) == 0 {
+	if devSnap := tv.Root().Dev().TreeSnapshot(); len(devSnap) == 0 {
 		t.Fatal("expected populated DevView.TreeSnapshot for showcase")
 	}
 }

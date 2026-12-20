@@ -16,7 +16,7 @@ type TextInputOpts struct {
 
 type viewTextInputClient struct {
 	input.TextInputClient
-	v         *View
+	v         *Root
 	id        NodeID
 	translate bool
 }
@@ -76,13 +76,13 @@ func (c *Ctx) SyncTextInput() {
 		c.v.SyncTextInput()
 	}
 }
-func (v *View) SyncTextInput() {
+func (v *Root) SyncTextInput() {
 	if v != nil && !v.detached.Load() {
 		v.syncTextInput()
 	}
 }
 
-func (v *View) pushSurfaceTextInput(st input.TextInputState) {
+func (v *Root) pushSurfaceTextInput(st input.TextInputState) {
 	if v == nil || v.surf == nil {
 		return
 	}
@@ -93,7 +93,7 @@ func (v *View) pushSurfaceTextInput(st input.TextInputState) {
 	v.surf.SetTextInput(st)
 }
 
-func (v *View) clearTextInputState() {
+func (v *Root) clearTextInputState() {
 	if !v.imeActive && (!v.hasLastTextInput || !v.lastTextInput.Active) {
 		return
 	}
@@ -102,7 +102,7 @@ func (v *View) clearTextInputState() {
 	v.pushSurfaceTextInput(input.TextInputState{Active: false})
 }
 
-func (v *View) syncTextInput() {
+func (v *Root) syncTextInput() {
 	if v == nil || v.surf == nil || v.detached.Load() {
 		return
 	}
@@ -148,7 +148,7 @@ func (v *View) syncTextInput() {
 	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: v.imeClient, NoInputMethod: opts.NoInputMethod})
 }
 
-func (v *View) focusedTextClient() (input.TextInputClient, bool) {
+func (v *Root) focusedTextClient() (input.TextInputClient, bool) {
 	if v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
 		return nil, false
 	}
@@ -164,7 +164,7 @@ func surfaceReplaceRange(ev osinput.SurfaceEvent) *input.TextRange {
 	return &r
 }
 
-func (v *View) handleTextInputIME(ev osinput.SurfaceEvent) bool {
+func (v *Root) handleTextInputIME(ev osinput.SurfaceEvent) bool {
 	client, ok := v.focusedTextClient()
 	if !ok {
 		return false
@@ -186,7 +186,7 @@ func runeOffsetToUTF16(s string, runeOff int) int {
 	return u
 }
 
-func (v *View) handleTextCompositionIME(ev osinput.SurfaceEvent) bool {
+func (v *Root) handleTextCompositionIME(ev osinput.SurfaceEvent) bool {
 	client, ok := v.focusedTextClient()
 	if !ok {
 		return false

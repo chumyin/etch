@@ -19,7 +19,7 @@ func TestNumberInputStopPropAndOptionNormalization(t *testing.T) {
 	var inpKey ui.NodeKey
 	var textState *ui.State[string]
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		edit.NumberInput(c, val, func(c *ui.Ctx, p edit.NumberInputParts) {
 			p.Root.Size(ui.Px(200), ui.Px(36))
 			inp := p.Input().Size(ui.Px(120), ui.Px(32))
@@ -32,7 +32,7 @@ func TestNumberInputStopPropAndOptionNormalization(t *testing.T) {
 			Step:  1,
 			Style: text.Style{Size: 13},
 		})
-	}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

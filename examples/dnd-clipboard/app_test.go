@@ -29,9 +29,9 @@ func (f *fakeClipboard) Clear() {
 func TestDnDClipboardAllInteractions(t *testing.T) {
 	clip := &fakeClipboard{}
 	m := NewModel(clip)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, m)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1080,
 		Height:  760,
@@ -146,9 +146,9 @@ func TestDnDClipboardAllInteractions(t *testing.T) {
 }
 
 func TestDnDClipboardNilModelPersistsState(t *testing.T) {
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		Root(c, nil)
-	}, uitest.TestViewOptions{
+	}, uitest.TestRootOpts{
 		Backend: "software",
 		Width:   1080,
 		Height:  760,

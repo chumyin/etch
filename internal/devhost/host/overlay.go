@@ -173,7 +173,7 @@ type Overlay struct {
 	offscreenBackend string
 	offW, offH       int
 	offScale     float32
-	view         *ui.View
+	view         *ui.Root
 	rev          *ui.State[uint64]
 	errScroll    *ui.ScrollState
 	dockState    *ui.State[widgets.DockState]
@@ -678,7 +678,7 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, wantBackend str
 		o.offW, o.offH, o.offScale = pxW, pxH, scale
 		o.hasLastSnap = false
 		o.lastTexRendered = false
-		o.view = uibridge.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{DisableDevControl: true}).(*ui.View)
+		o.view = uibridge.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.RootOpts{DisableDevControl: true}).(*ui.Root)
 		return true
 	}
 	if pxW != o.offW || pxH != o.offH || scale != o.offScale {

@@ -6,7 +6,7 @@ import (
 
 // exportLayer marks this subtree as a persistent zero-copy GPU export target
 // readable by internal offscreen hosts via ExportPassReader.
-func (h Handle) exportLayer(id uint16, exportOnly bool) Handle {
+func (h Node) exportLayer(id uint16, exportOnly bool) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil || id == 0 {
 		return h
 	}
@@ -30,7 +30,7 @@ type Anim struct {
 
 // Animate enables implicit L1 property animation on h for visual properties and,
 // when a.Layout or a.Size is set, 2D FLIP layout transitions.
-func (h Handle) Animate(a Anim) Handle {
+func (h Node) Animate(a Anim) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
@@ -71,7 +71,7 @@ func (h Handle) Animate(a Anim) Handle {
 
 // Interactive configures zero-idle-cost L1 transient interactive leasing
 // (Hover, Press, and FocusVisible states) on h.
-func (h Handle) Interactive(spec Interactive) Handle {
+func (h Node) Interactive(spec Interactive) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}

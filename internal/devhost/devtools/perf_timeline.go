@@ -131,8 +131,8 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 				Clip(ui.ClipRect).
 				Body(func() {
 					nav.Tabs(c, st.PerfSubView, perfSubTabs, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-						api.TabList(c, func(renderItems func(func(c *ui.Ctx, h ui.Handle, item string, ts nav.TabState))) {
-							renderItems(func(c *ui.Ctx, h ui.Handle, item string, ts nav.TabState) {
+						api.TabList(c, func(renderItems func(func(c *ui.Ctx, h ui.Node, item string, ts nav.TabState))) {
+							renderItems(func(c *ui.Ctx, h ui.Node, item string, ts nav.TabState) {
 								ico, hasIco := perfSubIcon(item)
 								if !showIcons {
 									hasIco = false

@@ -430,7 +430,7 @@ func resolveWSPalette(c *ui.Ctx, mode theme.Mode) wsPalette {
 	}
 }
 
-func toolbarBtn(c *ui.Ctx, p wsPalette, label, tip, testID string, active bool, onClick func()) ui.Handle {
+func toolbarBtn(c *ui.Ctx, p wsPalette, label, tip, testID string, active bool, onClick func()) ui.Node {
 	bg := p.alt
 	fg := p.fg
 	if active {
@@ -441,7 +441,7 @@ func toolbarBtn(c *ui.Ctx, p wsPalette, label, tip, testID string, active bool, 
 		H(ui.Px(28)).PadXY(10, 0).Radius(6).Bg(bg).Center().Body(func() {
 		ui.Text(c, label, text.Style{Size: 11}).Fg(fg).NoWrap()
 	})
-	return overlay.AttachTooltip(c, h, func(tc *ui.Ctx, th ui.Handle, st overlay.OverlayState) {
+	return overlay.AttachTooltip(c, h, func(tc *ui.Ctx, th ui.Node, st overlay.OverlayState) {
 		th.Bind().Opacity(st.Progress)
 		th.PadXY(8, 4).Radius(5).Bg(p.alt).Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 			ui.Text(tc, tip, text.Style{Size: 11}).Fg(p.fg).NoWrap()
@@ -484,20 +484,20 @@ func Root(c *ui.Ctx, m *Model) {
 
 		// 3-column resizable workspace via nested kit/pane.SplitPane.
 		pane.SplitPane(c, m.LeftRatio,
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				renderSidebar(c, m, p, h)
 			},
-			func(c *ui.Ctx, h ui.Handle) {
+			func(c *ui.Ctx, h ui.Node) {
 				h.Body(func() {
 					if m.ShowInspect.Get(c) {
 						pane.SplitPane(c, m.RightRatio,
-							func(c *ui.Ctx, eh ui.Handle) {
+							func(c *ui.Ctx, eh ui.Node) {
 								renderEditorArea(c, m, p, tr, eh)
 							},
-							func(c *ui.Ctx, ih ui.Handle) {
+							func(c *ui.Ctx, ih ui.Node) {
 								renderInspector(c, m, p, tr, ih)
 							},
-							func(c *ui.Ctx, sh ui.Handle, st pane.SashState) {
+							func(c *ui.Ctx, sh ui.Node, st pane.SashState) {
 								sashColor := p.border
 								if st.Hovered || st.Dragging {
 									sashColor = p.accent
@@ -511,7 +511,7 @@ func Root(c *ui.Ctx, m *Model) {
 					}
 				})
 			},
-			func(c *ui.Ctx, sh ui.Handle, st pane.SashState) {
+			func(c *ui.Ctx, sh ui.Node, st pane.SashState) {
 				sashColor := p.border
 				if st.Hovered || st.Dragging {
 					sashColor = p.accent
@@ -541,7 +541,7 @@ func Root(c *ui.Ctx, m *Model) {
 						ui.Text(dc, "Esc", text.Style{Size: 11}).Fg(p.muted).NoWrap()
 					})
 				})
-				collection.Combobox(dc, m.PaletteVal, m.PaletteQ, labels, func(oc *ui.Ctx, oh ui.Handle, item string, st collection.ComboboxItemState) {
+				collection.Combobox(dc, m.PaletteVal, m.PaletteQ, labels, func(oc *ui.Ctx, oh ui.Node, item string, st collection.ComboboxItemState) {
 					bg := p.surface
 					if st.Highlighted || st.Selected {
 						bg = p.alt
@@ -592,13 +592,13 @@ func Root(c *ui.Ctx, m *Model) {
 	})
 }
 
-func renderSidebar(c *ui.Ctx, m *Model, p wsPalette, h ui.Handle) {
+func renderSidebar(c *ui.Ctx, m *Model, p wsPalette, h ui.Node) {
 	ctxItems := []overlay.MenuItem{
 		{ID: "new", Label: "New Note", OnSelect: func() { m.CreateNote() }},
 		{ID: "prefs", Label: "Preferences…", OnSelect: m.OpenPreferences},
 	}
 	h = h.Bg(p.sidebar).PadAll(8)
-	h = overlay.AttachContextMenu(c, h, ctxItems, func(mc *ui.Ctx, mh ui.Handle, item overlay.MenuItem, st overlay.MenuRenderItemState) {
+	h = overlay.AttachContextMenu(c, h, ctxItems, func(mc *ui.Ctx, mh ui.Node, item overlay.MenuItem, st overlay.MenuRenderItemState) {
 		bg := p.surface
 		if st.Highlighted {
 			bg = p.alt
@@ -611,7 +611,7 @@ func renderSidebar(c *ui.Ctx, m *Model, p wsPalette, h ui.Handle) {
 	h.Body(func() {
 		ui.Col(c).Fill().Gap(6).Body(func() {
 			ui.Text(c, "EXPLORER", text.Style{Size: 10, Weight: 600}).Fg(p.muted).PadXY(6, 2).NoWrap()
-			collection.TreeView(c, m.TreeRoots, m.TreeState, func(tc *ui.Ctx, nh ui.Handle, item *NoteNode, st collection.TreeNodeState) {
+			collection.TreeView(c, m.TreeRoots, m.TreeState, func(tc *ui.Ctx, nh ui.Node, item *NoteNode, st collection.TreeNodeState) {
 				bg := ui.Transparent()
 				if st.Selected {
 					bg = p.alt
@@ -645,7 +645,7 @@ func renderSidebar(c *ui.Ctx, m *Model, p wsPalette, h ui.Handle) {
 	})
 }
 
-func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handle) {
+func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Node) {
 	openTabs := m.OpenTabs.Get(c)
 	showPreview := m.ShowPreview.Get(c)
 	fontSize := float32(m.EditorSize.Get(c))
@@ -659,8 +659,8 @@ func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handl
 				return
 			}
 			nav.Tabs(c, m.ActiveTab, openTabs, func(tc *ui.Ctx, api nav.TabsAPI[string]) {
-				api.TabList(tc, func(render func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
-					render(func(rc *ui.Ctx, th ui.Handle, id string, st nav.TabState) {
+				api.TabList(tc, func(render func(func(*ui.Ctx, ui.Node, string, nav.TabState))) {
+					render(func(rc *ui.Ctx, th ui.Node, id string, st nav.TabState) {
 						bg := p.sidebar
 						if st.Selected {
 							bg = p.surface
@@ -682,7 +682,7 @@ func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handl
 				if !ok {
 					return
 				}
-				api.Panel(tc, active, func(pc *ui.Ctx, ph ui.Handle, ps nav.TabPanelState) {
+				api.Panel(tc, active, func(pc *ui.Ctx, ph ui.Node, ps nav.TabPanelState) {
 					ph.Bind().Opacity(ps.Progress)
 					ph.W(ui.Fill).H(ui.Flex(1)).PadAll(12).Gap(12).Body(func() {
 						ui.Row(pc).Fill().Gap(12).Body(func() {
@@ -700,7 +700,7 @@ func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handl
 							ui.Presence(pc, showPreview, ui.PresenceSpec{
 								Enter: ui.SpringGentle(),
 								Exit:  ui.SpringGentle(),
-								From:  ui.Style{}.Opacity(0),
+								From:  ui.Visual{}.Opacity(0),
 							}, func(pvc *ui.Ctx, _ ui.PresenceState) {
 								ui.Col(pvc).W(ui.Flex(1)).H(ui.Fill).Bg(p.surface).Radius(8).PadAll(12).Gap(6).
 									Border(ui.Border{Width: 1, Color: p.border}).
@@ -735,7 +735,7 @@ func renderPreviewLines(c *ui.Ctx, src string, p wsPalette) {
 	}
 }
 
-func renderInspector(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handle) {
+func renderInspector(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Node) {
 	active := m.ActiveTab.Get(c)
 	content := ""
 	if ns, ok := m.Notes[active]; ok {

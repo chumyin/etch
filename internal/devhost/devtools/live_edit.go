@@ -235,7 +235,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						Gap(4).
 						Cross(ui.AlignCenter).
 						Cursor(input.CursorPointer).
-						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+						Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 						OnClick(func(*ui.InputEvent) {
 							tokenTarget.Set("")
 							pickerOpen.Set(!isPickerOpen)
@@ -278,7 +278,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						Radius(2).
 						Bg(ColWell).
 						Border(ui.Stroke(1, ColHairline)).
-						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
+						Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).
 						Center().
 						Cursor(input.CursorPointer).
 						OnClick(func(*ui.InputEvent) {
@@ -429,7 +429,7 @@ func renderRuleLine(c *ui.Ctx, prop string, body func()) {
 	ui.Row(c).
 		W(ui.Fill).
 		H(ui.Hug).
-		Pad(ui.PadTRBL(0, 0, 0, 8)).
+		Pad(ui.EdgeTRBL(0, 0, 0, 8)).
 		Gap(4).
 		Cross(ui.AlignCenter).
 		Body(func() {
@@ -452,7 +452,7 @@ func renderOverrideSlider(c *ui.Ctx, label string, cur, minV, maxV, step float32
 				control.Slider(c, valSt, func(c *ui.Ctx, sp control.SliderParts) {
 					sp.Root.Size(ui.Px(trackW), ui.Px(18))
 					sp.Track().
-						Float().
+						Absolute().
 						Pos(0, 7).
 						Size(ui.Px(trackW), ui.Px(4)).
 						Radius(2).
@@ -462,7 +462,7 @@ func renderOverrideSlider(c *ui.Ctx, label string, cur, minV, maxV, step float32
 							ui.Box(c).W(ui.Pct(sp.Fraction)).H(ui.Fill).Radius(2).Bg(ColIce)
 						})
 					sp.Thumb().
-						Float().
+						Absolute().
 						Pos(sp.Fraction*max(trackW-12, 0), 3).
 						Size(ui.Px(12), ui.Px(12)).
 						Radius(6).

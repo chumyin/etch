@@ -54,7 +54,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 			})
 			ui.Scope(c, func(c *ui.Ctx) {
 				if showMenu.Get(c) {
-					ui.Box(c).Float().Portal(ui.PortalOpts{ZOrder: 50}).Pos(420, 44).Size(ui.Px(160), ui.Px(84)).Radius(8).Bg(ui.Hex(0x1E293B)).Shadow(ui.Shadow{Blur: 12, Color: ui.RGBA(0, 0, 0, 0.4)}).Clip(ui.ClipRect).Body(func() {
+					ui.Box(c).Absolute().Portal(ui.PortalOpts{ZOrder: 50}).Pos(420, 44).Size(ui.Px(160), ui.Px(84)).Radius(8).Bg(ui.Hex(0x1E293B)).Shadow(ui.Shadow{Blur: 12, Color: ui.RGBA(0, 0, 0, 0.4)}).Clip(ui.ClipRect).Body(func() {
 						ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(8).Gap(6).Body(func() {
 							ui.Text(c, "Export CSV", text.Style{Size: 12}).Fg(ui.Hex(0xF8FAFC))
 							ui.Text(c, "Export PDF", text.Style{Size: 12}).Fg(ui.Hex(0xF8FAFC))
@@ -65,7 +65,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 		})
 	}
 
-	tvInc, err := uitest.NewTestView(app, uitest.TestViewOptions{Width: 640, Height: 480, Scale: 1, Backend: "metal", DisableTasks: true})
+	tvInc, err := uitest.NewTestRoot(app, uitest.TestRootOpts{Width: 640, Height: 480, Scale: 1, Backend: "metal", DisableTasks: true})
 	if err != nil {
 		t.Fatalf("NewTestView inc: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 
 	checkEquiv := func(name string, maxFrac float64) {
 		t.Helper()
-		drs := uibridge.Surface(tvInc.View()).WorkScene().DirtyRects
+		drs := uibridge.Surface(tvInc.Root()).WorkScene().DirtyRects
 		if len(drs) == 0 {
 			t.Fatalf("%s: expected partial DirtyRects, got 0 (full redraw)", name)
 		}
@@ -94,7 +94,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 			t.Fatalf("%s: partial dirty area frac=%.3f > %.3f (%+v)", name, frac, maxFrac, u)
 		}
 		got := tvInc.Screenshot()
-		tvRef, err := uitest.NewTestView(app, uitest.TestViewOptions{Width: 640, Height: 480, Scale: 1, Backend: "metal", DisableTasks: true})
+		tvRef, err := uitest.NewTestRoot(app, uitest.TestRootOpts{Width: 640, Height: 480, Scale: 1, Backend: "metal", DisableTasks: true})
 		if err != nil {
 			t.Fatalf("NewTestView ref: %v", err)
 		}

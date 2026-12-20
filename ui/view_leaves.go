@@ -12,7 +12,7 @@ type settleCallbackEntry struct {
 	fn    func()
 }
 
-func (v *View) registerSettleCallback(ch rt.ChannelID, sc scopeID, fn func()) {
+func (v *Root) registerSettleCallback(ch rt.ChannelID, sc scopeID, fn func()) {
 	if v == nil || !ch.Valid() || fn == nil {
 		return
 	}
@@ -22,13 +22,13 @@ func (v *View) registerSettleCallback(ch rt.ChannelID, sc scopeID, fn func()) {
 	v.settleCallbacks[ch] = settleCallbackEntry{scope: sc, fn: fn}
 }
 
-func (v *View) clearSettleCallback(ch rt.ChannelID) {
+func (v *Root) clearSettleCallback(ch rt.ChannelID) {
 	if v != nil && ch.Valid() && v.settleCallbacks != nil {
 		delete(v.settleCallbacks, ch)
 	}
 }
 
-func (v *View) triggerSettleCallback(ch rt.ChannelID) {
+func (v *Root) triggerSettleCallback(ch rt.ChannelID) {
 	if v == nil || !ch.Valid() || len(v.settleCallbacks) == 0 {
 		return
 	}
@@ -42,7 +42,7 @@ func (v *View) triggerSettleCallback(ch rt.ChannelID) {
 	}
 }
 
-func (v *View) releaseScrollNodeChannels(id NodeID) {
+func (v *Root) releaseScrollNodeChannels(id NodeID) {
 	if v == nil || id == 0 {
 		return
 	}
@@ -61,7 +61,7 @@ func (v *View) releaseScrollNodeChannels(id NodeID) {
 	sn.chX, sn.chY = 0, 0
 }
 
-func (v *View) hasExitingAncestor(id NodeID) bool {
+func (v *Root) hasExitingAncestor(id NodeID) bool {
 	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
 		if v.hdr(cur).Flags&nodeFlagExiting != 0 {
 			return true
@@ -70,7 +70,7 @@ func (v *View) hasExitingAncestor(id NodeID) bool {
 	return false
 }
 
-func (v *View) enqueuePendingDraw(entry pendingDraw) {
+func (v *Root) enqueuePendingDraw(entry pendingDraw) {
 	if v == nil || v.detached.Load() || entry.id == 0 {
 		return
 	}
@@ -91,7 +91,7 @@ func (v *View) enqueuePendingDraw(entry pendingDraw) {
 	v.markEmitDirty()
 }
 
-func (v *View) flushPendingDraws() {
+func (v *Root) flushPendingDraws() {
 	if v == nil || v.detached.Load() || !v.hasPendingDraws.Load() {
 		return
 	}

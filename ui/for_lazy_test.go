@@ -56,7 +56,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	lazyScroll := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 800, 600, 1)
-	vLazy := newView(surfLazy, makeApp(lazyRows, lazyScroll), ViewOptions{DisableTasks: true})
+	vLazy := newView(surfLazy, makeApp(lazyRows, lazyScroll), RootOpts{DisableTasks: true})
 	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	stats0 := vLazy.Dev().arenaStats()
@@ -74,7 +74,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	eagerScroll := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 800, 600, 1)
-	vEager := newView(surfEager, makeApp(eagerRows, eagerScroll), ViewOptions{DisableTasks: true})
+	vEager := newView(surfEager, makeApp(eagerRows, eagerScroll), RootOpts{DisableTasks: true})
 	vEager.Dev().SetDiagnostics(true)
 	vEager.rebuildFrame()
 	vEager.stepFrame(8*time.Millisecond, 8*time.Millisecond)

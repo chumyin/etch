@@ -5,9 +5,9 @@ import (
 	"ekesti.dev/etch/internal/rt/hit"
 )
 
-func (v *View) hitTargetNode(reg hit.Region) NodeID { return v.resolveLiveNode(reg.NodeID, reg.Gen) }
+func (v *Root) hitTargetNode(reg hit.Region) NodeID { return v.resolveLiveNode(reg.NodeID, reg.Gen) }
 
-func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
+func (v *Root) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
 	if v.surf != nil {
 		if lx, ly, ok := v.surf.WorldToLocalNode(uint64(id), float64(wx), float64(wy)); ok {
 			return float32(lx), float32(ly)
@@ -17,7 +17,7 @@ func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
 	return wx - ox, wy - oy
 }
 
-func (v *View) fireHoverDiff(prev, next []NodeID, src HoverSource, ev input.SurfaceEvent, hitID NodeID) bool {
+func (v *Root) fireHoverDiff(prev, next []NodeID, src HoverSource, ev input.SurfaceEvent, hitID NodeID) bool {
 	ie, slot := v.borrowInputEvent()
 	defer v.releaseInputEvent(slot)
 	v.fillInputEventBase(ie, ev, hitID)
@@ -56,7 +56,7 @@ func (v *View) fireHoverDiff(prev, next []NodeID, src HoverSource, ev input.Surf
 	return ie.handled
 }
 
-func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
+func (v *Root) removeFromHoverChains(id NodeID, fireExit bool) {
 	aux := v.inputAux(false)
 	if fireExit {
 		ev := input.SurfaceEvent{Kind: input.PointerLeave, X: float64(v.lastPointerX), Y: float64(v.lastPointerY)}
@@ -74,7 +74,7 @@ func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
 	v.hoverChainDirty = true
 }
 
-func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
+func (v *Root) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
 	if (hitID == 0 && len(v.hoverChain) == 0) || (!v.hoverChainDirty && len(v.hoverChain) > 0 && v.hoverChain[0] == hitID) {
 		v.hoverChainDirty = false
 		return false
@@ -93,7 +93,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
 	return v.fireHoverDiff(prev, next, HoverPointer, ev, hitID)
 }
 
-func (v *View) hasPassThroughSubtreeAncestor(id NodeID) bool {
+func (v *Root) hasPassThroughSubtreeAncestor(id NodeID) bool {
 	for cur := id; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if v.hdr(cur).Flags&nodeFlagPassThroughSubtree != 0 {
 			return true
@@ -102,7 +102,7 @@ func (v *View) hasPassThroughSubtreeAncestor(id NodeID) bool {
 	return false
 }
 
-func (v *View) refreshLayoutHover(wx, wy float32) {
+func (v *Root) refreshLayoutHover(wx, wy float32) {
 	if !v.hasPointerPos || (len(v.layoutHoverNodes) == 0 && v.layoutHoverCount == 0) {
 		return
 	}

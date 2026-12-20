@@ -18,7 +18,7 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 	var refs [4]*ui.Ref
 	var roving *focus.RovingController
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Px(300), ui.Px(40)).Body(func() {
 			roving = focus.UseRovingController(c, focus.RovingOpts{
 				Orientation: focus.Horizontal,
@@ -41,7 +41,7 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 				})
 			}
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
 	var ta focus.Typeahead
 	got := -1
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(200), ui.Px(40)).Focusable().
 			OnKeyDown(func(ev *ui.InputEvent) {
 				if idx, ok := ta.MatchKey(ev, len(items), got,
@@ -99,13 +99,13 @@ func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
 					ev.StopPropagation()
 				}
 			})
-	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 220, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	keyRoot, _ := tv.View().FocusedKey()
+	keyRoot, _ := tv.Root().FocusedKey()
 	_ = keyRoot
 	// Click to focus root box.
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerMove, X: 20, Y: 20})
@@ -150,12 +150,12 @@ func TestSelectionModelSingleMultipleRangeAndReactivity(t *testing.T) {
 
 	// Reactive rebuild count check inside Scope.
 	scopeBuilds := 0
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Scope(c, func(c *ui.Ctx) {
 			scopeBuilds++
 			_ = sel.Version(c)
 		})
-	}, uitest.TestViewOptions{Width: 100, Height: 40, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 100, Height: 40, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

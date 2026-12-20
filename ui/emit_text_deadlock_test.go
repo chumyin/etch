@@ -87,7 +87,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 				Box(c).Scroll(ScrollOpts{State: scrollSt, Axes: ScrollVertical}).Size(Px(400), Px(180)).Body(func() {
 					docID = TextSource(c, src, text.Style{Size: 14}).id
 				})
-			}, ViewOptions{DisableTasks: true}, func() (*rt.Surface, error) {
+			}, RootOpts{DisableTasks: true}, func() (*rt.Surface, error) {
 				return rt.NewSurface(sw, 420, 200, 1), nil
 			}, sys)
 			if err != nil {
@@ -151,7 +151,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 				Box(c).Opacity(0.85).Size(Px(400), Px(240)).Body(func() {
 					docID = TextSource(c, src, text.Style{Size: 14}).id
 				})
-			}, ViewOptions{DisableTasks: true}, func() (*rt.Surface, error) {
+			}, RootOpts{DisableTasks: true}, func() (*rt.Surface, error) {
 				return rt.NewSurface(sw, 420, 260, 1), nil
 			}, sys)
 			if err != nil {

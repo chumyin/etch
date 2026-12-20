@@ -52,7 +52,7 @@ func TestFocusBlurAndSyncTextInput(t *testing.T) {
 					OnDragEnd:   func(res transfer.Result) { dragCanceled = res.Canceled },
 				})
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Handle.TextInput defaults cursor to CursorText.
@@ -113,7 +113,7 @@ func TestScaleAlpha(t *testing.T) {
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		f := Spring(c, 0.5, SpringSnappy())
 		Box(c).Size(Px(100), Px(50)).Bg(Mix(c, Transparent(), base, f))
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	meta := v.surf.ActiveMeta()
 	found := false
@@ -141,7 +141,7 @@ func TestStickyHoverRefreshL1ToL2(t *testing.T) {
 				}
 			})
 			if showPopup.Get(c) {
-				Box(c).Float().Portal(PortalOpts{ZOrder: 500}).Size(Px(200), Px(200)).OnHover(func(entered bool) {
+				Box(c).Absolute().Portal(PortalOpts{ZOrder: 500}).Size(Px(200), Px(200)).OnHover(func(entered bool) {
 					if entered {
 						log = append(log, "popup:in")
 					} else {
@@ -150,7 +150,7 @@ func TestStickyHoverRefreshL1ToL2(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Move pointer over popup.
@@ -180,7 +180,7 @@ func TestScrollL1NotifyAndTextInputCaretSync(t *testing.T) {
 			Box(c).Ref(&inputRef).Size(Px(200), Px(40)).Focusable().TextInput(TextInputOpts{Client: client})
 			Box(c).Size(Px(200), Px(600))
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	inputRef.Focus(FocusOpts{Quiet: true})
 	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
@@ -205,9 +205,9 @@ func TestDrivenChanSettleRebuild(t *testing.T) {
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		builds++
 		// Underdamped spring that oscillates across target before settling.
-		lastVal = AnimateFloat(c, target.Get(c), SpringSpec{Stiffness: 200, Damping: 12, Mass: 1})
+		lastVal = AnimateValue(c, target.Get(c), SpringSpec{Stiffness: 200, Damping: 12, Mass: 1})
 		Box(c).Size(Px(100), Px(50))
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	target.Set(100)
@@ -245,7 +245,7 @@ func TestOutcomePassthroughAndEnvChanged(t *testing.T) {
 				}
 			},
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Unhandled PointerLookUp & PointerScroll return OutcomeIgnored.
@@ -309,7 +309,7 @@ func TestDrawTextColoredBiDiRTL(t *testing.T) {
 				cv.DrawTextColored(0, 0, lay, defCol, spans)
 			}
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	ws := v.surf.WorkScene()
@@ -378,7 +378,7 @@ func TestChainableHandlersAndOnLayout(t *testing.T) {
 			OnPointerDown(func(*InputEvent) { order = append(order, "D2") }).
 			OnKeyDown(func(*InputEvent) { order = append(order, "K1") }).
 			OnKeyDown(func(*InputEvent) { order = append(order, "K2") })
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if !slices.Equal(layoutOrder, []string{"L1", "L2"}) {
 		t.Fatalf("OnLayout order = %v, want [L1 L2]", layoutOrder)
@@ -422,7 +422,7 @@ func TestDnDPreviewAndEdgeAutoScroll(t *testing.T) {
 			})
 			Box(c).Size(Px(300), Px(600))
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	// Start drag on card, move into bottom edge auto-scroll zone (y=290 of 300).
@@ -464,7 +464,7 @@ func TestOutsidePressShortcutAndMonotonicClock(t *testing.T) {
 			})
 			Box(c).Size(Px(100), Px(40)).PreserveFocus()
 			Box(c).Ref(&inputRef).Size(Px(100), Px(40)).
-				FocusNode(FocusNode{CaptureShortcuts: captureOn.Get(c)}).
+				Focus(FocusNode{CaptureShortcuts: captureOn.Get(c)}).
 				TextInput(TextInputOpts{Client: client})
 			if showScope.Get(c) {
 				Scope(c, func(c *Ctx) {
@@ -473,7 +473,7 @@ func TestOutsidePressShortcutAndMonotonicClock(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 	v.stepFrame(16*time.Millisecond, 100*time.Millisecond)
 
 	// 1. Clicking inside box does NOT fire OnOutsidePress.

@@ -21,7 +21,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	contentBuilds := 0
 
 	// Viewport 200x200, Content 200x1000 -> MaxOffset = 800, ThumbSize = 200*(200/1000) = 40, Travel = 160.
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		rootBuilds++
 		h := pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			contentBuilds++
@@ -39,7 +39,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 			},
 		}).Size(ui.Px(200), ui.Px(200))
 		rootKey = h.Key()
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
 	contentH := ui.NewState[float32](4000)
 	var lastVBar pane.ScrollbarParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		h := contentH.Get(c)
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(200), ui.Px(h)).Bg(ui.Hex(0x0F172A))
@@ -174,7 +174,7 @@ func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x64748B))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 	// Viewport 200x200, Content 600x600, ScrollbarSize=10.
 	// Because both bars are visible, track lengths = 200 - 10 = 190.
 	// ThumbSize = 190 * (200/600) = 63.333, Travel = 190 - 63.333 = 126.667, MaxOffset = 400.
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(600), ui.Px(600)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -222,7 +222,7 @@ func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x94A3B8))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 	t.Parallel()
 	scroll := &ui.ScrollState{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(600), ui.Px(600)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -269,7 +269,7 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x94A3B8))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 	t.Parallel()
 	scroll := &ui.ScrollState{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(120), ui.Px(80)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -324,14 +324,14 @@ func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x94A3B8))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	audit := uibridge.AuditLayout(tv.View())
+	audit := uibridge.AuditLayout(tv.Root())
 	if len(audit.Issues) > 0 {
 		t.Fatalf("non-overflow ScrollArea reported layout audit issues: %+v", audit.Issues)
 	}
@@ -341,7 +341,7 @@ func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T
 	t.Parallel()
 	scroll := &ui.ScrollState{}
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(200), ui.Px(1000)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -357,7 +357,7 @@ func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T
 				})
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestScrollAreaScrollbarTrackBodyPreservesThumbAndAppendsCaller(t *testing.T
 	tv.SendEvent(uitest.Event{Kind: uitest.PointerUp, X: 195, Y: 100})
 }
 
-func hasRectWithColor(tv *uitest.TestView, col ui.Color) (scene.Item, bool) {
+func hasRectWithColor(tv *uitest.TestRoot, col ui.Color) (scene.Item, bool) {
 	want := col.Premul()
 	abs := func(v float32) float32 {
 		if v < 0 {
@@ -386,7 +386,7 @@ func hasRectWithColor(tv *uitest.TestView, col ui.Color) (scene.Item, bool) {
 		}
 		return v
 	}
-	for _, it := range uibridge.Surface(tv.View()).WorkScene().Items {
+	for _, it := range uibridge.Surface(tv.Root()).WorkScene().Items {
 		k, _, _ := scene.UnpackItemKind(it.Kind)
 		if k != scene.KindRect {
 			continue
@@ -407,7 +407,7 @@ func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
 	var contentW float32
 	var onOffsetCalls int
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).W(ui.Fill).H(ui.Px(800)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -427,7 +427,7 @@ func TestScrollAreaBuiltInStyleOverlayAndReserveGutter(t *testing.T) {
 				Radius:         4,
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	_ = contentW
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
@@ -471,7 +471,7 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 	scroll := &ui.ScrollState{}
 	var lastBar pane.ScrollbarParts
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).W(ui.Fill).H(ui.Px(800)).TestID("gutter-content").Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -488,7 +488,7 @@ func TestScrollAreaAutoHideFadeAndReserveGutter(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x94A3B8))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -537,7 +537,7 @@ func TestScrollAreaAutoHideNoPerTickRebuildAndAccurateDelay(t *testing.T) {
 	var lastBar pane.ScrollbarParts
 	barBuilds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).W(ui.Fill).H(ui.Px(2000)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -554,7 +554,7 @@ func TestScrollAreaAutoHideNoPerTickRebuildAndAccurateDelay(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x94A3B8))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -621,7 +621,7 @@ func TestScrollAreaNonAutoHideZeroRebuildOnScroll(t *testing.T) {
 	scroll := &ui.ScrollState{}
 	barBuilds := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).W(ui.Fill).H(ui.Px(2000)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -635,7 +635,7 @@ func TestScrollAreaNonAutoHideZeroRebuildOnScroll(t *testing.T) {
 				bar.Thumb.Bg(ui.Hex(0x94A3B8))
 			},
 		}).Size(ui.Px(200), ui.Px(200))
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -668,14 +668,14 @@ func TestScrollAreaBuiltinRendererRequiresEnabled(t *testing.T) {
 	t.Parallel()
 	thumbCol := ui.RGBA(0.1, 0.8, 0.3, 1)
 	for _, enabled := range []bool{false, true} {
-		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 			pane.ScrollArea(c, &ui.ScrollState{}, func(c *ui.Ctx) {
 				ui.Box(c).W(ui.Fill).H(ui.Px(800))
 			}, pane.ScrollAreaOpts{
 				Axes:      ui.ScrollVertical,
 				Scrollbar: pane.ScrollbarStyle{Enabled: enabled, ThumbColor: thumbCol, Thickness: 4, ReserveGutter: true},
 			}).Size(ui.Px(200), ui.Px(200))
-		}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+		}, uitest.TestRootOpts{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}

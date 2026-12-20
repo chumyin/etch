@@ -7,7 +7,7 @@ import (
 )
 
 type viewBinder interface {
-	bindView(*View)
+	bindView(*Root)
 }
 
 type memoRunner interface {
@@ -71,7 +71,7 @@ func Memo[P comparable](c *Ctx, props P, fn func(*Ctx, P)) {
 	v.finishScopeNode(c, id, scID, isNew, propsChanged, nil)
 }
 
-func (v *View) acquireScopeNode(c *Ctx, nk NodeKey) (NodeID, scopeID, bool) {
+func (v *Root) acquireScopeNode(c *Ctx, nk NodeKey) (NodeID, scopeID, bool) {
 	parentNode := c.curParent
 	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
 	n := v.hdr(id)
@@ -98,7 +98,7 @@ func (v *View) acquireScopeNode(c *Ctx, nk NodeKey) (NodeID, scopeID, bool) {
 	return id, scID, isNew
 }
 
-func (v *View) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty bool, fn func(*Ctx)) Handle {
+func (v *Root) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty bool, fn func(*Ctx)) Node {
 	ss := &v.scopes[scID]
 	ss.fn = fn
 	ss.forBox = nil
@@ -130,20 +130,20 @@ func (v *View) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty boo
 				propagateContextSubtreeRead(c.v, c.curScope, kid)
 			}
 		}
-		return Handle{c: c, id: id, gen: v.hdr(id).Gen}
+		return Node{c: c, id: id, gen: v.hdr(id).Gen}
 	}
 
 	v.runScopeBuild(c, scID, false)
-	return Handle{c: c, id: id, gen: v.hdr(id).Gen}
+	return Node{c: c, id: id, gen: v.hdr(id).Gen}
 }
 
-func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
+func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Node {
 	if fn == nil {
-		return Handle{}
+		return Node{}
 	}
 	if c == nil || c.v == nil {
 		fn(c)
-		return Handle{}
+		return Node{}
 	}
 	v := c.v
 	id, scID, isNew := v.acquireScopeNode(c, nk)
@@ -260,7 +260,7 @@ func acquireTypedUseSlot[V any](c *Ctx, kindName string) (NodeKey, int, V, bool)
 	return nk, -1, zero, false
 }
 
-func storeUseSlot(v *View, sc scopeID, nk NodeKey, idx int, val any, disp func()) {
+func storeUseSlot(v *Root, sc scopeID, nk NodeKey, idx int, val any, disp func()) {
 	ss := &v.scopes[sc]
 	if idx >= 0 && idx < len(ss.uses) && ss.uses[idx].key == nk {
 		ss.uses[idx].val, ss.uses[idx].dispose, ss.uses[idx].used = val, disp, true
@@ -313,7 +313,7 @@ func Use[T any](c *Ctx, init ...func(*T)) *T {
 	return val
 }
 
-func callUseInitPtr[T any](v *View, val *T, init func(*T)) {
+func callUseInitPtr[T any](v *Root, val *T, init func(*T)) {
 	if init == nil {
 		return
 	}

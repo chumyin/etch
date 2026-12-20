@@ -31,7 +31,7 @@ func TestFlexRowInHugColWithMinHeightAndRelayoutTextSync(t *testing.T) {
 				rowID = row.id
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	checkFrame := func(label string) {
@@ -91,7 +91,7 @@ func TestMeasureFitContentFlyoutMenuDoesNotInflateToWorkArea(t *testing.T) {
 			sepID = sep.id
 		})
 		menuID = menu.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	w, h := v.measureFitContent(1728, 0)
@@ -123,7 +123,7 @@ func TestHugWrapWithFlexChildDoesNotInflate(t *testing.T) {
 			Box(c).Size(Px(60), Px(24))
 			Box(c).W(Flex(1)).MinW(Px(20)).H(Px(24))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	w, h := v.measureFitContent(1728, 0)
@@ -150,11 +150,11 @@ func TestHugBoxAndZStackWithFillLayerAndScopeLifting(t *testing.T) {
 					targetID = t1.id
 					b1 := Box(c).Fill()
 					btnID = b1.id
-					Box(c).Float().Size(Px(10), Px(10))
+					Box(c).Absolute().Size(Px(10), Px(10))
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -191,7 +191,7 @@ func TestHugCrossLinearAndGridAutoRowWithFillChild(t *testing.T) {
 			})
 			gridID = g.id
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -225,7 +225,7 @@ func TestFixedColStretchAutoWidthRowWithFlexWrappingText(t *testing.T) {
 			})
 			rowID = r.id
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -337,7 +337,7 @@ func TestScopeInheritsLinearDirectionAndGap(t *testing.T) {
 			})
 			zstackID = zs.id
 
-			var h Handle
+			var h Node
 			if useRow.Get(c) {
 				h = Row(c).Gap(gapVal.Get(c))
 			} else {
@@ -350,7 +350,7 @@ func TestScopeInheritsLinearDirectionAndGap(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)

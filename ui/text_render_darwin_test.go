@@ -23,7 +23,7 @@ func TestUITextMaskAtlasRenderParityMetal3(t *testing.T) {
 		Col(c).Size(Px(W), Px(H)).Bg(Hex(0x101820)).PadAll(16).Body(func() {
 			Text(c, "Hello Etch").FontSize(22).Fg(Hex(0xFFFFFF))
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	v.rebuildFrame()
 	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame: %v", err)
@@ -93,7 +93,7 @@ func TestMetalVsSoftwareRoundedBorderAndOklabGradientParity(t *testing.T) {
 		t.Fatalf("NewOffscreenRenderer: %v", err)
 	}
 	defer mr.Destroy()
-	mv := newHeadlessView(mr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
+	mv := newHeadlessView(mr, W, H, 1, buildScene, RootOpts{DisableTasks: true})
 	defer mv.Detach()
 	if _, err := mv.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("Metal StepFrame: %v", err)
@@ -105,7 +105,7 @@ func TestMetalVsSoftwareRoundedBorderAndOklabGradientParity(t *testing.T) {
 
 	sr := software.NewRenderer(W, H, 1)
 	defer sr.Destroy()
-	sv := newHeadlessView(sr, W, H, 1, buildScene, ViewOptions{DisableTasks: true})
+	sv := newHeadlessView(sr, W, H, 1, buildScene, RootOpts{DisableTasks: true})
 	defer sv.Detach()
 	if _, err := sv.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("Software StepFrame: %v", err)

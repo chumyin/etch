@@ -105,7 +105,7 @@ type MenuOpts struct {
 	FlyoutRadius     float32
 	FlyoutFadeIn     bool
 	FlyoutSubmenuPad float32
-	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	RenderContainer  func(c *ui.Ctx, h ui.Node, st OverlayState)
 	OnSelect         func(MenuItem)
 	OnOpenChange     func(bool)
 	OnBeforeDismiss  func(focus.DismissReason) bool
@@ -133,7 +133,7 @@ type ContextMenuOpts struct {
 	FlyoutRadius     float32
 	FlyoutFadeIn     bool
 	FlyoutSubmenuPad float32
-	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	RenderContainer  func(c *ui.Ctx, h ui.Node, st OverlayState)
 	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
 	// the drawn portal. Return true if handled natively; return false to fall back
 	// to the drawn menu.
@@ -168,7 +168,7 @@ type MenuBarOpts struct {
 	FlyoutRadius     float32
 	FlyoutFadeIn     bool
 	FlyoutSubmenuPad float32
-	RenderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	RenderContainer  func(c *ui.Ctx, h ui.Node, st OverlayState)
 	OnSelect         func(section MenuBarSection, item MenuItem)
 	OnOpenChange     func(activeIndex int)
 }
@@ -241,7 +241,7 @@ type menuLevelHost struct {
 	initFocusDir   int
 	needsFocus     bool
 	recordBounds   bool
-	configurePanel func(ui.Handle) ui.Handle
+	configurePanel func(ui.Node) ui.Node
 	invalidate     func()
 	onPanelHover   func(bool)
 	onItemHover    func()
@@ -284,8 +284,8 @@ type menuPanelCfg struct {
 	flyoutAnchor     geom.RectF
 	flyoutHasAnchor  bool
 	flyoutIsContext  bool
-	renderItem       func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
-	renderContainer  func(c *ui.Ctx, h ui.Handle, st OverlayState)
+	renderItem       func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState)
+	renderContainer  func(c *ui.Ctx, h ui.Node, st OverlayState)
 	onMountedRef     func(*ui.Ref)
 }
 
@@ -418,10 +418,10 @@ func Menu(
 	c *ui.Ctx,
 	open *ui.State[bool],
 	items []MenuItem,
-	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
-	renderItem func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState),
+	renderTrigger func(c *ui.Ctx, h ui.Node, open bool),
+	renderItem func(c *ui.Ctx, h ui.Node, item MenuItem, st MenuRenderItemState),
 	opts ...MenuOpts,
-) ui.Handle {
+) ui.Node {
 	var o MenuOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -430,7 +430,7 @@ func Menu(
 	anchor := menuAnchorOrDefault(o.Anchor)
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	var out ui.Handle
+	var out ui.Node
 	ui.Scope(c, func(c *ui.Ctx) {
 		slot := ui.Use[menuTriggerSlot](c)
 		trigRef := ui.Use[ui.Ref](c)
@@ -727,9 +727,9 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		overlayState: st,
 		initFocusDir: initFocusDir,
 		needsFocus:   initFocusDir != 0,
-		configurePanel: func(panel ui.Handle) ui.Handle {
+		configurePanel: func(panel ui.Node) ui.Node {
 			panel = panel.
-				Float().
+				Absolute().
 				Portal(ui.PortalOpts{
 					ZOrder:           cfg.zOrder,
 					DismissOnOutside: active,

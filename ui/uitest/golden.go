@@ -20,7 +20,7 @@ type GoldenOptions struct {
 }
 
 // Screenshot reads back the current rendered framebuffer into an unpremultiplied *image.NRGBA.
-func (tv *TestView) Screenshot() *image.NRGBA {
+func (tv *TestRoot) Screenshot() *image.NRGBA {
 	if tv == nil || tv.harness == nil {
 		return nil
 	}
@@ -84,7 +84,7 @@ func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, m
 // fraction of differing pixels exceeds optional maxDiff (default 0) or on dimension mismatch.
 // Set ETCH_UPDATE_GOLDENS=1 to write/update the golden PNG, and ETCH_GOLDEN_DIFF_DIR to save
 // actual/expected/diff PNGs on mismatch.
-func (tv *TestView) AssertGolden(t testing.TB, path string, maxDiff ...float64) {
+func (tv *TestRoot) AssertGolden(t testing.TB, path string, maxDiff ...float64) {
 	t.Helper()
 	var opts GoldenOptions
 	if len(maxDiff) > 0 && maxDiff[0] > 0 {
@@ -94,7 +94,7 @@ func (tv *TestView) AssertGolden(t testing.TB, path string, maxDiff ...float64) 
 }
 
 // AssertGoldenWithOpts compares tv.Screenshot() against path using GoldenOptions.
-func (tv *TestView) AssertGoldenWithOpts(t testing.TB, path string, opts GoldenOptions) {
+func (tv *TestRoot) AssertGoldenWithOpts(t testing.TB, path string, opts GoldenOptions) {
 	t.Helper()
 	snap := tv.Screenshot()
 	if snap == nil {

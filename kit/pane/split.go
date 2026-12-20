@@ -62,11 +62,11 @@ type splitPaneState struct {
 func SplitPane(
 	c *ui.Ctx,
 	ratio *ui.State[float32],
-	renderFirst func(c *ui.Ctx, h ui.Handle),
-	renderSecond func(c *ui.Ctx, h ui.Handle),
-	renderSash func(c *ui.Ctx, h ui.Handle, st SashState),
+	renderFirst func(c *ui.Ctx, h ui.Node),
+	renderSecond func(c *ui.Ctx, h ui.Node),
+	renderSash func(c *ui.Ctx, h ui.Node, st SashState),
 	opts ...SplitPaneOpts,
-) ui.Handle {
+) ui.Node {
 	var o SplitPaneOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -281,7 +281,7 @@ func SplitPane(
 						}
 
 						sash = sash.
-							FocusNode(ui.FocusNode{
+							Focus(ui.FocusNode{
 								Disabled: o.Disabled,
 								OnFocus:  func(bool) { st.focused.Set(true) },
 								OnBlur:   func() { st.focused.Set(false) },

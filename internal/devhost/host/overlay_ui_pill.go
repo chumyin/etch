@@ -123,7 +123,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					Radius(12).
 					Bg(badgeBg).
 					Border(ui.Stroke(1, badgeBorder)).
-					Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+					Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 					Center().
 					Body(func() {
 						devtools.RenderEtchMark(c, 15, badgeAccent)
@@ -196,7 +196,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				if pickState.Peek() != snap.pickerActive {
 					pickState.Set(snap.pickerActive)
 				}
-				control.ToggleButton(c, pickState, func(c *ui.Ctx, h ui.Handle, pressed bool) {
+				control.ToggleButton(c, pickState, func(c *ui.Ctx, h ui.Node, pressed bool) {
 					pickBg := devtools.ColWell
 					pickBorder := devtools.ColBorder
 					reticleCol := devtools.ColTextMuted.WithAlpha(0.92 * alpha)
@@ -210,7 +210,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						Radius(12).
 						Bg(pickBg).
 						Border(ui.Stroke(1, pickBorder)).
-						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+						Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 						Center().
 						Body(func() {
 							icon.Icon(c, icon.Crosshair, icon.IconOpts{Size: 13.5, Color: reticleCol})
@@ -233,7 +233,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				if diffState.Peek() != snap.diffEnabled {
 					diffState.Set(snap.diffEnabled)
 				}
-				control.ToggleButton(c, diffState, func(c *ui.Ctx, h ui.Handle, pressed bool) {
+				control.ToggleButton(c, diffState, func(c *ui.Ctx, h ui.Node, pressed bool) {
 					diffBg := devtools.ColWell
 					diffBorder := devtools.ColBorder
 					diffFg := devtools.ColTextMuted
@@ -248,7 +248,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						Radius(12).
 						Bg(diffBg).
 						Border(ui.Stroke(1, diffBorder)).
-						Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+						Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 						Center().
 						Body(func() {
 							ui.Text(c, "DIFF", devtools.StyleMonoSmall()).Fg(diffFg).NoWrap()
@@ -292,7 +292,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 							Radius(12).
 							Bg(devtools.ColAmberFill).
 							Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.75))).
-							Interactive(ui.Interactive{Hover: ui.Style{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
+							Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(devtools.ColActive), Spring: ui.SpringSnappy()}).
 							Center().
 							Body(func() {
 								ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(devtools.ColAmber)
@@ -324,7 +324,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 							PassThrough().
 							Body(func() {
 								ui.Box(c).
-									Float().
+									Absolute().
 									Pos(pillRailSize, 0).
 									Size(ui.Px(maxPillLen), ui.Px(pillRailSize)).
 									TransformOrigin(0, 0).
@@ -401,7 +401,7 @@ func renderPillStatusDot(c *ui.Ctx, snap overlayRenderSnap, label string, isBuil
 				r := float32(1.1 + 0.28*w)
 				ui.Key(c, i, func() {
 					ui.Box(c).
-						Float().
+						Absolute().
 						Pos(6+dx-r, 6+dy-r).
 						Size(ui.Px(r*2), ui.Px(r*2)).
 						Radius(r).

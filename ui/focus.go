@@ -29,7 +29,7 @@ type pendingFocusReq struct {
 	pending bool
 }
 
-func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
+func (v *Root) isDescendantOrEqual(child, ancestor NodeID) bool {
 	for cur := child; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
 		if cur == ancestor {
 			return true
@@ -38,7 +38,7 @@ func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
 	return false
 }
 
-func (v *View) isLogicalDescendantOrEqual(child, ancestor NodeID) bool {
+func (v *Root) isLogicalDescendantOrEqual(child, ancestor NodeID) bool {
 	cur := child
 	for hops := 0; cur != 0 && int(cur) < v.nodeLen() && hops < 64; hops++ {
 		if cur == ancestor {
@@ -82,7 +82,7 @@ func removeScopeID(list []scopeID, sc scopeID) []scopeID {
 	return list
 }
 
-func (v *View) recordRefFocusRead(c *Ctx, r *Ref, id NodeID, within bool) {
+func (v *Root) recordRefFocusRead(c *Ctx, r *Ref, id NodeID, within bool) {
 	if v == nil || c == nil || !v.inScopeBuild || c.curScope == 0 || int(c.curScope) >= len(v.scopes) {
 		return
 	}
@@ -100,7 +100,7 @@ func (v *View) recordRefFocusRead(c *Ctx, r *Ref, id NodeID, within bool) {
 	}
 }
 
-func (v *View) resolvePendingRefFocusSubs(c *Ctx, r *Ref, id NodeID) {
+func (v *Root) resolvePendingRefFocusSubs(c *Ctx, r *Ref, id NodeID) {
 	if v == nil || c == nil || r == nil || id == 0 || len(c.pendingFocusRefs) == 0 {
 		return
 	}
@@ -120,7 +120,7 @@ func (v *View) resolvePendingRefFocusSubs(c *Ctx, r *Ref, id NodeID) {
 	c.pendingFocusRefs = out
 }
 
-func (v *View) subscribeScopeFocusNode(sc scopeID, id NodeID, within bool) {
+func (v *Root) subscribeScopeFocusNode(sc scopeID, id NodeID, within bool) {
 	ss := &v.scopes[sc]
 	for i := range ss.focusSubs {
 		e := &ss.focusSubs[i]
@@ -143,7 +143,7 @@ func (v *View) subscribeScopeFocusNode(sc scopeID, id NodeID, within bool) {
 	}
 }
 
-func (v *View) recordGlobalFocusRead() {
+func (v *Root) recordGlobalFocusRead() {
 	if v == nil || !v.inScopeBuild || v.ctx.curScope == 0 || int(v.ctx.curScope) >= len(v.scopes) {
 		return
 	}
@@ -159,7 +159,7 @@ func (v *View) recordGlobalFocusRead() {
 	v.globalFocusReaders = appendScopeIDUnique(v.globalFocusReaders, sc)
 }
 
-func (v *View) detachFocusSub(sc scopeID, e focusSubEntry) {
+func (v *Root) detachFocusSub(sc scopeID, e focusSubEntry) {
 	if e.global {
 		v.globalFocusReaders = removeScopeID(v.globalFocusReaders, sc)
 		return
@@ -183,7 +183,7 @@ func (v *View) detachFocusSub(sc scopeID, e focusSubEntry) {
 	}
 }
 
-func (v *View) detachAllScopeFocusSubs(sc scopeID) {
+func (v *Root) detachAllScopeFocusSubs(sc scopeID) {
 	if v == nil || sc == 0 || int(sc) >= len(v.scopes) {
 		return
 	}
@@ -194,7 +194,7 @@ func (v *View) detachAllScopeFocusSubs(sc scopeID) {
 	ss.focusSubs = ss.focusSubs[:0]
 }
 
-func (v *View) markFocusReadersDirty(list []scopeID) bool {
+func (v *Root) markFocusReadersDirty(list []scopeID) bool {
 	marked := false
 	for _, sc := range list {
 		if sc != 0 && int(sc) < len(v.scopes) && v.scopes[sc].alive {
@@ -205,7 +205,7 @@ func (v *View) markFocusReadersDirty(list []scopeID) bool {
 	return marked
 }
 
-func (v *View) markFocusWithinChainDirty(id NodeID) bool {
+func (v *Root) markFocusWithinChainDirty(id NodeID) bool {
 	if id == 0 || len(v.focusWithinReaders) == 0 {
 		return false
 	}
@@ -238,7 +238,7 @@ func (v *View) markFocusWithinChainDirty(id NodeID) bool {
 	return marked
 }
 
-func (v *View) notifyFocusTransition(oldID, newID NodeID) {
+func (v *Root) notifyFocusTransition(oldID, newID NodeID) {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -267,7 +267,7 @@ func (v *View) notifyFocusTransition(oldID, newID NodeID) {
 	}
 }
 
-func (v *View) cleanupNodeFocusReaders(id NodeID) {
+func (v *Root) cleanupNodeFocusReaders(id NodeID) {
 	if v == nil || id == 0 {
 		return
 	}
@@ -282,7 +282,7 @@ func (v *View) cleanupNodeFocusReaders(id NodeID) {
 	}
 }
 
-func (v *View) selfFocusSpec(id NodeID) (focusable bool, tabIndex int) {
+func (v *Root) selfFocusSpec(id NodeID) (focusable bool, tabIndex int) {
 	if v == nil || !v.nodeAlive(id) {
 		return false, 0
 	}
@@ -310,7 +310,7 @@ func (v *View) selfFocusSpec(id NodeID) (focusable bool, tabIndex int) {
 	return focusable, tabIndex
 }
 
-func (v *View) isNodeFocusable(id NodeID) bool {
+func (v *Root) isNodeFocusable(id NodeID) bool {
 	if v == nil || !v.isNodeVisibleInTree(id) || v.hasExitingAncestor(id) {
 		return false
 	}
@@ -318,17 +318,17 @@ func (v *View) isNodeFocusable(id NodeID) bool {
 	return ok
 }
 
-func (v *View) nodeTabIndex(id NodeID) int {
+func (v *Root) nodeTabIndex(id NodeID) int {
 	_, ti := v.selfFocusSpec(id)
 	return ti
 }
 
-func (v *View) nodeShowsFocus(id NodeID) bool {
+func (v *Root) nodeShowsFocus(id NodeID) bool {
 	_, hasTI := v.textInputs[id]
 	return id != 0 && v.focusedNode == id && (v.focusVisible || hasTI)
 }
 
-func (v *View) resolveNodeKey(key NodeKey) NodeID {
+func (v *Root) resolveNodeKey(key NodeKey) NodeID {
 	for i := 1; v != nil && key != 0 && i < v.nodeLen(); i++ {
 		if id := NodeID(i); v.hdr(id).isAlive() && v.hdr(id).Key == key {
 			return id
@@ -337,7 +337,7 @@ func (v *View) resolveNodeKey(key NodeKey) NodeID {
 	return 0
 }
 
-func (v *View) focusKey(key NodeKey, opts ...FocusOpts) {
+func (v *Root) focusKey(key NodeKey, opts ...FocusOpts) {
 	var o FocusOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -351,17 +351,17 @@ func (c *Ctx) Blur() {
 		c.v.Blur()
 	}
 }
-func (v *View) Blur() {
+func (v *Root) Blur() {
 	if v != nil && !v.detached.Load() {
 		v.setFocusedNode(0, FocusOpts{Quiet: true, PreventScroll: true}, false)
 	}
 }
-func (v *View) FocusedKey() (NodeKey, bool) {
+func (v *Root) FocusedKey() (NodeKey, bool) {
 	v.recordGlobalFocusRead()
 	return nodeKeySafe(v, v.focusedNode), v != nil && v.isNodeFocusable(v.focusedNode)
 }
 func (c *Ctx) FocusTakesText() bool { return c != nil && c.v.FocusTakesText() }
-func (v *View) FocusTakesText() bool {
+func (v *Root) FocusTakesText() bool {
 	v.recordGlobalFocusRead()
 	if v == nil || v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
 		return false
@@ -370,7 +370,7 @@ func (v *View) FocusTakesText() bool {
 	return ok && (opts.Client != nil || opts.NoInputMethod)
 }
 
-func (v *View) flushPendingFocus() {
+func (v *Root) flushPendingFocus() {
 	if !v.pendingFocus.pending {
 		return
 	}
@@ -385,7 +385,7 @@ func (v *View) flushPendingFocus() {
 	v.focusKey(req.key, req.opts)
 }
 
-func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
+func (v *Root) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	v.syncTrapStack(false)
 	if next != 0 {
 		v.realizeDeferredAncestors(next)
@@ -396,7 +396,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	prev, prevVis := v.focusedNode, v.focusVisible
 	if prev == next && (next == 0 || prevVis == visible) {
 		if next != 0 && !opts.PreventScroll {
-			v.execScrollIntoViewID(next, ScrollIntoOpts{Margin: PadAll(8)})
+			v.execScrollIntoViewID(next, ScrollIntoOpts{Margin: EdgeAll(8)})
 		}
 		return false
 	}
@@ -427,7 +427,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 		}
 	}
 	if v.focusedNode == next && next != 0 && !opts.PreventScroll {
-		v.execScrollIntoViewID(next, ScrollIntoOpts{Margin: PadAll(8)})
+		v.execScrollIntoViewID(next, ScrollIntoOpts{Margin: EdgeAll(8)})
 	}
 	v.syncShortcutCapture()
 	v.syncTextInput()
@@ -437,7 +437,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	return true
 }
 
-func (v *View) handlePointerDownFocus(target NodeID) bool {
+func (v *Root) handlePointerDownFocus(target NodeID) bool {
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if v.hdr(cur).HitFlags&uint16(hit.FlagPreserveFocus) != 0 {
 			return false
@@ -452,7 +452,7 @@ func (v *View) handlePointerDownFocus(target NodeID) bool {
 	return v.focusedNode != 0 && v.setFocusedNode(0, FocusOpts{Quiet: true, PreventScroll: true}, false)
 }
 
-func (v *View) isTrapNode(id NodeID) (trap, restore bool) {
+func (v *Root) isTrapNode(id NodeID) (trap, restore bool) {
 	if !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) {
 		return false, false
 	}
@@ -465,7 +465,7 @@ func (v *View) isTrapNode(id NodeID) (trap, restore bool) {
 	return false, false
 }
 
-func (v *View) syncTrapStack(allowRestore bool) {
+func (v *Root) syncTrapStack(allowRestore bool) {
 	if !v.hasFocusTraps && len(v.trapStack) == 0 {
 		return
 	}
@@ -521,7 +521,7 @@ func (v *View) syncTrapStack(allowRestore bool) {
 	v.hasFocusTraps = len(outTraps) > 0
 }
 
-func (v *View) activeTrapRoot() NodeID {
+func (v *Root) activeTrapRoot() NodeID {
 	v.syncTrapStack(false)
 	var trapRoot NodeID
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
@@ -539,7 +539,7 @@ func (v *View) activeTrapRoot() NodeID {
 	return cmp.Or(trapRoot, v.rootNode)
 }
 
-func (v *View) handleTabNavigation(reverse bool) bool {
+func (v *Root) handleTabNavigation(reverse bool) bool {
 	trapRoot := v.activeTrapRoot()
 	nextID := v.focus.nextFocusNode(v, trapRoot, v.focusedNode, reverse)
 	if nextID == 0 {
@@ -548,7 +548,7 @@ func (v *View) handleTabNavigation(reverse bool) bool {
 	return v.setFocusedNode(nextID, FocusOpts{}, true)
 }
 
-func (v *View) reconcileFocusState() {
+func (v *Root) reconcileFocusState() {
 	v.syncTrapStack(true)
 	if v.focusedNode != 0 && !v.isNodeFocusable(v.focusedNode) {
 		v.setFocusedNode(0, FocusOpts{Quiet: true, PreventScroll: true}, false)
@@ -557,7 +557,7 @@ func (v *View) reconcileFocusState() {
 	v.syncShortcutCapture()
 }
 
-func (v *View) isShortcutCaptureActive() bool {
+func (v *Root) isShortcutCaptureActive() bool {
 	if v == nil || (len(v.shortcutCaptureNodes) == 0 && v.shortcutCapCount == 0) {
 		return false
 	}
@@ -588,7 +588,7 @@ func (v *View) isShortcutCaptureActive() bool {
 	return active
 }
 
-func (v *View) syncShortcutCapture() {
+func (v *Root) syncShortcutCapture() {
 	if v.surf == nil {
 		return
 	}
@@ -678,7 +678,7 @@ func (f *focusOrderIndex) markScopeDirty(scID scopeID) {
 		f.dirtyScopes = append(f.dirtyScopes, scID)
 	}
 }
-func (v *View) focusScopeForNode(id NodeID) scopeID {
+func (v *Root) focusScopeForNode(id NodeID) scopeID {
 	if id == 0 || !v.nodeAlive(id) {
 		return 0
 	}
@@ -696,13 +696,13 @@ func (v *View) focusScopeForNode(id NodeID) scopeID {
 	}
 	return 0
 }
-func (v *View) markFocusNode(id NodeID) {
+func (v *Root) markFocusNode(id NodeID) {
 	if v != nil && id != 0 && v.focus.initialized {
 		v.focus.markScopeDirty(v.focusScopeForNode(id))
 	}
 }
-func (v *View) markFocusParent(id NodeID, _ bool) { v.markFocusNode(id) }
-func (v *View) focusUnmountNode(id NodeID) {
+func (v *Root) markFocusParent(id NodeID, _ bool) { v.markFocusNode(id) }
+func (v *Root) focusUnmountNode(id NodeID) {
 	if v == nil || id == 0 || !v.focus.initialized {
 		return
 	}
@@ -769,7 +769,7 @@ func sameScopePosSegs(sc *focusScope, prev []focusSeg) bool {
 	return k == len(prev)
 }
 
-func (f *focusOrderIndex) rebuildScope(v *View, scID scopeID) {
+func (f *focusOrderIndex) rebuildScope(v *Root, scID scopeID) {
 	if scID == 0 || int(scID) >= len(v.scopes) {
 		return
 	}
@@ -894,7 +894,7 @@ func (f *focusOrderIndex) rebuildScope(v *View, scID scopeID) {
 		}
 	}
 }
-func (f *focusOrderIndex) sync(v *View) {
+func (f *focusOrderIndex) sync(v *Root) {
 	if v == nil || v.rootNode == 0 || !v.nodeAlive(v.rootNode) {
 		if f.initialized {
 			f.reset()
@@ -939,7 +939,7 @@ func (f *focusOrderIndex) scopeSegRangeCounts(sc *focusScope, segStart, segEnd u
 	return c0, cPos
 }
 
-func (f *focusOrderIndex) rank0InRange(v *View, focused NodeID, trapSc scopeID, trapStart, trapEnd uint32) (int, bool) {
+func (f *focusOrderIndex) rank0InRange(v *Root, focused NodeID, trapSc scopeID, trapStart, trapEnd uint32) (int, bool) {
 	curSc := v.focusScopeForNode(focused)
 	if curSc == 0 || int(curSc) >= len(f.scopes) || !f.scopes[curSc].built {
 		return 0, false
@@ -1074,7 +1074,7 @@ func (f *focusOrderIndex) findPosIdx(focused NodeID, ti int32) int {
 	return -1
 }
 
-func (f *focusOrderIndex) nextFocusNode(v *View, trapRoot, focused NodeID, reverse bool) NodeID {
+func (f *focusOrderIndex) nextFocusNode(v *Root, trapRoot, focused NodeID, reverse bool) NodeID {
 	f.sync(v)
 	if !f.initialized || trapRoot == 0 || !v.nodeAlive(trapRoot) {
 		return 0

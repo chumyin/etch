@@ -30,7 +30,7 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 				OnClick(func(*ui.InputEvent) { clicks++ })
 		})
 		// In-viewport export-only subtree (exportOnly=true: exported to target 9 and cleared from main target).
-		expOnly := ui.Box(c).Float().Pos(84, 48).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1))
+		expOnly := ui.Box(c).Absolute().Pos(84, 48).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1))
 		uibridge.ExportLayer(expOnly, 9, true)
 	}, OffscreenViewOptions{
 		Backend:        "software",

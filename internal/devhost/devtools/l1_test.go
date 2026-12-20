@@ -86,7 +86,7 @@ func TestL1TabRenderCleanly(t *testing.T) {
 
 	view := uibridge.NewHeadlessView(sr, 960, 640, 1, func(c *ui.Ctx) {
 		RenderView(c, st)
-	}, ui.ViewOptions{}).(*ui.View)
+	}, ui.RootOpts{}).(*ui.Root)
 	defer view.Detach()
 
 	renderTestViewPass(t, view, "tab-l1")

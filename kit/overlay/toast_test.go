@@ -16,7 +16,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	store := overlay.NewToastStore()
 	dismissedCount := 0
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
 				func(c *ui.Ctx, p overlay.ToastParts) {
@@ -28,11 +28,11 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 				},
 				overlay.ToasterOpts{
 					Position: overlay.ToastBottomRight,
-					Margin:   ui.PadAll(10),
+					Margin:   ui.EdgeAll(10),
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	var dismissFn func()
 	var firstToastID uint64
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
 				func(c *ui.Ctx, p overlay.ToastParts) {
@@ -117,7 +117,7 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 300, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	}
 
 	// Blur -> "Uploading" expires, "Queued third" becomes visible, persistent "Disk full" remains!
-	tv.View().Blur()
+	tv.Root().Blur()
 	for range 16 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
@@ -200,11 +200,11 @@ func TestUseToastStoreRetainsAcrossRebuilds(t *testing.T) {
 	}
 	tick := ui.NewState(0)
 	var seen []*overlay.ToastStore
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		_ = tick.Get(c)
 		s := overlay.UseToastStore(c)
 		seen = append(seen, s)
-	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "noop"})
+	}, uitest.TestRootOpts{Width: 100, Height: 80, Scale: 1, Backend: "noop"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

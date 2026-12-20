@@ -33,12 +33,12 @@ func TestOpen1DStrokePathsSoftwareRender(t *testing.T) {
 	horiz := icon.StrokeDef("horiz", 24, 2, "M4 12 H20")
 	vert := icon.StrokeDef("vert", 24, 2, "M12 4 V20")
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Px(64), ui.Px(32)).Gap(8).Body(func() {
 			icon.Icon(c, horiz, icon.IconOpts{Size: 24, Color: ui.Hex(0xFF0000)})
 			icon.Icon(c, vert, icon.IconOpts{Size: 24, Color: ui.Hex(0x00FF00)})
 		})
-	}, uitest.TestViewOptions{Width: 64, Height: 32, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 64, Height: 32, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 	viewW := cols * cell
 	viewH := (rows + 1) * cell // extra row for custom aspect-fit & FillDef tests
 
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(float32(viewW)), ui.Px(float32(viewH))).Body(func() {
 			for r := range rows {
 				ui.Row(c).Size(ui.Px(float32(viewW)), ui.Px(cell)).Body(func() {
@@ -137,7 +137,7 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 				icon.Icon(c, filled, icon.IconOpts{Size: 32, Color: ui.Hex(0x38BDF8)})
 			})
 		})
-	}, uitest.TestViewOptions{Width: viewW, Height: viewH, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: viewW, Height: viewH, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -209,8 +209,8 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 func TestSVGAndIconFromSVG(t *testing.T) {
 	t.Parallel()
 	doc := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3" fill="#ff0000"/></svg>`))
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Row(c).Size(ui.Px(80), ui.Px(36)).Pad(ui.PadAll(4)).Gap(8).Body(func() {
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		ui.Row(c).Size(ui.Px(80), ui.Px(36)).Pad(ui.EdgeAll(4)).Gap(8).Body(func() {
 			icon.SVG(c, doc, ui.SVGOpts{
 				Width:  24,
 				Height: 24,
@@ -224,7 +224,7 @@ func TestSVGAndIconFromSVG(t *testing.T) {
 				TestID: "icon-svg-tinted",
 			})
 		})
-	}, uitest.TestViewOptions{Width: 80, Height: 36, Scale: 1, Backend: "software"})
+	}, uitest.TestRootOpts{Width: 80, Height: 36, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}

@@ -29,7 +29,7 @@ func TestUnifiedClockAndTimerHeap(t *testing.T) {
 			c.WakeAfter(100 * time.Millisecond)
 		}
 		Box(c).Size(Px(32), Px(32))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 
 	// Initial build happens at 0ms.
 	if _, err := v.stepFrame(16*time.Millisecond, 0); err != nil {
@@ -78,9 +78,9 @@ func TestRequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		ctxRef = c
 		builds.Add(1)
-		lastAnim = AnimateFloat(c, target.Get(c), SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+		lastAnim = AnimateValue(c, target.Get(c), SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
 		Box(c).Size(Px(32), Px(32)).Translate(lastAnim, 0)
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -133,7 +133,7 @@ func TestStateComparableOklabAndLeafDetach(t *testing.T) {
 		builds.Add(1)
 		_ = st.Get(c)
 		Box(c).Size(Px(16), Px(16))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	_, _ = v0.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	if builds.Load() != 1 {
 		t.Fatalf("init builds=%d, want 1", builds.Load())
@@ -169,7 +169,7 @@ func TestStateComparableOklabAndLeafDetach(t *testing.T) {
 				})
 			})
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -214,7 +214,7 @@ func TestSelectableSurvivesRebuild(t *testing.T) {
 		_ = tick.Get(c)
 		h := Text(c, "hello selectable world").Size(Px(180), Px(32)).Selectable()
 		txtNode = h.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -227,7 +227,7 @@ func TestSelectableSurvivesRebuild(t *testing.T) {
 }
 
 func TestContextDeepCleanIntermediateScope(t *testing.T) {
-	themeKey := NewContext("light")
+	themeKey := NewEnvKey("light")
 	theme := NewState("light")
 	var leafValue string
 	var leafBuilds, midBuilds atomic.Int32
@@ -245,7 +245,7 @@ func TestContextDeepCleanIntermediateScope(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -282,7 +282,7 @@ func TestPresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 				})
 			})
 		})
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -370,7 +370,7 @@ func TestMotionDisambiguationSpecChangeAndOnSettle(t *testing.T) {
 			}
 		})
 		Box(c).Size(Px(32), Px(32))
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -418,7 +418,7 @@ func TestScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 		} else {
 			Box(c).Size(Px(100), Px(100))
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -457,7 +457,7 @@ func TestScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 				Box(c).Size(Px(100), Px(400))
 			})
 		}
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v2.Detach()
 	_, _ = v2.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	sn := v2.scrolls[unctlID]
@@ -499,7 +499,7 @@ func TestTransformedLocalCoordsAndDnDQuery(t *testing.T) {
 				},
 			})
 		boxNode = b.id
-	}, ViewOptions{DisableTasks: true})
+	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -534,7 +534,7 @@ func TestSparseLifecycleHoverExitAndOnUnmount(t *testing.T) {
 		Col(c).Size(Px(128), Px(128)).Body(func() {
 			Box(c).Size(Px(40), Px(40)).
 				OnUnmount(func() { nodeUnmounts.Add(1) }).
-				FocusNode(FocusNode{Trap: true, CaptureShortcuts: true})
+				Focus(FocusNode{Trap: true, CaptureShortcuts: true})
 
 			if showHover.Get(c) {
 				Box(c).Size(Px(60), Px(60)).Input(Input{
@@ -551,7 +551,7 @@ func TestSparseLifecycleHoverExitAndOnUnmount(t *testing.T) {
 				})
 			}
 		})
-	}, ViewOptions{})
+	}, RootOpts{})
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 

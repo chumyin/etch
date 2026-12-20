@@ -20,7 +20,7 @@ type pendingScrollIntoReq struct {
 // or retain inline via `ui.Use[ui.ScrollState](c)`.
 type ScrollState struct {
 	mu                           sync.Mutex
-	v                            *View
+	v                            *Root
 	ch, normCh, progCh           [2]rt.ChannelID
 	axes                         ScrollAxes
 	offset, max                  [2]float32
@@ -31,7 +31,7 @@ type ScrollState struct {
 	pendSpec                     SpringSpec
 }
 
-func (s *ScrollState) ensureChannels(v *View, withProgress bool) {
+func (s *ScrollState) ensureChannels(v *Root, withProgress bool) {
 	if s == nil || v == nil || v.surf == nil {
 		return
 	}
@@ -83,7 +83,7 @@ func (s *ScrollState) Dispose() {
 	}
 }
 
-func (s *ScrollState) detach(v *View) {
+func (s *ScrollState) detach(v *Root) {
 	if s != nil {
 		s.mu.Lock()
 		if s.v == v {
@@ -93,9 +93,9 @@ func (s *ScrollState) detach(v *View) {
 	}
 }
 
-func (s *ScrollState) axisFloat(c *Ctx, ax int, isProg bool) Float {
+func (s *ScrollState) axisFloat(c *Ctx, ax int, isProg bool) Channel {
 	if s == nil {
-		return Float{}
+		return Channel{}
 	}
 	var xy [2]float32
 	xy[0], xy[1] = s.Offset()
@@ -110,20 +110,20 @@ func (s *ScrollState) axisFloat(c *Ctx, ax int, isProg bool) Float {
 		}
 	}
 	if c == nil || c.v == nil {
-		return Float{val: val}
+		return Channel{val: val}
 	}
 	s.ensureChannels(c.v, isProg)
 	var hi float32
 	if isProg {
 		hi = 1
 	}
-	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: kind, bounded: isProg, scroll: s, val: val, hi: hi})}
+	return Channel{val: val, handle: c.allocFloatExpr(floatExpr{kind: kind, bounded: isProg, scroll: s, val: val, hi: hi})}
 }
 
-func (s *ScrollState) OffsetX(c *Ctx) Float   { return s.axisFloat(c, 0, false) }
-func (s *ScrollState) ProgressX(c *Ctx) Float { return s.axisFloat(c, 0, true) }
-func (s *ScrollState) OffsetY(c *Ctx) Float   { return s.axisFloat(c, 1, false) }
-func (s *ScrollState) ProgressY(c *Ctx) Float { return s.axisFloat(c, 1, true) }
+func (s *ScrollState) OffsetX(c *Ctx) Channel   { return s.axisFloat(c, 0, false) }
+func (s *ScrollState) ProgressX(c *Ctx) Channel { return s.axisFloat(c, 0, true) }
+func (s *ScrollState) OffsetY(c *Ctx) Channel   { return s.axisFloat(c, 1, false) }
+func (s *ScrollState) ProgressY(c *Ctx) Channel { return s.axisFloat(c, 1, true) }
 
 func (s *ScrollState) Offset() (x, y float32) {
 	if s == nil {
@@ -243,7 +243,7 @@ func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, preci
 	}
 }
 
-func ensureScrollChannels(v *View, id NodeID, sn *scrollNodeState) (rt.ChannelID, rt.ChannelID) {
+func ensureScrollChannels(v *Root, id NodeID, sn *scrollNodeState) (rt.ChannelID, rt.ChannelID) {
 	if v == nil || v.surf == nil || sn == nil {
 		return 0, 0
 	}
@@ -273,7 +273,7 @@ func ensureScrollChannels(v *View, id NodeID, sn *scrollNodeState) (rt.ChannelID
 	return sn.chX, sn.chY
 }
 
-func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32) {
+func updateScrollBounds(v *Root, id NodeID, contentW, contentH, vpW, vpH float32) {
 	if v == nil || v.surf == nil || v.scrolls == nil || v.scrolls[id] == nil {
 		return
 	}
@@ -331,7 +331,7 @@ func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32
 	}
 }
 
-func (v *View) nodeScrollOffset(id NodeID) (sx, sy float32) {
+func (v *Root) nodeScrollOffset(id NodeID) (sx, sy float32) {
 	if v != nil && v.surf != nil && v.scrolls != nil {
 		if sn := v.scrolls[id]; sn != nil {
 			bank := v.surf.ChannelBank()
@@ -360,7 +360,7 @@ func scrollPrefetchTrigger(overscan float32) float32 {
 	return overscan * viewportPrefetchTriggerRatio
 }
 
-func (v *View) syncForWindowScrolls() {
+func (v *Root) syncForWindowScrolls() {
 	if v == nil || !v.hasDeferredScroll.Load() || len(v.scrolls) == 0 {
 		return
 	}
@@ -389,7 +389,7 @@ func (v *View) syncForWindowScrolls() {
 	}
 }
 
-func (v *View) onViewportNeed(need rt.ViewportNeed) {
+func (v *Root) onViewportNeed(need rt.ViewportNeed) {
 	if v == nil || need.ViewportID == 0 {
 		return
 	}
@@ -430,7 +430,7 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	v.markLayoutDirty()
 }
 
-func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
+func (v *Root) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 	if v == nil || v.surf == nil || !v.nodeAlive(tid) {
 		return
 	}
