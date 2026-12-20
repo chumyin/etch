@@ -95,6 +95,45 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 	}
 }
 
+func TestRefContentBounds(t *testing.T) {
+	surf := rt.NewSurface(nil, 400, 300, 1)
+	asymRef, rtlRef := &Ref{}, &Ref{}
+	v := newView(surf, func(c *Ctx) {
+		Col(c).Size(Px(400), Px(300)).Body(func() {
+			Box(c).Ref(asymRef).Size(Px(200), Px(60)).
+				PadTRBL(4, 6, 8, 14).
+				Border(Stroke(2, Hex(0x333333)))
+			Box(c).Ref(rtlRef).Dir(DirRTL).Size(Px(100), Px(40)).
+				PadStart(20).PadEnd(4)
+		})
+	}, RootOpts{DisableTasks: true})
+
+	v.rebuildFrame()
+
+	cb, ok := asymRef.ContentBounds()
+	if !ok {
+		t.Fatal("expected asymRef.ContentBounds() ok=true")
+	}
+	// Border is center-aligned by default? Check exact inset against Bounds:
+	// Stroke(2, ...) defaults to StrokeInside (inward factor 1.0), so insets = pad + 2 on all sides.
+	b, _ := asymRef.Bounds()
+	wantX, wantY := b.X+16, b.Y+6
+	wantW, wantH := 200.0-16-8, 60.0-6-10
+	if cb.X != wantX || cb.Y != wantY || cb.W != wantW || cb.H != wantH {
+		t.Fatalf("asym ContentBounds = %+v, want {X:%.1f Y:%.1f W:%.1f H:%.1f}", cb, wantX, wantY, wantW, wantH)
+	}
+
+	rcb, ok := rtlRef.ContentBounds()
+	if !ok {
+		t.Fatal("expected rtlRef.ContentBounds() ok=true")
+	}
+	rb, _ := rtlRef.Bounds()
+	// In DirRTL, PadStart(20) -> Right=20, PadEnd(4) -> Left=4.
+	if rcb.X != rb.X+4 || rcb.W != 76 || rcb.Y != rb.Y || rcb.H != 40 {
+		t.Fatalf("rtl ContentBounds = %+v, want X=%.1f Y=%.1f W=76 H=40", rcb, rb.X+4, rb.Y)
+	}
+}
+
 func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 300, 1)
 	ss := &ScrollState{}

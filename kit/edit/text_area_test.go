@@ -1,10 +1,12 @@
 package edit_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"ekesti.dev/etch/gfx/text"
+	"ekesti.dev/etch/internal/uibridge"
 	"ekesti.dev/etch/kit/edit"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
@@ -296,4 +298,115 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 	if clipBuf != "alpha\nbeta" {
 		t.Fatalf("after context menu Copy, clipBuf=%q, want %q", clipBuf, "alpha\nbeta")
 	}
+}
+
+func TestTextAreaOverlayAlignmentClipAndAsymmetricWrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("padded caret selection marked and default clip", func(t *testing.T) {
+		val := ui.NewState("")
+		caretCol := ui.RGBA(0.95, 0.35, 0.15, 1)
+		selCol := ui.RGBA(0.25, 0.55, 0.95, 0.4)
+		var areaKey ui.NodeKey
+
+		// Matches Ashley's padded composer at a non-zero surface origin.
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Fill, ui.Fill).PadTRBL(16, 0, 0, 24).Body(func() {
+				areaKey = edit.TextArea(c, val, edit.TextAreaOpts{
+					Placeholder:    "Leave a note on the table...",
+					Style:          text.Style{Size: 14},
+					CaretColor:     caretCol,
+					SelectionColor: selCol,
+				}).Size(ui.Px(260), ui.Px(38)).PadTRBL(6, 4, 6, 10).Key()
+			})
+		}, uitest.TestRootOpts{Width: 320, Height: 120, Scale: 1, Backend: "software"})
+		if err != nil {
+			t.Fatalf("NewTestRoot: %v", err)
+		}
+		defer tv.Close()
+		tv.StepFrame(0)
+		tv.Focus(areaKey)
+		tv.StepFrame(0)
+
+		// Caret at offset 0 must sit at (24+10, 16+6) = (34, 22), NOT double-padded (44, 28).
+		caretIt, ok := findSceneRectByColor(tv, caretCol)
+		if !ok {
+			t.Fatal("expected TextArea caret rect")
+		}
+		if math.Abs(float64(caretIt.Geom[0])-34) > 0.5 || math.Abs(float64(caretIt.Geom[1])-22) > 0.5 {
+			t.Fatalf("TextArea caret = (%.2f, %.2f), want (34.00, 22.00)", caretIt.Geom[0], caretIt.Geom[1])
+		}
+
+		// Selection rect must align to (34, 22), not double-padded.
+		tv.SendEvent(uitest.Event{Kind: uitest.TextInput, Text: "Leave a note"})
+		tv.SendEvent(uitest.Event{Kind: uitest.SurfaceCommand, Text: "selectAll"})
+		tv.StepFrame(0)
+		selIt, ok := findSceneRectByColor(tv, selCol)
+		if !ok {
+			t.Fatal("expected TextArea selection rect")
+		}
+		if math.Abs(float64(selIt.Geom[0])-34) > 0.5 || math.Abs(float64(selIt.Geom[1])-22) > 0.5 {
+			t.Fatalf("TextArea selection = (%.2f, %.2f), want (34.00, 22.00)", selIt.Geom[0], selIt.Geom[1])
+		}
+
+		// IME marked underline must align without double-padding.
+		st := tv.Harness().TextInputState()
+		st.Client.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
+		tv.StepFrame(0)
+		markIt, ok := findSceneRectByColor(tv, caretCol.WithAlpha(0.85))
+		if !ok {
+			t.Fatal("expected TextArea IME marked underline rect")
+		}
+		wantMark, _, ok := st.Client.BoundsForRange(input.TextRange{Start: 0, End: 2})
+		if !ok {
+			t.Fatal("BoundsForRange(marked) failed")
+		}
+		wantMarkY := wantMark.Y + max(wantMark.H-1.5, 0)
+		if math.Abs(float64(markIt.Geom[0])-wantMark.X) > 0.5 || math.Abs(float64(markIt.Geom[1])-wantMarkY) > 0.5 {
+			t.Fatalf("TextArea marked underline = (%.2f, %.2f), want (%.2f, %.2f)",
+				markIt.Geom[0], markIt.Geom[1], wantMark.X, wantMarkY)
+		}
+
+		// Overflowing multiline text without Scroll must be clipped to root bounds (24, 16, 260, 38).
+		st.Client.UnmarkText()
+		val.Set("line 1\nline 2\nline 3\nline 4\nline 5")
+		tv.StepFrame(0)
+		ws := uibridge.Surface(tv.Root()).WorkScene()
+		hasRootClip := false
+		for _, cn := range ws.Clips {
+			if math.Abs(float64(cn.Rect[0])-24) < 0.5 && math.Abs(float64(cn.Rect[1])-16) < 0.5 &&
+				math.Abs(float64(cn.Rect[2])-260) < 0.5 && math.Abs(float64(cn.Rect[3])-38) < 0.5 {
+				hasRootClip = true
+				break
+			}
+		}
+		if !hasRootClip {
+			t.Fatalf("expected TextArea without Scroll to clip overflowing content to [24 16 260 38], got clips=%+v", ws.Clips)
+		}
+	})
+
+	t.Run("asymmetric padding uses exact content width for wrapping", func(t *testing.T) {
+		// With W=140 and PadTRBL(4, 2, 4, 34), exact content width is 104px,
+		// whereas the old rootW - ox*2 formula yielded 140 - 68 = 72px.
+		// Pick a string that fits in ~95px (1 line at 104px, 2 lines at 72px).
+		val := ui.NewState("hello world ok")
+		buf := edit.NewTextBuffer("hello world ok")
+		tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+			edit.TextArea(c, val, edit.TextAreaOpts{
+				Buffer: buf,
+				Style:  text.Style{Size: 13},
+			}).Size(ui.Px(140), ui.Px(80)).PadTRBL(4, 2, 4, 34)
+		}, uitest.TestRootOpts{Width: 180, Height: 120, Scale: 1, Backend: "software"})
+		if err != nil {
+			t.Fatalf("NewTestRoot: %v", err)
+		}
+		defer tv.Close()
+		tv.StepFrame(0)
+
+		// Caret is at the end of the string: if it stayed on 1 line, caret Y == 0.
+		cr := buf.CaretRect()
+		if cr.Y > 1 {
+			t.Fatalf("asymmetric padding wrapped prematurely: CaretRect=%+v (expected single line)", cr)
+		}
+	})
 }

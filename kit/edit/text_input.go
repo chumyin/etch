@@ -368,7 +368,17 @@ func (fc *textFieldCtrl) updateOrigin() {
 	}
 }
 
+func (fc *textFieldCtrl) overlayTextOrigin(rect geom.RectF) (float64, float64) {
+	if fc.hasTextBounds {
+		return fc.textBounds.X, fc.textBounds.Y
+	}
+	return rect.X, rect.Y
+}
+
 func (fc *textFieldCtrl) viewportWidth() float32 {
+	if cb, ok := fc.fieldRef.ContentBounds(); ok {
+		return float32(cb.W)
+	}
 	if !fc.hasRootBounds {
 		return 0
 	}
@@ -380,6 +390,9 @@ func (fc *textFieldCtrl) viewportWidth() float32 {
 }
 
 func (fc *textFieldCtrl) viewportHeight() float32 {
+	if cb, ok := fc.fieldRef.ContentBounds(); ok {
+		return float32(cb.H)
+	}
 	if !fc.hasRootBounds {
 		return 0
 	}
@@ -1320,11 +1333,11 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Nod
 				}
 				if focused && buf.HasSelection() {
 					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
-						ox, oy := float64(buf.originX), float64(buf.originY)
+						tx, ty := ctrl.overlayTextOrigin(rect)
 						for _, sr := range buf.SelectionRects() {
 							cv.FillRect(geom.RectF{
-								X: rect.X + ox + sr.X,
-								Y: rect.Y + oy + sr.Y,
+								X: tx + sr.X,
+								Y: ty + sr.Y,
 								W: sr.W,
 								H: sr.H,
 							}, selCol)
@@ -1351,13 +1364,13 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Nod
 				})
 				if caretShown || hasMarked {
 					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
-						ox, oy := float64(buf.originX), float64(buf.originY)
+						tx, ty := ctrl.overlayTextOrigin(rect)
 						if hasMarked {
 							markCol := caretCol.WithAlpha(0.85)
 							for _, mr := range buf.MarkedRects() {
 								cv.FillRect(geom.RectF{
-									X: rect.X + ox + mr.X,
-									Y: rect.Y + oy + mr.Y + max(mr.H-1.5, 0),
+									X: tx + mr.X,
+									Y: ty + mr.Y + max(mr.H-1.5, 0),
 									W: mr.W,
 									H: 1.5,
 								}, markCol)
@@ -1368,8 +1381,8 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Nod
 							cw := max(cr.W, 1.5)
 							ch := max(cr.H, 12)
 							cv.FillRect(geom.RectF{
-								X: rect.X + ox + cr.X,
-								Y: rect.Y + oy + cr.Y,
+								X: tx + cr.X,
+								Y: ty + cr.Y,
 								W: cw,
 								H: ch,
 							}, caretCol)

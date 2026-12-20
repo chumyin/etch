@@ -1,6 +1,7 @@
 package edit_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -643,13 +644,20 @@ func TestTextInputOriginYAlignmentEnterPropagationCommandsAndContextMenu(t *test
 	tv.Focus(fieldKey)
 	tv.StepFrame(0)
 
-	// OriginX/Y alignment: PadX=12 and vertically centered inside 44px height -> caret Y > 10, X > 12.
+	// OriginX/Y alignment: PadX=12 and vertically centered inside 44px height.
+	// Caret must align exactly with TextInputClient.BoundsForRange (not double-shifted).
+	st := tv.Harness().TextInputState()
+	caretWant, _, ok := st.Client.BoundsForRange(st.Client.Selection().Range)
+	if !ok {
+		t.Fatal("BoundsForRange failed")
+	}
 	caretIt, ok := findSceneRectByColor(tv, caretCol)
 	if !ok {
 		t.Fatal("expected caret rect")
 	}
-	if caretIt.Geom[0] <= 12 || caretIt.Geom[1] <= 10 {
-		t.Fatalf("expected caret shifted by originX/originY, got x=%.2f y=%.2f", caretIt.Geom[0], caretIt.Geom[1])
+	if math.Abs(float64(caretIt.Geom[0])-caretWant.X) > 0.5 || math.Abs(float64(caretIt.Geom[1])-caretWant.Y) > 0.5 {
+		t.Fatalf("caret rect = (%.2f, %.2f), want aligned to BoundsForRange (%.2f, %.2f)",
+			caretIt.Geom[0], caretIt.Geom[1], caretWant.X, caretWant.Y)
 	}
 
 	// KeyEnter with OnSubmit==nil propagates to parent handler.
@@ -674,9 +682,14 @@ func TestTextInputOriginYAlignmentEnterPropagationCommandsAndContextMenu(t *test
 
 	tv.SendEvent(uitest.Event{Kind: uitest.SurfaceCommand, Text: "selectAll"})
 	tv.StepFrame(0)
+	selWant, _, ok := st.Client.BoundsForRange(st.Client.Selection().Range)
+	if !ok {
+		t.Fatal("selection BoundsForRange failed")
+	}
 	selIt, ok := findSceneRectByColor(tv, selCol)
-	if !ok || selIt.Geom[0] < 11.5 || selIt.Geom[1] <= 10 {
-		t.Fatalf("expected selection rect shifted by originX/originY, got ok=%v item=%+v", ok, selIt)
+	if !ok || math.Abs(float64(selIt.Geom[0])-selWant.X) > 0.5 || math.Abs(float64(selIt.Geom[1])-selWant.Y) > 0.5 {
+		t.Fatalf("selection rect = (%.2f, %.2f) ok=%v, want aligned to (%.2f, %.2f)",
+			selIt.Geom[0], selIt.Geom[1], ok, selWant.X, selWant.Y)
 	}
 	checkEnabled("copy", true)
 	checkEnabled("cut", true)
@@ -761,5 +774,72 @@ func TestTextInputSilentExternalSyncAndOnChangeParentReactivity(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	if val.Peek() != "" || parentShownClear || len(changes) != 2 || changes[1] != "" {
 		t.Fatalf("after clearing: val=%q clear=%v changes=%v", val.Peek(), parentShownClear, changes)
+	}
+}
+
+func TestTextInputOverlayAlignmentWithZeroPaddingAsymmetricPaddingAndMarked(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		padT, padR, padB, padL float32
+	}{
+		{"zero padding centered", 0, 0, 0, 0},
+		{"asymmetric padding centered", 4, 6, 4, 14},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			val := ui.NewState("")
+			caretCol := ui.RGBA(0.95, 0.25, 0.15, 1)
+			selCol := ui.RGBA(0.2, 0.5, 0.9, 0.4)
+			var fieldKey ui.NodeKey
+
+			tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+				ui.Box(c).Size(ui.Fill, ui.Fill).PadXY(20, 16).Body(func() {
+					fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
+						Placeholder:    "Leave a note...",
+						Style:          text.Style{Size: 14},
+						CaretColor:     caretCol,
+						SelectionColor: selCol,
+					}).Size(ui.Px(220), ui.Px(44)).PadTRBL(tc.padT, tc.padR, tc.padB, tc.padL).Key()
+				})
+			}, uitest.TestRootOpts{Width: 300, Height: 120, Scale: 1, Backend: "software"})
+			if err != nil {
+				t.Fatalf("NewTestRoot: %v", err)
+			}
+			defer tv.Close()
+			tv.StepFrame(0)
+			tv.Focus(fieldKey)
+			tv.StepFrame(0)
+
+			st := tv.Harness().TextInputState()
+			wantCaret, _, ok := st.Client.BoundsForRange(input.TextRange{Start: 0, End: 0})
+			if !ok {
+				t.Fatal("BoundsForRange(0,0) failed")
+			}
+			// Harness TextInputState().Client.BoundsForRange already returns surface-space DIPs.
+			caretIt, ok := findSceneRectByColor(tv, caretCol)
+			if !ok {
+				t.Fatal("expected caret rect")
+			}
+			if math.Abs(float64(caretIt.Geom[0])-wantCaret.X) > 0.5 || math.Abs(float64(caretIt.Geom[1])-wantCaret.Y) > 0.5 {
+				t.Fatalf("empty caret = (%.2f, %.2f), want (%.2f, %.2f)", caretIt.Geom[0], caretIt.Geom[1], wantCaret.X, wantCaret.Y)
+			}
+
+			// IME marked composition underline must align without double-offsetting.
+			st.Client.SetMarkedText(nil, "abc", input.TextRange{Start: 3, End: 3})
+			tv.StepFrame(0)
+			markCol := caretCol.WithAlpha(0.85)
+			markIt, ok := findSceneRectByColor(tv, markCol)
+			if !ok {
+				t.Fatal("expected IME marked underline rect")
+			}
+			wantMark, _, ok := st.Client.BoundsForRange(input.TextRange{Start: 0, End: 3})
+			if !ok {
+				t.Fatal("BoundsForRange(marked) failed")
+			}
+			wantMarkY := wantMark.Y + max(wantMark.H-1.5, 0)
+			if math.Abs(float64(markIt.Geom[0])-wantMark.X) > 0.5 || math.Abs(float64(markIt.Geom[1])-wantMarkY) > 0.5 {
+				t.Fatalf("marked underline = (%.2f, %.2f), want (%.2f, %.2f)", markIt.Geom[0], markIt.Geom[1], wantMark.X, wantMarkY)
+			}
+		})
 	}
 }

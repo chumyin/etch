@@ -76,14 +76,10 @@ type TextAreaOpts struct {
 }
 
 func (fc *textFieldCtrl) wrapWidth(noWrap bool) float32 {
-	if noWrap || !fc.hasRootBounds {
+	if noWrap {
 		return 0
 	}
-	ox := float32(0)
-	if fc.hasTextBounds {
-		ox = max(float32(fc.textBounds.X-fc.rootBounds.X), 0)
-	}
-	return max(float32(fc.rootBounds.W)-ox*2, 0)
+	return fc.viewportWidth()
 }
 
 func ensureTextAreaCaretVisible(buf *TextBuffer, scroll *ui.ScrollState, vpH float32) {
@@ -114,7 +110,7 @@ func ensureTextAreaCaretVisible(buf *TextBuffer, scroll *ui.ScrollState, vpH flo
 // enclosing ui.Key binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
 func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node {
-	h := ui.Box(c)
+	h := ui.Box(c).Clip(ui.ClipRect)
 	var o TextAreaOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -553,12 +549,12 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 				}
 				if focused && buf.HasSelection() {
 					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
-						ox, oy := float64(buf.originX), float64(buf.originY)
+						tx, ty := ctrl.overlayTextOrigin(rect)
 						sx, sy := scrollCompensation()
 						for _, sr := range buf.SelectionRects() {
 							cv.FillRect(geom.RectF{
-								X: rect.X + ox + sx + sr.X,
-								Y: rect.Y + oy + sy + sr.Y,
+								X: tx + sx + sr.X,
+								Y: ty + sy + sr.Y,
 								W: sr.W,
 								H: sr.H,
 							}, selCol)
@@ -582,6 +578,12 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()
+						wrapW := ctrl.wrapWidth(o.NoWrap)
+						if ts != nil && !o.NoWrap && wrapW > 0 && (wrapW != ctrl.lastWrapW || textScale != ctrl.lastTextScale) {
+							ctrl.lastWrapW = wrapW
+							ctrl.lastTextScale = textScale
+							buf.invalidateLayout()
+						}
 					})
 					if o.NoWrap {
 						th = th.NoWrap()
@@ -594,14 +596,14 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 				})
 				if caretShown || hasMarked {
 					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
-						ox, oy := float64(buf.originX), float64(buf.originY)
+						tx, ty := ctrl.overlayTextOrigin(rect)
 						sx, sy := scrollCompensation()
 						if hasMarked {
 							markCol := caretCol.WithAlpha(0.85)
 							for _, mr := range buf.MarkedRects() {
 								cv.FillRect(geom.RectF{
-									X: rect.X + ox + sx + mr.X,
-									Y: rect.Y + oy + sy + mr.Y + max(mr.H-1.5, 0),
+									X: tx + sx + mr.X,
+									Y: ty + sy + mr.Y + max(mr.H-1.5, 0),
 									W: mr.W,
 									H: 1.5,
 								}, markCol)
@@ -612,8 +614,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 							cw := max(cr.W, 1.5)
 							ch := max(cr.H, 12)
 							cv.FillRect(geom.RectF{
-								X: rect.X + ox + sx + cr.X,
-								Y: rect.Y + oy + sy + cr.Y,
+								X: tx + sx + cr.X,
+								Y: ty + sy + cr.Y,
 								W: cw,
 								H: ch,
 							}, caretCol)

@@ -270,3 +270,23 @@ func (r *Ref) Bounds() (geom.RectF, bool) {
 	b, _ := v.nodeBoundsAndVisible(id)
 	return b, true
 }
+
+// ContentBounds returns the bound node's content box in surface DIPs (Bounds
+// inset by padding and inward borders, resolving logical RTL padding), along
+// with whether the ref is currently mounted.
+func (r *Ref) ContentBounds() (geom.RectF, bool) {
+	id := r.nodeID()
+	if id == 0 {
+		return geom.RectF{}, false
+	}
+	v := r.v.Load()
+	v.realizeDeferredAncestors(id)
+	b, _ := v.nodeBoundsAndVisible(id)
+	insets := v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+	return geom.RectF{
+		X: b.X + float64(insets.Left),
+		Y: b.Y + float64(insets.Top),
+		W: max(b.W-float64(insets.Left+insets.Right), 0),
+		H: max(b.H-float64(insets.Top+insets.Bottom), 0),
+	}, true
+}
