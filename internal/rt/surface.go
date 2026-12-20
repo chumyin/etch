@@ -1440,6 +1440,9 @@ func (s *Surface) stopResidencyTimer() {
 		}
 	}
 }
+
+// StopResidencyTimer cancels any armed background residency idle timer on s.
+func (s *Surface) StopResidencyTimer() { s.stopResidencyTimer() }
 func (s *Surface) armResidencyTimerLocked(now, nextCheck time.Duration, forceReset bool) residencyTimerOp {
 	if s.residencyDestroyed || s.residencyRenderer == nil || nextCheck <= 0 {
 		return residencyTimerOp{cancelHost: s.stopResidencyTimerLocked()}

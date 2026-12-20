@@ -721,6 +721,7 @@ func (v *Root) Detach() {
 		v.dragChX, v.dragChY = 0, 0
 		v.surf.SetEventSink(nil)
 		v.surf.SetViewportNeedSink(nil)
+		v.surf.StopResidencyTimer()
 	}
 	if v.devParamUnsub != nil {
 		v.devParamUnsub()

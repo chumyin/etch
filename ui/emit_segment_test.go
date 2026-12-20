@@ -148,6 +148,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 	}
 	docSurf := rt.NewSurface(&software.Renderer{}, 800, 600, 1)
 	docView := newView(docSurf, docApp, RootOpts{DisableTasks: true})
+	defer docView.Detach()
 	docView.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Mutate 1 character in paragraph 10 -> stays in band 2, small damage.
@@ -198,6 +199,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	r1 := &software.Renderer{}
 	surf1 := rt.NewSurface(r1, 800, 600, 1)
 	v1 := newView(surf1, app1, RootOpts{DisableTasks: true})
+	defer v1.Detach()
 	v1.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	for step, nextVal := range []string{"$654,321", "$1,234,567,890"} {
@@ -217,6 +219,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 		surfRef := rt.NewSurface(rRef, 800, 600, 1)
 		vRef := newView(surfRef, app1, RootOpts{DisableTasks: true})
 		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
+		vRef.Detach()
 		if !bytes.Equal(r1.Pixels(), rRef.Pixels()) {
 			t.Fatalf("TextState step %d (%q): pixel mismatch vs fresh rebuild", step, nextVal)
 		}
@@ -245,6 +248,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	r2 := &software.Renderer{}
 	surf2 := rt.NewSurface(r2, 800, 600, 1)
 	v2 := newView(surf2, mkDocApp(scSt), RootOpts{DisableTasks: true})
+	defer v2.Detach()
 	v2.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	_, ch := scSt.ContentSize()
 	_, vh := scSt.ViewportSize()
@@ -284,6 +288,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	rDocRef := &software.Renderer{}
 	surfDocRef := rt.NewSurface(rDocRef, 800, 600, 1)
 	vDocRef := newView(surfDocRef, mkDocApp(scRef), RootOpts{DisableTasks: true})
+	defer vDocRef.Detach()
 	vDocRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 	scRef.ScrollTo(0, scrollTarget)
 	vDocRef.stepFrame(8*time.Millisecond, 16*time.Millisecond)

@@ -29,6 +29,7 @@ func TestHandleBodyReentrantAppendsAndReusesPositionally(t *testing.T) {
 	}
 	surf := rt.NewSurface(&software.Renderer{}, 400, 400, 1)
 	v := newView(surf, app, RootOpts{DisableTasks: true})
+	defer v.Detach()
 	v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	children := func() []NodeID {

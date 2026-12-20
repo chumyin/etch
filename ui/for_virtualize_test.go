@@ -479,6 +479,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("vertical steady scroll StepFrame allocs = %.1f, want 0", allocs)
 	}
+	v.Detach()
 
 	// Also verify horizontal steady scroll incurs 0 allocs.
 	scH := &ScrollState{}
