@@ -64,6 +64,9 @@ type Surface struct {
 	viewportNeedSink                                    func(ViewportNeed)
 	settledChans                                        []ChannelID
 	hoverChainTmp                                       []uint64
+	focusedNode                                         uint64
+	focusedGen                                          uint32
+	focusVisible                                        bool
 	wakeFn                                              atomic.Pointer[func()]
 	wakeDrawableFn, postWakeFn, postFrameNowFn          func()
 	onDetachHook, onAttachHook, onChangedHook           func()
@@ -170,6 +173,49 @@ func (s *Surface) ActiveMeta() *SceneMeta     { return s.curMeta }
 func (s *Surface) Env() input.Env             { return s.env }
 func (s *Surface) Scale() float32             { return s.scale }
 func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }
+
+// SetFocusState updates L1's focused node and focus-visible flag, syncing Router and
+// waking transient EventFocusVisible interactive leases without requiring an L2 rebuild.
+func (s *Surface) SetFocusState(nodeID uint64, nodeGen uint32, focusVisible bool) {
+	if s == nil {
+		return
+	}
+	if nodeID == 0 {
+		nodeGen = 0
+		focusVisible = false
+	}
+	s.focusedNode, s.focusedGen, s.focusVisible = nodeID, nodeGen, focusVisible
+	s.router.SetFocused(nodeID, nodeGen)
+	if s.curMeta != nil && s.syncInteractiveState() {
+		s.dirtyRender = true
+		if !s.inStepFrame.Load() {
+			s.wake()
+		}
+	}
+}
+
+// FocusState returns the current L1 focused node, generation, and focus-visible state.
+func (s *Surface) FocusState() (nodeID uint64, nodeGen uint32, focusVisible bool) {
+	if s == nil {
+		return 0, 0, false
+	}
+	return s.focusedNode, s.focusedGen, s.focusVisible
+}
+
+func (s *Surface) syncInteractiveState() bool {
+	if s == nil || s.curMeta == nil {
+		return false
+	}
+	s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
+	return s.bank.SetInteractiveStateMeta(s.curMeta, InteractiveState{
+		HoveredChain: s.hoverChainTmp,
+		PressedNode:  s.router.Pressed(),
+		PressedGen:   s.router.PressedGen(),
+		FocusedNode:  s.focusedNode,
+		FocusedGen:   s.focusedGen,
+		FocusVisible: s.focusVisible,
+	})
+}
 
 func (s *Surface) refreshAccessBounds() {
 	if s == nil || !s.accessActive.Load() || !s.accessBoundsDirty || s.access == nil {
@@ -460,9 +506,20 @@ func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
 	} else if len(s.anchorIdx) > 0 {
 		clear(s.anchorIdx)
 	}
+	if txn.HasFocusState {
+		s.focusedNode = txn.FocusedNode
+		s.focusedGen = txn.FocusedGen
+		s.focusVisible = txn.FocusVisible && txn.FocusedNode != 0
+		s.router.SetFocused(s.focusedNode, s.focusedGen)
+	}
 	if res.StructuralBindsDiff && s.curMeta != nil {
 		s.bank.InstallMeta(s.curMeta, &s.workScene)
 		s.bank.ReapplyActiveLeases()
+	}
+	if (txn.HasFocusState || (res.StructuralBindsDiff && (s.router.Hovered() != 0 || s.router.Pressed() != 0 || (s.focusVisible && s.focusedNode != 0)))) && s.curMeta != nil {
+		if s.syncInteractiveState() {
+			res.AnyChange = true
+		}
 	}
 	if res.DropTargetsChanged && s.curMeta != nil {
 		s.rebuildDropTargets(s.curMeta.DropTargets)
@@ -683,7 +740,12 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		s.setResidencyFocused(focused, now)
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, s.DIPViewport())
 		if !focused {
-			if s.curMeta != nil && s.bank.SetHoverChainMeta(s.curMeta, nil) {
+			if res.FocusChanged {
+				s.focusedNode = s.router.Focused()
+				s.focusedGen = 0
+			}
+			s.focusVisible = false
+			if s.curMeta != nil && s.syncInteractiveState() {
 				s.dirtyRender = true
 				s.wake()
 			}
@@ -774,9 +836,13 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		}
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
-		if s.curMeta != nil && res.HoverChanged {
-			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
-			if s.bank.SetHoverChainMeta(s.curMeta, s.hoverChainTmp) {
+		if res.FocusChanged {
+			s.focusedNode = s.router.Focused()
+			s.focusedGen = 0
+			s.focusVisible = false
+		}
+		if s.curMeta != nil && (res.HoverChanged || res.PressChanged || res.FocusChanged) {
+			if s.syncInteractiveState() {
 				s.dirtyRender = true
 				s.wake()
 			}
@@ -957,8 +1023,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if (hadCommits || xfMutated) && s.lastPtrValid && s.curMeta != nil {
 		hres := s.router.RefreshHover(s.lastPtrX, s.lastPtrY, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, s.DIPViewport())
 		if hres.HoverChanged {
-			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
-			if s.bank.SetHoverChainMeta(s.curMeta, s.hoverChainTmp) {
+			if s.syncInteractiveState() {
 				s.dirtyRender = true
 				anim2 := s.bank.StepAll(0, s.reducedMotion)
 				mut2, dmg2 := s.bank.applyMetaToScene(s.curMeta, &s.workScene, &s.dirty, false)

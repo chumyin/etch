@@ -1,0 +1,781 @@
+// Generalized pointer-free L1 implicit property animation engine for ChannelBank.
+//
+// Tracks committed visual and layout properties (Rect FLIP, Bg, Fg, Border, Opacity,
+// Radius, TX, TY, SX, SY, Rot) ONLY for nodes explicitly emitting an AnimNode with
+// Flags != 0. Static nodes incur zero snapshot, diff, or step overhead, and settled
+// property leases compact to zero idle slots.
+package rt
+
+import (
+	"math"
+	"time"
+
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/motion"
+)
+
+type animProp uint8
+
+const (
+	animPropPosX animProp = iota
+	animPropPosY
+	animPropSizeW
+	animPropSizeH
+	animPropBgR
+	animPropBgG
+	animPropBgB
+	animPropBgA
+	animPropFgR
+	animPropFgG
+	animPropFgB
+	animPropFgA
+	animPropBorderR
+	animPropBorderG
+	animPropBorderB
+	animPropBorderA
+	animPropOpacity
+	animPropRadius
+	animPropTX
+	animPropTY
+	animPropSX
+	animPropSY
+	animPropRot
+)
+
+func (p animProp) isFLIP() bool {
+	return p <= animPropSizeH
+}
+
+func (p animProp) isTransform() bool {
+	return p == animPropPosX || p == animPropPosY || (p >= animPropTX && p <= animPropRot)
+}
+
+// animSnapshot is 100% pointer-free so animPrev/animCurr incur zero GC scan work.
+type animSnapshot struct {
+	parentKey uint64
+	nodeIdx   int
+	rect      geom.RectF
+	bg        [4]float32
+	fg        [4]float32
+	border    [4]float32
+	opacity   float32
+	radius    float32
+	tx, ty    float32
+	sx, sy    float32
+	rot       float32
+}
+
+// propLease is a pointer-free transient SpringState/TransitionState for one actively
+// animating property of one AnimNode. Freed immediately on settle (0 idle leases).
+type propLease struct {
+	key           uint64
+	nodeIdx       int
+	prop          animProp
+	useTransition bool
+	hasApplied    bool
+	target        float32
+	spring        motion.SpringState
+	trans         motion.TransitionState
+}
+
+func (pl *propLease) active() bool {
+	if pl.useTransition {
+		return pl.trans.Active()
+	}
+	return pl.spring.Active()
+}
+
+func (pl *propLease) value() float32 {
+	if pl.useTransition {
+		return pl.trans.Value()
+	}
+	return float32(pl.spring.Value())
+}
+
+func (pl *propLease) step(dt time.Duration, reducedMotion bool) bool {
+	if pl.useTransition {
+		if pl.trans.Active() {
+			pl.trans.Step(dt, reducedMotion)
+		}
+		return pl.trans.Active()
+	}
+	if pl.spring.Active() {
+		pl.spring.Step(dt, reducedMotion)
+	}
+	return pl.spring.Active()
+}
+
+func animResolvedRelRect(an *AnimNode) geom.RectF {
+	if an.RelRect.W > 0 || an.RelRect.H > 0 || an.RelRect.X != 0 || an.RelRect.Y != 0 {
+		return an.RelRect
+	}
+	return an.Rect
+}
+
+func animResolvedScale(an *AnimNode) (sx, sy float32) {
+	sx, sy = an.SX, an.SY
+	if an.Flags&AnimFlagSX == 0 && sx == 0 {
+		sx = 1
+	}
+	if an.Flags&AnimFlagSY == 0 && sy == 0 {
+		sy = 1
+	}
+	return sx, sy
+}
+
+func animSpringSpec(an *AnimNode, dipSpace bool) motion.SpringSpec {
+	spec := an.Spring
+	if spec.Instant {
+		return spec
+	}
+	if spec.Stiffness <= 0 {
+		spec = motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}
+	}
+	if dipSpace && spec.SettleEps <= 0 {
+		spec = spec.ForDIP()
+	}
+	return spec
+}
+
+func animTransitionSpec(an *AnimNode) motion.TransitionSpec {
+	spec := an.Transition.MotionSpec()
+	if !spec.Instant && spec.Duration <= 0 {
+		spec = motion.DefaultTransitionSpec()
+	}
+	return spec
+}
+
+func (b *ChannelBank) findPropLeaseLocked(key uint64, prop animProp) *propLease {
+	for i := range b.animLeases {
+		if b.animLeases[i].key == key && b.animLeases[i].prop == prop {
+			return &b.animLeases[i]
+		}
+	}
+	return nil
+}
+
+func removeAnimKeyLeases(leases []propLease, key uint64) []propLease {
+	kept := leases[:0]
+	for _, pl := range leases {
+		if pl.key != key {
+			kept = append(kept, pl)
+		}
+	}
+	return kept
+}
+
+func (b *ChannelBank) beginAnimInstallLocked(resized bool) {
+	if resized && len(b.animLeases) > 0 {
+		kept := b.animLeases[:0]
+		for _, pl := range b.animLeases {
+			if !pl.prop.isFLIP() {
+				kept = append(kept, pl)
+			}
+		}
+		b.animLeases = kept
+	}
+	clear(b.animCurr)
+}
+
+func (b *ChannelBank) diffFLIPPropLocked(key uint64, nodeIdx int, prop animProp, delta float32, an *AnimNode) {
+	if pl := b.findPropLeaseLocked(key, prop); pl != nil {
+		pl.nodeIdx = nodeIdx
+		pl.hasApplied = false
+		if an.UseTransition {
+			spec := animTransitionSpec(an)
+			if spec.Instant || spec.Duration <= 0 {
+				pl.useTransition = true
+				pl.trans.Snap(0)
+				pl.target = 0
+				return
+			}
+			if delta != 0 || !pl.useTransition {
+				cur := pl.value() + delta
+				tr := motion.NewTransitionState(cur)
+				tr.SetTarget(0, spec)
+				pl.useTransition, pl.trans, pl.target = true, tr, 0
+			}
+			return
+		}
+		spec := animSpringSpec(an, true)
+		if spec.Instant {
+			pl.useTransition = false
+			pl.spring.Snap(0)
+			pl.target = 0
+			return
+		}
+		if pl.useTransition {
+			cur := float64(pl.value() + delta)
+			sp := motion.NewSpringState(cur, spec)
+			sp.SetTarget(0, spec)
+			pl.useTransition, pl.spring, pl.target = false, sp, 0
+			return
+		}
+		if delta != 0 {
+			pl.spring.OffsetValue(float64(delta))
+		}
+		pl.spring.SetTarget(0, spec)
+		pl.target = 0
+		return
+	}
+	if math.Abs(float64(delta)) <= 0.5 {
+		return
+	}
+	if an.UseTransition {
+		spec := animTransitionSpec(an)
+		if spec.Instant || spec.Duration <= 0 {
+			return
+		}
+		tr := motion.NewTransitionState(delta)
+		tr.SetTarget(0, spec)
+		if tr.Active() {
+			b.animLeases = append(b.animLeases, propLease{
+				key: key, nodeIdx: nodeIdx, prop: prop, useTransition: true, target: 0, trans: tr,
+			})
+		}
+		return
+	}
+	spec := animSpringSpec(an, true)
+	if spec.Instant {
+		return
+	}
+	sp := motion.NewSpringState(float64(delta), spec)
+	sp.SetTarget(0, spec)
+	if sp.Active() {
+		b.animLeases = append(b.animLeases, propLease{
+			key: key, nodeIdx: nodeIdx, prop: prop, target: 0, spring: sp,
+		})
+	}
+}
+
+func (b *ChannelBank) diffValuePropLocked(key uint64, nodeIdx int, prop animProp, prevVal, currVal, eps float32, dipSpace bool, an *AnimNode) {
+	if pl := b.findPropLeaseLocked(key, prop); pl != nil {
+		pl.nodeIdx = nodeIdx
+		pl.hasApplied = false
+		if math.Abs(float64(currVal-pl.target)) <= float64(eps) {
+			return
+		}
+		if an.UseTransition {
+			spec := animTransitionSpec(an)
+			if !pl.useTransition {
+				pl.trans = motion.NewTransitionState(pl.value())
+				pl.useTransition = true
+			}
+			pl.trans.SetTarget(currVal, spec)
+			pl.target = currVal
+			return
+		}
+		spec := animSpringSpec(an, dipSpace)
+		if pl.useTransition {
+			pl.spring = motion.NewSpringState(float64(pl.value()), spec)
+			pl.useTransition = false
+		}
+		pl.spring.SetTarget(float64(currVal), spec)
+		pl.target = currVal
+		return
+	}
+	if math.Abs(float64(currVal-prevVal)) <= float64(eps) {
+		return
+	}
+	if an.UseTransition {
+		spec := animTransitionSpec(an)
+		if spec.Instant || spec.Duration <= 0 {
+			return
+		}
+		tr := motion.NewTransitionState(prevVal)
+		tr.SetTarget(currVal, spec)
+		if tr.Active() {
+			b.animLeases = append(b.animLeases, propLease{
+				key: key, nodeIdx: nodeIdx, prop: prop, useTransition: true, target: currVal, trans: tr,
+			})
+		}
+		return
+	}
+	spec := animSpringSpec(an, dipSpace)
+	if spec.Instant {
+		return
+	}
+	sp := motion.NewSpringState(float64(prevVal), spec)
+	sp.SetTarget(float64(currVal), spec)
+	if sp.Active() {
+		b.animLeases = append(b.animLeases, propLease{
+			key: key, nodeIdx: nodeIdx, prop: prop, target: currVal, spring: sp,
+		})
+	}
+}
+
+func (b *ChannelBank) recordAnimNodeLocked(an *AnimNode, nodeIdx int, resized bool) {
+	if an.Key == 0 || an.Flags == 0 {
+		return
+	}
+	relRect := animResolvedRelRect(an)
+	sx, sy := animResolvedScale(an)
+	snap := animSnapshot{
+		parentKey: an.ParentKey,
+		nodeIdx:   nodeIdx,
+		rect:      relRect,
+		bg:        an.Bg,
+		fg:        an.Fg,
+		border:    an.Border,
+		opacity:   an.Opacity,
+		radius:    an.Radius,
+		tx:        an.TX,
+		ty:        an.TY,
+		sx:        sx,
+		sy:        sy,
+		rot:       an.Rot,
+	}
+	b.animCurr[an.Key] = snap
+	if an.TransformSlot != 0 {
+		b.activeXFKeys[animXFStableKey(an.Key)] = struct{}{}
+	}
+	if an.Flags&AnimFlagInstant != 0 {
+		b.animLeases = removeAnimKeyLeases(b.animLeases, an.Key)
+		return
+	}
+	prev, ok := b.animPrev[an.Key]
+	if !ok {
+		return
+	}
+	if !resized && prev.parentKey == an.ParentKey {
+		if an.Flags&AnimFlagPos != 0 && an.TransformSlot != 0 {
+			dx := float32(prev.rect.X - relRect.X)
+			dy := float32(prev.rect.Y - relRect.Y)
+			b.diffFLIPPropLocked(an.Key, nodeIdx, animPropPosX, dx, an)
+			b.diffFLIPPropLocked(an.Key, nodeIdx, animPropPosY, dy, an)
+		}
+		if an.Flags&AnimFlagSize != 0 && (an.HasBgItem || an.HasBorderItem || an.HasClip) {
+			dw := float32(prev.rect.W - relRect.W)
+			dh := float32(prev.rect.H - relRect.H)
+			b.diffFLIPPropLocked(an.Key, nodeIdx, animPropSizeW, dw, an)
+			b.diffFLIPPropLocked(an.Key, nodeIdx, animPropSizeH, dh, an)
+		}
+	}
+	if an.Flags&AnimFlagBg != 0 && an.HasBgItem {
+		for c := range 4 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropBgR+animProp(c), prev.bg[c], an.Bg[c], 1e-4, false, an)
+		}
+	}
+	if an.Flags&AnimFlagFg != 0 && an.FgItemCount > 0 {
+		for c := range 4 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropFgR+animProp(c), prev.fg[c], an.Fg[c], 1e-4, false, an)
+		}
+	}
+	if an.Flags&AnimFlagBorder != 0 && an.HasBorderItem {
+		for c := range 4 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropBorderR+animProp(c), prev.border[c], an.Border[c], 1e-4, false, an)
+		}
+	}
+	if an.Flags&AnimFlagOpacity != 0 && an.HasLayerOp {
+		b.diffValuePropLocked(an.Key, nodeIdx, animPropOpacity, prev.opacity, an.Opacity, 1e-4, false, an)
+	}
+	if an.Flags&AnimFlagRadius != 0 && (an.HasBgItem || an.HasBorderItem || an.HasClip) {
+		b.diffValuePropLocked(an.Key, nodeIdx, animPropRadius, prev.radius, an.Radius, 0.05, true, an)
+	}
+	if an.TransformSlot != 0 {
+		if an.Flags&AnimFlagTX != 0 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropTX, prev.tx, an.TX, 0.05, true, an)
+		}
+		if an.Flags&AnimFlagTY != 0 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropTY, prev.ty, an.TY, 0.05, true, an)
+		}
+		if an.Flags&AnimFlagSX != 0 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropSX, prev.sx, sx, 1e-4, false, an)
+		}
+		if an.Flags&AnimFlagSY != 0 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropSY, prev.sy, sy, 1e-4, false, an)
+		}
+		if an.Flags&AnimFlagRot != 0 {
+			b.diffValuePropLocked(an.Key, nodeIdx, animPropRot, prev.rot, an.Rot, 1e-4, false, an)
+		}
+	}
+}
+
+func (b *ChannelBank) finishAnimInstallLocked(meta *SceneMeta) {
+	kept := b.animLeases[:0]
+	for _, pl := range b.animLeases {
+		snap, ok := b.animCurr[pl.key]
+		if !ok || snap.nodeIdx < 0 || snap.nodeIdx >= len(meta.AnimNodes) {
+			continue
+		}
+		an := &meta.AnimNodes[snap.nodeIdx]
+		if an.Key != pl.key || an.Flags == 0 {
+			continue
+		}
+		if pl.prop.isTransform() && an.TransformSlot == 0 {
+			continue
+		}
+		pl.nodeIdx = snap.nodeIdx
+		kept = append(kept, pl)
+	}
+	b.animLeases = kept
+	b.ActiveAnimLeases = len(b.animLeases)
+	b.animPrev, b.animCurr = b.animCurr, b.animPrev
+}
+
+func (b *ChannelBank) stepAnimLeasesLocked(dt time.Duration, reducedMotion bool) bool {
+	if len(b.animLeases) == 0 {
+		return false
+	}
+	stillActive := false
+	kept := b.animLeases[:0]
+	for i := range b.animLeases {
+		pl := b.animLeases[i]
+		act := pl.step(dt, reducedMotion)
+		if !act && !pl.hasApplied {
+			continue
+		}
+		stillActive = stillActive || act
+		kept = append(kept, pl)
+	}
+	b.animLeases = kept
+	b.ActiveAnimLeases = len(b.animLeases)
+	return stillActive
+}
+
+func (b *ChannelBank) prepareXFAnimIdxLocked(meta *SceneMeta, nXFs int) {
+	if cap(b.xfAnimIdx) < nXFs {
+		b.xfAnimIdx = make([]int, nXFs)
+	} else {
+		b.xfAnimIdx = b.xfAnimIdx[:nXFs]
+	}
+	for i := range b.xfAnimIdx {
+		b.xfAnimIdx[i] = -1
+	}
+	if len(b.animLeases) == 0 || meta == nil {
+		return
+	}
+	for i := range b.animLeases {
+		pl := &b.animLeases[i]
+		if !pl.prop.isTransform() || pl.nodeIdx < 0 || pl.nodeIdx >= len(meta.AnimNodes) {
+			continue
+		}
+		if slot := int(meta.AnimNodes[pl.nodeIdx].TransformSlot); slot > 0 && slot < len(b.xfAnimIdx) {
+			b.xfAnimIdx[slot] = pl.nodeIdx
+		}
+	}
+}
+
+func animXFStableKey(key uint64) uint64 {
+	return key ^ (uint64(0xA5) << 56)
+}
+
+func (b *ChannelBank) evalAnimTransformLocked(an *AnimNode, nodeIdx int, evalNode TransformNode) (TransformNode, bool) {
+	if evalNode.Is3D {
+		return evalNode, false
+	}
+	tx, ty := an.TX, an.TY
+	sx, sy := animResolvedScale(an)
+	rot := an.Rot
+	var flipDX, flipDY float32
+	hasLocalXF := false
+	hasFlipPos := false
+	animating := false
+
+	for i := range b.animLeases {
+		pl := &b.animLeases[i]
+		if pl.nodeIdx != nodeIdx || !pl.prop.isTransform() {
+			continue
+		}
+		pl.hasApplied = true
+		if pl.active() {
+			animating = true
+		}
+		v := pl.value()
+		switch pl.prop {
+		case animPropPosX:
+			flipDX = v
+			hasFlipPos = true
+		case animPropPosY:
+			flipDY = v
+			hasFlipPos = true
+		case animPropTX:
+			tx = v
+			hasLocalXF = true
+		case animPropTY:
+			ty = v
+			hasLocalXF = true
+		case animPropSX:
+			sx = v
+			hasLocalXF = true
+		case animPropSY:
+			sy = v
+			hasLocalXF = true
+		case animPropRot:
+			rot = v
+			hasLocalXF = true
+		}
+	}
+	if hasLocalXF {
+		c, sn := float32(1), float32(0)
+		if rot != 0 {
+			c = float32(math.Cos(float64(rot)))
+			sn = float32(math.Sin(float64(rot)))
+		}
+		xf2d := scene.Transform2D{c * sx, sn * sx, -sn * sy, c * sy, tx, ty}
+		if an.HasOrigin && (sx != 1 || sy != 1 || rot != 0) {
+			xf2d[4] += an.OriginX - (xf2d[0]*an.OriginX + xf2d[2]*an.OriginY)
+			xf2d[5] += an.OriginY - (xf2d[1]*an.OriginX + xf2d[3]*an.OriginY)
+		}
+		if sx != 1 || sy != 1 || rot != 0 {
+			evalNode.SnapPixels = false
+		}
+		xf2d[4] += flipDX
+		xf2d[5] += flipDY
+		evalNode.Local2D = xf2d
+	} else if hasFlipPos {
+		evalNode.Local2D[4] += flipDX
+		evalNode.Local2D[5] += flipDY
+	}
+	return evalNode, animating
+}
+
+func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene, grid *DirtyGrid) (mutated int, damage geom.RectF) {
+	b.animMutItems = b.animMutItems[:0]
+	b.animMutLayers = b.animMutLayers[:0]
+	if len(b.animLeases) == 0 || meta == nil || len(meta.AnimNodes) == 0 {
+		return 0, geom.RectF{}
+	}
+
+	b.animNodeScratch = b.animNodeScratch[:0]
+	for i := range b.animLeases {
+		pl := &b.animLeases[i]
+		if pl.prop.isTransform() || pl.nodeIdx < 0 || pl.nodeIdx >= len(meta.AnimNodes) {
+			continue
+		}
+		found := false
+		for _, idx := range b.animNodeScratch {
+			if idx == pl.nodeIdx {
+				found = true
+				break
+			}
+		}
+		if !found {
+			b.animNodeScratch = append(b.animNodeScratch, pl.nodeIdx)
+		}
+	}
+
+	for _, nodeIdx := range b.animNodeScratch {
+		an := &meta.AnimNodes[nodeIdx]
+		bg, fg, border := an.Bg, an.Fg, an.Border
+		opacity, radius := an.Opacity, an.Radius
+		var dw, dh float32
+		hasBg, hasFg, hasBorder, hasOpacity, hasRadius, hasSize := false, false, false, false, false, false
+
+		for i := range b.animLeases {
+			pl := &b.animLeases[i]
+			if pl.nodeIdx != nodeIdx || pl.prop.isTransform() {
+				continue
+			}
+			pl.hasApplied = true
+			v := pl.value()
+			switch pl.prop {
+			case animPropSizeW:
+				dw, hasSize = v, true
+			case animPropSizeH:
+				dh, hasSize = v, true
+			case animPropBgR, animPropBgG, animPropBgB, animPropBgA:
+				bg[pl.prop-animPropBgR], hasBg = min(max(v, 0), 1), true
+			case animPropFgR, animPropFgG, animPropFgB, animPropFgA:
+				fg[pl.prop-animPropFgR], hasFg = min(max(v, 0), 1), true
+			case animPropBorderR, animPropBorderG, animPropBorderB, animPropBorderA:
+				border[pl.prop-animPropBorderR], hasBorder = min(max(v, 0), 1), true
+			case animPropOpacity:
+				opacity, hasOpacity = min(max(v, 0), 1), true
+			case animPropRadius:
+				radius, hasRadius = max(v, 0), true
+			}
+		}
+
+		// Track whether bg/border item slots mutated so we emit at most 1 PatchRec per item slot.
+		bgMutated, borderMutated := false, false
+		sameBgBorder := an.HasBgItem && an.HasBorderItem && an.BgItemSlot == an.BorderItemSlot
+
+		if hasBg && an.HasBgItem {
+			if pid := scene.ParamID(an.BgParamSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != bg {
+				work.Params[pid].Color = bg
+				work.MarkPoolDirty(scene.DirtyTrackParams, uint32(pid), 1)
+				mutated++
+				damage = projectSceneDamage(work, grid, damage, animItemXF(work, an.BgItemSlot, an.ParentXF), an.Rect)
+			}
+			if int(an.BgItemSlot) < len(work.Items) {
+				it := &work.Items[an.BgItemSlot]
+				if it.Color0 != bg {
+					it.Color0 = bg
+					syncRectOpaqueAndAlphaBounds(work, an.BgItemSlot)
+					bgMutated = true
+					damage = projectSceneDamage(work, grid, damage, animItemXF(work, an.BgItemSlot, an.ParentXF), an.Rect)
+				}
+			}
+		}
+
+		if hasBorder && an.HasBorderItem && int(an.BorderItemSlot) < len(work.Items) {
+			it := &work.Items[an.BorderItemSlot]
+			aux := scene.PackBorderAlpha(border[3])
+			k, pid, oldAux := scene.UnpackItemKind(it.Kind)
+			if it.Param[1] != border[0] || it.Param[2] != border[1] || it.Param[3] != border[2] || oldAux != aux {
+				it.Param[1], it.Param[2], it.Param[3] = border[0], border[1], border[2]
+				it.Kind = scene.PackItemKind(k, pid, aux)
+				syncRectOpaqueAndAlphaBounds(work, an.BorderItemSlot)
+				if sameBgBorder {
+					bgMutated = true
+				} else {
+					borderMutated = true
+				}
+				damage = projectSceneDamage(work, grid, damage, animItemXF(work, an.BorderItemSlot, an.ParentXF), an.Rect)
+			}
+		}
+
+		if hasRadius {
+			patchItemRadius := func(slot uint32) bool {
+				if int(slot) >= len(work.Items) || int(slot) >= len(work.Bounds) {
+					return false
+				}
+				it, bd := &work.Items[slot], &work.Bounds[slot]
+				xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
+				clearedPacked := flags&scene.FlagRadii4Packed != 0
+				if clearedPacked {
+					it.XFFlags = scene.PackXFFlags(xfIdx, flags&^scene.FlagRadii4Packed)
+					bd.XFFlags = it.XFFlags
+				}
+				if it.Extra0 != radius || clearedPacked {
+					it.Extra0 = radius
+					damage = projectSceneDamage(work, grid, damage, xfIdx, an.Rect)
+					return true
+				}
+				return false
+			}
+			if an.HasBgItem && patchItemRadius(an.BgItemSlot) {
+				bgMutated = true
+			}
+			if an.HasBorderItem && !sameBgBorder && patchItemRadius(an.BorderItemSlot) {
+				borderMutated = true
+			}
+			if an.HasClip && an.ClipSlot >= 0 && int(an.ClipSlot) < len(work.Clips) {
+				cl := &work.Clips[an.ClipSlot]
+				cr := max(radius-an.ClipRadiusInset, 0)
+				newRadii := [4]float32{cr, cr, cr, cr}
+				newFlags := (cl.Flags &^ uint32(scene.ClipFlagAxisRect)) | uint32(scene.ClipFlagUniform)
+				if cl.Radii != newRadii || cl.Flags != newFlags {
+					cl.Radii = newRadii
+					cl.Flags = newFlags
+					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(an.ClipSlot), 1)
+					mutated++
+					damage = projectSceneDamage(work, grid, damage, an.ParentXF, an.Rect)
+				}
+			}
+		}
+
+		if hasSize {
+			rel := animResolvedRelRect(an)
+			patchItemSize := func(slot uint32, baseW, baseH float32) bool {
+				if int(slot) >= len(work.Items) || int(slot) >= len(work.Bounds) {
+					return false
+				}
+				if baseW <= 0 && baseH <= 0 {
+					baseW, baseH = float32(rel.W), float32(rel.H)
+				}
+				w, h := max(baseW+dw, 0), max(baseH+dh, 0)
+				it, bd := &work.Items[slot], &work.Bounds[slot]
+				if w != it.Geom[2] || h != it.Geom[3] {
+					oldLocal := cullBoundsRect(bd)
+					padR := max(bd.LX1-(it.Geom[0]+it.Geom[2]), 0)
+					padB := max(bd.LY1-(it.Geom[1]+it.Geom[3]), 0)
+					it.Geom[2], it.Geom[3] = w, h
+					bd.LX1, bd.LY1 = it.Geom[0]+w+padR, it.Geom[1]+h+padB
+					xfIdx := animItemXF(work, slot, an.ParentXF)
+					damage = projectSceneDamage(work, grid, projectSceneDamage(work, grid, damage, xfIdx, oldLocal), xfIdx, cullBoundsRect(bd))
+					return true
+				}
+				return false
+			}
+			if an.HasBgItem && patchItemSize(an.BgItemSlot, an.BgBaseW, an.BgBaseH) {
+				bgMutated = true
+			}
+			if an.HasBorderItem && !sameBgBorder && patchItemSize(an.BorderItemSlot, an.BorderBaseW, an.BorderBaseH) {
+				borderMutated = true
+			}
+			if an.HasClip && an.ClipSlot >= 0 && int(an.ClipSlot) < len(work.Clips) {
+				cl := &work.Clips[an.ClipSlot]
+				baseW, baseH := an.ClipBaseW, an.ClipBaseH
+				if baseW <= 0 && baseH <= 0 {
+					baseW, baseH = float32(rel.W), float32(rel.H)
+				}
+				w, h := max(baseW+dw, 0), max(baseH+dh, 0)
+				if w != cl.Rect[2] || h != cl.Rect[3] {
+					oldR := geom.RectF{X: float64(cl.Rect[0]), Y: float64(cl.Rect[1]), W: float64(cl.Rect[2]), H: float64(cl.Rect[3])}
+					cl.Rect[2], cl.Rect[3] = w, h
+					work.MarkPoolDirty(scene.DirtyTrackClips, uint32(an.ClipSlot), 1)
+					mutated++
+					damage = projectSceneDamage(work, grid, projectSceneDamage(work, grid, damage, an.ParentXF, oldR), an.ParentXF, geom.RectF{X: oldR.X, Y: oldR.Y, W: float64(w), H: float64(h)})
+				}
+			}
+		}
+
+		if bgMutated {
+			b.emitItemPatch(work, an.BgItemSlot)
+			b.animMutItems = append(b.animMutItems, an.BgItemSlot)
+			mutated++
+		}
+		if borderMutated {
+			b.emitItemPatch(work, an.BorderItemSlot)
+			b.animMutItems = append(b.animMutItems, an.BorderItemSlot)
+			mutated++
+		}
+
+		if hasFg && an.FgItemCount > 0 {
+			fgChanged := false
+			end := an.FgItemStart + an.FgItemCount
+			for slot := an.FgItemStart; slot < end && int(slot) < len(work.Items); slot++ {
+				if work.Items[slot].Color0 != fg {
+					work.Items[slot].Color0 = fg
+					b.emitItemPatch(work, slot)
+					b.animMutItems = append(b.animMutItems, slot)
+					mutated++
+					fgChanged = true
+				}
+			}
+			if fgChanged {
+				damage = projectSceneDamage(work, grid, damage, animItemXF(work, an.FgItemStart, an.ParentXF), an.Rect)
+			}
+		}
+
+		if hasOpacity && an.HasLayerOp && int(an.LayerOpSlot) < len(work.LayerOps) {
+			op := &work.LayerOps[an.LayerOpSlot]
+			if op.Opacity != opacity {
+				op.Opacity = opacity
+				b.animMutLayers = append(b.animMutLayers, an.LayerOpSlot)
+				mutated++
+				if op.Bounds.W > 0 && op.Bounds.H > 0 {
+					damage = markSceneDamage(grid, damage, op.Bounds)
+				} else {
+					damage = projectSceneDamage(work, grid, damage, an.ParentXF, an.Rect)
+				}
+			}
+		}
+	}
+	return mutated, damage
+}
+
+func (b *ChannelBank) compactSettledAnimLeasesLocked() {
+	if len(b.animLeases) == 0 {
+		return
+	}
+	kept := b.animLeases[:0]
+	for _, pl := range b.animLeases {
+		if pl.active() {
+			kept = append(kept, pl)
+		}
+	}
+	b.animLeases = kept
+	b.ActiveAnimLeases = len(b.animLeases)
+}
+
+func animItemXF(work *scene.GPUScene, slot uint32, fallback uint16) uint16 {
+	if int(slot) < len(work.Items) {
+		xf, _ := scene.UnpackXFFlags(work.Items[slot].XFFlags)
+		return xf
+	}
+	return fallback
+}

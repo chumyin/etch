@@ -1,0 +1,454 @@
+package rt
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"ekesti.dev/etch/gfx/geom"
+	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gpu/software"
+	"ekesti.dev/etch/motion"
+)
+
+func TestAnimNodeVisualPropsAndZeroIdleCleanup(t *testing.T) {
+	bank := NewChannelBank()
+	grid := &DirtyGrid{}
+	grid.Resize(800, 600)
+
+	build := func(snap uint64, bg, fg, border [4]float32, opacity, radius float32) (*scene.GPUScene, *SceneMeta) {
+		return testBuildScene(snap, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			r := geom.RectF{X: 20, Y: 30, W: 120, H: 40}
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: opacity, Bounds: r})
+			opIdx := uint32(enc.LastLayerOpIdx())
+			clipIdx := enc.PushClipRect([4]float32{20, 30, 120, 40}, [4]float32{radius, radius, radius, radius}, uint32(scene.ClipFlagUniform))
+			pid := enc.AllocParam(scene.ParamEntry{Color: bg})
+			bgIt := enc.FillRectBorderFlags(r, [4]float32{radius, radius, radius, radius}, bg, 2, border, pid, scene.KindRect, 0, 0)
+			// Emit two contiguous Fg items (simulating multi-chunk glyph runs).
+			fg0 := enc.FillRect(geom.RectF{X: 28, Y: 40, W: 40, H: 16}, [4]float32{}, fg, 0, scene.KindRect, 0)
+			_ = enc.FillRect(geom.RectF{X: 70, Y: 40, W: 40, H: 16}, [4]float32{}, fg, 0, scene.KindRect, 0)
+			enc.PopClip()
+			enc.PopLayer()
+
+			enc.AddAnimNode(AnimNode{
+				Key:            101,
+				Flags:          AnimFlagBg | AnimFlagFg | AnimFlagBorder | AnimFlagOpacity | AnimFlagRadius,
+				Spring:         motion.SpringSpec{Stiffness: 400, Damping: 36, Mass: 1},
+				Rect:           r,
+				Bg:             bg,
+				Fg:             fg,
+				Border:         border,
+				Opacity:        opacity,
+				Radius:         radius,
+				HasBgItem:      true,
+				BgItemSlot:     bgIt.Slot,
+				BgParamSlot:    uint32(pid),
+				FgItemStart:    fg0.Slot,
+				FgItemCount:    2,
+				HasBorderItem:  true,
+				BorderItemSlot: bgIt.Slot,
+				HasLayerOp:     true,
+				LayerOpSlot:    opIdx,
+				HasClip:        true,
+				ClipSlot:       clipIdx,
+			})
+			// Static node (Flags == 0) must be ignored at zero cost.
+			enc.AddAnimNode(AnimNode{Key: 202, Flags: 0, Rect: geom.RectF{X: 300, Y: 300, W: 50, H: 50}, Bg: bg})
+		})
+	}
+
+	bg1, bg2 := [4]float32{0.1, 0.2, 0.3, 1}, [4]float32{0.9, 0.2, 0.3, 1} // only R changes!
+	fg1, fg2 := [4]float32{0.2, 0.2, 0.2, 1}, [4]float32{0.8, 0.9, 1.0, 1}
+	bd1, bd2 := [4]float32{0.1, 0.1, 0.1, 0.2}, [4]float32{0.2, 0.6, 1.0, 1.0}
+
+	w1, m1 := build(1, bg1, fg1, bd1, 0.25, 4)
+	if len(m1.AnimNodes) != 1 {
+		t.Fatalf("expected static AnimNode (Flags==0) filtered out, got %d nodes", len(m1.AnimNodes))
+	}
+	bank.InstallMeta(m1, w1)
+	if bank.ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected 0 active leases on initial commit, got %d", bank.ActiveAnimLeaseCount())
+	}
+
+	w2, m2 := build(2, bg2, fg2, bd2, 1.0, 16)
+	bank.InstallMeta(m2, w2)
+	// Changed components: Bg.R (1) + Fg.RGB (3) + Border.RGBA (4) + Opacity (1) + Radius (1) = 10 scalar leases.
+	if got := bank.ActiveAnimLeaseCount(); got != 10 {
+		t.Fatalf("expected 10 changed-component propLeases, got %d", got)
+	}
+	if !bank.HasImmediateMotion() {
+		t.Fatal("expected HasImmediateMotion true while propLeases active")
+	}
+
+	// Step mid-flight (~48ms) and verify interpolated visual properties + minimal DirtyGrid damage.
+	grid.Commit()
+	for range 6 {
+		bank.StepAll(8*time.Millisecond, false)
+		mut, dmg := bank.applyMetaToScene(m2, w2, grid, true)
+		if mut == 0 || dmg.W <= 0 {
+			t.Fatalf("expected mutations & damage mid-flight, got mut=%d dmg=%+v", mut, dmg)
+		}
+		if dmg.W > 140 || dmg.H > 60 {
+			t.Fatalf("expected minimal damage bounded near node rect (120x40), got %+v", dmg)
+		}
+	}
+	if !(w2.Items[0].Color0[0] > bg1[0]+0.1 && w2.Items[0].Color0[0] < bg2[0]-0.05) {
+		t.Fatalf("expected Bg.R mid-flight between %v and %v, got %v", bg1[0], bg2[0], w2.Items[0].Color0[0])
+	}
+	if w2.Params[1].Color != w2.Items[0].Color0 {
+		t.Fatalf("expected BgParamSlot synced with BgItemSlot: param=%v item=%v", w2.Params[1].Color, w2.Items[0].Color0)
+	}
+	if !(w2.Items[1].Color0[0] > fg1[0]+0.05 && w2.Items[1].Color0[0] < fg2[0]-0.05) || w2.Items[1].Color0 != w2.Items[2].Color0 {
+		t.Fatalf("expected both Fg chunks animating together mid-flight, got chunk0=%v chunk1=%v", w2.Items[1].Color0, w2.Items[2].Color0)
+	}
+	if !(w2.Items[0].Param[2] > bd1[1]+0.05 && w2.Items[0].Param[2] < bd2[1]-0.05) {
+		t.Fatalf("expected Border.G mid-flight, got %v", w2.Items[0].Param[2])
+	}
+	if !(w2.LayerOps[0].Opacity > 0.3 && w2.LayerOps[0].Opacity < 0.98) {
+		t.Fatalf("expected Opacity mid-flight, got %v", w2.LayerOps[0].Opacity)
+	}
+	if !(w2.Items[0].Extra0 > 5 && w2.Items[0].Extra0 < 15.5) || w2.Clips[0].Radii[0] != w2.Items[0].Extra0 {
+		t.Fatalf("expected Radius + ClipRadius animating together, item=%v clip=%v", w2.Items[0].Extra0, w2.Clips[0].Radii[0])
+	}
+
+	// Step until settled -> exact committed targets and ZERO idle leases.
+	settled := false
+	for range 200 {
+		active := bank.StepAll(8*time.Millisecond, false)
+		bank.applyMetaToScene(m2, w2, grid, true)
+		if !active && bank.ActiveAnimLeaseCount() == 0 {
+			settled = true
+			break
+		}
+	}
+	if !settled {
+		t.Fatalf("expected all propLeases to settle and compact to 0, remaining=%d", bank.ActiveAnimLeaseCount())
+	}
+	if bank.HasImmediateMotion() {
+		t.Fatal("expected HasImmediateMotion false after settle")
+	}
+	if w2.Items[0].Color0 != bg2 {
+		t.Fatalf("settled Bg = %v, want %v", w2.Items[0].Color0, bg2)
+	}
+	if w2.Items[1].Color0 != fg2 || w2.Items[2].Color0 != fg2 {
+		t.Fatalf("settled Fg = (%v, %v), want %v", w2.Items[1].Color0, w2.Items[2].Color0, fg2)
+	}
+	if w2.LayerOps[0].Opacity != 1.0 {
+		t.Fatalf("settled Opacity = %v, want 1.0", w2.LayerOps[0].Opacity)
+	}
+	if w2.Items[0].Extra0 != 16 || w2.Clips[0].Radii[0] != 16 {
+		t.Fatalf("settled Radius = (item=%v, clip=%v), want 16", w2.Items[0].Extra0, w2.Clips[0].Radii[0])
+	}
+}
+
+func TestAnimNodeVelocityPreservingInterruption(t *testing.T) {
+	bank := NewChannelBank()
+	build := func(snap uint64, x float64, tx, opacity float32) (*scene.GPUScene, *SceneMeta) {
+		return testBuildScene(snap, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			r := geom.RectF{X: x, Y: 20, W: 80, H: 40}
+			xf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, tx, 0}, true)
+			enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: opacity, Bounds: r})
+			opIdx := uint32(enc.LastLayerOpIdx())
+			_ = enc.FillRect(r, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, 0)
+			enc.PopLayer()
+			enc.PopTransform()
+
+			enc.AddAnimNode(AnimNode{
+				Key:           42,
+				Flags:         AnimFlagPos | AnimFlagTX | AnimFlagOpacity,
+				Spring:        motion.SpringSpec{Stiffness: 220, Damping: 22, Mass: 1, RetargetMode: motion.RetargetPreserveVelocity},
+				Rect:          r,
+				RelRect:       r,
+				TX:            tx,
+				Opacity:       opacity,
+				TransformSlot: xf,
+				HasLayerOp:    true,
+				LayerOpSlot:   opIdx,
+			})
+		})
+	}
+
+	// Frame 1: initial at X=0, TX=0, Opacity=0.
+	w1, m1 := build(1, 0, 0, 0)
+	bank.applyMetaToScene(m1, w1, nil, true)
+
+	// Frame 2: move to X=200, TX=100, Opacity=1.
+	w2, m2 := build(2, 200, 100, 1)
+	bank.applyMetaToScene(m2, w2, nil, true)
+
+	// Step 10 frames (~80ms) to build strong positive velocity.
+	for range 10 {
+		bank.StepAll(8*time.Millisecond, false)
+		bank.applyMetaToScene(m2, w2, nil, true)
+	}
+	posLeaseBefore := bank.findPropLeaseLocked(42, animPropPosX)
+	txLeaseBefore := bank.findPropLeaseLocked(42, animPropTX)
+	opLeaseBefore := bank.findPropLeaseLocked(42, animPropOpacity)
+	if posLeaseBefore == nil || txLeaseBefore == nil || opLeaseBefore == nil {
+		t.Fatal("expected active PosX, TX, and Opacity leases mid-flight")
+	}
+	velPosBefore := posLeaseBefore.spring.Velocity()
+	velTXBefore := txLeaseBefore.spring.Velocity()
+	velOpBefore := opLeaseBefore.spring.Velocity()
+	visPosBefore := 200.0 + posLeaseBefore.spring.Value()
+	if velPosBefore <= 50 || velTXBefore <= 50 || velOpBefore <= 0.5 {
+		t.Fatalf("expected significant mid-flight velocity, got pos=%v tx=%v op=%v", velPosBefore, velTXBefore, velOpBefore)
+	}
+
+	// Frame 3: interrupt mid-flight, reversing target back to X=0, TX=0, Opacity=0!
+	w3, m3 := build(3, 0, 0, 0)
+	bank.InstallMeta(m3, w3)
+
+	posLeaseAfter := bank.findPropLeaseLocked(42, animPropPosX)
+	txLeaseAfter := bank.findPropLeaseLocked(42, animPropTX)
+	opLeaseAfter := bank.findPropLeaseLocked(42, animPropOpacity)
+	if posLeaseAfter == nil || txLeaseAfter == nil || opLeaseAfter == nil {
+		t.Fatal("expected leases preserved across retarget")
+	}
+	// Exact velocity preservation on interruption (zero discontinuity!).
+	if math.Abs(posLeaseAfter.spring.Velocity()-velPosBefore) > 1e-6 {
+		t.Fatalf("PosX velocity not preserved on interruption: before=%v after=%v", velPosBefore, posLeaseAfter.spring.Velocity())
+	}
+	if math.Abs(txLeaseAfter.spring.Velocity()-velTXBefore) > 1e-6 {
+		t.Fatalf("TX velocity not preserved on interruption: before=%v after=%v", velTXBefore, txLeaseAfter.spring.Velocity())
+	}
+	if math.Abs(opLeaseAfter.spring.Velocity()-velOpBefore) > 1e-6 {
+		t.Fatalf("Opacity velocity not preserved on interruption: before=%v after=%v", velOpBefore, opLeaseAfter.spring.Velocity())
+	}
+	// Visual FLIP position must remain continuous at the instant of interruption (0 + newOffset == visPosBefore).
+	visPosAfter := 0.0 + posLeaseAfter.spring.Value()
+	if math.Abs(visPosAfter-visPosBefore) > 1e-3 {
+		t.Fatalf("FLIP visual position jumped on interruption: before=%v after=%v", visPosBefore, visPosAfter)
+	}
+}
+
+func TestAnimNodeTransitionSpecSizeFLIPAndTransforms(t *testing.T) {
+	bank := NewChannelBank()
+	trans := AnimTransitionFromMotion(motion.TransitionSpec{Duration: 160 * time.Millisecond, Bezier: motion.EaseStandard()})
+
+	build := func(snap uint64, w, h float64, sx, sy, rot float32, flags AnimFlags) (*scene.GPUScene, *SceneMeta) {
+		return testBuildScene(snap, 800, 600, 2, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			r := geom.RectF{X: 100, Y: 50, W: w, H: h}
+			xf := enc.PushLocalTransform2D(scene.Transform2D{sx, 0, 0, sy, 0, 0}, true)
+			cl := enc.PushClipRect([4]float32{100, 50, float32(w), float32(h)}, [4]float32{}, 0)
+			it := enc.FillRect(r, [4]float32{}, [4]float32{0.3, 0.5, 0.8, 1}, 0, scene.KindRect, 0)
+			enc.PopClip()
+			enc.PopTransform()
+
+			enc.AddAnimNode(AnimNode{
+				Key:           7,
+				Flags:         flags,
+				UseTransition: true,
+				Transition:    trans,
+				Rect:          r,
+				RelRect:       r,
+				SX:            sx,
+				SY:            sy,
+				Rot:           rot,
+				TransformSlot: xf,
+				HasOrigin:     true,
+				OriginX:       float32(r.X + r.W/2),
+				OriginY:       float32(r.Y + r.H/2),
+				HasBgItem:     true,
+				BgItemSlot:    it.Slot,
+				BgBaseW:       float32(w),
+				BgBaseH:       float32(h),
+				HasClip:       true,
+				ClipSlot:      cl,
+				ClipBaseW:     float32(w),
+				ClipBaseH:     float32(h),
+			})
+		})
+	}
+
+	flags := AnimFlagSize | AnimFlagSX | AnimFlagSY | AnimFlagRot
+	w1, m1 := build(1, 100, 40, 1, 1, 0, flags)
+	bank.applyMetaToScene(m1, w1, nil, true)
+
+	// Grow size 100x40 -> 200x80 and scale/rotate.
+	w2, m2 := build(2, 200, 80, 1.5, 1.5, float32(math.Pi/4), flags)
+	bank.applyMetaToScene(m2, w2, nil, true)
+
+	// Halfway through 160ms transition (~80ms).
+	for range 10 {
+		bank.StepAll(8*time.Millisecond, false)
+		bank.applyMetaToScene(m2, w2, nil, true)
+	}
+	if !(w2.Items[0].Geom[2] > 110 && w2.Items[0].Geom[2] < 195) {
+		t.Fatalf("expected Size FLIP width mid-transition between 100 and 200, got %v", w2.Items[0].Geom[2])
+	}
+	if math.Abs(float64(w2.Clips[0].Rect[2]-w2.Items[0].Geom[2])) > 0.1 {
+		t.Fatalf("expected Clip size synced with Size FLIP: item=%v clip=%v", w2.Items[0].Geom[2], w2.Clips[0].Rect[2])
+	}
+	// Rotation + scale should make off-diagonal transform term H[1][0] non-zero.
+	if math.Abs(float64(w2.Transforms[1].H[1][0])) < 0.05 {
+		t.Fatalf("expected active animated rotation in transform matrix, got H=%+v", w2.Transforms[1].H)
+	}
+
+	// Finish transition (another 120ms) -> exact targets and 0 leases.
+	for range 20 {
+		bank.StepAll(8*time.Millisecond, false)
+		bank.applyMetaToScene(m2, w2, nil, true)
+	}
+	if bank.ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected TransitionSpec leases retired on settle, remaining=%d", bank.ActiveAnimLeaseCount())
+	}
+	if w2.Items[0].Geom[2] != 200 || w2.Items[0].Geom[3] != 80 {
+		t.Fatalf("expected settled Size FLIP 200x80, got %vx%v", w2.Items[0].Geom[2], w2.Items[0].Geom[3])
+	}
+
+	// AnimFlagInstant snaps immediately with zero leases.
+	w3, m3 := build(3, 50, 20, 1, 1, 0, flags|AnimFlagInstant)
+	bank.InstallMeta(m3, w3)
+	if bank.ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected 0 leases with AnimFlagInstant, got %d", bank.ActiveAnimLeaseCount())
+	}
+}
+
+func TestAnimNodeInPlaceStorePatchAndSegmentRebasing(t *testing.T) {
+	surf := NewSurface(&software.Renderer{}, 600, 400, 1)
+	enc := NewEncoder()
+
+	commit := func(gen uint64, bg2 [4]float32, full bool) CommitResult {
+		txn := surf.BeginScene()
+		txn.Gen = gen
+		txn.LayoutWidth, txn.LayoutHeight, txn.Scale = 600, 400, 1
+		txn.FullReplace = full
+		txn.HasExplicitDamage = true
+		enc.BeginScene(txn, full)
+		if full {
+			// Segment 1: static prefix segment (shifts Segment 2 item slots).
+			_ = enc.FillRect(geom.RectF{X: 0, Y: 0, W: 50, H: 50}, [4]float32{}, [4]float32{0.5, 0.5, 0.5, 1}, 0, scene.KindRect, 0)
+			_ = enc.FillRect(geom.RectF{X: 60, Y: 0, W: 50, H: 50}, [4]float32{}, [4]float32{0.5, 0.5, 0.5, 1}, 0, scene.KindRect, 0)
+			enc.CommitSegment(1, 0, 0, false, false, nil)
+		}
+		// Segment 2: animated node whose BgItemSlot must rebase past Segment 1.
+		r := geom.RectF{X: 200, Y: 100, W: 80, H: 32}
+		it := enc.FillRect(r, [4]float32{}, bg2, 0, scene.KindRect, 0)
+		enc.AddAnimNode(AnimNode{
+			Key:        999,
+			Flags:      AnimFlagBg,
+			Spring:     motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1},
+			Rect:       r,
+			Bg:         bg2,
+			HasBgItem:  true,
+			BgItemSlot: it.Slot,
+		})
+		enc.CommitSegment(2, 200, 100, false, true, nil)
+		enc.EndScene()
+		return surf.CommitScene(txn)
+	}
+
+	c1 := [4]float32{0.1, 0.1, 0.1, 1}
+	c2 := [4]float32{0.9, 0.1, 0.1, 1}
+	commit(1, c1, true)
+	if _, err := surf.StepFrame(0, time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+
+	// Second commit patches ONLY Segment 2 in-place (no FullReplace, no FullMaterialize).
+	res := commit(2, c2, false)
+	if res.FullMaterialize {
+		t.Fatal("expected in-place patch for AnimNode property update, got FullMaterialize")
+	}
+	if !res.StructuralBindsDiff {
+		t.Fatal("expected StructuralBindsDiff true when AnimNode Bg changed")
+	}
+	if surf.ChannelBank().ActiveAnimLeaseCount() != 1 {
+		t.Fatalf("expected 1 active AnimNode lease after in-place commit, got %d", surf.ChannelBank().ActiveAnimLeaseCount())
+	}
+
+	// Advance 5 frames at 120Hz: verify rebased item slot animates without touching Segment 1 items.
+	now := 2 * time.Millisecond
+	for range 5 {
+		now += 8 * time.Millisecond
+		if _, err := surf.StepFrame(8*time.Millisecond, now); err != nil {
+			t.Fatalf("StepFrame anim: %v", err)
+		}
+	}
+	ws := surf.WorkScene()
+	if ws.Items[0].Color0 != ([4]float32{0.5, 0.5, 0.5, 1}) {
+		t.Fatalf("Segment 1 item 0 corrupted by rebased AnimNode: %v", ws.Items[0].Color0)
+	}
+	seg2Start := surf.store.byID[2].itemStart
+	if !(ws.Items[seg2Start].Color0[0] > 0.2 && ws.Items[seg2Start].Color0[0] < 0.85) {
+		t.Fatalf("expected rebased Segment 2 item %d animating mid-flight, got %v", seg2Start, ws.Items[seg2Start].Color0)
+	}
+
+	// Settle to completion -> 0 active leases and exact target color.
+	for range 120 {
+		now += 8 * time.Millisecond
+		if _, err := surf.StepFrame(8*time.Millisecond, now); err != nil {
+			t.Fatalf("StepFrame settle: %v", err)
+		}
+		if surf.ChannelBank().ActiveAnimLeaseCount() == 0 {
+			break
+		}
+	}
+	if surf.ChannelBank().ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected 0 active AnimNode leases after settle, got %d", surf.ChannelBank().ActiveAnimLeaseCount())
+	}
+	if ws.Items[seg2Start].Color0 != c2 {
+		t.Fatalf("settled Segment 2 color = %v, want %v", ws.Items[seg2Start].Color0, c2)
+	}
+}
+
+func TestAnimNodeReparentAndResizeSuppressFLIPAndComposeWithInteractive(t *testing.T) {
+	bank := NewChannelBank()
+	build := func(snap uint64, layoutW float32, x float64, parentKey uint64, bg, hoverBg [4]float32) (*scene.GPUScene, *SceneMeta) {
+		return testBuildScene(snap, layoutW, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+			r := geom.RectF{X: x, Y: 20, W: 80, H: 32}
+			xf := enc.PushLocalTransform2D(scene.IdentityTransform(), true)
+			it := enc.FillRect(r, [4]float32{}, bg, 0, scene.KindRect, 0)
+			enc.BindChannel(ChannelBind{
+				TargetKind: TargetParamColor, EventMask: EventHover, ItemSlot: it.Slot,
+				NodeID: 88, NodeGen: 1, FromColor: bg, ToColor: hoverBg, Bounds: r,
+			})
+			enc.PopTransform()
+			enc.AddAnimNode(AnimNode{
+				Key:           88,
+				ParentKey:     parentKey,
+				Flags:         AnimFlagPos | AnimFlagBg,
+				Spring:        motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1},
+				Rect:          r,
+				RelRect:       r,
+				Bg:            bg,
+				TransformSlot: xf,
+				HasBgItem:     true,
+				BgItemSlot:    it.Slot,
+			})
+		})
+	}
+
+	c1 := [4]float32{0.1, 0.1, 0.1, 1}
+	c2 := [4]float32{0.9, 0.1, 0.1, 1}
+	hv := [4]float32{0.5, 0.8, 1.0, 1}
+
+	w1, m1 := build(1, 800, 0, 1, c1, hv)
+	bank.InstallMeta(m1, w1)
+
+	// Reparent (ParentKey 1 -> 2) suppresses Pos FLIP.
+	w2, m2 := build(2, 800, 150, 2, c1, hv)
+	bank.InstallMeta(m2, w2)
+	if bank.ActiveAnimLeaseCount() != 0 {
+		t.Fatalf("expected reparenting to suppress FLIP, got %d leases", bank.ActiveAnimLeaseCount())
+	}
+
+	// Window resize (800 -> 1000) suppresses Pos FLIP while still allowing Bg animation!
+	w3, m3 := build(3, 1000, 300, 2, c2, hv)
+	bank.InstallMeta(m3, w3)
+	if bank.findPropLeaseLocked(88, animPropPosX) != nil {
+		t.Fatal("expected window resize to suppress Pos FLIP lease")
+	}
+	if bank.findPropLeaseLocked(88, animPropBgR) == nil {
+		t.Fatal("expected visual Bg lease to still spawn on window resize")
+	}
+
+	// Interactive Hover composes cleanly over simultaneously animating Bg without being clobbered.
+	bank.SetInteractiveStateMeta(m3, InteractiveState{HoveredChain: []uint64{88}, HoveredGen: 1})
+	bank.StepAll(8*time.Millisecond, false)
+	bank.applyMetaToScene(m3, w3, nil, true)
+	if w3.Items[0].Color0 != hv {
+		t.Fatalf("expected instant Hover (%v) to compose cleanly over animating Bg, got %v", hv, w3.Items[0].Color0)
+	}
+}

@@ -34,6 +34,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, p *segPayload) bool {
 		len(p.LayerOps) != len(seg.LayerOps) ||
 		len(p.Spans) != len(seg.Spans) ||
 		len(p.ChannelBinds) != int(seg.bindCount) ||
+		len(p.AnimNodes) != int(seg.animCount) ||
 		len(p.Hits) != int(seg.hitCount) ||
 		len(p.DropTargets) != int(seg.dropCount) ||
 		len(p.AccessNodes) != int(seg.accessCount) ||
@@ -204,6 +205,17 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, m
 			rebaseSegBind(&cb, seg)
 			if dstB[i] != cb {
 				dstB[i] = cb
+				bindsChanged = true
+			}
+		}
+	}
+	if seg.animCount > 0 && int(seg.animStart+seg.animCount) <= len(meta.AnimNodes) {
+		dstAn := meta.AnimNodes[seg.animStart : seg.animStart+seg.animCount]
+		for i := range seg.AnimNodes {
+			an := seg.AnimNodes[i]
+			rebaseSegAnimNode(&an, seg)
+			if dstAn[i] != an {
+				dstAn[i] = an
 				bindsChanged = true
 			}
 		}

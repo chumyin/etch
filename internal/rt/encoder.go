@@ -7,6 +7,7 @@ import (
 	"ekesti.dev/etch/internal/gfx/scene"
 	"ekesti.dev/etch/internal/os/input"
 	"ekesti.dev/etch/internal/rt/hit"
+	"ekesti.dev/etch/motion"
 	"ekesti.dev/etch/sys/transfer"
 )
 
@@ -837,6 +838,64 @@ func (e *Encoder) BindChannel(bind ChannelBind) {
 		return
 	}
 	e.seg.ChannelBinds = append(e.seg.ChannelBinds, bind)
+}
+
+// AddAnimNode appends a pointer-free L1 implicit animation descriptor for the current segment.
+// Static nodes (Key == 0 or Flags == 0) are ignored at zero cost.
+func (e *Encoder) AddAnimNode(node AnimNode) {
+	if !e.active() || node.Key == 0 || node.Flags == 0 {
+		return
+	}
+	e.seg.AnimNodes = append(e.seg.AnimNodes, node)
+}
+
+// BindInteractiveTransform declares a zero-idle-cost interactive Scale/Translate lease
+// (EventHover, EventPress, or EventFocusVisible) targeting xfSlot around optional origin (ox, oy).
+func (e *Encoder) BindInteractiveTransform(
+	xfSlot uint16, nodeID uint64, nodeGen uint32, mask EventMask,
+	tx, ty, sx, sy float32, hasScale, hasOrigin bool, ox, oy float32,
+	bounds geom.RectF, spring motion.SpringSpec,
+) {
+	if !e.active() || nodeID == 0 || xfSlot == 0 || mask == EventDirect {
+		return
+	}
+	if hasScale && sy == 0 && sx != 0 {
+		sy = sx
+	}
+	var stiff, damp, mass, sEps, vEps float32
+	if !spring.Instant && spring.Stiffness > 0 {
+		stiff = float32(spring.Stiffness)
+		damp = float32(spring.Damping)
+		if damp <= 0 {
+			damp = 34
+		}
+		mass = float32(spring.Mass)
+		if mass <= 0 {
+			mass = 1
+		}
+		sEps = float32(spring.SettleEps)
+		vEps = float32(spring.VelocityEps)
+	}
+	e.BindChannel(ChannelBind{
+		TargetKind:        TargetTransform2D,
+		EventMask:         mask,
+		HasScale:          hasScale,
+		IndependentScale:  hasScale && sx != sy,
+		HasOrigin:         hasOrigin,
+		TargetSlot:        uint32(xfSlot),
+		NodeID:            nodeID,
+		NodeGen:           nodeGen,
+		FromScalar:        [4]float32{0, 0, 1, 1},
+		ToScalar:          [4]float32{tx, ty, sx, sy},
+		OriginX:           ox,
+		OriginY:           oy,
+		SpringStiffness:   stiff,
+		SpringDamping:     damp,
+		SpringMass:        mass,
+		SpringSettleEps:   sEps,
+		SpringVelocityEps: vEps,
+		Bounds:            bounds,
+	})
 }
 
 // BindTransientHover declares a zero-idle-cost transient hover/press color lease.

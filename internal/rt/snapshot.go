@@ -2,6 +2,7 @@ package rt
 
 import (
 	"math"
+	"time"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/scene"
@@ -78,13 +79,139 @@ const (
 	ExprDiv
 )
 
-// EventMask declares pointer triggers for Transient Hover Leasing & ChannelBinds.
+// EventMask declares interaction triggers for L1 Transient Interactive Leasing & ChannelBinds.
 type EventMask uint8
 
 const (
-	EventDirect EventMask = 0
-	EventHover  EventMask = 1 << 0
+	EventDirect       EventMask = 0
+	EventHover        EventMask = 1 << 0
+	EventPress        EventMask = 1 << 1
+	EventFocusVisible EventMask = 1 << 2
 )
+
+// InteractiveState carries the live pointer & keyboard focus state fed into ChannelBank
+// for zero-idle-cost Hover + Press + FocusVisible transient leasing.
+type InteractiveState struct {
+	HoveredChain []uint64
+	HoveredGen   uint32
+	PressedNode  uint64
+	PressedGen   uint32
+	FocusedNode  uint64
+	FocusedGen   uint32
+	FocusVisible bool
+}
+
+// AnimFlags selects which committed properties participate in L1 implicit animation.
+// Nodes with AnimFlags == 0 incur zero diffing or snapshot overhead on Commit.
+type AnimFlags uint16
+
+const (
+	AnimFlagPos     AnimFlags = 1 << iota // FLIP position (RelRect.X, RelRect.Y) -> TransformSlot
+	AnimFlagSize                          // FLIP size (RelRect.W, RelRect.H) -> BgItemSlot / BorderItemSlot / ClipSlot
+	AnimFlagBg                            // Background fill RGBA -> BgItemSlot (+ optional BgParamSlot)
+	AnimFlagFg                            // Foreground/glyph RGBA -> [FgItemStart, FgItemStart+FgItemCount)
+	AnimFlagBorder                        // Border RGBA -> BorderItemSlot
+	AnimFlagOpacity                       // Layer opacity -> LayerOpSlot
+	AnimFlagRadius                        // Uniform corner radius -> BgItemSlot / BorderItemSlot / ClipSlot
+	AnimFlagTX                            // Local transform TranslateX -> TransformSlot
+	AnimFlagTY                            // Local transform TranslateY -> TransformSlot
+	AnimFlagSX                            // Local transform ScaleX -> TransformSlot
+	AnimFlagSY                            // Local transform ScaleY -> TransformSlot
+	AnimFlagRot                           // Local transform Rotate (radians) -> TransformSlot
+	AnimFlagInstant                       // Suppress animation spawn and snap snapshot to current values
+)
+
+// AnimFlagsVisual enables implicit animation for visual and transform properties.
+const AnimFlagsVisual = AnimFlagBg | AnimFlagFg | AnimFlagBorder | AnimFlagOpacity | AnimFlagRadius |
+	AnimFlagTX | AnimFlagTY | AnimFlagSX | AnimFlagSY | AnimFlagRot
+
+// AnimFlagsAll enables implicit animation for all layout (FLIP) and visual properties.
+const AnimFlagsAll = AnimFlagPos | AnimFlagSize | AnimFlagsVisual
+
+// AnimTransitionSpec is a pointer-free subset of motion.TransitionSpec for L1 AnimNodes.
+type AnimTransitionSpec struct {
+	Duration, Delay       time.Duration
+	Bezier                [4]float32
+	Instant               bool
+	NoProportionalReverse bool
+}
+
+// MotionSpec converts AnimTransitionSpec into a motion.TransitionSpec.
+func (t AnimTransitionSpec) MotionSpec() motion.TransitionSpec {
+	return motion.TransitionSpec{
+		Duration:              t.Duration,
+		Delay:                 t.Delay,
+		Bezier:                t.Bezier,
+		Instant:               t.Instant,
+		NoProportionalReverse: t.NoProportionalReverse,
+	}
+}
+
+// AnimTransitionFromMotion converts a motion.TransitionSpec into a pointer-free AnimTransitionSpec.
+func AnimTransitionFromMotion(spec motion.TransitionSpec) AnimTransitionSpec {
+	return AnimTransitionSpec{
+		Duration:              spec.Duration,
+		Delay:                 spec.Delay,
+		Bezier:                spec.Bezier,
+		Instant:               spec.Instant,
+		NoProportionalReverse: spec.NoProportionalReverse,
+	}
+}
+
+// AnimNode declares a node's committed properties and target GPU pool slots for
+// L1 implicit property animation (visual properties + 2D FLIP position/size).
+// Pointer-free so SceneMeta.AnimNodes incurs zero GC scan overhead.
+type AnimNode struct {
+	Key       uint64    // Stable animation identity (NodeKey or explicit Anim.Key)
+	ParentKey uint64    // Enclosing FLIP parent key (suppresses Pos/Size FLIP when reparented)
+	Flags     AnimFlags // Bitmask of properties participating in implicit animation
+
+	UseTransition bool
+	Spring        motion.SpringSpec
+	Transition    AnimTransitionSpec
+
+	// Committed visual & layout snapshot values for this frame.
+	Rect    geom.RectF // Layout-space rect (damage + FLIP fallback when RelRect empty)
+	RelRect geom.RectF // Parent-relative rect for FLIP position & size diffing
+	Bg      [4]float32 // Committed premultiplied background RGBA
+	Fg      [4]float32 // Committed premultiplied foreground/glyph RGBA
+	Border  [4]float32 // Committed premultiplied border RGBA
+	Opacity float32    // Committed layer opacity [0..1]
+	Radius  float32    // Committed uniform corner radius
+	TX, TY  float32    // Committed local translation (DIP)
+	SX, SY  float32    // Committed local scale (defaults to 1, 1 when AnimFlagSX/SY clear and 0)
+	Rot     float32    // Committed local rotation (radians)
+
+	// Target L0 GPU pool slots (rebased automatically across retained segments).
+	TransformSlot uint16 // Work.Transforms slot for Pos FLIP & TX/TY/SX/SY/Rot (0 = none)
+	ParentXF      uint16 // Parent transform slot for TransformSlot / damage projection
+	HasOrigin     bool
+	OriginX       float32
+	OriginY       float32
+
+	HasBgItem   bool
+	BgItemSlot  uint32  // Work.Items slot for Bg, Size FLIP, Radius
+	BgParamSlot uint32  // Optional Work.Params slot for Bg (0 = none)
+	BgBaseW     float32 // Committed Bg item Geom[2] (for Size FLIP; defaults to RelRect.W)
+	BgBaseH     float32 // Committed Bg item Geom[3] (for Size FLIP; defaults to RelRect.H)
+
+	FgItemStart uint32 // First Work.Items slot for Fg glyph run chunks
+	FgItemCount uint32 // Number of contiguous Fg item slots
+
+	HasBorderItem  bool
+	BorderItemSlot uint32 // Work.Items slot for Border color, Size FLIP, Radius (may equal BgItemSlot)
+	BorderBaseW    float32
+	BorderBaseH    float32
+
+	HasLayerOp  bool
+	LayerOpSlot uint32 // Work.LayerOps slot for Opacity
+
+	HasClip         bool
+	ClipSlot        int32   // Work.Clips slot for Size FLIP and Clip Radius
+	ClipBaseW       float32 // Committed clip width
+	ClipBaseH       float32 // Committed clip height
+	ClipRadiusInset float32 // Border inset subtracted from Radius for ClipSlot
+}
 
 // AnimSpec configures an imperative or declarative L1 channel animation (zero interface boxing).
 type AnimSpec struct {
@@ -258,11 +385,15 @@ type SceneMeta struct {
 	Hits           []hit.Region
 	DropTargets    []DropTargetDesc
 	ChannelBinds   []ChannelBind
+	AnimNodes      []AnimNode
 	AccessNodes    []input.AccessNode
 	AccessGeos     []AccessGeo
 	LayerGeos      []LayerGeo
 	OverlayGeos    []OverlayGeo
 	AccessFocus    uint64
+	FocusedNode    uint64
+	FocusedGen     uint32
+	FocusVisible   bool
 	DriverOverlays []scene.DriverOverlayLayer
 	Viewports      []ViewportWindow
 	DevItemToNode  []uint64
@@ -274,8 +405,9 @@ func (m *SceneMeta) Reset() {
 		return
 	}
 	m.SnapGen, m.Opaque, m.AccessFocus = 0, false, 0
+	m.FocusedNode, m.FocusedGen, m.FocusVisible = 0, 0, false
 	m.TransformNodes, m.Hits, m.DropTargets = m.TransformNodes[:0], m.Hits[:0], m.DropTargets[:0]
-	m.ChannelBinds, m.AccessNodes, m.AccessGeos = m.ChannelBinds[:0], m.AccessNodes[:0], m.AccessGeos[:0]
+	m.ChannelBinds, m.AnimNodes, m.AccessNodes, m.AccessGeos = m.ChannelBinds[:0], m.AnimNodes[:0], m.AccessNodes[:0], m.AccessGeos[:0]
 	m.LayerGeos, m.OverlayGeos, m.DriverOverlays = m.LayerGeos[:0], m.OverlayGeos[:0], m.DriverOverlays[:0]
 	m.Viewports, m.DevItemToNode = m.Viewports[:0], m.DevItemToNode[:0]
 }

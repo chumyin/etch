@@ -155,6 +155,33 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	}
 }
 
+func rebaseSegAnimNode(an *AnimNode, seg *storeSeg) {
+	if an.TransformSlot != 0 {
+		an.TransformSlot = remapSegXF(an.TransformSlot, seg, seg.globalBaseXF)
+	}
+	if an.ParentXF != 0 {
+		an.ParentXF = remapSegXF(an.ParentXF, seg, seg.globalBaseXF)
+	}
+	if an.HasBgItem && len(seg.Items) > 0 && an.BgItemSlot >= seg.ItemStart {
+		an.BgItemSlot = seg.itemStart + (an.BgItemSlot - seg.ItemStart)
+	}
+	if an.BgParamSlot != 0 && len(seg.Params) > 0 && an.BgParamSlot >= seg.ParamStart {
+		an.BgParamSlot = uint32(rebaseUint16(seg.paramStartPool, an.BgParamSlot-seg.ParamStart))
+	}
+	if an.FgItemCount > 0 && len(seg.Items) > 0 && an.FgItemStart >= seg.ItemStart {
+		an.FgItemStart = seg.itemStart + (an.FgItemStart - seg.ItemStart)
+	}
+	if an.HasBorderItem && len(seg.Items) > 0 && an.BorderItemSlot >= seg.ItemStart {
+		an.BorderItemSlot = seg.itemStart + (an.BorderItemSlot - seg.ItemStart)
+	}
+	if an.HasLayerOp && len(seg.LayerOps) > 0 && int32(an.LayerOpSlot) >= seg.LayerOpStart {
+		an.LayerOpSlot = uint32(int32(seg.layerOpOff) + (int32(an.LayerOpSlot) - seg.LayerOpStart))
+	}
+	if an.HasClip {
+		an.ClipSlot = remapSegClip(an.ClipSlot, seg, seg.globalBaseClip)
+	}
+}
+
 func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBounds, seg *storeSeg, effBaseXF uint16, globalBaseClip int32, curSpan, spanOff uint32, hasMultiSpan bool) {
 	for i := range items {
 		it, bd := &items[i], &bounds[i]
@@ -261,7 +288,8 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		st.syncOSLayers(work, meta)
 
 		meta.SnapGen, meta.Opaque, meta.AccessFocus = gen, st.opaque, st.accessFocus
-		meta.Hits, meta.DropTargets, meta.ChannelBinds = meta.Hits[:0], meta.DropTargets[:0], meta.ChannelBinds[:0]
+		meta.FocusedNode, meta.FocusedGen, meta.FocusVisible = st.focusedNode, st.focusedGen, st.focusVisible
+		meta.Hits, meta.DropTargets, meta.ChannelBinds, meta.AnimNodes = meta.Hits[:0], meta.DropTargets[:0], meta.ChannelBinds[:0], meta.AnimNodes[:0]
 		meta.AccessNodes, meta.AccessGeos, meta.LayerGeos = meta.AccessNodes[:0], meta.AccessGeos[:0], meta.LayerGeos[:0]
 		meta.Viewports, meta.DevItemToNode = meta.Viewports[:0], meta.DevItemToNode[:0]
 
@@ -277,6 +305,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			work.FullPoolDirty, work.Patches = false, work.Patches[:0]
 		}
 		work.SnapGen, meta.SnapGen, meta.Opaque = gen, gen, st.opaque
+		meta.FocusedNode, meta.FocusedGen, meta.FocusVisible = st.focusedNode, st.focusedGen, st.focusVisible
 		work.LayoutWidth, work.LayoutHeight, work.Scale = st.layoutW, st.layoutH, max(st.scale, 1)
 		if hasAccessFocus && meta.AccessFocus != st.accessFocus {
 			meta.AccessFocus = st.accessFocus
@@ -303,7 +332,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			hitsChanged = hitsChanged || len(meta.Hits) != int(prev.hitEnd)
 			dropsChanged = dropsChanged || len(meta.DropTargets) != int(prev.dropEnd)
 			accessChanged = accessChanged || len(meta.AccessNodes) != int(prev.accessEnd)
-			bindsChanged = bindsChanged || len(meta.ChannelBinds) != int(prev.bindEnd)
+			bindsChanged = bindsChanged || len(meta.ChannelBinds) != int(prev.bindEnd) || len(meta.AnimNodes) != int(prev.animEnd)
 		}
 		if len(work.Items) > int(prev.itemEnd) {
 			clear(work.Items[prev.itemEnd:])
@@ -325,7 +354,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if int(curSpan) < len(work.Spans) {
 			work.Spans[curSpan].ItemCount = uint32(len(work.Items)) - work.Spans[curSpan].FirstItem
 		}
-		meta.Hits, meta.DropTargets, meta.ChannelBinds, meta.AccessNodes = meta.Hits[:prev.hitEnd], meta.DropTargets[:prev.dropEnd], meta.ChannelBinds[:prev.bindEnd], meta.AccessNodes[:prev.accessEnd]
+		meta.Hits, meta.DropTargets, meta.ChannelBinds, meta.AnimNodes, meta.AccessNodes = meta.Hits[:prev.hitEnd], meta.DropTargets[:prev.dropEnd], meta.ChannelBinds[:prev.bindEnd], meta.AnimNodes[:prev.animEnd], meta.AccessNodes[:prev.accessEnd]
 		if int(prev.accessEnd) <= len(meta.AccessGeos) {
 			meta.AccessGeos = meta.AccessGeos[:prev.accessEnd]
 		}
@@ -343,7 +372,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.inOrder = true
 		seg.paramStartPool, seg.glyphStartPool, seg.stopStartPool = uint32(len(work.Params)), uint32(len(work.Glyphs)), uint32(len(work.GradStops))
 		seg.itemStart, seg.layerOpOff = uint32(len(work.Items)), uint32(len(work.LayerOps))
-		seg.hitStart, seg.dropStart, seg.bindStart = uint32(len(meta.Hits)), uint32(len(meta.DropTargets)), uint32(len(meta.ChannelBinds))
+		seg.hitStart, seg.dropStart, seg.bindStart, seg.animStart = uint32(len(meta.Hits)), uint32(len(meta.DropTargets)), uint32(len(meta.ChannelBinds)), uint32(len(meta.AnimNodes))
 
 		if int(seg.globalBaseXF) >= len(work.Transforms) {
 			seg.globalBaseXF = 0
@@ -491,6 +520,15 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			}
 		}
 
+		seg.animCount = uint32(len(seg.AnimNodes))
+		if len(seg.AnimNodes) > 0 {
+			aBase := len(meta.AnimNodes)
+			meta.AnimNodes = append(meta.AnimNodes, seg.AnimNodes...)
+			for i := aBase; i < len(meta.AnimNodes); i++ {
+				rebaseSegAnimNode(&meta.AnimNodes[i], seg)
+			}
+		}
+
 		seg.accessStart = uint32(len(meta.AccessNodes))
 		seg.accessCount = uint32(len(seg.AccessNodes))
 		meta.AccessNodes = append(meta.AccessNodes, seg.AccessNodes...)
@@ -522,7 +560,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.paramEnd, seg.glyphEnd, seg.brushEnd = uint32(len(work.Params)), uint32(len(work.Glyphs)), uint32(len(work.Brushes))
 		seg.stopEnd, seg.customBindEnd, seg.itemEnd = uint32(len(work.GradStops)), uint32(len(work.CustomBindings)), uint32(len(work.Items))
 		seg.spanEnd, seg.layerOpEnd, seg.anchorEnd = uint32(len(work.Spans)), uint32(len(work.LayerOps)), uint32(len(work.Anchors))
-		seg.hitEnd, seg.dropEnd, seg.bindEnd = uint32(len(meta.Hits)), uint32(len(meta.DropTargets)), uint32(len(meta.ChannelBinds))
+		seg.hitEnd, seg.dropEnd, seg.bindEnd, seg.animEnd = uint32(len(meta.Hits)), uint32(len(meta.DropTargets)), uint32(len(meta.ChannelBinds)), uint32(len(meta.AnimNodes))
 		seg.accessEnd, seg.layerGeoEnd, seg.vpEnd, seg.devNodeEnd = uint32(len(meta.AccessNodes)), uint32(len(meta.LayerGeos)), uint32(len(meta.Viewports)), uint32(len(meta.DevItemToNode))
 		if explicitLocalDmg && (!seg.wasInOrderBefore || seg.tailMoved || seg.sharedMoved) {
 			st.recordRangeDamage(work, seg.itemStart, seg.itemEnd, false)
@@ -554,9 +592,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		hitsChanged = hitsChanged || len(meta.Hits) > int(prev.hitEnd)
 		dropsChanged = dropsChanged || len(meta.DropTargets) > int(prev.dropEnd)
 		accessChanged = accessChanged || len(meta.AccessNodes) > int(prev.accessEnd)
-		bindsChanged = bindsChanged || len(meta.ChannelBinds) > int(prev.bindEnd)
+		bindsChanged = bindsChanged || len(meta.ChannelBinds) > int(prev.bindEnd) || len(meta.AnimNodes) > int(prev.animEnd)
 	} else {
-		hitsChanged, dropsChanged, accessChanged, bindsChanged = len(meta.Hits) > 0, len(meta.DropTargets) > 0, len(meta.AccessNodes) > 0, len(meta.ChannelBinds) > 0
+		hitsChanged, dropsChanged, accessChanged, bindsChanged = len(meta.Hits) > 0, len(meta.DropTargets) > 0, len(meta.AccessNodes) > 0, len(meta.ChannelBinds) > 0 || len(meta.AnimNodes) > 0
 		if len(work.Transforms) > 0 {
 			work.MarkPoolDirty(scene.DirtyTrackTransforms, 0, uint32(len(work.Transforms)))
 		}

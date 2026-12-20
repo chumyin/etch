@@ -26,7 +26,8 @@ type channelSlot struct {
 }
 
 // ChannelBank owns L1's flat pointer-free channel slots, topological ChanExpr graph,
-// Transient Hover Leases, hierarchical TransformNode evaluation, and 2D L1 FLIP transitions.
+// Transient Interactive Leases (Hover + Press + FocusVisible), hierarchical TransformNode
+// evaluation, generalized implicit property animation, and 2D L1 FLIP transitions.
 type ChannelBank struct {
 	// mu: Surface.Create/Set/Animate/ReleaseChannel (+ui SpringState/ScrollState) may run off-main, concurrent with StepFrame.
 	mu         sync.Mutex
@@ -44,22 +45,27 @@ type ChannelBank struct {
 	topoDirty bool
 	topoState []uint8
 
-	xfDirtyGen   []uint32
-	xfStepGen    uint32
-	anyXFMutated bool
-	xfBindIdx    []int
-	xfFlipIdx    []int
-	xfAnimating  []bool
+	xfDirtyGen       []uint32
+	xfStepGen        uint32
+	anyXFMutated     bool
+	xfBindIdx        []int
+	xfFlipIdx        []int
+	xfAnimIdx        []int
+	xfHasInteractive []bool
+	xfAnimating      []bool
 
-	hoverBindByNode     map[uint64]int
-	hoverBindNext       []int
-	hoverLeases         []hoverLease
-	hoverChanBindByNode map[uint64]int
-	activeHoverChans    []uint64
+	interactiveBindByNode map[uint64]int
+	interactiveBindNext   []int
+	interactiveLeases     []interactiveLease
+	interTargets          []interactiveTargetKey
+	lastInteractive       storedInteractiveState
+	hoverChanBindByNode   map[uint64]int
+	activeHoverChans      []uint64
 
-	directBinds  []int
-	boundSnap    uint64
-	boundApplied bool
+	directBinds   []int
+	boundSnap     uint64
+	boundStoreVer uint64
+	boundApplied  bool
 
 	lastLayoutW, lastLayoutH float32
 	prevXFBounds             map[uint64]geom.RectF
@@ -68,37 +74,70 @@ type ChannelBank struct {
 	flipCurr                 map[uint64]flipEntry
 	flips                    []activeFLIP
 
+	animPrev        map[uint64]animSnapshot
+	animCurr        map[uint64]animSnapshot
+	animLeases      []propLease
+	animNodeScratch []int
+	animMutItems    []uint32
+	animMutLayers   []uint32
+
 	settledChannels []ChannelID
 
-	ActiveChannelCount int
-	ActiveHoverLeases  int
-	DroppedStaleBinds  uint64
+	ActiveChannelCount      int
+	ActiveHoverLeases       int
+	ActiveInteractiveLeases int
+	ActiveAnimLeases        int
+	DroppedStaleBinds       uint64
 }
 
 // NewChannelBank creates a ChannelBank with reserved slot 0.
 func NewChannelBank() *ChannelBank {
 	return &ChannelBank{
-		slots:               make([]channelSlot, 1, 64),
-		inActive:            make([]bool, 1, 64),
-		scrolls:             make([]motion.ScrollState, 1, 8),
-		hoverBindByNode:     make(map[uint64]int, 32),
-		hoverChanBindByNode: make(map[uint64]int, 16),
-		prevXFBounds:        make(map[uint64]geom.RectF, 16),
-		activeXFKeys:        make(map[uint64]struct{}, 16),
-		flipPrev:            make(map[uint64]flipEntry, 32),
-		flipCurr:            make(map[uint64]flipEntry, 32),
+		slots:                 make([]channelSlot, 1, 64),
+		inActive:              make([]bool, 1, 64),
+		scrolls:               make([]motion.ScrollState, 1, 8),
+		interactiveBindByNode: make(map[uint64]int, 32),
+		hoverChanBindByNode:   make(map[uint64]int, 16),
+		prevXFBounds:          make(map[uint64]geom.RectF, 16),
+		activeXFKeys:          make(map[uint64]struct{}, 16),
+		flipPrev:              make(map[uint64]flipEntry, 32),
+		flipCurr:              make(map[uint64]flipEntry, 32),
+		animPrev:              make(map[uint64]animSnapshot, 32),
+		animCurr:              make(map[uint64]animSnapshot, 32),
 	}
 }
 
-// ActiveCounts returns the active channel and hover-lease counts safely under lock.
+// ActiveCounts returns the active channel and interactive-lease counts safely under lock.
 func (b *ChannelBank) ActiveCounts() (activeChannels, activeHoverLeases int) {
 	if b == nil {
 		return 0, 0
 	}
 	b.mu.Lock()
-	ac, hl := b.ActiveChannelCount, b.ActiveHoverLeases
+	ac, hl := b.ActiveChannelCount, b.ActiveInteractiveLeases
 	b.mu.Unlock()
 	return ac, hl
+}
+
+// ActiveAnimLeaseCount returns the number of active implicit property animation leases.
+func (b *ChannelBank) ActiveAnimLeaseCount() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	n := b.ActiveAnimLeases
+	b.mu.Unlock()
+	return n
+}
+
+// ActiveInteractiveLeaseCount returns the number of active Hover/Press/FocusVisible leases.
+func (b *ChannelBank) ActiveInteractiveLeaseCount() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	n := b.ActiveInteractiveLeases
+	b.mu.Unlock()
+	return n
 }
 
 // IsActive reports whether id currently resolves to an actively animating channel slot.
@@ -132,11 +171,11 @@ func (b *ChannelBank) HasImmediateMotion() bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.flips) > 0 {
+	if len(b.flips) > 0 || len(b.animLeases) > 0 {
 		return true
 	}
-	for i := range b.hoverLeases {
-		if b.hoverLeases[i].spring.Active() {
+	for i := range b.interactiveLeases {
+		if b.interactiveLeases[i].spring.Active() {
 			return true
 		}
 	}
@@ -524,31 +563,33 @@ func bindStableKey(cb *ChannelBind) uint64 {
 	return uint64(cb.TargetSlot) | (uint64(1) << 61)
 }
 
-func sceneLayoutMetrics(work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF int) {
+func sceneLayoutMetrics(work *scene.GPUScene) (layoutW, layoutH float32, nWorkXF int, storeVer uint64) {
 	if work != nil {
-		return work.LayoutWidth, work.LayoutHeight, len(work.Transforms)
+		return work.LayoutWidth, work.LayoutHeight, len(work.Transforms), work.StoreVersion
 	}
-	return 0, 0, 0
+	return 0, 0, 0, 0
 }
 
-// InstallMeta indexes live SceneMeta binds against work's layout metrics and detects FLIP transitions.
+// InstallMeta indexes live SceneMeta binds against work's layout metrics, detects FLIP
+// and generalized implicit property transitions, and reconciles active interactive leases.
 func (b *ChannelBank) InstallMeta(meta *SceneMeta, work *scene.GPUScene) {
-	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(work)
+	layoutW, layoutH, nWorkXF, storeVer := sceneLayoutMetrics(work)
 	b.mu.Lock()
-	b.installMetaLocked(meta, layoutW, layoutH, nWorkXF)
+	b.installMetaLocked(meta, layoutW, layoutH, nWorkXF, storeVer)
 	b.mu.Unlock()
 }
 
-func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float32, nWorkXF int) {
-	if meta == nil || (meta.SnapGen == b.boundSnap && b.boundSnap != 0) {
+func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float32, nWorkXF int, storeVer uint64) {
+	if meta == nil || (meta.SnapGen == b.boundSnap && b.boundSnap != 0 && storeVer == b.boundStoreVer) {
 		return
 	}
 	resized := b.lastLayoutW > 0 && b.lastLayoutH > 0 && (layoutW != b.lastLayoutW || layoutH != b.lastLayoutH)
 	b.lastLayoutW, b.lastLayoutH = layoutW, layoutH
 	b.beginFLIPInstallLocked(resized)
+	b.beginAnimInstallLocked(resized)
 
-	b.boundSnap, b.boundApplied = meta.SnapGen, false
-	clear(b.hoverBindByNode)
+	b.boundSnap, b.boundStoreVer, b.boundApplied = meta.SnapGen, storeVer, false
+	clear(b.interactiveBindByNode)
 	clear(b.activeXFKeys)
 	b.directBinds = b.directBinds[:0]
 	clear(b.hoverChanBindByNode)
@@ -564,13 +605,13 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 	}
 
 	nBinds := len(meta.ChannelBinds)
-	if cap(b.hoverBindNext) < nBinds {
-		b.hoverBindNext = make([]int, nBinds)
+	if cap(b.interactiveBindNext) < nBinds {
+		b.interactiveBindNext = make([]int, nBinds)
 	} else {
-		b.hoverBindNext = b.hoverBindNext[:nBinds]
+		b.interactiveBindNext = b.interactiveBindNext[:nBinds]
 	}
-	for i := range b.hoverBindNext {
-		b.hoverBindNext[i] = -1
+	for i := range b.interactiveBindNext {
+		b.interactiveBindNext[i] = -1
 	}
 
 	for i := nBinds - 1; i >= 0; i-- {
@@ -582,22 +623,30 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 			continue
 		}
 		isXF := cb.TargetKind == TargetTransform2D || cb.TargetKind == TargetTransform3D
-		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelScaleY != 0 || cb.ChannelRot != 0 || cb.ParentXF != 0
+		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelScaleY != 0 || cb.ChannelRot != 0
 		if cb.EventMask != EventDirect && !hasCh && cb.NodeID != 0 {
-			if prev, exists := b.hoverBindByNode[cb.NodeID]; exists {
-				b.hoverBindNext[i] = prev
+			if prev, exists := b.interactiveBindByNode[cb.NodeID]; exists {
+				b.interactiveBindNext[i] = prev
 			}
-			b.hoverBindByNode[cb.NodeID] = i
+			b.interactiveBindByNode[cb.NodeID] = i
+			if cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
+				b.activeXFKeys[interactiveXFStableKey(cb.TargetSlot)] = struct{}{}
+			}
+			continue
 		}
+		hasChOrParent := hasCh || cb.ParentXF != 0
 		if isXF && cb.TargetSlot != 0 && int(cb.TargetSlot) < len(b.xfBindIdx) {
 			b.xfBindIdx[cb.TargetSlot] = i
 			b.activeXFKeys[bindStableKey(cb)] = struct{}{}
-		} else if hasCh || cb.FLIPKey != 0 {
+		} else if hasChOrParent || cb.FLIPKey != 0 {
 			b.directBinds = append(b.directBinds, i)
 		}
 		if cb.FLIPKey != 0 && cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
 			b.recordFLIPBindLocked(cb, i, resized)
 		}
+	}
+	for i := range meta.AnimNodes {
+		b.recordAnimNodeLocked(&meta.AnimNodes[i], i, resized)
 	}
 	for k := range b.prevXFBounds {
 		if _, ok := b.activeXFKeys[k]; !ok {
@@ -605,7 +654,8 @@ func (b *ChannelBank) installMetaLocked(meta *SceneMeta, layoutW, layoutH float3
 		}
 	}
 	b.finishFLIPInstallLocked(meta)
-	b.reconcileHoverLeasesLocked(meta)
+	b.finishAnimInstallLocked(meta)
+	b.reconcileInteractiveLeasesLocked(meta)
 }
 
 // StepAll advances active channels, topological ChanExpr nodes, transient hover leases,
@@ -688,10 +738,13 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 	}
 
-	if b.stepHoverLeasesLocked(dt, reducedMotion) {
+	if b.stepInteractiveLeasesLocked(dt, reducedMotion) {
 		stillActive = true
 	}
 	if b.stepFLIPLocked(dt, reducedMotion) {
+		stillActive = true
+	}
+	if b.stepAnimLeasesLocked(dt, reducedMotion) {
 		stillActive = true
 	}
 	return stillActive
@@ -734,10 +787,10 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	if meta == nil || work == nil {
 		return 0, geom.RectF{}
 	}
-	layoutW, layoutH, nWorkXF := sceneLayoutMetrics(work)
+	layoutW, layoutH, nWorkXF, storeVer := sceneLayoutMetrics(work)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.installMetaLocked(meta, layoutW, layoutH, nWorkXF)
+	b.installMetaLocked(meta, layoutW, layoutH, nWorkXF, storeVer)
 	forceAll := !b.boundApplied
 	b.boundApplied = true
 	if resetPatches {
@@ -756,16 +809,22 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	}
 
 	b.prepareXFFlipIdxLocked(meta, nXFs)
+	b.prepareXFAnimIdxLocked(meta, nXFs)
+	b.prepareXFInteractiveLocked(meta, nXFs)
 
-	// 1. Single topological pass over TransformNodes, then non-transform direct binds (incl. FLIP size/clip).
+	// 1. Single topological pass over TransformNodes, then non-transform direct binds,
+	//    implicit property animations, and interactive leases.
 	m1, d1 := b.applyTransforms(meta, work, grid, forceAll)
 	m2, d2 := b.applyDirectBinds(meta, work, grid, forceAll)
+	m3, d3 := b.applyAnimPropsLocked(meta, work, grid)
 	b.compactSettledFLIPLocked(meta, nXFs)
-	m3, d3 := b.applyHoverLeases(meta, work, grid)
-	mutated, damage = mutated+m1+m2+m3, unionRectF(unionRectF(unionRectF(damage, d1), d2), d3)
+	b.compactSettledAnimLeasesLocked()
+	m4, d4 := b.applyInteractiveLeases(meta, work, grid)
+	mutated = mutated + m1 + m2 + m3 + m4
+	damage = unionRectF(unionRectF(unionRectF(unionRectF(damage, d1), d2), d3), d4)
 	if (len(meta.LayerGeos) > 0 || len(meta.OverlayGeos) > 0) && (forceAll || mutated > 0) {
-		m4, d4 := b.reprojectLayerGeos(meta, work, grid, forceAll)
-		mutated, damage = mutated+m4, unionRectF(damage, d4)
+		m5, d5 := b.reprojectLayerGeos(meta, work, grid, forceAll)
+		mutated, damage = mutated+m5, unionRectF(damage, d5)
 	}
 
 	for _, slot := range b.changed {
@@ -802,6 +861,18 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 		if flipIdx >= 0 {
 			fl = &b.flips[flipIdx]
 		}
+		animIdx := -1
+		if i < len(b.xfAnimIdx) {
+			animIdx = b.xfAnimIdx[i]
+		}
+		var an *AnimNode
+		if animIdx >= 0 && animIdx < len(meta.AnimNodes) {
+			an = &meta.AnimNodes[animIdx]
+			if node.Parent == 0 && an.ParentXF != 0 {
+				node.Parent = an.ParentXF
+			}
+		}
+		hasInterXF := i < len(b.xfHasInteractive) && b.xfHasInteractive[i]
 
 		var s, sY, sScale, sScaleY, sRot *channelSlot
 		var chanDirty, isAnimating, isScroll bool
@@ -821,10 +892,10 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 		if int(node.Parent) < len(b.xfAnimating) && b.xfAnimating[node.Parent] {
 			isAnimating = true
 		}
-		b.xfAnimating[i] = isAnimating
 
 		parentDirty := b.isXFDirty(node.Parent)
-		if !forceAll && !parentDirty && !chanDirty && fl == nil {
+		if !forceAll && !parentDirty && !chanDirty && fl == nil && an == nil && !hasInterXF {
+			b.xfAnimating[i] = isAnimating
 			continue
 		}
 		evalNode := node
@@ -914,6 +985,23 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 			evalNode.Local2D[5] += float32(fl.springY.Value())
 		}
 
+		if an != nil {
+			var animXFActive bool
+			evalNode, animXFActive = b.evalAnimTransformLocked(an, animIdx, evalNode)
+			if animXFActive {
+				isAnimating = true
+			}
+		}
+		var interBounds geom.RectF
+		if hasInterXF {
+			var interXFActive bool
+			evalNode, interXFActive, interBounds = b.evalInteractiveTransformLocked(meta, uint32(i), evalNode)
+			if interXFActive {
+				isAnimating = true
+			}
+		}
+		b.xfAnimating[i] = isAnimating
+
 		var parGPU scene.TransformGPU
 		if int(evalNode.Parent) < len(work.Transforms) {
 			parGPU = work.Transforms[evalNode.Parent]
@@ -929,8 +1017,20 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 			b.markXFDirty(uint32(i))
 			mutated++
 			damage = b.recordXFBoundsDamage(cb, xfGPU, parGPU, isScroll, true, grid, damage)
+			if an != nil && an.Rect.W > 0 && an.Rect.H > 0 {
+				damage = b.recordXFKeyBoundsDamage(animXFStableKey(an.Key), an.Rect, xfGPU, parGPU, false, false, true, grid, damage)
+			}
+			if hasInterXF && interBounds.W > 0 && interBounds.H > 0 {
+				damage = b.recordXFKeyBoundsDamage(interactiveXFStableKey(uint32(i)), interBounds, xfGPU, parGPU, false, false, true, grid, damage)
+			}
 		} else if forceAll {
 			damage = b.recordXFBoundsDamage(cb, xfGPU, parGPU, isScroll, false, grid, damage)
+			if an != nil && an.Rect.W > 0 && an.Rect.H > 0 {
+				damage = b.recordXFKeyBoundsDamage(animXFStableKey(an.Key), an.Rect, xfGPU, parGPU, false, false, false, grid, damage)
+			}
+			if hasInterXF && interBounds.W > 0 && interBounds.H > 0 {
+				damage = b.recordXFKeyBoundsDamage(interactiveXFStableKey(uint32(i)), interBounds, xfGPU, parGPU, false, false, false, grid, damage)
+			}
 		}
 	}
 	return mutated, damage
@@ -940,14 +1040,20 @@ func (b *ChannelBank) recordXFBoundsDamage(cb *ChannelBind, xfGPU, parGPU scene.
 	if cb == nil || cb.Bounds.W <= 0 || cb.Bounds.H <= 0 {
 		return damage
 	}
-	key := bindStableKey(cb)
+	return b.recordXFKeyBoundsDamage(bindStableKey(cb), cb.Bounds, xfGPU, parGPU, isScroll, cb.HasSticky, alwaysDamage, grid, damage)
+}
+
+func (b *ChannelBank) recordXFKeyBoundsDamage(key uint64, bounds geom.RectF, xfGPU, parGPU scene.TransformGPU, isScroll, hasSticky, alwaysDamage bool, grid *DirtyGrid, damage geom.RectF) geom.RectF {
+	if bounds.W <= 0 || bounds.H <= 0 {
+		return damage
+	}
 	prevB, hasPrev := b.prevXFBounds[key]
 	projXF := xfGPU
-	if isScroll && !cb.HasSticky {
+	if isScroll && !hasSticky {
 		projXF = parGPU
 	}
-	curBounds := cb.Bounds
-	if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {
+	curBounds := bounds
+	if pr, okProj := scene.ProjectRectH(projXF, bounds); okProj {
 		curBounds = pr
 	}
 	b.prevXFBounds[key] = curBounds
@@ -1318,5 +1424,11 @@ func (b *ChannelBank) visitExpr(slot uint32) {
 }
 
 func mix4(a, b [4]float32, t float32) [4]float32 {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
 	return [4]float32{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t, a[3] + (b[3]-a[3])*t}
 }

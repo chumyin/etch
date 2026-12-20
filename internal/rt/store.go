@@ -61,6 +61,7 @@ type segPayload struct {
 	Hits           []hit.Region
 	DropTargets    []DropTargetDesc
 	ChannelBinds   []ChannelBind
+	AnimNodes      []AnimNode
 	AccessNodes    []input.AccessNode
 	AccessGeos     []AccessGeo
 	LayerGeos      []LayerGeo
@@ -88,6 +89,7 @@ func (p *segPayload) reset() {
 		Hits:           p.Hits[:0],
 		DropTargets:    p.DropTargets[:0],
 		ChannelBinds:   p.ChannelBinds[:0],
+		AnimNodes:      p.AnimNodes[:0],
 		AccessNodes:    p.AccessNodes[:0],
 		AccessGeos:     p.AccessGeos[:0],
 		LayerGeos:      p.LayerGeos[:0],
@@ -106,6 +108,7 @@ func (p *segPayload) hasContent() bool {
 		len(p.Anchors) > 0 ||
 		len(p.Hits) > 0 ||
 		len(p.ChannelBinds) > 0 ||
+		len(p.AnimNodes) > 0 ||
 		len(p.AccessNodes) > 0 ||
 		len(p.Viewports) > 0
 }
@@ -145,6 +148,10 @@ type SceneTxn struct {
 	CurveTableEpoch   uint64
 	HasAccessFocus    bool
 	AccessFocus       uint64
+	HasFocusState     bool
+	FocusedNode       uint64
+	FocusedGen        uint32
+	FocusVisible      bool
 	Resources         gpu.Resources
 
 	DamageRects    []geom.RectF
@@ -269,6 +276,7 @@ type storeSeg struct {
 	hitEnd          uint32
 	dropEnd         uint32
 	bindEnd         uint32
+	animEnd         uint32
 	accessEnd       uint32
 	layerGeoEnd     uint32
 	vpEnd           uint32
@@ -292,6 +300,7 @@ type storeSeg struct {
 	hitStart, hitCount       uint32
 	dropStart, dropCount     uint32
 	bindStart, bindCount     uint32
+	animStart, animCount     uint32
 	accessStart, accessCount uint32
 	vpStart, vpCount         uint32
 	needsHeadroom            bool
@@ -348,6 +357,9 @@ type SceneStore struct {
 	clearColor       [4]float32
 	opaque           bool
 	accessFocus      uint64
+	focusedNode      uint64
+	focusedGen       uint32
+	focusVisible     bool
 	dirtyApplied     bool
 	pendingLocalDmg  []localDamageRec
 	pendingWorldDmg  []geom.RectF
@@ -555,6 +567,11 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	if txn.HasAccessFocus {
 		st.accessFocus = txn.AccessFocus
 	}
+	if txn.HasFocusState {
+		st.focusedNode = txn.FocusedNode
+		st.focusedGen = txn.FocusedGen
+		st.focusVisible = txn.FocusVisible
+	}
 	if txn.LayoutWidth > 0 {
 		st.layoutW = txn.LayoutWidth
 	}
@@ -639,7 +656,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 			if len(p.DropTargets) > 0 {
 				dropsChanged = true
 			}
-			if len(p.ChannelBinds) > 0 {
+			if len(p.ChannelBinds) > 0 || len(p.AnimNodes) > 0 {
 				bindsChanged = true
 			}
 		} else {
@@ -667,7 +684,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 			if len(seg.DropTargets) > 0 || len(p.DropTargets) > 0 {
 				dropsChanged = true
 			}
-			if len(seg.ChannelBinds) > 0 || len(p.ChannelBinds) > 0 {
+			if len(seg.ChannelBinds) > 0 || len(p.ChannelBinds) > 0 || len(seg.AnimNodes) > 0 || len(p.AnimNodes) > 0 {
 				bindsChanged = true
 			}
 		}
@@ -789,6 +806,11 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	if txn.HasAccessFocus && meta.AccessFocus != st.accessFocus {
 		meta.AccessFocus = st.accessFocus
 		accessChanged = true
+	}
+	if txn.HasFocusState {
+		meta.FocusedNode = st.focusedNode
+		meta.FocusedGen = st.focusedGen
+		meta.FocusVisible = st.focusVisible
 	}
 
 	for i := range txn.staged {
