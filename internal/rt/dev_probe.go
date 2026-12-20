@@ -71,7 +71,9 @@ func (s *Surface) AttachDevControl() {
 					if includeGoMemStats {
 						probe.FillGoMemStats(&ms)
 					}
+					s.residencyMu.Lock()
 					ms.ResidencyTier = uint8(s.residency.Tier())
+					s.residencyMu.Unlock()
 					if s.hitIdx != nil {
 						ms.HitRegions = uint32(s.hitIdx.Len())
 					}
@@ -238,9 +240,12 @@ func (s *Surface) recordProbeStepFrame(
 	d.lastDirty = dirtyMask
 	d.mu.Unlock()
 
+	s.residencyMu.Lock()
+	rawTier := s.residency.Tier()
+	s.residencyMu.Unlock()
 	var tier uint8
-	if s.residency.Tier() > 0 {
-		tier = uint8(s.residency.Tier())
+	if rawTier > 0 {
+		tier = uint8(rawTier)
 	}
 
 	rec.Record(probe.FrameRecord{
