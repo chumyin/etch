@@ -66,6 +66,13 @@ type animSnapshot struct {
 	rot       float32
 }
 
+// animLayerBaseEntry caches the committed world-space LayerOp bounds for an active
+// AnimFlagSize node that has no LayerGeo entry (TransformSlot == 0 / ParentXF == 0).
+type animLayerBaseEntry struct {
+	rect   geom.RectF
+	bounds geom.RectF
+}
+
 // propLease is a pointer-free transient SpringState/TransitionState for one actively
 // animating property of one AnimNode. Freed immediately on settle (0 idle leases).
 type propLease struct {
@@ -412,6 +419,13 @@ func (b *ChannelBank) finishAnimInstallLocked(meta *SceneMeta) {
 	b.animLeases = kept
 	b.ActiveAnimLeases = len(b.animLeases)
 	b.animPrev, b.animCurr = b.animCurr, b.animPrev
+	if len(b.animLayerBase) > 0 {
+		for k := range b.animLayerBase {
+			if _, ok := b.animPrev[k]; !ok {
+				delete(b.animLayerBase, k)
+			}
+		}
+	}
 }
 
 func (b *ChannelBank) stepAnimLeasesLocked(dt time.Duration, reducedMotion bool) bool {
@@ -711,6 +725,57 @@ func (b *ChannelBank) applyAnimPropsLocked(meta *SceneMeta, work *scene.GPUScene
 					damage = projectSceneDamage(work, grid, projectSceneDamage(work, grid, damage, an.ParentXF, oldR), an.ParentXF, geom.RectF{X: oldR.X, Y: oldR.Y, W: float64(w), H: float64(h)})
 				}
 			}
+			if an.HasLayerOp && int(an.LayerOpSlot) < len(work.LayerOps) {
+				op := &work.LayerOps[an.LayerOpSlot]
+				var wantBounds geom.RectF
+				hasWant := false
+				for gi := range meta.LayerGeos {
+					lg := &meta.LayerGeos[gi]
+					if lg.OpIdx != an.LayerOpSlot || lg.Local.W <= 0 || lg.Local.H <= 0 || int(lg.XFIdx) >= len(work.Transforms) {
+						continue
+					}
+					local := lg.Local
+					if dw > 0 {
+						local.W += float64(dw)
+					}
+					if dh > 0 {
+						local.H += float64(dh)
+					}
+					if pr, ok := scene.ProjectRectH(work.Transforms[lg.XFIdx], local); ok {
+						wantBounds, hasWant = pr, true
+					}
+					break
+				}
+				if !hasWant {
+					if b.animLayerBase == nil {
+						b.animLayerBase = make(map[uint64]animLayerBaseEntry, 4)
+					}
+					entry, ok := b.animLayerBase[an.Key]
+					if !ok || entry.rect != an.Rect {
+						entry = animLayerBaseEntry{rect: an.Rect, bounds: op.Bounds}
+						b.animLayerBase[an.Key] = entry
+					}
+					wantBounds = entry.bounds
+					if wantBounds.W <= 0 && wantBounds.H <= 0 {
+						wantBounds = an.Rect
+					}
+					if dw > 0 {
+						wantBounds.W += float64(dw)
+					}
+					if dh > 0 {
+						wantBounds.H += float64(dh)
+					}
+					hasWant = wantBounds.W > 0 && wantBounds.H > 0
+				}
+				if hasWant && op.Bounds != wantBounds {
+					damage = markSceneDamage(grid, markSceneDamage(grid, damage, op.Bounds), wantBounds)
+					op.Bounds = wantBounds
+					if int(op.SpanIdx) < len(work.Spans) {
+						work.Spans[op.SpanIdx].Bounds = wantBounds
+					}
+					mutated++
+				}
+			}
 		}
 
 		if bgMutated {
@@ -770,6 +835,21 @@ func (b *ChannelBank) compactSettledAnimLeasesLocked() {
 	}
 	b.animLeases = kept
 	b.ActiveAnimLeases = len(b.animLeases)
+	if len(b.animLayerBase) > 0 {
+		for k := range b.animLayerBase {
+			hasSizeLease := false
+			for i := range b.animLeases {
+				pl := &b.animLeases[i]
+				if pl.key == k && (pl.prop == animPropSizeW || pl.prop == animPropSizeH) {
+					hasSizeLease = true
+					break
+				}
+			}
+			if !hasSizeLease {
+				delete(b.animLayerBase, k)
+			}
+		}
+	}
 }
 
 func animItemXF(work *scene.GPUScene, slot uint32, fallback uint16) uint16 {

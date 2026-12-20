@@ -76,6 +76,7 @@ type ChannelBank struct {
 	animNodeScratch []int
 	animMutItems    []uint32
 	animMutLayers   []uint32
+	animLayerBase   map[uint64]animLayerBaseEntry
 
 	settledChannels []ChannelID
 
@@ -799,19 +800,21 @@ func (b *ChannelBank) applyMetaToScene(meta *SceneMeta, work *scene.GPUScene, gr
 	b.prepareXFAnimIdxLocked(meta, nXFs)
 	b.prepareXFInteractiveLocked(meta, nXFs)
 
-	// 1. Single topological pass over TransformNodes, then non-transform direct binds,
-	//    implicit property animations, and interactive leases.
+	// 1. Single topological pass over TransformNodes, then reproject LayerGeos/OverlayGeos
+	//    before applying direct binds, implicit property animations (which may expand
+	//    LayerOps bounds for shrinking AnimFlagSize nodes), and interactive leases.
 	m1, d1 := b.applyTransforms(meta, work, grid, forceAll)
+	var mGeo int
+	var dGeo geom.RectF
+	if (len(meta.LayerGeos) > 0 || len(meta.OverlayGeos) > 0) && (forceAll || m1 > 0) {
+		mGeo, dGeo = b.reprojectLayerGeos(meta, work, grid, forceAll)
+	}
 	m2, d2 := b.applyDirectBinds(meta, work, grid, forceAll)
 	m3, d3 := b.applyAnimPropsLocked(meta, work, grid)
 	b.compactSettledAnimLeasesLocked()
 	m4, d4 := b.applyInteractiveLeases(meta, work, grid)
-	mutated = mutated + m1 + m2 + m3 + m4
-	damage = unionRectF(unionRectF(unionRectF(unionRectF(damage, d1), d2), d3), d4)
-	if (len(meta.LayerGeos) > 0 || len(meta.OverlayGeos) > 0) && (forceAll || mutated > 0) {
-		m5, d5 := b.reprojectLayerGeos(meta, work, grid, forceAll)
-		mutated, damage = mutated+m5, unionRectF(damage, d5)
-	}
+	mutated = mutated + m1 + mGeo + m2 + m3 + m4
+	damage = unionRectF(unionRectF(unionRectF(unionRectF(unionRectF(damage, d1), dGeo), d2), d3), d4)
 
 	for _, slot := range b.changed {
 		if int(slot) < len(b.slots) {

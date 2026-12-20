@@ -452,3 +452,107 @@ func TestAnimNodeReparentAndResizeSuppressFLIPAndComposeWithInteractive(t *testi
 		t.Fatalf("expected instant Hover (%v) to compose cleanly over animating Bg, got %v", hv, w3.Items[0].Color0)
 	}
 }
+
+func TestAnimNodeShrinkSizeExpandsLayerOpAndSpanBounds(t *testing.T) {
+	// Test both LayerGeo-absent (curXF == 0, Layout: false, Size: true) and LayerGeo-present (curXF != 0, Layout: true, Size: true).
+	for _, withXF := range []bool{false, true} {
+		name := "noLayerGeo"
+		if withXF {
+			name = "withLayerGeo"
+		}
+		t.Run(name, func(t *testing.T) {
+			bank := NewChannelBank()
+			grid := &DirtyGrid{}
+			grid.Resize(800, 600)
+
+			build := func(snap uint64, x, w float64) (*scene.GPUScene, *SceneMeta) {
+				return testBuildScene(snap, 800, 600, 1, [4]float32{0, 0, 0, 1}, true, func(enc *Encoder) {
+					var xf uint16
+					if withXF {
+						xf = enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+					}
+					r := geom.RectF{X: x, Y: 40, W: w, H: 40}
+					enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: r})
+					opIdx := uint32(enc.LastLayerOpIdx())
+					if withXF {
+						enc.AddLayerGeo(opIdx, xf, r)
+					}
+					cl := enc.PushClipRect([4]float32{float32(x), 40, float32(w), 40}, [4]float32{}, 0)
+					it := enc.FillRect(r, [4]float32{}, [4]float32{0.2, 0.5, 0.9, 1}, 0, scene.KindRect, 0)
+					enc.PopClip()
+					enc.PopLayer()
+					if withXF {
+						enc.PopTransform()
+					}
+					flags := AnimFlagSize | AnimFlagOpacity
+					if withXF {
+						flags |= AnimFlagPos
+					}
+					enc.AddAnimNode(AnimNode{
+						Key:           555,
+						Flags:         flags,
+						Spring:        motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1},
+						Rect:          r,
+						RelRect:       r,
+						Opacity:       1,
+						TransformSlot: xf,
+						HasBgItem:     true,
+						BgItemSlot:    it.Slot,
+						BgBaseW:       float32(w),
+						BgBaseH:       40,
+						HasLayerOp:    true,
+						LayerOpSlot:   opIdx,
+						HasClip:       true,
+						ClipSlot:      cl,
+						ClipBaseW:     float32(w),
+						ClipBaseH:     40,
+					})
+				})
+			}
+
+			w1, m1 := build(1, 100, 156)
+			bank.applyMetaToScene(m1, w1, grid, true)
+
+			// Shrink 156px -> 76px (and shift X 100 -> 140 when withXF).
+			x2 := 100.0
+			if withXF {
+				x2 = 140.0
+			}
+			w2, m2 := build(2, x2, 76)
+			bank.InstallMeta(m2, w2)
+
+			// Step 3 frames (~24ms): LayerOp.Bounds.W and Span.Bounds.W must stay expanded to cover the animated width (> 100px, never clipped to 76px!).
+			for range 3 {
+				bank.StepAll(8*time.Millisecond, false)
+				bank.applyMetaToScene(m2, w2, grid, true)
+			}
+			animW := float64(w2.Items[0].Geom[2])
+			op := w2.LayerOps[0]
+			sp := w2.Spans[op.SpanIdx]
+			if animW <= 100 {
+				t.Fatalf("expected item width mid-shrink > 100, got %v", animW)
+			}
+			if op.Bounds.W < animW-0.5 {
+				t.Fatalf("LayerOp.Bounds.W clipped shrinking item: layerW=%v < itemW=%v", op.Bounds.W, animW)
+			}
+			if sp.Bounds.W < animW-0.5 {
+				t.Fatalf("Span.Bounds.W clipped shrinking item: spanW=%v < itemW=%v", sp.Bounds.W, animW)
+			}
+
+			// Step until settled -> exact 76px LayerOp & Span bounds and 0 leases.
+			for range 160 {
+				active := bank.StepAll(8*time.Millisecond, false)
+				bank.applyMetaToScene(m2, w2, grid, true)
+				if !active && bank.ActiveAnimLeaseCount() == 0 {
+					break
+				}
+			}
+			if bank.ActiveAnimLeaseCount() != 0 {
+				t.Fatalf("expected 0 active leases on settle, got %d", bank.ActiveAnimLeaseCount())
+			}
+			if math.Abs(w2.LayerOps[0].Bounds.W-76) > 1e-3 || math.Abs(w2.Spans[w2.LayerOps[0].SpanIdx].Bounds.W-76) > 1e-3 {
+				t.Fatalf("expected settled LayerOp/Span width 76, got op=%v span=%v", w2.LayerOps[0].Bounds.W, w2.Spans[w2.LayerOps[0].SpanIdx].Bounds.W)
+			}
+		})
+	}
+}
