@@ -1,6 +1,7 @@
 package rt
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -384,6 +385,16 @@ func TestSurfaceCtlPixelFallsBackWhenReadbackReturnsFalse(t *testing.T) {
 	}
 }
 
+type clockTickRenderer struct{ gpu.Renderer }
+
+func (r clockTickRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources) (gpu.FrameStats, error) {
+	st, err := r.Renderer.Render(sc, plan, res)
+	for t0 := time.Now(); time.Since(t0) <= time.Nanosecond; {
+		runtime.Gosched()
+	}
+	return st, err
+}
+
 func TestSurfaceStepFrameTagsOverlayActiveWithoutSpuriousWakeOrJank(t *testing.T) {
 	rec := probe.Default()
 	prevMask := rec.Mask()
@@ -400,7 +411,7 @@ func TestSurfaceStepFrameTagsOverlayActiveWithoutSpuriousWakeOrJank(t *testing.T
 
 	sr := software.NewRenderer(200, 120, 1)
 	defer sr.Destroy()
-	surf := NewSurface(sr, 200, 120, 1)
+	surf := NewSurface(clockTickRenderer{sr}, 200, 120, 1)
 	defer surf.DetachDev()
 
 	rec.SetOverlay(probe.OverlayLayout)
