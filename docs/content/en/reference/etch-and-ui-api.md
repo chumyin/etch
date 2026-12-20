@@ -278,7 +278,7 @@ title = "Critical UI invariants"
 | :--- | :--- | :--- |
 | `New` | `func(root func(*Ctx), opts ...RootOpts) *Root` | Creates a retained L2 root; mount via `r.Content()`. |
 | `Scope` / `Memo` / `Key` / `For` / `ForN` | reactive scope & list builders | Isolate `State` subscriptions, prop-keyed O(1) memoization, lexical identity, and unified auto-virtualized lists. |
-| `Use` / `Task` / `Ctx.WakeAfter` / `Node.OnUnmount` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines, non-positional deadlines & node unmount cleanup. |
+| `Use` / `Task` / `Ctx.WakeAfter` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines & non-positional deadlines. |
 | `State[T]` / `NewState` / `UseState` | zero-value embeddable reactive cell | `Get(c)` is build-pass only; `Peek`/`Set`/`Touch` are goroutine-safe. |
 | `Ref` | zero-value embeddable node reference | Attach via `h.Ref(&r)` or `ui.Use[ui.Ref](c)`; goroutine-safe commands + O(1) targeted focus queries (`IsFocused(c)`). |
 | `NewEnvKey` / `Provide` | environment cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
@@ -571,7 +571,7 @@ type PortalOpts struct {
 
 // Node Layout & Structure methods (return Node unless noted):
 // Structure: Body(func()), Valid() bool, Key() NodeKey, Ref(*Ref), TestID(string),
-//   OnLayout(func(bounds, visible geom.RectF)), OnUnmount(func()), Collapsed()
+//   OnLayout(func(bounds, visible geom.RectF)), Collapsed()
 // Sizing: Size(w, h Size), W(Size), H(Size), Fill(), MinW(Size), MinH(Size),
 //   MaxW(Size), MaxH(Size), Aspect(float32), Shrink(weight float32) // default 0
 // Flex & Align: Gap(float32), RowColGap(row, col float32), Align(main, cross Align),

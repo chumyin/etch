@@ -73,7 +73,7 @@ Do not invent React, Flutter, CSS, or Web API names.
 | :--- | :--- | :--- |
 | `ui.Row(c, child1, child2)` | `ui.Row(c).Body(func() { ... })` | Constructors mount immediately; children go in `.Body`. |
 | `h.Padding(...)` | `h.PadAll(dp)`, `h.PadXY(x, y)`, `h.PadTRBL(t, r, b, l)`, `h.Pad(ui.Edge{...})` | Also `h.PadStart` / `h.PadEnd` for RTL-aware padding. |
-| `ui.OnUnmount(c, fn)` | `h.OnUnmount(fn)` or `ui.Use[T](c, init...)` with `Dispose()` / `Close() error` | `h.OnUnmount(fn)` is non-positional and conditional-safe. |
+| `ui.OnUnmount(c, fn)` | `ui.Use[T](c, init...)` with `Dispose()` / `Close() error` | Runs deterministically in LIFO order on unmount or `Root.Detach()`. |
 | `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)`, `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)` | Floats are `0..1`. Also `ui.ParseHex`, `ui.DisplayP3`, `ui.Oklch`. |
 | `ui.Overlay(...)` | `h.Portal(ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
 | `ui.Motion(...)` | `h.Animate(ui.Anim{...})`, `h.Interactive(ui.Interactive{...})`, `ui.Presence`, `ui.Spring`/`Transition`/`Tween` + `h.Bind()` | Implicit L1 visual/FLIP animation + transient Hover/Press/Focus leases. |
@@ -103,7 +103,7 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 | Zero vs clear | `ui.Color{}` means unset/inherit (`IsZero() == true`) | Use `ui.Transparent()` for explicit clear. |
 | Clip vs radius | `.Radius(...)` does **not** clip children (`.Scroll()` clips rect only) | Add `.Clip(ui.ClipRounded)`. |
 | Scrollport `1e6` | Inside `.Scroll()`, scroll-axis size is :hl[`scrollUnbounded = 1e6` DIP]{color="red"} | Bound the scroll container; give children intrinsic/fixed scroll-axis sizes. |
-| `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; embed widget fields in one `ui.Use[state](c)` or wrap conditional hooks in `ui.Key`. (`c.WakeAfter` and `h.OnUnmount` are non-positional.) |
+| `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; embed widget fields in one `ui.Use[state](c)` or wrap conditional hooks in `ui.Key`. (`c.WakeAfter` is non-positional.) |
 | `Scope` vs `Memo` | `Memo[P](c, props, fn)` skips `fn` when `props == prevProps` and reactive reads are clean | Pass a named function (`ui.Memo(c, props, Sidebar)`) for 0 closure allocs, or use `ui.Scope(c, fn)` for inline closures. `c.Env()`/`TextScale()`/`HighContrast()`/`Viewport()`/`Scale()` auto-subscribe. |
 | `*ui.Ref` queries | `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` take `c *ui.Ctx` | Pass `c` during build for O(1) targeted focus subscription, or `nil` in handlers. Commands (`Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`) are goroutine-safe. Never store `*ui.Ctx`/`ui.Node`. |
 | `ui.For` & `ui.ForN` | Comparable `T` in `ui.For` auto-diffs `item != prevItem` in O(1); pointers/non-comparables skip when clean | Use value structs, `*ui.State[T]`, or `Provide` for mutable row data; use `ui.ForN` with `ForOpts{UniformExtent, Overscan}` for index-addressed 100k+ lists. |

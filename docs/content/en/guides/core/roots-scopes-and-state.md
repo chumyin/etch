@@ -90,7 +90,7 @@ Disables dev inspector hooks (set automatically on child flyouts).
 
 - **`r.Content() etch.Content`** — Returns the opaque `etch.Content` attachment for `etch.WindowOptions.Content` or `etch.FlyoutOptions.Content`.
 - **`r.Post(fn func())`** — Thread-safe queue to run `fn` on the root's UI thread and wake the surface.
-- **`r.Detach()`** — Unmounts the entire tree, runs `Node.OnUnmount` callbacks and `ui.Use` disposers in LIFO order, cancels all `ui.Task` contexts, stops all `WakeAfter` deadlines, and releases L1 channels and auto-registered shader assets. Called automatically when the owning [`etch.Window`](./app-and-windows.md) closes.
+- **`r.Detach()`** — Unmounts the entire tree, runs `ui.Use` disposers in LIFO order, cancels all `ui.Task` contexts, stops all `WakeAfter` deadlines, and releases L1 channels and auto-registered shader assets. Called automatically when the owning [`etch.Window`](./app-and-windows.md) closes.
 - **`c.Now() time.Duration`** / **`r.Now() time.Duration`** — Monotonic root clock (uses the virtual clock in headless `uitest` runs).
 - **`c.RequestFrame()`** / **`r.RequestFrame()`** — Schedules the current scope (or root) to rebuild on the next frame.
 - **`c.Env() ui.Env`** — Current reactive environment snapshot (dark mode, RTL, scale, active/focused state, titlebar insets, vibrancy material state, accessibility flags). Automatically subscribes the active scope (including `Memo` and `For` item scopes).
@@ -177,10 +177,9 @@ func SearchBox(c *ui.Ctx) {
 }
 ```
 
-### Retaining Values and Unmount Cleanup (`ui.Use` & `Node.OnUnmount`)
+### Retaining Values and Unmount Cleanup (`ui.Use`)
 
 - **`ui.Use[T any](c *ui.Ctx, init ...func(*T)) *T`** — Allocates and retains a single `*T` once on mount (zero closure allocation when `init` is omitted), runs optional `init(ptr)` once on mount, automatically binds `*Root` for types implementing the internal root binder (such as `ui.Ref`), and deterministically invokes **`Dispose()`** or **`Close() error`** in **LIFO (reverse creation) order** when the slot disappears, the scope unmounts, or `root.Detach()` runs.
-- **`h.OnUnmount(fn func()) ui.Node`** — Attaches an unmount cleanup callback directly to a retained node (stored via `SparseMask` on `NodeID`). Because it is attached to a node rather than a positional hook slot, it is **non-positional and conditional-safe**!
 
 ```go [live_feed.go]
 type subscriptionGuard struct {
@@ -205,17 +204,6 @@ func LiveFeed(c *ui.Ctx, bus *EventBus) {
 
 	ui.Scope(c, func(c *ui.Ctx) {
 		ui.Text(c, latest.Get(c))
-	})
-}
-```
-
-```go [node_unmount.go]
-// Conditional-safe node-attached cleanup (no positional slot):
-if showOverlay.Get(c) {
-	ui.Box(c).OnUnmount(func() {
-		cleanupOverlaySession()
-	}).Body(func() {
-		OverlayBody(c)
 	})
 }
 ```
@@ -251,7 +239,7 @@ model.NotesRev.Touch()
 type = "important"
 title = "Slot-stability rule for positional hooks"
 +++
-Positional `ui.Use`, `ui.UseState`, and `ui.Task` slots are keyed by `(enclosing ui.Key path, ordinal)`. Prefer embedding multiple states/refs into **one** `ui.Use[widgetState](c)` struct at the top of a component, and wrap conditional hook-bearing branches in `ui.Key(c, "branch-name", func() { ... })`. (By contrast, `c.WakeAfter` and `h.OnUnmount` are non-positional and safe inside any conditional branch.)
+Positional `ui.Use`, `ui.UseState`, and `ui.Task` slots are keyed by `(enclosing ui.Key path, ordinal)`. Prefer embedding multiple states/refs into **one** `ui.Use[widgetState](c)` struct at the top of a component, and wrap conditional hook-bearing branches in `ui.Key(c, "branch-name", func() { ... })`. (By contrast, `c.WakeAfter` is non-positional and safe inside any conditional branch.)
 ::
 
 ## Lexical Identity and Unified Virtualized Lists (`Key`, `For`, `ForN`)

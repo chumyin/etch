@@ -330,7 +330,7 @@ func ConfirmModal(c *ui.Ctx, open *ui.State[bool], onConfirm func()) {
 }
 ```
 
-## Anchoring In-Window Overlays (`PortalOpts.AnchorRef` and `Node.OnLayout` / `OnUnmount`)
+## Anchoring In-Window Overlays (`PortalOpts.AnchorRef` and `Node.OnLayout`)
 
 ### 1. Anchoring a Portal with `PortalOpts.AnchorRef` + `ui.AnchorOpts`
 
@@ -379,28 +379,34 @@ if showTip.Get(c) {
 }
 ```
 
-### 2. Tracking Live Geometry & Lifecycle (`Node.OnLayout` + `Node.OnUnmount`)
+### 2. Tracking Live Geometry & Lifecycle (`Node.OnLayout` + `ui.Use`)
 
-To sync an external OS flyout's `SetAnchor(bounds)` continuously as a scrolled element moves (or clean up native/external resources when a node unmounts), combine `.OnLayout(func(bounds, visible geom.RectF))` and `.OnUnmount(func())`:
+To sync an external OS flyout's `SetAnchor(bounds)` continuously as a scrolled element moves and close it automatically when the scope unmounts, retain a small owner struct with `ui.Use[T]` (`Dispose()`) and attach `.OnLayout(func(bounds, visible geom.RectF))`:
 
 ```go [track_flyout.go]
-ui.Box(c).
-	OnLayout(func(bounds, _ geom.RectF) {
-		if f := flyout.Peek(); f != nil {
-			f.SetAnchor(bounds)
-		}
-	}).
-	OnUnmount(func() {
-		if f := flyout.Peek(); f != nil {
-			f.Close()
-		}
-	})
+type flyoutHolder struct {
+	flyout *ui.Flyout
+}
+
+func (h *flyoutHolder) Dispose() {
+	if h.flyout != nil {
+		h.flyout.Close()
+		h.flyout = nil
+	}
+}
+
+holder := ui.Use[flyoutHolder](c)
+ui.Box(c).OnLayout(func(bounds, _ geom.RectF) {
+	if holder.flyout != nil {
+		holder.flyout.SetAnchor(bounds)
+	}
+})
 ```
 
 ## Common Pitfalls
 
 1. **Drawing an opaque background inside a vibrant/popover flyout:** Always check `c.Env().ShowsMaterial` inside a flyout built with `Popover: true` or `Vibrancy != ""` and paint `ui.Transparent()` when `true`, falling back to an opaque surface color only when `false` (e.g., Linux or reduced transparency).
-2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.Root` and OS window. Close it via a `ui.Use` `Dispose()` method or `Node.OnUnmount` when the triggering scope unmounts.
+2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.Root` and OS window. Close it via a `ui.Use` `Dispose()` / `Close()` method when the triggering scope unmounts.
 3. **Forgetting `c.OpenFlyout` can return `nil`:** In headless mode (or tests without `uitest.MockFlyoutHost`), `OpenFlyout` returns `nil`. Guard the returned handle before calling `Show`/`OnClose`.
 4. **Modal backdrop click bubbling into dialog content:** When placing a modal card inside a full-viewport `Node.Portal` with `DismissOnOutside: true`, the click-outside check tests whether the clicked node is a descendant of the portal root. If your backdrop *is* the portal root, clicking the backdrop is *inside* the portal—either handle backdrop clicks explicitly on the backdrop (with `e.StopPropagation()` on the card) or put the backdrop in a sibling node below the portal card.
 

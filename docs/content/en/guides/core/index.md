@@ -34,7 +34,7 @@ wires = [
 
 1. :hl[One main thread, thread-safe everywhere else]{color="accent"} — `etch` locks `main()` to the OS main thread and marshals cross-goroutine calls and `ui.State.Set` automatically.
 2. **Retained L2, zero-rebuild L1 motion** — Isolate rebuilds with `ui.Scope`/`Memo`/`For`/`ForN`; run 60–120 Hz transitions directly on GPU via `Node.Animate`, `Node.Interactive`, `ui.Presence`, and `Node.Bind`.
-3. **Plain Go composition** — Decorators are `func(ui.Node) ui.Node`; zero-value embeddable `State`/`Ref`/`ScrollState` group into `ui.Use[T](c)` with LIFO `Dispose()` / `Close() error` and conditional-safe `Node.OnUnmount`.
+3. **Plain Go composition** — Decorators are `func(ui.Node) ui.Node`; zero-value embeddable `State`/`Ref`/`ScrollState` group into `ui.Use[T](c)` with deterministic LIFO `Dispose()` / `Close() error`.
 
 ## Guides
 
@@ -51,7 +51,7 @@ wires = [
 ::
 ::card{title="Input, Focus & DnD" href="/guides/core/input-focus-and-dnd" badge="Interaction" description="Pointer/wheel/key routing, capture & hit-testing, shortcuts, focus traps, Node.TextInput IME, internal & native sys/transfer DnD, and ui.Access."}
 ::
-::card{title="Flyouts & Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout / c.OpenFlyout (FitContent, flipping, NSPopover, live proxy) vs. in-window Node.Portal (z-order, modal/focus-trap, AnchorRef), OnLayout & OnUnmount."}
+::card{title="Flyouts & Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout / c.OpenFlyout (FitContent, flipping, NSPopover, live proxy) vs. in-window Node.Portal (z-order, modal/focus-trap, AnchorRef), and Node.OnLayout."}
 ::
 :::
 

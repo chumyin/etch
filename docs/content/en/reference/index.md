@@ -102,7 +102,7 @@ title = "No global panic recovery"
 Etch does **not** install `recover()` around UI builders, event handlers, `ui.Task` goroutines, `Window.Update`, `Root.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process. The only internal recovery boundaries are `sys/transfer.Lazy` providers (`transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
 ::
 
-- `Window.Destroy()` and `App.Exit(code)` synchronously run `Root.Detach()` (running `Node.OnUnmount` callbacks and LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
+- `Window.Destroy()` and `App.Exit(code)` synchronously run `Root.Detach()` (running LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
 - :hl[`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`]{color="amber"} and calls `os.Exit` without waiting for `ui.Task` goroutines. Use `App.Quit()` and call `root.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit` to flush background work.
 
 ### Node & Handle Validity, Sentinel Errors & Zero Values

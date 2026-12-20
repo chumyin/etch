@@ -458,7 +458,7 @@ wires = [
 
 Understanding what runs synchronously versus asynchronously during teardown prevents data loss and leaked resources:
 
-- **`Window.Destroy()` and `Root.Detach()`:** Closing or destroying a window synchronously invokes `Root.Detach()`, which unmounts the entire retained tree, runs `Node.OnUnmount` callbacks and [`ui.Use`](./roots-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse--nodeonunmount) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all root timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./roots-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
+- **`Window.Destroy()` and `Root.Detach()`:** Closing or destroying a window synchronously invokes `Root.Detach()`, which unmounts the entire retained tree, runs [`ui.Use`](./roots-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all root timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./roots-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
 - **`App.Exit(code)`:** Destroys open windows (running `Root.Detach()`), saves `WindowStateStore`, and calls `os.Exit(code)` immediately. It **skips** `OnBeforeQuit`, `Window.OnClose`, `OnWillQuit`, and `OnQuit`, and it does **not** wait for canceled `ui.Task` goroutines to finish exiting.
 - **Flushing background `ui.Task` work cleanly:** If background tasks must finish writing to disk or closing network connections before process exit, wait for them with a bounded timeout inside `App.OnWillQuit` or `App.OnQuit`:
 
