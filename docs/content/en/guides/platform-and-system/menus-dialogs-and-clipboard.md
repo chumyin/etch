@@ -195,7 +195,7 @@ func ContextArea(c *ui.Ctx, ctxMenu *menu.Menu) ui.Node {
 type = "important"
 title = "Blocking & re-entrancy"
 +++
-All `sys/dialog` calls **block until dismissed** and are safe from any goroutine. On the **main thread**, Etch pumps OS events while waiting (other UI handlers may run re-entrantly). Run dialogs in a background goroutine (or [`ui.Task`](../core/views-scopes-and-state.md)) to avoid re-entrancy, publishing results via `State.Set`, `v.Post`, or `etch.RunOnMain`. Loop exit returns `etch.ErrLoopStopped`.
+All `sys/dialog` calls **block until dismissed** and are safe from any goroutine. On the **main thread**, Etch pumps OS events while waiting (other UI handlers may run re-entrantly). Run dialogs in a background goroutine (or [`ui.Task`](../core/roots-scopes-and-state.md)) to avoid re-entrancy, publishing results via `State.Set`, `v.Post`, or `etch.RunOnMain`. Loop exit returns `etch.ErrLoopStopped`.
 ::
 
 ### File Open & Directory Picker (`dialog.Open`)

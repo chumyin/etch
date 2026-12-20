@@ -434,7 +434,7 @@ func Tabs[T any](
 | --- | --- | --- |
 | `api.Active` | `func() T` | Currently active tab value |
 | `api.TabList` | `func(c, func(renderItems)) ui.Node` | Builds `RoleTabList` (`Row`/`Col`); `TabState{Selected, Focused, Disabled, Index, Count}` |
-| `api.Panel` | `func(c, item, func(*Ctx, Handle, TabPanelState))` | Mounts `RoleTabPanel` with `TabPanelState{Shown, Entering, Exiting, Progress}` |
+| `api.Panel` | `func(c, item, func(*Ctx, ui.Node, TabPanelState))` | Mounts `RoleTabPanel` with `TabPanelState{Shown, Entering, Exiting, Progress}` |
 
 ```go [settings_tabs.go]
 tab := ui.UseState(c, "general")

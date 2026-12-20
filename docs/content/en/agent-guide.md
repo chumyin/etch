@@ -17,7 +17,7 @@ Never import `internal/*` (blocked by Go and `TestSemanticTierImportDAG`). Prefe
 import (
 	// Core app, retained UI, motion & headless testing
 	"ekesti.dev/etch"           // App, Window, WindowOptions, NewFlyout, Screen, RunOnMain
-	"ekesti.dev/etch/ui"        // View, Ctx, Handle, Scope, Memo, State[T], Layout, Style, Canvas
+	"ekesti.dev/etch/ui"        // Root, Ctx, Node, Scope, Memo, State[T], Layout, Visual, Channel, Canvas
 	"ekesti.dev/etch/motion"    // SpringSpec/State, TweenSpec/State, TransitionSpec/State, ScrollSpec/State
 	"ekesti.dev/etch/ui/uitest" // TestRoot, queries, input, virtual clock, MockFlyoutHost, goldens
 
@@ -78,7 +78,7 @@ Do not invent React, Flutter, CSS, or Web API names.
 | `ui.Overlay(...)` | `h.Portal(ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
 | `ui.Motion(...)` | `h.Animate(ui.Anim{...})`, `h.Interactive(ui.Interactive{...})`, `ui.Presence`, `ui.Spring`/`Transition`/`Tween` + `h.Bind()` | Implicit L1 visual/FLIP animation + transient Hover/Press/Focus leases. |
 | `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)` | Method on `ui.Node`. |
-| `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` | L2 in-view equivalent: `c.OpenFlyout(...) *ui.Flyout`. |
+| `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` | L2 in-root equivalent: `c.OpenFlyout(...) *ui.Flyout`. |
 | `WindowProps.StateKey` | `etch.WindowOptions.StateKey` | Persists bounds/maximized state via `SetWindowStateStore`. |
 | `transfer.NewData(...)` | `transfer.New(items...)` | Helpers: `TextData`, `URLData`, `FileData`. |
 | `input.KeyArrowDown`/`Up`/`Left`/`Right` | `input.KeyDown`, `input.KeyUp`, `input.KeyLeft`, `input.KeyRight` | Also `input.KeyEnter`, `input.KeyEscape`. |
@@ -109,7 +109,7 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 | `ui.For` & `ui.ForN` | Comparable `T` in `ui.For` auto-diffs `item != prevItem` in O(1); pointers/non-comparables skip when clean | Use value structs, `*ui.State[T]`, or `Provide` for mutable row data; use `ui.ForN` with `ForOpts{UniformExtent, Overscan}` for index-addressed 100k+ lists. |
 | `WithSoftware` cap | Inline closures leak `shaderAssetSlots` (hard cap :hl[`65,535`]{color="red"}) | Pass a package-level function. Debug GPU drops with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
 | UTF-16 vs runes | `gfx/text`/`ui.RichText` use runes; IME uses :hl[UTF-16]{color="amber"} code units | Convert explicitly at `sys/input.TextInputClient` boundaries. |
-| Lifecycle & panics | No `NewWindow` before `WhenReady`; `OpenFlyout` returns `nil` in `uitest` without `EnableFlyouts()` | Call `tv.EnableFlyouts()` in flyout tests; call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. `App.Exit` skips quit hooks. |
+| Lifecycle & panics | No `NewWindow` before `WhenReady`; `OpenFlyout` returns `nil` in `uitest` without `EnableFlyouts()` | Call `tv.EnableFlyouts()` in flyout tests; call `root.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. `App.Exit` skips quit hooks. |
 | CGO & codegen | Raw `go build`/`go test` skip shader/i18n codegen; `-race` needs `CGO_ENABLED=1` | Run `go tool etch shaders` / `i18n gen` after edits; default builds use :hl[`CGO_ENABLED=0`]{color="accent"}. |
 
 ### Thread-Safety Matrix
@@ -117,7 +117,7 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 | Context | Safe Directly | Marshal / Forbidden |
 | :--- | :--- | :--- |
 | Background goroutine | `(*ui.State[T]).Peek`/`Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.ScrollState).Offset`/`ScrollTo`/`AnimateTo`/`ScrollBy`/`ApplyScroll`/`ContentSize`/`ViewportSize`, `(*ui.Root).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Node`, `ui.Channel`, reactive `ui.Color`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `(*ui.Ref).Bounds`/`Key`, `(*ui.Root).Blur`/`FocusedKey`/`SyncTextInput` |
-| Before `etch.App.Run()` | `etch.App.SetName`, `etch.App.WhenReady`, `ui.New`, `ui.NewState`, `menu.SetAppMenu`, `log.SetOutput` | `etch.NewWindow` (use `WhenReady`), `view.UploadImage` before attaching `view.Content()` (`errViewNotAttached`) |
+| Before `etch.App.Run()` | `etch.App.SetName`, `etch.App.WhenReady`, `ui.New`, `ui.NewState`, `menu.SetAppMenu`, `log.SetOutput` | `etch.NewWindow` (use `WhenReady`), `root.UploadImage` before attaching `root.Content()` (`errViewNotAttached`) |
 
 ## 4. Autonomous Verification Loop
 

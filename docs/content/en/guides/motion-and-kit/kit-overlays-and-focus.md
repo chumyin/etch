@@ -585,7 +585,7 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 
 ## Part 2: `kit/focus`
 
-Standalone building blocks for custom accessible widgets (retain controllers via their co-located `Use*` helpers or [`ui.Use[T]`](../core/views-scopes-and-state.md)):
+Standalone building blocks for custom accessible widgets (retain controllers via their co-located `Use*` helpers or [`ui.Use[T]`](../core/roots-scopes-and-state.md)):
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |

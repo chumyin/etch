@@ -15,7 +15,7 @@ Load these two files first (~7.1k tokens total) before reading any task-specific
 | :--- | :--- |
 | New app, counter, or project layout | `docs/content/en/guides/getting-started/quickstart.md`, `docs/content/en/guides/getting-started/installation.md` |
 | Fix scroll, 0px box, stale UI, or `DevWarning` | `docs/content/en/guides/getting-started/troubleshooting.md` |
-| Reactive state, scopes, `ui.Task`, timers, `ui.Ref` | `docs/content/en/guides/core/views-scopes-and-state.md`, `docs/content/en/guides/core/app-and-windows.md` |
+| Reactive state, scopes, `ui.Task`, timers, `ui.Ref` | `docs/content/en/guides/core/roots-scopes-and-state.md`, `docs/content/en/guides/core/app-and-windows.md` |
 | Flex/Grid layout, `ui.For`, `ui.ForN`, sticky | `docs/content/en/guides/core/layout.md`, `docs/content/en/guides/motion-and-kit/scroll-and-pan.md` |
 | Light/Dark theme switching, tokens, glass, chrome | `docs/content/en/guides/core/styling-and-chrome.md` |
 | Forms, buttons, sliders, text/number inputs | `docs/content/en/guides/motion-and-kit/kit-controls-and-edit.md`, `docs/content/en/reference/kit-api.md` |
@@ -43,9 +43,9 @@ Load these two files first (~7.1k tokens total) before reading any task-specific
 ## Core App & UI
 
 - [Core App & UI Hub](docs/content/en/guides/core/index.md): (56 lines, ~1.5k tok) Read when choosing between `etch` and `ui` core guides.
-- [Application Lifecycle and Windows](docs/content/en/guides/core/app-and-windows.md): (443 lines, ~8.3k tok) Read when configuring `etch.App`, `etch.WindowOptions`, `WindowState`, screens, main-thread dispatch (`view.Post` vs `win.Update`), teardown, or panic boundaries.
+- [Application Lifecycle and Windows](docs/content/en/guides/core/app-and-windows.md): (443 lines, ~8.3k tok) Read when configuring `etch.App`, `etch.WindowOptions`, `WindowState`, screens, main-thread dispatch (`root.Post` vs `win.Update`), teardown, or panic boundaries.
 - [Flyouts and Portals](docs/content/en/guides/core/flyouts-and-portals.md): (354 lines, ~5.9k tok) Read when building OS-backed flyout windows (`etch.NewFlyout`/`c.OpenFlyout`), in-window `Node.Portal` layers, anchoring (`PortalOpts.AnchorRef`), or modal focus traps.
-- [Views, Scopes, and State](docs/content/en/guides/core/views-scopes-and-state.md): (390 lines, ~6.4k tok) Read when designing `ui.Scope`/`ui.Memo[P]` isolation, zero-value embeddable `State[T]`/`Ref`/`ScrollState`, `ui.Use[T]`, `Node.OnUnmount`, `ui.For`/`ui.ForN`, `ui.Provide`/`EnvKey.Get`, targeted focus, `ui.Task`, `c.WakeAfter`, or checking the thread-safety matrix.
+- [Roots, Scopes, and State](docs/content/en/guides/core/roots-scopes-and-state.md): (390 lines, ~6.4k tok) Read when designing `ui.Scope`/`ui.Memo[P]` isolation, zero-value embeddable `State[T]`/`Ref`/`ScrollState`, `ui.Use[T]`, `Node.OnUnmount`, `ui.For`/`ui.ForN`, `ui.Provide`/`EnvKey.Get`, targeted focus, `ui.Task`, `c.WakeAfter`, or checking the thread-safety matrix.
 - [Layout](docs/content/en/guides/core/layout.md): (375 lines, ~5.8k tok) Read when using `Auto`/`Hug`/`Fill`/`Flex`/`Pct`, `Row`/`Col`/`Wrap`/`Grid`/`ZStack`, `ui.Custom`, `c.Viewport`/`Node.OnLayout` breakpoints, or choosing `ui.ForN` vs `ui.For`.
 - [Styling and Chrome](docs/content/en/guides/core/styling-and-chrome.md): (406 lines, ~5.8k tok) Read when styling colors (sRGB/P3/Oklch), gradients, squircles, borders, shadows, blur/materials, or implementing Light/Dark theme switching with custom design tokens.
 - [Input, Focus, IME, DnD & Accessibility](docs/content/en/guides/core/input-focus-and-dnd.md): (369 lines, ~5.5k tok) Read when handling pointer/keyboard input, shortcuts, focus scopes, IME `TextInputClient` UTF-16 rules, drag-and-drop, or `ui.Access`.

@@ -13,12 +13,12 @@ Floating UI comes in two forms:
 
 ::blueprint
 +++
-label = "Overlay z-order stack: App View at base, auto-assigned Portals at 1000+seq, ModalScope blocking lower pointer input, Toaster at 10000 (modal-exempt), Tooltip at 20000 (modal-exempt), and OS Flyout as a separate child window above the host."
+label = "Overlay z-order stack: App Root at base, auto-assigned Portals at 1000+seq, ModalScope blocking lower pointer input, Toaster at 10000 (modal-exempt), Tooltip at 20000 (modal-exempt), and OS Flyout as a separate child window above the host."
 grid = [46, 24.5]
 projection = "iso"
 origin = [12, 16]
 parts = [
-  { id = "app", at = [0, 0], size = [9, 6.5], z = 0, label = "App View", fill = "solid" },
+  { id = "app", at = [0, 0], size = [9, 6.5], z = 0, label = "App Root", fill = "solid" },
   { id = "portal", at = [0, 0], size = [9, 6.5], z = 3, label = "Portal (1000+seq)", fill = "grid" },
   { id = "modal", at = [0, 0], size = [9, 6.5], z = 6, label = "ModalScope", accent = true },
   { id = "toast", at = [0, 0], size = [9, 6.5], z = 9, label = "Toaster (10000)", fill = "dots" },
@@ -46,7 +46,7 @@ notes = [
 | **Can overflow parent window edges?** | **Yes** — clamped to the display's `WorkArea`, not the window. | **No** — clamped to the window's DIP viewport. |
 | **System tray menus / popovers** | **Yes** (`FlyoutOptions.Tray`). | No (requires an existing window surface). |
 | **Native OS shadow & `NSPopover` arrow** | **Yes** (`Shadow: true`, `Popover: true` on macOS). | No — draw shadows and arrows via `ui` styling. |
-| **Shared `ui.Root` context & [`ui.State`](./views-scopes-and-state.md)** | Separate child `ui.Root` (shares GPU/text resources when opened via `c.OpenFlyout`; shares `ui.State` pointers directly). | Same `ui.Root`, same `ui.Provide`/`ui.Use` context, single layout & paint pass. |
+| **Shared `ui.Root` environment & [`ui.State`](./roots-scopes-and-state.md)** | Separate child `ui.Root` (shares GPU/text resources when opened via `c.OpenFlyout`; shares `ui.State` pointers directly). | Same `ui.Root`, same `ui.Provide`/`ui.Use` environment, single layout & paint pass. |
 | **Headless `uitest` / zero-latency animation** | Needs `uitest.MockFlyoutHost` for OS-flyout testing; window creation crosses OS boundary. | Instant single-frame mount, FLIP/Spring animations, and direct `uitest` hit-testing. |
 | **Best for** | Context menus, select dropdowns near window edges, tray popovers, hover cards that must escape compact toolbars. | Modal dialogs, sheets, drawers, command palettes, in-app toasts, tooltips that fit inside the window. |
 
@@ -63,7 +63,7 @@ Higher-level `kit/overlay` primitives (`Popover`, `Menu`, `Tooltip`, `Dialog`) b
 Etch provides two entry points for OS flyouts:
 
 - **`etch.NewFlyout(opts etch.FlyoutOptions) (*etch.Window, error)`** — Top-level API in package `etch` for tray popovers or windows managed outside a `ui.Root`.
-- **`c.OpenFlyout(spec ui.FlyoutSpec, root func(*ui.Ctx)) *ui.Flyout`** (and `view.OpenFlyout`) — High-level `ui` API that spawns a child flyout anchored to the current `ui.Root`'s window (or a parent `*ui.Flyout` for cascading submenus), **automatically sharing GPU and text-shaping resources** with the parent view and enabling `FitContent: true`.
+- **`c.OpenFlyout(spec ui.FlyoutSpec, root func(*ui.Ctx)) *ui.Flyout`** (and `root.OpenFlyout`) — High-level `ui` API that spawns a child flyout anchored to the current `ui.Root`'s window (or a parent `*ui.Flyout` for cascading submenus), **automatically sharing GPU and text-shaping resources** with the parent root and enabling `FitContent: true`.
 
 ### `etch.NewFlyout` and `FlyoutOptions`
 
@@ -117,7 +117,7 @@ Corner radius in DIPs on macOS (Win 11 uses system rounding; Linux does not roun
 Fades material, shadow, and content in on macOS (instant when Reduce Motion is on).
 ::
 ::param-field{name="Content" type="etch.Content"}
-Retained UI handle from `view.Content()`.
+Retained UI attachment from `root.Content()`.
 ::
 
 ### Placement, Flipping, and Repositioning
@@ -242,7 +242,7 @@ Under [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) liv
 
 ## In-Window Portals (`Node.Portal`)
 
-A **Portal** is a floating UI subtree (`ui.Box(c).Portal(opts)`) inside the current `ui.Root`. Marking a node as a portal automatically sets both `nodeFlagPortal` and `nodeFlagFloat`, makes it hit-test opaque (`hit.FlagOpaque`), and registers it in the view's managed portal stack.
+A **Portal** is an overlay UI subtree (`ui.Box(c).Portal(opts)`) inside the current `ui.Root`. Marking a node as a portal automatically positions it out of flow (`Absolute()`), makes it hit-test opaque (`hit.FlagOpaque`), and registers it in the root's managed portal stack.
 
 ### `ui.PortalOpts` and `DismissReason`
 
@@ -406,5 +406,5 @@ ui.Box(c).
 
 ## See Also
 
-- [App & Windows](./app-and-windows.md) · [Views, Scopes & State](./views-scopes-and-state.md) · [Layout](./layout.md)
+- [App & Windows](./app-and-windows.md) · [Roots, Scopes & State](./roots-scopes-and-state.md) · [Layout](./layout.md)
 - [Kit Overlays & Focus](../motion-and-kit/kit-overlays-and-focus.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

@@ -416,8 +416,8 @@ All operations compile into L1 `ChanExpr` nodes evaluated topologically inside `
 | `h.Bind().Opacity` | `func(alpha Channel) NodeBindings` | Layer opacity in `[0..1]` |
 | `h.Bind().Radius` | `func(r Channel) NodeBindings` | Corner radius in DIPs |
 | `h.Bind().BorderWidth` / `.BorderOpacity` | `func(w Channel)` / `func(alpha Channel)` | Animated border width and border opacity |
-| `h.Bind().TranslateX` / `.TranslateY` | `func(x Float)` / `func(y Float)` | Single-axis translation in DIPs |
-| `h.Bind().Scale` / `.ScaleX` / `.ScaleY` | `func(s Channel)` / `func(sx Float)` / `func(sy Float)` | Uniform or independent axis scale around `TransformOrigin` |
+| `h.Bind().TranslateX` / `.TranslateY` | `func(x Channel)` / `func(y Channel)` | Single-axis translation in DIPs |
+| `h.Bind().Scale` / `.ScaleX` / `.ScaleY` | `func(s Channel)` / `func(sx Channel)` / `func(sy Channel)` | Uniform or independent axis scale around `TransformOrigin` |
 | `h.Bind().Rotate` | `func(rad Channel) NodeBindings` | 2D rotation in radians around `TransformOrigin` |
 | `h.Bind().Width` / `.Height` | `func(w Channel)` / `func(hF Channel)` | GPU box/clip width or height without L2 layout |
 
@@ -555,7 +555,7 @@ tv.StepFrame(16 * time.Millisecond) // mid-flight frame
 _ = tv.Settle(120)
 status := tv.IdleStatus()
 if !status.Idle || status.ActiveChannels != 0 || status.ActiveInteractiveLeases != 0 {
-	t.Fatalf("expected settled idle view, got %+v", status)
+	t.Fatalf("expected settled idle root, got %+v", status)
 }
 ```
 
@@ -581,7 +581,7 @@ go tool etch ctl motion reset
 
 | Pitfall | Effect | Fix |
 | --- | --- | --- |
-| **Scope expression caps** (`511` color / `1,023` float) | Extra reactive `ui.Mix`/`ui.Lerp`/etc. inside one flat `Scope`/`Memo` silently degrade to static values (`allocScopedExpr` returns `0`). | Split rows into `ui.Key` / `ui.Scope` boundaries or use `Node.Interactive`. |
+| **Scope expression caps** (`511` color / `1,023` channel) | Extra reactive `ui.Mix`/`ui.Lerp`/etc. inside one flat `Scope`/`Memo` silently degrade to static values (`allocScopedExpr` returns `0`). | Split rows into `ui.Key` / `ui.Scope` boundaries or use `Node.Interactive`. |
 | **`ui.State.Set` / root `ui.AnimateValue` at 120 Hz** | Rebuilds L2 every frame, bypassing `ChannelBank`. | Use `Node.Animate`, `ui.Channel` + `h.Bind()`; confine `ui.AnimateValue` to a tiny `ui.Scope` only when layout/text depends on it. |
 | **Missing `.ForDIP()` on pixel springs** | Unit `[0..1]` tolerances burn tail frames on `0..400` DIP moves. | Call `spec.ForDIP()` (`SettleEps: 0.25`, `VelocityEps: 1.0`). |
 | **Frame `dt` clamp (`[1ms, 33ms]`)** | Live `Root` clamps `dt` in `ui/view.go` so stalls never explode integrators. | Base wall clocks/scrubbers on timestamps, not accumulated spring frames. |

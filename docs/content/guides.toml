@@ -24,7 +24,7 @@ search = true
 ]
 "core" = [
   "app-and-windows",
-  "views-scopes-and-state",
+  "roots-scopes-and-state",
   "layout",
   "styling-and-chrome",
   "text-and-rich-text",

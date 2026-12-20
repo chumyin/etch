@@ -196,7 +196,7 @@ ui.Box(c).W(ui.Fill).H(ui.Px(64)).
 
 ## Zero-Idle-Cost Interactive Styling (`Node.Interactive`)
 
-For hover, press, and keyboard focus-visible transitions across backgrounds, foregrounds, borders, opacity, scale, and translation, prefer **`.Interactive(ui.Interactive{Hover: ..., Press: ..., Focus: ..., Spring: ...})`** over `OnHover` + [`ui.State`](./views-scopes-and-state.md). L1 Transient Interactive Leasing allocates GPU channels *only while the node is hovered, pressed, focused, or settling*—running at display refresh rate with zero L2 Go rebuilds and zero idle channels. (`ui.Visual` captures build-time RGBA values; for multi-property reusable styling, write a Go decorator function taking and returning `ui.Node`.)
+For hover, press, and keyboard focus-visible transitions across backgrounds, foregrounds, borders, opacity, scale, and translation, prefer **`.Interactive(ui.Interactive{Hover: ..., Press: ..., Focus: ..., Spring: ...})`** over `OnHover` + [`ui.State`](./roots-scopes-and-state.md). L1 Transient Interactive Leasing allocates GPU channels *only while the node is hovered, pressed, focused, or settling*—running at display refresh rate with zero L2 Go rebuilds and zero idle channels. (`ui.Visual` captures build-time RGBA values; for multi-property reusable styling, write a Go decorator function taking and returning `ui.Node`.)
 
 See [Motion](../motion-and-kit/motion.md) for full `ui.Interactive` / `ui.Visual` options, spring presets, implicit `Node.Animate`, and examples.
 
@@ -275,9 +275,9 @@ Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. Cal
 
 ### Subtree Environment Cascade (`env_cascade.go`)
 
-Built on top of `ui.EnvKey`, three built-in context keys cascade defaults down any subtree and merge cleanly across `ui.Scope` boundaries:
+Built on top of `ui.EnvKey`, three built-in environment keys cascade defaults down any subtree and merge cleanly across `ui.Scope` boundaries:
 
-| Context Key / Helper | Value Type | Effect |
+| Environment Key / Helper | Value Type | Effect |
 | :--- | :--- | :--- |
 | `ui.Provide(c, ui.EnvDisabled(), true, body)` | `EnvKey[bool]` | Disables descendant interactive controls / kits without threading `disabled` through every call. |
 | `ui.Provide(c, ui.EnvFg(), color, body)` | `EnvKey[Color]` | Sets default foreground color for descendant `Text`, `TextSource`, and `RichText` (unless overridden by `.Fg(...)`). |
@@ -302,7 +302,7 @@ type Tokens struct {
 	Bg, Surface, Border, Text, Muted, Accent ui.Color
 }
 
-var TokensCtx = ui.NewEnvKey(tokensFor(false))
+var TokensEnv = ui.NewEnvKey(tokensFor(false))
 
 func tokensFor(dark bool) Tokens {
 	if dark {
@@ -318,12 +318,12 @@ func tokensFor(dark bool) Tokens {
 }
 
 // 1. Prevent first-frame flash by setting BackgroundColor on WindowOptions:
-//    etch.WindowOptions{BackgroundColor: "light-dark(#f8fafc, #0f172a)", Content: view.Content()}
+//    etch.WindowOptions{BackgroundColor: "light-dark(#f8fafc, #0f172a)", Content: root.Content()}
 
-// 2. At the root view, read c.Env().Dark once and push tokens via ui.Provide:
+// 2. At the root builder, read c.Env().Dark once and push tokens via ui.Provide:
 func AppRoot(c *ui.Ctx) {
 	tok := tokensFor(c.Env().Dark)
-	ui.Provide(c, TokensCtx, tok, func() {
+	ui.Provide(c, TokensEnv, tok, func() {
 		ui.Provide(c, ui.EnvFg(), tok.Text, func() {
 			ui.WithTextStyle(c, ui.TextStyle{Size: 14, LineHeight: 1.45}, func() {
 				ui.Col(c).Fill().Bg(tok.Bg).PadAll(20).Gap(16).Body(func() {
@@ -336,7 +336,7 @@ func AppRoot(c *ui.Ctx) {
 }
 
 func ThemeSwitcher(c *ui.Ctx) {
-	tok := TokensCtx.Get(c)
+	tok := TokensEnv.Get(c)
 	mode := ui.UseState(c, theme.Source())
 	ui.Row(c).Gap(8).Body(func() {
 		for _, m := range []theme.Mode{theme.System, theme.Light, theme.Dark} {
@@ -356,7 +356,7 @@ func ThemeSwitcher(c *ui.Ctx) {
 }
 
 func MainCard(c *ui.Ctx, label string) {
-	tok := TokensCtx.Get(c) // Subscribes this child ui.Memo to token changes!
+	tok := TokensEnv.Get(c) // Subscribes this child ui.Memo to token changes!
 	ui.Col(c).Bg(tok.Surface).Border(ui.Stroke(1, tok.Border)).Radius(12).PadAll(16).Body(func() {
 		ui.Text(c, label)
 	})

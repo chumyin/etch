@@ -34,7 +34,7 @@ wires = [
 
 | Primitive | Signature | When to Use |
 | :--- | :--- | :--- |
-| **`ui.Text`** | `ui.Text(c, s, styles...)` | Everyday labels, headings, paragraphs, and reactive text inside a narrow [`ui.Scope`](./views-scopes-and-state.md). |
+| **`ui.Text`** | `ui.Text(c, s, styles...)` | Everyday labels, headings, paragraphs, and reactive text inside a narrow [`ui.Scope`](./roots-scopes-and-state.md). |
 | **`ui.TextSource`** | `ui.TextSource(c, src, styles...)` | Large, incrementally editable multi-paragraph documents backed by a `*text.Source` B-tree rope and lazy `text.DocLayout`. |
 | **`ui.RichText`** | `ui.RichText(c, spans...)` | Inline mixed-style text (colors, weights, italics, backgrounds, underlines, strikethroughs, and clickable inline links). |
 
@@ -58,7 +58,7 @@ type Visual struct {
 }
 ```
 
-Convenient chainable modifiers on text handles:
+Convenient chainable modifiers on text nodes:
 
 | Method | Effect |
 | :--- | :--- |
@@ -174,7 +174,7 @@ title = "Read-only selection vs. editable inputs"
 
 ## Inside `gfx/text`: Platform Shaping, Wrapping, Documents, and Outlines
 
-Every `ui.Root` owns a `*text.System`{.ts-type} (accessible via `c.TextSystem()`), and child flyouts share their parent view's `*text.System` and GPU glyph/color atlas pages automatically.
+Every `ui.Root` owns a `*text.System`{.ts-type} (accessible via `c.TextSystem()`), and child flyouts share their parent root's `*text.System` and GPU glyph/color atlas pages automatically.
 
 ### Platform Text Engines (Zero-CGO)
 
@@ -244,7 +244,7 @@ Pass a `*text.Source` straight to `ui.TextSource(c, src, style)` to use this inc
 ## Common Pitfalls
 
 1. **Expecting `ui.Text` to truncate without setting width or `Shrink`:** `.Truncate(...)` automatically enables horizontal shrink (`Shrink(1)`) inside a `Row`, but if the parent `Row` itself is `W(ui.Auto)` (unconstrained), there is no outer bound to truncate against. Give the enclosing `Row` or container a constrained width (`W(ui.Fill)` or `MaxW`).
-2. **Updating a 60 Hz counter with `ui.Text(c, fmt.Sprintf(...))` inside a large scope:** Rebuilds the entire enclosing scope on every tick. Isolate the `ui.Text` read inside a tight leaf [`ui.Scope`](./views-scopes-and-state.md) (with fixed size if layout does not change) so only that single retained segment updates.
+2. **Updating a 60 Hz counter with `ui.Text(c, fmt.Sprintf(...))` inside a large scope:** Rebuilds the entire enclosing scope on every tick. Isolate the `ui.Text` read inside a tight leaf [`ui.Scope`](./roots-scopes-and-state.md) (with fixed size if layout does not change) so only that single retained segment updates.
 3. **Registering embedded fonts after creating windows:** Call `text.RegisterAppFont(...)` during startup (e.g., `init()` or before `App.Run()`) so the initial frame shapes with your custom font immediately rather than falling back and flashing.
 4. **Assuming byte offsets equal rune or UTF-16 offsets:** `ui.RichText` / `text.Span.End` / `text.Layout` carets use **rune offsets**; `sys/input.TextInputClient` (OS IME) uses **UTF-16 code units**. Never mix them when writing custom editors.
 5. **Shaping a 50,000-line file inside a single `ui.Text(c, hugeString)`:** A single `ui.Text` lays out as one block. Use `ui.TextSource(c, src)` (backed by `text.DocLayout`) or [`ui.ForN`](./layout.md) for huge multi-paragraph documents.

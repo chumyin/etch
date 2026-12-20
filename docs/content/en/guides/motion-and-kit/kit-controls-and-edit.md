@@ -343,13 +343,13 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Nod
 func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node
 ```
 
-Both bind bidirectionally to `value` inside an inner `ui.Memo` and return the root handle (`Row` / `Col`).
+Both bind bidirectionally to `value` inside an inner `ui.Memo` and return the root node (`Row` / `Col`).
 
 | Option | Applies To | Behavior |
 | --- | --- | --- |
 | `Buffer *TextBuffer` | Both | External buffer (unset opts never clobber caller-set fields) |
 | `Purpose`, `Password`, `MaskChar` | `TextInput` | IME/AT hint; masks text (`'•'`), sets `AccessPassword`, blocks Cut/Copy |
-| `Dir`, `Placeholder`, `Visual` | Both | Text direction, placeholder, base font style (auto-scaled by `c.TextScale()`) |
+| `Dir`, `Placeholder`, `Style` | Both | Text direction, placeholder, base font style (auto-scaled by `c.TextScale()`) |
 | `AcceptTab`, `NoWrap`, `Scroll` | `TextArea` | Inserts `\t`, disables soft wrap, attaches GPU scrolling following caret |
 | `OnSubmit`, `OnCancel` | Both | `OnSubmit`: :kbd[Enter] (`TextInput`) / :kbd[⌘] :kbd[Enter] or :kbd[Ctrl] :kbd[Enter] (`TextArea`); `OnCancel`: :kbd[Esc] |
 | `Render`, `RenderContextMenu` | Both | Custom renderer (wire `st.OnTextLayout`!) and context menu override |

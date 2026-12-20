@@ -104,7 +104,7 @@ ui.OnWindowShortcut(c, sysinput.KeyK, sysinput.ModPrimary, func() {
 })
 ```
 
-`OnWindowShortcut` pins its entry via [`ui.Use`](./views-scopes-and-state.md), so it **unregisters automatically** when its scope unmounts. Use `sysinput.ModPrimary` for cross-platform :kbd[⌘] (macOS) / :kbd[Ctrl] (Windows & Linux).
+`OnWindowShortcut` pins its entry via [`ui.Use`](./roots-scopes-and-state.md), so it **unregisters automatically** when its scope unmounts. Use `sysinput.ModPrimary` for cross-platform :kbd[⌘] (macOS) / :kbd[Ctrl] (Windows & Linux).
 
 ## Focus Management and Tab Navigation
 

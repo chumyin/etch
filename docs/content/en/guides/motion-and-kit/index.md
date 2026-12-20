@@ -68,7 +68,7 @@ wires = [
 ## See Also
 
 - [Architecture](../getting-started/architecture.md) — L0 GPU, L1 `Surface`/`ChannelBank`, L2 `ui`, and L3 `kit`
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Scope`, `ui.Memo`
+- [Roots, Scopes & State](../core/roots-scopes-and-state.md) — `ui.State`, `ui.Use`, `ui.Scope`, `ui.Memo`
 - [Flyouts & Portals](../core/flyouts-and-portals.md) — `Node.Portal` and `Ctx.OpenFlyout`
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Deterministic frame stepping and settling
 - [API References](../../reference/kit-api.md) — `kit/*`, [`etch`/`ui`](../../reference/etch-and-ui-api.md), and [`motion`/`uitest`](../../reference/motion-and-testing-api.md)

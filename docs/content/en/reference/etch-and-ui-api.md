@@ -23,7 +23,7 @@ type = "warning"
 title = "Main-thread & shutdown rules"
 +++
 - `etch`'s `init()` calls `runtime.LockOSThread()`. :hl[`etch.App.Run()` must be called from `main()`.]{color="amber"}
-- Use `App.Quit()` for graceful cancelable shutdown (`OnBeforeQuit`, `OnWillQuit`, `OnQuit`). :hl[`App.Exit(code)` terminates immediately]{color="red"} and skips all quit hooks and `view.WaitTasks`.
+- Use `App.Quit()` for graceful cancelable shutdown (`OnBeforeQuit`, `OnWillQuit`, `OnQuit`). :hl[`App.Exit(code)` terminates immediately]{color="red"} and skips all quit hooks and `root.WaitTasks`.
 ::
 
 ### Symbol Index
@@ -276,12 +276,12 @@ title = "Critical UI invariants"
 
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
-| `New` | `func(root func(*Ctx), opts ...RootOpts) *Root` | Creates a retained L2 view; mount via `v.Content()`. |
+| `New` | `func(root func(*Ctx), opts ...RootOpts) *Root` | Creates a retained L2 root; mount via `r.Content()`. |
 | `Scope` / `Memo` / `Key` / `For` / `ForN` | reactive scope & list builders | Isolate `State` subscriptions, prop-keyed O(1) memoization, lexical identity, and unified auto-virtualized lists. |
 | `Use` / `Task` / `Ctx.WakeAfter` / `Node.OnUnmount` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines, non-positional deadlines & node unmount cleanup. |
 | `State[T]` / `NewState` / `UseState` | zero-value embeddable reactive cell | `Get(c)` is build-pass only; `Peek`/`Set`/`Touch` are goroutine-safe. |
-| `Ref` | zero-value embeddable node handle | Attach via `h.Ref(&r)` or `ui.Use[ui.Ref](c)`; goroutine-safe commands + O(1) targeted focus queries (`IsFocused(c)`). |
-| `NewEnvKey` / `Provide` | context cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
+| `Ref` | zero-value embeddable node reference | Attach via `h.Ref(&r)` or `ui.Use[ui.Ref](c)`; goroutine-safe commands + O(1) targeted focus queries (`IsFocused(c)`). |
+| `NewEnvKey` / `Provide` | environment cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
 | `Box` / `Row` / `Col` / `Wrap` / `Grid` / `ZStack` / `Spacer` / `Custom` | `func(*Ctx) Node` | Core Flex, 2D Grid, layered stack, and custom layout containers. |
 | `Node.Portal` / `Presence` | specialized overlays & transitions | Elevated overlay layer (`PortalOpts.AnchorRef`) and animated enter/exit host (`PresenceSpec.From`). |
 | `Text` / `TextSource` / `RichText` | text constructors | Static/scoped, incremental doc (`*text.Source`), and multi-span interactive text. |
@@ -403,9 +403,9 @@ Declarative OS-backed flyout spec for `Root.OpenFlyout` / `Ctx.OpenFlyout`.
 
 ### Full API Surface
 
-#### View, Ctx, Scopes, Identity & Lifecycle
+#### Root, Ctx, Scopes, Identity & Lifecycle
 
-```go [ui_view_ctx_scopes.go]
+```go [ui_root_ctx_scopes.go]
 type NodeID uint32
 type NodeKey uint64
 type RootOpts struct {
@@ -486,9 +486,9 @@ type Ref struct { /* unexported */ }
 // UI-thread geometry/identity: Bounds() (geom.RectF, bool); Key() NodeKey
 ```
 
-#### Reactive State & Context Cascade
+#### Reactive State & Environment Cascade
 
-```go [ui_state_context.go]
+```go [ui_state_env.go]
 type State[T any] struct { /* unexported; zero-value embeddable */ }
 func NewState[T any](initial T) *State[T]
 func UseState[T any](c *Ctx, initial T) *State[T]
@@ -671,7 +671,7 @@ type TextSpan struct {
 }
 type TextColorSpan struct { Start, End int; Color Color }
 type SelectableOpts struct { SelectionColor Color; OnCopy func(selected string); WriteClipboard func(string) }
-// Handle Text methods: TextStyle(TextStyle), FontSize(float32), Weight(int), TextAlign(TextAlign),
+// Node Text methods: TextStyle(TextStyle), FontSize(float32), Weight(int), TextAlign(TextAlign),
 // TextOpts(TextOpts), NoWrap(), MaxLines(int), Truncate(TruncateMode), Selectable(...SelectableOpts)
 ```
 
@@ -756,7 +756,7 @@ type ShaderOpts struct {
 	Tint Color; Uniforms [3][4]float32; Tex0, Tex1, Tex2, Tex3 gpu.TextureHandle; FilterNearest bool; Alt string
 }
 
-// Handle Drawing methods: Draw(func(*Canvas, geom.RectF)), DrawOver(func(*Canvas, geom.RectF))
+// Node Drawing methods: Draw(func(*Canvas, geom.RectF)), DrawOver(func(*Canvas, geom.RectF))
 // *Canvas methods (valid only inside Draw / DrawOver):
 type Canvas interface { // concrete *Canvas
 	FillRect(r geom.RectF, col Color); FillRoundedRect(r geom.RectF, radii [4]float32, col Color)
@@ -801,7 +801,7 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 func Div(c *Ctx, a, b Channel) Channel; func Recip(c *Ctx, f Channel) Channel
 func Lerp(c *Ctx, a, b float32, t Channel) Channel
 func OnSettle(c *Ctx, f Channel, fn func())
-// Float methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
+// Channel methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
 func AnimateValue(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
 
 type PresenceSpec struct {
@@ -840,18 +840,18 @@ type FlyoutSpec struct {
 type Flyout struct { /* unexported */ } // Show(focus bool); Focus(); Close(); Invalidate(); SetAnchor(geom.RectF); OnClose(func()) func()
 
 type NodeBindings struct { /* unexported; zero-alloc value wrapper returned by Node.Bind() */ }
-// NodeBindings methods: Opacity(Float), Radius(Float), BorderWidth(Float), BorderOpacity(Float),
-//   TranslateX(Float), TranslateY(Float), Scale(Float), ScaleX(Float), ScaleY(Float), Rotate(Float),
-//   Width(Float), Height(Float)
+// NodeBindings methods: Opacity(Channel), Radius(Channel), BorderWidth(Channel), BorderOpacity(Channel),
+//   TranslateX(Channel), TranslateY(Channel), Scale(Channel), ScaleX(Channel), ScaleY(Channel), Rotate(Channel),
+//   Width(Channel), Height(Channel)
 
-// Handle Motion, Scroll & Pan methods:
+// Node Motion, Scroll & Pan methods:
 // Animate(Anim), Interactive(Interactive), Bind() NodeBindings, HoverChannel(...SpringSpec) Channel,
 // Scroll(...ScrollOpts), OnPan(PanOpts)
 ```
 
 ### Dev & Diagnostics (`DevRoot`)
 
-```go [ui_dev_view.go]
+```go [ui_dev_root.go]
 type DevWarning struct { Kind, Severity, Key, Message, Suggestion string; NodeID NodeID; ScopeID uint32; Callsite string }
 type DevDiagnostics struct { Warnings []DevWarning; ScopeRebuilds uint64 }
 type DevNodeInfo struct {

@@ -1,12 +1,12 @@
 +++
 title = "Layout"
 nav_title = "Layout"
-description = "Master Etch's single-pass retained layout engine: border-box and logical RTL padding, ui.Size modes, Flex (Row/Col), Wrap, CSS-style Grid, ZStack/Float/Inset, scrollport rules, Sticky, CustomLayout, responsive queries, and virtualized ui.For / ui.ForN."
+description = "Master Etch's single-pass retained layout engine: border-box and logical RTL padding, ui.Size modes, Flex (Row/Col), Wrap, CSS-style Grid, ZStack/Absolute/Inset, scrollport rules, Sticky, CustomLayout, responsive queries, and virtualized ui.For / ui.ForN."
 +++
 
 # Layout
 
-Single-pass retained layout inside `ui.Root` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/floats, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
+Single-pass retained layout inside `ui.Root` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/absolute positioning, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
 
 ## Box Model and Directionality
 
@@ -104,7 +104,7 @@ dims = [
 
 | Method | Axis | Notes |
 | :--- | :--- | :--- |
-| `.Gap(dp)` / `.RowColGap(row, col)` | Between visible flow children | Collapsed and floating children never consume gap space. |
+| `.Gap(dp)` / `.RowColGap(row, col)` | Between visible flow children | Collapsed and absolutely positioned children never consume gap space. |
 | `.Align(main, cross)` | Both | Sets main-axis distribution and cross-axis alignment simultaneously. |
 | `.Justify(main)` | Main axis | `AlignStart`, `AlignCenter`, `AlignEnd`, `AlignSpaceBetween`, `AlignSpaceAround`, `AlignSpaceEvenly`. |
 | `.Cross(cross)` | Cross axis | `AlignStart`, `AlignCenter`, `AlignEnd`, `AlignStretch`, `AlignBaseline`. |
@@ -197,7 +197,7 @@ ui.Grid(c).W(ui.Fill).
 
 `ui.ZStack(c)` stacks all flow children on top of one another within the same box, sizing itself to the maximum child width/height when hugging, and aligning children via `.Align(horiz, vert)` / `.Center()` / child `.AlignSelf(...)`.
 
-### Floating & Edge Insets
+### Absolute Positioning & Edge Insets
 
 Any child inside *any* container (`Box`, `Row`, `Col`, `Grid`, `ZStack`) can be pulled out of normal flow so it does not affect sibling positions or parent hugging size:
 
@@ -217,7 +217,7 @@ ui.Box(c).Size(ui.Px(240), ui.Px(140)).Radius(12).Bg(ui.Hex(0x1E293B)).Body(func
 
 ### Observing Resolved Layout (`Node.OnLayout`)
 
-Attach `.OnLayout(func(bounds, visible geom.RectF))` to be notified whenever a node's resolved layout `bounds` or clipped `visible` rectangle changes (deduplicated per frame via `onLayoutMemo`). Multiple `OnLayout` calls on the same handle chain cleanly.
+Attach `.OnLayout(func(bounds, visible geom.RectF))` to be notified whenever a node's resolved layout `bounds` or clipped `visible` rectangle changes (deduplicated per frame via `onLayoutMemo`). Multiple `OnLayout` calls on the same node chain cleanly.
 
 ::callout
 +++
@@ -262,7 +262,7 @@ type CustomLayout interface {
 }
 ```
 
-During `Measure` and `Arrange`, `*ui.LayoutCtx`{.ts-type} gives allocation-free indexed access to all non-collapsed, non-floating children:
+During `Measure` and `Arrange`, `*ui.LayoutCtx`{.ts-type} gives allocation-free indexed access to all non-collapsed, in-flow (non-`Absolute`) children:
 
 - `lc.ChildCount() int`
 - `lc.MeasureChild(i int, c ui.Constraints) ui.Size2D`
@@ -375,5 +375,5 @@ ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 
 ## See Also
 
-- [Views, Scopes & State](./views-scopes-and-state.md) · [Flyouts & Portals](./flyouts-and-portals.md) · [Styling & Chrome](./styling-and-chrome.md)
+- [Roots, Scopes & State](./roots-scopes-and-state.md) · [Flyouts & Portals](./flyouts-and-portals.md) · [Styling & Chrome](./styling-and-chrome.md)
 - [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) · [Kit Collections & Nav](../motion-and-kit/kit-collections-and-nav.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

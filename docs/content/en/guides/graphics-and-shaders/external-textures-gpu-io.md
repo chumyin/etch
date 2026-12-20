@@ -31,7 +31,7 @@ Both `c.Resources()` (safe in builders and across frames) and `*ui.Root` expose 
 | `DeleteTexture` | `(h gpu.TextureHandle) bool` | Removes slot if generation matches and queues active `OnRelease` in the retire ring. |
 
 ::callout{type="tip" title="Error safety"}
-If `RegisterTexture` or `UpdateTexture` fails (invalid size, undersized CPU planes, stale handle, detached view, or closed registry), Etch calls `desc.OnRelease()` before returning so producer buffers never leak.
+If `RegisterTexture` or `UpdateTexture` fails (invalid size, undersized CPU planes, stale handle, detached root, or closed registry), Etch calls `desc.OnRelease()` before returning so producer buffers never leak.
 ::
 
 ### Zero-Copy Import & Fence-Gated Retirement Timeline
@@ -174,10 +174,10 @@ Invoked outside registry locks once all in-flight GPU frames referencing this ge
 
 | Backend | `Kind` | Handle & Sync Primitive | Formats |
 | :--- | :--- | :--- | :--- |
-| **Metal** | `ExternalHandleIOSurface` | `Node`: `IOSurfaceRef` (increments/decrements use count). Sync: `MTLSharedEvent` (`encodeWaitForEvent:value:`). | `RGBA8`, `BGRA8`, `NV12` (`420v`/`420f`), `I420` (`y420`/`f420`) |
-| **Metal** | `ExternalHandleMTLTexture` | `Node`: `id<MTLTexture>` (retained). Sync: `MTLSharedEvent`. | `RGBA8`, `BGRA8` |
-| **D3D12** | `ExternalHandleDXGIShared` | `Node`: NT shared `HANDLE` (`OpenSharedHandle`); `AuxHandle`: UID for SRV reuse. Sync: shared `ID3D12Fence` (`BackendHint: BackendD3D12`). | `RGBA8`, `BGRA8`, `NV12` |
-| **Vulkan** | `ExternalHandleVkImage` | `Node`: intra-process `VkImage` (`SHADER_READ_ONLY_OPTIMAL`); `AuxHandle`: view key. Sync: timeline `VkSemaphore` (`BackendHint: BackendVulkan`). | `RGBA8`, `BGRA8` |
+| **Metal** | `ExternalHandleIOSurface` | `Handle`: `IOSurfaceRef` (increments/decrements use count). Sync: `MTLSharedEvent` (`encodeWaitForEvent:value:`). | `RGBA8`, `BGRA8`, `NV12` (`420v`/`420f`), `I420` (`y420`/`f420`) |
+| **Metal** | `ExternalHandleMTLTexture` | `Handle`: `id<MTLTexture>` (retained). Sync: `MTLSharedEvent`. | `RGBA8`, `BGRA8` |
+| **D3D12** | `ExternalHandleDXGIShared` | `Handle`: NT shared `HANDLE` (`OpenSharedHandle`); `AuxHandle`: UID for SRV reuse. Sync: shared `ID3D12Fence` (`BackendHint: BackendD3D12`). | `RGBA8`, `BGRA8`, `NV12` |
+| **Vulkan** | `ExternalHandleVkImage` | `Handle`: intra-process `VkImage` (`SHADER_READ_ONLY_OPTIMAL`); `AuxHandle`: view key. Sync: timeline `VkSemaphore` (`BackendHint: BackendVulkan`). | `RGBA8`, `BGRA8` |
 | **Vulkan** | `ExternalHandleDMABuf` | `FD`: DMA-BUF fd (`>= 0`), `DRMModifier`, `Offsets[0]`, `Strides[0]`. Sync: timeline `VkSemaphore`. | `RGBA8`, `BGRA8` (single-plane) |
 | **All / CPU** | `ExternalHandleSoftwareBuffer` | `CPUPixels` / `CPUChroma` / `CPUChromaV`. Synchronous CPU upload/sample. | `RGBA8`, `BGRA8`, `NV12`, `I420` |
 
@@ -188,7 +188,7 @@ Invoked outside registry locks once all in-flight GPU frames referencing this ge
 ```go [video_iosurface_darwin.go]
 cvPixelBufferRetain(pb)
 
-nextHandle, err := view.UpdateTexture(texHandle, gpu.ExternalTextureDesc{
+nextHandle, err := root.UpdateTexture(texHandle, gpu.ExternalTextureDesc{
 	Kind:        gpu.ExternalHandleIOSurface,
 	Width:       width,
 	Height:      height,

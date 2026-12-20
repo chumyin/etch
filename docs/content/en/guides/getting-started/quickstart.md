@@ -23,7 +23,7 @@ go get -tool ekesti.dev/etch/cmd/etch
 Every Etch app follows the same three-part structure:
 
 1. **Application lifecycle ([`etch.App`](../core/app-and-windows.md))**: Create your windows inside `etch.App.WhenReady`, then call `etch.App.Run()` as the final statement of `main()`.
-2. **Retained view (`ui.New`)**: Pass a root builder function `func(c *ui.Ctx)`{.ts-type} to `ui.New`, then attach `view.Content()` to `etch.WindowOptions.Content`.
+2. **Retained root (`ui.New`)**: Pass a root builder function `func(c *ui.Ctx)`{.ts-type} to `ui.New`, then attach `root.Content()` to `etch.WindowOptions.Content`.
 3. **Reactive state (`ui.State[T]`{.ts-type})**: Read state inside builders with `st.Get(c)` to subscribe; mutate state from any event handler or goroutine with `st.Set(v)` (or `st.Touch()` after an in-place mutation).
 
 Create `main.go`:
@@ -42,7 +42,7 @@ import (
 func main() {
 	count := ui.NewState(0)
 
-	view := ui.New(func(c *ui.Ctx) {
+	root := ui.New(func(c *ui.Ctx) {
 		ui.Col(c).Fill().Center().Gap(16).Bg(ui.Hex(0xF8FAFC)).Body(func() {
 			ui.Text(c, fmt.Sprintf("Count: %d", count.Get(c))).FontSize(36).Weight(700).Fg(ui.Hex(0x0F172A))
 			ui.Box(c).PadXY(18, 10).Bg(ui.Hex(0x4F46E5)).Radius(10).
@@ -52,7 +52,7 @@ func main() {
 	})
 
 	etch.App.WhenReady(func() {
-		if _, err := etch.NewWindow(etch.WindowOptions{Title: "Counter", Width: 360, Height: 240, Content: view.Content()}); err != nil {
+		if _, err := etch.NewWindow(etch.WindowOptions{Title: "Counter", Width: 360, Height: 240, Content: root.Content()}); err != nil {
 			log.Fatal(err)
 		}
 	})
@@ -119,7 +119,7 @@ func main() {
 		{Role: menu.RoleEditMenu},
 	}))
 
-	view := ui.New(func(c *ui.Ctx) {
+	root := ui.New(func(c *ui.Ctx) {
 		dark := c.Env().Dark
 		bg, cardBg, fg, muted, border, accent, accentHover := palette(dark)
 
@@ -179,7 +179,7 @@ func main() {
 			MinHeight:       280,
 			TitleBarStyle:   etch.TitleBarHiddenInset,
 			BackgroundColor: "light-dark(#f8fafc, #0f172a)",
-			Content:         view.Content(),
+			Content:         root.Content(),
 		})
 		if err != nil {
 			log.Fatalf("create window: %v", err)
@@ -301,5 +301,5 @@ go tool etch build --bundle --platform linux/amd64 -o dist/Counter.AppDir
 ## See Also
 
 - [Tutorial: Multi-Pane Notes App](./tutorial-notes-app.md) · [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md)
-- [App & Windows](../core/app-and-windows.md) · [Views, Scopes & State](../core/views-scopes-and-state.md) · [Motion](../motion-and-kit/motion.md)
+- [App & Windows](../core/app-and-windows.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md) · [Motion](../motion-and-kit/motion.md)
 - [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [CLI Reference](../tooling-and-testing/cli-reference.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

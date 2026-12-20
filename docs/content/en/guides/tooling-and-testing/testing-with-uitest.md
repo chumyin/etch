@@ -135,7 +135,7 @@ Whether text respects `Env.Preferences.TextScale`.
 ::
 
 ::param-field{name="Context" type="context.Context" default="nil"}
-Parent context for [`ui.Task`](../core/views-scopes-and-state.md) goroutines bound to scopes.
+Parent context for [`ui.Task`](../core/roots-scopes-and-state.md) goroutines bound to scopes.
 ::
 
 ::param-field{name="DisableTasks" type="bool" default="false"}

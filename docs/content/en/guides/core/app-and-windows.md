@@ -65,7 +65,7 @@ func main() {
 	etch.App.SetName("My App")
 
 	etch.App.WhenReady(func() {
-		view := ui.New(func(c *ui.Ctx) {
+		root := ui.New(func(c *ui.Ctx) {
 			ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(24).Body(func() {
 				ui.Text(c, "Hello from Etch 1.0").FontSize(20)
 			})
@@ -76,7 +76,7 @@ func main() {
 			Width:           960,
 			Height:          640,
 			BackgroundColor: "light-dark(#f5f5f7, #1e1e1e)",
-			Content:         view.Content(),
+			Content:         root.Content(),
 		})
 		if err != nil {
 			log.Printf("create window: %v", err)
@@ -189,7 +189,7 @@ Maximum resize bounds in DIPs (`0` = unconstrained).
 Creates hidden; pair with `OnReadyToShow` + `Show()` to avoid first-frame flash.
 ::
 ::param-field{name="Content" type="Content" default="nil"}
-Retained UI handle from `view.Content()`.
+Retained UI attachment from `root.Content()`.
 ::
 ::param-field{name="Frameless" type="bool" default="false"}
 Removes OS title bar and window frame.
@@ -257,7 +257,7 @@ Persists and restores normal bounds, `Maximized`, and `FullScreen` under this ke
 type = "note"
 title = "Hidden-window first frame & settleShow"
 +++
-When `NewWindow` is called with `Content` and `Hidden: false`, Etch defers showing the window until the next turn of the main loop (`settleShow`). This guarantees that the caller receives the `*etch.Window` pointer before the first UI frame runs, avoiding nil-pointer races when your view closure captures `win`. If you instead set `Hidden: true`, the window still renders its first frame off-screen and fires `OnReadyToShow` so you can call `win.Show()` with zero blank flash.
+When `NewWindow` is called with `Content` and `Hidden: false`, Etch defers showing the window until the next turn of the main loop (`settleShow`). This guarantees that the caller receives the `*etch.Window` pointer before the first UI frame runs, avoiding nil-pointer races when your root builder closure captures `win`. If you instead set `Hidden: true`, the window still renders its first frame off-screen and fires `OnReadyToShow` so you can call `win.Show()` with zero blank flash.
 ::
 
 ### Multi-Window Registry and Child Windows
@@ -391,8 +391,8 @@ Etch has **no `ui.Dispatch` function**—choose the dispatch primitive below bas
 
 | API | Execution | Triggers UI Rebuild? | When to Use |
 | :--- | :--- | :--- | :--- |
-| `state.Set(v)` / `Touch()` (`*ui.State[T]`) | **Thread-safe** from any goroutine | Fine-grained (subscribed `Scope`s only) | **Preferred** for UI state: marks only dependent [`ui.Scope`](./views-scopes-and-state.md)s dirty without rebuilding the whole window tree. |
-| `view.Post(fn)` (`*ui.Root`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only queries (`ref.Bounds()`, `view.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. (`ref.Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` are directly goroutine-safe.) |
+| `state.Set(v)` / `Touch()` (`*ui.State[T]`) | **Thread-safe** from any goroutine | Fine-grained (subscribed `Scope`s only) | **Preferred** for UI state: marks only dependent [`ui.Scope`](./roots-scopes-and-state.md)s dirty without rebuilding the whole window tree. |
+| `root.Post(fn)` (`*ui.Root`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only queries (`ref.Bounds()`, `root.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. (`ref.Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` are directly goroutine-safe.) |
 | `win.Update(fn)` (`*etch.Window`) | Asynchronous (`postMain`), runs `fn` then calls `win.Invalidate()` | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Mutating plain non-reactive Go structs shared with your UI root from a background goroutine. |
 | `win.Invalidate()` (`*etch.Window`) | Thread-safe, atomic-coalesced dirty mark (`DirtyTree`) | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Requesting a root redraw after external non-reactive state changed. Multiple calls before the next frame coalesce into a single frame. |
 | `etch.PostOnMain(fn)` | Asynchronous on main thread (non-blocking; returns `false` after quit) | **No** | Scheduling main-thread work from background goroutines or shutdown paths without blocking the caller. |
@@ -403,15 +403,15 @@ Etch has **no `ui.Dispatch` function**—choose the dispatch primitive below bas
 type = "warning"
 title = "Do not deadlock with RunOnMain"
 +++
-Never hold a mutex in a background goroutine while calling `etch.RunOnMain` if the main thread might try to lock that same mutex. Similarly, never perform blocking I/O or network calls inside `RunOnMain`, `view.Post`, `win.Update`, or `WhenReady` callbacks—run blocking work in a goroutine (or `ui.Task`) and push results back via `ui.State.Set` or `view.Post`.
+Never hold a mutex in a background goroutine while calling `etch.RunOnMain` if the main thread might try to lock that same mutex. Similarly, never perform blocking I/O or network calls inside `RunOnMain`, `root.Post`, `win.Update`, or `WhenReady` callbacks—run blocking work in a goroutine (or `ui.Task`) and push results back via `ui.State.Set` or `root.Post`.
 ::
 
 ::callout
 +++
 type = "tip"
-title = "Contrast win.Update(fn) vs. view.Post(fn)"
+title = "Contrast win.Update(fn) vs. root.Post(fn)"
 +++
-`win.Update(fn)` always follows `fn` with `win.Invalidate()`, marking the entire root scope dirty (`onHostChanged`). `view.Post(fn)` runs `fn` on the UI thread with **zero root rebuild**—only scopes subscribed to any `ui.State` mutated inside `fn` rebuild.
+`win.Update(fn)` always follows `fn` with `win.Invalidate()`, marking the entire root scope dirty (`onHostChanged`). `root.Post(fn)` runs `fn` on the UI thread with **zero root rebuild**—only scopes subscribed to any `ui.State` mutated inside `fn` rebuild.
 ::
 
 ## Fit-to-Content Windows (`FitContent`)
@@ -458,7 +458,7 @@ wires = [
 
 Understanding what runs synchronously versus asynchronously during teardown prevents data loss and leaked resources:
 
-- **`Window.Destroy()` and `Root.Detach()`:** Closing or destroying a window synchronously invokes `Root.Detach()`, which unmounts the entire retained tree, runs `Node.OnUnmount` callbacks and [`ui.Use`](./views-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse--nodeonunmount) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all view timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./views-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
+- **`Window.Destroy()` and `Root.Detach()`:** Closing or destroying a window synchronously invokes `Root.Detach()`, which unmounts the entire retained tree, runs `Node.OnUnmount` callbacks and [`ui.Use`](./roots-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse--nodeonunmount) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all root timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./roots-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
 - **`App.Exit(code)`:** Destroys open windows (running `Root.Detach()`), saves `WindowStateStore`, and calls `os.Exit(code)` immediately. It **skips** `OnBeforeQuit`, `Window.OnClose`, `OnWillQuit`, and `OnQuit`, and it does **not** wait for canceled `ui.Task` goroutines to finish exiting.
 - **Flushing background `ui.Task` work cleanly:** If background tasks must finish writing to disk or closing network connections before process exit, wait for them with a bounded timeout inside `App.OnWillQuit` or `App.OnQuit`:
 
@@ -466,8 +466,8 @@ Understanding what runs synchronously versus asynchronously during teardown prev
 etch.App.OnQuit(func() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := view.WaitTasks(ctx); err != nil {
-		log.Printf("shutdown flush timed out (%d tasks still active): %v", view.ActiveTasks(), err)
+	if err := root.WaitTasks(ctx); err != nil {
+		log.Printf("shutdown flush timed out (%d tasks still active): %v", root.ActiveTasks(), err)
 	}
 })
 ```
@@ -523,5 +523,5 @@ func setupLifecycle(openMainWindow func()) {
 
 ## See Also
 
-- [Flyouts & Portals](./flyouts-and-portals.md) · [Views, Scopes & State](./views-scopes-and-state.md) · [Styling & Chrome](./styling-and-chrome.md)
+- [Flyouts & Portals](./flyouts-and-portals.md) · [Roots, Scopes & State](./roots-scopes-and-state.md) · [Styling & Chrome](./styling-and-chrome.md)
 - [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)

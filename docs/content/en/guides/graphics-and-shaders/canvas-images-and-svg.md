@@ -136,7 +136,7 @@ Use `PushOpacity` whenever shapes don't overlap — zero offscreen render target
 | `FillPath` | `(p svg.Path, rule svg.FillRule, col ui.Color)` | GPU curve fill (`FillNonZero` / `FillEvenOdd`); interned by 64-bit `p.Hash()`. |
 | `FillPathBrush` | `(p svg.Path, rule svg.FillRule, br ui.Brush)` | Gradient-filled vector path via curve alpha mask. |
 | `StrokePath` | `(p svg.Path, st svg.StrokeStyle, col ui.Color)` | Expands stroke (`p.ExpandStroke`) and fills contour on GPU. |
-| `DrawSVG` | `(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions)` | Emits compiled `*svg.Doc` (auto-attaches view's `text.System` shaper). |
+| `DrawSVG` | `(doc *svg.Doc, dst geom.RectF, opts ...svg.DrawOptions)` | Emits compiled `*svg.Doc` (auto-attaches root's `text.System` shaper). |
 | `DrawText` | `(x, y float32, layout *text.Layout, col ui.Color)` | Draws shaped layout (atlas for body sizes, outlines for large display). |
 | `DrawTextColored` | `(x, y float32, l *text.Layout, def ui.Color, spans []ui.TextColorSpan)` | Per-rune foreground spans (O(log N) binary search when sorted/disjoint). |
 | `DrawImage` | `(dst geom.RectF, img gpu.ImageHandle, uv geom.RectF, tint ui.Color, radius float32)` | Zero `uv` = full `{0,0,1,1}`; zero `tint` = white. |
@@ -160,7 +160,7 @@ Every surface owns an `ImageCache` capped at :hl[128 MiB]{color="blue"} (`Defaul
 | `DeleteImage` | `(h gpu.ImageHandle) bool` | Frees handle slot from `ImageCache`. |
 
 ::callout{type="warning" title="Two UploadImage lifecycle traps"}
-1. Calling `view.UploadImage` before `etch.NewWindow` attaches `view.Content()` fails with `errViewNotAttached`.
+1. Calling `root.UploadImage` before `etch.NewWindow` attaches `root.Content()` fails with `errViewNotAttached`.
 2. Never retain `*ui.Ctx` across frames — capture `res := c.Resources()` for `ui.Use` disposers. Never call `UploadImage` unconditionally inside a builder.
 ::
 
@@ -242,23 +242,23 @@ var heroPNG []byte
 
 func openMainWindow() {
 	heroHandle := ui.NewState[gpu.ImageHandle](gpu.ImageHandle{})
-	view := ui.New(func(c *ui.Ctx) {
+	root := ui.New(func(c *ui.Ctx) {
 		if h := heroHandle.Get(c); h.Valid() {
 			ui.Image(c, h, ui.ImageOpts{Width: 320, Height: 180, Fit: ui.ImageFitCover})
 		}
 	})
 
 	win, err := etch.NewWindow(etch.WindowOptions{
-		Title: "Gallery", Width: 800, Height: 600, Content: view.Content(),
+		Title: "Gallery", Width: 800, Height: 600, Content: root.Content(),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	if img, _, err := image.Decode(bytes.NewReader(heroPNG)); err == nil {
-		if h, uerr := view.UploadImage(img); uerr == nil {
+		if h, uerr := root.UploadImage(img); uerr == nil {
 			heroHandle.Set(h)
-			win.OnClosed(func() { view.DeleteImage(h) })
+			win.OnClosed(func() { root.DeleteImage(h) })
 		}
 	}
 }

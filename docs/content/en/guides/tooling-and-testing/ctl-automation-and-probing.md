@@ -117,7 +117,7 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
 | `pixel` | `pixel <x> <y>` | **Explain Pixel:** final RGBA/hex, covering `GPUScene` primitives in paint order, and L2 hit stack. |
 | `l1` | `l1` | L1 `Surface`, `Pacer`, [`ChannelBank`](../motion-and-kit/motion.md), `Hit` router, `Probe`, and `SceneStore`. |
 | `xray` | `xray [now\|last\|list\|dump [id]\|clear\|arm]` | Live GPU pools, `ChannelBank`, compiled `RDG` passes; `--live` captures/dumps L0 snapshots. |
-| `tasks` | `tasks [--limit <N>\|clear]` | Inspect/clear active and historical [`ui.Task`](../core/views-scopes-and-state.md) goroutines and leak suspects. |
+| `tasks` | `tasks [--limit <N>\|clear]` | Inspect/clear active and historical [`ui.Task`](../core/roots-scopes-and-state.md) goroutines and leak suspects. |
 | `warnings` | `warnings [--limit <N>\|clear]` | Inspect/clear deduplicated runtime `DevWarning` diagnostics. |
 | `callsites` | `callsites [on\|off\|status]` | Toggle Go `file:line` callsite tracking (enabling triggers full rebuild). |
 

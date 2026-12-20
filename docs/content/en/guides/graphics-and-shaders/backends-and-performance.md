@@ -182,7 +182,7 @@ Three incremental trackers minimize uploads:
 | `ui.AnimateValue` | **L1 → L2** | **Yes** (every moving frame) | `SceneUploadDelta` | Rare animated values driving layout geometry. |
 
 ::callout{type="important" title="Verified runtime limits"}
-- **Per-scope expression caps (`ui/view.go`):** Max :hl[511]{color="amber"} reactive color expressions and :hl[1,023]{color="amber"} reactive float expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.
+- **Per-scope expression caps (`ui/view.go`):** Max :hl[511]{color="amber"} reactive color expressions and :hl[1,023]{color="amber"} reactive channel expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.
 - **Frame `dt` clamp (`ui/view.go`):** Clamped to `[1ms, 33ms]` so springs never explode after OS sleep or debugger pauses.
 - **Focus lookup & subscriptions (`ui/focus.go`):** `Ref.Focus()` is O(1) (inline on the UI thread, auto-marshaled off-thread), and `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` subscribe only to that node or subtree's focus state.
 ::
@@ -257,6 +257,6 @@ Rules to stay on the fast path:
 
 ## See Also
 
-- [Architecture Overview](../getting-started/architecture.md) · [Views, Scopes & State](../core/views-scopes-and-state.md) · [Motion & Springs](../motion-and-kit/motion.md)
+- [Architecture Overview](../getting-started/architecture.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md) · [Motion & Springs](../motion-and-kit/motion.md)
 - [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch ctl` Automation](../tooling-and-testing/ctl-automation-and-probing.md)
 - [API Reference: `etch` & `ui`](../../reference/etch-and-ui-api.md) · [`gfx/gpu`](../../reference/gfx-sys-native-api.md)

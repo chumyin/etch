@@ -16,7 +16,7 @@ For mental models and walkthroughs, start at [Getting Started](../guides/getting
 :::cards{cols=2}
 ::card{title="Package Map & Import Rules" href="/reference/packages" badge="32 Pkgs" description="All 32 public packages, semantic tiers, and TestSemanticTierImportDAG rules."}
 ::
-::card{title="Core & UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained View/Ctx/Scope/Memo, layout, styling, input, Canvas, motion, and DevRoot."}
+::card{title="Core & UI API" href="/reference/etch-and-ui-api" badge="etch · ui" description="App lifecycle, windows, flyouts, screens, retained Root/Ctx/Node/Scope/Memo, layout, styling, input, Canvas, motion, and DevRoot."}
 ::
 ::card{title="Motion & UITest API" href="/reference/motion-and-testing-api" badge="motion · uitest" description="Pure-Go springs, tweens, transitions, scroll physics, and the deterministic headless ui/uitest harness."}
 ::
@@ -50,14 +50,14 @@ label = "Value lifetime tiers and thread-safety boundary in Etch"
 grid = [56, 17]
 parts = [
   { id = "ui_zone", kind = "region", at = [0.5, 0.5], size = [26.5, 16], label = "UI thread only (build / Draw)" },
-  { id = "frame", at = [2, 2.5], size = [23.5, 3.8], label = "Per-frame build values", note = "*ui.Ctx · Handle · Float · *Canvas", accent = true },
+  { id = "frame", at = [2, 2.5], size = [23.5, 3.8], label = "Per-frame build values", note = "*ui.Ctx · Node · Channel · *Canvas", accent = true },
   { id = "ref_ui", at = [2, 7.2], size = [23.5, 3.8], label = "Build-pass & UI queries", note = "State.Get(c) · Ref.Bounds" },
   { id = "main", at = [2, 11.9], size = [23.5, 3.6], label = "etch.App.Run()", note = "must run on main()", fill = "solid" },
 
   { id = "safe_zone", kind = "region", at = [29, 0.5], size = [26.5, 16], label = "Cross-frame / goroutine-safe" },
   { id = "plain", at = [30.5, 2.5], size = [23.5, 3.8], label = "Plain immutable values", note = "Size · Color literal · RectF · Spec" },
   { id = "retained", at = [30.5, 7.2], size = [23.5, 3.8], label = "Retained controllers", note = "State[T] · Ref cmds · ScrollState", fill = "dots" },
-  { id = "os_gpu", at = [30.5, 11.9], size = [23.5, 3.6], label = "OS & GPU handles", note = "Window · Flyout · View · ImageHandle", fill = "hatch" },
+  { id = "os_gpu", at = [30.5, 11.9], size = [23.5, 3.6], label = "OS & GPU objects", note = "Window · Flyout · Root · ImageHandle", fill = "hatch" },
 ]
 wires = [
   { from = "retained.w", to = "ref_ui.e", style = "signal", label = "Post / Set" },
@@ -79,7 +79,7 @@ wires = [
 | Scope | Rule | Notes |
 | :--- | :--- | :--- |
 | `etch` & `sys/*` | Goroutine-safe | `etch`'s `init()` calls `runtime.LockOSThread()`. **`etch.App.Run()` must be called from `main()`.** All other calls marshal automatically (or explicitly via `etch.RunOnMain`). Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY`); use `ui/uitest` for headless CI. |
-| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Node`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `Ref.Bounds`/`Key`, and `View.{Blur,FocusedKey,SyncTextInput}`. |
+| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Node`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `Ref.Bounds`/`Key`, and `Root.{Blur,FocusedKey,SyncTextInput}`. |
 | `*ui.Ref` commands | :hl[Goroutine-safe]{color="green"} | `Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` run inline on the UI thread and marshal via `Root.Post` from background goroutines. |
 | Goroutine-safe `ui` / `gfx/text` | Goroutine-safe | `*ui.State[T]` (`Peek`/`Set`/`Touch`), `*ui.Ref` commands, `*ui.ScrollState` (non-`Ctx` methods), `gfx/text.System`, `*ui.Root` (`Post`, `RequestFrame`, GPU upload/register/delete, `ActiveTasks`, `WaitTasks`). Prefer `ui.Task` for scope-bound async work. |
 
@@ -89,7 +89,7 @@ type = "warning"
 title = "Deferred GPU release & event handlers"
 +++
 - **`OnRelease` callbacks:** Deleting or updating external textures/materials defers `OnRelease` until the GPU fence clears (**3-frame retire ring**). Do not assume synchronous execution or a specific thread.
-- **Event handlers:** Window, menu, tray, and input callbacks run on the main/UI thread. Never block inside them; offload I/O to goroutines (`ui.Task`) and push updates via `State.Set`, `view.Post`, or `etch.RunOnMain`.
+- **Event handlers:** Window, menu, tray, and input callbacks run on the main/UI thread. Never block inside them; offload I/O to goroutines (`ui.Task`) and push updates via `State.Set`, `root.Post`, or `etch.RunOnMain`.
 ::
 
 ### Panic Recovery & Teardown
@@ -103,9 +103,9 @@ Etch does **not** install `recover()` around UI builders, event handlers, `ui.Ta
 ::
 
 - `Window.Destroy()` and `App.Exit(code)` synchronously run `Root.Detach()` (running `Node.OnUnmount` callbacks and LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
-- :hl[`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`]{color="amber"} and calls `os.Exit` without waiting for `ui.Task` goroutines. Use `App.Quit()` and call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit` to flush background work.
+- :hl[`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`]{color="amber"} and calls `os.Exit` without waiting for `ui.Task` goroutines. Use `App.Quit()` and call `root.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit` to flush background work.
 
-### Handle Validity, Sentinel Errors & Zero Values
+### Node & Handle Validity, Sentinel Errors & Zero Values
 
 | Item | Contract |
 | :--- | :--- |

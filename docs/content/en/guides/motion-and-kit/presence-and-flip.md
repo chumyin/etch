@@ -321,12 +321,12 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 | **Reparenting** | Cross-parent moves do not FLIP. | Keep siblings under the same parent (`Grid`, `Wrap`, `Row`, `Col`, or shared `ZStack`). |
 | **Missing / index keys** | No `ui.Key` means no-op; slice index keys swap the wrong items on reorder. | Wrap items in `ui.Key(c, item.StableID, ...)` or set `Anim.Key`. |
 | **Size FLIP + text** | `Size: true` interpolates bg/border/clip without re-wrapping text each frame. | Pair with `.Clip(ui.ClipRect)` or `.Clip(ui.ClipRounded)`. |
-| **`Presence` + FLIP** | Exiting siblings keep occupying layout flow until exit settles. | Float exiting items or trigger sibling FLIP once removed from flow. |
+| **`Presence` + FLIP** | Exiting siblings keep occupying layout flow until exit settles. | Position exiting items with `.Absolute()` or trigger sibling FLIP once removed from flow. |
 
 ## See Also
 
 - [Motion & ChannelBank](./motion.md) — Springs, transitions, `ReduceMotion`, `ui.OnSettle`
 - [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers
-- [Views, Scopes & State](../core/views-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
+- [Roots, Scopes & State](../core/roots-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
 - [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — Overlay transitions built on `ui.Presence`
 - [Etch & UI API Reference](../../reference/etch-and-ui-api.md) — Full `PresenceSpec` and `ui.Anim` signatures

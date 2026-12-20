@@ -59,7 +59,7 @@ import (
 
 func main() {
 	count := ui.NewState(0)
-	view := ui.New(func(c *ui.Ctx) {
+	root := ui.New(func(c *ui.Ctx) {
 		ui.Col(c).Fill().Center().Gap(16).Bg(ui.Hex(0xF8FAFC)).Body(func() {
 			ui.Text(c, fmt.Sprintf("Count: %d", count.Get(c))).FontSize(36).Weight(700).Fg(ui.Hex(0x0F172A))
 			ui.Box(c).PadXY(18, 10).Bg(ui.Hex(0x4F46E5)).Radius(10).
@@ -68,7 +68,7 @@ func main() {
 		})
 	})
 	etch.App.WhenReady(func() {
-		if _, err := etch.NewWindow(etch.WindowOptions{Title: "Counter", Width: 360, Height: 240, Content: view.Content()}); err != nil {
+		if _, err := etch.NewWindow(etch.WindowOptions{Title: "Counter", Width: 360, Height: 240, Content: root.Content()}); err != nil {
 			log.Fatal(err)
 		}
 	})
@@ -136,10 +136,10 @@ dims = [
 | First window & counter app | [Quickstart](./guides/getting-started/quickstart.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
 | Complete multi-pane desktop app | [Notes App Tutorial](./guides/getting-started/tutorial-notes-app.md) | [Package Map](./reference/packages.md) |
 | Scroll, 0px boxes, stale UI & `DevWarning` codes | [Troubleshooting](./guides/getting-started/troubleshooting.md) | [Live Mode & DevTools](./guides/tooling-and-testing/live-mode-and-devtools.md) |
-| Background work (`ui.Task`, `State.Set`, `view.Post`) | [Views, Scopes & State](./guides/core/views-scopes-and-state.md) · [App & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Background work (`ui.Task`, `State.Set`, `root.Post`) | [Roots, Scopes & State](./guides/core/roots-scopes-and-state.md) · [App & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
 | Windows, DPI screens & `StateKey` persistence | [App & Windows](./guides/core/app-and-windows.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
 | OS flyouts, portals, dialogs & focus traps | [Flyouts & Portals](./guides/core/flyouts-and-portals.md) · [Overlays & Focus](./guides/motion-and-kit/kit-overlays-and-focus.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) · [L3 Kit](./reference/kit-api.md) |
-| Rebuilds, memoization & unmount cleanup | [Views, Scopes & State](./guides/core/views-scopes-and-state.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
+| Rebuilds, memoization & unmount cleanup | [Roots, Scopes & State](./guides/core/roots-scopes-and-state.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
 | Flex, Wrap, Grid, Sticky & virtualized lists | [Layout](./guides/core/layout.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
 | Colors, gradients, squircles, blur & Light/Dark themes | [Styling & Chrome](./guides/core/styling-and-chrome.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) · [gfx/sys/native](./reference/gfx-sys-native-api.md) |
 | Shortcuts, focus, IME, DnD & accessibility | [Input, Focus & DnD](./guides/core/input-focus-and-dnd.md) | [`etch` & `ui`](./reference/etch-and-ui-api.md) |
@@ -170,7 +170,7 @@ dims = [
 ::
 
 ::accordion-item{title="2. Core App & UI (7 guides)" name="dir"}
-- [Hub](./guides/core/index.md) · [App & Windows](./guides/core/app-and-windows.md) · [Views, Scopes & State](./guides/core/views-scopes-and-state.md) · [Layout](./guides/core/layout.md) · [Styling & Chrome](./guides/core/styling-and-chrome.md) · [Text & Rich Text](./guides/core/text-and-rich-text.md) · [Input, Focus & DnD](./guides/core/input-focus-and-dnd.md) · [Flyouts & Portals](./guides/core/flyouts-and-portals.md)
+- [Hub](./guides/core/index.md) · [App & Windows](./guides/core/app-and-windows.md) · [Roots, Scopes & State](./guides/core/roots-scopes-and-state.md) · [Layout](./guides/core/layout.md) · [Styling & Chrome](./guides/core/styling-and-chrome.md) · [Text & Rich Text](./guides/core/text-and-rich-text.md) · [Input, Focus & DnD](./guides/core/input-focus-and-dnd.md) · [Flyouts & Portals](./guides/core/flyouts-and-portals.md)
 ::
 
 ::accordion-item{title="3. Motion & L3 Kit (7 guides)" name="dir"}

@@ -154,15 +154,15 @@ Cycle placement via the toolbar button or `go tool etch ctl mount`: **`in_window
 | **Jank** | Budget outliers | Correlates frames over `16.67ms` with wake reason, root rebuilds, dirty scopes, damage, blur passes, GC pauses, and host timings. |
 | **X-Ray** | RDG & pools | Compiled RDG passes (blend, mask, TBDR memoryless), 12 scene/channel counters (`CullMode`, `ScratchRTBytes`, `BufferAgeHits`, etc.), and scope attributions. |
 | **Pixel** | `(x, y)` X-Ray | Final RGBA/hex, covering `GPUScene` primitives in paint order, and L2 hit stack (`TestID` & label). |
-| **Tasks** | [`ui.Task`](../core/views-scopes-and-state.md) | Active/historical goroutines: scope ID, key, status, cancel reason, age, restarts, leak suspects, callsite. |
+| **Tasks** | [`ui.Task`](../core/roots-scopes-and-state.md) | Active/historical goroutines: scope ID, key, status, cancel reason, age, restarts, leak suspects, callsite. |
 | **Atlas** | Memory & heaps | UMA pools, glyph/color/shape atlas pages, image residency, hit regions, UI arena bytes, and Go heap. |
 
 ## Programmatic Diagnostics (`ui.Root.Dev()`)
 
-`(*ui.Root).Dev()` returns a zero-allocation `ui.DevRoot` handle. When `ETCH_DEV` and `ETCH_PROBE_ADDR` are unset, callsite capture, warning tracking, and `DevItemToNode` emission are skipped with zero overhead.
+`(*ui.Root).Dev()` returns a zero-allocation `ui.DevRoot` wrapper. When `ETCH_DEV` and `ETCH_PROBE_ADDR` are unset, callsite capture, warning tracking, and `DevItemToNode` emission are skipped with zero overhead.
 
 ```go [dev_diagnostics.go]
-dv := view.Dev()
+dv := root.Dev()
 dv.SetDiagnostics(true)
 dv.SetCallsites(true)
 
@@ -215,6 +215,6 @@ Process B writes frames to the `8 MiB`/slot `mmap` ring in 6 sections:
 - [CLI Reference (`etch`)](./cli-reference.md)
 - [Automation, Control Plane & Probing (`etch ctl`)](./ctl-automation-and-probing.md)
 - [Testing with `ui/uitest`](./testing-with-uitest.md)
-- [Views, Scopes & State](../core/views-scopes-and-state.md)
+- [Roots, Scopes & State](../core/roots-scopes-and-state.md)
 - [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md)
 - [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev--diagnostics-devroot)

@@ -147,5 +147,5 @@ Two siblings under the same parent shared the same `ui.Key` / `ui.For` key. Retu
 
 ## See Also
 
-- [Quickstart](./quickstart.md) · [Views, Scopes & State](../core/views-scopes-and-state.md) · [Layout](../core/layout.md)
+- [Quickstart](./quickstart.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md) · [Layout](../core/layout.md)
 - [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Backends](../graphics-and-shaders/backends-and-performance.md)

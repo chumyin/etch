@@ -31,7 +31,7 @@ parts = [
   { id = "focus", at = [15.5, 6.7], size = [21.5, 2.7], label = "kit/focus", note = "roving · selection · typeahead", accent = true },
   { id = "direct", at = [15.5, 10.4], size = [21.5, 2.8], label = "edit · pane", note = "IME · scroll · splitters", fill = "dots" },
   { id = "pub", kind = "region", at = [41.5, 2.2], size = [13.5, 11.2], label = "Public APIs only" },
-  { id = "ui", at = [43, 3.8], size = [10.5, 2.5], label = "ui", note = "Handle · Scope · Portal" },
+  { id = "ui", at = [43, 3.8], size = [10.5, 2.5], label = "ui", note = "Node · Scope · Portal" },
   { id = "gfx", at = [43, 7], size = [10.5, 2.5], label = "gfx", note = "text · canvas" },
   { id = "sys", at = [43, 10.2], size = [10.5, 2.5], label = "sys", note = "input · clipboard" },
 ]
@@ -61,7 +61,7 @@ wires = [
 ## Four Composition Patterns
 
 :::tabs{label="Composition patterns"}
-::tab{label="1. Direct Handle" value="handle" badge="Simple"}
+::tab{label="1. Direct Node" value="node" badge="Simple"}
 `Button`, `Link`, `Progress`, `Meter`, `Breadcrumb`, `Toolbar`, `TextInput`, `TextArea` allocate their root node first (preserving enclosing `ui.Key`) and return a pre-wired `ui.Node`.
 
 ```go [primary_button.go]
@@ -126,7 +126,7 @@ wires = [
 
 ## Scope Isolation & Performance
 
-Every stateful `kit/*` widget isolates its dynamic reads inside [`ui.Scope`](../core/views-scopes-and-state.md) or `ui.Memo`:
+Every stateful `kit/*` widget isolates its dynamic reads inside [`ui.Scope`](../core/roots-scopes-and-state.md) or `ui.Memo`:
 
 - Typing in `edit.TextInput` / `TextArea`, toggling `control.Switch`, dragging `control.Slider`, or hovering `overlay.Menu` stays local to that widget.
 - `collection.Table` uses per-column `ui.State[float32]` signals so column resizing updates only that column.

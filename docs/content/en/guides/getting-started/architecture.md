@@ -89,18 +89,18 @@ Unlike immediate-mode frameworks that allocate a fresh widget tree every frame�
 - **Pooled tables:** `textPool` and `interactPool` with free lists, allocated only for nodes that render text or handle input.
 - **Sparse feature maps:** `borders`, `shadows`, `brushes`, `transforms`, `filters`, `grids`, `draws`, `images`, `svgs`, `scrolls`, `materials`, `portals`, `unmounts`, `accesses`—paid for only on nodes that opt into them.
 
-### Value Handles & Fine-Grained Scopes
+### Value Nodes & Fine-Grained Scopes
 
 - **`ui.Node`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Channel` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
 - **Zero-value embeddable controllers:** `ui.State[T]`, `ui.Ref`, and `ui.ScrollState` are usable at their zero value inside plain Go structs. Combined with `ui.Use[T](c, init...) *T`, a stateful widget allocates a single struct on mount instead of separate per-hook allocations.
-- **[`ui.Scope`](../core/views-scopes-and-state.md) & `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `Context`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
+- **[`ui.Scope`](../core/roots-scopes-and-state.md) & `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `EnvKey`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
 - **Keyed & auto-virtualized `ui.For` / `ui.ForN`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items; for comparable item types, `ui.For` automatically diffs `item != prevItem` on parent rebuild. Both `ui.For` (slice-backed) and `ui.ForN` (count-indexed) share the same Fenwick/uniform prefix tree (`forList`) inside scrollable `Col` or `Row` containers to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
 
 ### Layout Cache & Scope-Local Relayout
 
 - `ui.Root.layoutAll` checks `nodeDirtyAnyLayout` and caches per-node measure/arrange results in `measureCacheSlot`.
 - When only inner scopes rebuilt and did not alter their outer box constraints, **scope-local relayout (`tryScopeLocalRelayout`)** finishes layout without walking the full tree.
-- Layout supports Flexbox (`Row`/`Col`), `Wrap`, CSS-style `Grid` (`TrackFixed`, `TrackFr`, `TrackMinMax`, `TrackAuto`, `TrackMinContent`, `TrackMaxContent`, `TrackFitContent`), `ZStack`, floating/inset overlays, viewport-clamped anchored portals (`PortalOpts.AnchorRef`), and `CustomLayout`.
+- Layout supports Flexbox (`Row`/`Col`), `Wrap`, CSS-style `Grid` (`TrackFixed`, `TrackFr`, `TrackMinMax`, `TrackAuto`, `TrackMinContent`, `TrackMaxContent`, `TrackFitContent`), `ZStack`, absolute/inset overlays (`Absolute()`), viewport-clamped anchored portals (`PortalOpts.AnchorRef`), and `CustomLayout`.
 
 ### Retained-Segment Emission
 
@@ -206,6 +206,6 @@ Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl
 
 ## See Also
 
-- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Views, Scopes & State](../core/views-scopes-and-state.md)
+- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md)
 - [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md)
 - [Packages](../../reference/packages.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`motion` & `uitest` API](../../reference/motion-and-testing-api.md)

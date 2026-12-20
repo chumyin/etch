@@ -80,7 +80,7 @@ Design the model so **fine-grained mutations only wake the scopes that depend on
 
 - Each `Note` holds its own `Title *ui.State[string]`{.ts-type}, `Body *ui.State[string]`{.ts-type}, and `Pinned *ui.State[bool]`{.ts-type}. Typing in the editor updates only the active note's `Body` and the sidebar row's preview—never rebuilding every other row in the list.
 - List membership (`Notes *ui.State[[]*Note]`{.ts-type}), search query (`Query *ui.State[string]`{.ts-type}), selection (`SelectedID *ui.State[int]`{.ts-type}), split ratio (`SplitRatio *ui.State[float32]`{.ts-type}), and toast banner state (`ToastText`, `ToastRev`) live on `Store`.
-- `ShowToast(msg)` increments `ToastRev` every time a toast fires so [`c.WakeAfter`](../core/views-scopes-and-state.md) resets the 2.4 s auto-dismiss deadline cleanly if a second toast arrives while the first is still visible.
+- `ShowToast(msg)` increments `ToastRev` every time a toast fires so [`c.WakeAfter`](../core/roots-scopes-and-state.md) resets the 2.4 s auto-dismiss deadline cleanly if a second toast arrives while the first is still visible.
 
 Create `notes/model.go`:
 
@@ -214,7 +214,7 @@ func (s *Store) Filtered(all []*Note, query string) []*Note {
 }
 ```
 
-Deep dive: [Views, Scopes & State](../core/views-scopes-and-state.md).
+Deep dive: [Roots, Scopes & State](../core/roots-scopes-and-state.md).
 
 ## Step 3: Multi-Pane UI, Lists, Editors, Motion, Presence, and FLIP (`notes/view.go`)
 
@@ -291,7 +291,7 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 		store.CreateNote("", "")
 	}, ui.ShortcutOpts{AllowInTextInput: true})
 
-	// Provide theme via Context so descendant ui.Scopes and ui.For rows share the palette cleanly.
+	// Provide theme via EnvKey so descendant ui.Scopes and ui.For rows share the palette cleanly.
 	ui.Provide(c, themeCtx, th, func() {
 		ui.ZStack(c).Fill().Bg(th.bg).Body(func() {
 			pane.SplitPane(
@@ -717,7 +717,7 @@ func main() {
 		{Role: menu.RoleEditMenu},
 	}))
 
-	view := ui.New(func(c *ui.Ctx) {
+	root := ui.New(func(c *ui.Ctx) {
 		notes.Root(c, store, notes.Actions{
 			OnExport: exportNote,
 			OnDelete: confirmDelete,
@@ -734,7 +734,7 @@ func main() {
 			TitleBarStyle:   etch.TitleBarHiddenInset,
 			BackgroundColor: "light-dark(#ffffff, #0b1120)",
 			StateKey:        "folio-main-window",
-			Content:         view.Content(),
+			Content:         root.Content(),
 		})
 		if err != nil {
 			log.Fatalf("create window: %v", err)
@@ -1067,7 +1067,7 @@ title = "Recompiling shaders before raw go build / go test"
 
 ## See Also
 
-- [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md) · [Views, Scopes & State](../core/views-scopes-and-state.md)
+- [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md)
 - [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Kit API](../../reference/kit-api.md)
 - [i18n](../platform-and-system/i18n-and-localization.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md)
 - [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`motion` & `uitest` API](../../reference/motion-and-testing-api.md)
