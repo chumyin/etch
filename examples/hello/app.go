@@ -21,7 +21,7 @@ func Root(c *ui.Ctx) {
 			ui.Col(c).Center().Gap(12).Body(func() {
 				ui.Text(c, fmt.Sprintf("Clicks: %d", n)).FontSize(18).Weight(600).Fg(fg).TestID("count")
 				control.Button(c, func() {
-					count.Update(func(n *int) { *n++ })
+					count.Set(count.Peek() + 1)
 				}, control.ButtonOpts{Label: "Click me", TestID: "increment-btn"}).
 					PadXY(18, 10).Bg(accent).Radius(8).Center().Body(func() {
 					ui.Text(c, "Click me").FontSize(14).Weight(600).Fg(ui.Hex(0xFFFFFF))

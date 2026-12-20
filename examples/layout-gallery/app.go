@@ -69,8 +69,8 @@ func chip(c *ui.Ctx, label string, bg, fg ui.Color) ui.Handle {
 
 // Root builds a responsive gallery showcasing Etch's core layout and visual primitives.
 func Root(c *ui.Ctx) {
-	pageScroll := ui.UseScrollState(c)
-	listScroll := ui.UseScrollState(c)
+	pageScroll := ui.Use[ui.ScrollState](c)
+	listScroll := ui.Use[ui.ScrollState](c)
 	width := ui.UseState(c, float32(0))
 	compact := ui.UseState(c, false)
 	p := paletteFor(c.Env().Dark)

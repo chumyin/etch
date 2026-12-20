@@ -28,8 +28,8 @@ go tool etch shaders ./examples/shader-studio
 
 Etch favors a SwiftUI-style **Model + View** shape over dedicated ViewModels:
 
-- **View-local state** (`hello`, `counter-todo`, `layout-gallery`): `func Root(c *ui.Ctx)` owns reactive state directly with `ui.UseState`, `ui.UseScrollState`, and `state.Update(...)` — no wrapper `Model` struct needed.
-- **Shared domain state / injectable services** (`showcase` through `workspace-app`): keep a plain `Model` struct when holding multi-field app state, lifecycle resources, or test hooks, and pin default creation with `ui.Use(c, NewModel)` rather than `if m == nil { m = NewModel() }` (which would reset state on every rebuild).
+- **View-local state** (`hello`, `counter-todo`, `layout-gallery`): `func Root(c *ui.Ctx)` owns reactive state directly with `ui.UseState`, `ui.Use[ui.ScrollState](c)`, and `state.Set(...)` — no wrapper `Model` struct needed.
+- **Shared domain state / injectable services** (`showcase` through `workspace-app`): keep a plain `Model` struct when holding multi-field app state, lifecycle resources, or test hooks, and pin default creation with `ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })` rather than `if m == nil { m = NewModel() }` (which would reset state on every rebuild).
 
 ## Index (Simple to Complex)
 
@@ -38,13 +38,13 @@ Etch favors a SwiftUI-style **Model + View** shape over dedicated ViewModels:
 | 1 | [`hello`](./hello) | `go run ./examples/hello` | Minimal greeting and counter with light/dark-aware colors. |
 | 2 | [`counter-todo`](./counter-todo) | `go run ./examples/counter-todo` | Stateful todo list with keyed `ui.For`, inline add, filters, toggle, delete, and bounded scrolling. |
 | 3 | [`layout-gallery`](./layout-gallery) | `go run ./examples/layout-gallery` | Flex, `ZStack`, `Wrap`, min/max bounds, borders, shadows, gradients, clipping, nested scroll, and responsive breakpoints. |
-| 4 | [`showcase`](./showcase) | library (`go test ./examples/showcase`) | Compact multi-tab library demo combining controls, `ui.Viewport`, `ui.SVG`, and a popover. |
+| 4 | [`showcase`](./showcase) | library (`go test ./examples/showcase`) | Compact multi-tab library demo combining controls, `ui.ForN`, `ui.SVG`, and a popover. |
 | 5 | [`controls-forms`](./controls-forms) | `go run ./examples/controls-forms` | Comprehensive form controls, validation errors, tab focus, `SelectionModel`, and window shortcuts. |
 | 6 | [`overlays-nav`](./overlays-nav) | `go run ./examples/overlays-nav` | Tabs, breadcrumbs, segmented control, toolbar, split panes, menu bar, tooltips, popover, context menu, dialogs, sheet, toasts, and anchored flyouts. |
 | 7 | [`dnd-clipboard`](./dnd-clipboard) | `go run ./examples/dnd-clipboard` | Internal Kanban drag-and-drop, external file drop, `OnPan` gesture pad, selectable text copy hooks, `sys/clipboard`, and cursor gallery. |
-| 8 | [`motion-physics`](./motion-physics) | `go run ./examples/motion-physics` | Spring presets, live stiffness/damping tuner, easing tracks, continuous `Bind*` animations, `ui.Presence`, staggered transitions, and `ReduceMotion`. |
+| 8 | [`motion-physics`](./motion-physics) | `go run ./examples/motion-physics` | Spring presets, live stiffness/damping tuner, easing tracks, continuous `h.Bind()` animations, `ui.Presence`, staggered transitions, and `ReduceMotion`. |
 | 9 | [`canvas-svg`](./canvas-svg) | `go run ./examples/canvas-svg` | Immediate-mode `ui.Canvas` gradients/paths/text/charts, freehand drawing pad with pointer capture, `gfx/svg` tinting, and procedural `ui.Image` uploads. |
-| 10 | [`shader-studio`](./shader-studio) | `go run ./examples/shader-studio` | AOT-compiled `aurora.etch.wgsl` shader with CPU software fallback, `ui.Every` animation loop, pointer/mode/slider uniforms, `ui.Shader`, and `Canvas.DrawShader`. |
+| 10 | [`shader-studio`](./shader-studio) | `go run ./examples/shader-studio` | AOT-compiled `aurora.etch.wgsl` shader with CPU software fallback, `c.WakeAfter` animation loop, pointer/mode/slider uniforms, `ui.Shader`, and `Canvas.DrawShader`. |
 | 11 | [`system-desktop`](./system-desktop) | `go run ./examples/system-desktop` | Desktop integration: theme override, live `i18n`/locale switching, paths, guarded dialogs/shell/spelling, native menus, screen/window controls, and signed mock updater. |
 | 12 | [`virtual-table`](./virtual-table) | `go run ./examples/virtual-table` | Virtualized 50,000-row table with pinned header, sorting, search/level filtering, keyboard and `Shift` range selection, detail drawer, and CSV export. |
 | 13 | [`workspace-app`](./workspace-app) | `go run ./examples/workspace-app` | 3-column split-pane notes workspace with tree explorer, tabs, `Cmd/Ctrl+K` command palette, editor/preview, sparkline, overlays, `sys/theme`, `i18n`, and a secondary Preferences window. |
@@ -56,13 +56,13 @@ Etch favors a SwiftUI-style **Model + View** shape over dedicated ViewModels:
 | `hello` | `Scope`, `Col`, `State`, light/dark `Env` | `Button` | — | — | — | — |
 | `counter-todo` | Keyed `ui.For`, `RichText`, `.Scroll` | `Button`, `TextInput` | — | — | — | `sys/input` (tests) |
 | `layout-gallery` | `Row`, `Col`, `ZStack`, `Wrap`, `Flex`, `OnLayout`, gradients, shadows, clipping, nested scroll | — | — | — | `gfx/geom` | — |
-| `showcase` | `Viewport`, `FixedViewportSource`, `SVG` | `Button`, `Toggle`, `Slider`, `TextInput` | `Tabs`, `Popover` | `ui.Spring` | `gfx/svg` | `sys/input` (tests) |
+| `showcase` | `ForN`, `SVG` | `Button`, `Toggle`, `Slider`, `TextInput` | `Tabs`, `Popover` | `ui.Spring` | `gfx/svg` | `sys/input` (tests) |
 | `controls-forms` | Focus rings, `OnWindowShortcut` | `Button`, `ToggleButton`, `Link`, `Checkbox`, `CheckboxGroup`, `Switch`/`Toggle`, `RadioGroup`, `Slider`, `RangeSlider`, `Progress`, `Meter`, `FormField`, `Disclosure`, `ColorPicker`, `TextInput`, `NumberInput`, `TextArea` | `Select`, `Combobox`, `kit/focus` (`SelectionModel`) | — | `gfx/geom` | `sys/input` |
 | `overlays-nav` | Anchored `OpenFlyout` | `Button`, `Toggle` | `Tabs`, `Breadcrumb`, `Segmented`, `Toolbar`, `SplitPane`, `ScrollArea`, `MenuBar`, `Tooltip`, `Popover`, `ContextMenu`, `Dialog`, `AlertDialog`, `Sheet`, `Toaster` | — | `gfx/geom` | `sys/input` |
 | `dnd-clipboard` | `DragSource`, `DropTarget`, `FileDrop`, `OnPan`, `Selectable` | `Button`, `TextInput` | — | — | — | `sys/clipboard`, `sys/transfer`, `sys/input` |
-| `motion-physics` | `Presence`, `BindTranslateX/Y`, `BindScale`, `BindRotate`, `BindOpacity`, `ReduceMotion` | `Button`, `Slider` | — | `SpringSnappy`/`Gentle`/`Bouncy`/`Critical`, custom `SpringSpec`, `Ease*`, `TransitionSpec` | — | `sys/input` (tests) |
+| `motion-physics` | `Presence`, `h.Bind()` (`TranslateX/Y`, `Scale`, `Rotate`, `Opacity`), `ReduceMotion` | `Button`, `Slider` | — | `SpringSnappy`/`Gentle`/`Bouncy`/`Critical`, custom `SpringSpec`, `Ease*`, `TransitionSpec` | — | `sys/input` (tests) |
 | `canvas-svg` | `Canvas`, pointer capture, `Resources().UploadImage` | `Button` | — | — | `gfx/geom`, `gfx/gpu`, `gfx/svg`, `gfx/text` | `sys/input` (tests) |
-| `shader-studio` | `ui.Shader`, `Canvas.DrawShader`, `ui.Every` | `Button`, `Slider` | — | — | `gfx/geom`, `gfx/gpu`, WGSL AOT + software fallback | `sys/input` (tests) |
+| `shader-studio` | `ui.Shader`, `Canvas.DrawShader`, `c.WakeAfter` | `Button`, `Slider` | — | — | `gfx/geom`, `gfx/gpu`, WGSL AOT + software fallback | `sys/input` (tests) |
 | `system-desktop` | `Window` / `Screen` controls, `TitleBar` insets | `Button`, `TextInput` | `Tabs` | — | `gfx/text` | `i18n`, `sys/theme`, `sys/locale`, `sys/paths`, `sys/dialog`, `sys/menu`, `sys/shell`, `sys/spelling`, `sys/updater` |
 | `virtual-table` | Virtualized `ui.For` (50k rows), `Presence`, keyboard navigation | `Button`, `TextInput` | — | — | `gfx/geom`, `gfx/text` | `sys/input` |
-| `workspace-app` | `Canvas`, `Presence`, `OnShortcut`, secondary `NewWindow` | `Button`, `TextArea` | `SplitPane`, `Tabs`, `TreeView`, `Dialog`, `Combobox`, `Tooltip`, `ContextMenu`, `Toaster`, `kit/focus` | `SpringGentle` | `gfx/geom`, `gfx/text` | `i18n`, `sys/theme`, `sys/input` |
+| `workspace-app` | `Canvas`, `Presence`, `OnWindowShortcut`, secondary `NewWindow` | `Button`, `TextArea` | `SplitPane`, `Tabs`, `TreeView`, `Dialog`, `Combobox`, `Tooltip`, `ContextMenu`, `Toaster`, `kit/focus` | `SpringGentle` | `gfx/geom`, `gfx/text` | `i18n`, `sys/theme`, `sys/input` |

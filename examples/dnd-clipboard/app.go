@@ -142,7 +142,7 @@ func NewModel(clip Clipboard) *Model {
 		ClipStatus:    ui.NewState("Use Copy, Paste, or Clear."),
 		LastCopiedSel: ui.NewState(""),
 		HoveredCursor: ui.NewState("Hover any cursor swatch"),
-		Scroll:        ui.NewScrollState(),
+		Scroll:        &ui.ScrollState{},
 	}
 }
 
@@ -208,7 +208,7 @@ func clampF32(v, lo, hi float32) float32 {
 // Root builds the DnD, Gestures & Clipboard showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, func() *Model { return NewModel(nil) })
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel(nil) })
 	}
 	pal := paletteFor(c.Env().Dark)
 	cards := m.Cards.Get(c)
@@ -384,7 +384,7 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 				ui.ZStack(c).W(ui.Fill).H(ui.Px(110)).Bg(pal.slot).Radius(8).Border(ui.Stroke(1, pal.border)).Center().Clip(ui.ClipRounded).Body(func() {
 					ui.Box(c).Size(ui.Px(54), ui.Px(54)).Bg(pal.accent).Radius(999).TestID("pan-puck").
-						BindTranslate(ui.ConstFloat(px), ui.ConstFloat(py)).
+						Translate(px, py).
 						Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.3), Blur: 10, OffsetY: 3}).
 						Center().
 						OnPan(ui.PanOpts{

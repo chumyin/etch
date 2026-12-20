@@ -107,8 +107,8 @@ func NewModel() *Model {
 		LastAction:    ui.NewState("Ready — explore menus, split panes, tooltips, popovers, and dialogs."),
 		FlyoutPicked:  ui.NewState(""),
 		Toasts:        overlay.NewToastStore(),
-		MainScroll:    ui.NewScrollState(),
-		FlyoutBtnRef:  ui.NewRef(),
+		MainScroll:    &ui.ScrollState{},
+		FlyoutBtnRef:  &ui.Ref{},
 	}
 }
 
@@ -201,15 +201,16 @@ func renderMenuItem(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, st overlay.Me
 func renderTooltipBubble(c *ui.Ctx, h ui.Handle, st overlay.OverlayState, msg string, pal navPalette) {
 	h.Bg(pal.elevated).Radius(6).Border(ui.Stroke(1, pal.border)).PadXY(8, 5).
 		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.3), Blur: 10, OffsetY: 3}).
-		BindOpacity(st.Progress).Body(func() {
-		ui.Text(c, msg).FontSize(11).Fg(pal.text)
-	})
+		Body(func() {
+			ui.Text(c, msg).FontSize(11).Fg(pal.text)
+		})
+	h.Bind().Opacity(st.Progress)
 }
 
 // Root builds the Overlays, Split Panes & Navigation showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 
 	dark := m.DarkMode.Get(c)
@@ -270,7 +271,7 @@ func Root(c *ui.Ctx, m *Model) {
 					renderMenuItem(c, h, item, st, pal)
 				}, overlay.MenuBarOpts{Label: "Application menu", TestID: "menu-bar"})
 				ui.Spacer(c)
-				ui.Text(c, m.LastAction.Get(c)).FontSize(11).Fg(pal.muted).Ellipsis()
+				ui.Text(c, m.LastAction.Get(c)).FontSize(11).Fg(pal.muted).Truncate(ui.TruncateEnd)
 			})
 
 			// Toolbar with Breadcrumb, Attached Tooltip, Attached Popover, Flyout trigger, Segmented density control.
@@ -325,14 +326,15 @@ func Root(c *ui.Ctx, m *Model) {
 					overlay.AttachPopover(c, popBtn, m.PopoverOpen, func(c *ui.Ctx, p overlay.PopoverContent) {
 						p.Handle.W(ui.Px(230)).Bg(pal.elevated).Radius(8).Border(ui.Stroke(1, pal.border)).PadAll(12).Gap(8).
 							Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 4}).
-							BindOpacity(p.State.Progress).Body(func() {
-							ui.Text(c, "Anchored Popover").FontSize(13).Weight(700).Fg(pal.text)
-							ui.Text(c, "Click outside or press Escape to dismiss.").FontSize(11).Fg(pal.muted)
-							control.Button(c, p.Close, control.ButtonOpts{Label: "Done", TestID: "btn-popover-close"}).
-								Bg(pal.accent).Radius(5).PadXY(10, 5).Center().Body(func() {
-								ui.Text(c, "Close").FontSize(11).Weight(600).Fg(ui.Hex(0xFFFFFF))
+							Body(func() {
+								ui.Text(c, "Anchored Popover").FontSize(13).Weight(700).Fg(pal.text)
+								ui.Text(c, "Click outside or press Escape to dismiss.").FontSize(11).Fg(pal.muted)
+								control.Button(c, p.Close, control.ButtonOpts{Label: "Done", TestID: "btn-popover-close"}).
+									Bg(pal.accent).Radius(5).PadXY(10, 5).Center().Body(func() {
+									ui.Text(c, "Close").FontSize(11).Weight(600).Fg(ui.Hex(0xFFFFFF))
+								})
 							})
-						})
+						p.Handle.Bind().Opacity(p.State.Progress)
 					}, overlay.PopoverOpts{Label: "Quick options popover"})
 
 					// Anchored OS Flyout picker button.
@@ -455,7 +457,7 @@ func Root(c *ui.Ctx, m *Model) {
 
 	// Modal Dialog.
 	overlay.Dialog(c, m.DialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
-		d.Backdrop.Bg(ui.RGBA(0, 0, 0, 0.55)).Center().BindOpacity(d.State.Progress).Body(func() {
+		d.Backdrop.Bg(ui.RGBA(0, 0, 0, 0.55)).Center().Body(func() {
 			d.Panel.W(ui.Px(400)).Bg(pal.elevated).Radius(12).Border(ui.Stroke(1, pal.border)).PadAll(20).Gap(12).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 24, OffsetY: 8}).Body(func() {
 				ui.Text(c, "Workspace Settings").FontSize(16).Weight(700).Fg(pal.text)
@@ -474,11 +476,12 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 			})
 		})
+		d.Backdrop.Bind().Opacity(d.State.Progress)
 	}, overlay.DialogOpts{Label: "Workspace Settings", TestID: "modal-dialog"})
 
 	// Destructive AlertDialog.
 	overlay.AlertDialog(c, m.AlertOpen, func(c *ui.Ctx, d overlay.DialogParts) {
-		d.Backdrop.Bg(ui.RGBA(0, 0, 0, 0.6)).Center().BindOpacity(d.State.Progress).Body(func() {
+		d.Backdrop.Bg(ui.RGBA(0, 0, 0, 0.6)).Center().Body(func() {
 			d.Panel.W(ui.Px(360)).Bg(pal.elevated).Radius(12).Border(ui.Stroke(1, pal.danger)).PadAll(20).Gap(12).Body(func() {
 				ui.Text(c, "Delete Workspace?").FontSize(16).Weight(700).Fg(pal.danger)
 				ui.Text(c, "Outside clicks are ignored on AlertDialog. Confirm or cancel explicitly.").FontSize(12).Fg(pal.muted)
@@ -497,11 +500,12 @@ func Root(c *ui.Ctx, m *Model) {
 				})
 			})
 		})
+		d.Backdrop.Bind().Opacity(d.State.Progress)
 	}, overlay.DialogOpts{Label: "Delete Workspace", TestID: "alert-dialog"})
 
 	// Right-docked Sheet drawer.
 	overlay.Sheet(c, m.SheetOpen, overlay.SheetRight, func(c *ui.Ctx, d overlay.DialogParts) {
-		d.Backdrop.Bg(ui.RGBA(0, 0, 0, 0.45)).BindOpacity(d.State.Progress)
+		d.Backdrop.Bg(ui.RGBA(0, 0, 0, 0.45)).Bind().Opacity(d.State.Progress)
 		d.Panel.W(ui.Px(300)).Bg(pal.elevated).Border(ui.Border{Sides: [4]float32{0, 0, 0, 1}, Color: pal.border}).PadAll(18).Gap(12).Body(func() {
 			ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 				ui.Text(c, "Details Sheet").FontSize(16).Weight(700).Fg(pal.text)
@@ -527,18 +531,19 @@ func Root(c *ui.Ctx, m *Model) {
 		}
 		p.Handle.W(ui.Px(290)).Bg(pal.elevated).Radius(8).Border(ui.Stroke(1, stripe)).PadAll(12).Gap(4).
 			Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 4}).
-			BindOpacity(p.State.Progress).Body(func() {
-			ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-				ui.Text(c, p.Item.Spec.Title).FontSize(12).Weight(700).Fg(pal.text)
-				control.Button(c, p.Dismiss, control.ButtonOpts{Label: "Dismiss toast"}).
-					PadXY(4, 1).Radius(4).Body(func() {
-					ui.Text(c, "×").FontSize(12).Fg(pal.muted)
+			Body(func() {
+				ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+					ui.Text(c, p.Item.Spec.Title).FontSize(12).Weight(700).Fg(pal.text)
+					control.Button(c, p.Dismiss, control.ButtonOpts{Label: "Dismiss toast"}).
+						PadXY(4, 1).Radius(4).Body(func() {
+						ui.Text(c, "×").FontSize(12).Fg(pal.muted)
+					})
 				})
+				if p.Item.Spec.Description != "" {
+					ui.Text(c, p.Item.Spec.Description).FontSize(11).Fg(pal.muted)
+				}
 			})
-			if p.Item.Spec.Description != "" {
-				ui.Text(c, p.Item.Spec.Description).FontSize(11).Fg(pal.muted)
-			}
-		})
+		p.Handle.Bind().Opacity(p.State.Progress)
 	}, overlay.ToasterOpts{
 		Position: overlay.ToastBottomRight,
 		Margin:   ui.PadAll(16),
@@ -566,7 +571,8 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 
 			pane.ScrollArea(c, m.MainScroll, func(c *ui.Ctx) {
 				api.Panel(c, TabOverview, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-					h.W(ui.Fill).Gap(12).BindOpacity(st.Progress).Body(func() {
+					h.Bind().Opacity(st.Progress)
+					h.W(ui.Fill).Gap(12).Body(func() {
 						// Context menu target card.
 						ctxCard := ui.Col(c).W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(6).TestID("context-menu-card").Body(func() {
 							ui.Text(c, "Right-Click Context Menu Target").FontSize(14).Weight(700).Fg(pal.text)
@@ -612,7 +618,8 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 				})
 
 				api.Panel(c, TabOverlays, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-					h.W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(10).BindOpacity(st.Progress).Body(func() {
+					h.Bind().Opacity(st.Progress)
+					h.W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(10).Body(func() {
 						ui.Text(c, "Overlay Primitives").FontSize(14).Weight(700).Fg(pal.text)
 						ui.Text(c, "• MenuBar: Keyboard-navigable top application bar").FontSize(12).Fg(pal.muted)
 						ui.Text(c, "• AttachTooltip: Shared HoverDelayGroup warmup").FontSize(12).Fg(pal.muted)
@@ -625,7 +632,8 @@ func renderMainWorkspace(c *ui.Ctx, m *Model, pal navPalette, pad float32) {
 				})
 
 				api.Panel(c, TabInspector, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-					h.W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(8).BindOpacity(st.Progress).Body(func() {
+					h.Bind().Opacity(st.Progress)
+					h.W(ui.Fill).Bg(pal.surface).Radius(10).Border(ui.Stroke(1, pal.border)).PadAll(pad).Gap(8).Body(func() {
 						ui.Text(c, "Activity Log").FontSize(14).Weight(700).Fg(pal.text)
 						ui.Text(c, "Latest action: "+m.LastAction.Get(c)).FontSize(12).Fg(pal.accent)
 						if picked := m.FlyoutPicked.Get(c); picked != "" {

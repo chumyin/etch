@@ -51,7 +51,7 @@ func NewModel() *Model {
 		TargetOn:    ui.NewState(false),
 		CardVisible: ui.NewState(true),
 		StaggerOn:   ui.NewState(true),
-		Scroll:      ui.NewScrollState(),
+		Scroll:      &ui.ScrollState{},
 	}
 }
 
@@ -197,7 +197,7 @@ func dampingLabel(stiffness, damping float64) string {
 // Root builds the Motion & Physics interactive showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 	env := c.Env()
 	p := themePalette(env.Dark)
@@ -255,7 +255,7 @@ func Root(c *ui.Ctx, m *Model) {
 			ui.Row(c).W(ui.Fill).Justify(ui.AlignSpaceBetween).Cross(ui.AlignCenter).Gap(12).Body(func() {
 				ui.Col(c).Gap(2).Body(func() {
 					ui.Text(c, "Motion & Physics").FontSize(22).Weight(700).Fg(p.fg)
-					ui.Text(c, "L1 springs, cubic-bezier curves, ui.Presence transitions, and continuous Bind* channels.").
+					ui.Text(c, "L1 springs, cubic-bezier curves, ui.Presence transitions, and continuous h.Bind() channels.").
 						FontSize(13).Fg(p.muted)
 				})
 				statusCol := p.good
@@ -335,7 +335,7 @@ func Root(c *ui.Ctx, m *Model) {
 							Border(ui.Stroke(1, p.border)).
 							Clip(ui.ClipRounded).
 							Body(func() {
-								ui.Col(c).
+								card := ui.Col(c).
 									Size(ui.Px(128), ui.Px(68)).
 									Center().
 									Gap(2).
@@ -345,19 +345,20 @@ func Root(c *ui.Ctx, m *Model) {
 										ui.ColorStop(1, ui.Hex(0xEC4899)),
 									)).
 									Shadow(ui.Shadow{OffsetY: 6, Blur: 16, Color: ui.HexA(0x4F46E544)}).
-									BindTranslateX(cardShift.Add(c, -26)).
-									BindScale(cardScale).
-									BindRotate(cardTilt).
-									BindOpacity(cardAlpha).
 									TestID("preview-card").
 									Body(func() {
-										ui.Text(c, "Bind* Card").FontSize(13).Weight(700).Fg(ui.Hex(0xFFFFFF))
+										ui.Text(c, "Bind() Card").FontSize(13).Weight(700).Fg(ui.Hex(0xFFFFFF))
 										targetStr := "target: 0"
 										if targetOn {
 											targetStr = "target: 1"
 										}
 										ui.Text(c, targetStr).FontSize(11).Fg(ui.HexA(0xFFFFFFDD))
 									})
+								card.Bind().
+									TranslateX(cardShift.Add(c, -26)).
+									Scale(cardScale).
+									Rotate(cardTilt).
+									Opacity(cardAlpha)
 							})
 					})
 				})
@@ -389,10 +390,9 @@ func Root(c *ui.Ctx, m *Model) {
 								pSpec := ui.PresenceSpec{
 									Enter: spec,
 									Exit:  motion.SpringSpec{Stiffness: 420, Damping: 36, Mass: 1, Instant: reduced},
+									From:  ui.Style{}.Opacity(0).TranslateY(24).Scale(0.88),
 								}
 								ui.Presence(c, cardVisible, pSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									shiftY := ui.Lerp(c, 24, 0, ps.Progress)
-									sc := ui.Lerp(c, 0.88, 1.0, ps.Progress)
 									stateText := "Mounted"
 									if ps.Entering {
 										stateText = "Entering..."
@@ -407,9 +407,6 @@ func Root(c *ui.Ctx, m *Model) {
 										Bg(p.card).
 										Border(ui.Stroke(1, p.accent)).
 										Shadow(ui.Shadow{OffsetY: 6, Blur: 18, Color: ui.HexA(0x00000022)}).
-										BindOpacity(ps.Progress).
-										BindTranslateY(shiftY).
-										BindScale(sc).
 										TestID("presence-panel").
 										Body(func() {
 											ui.Text(c, stateText).FontSize(13).Weight(700).Fg(p.accent)
@@ -456,7 +453,7 @@ func Root(c *ui.Ctx, m *Model) {
 								})
 								tx := ui.Lerp(c, -18, 0, prog)
 								op := ui.Lerp(c, 0.2, 1.0, prog)
-								ui.Row(c).
+								row := ui.Row(c).
 									W(ui.Fill).
 									H(ui.Px(30)).
 									PadXY(12, 0).
@@ -465,13 +462,12 @@ func Root(c *ui.Ctx, m *Model) {
 									Radius(8).
 									Bg(p.elevated).
 									Border(ui.Stroke(1, p.border)).
-									BindTranslateX(tx).
-									BindOpacity(op).
 									TestID(fmt.Sprintf("stagger-item-%d", i)).
 									Body(func() {
 										ui.Text(c, name).FontSize(12).Weight(600).Fg(p.fg)
 										ui.Text(c, fmt.Sprintf("+%dms", i*55)).FontSize(11).Fg(p.muted)
 									})
+								row.Bind().TranslateX(tx).Opacity(op)
 							}
 						})
 					})
@@ -484,7 +480,7 @@ func trackRow(c *ui.Ctx, p palette, label string, x ui.Float, dotCol ui.Color) {
 	ui.Row(c).W(ui.Fill).Cross(ui.AlignCenter).Gap(10).Body(func() {
 		ui.Text(c, label).W(ui.Px(108)).FontSize(11).Weight(600).Fg(p.muted).NoWrap()
 		ui.Box(c).W(ui.Px(252)).H(ui.Px(20)).Radius(10).Bg(p.track).PadXY(4, 0).Cross(ui.AlignCenter).Body(func() {
-			ui.Box(c).Size(ui.Px(14), ui.Px(14)).Radius(7).Bg(dotCol).BindTranslateX(x)
+			ui.Box(c).Size(ui.Px(14), ui.Px(14)).Radius(7).Bg(dotCol).Bind().TranslateX(x)
 		})
 	})
 }

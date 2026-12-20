@@ -130,10 +130,10 @@ func NewModel() *Model {
 		UsernameError: ui.NewState(""),
 		PasswordError: ui.NewState(""),
 		TermsError:    ui.NewState(""),
-		RoleSelectRef: ui.NewRef(),
-		NameFocusRef:  ui.NewRef(),
-		SubmitBtnRef:  ui.NewRef(),
-		Scroll:        ui.NewScrollState(),
+		RoleSelectRef: &ui.Ref{},
+		NameFocusRef:  &ui.Ref{},
+		SubmitBtnRef:  &ui.Ref{},
+		Scroll:        &ui.ScrollState{},
 	}
 }
 
@@ -276,7 +276,7 @@ func renderFieldShell(c *ui.Ctx, p control.FormFieldParts, pal palette, title st
 // Root builds the Controls & Forms showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 
 	// Keyboard submit/reset shortcuts (active even while editing form fields).
@@ -549,7 +549,7 @@ func Root(c *ui.Ctx, m *Model) {
 							ui.Text(c, "Clear").FontSize(12).Weight(600).Fg(ui.Hex(0xFFFFFF))
 						})
 						control.Button(c, func() {}, control.ButtonOpts{Label: "Disabled", Disabled: true}).
-							Bg(pal.inputBg).Radius(6).PadXY(10, 7).Center().BindOpacity(ui.ConstFloat(0.5)).Body(func() {
+							Bg(pal.inputBg).Radius(6).PadXY(10, 7).Center().Opacity(0.5).Body(func() {
 							ui.Text(c, "Disabled").FontSize(12).Fg(pal.muted)
 						})
 						control.ToggleButton(c, m.Pinned, func(c *ui.Ctx, h ui.Handle, on bool) {
@@ -767,7 +767,7 @@ func Root(c *ui.Ctx, m *Model) {
 							ui.Text(c, fmt.Sprintf("Advanced: Accent Color (%s)", control.FormatHexRGBA(pal.accent))).FontSize(12).Weight(600).Fg(pal.text)
 						})
 					}, func(c *ui.Ctx, h ui.Handle, st control.DisclosureState) {
-						h.W(ui.Fill).PadAll(8).Bg(pal.inputBg).Radius(6).BindOpacity(st.Progress).Body(func() {
+						h.W(ui.Fill).PadAll(8).Bg(pal.inputBg).Radius(6).Body(func() {
 							control.ColorPicker(c, m.AccentColor, func(c *ui.Ctx, cp control.ColorPickerParts) {
 								cp.Root.Gap(8).Body(func() {
 									cp.SVPlane().Size(ui.Fill, ui.Px(90)).Radius(6)
@@ -779,6 +779,7 @@ func Root(c *ui.Ctx, m *Model) {
 								})
 							}, control.ColorPickerOpts{Label: "Accent Color", TestID: "color-picker-accent"})
 						})
+						h.Bind().Opacity(st.Progress)
 					}, control.DisclosureOpts{Label: "Advanced appearance", TestID: "disclosure-advanced"})
 				})
 			})

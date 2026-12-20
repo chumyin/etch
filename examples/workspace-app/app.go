@@ -206,8 +206,8 @@ func NewModel() *Model {
 		Activity:      ui.NewState([]float32{3, 7, 5, 11, 8, 14, 10, 16, 12, 18, 15, 20}),
 		Toasts:        overlay.NewToastStore(),
 		PrefsOpen:     ui.NewState(false),
-		EditorScroll:  ui.NewScrollState(),
-		SidebarScroll: ui.NewScrollState(),
+		EditorScroll:  &ui.ScrollState{},
+		SidebarScroll: &ui.ScrollState{},
 		noteSeq:       1,
 	}
 	return m
@@ -266,27 +266,25 @@ func (m *Model) CreateNote() string {
 }
 
 func (m *Model) recordEditActivity() {
-	m.Activity.Update(func(cur *[]float32) {
-		next := slices.Clone(*cur)
-		if len(next) >= 16 {
-			next = next[1:]
-		}
-		last := float32(6)
-		if len(next) > 0 {
-			last = min(next[len(next)-1]+2, 24)
-		}
-		*cur = append(next, last)
-	})
+	next := slices.Clone(m.Activity.Peek())
+	if len(next) >= 16 {
+		next = next[1:]
+	}
+	last := float32(6)
+	if len(next) > 0 {
+		last = min(next[len(next)-1]+2, 24)
+	}
+	m.Activity.Set(append(next, last))
 }
 
 // TogglePreview flips the formatted Markdown preview pane.
 func (m *Model) TogglePreview() {
-	m.ShowPreview.Update(func(v *bool) { *v = !*v })
+	m.ShowPreview.Set(!m.ShowPreview.Peek())
 }
 
 // ToggleInspector flips the right inspector pane.
 func (m *Model) ToggleInspector() {
-	m.ShowInspect.Update(func(v *bool) { *v = !*v })
+	m.ShowInspect.Set(!m.ShowInspect.Peek())
 }
 
 // OpenPreferences opens or focuses the secondary preferences window.
@@ -444,7 +442,8 @@ func toolbarBtn(c *ui.Ctx, p wsPalette, label, tip, testID string, active bool, 
 		ui.Text(c, label, text.Style{Size: 11}).Fg(fg).NoWrap()
 	})
 	return overlay.AttachTooltip(c, h, func(tc *ui.Ctx, th ui.Handle, st overlay.OverlayState) {
-		th.PadXY(8, 4).Radius(5).Bg(p.alt).Border(ui.Border{Width: 1, Color: p.border}).BindOpacity(st.Progress).Body(func() {
+		th.Bind().Opacity(st.Progress)
+		th.PadXY(8, 4).Radius(5).Bg(p.alt).Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
 			ui.Text(tc, tip, text.Style{Size: 11}).Fg(p.fg).NoWrap()
 		})
 	})
@@ -453,7 +452,7 @@ func toolbarBtn(c *ui.Ctx, p wsPalette, label, tip, testID string, active bool, 
 // Root builds the main 3-column workspace window UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 	mode := m.ThemeMode.Get(c)
 	loc := m.LocaleTag.Get(c)
@@ -464,10 +463,11 @@ func Root(c *ui.Ctx, m *Model) {
 		dir = ui.DirRTL
 	}
 
-	ui.Col(c).Fill().Dir(dir).Bg(p.bg).
-		OnShortcut(input.KeyK, input.ModPrimary, func(_ *ui.InputEvent) {
-			m.PaletteOpen.Update(func(v *bool) { *v = !*v })
-		}).Body(func() {
+	ui.OnWindowShortcut(c, input.KeyK, input.ModPrimary, func() {
+		m.PaletteOpen.Set(!m.PaletteOpen.Peek())
+	}, ui.ShortcutOpts{AllowInTextInput: true})
+
+	ui.Col(c).Fill().Dir(dir).Bg(p.bg).Body(func() {
 		// Top toolbar with tooltips & palette trigger.
 		ui.Row(c).W(ui.Fill).H(ui.Px(42)).Bg(p.surface).PadXY(12, 0).Gap(8).
 			Cross(ui.AlignCenter).Border(ui.Border{Width: 1, Color: p.border}).Body(func() {
@@ -580,8 +580,9 @@ func Root(c *ui.Ctx, m *Model) {
 			case overlay.ToastError:
 				accent = p.warn
 			}
+			tp.Handle.Bind().Opacity(tp.State.Progress)
 			tp.Handle.W(ui.Px(260)).Bg(p.surface).Radius(8).PadAll(10).Gap(4).
-				Border(ui.Border{Width: 1, Color: accent}).BindOpacity(tp.State.Progress).Body(func() {
+				Border(ui.Border{Width: 1, Color: accent}).Body(func() {
 				ui.Text(tc, tp.Item.Spec.Title, text.Style{Size: 12, Weight: 600}).Fg(p.fg).NoWrap()
 				if tp.Item.Spec.Description != "" {
 					ui.Text(tc, tp.Item.Spec.Description, text.Style{Size: 11}).Fg(p.muted)
@@ -626,7 +627,7 @@ func renderSidebar(c *ui.Ctx, m *Model, p wsPalette, h ui.Handle) {
 				indent := float32((st.Level - 1) * 12)
 				nh.W(ui.Fill).H(ui.Px(26)).PadTRBL(0, 6, 0, 6+indent).Radius(5).Bg(bg).Cross(ui.AlignCenter).
 					TestID("tree-" + item.ID).Body(func() {
-					ui.Text(tc, prefix+item.Title, text.Style{Size: 12}).Fg(p.fg).Ellipsis().NoWrap()
+					ui.Text(tc, prefix+item.Title, text.Style{Size: 12}).Fg(p.fg).Truncate(ui.TruncateEnd).NoWrap()
 				})
 			}, collection.TreeOpts[*NoteNode]{
 				ItemKey:     func(n *NoteNode) string { return n.ID },
@@ -682,7 +683,8 @@ func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handl
 					return
 				}
 				api.Panel(tc, active, func(pc *ui.Ctx, ph ui.Handle, ps nav.TabPanelState) {
-					ph.W(ui.Fill).H(ui.Flex(1)).PadAll(12).Gap(12).BindOpacity(ps.Progress).Body(func() {
+					ph.Bind().Opacity(ps.Progress)
+					ph.W(ui.Fill).H(ui.Flex(1)).PadAll(12).Gap(12).Body(func() {
 						ui.Row(pc).Fill().Gap(12).Body(func() {
 							edit.TextArea(pc, noteState, edit.TextAreaOpts{
 								Label:  "Note Editor",
@@ -698,10 +700,11 @@ func renderEditorArea(c *ui.Ctx, m *Model, p wsPalette, tr wsStrings, h ui.Handl
 							ui.Presence(pc, showPreview, ui.PresenceSpec{
 								Enter: ui.SpringGentle(),
 								Exit:  ui.SpringGentle(),
-							}, func(pvc *ui.Ctx, pvs ui.PresenceState) {
+								From:  ui.Style{}.Opacity(0),
+							}, func(pvc *ui.Ctx, _ ui.PresenceState) {
 								ui.Col(pvc).W(ui.Flex(1)).H(ui.Fill).Bg(p.surface).Radius(8).PadAll(12).Gap(6).
 									Border(ui.Border{Width: 1, Color: p.border}).
-									BindOpacity(pvs.Progress).TestID("markdown-preview").
+									TestID("markdown-preview").
 									Clip(ui.ClipRect).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
 									ui.Col(pvc).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
 										ui.Text(pvc, strings.ToUpper(tr.Preview), text.Style{Size: 10, Weight: 600}).Fg(p.muted).NoWrap()

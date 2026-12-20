@@ -591,7 +591,7 @@ func (m *Model) ToggleFullscreen() {
 	if m.Hooks.ToggleFullscreen != nil {
 		m.Hooks.ToggleFullscreen()
 	} else {
-		m.Fullscreen.Update(func(v *bool) { *v = !*v })
+		m.Fullscreen.Set(!m.Fullscreen.Peek())
 	}
 	m.LastAction.Set(fmt.Sprintf("Fullscreen toggled: %v", m.Fullscreen.Peek()))
 }
@@ -601,18 +601,15 @@ func (m *Model) ToggleMaximize() {
 	if m.Hooks.ToggleMaximize != nil {
 		m.Hooks.ToggleMaximize()
 	} else {
-		m.Maximized.Update(func(v *bool) { *v = !*v })
+		m.Maximized.Set(!m.Maximized.Peek())
 	}
 	m.LastAction.Set(fmt.Sprintf("Maximize toggled: %v", m.Maximized.Peek()))
 }
 
 // ToggleMinSize toggles enforcing a 900x640 minimum window size.
 func (m *Model) ToggleMinSize() {
-	var next bool
-	m.EnforceMin.Update(func(v *bool) {
-		*v = !*v
-		next = *v
-	})
+	next := !m.EnforceMin.Peek()
+	m.EnforceMin.Set(next)
 	w, h := 0, 0
 	if next {
 		w, h = 900, 640
@@ -753,11 +750,8 @@ func (m *Model) CheckUpdates() {
 		m.UpdateStatus.Set("Check failed: " + err.Error())
 		return
 	}
-	var prevChecks int
-	m.UpdateChecks.Update(func(v *int) {
-		prevChecks = *v
-		*v++
-	})
+	prevChecks := m.UpdateChecks.Peek()
+	m.UpdateChecks.Set(prevChecks + 1)
 	m.UpdateETagHit.Set(prevChecks > 0)
 	if up == nil {
 		m.UpdateStatus.Set("Already up to date")
@@ -842,14 +836,14 @@ func actionButton(c *ui.Ctx, p palette, label, testID string, active bool, onCli
 func kvRow(c *ui.Ctx, p palette, k, v string) {
 	ui.Row(c).W(ui.Fill).Gap(10).PadXY(0, 3).Cross(ui.AlignCenter).Body(func() {
 		ui.Text(c, k, text.Style{Size: 12}).W(ui.Px(140)).Fg(p.muted).NoWrap()
-		ui.Text(c, v, text.Style{Size: 12}).W(ui.Flex(1)).Fg(p.fg).Ellipsis().NoWrap()
+		ui.Text(c, v, text.Style{Size: 12}).W(ui.Flex(1)).Fg(p.fg).Truncate(ui.TruncateEnd).NoWrap()
 	})
 }
 
 // Root builds the full System & Desktop Integration UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, func() *Model { return NewModel(nil) })
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel(nil) })
 	}
 	mode := m.ThemeMode.Get(c)
 	loc := m.LocaleTag.Get(c)
@@ -954,7 +948,7 @@ func Root(c *ui.Ctx, m *Model) {
 		// Status bar
 		ui.Row(c).W(ui.Fill).H(ui.Px(30)).Bg(p.surface).Radius(6).PadXY(12, 0).Gap(12).
 			Border(ui.Border{Width: 1, Color: p.border}).Cross(ui.AlignCenter).Body(func() {
-			ui.Text(c, m.LastAction.Get(c), text.Style{Size: 12}).W(ui.Flex(1)).Fg(p.fg).TestID("status-bar").Ellipsis().NoWrap()
+			ui.Text(c, m.LastAction.Get(c), text.Style{Size: 12}).W(ui.Flex(1)).Fg(p.fg).TestID("status-bar").Truncate(ui.TruncateEnd).NoWrap()
 			ui.Text(c, fmt.Sprintf("AppMenu:%v  WinMenu:%v", menu.AppMenuSupported(), menu.WindowMenuSupported()),
 				text.Style{Size: 11}).Fg(p.muted).NoWrap()
 		})

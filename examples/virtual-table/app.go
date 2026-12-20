@@ -188,8 +188,8 @@ func NewModel(n int) *Model {
 		Selection:    ui.NewState(SelectionSnapshot{Selected: map[int]struct{}{}, Anchor: -1}),
 		DrawerOpen:   ui.NewState(false),
 		ExportInfo:   ui.NewState("Ready"),
-		Scroll:       ui.NewScrollState(),
-		TableRef:     ui.NewRef(),
+		Scroll:       &ui.ScrollState{},
+		TableRef:     &ui.Ref{},
 		vpHeightDIP:  420,
 	}
 	m.Recompute()
@@ -269,7 +269,7 @@ func (m *Model) Recompute() {
 // ToggleSort switches sort column or reverses direction when clicking the active column.
 func (m *Model) ToggleSort(col SortColumn) {
 	if m.SortCol.Peek() == col {
-		m.SortAsc.Update(func(v *bool) { *v = !*v })
+		m.SortAsc.Set(!m.SortAsc.Peek())
 	} else {
 		m.SortCol.Set(col)
 		m.SortAsc.Set(true)
@@ -397,7 +397,7 @@ func (m *Model) HandleKey(ev *ui.InputEvent) bool {
 		moved = true
 	case input.KeyEnter:
 		if cur >= 0 && cur < len(rows) {
-			m.DrawerOpen.Update(func(v *bool) { *v = !*v })
+			m.DrawerOpen.Set(!m.DrawerOpen.Peek())
 		}
 		ev.StopPropagation()
 		return true
@@ -562,7 +562,7 @@ var tableCols = []colSpec{
 // Root builds the 50,000-row virtualized data table UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, func() *Model { return NewModel(DefaultRowCount) })
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel(DefaultRowCount) })
 	}
 	p := makePalette(c.Env().Dark)
 	rows := m.FilteredRows.Get(c)
@@ -615,7 +615,7 @@ func Root(c *ui.Ctx, m *Model) {
 				msFg = ui.Hex(0xFFFFFF)
 			}
 			control.Button(c, func() {
-				m.MultiSelect.Update(func(v *bool) { *v = !*v })
+				m.MultiSelect.Set(!m.MultiSelect.Peek())
 			}, control.ButtonOpts{
 				Label:  "Multi-Select",
 				TestID: "btn-multiselect",
@@ -709,12 +709,12 @@ func Root(c *ui.Ctx, m *Model) {
 							}
 							h.Body(func() {
 								ui.Text(rc, strconv.Itoa(r.ID), text.Style{Size: 11}).W(ui.Px(74)).Fg(p.muted).NoWrap()
-								ui.Text(rc, r.Service, text.Style{Size: 11}).W(ui.Px(110)).Fg(p.fg).Ellipsis().NoWrap()
-								ui.Text(rc, r.Region, text.Style{Size: 11}).W(ui.Px(120)).Fg(p.muted).Ellipsis().NoWrap()
+								ui.Text(rc, r.Service, text.Style{Size: 11}).W(ui.Px(110)).Fg(p.fg).Truncate(ui.TruncateEnd).NoWrap()
+								ui.Text(rc, r.Region, text.Style{Size: 11}).W(ui.Px(120)).Fg(p.muted).Truncate(ui.TruncateEnd).NoWrap()
 								ui.Text(rc, r.Level, text.Style{Size: 11, Weight: 600}).W(ui.Px(76)).Fg(levelColor(p, r.Level)).NoWrap()
 								ui.Text(rc, fmt.Sprintf("%.1f ms", r.LatencyMs), text.Style{Size: 11}).W(ui.Px(88)).Fg(p.fg).NoWrap()
 								ui.Text(rc, fmt.Sprintf("%d MB", r.MemoryMB), text.Style{Size: 11}).W(ui.Px(88)).Fg(p.muted).NoWrap()
-								ui.Text(rc, r.Message, text.Style{Size: 11}).W(ui.Flex(1)).Fg(p.fg).Ellipsis().NoWrap()
+								ui.Text(rc, r.Message, text.Style{Size: 11}).W(ui.Flex(1)).Fg(p.fg).Truncate(ui.TruncateEnd).NoWrap()
 							})
 						}, ui.ForOpts{
 							UniformExtent: rowHeightDIP,
@@ -728,11 +728,11 @@ func Root(c *ui.Ctx, m *Model) {
 			ui.Presence(c, drawerOpen, ui.PresenceSpec{
 				Enter: ui.SpringSnappy(),
 				Exit:  ui.SpringSnappy(),
-			}, func(dc *ui.Ctx, ps ui.PresenceState) {
+				From:  ui.Style{}.Opacity(0),
+			}, func(dc *ui.Ctx, _ ui.PresenceState) {
 				row, hasRow := m.ActiveRow()
 				ui.Col(dc).W(ui.Px(260)).H(ui.Fill).Bg(p.surface).Radius(8).PadAll(14).Gap(8).
 					Border(ui.Border{Width: 1, Color: p.border}).
-					BindOpacity(ps.Progress).
 					TestID("detail-drawer").Body(func() {
 					ui.Row(dc).W(ui.Fill).Cross(ui.AlignCenter).Body(func() {
 						ui.Text(dc, "Row Details", text.Style{Size: 14, Weight: 600}).Fg(p.fg).NoWrap()

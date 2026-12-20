@@ -70,7 +70,7 @@ func Root(c *ui.Ctx) {
 	})
 	draft := ui.UseState(c, "")
 	filter := ui.UseState(c, FilterAll)
-	scroll := ui.UseScrollState(c)
+	scroll := ui.Use[ui.ScrollState](c)
 	nextID := ui.UseState(c, 4)
 
 	add := func(raw string) bool {
@@ -81,9 +81,11 @@ func Root(c *ui.Ctx) {
 		id := nextID.Peek()
 		nextID.Set(id + 1)
 		item := &TodoItem{ID: id, Title: title, Done: ui.NewState(false)}
-		items.Update(func(list *[]*TodoItem) {
-			*list = append(*list, item)
-		})
+		list := items.Peek()
+		next := make([]*TodoItem, len(list)+1)
+		copy(next, list)
+		next[len(list)] = item
+		items.Set(next)
 		draft.Set("")
 		return true
 	}
@@ -99,27 +101,25 @@ func Root(c *ui.Ctx) {
 	}
 
 	remove := func(id int) {
-		items.Update(func(list *[]*TodoItem) {
-			out := make([]*TodoItem, 0, len(*list))
-			for _, it := range *list {
-				if it.ID != id {
-					out = append(out, it)
-				}
+		list := items.Peek()
+		out := make([]*TodoItem, 0, len(list))
+		for _, it := range list {
+			if it.ID != id {
+				out = append(out, it)
 			}
-			*list = out
-		})
+		}
+		items.Set(out)
 	}
 
 	clearCompleted := func() {
-		items.Update(func(list *[]*TodoItem) {
-			out := make([]*TodoItem, 0, len(*list))
-			for _, it := range *list {
-				if !it.Done.Peek() {
-					out = append(out, it)
-				}
+		list := items.Peek()
+		out := make([]*TodoItem, 0, len(list))
+		for _, it := range list {
+			if !it.Done.Peek() {
+				out = append(out, it)
 			}
-			*list = out
-		})
+		}
+		items.Set(out)
 	}
 
 	derived := func(c *ui.Ctx) (visible []*TodoItem, active, done int) {

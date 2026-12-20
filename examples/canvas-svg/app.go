@@ -109,7 +109,7 @@ func NewModel() *Model {
 		TintIdx:     ui.NewState(0),
 		PatternMode: ui.NewState(0),
 		StrokeCount: ui.NewState(0),
-		Scroll:      ui.NewScrollState(),
+		Scroll:      &ui.ScrollState{},
 	}
 }
 
@@ -392,7 +392,7 @@ func drawFreehand(cv *ui.Canvas, rect geom.RectF, strokes []inkStroke, p palette
 // Root builds the Canvas, SVG & Procedural Image showcase UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 	p := themePalette(c.Env().Dark)
 	dsIdx := m.DatasetIdx.Get(c) % len(datasets)
@@ -413,7 +413,7 @@ func Root(c *ui.Ctx, m *Model) {
 	activeTint := tintColors[tintIdx%len(tintColors)]
 
 	// Upload procedural image cleanly inside a disposable slot.
-	slot := ui.Use(c, func() *procImageSlot { return &procImageSlot{} })
+	slot := ui.Use[procImageSlot](c)
 	if !slot.hasInit || slot.mode != patternMode {
 		slot.Dispose()
 		slot.mode = patternMode
@@ -576,7 +576,7 @@ func Root(c *ui.Ctx, m *Model) {
 					ui.Row(c).W(ui.Fill).Justify(ui.AlignSpaceBetween).Cross(ui.AlignCenter).Body(func() {
 						ui.Text(c, "Procedural ui.Image").FontSize(14).Weight(700).Fg(p.fg)
 						chipButton(c, p, "next-pattern", "Next Pattern", false, func() {
-							m.PatternMode.Update(func(v *int) { *v = (*v + 1) % 3 })
+							m.PatternMode.Set((m.PatternMode.Peek() + 1) % 3)
 						})
 					})
 					ui.Row(c).W(ui.Fill).Gap(10).Cross(ui.AlignCenter).Body(func() {

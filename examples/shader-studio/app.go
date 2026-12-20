@@ -124,7 +124,7 @@ func NewModel() *Model {
 		Mode:      ui.NewState(0),
 		PointerX:  ui.NewState(float32(0.5)),
 		PointerY:  ui.NewState(float32(0.45)),
-		Scroll:    ui.NewScrollState(),
+		Scroll:    &ui.ScrollState{},
 	}
 }
 
@@ -213,7 +213,7 @@ func uniformSlider(c *ui.Ctx, p palette, testID, label string, val *ui.State[flo
 // Root builds the Shader Studio interactive UI.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 	p := themePalette(c.Env().Dark)
 	playing := m.Playing.Get(c)
@@ -225,9 +225,24 @@ func Root(c *ui.Ctx, m *Model) {
 	px := m.PointerX.Get(c)
 	py := m.PointerY.Get(c)
 
-	ui.Every(c, playing, 33*time.Millisecond, func() {
-		m.Time.Update(func(v *float32) { *v += 0.033 })
-	})
+	type animClock struct {
+		running   bool
+		startedAt time.Duration
+		baseTime  float32
+	}
+	clk := ui.Use[animClock](c)
+	if playing {
+		now := c.Now()
+		if !clk.running || clk.baseTime != tVal {
+			clk.running = true
+			clk.startedAt = now
+			clk.baseTime = tVal
+		}
+		tVal += float32((now - clk.startedAt).Seconds())
+		c.WakeAfter(33 * time.Millisecond)
+	} else if clk.running {
+		clk.running = false
+	}
 
 	params := AuroraParams{
 		Time:      tVal,
@@ -254,9 +269,14 @@ func Root(c *ui.Ctx, m *Model) {
 						playLbl = "Play"
 					}
 					studioButton(c, p, "toggle-play", playLbl, playing, func() {
-						m.Playing.Update(func(v *bool) { *v = !*v })
+						if m.Playing.Peek() && clk.running {
+							m.Time.Set(clk.baseTime + float32((c.Now() - clk.startedAt).Seconds()))
+							clk.running = false
+						}
+						m.Playing.Set(!m.Playing.Peek())
 					})
 					studioButton(c, p, "reset-time", "Reset", false, func() {
+						clk.running = false
 						m.Time.Set(0)
 						m.PointerX.Set(0.5)
 						m.PointerY.Set(0.45)

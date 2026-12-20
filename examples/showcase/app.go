@@ -44,7 +44,7 @@ func NewModel() *Model {
 		SliderVal: ui.NewState(42.0),
 		Query:     ui.NewState("Etch 1.0"),
 		PopOpen:   ui.NewState(false),
-		Scroll:    ui.NewScrollState(),
+		Scroll:    &ui.ScrollState{},
 		SVGDoc:    doc,
 	}
 }
@@ -52,7 +52,7 @@ func NewModel() *Model {
 // Root builds the declarative multi-page Showcase UI cleanly on Etch 1.0 Shape B+.
 func Root(c *ui.Ctx, m *Model) {
 	if m == nil {
-		m = ui.Use(c, NewModel)
+		m = ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })
 	}
 	dark := m.DarkMode.Get(c)
 	bg := ui.Hex(0xF8FAFC)
@@ -101,17 +101,19 @@ func Root(c *ui.Ctx, m *Model) {
 			}).Gap(8)
 
 			api.Panel(c, TabControls, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(16).BindOpacity(st.Progress).Body(func() {
+				h.Bind().Opacity(st.Progress)
+				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(16).Body(func() {
 					ui.Col(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
 						clicks := m.Clicks.Get(c)
 						shift := ui.Spring(c, float32(clicks*8), ui.SpringSnappy())
 						ui.Row(c).Gap(10).Body(func() {
-							control.Button(c, func() {
+							btn := control.Button(c, func() {
 								m.Clicks.Set(m.Clicks.Peek() + 1)
 							}, control.ButtonOpts{Label: "Increment"}).
-								Size(ui.Px(120), ui.Px(34)).Bg(accent).Radius(6).BindTranslateX(shift).Body(func() {
+								Size(ui.Px(120), ui.Px(34)).Bg(accent).Radius(6).Body(func() {
 								ui.Text(c, fmt.Sprintf("Count: %d", clicks)).Fg(ui.Hex(0xFFFFFF)).FontSize(13)
 							})
+							btn.Bind().TranslateX(shift)
 							control.Toggle(c, m.DarkMode, func(c *ui.Ctx, th ui.Handle, on bool) {
 								tBg := ui.Hex(0x475569)
 								if on {
@@ -136,13 +138,14 @@ func Root(c *ui.Ctx, m *Model) {
 			})
 
 			api.Panel(c, TabList, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-				src := ui.FixedViewportSource(10000, 28, func(c *ui.Ctx, idx int) {
-					ui.Row(c).Size(ui.Fill, ui.Px(28)).Bg(bg).PadXY(10, 0).Body(func() {
-						ui.Text(c, fmt.Sprintf("Viewport Row #%d", idx)).Fg(fg).FontSize(12)
-					})
-				})
 				h.Size(ui.Fill, ui.Px(260)).Bg(panelBg).Radius(8).PadAll(8).Body(func() {
-					ui.Viewport(c, m.Scroll, src).Size(ui.Fill, ui.Px(244))
+					ui.Col(c).Size(ui.Fill, ui.Px(244)).Scroll(ui.ScrollOpts{State: m.Scroll, Axes: ui.ScrollVertical}).Body(func() {
+						ui.ForN(c, 10000, func(c *ui.Ctx, idx int) {
+							ui.Row(c).Size(ui.Fill, ui.Px(28)).Bg(bg).PadXY(10, 0).Body(func() {
+								ui.Text(c, fmt.Sprintf("Row #%d", idx)).Fg(fg).FontSize(12)
+							})
+						}, ui.ForOpts{UniformExtent: 28})
+					})
 				})
 			})
 
