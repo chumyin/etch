@@ -97,7 +97,7 @@ dims = [
 ::::chapter
 +++
 title = "Smooth without\nwaking your code"
-lead = "Springs, transitions, scrolling, hover and layout moves all step in the compositor at display rate. Your Go code runs only when state changes, and an idle window draws nothing at all."
+lead = "Springs, transitions, scrolling, hover, press, focus and layout moves all step in the compositor at display rate. Your Go code runs only when state changes, and an idle window draws nothing at all."
 +++
 
 ::blueprint
