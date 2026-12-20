@@ -89,9 +89,5 @@ func SpringGentle() SpringSpec   { return motion.SpringGentle() }
 func SpringBouncy() SpringSpec   { return motion.SpringBouncy() }
 func SpringCritical() SpringSpec { return motion.SpringCritical() }
 
-func EaseStandard() [4]float32 { return motion.EaseStandard() }
-func EaseInOut() [4]float32    { return motion.EaseInOut() }
-func EaseOutCubic() [4]float32 { return motion.EaseOutCubic() }
-
 func TransitionDefault() TransitionSpec { return motion.DefaultTransitionSpec() }
 func TransitionInstant() TransitionSpec { return motion.TransitionSpec{Instant: true} }

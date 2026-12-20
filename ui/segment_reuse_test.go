@@ -13,20 +13,22 @@ import (
 func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 	showSpin := NewState(false)
 	label := NewState("value-0")
-	scroll := NewScrollState()
-	var labelID NodeID
+	scroll := &ScrollState{}
+	var scopeNodeID NodeID
 
 	v := newHeadlessView(nil, 800, 600, 1, func(c *Ctx) {
 		Col(c).Size(Px(800), Px(600)).Bg(Hex(0xFFFFFF)).Body(func() {
 			Scope(c, func(c *Ctx) {
 				if showSpin.Get(c) {
 					ang := Tween(c, true, 0, 6.28, motion.TweenSpec{Duration: time.Second, Repeat: -1}, 0)
-					Box(c).Size(Px(24), Px(24)).Bg(Hex(0x3B82F6)).BindRotate(ang)
+					Box(c).Size(Px(24), Px(24)).Bg(Hex(0x3B82F6)).Bind().Rotate(ang)
 				}
 			})
 			Col(c).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Size(Px(800), Px(400)).Body(func() {
-				h := TextState(c, label).Size(Px(120), Px(24)).Fg(Hex(0x111111))
-				labelID = h.id
+				Scope(c, func(sc *Ctx) {
+					scopeNodeID = sc.curParent
+					Text(sc, label.Get(sc)).Size(Px(120), Px(24)).Fg(Hex(0x111111))
+				})
 				Box(c).Size(Px(100), Px(800))
 			})
 		})
@@ -44,9 +46,8 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 	if _, err := v.stepFrame(dt, now); err != nil {
 		t.Fatalf("scroll StepFrame: %v", err)
 	}
-	tx0 := v.nodeText(labelID)
-	if tx0 == nil || !tx0.seg.valid {
-		t.Fatalf("expected valid retained TextState segment, got %+v", tx0)
+	if scID := v.hdr(scopeNodeID).OwnedScope; scID == 0 || !v.scopes[scID].seg.valid {
+		t.Fatalf("expected valid retained Scope segment for text scope")
 	}
 
 	// Mounting the rotating box shifts Scroll's transform slot via Case B reuse.
@@ -92,14 +93,14 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 		NewState("3.28%"),
 		NewState("$94.12"),
 	}
-	scroll := NewScrollState()
+	scroll := &ScrollState{}
 
 	v := newHeadlessView(nil, 1280, 800, 1, func(c *Ctx) {
 		Col(c).Size(Px(1280), Px(800)).Bg(Hex(0xFFFFFF)).Body(func() {
 			Scope(c, func(c *Ctx) {
 				if showSpin.Get(c) {
 					ang := Tween(c, true, 0, 6.28, motion.TweenSpec{Duration: time.Second, Repeat: -1}, 0)
-					Box(c).Size(Px(24), Px(24)).Bg(Hex(0x3B82F6)).BindRotate(ang)
+					Box(c).Size(Px(24), Px(24)).Bg(Hex(0x3B82F6)).Bind().Rotate(ang)
 				}
 			})
 			Col(c).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Size(Px(1280), Px(720)).Body(func() {
@@ -109,7 +110,9 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 						Key(c, idx, func() {
 							Col(c).Size(Px(230), Px(140)).Bg(Hex(0xFAFAFA)).Body(func() {
 								Text(c, fmt.Sprintf("Metric %d", idx)).Size(Px(120), Px(18)).Fg(Hex(0x64748B))
-								TextState(c, kpis[idx]).Size(Px(160), Px(32)).Fg(Hex(0x0F172A))
+								Scope(c, func(sc *Ctx) {
+									Text(sc, kpis[idx].Get(sc)).Size(Px(160), Px(32)).Fg(Hex(0x0F172A))
+								})
 							})
 						})
 					}

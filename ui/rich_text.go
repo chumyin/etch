@@ -23,7 +23,7 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 	for i := range spans {
 		b.WriteString(spans[i].Text)
 	}
-	h := buildTextNode(c, b.String(), nil, nil, TextStyle{})
+	h := buildTextNode(c, b.String(), nil, TextStyle{})
 	if h.id != 0 {
 		if tx := h.c.v.nodeText(h.id); tx != nil {
 			if !textSpansVisualEqual(tx.spans, spans) {
@@ -84,8 +84,8 @@ func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
 }
 
 func (h Handle) TextStyle(s TextStyle) Handle {
-	return h.UpdateTextStyle(func(dst *TextStyle) {
-		if h.c.hasEnvTextStyle || h.c.envTextStyleState != nil {
+	return h.updateTextStyle(func(dst *TextStyle) {
+		if h.c.hasEnvTextStyle {
 			*dst = mergeTextStyleOver(h.c.effectiveEnvTextStyle(true), s)
 		} else {
 			*dst = s
@@ -93,7 +93,7 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 	})
 }
 
-func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
+func (h Handle) updateTextStyle(fn func(*TextStyle)) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil && fn != nil && h.c.v.hdr(h.id).Kind == nodeText {
 		if tx := h.c.v.nodeText(h.id); tx != nil {
 			s := tx.style
@@ -108,8 +108,8 @@ func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
 }
 
 func (h Handle) FontSize(dp float32) Handle {
-	return h.UpdateTextStyle(func(s *TextStyle) { s.Size = dp })
+	return h.updateTextStyle(func(s *TextStyle) { s.Size = dp })
 }
 func (h Handle) Weight(weight int) Handle {
-	return h.UpdateTextStyle(func(s *TextStyle) { s.Weight = weight })
+	return h.updateTextStyle(func(s *TextStyle) { s.Weight = weight })
 }

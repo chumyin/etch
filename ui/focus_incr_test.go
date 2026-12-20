@@ -198,7 +198,7 @@ func renderSimChild(c *Ctx, sp simChildSpec, nodeMap map[int]NodeID) {
 				Trap:     sp.trap,
 			})
 		} else if sp.trap {
-			h = h.FocusTrap()
+			h = h.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
 		}
 		if sp.hasTabIdx {
 			h = h.TabIndex(sp.tabIdx)
@@ -298,7 +298,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 						scopeNodes[idx] = sc.curParent
 						h := Box(sc).Size(Px(100), Px(50))
 						if st.trap {
-							h = h.FocusTrap()
+							h = h.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
 						}
 						if st.collapsed {
 							h = h.Collapsed()
@@ -312,7 +312,7 @@ func TestFocusOrderIncrementalEquivalence(t *testing.T) {
 				})
 			}
 			if modalOpen.Get(c) {
-				Portal(c, PortalOpts{Modal: true, FocusTrap: true}).Body(func() {
+				Box(c).Float().Portal(PortalOpts{Modal: true, FocusTrap: true}).Body(func() {
 					for _, sp := range modalItems.Get(c) {
 						renderSimChild(c, sp, modalNodeMap)
 					}
@@ -491,11 +491,11 @@ func TestFocusOrderEdgeCases(t *testing.T) {
 				ti = ti.TextInput(TextInputOpts{Client: dummyTextInputClient{}})
 			}
 
-			Portal(c, PortalOpts{Modal: true}).Body(func() {
+			Box(c).Float().Portal(PortalOpts{Modal: true}).Body(func() {
 				Box(c).Size(Px(20), Px(20)).Focusable()
 				inner := Box(c).Size(Px(20), Px(20))
 				if nestedTrap.Get(c) {
-					inner = inner.FocusTrap()
+					inner = inner.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
 				}
 				inner.Body(func() {
 					Box(c).Size(Px(10), Px(10)).Focusable().TabIndex(3)
@@ -556,7 +556,7 @@ func TestFocusOrderMultiBlockTrap(t *testing.T) {
 			}
 			trap := Box(c).Size(Px(200), Px(200))
 			if trapOn.Get(c) {
-				trap = trap.FocusTrap()
+				trap = trap.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
 			}
 			trap.Body(func() {
 				for i := 0; i < 140; i++ {
@@ -603,7 +603,7 @@ func buildLargeFocusTree(numScopes, nodesPerScope int, withTraps bool) (*View, *
 	v := newView(surf, func(c *Ctx) {
 		root := Col(c).Size(Px(800), Px(600))
 		if withTraps {
-			root = root.FocusTrap()
+			root = root.FocusNode(FocusNode{Trap: true, RestoreFocus: true})
 		}
 		root.Body(func() {
 			for s := range numScopes {

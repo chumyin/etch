@@ -170,9 +170,11 @@ func TestScopedAndModalWindowShortcuts(t *testing.T) {
 						chainedKeyDownHits++
 					}
 				}).
-				OnShortcut(input.KeyB, 0, func(ev *InputEvent) {
-					scopedHits++
-					ev.StopPropagation()
+				OnKeyDown(func(ev *InputEvent) {
+					if ev.Key == input.KeyB && ev.Mods == 0 {
+						scopedHits++
+						ev.StopPropagation()
+					}
 				}).
 				Body(func() {
 					Box(c).Ref(&childRef).Size(Px(80), Px(30)).Focusable().TextInput(TextInputOpts{Client: &testSyncIMEClient{}})
@@ -181,7 +183,7 @@ func TestScopedAndModalWindowShortcuts(t *testing.T) {
 		})
 
 		if modalOpen.Get(c) {
-			Portal(c, PortalOpts{Modal: true, DismissOnEscape: true}).Size(Px(100), Px(100))
+			Box(c).Float().Size(Px(100), Px(100)).Portal(PortalOpts{Modal: true, DismissOnEscape: true})
 		}
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -271,39 +273,30 @@ func TestConstSizeAndPortalDismissReason(t *testing.T) {
 	}
 }
 
-func TestHandleRowColAndContextKeyGet(t *testing.T) {
+func TestColRowAndContextKeyGet(t *testing.T) {
 	themeKey := NewContext("light")
 	var gotTheme string
-	var boxRef, rowRef, colRef *Ref
+	var colRef, rowRef *Ref
 	var childARef, childBRef, childCRef, childDRef *Ref
-	useCol := NewState(true)
 
 	surf := rt.NewSurface(nil, 240, 200, 1)
 	v := newView(surf, func(c *Ctx) {
-		boxRef = UseRef(c)
-		rowRef = UseRef(c)
-		colRef = UseRef(c)
-		childARef = UseRef(c)
-		childBRef = UseRef(c)
-		childCRef = UseRef(c)
-		childDRef = UseRef(c)
+		colRef = Use[Ref](c)
+		rowRef = Use[Ref](c)
+		childARef = Use[Ref](c)
+		childBRef = Use[Ref](c)
+		childCRef = Use[Ref](c)
+		childDRef = Use[Ref](c)
 		Provide(c, themeKey, "dark", func() {
 			gotTheme = themeKey.Get(c)
-			h := Box(c).Ref(boxRef).Size(Px(200), Px(100)).Gap(10)
-			if useCol.Get(c) {
-				h = h.Col()
-			} else {
-				h = h.Row()
-			}
-			h.Body(func() {
+			Col(c).Ref(colRef).Size(Px(200), Px(100)).Gap(10).Body(func() {
 				Box(c).Ref(childARef).Size(Px(40), Px(20))
 				Box(c).Ref(childBRef).Size(Px(40), Px(20))
 			})
-			Col(c).Ref(rowRef).Row().Gap(6).Body(func() {
+			Row(c).Ref(rowRef).Gap(6).Body(func() {
 				Box(c).Ref(childCRef).Size(Px(30), Px(15))
 				Box(c).Ref(childDRef).Size(Px(30), Px(15))
 			})
-			_ = colRef
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -315,25 +308,12 @@ func TestHandleRowColAndContextKeyGet(t *testing.T) {
 	a, _ := childARef.Bounds()
 	b, _ := childBRef.Bounds()
 	if b.Y != a.Y+20+10 || b.X != a.X {
-		t.Fatalf("Box.Col() layout mismatch: a=%+v b=%+v", a, b)
+		t.Fatalf("Col() layout mismatch: a=%+v b=%+v", a, b)
 	}
 	cr, _ := childCRef.Bounds()
 	dr, _ := childDRef.Bounds()
 	if dr.X != cr.X+30+6 || dr.Y != cr.Y {
-		t.Fatalf("Col.Row() layout mismatch: c=%+v d=%+v", cr, dr)
-	}
-
-	// Verify node is reused cleanly across direction toggle without losing identity.
-	keyBefore := boxRef.Key()
-	useCol.Set(false)
-	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
-	if boxRef.Key() != keyBefore || keyBefore == 0 {
-		t.Fatalf("Box node key changed across Col->Row toggle: %d -> %d", keyBefore, boxRef.Key())
-	}
-	a, _ = childARef.Bounds()
-	b, _ = childBRef.Bounds()
-	if b.X != a.X+40+10 || b.Y != a.Y {
-		t.Fatalf("Box.Row() layout mismatch after toggle: a=%+v b=%+v", a, b)
+		t.Fatalf("Row() layout mismatch: c=%+v d=%+v", cr, dr)
 	}
 }
 
@@ -370,8 +350,8 @@ func TestImageIntrinsicSizeFit(t *testing.T) {
 	}
 }
 
-// StateFloat must detach from st.leafSubs when scope unmounts or branch disappears.
-func TestStateFloatUnmountDetachesLeafSub(t *testing.T) {
+// Scope unmounting must detach from st.scopeSubs when branch disappears.
+func TestScopeUnmountDetachesStateSub(t *testing.T) {
 	show := NewState(true)
 	st := NewState(float32(10))
 
@@ -379,8 +359,8 @@ func TestStateFloatUnmountDetachesLeafSub(t *testing.T) {
 	v := newView(surf, func(c *Ctx) {
 		if show.Get(c) {
 			Scope(c, func(c *Ctx) {
-				f := StateFloat(c, st)
-				Box(c).Size(Px(50), Px(50)).BindTranslateX(f)
+				f := Spring(c, st.Get(c), SpringSpec{Instant: true})
+				Box(c).Size(Px(50), Px(50)).Bind().TranslateX(f)
 			})
 		}
 	}, ViewOptions{DisableTasks: true})
@@ -388,20 +368,20 @@ func TestStateFloatUnmountDetachesLeafSub(t *testing.T) {
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	st.mu.RLock()
-	nMounted := len(st.leafSubs)
+	nMounted := len(st.scopeSubs)
 	st.mu.RUnlock()
 	if nMounted != 1 {
-		t.Fatalf("while mounted: len(st.leafSubs) = %d, want 1", nMounted)
+		t.Fatalf("while mounted: len(st.scopeSubs) = %d, want 1", nMounted)
 	}
 
 	show.Set(false)
 	v.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 
 	st.mu.RLock()
-	nUnmounted := len(st.leafSubs)
+	nUnmounted := len(st.scopeSubs)
 	st.mu.RUnlock()
 	if nUnmounted != 0 {
-		t.Fatalf("after unmount: len(st.leafSubs) = %d, want 0 (memory leak!)", nUnmounted)
+		t.Fatalf("after unmount: len(st.scopeSubs) = %d, want 0 (memory leak!)", nUnmounted)
 	}
 }
 
@@ -419,10 +399,14 @@ func TestAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 	var ref1, ref2 Ref
 	v := newView(surf, func(c *Ctx) {
 		Box(c).Ref(&ref1).Size(Px(50), Px(50)).TranslateX(10).TranslateY(20)
-		h := Box(c).Ref(&ref2).Size(Px(50), Px(50)).
-			BindTranslateX(StateFloat(c, stX)).BindTranslateY(StateFloat(c, stY)).
-			BindScaleX(StateFloat(c, stSX)).BindScaleY(StateFloat(c, stSY)).
-			BindWidth(StateFloat(c, stW)).BindHeight(StateFloat(c, stH))
+		h := Box(c).Ref(&ref2).Size(Px(50), Px(50))
+		h.Bind().
+			TranslateX(Spring(c, stX.Get(c), SpringSpec{Instant: true})).
+			TranslateY(Spring(c, stY.Get(c), SpringSpec{Instant: true})).
+			ScaleX(Spring(c, stSX.Get(c), SpringSpec{Instant: true})).
+			ScaleY(Spring(c, stSY.Get(c), SpringSpec{Instant: true})).
+			Width(Spring(c, stW.Get(c), SpringSpec{Instant: true})).
+			Height(Spring(c, stH.Get(c), SpringSpec{Instant: true}))
 		boxID = h.id
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -434,13 +418,13 @@ func TestAxisClobberingPreservesOrthogonalAxis(t *testing.T) {
 	}
 	tr2 := v.transforms[boxID]
 	if tr2 == nil || tr2.tx != 12 || tr2.ty != 34 || tr2.chX.handle == 0 || tr2.chY.handle == 0 {
-		t.Fatalf("BindTranslateX/Y clobbered orthogonal axis: %+v", tr2)
+		t.Fatalf("Bind().TranslateX/Y clobbered orthogonal axis: %+v", tr2)
 	}
 	if tr2.sx != 1.5 || tr2.sy != 2.5 || tr2.chSX.handle == 0 || tr2.chSY.handle == 0 {
-		t.Fatalf("BindScaleX/Y clobbered orthogonal axis: %+v", tr2)
+		t.Fatalf("Bind().ScaleX/Y clobbered orthogonal axis: %+v", tr2)
 	}
 	if tr2.chW.handle == 0 || tr2.chH.handle == 0 {
-		t.Fatalf("BindWidth/Height clobbered orthogonal axis: %+v", tr2)
+		t.Fatalf("Bind().Width/Height clobbered orthogonal axis: %+v", tr2)
 	}
 }
 
@@ -473,15 +457,24 @@ func TestOnPanComposesExistingPointerHandlers(t *testing.T) {
 	}
 }
 
-// Reactive ui.WithAlpha must set alpha (not multiply like ui.ScaleAlpha).
-func TestReactiveWithAlphaVsScaleAlpha(t *testing.T) {
+// Color.WithAlpha sets alpha (not multiply like Color.ScaleAlpha), and Mix emits TargetParamColor binds.
+func TestReactiveMixWithAlphaVsScaleAlpha(t *testing.T) {
 	base := RGBA(1, 0, 0, 0.5) // straight red at 50% alpha -> premul [0.5, 0, 0, 0.5]
+	withPremul := base.WithAlpha(0.8).Premul()
+	scalePremul := base.ScaleAlpha(0.8).Premul()
+	if math.Abs(float64(withPremul[3]-0.8)) > 1e-4 {
+		t.Fatalf("Color.WithAlpha(0.8) alpha = %v, want 0.8", withPremul[3])
+	}
+	if math.Abs(float64(scalePremul[3]-0.4)) > 1e-4 {
+		t.Fatalf("Color.ScaleAlpha(0.8) alpha = %v, want 0.4", scalePremul[3])
+	}
+
 	surf := rt.NewSurface(nil, 200, 100, 1)
 	v := newView(surf, func(c *Ctx) {
 		f1 := Spring(c, 0.8, SpringSnappy())
 		f2 := Spring(c, 0.8, SpringSnappy())
-		Box(c).Size(Px(50), Px(50)).Bg(WithAlpha(c, base, f1))
-		Box(c).Size(Px(50), Px(50)).Bg(ScaleAlpha(c, base, f2))
+		Box(c).Size(Px(50), Px(50)).Bg(Mix(c, Transparent(), base.WithAlpha(1), f1))
+		Box(c).Size(Px(50), Px(50)).Bg(Mix(c, Transparent(), base, f2))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -501,13 +494,11 @@ func TestReactiveWithAlphaVsScaleAlpha(t *testing.T) {
 	if withBind == nil || scaleBind == nil {
 		t.Fatalf("expected 2 TargetParamColor binds, got %d", len(meta.ChannelBinds))
 	}
-	// WithAlpha interpolates [0,0,0,0] -> full-alpha [1, 0, 0, 1].
 	if math.Abs(float64(withBind.ToColor[0]-1)) > 1e-4 || math.Abs(float64(withBind.ToColor[3]-1)) > 1e-4 {
-		t.Fatalf("WithAlpha ToColor = %v, want [1 0 0 1]", withBind.ToColor)
+		t.Fatalf("Mix WithAlpha(1) ToColor = %v, want [1 0 0 1]", withBind.ToColor)
 	}
-	// ScaleAlpha interpolates [0,0,0,0] -> base premul [0.5, 0, 0, 0.5].
 	if math.Abs(float64(scaleBind.ToColor[0]-0.5)) > 1e-4 || math.Abs(float64(scaleBind.ToColor[3]-0.5)) > 1e-4 {
-		t.Fatalf("ScaleAlpha ToColor = %v, want [0.5 0 0 0.5]", scaleBind.ToColor)
+		t.Fatalf("Mix base ToColor = %v, want [0.5 0 0 0.5]", scaleBind.ToColor)
 	}
 }
 
@@ -545,24 +536,24 @@ func TestPadLogicalHonorsRTL(t *testing.T) {
 	}
 }
 
-// Handle.Ellipsis() must set Truncate=TruncateEnd even when MaxLines != 0.
-func TestEllipsisPreservesExplicitMaxLines(t *testing.T) {
+// TruncateEnd preserves explicit MaxLines.
+func TestTruncatePreservesExplicitMaxLines(t *testing.T) {
 	var id1, id2 NodeID
 	surf := rt.NewSurface(nil, 200, 100, 1)
 	v := newView(surf, func(c *Ctx) {
-		id1 = Text(c, "hello world").Ellipsis().id
-		id2 = Text(c, "hello world").MaxLines(2).Ellipsis().id
+		id1 = Text(c, "hello world").MaxLines(1).Truncate(TruncateEnd).id
+		id2 = Text(c, "hello world").MaxLines(2).Truncate(TruncateEnd).id
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	tx1 := v.nodeText(id1)
 	if tx1.opts.MaxLines != 1 || tx1.opts.Truncate != TruncateEnd {
-		t.Fatalf("Text().Ellipsis(): MaxLines=%d Truncate=%v, want 1, TruncateEnd", tx1.opts.MaxLines, tx1.opts.Truncate)
+		t.Fatalf("Text().MaxLines(1).Truncate(TruncateEnd): MaxLines=%d Truncate=%v, want 1, TruncateEnd", tx1.opts.MaxLines, tx1.opts.Truncate)
 	}
 	tx2 := v.nodeText(id2)
 	if tx2.opts.MaxLines != 2 || tx2.opts.Truncate != TruncateEnd {
-		t.Fatalf("Text().MaxLines(2).Ellipsis(): MaxLines=%d Truncate=%v, want 2, TruncateEnd", tx2.opts.MaxLines, tx2.opts.Truncate)
+		t.Fatalf("Text().MaxLines(2).Truncate(TruncateEnd): MaxLines=%d Truncate=%v, want 2, TruncateEnd", tx2.opts.MaxLines, tx2.opts.Truncate)
 	}
 }
 
@@ -592,7 +583,7 @@ func TestAccessActionModalExemptPortal(t *testing.T) {
 			Actions:  input.ActionPress,
 			OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { rootHits++; return true },
 		})
-		Portal(c, PortalOpts{Modal: true}).Size(Px(120), Px(80)).Body(func() {
+		Box(c).Float().Size(Px(120), Px(80)).Portal(PortalOpts{Modal: true}).Body(func() {
 			Box(c).Ref(&modalRef).Size(Px(80), Px(30)).Access(Access{
 				Role:     input.RoleButton,
 				Label:    "Modal",
@@ -600,7 +591,7 @@ func TestAccessActionModalExemptPortal(t *testing.T) {
 				OnAction: func(input.AccessActionKind, input.AccessActionEvent) bool { modalHits++; return true },
 			})
 		})
-		Portal(c, PortalOpts{ModalExempt: true}).Size(Px(120), Px(80)).Body(func() {
+		Box(c).Float().Size(Px(120), Px(80)).Portal(PortalOpts{ModalExempt: true}).Body(func() {
 			Box(c).Ref(&exemptRef).Size(Px(80), Px(30)).Access(Access{
 				Role:     input.RoleButton,
 				Label:    "Exempt",

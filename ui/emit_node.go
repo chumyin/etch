@@ -171,7 +171,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	childHasClip, childClip := hasClip, clip
 	if hasXF || vis.HasFLIP || pushedStickyXF {
 		childHasClip = false
-	} else if hasClip && !vis.HasExport && !st.HasScroll && hdr.Flags&(nodeFlagFloat|nodeFlagPortal|nodeFlagAnchor|nodeFlagViewport) == 0 && (!ws.accessOn || hdr.Flags&nodeFlagAccess == 0) && box.Rect[2] > 0 && box.Rect[3] > 0 {
+	} else if hasClip && !vis.HasExport && !st.HasScroll && hdr.Flags&(nodeFlagFloat|nodeFlagPortal|nodeFlagAnchor) == 0 && (!ws.accessOn || hdr.Flags&nodeFlagAccess == 0) && box.Rect[2] > 0 && box.Rect[3] > 0 {
 		pw, ph := float64(max(box.Rect[2], box.ContentW)), float64(max(box.Rect[3], box.ContentH))
 		pad := 8.0
 		if vis.HasShadow {
@@ -262,7 +262,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	effBlur := fBlur
 	effCF, hasEffCF := composeColorFilters(vis.ColorFilter, fCF, vis.HasColorFilter, fHasCF)
 	mat, hasMat, matBlur, matCF, matHasCF, matTint, matHasTint := v.resolveMaterialEffects(id, hdr)
-	effBackdropBlur := combineBlur(combineBlur(vis.BackdropBlur, bdExtraBlur), matBlur)
+	effBackdropBlur := combineBlur(bdExtraBlur, matBlur)
 	if matHasCF {
 		bdCF, bdHasCF = composeColorFilters(bdCF, matCF, bdHasCF, true)
 	}
@@ -693,9 +693,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 		ws.curScrollID = id
 		ws.curScrollBaseClip = scrollBase
-		if hdr.Flags&nodeFlagViewport != 0 {
-			childHasClip = false
-		} else if childHasClip && rect.W > 0 && rect.H > 0 {
+		if childHasClip && rect.W > 0 && rect.H > 0 {
 			axes := sn.opts.Axes
 			if axes == ScrollNone {
 				axes = ScrollVertical
@@ -708,6 +706,17 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				ovY = max(rect.H*2, 1024)
 			}
 			scrollOverscan = float32(max(ovX, ovY))
+			if len(sn.forWindows) > 0 {
+				for _, win := range sn.forWindows {
+					if win != nil && win.effOverscan > 0 {
+						if win.horizontal && float64(win.effOverscan) > ovX {
+							ovX = float64(win.effOverscan)
+						} else if !win.horizontal && float64(win.effOverscan) > ovY {
+							ovY = float64(win.effOverscan)
+						}
+					}
+				}
+			}
 			childClip = geom.RectF{X: scrollBase.X + float64(scrollOX) - ovX, Y: scrollBase.Y + float64(scrollOY) - ovY, W: scrollBase.W + 2*ovX, H: scrollBase.H + 2*ovY}
 		}
 	} else if hdr.ClipMode != ClipNone && childHasClip && rect.W > 0 && rect.H > 0 {
@@ -741,19 +750,6 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if hdr.Flags&nodeFlagAnchor != 0 {
 		v.enc.AddAnchor(uint64(id), rect, effZ, true)
 	}
-	if hdr.Flags&nodeFlagViewport != 0 {
-		if vpNode := v.viewports[id]; vpNode != nil {
-			ov, trig := vpNode.effOverscan, vpNode.triggerPx
-			if ov <= 0 {
-				ov, trig, _ = viewportPrefetchPolicy(vpNode.opts.Overscan, box.Rect[3])
-			}
-			v.enc.AddViewport(rt.ViewportWindow{
-				ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
-				OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3],
-				OverscanPx: ov, TriggerThresholdPx: trig, ContentW: box.ContentW, ContentH: vpNode.totalH,
-			})
-		}
-	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
 		bounds := rect
 		if curXF := v.enc.CurrentTransform(); curXF != 0 {
@@ -776,13 +772,38 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	ws.inPassThrough = prevPassThrough
 	ws.curScrollID, ws.curScrollBaseClip = prevScrollID, prevScrollBaseClip
 	if st.HasScroll {
-		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
-			v.enc.AddViewport(rt.ViewportWindow{
-				ViewportID: scrollViewportID(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
-				ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: scrollOverscan,
-				TriggerThresholdPx: scrollPrefetchTrigger(scrollOverscan),
-				OriginX:            scrollOX, OriginY: scrollOY, ContentW: box.ContentW, ContentH: box.ContentH,
-			})
+		hasForWin := scrollNode != nil && len(scrollNode.forWindows) > 0
+		if (childSkipped || hasForWin) && (scrollChX.Valid() || scrollChY.Valid()) {
+			ov := scrollOverscan
+			trig := scrollPrefetchTrigger(ov)
+			if hasForWin {
+				winOv := float32(0)
+				winTrig := float32(0)
+				for _, win := range scrollNode.forWindows {
+					if win == nil {
+						continue
+					}
+					wOv, wTrig := win.effOverscan, win.triggerPx
+					if wOv <= 0 {
+						vpM, _ := axisSplit(win.horizontal, box.Rect[2], box.Rect[3])
+						wOv, wTrig, _ = forWindowPrefetchPolicy(win.overscan, vpM)
+					}
+					if winOv == 0 || wOv < winOv {
+						winOv, winTrig = wOv, wTrig
+					}
+				}
+				if winOv > 0 {
+					ov, trig = winOv, winTrig
+				}
+			}
+			if ov > 0 {
+				v.enc.AddViewport(rt.ViewportWindow{
+					ViewportID: scrollViewportID(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
+					ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: ov,
+					TriggerThresholdPx: trig,
+					OriginX:            scrollOX, OriginY: scrollOY, ContentW: box.ContentW, ContentH: box.ContentH,
+				})
+			}
 		}
 	} else if childSkipped {
 		skipped = true

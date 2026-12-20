@@ -1,9 +1,6 @@
 package ui
 
 import (
-	"context"
-	"image"
-	"image/color"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -21,13 +18,16 @@ func TestUnifiedClockAndTimerHeap(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
-	afterCount := 0
-	everyCount := 0
+	wakeBuilds := 0
 	baseGoroutines := runtime.NumGoroutine()
 
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
-		After(c, true, 50*time.Millisecond, func() { afterCount++ })
-		Every(c, true, 100*time.Millisecond, func() { everyCount++ })
+		wakeBuilds++
+		if wakeBuilds == 1 {
+			c.WakeAfter(50 * time.Millisecond)
+		} else if wakeBuilds == 2 {
+			c.WakeAfter(100 * time.Millisecond)
+		}
 		Box(c).Size(Px(32), Px(32))
 	}, ViewOptions{DisableTasks: true})
 
@@ -35,24 +35,27 @@ func TestUnifiedClockAndTimerHeap(t *testing.T) {
 	if _, err := v.stepFrame(16*time.Millisecond, 0); err != nil {
 		t.Fatalf("StepFrame 0ms: %v", err)
 	}
+	if wakeBuilds != 1 || len(v.timerHeap) != 1 {
+		t.Fatalf("at 0ms: builds=%d heap=%d, want 1/1", wakeBuilds, len(v.timerHeap))
+	}
 
-	// Step past 50ms -> After fires once, Every not yet.
+	// Step past 50ms -> first WakeAfter fires and arms 100ms WakeAfter.
 	if _, err := v.stepFrame(16*time.Millisecond, 60*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 60ms: %v", err)
 	}
-	if afterCount != 1 || everyCount != 0 {
-		t.Fatalf("at 60ms: after=%d every=%d, want 1/0", afterCount, everyCount)
+	if wakeBuilds != 2 {
+		t.Fatalf("at 60ms: wakeBuilds=%d, want 2", wakeBuilds)
 	}
 
-	// Simulate a 10s stall jump -> Every catches up at most 1 tick cleanly (no catch-up storm).
+	// Simulate a 10s stall jump -> second WakeAfter fires once cleanly and heap drains to 0.
 	if _, err := v.stepFrame(16*time.Millisecond, 10*time.Second); err != nil {
 		t.Fatalf("StepFrame 10s: %v", err)
 	}
-	if afterCount != 1 || everyCount != 1 {
-		t.Fatalf("after 10s jump: after=%d every=%d, want 1/1", afterCount, everyCount)
+	if wakeBuilds != 3 {
+		t.Fatalf("after 10s jump: wakeBuilds=%d, want 3", wakeBuilds)
 	}
-	if len(v.timerHeap) != 1 {
-		t.Fatalf("expected 1 periodic timer left in min-heap after one-shot fired, got %d", len(v.timerHeap))
+	if len(v.timerHeap) != 0 {
+		t.Fatalf("expected 0 timers left in min-heap after one-shot WakeAfters fired, got %d", len(v.timerHeap))
 	}
 
 	v.Detach()
@@ -148,21 +151,22 @@ func TestStateComparableOklabAndLeafDetach(t *testing.T) {
 		t.Fatalf("unexpected OklabPremulLerp transparent midpoint: %+v", mid)
 	}
 
-	// TextState -> plain Text reuse detaches leaf subscription, and concurrent off-thread Set + StepFrame is race-free.
+	// Scope + Text/Bg reactive updates from background goroutine are race-free, and switching to static detaches subscriptions.
 	sr := software.NewRenderer(128, 64, 1)
 	defer sr.Destroy()
 	usePlain := NewState(false)
 	dynTxt := NewState("one")
 	dynCol := NewState(RGBA(1, 0, 0, 1))
 	v := newHeadlessView(sr, 128, 64, 1, func(c *Ctx) {
-		col := StateColor(c, dynCol)
 		if usePlain.Get(c) {
 			Box(c).Size(Px(128), Px(64)).Bg(RGBA(0, 1, 0, 1)).Body(func() {
 				Text(c, "plain")
 			})
 		} else {
-			Box(c).Size(Px(128), Px(64)).Bg(col).Body(func() {
-				TextState(c, dynTxt)
+			Scope(c, func(c *Ctx) {
+				Box(c).Size(Px(128), Px(64)).Bg(dynCol.Get(c)).Body(func() {
+					Text(c, dynTxt.Get(c))
+				})
 			})
 		}
 	}, ViewOptions{DisableTasks: true})
@@ -189,11 +193,14 @@ func TestStateComparableOklabAndLeafDetach(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Switch to plain Text + static Bg -> leaf subscriptions detach cleanly.
+	// Switch to plain Text + static Bg -> scope subscriptions detach cleanly.
 	usePlain.Set(true)
 	_, _ = v.stepFrame(16*time.Millisecond, 256*time.Millisecond)
-	if len(v.nodeLeafUnsubs) != 0 {
-		t.Fatalf("expected all leaf unsubs detached after reuse as plain nodes, got %d", len(v.nodeLeafUnsubs))
+	dynTxt.mu.RLock()
+	nTxtSubs := len(dynTxt.scopeSubs)
+	dynTxt.mu.RUnlock()
+	if nTxtSubs != 0 {
+		t.Fatalf("expected all scopeSubs detached after switching to plain nodes, got %d", nTxtSubs)
 	}
 }
 
@@ -227,10 +234,10 @@ func TestContextDeepCleanIntermediateScope(t *testing.T) {
 
 	v := newHeadlessView(nil, 64, 64, 1, func(c *Ctx) {
 		Provide(c, themeKey, theme.Get(c), func() {
-			Memo(c, struct{}{}, func(c *Ctx) {
+			Memo(c, 0, func(c *Ctx, _ int) {
 				midBuilds.Add(1)
-				Memo(c, struct{}{}, func(c *Ctx) {
-					Memo(c, struct{}{}, func(c *Ctx) {
+				Memo(c, 0, func(c *Ctx, _ int) {
+					Memo(c, 0, func(c *Ctx, _ int) {
 						leafBuilds.Add(1)
 						leafValue = themeKey.Get(c)
 						Box(c).Size(Px(16), Px(16))
@@ -269,7 +276,8 @@ func TestPresenceZeroIdleChannelSettleAndExiting(t *testing.T) {
 				Scope(c, func(c *Ctx) {
 					btn := Box(c).Size(Px(60), Px(40)).Focusable().OnClick(func(*InputEvent) {
 						clicks.Add(1)
-					}).BindOpacity(ps.Progress)
+					})
+					btn.Bind().Opacity(ps.Progress)
 					btnNode = btn.id
 				})
 			})
@@ -390,7 +398,7 @@ func TestScrollSeqSyncSpringDisposeAndUncontrolled(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
-	sc := NewScrollState()
+	sc := &ScrollState{}
 	hasScroll := NewState(true)
 	var onOffCalls int
 	var lastOffY float32
@@ -514,32 +522,19 @@ func TestTransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	}
 }
 
-func TestSparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
+func TestSparseLifecycleHoverExitAndOnUnmount(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
 	showHover := NewState(true)
 	var hoverExits atomic.Int32
-	var anchorUnmounts atomic.Int32
-	var imgLoaded atomic.Bool
+	var nodeUnmounts atomic.Int32
 
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		Col(c).Size(Px(128), Px(128)).Body(func() {
-			Box(c).Size(Px(40), Px(40)).Anchor(func(a *NodeAnchor) {
-				a.OnUnmount = func() { anchorUnmounts.Add(1) }
-			}).FocusTrap().CaptureShortcuts(true)
-
-			res := AsyncImage(c, "logo", func(context.Context) (image.Image, error) {
-				img := image.NewRGBA(image.Rect(0, 0, 8, 8))
-				for i := range 8 * 8 {
-					img.SetRGBA(i%8, i/8, color.RGBA{R: 255, A: 255})
-				}
-				return img, nil
-			})
-			_ = res
-			if r := c.v.surf.Resources().Images; r != nil && !imgLoaded.Load() {
-				imgLoaded.Store(true)
-			}
+			Box(c).Size(Px(40), Px(40)).
+				OnUnmount(func() { nodeUnmounts.Add(1) }).
+				FocusNode(FocusNode{Trap: true, CaptureShortcuts: true})
 
 			if showHover.Get(c) {
 				Box(c).Size(Px(60), Px(60)).Input(Input{
@@ -559,7 +554,6 @@ func TestSparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 	}, ViewOptions{})
 
 	_, _ = v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
-	_ = v.WaitTasks(context.Background())
 
 	if len(v.focusTrapNodes) != 1 || len(v.layoutHoverNodes) != 1 || len(v.shortcutCaptureNodes) != 1 {
 		t.Fatalf("expected sparse node registration counts 1/1/1, got %d/%d/%d",
@@ -577,11 +571,8 @@ func TestSparseLifecycleHoverExitAndAsyncImage(t *testing.T) {
 	}
 
 	v.Detach()
-	if anchorUnmounts.Load() == 0 || len(v.nodeAnchors) != 0 {
-		t.Fatalf("expected nodeAnchor OnUnmount on Detach and empty map, unmounts=%d len=%d",
-			anchorUnmounts.Load(), len(v.nodeAnchors))
-	}
-	if !imgLoaded.Load() {
-		t.Fatal("expected Surface Resources().Images to be wired for AsyncImage")
+	if nodeUnmounts.Load() != 1 || len(v.onUnmounts) != 0 {
+		t.Fatalf("expected OnUnmount on Detach and empty map, unmounts=%d len=%d",
+			nodeUnmounts.Load(), len(v.onUnmounts))
 	}
 }

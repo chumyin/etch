@@ -60,10 +60,6 @@ type portalEntry struct {
 	modalActive bool
 }
 
-func Portal(c *Ctx, opts PortalOpts) Handle {
-	return Box(c).Float().Portal(opts)
-}
-
 func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
 	for i := range v.portalStack {
 		if v.portalStack[i].node == id {
@@ -345,7 +341,7 @@ func (h *Flyout) SetAnchor(a geom.RectF) {
 func (h *Flyout) Close() { h.with(func(f rt.Flyout) { f.Close(); h.handleClose() }) }
 
 // OpenFlyout opens a child OS flyout anchored to this View's window (or spec.Parent),
-// sharing text, GPU resources, and active Provide / ProvideState context. Returns nil when headless or unsupported.
+// sharing text, GPU resources, and active Provide context. Returns nil when headless or unsupported.
 func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout {
 	if v == nil || v.detached.Load() || root == nil || v.surf == nil {
 		return nil

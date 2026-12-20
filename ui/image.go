@@ -1,11 +1,6 @@
 package ui
 
 import (
-	"context"
-	"image"
-	"image/draw"
-	"sync"
-
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/gpu"
 	igpu "ekesti.dev/etch/internal/gfx/gpu"
@@ -36,15 +31,6 @@ type TextureOpts struct {
 	Radius, Width, Height float32
 	FilterNearest         bool
 	Alt                   string
-}
-
-type AsyncImageOpts struct {
-	Fit                   ImageFit
-	Tint                  Color
-	Radius, Width, Height float32
-	Alt                   string
-	Placeholder           func(*Ctx) Handle
-	Error                 func(*Ctx, error) Handle
 }
 
 type imageNodeState struct {
@@ -183,87 +169,4 @@ func computeImageFitRects(b geom.RectF, srcW, srcH float64, fit ImageFit) (dst, 
 		return geom.RectF{X: b.X + (b.W-w)*0.5, Y: b.Y + (b.H-h)*0.5, W: w, H: h}, uv
 	}
 	return b, uv
-}
-
-type asyncImageResult struct {
-	key    string
-	img    gpu.ImageHandle
-	err    error
-	loaded bool
-}
-
-type asyncImageSlot struct {
-	mu    sync.Mutex
-	cache *igpu.ImageCache
-	key   string
-	img   gpu.ImageHandle
-}
-
-func (s *asyncImageSlot) Dispose() {
-	s.mu.Lock()
-	c, i := s.cache, s.img
-	s.img = gpu.ImageHandle{}
-	s.mu.Unlock()
-	if c != nil && i.Valid() {
-		c.UnpinAndRemove(i)
-	}
-}
-
-func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, error), opts ...AsyncImageOpts) Handle {
-	var o AsyncImageOpts
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	resSt := Use(c, func() *State[asyncImageResult] { return NewState(asyncImageResult{}) })
-	slot := Use(c, func() *asyncImageSlot { return &asyncImageSlot{} })
-	slot.mu.Lock()
-	if c != nil && c.v != nil && c.v.surf != nil && slot.cache == nil {
-		slot.cache = c.v.surf.Resources().Images
-	}
-	changed := slot.key != key
-	slot.key = key
-	slot.mu.Unlock()
-	if changed {
-		slot.Dispose()
-		resSt.Set(asyncImageResult{key: key})
-	}
-	Task(c, key, func(ctx context.Context) {
-		res := asyncImageResult{key: key, loaded: true}
-		if load != nil && slot.cache != nil {
-			dec, err := load(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			if res.err = err; err == nil && dec != nil && !dec.Bounds().Empty() {
-				b := dec.Bounds()
-				dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-				draw.Draw(dst, dst.Bounds(), dec, b.Min, draw.Src)
-				if imgH, ok := slot.cache.AllocPinned(b.Dx(), b.Dy(), b.Dx()*4, igpu.FormatRGBA8Premul, dst.Pix); ok && ctx.Err() == nil {
-					slot.mu.Lock()
-					old := slot.img
-					slot.img = imgH
-					slot.mu.Unlock()
-					if old.Valid() && old != imgH {
-						slot.cache.UnpinAndRemove(old)
-					}
-					res.img = imgH
-				} else if ok {
-					slot.cache.UnpinAndRemove(imgH)
-					return
-				}
-			}
-		}
-		resSt.Set(res)
-	})
-	cur := resSt.Get(c)
-	if (cur.key != key || !cur.loaded) && o.Placeholder != nil {
-		return o.Placeholder(c)
-	}
-	if cur.err != nil && o.Error != nil {
-		return o.Error(c, cur.err)
-	}
-	if cur.key != key || !cur.loaded || cur.err != nil {
-		return sizeBox(c, o.Width, o.Height)
-	}
-	return Image(c, cur.img, ImageOpts{o.Fit, o.Tint, o.Radius, o.Width, o.Height, o.Alt})
 }

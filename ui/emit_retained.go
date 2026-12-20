@@ -75,7 +75,6 @@ func (v *View) commitRetainedSegOrder(rs *retainedSeg, ws *emitWalkState, sc *se
 func (v *View) nodeHasNoChrome(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader) bool {
 	return !st.HasScroll && !vis.HasTransform && !vis.HasFLIP && !vis.HasBg && !vis.HasBorder &&
 		!vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate &&
-		vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
 		hdr.SparseMask&(sparseFilter|sparseMaterial) == 0 &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0
@@ -85,7 +84,6 @@ func (v *View) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFac
 	return hdr.FirstChild == 0 &&
 		!st.HasScroll && !vis.HasTransform && !vis.HasFLIP &&
 		!vis.HasOpacity && !vis.Isolate &&
-		vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
 		hdr.SparseMask&(sparseFilter|sparseSticky|sparseMaterial) == 0 &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 &&
@@ -94,11 +92,7 @@ func (v *View) isPureRetainedLeafBase(id NodeID, st *layoutStyle, vis *visualFac
 }
 
 func (v *View) isPureRetainedTextLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, tx *textNodeState) bool {
-	return tx != nil && tx.st != nil && tx.doc == nil && tx.src == nil && len(tx.spans) == 0 &&
-		!tx.selectable && !tx.hasSel &&
-		!vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
-		hdr.SparseMask&sparseColorBind == 0 &&
-		v.draws[id] == nil && v.isPureRetainedLeafBase(id, st, vis, hdr)
+	return false
 }
 
 func (v *View) isPureRetainedDrawLeaf(id NodeID, st *layoutStyle, vis *visualFacet, hdr *nodeHeader, ds *drawNodeState) bool {

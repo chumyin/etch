@@ -78,12 +78,6 @@ func init() {
 		}
 		return nil
 	}
-	uibridge.AnchorSurface = func(anchor any) *rt.Surface {
-		if a, ok := anchor.(*NodeAnchor); ok && a != nil {
-			return a.surface
-		}
-		return nil
-	}
 	uibridge.AuditLayout = func(view any) ctl.AuditLayoutResult {
 		if v, ok := view.(*View); ok && v != nil {
 			return v.Dev().auditLayout()

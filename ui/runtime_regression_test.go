@@ -47,11 +47,11 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 		})
 		if showOuter.Get(c) {
 			Key(c, "trap-outer", func() {
-				Box(c).FocusTrap().Body(func() {
+				Box(c).FocusNode(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
 					Key(c, "outer-btn", func() { Box(c).Focusable() })
 					if showInner.Get(c) {
 						Key(c, "trap-inner", func() {
-							Box(c).FocusTrap().Body(func() {
+							Box(c).FocusNode(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
 								Key(c, "inner-btn", func() {
 									b := Box(c).Focusable()
 									innerBtnKey = b.Key()
@@ -66,9 +66,9 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	defer v.Detach()
 	v.rebuildFrame()
 
-	v.Focus(trigKey)
+	v.focusKey(trigKey)
 	// Rebuild while traps are open; focus inside inner trap.
-	v.Focus(innerBtnKey)
+	v.focusKey(innerBtnKey)
 	// Force trapStack to hold both outer (restore->trigger) and inner (restore->outer-btn).
 	v.trapStack = v.trapStack[:0]
 	outerID := v.hdr(v.resolveNodeKey(innerBtnKey)).Parent
@@ -109,7 +109,7 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 		}
 		if showTrap2.Get(c) {
 			Key(c, "trap2", func() {
-				Box(c).FocusTrap().Body(func() {
+				Box(c).FocusNode(FocusNode{Trap: true, RestoreFocus: true}).Body(func() {
 					Key(c, "t2-btn", func() { Box(c).Focusable() })
 				})
 			})
@@ -138,8 +138,8 @@ func TestFocusTrapReentrantSyncAndRecycledRestoreID(t *testing.T) {
 	}
 }
 
-// State[T] with interface-containing struct must not panic on Set, and State.Update must unlock on panic.
-func TestStateStrictComparableAndUpdatePanicUnlock(t *testing.T) {
+// State[T] with interface-containing struct must not panic on Set.
+func TestStateStrictComparable(t *testing.T) {
 	t.Parallel()
 	type box struct{ V any }
 	st := NewState(box{V: []int{1, 2}})
@@ -152,25 +152,6 @@ func TestStateStrictComparableAndUpdatePanicUnlock(t *testing.T) {
 	stAny.Set(func() {})
 
 	stNum := NewState(10)
-	panicked := false
-	func() {
-		defer func() {
-			if recover() != nil {
-				panicked = true
-			}
-		}()
-		stNum.Update(func(v *int) {
-			*v = 20
-			panic("boom")
-		})
-	}()
-	if !panicked {
-		t.Fatal("expected panic from Update callback")
-	}
-	// Mutex must have been unlocked by defer; Peek and Set must not deadlock.
-	if got := stNum.Peek(); got != 20 {
-		t.Fatalf("Peek after recovered Update panic = %d, want 20", got)
-	}
 	stNum.Set(30)
 	if got := stNum.Peek(); got != 30 {
 		t.Fatalf("Peek after Set = %d, want 30", got)
@@ -198,18 +179,19 @@ func TestUseInitReallocatesScopesAndUses(t *testing.T) {
 		if !show.Get(c) {
 			return
 		}
-		lastGot = Use(c, func() *trackedDisposer {
+		lastGot = Use(c, func(d *trackedDisposer) {
 			initCalls++
 			// Force c.v.scopes and ss.uses reallocation during init().
 			for i := range 32 {
 				Key(c, i, func() {
-					_ = Use(c, func() int { return i })
+					_ = Use(c, func(v *int) { *v = i })
 					Scope(c, func(c *Ctx) {
 						Box(c)
 					})
 				})
 			}
-			return &trackedDisposer{id: 777, disposed: &disposed}
+			d.id = 777
+			d.disposed = &disposed
 		})
 	})
 	defer v.Detach()
@@ -273,7 +255,7 @@ func TestSameNodeStopPropagation(t *testing.T) {
 	})
 	defer v.Detach()
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
-	v.Focus(targetKey)
+	v.focusKey(targetKey)
 
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Buttons: 1})
@@ -290,35 +272,37 @@ func TestSameNodeStopPropagation(t *testing.T) {
 	}
 }
 
-// After re-arms with identical delay when optional key changes; unkeyed After stays one-shot.
-func TestAfterKeyedRearmsSameDelay(t *testing.T) {
+// WakeAfter re-arms cleanly when triggered again on subsequent rebuilds.
+func TestWakeAfterRearmsSameDelay(t *testing.T) {
 	t.Parallel()
 	epoch := NewState(uint64(1))
-	fired := 0
+	builds := 0
 	v := New(func(c *Ctx) {
-		After(c, true, 50*time.Millisecond, func() {
-			fired++
-		}, epoch.Get(c))
+		builds++
+		_ = epoch.Get(c)
+		if builds == 1 || builds == 3 {
+			c.WakeAfter(50 * time.Millisecond)
+		}
 	})
 	defer v.Detach()
 	v.stepFrame(0, 0)
 	v.stepFrame(60*time.Millisecond, 60*time.Millisecond)
-	if fired != 1 {
-		t.Fatalf("first fire = %d, want 1", fired)
+	if builds != 2 {
+		t.Fatalf("first wake builds = %d, want 2", builds)
 	}
-	// Same delay, bumped epoch -> must re-arm and fire again!
+	// Same delay, bumped epoch -> re-arms and wakes again!
 	epoch.Set(2)
 	v.stepFrame(10*time.Millisecond, 70*time.Millisecond)
 	v.stepFrame(60*time.Millisecond, 130*time.Millisecond)
-	if fired != 2 {
-		t.Fatalf("second fire after key bump = %d, want 2", fired)
+	if builds != 4 {
+		t.Fatalf("second wake builds = %d, want 4", builds)
 	}
 }
 
 // ScrollBoth diagonal scroll must apply BOTH DX and DY without short-circuiting.
 func TestScrollBothDiagonalAppliesBothAxes(t *testing.T) {
 	t.Parallel()
-	st := NewScrollState()
+	st := &ScrollState{}
 	v := New(func(c *Ctx) {
 		Box(c).Pos(0, 0).Size(Px(100), Px(100)).Scroll(ScrollOpts{State: st, Axes: ScrollBoth}).Body(func() {
 			Box(c).Size(Px(400), Px(400))
@@ -416,9 +400,9 @@ func TestColorWideGamutIsZeroAndScopedScratchSafety(t *testing.T) {
 	v := New(func(c *Ctx) {
 		Scope(c, func(c *Ctx) {
 			_ = tickA.Get(c)
-			rc := StateColor(c, colSt)
+			rf := Spring(c, valSt.Get(c), SpringSpec{Instant: true})
+			rc := Mix(c, colSt.Get(c), Transparent(), rf)
 			reactiveTransparentIsZero = rc.IsZero()
-			rf := StateFloat(c, valSt)
 			if tickA.Peek() == 0 {
 				staleCol = rc
 				staleFloat = rf

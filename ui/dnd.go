@@ -331,9 +331,9 @@ func (v *View) renderDragPreviewPortal(c *Ctx) {
 	}
 	p := v.activeDrag.state.Payload
 	tx, ty := v.activeDrag.state.WindowX-float32(p.HotX), v.activeDrag.state.WindowY-float32(p.HotY)
-	Portal(c, PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThroughSubtree().
-		BindTranslate(v.dragGhostFloat(c, v.dragChX, tx), v.dragGhostFloat(c, v.dragChY, ty)).
-		Body(func() { v.activeDrag.preview(c) })
+	h := Box(c).Float().Portal(PortalOpts{ZOrder: 1000000}).Pos(0, 0).PassThroughSubtree()
+	h.Bind().TranslateX(v.dragGhostFloat(c, v.dragChX, tx)).TranslateY(v.dragGhostFloat(c, v.dragChY, ty))
+	h.Body(func() { v.activeDrag.preview(c) })
 }
 
 func dragEdgeDelta(pos, start, size, dtSec float32) float32 {

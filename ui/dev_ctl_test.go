@@ -277,7 +277,7 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 	}
 	defer sr.Destroy()
 
-	scrollSt := NewScrollState()
+	scrollSt := &ScrollState{}
 
 	rootFn := func(c *Ctx) {
 		Box(c).W(Px(800)).H(Px(600)).Body(func() {

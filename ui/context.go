@@ -70,14 +70,9 @@ func safeDynamicContextEqual(a, b any) bool {
 	return a == b
 }
 
-func ptrContextEqual(a, b any) bool {
-	return a == b
-}
-
 type contextEntry struct {
 	keyID uint32
 	val   any
-	state any
 	eq    func(a, b any) bool
 }
 
@@ -100,39 +95,13 @@ func Provide[T any](c *Ctx, key ContextKey[T], val T, body func()) {
 	body()
 }
 
-// ProvideState binds reactive state st for key during body execution. Updates to st
-// wake only scopes that Get key without invalidating intermediate clean scopes.
-func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func()) {
-	if body == nil {
-		return
-	}
-	if c == nil || c.v == nil {
-		body()
-		return
-	}
-	c.pushContextEntry(contextEntry{
-		keyID: key.id,
-		state: st,
-		eq:    ptrContextEqual,
-	})
-	defer c.popContextCount(1)
-	body()
-}
-
-// Get returns the nearest ancestor Context value for k (subscribing if bound via
-// ProvideState), or k's fallback.
+// Get returns the nearest ancestor Context value for k, or k's fallback.
 func (k ContextKey[T]) Get(c *Ctx) T {
 	if c == nil || c.v == nil {
 		return k.fallback
 	}
 	c.recordContextRead(k.id)
 	if entry, ok := c.lookupContextEntry(k.id); ok {
-		if entry.state != nil {
-			if st, ok := entry.state.(*State[T]); ok && st != nil {
-				return st.Get(c)
-			}
-			return k.fallback
-		}
 		if typed, ok := entry.val.(T); ok {
 			return typed
 		}

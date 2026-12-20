@@ -23,7 +23,7 @@ func TestHandleBlurProgressiveBackdropEmit(t *testing.T) {
 		if progressive.Get(c) {
 			b.BackdropFilters(FilterProgressiveBlur(14, dirX.Get(c), dirY.Get(c), startFrac.Get(c)))
 		} else {
-			b.BackdropBlur(14)
+			b.BackdropFilters(FilterBlur(14))
 		}
 	}, ViewOptions{DisableTasks: true})
 

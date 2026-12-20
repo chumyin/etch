@@ -54,7 +54,7 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	}
 	h = h.Cursor(input.CursorText).Focusable()
 	in := v.ensureInteract(h.id)
-	selState := Use(h.c, func() *selectableState { return &selectableState{} })
+	selState := Use[selectableState](h.c)
 	in.input.Opaque, in.hasInput = true, true
 	v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque)
 
@@ -149,9 +149,6 @@ func textStringOf(v *View, textID NodeID) string {
 	tx := v.nodeText(textID)
 	if tx == nil {
 		return ""
-	}
-	if tx.st != nil {
-		return tx.st.Peek()
 	}
 	if tx.src != nil {
 		return tx.src.String()

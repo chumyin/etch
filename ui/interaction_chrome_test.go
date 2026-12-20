@@ -28,7 +28,7 @@ func TestWakeAfterConditionalAndLerpActive(t *testing.T) {
 		sp := Spring(c, target.Get(c), SpringSpec{Stiffness: 300, Damping: 30, Mass: 1})
 		derived := Lerp(c, 10, 100, sp)
 		lerpActive = derived.Active(c)
-		Box(c).Size(Px(40), Px(40)).BindTranslateX(derived)
+		Box(c).Size(Px(40), Px(40)).Bind().TranslateX(derived)
 	}, ViewOptions{})
 	defer v.Detach()
 
@@ -193,14 +193,14 @@ func TestFocusScopeDirtyQuietBuildFocusAndPortalWithin(t *testing.T) {
 			Col(c).Ref(&hostBox).Fill().Body(func() {
 				Scope(c, func(c *Ctx) {
 					gotCtx = ctxKey.Get(c)
-					aFocused = btnA.IsFocused()
-					aVisible = btnA.IsFocusVisible()
-					hostWithin = hostBox.FocusWithin()
+					aFocused = btnA.IsFocused(c)
+					aVisible = btnA.IsFocusVisible(c)
+					hostWithin = hostBox.FocusWithin(c)
 					Box(c).Ref(&btnA).Size(Px(80), Px(30)).Focusable()
 					Box(c).Ref(&btnB).Size(Px(80), Px(30)).Focusable().TextInput(TextInputOpts{NoInputMethod: true})
 				})
 			})
-			Portal(c, PortalOpts{AnchorRef: &btnA}).Body(func() {
+			Box(c).Float().Portal(PortalOpts{AnchorRef: &btnA}).Body(func() {
 				Box(c).Ref(&popItem).Size(Px(80), Px(30)).Focusable()
 			})
 		})
@@ -246,25 +246,24 @@ func TestAccessPressEventKindFloatExprBoundsAndConcurrentResources(t *testing.T)
 	var btnRef Ref
 	var capturedKind EventKind
 	var resStore Resources
-	scrollSt := NewScrollState()
+	scrollSt := &ScrollState{}
 	clicked := false
-	unbounded := NewState[float32](0.5)
 	var exceedClamped, exceedRemap, exceedUpscale, exceedUnbounded, exceedBezierOvershoot, exceedCustomCurve bool
 
 	v := newView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
 		resStore = c.Resources()
-		raw := UseSpringState(c, 0, SpringSpec{Stiffness: 300, Damping: 30, Mass: 1}).Float(c)
+		raw := Spring(c, 0, SpringSpec{Stiffness: 300, Damping: 30, Mass: 1})
 		clampedLerp := Lerp(c, 0.38, 1.0, raw.Clamp(c, 0, 1))
 		prog := Spring(c, 1, SpringSpec{Stiffness: 380, Damping: 32, Mass: 1}, 0)
 		remapped := prog.Remap(c, 0, 1, 0.9, 1.0)
 		upscale := Lerp(c, 0.9, 1.5, prog)
-		stateF := StateFloat(c, unbounded)
+		unboundedF := scrollSt.OffsetY(c)
 		bezierOver := Transition(c, 1, TransitionSpec{Duration: 200 * time.Millisecond, Bezier: [4]float32{0.34, 1.56, 0.64, 1}}, 0)
 		customCurve := Transition(c, 1, TransitionSpec{Duration: 200 * time.Millisecond, Curve: func(u float32) float32 { return u * 1.4 }}, 0.8)
 		exceedClamped = c.v.scaleFloatExceedsUnit(clampedLerp)
 		exceedRemap = c.v.scaleFloatExceedsUnit(remapped)
 		exceedUpscale = c.v.scaleFloatExceedsUnit(upscale)
-		exceedUnbounded = c.v.scaleFloatExceedsUnit(stateF)
+		exceedUnbounded = c.v.scaleFloatExceedsUnit(unboundedF)
 		exceedBezierOvershoot = c.v.scaleFloatExceedsUnit(bezierOver)
 		exceedCustomCurve = c.v.scaleFloatExceedsUnit(customCurve)
 
@@ -349,20 +348,20 @@ func TestBorderBindingOrderCompositionOpaqueFlagAndModalGlidedClick(t *testing.T
 
 	v := newView(rt.NewSurface(nil, 300, 200, 1), func(c *Ctx) {
 		Box(c).Fill().Body(func() {
-			// BindBorderWidth + BindBorderOpacity called BEFORE .Border(...), combined with BindOpacity on a leaf.
-			Box(c).Size(Px(100), Px(60)).
-				Bg(RGBA(0.2, 0.3, 0.4, 1)).
-				BindOpacity(StateFloat(c, opState)).
-				BindBorderWidth(StateFloat(c, bwState)).
-				BindBorderOpacity(StateFloat(c, bopState)).
-				Border(Border{Color: RGBA(1, 0, 0, 1), Position: BorderOverlay})
+			// Bind().BorderWidth + BorderOpacity called BEFORE .Border(...), combined with Bind().Opacity on a leaf.
+			h := Box(c).Size(Px(100), Px(60)).Bg(RGBA(0.2, 0.3, 0.4, 1))
+			h.Bind().
+				Opacity(Spring(c, opState.Get(c), SpringSpec{Instant: true})).
+				BorderWidth(Spring(c, bwState.Get(c), SpringSpec{Instant: true})).
+				BorderOpacity(Spring(c, bopState.Get(c), SpringSpec{Instant: true}))
+			h.Border(Border{Color: RGBA(1, 0, 0, 1), Position: BorderOverlay})
 
 			// Glided target button underneath an optional modal portal.
 			Box(c).Float().Pos(10, glideY.Get(c)).Size(Px(80), Px(30)).
 				OnClick(func(*InputEvent) { bgClicks++ })
 
 			if modalOpen.Get(c) {
-				Portal(c, PortalOpts{Modal: true}).Body(func() {
+				Box(c).Float().Portal(PortalOpts{Modal: true}).Body(func() {
 					Box(c).Float().Pos(0, 0).Size(Px(300), Px(200)).Opaque()
 				})
 			}

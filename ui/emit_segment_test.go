@@ -69,7 +69,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 			})
 			Scope(c, func(c *Ctx) {
 				if showMenu.Get(c) {
-					Portal(c, PortalOpts{ZOrder: 100}).Pos(580, 48).Size(Px(160), Px(96)).Bg(Hex(0x1E293B)).Radius(8).Clip(ClipRect).Body(func() {
+					Box(c).Float().Portal(PortalOpts{ZOrder: 100}).Pos(580, 48).Size(Px(160), Px(96)).Bg(Hex(0x1E293B)).Radius(8).Clip(ClipRect).Body(func() {
 						Col(c).Size(Fill, Fill).PadAll(6).Gap(4).Body(func() {
 							Text(c, "Export CSV", text.Style{Size: 12}).Fg(Hex(0xF8FAFC))
 							Text(c, "Export PDF", text.Style{Size: 12}).Fg(Hex(0xF8FAFC))
@@ -186,11 +186,13 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 }
 
 func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
-	// 1. Standalone TextState with NO enclosing Scope (matching app.go KPI cell):
+	// 1. Scoped reactive Text fast path (matching app.go KPI cell):
 	kpi := NewState("$123,456")
 	app1 := func(c *Ctx) {
 		Col(c).Size(Px(800), Px(600)).Bg(Hex(0x0F172A)).PadAll(12).Body(func() {
-			TextState(c, kpi, text.Style{Size: 20, Weight: 700}).Fg(Hex(0xF8FAFC)).NoWrap()
+			Scope(c, func(c *Ctx) {
+				Text(c, kpi.Get(c), text.Style{Size: 20, Weight: 700}).Fg(Hex(0xF8FAFC)).NoWrap()
+			})
 		})
 	}
 	r1 := &software.Renderer{}
@@ -226,7 +228,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 		paras = append(paras, fmt.Sprintf("第%03d段：中文排版与长文档实时局部重绘测试内容 ABC 123。", i))
 	}
 	src := text.NewSource(strings.Join(paras, "\n"))
-	scSt := NewScrollState()
+	scSt := &ScrollState{}
 	rev := NewState(0)
 	mkDocApp := func(st *ScrollState) func(*Ctx) {
 		return func(c *Ctx) {
@@ -278,7 +280,7 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	if union.H >= 200 {
 		t.Fatalf("Scrolled DocLayout mid-doc damage height=%.1f >= 200 DIP (%+v)", union.H, union)
 	}
-	scRef := NewScrollState()
+	scRef := &ScrollState{}
 	rDocRef := &software.Renderer{}
 	surfDocRef := rt.NewSurface(rDocRef, 800, 600, 1)
 	vDocRef := newView(surfDocRef, mkDocApp(scRef), ViewOptions{DisableTasks: true})

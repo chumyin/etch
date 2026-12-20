@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"ekesti.dev/etch/gfx/text"
 	igpu "ekesti.dev/etch/internal/gfx/gpu"
 	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/os/host"
 	"ekesti.dev/etch/internal/os/input"
 	"ekesti.dev/etch/internal/rt"
 	"ekesti.dev/etch/internal/rt/hit"
@@ -65,7 +67,6 @@ type View struct {
 	svgs                                                                                                                           map[NodeID]*svgNodeState
 	scrolls                                                                                                                        map[NodeID]*scrollNodeState
 	stickies                                                                                                                       map[NodeID]StickyOpts
-	viewports                                                                                                                      map[NodeID]*viewportNodeState
 	accesses                                                                                                                       map[NodeID]Access
 	accessProviders                                                                                                                map[NodeID]AccessProvider
 	testIDs                                                                                                                        map[NodeID]string
@@ -76,10 +77,12 @@ type View struct {
 	dragSources                                                                                                                    map[NodeID]DragSource
 	dropTargets                                                                                                                    map[NodeID]DropTarget
 	onLayouts                                                                                                                      map[NodeID]func(geom.RectF, geom.RectF)
+	onUnmounts                                                                                                                     map[NodeID]func()
 	flipSpecs                                                                                                                      map[NodeID]SpringSpec
 	materials                                                                                                                      map[NodeID]Material
 	rootNode                                                                                                                       NodeID
-	builtOnce, detached, needsBuild, needsLayout, needsEmit, hasNextFrame, hasPendingLeaves, hasPosts, hasDeferredScroll           atomic.Bool
+	builtOnce, detached, needsBuild, needsLayout, needsEmit, hasNextFrame, hasPendingDraws, hasPosts, hasDeferredScroll            atomic.Bool
+	uiThreadGID                                                                                                                    atomic.Uint64
 	inScopeBuild, nonScopeLayoutDirty, hasFocusTraps, viewportResized, focusVisible, windowFocused, clockSynced                    bool
 	hoverChainDirty, hasPointerPos, suppressNextTextInput, imeActive, hitOrderDirty, lastShortcutCaptureActive                     bool
 	hasLastTextInput, inFrameClock, nextFrameRoot, hasEmittedOnce, lastEmitAccess, pendingFullDamage                               bool
@@ -110,6 +113,9 @@ type View struct {
 	layoutGen, portalSeq, svgEmitCount                                                                                             uint32
 	focusedNode, imeNode, osDropTarget, deferScrollNode                                                                            NodeID
 	focus                                                                                                                          focusOrderIndex
+	focusReaders                                                                                                                   map[NodeID][]scopeID
+	focusWithinReaders                                                                                                             map[NodeID][]scopeID
+	globalFocusReaders                                                                                                             []scopeID
 	trapStack                                                                                                                      []focusTrapEntry
 	portalStack                                                                                                                    []portalEntry
 	pendingFocus                                                                                                                   pendingFocusReq
@@ -121,7 +127,6 @@ type View struct {
 	dragChX, dragChY                                                                                                               rt.ChannelID
 	negZParents                                                                                                                    map[NodeID]uint32
 	inputAuxState                                                                                                                  viewInputAux
-	nodeAnchors                                                                                                                    map[NodeID]*nodeAnchorEntry
 	dispatchL2Out                                                                                                                  input.EventOutcome
 	dispatchHasL2Out                                                                                                               bool
 	lastDropFormats                                                                                                                []transfer.Format
@@ -134,8 +139,7 @@ type View struct {
 	timerHeap                                                                                                                      []*scheduledTimerSlot
 	osTimer                                                                                                                        *time.Timer
 	drivenChans                                                                                                                    []drivenChanEntry
-	pendingLeaves, flushLeavesScratch                                                                                              []pendingLeaf
-	nodeLeafUnsubs                                                                                                                 map[NodeID][]nodeLeafUnsub
+	pendingDraws, flushDrawsScratch                                                                                                []pendingDraw
 	taskCtx                                                                                                                        context.Context
 	taskCancel                                                                                                                     context.CancelFunc
 	taskActiveRecs                                                                                                                 map[uint64]*devTaskRecord
@@ -180,17 +184,15 @@ type Ctx struct {
 	reusedChecks      []reusedVisCheck
 	keyCachePool      []map[NodeKey]int
 	ctxStack          []contextEntry
-	scratchGen        uint32
-	colorScratch      []colorExpr
-	floatScratch      []floatExpr
-	envDisabled       bool
-	envDisabledState  *State[bool]
-	hasEnvTextStyle   bool
-	envTextStyle      TextStyle
-	envTextStyleState *State[TextStyle]
-	hasEnvFg          bool
-	envFg             Color
-	envFgState        *State[Color]
+	scratchGen       uint32
+	colorScratch     []colorExpr
+	floatScratch     []floatExpr
+	pendingFocusRefs []pendingFocusRefSub
+	envDisabled      bool
+	hasEnvTextStyle  bool
+	envTextStyle     TextStyle
+	hasEnvFg         bool
+	envFg            Color
 }
 
 // New constructs a retained View driven by root with optional ViewOptions.
@@ -242,6 +244,7 @@ func bindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	v.boxes.ensure(1)
 	v.visuals.ensure(1)
 	v.caches.ensure(1)
+	v.recordUIThread()
 	v.ctx.v, v.lastTextScale = v, v.textScale()
 	if r := v.surf.Router(); r != nil {
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
@@ -418,12 +421,55 @@ func (v *View) promoteVSyncScopes() bool {
 	return true
 }
 
+var gidBufPool = sync.Pool{
+	New: func() any {
+		return new([64]byte)
+	},
+}
+
+func currentGoroutineID() uint64 {
+	bp := gidBufPool.Get().(*[64]byte)
+	n := runtime.Stack(bp[:], false)
+	const prefix = "goroutine "
+	var id uint64
+	for i := len(prefix); i < n; i++ {
+		c := bp[i]
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	gidBufPool.Put(bp)
+	return id
+}
+
+func (v *View) recordUIThread() {
+	if v != nil && (v.surf == nil || !v.surf.HasConn()) && v.uiThreadGID.Load() == 0 {
+		v.uiThreadGID.Store(currentGoroutineID())
+	}
+}
+
+func (v *View) isUIThread() bool {
+	if v == nil {
+		return false
+	}
+	if v.surf != nil && v.surf.HasConn() {
+		if host.IsMainThread != nil {
+			return host.IsMainThread()
+		}
+	}
+	gid := v.uiThreadGID.Load()
+	return gid == 0 || gid == currentGoroutineID()
+}
+
 func (v *View) rebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.recordUIThread()
 	v.drainPosts()
-	v.flushPendingLeaves()
+	v.flushPendingDraws()
+	v.syncForWindowScrolls()
 	v.drainAsyncDirtyScopes()
 	needBuild, needEmit := v.needsBuild.Swap(false), v.needsEmit.Swap(false)
 	didBuild := !v.builtOnce.Load() || needBuild || len(v.dirtyScopes) > 0
@@ -452,7 +498,6 @@ func (v *View) syncPostFrameLifecycle() {
 		return
 	}
 	v.syncDropFormats()
-	v.syncNodeAnchors()
 	v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	v.notifyScrollOffsets()
 	v.syncTextInput()
@@ -510,6 +555,7 @@ func (v *View) stepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
+	v.recordUIThread()
 	now = v.advanceClock(now)
 	prevClock := v.inFrameClock
 	v.inFrameClock = true
@@ -559,6 +605,7 @@ func (v *View) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
+	v.recordUIThread()
 	if ev.Timestamp > 0 && v.surf != nil && v.surf.HasConn() {
 		localNow := time.Since(v.baseTime)
 		if !v.clockSynced {
@@ -693,10 +740,13 @@ func (v *View) Detach() {
 		v.rootNode = 0
 	}
 	v.releaseShaderAssets()
-	v.clearAllNodeAnchors()
 	v.inputAuxState = viewInputAux{}
 	v.detachDev()
 	clear(v.onLayoutMemos)
+	clear(v.onUnmounts)
+	clear(v.focusReaders)
+	clear(v.focusWithinReaders)
+	v.globalFocusReaders = v.globalFocusReaders[:0]
 	clear(v.outsidePress)
 	v.shortcuts = nil
 }

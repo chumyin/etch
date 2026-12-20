@@ -77,7 +77,7 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 		opts.Disabled = true
 	}
 	var st *panGestureState
-	Key(h.c, h.Key(), func() { st = Use(h.c, func() *panGestureState { return &panGestureState{} }) })
+	Key(h.c, h.Key(), func() { st = Use[panGestureState](h.c) })
 	st.opts, st.idleCur, st.dragCur = opts, cmp.Or(opts.Cursor, input.CursorGrab), cmp.Or(opts.DragCursor, input.CursorGrabbing)
 	cur := st.idleCur
 	if opts.Disabled {

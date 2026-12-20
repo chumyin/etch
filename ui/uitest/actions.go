@@ -198,7 +198,7 @@ func (tv *TestView) TypeInto(t testing.TB, testID, s string) {
 
 func (tv *TestView) Focus(key ui.NodeKey) {
 	if tv != nil && tv.view != nil {
-		tv.view.Focus(key)
+		tv.view.Dev().FocusKey(key)
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }

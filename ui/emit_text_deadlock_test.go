@@ -80,7 +80,7 @@ func TestDocLayoutEmitNoSelfDeadlockNonConcurrentRaster(t *testing.T) {
 			defer sys.Close()
 
 			src := makeSource(240)
-			scrollSt := NewScrollState()
+			scrollSt := &ScrollState{}
 			var docID NodeID
 			sw := software.NewRenderer(420, 200, 1)
 			v, err := bindSurface(func(c *Ctx) {

@@ -31,10 +31,10 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 		hdr.HitFlags |= uint16(hit.FlagOpaque)
 		v.markLayoutFacetDirty(h.id)
 		if opts.FocusTrap {
-			h = h.FocusTrap()
+			h = h.focusTrap()
 		}
 		if opts.AnchorRef != nil {
-			h = h.AnchorTo(opts.AnchorRef, opts.Anchor)
+			h = h.anchorTo(opts.AnchorRef, opts.Anchor)
 		}
 		v.upsertPortalStack(h.id, opts)
 		v.syncPortalStack()
@@ -76,36 +76,14 @@ func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 	} else {
 		v.vis(h.id).FgRGBA, v.vis(h.id).HasFg = col.Premul(), true
 	}
-	leafKey := uint8(3)
-	if isBg {
-		leafKey = 2
-	}
-	attachedLeaf := false
 	if col.exprHandle() != 0 {
-		if expr, ok := h.c.colorExprAt(col.exprHandle()); ok && expr.kind == colorExprState && expr.baseState != nil {
-			st := expr.baseState
-			target := packLeafTarget(h.id, v.hdr(h.id).Gen)
-			notifyFn := notifyColorFgLeaf
-			if isBg {
-				notifyFn = notifyColorBgLeaf
-			}
-			v.setNodeLeafUnsub(h.id, leafKey, func(view *View) {
-				st.detachLeaf(view, target)
-			})
-			st.attachLeaf(v, target, notifyFn)
-			attachedLeaf = true
+		cb := v.colorBinds[h.id]
+		if isBg {
+			cb.bg = col
 		} else {
-			cb := v.colorBinds[h.id]
-			if isBg {
-				cb.bg = col
-			} else {
-				cb.fg = col
-			}
-			setNodeSparse(v, h.id, sparseColorBind, &v.colorBinds, cb)
+			cb.fg = col
 		}
-	}
-	if !attachedLeaf {
-		v.setNodeLeafUnsub(h.id, leafKey, nil)
+		setNodeSparse(v, h.id, sparseColorBind, &v.colorBinds, cb)
 	}
 	v.markVisualFacetDirty(h.id)
 	return h
@@ -122,23 +100,7 @@ func (h Handle) Opacity(alpha float32) Handle {
 	return h
 }
 
-func (h Handle) BindOpacity(alpha Float) Handle {
-	h = h.Opacity(alpha.val)
-	if h.ok() && alpha.handle != 0 {
-		h.c.v.ensureTransform(h.id).chOpacity = alpha
-	}
-	return h
-}
-
 func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
-
-func (h Handle) BindRadius(r Float) Handle {
-	h = h.Radius(r.val)
-	if h.ok() && r.handle != 0 {
-		h.c.v.ensureTransform(h.id).chRadius = r
-	}
-	return h
-}
 
 func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 	if h.ok() {
@@ -184,37 +146,6 @@ func (h Handle) Border(b Border) Handle {
 			dirty |= nodeDirtyLayout
 		}
 		v.markFacetDirty(h.id, dirty)
-	}
-	return h
-}
-
-func (h Handle) BindBorderWidth(w Float) Handle {
-	if h.ok() {
-		v := h.c.v
-		tr := v.ensureTransform(h.id)
-		tr.chBorderW, tr.hasBorderW = w, true
-		dirty := nodeDirtySubtreeEmit
-		if v.hdr(h.id).SparseMask&sparseBorder != 0 {
-			b := v.borders[h.id]
-			prevLayout := borderAffectsLayout(b)
-			applyBoundBorderWidth(&b, tr)
-			v.borders[h.id] = b
-			v.vis(h.id).HasBorder = b.active()
-			if prevLayout || borderAffectsLayout(b) {
-				dirty |= nodeDirtyLayout
-			}
-		}
-		v.markFacetDirty(h.id, dirty)
-	}
-	return h
-}
-
-func (h Handle) BindBorderOpacity(alpha Float) Handle {
-	if h.ok() {
-		v := h.c.v
-		tr := v.ensureTransform(h.id)
-		tr.chBorderOp, tr.hasBorderOp = alpha, true
-		v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -282,52 +213,120 @@ func (h Handle) setXF(fn func(*transformNodeState)) Handle {
 func (h Handle) Translate(x, y float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.tx, t.ty = x, y })
 }
-func (h Handle) BindTranslate(x, y Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.tx, t.ty, t.chX, t.chY = x.val, y.val, x, y })
-}
 func (h Handle) TranslateX(x float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.tx = x })
 }
 func (h Handle) TranslateY(y float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.ty = y })
 }
-func (h Handle) BindTranslateX(x Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.tx, t.chX = x.val, x })
-}
-func (h Handle) BindTranslateY(y Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.ty, t.chY = y.val, y })
-}
 func (h Handle) Scale(s float32) Handle { return h.ScaleXY(s, s) }
-func (h Handle) BindScale(s Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale, t.chSX, t.chSY = s.val, s.val, true, s, s })
-}
 func (h Handle) ScaleXY(sx, sy float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale = sx, sy, true })
 }
-func (h Handle) BindScaleX(sx Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.sx, t.hasScale, t.chSX = sx.val, true, sx })
-}
-func (h Handle) BindScaleY(sy Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.sy, t.hasScale, t.chSY = sy.val, true, sy })
-}
 func (h Handle) Rotate(rad float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot = rad, true })
-}
-func (h Handle) BindRotate(rad Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot, t.chRot = rad.val, true, rad })
-}
-func (h Handle) BindSize(w, hF Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.chW, t.chH = w, hF })
-}
-func (h Handle) BindWidth(w Float) Handle { return h.setXF(func(t *transformNodeState) { t.chW = w }) }
-func (h Handle) BindHeight(hF Float) Handle {
-	return h.setXF(func(t *transformNodeState) { t.chH = hF })
 }
 func (h Handle) TransformOrigin(ox, oy float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.ox, t.oy, t.hasOrigin = ox, oy, true })
 }
 func (h Handle) Transform3D(m [16]float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.mat4, t.hasMat4 = m, true })
+}
+
+// HandleBindings is a zero-allocation value wrapper returned by Handle.Bind()
+// for binding continuous L1 Float channels directly to GPU-animated node properties.
+type HandleBindings struct {
+	h Handle
+}
+
+// Bind returns a zero-allocation channel-binding wrapper for h.
+func (h Handle) Bind() HandleBindings { return HandleBindings{h: h} }
+
+func (b HandleBindings) Opacity(alpha Float) HandleBindings {
+	b.h = b.h.Opacity(alpha.val)
+	if b.h.ok() && alpha.handle != 0 {
+		b.h.c.v.ensureTransform(b.h.id).chOpacity = alpha
+	}
+	return b
+}
+
+func (b HandleBindings) Radius(r Float) HandleBindings {
+	b.h = b.h.Radius(r.val)
+	if b.h.ok() && r.handle != 0 {
+		b.h.c.v.ensureTransform(b.h.id).chRadius = r
+	}
+	return b
+}
+
+func (b HandleBindings) BorderWidth(w Float) HandleBindings {
+	if b.h.ok() {
+		v := b.h.c.v
+		tr := v.ensureTransform(b.h.id)
+		tr.chBorderW, tr.hasBorderW = w, true
+		dirty := nodeDirtySubtreeEmit
+		if v.hdr(b.h.id).SparseMask&sparseBorder != 0 {
+			brd := v.borders[b.h.id]
+			prevLayout := borderAffectsLayout(brd)
+			applyBoundBorderWidth(&brd, tr)
+			v.borders[b.h.id] = brd
+			v.vis(b.h.id).HasBorder = brd.active()
+			if prevLayout || borderAffectsLayout(brd) {
+				dirty |= nodeDirtyLayout
+			}
+		}
+		v.markFacetDirty(b.h.id, dirty)
+	}
+	return b
+}
+
+func (b HandleBindings) BorderOpacity(alpha Float) HandleBindings {
+	if b.h.ok() {
+		v := b.h.c.v
+		tr := v.ensureTransform(b.h.id)
+		tr.chBorderOp, tr.hasBorderOp = alpha, true
+		v.markVisualFacetDirty(b.h.id)
+	}
+	return b
+}
+
+func (b HandleBindings) TranslateX(x Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.tx, t.chX = x.val, x })
+	return b
+}
+
+func (b HandleBindings) TranslateY(y Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.ty, t.chY = y.val, y })
+	return b
+}
+
+func (b HandleBindings) Scale(s Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.sx, t.sy, t.hasScale, t.chSX, t.chSY = s.val, s.val, true, s, s })
+	return b
+}
+
+func (b HandleBindings) ScaleX(sx Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.sx, t.hasScale, t.chSX = sx.val, true, sx })
+	return b
+}
+
+func (b HandleBindings) ScaleY(sy Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.sy, t.hasScale, t.chSY = sy.val, true, sy })
+	return b
+}
+
+func (b HandleBindings) Rotate(rad Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.rot, t.hasRot, t.chRot = rad.val, true, rad })
+	return b
+}
+
+func (b HandleBindings) Width(w Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.chW = w })
+	return b
+}
+
+func (b HandleBindings) Height(hF Float) HandleBindings {
+	b.h = b.h.setXF(func(t *transformNodeState) { t.chH = hF })
+	return b
 }
 
 func (h Handle) ZOrder(z int32) Handle {

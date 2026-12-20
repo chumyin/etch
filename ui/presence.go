@@ -46,6 +46,12 @@ type presenceMem struct {
 	keepMountedRendered bool
 }
 
+func (m *presenceMem) bindView(v *View) {
+	if m != nil && m.v == nil {
+		m.v = v
+	}
+}
+
 func (m *presenceMem) Dispose() {
 	if m == nil || m.v == nil {
 		return
@@ -154,7 +160,7 @@ func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceSta
 		exitAnim.Spring = exitSpec
 	}
 
-	mem := Use(c, func() *presenceMem { return &presenceMem{v: c.v} })
+	mem := Use[presenceMem](c)
 	dirty := visible || mem.mounted || mem.settled || (spec.KeepMounted && !mem.keepMountedRendered)
 	return scopeWithNodeKey(c, 0, dirty, func(c *Ctx) {
 		v := c.v

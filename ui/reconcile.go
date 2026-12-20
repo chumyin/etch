@@ -243,14 +243,11 @@ func (v *View) popParent(c *Ctx) {
 		if staleMask := rc.prevSparse &^ curSparse; staleMask != 0 {
 			v.clearSparseBits(rc.id, staleMask)
 			if v.hasEmittedOnce {
-				if staleMask&(sparseBorder|sparseGrid|sparseCustom|sparseScroll|sparseViewport|sparsePortal|sparseAnchor) != 0 {
+				if staleMask&(sparseBorder|sparseGrid|sparseCustom|sparseScroll|sparsePortal|sparseAnchor) != 0 {
 					v.markNodeDirty(rc.id, nodeDirtyLayout)
 				}
 				v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
 			}
-		}
-		if rc.layoutFlags&nodeFlagAnchor != 0 && rn.Flags&nodeFlagAnchor == 0 {
-			v.detachNodeAnchor(rc.id)
 		}
 		if !v.hasEmittedOnce {
 			continue
@@ -260,7 +257,7 @@ func (v *View) popParent(c *Ctx) {
 			curCB = v.colorBinds[rc.id]
 		}
 		curFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor)
-		curLayoutFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagDirRow | nodeFlagDirCol)
+		curLayoutFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor)
 		curInteract := rn.InteractIdx != 0
 		borderChanged := curVis.HasBorder != rc.vis.HasBorder ||
 			(curSparse&sparseBorder != 0 && rc.prevSparse&sparseBorder != 0 && hashBorder(v.borders[rc.id]) != rc.sparseBorderHash)
@@ -394,7 +391,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 					dir:              n.Dir,
 					zorder:           n.ZOrder,
 					visFlags:         prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
-					layoutFlags:      prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagDirRow | nodeFlagDirCol),
+					layoutFlags:      prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
 					prevSparse:       prevSparse,
 					hitFlags:         n.HitFlags,
 					hadInteract:      n.InteractIdx != 0,

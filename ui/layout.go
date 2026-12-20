@@ -343,7 +343,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if scrollV {
 			childInnerH = scrollUnbounded
 		}
-		if hdr.Flags&nodeFlagViewport == 0 && ((!hugW && scrollH && innerW > 0) || (!hugH && scrollV && innerH > 0)) {
+		if (!hugW && scrollH && innerW > 0) || (!hugH && scrollV && innerH > 0) {
 			sx, sy := v.scrollOffsetForLayout(id)
 			if !prevDef.active {
 				v.deferWinLeft, v.deferWinRight = -1e6, 1e6

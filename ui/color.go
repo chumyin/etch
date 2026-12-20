@@ -122,7 +122,7 @@ func (c Color) RGBA() (r, g, b, a float32) {
 	return c.r * inv, c.g * inv, c.b * inv, c.a
 }
 
-// WithAlpha returns a static literal Color with alpha set to a; use ui.WithAlpha for reactive Colors.
+// WithAlpha returns a static literal Color with alpha set to a.
 func (c Color) WithAlpha(a float32) Color {
 	if a = clamp01(a); a <= 0 || c.a <= 0 {
 		return Transparent()
@@ -139,7 +139,7 @@ func (c Color) WithAlpha(a float32) Color {
 	return Color{r: c.r * s, g: c.g * s, b: c.b * s, a: a, meta: meta}
 }
 
-// ScaleAlpha returns a static literal Color with alpha scaled by factor; use ui.ScaleAlpha for reactive Colors.
+// ScaleAlpha returns a static literal Color with alpha scaled by factor.
 func (c Color) ScaleAlpha(factor float32) Color {
 	f := clamp01(factor)
 	if f <= 0 || c.a <= 0 {
@@ -171,28 +171,16 @@ func (c Color) Mix(other Color, t float32, space ...MixSpace) Color {
 type colorExprKind uint8
 
 const (
-	colorExprState colorExprKind = iota + 1
-	colorExprMix
-	colorExprWithAlpha
-	colorExprScaleAlpha
+	colorExprMix colorExprKind = iota + 1
 )
 
 type colorExpr struct {
-	kind                 colorExprKind
-	space                MixSpace
-	baseLit, mixLit      [4]float32
-	baseState, mixState  *State[Color]
-	mixFloat, alphaFloat Float
+	kind            colorExprKind
+	space           MixSpace
+	baseLit, mixLit [4]float32
+	mixFloat        Float
 }
 
-func StateColor(c *Ctx, st *State[Color]) Color {
-	val := st.Peek()
-	if c == nil || st == nil {
-		return val
-	}
-	id := c.allocColorExpr(colorExpr{kind: colorExprState, baseState: st, baseLit: val.Premul(), alphaFloat: Float{val: 1}})
-	return Color{r: val.r, g: val.g, b: val.b, a: val.a, meta: (uint32(val.Space()) << colorSpaceShift) | colorExplicitBit | (id & colorHandleMask)}
-}
 func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color {
 	space := MixOklab
 	if len(spaceOpt) > 0 {
@@ -200,42 +188,11 @@ func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color {
 	}
 	m := mixColorSpace(a.Premul(), b.Premul(), clamp01(t.val), space)
 	outSpace := (uint32(max(a.Space(), b.Space())) << colorSpaceShift) | colorExplicitBit
-	ah, bh := a.exprHandle(), b.exprHandle()
-	if ah == 0 && bh == 0 && t.handle == 0 || c == nil {
+	if t.handle == 0 || c == nil {
 		return Color{r: m[0], g: m[1], b: m[2], a: m[3], meta: outSpace}
 	}
-	expr := colorExpr{kind: colorExprMix, space: space, baseLit: a.Premul(), mixLit: b.Premul(), mixFloat: t, alphaFloat: Float{val: 1}}
-	if ah != 0 {
-		if ae, ok := c.colorExprAt(ah); ok && ae.kind == colorExprState {
-			expr.baseState, expr.baseLit = ae.baseState, ae.baseState.Peek().Premul()
-		}
-	}
-	if bh != 0 {
-		if be, ok := c.colorExprAt(bh); ok && be.kind == colorExprState {
-			expr.mixState, expr.mixLit = be.baseState, be.baseState.Peek().Premul()
-		}
-	}
+	expr := colorExpr{kind: colorExprMix, space: space, baseLit: a.Premul(), mixLit: b.Premul(), mixFloat: t}
 	return Color{r: m[0], g: m[1], b: m[2], a: m[3], meta: outSpace | (c.allocColorExpr(expr) & colorHandleMask)}
-}
-func WithAlpha(c *Ctx, col Color, alpha Float) Color {
-	return alphaColorExpr(c, col, alpha, col.WithAlpha(alpha.val), colorExprWithAlpha)
-}
-func ScaleAlpha(c *Ctx, col Color, alpha Float) Color {
-	return alphaColorExpr(c, col, alpha, col.ScaleAlpha(alpha.val), colorExprScaleAlpha)
-}
-func alphaColorExpr(c *Ctx, col Color, alpha Float, out Color, kind colorExprKind) Color {
-	ch := col.exprHandle()
-	if c == nil || (ch == 0 && alpha.handle == 0) {
-		return out
-	}
-	expr := colorExpr{kind: kind, baseLit: col.Premul(), alphaFloat: alpha}
-	if ch != 0 {
-		if ce, ok := c.colorExprAt(ch); ok && ce.kind == colorExprState {
-			expr.baseState, expr.baseLit = ce.baseState, ce.baseState.Peek().Premul()
-		}
-	}
-	out.meta = (uint32(col.Space()) << colorSpaceShift) | colorExplicitBit | (c.allocColorExpr(expr) & colorHandleMask)
-	return out
 }
 func mixColorSpace(a, b [4]float32, t float32, sp MixSpace) [4]float32 {
 	if sp == MixOklab {

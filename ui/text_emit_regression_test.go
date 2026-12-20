@@ -23,7 +23,7 @@ func TestAtlasLifecycleMakeRoomAndRepackInvalidation(t *testing.T) {
 
 	surf := rt.NewSurface(nil, 600, 300, 1)
 	v := newView(surf, func(c *Ctx) {
-		h := TextState(c, label, text.Style{Size: 28})
+		h := Text(c, label.Get(c), text.Style{Size: 28})
 		txtID = h.id
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -89,7 +89,9 @@ func TestTextTranslationInvarianceAndScaleCurveOrEffScale(t *testing.T) {
 			Box(c).Pos(20, 60).Scale(2.0).Body(func() {
 				Text(c, "Static2X", text.Style{Size: 16})
 			})
-			Box(c).Pos(20, 120).BindScale(StateFloat(c, dynScaleSt)).Body(func() {
+			animBox := Box(c).Pos(20, 120)
+			animBox.Bind().Scale(Spring(c, dynScaleSt.Get(c), SpringSpec{Instant: true}))
+			animBox.Body(func() {
 				Text(c, "AnimScale", text.Style{Size: 20})
 			})
 		})
@@ -164,7 +166,7 @@ func TestDocLayoutBandEvictionAndLiveScrollSync(t *testing.T) {
 		paras[i] = fmt.Sprintf("Paragraph %03d: Etch unified document band eviction and live L1 scroll sync verification line.", i)
 	}
 	src := text.NewSource(strings.Join(paras, "\n"))
-	scrollSt := NewScrollState()
+	scrollSt := &ScrollState{}
 	var docID NodeID
 
 	v := newHeadlessView(nil, 400, 180, 1, func(c *Ctx) {
@@ -298,7 +300,7 @@ func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 			sh := Text(c, "Selectable Text").Selectable(SelectableOpts{SelectionColor: RGBA(0.2, 0.4, 0.9, 0.4)})
 			selID = sh.id
 
-			mt := Text(c, "ReactiveFg").Fg(Mix(c, Hex(0xFF0000), Hex(0x0000FF), StateFloat(c, fgMixT)))
+			mt := Text(c, "ReactiveFg").Fg(Mix(c, Hex(0xFF0000), Hex(0x0000FF), Spring(c, fgMixT.Get(c), SpringSpec{Instant: true})))
 			mixTextID = mt.id
 
 			hb := Box(c).Pos(10, 220).Size(Px(140), Px(44)).
@@ -316,8 +318,10 @@ func TestEmitParityFiltersBordersRichTextSelectableHover3D(t *testing.T) {
 				})
 			hoverBoxID = hb.id
 
-			// 4. Independent BindScaleX + Transform3D chained under ScaleX (explicit origin (0,0) for raw matrix check).
-			Box(c).Size(Px(80), Px(30)).TransformOrigin(0, 0).BindScaleX(StateFloat(c, scaleX)).Body(func() {
+			// 4. Independent Bind().ScaleX + Transform3D chained under ScaleX (explicit origin (0,0) for raw matrix check).
+			sxBox := Box(c).Size(Px(80), Px(30)).TransformOrigin(0, 0)
+			sxBox.Bind().ScaleX(Spring(c, scaleX.Get(c), SpringSpec{Instant: true}))
+			sxBox.Body(func() {
 				Box(c).Size(Px(40), Px(20)).Transform3D(mat3D).Bg(Hex(0x556677))
 			})
 		})

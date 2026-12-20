@@ -19,6 +19,13 @@ type DevView struct {
 // Dev returns a zero-allocation dev tooling handle for v.
 func (v *View) Dev() DevView { return DevView{v: v} }
 
+// FocusKey moves keyboard focus to the node matching key (for uitest / dev tooling).
+func (dv DevView) FocusKey(key NodeKey, opts ...FocusOpts) {
+	if dv.v != nil {
+		dv.v.focusKey(key, opts...)
+	}
+}
+
 // DevNodeInfo describes a retained UI node in inspector snapshots, DevTools Workbench, and uitest queries.
 type DevNodeInfo struct {
 	ID             NodeID              `json:"id"`

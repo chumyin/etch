@@ -69,7 +69,7 @@ func TestCanvasPushTransformInDynamicScrollAndBorderHit(t *testing.T) {
 		Box(c).Size(Px(400), Px(400)).Bg(Hex(0x0F172A)).Body(func() {
 			sb := Box(c).Size(Px(300), Px(200)).Scroll(ScrollOpts{Axes: ScrollVertical}).Body(func() {
 				Box(c).Size(Px(300), Px(600)).Body(func() {
-					Draw(c, func(cv *Canvas, r geom.RectF) {
+					Box(c).Draw(func(cv *Canvas, r geom.RectF) {
 						cv.PushTransform(scene.Transform2D{1, 0, 0, 1, 20, 30})
 						cv.FillRect(geom.RectF{X: 0, Y: 0, W: 60, H: 20}, Hex(0x38BDF8))
 						cv.PopTransform()

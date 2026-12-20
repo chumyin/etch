@@ -53,10 +53,9 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 	swapMix := NewState(false)
 	borderRed := NewState(true)
 	tick := NewState(0)
-	refA := NewRef()
+	refA := &Ref{}
 
 	var nodeID NodeID
-	var anchorUnmounts atomic.Int32
 	mixA := NewState(float32(0))
 	mixB := NewState(float32(0))
 
@@ -70,9 +69,11 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 				bCol = RGBA(0, 0, 1, 1)
 			}
 			// Two Mix expressions with identical initial .Premul() (RGBA(1,1,1,1)) but different Float channels.
-			bgCol := Mix(c, RGBA(1, 1, 1, 1), RGBA(0, 0, 0, 1), StateFloat(c, mixA))
+			fA := Spring(c, mixA.Get(c), SpringSpec{Instant: true})
+			fB := Spring(c, mixB.Get(c), SpringSpec{Instant: true})
+			bgCol := Mix(c, RGBA(1, 1, 1, 1), RGBA(0, 0, 0, 1), fA)
 			if swapMix.Get(c) {
-				bgCol = Mix(c, RGBA(1, 1, 1, 1), RGBA(0, 1, 0, 1), StateFloat(c, mixB))
+				bgCol = Mix(c, RGBA(1, 1, 1, 1), RGBA(0, 1, 0, 1), fB)
 			}
 
 			if rich.Get(c) {
@@ -83,10 +84,7 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 					TestID("tid").
 					TextInput(TextInputOpts{Client: &testSyncIMEClient{}}).
 					Sticky(StickyTop(4)).
-					AddControls(refA).
-					Anchor(func(a *NodeAnchor) {
-						a.OnUnmount = func() { anchorUnmounts.Add(1) }
-					})
+					AddControls(refA)
 			} else {
 				h = Box(c).Size(Px(40), Px(40)).Bg(bgCol).Border(Border{Width: 2, Color: bCol})
 			}
@@ -151,27 +149,6 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 	if _, ok := v.accessRels[nodeID]; ok {
 		t.Fatal("stale accessRels not swept on reuse")
 	}
-	if anchorUnmounts.Load() == 0 {
-		t.Fatal("expected Anchor OnUnmount to fire when Anchor facet removed on reuse")
-	}
-}
-
-type nonUniformProbeTrapSource struct {
-	count int
-}
-
-func (s nonUniformProbeTrapSource) Count() int { return s.count }
-func (s nonUniformProbeTrapSource) EstimateExtent(i int) float32 {
-	// Trap: index 0, count/2, and count-1 return 24, while all other indices return 60!
-	if i == 0 || i == s.count/2 || i == s.count-1 {
-		return 24
-	}
-	return 60
-}
-func (s nonUniformProbeTrapSource) Build(c *Ctx, i int) {
-	Row(c).H(Px(s.EstimateExtent(i))).Body(func() {
-		Text(c, fmt.Sprintf("R%d", i))
-	})
 }
 
 func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
@@ -197,7 +174,7 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		}
 		rows[i] = row{id: i + 1, h: h}
 	}
-	sc := NewScrollState()
+	sc := &ScrollState{}
 
 	var parentColID NodeID
 	v := newHeadlessView(sr, 300, 300, 1, func(c *Ctx) {
@@ -246,7 +223,7 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	for i := range uni {
 		uni[i] = row{id: i + 1, h: 30}
 	}
-	scU := NewScrollState()
+	scU := &ScrollState{}
 	vU := newHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
 		Col(c).Size(Px(300), Px(200)).Scroll(ScrollOpts{State: scU, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
@@ -264,22 +241,16 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 		t.Fatalf("expected For(UniformExtent) to defer offscreen items (<250 live nodes for 100 rows), got %d", stats.LiveNodes)
 	}
 
-	// 3. Viewport non-uniform extent trap (must NOT assume uniform 24 from {0, count/2, count-1}).
-	_, _, _, _, totalH, _ := computeViewportWindow(nonUniformProbeTrapSource{count: 500}, 500, 0, 300, 120, 0)
-	wantTrapH := float32(3*24 + 497*60)
-	if totalH != wantTrapH {
-		t.Fatalf("non-uniform Viewport totalH = %v, want exact %v", totalH, wantTrapH)
-	}
-
-	// 4. Viewport preserves per-item retained scopes across window shift (overlapping items do not rebuild).
+	// 3. ForN preserves per-item retained scopes across window shift (overlapping items do not rebuild).
 	var itemBuilds [100]atomic.Int32
-	vpScroll := NewScrollState()
-	vpSrc := FixedViewportSource(100, 40, func(ic *Ctx, i int) {
-		itemBuilds[i].Add(1)
-		Box(ic).Size(Px(200), Px(40))
-	})
+	vpScroll := &ScrollState{}
 	vVP := newHeadlessView(sr, 200, 200, 1, func(c *Ctx) {
-		Viewport(c, vpScroll, vpSrc, ViewportOpts{Overscan: 40})
+		Col(c).Fill().Scroll(ScrollOpts{State: vpScroll, Axes: ScrollVertical}).Body(func() {
+			ForN(c, 100, func(ic *Ctx, i int) {
+				itemBuilds[i].Add(1)
+				Box(ic).Size(Px(200), Px(40))
+			}, ForOpts{UniformExtent: 40, Overscan: 40})
+		})
 	}, ViewOptions{DisableTasks: true})
 	defer vVP.Detach()
 	_, _ = vVP.stepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -287,7 +258,7 @@ func TestForClosuresSingleHashHeterogeneousAndViewport(t *testing.T) {
 	vpScroll.ScrollTo(0, 280) // shifts window past overscan while keeping row 5 in window
 	_, _ = vVP.stepFrame(16*time.Millisecond, 32*time.Millisecond)
 	if itemBuilds[5].Load() != row5Before {
-		t.Fatalf("overlapping Viewport item 5 rebuilt on scroll: %d -> %d", row5Before, itemBuilds[5].Load())
+		t.Fatalf("overlapping ForN item 5 rebuilt on scroll: %d -> %d", row5Before, itemBuilds[5].Load())
 	}
 }
 
@@ -295,7 +266,7 @@ func TestStickyL1ClampPrefixLinearPortalAndTextScale(t *testing.T) {
 	sr := software.NewRenderer(300, 300, 1)
 	defer sr.Destroy()
 
-	sc := NewScrollState()
+	sc := &ScrollState{}
 	var headerID, portalID NodeID
 	var alignedChildID NodeID
 
@@ -402,7 +373,7 @@ func TestRelayoutLocalSubtreeStretchAndTextScale(t *testing.T) {
 	v := newHeadlessView(sr, 300, 200, 1, func(c *Ctx) {
 		ch := Col(c).Size(Px(240), Px(200)).Align(AlignStart, AlignStretch).Body(func() {
 			Scope(c, func(sc *Ctx) {
-				th := TextState(sc, innerText)
+				th := Text(sc, innerText.Get(sc))
 				txtID = th.id
 			})
 		})

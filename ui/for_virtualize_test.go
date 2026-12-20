@@ -55,7 +55,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	}
 
 	lazySt := NewState(slices.Clone(allItems))
-	lazyScroll := NewScrollState()
+	lazyScroll := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 800, 240, 1)
 	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
@@ -76,7 +76,7 @@ func TestForHorizontalWindowingAndPixelParity(t *testing.T) {
 	}
 
 	eagerSt := NewState(slices.Clone(allItems))
-	eagerScroll := NewScrollState()
+	eagerScroll := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 800, 240, 1)
 	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
@@ -119,7 +119,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 			id:       i + 1,
 			baseH:    float32(36 + (i%5)*22),
 			expanded: NewState(false),
-			ref:      NewRef(),
+			ref:      &Ref{},
 		}
 	}
 
@@ -143,7 +143,7 @@ func TestForVariableHeightWindowingAndRemeasure(t *testing.T) {
 		}
 	}
 
-	sc := NewScrollState()
+	sc := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surf := rt.NewSurface(rLazy, 640, 480, 1)
 	v := newView(surf, makeApp(sc), ViewOptions{DisableTasks: true})
@@ -227,14 +227,14 @@ func TestForScrollToEndAndJumpScrollVariableHeight(t *testing.T) {
 		}
 	}
 
-	scLazy := NewScrollState()
+	scLazy := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 600, 400, 1)
 	vLazy := newView(surfLazy, makeApp(scLazy), ViewOptions{DisableTasks: true})
 	defer vLazy.Detach()
 	vLazy.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 
-	scEager := NewScrollState()
+	scEager := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 600, 400, 1)
 	vEager := newView(surfEager, makeApp(scEager), ViewOptions{DisableTasks: true})
@@ -295,7 +295,7 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	}
 
 	lazySt := NewState(slices.Clone(base))
-	lazyScroll := NewScrollState()
+	lazyScroll := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 640, 400, 1)
 	vLazy := newView(surfLazy, makeApp(lazySt, lazyScroll), ViewOptions{DisableTasks: true})
@@ -309,7 +309,7 @@ func TestForInsertDeleteMiddleShiftsPrefixSums(t *testing.T) {
 	}
 
 	eagerSt := NewState(slices.Clone(base))
-	eagerScroll := NewScrollState()
+	eagerScroll := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 640, 400, 1)
 	vEager := newView(surfEager, makeApp(eagerSt, eagerScroll), ViewOptions{DisableTasks: true})
@@ -385,7 +385,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 	for i := range largeItems {
 		largeItems[i] = virtTestItem{id: i + 1, ext: 400, text: fmt.Sprintf("Big %d", i)}
 	}
-	scBig := NewScrollState()
+	scBig := &ScrollState{}
 	vBig := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scBig, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
@@ -413,7 +413,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 	for i := range smallItems {
 		smallItems[i] = virtTestItem{id: i + 1, ext: 10, text: fmt.Sprintf("S%d", i)}
 	}
-	scSmall := NewScrollState()
+	scSmall := &ScrollState{}
 	vSmall := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scSmall, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Fill, Hug).Body(func() {
@@ -435,7 +435,7 @@ func TestForThresholdRulePrincipled(t *testing.T) {
 
 func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	items := makeVirtItems(2000, 48)
-	sc := NewScrollState()
+	sc := &ScrollState{}
 	sr := &software.Renderer{}
 	surf := rt.NewSurface(sr, 640, 480, 1)
 	v := newView(surf, func(c *Ctx) {
@@ -481,7 +481,7 @@ func TestForSteadyScrollZeroAllocs(t *testing.T) {
 	}
 
 	// Also verify horizontal steady scroll incurs 0 allocs.
-	scH := NewScrollState()
+	scH := &ScrollState{}
 	srH := &software.Renderer{}
 	surfH := rt.NewSurface(srH, 640, 200, 1)
 	vH := newView(surfH, func(c *Ctx) {
@@ -537,11 +537,11 @@ func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
 		items[i] = hItem{
 			id:  i + 1,
 			w:   float32(50 + (i%4)*20),
-			ref: NewRef(),
+			ref: &Ref{},
 		}
 	}
 
-	sc := NewScrollState()
+	sc := &ScrollState{}
 	v := newHeadlessView(&software.Renderer{}, 640, 200, 1, func(c *Ctx) {
 		Row(c).Size(Fill, Fill).Clip(ClipRect).Scroll(ScrollOpts{State: sc, Axes: ScrollHorizontal}).Body(func() {
 			Row(c).Size(Hug, Fill).PadXY(12, 8).Gap(6).Body(func() {
@@ -595,7 +595,7 @@ func TestForHorizontalRealizeDeferredAncestorsAndBounds(t *testing.T) {
 }
 
 func TestForDeferCrossExtentAsymmetric(t *testing.T) {
-	boxRef := NewRef()
+	boxRef := &Ref{}
 	v := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Box(c).Ref(boxRef).Size(Px(40), Px(200))
 	}, ViewOptions{DisableTasks: true})
@@ -614,9 +614,9 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 	items := makeVirtItems(200, 160)
 	refsV := make([]*Ref, len(items))
 	for i := range refsV {
-		refsV[i] = NewRef()
+		refsV[i] = &Ref{}
 	}
-	scV := NewScrollState()
+	scV := &ScrollState{}
 	vV := newHeadlessView(&software.Renderer{}, 400, 300, 1, func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scV, Axes: ScrollVertical}).Body(func() {
 			Col(c).Size(Hug, Hug).Body(func() {
@@ -644,9 +644,9 @@ func TestForDeferCrossExtentAsymmetric(t *testing.T) {
 
 	refsH := make([]*Ref, len(items))
 	for i := range refsH {
-		refsH[i] = NewRef()
+		refsH[i] = &Ref{}
 	}
-	scH := NewScrollState()
+	scH := &ScrollState{}
 	vH := newHeadlessView(&software.Renderer{}, 300, 400, 1, func(c *Ctx) {
 		Row(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scH, Axes: ScrollHorizontal}).Body(func() {
 			Row(c).Size(Hug, Hug).Body(func() {

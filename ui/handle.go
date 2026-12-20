@@ -67,31 +67,7 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 	for _, x := range styles {
 		st = mergeTextStyleOver(st, x)
 	}
-	return buildTextNode(c, s, nil, nil, st)
-}
-
-func TextState(c *Ctx, state *State[string], styles ...TextStyle) Handle {
-	var st TextStyle
-	for _, x := range styles {
-		st = mergeTextStyleOver(st, x)
-	}
-	var s string
-	if state != nil {
-		s = state.Peek()
-	}
-	h := buildTextNode(c, s, state, nil, st)
-	if h.id != 0 {
-		if state != nil {
-			target := packLeafTarget(h.id, h.c.v.hdr(h.id).Gen)
-			h.c.v.setNodeLeafUnsub(h.id, 1, func(v *View) {
-				state.detachLeaf(v, target)
-			})
-			state.attachLeaf(h.c.v, target, notifyTextLeaf)
-		} else {
-			h.c.v.setNodeLeafUnsub(h.id, 1, nil)
-		}
-	}
-	return h
+	return buildTextNode(c, s, nil, st)
 }
 
 func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
@@ -99,16 +75,16 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 	for _, x := range styles {
 		st = mergeTextStyleOver(st, x)
 	}
-	return buildTextNode(c, "", nil, src, st)
+	return buildTextNode(c, "", src, st)
 }
 
-func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style TextStyle) Handle {
+func buildTextNode(c *Ctx, s string, src *text.Source, style TextStyle) Handle {
 	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
 		return h
 	}
 	v := h.c.v
-	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+	if c != nil && c.hasEnvTextStyle {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
 	tx := v.ensureText(h.id)
@@ -116,11 +92,8 @@ func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style 
 	if src != nil {
 		srcVer = src.Version()
 	}
-	if st == nil && tx.st != nil {
-		v.setNodeLeafUnsub(h.id, 1, nil)
-	}
-	if !reused || tx.style != style || tx.st != st || tx.src != src || (src == nil && tx.str != s) || (src != nil && tx.srcVer != srcVer) {
-		tx.st, tx.src, tx.style, tx.dirty = st, src, style, true
+	if !reused || tx.style != style || tx.src != src || (src == nil && tx.str != s) || (src != nil && tx.srcVer != srcVer) {
+		tx.src, tx.style, tx.dirty = src, style, true
 		if src == nil {
 			tx.str, tx.doc, tx.srcVer = s, nil, 0
 		} else {
@@ -128,7 +101,7 @@ func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style 
 		}
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
-	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+	if c != nil && c.hasEnvFg {
 		if fg, ok := c.effectiveEnvFg(true); ok {
 			h = h.Fg(fg)
 		}
@@ -180,7 +153,6 @@ func (h Handle) Pad(e Edge) Handle                 { return h.setPad(e, false) }
 func (h Handle) PadAll(dp float32) Handle          { return h.Pad(PadAll(dp)) }
 func (h Handle) PadXY(x, y float32) Handle         { return h.Pad(PadXY(x, y)) }
 func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
-func (h Handle) PadLogical(e Edge) Handle          { return h.setPad(e, true) }
 func (h Handle) PadStart(dp float32) Handle {
 	if h.ok() {
 		e := h.c.v.sty(h.id).Pad
@@ -197,25 +169,6 @@ func (h Handle) PadEnd(dp float32) Handle {
 	}
 	return h
 }
-func (v *View) setDirFlag(id NodeID, flag uint32) {
-	hdr := v.hdr(id)
-	next := (hdr.Flags &^ (nodeFlagDirRow | nodeFlagDirCol)) | flag
-	if hdr.Flags != next {
-		hdr.Flags = next
-		if hdr.FirstChild != 0 {
-			v.invalidateChildScopeCaches(id)
-		}
-		v.markLayoutFacetDirty(id)
-	}
-}
-func (h Handle) setDirFlag(flag uint32) Handle {
-	if h.ok() {
-		h.c.v.setDirFlag(h.id, flag)
-	}
-	return h
-}
-func (h Handle) Row() Handle           { return h.setDirFlag(nodeFlagDirRow) }
-func (h Handle) Col() Handle           { return h.setDirFlag(nodeFlagDirCol) }
 func (h Handle) Gap(dp float32) Handle { return h.RowColGap(dp, dp) }
 func (h Handle) RowColGap(row, col float32) Handle {
 	if h.ok() {
@@ -269,23 +222,17 @@ func (h Handle) AlignContent(a Align) Handle {
 	}
 	return h
 }
-func (h Handle) MinSize(w, hSz Size) Handle {
-	if h.ok() {
-		st := h.c.v.sty(h.id)
-		st.MinW, st.MinH = w, hSz
-		h.c.v.markLayoutFacetDirty(h.id)
-	}
-	return h
-}
 func (h Handle) MinW(w Size) Handle {
 	if h.ok() {
-		return h.MinSize(w, h.c.v.sty(h.id).MinH)
+		h.c.v.sty(h.id).MinW = w
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
 func (h Handle) MinH(s Size) Handle {
 	if h.ok() {
-		return h.MinSize(h.c.v.sty(h.id).MinW, s)
+		h.c.v.sty(h.id).MinH = s
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -377,12 +324,6 @@ func (h Handle) Dir(d Dir) Handle {
 	}
 	return h
 }
-func (h Handle) RelayoutBoundary() Handle {
-	if h.ok() {
-		h.c.v.hdr(h.id).Flags |= nodeFlagRelayoutBound
-	}
-	return h
-}
 
 func (h Handle) modText(fn func(*textNodeState) bool) Handle {
 	if tx := h.curText(); tx != nil && fn(tx) {
@@ -436,20 +377,6 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 		return true
 	})
 }
-func (h Handle) Ellipsis() Handle {
-	return h.modText(func(tx *textNodeState) bool {
-		changed := false
-		if tx.opts.Truncate != TruncateEnd {
-			tx.opts.Truncate = TruncateEnd
-			changed = true
-		}
-		if tx.opts.MaxLines == 0 {
-			tx.opts.MaxLines = 1
-			changed = true
-		}
-		return changed
-	})
-}
 func (h Handle) curText() *textNodeState {
 	if h.ok() {
 		return h.c.v.nodeText(h.id)
@@ -495,7 +422,7 @@ func (h Handle) setInsetBit(axis uint8, dp float32) Handle {
 	}
 	return h
 }
-func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
+func (h Handle) anchorTo(target *Ref, opts ...AnchorOpts) Handle {
 	if h.ok() && target != nil {
 		var o AnchorOpts
 		if len(opts) > 0 {
@@ -524,6 +451,21 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 		}
 		setNodeSparse(v, h.id, sparseOnLayout, &v.onLayouts, fn)
 		v.sty(h.id).HasOnLayout = true
+	}
+	return h
+}
+
+// OnUnmount attaches a deterministic cleanup callback to this node, invoked
+// when the node unmounts during reconciliation or on View.Detach(). Unlike
+// positional Use disposers, OnUnmount is attached to the node and safe inside
+// conditionals. Multiple OnUnmount calls on the same Handle chain in order.
+func (h Handle) OnUnmount(fn func()) Handle {
+	if h.ok() && fn != nil {
+		v := h.c.v
+		if v.hdr(h.id).SparseMask&sparseOnUnmount != 0 {
+			fn = chainVoid(v.onUnmounts[h.id], fn)
+		}
+		setNodeSparse(v, h.id, sparseOnUnmount, &v.onUnmounts, fn)
 	}
 	return h
 }

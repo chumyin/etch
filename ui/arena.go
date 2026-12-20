@@ -107,7 +107,7 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 	}
 	if idx := v.hdr(id).TextIdx; idx != 0 {
 		tx := v.textSlot(idx)
-		if (tx.doc != nil && len(tx.docBands) > 0) || (tx.st != nil && tx.seg.active()) {
+		if tx.doc != nil && len(tx.docBands) > 0 {
 			v.enqueueDirtySegNode(id)
 			return
 		}
@@ -387,7 +387,7 @@ func (v *View) resetInteractForReuse(id NodeID) {
 		return
 	}
 	slot := v.interactSlot(idx)
-	if slot.captureShortcuts || (slot.hasFocusNode && slot.focusNode.CaptureShortcuts) {
+	if slot.hasFocusNode && slot.focusNode.CaptureShortcuts {
 		v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
 	}
 	if slot.hasInput && slot.input.OnLayoutHover != nil {
@@ -403,7 +403,7 @@ func (v *View) freeInteract(id NodeID) {
 	}
 	v.hdr(id).InteractIdx = 0
 	slot := v.interactSlot(idx)
-	if slot.captureShortcuts || (slot.hasFocusNode && slot.focusNode.CaptureShortcuts) {
+	if slot.hasFocusNode && slot.focusNode.CaptureShortcuts {
 		v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
 	}
 	if slot.hasInput && slot.input.OnLayoutHover != nil {

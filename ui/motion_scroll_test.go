@@ -95,8 +95,8 @@ func TestInteractiveOptsAsymmetricHoverAndPressedSuppression(t *testing.T) {
 
 func TestScrollOptsSpringAndAnimatedScrollIntoView(t *testing.T) {
 	surf := rt.NewSurface(nil, 200, 100, 1)
-	sc := NewScrollState()
-	targetRef := NewRef()
+	sc := &ScrollState{}
+	targetRef := &Ref{}
 
 	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(200), Px(100)).Scroll(ScrollOpts{
@@ -249,7 +249,7 @@ func TestScaleDefaultsToCenterOrigin(t *testing.T) {
 	v := newHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
 		Box(c).Size(Px(400), Px(200)).Body(func() {
 			Box(c).Float().Pos(200, 100).Size(Px(40), Px(20)).Scale(0.5).Bg(Hex(0x112233))
-			Box(c).Float().Pos(300, 100).Size(Px(40), Px(20)).BindScale(StateFloat(c, dynScale)).Bg(Hex(0x223344))
+			Box(c).Float().Pos(300, 100).Size(Px(40), Px(20)).Bg(Hex(0x223344)).Bind().Scale(Spring(c, dynScale.Get(c), SpringSpec{Instant: true}))
 			Box(c).Float().Pos(100, 100).Size(Px(40), Px(20)).TransformOrigin(0, 0).Scale(0.5).Bg(Hex(0x334455))
 		})
 	}, ViewOptions{DisableTasks: true})

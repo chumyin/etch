@@ -54,7 +54,7 @@ func TestSegmentMetalPixelEquivalence(t *testing.T) {
 			})
 			ui.Scope(c, func(c *ui.Ctx) {
 				if showMenu.Get(c) {
-					ui.Portal(c, ui.PortalOpts{ZOrder: 50}).Pos(420, 44).Size(ui.Px(160), ui.Px(84)).Radius(8).Bg(ui.Hex(0x1E293B)).Shadow(ui.Shadow{Blur: 12, Color: ui.RGBA(0, 0, 0, 0.4)}).Clip(ui.ClipRect).Body(func() {
+					ui.Box(c).Float().Portal(ui.PortalOpts{ZOrder: 50}).Pos(420, 44).Size(ui.Px(160), ui.Px(84)).Radius(8).Bg(ui.Hex(0x1E293B)).Shadow(ui.Shadow{Blur: 12, Color: ui.RGBA(0, 0, 0, 0.4)}).Clip(ui.ClipRect).Body(func() {
 						ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(8).Gap(6).Body(func() {
 							ui.Text(c, "Export CSV", text.Style{Size: 12}).Fg(ui.Hex(0xF8FAFC))
 							ui.Text(c, "Export PDF", text.Style{Size: 12}).Fg(ui.Hex(0xF8FAFC))

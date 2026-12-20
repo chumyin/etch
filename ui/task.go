@@ -14,10 +14,6 @@ type taskSlot[K comparable] struct {
 	started  bool
 }
 
-func newTaskSlot[K comparable]() *taskSlot[K] {
-	return &taskSlot[K]{}
-}
-
 func (t *taskSlot[K]) Dispose() {
 	if t.cancel != nil {
 		reason := "unmount"
@@ -40,12 +36,12 @@ func (t *taskSlot[K]) Dispose() {
 // canceled deterministically without blocking the UI thread.
 //
 // Communication back to the UI flows through goroutine-safe primitives such as
-// State[T].Set / State[T].Update / State[T].Touch; never retain *Ctx inside fn.
+// State[T].Set / State[T].Touch; never retain *Ctx inside fn.
 func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context)) {
 	if c == nil || c.v == nil || c.curScope == 0 || fn == nil {
 		return
 	}
-	slot := Use(c, newTaskSlot[K])
+	slot := Use[taskSlot[K]](c)
 	if slot.started && slot.key == key {
 		return
 	}

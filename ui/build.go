@@ -12,9 +12,13 @@ func (v *View) buildDirty() {
 	}
 	ctl.EnterDevParamBuild()
 	defer ctl.ExitDevParamBuild()
-	v.flushPendingLeaves()
+	v.flushPendingDraws()
 	v.frameSeq++
 	v.rebuiltScopes = v.rebuiltScopes[:0]
+	if len(v.ctx.pendingFocusRefs) > 0 {
+		clear(v.ctx.pendingFocusRefs)
+		v.ctx.pendingFocusRefs = v.ctx.pendingFocusRefs[:0]
+	}
 
 	// Drain L2 scope dirty notifications pushed from background State[T].Set() calls.
 	v.drainAsyncDirtyScopes()
@@ -102,7 +106,6 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	}
 	ss.readsViewport = false
 	ss.readsScale = false
-	ss.readsFocus = false
 	ss.readsActiveDrag = false
 	ss.readsEnvMask = 0
 	ss.ctxReads = ss.ctxReads[:0]
@@ -116,10 +119,14 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 	ss.wakeDelay = 0
 
 	prevUnsubs := len(ss.unsubs)
+	prevFocusSubs := len(ss.focusSubs)
 	prevUses := len(ss.uses)
 	prevMots := len(ss.motions)
 	for i := range ss.unsubs {
 		ss.unsubs[i].used = false
+	}
+	for i := range ss.focusSubs {
+		ss.focusSubs[i].used = false
 	}
 	for i := range ss.uses {
 		ss.uses[i].used = false
@@ -171,13 +178,28 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 		ss.unsubs = out
 	}
 
+	if len(ss.focusSubs) > 0 || prevFocusSubs > 0 {
+		out := ss.focusSubs[:0]
+		for i := range ss.focusSubs {
+			if ss.focusSubs[i].used {
+				out = append(out, ss.focusSubs[i])
+			} else {
+				v.detachFocusSub(scID, ss.focusSubs[i])
+			}
+		}
+		ss.focusSubs = out
+	}
+
 	if len(ss.uses) > 0 || prevUses > 0 {
+		for i := len(ss.uses) - 1; i >= 0; i-- {
+			if !ss.uses[i].used && ss.uses[i].dispose != nil {
+				ss.uses[i].dispose()
+			}
+		}
 		out := ss.uses[:0]
 		for i := range ss.uses {
 			if ss.uses[i].used {
 				out = append(out, ss.uses[i])
-			} else if ss.uses[i].dispose != nil {
-				ss.uses[i].dispose()
 			}
 		}
 		if len(out) < len(ss.uses) {
@@ -203,10 +225,6 @@ func (v *View) runScopeBuild(c *Ctx, scID scopeID, force bool) {
 				out = append(out, ss.motions[i])
 			} else {
 				ch := ss.motions[i].ch
-				if ss.motions[i].leafState != nil && ch.Valid() {
-					ss.motions[i].leafState.detachLeaf(v, uint64(ch))
-					ss.motions[i].leafState = nil
-				}
 				if ch.Valid() {
 					v.clearSettleScope(ch)
 					v.unregisterDrivenChan(ch)
@@ -252,7 +270,7 @@ func (v *View) layoutPass() {
 		return
 	}
 	v.applyDevOverridesBeforeLayout()
-	v.flushPendingLeaves()
+	v.flushPendingDraws()
 	v.layoutAll()
 	for pass := 0; pass < 3; pass++ {
 		v.onLayoutGen++
@@ -262,7 +280,7 @@ func (v *View) layoutPass() {
 		if !v.rebuildDirtyScopesInPlace() {
 			break
 		}
-		v.flushPendingLeaves()
+		v.flushPendingDraws()
 		v.layoutAll()
 		if pass == 2 && v.dev != nil {
 			v.onLayoutGen++

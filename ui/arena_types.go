@@ -47,7 +47,6 @@ const (
 	nodeFlagDisabled
 	nodeFlagTextInput
 	nodeFlagAccess
-	nodeFlagViewport
 	nodeFlagReusedBuild
 	nodeFlagEmitted
 	nodeFlagDeferredLayout
@@ -55,8 +54,6 @@ const (
 	nodeFlagDirtySeg
 	nodeFlagExiting
 	nodeFlagPadLogical
-	nodeFlagDirRow
-	nodeFlagDirCol
 	nodeFlagPassThroughSubtree
 
 	// nodeFlagsPersistent lists node header flags owned by node lifetime, layout deferral,
@@ -88,7 +85,6 @@ const (
 	sparseImage
 	sparseSVG
 	sparseScroll
-	sparseViewport
 	sparseAccess
 	sparseAccessProvider
 	sparseTestID
@@ -99,6 +95,7 @@ const (
 	sparseDragSource
 	sparseDropTarget
 	sparseOnLayout
+	sparseOnUnmount
 	sparseNegZParent
 	sparseHoverChannel
 	sparseFLIPSpec
@@ -132,15 +129,7 @@ type nodeHeader struct {
 
 func (n *nodeHeader) isAlive() bool            { return n.Flags&nodeFlagAlive != 0 }
 func (n *nodeHeader) isRelayoutBoundary() bool { return n.Flags&nodeFlagRelayoutBound != 0 }
-func (n *nodeHeader) layoutKind() nodeKind {
-	if n.Flags&nodeFlagDirRow != 0 {
-		return nodeRow
-	}
-	if n.Flags&nodeFlagDirCol != 0 {
-		return nodeCol
-	}
-	return n.Kind
-}
+func (n *nodeHeader) layoutKind() nodeKind { return n.Kind }
 
 // Table 2: layoutStyle holds dense layout constraints & grid placement (0 Go pointers).
 type layoutStyle struct {
@@ -192,7 +181,6 @@ type visualFacet struct {
 	HasOpacity     bool
 	Blend          BlendMode
 	Isolate        bool
-	BackdropBlur   float32
 	ColorFilter    [4]float32
 	HasColorFilter bool
 	FLIPKey        uint64
@@ -236,7 +224,6 @@ type measureCacheSlot struct {
 // Table 5 sparse entries (allocated only on nodes using these features).
 type textNodeState struct {
 	str            string
-	st             *State[string]
 	src            *text.Source
 	srcVer         uint64
 	style          TextStyle
@@ -290,26 +277,25 @@ type gridTracksState struct {
 }
 
 type interactNodeState struct {
-	input            Input
-	hasInput         bool
-	focusNode        FocusNode
-	hasFocusNode     bool
-	tabIndex         int
-	hasTabIndex      bool
-	captureShortcuts bool
-	hasHover         bool
-	hover            hoverSpec
-	onClick          func(*InputEvent)
-	onPointerDown    func(*InputEvent)
-	onHover          func(bool)
-	onKeyDown        func(*InputEvent)
-	onFocus          func(bool)
-	onBlur           func()
+	input         Input
+	hasInput      bool
+	focusNode     FocusNode
+	hasFocusNode  bool
+	tabIndex      int
+	hasTabIndex   bool
+	hasHover      bool
+	hover         hoverSpec
+	onClick       func(*InputEvent)
+	onPointerDown func(*InputEvent)
+	onHover       func(bool)
+	onKeyDown     func(*InputEvent)
+	onFocus       func(bool)
+	onBlur        func()
 }
 
 func (in *interactNodeState) isEmpty() bool {
 	return !in.hasInput && !in.hasFocusNode && !in.hasTabIndex &&
-		!in.captureShortcuts && !in.hasHover && in.onClick == nil &&
+		!in.hasHover && in.onClick == nil &&
 		in.onPointerDown == nil && in.onHover == nil && in.onKeyDown == nil &&
 		in.onFocus == nil && in.onBlur == nil
 }
@@ -337,6 +323,7 @@ type scrollNodeState struct {
 	lastNotifiedX     float32
 	lastNotifiedY     float32
 	notifiedOnce      bool
+	forWindows        []*forWindowState
 }
 
 type anchorNodeState struct {
@@ -357,6 +344,13 @@ type scopeSubSlot struct {
 	used  bool
 }
 
+type focusSubEntry struct {
+	node   NodeID
+	within bool
+	global bool
+	used   bool
+}
+
 type scopeSlot struct {
 	alive           bool
 	dirty           bool
@@ -365,7 +359,6 @@ type scopeSlot struct {
 	unmounting      bool
 	readsViewport   bool
 	readsScale      bool
-	readsFocus      bool
 	readsActiveDrag bool
 	inEnvScopes     bool
 	readsEnvMask    uint32
@@ -374,10 +367,9 @@ type scopeSlot struct {
 	parent          scopeID
 	key             NodeKey
 	fn              func(*Ctx)
-	memoBox         any
-	forRun          func(*Ctx, any)
-	forBox          any
-	forBoxFree      []any
+	memoRun         memoRunner
+	forBox          forRunner
+	forBoxFree      []forRunner
 	forList         *forList
 	forIdx          int32
 	forExt          float32
@@ -385,6 +377,7 @@ type scopeSlot struct {
 	ctxReads        []uint32
 	ctxSubtreeReads []uint32
 	unsubs          []scopeSubSlot
+	focusSubs       []focusSubEntry
 	uses            []useSlot
 	useIndex        map[NodeKey]int
 	useCursor       int
@@ -406,10 +399,14 @@ type scopeSlot struct {
 	segBounds       geom.RectF
 }
 
-func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }
+func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forBox != nil || ss.memoRun != nil }
 func (ss *scopeSlot) callBuilder(c *Ctx) {
-	if ss.forRun != nil {
-		ss.forRun(c, ss.forBox)
+	if ss.memoRun != nil {
+		ss.memoRun.runMemo(c)
+		return
+	}
+	if ss.forBox != nil {
+		ss.forBox.runFor(c)
 		return
 	}
 	if ss.fn != nil {
@@ -428,7 +425,6 @@ type motionSlot struct {
 	key         NodeKey
 	kind        rt.ChannelKind
 	ch          rt.ChannelID
-	leafState   *State[float32]
 	target      float32
 	curVal      float32
 	minBound    float32

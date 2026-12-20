@@ -20,7 +20,7 @@ import (
 func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 	label := NewState("Alpha 01")
 	scopeColor := NewState(Hex(0xEF4444))
-	drawRef := NewRef()
+	drawRef := &Ref{}
 	var drawAlt atomic.Bool
 
 	mkApp := func(dRef *Ref) func(*Ctx) {
@@ -33,8 +33,10 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 				// Sibling 1: transform slot >= 2 and rounded clip slot >= 1 (non-collapsible
 				// so ClipIdx stays explicit on every emitted item).
 				Col(c).Size(Px(300), Px(160)).TranslateX(24).TranslateY(12).Radius(8).Clip(ClipRounded).Bg(Hex(0x1E293B)).PadAll(8).Gap(6).Body(func() {
-					// 1. Standalone dirty Text leaf.
-					TextState(c, label, text.Style{Size: 16, Weight: 600}).Fg(Hex(0xF8FAFC)).NoWrap()
+					// 1. Standalone dirty Text Scope leaf.
+					Scope(c, func(c *Ctx) {
+						Text(c, label.Get(c), text.Style{Size: 16, Weight: 600}).Fg(Hex(0xF8FAFC)).NoWrap()
+					})
 
 					// 2. Standalone dirty Draw leaf.
 					Box(c).Ref(dRef).Size(Px(120), Px(28)).Draw(func(cv *Canvas, rect geom.RectF) {
@@ -83,16 +85,8 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 	}
 
 	// Verify captured retained segments actually live under xfIdx >= 2 and clipIdx >= 1.
-	var checkedText, checkedDraw, checkedScope bool
-	for i := 1; i < v.textPool.n; i++ {
-		tx := v.textSlot(uint32(i))
-		if tx.seg.active() {
-			if tx.seg.ctx.xfIdx < 2 || tx.seg.ctx.clipIdx < 1 {
-				t.Fatalf("text leaf expected xfIdx>=2 clipIdx>=1, got xf=%d clip=%d", tx.seg.ctx.xfIdx, tx.seg.ctx.clipIdx)
-			}
-			checkedText = true
-		}
-	}
+	var checkedDraw bool
+	var checkedScopes int
 	for _, ds := range v.draws {
 		if ds != nil && ds.seg.active() {
 			if ds.seg.ctx.xfIdx < 2 || ds.seg.ctx.clipIdx < 1 {
@@ -107,11 +101,11 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 			if ss.seg.ctx.xfIdx < 2 || ss.seg.ctx.clipIdx < 1 {
 				t.Fatalf("scope leaf expected xfIdx>=2 clipIdx>=1, got xf=%d clip=%d", ss.seg.ctx.xfIdx, ss.seg.ctx.clipIdx)
 			}
-			checkedScope = true
+			checkedScopes++
 		}
 	}
-	if !checkedText || !checkedDraw || !checkedScope {
-		t.Fatalf("missing active retained leaves: text=%v draw=%v scope=%v", checkedText, checkedDraw, checkedScope)
+	if !checkedDraw || checkedScopes < 2 {
+		t.Fatalf("missing active retained leaves: draw=%v scopes=%d", checkedDraw, checkedScopes)
 	}
 
 	prevStoreVer := ws.StoreVersion
@@ -147,7 +141,7 @@ func TestStandaloneLeafInPlacePatchHighXFAndClipSlot(t *testing.T) {
 		// Pixel-exact parity against a fresh rebuild.
 		rRef := &software.Renderer{}
 		surfRef := rt.NewSurface(rRef, 420, 300, 1)
-		vRef := newView(surfRef, mkApp(NewRef()), ViewOptions{DisableTasks: true})
+		vRef := newView(surfRef, mkApp(&Ref{}), ViewOptions{DisableTasks: true})
 		defer vRef.Detach()
 		vRef.stepFrame(8*time.Millisecond, 8*time.Millisecond)
 		if !bytes.Equal(r.Pixels(), rRef.Pixels()) {

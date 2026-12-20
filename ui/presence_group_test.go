@@ -35,10 +35,10 @@ func TestPresenceLifecycleZeroRebuildAndCancel(t *testing.T) {
 				progFloat = ps.Progress
 				lastExiting.Store(ps.Exiting)
 				childMounted.Store(true)
-				Use(c, func() testDisposer {
-					return testDisposer{fn: func() { childMounted.Store(false) }}
+				Use(c, func(d *testDisposer) {
+					d.fn = func() { childMounted.Store(false) }
 				})
-				Box(c).Size(Px(40), Px(40)).Bg(RGBA(1, 0, 0, 1)).BindOpacity(ps.Progress)
+				Box(c).Size(Px(40), Px(40)).Bg(RGBA(1, 0, 0, 1)).Bind().Opacity(ps.Progress)
 			})
 		})
 	}, ViewOptions{})
@@ -134,10 +134,10 @@ func TestPresenceInstantExit(t *testing.T) {
 			Exit:  SpringSpec{Instant: true},
 		}, func(c *Ctx, ps PresenceState) {
 			mounted.Store(true)
-			Use(c, func() testDisposer {
-				return testDisposer{fn: func() { mounted.Store(false) }}
+			Use(c, func(d *testDisposer) {
+				d.fn = func() { mounted.Store(false) }
 			})
-			Box(c).Size(Px(32), Px(32)).Bg(RGBA(0, 1, 0, 1)).BindOpacity(ps.Progress)
+			Box(c).Size(Px(32), Px(32)).Bg(RGBA(0, 1, 0, 1)).Bind().Opacity(ps.Progress)
 		})
 	}, ViewOptions{})
 	defer v.Detach()
@@ -153,64 +153,37 @@ func TestPresenceInstantExit(t *testing.T) {
 	}
 }
 
-func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
+func TestHoverFloatL1ZeroRebuilds(t *testing.T) {
 	sr := software.NewRenderer(200, 120, 1)
 	defer sr.Destroy()
 
 	var (
 		buildCount atomic.Int32
-		groupCh    rt.ChannelID
 		leafCh     rt.ChannelID
 	)
 
 	v := newHeadlessView(sr, 200, 120, 1, func(c *Ctx) {
 		buildCount.Add(1)
 		Row(c).Size(Px(200), Px(120)).Body(func() {
-			Group(c, func(c *Ctx) {
-				hv := GroupHover(c)
-				if ch, _, ok := vresolveFloatForTest(c, hv); ok {
-					groupCh = ch
-				}
-				Box(c).Size(Px(80), Px(60)).Body(func() {
-					// Child inside group hovered at (20, 20), even inside a child Scope.
-					Scope(c, func(c *Ctx) {
-						hvScope := GroupHover(c)
-						Box(c).Size(Px(40), Px(40)).Bg(RGBA(1, 0, 0, 1)).BindOpacity(Lerp(c, 0.25, 1, hvScope))
-					})
-				})
-			}, SpringSpec{Stiffness: 500, Damping: 35, Mass: 1}).Size(Px(80), Px(60))
+			Box(c).Size(Px(80), Px(60))
 
 			card := Box(c).Size(Px(80), Px(60)).Bg(RGBA(0, 0, 1, 1))
 			hf := card.HoverFloat(SpringSpec{Stiffness: 500, Damping: 35, Mass: 1})
 			if ch, _, ok := vresolveFloatForTest(c, hf); ok {
 				leafCh = ch
 			}
-			card.BindOpacity(Lerp(c, 0.25, 1, hf))
+			card.Bind().Opacity(Lerp(c, 0.25, 1, hf))
 		})
 	}, ViewOptions{})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
 	_, _ = v.stepFrame(16*time.Millisecond, now)
-	if buildCount.Load() != 1 || !groupCh.Valid() || !leafCh.Valid() {
-		t.Fatalf("unexpected setup builds=%d groupCh=%v leafCh=%v", buildCount.Load(), groupCh, leafCh)
+	if buildCount.Load() != 1 || !leafCh.Valid() {
+		t.Fatalf("unexpected setup builds=%d leafCh=%v", buildCount.Load(), leafCh)
 	}
 
-	// Move pointer into Group's nested child (20, 20).
-	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
-	for range 25 {
-		now += 16 * time.Millisecond
-		_, _ = v.stepFrame(16*time.Millisecond, now)
-	}
-	if buildCount.Load() != 1 {
-		t.Fatalf("Group hover caused L2 rebuilds! builds=%d, want 1", buildCount.Load())
-	}
-	gv, okG := v.surf.ChannelBank().Value(groupCh)
-	if !okG || gv < 0.95 {
-		t.Fatalf("group hover channel value = %v (ok=%v), expected ~1.0", gv, okG)
-	}
-
-	// Move pointer onto standalone HoverFloat card (100, 20) — leaves Group and enters card.
+	// Move pointer onto standalone HoverFloat card (100, 20).
 	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 20})
 	for range 30 {
 		now += 16 * time.Millisecond
@@ -219,10 +192,9 @@ func TestGroupAndHoverFloatL1ZeroRebuilds(t *testing.T) {
 	if buildCount.Load() != 1 {
 		t.Fatalf("HoverFloat transition caused L2 rebuilds! builds=%d, want 1", buildCount.Load())
 	}
-	gv, _ = v.surf.ChannelBank().Value(groupCh)
 	lv, okL := v.surf.ChannelBank().Value(leafCh)
-	if gv > 0.05 || !okL || lv < 0.95 {
-		t.Fatalf("expected group->0 (%v) and leaf->1 (%v, ok=%v)", gv, lv, okL)
+	if !okL || lv < 0.95 {
+		t.Fatalf("expected leaf->1 (%v, ok=%v)", lv, okL)
 	}
 
 	// Idle after settling: StepFrame renders nothing and produces 0 wakeups.

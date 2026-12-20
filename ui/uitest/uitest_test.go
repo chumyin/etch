@@ -403,13 +403,12 @@ func TestReusedNodeFacetResetAndInputFlags(t *testing.T) {
 
 	// Focus BG first, then click FG (PreserveFocus + Opaque): BG stays focused, fgClicks=1, bgClicks=0.
 	bgNode, _ := tv.FindByRole(input.RoleButton, "BG")
-	tv.View().Focus(bgNode.Key)
-	tv.StepFrame(0)
+	tv.Focus(bgNode.Key)
 	tv.ClickAt(45, 45)
 	if fgClicks != 1 || bgClicks != 0 {
 		t.Fatalf("mode=true opaque click: fg=%d bg=%d, want fg=1 bg=0", fgClicks, bgClicks)
 	}
-	if !tv.View().IsFocused(bgNode.Key) {
+	if gotBG, ok := tv.FindByRole(input.RoleButton, "BG"); !ok || !gotBG.IsFocused() {
 		t.Fatal("PreserveFocus on FG cleared BG focus")
 	}
 
@@ -430,7 +429,7 @@ func TestScrollStateOffsetClampOnShrink(t *testing.T) {
 	items := ui.NewState(40)
 	var ss *ui.ScrollState
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ss = ui.UseScrollState(c)
+		ss = ui.Use[ui.ScrollState](c)
 		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical, State: ss}).Body(func() {
 			n := items.Get(c)
 			for i := 0; i < n; i++ {
@@ -463,7 +462,7 @@ func TestOnLayoutMultiPassAndRelayoutBoundarySelfResize(t *testing.T) {
 	var boundBounds geom.RectF
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		h := targetH.Get(c)
-		ui.Box(c).Pos(0, 0).Size(ui.Px(100), ui.Px(h)).Clip(ui.ClipRect).RelayoutBoundary().
+		ui.Box(c).Pos(0, 0).Size(ui.Px(100), ui.Px(h)).Clip(ui.ClipRect).
 			OnLayout(func(b, _ geom.RectF) {
 				boundBounds = b
 				if measuredH != float32(b.H) {
@@ -549,18 +548,18 @@ func TestUITestNoopReadbackRendersTextGlyphs(t *testing.T) {
 }
 
 func TestUITestFindTextInsideScrolledTransformedColumn(t *testing.T) {
-	ss := ui.NewScrollState()
+	ss := &ui.ScrollState{}
 	hovered := false
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(200), ui.Px(100)).Scroll(ui.ScrollOpts{Axes: ui.ScrollHorizontal, State: ss}).Body(func() {
 			ui.Row(c).Size(ui.Px(400), ui.Px(100)).Body(func() {
 				ui.Box(c).Size(ui.Px(200), ui.Px(100))
-				ui.Col(c).Size(ui.Px(200), ui.Px(100)).
-					BindTranslateX(ui.ConstFloat(-20)).
-					OnHover(func(on bool) { hovered = on }).
-					Body(func() {
-						ui.Text(c, "Target", text.Style{Size: 16})
-					})
+				col := ui.Col(c).Size(ui.Px(200), ui.Px(100)).
+					OnHover(func(on bool) { hovered = on })
+				col.Bind().TranslateX(ui.ConstFloat(-20))
+				col.Body(func() {
+					ui.Text(c, "Target", text.Style{Size: 16})
+				})
 			})
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "noop"})

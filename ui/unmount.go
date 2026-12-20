@@ -36,8 +36,12 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if mask&sparseNegZParent != 0 {
 		delete(v.negZParents, id)
 	}
-	v.detachNodeLeaves(id)
-	v.detachNodeAnchor(id)
+	v.cleanupNodeFocusReaders(id)
+	var unmountFn func()
+	if mask&sparseOnUnmount != 0 {
+		unmountFn = v.onUnmounts[id]
+		delete(v.onUnmounts, id)
+	}
 	if containsNodeID(v.hoverChain, id) || containsNodeID(v.inputAuxState.layoutHoverChain, id) {
 		v.removeFromHoverChains(id, true)
 	}
@@ -60,6 +64,9 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
 	v.hoverChainDirty = true
+	if unmountFn != nil {
+		unmountFn()
+	}
 }
 
 func delSparse[V any](m map[NodeID]V, id NodeID) {
@@ -126,9 +133,6 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	if mask&sparseSticky != 0 {
 		delSparse(v.stickies, id)
 	}
-	if mask&sparseViewport != 0 {
-		delSparse(v.viewports, id)
-	}
 	if mask&sparseAccess != 0 {
 		delSparse(v.accesses, id)
 	}
@@ -158,6 +162,9 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	}
 	if mask&sparseOnLayout != 0 {
 		delSparse(v.onLayouts, id)
+	}
+	if mask&sparseOnUnmount != 0 {
+		delSparse(v.onUnmounts, id)
 	}
 	if mask&sparseHoverChannel != 0 {
 		delSparse(v.hoverChannels, id)
@@ -227,6 +234,7 @@ func (v *View) freeScope(scID scopeID) {
 		ss.wakeSlot.Dispose()
 		ss.wakeSlot = nil
 	}
+	v.detachAllScopeFocusSubs(scID)
 	for _, sub := range ss.unsubs {
 		if sub.unsub != nil {
 			sub.unsub(v, scID)
@@ -239,10 +247,6 @@ func (v *View) freeScope(scID scopeID) {
 	}
 	for i := range ss.motions {
 		ch := ss.motions[i].ch
-		if ss.motions[i].leafState != nil && ch.Valid() {
-			ss.motions[i].leafState.detachLeaf(v, uint64(ch))
-			ss.motions[i].leafState = nil
-		}
 		if ch.Valid() {
 			v.clearSettleScope(ch)
 			v.clearSettleCallback(ch)
@@ -255,9 +259,7 @@ func (v *View) freeScope(scID scopeID) {
 	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < len(v.scopes) {
 		parent := &v.scopes[ss.parent]
 		if parent.alive && !parent.unmounting && len(parent.forBoxFree) < 4096 {
-			if cb, ok := ss.forBox.(forBoxClearer); ok {
-				cb.clearItem()
-			}
+			ss.forBox.clearItem()
 			parent.forBoxFree = append(parent.forBoxFree, ss.forBox)
 		}
 	}

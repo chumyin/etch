@@ -426,7 +426,7 @@ func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline
 func (v *View) isEmitNoopSpacer(id NodeID) bool {
 	hdr := v.hdr(id)
 	return (hdr.Kind == nodeBox || hdr.Kind == nodeSpacer) && hdr.FirstChild == 0 &&
-		hdr.Flags&(nodeFlagAnchor|nodeFlagViewport|nodeFlagAccess|nodeFlagPortal) == 0 &&
+		hdr.Flags&(nodeFlagAnchor|nodeFlagAccess|nodeFlagPortal) == 0 &&
 		hdr.TextIdx == 0 && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
 		v.nodeHasNoChrome(id, v.sty(id), v.vis(id), hdr)
 }

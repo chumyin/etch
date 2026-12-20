@@ -148,7 +148,7 @@ func (h Handle) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Handle
 	return h
 }
 func (v *View) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) {
-	nowCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
+	nowCap := in.hasFocusNode && in.focusNode.CaptureShortcuts
 	if wasCap != nowCap {
 		if nowCap {
 			v.shortcutCapCount++
@@ -166,21 +166,6 @@ func (h Handle) OnHover(fn func(entered bool)) Handle {
 }
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
 	return h.setInteract(0, func(in *interactNodeState) { in.onKeyDown = chain1(in.onKeyDown, fn) })
-}
-
-// OnShortcut registers a subtree-scoped keyboard shortcut on h that fires when
-// focus is within h's subtree (bubbling via OnKeyDown) and key+mods match.
-// Multiple OnShortcut / OnKeyDown calls on the same Handle chain cleanly.
-func (h Handle) OnShortcut(key input.Key, mods input.Modifiers, fn func(*InputEvent)) Handle {
-	if !h.ok() || fn == nil || key == input.KeyUnknown {
-		return h
-	}
-	return h.OnKeyDown(func(ev *InputEvent) {
-		if ev != nil && ev.Key == key && ev.Mods == mods && (ev.v == nil || !ev.v.isNodeDisabled(ev.currentID)) {
-			ev.handled = true
-			fn(ev)
-		}
-	})
 }
 
 func (h Handle) OnOutsidePress(fn func(*InputEvent)) Handle {
@@ -231,10 +216,10 @@ func OnWindowShortcut(c *Ctx, key input.Key, mods input.Modifiers, fn func(), op
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	ent := Use(c, func() *shortcutEntry {
-		e := &shortcutEntry{v: c.v, active: true}
+	ent := Use(c, func(e *shortcutEntry) {
+		e.v = c.v
+		e.active = true
 		c.v.shortcuts = append(c.v.shortcuts, e)
-		return e
 	})
 	ent.key, ent.mods, ent.fn, ent.node, ent.opts = key, mods, fn, c.curParent, o
 }
@@ -300,7 +285,7 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 	if h.ok() {
 		v := h.c.v
 		in := v.ensureInteract(h.id)
-		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
+		wasCap := in.hasFocusNode && in.focusNode.CaptureShortcuts
 		in.focusNode, in.hasFocusNode = fn, true
 		v.syncShortcutDelta(h.id, in, wasCap)
 		if fn.Trap {
@@ -333,22 +318,12 @@ func (h Handle) Disabled(disabled bool) Handle {
 	}
 	return h
 }
-func (h Handle) FocusTrap() Handle {
+func (h Handle) focusTrap() Handle {
 	if h.ok() {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFocusTrap
 		h.c.v.hasFocusTraps = true
 		addSparseNodeID(&h.c.v.focusTrapNodes, h.id)
 		h.c.v.markFocusNode(h.id)
-	}
-	return h
-}
-func (h Handle) CaptureShortcuts(on bool) Handle {
-	if h.ok() {
-		v := h.c.v
-		in := v.ensureInteract(h.id)
-		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
-		in.captureShortcuts = on
-		v.syncShortcutDelta(h.id, in, wasCap)
 	}
 	return h
 }

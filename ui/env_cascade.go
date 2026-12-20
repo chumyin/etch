@@ -10,11 +10,8 @@ func EnvDisabled() ContextKey[bool]       { return envDisabledKey }
 func EnvTextStyle() ContextKey[TextStyle] { return envTextStyleKey }
 func EnvFg() ContextKey[Color]            { return envFgKey }
 
-func WithDisabled(c *Ctx, disabled bool, body func()) { Provide(c, envDisabledKey, disabled, body) }
-func WithFg(c *Ctx, fg Color, body func())            { Provide(c, envFgKey, fg, body) }
-
-// WithTextStyle provides default TextStyle fields to descendant Text, TextState,
-// and RichText nodes; non-zero fields override inherited EnvTextStyle fields.
+// WithTextStyle provides default TextStyle fields to descendant Text and
+// RichText nodes; non-zero fields override inherited EnvTextStyle fields.
 func WithTextStyle(c *Ctx, style TextStyle, body func()) {
 	var base TextStyle
 	if c != nil && c.v != nil {
@@ -58,16 +55,13 @@ func mergeTextStyleOver(base, over TextStyle) TextStyle {
 func (c *Ctx) isBuiltinEnvKey(keyID uint32) bool {
 	return keyID == envDisabledKey.id || keyID == envTextStyleKey.id || keyID == envFgKey.id
 }
-func (c *Ctx) hasEnvDisabled() bool { return c != nil && (c.envDisabled || c.envDisabledState != nil) }
+func (c *Ctx) hasEnvDisabled() bool { return c != nil && c.envDisabled }
 func (c *Ctx) effectiveEnvDisabled(record bool) bool {
 	if c == nil || c.v == nil {
 		return false
 	}
-	if record && (c.envDisabled || c.envDisabledState != nil) {
+	if record && c.envDisabled {
 		c.recordContextRead(envDisabledKey.id)
-	}
-	if c.envDisabledState != nil {
-		return c.envDisabledState.Get(c)
 	}
 	return c.envDisabled
 }
@@ -75,11 +69,8 @@ func (c *Ctx) effectiveEnvTextStyle(record bool) TextStyle {
 	if c == nil || c.v == nil {
 		return TextStyle{}
 	}
-	if record && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+	if record && c.hasEnvTextStyle {
 		c.recordContextRead(envTextStyleKey.id)
-	}
-	if c.envTextStyleState != nil {
-		return c.envTextStyleState.Get(c)
 	}
 	if c.hasEnvTextStyle {
 		return c.envTextStyle
@@ -90,11 +81,8 @@ func (c *Ctx) effectiveEnvFg(record bool) (Color, bool) {
 	if c == nil || c.v == nil {
 		return Color{}, false
 	}
-	if record && (c.hasEnvFg || c.envFgState != nil) {
+	if record && c.hasEnvFg {
 		c.recordContextRead(envFgKey.id)
-	}
-	if c.envFgState != nil {
-		return c.envFgState.Get(c), true
 	}
 	if c.hasEnvFg {
 		return c.envFg, true
@@ -102,9 +90,9 @@ func (c *Ctx) effectiveEnvFg(record bool) (Color, bool) {
 	return Color{}, false
 }
 func (c *Ctx) syncEnvCache() {
-	c.envDisabled, c.envDisabledState = false, nil
-	c.hasEnvTextStyle, c.envTextStyle, c.envTextStyleState = false, TextStyle{}, nil
-	c.hasEnvFg, c.envFg, c.envFgState = false, Color{}, nil
+	c.envDisabled = false
+	c.hasEnvTextStyle, c.envTextStyle = false, TextStyle{}
+	c.hasEnvFg, c.envFg = false, Color{}
 	var gotDis, gotTS, gotFg bool
 	for i := len(c.ctxStack) - 1; i >= 0 && !(gotDis && gotTS && gotFg); i-- {
 		e := c.ctxStack[i]
@@ -112,27 +100,21 @@ func (c *Ctx) syncEnvCache() {
 		case envDisabledKey.id:
 			if !gotDis {
 				gotDis = true
-				if st, ok := e.state.(*State[bool]); ok {
-					c.envDisabledState = st
-				} else if v, ok := e.val.(bool); ok {
+				if v, ok := e.val.(bool); ok {
 					c.envDisabled = v
 				}
 			}
 		case envTextStyleKey.id:
 			if !gotTS {
 				gotTS = true
-				if st, ok := e.state.(*State[TextStyle]); ok {
-					c.envTextStyleState, c.hasEnvTextStyle = st, st != nil
-				} else if v, ok := e.val.(TextStyle); ok {
+				if v, ok := e.val.(TextStyle); ok {
 					c.envTextStyle, c.hasEnvTextStyle = v, true
 				}
 			}
 		case envFgKey.id:
 			if !gotFg {
 				gotFg = true
-				if st, ok := e.state.(*State[Color]); ok {
-					c.envFgState, c.hasEnvFg = st, st != nil
-				} else if v, ok := e.val.(Color); ok {
+				if v, ok := e.val.(Color); ok {
 					c.envFg, c.hasEnvFg = v, true
 				}
 			}

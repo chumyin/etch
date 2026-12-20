@@ -252,41 +252,10 @@ func (v *View) advanceTimers(now time.Duration) {
 	}
 }
 
-// Every invokes onTick repeatedly via the single-timer View scheduler while active is true.
-func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
-	if c == nil {
-		return
-	}
-	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{heapIdx: -1} })
-	if !active || interval <= 0 || onTick == nil {
-		slot.disarm()
-		return
-	}
-	slot.sync(true, c.v, 0, interval, interval, false, onTick)
-}
-
-// After invokes onDone once after delay via the single-timer View scheduler while active is true.
-// Pass an optional key to re-arm the timer whenever key or delay changes.
-func After(c *Ctx, active bool, delay time.Duration, onDone func(), key ...uint64) {
-	if c == nil {
-		return
-	}
-	var resetKey uint64
-	if len(key) > 0 {
-		resetKey = key[0]
-	}
-	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{heapIdx: -1} })
-	if !active || onDone == nil {
-		slot.disarm()
-		return
-	}
-	slot.sync(true, c.v, resetKey, max(delay, 0), 0, true, onDone)
-}
-
 // WakeAfter schedules the current reactive scope to rebuild once after delay
-// without pumping intermediate frames. Unlike After, WakeAfter does not
-// consume a positional hook slot and may be called conditionally or multiple
-// times within a single scope build (the earliest requested deadline wins).
+// without pumping intermediate frames. WakeAfter does not consume a positional
+// hook slot and may be called conditionally or multiple times within a single
+// scope build (the earliest requested deadline wins).
 func (c *Ctx) WakeAfter(delay time.Duration) {
 	if c == nil || c.v == nil || c.curScope == 0 || int(c.curScope) >= len(c.v.scopes) {
 		return

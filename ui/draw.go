@@ -11,9 +11,6 @@ type drawNodeState struct {
 	segRect [4]float32
 }
 
-// Draw creates an empty layout Box with a retained custom Canvas draw callback.
-func Draw(c *Ctx, fn func(*Canvas, geom.RectF)) Handle { return Box(c).Draw(fn) }
-
 func (v *View) ensureDrawState(id NodeID) *drawNodeState {
 	if v.draws == nil {
 		v.draws = make(map[NodeID]*drawNodeState)
@@ -77,16 +74,6 @@ func (h Handle) DrawOver(fn func(*Canvas, geom.RectF)) Handle {
 	return h
 }
 
-// RequestDraw marks the node identified by key as dirty for scene re-emission without forcing layout.
-func (v *View) RequestDraw(key NodeKey) {
-	if v != nil && !v.detached.Load() && key != 0 {
-		if id := v.resolveNodeKey(key); id != 0 {
-			v.markNodeDirty(id, nodeDirtySubtreeEmit)
-			v.markEmitDirty()
-		}
-	}
-}
-
 func (v *View) requestDrawRef(id NodeID, gen uint32) {
-	v.enqueueLeaf(pendingLeaf{kind: leafDraw, id: id, gen: gen})
+	v.enqueuePendingDraw(pendingDraw{id: id, gen: gen})
 }

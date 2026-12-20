@@ -6,13 +6,28 @@ import (
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 )
 
-type memoDepsBox[K comparable] struct {
-	deps K
+type viewBinder interface {
+	bindView(*View)
+}
+
+type memoRunner interface {
+	runMemo(*Ctx)
+}
+
+type memoPropsBox[P comparable] struct {
+	props P
+	fn    func(*Ctx, P)
+}
+
+func (b *memoPropsBox[P]) runMemo(c *Ctx) {
+	if b.fn != nil {
+		b.fn(c, b.props)
+	}
 }
 
 // Scope isolates reactive rebuilds at the current position in parent's child list:
-// State.Get / Context / Env reads inside fn wake only this subtree, while parent
-// rebuilds still re-run fn with fresh Go props so props never go silently stale.
+// State.Get / Context / Env / Ref focus reads inside fn wake only this subtree, while
+// parent rebuilds still re-run fn with fresh Go props so props never go silently stale.
 func Scope(c *Ctx, fn func(*Ctx)) {
 	if fn == nil {
 		return
@@ -24,34 +39,36 @@ func Scope(c *Ctx, fn func(*Ctx)) {
 	scopeWithNodeKey(c, 0, true, fn)
 }
 
-// Memo is an explicit memoized scope keyed by comparable deps. When deps equals
-// the previous build's deps and inner State, Context, Viewport/Scale, and Env
-// subscriptions are clean, fn is skipped completely with zero steady-state allocations.
-// Pass struct{}{} for pure-State memoization or a comparable props struct for prop-keyed memoization.
-func Memo[K comparable](c *Ctx, deps K, fn func(*Ctx)) {
+// Memo is a prop/model-keyed memoized component boundary. When props equals the
+// previous build's props and inner State, Context, Viewport/Scale, Focus, and Env
+// subscriptions are clean, fn is skipped completely in O(1) with zero steady-state
+// allocations. Pass a named function (e.g. ui.Memo(c, m, Sidebar)) for zero closure
+// allocations on every parent rebuild.
+func Memo[P comparable](c *Ctx, props P, fn func(*Ctx, P)) {
 	if fn == nil {
 		return
 	}
 	if c == nil || c.v == nil {
-		fn(c)
+		fn(c, props)
 		return
 	}
 	v := c.v
 	id, scID, isNew := v.acquireScopeNode(c, 0)
 	ss := &v.scopes[scID]
-	depsChanged := false
+	propsChanged := false
 	if isNew {
-		ss.memoBox = &memoDepsBox[K]{deps: deps}
-	} else if box, ok := ss.memoBox.(*memoDepsBox[K]); ok {
-		if box.deps != deps {
-			box.deps = deps
-			depsChanged = true
+		ss.memoRun = &memoPropsBox[P]{props: props, fn: fn}
+	} else if box, ok := ss.memoRun.(*memoPropsBox[P]); ok {
+		box.fn = fn
+		if box.props != props {
+			box.props = props
+			propsChanged = true
 		}
 	} else {
-		ss.memoBox = &memoDepsBox[K]{deps: deps}
-		depsChanged = true
+		ss.memoRun = &memoPropsBox[P]{props: props, fn: fn}
+		propsChanged = true
 	}
-	v.finishScopeNode(c, id, scID, isNew, depsChanged, fn)
+	v.finishScopeNode(c, id, scID, isNew, propsChanged, nil)
 }
 
 func (v *View) acquireScopeNode(c *Ctx, nk NodeKey) (NodeID, scopeID, bool) {
@@ -84,7 +101,6 @@ func (v *View) acquireScopeNode(c *Ctx, nk NodeKey) (NodeID, scopeID, bool) {
 func (v *View) finishScopeNode(c *Ctx, id NodeID, scID scopeID, isNew, dirty bool, fn func(*Ctx)) Handle {
 	ss := &v.scopes[scID]
 	ss.fn = fn
-	ss.forRun = nil
 	ss.forBox = nil
 
 	// Check if any Context[T] read by this scope (or its descendants) changed.
@@ -131,7 +147,7 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
 	}
 	v := c.v
 	id, scID, isNew := v.acquireScopeNode(c, nk)
-	v.scopes[scID].memoBox = nil
+	v.scopes[scID].memoRun = nil
 	return v.finishScopeNode(c, id, scID, isNew, dirty, fn)
 }
 
@@ -269,35 +285,45 @@ func UseState[T any](c *Ctx, initial T) *State[T] {
 	return val
 }
 
-// Use pins a stateful value created by init across rebuilds of the active scope
-// (keyed positionally or by an enclosing ui.Key), and deterministically
-// invokes Dispose() or Close() if T implements either when the slot or scope unmounts.
-func Use[T any](c *Ctx, init func() T) T {
+// Use retains a single *T allocated once on mount (zero closure allocation when
+// init is omitted), runs optional init(ptr) on mount, auto-binds *View for types
+// implementing the internal viewBinder hook (e.g. ui.Ref), and deterministically
+// invokes Dispose() or Close() error in LIFO order when the slot or scope unmounts.
+func Use[T any](c *Ctx, init ...func(*T)) *T {
+	var initFn func(*T)
+	if len(init) > 0 {
+		initFn = init[0]
+	}
 	if c == nil || c.v == nil || c.curScope == 0 {
-		return callUseInit(nil, init)
+		val := new(T)
+		callUseInitPtr(nil, val, initFn)
+		return val
 	}
 	sc := c.curScope
-	nk, idx, existing, ok := acquireTypedUseSlot[T](c, "Use")
+	nk, idx, existing, ok := acquireTypedUseSlot[*T](c, "Use")
 	if ok {
 		return existing
 	}
-	val := callUseInit(c.v, init)
+	val := new(T)
+	if vb, ok := any(val).(viewBinder); ok {
+		vb.bindView(c.v)
+	}
+	callUseInitPtr(c.v, val, initFn)
 	storeUseSlot(c.v, sc, nk, idx, val, extractDisposer(val))
 	return val
 }
 
-func callUseInit[T any](v *View, init func() T) T {
+func callUseInitPtr[T any](v *View, val *T, init func(*T)) {
 	if init == nil {
-		var zero T
-		return zero
+		return
 	}
 	if v != nil && v.dev != nil {
 		prev := ctl.SuspendDevParamBuild()
-		val := init()
+		init(val)
 		ctl.RestoreDevParamBuild(prev)
-		return val
+		return
 	}
-	return init()
+	init(val)
 }
 
 func extractDisposer(v any) func() {
@@ -320,9 +346,6 @@ func lookupContextInSlice(entries []contextEntry, keyID uint32) (contextEntry, b
 }
 
 func contextEntryEqual(a, b contextEntry) bool {
-	if a.state != nil || b.state != nil {
-		return a.state == b.state
-	}
 	if a.val == nil && b.val == nil {
 		return true
 	}

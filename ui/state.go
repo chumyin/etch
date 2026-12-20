@@ -11,21 +11,16 @@ type stateScopeSub struct {
 	scope scopeID
 }
 
-type stateLeafSub[T any] struct {
-	view   *View
-	target uint64
-	fn     func(v *View, target uint64, val T)
-}
-
 // State holds a single typed reactive value shared cleanly across UI scopes and
-// worker goroutines. Set, Update, and Touch are goroutine-safe and coalesce
-// main-thread wakes; Get subscribes the active UI scope during main-thread build.
+// worker goroutines. State[T] is zero-value usable (can be embedded directly as
+// a struct field or created via NewState/UseState). Set and Touch are
+// goroutine-safe and coalesce main-thread wakes; Get subscribes the active UI
+// scope during main-thread build.
 type State[T any] struct {
 	mu        sync.RWMutex
 	val       T
 	gen       uint64
 	scopeSubs []stateScopeSub
-	leafSubs  []stateLeafSub[T]
 }
 
 // NewState constructs a reactive State initialized to initial.
@@ -64,8 +59,8 @@ func (s *State[T]) Peek() T {
 	return v
 }
 
-// Set replaces s's value and notifies subscribed scopes and direct GPU leaves
-// when the stored value changed. Safe from any goroutine.
+// Set replaces s's value and notifies subscribed scopes when the stored value
+// changed. Safe from any goroutine.
 func (s *State[T]) Set(v T) {
 	if s == nil {
 		return
@@ -77,7 +72,7 @@ func (s *State[T]) Set(v T) {
 	}
 	s.val = v
 	s.gen++
-	s.notifyLocked(v)
+	s.notifyLocked()
 }
 
 func stateValueEqual[T any](a, b *T) bool {
@@ -126,27 +121,7 @@ func stateValueEqual[T any](a, b *T) bool {
 	}
 }
 
-// Update mutates s's value in place under lock and notifies subscribers.
-// Safe from any goroutine.
-func (s *State[T]) Update(fn func(*T)) {
-	if s == nil || fn == nil {
-		return
-	}
-	s.mu.Lock()
-	unlocked := false
-	defer func() {
-		if !unlocked {
-			s.mu.Unlock()
-		}
-	}()
-	fn(&s.val)
-	s.gen++
-	v := s.val
-	unlocked = true
-	s.notifyLocked(v)
-}
-
-// Touch bumps s's generation and wakes subscribed scopes/leaves after external
+// Touch bumps s's generation and wakes subscribed scopes after external
 // in-place domain-model mutations without requiring any UI lock wrapper around the model.
 // Safe from any goroutine.
 func (s *State[T]) Touch() {
@@ -155,8 +130,7 @@ func (s *State[T]) Touch() {
 	}
 	s.mu.Lock()
 	s.gen++
-	v := s.val
-	s.notifyLocked(v)
+	s.notifyLocked()
 }
 
 func copySubSlice[S any](stack, src []S) []S {
@@ -168,18 +142,13 @@ func copySubSlice[S any](stack, src []S) []S {
 
 // notifyLocked releases s.mu and dispatches coalesced wakeups to all subscribers
 // using stack-allocated scratch when fan-out is <= 8.
-func (s *State[T]) notifyLocked(v T) {
+func (s *State[T]) notifyLocked() {
 	var scopeStack [8]stateScopeSub
-	var leafStack [8]stateLeafSub[T]
 	scopes := copySubSlice(scopeStack[:], s.scopeSubs)
-	leaves := copySubSlice(leafStack[:], s.leafSubs)
 	s.mu.Unlock()
 
 	for _, sub := range scopes {
 		sub.view.enqueueDirtyScopeWithTrigger(sub.scope, "State.Set")
-	}
-	for _, sub := range leaves {
-		sub.fn(sub.view, sub.target, v)
 	}
 }
 
@@ -216,63 +185,4 @@ func (s *State[T]) detachScope(v *View, scope scopeID) {
 			return
 		}
 	}
-}
-
-func (s *State[T]) attachLeaf(v *View, target uint64, fn func(*View, uint64, T)) {
-	s.mu.Lock()
-	for i := range s.leafSubs {
-		if s.leafSubs[i].view == v && s.leafSubs[i].target == target {
-			s.leafSubs[i].fn = fn
-			s.mu.Unlock()
-			return
-		}
-	}
-	s.leafSubs = append(s.leafSubs, stateLeafSub[T]{view: v, target: target, fn: fn})
-	s.mu.Unlock()
-}
-
-func (s *State[T]) detachLeaf(v *View, target uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := 0; i < len(s.leafSubs); i++ {
-		if s.leafSubs[i].view == v && s.leafSubs[i].target == target {
-			last := len(s.leafSubs) - 1
-			s.leafSubs[i] = s.leafSubs[last]
-			s.leafSubs[last] = stateLeafSub[T]{}
-			s.leafSubs = s.leafSubs[:last]
-			return
-		}
-	}
-}
-
-func packLeafTarget(id NodeID, gen uint32) uint64 {
-	return (uint64(gen) << 32) | uint64(uint32(id))
-}
-
-func unpackLeafTarget(target uint64) (NodeID, uint32) {
-	return NodeID(uint32(target)), uint32(target >> 32)
-}
-
-func notifyColorBgLeaf(v *View, target uint64, val Color) {
-	if v == nil {
-		return
-	}
-	id, gen := unpackLeafTarget(target)
-	v.enqueueLeaf(pendingLeaf{kind: leafBgColor, id: id, gen: gen, col: val})
-}
-
-func notifyColorFgLeaf(v *View, target uint64, val Color) {
-	if v == nil {
-		return
-	}
-	id, gen := unpackLeafTarget(target)
-	v.enqueueLeaf(pendingLeaf{kind: leafFgColor, id: id, gen: gen, col: val})
-}
-
-func notifyTextLeaf(v *View, target uint64, val string) {
-	if v == nil {
-		return
-	}
-	id, gen := unpackLeafTarget(target)
-	v.enqueueLeaf(pendingLeaf{kind: leafText, id: id, gen: gen, str: val})
 }

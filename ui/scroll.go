@@ -15,6 +15,9 @@ type pendingScrollIntoReq struct {
 	opts ScrollIntoOpts
 }
 
+// ScrollState is a zero-value embeddable scroll controller for GPU-bound Scroll
+// containers. Embed directly as a struct field, allocate as `&ui.ScrollState{}`,
+// or retain inline via `ui.Use[ui.ScrollState](c)`.
 type ScrollState struct {
 	mu                           sync.Mutex
 	v                            *View
@@ -27,9 +30,6 @@ type ScrollState struct {
 	pendP, pendD                 [2]float32
 	pendSpec                     SpringSpec
 }
-
-func NewScrollState() *ScrollState       { return &ScrollState{} }
-func UseScrollState(c *Ctx) *ScrollState { return Use(c, NewScrollState) }
 
 func (s *ScrollState) ensureChannels(v *View, withProgress bool) {
 	if s == nil || v == nil || v.surf == nil {
@@ -342,10 +342,92 @@ func (v *View) nodeScrollOffset(id NodeID) (sx, sy float32) {
 	return sx, sy
 }
 
-func (v *View) ScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
-	if v != nil && !v.detached.Load() && key != 0 {
-		v.execScrollIntoViewID(v.resolveNodeKey(key), opts)
+const (
+	scrollViewportIDMask         = uint64(1) << 63
+	viewportPrefetchTriggerRatio = float32(0.25)
+)
+
+func scrollViewportID(id NodeID) uint64 { return scrollViewportIDMask | uint64(id) }
+
+func decodeScrollViewportID(vpID uint64) (NodeID, bool) {
+	if vpID&scrollViewportIDMask == 0 {
+		return 0, false
 	}
+	return NodeID(vpID &^ scrollViewportIDMask), true
+}
+
+func scrollPrefetchTrigger(overscan float32) float32 {
+	return overscan * viewportPrefetchTriggerRatio
+}
+
+func (v *View) syncForWindowScrolls() {
+	if v == nil || !v.hasDeferredScroll.Load() || len(v.scrolls) == 0 {
+		return
+	}
+	marked := false
+	for sid, sn := range v.scrolls {
+		if sn == nil || len(sn.forWindows) == 0 || !v.nodeAlive(sid) {
+			continue
+		}
+		sx, sy := v.scrollOffsetForLayout(sid)
+		box := v.box(sid)
+		for _, win := range sn.forWindows {
+			if win == nil || win.scopeID == 0 {
+				continue
+			}
+			scrollMain, _ := axisSplit(win.horizontal, sx, sy)
+			vpMain, _ := axisSplit(win.horizontal, box.Rect[2], box.Rect[3])
+			if win.needsRefill(scrollMain, vpMain) {
+				v.markScopeDirtyFlag(win.scopeID)
+				marked = true
+			}
+		}
+	}
+	if marked {
+		v.nonLeafEmitDirty = true
+		v.needsBuild.Store(true)
+	}
+}
+
+func (v *View) onViewportNeed(need rt.ViewportNeed) {
+	if v == nil || need.ViewportID == 0 {
+		return
+	}
+	sid, ok := decodeScrollViewportID(need.ViewportID)
+	if !ok {
+		return
+	}
+	if v.nodeAlive(sid) {
+		sn := v.scrolls[sid]
+		if sn != nil {
+			sn.vpScrollX, sn.vpScrollY, sn.hasVPScroll = need.OffsetX, need.OffsetY, true
+			if len(sn.forWindows) > 0 {
+				markedWin := false
+				for _, win := range sn.forWindows {
+					if win == nil || win.scopeID == 0 {
+						continue
+					}
+					scrollMain, _ := axisSplit(win.horizontal, need.OffsetX, need.OffsetY)
+					vpMain, _ := axisSplit(win.horizontal, need.ViewportW, need.ViewportH)
+					if win.needsRefill(scrollMain, vpMain) {
+						v.markScopeDirtyFlag(win.scopeID)
+						markedWin = true
+					}
+				}
+				if markedWin {
+					v.nonLeafEmitDirty = true
+					v.markBuildDirty()
+					return
+				}
+			}
+			if sn.hasDeferred {
+				v.markNodeDirty(sid, nodeDirtyLayout)
+			} else {
+				v.nonLeafEmitDirty = true
+			}
+		}
+	}
+	v.markLayoutDirty()
 }
 
 func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {

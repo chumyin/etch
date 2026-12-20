@@ -337,14 +337,14 @@ func TestScopeInheritsLinearDirectionAndGap(t *testing.T) {
 			})
 			zstackID = zs.id
 
-			h := Box(c).Gap(gapVal.Get(c))
+			var h Handle
 			if useRow.Get(c) {
-				h = h.Row()
+				h = Row(c).Gap(gapVal.Get(c))
 			} else {
-				h = h.Col()
+				h = Col(c).Gap(gapVal.Get(c))
 			}
 			h.Body(func() {
-				Memo(c, struct{}{}, func(c *Ctx) {
+				Memo(c, 0, func(c *Ctx, _ int) {
 					mA = Box(c).Size(Px(16), Px(10)).id
 					mB = Box(c).Size(Px(20), Px(12)).id
 				})

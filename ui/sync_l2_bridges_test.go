@@ -71,25 +71,24 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 	defer sr.Destroy()
 
 	var (
-		anchorBounds atomic.Value // geom.RectF
-		imeRef       *Ref
-		dragDrops    atomic.Int32
-		dragOvers    atomic.Int32
-		dropLocalX   atomic.Int32
-		imeClient    = &testSyncIMEClient{text: "hello"}
+		anchorRef  *Ref
+		portalRef  *Ref
+		imeRef     *Ref
+		dragDrops  atomic.Int32
+		dragOvers  atomic.Int32
+		dropLocalX atomic.Int32
+		imeClient  = &testSyncIMEClient{text: "hello"}
 	)
 	tx := ConstFloat(0)
 	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
-		if imeRef == nil {
-			imeRef = UseRef(c)
-		}
+		anchorRef = Use[Ref](c)
+		portalRef = Use[Ref](c)
+		imeRef = Use[Ref](c)
 		tx = Spring(c, 0, SpringSpec{Stiffness: 300, Damping: 30})
 		Col(c).Size(Px(400), Px(300)).Body(func() {
-			Box(c).Size(Px(100), Px(30)).
-				BindTranslateX(tx).
-				Anchor(func(a *NodeAnchor) {
-					anchorBounds.Store(a.Bounds)
-				})
+			b := Box(c).Ref(anchorRef).Size(Px(100), Px(30))
+			b.Bind().TranslateX(tx)
+			Box(c).Ref(portalRef).Float().Size(Px(100), Px(30)).Portal(PortalOpts{AnchorRef: anchorRef})
 			Box(c).Size(Px(200), Px(40)).
 				Ref(imeRef).
 				Focusable().
@@ -112,14 +111,13 @@ func TestSyncAnchorIMESurfaceAndDnD(t *testing.T) {
 	}, ViewOptions{})
 	defer v.Detach()
 
-	// 1. Synchronous anchor resolution via L1 ResolveAnchor.
+	// 1. Synchronous anchor resolution via L1 ResolveAnchor (anchored Portal).
 	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}
-	v.syncNodeAnchors()
-	b0, ok := anchorBounds.Load().(geom.RectF)
+	b0, ok := portalRef.Bounds()
 	if !ok {
-		t.Fatalf("expected anchorBounds populated")
+		t.Fatalf("expected portalRef bounds populated")
 	}
 	surf := v.surf
 	ws := surf.WorkScene()
@@ -200,16 +198,13 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 	)
 	ty := ConstFloat(50)
 	v := newHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
-		if imeRef == nil {
-			imeRef = UseRef(c)
-		}
+		imeRef = Use[Ref](c)
 		Col(c).Size(Px(400), Px(300)).Body(func() {
 			Box(c).Size(Px(100), Px(30)).
 				Ref(imeRef).
 				Focusable().
 				TextInput(TextInputOpts{Client: imeClient})
-			Box(c).Size(Px(200), Px(80)).
-				BindTranslateY(ty).
+			h := Box(c).Size(Px(200), Px(80)).
 				DropTarget(DropTarget{
 					AcceptFormats: []transfer.Format{transfer.Text},
 					OnDragOver: func(de *DragEvent) transfer.Operation {
@@ -219,6 +214,7 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 						return transfer.Copy
 					},
 				})
+			h.Bind().TranslateY(ty)
 		})
 	}, ViewOptions{})
 	defer v.Detach()
@@ -273,9 +269,7 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 	var boxRef *Ref
 	imeClient := &testSyncIMEClient{text: "hi"}
 	v := newHeadlessView(sr, 320, 240, 1, func(c *Ctx) {
-		if boxRef == nil {
-			boxRef = UseRef(c)
-		}
+		boxRef = Use[Ref](c)
 		Box(c).Size(Px(320), Px(240)).
 			Ref(boxRef).
 			Focusable().
@@ -352,7 +346,7 @@ func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T)
 		Box(c).Float().Pos(40, 50).Size(Px(100), Px(30)).
 			Border(Border{Width: 4, Position: BorderOutside, Color: Hex(0xffffff)}).
 			Shadow(Shadow{OffsetX: 2, OffsetY: 4, Blur: 10, Color: Hex(0x000000)}).
-			BindTranslateX(StateFloat(c, txSt))
+			Bind().TranslateX(Spring(c, txSt.Get(c), SpringSpec{Instant: true}))
 	}, ViewOptions{})
 	defer v.Detach()
 

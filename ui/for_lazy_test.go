@@ -53,7 +53,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 	}
 
 	lazyRows := NewState(slices.Clone(allRows))
-	lazyScroll := NewScrollState()
+	lazyScroll := &ScrollState{}
 	rLazy := &software.Renderer{}
 	surfLazy := rt.NewSurface(rLazy, 800, 600, 1)
 	vLazy := newView(surfLazy, makeApp(lazyRows, lazyScroll), ViewOptions{DisableTasks: true})
@@ -71,7 +71,7 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 
 	// Build an eager reference view (dev overlay enabled disables lazy For deferral).
 	eagerRows := NewState(slices.Clone(allRows))
-	eagerScroll := NewScrollState()
+	eagerScroll := &ScrollState{}
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 800, 600, 1)
 	vEager := newView(surfEager, makeApp(eagerRows, eagerScroll), ViewOptions{DisableTasks: true})

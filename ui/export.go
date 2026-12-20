@@ -16,34 +16,6 @@ func (h Handle) exportLayer(id uint16, exportOnly bool) Handle {
 	return h
 }
 
-// BackdropBlur samples and blurs content strictly behind this node using coalesced RDG ROI passes.
-// It is a shorthand for uniform backdrop blur and clears any progressive blur direction.
-func (h Handle) BackdropBlur(radius float32) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
-		return h
-	}
-	v := h.c.v
-	vis := v.vis(h.id)
-	vis.BackdropBlur = max(radius, 0)
-	if v.hdr(h.id).SparseMask&sparseFilter != 0 {
-		if flt, ok := v.filters[h.id]; ok && len(flt.backdrop) > 0 {
-			n := 0
-			for _, f := range flt.backdrop {
-				if f.Kind != FilterKindProgressiveBlur {
-					flt.backdrop[n] = f
-					n++
-				}
-			}
-			if n != len(flt.backdrop) {
-				flt.backdrop = flt.backdrop[:n]
-				v.filters[h.id] = flt
-			}
-		}
-	}
-	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
-	return h
-}
-
 // LayoutTransitionOpts configures declarative L1 FLIP position and/or size transitions on a Handle.
 // When Key is zero, the node's own ui.Key identity is used; when both Position and Size are false, Position defaults to true.
 type LayoutTransitionOpts struct {

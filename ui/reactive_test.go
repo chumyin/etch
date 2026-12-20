@@ -34,7 +34,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		Provide(c, themeCtx, "dark", func() {
 			Scope(c, func(sc *Ctx) {
 				seenTheme = themeCtx.Get(sc)
-				focusedRef = UseRef(sc)
+				focusedRef = Use[Ref](sc)
 				Box(sc).Ref(focusedRef).Focusable().Size(Px(100), Px(30))
 				focusedRef.Focus()
 			})
@@ -49,14 +49,14 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 	}, ViewOptions{DisableTasks: true})
 
 	v.rebuildFrame()
-	if seenTheme != "dark" || !focusedRef.IsFocused() {
-		t.Fatalf("theme=%q focused=%v", seenTheme, focusedRef.IsFocused())
+	if seenTheme != "dark" || !focusedRef.IsFocused(nil) {
+		t.Fatalf("theme=%q focused=%v", seenTheme, focusedRef.IsFocused(nil))
 	}
 
 	// Sort 3,000 rows in descending/ascending order and verify node retention & tree order parity.
-	rows.Update(func(s *[]tableRow) {
-		slices.SortFunc(*s, func(a, b tableRow) int { return a.val - b.val })
-	})
+	sorted := slices.Clone(rows.Peek())
+	slices.SortFunc(sorted, func(a, b tableRow) int { return a.val - b.val })
+	rows.Set(sorted)
 	v.rebuildFrame()
 
 	snap := v.Dev().TreeSnapshot()
@@ -78,7 +78,7 @@ func TestReactiveStateScopeForContextRefAnd3kTableSortParity(t *testing.T) {
 		if flipKey.Get(c) {
 			x = 200
 		}
-		Box(c).Pos(x, 10).Size(Px(80), Px(40)).LayoutTransition(LayoutTransitionOpts{Key: 42}).exportLayer(7, false).Filters(FilterBlur(4), FilterSaturate(1)).BackdropBlur(6).Bg(Hex(0x3B82F6))
+		Box(c).Pos(x, 10).Size(Px(80), Px(40)).LayoutTransition(LayoutTransitionOpts{Key: 42}).exportLayer(7, false).Filters(FilterBlur(4), FilterSaturate(1)).BackdropFilters(FilterBlur(6)).Bg(Hex(0x3B82F6))
 	}, ViewOptions{DisableTasks: true})
 	v2.rebuildFrame()
 	_, _ = v2.stepFrame(8*time.Millisecond, 16*time.Millisecond)

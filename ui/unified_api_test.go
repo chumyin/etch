@@ -70,15 +70,15 @@ func TestMemoSkipsCleanSubtreeAndZeroAllocs(t *testing.T) {
 		_ = parentTick.Get(c)
 		p := cardPropSt.Get(c)
 
-		Memo(c, struct{}{}, func(sc *Ctx) {
+		Memo(c, struct{}{}, func(sc *Ctx, _ struct{}) {
 			pureMemoBuilds++
 			seenBadge = innerBadge.Get(sc)
 			Box(sc).Size(Px(20), Px(20))
 		})
 
-		Memo(c, p, func(sc *Ctx) {
+		Memo(c, p, func(sc *Ctx, props cardProps) {
 			propMemoBuilds++
-			seenProps = p
+			seenProps = props
 			Box(sc).Size(Px(40), Px(20))
 		})
 	}, ViewOptions{DisableTasks: true})
@@ -114,11 +114,11 @@ func TestMemoSkipsCleanSubtreeAndZeroAllocs(t *testing.T) {
 	// for both struct{}{} and multi-field comparable struct deps.
 	var step int
 	var dynProps cardProps
-	pureFn := func(sc *Ctx) {
+	pureFn := func(sc *Ctx, _ struct{}) {
 		_ = innerBadge.Get(sc)
 		Box(sc).Size(Px(20), Px(20))
 	}
-	propFn := func(sc *Ctx) {
+	propFn := func(sc *Ctx, _ cardProps) {
 		Box(sc).Size(Px(40), Px(20))
 	}
 	vAlloc := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
@@ -167,14 +167,14 @@ func TestEnvAutoSubscriptionInMemoAndCleanup(t *testing.T) {
 	v := newView(surf, func(c *Ctx) {
 		if showEnvChild.Get(c) {
 			// Outer clean Memo does NOT read Env; inner Memo DOES read Env.
-			Memo(c, struct{}{}, func(c *Ctx) {
+			Memo(c, struct{}{}, func(c *Ctx, _ struct{}) {
 				outerMemoBuilds++
-				Memo(c, struct{}{}, func(c *Ctx) {
+				Memo(c, struct{}{}, func(c *Ctx, _ struct{}) {
 					envMemoBuilds++
 					seenDark = c.Env().Dark
 					Box(c).Size(Px(20), Px(20))
 				})
-				Memo(c, struct{}{}, func(c *Ctx) {
+				Memo(c, struct{}{}, func(c *Ctx, _ struct{}) {
 					prefMemoBuilds++
 					seenTextScale = c.TextScale()
 					seenHC = c.HighContrast()
@@ -299,38 +299,34 @@ func TestForUnifiedOpts(t *testing.T) {
 	}
 }
 
-func TestAfterUnifiedOptionalKey(t *testing.T) {
+func TestWakeAfterRebuildsScopeOnce(t *testing.T) {
 	t.Parallel()
-	tick := NewState(0)
-	key := NewState(uint64(1))
-	var unkeyedFired, keyedFired int
+	armed := NewState(true)
+	var builds int
 
 	v := newView(rt.NewSurface(nil, 100, 100, 1), func(c *Ctx) {
-		_ = tick.Get(c)
-		After(c, true, 40*time.Millisecond, func() { unkeyedFired++ })
-		After(c, true, 40*time.Millisecond, func() { keyedFired++ }, key.Get(c))
+		Scope(c, func(sc *Ctx) {
+			builds++
+			if armed.Get(sc) && builds == 1 {
+				sc.WakeAfter(40 * time.Millisecond)
+			}
+			Box(sc).Size(Px(20), Px(20))
+		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
 	_, _ = v.stepFrame(0, 0)
+	if builds != 1 {
+		t.Fatalf("initial builds = %d, want 1", builds)
+	}
 	_, _ = v.stepFrame(50*time.Millisecond, 50*time.Millisecond)
-	if unkeyedFired != 1 || keyedFired != 1 {
-		t.Fatalf("initial fire: unkeyed=%d keyed=%d, want 1/1", unkeyedFired, keyedFired)
+	if builds != 2 {
+		t.Fatalf("after 50ms WakeAfter builds = %d, want 2", builds)
 	}
-
-	// Parent rebuild without changing key -> neither re-arms.
-	tick.Set(1)
+	// No further WakeAfter scheduled -> stays at 2.
 	_, _ = v.stepFrame(50*time.Millisecond, 100*time.Millisecond)
-	if unkeyedFired != 1 || keyedFired != 1 {
-		t.Fatalf("unexpected re-fire without key change: unkeyed=%d keyed=%d", unkeyedFired, keyedFired)
-	}
-
-	// Bump key -> keyed After re-arms and fires; unkeyed stays one-shot.
-	key.Set(2)
-	_, _ = v.stepFrame(10*time.Millisecond, 110*time.Millisecond)
-	_, _ = v.stepFrame(50*time.Millisecond, 160*time.Millisecond)
-	if unkeyedFired != 1 || keyedFired != 2 {
-		t.Fatalf("after key bump: unkeyed=%d keyed=%d, want 1/2", unkeyedFired, keyedFired)
+	if builds != 2 {
+		t.Fatalf("unexpected rebuild after WakeAfter settled: builds = %d, want 2", builds)
 	}
 }
 
@@ -381,42 +377,31 @@ func TestUnifiedMotionConstructorsWithOptionalFrom(t *testing.T) {
 	}
 }
 
-func TestContextKeyGetAndGroupAndVariadicZeroAllocs(t *testing.T) {
+func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
 	key := NewContext("fallback")
-	st := NewState("reactive")
-	var gotFallback, gotProvided, gotState string
+	var gotFallback, gotProvided string
 
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		gotFallback = key.Get(c)
 		Provide(c, key, "static", func() {
 			gotProvided = key.Get(c)
 		})
-		ProvideState(c, key, st, func() {
-			gotState = key.Get(c)
-		})
-		Group(c, func(gc *Ctx) {
-			Box(gc).Size(Px(20), Px(20)).BindOpacity(GroupHover(gc))
-		})
-		Group(c, func(gc *Ctx) {
-			Box(gc).Size(Px(20), Px(20)).BindOpacity(GroupHover(gc))
-		}, SpringSnappy())
+		Box(c).Size(Px(20), Px(20)).Bind().Opacity(Spring(c, 0.5, SpringSnappy()))
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
-	if gotFallback != "fallback" || gotProvided != "static" || gotState != "reactive" {
-		t.Fatalf("ContextKey.Get = (%q, %q, %q), want (fallback, static, reactive)", gotFallback, gotProvided, gotState)
+	if gotFallback != "fallback" || gotProvided != "static" {
+		t.Fatalf("ContextKey.Get = (%q, %q), want (fallback, static)", gotFallback, gotProvided)
 	}
 
-	// Verify 0 steady-state allocs for variadic After, Spring, Transition, AnimateFloat (both omitted and provided).
+	// Verify 0 steady-state allocs for Use[Ref], Spring, Transition, AnimateFloat (both omitted and provided).
 	tick := NewState(0)
-	noop := func() {}
 	specS := SpringSnappy()
 	specT := TransitionSpec{Duration: 100 * time.Millisecond}
 
 	vA := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		_ = tick.Get(c)
-		After(c, false, 10*time.Millisecond, noop)
-		After(c, false, 10*time.Millisecond, noop, 1)
+		_ = Use[Ref](c)
 		_ = Spring(c, 1, specS)
 		_ = Spring(c, 1, specS, 0)
 		_ = Transition(c, 1, specT)
@@ -434,17 +419,18 @@ func TestContextKeyGetAndGroupAndVariadicZeroAllocs(t *testing.T) {
 		vA.rebuildFrame()
 	})
 	if allocs != 0 {
-		t.Fatalf("steady-state variadic After/Spring/Transition/AnimateFloat allocs = %v, want 0", allocs)
+		t.Fatalf("steady-state Use[Ref]/Spring/Transition/AnimateFloat allocs = %v, want 0", allocs)
 	}
 }
 
 func BenchmarkMemoCleanSkip_StructEmpty(b *testing.B) {
 	tick := NewState(0)
+	fn := func(sc *Ctx, _ struct{}) {
+		Box(sc).Size(Px(100), Px(40))
+	}
 	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		_ = tick.Get(c)
-		Memo(c, struct{}{}, func(sc *Ctx) {
-			Box(sc).Size(Px(100), Px(40))
-		})
+		Memo(c, struct{}{}, fn)
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 	v.rebuildFrame()
@@ -466,8 +452,8 @@ func BenchmarkMemoCleanSkip_PropsStruct(b *testing.B) {
 	}
 	tick := NewState(0)
 	props := benchProps{id: 42, selected: true, width: 240, title: fmt.Sprintf("Row %d", 42)}
-	fn := func(sc *Ctx) {
-		Box(sc).Size(Px(props.width), Px(40))
+	fn := func(sc *Ctx, p benchProps) {
+		Box(sc).Size(Px(p.width), Px(40))
 	}
 	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		_ = tick.Get(c)

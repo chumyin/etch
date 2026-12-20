@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"ekesti.dev/etch/internal/gfx/scene"
-	"ekesti.dev/etch/internal/rt"
 	"ekesti.dev/etch/internal/os/input"
+	"ekesti.dev/etch/internal/rt"
 )
 
-func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
+func TestForNList1MRSSAndVisibleNodesOnly(t *testing.T) {
 	const count = 1_000_000
 	runtime.GC()
 	var mBefore runtime.MemStats
@@ -20,16 +20,18 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 
 	surf := rt.NewSurface(nil, 800, 600, 1)
 	var scroll *ScrollState
-	src := FixedViewportSource(count, 24, func(c *Ctx, i int) {
-		Row(c).H(Px(24)).Bg(Hex(0x22262E)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
-			Text(c, fmt.Sprintf("Row %d", i))
-		})
-	})
 
 	v := newView(surf, func(c *Ctx) {
-		scroll = UseScrollState(c)
-		Viewport(c, scroll, src)
+		scroll = Use[ScrollState](c)
+		Col(c).Fill().Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
+			ForN(c, count, func(c *Ctx, i int) {
+				Row(c).H(Px(24)).Bg(Hex(0x22262E)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
+					Text(c, fmt.Sprintf("Row %d", i))
+				})
+			}, ForOpts{UniformExtent: 24})
+		})
 	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
 	v.rebuildFrame()
 	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
@@ -70,20 +72,22 @@ func TestViewportList1MRSSAndVisibleNodesOnly(t *testing.T) {
 	}
 }
 
-func TestViewportScrollRealizesNewRows(t *testing.T) {
+func TestForNScrollRealizesNewRows(t *testing.T) {
 	const count = 1000
 	surf := rt.NewSurface(nil, 800, 600, 1)
 	var scroll *ScrollState
-	var vpNodeID NodeID
-	src := FixedViewportSource(count, 24, func(c *Ctx, i int) {
-		Row(c).H(Px(24)).Bg(Hex(0x22262E)).Body(func() {
-			Text(c, fmt.Sprintf("VPRow %d", i))
-		})
-	})
+	var scrollNodeID NodeID
 	v := newView(surf, func(c *Ctx) {
-		scroll = UseScrollState(c)
-		vpNodeID = Viewport(c, scroll, src).id
+		scroll = Use[ScrollState](c)
+		scrollNodeID = Col(c).Fill().Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
+			ForN(c, count, func(c *Ctx, i int) {
+				Row(c).H(Px(24)).Bg(Hex(0x22262E)).Body(func() {
+					Text(c, fmt.Sprintf("VPRow %d", i))
+				})
+			}, ForOpts{UniformExtent: 24})
+		}).id
 	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
 	v.rebuildFrame()
 	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
 
@@ -101,12 +105,12 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 		}
 		now += 16 * time.Millisecond
 	}
-	vp := v.viewports[vpNodeID]
-	if vp == nil || vp.start <= 50 {
-		t.Fatalf("expected Viewport start > 50 after scroll down, got %+v", vp)
+	sn := v.scrolls[scrollNodeID]
+	if sn == nil || len(sn.forWindows) == 0 || sn.forWindows[0].start <= 50 {
+		t.Fatalf("expected ForN window start > 50 after scroll down, got scroll=%+v", sn)
 	}
-	// Verify realized row text for vp.start exists in live tree.
-	want := fmt.Sprintf("VPRow %d", vp.start)
+	win := sn.forWindows[0]
+	want := fmt.Sprintf("VPRow %d", win.start)
 	found := false
 	for idx := uint32(1); int(idx) < v.textPool.n; idx++ {
 		if tx := v.textSlot(idx); tx != nil && tx.str == want {
@@ -115,23 +119,24 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("expected realized row text %q after Viewport scroll", want)
+		t.Fatalf("expected realized row text %q after ForN scroll", want)
 	}
 }
 
-func TestViewportDeepScrollRendersRows(t *testing.T) {
+func TestForNDeepScrollRendersRows(t *testing.T) {
 	const count = 1000
 	const rowH = float32(52)
 	surf := rt.NewSurface(nil, 1280, 800, 1)
 	var scroll *ScrollState
-	src := FixedViewportSource(count, rowH, func(c *Ctx, i int) {
-		Row(c).H(Px(rowH)).Bg(Hex(0xFFFFFF)).Body(func() {
-			Text(c, fmt.Sprintf("Order #%d", i)).Fg(Hex(0x111827))
-		})
-	})
 	v := newView(surf, func(c *Ctx) {
-		scroll = UseScrollState(c)
-		Viewport(c, scroll, src, ViewportOpts{Overscan: 2 * rowH})
+		scroll = Use[ScrollState](c)
+		Col(c).Fill().Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
+			ForN(c, count, func(c *Ctx, i int) {
+				Row(c).H(Px(rowH)).Bg(Hex(0xFFFFFF)).Body(func() {
+					Text(c, fmt.Sprintf("Order #%d", i)).Fg(Hex(0x111827))
+				})
+			}, ForOpts{UniformExtent: rowH, Overscan: 2 * rowH})
+		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
@@ -140,7 +145,7 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 		t.Fatalf("initial StepFrame: %v", err)
 	}
 
-	// Scroll past y=4000 (well beyond initial 2*800+overscan window).
+	// Scroll past y=4000 (well beyond initial window).
 	for i := range 22 {
 		now += 8 * time.Millisecond
 		surf.HandleEvent(input.SurfaceEvent{
@@ -150,7 +155,6 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 			t.Fatalf("scroll StepFrame %d: %v", i, err)
 		}
 	}
-	// Run extra frame ticks so synchronous L2 settles viewport window & L1 consumes updated snapshot.
 	var minTY float32
 	var foundRow bool
 	for range 8 {
@@ -208,20 +212,21 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 	}
 }
 
-func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing.T) {
+func TestSubPaneForNPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing.T) {
 	surf := rt.NewSurface(nil, 800, 700, 1)
 	tick := NewState(0)
 	var scroll *ScrollState
-	src := FixedViewportSource(20, 20, func(c *Ctx, i int) {
-		Box(c).H(Px(20)).Bg(Hex(0x222222)).Body(func() {
-			Text(c, fmt.Sprintf("Item %d-%d", i, tick.Get(c))).Fg(Hex(0xffffff))
-		})
-	})
 	v := newView(surf, func(c *Ctx) {
 		_ = tick.Get(c)
-		scroll = UseScrollState(c)
+		scroll = Use[ScrollState](c)
 		Col(c).Size(Px(300), Px(240)).Body(func() {
-			Viewport(c, scroll, src)
+			Col(c).Fill().Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
+				ForN(c, 20, func(c *Ctx, i int) {
+					Box(c).H(Px(20)).Bg(Hex(0x222222)).Body(func() {
+						Text(c, fmt.Sprintf("Item %d-%d", i, tick.Get(c))).Fg(Hex(0xffffff))
+					})
+				}, ForOpts{UniformExtent: 20})
+			})
 		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
@@ -233,7 +238,7 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 	_, contH := scroll.ContentSize()
 	_, vpH := scroll.ViewportSize()
 	if maxY := contH - vpH; math.Abs(float64(maxY-160)) > 1 || math.Abs(float64(vpH-240)) > 1 {
-		t.Fatalf("initial sub-pane Viewport contH=%v vpH=%v maxY=%v, want contH=400 vpH=240 maxY=160", contH, vpH, maxY)
+		t.Fatalf("initial sub-pane ForN contH=%v vpH=%v maxY=%v, want contH=400 vpH=240 maxY=160", contH, vpH, maxY)
 	}
 
 	// Rebuild inside larger 800x700 window must preserve 240px pane maxY (not clamp to 700px).
@@ -245,7 +250,7 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 	_, contH = scroll.ContentSize()
 	_, vpH = scroll.ViewportSize()
 	if maxY := contH - vpH; math.Abs(float64(maxY-160)) > 1 || math.Abs(float64(vpH-240)) > 1 {
-		t.Fatalf("post-rebuild sub-pane Viewport contH=%v vpH=%v maxY=%v, want maxY=160 (window height 700 must not clobber)", contH, vpH, maxY)
+		t.Fatalf("post-rebuild sub-pane ForN contH=%v vpH=%v maxY=%v, want maxY=160 (window height 700 must not clobber)", contH, vpH, maxY)
 	}
 
 	scroll.ScrollTo(0, 100)
@@ -254,39 +259,31 @@ func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing
 		t.Fatalf("scroll StepFrame: %v", err)
 	}
 	if _, offY := scroll.Offset(); math.Abs(float64(offY-100)) > 1 {
-		t.Fatalf("sub-pane Viewport scroll Y = %v, want 100", offY)
+		t.Fatalf("sub-pane ForN scroll Y = %v, want 100", offY)
 	}
 }
 
-func TestReusedNodeClearsViewportFlagViaPersistentMask(t *testing.T) {
-	surf := rt.NewSurface(nil, 400, 300, 1)
-	showVP := NewState(true)
-	src := FixedViewportSource(5, 20, func(c *Ctx, i int) {
-		Box(c).H(Px(20))
-	})
-	var colID NodeID
+func TestForNVariableHeightFenwick(t *testing.T) {
+	surf := rt.NewSurface(nil, 400, 200, 1)
+	var built int
+	var scroll ScrollState
 	v := newView(surf, func(c *Ctx) {
-		scroll := UseScrollState(c)
-		if showVP.Get(c) {
-			colID = Viewport(c, scroll, src).id
-		} else {
-			colID = Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).id
-		}
+		Col(c).Size(Px(400), Px(200)).Scroll(ScrollOpts{State: &scroll, Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Fill, Hug).Body(func() {
+				ForN(c, 200, func(ic *Ctx, i int) {
+					built++
+					h := float32(20 + (i%3)*15)
+					Box(ic).Size(Fill, Px(h))
+				})
+			})
+		})
 	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
 	if _, err := v.stepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
-		t.Fatalf("StepFrame 1: %v", err)
+		t.Fatalf("StepFrame: %v", err)
 	}
-	if v.hdr(colID).Flags&nodeFlagViewport == 0 {
-		t.Fatalf("expected node %d to have nodeFlagViewport when built by Viewport", colID)
-	}
-
-	showVP.Set(false)
-	if _, err := v.stepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
-		t.Fatalf("StepFrame 2: %v", err)
-	}
-	if v.hdr(colID).Flags&nodeFlagViewport != 0 {
-		t.Fatalf("expected reused node %d to clear nodeFlagViewport, got flags=%b", colID, v.hdr(colID).Flags)
+	if built >= 200 {
+		t.Fatalf("variable ForN built all %d items, expected lazy virtualization < 200", built)
 	}
 }

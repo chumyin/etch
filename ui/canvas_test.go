@@ -35,7 +35,7 @@ func TestCanvasPrimitivesDrawOverAndCtxNow(t *testing.T) {
 	var texHandle gpu.TextureHandle
 	var textLay *text.Layout
 
-	var childRef = NewRef()
+	var childRef = &Ref{}
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		gotNow = c.Now()
 		if !imgHandle.Valid() {
@@ -144,7 +144,7 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 	sr := software.NewRenderer(64, 64, 1)
 	defer sr.Destroy()
 
-	drawRef := NewRef()
+	drawRef := &Ref{}
 	var (
 		buildCount atomic.Int32
 		drawCount  atomic.Int32
@@ -216,7 +216,7 @@ func TestRetainedDrawLeafZeroLayoutAndZeroAllocs(t *testing.T) {
 func BenchmarkRetainedDrawLeafRequestDraw(b *testing.B) {
 	sr := software.NewRenderer(64, 64, 1)
 	defer sr.Destroy()
-	drawRef := NewRef()
+	drawRef := &Ref{}
 	var toggle atomic.Bool
 	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		Box(c).Size(Px(64), Px(64)).Body(func() {
@@ -296,7 +296,7 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 	prefixH := NewState[float32](24)
 
 	v := newHeadlessView(sr, 120, 200, 1, func(c *Ctx) {
-		opVal := StateFloat(c, opState)
+		opVal := Spring(c, opState.Get(c), SpringSpec{Instant: true})
 		ph := prefixH.Get(c)
 		Box(c).Size(Px(120), Px(200)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
 			// Prefix keyed segment creates a prior LayerOp when needed so seg2 gets layerOpOff > 0.
@@ -304,12 +304,11 @@ func TestTransformedLayerOpacityAndRebase(t *testing.T) {
 				Box(c).Size(Px(40), Px(ph)).Opacity(0.9).Bg(RGBA(0.2, 0.2, 0.2, 1))
 			})
 			Key(c, "shifted", func() {
-				Box(c).Float().Pos(0, 0).Size(Px(40), Px(30)).
-					TranslateY(100).
-					BindOpacity(opVal).
-					Body(func() {
-						Box(c).Size(Pct(1), Pct(1)).Bg(RGBA(1, 1, 1, 1))
-					})
+				h := Box(c).Float().Pos(0, 0).Size(Px(40), Px(30)).TranslateY(100)
+				h.Bind().Opacity(opVal)
+				h.Body(func() {
+					Box(c).Size(Pct(1), Pct(1)).Bg(RGBA(1, 1, 1, 1))
+				})
 			})
 		})
 	}, ViewOptions{DisableTasks: true})
@@ -372,7 +371,7 @@ func TestSyncFrameRequestDrawSchedulesPacedFollowUpWithoutImmediateSpin(t *testi
 	sr := software.NewRenderer(64, 64, 1)
 	defer sr.Destroy()
 
-	drawRef := NewRef()
+	drawRef := &Ref{}
 	remaining := 2
 	v := newHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
 		Box(c).Size(Px(64), Px(64)).Body(func() {
@@ -437,8 +436,8 @@ func TestRetainedDrawLeafWorksWithAccessibilityAndPreservesPaintOrder(t *testing
 	sr := software.NewRenderer(64, 64, 1)
 	defer sr.Destroy()
 
-	contentRef := NewRef()
-	glideRef := NewRef()
+	contentRef := &Ref{}
+	glideRef := &Ref{}
 	var buildCount atomic.Int32
 	var order []string
 	var contentNow, glideNow time.Duration

@@ -1,11 +1,8 @@
 package ui
 
 import (
-	"cmp"
 	"math"
 	"slices"
-	"sync"
-	"time"
 	"unsafe"
 
 	"ekesti.dev/etch/internal/rt"
@@ -35,7 +32,6 @@ type floatExprKind uint8
 
 const (
 	floatExprConst floatExprKind = iota
-	floatExprState
 	floatExprChannel
 	floatExprExpr
 	floatExprScrollX
@@ -47,7 +43,6 @@ const (
 type floatExpr struct {
 	kind             floatExprKind
 	bounded          bool
-	state            *State[float32]
 	ch               rt.ChannelID
 	scroll           *ScrollState
 	exprOp           rt.ExprOp
@@ -116,38 +111,6 @@ func (c *Ctx) acquireMotionSlot(kind rt.ChannelKind, initial float32) (*motionSl
 		}
 	}
 	return sl, isNew
-}
-
-func notifyFloatChannelLeaf(v *View, target uint64, val float32) {
-	if v != nil && v.surf != nil && !v.detached.Load() {
-		v.surf.SetChannel(rt.ChannelID(target), val)
-	}
-}
-
-func StateFloat(c *Ctx, st *State[float32]) Float {
-	if st == nil {
-		return Float{}
-	}
-	val := st.Peek()
-	if c == nil || c.v == nil {
-		return Float{val: val}
-	}
-	var ch rt.ChannelID
-	if sl, _ := c.acquireMotionSlot(rt.ChanConst, val); sl != nil && sl.ch.Valid() {
-		ch = sl.ch
-		if sl.leafState != st {
-			if sl.leafState != nil {
-				sl.leafState.detachLeaf(c.v, uint64(ch))
-			}
-			sl.leafState = st
-			st.attachLeaf(c.v, uint64(ch), notifyFloatChannelLeaf)
-		}
-		if !almostEqual32(sl.curVal, val) {
-			c.v.surf.SetChannel(ch, val)
-			sl.curVal = val
-		}
-	}
-	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprState, state: st, ch: ch, val: val})}
 }
 
 func transitionSpecChanged(a, b TransitionSpec) bool {
@@ -295,138 +258,6 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, bounded: true, ch: sl.ch, val: sl.curVal, lo: min(from, to), hi: max(from, to)})}
 }
 
-type PulseOpts struct {
-	From, To      float32
-	Period, Delay time.Duration
-	Cadence       motion.Cadence
-	MaxFPS        float32
-	Active        bool
-	ResetKey      uint64
-}
-
-func Pulse(c *Ctx, opts PulseOpts) Float {
-	if opts.From == 0 && opts.To == 0 {
-		opts.From = 1
-	}
-	if opts.Cadence == 0 && opts.MaxFPS == 0 {
-		opts.Cadence = motion.CadenceAmbient
-	}
-	return Tween(c, opts.Active, opts.From, opts.To, motion.TweenSpec{Duration: cmp.Or(max(opts.Period, 0), 1200*time.Millisecond), Delay: opts.Delay, Repeat: -1, Cadence: opts.Cadence, MaxFPS: opts.MaxFPS, CurveKind: motion.CurveCosine}, opts.ResetKey)
-}
-
-type SpringState struct {
-	mu              sync.Mutex
-	surf            *rt.Surface
-	ch              rt.ChannelID
-	spec            SpringSpec
-	target, current float32
-	owned           bool
-}
-
-func NewSpringState(initial float32, spec SpringSpec) *SpringState {
-	return &SpringState{spec: spec, target: initial, current: initial}
-}
-func UseSpringState(c *Ctx, initial float32, spec SpringSpec) *SpringState {
-	if c == nil || c.v == nil {
-		return NewSpringState(initial, spec)
-	}
-	st := Use(c, func() *SpringState { return NewSpringState(initial, spec) })
-	st.attachSurface(c.v.surf, &spec)
-	return st
-}
-func (s *SpringState) attachSurface(surf *rt.Surface, newSpec *SpringSpec) (rt.ChannelID, float32) {
-	if s == nil || surf == nil {
-		return 0, 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if newSpec != nil {
-		s.spec = *newSpec
-	}
-	if !(s.surf == surf && s.ch.Valid()) {
-		if s.owned && s.surf != nil && s.surf != surf && s.ch.Valid() {
-			s.surf.ReleaseChannel(s.ch)
-		}
-		s.surf, s.ch, s.owned = surf, surf.CreateChannel(rt.ChanSpring, s.current), true
-		if !almostEqual32(s.current, s.target) && s.ch.Valid() {
-			surf.AnimateChannel(s.ch, s.target, rt.AnimSpec{Kind: rt.ChanSpring, Spring: s.spec})
-		}
-	}
-	cur := s.current
-	if s.ch.Valid() {
-		if v, ok := surf.ChannelBank().Value(s.ch); ok {
-			cur = v
-		}
-	}
-	return s.ch, cur
-}
-func (s *SpringState) Dispose() {
-	if s != nil {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.owned && s.surf != nil && s.ch.Valid() {
-			s.surf.ReleaseChannel(s.ch)
-		}
-		s.surf, s.ch, s.owned = nil, 0, false
-	}
-}
-func (s *SpringState) Value() float32 {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.surf != nil && s.ch.Valid() {
-		if v, ok := s.surf.ChannelBank().Value(s.ch); ok {
-			return v
-		}
-	}
-	return s.current
-}
-func (s *SpringState) Target() float32 {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.target
-}
-func (s *SpringState) applyTarget(target float32, snap bool, opts []SpringSpec) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(opts) > 0 {
-		s.spec = opts[0]
-	}
-	s.target = target
-	if snap {
-		s.current = target
-	}
-	if s.surf != nil && s.ch.Valid() {
-		if snap || s.spec.Instant {
-			s.surf.SetChannel(s.ch, target)
-		} else {
-			s.surf.AnimateChannel(s.ch, target, rt.AnimSpec{Kind: rt.ChanSpring, Spring: s.spec})
-		}
-	}
-}
-func (s *SpringState) Set(v float32) { s.applyTarget(v, true, nil) }
-func (s *SpringState) AnimateTo(target float32, opts ...SpringSpec) {
-	s.applyTarget(target, false, opts)
-}
-func (s *SpringState) Float(c *Ctx) Float {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return Float{val: s.Value()}
-	}
-	ch, cur := s.attachSurface(c.v.surf, nil)
-	if !ch.Valid() {
-		return Float{val: cur}
-	}
-	return Float{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: cur})}
-}
-
 type settleObserver struct {
 	v      *View
 	ch     rt.ChannelID
@@ -463,7 +294,7 @@ func OnSettle(c *Ctx, f Float, fn func()) {
 			target = c.v.scopes[sc].motions[i].target
 		}
 	}
-	obs := Use(c, func() *settleObserver { return &settleObserver{v: c.v, ch: ch, target: target} })
+	obs := Use(c, func(o *settleObserver) { o.v = c.v; o.ch = ch; o.target = target })
 	if obs.ch != ch {
 		obs.Dispose()
 		obs.v, obs.ch, obs.target, obs.armed, obs.fired = c.v, ch, target, false, false
@@ -599,9 +430,6 @@ func (f Float) Smoothstep(c *Ctx, edge0, edge1 float32) Float {
 func (f Float) Mul(c *Ctx, k float32) Float {
 	return makeExprFloat(c, rt.ExprMul, f, Float{}, Float{}, f.val, k, f.val*k)
 }
-func Mul(c *Ctx, a, b Float) Float {
-	return makeExprFloat(c, rt.ExprMul, a, b, Float{}, a.val, b.val, a.val*b.val)
-}
 func (f Float) Div(c *Ctx, d float32) Float {
 	var cur float32
 	if d != 0 {
@@ -625,9 +453,6 @@ func Recip(c *Ctx, f Float) Float {
 }
 func (f Float) Add(c *Ctx, d float32) Float {
 	return makeExprFloat(c, rt.ExprAdd, f, Float{}, Float{}, f.val, d, f.val+d)
-}
-func Add(c *Ctx, a, b Float) Float {
-	return makeExprFloat(c, rt.ExprAdd, a, b, Float{}, a.val, b.val, a.val+b.val)
 }
 func (f Float) Remap(c *Ctx, inMin, inMax, outMin, outMax float32) Float {
 	if inMax == inMin {
@@ -666,27 +491,9 @@ func (v *View) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float3
 		p := col.Premul()
 		return 0, p, p, false
 	}
-	switch ce.kind {
-	case colorExprMix:
+	if ce.kind == colorExprMix {
 		if ch, _, okCh := v.resolveFloatChannel(ce.mixFloat, ctx); okCh {
 			return ch, ce.baseLit, ce.mixLit, true
-		}
-	case colorExprScaleAlpha:
-		if ch, _, okCh := v.resolveFloatChannel(ce.alphaFloat, ctx); okCh {
-			return ch, [4]float32{}, ce.baseLit, true
-		}
-	case colorExprWithAlpha:
-		if ch, _, okCh := v.resolveFloatChannel(ce.alphaFloat, ctx); okCh {
-			var fullAlpha [4]float32
-			if ce.baseLit[3] > 0 {
-				if ce.baseLit[3] == 1 {
-					fullAlpha = ce.baseLit
-				} else {
-					inv := 1 / ce.baseLit[3]
-					fullAlpha = [4]float32{ce.baseLit[0] * inv, ce.baseLit[1] * inv, ce.baseLit[2] * inv, 1}
-				}
-			}
-			return ch, [4]float32{}, fullAlpha, true
 		}
 	}
 	return 0, ce.baseLit, ce.baseLit, false

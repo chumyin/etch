@@ -1,16 +1,243 @@
 package ui
 
-type forBoxClearer interface {
+import (
+	"bytes"
+	"math"
+	"reflect"
+	"slices"
+	"sync"
+	"unsafe"
+)
+
+type forEqKind uint8
+
+const (
+	forEqBytes forEqKind = iota
+	forEqString
+	forEqFloat32
+	forEqFloat64
+	forEqComplex64
+	forEqComplex128
+	forEqAny
+)
+
+type forEqField struct {
+	off  uintptr
+	size uintptr
+	kind forEqKind
+}
+
+type forEqEntry struct {
+	fn func(a, b unsafe.Pointer) bool
+}
+
+var forEqCache sync.Map // map[reflect.Type]forEqEntry
+
+func forItemEqFunc[T any]() func(a, b unsafe.Pointer) bool {
+	t := reflect.TypeFor[T]()
+	if t == nil {
+		return nil
+	}
+	if cached, ok := forEqCache.Load(t); ok {
+		return cached.(forEqEntry).fn
+	}
+	fn := buildForEqFunc(t)
+	forEqCache.Store(t, forEqEntry{fn: fn})
+	return fn
+}
+
+func appendForEqFields(t reflect.Type, baseOff uintptr, dst *[]forEqField) bool {
+	if t == nil || !t.Comparable() {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Pointer, reflect.UnsafePointer, reflect.Chan:
+		sz := t.Size()
+		if sz == 0 {
+			return true
+		}
+		if n := len(*dst); n > 0 && (*dst)[n-1].kind == forEqBytes && (*dst)[n-1].off+(*dst)[n-1].size == baseOff {
+			(*dst)[n-1].size += sz
+		} else {
+			*dst = append(*dst, forEqField{off: baseOff, size: sz, kind: forEqBytes})
+		}
+		return true
+	case reflect.String:
+		*dst = append(*dst, forEqField{off: baseOff, size: t.Size(), kind: forEqString})
+		return true
+	case reflect.Float32:
+		*dst = append(*dst, forEqField{off: baseOff, size: 4, kind: forEqFloat32})
+		return true
+	case reflect.Float64:
+		*dst = append(*dst, forEqField{off: baseOff, size: 8, kind: forEqFloat64})
+		return true
+	case reflect.Complex64:
+		*dst = append(*dst, forEqField{off: baseOff, size: 8, kind: forEqComplex64})
+		return true
+	case reflect.Complex128:
+		*dst = append(*dst, forEqField{off: baseOff, size: 16, kind: forEqComplex128})
+		return true
+	case reflect.Interface:
+		if t.NumMethod() == 0 {
+			*dst = append(*dst, forEqField{off: baseOff, size: t.Size(), kind: forEqAny})
+			return true
+		}
+		return false
+	case reflect.Array:
+		elem := t.Elem()
+		stride := elem.Size()
+		for i := range t.Len() {
+			if !appendForEqFields(elem, baseOff+uintptr(i)*stride, dst) {
+				return false
+			}
+		}
+		return true
+	case reflect.Struct:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if f.Name == "_" {
+				continue
+			}
+			if !appendForEqFields(f.Type, baseOff+f.Offset, dst) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func float32Eq(a, b float32) bool {
+	return a == b || (math.IsNaN(float64(a)) && math.IsNaN(float64(b)))
+}
+
+func float64Eq(a, b float64) bool {
+	return a == b || (math.IsNaN(a) && math.IsNaN(b))
+}
+
+func buildForEqFunc(t reflect.Type) func(a, b unsafe.Pointer) bool {
+	if !t.Comparable() {
+		return nil
+	}
+	var fields []forEqField
+	if !appendForEqFields(t, 0, &fields) {
+		return nil
+	}
+	if len(fields) == 0 {
+		return func(_, _ unsafe.Pointer) bool { return true }
+	}
+	if len(fields) == 1 && fields[0].off == 0 {
+		f := fields[0]
+		switch f.kind {
+		case forEqBytes:
+			switch f.size {
+			case 1:
+				return func(a, b unsafe.Pointer) bool { return *(*uint8)(a) == *(*uint8)(b) }
+			case 2:
+				return func(a, b unsafe.Pointer) bool { return *(*uint16)(a) == *(*uint16)(b) }
+			case 4:
+				return func(a, b unsafe.Pointer) bool { return *(*uint32)(a) == *(*uint32)(b) }
+			case 8:
+				return func(a, b unsafe.Pointer) bool { return *(*uint64)(a) == *(*uint64)(b) }
+			default:
+				sz := f.size
+				return func(a, b unsafe.Pointer) bool {
+					return bytes.Equal(unsafe.Slice((*byte)(a), sz), unsafe.Slice((*byte)(b), sz))
+				}
+			}
+		case forEqString:
+			return func(a, b unsafe.Pointer) bool { return *(*string)(a) == *(*string)(b) }
+		case forEqFloat32:
+			return func(a, b unsafe.Pointer) bool { return float32Eq(*(*float32)(a), *(*float32)(b)) }
+		case forEqFloat64:
+			return func(a, b unsafe.Pointer) bool { return float64Eq(*(*float64)(a), *(*float64)(b)) }
+		case forEqAny:
+			return func(a, b unsafe.Pointer) bool { return safeDynamicContextEqual(*(*any)(a), *(*any)(b)) }
+		}
+	}
+	return func(a, b unsafe.Pointer) bool {
+		for _, f := range fields {
+			pa, pb := unsafe.Add(a, f.off), unsafe.Add(b, f.off)
+			switch f.kind {
+			case forEqBytes:
+				switch f.size {
+				case 1:
+					if *(*uint8)(pa) != *(*uint8)(pb) {
+						return false
+					}
+				case 2:
+					if *(*uint16)(pa) != *(*uint16)(pb) {
+						return false
+					}
+				case 4:
+					if *(*uint32)(pa) != *(*uint32)(pb) {
+						return false
+					}
+				case 8:
+					if *(*uint64)(pa) != *(*uint64)(pb) {
+						return false
+					}
+				default:
+					if !bytes.Equal(unsafe.Slice((*byte)(pa), f.size), unsafe.Slice((*byte)(pb), f.size)) {
+						return false
+					}
+				}
+			case forEqString:
+				if *(*string)(pa) != *(*string)(pb) {
+					return false
+				}
+			case forEqFloat32:
+				if !float32Eq(*(*float32)(pa), *(*float32)(pb)) {
+					return false
+				}
+			case forEqFloat64:
+				if !float64Eq(*(*float64)(pa), *(*float64)(pb)) {
+					return false
+				}
+			case forEqComplex64:
+				ca, cb := *(*complex64)(pa), *(*complex64)(pb)
+				if !float32Eq(real(ca), real(cb)) || !float32Eq(imag(ca), imag(cb)) {
+					return false
+				}
+			case forEqComplex128:
+				ca, cb := *(*complex128)(pa), *(*complex128)(pb)
+				if !float64Eq(real(ca), real(cb)) || !float64Eq(imag(ca), imag(cb)) {
+					return false
+				}
+			case forEqAny:
+				if !safeDynamicContextEqual(*(*any)(pa), *(*any)(pb)) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+}
+
+type forRunner interface {
+	runFor(*Ctx)
 	clearItem()
 }
 
 type forItemBox[T any] struct {
-	item T
+	item   T
+	render func(*Ctx, T)
+}
+
+func (b *forItemBox[T]) runFor(c *Ctx) {
+	if b.render != nil {
+		b.render(c, b.item)
+	}
 }
 
 func (b *forItemBox[T]) clearItem() {
 	var zero T
 	b.item = zero
+	b.render = nil
 }
 
 // ForVirtualizeMode controls when For defers offscreen item realization and layout.
@@ -26,13 +253,16 @@ const (
 	ForVirtualizeNever
 )
 
-// ForOpts configures optional extent estimation and virtualization behavior for For.
+// ForOpts configures optional extent estimation, overscan, and virtualization behavior for For and ForN.
 type ForOpts struct {
 	// EstimatedExtent provides an initial main-axis extent estimate (in DIPs) for
 	// never-measured items when UniformExtent is not known. Zero probes initial items.
 	EstimatedExtent float32
 	// UniformExtent, when > 0, specifies that every item has this fixed main-axis extent.
 	UniformExtent float32
+	// Overscan specifies extra main-axis prefetch padding (in DIPs) beyond the visible
+	// scroll viewport. Zero uses the automatic overscan heuristic.
+	Overscan float32
 	// Virtualize overrides the automatic virtualization threshold heuristic.
 	Virtualize ForVirtualizeMode
 }
@@ -265,10 +495,14 @@ func (fl *forList) windowRange(winStart, winEnd, gap float32) (first, last int) 
 }
 
 func (v *View) canLazyForParent(parentNode NodeID) (scrollNode NodeID, horizontal bool, ok bool) {
+	return v.canWindowForParent(parentNode, false)
+}
+
+func (v *View) canWindowForParent(parentNode NodeID, allowInDev bool) (scrollNode NodeID, horizontal bool, ok bool) {
 	if v == nil || parentNode == 0 || int(parentNode) >= v.nodeLen() {
 		return 0, false, false
 	}
-	if v.dev != nil && v.dev.enabled.Load() {
+	if !allowInDev && v.dev != nil && v.dev.enabled.Load() {
 		return 0, false, false
 	}
 	ph, pst := v.hdr(parentNode), v.sty(parentNode)
@@ -609,8 +843,9 @@ func (v *View) layoutForListLinear(
 
 // For renders each item in items inside its own keyed retained scope, preserving
 // clean item subtrees across reorders, insertions, and filtering without re-executing
-// render. Per-item reactive updates should flow through State[T] or Context[T].
-// Pass optional ForOpts to configure UniformExtent, EstimatedExtent, or Virtualize mode.
+// render. When T is comparable, For automatically diffs item != prevItem on parent
+// rebuild (zero alloc in steady state) so value-struct slices never go silently stale.
+// Pass optional ForOpts to configure UniformExtent, EstimatedExtent, Overscan, or Virtualize mode.
 func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T), opts ...ForOpts) {
 	var o ForOpts
 	if len(opts) > 0 {
@@ -619,34 +854,200 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	forImpl(c, items, o, keyFn, render)
 }
 
-func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T) K, render func(*Ctx, T)) {
-	if c == nil || c.v == nil || keyFn == nil || render == nil {
+// ForN renders count items indexed [0, count) using the unified For virtualization
+// engine. When UniformExtent > 0 inside a scrollable container, ForN realizes only
+// the visible + overscan window in O(visible) memory (supporting 1M+ rows with
+// zero L2 rebuilds during in-overscan scrolling). Otherwise it shares For's
+// Fenwick-tree lazy measurement engine.
+func ForN(c *Ctx, count int, render func(*Ctx, int), opts ...ForOpts) {
+	if c == nil || c.v == nil || render == nil || count <= 0 {
 		return
 	}
+	var o ForOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	v := c.v
+	parentNode := c.curParent
+	if o.UniformExtent > 0 && o.Virtualize != ForVirtualizeNever {
+		if scrollNode, horizontal, canVirt := v.canWindowForParent(parentNode, true); canVirt {
+			forNUniformWindow(c, parentNode, scrollNode, horizontal, count, o, render)
+			return
+		}
+	}
+	forNVariableImpl(c, count, o, render)
+}
+
+type forWindowState struct {
+	v               *View
+	scrollNode      NodeID
+	parentNode      NodeID
+	scopeID         scopeID
+	horizontal      bool
+	count           int
+	uniformExtent   float32
+	overscan        float32
+	gap             float32
+	start, end      int
+	vpMain          float32
+	scrollMain      float32
+	effOverscan     float32
+	triggerPx       float32
+	fromParentBuild bool
+	render          func(*Ctx, int)
+}
+
+func (w *forWindowState) bindView(v *View) {
+	if w != nil && v != nil {
+		w.v = v
+	}
+}
+
+func (w *forWindowState) Dispose() {
+	if w == nil || w.v == nil || w.scrollNode == 0 {
+		return
+	}
+	if sn := w.v.scrolls[w.scrollNode]; sn != nil {
+		sn.forWindows = slices.DeleteFunc(sn.forWindows, func(e *forWindowState) bool { return e == w })
+	}
+	w.scrollNode = 0
+}
+
+func forWindowPrefetchPolicy(reqOverscan, vpMain float32) (effOverscan, triggerPx, guardOverscan float32) {
+	minOv := min(max(vpMain*0.4, 200), 360)
+	effOverscan = max(reqOverscan, minOv)
+	triggerPx = effOverscan * viewportPrefetchTriggerRatio
+	guardOverscan = effOverscan - triggerPx
+	return effOverscan, triggerPx, guardOverscan
+}
+
+func computeUniformForWindow(count int, scrollMain, vpMain, overscan, uniformExtent, gap float32) (start, end int, prefixExt, suffixExt, totalExt float32) {
+	if count <= 0 {
+		return 0, 0, 0, 0, 0
+	}
+	h0 := max(uniformExtent, 1)
+	g := max(gap, 0)
+	step := h0 + g
+	totalExt = float32(count)*h0 + float32(max(count-1, 0))*g
+	minPos := max(scrollMain-overscan, 0)
+	maxPos := min(scrollMain+vpMain+overscan, totalExt)
+	start = min(max(int(math.Floor(float64(minPos/step))), 0), count)
+	end = min(max(int(math.Ceil(float64(maxPos/step))), start), count)
+	if start > 0 {
+		prefixExt = float32(start)*h0 + float32(start-1)*g
+	}
+	if rem := count - end; rem > 0 {
+		suffixExt = float32(rem)*h0 + float32(rem-1)*g
+	}
+	return start, end, prefixExt, suffixExt, totalExt
+}
+
+func (w *forWindowState) needsRefill(scrollMain, vpMain float32) bool {
+	if w == nil || w.count <= 0 {
+		return false
+	}
+	if vpMain <= 0 {
+		vpMain = w.vpMain
+	}
+	_, _, guardOv := forWindowPrefetchPolicy(w.overscan, vpMain)
+	gStart, gEnd, _, _, _ := computeUniformForWindow(w.count, scrollMain, vpMain, guardOv, w.uniformExtent, w.gap)
+	return gStart < w.start || gEnd > w.end
+}
+
+func forNUniformWindow(c *Ctx, parentNode, scrollNode NodeID, horizontal bool, count int, opts ForOpts, render func(*Ctx, int)) {
+	v := c.v
+	win := Use[forWindowState](c)
+	if win.scrollNode != 0 && win.scrollNode != scrollNode {
+		if prevSN := v.scrolls[win.scrollNode]; prevSN != nil {
+			prevSN.forWindows = slices.DeleteFunc(prevSN.forWindows, func(e *forWindowState) bool { return e == win })
+		}
+	}
+	win.v = v
+	win.scrollNode = scrollNode
+	win.parentNode = parentNode
+	win.horizontal = horizontal
+	win.count = count
+	win.uniformExtent = opts.UniformExtent
+	win.overscan = opts.Overscan
+	win.render = render
+	win.fromParentBuild = true
+
+	if sn := v.scrolls[scrollNode]; sn != nil {
+		if !slices.Contains(sn.forWindows, win) {
+			sn.forWindows = append(sn.forWindows, win)
+		}
+		sn.hasDeferred = true
+		v.hasDeferredScroll.Store(true)
+	}
+
+	Scope(c, func(sc *Ctx) {
+		win.scopeID = sc.curScope
+		fromParent := win.fromParentBuild
+		win.fromParentBuild = false
+
+		vpMain, _, gap := v.forScrollMetrics(win.parentNode, win.scrollNode, win.horizontal)
+		sx, sy := v.scrollOffsetForLayout(win.scrollNode)
+		scrollMain, _ := axisSplit(win.horizontal, sx, sy)
+		effOv, trigPx, _ := forWindowPrefetchPolicy(win.overscan, vpMain)
+
+		win.gap = gap
+		win.vpMain = vpMain
+		win.scrollMain = scrollMain
+		win.effOverscan = effOv
+		win.triggerPx = trigPx
+
+		start, end, prefixExt, suffixExt, totalExt := computeUniformForWindow(win.count, scrollMain, vpMain, effOv, win.uniformExtent, gap)
+		win.start, win.end = start, end
+
+		if sn := v.scrolls[win.scrollNode]; sn != nil {
+			sn.hasDeferred = true
+			v.hasDeferredScroll.Store(true)
+		}
+
+		emitSpacer := func(ext float32) {
+			if ext <= 0 {
+				return
+			}
+			if win.horizontal {
+				Box(sc).W(Px(ext))
+			} else {
+				Box(sc).H(Px(ext))
+			}
+		}
+
+		if start >= end {
+			emitSpacer(totalExt)
+			return
+		}
+		emitSpacer(prefixExt)
+		for i := start; i < end; i++ {
+			idx := i
+			itemKey := derivePathComparableKey(fnvOffset64, idx)
+			scopeWithNodeKey(sc, itemKey, fromParent, func(ic *Ctx) {
+				win.render(ic, idx)
+			})
+		}
+		emitSpacer(suffixExt)
+	})
+}
+
+func forNVariableImpl(c *Ctx, count int, opts ForOpts, render func(*Ctx, int)) {
 	v := c.v
 	parentNode := c.curParent
 	parentScope := c.curScope
 	ctxStack := c.ctxStack
 	force := c.forceRebuild
-	var forRun func(*Ctx, any)
-	getForRun := func() func(*Ctx, any) {
-		if forRun == nil {
-			forRun = func(c *Ctx, box any) {
-				render(c, box.(*forItemBox[T]).item)
-			}
-		}
-		return forRun
-	}
-	var boxSlab []forItemBox[T]
-	allocBox := func(rem int, item T) *forItemBox[T] {
+	var boxSlab []forItemBox[int]
+	allocBox := func(rem int, idx int) *forItemBox[int] {
 		if parentScope != 0 && int(parentScope) < len(v.scopes) {
 			if pFree := v.scopes[parentScope].forBoxFree; len(pFree) > 0 {
 				last := len(pFree) - 1
 				raw := pFree[last]
 				pFree[last] = nil
 				v.scopes[parentScope].forBoxFree = pFree[:last]
-				if b, ok := raw.(*forItemBox[T]); ok {
-					b.item = item
+				if b, ok := raw.(*forItemBox[int]); ok {
+					b.item = idx
+					b.render = render
 					return b
 				}
 			}
@@ -656,17 +1057,18 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 			if n < 1 {
 				n = 1
 			}
-			boxSlab = make([]forItemBox[T], n)
+			boxSlab = make([]forItemBox[int], n)
 		}
 		b := &boxSlab[0]
 		boxSlab = boxSlab[1:]
-		b.item = item
+		b.item = idx
+		b.render = render
 		return b
 	}
 
 	var fl *forList
 	if parentScope != 0 && int(parentScope) < len(v.scopes) {
-		nk, idx, existing, ok := acquireTypedUseSlot[*forList](c, "For")
+		nk, idx, existing, ok := acquireTypedUseSlot[*forList](c, "ForN")
 		if ok && existing != nil {
 			fl = existing
 		} else {
@@ -677,7 +1079,7 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 		fl = &forList{realizedLo: 0, realizedHi: -1}
 	}
 
-	n := len(items)
+	n := count
 	if n == 0 {
 		fl.reset()
 		return
@@ -691,7 +1093,11 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 	var vpMain, crossAvail, gap, ov, winStart, winEnd float32
 	if canVirt {
 		vpMain, crossAvail, gap = v.forScrollMetrics(parentNode, scrollNode, horizontal)
-		ov = max(vpMain*2, 1024)
+		if opts.Overscan > 0 {
+			ov = opts.Overscan
+		} else {
+			ov = max(vpMain*2, 1024)
+		}
 		sx, sy := v.scrollOffsetForLayout(scrollNode)
 		scrollMain, _ := axisSplit(horizontal, sx, sy)
 		winStart = scrollMain - ov
@@ -741,6 +1147,275 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 	var probeCross Size
 	parentRTL := v.parentRTL(parentNode)
 
+	for i := range n {
+		nk := derivePathComparableKey(fnvOffset64, i)
+		id, _ := v.reconcileChild(parentNode, nk, nodeScope)
+		hdr := v.hdr(id)
+		resolvedKey := hdr.Key
+
+		scID := hdr.OwnedScope
+		var ss *scopeSlot
+		isNew := scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive
+		if isNew {
+			scID = v.allocScope()
+			v.hdr(id).OwnedScope = scID
+			ss = &v.scopes[scID]
+			ss.alive = true
+			ss.dirty = true
+			ss.node = id
+			ss.parent = parentScope
+			if int(parentScope) < len(v.scopes) {
+				ss.depth = v.scopes[parentScope].depth + 1
+			}
+			ss.forBox = allocBox(n-i, i)
+		} else {
+			ss = &v.scopes[scID]
+			if box, ok := ss.forBox.(*forItemBox[int]); !ok {
+				ss.forBox = allocBox(n-i, i)
+				ss.dirty = true
+			} else {
+				box.render = render
+				if box.item != i {
+					box.item = i
+					ss.dirty = true
+				}
+			}
+		}
+		ss.key = resolvedKey
+		ss.fn = nil
+		ss.memoRun = nil
+		ss.forList = fl
+		ss.forIdx = int32(i)
+		fl.nodes[i] = id
+
+		if len(ss.inheritedCtx) > 0 || len(ctxStack) > 0 {
+			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
+		}
+		canDeferHere := (isNew || ss.forDeferred) && canVirt && (!shouldVirtKnown || shouldVirt) && (shouldVirtKnown || i >= probeNeed)
+		if canDeferHere {
+			ss.forDeferred = true
+			ss.dirty = true
+			v.hdr(id).Flags |= nodeFlagDeferredLayout
+			ss.forExt, ss.forMeasured = 0, false
+			fl.extents[i], fl.measured[i] = 0, false
+		} else {
+			if !isNew && !ss.forDeferred && !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
+				for _, kid := range ss.ctxReads {
+					c.recordContextRead(kid)
+				}
+				for _, kid := range ss.ctxSubtreeReads {
+					propagateContextSubtreeRead(v, c.curScope, kid)
+				}
+				fl.extents[i], fl.measured[i] = ss.forExt, ss.forMeasured
+			} else {
+				v.runScopeBuild(c, scID, false)
+				ss = &v.scopes[scID]
+				ss.forExt, ss.forMeasured = 0, false
+				fl.extents[i], fl.measured[i] = 0, false
+			}
+			if !shouldVirtKnown && i < probeNeed {
+				pe, pc := ss.forExt, Auto
+				if !ss.forMeasured || pe <= 0 {
+					pe, pc = v.probeForItemExtent(id, horizontal, crossAvail, parentRTL)
+				}
+				if pe > 0 {
+					probeSum += pe
+					probeCount++
+					probeCross = pc
+					fl.extents[i], fl.measured[i] = pe, true
+					ss.forExt, ss.forMeasured = pe, true
+				}
+			}
+			if v.hdr(id).Flags&nodeFlagDeferredLayout == 0 {
+				fl.extraRealized = append(fl.extraRealized, int32(i))
+			}
+		}
+
+		if !shouldVirtKnown && i == probeNeed-1 {
+			if probeCount > 0 {
+				fl.estExtent = probeSum / float32(probeCount)
+				fl.deferCross = probeCross
+			} else {
+				fl.estExtent = 32
+				fl.deferCross = Fill
+			}
+			estTotal := float32(n)*fl.estExtent + float32(max(n-1, 0))*gap
+			shouldVirt = canVirt && n > 1 && (opts.Virtualize == ForVirtualizeAlways || estTotal > (vpMain+ov)*1.5)
+			shouldVirtKnown = true
+			if rem := n - 1 - i; rem > 0 {
+				estPerItem := 4
+				if shouldVirt {
+					estPerItem = 1
+				}
+				if shouldVirt || n >= 32 {
+					v.reserveNodesAndScopes(rem, estPerItem)
+				}
+			}
+		}
+	}
+
+	if !shouldVirt {
+		fl.active = false
+		fl.realizedLo = 0
+		fl.realizedHi = -1
+		fl.extraRealized = fl.extraRealized[:0]
+		for i := range fl.nodes {
+			id := fl.nodes[i]
+			if scID := v.hdr(id).OwnedScope; scID != 0 && int(scID) < len(v.scopes) && v.scopes[scID].forDeferred {
+				v.scopes[scID].forDeferred = false
+				v.hdr(id).Flags &^= nodeFlagDeferredLayout
+				v.runScopeBuild(c, scID, false)
+			}
+		}
+		return
+	}
+
+	fl.active = true
+	fl.parentNode = parentNode
+	fl.scrollNode = scrollNode
+	fl.horizontal = horizontal
+	fl.lastGap = gap
+	fl.rebuildTree()
+
+	winFirst, winLast := fl.windowRange(winStart-fl.baseMain, winEnd-fl.baseMain, gap)
+	for i := winFirst; i <= winLast; i++ {
+		id := fl.nodes[i]
+		scID := v.hdr(id).OwnedScope
+		if scID == 0 || int(scID) >= len(v.scopes) {
+			continue
+		}
+		ss := &v.scopes[scID]
+		if ss.forDeferred {
+			ss.forDeferred = false
+			v.hdr(id).Flags &^= nodeFlagDeferredLayout
+			v.runScopeBuild(c, scID, false)
+			fl.extraRealized = append(fl.extraRealized, int32(i))
+		}
+	}
+	fl.realizedLo = 0
+	fl.realizedHi = -1
+}
+
+func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T) K, render func(*Ctx, T)) {
+	if c == nil || c.v == nil || keyFn == nil || render == nil {
+		return
+	}
+	v := c.v
+	parentNode := c.curParent
+	parentScope := c.curScope
+	ctxStack := c.ctxStack
+	force := c.forceRebuild
+	var boxSlab []forItemBox[T]
+	allocBox := func(rem int, item T) *forItemBox[T] {
+		if parentScope != 0 && int(parentScope) < len(v.scopes) {
+			if pFree := v.scopes[parentScope].forBoxFree; len(pFree) > 0 {
+				last := len(pFree) - 1
+				raw := pFree[last]
+				pFree[last] = nil
+				v.scopes[parentScope].forBoxFree = pFree[:last]
+				if b, ok := raw.(*forItemBox[T]); ok {
+					b.item = item
+					b.render = render
+					return b
+				}
+			}
+		}
+		if len(boxSlab) == 0 {
+			n := min(rem, 256)
+			if n < 1 {
+				n = 1
+			}
+			boxSlab = make([]forItemBox[T], n)
+		}
+		b := &boxSlab[0]
+		boxSlab = boxSlab[1:]
+		b.item = item
+		b.render = render
+		return b
+	}
+
+	var fl *forList
+	if parentScope != 0 && int(parentScope) < len(v.scopes) {
+		nk, idx, existing, ok := acquireTypedUseSlot[*forList](c, "For")
+		if ok && existing != nil {
+			fl = existing
+		} else {
+			fl = &forList{realizedLo: 0, realizedHi: -1}
+			storeUseSlot(v, parentScope, nk, idx, fl, fl.reset)
+		}
+	} else {
+		fl = &forList{realizedLo: 0, realizedHi: -1}
+	}
+
+	n := len(items)
+	if n == 0 {
+		fl.reset()
+		return
+	}
+
+	scrollNode, horizontal, canVirt := v.canLazyForParent(parentNode)
+	if opts.Virtualize == ForVirtualizeNever {
+		canVirt = false
+	}
+
+	var vpMain, crossAvail, gap, ov, winStart, winEnd float32
+	if canVirt {
+		vpMain, crossAvail, gap = v.forScrollMetrics(parentNode, scrollNode, horizontal)
+		if opts.Overscan > 0 {
+			ov = opts.Overscan
+		} else {
+			ov = max(vpMain*2, 1024)
+		}
+		sx, sy := v.scrollOffsetForLayout(scrollNode)
+		scrollMain, _ := axisSplit(horizontal, sx, sy)
+		winStart = scrollMain - ov
+		winEnd = scrollMain + vpMain + ov
+	}
+
+	if opts.UniformExtent > 0 {
+		fl.uniformExtent = opts.UniformExtent
+		fl.estExtent = opts.UniformExtent
+		fl.deferCross = Fill
+	} else {
+		fl.uniformExtent = 0
+		if opts.EstimatedExtent > 0 && fl.estExtent <= 0 {
+			fl.estExtent = opts.EstimatedExtent
+			fl.deferCross = Fill
+		}
+	}
+
+	shouldVirtKnown := false
+	shouldVirt := false
+	probeNeed := 0
+	if canVirt && n > 1 {
+		if fl.estExtent > 0 {
+			shouldVirtKnown = true
+			estTotal := float32(n)*fl.estExtent + float32(max(n-1, 0))*gap
+			shouldVirt = opts.Virtualize == ForVirtualizeAlways || estTotal > (vpMain+ov)*1.5
+		} else {
+			probeNeed = min(n, 4)
+		}
+	}
+
+	if shouldVirtKnown {
+		estPerItem := 4
+		if shouldVirt {
+			estPerItem = 1
+		}
+		if shouldVirt || n >= 32 {
+			v.reserveNodesAndScopes(n, estPerItem)
+		}
+	}
+
+	fl.ensureLen(n)
+	fl.maxCross = 0
+	fl.extraRealized = fl.extraRealized[:0]
+	var probeSum float32
+	var probeCount int
+	var probeCross Size
+	parentRTL := v.parentRTL(parentNode)
+	itemEq := forItemEqFunc[T]()
+
 	for i := range items {
 		item := items[i]
 		nk := derivePathComparableKey(fnvOffset64, keyFn(item))
@@ -767,14 +1442,22 @@ func forImpl[T any, K comparable](c *Ctx, items []T, opts ForOpts, keyFn func(T)
 			ss = &v.scopes[scID]
 			if box, ok := ss.forBox.(*forItemBox[T]); !ok {
 				ss.forBox = allocBox(n-i, item)
+				ss.dirty = true
 			} else {
-				box.item = item
+				box.render = render
+				if itemEq != nil {
+					if !itemEq(unsafe.Pointer(&box.item), unsafe.Pointer(&items[i])) {
+						box.item = item
+						ss.dirty = true
+					}
+				} else {
+					box.item = item
+				}
 			}
 		}
 		ss.key = resolvedKey
-		ss.forRun = getForRun()
 		ss.fn = nil
-		ss.memoBox = nil
+		ss.memoRun = nil
 		ss.forList = fl
 		ss.forIdx = int32(i)
 		fl.nodes[i] = id

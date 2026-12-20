@@ -36,9 +36,9 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 	var rowA, rowB, gridItem, aspectBox, customBox, rtlBox, floatBox *Ref
 
 	v := newView(surf, func(c *Ctx) {
-		rowA, rowB = UseRef(c), UseRef(c)
-		gridItem, aspectBox = UseRef(c), UseRef(c)
-		customBox, rtlBox, floatBox = UseRef(c), UseRef(c), UseRef(c)
+		rowA, rowB = Use[Ref](c), Use[Ref](c)
+		gridItem, aspectBox = Use[Ref](c), Use[Ref](c)
+		customBox, rtlBox, floatBox = Use[Ref](c), Use[Ref](c), Use[Ref](c)
 
 		Col(c).Size(Px(800), Px(600)).Body(func() {
 			// Flex row + Grow/Fill + Min/Max.
@@ -97,9 +97,9 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 
 func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 	surf := rt.NewSurface(nil, 400, 300, 1)
-	ss := NewScrollState()
-	row0, rowMid, rowFar := NewRef(), NewRef(), NewRef()
-	txtMid, txtFar := NewRef(), NewRef()
+	ss := &ScrollState{}
+	row0, rowMid, rowFar := &Ref{}, &Ref{}, &Ref{}
+	txtMid, txtFar := &Ref{}, &Ref{}
 
 	v := newView(surf, func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{State: ss, Axes: ScrollVertical}).Body(func() {
@@ -175,7 +175,7 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 	for i := range rows {
 		rows[i] = i
 	}
-	txtOff := NewRef()
+	txtOff := &Ref{}
 	v2 := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{Axes: ScrollVertical}).Body(func() {
 			Scope(c, func(c *Ctx) {
@@ -212,13 +212,13 @@ func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
 		Col(c).Fill().Body(func() {
 			Box(c).H(Px(60)).W(Fill).Bg(Hex(0x111827))
 			Scope(c, func(c *Ctx) {
-				bandRef = UseRef(c)
+				bandRef = Use[Ref](c)
 				Row(c).Ref(bandRef).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(Px(40)).
 					Align(AlignStart, AlignCenter).
 					Body(func() {
 						Box(c).Size(Px(24), Px(24))
 						Box(c).W(Flex(1))
-						closeRef = UseRef(c)
+						closeRef = Use[Ref](c)
 						Box(c).Ref(closeRef).Size(Px(24), Px(24))
 					})
 				Scope(c, func(c *Ctx) {})
@@ -246,11 +246,11 @@ func TestLayoutWrapFlexMinWidthSingleAndWrapped(t *testing.T) {
 		v := newView(rt.NewSurface(nil, width, 200, 1), func(c *Ctx) {
 			Col(c).W(Px(width)).Body(func() {
 				Wrap(c).W(Pct(1)).Gap(12).Align(AlignStart, AlignCenter).Body(func() {
-					lRef = UseRef(c)
+					lRef = Use[Ref](c)
 					Col(c).Ref(lRef).W(Flex(1)).MinW(Px(180)).MaxW(Pct(1)).Body(func() {
 						Text(c, "A reasonably long setting description that would exceed 400 pixels unconstrained", TextStyle{Size: 13})
 					})
-					cRef = UseRef(c)
+					cRef = Use[Ref](c)
 					Box(c).Ref(cRef).Size(Px(44), Px(24))
 				})
 			})

@@ -109,10 +109,10 @@ func TestScaleAlpha(t *testing.T) {
 		t.Fatalf("WithAlpha(0.5) must keep replace semantics, got A=%v", rp[3])
 	}
 
-	// Reactive ScaleAlpha binds L1 channel multiplying base premul color.
+	// Reactive Mix binds L1 channel from Transparent() to base premul color.
 	v := newView(rt.NewSurface(nil, 200, 100, 1), func(c *Ctx) {
 		f := Spring(c, 0.5, SpringSnappy())
-		Box(c).Size(Px(100), Px(50)).Bg(ScaleAlpha(c, base, f))
+		Box(c).Size(Px(100), Px(50)).Bg(Mix(c, Transparent(), base, f))
 	}, ViewOptions{})
 	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
 	meta := v.surf.ActiveMeta()
@@ -123,7 +123,7 @@ func TestScaleAlpha(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("expected reactive ScaleAlpha ChannelBind with FromColor=0 ToColor=base.Premul, got %+v", meta.ChannelBinds)
+		t.Fatalf("expected reactive Mix ChannelBind with FromColor=0 ToColor=base.Premul, got %+v", meta.ChannelBinds)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestStickyHoverRefreshL1ToL2(t *testing.T) {
 				}
 			})
 			if showPopup.Get(c) {
-				Portal(c, PortalOpts{ZOrder: 500}).Size(Px(200), Px(200)).OnHover(func(entered bool) {
+				Box(c).Float().Portal(PortalOpts{ZOrder: 500}).Size(Px(200), Px(200)).OnHover(func(entered bool) {
 					if entered {
 						log = append(log, "popup:in")
 					} else {
@@ -402,7 +402,7 @@ func TestChainableHandlersAndOnLayout(t *testing.T) {
 func TestDnDPreviewAndEdgeAutoScroll(t *testing.T) {
 	previewBuilt := 0
 	dropped := false
-	scrollSt := NewScrollState()
+	scrollSt := &ScrollState{}
 
 	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
 		Col(c).Fill().Scroll(ScrollOpts{Axes: ScrollVertical, State: scrollSt}).Body(func() {
@@ -463,8 +463,8 @@ func TestOutsidePressShortcutAndMonotonicClock(t *testing.T) {
 				outsideTS = ev.Timestamp
 			})
 			Box(c).Size(Px(100), Px(40)).PreserveFocus()
-			Box(c).Ref(&inputRef).Size(Px(100), Px(40)).Focusable().
-				CaptureShortcuts(captureOn.Get(c)).
+			Box(c).Ref(&inputRef).Size(Px(100), Px(40)).
+				FocusNode(FocusNode{CaptureShortcuts: captureOn.Get(c)}).
 				TextInput(TextInputOpts{Client: client})
 			if showScope.Get(c) {
 				Scope(c, func(c *Ctx) {
