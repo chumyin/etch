@@ -5,7 +5,7 @@ package metal
 import (
 	"testing"
 
-	c0rt "github.com/ekesti/c0/rt"
+	c0rt "ekesti.dev/c0/rt"
 )
 
 func TestTextureIOSurfaceIDUniqueness(t *testing.T) {

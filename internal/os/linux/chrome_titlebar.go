@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	wlsurf "github.com/ekesti/wlx/surface"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	wlsurf "ekesti.dev/wlx/surface"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

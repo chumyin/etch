@@ -5,7 +5,7 @@
 package windows
 
 import (
-	c0rt "github.com/ekesti/c0/rt"
+	c0rt "ekesti.dev/c0/rt"
 	"math"
 	"runtime"
 	"sync"

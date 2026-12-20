@@ -11,8 +11,8 @@ import (
 	"sync"
 	"unsafe"
 
+	c0rt "ekesti.dev/c0/rt"
 	"github.com/ebitengine/purego"
-	c0rt "github.com/ekesti/c0/rt"
 	"github.com/go-text/typesetting/segmenter"
 )
 

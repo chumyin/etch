@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	c0rt "github.com/ekesti/c0/rt"
+	c0rt "ekesti.dev/c0/rt"
 )
 
 type guid struct {
@@ -436,11 +436,11 @@ const (
 	d3d12RootParamTypeDescTable      = 0
 	d3d12RootParamType32BitConstants = 1
 	d3d12RootParamTypeCBV            = 2
-	d3d12DescRangeTypeSRV           = 0
-	d3d12DescRangeTypeUAV           = 1
-	d3d12DescRangeFlagDescVolatile = 0x1
-	d3d12DescRangeFlagDataVolatile = 0x2
-	d3d12ShaderVisAll               = 0
+	d3d12DescRangeTypeSRV            = 0
+	d3d12DescRangeTypeUAV            = 1
+	d3d12DescRangeFlagDescVolatile   = 0x1
+	d3d12DescRangeFlagDataVolatile   = 0x2
+	d3d12ShaderVisAll                = 0
 	d3d12ShaderVisVertex             = 1
 	d3d12ShaderVisPixel              = 5
 

@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

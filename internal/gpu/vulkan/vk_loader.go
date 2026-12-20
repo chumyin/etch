@@ -11,9 +11,9 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
-	c0rt "github.com/ekesti/c0/rt"
+	c0rt "ekesti.dev/c0/rt"
 	"ekesti.dev/etch/internal/gfx/gpu"
+	"github.com/ebitengine/purego"
 )
 
 var (
@@ -186,23 +186,23 @@ func resolveInstanceProcs(inst vkInstance) instanceProcs {
 }
 
 type deviceProcs struct {
-	destroyDevice, deviceWaitIdle, getDeviceQueue, queueSubmit2                                              uintptr
-	createCommandPool, destroyCommandPool, resetCommandPool, allocateCommandBuffers                          uintptr
-	beginCommandBuffer, endCommandBuffer                                                                     uintptr
-	createBuffer, destroyBuffer, getBufferMemoryReqs, bindBufferMemory                                       uintptr
-	createImage, destroyImage, getImageMemoryReqs, bindImageMemory                                           uintptr
-	allocateMemory, freeMemory, mapMemory, unmapMemory                                                       uintptr
-	createImageView, destroyImageView, createSampler, destroySampler                                         uintptr
-	createShaderModule, destroyShaderModule, createPipelineCache, destroyPipelineCache, getPipelineCacheData uintptr
-	createDescriptorSetLayout, destroyDescriptorSetLayout, createDescriptorPool, destroyDescriptorPool       uintptr
-	allocateDescriptorSets, updateDescriptorSets, createPipelineLayout, destroyPipelineLayout                uintptr
-	createGraphicsPipelines, createComputePipelines, destroyPipeline                                         uintptr
-	createSemaphore, destroySemaphore, waitSemaphores, getSemaphoreCounterValue                              uintptr
-	cmdBeginRendering, cmdEndRendering, cmdBindPipeline, cmdSetViewport, cmdSetScissor                       uintptr
-	cmdSetRenderingAttachmentLocations, cmdSetRenderingInputAttachmentIndices                                uintptr
+	destroyDevice, deviceWaitIdle, getDeviceQueue, queueSubmit2                                                             uintptr
+	createCommandPool, destroyCommandPool, resetCommandPool, allocateCommandBuffers                                         uintptr
+	beginCommandBuffer, endCommandBuffer                                                                                    uintptr
+	createBuffer, destroyBuffer, getBufferMemoryReqs, bindBufferMemory                                                      uintptr
+	createImage, destroyImage, getImageMemoryReqs, bindImageMemory                                                          uintptr
+	allocateMemory, freeMemory, mapMemory, unmapMemory                                                                      uintptr
+	createImageView, destroyImageView, createSampler, destroySampler                                                        uintptr
+	createShaderModule, destroyShaderModule, createPipelineCache, destroyPipelineCache, getPipelineCacheData                uintptr
+	createDescriptorSetLayout, destroyDescriptorSetLayout, createDescriptorPool, destroyDescriptorPool                      uintptr
+	allocateDescriptorSets, updateDescriptorSets, createPipelineLayout, destroyPipelineLayout                               uintptr
+	createGraphicsPipelines, createComputePipelines, destroyPipeline                                                        uintptr
+	createSemaphore, destroySemaphore, waitSemaphores, getSemaphoreCounterValue                                             uintptr
+	cmdBeginRendering, cmdEndRendering, cmdBindPipeline, cmdSetViewport, cmdSetScissor                                      uintptr
+	cmdSetRenderingAttachmentLocations, cmdSetRenderingInputAttachmentIndices                                               uintptr
 	cmdBindDescriptorSets, cmdPushConstants, cmdDraw, cmdDrawIndirect, cmdDispatch, cmdClearAttachments, cmdClearColorImage uintptr
-	cmdPipelineBarrier2, cmdCopyBuffer, cmdCopyBufferToImage, cmdCopyImageToBuffer, cmdCopyImage             uintptr
-	createSwapchainKHR, destroySwapchainKHR, getSwapchainImagesKHR, acquireNextImageKHR, queuePresentKHR     uintptr
+	cmdPipelineBarrier2, cmdCopyBuffer, cmdCopyBufferToImage, cmdCopyImageToBuffer, cmdCopyImage                            uintptr
+	createSwapchainKHR, destroySwapchainKHR, getSwapchainImagesKHR, acquireNextImageKHR, queuePresentKHR                    uintptr
 }
 
 func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {

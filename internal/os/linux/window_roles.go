@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/wlr"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/wlr"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

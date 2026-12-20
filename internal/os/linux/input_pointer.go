@@ -3,10 +3,10 @@
 package linux
 
 import (
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/wp"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	wlseat "github.com/ekesti/wlx/seat"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/wp"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	wlseat "ekesti.dev/wlx/seat"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

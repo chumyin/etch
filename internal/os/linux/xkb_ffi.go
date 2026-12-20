@@ -5,7 +5,7 @@ package linux
 import (
 	"unicode/utf8"
 
-	wlxkb "github.com/ekesti/wlx/xkb"
+	wlxkb "ekesti.dev/wlx/xkb"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

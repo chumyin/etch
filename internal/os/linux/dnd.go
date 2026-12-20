@@ -6,10 +6,10 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/ekesti/wlx"
-	wldata "github.com/ekesti/wlx/data"
-	"github.com/ekesti/wlx/proto/core"
-	wlshm "github.com/ekesti/wlx/shm"
+	"ekesti.dev/wlx"
+	wldata "ekesti.dev/wlx/data"
+	"ekesti.dev/wlx/proto/core"
+	wlshm "ekesti.dev/wlx/shm"
 
 	"ekesti.dev/etch/internal/os/driver"
 	"ekesti.dev/etch/sys/transfer"

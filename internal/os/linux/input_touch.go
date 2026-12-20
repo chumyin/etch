@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ekesti/wlx/proto/core"
+	"ekesti.dev/wlx/proto/core"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

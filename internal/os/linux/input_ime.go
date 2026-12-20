@@ -5,9 +5,9 @@ package linux
 import (
 	"unicode/utf8"
 
-	wlime "github.com/ekesti/wlx/ime"
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/zwp"
+	wlime "ekesti.dev/wlx/ime"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/zwp"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

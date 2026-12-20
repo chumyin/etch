@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	wlime "github.com/ekesti/wlx/ime"
-	"github.com/ekesti/wlx/proto/core"
+	wlime "ekesti.dev/wlx/ime"
+	"ekesti.dev/wlx/proto/core"
 
 	"ekesti.dev/etch/internal/os/driver"
 	"ekesti.dev/etch/sys/transfer"

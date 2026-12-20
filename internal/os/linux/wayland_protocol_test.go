@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/wp"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	"github.com/ekesti/wlx/proto/zwp"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/wp"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	"ekesti.dev/wlx/proto/zwp"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/os/driver"

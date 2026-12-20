@@ -9,10 +9,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/ekesti/wlx"
-	"github.com/ekesti/wlx/proto/core"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	wlshm "github.com/ekesti/wlx/shm"
+	"ekesti.dev/wlx"
+	"ekesti.dev/wlx/proto/core"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	wlshm "ekesti.dev/wlx/shm"
 
 	"ekesti.dev/etch/internal/os/driver"
 	"ekesti.dev/etch/sys/transfer"

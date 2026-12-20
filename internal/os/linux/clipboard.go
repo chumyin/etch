@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/wlx"
-	wldata "github.com/ekesti/wlx/data"
+	"ekesti.dev/wlx"
+	wldata "ekesti.dev/wlx/data"
 
 	"ekesti.dev/etch/internal/os/driver"
 	"ekesti.dev/etch/sys/transfer"

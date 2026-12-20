@@ -5,9 +5,9 @@ package linux
 import (
 	"math"
 
-	"github.com/ekesti/wlx"
-	"github.com/ekesti/wlx/proto/core"
-	wlsurf "github.com/ekesti/wlx/surface"
+	"ekesti.dev/wlx"
+	"ekesti.dev/wlx/proto/core"
+	wlsurf "ekesti.dev/wlx/surface"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

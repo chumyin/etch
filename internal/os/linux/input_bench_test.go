@@ -5,13 +5,13 @@ package linux
 import (
 	"testing"
 
-	"github.com/ekesti/wlx"
-	wldata "github.com/ekesti/wlx/data"
-	wlime "github.com/ekesti/wlx/ime"
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/zwp"
-	wlseat "github.com/ekesti/wlx/seat"
-	wlxkb "github.com/ekesti/wlx/xkb"
+	"ekesti.dev/wlx"
+	wldata "ekesti.dev/wlx/data"
+	wlime "ekesti.dev/wlx/ime"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/zwp"
+	wlseat "ekesti.dev/wlx/seat"
+	wlxkb "ekesti.dev/wlx/xkb"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/os/driver"

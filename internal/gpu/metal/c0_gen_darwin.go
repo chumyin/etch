@@ -5,9 +5,9 @@
 package metal
 
 import (
+	c0rt "ekesti.dev/c0/rt"
 	_ "github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
-	c0rt "github.com/ekesti/c0/rt"
 	"math"
 	"runtime"
 	"unsafe"

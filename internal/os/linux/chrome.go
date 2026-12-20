@@ -7,11 +7,11 @@ import (
 	"image"
 	"math"
 
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/wp"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	wlshm "github.com/ekesti/wlx/shm"
-	wlsurf "github.com/ekesti/wlx/surface"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/wp"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	wlshm "ekesti.dev/wlx/shm"
+	wlsurf "ekesti.dev/wlx/surface"
 
 	"ekesti.dev/etch/internal/os/driver"
 )

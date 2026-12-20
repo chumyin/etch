@@ -7,11 +7,11 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ekesti/wlx"
-	wlime "github.com/ekesti/wlx/ime"
-	"github.com/ekesti/wlx/proto/core"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	wlseat "github.com/ekesti/wlx/seat"
+	"ekesti.dev/wlx"
+	wlime "ekesti.dev/wlx/ime"
+	"ekesti.dev/wlx/proto/core"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	wlseat "ekesti.dev/wlx/seat"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/os/driver"

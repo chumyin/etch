@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ekesti/wlx"
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/wlr"
-	"github.com/ekesti/wlx/proto/wp"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	wlshm "github.com/ekesti/wlx/shm"
-	wlsurf "github.com/ekesti/wlx/surface"
+	"ekesti.dev/wlx"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/wlr"
+	"ekesti.dev/wlx/proto/wp"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	wlshm "ekesti.dev/wlx/shm"
+	wlsurf "ekesti.dev/wlx/surface"
 
 	"ekesti.dev/etch/internal/os/driver"
 )
@@ -625,8 +625,9 @@ func (*window) SetVibrancyTint(*driver.Color)   {}
 func (*window) SetActiveAppearance(bool)        {}
 func (*window) SetSkipTaskbar(bool)             {}
 func (*window) SetVisibleOnAllWorkspaces(bool)  {}
+
 // Wayland compositors derive window icons from the .desktop app ID rather than per-window buffers.
-func (*window) SetIcon([]byte) error            { return driver.ErrUnsupported }
-func (*window) SetMenu(*driver.Menu)            {}
-func (*window) SetAutoHideMenu(bool)            {}
-func (*window) FlashFrame(bool)                 {}
+func (*window) SetIcon([]byte) error { return driver.ErrUnsupported }
+func (*window) SetMenu(*driver.Menu) {}
+func (*window) SetAutoHideMenu(bool) {}
+func (*window) FlashFrame(bool)      {}

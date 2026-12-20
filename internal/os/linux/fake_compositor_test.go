@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/wlx"
-	"github.com/ekesti/wlx/proto/core"
-	"github.com/ekesti/wlx/proto/wlr"
-	"github.com/ekesti/wlx/proto/wp"
-	wlxdg "github.com/ekesti/wlx/proto/xdg"
-	"github.com/ekesti/wlx/proto/zwp"
+	"ekesti.dev/wlx"
+	"ekesti.dev/wlx/proto/core"
+	"ekesti.dev/wlx/proto/wlr"
+	"ekesti.dev/wlx/proto/wp"
+	wlxdg "ekesti.dev/wlx/proto/xdg"
+	"ekesti.dev/wlx/proto/zwp"
 	"golang.org/x/sys/unix"
 
 	"ekesti.dev/etch/internal/os/driver"
