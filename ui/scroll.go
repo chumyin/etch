@@ -273,6 +273,28 @@ func ensureScrollChannels(v *Root, id NodeID, sn *scrollNodeState) (rt.ChannelID
 	return sn.chX, sn.chY
 }
 
+func scrollSpecForAxis(maxOff, vp, snapInt float32, snapPts []float32, opts ScrollOpts) motion.ScrollSpec {
+	stiff, damp, mass, sEps, vEps := opts.BounceStiffness, opts.BounceDamping, 0.0, 0.0, 0.0
+	if opts.Spring.Stiffness > 0 {
+		stiff, damp, mass, sEps, vEps = opts.Spring.Stiffness, opts.Spring.Damping, opts.Spring.Mass, opts.Spring.SettleEps, opts.Spring.VelocityEps
+	}
+	return motion.ScrollSpec{
+		MaxOffset:        maxOff,
+		ViewportSize:     vp,
+		Friction:         opts.Friction,
+		BounceStiffness:  stiff,
+		BounceDamping:    damp,
+		BounceMass:       mass,
+		BounceSettleEps:  sEps,
+		BounceVelEps:     vEps,
+		OverscrollResist: opts.OverscrollResist,
+		OverscrollLimit:  opts.OverscrollLimit,
+		WheelOverscroll:  opts.WheelOverscroll,
+		SnapInterval:     snapInt,
+		SnapPoints:       snapPts,
+	}
+}
+
 func updateScrollBounds(v *Root, id NodeID, contentW, contentH, vpW, vpH float32) {
 	if v == nil || v.surf == nil || v.scrolls == nil || v.scrolls[id] == nil {
 		return
@@ -282,19 +304,9 @@ func updateScrollBounds(v *Root, id NodeID, contentW, contentH, vpW, vpH float32
 	maxXY, vpXY := [2]float32{max(contentW-vpW, 0), max(contentH-vpH, 0)}, [2]float32{vpW, vpH}
 	snaps, pts := [2]float32{sn.opts.SnapIntervalX, sn.opts.SnapIntervalY}, [2][]float32{sn.opts.SnapPointsX, sn.opts.SnapPointsY}
 	chs := [2]rt.ChannelID{sn.chX, sn.chY}
-	stiff, damp, mass, sEps, vEps := sn.opts.BounceStiffness, sn.opts.BounceDamping, 0.0, 0.0, 0.0
-	if sn.opts.Spring.Stiffness > 0 {
-		stiff, damp, mass, sEps, vEps = sn.opts.Spring.Stiffness, sn.opts.Spring.Damping, sn.opts.Spring.Mass, sn.opts.Spring.SettleEps, sn.opts.Spring.VelocityEps
-	}
 	for a := range 2 {
 		if chs[a].Valid() {
-			v.surf.ConfigureScroll(chs[a], motion.ScrollSpec{
-				MaxOffset: maxXY[a], ViewportSize: vpXY[a], Friction: sn.opts.Friction,
-				BounceStiffness: stiff, BounceDamping: damp, BounceMass: mass,
-				BounceSettleEps: sEps, BounceVelEps: vEps,
-				OverscrollResist: sn.opts.OverscrollResist, OverscrollLimit: sn.opts.OverscrollLimit,
-				SnapInterval: snaps[a], SnapPoints: pts[a],
-			})
+			v.surf.ConfigureScroll(chs[a], scrollSpecForAxis(maxXY[a], vpXY[a], snaps[a], pts[a], sn.opts))
 		}
 	}
 	st := sn.state

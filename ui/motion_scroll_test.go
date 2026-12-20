@@ -287,3 +287,105 @@ func TestScaleDefaultsToCenterOrigin(t *testing.T) {
 		t.Fatalf("TransformOrigin(0,0).Scale(0.5) center: got %v, want (110, 105)", got[2])
 	}
 }
+
+func TestScrollOptsWheelOverscrollZeroRebuildsAndAllocs(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+
+	// 1. Default WheelOverscroll:false still clamps discrete mouse wheel at 0.
+	{
+		surf := rt.NewSurface(nil, 400, 300, 1)
+		sc := &ScrollState{}
+		v := newView(surf, func(c *Ctx) {
+			Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
+				Box(c).Size(Px(400), Px(1000)).Bg(Hex(0x222222))
+			})
+		}, RootOpts{DisableTasks: true})
+		defer v.Detach()
+
+		now := time.Duration(0)
+		_, _ = v.stepFrame(0, now)
+		now += dt16
+		surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DY: -99, Precise: false}, now)
+		for range 10 {
+			now += dt16
+			_, _ = v.stepFrame(dt16, now)
+			if _, y := sc.Offset(); y < 0 {
+				t.Fatalf("expected default WheelOverscroll:false to clamp at 0, got y=%v", y)
+			}
+		}
+	}
+
+	// 2. Opt-in WheelOverscroll:true bounces crisply on discrete wheel with 0 L2 rebuilds & 0 steady-state allocs.
+	surf := rt.NewSurface(nil, 400, 600, 1)
+	sc := &ScrollState{}
+	builds := 0
+	v := newView(surf, func(c *Ctx) {
+		builds++
+		Col(c).Size(Px(400), Px(600)).Scroll(ScrollOpts{
+			State:           sc,
+			Axes:            ScrollVertical,
+			WheelOverscroll: true,
+		}).Body(func() {
+			Box(c).Size(Px(400), Px(1400)).Bg(Hex(0x222222))
+		})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	now := time.Duration(0)
+	_, _ = v.stepFrame(0, now)
+	if builds != 1 {
+		t.Fatalf("expected 1 initial build, got %d", builds)
+	}
+
+	now += dt16
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DY: -99, Precise: false}, now)
+	var minY float32
+	peakFrame := 0
+	settledFrame := -1
+	for f := 1; f <= 45; f++ {
+		now += dt16
+		if _, err := v.stepFrame(dt16, now); err != nil {
+			t.Fatalf("stepFrame: %v", err)
+		}
+		_, y := sc.Offset()
+		if y > 0.01 {
+			t.Fatalf("frame %d crossed past 0 on return: y=%v", f, y)
+		}
+		if y < minY {
+			minY = y
+			peakFrame = f
+		}
+		if minY < -1 && y == 0 && settledFrame < 0 {
+			settledFrame = f
+			break
+		}
+	}
+	if minY > -10 {
+		t.Fatalf("expected WheelOverscroll dip <= -10 DIPs, got minY=%v", minY)
+	}
+	if peakFrame > 7 {
+		t.Fatalf("expected quick peak <= 7 frames (112ms), got frame %d", peakFrame)
+	}
+	if settledFrame < 0 || settledFrame > 32 {
+		t.Fatalf("expected settle <= 32 frames (512ms), got frame %d (minY=%v)", settledFrame, minY)
+	}
+	if builds != 1 {
+		t.Fatalf("expected 0 L2 rebuilds during L1 WheelOverscroll bounce, got %d builds", builds)
+	}
+
+	// Steady-state L1 WheelOverscroll bounce allocates 0 bytes on the heap.
+	allocs := testing.AllocsPerRun(10, func() {
+		now += dt16
+		surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DY: -99, Precise: false}, now)
+		for range 32 {
+			now += dt16
+			_, _ = v.stepFrame(dt16, now)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 steady-state allocs during L1 WheelOverscroll bounce, got %v", allocs)
+	}
+	if builds != 1 {
+		t.Fatalf("expected 0 L2 rebuilds across steady-state alloc test, got %d builds", builds)
+	}
+}

@@ -3,16 +3,11 @@ package ui
 import (
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/rt"
-	"ekesti.dev/etch/motion"
 )
 
 func (v *Root) configureScrollChannel(ch rt.ChannelID, maxOff, vp, snapInt float32, snapPts []float32, opts ScrollOpts) {
 	if ch.Valid() {
-		v.surf.ConfigureScroll(ch, motion.ScrollSpec{
-			MinOffset: 0, MaxOffset: maxOff, ViewportSize: vp,
-			Friction: opts.Friction, BounceStiffness: opts.BounceStiffness, BounceDamping: opts.BounceDamping,
-			SnapInterval: snapInt, SnapPoints: snapPts,
-		})
+		v.surf.ConfigureScroll(ch, scrollSpecForAxis(maxOff, vp, snapInt, snapPts, opts))
 	}
 }
 

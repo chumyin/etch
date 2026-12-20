@@ -428,6 +428,7 @@ type ScrollOpts struct {
 	BounceStiffness, BounceDamping    float64
 	Spring                            SpringSpec
 	OverscrollResist, OverscrollLimit float64
+	WheelOverscroll                   bool
 	SnapIntervalX, SnapIntervalY      float32
 	SnapPointsX, SnapPointsY          []float32
 	OnOffset                          func(x, y float32)
