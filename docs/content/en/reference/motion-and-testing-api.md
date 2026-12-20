@@ -65,7 +65,7 @@ Convergence tolerances. Call `spec.ForDIP()` for pixel-scale positions and sizes
 +++
 name = "Friction"
 type = "float64"
-default = "18.0"
+default = "10.0"
 +++
 Discrete wheel approach rate (`1/s`).
 ::

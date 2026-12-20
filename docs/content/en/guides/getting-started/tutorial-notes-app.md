@@ -14,8 +14,8 @@ Build **Folio**, a pure-Go multi-pane Notes app. Steps **1–6** produce a teste
 | Step | Topic & Anchor | Files | Key APIs / Commands |
 | :--- | :--- | :--- | :--- |
 | **Step 1** | [Project Layout and `etch.json`](#step-1-project-layout-and-etchjson) | `go.mod`, `etch.json` | `go mod init`, `go get -tool`, `etch.json` |
-| **Step 2** | [Reactive State Model](#step-2-reactive-state-model-notesmodelgo) | `notes/model.go` | `ui.NewState`, `ui.ScrollState`, `ShowToast` revision counter |
-| **Step 3** | [Multi-Pane UI, Editors, Motion & FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence-and-flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `ui.After`, `LayoutTransition` |
+| **Step 2** | [Reactive State Model](#step-2-reactive-state-model-notesmodelgo) | `notes/model.go` | `ui.NewState`, zero-value `ui.ScrollState`, `ShowToast` revision counter |
+| **Step 3** | [Multi-Pane UI, Editors, Motion & FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence-and-flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `c.WakeAfter`, `h.Animate` |
 | **Step 4** | [Native Menus, Dialogs & Entry Point](#step-4-native-menus-dialogs-and-entry-point-maingo) | `main.go` | `etch.App`, `etch.NewWindow`, `sys/menu`, `sys/dialog` |
 | **Step 5** | [Headless Deterministic Tests (`ui/uitest`)](#step-5-headless-deterministic-tests-with-uiuitest) | `notes/view_test.go` | `uitest.NewTestView`, `ClickTestID`, `TypeInto`, `Settle`, `AssertNoDevWarnings`, `AssertAuditParity` |
 | **Step 6** | [Bundle and Package for Release](#step-6-bundle-and-package-for-release) | `dist/` | `go tool etch build --bundle`, `go tool etch package` |
@@ -80,7 +80,7 @@ Design the model so **fine-grained mutations only wake the scopes that depend on
 
 - Each `Note` holds its own `Title *ui.State[string]`{.ts-type}, `Body *ui.State[string]`{.ts-type}, and `Pinned *ui.State[bool]`{.ts-type}. Typing in the editor updates only the active note's `Body` and the sidebar row's preview—never rebuilding every other row in the list.
 - List membership (`Notes *ui.State[[]*Note]`{.ts-type}), search query (`Query *ui.State[string]`{.ts-type}), selection (`SelectedID *ui.State[int]`{.ts-type}), split ratio (`SplitRatio *ui.State[float32]`{.ts-type}), and toast banner state (`ToastText`, `ToastRev`) live on `Store`.
-- `ShowToast(msg)` increments `ToastRev` every time a toast fires so keyed [`ui.After`](../core/views-scopes-and-state.md) resets the 2.4 s auto-dismiss timer cleanly if a second toast arrives while the first is still visible.
+- `ShowToast(msg)` increments `ToastRev` every time a toast fires so [`c.WakeAfter`](../core/views-scopes-and-state.md) resets the 2.4 s auto-dismiss deadline cleanly if a second toast arrives while the first is still visible.
 
 Create `notes/model.go`:
 
@@ -108,22 +108,20 @@ type Store struct {
 	SelectedID   *ui.State[int]
 	Query        *ui.State[string]
 	SplitRatio   *ui.State[float32]
-	ListScroll   *ui.ScrollState
-	EditorScroll *ui.ScrollState
+	ListScroll   ui.ScrollState // zero-value embeddable
+	EditorScroll ui.ScrollState // zero-value embeddable
 	ToastText    *ui.State[string]
 	ToastRev     *ui.State[uint64]
 }
 
 func NewStore() *Store {
 	s := &Store{
-		Notes:        ui.NewState([]*Note(nil)),
-		SelectedID:   ui.NewState(0),
-		Query:        ui.NewState(""),
-		SplitRatio:   ui.NewState[float32](0.30),
-		ListScroll:   ui.NewScrollState(),
-		EditorScroll: ui.NewScrollState(),
-		ToastText:    ui.NewState(""),
-		ToastRev:     ui.NewState[uint64](0),
+		Notes:      ui.NewState([]*Note(nil)),
+		SelectedID: ui.NewState(0),
+		Query:      ui.NewState(""),
+		SplitRatio: ui.NewState[float32](0.30),
+		ToastText:  ui.NewState(""),
+		ToastRev:   ui.NewState[uint64](0),
 	}
 	first := s.CreateNote("Welcome to Etch 1.0", "Pure Go, zero CGO, direct Metal/D3D12/Vulkan rendering.\n\nTry pinning notes, resizing the split pane, or filtering the list.")
 	s.CreateNote("Architecture Notes", "Retained arena UI -> display-rate motion runtime -> direct GPU renderers.")
@@ -225,10 +223,10 @@ Now assemble the UI in `notes/view.go`. Notice how each feature fits naturally:
 - **`ui.Provide` + `themeCtx`**: Pushes the Light/Dark theme palette down from the root scope so every descendant `ui.Scope` and `ui.For` row invalidates cleanly when OS dark mode changes.
 - **`pane.SplitPane`**: Resizable two-pane layout with mouse drag, keyboard arrows / :kbd[Home] / :kbd[End] / :kbd[Enter] sash control, `MinFirst`/`MinSecond` constraints, and full ARIA `RoleSplitter` semantics.
 - **`pane.ScrollArea`**: GPU-accelerated scrollable sidebar with auto-hiding overlay scrollbars.
-- **`ui.For` + `LayoutTransition`**: Keyed list items (`func(n *Note) int { return n.ID }`) automatically reuse retained subtrees across reorders. Calling `.LayoutTransition(ui.LayoutTransitionOpts{Position: true, Spring: ui.SpringSnappy()})` FLIP-animates rows smoothly into their new positions when you pin/unpin or add/delete notes—without rebuilding Go UI during the spring motion.
+- **`ui.For` + `h.Animate`**: Keyed list items (`func(n *Note) int { return n.ID }`) automatically reuse retained subtrees across reorders. Calling `.Animate(ui.Anim{Layout: true, Spring: ui.SpringSnappy()})` FLIP-animates rows smoothly into their new positions when you pin/unpin or add/delete notes—without rebuilding Go UI during the spring motion.
 - **`edit.TextInput` & `edit.TextArea`**: Headless single-line and multiline editors with full IME, selection, undo/redo, clipboard, and accessibility support. Both isolate text revisions inside internal scopes so typing never rebuilds parent layouts.
 - **`ui.Grid`**: A 3-column metrics strip (`Words`, `Characters`, `Lines`) using `ui.TrackFr(1)`.
-- **`ui.Presence` + keyed `ui.After`**: Keeps the floating toast banner mounted during its spring exit animation, unmounts cleanly on settle, and resets its 2.4 s auto-dismiss timer whenever `store.ToastRev` increments. *(For multi-toast queues with actions and swipe-to-dismiss, see [`kit/overlay.Toaster`](../motion-and-kit/kit-overlays-and-focus.md).)*
+- **`ui.Presence` + `c.WakeAfter`**: Keeps the floating toast banner mounted during its declarative `From` spring exit animation, unmounts cleanly on settle, and re-arms its 2.4 s auto-dismiss deadline via `c.WakeAfter(...)` whenever `store.ToastRev` increments. *(For multi-toast queues with actions and swipe-to-dismiss, see [`kit/overlay.Toaster`](../motion-and-kit/kit-overlays-and-focus.md).)*
 
 Create `notes/view.go`:
 
@@ -319,19 +317,32 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 			).Fill()
 
 			// Floating toast driven by ui.Presence so exit animations settle before unmount.
-			// Keyed ui.After re-arms the 2.4s timer whenever store.ShowToast bumps ToastRev.
+			// c.WakeAfter re-arms the 2.4s deadline whenever store.ShowToast bumps ToastRev.
 			ui.Scope(c, func(c *ui.Ctx) {
 				th := themeCtx.Get(c)
 				toast := store.ToastText.Get(c)
 				rev := store.ToastRev.Get(c)
-				ui.After(c, toast != "", 2400*time.Millisecond, func() {
-					store.ToastText.Set("")
-				}, rev)
-				ui.Presence(c, toast != "", ui.PresenceSpec{
+
+				type toastTimer struct {
+					rev   uint64
+					until time.Duration
+				}
+				timer := ui.Use[toastTimer](c)
+				now := c.Now()
+				if toast != "" && rev != timer.rev {
+					timer.rev = rev
+					timer.until = now + 2400*time.Millisecond
+				}
+				visible := toast != "" && now < timer.until
+				if visible {
+					c.WakeAfter(timer.until - now)
+				}
+
+				ui.Presence(c, visible, ui.PresenceSpec{
 					Enter: ui.SpringSnappy(),
 					Exit:  ui.SpringGentle(),
-				}, func(c *ui.Ctx, ps ui.PresenceState) {
-					slideY := ui.Lerp(c, 16, 0, ps.Progress)
+					From:  ui.Style{}.Opacity(0).TranslateY(16),
+				}, func(c *ui.Ctx, _ ui.PresenceState) {
 					ui.Box(c).
 						Float().
 						InsetBottom(20).
@@ -340,8 +351,6 @@ func Root(c *ui.Ctx, store *Store, act Actions) {
 						Border(ui.Stroke(1, th.accent)).
 						Radius(10).
 						PadXY(14, 10).
-						BindOpacity(ps.Progress).
-						BindTranslateY(slideY).
 						TestID("toast-banner").
 						Body(func() {
 							ui.Text(c, toast).FontSize(13).Weight(500).Fg(th.fg)
@@ -370,7 +379,7 @@ func renderSidebar(c *ui.Ctx, h ui.Handle, store *Store) {
 				}).
 					H(ui.Px(28)).PadXY(10, 0).Center().
 					Bg(th.accent).Radius(7).
-					Interactive(ui.Style{}.Opacity(0.88), ui.SpringSnappy()).
+					Interactive(ui.Interactive{Hover: ui.Style{}.Opacity(0.88), Spring: ui.SpringSnappy()}).
 					Body(func() {
 						ui.Text(c, "+ New Note").FontSize(12).Weight(600).Fg(ui.Hex(0xFFFFFF))
 					})
@@ -389,7 +398,7 @@ func renderSidebar(c *ui.Ctx, h ui.Handle, store *Store) {
 				Bg(th.bg).Border(ui.Stroke(1, th.border)).Radius(8).PadXY(10, 6)
 
 			// Scrollable keyed list of notes with FLIP reorder transitions.
-			pane.ScrollArea(c, store.ListScroll, func(c *ui.Ctx) {
+			pane.ScrollArea(c, &store.ListScroll, func(c *ui.Ctx) {
 				ui.Scope(c, func(c *ui.Ctx) {
 					all := store.Notes.Get(c)
 					q := store.Query.Get(c)
@@ -436,7 +445,7 @@ func renderNoteRow(c *ui.Ctx, store *Store, n *Note) {
 		rowBg = th.accentSoft
 	}
 
-	// LayoutTransition FLIP-animates rows smoothly when pinning/reordering notes.
+	// Animate(ui.Anim{Layout: true}) FLIP-animates rows smoothly when pinning/reordering notes.
 	ui.Col(c).
 		W(ui.Fill).
 		PadXY(10, 8).
@@ -444,24 +453,27 @@ func renderNoteRow(c *ui.Ctx, store *Store, n *Note) {
 		Bg(rowBg).
 		Radius(8).
 		CornerStyle(ui.CornerContinuous).
-		LayoutTransition(ui.LayoutTransitionOpts{
-			Position: true,
-			Spring:   ui.SpringSnappy(),
+		Animate(ui.Anim{
+			Layout: true,
+			Spring: ui.SpringSnappy(),
 		}).
-		Interactive(ui.Style{}.Bg(th.fg.WithAlpha(0.06)), ui.SpringSnappy()).
+		Interactive(ui.Interactive{
+			Hover:  ui.Style{}.Bg(th.fg.WithAlpha(0.06)),
+			Spring: ui.SpringSnappy(),
+		}).
 		OnClick(func(*ui.InputEvent) {
 			store.SelectedID.Set(n.ID)
 		}).
 		TestID(fmt.Sprintf("note-row-%d", n.ID)).
 		Body(func() {
 			ui.Row(c).W(ui.Fill).Justify(ui.AlignSpaceBetween).Cross(ui.AlignCenter).Gap(6).Body(func() {
-				ui.Text(c, title).FontSize(13).Weight(600).Fg(th.fg).Ellipsis()
+				ui.Text(c, title).FontSize(13).Weight(600).Fg(th.fg).Truncate(ui.TruncateEnd)
 				if pinned {
 					ui.Text(c, "★").FontSize(11).Fg(th.accent)
 				}
 			})
 			ui.Text(c, strings.ReplaceAll(body, "\n", " ")).
-				FontSize(11).Fg(th.muted).Ellipsis()
+				FontSize(11).Fg(th.muted).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -510,7 +522,7 @@ func renderEditor(c *ui.Ctx, h ui.Handle, store *Store, act Actions) {
 							}
 							toolbarButton(c, pinLabel, "btn-pin", th, func() {
 								store.TogglePin(note.ID)
-							}).BindScale(pinScale)
+							}).Bind().Scale(pinScale)
 							toolbarButton(c, "Export…", "btn-export", th, func() {
 								if act.OnExport != nil {
 									act.OnExport(note)
@@ -530,7 +542,7 @@ func renderEditor(c *ui.Ctx, h ui.Handle, store *Store, act Actions) {
 						Placeholder:      "Start writing…",
 						Label:            "Note body",
 						TestID:           "editor-body",
-						Scroll:           store.EditorScroll,
+						Scroll:           &store.EditorScroll,
 						Style:            ui.TextStyle{Size: 14},
 						TextColor:        th.fg,
 						PlaceholderColor: th.muted,
@@ -569,7 +581,7 @@ func toolbarButton(c *ui.Ctx, label, testID string, th theme, onClick func()) ui
 	}).
 		H(ui.Px(28)).PadXY(10, 0).Center().
 		Bg(th.surfaceBg).Border(ui.Stroke(1, th.border)).Radius(7).
-		Interactive(ui.Style{}.Bg(th.accentSoft), ui.SpringSnappy()).
+		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(th.accentSoft), Spring: ui.SpringSnappy()}).
 		Body(func() {
 			ui.Text(c, label).FontSize(12).Weight(500).Fg(th.fg)
 		})
@@ -1020,7 +1032,7 @@ Wrap the editor header `ui.Row` inside `notes/view.go` (`renderEditor`) in a `ui
 // Inside ui.Key(c, note.ID, func() { ... }) in renderEditor:
 pinned := note.Pinned.Get(c)
 // AnimateFloat drives the enclosing scope per tick so custom shader uniforms
-// animate smoothly; use ui.Spring + Bind* (like pinScale below) when driving
+// animate smoothly; use ui.Spring + h.Bind() (like pinScale below) when driving
 // transforms/opacity directly on the compositor without scope rebuilds.
 pinPhase := ui.AnimateFloat(c, boolToFloat(pinned), ui.SpringGentle())
 pinScale := ui.Spring(c, 0.9+0.15*boolToFloat(pinned), ui.SpringBouncy())

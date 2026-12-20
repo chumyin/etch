@@ -161,15 +161,15 @@ Three incremental trackers minimize uploads:
 
 | Phase Field | Measures | Root Causes & Fixes |
 | :--- | :--- | :--- |
-| `phase.input_ms` | Hit-test, routing, L2 handlers | Sync I/O or O(N) `View.Focus(key)`. Move I/O to `ui.Task`; use O(1) `Ref.Focus()`. |
+| `phase.input_ms` | Hit-test, routing, L2 handlers | Sync I/O or heavy work inside event handlers. Move I/O to `ui.Task`; target nodes directly via O(1) `Ref.Focus()`. |
 | `phase.animate_ms` | `ChannelBank` tick & patch | Thousands of active channels or heavy `OnSettle`. Inspect `active_channels`. |
 | `phase.build_ms` | L2 builders & reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, or `AnimateFloat`. Run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
-| `phase.layout_ms` | Flex/grid, shaping, virtualization | Missing `RelayoutBoundary()`, `layout_cycle`, unvirtualized text/lists. Check `etch ctl warnings`; use `TextSource` / `DocLayout` / `ui.For` / `UniformViewportSource`. |
+| `phase.layout_ms` | Flex/grid, shaping, virtualization | `layout_cycle`, unvirtualized text/lists, or oversized dirty scopes. Check `etch ctl warnings`; use `TextSource` / `DocLayout` / `ui.For` / `ui.ForN` (`ForOpts{UniformExtent: ...}`). |
 | `phase.compile_ms` | Delta packing + `RDGCompiler` | Deep `Isolate` nesting (`> 4`), `full_damage` (> 55%), high item count. |
 | `phase.render_ms` | Resource sync + `gpu_encode_ms` | Compare to `gpu_encode_ms` and `UploadedBytes` / `StagedCopies`. |
-| `phase.gpu_encode_ms` | Command recording & uploads | LRU thrash (> 128 MiB), atlas churn, `scratch_rt_bytes > 2 MiB`, wide `BackdropBlur`, inline `WithSoftware` closures. |
+| `phase.gpu_encode_ms` | Command recording & uploads | LRU thrash (> 128 MiB), atlas churn, `scratch_rt_bytes > 2 MiB`, wide `BackdropFilters(ui.FilterBlur(...))`, inline `WithSoftware` closures. |
 | `phase.gpu_present_ms` | Drawable acquire & present wait | Overdraw, huge blur ROI, live-resize `presentsWithTransaction`, VSync backpressure. Export Perfetto trace. |
-| `phase.access_ms` | Accessibility diff & OS bridge | Unvirtualized giant lists. Virtualize with `ui.For` / `ui.Viewport`. |
+| `phase.access_ms` | Accessibility diff & OS bridge | Unvirtualized giant lists. Virtualize with `ui.For` / `ui.ForN`. |
 
 ---
 
@@ -177,14 +177,14 @@ Three incremental trackers minimize uploads:
 
 | Primitive | Tier | Rebuilds Go? | Upload Path | Best For |
 | :--- | :---: | :---: | :--- | :--- |
-| `ChannelBank` (`Spring`, `Transition`, `Tween`, `Pulse`, `Interactive`, `LayoutTransition`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press, FLIP, scroll physics. |
+| `ChannelBank` (`Animate`, `Interactive`, `Presence`, `Spring`, `Transition`, `Tween`, `Bind`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press/focus, implicit property & FLIP transitions, scroll physics. |
 | `ui.State[T]` | **L2** | **Yes** (reading scopes) | `SceneUploadDelta` | Discrete state changes, selection, text, routes. |
 | `ui.AnimateFloat` | **L1 → L2** | **Yes** (every moving frame) | `SceneUploadDelta` | Rare animated values driving layout geometry. |
 
 ::callout{type="important" title="Verified runtime limits"}
 - **Per-scope expression caps (`ui/view.go`):** Max :hl[511]{color="amber"} reactive color expressions and :hl[1,023]{color="amber"} reactive float expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.
 - **Frame `dt` clamp (`ui/view.go`):** Clamped to `[1ms, 33ms]` so springs never explode after OS sleep or debugger pauses.
-- **Focus lookup (`ui/focus.go`):** `View.Focus(key)` is O(N); `Ref.Focus()` is O(1) on the UI thread.
+- **Focus lookup & subscriptions (`ui/focus.go`):** `Ref.Focus()` is O(1) (inline on the UI thread, auto-marshaled off-thread), and `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` subscribe only to that node or subtree's focus state.
 ::
 
 ---
@@ -248,10 +248,10 @@ Key `gpu.FrameStats` fields: `Draws`/`Instances`, `UploadedBytes`/`StagedCopies`
 
 Rules to stay on the fast path:
 1. Wrap live regions in tight `ui.Scope`s (keep damage well under 55%).
-2. Drive motion at L1 (`Spring`/`Transition`/`Interactive`/`LayoutTransition`), not `ui.State` timers.
+2. Drive motion at L1 (`Animate`/`Interactive`/`Presence`/`Spring`/`Transition`), not `ui.State` timers.
 3. Redraw live canvases via `ref.RequestDraw()`.
 4. Keep `Isolate` nesting ≤ 4 (TBDR tile SRAM) and top-level IMR scratch area ≤ 2 MiB; prefer `PushOpacity` over `PushLayer`.
-5. Keep `BackdropBlur` bounds tight; parse SVGs and upload images once; reuse package-level `WithSoftware` assets.
+5. Keep backdrop blur (`BackdropFilters(ui.FilterBlur(...))` / `ShaderOpts.BackdropBlur`) bounds tight; parse SVGs and upload images once; reuse package-level `WithSoftware` assets.
 
 ---
 

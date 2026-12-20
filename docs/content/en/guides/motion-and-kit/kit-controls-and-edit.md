@@ -63,8 +63,8 @@ control.Switch(c, notifications, func(c *ui.Ctx, h ui.Handle, on bool) {
 
 	h.Gap(10).Cross(ui.AlignCenter).Body(func() {
 		ui.Box(c).Size(ui.Px(36), ui.Px(20)).Radius(10).PadAll(2).Bg(trackBg).Body(func() {
-			ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xF8FAFC)).
-				BindTranslateX(thumbX)
+			thumb := ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xF8FAFC))
+			thumb.Bind().TranslateX(thumbX)
 		})
 		ui.Text(c, "Desktop notifications", ui.TextStyle{Size: 13})
 	})
@@ -130,7 +130,10 @@ control.RadioGroup(c, plan, plans, func(c *ui.Ctx, h ui.Handle, item string, st 
 		ringCol = ui.Hex(0x3B82F6)
 	}
 	h.Gap(8).PadXY(10, 6).Radius(6).Cross(ui.AlignCenter).
-		Interactive(ui.Style{}.Bg(ui.RGBA(1, 1, 1, 0.05)), ui.SpringSnappy()).
+		Interactive(ui.Interactive{
+			Hover:  ui.Style{}.Bg(ui.RGBA(1, 1, 1, 0.05)),
+			Spring: ui.SpringSnappy(),
+		}).
 		Body(func() {
 			ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Center().
 				Border(ui.Stroke(2, ringCol)).
@@ -413,7 +416,7 @@ ui.Row(c).W(ui.Px(280)).Cross(ui.AlignCenter).Radius(6).
 
 ```go [notes_textarea.go]
 notes := ui.UseState(c, "")
-notesScroll := ui.UseScrollState(c)
+notesScroll := ui.Use[ui.ScrollState](c)
 edit.TextArea(c, notes, edit.TextAreaOpts{
 	Scroll:      notesScroll,
 	Placeholder: "Write notes… (Cmd/Ctrl+Enter to save)",
@@ -540,9 +543,9 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 	terms := ui.UseState(c, control.CheckUnchecked)
 	errs := ui.UseState(c, signupErrors{})
 
-	emailRef := ui.UseRef(c)
-	passRef := ui.UseRef(c)
-	termsRef := ui.UseRef(c)
+	emailRef := ui.Use[ui.Ref](c)
+	passRef := ui.Use[ui.Ref](c)
+	termsRef := ui.Use[ui.Ref](c)
 
 	submit := func() {
 		var next signupErrors
@@ -674,7 +677,10 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 			control.Button(c, submit, control.ButtonOpts{Label: "Create Account"}).
 				W(ui.Fill).Center().PadXY(14, 9).Radius(6).
 				Bg(ui.Hex(0x2563EB)).
-				Interactive(ui.Style{}.Bg(ui.Hex(0x1D4ED8)), ui.SpringSnappy()).
+				Interactive(ui.Interactive{
+					Hover:  ui.Style{}.Bg(ui.Hex(0x1D4ED8)),
+					Spring: ui.SpringSnappy(),
+				}).
 				Body(func() {
 					ui.Text(c, "Create Account", ui.TextStyle{Size: 13, Weight: 600}).Fg(ui.Hex(0xFFFFFF))
 				})
@@ -686,5 +692,5 @@ func SignupForm(c *ui.Ctx, onCreate func(email, password string, updates bool)) 
 
 - [L3 Kit Overview](./kit-overview.md) — Composition patterns, `*Parts`, and `ItemKey`
 - [Collections & Navigation](./kit-collections-and-nav.md) — `Combobox` (built on `edit.TextInput`)
-- [Text & Rich Text](../core/text-and-rich-text.md) — `gfx/text`, `ui.TextSource`, `ui.TextState`
+- [Text & Rich Text](../core/text-and-rich-text.md) — `gfx/text`, `ui.TextSource`, `ui.RichText`
 - [Kit API Reference](../../reference/kit-api.md) — Full `kit/control` & `kit/edit` signatures

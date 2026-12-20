@@ -73,10 +73,10 @@ Do not invent React, Flutter, CSS, or Web API names.
 | :--- | :--- | :--- |
 | `ui.Row(c, child1, child2)` | `ui.Row(c).Body(func() { ... })` | Constructors mount immediately; children go in `.Body`. |
 | `h.Padding(...)` | `h.PadAll(dp)`, `h.PadXY(x, y)`, `h.PadTRBL(t, r, b, l)`, `h.Pad(ui.Edge{...})` | Also `h.PadStart` / `h.PadEnd` for RTL-aware padding. |
-| `ui.OnUnmount(c, fn)` | `ui.Use(c, init)` returning `Dispose()` / `Close() error` | Or `h.Anchor(func(a *ui.NodeAnchor) { a.OnUnmount = fn })`. |
+| `ui.OnUnmount(c, fn)` | `h.OnUnmount(fn)` or `ui.Use[T](c, init...)` with `Dispose()` / `Close() error` | `h.OnUnmount(fn)` is non-positional and conditional-safe. |
 | `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)`, `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)` | Floats are `0..1`. Also `ui.ParseHex`, `ui.DisplayP3`, `ui.Oklch`. |
-| `ui.Overlay(...)` | `ui.Portal(c, ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
-| `ui.Motion(...)` | `motion` specs + `ui.Spring`/`Transition`/`Tween`/`UseSpringState` | Also `Handle.Interactive`, `ui.Presence`, `Handle.LayoutTransition`. |
+| `ui.Overlay(...)` | `h.Portal(ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
+| `ui.Motion(...)` | `h.Animate(ui.Anim{...})`, `h.Interactive(ui.Interactive{...})`, `ui.Presence`, `ui.Spring`/`Transition`/`Tween` + `h.Bind()` | Implicit L1 visual/FLIP animation + transient Hover/Press/Focus leases. |
 | `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)` | Method on `ui.Handle`. |
 | `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` | L2 in-view equivalent: `c.OpenFlyout(...) *ui.Flyout`. |
 | `WindowProps.StateKey` | `etch.WindowOptions.StateKey` | Persists bounds/maximized state via `SetWindowStateStore`. |
@@ -84,7 +84,7 @@ Do not invent React, Flutter, CSS, or Web API names.
 | `input.KeyArrowDown`/`Up`/`Left`/`Right` | `input.KeyDown`, `input.KeyUp`, `input.KeyLeft`, `input.KeyRight` | Also `input.KeyEnter`, `input.KeyEscape`. |
 | `*.etch.mat` | `*.etch.wgsl` | Compiled ahead-of-time via `go tool etch shaders`. |
 | `etch init` | `go mod init` + `go get ekesti.dev/etch` + `go get -tool ekesti.dev/etch/cmd/etch` | 13 CLI commands: `dev`, `ctl`, `trace`, `build`, `keygen`, `shaders`, `icon`, `sign`, `notarize`, `package`, `i18n`, `version`, `completion`. |
-| `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Update`, `(*ui.View).Post(fn)`, `etch.RunOnMain(fn)` | Or scoped async work via `ui.Task(c, key, fn)`. |
+| `ui.Dispatch(fn)` / `ui.Post(fn)` | `(*ui.State[T]).Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.View).Post(fn)`, `etch.RunOnMain(fn)` | Or scoped async work via `ui.Task(c, key, fn)` and deadlines via `c.WakeAfter(delay)`. |
 | `tv.DumpTree()` | `tv.View().Dev().TreeSnapshot()` (`[]ui.DevNodeInfo`) | Also `tv.AccessTree()` for accessibility assertions. |
 | Linux X11 / `Xvfb` | Wayland (`WAYLAND_DISPLAY`) | Headless Linux CI must use `ui/uitest`. |
 | `ETCH_BACKEND` / `ETCH_SOFTWARE` | `uitest.BackendSoftware` | Or `go tool etch ctl screenshot --backend software`. |
@@ -103,11 +103,10 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 | Zero vs clear | `ui.Color{}` means unset/inherit (`IsZero() == true`) | Use `ui.Transparent()` for explicit clear. |
 | Clip vs radius | `.Radius(...)` does **not** clip children (`.Scroll()` clips rect only) | Add `.Clip(ui.ClipRounded)`. |
 | Scrollport `1e6` | Inside `.Scroll()`, scroll-axis size is :hl[`scrollUnbounded = 1e6` DIP]{color="red"} | Bound the scroll container; give children intrinsic/fixed scroll-axis sizes. |
-| `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; wrap conditional hooks in `ui.Key`. |
-| `State.Update` lock | Holds `s.mu.Lock()` across `fn` (:hl[self-deadlock]{color="red"} on re-entry) | Never call `s.Peek`/`Set`/`Update`/`Touch` on the same `State` inside `fn`. |
-| `Scope` vs `Memo` | `Memo(c, deps, fn)` skips `fn` when `deps == prevDeps` and state/env are clean | Put plain Go props in `deps` or use `ui.Scope(c, fn)`. `c.Env()`/`TextScale()`/`HighContrast()`/`Viewport()`/`Scale()` auto-subscribe. |
-| `*ui.Ref` threading | :hl[Only `Ref.RequestDraw()` is goroutine-safe]{color="green"} | Marshal `Focus`/`Blur`/`IsFocused`/`ScrollIntoView`/`Bounds` via `view.Post`. Never store `*ui.Ctx`/`ui.Handle`. |
-| `ui.For` memoization | Clean keyed scopes skip `render` if key/deps match | Use `*ui.State[T]` or `Provide` for mutable row data. |
+| `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; embed widget fields in one `ui.Use[state](c)` or wrap conditional hooks in `ui.Key`. (`c.WakeAfter` and `h.OnUnmount` are non-positional.) |
+| `Scope` vs `Memo` | `Memo[P](c, props, fn)` skips `fn` when `props == prevProps` and reactive reads are clean | Pass a named function (`ui.Memo(c, props, Sidebar)`) for 0 closure allocs, or use `ui.Scope(c, fn)` for inline closures. `c.Env()`/`TextScale()`/`HighContrast()`/`Viewport()`/`Scale()` auto-subscribe. |
+| `*ui.Ref` queries | `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` take `c *ui.Ctx` | Pass `c` during build for O(1) targeted focus subscription, or `nil` in handlers. Commands (`Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`) are goroutine-safe. Never store `*ui.Ctx`/`ui.Handle`. |
+| `ui.For` & `ui.ForN` | Comparable `T` in `ui.For` auto-diffs `item != prevItem` in O(1); pointers/non-comparables skip when clean | Use value structs, `*ui.State[T]`, or `Provide` for mutable row data; use `ui.ForN` with `ForOpts{UniformExtent, Overscan}` for index-addressed 100k+ lists. |
 | `WithSoftware` cap | Inline closures leak `shaderAssetSlots` (hard cap :hl[`65,535`]{color="red"}) | Pass a package-level function. Debug GPU drops with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
 | UTF-16 vs runes | `gfx/text`/`ui.RichText` use runes; IME uses :hl[UTF-16]{color="amber"} code units | Convert explicitly at `sys/input.TextInputClient` boundaries. |
 | Lifecycle & panics | No `NewWindow` before `WhenReady`; `OpenFlyout` returns `nil` in `uitest` without `EnableFlyouts()` | Call `tv.EnableFlyouts()` in flyout tests; call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. `App.Exit` skips quit hooks. |
@@ -117,8 +116,7 @@ These compile cleanly yet silently misbehave or deadlock if violated:
 
 | Context | Safe Directly | Marshal / Forbidden |
 | :--- | :--- | :--- |
-| Background goroutine | `(*ui.State[T]).Peek`/`Set`/`Update`/`Touch`, `(*ui.View).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*ui.Ref).RequestDraw()`, `ui.ScrollState.*`, `ui.SpringState.*`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, `(*ui.State[T]).Get`, `(*ui.Ref).Focus`/`Blur`/`IsFocused`/`IsFocusVisible`/`FocusWithin`/`ScrollIntoView`/`Bounds`, `(*ui.View).Focus`/`Blur`/`SyncTextInput` |
-| Inside `State.Update(fn)` | Pure mutation of `*T` argument (`*v = ...`) | Same `State`'s `Peek`/`Set`/`Update`/`Touch` (deadlocks), or locking another `State` |
+| Background goroutine | `(*ui.State[T]).Peek`/`Set`/`Touch`, `(*ui.Ref).Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `(*ui.ScrollState).Offset`/`ScrollTo`/`AnimateTo`/`ScrollBy`/`ApplyScroll`/`ContentSize`/`ViewportSize`, `(*ui.View).Post`/`RequestFrame`/`UploadImage*`/`DeleteImage`/`Register*`/`Update*`/`Delete*`/`UseShader`/`ActiveTasks`/`WaitTasks`, `(*text.System).*`, `etch.RunOnMain`, `sys/*` | `*ui.Ctx`, `ui.Handle`, `ui.Float`, reactive `ui.Color`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `(*ui.Ref).Bounds`/`Key`, `(*ui.View).Blur`/`FocusedKey`/`SyncTextInput` |
 | Before `etch.App.Run()` | `etch.App.SetName`, `etch.App.WhenReady`, `ui.New`, `ui.NewState`, `menu.SetAppMenu`, `log.SetOutput` | `etch.NewWindow` (use `WhenReady`), `view.UploadImage` before attaching `view.Content()` (`errViewNotAttached`) |
 
 ## 4. Autonomous Verification Loop

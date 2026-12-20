@@ -27,16 +27,15 @@ Allocation-free styling modifiers on `ui.Handle`. Reusable styles are plain Go d
 
 ### Color Manipulation: Static vs. Reactive
 
-Static methods evaluate immediately during build; package-level `ui.*` functions accept reactive `ui.Color` and `ui.Float` inputs and evaluate without rebuilding your Go closure:
+Static methods evaluate immediately during build; `ui.Mix` blends colors along an L1 `ui.Float` channel without rebuilding your Go closure:
 
-| Operation | Static (Literal) | Reactive (Zero-Rebuild) |
+| Operation | Static (Literal) | Reactive (L1 Channel / Zero-Rebuild) |
 | :--- | :--- | :--- |
-| Read from `*ui.State[Color]` | `st.Get(c)` (rebuilds scope) | `ui.StateColor(c, st)` (direct leaf update!) |
 | Blend two colors | `a.Mix(b, t, space...)` | `ui.Mix(c, a, b, tFloat, space...)` |
-| Replace alpha | `col.WithAlpha(a)` | `ui.WithAlpha(c, col, aFloat)` |
-| Scale existing alpha | `col.ScaleAlpha(f)` | `ui.ScaleAlpha(c, col, fFloat)` |
+| Replace alpha | `col.WithAlpha(a)` | `ui.Mix(c, col.WithAlpha(0), col, aFloat)` |
+| Scale existing alpha | `col.ScaleAlpha(f)` | `h.Bind().Opacity(fFloat)` |
 
-Both `Color.Mix` and `ui.Mix` default to **`ui.MixOklab`** (perceptually uniform, mud-free transitions) and accept an optional `ui.MixSRGB` argument for straight premultiplied sRGB interpolation.
+For live `*ui.State[ui.Color]` updates, read `st.Get(c)` inside a narrow `ui.Scope` (or animate color changes automatically on L1 with `h.Animate(ui.Anim{Spring: ui.SpringSnappy()})`). Both `Color.Mix` and `ui.Mix` default to **`ui.MixOklab`** (perceptually uniform, mud-free transitions) and accept an optional `ui.MixSRGB` argument for straight premultiplied sRGB interpolation.
 
 ::callout
 +++
@@ -149,8 +148,8 @@ ui.Box(c).Radius(12).Bg(ui.Hex(0x1E293B)).Shadow(
 
 ### Opacity and Transforms
 
-- **`.Opacity(alpha float32)`** / **`.BindOpacity(alpha ui.Float)`** — Multiplies subtree opacity in `[0, 1]`. Use `.BindOpacity` with [`ui.Spring`](../motion-and-kit/motion.md)/`ui.Transition`/`ui.StateFloat` for zero-rebuild fades.
-- **Transforms:** `.Translate(x, y)`, `.TranslateX(x)`, `.TranslateY(y)`, `.Scale(s)`, `.ScaleXY(sx, sy)`, `.Rotate(rad)`, `.TransformOrigin(ox, oy)` (normalized `[0, 1]`), `.Transform3D([16]float32)`, and their zero-rebuild `.Bind*` counterparts.
+- **`.Opacity(alpha float32)`** / **`.Bind().Opacity(alpha ui.Float)`** — Multiplies subtree opacity in `[0, 1]`. Use `.Bind().Opacity(...)` with [`ui.Spring`](../motion-and-kit/motion.md)/`ui.Transition` (or implicit `.Animate(ui.Anim{...})`) for zero-rebuild fades.
+- **Transforms:** `.Translate(x, y)`, `.TranslateX(x)`, `.TranslateY(y)`, `.Scale(s)`, `.ScaleXY(sx, sy)`, `.Rotate(rad)`, `.TransformOrigin(ox, oy)` (normalized `[0, 1]`), `.Transform3D([16]float32)`, and their zero-rebuild `.Bind().TranslateX/Y / Scale/ScaleX/ScaleY / Rotate` counterparts.
 - **Stacking order:** `.ZOrder(z int32)` reorders a node relative to its siblings (supports both positive and negative values).
 
 ### Layer Isolation & Blend Modes (`Handle.Isolate`)
@@ -183,8 +182,7 @@ Etch supports GPU-accelerated **element filters** (applied to the node's own iso
 Attach them via:
 
 - **`.Filters(filters ...ui.Filter)`** — Applies filters to the node and its subtree (automatically enables layer isolation).
-- **`.BackdropFilters(filters ...ui.Filter)`** — Samples and filters content behind the node.
-- **`.BackdropBlur(radius float32)`** — Shorthand for uniform backdrop blur (clears any prior `FilterProgressiveBlur` on the node).
+- **`.BackdropFilters(filters ...ui.Filter)`** — Samples and filters content behind the node (for uniform backdrop blur, pass `ui.FilterBlur(radius)`).
 
 ```go [progressive_blur.go]
 // Progressive top-bar backdrop blur (macOS/iOS scroll-under-header look):
@@ -196,11 +194,11 @@ ui.Box(c).W(ui.Fill).H(ui.Px(64)).
 	Bg(ui.RGBA(0.08, 0.10, 0.14, 0.55))
 ```
 
-## Zero-Idle-Cost Hover Styling (`Handle.Interactive`)
+## Zero-Idle-Cost Interactive Styling (`Handle.Interactive`)
 
-For hover transitions on backgrounds, foregrounds, borders, and opacity, prefer **`.Interactive(spec ui.Style, spring ...ui.SpringSpec)`** or **`.InteractiveOpts(ui.InteractiveOpts{...})`** over `OnHover` + [`ui.State`](./views-scopes-and-state.md). L1 Transient Hover Leasing allocates a GPU channel *only while the pointer is hovering or settling*—running at display refresh rate with zero L2 Go rebuilds and zero idle channels. (`ui.Style` captures build-time RGBA values; for multi-property reusable styling, write a Go decorator function taking and returning `ui.Handle`.)
+For hover, press, and keyboard focus-visible transitions across backgrounds, foregrounds, borders, opacity, scale, and translation, prefer **`.Interactive(ui.Interactive{Hover: ..., Press: ..., Focus: ..., Spring: ...})`** over `OnHover` + [`ui.State`](./views-scopes-and-state.md). L1 Transient Interactive Leasing allocates GPU channels *only while the node is hovered, pressed, focused, or settling*—running at display refresh rate with zero L2 Go rebuilds and zero idle channels. (`ui.Style` captures build-time RGBA values; for multi-property reusable styling, write a Go decorator function taking and returning `ui.Handle`.)
 
-See [Motion](../motion-and-kit/motion.md) for full `ui.Style` / `ui.InteractiveOpts` options, spring presets, multi-node hover groups, and examples.
+See [Motion](../motion-and-kit/motion.md) for full `ui.Interactive` / `ui.Style` options, spring presets, implicit `Handle.Animate`, and examples.
 
 ## Surface Materials (`ui.Material`)
 
@@ -253,7 +251,7 @@ Etch separates **OS/window reactive environment** (`c.Env()`) from **subtree-inh
 
 ### Window & OS Environment (`c.Env()`)
 
-Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. Calling `c.Env()`, `c.TextScale()`, or `c.HighContrast()` automatically subscribes the active scope (including clean child `ui.Memo` and `ui.For` scopes), so subscribed subtrees automatically invalidate whenever matching OS properties change (dark mode, locale/RTL, display scale, active/focused state, material visibility, or accessibility preferences). For shared design tokens derived from `c.Env().Dark`, pushing a comparable `Tokens` struct via `ui.Provide` or `ui.ProvideState` remains a clean way to distribute palettes across a component tree.
+Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. Calling `c.Env()`, `c.TextScale()`, or `c.HighContrast()` automatically subscribes the active scope (including clean child `ui.Memo` and `ui.For` scopes), so subscribed subtrees automatically invalidate whenever matching OS properties change (dark mode, locale/RTL, display scale, active/focused state, material visibility, or accessibility preferences). For shared design tokens derived from `c.Env().Dark`, pushing a comparable `Tokens` struct (or `*ui.State[Tokens]`) via `ui.Provide` remains a clean way to distribute palettes across a component tree.
 
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
@@ -277,16 +275,16 @@ Calling `c.Env()` returns a `ui.Env` snapshot reflecting live desktop state. Cal
 
 ### Subtree Environment Cascade (`env_cascade.go`)
 
-Built on top of `ui.ContextKey`, three built-in helpers cascade defaults down any subtree and merge cleanly across `ui.Scope` boundaries:
+Built on top of `ui.ContextKey`, three built-in context keys cascade defaults down any subtree and merge cleanly across `ui.Scope` boundaries:
 
-| Helper | Context Key | Effect |
+| Context Key / Helper | Value Type | Effect |
 | :--- | :--- | :--- |
-| `ui.WithDisabled(c, disabled, body)` | `ui.EnvDisabled()` | Disables descendant interactive controls / kits without threading `disabled` through every call. |
-| `ui.WithFg(c, color, body)` | `ui.EnvFg()` | Sets default foreground color for descendant `Text`, `TextState`, and `RichText` (unless overridden by `.Fg(...)`). |
-| `ui.WithTextStyle(c, style, body)` | `ui.EnvTextStyle()` | Merges non-zero `ui.TextStyle` fields (`Family`, `Size`, `Weight`, `Italic`, `LineHeight`, `LetterSpacing`, `Features`, `Lang`, `TabSize`) over the inherited `EnvTextStyle`. |
+| `ui.Provide(c, ui.EnvDisabled(), true, body)` | `ContextKey[bool]` | Disables descendant interactive controls / kits without threading `disabled` through every call. |
+| `ui.Provide(c, ui.EnvFg(), color, body)` | `ContextKey[Color]` | Sets default foreground color for descendant `Text`, `TextSource`, and `RichText` (unless overridden by `.Fg(...)`). |
+| `ui.WithTextStyle(c, style, body)` (`ui.EnvTextStyle()`) | `ContextKey[TextStyle]` | Merges non-zero `ui.TextStyle` fields (`Family`, `Size`, `Weight`, `Italic`, `LineHeight`, `LetterSpacing`, `Features`, `Lang`, `TabSize`) over the inherited `EnvTextStyle`. |
 
 ```go [cascade.go]
-ui.WithFg(c, ui.Hex(0xE2E8F0), func() {
+ui.Provide(c, ui.EnvFg(), ui.Hex(0xE2E8F0), func() {
 	ui.WithTextStyle(c, ui.TextStyle{Family: "Inter", Size: 14, LineHeight: 1.45}, func() {
 		// All Text nodes inside inherit Inter 14px #E2E8F0 unless overridden:
 		ui.Text(c, "Body paragraph")
@@ -297,7 +295,7 @@ ui.WithFg(c, ui.Hex(0xE2E8F0), func() {
 
 ### Light/Dark Theme Switching and Custom Design Tokens
 
-Combine `WindowOptions.BackgroundColor: "light-dark(...)"`, a comparable `Tokens` struct provided via `ui.Provide`, ambient `ui.WithFg`/`ui.WithTextStyle`, and `sys/theme.SetSource(...)` for flicker-free Light, Dark, and System theme switching across an entire app—including deeply nested `ui.Memo` subtrees:
+Combine `WindowOptions.BackgroundColor: "light-dark(...)"`, a comparable `Tokens` struct provided via `ui.Provide`, ambient `ui.EnvFg()`/`ui.WithTextStyle`, and `sys/theme.SetSource(...)` for flicker-free Light, Dark, and System theme switching across an entire app—including deeply nested `ui.Memo` subtrees:
 
 ```go [theming.go]
 type Tokens struct {
@@ -326,11 +324,11 @@ func tokensFor(dark bool) Tokens {
 func AppRoot(c *ui.Ctx) {
 	tok := tokensFor(c.Env().Dark)
 	ui.Provide(c, TokensCtx, tok, func() {
-		ui.WithFg(c, tok.Text, func() {
+		ui.Provide(c, ui.EnvFg(), tok.Text, func() {
 			ui.WithTextStyle(c, ui.TextStyle{Size: 14, LineHeight: 1.45}, func() {
 				ui.Col(c).Fill().Bg(tok.Bg).PadAll(20).Gap(16).Body(func() {
 					ThemeSwitcher(c)
-					ui.Memo(c, struct{}{}, MainCard) // Clean Memo subtree still updates when Dark toggles!
+					ui.Memo(c, "Automatically re-themes inside ui.Memo", MainCard) // Clean Memo subtree still updates when Dark toggles!
 				})
 			})
 		})
@@ -357,10 +355,10 @@ func ThemeSwitcher(c *ui.Ctx) {
 	})
 }
 
-func MainCard(c *ui.Ctx) {
+func MainCard(c *ui.Ctx, label string) {
 	tok := TokensCtx.Get(c) // Subscribes this child ui.Memo to token changes!
 	ui.Col(c).Bg(tok.Surface).Border(ui.Stroke(1, tok.Border)).Radius(12).PadAll(16).Body(func() {
-		ui.Text(c, "Automatically re-themes inside ui.Memo")
+		ui.Text(c, label)
 	})
 }
 ```
@@ -400,7 +398,7 @@ CardChrome(ui.Col(c).PadAll(16).Gap(8), c.Env().Dark).Body(func() {
 
 1. **Passing `ui.Color{}` instead of `ui.Transparent()`:** Zero `ui.Color{}` means "unset" (`IsZero() == true`), which does not override a default tint in `MaterialNativeGlass` or clear an inherited foreground. Use `ui.Transparent()`.
 2. **Expecting `.Corners(...)` or `.Radius(...)` to clip children automatically:** Rounding a node only shapes its own background, border, and shadow. Add `.Clip(ui.ClipRounded)` whenever child images or backgrounds must be clipped to the rounded/squircle contour.
-3. **Using `OnHover` + `ui.State[bool]` for simple hover color changes:** That triggers L2 Go rebuilds on every mouse enter/leave. Use `.Interactive(ui.Style{}.Bg(...))` for zero-rebuild GPU hover transitions.
+3. **Using `OnHover` + `ui.State[bool]` for simple hover/press/focus styling:** That triggers L2 Go rebuilds on every mouse enter/leave. Use `.Interactive(ui.Interactive{Hover: ui.Style{}.Bg(...)})` for zero-rebuild GPU transitions.
 4. **Painting an opaque `.Bg(...)` on top of `MaterialNativeGlass` or `MaterialFrosted`:** An opaque fill hides the blurred glass behind it; pass a translucent tint to the material constructor instead.
 5. **Forgetting `c.Env().TitleBar` insets with `TitleBarHidden`:** When drawing a custom title bar, pad the leading/trailing edges by `c.Env().TitleBar.Left` and `c.Env().TitleBar.Right` and size the header to at least `c.Env().TitleBar.Height` so your buttons never collide with macOS traffic lights or Windows/Linux window controls.
 

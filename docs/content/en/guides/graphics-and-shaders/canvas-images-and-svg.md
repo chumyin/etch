@@ -1,13 +1,13 @@
 +++
 title = "Canvas, Images & SVG"
-description = "Retained 2D ui.Canvas drawing, 128 MiB LRU GPU image cache with UploadImage and ui.AsyncImage, pure-Go gfx/svg vector compilation, and gfx/geom primitives."
+description = "Retained 2D ui.Canvas drawing, 128 MiB LRU GPU image cache with UploadImage and ui.Task + ui.Image, pure-Go gfx/svg vector compilation, and gfx/geom primitives."
 +++
 
 # Canvas, Images & SVG
 
 Three graphics workflows alongside declarative `ui.Handle` nodes, all sharing DIP-space primitives from `ekesti.dev/etch/gfx/geom`:
-- **`ui.Canvas`** :badge[Retained 2D]{variant="accent"} — encodes GPU primitives into a per-node retained scene segment (`ui.Draw`, `Handle.Draw`, `Handle.DrawOver`).
-- **`ui.Image` / `ui.AsyncImage`** :badge[128 MiB LRU]{variant="info"} — decoded raster bitmaps managed by Etch's per-surface `ImageCache`.
+- **`ui.Canvas`** :badge[Retained 2D]{variant="accent"} — encodes GPU primitives into a per-node retained scene segment (`Handle.Draw`, `Handle.DrawOver`).
+- **`ui.Image`** :badge[128 MiB LRU]{variant="info"} — decoded raster bitmaps managed by Etch's per-surface `ImageCache` (pair with `ui.Task` + `c.Resources().UploadImage` for async decoding).
 - **`ui.SVG` / `gfx/svg`** :badge[Pure Go]{variant="tip"} — zero-dependency SVG parser, CSS cascade, and GPU curve emitter.
 
 ```go [imports.go]
@@ -63,8 +63,7 @@ Unchanged nodes reuse their retained scene segment with zero callback invocation
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `ui.Draw` | `(c *ui.Ctx, fn func(*ui.Canvas, geom.RectF)) ui.Handle` | Shorthand for `ui.Box(c).Draw(fn)`. |
-| `Handle.Draw` | `(fn func(*ui.Canvas, geom.RectF)) ui.Handle` | Renders **before** children (after node bg/border). |
+| `Handle.Draw` | `(fn func(*ui.Canvas, geom.RectF)) ui.Handle` | Renders **before** children (after node bg/border). Use `ui.Box(c).Draw(fn)` for a standalone canvas box. |
 | `Handle.DrawOver` | `(fn func(*ui.Canvas, geom.RectF)) ui.Handle` | Renders **after** children inside node clip/layer. |
 
 ### Zero-Layout Redraws (`Ref.RequestDraw`)
@@ -73,9 +72,9 @@ For live waveforms, charts, or crosshairs whose bounds don't change, bind a `ui.
 
 ```go [waveform.go]
 func WaveformPanel(c *ui.Ctx, samples *AtomicSamples) ui.Handle {
-	canvasRef := ui.UseRef(c)
+	canvasRef := ui.Use[ui.Ref](c)
 
-	return ui.Draw(c, func(cv *ui.Canvas, r geom.RectF) {
+	return ui.Box(c).Draw(func(cv *ui.Canvas, r geom.RectF) {
 		cv.PushClip(r)
 		defer cv.PopClip()
 
@@ -170,28 +169,68 @@ Every surface owns an `ImageCache` capped at :hl[128 MiB]{color="blue"} (`Defaul
 Blank-import `_ "image/png"` / `_ "image/jpeg"` for `image.Decode`.
 
 :::tabs{group="embed-image" label="Embedded image loading strategy"}
-::tab{label="ui.AsyncImage (Recommended)" value="async" badge="Auto Cleanup"}
-Runs decoding on a background `ui.Task`, pins in `ImageCache` while mounted, and deletes automatically on key change or unmount:
+::tab{label="ui.Task + ui.Image (Recommended)" value="async" badge="Auto Cleanup"}
+Decode off the UI thread with `ui.Task`, upload via goroutine-safe `c.Resources().UploadImage`, and release the `ImageCache` handle deterministically in a `ui.Use[T]` `Dispose()` hook on unmount:
 
 ```go [assets/logo.go]
 //go:embed logo.png
 var logoPNG []byte
 
+type asyncLogo struct {
+	res    ui.Resources
+	handle ui.State[gpu.ImageHandle]
+	failed ui.State[bool]
+}
+
+func (a *asyncLogo) Dispose() {
+	if h := a.handle.Peek(); h.Valid() && a.res != nil {
+		a.res.DeleteImage(h)
+	}
+}
+
 func AppLogo(c *ui.Ctx) ui.Handle {
-	return ui.AsyncImage(c, "embed:logo", func(ctx context.Context) (image.Image, error) {
+	res := c.Resources()
+	st := ui.Use[asyncLogo](c)
+	st.res = res
+
+	ui.Task(c, "embed:logo", func(ctx context.Context) {
 		img, _, err := image.Decode(bytes.NewReader(logoPNG))
-		return img, err
-	}, ui.AsyncImageOpts{
-		Width:  96,
-		Height: 96,
-		Fit:    ui.ImageFitContain,
-		Alt:    "Application logo",
-		Placeholder: func(c *ui.Ctx) ui.Handle {
-			return ui.Box(c).Size(ui.Px(96), ui.Px(96)).Radius(10).Bg(ui.RGBA(1, 1, 1, 0.06))
-		},
-		Error: func(c *ui.Ctx, err error) ui.Handle {
-			return ui.Box(c).Size(ui.Px(96), ui.Px(96)).Center().Body(func() { ui.Text(c, "Failed") })
-		},
+		if err != nil || ctx.Err() != nil {
+			st.failed.Set(true)
+			return
+		}
+		h, err := res.UploadImage(img)
+		if err != nil {
+			st.failed.Set(true)
+			return
+		}
+		if ctx.Err() != nil {
+			res.DeleteImage(h)
+			return
+		}
+		if prev := st.handle.Peek(); prev.Valid() {
+			res.DeleteImage(prev)
+		}
+		st.handle.Set(h)
+	})
+
+	return ui.Box(c).Size(ui.Px(96), ui.Px(96)).Body(func() {
+		ui.Scope(c, func(c *ui.Ctx) {
+			if h := st.handle.Get(c); h.Valid() {
+				ui.Image(c, h, ui.ImageOpts{
+					Width:  96,
+					Height: 96,
+					Fit:    ui.ImageFitContain,
+					Alt:    "Application logo",
+				})
+				return
+			}
+			if st.failed.Get(c) {
+				ui.Box(c).Fill().Center().Body(func() { ui.Text(c, "Failed") })
+				return
+			}
+			ui.Box(c).Fill().Radius(10).Bg(ui.RGBA(1, 1, 1, 0.06))
+		})
 	})
 }
 ```

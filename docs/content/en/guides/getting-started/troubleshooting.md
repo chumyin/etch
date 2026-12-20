@@ -22,7 +22,7 @@ If a vertical `.Scroll()` container (or an enclosing `ui.Col`) has height `ui.Au
 // Bounded root -> bounded scroll viewport -> scrolls and virtualizes ui.For cleanly.
 ui.Col(c).Fill().Body(func() {
 	ui.Text(c, "Header").H(ui.Px(40))
-	ui.Col(c).W(ui.Fill).H(ui.Flex(1)).Scroll(scrollState).Body(func() {
+	ui.Col(c).W(ui.Fill).H(ui.Flex(1)).Scroll(ui.ScrollOpts{State: scrollState}).Body(func() {
 		// Children sized by Auto/Hug/Px on the vertical axis
 	})
 })
@@ -50,7 +50,7 @@ Check these four sizing rules first:
 | :--- | :--- | :--- |
 | Empty `ui.Box(c).Bg(...)` does not appear | `ui.Box` defaults to `Auto` (`0×0` with no children) | Set an explicit size: `.Size(ui.Px(48), ui.Px(48))` or `.Fill()`. |
 | Element is 100× wider/taller than expected | `ui.Pct(50)` means **5000%**, not 50%—`Pct` takes a `[0, 1]` fraction | Pass `ui.Pct(0.5)` for 50%. |
-| Fixed/text child overflows its `Row`/`Col` instead of shrinking | Etch defaults to **`Shrink(0)`** (unlike CSS Flexbox's `flex-shrink: 1`) | Add `.Shrink(1)` (and `.Ellipsis()` on `ui.Text` if truncating). |
+| Fixed/text child overflows its `Row`/`Col` instead of shrinking | Etch defaults to **`Shrink(0)`** (unlike CSS Flexbox's `flex-shrink: 1`) | Add `.Shrink(1)` (and `.Truncate(ui.TruncateEnd)` on `ui.Text` if truncating). |
 | `ui.Fill` or `ui.Flex(1)` child collapses to `0px` | Unlike CSS `min-width: auto`, `Fill`/`Flex` children start at `MinW`/`MinH` (`0`) and auto-inherit `shrink = flex`; inside an `Auto`-sized parent, `Fill`/`Spacer` also resolves to `0` | Set `.MinW(ui.Px(...))` / `.MinH(ui.Px(...))` on flexible children, and ensure the parent has a bounded size. |
 
 ### Run the Built-In Layout Auditor
@@ -72,28 +72,20 @@ It flags four layout issue kinds:
 When state changes but the screen stays stale, one of these five causes is almost always responsible:
 
 1. **Read `st.Peek()` instead of `st.Get(c)` inside a builder:** `Peek()` reads the current value *without* subscribing the enclosing `ui.Scope`. Use `st.Get(c)` inside builders, and reserve `st.Peek()` for event handlers, goroutines, or non-UI code.
-2. **Mutated a plain Go struct read inside `ui.Memo` or `ui.For`:** Clean `ui.Memo` and `ui.For` item scopes are skipped when their `deps` (or key) and subscribed `ui.State` / `ui.ContextKey` / `Env` values haven't changed. Store mutable fields in `ui.State[T]`{.ts-type}, include changed props in `ui.Memo`'s `deps`, or use `ui.Scope(c, fn)` when you want parent rebuilds to pass fresh Go props.
-3. **Mutated a slice or map in place:** Mutating elements of a slice or map backing store and passing the same header to `st.Set(...)` can miss updates or race with readers. Always clone slices/maps before mutating (e.g., `next := slices.Clone(st.Peek())`), or mutate inside `st.Update(func(v *T) { ... })` / call `st.Touch()`.
+2. **Mutated a plain Go struct behind a pointer read inside `ui.Memo` or `ui.For`:** Clean `ui.Memo[P comparable](c, props, fn)` subtrees are skipped when `props == prevProps` and subscribed `ui.State` / `ui.ContextKey` / `Env` / `Ref` focus reads haven't changed. `ui.For` automatically diffs comparable value items on parent rebuild, but pointer items (`*Item`) compare equal by pointer identity. Store mutable fields in `ui.State[T]`{.ts-type}, pass changed value props into `ui.Memo`, or use `ui.Scope(c, fn)` when you want parent rebuilds to pass fresh Go props.
+3. **Mutated a slice or map in place:** Mutating elements of a slice or map backing store and passing the same header to `st.Set(...)` can miss updates or race with readers. Always clone slices/maps before mutating (e.g., `next := slices.Clone(st.Peek())`) and write back with `st.Set(next)`, or call `st.Touch()` after an external in-place mutation.
 4. **`st.Set(v)` equality no-op:** For comparable types `T`, calling `st.Set(v)` with a value equal to the current value is an intentional no-op and does not wake scopes. Call `st.Touch()` if you explicitly need to force a rebuild.
-5. **Captured changing parent props inside `ui.Memo(c, struct{}{}, fn)`:** Unlike `ui.Scope(c, fn)` (which always re-runs when its parent rebuilds), `ui.Memo` skips `fn` whenever `deps == prevDeps` and inner subscriptions are clean.
-   - **Fix:** Include all plain Go parent props read by `fn` inside `ui.Memo`'s comparable `deps` struct, or switch to `ui.Scope(c, fn)`. *(Note: `c.Env()`, `c.TextScale()`, `c.HighContrast()`, `c.Viewport()`, and `c.Scale()` automatically subscribe active `Scope`/`Memo`/`For` scopes.)*
-
-::callout
-+++
-type = "warning"
-title = "Never re-enter State[T].Update on the same State"
-+++
-`State[T].Update(fn)` holds the state's mutex while `fn` runs. Never call `Peek()`, `Set()`, `Update()`, or `Touch()` on the **same** `State` inside `fn`—it will deadlock immediately.
-::
+5. **Captured changing parent variables inside `ui.Memo(c, props, fn)` instead of passing them in `props`:** Unlike `ui.Scope(c, fn)` (which always re-runs when its parent rebuilds), `ui.Memo` skips `fn` whenever `props == prevProps` and inner subscriptions are clean.
+   - **Fix:** Pass all plain Go parent values read by `fn` through the comparable `props` argument (prefer a named function `ui.Memo(c, props, renderPanel)` for 0 closure allocations), or switch to `ui.Scope(c, fn)`. *(Note: `c.Env()`, `c.TextScale()`, `c.HighContrast()`, `c.Viewport()`, and `c.Scale()` automatically subscribe active `Scope`/`Memo`/`For` scopes.)*
 
 ## 4. Why did my state, focus, or scroll reset on re-render?
 
-1. **Allocated state inside a builder with `ui.NewState` / `ui.NewScrollState` / `ui.NewRef`:**
-   Constructors named `New*` create a brand-new instance every time the builder runs, wiping out the previous value, scroll offset, or ref binding.
-   - **Fix:** For component-local state inside a builder, use `ui.UseState(c, init)`, `ui.UseRef(c)`, or `ui.Use(c, func() *ui.ScrollState { return ui.NewScrollState() })`. Reserve `ui.NewState` / `ui.NewScrollState` for long-lived model structs allocated outside the builder.
-2. **Conditional hooks (`ui.Use*`, `ui.UseState`, `ui.Task`, `ui.UseRef`) without `ui.Key`:**
-   Hook slots inside a scope are matched by positional call order unless wrapped in an explicit key. Putting `ui.UseState` inside an `if` branch shifts later hook slots when the condition flips, resetting state and emitting a `hook_type_mismatch` dev warning.
-   - **Fix:** Either hoist `Use*` calls unconditionally above the `if`, or wrap each conditional branch in a distinct `ui.Key(c, "branch-a", func() { ... })`.
+1. **Allocated state inside a builder with `ui.NewState`, `&ui.ScrollState{}`, or `&ui.Ref{}`:**
+   Allocating a fresh state, scroll controller, or ref inside a builder creates a brand-new instance every time the builder runs, wiping out the previous value, scroll offset, or ref binding.
+   - **Fix:** For component-local state inside a builder, use `ui.UseState(c, init)`, `ui.Use[ui.Ref](c)`, `ui.Use[ui.ScrollState](c)`, or bundle multiple zero-value `ui.State[T]`, `ui.Ref`, and `ui.ScrollState` fields into a single struct retained via `ui.Use[myState](c)`. Reserve `ui.NewState` and embedded struct fields for long-lived model structs allocated outside the builder.
+2. **Conditional retained slots (`ui.Use`, `ui.UseState`, `ui.Task`) without `ui.Key`:**
+   Retained slots inside a scope are matched by positional call order unless wrapped in an explicit key. Putting `ui.UseState` inside an `if` branch shifts later slots when the condition flips, resetting state and emitting a `hook_type_mismatch` dev warning.
+   - **Fix:** Hoist `ui.Use` / `ui.UseState` unconditionally above the `if` (ideally into a single `ui.Use[widgetState](c)` struct), or wrap each conditional branch in a distinct `ui.Key(c, "branch-a", func() { ... })`.
 3. **Using slice indices as keys in `ui.For`:**
    Keying items by loop index (`0, 1, 2, ...`) ties retained focus, cursor state, and FLIP animation identity to the slot rather than the item. Inserting or reordering shifts every subsequent item's state.
    - **Fix:** Always key `ui.For` by a stable domain identifier (e.g., `func(n *Note) int { return n.ID }`).
@@ -138,15 +130,15 @@ In dev mode (`go tool etch dev`) and headless tests (`ui/uitest`), Etch records 
 ::
 
 ::param-field{name="duplicate_ref" type="ui/ref.go"}
-Same `*ui.Ref` bound via `.Ref(r)` to two nodes in one build pass. Allocate one `ui.UseRef(c)` / `ui.NewRef()` per target node.
+Same `*ui.Ref` bound via `.Ref(r)` to two nodes in one build pass. Allocate one `ui.Use[ui.Ref](c)` or embedded `ui.Ref` field per target node.
 ::
 
 ::param-field{name="duplicate_use_key" type="ui/scope.go"}
-Two `ui.Use*` calls in the same parent and scope collided on the same key. Add distinct `ui.Key(...)` keys or wrap in `ui.For` / `ui.Scope`.
+Two `ui.Use` / `ui.UseState` calls in the same parent and scope collided on the same key. Add distinct `ui.Key(...)` keys or wrap in `ui.For` / `ui.Scope`.
 ::
 
 ::param-field{name="hook_type_mismatch" type="ui/scope.go"}
-Positional `Use` / `UseState` / `Task` / `UseRef` slot received a different Go type than the previous build (old slot disposed). Wrap conditional branches in `ui.Key(c, ...)`.
+Positional `Use` / `UseState` / `Task` slot received a different Go type than the previous build (old slot disposed). Wrap conditional branches in `ui.Key(c, ...)`.
 ::
 
 ::param-field{name="duplicate_key" type="ui/reconcile.go"}

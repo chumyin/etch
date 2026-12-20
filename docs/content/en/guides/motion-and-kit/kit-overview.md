@@ -18,7 +18,7 @@ import (
 
 ## Public-API-Only L3 Boundary
 
-`kit/*` handles WAI-ARIA roles/states, relationships (`Controls`, `DescribedBy`, `ErrorMessage`), live regions (`c.Announce`, `c.Alert`), roving tabindex, buffered typeahead, UTF-16 IME, safe-triangle submenu hover intent, focus restoration, and [`ui.Viewport`](../core/layout.md) virtualization. Your design system owns 100% of spacing, typography, color, motion, and child layout.
+`kit/*` handles WAI-ARIA roles/states, relationships (`Controls`, `DescribedBy`, `ErrorMessage`), live regions (`c.Announce`, `c.Alert`), roving tabindex, buffered typeahead, UTF-16 IME, safe-triangle submenu hover intent, focus restoration, and [`ui.ForN`](../core/layout.md) virtualization. Your design system owns 100% of spacing, typography, color, motion, and child layout.
 
 ::blueprint
 +++
@@ -70,7 +70,10 @@ func PrimaryButton(c *ui.Ctx, label string, onClick func()) ui.Handle {
 		PadXY(14, 8).
 		Radius(6).
 		Bg(ui.Hex(0x2563EB)).
-		Interactive(ui.Style{}.Bg(ui.Hex(0x1D4ED8)), ui.SpringSnappy()).
+		Interactive(ui.Interactive{
+			Hover:  ui.Style{}.Bg(ui.Hex(0x1D4ED8)),
+			Spring: ui.SpringSnappy(),
+		}).
 		Body(func() {
 			ui.Text(c, label, ui.TextStyle{Size: 13, Weight: 500}).Fg(ui.Hex(0xFFFFFF))
 		})
@@ -127,8 +130,8 @@ Every stateful `kit/*` widget isolates its dynamic reads inside [`ui.Scope`](../
 
 - Typing in `edit.TextInput` / `TextArea`, toggling `control.Switch`, dragging `control.Slider`, or hovering `overlay.Menu` stays local to that widget.
 - `collection.Table` uses per-column `ui.State[float32]` signals so column resizing updates only that column.
-- `overlay.Toaster` arms one keyed `ui.After` deadline for the earliest expiring toast — zero polling.
-- `nav.Segmented` animates its indicator pill via L1 [`ui.Spring`](./motion.md) + `BindTranslate`/`BindSize` with zero rebuilds.
+- `overlay.Toaster` arms one `c.WakeAfter` deadline for the earliest expiring toast — zero polling.
+- `nav.Segmented` animates its indicator pill via L1 [`ui.Spring`](./motion.md) + `h.Bind().TranslateX`/`TranslateY`/`Width`/`Height` with zero rebuilds.
 
 ## Generic `[T any]` Identity (`ItemKey` & `RowKey`)
 

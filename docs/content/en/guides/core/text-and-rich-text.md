@@ -1,21 +1,21 @@
 +++
 title = "Text and Rich Text"
 nav_title = "Text & Rich Text"
-description = "Render native-shaped typography with ui.Text, zero-rebuild ui.TextState, incremental ui.TextSource, clickable ui.RichText, Handle.Selectable, and gfx/text (CoreText, DirectWrite, Pango)."
+description = "Render native-shaped typography with ui.Text, incremental ui.TextSource, clickable ui.RichText, Handle.Selectable, and gfx/text (CoreText, DirectWrite, Pango)."
 +++
 
 # Text and Rich Text
 
-Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextState`, `ui.TextSource`, `ui.RichText`, `Handle.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
+Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Handle.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
 
 ::blueprint
 +++
-label = "Typography pipeline: ui.Text, TextState, TextSource, or RichText feeds the native Platform Shaper (CoreText/DirectWrite/Pango), runs Line Break, BiDi, and Truncation, and rasterizes to the shared GPU Glyph Atlas or extracts Vector Outlines."
+label = "Typography pipeline: ui.Text, TextSource, or RichText feeds the native Platform Shaper (CoreText/DirectWrite/Pango), runs Line Break, BiDi, and Truncation, and rasterizes to the shared GPU Glyph Atlas or extracts Vector Outlines."
 grid = [56, 13]
 parts = [
-  { id = "src", at = [0.5, 4.3], size = [11.5, 4.4], label = "ui.Text / Source", note = "TextState · RichText", fill = "solid" },
+  { id = "src", at = [0.5, 4.3], size = [11.5, 4.4], label = "ui.Text / Source", note = "Text · RichText", fill = "solid" },
   { id = "shape", at = [15, 4.3], size = [12, 4.4], label = "Native Shaper", note = "CoreText · DW · Pango", accent = true },
-  { id = "wrap", at = [30, 4.3], size = [11, 4.4], label = "Break & BiDi", note = "Balance · Ellipsis" },
+  { id = "wrap", at = [30, 4.3], size = [11, 4.4], label = "Break & BiDi", note = "Balance · Truncate" },
   { id = "atlas", at = [44, 1.4], size = [11.5, 3.8], label = "Glyph Atlas", note = "GPU bitmap pages", fill = "dots" },
   { id = "vec", at = [44, 7.6], size = [11.5, 3.8], label = "Vector Outlines", note = "text.GlyphPath", fill = "hatch" },
 ]
@@ -28,18 +28,17 @@ wires = [
 +++
 ::
 
-## `ui.Text`, `ui.TextState`, and `ui.TextSource`
+## `ui.Text`, `ui.TextSource`, and `ui.RichText`
 
 ### Choosing the Right Text Primitive
 
 | Primitive | Signature | When to Use |
 | :--- | :--- | :--- |
-| **`ui.Text`** | `ui.Text(c, s, styles...)` | Everyday labels, headings, paragraphs, and static/scope-driven text. |
-| **`ui.TextState`** | `ui.TextState(c, state, styles...)` | High-frequency reactive strings (`*ui.State[string]`)—updates leaf text directly **without rebuilding the enclosing Go scope**. |
+| **`ui.Text`** | `ui.Text(c, s, styles...)` | Everyday labels, headings, paragraphs, and reactive text inside a narrow [`ui.Scope`](./views-scopes-and-state.md). |
 | **`ui.TextSource`** | `ui.TextSource(c, src, styles...)` | Large, incrementally editable multi-paragraph documents backed by a `*text.Source` B-tree rope and lazy `text.DocLayout`. |
 | **`ui.RichText`** | `ui.RichText(c, spans...)` | Inline mixed-style text (colors, weights, italics, backgrounds, underlines, strikethroughs, and clickable inline links). |
 
-All four inherit ambient `ui.WithTextStyle` and `ui.WithFg` defaults from `env_cascade.go` and return a standard `ui.Handle`.
+All three inherit ambient `ui.WithTextStyle` and `ui.Provide(c, ui.EnvFg(), ...)` defaults from `env_cascade.go` and return a standard `ui.Handle`.
 
 ### Styling and Typography Modifiers on `Handle`
 
@@ -64,15 +63,13 @@ Convenient chainable modifiers on text handles:
 | Method | Effect |
 | :--- | :--- |
 | `.TextStyle(ui.TextStyle{...})` | Replaces style (merging over ambient `EnvTextStyle`). |
-| `.UpdateTextStyle(func(*ui.TextStyle))` | Mutates individual fields in place without clearing inherited fields. |
-| `.FontSize(dp)` / `.Weight(w)` | Shorthands over `UpdateTextStyle`. |
-| `.Fg(col)` | Text color (supports reactive `ui.StateColor` and `ui.Mix`). |
+| `.FontSize(dp)` / `.Weight(w)` | Shorthands to override font size or weight without clearing inherited style fields. |
+| `.Fg(col)` | Text color (supports static colors, `ui.Mix`, and L1 `h.Animate` / `h.Interactive`). |
 | `.NoWrap()` | Disables word wrapping (breaks only at explicit `\n`). |
 | `.MaxLines(n)` | Caps displayed lines to `n` (`0` = unlimited). |
-| `.Ellipsis()` | Shorthand for `.Truncate(ui.TruncateEnd)` and `.MaxLines(1)` (if `MaxLines` was `0`). |
-| `.Truncate(mode)` | `TruncateNone`, `TruncateEnd`, `TruncateMiddle` (great for file paths), or `TruncateStart`. |
+| `.Truncate(mode)` | `TruncateNone`, `TruncateEnd` (pair with `.MaxLines(1)` for single-line truncation), `TruncateMiddle` (great for file paths), or `TruncateStart`. |
 | `.TextAlign(a)` | `TextAlignStart` (default, BiDi-aware), `TextAlignCenter`, `TextAlignEnd`, `TextAlignLeft`, `TextAlignRight`. |
-| `.TextOpts(ui.TextOpts{...})` | Full layout options: `MaxLines`, `Ellipsis` (custom string, default `"…"`), `Truncate`, `NoWrap`, `NoBreakWords`, `Align`, `Justify`, `Balance`, `Pretty`, `Indent`, and low-level `Spans []text.Span`. |
+| `.TextOpts(ui.TextOpts{...})` | Full layout options: `MaxLines`, custom truncation marker (default `"…"`), `Truncate`, `NoWrap`, `NoBreakWords`, `Align`, `Justify`, `Balance`, `Pretty`, `Indent`, and low-level `Spans []text.Span`. |
 
 ```go [typography.go]
 ui.Col(c).W(ui.Px(360)).Gap(8).Body(func() {
@@ -139,7 +136,7 @@ For advanced typography via `TextOpts{Spans: ...}` or direct `gfx/text` calls, `
 
 ## Selectable Text (`Handle.Selectable`)
 
-Call `.Selectable(opts ...ui.SelectableOpts)` on a `ui.Text`, `ui.TextState`, `ui.TextSource`, `ui.RichText`, or an enclosing container box (it locates the first descendant text node automatically) to add full read-only text selection and copy support:
+Call `.Selectable(opts ...ui.SelectableOpts)` on a `ui.Text`, `ui.TextSource`, `ui.RichText`, or an enclosing container box (it locates the first descendant text node automatically) to add full read-only text selection and copy support:
 
 ```go [selectable_opts.go]
 type SelectableOpts struct {
@@ -187,7 +184,7 @@ Every `ui.View` owns a `*text.System`{.ts-type} (accessible via `c.TextSystem()`
 | **Windows** | **DirectWrite** (`dwrite_*_windows.go`) | ClearType / grayscale rasterization, DirectWrite font fallback & private app font collection, COLR/CPAL color emoji, `IDWriteGeometrySink` outlines. |
 | **Linux** | **Pango + HarfBuzz + Cairo/FreeType** (`pango_*_linux.go`) | Fontconfig fallback, desktop antialias/hinting/subpixel preferences (`SetFontRendering`), color emoji, FreeType/Cairo glyph outlines. |
 
-### Word Wrap, Typographic Polishing, and Ellipsis
+### Word Wrap, Typographic Polishing, and Truncation
 
 `text.Params` controls line breaking and truncation cleanly across all three backends:
 
@@ -246,11 +243,11 @@ Pass a `*text.Source` straight to `ui.TextSource(c, src, style)` to use this inc
 
 ## Common Pitfalls
 
-1. **Expecting `ui.Text` to truncate without setting width or `Shrink`:** `.Ellipsis()` automatically enables horizontal shrink (`Shrink(1)`) inside a `Row`, but if the parent `Row` itself is `W(ui.Auto)` (unconstrained), there is no outer bound to truncate against. Give the enclosing `Row` or container a constrained width (`W(ui.Fill)` or `MaxW`).
-2. **Updating a 60 Hz counter with `ui.Text(c, fmt.Sprintf(...))` inside a large scope:** Rebuilds the entire enclosing scope on every tick. Use `ui.TextState(c, counterStr)` or isolate the text inside a tight [`ui.Scope`](./views-scopes-and-state.md).
+1. **Expecting `ui.Text` to truncate without setting width or `Shrink`:** `.Truncate(...)` automatically enables horizontal shrink (`Shrink(1)`) inside a `Row`, but if the parent `Row` itself is `W(ui.Auto)` (unconstrained), there is no outer bound to truncate against. Give the enclosing `Row` or container a constrained width (`W(ui.Fill)` or `MaxW`).
+2. **Updating a 60 Hz counter with `ui.Text(c, fmt.Sprintf(...))` inside a large scope:** Rebuilds the entire enclosing scope on every tick. Isolate the `ui.Text` read inside a tight leaf [`ui.Scope`](./views-scopes-and-state.md) (with fixed size if layout does not change) so only that single retained segment updates.
 3. **Registering embedded fonts after creating windows:** Call `text.RegisterAppFont(...)` during startup (e.g., `init()` or before `App.Run()`) so the initial frame shapes with your custom font immediately rather than falling back and flashing.
 4. **Assuming byte offsets equal rune or UTF-16 offsets:** `ui.RichText` / `text.Span.End` / `text.Layout` carets use **rune offsets**; `sys/input.TextInputClient` (OS IME) uses **UTF-16 code units**. Never mix them when writing custom editors.
-5. **Shaping a 50,000-line file inside a single `ui.Text(c, hugeString)`:** A single `ui.Text` lays out as one block. Use `ui.TextSource(c, src)` (backed by `text.DocLayout`) or [`ui.Viewport`](./layout.md) for huge multi-paragraph documents.
+5. **Shaping a 50,000-line file inside a single `ui.Text(c, hugeString)`:** A single `ui.Text` lays out as one block. Use `ui.TextSource(c, src)` (backed by `text.DocLayout`) or [`ui.ForN`](./layout.md) for huge multi-paragraph documents.
 
 ## See Also
 

@@ -190,9 +190,9 @@ Enabled automatically in `etch dev --live` and `ui/uitest` (or via `dv.SetDiagno
 | :--- | :--- | :--- |
 | `layout_cycle` | `OnLayout` state write exceeded 3 relayout passes in one frame | Guard `State.Set` so unchanged bounds do not re-trigger. |
 | `constraint_conflict` | `MinW > MaxW`, `MinH > MaxH`, or `NaN`/`Inf` bounds | Keep bounds ordered and finite. |
-| `duplicate_ref` | Same `*ui.Ref` attached to multiple nodes in one build | Use one `ui.UseRef(c)` / `ui.NewRef()` per node. |
+| `duplicate_ref` | Same `*ui.Ref` attached to multiple nodes in one build | Use one `ui.Use[ui.Ref](c)` or embedded `ui.Ref` field per node. |
 | `duplicate_use_key` | Duplicate `ui.Use` key under one parent in a scope | Pass distinct `ui.Key(...)` or wrap in `ui.For` / `ui.Scope`. |
-| `hook_type_mismatch` | Conditional hook shifted a positional slot onto another type | Keep hooks unconditional or guard branches with `ui.Key(...)`. |
+| `hook_type_mismatch` | Conditional `ui.Use` / `ui.UseState` / `ui.Task` shifted a positional slot onto another type | Keep retained slots unconditional (or bundle into one `ui.Use[T](c)` struct) or guard branches with `ui.Key(...)`. |
 | `duplicate_key` | Duplicate sibling `ui.NodeKey` under one parent | Use unique stable keys in `ui.For` / `ui.Key`. |
 
 ## Appendix: `ETCHFRM2` Wire Format

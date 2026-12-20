@@ -87,20 +87,20 @@ Unlike immediate-mode frameworks that allocate a fresh widget tree every frame�
 
 - **Core dense tables (`pagedTable`):** `headers` (`nodeHeader`), `styles` (`layoutStyle`), `boxes` (`layoutBox`), `visuals` (`visualFacet`), and `caches` (`measureCacheSlot`).
 - **Pooled tables:** `textPool` and `interactPool` with free lists, allocated only for nodes that render text or handle input.
-- **Sparse feature maps:** `borders`, `shadows`, `brushes`, `transforms`, `filters`, `grids`, `draws`, `images`, `svgs`, `scrolls`, `materials`, `portals`, `anchors`, `accesses`—paid for only on nodes that opt into them.
+- **Sparse feature maps:** `borders`, `shadows`, `brushes`, `transforms`, `filters`, `grids`, `draws`, `images`, `svgs`, `scrolls`, `materials`, `portals`, `unmounts`, `accesses`—paid for only on nodes that opt into them.
 
 ### Value Handles & Fine-Grained Scopes
 
 - **`ui.Handle`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Float` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
-- **[`ui.Scope`](../core/views-scopes-and-state.md) & `ui.Memo`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo` subtrees (and unchanged `ui.For` item scopes) are skipped completely without invoking their Go closures, preserving their entire retained node subtree and cached layout.
-- **Zero-rebuild leaf bindings**: `ui.TextState`, `ui.StateColor`, and `ui.StateFloat` attach direct leaf subscribers (`leafSubs`) that patch text, color, or L1 channels directly without re-running even the enclosing scope closure.
-- **Keyed & auto-virtualized `ui.For`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items. Inside a scrollable `Col` or `Row`, `ui.For` maintains an internal Fenwick prefix tree (`forList`) to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
+- **Zero-value embeddable controllers:** `ui.State[T]`, `ui.Ref`, and `ui.ScrollState` are usable at their zero value inside plain Go structs. Combined with `ui.Use[T](c, init...) *T`, a stateful widget allocates a single struct on mount instead of separate per-hook allocations.
+- **[`ui.Scope`](../core/views-scopes-and-state.md) & `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `Context`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
+- **Keyed & auto-virtualized `ui.For` / `ui.ForN`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items; for comparable item types, `ui.For` automatically diffs `item != prevItem` on parent rebuild. Both `ui.For` (slice-backed) and `ui.ForN` (count-indexed) share the same Fenwick/uniform prefix tree (`forList`) inside scrollable `Col` or `Row` containers to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
 
-### Layout Cache & Relayout Boundaries
+### Layout Cache & Scope-Local Relayout
 
 - `ui.View.layoutAll` checks `nodeDirtyAnyLayout` and caches per-node measure/arrange results in `measureCacheSlot`.
-- When only inner scopes rebuilt and did not alter their outer box constraints, **scope-local relayout (`tryScopeLocalRelayout`)** and explicit **`RelayoutBoundary()`** subtrees finish layout without walking the full tree.
-- Layout supports Flexbox (`Row`/`Col`), `Wrap`, CSS-style `Grid` (`TrackFixed`, `TrackFr`, `TrackMinMax`, `TrackAuto`, `TrackMinContent`, `TrackMaxContent`, `TrackFitContent`), `ZStack`, floating/inset overlays, `AnchorTo` viewport-clamped positioning, and `CustomLayout`.
+- When only inner scopes rebuilt and did not alter their outer box constraints, **scope-local relayout (`tryScopeLocalRelayout`)** finishes layout without walking the full tree.
+- Layout supports Flexbox (`Row`/`Col`), `Wrap`, CSS-style `Grid` (`TrackFixed`, `TrackFr`, `TrackMinMax`, `TrackAuto`, `TrackMinContent`, `TrackMaxContent`, `TrackFitContent`), `ZStack`, floating/inset overlays, viewport-clamped anchored portals (`PortalOpts.AnchorRef`), and `CustomLayout`.
 
 ### Retained-Segment Emission
 
@@ -118,8 +118,8 @@ L2 emits into L1 `SceneStore` using a **unified retained-segment model** (`emit_
 
 - **Channel kinds:** Springs (`motion.SpringState`), cubic-bezier / custom-curve transitions (`motion.TransitionState`), looping/ambient tweens (`motion.TweenState`), momentum/rubber-band scroll channels (`motion.ScrollState`), and reactive expression channels (`ChanExpr` topological DAG: `Lerp`, `Clamp`, `Smoothstep`, `Add`, `Mul`, `Remap`).
 - **In-place scene patching:** Every `StepFrame(dt, now)`, `ChannelBank.StepAll` advances only `activeList` channels, evaluates topological expressions, updates hierarchical `TransformNode` matrices, and writes mutated colors/transforms/clips directly into `GPUScene` CPU pools while recording exact damage bounds in `DirtyGrid`. L2 Go code never runs during an animation.
-- **Transient Hover Leasing (`channel_hover.go`):** `.Interactive(ui.Style{...}, spring)` registers declarative hover specs in `SceneMeta.ChannelBinds` with **zero idle channels allocated**. Only when the pointer enters a node does `ChannelBank` lease a lightweight `hoverLease` spring; once the pointer leaves and the spring settles back to `0`, the lease is reclaimed automatically.
-- **2D L1 FLIP (`channel_flip.go`):** `.LayoutTransition(ui.LayoutTransitionOpts{Position, Size, Spring})` snapshots each keyed node's bounds across `CommitScene` boundaries. When a node moves or resizes (for example, reordering a `ui.For` list), `ChannelBank` computes the delta `(dx, dy, dw, dh)` and springs it back to zero in L1—including mid-flight retargeting (`OffsetValue`) if another reorder happens before the first settles.
+- **Transient Interactive Leasing (`channel_interactive.go`):** `.Interactive(ui.Interactive{Hover, Press, Focus, Spring, Source})` registers declarative Hover, Press, and FocusVisible specs (supporting `Bg`, `Fg`, `Border`, `Opacity`, `Scale`, and `TranslateX`/`TranslateY`) in `SceneMeta.ChannelBinds` with **zero idle channels allocated**. Only when a node is hovered, pressed, or keyboard-focused does `ChannelBank` lease lightweight transient springs; once inactive and settled back to `0`, the leases are reclaimed automatically.
+- **Implicit L1 Property & FLIP Animation (`channel_anim.go`):** `.Animate(ui.Anim{Spring, Transition, Layout, Size})` snapshots each animated node's committed visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional layout bounds across `CommitScene` boundaries. When any animated property or layout rect changes (for example, reordering a `ui.For` list or toggling a theme/selection state), `ChannelBank` leases zero-pointer GPU springs or transitions in L1—preserving velocity on mid-flight retargeting and releasing the lease on settle with zero idle channel cost.
 
 ### 4.2 `HitIndex` & `Router`
 

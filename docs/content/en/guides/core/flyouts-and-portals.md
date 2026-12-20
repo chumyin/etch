@@ -1,7 +1,7 @@
 +++
 title = "Flyouts and Portals"
 nav_title = "Flyouts & Portals"
-description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.OpenFlyout, FitContent) and in-window ui.Portal layers, with anchoring, modal stacks, focus traps, and live-mode proxying."
+description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.OpenFlyout, FitContent) and in-window Handle.Portal layers, with anchoring, modal stacks, focus traps, and live-mode proxying."
 +++
 
 # Flyouts and Portals
@@ -9,7 +9,7 @@ description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.
 Floating UI comes in two forms:
 
 1. **OS-backed Flyouts** (`etch.NewFlyout`, `c.OpenFlyout`) — Real borderless child OS windows (or tray popovers) that escape parent window bounds, cast OS shadows, and support native macOS `NSPopover`/vibrancy.
-2. **In-window Portals** (`ui.Portal`, `Handle.AnchorTo`) — Retained subtrees inside the existing `ui.View` that break out of clipping/scroll containers and join a managed z-order and modal stack.
+2. **In-window Portals** (`Handle.Portal`, `PortalOpts.AnchorRef`) — Retained subtrees inside the existing `ui.View` that break out of clipping/scroll containers and join a managed z-order and modal stack.
 
 ::blueprint
 +++
@@ -32,7 +32,7 @@ notes = [
   { to = "flyout", at = [26, 5.3], text = "Escapes window bounds (WorkArea clamp)" },
   { to = "tip", at = [26, 8.5], text = "kit/overlay.Tooltip · ModalExempt" },
   { to = "toast", at = [26, 11.5], text = "kit/overlay.Toaster · ModalExempt" },
-  { to = "modal", at = [26, 14.5], text = "Blocks pointer below; add FocusTrap for Tab" },
+  { to = "modal", at = [26, 14.5], text = "Blocks pointer below; set FocusTrap for Tab" },
   { to = "portal", at = [26, 17.5], text = "Viewport-relative when Inset* is set" },
   { to = "app", at = [26, 20.5], text = "Base ui.View surface" },
 ]
@@ -41,7 +41,7 @@ notes = [
 
 ## When to Choose Flyout vs. Portal
 
-| Criterion | OS Flyout (`etch.NewFlyout` / `c.OpenFlyout`) | In-Window Portal (`ui.Portal` / `Handle.Portal`) |
+| Criterion | OS Flyout (`etch.NewFlyout` / `c.OpenFlyout`) | In-Window Portal (`Handle.Portal`) |
 | :--- | :--- | :--- |
 | **Can overflow parent window edges?** | **Yes** — clamped to the display's `WorkArea`, not the window. | **No** — clamped to the window's DIP viewport. |
 | **System tray menus / popovers** | **Yes** (`FlyoutOptions.Tray`). | No (requires an existing window surface). |
@@ -173,28 +173,28 @@ Wayland compositors do not clip flyouts to `CornerRadius` or draw system menu bo
 Inside any `ui.View`, prefer `c.OpenFlyout` over calling `etch.NewFlyout` directly. It reuses the parent's GPU/text caches, wires `FitContent: true` automatically, and returns a `*ui.Flyout`{.ts-type} handle (`Show(focus bool)`, `Focus()`, `SetAnchor(geom.RectF)`, `Invalidate()`, `Close()`, `OnClose(func()) (off func())`):
 
 ```go [menu_button.go]
-type flyoutCloser struct{ state *ui.State[*ui.Flyout] }
+type menuButtonState struct {
+	Btn    ui.Ref
+	Flyout ui.State[*ui.Flyout]
+}
 
-func (fc flyoutCloser) Dispose() {
-	if f := fc.state.Peek(); f != nil {
+func (s *menuButtonState) Dispose() {
+	if f := s.Flyout.Peek(); f != nil {
 		f.Close()
 	}
 }
 
 func MenuButton(c *ui.Ctx) {
-	btnRef := ui.UseRef(c)
-	flyout := ui.UseState[*ui.Flyout](c, nil)
+	// Zero-value embeddable Ref + State + automatic unmount cleanup in 1 allocation:
+	s := ui.Use[menuButtonState](c)
 
-	// Close the flyout automatically if this scope unmounts while open.
-	ui.Use(c, func() flyoutCloser { return flyoutCloser{state: flyout} })
-
-	ui.Box(c).Ref(btnRef).PadXY(12, 6).Radius(6).Bg(ui.Hex(0x334155)).
+	ui.Box(c).Ref(&s.Btn).PadXY(12, 6).Radius(6).Bg(ui.Hex(0x334155)).
 		OnClick(func(*ui.InputEvent) {
-			if f := flyout.Peek(); f != nil {
+			if f := s.Flyout.Peek(); f != nil {
 				f.Close()
 				return
 			}
-			bounds, ok := btnRef.Bounds()
+			bounds, ok := s.Btn.Bounds()
 			if !ok {
 				return
 			}
@@ -220,8 +220,8 @@ func MenuButton(c *ui.Ctx) {
 			if f == nil {
 				return // Headless or unsupported host
 			}
-			f.OnClose(func() { flyout.Set(nil) })
-			flyout.Set(f)
+			f.OnClose(func() { s.Flyout.Set(nil) })
+			s.Flyout.Set(f)
 			f.Show(true)
 		}).
 		Body(func() {
@@ -240,9 +240,9 @@ Under [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) liv
 - `PlaceFlyout` updates cached surface metrics locally and sends a `WinOpPlaceFlyout` message so anchor updates and `FitContent` resizes stay in sync.
 - Flyouts are excluded from dev hot-reload window-geometry snapshots (`captureDevReloadSnapshot`) and do not overwrite the active main window tracking ID in the dev client.
 
-## In-Window Portals (`ui.Portal`)
+## In-Window Portals (`Handle.Portal`)
 
-A **Portal** is a floating UI subtree (`ui.Portal(c, opts)` or `Box(c).Portal(opts)`) inside the current `ui.View`. Marking a node as a portal automatically sets both `nodeFlagPortal` and `nodeFlagFloat`, makes it hit-test opaque (`hit.FlagOpaque`), and registers it in the view's managed portal stack.
+A **Portal** is a floating UI subtree (`ui.Box(c).Portal(opts)`) inside the current `ui.View`. Marking a node as a portal automatically sets both `nodeFlagPortal` and `nodeFlagFloat`, makes it hit-test opaque (`hit.FlagOpaque`), and registers it in the view's managed portal stack.
 
 ### `ui.PortalOpts` and `DismissReason`
 
@@ -263,8 +263,8 @@ type PortalOpts struct {
 	ModalExempt      bool               // Exempts this portal (e.g. a toast layer) from lower/sibling modal blocking
 	DismissOnOutside bool               // Invokes OnDismiss(DismissOutside) on primary-button press outside portal
 	DismissOnEscape  bool               // Invokes OnDismiss(DismissEscape) on unhandled Escape key
-	FocusTrap        bool               // Automatically calls Handle.FocusTrap() on the portal root
-	AnchorRef        *Ref               // Shorthand: calls Handle.AnchorTo(AnchorRef, Anchor)
+	FocusTrap        bool               // Traps Tab traversal & restores focus on unmount (FocusNode{Trap: true, RestoreFocus: true})
+	AnchorRef        *Ref               // Positions portal relative to target node using Anchor options
 	Anchor           AnchorOpts         // Positioning options when AnchorRef != nil
 	OnDismiss        func(DismissReason)
 }
@@ -292,7 +292,7 @@ title = "Critical Portal & FocusTrap semantics"
 - **Positioning rule (`Inset*` switches to viewport):** Declaring **any** `Inset*` modifier (`Inset`, `InsetTop`, `InsetRight`, `InsetBottom`, `InsetLeft`) switches the portal from parent-relative positioning to the **full window viewport**—even when declared deep inside a clipped or scrolled subtree. Without any `Inset*` (and without `AnchorRef`), the portal lays out relative to its parent box.
 ::
 
-### Modal Dialog Example with `ui.Portal`
+### Modal Dialog Example with `Handle.Portal`
 
 ```go [confirm_modal.go]
 func ConfirmModal(c *ui.Ctx, open *ui.State[bool], onConfirm func()) {
@@ -302,7 +302,7 @@ func ConfirmModal(c *ui.Ctx, open *ui.State[bool], onConfirm func()) {
 	closeModal := func() { open.Set(false) }
 
 	// Full-viewport backdrop + centered dialog inside a modal Portal.
-	ui.Portal(c, ui.PortalOpts{
+	ui.Box(c).Portal(ui.PortalOpts{
 		Modal:            true,
 		DismissOnOutside: true,
 		DismissOnEscape:  true,
@@ -330,13 +330,11 @@ func ConfirmModal(c *ui.Ctx, open *ui.State[bool], onConfirm func()) {
 }
 ```
 
-## Anchoring In-Window Overlays (`Handle.AnchorTo` vs. `Handle.Anchor`)
+## Anchoring In-Window Overlays (`PortalOpts.AnchorRef` and `Handle.OnLayout` / `OnUnmount`)
 
-Etch has two distinct anchor methods on `ui.Handle`—do not confuse them:
+### 1. Anchoring a Portal with `PortalOpts.AnchorRef` + `ui.AnchorOpts`
 
-### 1. `Handle.AnchorTo(target *ui.Ref, opts ...ui.AnchorOpts)`
-
-Positions a floating node (or `ui.Portal` via `PortalOpts.AnchorRef`) next to a target node measured by `*ui.Ref` during the post-layout `resolveAnchors` pass:
+Set `AnchorRef` and `Anchor` on `ui.PortalOpts` to position a portal next to a target node measured by `*ui.Ref` during the post-layout `resolveAnchors` pass:
 
 ```go [anchor_opts.go]
 type AnchorOpts struct {
@@ -358,13 +356,13 @@ How `resolveAnchors` computes position:
 4. Unless `NoClamp: true`, clamps both X and Y inside the viewport inset by `Margin`.
 
 ```go [anchored_popover.go]
-triggerRef := ui.UseRef(c)
+triggerRef := ui.Use[ui.Ref](c)
 ui.Box(c).Ref(triggerRef).Body(func() {
 	ui.Text(c, "Hover or click me")
 })
 
 if showTip.Get(c) {
-	ui.Portal(c, ui.PortalOpts{
+	ui.Box(c).Portal(ui.PortalOpts{
 		DismissOnOutside: true,
 		DismissOnEscape:  true,
 		AnchorRef:        triggerRef,
@@ -381,29 +379,30 @@ if showTip.Get(c) {
 }
 ```
 
-### 2. `Handle.Anchor(fn func(a *ui.NodeAnchor))`
+### 2. Tracking Live Geometry & Lifecycle (`Handle.OnLayout` + `Handle.OnUnmount`)
 
-`Handle.Anchor` is an **observation hook**, not a positioning modifier. After layout and scene emission, Etch invokes `fn` whenever the node's resolved `Bounds`, `VisibleRect`, `Scale`, or `Visible` state updates. Assign `a.OnUnmount` inside `fn` to run cleanup when the node unmounts or the callback is cleared (`Handle.Anchor(nil)`).
+To sync an external OS flyout's `SetAnchor(bounds)` continuously as a scrolled element moves (or clean up native/external resources when a node unmounts), combine `.OnLayout(func(bounds, visible geom.RectF))` and `.OnUnmount(func())`:
 
-```go [node_anchor.go]
-type NodeAnchor struct {
-	OnUnmount   func()
-	Bounds      geom.RectF // Resolved viewport bounds in DIPs
-	VisibleRect geom.RectF // Clipped visible intersection in DIPs
-	Scale       float32    // Display scale factor
-	Visible     bool       // Alive, not hidden, and VisibleRect has non-zero area
-}
+```go [track_flyout.go]
+ui.Box(c).
+	OnLayout(func(bounds, _ geom.RectF) {
+		if f := flyout.Peek(); f != nil {
+			f.SetAnchor(bounds)
+		}
+	}).
+	OnUnmount(func() {
+		if f := flyout.Peek(); f != nil {
+			f.Close()
+		}
+	})
 ```
-
-Use `Handle.Anchor` when embedding external/native views or syncing an external OS flyout's `SetAnchor(a.Bounds)` continuously as a scrolled element moves.
 
 ## Common Pitfalls
 
 1. **Drawing an opaque background inside a vibrant/popover flyout:** Always check `c.Env().ShowsMaterial` inside a flyout built with `Popover: true` or `Vibrancy != ""` and paint `ui.Transparent()` when `true`, falling back to an opaque surface color only when `false` (e.g., Linux or reduced transparency).
-2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.View` and OS window. Register a disposer via `ui.Use` (implementing `Dispose()` or `Close() error`) to close it when the triggering scope unmounts.
+2. **Leaking an open `*ui.Flyout` on unmount:** A flyout opened with `c.OpenFlyout` owns a child `ui.View` and OS window. Close it via a `ui.Use` `Dispose()` method or `Handle.OnUnmount` when the triggering scope unmounts.
 3. **Forgetting `c.OpenFlyout` can return `nil`:** In headless mode (or tests without `uitest.MockFlyoutHost`), `OpenFlyout` returns `nil`. Guard the returned handle before calling `Show`/`OnClose`.
-4. **Confusing `Handle.Anchor` and `Handle.AnchorTo`:** Use `Handle.AnchorTo(ref, opts)` (or `PortalOpts.AnchorRef`) to position an in-window overlay relative to a widget; use `Handle.Anchor(fn)` to observe a widget's resolved `Bounds`/`VisibleRect`.
-5. **Modal backdrop click bubbling into dialog content:** When placing a modal card inside a full-viewport `ui.Portal` with `DismissOnOutside: true`, the click-outside check tests whether the clicked node is a descendant of the portal root. If your backdrop *is* the portal root, clicking the backdrop is *inside* the portal—either handle backdrop clicks explicitly on the backdrop (with `e.StopPropagation()` on the card) or put the backdrop in a sibling node below the portal card.
+4. **Modal backdrop click bubbling into dialog content:** When placing a modal card inside a full-viewport `Handle.Portal` with `DismissOnOutside: true`, the click-outside check tests whether the clicked node is a descendant of the portal root. If your backdrop *is* the portal root, clicking the backdrop is *inside* the portal—either handle backdrop clicks explicitly on the backdrop (with `e.StopPropagation()` on the card) or put the backdrop in a sibling node below the portal card.
 
 ## See Also
 

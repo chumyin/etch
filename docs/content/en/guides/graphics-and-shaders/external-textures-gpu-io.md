@@ -88,7 +88,7 @@ ui.Texture(c, videoTex, ui.TextureOpts{
 ::
 ::tab{label="Canvas.DrawTexture" value="canvas" badge="Custom 2D"}
 ```go [canvas_texture.go]
-ui.Draw(c, func(cv *ui.Canvas, r geom.RectF) {
+ui.Box(c).Size(ui.Px(640), ui.Px(360)).Draw(func(cv *ui.Canvas, r geom.RectF) {
 	cv.DrawTexture(r, videoTex, geom.RectF{W: 1, H: 1}, ui.Color{}, 8, false)
 })
 ```

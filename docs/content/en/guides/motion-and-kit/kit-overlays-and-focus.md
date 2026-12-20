@@ -138,18 +138,19 @@ Even with zero-duration transitions, `Dialog` keeps its invisible untrapped port
 
 ```go [dialog.go]
 dialogOpen := ui.UseState(c, false)
-cancelRef := ui.UseRef(c)
+cancelRef := ui.Use[ui.Ref](c)
 
 overlay.Dialog(c, dialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
-	d.Backdrop.Bg(ui.WithAlpha(c, ui.Hex(0x000000), ui.Lerp(c, 0, 0.55, d.State.Progress)))
+	d.Backdrop.Bg(ui.Mix(c, ui.Transparent(), ui.RGBA(0, 0, 0, 0.55), d.State.Progress))
 	d.SetInitialFocus(cancelRef)
 
-	d.Panel.W(ui.Px(380)).PadAll(20).Gap(12).Radius(12).
+	panel := d.Panel.W(ui.Px(380)).PadAll(20).Gap(12).Radius(12).
 		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x334155))).
-		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 24, OffsetY: 10}).
-		BindOpacity(d.State.Progress).
-		BindScale(ui.Lerp(c, 0.96, 1.0, d.State.Progress)).
-		Body(func() {
+		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 24, OffsetY: 10})
+	panel.Bind().
+		Opacity(d.State.Progress).
+		Scale(ui.Lerp(c, 0.96, 1.0, d.State.Progress))
+	panel.Body(func() {
 			ui.Text(c, "Rename Project", ui.TextStyle{Size: 16, Weight: 600})
 			ui.Text(c, "Choose a new display name for this workspace.", ui.TextStyle{Size: 13}).Fg(ui.Hex(0x94A3B8))
 			ui.Row(c).W(ui.Fill).Justify(ui.AlignEnd).Gap(8).Body(func() {
@@ -170,11 +171,11 @@ overlay.Dialog(c, dialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
 ```go [alert_dialog.go]
 confirmDelete := ui.UseState(c, false)
 overlay.AlertDialog(c, confirmDelete, func(c *ui.Ctx, d overlay.DialogParts) {
-	d.Backdrop.Bg(ui.WithAlpha(c, ui.Hex(0x000000), ui.Lerp(c, 0, 0.6, d.State.Progress)))
-	d.Panel.W(ui.Px(340)).PadAll(20).Gap(12).Radius(12).
-		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x7F1D1D))).
-		BindOpacity(d.State.Progress).
-		Body(func() {
+	d.Backdrop.Bg(ui.Mix(c, ui.Transparent(), ui.RGBA(0, 0, 0, 0.6), d.State.Progress))
+	panel := d.Panel.W(ui.Px(340)).PadAll(20).Gap(12).Radius(12).
+		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x7F1D1D)))
+	panel.Bind().Opacity(d.State.Progress)
+	panel.Body(func() {
 			ui.Text(c, "Delete file permanently?", ui.TextStyle{Size: 15, Weight: 600})
 			ui.Row(c).W(ui.Fill).Justify(ui.AlignEnd).Gap(8).Body(func() {
 				control.Button(c, d.Close, control.ButtonOpts{Label: "Cancel"}).
@@ -194,11 +195,11 @@ overlay.AlertDialog(c, confirmDelete, func(c *ui.Ctx, d overlay.DialogParts) {
 ```go [sheet.go]
 inspectorOpen := ui.UseState(c, false)
 overlay.Sheet(c, inspectorOpen, overlay.SheetRight, func(c *ui.Ctx, d overlay.DialogParts) {
-	d.Backdrop.Bg(ui.WithAlpha(c, ui.Hex(0x000000), ui.Lerp(c, 0, 0.4, d.State.Progress)))
-	d.Panel.W(ui.Px(320)).PadAll(16).Gap(12).
-		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x1E293B))).
-		BindTranslateX(ui.Lerp(c, 320, 0, d.State.Progress)).
-		Body(func() {
+	d.Backdrop.Bg(ui.Mix(c, ui.Transparent(), ui.RGBA(0, 0, 0, 0.4), d.State.Progress))
+	panel := d.Panel.W(ui.Px(320)).PadAll(16).Gap(12).
+		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x1E293B)))
+	panel.Bind().TranslateX(ui.Lerp(c, 320, 0, d.State.Progress))
+	panel.Body(func() {
 			ui.Text(c, "Inspector", ui.TextStyle{Size: 15, Weight: 600})
 			renderInspectorFields(c)
 		})
@@ -264,11 +265,11 @@ overlay.Popover(c, filterOpen,
 		})
 	},
 	func(c *ui.Ctx, p overlay.PopoverContent) {
-		p.Handle.W(ui.Px(220)).PadAll(12).Gap(8).Radius(8).
+		pop := p.Handle.W(ui.Px(220)).PadAll(12).Gap(8).Radius(8).
 			Bg(ui.Hex(0x1E293B)).Border(ui.Stroke(1, ui.Hex(0x334155))).
-			Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6}).
-			BindOpacity(p.State.Progress).
-			Body(func() {
+			Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6})
+		pop.Bind().Opacity(p.State.Progress)
+		pop.Body(func() {
 				ui.Text(c, "Filter by status", ui.TextStyle{Size: 12, Weight: 600})
 				control.Button(c, p.Close, control.ButtonOpts{Label: "Apply"}).
 					PadXY(10, 5).Radius(5).Bg(ui.Hex(0x2563EB)).
@@ -285,10 +286,10 @@ badge := ui.Row(c).PadXY(8, 4).Radius(6).Bg(ui.Hex(0x1E293B)).Body(func() {
 	ui.Text(c, "ℹ", ui.TextStyle{Size: 13})
 })
 overlay.AttachPopover(c, badge, infoOpen, func(c *ui.Ctx, p overlay.PopoverContent) {
-	p.Handle.W(ui.Px(200)).PadAll(10).Radius(8).
-		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x334155))).
-		BindOpacity(p.State.Progress).
-		Body(func() {
+	pop := p.Handle.W(ui.Px(200)).PadAll(10).Radius(8).
+		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, ui.Hex(0x334155)))
+	pop.Bind().Opacity(p.State.Progress)
+	pop.Body(func() {
 			ui.Text(c, "Synced 2 seconds ago.", ui.TextStyle{Size: 12})
 		})
 }, overlay.PopoverOpts{Label: "Sync status", Transition: ui.TransitionDefault()})
@@ -319,12 +320,12 @@ overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 				})
 			},
 			func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
-				h.PadXY(8, 5).Radius(6).Bg(ui.Hex(0x020617)).
-					Border(ui.Stroke(1, ui.Hex(0x334155))).
-					BindOpacity(st.Progress).
-					Body(func() {
-						ui.Text(c, "Save document", ui.TextStyle{Size: 12}).Fg(ui.Hex(0xF8FAFC))
-					})
+				tip := h.PadXY(8, 5).Radius(6).Bg(ui.Hex(0x020617)).
+					Border(ui.Stroke(1, ui.Hex(0x334155)))
+				tip.Bind().Opacity(st.Progress)
+				tip.Body(func() {
+					ui.Text(c, "Save document", ui.TextStyle{Size: 12}).Fg(ui.Hex(0xF8FAFC))
+				})
 			},
 			overlay.TooltipOpts{Label: "Save document", Transition: ui.TransitionDefault()},
 		)
@@ -334,12 +335,12 @@ overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 			Body(func() { ui.Text(c, "Share", ui.TextStyle{Size: 12}) })
 
 		overlay.AttachTooltip(c, shareBtn, func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
-			h.PadXY(8, 5).Radius(6).Bg(ui.Hex(0x020617)).
-				Border(ui.Stroke(1, ui.Hex(0x334155))).
-				BindOpacity(st.Progress).
-				Body(func() {
-					ui.Text(c, "Copy shareable link", ui.TextStyle{Size: 12}).Fg(ui.Hex(0xF8FAFC))
-				})
+			tip := h.PadXY(8, 5).Radius(6).Bg(ui.Hex(0x020617)).
+				Border(ui.Stroke(1, ui.Hex(0x334155)))
+			tip.Bind().Opacity(st.Progress)
+			tip.Body(func() {
+				ui.Text(c, "Copy shareable link", ui.TextStyle{Size: 12}).Fg(ui.Hex(0xF8FAFC))
+			})
 		}, overlay.TooltipOpts{Label: "Copy shareable link", Transition: ui.TransitionDefault()})
 	})
 })
@@ -358,7 +359,7 @@ Shared engine supporting 7 `MenuItemKind` entries (`MenuAction`, `MenuCheckbox`,
 | `overlay.MenuBar` | `MenuBar(c, sections, renderTrigger, renderItem, opts...) ui.Handle` | Horizontal `RoleMenuBar` with hover-switch while open |
 | `overlay.EditMenuItems` | `EditMenuItems(enabled, run) []MenuItem` | Standard Cut / Copy / Paste / Select All with platform shortcuts |
 
-Setting :hl[`Flyout: true`]{color="accent" variant="soft"} upgrades root and nested submenus into OS-backed `ui.Flyout` windows via `c.OpenFlyout` (auto-falls back to `ui.Portal` in headless `uitest` or when unsupported).
+Setting :hl[`Flyout: true`]{color="accent" variant="soft"} upgrades root and nested submenus into OS-backed `ui.Flyout` windows via `c.OpenFlyout` (auto-falls back to `Handle.Portal` in headless `uitest` or when unsupported).
 
 ::param-field
 +++
@@ -551,12 +552,13 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 		accent = ui.Hex(0xEF4444)
 	}
 
-	p.Handle.W(ui.Px(300)).PadXY(14, 10).Gap(10).Radius(8).Cross(ui.AlignCenter).
+	toast := p.Handle.W(ui.Px(300)).PadXY(14, 10).Gap(10).Radius(8).Cross(ui.AlignCenter).
 		Bg(ui.Hex(0x0F172A)).Border(ui.Stroke(1, accent)).
-		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6}).
-		BindOpacity(p.State.Progress).
-		BindTranslateY(ui.Lerp(c, 10, 0, p.State.Progress)).
-		Body(func() {
+		Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 14, OffsetY: 6})
+	toast.Bind().
+		Opacity(p.State.Progress).
+		TranslateY(ui.Lerp(c, 10, 0, p.State.Progress))
+	toast.Body(func() {
 			ui.Col(c).W(ui.Flex(1)).Gap(2).Body(func() {
 				ui.Text(c, p.Item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600}).Fg(ui.Hex(0xF8FAFC))
 				if p.Item.Spec.Description != "" {
@@ -583,7 +585,7 @@ overlay.Toaster(c, store, func(c *ui.Ctx, p overlay.ToastParts) {
 
 ## Part 2: `kit/focus`
 
-Standalone building blocks for custom accessible widgets (retain controllers via [`ui.Use`](../core/views-scopes-and-state.md)):
+Standalone building blocks for custom accessible widgets (retain controllers via their co-located `Use*` helpers or [`ui.Use[T]`](../core/views-scopes-and-state.md)):
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
@@ -597,6 +599,6 @@ Standalone building blocks for custom accessible widgets (retain controllers via
 
 - [L3 Kit Overview](./kit-overview.md) — Composing `kit/*` widgets
 - [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Overlay enter/exit transitions
-- [Flyouts & Portals](../core/flyouts-and-portals.md) — `ui.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
+- [Flyouts & Portals](../core/flyouts-and-portals.md) — `Handle.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Testing overlays, traps, and flyouts
 - [Kit API Reference](../../reference/kit-api.md) — Complete `kit/overlay` & `kit/focus` signatures

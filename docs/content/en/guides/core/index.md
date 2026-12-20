@@ -33,25 +33,25 @@ wires = [
 ::
 
 1. :hl[One main thread, thread-safe everywhere else]{color="accent"} — `etch` locks `main()` to the OS main thread and marshals cross-goroutine calls and `ui.State.Set` automatically.
-2. **Retained L2, zero-rebuild L1 fast paths** — Isolate rebuilds with `ui.Scope`/`Memo`/`For`; skip Go rebuilds entirely for `ui.TextState`, `ui.StateColor`, `Interactive`, and `ui.Spring` + `Bind*`.
-3. **Plain Go composition** — Decorators are `func(ui.Handle) ui.Handle`; cleanup hooks bind via `ui.Use` (`Dispose()` / `Close() error`).
+2. **Retained L2, zero-rebuild L1 motion** — Isolate rebuilds with `ui.Scope`/`Memo`/`For`/`ForN`; run 60–120 Hz transitions directly on GPU via `Handle.Animate`, `Handle.Interactive`, `ui.Presence`, and `Handle.Bind`.
+3. **Plain Go composition** — Decorators are `func(ui.Handle) ui.Handle`; zero-value embeddable `State`/`Ref`/`ScrollState` group into `ui.Use[T](c)` with LIFO `Dispose()` / `Close() error` and conditional-safe `Handle.OnUnmount`.
 
 ## Guides
 
 :::cards{cols=2}
 ::card{title="App & Windows" href="/guides/core/app-and-windows" badge="etch" description="etch.App, WhenReady/Run, WindowOptions, runtime props & events, StateKey persistence, Screen DPI, main-thread dispatch, shutdown, and Dock reopen."}
 ::
-::card{title="Views, Scopes & State" href="/guides/core/views-scopes-and-state" badge="L2" description="Retained slabs, ui.New, Scope/Memo, c.Env(), State/UseState, ui.Use cleanup, Key & virtualized For, Provide/ContextKey, Ref, Task, timers, and thread safety."}
+::card{title="Views, Scopes & State" href="/guides/core/views-scopes-and-state" badge="L2" description="Retained slabs, ui.New, Scope/Memo, c.Env(), zero-value embeddable State/Ref/ScrollState, ui.Use[T], Key & virtualized For/ForN, Provide, targeted focus, Task, WakeAfter, and thread safety."}
 ::
-::card{title="Layout" href="/guides/core/layout" badge="Layout" description="Border-box & RTL padding, Size modes, Flex (Row/Col), Wrap, Grid, ZStack/Float/Inset, scrollports, caching, RelayoutBoundary, Custom, Responsive, and Viewport."}
+::card{title="Layout" href="/guides/core/layout" badge="Layout" description="Border-box & RTL padding, Size modes, Flex (Row/Col), Wrap, Grid, ZStack/Float/Inset, scrollports, caching, CustomLayout, responsive breakpoints, and virtualized For/ForN."}
 ::
 ::card{title="Styling & Chrome" href="/guides/core/styling-and-chrome" badge="Visuals" description="Extended-sRGB/P3/Oklch Color, Brush, Border, CornerStyle, Shadow, BlendMode, Clip, backdrop/progressive blur, Material, c.Env(), theming, and cascades."}
 ::
-::card{title="Text & Rich Text" href="/guides/core/text-and-rich-text" badge="Typography" description="ui.Text, TextState, TextSource, clickable RichText, Selectable, and gfx/text (CoreText/DirectWrite/Pango) shaping, wrap/balance, DocLayout, and glyph outlines."}
+::card{title="Text & Rich Text" href="/guides/core/text-and-rich-text" badge="Typography" description="ui.Text, TextSource, clickable RichText, Selectable, and gfx/text (CoreText/DirectWrite/Pango) shaping, wrap/balance, DocLayout, and glyph outlines."}
 ::
 ::card{title="Input, Focus & DnD" href="/guides/core/input-focus-and-dnd" badge="Interaction" description="Pointer/wheel/key routing, capture & hit-testing, shortcuts, focus traps, Handle.TextInput IME, internal & native sys/transfer DnD, and ui.Access."}
 ::
-::card{title="Flyouts & Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout / c.OpenFlyout (FitContent, flipping, NSPopover, live proxy) vs. in-window ui.Portal (z-order, modal/focus-trap), AnchorTo & Anchor."}
+::card{title="Flyouts & Portals" href="/guides/core/flyouts-and-portals" badge="Overlays" description="OS-backed etch.NewFlyout / c.OpenFlyout (FitContent, flipping, NSPopover, live proxy) vs. in-window Handle.Portal (z-order, modal/focus-trap, AnchorRef), OnLayout & OnUnmount."}
 ::
 :::
 

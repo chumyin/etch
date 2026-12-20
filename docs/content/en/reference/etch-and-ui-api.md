@@ -269,8 +269,7 @@ title = "Critical UI invariants"
 - :hl[`Handle.Shrink(weight)` defaults to `0`]{color="amber"}, unlike CSS flexbox (`1`).
 - `Handle.GridPlacement(colStart, rowStart, colSpan, rowSpan)` uses **1-based** track indices (`0` = auto).
 - :hl[`ui.Style` is an immutable value type]{color="amber"} (unlike `ui.Handle`) — always assign `s = s.Bg(...)`.
-- On `*ui.Ref`, **only `RequestDraw()` is goroutine-safe**; marshal all other `*Ref` calls via `view.Post`.
-- Never call `Peek`/`Set`/`Update`/`Touch` on the **same** `*State[T]` inside `State.Update(fn)` (:hl[immediate self-deadlock]{color="red"}).
+- One call-signature rule: methods taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`, `ContextKey.Get(c)`, `ScrollState.OffsetY(c)`) run in the synchronous build pass; non-`Ctx` commands (`State.Peek`/`Set`/`Touch`, `Ref.Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `ScrollState.ScrollTo`/`AnimateTo`) are goroutine-safe.
 ::
 
 ### Symbol Index
@@ -278,19 +277,21 @@ title = "Critical UI invariants"
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
 | `New` | `func(root func(*Ctx), opts ...ViewOptions) *View` | Creates a retained L2 view; mount via `v.Content()`. |
-| `Scope` / `Memo` / `Key` / `For` | reactive scope builders | Isolate `State` subscriptions, memoize subtrees, key identity, and auto-virtualize lists. |
-| `Use` / `Task` / `After` / `Every` | lifecycle hooks | Scope-owned values (LIFO `Dispose`/`Close`), canceled goroutines, UI-thread timers. |
-| `NewState` / `UseState` | `func[T any](...) *State[T]` | Reactive state cell; `Get(c)` is UI-thread-only, all other methods goroutine-safe. |
-| `NewContext` / `Provide` / `ProvideState` | context cascade | Descendant value or reactive `*State[T]` injection. |
-| `Box` / `Row` / `Col` / `Wrap` / `Grid` / `ZStack` | `func(*Ctx) Handle` | Core Flex, 2D Grid, and layered stack containers. |
-| `Viewport` / `Portal` / `Presence` | specialized containers | Virtualized scroll viewport, elevated overlay layer, animated enter/exit host. |
-| `Text` / `TextState` / `TextSource` / `RichText` | text constructors | Static, reactive, incremental doc, and multi-span interactive text. |
-| `Image` / `AsyncImage` / `Texture` / `SVG` / `Shader` / `Draw` | media & custom draw | Uploaded raster, task-loaded image, external GPU texture, SVG, WGSL shader, `*Canvas`. |
+| `Scope` / `Memo` / `Key` / `For` / `ForN` | reactive scope & list builders | Isolate `State` subscriptions, prop-keyed O(1) memoization, lexical identity, and unified auto-virtualized lists. |
+| `Use` / `Task` / `Ctx.WakeAfter` / `Handle.OnUnmount` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines, non-positional deadlines & node unmount cleanup. |
+| `State[T]` / `NewState` / `UseState` | zero-value embeddable reactive cell | `Get(c)` is build-pass only; `Peek`/`Set`/`Touch` are goroutine-safe. |
+| `Ref` | zero-value embeddable node handle | Attach via `h.Ref(&r)` or `ui.Use[ui.Ref](c)`; goroutine-safe commands + O(1) targeted focus queries (`IsFocused(c)`). |
+| `NewContext` / `Provide` | context cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
+| `Box` / `Row` / `Col` / `Wrap` / `Grid` / `ZStack` / `Spacer` / `Custom` | `func(*Ctx) Handle` | Core Flex, 2D Grid, layered stack, and custom layout containers. |
+| `Handle.Portal` / `Presence` | specialized overlays & transitions | Elevated overlay layer (`PortalOpts.AnchorRef`) and animated enter/exit host (`PresenceSpec.From`). |
+| `Text` / `TextSource` / `RichText` | text constructors | Static/scoped, incremental doc (`*text.Source`), and multi-span interactive text. |
+| `Image` / `Texture` / `SVG` / `Shader` / `Handle.Draw` | media & custom draw | Uploaded raster, external GPU texture, SVG, WGSL shader, retained `*Canvas`. |
 | `Size` / `Track` | `Px`/`Pct`/`Flex`/`Auto`/`Hug`/`Fill` | Layout dimensions and Grid track sizing. |
 | `OnWindowShortcut` | `func(*Ctx, input.Key, input.Modifiers, func(), ...ShortcutOpts)` | Scope-bound shortcut; suppressed in text inputs unless `AllowInTextInput`. |
-| `Spring` / `Transition` / `Tween` / `Pulse` | `func(...) Float` | L1 `ChannelBank` motion channels bound via `Handle.Bind*` (zero Go rebuilds). |
-| `NewScrollState` / `UseScrollState` | scroll controller | Goroutine-safe controller shared by `Handle.Scroll` and `ui.Viewport`. |
-| `View.Dev()` | `func() DevView` | Live node snapshots, picking, parity audits, and diagnostics. |
+| `Handle.Animate` / `Handle.Interactive` / `Handle.Bind` | L1 GPU motion & interactive leases | Implicit visual + FLIP animation (`Anim`), Hover/Press/Focus leases (`Interactive`), and continuous `Float` channel bindings. |
+| `Spring` / `Transition` / `Tween` / `AnimateFloat` | motion channel & layout drivers | L1 `ChannelBank` `Float` tracks (zero rebuilds) and scope-rebuilding layout springs (`AnimateFloat`). |
+| `ScrollState` | zero-value embeddable scroll controller | Embed directly or retain via `ui.Use[ui.ScrollState](c)` for `Handle.Scroll`. |
+| `View.Dev()` | `func() DevView` | Live node snapshots, picking, `FocusKey`, parity audits, and diagnostics. |
 
 ### Key Configuration Fields
 
@@ -421,20 +422,14 @@ func (v *View) Dev() DevView
 func (v *View) Now() time.Duration
 func (v *View) Post(fn func())                         // goroutine-safe; no root rebuild
 func (v *View) RequestFrame()                          // goroutine-safe
-func (v *View) RequestDraw(key NodeKey)
 func (v *View) ActiveTasks() int                       // goroutine-safe
 func (v *View) WaitTasks(ctx context.Context) error    // goroutine-safe
 func (v *View) ActiveDrag() (DragState, bool)
 func (v *View) OpenFlyout(spec FlyoutSpec, root func(*Ctx)) *Flyout
 func (v *View) WindowFocused() bool
-func (v *View) Focus(key NodeKey, opts ...FocusOpts)   // UI-thread-only; O(N) scan (prefer Ref.Focus)
 func (v *View) Blur()                                  // UI-thread-only
 func (v *View) FocusedKey() (NodeKey, bool)
-func (v *View) IsFocused(key NodeKey) bool
-func (v *View) IsFocusVisible(k NodeKey) bool
-func (v *View) FocusWithin(key NodeKey) bool
 func (v *View) FocusTakesText() bool
-func (v *View) ScrollIntoView(key NodeKey, opts ScrollIntoOpts)
 func (v *View) SyncTextInput()                         // UI-thread-only
 func (v *View) Announce(msg string)
 func (v *View) Alert(msg string)
@@ -458,7 +453,7 @@ func (c *Ctx) Viewport() geom.RectF        // subscribes active Scope/Memo
 func (c *Ctx) Now() time.Duration
 func (c *Ctx) WindowFocused() bool
 func (c *Ctx) RequestFrame()
-func (c *Ctx) WakeAfter(delay time.Duration) // re-wakes active Scope once (earliest wins)
+func (c *Ctx) WakeAfter(delay time.Duration) // non-positional, conditional-safe deadline wake on active Scope
 func (c *Ctx) Resources() Resources          // goroutine-safe GPU resource facade (mirrors *View)
 func (c *Ctx) TextSystem() *text.System
 func (c *Ctx) Blur()
@@ -472,48 +467,42 @@ func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool
 func (c *Ctx) CanShowDefinition() bool
 func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool
 
-// Scopes, Keys, Lists, Tasks & Timers:
+// Scopes, Keys, Lists & Tasks:
 type ForVirtualizeMode uint8 // ForVirtualizeAuto, ForVirtualizeAlways, ForVirtualizeNever
-type ForOpts struct { EstimatedExtent, UniformExtent float32; Virtualize ForVirtualizeMode }
+type ForOpts struct { EstimatedExtent, UniformExtent, Overscan float32; Virtualize ForVirtualizeMode }
 func Scope(c *Ctx, fn func(*Ctx))
-func Memo[K comparable](c *Ctx, deps K, fn func(*Ctx))
+func Memo[P comparable](c *Ctx, props P, fn func(*Ctx, P))
 func Key[K comparable](c *Ctx, k K, fn func())
 func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T), opts ...ForOpts)
-func Use[T any](c *Ctx, init func() T) T // LIFO Dispose() / Close() on unmount
+func ForN(c *Ctx, count int, render func(*Ctx, int), opts ...ForOpts)
+func Use[T any](c *Ctx, init ...func(*T)) *T // zero-alloc when init omitted; auto-binds Ref; LIFO Dispose()/Close()
 func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context))
-func After(c *Ctx, active bool, delay time.Duration, onDone func(), key ...uint64)
-func Every(c *Ctx, active bool, interval time.Duration, onTick func())
 
-// *Ref (ONLY RequestDraw is goroutine-safe; all other methods are UI-thread-only):
-func NewRef() *Ref
-func UseRef(c *Ctx) *Ref
-// Key() NodeKey; Bounds() (geom.RectF, bool); Focus(opts ...FocusOpts); Blur();
-// IsFocused() bool; IsFocusVisible() bool; FocusWithin() bool; ScrollIntoView(opts ...ScrollIntoOpts);
-// RequestDraw() // goroutine-safe
-type NodeAnchor struct { OnUnmount func(); Bounds, VisibleRect geom.RectF; Scale float32; Visible bool }
+// *Ref (zero-value embeddable; inline via ui.Use[ui.Ref](c) or struct field):
+type Ref struct { /* unexported */ }
+// Goroutine-safe commands: Focus(opts ...FocusOpts); Blur(); ScrollIntoView(opts ...ScrollIntoOpts); RequestDraw()
+// Targeted O(1) focus queries (pass c during build to subscribe, or nil in handlers):
+//   IsFocused(c *Ctx) bool; IsFocusVisible(c *Ctx) bool; FocusWithin(c *Ctx) bool
+// UI-thread geometry/identity: Bounds() (geom.RectF, bool); Key() NodeKey
 ```
 
 #### Reactive State & Context Cascade
 
 ```go [ui_state_context.go]
-type State[T any] struct { /* unexported */ }
+type State[T any] struct { /* unexported; zero-value embeddable */ }
 func NewState[T any](initial T) *State[T]
 func UseState[T any](c *Ctx, initial T) *State[T]
-// Get(c *Ctx) T (UI thread; subscribes scope); Peek() T; Set(v T);
-// Update(fn func(*T)) (holds lock — never re-enter same State); Touch() (goroutine-safe except Get)
+// Get(c *Ctx) T (build pass; subscribes active scope); Peek() T; Set(v T); Touch() (goroutine-safe)
 
 type ContextKey[T any] struct { /* unexported */ }
 func NewContext[T any](fallback T) ContextKey[T]
 func (k ContextKey[T]) Get(c *Ctx) T
 func Provide[T any](c *Ctx, key ContextKey[T], val T, body func())
-func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func())
 
 func EnvDisabled() ContextKey[bool]
 func EnvFg() ContextKey[Color]
 func EnvTextStyle() ContextKey[TextStyle]
-func WithDisabled(c *Ctx, disabled bool, body func())
-func WithFg(c *Ctx, fg Color, body func())
-func WithTextStyle(c *Ctx, style TextStyle, body func())
+func WithTextStyle(c *Ctx, style TextStyle, body func()) // merges non-zero fields over inherited EnvTextStyle
 
 type TitleBar struct{ Height, Left, Right, Bottom int }
 type EnvPreferences struct { ReduceMotion, ReduceTransparency, HighContrast bool; TextScale float64 }
@@ -533,21 +522,14 @@ type Env struct {
 func Box(c *Ctx) Handle; func Row(c *Ctx) Handle; func Col(c *Ctx) Handle
 func Wrap(c *Ctx) Handle; func ZStack(c *Ctx) Handle; func Grid(c *Ctx) Handle; func Spacer(c *Ctx) Handle
 func Custom(c *Ctx, l CustomLayout) Handle
-func Group(c *Ctx, fn func(*Ctx), spec ...SpringSpec) Handle
-func Responsive(c *Ctx, fn func(c *Ctx, w, h float32)) Handle
-func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportOpts) Handle
-func Portal(c *Ctx, opts PortalOpts) Handle
 func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Handle
 func Text(c *Ctx, s string, styles ...TextStyle) Handle
-func TextState(c *Ctx, state *State[string], styles ...TextStyle) Handle
 func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle
 func RichText(c *Ctx, spans ...TextSpan) Handle
 func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle
-func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, error), opts ...AsyncImageOpts) Handle
 func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle
 func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle
 func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Handle
-func Draw(c *Ctx, fn func(*Canvas, geom.RectF)) Handle
 
 type SizeKind uint8 // SizeAuto, SizeFixed, SizePercent, SizeHug, SizeFill
 type Size uint64
@@ -587,23 +569,18 @@ type PortalOpts struct {
 	AnchorRef *Ref; Anchor AnchorOpts; OnDismiss func(DismissReason)
 }
 
-type ViewportOpts struct { Overscan, UniformExtent float32; KeyPrefix NodeKey }
-type ViewportSource interface { Count() int; EstimateExtent(index int) float32; Build(c *Ctx, index int) }
-type UniformViewportSource interface { ViewportSource; UniformExtent() float32 }
-func FixedViewportSource(count int, itemHeight float32, build func(*Ctx, int)) ViewportSource
-
 // Handle Layout & Structure methods (return Handle unless noted):
 // Structure: Body(func()), Valid() bool, Key() NodeKey, Ref(*Ref), TestID(string),
-//   Anchor(func(*NodeAnchor)), OnLayout(func(bounds, visible geom.RectF)), Collapsed(), RelayoutBoundary()
-// Sizing: Size(w, h Size), W(Size), H(Size), Fill(), MinSize(w, h Size), MinW(Size), MinH(Size),
+//   OnLayout(func(bounds, visible geom.RectF)), OnUnmount(func()), Collapsed()
+// Sizing: Size(w, h Size), W(Size), H(Size), Fill(), MinW(Size), MinH(Size),
 //   MaxW(Size), MaxH(Size), Aspect(float32), Shrink(weight float32) // default 0
-// Flex & Align: Row(), Col(), Gap(float32), RowColGap(row, col float32), Align(main, cross Align),
+// Flex & Align: Gap(float32), RowColGap(row, col float32), Align(main, cross Align),
 //   Justify(Align), Cross(Align), Center(), AlignSelf(Align), AlignContent(Align), Dir(Dir)
 // Padding: Pad(Edge), PadAll(float32), PadXY(x, y float32), PadTRBL(t, r, b, l float32),
-//   PadLogical(Edge), PadStart(float32), PadEnd(float32)
+//   PadStart(float32), PadEnd(float32)
 // Positioning: Float(), Pos(x, y float32), Inset(Edge),
 //   InsetTop(float32), InsetRight(float32), InsetBottom(float32), InsetLeft(float32),
-//   ZOrder(int32), Sticky(StickyOpts), Portal(PortalOpts), AnchorTo(target *Ref, opts ...AnchorOpts)
+//   ZOrder(int32), Sticky(StickyOpts), Portal(PortalOpts)
 // Grid: GridCols(...Track), GridRows(...Track), GridAutoCols(Track), GridAutoRows(Track),
 //   GridAutoFlow(GridAutoFlow), Span(cols, rows int), GridPlacement(colStart, rowStart, colSpan, rowSpan int) // 1-based
 ```
@@ -618,8 +595,7 @@ func Transparent() Color // explicit zero-alpha clear; zero Color{} = unset/inhe
 func RGBA(r, g, b, a float32) Color; func PremulRGBA(r, g, b, a float32) Color
 func Hex(rgb uint32) Color; func HexA(rgba uint32) Color; func ParseHex(s string) (Color, bool)
 func DisplayP3(r, g, b, a float32) Color; func Oklch(l, c, h, a float32) Color
-func StateColor(c *Ctx, st *State[Color]) Color; func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color
-func WithAlpha(c *Ctx, col Color, alpha Float) Color; func ScaleAlpha(c *Ctx, col Color, alpha Float) Color
+func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color
 // Color methods: IsZero() bool; Space() ColorSpace; RGBA() (r, g, b, a float32); Premul() [4]float32;
 // Mix(other Color, t float32, space ...MixSpace) Color; WithAlpha(float32) Color; ScaleAlpha(float32) Color
 
@@ -663,17 +639,18 @@ func MaterialNativeGlass(tint ...Color) Material; func MaterialFrosted(blur floa
 func MaterialShader(shader gpu.ShaderSource, uniforms ...[3][4]float32) Material
 
 type Style struct { /* unexported; immutable value type — always assign return value */ }
-// Style methods: Bg(Color), Fg(Color), Border(Border), Opacity(float32), HoverOut(SpringSpec), SuppressHover(bool), Merge(Style)
-type InteractiveOpts struct { Hover Style; HoverIn, HoverOut SpringSpec; Pressed bool }
+// Style methods: Bg(Color), Fg(Color), Border(Border), Opacity(float32), Scale(float32), ScaleXY(sx, sy float32),
+//   Translate(dx, dy float32), TranslateX(float32), TranslateY(float32), HoverOut(SpringSpec), SuppressHover(bool), Merge(Style)
+type Interactive struct { Hover, Press, Focus Style; Spring SpringSpec; Source HoverSource }
 
 // Handle Styling, Transform & Compositing methods (return Handle):
 // Background & Borders: Bg(Color), BgBrush(Brush), Fg(Color), Border(Border), Radius(float32),
 //   Corners(tl, tr, br, bl float32), CornerStyle(CornerStyle), Shadow(...Shadow)
-// Layers & Effects: Opacity(float32), Clip(ClipMode), Isolate(BlendMode), BackdropBlur(float32),
+// Layers & Effects: Opacity(float32), Clip(ClipMode), Isolate(BlendMode),
 //   Filters(...Filter), BackdropFilters(...Filter), Material(Material)
-// Transforms & Hover: Translate(x, y float32), TranslateX(float32), TranslateY(float32),
+// Transforms & Interactive: Translate(x, y float32), TranslateX(float32), TranslateY(float32),
 //   Scale(float32), ScaleXY(sx, sy float32), Rotate(rad float32), TransformOrigin(ox, oy float32),
-//   Transform3D([16]float32), Interactive(Style, ...SpringSpec), InteractiveOpts(InteractiveOpts)
+//   Transform3D([16]float32), Interactive(Interactive)
 ```
 
 #### Text & Rich Text
@@ -694,9 +671,8 @@ type TextSpan struct {
 }
 type TextColorSpan struct { Start, End int; Color Color }
 type SelectableOpts struct { SelectionColor Color; OnCopy func(selected string); WriteClipboard func(string) }
-// Handle Text methods: TextStyle(TextStyle), UpdateTextStyle(func(*TextStyle)), FontSize(float32),
-// Weight(int), TextAlign(TextAlign), TextOpts(TextOpts), NoWrap(), Ellipsis(), MaxLines(int),
-// Truncate(TruncateMode), Selectable(...SelectableOpts)
+// Handle Text methods: TextStyle(TextStyle), FontSize(float32), Weight(int), TextAlign(TextAlign),
+// TextOpts(TextOpts), NoWrap(), MaxLines(int), Truncate(TruncateMode), Selectable(...SelectableOpts)
 ```
 
 #### Input, Focus, Shortcuts, DnD, IME & Accessibility
@@ -760,10 +736,10 @@ type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool)
 
 // Handle Input, Focus, DnD, IME & Access methods (return Handle):
 // Input: Input(Input), OnClick/OnPointerDown/OnKeyDown/OnOutsidePress(func(*InputEvent)),
-//   OnHover(func(bool)), OnShortcut(input.Key, input.Modifiers, func(*InputEvent)),
-//   Cursor(input.Cursor), HitSlop(Edge), Opaque(), PassThrough(), PassThroughSubtree(...bool), DragWindow(), Disabled(bool), SetInvalid(bool)
-// Focus & IME: Focusable(), FocusNode(FocusNode), FocusTrap(), TabIndex(int), PreserveFocus(),
-//   CaptureShortcuts(bool), OnFocus(func(bool)), OnBlur(func()), TextInput(TextInputOpts)
+//   OnHover(func(bool)), Cursor(input.Cursor), HitSlop(Edge), Opaque(), PassThrough(),
+//   PassThroughSubtree(...bool), DragWindow(), Disabled(bool), SetInvalid(bool)
+// Focus & IME: Focusable(), FocusNode(FocusNode), TabIndex(int), PreserveFocus(),
+//   OnFocus(func(bool)), OnBlur(func()), TextInput(TextInputOpts)
 // DnD & A11y: DragSource(DragSource), DropTarget(DropTarget), Access(Access), AccessVirtual(AccessProvider),
 //   AddControls(...*Ref), AddDescribedBy(...*Ref), AddErrorMessage(...*Ref)
 ```
@@ -773,10 +749,6 @@ type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool)
 ```go [ui_drawing_shaders.go]
 type ImageFit uint8 // ImageFitContain, ImageFitCover, ImageFitFill, ImageFitNone, ImageFitScaleDown
 type ImageOpts struct { Fit ImageFit; Tint Color; Radius, Width, Height float32; Alt string }
-type AsyncImageOpts struct {
-	Fit ImageFit; Tint Color; Radius, Width, Height float32; Alt string
-	Placeholder func(*Ctx) Handle; Error func(*Ctx, error) Handle
-}
 type TextureOpts struct { Fit ImageFit; Tint Color; Radius, Width, Height float32; FilterNearest bool; Alt string }
 type SVGOpts struct { Width, Height float32; CurrentColor, Tint Color; Dark bool; Fit svg.FitMode; Alt, TestID string }
 type ShaderOpts struct {
@@ -806,36 +778,40 @@ type Canvas interface { // concrete *Canvas
 }
 ```
 
-#### Motion, Presence, FLIP, Scroll, Pan & Flyouts
+#### Motion, Presence, Implicit Animation, Scroll, Pan & Flyouts
 
 ```go [ui_motion_scroll_flyouts.go]
 type SpringSpec = motion.SpringSpec; type TransitionSpec = motion.TransitionSpec
 func SpringSnappy() SpringSpec; func SpringBouncy() SpringSpec; func SpringCritical() SpringSpec; func SpringGentle() SpringSpec
 func TransitionDefault() TransitionSpec; func TransitionInstant() TransitionSpec
-func EaseStandard() [4]float32; func EaseOutCubic() [4]float32; func EaseInOut() [4]float32
+
+type Anim struct {
+	Spring     SpringSpec
+	Transition *TransitionSpec
+	Key        uint64 // optional explicit identity; defaults to node's NodeKey
+	Layout     bool   // animate position (FLIP)
+	Size       bool   // animate size (FLIP)
+}
 
 type Float struct { /* unexported */ }
-func ConstFloat(v float32) Float; func StateFloat(c *Ctx, st *State[float32]) Float; func GroupHover(c *Ctx) Float
+func ConstFloat(v float32) Float
 func Spring(c *Ctx, target float32, spec SpringSpec, from ...float32) Float
 func Transition(c *Ctx, target float32, spec TransitionSpec, from ...float32) Float
 func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float
-func Pulse(c *Ctx, opts PulseOpts) Float
-func Add(c *Ctx, a, b Float) Float; func Mul(c *Ctx, a, b Float) Float; func Div(c *Ctx, a, b Float) Float; func Recip(c *Ctx, f Float) Float
+func Div(c *Ctx, a, b Float) Float; func Recip(c *Ctx, f Float) Float
 func Lerp(c *Ctx, a, b float32, t Float) Float
 func OnSettle(c *Ctx, f Float, fn func())
 // Float methods: Add(c, d), Mul(c, k), Div(c, d), Clamp(c, lo, hi), Remap(c, inMin, inMax, outMin, outMax), Smoothstep(c, e0, e1), Active(c) bool, Value() float32
 func AnimateFloat(c *Ctx, target float32, spec SpringSpec, from ...float32) float32
 
-type SpringState struct { /* unexported; goroutine-safe */ }
-func NewSpringState(initial float32, spec SpringSpec) *SpringState
-func UseSpringState(c *Ctx, initial float32, spec SpringSpec) *SpringState
-// Float(*Ctx) Float; AnimateTo(float32, ...SpringSpec); Set(float32); Value() float32; Target() float32; Dispose()
-
-type PulseOpts struct { From, To float32; Period, Delay time.Duration; Cadence motion.Cadence; MaxFPS float32; Active bool; ResetKey uint64 }
-type PresenceSpec struct { Enter, Exit SpringSpec; EnterTransition, ExitTransition *TransitionSpec; KeepMounted, SkipInitialEnter bool }
+type PresenceSpec struct {
+	Enter, Exit                     SpringSpec
+	EnterTransition, ExitTransition *TransitionSpec
+	From                            Style // declarative enter-from / exit-to (Opacity, Scale, Translate)
+	KeepMounted, SkipInitialEnter   bool
+}
 func PresenceSpecFromTransition(spec TransitionSpec) PresenceSpec
 type PresenceState struct { Progress Float; Entering, Exiting, Closed bool }
-type LayoutTransitionOpts struct { Key uint64; Position, Size bool; Spring SpringSpec }
 
 type ScrollAxes uint8 // ScrollNone, ScrollVertical, ScrollHorizontal, ScrollBoth
 type ScrollIntoOpts struct { Margin Edge; Animate bool; Spring SpringSpec }
@@ -844,8 +820,7 @@ type ScrollOpts struct {
 	OverscrollResist, OverscrollLimit float64; SnapIntervalX, SnapIntervalY float32
 	SnapPointsX, SnapPointsY []float32; OnOffset func(x, y float32)
 }
-type ScrollState struct { /* unexported; goroutine-safe */ }
-func NewScrollState() *ScrollState; func UseScrollState(c *Ctx) *ScrollState
+type ScrollState struct { /* unexported; zero-value embeddable & goroutine-safe */ }
 // Offset() (x, y float32); OffsetX(*Ctx) Float; OffsetY(*Ctx) Float; ProgressX(*Ctx) Float; ProgressY(*Ctx) Float;
 // ViewportSize() (w, h float32); ContentSize() (w, h float32); ScrollTo(x, y float32); ScrollBy(dx, dy float32);
 // AnimateTo(x, y float32, opts ...SpringSpec); ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool); Dispose()
@@ -864,12 +839,14 @@ type FlyoutSpec struct {
 }
 type Flyout struct { /* unexported */ } // Show(focus bool); Focus(); Close(); Invalidate(); SetAnchor(geom.RectF); OnClose(func()) func()
 
+type HandleBindings struct { /* unexported; zero-alloc value wrapper returned by Handle.Bind() */ }
+// HandleBindings methods: Opacity(Float), Radius(Float), BorderWidth(Float), BorderOpacity(Float),
+//   TranslateX(Float), TranslateY(Float), Scale(Float), ScaleX(Float), ScaleY(Float), Rotate(Float),
+//   Width(Float), Height(Float)
+
 // Handle Motion, Scroll & Pan methods:
-// BindOpacity(Float), BindRadius(Float), BindBorderWidth(Float), BindBorderOpacity(Float),
-// BindTranslate(x, y Float), BindTranslateX(Float), BindTranslateY(Float),
-// BindScale(Float), BindScaleX(Float), BindScaleY(Float), BindRotate(Float),
-// BindWidth(Float), BindHeight(Float), BindSize(w, h Float),
-// HoverFloat(...SpringSpec) Float, LayoutTransition(LayoutTransitionOpts), Scroll(...ScrollOpts), OnPan(PanOpts)
+// Animate(Anim), Interactive(Interactive), Bind() HandleBindings, HoverFloat(...SpringSpec) Float,
+// Scroll(...ScrollOpts), OnPan(PanOpts)
 ```
 
 ### Dev & Diagnostics (`DevView`)
@@ -887,7 +864,7 @@ type DevNodeInfo struct {
 	ScrollX, ScrollY, ContentW, ContentH float32; ChildCount int; RebuildCount uint64; ActiveTasks int; Callsite string
 }
 type DevView struct { /* unexported */ }
-// TreeSnapshot() []DevNodeInfo; Pick(x, y float32) (NodeID, bool);
+// TreeSnapshot() []DevNodeInfo; Pick(x, y float32) (NodeID, bool); FocusKey(key NodeKey, opts ...FocusOpts);
 // AuditParity(maxDelta float64) error; Diagnostics() DevDiagnostics; SetDiagnostics(bool); ClearDiagnostics();
 // SetCallsites(bool); CallsitesEnabled() bool; ClearNodeOverride(NodeID); ClearAllOverrides(); ClearTaskHistory()
 ```

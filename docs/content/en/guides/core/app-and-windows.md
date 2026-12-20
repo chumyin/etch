@@ -391,8 +391,8 @@ Etch has **no `ui.Dispatch` function**—choose the dispatch primitive below bas
 
 | API | Execution | Triggers UI Rebuild? | When to Use |
 | :--- | :--- | :--- | :--- |
-| `state.Set(v)` / `Update(fn)` (`*ui.State[T]`) | **Thread-safe** from any goroutine | Fine-grained (`Scope` / leaf only) | **Preferred** for UI state: marks only dependent [`ui.Scope`](./views-scopes-and-state.md) or leaf nodes dirty without rebuilding the whole window tree. |
-| `view.Post(fn)` (`*ui.View`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only calls (`ref.Focus()`, `ref.ScrollIntoView()`, `ref.Bounds()`, `view.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. |
+| `state.Set(v)` / `Touch()` (`*ui.State[T]`) | **Thread-safe** from any goroutine | Fine-grained (subscribed `Scope`s only) | **Preferred** for UI state: marks only dependent [`ui.Scope`](./views-scopes-and-state.md)s dirty without rebuilding the whole window tree. |
+| `view.Post(fn)` (`*ui.View`) | Asynchronous on the UI thread (wakes surface) | **No** (zero root rebuild unless `fn` mutates reactive state) | Marshaling UI-thread-only queries (`ref.Bounds()`, `view.SyncTextInput()`) or batching UI-thread work without forcing a root rebuild. (`ref.Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` are directly goroutine-safe.) |
 | `win.Update(fn)` (`*etch.Window`) | Asynchronous (`postMain`), runs `fn` then calls `win.Invalidate()` | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Mutating plain non-reactive Go structs shared with your UI root from a background goroutine. |
 | `win.Invalidate()` (`*etch.Window`) | Thread-safe, atomic-coalesced dirty mark (`DirtyTree`) | **Yes — forces root scope rebuild** (`onHostChanged`, coalesced) | Requesting a root redraw after external non-reactive state changed. Multiple calls before the next frame coalesce into a single frame. |
 | `etch.PostOnMain(fn)` | Asynchronous on main thread (non-blocking; returns `false` after quit) | **No** | Scheduling main-thread work from background goroutines or shutdown paths without blocking the caller. |
@@ -458,7 +458,7 @@ wires = [
 
 Understanding what runs synchronously versus asynchronously during teardown prevents data loss and leaked resources:
 
-- **`Window.Destroy()` and `View.Detach()`:** Closing or destroying a window synchronously invokes `View.Detach()`, which unmounts the entire retained tree, runs all [`ui.Use`](./views-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse-and-disposeclose) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all view timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./views-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
+- **`Window.Destroy()` and `View.Detach()`:** Closing or destroying a window synchronously invokes `View.Detach()`, which unmounts the entire retained tree, runs `Handle.OnUnmount` callbacks and [`ui.Use`](./views-scopes-and-state.md#retaining-values-and-unmount-cleanup-uiuse--handleonunmount) disposers (`Dispose()` / `Close() error`) in **LIFO (reverse creation) order**, stops all view timers, releases L1 channels and shader assets, and **cancels** all [`ui.Task`](./views-scopes-and-state.md#scope-bound-background-work-uitask) contexts without blocking the UI thread.
 - **`App.Exit(code)`:** Destroys open windows (running `View.Detach()`), saves `WindowStateStore`, and calls `os.Exit(code)` immediately. It **skips** `OnBeforeQuit`, `Window.OnClose`, `OnWillQuit`, and `OnQuit`, and it does **not** wait for canceled `ui.Task` goroutines to finish exiting.
 - **Flushing background `ui.Task` work cleanly:** If background tasks must finish writing to disk or closing network connections before process exit, wait for them with a bounded timeout inside `App.OnWillQuit` or `App.OnQuit`:
 
@@ -474,7 +474,7 @@ etch.App.OnQuit(func() {
 
 ### Panic Boundaries
 
-Etch does **not** wrap UI builders, event handlers, `Window.Update`, `View.Post`, `App.WhenReady`, timers (`ui.Every`/`ui.After`), `ui.Task` goroutines, or `OnRelease` hooks in `recover()`. An unrecovered panic anywhere in application callbacks terminates the process with a standard Go stack trace. The only two framework-level panic recovery boundaries in Etch 1.0 are `sys/transfer.Lazy` data providers (converted into `transfer.ErrProviderPanic`) and `Handle.Selectable`'s default clipboard write. If a background worker or plugin callback can panic, guard it explicitly with `defer recover()`.
+Etch does **not** wrap UI builders, event handlers, `Window.Update`, `View.Post`, `App.WhenReady`, `ui.Task` goroutines, or `OnRelease` hooks in `recover()`. An unrecovered panic anywhere in application callbacks terminates the process with a standard Go stack trace. The only two framework-level panic recovery boundaries in Etch 1.0 are `sys/transfer.Lazy` data providers (converted into `transfer.ErrProviderPanic`) and `Handle.Selectable`'s default clipboard write. If a background worker or plugin callback can panic, guard it explicitly with `defer recover()`.
 
 ### macOS Dock Reopen Pattern
 

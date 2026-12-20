@@ -151,7 +151,7 @@ lead = "Scopes are what Etch rebuilds. A change to state or to the environment, 
 
 ::blueprint
 +++
-label = "A scope tree. Setting count re-runs only the Counter scope; turning on dark mode re-runs only the Toolbar, which reads the theme; setting rpm patches its text in place with no rebuild. The Sidebar, Editor, list rows and Status bar are left as they are."
+label = "A scope tree. Setting count re-runs only the Counter scope; turning on dark mode re-runs only the Toolbar, which reads the theme; hovering a row animates directly in L1 with no rebuild. The Sidebar, Editor, list rows and Status bar are left as they are."
 grid = [56, 18]
 parts = [
   { id = "root", at = [0.5, 7.4], size = [7.5, 2.6], label = "Window", note = "root scope" },
@@ -161,10 +161,10 @@ parts = [
   { id = "stat", at = [12, 14.6], size = [9.5, 2.6], label = "Status bar", note = "left as it is" },
   { id = "count", at = [26.5, 7.6], size = [10, 2.6], label = "Counter", note = "reads count", accent = true },
   { id = "rows", at = [26.5, 11.1], size = [10, 2.6], label = "10,000 rows", note = "keyed list, kept", fill = "hatch" },
-  { id = "rpm", at = [26.5, 14.6], size = [10, 2.6], label = "RPM readout", note = "a text leaf", fill = "dots" },
+  { id = "hover", at = [26.5, 14.6], size = [10, 2.6], label = "Action button", note = "L1 Interactive", fill = "dots" },
   { id = "set", at = [45, 7.6], size = [10.5, 2.6], label = "count.Set(3)", note = "a state change" },
   { id = "env", at = [45, 4.6], size = [10.5, 2.6], label = "Dark mode on", note = "an environment change" },
-  { id = "leaf", at = [45, 14.6], size = [10.5, 2.6], label = "rpm.Set(4200)", note = "a leaf change" },
+  { id = "leaf", at = [45, 14.6], size = [10.5, 2.6], label = "Pointer hover", note = "L1 GPU lease" },
 ]
 wires = [
   { from = "root.e", to = "side.w", arrow = false },
@@ -173,10 +173,10 @@ wires = [
   { from = "root.e", to = "stat.w", arrow = false },
   { from = "edit.e", to = "count.w", arrow = false },
   { from = "edit.e", to = "rows.w", arrow = false },
-  { from = "stat.e", to = "rpm.w", arrow = false },
+  { from = "stat.e", to = "hover.w", arrow = false },
   { from = "set.w", to = "count.e", label = "re-runs this scope", style = "signal" },
   { from = "env.w", to = "tool.e", label = "re-runs the scopes that read it", style = "signal" },
-  { from = "leaf.w", to = "rpm.e", label = "patched, no rebuild", style = "dashed" },
+  { from = "leaf.w", to = "hover.e", label = "GPU spring, no rebuild", style = "dashed" },
 ]
 +++
 ::

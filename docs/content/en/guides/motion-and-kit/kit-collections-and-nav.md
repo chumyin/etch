@@ -21,7 +21,7 @@ import (
 )
 ```
 
-## Virtualized Viewport Windowing (`ui.Viewport` + `refMountSlot`)
+## Virtualized Viewport Windowing (`ui.ForN` + `refMountSlot`)
 
 Passing `Scroll *ui.ScrollState` and a fixed `ItemHeight` / `RowHeight` switches `Listbox`, `Select`, `Combobox`, `Table`, and `TreeView` to `O(visible)` rendering. Only visible rows plus `Overscan` buffers mount; `refMountSlot` tracks live refs in a bounded map and evicts them on unmount so keyboard jumps (`pendingFocusIdx`) never leak memory.
 
@@ -83,7 +83,7 @@ Axis, selection mode (`Single`, `Multiple`, `None`), or external model (override
 name = "Scroll / ItemHeight / ViewportHeight / Overscan"
 type = '*ui.ScrollState / float32 / int'
 +++
-Setting `Scroll != nil && ItemHeight > 0` enables vertical `ui.Viewport` virtualization.
+Setting `Scroll != nil && ItemHeight > 0` enables vertical `ui.ForN` virtualization.
 ::
 
 ::param-field
@@ -115,7 +115,7 @@ Keys: Arrows, :kbd[Home], :kbd[End], :kbd[PageUp], :kbd[PageDown]; in multi-sele
 
 ```go [virtualized_listbox.go]
 active := ui.UseState(c, items[0])
-scroll := ui.UseScrollState(c)
+scroll := ui.Use[ui.ScrollState](c)
 
 collection.Listbox(c, active, items,
 	func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState) {
@@ -154,7 +154,7 @@ func Select[T any](
 ) ui.Handle
 ```
 
-`RolePopUpButton` trigger (`HasPopup: PopupListBox`, `AccessExpanded`, `Controls`) paired with an anchored [`ui.Portal`](../core/flyouts-and-portals.md) listbox. Supports virtualization (`Scroll`, `ItemHeight`, `MaxHeight`), typeahead selection while closed, and focus restoration on :kbd[Enter]/:kbd[Space]/:kbd[Esc].
+`RolePopUpButton` trigger (`HasPopup: PopupListBox`, `AccessExpanded`, `Controls`) paired with an anchored [`Handle.Portal`](../core/flyouts-and-portals.md) listbox. Supports virtualization (`Scroll`, `ItemHeight`, `MaxHeight`), typeahead selection while closed, and focus restoration on :kbd[Enter]/:kbd[Space]/:kbd[Esc].
 
 Parts: `SelectTriggerParts[T]{Handle, Value, HasValue, Label, Placeholder, Open, Disabled, ReadOnly, Invalid}` · `SelectPopupParts{List, Options(), Count}`.
 
@@ -316,10 +316,8 @@ Switches to `RoleGrid` with 2D arrow / :kbd[Home] / :kbd[End] cell focus.
 
 ```go [file_table.go]
 func FileTable(c *ui.Ctx, sortedRows []FileRow, cols []collection.TableColumn, resort func(string, collection.SortDir)) {
-	tblState := ui.Use(c, func() *collection.TableState {
-		return collection.NewTableState(cols, focus.SelectionMultiple)
-	})
-	scroll := ui.UseScrollState(c)
+	tblState := collection.UseTableState(c, cols, focus.SelectionMultiple)
+	scroll := ui.Use[ui.ScrollState](c)
 
 	collection.Table(c, sortedRows, cols, tblState,
 		func(c *ui.Ctx, p collection.TableHeaderCellParts) {
@@ -377,10 +375,8 @@ type FileNode struct {
 
 func FileTree(c *ui.Ctx, roots []FileNode, onOpen func(FileNode)) {
 	keyFn := func(n FileNode) string { return n.Path }
-	treeSt := ui.Use(c, func() *collection.TreeState[FileNode] {
-		return collection.NewKeyedTreeState(focus.SelectionSingle, keyFn)
-	})
-	scroll := ui.UseScrollState(c)
+	treeSt := collection.UseKeyedTreeState(c, focus.SelectionSingle, keyFn)
+	scroll := ui.Use[ui.ScrollState](c)
 
 	collection.TreeView(c, roots, treeSt,
 		func(c *ui.Ctx, h ui.Handle, node FileNode, st collection.TreeNodeState) {
@@ -460,7 +456,9 @@ nav.Tabs(c, tab, tabs, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 
 		for _, t := range tabs {
 			api.Panel(c, t, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
-				h.Fill().BindOpacity(st.Progress).Body(func() {
+				h = h.Fill()
+				h.Bind().Opacity(st.Progress)
+				h.Body(func() {
 					renderTabContent(c, t)
 				})
 			})
@@ -575,27 +573,26 @@ func AppShell(c *ui.Ctx) {
 	splitRatio := ui.UseState(c, float32(0.24))
 
 	navigate := func(next AppRoute) {
-		history.Update(func(s *navStack) {
-			if s.Current() == next {
-				return
-			}
-			s.Entries = append(append([]AppRoute(nil), s.Entries[:s.Index+1]...), next)
-			s.Index = len(s.Entries) - 1
-		})
+		s := history.Peek()
+		if s.Current() == next {
+			return
+		}
+		entries := append(append([]AppRoute(nil), s.Entries[:s.Index+1]...), next)
+		history.Set(navStack{Entries: entries, Index: len(entries) - 1})
 	}
 	goBack := func() {
-		history.Update(func(s *navStack) {
-			if s.CanBack() {
-				s.Index--
-			}
-		})
+		s := history.Peek()
+		if s.CanBack() {
+			s.Index--
+			history.Set(s)
+		}
 	}
 	goForward := func() {
-		history.Update(func(s *navStack) {
-			if s.CanForward() {
-				s.Index++
-			}
-		})
+		s := history.Peek()
+		if s.CanForward() {
+			s.Index++
+			history.Set(s)
+		}
 	}
 
 	ui.OnWindowShortcut(c, input.KeyBack, 0, goBack)
@@ -655,7 +652,8 @@ func AppShell(c *ui.Ctx) {
 							KeepMounted:      true,
 							SkipInitialEnter: true,
 						}, func(c *ui.Ctx, ps ui.PresenceState) {
-							panel := ui.Box(c).Fill().BindOpacity(ps.Progress)
+							panel := ui.Box(c).Fill()
+							panel.Bind().Opacity(ps.Progress)
 							if ps.Closed {
 								panel = panel.Collapsed()
 							}
@@ -693,5 +691,5 @@ func AppShell(c *ui.Ctx) {
 - [L3 Kit Overview](./kit-overview.md) — `ItemKey`, composition patterns, scope isolation
 - [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — `ui.ScrollState`, `Sticky`, `ScrollArea`, `SplitPane`
 - [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — `SelectionModel`, `RovingController`, `Typeahead`
-- [Layout](../core/layout.md) — `ui.Viewport` & `FixedViewportSource`
+- [Layout](../core/layout.md) — `ui.For`, `ui.ForN`, and `ui.ForOpts`
 - [Kit API Reference](../../reference/kit-api.md) — Complete `kit/collection` & `kit/nav` signatures

@@ -341,7 +341,7 @@ ui.Box(c).
 ::
 ::tab{label="Canvas.DrawShader" value="canvas" badge="Custom 2D"}
 ```go [canvas_shader.go]
-ui.Draw(c, func(cv *ui.Canvas, rect geom.RectF) {
+ui.Box(c).Size(ui.Px(240), ui.Px(96)).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 	cv.DrawShader(rect, fx.BrandGlow, ui.ShaderOpts{
 		Radius:   12,
 		Uniforms: params.Uniforms(),

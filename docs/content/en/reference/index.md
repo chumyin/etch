@@ -51,12 +51,12 @@ grid = [56, 17]
 parts = [
   { id = "ui_zone", kind = "region", at = [0.5, 0.5], size = [26.5, 16], label = "UI thread only (build / Draw)" },
   { id = "frame", at = [2, 2.5], size = [23.5, 3.8], label = "Per-frame build values", note = "*ui.Ctx · Handle · Float · *Canvas", accent = true },
-  { id = "ref_ui", at = [2, 7.2], size = [23.5, 3.8], label = "UI-only Ref & View calls", note = "Ref.Focus/Bounds · State.Get" },
+  { id = "ref_ui", at = [2, 7.2], size = [23.5, 3.8], label = "Build-pass & UI queries", note = "State.Get(c) · Ref.Bounds" },
   { id = "main", at = [2, 11.9], size = [23.5, 3.6], label = "etch.App.Run()", note = "must run on main()", fill = "solid" },
 
   { id = "safe_zone", kind = "region", at = [29, 0.5], size = [26.5, 16], label = "Cross-frame / goroutine-safe" },
   { id = "plain", at = [30.5, 2.5], size = [23.5, 3.8], label = "Plain immutable values", note = "Size · Color literal · RectF · Spec" },
-  { id = "retained", at = [30.5, 7.2], size = [23.5, 3.8], label = "Retained controllers", note = "State[T] · ScrollState · text.System", fill = "dots" },
+  { id = "retained", at = [30.5, 7.2], size = [23.5, 3.8], label = "Retained controllers", note = "State[T] · Ref cmds · ScrollState", fill = "dots" },
   { id = "os_gpu", at = [30.5, 11.9], size = [23.5, 3.6], label = "OS & GPU handles", note = "Window · Flyout · View · ImageHandle", fill = "hatch" },
 ]
 wires = [
@@ -70,7 +70,7 @@ wires = [
 | :--- | :--- | :--- |
 | Per-frame build values | `*ui.Ctx`, `ui.Handle`, reactive `ui.Float` / `ui.Color`, `*ui.Canvas` | Backed by frame scratch arenas; valid :hl[only during active build or `Draw`]{color="amber"}. Never store across frames or goroutines. |
 | Plain immutable values | `ui.Size`, literal `ui.Color`, `ui.Edge`, `ui.TextStyle`, `geom.RectF`, `motion.SpringSpec`, `gpu.ShaderAsset` | No frame-arena pointers; safe to copy and share across frames and goroutines. |
-| Retained controllers | `*ui.State[T]`, `*ui.Ref`, `*ui.ScrollState`, `*ui.SpringState`, `kit/*` controllers | Persist across frames. `New*` is caller-owned; `Use*` is scope-owned (auto-cleaned on unmount). |
+| Retained controllers | `*ui.State[T]`, `*ui.Ref`, `*ui.ScrollState`, `kit/*` controllers | Persist across frames; `State[T]`, `Ref`, and `ScrollState` are zero-value embeddable (retain structs via `ui.Use[T](c)` with LIFO `Dispose()` / `Close()`). |
 | OS & runtime objects | `*etch.Window`, `*ui.Flyout`, `*ui.View`, `*shell.Tray` | Live until explicit close/destroy (`Close`, `Detach`, `Destroy`) or process exit. |
 | GPU resource handles | `gpu.ImageHandle`, `gpu.MaterialHandle`, `gpu.TextureHandle` | Generational `uint32` handles scoped to a `*ui.View`; auto-freed on `View.Detach()` or early via `Delete*`. |
 
@@ -79,16 +79,15 @@ wires = [
 | Scope | Rule | Notes |
 | :--- | :--- | :--- |
 | `etch` & `sys/*` | Goroutine-safe | `etch`'s `init()` calls `runtime.LockOSThread()`. **`etch.App.Run()` must be called from `main()`.** All other calls marshal automatically (or explicitly via `etch.RunOnMain`). Linux OS driver is **Wayland-only** (`WAYLAND_DISPLAY`); use `ui/uitest` for headless CI. |
-| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, `State.Get(c)`, and `View.{Focus,Blur,SyncTextInput}`. |
-| `*ui.Ref` | :hl[Only `RequestDraw()`]{color="amber"} is goroutine-safe | `Focus`, `ScrollIntoView`, `Blur`, `IsFocused`, `IsFocusVisible`, `FocusWithin`, and `Bounds` touch unprotected `View` fields; marshal via `view.Post`. |
-| Goroutine-safe `ui` / `gfx/text` | Goroutine-safe | `*ui.State[T]` (`Peek`/`Set`/`Update`/`Touch`), `*ui.ScrollState`, `*ui.SpringState`, `Ref.RequestDraw()`, `gfx/text.System`, `*ui.View` (`Post`, `RequestFrame`, GPU upload/register/delete, `ActiveTasks`, `WaitTasks`). Prefer `ui.Task` for scope-bound async work. |
+| `ui` builders & `Draw` | UI-thread-only | `func(*ui.Ctx)`, `*ui.Ctx`, `ui.Handle`, `*ui.Canvas`, any method taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`), `Ref.Bounds`/`Key`, and `View.{Blur,FocusedKey,SyncTextInput}`. |
+| `*ui.Ref` commands | :hl[Goroutine-safe]{color="green"} | `Focus`, `Blur`, `ScrollIntoView`, and `RequestDraw` run inline on the UI thread and marshal via `View.Post` from background goroutines. |
+| Goroutine-safe `ui` / `gfx/text` | Goroutine-safe | `*ui.State[T]` (`Peek`/`Set`/`Touch`), `*ui.Ref` commands, `*ui.ScrollState` (non-`Ctx` methods), `gfx/text.System`, `*ui.View` (`Post`, `RequestFrame`, GPU upload/register/delete, `ActiveTasks`, `WaitTasks`). Prefer `ui.Task` for scope-bound async work. |
 
 ::callout
 +++
 type = "warning"
-title = "Deadlocks, deferred GPU release & event handlers"
+title = "Deferred GPU release & event handlers"
 +++
-- **`State[T].Update(fn)`:** Holds `State`'s mutex across `fn(&val)`. Calling `Peek`/`Set`/`Update`/`Touch` on the :hl[same `State` inside `fn` deadlocks immediately]{color="red"}; locking a second `State` risks lock-order inversion.
 - **`OnRelease` callbacks:** Deleting or updating external textures/materials defers `OnRelease` until the GPU fence clears (**3-frame retire ring**). Do not assume synchronous execution or a specific thread.
 - **Event handlers:** Window, menu, tray, and input callbacks run on the main/UI thread. Never block inside them; offload I/O to goroutines (`ui.Task`) and push updates via `State.Set`, `view.Post`, or `etch.RunOnMain`.
 ::
@@ -100,10 +99,10 @@ title = "Deadlocks, deferred GPU release & event handlers"
 type = "caution"
 title = "No global panic recovery"
 +++
-Etch does **not** install `recover()` around UI builders, event handlers, timers (`Every`/`After`), `ui.Task` goroutines, `Window.Update`, `View.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process. The only internal recovery boundaries are `sys/transfer.Lazy` providers (`transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
+Etch does **not** install `recover()` around UI builders, event handlers, `ui.Task` goroutines, `Window.Update`, `View.Post`, or `OnRelease` hooks — an unrecovered panic terminates the process. The only internal recovery boundaries are `sys/transfer.Lazy` providers (`transfer.ErrProviderPanic`) and `Selectable`'s clipboard write hook.
 ::
 
-- `Window.Destroy()` and `App.Exit(code)` synchronously run `View.Detach()` (LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
+- `Window.Destroy()` and `App.Exit(code)` synchronously run `View.Detach()` (running `Handle.OnUnmount` callbacks and LIFO `ui.Use` disposers + canceling `ui.Task` contexts).
 - :hl[`App.Exit(code)` skips `OnBeforeQuit`, `OnWillQuit`, and `OnQuit`]{color="amber"} and calls `os.Exit` without waiting for `ui.Task` goroutines. Use `App.Quit()` and call `view.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit` to flush background work.
 
 ### Handle Validity, Sentinel Errors & Zero Values

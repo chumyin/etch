@@ -24,7 +24,7 @@ Every Etch app follows the same three-part structure:
 
 1. **Application lifecycle ([`etch.App`](../core/app-and-windows.md))**: Create your windows inside `etch.App.WhenReady`, then call `etch.App.Run()` as the final statement of `main()`.
 2. **Retained view (`ui.New`)**: Pass a root builder function `func(c *ui.Ctx)`{.ts-type} to `ui.New`, then attach `view.Content()` to `etch.WindowOptions.Content`.
-3. **Reactive state (`ui.State[T]`{.ts-type})**: Read state inside builders with `st.Get(c)` to subscribe; mutate state from any event handler or goroutine with `st.Set(v)` or `st.Update(fn)`.
+3. **Reactive state (`ui.State[T]`{.ts-type})**: Read state inside builders with `st.Get(c)` to subscribe; mutate state from any event handler or goroutine with `st.Set(v)` (or `st.Touch()` after an in-place mutation).
 
 Create `main.go`:
 
@@ -74,7 +74,7 @@ Now upgrade `main.go` to a polished desktop app with:
 - **Automatic Light/Dark theming** (`c.Env().Dark` + `BackgroundColor: "light-dark(...)"` to eliminate startup flash)
 - **Fine-grained rebuild isolation** (`ui.Scope` so clicking `+` updates only the number, never the outer card)
 - **Accessible headless buttons** (`kit/control.Button` for keyboard :kbd[Enter] / :kbd[Space], focus, cursor, and ARIA `RoleButton`)
-- **Smooth hover animations** (`.Interactive(..., ui.SpringSnappy())` running on the GPU without rebuilding Go UI)
+- **Smooth hover animations** (`.Interactive(ui.Interactive{Hover: ..., Spring: ui.SpringSnappy()})` running on the GPU without rebuilding Go UI)
 - **Native application menus and window shortcuts** (`sys/menu` + `ui.OnWindowShortcut`)
 
 Replace `main.go` with:
@@ -128,7 +128,7 @@ func main() {
 		ui.OnWindowShortcut(c, input.KeyMinus, input.ModPrimary, decrement)
 		ui.OnWindowShortcut(c, input.KeyR, input.ModPrimary, reset)
 
-		ui.WithFg(c, fg, func() {
+		ui.Provide(c, ui.EnvFg(), fg, func() {
 			ui.Col(c).Fill().Bg(bg).Center().PadAll(24).Body(func() {
 				// Styled card with continuous squircle corners, subtle border, and analytic shadow.
 				ui.Col(c).
@@ -149,7 +149,7 @@ func main() {
 						ui.Text(c, "Etch 1.0 Counter").FontSize(13).Weight(600).Fg(muted)
 
 						// Scope isolates counter reads so clicking buttons never rebuilds the outer card.
-						// Text inherits fg reactively from ui.WithFg above on light/dark theme switches.
+						// Text inherits fg reactively from ui.Provide(c, ui.EnvFg(), fg, ...) above on light/dark theme switches.
 						ui.Scope(c, func(c *ui.Ctx) {
 							n := count.Get(c)
 							ui.Text(c, fmt.Sprintf("%d", n)).
@@ -196,14 +196,14 @@ func primaryButton(c *ui.Ctx, text, label, testID string, bg, hoverBg ui.Color, 
 		Label:  label,
 		TestID: testID,
 	}).
-		MinSize(ui.Px(72), ui.Px(36)).
+		MinW(ui.Px(72)).MinH(ui.Px(36)).
 		PadXY(16, 0).
 		Center().
 		Bg(bg).
 		Radius(10).
 		CornerStyle(ui.CornerContinuous).
 		// Smooth GPU hover animation without rebuilding the Go UI tree.
-		Interactive(ui.Style{}.Bg(hoverBg), ui.SpringSnappy()).
+		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(hoverBg), Spring: ui.SpringSnappy()}).
 		Body(func() {
 			ui.Text(c, text).FontSize(15).Weight(600).Fg(ui.Hex(0xFFFFFF))
 		})
@@ -214,14 +214,14 @@ func actionButton(c *ui.Ctx, text, label, testID string, border, bg, fg ui.Color
 		Label:  label,
 		TestID: testID,
 	}).
-		MinSize(ui.Px(72), ui.Px(36)).
+		MinW(ui.Px(72)).MinH(ui.Px(36)).
 		PadXY(14, 0).
 		Center().
 		Bg(bg).
 		Border(ui.Stroke(1, border)).
 		Radius(10).
 		CornerStyle(ui.CornerContinuous).
-		Interactive(ui.Style{}.Bg(fg.WithAlpha(0.08)), ui.SpringSnappy()).
+		Interactive(ui.Interactive{Hover: ui.Style{}.Bg(fg.WithAlpha(0.08)), Spring: ui.SpringSnappy()}).
 		Body(func() {
 			ui.Text(c, text).FontSize(14).Weight(600).Fg(fg)
 		})
@@ -296,7 +296,7 @@ go tool etch build --bundle --platform linux/amd64 -o dist/Counter.AppDir
 - **`BackgroundColor: "light-dark(#f8fafc, #0f172a)"`** paints the native window before frame 0 (no startup flash).
 - **`ui.Scope`** isolates `count.Get(c)` so clicks never rebuild the outer card.
 - **`control.Button`** wires focus, pointer click, :kbd[Enter] / :kbd[Space], cursor, and `RoleButton` ARIA while leaving styling to you.
-- **`.Interactive(..., ui.SpringSnappy())`** animates hover on L1 with :hl[zero Go UI rebuilds]{color="green"} and zero idle channels (see [Motion](../motion-and-kit/motion.md)).
+- **`.Interactive(ui.Interactive{...})`** animates hover, press, and focus-visible states on L1 with :hl[zero Go UI rebuilds]{color="green"} and zero idle channels (see [Motion](../motion-and-kit/motion.md)).
 
 ## See Also
 

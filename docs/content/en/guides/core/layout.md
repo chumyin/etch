@@ -1,12 +1,12 @@
 +++
 title = "Layout"
 nav_title = "Layout"
-description = "Master Etch's single-pass retained layout engine: border-box and logical RTL padding, ui.Size modes, Flex (Row/Col), Wrap, CSS-style Grid, ZStack/Float/Inset, scrollport rules, Sticky, CustomLayout, ui.Responsive, and ui.Viewport vs ui.For."
+description = "Master Etch's single-pass retained layout engine: border-box and logical RTL padding, ui.Size modes, Flex (Row/Col), Wrap, CSS-style Grid, ZStack/Float/Inset, scrollport rules, Sticky, CustomLayout, responsive queries, and virtualized ui.For / ui.ForN."
 +++
 
 # Layout
 
-Single-pass retained layout inside `ui.View` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/floats, `Sticky`, `CustomLayout`, `ui.Responsive`, and virtualized viewports. All coordinates and lengths are **DIPs** (`float32`).
+Single-pass retained layout inside `ui.View` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/floats, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
 
 ## Box Model and Directionality
 
@@ -18,7 +18,6 @@ Etch uses a **border-box** model: a node's declared `W` and `H` include its padd
 | :--- | :--- |
 | `Pad(ui.Edge{Top, Right, Bottom, Left})` | Sets physical padding on all four sides. |
 | `PadAll(dp)` / `PadXY(x, y)` / `PadTRBL(t, r, b, l)` | Physical padding shorthands. |
-| `PadLogical(ui.Edge)` | Treats `Left` as **inline-start** and `Right` as **inline-end** (automatically flipped in RTL). |
 | `PadStart(dp)` / `PadEnd(dp)` | Sets inline-start or inline-end padding and marks padding logical for RTL flipping. |
 
 ### Border Insets (`BorderPosition`)
@@ -30,11 +29,10 @@ When a node has a `Border`, how much it insets child content depends on `Border.
 - **`BorderOutside`**: `0%` insets content (stroke paints purely outside the box).
 - **`BorderOverlay`**: `0%` insets content (stroke paints inward over children and clips).
 
-### Directionality (`Dir`), `Collapsed`, and `RelayoutBoundary`
+### Directionality (`Dir`) and `Collapsed`
 
-- **`h.Dir(d ui.Dir)`**: Sets inline direction (`DirAuto` inherits from parent / OS `c.Env().RightToLeft`, `DirLTR`, `DirRTL`). In RTL, `Row` and `Wrap` lay out children right-to-left, `Grid` mirrors columns, `AlignStart`/`AlignEnd` flip horizontally, and logical padding swaps.
+- **`h.Dir(d ui.Dir)`**: Sets inline direction (`DirAuto` inherits from parent / OS `c.Env().RightToLeft`, `DirLTR`, `DirRTL`). In RTL, `Row` and `Wrap` lay out children right-to-left, `Grid` mirrors columns, `AlignStart`/`AlignEnd` flip horizontally, and logical padding (`PadStart`/`PadEnd`) swaps.
 - **`h.Collapsed()`**: Removes the node from layout flow (`0×0` size, skipped by flex gaps and focus order) without destroying its retained state.
-- **`h.RelayoutBoundary()`**: Marks a container as an incremental relayout root so dirty descendants inside it do not propagate layout invalidation above it. **Contract:** Only safe on containers whose outer size is independent of their descendants (fixed `Px` or parent-stretched `Fill`). Never put `RelayoutBoundary()` on an `Auto`/`Hug` container—suppressing upward invalidation leaves parent and sibling bounds stale when children change size.
 
 ## Sizing (`ui.Size`, Limits, and Aspect Ratio)
 
@@ -64,7 +62,7 @@ When a node has a `Border`, how much it insets child content depends on `Border.
 ```go [sizing.go]
 ui.Box(c).
 	Size(ui.Px(320), ui.Auto).     // Sets both W and H (shorthands: .W(...), .H(...), .Fill())
-	MinSize(ui.Px(200), ui.Px(80)). // Also .MinW(...), .MinH(...) — accepts Px or Pct
+	MinW(ui.Px(200)).MinH(ui.Px(80)). // Accepts Px or Pct
 	MaxW(ui.Pct(0.8)).MaxH(ui.Px(480)). // Accepts Px or Pct
 	Aspect(16.0 / 9.0)             // width / height ratio (derives the unconstrained axis)
 ```
@@ -75,7 +73,7 @@ ui.Box(c).
 
 ## Flex Layout (`Row`, `Col`, and `Spacer`)
 
-- **`ui.Row(c)`** arranges children along the horizontal main axis; **`ui.Col(c)`** along the vertical main axis (or flip via `.Row()` / `.Col()`).
+- **`ui.Row(c)`** arranges children along the horizontal main axis; **`ui.Col(c)`** along the vertical main axis.
 - **`ui.Spacer(c)`** is a leaf with `Size(ui.Fill, ui.Fill)` that pushes siblings apart.
 
 ::blueprint
@@ -117,14 +115,14 @@ dims = [
 
 - **Grow:** Children with `ui.Fill` (weight 1) or `ui.Flex(w)` along the main axis split remaining space proportionally, clamped by `Min`/`Max` bounds (iteratively redistributing when a child hits its limit).
 - **Shrink (important difference from CSS!):** Unlike CSS Flexbox where `flex-shrink: 1` is the default, Etch defaults shrink weight to **`0`**—children keep their natural size unless you opt in with **`.Shrink(weight)`**.
-  - **Automatic exception:** Horizontal [`ui.Text`](./text-and-rich-text.md) nodes with truncation/ellipsis enabled (`.Ellipsis()`, `.Truncate(...)`, or `MaxLines > 0` with `Ellipsis != ""`) automatically default to shrink weight **`1`**, so truncated labels in a `Row` shrink smoothly instead of overflowing.
+  - **Automatic exception:** Horizontal [`ui.Text`](./text-and-rich-text.md) nodes with truncation enabled (`.Truncate(ui.TruncateEnd)`, `.Truncate(ui.TruncateMiddle)`, or `TextOpts{MaxLines: ..., Truncate: ...}`) automatically default to shrink weight **`1`**, so truncated labels in a `Row` shrink smoothly instead of overflowing.
 - **`Fill`/`Flex` 0px collapse trap:** Unlike CSS's automatic `min-width: auto`, a `ui.Fill` or `ui.Flex(w)` child starts at its declared `MinW`/`MinH` (`0` by default) and automatically inherits `shrink = flexWeight`. If fixed-size siblings consume all available space on the main axis, the `Fill`/`Flex` child **collapses to `0px`** unless you set `.MinW(...)` / `.MinH(...)`!
 
 ```go [flex_row.go]
 ui.Row(c).W(ui.Fill).PadXY(16, 10).Gap(12).Cross(ui.AlignCenter).Body(func() {
 	ui.Box(c).Size(ui.Px(32), ui.Px(32)).Radius(16).Bg(ui.Hex(0x6366F1))
-	ui.Text(c, "A very long document title that ellipsizes gracefully").
-		Ellipsis() // Auto-shrinks horizontally inside Row!
+	ui.Text(c, "A very long document title that truncates gracefully").
+		MaxLines(1).Truncate(ui.TruncateEnd) // Auto-shrinks horizontally inside Row!
 	ui.Spacer(c)
 	ui.Box(c).PadXY(10, 6).Radius(6).Bg(ui.Hex(0x334155)).Body(func() {
 		ui.Text(c, "Share").NoWrap()
@@ -226,7 +224,7 @@ Attach `.OnLayout(func(bounds, visible geom.RectF))` to be notified whenever a n
 type = "warning"
 title = "3-pass cycle limit (layout_cycle)"
 +++
-If an `OnLayout` callback mutates `ui.State` unconditionally, Etch reruns layout up to **3 passes per frame** and then aborts with a `layout_cycle` dev warning. Always guard state writes inside `OnLayout` against unchanged bounds (or use a hysteresis threshold like `ui.Responsive`'s `0.5 DIP`).
+If an `OnLayout` callback mutates `ui.State` unconditionally, Etch reruns layout up to **3 passes per frame** and then aborts with a `layout_cycle` dev warning. Always guard state writes inside `OnLayout` against unchanged bounds (or compare against a breakpoint threshold / `0.5 DIP` hysteresis).
 ::
 
 ## Scroll Containers & Sticky Positioning
@@ -252,7 +250,6 @@ Every arena node owns a compact `measureCacheSlot` (`layout_cache.go` / `layout_
 - **Fast-path single-pass layout:** LTR `Row`/`Col` containers with `AlignStart` and fixed/leaf children skip intermediate scratch allocation completely.
 - **Constraint-independent memoization:** When `measureNodeIndep` discovers a subtree's width or height does not depend on available parent space (for example, fixed-size boxes or `NoWrap` text), subsequent probes at different `availW`/`availH` reuse the cached dimensions in O(1) without descending into the subtree.
 - **Width-fit text caching:** Wrapping text caches both its natural width and the probed available width; re-probing with any `availW` between `outW` and the cached `availW` hits the cache without re-shaping.
-- **Use `.RelayoutBoundary()`** on large **fixed-size or parent-stretched (`Px`/`Fill`)** panes (such as a code editor or inspector sidebar) to stop dirty-layout propagation from re-measuring sibling panes. Never place it on `Auto`/`Hug` containers whose outer size depends on children.
 
 ## Custom Layout (`ui.Custom` and `CustomLayout`)
 
@@ -302,9 +299,9 @@ ui.Custom(c, DiagonalLayout{Step: 20}).Body(func() {
 })
 ```
 
-## Responsive Breakpoints (`c.Viewport` and `ui.Responsive`)
+## Responsive Breakpoints (`c.Viewport` and `Handle.OnLayout`)
 
-Etch supports both **window-level** and **container-level** responsive layouts:
+Etch supports both **window-level** and **pane-level** responsive layouts:
 
 ### Window Queries on `*ui.Ctx`
 
@@ -316,76 +313,56 @@ All window and environment getters on `*ui.Ctx` automatically subscribe the acti
 - **`c.HighContrast() bool`** — Whether OS high-contrast mode is active.
 - **`c.Env() ui.Env`** — Full desktop environment snapshot (`Dark`, `RightToLeft`, `Active`, `ShowsMaterial`, etc.).
 
-### Container Queries (`ui.Responsive`)
-
-`ui.Responsive(c, func(c *ui.Ctx, w, h float32))` mounts a `Fill()` container that observes its own laid-out dimensions via `OnLayout` (with a `0.5 DIP` hysteresis threshold to avoid subpixel oscillation) and rebuilds its inner `ui.Scope` whenever the container crosses a breakpoint—ideal for split-pane widgets that adapt to their own pane width rather than the whole window:
-
 ```go [responsive.go]
-ui.Responsive(c, func(c *ui.Ctx, w, h float32) {
-	if w < 640 {
-		ui.Col(c).Fill().Gap(12).Body(func() {
-			NavDrawer(c)
-			MainContent(c)
-		})
-	} else {
-		ui.Row(c).Fill().Gap(16).Body(func() {
-			NavSidebar(c).W(ui.Px(240))
-			MainContent(c).W(ui.Fill)
-		})
-	}
-})
-```
-
-## Pull-Based Virtualization (`ui.Viewport`)
-
-For massive datasets (100,000+ rows, database tables, log streams) where you do not even want to pass a Go slice of all items to [`ui.For`](./views-scopes-and-state.md), use **`ui.Viewport`** (`viewport.go`):
-
-```go [viewport_source.go]
-type ViewportSource interface {
-	Count() int
-	EstimateExtent(index int) float32
-	Build(c *Ctx, index int)
-}
-
-// Optional fast-path interface for O(1) window indexing:
-type UniformViewportSource interface {
-	ViewportSource
-	UniformExtent() float32
+// Window-level breakpoint with zero layout flicker (known before build):
+if c.Viewport().W < 640 {
+	ui.Col(c).Fill().Gap(12).Body(func() {
+		NavDrawer(c)
+		MainContent(c)
+	})
+} else {
+	ui.Row(c).Fill().Gap(16).Body(func() {
+		NavSidebar(c).W(ui.Px(240))
+		MainContent(c).W(ui.Fill)
+	})
 }
 ```
 
-For uniform-height lists, `ui.FixedViewportSource(count, itemHeight, buildFn)` constructs a zero-boilerplate `UniformViewportSource` in one line:
+For pane-local breakpoints inside a resizable split pane, attach `.OnLayout(func(bounds, _ geom.RectF) { compact.Set(bounds.W < 420) })` on the pane container and read `compact.Get(c)` inside a child `ui.Scope`—`State.Set` is an equality no-op so it only rebuilds when crossing the breakpoint!
 
-```go [viewport_example.go]
-scroll := ui.UseScrollState(c)
-src := ui.FixedViewportSource(1_000_000, 28, func(c *ui.Ctx, idx int) {
-	ui.Row(c).W(ui.Fill).H(ui.Px(28)).PadXY(12, 0).Cross(ui.AlignCenter).Body(func() {
-		ui.Text(c, fmt.Sprintf("Log line #%d", idx)).NoWrap()
+## Unified Virtualized Lists (`ui.For` and `ui.ForN`)
+
+Etch uses **one unified virtualization engine** for both slice-driven lists (`ui.For`) and massive count-indexed datasets (`ui.ForN` — 100,000+ database rows, log streams, virtual tables):
+
+```go [forn_example.go]
+scroll := ui.Use[ui.ScrollState](c)
+
+ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
+	ui.ForN(c, 1_000_000, func(c *ui.Ctx, idx int) {
+		ui.Row(c).W(ui.Fill).H(ui.Px(28)).PadXY(12, 0).Cross(ui.AlignCenter).Body(func() {
+			ui.Text(c, fmt.Sprintf("Log line #%d", idx)).NoWrap()
+		})
+	}, ui.ForOpts{
+		UniformExtent: 28,
+		Overscan:      240, // Extra DIPs realized above & below viewport
 	})
 })
-
-ui.Viewport(c, scroll, src, ui.ViewportOpts{
-	Overscan:      240, // Extra DIPs realized above & below viewport
-	UniformExtent: 28,
-})
 ```
 
-### How `ui.Viewport` Stays 120 Hz
+### How `ui.For` & `ui.ForN` Stay 120 Hz
 
-1. **O(visible) arena nodes:** Only indices `[start, end)` inside the visible viewport plus overscan are materialized as live nodes, bracketed by prefix and suffix spacer boxes.
+1. **O(visible) arena nodes:** Inside a bounded scrollable `Col` or `Row`, only items intersecting the visible viewport plus `Overscan` are materialized as live nodes.
 2. **Zero-rebuild scrolling within overscan:** While scrolling stays inside the realized overscan buffer, scrolling executes purely on L1 GPU transforms (`0` L2 rebuilds, `0` allocations).
-3. **Scoped prefetch:** When scroll crosses the prefetch trigger margin (`25%` of effective overscan), L1 sends a `ViewportNeed` signal that marks **only the `Viewport`'s inner scope** dirty to shift the realized window.
+3. **O(1) uniform or O(log N) variable extents:** Setting `ForOpts{UniformExtent: h}` uses O(1) window indexing; omitting it automatically switches to a **Fenwick prefix tree** with O(log N) indexing and incremental measured variable heights.
 
-### `ui.Viewport` vs. `ui.For`
+### `ui.ForN` vs. `ui.For`
 
-Choose carefully—`ui.Viewport` and `ui.For` have distinct performance and identity contracts:
-
-| Dimension | `ui.Viewport` (`ViewportSource` / `UniformViewportSource`) | `ui.For` (incl. `ui.ForOpts{UniformExtent: h}`) |
+| Dimension | `ui.ForN(c, count, render, opts...)` | `ui.For(c, items, keyFn, render, opts...)` |
 | :--- | :--- | :--- |
-| **Scroll direction** | **Vertical-only** (`ScrollVertical`), forces `Size(ui.Fill, ui.Fill)`. | Vertical or horizontal inside any bounded `.Scroll()` `Col`/`Row`. |
-| **Item identity & updates** | Keyed by **integer index** with `dirty = false`. Mutating data at an already-visible index will **not** rebuild that row unless `ViewportOpts.KeyPrefix` changes or the row reads `ui.State`. | Keyed by **stable domain key** (`keyFn`); preserves focus, `UseState`, and animations across inserts/reorders. |
-| **Variable-height scaling** | Non-uniform `ViewportSource` scans **all `N` items in O(N)** via `EstimateExtent(i)` on every overscan shift and does **not** feed back measured heights. | Backed by a **Fenwick prefix tree** with **O(log N)** indexing and incremental measured variable heights. |
-| **Best for** | **100k–1M+ fixed-height rows** using `UniformViewportSource` / `ui.FixedViewportSource` (O(1) window calculation, zero slice allocation). | In-memory slices, **variable-height rows**, or lists with insertions, deletions, drag-reorder, and per-row state. |
+| **Data source** | Integer index `[0, count)` — no Go slice required. | In-memory slice `[]T`. |
+| **Item identity & updates** | Keyed by integer index. Ideal for pull-based tables/logs backed by external cursors or `State`. | Keyed by stable domain key (`keyFn`); preserves focus, `Use`, and animations across inserts/reorders, and auto-diffs comparable `T` in O(1). |
+| **Variable-height scaling** | O(1) with `UniformExtent`, or O(log N) Fenwick tree for variable heights. | O(1) with `UniformExtent`, or O(log N) Fenwick tree for variable heights. |
+| **Best for** | **100k–1M+ rows**, virtualized tables, log streams, index-backed stores. | In-memory slices with insertions, deletions, drag-reorder, and per-row state. |
 
 ## Common Pitfalls
 
@@ -393,9 +370,8 @@ Choose carefully—`ui.Viewport` and `ui.For` have distinct performance and iden
 2. **Expecting flex children to shrink automatically (or `Fill` to preserve content width):** Unlike CSS, Etch defaults shrink to `0` (add `.Shrink(1)` to compress fixed/auto children), while `Fill`/`Flex` children start at `MinW = 0` and inherit `shrink = flexWeight`, collapsing to `0px` unless `.MinW`/`.MinH` is set.
 3. **Putting `Fill`, `Pct`, or `Spacer` on the scroll axis inside `.Scroll()`:** Available scroll-axis extent is `1,000,000 DIP` (`scrollUnbounded`), so `H(ui.Fill)` inside a vertical scroll blows content height to `1,000,000 DIP`. Conversely, leaving the scroll container itself `H(ui.Auto)` makes it hug its children and never scroll.
 4. **Using 0-based indices in `GridPlacement`:** `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is **1-based** (`0` means auto-place, `1` is the first column/row).
-5. **Putting `RelayoutBoundary()` on an `Auto`/`Hug` container:** `RelayoutBoundary()` stops upward layout invalidation; only use it on containers with fixed `Px` or parent-stretched `Fill` bounds.
-6. **Using non-uniform `ui.Viewport` for 100k variable-height items:** Non-uniform `ViewportSource` scans all `N` estimates in O(N) on every overscan shift. Use `UniformViewportSource`/`FixedViewportSource` for huge fixed-height lists, or `ui.For` (O(log N) Fenwick tree) for variable heights.
-7. **Forgetting `W(ui.Fill)` on a `Row` containing `ui.Spacer(c)`:** If a `Row` hugs its content width (`W(ui.Auto)`), there is no extra space for `Spacer` or `AlignSpaceBetween` to distribute—give the `Row` `W(ui.Fill)` or a fixed width.
+5. **Forgetting `UniformExtent` on huge fixed-height `For`/`ForN` lists:** Setting `ui.ForOpts{UniformExtent: rowHeight}` unlocks instant O(1) window indexing and exact scrollbars for 100k–1M+ fixed-height rows.
+6. **Forgetting `W(ui.Fill)` on a `Row` containing `ui.Spacer(c)`:** If a `Row` hugs its content width (`W(ui.Auto)`), there is no extra space for `Spacer` or `AlignSpaceBetween` to distribute—give the `Row` `W(ui.Fill)` or a fixed width.
 
 ## See Also
 

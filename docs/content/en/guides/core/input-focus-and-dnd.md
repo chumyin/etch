@@ -10,7 +10,7 @@ Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handlin
 
 ::blueprint
 +++
-label = "Input dispatch flow: OS event enters L1 HitIndex (checking ModalScope, Clip, HitSlop, Opaque, PassThrough), runs Capture -> Target -> Bubble in L2 ui.View, or routes directly to the captured node / active FocusTrap."
+label = "Input dispatch flow: OS event enters L1 HitIndex (checking ModalScope, Clip, HitSlop, Opaque, PassThrough), runs Capture -> Target -> Bubble in L2 ui.View, or routes directly to the captured node / active FocusNode.Trap."
 grid = [56, 14]
 parts = [
   { id = "ev", at = [0.5, 4.8], size = [8.5, 4], label = "OS Event", note = "pointer / key / wheel", fill = "solid" },
@@ -19,7 +19,7 @@ parts = [
   { id = "tgt", at = [35.5, 1.5], size = [8.5, 3.4], label = "PhaseTarget", note = "hit / focused", accent = true },
   { id = "bub", at = [46, 1.5], size = [9.5, 3.4], label = "PhaseBubble", note = "target → root" },
   { id = "ptr", at = [25, 8.8], size = [13.5, 3.6], label = "Pointer Capture", note = "e.SetCapture() bypass", fill = "dots" },
-  { id = "trap", at = [41.5, 8.8], size = [14, 3.6], label = "FocusTrap / Restore", note = "Tab wraps in subtree", fill = "hatch" },
+  { id = "trap", at = [41.5, 8.8], size = [14, 3.6], label = "FocusNode.Trap", note = "Tab wraps in subtree", fill = "hatch" },
 ]
 wires = [
   { from = "ev.e", to = "hit.w", style = "signal" },
@@ -44,7 +44,6 @@ Multiple calls to any `On*` handler on the same `Handle` **chain cleanly** rathe
 | `.OnPointerDown(fn)` | `func(*ui.InputEvent)` | Fires on pointer press (`ev.Button`, `ev.Clicks`, `ev.LocalX`, `ev.LocalY`). |
 | `.OnHover(fn)` | `func(entered bool)` | Pointer enter/leave transition. (For pure visual hover styling, prefer zero-rebuild `.Interactive(...)`.) |
 | `.OnKeyDown(fn)` | `func(*ui.InputEvent)` | Bubbles from the focused node up to root (`ev.Key`, `ev.PhysicalKey`, `ev.Code`, `ev.Mods`, `ev.Repeat`). |
-| `.OnShortcut(key, mods, fn)` | `(input.Key, input.Modifiers, func(*ui.InputEvent))` | Subtree-scoped keyboard shortcut that fires via `OnKeyDown` when focus is inside this subtree and the node is not disabled. |
 | `.OnOutsidePress(fn)` | `func(*ui.InputEvent)` | Fires when a pointer press lands outside this node's subtree. |
 | `.OnPan(opts)` | `ui.PanOpts` | Gesture recognizer for drag/pan with axis locking and velocity. See [Scroll and Pan](../motion-and-kit/scroll-and-pan.md). |
 | `.Cursor(cur)` | `sys/input.Cursor` | Sets OS pointer cursor (`CursorPointer`, `CursorText`, `CursorResizeEW`, etc.) and marks node hoverable. |
@@ -118,36 +117,37 @@ ui.OnWindowShortcut(c, sysinput.KeyK, sysinput.ModPrimary, func() {
 | `.OnFocus(func(visible bool))` | Fires when focus enters this node; `visible` is `true` when keyboard focus rings should be drawn (keyboard navigation or programmatic non-quiet focus) and `false` on mouse click. |
 | `.OnBlur(func())` | Fires when focus leaves this node. |
 | `.Disabled(bool)` | Removes the node from focusability, disables click/shortcut activation, and sets `AccessDisabled` in the assistive tree. |
-| `.FocusTrap()` | Constrains :kbd[Tab] / :kbd[Shift] + :kbd[Tab] traversal inside this subtree (automatically applied by `ui.PortalOpts{FocusTrap: true}`). |
-| `.CaptureShortcuts(bool)` | Suppresses window-level shortcuts while focus is inside this node (e.g., hotkey recorder fields). |
-| `.FocusNode(ui.FocusNode{...})` | Combined struct configuring `TabIndex`, `Disabled`, `Trap`, `RestoreFocus`, `CaptureShortcuts`, `OnFocus`, and `OnBlur`. |
+| `.FocusNode(ui.FocusNode{...})` | Combined struct configuring `TabIndex`, `Disabled`, `Trap` (constrains :kbd[Tab] / :kbd[Shift] + :kbd[Tab] inside this subtree), `RestoreFocus`, `CaptureShortcuts` (suppresses window-level shortcuts while focused, e.g. hotkey recorders), `OnFocus`, and `OnBlur`. |
 
 ### Focus Traps and Focus Restoration
 
-When a node with `.FocusTrap()` or `FocusNode{Trap: true, RestoreFocus: true}` mounts (such as a modal dialog or popover):
+When a node with `FocusNode{Trap: true, RestoreFocus: true}` mounts (or a portal with `ui.PortalOpts{FocusTrap: true}`, such as a modal dialog or popover):
 
 1. Etch pushes a `focusTrapEntry` recording the previously focused node (`restoreID` / `restoreKey` / `restoreVis`).
 2. :kbd[Tab] and :kbd[Shift] + :kbd[Tab] wrap cleanly within the active trap's focusable descendants (realizing deferred virtualized nodes if needed).
 3. When the trap unmounts, focus automatically restores to the recorded trigger element if it is still alive and focusable.
 
-### Imperative Focus Control
+### Imperative Focus Control and O(1) Targeted Focus Reads
 
-Prefer `*ui.Ref`{.ts-type} for imperative focus (collision-free and O(1)):
+Use `*ui.Ref`{.ts-type} (zero-value embeddable or retained via `ui.Use[ui.Ref](c)`) for imperative focus and targeted focus queries:
 
 ```go [focus_ref.go]
-searchRef := ui.UseRef(c)
+searchRef := ui.Use[ui.Ref](c)
 
-// Focus during build (queued post-layout same frame) or from an event handler:
+// Goroutine-safe commands (safe during build, in event handlers, or from background goroutines):
 searchRef.Focus()                                     // Shows focus ring + scrolls into view
 searchRef.Focus(ui.FocusOpts{Quiet: true})            // Focus without keyboard focus ring
 searchRef.Focus(ui.FocusOpts{PreventScroll: true})    // Do not auto-scroll ancestors
 searchRef.Blur()
-focused := searchRef.IsFocused()
-ringVisible := searchRef.IsFocusVisible()
-subtreeFocused := searchRef.FocusWithin()
+
+// O(1) targeted focus queries: pass c during build to subscribe ONLY this scope to
+// searchRef's focus state, or pass nil in event handlers for a non-subscribing query:
+focused := searchRef.IsFocused(c)
+ringVisible := searchRef.IsFocusVisible(c)
+subtreeFocused := searchRef.FocusWithin(c)
 ```
 
-`*ui.View` / `*ui.Ctx` also provide `c.Blur()`, `c.FocusTakesText()`, `v.FocusedKey()`, `v.Focus(key, opts...)`, `v.IsFocused(key)`, `v.IsFocusVisible(key)`, and `v.FocusWithin(key)`.
+`*ui.View` / `*ui.Ctx` also provide `c.Blur()`, `c.FocusTakesText()`, and `v.FocusedKey()`. (For deterministic `uitest` inspection by `NodeKey`, `v.Dev().FocusKey(key, opts...)` is available on `DevView`.)
 
 ## IME Composition and Text Input (`Handle.TextInput`)
 
@@ -294,7 +294,7 @@ Etch maintains a lazy, zero-overhead native assistive tree (macOS NSAccessibilit
 ### Automatic Semantics + Explicit `Handle.Access`
 
 Even without explicit `.Access(...)`, Etch automatically infers basic accessibility nodes for:
-- [`ui.Text`](./text-and-rich-text.md) / `ui.TextState` -> `RoleText` with its string as `Label`.
+- [`ui.Text`](./text-and-rich-text.md) -> `RoleText` with its string as `Label`.
 - Nodes with `.TextInput(...)` -> `RoleTextField`.
 - Nodes with `.OnClick(...)` -> `RoleButton` with `ActionPress`.
 - Focusable nodes -> `AccessFocusable` + `ActionFocus`; disabled nodes -> `AccessDisabled`.
@@ -302,8 +302,8 @@ Even without explicit `.Access(...)`, Etch automatically infers basic accessibil
 For rich custom controls, supply `ui.Access` (using `sys/input` roles, states, and actions):
 
 ```go [access_slider.go]
-labelRef := ui.UseRef(c)
-errRef := ui.UseRef(c)
+labelRef := ui.Use[ui.Ref](c)
+errRef := ui.Use[ui.Ref](c)
 
 ui.Box(c).Focusable().
 	Access(ui.Access{

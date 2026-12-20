@@ -1,7 +1,7 @@
 +++
 title = "Presence & Layout Transitions (FLIP)"
 nav_title = "Presence & FLIP"
-description = "Animate mount/unmount lifecycles with ui.Presence and choreograph zero-rebuild 2D FLIP layout transitions with Handle.LayoutTransition."
+description = "Animate mount/unmount lifecycles with ui.Presence (including declarative From styles) and choreograph zero-rebuild implicit visual & 2D FLIP animations with Handle.Animate."
 badge = "L1"
 +++
 
@@ -9,13 +9,14 @@ badge = "L1"
 
 Two declarative L1 primitives animate lifecycle and layout changes with :hl[zero L2 rebuilds during flight]{color="green" variant="soft"}:
 
-- **`ui.Presence`**: Keeps exiting subtrees mounted until their L1 exit animation settles, then unmounts and releases the channel.
-- **`Handle.LayoutTransition`**: Detects parent-relative position/size shifts across commits in [`ChannelBank`](./motion.md) and plays 2D FLIP springs.
+- **`ui.Presence`**: Keeps exiting subtrees mounted until their L1 exit animation settles, then unmounts and releases the channel; supports declarative `From` visual overrides alongside `PresenceState.Progress`.
+- **`Handle.Animate`**: SwiftUI-style implicit L1 animation in [`ChannelBank`](./motion.md) that diffs visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional parent-relative 2D FLIP `Layout`/`Size` shifts across commits.
 
 ```go [imports.go]
 import (
 	"time"
 
+	"ekesti.dev/etch/motion"
 	"ekesti.dev/etch/ui"
 )
 ```
@@ -97,6 +98,14 @@ Timed exit transition overriding `Exit`.
 
 ::param-field
 +++
+name = "From"
+type = 'ui.Style'
++++
+Declarative enter-from / exit-to overrides (`Opacity`, `Scale`/`ScaleXY`, `Translate`/`TranslateX`/`TranslateY`) automatically bound on direct child nodes of `fn`, interpolating from `From` toward each node's committed values across `Progress` `[0..1]`.
+::
+
+::param-field
++++
 name = "KeepMounted"
 type = 'bool'
 default = "false"
@@ -119,7 +128,7 @@ Use `ui.PresenceSpecFromTransition(spec)` to adapt a single `ui.TransitionSpec` 
 
 | Field | Type | Behavior |
 | --- | --- | --- |
-| `Progress` | `ui.Float` | L1 channel in `[0..1]` for `BindOpacity`, `BindScale`, `BindTranslate*`, `ui.Lerp`, or `ui.Mix` |
+| `Progress` | `ui.Float` | L1 channel in `[0..1]` for `h.Bind().Opacity`, `.Scale`, `.TranslateX`/`.TranslateY`, `ui.Lerp`, or `ui.Mix` (optional when using `PresenceSpec.From`) |
 | `Entering` | `bool` | `true` while `visible` is true, enter is non-instant, and `Progress < 1` |
 | `Exiting` | `bool` | `true` while `visible` is false and the exit animation is still running |
 | `Closed` | `bool` | `true` only when `KeepMounted: true` and exit has settled (`Progress == 0`) |
@@ -143,14 +152,12 @@ func Banner(c *ui.Ctx, show *ui.State[bool]) {
 	ui.Presence(c, visible, ui.PresenceSpec{
 		Enter: ui.SpringSnappy(),
 		Exit:  ui.SpringGentle(),
+		From:  ui.Style{}.Opacity(0).TranslateY(-12).Scale(0.96),
 	}, func(c *ui.Ctx, ps ui.PresenceState) {
 		h := ui.Row(c).
 			PadXY(16, 12).
 			Radius(8).
-			Bg(ui.Hex(0x1E293B)).
-			BindOpacity(ps.Progress).
-			BindTranslateY(ui.Lerp(c, -12, 0, ps.Progress)).
-			BindScale(ui.Lerp(c, 0.96, 1.0, ps.Progress))
+			Bg(ui.Hex(0x1E293B))
 		if ps.Exiting {
 			h = h.PassThrough()
 		}
@@ -163,11 +170,12 @@ func Banner(c *ui.Ctx, show *ui.State[bool]) {
 
 ```go [keep_mounted.go]
 ui.Presence(c, isOpen, ui.PresenceSpec{
-	EnterTransition: &ui.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: ui.EaseStandard()},
-	ExitTransition:  &ui.TransitionSpec{Duration: 140 * time.Millisecond, Bezier: ui.EaseStandard()},
+	EnterTransition: &ui.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: motion.EaseStandard()},
+	ExitTransition:  &ui.TransitionSpec{Duration: 140 * time.Millisecond, Bezier: motion.EaseStandard()},
 	KeepMounted:     true,
 }, func(c *ui.Ctx, ps ui.PresenceState) {
-	panel := ui.Col(c).BindOpacity(ps.Progress)
+	panel := ui.Col(c)
+	panel.Bind().Opacity(ps.Progress)
 	if ps.Closed {
 		panel = panel.Collapsed()
 	}
@@ -179,13 +187,15 @@ ui.Presence(c, isOpen, ui.PresenceSpec{
 
 ::
 
-## Declarative L1 FLIP (`Handle.LayoutTransition`)
+## Implicit Property Animation & FLIP (`Handle.Animate`)
 
 ```go
-func (h Handle) LayoutTransition(opts LayoutTransitionOpts) Handle
+func (h Handle) Animate(a Anim) Handle
 ```
 
-On each commit, `ChannelBank` records parent-relative bounds `(X, Y, W, H)` keyed by `(FLIPKey, FLIPParentKey)`. When a sibling shifts by `> 0.5` DIP under the same parent, L1 computes the inverse delta `(dx, dy, dw, dh) = prev - curr` and spawns up to four pointer-free springs decaying back to `0`.
+On each commit, `ChannelBank` snapshots previous vs. current committed properties for nodes carrying `.Animate(...)` keyed by `Anim.Key` (defaulting to the node's `ui.Key`). Any changed visual property (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) spawns or retargets a pointer-free L1 `propLease` (preserving velocity on interruption) with zero idle channels at rest.
+
+When `Layout: true` and/or `Size: true`, L1 also tracks parent-relative bounds `(X, Y, W, H)`. When a sibling shifts by `> 0.5` DIP under the same parent, L1 computes the inverse delta `(dx, dy, dw, dh) = prev - curr` and plays up to four pointer-free FLIP springs (or transitions) decaying back to `0`.
 
 ::blueprint
 +++
@@ -214,7 +224,24 @@ dims = [
 +++
 ::
 
-### `ui.LayoutTransitionOpts`
+### `ui.Anim`
+
+::param-field
++++
+name = "Spring"
+type = 'ui.SpringSpec'
+default = "SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}"
++++
+Custom spring used when `Transition == nil`. Automatically applies `.ForDIP()` on DIP-space properties (position, size, translate, radius) if `SettleEps <= 0`. Pass `Instant: true` to snap while still recording snapshots.
+::
+
+::param-field
++++
+name = "Transition"
+type = '*ui.TransitionSpec'
++++
+Optional timed transition overriding `Spring`. A non-nil zero `Duration` (when `!Instant`) defaults to `motion.DefaultTransitionSpec()`.
+::
 
 ::param-field
 +++
@@ -222,16 +249,16 @@ name = "Key"
 type = 'uint64'
 default = "NodeKey (ui.Key)"
 +++
-Stable FLIP identity. When `0`, uses the enclosing `ui.Key`; if both are `0`, `LayoutTransition` is a no-op.
+Stable animation/FLIP identity. When `0`, uses the enclosing `ui.Key`; if both are `0`, `Animate` is a no-op.
 ::
 
 ::param-field
 +++
-name = "Position"
+name = "Layout"
 type = 'bool'
-default = "true (when Position and Size are both false)"
+default = "false"
 +++
-Animates X/Y translation deltas.
+Animates parent-relative X/Y position deltas (FLIP). Visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) always animate implicitly regardless of `Layout`/`Size`.
 ::
 
 ::param-field
@@ -240,16 +267,7 @@ name = "Size"
 type = 'bool'
 default = "false"
 +++
-Animates W/H deltas (interpolating background, border, and clip rect). Set both `Position: true, Size: true` to animate both.
-::
-
-::param-field
-+++
-name = "Spring"
-type = 'ui.SpringSpec'
-default = "SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}.ForDIP()"
-+++
-Custom spring. Applies `.ForDIP()` automatically if `SettleEps <= 0`. Pass `Instant: true` to suppress spawning while still recording bounds.
+Animates W/H size deltas (FLIP), interpolating background, border, and clip rect. Set both `Layout: true, Size: true` for full 2D position + size FLIP.
 ::
 
 ```go [task_list.go]
@@ -260,16 +278,20 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 			t := task
 			ui.Key(c, t.ID, func() {
 				isExp := exp == t.ID
+				bg := ui.Hex(0x1E293B)
+				if isExp {
+					bg = ui.Hex(0x273549)
+				}
 				card := ui.Col(c).
 					W(ui.Fill).
 					PadAll(12).
 					Radius(8).
 					Clip(ui.ClipRounded).
-					Bg(ui.Hex(0x1E293B)).
-					LayoutTransition(ui.LayoutTransitionOpts{
-						Position: true,
-						Size:     true,
-						Spring:   ui.SpringSnappy(),
+					Bg(bg).
+					Animate(ui.Anim{
+						Layout: true,
+						Size:   true,
+						Spring: ui.SpringSnappy(),
 					}).
 					OnClick(func(*ui.InputEvent) {
 						if exp == t.ID {
@@ -295,9 +317,9 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 | Scenario | Behavior | Pattern |
 | --- | --- | --- |
 | **Window resize** | `ChannelBank` cancels active FLIPs when `resized == true` so nodes snap cleanly to edges. | Intentional — no workaround needed. |
-| **Scrolling** | FLIP tracks parent-relative `FLIPRelRect`; L1 scroll transforms do not trigger false FLIPs. | Let [`Handle.Scroll`](./scroll-and-pan.md) scroll in L1; never mutate `.Pos()` from scroll offsets. |
-| **Reparenting** | Cross-parent moves (`prev.parentKey != FLIPParentKey`) do not FLIP. | Keep siblings under the same parent (`Grid`, `Wrap`, `Row`, `Col`, or shared `ZStack`). |
-| **Missing / index keys** | No `ui.Key` means no-op; slice index keys swap the wrong items on reorder. | Wrap items in `ui.Key(c, item.StableID, ...)` or set `LayoutTransitionOpts.Key`. |
+| **Scrolling** | FLIP tracks parent-relative bounds; L1 scroll transforms do not trigger false FLIPs. | Let [`Handle.Scroll`](./scroll-and-pan.md) scroll in L1; never mutate `.Pos()` from scroll offsets. |
+| **Reparenting** | Cross-parent moves do not FLIP. | Keep siblings under the same parent (`Grid`, `Wrap`, `Row`, `Col`, or shared `ZStack`). |
+| **Missing / index keys** | No `ui.Key` means no-op; slice index keys swap the wrong items on reorder. | Wrap items in `ui.Key(c, item.StableID, ...)` or set `Anim.Key`. |
 | **Size FLIP + text** | `Size: true` interpolates bg/border/clip without re-wrapping text each frame. | Pair with `.Clip(ui.ClipRect)` or `.Clip(ui.ClipRounded)`. |
 | **`Presence` + FLIP** | Exiting siblings keep occupying layout flow until exit settles. | Float exiting items or trigger sibling FLIP once removed from flow. |
 
@@ -307,4 +329,4 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 - [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers
 - [Views, Scopes & State](../core/views-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
 - [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — Overlay transitions built on `ui.Presence`
-- [Etch & UI API Reference](../../reference/etch-and-ui-api.md) — Full `Presence*` and `LayoutTransitionOpts` signatures
+- [Etch & UI API Reference](../../reference/etch-and-ui-api.md) — Full `PresenceSpec` and `ui.Anim` signatures

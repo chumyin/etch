@@ -16,7 +16,7 @@ Load these two files first (~7.1k tokens total) before reading any task-specific
 | New app, counter, or project layout | `docs/content/en/guides/getting-started/quickstart.md`, `docs/content/en/guides/getting-started/installation.md` |
 | Fix scroll, 0px box, stale UI, or `DevWarning` | `docs/content/en/guides/getting-started/troubleshooting.md` |
 | Reactive state, scopes, `ui.Task`, timers, `ui.Ref` | `docs/content/en/guides/core/views-scopes-and-state.md`, `docs/content/en/guides/core/app-and-windows.md` |
-| Flex/Grid layout, `ui.For`, `ui.Viewport`, sticky | `docs/content/en/guides/core/layout.md`, `docs/content/en/guides/motion-and-kit/scroll-and-pan.md` |
+| Flex/Grid layout, `ui.For`, `ui.ForN`, sticky | `docs/content/en/guides/core/layout.md`, `docs/content/en/guides/motion-and-kit/scroll-and-pan.md` |
 | Light/Dark theme switching, tokens, glass, chrome | `docs/content/en/guides/core/styling-and-chrome.md` |
 | Forms, buttons, sliders, text/number inputs | `docs/content/en/guides/motion-and-kit/kit-controls-and-edit.md`, `docs/content/en/reference/kit-api.md` |
 | Lists, tables, trees, tabs, multi-view routing | `docs/content/en/guides/motion-and-kit/kit-collections-and-nav.md`, `docs/content/en/reference/kit-api.md` |
@@ -44,18 +44,18 @@ Load these two files first (~7.1k tokens total) before reading any task-specific
 
 - [Core App & UI Hub](docs/content/en/guides/core/index.md): (56 lines, ~1.5k tok) Read when choosing between `etch` and `ui` core guides.
 - [Application Lifecycle and Windows](docs/content/en/guides/core/app-and-windows.md): (443 lines, ~8.3k tok) Read when configuring `etch.App`, `etch.WindowOptions`, `WindowState`, screens, main-thread dispatch (`view.Post` vs `win.Update`), teardown, or panic boundaries.
-- [Flyouts and Portals](docs/content/en/guides/core/flyouts-and-portals.md): (354 lines, ~5.9k tok) Read when building OS-backed flyout windows (`etch.NewFlyout`/`c.OpenFlyout`), in-window `ui.Portal` layers, anchoring, or modal focus traps.
-- [Views, Scopes, and State](docs/content/en/guides/core/views-scopes-and-state.md): (504 lines, ~8.4k tok) Read when designing `ui.Scope`/`ui.Memo` isolation, `ui.State[T]`, `ui.Use` cleanup, `ui.For`, `ui.Provide`/`ContextKey.Get`, `ui.Ref`, `ui.Task`, timers, or checking the thread-safety matrix.
-- [Layout](docs/content/en/guides/core/layout.md): (427 lines, ~6.7k tok) Read when using `Auto`/`Hug`/`Fill`/`Flex`/`Pct`, `Row`/`Col`/`Wrap`/`Grid`/`ZStack`, `RelayoutBoundary`, `ui.Custom`, `ui.Responsive`, or choosing `ui.Viewport` vs `ui.For`.
+- [Flyouts and Portals](docs/content/en/guides/core/flyouts-and-portals.md): (354 lines, ~5.9k tok) Read when building OS-backed flyout windows (`etch.NewFlyout`/`c.OpenFlyout`), in-window `Handle.Portal` layers, anchoring (`PortalOpts.AnchorRef`), or modal focus traps.
+- [Views, Scopes, and State](docs/content/en/guides/core/views-scopes-and-state.md): (390 lines, ~6.4k tok) Read when designing `ui.Scope`/`ui.Memo[P]` isolation, zero-value embeddable `State[T]`/`Ref`/`ScrollState`, `ui.Use[T]`, `Handle.OnUnmount`, `ui.For`/`ui.ForN`, `ui.Provide`/`ContextKey.Get`, targeted focus, `ui.Task`, `c.WakeAfter`, or checking the thread-safety matrix.
+- [Layout](docs/content/en/guides/core/layout.md): (375 lines, ~5.8k tok) Read when using `Auto`/`Hug`/`Fill`/`Flex`/`Pct`, `Row`/`Col`/`Wrap`/`Grid`/`ZStack`, `ui.Custom`, `c.Viewport`/`Handle.OnLayout` breakpoints, or choosing `ui.ForN` vs `ui.For`.
 - [Styling and Chrome](docs/content/en/guides/core/styling-and-chrome.md): (406 lines, ~5.8k tok) Read when styling colors (sRGB/P3/Oklch), gradients, squircles, borders, shadows, blur/materials, or implementing Light/Dark theme switching with custom design tokens.
 - [Input, Focus, IME, DnD & Accessibility](docs/content/en/guides/core/input-focus-and-dnd.md): (369 lines, ~5.5k tok) Read when handling pointer/keyboard input, shortcuts, focus scopes, IME `TextInputClient` UTF-16 rules, drag-and-drop, or `ui.Access`.
-- [Text and Rich Text](docs/content/en/guides/core/text-and-rich-text.md): (257 lines, ~4.0k tok) Read when rendering `ui.Text`, `ui.TextState`, `ui.RichText`, selectable text (`Handle.Selectable`), or custom `gfx/text` shaping.
+- [Text and Rich Text](docs/content/en/guides/core/text-and-rich-text.md): (255 lines, ~3.9k tok) Read when rendering `ui.Text`, `ui.TextSource`, `ui.RichText`, selectable text (`Handle.Selectable`), or custom `gfx/text` shaping.
 
 ## Motion & L3 Headless Kit
 
 - [Motion & L3 Kit Hub](docs/content/en/guides/motion-and-kit/index.md): (63 lines, ~1.5k tok) Read when picking the right animation primitive or `kit/*` package.
-- [Motion & L1 ChannelBank](docs/content/en/guides/motion-and-kit/motion.md): (422 lines, ~6.4k tok) Read when driving springs, tweens, `ui.Float` expressions, `Handle.Interactive` hover/press leases, `ReduceMotion`, or debugging motion limits.
-- [Presence & Layout Transitions (FLIP)](docs/content/en/guides/motion-and-kit/presence-and-flip.md): (190 lines, ~3.0k tok) Read when animating mount/unmount with `ui.Presence` or layout reorders with `Handle.LayoutTransition`.
+- [Motion & L1 ChannelBank](docs/content/en/guides/motion-and-kit/motion.md): (420 lines, ~6.2k tok) Read when driving implicit `Handle.Animate`, unified `Handle.Interactive` (Hover/Press/Focus + Scale/Translate), `Handle.Bind()`, springs/tweens, `ui.Float` expressions, `ReduceMotion`, or debugging motion limits.
+- [Presence & Layout Transitions (FLIP)](docs/content/en/guides/motion-and-kit/presence-and-flip.md): (190 lines, ~3.0k tok) Read when animating mount/unmount with `ui.Presence` (`PresenceSpec.From`) or layout/size reorders with `Handle.Animate(ui.Anim{Layout: true, Size: true})`.
 - [Scroll, Pan, Sticky & Panes](docs/content/en/guides/motion-and-kit/scroll-and-pan.md): (405 lines, ~5.8k tok) Read when building `.Scroll()` containers, `Handle.Sticky` headers, `Handle.OnPan`, `pane.ScrollArea`, or `pane.SplitPane`.
 - [L3 Kit Overview](docs/content/en/guides/motion-and-kit/kit-overview.md): (138 lines, ~2.7k tok) Read when adopting `kit/*` headless conventions (`*Parts` builders, `ItemKey`, `ui.Scope`, WAI-ARIA).
 - [Controls & Text Editing (`kit/control`, `kit/edit`)](docs/content/en/guides/motion-and-kit/kit-controls-and-edit.md): (626 lines, ~7.9k tok) Read when building buttons, toggles, sliders, color pickers, validated forms, `TextInput`, `TextArea`, or `NumberInput`.
@@ -65,7 +65,7 @@ Load these two files first (~7.1k tokens total) before reading any task-specific
 ## Graphics, Shaders & GPU IO
 
 - [Graphics, Shaders & GPU IO Hub](docs/content/en/guides/graphics-and-shaders/index.md): (76 lines, ~1.6k tok) Read when choosing between `ui.Canvas`, images, SVG, WGSL shaders, and external textures.
-- [Canvas, Images & SVG](docs/content/en/guides/graphics-and-shaders/canvas-images-and-svg.md): (478 lines, ~6.3k tok) Read when drawing on retained `ui.Canvas`, loading `//go:embed` PNG/JPEG assets (`ui.AsyncImage` / `UploadImage`), or rendering `gfx/svg`.
+- [Canvas, Images & SVG](docs/content/en/guides/graphics-and-shaders/canvas-images-and-svg.md): (478 lines, ~6.3k tok) Read when drawing on retained `ui.Canvas`, loading `//go:embed` PNG/JPEG assets (`ui.Task` + `UploadImage` / `ui.Image`), or rendering `gfx/svg`.
 - [Custom Shaders & AOT WGSL](docs/content/en/guides/graphics-and-shaders/shaders-wgsl-aot.md): (534 lines, ~7.0k tok) Read when authoring `*.etch.wgsl` fragment shaders, typed `Params`, `gpu.ShaderAsset`, `WithSoftware`, or debugging silent GPU pipeline failures.
 - [External Textures & GPU IO](docs/content/en/guides/graphics-and-shaders/external-textures-gpu-io.md): (273 lines, ~4.0k tok) Read when compositing zero-copy external textures (`RegisterTexture`/`UpdateTexture`), NV12/I420 video frames, or native GPU handles/fences.
 - [GPU Backends & Performance](docs/content/en/guides/graphics-and-shaders/backends-and-performance.md): (311 lines, ~7.4k tok) Read when profiling 60/120/240 Hz frame budgets, tuning TBDR/IMR passes, handling `ErrDeviceLost` fallback, or checking atlas/memory residency limits.
