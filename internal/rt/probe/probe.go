@@ -179,6 +179,24 @@ const (
 	OverlayAll
 )
 
+// String returns the canonical ctl/wire name for o.
+func (o OverlayMode) String() string {
+	switch o {
+	case OverlayDamage:
+		return "damage"
+	case OverlayRebuildHotspots:
+		return "rebuilds"
+	case OverlayLayout:
+		return "layout"
+	case OverlayHits:
+		return "hits"
+	case OverlayAll:
+		return "all"
+	default:
+		return "off"
+	}
+}
+
 // ParseOverlayMode parses ETCH_PROBE_OVERLAY values.
 func ParseOverlayMode(v string) OverlayMode {
 	switch strings.ToLower(strings.TrimSpace(v)) {
@@ -617,7 +635,7 @@ func (r *Recorder) RootRebuilds() uint64 {
 	return r.rootRebuilds.Load()
 }
 
-// JankCount returns total slow/skipped outlier frames observed (excluding cold-resume frames).
+// JankCount returns total slow/skipped outlier frames observed (excluding cold-resume and overlay-active frames).
 func (r *Recorder) JankCount() uint64 {
 	if r == nil {
 		return 0
@@ -669,6 +687,9 @@ func (r *Recorder) Record(rec FrameRecord) {
 		return
 	}
 	rec.Seq = r.seq.Add(1)
+	if r.Overlay() != OverlayOff {
+		rec.Flags |= FrameFlagOverlayActive
+	}
 	n := r.frames.Add(1)
 	if rec.Frame == 0 {
 		rec.Frame = n
@@ -686,7 +707,7 @@ func (r *Recorder) Record(rec FrameRecord) {
 			}
 		}
 		isJank := false
-		if m&MaskJank != 0 && rec.Flags&FrameFlagColdResume == 0 {
+		if m&MaskJank != 0 && rec.Flags&(FrameFlagColdResume|FrameFlagOverlayActive) == 0 {
 			budget := time.Duration(r.jankBudgetNS.Load())
 			if budget <= 0 {
 				budget = rec.FrameBudget

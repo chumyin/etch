@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -384,4 +386,115 @@ func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
 	wantS := geom.RectF{X: 290, Y: 130, W: 80, H: 40}
 	assertRectClose(t, "xf-scale.ScreenBounds", xfS.ScreenBounds, wantS, 0.5)
 	assertRectClose(t, "xf-scale.VisibleRect", xfS.VisibleRect, wantS, 0.5)
+}
+
+func TestDevNodeInfoHitTargetPassThroughAndScopeID(t *testing.T) {
+	rec := probe.Default()
+	prevMask := rec.Mask()
+	rec.Reset()
+	rec.SetMask(probe.MaskAll)
+	defer rec.SetMask(prevMask)
+
+	sr, err := rt.NewOffscreenRenderer("software", 400, 300, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	var counter *State[int]
+	rootFn := func(c *Ctx) {
+		if counter == nil {
+			counter = UseState(c, 0)
+		}
+		Col(c).W(Px(400)).H(Px(300)).Body(func() {
+			Box(c).W(Px(100)).H(Px(24)).Bg(Hex(0x222222)).TestID("plain-box")
+			Box(c).W(Px(100)).H(Px(24)).OnClick(func(*InputEvent) {}).TestID("click-box")
+			Box(c).W(Px(100)).H(Px(24)).Opaque().TestID("opaque-box")
+			Box(c).W(Px(100)).H(Px(40)).Scroll().TestID("scroll-box").Body(func() {
+				Box(c).W(Px(100)).H(Px(80))
+			})
+			Box(c).W(Px(100)).H(Px(24)).OnClick(func(*InputEvent) {}).PassThrough().TestID("pass-box")
+			Box(c).W(Px(100)).H(Px(24)).PassThroughSubtree().TestID("pass-subtree").Body(func() {
+				Box(c).W(Px(80)).H(Px(20)).OnClick(func(*InputEvent) {}).TestID("pass-subtree-child")
+			})
+			Scope(c, func(sc *Ctx) {
+				_ = counter.Get(sc)
+				Box(sc).W(Px(120)).H(Px(24)).TestID("scoped-child")
+			})
+		})
+	}
+
+	v := newHeadlessView(sr, 400, 300, 1, rootFn, RootOpts{})
+	defer v.Detach()
+	v.Dev().SetDiagnostics(true)
+	v.rebuildFrame()
+	if _, err := v.stepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+
+	// Trigger a scope-only rebuild so probe records the ScopeID.
+	counter.Set(1)
+	v.rebuildFrame()
+	if _, err := v.stepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+
+	snap := v.Dev().TreeSnapshot()
+	byTestID := make(map[string]DevNodeInfo, len(snap))
+	byID := make(map[NodeID]DevNodeInfo, len(snap))
+	for _, n := range snap {
+		byID[n.ID] = n
+		if n.TestID != "" {
+			byTestID[n.TestID] = n
+		}
+	}
+
+	checkHit := func(testID string, wantHit, wantPass bool) {
+		t.Helper()
+		n, ok := byTestID[testID]
+		if !ok {
+			t.Fatalf("missing node %q in TreeSnapshot", testID)
+		}
+		if n.HitTarget != wantHit || n.PassThrough != wantPass {
+			t.Fatalf("%s: HitTarget=%v PassThrough=%v, want HitTarget=%v PassThrough=%v",
+				testID, n.HitTarget, n.PassThrough, wantHit, wantPass)
+		}
+	}
+	checkHit("plain-box", false, false)
+	checkHit("click-box", true, false)
+	checkHit("opaque-box", true, false)
+	checkHit("scroll-box", true, false)
+	checkHit("pass-box", false, true)
+	checkHit("pass-subtree", false, true)
+	checkHit("pass-subtree-child", false, true)
+
+	// Verify omitzero keeps JSON compact for non-hit / non-pass-through nodes.
+	rawPlain, err := json.Marshal(byTestID["plain-box"])
+	if err != nil {
+		t.Fatalf("marshal plain-box: %v", err)
+	}
+	if strings.Contains(string(rawPlain), "hit_target") || strings.Contains(string(rawPlain), "pass_through") {
+		t.Fatalf("expected omitzero to omit false hit_target/pass_through, got %s", rawPlain)
+	}
+
+	// Verify Scope node and its child share the rebuilt ScopeID recorded by probe.
+	scopedChild, ok := byTestID["scoped-child"]
+	if !ok || scopedChild.ScopeID < 2 {
+		t.Fatalf("expected scoped-child with ScopeID >= 2, got %+v", scopedChild)
+	}
+	scopeNode, ok := byID[scopedChild.Parent]
+	if !ok || scopeNode.Kind != "Scope" || scopeNode.ScopeID != scopedChild.ScopeID {
+		t.Fatalf("expected parent Scope node to expose owned ScopeID=%d, got %+v", scopedChild.ScopeID, scopeNode)
+	}
+	attrs := rec.RecentAttributions(nil)
+	var matchedAttr bool
+	for _, a := range attrs {
+		if a.ScopeID == scopedChild.ScopeID && a.Seq > 0 {
+			matchedAttr = true
+			break
+		}
+	}
+	if !matchedAttr {
+		t.Fatalf("expected probe.RecentAttributions to contain ScopeID=%d with Seq>0, got %+v", scopedChild.ScopeID, attrs)
+	}
 }

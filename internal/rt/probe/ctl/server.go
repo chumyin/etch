@@ -824,7 +824,7 @@ func (s *Server) execProbe(args []string) (any, error) {
 		val := rest[0]
 		if strings.EqualFold(val, "set") {
 			if len(rest) < 2 {
-				return nil, errors.New("usage: probe overlay set <off|damage|clips|rebuilds|layout|hits|all>")
+				return nil, errors.New("usage: probe overlay set <off|damage|layout|hits|rebuilds|all>")
 			}
 			val = rest[1]
 		}
@@ -1417,20 +1417,8 @@ func formatMask(m probe.Mask) string {
 	return strings.Join(parts, ",")
 }
 
-var overlayModeNames = [...]string{
-	probe.OverlayOff:             "off",
-	probe.OverlayDamage:          "damage",
-	probe.OverlayRebuildHotspots: "rebuilds",
-	probe.OverlayLayout:          "layout",
-	probe.OverlayHits:            "hits",
-	probe.OverlayAll:             "all",
-}
-
 func overlayName(o probe.OverlayMode) string {
-	if int(o) < len(overlayModeNames) && overlayModeNames[o] != "" {
-		return overlayModeNames[o]
-	}
-	return "off"
+	return o.String()
 }
 
 func writeOK(enc *jsontext.Encoder, v any) error {

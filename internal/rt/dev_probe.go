@@ -248,6 +248,11 @@ func (s *Surface) recordProbeStepFrame(
 		tier = uint8(rawTier)
 	}
 
+	var flags probe.FrameFlags
+	if rec.Overlay() != probe.OverlayOff {
+		flags |= probe.FrameFlagOverlayActive
+	}
+
 	rec.Record(probe.FrameRecord{
 		Frame:             s.FramesRendered,
 		Timestamp:         now,
@@ -255,6 +260,7 @@ func (s *Surface) recordProbeStepFrame(
 		Phases:            phases,
 		DirtyMask:         dirtyMask,
 		Wake:              wake,
+		Flags:             flags,
 		ResidencyTier:     tier,
 		Draws:             s.LastStats.Draws,
 		Instances:         s.LastStats.Instances,

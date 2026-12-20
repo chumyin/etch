@@ -105,6 +105,7 @@ func TestParseOverlayMode(t *testing.T) {
 	}{
 		{"", OverlayOff},
 		{"off", OverlayOff},
+		{"none", OverlayOff},
 		{"damage", OverlayDamage},
 		{"rebuilds", OverlayRebuildHotspots},
 		{"layout", OverlayLayout},
@@ -118,6 +119,68 @@ func TestParseOverlayMode(t *testing.T) {
 		if got := ParseOverlayMode(tc.in); got != tc.want {
 			t.Fatalf("ParseOverlayMode(%q) = %v, want %v", tc.in, got, tc.want)
 		}
+	}
+	for _, mode := range []OverlayMode{
+		OverlayOff,
+		OverlayDamage,
+		OverlayRebuildHotspots,
+		OverlayLayout,
+		OverlayHits,
+		OverlayAll,
+	} {
+		if got := ParseOverlayMode(mode.String()); got != mode {
+			t.Fatalf("ParseOverlayMode(%q) = %v, want %v", mode.String(), got, mode)
+		}
+	}
+	if got := OverlayMode(99).String(); got != "off" {
+		t.Fatalf("OverlayMode(99).String() = %q, want \"off\"", got)
+	}
+}
+
+func TestOverlayActiveTagsFrameAndSuppressesJank(t *testing.T) {
+	r := NewRecorderMask(MaskAll)
+	r.SetJankBudget(5 * time.Millisecond)
+
+	// Active overlay automatically sets FrameFlagOverlayActive and suppresses jank capture.
+	r.SetOverlay(OverlayDamage)
+	r.Record(FrameRecord{Timestamp: 16 * time.Millisecond, Total: 30 * time.Millisecond})
+
+	recs := r.Recent(nil)
+	if len(recs) != 1 {
+		t.Fatalf("len(Recent) = %d, want 1", len(recs))
+	}
+	if recs[0].Flags&FrameFlagOverlayActive == 0 {
+		t.Fatalf("expected FrameFlagOverlayActive set while overlay active, flags=%v", recs[0].Flags)
+	}
+	if recs[0].Flags&FrameFlagJank != 0 {
+		t.Fatalf("expected FrameFlagJank suppressed while overlay active, flags=%v", recs[0].Flags)
+	}
+	if r.JankCount() != 0 || len(r.RecentJank(nil, 0)) != 0 {
+		t.Fatalf("overlay-active slow frame polluted jank telemetry: count=%d ring=%d", r.JankCount(), len(r.RecentJank(nil, 0)))
+	}
+	if sum := r.Summary(); sum.OverlayFrames != 1 || sum.JankCount != 0 {
+		t.Fatalf("unexpected Summary with overlay active: OverlayFrames=%d JankCount=%d", sum.OverlayFrames, sum.JankCount)
+	}
+	if buckets := r.RecentBuckets(nil, -1); len(buckets) != 1 || buckets[0].Janks != 0 {
+		t.Fatalf("overlay-active frame polluted SecondBucket.Janks: %+v", buckets)
+	}
+
+	// Turning overlay off still honors explicit FrameFlagOverlayActive on a record.
+	r.SetOverlay(OverlayOff)
+	r.Record(FrameRecord{Timestamp: 32 * time.Millisecond, Total: 30 * time.Millisecond, Flags: FrameFlagOverlayActive})
+	if r.JankCount() != 0 {
+		t.Fatalf("explicit FrameFlagOverlayActive should suppress jank, got count=%d", r.JankCount())
+	}
+
+	// Steady slow frame without overlay active records jank normally.
+	r.Record(FrameRecord{Timestamp: 48 * time.Millisecond, Total: 30 * time.Millisecond})
+	if r.JankCount() != 1 || len(r.RecentJank(nil, 0)) != 1 {
+		t.Fatalf("expected steady slow frame to record jank, count=%d ring=%d", r.JankCount(), len(r.RecentJank(nil, 0)))
+	}
+	recs = r.Recent(nil)
+	last := recs[len(recs)-1]
+	if last.Flags&FrameFlagOverlayActive != 0 || last.Flags&FrameFlagJank == 0 {
+		t.Fatalf("unexpected flags on steady slow frame: %v", last.Flags)
 	}
 }
 

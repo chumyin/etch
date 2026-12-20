@@ -383,3 +383,64 @@ func TestSurfaceCtlPixelFallsBackWhenReadbackReturnsFalse(t *testing.T) {
 		t.Fatalf("expected primitive hit node 99, got %+v", gotPx.Primitives)
 	}
 }
+
+func TestSurfaceStepFrameTagsOverlayActiveWithoutSpuriousWakeOrJank(t *testing.T) {
+	rec := probe.Default()
+	prevMask := rec.Mask()
+	prevOverlay := rec.Overlay()
+	prevBudget := rec.JankBudget()
+	rec.Reset()
+	rec.SetMask(probe.MaskAll)
+	rec.SetJankBudget(time.Nanosecond)
+	defer func() {
+		rec.SetOverlay(prevOverlay)
+		rec.SetJankBudget(prevBudget)
+		rec.SetMask(prevMask)
+	}()
+
+	sr := software.NewRenderer(200, 120, 1)
+	defer sr.Destroy()
+	surf := NewSurface(sr, 200, 120, 1)
+	defer surf.DetachDev()
+
+	rec.SetOverlay(probe.OverlayLayout)
+	testCommitSurface(surf, 1, 1, 200, 120, 1, [4]float32{0.1, 0.1, 0.1, 1}, true, func(enc *Encoder) {
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, 0)
+	})
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("StepFrame with overlay active failed: rendered=%v err=%v", rendered, err)
+	}
+	// Clean idle frame must still skip rendering even while overlay is active.
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); rendered || err != nil {
+		t.Fatalf("expected idle StepFrame with overlay active to skip render, got rendered=%v err=%v", rendered, err)
+	}
+
+	frames := rec.Recent(nil)
+	if len(frames) == 0 {
+		t.Fatal("expected recorded frame in probe ring")
+	}
+	last := frames[len(frames)-1]
+	if last.Flags&probe.FrameFlagOverlayActive == 0 {
+		t.Fatalf("expected FrameFlagOverlayActive on rendered frame, flags=%v", last.Flags)
+	}
+	if last.Flags&probe.FrameFlagJank != 0 || rec.JankCount() != 0 {
+		t.Fatalf("overlay-active frame should not record jank: flags=%v jankCount=%d", last.Flags, rec.JankCount())
+	}
+
+	// Turning overlay off removes FrameFlagOverlayActive on subsequent frames.
+	rec.SetOverlay(probe.OverlayOff)
+	testCommitSurface(surf, 1, 2, 200, 120, 1, [4]float32{0.2, 0.2, 0.2, 1}, true, func(enc *Encoder) {
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{0.5, 0.8, 1, 1}, 0, scene.KindRect, 0)
+	})
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 48*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("StepFrame with overlay off failed: rendered=%v err=%v", rendered, err)
+	}
+	frames = rec.Recent(nil)
+	last = frames[len(frames)-1]
+	if last.Flags&probe.FrameFlagOverlayActive != 0 {
+		t.Fatalf("expected FrameFlagOverlayActive cleared when overlay off, flags=%v", last.Flags)
+	}
+	if last.Flags&probe.FrameFlagJank == 0 || rec.JankCount() == 0 {
+		t.Fatalf("expected jank recorded after overlay turned off with 1ns budget: flags=%v jankCount=%d", last.Flags, rec.JankCount())
+	}
+}

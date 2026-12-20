@@ -466,3 +466,43 @@ func TestResponseDataOmitzeroSemantics(t *testing.T) {
 		}
 	}
 }
+
+func TestControlServerOverlayWireConsistency(t *testing.T) {
+	rec := probe.NewRecorderMask(probe.MaskDefault)
+	srv, err := Listen("127.0.0.1:0", rec, Hooks{})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	cl, err := Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	for _, tc := range []struct {
+		cmd      string
+		wantWire string
+		wantMode probe.OverlayMode
+	}{
+		{"probe overlay", "off", probe.OverlayOff},
+		{"probe overlay damage", "damage", probe.OverlayDamage},
+		{"probe overlay layout", "layout", probe.OverlayLayout},
+		{"probe overlay hits", "hits", probe.OverlayHits},
+		{"probe overlay rebuilds", "rebuilds", probe.OverlayRebuildHotspots},
+		{"probe overlay all", "all", probe.OverlayAll},
+		{"probe overlay none", "off", probe.OverlayOff},
+		{"probe overlay set off", "off", probe.OverlayOff},
+	} {
+		var out struct {
+			Overlay string `json:"overlay"`
+		}
+		if err := cl.DoJSON(tc.cmd, &out); err != nil {
+			t.Fatalf("%q failed: %v", tc.cmd, err)
+		}
+		if out.Overlay != tc.wantWire || rec.Overlay() != tc.wantMode {
+			t.Fatalf("%q -> wire=%q mode=%v, want wire=%q mode=%v", tc.cmd, out.Overlay, rec.Overlay(), tc.wantWire, tc.wantMode)
+		}
+	}
+}

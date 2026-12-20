@@ -7,6 +7,7 @@ import (
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/rt/hit"
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 	"ekesti.dev/etch/sys/input"
 )
@@ -44,6 +45,8 @@ type DevNodeInfo struct {
 	Hovered        bool                `json:"hovered,omitzero"`
 	Pressed        bool                `json:"pressed,omitzero"`
 	Disabled       bool                `json:"disabled,omitzero"`
+	HitTarget      bool                `json:"hit_target,omitzero"`
+	PassThrough    bool                `json:"pass_through,omitzero"`
 	Visible        bool                `json:"visible"`
 	Deferred       bool                `json:"deferred,omitzero"`
 	OverrideActive bool                `json:"override_active,omitzero"`
@@ -307,6 +310,18 @@ func (v *Root) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		}
 	}
 	visible := h.Flags&(nodeFlagHidden|nodeFlagCollapsed) == 0 && b.W > 0 && b.H > 0
+	passThrough := h.HitFlags&uint16(hit.FlagPassThrough) != 0 || v.hasPassThroughSubtreeAncestor(id)
+	in := v.nodeInteractIf(id)
+	const activeHitMask = uint16(hit.FlagHoverable|hit.FlagPressable|hit.FlagFocusable|
+		hit.FlagCapturable|hit.FlagDraggable|hit.FlagOpaque|hit.FlagScrollable|
+		hit.FlagPreserveFocus|hit.FlagDropTarget|hit.FlagScrollHandler|hit.FlagDragWindow) |
+		hitFlagOutsidePress
+	hitTarget := visible && !passThrough && h.Flags&nodeFlagExiting == 0 &&
+		(st.HasScroll || h.Cursor != 0 || h.HitFlags&activeHitMask != 0 || (in != nil && !in.isEmpty()))
+	scopeIDVal := h.Scope
+	if h.OwnedScope != 0 {
+		scopeIDVal = h.OwnedScope
+	}
 	opacity := vis.Opacity
 	if !vis.HasOpacity {
 		opacity = 1
@@ -321,12 +336,14 @@ func (v *Root) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		ScreenBounds:   b,
 		VisibleRect:    visRect,
 		Portal:         h.Flags&nodeFlagPortal != 0,
-		ScopeID:        uint32(h.Scope),
+		ScopeID:        uint32(scopeIDVal),
 		SegmentID:      segID,
 		Focused:        v.focusedNode == id,
 		Hovered:        hovered,
 		Pressed:        pressed,
 		Disabled:       v.isNodeDisabled(id),
+		HitTarget:      hitTarget,
+		PassThrough:    passThrough,
 		Visible:        visible,
 		Deferred:       h.Flags&nodeFlagDeferredLayout != 0,
 		OverrideActive: ovActive,
