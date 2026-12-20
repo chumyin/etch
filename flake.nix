@@ -41,6 +41,7 @@
                   gopls
                   nixpkgs-fmt
                   jq
+                  bun
                 ]
                 ++ vulkanPkgs;
 
