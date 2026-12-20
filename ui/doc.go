@@ -13,7 +13,7 @@
 //     Center/Cross/Align, Stroke/StrokeSides, NoWrap/Truncate, FontSize/Weight/TextStyle, Opacity(float32),
 //     Translate/Scale/Rotate, wide-color Color (RGBA, Hex, ParseHex, DisplayP3, Oklch, Transparent), Material (MaterialNativeGlass,
 //     MaterialFrosted, MaterialShader), and GPU-animated Node.Interactive.
-//   - Composable input handlers & shortcuts: OnClick, OnHover, OnKeyDown, OnPointerDown, OnPan, OnUnmount,
+//   - Composable input handlers & shortcuts: OnClick, OnHover, OnKeyDown, OnPointerDown, OnPan,
 //     and OnWindowShortcut (modal- and text-input-aware window shortcut).
 //
 // Tier 2 — Scale & Zero-Rebuild Channels (Animation, Scroll, Environment, Subtrees):

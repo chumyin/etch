@@ -95,7 +95,6 @@ const (
 	sparseDragSource
 	sparseDropTarget
 	sparseOnLayout
-	sparseOnUnmount
 	sparseNegZParent
 	sparseHoverChannel
 	sparseAnim

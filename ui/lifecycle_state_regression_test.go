@@ -522,18 +522,30 @@ func TestTransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	}
 }
 
-func TestSparseLifecycleHoverExitAndOnUnmount(t *testing.T) {
+type detachCleanupHook struct {
+	fn func()
+}
+
+func (h *detachCleanupHook) Dispose() {
+	if h.fn != nil {
+		h.fn()
+	}
+}
+
+func TestSparseLifecycleHoverExitAndDetachDispose(t *testing.T) {
 	sr := software.NewRenderer(128, 128, 1)
 	defer sr.Destroy()
 
 	showHover := NewState(true)
 	var hoverExits atomic.Int32
-	var nodeUnmounts atomic.Int32
+	var disposed atomic.Int32
 
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
+		Use(c, func(h *detachCleanupHook) {
+			h.fn = func() { disposed.Add(1) }
+		})
 		Col(c).Size(Px(128), Px(128)).Body(func() {
 			Box(c).Size(Px(40), Px(40)).
-				OnUnmount(func() { nodeUnmounts.Add(1) }).
 				Focus(FocusNode{Trap: true, CaptureShortcuts: true})
 
 			if showHover.Get(c) {
@@ -571,8 +583,7 @@ func TestSparseLifecycleHoverExitAndOnUnmount(t *testing.T) {
 	}
 
 	v.Detach()
-	if nodeUnmounts.Load() != 1 || len(v.onUnmounts) != 0 {
-		t.Fatalf("expected OnUnmount on Detach and empty map, unmounts=%d len=%d",
-			nodeUnmounts.Load(), len(v.onUnmounts))
+	if disposed.Load() != 1 {
+		t.Fatalf("expected Use.Dispose on Detach, disposed=%d", disposed.Load())
 	}
 }

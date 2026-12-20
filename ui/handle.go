@@ -454,21 +454,6 @@ func (h Node) OnLayout(fn func(bounds, visible geom.RectF)) Node {
 	}
 	return h
 }
-
-// OnUnmount attaches a deterministic cleanup callback to this node, invoked
-// when the node unmounts during reconciliation or on View.Detach(). Unlike
-// positional Use disposers, OnUnmount is attached to the node and safe inside
-// conditionals. Multiple OnUnmount calls on the same Handle chain in order.
-func (h Node) OnUnmount(fn func()) Node {
-	if h.ok() && fn != nil {
-		v := h.c.v
-		if v.hdr(h.id).SparseMask&sparseOnUnmount != 0 {
-			fn = chainVoid(v.onUnmounts[h.id], fn)
-		}
-		setNodeSparse(v, h.id, sparseOnUnmount, &v.onUnmounts, fn)
-	}
-	return h
-}
 func (h Node) Scroll(opts ...ScrollOpts) Node {
 	if !h.ok() {
 		return h

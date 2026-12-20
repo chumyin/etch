@@ -77,7 +77,6 @@ type Root struct {
 	dragSources                                                                                                                    map[NodeID]DragSource
 	dropTargets                                                                                                                    map[NodeID]DropTarget
 	onLayouts                                                                                                                      map[NodeID]func(geom.RectF, geom.RectF)
-	onUnmounts                                                                                                                     map[NodeID]func()
 	anims                                                                                                                          map[NodeID]animNodeSpec
 	materials                                                                                                                      map[NodeID]Material
 	rootNode                                                                                                                       NodeID
@@ -743,7 +742,6 @@ func (v *Root) Detach() {
 	v.inputAuxState = viewInputAux{}
 	v.detachDev()
 	clear(v.onLayoutMemos)
-	clear(v.onUnmounts)
 	clear(v.focusReaders)
 	clear(v.focusWithinReaders)
 	v.globalFocusReaders = v.globalFocusReaders[:0]

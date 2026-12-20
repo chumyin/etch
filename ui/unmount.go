@@ -37,11 +37,6 @@ func (v *Root) freeSubtreeRec(id NodeID) {
 		delete(v.negZParents, id)
 	}
 	v.cleanupNodeFocusReaders(id)
-	var unmountFn func()
-	if mask&sparseOnUnmount != 0 {
-		unmountFn = v.onUnmounts[id]
-		delete(v.onUnmounts, id)
-	}
 	if containsNodeID(v.hoverChain, id) || containsNodeID(v.inputAuxState.layoutHoverChain, id) {
 		v.removeFromHoverChains(id, true)
 	}
@@ -64,9 +59,6 @@ func (v *Root) freeSubtreeRec(id NodeID) {
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
 	v.hoverChainDirty = true
-	if unmountFn != nil {
-		unmountFn()
-	}
 }
 
 func delSparse[V any](m map[NodeID]V, id NodeID) {
@@ -162,9 +154,6 @@ func (v *Root) clearSparseBits(id NodeID, mask uint32) {
 	}
 	if mask&sparseOnLayout != 0 {
 		delSparse(v.onLayouts, id)
-	}
-	if mask&sparseOnUnmount != 0 {
-		delSparse(v.onUnmounts, id)
 	}
 	if mask&sparseHoverChannel != 0 {
 		delSparse(v.hoverChannels, id)

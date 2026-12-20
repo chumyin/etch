@@ -130,7 +130,7 @@ func TestSparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T) {
 	now += 16 * time.Millisecond
 	_, _ = v.stepFrame(16*time.Millisecond, now)
 
-	// Dropping sparse facets on node reuse must sweep all stale sparse entries + fire Anchor OnUnmount.
+	// Dropping sparse facets on node reuse must sweep all stale sparse entries.
 	rich.Set(false)
 	now += 16 * time.Millisecond
 	_, _ = v.stepFrame(16*time.Millisecond, now)

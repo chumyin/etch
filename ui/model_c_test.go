@@ -363,49 +363,6 @@ func TestTargetedFocusReadsO1AndMountOrder(t *testing.T) {
 	}
 }
 
-func TestHandleOnUnmount(t *testing.T) {
-	show := NewState(true)
-	tick := NewState(0)
-	var events []string
-
-	surf := rt.NewSurface(nil, 200, 100, 1)
-	v := newView(surf, func(c *Ctx) {
-		_ = tick.Get(c)
-		if show.Get(c) {
-			Key(c, "cond", func() {
-				Box(c).Size(Px(40), Px(40)).
-					OnUnmount(func() { events = append(events, "first") }).
-					OnUnmount(func() { events = append(events, "second") })
-			})
-		}
-		Key(c, "sibling", func() {
-			Box(c).Size(Px(20), Px(20)).
-				OnUnmount(func() { events = append(events, "root-sibling") })
-		})
-	}, RootOpts{DisableTasks: true})
-
-	v.rebuildFrame()
-	// Rebuilding while mounted reuses nodes — OnUnmount must NOT fire.
-	tick.Set(1)
-	v.rebuildFrame()
-	if len(events) != 0 {
-		t.Fatalf("OnUnmount fired on node reuse: %v", events)
-	}
-
-	// Conditionally removing the box fires its chained OnUnmount callbacks deterministically.
-	show.Set(false)
-	v.rebuildFrame()
-	if len(events) != 2 || events[0] != "first" || events[1] != "second" {
-		t.Fatalf("OnUnmount on conditional removal = %v, want [first second]", events)
-	}
-
-	// Detaching the View fires remaining live nodes' OnUnmount callbacks.
-	v.Detach()
-	if len(events) != 3 || events[2] != "root-sibling" {
-		t.Fatalf("OnUnmount on Detach = %v, want [first second root-sibling]", events)
-	}
-}
-
 func TestHandleBindingsZeroAlloc(t *testing.T) {
 	tick := NewState(0)
 	spec := SpringSnappy()
