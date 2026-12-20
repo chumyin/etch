@@ -74,13 +74,8 @@ jobs:
             }
           '
 
-          pre_flag=""
-          if [[ "$ver" == *-* ]]; then
-            pre_flag="--prerelease"
-          fi
-
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --draft $pre_flag --title "$tag" --notes-file release-notes.md
+            gh release edit "$tag" --draft --prerelease=false --title "$tag" --notes-file release-notes.md
           else
-            gh release create "$tag" --target "$target" --draft $pre_flag --title "$tag" --notes-file release-notes.md
+            gh release create "$tag" --target "$target" --draft --title "$tag" --notes-file release-notes.md
           fi
