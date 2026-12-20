@@ -16,6 +16,7 @@ type ScrollSpec struct {
 	BounceMass                         float64 // return spring mass (default 1)
 	BounceSettleEps, BounceVelEps      float64 // DIP settle tolerances (default 0.25/1.0)
 	OverscrollResist, OverscrollLimit  float64 // rubber-band coeff (default 0.55) & max DIPs (0 = auto)
+	WheelOverscroll                    bool    // opt-in non-sticky rubber-band overscroll for discrete mouse wheels
 	SnapInterval                       float32
 	SnapPoints                         []float32
 }
@@ -28,6 +29,10 @@ const (
 	rubberBandCoeff      = 0.55
 	maxReleaseSpeed      = float32(1200)
 	gestureRunGap        = 100 * time.Millisecond
+	wheelEdgeExtent      = 0.35
+	wheelEdgeGain        = 0.60
+	wheelEdgeResponse    = 0.62
+	wheelEdgeRelease     = 60 * time.Millisecond
 )
 
 func posOr(v, fb float64) float64 {
@@ -96,8 +101,11 @@ type ScrollState struct {
 	offset, target, velocity float32
 	spec                     ScrollSpec
 	wheelSmoothing, bouncing bool
+	wheelBounce              bool
 	coasting, hasAnimSpring  bool
 	animSpring               SpringSpec
+	wheelRem, wheelVel       float32
+	wheelQuiet               time.Duration
 	gestVel                  float32
 	lastEventTime            time.Duration
 	hasEventTime             bool
@@ -128,7 +136,17 @@ func (s *ScrollState) WheelSmoothing() bool { return s.wheelSmoothing }
 func (s *ScrollState) Snap(offset float32) {
 	v := sanitizeFloat32(offset)
 	s.offset, s.target, s.velocity = v, v, 0
-	s.wheelSmoothing, s.bouncing, s.coasting, s.hasAnimSpring = false, false, false, false
+	s.clearWheelState()
+	s.bouncing, s.wheelBounce, s.coasting, s.hasAnimSpring = false, false, false, false
+}
+
+func (s *ScrollState) clearWheelState() {
+	s.wheelSmoothing = false
+	s.wheelRem, s.wheelVel, s.wheelQuiet = 0, 0, 0
+}
+
+func (s *ScrollState) wheelOverscrollParams() (wheelLim, wheelResist float64) {
+	return s.overscrollLim() * wheelEdgeExtent, s.spec.OverscrollResist * wheelEdgeGain
 }
 
 func (s *ScrollState) overscrollLim() float64 {
@@ -145,9 +163,23 @@ func (s *ScrollState) bounceSpringSpec() SpringSpec {
 	})
 }
 
+func (s *ScrollState) wheelBounceSpringSpec() SpringSpec {
+	inv := 1.0 / wheelEdgeResponse
+	return resolveSpringSpec(SpringSpec{
+		Stiffness:   s.spec.BounceStiffness * inv * inv,
+		Damping:     s.spec.BounceDamping * inv,
+		Mass:        s.spec.BounceMass,
+		SettleEps:   s.spec.BounceSettleEps,
+		VelocityEps: s.spec.BounceVelEps,
+	})
+}
+
 func (s *ScrollState) activeSpringSpec() SpringSpec {
 	if s.hasAnimSpring {
 		return s.animSpring
+	}
+	if s.wheelBounce {
+		return s.wheelBounceSpringSpec()
 	}
 	return s.bounceSpringSpec()
 }
@@ -162,7 +194,7 @@ func (s *ScrollState) Configure(spec ScrollSpec) {
 		s.target = clampF32(s.target, s.spec.MinOffset, s.spec.MaxOffset)
 		sp := s.activeSpringSpec()
 		if math.Abs(float64(s.target-s.offset)) <= sp.SettleEps && math.Abs(float64(s.velocity)) <= sp.VelocityEps {
-			s.offset, s.velocity, s.bouncing, s.hasAnimSpring = s.target, 0, false, false
+			s.offset, s.velocity, s.bouncing, s.wheelBounce, s.hasAnimSpring = s.target, 0, false, false, false
 		}
 	}
 }
@@ -175,7 +207,8 @@ func (s *ScrollState) AnimateToSpec(target float32, spec SpringSpec) bool {
 	s.spec = resolveScrollSpec(s.spec)
 	prev := s.offset
 	s.target = clampF32(sanitizeFloat32(target), s.spec.MinOffset, s.spec.MaxOffset)
-	s.wheelSmoothing, s.coasting = false, false
+	s.clearWheelState()
+	s.coasting, s.wheelBounce = false, false
 	if spec.Instant {
 		s.offset, s.velocity, s.bouncing, s.hasAnimSpring = s.target, 0, false, false
 		return s.offset != prev
@@ -222,7 +255,7 @@ func (s *ScrollState) observeVelocity(dVal float32, now time.Duration) {
 }
 
 func (s *ScrollState) applyMomentum(delta float32, momentum input.ScrollPhase, now time.Duration, prev float32, resist float64) bool {
-	s.wheelSmoothing = false
+	s.clearWheelState()
 	if momentum == input.ScrollPhaseEnded || momentum == input.ScrollPhaseCancelled {
 		s.coasting = false
 		if s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset {
@@ -286,7 +319,8 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 	if precise {
 		s.coasting = false
 		if phase == input.ScrollPhaseBegan {
-			s.bouncing, s.wheelSmoothing, s.hasAnimSpring = false, false, false
+			s.clearWheelState()
+			s.bouncing, s.wheelBounce, s.hasAnimSpring = false, false, false
 			s.velocity, s.gestVel, s.hasEventTime, s.lastEventTime = 0, 0, now > 0, now
 		}
 		if phase == input.ScrollPhaseEnded || phase == input.ScrollPhaseCancelled {
@@ -309,7 +343,8 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 		}
 		wasMoving := s.bouncing || s.wheelSmoothing
 		priorVel := s.velocity
-		s.bouncing, s.wheelSmoothing, s.hasAnimSpring = false, false, false
+		s.clearWheelState()
+		s.bouncing, s.wheelBounce, s.hasAnimSpring = false, false, false
 		s.velocity = 0
 		raw := s.unrubberOffset(lim, resist) + float64(delta)
 		if raw < float64(s.spec.MinOffset) {
@@ -334,12 +369,15 @@ func (s *ScrollState) ApplyWheelEvent(delta float32, precise bool, phase, moment
 	if delta == 0 {
 		return s.Active()
 	}
+	if s.spec.WheelOverscroll {
+		return s.applyDiscreteWheelOverscroll(delta, prev)
+	}
 	wasBouncing := s.bouncing
 	carryVel := float32(0)
 	if wasBouncing {
 		carryVel = s.velocity
 	}
-	s.bouncing, s.coasting, s.hasAnimSpring = false, false, false
+	s.bouncing, s.wheelBounce, s.coasting, s.hasAnimSpring = false, false, false, false
 	base := s.offset
 	if s.wheelSmoothing {
 		if (s.target-s.offset)*delta >= 0 {
@@ -390,37 +428,247 @@ func (s *ScrollState) Step(dt time.Duration, reducedMotion bool) bool {
 	s.spec = resolveScrollSpec(s.spec)
 	if reducedMotion {
 		s.offset = clampF32(s.target, s.spec.MinOffset, s.spec.MaxOffset)
-		s.velocity, s.bouncing, s.wheelSmoothing, s.hasAnimSpring = 0, false, false, false
+		s.clearWheelState()
+		s.velocity, s.bouncing, s.wheelBounce, s.hasAnimSpring = 0, false, false, false
 		return s.offset != prev
 	}
 	if s.wheelSmoothing {
-		// Exact overdamped 2-time-constant discrete wheel spring (Evil MyGo WheelSpring):
-		// slow decay holds the glide (default 100ms), quick decay absorbs excess carried velocity (default 25ms).
-		slowSec, takeSec := s.wheelConstants()
-		slow, quick := -1/float64(slowSec), -1/float64(takeSec)
-		x, v := float64(s.offset-s.target), float64(s.velocity)
-		b := (v - slow*x) / (quick - slow)
-		a := x - b
-		es, eq := math.Exp(slow*dtSec), math.Exp(quick*dtSec)
-		s.offset = s.target + float32(a*es+b*eq)
-		s.velocity = float32(slow*a*es + quick*b*eq)
-		if math.Abs(float64(s.target-s.offset)) <= float64(wheelSettleEps) && math.Abs(float64(s.velocity)) <= float64(wheelStillVel) {
-			s.offset, s.velocity, s.wheelSmoothing = s.target, 0, false
+		if s.spec.WheelOverscroll {
+			s.stepWheelOverscroll(dt, dtSec)
+		} else {
+			// Exact overdamped 2-time-constant discrete wheel spring:
+			// slow decay holds the glide (default 100ms), quick decay absorbs excess carried velocity (default 25ms).
+			slowSec, takeSec := s.wheelConstants()
+			slow, quick := -1/float64(slowSec), -1/float64(takeSec)
+			x, v := float64(s.offset-s.target), float64(s.velocity)
+			b := (v - slow*x) / (quick - slow)
+			a := x - b
+			es, eq := math.Exp(slow*dtSec), math.Exp(quick*dtSec)
+			s.offset = s.target + float32(a*es+b*eq)
+			s.velocity = float32(slow*a*es + quick*b*eq)
+			if math.Abs(float64(s.target-s.offset)) <= float64(wheelSettleEps) && math.Abs(float64(s.velocity)) <= float64(wheelStillVel) {
+				s.offset, s.velocity, s.wheelSmoothing = s.target, 0, false
+			}
 		}
-	}
-	if s.bouncing {
+	} else if s.bouncing {
 		slot := springSlot{value: float64(s.offset), target: float64(s.target), velocity: float64(s.velocity), spec: s.activeSpringSpec(), active: true}
 		slot.step(dtSec, false)
 		s.offset, s.velocity, s.bouncing = float32(slot.value), float32(slot.velocity), slot.active
 		if !s.bouncing {
-			s.hasAnimSpring = false
-		} else if lim := float32(s.overscrollLim()); s.offset < s.spec.MinOffset-lim {
-			s.offset, s.velocity = s.spec.MinOffset-lim, max(s.velocity, 0)
-		} else if s.offset > s.spec.MaxOffset+lim {
-			s.offset, s.velocity = s.spec.MaxOffset+lim, min(s.velocity, 0)
+			s.hasAnimSpring, s.wheelBounce = false, false
+		} else {
+			lim := float32(s.overscrollLim())
+			if s.wheelBounce {
+				lim *= wheelEdgeExtent
+			}
+			if s.offset < s.spec.MinOffset-lim {
+				s.offset, s.velocity = s.spec.MinOffset-lim, max(s.velocity, 0)
+			} else if s.offset > s.spec.MaxOffset+lim {
+				s.offset, s.velocity = s.spec.MaxOffset+lim, min(s.velocity, 0)
+			}
 		}
 	}
 	return s.offset != prev
+}
+
+func (s *ScrollState) applyDiscreteWheelOverscroll(delta, prev float32) bool {
+	wheelLim, wheelResist := s.wheelOverscrollParams()
+	outwardAtTop := s.offset < s.spec.MinOffset && delta < 0
+	outwardAtBot := s.offset > s.spec.MaxOffset && delta > 0
+	if outwardAtTop || outwardAtBot {
+		edge := s.spec.MinOffset
+		if outwardAtBot {
+			edge = s.spec.MaxOffset
+		}
+		if math.Abs(float64(s.offset-edge)) > wheelLim {
+			// A larger touchpad pull returns smoothly instead of snapping to the wheel limit.
+			s.clearWheelState()
+			s.coasting = false
+			if !s.bouncing {
+				s.startBounce()
+			}
+			return s.Active() || s.offset != prev
+		}
+	}
+
+	wasBouncing := s.bouncing
+	carryVel := float32(0)
+	if wasBouncing {
+		carryVel = s.velocity
+	}
+	s.bouncing, s.wheelBounce, s.coasting, s.hasAnimSpring = false, false, false, false
+
+	inwardTop := s.offset < s.spec.MinOffset && delta > 0
+	inwardBot := s.offset > s.spec.MaxOffset && delta < 0
+	inward := inwardTop || inwardBot
+
+	var rem float32
+	if s.wheelSmoothing && s.wheelRem*delta > 0 {
+		rem = s.wheelRem + delta
+	} else {
+		if s.wheelSmoothing {
+			// Reversal: drop remaining travel and start fresh from current offset (or edge if inward).
+			s.wheelVel = 0
+		} else if wasBouncing && carryVel*delta > 0 {
+			// Carry same-direction bounce velocity cleanly into the wheel glide.
+			s.wheelVel = carryVel
+		} else {
+			s.wheelVel = 0
+		}
+		if inward {
+			edge := s.spec.MinOffset
+			if inwardBot {
+				edge = s.spec.MaxOffset
+			}
+			rem = (edge - s.offset) + delta
+		} else {
+			rem = delta
+		}
+	}
+
+	rawDest := s.offset + rem
+	if (len(s.spec.SnapPoints) > 0 || s.spec.SnapInterval > 0) && rawDest >= s.spec.MinOffset && rawDest <= s.spec.MaxOffset {
+		rawDest = s.nearestSnap(rawDest)
+		rem = rawDest - s.offset
+	}
+	s.target = clampF32(rawDest, s.spec.MinOffset, s.spec.MaxOffset)
+	s.wheelRem = rem
+	s.wheelQuiet = 0
+
+	if rem == 0 {
+		s.clearWheelState()
+		if s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset {
+			s.startWheelBounce()
+			return s.Active() || s.offset != prev
+		}
+		s.offset, s.velocity = s.target, 0
+		return s.offset != prev
+	}
+
+	slowSec, takeSec := s.wheelConstants()
+	glide := rem / slowSec
+	if s.wheelVel*signF32(glide) < float32(math.Abs(float64(glide))) {
+		s.wheelVel = glide
+	}
+	bound := float32(math.Abs(float64(rem))) / takeSec
+	s.wheelVel = clampF32(s.wheelVel, -bound, bound)
+	s.wheelSmoothing = math.Abs(float64(rem)) > float64(wheelSettleEps) || math.Abs(float64(s.wheelVel)) > float64(wheelStillVel)
+	if !s.wheelSmoothing {
+		s.clearWheelState()
+		if s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset {
+			s.startWheelBounce()
+			return s.Active() || s.offset != prev
+		}
+		s.offset, s.velocity = s.target, 0
+		return s.offset != prev
+	}
+
+	if wheelLim > 0 && ((s.offset <= s.spec.MinOffset && rem < 0) || (s.offset >= s.spec.MaxOffset && rem > 0)) {
+		edge := s.spec.MinOffset
+		if rem > 0 {
+			edge = s.spec.MaxOffset
+		}
+		room := max(wheelLim-math.Abs(float64(s.offset-edge)), 0)
+		s.velocity = float32(float64(s.wheelVel) * wheelResist * (room / wheelLim))
+	} else {
+		s.velocity = s.wheelVel
+	}
+	return true
+}
+
+func (s *ScrollState) stepWheelOverscroll(dt time.Duration, dtSec float64) {
+	s.wheelQuiet += dt
+	slowSec, takeSec := s.wheelConstants()
+	slow, quick := -1/float64(slowSec), -1/float64(takeSec)
+	x, v := -float64(s.wheelRem), float64(s.wheelVel)
+	b := (v - slow*x) / (quick - slow)
+	a := x - b
+	es, eq := math.Exp(slow*dtSec), math.Exp(quick*dtSec)
+	nextX := a*es + b*eq
+	nextV := slow*a*es + quick*b*eq
+	wDelta := float32(nextX - x)
+	s.wheelRem = float32(-nextX)
+	s.wheelVel = float32(nextV)
+	if math.Abs(float64(s.wheelRem)) <= float64(wheelSettleEps) && math.Abs(float64(s.wheelVel)) <= float64(wheelStillVel) {
+		wDelta += s.wheelRem
+		s.wheelRem, s.wheelVel, s.wheelSmoothing = 0, 0, false
+	}
+	if wDelta == 0 {
+		if !s.wheelSmoothing && (s.offset < s.spec.MinOffset || s.offset > s.spec.MaxOffset) {
+			s.wheelQuiet = 0
+			s.startWheelBounce()
+		}
+		return
+	}
+
+	// Retract through overscroll first when moving inward.
+	if (s.offset < s.spec.MinOffset && wDelta > 0) || (s.offset > s.spec.MaxOffset && wDelta < 0) {
+		edge := s.spec.MinOffset
+		if s.offset > s.spec.MaxOffset {
+			edge = s.spec.MaxOffset
+		}
+		next := s.offset + wDelta
+		stillOver := (edge == s.spec.MinOffset && next < edge) || (edge == s.spec.MaxOffset && next > edge)
+		if stillOver {
+			s.offset = next
+			s.velocity = s.wheelVel
+			if !s.wheelSmoothing {
+				s.wheelQuiet = 0
+				s.startWheelBounce()
+			}
+			return
+		}
+		wDelta = next - edge
+		s.offset = edge
+	}
+
+	next := s.offset + wDelta
+	var pull, edge float32
+	switch {
+	case s.offset < s.spec.MinOffset && wDelta < 0:
+		edge, pull = s.spec.MinOffset, wDelta
+	case s.offset > s.spec.MaxOffset && wDelta > 0:
+		edge, pull = s.spec.MaxOffset, wDelta
+	case next < s.spec.MinOffset:
+		edge, pull = s.spec.MinOffset, next-s.spec.MinOffset
+		s.offset = edge
+	case next > s.spec.MaxOffset:
+		edge, pull = s.spec.MaxOffset, next-s.spec.MaxOffset
+		s.offset = edge
+	default:
+		s.offset = next
+		s.velocity = s.wheelVel
+		if !s.wheelSmoothing {
+			s.velocity = 0
+			s.wheelQuiet = 0
+		}
+		return
+	}
+
+	wheelLim, wheelResist := s.wheelOverscrollParams()
+	over := math.Abs(float64(s.offset - edge))
+	if wheelLim <= 0 {
+		s.offset, s.velocity = edge, 0
+		s.clearWheelState()
+		return
+	}
+	if over > wheelLim {
+		s.clearWheelState()
+		s.startBounce()
+		return
+	}
+	room := wheelLim - over
+	frac := -math.Expm1(-math.Abs(float64(pull)) * wheelResist / wheelLim)
+	dir := float64(signF32(pull))
+	s.offset = float32(float64(edge) + dir*(over+room*frac))
+	s.velocity = float32(float64(s.wheelVel) * wheelResist * (room / wheelLim) * (1 - frac))
+
+	// Release the wheel's exponential tail into the crisp return spring with live outward
+	// velocity so the edge rounds its peak and rebounds immediately without sticking.
+	if !s.wheelSmoothing || s.wheelQuiet >= wheelEdgeRelease {
+		s.clearWheelState()
+		s.startWheelBounce()
+	}
 }
 
 func (s *ScrollState) unrubberOffset(lim, resist float64) float64 {
@@ -441,8 +689,18 @@ func (s *ScrollState) snapToNearest() {
 	s.startBounceTo(s.nearestSnap(clampF32(s.offset, s.spec.MinOffset, s.spec.MaxOffset)))
 }
 
+func (s *ScrollState) startWheelBounce() {
+	s.hasAnimSpring, s.wheelBounce = false, true
+	s.target = clampF32(s.offset, s.spec.MinOffset, s.spec.MaxOffset)
+	sp := s.wheelBounceSpringSpec()
+	s.bouncing = math.Abs(float64(s.target-s.offset)) > sp.SettleEps || math.Abs(float64(s.velocity)) > sp.VelocityEps
+	if !s.bouncing {
+		s.offset, s.velocity, s.wheelBounce = s.target, 0, false
+	}
+}
+
 func (s *ScrollState) startBounceTo(target float32) {
-	s.hasAnimSpring, s.target = false, target
+	s.hasAnimSpring, s.wheelBounce, s.target = false, false, target
 	sp := s.bounceSpringSpec()
 	s.bouncing = math.Abs(float64(s.target-s.offset)) > sp.SettleEps || math.Abs(float64(s.velocity)) > sp.VelocityEps
 	if !s.bouncing {

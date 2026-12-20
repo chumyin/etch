@@ -314,3 +314,320 @@ func TestScrollAnimateToSpecHonorsSpring(t *testing.T) {
 		t.Fatalf("expected Instant AnimateToSpec to snap to 250, got off=%v active=%v", slow.Offset(), slow.Active())
 	}
 }
+
+func TestScrollWheelOverscrollDefaultFalseStillClamps(t *testing.T) {
+	var sc ScrollState
+	sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 500, ViewportSize: 400})
+
+	// At MinOffset, outward discrete notch must clamp to 0 and stay inactive.
+	if sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0) {
+		t.Fatal("expected WheelOverscroll:false at MinOffset to clamp without activating")
+	}
+	if sc.Offset() != 0 || sc.Active() {
+		t.Fatalf("expected offset=0 active=false, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+
+	// At MaxOffset, outward discrete notch must clamp to 500 and stay inactive.
+	sc.Snap(500)
+	if sc.ApplyWheelEvent(99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0) {
+		t.Fatal("expected WheelOverscroll:false at MaxOffset to clamp without activating")
+	}
+	if sc.Offset() != 500 || sc.Active() {
+		t.Fatalf("expected offset=500 active=false, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+}
+
+func TestScrollWheelOverscrollSingleNotchPeaksFastAndSettles(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	for _, tc := range []struct {
+		name      string
+		minOff    float32
+		maxOff    float32
+		startOff  float32
+		delta     float32
+		sign      float32
+		edge      float32
+		vp        float32
+		wantPeak  float32
+		maxPeakFr int
+		maxSetFr  int
+	}{
+		{name: "top", minOff: 0, maxOff: 1000, startOff: 0, delta: -99, sign: -1, edge: 0, vp: 600, wantPeak: 10, maxPeakFr: 7, maxSetFr: 31},
+		{name: "bottom", minOff: 0, maxOff: 1000, startOff: 1000, delta: 99, sign: 1, edge: 1000, vp: 600, wantPeak: 10, maxPeakFr: 7, maxSetFr: 31},
+		{name: "bidirectional_neg_min", minOff: -500, maxOff: 500, startOff: -500, delta: -99, sign: -1, edge: -500, vp: 400, wantPeak: 10, maxPeakFr: 7, maxSetFr: 31},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sc ScrollState
+			sc.Configure(ScrollSpec{MinOffset: tc.minOff, MaxOffset: tc.maxOff, ViewportSize: tc.vp, WheelOverscroll: true})
+			sc.Snap(tc.startOff)
+			if !sc.ApplyWheelEvent(tc.delta, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0) {
+				t.Fatal("expected outward wheel notch to activate overscroll")
+			}
+
+			var peak float32
+			peakFrame := 0
+			settledFrame := -1
+			wheelLim := float32(sc.overscrollLim() * wheelEdgeExtent)
+			for f := 1; f <= 45; f++ {
+				sc.Step(dt16, false)
+				disp := (sc.Offset() - tc.edge) * tc.sign
+				if disp < -0.01 {
+					t.Fatalf("frame %d overshot back across edge: offset=%v edge=%v", f, sc.Offset(), tc.edge)
+				}
+				if disp > wheelLim+0.01 {
+					t.Fatalf("frame %d exceeded wheelLim %v: disp=%v", f, wheelLim, disp)
+				}
+				if disp > peak {
+					peak = disp
+					peakFrame = f
+				}
+				if !sc.Active() && settledFrame < 0 {
+					settledFrame = f
+					break
+				}
+			}
+			if peak < tc.wantPeak {
+				t.Fatalf("single notch peak = %v DIPs, want >= %v", peak, tc.wantPeak)
+			}
+			if peakFrame > tc.maxPeakFr {
+				t.Fatalf("single notch peaked late on frame %d (%dms), indicating sticky hang", peakFrame, peakFrame*16)
+			}
+			if settledFrame < 0 || settledFrame > tc.maxSetFr {
+				t.Fatalf("single notch settled on frame %d (%dms), want <= %d frames", settledFrame, settledFrame*16, tc.maxSetFr)
+			}
+			if sc.Offset() != tc.edge || sc.Velocity() != 0 {
+				t.Fatalf("expected settled at edge %v with vel=0, got off=%v vel=%v", tc.edge, sc.Offset(), sc.Velocity())
+			}
+		})
+	}
+}
+
+func TestScrollWheelOverscrollRapidBurstsStayBoundedAndMonotonic(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	for _, notches := range []int{4, 10} {
+		var sc ScrollState
+		sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+		wheelLim := float32(sc.overscrollLim() * wheelEdgeExtent)
+
+		var prevOver float32
+		var peak float32
+		// Fire notches every 32ms (< wheelEdgeRelease = 60ms): must build monotonically without bouncing mid-burst.
+		for n := range notches {
+			sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, time.Duration(n*32)*time.Millisecond)
+			for range 2 {
+				sc.Step(dt16, false)
+				over := -sc.Offset()
+				if over < prevOver-0.001 {
+					t.Fatalf("%d-notch burst bounced backward mid-burst: prev=%v cur=%v", notches, prevOver, over)
+				}
+				if over > wheelLim+0.01 {
+					t.Fatalf("%d-notch burst exceeded wheelLim %v: over=%v", notches, wheelLim, over)
+				}
+				prevOver = over
+				if over > peak {
+					peak = over
+				}
+			}
+		}
+		if peak <= 20 || peak > wheelLim+0.01 {
+			t.Fatalf("%d-notch burst peak=%v, want in (20, %v]", notches, peak, wheelLim)
+		}
+		// After burst ends, must release and settle cleanly back to 0 within 500ms.
+		settledFrame := -1
+		for f := 1; f <= 45; f++ {
+			sc.Step(dt16, false)
+			over := -sc.Offset()
+			if over > wheelLim+0.01 {
+				t.Fatalf("post-burst frame %d exceeded wheelLim %v: over=%v", f, wheelLim, over)
+			}
+			if sc.Offset() > 0.01 {
+				t.Fatalf("post-burst frame %d crossed past 0: offset=%v", f, sc.Offset())
+			}
+			if !sc.Active() {
+				settledFrame = f
+				break
+			}
+		}
+		if settledFrame < 0 || settledFrame > 35 {
+			t.Fatalf("%d-notch burst settled late on frame %d, off=%v", notches, settledFrame, sc.Offset())
+		}
+		if sc.Offset() != 0 {
+			t.Fatalf("expected settled at 0, got %v", sc.Offset())
+		}
+	}
+}
+
+func TestScrollWheelOverscrollGlideIntoEdgeFromInBounds(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	for _, startOff := range []float32{25, 65} {
+		var sc ScrollState
+		sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+		sc.Snap(startOff)
+		sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0)
+
+		var minOff float32 = startOff
+		settled := false
+		for range 60 {
+			sc.Step(dt16, false)
+			if sc.Offset() < minOff {
+				minOff = sc.Offset()
+			}
+			if !sc.Active() {
+				settled = true
+				break
+			}
+		}
+		if minOff >= -0.5 {
+			t.Fatalf("startOff=%v expected smooth overscroll past 0, got minOff=%v", startOff, minOff)
+		}
+		if !settled || sc.Offset() != 0 {
+			t.Fatalf("startOff=%v expected settled at 0, got settled=%v off=%v", startOff, settled, sc.Offset())
+		}
+	}
+}
+
+func TestScrollWheelOverscrollInwardReversalAndBounceCarry(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	// 1. Inward reversal while actively stretching outward retracts smoothly through 0 to full notch depth.
+	var sc ScrollState
+	sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+	sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0)
+	sc.Step(dt16, false)
+	sc.Step(dt16, false)
+	if sc.Offset() >= -3 {
+		t.Fatalf("expected active overscroll before reversal, got %v", sc.Offset())
+	}
+	sc.ApplyWheelEvent(80, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 32*time.Millisecond)
+	if sc.Target() != 80 {
+		t.Fatalf("expected inward reversal target=80 (full notch past edge), got %v", sc.Target())
+	}
+	prev := sc.Offset()
+	for range 60 {
+		sc.Step(dt16, false)
+		if sc.Offset() < prev-0.001 {
+			t.Fatalf("inward reversal moved backward: prev=%v cur=%v", prev, sc.Offset())
+		}
+		prev = sc.Offset()
+		if !sc.Active() {
+			break
+		}
+	}
+	if sc.Active() || math.Abs(float64(sc.Offset()-80)) > 0.01 {
+		t.Fatalf("expected inward reversal settled at 80, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+
+	// 2. Inward notch while returning on bounce spring preserves same-direction return velocity without braking.
+	var rsc ScrollState
+	rsc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+	rsc.Snap(-15)
+	rsc.startWheelBounce()
+	rsc.velocity = 900 // returning fast toward 0
+	rsc.ApplyWheelEvent(40, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0)
+	if !rsc.WheelSmoothing() || rsc.Bouncing() {
+		t.Fatalf("expected wheel smoothing handoff, got wheel=%v bouncing=%v", rsc.WheelSmoothing(), rsc.Bouncing())
+	}
+	// Remaining is 15 + 40 = 55; glide = 550 < carried 900 <= bound 2200 -> carried 900 kept!
+	if math.Abs(float64(rsc.Velocity()-900)) > 0.5 {
+		t.Fatalf("expected carried return velocity ~900, got %v", rsc.Velocity())
+	}
+	for range 60 {
+		rsc.Step(dt16, false)
+		if !rsc.Active() {
+			break
+		}
+	}
+	if rsc.Active() || math.Abs(float64(rsc.Offset()-40)) > 0.01 {
+		t.Fatalf("expected bounce-carry reversal settled at 40, got off=%v active=%v", rsc.Offset(), rsc.Active())
+	}
+}
+
+func TestScrollWheelOverscrollRenewedOutwardCatchesReturn(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	var sc ScrollState
+	sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+	sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0)
+	// Step until bouncing back with positive velocity.
+	for range 12 {
+		sc.Step(dt16, false)
+		if sc.Bouncing() && sc.Velocity() > 10 && sc.Offset() < -2 {
+			break
+		}
+	}
+	if !sc.Bouncing() || sc.Velocity() <= 0 || sc.Offset() >= -2 {
+		t.Fatalf("expected returning bounce before renewed notch, got bouncing=%v vel=%v off=%v", sc.Bouncing(), sc.Velocity(), sc.Offset())
+	}
+	beforeCatch := sc.Offset()
+	sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 200*time.Millisecond)
+	sc.Step(dt16, false)
+	if sc.Offset() >= beforeCatch {
+		t.Fatalf("expected renewed outward notch to catch returning edge and push outward: before=%v after=%v", beforeCatch, sc.Offset())
+	}
+	for range 45 {
+		sc.Step(dt16, false)
+		if !sc.Active() {
+			break
+		}
+	}
+	if sc.Active() || sc.Offset() != 0 {
+		t.Fatalf("expected renewed catch to settle at 0, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+}
+
+func TestScrollWheelOverscrollDoesNotSnapLargerTouchpadPull(t *testing.T) {
+	const dt16 = 16 * time.Millisecond
+	var sc ScrollState
+	sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+	wheelLim := float32(sc.overscrollLim() * wheelEdgeExtent)
+
+	// Pull far past wheelLim with touchpad (precise=true).
+	sc.ApplyWheelEvent(0, true, input.ScrollPhaseBegan, input.ScrollPhaseNone, 10*time.Millisecond)
+	for i := range 6 {
+		sc.ApplyWheelEvent(-60, true, input.ScrollPhaseChanged, input.ScrollPhaseNone, time.Duration(20+i*10)*time.Millisecond)
+	}
+	pulled := sc.Offset()
+	if -pulled <= wheelLim+10 {
+		t.Fatalf("expected touchpad pull well beyond wheelLim %v, got offset=%v", wheelLim, pulled)
+	}
+
+	// Outward wheel notch must NOT snap offset down to -wheelLim.
+	sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 90*time.Millisecond)
+	if sc.Offset() != pulled {
+		t.Fatalf("wheel notch snapped larger touchpad pull from %v to %v", pulled, sc.Offset())
+	}
+	sc.Step(dt16, false)
+	if -sc.Offset() <= wheelLim {
+		t.Fatalf("first step after wheel notch snapped touchpad pull from %v to %v (wheelLim=%v)", pulled, sc.Offset(), wheelLim)
+	}
+	for range 120 {
+		sc.Step(dt16, false)
+		if !sc.Active() {
+			break
+		}
+	}
+	if sc.Active() || sc.Offset() != 0 {
+		t.Fatalf("expected smooth settle at 0, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+}
+
+func TestScrollWheelOverscrollReducedMotionAndZeroAllocs(t *testing.T) {
+	var sc ScrollState
+	sc.Configure(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 500, WheelOverscroll: true})
+	sc.Snap(20)
+	sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0)
+	sc.Step(16*time.Millisecond, true)
+	if sc.Active() || sc.Offset() != 0 {
+		t.Fatalf("expected reducedMotion to clamp straight to 0 without overscroll, got off=%v active=%v", sc.Offset(), sc.Active())
+	}
+
+	// Verify 0 allocations on ApplyWheelEvent and Step.
+	allocs := testing.AllocsPerRun(200, func() {
+		sc.ApplyWheelEvent(-99, false, input.ScrollPhaseNone, input.ScrollPhaseNone, 0)
+		for range 10 {
+			sc.Step(16*time.Millisecond, false)
+		}
+		sc.Snap(0)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs for ApplyWheelEvent + Step with WheelOverscroll, got %v", allocs)
+	}
+}
