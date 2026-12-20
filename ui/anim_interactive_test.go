@@ -327,3 +327,91 @@ func TestPresenceSpecFromDeclarativeOpacityScaleTranslate(t *testing.T) {
 		t.Fatalf("expected Presence child unmounted after exit settle, got %d items", len(surf.WorkScene().Items))
 	}
 }
+
+func TestHandleAnimateShrinkSizeAndConditionalOpacityLayer(t *testing.T) {
+	// 1. Shrinking 156 -> 76 with Animate(Anim{Size: true}) must NOT push an unnecessary
+	//    LayerOpPush and must animate width smoothly down from 156 toward 76.
+	wide := NewState(true)
+	surf := rt.NewSurface(nil, 300, 120, 1)
+	v := newView(surf, func(c *Ctx) {
+		w := float32(76)
+		if wide.Get(c) {
+			w = 156
+		}
+		Key(c, "dock", func() {
+			Box(c).Size(Px(w), Px(40)).Bg(Hex(0x222222)).Radius(12).Clip(ClipRounded).
+				Animate(Anim{Size: true, Spring: SpringSpec{Stiffness: 240, Damping: 26, Mass: 1}})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	now := time.Duration(0)
+	_, _ = v.stepFrame(0, now)
+	if len(surf.WorkScene().LayerOps) != 0 {
+		t.Fatalf("non-opacity Animate node pushed %d redundant LayerOps, want 0", len(surf.WorkScene().LayerOps))
+	}
+
+	wide.Set(false)
+	now += 16 * time.Millisecond
+	_, _ = v.stepFrame(16*time.Millisecond, now)
+	ws := surf.WorkScene()
+	if len(ws.LayerOps) != 0 {
+		t.Fatalf("shrinking non-opacity Animate node pushed %d redundant LayerOps, want 0", len(ws.LayerOps))
+	}
+	if len(ws.Items) == 0 || ws.Items[0].Geom[2] <= 100 {
+		t.Fatalf("expected shrinking Animate node to start near 156 (not snap to 76), got W=%v", ws.Items[0].Geom[2])
+	}
+	if len(ws.Clips) == 0 || ws.Clips[0].Rect[2] <= 100 {
+		t.Fatalf("expected shrinking Animate clip to start near 156 (not snap to 76), got clipW=%v", ws.Clips[0].Rect[2])
+	}
+	for range 120 {
+		now += 8333 * time.Microsecond
+		_, _ = v.stepFrame(8333*time.Microsecond, now)
+	}
+	if gotW := surf.WorkScene().Items[0].Geom[2]; math.Abs(float64(gotW-76)) > 0.5 {
+		t.Fatalf("expected settled shrink width ~76, got %v", gotW)
+	}
+
+	// 2. Conditional Opacity (omitted -> 0.3 -> omitted) animates both 1.0->0.3 and 0.3->1.0
+	//    while avoiding LayerOpPush on initial non-dimmed mount.
+	dimmed := NewState(false)
+	surf2 := rt.NewSurface(nil, 200, 100, 1)
+	v2 := newView(surf2, func(c *Ctx) {
+		Key(c, "fade", func() {
+			h := Box(c).Size(Px(80), Px(40)).Bg(Hex(0x3B82F6))
+			if dimmed.Get(c) {
+				h.Opacity(0.3)
+			}
+			h.Animate(Anim{Spring: SpringSpec{Stiffness: 220, Damping: 26, Mass: 1}})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v2.Detach()
+
+	now = 0
+	_, _ = v2.stepFrame(0, now)
+	if len(surf2.WorkScene().LayerOps) != 0 {
+		t.Fatalf("initial non-dimmed node pushed %d LayerOps, want 0", len(surf2.WorkScene().LayerOps))
+	}
+	dimmed.Set(true)
+	now += 16 * time.Millisecond
+	_, _ = v2.stepFrame(16*time.Millisecond, now)
+	now += 32 * time.Millisecond
+	_, _ = v2.stepFrame(32*time.Millisecond, now)
+	if ops := surf2.WorkScene().LayerOps; len(ops) == 0 || ops[0].Opacity <= 0.32 || ops[0].Opacity >= 0.98 {
+		t.Fatalf("expected 1.0->0.3 mid-flight opacity in (0.32, 0.98), got %+v", ops)
+	}
+	for range 100 {
+		now += 8333 * time.Microsecond
+		_, _ = v2.stepFrame(8333*time.Microsecond, now)
+	}
+
+	// Remove .Opacity(0.3) conditionally -> must still animate smoothly 0.3 -> 1.0!
+	dimmed.Set(false)
+	now += 16 * time.Millisecond
+	_, _ = v2.stepFrame(16*time.Millisecond, now)
+	now += 32 * time.Millisecond
+	_, _ = v2.stepFrame(32*time.Millisecond, now)
+	if ops := surf2.WorkScene().LayerOps; len(ops) == 0 || ops[0].Opacity <= 0.32 || ops[0].Opacity >= 0.98 {
+		t.Fatalf("expected 0.3->1.0 mid-flight opacity in (0.32, 0.98), got %+v", ops)
+	}
+}

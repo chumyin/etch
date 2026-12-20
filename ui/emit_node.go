@@ -284,7 +284,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	backdropActive := (effBackdropBlur > 0 || bdHasCF) && rect.W > 0 && rect.H > 0
 	interactiveOpacity := !noHit && in != nil && in.hasInteractive &&
 		(in.interactive.Hover.mask&styleOpacity != 0 || in.interactive.Press.mask&styleOpacity != 0 || in.interactive.Focus.mask&styleOpacity != 0)
-	animOpacity := hasAnim && animSpec.flags&rt.AnimFlagOpacity != 0 && !hasOpCh
+	animOpacity := hasAnim && animSpec.flags&rt.AnimFlagOpacity != 0 && !hasOpCh && vis.HasOpacity
 	leafSolidBorder := false
 	if hasOpCh && vis.HasBorder {
 		if b, ok := v.borders[id]; ok && b.active() && !b.Brush.Active() && (b.Position == BorderInside || b.Position == BorderOverlay) {

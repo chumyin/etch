@@ -257,6 +257,10 @@ func (v *View) popParent(c *Ctx) {
 			}
 		}
 		curVis := v.vis(rc.id)
+		if rc.vis.HasOpacity && !curVis.HasOpacity && curVis.HasAnim &&
+			(rc.vis.Opacity < 0.999 || (v.surf != nil && v.surf.ChannelBank().ActiveAnimLeaseCount() > 0)) {
+			curVis.HasOpacity = true
+		}
 		curSty := v.sty(rc.id)
 		curSparse := rn.SparseMask &^ sparseNegZParent
 		if staleMask := rc.prevSparse &^ curSparse; staleMask != 0 {
