@@ -542,7 +542,21 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 		t.Fatal("expected caret visible immediately on Focus")
 	}
 
-	// Still visible before 530ms, blinks off after 530ms.
+	surf := uibridge.Surface(tv.Root())
+	ws0 := surf.WorkScene()
+	if len(ws0.LayerOps) != 0 {
+		t.Fatalf("expected caret leafOp fast path (0 LayerOps), got %d", len(ws0.LayerOps))
+	}
+	itemsBeforeBlink := len(ws0.Items)
+	snap0 := tv.Root().Dev().TreeSnapshot()
+	if d, ok := surf.ChannelBank().NextWake(); !ok || d <= 0 {
+		t.Fatalf("expected sparse L1 NextWake > 0 for blinking caret, got (%v, %v)", d, ok)
+	}
+	if surf.ChannelBank().HasImmediateMotion() {
+		t.Fatal("expected HasImmediateMotion=false during caret blink hold")
+	}
+
+	// Still visible before 530ms, blinks off after 530ms with 0 Elem/item churn.
 	tv.StepFrame(300 * time.Millisecond)
 	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
 		t.Fatal("caret blinked off before 530ms")
@@ -551,11 +565,33 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 	if _, ok := findSceneRectByColor(tv, caretCol); ok {
 		t.Fatal("expected caret to blink off after 530ms")
 	}
+	if got := len(surf.WorkScene().Items); got != itemsBeforeBlink {
+		t.Fatalf("caret blink unmounted/remounted scene items: %d -> %d", itemsBeforeBlink, got)
+	}
+	snapOff := tv.Root().Dev().TreeSnapshot()
+	if len(snapOff) != len(snap0) {
+		t.Fatalf("caret blink churned DevTools Elem tree: %d -> %d nodes", len(snap0), len(snapOff))
+	}
+	for i := range snap0 {
+		if snapOff[i].ID != snap0[i].ID {
+			t.Fatalf("caret blink replaced Elem node[%d]: id %d -> %d", i, snap0[i].ID, snapOff[i].ID)
+		}
+	}
 
-	// Blinks back on after another 530ms.
+	// Blinks back on after another 530ms with 0 Elem/item churn and 0 LayerOps.
 	tv.StepFrame(540 * time.Millisecond)
 	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
 		t.Fatal("expected caret to blink back on after second 530ms")
+	}
+	if got := len(surf.WorkScene().Items); got != itemsBeforeBlink {
+		t.Fatalf("caret blink on changed item count: %d -> %d", itemsBeforeBlink, got)
+	}
+	if got := len(surf.WorkScene().LayerOps); got != 0 {
+		t.Fatalf("caret blink on created offscreen layers: %d", got)
+	}
+	snapOn := tv.Root().Dev().TreeSnapshot()
+	if len(snapOn) != len(snap0) {
+		t.Fatalf("caret blink-on churned DevTools Elem tree: %d -> %d nodes", len(snap0), len(snapOn))
 	}
 
 	// Blink off, then typing resets immediately to solid visible for a full 530ms.
@@ -580,11 +616,14 @@ func TestTextInputCaretBlink530msResetDragAndReducedMotion(t *testing.T) {
 		t.Fatal("expected caret to stay solid when selection is non-empty")
 	}
 
-	// Blur hides caret.
+	// Blur hides caret and releases the L1 blink channel.
 	tv.Root().Blur()
 	tv.StepFrame(16 * time.Millisecond)
 	if _, ok := findSceneRectByColor(tv, caretCol); ok {
 		t.Fatal("expected caret hidden when unfocused")
+	}
+	if ac, _ := surf.ChannelBank().ActiveCounts(); ac != 0 {
+		t.Fatalf("expected 0 active L1 channels after blur, got %d", ac)
 	}
 
 	// ReducedMotion keeps caret solid past 530ms.

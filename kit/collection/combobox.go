@@ -418,20 +418,22 @@ func Combobox[T any](
 						if st.ScrollX != 0 {
 							th.TranslateX(-st.ScrollX)
 						}
-						if st.CaretVisible || st.HasMarked {
+						if st.HasMarked {
 							caretCol := ui.Hex(0x60A5FA)
 							ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
-								if st.HasMarked {
-									markCol := caretCol.WithAlpha(0.85)
-									for _, mr := range st.MarkedRects {
-										cv.FillRect(geom.RectF{X: rect.X + mr.X, Y: rect.Y + mr.Y + max(mr.H-1.5, 0), W: mr.W, H: 1.5}, markCol)
-									}
-								}
-								if st.CaretVisible {
-									cr := st.CaretRect
-									cv.FillRect(geom.RectF{X: rect.X + cr.X, Y: rect.Y + cr.Y, W: max(cr.W, 1.5), H: max(cr.H, 12)}, caretCol)
+								markCol := caretCol.WithAlpha(0.85)
+								for _, mr := range st.MarkedRects {
+									cv.FillRect(geom.RectF{X: rect.X + mr.X, Y: rect.Y + mr.Y + max(mr.H-1.5, 0), W: mr.W, H: 1.5}, markCol)
 								}
 							})
+						}
+						if st.CaretVisible {
+							cr := st.CaretRect
+							ui.Box(c).Absolute().PassThrough().
+								Pos(float32(cr.X), float32(cr.Y)).
+								Size(ui.Px(float32(max(cr.W, 1.5))), ui.Px(float32(max(cr.H, 12)))).
+								Bg(ui.Hex(0x60A5FA)).
+								Bind().Opacity(st.CaretOpacity)
 						}
 					},
 				}).

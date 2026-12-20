@@ -334,6 +334,7 @@ type TextInputOpts struct {
 type TextInputRenderState struct {
 	Handle ui.Node; Text, DisplayText, Placeholder string
 	Empty, Focused, CaretVisible, HasMarked, Disabled, ReadOnly, Invalid bool
+	CaretOpacity ui.Channel
 	Selection, MarkedRange input.TextRange; RuneSelection [2]int
 	CaretRect geom.RectF; ScrollX float32; SelectionRects, MarkedRects []geom.RectF
 	Buffer *TextBuffer; OnTextLayout func(bounds geom.RectF)

@@ -17,6 +17,7 @@ type TextAreaRenderState struct {
 	Empty          bool
 	Focused        bool
 	CaretVisible   bool
+	CaretOpacity   ui.Channel
 	Selection      input.TextRange
 	RuneSelection  [2]int
 	CaretRect      geom.RectF
@@ -490,7 +491,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 
 				empty := buf.RuneCount() == 0
 				focused := fieldRef.IsFocused(c)
-				caretShown := ctrl.syncCaretBlink(c, focused, o.Disabled)
+				caretVisible, caretOpacity := ctrl.caretBlinkChannel(c, focused, o.Disabled)
 
 				if o.Render != nil {
 					disp := buf.DisplayText()
@@ -503,7 +504,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 						Placeholder:    o.Placeholder,
 						Empty:          empty,
 						Focused:        focused,
-						CaretVisible:   caretShown,
+						CaretVisible:   caretVisible,
+						CaretOpacity:   caretOpacity,
 						Selection:      buf.Selection().Range,
 						RuneSelection:  buf.RuneSelection(),
 						CaretRect:      buf.CaretRect(),
@@ -594,33 +596,31 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Node 
 						th = th.Fg(o.TextColor)
 					}
 				})
-				if caretShown || hasMarked {
+				if hasMarked {
 					ui.Box(c).Absolute().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
 						tx, ty := ctrl.overlayTextOrigin(rect)
 						sx, sy := scrollCompensation()
-						if hasMarked {
-							markCol := caretCol.WithAlpha(0.85)
-							for _, mr := range buf.MarkedRects() {
-								cv.FillRect(geom.RectF{
-									X: tx + sx + mr.X,
-									Y: ty + sy + mr.Y + max(mr.H-1.5, 0),
-									W: mr.W,
-									H: 1.5,
-								}, markCol)
-							}
-						}
-						if caretShown {
-							cr := buf.CaretRect()
-							cw := max(cr.W, 1.5)
-							ch := max(cr.H, 12)
+						markCol := caretCol.WithAlpha(0.85)
+						for _, mr := range buf.MarkedRects() {
 							cv.FillRect(geom.RectF{
-								X: tx + sx + cr.X,
-								Y: ty + sy + cr.Y,
-								W: cw,
-								H: ch,
-							}, caretCol)
+								X: tx + sx + mr.X,
+								Y: ty + sy + mr.Y + max(mr.H-1.5, 0),
+								W: mr.W,
+								H: 1.5,
+							}, markCol)
 						}
 					})
+				}
+				if caretVisible {
+					cr := buf.CaretRect()
+					cw := float32(max(cr.W, 1.5))
+					ch := float32(max(cr.H, 12))
+					sx, sy := scrollCompensation()
+					ui.Box(c).Absolute().PassThrough().
+						Pos(float32(sx+cr.X), float32(sy+cr.Y)).
+						Size(ui.Px(cw), ui.Px(ch)).
+						Bg(caretCol).
+						Bind().Opacity(caretOpacity)
 				}
 			})
 			renderEditContextMenu(c, ctrl, fieldRef, canCmd, runCmd, o.RenderContextMenu)

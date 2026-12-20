@@ -268,11 +268,19 @@ func TestTextAreaDefaultPaintBlinkCommandsAndContextMenu(t *testing.T) {
 	if _, ok := findSceneRectByColor(tv, caretCol); !ok {
 		t.Fatal("focused default TextArea should paint caret")
 	}
+	surf := uibridge.Surface(tv.Root())
+	if len(surf.WorkScene().LayerOps) != 0 {
+		t.Fatalf("expected TextArea caret leafOp fast path (0 LayerOps), got %d", len(surf.WorkScene().LayerOps))
+	}
+	itemsBeforeBlink := len(surf.WorkScene().Items)
 
-	// Caret blinks off after 530ms and resets on command.
+	// Caret blinks off after 530ms via L1 with 0 Elem/item churn and resets on command.
 	tv.StepFrame(540 * time.Millisecond)
 	if _, ok := findSceneRectByColor(tv, caretCol); ok {
 		t.Fatal("expected TextArea caret to blink off after 530ms")
+	}
+	if got := len(surf.WorkScene().Items); got != itemsBeforeBlink {
+		t.Fatalf("TextArea caret blink churned scene items: %d -> %d", itemsBeforeBlink, got)
 	}
 
 	tv.SendEvent(uitest.Event{Kind: uitest.SurfaceCommand, Text: "selectAll"})
