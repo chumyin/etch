@@ -220,19 +220,20 @@ type AnimSpec struct {
 // ChannelBind is a pointer-free L2->L1 edge connecting an L1 Channel or EventMask
 // to an L0 GPU pool target or transient hover/press lease. Never read by GPU shaders.
 type ChannelBind struct {
-	TargetKind                                                 TargetKind
-	EventMask                                                  EventMask
-	HasScale, HasOrigin, HasRot, HasSticky, IndependentScale   bool
-	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot ChannelID
-	ItemSlot, TargetSlot                                       uint32
-	ParentXF                                                   uint16
-	NodeID                                                     uint64
-	NodeGen                                                    uint32
-	ExprOp                                                     ExprOp
+	TargetKind                                                           TargetKind
+	EventMask                                                            EventMask
+	HasScale, HasOrigin, HasRot, HasSticky, IndependentScale, HasBaseSRT bool
+	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot           ChannelID
+	ItemSlot, TargetSlot                                                 uint32
+	ParentXF                                                             uint16
+	NodeID                                                               uint64
+	NodeGen                                                              uint32
+	ExprOp                                                               ExprOp
 
 	FromColor, ToColor                                 [4]float32
 	FromScalar, ToScalar                               [4]float32
 	BaseTransform                                      scene.Transform2D
+	BaseScaleX, BaseScaleY, BaseRot                    float32
 	AxisX, AxisY, OriginX, OriginY                     float32
 	ScaleBase, ScaleSpan                               float32
 	SpringStiffness, SpringDamping, SpringMass         float32

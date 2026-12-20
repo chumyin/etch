@@ -46,14 +46,11 @@ func (v *Root) buildLiveLocalTransform2D(tr *transformNodeState, box *layoutBox,
 		ty = val
 	}
 	if val, ok := readLive(tr.chSX); ok {
-		sx = max(val, 1e-4)
+		sx = val
 		hasScale = true
-		if tr.chSY.handle == 0 && tr.chSX == tr.chSY {
-			sy = sx
-		}
 	}
 	if val, ok := readLive(tr.chSY); ok {
-		sy = max(val, 1e-4)
+		sy = val
 		hasScale = true
 	}
 	if val, ok := readLive(tr.chRot); ok {

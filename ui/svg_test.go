@@ -1090,3 +1090,79 @@ func TestSVGMultiColorAndDuotoneDynamicL1Bindings(t *testing.T) {
 		assertBand(t, sr, 48, 20, 0, 255, 0, 255, 4, "multi-path explicit green preserved")
 	})
 }
+
+func TestSVGBindNegativeScaleReflectionAndRebuildParity(t *testing.T) {
+	asymDoc := mustParseTestSVG(t, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="0" y="0" width="8" height="24" fill="currentColor"/></svg>`)
+
+	sr := software.NewRenderer(48, 48, 1)
+	surf := rt.NewSurface(sr, 48, 48, 1)
+
+	sxState := NewState[float32](1)
+	rotState := NewState[float32](0)
+	revState := NewState[int](0)
+	clicks := 0
+
+	v := newView(surf, func(c *Ctx) {
+		_ = revState.Get(c)
+		sxCh := Spring(c, sxState.Get(c), SpringSpec{Stiffness: 600, Damping: 40, Mass: 1})
+		rotCh := Spring(c, rotState.Get(c), SpringSpec{Instant: true})
+		Provide(c, EnvFg(), Hex(0xFF0000), func() {
+			n := SVG(c, asymDoc, SVGOpts{Width: 24, Height: 24}).
+				TransformOrigin(0.5, 0.5).
+				OnClick(func(*InputEvent) { clicks++ })
+			n.Bind().ScaleX(sxCh).Rotate(rotCh)
+		})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	now := time.Duration(0)
+	_, _ = v.stepFrame(0, now)
+	if r, _, _, a := samplePixelRGBA(sr, 48, 4, 12); r < 240 || a < 250 {
+		t.Fatalf("initial left band (4,12) = (%d, a=%d), want opaque red", r, a)
+	}
+
+	// Animate Bind().ScaleX from +1 -> -1 on L1 GPU channel and settle.
+	sxState.Set(-1)
+	for range 120 {
+		now += 16 * time.Millisecond
+		_, _ = v.stepFrame(16*time.Millisecond, now)
+	}
+
+	assertMirroredRight := func(phase string) {
+		t.Helper()
+		if _, _, _, a := samplePixelRGBA(sr, 48, 4, 12); a != 0 {
+			t.Fatalf("%s: unflipped left side (4,12) alpha = %d, want 0", phase, a)
+		}
+		r, g, b, a := samplePixelRGBA(sr, 48, 20, 12)
+		if r < 240 || g > 10 || b > 10 || a < 250 {
+			t.Fatalf("%s: mirrored right side (20,12) = (%d,%d,%d,%d), want opaque red", phase, r, g, b, a)
+		}
+	}
+	assertMirroredRight("after L1 spring ScaleX(-1)")
+
+	// Trigger an L2 rebuild while ScaleX is settled at -1: BaseSRT must prevent double-negation.
+	revState.Set(1)
+	now += 16 * time.Millisecond
+	_, _ = v.stepFrame(16*time.Millisecond, now)
+	assertMirroredRight("after L2 rebuild at ScaleX(-1)")
+
+	// Hit-testing on the dynamically mirrored node must still deliver clicks.
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 12, Button: 0, Buttons: 1}, now+8*time.Millisecond)
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 12, Button: 0, Buttons: 0}, now+16*time.Millisecond)
+	now += 16 * time.Millisecond
+	_, _ = v.stepFrame(16*time.Millisecond, now)
+	if clicks != 1 {
+		t.Fatalf("click count on Bind().ScaleX(-1) SVG = %d, want 1", clicks)
+	}
+
+	// Rotate +90 deg while mirrored: left band [-12,-4] under {-0, -1; -1, 0} maps to bottom band y in [16..24].
+	rotState.Set(float32(math.Pi / 2))
+	now += 16 * time.Millisecond
+	_, _ = v.stepFrame(16*time.Millisecond, now)
+	if _, _, _, a := samplePixelRGBA(sr, 48, 12, 4); a != 0 {
+		t.Fatalf("ScaleX(-1)+Rotate(90) top side (12,4) alpha = %d, want 0", a)
+	}
+	if r, g, b, a := samplePixelRGBA(sr, 48, 12, 20); r < 240 || g > 10 || b > 10 || a < 250 {
+		t.Fatalf("ScaleX(-1)+Rotate(90) bottom side (12,20) = (%d,%d,%d,%d), want opaque red", r, g, b, a)
+	}
+}

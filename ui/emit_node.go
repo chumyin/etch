@@ -1338,11 +1338,20 @@ func (v *Root) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base sce
 		axY = 1
 	}
 	hasScale, hasRot := okSX || okSY || tr.hasScale, okRot || tr.hasRot
+	baseSX, baseSY := tr.sx, tr.sy
+	if !tr.hasScale {
+		baseSX, baseSY = 1, 1
+	}
+	baseRot := float32(0)
+	if tr.hasRot {
+		baseRot = tr.rot
+	}
 	cb := rt.ChannelBind{
 		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSX, ChannelScaleY: chSY, ChannelRot: chRot,
 		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: axX, AxisY: axY,
 		HasScale: hasScale, IndependentScale: okSX != okSY || tr.chSX != tr.chSY,
 		HasRot: hasRot, HasOrigin: tr.hasOrigin || hasScale || hasRot,
+		HasBaseSRT: true, BaseScaleX: baseSX, BaseScaleY: baseSY, BaseRot: baseRot,
 		ScaleSpan: 1, Bounds: rect, NodeID: uint64(id),
 	}
 	if cb.HasOrigin {

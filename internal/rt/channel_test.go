@@ -9,9 +9,9 @@ import (
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/scene"
 	"ekesti.dev/etch/internal/os/content"
+	"ekesti.dev/etch/internal/os/input"
 	"ekesti.dev/etch/internal/rt/hit"
 	"ekesti.dev/etch/motion"
-	"ekesti.dev/etch/internal/os/input"
 )
 
 func hasGoPointer(t reflect.Type) bool {
@@ -827,5 +827,97 @@ func TestSimultaneousFLIPsDescendingSlotOrderNoAliasing(t *testing.T) {
 		if tx3 <= 51 || ty3 != 50 {
 			t.Fatalf("frame %d: slot 3 FLIP corrupted: got (%v, %v), want tx > 51, ty == 50", frame, tx3, ty3)
 		}
+	}
+}
+
+func TestChannelBindNegativeScaleAndBaseSRT(t *testing.T) {
+	bank := NewChannelBank()
+	sxCh := bank.Create(ChanConst, -1)
+	rotCh := bank.Create(ChanConst, float32(math.Pi/2))
+
+	var xfDirect, xfSRT, xfRot uint16
+	work, meta := testBuildScene(1, 200, 100, 1, [4]float32{0, 0, 0, 1}, false, func(enc *Encoder) {
+		r := geom.RectF{X: 0, Y: 0, W: 24, H: 24}
+
+		// 1. Direct rt.ChannelBind without BaseSRT: negative independent ScaleX must not clamp to 1e-4.
+		xfDirect = enc.PushTransform2D(scene.IdentityTransform(), false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:       TargetTransform2D,
+			ChannelScale:     sxCh,
+			TargetSlot:       uint32(xfDirect),
+			BaseTransform:    scene.IdentityTransform(),
+			HasScale:         true,
+			IndependentScale: true,
+			HasOrigin:        true,
+			OriginX:          12,
+			OriginY:          12,
+			ScaleSpan:        1,
+			Bounds:           r,
+		})
+		enc.PopTransform()
+
+		// 2. HasBaseSRT with negative BaseScaleX=-1 and ChannelScale=-1 must not double-negate.
+		xfSRT = enc.PushTransform2D(scene.Transform2D{-1, 0, 0, 1, 24, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:       TargetTransform2D,
+			ChannelScale:     sxCh,
+			TargetSlot:       uint32(xfSRT),
+			BaseTransform:    scene.Transform2D{-1, 0, 0, 1, 0, 0},
+			HasScale:         true,
+			IndependentScale: true,
+			HasOrigin:        true,
+			OriginX:          12,
+			OriginY:          12,
+			HasBaseSRT:       true,
+			BaseScaleX:       -1,
+			BaseScaleY:       1,
+			ScaleSpan:        1,
+			Bounds:           r,
+		})
+		enc.PopTransform()
+
+		// 3. HasBaseSRT with static BaseScaleX=-1 composed with dynamic Rotate(pi/2).
+		xfRot = enc.PushTransform2D(scene.Transform2D{-1, 0, 0, 1, 24, 0}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			ChannelRot:    rotCh,
+			TargetSlot:    uint32(xfRot),
+			BaseTransform: scene.Transform2D{-1, 0, 0, 1, 0, 0},
+			HasScale:      true,
+			HasRot:        true,
+			HasOrigin:     true,
+			OriginX:       12,
+			OriginY:       12,
+			HasBaseSRT:    true,
+			BaseScaleX:    -1,
+			BaseScaleY:    1,
+			ScaleSpan:     1,
+			Bounds:        r,
+		})
+		enc.PopTransform()
+	})
+
+	bank.applyMetaToScene(meta, work, nil, true)
+
+	g1 := work.Transforms[xfDirect]
+	if g1.FrontFacing != 1 || math.Abs(float64(g1.H[0][0]+1)) > 1e-4 || math.Abs(float64(g1.H[1][1]-1)) > 1e-4 || math.Abs(float64(g1.H[0][3]-24)) > 1e-4 {
+		t.Fatalf("direct negative ScaleX(-1) = %+v, want H00=-1 H11=1 H03=24 FrontFacing=1", g1)
+	}
+
+	g2 := work.Transforms[xfSRT]
+	if g2.FrontFacing != 1 || math.Abs(float64(g2.H[0][0]+1)) > 1e-4 || math.Abs(float64(g2.H[1][1]-1)) > 1e-4 || math.Abs(float64(g2.H[0][3]-24)) > 1e-4 {
+		t.Fatalf("HasBaseSRT negative ScaleX(-1) double-negated or corrupted: %+v", g2)
+	}
+
+	g3 := work.Transforms[xfRot]
+	if g3.FrontFacing != 1 || math.Abs(float64(g3.H[0][0])) > 1e-4 || math.Abs(float64(g3.H[1][0]+1)) > 1e-4 || math.Abs(float64(g3.H[0][1]+1)) > 1e-4 || math.Abs(float64(g3.H[1][1])) > 1e-4 {
+		t.Fatalf("static ScaleX(-1) + Rotate(pi/2) = %+v, want H00=0 H10=-1 H01=-1 H11=0", g3)
+	}
+
+	// Zero-crossing mid-flip must evaluate cleanly to 0 without clamping to 1e-4.
+	bank.Set(sxCh, 0)
+	bank.applyMetaToScene(meta, work, nil, true)
+	if got := work.Transforms[xfDirect].H[0][0]; got != 0 {
+		t.Fatalf("zero ScaleX = %v, want 0", got)
 	}
 }

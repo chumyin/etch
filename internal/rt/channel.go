@@ -908,37 +908,60 @@ func (b *ChannelBank) applyTransforms(meta *SceneMeta, work *scene.GPUScene, gri
 				scaleValCh = s
 			}
 			if scaleValCh != nil || sScaleY != nil || sRot != nil {
-				baseSX := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
-				if baseSX <= 1e-4 {
-					baseSX = 1
-				}
-				baseSY := float32(math.Hypot(float64(xf2d[2]), float64(xf2d[3])))
-				if baseSY <= 1e-4 {
-					baseSY = 1
-				}
 				evalScale := func(v float32) float32 {
 					sp := cb.ScaleSpan
 					if sp == 0 && cb.ScaleBase == 0 {
 						sp = 1
 					}
-					return max(cb.ScaleBase+sp*v, 1e-4)
+					return cb.ScaleBase + sp*v
+				}
+				var baseSX, baseSY, c, sn float32
+				c = 1
+				if cb.HasBaseSRT {
+					baseSX, baseSY = cb.BaseScaleX, cb.BaseScaleY
+					rot := cb.BaseRot
+					if sRot != nil {
+						rot = sRot.value
+					}
+					if rot != 0 {
+						c = float32(math.Cos(float64(rot)))
+						sn = float32(math.Sin(float64(rot)))
+					}
+				} else {
+					rawSX := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
+					rawSY := float32(math.Hypot(float64(xf2d[2]), float64(xf2d[3])))
+					baseSX, baseSY = rawSX, rawSY
+					if baseSX <= 1e-4 {
+						baseSX = 1
+					}
+					if baseSY <= 1e-4 {
+						baseSY = 1
+					}
+					if xf2d[0]*xf2d[3]-xf2d[1]*xf2d[2] < 0 {
+						baseSY = -baseSY
+					}
+					if sRot != nil {
+						c = float32(math.Cos(float64(sRot.value)))
+						sn = float32(math.Sin(float64(sRot.value)))
+					} else if rawSX > 1e-4 {
+						c, sn = xf2d[0]/rawSX, xf2d[1]/rawSX
+					} else if rawSY > 1e-4 {
+						c, sn = xf2d[3]/rawSY, -xf2d[2]/rawSY
+					}
 				}
 				sx, sy := baseSX, baseSY
 				if scaleValCh != nil {
 					sx = evalScale(scaleValCh.value)
 					if !cb.IndependentScale && sScaleY == nil {
-						sy = baseSY * (sx / baseSX)
+						if math.Abs(float64(baseSX)) > 1e-4 {
+							sy = baseSY * (sx / baseSX)
+						} else {
+							sy = sx
+						}
 					}
 				}
 				if sScaleY != nil {
 					sy = evalScale(sScaleY.value)
-				}
-				c, sn := float32(1), float32(0)
-				if sRot != nil {
-					c = float32(math.Cos(float64(sRot.value)))
-					sn = float32(math.Sin(float64(sRot.value)))
-				} else if baseSX > 1e-4 {
-					c, sn = xf2d[0]/baseSX, xf2d[1]/baseSX
 				}
 				xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sx, sn*sx, -sn*sy, c*sy
 			}
