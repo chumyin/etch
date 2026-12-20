@@ -6,7 +6,7 @@ description = "Master Etch's single-pass retained layout engine: border-box and 
 
 # Layout
 
-Single-pass retained layout inside `ui.Root` :badge[L2]{variant="info"}: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/absolute positioning, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
+Single-pass retained layout inside `ui.Root`: Flex (`Row`/`Col`), `Wrap`, CSS-style `Grid`, `ZStack`/absolute positioning, `Sticky`, `CustomLayout`, and virtualized `ui.For`/`ui.ForN` lists. All coordinates and lengths are **DIPs** (`float32`).
 
 ## Box Model and Directionality
 
@@ -68,7 +68,7 @@ ui.Box(c).
 ```
 
 ::callout{type="warning" title="Pct takes [0, 1] fractions and constraints must be consistent"}
-`ui.Pct` takes a :hl[`0..1` fraction]{color="amber"} (`ui.Pct(0.5)` = 50%), not `0..100`. Setting `MaxW < MinW` or non-finite bounds emits `constraint_conflict` and clamps `max = max(max, min)`.
+`ui.Pct` takes a **`0..1` fraction** (`ui.Pct(0.5)` = 50%), not `0..100`. Setting `MaxW < MinW` or non-finite bounds emits `constraint_conflict` and clamps `max = max(max, min)`.
 ::
 
 ## Flex Layout (`Row`, `Col`, and `Spacer`)
@@ -135,7 +135,7 @@ ui.Row(c).W(ui.Fill).PadXY(16, 10).Gap(12).Cross(ui.AlignCenter).Body(func() {
 `ui.Wrap(c)` arranges children left-to-right (or right-to-left in RTL) and wraps onto new horizontal lines whenever the next child would exceed the container's inner width (or `MaxW` when hugging).
 
 - **Gaps:** `.Gap(dp)` or `.RowColGap(rowGap, colGap)` controls vertical line spacing and horizontal item spacing independently.
-- **Line & Cross Alignment:**
+- **Line and Cross Alignment:**
   - `.Justify(main)` distributes items along each line.
   - `.Cross(cross)` (and child `.AlignSelf`) aligns items vertically within each line, including `AlignBaseline`.
   - `.AlignContent(a)` distributes the wrapped lines vertically when the `Wrap` container has extra height (`AlignStart`, `AlignCenter`, `AlignEnd`, `AlignSpaceBetween`, `AlignSpaceAround`, `AlignSpaceEvenly`).
@@ -167,7 +167,7 @@ ui.Wrap(c).W(ui.Fill).RowColGap(8, 6).Cross(ui.AlignCenter).Body(func() {
 | `ui.TrackFitContent(max)` | Sizes to content up to `max` DIPs. |
 | `ui.TrackMinMax(min, max)` | Clamps track between `min` and `max` DIPs. |
 
-### Grid Container & Child Modifiers
+### Grid Container and Child Modifiers
 
 - **Container tracks:** `.GridCols(tracks...)`, `.GridRows(tracks...)`, `.GridAutoCols(t)`, `.GridAutoRows(t)`, `.Gap(dp)` / `.RowColGap(row, col)`.
 - **Auto-placement flow (`.GridAutoFlow`):**
@@ -197,7 +197,7 @@ ui.Grid(c).W(ui.Fill).
 
 `ui.ZStack(c)` stacks all flow children on top of one another within the same box, sizing itself to the maximum child width/height when hugging, and aligning children via `.Align(horiz, vert)` / `.Center()` / child `.AlignSelf(...)`.
 
-### Absolute Positioning & Edge Insets
+### Absolute Positioning and Edge Insets
 
 Any child inside *any* container (`Box`, `Row`, `Col`, `Grid`, `ZStack`) can be pulled out of normal flow so it does not affect sibling positions or parent hugging size:
 
@@ -227,7 +227,7 @@ title = "3-pass cycle limit (layout_cycle)"
 If an `OnLayout` callback mutates `ui.State` unconditionally, Etch reruns layout up to **3 passes per frame** and then aborts with a `layout_cycle` dev warning. Always guard state writes inside `OnLayout` against unchanged bounds (or compare against a breakpoint threshold / `0.5 DIP` hysteresis).
 ::
 
-## Scroll Containers & Sticky Positioning
+## Scroll Containers and Sticky Positioning
 
 ### Scrollport Constraints and Implicit Clipping
 
@@ -241,7 +241,7 @@ A scrollable container (`.Scroll(...)`) follows two critical layout rules:
 
 `.Sticky(opts ui.StickyOpts)` pins a node (via `ui.StickyTop`, `StickyBottom`, `StickyLeft`, `StickyRight`, or multi-edge `ui.StickyOpts`) against the viewport edge of its nearest ancestor `.Scroll()` container while clamping it inside its immediate parent section—driven purely on L1 scroll offsets with zero L2 rebuilds. Wrap each section in its own `Col` and set a positive `.ZOrder(...)` on sticky headers.
 
-See [Scroll and Pan](../motion-and-kit/scroll-and-pan.md) for full sticky constructors, multi-edge table pinning, and runnable examples.
+See [Scroll and Pan](../motion/scroll-and-pan.md) for full sticky constructors, multi-edge table pinning, and runnable examples.
 
 ## Intrinsic Sizing and Layout Caching
 
@@ -349,7 +349,7 @@ ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 })
 ```
 
-### How `ui.For` & `ui.ForN` Stay 120 Hz
+### How `ui.For` and `ui.ForN` Stay 120 Hz
 
 1. **O(visible) arena nodes:** Inside a bounded scrollable `Col` or `Row`, only items intersecting the visible viewport plus `Overscan` are materialized as live nodes.
 2. **Zero-rebuild scrolling within overscan:** While scrolling stays inside the realized overscan buffer, scrolling executes purely on L1 GPU transforms (`0` L2 rebuilds, `0` allocations).
@@ -360,7 +360,7 @@ ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 | Dimension | `ui.ForN(c, count, render, opts...)` | `ui.For(c, items, keyFn, render, opts...)` |
 | :--- | :--- | :--- |
 | **Data source** | Integer index `[0, count)` — no Go slice required. | In-memory slice `[]T`. |
-| **Item identity & updates** | Keyed by integer index. Ideal for pull-based tables/logs backed by external cursors or `State`. | Keyed by stable domain key (`keyFn`); preserves focus, `Use`, and animations across inserts/reorders, and auto-diffs comparable `T` in O(1). |
+| **Item identity and updates** | Keyed by integer index. Ideal for pull-based tables/logs backed by external cursors or `State`. | Keyed by stable domain key (`keyFn`); preserves focus, `Use`, and animations across inserts/reorders, and auto-diffs comparable `T` in O(1). |
 | **Variable-height scaling** | O(1) with `UniformExtent`, or O(log N) Fenwick tree for variable heights. | O(1) with `UniformExtent`, or O(log N) Fenwick tree for variable heights. |
 | **Best for** | **100k–1M+ rows**, virtualized tables, log streams, index-backed stores. | In-memory slices with insertions, deletions, drag-reorder, and per-row state. |
 
@@ -375,5 +375,5 @@ ui.Col(c).Fill().Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 
 ## See Also
 
-- [Roots, Scopes & State](./roots-scopes-and-state.md) · [Flyouts & Portals](./flyouts-and-portals.md) · [Styling & Chrome](./styling-and-chrome.md)
-- [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) · [Kit Collections & Nav](../motion-and-kit/kit-collections-and-nav.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)
+- [Roots, Scopes, and State](./roots-scopes-and-state.md) · [Flyouts and Portals](./flyouts-and-portals.md) · [Styling and Chrome](./styling-and-chrome.md)
+- [Scroll and Pan](../motion/scroll-and-pan.md) · [Kit Collections and Nav](../kit/collection.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

@@ -1,29 +1,29 @@
 +++
-title = "Core & UI API Reference"
-nav_title = "Core & UI (etch · ui)"
+title = "Core and UI API Reference"
+nav_title = "Core and UI (etch · ui)"
 description = "Exported symbol reference for ekesti.dev/etch and ekesti.dev/etch/ui — app lifecycle, windows, flyouts, scopes, state, layout, styling, input, Canvas, motion, and DevRoot."
 badge = "etch · ui"
 +++
 
-# Core & UI API Reference
+# Core and UI API Reference
 
-Source-verified symbol reference for [`etch`](#etch) and [`ui`](#ui) :badge[Stable 1.x]{variant="tip"} :badge[CGO_ENABLED=0]{variant="info"}. For `motion` and `ui/uitest`, see [Motion & UITest API](./motion-and-testing-api.md).
+Source-verified symbol reference for [`etch`](#etch) and [`ui`](#ui) (stable 1.x, `CGO_ENABLED=0`). For `motion` and `ui/uitest`, see [Motion and UITest API](./motion-and-testing-api.md).
 
 ---
 
 ## `etch`
 
-`ekesti.dev/etch` · :badge[App / Windowing]{variant="accent"} :badge[Main-Thread Marshaled]{variant="tip"} · [App & Windows](../guides/core/app-and-windows.md)
+`ekesti.dev/etch` · App / Windowing · Main-Thread Marshaled · [App and Windows](../guides/core/app-and-windows.md)
 
 Process lifecycle singleton (`App`), native OS windows, anchored flyouts, multi-monitor queries (`Screen`), and main-thread marshaling.
 
 ::callout
 +++
 type = "warning"
-title = "Main-thread & shutdown rules"
+title = "Main-thread and shutdown rules"
 +++
-- `etch`'s `init()` calls `runtime.LockOSThread()`. :hl[`etch.App.Run()` must be called from `main()`.]{color="amber"}
-- Use `App.Quit()` for graceful cancelable shutdown (`OnBeforeQuit`, `OnWillQuit`, `OnQuit`). :hl[`App.Exit(code)` terminates immediately]{color="red"} and skips all quit hooks and `root.WaitTasks`.
+- `etch`'s `init()` calls `runtime.LockOSThread()`. **`etch.App.Run()` must be called from `main()`.**
+- Use `App.Quit()` for graceful cancelable shutdown (`OnBeforeQuit`, `OnWillQuit`, `OnQuit`). **`App.Exit(code)` terminates immediately** and skips all quit hooks and `root.WaitTasks`.
 ::
 
 ### Symbol Index
@@ -256,7 +256,7 @@ type Display struct {
 
 ## `ui`
 
-`ekesti.dev/etch/ui` · :badge[L2 Retained UI]{variant="accent"} :badge[UI-Thread Builders]{variant="warning"} · [Core App & UI](../guides/core/index.md)
+`ekesti.dev/etch/ui` · L2 Retained UI · UI-Thread Builders · [Core App and UI](../guides/core/index.md)
 
 Retained, scope-isolated UI tree with reactive state, Flex/Grid layout, premultiplied styling and materials, input/focus/IME/a11y, immediate-mode `Canvas`, L1 `ChannelBank` motion, and `DevRoot` diagnostics.
 
@@ -265,10 +265,10 @@ Retained, scope-isolated UI tree with reactive state, Flex/Grid layout, premulti
 type = "warning"
 title = "Critical UI invariants"
 +++
-- :hl[`ui.Pct(frac)` takes a `[0, 1]` fraction]{color="amber"} (`ui.Pct(0.5)` = 50%, **not** `50`).
-- :hl[`Node.Shrink(weight)` defaults to `0`]{color="amber"}, unlike CSS flexbox (`1`).
+- **`ui.Pct(frac)` takes a `[0, 1]` fraction** (`ui.Pct(0.5)` = 50%, **not** `50`).
+- **`Node.Shrink(weight)` defaults to `0`**, unlike CSS flexbox (`1`).
 - `Node.GridPlacement(colStart, rowStart, colSpan, rowSpan)` uses **1-based** track indices (`0` = auto).
-- :hl[`ui.Visual` is an immutable value type]{color="amber"} (unlike `ui.Node`) — always assign `s = s.Bg(...)`.
+- **`ui.Visual` is an immutable value type** (unlike `ui.Node`) — always assign `s = s.Bg(...)`.
 - One call-signature rule: methods taking `c *ui.Ctx` (`State.Get(c)`, `Ref.IsFocused(c)`/`IsFocusVisible(c)`/`FocusWithin(c)`, `EnvKey.Get(c)`, `ScrollState.OffsetY(c)`) run in the synchronous build pass; non-`Ctx` commands (`State.Peek`/`Set`/`Touch`, `Ref.Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`, `ScrollState.ScrollTo`/`AnimateTo`) are goroutine-safe.
 ::
 
@@ -277,19 +277,19 @@ title = "Critical UI invariants"
 | Symbol | Signature | Notes |
 | :--- | :--- | :--- |
 | `New` | `func(root func(*Ctx), opts ...RootOpts) *Root` | Creates a retained L2 root; mount via `r.Content()`. |
-| `Scope` / `Memo` / `Key` / `For` / `ForN` | reactive scope & list builders | Isolate `State` subscriptions, prop-keyed O(1) memoization, lexical identity, and unified auto-virtualized lists. |
-| `Use` / `Task` / `Ctx.WakeAfter` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines & non-positional deadlines. |
+| `Scope` / `Memo` / `Key` / `For` / `ForN` | reactive scope and list builders | Isolate `State` subscriptions, prop-keyed O(1) memoization, lexical identity, and unified auto-virtualized lists. |
+| `Use` / `Task` / `Ctx.WakeAfter` | lifecycle hooks | Zero-value `*T` retention (LIFO `Dispose`/`Close`), canceled goroutines and non-positional deadlines. |
 | `State[T]` / `NewState` / `UseState` | zero-value embeddable reactive cell | `Get(c)` is build-pass only; `Peek`/`Set`/`Touch` are goroutine-safe. |
 | `Ref` | zero-value embeddable node reference | Attach via `h.Ref(&r)` or `ui.Use[ui.Ref](c)`; goroutine-safe commands + O(1) targeted focus queries (`IsFocused(c)`). |
 | `NewEnvKey` / `Provide` | environment cascade | Descendant value (or `*State[T]`) injection + `EnvFg()`, `EnvDisabled()`, `EnvTextStyle()`, `WithTextStyle`. |
 | `Box` / `Row` / `Col` / `Wrap` / `Grid` / `ZStack` / `Spacer` / `Custom` | `func(*Ctx) Node` | Core Flex, 2D Grid, layered stack, and custom layout containers. |
-| `Node.Portal` / `Presence` | specialized overlays & transitions | Elevated overlay layer (`PortalOpts.AnchorRef`) and animated enter/exit host (`PresenceSpec.From`). |
+| `Node.Portal` / `Presence` | specialized overlays and transitions | Elevated overlay layer (`PortalOpts.AnchorRef`) and animated enter/exit host (`PresenceSpec.From`). |
 | `Text` / `TextSource` / `RichText` | text constructors | Static/scoped, incremental doc (`*text.Source`), and multi-span interactive text. |
-| `Image` / `Texture` / `SVG` / `Shader` / `Node.Draw` | media & custom draw | Uploaded raster, external GPU texture, SVG, WGSL shader, retained `*Canvas`. |
+| `Image` / `Texture` / `SVG` / `Shader` / `Node.Draw` | media and custom draw | Uploaded raster, external GPU texture, SVG, WGSL shader, retained `*Canvas`. |
 | `Size` / `Track` | `Px`/`Pct`/`Flex`/`Auto`/`Hug`/`Fill` | Layout dimensions and Grid track sizing. |
 | `OnWindowShortcut` | `func(*Ctx, input.Key, input.Modifiers, func(), ...ShortcutOpts)` | Scope-bound shortcut; suppressed in text inputs unless `AllowInTextInput`. |
-| `Node.Animate` / `Node.Interactive` / `Node.Bind` | L1 GPU motion & interactive leases | Implicit visual + FLIP animation (`Anim`), Hover/Press/Focus leases (`Interactive`), and continuous `Channel` channel bindings. |
-| `Spring` / `Transition` / `Tween` / `AnimateValue` | motion channel & layout drivers | L1 `ChannelBank` `Channel` tracks (zero rebuilds) and scope-rebuilding layout springs (`AnimateValue`). |
+| `Node.Animate` / `Node.Interactive` / `Node.Bind` | L1 GPU motion and interactive leases | Implicit visual + FLIP animation (`Anim`), Hover/Press/Focus leases (`Interactive`), and continuous `Channel` channel bindings. |
+| `Spring` / `Transition` / `Tween` / `AnimateValue` | motion channel and layout drivers | L1 `ChannelBank` `Channel` tracks (zero rebuilds) and scope-rebuilding layout springs (`AnimateValue`). |
 | `ScrollState` | zero-value embeddable scroll controller | Embed directly or retain via `ui.Use[ui.ScrollState](c)` for `Node.Scroll`. |
 | `Root.Dev()` | `func() DevRoot` | Live node snapshots, picking, `FocusKey`, parity audits, and diagnostics. |
 
@@ -339,7 +339,7 @@ type = "bool"
 Wrapping, justification, and multi-line balancing controls.
 ::
 
-#### `FocusNode` & `TextInputOpts`
+#### `FocusNode` and `TextInputOpts`
 
 ::param-field
 +++
@@ -357,7 +357,7 @@ type = "Client, Purpose, NoInputMethod, CaretInWindow"
 Binds an `input.TextInputClient` (e.g., `kit/edit.TextBuffer`) to the OS IME protocol.
 ::
 
-#### `ShaderOpts` & `TextureOpts`
+#### `ShaderOpts` and `TextureOpts`
 
 ::param-field
 +++
@@ -375,7 +375,7 @@ type = "bool / ImageFit"
 Nearest-neighbor sampling toggle and fit mode (`Contain`, `Cover`, `Fill`, `None`, `ScaleDown`).
 ::
 
-#### `ScrollOpts`, `PanOpts` & `FlyoutSpec`
+#### `ScrollOpts`, `PanOpts` and `FlyoutSpec`
 
 ::param-field
 +++
@@ -403,7 +403,7 @@ Declarative OS-backed flyout spec for `Root.OpenFlyout` / `Ctx.OpenFlyout`.
 
 ### Full API Surface
 
-#### Root, Ctx, Scopes, Identity & Lifecycle
+#### Root, Ctx, Scopes, Identity and Lifecycle
 
 ```go [ui_root_ctx_scopes.go]
 type NodeID uint32
@@ -486,7 +486,7 @@ type Ref struct { /* unexported */ }
 // UI-thread geometry/identity: Bounds() (geom.RectF, bool); Key() NodeKey
 ```
 
-#### Reactive State & Environment Cascade
+#### Reactive State and Environment Cascade
 
 ```go [ui_state_env.go]
 type State[T any] struct { /* unexported; zero-value embeddable */ }
@@ -516,7 +516,7 @@ type Env struct {
 }
 ```
 
-#### Elements & Layout
+#### Elements and Layout
 
 ```go [ui_elements_layout.go]
 func Box(c *Ctx) Node; func Row(c *Ctx) Node; func Col(c *Ctx) Node
@@ -585,7 +585,7 @@ type PortalOpts struct {
 //   GridAutoFlow(GridAutoFlow), Span(cols, rows int), GridPlacement(colStart, rowStart, colSpan, rowSpan int) // 1-based
 ```
 
-#### Styling, Colors, Chrome, Filters & Materials
+#### Styling, Colors, Chrome, Filters and Materials
 
 ```go [ui_styling.go]
 type ColorSpace uint8 // ColorSpaceSRGB, ColorSpaceDisplayP3, ColorSpaceOklab
@@ -653,7 +653,7 @@ type Interactive struct { Hover, Press, Focus Visual; Spring SpringSpec; Source 
 //   Transform3D([16]float32), Interactive(Interactive)
 ```
 
-#### Text & Rich Text
+#### Text and Rich Text
 
 ```go [ui_text.go]
 type TextStyle = text.Style // alias for gfx/text.Style
@@ -675,7 +675,7 @@ type SelectableOpts struct { SelectionColor Color; OnCopy func(selected string);
 // TextOpts(TextOpts), NoWrap(), MaxLines(int), Truncate(TruncateMode), Selectable(...SelectableOpts)
 ```
 
-#### Input, Focus, Shortcuts, DnD, IME & Accessibility
+#### Input, Focus, Shortcuts, DnD, IME and Accessibility
 
 ```go [ui_input_focus_a11y.go]
 type EventKind uint8   // EventPointerMove/Down/Up/Cancel/Leave/Scroll/LookUp, EventKeyDown/Up,
@@ -744,7 +744,7 @@ type AccessFocusedProvider interface { AccessFocusedChild() (index int, ok bool)
 //   AddControls(...*Ref), AddDescribedBy(...*Ref), AddErrorMessage(...*Ref)
 ```
 
-#### Drawing, Images, SVG, External Textures & Shaders
+#### Drawing, Images, SVG, External Textures and Shaders
 
 ```go [ui_drawing_shaders.go]
 type ImageFit uint8 // ImageFitContain, ImageFitCover, ImageFitFill, ImageFitNone, ImageFitScaleDown
@@ -778,7 +778,7 @@ type Canvas interface { // concrete *Canvas
 }
 ```
 
-#### Motion, Presence, Implicit Animation, Scroll, Pan & Flyouts
+#### Motion, Presence, Implicit Animation, Scroll, Pan and Flyouts
 
 ```go [ui_motion_scroll_flyouts.go]
 type SpringSpec = motion.SpringSpec; type TransitionSpec = motion.TransitionSpec
@@ -849,7 +849,7 @@ type NodeBindings struct { /* unexported; zero-alloc value wrapper returned by N
 // Scroll(...ScrollOpts), OnPan(PanOpts)
 ```
 
-### Dev & Diagnostics (`DevRoot`)
+### Dev and Diagnostics (`DevRoot`)
 
 ```go [ui_dev_root.go]
 type DevWarning struct { Kind, Severity, Key, Message, Suggestion string; NodeID NodeID; ScopeID uint32; Callsite string }
@@ -871,4 +871,4 @@ type DevRoot struct { /* unexported */ }
 
 ## See Also
 
-- [Overview & Conventions](./index.md) · [Package Map](./packages.md) · [Motion & UITest API](./motion-and-testing-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native & i18n API](./gfx-sys-native-api.md)
+- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Motion and UITest API](./motion-and-testing-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native, and i18n API](./gfx-api.md)

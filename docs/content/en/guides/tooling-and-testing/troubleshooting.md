@@ -1,10 +1,10 @@
 +++
-title = "Troubleshooting & FAQ"
-nav_title = "Troubleshooting & FAQ"
+title = "Troubleshooting and FAQ"
+nav_title = "Troubleshooting and FAQ"
 description = "Fast root-cause diagnoses and fixes for Etch 1.0 scroll containers, 0px or overflowing boxes, stale UI updates, state resets, blank windows, and all 6 runtime DevWarning codes."
 +++
 
-# Troubleshooting & FAQ
+# Troubleshooting and FAQ
 
 Root causes and fixes for layout, reactivity, lifecycle, blank windows, and runtime `DevWarning` codes.
 
@@ -28,9 +28,9 @@ ui.Col(c).Fill().Body(func() {
 })
 ```
 
-### Cause B: `Fill`, `Pct(...)`, or `ui.Spacer` inside a scroll container (:hl[`scrollUnbounded = 1e6`]{color="amber"})
+### Cause B: `Fill`, `Pct(...)`, or `ui.Spacer` inside a scroll container (`scrollUnbounded = 1e6`)
 
-Along a container's scroll axis, Etch passes `scrollUnbounded = 1e6` DIP as the available child extent so content can grow past the viewport. Placing `H(ui.Fill)`, `H(ui.Pct(...))`, or `ui.Spacer` inside a vertical `.Scroll()` (or `W(ui.Fill)` / `W(ui.Pct(...))` / `ui.Spacer` inside a horizontal `.Scroll()`) expands that child to :hl[`1,000,000 DIP`]{color="amber"}, making the scroll range gigantic or pushing subsequent content offscreen.
+Along a container's scroll axis, Etch passes `scrollUnbounded = 1e6` DIP as the available child extent so content can grow past the viewport. Placing `H(ui.Fill)`, `H(ui.Pct(...))`, or `ui.Spacer` inside a vertical `.Scroll()` (or `W(ui.Fill)` / `W(ui.Pct(...))` / `ui.Spacer` inside a horizontal `.Scroll()`) expands that child to `1,000,000 DIP`, making the scroll range gigantic or pushing subsequent content offscreen.
 
 **Fix:** Size direct children of a scroll container with `ui.Auto` / `ui.Hug` or explicit `ui.Px(...)` along the scroll axis. Use `ui.Fill` only on the **cross** axis (e.g., `W(ui.Fill)` inside a vertical scroll container).
 
@@ -110,7 +110,7 @@ On all three GPU backends (Metal, D3D12, Vulkan), if a custom shader fails pipel
 **Fix:** Re-run `go tool etch shaders` before `go build`/`go test`, inspect draws with `go tool etch ctl xray`, and run with `ETCH_VK_VALIDATION=1` (Vulkan) or `ETCH_D3D12_DEBUG=1` (D3D12) to surface driver errors.
 ::
 ::accordion-item{title="5. Linux without WAYLAND_DISPLAY" name="blank-window"}
-Etch 1.0's Linux OS driver is **Wayland-only** (`xdg-shell`). Running under a pure X11 session or `Xvfb` fails at `etch.App.Run()` with `wayland: connect failed (is WAYLAND_DISPLAY set?)`. Run inside a Wayland session for desktop windows, or use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless Linux CI.
+Etch 1.0's Linux OS driver is **Wayland-only** (`xdg-shell`). Running under a pure X11 session or `Xvfb` fails at `etch.App.Run()` with `wayland: connect failed (is WAYLAND_DISPLAY set?)`. Run inside a Wayland session for desktop windows, or use [`ui/uitest`](./testing-with-uitest.md) for headless Linux CI.
 ::
 ::accordion-item{title="6. GPU / DirectComposition / swapchain initialization error" name="blank-window"}
 Etch logs internal backend errors (`"etch: ..."`, `"d3d12: ..."`, `"vulkan: ..."`) through Go's standard `log` package. Check stderr (or call `log.SetOutput(...)` before `etch.App.Run()`), and inspect `go tool etch ctl diag` to see which backend initialized (or if Etch fell back to `software`).
@@ -147,5 +147,5 @@ Two siblings under the same parent shared the same `ui.Key` / `ui.For` key. Retu
 
 ## See Also
 
-- [Quickstart](./quickstart.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md) · [Layout](../core/layout.md)
-- [Scroll & Pan](../motion-and-kit/scroll-and-pan.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Backends](../graphics-and-shaders/backends-and-performance.md)
+- [Quickstart](../getting-started/quickstart.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md) · [Layout](../core/layout.md)
+- [Scroll and Pan](../motion/scroll-and-pan.md) · [Automation (`ctl`)](./ctl-automation-and-probing.md) · [Testing (`uitest`)](./testing-with-uitest.md) · [Backends](../graphics-and-shaders/backends-and-performance.md)

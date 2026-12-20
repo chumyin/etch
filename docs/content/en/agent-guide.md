@@ -7,7 +7,7 @@ badge = "Agents"
 
 # Etch 1.0 AI Agent Guide
 
-Operational contract for coding agents writing and verifying **Etch 1.0** (`ekesti.dev/etch`) apps :badge[Anti-Hallucination]{variant="accent"} :badge[Hard Invariants]{variant="warning"} :badge[Autonomous Verification]{variant="tip"}. Load this page, [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt), and [Package Map](./reference/packages.md) before reading task-specific guides.
+Operational contract for coding agents writing and verifying **Etch 1.0** (`ekesti.dev/etch`) apps. Load this page, [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt), and [Package Map](./reference/packages.md) before reading task-specific guides.
 
 ## 1. Canonical Import Map
 
@@ -89,28 +89,28 @@ Do not invent React, Flutter, CSS, or Web API names.
 | Linux X11 / `Xvfb` | Wayland (`WAYLAND_DISPLAY`) | Headless Linux CI must use `ui/uitest`. |
 | `ETCH_BACKEND` / `ETCH_SOFTWARE` | `uitest.BackendSoftware` | Or `go tool etch ctl screenshot --backend software`. |
 
-## 3. Hard Invariants & Silent-Bug Traps
+## 3. Hard Invariants and Silent-Bug Traps
 
 These compile cleanly yet silently misbehave or deadlock if violated:
 
 | Invariant | Trap | Required Pattern |
 | :--- | :--- | :--- |
-| `ui.Pct` | Fraction in :hl[`[0, 1]`]{color="amber"} (`Pct(50)` = 5000%) | Pass `ui.Pct(0.5)` for 50%. |
-| `Shrink` default | Flex `Shrink` defaults to :hl[`0`]{color="amber"} (unlike CSS `1`) | Add `.Shrink(1)` on children that must compress. |
+| `ui.Pct` | Fraction in `[0, 1]` (`Pct(50)` = 5000%) | Pass `ui.Pct(0.5)` for 50%. |
+| `Shrink` default | Flex `Shrink` defaults to `0` (unlike CSS `1`) | Add `.Shrink(1)` on children that must compress. |
 | Flex 0px collapse | `Fill`/`Flex` start at `mMin = 0` and inherit `shrink = flex` | Add `.MinW(...)` / `.MinH(...)` under contention. |
-| Grid indices | `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is :hl[1-based]{color="amber"} | `0` means auto; use `1` for first track. |
+| Grid indices | `GridPlacement(colStart, rowStart, colSpan, rowSpan)` is **1-based** | `0` means auto; use `1` for first track. |
 | `ui.Visual` value | `ui.Node` mutates in place; `ui.Visual` is an immutable value | Always assign returns (`s = s.Bg(...)`). |
 | Zero vs clear | `ui.Color{}` means unset/inherit (`IsZero() == true`) | Use `ui.Transparent()` for explicit clear. |
 | Clip vs radius | `.Radius(...)` does **not** clip children (`.Scroll()` clips rect only) | Add `.Clip(ui.ClipRounded)`. |
-| Scrollport `1e6` | Inside `.Scroll()`, scroll-axis size is :hl[`scrollUnbounded = 1e6` DIP]{color="red"} | Bound the scroll container; give children intrinsic/fixed scroll-axis sizes. |
+| Scrollport `1e6` | Inside `.Scroll()`, scroll-axis size is **`scrollUnbounded = 1e6` DIP** | Bound the scroll container; give children intrinsic/fixed scroll-axis sizes. |
 | `Get` vs `Peek` | `Get(c)` subscribes scope; conditional hooks shift slots | `Get(c)` in narrow `ui.Scope`; `Peek()` in handlers; embed widget fields in one `ui.Use[state](c)` or wrap conditional hooks in `ui.Key`. (`c.WakeAfter` is non-positional.) |
 | `Scope` vs `Memo` | `Memo[P](c, props, fn)` skips `fn` when `props == prevProps` and reactive reads are clean | Pass a named function (`ui.Memo(c, props, Sidebar)`) for 0 closure allocs, or use `ui.Scope(c, fn)` for inline closures. `c.Env()`/`TextScale()`/`HighContrast()`/`Viewport()`/`Scale()` auto-subscribe. |
 | `*ui.Ref` queries | `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` take `c *ui.Ctx` | Pass `c` during build for O(1) targeted focus subscription, or `nil` in handlers. Commands (`Focus`/`Blur`/`ScrollIntoView`/`RequestDraw`) are goroutine-safe. Never store `*ui.Ctx`/`ui.Node`. |
-| `ui.For` & `ui.ForN` | Comparable `T` in `ui.For` auto-diffs `item != prevItem` in O(1); pointers/non-comparables skip when clean | Use value structs, `*ui.State[T]`, or `Provide` for mutable row data; use `ui.ForN` with `ForOpts{UniformExtent, Overscan}` for index-addressed 100k+ lists. |
-| `WithSoftware` cap | Inline closures leak `shaderAssetSlots` (hard cap :hl[`65,535`]{color="red"}) | Pass a package-level function. Debug GPU drops with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
-| UTF-16 vs runes | `gfx/text`/`ui.RichText` use runes; IME uses :hl[UTF-16]{color="amber"} code units | Convert explicitly at `sys/input.TextInputClient` boundaries. |
-| Lifecycle & panics | No `NewWindow` before `WhenReady`; `OpenFlyout` returns `nil` in `uitest` without `EnableFlyouts()` | Call `tv.EnableFlyouts()` in flyout tests; call `root.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. `App.Exit` skips quit hooks. |
-| CGO & codegen | Raw `go build`/`go test` skip shader/i18n codegen; `-race` needs `CGO_ENABLED=1` | Run `go tool etch shaders` / `i18n gen` after edits; default builds use :hl[`CGO_ENABLED=0`]{color="accent"}. |
+| `ui.For` and `ui.ForN` | Comparable `T` in `ui.For` auto-diffs `item != prevItem` in O(1); pointers/non-comparables skip when clean | Use value structs, `*ui.State[T]`, or `Provide` for mutable row data; use `ui.ForN` with `ForOpts{UniformExtent, Overscan}` for index-addressed 100k+ lists. |
+| `WithSoftware` cap | Inline closures leak `shaderAssetSlots` (hard cap `65,535`) | Pass a package-level function. Debug GPU drops with `etch ctl xray`/`pixel`, `ETCH_VK_VALIDATION=1`, `ETCH_D3D12_DEBUG=1`. |
+| UTF-16 vs runes | `gfx/text`/`ui.RichText` use runes; IME uses **UTF-16** code units | Convert explicitly at `sys/input.TextInputClient` boundaries. |
+| Lifecycle and panics | No `NewWindow` before `WhenReady`; `OpenFlyout` returns `nil` in `uitest` without `EnableFlyouts()` | Call `tv.EnableFlyouts()` in flyout tests; call `root.WaitTasks(ctx)` in `OnWillQuit`/`OnQuit`. `App.Exit` skips quit hooks. |
+| CGO and codegen | Raw `go build`/`go test` skip shader/i18n codegen; `-race` needs `CGO_ENABLED=1` | Run `go tool etch shaders` / `i18n gen` after edits; default builds use `CGO_ENABLED=0`. |
 
 ### Thread-Safety Matrix
 
@@ -150,7 +150,7 @@ dims = [
 ::
 
 ::::steps
-:::step{title="Stage 1: Codegen & Compile"}
+:::step{title="Stage 1: Codegen and Compile"}
 ```sh [stage1-build.sh]
 # Once per module: go get -tool ekesti.dev/etch/cmd/etch
 go tool etch shaders                             # after editing *.etch.wgsl
@@ -249,6 +249,6 @@ go tool etch ctl --json --no-color --addr "$ADDR" jank bundle 3
 
 - [`llms.txt`](https://github.com/ekesti/etch/blob/main/llms.txt) — Token-budgeted task router
 - [`AGENTS.md`](https://github.com/ekesti/etch/blob/main/AGENTS.md) — Root repo agent rules
-- [Package Map](./reference/packages.md) — Full public package list & import DAG
-- [Troubleshooting](./guides/getting-started/troubleshooting.md) — `DevWarning` codes & layout fixes
+- [Package Map](./reference/packages.md) — Full public package list and import DAG
+- [Troubleshooting](./guides/tooling-and-testing/troubleshooting.md) — `DevWarning` codes and layout fixes
 - [Testing with `ui/uitest`](./guides/tooling-and-testing/testing-with-uitest.md) · [`etch ctl` Probing](./guides/tooling-and-testing/ctl-automation-and-probing.md)

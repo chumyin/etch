@@ -1,12 +1,12 @@
 +++
-title = "Shell & Desktop Integration"
-nav_title = "Shell & Desktop"
+title = "Shell and Desktop Integration"
+nav_title = "Shell and Desktop"
 description = "Desktop shell services (sys/shell), standard OS paths (sys/paths), system theme and accessibility preferences (sys/theme), and native spell-checking (sys/spelling)."
 +++
 
-# Shell & Desktop Integration
+# Shell and Desktop Integration
 
-Desktop OS integration spans four packages :badge[sys/shell]{variant="info"} :badge[sys/paths]{variant="info"} :badge[sys/theme]{variant="info"} :badge[sys/spelling]{variant="info"}: tray/notifications/secrets/hotkeys/power/network, standard OS directories, theme & accessibility prefs, and macOS spell-checking.
+Desktop OS integration spans four packages (`sys/shell`, `sys/paths`, `sys/theme`, `sys/spelling`): tray/notifications/secrets/hotkeys/power/network, standard OS directories, theme and accessibility prefs, and macOS spell-checking.
 
 ```go [imports.go]
 import (
@@ -28,9 +28,9 @@ import (
 
 ## 1. Desktop Shell Services (`sys/shell`)
 
-### Capability Probing & Parity Matrix
+### Capability Probing and Parity Matrix
 
-Probe runtime support—especially on Linux (:hl[Wayland-only]{color="amber" variant="soft"} with optional D-Bus/XDG portals) and unbundled macOS runs. All `shell.*Supported()` functions require an initialized [`etch.App`](../core/app-and-windows.md) (`WhenReady` or later).
+Probe runtime support—especially on Linux (**Wayland-only** with optional D-Bus/XDG portals) and unbundled macOS runs. All `shell.*Supported()` functions require an initialized [`etch.App`](../core/app-and-windows.md) (`WhenReady` or later).
 
 | Capability | Probe | macOS | Windows | Linux |
 | :--- | :--- | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ if shell.NotificationsSupported() {
 | `ID` / `Close` / `ClearNotifications` | `ID() string`, `Close()`, `shell.ClearNotifications()` | Inspect, dismiss one, or clear all app notifications. |
 | `OnClick` / `App.OnNotificationClick` | `OnClick(func()) func()`, `etch.App.OnNotificationClick(func(string))` | Per-instance or global (survives object drop / restart) click handler. |
 
-### URL Schemes & Single-Instance Locking
+### URL Schemes and Single-Instance Locking
 
 ```go [deeplink.go]
 _ = shell.RegisterURLScheme("myapp")
@@ -160,7 +160,7 @@ etch.App.OnOpenURL(func(rawURL string) { openNoteFromDeepLink(rawURL) })
 _ = shell.UnregisterURLScheme("myapp") // Windows / Linux
 ```
 
-On macOS, also declare `CFBundleURLTypes` in `Info.plist` via [`etch.json`](../tooling-and-testing/cli-reference.md) and `go tool etch build --bundle`.
+On macOS, also declare `CFBundleURLTypes` in `Info.plist` via [`etch.json`](../../reference/cli.md) and `go tool etch build --bundle`.
 
 ```go [single_instance.go]
 func main() {
@@ -182,7 +182,7 @@ func main() {
 
 Uses an exclusive non-blocking file lock (`flock` on Unix, `LockFileEx` on Windows) plus a per-user/per-app Unix socket (`$XDG_RUNTIME_DIR` or temp dir); retries up to 30s if a previous instance is exiting and forwards `XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`.
 
-### Recent Documents & Launch at Login
+### Recent Documents and Launch at Login
 
 ```go [recent_and_login.go]
 _ = shell.AddRecentDocument("/Users/alex/notes/roadmap.md") // persists up to 10 in recent-documents.json
@@ -200,7 +200,7 @@ if shell.WasOpenedAtLogin() { // --etch-opened-at-login stripped at init
 
 Clicking a `menu.RoleOpenRecent` entry triggers `etch.App.OnOpenFile(func(path string) { ... })`.
 
-### Power & Network Singletons
+### Power and Network Singletons
 
 ```go [power_network.go]
 offSuspend := shell.Power.OnSuspend(func() { flushOpenFiles() })
@@ -239,9 +239,9 @@ if shell.SecretsSupported() {
 ::callout
 +++
 type = "important"
-title = "Limits & deadlock prevention"
+title = "Limits and deadlock prevention"
 +++
-Values are capped at :hl[`shell.MaxSecretSize` (2560 bytes)]{color="amber" variant="soft"}; service and key names must be non-empty, `<= 256` bytes, with no NUL (`\x00`). On the main thread, `Get`/`Set`/`Delete` offload blocking keyring I/O while pumping events so unlock prompts never deadlock the UI.
+Values are capped at **`shell.MaxSecretSize` (2560 bytes)**; service and key names must be non-empty, `<= 256` bytes, with no NUL (`\x00`). On the main thread, `Get`/`Set`/`Delete` offload blocking keyring I/O while pumping events so unlock prompts never deadlock the UI.
 ::
 
 ### Global Hotkeys (`shell.GlobalShortcut`)
@@ -296,7 +296,7 @@ paths.Set(paths.UserData, "")                 // clear override
 
 ---
 
-## 3. Theme & Accessibility (`sys/theme`)
+## 3. Theme and Accessibility (`sys/theme`)
 
 Atomic, thread-safe reads; inside `ui.Root`, prefer `c.Env()` (which auto-updates and rebuilds).
 
@@ -336,7 +336,7 @@ if layout.Has(theme.WindowButtonMaximize) { /* render control */ }
 type = "important"
 title = "macOS only"
 +++
-Implemented on :hl[macOS only]{color="amber" variant="soft"} (`NSSpellChecker`). On Windows and Linux, `spelling.Available()` returns `false` and all calls are safe no-ops (`Check`/`Guesses` return `nil`, `Correction` returns `""`, booleans return `false`, `Predict` calls `cb("")`).
+Implemented on **macOS only** (`NSSpellChecker`). On Windows and Linux, `spelling.Available()` returns `false` and all calls are safe no-ops (`Check`/`Guesses` return `nil`, `Correction` returns `""`, booleans return `false`, `Predict` calls `cb("")`).
 ::
 
 `spelling.Available()` is safe pre-`Run` from any goroutine; all other calls require an initialized app and marshal onto the main thread.
@@ -363,8 +363,8 @@ if spelling.Available() {
 
 ## See Also
 
-- [Menus, Dialogs & Clipboard](./menus-dialogs-and-clipboard.md) — Tray menus, `RoleOpenRecent`, and accelerator syntax
+- [Menus, Dialogs, and Clipboard](./menus-dialogs-and-clipboard.md) — Tray menus, `RoleOpenRecent`, and accelerator syntax
 - [Native Platform Escape Hatches](./native-platform.md) — macOS Dock `Accessory` mode, Windows JumpList/ThumbBar
-- [Core: Styling & Chrome](../core/styling-and-chrome.md) — Reactive `ui.Env` cascade
-- [Core: Flyouts & Portals](../core/flyouts-and-portals.md) — Anchoring `etch.NewFlyout` to `tray.Anchor()`
-- [API Reference: `sys/shell`, `paths`, `theme`, `spelling`](../../reference/gfx-sys-native-api.md) — Complete symbol tables
+- [Core: Styling and Chrome](../core/styling-and-chrome.md) — Reactive `ui.Env` cascade
+- [Core: Flyouts and Portals](../core/flyouts-and-portals.md) — Anchoring `etch.NewFlyout` to `tray.Anchor()`
+- [API Reference: `sys/shell`, `paths`, `theme`, `spelling`](../../reference/sys-api.md) — Complete symbol tables

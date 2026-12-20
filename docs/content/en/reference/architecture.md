@@ -1,16 +1,16 @@
 +++
 title = "Etch 1.0 Architecture"
 nav_title = "Architecture"
-description = "Deep dive into Etch 1.0's four strictly layered tiers (L3 Kit, L2 Retained Arena UI, L1 ChannelBank & Compositor, L0 GPUScene & RDG Compiler) and zero-CGO platform bindings."
+description = "Deep dive into Etch 1.0's four strictly layered tiers (L3 Kit, L2 Retained Arena UI, L1 ChannelBank and Compositor, L0 GPUScene and RDG Compiler) and zero-CGO platform bindings."
 badge = "Deep Dive"
 +++
 
 # Etch 1.0 Architecture
 
-Vertically integrated pure-Go desktop UI and GPU runtime :badge[CGO_ENABLED=0]{variant="accent"}. Four strictly layered tiers — :badge[L3]{variant="accent"} → :badge[L2]{variant="info"} → :badge[L1]{variant="tip"} → :badge[L0]{variant="important"} — over a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
+Vertically integrated pure-Go desktop UI and GPU runtime (`CGO_ENABLED=0`). Four strictly layered tiers — **L3 → L2 → L1 → L0** — over a pure-Go platform substrate (`sys`, `native`, `internal/os`, `c0`).
 
 ::callout{type="important" title="The Guiding Runtime Invariant"}
-Steady-state scrolling, hovering, springing, FLIP transitions, and partial repaints run at display refresh rate with :hl[zero Go UI rebuilds]{color="green"}, :hl[zero per-frame heap allocations]{color="green"}, and :hl[zero GC pointer-scan pressure]{color="green"}.
+Steady-state scrolling, hovering, springing, FLIP transitions, and partial repaints run at display refresh rate with **zero Go UI rebuilds**, **zero per-frame heap allocations**, and **zero GC pointer-scan pressure**.
 ::
 
 ## 1. Semantic Tier DAG
@@ -89,14 +89,14 @@ Unlike immediate-mode frameworks that allocate a fresh widget tree every frame�
 - **Pooled tables:** `textPool` and `interactPool` with free lists, allocated only for nodes that render text or handle input.
 - **Sparse feature maps:** `borders`, `shadows`, `brushes`, `transforms`, `filters`, `grids`, `draws`, `images`, `svgs`, `scrolls`, `materials`, `portals`, `unmounts`, `accesses`—paid for only on nodes that opt into them.
 
-### Value Nodes & Fine-Grained Scopes
+### Value Nodes and Fine-Grained Scopes
 
-- **`ui.Node`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Channel` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
+- **`ui.Node`** is a 16-byte pointer-free value (`*Ctx`, `NodeID`, generational `uint32`). `ui.Size` (8 bytes), `ui.Channel` (8 bytes), `ui.Color` (20 bytes), and [`ui.Material`](../guides/core/styling-and-chrome.md) (88 bytes) are all pointer-free value types, keeping build passes cache-friendly and GC-quiet.
 - **Zero-value embeddable controllers:** `ui.State[T]`, `ui.Ref`, and `ui.ScrollState` are usable at their zero value inside plain Go structs. Combined with `ui.Use[T](c, init...) *T`, a stateful widget allocates a single struct on mount instead of separate per-hook allocations.
-- **[`ui.Scope`](../core/roots-scopes-and-state.md) & `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `EnvKey`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
-- **Keyed & auto-virtualized `ui.For` / `ui.ForN`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items; for comparable item types, `ui.For` automatically diffs `item != prevItem` on parent rebuild. Both `ui.For` (slice-backed) and `ui.ForN` (count-indexed) share the same Fenwick/uniform prefix tree (`forList`) inside scrollable `Col` or `Row` containers to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
+- **[`ui.Scope`](../guides/core/roots-scopes-and-state.md) and `ui.Memo[P comparable]`**: `State[T].Get(c)` records a subscription on the active `scopeID`. When `State.Set` fires (from any goroutine), only subscribed scopes are enqueued dirty. Clean `ui.Memo(c, props, fn)` subtrees skip in O(1) when `props == prevProps` and inner reactive reads (`State`, `EnvKey`, `Env`, per-node `Ref` focus) are clean—with zero closure allocations when `fn` is a named function.
+- **Keyed and auto-virtualized `ui.For` / `ui.ForN`**: Each item gets its own keyed retained `Scope` so reorders, insertions, and filtering preserve unchanged items; for comparable item types, `ui.For` automatically diffs `item != prevItem` on parent rebuild. Both `ui.For` (slice-backed) and `ui.ForN` (count-indexed) share the same Fenwick/uniform prefix tree (`forList`) inside scrollable `Col` or `Row` containers to resolve visible item ranges in O(log N) time and defer offscreen scope realization and layout automatically.
 
-### Layout Cache & Scope-Local Relayout
+### Layout Cache and Scope-Local Relayout
 
 - `ui.Root.layoutAll` checks `nodeDirtyAnyLayout` and caches per-node measure/arrange results in `measureCacheSlot`.
 - When only inner scopes rebuilt and did not alter their outer box constraints, **scope-local relayout (`tryScopeLocalRelayout`)** finishes layout without walking the full tree.
@@ -108,24 +108,24 @@ L2 emits into L1 `SceneStore` using a **unified retained-segment model** (`emit_
 - Clean scope subtrees, pure text leaves, large document paragraph bands, and custom `Draw` leaves keep their encoded `rt.SegmentID` payloads across frames.
 - On incremental updates, unchanged segments are reused by order reference (`OrderEntry{ID, BaseXF, BaseClip}`) without re-encoding primitives or re-shaping glyph runs.
 
-## 4. L1: Motion & Compositor Runtime (`motion`, `internal/rt`)
+## 4. L1: Motion and Compositor Runtime (`motion`, `internal/rt`)
 
 `rt.Surface` is the L1 compositor sitting between L2 `ui.Root` and L0 `gpu.Renderer`. It owns six tightly integrated subsystems:
 
-### 4.1 `ChannelBank`: Zero-L2-Rebuild Motion, Hover Leasing & FLIP
+### 4.1 `ChannelBank`: Zero-L2-Rebuild Motion, Hover Leasing and FLIP
 
 `ChannelBank` stores active channels in a flat slice of **100% Go-pointer-free `channelSlot` structs**, eliminating GC scan overhead even with hundreds of animated channels:
 
 - **Channel kinds:** Springs (`motion.SpringState`), cubic-bezier / custom-curve transitions (`motion.TransitionState`), looping/ambient tweens (`motion.TweenState`), momentum/rubber-band scroll channels (`motion.ScrollState`), and reactive expression channels (`ChanExpr` topological DAG: `Lerp`, `Clamp`, `Smoothstep`, `Add`, `Mul`, `Remap`).
 - **In-place scene patching:** Every `StepFrame(dt, now)`, `ChannelBank.StepAll` advances only `activeList` channels, evaluates topological expressions, updates hierarchical `TransformNode` matrices, and writes mutated colors/transforms/clips directly into `GPUScene` CPU pools while recording exact damage bounds in `DirtyGrid`. L2 Go code never runs during an animation.
 - **Transient Interactive Leasing (`channel_interactive.go`):** `.Interactive(ui.Interactive{Hover, Press, Focus, Spring, Source})` registers declarative Hover, Press, and FocusVisible specs (supporting `Bg`, `Fg`, `Border`, `Opacity`, `Scale`, and `TranslateX`/`TranslateY`) in `SceneMeta.ChannelBinds` with **zero idle channels allocated**. Only when a node is hovered, pressed, or keyboard-focused does `ChannelBank` lease lightweight transient springs; once inactive and settled back to `0`, the leases are reclaimed automatically.
-- **Implicit L1 Property & FLIP Animation (`channel_anim.go`):** `.Animate(ui.Anim{Spring, Transition, Layout, Size})` snapshots each animated node's committed visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional layout bounds across `CommitScene` boundaries. When any animated property or layout rect changes (for example, reordering a `ui.For` list or toggling a theme/selection state), `ChannelBank` leases zero-pointer GPU springs or transitions in L1—preserving velocity on mid-flight retargeting and releasing the lease on settle with zero idle channel cost.
+- **Implicit L1 Property and FLIP Animation (`channel_anim.go`):** `.Animate(ui.Anim{Spring, Transition, Layout, Size})` snapshots each animated node's committed visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional layout bounds across `CommitScene` boundaries. When any animated property or layout rect changes (for example, reordering a `ui.For` list or toggling a theme/selection state), `ChannelBank` leases zero-pointer GPU springs or transitions in L1—preserving velocity on mid-flight retargeting and releasing the lease on settle with zero idle channel cost.
 
-### 4.2 `HitIndex` & `Router`
+### 4.2 `HitIndex` and `Router`
 
 `hit.Index` maintains a flat sorted slice of `hitRegionCore` entries partitioned into per-transform spatial grids (`xfGrids`). `hit.Router` resolves pointer hit-testing (respecting rounded-rect clip chains, 2D/3D inverse homographies, `HitSlop`, `ZOrder`, `PassThrough`, and `Opaque`), manages pointer capture, updates hover chains directly on `ChannelBank`, and routes scroll-wheel deltas straight into L1 scroll channels (`canScrollChannel` + `ApplyWheelEvent`) without waking L2.
 
-### 4.3 `DirtyGrid`, `Pacer` & `Residency`
+### 4.3 `DirtyGrid`, `Pacer` and `Residency`
 
 - **`DirtyGrid` (`dirty.go`):** Maintains a 4-frame history ring (`dirtyRingLen = 4`), storing up to 4 disjoint 1px-inflated damage rectangles per frame (`maxDirtyRects = 4`, merging rectangles within `16` DIPs or by minimal union-area growth). Given a swapchain's `BufferAge`, `Resolve(bufferAge)` unions damage across the exact frames missed by that backbuffer. If damaged area reaches **55%** of the viewport, it promotes cleanly to a full-frame redraw.
 - **`pacing.Pacer`:** Coordinates frame urgency (`FramePaced` vs. discrete wakeups) against the display's `RefreshPeriod` and active scroll gestures, while `ReadyForPacedFrame()` lets GPU backends pace against drawable availability (`gpu.FrameWaiter`).
@@ -136,9 +136,9 @@ L2 emits into L1 `SceneStore` using a **unified retained-segment model** (`emit_
   4. `ResidencyHidden` — stops display-link ticks and makes GPU resources purgeable.
   5. `ResidencyLowMemory` — immediate aggressive trim on OS memory warnings.
 
-## 5. L0: Retained `GPUScene`, RDG Compiler & GPU Backends
+## 5. L0: Retained `GPUScene`, RDG Compiler and GPU Backends
 
-### 5.1 Single-Authority `GPUScene` Pools & Epoch Uploads
+### 5.1 Single-Authority `GPUScene` Pools and Epoch Uploads
 
 `scene.GPUScene` is a flat, pointer-free collection of GPU-ready pools (`Items`, `Bounds`, `Transforms`, `Clips`, `Params`, `Glyphs`, `Spans`, `LayerOps`).
 
@@ -176,7 +176,7 @@ wires = [
 - **IMR L2 Scratch path (`RDGLowerIMRL2Scratch`):** On discrete desktop GPUs (Direct3D 12 and IMR Vulkan), top-level layer groups are shelf-packed into a 2048×2048 scratch atlas capped at `2 MiB` (`DefaultIMRScratchBudgetBytes`) so working sets stay resident in GPU L2 cache. Nested offscreen layers automatically isolate into scissored per-group render targets to prevent scratch read/write hazards. Finally, `coalesceScratchPasses` batches non-overlapping offscreen renders together and `hoistScratchPrePasses` moves independent scratch pre-renders ahead of the main framebuffer pass so the main render target never flushes mid-frame.
 - **Compute ROI Blur (`RDGPassComputeROIBlur`):** Backdrop blur and layer blur effects snap their Region of Interest (`CopyROI`) outward onto exact physical pixel centers (`clampAndPixels`) so offscreen results composite 1:1 with zero subpixel shimmer when animations settle.
 
-### 5.3 Adaptive CPU vs. GPU Culling & Partial Dirty Rects
+### 5.3 Adaptive CPU vs. GPU Culling and Partial Dirty Rects
 
 - **Adaptive culling (`SelectSceneCullMode`):**
   - On **TBDR** GPUs (`DefaultTBDRThresholds`), scenes with ≤ `1000` visible items (partial or full frame) cull on the CPU via zero-alloc `CPUDrawListBuilder`, avoiding GPU compute dispatch overhead.
@@ -184,21 +184,21 @@ wires = [
   - Above those thresholds—or during active pan gestures with ≥ `256` items (`PanGPUMinItems`)—RDG prepends `RDGPassGPUCull`, letting GPU compute shaders cull items into indirect draw buffers.
 - **Partial dirty rect resolution (`ResolveActiveDirtyRects`):** Expands `DirtyGrid` rects against any intersecting `LayerOp` bounds (including `BlurRadius * 3` blur halos), quantizes to physical pixels, iteratively merges overlapping rects so scissored passes never double-blend translucent pixels, and falls back to full-frame rendering once merged area reaches `55%` of the framebuffer.
 
-### 5.4 Rendering Backends & Pure-Go AOT Shaders
+### 5.4 Rendering Backends and Pure-Go AOT Shaders
 
 | Backend | Platform | Shader Format | Key Hardware Features |
 | :--- | :--- | :--- | :--- |
 | **Metal (`internal/gpu/metal`)** | macOS (`darwin`) | MSL 3.0 / precompiled `.metallib` | TBDR memoryless tile layers, framebuffer fetch, UMA zero-copy upload, residency sets, IOSurface zero-copy external textures |
 | **Direct3D 12 (`internal/gpu/d3d12`)** | Windows (`windows`) | HLSL SM 5.1 / DXBC | DirectComposition swapchain, IMR L2 scratch hoisting, async device prewarming, DXGI shared textures |
 | **Vulkan 1.3 (`internal/gpu/vulkan`)** | Linux (`linux`), macOS (`darwin` fallback) | SPIR-V 1.6 | Dynamic rendering, synchronization2, timeline semaphores, Wayland (`wlx` / `xdg-shell`, requires `WAYLAND_DISPLAY`) and Metal fallback WSI, DMA-BUF external textures, optional TBDR local read |
-| **Software (`internal/gpu/software`)** | All OSes | Pure Go CPU rasterizer | Deterministic pixel oracle for [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md), `go tool etch ctl screenshot`, headless CI, and automatic GPU fallback |
+| **Software (`internal/gpu/software`)** | All OSes | Pure Go CPU rasterizer | Deterministic pixel oracle for [`ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md), `go tool etch ctl screenshot`, headless CI, and automatic GPU fallback |
 
-Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl`](../graphics-and-shaders/shaders-wgsl-aot.md)) and compiled ahead of time by [`go tool etch shaders`](../tooling-and-testing/cli-reference.md) via pure-Go `gogpu/naga` into OS-build-tagged `shaders_<os>_gen.go` files exposing opaque `gpu.ShaderAsset` values and typed `Params` structs.
+Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl`](../guides/graphics-and-shaders/shaders-wgsl-aot.md)) and compiled ahead of time by [`go tool etch shaders`](./cli.md) via pure-Go `gogpu/naga` into OS-build-tagged `shaders_<os>_gen.go` files exposing opaque `gpu.ShaderAsset` values and typed `Params` structs.
 
 ## 6. L3 Kit, `sys`/`native`, and Zero-CGO (`c0`) Platform Bindings
 
 - **L3 Headless Kit (`kit/*`):** Seven focused packages (`control`, `edit`, `collection`, `nav`, `overlay`, `pane`, `focus`) implement complex interaction state machines—ARIA roles/states/actions, roving tabindex, keyboard navigation, IME composition, virtualized lists/tables/trees, anchored popovers/menus, and split/scroll panes—while leaving 100% of visual styling to the caller.
-- **Cross-Platform System Services (`sys/*` & `i18n`):** Native OS menus ([`sys/menu`](../platform-and-system/menus-dialogs-and-clipboard.md)), file/message dialogs (`sys/dialog`), clipboard & drag transfer (`sys/clipboard`, `sys/transfer`), input vocabulary ([`sys/input`](../platform-and-system/native-platform.md)), locale & compiled catalogs ([`sys/locale`](../platform-and-system/i18n-and-localization.md), `i18n`), system themes (`sys/theme`), standard directories (`sys/paths`), spellchecking (`sys/spelling`), and desktop shell integration ([`sys/shell`](../platform-and-system/shell-and-desktop.md): tray icons, notifications, power/network state, global hotkeys, single-instance lock, keychain secrets, deep links).
+- **Cross-Platform System Services (`sys/*` and `i18n`):** Native OS menus ([`sys/menu`](../guides/platform-and-system/menus-dialogs-and-clipboard.md)), file/message dialogs (`sys/dialog`), clipboard and drag transfer (`sys/clipboard`, `sys/transfer`), input vocabulary ([`sys/input`](../guides/platform-and-system/native-platform.md)), locale and compiled catalogs ([`sys/locale`](../guides/platform-and-system/i18n-and-localization.md), `i18n`), system themes (`sys/theme`), standard directories (`sys/paths`), spellchecking (`sys/spelling`), and desktop shell integration ([`sys/shell`](../guides/platform-and-system/shell-and-desktop.md): tray icons, notifications, power/network state, global hotkeys, single-instance lock, keychain secrets, deep links).
 - **OS Escape Hatches (`native/{macos,windows,linux}`):** Typed, build-tagged APIs for platform-exclusive features (such as macOS Dock/AppKit materials, Windows Mica/Acrylic and taskbar thumb bars, or Linux portal hooks) without breaking cross-platform code organization.
 - **Zero-CGO Substrate (`c0`, `purego`, `wlx`):**
   - **Threading model:** `etch.init()` pins the main goroutine to the process's OS main thread (`runtime.LockOSThread()`), satisfying AppKit, Win32, and Wayland thread affinity. All public `etch` and `sys/*` APIs are safe to call from any goroutine and automatically forward work to the main loop (`OnMain` / `PostMain`).
@@ -206,6 +206,6 @@ Custom application shaders are authored once in standard W3C WGSL ([`*.etch.wgsl
 
 ## See Also
 
-- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md)
-- [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md)
-- [Packages](../../reference/packages.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`motion` & `uitest` API](../../reference/motion-and-testing-api.md)
+- [Backends and Performance](../guides/graphics-and-shaders/backends-and-performance.md) · [WGSL AOT Shaders](../guides/graphics-and-shaders/shaders-wgsl-aot.md) · [Roots, Scopes, and State](../guides/core/roots-scopes-and-state.md)
+- [Motion](../guides/motion/motion.md) · [Presence and FLIP](../guides/motion/presence-and-flip.md) · [Live Mode and DevTools](../guides/tooling-and-testing/live-mode-and-devtools.md)
+- [Packages](./packages.md) · [`etch` and `ui` API](./etch-and-ui-api.md) · [`motion` and `uitest` API](./motion-and-testing-api.md)

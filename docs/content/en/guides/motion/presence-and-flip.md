@@ -1,13 +1,13 @@
 +++
-title = "Presence & Layout Transitions (FLIP)"
-nav_title = "Presence & FLIP"
-description = "Animate mount/unmount lifecycles with ui.Presence (including declarative From styles) and choreograph zero-rebuild implicit visual & 2D FLIP animations with Node.Animate."
+title = "Presence and Layout Transitions (FLIP)"
+nav_title = "Presence and FLIP"
+description = "Animate mount/unmount lifecycles with ui.Presence (including declarative From styles) and choreograph zero-rebuild implicit visual and 2D FLIP animations with Node.Animate."
 badge = "L1"
 +++
 
-# Presence & Layout Transitions (FLIP)
+# Presence and Layout Transitions (FLIP)
 
-Two declarative L1 primitives animate lifecycle and layout changes with :hl[zero L2 rebuilds during flight]{color="green" variant="soft"}:
+Two declarative L1 primitives animate lifecycle and layout changes with **zero L2 rebuilds during flight**:
 
 - **`ui.Presence`**: Keeps exiting subtrees mounted until their L1 exit animation settles, then unmounts and releases the channel; supports declarative `From` visual overrides alongside `PresenceState.Progress`.
 - **`Node.Animate`**: SwiftUI-style implicit L1 animation in [`ChannelBank`](./motion.md) that diffs visual properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`) and optional parent-relative 2D FLIP `Layout`/`Size` shifts across commits.
@@ -21,7 +21,7 @@ import (
 )
 ```
 
-## Enter & Exit with `ui.Presence`
+## Enter and Exit with `ui.Presence`
 
 ```go
 func Presence(c *Ctx, visible bool, spec PresenceSpec, fn func(*Ctx, PresenceState)) Node
@@ -136,7 +136,7 @@ Use `ui.PresenceTransition(spec)` to adapt a single `ui.TransitionSpec` into a s
 ::callout
 +++
 type = "info"
-title = "Interruptible re-entry & input guard"
+title = "Interruptible re-entry and input guard"
 +++
 - Flipping `visible` back to `true` mid-exit cancels the unmount callback, bumps the generation counter, and reverses the active L1 channel from its current progress toward `1`.
 - While `ps.Exiting` is true, `c.exitingDepth` prevents exiting subtrees from stealing focus; add `h.PassThrough()` on exiting overlays so clicks pass underneath immediately.
@@ -187,7 +187,7 @@ ui.Presence(c, isOpen, ui.PresenceSpec{
 
 ::
 
-## Implicit Property Animation & FLIP (`Node.Animate`)
+## Implicit Property Animation and FLIP (`Node.Animate`)
 
 ```go
 func (n Node) Animate(a Anim) Node
@@ -325,8 +325,8 @@ func TaskList(c *ui.Ctx, tasks []Task, expandedID *ui.State[uint64]) {
 
 ## See Also
 
-- [Motion & ChannelBank](./motion.md) — Springs, transitions, `ReduceMotion`, `ui.OnSettle`
-- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers
-- [Roots, Scopes & State](../core/roots-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
-- [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — Overlay transitions built on `ui.Presence`
-- [Etch & UI API Reference](../../reference/etch-and-ui-api.md) — Full `PresenceSpec` and `ui.Anim` signatures
+- [Motion and ChannelBank](./motion.md) — Springs, transitions, `ReduceMotion`, `ui.OnSettle`
+- [Scroll, Pan, Sticky, and Panes](./scroll-and-pan.md) — Combining FLIP and scroll containers
+- [Roots, Scopes, and State](../core/roots-scopes-and-state.md) — Keyed reconciliation (`ui.Key`, `ui.For`)
+- [Overlays and Focus Primitives](../kit/overlays-and-focus.md) — Overlay transitions built on `ui.Presence`
+- [Etch and UI API Reference](../../reference/etch-and-ui-api.md) — Full `PresenceSpec` and `ui.Anim` signatures

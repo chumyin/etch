@@ -8,9 +8,13 @@ search = true
 
 [order]
 "." = [
+  "architecture",
   "packages",
   "etch-and-ui-api",
   "motion-and-testing-api",
   "kit-api",
-  "gfx-sys-native-api",
+  "gfx-api",
+  "sys-api",
+  "native-api",
+  "cli",
 ]

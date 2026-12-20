@@ -1,12 +1,12 @@
 +++
-title = "GPU Backends & Performance"
-description = "Authoritative performance handbook: Metal, Direct3D 12, Vulkan 1.3, and Software architectures; RDG lowering & culling; 60/120/240 Hz frame-budget triage; ChannelBank limits; profiling; and GPU device-loss recovery."
+title = "GPU Backends and Performance"
+description = "Authoritative performance handbook: Metal, Direct3D 12, Vulkan 1.3, and Software architectures; RDG lowering and culling; 60/120/240 Hz frame-budget triage; ChannelBank limits; profiling; and GPU device-loss recovery."
 badge = "120 Hz"
 +++
 
-# GPU Backends & Performance
+# GPU Backends and Performance
 
-Etch targets :hl[sustained 120 Hz (8.33 ms)]{color="accent"} UI responsiveness with :hl[zero steady-state heap allocations per frame]{color="green"}.
+Etch targets **sustained 120 Hz (8.33 ms)** UI responsiveness with **zero steady-state heap allocations per frame**.
 
 ::callout{type="note" title="Internal scope"}
 RDG, `Caps`, `DirtyGrid`, `AtlasSync`, `PagedAtlas`, and `SceneUploadTracker` are engine internals (`internal/*`), documented so you can predict GPU costs and diagnose bottlenecks via DevTools and [`go tool etch ctl`](../tooling-and-testing/ctl-automation-and-probing.md).
@@ -32,7 +32,7 @@ RDG, `Caps`, `DirtyGrid`, `AtlasSync`, `PagedAtlas`, and `SceneUploadTracker` ar
 
 ### Backend Internals
 
-:::tabs{group="gpu-backend" label="GPU & CPU Backend Architectures"}
+:::tabs{group="gpu-backend" label="GPU and CPU Backend Architectures"}
 ::tab{label="Metal 3.0+" value="metal" badge="TBDR / UMA"}
 - **Memoryless tile-SRAM layers:** Isolated layers (`Opacity`, `Isolate(blend)`, masks) without blur up to depth **4** (`DefaultMaxMemorylessDepth`) lower to `MTLStorageModeMemoryless` — zero DRAM traffic.
 - **UMA uploads:** Default to `MTLStorageModeShared` (`texReplaceRegion`). Updating an in-flight sampled atlas page auto-promotes to a FIFO blit staging copy (force unconditionally with `ETCH_METAL_STAGED_BLIT=1`).
@@ -59,7 +59,7 @@ RDG, `Caps`, `DirtyGrid`, `AtlasSync`, `PagedAtlas`, and `SceneUploadTracker` ar
 
 ---
 
-## RDG Compiler & Frame Budget
+## RDG Compiler and Frame Budget
 
 `RDGCompiler.Compile` lowers `GPUScene` into a linear `RDGPlan` with zero steady-state allocations:
 
@@ -71,7 +71,7 @@ parts = [
   { id = "scene", at = [0.5, 6], size = [9, 4], label = "GPUScene", note = "retained ops", fill = "grid" },
   { id = "tbdr", at = [13.5, 2], size = [12, 3.5], label = "TBDR Memoryless", note = "depth ≤ 4 · tile SRAM", accent = true },
   { id = "imr", at = [13.5, 10.5], size = [12, 3.5], label = "IMR L2 Scratch", note = "2 MiB · 2048² cap" },
-  { id = "coal", at = [30, 6], size = [12.5, 4], label = "Coalesce & Hoist", note = "snap ROI · merge passes" },
+  { id = "coal", at = [30, 6], size = [12.5, 4], label = "Coalesce and Hoist", note = "snap ROI · merge passes" },
   { id = "exec", at = [47, 6], size = [10, 4], label = "Executor", note = "GPU cmd buffer", fill = "solid" },
 ]
 wires = [
@@ -94,7 +94,7 @@ Key passes:
 3. **Pre-pass hoisting (`hoistScratchPrePasses`):** Moves independent top-level ScratchRT passes ahead of `MainRender(mainFB)` to avoid mid-frame main-FB Store → Load flushes.
 4. **Compute ROI blur (`RDGPassComputeROIBlur`):** Pads blur bounds by `ceil(BlurRadius * 3)` DIPs, clamps to viewport, and blurs only that tight ROI.
 
-### 120 Hz Frame Budget & Damage-Rect Pipeline
+### 120 Hz Frame Budget and Damage-Rect Pipeline
 
 ::blueprint
 +++
@@ -128,11 +128,11 @@ dims = [
 - **4-rect disjoint grid:** Inflates dirty rects by 1 DIP, clamps to viewport, merges rects within `dirtyMergePadDIP = 16.0` DIPs into at most `maxDirtyRects = 4` disjoint rects (merging minimum-area-waste pair on overflow).
 - **`BufferAge` history ring:** Keeps `dirtyRingLen = 4` frames and unions the last `BufferAge - 1` frames with current damage.
 - **Layer/blur expansion:** Iteratively expands dirty rects to cover intersecting `LayerOp`s (`BlurRadius * 3` pad).
-- **:hl[55% full-frame cutoff]{color="amber"}:** Switches to full-frame render if merged damage reaches ≥ 55% of framebuffer area, `BufferAge == 0`, `BufferAge > 4`, resize occurred, or a non-`ExportOnly` export pass is active.
+- ****55% full-frame cutoff**:** Switches to full-frame render if merged damage reaches ≥ 55% of framebuffer area, `BufferAge == 0`, `BufferAge > 4`, resize occurred, or a non-`ExportOnly` export pass is active.
 
 ---
 
-## Visibility Culling & Incremental Uploads
+## Visibility Culling and Incremental Uploads
 
 Etch picks `CullCPU` vs. `CullGPU` per frame (`internal/gfx/scene/cull.go`):
 
@@ -147,7 +147,7 @@ Rules: active pan with `totalItems >= 256` → `CullGPU`; else partial damage wi
 Three incremental trackers minimize uploads:
 - **`PagedAtlas` (`AtlasSync`):** `AtlasMask`, `AtlasShape`, `AtlasColor`. Starts at `256` px, grows to `MaxPageSize = 1024`, default `MaxPages = 16`, hard cap `64`. Uploads only dirty `Page.Changes` sub-rects.
 - **`SceneUploadTracker`:** `SceneUploadPatchOnly` (L1 animated slots only), `SceneUploadDelta` (dirty `ItemRanges`/`BoundRanges`/`GlyphRanges`), `SceneUploadFull` (init/growth/reset).
-- **`ImageCache`:** :hl[128 MiB]{color="blue"} LRU (`DefaultImageCacheBudget`), hard cap :hl[65,535]{color="red"} `uint16` slots, lock-free `EvictEpoch`.
+- **`ImageCache`:** **128 MiB** LRU (`DefaultImageCacheBudget`), hard cap **65,535** `uint16` slots, lock-free `EvictEpoch`.
 
 ---
 
@@ -159,32 +159,32 @@ Three incremental trackers minimize uploads:
 | **120 Hz** | `8.33 ms` | `< 4 ms` | `< 3 ms` |
 | **240 Hz** | `4.17 ms` | `< 2 ms` | `< 1.5 ms` |
 
-| Phase Field | Measures | Root Causes & Fixes |
+| Phase Field | Measures | Root Causes and Fixes |
 | :--- | :--- | :--- |
 | `phase.input_ms` | Hit-test, routing, L2 handlers | Sync I/O or heavy work inside event handlers. Move I/O to `ui.Task`; target nodes directly via O(1) `Ref.Focus()`. |
-| `phase.animate_ms` | `ChannelBank` tick & patch | Thousands of active channels or heavy `OnSettle`. Inspect `active_channels`. |
-| `phase.build_ms` | L2 builders & reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, or `AnimateValue`. Run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
+| `phase.animate_ms` | `ChannelBank` tick and patch | Thousands of active channels or heavy `OnSettle`. Inspect `active_channels`. |
+| `phase.build_ms` | L2 builders and reconciliation | `root_rebuild: true` from root `State.Get`, `win.Update`, `Env()` churn, or `AnimateValue`. Run `etch ctl callsites on`, `scopes`, `jank bundle 3`. |
 | `phase.layout_ms` | Flex/grid, shaping, virtualization | `layout_cycle`, unvirtualized text/lists, or oversized dirty scopes. Check `etch ctl warnings`; use `TextSource` / `DocLayout` / `ui.For` / `ui.ForN` (`ForOpts{UniformExtent: ...}`). |
 | `phase.compile_ms` | Delta packing + `RDGCompiler` | Deep `Isolate` nesting (`> 4`), `full_damage` (> 55%), high item count. |
 | `phase.render_ms` | Resource sync + `gpu_encode_ms` | Compare to `gpu_encode_ms` and `UploadedBytes` / `StagedCopies`. |
-| `phase.gpu_encode_ms` | Command recording & uploads | LRU thrash (> 128 MiB), atlas churn, `scratch_rt_bytes > 2 MiB`, wide `BackdropFilters(ui.FilterBlur(...))`, inline `WithSoftware` closures. |
-| `phase.gpu_present_ms` | Drawable acquire & present wait | Overdraw, huge blur ROI, live-resize `presentsWithTransaction`, VSync backpressure. Export Perfetto trace. |
-| `phase.access_ms` | Accessibility diff & OS bridge | Unvirtualized giant lists. Virtualize with `ui.For` / `ui.ForN`. |
+| `phase.gpu_encode_ms` | Command recording and uploads | LRU thrash (> 128 MiB), atlas churn, `scratch_rt_bytes > 2 MiB`, wide `BackdropFilters(ui.FilterBlur(...))`, inline `WithSoftware` closures. |
+| `phase.gpu_present_ms` | Drawable acquire and present wait | Overdraw, huge blur ROI, live-resize `presentsWithTransaction`, VSync backpressure. Export Perfetto trace. |
+| `phase.access_ms` | Accessibility diff and OS bridge | Unvirtualized giant lists. Virtualize with `ui.For` / `ui.ForN`. |
 
 ---
 
-## Reactive Tiers & Engine Limits
+## Reactive Tiers and Engine Limits
 
 | Primitive | Tier | Rebuilds Go? | Upload Path | Best For |
 | :--- | :---: | :---: | :--- | :--- |
-| `ChannelBank` (`Animate`, `Interactive`, `Presence`, `Spring`, `Transition`, `Tween`, `Bind`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press/focus, implicit property & FLIP transitions, scroll physics. |
+| `ChannelBank` (`Animate`, `Interactive`, `Presence`, `Spring`, `Transition`, `Tween`, `Bind`) | **L1** | **No** | `SceneUploadPatchOnly` | Continuous motion, hover/press/focus, implicit property and FLIP transitions, scroll physics. |
 | `ui.State[T]` | **L2** | **Yes** (reading scopes) | `SceneUploadDelta` | Discrete state changes, selection, text, routes. |
 | `ui.AnimateValue` | **L1 → L2** | **Yes** (every moving frame) | `SceneUploadDelta` | Rare animated values driving layout geometry. |
 
 ::callout{type="important" title="Verified runtime limits"}
-- **Per-scope expression caps (`ui/view.go`):** Max :hl[511]{color="amber"} reactive color expressions and :hl[1,023]{color="amber"} reactive channel expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.
+- **Per-scope expression caps (`ui/view.go`):** Max **511** reactive color expressions and **1,023** reactive channel expressions per `ui.Scope`. Overflow degrades silently to static values — split dense dashboards into smaller scopes.
 - **Frame `dt` clamp (`ui/view.go`):** Clamped to `[1ms, 33ms]` so springs never explode after OS sleep or debugger pauses.
-- **Focus lookup & subscriptions (`ui/focus.go`):** `Ref.Focus()` is O(1) (inline on the UI thread, auto-marshaled off-thread), and `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` subscribe only to that node or subtree's focus state.
+- **Focus lookup and subscriptions (`ui/focus.go`):** `Ref.Focus()` is O(1) (inline on the UI thread, auto-marshaled off-thread), and `Ref.IsFocused(c)` / `IsFocusVisible(c)` / `FocusWithin(c)` subscribe only to that node or subtree's focus state.
 ::
 
 ---
@@ -212,7 +212,7 @@ go tool etch trace gen-test trace.json -o perf_replay_test.go --pkg myapp_test -
 
 ---
 
-## Device-Loss & Backend Fallback
+## Device-Loss and Backend Fallback
 
 Startup order (`pref = "auto"`): macOS `Metal → Vulkan → Software`; Windows `Direct3D 12 → Software`; Linux `Vulkan → Software`.
 
@@ -236,7 +236,7 @@ stateDiagram-v2
 
 ---
 
-## Observability & Production Rules
+## Observability and Production Rules
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -257,6 +257,6 @@ Rules to stay on the fast path:
 
 ## See Also
 
-- [Architecture Overview](../getting-started/architecture.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md) · [Motion & Springs](../motion-and-kit/motion.md)
-- [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch ctl` Automation](../tooling-and-testing/ctl-automation-and-probing.md)
-- [API Reference: `etch` & `ui`](../../reference/etch-and-ui-api.md) · [`gfx/gpu`](../../reference/gfx-sys-native-api.md)
+- [Architecture Overview](../../reference/architecture.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md) · [Motion and Springs](../motion/motion.md)
+- [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch ctl` Automation](../tooling-and-testing/ctl-automation-and-probing.md)
+- [API Reference: `etch` and `ui`](../../reference/etch-and-ui-api.md) · [`gfx/gpu`](../../reference/gfx-api.md)

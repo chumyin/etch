@@ -9,7 +9,7 @@ layout = "landing"
 
 The same dashboard built in Etch and seven other frameworks, driven by real input in [GUI Bench](https://github.com/huacnlee/gui-bench).
 
-Run on DGX Spark (`ARM64` · `NVIDIA Vulkan 1.4.341` · 1280×800 @ 144 Hz). [Test conditions & driver notes ↓](#conditions)
+Run on DGX Spark (`ARM64` · `NVIDIA Vulkan 1.4.341` · 1280×800 @ 144 Hz). [Test conditions and driver notes ↓](#conditions)
 
 ::benchmark
 +++
@@ -35,7 +35,7 @@ default_size = "3000"
 +++
 ::
 
-## Frame headroom & budget
+## Frame headroom and budget
 
 Per-frame CPU cost, vblank slack, GPU fence latency, and partial damage inside the 144 Hz (6.94 ms) ceiling at the selected size.
 
@@ -48,7 +48,7 @@ default_size = "3000"
 +++
 ::
 
-## Test conditions & run notes {#conditions}
+## Test conditions and run notes {#conditions}
 
 ::benchmark-meta
 +++
@@ -74,7 +74,7 @@ For GUI benchmarks, split **hardware topology** from **driver stack**:
 | Metric group | Behaves like | Why |
 | --- | --- | --- |
 | Steady-state runtime (`scroll`, `fling`, `live`, `resize`, partial damage) | **iGPU / UMA** (like Apple Silicon) | GB10 shares 121 GB unified LPDDR5x with Grace — no PCIe bus separating RAM and VRAM. |
-| Cold-start & GPU memory footprint | **NVIDIA desktop dGPU** | Proprietary driver `580.173.02` adds heavier Vulkan device/pipeline init and baseline driver memory than Intel/AMD Mesa (`ANV`/`RADV`) or Metal. |
-| `nsh` / `nsh-rs` vs Vulkan frameworks (startup & GPU mem) | **OpenGL (`ngl`) vs Vulkan** | `nsh-platform-linux` forces `GSK_RENDERER=ngl` on NVIDIA, while `etch`, `mygo`, `zgui`, `gpui`, and `egui` run on NVIDIA Vulkan. |
+| Cold-start and GPU memory footprint | **NVIDIA desktop dGPU** | Proprietary driver `580.173.02` adds heavier Vulkan device/pipeline init and baseline driver memory than Intel/AMD Mesa (`ANV`/`RADV`) or Metal. |
+| `nsh` / `nsh-rs` vs Vulkan frameworks (startup and GPU mem) | **OpenGL (`ngl`) vs Vulkan** | `nsh-platform-linux` forces `GSK_RENDERER=ngl` on NVIDIA, while `etch`, `mygo`, `zgui`, `gpui`, and `egui` run on NVIDIA Vulkan. |
 
 Compare **steady-state runtime** freely within this run. Treat **startup** (`193–207 ms` GL vs `484–762 ms` Vulkan at 3,000 rows) and **GPU memory** as reflecting the NVIDIA GL/Vulkan split rather than framework overhead alone, and avoid comparing absolute startup or RSS directly with Intel/AMD Mesa runs such as the [original article](https://blog.zortax.de/posts/benchmarking-gui-frameworks).

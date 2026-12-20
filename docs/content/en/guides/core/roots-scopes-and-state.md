@@ -1,15 +1,15 @@
 +++
 title = "Roots, Scopes, and State"
-nav_title = "Roots, Scopes & State"
+nav_title = "Roots, Scopes, and State"
 description = "Understand ui.Root's retained arena, fine-grained ui.Scope and ui.Memo invalidation, zero-value embeddable State/Ref/ScrollState, ui.Use[T], keyed virtualized ui.For/ui.ForN, top-down environment cascade, targeted O(1) focus reads, ui.Task, c.WakeAfter, and thread-safety rules."
 badge = "L2"
 +++
 
 # Roots, Scopes, and State
 
-Package `ui` (`ekesti.dev/etch/ui`) :badge[L2]{variant="info"} is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.Root` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes while delegating 60–120 Hz physics, hover/press/focus transitions, and scroll inertia directly to L1 `ChannelBank`.
+Package `ui` (`ekesti.dev/etch/ui`) is Etch's retained-arena UI layer. Builders are plain Go functions taking `*ui.Ctx`; `ui.Root` maintains persistent nodes, scopes, layout caches, and GPU segments, rebuilding only affected scopes while delegating 60–120 Hz physics, hover/press/focus transitions, and scroll inertia directly to L1 `ChannelBank`.
 
-## Two-Tier Execution Architecture & The One Signature Rule
+## Two-Tier Execution Architecture and The One Signature Rule
 
 `ui.Root` stores live nodes in **256-slot paged parallel slabs** (SoA) with generation-tagged `NodeID`s:
 
@@ -30,7 +30,7 @@ parts = [
   { id = "set", at = [0.5, 2.2], size = [9.5, 4], label = "State.Set(v)", note = "any goroutine", fill = "solid" },
   { id = "scope", at = [13.5, 2.2], size = [12, 4], label = "Dirty L2 Scope", note = "reconcile · layout" },
   { id = "seg", at = [29, 2.2], size = [12, 4], label = "Emit Segment", note = "reuse clean subtrees" },
-  { id = "l1", at = [0.5, 8.8], size = [18, 4.2], label = "L1 Motion & Input", note = "Animate · Interactive · Scroll", fill = "dots" },
+  { id = "l1", at = [0.5, 8.8], size = [18, 4.2], label = "L1 Motion and Input", note = "Animate · Interactive · Scroll", fill = "dots" },
   { id = "bank", at = [22.5, 8.8], size = [18.5, 4.2], label = "L1 ChannelBank", note = "60–120 Hz GPU · 0 rebuilds", fill = "hatch", accent = true },
   { id = "gpu", at = [44.5, 5.4], size = [11, 4.2], label = "GPUScene", note = "dirty ranges only", fill = "solid" },
 ]
@@ -98,7 +98,7 @@ Disables dev inspector hooks (set automatically on child flyouts).
 ### Build-Pass Lifetimes Rule
 
 ::callout{type="caution" title="Build-pass scratch arena lifetimes"}
-`*ui.Ctx`, `ui.Node`, `ui.Channel`, and reactive `ui.Color` values point into :hl[per-frame scratch arenas]{color="red"} valid only during the synchronous build pass. Never store them in structs or goroutines — persist `*ui.State[T]`, `*ui.Ref`, and `*ui.ScrollState` instead.
+`*ui.Ctx`, `ui.Node`, `ui.Channel`, and reactive `ui.Color` values point into **per-frame scratch arenas** valid only during the synchronous build pass. Never store them in structs or goroutines — persist `*ui.State[T]`, `*ui.Ref`, and `*ui.ScrollState` instead.
 ::
 
 ## Fine-Grained Invalidation: `Scope` and `Memo`
@@ -273,7 +273,7 @@ ui.For(c, notes, func(n Note) string { return n.ID }, func(c *ui.Ctx, n Note) {
 })
 ```
 
-- **Keyed reconciliation & automatic comparable auto-diff:** Surviving items keep their retained arena subtrees, focus, `Use`, and animations intact across inserts, deletes, and reorders. When `T` is a **comparable** Go type (e.g. a value struct `Note`), `ui.For` automatically diffs `item != prevItem` on parent rebuild with **zero allocations**, so updated value structs re-render automatically while unchanged rows skip in O(1)! (For pointer or non-comparable slice items containing mutable fields, read reactive `*ui.State[...]` inside `render`.)
+- **Keyed reconciliation and automatic comparable auto-diff:** Surviving items keep their retained arena subtrees, focus, `Use`, and animations intact across inserts, deletes, and reorders. When `T` is a **comparable** Go type (e.g. a value struct `Note`), `ui.For` automatically diffs `item != prevItem` on parent rebuild with **zero allocations**, so updated value structs re-render automatically while unchanged rows skip in O(1)! (For pointer or non-comparable slice items containing mutable fields, read reactive `*ui.State[...]` inside `render`.)
 - **Automatic O(log N) lazy virtualization:** When `ui.For` runs inside a bounded scrollable `Col` or `Row`, Etch automatically backs the list with a **Fenwick prefix tree**, deferring off-screen items beyond the overscan window and measuring variable item heights incrementally on demand.
 
 ### `ui.ForN` (Count-Indexed Virtualized List)
@@ -339,9 +339,9 @@ ui.Text(c, "Hello").Fg(theme.Text)
 
 ### Choosing Between `State`, `UseState`, `Use`, and `Provide`
 
-| API | Ownership & Lifetime | Scope Invalidation | Best For |
+| API | Ownership and Lifetime | Scope Invalidation | Best For |
 | :--- | :--- | :--- | :--- |
-| **`ui.State[T]`** (embedded) / **`ui.NewState(v)`** | App model / outside builder; lives until GC'd; shareable across windows & flyouts. | Only scopes calling `.Get(c)`. | Application state, document models, multi-window shared state, background service bridges. |
+| **`ui.State[T]`** (embedded) / **`ui.NewState(v)`** | App model / outside builder; lives until GC'd; shareable across windows and flyouts. | Only scopes calling `.Get(c)`. | Application state, document models, multi-window shared state, background service bridges. |
 | **`ui.Use[T](c, init...)`** | Component-local `*T` struct; disposed via `Dispose()`/`Close()` on unmount. | Depends on `ui.State[T]` fields inside `T`. | Grouping a widget's `State`, `Ref`, `ScrollState`, and cleanup handles into 1 allocation. |
 | **`ui.UseState(c, v)`** | Component-local `*ui.State[T]` with non-zero initial value; disposed on unmount. | Only scopes calling `.Get(c)`. | Single local primitive flag or counter inside a small widget. |
 | **`ui.Provide(c, key, val, body)`** | Value (or `*ui.State[T]` pointer) pushed from an ancestor during build. | Invalidates clean descendant `Memo`/`For` scopes reading `key` when `val` changes. | Design tokens, section theme overrides, ambient `EnvFg()`/`EnvDisabled()`, feature flags. |
@@ -468,7 +468,7 @@ func SaveDocumentBar(c *ui.Ctx, doc *ui.State[string]) {
 }
 ```
 
-## Declarative Time & Deadlines (`c.WakeAfter`)
+## Declarative Time and Deadlines (`c.WakeAfter`)
 
 Instead of spawning `time.Ticker` goroutines or juggling positional timer hooks, Etch runs a **single min-heap timer scheduler** per `ui.Root`, integrated directly with `c.Now()` and `uitest`'s deterministic virtual clock.
 
@@ -523,7 +523,7 @@ Etch has **no `ui.Dispatch` function**—background goroutines push state direct
 | `*ui.State[T]` (`Peek`, `Set`, `Touch`) | :badge[Goroutine-safe]{variant="tip"} | Mutex-protected; wakes subscribed scopes automatically. |
 | `*ui.Ref` commands (`Focus`, `Blur`, `ScrollIntoView`, `RequestDraw`) | :badge[Goroutine-safe]{variant="tip"} | Zero-alloc inline fast-path on UI thread; auto-marshals via `Root.Post` from background goroutines. |
 | `*ui.ScrollState` (`Offset`, `ScrollTo`, `AnimateTo`, `ScrollBy`, `ApplyScroll`, `ContentSize`, `ViewportSize`) | :badge[Goroutine-safe]{variant="tip"} | Mutex-protected. (`OffsetX/Y(c)` and `ProgressX/Y(c)` take `*ui.Ctx` and are build-pass only.) |
-| `*ui.Root` resource, post & task methods | :badge[Goroutine-safe]{variant="tip"} | `Post`, `RequestFrame`, `UploadImage`, `UploadImageBytes`, `DeleteImage`, `Register/Update/DeleteTexture`, `Register/Update/DeleteMaterial`, `UseShader`, `ActiveTasks`, `WaitTasks`. |
+| `*ui.Root` resource, post and task methods | :badge[Goroutine-safe]{variant="tip"} | `Post`, `RequestFrame`, `UploadImage`, `UploadImageBytes`, `DeleteImage`, `Register/Update/DeleteTexture`, `Register/Update/DeleteMaterial`, `UseShader`, `ActiveTasks`, `WaitTasks`. |
 | `*text.System` (`gfx/text`) | :badge[Goroutine-safe]{variant="tip"} | Internally synchronized for shaping and font lookup. |
 | `etch.App` / `*etch.Window` / `etch.Screen` | :badge[Goroutine-safe]{variant="tip"} | Transparently marshaled to the OS main thread (except `etch.App.Run()`, which must run on `main()`). |
 | `*ui.Ctx`, `ui.Node`, `ui.Channel`, reactive `ui.Color`, `*ui.Canvas`, and any method taking `c *ui.Ctx` | :badge[UI thread only]{variant="warning"} | Build/draw pass only; per-frame scratch arenas. Never store across frames or pass to goroutines. |
@@ -540,7 +540,7 @@ Etch does **not** recover panics inside UI builders, event handlers, `ui.Task` g
 | **`st.Get(c)` inside narrow `ui.Scope` / `ui.Memo`** | Yes (only subscribed scopes) | Only if layout facets changed | Data, live counters/text, colors, conditional branches, structural/list updates. |
 | **`h.Animate(ui.Anim{...})`** | **No** (after commit) | **No** | Implicit GPU transitions on `Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, and FLIP `Layout`/`Size`. |
 | **`h.Interactive(ui.Interactive{...})`** | **No** | **No** | Zero-idle-cost GPU hover, press, and focus-visible transitions (`Bg`, `Fg`, `Border`, `Opacity`, `Scale`, `Translate`). |
-| **`ui.Spring` / `ui.Transition` + `h.Bind().*`** | **No** | **No** | Synchronized multi-node 60–120 Hz curves, scroll-linked parallax, custom progress tracks in L1 [`ChannelBank`](../motion-and-kit/motion.md). |
+| **`ui.Spring` / `ui.Transition` + `h.Bind().*`** | **No** | **No** | Synchronized multi-node 60–120 Hz curves, scroll-linked parallax, custom progress tracks in L1 [`ChannelBank`](../motion/motion.md). |
 | **`ref.RequestDraw()`** | **No** | **No** | Re-recording a custom [`Node.Draw`](../graphics-and-shaders/canvas-images-and-svg.md) / `DrawOver` canvas (charts, waveforms, CAD viewports). |
 | **`win.Invalidate()` / `win.Update(fn)`** | Yes (marks root scope dirty) | Yes | Coarse fallback when mutating non-`ui.State` Go structs. |
 
@@ -556,5 +556,5 @@ Etch does **not** recover panics inside UI builders, event handlers, `ui.Task` g
 
 ## See Also
 
-- [App & Windows](./app-and-windows.md) · [Layout](./layout.md) · [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md)
-- [Architecture](../getting-started/architecture.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)
+- [App and Windows](./app-and-windows.md) · [Layout](./layout.md) · [Motion](../motion/motion.md) · [Presence and FLIP](../motion/presence-and-flip.md)
+- [Architecture](../../reference/architecture.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

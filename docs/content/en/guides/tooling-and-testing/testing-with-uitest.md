@@ -7,7 +7,7 @@ badge = "Headless"
 
 # Testing with `ui/uitest`
 
-`ekesti.dev/etch/ui/uitest` drives real retained `ui.Root` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — with :hl[no OS windows, no display server, and no live GPU]{color="green" variant="soft"} :badge[Virtual Clock]{variant="info"} :badge[Race-Clean]{variant="tip"}.
+`ekesti.dev/etch/ui/uitest` drives real retained `ui.Root` trees, L1 `Surface` layout/hit-testing/motion channels, accessibility trees, OS flyouts, and offscreen rendering inside standard `go test` — race-clean, virtual-clock driven, with no OS windows, no display server, and no live GPU.
 
 ## How `TestRoot` Executes
 
@@ -188,7 +188,7 @@ type Node struct {
 
 For low-level retained attributes (`NodeID`, padding, clip, rebuild counts), call `tv.Root().Dev().TreeSnapshot()`.
 
-## Synthetic Input & Environment Overrides
+## Synthetic Input and Environment Overrides
 
 High-level helpers advance the virtual clock realistically, dispatch OS-ordered events, and step a `16ms` frame automatically.
 
@@ -205,7 +205,7 @@ High-level helpers advance the virtual clock realistically, dispatch OS-ordered 
 | `Scroll` | `Scroll(x, y, dx, dy)` | Move and dispatch `PointerScroll` delta. |
 | `LookUp` | `LookUp(x, y)` | Dispatch `PointerLookUp` (dictionary lookup). |
 
-### Keyboard, Focus, Text & Accessibility
+### Keyboard, Focus, Text and Accessibility
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -234,7 +234,7 @@ if !out.Consumed() {
 }
 ```
 
-### Environment & Viewport Overrides
+### Environment and Viewport Overrides
 
 ```go [env_override_test.go]
 tv.Resize(480, 800, 2.0) // DIPs + DPI scale
@@ -251,13 +251,13 @@ tv.OverrideEnv(uitest.EnvOverride{
 tv.ResetEnvOverrides()
 ```
 
-## Virtual Clock, Motion & Async Tasks
+## Virtual Clock, Motion and Async Tasks
 
 The virtual clock starts at `0`, making springs, tweens, and presence lifecycles deterministic across machines.
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
-| `StepFrame` | `StepFrame(dt time.Duration) bool` | Advance clock, run L2 rebuilds, L1 [`ChannelBank`](../motion-and-kit/motion.md), and offscreen render; returns `true` if rendered. |
+| `StepFrame` | `StepFrame(dt time.Duration) bool` | Advance clock, run L2 rebuilds, L1 [`ChannelBank`](../motion/motion.md), and offscreen render; returns `true` if rendered. |
 | `Advance` | `Advance(dt time.Duration) time.Duration` | Advance clock without stepping a frame. |
 | `Settle` | `Settle(maxFrames ...int) int` | Step `16ms` frames until clean or `maxFrames` (default `60`). |
 | `IdleStatus` | `IdleStatus() uitest.IdleStatus` | Counters: `Idle`, `ActiveChannels`, `ActiveInteractiveLeases`, `PendingScopes`, `ActiveTasks`, `ActiveTimers`. |
@@ -277,7 +277,7 @@ if st := tv.IdleStatus(); !st.Idle {
 
 ## Testing OS-Backed `Flyout`s (`MockFlyoutHost`)
 
-Call `tv.EnableFlyouts()` to intercept `ui.Flyout` / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md) windows headlessly through the real `Surface` bridge. Each `*MockFlyout` exposes `Spec`, `Parent`, `Width`, `Height`, `Shown`, `Closed`, and `Show`, `Focus`, `SetAnchor`, `Invalidate`, `Close`, `OnClose`, `StepFrame`, `DispatchEvent`, and `AccessTree`.
+Call `tv.EnableFlyouts()` to intercept `ui.Flyout` / [`kit/overlay`](../kit/overlays-and-focus.md) windows headlessly through the real `Surface` bridge. Each `*MockFlyout` exposes `Spec`, `Parent`, `Width`, `Height`, `Shown`, `Closed`, and `Show`, `Focus`, `SetAnchor`, `Invalidate`, `Close`, `OnClose`, `StepFrame`, `DispatchEvent`, and `AccessTree`.
 
 ```go [flyout_test.go]
 func TestContextMenuFlyout(t *testing.T) {
@@ -317,7 +317,7 @@ func TestContextMenuFlyout(t *testing.T) {
 }
 ```
 
-## Golden-Image & Parity Testing
+## Golden-Image and Parity Testing
 
 `tv.Screenshot()` returns an unpremultiplied `*image.NRGBA`. For custom comparisons, use `uitest.CompareGolden(got, want, opts)` → `(diffCount, maxDelta, firstX, firstY)`.
 
@@ -380,9 +380,9 @@ Diagnostics default to **on** in `uitest` (disable via `TestRootOpts.DisableDiag
 
 ## See Also
 
-- [CLI Reference (`etch`)](./cli-reference.md) — `go tool etch trace gen-test`
-- [Automation, Control Plane & Probing (`etch ctl`)](./ctl-automation-and-probing.md)
-- [Live Mode & DevTools Workbench](./live-mode-and-devtools.md)
-- [Flyouts & Portals](../core/flyouts-and-portals.md)
-- [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md)
+- [CLI Reference (`etch`)](../../reference/cli.md) — `go tool etch trace gen-test`
+- [Automation, Control Plane, and Probing (`etch ctl`)](./ctl-automation-and-probing.md)
+- [Live Mode and DevTools Workbench](./live-mode-and-devtools.md)
+- [Flyouts and Portals](../core/flyouts-and-portals.md)
+- [Input, Focus, and Drag-and-Drop](../core/input-focus-and-dnd.md)
 - [API Reference: `ui/uitest`](../../reference/motion-and-testing-api.md#uiuitest)

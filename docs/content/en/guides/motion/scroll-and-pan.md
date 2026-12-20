@@ -1,26 +1,24 @@
 +++
-title = "Scroll, Pan, Sticky & Panes"
-nav_title = "Scroll, Pan & Panes"
-description = "GPU-bound inertial scrolling, scroll-linked channels, sticky headers, pointer pan gestures, and headless ScrollArea and SplitPane widgets."
-badge = "L1 + L3"
+title = "Scroll, Sticky, and Pan"
+nav_title = "Scroll and Pan"
+description = "GPU-bound inertial scrolling, scroll-linked channels, sticky headers, and pointer pan gestures."
+badge = "L1"
 +++
 
-# Scroll, Pan, Sticky & Panes
+# Scroll, Sticky, and Pan
 
-Scrolling, rubber-band overscroll, momentum edge capture, discrete wheel smoothing, and sticky clamping run directly inside L1 [`ChannelBank`](./motion.md) with :hl[zero L2 rebuilds]{color="green" variant="soft"}. Package `ui` adds `Node.OnPan` drag gestures, and `kit/pane` supplies headless `ScrollArea` and `SplitPane` (see [L3 Kit Overview](./kit-overview.md)).
+Scrolling, rubber-band overscroll, momentum edge capture, discrete wheel smoothing, and sticky clamping run directly inside L1 [`ChannelBank`](./motion.md) with zero L2 rebuilds. Package `ui` also provides `Node.OnPan` drag gestures. For headless scrollbars and resizable split views, see [`kit/pane`](../kit/pane.md).
 
 ```go [imports.go]
 import (
 	"fmt"
 
-	"ekesti.dev/etch/kit/focus"
-	"ekesti.dev/etch/kit/pane"
 	"ekesti.dev/etch/sys/input"
 	"ekesti.dev/etch/ui"
 )
 ```
 
-## Scroll Geometry, Sticky Clamping & Rubber-Band Physics
+## Scroll Geometry, Sticky Clamping and Rubber-Band Physics
 
 ::blueprint
 +++
@@ -51,7 +49,7 @@ dims = [
 +++
 ::
 
-## GPU-Bound Scrolling (`Node.Scroll` & `ui.ScrollState`)
+## GPU-Bound Scrolling (`Node.Scroll` and `ui.ScrollState`)
 
 `.Scroll()` automatically clips children with `ui.ClipRect` unless an explicit clip mode is set (add `.Clip(ui.ClipRounded)` only when pairing with `.Radius(...)`).
 
@@ -79,7 +77,7 @@ type = "warning"
 title = "Two scrollport layout rules (ui/layout.go)"
 +++
 1. **Bound the scroll axis.** A vertical `.Scroll()` with `H(ui.Auto)` / `H(ui.Hug)` expands to hug all children (`maxScroll == 0`), never scrolls, and disables `ui.For` virtualization. Use `Px`, `Flex(1)`/`Fill` inside a bounded parent, or `MaxH`.
-2. **Never place `Fill`, `Pct`, or `ui.Spacer` along the scroll axis (:hl[`1e6` DIP trap]{color="red" variant="soft"}).** `.Scroll()` passes `scrollUnbounded = 1e6` DIPs on its scroll axis, inflating those children to 1,000,000 DIPs. Size scroll-axis children with `Hug`, `Auto`, or `Px`.
+2. **Never place `Fill`, `Pct`, or `ui.Spacer` along the scroll axis (**`1e6` DIP trap**).** `.Scroll()` passes `scrollUnbounded = 1e6` DIPs on its scroll axis, inflating those children to 1,000,000 DIPs. Size scroll-axis children with `Hug`, `Auto`, or `Px`.
 ::
 
 - **Trackpad / touch**: 1:1 tracking inside `[MinOffset, MaxOffset]`, hyperbolic rubber-band resistance (`OverscrollResist: 0.55`, auto `OverscrollLimit = clamp(viewport * 0.30, 32, 180)` DIPs), and momentum edge capture into the bounce spring.
@@ -173,7 +171,7 @@ type = 'func(x, y float32)'
 Invoked when scroll offset changes. Avoid mutating root `ui.State` inside; prefer L1 `OffsetY(c)` / `ProgressY(c)`.
 ::
 
-### `*ui.ScrollState` & Scroll-Linked Channels
+### `*ui.ScrollState` and Scroll-Linked Channels
 
 `*ui.ScrollState` mutation and query methods are mutex-protected and **goroutine-safe** (commands before first layout are queued). `OffsetX/Y(c)` and `ProgressX/Y(c)` require an active UI-thread `*ui.Ctx`.
 
@@ -369,266 +367,19 @@ func PanZoomCanvas(c *ui.Ctx, content func()) ui.Node {
 }
 ```
 
-## `kit/pane`: `ScrollArea` & `SplitPane`
-
-### `pane.ScrollArea`
-
-```go
-func ScrollArea(
-	c *ui.Ctx,
-	scroll *ui.ScrollState,
-	renderContent func(c *ui.Ctx),
-	opts ...ScrollAreaOpts,
-) ui.Node
-```
-
-`RoleScroll` viewport with overlaid scrollbars bound directly to `scroll.ProgressY(c)` / `ProgressX(c)` (zero L2 rebuilds during wheel/trackpad scrolling). Track click jumps, thumb drag captures pointer, and RTL flips vertical bars to the left edge.
-
-::param-field
-+++
-name = "Axes"
-type = 'ui.ScrollAxes'
-default = "ScrollVertical"
-+++
-Scrollable axes.
-::
-
-::param-field
-+++
-name = "Dir"
-type = 'ui.Dir'
-default = "DirAuto"
-+++
-Explicit LTR/RTL override (`DirAuto` reads `c.Env().RightToLeft`).
-::
-
-::param-field
-+++
-name = "MinThumbSize"
-type = 'float32'
-default = "24"
-+++
-Minimum thumb length in DIPs.
-::
-
-::param-field
-+++
-name = "ScrollbarSize"
-type = 'float32'
-default = "8"
-+++
-Track thickness in DIPs (or derived from `Scrollbar.Thickness`/`HoverThickness`).
-::
-
-::param-field
-+++
-name = "ScrollOpts"
-type = 'ui.ScrollOpts'
-+++
-Physics, snap points, and `OnOffset` forwarded to `Node.Scroll`.
-::
-
-::param-field
-+++
-name = "Scrollbar"
-type = 'pane.ScrollbarStyle'
-+++
-Built-in overlay config (`Enabled`, `ThumbColor`, `HoverColor`, `TrackColor`, `Thickness: 6`, `HoverThickness`, `Inset: 2`, `EndInset`, `Radius`, `AutoHide`, `IdleDelay: 800ms`, `FadeDuration: 200ms`, `ReserveGutter`).
-::
-
-::param-field
-+++
-name = "Label / Description / TestID"
-type = 'string'
-+++
-Accessibility metadata on `RoleScroll`.
-::
-
-::param-field
-+++
-name = "RenderVBar / RenderHBar"
-type = 'func(*ui.Ctx, ScrollbarParts)'
-+++
-Custom renderers receiving `ScrollbarParts{Orientation, Track, Thumb, Progress, Opacity, ThumbSize, ThumbOffset, MaxOffset, Visible, Dragging, Hovered, Active}`.
-::
-
-::code-group
-
-```go [builtin_overlay.go]
-scroll := ui.Use[ui.ScrollState](c)
-pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
-	renderDocument(c)
-}, pane.ScrollAreaOpts{
-	Axes:  ui.ScrollVertical,
-	Label: "Document",
-	Scrollbar: pane.ScrollbarStyle{
-		Enabled:        true,
-		AutoHide:       true,
-		Thickness:      6,
-		HoverThickness: 8,
-		ReserveGutter:  false,
-	},
-}).Fill()
-```
-
-```go [custom_headless.go]
-scroll := ui.Use[ui.ScrollState](c)
-pane.ScrollArea(c, scroll, renderDocument, pane.ScrollAreaOpts{
-	Scrollbar: pane.ScrollbarStyle{AutoHide: true, ReserveGutter: true},
-	RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
-		if !bar.Visible {
-			return
-		}
-		bar.Track.Bg(ui.RGBA(1, 1, 1, 0.04))
-		col := ui.RGBA(1, 1, 1, 0.25)
-		if bar.Hovered || bar.Dragging {
-			col = ui.RGBA(1, 1, 1, 0.55)
-		}
-		bar.Thumb.PadXY(2, 0).Body(func() {
-			ui.Box(c).Fill().Radius(3).Bg(col)
-		})
-	},
-}).Fill()
-```
-
-::
-
-### `pane.SplitPane`
-
-```go
-func SplitPane(
-	c *ui.Ctx,
-	ratio *ui.State[float32],
-	renderFirst func(c *ui.Ctx, h ui.Node),
-	renderSecond func(c *ui.Ctx, h ui.Node),
-	renderSash func(c *ui.Ctx, h ui.Node, st SashState),
-	opts ...SplitPaneOpts,
-) ui.Node
-```
-
-Two-pane resizable container with a focusable `RoleSplitter` sash (`SashState{Ratio, Dragging, Hovered, Focused, Collapsed, Index}`).
-
-::param-field
-+++
-name = "Orientation"
-type = 'focus.Orientation'
-default = "focus.Horizontal"
-+++
-`Horizontal` (left/right) or `Vertical` (top/bottom).
-::
-
-::param-field
-+++
-name = "MinFirst / MinSecond"
-type = 'float32'
-+++
-Minimum DIP extents converted to live ratio bounds.
-::
-
-::param-field
-+++
-name = "MinRatio / MaxRatio"
-type = 'float32'
-default = "0 / 1"
-+++
-Ratio clamps in `[0..1]`.
-::
-
-::param-field
-+++
-name = "SashSize"
-type = 'float32'
-default = "6"
-+++
-Divider thickness in DIPs.
-::
-
-::param-field
-+++
-name = "Step / LargeStep"
-type = 'float32'
-default = "0.02 / 0.10"
-+++
-Arrow and :kbd[Shift]+Arrow keyboard step fractions.
-::
-
-::param-field
-+++
-name = "DefaultRatio"
-type = 'float32'
-default = "0.5"
-+++
-Fallback initial ratio and double-click reset target (`> 0`).
-::
-
-::param-field
-+++
-name = "Collapsible"
-type = 'bool'
-default = "false"
-+++
-Lets :kbd[Enter] or AT `AccessCollapse`/`AccessExpand` collapse the first pane to `0`.
-::
-
-::param-field
-+++
-name = "Disabled / Label / Description / TestID"
-type = 'bool / string'
-+++
-Input lock and `RoleSplitter` accessibility metadata.
-::
-
-::param-field
-+++
-name = "OnChange / OnDragEnd"
-type = 'func(float32)'
-+++
-Continuous ratio callback and pointer-release callback.
-::
-
-- **Inputs**: Drag captures pointer (`CursorResizeEW` / `CursorResizeNS`); double-click resets to `DefaultRatio`; :kbd[←] / :kbd[→] (or :kbd[↑] / :kbd[↓]) step by `Step` (+ :kbd[Shift] for `LargeStep`); :kbd[Home] / :kbd[End] jump to bounds; :kbd[Enter] toggles collapse.
-- **AT**: `RoleSplitter` exposing `0..100%`, `ActionIncrement`, `ActionDecrement`, `ActionSetValue`, and `ActionExpand`/`ActionCollapse`.
-
-```go [split_pane.go]
-ratio := ui.UseState(c, float32(0.25))
-
-pane.SplitPane(c, ratio,
-	func(c *ui.Ctx, h ui.Node) {
-		h.Bg(ui.Hex(0x0F172A)).Body(func() { renderSidebar(c) })
-	},
-	func(c *ui.Ctx, h ui.Node) {
-		h.Bg(ui.Hex(0x111827)).Body(func() { renderEditor(c) })
-	},
-	func(c *ui.Ctx, h ui.Node, st pane.SashState) {
-		col := ui.Hex(0x1E293B)
-		if st.Dragging || st.Hovered || st.Focused {
-			col = ui.Hex(0x3B82F6)
-		}
-		h.Bg(col)
-	},
-	pane.SplitPaneOpts{
-		MinFirst:     180,
-		MinSecond:    320,
-		DefaultRatio: 0.25,
-		Collapsible:  true,
-		Label:        "Resize sidebar",
-	},
-).Fill()
-```
-
 ## Pitfalls
 
 | Pitfall | Detail | Fix |
 | --- | --- | --- |
 | **Goroutine safety** | `*ui.ScrollState` commands and `*ui.Ref` commands (`ScrollIntoView`, `Focus`, `Blur`, `RequestDraw`) are goroutine-safe; channel bindings `OffsetX/Y(c)` and `ProgressX/Y(c)` require an active UI-thread `*ui.Ctx`. | Call `OffsetX/Y(c)` and `ProgressX/Y(c)` only during build passes. |
-| **Sticky clipping & paint order** | `.Clip(ui.ClipRounded)` on an inner section moves with the section; missing `ZOrder` lets siblings paint over sticky headers; lookup stops at `Node.Portal`. | Put `.Clip(ui.ClipRounded)` on `.Scroll()`, and set opaque `.Bg(...)` + positive `.ZOrder(10)` on sticky headers. |
+| **Sticky clipping and paint order** | `.Clip(ui.ClipRounded)` on an inner section moves with the section; missing `ZOrder` lets siblings paint over sticky headers; lookup stops at `Node.Portal`. | Put `.Clip(ui.ClipRounded)` on `.Scroll()`, and set opaque `.Bg(...)` + positive `.ZOrder(10)` on sticky headers. |
 | **`ui.For` vs `ui.ForN`** | Both share the same virtualized scroll engine inside a bounded `.Scroll()` container (`O(log N)` Fenwick tree for variable heights, `O(1)` when `UniformExtent > 0`). | Use `ui.For` for keyed slices; use `ui.ForN(c, count, render, ui.ForOpts{UniformExtent: rowH, Overscan: ...})` for count-indexed data sets of 100k–1M+ fixed rows. |
 | **Layout audits** | Catch `parent_overflow`, `clipped_empty`, and accidental `1e6` DIP children. | Run `go tool etch ctl audit layout`. |
 
 ## See Also
 
-- [Motion & ChannelBank](./motion.md) — L1 `ui.Channel` channels and spring specs
-- [Collections & Navigation](./kit-collections-and-nav.md) — Virtualized `Listbox`, `Table`, and `TreeView`
+- [Motion and ChannelBank](./motion.md) — L1 `ui.Channel` values and spring specs
+- [Panes (`kit/pane`)](../kit/pane.md) — Headless `ScrollArea` and `SplitPane`
 - [Layout](../core/layout.md) — `ui.For`, `ui.ForN`, and container sizing
-- [Input, Focus & Drag-and-Drop](../core/input-focus-and-dnd.md) — Pointer capture and event routing
-- [API References](../../reference/kit-api.md) — `kit/pane` and [`ui` Scroll & Pan](../../reference/etch-and-ui-api.md)
+- [Input, Focus, and Drag-and-Drop](../core/input-focus-and-dnd.md) — Pointer capture and event routing
+- [Core and UI API](../../reference/etch-and-ui-api.md) — `ui` scroll and pan signatures

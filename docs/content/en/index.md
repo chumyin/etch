@@ -228,15 +228,15 @@ title = "Batteries included"
 ::directory
 +++
 items = [
-  { icon = "app-window", title = "Windows & flyouts", text = "Several windows, popovers and portals, each keeping its size and place.", to = "/guides/core/app-and-windows" },
+  { icon = "app-window", title = "Windows and flyouts", text = "Several windows, popovers and portals, each keeping its size and place.", to = "/guides/core/app-and-windows" },
   { icon = "layout", title = "Layout", text = "Rows, columns, grids and stacks, with boundaries that keep a change local.", to = "/guides/core/layout" },
-  { icon = "type", title = "Text & rich text", text = "Shaped text, mixed styles in one paragraph, and input methods for every script.", to = "/guides/core/text-and-rich-text" },
+  { icon = "type", title = "Text and rich text", text = "Shaped text, mixed styles in one paragraph, and input methods for every script.", to = "/guides/core/text-and-rich-text" },
   { icon = "accessibility", title = "Accessibility", text = "Roles, states and actions, read by each platform's screen reader.", to = "/guides/core/input-focus-and-dnd" },
-  { icon = "sparkles", title = "Motion", text = "Springs, transitions, tweens and layout moves, stepped by the compositor.", to = "/guides/motion-and-kit/motion" },
-  { icon = "panels", title = "Headless kit", text = "Menus, lists, tables, trees, editors and panes that you style yourself.", to = "/guides/motion-and-kit/kit-overview" },
-  { icon = "image", title = "Canvas & images", text = "A retained 2D canvas, SVG, PNG and JPEG, all drawn on the GPU.", to = "/guides/graphics-and-shaders/canvas-images-and-svg" },
+  { icon = "sparkles", title = "Motion", text = "Springs, transitions, tweens and layout moves, stepped by the compositor.", to = "/guides/motion/motion" },
+  { icon = "panels", title = "Headless kit", text = "Menus, lists, tables, trees, editors and panes that you style yourself.", to = "/guides/kit" },
+  { icon = "image", title = "Canvas and images", text = "A retained 2D canvas, SVG, PNG and JPEG, all drawn on the GPU.", to = "/guides/graphics-and-shaders/canvas-images-and-svg" },
   { icon = "cpu", title = "Custom shaders", text = "Write WGSL once; it compiles ahead of time for every GPU backend.", to = "/guides/graphics-and-shaders/shaders-wgsl-aot" },
-  { icon = "menu", title = "Menus & dialogs", text = "Native menu bars, context menus, file dialogs and the clipboard.", to = "/guides/platform-and-system/menus-dialogs-and-clipboard" },
+  { icon = "menu", title = "Menus and dialogs", text = "Native menu bars, context menus, file dialogs and the clipboard.", to = "/guides/platform-and-system/menus-dialogs-and-clipboard" },
   { icon = "monitor", title = "Desktop integration", text = "Tray icons, notifications, global hotkeys, the keychain and deep links.", to = "/guides/platform-and-system/shell-and-desktop" },
   { icon = "languages", title = "Localization", text = "Compiled catalogs, plural rules and right-to-left layouts.", to = "/guides/platform-and-system/i18n-and-localization" },
   { icon = "bug", title = "DevTools", text = "Elements, frame timeline, jank and the scope tree, one key away.", to = "/guides/tooling-and-testing/live-mode-and-devtools" },

@@ -1,12 +1,12 @@
 +++
-title = "Native Platform Escape Hatches & Input Types"
-nav_title = "Native & Input Types"
+title = "Native Platform Escape Hatches and Input Types"
+nav_title = "Native and Input Types"
 description = "Platform-scoped escape hatches (native/macos, native/windows, native/linux) that compile on every OS, plus low-level sys/input keycodes, IME, and accessibility vocabulary."
 +++
 
-# Native Platform Escape Hatches & Input Types
+# Native Platform Escape Hatches and Input Types
 
-Use `native/*` when cross-platform APIs do not cover OS-specific chrome or GPU interop :badge[native/macos]{variant="default"} :badge[native/windows]{variant="default"} :badge[native/linux]{variant="default"}, and `sys/input` :badge[sys/input]{variant="info"} for low-level keycodes, IME, and accessibility vocabulary.
+Use `native/*` (`native/macos`, `native/windows`, `native/linux`) when cross-platform APIs do not cover OS-specific chrome or GPU interop, and `sys/input` for low-level keycodes, IME, and accessibility vocabulary.
 
 ::callout
 +++
@@ -66,7 +66,7 @@ import (
 
 ## 1. macOS (`native/macos`)
 
-### Vibrancy & Liquid Glass
+### Vibrancy and Liquid Glass
 
 `macos.Vibrancy` aliases `etch.Vibrancy`. Pass constants to `etch.WindowOptions.Vibrancy`, `etch.FlyoutOptions.Vibrancy`, or `win.SetVibrancy(...)` on transparent windows (with optional `VibrancyTint` / `win.SetVibrancyTint(...)`).
 
@@ -85,7 +85,7 @@ win, err := etch.NewWindow(etch.WindowOptions{
 })
 ```
 
-### Dock Control & Activation Policy
+### Dock Control and Activation Policy
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -133,10 +133,10 @@ macos.SetWindowActiveAppearance(panelWin, true)
 type = "caution"
 title = "Private AppKit SPI — no Mac App Store"
 +++
-`macos.SetWindowActiveAppearance` calls AppKit's private SPI (`_setForceMainAppearance:`). Future macOS releases may remove it, and :hl[Mac App Store submissions reject private SPIs]{color="red" variant="soft"}. Use only in directly distributed apps. Ignored on non-macOS.
+`macos.SetWindowActiveAppearance` calls AppKit's private SPI (`_setForceMainAppearance:`). Future macOS releases may remove it, and **Mac App Store submissions reject private SPIs**. Use only in directly distributed apps. Ignored on non-macOS.
 ::
 
-### Zero-Copy Metal & IOSurface Interop
+### Zero-Copy Metal and IOSurface Interop
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -251,7 +251,7 @@ type = "important"
 title = "ThumbBar constraints"
 +++
 - Requires **1 to 7 buttons**; returns `etch.ErrWindowClosed` if `win` is nil or destroyed.
-- :hl[Button count is fixed after the first call]{color="amber" variant="soft"} (`ITaskbarList3` limit); later calls with the same slice length update items in place.
+- **Button count is fixed after the first call** (`ITaskbarList3` limit); later calls with the same slice length update items in place.
 ::
 
 ---
@@ -287,9 +287,9 @@ Always wrap external `vk.Queue` submissions inside `linux.WithVulkanQueue(...)` 
 
 ---
 
-## 4. Input & Accessibility Vocabulary (`sys/input`)
+## 4. Input and Accessibility Vocabulary (`sys/input`)
 
-Pure types shared by `etch`, `ui`, [`kit/*`](../motion-and-kit/kit-overview.md), and OS backends.
+Pure types shared by `etch`, `ui`, [`kit/*`](../kit/index.md), and OS backends.
 
 ### Layout-Aware `Key` vs. Physical `KeyCode`
 
@@ -304,7 +304,7 @@ Pure types shared by `etch`, `ui`, [`kit/*`](../motion-and-kit/kit-overview.md),
 | `Key.Name` | `(k Key) Name() (string, bool)` | Canonical lowercase name (e.g. `"a"`, `"enter"`, `"f12"`). |
 | `input.KeyNamed` | `KeyNamed(name string) (Key, bool)` | Case-insensitive parser with aliases (`"return"`, `"esc"`, `"del"`, `"page_up"`, etc.). |
 
-### Modifiers & `ModPrimary`
+### Modifiers and `ModPrimary`
 
 `input.Modifiers` is a bitmask of `ModShift`, `ModCtrl`, `ModAlt`, and `ModSuper`. Use `input.ModPrimary` for portable shortcuts:
 
@@ -329,20 +329,20 @@ if ev.Key == input.KeyZ && ev.Mods == (input.ModPrimary|input.ModShift) {
 }
 ```
 
-### Pointer, Scroll & Cursor Constants
+### Pointer, Scroll and Cursor Constants
 
 - **Buttons**: `ButtonPrimary` (`0`), `ButtonSecondary` (`1`), `ButtonMiddle` (`2`).
 - **Devices (`PointerKind`)**: `PointerMouse`, `PointerPen`, `PointerTouch`.
 - **Scroll phases (`ScrollPhase`)**: `ScrollPhaseNone`, `ScrollPhaseMayBegin`, `ScrollPhaseBegan`, `ScrollPhaseChanged`, `ScrollPhaseEnded`, `ScrollPhaseCancelled`.
 - **Cursors (`Cursor`)**: 31 standard shapes (`CursorDefault`, `CursorPointer`, `CursorText`, `CursorMove`, `CursorResizeEW`/`NS`/`NWSE`/`NESW`/`N`/`E`/`S`/`W`/`Column`/`Row`, `CursorNotAllowed`, `CursorCrosshair`, `CursorGrab`, `CursorGrabbing`, `CursorVerticalText`, `CursorCopy`, `CursorAlias`, `CursorContextMenu`, `CursorNone`, `CursorProgress`, `CursorWait`, `CursorHelp`, `CursorCell`, `CursorZoomIn`, `CursorZoomOut`, `CursorAllScroll`, `CursorNoDrop`).
 
-### IME & Text Input Protocol
+### IME and Text Input Protocol
 
 Supporting types: `TextInputPurpose` (`TextPurposeNormal`, `Password`, `Email`, `URL`, `Number`, `Search`, `Multiline`), `TextInputState` (`Active`, `Purpose`, `Caret`, `Text`, `Start`, `End`, `Client`, `NoInputMethod`), `CompositionClause` (`Start`, `End` rune offsets, `Selected`), and UTF-16 helpers (`UTF16Len`, `RunesInUTF16`, `UTF16ByteOffset`, `NormalizeTextRange`).
 
-#### `input.TextInputClient` :badge[Frozen 1.x]{variant="accent"}
+#### `input.TextInputClient` (Frozen 1.x)
 
-Synchronous main-thread callbacks using :hl[UTF-16 code-unit offsets]{color="blue" variant="soft"} (`TextRange{Start, End}`, `TextSelection{Range, Reversed}` with `Caret() int`):
+Synchronous main-thread callbacks using **UTF-16 code-unit offsets** (`TextRange{Start, End}`, `TextSelection{Range, Reversed}` with `Caret() int`):
 
 ::param-field{name="TextForRange" type="func(TextRange) (string, TextRange)"}
 Returns text for the requested UTF-16 range plus the clamped actual range.
@@ -380,13 +380,13 @@ Mapped to macOS NSAccessibility, Windows UI Automation, and Linux AT-SPI:
 | `AccessPopup` | `PopupNone`, `Menu`, `ListBox`, `Tree`, `Grid`, `Dialog`. | `String()` matches `aria-haspopup`. |
 | `AccessCurrent` | `CurrentNone`, `Item`, `Page`, `Step`, `Location`, `Date`, `Time`. | `String()` matches `aria-current`. |
 | `AccessAutoComplete` | `AutoCompleteNone`, `Inline`, `List`, `Both`. | `String()` matches `aria-autocomplete`. |
-| `AccessActions` / `AccessActionKind` | Advertised mask (`ActionPress`, `Focus`, `Increment`, `Decrement`, `SetValue`, `ScrollIntoView`, `Expand`, `Collapse`, `ShowMenu`) & dispatched kinds (+ `AccessSelectText`, `InsertText`). | Event payload: `AccessActionEvent{Text, From, To}`. |
+| `AccessActions` / `AccessActionKind` | Advertised mask (`ActionPress`, `Focus`, `Increment`, `Decrement`, `SetValue`, `ScrollIntoView`, `Expand`, `Collapse`, `ShowMenu`) and dispatched kinds (+ `AccessSelectText`, `InsertText`). | Event payload: `AccessActionEvent{Text, From, To}`. |
 | `AccessLineBox` / `AccessTextRun` | `{Line, Count, Bounds}` and `{Family, Link, Start, End, Weight, Heading, Size, Color, Background, Italic, Underline, Strikethrough}`. | Rich text geometry and run attributes for screen readers. |
 
 ## See Also
 
-- [Shell & Desktop Integration](./shell-and-desktop.md) — Tray, notifications, secrets, and capability probing
-- [Core: App & Windows](../core/app-and-windows.md) — `WindowOptions.Vibrancy`, `App.SetBadge`, and lifecycle
-- [Core: Input, Focus & DnD](../core/input-focus-and-dnd.md) — `ui.Input`, `ui.Access`, and `Node.TextInput`
-- [External Textures & GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — Importing `IOSurfaceRef` and Vulkan/DMA-BUF handles
-- [API Reference: `native/*` & `sys/input`](../../reference/gfx-sys-native-api.md) — Full exported symbol tables
+- [Shell and Desktop Integration](./shell-and-desktop.md) — Tray, notifications, secrets, and capability probing
+- [Core: App and Windows](../core/app-and-windows.md) — `WindowOptions.Vibrancy`, `App.SetBadge`, and lifecycle
+- [Core: Input, Focus, and DnD](../core/input-focus-and-dnd.md) — `ui.Input`, `ui.Access`, and `Node.TextInput`
+- [External Textures and GPU I/O](../graphics-and-shaders/external-textures-gpu-io.md) — Importing `IOSurfaceRef` and Vulkan/DMA-BUF handles
+- [API Reference: `native/*` and `sys/input`](../../reference/native-api.md) — Full exported symbol tables

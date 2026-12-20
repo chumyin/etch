@@ -1,12 +1,12 @@
 +++
-title = "External Textures & GPU IO"
+title = "External Textures and GPU IO"
 description = "Zero-copy inbound GPU textures (IOSurface, MTLTexture, DXGIShared, VkImage, DMABuf, SoftwareBuffer), RGBA/BGRA/NV12/I420 formats, fence-gated 3-frame retirement, and shader slots Tex0..Tex3."
 badge = "Zero-Copy"
 +++
 
-# External Textures & GPU IO
+# External Textures and GPU IO
 
-Composite externally produced frames — hardware video decode, camera capture, embedded 3D viewports, or CPU framebuffers — inside Etch widgets or WGSL shaders with :hl[zero pixel copies]{color="green"} on native GPU handles and :hl[fence-gated buffer recycling]{color="blue"}.
+Composite externally produced frames — hardware video decode, camera capture, embedded 3D viewports, or CPU framebuffers — inside Etch widgets or WGSL shaders with **zero pixel copies** on native GPU handles and **fence-gated buffer recycling**.
 
 ```go [imports.go]
 import (
@@ -34,7 +34,7 @@ Both `c.Resources()` (safe in builders and across frames) and `*ui.Root` expose 
 If `RegisterTexture` or `UpdateTexture` fails (invalid size, undersized CPU planes, stale handle, detached root, or closed registry), Etch calls `desc.OnRelease()` before returning so producer buffers never leak.
 ::
 
-### Zero-Copy Import & Fence-Gated Retirement Timeline
+### Zero-Copy Import and Fence-Gated Retirement Timeline
 
 ::blueprint
 +++
@@ -50,7 +50,7 @@ parts = [
   { id = "p3", kind = "bar", at = [48, 2.5], size = [8.5, 2], label = "OnRelease N", note = "recycle buffer", accent = true },
   { id = "r1", kind = "bar", at = [13.5, 5.8], size = [6, 2], label = "gen + 1", note = "slot bound" },
   { id = "r2", kind = "bar", at = [29.5, 5.8], size = [6, 2], label = "gen + 2", note = "slot updated" },
-  { id = "g1", kind = "bar", at = [18, 9.1], size = [12, 2], label = "wait fence & sample N", note = "RetireOnFence(id, f)", fill = "solid" },
+  { id = "g1", kind = "bar", at = [18, 9.1], size = [12, 2], label = "wait fence and sample N", note = "RetireOnFence(id, f)", fill = "solid" },
   { id = "g2", kind = "bar", at = [40.5, 9.1], size = [8, 2], label = "CompleteFence", note = "GPU done with N", fill = "solid" },
   { id = "ret", kind = "region", at = [31, 12.4], size = [16.5, 2], label = "wait fence (or 3 frames)" },
 ]
@@ -67,7 +67,7 @@ dims = [
 +++
 ::
 
-Each `gpu.TextureHandle` pairs a `uint16` slot ID (hard cap :hl[65,535]{color="red"} per surface) with a `uint32` generation. Stale handles safely fail without touching newer frames. Fence-less CPU/software frames retire after `inFlightRetireFrames = 3` frames; surface `Close` flushes all remaining callbacks after GPU idle.
+Each `gpu.TextureHandle` pairs a `uint16` slot ID (hard cap **65,535** per surface) with a `uint32` generation. Stale handles safely fail without touching newer frames. Fence-less CPU/software frames retire after `inFlightRetireFrames = 3` frames; surface `Close` flushes all remaining callbacks after GPU idle.
 
 ---
 
@@ -94,7 +94,7 @@ ui.Box(c).Size(ui.Px(640), ui.Px(360)).Draw(func(cv *ui.Canvas, r geom.RectF) {
 ```
 ::
 ::tab{label="WGSL Tex0..Tex3" value="shader" badge="Max 4 Slots"}
-Bind up to `gpu.MaxCustomTextures` (**4**) textures via `ui.ShaderOpts` and sample with `etch_sample(idx, uv)`, `etch_sample_nv12`, or `etch_sample_i420` (see [Custom Shaders & AOT WGSL](./shaders-wgsl-aot.md)):
+Bind up to `gpu.MaxCustomTextures` (**4**) textures via `ui.ShaderOpts` and sample with `etch_sample(idx, uv)`, `etch_sample_nv12`, or `etch_sample_i420` (see [Custom Shaders and AOT WGSL](./shaders-wgsl-aot.md)):
 
 ```go [shader_textures.go]
 ui.Shader(c, fx.VideoGrade, ui.ShaderOpts{
@@ -170,9 +170,9 @@ Invoked outside registry locks once all in-flight GPU frames referencing this ge
 
 ---
 
-## Per-Backend Native Handles & Sync
+## Per-Backend Native Handles and Sync
 
-| Backend | `Kind` | Handle & Sync Primitive | Formats |
+| Backend | `Kind` | Handle and Sync Primitive | Formats |
 | :--- | :--- | :--- | :--- |
 | **Metal** | `ExternalHandleIOSurface` | `Handle`: `IOSurfaceRef` (increments/decrements use count). Sync: `MTLSharedEvent` (`encodeWaitForEvent:value:`). | `RGBA8`, `BGRA8`, `NV12` (`420v`/`420f`), `I420` (`y420`/`f420`) |
 | **Metal** | `ExternalHandleMTLTexture` | `Handle`: `id<MTLTexture>` (retained). Sync: `MTLSharedEvent`. | `RGBA8`, `BGRA8` |
@@ -224,7 +224,7 @@ tex, err := c.Resources().RegisterTexture(gpu.ExternalTextureDesc{
 
 ---
 
-## Limitations & Outbound Status
+## Limitations and Outbound Status
 
 ::callout{type="note" title="Outbound export is internal-only in Etch 1.0"}
 Inbound APIs (`RegisterTexture`, `UpdateTexture`, `DeleteTexture`, `ui.Texture`, `Canvas.DrawTexture`, `Tex0..Tex3`) are stable public API. Outbound texture export (`OffscreenTargetExporter`, `RDGPassExport`, unexported `Node.exportLayer`) is internal-only in 1.0, powering offscreen compositing and [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md).
@@ -242,5 +242,5 @@ Inbound APIs (`RegisterTexture`, `UpdateTexture`, `DeleteTexture`, `ui.Texture`,
 
 ## See Also
 
-- [Custom Shaders & AOT WGSL](./shaders-wgsl-aot.md) · [Canvas, Images & SVG](./canvas-images-and-svg.md) · [GPU Backends & Performance](./backends-and-performance.md)
-- [Native Platform Escape Hatches](../platform-and-system/native-platform.md) · [API Reference: `gfx/gpu`](../../reference/gfx-sys-native-api.md) · [`etch` & `ui`](../../reference/etch-and-ui-api.md)
+- [Custom Shaders and AOT WGSL](./shaders-wgsl-aot.md) · [Canvas, Images, and SVG](./canvas-images-and-svg.md) · [GPU Backends and Performance](./backends-and-performance.md)
+- [Native Platform Escape Hatches](../platform-and-system/native-platform.md) · [API Reference: `gfx/gpu`](../../reference/gfx-api.md) · [`etch` and `ui`](../../reference/etch-and-ui-api.md)

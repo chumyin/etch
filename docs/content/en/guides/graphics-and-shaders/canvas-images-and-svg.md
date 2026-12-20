@@ -1,14 +1,14 @@
 +++
-title = "Canvas, Images & SVG"
+title = "Canvas, Images, and SVG"
 description = "Retained 2D ui.Canvas drawing, 128 MiB LRU GPU image cache with UploadImage and ui.Task + ui.Image, pure-Go gfx/svg vector compilation, and gfx/geom primitives."
 +++
 
-# Canvas, Images & SVG
+# Canvas, Images, and SVG
 
 Three graphics workflows alongside declarative `ui.Node` nodes, all sharing DIP-space primitives from `ekesti.dev/etch/gfx/geom`:
-- **`ui.Canvas`** :badge[Retained 2D]{variant="accent"} — encodes GPU primitives into a per-node retained scene segment (`Node.Draw`, `Node.DrawOver`).
-- **`ui.Image`** :badge[128 MiB LRU]{variant="info"} — decoded raster bitmaps managed by Etch's per-surface `ImageCache` (pair with `ui.Task` + `c.Resources().UploadImage` for async decoding).
-- **`ui.SVG` / `gfx/svg`** :badge[Pure Go]{variant="tip"} — zero-dependency SVG parser, CSS cascade, and GPU curve emitter.
+- **`ui.Canvas` (retained 2D)** — encodes GPU primitives into a per-node retained scene segment (`Node.Draw`, `Node.DrawOver`).
+- **`ui.Image` (128 MiB LRU)** — decoded raster bitmaps managed by Etch's per-surface `ImageCache` (pair with `ui.Task` + `c.Resources().UploadImage` for async decoding).
+- **`ui.SVG` / `gfx/svg` (pure Go)** — zero-dependency SVG parser, CSS cascade, and GPU curve emitter.
 
 ```go [imports.go]
 import (
@@ -39,7 +39,7 @@ import (
 | `geom.RectF` | `struct { X, Y, W, H float64 }` | Fractional rectangle in DIPs. |
 | `geom.Transform2D` | `[6]float32` (`[a, b, c, d, tx, ty]`) | 2D affine matrix `(x, y) → (ax+cy+tx, bx+dy+ty)`. |
 
-### `RectF` & `Transform2D` Methods
+### `RectF` and `Transform2D` Methods
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -122,7 +122,7 @@ Supported `ui.BlendMode` values: `BlendNormal`, `BlendMultiply`, `BlendScreen`, 
 Use `PushOpacity` whenever shapes don't overlap — zero offscreen render target. Use `PushLayer` only when overlapping shapes must flatten before blending.
 ::
 
-#### Primitives, Vectors, Text & Textures
+#### Primitives, Vectors, Text and Textures
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -143,15 +143,15 @@ Use `PushOpacity` whenever shapes don't overlap — zero offscreen render target
 | `DrawTexture` | `(dst geom.RectF, tex gpu.TextureHandle, uv geom.RectF, tint ui.Color, radius float32, filterNearest bool)` | Draws external texture with linear or nearest filtering. |
 | `DrawShader` | `(dst geom.RectF, shader gpu.ShaderSource, opts ...ui.ShaderOpts)` | Draws AOT `ShaderAsset` or `MaterialHandle` with uniforms and `Tex0..Tex3`. |
 
-::callout{type="note" title="Squircle & bevel corners inside Canvas"}
+::callout{type="note" title="Squircle and bevel corners inside Canvas"}
 `FillRoundedRect` and `PushRoundedClip` use circular SDF arcs. For `CornerContinuous` (squircle) or `CornerBevel`, apply `CornerStyle` + `Clip(ui.ClipRounded)` on the host `ui.Node`, or draw an `svg.Path`.
 ::
 
 ---
 
-## Images & 128 MiB LRU Cache
+## Images and 128 MiB LRU Cache
 
-Every surface owns an `ImageCache` capped at :hl[128 MiB]{color="blue"} (`DefaultImageCacheBudget`) and :hl[65,535]{color="red"} `uint16` slots. Both `c.Resources()` (safe across frames) and `*ui.Root` expose:
+Every surface owns an `ImageCache` capped at **128 MiB** (`DefaultImageCacheBudget`) and **65,535** `uint16` slots. Both `c.Resources()` (safe across frames) and `*ui.Root` expose:
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -164,7 +164,7 @@ Every surface owns an `ImageCache` capped at :hl[128 MiB]{color="blue"} (`Defaul
 2. Never retain `*ui.Ctx` across frames — capture `res := c.Resources()` for `ui.Use` disposers. Never call `UploadImage` unconditionally inside a builder.
 ::
 
-### Embedded Assets (`//go:embed`) & Async Loading
+### Embedded Assets (`//go:embed`) and Async Loading
 
 Blank-import `_ "image/png"` / `_ "image/jpeg"` for `image.Decode`.
 
@@ -266,7 +266,7 @@ func openMainWindow() {
 ::
 :::
 
-### `ui.ImageOpts` & `ui.ImageFit`
+### `ui.ImageOpts` and `ui.ImageFit`
 
 ::param-field{name="Width / Height" type="float32" default="0"}
 Target box size in DIPs.
@@ -290,7 +290,7 @@ Attaches `ui.Access{Role: input.RoleImage, Label: Alt}`.
 
 ---
 
-## Pure-Go SVG (`gfx/svg` & `ui.SVG`)
+## Pure-Go SVG (`gfx/svg` and `ui.SVG`)
 
 `ekesti.dev/etch/gfx/svg` compiles SVG XML — or programmatic Go vector ops (`svg.NewDoc` / `svg.NewDocWith`) — into a flat, immutable, goroutine-safe `*svg.Doc` for zero-alloc emission onto the GPU curve pipeline:
 
@@ -347,10 +347,10 @@ func IconButton(c *ui.Ctx, accent ui.Color) ui.Node {
 | `Doc.Unsupported` | `() []string` | Sorted list of omitted constructs (`<filter>`, `<mask>`, `<pattern>`, `<foreignobject>`, `<image>`, `<textpath>`, `<switch>`, `var()`). |
 | `(*svg.Op).ExpandStroke` | `() svg.Path` | Concurrency-safe, bounded (8 widths/op) cached stroke expansion on the owning `*svg.Doc` (0 allocs on hit across all dest sizes; used automatically by `ui.SVG` and `Canvas.DrawSVG`). |
 
-### `ui.SVGOpts` & Color Cascade
+### `ui.SVGOpts` and Color Cascade
 
 `ui.SVG` diffs `doc` and `opts` in place with zero steady-state allocations. Color precedence is `opts.Tint` > `opts.CurrentColor` > `.Fg()` / ambient `ui.EnvFg()` > opaque black:
-- **Ambient `ui.EnvFg()` & `.Fg()`:** When `opts.Tint` and `opts.CurrentColor` are unset (`Color{}`), `ui.SVG` inherits `ui.EnvFg()` (overridable via `.Fg(col)`). Both map to `DrawOptions.CurrentColor`, so multi-color SVGs keep explicit paints intact.
+- **Ambient `ui.EnvFg()` and `.Fg()`:** When `opts.Tint` and `opts.CurrentColor` are unset (`Color{}`), `ui.SVG` inherits `ui.EnvFg()` (overridable via `.Fg(col)`). Both map to `DrawOptions.CurrentColor`, so multi-color SVGs keep explicit paints intact.
 - **L1 GPU color binding:** Dynamic `ui.Mix` colors (on `Tint`, `CurrentColor`, `.Fg()`, or `EnvFg()`), `.Interactive(ui.Interactive{Hover/Press/Focus: ui.Visual{}.Fg(...)})`, and `.Animate(ui.Anim{...})` `Fg` transitions animate directly on the GPU with zero L2 rebuilds.
 
 ::param-field{name="Width / Height" type="float32" default="doc.Size()"}
@@ -377,7 +377,7 @@ Selects the compiled `@media (prefers-color-scheme: dark)` IR (or `DocConfig.Dar
 Accessibility label and `ui/uitest` selector ID.
 ::
 
-### Programmatic `*svg.Doc`, Paths & Strokes
+### Programmatic `*svg.Doc`, Paths and Strokes
 
 For icon libraries or procedural vectors, construct `*svg.Doc` directly in Go with zero XML parsing and share it across windows and sizes:
 
@@ -406,5 +406,5 @@ ring := svg.WrapPath(svg.CirclePath(40, 40, 24))
 
 ## See Also
 
-- [Custom Shaders & AOT WGSL](./shaders-wgsl-aot.md) · [External Textures & GPU IO](./external-textures-gpu-io.md) · [GPU Backends & Performance](./backends-and-performance.md)
-- [Styling & Chrome](../core/styling-and-chrome.md) · [Text & Rich Text](../core/text-and-rich-text.md) · [GFX, Sys & Native API Reference](../../reference/gfx-sys-native-api.md)
+- [Custom Shaders and AOT WGSL](./shaders-wgsl-aot.md) · [External Textures and GPU IO](./external-textures-gpu-io.md) · [GPU Backends and Performance](./backends-and-performance.md)
+- [Styling and Chrome](../core/styling-and-chrome.md) · [Text and Rich Text](../core/text-and-rich-text.md) · [GFX, Sys, and Native API Reference](../../reference/gfx-api.md)

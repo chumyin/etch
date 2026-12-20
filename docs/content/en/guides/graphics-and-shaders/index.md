@@ -1,14 +1,14 @@
 +++
-title = "Graphics, Shaders & GPU IO"
-nav_title = "Graphics & Shaders"
+title = "Graphics, Shaders, and GPU IO"
+nav_title = "Graphics and Shaders"
 description = "Unified zero-CGO GPU pipeline for retained 2D Canvas, LRU-cached images, pure-Go SVG, AOT WGSL fragment shaders, zero-copy external textures, and multi-backend performance."
 badge = "L0 GPU"
 collapsed = true
 +++
 
-# Graphics, Shaders & GPU IO
+# Graphics, Shaders, and GPU IO
 
-Declarative UI nodes, vector paths, decoded bitmaps, external video/GPU textures, and custom WGSL fragment shaders all flow through one :hl[zero-CGO]{color="accent"} retained GPU scene pipeline. Application code stays backend-agnostic.
+Declarative UI nodes, vector paths, decoded bitmaps, external video/GPU textures, and custom WGSL fragment shaders all flow through one **zero-CGO** retained GPU scene pipeline. Application code stays backend-agnostic.
 
 ::blueprint
 +++
@@ -42,13 +42,13 @@ wires = [
 ## Guides in This Section
 
 :::cards{cols=2}
-::card{title="Canvas, Images & SVG" href="/guides/graphics-and-shaders/canvas-images-and-svg" badge="2D & Vector" description="Retained ui.Canvas drawing, 128 MiB LRU ImageCache, pure-Go gfx/svg compilation, and gfx/geom primitives."}
+::card{title="Canvas, Images, and SVG" href="/guides/graphics-and-shaders/canvas-images-and-svg" badge="2D and Vector" description="Retained ui.Canvas drawing, 128 MiB LRU ImageCache, pure-Go gfx/svg compilation, and gfx/geom primitives."}
 ::
-::card{title="Custom Shaders & AOT WGSL" href="/guides/graphics-and-shaders/shaders-wgsl-aot" badge="WGSL" description="Pure-Go gogpu/naga AOT pipeline: *.etch.wgsl directives, EtchFrag prelude, Params reflection, and WithSoftware."}
+::card{title="Custom Shaders and AOT WGSL" href="/guides/graphics-and-shaders/shaders-wgsl-aot" badge="WGSL" description="Pure-Go gogpu/naga AOT pipeline: *.etch.wgsl directives, EtchFrag prelude, Params reflection, and WithSoftware."}
 ::
-::card{title="External Textures & GPU IO" href="/guides/graphics-and-shaders/external-textures-gpu-io" badge="Zero-Copy" description="Inbound RGBA/BGRA/NV12/I420 textures, native handles and sync fences, shader slots Tex0..Tex3, and 3-frame retire rings."}
+::card{title="External Textures and GPU IO" href="/guides/graphics-and-shaders/external-textures-gpu-io" badge="Zero-Copy" description="Inbound RGBA/BGRA/NV12/I420 textures, native handles and sync fences, shader slots Tex0..Tex3, and 3-frame retire rings."}
 ::
-::card{title="GPU Backends & Performance" href="/guides/graphics-and-shaders/backends-and-performance" badge="120 Hz" description="Metal/D3D12/Vulkan/Software architectures, RDG lowering, dirty rects, culling thresholds, frame-budget triage, and device-loss recovery."}
+::card{title="GPU Backends and Performance" href="/guides/graphics-and-shaders/backends-and-performance" badge="120 Hz" description="Metal/D3D12/Vulkan/Software architectures, RDG lowering, dirty rects, culling thresholds, frame-budget triage, and device-loss recovery."}
 ::
 :::
 
@@ -58,7 +58,7 @@ wires = [
 | :--- | :--- | :--- |
 | Chrome, borders, gradients, shadows, backdrop blur | `ui.Node` (`Bg`, `BgBrush`, `Border`, `Shadow`, `Material`, `BackdropFilters`) | Zero-rebuild L1 interactive/motion leasing and automatic dirty-rect tracking. |
 | Charts, waveforms, vector overlays | `Node.Draw` / `Node.DrawOver` (`*ui.Canvas`) | Retained per-node segments; `ref.RequestDraw()` redraws without layout. |
-| PNG/JPEG/WebP bitmaps and thumbnails | `c.Resources().UploadImage` / `UploadImageBytes` + `ui.Image` (+ `ui.Task` for async decode) | Managed :hl[128 MiB]{color="blue"} LRU `ImageCache` with pinning and eviction. |
+| PNG/JPEG/WebP bitmaps and thumbnails | `c.Resources().UploadImage` / `UploadImageBytes` + `ui.Image` (+ `ui.Task` for async decode) | Managed **128 MiB** LRU `ImageCache` with pinning and eviction. |
 | Icons, illustrations, themed diagrams | `svg.Parse` / `svg.ParseBasic` / `svg.NewDoc` + `ui.SVG` | Pure-Go DOM/CSS or programmatic compilation, cached stroke expansion, `EnvFg()`/`Interactive` color cascade, and GPU curve rendering. |
 | Procedural effects, glass, color grading | `*.etch.wgsl` + `go tool etch shaders` + `ui.Shader` / `ui.MaterialShader` | AOT-compiled SPIR-V 1.6, MSL 3.0/`MTLLib`, and HLSL SM 5.1; zero runtime compiler bloat. |
 | Video frames, camera feeds, external 3D surfaces | `c.Resources().RegisterTexture` / `UpdateTexture` + `ui.Texture` or `Tex0..Tex3` | Zero-copy native handle import with fence-gated `OnRelease`. |
@@ -67,7 +67,7 @@ wires = [
 
 | Symbol | Import Path | Behavior |
 | :--- | :--- | :--- |
-| `ui` | `ekesti.dev/etch/ui` | Widgets & draw hooks (`Image`, `Texture`, `SVG`, `Shader`, `Node.Draw`/`DrawOver`), `Canvas`, `Brush`, `Shadow`, `Material`, and `c.Resources()`. |
+| `ui` | `ekesti.dev/etch/ui` | Widgets and draw hooks (`Image`, `Texture`, `SVG`, `Shader`, `Node.Draw`/`DrawOver`), `Canvas`, `Brush`, `Shadow`, `Material`, and `c.Resources()`. |
 | `geom` | `ekesti.dev/etch/gfx/geom` | `Point`, `Size`, `Insets`, `RectF`, and `Transform2D`. |
 | `gpu` | `ekesti.dev/etch/gfx/gpu` | Generational handles, opaque `ShaderAsset` / `ShaderSource`, `MaterialDesc`, and `ExternalTextureDesc`. |
 | `svg` | `ekesti.dev/etch/gfx/svg` | Pure-Go SVG parser, CSS cascade, path builder, stroke expander, and immutable `*svg.Doc`. |
@@ -78,5 +78,5 @@ wires = [
 
 ## See Also
 
-- [Architecture Overview](../getting-started/architecture.md) · [Styling & Chrome](../core/styling-and-chrome.md) · [Text & Rich Text](../core/text-and-rich-text.md)
-- [CLI Reference](../tooling-and-testing/cli-reference.md) · [GFX, Sys & Native API Reference](../../reference/gfx-sys-native-api.md)
+- [Architecture Overview](../../reference/architecture.md) · [Styling and Chrome](../core/styling-and-chrome.md) · [Text and Rich Text](../core/text-and-rich-text.md)
+- [CLI Reference](../../reference/cli.md) · [GFX, Sys, and Native API Reference](../../reference/gfx-api.md)

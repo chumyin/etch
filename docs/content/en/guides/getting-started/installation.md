@@ -1,17 +1,17 @@
 +++
-title = "Installation & Environment Setup"
+title = "Installation and Environment Setup"
 nav_title = "Installation"
 description = "Install Go 1.27.3+, configure your zero-CGO environment, verify macOS/Windows/Linux runtime requirements, add the project-scoped etch CLI via go tool etch, and cross-compile OS bundles."
 +++
 
-# Installation & Environment Setup
+# Installation and Environment Setup
 
-Etch builds and cross-compiles as pure Go :badge[CGO_ENABLED=0]{variant="accent"} :badge[Go 1.27.3+]{variant="info"} — no Xcode C compiler, MinGW, MSVC, or GTK headers required.
+Etch builds and cross-compiles as pure Go (`CGO_ENABLED=0`, Go 1.27.3+) — no Xcode C compiler, MinGW, MSVC, or GTK headers required.
 
-## 1. Go Toolchain & Zero-CGO
+## 1. Go Toolchain and Zero-CGO
 
 - **Go:** **1.27.3+** (`go.mod` specifies `go 1.27.3`).
-- **CGO:** :hl[`CGO_ENABLED=0`]{color="accent"} for builds, tests, and cross-compiles (hermetic builds, no platform SDKs at compile time).
+- **CGO:** `CGO_ENABLED=0` for builds, tests, and cross-compiles (hermetic builds, no platform SDKs at compile time).
 
 ::callout{type="note" title="Race detector requires CGO"}
 Run `CGO_ENABLED=1 go test -race ./...` only when a host C toolchain is installed.
@@ -50,7 +50,7 @@ While building requires only Go, **running** an Etch app dynamically loads the h
 ::
 ::tab{label="Linux" value="linux" badge="Wayland + Vulkan 1.3"}
 - **Targets:** `linux/amd64`, `linux/arm64`
-- **Display server:** :hl[Wayland-only]{color="red"} (`xdg-shell`, requires `WAYLAND_DISPLAY`) with D-Bus / XDG Desktop Portal integration. Pure X11 and `Xvfb` fail in `App.Run()` (`wayland: connect failed (is WAYLAND_DISPLAY set?)`); use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless Linux CI.
+- **Display server:** **Wayland-only** (`xdg-shell`, requires `WAYLAND_DISPLAY`) with D-Bus / XDG Desktop Portal integration. Pure X11 and `Xvfb` fail in `App.Run()` (`wayland: connect failed (is WAYLAND_DISPLAY set?)`); use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless Linux CI.
 - **Runtime shared libraries:** Standard desktop libraries loaded dynamically at runtime:
   - `libvulkan.so.1` (Vulkan 1.3 driver, e.g. Mesa RADV/ANV or NVIDIA) for hardware rendering.
   - `libxkbcommon.so.0` (keyboard layout/keymap handling), Fontconfig / system fonts.
@@ -64,10 +64,10 @@ While building requires only Go, **running** an Etch app dynamically loads the h
 ::callout
 +++
 type = "tip"
-title = "GPU Prewarming & Diagnostics"
+title = "GPU Prewarming and Diagnostics"
 +++
 - On **Windows (Direct3D 12)** and **Linux (Vulkan)**, Etch warms up the shared GPU device asynchronously at startup; set `ETCH_NO_GPU_PREWARM=1` to disable startup prewarming on either platform.
-- You can inspect the active GPU backend and device diagnostics of a running dev app with `go tool etch ctl diag` or `go tool etch ctl status`, or enable Vulkan validation layers with `ETCH_VK_VALIDATION=1`. See [Backends & Performance](../graphics-and-shaders/backends-and-performance.md) and [CLI Reference](../tooling-and-testing/cli-reference.md) for all runtime flags and environment variables.
+- You can inspect the active GPU backend and device diagnostics of a running dev app with `go tool etch ctl diag` or `go tool etch ctl status`, or enable Vulkan validation layers with `ETCH_VK_VALIDATION=1`. See [Backends and Performance](../graphics-and-shaders/backends-and-performance.md) and [CLI Reference](../../reference/cli.md) for all runtime flags and environment variables.
 ::
 
 ## 3. Installing the `etch` CLI
@@ -212,6 +212,6 @@ direnv allow
 
 ## See Also
 
-- [Quickstart](./quickstart.md) · [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md)
-- [CLI Reference](../tooling-and-testing/cli-reference.md) · [Backends & Performance](../graphics-and-shaders/backends-and-performance.md)
+- [Quickstart](./quickstart.md) · [Troubleshooting and FAQ](../tooling-and-testing/troubleshooting.md) · [Architecture](../../reference/architecture.md)
+- [CLI Reference](../../reference/cli.md) · [Backends and Performance](../graphics-and-shaders/backends-and-performance.md)
 - [Packages](../../reference/packages.md) · [API Reference Conventions](../../reference/index.md)

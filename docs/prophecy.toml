@@ -19,6 +19,10 @@ to = "/guides/getting-started"
 label = "Guides"
 
 [[nav]]
+to = "/reference"
+label = "Reference"
+
+[[nav]]
 to = "/benchmark"
 label = "Benchmark"
 
@@ -46,18 +50,20 @@ links = [
 [[footer.groups]]
 title = "Guides"
 links = [
-  { label = "Core app & UI", to = "/guides/core" },
-  { label = "Motion & kit", to = "/guides/motion-and-kit" },
-  { label = "Graphics & shaders", to = "/guides/graphics-and-shaders" },
-  { label = "Platform & i18n", to = "/guides/platform-and-system" },
-  { label = "Tooling & testing", to = "/guides/tooling-and-testing" },
+  { label = "Core app and UI", to = "/guides/core" },
+  { label = "Motion and scrolling", to = "/guides/motion" },
+  { label = "Headless kit", to = "/guides/kit" },
+  { label = "Graphics and shaders", to = "/guides/graphics-and-shaders" },
+  { label = "Platform and i18n", to = "/guides/platform-and-system" },
+  { label = "Tooling and testing", to = "/guides/tooling-and-testing" },
 ]
 
 [[footer.groups]]
 title = "Reference"
 links = [
   { label = "API reference", to = "/reference" },
-  { label = "Packages", to = "/reference/packages" },
+  { label = "Architecture", to = "/reference/architecture" },
+  { label = "CLI reference", to = "/reference/cli" },
   { label = "Agent guide", to = "/agent-guide" },
   { label = "GitHub", to = "https://github.com/ekesti/etch" },
 ]

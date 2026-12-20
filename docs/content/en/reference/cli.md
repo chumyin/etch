@@ -7,7 +7,7 @@ badge = "CLI"
 
 # CLI Reference (`etch`)
 
-`ekesti.dev/etch/cmd/etch` is Etch's pure-Go CLI for dev watching, live probing, AOT shader and i18n codegen, OS bundling, code-signing, notarization, and release packaging :badge[Pure Go]{variant="tip"} :badge[CGO_ENABLED=0]{variant="accent"}.
+`ekesti.dev/etch/cmd/etch` is Etch's pure-Go CLI (`CGO_ENABLED=0`) for dev watching, live probing, AOT shader and i18n codegen, OS bundling, code-signing, notarization, and release packaging.
 
 ## Installing the CLI
 
@@ -26,7 +26,7 @@ title = "Global install fallback"
 Outside a Go module you can run `go install ekesti.dev/etch/cmd/etch@latest`. Inside repositories, `//go:generate`, and CI, prefer `go tool etch` so the CLI stays pinned to `go.mod`.
 ::
 
-### Global Flags & Exit Codes
+### Global Flags and Exit Codes
 
 ```text
 go tool etch [global-flags] <command> [command-flags] [args...]
@@ -45,7 +45,7 @@ Exit codes: **`0`** success · **`1`** runtime, build, signing, or control-plane
 | Group | Commands |
 | :--- | :--- |
 | **Development** | [`dev`](#etch-dev), [`ctl`](#etch-ctl), [`trace`](#etch-trace) |
-| **Build & Release** | [`build`](#etch-build), [`keygen`](#etch-keygen), [`shaders`](#etch-shaders), [`icon`](#etch-icon), [`sign`](#etch-sign), [`notarize`](#etch-notarize), [`package`](#etch-package) |
+| **Build and Release** | [`build`](#etch-build), [`keygen`](#etch-keygen), [`shaders`](#etch-shaders), [`icon`](#etch-icon), [`sign`](#etch-sign), [`notarize`](#etch-notarize), [`package`](#etch-package) |
 | **Tooling** | [`i18n`](#etch-i18n), [`version`](#etch-version), [`completion`](#etch-completion) |
 
 ---
@@ -153,7 +153,7 @@ go tool etch dev [flags] [package] [-- app-args...]
 | :kbd[o] / :kbd[f] | All / `--live` | Cycle overlay (`off → damage → clips → rebuilds → layout → hits → all`); toggle Reload Diff (:kbd[f]). |
 | :kbd[d] / :kbd[l] / :kbd[L] | All | Toggle Dark mode, toggle LTR/RTL, cycle locale (+ `en-XA`, `ar-XB`, `reset`). |
 | :kbd[m] / :kbd[s] | All | Cycle motion speed (`1.0x → 0.25x → paused → 1.0x`); single-step `+16.67ms`. |
-| :kbd[p] / :kbd[c] / :kbd[h] | All | Print 9-phase probe summary, clear & reprint header, or show help (`?`). |
+| :kbd[p] / :kbd[c] / :kbd[h] | All | Print 9-phase probe summary, clear and reprint header, or show help (`?`). |
 | :kbd[q] / :kbd[Ctrl+C] | All | Stop child cleanly and exit. |
 
 ```bash [dev-examples.sh]
@@ -163,7 +163,7 @@ go tool etch dev --live --live-diff --overlay damage --probe all
 go tool etch dev --live --replay flows/onboarding.json
 ```
 
-See [Live Mode & DevTools Workbench](./live-mode-and-devtools.md) for architecture and :kbd[F12] shortcuts.
+See [Live Mode and DevTools Workbench](../guides/tooling-and-testing/live-mode-and-devtools.md) for architecture and :kbd[F12] shortcuts.
 
 ---
 
@@ -260,7 +260,7 @@ ETCH_UPDATER_PRIVATE_KEY=... go tool etch build --release \
 
 ## `etch keygen`
 
-Generates an Ed25519 key pair (`etch-update.key` `0600`, `etch-update.pub` `0644`) for [`sys/updater`](../../reference/gfx-sys-native-api.md#sysupdater) and prints the ready-to-paste `etch.json` `"updates"` snippet.
+Generates an Ed25519 key pair (`etch-update.key` `0600`, `etch-update.pub` `0644`) for [`sys/updater`](./sys-api.md#sysupdater) and prints the ready-to-paste `etch.json` `"updates"` snippet.
 
 ```text
 go tool etch keygen [flags]
@@ -306,7 +306,7 @@ Skips hidden dirs, `vendor`, `node_modules`, `dist`, `tmp`, `references`, and `t
 package theme
 ```
 
-See [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md).
+See [Custom Shaders (AOT WGSL)](../guides/graphics-and-shaders/shaders-wgsl-aot.md).
 
 ---
 
@@ -471,7 +471,7 @@ Compiles `locales/*.json` ICU catalogs into zero-allocation Go tables (`catalog_
 | `check` | `i18n check [--dir] [--source] [--state] [--scan] [--strict]` | Validate ICU syntax, placeholders, plurals, drift, unused keys. |
 | `extract` | `i18n extract [--dir] [--source] [--scan .] [--state]` | Extract inline `i18n.T("...")` calls into source catalog. |
 
-See [Internationalization (`i18n`)](../platform-and-system/i18n-and-localization.md).
+See [Internationalization (`i18n`)](../guides/platform-and-system/i18n-and-localization.md).
 
 ---
 
@@ -482,13 +482,13 @@ Converts recordings from `go tool etch ctl trace stop -o trace.json`:
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
 | `export` | `trace export <input.json> [-o <file>]` | Chrome/Perfetto Trace Event JSON (stdout if no `-o`). |
-| `gen-test` | `trace gen-test <input.json> [-o <file>] [--pkg app_test] [--name replayTrace]` | Go [`ui/uitest`](./testing-with-uitest.md) replay helper. |
+| `gen-test` | `trace gen-test <input.json> [-o <file>] [--pkg app_test] [--name replayTrace]` | Go [`ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md) replay helper. |
 
 ---
 
 ## `etch ctl`
 
-Connects to a running dev/probe session over local IPC. Persistent flags: `--addr`, `--json`, `--timeout`; utility commands: `sessions`, `raw <cmd> [args...]`. Full reference: [Automation, Control Plane & Probing](./ctl-automation-and-probing.md).
+Connects to a running dev/probe session over local IPC. Persistent flags: `--addr`, `--json`, `--timeout`; utility commands: `sessions`, `raw <cmd> [args...]`. Full reference: [Automation, Control Plane, and Probing](../guides/tooling-and-testing/ctl-automation-and-probing.md).
 
 ---
 
@@ -538,7 +538,7 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 
 ## Environment Variables (`ETCH_*`)
 
-### Development, Probing & Control Plane
+### Development, Probing and Control Plane
 
 | Variable | Values | Behavior |
 | :--- | :--- | :--- |
@@ -548,11 +548,11 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 | `ETCH_PROBE` | `off`, `default`, `all`, CSV | Initial probe mask. |
 | `ETCH_PROBE_OVERLAY` | `off`, `damage`, `clips`, `rebuilds`, `layout`, `hits`, `all` | Initial visual debug overlay. |
 | `ETCH_DEV_HOST` | socket / `tcp://127.0.0.1:PORT` | Process A Scene Host IPC address (`--live`). |
-| `ETCH_DEV_STATE` | file path | One-shot JSON state snapshot read & deleted on startup. |
+| `ETCH_DEV_STATE` | file path | One-shot JSON state snapshot read and deleted on startup. |
 | `ETCH_DEV_SESSIONS_FILE` | file path | Override active dev-session discovery registry path. |
 | `ETCH_DEV_SUPERVISED` | non-empty | Suppresses standalone session auto-registration under `etch dev`. |
 
-### GPU, Frame Pacing & Rendering
+### GPU, Frame Pacing and Rendering
 
 | Variable | Scope | Behavior |
 | :--- | :--- | :--- |
@@ -565,7 +565,7 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 | `ETCH_SHADER_SOURCE` | macOS (`1`) | Compiles built-in Metal shaders from embedded MSL instead of `.metallib`. |
 | `ETCH_METAL_STAGED_BLIT` | macOS (`1`) | Forces staged blit uploads instead of UMA direct uploads. |
 
-### Localization, Paths & Testing
+### Localization, Paths and Testing
 
 | Variable | Values | Behavior |
 | :--- | :--- | :--- |
@@ -575,7 +575,7 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 | `ETCH_UPDATE_GOLDENS` | `1` | `uitest.AssertGolden` writes/updates reference PNGs. |
 | `ETCH_GOLDEN_DIFF_DIR` | dir path | Writes `.actual.png`, `.expected.png`, `.diff.png` on golden mismatch. |
 
-### Signing, Notarization & Updates
+### Signing, Notarization and Updates
 
 | Variable | Used By | Behavior |
 | :--- | :--- | :--- |
@@ -596,10 +596,10 @@ go tool etch completion powershell | Out-String | Invoke-Expression
 
 ## See Also
 
-- [Installation & Setup](../getting-started/installation.md)
-- [Live Mode & DevTools Workbench](./live-mode-and-devtools.md)
-- [Automation, Control Plane & Probing (`etch ctl`)](./ctl-automation-and-probing.md)
-- [Testing with `ui/uitest`](./testing-with-uitest.md)
-- [Custom Shaders (AOT WGSL)](../graphics-and-shaders/shaders-wgsl-aot.md)
-- [Internationalization (`i18n`)](../platform-and-system/i18n-and-localization.md)
-- [Package Map: Developer CLI (`cmd/etch`)](../../reference/packages.md#developer-cli-cmd)
+- [Installation and Setup](../guides/getting-started/installation.md)
+- [Live Mode and DevTools Workbench](../guides/tooling-and-testing/live-mode-and-devtools.md)
+- [Automation, Control Plane, and Probing (`etch ctl`)](../guides/tooling-and-testing/ctl-automation-and-probing.md)
+- [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
+- [Custom Shaders (AOT WGSL)](../guides/graphics-and-shaders/shaders-wgsl-aot.md)
+- [Internationalization (`i18n`)](../guides/platform-and-system/i18n-and-localization.md)
+- [Package Map: Developer CLI (`cmd/etch`)](./packages.md#developer-cli-cmd)

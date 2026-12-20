@@ -1,13 +1,14 @@
 +++
-title = "L3 Kit Overview"
-nav_title = "L3 Kit Overview"
-description = "Pure headless, accessible UI primitives across seven kit/* packages — full WAI-ARIA behavior, roving focus, typeahead, IME, and virtualization with zero style lock-in."
+title = "Headless Kit"
+nav_title = "Headless Kit"
+description = "Seven optional, unstyled, accessible L3 widget packages (kit/*) with WAI-ARIA behavior, roving focus, IME, and virtualization."
 badge = "L3 Kit"
+collapsed = true
 +++
 
-# L3 Kit Overview
+# Headless Kit (`kit/*`)
 
-`ekesti.dev/etch/kit/*` provides seven optional, unstyled, accessible widget packages :badge[Zero internal/*]{variant="tip"} :badge[Headless]{variant="accent"} :badge[WAI-ARIA]{variant="info"}. Every widget imports strictly public `ui`, `gfx`, and `sys` APIs — imposing **zero themes, colors, or fonts**.
+`ekesti.dev/etch/kit/*` provides seven optional, unstyled, accessible widget packages built strictly on public `ui`, `gfx`, and `sys` APIs — imposing zero themes, colors, or fonts.
 
 ```go [imports.go]
 import (
@@ -15,6 +16,23 @@ import (
 	"ekesti.dev/etch/ui"
 )
 ```
+
+## Guides
+
+:::cards{cols=2}
+::card{title="Controls (kit/control)" href="/guides/kit/control" badge="control" description="Button, ToggleButton, Link, Checkbox, Switch, RadioGroup, Slider, RangeSlider, Accordion, FormField, and ColorPicker."}
+::
+::card{title="Text Editing (kit/edit)" href="/guides/kit/edit" badge="edit" description="UTF-16 IME TextBuffer, TextInput, TextArea, NumberInput, and validated form composition."}
+::
+::card{title="Collections (kit/collection)" href="/guides/kit/collection" badge="collection" description="Virtualized Listbox, Select, Combobox, Table with GridMode, and TreeView."}
+::
+::card{title="Navigation (kit/nav)" href="/guides/kit/nav" badge="nav" description="Tabs, spring-animated Segmented, Breadcrumb, Toolbar, and multi-view shell recipe."}
+::
+::card{title="Overlays and Focus" href="/guides/kit/overlays-and-focus" badge="overlay · focus" description="Dialog, AlertDialog, Sheet, Popover, Tooltip, Menu with OS Flyouts, Toaster, and kit/focus primitives."}
+::
+::card{title="Panes (kit/pane)" href="/guides/kit/pane" badge="pane" description="Headless ScrollArea with customizable scrollbars and resizable SplitPane containers."}
+::
+:::
 
 ## Public-API-Only L3 Boundary
 
@@ -50,13 +68,13 @@ wires = [
 
 | Package | Primitives | Guide |
 | --- | --- | --- |
-| `kit/focus` | `RovingController`, `Typeahead`, `SelectionModel[T]`, `DismissReason`, `HoverDelayGroup` | [Overlays & Focus](./kit-overlays-and-focus.md) |
-| `kit/control` | `Button`, `ToggleButton`, `Link`, `Checkbox`, `Toggle`, `Switch`, `CheckboxGroup`, `RadioGroup`, `Slider`, `RangeSlider`, `Progress`, `Meter`, `Disclosure`, `Accordion`, `FormField`, `ColorPicker` | [Controls & Edit](./kit-controls-and-edit.md) |
-| `kit/edit` | `TextBuffer`, `TextInput`, `TextArea`, `NumberInput` | [Controls & Edit](./kit-controls-and-edit.md) |
-| `kit/collection` | `Listbox`, `Select`, `Combobox`, `Table` (`GridMode`), `TreeView` | [Collections & Nav](./kit-collections-and-nav.md) |
-| `kit/nav` | `Tabs`, `Segmented`, `Breadcrumb`, `Toolbar` | [Collections & Nav](./kit-collections-and-nav.md) |
-| `kit/overlay` | `Dialog`, `AlertDialog`, `Sheet`, `Popover`, `Tooltip`, `Menu`, `ContextMenu`, `MenuBar`, `MenuFlyout`, `ToastStore`, `Toaster` | [Overlays & Focus](./kit-overlays-and-focus.md) |
-| `kit/pane` | `ScrollArea` (`ScrollbarStyle`, `ScrollbarParts`), `SplitPane` (`SashState`) | [Scroll, Pan & Panes](./scroll-and-pan.md) |
+| `kit/focus` | `RovingController`, `Typeahead`, `SelectionModel[T]`, `DismissReason`, `HoverDelayGroup` | [Overlays and Focus](./overlays-and-focus.md) |
+| `kit/control` | `Button`, `ToggleButton`, `Link`, `Checkbox`, `Toggle`, `Switch`, `CheckboxGroup`, `RadioGroup`, `Slider`, `RangeSlider`, `Progress`, `Meter`, `Disclosure`, `Accordion`, `FormField`, `ColorPicker` | [Controls](./control.md) |
+| `kit/edit` | `TextBuffer`, `TextInput`, `TextArea`, `NumberInput` | [Text Editing](./edit.md) |
+| `kit/collection` | `Listbox`, `Select`, `Combobox`, `Table` (`GridMode`), `TreeView` | [Collections](./collection.md) |
+| `kit/nav` | `Tabs`, `Segmented`, `Breadcrumb`, `Toolbar` | [Navigation](./nav.md) |
+| `kit/overlay` | `Dialog`, `AlertDialog`, `Sheet`, `Popover`, `Tooltip`, `Menu`, `ContextMenu`, `MenuBar`, `MenuFlyout`, `ToastStore`, `Toaster` | [Overlays and Focus](./overlays-and-focus.md) |
+| `kit/pane` | `ScrollArea` (`ScrollbarStyle`, `ScrollbarParts`), `SplitPane` (`SashState`) | [Panes](./pane.md) |
 
 ## Four Composition Patterns
 
@@ -124,19 +142,19 @@ wires = [
 +++
 ::
 
-## Scope Isolation & Performance
+## Scope Isolation and Performance
 
 Every stateful `kit/*` widget isolates its dynamic reads inside [`ui.Scope`](../core/roots-scopes-and-state.md) or `ui.Memo`:
 
 - Typing in `edit.TextInput` / `TextArea`, toggling `control.Switch`, dragging `control.Slider`, or hovering `overlay.Menu` stays local to that widget.
 - `collection.Table` uses per-column `ui.State[float32]` signals so column resizing updates only that column.
 - `overlay.Toaster` arms one `c.WakeAfter` deadline for the earliest expiring toast — zero polling.
-- `nav.Segmented` animates its indicator pill via L1 [`ui.Spring`](./motion.md) + `h.Bind().TranslateX`/`TranslateY`/`Width`/`Height` with zero rebuilds.
+- `nav.Segmented` animates its indicator pill via L1 [`ui.Spring`](../motion/motion.md) + `h.Bind().TranslateX`/`TranslateY`/`Width`/`Height` with zero rebuilds.
 
-## Generic `[T any]` Identity (`ItemKey` & `RowKey`)
+## Generic `[T any]` Identity (`ItemKey` and `RowKey`)
 
 - **Comparable `T`** (`string`, `int`, enums, comparable structs): works automatically with stack-allocated `==` and zero per-item allocations.
-- **Non-comparable `T`** (slices, maps, funcs, interfaces): provide :hl[`ItemKey func(T) string`]{color="amber" variant="soft"} (or `RowKey` on `TableOpts`, or `focus.NewKeyedSelectionModel` / `SetKey`). Comparability is checked once per controller and panics immediately with the exact option name if missing.
+- **Non-comparable `T`** (slices, maps, funcs, interfaces): provide `ItemKey func(T) string` (or `RowKey` on `TableOpts`, or `focus.NewKeyedSelectionModel` / `SetKey`). Comparability is checked once per controller and panics immediately with the exact option name if missing.
 
 ::callout
 +++
@@ -146,7 +164,7 @@ title = "Mutable item structs"
 Provide `ItemKey` / `RowKey` even for comparable structs if fields like `Count` or `Unread` mutate, so selection and expansion track logical identity across sorts and filters.
 ::
 
-## Shared Keyboard & Accessibility Model (`kit/focus`)
+## Shared Keyboard and Accessibility Model (`kit/focus`)
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
@@ -158,8 +176,6 @@ Provide `ItemKey` / `RowKey` even for comparable structs if fields like `Count` 
 
 ## See Also
 
-- [Controls & Text Editing](./kit-controls-and-edit.md) — `kit/control` & `kit/edit`
-- [Collections & Navigation](./kit-collections-and-nav.md) — `kit/collection` & `kit/nav`
-- [Overlays & Focus Primitives](./kit-overlays-and-focus.md) — `kit/overlay` & `kit/focus`
-- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — `kit/pane`
-- [Kit API Reference](../../reference/kit-api.md) · [Package Import DAG](../../reference/packages.md)
+- [Motion and Scrolling](../motion/index.md) — L1 springs, Presence, FLIP, and inertial scrolling
+- [Kit API Reference](../../reference/kit-api.md) — Exported signatures across all 7 `kit/*` packages
+- [Package Map](../../reference/packages.md) — Semantic tier import DAG

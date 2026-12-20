@@ -1,12 +1,12 @@
 +++
 title = "Text and Rich Text"
-nav_title = "Text & Rich Text"
+nav_title = "Text and Rich Text"
 description = "Render native-shaped typography with ui.Text, incremental ui.TextSource, clickable ui.RichText, Node.Selectable, and gfx/text (CoreText, DirectWrite, Pango)."
 +++
 
 # Text and Rich Text
 
-Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Node.Selectable`) over pure-Go `gfx/text` bindings to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux) :badge[CGO_ENABLED=0]{variant="accent"}.
+Two layers: declarative `ui` primitives (`ui.Text`, `ui.TextSource`, `ui.RichText`, `Node.Selectable`) over pure-Go `gfx/text` bindings (`CGO_ENABLED=0`) to **CoreText** (macOS), **DirectWrite** (Windows), and **Pango** (Linux).
 
 ::blueprint
 +++
@@ -15,7 +15,7 @@ grid = [56, 13]
 parts = [
   { id = "src", at = [0.5, 4.3], size = [11.5, 4.4], label = "ui.Text / Source", note = "Text · RichText", fill = "solid" },
   { id = "shape", at = [15, 4.3], size = [12, 4.4], label = "Native Shaper", note = "CoreText · DW · Pango", accent = true },
-  { id = "wrap", at = [30, 4.3], size = [11, 4.4], label = "Break & BiDi", note = "Balance · Truncate" },
+  { id = "wrap", at = [30, 4.3], size = [11, 4.4], label = "Break and BiDi", note = "Balance · Truncate" },
   { id = "atlas", at = [44, 1.4], size = [11.5, 3.8], label = "Glyph Atlas", note = "GPU bitmap pages", fill = "dots" },
   { id = "vec", at = [44, 7.6], size = [11.5, 3.8], label = "Vector Outlines", note = "text.GlyphPath", fill = "hatch" },
 ]
@@ -150,7 +150,7 @@ type SelectableOpts struct {
 
 Calling `.Selectable()` automatically sets `CursorText`, `.Focusable()`, `.Opaque()`, and wires:
 
-- **Click & drag:** Sets anchor via `layout.PositionAt(x, y)` and drags selection with pointer capture (`SetCapture`/`ReleaseCapture`).
+- **Click and drag:** Sets anchor via `layout.PositionAt(x, y)` and drags selection with pointer capture (`SetCapture`/`ReleaseCapture`).
 - **Double-click:** Selects the entire word (or whitespace run) under the cursor.
 - **Triple-click:** Selects the entire text node.
 - **Select all** — :kbd[⌘] / :kbd[Ctrl] + :kbd[A]: Selects all text in the node.
@@ -169,7 +169,7 @@ ui.Text(c, "Error 0x4F2A: connection reset by peer").
 type = "note"
 title = "Read-only selection vs. editable inputs"
 +++
-`Node.Selectable` is for **read-only** selectable prose and logs. For editable text fields with carets, undo/redo, and IME composition, use `kit/edit.TextInput` or `kit/edit.TextArea` (see [Kit Controls and Edit](../motion-and-kit/kit-controls-and-edit.md)).
+`Node.Selectable` is for **read-only** selectable prose and logs. For editable text fields with carets, undo/redo, and IME composition, use `kit/edit.TextInput` or `kit/edit.TextArea` (see [Kit Controls and Edit](../kit/control.md)).
 ::
 
 ## Inside `gfx/text`: Platform Shaping, Wrapping, Documents, and Outlines
@@ -181,7 +181,7 @@ Every `ui.Root` owns a `*text.System`{.ts-type} (accessible via `c.TextSystem()`
 | OS | Native Engine | Capabilities |
 | :--- | :--- | :--- |
 | **macOS** | **CoreText** (`coretext_*_darwin.go`) | Native SF Pro / system UI font, OpenType features, optical sizing, Apple Color Emoji, ink-skipping underlines, vector glyph outlines (`CTFontCreatePathForGlyph`). |
-| **Windows** | **DirectWrite** (`dwrite_*_windows.go`) | ClearType / grayscale rasterization, DirectWrite font fallback & private app font collection, COLR/CPAL color emoji, `IDWriteGeometrySink` outlines. |
+| **Windows** | **DirectWrite** (`dwrite_*_windows.go`) | ClearType / grayscale rasterization, DirectWrite font fallback and private app font collection, COLR/CPAL color emoji, `IDWriteGeometrySink` outlines. |
 | **Linux** | **Pango + HarfBuzz + Cairo/FreeType** (`pango_*_linux.go`) | Fontconfig fallback, desktop antialias/hinting/subpixel preferences (`SetFontRendering`), color emoji, FreeType/Cairo glyph outlines. |
 
 ### Word Wrap, Typographic Polishing, and Truncation
@@ -220,9 +220,9 @@ Custom editors and canvas text widgets can query any `*text.Layout`{.ts-type} di
 
 - `l.PositionAt(x, y) text.CaretPosition` / `l.IndexAt(x, y) int` — Hit-tests a DIP coordinate to its nearest grapheme cluster and line affinity.
 - `l.CaretAt(pos) (x, y, h float32)` / `l.Caret(index)` — Returns caret rectangle in DIPs (properly respecting BiDi visual order and wrapped line boundaries).
-- `l.MoveCaret(pos, direction)` & `l.NextGrapheme(i)` — Visually/grapheme-aware caret stepping.
+- `l.MoveCaret(pos, direction)` and `l.NextGrapheme(i)` — Visually/grapheme-aware caret stepping.
 - `l.AppendSelection(dst, start, end, on)` / `l.SelectionVisual(start, end, on)` — Zero-alloc selection highlight rectangles across BiDi runs and multiline wraps.
-- `sys.IntrinsicWidths(p) (minW, maxW float32)` & `sys.Metrics(style) (ascent, descent, lineHeight float32)` — Fast intrinsic sizing and baseline metrics.
+- `sys.IntrinsicWidths(p) (minW, maxW float32)` and `sys.Metrics(style) (ascent, descent, lineHeight float32)` — Fast intrinsic sizing and baseline metrics.
 
 ### Incremental Document Layout (`text.Source` + `text.DocLayout`)
 
@@ -251,5 +251,5 @@ Pass a `*text.Source` straight to `ui.TextSource(c, src, style)` to use this inc
 
 ## See Also
 
-- [Styling & Chrome](./styling-and-chrome.md) · [Input, Focus & DnD](./input-focus-and-dnd.md) · [Kit Controls & Edit](../motion-and-kit/kit-controls-and-edit.md)
-- [Canvas, Images & SVG](../graphics-and-shaders/canvas-images-and-svg.md) · [i18n](../platform-and-system/i18n-and-localization.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`gfx/text` API](../../reference/gfx-sys-native-api.md)
+- [Styling and Chrome](./styling-and-chrome.md) · [Input, Focus, and DnD](./input-focus-and-dnd.md) · [Kit Controls and Edit](../kit/control.md)
+- [Canvas, Images, and SVG](../graphics-and-shaders/canvas-images-and-svg.md) · [i18n](../platform-and-system/i18n-and-localization.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md) · [`gfx/text` API](../../reference/gfx-api.md)

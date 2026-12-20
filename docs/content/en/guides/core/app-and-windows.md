@@ -1,6 +1,6 @@
 +++
 title = "Application Lifecycle and Windows"
-nav_title = "App & Windows"
+nav_title = "App and Windows"
 description = "Manage the OS main thread event loop, etch.App lifecycle, native windows, runtime properties and events, WindowState persistence, multi-DPI Screen metrics, dispatch rules, and graceful shutdown."
 +++
 
@@ -8,12 +8,12 @@ description = "Manage the OS main thread event loop, etch.App lifecycle, native 
 
 Root `etch` (`ekesti.dev/etch`) owns the native event loop, process lifecycle, `*etch.Window`, child flyouts, display metrics, and main-thread marshaling.
 
-## Main Thread & Event Loop
+## Main Thread and Event Loop
 
 AppKit, Win32, and Wayland require event loops and native calls on the **OS main thread**.
 
 ::callout{type="important" title="Linux display server requirement"}
-Linux is :hl[Wayland-only]{color="red"} (`xdg-shell`, requires `WAYLAND_DISPLAY`). Pure X11 or `Xvfb` fails immediately in `App.Run()` (`wayland: connect failed (is WAYLAND_DISPLAY set?)`). Use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless CI.
+Linux is **Wayland-only** (`xdg-shell`, requires `WAYLAND_DISPLAY`). Pure X11 or `Xvfb` fails immediately in `App.Run()` (`wayland: connect failed (is WAYLAND_DISPLAY set?)`). Use [`ui/uitest`](../tooling-and-testing/testing-with-uitest.md) for headless CI.
 ::
 
 `etch.init()` locks the main goroutine via `runtime.LockOSThread()`. `App.Run()` **must** run on `main()` once; **every other `etch` call is goroutine-safe** and marshals transparently over the FIFO `mainLoop` queue:
@@ -128,7 +128,7 @@ The target `*etch.Window` (or its `Parent`) has been closed or destroyed.
 | :--- | :--- |
 | `SetName(name string)` / `Name() string` | Overrides or returns the app name. Call `SetName` before `Run`. Defaults to bundle metadata name, then executable basename. |
 | `SetVersion(v string)` / `Version() string` | Overrides or returns the app version (defaults to packaged bundle version). |
-| `IsPackaged() bool` | Reports whether running inside a packaged bundle ([`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) / [`go tool etch build`](../tooling-and-testing/cli-reference.md)) vs. a standalone executable. |
+| `IsPackaged() bool` | Reports whether running inside a packaged bundle ([`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) / [`go tool etch build`](../../reference/cli.md)) vs. a standalone executable. |
 | `Run() error` | Initializes the backend, watches `SIGINT`/`SIGTERM`, and blocks on the native event loop until quit. |
 | `WhenReady(fn func())` | Runs `fn` on the main thread once launch finishes; if already ready, schedules immediately. |
 | `IsReady() bool` | Reports whether launch has finished. |
@@ -255,7 +255,7 @@ Persists and restores normal bounds, `Maximized`, and `FullScreen` under this ke
 ::callout
 +++
 type = "note"
-title = "Hidden-window first frame & settleShow"
+title = "Hidden-window first frame and settleShow"
 +++
 When `NewWindow` is called with `Content` and `Hidden: false`, Etch defers showing the window until the next turn of the main loop (`settleShow`). This guarantees that the caller receives the `*etch.Window` pointer before the first UI frame runs, avoiding nil-pointer races when your root builder closure captures `win`. If you instead set `Hidden: true`, the window still renders its first frame off-screen and fires `OnReadyToShow` so you can call `win.Show()` with zero blank flash.
 ::
@@ -276,15 +276,15 @@ Once created, every `*etch.Window`{.ts-type} exposes thread-safe getters and set
 
 | Category | Methods |
 | :--- | :--- |
-| **Lifecycle & Visibility** | `ID() int`, `Parent() *Window`, `IsDestroyed() bool`, `IsPanel() bool`, `IsFlyout() bool`, `Show()`, `ShowInactive()`, `Hide()`, `IsVisible() bool`, `Close()`, `Destroy()`, `NativeHandle() uintptr` |
-| **Focus & State** | `Focus()`, `Blur()`, `IsFocused() bool`, `Minimize()`, `Restore()`, `IsMinimized() bool`, `Maximize()`, `Unmaximize()`, `ToggleMaximize()`, `IsMaximized() bool`, `SetFullScreen(bool)`, `ToggleFullScreen()`, `IsFullScreen() bool` |
+| **Lifecycle and Visibility** | `ID() int`, `Parent() *Window`, `IsDestroyed() bool`, `IsPanel() bool`, `IsFlyout() bool`, `Show()`, `ShowInactive()`, `Hide()`, `IsVisible() bool`, `Close()`, `Destroy()`, `NativeHandle() uintptr` |
+| **Focus and State** | `Focus()`, `Blur()`, `IsFocused() bool`, `Minimize()`, `Restore()`, `IsMinimized() bool`, `Maximize()`, `Unmaximize()`, `ToggleMaximize()`, `IsMaximized() bool`, `SetFullScreen(bool)`, `ToggleFullScreen()`, `IsFullScreen() bool` |
 | **Geometry** | `Bounds() Rectangle`, `SetBounds(Rectangle)`, `ContentBounds() Rectangle`, `SetContentBounds(Rectangle)`, `Size() (w, h int)`, `SetSize(w, h int)`, `ContentSize() (w, h int)`, `SetContentSize(w, h int)`, `Position() (x, y int)`, `SetPosition(x, y int)`, `Center()`, `SetMinimumSize(w, h int)`, `SetMaximumSize(w, h int)`, `CornerRadius() float64` |
 | **Capabilities** | `SetResizable(bool)` / `IsResizable() bool`, `SetMovable(bool)` / `IsMovable() bool`, `SetMinimizable(bool)` / `IsMinimizable() bool`, `SetMaximizable(bool)` / `IsMaximizable() bool`, `SetClosable(bool)` / `IsClosable() bool`, `SetAlwaysOnTop(bool)` / `IsAlwaysOnTop() bool`, `SetSkipTaskbar(bool)`, `SetVisibleOnAllWorkspaces(bool)`, `SetAutoHideMenuBar(bool)` |
-| **Title & Document** | `SetTitle(string)` / `Title() string`, `SetRepresentedFile(path string)` / `RepresentedFile() string` (macOS titlebar proxy icon & Command-click path menu), `SetDocumentEdited(bool)` / `IsDocumentEdited() bool` (macOS close-button dot; `"*"` title prefix on Windows/Linux), `SetIcon(png []byte) error` (Windows only; `ErrUnsupported` on Linux/Wayland; no-op on macOS) |
-| **Appearance & Chrome** | `SetBackgroundColor(string) error`, `SetOpacity(float64)` / `Opacity() float64`, `SetHasShadow(bool)` / `HasShadow() bool`, `SetVibrancy(Vibrancy)`, `SetVibrancyTint(string) error`, `SetWindowButtonsTheme(WindowButtonsTheme)` (`ButtonsThemeSystem`, `ButtonsThemeLight`, `ButtonsThemeDark` for Windows/Linux hidden title bars), `SetContentProtection(bool)` (excludes window from screen capture) |
+| **Title and Document** | `SetTitle(string)` / `Title() string`, `SetRepresentedFile(path string)` / `RepresentedFile() string` (macOS titlebar proxy icon and Command-click path menu), `SetDocumentEdited(bool)` / `IsDocumentEdited() bool` (macOS close-button dot; `"*"` title prefix on Windows/Linux), `SetIcon(png []byte) error` (Windows only; `ErrUnsupported` on Linux/Wayland; no-op on macOS) |
+| **Appearance and Chrome** | `SetBackgroundColor(string) error`, `SetOpacity(float64)` / `Opacity() float64`, `SetHasShadow(bool)` / `HasShadow() bool`, `SetVibrancy(Vibrancy)`, `SetVibrancyTint(string) error`, `SetWindowButtonsTheme(WindowButtonsTheme)` (`ButtonsThemeSystem`, `ButtonsThemeLight`, `ButtonsThemeDark` for Windows/Linux hidden title bars), `SetContentProtection(bool)` (excludes window from screen capture) |
 | **Input Pass-Through** | `SetIgnoreMouseEvents(bool)` / `IgnoresMouseEvents() bool`, `SetInputRegion(rects []Rectangle)` (limits interactive hit-testing to specific content-relative DIP rects; `nil` restores full window, empty slice passes all clicks through) |
-| **Attention & Progress** | `SetProgressBar(ProgressBar{State, Value})` (`ProgressNone`, `ProgressNormal`, `ProgressIndeterminate`, `ProgressPaused`, `ProgressError`), `FlashFrame(bool)` (taskbar flash on Windows, urgent hint on Linux, Dock bounce on macOS) |
-| **Content & Screenshots** | `Invalidate()`, `Update(fn func())`, `Capture() ([]byte, error)` (renders UI content to PNG bytes) |
+| **Attention and Progress** | `SetProgressBar(ProgressBar{State, Value})` (`ProgressNone`, `ProgressNormal`, `ProgressIndeterminate`, `ProgressPaused`, `ProgressError`), `FlashFrame(bool)` (taskbar flash on Windows, urgent hint on Linux, Dock bounce on macOS) |
+| **Content and Screenshots** | `Invalidate()`, `Update(fn func())`, `Capture() ([]byte, error)` (renders UI content to PNG bytes) |
 
 ::callout
 +++
@@ -311,7 +311,7 @@ Every listener returns an `off func()`{.ts-type} unsubscribe function.
 | `OnEnterFullScreen` / `OnLeaveFullScreen` | `func()` | Fires on full-screen transitions. |
 | `OnFileDrop` | `func(e *FileDropEvent)` | Fallback when OS files are dropped on the window and no `ui` drop target consumes them (`e.Paths`, `e.X`, `e.Y` in DIPs). |
 
-## Persisting Window State (`WindowState` & `StateKey`)
+## Persisting Window State (`WindowState` and `StateKey`)
 
 Setting `WindowOptions.StateKey` (e.g., `StateKey: "main"`) makes Etch remember and restore a window's normal bounds, `Maximized`, and `FullScreen` flags across launches.
 
@@ -454,7 +454,7 @@ wires = [
 - **Dev Live Reload (`e.Reloading == true`):** When `go tool etch dev` reloads your app, `QuitEvent.Reloading` is `true`. Check `if !e.Reloading` before prompting the user with an "Unsaved changes?" dialog so hot reload swaps cleanly without blocking.
 - **Event Loop Stop Grace:** Once the quit sequence succeeds, Etch stops the native event loop with a 3-second grace timer so a stuck native loop cannot leave a zombie background process behind.
 
-### Teardown & Shutdown Contract
+### Teardown and Shutdown Contract
 
 Understanding what runs synchronously versus asynchronously during teardown prevents data loss and leaked resources:
 
@@ -523,5 +523,5 @@ func setupLifecycle(openMainWindow func()) {
 
 ## See Also
 
-- [Flyouts & Portals](./flyouts-and-portals.md) · [Roots, Scopes & State](./roots-scopes-and-state.md) · [Styling & Chrome](./styling-and-chrome.md)
-- [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)
+- [Flyouts and Portals](./flyouts-and-portals.md) · [Roots, Scopes, and State](./roots-scopes-and-state.md) · [Styling and Chrome](./styling-and-chrome.md)
+- [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

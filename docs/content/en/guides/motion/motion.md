@@ -1,13 +1,13 @@
 +++
-title = "Motion & L1 ChannelBank"
-nav_title = "Motion & ChannelBank"
+title = "Motion and L1 ChannelBank"
+nav_title = "Motion and ChannelBank"
 description = "Display-refresh implicit animations, unified interactive states, springs, transitions, tweens, derived expressions, and deterministic clock testing with zero L2 rebuilds."
 badge = "L1"
 +++
 
-# Motion & L1 ChannelBank
+# Motion and L1 ChannelBank
 
-Implicit property animations (`Node.Animate`), unified hover/press/focus states (`Node.Interactive`), springs, transitions, tweens, scroll offsets, and derived math expressions execute inside L1's pointer-free :hl[`ChannelBank`]{color="accent" variant="soft"} at display refresh :badge[60–120+ Hz]{variant="accent"} with :hl[zero L2 rebuilds]{color="green" variant="soft"} and zero GC write barriers.
+Implicit property animations (`Node.Animate`), unified hover/press/focus states (`Node.Interactive`), springs, transitions, tweens, scroll offsets, and derived math expressions execute inside L1's pointer-free `ChannelBank` at display refresh rate with **zero L2 rebuilds** and zero GC write barriers.
 
 ```go [imports.go]
 import (
@@ -19,7 +19,7 @@ import (
 )
 ```
 
-## Compositor Stepping & Channel Flow
+## Compositor Stepping and Channel Flow
 
 L2 allocates channel IDs once during build and writes lightweight bind records into `SceneMeta`. On every vsync tick, L1 steps only active slots, evaluates the topologically sorted expression graph, patches `Transform2D` / `LayerOps.Opacity` / `Item` colors in place, and marks only projected bounding rects dirty.
 
@@ -50,7 +50,7 @@ notes = [
 +++
 ::
 
-### Track Cadence & Timing Timeline
+### Track Cadence and Timing Timeline
 
 ::blueprint
 +++
@@ -83,11 +83,11 @@ dims = [
 +++
 ::
 
-## The `motion` Package: Specs & Steppers
+## The `motion` Package: Specs and Steppers
 
 `ekesti.dev/etch/motion` provides pure, deterministic, pointer-free specs and value steppers. Package `ui` re-exports common types and presets (`ui.SpringSpec`, `ui.TransitionSpec`, `ui.SpringSnappy()`, etc.).
 
-### Springs (`motion.SpringSpec` & `motion.SpringState`)
+### Springs (`motion.SpringSpec` and `motion.SpringState`)
 
 Adaptive-substepped 4th-order Runge-Kutta (RK4) damped oscillator (max 1/240 s substeps, capped at 256 per step) with NaN/Inf sanitization.
 
@@ -177,7 +177,7 @@ Jumps immediately to target with zero velocity.
 type = "tip"
 title = "Call .ForDIP() for pixel/DIP coordinate springs"
 +++
-Default tolerances target normalized `[0..1]` channels. :hl[`spec.ForDIP()`]{color="green" variant="soft"} sets `SettleEps: 0.25` DIP and `VelocityEps: 1.0` DIP/s so translation and size springs settle without burning sub-pixel tail frames.
+Default tolerances target normalized `[0..1]` channels. `spec.ForDIP()` sets `SettleEps: 0.25` DIP and `VelocityEps: 1.0` DIP/s so translation and size springs settle without burning sub-pixel tail frames.
 ::
 
 | Preset | Stiffness / Damping / Mass | Behavior |
@@ -198,7 +198,7 @@ for sp.Active() {
 }
 ```
 
-### Transitions (`motion.TransitionSpec` & `motion.TransitionState`)
+### Transitions (`motion.TransitionSpec` and `motion.TransitionState`)
 
 Time-based choreography tracks for interruptible state changes. Reversing mid-flight applies **proportional reverse scaling** (reversing from 30% takes 30% of `Duration`) unless `NoProportionalReverse: true`.
 
@@ -262,7 +262,7 @@ Disables proportional duration scaling on mid-flight reversals.
 | `motion.DefaultTransitionSpec()` | `ui.TransitionDefault()` | `180ms` with `motion.EaseStandard()` |
 | `ui.TransitionInstant()` | `TransitionSpec{Instant: true}` | Immediate snap |
 
-### Tweens & Ambient Pacing (`motion.TweenSpec` & `motion.TweenState`)
+### Tweens and Ambient Pacing (`motion.TweenSpec` and `motion.TweenState`)
 
 Explicit `from -> to` waveforms with repeat (`-1` infinite), ping-pong (`Reverse: true`), and battery-friendly **ambient FPS pacing**.
 
@@ -363,11 +363,11 @@ Explicit FPS cap; overrides `Cadence` when `> 0`. Read via `spec.EffectiveFPS()`
 ::
 :::
 
-## Declarative `ui` Motion & Implicit Animation
+## Declarative `ui` Motion and Implicit Animation
 
 ### Implicit L1 Animation (`Node.Animate`)
 
-For everyday visual and layout transitions, attach `Node.Animate(ui.Anim{...})` to a keyed node instead of manually creating channels. On commit, L1 diffs the previous vs. current committed properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, plus optional FLIP `Layout` / `Size`) and leases zero-pointer GPU springs or transitions only while values are in flight (zero idle channels). See [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) for full `ui.Anim` and FLIP details.
+For everyday visual and layout transitions, attach `Node.Animate(ui.Anim{...})` to a keyed node instead of manually creating channels. On commit, L1 diffs the previous vs. current committed properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, plus optional FLIP `Layout` / `Size`) and leases zero-pointer GPU springs or transitions only while values are in flight (zero idle channels). See [Presence and Layout Transitions (FLIP)](./presence-and-flip.md) for full `ui.Anim` and FLIP details.
 
 ```go [implicit_animate.go]
 bg := ui.Hex(0x1E293B)
@@ -401,7 +401,7 @@ When you need synchronized multi-node curves, scroll-linked expressions, or expl
 | `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses) |
 | `ui.AnimateValue` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; use only for layout/text |
 
-### Expression Graphs & `Node.Bind()`
+### Expression Graphs and `Node.Bind()`
 
 All operations compile into L1 `ChanExpr` nodes evaluated topologically inside `ChannelBank` — zero L2 rebuilds. Call `h.Bind()` to obtain a zero-allocation `ui.NodeBindings` value wrapper for binding `ui.Channel` channels to GPU properties.
 
@@ -461,14 +461,14 @@ ui.OnSettle(c, progress, func() {
 
 Arms L1's settle notification only while active and cleans up automatically on scope unmount.
 
-## Interactive Hover, Press & Focus States
+## Interactive Hover, Press and Focus States
 
 ::callout
 +++
 type = "info"
 title = "L1 Transient Interactive Leasing (0 idle slots)"
 +++
-At rest, `Node.Interactive(ui.Interactive{...})` allocates :hl[zero `ChannelBank` slots]{color="green" variant="soft"} (`ActiveInteractiveLeaseCount() == 0`). Entering, pressing, or keyboard-focusing (`FocusVisible`) the node leases temporary `motion.SpringState` slots independently for `Hover`, `Press`, and `Focus`, animates `Bg`, `Fg`, `Border`, `Opacity`, `Scale`/`ScaleXY`, and `Translate`/`TranslateX`/`TranslateY` in the GPU scene, and **frees the lease** as soon as the return spring settles to `0`.
+At rest, `Node.Interactive(ui.Interactive{...})` allocates **zero `ChannelBank` slots** (`ActiveInteractiveLeaseCount() == 0`). Entering, pressing, or keyboard-focusing (`FocusVisible`) the node leases temporary `motion.SpringState` slots independently for `Hover`, `Press`, and `Focus`, animates `Bg`, `Fg`, `Border`, `Opacity`, `Scale`/`ScaleXY`, and `Translate`/`TranslateX`/`TranslateY` in the GPU scene, and **frees the lease** as soon as the return spring settles to `0`.
 ::
 
 | Symbol | Signature | Behavior |
@@ -577,7 +577,7 @@ go tool etch ctl motion reset
 ::
 :::
 
-## Pitfalls & Limits
+## Pitfalls and Limits
 
 | Pitfall | Effect | Fix |
 | --- | --- | --- |
@@ -597,9 +597,9 @@ After `tv.Settle(120)` in `uitest`, assert `Idle == true`, `ActiveChannels == 0`
 
 ## See Also
 
-- [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Mount/unmount and 2D FLIP choreography
-- [Scroll, Pan, Sticky & Panes](./scroll-and-pan.md) — Scroll physics and scroll-linked `ui.Channel` channels
-- [Architecture](../getting-started/architecture.md) — L1 `Surface` and `ChannelBank` internals
+- [Presence and Layout Transitions (FLIP)](./presence-and-flip.md) — Mount/unmount and 2D FLIP choreography
+- [Scroll, Pan, Sticky, and Panes](./scroll-and-pan.md) — Scroll physics and scroll-linked `ui.Channel` channels
+- [Architecture](../../reference/architecture.md) — L1 `Surface` and `ChannelBank` internals
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Virtual clock and golden tests
-- [`ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl motion` reference
-- [Motion & UITest API Reference](../../reference/motion-and-testing-api.md) — Exact specs and steppers
+- [`ctl` Automation and Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl motion` reference
+- [Motion and UITest API Reference](../../reference/motion-and-testing-api.md) — Exact specs and steppers

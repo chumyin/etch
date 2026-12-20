@@ -1,19 +1,19 @@
 +++
-title = "Motion & UITest API Reference"
-nav_title = "Motion & UITest"
+title = "Motion and UITest API Reference"
+nav_title = "Motion and UITest"
 description = "Symbol reference for ekesti.dev/etch/motion (springs, tweens, transitions, scroll physics) and ekesti.dev/etch/ui/uitest (headless testing harness)."
 badge = "motion · uitest"
 +++
 
-# Motion & UITest API Reference
+# Motion and UITest API Reference
 
-Source-verified symbol reference for [`motion`](#motion) and [`ui/uitest`](#uiuitest). Guides: [Motion & Springs](../guides/motion-and-kit/motion.md), [Presence & FLIP](../guides/motion-and-kit/presence-and-flip.md), [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md), [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md).
+Source-verified symbol reference for [`motion`](#motion) and [`ui/uitest`](#uiuitest). Guides: [Motion and Springs](../guides/motion/motion.md), [Presence and FLIP](../guides/motion/presence-and-flip.md), [Scroll and Pan](../guides/motion/scroll-and-pan.md), [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md).
 
 ---
 
 ## `motion`
 
-`ekesti.dev/etch/motion` · :badge[Pure Go]{variant="tip"} :badge[Zero Runtime Deps]{variant="info"} · [Motion & Springs](../guides/motion-and-kit/motion.md)
+`ekesti.dev/etch/motion` · Pure Go · Zero Runtime Deps · [Motion and Springs](../guides/motion/motion.md)
 
 Pure-Go physics integrators for damped springs, bezier/cosine transitions, repeating tweens, and single-axis scroll physics with overscroll rubber-banding and snap points.
 
@@ -244,7 +244,7 @@ func (s *ScrollState) Step(dt time.Duration, reducedMotion bool) bool
 
 ## `ui/uitest`
 
-`ekesti.dev/etch/ui/uitest` · :badge[Headless Testing]{variant="info"} :badge[No Display Server]{variant="tip"} · [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
+`ekesti.dev/etch/ui/uitest` · Headless Testing · No Display Server · [Testing with `ui/uitest`](../guides/tooling-and-testing/testing-with-uitest.md)
 
 Deterministic headless UI testing harness with a virtual clock starting at `0`, node/a11y queries, synthetic input dispatch, in-memory flyouts, software golden comparisons, and parity audits.
 
@@ -254,7 +254,7 @@ Deterministic headless UI testing harness with a virtual clock starting at `0`, 
 | :--- | :--- | :--- |
 | `NewTestRoot` | `func(root func(*ui.Ctx), opts TestRootOpts) (*TestRoot, error)` | Isolated surface with virtual clock `0`; always register `t.Cleanup(tv.Close)`. |
 | `BackendFromGPU` | `func(kind gpu.BackendKind) Backend` | Maps a `gfx/gpu` backend kind to `uitest.Backend`. |
-| `TestRoot.StepFrame` / `Advance` / `Settle` | clock & frame stepping | Drive deterministic animation/timer frames until `IdleStatus.Idle`. |
+| `TestRoot.StepFrame` / `Advance` / `Settle` | clock and frame stepping | Drive deterministic animation/timer frames until `IdleStatus.Idle`. |
 | `TestRoot.WaitFor` / `WaitTasks` / `WaitTasksCtx` | async sync | Wait for goroutine `ui.Task` completion or arbitrary predicate. |
 | `TestRoot.FindByTestID` / `FindByRole` / `FindByText` | node queries | With `FindAll*`, `MustFind*`, `FocusedNode`, `AccessTree`, `Announcements`, `Alerts`. |
 | `TestRoot.Click` / `Drag` / `Scroll` / `PressKey` / `TypeInto` | input synthesis | Pointer, wheel, keyboard, tab traversal, IME, and `DispatchAccessAction`. |
@@ -301,7 +301,7 @@ default = "false"
 Diagnostics are enabled by default; set `DisableDiagnostics: true` to skip warning collection.
 ::
 
-#### `EnvOverride` & `GoldenOptions`
+#### `EnvOverride` and `GoldenOptions`
 
 ::param-field
 +++
@@ -668,4 +668,4 @@ func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, m
 
 ## See Also
 
-- [Overview & Conventions](./index.md) · [Package Map](./packages.md) · [Core & UI API](./etch-and-ui-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native & i18n API](./gfx-sys-native-api.md)
+- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Core and UI API](./etch-and-ui-api.md) · [L3 Kit API](./kit-api.md) · [Graphics, Sys, Native, and i18n API](./gfx-api.md)

@@ -1,6 +1,6 @@
 +++
 title = "Flyouts and Portals"
-nav_title = "Flyouts & Portals"
+nav_title = "Flyouts and Portals"
 description = "Choose between OS-backed child flyout windows (etch.NewFlyout, c.OpenFlyout, FitContent) and in-window Node.Portal layers, with anchoring, modal stacks, focus traps, and live-mode proxying."
 +++
 
@@ -45,8 +45,8 @@ notes = [
 | :--- | :--- | :--- |
 | **Can overflow parent window edges?** | **Yes** — clamped to the display's `WorkArea`, not the window. | **No** — clamped to the window's DIP viewport. |
 | **System tray menus / popovers** | **Yes** (`FlyoutOptions.Tray`). | No (requires an existing window surface). |
-| **Native OS shadow & `NSPopover` arrow** | **Yes** (`Shadow: true`, `Popover: true` on macOS). | No — draw shadows and arrows via `ui` styling. |
-| **Shared `ui.Root` environment & [`ui.State`](./roots-scopes-and-state.md)** | Separate child `ui.Root` (shares GPU/text resources when opened via `c.OpenFlyout`; shares `ui.State` pointers directly). | Same `ui.Root`, same `ui.Provide`/`ui.Use` environment, single layout & paint pass. |
+| **Native OS shadow and `NSPopover` arrow** | **Yes** (`Shadow: true`, `Popover: true` on macOS). | No — draw shadows and arrows via `ui` styling. |
+| **Shared `ui.Root` environment and [`ui.State`](./roots-scopes-and-state.md)** | Separate child `ui.Root` (shares GPU/text resources when opened via `c.OpenFlyout`; shares `ui.State` pointers directly). | Same `ui.Root`, same `ui.Provide`/`ui.Use` environment, single layout and paint pass. |
 | **Headless `uitest` / zero-latency animation** | Needs `uitest.MockFlyoutHost` for OS-flyout testing; window creation crosses OS boundary. | Instant single-frame mount, FLIP/Spring animations, and direct `uitest` hit-testing. |
 | **Best for** | Context menus, select dropdowns near window edges, tray popovers, hover cards that must escape compact toolbars. | Modal dialogs, sheets, drawers, command palettes, in-app toasts, tooltips that fit inside the window. |
 
@@ -55,7 +55,7 @@ notes = [
 type = "tip"
 title = "Use kit/overlay for standard popovers, menus, tooltips, and dialogs"
 +++
-Higher-level `kit/overlay` primitives (`Popover`, `Menu`, `Tooltip`, `Dialog`) build on top of these mechanisms so you rarely need to hand-roll dismissal or positioning logic unless building custom surfaces. See [Kit Overlays and Focus](../motion-and-kit/kit-overlays-and-focus.md).
+Higher-level `kit/overlay` primitives (`Popover`, `Menu`, `Tooltip`, `Dialog`) build on top of these mechanisms so you rarely need to hand-roll dismissal or positioning logic unless building custom surfaces. See [Kit Overlays and Focus](../kit/overlays-and-focus.md).
 ::
 
 ## OS-Backed Flyouts
@@ -102,7 +102,7 @@ Takes focus and auto-closes on outside press/blur; `false` never steals focus.
 Creates hidden; call `Show()` or `ShowInactive()` later.
 ::
 ::param-field{name="Shadow" type="bool" default="false"}
-Enables native OS drop shadow (macOS & Windows 11).
+Enables native OS drop shadow (macOS and Windows 11).
 ::
 ::param-field{name="Popover" type="bool" default="false"}
 macOS `NSPopover` with material, arrow, corners, and open/close animation (ignored elsewhere).
@@ -137,7 +137,7 @@ When `FitContent: true` is enabled on a flyout hosting native `ui.Root` content:
 
 1. **Before `Show()` / `ShowInactive()`:** Because hidden windows do not receive display-link frames, `Window.Show()` synchronously invokes `fitBeforeShow`, running one layout measurement pass so the flyout appears on screen at its exact content size on frame 1—never flashing at `200×200`.
 2. **During live updates:** On every frame where content changes, `ui.Root` measures the root child's max-content width (within `[MinWidth, min(MaxWidth, WorkArea.Width)]`) and resulting height (within `[MinHeight, min(MaxHeight, WorkArea.Height)]`). Absolutely positioned children (`Absolute()`) do not inflate fit-content size.
-3. **Resize & Re-place:** If the measured size differs by more than `0.25` DIPs, Etch posts a resize + re-placement (`setFlyoutSize`), and the next frame lays out content at the settled size. Scrollable regions (`Scroll()`) inside the flyout naturally scroll once `MaxHeight` or `WorkArea.Height` is reached.
+3. **Resize and Re-place:** If the measured size differs by more than `0.25` DIPs, Etch posts a resize + re-placement (`setFlyoutSize`), and the next frame lays out content at the settled size. Scrollable regions (`Scroll()`) inside the flyout naturally scroll once `MaxHeight` or `WorkArea.Height` is reached.
 
 ### Flyout Focus and Dismissal
 
@@ -274,17 +274,17 @@ type PortalOpts struct {
 
 - **Stack ordering:** Portals are sorted ascending by `(ZOrder, seq)`. When `ZOrder == 0`, Etch automatically assigns `1000 + seq`, so newly opened portals naturally stack above earlier ones without manual z-index bookkeeping.
 - **Viewport-relative positioning:** Unlike ordinary `Absolute()` nodes (whose `Top`/`Right`/`Bottom`/`Left` insets resolve against their immediate parent), a **Portal with any edge inset** resolves its insets against the **entire window viewport**, even if the portal was declared deep inside a scrolled or clipped subtree!
-- **Modal hit-testing & dismissal:**
+- **Modal hit-testing and dismissal:**
   - When `Modal: true` and the portal is visible, `syncPortalStack` pushes a `hit.ModalScope` onto the surface router, blocking pointer interaction with everything below `MinZOrder` (except portals marked `ModalExempt: true`, such as toast notifications).
   - On a left-button press (`Button == 0`) outside a portal, Etch walks `portalStack` top-down: each visible portal with `DismissOnOutside: true` receives `OnDismiss(DismissOutside)`, stopping at the first `Modal: true` portal (which consumes the click).
   - On an unhandled :kbd[Escape] key press, Etch walks `portalStack` top-down and invokes `OnDismiss(DismissEscape)` on the topmost visible portal that has `DismissOnEscape: true` (stopping at any visible `Modal: true` portal that opts out of `DismissOnEscape`, and skipping portals whose descendant or `AnchorRef` handled the key).
 
-### Portal & Focus Trap Edge Cases
+### Portal and Focus Trap Edge Cases
 
 ::callout
 +++
 type = "important"
-title = "Critical Portal & FocusTrap semantics"
+title = "Critical Portal and FocusTrap semantics"
 +++
 - **`DismissOnOutside` is primary-button only:** Outside-click dismissal fires **only on primary button press (`Button == 0`)**—right-clicks and middle-clicks outside the portal do **not** trigger `OnDismiss(DismissOutside)`.
 - **`Modal: true` does not trap `Tab` focus:** `Modal: true` blocks pointer input (`hit.ModalScope`) to lower z-orders, but keyboard :kbd[Tab] / :kbd[Shift] + :kbd[Tab] focus is **not** trapped inside the dialog unless you also set **`FocusTrap: true`**.
@@ -379,7 +379,7 @@ if showTip.Get(c) {
 }
 ```
 
-### 2. Tracking Live Geometry & Lifecycle (`Node.OnLayout` + `ui.Use`)
+### 2. Tracking Live Geometry and Lifecycle (`Node.OnLayout` + `ui.Use`)
 
 To sync an external OS flyout's `SetAnchor(bounds)` continuously as a scrolled element moves and close it automatically when the scope unmounts, retain a small owner struct with `ui.Use[T]` (`Dispose()`) and attach `.OnLayout(func(bounds, visible geom.RectF))`:
 
@@ -412,5 +412,5 @@ ui.Box(c).OnLayout(func(bounds, _ geom.RectF) {
 
 ## See Also
 
-- [App & Windows](./app-and-windows.md) · [Roots, Scopes & State](./roots-scopes-and-state.md) · [Layout](./layout.md)
-- [Kit Overlays & Focus](../motion-and-kit/kit-overlays-and-focus.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)
+- [App and Windows](./app-and-windows.md) · [Roots, Scopes, and State](./roots-scopes-and-state.md) · [Layout](./layout.md)
+- [Kit Overlays and Focus](../kit/overlays-and-focus.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

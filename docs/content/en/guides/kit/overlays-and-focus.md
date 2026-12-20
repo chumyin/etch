@@ -1,13 +1,13 @@
 +++
-title = "Overlays & Focus Primitives"
-nav_title = "Overlays & Focus"
+title = "Overlays and Focus Primitives"
+nav_title = "Overlays and Focus"
 description = "Transient overlay widgets in kit/overlay (Dialogs, Sheets, Popovers, Tooltips, Menus with OS-backed Flyout windows, Toasts) and reusable kit/focus primitives."
 badge = "L3"
 +++
 
-# Overlays (`kit/overlay`) & Focus Primitives (`kit/focus`)
+# Overlays (`kit/overlay`) and Focus Primitives (`kit/focus`)
 
-Transient overlays (`ekesti.dev/etch/kit/overlay`), OS-backed `ui.Flyout` menu windows, and standalone focus/selection primitives (`ekesti.dev/etch/kit/focus`). See [L3 Kit Overview](./kit-overview.md) for headless architecture and composition patterns.
+Transient overlays (`ekesti.dev/etch/kit/overlay`), OS-backed `ui.Flyout` menu windows, and standalone focus/selection primitives (`ekesti.dev/etch/kit/focus`). See [L3 Kit Overview](./index.md) for headless architecture and composition patterns.
 
 ```go [imports.go]
 import (
@@ -20,9 +20,9 @@ import (
 )
 ```
 
-## Portal, Focus Trap & OS Flyout Layer Stack
+## Portal, Focus Trap and OS Flyout Layer Stack
 
-Every overlay wraps its lifecycle in [`ui.Presence`](./presence-and-flip.md) and passes `OverlayState` (`Open`, `Entering`, `Exiting`, `Progress`, `InFlyout`, `HasMaterial`) to its renderer.
+Every overlay wraps its lifecycle in [`ui.Presence`](../motion/presence-and-flip.md) and passes `OverlayState` (`Open`, `Entering`, `Exiting`, `Progress`, `InFlyout`, `HasMaterial`) to its renderer.
 
 ::blueprint
 +++
@@ -66,7 +66,7 @@ type OverlayState struct {
 
 ## Part 1: `kit/overlay`
 
-### `Dialog`, `AlertDialog` & `Sheet`
+### `Dialog`, `AlertDialog` and `Sheet`
 
 ```go [dialog_sigs.go]
 func Dialog(c *ui.Ctx, open *ui.State[bool], render func(*ui.Ctx, DialogParts), opts ...DialogOpts)
@@ -211,7 +211,7 @@ overlay.Sheet(c, inspectorOpen, overlay.SheetRight, func(c *ui.Ctx, d overlay.Di
 
 ::
 
-### `Popover` & `AttachPopover`
+### `Popover` and `AttachPopover`
 
 ```go [popover_sigs.go]
 func Popover(c *ui.Ctx, open *ui.State[bool], renderTrigger func(*ui.Ctx, ui.Node, bool), renderContent func(*ui.Ctx, PopoverContent), opts ...PopoverOpts) ui.Node
@@ -297,7 +297,7 @@ overlay.AttachPopover(c, badge, infoOpen, func(c *ui.Ctx, p overlay.PopoverConte
 
 ::
 
-### `Tooltip`, `AttachTooltip` & `ProvideTooltipGroup`
+### `Tooltip`, `AttachTooltip` and `ProvideTooltipGroup`
 
 ```go [tooltip_sigs.go]
 func Tooltip(c *ui.Ctx, renderTrigger func(*ui.Ctx, ui.Node), renderTip func(*ui.Ctx, ui.Node, OverlayState), opts ...TooltipOpts) ui.Node
@@ -346,7 +346,7 @@ overlay.ProvideTooltipGroup(c, focus.HoverDelayOpts{
 })
 ```
 
-### `Menu`, `ContextMenu`, `MenuBar` & OS `MenuFlyout`
+### `Menu`, `ContextMenu`, `MenuBar` and OS `MenuFlyout`
 
 Shared engine supporting 7 `MenuItemKind` entries (`MenuAction`, `MenuCheckbox`, `MenuRadio`, `MenuSeparator`, `MenuGroup`, `MenuSubmenu`, `MenuPalette`), safe-triangle submenu grace (`600ms` diagonal / `220ms` sibling), `MenuCloseMode` (`Default`, `Always`, `Never`), typeahead, and full arrow/:kbd[Home]/:kbd[End]/:kbd[PageUp]/:kbd[PageDown] navigation.
 
@@ -359,7 +359,7 @@ Shared engine supporting 7 `MenuItemKind` entries (`MenuAction`, `MenuCheckbox`,
 | `overlay.MenuBar` | `MenuBar(c, sections, renderTrigger, renderItem, opts...) ui.Node` | Horizontal `RoleMenuBar` with hover-switch while open |
 | `overlay.EditMenuItems` | `EditMenuItems(enabled, run) []MenuItem` | Standard Cut / Copy / Paste / Select All with platform shortcuts |
 
-Setting :hl[`Flyout: true`]{color="accent" variant="soft"} upgrades root and nested submenus into OS-backed `ui.Flyout` windows via `c.OpenFlyout` (auto-falls back to `Node.Portal` in headless `uitest` or when unsupported).
+Setting `Flyout: true` upgrades root and nested submenus into OS-backed `ui.Flyout` windows via `c.OpenFlyout` (auto-falls back to `Node.Portal` in headless `uitest` or when unsupported).
 
 ::param-field
 +++
@@ -474,7 +474,7 @@ overlay.AttachContextMenu(c, row, menuItems, renderMenuItem, overlay.ContextMenu
 
 ::
 
-### `ToastStore` & `Toaster`
+### `ToastStore` and `Toaster`
 
 Thread-safe `ToastStore` (`Push`, `Update`, `Dismiss`) paired with a single-timer `Toaster` (zero 60 Hz polling). `ToastInfo`/`ToastSuccess` emit `RoleStatus` + `c.Announce`; `ToastWarning`/`ToastError` emit `RoleAlert` + `c.Alert`.
 
@@ -597,8 +597,8 @@ Standalone building blocks for custom accessible widgets (retain controllers via
 
 ## See Also
 
-- [L3 Kit Overview](./kit-overview.md) — Composing `kit/*` widgets
-- [Presence & Layout Transitions (FLIP)](./presence-and-flip.md) — Overlay enter/exit transitions
-- [Flyouts & Portals](../core/flyouts-and-portals.md) — `Node.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
+- [L3 Kit Overview](./index.md) — Composing `kit/*` widgets
+- [Presence and Layout Transitions (FLIP)](../motion/presence-and-flip.md) — Overlay enter/exit transitions
+- [Flyouts and Portals](../core/flyouts-and-portals.md) — `Node.Portal`, `ui.AnchorOpts`, `Ctx.OpenFlyout`
 - [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) — Testing overlays, traps, and flyouts
-- [Kit API Reference](../../reference/kit-api.md) — Complete `kit/overlay` & `kit/focus` signatures
+- [Kit API Reference](../../reference/kit-api.md) — Complete `kit/overlay` and `kit/focus` signatures

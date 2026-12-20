@@ -1,12 +1,12 @@
 +++
-title = "Custom Shaders & AOT WGSL"
+title = "Custom Shaders and AOT WGSL"
 description = "Etch's pure-Go gogpu/naga AOT WGSL shader pipeline: *.etch.wgsl authoring, directives, EtchFrag prelude, typed struct Params reflection, OS-build-tagged codegen, WithSoftware, and gpu.MaterialDesc."
 badge = "WGSL"
 +++
 
-# Custom Shaders & AOT WGSL
+# Custom Shaders and AOT WGSL
 
-Author fragment shaders once in standard W3C WGSL (`*.etch.wgsl`). `go tool etch shaders` compiles them ahead of time via pure-Go `gogpu/naga` (:badge[CGO_ENABLED=0]{variant="accent"}) into OS-build-tagged Go files with :hl[zero runtime compiler bloat]{color="green"}.
+Author fragment shaders once in standard W3C WGSL (`*.etch.wgsl`). `go tool etch shaders` compiles them ahead of time via pure-Go `gogpu/naga` (`CGO_ENABLED=0`) into OS-build-tagged Go files with zero runtime compiler bloat.
 
 ::blueprint
 +++
@@ -23,7 +23,7 @@ parts = [
   { id = "metal", at = [45.5, 1.5], size = [11.5, 3], label = "Metal 3", note = "macOS", fill = "solid" },
   { id = "d3d", at = [45.5, 6], size = [11.5, 3], label = "Direct3D 12", note = "d3dcompiler_47.dll", fill = "solid" },
   { id = "vk", at = [45.5, 10.5], size = [11.5, 3], label = "Vulkan 1.3", note = "Linux", fill = "solid" },
-  { id = "sw", at = [45.5, 15], size = [11.5, 3], label = "Software", note = "uitest & fallback", fill = "hatch" },
+  { id = "sw", at = [45.5, 15], size = [11.5, 3], label = "Software", note = "uitest and fallback", fill = "hatch" },
 ]
 wires = [
   { from = "wgsl.e", to = "naga.w", style = "signal" },
@@ -131,7 +131,7 @@ func HeroBadge(c *ui.Ctx, elapsedSec float32) ui.Node {
 ::::
 
 ::callout{type="warning" title="Raw go build / go test skips shader compilation"}
-[`go tool etch build`](../tooling-and-testing/cli-reference.md#etch-shaders) compiles shaders automatically (unless `--no-shaders` is set), and [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) hot-recompiles on save. After editing `*.etch.wgsl`, run `go tool etch shaders` (or wire `//go:generate go tool etch shaders .`) before raw `go build`, `go run`, or `go test`.
+[`go tool etch build`](../../reference/cli.md#etch-shaders) compiles shaders automatically (unless `--no-shaders` is set), and [`go tool etch dev`](../tooling-and-testing/live-mode-and-devtools.md) hot-recompiles on save. After editing `*.etch.wgsl`, run `go tool etch shaders` (or wire `//go:generate go tool etch shaders .`) before raw `go build`, `go run`, or `go test`.
 ::
 
 ---
@@ -183,7 +183,7 @@ struct EtchFrag {
 ```
 
 ::callout{type="important" title="Premultiplied linear-sRGB output"}
-Entry functions must return :hl[premultiplied linear-sRGB RGBA]{color="amber"} (`rgb` already multiplied by `a`). Un-premultiplied RGB produces dark fringes under `blend=premul`.
+Entry functions must return **premultiplied linear-sRGB RGBA** (`rgb` already multiplied by `a`). Un-premultiplied RGB produces dark fringes under `blend=premul`.
 ::
 
 | Symbol | Signature | Behavior |
@@ -196,14 +196,14 @@ Entry functions must return :hl[premultiplied linear-sRGB RGBA]{color="amber"} (
 The generated `_etch_custom_fs` wrapper automatically handles:
 - Nearest vs. linear sampler selection from `ShaderOpts.FilterNearest`
 - Analytic corner SDF coverage (`Radius`/`Radii`, `CornerContinuous`, `CornerBevel`) with 1 px AA
-- Up to :hl[16 nested ancestor clips]{color="blue"} (including transformed, perspective, rounded, squircle, and bevel clips)
+- Up to **16 nested ancestor clips** (including transformed, perspective, rounded, squircle, and bevel clips)
 - Early `discard` when coverage `<= 0.0`, and premultiplied coverage masking
 
 ---
 
 ## Typed `struct Params` Reflection
 
-Declare your entry function with 1 parameter (raw `frag.u0..u2`) or 2 parameters where the second is a named WGSL struct (conventionally `Params`). Fields pack **sequentially without std140 padding** into the :hl[12-float (48-byte)]{color="accent"} uniform bank (`[3][4]float32`).
+Declare your entry function with 1 parameter (raw `frag.u0..u2`) or 2 parameters where the second is a named WGSL struct (conventionally `Params`). Fields pack **sequentially without std140 padding** into the **12-float (48-byte)** uniform bank (`[3][4]float32`).
 
 | WGSL Type | Go Type | Slots / Encoding |
 | :--- | :--- | :--- |
@@ -245,7 +245,7 @@ func (p VideoFxParams) Uniforms() [3][4]float32 { /* ... */ }
 
 ---
 
-## Backend Targets, Caching & CLI Flags
+## Backend Targets, Caching and CLI Flags
 
 | OS / Build Tag | Format | Resource Binding ABI |
 | :--- | :--- | :--- |
@@ -407,7 +407,7 @@ var BrandGlowWithCPU = fx.BrandGlow.WithSoftware(brandGlowSoftware)
 ```
 
 ::callout{type="caution" title="Never pass inline closures to WithSoftware"}
-`WithSoftware` keys the cache on function identity (`swID`). An inline closure inside a builder allocates a new `swID` every rebuild — leaking process-global `shaderAssetSlots` (cap :hl[65,535]{color="red"}), per-surface `MaterialRegistry` slots (cap :hl[65,535]{color="red"}), and compiling a new GPU PSO every frame. Always use a package-level function or package-level `var`.
+`WithSoftware` keys the cache on function identity (`swID`). An inline closure inside a builder allocates a new `swID` every rebuild — leaking process-global `shaderAssetSlots` (cap **65,535**), per-surface `MaterialRegistry` slots (cap **65,535**), and compiling a new GPU PSO every frame. Always use a package-level function or package-level `var`.
 ::
 
 ---
@@ -441,10 +441,10 @@ mat, err := c.Resources().RegisterMaterial(gpu.MaterialDesc{
 
 ---
 
-## Failures, Limits & Debugging
+## Failures, Limits and Debugging
 
 ::callout{type="warning" title="GPU pipeline failures silently skip custom shader draws"}
-If `customPipeline` creation fails on Metal, D3D12, or Vulkan, the executor :hl[silently skips that draw call with no log output]{color="amber"}.
+If `customPipeline` creation fails on Metal, D3D12, or Vulkan, the executor **silently skips that draw call with no log output**.
 ::
 
 Common causes:
@@ -461,12 +461,12 @@ Debugging steps:
 
 ### Hard `65,535` Slot Caps
 
-Resource handles use `uint16` IDs (`1..65535`), capping process-global `shaderAssetSlots` and per-surface `MaterialRegistry`, `TextureRegistry`, and `ImageCache` at :hl[65,535]{color="red"} active entries each. Exceeding the cap returns an invalid handle or `registry closed or full`.
+Resource handles use `uint16` IDs (`1..65535`), capping process-global `shaderAssetSlots` and per-surface `MaterialRegistry`, `TextureRegistry`, and `ImageCache` at **65,535** active entries each. Exceeding the cap returns an invalid handle or `registry closed or full`.
 
 ---
 
 ## See Also
 
-- [Canvas, Images & SVG](./canvas-images-and-svg.md) · [External Textures & GPU IO](./external-textures-gpu-io.md) · [GPU Backends & Performance](./backends-and-performance.md)
-- [CLI Reference](../tooling-and-testing/cli-reference.md) · [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) · [Notes App Tutorial](../getting-started/tutorial-notes-app.md)
-- [API Reference: `gfx/gpu`](../../reference/gfx-sys-native-api.md) · [`etch` & `ui`](../../reference/etch-and-ui-api.md)
+- [Canvas, Images, and SVG](./canvas-images-and-svg.md) · [External Textures and GPU IO](./external-textures-gpu-io.md) · [GPU Backends and Performance](./backends-and-performance.md)
+- [CLI Reference](../../reference/cli.md) · [Testing with `uitest`](../tooling-and-testing/testing-with-uitest.md) · [Notes App Tutorial](../getting-started/tutorial-notes-app.md)
+- [API Reference: `gfx/gpu`](../../reference/gfx-api.md) · [`etch` and `ui`](../../reference/etch-and-ui-api.md)

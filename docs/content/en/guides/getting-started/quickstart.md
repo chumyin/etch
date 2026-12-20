@@ -296,10 +296,10 @@ go tool etch build --bundle --platform linux/amd64 -o dist/Counter.AppDir
 - **`BackgroundColor: "light-dark(#f8fafc, #0f172a)"`** paints the native window before frame 0 (no startup flash).
 - **`ui.Scope`** isolates `count.Get(c)` so clicks never rebuild the outer card.
 - **`control.Button`** wires focus, pointer click, :kbd[Enter] / :kbd[Space], cursor, and `RoleButton` ARIA while leaving styling to you.
-- **`.Interactive(ui.Interactive{...})`** animates hover, press, and focus-visible states on L1 with :hl[zero Go UI rebuilds]{color="green"} and zero idle channels (see [Motion](../motion-and-kit/motion.md)).
+- **`.Interactive(ui.Interactive{...})`** animates hover, press, and focus-visible states on L1 with **zero Go UI rebuilds** and zero idle channels (see [Motion](../motion/motion.md)).
 
 ## See Also
 
-- [Tutorial: Multi-Pane Notes App](./tutorial-notes-app.md) · [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md)
-- [App & Windows](../core/app-and-windows.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md) · [Motion](../motion-and-kit/motion.md)
-- [Live Mode & DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [CLI Reference](../tooling-and-testing/cli-reference.md) · [`etch` & `ui` API](../../reference/etch-and-ui-api.md)
+- [Tutorial: Multi-Pane Notes App](./tutorial-notes-app.md) · [Troubleshooting and FAQ](../tooling-and-testing/troubleshooting.md) · [Architecture](../../reference/architecture.md)
+- [App and Windows](../core/app-and-windows.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md) · [Motion](../motion/motion.md)
+- [Live Mode and DevTools](../tooling-and-testing/live-mode-and-devtools.md) · [CLI Reference](../../reference/cli.md) · [`etch` and `ui` API](../../reference/etch-and-ui-api.md)

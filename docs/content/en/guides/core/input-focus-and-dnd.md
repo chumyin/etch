@@ -1,12 +1,12 @@
 +++
-title = "Input, Focus, IME, Drag & Drop, and Accessibility"
-nav_title = "Input, Focus & DnD"
-description = "Handle pointer, wheel, and keyboard routing, hit-testing, shortcuts, focus scopes and traps, OS IME composition, internal and native Drag & Drop, and native accessibility trees."
+title = "Input, Focus, IME, Drag-and-Drop, and Accessibility"
+nav_title = "Input, Focus, and DnD"
+description = "Handle pointer, wheel, and keyboard routing, hit-testing, shortcuts, focus scopes and traps, OS IME composition, internal and native Drag-and-Drop, and native accessibility trees."
 +++
 
-# Input, Focus, IME, Drag & Drop, and Accessibility
+# Input, Focus, IME, Drag-and-Drop, and Accessibility
 
-Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.Root` :badge[L2]{variant="info"} and `rt.Surface` :badge[L1]{variant="tip"}, over `sys/input` and `sys/transfer`.
+Unified pointer, keyboard, focus, IME, drag-and-drop, and assistive tree handling inside `ui.Root` (L2) and `rt.Surface` (L1), over `sys/input` and `sys/transfer`.
 
 ::blueprint
 +++
@@ -45,7 +45,7 @@ Multiple calls to any `On*` handler on the same `Node` **chain cleanly** rather 
 | `.OnHover(fn)` | `func(entered bool)` | Pointer enter/leave transition. (For pure visual hover styling, prefer zero-rebuild `.Interactive(...)`.) |
 | `.OnKeyDown(fn)` | `func(*ui.InputEvent)` | Bubbles from the focused node up to root (`ev.Key`, `ev.PhysicalKey`, `ev.Code`, `ev.Mods`, `ev.Repeat`). |
 | `.OnOutsidePress(fn)` | `func(*ui.InputEvent)` | Fires when a pointer press lands outside this node's subtree. |
-| `.OnPan(opts)` | `ui.PanOpts` | Gesture recognizer for drag/pan with axis locking and velocity. See [Scroll and Pan](../motion-and-kit/scroll-and-pan.md). |
+| `.OnPan(opts)` | `ui.PanOpts` | Gesture recognizer for drag/pan with axis locking and velocity. See [Scroll and Pan](../motion/scroll-and-pan.md). |
 | `.Cursor(cur)` | `sys/input.Cursor` | Sets OS pointer cursor (`CursorPointer`, `CursorText`, `CursorResizeEW`, etc.) and marks node hoverable. |
 | `.DragWindow()` | — | Marks a custom title-bar region as an OS window drag handle (double-click maximizes/zooms natively). |
 
@@ -104,7 +104,7 @@ ui.OnWindowShortcut(c, sysinput.KeyK, sysinput.ModPrimary, func() {
 })
 ```
 
-`OnWindowShortcut` pins its entry via [`ui.Use`](./roots-scopes-and-state.md), so it **unregisters automatically** when its scope unmounts. Use `sysinput.ModPrimary` for cross-platform :kbd[⌘] (macOS) / :kbd[Ctrl] (Windows & Linux).
+`OnWindowShortcut` pins its entry via [`ui.Use`](./roots-scopes-and-state.md), so it **unregisters automatically** when its scope unmounts. Use `sysinput.ModPrimary` for cross-platform :kbd[⌘] (macOS) / :kbd[Ctrl] (Windows and Linux).
 
 ## Focus Management and Tab Navigation
 
@@ -151,7 +151,7 @@ subtreeFocused := searchRef.FocusWithin(c)
 
 ## IME Composition and Text Input (`Node.TextInput`)
 
-For everyday text inputs and multiline editors, use [`kit/edit`](../motion-and-kit/kit-controls-and-edit.md) (`TextInput` / `TextArea`). When building a custom text editor (code editor, rich document, terminal), attach `.TextInput(ui.TextInputOpts{...})` to connect your node to native OS Input Method Editors (CJK pinyin/kana, dead keys, macOS accent popup, Emoji picker, dictation, and touch keyboards):
+For everyday text inputs and multiline editors, use [`kit/edit`](../kit/control.md) (`TextInput` / `TextArea`). When building a custom text editor (code editor, rich document, terminal), attach `.TextInput(ui.TextInputOpts{...})` to connect your node to native OS Input Method Editors (CJK pinyin/kana, dead keys, macOS accent popup, Emoji picker, dictation, and touch keyboards):
 
 ```go [text_input_opts.go]
 type TextInputOpts struct {
@@ -185,7 +185,7 @@ type TextInputClient interface {
 - **`CaretInWindow: false` (default) vs. `CaretInWindow: true`:**
   - With `CaretInWindow: false`, `ui.Root` wraps your client in `viewTextInputClient`, which automatically projects `BoundsForRange` from node-local DIPs into window-space DIPs through L1 scroll offsets and GPU transforms (`ProjectNodeRect`), inverse-transforms `IndexForPoint` into node-local coordinates, and **automatically calls `SyncTextInput()`** after every `ReplaceText`, `SetMarkedText`, and `UnmarkText` callback.
   - With `CaretInWindow: true`, `viewTextInputClient` skips projection—your editor is responsible for applying ancestor scroll offsets and transforms in `BoundsForRange` and `IndexForPoint`.
-- **Programmatic edits & caret moves:** Whenever your editor moves the caret, changes selection, or mutates text *outside* an IME callback, call `c.SyncTextInput()` (or `v.SyncTextInput()` on the UI thread) so the OS candidate window tracks the new caret rectangle.
+- **Programmatic edits and caret moves:** Whenever your editor moves the caret, changes selection, or mutates text *outside* an IME callback, call `c.SyncTextInput()` (or `v.SyncTextInput()` on the UI thread) so the OS candidate window tracks the new caret rectangle.
 - **Automatic defaults:** Calling `.TextInput(opts)` automatically sets `CursorText` (unless a custom cursor was already set) and makes the node focusable.
 
 ::callout
@@ -331,7 +331,7 @@ ui.Box(c).Focusable().
 	})
 ```
 
-### Relationship & Validation Shorthands
+### Relationship and Validation Shorthands
 
 You can also wire ARIA-style relationships incrementally onto any `Node` (especially useful when composing `kit` primitives):
 
@@ -374,6 +374,6 @@ type AccessFocusedProvider interface {
 
 ## See Also
 
-- [Flyouts & Portals](./flyouts-and-portals.md) · [Text & Rich Text](./text-and-rich-text.md) · [Kit Controls & Edit](../motion-and-kit/kit-controls-and-edit.md)
-- [Kit Overlays & Focus](../motion-and-kit/kit-overlays-and-focus.md) · [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md)
-- [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`sys/input` / `sys/transfer`](../../reference/gfx-sys-native-api.md)
+- [Flyouts and Portals](./flyouts-and-portals.md) · [Text and Rich Text](./text-and-rich-text.md) · [Kit Controls and Edit](../kit/control.md)
+- [Kit Overlays and Focus](../kit/overlays-and-focus.md) · [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md)
+- [`etch` and `ui` API](../../reference/etch-and-ui-api.md) · [`sys/input` / `sys/transfer`](../../reference/gfx-api.md)

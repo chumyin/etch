@@ -10,7 +10,8 @@ search = true
 "." = [
   "getting-started",
   "core",
-  "motion-and-kit",
+  "motion",
+  "kit",
   "graphics-and-shaders",
   "platform-and-system",
   "tooling-and-testing",
@@ -19,8 +20,6 @@ search = true
   "installation",
   "quickstart",
   "tutorial-notes-app",
-  "troubleshooting",
-  "architecture",
 ]
 "core" = [
   "app-and-windows",
@@ -31,14 +30,18 @@ search = true
   "input-focus-and-dnd",
   "flyouts-and-portals",
 ]
-"motion-and-kit" = [
+"motion" = [
   "motion",
   "presence-and-flip",
   "scroll-and-pan",
-  "kit-overview",
-  "kit-controls-and-edit",
-  "kit-collections-and-nav",
-  "kit-overlays-and-focus",
+]
+"kit" = [
+  "control",
+  "edit",
+  "collection",
+  "nav",
+  "overlays-and-focus",
+  "pane",
 ]
 "graphics-and-shaders" = [
   "canvas-images-and-svg",
@@ -53,8 +56,8 @@ search = true
   "native-platform",
 ]
 "tooling-and-testing" = [
-  "cli-reference",
   "live-mode-and-devtools",
   "ctl-automation-and-probing",
   "testing-with-uitest",
+  "troubleshooting",
 ]

@@ -1,7 +1,7 @@
 +++
 title = "Tutorial: Build a Multi-Pane Notes App"
 nav_title = "Tutorial: Notes App"
-description = "Build Folio, a complete pure-Go multi-pane desktop Notes app with reactive state, keyed FLIP lists, split panes, editors, native menus & dialogs, headless ui/uitest tests, plus optional i18n and custom WGSL shaders."
+description = "Build Folio, a complete pure-Go multi-pane desktop Notes app with reactive state, keyed FLIP lists, split panes, editors, native menus and dialogs, headless ui/uitest tests, plus optional i18n and custom WGSL shaders."
 badge = "Tutorial"
 +++
 
@@ -11,12 +11,12 @@ Build **Folio**, a pure-Go multi-pane Notes app. Steps **1–6** produce a teste
 
 ## Step-to-Topic Quick Index
 
-| Step | Topic & Anchor | Files | Key APIs / Commands |
+| Step | Topic and Anchor | Files | Key APIs / Commands |
 | :--- | :--- | :--- | :--- |
 | **Step 1** | [Project Layout and `etch.json`](#step-1-project-layout-and-etchjson) | `go.mod`, `etch.json` | `go mod init`, `go get -tool`, `etch.json` |
 | **Step 2** | [Reactive State Model](#step-2-reactive-state-model-notesmodelgo) | `notes/model.go` | `ui.NewState`, zero-value `ui.ScrollState`, `ShowToast` revision counter |
-| **Step 3** | [Multi-Pane UI, Editors, Motion & FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence-and-flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `c.WakeAfter`, `h.Animate` |
-| **Step 4** | [Native Menus, Dialogs & Entry Point](#step-4-native-menus-dialogs-and-entry-point-maingo) | `main.go` | `etch.App`, `etch.NewWindow`, `sys/menu`, `sys/dialog` |
+| **Step 3** | [Multi-Pane UI, Editors, Motion and FLIP](#step-3-multi-pane-ui-lists-editors-motion-presence-and-flip-notesviewgo) | `notes/view.go` | `ui.Provide`, `ui.Scope`, `ui.For`, `pane.SplitPane`, `pane.ScrollArea`, `edit.TextInput`, `edit.TextArea`, `ui.Grid`, `ui.Presence`, `c.WakeAfter`, `h.Animate` |
+| **Step 4** | [Native Menus, Dialogs and Entry Point](#step-4-native-menus-dialogs-and-entry-point-maingo) | `main.go` | `etch.App`, `etch.NewWindow`, `sys/menu`, `sys/dialog` |
 | **Step 5** | [Headless Deterministic Tests (`ui/uitest`)](#step-5-headless-deterministic-tests-with-uiuitest) | `notes/view_test.go` | `uitest.NewTestRoot`, `ClickTestID`, `TypeInto`, `Settle`, `AssertNoDevWarnings`, `AssertAuditParity` |
 | **Step 6** | [Bundle and Package for Release](#step-6-bundle-and-package-for-release) | `dist/` | `go tool etch build --bundle`, `go tool etch package` |
 | **Step 7** :badge[Optional]{variant="info"} | [Compiled `i18n` Localization Catalogs](#step-7-optional-compiled-i18n-localization-catalogs) | `locales/*.json` | `go tool etch i18n gen`, `go tool etch i18n check --strict`, `sys/locale` |
@@ -72,7 +72,7 @@ go get -tool ekesti.dev/etch/cmd/etch
 
 ::
 
-See the [CLI Reference](../tooling-and-testing/cli-reference.md) for the full `etch.json` schema.
+See the [CLI Reference](../../reference/cli.md) for the full `etch.json` schema.
 
 ## Step 2: Reactive State Model (`notes/model.go`)
 
@@ -214,7 +214,7 @@ func (s *Store) Filtered(all []*Note, query string) []*Note {
 }
 ```
 
-Deep dive: [Roots, Scopes & State](../core/roots-scopes-and-state.md).
+Deep dive: [Roots, Scopes, and State](../core/roots-scopes-and-state.md).
 
 ## Step 3: Multi-Pane UI, Lists, Editors, Motion, Presence, and FLIP (`notes/view.go`)
 
@@ -224,9 +224,9 @@ Now assemble the UI in `notes/view.go`. Notice how each feature fits naturally:
 - **`pane.SplitPane`**: Resizable two-pane layout with mouse drag, keyboard arrows / :kbd[Home] / :kbd[End] / :kbd[Enter] sash control, `MinFirst`/`MinSecond` constraints, and full ARIA `RoleSplitter` semantics.
 - **`pane.ScrollArea`**: GPU-accelerated scrollable sidebar with auto-hiding overlay scrollbars.
 - **`ui.For` + `h.Animate`**: Keyed list items (`func(n *Note) int { return n.ID }`) automatically reuse retained subtrees across reorders. Calling `.Animate(ui.Anim{Layout: true, Spring: ui.SpringSnappy()})` FLIP-animates rows smoothly into their new positions when you pin/unpin or add/delete notes—without rebuilding Go UI during the spring motion.
-- **`edit.TextInput` & `edit.TextArea`**: Headless single-line and multiline editors with full IME, selection, undo/redo, clipboard, and accessibility support. Both isolate text revisions inside internal scopes so typing never rebuilds parent layouts.
+- **`edit.TextInput` and `edit.TextArea`**: Headless single-line and multiline editors with full IME, selection, undo/redo, clipboard, and accessibility support. Both isolate text revisions inside internal scopes so typing never rebuilds parent layouts.
 - **`ui.Grid`**: A 3-column metrics strip (`Words`, `Characters`, `Lines`) using `ui.TrackFr(1)`.
-- **`ui.Presence` + `c.WakeAfter`**: Keeps the floating toast banner mounted during its declarative `From` spring exit animation, unmounts cleanly on settle, and re-arms its 2.4 s auto-dismiss deadline via `c.WakeAfter(...)` whenever `store.ToastRev` increments. *(For multi-toast queues with actions and swipe-to-dismiss, see [`kit/overlay.Toaster`](../motion-and-kit/kit-overlays-and-focus.md).)*
+- **`ui.Presence` + `c.WakeAfter`**: Keeps the floating toast banner mounted during its declarative `From` spring exit animation, unmounts cleanly on settle, and re-arms its 2.4 s auto-dismiss deadline via `c.WakeAfter(...)` whenever `store.ToastRev` increments. *(For multi-toast queues with actions and swipe-to-dismiss, see [`kit/overlay.Toaster`](../kit/overlays-and-focus.md).)*
 
 Create `notes/view.go`:
 
@@ -613,7 +613,7 @@ func boolToFloat(b bool) float32 {
 }
 ```
 
-Deep dives: [Layout](../core/layout.md) · [Kit Overview](../motion-and-kit/kit-overview.md) · [Controls & Edit](../motion-and-kit/kit-controls-and-edit.md) · [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Scroll & Pan](../motion-and-kit/scroll-and-pan.md).
+Deep dives: [Layout](../core/layout.md) · [Kit Overview](../kit/index.md) · [Controls and Edit](../kit/control.md) · [Motion](../motion/motion.md) · [Presence and FLIP](../motion/presence-and-flip.md) · [Scroll and Pan](../motion/scroll-and-pan.md).
 
 ## Step 4: Native Menus, Dialogs, and Entry Point (`main.go`)
 
@@ -748,7 +748,7 @@ func main() {
 }
 ```
 
-Run with `go tool etch dev --live` and try pinning notes, resizing the split pane, or `go tool etch ctl env set dark`. Deep dives: [Menus, Dialogs & Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [App & Windows](../core/app-and-windows.md).
+Run with `go tool etch dev --live` and try pinning notes, resizing the split pane, or `go tool etch ctl env set dark`. Deep dives: [Menus, Dialogs, and Clipboard](../platform-and-system/menus-dialogs-and-clipboard.md) · [App and Windows](../core/app-and-windows.md).
 
 ## Step 5: Headless Deterministic Tests with `ui/uitest`
 
@@ -976,7 +976,7 @@ Test live locale switching at runtime via the Language menu or `go tool etch ctl
 type = "note"
 title = "Regenerating catalogs before raw go build / go test"
 +++
-`go tool etch dev` and `go tool etch build` regenerate `locales/catalog_gen.go` automatically, but raw `go build` / `go test` do not—run `go tool etch i18n gen` after editing `locales/*.json`. See [i18n & Localization](../platform-and-system/i18n-and-localization.md) for the full guide.
+`go tool etch dev` and `go tool etch build` regenerate `locales/catalog_gen.go` automatically, but raw `go build` / `go test` do not—run `go tool etch i18n gen` after editing `locales/*.json`. See [i18n and Localization](../platform-and-system/i18n-and-localization.md) for the full guide.
 ::
 
 ### Step 8 (Optional): Custom `.etch.wgsl` AOT Shader with Typed `Params`
@@ -1067,7 +1067,7 @@ title = "Recompiling shaders before raw go build / go test"
 
 ## See Also
 
-- [Troubleshooting & FAQ](./troubleshooting.md) · [Architecture](./architecture.md) · [Roots, Scopes & State](../core/roots-scopes-and-state.md)
-- [Motion](../motion-and-kit/motion.md) · [Presence & FLIP](../motion-and-kit/presence-and-flip.md) · [Kit API](../../reference/kit-api.md)
+- [Troubleshooting and FAQ](../tooling-and-testing/troubleshooting.md) · [Architecture](../../reference/architecture.md) · [Roots, Scopes, and State](../core/roots-scopes-and-state.md)
+- [Motion](../motion/motion.md) · [Presence and FLIP](../motion/presence-and-flip.md) · [Kit API](../../reference/kit-api.md)
 - [i18n](../platform-and-system/i18n-and-localization.md) · [WGSL AOT Shaders](../graphics-and-shaders/shaders-wgsl-aot.md) · [Testing (`uitest`)](../tooling-and-testing/testing-with-uitest.md) · [Automation (`ctl`)](../tooling-and-testing/ctl-automation-and-probing.md)
-- [`etch` & `ui` API](../../reference/etch-and-ui-api.md) · [`motion` & `uitest` API](../../reference/motion-and-testing-api.md)
+- [`etch` and `ui` API](../../reference/etch-and-ui-api.md) · [`motion` and `uitest` API](../../reference/motion-and-testing-api.md)

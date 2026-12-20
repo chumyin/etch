@@ -1,12 +1,12 @@
 +++
-title = "Internationalization & Localization"
-nav_title = "i18n & Localization"
+title = "Internationalization and Localization"
+nav_title = "i18n and Localization"
 description = "Compiled zero-allocation message catalogs (etch i18n), CLDR plurals, number/date/relative-time formatting, pseudo-localization, OS locale detection (sys/locale), and live RTL switching."
 +++
 
-# Internationalization & Localization
+# Internationalization and Localization
 
-Etch ships a zero-allocation localization pipeline :badge[i18n]{variant="tip"} :badge[sys/locale]{variant="info"} :badge[RTL & BiDi]{variant="accent"}: compile-time Go message catalogs (`go tool etch i18n`), CLDR pluralization, deterministic pure-Go formatters, OS locale tracking (`sys/locale`), pseudo-localization (`en-XA`, `ar-XB`), and live RTL mirroring.
+Etch ships a zero-allocation localization pipeline (`i18n`, `sys/locale`, RTL and BiDi): compile-time Go message catalogs (`go tool etch i18n`), CLDR pluralization, deterministic pure-Go formatters, OS locale tracking, pseudo-localization (`en-XA`, `ar-XB`), and live RTL mirroring.
 
 ::blueprint
 +++
@@ -98,7 +98,7 @@ title = "Raw go build / go test do not regenerate catalogs"
 After editing `locales/*.json`, run `go tool etch i18n gen` (or `go generate ./...` with `//go:generate go tool etch i18n gen` in `locales/doc.go`) before invoking `go build`, `go run`, or `go test` directly.
 ::
 
-### Generated API, `i18n.Text` & `i18n.T`
+### Generated API, `i18n.Text` and `i18n.T`
 
 For each key in `locales/en.json` (ICU placeholders, `{count, plural, ...}`, `{kind, select, ...}`), codegen emits:
 - `init()` calling `i18n.RegisterCatalog(pkg, source, langs, count)` (registers supported languages with `sys/locale`).
@@ -134,7 +134,7 @@ ui.Text(c, i18n.T("Archive selected notes", "Button in toolbar"))
 
 ---
 
-## 2. Locale Utilities & Catalog Inspection
+## 2. Locale Utilities and Catalog Inspection
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -177,7 +177,7 @@ default:
 
 ---
 
-## 4. Number, Date & Relative-Time Formatting
+## 4. Number, Date and Relative-Time Formatting
 
 All formatters are pure Go, deterministic across OSes, and use stack-allocated byte buffers.
 
@@ -216,7 +216,7 @@ i18n.FormatNumber("en-US", 2026, i18n.NumberOptions{
 i18n.FormatNumber("ja-JP", 25000, i18n.NumberOptions{Compact: true}) // "2.5万"
 ```
 
-### Date & Time Formatting
+### Date and Time Formatting
 
 Built-in localized tables cover `en`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `de`, `fr`, and `es` (falling back to English conventions for unlisted scripts).
 
@@ -260,7 +260,7 @@ i18n.FormatRelativeTime("de", -3, i18n.RelativeDay, i18n.RelativeTimeOptions{}) 
 
 Accepted by `sys/locale.SetLocale` and `go tool etch ctl i18n locale` even when omitted from `SetLanguages`.
 
-| Constant | Tag | Transformation & What It Catches |
+| Constant | Tag | Transformation and What It Catches |
 | :--- | :--- | :--- |
 | `i18n.PseudoAccents` | `"en-XA"` | Wraps in `[...]`, accents ASCII, pads ~40% length—catches hardcoded strings, clipping, and missing glyphs. |
 | `i18n.PseudoBidi` | `"ar-XB"` | Wraps words in Unicode bidi markers (`RLM`/`RLO`...`PDF`/`RLM`), sets `IsRTL == true`—catches physical `PadTRBL` and unmirrored layouts. |
@@ -272,7 +272,7 @@ i18n.Pseudo(i18n.PseudoAccents, "Save") // "[Šåṽé one]"
 
 ---
 
-## 6. OS Locale Detection & Persistence (`sys/locale`)
+## 6. OS Locale Detection and Persistence (`sys/locale`)
 
 ```go [locale.go]
 _ = locale.SetLanguages("en", "de", "ja", "zh-Hans", "ar") // first tag is fallback
@@ -314,19 +314,19 @@ Reads `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` (and `LC_TIME` for region) onc
 
 ---
 
-## 7. Live Locale & RTL Switching
+## 7. Live Locale and RTL Switching
 
 When `sys/locale` changes (via `SetLocale`, OS settings, or `go tool etch ctl i18n`):
 
 :::steps
-::step{title="Menus & Dialogs"}
+::step{title="Menus and Dialogs"}
 Updates built-in dialog buttons (`OK`, `Cancel`, `Open`, `Save`, `Select Folder`) and relabels [`sys/menu`](./menus-dialogs-and-clipboard.md) role items without a custom `Label`.
 ::
 ::step{title="ui Environment Cascade"}
 Delivers `onEnvChanged` to every attached `ui.Root` with updated `c.Env().Locale` and `c.Env().RightToLeft`, invalidating the root and any clean child scopes (`ui.Memo` / `ui.For`) that read `c.Env()`.
 ::
-::step{title="Logical Layout & Mirroring"}
-`ui.Row`, [`ui.Grid`](../core/layout.md), horizontal [`ui.For`](../core/roots-scopes-and-state.md), [`Node.Portal`](../core/flyouts-and-portals.md) / [`kit/overlay`](../motion-and-kit/kit-overlays-and-focus.md), and text shaping mirror automatically. Use `PadStart` / `PadEnd` instead of `PadTRBL`, and override subtrees via `.Dir(ui.DirLTR|DirRTL|DirAuto)`.
+::step{title="Logical Layout and Mirroring"}
+`ui.Row`, [`ui.Grid`](../core/layout.md), horizontal [`ui.For`](../core/roots-scopes-and-state.md), [`Node.Portal`](../core/flyouts-and-portals.md) / [`kit/overlay`](../kit/overlays-and-focus.md), and text shaping mirror automatically. Use `PadStart` / `PadEnd` instead of `PadTRBL`, and override subtrees via `.Dir(ui.DirLTR|DirRTL|DirAuto)`.
 ::
 :::
 
@@ -344,8 +344,8 @@ In `go tool etch dev`, press :kbd[L] to cycle supported languages plus `en-XA`/`
 
 ## See Also
 
-- [Menus, Dialogs & Clipboard](./menus-dialogs-and-clipboard.md) — Automatic localization of menu roles and dialog buttons
+- [Menus, Dialogs, and Clipboard](./menus-dialogs-and-clipboard.md) — Automatic localization of menu roles and dialog buttons
 - [Core: Layout](../core/layout.md) — `Dir*`, `PadStart`/`PadEnd`, and RTL mirroring
-- [Core: Text & Rich Text](../core/text-and-rich-text.md) — BiDi shaping and font fallback
-- [`etch ctl` Automation & Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl i18n` and `ctl env` reference
-- [API Reference: `i18n` & `sys/locale`](../../reference/gfx-sys-native-api.md) — Complete symbol tables
+- [Core: Text and Rich Text](../core/text-and-rich-text.md) — BiDi shaping and font fallback
+- [`etch ctl` Automation and Probing](../tooling-and-testing/ctl-automation-and-probing.md) — Full `ctl i18n` and `ctl env` reference
+- [API Reference: `i18n` and `sys/locale`](../../reference/sys-api.md) — Complete symbol tables

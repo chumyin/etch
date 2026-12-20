@@ -1,25 +1,25 @@
 +++
-title = "Tooling, DevTools & Testing"
-nav_title = "Tooling & Testing"
+title = "Tooling, DevTools, and Testing"
+nav_title = "Tooling and Testing"
 description = "Pure-Go etch CLI toolchain, two-process live hot reload and GPU DevTools Workbench, scriptable etch ctl control plane, and deterministic headless ui/uitest testing."
 badge = "DX"
 collapsed = true
 +++
 
-# Tooling, DevTools & Testing
+# Tooling, DevTools, and Testing
 
-Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-rendered DevTools Workbench, a scriptable control plane (`go tool etch ctl`), and a deterministic headless test harness (`ui/uitest`) :badge[Zero CGO]{variant="accent"} :badge[Zero Idle Overhead]{variant="tip"}.
+Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-rendered DevTools Workbench, a scriptable control plane (`go tool etch ctl`), and a deterministic headless test harness (`ui/uitest`).
 
 ## Section Guide
 
 :::cards{cols=2}
-::card{title="CLI Reference (etch)" href="/guides/tooling-and-testing/cli-reference" badge="13 Commands" description="dev, ctl, trace, build, keygen, shaders, icon, sign, notarize, package, i18n, version, completion, etch.json, release checklist, and ETCH_* env vars."}
+::card{title="Live Mode and DevTools Workbench" href="/guides/tooling-and-testing/live-mode-and-devtools" badge="F12" description="Two-process --live host over ETCHFRM2 SHM, Tier 0–3 hot reload including *.etch.wgsl shaders, StateVault preservation, Reload Diff, and 5 DevTools tabs."}
 ::
-::card{title="Live Mode & DevTools Workbench" href="/guides/tooling-and-testing/live-mode-and-devtools" badge="F12" description="Two-process --live host over ETCHFRM2 SHM, Tier 0–3 hot reload including *.etch.wgsl shaders, StateVault preservation, Reload Diff, and 5 DevTools tabs."}
-::
-::card{title="Automation & Probing (etch ctl)" href="/guides/tooling-and-testing/ctl-automation-and-probing" badge="JSON IPC" description="Command reference, single-round-trip chain pipelines, zero-overhead rule triggers, software PNG screenshots, trace recording, and debugging recipes."}
+::card{title="Automation and Probing (etch ctl)" href="/guides/tooling-and-testing/ctl-automation-and-probing" badge="JSON IPC" description="Command reference, single-round-trip chain pipelines, zero-overhead rule triggers, software PNG screenshots, trace recording, and debugging recipes."}
 ::
 ::card{title="Testing with ui/uitest" href="/guides/tooling-and-testing/testing-with-uitest" badge="Headless" description="TestRoot, TestID/Role/Text queries, synthetic pointer/keyboard/IME/a11y input, virtual clock settling, MockFlyoutHost, and golden-image assertions."}
+::
+::card{title="Troubleshooting and FAQ" href="/guides/tooling-and-testing/troubleshooting" badge="FAQ" description="Fixes for .Scroll() traps, 0px/overflow boxes, stale UI, state resets, blank windows, and all 6 runtime DevWarning codes."}
 ::
 :::
 
@@ -58,12 +58,12 @@ wires = [
 
 | Task | Command | Guide |
 | :--- | :--- | :--- |
-| Pin CLI in `go.mod` | `go get -tool ekesti.dev/etch/cmd/etch` | [Installing the CLI](./cli-reference.md#installing-the-cli) |
-| Zero-flicker live reload | `go tool etch dev --live` | [Live Mode & DevTools](./live-mode-and-devtools.md) |
-| Compile `*.etch.wgsl` AOT | `go tool etch shaders` | [`etch shaders`](./cli-reference.md#etch-shaders) |
-| Inspect or probe a live app | `go tool etch ctl status \| tree \| pixel <x> <y> \| audit all` | [Automation & Probing](./ctl-automation-and-probing.md) |
+| Pin CLI in `go.mod` | `go get -tool ekesti.dev/etch/cmd/etch` | [Installing the CLI](../../reference/cli.md#installing-the-cli) |
+| Zero-flicker live reload | `go tool etch dev --live` | [Live Mode and DevTools](./live-mode-and-devtools.md) |
+| Compile `*.etch.wgsl` AOT | `go tool etch shaders` | [`etch shaders`](../../reference/cli.md#etch-shaders) |
+| Inspect or probe a live app | `go tool etch ctl status \| tree \| pixel <x> <y> \| audit all` | [Automation and Probing](./ctl-automation-and-probing.md) |
 | Record flow to `ui/uitest` | `go tool etch trace gen-test flow.json -o flow_test.go` | [Testing with `ui/uitest`](./testing-with-uitest.md) |
-| Build, sign & ship bundles | `go tool etch build --bundle && sign && notarize && package` | [Shipping Checklist](./cli-reference.md#end-to-end-shipping-checklist) |
+| Build, sign and ship bundles | `go tool etch build --bundle && sign && notarize && package` | [Shipping Checklist](../../reference/cli.md#end-to-end-shipping-checklist) |
 
 ::callout
 +++

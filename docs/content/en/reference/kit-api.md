@@ -7,23 +7,23 @@ badge = "7 Pkgs"
 
 # L3 Kit API Reference
 
-Source-verified reference for Etch's 7 headless L3 UI packages under `ekesti.dev/etch/kit/*` :badge[Headless L3]{variant="accent"} :badge[WAI-ARIA]{variant="tip"} :badge[Zero internal/* Imports]{variant="info"}.
+Source-verified reference for Etch's 7 headless L3 UI packages under `ekesti.dev/etch/kit/*` (WAI-ARIA, zero `internal/*` imports).
 
 ::callout
 +++
 type = "note"
-title = "Headless architecture & generic item keys"
+title = "Headless architecture and generic item keys"
 +++
 Every `kit/*` package supplies behavior, keyboard navigation, and WAI-ARIA semantics with zero forced visual theme and zero `internal/*` imports. Generic widgets match comparable `T` by `==`; non-comparable `T` must supply `ItemKey` (`RowKey` for `Table`).
 
-Guides: [Kit Overview](../guides/motion-and-kit/kit-overview.md) · [Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md) · [Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md) · [Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md) · [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md).
+Guides: [Headless Kit](../guides/kit/index.md) · [Controls](../guides/kit/control.md) · [Text Editing](../guides/kit/edit.md) · [Collections](../guides/kit/collection.md) · [Navigation](../guides/kit/nav.md) · [Overlays and Focus](../guides/kit/overlays-and-focus.md) · [Panes](../guides/kit/pane.md).
 ::
 
 ---
 
 ## `kit/control`
 
-`ekesti.dev/etch/kit/control` · :badge[L3 Kit]{variant="info"} :badge[WAI-ARIA]{variant="tip"} · [Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
+`ekesti.dev/etch/kit/control` · L3 Kit · WAI-ARIA · [Controls](../guides/kit/control.md)
 
 Buttons, links, toggles, checkboxes, radios, sliders, progress/meter gauges, disclosure/accordion, form fields, HSV color picker, and calendar/date pickers.
 
@@ -45,7 +45,7 @@ Buttons, links, toggles, checkboxes, radios, sliders, progress/meter gauges, dis
 
 ### Key Configuration Fields
 
-#### `SliderOpts` & `RangeSliderOpts`
+#### `SliderOpts` and `RangeSliderOpts`
 
 ::param-field
 +++
@@ -63,7 +63,7 @@ type = "focus.Orientation / bool"
 Axis orientation and reversed track direction.
 ::
 
-#### `CalendarOpts` & `DatePickerOpts`
+#### `CalendarOpts` and `DatePickerOpts`
 
 ::param-field
 +++
@@ -251,7 +251,7 @@ type DatePickerOpts struct {
 
 ## `kit/edit`
 
-`ekesti.dev/etch/kit/edit` · :badge[L3 Kit]{variant="info"} :badge[UTF-16 IME]{variant="tip"} · [Controls & Edit](../guides/motion-and-kit/kit-controls-and-edit.md)
+`ekesti.dev/etch/kit/edit` · L3 Kit · UTF-16 IME · [Text Editing](../guides/kit/edit.md)
 
 Headless `gfx/text`-backed UTF-16/IME text buffer plus single-line `TextInput`, multi-line `TextArea`, and numeric `NumberInput`.
 
@@ -266,7 +266,7 @@ Headless `gfx/text`-backed UTF-16/IME text buffer plus single-line `TextInput`, 
 
 ### Key Configuration Fields
 
-#### `TextInputOpts` & `TextAreaOpts`
+#### `TextInputOpts` and `TextAreaOpts`
 
 ::param-field
 +++
@@ -377,7 +377,7 @@ type NumberInputParts struct {
 
 ## `kit/collection`
 
-`ekesti.dev/etch/kit/collection` · :badge[L3 Kit]{variant="info"} :badge[Virtualized]{variant="tip"} · [Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
+`ekesti.dev/etch/kit/collection` · L3 Kit · Virtualized · [Collections](../guides/kit/collection.md)
 
 Listbox, Select, Combobox, Table/Grid, TreeView, reorderable `Sortable`, and `TagInput` token fields.
 
@@ -395,7 +395,7 @@ Listbox, Select, Combobox, Table/Grid, TreeView, reorderable `Sortable`, and `Ta
 
 ### Key Configuration Fields
 
-#### `TableOpts[T]` & `TagInputOpts`
+#### `TableOpts[T]` and `TagInputOpts`
 
 ::param-field
 +++
@@ -544,7 +544,7 @@ type TagInputOpts struct {
 
 ## `kit/nav`
 
-`ekesti.dev/etch/kit/nav` · :badge[L3 Kit]{variant="info"} · [Collections & Nav](../guides/motion-and-kit/kit-collections-and-nav.md)
+`ekesti.dev/etch/kit/nav` · L3 Kit · [Navigation](../guides/kit/nav.md)
 
 Navigation primitives: `Tabs`, spring-animated `Segmented` control, `Breadcrumb`, and `Toolbar`.
 
@@ -605,7 +605,7 @@ func (tb *ToolbarScope) Separator(c *ui.Ctx) ui.Node
 
 ## `kit/overlay`
 
-`ekesti.dev/etch/kit/overlay` · :badge[L3 Kit]{variant="info"} :badge[Portals & Flyouts]{variant="accent"} · [Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
+`ekesti.dev/etch/kit/overlay` · L3 Kit · Portals and Flyouts · [Overlays and Focus](../guides/kit/overlays-and-focus.md)
 
 Dialogs, sheets, popovers, interactive hover cards, tooltips, menus, menu bars, command palettes, and pass-through toasts.
 
@@ -619,11 +619,11 @@ Dialogs, sheets, popovers, interactive hover cards, tooltips, menus, menu bars, 
 | `Tooltip` / `AttachTooltip` / `TooltipGroup` / `ProvideTooltipGroup` | non-interactive `RoleTooltip` | Virtual-clock hover/focus tooltip with `DescribedBy` and warmup group. |
 | `Menu` / `ContextMenu` / `AttachContextMenu` / `PopupContextMenu` / `MenuBar` / `EditMenuItems` | menu suite | Submenus, typeahead, OS `Flyout: true`, standard Edit menu items. |
 | `CommandPalette` | `func(*ui.Ctx, *ui.State[bool], *ui.State[string], []CommandItem, ...CommandPaletteOpts)` | Modal `RoleDialog` + `RoleComboBox` filterable command launcher. |
-| `Toaster` / `NewToastStore` / `UseToastStore` | toast portal & queue | Single-deadline timers, hover/focus pause, `Presence` transitions. |
+| `Toaster` / `NewToastStore` / `UseToastStore` | toast portal and queue | Single-deadline timers, hover/focus pause, `Presence` transitions. |
 
 ### Key Configuration Fields
 
-#### `HoverCardOpts` & `TooltipOpts`
+#### `HoverCardOpts` and `TooltipOpts`
 
 ::param-field
 +++
@@ -642,7 +642,7 @@ type = "bool / *focus.HoverDelayGroup"
 `TooltipOpts` only: allow hovering inside the tooltip or share warmup/cooldown timing across siblings.
 ::
 
-#### `MenuOpts` & `CommandPaletteOpts`
+#### `MenuOpts` and `CommandPaletteOpts`
 
 ::param-field
 +++
@@ -795,7 +795,7 @@ func UseToastStore(c *ui.Ctx) *ToastStore
 
 ## `kit/pane`
 
-`ekesti.dev/etch/kit/pane` · :badge[L3 Kit]{variant="info"} · [Scroll & Pan](../guides/motion-and-kit/scroll-and-pan.md)
+`ekesti.dev/etch/kit/pane` · L3 Kit · [Panes](../guides/kit/pane.md)
 
 Split views, multi-pane resizable `PanelGroup`, collapsible `Sidebar`, and clipped GPU-scrollable `ScrollArea`.
 
@@ -810,7 +810,7 @@ Split views, multi-pane resizable `PanelGroup`, collapsible `Sidebar`, and clipp
 
 ### Key Configuration Fields
 
-#### `PanelSpec` & `ScrollAreaOpts`
+#### `PanelSpec` and `ScrollAreaOpts`
 
 ::param-field
 +++
@@ -897,7 +897,7 @@ type ScrollAreaOpts struct {
 
 ## `kit/focus`
 
-`ekesti.dev/etch/kit/focus` · :badge[L3 Kit]{variant="info"} · [Overlays & Focus](../guides/motion-and-kit/kit-overlays-and-focus.md)
+`ekesti.dev/etch/kit/focus` · L3 Kit · [Overlays and Focus](../guides/kit/overlays-and-focus.md)
 
 Shared WAI-ARIA focus, selection, typeahead, dismiss reason, and tooltip hover-delay primitives used across `kit/*`.
 
@@ -955,4 +955,4 @@ func UseHoverDelayGroup(c *ui.Ctx, opts ...HoverDelayOpts) *HoverDelayGroup
 
 ## See Also
 
-- [Overview & Conventions](./index.md) · [Package Map](./packages.md) · [Core & UI API](./etch-and-ui-api.md) · [Motion & UITest API](./motion-and-testing-api.md) · [Graphics, Sys, Native & i18n API](./gfx-sys-native-api.md)
+- [Overview and Conventions](./index.md) · [Package Map](./packages.md) · [Core and UI API](./etch-and-ui-api.md) · [Motion and UITest API](./motion-and-testing-api.md) · [Graphics API](./gfx-api.md) · [System and i18n API](./sys-api.md) · [Native API](./native-api.md)

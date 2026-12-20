@@ -1,13 +1,13 @@
 +++
-title = "Automation, Control Plane & Probing (etch ctl)"
-nav_title = "Automation & Probing (ctl)"
+title = "Automation, Control Plane, and Probing (etch ctl)"
+nav_title = "Automation and Probing (ctl)"
 description = "etch ctl live control-plane reference: sessions, UI tree inspection, pixel X-Ray, synthetic input, audits, perf probing, screenshots, chain pipelines, rule triggers, and debugging recipes."
 badge = "JSON IPC"
 +++
 
-# Automation, Control Plane & Probing (`etch ctl`)
+# Automation, Control Plane, and Probing (`etch ctl`)
 
-`go tool etch ctl` drives any Etch app exposing a local control server over line-delimited JSON IPC — the exact same protocol used by the DevTools Workbench :badge[Local-Only IPC]{variant="accent"} :badge[Zero Idle Overhead]{variant="tip"}.
+`go tool etch ctl` drives any Etch app exposing a local control server over line-delimited JSON IPC — the exact same local-only protocol used by the DevTools Workbench, with zero idle overhead.
 
 ## Architecture
 
@@ -21,10 +21,10 @@ parts = [
   { id = "ipc", at = [14, 5.5], size = [10.5, 5.5], label = "Local IPC", note = "Unix sock / 127.0.0.1", accent = true },
   { id = "srv", at = [28, 5.5], size = [9.5, 5.5], label = "ctl Server", note = "0 alloc if unset", fill = "solid" },
   { id = "reg", kind = "region", at = [40, 0.7], size = [15, 15.5], label = "running app" },
-  { id = "tree", at = [41, 2], size = [13, 3], label = "UI Tree & Hit", note = "tree · pick · pixel" },
-  { id = "probe", at = [41, 5.6], size = [13, 3], label = "Probe & Motion", note = "jank · rules · clock" },
+  { id = "tree", at = [41, 2], size = [13, 3], label = "UI Tree and Hit", note = "tree · pick · pixel" },
+  { id = "probe", at = [41, 5.6], size = [13, 3], label = "Probe and Motion", note = "jank · rules · clock" },
   { id = "shot", at = [41, 9.2], size = [13, 3], label = "Offscreen PNG", note = "software default" },
-  { id = "vault", at = [41, 12.8], size = [13, 3], label = "State & Env", note = "vault · token · i18n", fill = "hatch" },
+  { id = "vault", at = [41, 12.8], size = [13, 3], label = "State and Env", note = "vault · token · i18n", fill = "hatch" },
 ]
 wires = [
   { from = "cli.e", to = "ipc.w:0.3", style = "signal" },
@@ -38,7 +38,7 @@ wires = [
 +++
 ::
 
-## Connecting & Persistent Flags
+## Connecting and Persistent Flags
 
 ```text
 go tool etch ctl [--addr <addr>] [--json] [--timeout <dur>] [--no-color] <command> [args...]
@@ -91,7 +91,7 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
 
 ## Command Reference
 
-### Session & Server
+### Session and Server
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -115,7 +115,7 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
 | `highlight` | `highlight <node-id\|off>` | Highlight node bounds in the live overlay. |
 | `focus` | `focus` | Inspect focused node, router state, text editing, IME, modal stack, bounds. |
 | `pixel` | `pixel <x> <y>` | **Explain Pixel:** final RGBA/hex, covering `GPUScene` primitives in paint order, and L2 hit stack. |
-| `l1` | `l1` | L1 `Surface`, `Pacer`, [`ChannelBank`](../motion-and-kit/motion.md), `Hit` router, `Probe`, and `SceneStore`. |
+| `l1` | `l1` | L1 `Surface`, `Pacer`, [`ChannelBank`](../motion/motion.md), `Hit` router, `Probe`, and `SceneStore`. |
 | `xray` | `xray [now\|last\|list\|dump [id]\|clear\|arm]` | Live GPU pools, `ChannelBank`, compiled `RDG` passes; `--live` captures/dumps L0 snapshots. |
 | `tasks` | `tasks [--limit <N>\|clear]` | Inspect/clear active and historical [`ui.Task`](../core/roots-scopes-and-state.md) goroutines and leak suspects. |
 | `warnings` | `warnings [--limit <N>\|clear]` | Inspect/clear deduplicated runtime `DevWarning` diagnostics. |
@@ -169,7 +169,7 @@ Feed recorded JSON into `go tool etch trace export` (Perfetto), `go tool etch tr
 | `idle` | `audit idle` | Verify idle or list blockers (`channels`, `hover_leases`, `dirty_scopes`, `tasks`, `timers`). |
 | `parity` | `audit parity` | Diff incremental render against fresh software rebuild (`maxDelta=2`). |
 
-### Performance & Probing
+### Performance and Probing
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -183,7 +183,7 @@ Feed recorded JSON into `go tool etch trace export` (Perfetto), `go tool etch tr
 | `probe` | `probe status \| mask \| overlay \| trigger \| capture \| inputs \| reset \| release` | Live telemetry bitmask (`off`/`default`/`all`/CSV), overlays (`damage`/`clips`/`rebuilds`/`layout`/`hits`/`all`), incident triggers, capture rings. (`mask` and `overlay` work top-level.) |
 | `stream` | `stream [interval-ms] [since-seq]` | NDJSON telemetry stream (default `250ms`, clamped `[50ms, 5000ms]`). |
 
-### Capture & Automation
+### Capture and Automation
 
 #### `screenshot` (alias `shot`)
 
@@ -251,7 +251,7 @@ Predicates support `&&`/`and`, `||`/`or`, `!`/`not`, `==`, `!=`, `>`, `>=`, `<`,
 `scope.id`, `scope.frame`, `scope.reason` (`dirty_scope`, `env_change`, `state_mutation`, `structural_watch`, `root_fallback`).
 ::
 
-### Environment & Overrides
+### Environment and Overrides
 
 | Symbol | Signature | Behavior |
 | :--- | :--- | :--- |
@@ -292,7 +292,7 @@ go tool etch ctl motion status
 go tool etch ctl motion reset
 ```
 
-### 3. Pixel X-Ray & Node Crop
+### 3. Pixel X-Ray and Node Crop
 
 ```bash [recipe-pixel.sh]
 go tool etch ctl pixel 340 128
@@ -327,9 +327,9 @@ go tool etch trace gen-test flows/edit-note.json -o edit_note_replay_test.go --p
 
 ## See Also
 
-- [CLI Reference (`etch`)](./cli-reference.md)
-- [Live Mode & DevTools Workbench](./live-mode-and-devtools.md)
+- [CLI Reference (`etch`)](../../reference/cli.md)
+- [Live Mode and DevTools Workbench](./live-mode-and-devtools.md)
 - [Testing with `ui/uitest`](./testing-with-uitest.md)
-- [Motion & Springs](../motion-and-kit/motion.md)
-- [Backends & Performance](../graphics-and-shaders/backends-and-performance.md)
-- [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev--diagnostics-devroot)
+- [Motion and Springs](../motion/motion.md)
+- [Backends and Performance](../graphics-and-shaders/backends-and-performance.md)
+- [API Reference: `ui.Root.Dev()`](../../reference/etch-and-ui-api.md#dev-and-diagnostics-devroot)
