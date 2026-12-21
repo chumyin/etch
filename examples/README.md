@@ -1,8 +1,8 @@
-# Etch Examples
+## Etch Examples
 
 Thirteen examples demonstrating Etch's public APIs, ordered from minimal single-counter apps to a multi-window desktop workspace. Every example uses public packages only (zero `internal/` imports) and ships with headless tests under `ui/uitest`.
 
-## Quick Start
+### Quick Start
 
 Run any runnable example (`package main`):
 
@@ -24,14 +24,14 @@ go tool etch shaders ./examples/shader-studio
 
 > **Note:** `examples/showcase` is an importable library package (`package showcase`) rather than a standalone binary, so it is exercised via `go test ./examples/showcase` and `go build ./examples/...`.
 
-## State & Architecture (MV)
+### State & Architecture (MV)
 
 Etch favors a SwiftUI-style **Model + View** shape over dedicated ViewModels:
 
 - **Root-local state** (`hello`, `counter-todo`, `layout-gallery`): `func Root(c *ui.Ctx)` owns reactive state directly with `ui.UseState`, `ui.Use[ui.ScrollState](c)`, and `state.Set(...)` — no wrapper `Model` struct needed.
 - **Shared domain state / injectable services** (`showcase` through `workspace-app`): keep a plain `Model` struct when holding multi-field app state, lifecycle resources, or test hooks, and pin default creation with `ui.Use[Model](c, func(dst *Model) { *dst = *NewModel() })` rather than `if m == nil { m = NewModel() }` (which would reset state on every rebuild).
 
-## Index (Simple to Complex)
+### Index (Simple to Complex)
 
 | # | Example | Run | Summary |
 |---:|---|---|---|
@@ -49,7 +49,7 @@ Etch favors a SwiftUI-style **Model + View** shape over dedicated ViewModels:
 | 12 | [`virtual-table`](./virtual-table) | `go run ./examples/virtual-table` | Virtualized 50,000-row table with pinned header, sorting, search/level filtering, keyboard and `Shift` range selection, detail drawer, and CSV export. |
 | 13 | [`workspace-app`](./workspace-app) | `go run ./examples/workspace-app` | 3-column split-pane notes workspace with tree explorer, tabs, `Cmd/Ctrl+K` command palette, editor/preview, sparkline, overlays, `sys/theme`, `i18n`, and a secondary Preferences window. |
 
-## Feature Coverage Matrix
+### Feature Coverage Matrix
 
 | Example | Core `ui` / Layout | `kit/control` & `kit/edit` | `kit/nav`, `kit/pane`, `kit/overlay`, `kit/collection` | `motion` | `gfx/*` (Canvas, SVG, Shader) | `sys/*` & `i18n` |
 |---|---|---|---|---|---|---|
