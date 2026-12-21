@@ -85,12 +85,13 @@ type SceneUploadTracker struct {
 	snapEpoch   uint64
 	ring        [maxSceneUploadSlots]sceneUploadRingEntry
 
-	hashSeed        maphash.Seed
-	hashSeedInit    bool
-	curveResetEpoch uint64
-	lastCurveVer    uint64
-	lastCurveLens   [4]int
-	lastCurveHashes [4]uint64
+	hashSeed              maphash.Seed
+	hashSeedInit          bool
+	curveResetEpoch       uint64
+	lastCurveVer          uint64
+	lastCurveCompactEpoch uint64
+	lastCurveLens         [4]int
+	lastCurveHashes       [4]uint64
 
 	metricResetEpoch uint64
 	lastMetricVer    uint64
@@ -110,6 +111,7 @@ func (t *SceneUploadTracker) Reset() {
 	t.snapEpoch = 0
 	t.curveResetEpoch = 0
 	t.lastCurveVer = 0
+	t.lastCurveCompactEpoch = 0
 	t.lastCurveLens = [4]int{}
 	t.lastCurveHashes = [4]uint64{}
 	t.metricResetEpoch = 0
@@ -147,8 +149,26 @@ func (t *SceneUploadTracker) ensureSeed() {
 func (t *SceneUploadTracker) syncCurveContent(sc *scene.GPUScene) {
 	n0, n1, n2, n3 := len(sc.CurveShapes), len(sc.CurveSegs), len(sc.CurveBands), len(sc.CurveIndices)
 	needCheck := t.curveResetEpoch == 0 || sc.FullPoolDirty || sc.CurveVersion != t.lastCurveVer ||
+		sc.CurveCompactEpoch != t.lastCurveCompactEpoch ||
 		n0 != t.lastCurveLens[0] || n1 != t.lastCurveLens[1] || n2 != t.lastCurveLens[2] || n3 != t.lastCurveLens[3]
 	if !needCheck {
+		return
+	}
+	// O(1) epoch fast path: when CurveCompactEpoch is populated by SceneStore/CurveTable,
+	// existing entries < prevLen are guaranteed immutable while CurveCompactEpoch is unchanged
+	// and lengths do not shrink (CurveTable.Intern is strictly append-only).
+	if sc.CurveCompactEpoch != 0 {
+		if t.curveResetEpoch == 0 {
+			t.curveResetEpoch = 1
+		} else {
+			p0, p1, p2, p3 := t.lastCurveLens[0], t.lastCurveLens[1], t.lastCurveLens[2], t.lastCurveLens[3]
+			if sc.CurveCompactEpoch != t.lastCurveCompactEpoch || n0 < p0 || n1 < p1 || n2 < p2 || n3 < p3 {
+				t.curveResetEpoch++
+			}
+		}
+		t.lastCurveCompactEpoch = sc.CurveCompactEpoch
+		t.lastCurveVer = sc.CurveVersion
+		t.lastCurveLens = [4]int{n0, n1, n2, n3}
 		return
 	}
 	t.ensureSeed()
@@ -156,6 +176,8 @@ func (t *SceneUploadTracker) syncCurveContent(sc *scene.GPUScene) {
 	haveH0, haveH1, haveH2, haveH3 := false, false, false, false
 	if t.curveResetEpoch == 0 {
 		t.curveResetEpoch = 1
+	} else if t.lastCurveCompactEpoch != 0 {
+		t.curveResetEpoch++
 	} else {
 		p0, p1, p2, p3 := t.lastCurveLens[0], t.lastCurveLens[1], t.lastCurveLens[2], t.lastCurveLens[3]
 		if n0 < p0 || n1 < p1 || n2 < p2 || n3 < p3 {
@@ -194,6 +216,7 @@ func (t *SceneUploadTracker) syncCurveContent(sc *scene.GPUScene) {
 	if !haveH3 {
 		h3 = maphash.Bytes(t.hashSeed, sliceAsBytes(sc.CurveIndices))
 	}
+	t.lastCurveCompactEpoch = 0
 	t.lastCurveVer = sc.CurveVersion
 	t.lastCurveLens = [4]int{n0, n1, n2, n3}
 	t.lastCurveHashes = [4]uint64{h0, h1, h2, h3}

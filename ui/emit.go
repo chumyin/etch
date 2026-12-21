@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"slices"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/gpu"
@@ -147,28 +148,49 @@ func (v *Root) syncCurveTableToTxn(txn *rt.SceneTxn) {
 	}
 	shapes := v.svgCurveTbl.Shapes()
 	curveVer := v.svgCurveTbl.Version()
+	compactEpoch := v.svgCurveTbl.CompactEpoch() + 1
 	if len(shapes) <= 1 && v.lastSentCurveVer == 0 {
 		return
 	}
 	txn.CurveTableEpoch = curveVer
-	if txn.FullReplace || curveVer != v.lastSentCurveVer {
+	txn.CurveCompactEpoch = compactEpoch
+	if txn.FullReplace || curveVer != v.lastSentCurveVer || compactEpoch != v.lastSentCurveCompact {
 		txn.HasCurveTable = true
 		if len(shapes) > 1 {
-			txn.CurveShapes = append(txn.CurveShapes, shapes...)
-			txn.CurveSegs = append(txn.CurveSegs, v.svgCurveTbl.Segs()...)
-			txn.CurveBands = append(txn.CurveBands, v.svgCurveTbl.Bands()...)
-			txn.CurveIndices = append(txn.CurveIndices, v.svgCurveTbl.Indices()...)
+			segs := v.svgCurveTbl.Segs()
+			bands := v.svgCurveTbl.Bands()
+			indices := v.svgCurveTbl.Indices()
+			p0, p1, p2, p3 := v.lastSentCurveLens[0], v.lastSentCurveLens[1], v.lastSentCurveLens[2], v.lastSentCurveLens[3]
+			if !txn.FullReplace && v.lastSentCurveVer != 0 && compactEpoch == v.lastSentCurveCompact &&
+				p0 > 0 && len(shapes) >= p0 && len(segs) >= p1 && len(bands) >= p2 && len(indices) >= p3 {
+				txn.CurveAppendOnly = true
+				txn.CurveShapes = append(txn.CurveShapes, shapes[p0:]...)
+				txn.CurveSegs = append(txn.CurveSegs, segs[p1:]...)
+				txn.CurveBands = append(txn.CurveBands, bands[p2:]...)
+				txn.CurveIndices = append(txn.CurveIndices, indices[p3:]...)
+			} else {
+				txn.CurveAppendOnly = false
+				txn.CurveShapes = append(txn.CurveShapes, shapes...)
+				txn.CurveSegs = append(txn.CurveSegs, segs...)
+				txn.CurveBands = append(txn.CurveBands, bands...)
+				txn.CurveIndices = append(txn.CurveIndices, indices...)
+			}
+			v.lastSentCurveLens = [4]int{len(shapes), len(segs), len(bands), len(indices)}
+		} else {
+			txn.CurveAppendOnly = false
+			v.lastSentCurveLens = [4]int{}
 		}
 		v.lastSentCurveVer = curveVer
+		v.lastSentCurveCompact = compactEpoch
 	}
 }
 
-func (v *Root) compactCurveTableAfterCommit() bool {
+func (v *Root) compactCurveTableAfterCommit() {
 	if v.svgCurveTbl == nil || !v.svgCurveTbl.NeedsCompactCheck() {
-		return false
+		return
 	}
 	ws := v.surf.WorkScene()
-	_, compacted := v.svgCurveTbl.CompactMarked(func(mark []bool) {
+	remap, compacted := v.svgCurveTbl.CompactMarked(func(mark []bool) {
 		for i := range ws.Items {
 			it := ws.Items[i]
 			if k, _, _ := scene.UnpackItemKind(it.Kind); k == scene.KindCurve {
@@ -179,7 +201,53 @@ func (v *Root) compactCurveTableAfterCommit() bool {
 		}
 	})
 	_ = v.svgCurveTbl.DrainDirty()
-	return compacted
+	if !compacted {
+		return
+	}
+	shapes := v.svgCurveTbl.Shapes()
+	bands := v.svgCurveTbl.Bands()
+	indices := v.svgCurveTbl.Indices()
+	segs := v.svgCurveTbl.Segs()
+	curveVer := v.svgCurveTbl.Version()
+	compactEpoch := v.svgCurveTbl.CompactEpoch() + 1
+	evicted := v.surf.ApplyCompactedCurves(remap, shapes, bands, indices, segs, curveVer, compactEpoch)
+	v.lastSentCurveVer = curveVer
+	v.lastSentCurveCompact = compactEpoch
+	if len(shapes) > 1 {
+		v.lastSentCurveLens = [4]int{len(shapes), len(segs), len(bands), len(indices)}
+	} else {
+		v.lastSentCurveLens = [4]int{}
+	}
+	if len(evicted) > 0 {
+		v.invalidateEvictedRetainedSegments(evicted)
+	}
+}
+
+func (v *Root) invalidateEvictedRetainedSegments(evicted []rt.SegmentID) {
+	hasEvicted := func(id rt.SegmentID) bool {
+		return id != 0 && slices.Contains(evicted, id)
+	}
+	for i := 2; i < len(v.scopes); i++ {
+		if v.scopes[i].alive && hasEvicted(v.scopes[i].seg.segID) {
+			v.scopes[i].seg.valid = false
+		}
+	}
+	for i := 1; i < v.textPool.n; i++ {
+		tx := v.textSlot(uint32(i))
+		if hasEvicted(tx.seg.segID) {
+			tx.seg.valid = false
+		}
+		for j := range tx.docBands {
+			if hasEvicted(tx.docBands[j].segID) {
+				tx.docBands[j].valid = false
+			}
+		}
+	}
+	for _, ds := range v.draws {
+		if ds != nil && hasEvicted(ds.seg.segID) {
+			ds.seg.valid = false
+		}
+	}
 }
 
 func resolveFgRGBA(vis *visualFacet) [4]float32 {
@@ -233,10 +301,9 @@ func (v *Root) emitSnapshot() {
 		v.canEmitRetainedSeedsInPlace(scale, accessOn, devOn)
 
 	// Unified bounded-retry emit loop handles both O(dirty) in-place updates and ordered tree
-	// walks (plus automatic fallback if a dirty segment escapes retained leaf constraints,
-	// triggers a mid-frame glyph/shape atlas repack, or triggers CurveTable compaction).
-	curveCompacted := false
-	for attempt := 0; attempt < 4; attempt++ {
+	// walks (plus automatic fallback if a dirty segment escapes retained leaf constraints or
+	// triggers a mid-frame glyph/shape atlas repack).
+	for attempt := 0; attempt < 3; attempt++ {
 		txn := v.surf.BeginScene()
 		v.snapGen++
 		txn.Gen = v.snapGen
@@ -247,7 +314,7 @@ func (v *Root) emitSnapshot() {
 		txn.Opaque = opaque
 		txn.HasExplicitDamage = true
 		txn.FullDamage = fullDamage
-		txn.FullReplace = !inPlaceOnly && (!v.hasEmittedOnce || atlasRepacked || curveCompacted)
+		txn.FullReplace = !inPlaceOnly && (!v.hasEmittedOnce || atlasRepacked)
 		txn.HasFocusState = true
 		txn.FocusedNode = uint64(v.focusedNode)
 		if v.focusedNode != 0 && v.nodeAlive(v.focusedNode) {
@@ -355,13 +422,7 @@ func (v *Root) emitSnapshot() {
 		v.pendingFullDamage = false
 		v.resetDirtyTrackingLists()
 		v.surf.CommitScene(txn)
-		if !curveCompacted && v.compactCurveTableAfterCommit() {
-			curveCompacted = true
-			inPlaceOnly = false
-			fullDamage = true
-			v.invalidateAllRetainedSegments()
-			continue
-		}
+		v.compactCurveTableAfterCommit()
 		if v.textSys != nil {
 			textbridge.EndFrame(v.textSys)
 			v.lastAtlasRepackEpoch = textbridge.RepackEpoch(v.textSys)

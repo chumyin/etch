@@ -120,19 +120,20 @@ const (
 // GPUScene holds the unified, pointer-free GPU pool state emitted per frame snapshot.
 // Call Reset between frames to retain all backing slice capacities with zero allocations.
 type GPUScene struct {
-	SnapGen       uint64
-	StoreVersion  uint64
-	CurveVersion  uint64
-	MetricVersion uint64
-	BrushVersion  uint64
-	LayoutWidth   float32
-	LayoutHeight  float32
-	Scale         float32
-	ClearColor    [4]float32
-	SceneFlags    uint8
-	FullPoolDirty bool
-	DirtyTracked  uint8  // DirtyTrack* bits; see the pool upload contract above
-	PoolEpoch     uint64 // per-publish epoch for DirtyTransform/Clip/ParamRanges
+	SnapGen           uint64
+	StoreVersion      uint64
+	CurveVersion      uint64
+	CurveCompactEpoch uint64
+	MetricVersion     uint64
+	BrushVersion      uint64
+	LayoutWidth       float32
+	LayoutHeight      float32
+	Scale             float32
+	ClearColor        [4]float32
+	SceneFlags        uint8
+	FullPoolDirty     bool
+	DirtyTracked      uint8  // DirtyTrack* bits; see the pool upload contract above
+	PoolEpoch         uint64 // per-publish epoch for DirtyTransform/Clip/ParamRanges
 
 	Items                []Item
 	Bounds               []CullBounds
@@ -168,6 +169,7 @@ func (s *GPUScene) Reset() {
 	s.SceneFlags = 0
 	s.StoreVersion = 0
 	s.CurveVersion = 0
+	s.CurveCompactEpoch = 0
 	s.MetricVersion = 0
 	s.BrushVersion = 0
 	s.FullPoolDirty = false

@@ -546,6 +546,24 @@ func (s *Surface) CommitScene(txn *SceneTxn) CommitResult {
 	return res
 }
 
+// ApplyCompactedCurves remaps live curve shape IDs in-place across SceneStore and WorkScene
+// after CurveTable compaction without re-emitting retained UI segments.
+func (s *Surface) ApplyCompactedCurves(
+	remap []uint16,
+	shapes []scene.CurveShapeGPU,
+	bands []scene.CurveBandGPU,
+	indices []uint32,
+	segs []scene.CurveSegGPU,
+	curveVer, compactEpoch uint64,
+) []SegmentID {
+	if s == nil {
+		return nil
+	}
+	evicted := s.store.ApplyCompactedCurves(remap, shapes, bands, indices, segs, curveVer, compactEpoch, &s.workScene)
+	s.dirtyRender, s.dirtyAccum, s.hasCommitted = true, true, true
+	return evicted
+}
+
 func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
 	if s == nil {
 		return 0

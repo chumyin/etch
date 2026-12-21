@@ -311,6 +311,7 @@ type scrollNodeState struct {
 	lastEmitScrollX   float32
 	lastEmitScrollY   float32
 	hasDeferred       bool
+	hasClipSkipped    bool
 	lastLayoutScrollX float32
 	lastLayoutScrollY float32
 	lastOverscanX     float32

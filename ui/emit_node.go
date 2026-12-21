@@ -843,6 +843,9 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	ws.curScrollID, ws.curScrollBaseClip = prevScrollID, prevScrollBaseClip
 	if st.HasScroll {
 		hasForWin := scrollNode != nil && len(scrollNode.forWindows) > 0
+		if scrollNode != nil {
+			scrollNode.hasClipSkipped = childSkipped
+		}
 		if (childSkipped || hasForWin) && (scrollChX.Valid() || scrollChY.Valid()) {
 			ov := scrollOverscan
 			trig := scrollPrefetchTrigger(ov)

@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"ekesti.dev/etch/gfx/svg"
 	"ekesti.dev/etch/internal/gfx/scene"
+	"ekesti.dev/etch/internal/gpu/software"
 	"ekesti.dev/etch/internal/os/input"
 	"ekesti.dev/etch/internal/rt"
 )
@@ -330,5 +332,102 @@ func TestForNUniformCrossAxisFillAndWideContent(t *testing.T) {
 	contW, _ := scrollWide.ContentSize()
 	if math.Abs(float64(contW-600)) > 1 {
 		t.Fatalf("ForN wide rows ContentW = %v, want 600", contW)
+	}
+}
+
+func TestForNSVGRowsRetainSegmentsAndSkipSpuriousScrollRefills(t *testing.T) {
+	const (
+		rowCount = 200
+		rowH     = float32(60)
+	)
+	doc := svg.NewDoc(24, 24,
+		svg.FillOp(svg.WrapPath(svg.RectPath(2, 2, 20, 20, 0, 0)), svg.CurrentColorPaint()),
+	)
+
+	sw := software.NewRenderer(320, 300, 1)
+	defer sw.Destroy()
+	var scroll *ScrollState
+	var rowBuilds int
+	v := newHeadlessView(sw, 320, 300, 1, func(c *Ctx) {
+		scroll = Use[ScrollState](c)
+		Col(c).Fill().Bg(Hex(0x000000)).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
+			ForN(c, rowCount, func(ic *Ctx, i int) {
+				rowBuilds++
+				Row(ic).H(Px(rowH)).Gap(8).Body(func() {
+					SVG(ic, doc, SVGOpts{Width: 24, Height: 24}).Fg(Hex(0xFF3300))
+					Text(ic, fmt.Sprintf("icon-%d", i)).Fg(Hex(0xFFFFFF))
+				})
+			}, ForOpts{UniformExtent: rowH})
+		})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	now := 16 * time.Millisecond
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
+		t.Fatalf("initial stepFrame: %v", err)
+	}
+	initRows := rowBuilds
+	initSVGEmit := v.svgEmitCount
+	if initRows < 5 || initSVGEmit != uint32(initRows) {
+		t.Fatalf("initial ForN SVG emit mismatch: rows=%d svgEmitCount=%d", initRows, initSVGEmit)
+	}
+
+	// 1. In-overscan scroll must trigger 0 row rebuilds and 0 scene re-emits (snapGen unchanged).
+	snapBefore := v.snapGen
+	buildsBefore := rowBuilds
+	now += 16 * time.Millisecond
+	v.surf.HandleEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 100, Y: 100, DY: 80, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
+	}, now)
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
+		t.Fatalf("in-overscan stepFrame 1: %v", err)
+	}
+	now += 16 * time.Millisecond
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
+		t.Fatalf("in-overscan stepFrame 2: %v", err)
+	}
+	if rowBuilds != buildsBefore || v.snapGen != snapBefore {
+		t.Fatalf("in-overscan scroll triggered spurious L2 work: rowBuilds %d->%d snapGen %d->%d",
+			buildsBefore, rowBuilds, snapBefore, v.snapGen)
+	}
+
+	// 2. Scroll past prefetch threshold: only newly entered rows should emit SVG curves;
+	//    surviving overlapping rows must reuse their retained segments in O(1).
+	for range 3 {
+		now += 16 * time.Millisecond
+		v.surf.HandleEvent(input.SurfaceEvent{
+			Kind: input.PointerScroll, X: 100, Y: 100, DY: 60, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
+		}, now)
+		if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
+			t.Fatalf("refill scroll stepFrame: %v", err)
+		}
+	}
+	now += 16 * time.Millisecond
+	if _, err := v.stepFrame(16*time.Millisecond, now); err != nil {
+		t.Fatalf("refill settle stepFrame: %v", err)
+	}
+	addedRows := rowBuilds - buildsBefore
+	if addedRows <= 0 {
+		t.Fatalf("expected ForN refill past overscan to build new rows, got addedRows=%d", addedRows)
+	}
+	if v.svgEmitCount == 0 || v.svgEmitCount >= initSVGEmit {
+		t.Fatalf("expected surviving SVG rows to reuse retained segments (svgEmitCount=%d, full window=%d, addedRows=%d)",
+			v.svgEmitCount, initSVGEmit, addedRows)
+	}
+
+	// Verify surviving and newly realized orange SVG glyphs actually rendered pixels in the viewport.
+	pix := sw.Pixels()
+	stride := 320 * 4
+	orangePx := 0
+	for y := 0; y < 300; y++ {
+		row := pix[y*stride:]
+		for x := 0; x < 30; x++ {
+			if row[x*4+0] > 200 && row[x*4+1] < 100 && row[x*4+2] < 40 && row[x*4+3] > 200 {
+				orangePx++
+			}
+		}
+	}
+	if orangePx < 1000 {
+		t.Fatalf("expected rendered orange SVG icons after retained-segment refill, got only %d pixels", orangePx)
 	}
 }

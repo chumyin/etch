@@ -419,40 +419,48 @@ func (v *Root) onViewportNeed(need rt.ViewportNeed) {
 		return
 	}
 	sid, ok := decodeScrollViewportID(need.ViewportID)
-	if !ok {
+	if !ok || !v.nodeAlive(sid) {
 		return
 	}
-	if v.nodeAlive(sid) {
-		sn := v.scrolls[sid]
-		if sn != nil {
-			sn.vpScrollX, sn.vpScrollY, sn.hasVPScroll = need.OffsetX, need.OffsetY, true
-			if len(sn.forWindows) > 0 {
-				markedWin := false
-				for _, win := range sn.forWindows {
-					if win == nil || win.scopeID == 0 {
-						continue
-					}
-					scrollMain, _ := axisSplit(win.horizontal, need.OffsetX, need.OffsetY)
-					vpMain, _ := axisSplit(win.horizontal, need.ViewportW, need.ViewportH)
-					if win.needsRefill(scrollMain, vpMain) {
-						v.markScopeDirtyFlag(win.scopeID)
-						markedWin = true
-					}
-				}
-				if markedWin {
-					v.nonLeafEmitDirty = true
-					v.markBuildDirty()
-					return
-				}
+	sn := v.scrolls[sid]
+	if sn == nil {
+		return
+	}
+	sn.vpScrollX, sn.vpScrollY, sn.hasVPScroll = need.OffsetX, need.OffsetY, true
+	if len(sn.forWindows) > 0 {
+		markedWin := false
+		for _, win := range sn.forWindows {
+			if win == nil || win.scopeID == 0 {
+				continue
 			}
-			if sn.hasDeferred {
-				v.markNodeDirty(sid, nodeDirtyLayout)
-			} else {
-				v.nonLeafEmitDirty = true
+			scrollMain, _ := axisSplit(win.horizontal, need.OffsetX, need.OffsetY)
+			vpMain, _ := axisSplit(win.horizontal, need.ViewportW, need.ViewportH)
+			if win.needsRefill(scrollMain, vpMain) {
+				v.markScopeDirtyFlag(win.scopeID)
+				markedWin = true
 			}
 		}
+		if markedWin {
+			v.nonLeafEmitDirty = true
+			v.markBuildDirty()
+			return
+		}
 	}
-	v.markLayoutDirty()
+	if sn.hasDeferred {
+		if len(sn.forWindows) == 0 || v.scrollOverscanDirty(sid, sn) {
+			v.markNodeDirty(sid, nodeDirtyLayout)
+			v.markLayoutDirty()
+		}
+		return
+	}
+	if sn.hasClipSkipped {
+		if len(sn.forWindows) == 0 ||
+			axisOverscanDirty(need.OffsetX, sn.lastEmitScrollX, sn.lastOverscanX) ||
+			axisOverscanDirty(need.OffsetY, sn.lastEmitScrollY, sn.lastOverscan) {
+			v.nonLeafEmitDirty = true
+			v.markEmitDirty()
+		}
+	}
 }
 
 func (v *Root) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {

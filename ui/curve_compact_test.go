@@ -202,3 +202,96 @@ func TestCurveTableCompactsDeadPathsAndPreservesRetainedShapes(t *testing.T) {
 		t.Fatalf("expected WorkScene.CurveShapes to clear when 0 curve items are live, got %d", len(v.surf.WorkScene().CurveShapes))
 	}
 }
+
+func TestCurveTableCompactionRemapsInPlacePreservingRetainedSVGScopes(t *testing.T) {
+	sw := software.NewRenderer(320, 240, 1)
+	defer sw.Destroy()
+	step := NewState(0)
+	showHidden := NewState(true)
+
+	staticDoc := svg.NewDoc(40, 40,
+		svg.FillOp(svg.WrapPath(svg.RectPath(0, 0, 40, 40, 0, 0)), svg.CurrentColorPaint()),
+	)
+	toggleDoc := svg.NewDoc(40, 40,
+		svg.FillOp(svg.WrapPath(svg.CirclePath(20, 20, 18)), svg.CurrentColorPaint()),
+	)
+
+	var staticScopeID scopeID
+	v := newHeadlessView(sw, 320, 240, 1, func(c *Ctx) {
+		Box(c).Size(Px(320), Px(240)).Body(func() {
+			// Static SVG inside its own retained scope (never dirtied during churn).
+			Scope(c, func(sc *Ctx) {
+				staticScopeID = sc.curScope
+				Box(sc).Pos(10, 10).Size(Px(40), Px(40)).Body(func() {
+					SVG(sc, staticDoc, SVGOpts{Width: 40, Height: 40}).Fg(Hex(0xFF0000))
+				})
+			})
+			// Toggleable SVG scope: hidden before compaction so its curve is reclaimed, then shown again.
+			if showHidden.Get(c) {
+				Scope(c, func(sc *Ctx) {
+					Box(sc).Pos(10, 80).Size(Px(40), Px(40)).Body(func() {
+						SVG(sc, toggleDoc, SVGOpts{Width: 40, Height: 40}).Fg(Hex(0x00FF00))
+					})
+				})
+			}
+			// Dynamic churn scope creating >128 unique shapes to force compaction.
+			Scope(c, func(sc *Ctx) {
+				cur := step.Get(sc)
+				dynPath := makeRectSVGPath(100, 10, 30+float32(cur%150)*0.25, 30+float32(cur)*0.1)
+				Box(sc).Pos(0, 0).Size(Px(260), Px(200)).Draw(func(cv *Canvas, _ geom.RectF) {
+					cv.FillPath(dynPath, svg.FillNonZero, Hex(0x0000FF))
+				})
+			})
+		})
+	}, RootOpts{DisableTasks: true})
+	defer v.Detach()
+
+	_, _ = v.stepFrame(8*time.Millisecond, 8*time.Millisecond)
+	if staticScopeID < 2 || !v.scopes[staticScopeID].seg.valid {
+		t.Fatalf("expected static SVG scope %d to hold a valid retained segment", staticScopeID)
+	}
+	staticSegID := v.scopes[staticScopeID].seg.segID
+
+	// Hide toggleDoc before churn so its curve becomes dead and gets reclaimed during compaction.
+	showHidden.Set(false)
+	_, _ = v.stepFrame(8*time.Millisecond, 16*time.Millisecond)
+
+	compactedOnce := false
+	for i := 1; i <= 220; i++ {
+		epochBefore := v.svgCurveTbl.CompactEpoch()
+		snapBefore := v.snapGen
+		step.Set(i)
+		_, _ = v.stepFrame(8*time.Millisecond, time.Duration(16+i*8)*time.Millisecond)
+		if v.svgCurveTbl.CompactEpoch() > epochBefore {
+			compactedOnce = true
+			if v.snapGen-snapBefore != 1 {
+				t.Fatalf("step %d: CurveTable compaction triggered double emitSnapshot (snapGen %d -> %d)", i, snapBefore, v.snapGen)
+			}
+			if !v.scopes[staticScopeID].seg.valid || v.scopes[staticScopeID].seg.segID != staticSegID {
+				t.Fatalf("step %d: static SVG retained segment was invalidated by in-place compaction", i)
+			}
+		}
+	}
+	if !compactedOnce {
+		t.Fatal("expected CurveTable compaction during churn")
+	}
+
+	// Verify static retained SVG still renders exact red pixels at (30,30).
+	pix := sw.Pixels()
+	stride := 320 * 4
+	redOff := 30*stride + 30*4
+	if pix[redOff+0] < 200 || pix[redOff+1] > 20 || pix[redOff+2] > 20 || pix[redOff+3] < 200 {
+		t.Fatalf("retained static SVG corrupted after in-place compaction: rgba=(%d,%d,%d,%d)",
+			pix[redOff+0], pix[redOff+1], pix[redOff+2], pix[redOff+3])
+	}
+
+	// Re-show toggleDoc after compaction and verify its green circle renders cleanly.
+	showHidden.Set(true)
+	_, _ = v.stepFrame(8*time.Millisecond, 3*time.Second)
+	pix2 := sw.Pixels()
+	greenOff := 100*stride + 30*4
+	if pix2[greenOff+1] < 200 || pix2[greenOff+0] > 20 || pix2[greenOff+2] > 20 || pix2[greenOff+3] < 200 {
+		t.Fatalf("re-shown SVG corrupted after compaction: rgba=(%d,%d,%d,%d)",
+			pix2[greenOff+0], pix2[greenOff+1], pix2[greenOff+2], pix2[greenOff+3])
+	}
+}

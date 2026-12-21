@@ -976,7 +976,6 @@ func forNUniformWindow(c *Ctx, parentNode, scrollNode NodeID, horizontal bool, c
 		if !slices.Contains(sn.forWindows, win) {
 			sn.forWindows = append(sn.forWindows, win)
 		}
-		sn.hasDeferred = true
 		v.hasDeferredScroll.Store(true)
 	}
 
@@ -1000,7 +999,6 @@ func forNUniformWindow(c *Ctx, parentNode, scrollNode NodeID, horizontal bool, c
 		win.start, win.end = start, end
 
 		if sn := v.scrolls[win.scrollNode]; sn != nil {
-			sn.hasDeferred = true
 			v.hasDeferredScroll.Store(true)
 		}
 

@@ -1,6 +1,7 @@
 package rt
 
 import (
+	"math"
 	"slices"
 
 	"ekesti.dev/etch/gfx/geom"
@@ -144,8 +145,10 @@ type SceneTxn struct {
 	FullReplace       bool
 	HasSharedXFs      bool
 	HasCurveTable     bool
+	CurveAppendOnly   bool
 	HasOSLayers       bool
 	CurveTableEpoch   uint64
+	CurveCompactEpoch uint64
 	HasAccessFocus    bool
 	AccessFocus       uint64
 	HasFocusState     bool
@@ -328,43 +331,44 @@ func (s *storeSeg) takePayload(p *segPayload, dynamic bool) {
 // Dirty*Ranges for L0 partial UMA sync) and re-materializes ordered pools when
 // segments reorder, insert, delete, or overflow.
 type SceneStore struct {
-	version          uint64
-	curveVersion     uint64
-	metricVersion    uint64
-	brushVersion     uint64
-	byID             map[SegmentID]*storeSeg
-	order            []SegmentID
-	oldOrderScratch  []SegmentID
-	freeSegs         []*storeSeg
-	metricMap        map[scene.GlyphMetric]uint16
-	metricRemap      []uint16
-	sharedXFs        []scene.TransformGPU
-	sharedXFNodes    []TransformNode
-	sharedClips      []scene.ClipNode
-	curveShapes      []scene.CurveShapeGPU
-	curveBands       []scene.CurveBandGPU
-	curveIndices     []uint32
-	curveSegs        []scene.CurveSegGPU
-	curveTableEpoch  uint64
-	hasCurveTable    bool
-	compositorLayers []scene.CompositorLayer
-	overlayLayers    []scene.OverlayLayer
-	overlayGeos      []OverlayGeo
-	driverOverlays   []scene.DriverOverlayLayer
-	layoutW          float32
-	layoutH          float32
-	scale            float32
-	clearColor       [4]float32
-	opaque           bool
-	accessFocus      uint64
-	focusedNode      uint64
-	focusedGen       uint32
-	focusVisible     bool
-	dirtyApplied     bool
-	pendingLocalDmg  []localDamageRec
-	pendingWorldDmg  []geom.RectF
-	xfDirtyScratch   []bool
-	clipDirtyScratch []bool
+	version           uint64
+	curveVersion      uint64
+	metricVersion     uint64
+	brushVersion      uint64
+	byID              map[SegmentID]*storeSeg
+	order             []SegmentID
+	oldOrderScratch   []SegmentID
+	freeSegs          []*storeSeg
+	metricMap         map[scene.GlyphMetric]uint16
+	metricRemap       []uint16
+	sharedXFs         []scene.TransformGPU
+	sharedXFNodes     []TransformNode
+	sharedClips       []scene.ClipNode
+	curveShapes       []scene.CurveShapeGPU
+	curveBands        []scene.CurveBandGPU
+	curveIndices      []uint32
+	curveSegs         []scene.CurveSegGPU
+	curveTableEpoch   uint64
+	curveCompactEpoch uint64
+	hasCurveTable     bool
+	compositorLayers  []scene.CompositorLayer
+	overlayLayers     []scene.OverlayLayer
+	overlayGeos       []OverlayGeo
+	driverOverlays    []scene.DriverOverlayLayer
+	layoutW           float32
+	layoutH           float32
+	scale             float32
+	clearColor        [4]float32
+	opaque            bool
+	accessFocus       uint64
+	focusedNode       uint64
+	focusedGen        uint32
+	focusVisible      bool
+	dirtyApplied      bool
+	pendingLocalDmg   []localDamageRec
+	pendingWorldDmg   []geom.RectF
+	xfDirtyScratch    []bool
+	clipDirtyScratch  []bool
 }
 
 func (st *SceneStore) ensureInit() {
@@ -466,17 +470,28 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	curveSame := true
 	curveAppendOnly := false
 	if txn.HasCurveTable {
-		if txn.CurveTableEpoch != 0 && st.curveTableEpoch != 0 && txn.CurveTableEpoch == st.curveTableEpoch {
+		if txn.CurveTableEpoch != 0 && st.curveTableEpoch != 0 && txn.CurveTableEpoch == st.curveTableEpoch &&
+			(txn.CurveCompactEpoch == 0 || txn.CurveCompactEpoch == st.curveCompactEpoch) {
 			curveSame = st.hasCurveTable
+		} else if txn.CurveAppendOnly && !txn.FullReplace && st.hasCurveTable &&
+			txn.CurveCompactEpoch != 0 && txn.CurveCompactEpoch == st.curveCompactEpoch {
+			if len(txn.CurveShapes) == 0 && len(txn.CurveBands) == 0 &&
+				len(txn.CurveIndices) == 0 && len(txn.CurveSegs) == 0 {
+				curveSame = true
+			} else {
+				curveSame = false
+				curveAppendOnly = true
+			}
 		} else if st.hasCurveTable &&
 			len(txn.CurveShapes) >= len(st.curveShapes) &&
 			len(txn.CurveBands) >= len(st.curveBands) &&
 			len(txn.CurveIndices) >= len(st.curveIndices) &&
 			len(txn.CurveSegs) >= len(st.curveSegs) &&
-			slices.Equal(st.curveShapes, txn.CurveShapes[:len(st.curveShapes)]) &&
-			slices.Equal(st.curveBands, txn.CurveBands[:len(st.curveBands)]) &&
-			slices.Equal(st.curveIndices, txn.CurveIndices[:len(st.curveIndices)]) &&
-			slices.Equal(st.curveSegs, txn.CurveSegs[:len(st.curveSegs)]) {
+			((txn.CurveCompactEpoch != 0 && txn.CurveCompactEpoch == st.curveCompactEpoch) ||
+				(slices.Equal(st.curveShapes, txn.CurveShapes[:len(st.curveShapes)]) &&
+					slices.Equal(st.curveBands, txn.CurveBands[:len(st.curveBands)]) &&
+					slices.Equal(st.curveIndices, txn.CurveIndices[:len(st.curveIndices)]) &&
+					slices.Equal(st.curveSegs, txn.CurveSegs[:len(st.curveSegs)]))) {
 			if len(txn.CurveShapes) == len(st.curveShapes) &&
 				len(txn.CurveBands) == len(st.curveBands) &&
 				len(txn.CurveIndices) == len(st.curveIndices) &&
@@ -496,10 +511,17 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 	prevCurveShapes, prevCurveBands, prevCurveIndices, prevCurveSegs := len(st.curveShapes), len(st.curveBands), len(st.curveIndices), len(st.curveSegs)
 	if txn.HasCurveTable {
 		if curveAppendOnly {
-			st.curveShapes = append(st.curveShapes, txn.CurveShapes[prevCurveShapes:]...)
-			st.curveBands = append(st.curveBands, txn.CurveBands[prevCurveBands:]...)
-			st.curveIndices = append(st.curveIndices, txn.CurveIndices[prevCurveIndices:]...)
-			st.curveSegs = append(st.curveSegs, txn.CurveSegs[prevCurveSegs:]...)
+			if txn.CurveAppendOnly {
+				st.curveShapes = append(st.curveShapes, txn.CurveShapes...)
+				st.curveBands = append(st.curveBands, txn.CurveBands...)
+				st.curveIndices = append(st.curveIndices, txn.CurveIndices...)
+				st.curveSegs = append(st.curveSegs, txn.CurveSegs...)
+			} else {
+				st.curveShapes = append(st.curveShapes, txn.CurveShapes[prevCurveShapes:]...)
+				st.curveBands = append(st.curveBands, txn.CurveBands[prevCurveBands:]...)
+				st.curveIndices = append(st.curveIndices, txn.CurveIndices[prevCurveIndices:]...)
+				st.curveSegs = append(st.curveSegs, txn.CurveSegs[prevCurveSegs:]...)
+			}
 		} else if !curveSame {
 			st.curveShapes = append(st.curveShapes[:0], txn.CurveShapes...)
 			st.curveBands = append(st.curveBands[:0], txn.CurveBands...)
@@ -507,10 +529,12 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 			st.curveSegs = append(st.curveSegs[:0], txn.CurveSegs...)
 		}
 		st.curveTableEpoch = txn.CurveTableEpoch
+		st.curveCompactEpoch = txn.CurveCompactEpoch
 		st.hasCurveTable = len(st.curveShapes) > 0
 	} else if txn.FullReplace {
 		st.hasCurveTable = false
 		st.curveTableEpoch = 0
+		st.curveCompactEpoch = 0
 	}
 	if !sharedSame && work.StoreVersion != 0 && !txn.FullDamage && txn.HasExplicitDamage && txn.HasSharedXFs {
 		st.recordSharedXFDamage(work, meta, txn)
@@ -838,6 +862,7 @@ func (st *SceneStore) ApplyTxn(txn *SceneTxn, work *scene.GPUScene, meta *SceneM
 		st.appendCurveTableToWork(work, prevCurveShapes, prevCurveBands, prevCurveIndices, prevCurveSegs)
 	} else {
 		work.CurveVersion = st.curveVersion
+		work.CurveCompactEpoch = st.curveCompactEpoch
 	}
 	work.MetricVersion = st.metricVersion
 	work.BrushVersion = st.brushVersion
@@ -875,6 +900,117 @@ func (st *SceneStore) appendCurveTableToWork(work *scene.GPUScene, prevShapes, p
 	}
 	st.curveVersion++
 	work.CurveVersion = st.curveVersion
+	work.CurveCompactEpoch = st.curveCompactEpoch
+}
+
+func remapCurveItem(it *scene.Item, remap []uint16) (changed, stale bool) {
+	if k, _, _ := scene.UnpackItemKind(it.Kind); k != scene.KindCurve {
+		return false, false
+	}
+	oldID := int(math.Float32bits(it.Param[0]))
+	if oldID <= 0 || oldID >= len(remap) {
+		return false, true
+	}
+	newID := remap[oldID]
+	if newID == 0 {
+		return false, true
+	}
+	if newID != uint16(oldID) {
+		it.Param[0] = math.Float32frombits(uint32(newID))
+		return true, false
+	}
+	return false, false
+}
+
+func remapCurveItems(items []scene.Item, remap []uint16) (changed bool) {
+	for i := range items {
+		if c, _ := remapCurveItem(&items[i], remap); c {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// ApplyCompactedCurves updates stored and materialized curve tables and remaps all live
+// KindCurve shape IDs in-place after CurveTable.CompactMarked, avoiding full UI re-emit.
+// Any out-of-order retained segments referencing reclaimed curve IDs are evicted and returned.
+func (st *SceneStore) ApplyCompactedCurves(
+	remap []uint16,
+	shapes []scene.CurveShapeGPU,
+	bands []scene.CurveBandGPU,
+	indices []uint32,
+	segs []scene.CurveSegGPU,
+	curveVer, compactEpoch uint64,
+	work *scene.GPUScene,
+) []SegmentID {
+	if st == nil || work == nil {
+		return nil
+	}
+	itemsRemapped := remapCurveItems(work.Items, remap)
+	for i := range work.Patches {
+		_, _ = remapCurveItem(&work.Patches[i].Item, remap)
+	}
+
+	var evicted []SegmentID
+	for id, seg := range st.byID {
+		if seg == nil || len(seg.Items) == 0 {
+			continue
+		}
+		if seg.inOrder {
+			remapCurveItems(seg.Items, remap)
+			continue
+		}
+		stale := false
+		for i := range seg.Items {
+			if k, _, _ := scene.UnpackItemKind(seg.Items[i].Kind); k == scene.KindCurve {
+				oldID := int(math.Float32bits(seg.Items[i].Param[0]))
+				if oldID <= 0 || oldID >= len(remap) || remap[oldID] == 0 {
+					stale = true
+					break
+				}
+			}
+		}
+		if stale {
+			delete(st.byID, id)
+			st.freeSeg(seg)
+			evicted = append(evicted, id)
+			continue
+		}
+		remapCurveItems(seg.Items, remap)
+	}
+
+	if len(shapes) > 1 {
+		st.curveShapes = append(st.curveShapes[:0], shapes...)
+		st.curveBands = append(st.curveBands[:0], bands...)
+		st.curveIndices = append(st.curveIndices[:0], indices...)
+		st.curveSegs = append(st.curveSegs[:0], segs...)
+		st.hasCurveTable = true
+		work.CurveShapes = append(work.CurveShapes[:0], st.curveShapes...)
+		work.CurveBands = append(work.CurveBands[:0], st.curveBands...)
+		work.CurveIndices = append(work.CurveIndices[:0], st.curveIndices...)
+		work.CurveSegs = append(work.CurveSegs[:0], st.curveSegs...)
+	} else {
+		st.curveShapes = st.curveShapes[:0]
+		st.curveBands = st.curveBands[:0]
+		st.curveIndices = st.curveIndices[:0]
+		st.curveSegs = st.curveSegs[:0]
+		st.hasCurveTable = false
+		work.CurveShapes = work.CurveShapes[:0]
+		work.CurveBands = work.CurveBands[:0]
+		work.CurveIndices = work.CurveIndices[:0]
+		work.CurveSegs = work.CurveSegs[:0]
+	}
+	st.curveTableEpoch = curveVer
+	st.curveCompactEpoch = compactEpoch
+	st.curveVersion++
+	work.CurveVersion = st.curveVersion
+	work.CurveCompactEpoch = compactEpoch
+	if itemsRemapped {
+		st.version++
+		work.StoreVersion = st.version
+		work.FullPoolDirty = true
+	}
+	return evicted
 }
 
 func (st *SceneStore) clearTxnSegFlags(txn *SceneTxn, clearOrderFlags bool) {

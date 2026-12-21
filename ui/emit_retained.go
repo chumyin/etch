@@ -242,13 +242,13 @@ func (v *Root) emitDocBandSegment(txn *rt.SceneTxn, id NodeID, dl *text.DocLayou
 }
 
 func (v *Root) emitScopeLeafSegment(id NodeID, ws *emitWalkState, box *layoutBox, ss *scopeSlot, scCtx *segEmitCtx, effZ int32, emitDamage bool) (skipped, retained bool) {
-	startScopes, startOrder, svgStart, compStart := v.childScopeCounter, len(ws.txn.Order), v.svgEmitCount, len(ws.txn.CompositorLayers)
+	startScopes, startOrder, compStart := v.childScopeCounter, len(ws.txn.Order), len(ws.txn.CompositorLayers)
 	v.enc.ResetOpenSegmentBase()
 	v.enc.BeginLeafSegment()
 	skipped = v.emitChildrenZ(id, ws, effZ, scCtx.hasClip, scCtx.clip)
 	canRetainLeaf := v.childScopeCounter == startScopes && len(ws.txn.Order) == startOrder &&
 		len(ws.txn.CompositorLayers) == compStart &&
-		v.enc.CurrentSpan() == 0 && v.svgEmitCount == svgStart &&
+		v.enc.CurrentSpan() == 0 &&
 		v.enc.SegmentLayerOpCount() == 0 && v.enc.SegmentSpanCount() == 0 &&
 		v.enc.LeafStacksBalanced()
 	if !canRetainLeaf {

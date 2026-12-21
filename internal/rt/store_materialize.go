@@ -610,7 +610,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 	}
 
 	st.version++
-	work.StoreVersion, work.CurveVersion, work.MetricVersion, work.BrushVersion = st.version, st.curveVersion, st.metricVersion, st.brushVersion
+	work.StoreVersion, work.CurveVersion, work.CurveCompactEpoch, work.MetricVersion, work.BrushVersion = st.version, st.curveVersion, st.curveCompactEpoch, st.metricVersion, st.brushVersion
 
 	if hitIdx != nil && (prefixLen == 0 || hitsChanged) {
 		hitIdx.Load(meta.Hits)

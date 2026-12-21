@@ -858,3 +858,78 @@ func TestAnimNodeFgParamsInPlacePatchAndSegmentRebasing(t *testing.T) {
 		t.Fatalf("settled colors mismatch: primary=%v duotone=%v explicit=%v", ws.Params[pSlot].Color, ws.Params[dSlot].Color, ws.Items[3].Color0)
 	}
 }
+
+func TestSceneStoreCurveAppendOnlyAndCompactionRemap(t *testing.T) {
+	store := &SceneStore{}
+	work := &scene.GPUScene{}
+	meta := &SceneMeta{}
+	dirty := &DirtyGrid{}
+	dirty.Resize(400, 300)
+	enc := NewEncoder()
+
+	s0 := scene.CurveShapeGPU{}
+	s1 := scene.CurveShapeGPU{BBox: [4]float32{0, 0, 10, 10}, SegStart: 0, Counts: 1 << 16}
+	s2 := scene.CurveShapeGPU{BBox: [4]float32{0, 0, 20, 20}, SegStart: 1, Counts: 1 << 16}
+	seg1 := scene.CurveSegGPU{P0: [2]float32{0, 0}, P1: [2]float32{5, 5}, P2: [2]float32{10, 0}}
+	seg2 := scene.CurveSegGPU{P0: [2]float32{0, 0}, P1: [2]float32{10, 10}, P2: [2]float32{20, 0}}
+	b1 := scene.CurveBandGPU{Start: 0, Count: 1}
+	b2 := scene.CurveBandGPU{Start: 1, Count: 1}
+
+	// 1. Initial commit with two curve segments (seg 1 uses shape 1, seg 2 uses shape 2).
+	t1 := store.BeginTxn(nil)
+	t1.Gen, t1.LayoutWidth, t1.LayoutHeight, t1.Scale = 1, 400, 300, 1
+	t1.FullReplace, t1.HasExplicitDamage = true, true
+	t1.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+	t1.HasCurveTable, t1.CurveTableEpoch, t1.CurveCompactEpoch = true, 1, 1
+	t1.CurveShapes = []scene.CurveShapeGPU{s0, s1}
+	t1.CurveSegs = []scene.CurveSegGPU{seg1}
+	t1.CurveBands = []scene.CurveBandGPU{b1}
+	t1.CurveIndices = []uint32{0}
+	enc.BeginScene(t1, true)
+	enc.EmitCurve(1, [4]float32{0, 0, 10, 10}, false, 0, [4]float32{1, 0, 0, 1})
+	enc.CommitSegment(1, 0, 0, false, false, nil)
+	enc.EmitCurve(2, [4]float32{20, 0, 20, 20}, false, 0, [4]float32{0, 1, 0, 1})
+	enc.CommitSegment(2, 20, 0, false, false, nil)
+	enc.EndScene()
+	store.ApplyTxn(t1, work, meta, nil, nil, dirty, false)
+
+	// 2. Append-only tail sync (CurveAppendOnly=true) appends s2 without FullMaterialize.
+	t2 := store.BeginTxn(nil)
+	t2.Gen, t2.LayoutWidth, t2.LayoutHeight, t2.Scale = 2, 400, 300, 1
+	t2.HasExplicitDamage = true
+	t2.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+	t2.HasCurveTable, t2.CurveAppendOnly, t2.CurveTableEpoch, t2.CurveCompactEpoch = true, true, 2, 1
+	t2.CurveShapes = []scene.CurveShapeGPU{s2}
+	t2.CurveSegs = []scene.CurveSegGPU{seg2}
+	t2.CurveBands = []scene.CurveBandGPU{b2}
+	t2.CurveIndices = []uint32{1}
+	res2 := store.ApplyTxn(t2, work, meta, nil, nil, dirty, false)
+	if res2.FullMaterialize || len(work.CurveShapes) != 3 || work.CurveShapes[2] != s2 || work.CurveCompactEpoch != 1 {
+		t.Fatalf("append-only tail sync failed: res=%+v shapes=%d epoch=%d", res2, len(work.CurveShapes), work.CurveCompactEpoch)
+	}
+
+	// 3. Drop segment 1 from order (keeping it in st.byID as !inOrder), then compact shape 1 away (shape 2 -> shape 1).
+	t3 := store.BeginTxn(nil)
+	t3.Gen, t3.LayoutWidth, t3.LayoutHeight, t3.Scale = 3, 400, 300, 1
+	t3.HasExplicitDamage = true
+	t3.Order = []OrderEntry{{ID: 2, BaseClip: scene.ClipNone}}
+	store.ApplyTxn(t3, work, meta, nil, nil, dirty, false)
+
+	remap := []uint16{0, 0, 1}
+	evicted := store.ApplyCompactedCurves(remap, []scene.CurveShapeGPU{s0, s2}, []scene.CurveBandGPU{b2}, []uint32{0}, []scene.CurveSegGPU{seg2}, 3, 2, work)
+	if len(evicted) != 1 || evicted[0] != 1 {
+		t.Fatalf("expected stale out-of-order seg 1 to be evicted, got %v", evicted)
+	}
+	if _, exists := store.byID[1]; exists {
+		t.Fatal("evicted segment 1 still present in SceneStore.byID")
+	}
+	if len(work.Items) != 1 || math.Float32bits(work.Items[0].Param[0]) != 1 {
+		t.Fatalf("expected live work item shape ID remapped 2 -> 1, got %d", math.Float32bits(work.Items[0].Param[0]))
+	}
+	if seg2Store := store.byID[2]; seg2Store == nil || math.Float32bits(seg2Store.Items[0].Param[0]) != 1 {
+		t.Fatalf("expected stored seg 2 item shape ID remapped 2 -> 1")
+	}
+	if work.CurveCompactEpoch != 2 || len(work.CurveShapes) != 2 || !work.FullPoolDirty {
+		t.Fatalf("unexpected post-compaction work state: epoch=%d shapes=%d fullDirty=%v", work.CurveCompactEpoch, len(work.CurveShapes), work.FullPoolDirty)
+	}
+}

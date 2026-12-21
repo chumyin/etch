@@ -250,3 +250,59 @@ func TestSceneUploadTrackerShrinkAndCurveTail(t *testing.T) {
 		t.Fatalf("in-place GlyphMetrics mutation on FullPoolDirty must force MetricsFull: %+v", pMutMetric)
 	}
 }
+
+func TestSceneUploadTrackerCurveCompactEpochFastPath(t *testing.T) {
+	var tracker SceneUploadTracker
+	var slots [2]SceneSlotState
+	seq := uint64(0)
+	allFitTail := SceneSlotFits{BaseOK: true, BrushesOK: true, CurvesOK: true, CurvesTailOK: true, MetricsOK: true, MetricsPrevOK: true}
+
+	sc := &scene.GPUScene{
+		SnapGen:           1,
+		StoreVersion:      1,
+		CurveVersion:      1,
+		CurveCompactEpoch: 1,
+		Items:             make([]scene.Item, 2),
+		Bounds:            make([]scene.CullBounds, 2),
+		CurveShapes:       make([]scene.CurveShapeGPU, 3),
+		CurveSegs:         make([]scene.CurveSegGPU, 6),
+		CurveBands:        make([]scene.CurveBandGPU, 6),
+		CurveIndices:      make([]uint32, 6),
+	}
+
+	step := func(slotIdx int) SceneUploadPlan {
+		seq++
+		p := tracker.Plan(slotIdx, len(slots), &slots[slotIdx], sc, seq, allFitTail)
+		tracker.Commit(&slots[slotIdx], sc, seq, p.Mode)
+		return p
+	}
+
+	// Warm both slots.
+	for s := range slots {
+		if p := step(s); !p.CurvesFull {
+			t.Fatalf("initial slot %d must upload full curves: %+v", s, p)
+		}
+	}
+
+	// Append-only growth with same CurveCompactEpoch -> tail-only upload, CurvesFull=false.
+	sc.StoreVersion++
+	sc.CurveVersion++
+	sc.CurveShapes = append(sc.CurveShapes, scene.CurveShapeGPU{SegStart: 6})
+	sc.CurveSegs = append(sc.CurveSegs, scene.CurveSegGPU{}, scene.CurveSegGPU{})
+	pTail := step(0)
+	if pTail.CurvesFull || pTail.CurveShapesTail != (scene.PoolRange{Start: 3, Count: 1}) ||
+		pTail.CurveSegsTail != (scene.PoolRange{Start: 6, Count: 2}) {
+		t.Fatalf("expected append-only curve tail plan on same CurveCompactEpoch, got %+v", pTail)
+	}
+
+	// Compaction bumps CurveCompactEpoch -> forces CurvesFull across every slot even if lengths stay >= previous.
+	sc.StoreVersion++
+	sc.CurveVersion++
+	sc.CurveCompactEpoch++
+	for s := range slots {
+		pComp := step(s)
+		if !pComp.CurvesFull {
+			t.Fatalf("slot %d: CurveCompactEpoch bump must force CurvesFull: %+v", s, pComp)
+		}
+	}
+}
