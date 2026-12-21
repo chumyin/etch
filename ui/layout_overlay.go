@@ -205,6 +205,16 @@ func (v *Root) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 	return wx, wy
 }
 
+// nodeDrawnRect is where id is drawn, in surface DIPs: its layout box less
+// the scroll of the scrollers it stands in, carried through its own and its
+// ancestors' transforms (a container moved by Translate or a bound channel
+// moves what is anchored to its children with it).
+func (v *Root) nodeDrawnRect(id NodeID) (x, y, w, h float32) {
+	b, _ := v.nodeBoundsAndVisible(id)
+	r := v.resolveDevNodeBounds(id, b)
+	return float32(r.X), float32(r.Y), float32(r.W), float32(r.H)
+}
+
 func (v *Root) resolveAnchors(vpW, vpH float32) {
 	for aid, anc := range v.anchors {
 		if aid == 0 || int(aid) >= v.nodeLen() || !v.hdr(aid).isAlive() ||
@@ -216,8 +226,7 @@ func (v *Root) resolveAnchors(vpW, vpH float32) {
 			continue
 		}
 		v.realizeDeferredAncestors(tid)
-		tx, ty := v.nodeWorldOrigin(tid)
-		tw, th := v.box(tid).Rect[2], v.box(tid).Rect[3]
+		tx, ty, tw, th := v.nodeDrawnRect(tid)
 		aw, ah := v.box(aid).Rect[2], v.box(aid).Rect[3]
 		rtl := v.effectiveDir(aid) == DirRTL
 		if !rtl && v.hdr(aid).Dir == DirAuto && v.hdr(aid).Flags&nodeFlagPortal != 0 {

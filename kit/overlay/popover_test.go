@@ -1,6 +1,7 @@
 package overlay_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -285,5 +286,60 @@ func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 	clickHold(40, 22, 1)
 	if !open.Peek() {
 		t.Fatal("expected Popover to open on next click after drag-off release")
+	}
+}
+
+// A popover whose trigger sits inside a translated container stands next to
+// the trigger where it is drawn, not where its layout box would be untranslated.
+func TestPopoverAnchorFollowsTransformedTrigger(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(true)
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).Absolute().Pos(0, 0).Size(ui.Px(200), ui.Px(120)).Translate(150, 100).Body(func() {
+				overlay.Popover(c, open,
+					func(c *ui.Ctx, h ui.Node, _ bool) {
+						h.Pos(10, 10).Size(ui.Px(80), ui.Px(25))
+					},
+					func(c *ui.Ctx, p overlay.PopoverContent) {
+						p.Handle.Size(ui.Px(120), ui.Px(60))
+					},
+					overlay.PopoverOpts{
+						Label:  "Moved",
+						Anchor: ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorStart, Offset: 4, Margin: 8},
+					},
+				)
+			})
+		})
+	}, uitest.TestRootOpts{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness().SetAccessibility(true)
+	tv.Settle(60)
+
+	tree, _ := tv.Harness().AccessTree()
+	if tree == nil {
+		t.Fatal("no access tree")
+	}
+	var trig, pop *uitest.AccessNode
+	for i := range tree.Nodes {
+		switch tree.Nodes[i].Role {
+		case input.RoleButton:
+			trig = &tree.Nodes[i]
+		case input.RoleDialog:
+			pop = &tree.Nodes[i]
+		}
+	}
+	if trig == nil || pop == nil {
+		t.Fatalf("trigger=%v popover=%v, want both", trig, pop)
+	}
+	if trig.Bounds.X < 150 || trig.Bounds.Y < 100 {
+		t.Fatalf("trigger bounds %+v should be translated by (150, 100)", trig.Bounds)
+	}
+	wantX, wantY := trig.Bounds.X, trig.Bounds.Y+trig.Bounds.H+4
+	if math.Abs(pop.Bounds.X-wantX) > 0.5 || math.Abs(pop.Bounds.Y-wantY) > 0.5 {
+		t.Fatalf("popover at (%v, %v), want under the drawn trigger at (%v, %v)", pop.Bounds.X, pop.Bounds.Y, wantX, wantY)
 	}
 }
