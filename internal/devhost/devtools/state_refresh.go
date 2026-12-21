@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,21 @@ import (
 	"ekesti.dev/etch/internal/rt/probe/ctl"
 	"ekesti.dev/etch/ui"
 )
+
+func fetchWarningsFromClient(cli ctl.DevClient) (ctl.DevWarningsResult, bool) {
+	if cli == nil {
+		return ctl.DevWarningsResult{}, false
+	}
+	resp, err := cli.Command(ctl.CmdWarnings)
+	if err != nil || !resp.OK || len(resp.Data) == 0 {
+		return ctl.DevWarningsResult{}, false
+	}
+	var warns ctl.DevWarningsResult
+	if err := json.Unmarshal(resp.Data, &warns, ctl.JSONOptions()); err != nil {
+		return ctl.DevWarningsResult{}, false
+	}
+	return warns, true
+}
 
 func (s *Store) RefreshForTab(tab TabID) error {
 	var (
@@ -189,8 +205,7 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	if includeOverrides {
 		_ = cli.DoJSON("node override", &ov)
 	}
-	var warns ctl.DevWarningsResult
-	_ = cli.DoJSON(ctl.CmdWarnings, &warns)
+	warns, hasWarns := fetchWarningsFromClient(cli)
 
 	s.mu.Lock()
 	s.Nodes = nodes
@@ -200,7 +215,7 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	if includeOverrides {
 		s.Overrides = ov
 	}
-	if warns.Total > 0 || len(warns.Warnings) > 0 {
+	if hasWarns {
 		s.Warnings = warns
 	}
 	s.mu.Unlock()
@@ -235,11 +250,15 @@ func (s *Store) refreshL1Data() error {
 	_ = cli.DoJSON(ctl.CmdXray, &xray)
 	var mot MotionClockState
 	motErr := cli.DoJSON("motion", &mot)
+	warns, hasWarns := fetchWarningsFromClient(cli)
 
 	s.mu.Lock()
 	s.L1State = bundle
 	if motErr == nil {
 		s.Motion = mot
+	}
+	if hasWarns {
+		s.Warnings = warns
 	}
 	if xray.Telemetry.ItemCount > 0 || xray.SceneStore != nil || len(xray.Passes) > 0 || len(xray.RecentScopes) > 0 {
 		s.Xray = xray
@@ -303,6 +322,11 @@ func (s *Store) refreshPerfData(includeCaptures bool) (int, bool, error) {
 	if xerr := cli.DoJSON(ctl.CmdXray, &xray); xerr == nil {
 		s.mu.Lock()
 		s.Xray = xray
+		s.mu.Unlock()
+	}
+	if warns, ok := fetchWarningsFromClient(cli); ok {
+		s.mu.Lock()
+		s.Warnings = warns
 		s.mu.Unlock()
 	}
 
@@ -439,13 +463,14 @@ func (s *Store) refreshAuditsData() error {
 	_ = cli.DoJSON(ctl.CmdAudit+" idle", &idle)
 	var parity ctl.AuditParityResult
 	_ = cli.DoJSON(ctl.CmdAudit+" parity", &parity)
-	var warns ctl.DevWarningsResult
-	_ = cli.DoJSON(ctl.CmdWarnings, &warns)
+	warns, hasWarns := fetchWarningsFromClient(cli)
 
 	s.mu.Lock()
 	s.AuditIdle = idle
 	s.AuditParity = parity
-	s.Warnings = warns
+	if hasWarns {
+		s.Warnings = warns
+	}
 	s.mu.Unlock()
 	return nil
 }

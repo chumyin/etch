@@ -16,20 +16,46 @@ func (h Node) exportLayer(id uint16, exportOnly bool) Node {
 	return h
 }
 
+// AnimProp is a bitmask selecting which visual, transform, or FLIP properties
+// participate in implicit L1 animation via Anim.Props. The zero value defaults
+// to AnimVisual (all visual and transform properties).
+type AnimProp uint16
+
+const (
+	AnimPos       AnimProp = AnimProp(rt.AnimFlagPos)
+	AnimSize      AnimProp = AnimProp(rt.AnimFlagSize)
+	AnimBg        AnimProp = AnimProp(rt.AnimFlagBg)
+	AnimFg        AnimProp = AnimProp(rt.AnimFlagFg)
+	AnimBorder    AnimProp = AnimProp(rt.AnimFlagBorder)
+	AnimOpacity   AnimProp = AnimProp(rt.AnimFlagOpacity)
+	AnimRadius    AnimProp = AnimProp(rt.AnimFlagRadius)
+	AnimTranslate AnimProp = AnimProp(rt.AnimFlagTX | rt.AnimFlagTY)
+	AnimScale     AnimProp = AnimProp(rt.AnimFlagSX | rt.AnimFlagSY)
+	AnimRotate    AnimProp = AnimProp(rt.AnimFlagRot)
+
+	AnimColors    AnimProp = AnimBg | AnimFg | AnimBorder
+	AnimTransform AnimProp = AnimTranslate | AnimScale | AnimRotate
+	AnimVisual    AnimProp = AnimProp(rt.AnimFlagsVisual)
+	AnimAll       AnimProp = AnimProp(rt.AnimFlagsAll)
+)
+
 // Anim configures SwiftUI-style implicit L1 property animation on a Handle.
-// On commit, L1 diffs previous vs current committed visual properties (Bg, Fg,
-// Border, Opacity, Radius, Translate, Scale, Rotate) and optional FLIP Layout/Size
-// changes, leasing zero-pointer GPU springs or transitions with 0 idle channels.
+// On commit, L1 diffs previous vs current committed properties selected by Props
+// (defaulting to AnimVisual: Bg, Fg, Border, Opacity, Radius, Translate, Scale,
+// Rotate) plus optional FLIP Layout/Size changes, leasing zero-pointer GPU springs
+// or transitions with 0 idle channels.
 type Anim struct {
 	Spring     SpringSpec
 	Transition *TransitionSpec
-	Key        uint64 // optional explicit identity; defaults to node's NodeKey
-	Layout     bool   // animate position (FLIP)
-	Size       bool   // animate size (FLIP)
+	Key        uint64   // optional explicit identity; defaults to node's NodeKey
+	Props      AnimProp // properties to animate; zero defaults to AnimVisual
+	Layout     bool     // animate position (FLIP)
+	Size       bool     // animate size (FLIP)
 }
 
-// Animate enables implicit L1 property animation on h for visual properties and,
-// when a.Layout or a.Size is set, 2D FLIP layout transitions.
+// Animate enables implicit L1 property animation on h for the properties selected
+// by a.Props (defaulting to AnimVisual when zero) and, when a.Layout or a.Size is
+// set, 2D FLIP layout transitions.
 func (h Node) Animate(a Anim) Node {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
@@ -42,7 +68,10 @@ func (h Node) Animate(a Anim) Node {
 	if key == 0 {
 		return h
 	}
-	flags := rt.AnimFlagsVisual
+	flags := rt.AnimFlags(a.Props) & rt.AnimFlagsAll
+	if flags == 0 {
+		flags = rt.AnimFlagsVisual
+	}
 	if a.Layout {
 		flags |= rt.AnimFlagPos
 	}

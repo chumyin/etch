@@ -357,7 +357,7 @@ Explicit FPS cap; overrides `Cadence` when `> 0`. Read via `spec.EffectiveFPS()`
 
 ### Implicit L1 Animation (`Node.Animate`)
 
-For everyday visual and layout transitions, attach `Node.Animate(ui.Anim{...})` to a keyed node instead of manually creating channels. On commit, L1 diffs the previous vs. current committed properties (`Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, plus optional FLIP `Layout` / `Size`) and leases zero-pointer GPU springs or transitions only while values are in flight (zero idle channels). See [Presence and Layout Transitions (FLIP)](./presence-and-flip.md) for full `ui.Anim` and FLIP details.
+For everyday visual and layout transitions, attach `Node.Animate(ui.Anim{...})` to a keyed node instead of manually creating channels. On commit, L1 diffs the previous vs. current committed properties selected by `Anim.Props` (defaulting to `ui.AnimVisual`: `Bg`, `Fg`, `Border`, `Opacity`, `Radius`, `Translate`, `Scale`, `Rotate`, plus optional FLIP `Layout` / `Size`) and leases zero-pointer GPU springs or transitions only while values are in flight (zero idle channels). Pass an explicit `ui.AnimProp` mask such as `Props: ui.AnimBg | ui.AnimBorder` (or `ui.AnimColors`) when you want implicit color/border transitions without hijacking scroll-linked transforms like `TranslateY`. See [Presence and Layout Transitions (FLIP)](./presence-and-flip.md) for full `ui.Anim` and FLIP details.
 
 ```go [implicit_animate.go]
 bg := ui.Hex(0x1E293B)
@@ -382,22 +382,41 @@ ui.Key(c, item.ID, func() {
 
 ### Creating Animated `ui.Channel` Channels
 
-When you need synchronized multi-node curves, scroll-linked expressions, or explicit channel graphs, `ui.Channel` is an 8-byte pointer-free handle to an L1 channel (or static constant via `ui.ConstChannel(v)`).
+When you need synchronized multi-node curves, scroll-linked expressions, shader uniforms, or explicit channel graphs, `ui.Channel` is a 12-byte pointer-free comparable handle carrying a persistent generation-checked L1 channel ID (or static constant via `ui.ConstChannel(v)`).
 
 | Symbol | Signature | Behavior |
 | --- | --- | --- |
 | `ui.Spring` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) Channel` | Scoped spring channel; initializes at `target` (or `from[0]`) on mount |
 | `ui.Transition` | `func(c *Ctx, target float32, spec TransitionSpec, from ...float32) Channel` | Scoped master-clock transition channel |
 | `ui.Tween` | `func(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Channel` | Runs while `active`; changing `resetKey` restarts from `from` (use `CurveCosine` + `CadenceAmbient` for 30 Hz pulses, or `CurveStep` for sparse discrete blinks) |
-| `ui.AnimateValue` | `func(c *Ctx, target float32, spec SpringSpec, from ...float32) float32` | :badge[Escape Hatch]{variant="warning"} Marks enclosing `Scope` dirty every frame; confine to a tiny `ui.Scope` only when Go-side layout/text/custom draw requires it |
+| `f.Value` | `func() float32` | Non-subscribing snapshot of the channel's current value (mirrors `State.Peek`) |
+| `f.Observe` | `func(c *Ctx) float32` | :badge[L1 → L2 Bridge]{variant="warning"} Subscribes the calling `ui.Scope` to live L1 channel updates (mirrors `State.Get`); works across child `Scope`/`Memo` boundaries with zero idle wakeups once settled. Confine to a tiny `ui.Scope` only when Go-side layout reflow, formatted text, or procedural `Canvas.Draw` requires it |
 
 ::callout
 +++
 type = "warning"
-title = "Default to L1 channels; treat AnimateValue as an escape hatch"
+title = "Default to L1 bindings; confine Channel.Observe(c) to tiny leaf scopes"
 +++
-`ui.Spring`, `ui.Transition`, `ui.Tween`, `ui.Lerp`, and `ui.Mix` evaluate entirely inside L1 `ChannelBank` with **zero L2 rebuilds, zero Flexbox relayouts, and zero allocations** at 120–144 Hz. Calling `ui.AnimateValue` inside a large or unscoped root builder turns a `1–2 ms` tree build into a sustained 20–40% single-core CPU burn during every transition. Always drive transforms, opacity, colors, borders, radii, and box/clip sizes through `ui.Channel` + `h.Bind()` (with `ui.OnSettle` for post-transition cleanup), and isolate any unavoidable `ui.AnimateValue` inside the smallest possible `ui.Scope`.
+Every `ui.Channel` (`ui.Spring`, `ui.Transition`, `ui.Tween`, `ui.Lerp`, `ScrollState.OffsetY`, `PresenceState.Progress`, `Node.HoverChannel`) evaluates inside L1 `ChannelBank` with **zero L2 rebuilds, zero Flexbox relayouts, and zero allocations** at 120–144 Hz. Always bind visuals directly in L1 via:
+
+- **`Node.Bind()`** (`Opacity`, `Radius`, `BorderWidth`, `BorderOpacity`, `TranslateX/Y`, `Scale/ScaleX/ScaleY`, `Rotate`, `Width`, `Height`)
+- **`ui.Mix`** on `.Bg(...)`, `.Fg(...)`, and `.Border(ui.Border{Color: ui.Mix(...)})` / `ui.Stroke(w, ui.Mix(...))`
+- **`ui.ShaderOpts.UniformChannels`** (`[3][4]ui.Channel`) for custom WGSL shader uniforms
+- **`Node.Animate`** (with selective `Props` mask) and **`Node.Interactive`**
+
+Reserve `ch.Observe(c)` for the rare cases that genuinely need Go values per frame — continuous layout reflow, animated formatted text (e.g. rolling numbers), or procedural `Canvas.Draw` — and wrap **only** that leaf in a tiny `ui.Scope`. Calling `ch.Observe(c)` in a large or root scope triggers the automatic `l2_anim_heavy_scope` DevWarning.
 ::
+
+```go [observe_leaf.go]
+// Parent owns the L1 spring channel; parent never rebuilds while animating.
+progress := ui.Spring(c, target, ui.SpringSnappy())
+
+// Only the 1-node rolling counter observes progress in L2:
+ui.Scope(c, func(c *ui.Ctx) {
+	pct := progress.Observe(c) * 100
+	ui.Text(c, fmt.Sprintf("%.0f%%", pct), ui.TextStyle{Size: 13})
+})
+```
 
 ### Expression Graphs and `Node.Bind()`
 
@@ -410,7 +429,8 @@ All operations compile into L1 `ChanExpr` nodes evaluated topologically inside `
 | `f.Smoothstep` | `func(c *Ctx, edge0, edge1 float32) Channel` | Hermite smoothstep in `[0..1]` |
 | `f.Add` / `f.Mul` / `f.Div` | `Add(c, d)` / `Mul(c, k)` / `Div(c, d)` | Scalar arithmetic on a channel (`ui.Div`, `ui.Recip` for channel division) |
 | `f.Remap` | `func(c *Ctx, inMin, inMax, outMin, outMax float32) Channel` | Affine range remap |
-| `ui.Mix` | `func(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color` | Color interpolation (`ui.MixOklab` default, or `ui.MixSRGB`) |
+| `ui.Mix` | `func(c *Ctx, a, b Color, t Channel, spaceOpt ...MixSpace) Color` | Color interpolation (`ui.MixOklab` default, or `ui.MixSRGB`) for `.Bg(...)`, `.Fg(...)`, and `.Border(ui.Border{Color: ui.Mix(...)})` / `ui.Stroke(w, ui.Mix(...))` |
+| `ShaderOpts.UniformChannels` | `[3][4]Channel` | Binds channels directly to GPU shader uniform float slots `0..11` in `ui.Shader` and `Canvas.DrawShader` |
 | `h.Bind().Opacity` | `func(alpha Channel) NodeBindings` | Layer opacity in `[0..1]` |
 | `h.Bind().Radius` | `func(r Channel) NodeBindings` | Corner radius in DIPs |
 | `h.Bind().BorderWidth` / `.BorderOpacity` | `func(w Channel)` / `func(alpha Channel)` | Animated border width and border opacity |
@@ -427,16 +447,18 @@ func AnimatedBadge(c *ui.Ctx, active *ui.State[bool]) ui.Node {
 		target = 1
 	}
 
-	// One L1 spring drives lift, scale, and Oklab background color.
+	// One L1 spring drives lift, scale, and Oklab background + border colors.
 	t := ui.Spring(c, target, ui.SpringSnappy())
 	liftY := ui.Lerp(c, 0, -4, t)
 	scale := ui.Lerp(c, 0.96, 1.0, t)
 	bg := ui.Mix(c, ui.Hex(0x1E293B), ui.Hex(0x2563EB), t)
+	border := ui.Mix(c, ui.Hex(0x334155), ui.Hex(0x60A5FA), t)
 
 	h := ui.Row(c).
 		PadXY(14, 8).
 		Radius(8).
 		Bg(bg).
+		Border(ui.Stroke(1, border)).
 		TransformOrigin(0.5, 0.5).
 		OnClick(func(*ui.InputEvent) {
 			active.Set(!active.Peek())
@@ -580,7 +602,7 @@ go tool etch ctl motion reset
 | Pitfall | Effect | Fix |
 | --- | --- | --- |
 | **Scope expression caps** (`511` color / `1,023` channel) | Extra reactive `ui.Mix`/`ui.Lerp`/etc. inside one flat `Scope`/`Memo` silently degrade to static values (`allocScopedExpr` returns `0`). | Split rows into `ui.Key` / `ui.Scope` boundaries or use `Node.Interactive`. |
-| **`ui.State.Set` / root `ui.AnimateValue` at 120 Hz** | Rebuilds L2 every frame, bypassing `ChannelBank`. | Use `Node.Animate`, `ui.Channel` + `h.Bind()`; confine `ui.AnimateValue` to a tiny `ui.Scope` only when layout/text depends on it. |
+| **`ui.State.Set` / heavy-scope `Channel.Observe(c)` at 120 Hz** | Rebuilds L2 every frame, bypassing `ChannelBank` (triggers `l2_anim_heavy_scope` or `frequent_root_rebuild` DevWarnings). | Use `Node.Animate` (with `Props` filter), `Node.Interactive`, `ui.Channel` + `h.Bind()` / `ui.Mix` / `ShaderOpts.UniformChannels`; confine `ch.Observe(c)` to a tiny leaf `ui.Scope` only when layout/text/Draw depends on it. |
 | **Missing `.ForDIP()` on pixel springs** | Unit `[0..1]` tolerances burn tail frames on `0..400` DIP moves. | Call `spec.ForDIP()` (`SettleEps: 0.25`, `VelocityEps: 1.0`). |
 | **Frame `dt` clamp (`[1ms, 33ms]`)** | Live `Root` clamps `dt` in `ui/view.go` so stalls never explode integrators. | Base wall clocks/scrubbers on timestamps, not accumulated spring frames. |
 | **Unpaced infinite tweens** | `CadenceDefault` pins the GPU at 120+ Hz when idle. | Use `ui.Tween` with `Cadence: motion.CadenceAmbient` (30 Hz) or explicit `MaxFPS`. |

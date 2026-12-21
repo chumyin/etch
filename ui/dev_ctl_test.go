@@ -190,17 +190,18 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 		t.Fatalf("expected v.dev initialized")
 	}
 	if v.dev.callsites != nil || v.dev.scopeTriggers != nil || v.dev.scopeRebuildsMap != nil ||
-		v.dev.scopeMeta != nil || v.dev.warnSeen != nil || v.dev.tasks != nil {
+		v.dev.scopeMeta != nil || v.dev.warnSeen != nil || v.dev.drivenStreaks != nil || v.dev.tasks != nil {
 		t.Fatalf("expected lazy nil dev maps when devtools/ctl disabled")
 	}
 	allocs := testing.AllocsPerRun(50, func() {
 		v.devSetScopeTrigger(1, "state")
-		v.devRecordScopeRebuild(1)
+		v.devRecordScopeRebuild(1, 40, time.Millisecond, false)
+		v.devRecordDrivenRebuild(1, 40, time.Millisecond, "test.go:1")
 	})
 	if allocs != 0 {
-		t.Fatalf("off-path devRecordScopeRebuild/devSetScopeTrigger allocs = %v, want 0", allocs)
+		t.Fatalf("off-path devRecordScopeRebuild/devRecordDrivenRebuild/devSetScopeTrigger allocs = %v, want 0", allocs)
 	}
-	if v.dev.scopeTriggers != nil || v.dev.scopeRebuildsMap != nil || v.dev.scopeMeta != nil {
+	if v.dev.scopeTriggers != nil || v.dev.scopeRebuildsMap != nil || v.dev.scopeMeta != nil || v.dev.drivenStreaks != nil {
 		t.Fatalf("off-path calls must keep lazy dev maps nil")
 	}
 	v.Detach()

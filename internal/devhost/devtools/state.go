@@ -636,7 +636,7 @@ func (s *Store) StatusCounts() (warnings, janks int, overrideActive bool) {
 		return 0, 0, false
 	}
 	s.mu.RLock()
-	warnings = len(s.Warnings.Warnings)
+	warnings = max(len(s.Warnings.Warnings), int(s.Warnings.Total))
 	if NormalizeOverlayMask(s.OverlayMask) == "off" {
 		janks = len(filterJankFrames(s.JankBundle.Frames, s.Frames))
 	}

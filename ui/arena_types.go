@@ -385,6 +385,9 @@ type scopeSlot struct {
 	motions         []motionSlot
 	motionIndex     map[NodeKey]int
 	motionCursor    int
+	hasDrivenChans  bool
+	drivenWake      bool
+	drivenCallsite  string
 	scratchGen      uint32
 	colorScratch    []colorExpr
 	floatScratch    []floatExpr
@@ -431,7 +434,6 @@ type motionSlot struct {
 	minBound    float32
 	maxBound    float32
 	used        bool
-	drivesScope bool
 	snapped     bool
 	tweenDur    time.Duration
 	tweenDelay  time.Duration

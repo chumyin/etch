@@ -82,6 +82,7 @@ func TestMotionPhysicsInteractionsAndReducedMotion(t *testing.T) {
 	if _, ok := tv.FindByTestID("presence-panel"); ok {
 		t.Fatalf("expected presence-panel unmounted immediately under ReduceMotion")
 	}
+	tv.AssertNoDevWarnings(t)
 }
 
 func TestMotionPhysicsNilModelPersistsState(t *testing.T) {

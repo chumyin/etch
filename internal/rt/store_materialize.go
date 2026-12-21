@@ -118,8 +118,9 @@ var targetKindSlotSpec = [...]bindSlotSpec{
 	TargetBorderWidth:  {hasItem: true, target: domainNone},
 	TargetTransform2D:  {target: domainTransform},
 	TargetTransform3D:  {target: domainTransform},
-	TargetLayerOpacity: {target: domainLayerOp},
-	TargetHoverChannel: {},
+	TargetLayerOpacity:  {target: domainLayerOp},
+	TargetHoverChannel:  {},
+	TargetShaderUniform: {hasItem: true, target: domainParam},
 }
 
 func rebaseUint16(base, off uint32) uint16 {
@@ -132,7 +133,9 @@ func rebaseUint16(base, off uint32) uint16 {
 func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	if int(cb.TargetKind) < len(targetKindSlotSpec) {
 		spec := targetKindSlotSpec[cb.TargetKind]
-		if spec.hasItem && !(cb.TargetKind == TargetParamColor && cb.TargetSlot != 0) && len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
+		skipItem := (cb.TargetKind == TargetParamColor && cb.TargetSlot != 0) ||
+			(cb.TargetKind == TargetShaderUniform && cb.UniformSlot >= 4)
+		if spec.hasItem && !skipItem && len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
 			cb.ItemSlot = seg.itemStart + (cb.ItemSlot - seg.ItemStart)
 		}
 		switch spec.target {

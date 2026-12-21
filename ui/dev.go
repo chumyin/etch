@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/internal/gfx/scene"
@@ -95,6 +96,11 @@ type viewDevState struct {
 	scopeMeta        map[scopeID]ctl.ScopeMeta
 	warnings         []DevWarning
 	warnSeen         map[string]struct{}
+	drivenStreaks    map[scopeID]devDrivenStreak
+	rootRebuildTimes [frequentRootRebuildThreshold]time.Duration
+	rootRebuildHead  int
+	rootRebuildCount int
+	lastRootFrameSeq uint64
 	scopeRebuilds    atomic.Uint64
 	unsubs           []func()
 
@@ -111,6 +117,15 @@ func (v *Root) attachDev() {
 		return
 	}
 	v.dev = &viewDevState{}
+	if !v.opts.DisableDevControl {
+		unsub := ctl.RegisterWarningsLookup(func() (ctl.DevWarningsResult, bool) {
+			if v.detached.Load() || v.dev == nil {
+				return ctl.DevWarningsResult{}, false
+			}
+			return v.Dev().warningsSnapshot(), true
+		})
+		v.dev.unsubs = append(v.dev.unsubs, unsub)
+	}
 	v.attachDevControl()
 }
 

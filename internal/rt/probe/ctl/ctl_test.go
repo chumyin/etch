@@ -506,3 +506,81 @@ func TestControlServerOverlayWireConsistency(t *testing.T) {
 		}
 	}
 }
+
+func TestControlServerStatusAndPerfSurfaceWarnings(t *testing.T) {
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	rec.Record(probe.FrameRecord{Timestamp: 16 * time.Millisecond, Total: 2 * time.Millisecond})
+
+	unreg := RegisterWarningsLookup(func() (DevWarningsResult, bool) {
+		return DevWarningsResult{
+			Total: 2,
+			Warnings: []DevDiagnostic{
+				{
+					Code:     "l2_anim_heavy_scope",
+					Severity: "warning",
+					Message:  "observed channel rebuilt root scope#1 (42 nodes) during animation",
+					Hint:     "Use ui.Spring/Transition + Node.Bind() or Node.Animate for visuals",
+					ScopeID:  1,
+					Callsite: "app/view.go:88",
+					Count:    1,
+				},
+				{
+					Code:     "frequent_root_rebuild",
+					Severity: "warning",
+					Message:  "root scope rebuilt 10 times in 160ms",
+					ScopeID:  1,
+					Count:    1,
+				},
+			},
+		}, true
+	})
+	defer unreg()
+
+	srv, err := Listen("127.0.0.1:0", rec, Hooks{})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	cl, err := Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var st statusView
+	if err := cl.DoJSON("status", &st); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.WarningsCount != 2 {
+		t.Fatalf("status warnings_count = %d, want 2", st.WarningsCount)
+	}
+	if len(st.WarningCodes) != 2 || st.WarningCodes[0] != "l2_anim_heavy_scope" || st.WarningCodes[1] != "frequent_root_rebuild" {
+		t.Fatalf("status warning_codes = %v, want [l2_anim_heavy_scope frequent_root_rebuild]", st.WarningCodes)
+	}
+	if !strings.Contains(st.TopWarning, "l2_anim_heavy_scope") || !strings.Contains(st.TopWarning, "app/view.go:88") {
+		t.Fatalf("status top_warning = %q, expected code and callsite", st.TopWarning)
+	}
+
+	var perf PerfSummaryResult
+	if err := cl.DoJSON(CmdPerf, &perf); err != nil {
+		t.Fatalf("perf: %v", err)
+	}
+	if perf.TotalFrames != 1 || perf.WarningsCount != 2 {
+		t.Fatalf("perf = %+v, want TotalFrames=1 WarningsCount=2", perf)
+	}
+	if len(perf.WarningCodes) != 2 || perf.WarningCodes[0] != "l2_anim_heavy_scope" {
+		t.Fatalf("perf warning_codes = %v, want [l2_anim_heavy_scope frequent_root_rebuild]", perf.WarningCodes)
+	}
+	if !strings.Contains(perf.TopWarning, "app/view.go:88") {
+		t.Fatalf("perf top_warning = %q, expected callsite", perf.TopWarning)
+	}
+
+	var sum PerfSummaryResult
+	if err := cl.DoJSON("summary", &sum); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if sum.WarningsCount != 2 || len(sum.WarningCodes) != 2 {
+		t.Fatalf("summary warnings = (%d, %v), want (2, 2 codes)", sum.WarningsCount, sum.WarningCodes)
+	}
+}

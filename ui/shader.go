@@ -3,6 +3,7 @@ package ui
 import (
 	"ekesti.dev/etch/gfx/geom"
 	"ekesti.dev/etch/gfx/gpu"
+	"ekesti.dev/etch/internal/rt"
 	"ekesti.dev/etch/sys/input"
 )
 
@@ -11,6 +12,7 @@ type ShaderOpts struct {
 	Radii                               [4]float32
 	Tint                                Color
 	Uniforms                            [3][4]float32
+	UniformChannels                     [3][4]Channel
 	Tex0, Tex1, Tex2, Tex3              gpu.TextureHandle
 	FilterNearest                       bool
 	Alt                                 string
@@ -33,8 +35,19 @@ func Shader(c *Ctx, shader gpu.ShaderSource, opts ...ShaderOpts) Node {
 	if h.id != 0 && c != nil && c.v != nil && shader != nil && shader.Valid() {
 		mat := c.v.resolveShaderSource(shader)
 		if mat.Valid() {
+			var resolved [12]rt.ChannelID
+			for r := range 3 {
+				for k := range 4 {
+					ch := o.UniformChannels[r][k]
+					if ch != (Channel{}) {
+						if id, _, ok := c.v.resolveLiveChannel(ch, c); ok {
+							resolved[r*4+k] = id
+						}
+					}
+				}
+			}
 			h = h.Draw(func(cv *Canvas, rect geom.RectF) {
-				cv.DrawShader(rect, mat, o)
+				cv.drawShaderResolved(rect, mat, o, resolved)
 			})
 		}
 	}

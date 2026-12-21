@@ -181,9 +181,11 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			opCh, opVal, hasOpCh = ch, val, true
 		}
 	}
+	const animTransformFlags = rt.AnimFlagPos | rt.AnimFlagTX | rt.AnimFlagTY | rt.AnimFlagSX | rt.AnimFlagSY | rt.AnimFlagRot
+	animNeedsXF := hasAnim && animSpec.flags&animTransformFlags != 0
 	hasXF := tr != nil && (tr.hasMat4 || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot || tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0)
 	childHasClip, childClip := hasClip, clip
-	if hasXF || hasAnim || interactiveHasXF || pushedStickyXF {
+	if hasXF || animNeedsXF || interactiveHasXF || pushedStickyXF {
 		childHasClip = false
 	} else if hasClip && !vis.HasExport && !st.HasScroll && hdr.Flags&(nodeFlagFloat|nodeFlagPortal|nodeFlagAnchor) == 0 && (!ws.accessOn || hdr.Flags&nodeFlagAccess == 0) && box.Rect[2] > 0 && box.Rect[3] > 0 {
 		pw, ph := float64(max(box.Rect[2], box.ContentW)), float64(max(box.Rect[3], box.ContentH))
@@ -196,7 +198,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 	dmgRect := rect
-	if hasXF || hasAnim || interactiveHasXF {
+	if hasXF || animNeedsXF || interactiveHasXF {
 		pushedXF = true
 		dmgRect = v.expandVisualDamageBounds(id, vis, rect)
 		parXFIdx := v.enc.CurrentTransform()
@@ -209,7 +211,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			xfIdx = v.enc.PushLocalTransformMat4(m4, false)
 			ws.dynamicScaleDepth++
 			pushedDynamicScale = true
-			has2DOps := hasAnim || interactiveHasXF || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot ||
+			has2DOps := animNeedsXF || interactiveHasXF || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot ||
 				tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0
 			if has2DOps {
 				if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
@@ -228,7 +230,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
 					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xf2), ParentXF: parXFIdx, BaseTransform: t2, Bounds: dmgRect})
 				}
-				if boundCh || hasAnim || interactiveHasXF {
+				if boundCh || animNeedsXF || interactiveHasXF {
 					pushedDynamicXF = true
 					ws.dynamicXFDepth++
 					v.enc.PushDynamicScope(true, false)
@@ -254,12 +256,15 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2, Bounds: dmgRect})
 			}
-			if boundCh || hasAnim || interactiveHasXF {
+			if boundCh || animNeedsXF || interactiveHasXF {
 				pushedDynamicXF = true
 				ws.dynamicXFDepth++
 				v.enc.PushDynamicScope(true, false)
 			}
 		}
+	} else if hasAnim {
+		dmgRect = v.expandVisualDamageBounds(id, vis, rect)
+		animParXF = v.enc.CurrentTransform()
 	}
 
 	// 2. Optional Layer Isolation / Blend / Mask / Effect / Filters / Backdrop / Export.
@@ -289,13 +294,17 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		(in.interactive.Hover.mask&styleOpacity != 0 || in.interactive.Press.mask&styleOpacity != 0 || in.interactive.Focus.mask&styleOpacity != 0)
 	animOpacity := hasAnim && animSpec.flags&rt.AnimFlagOpacity != 0 && !hasOpCh && vis.HasOpacity
 	leafSolidBorder := false
-	if hasOpCh && vis.HasBorder {
-		if b, ok := v.borders[id]; ok && b.active() && !b.Brush.Active() && (b.Position == BorderInside || b.Position == BorderOverlay) {
-			sides := borderSidesOrUniform(b)
-			leafSolidBorder = sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
+	hasBorderColorMix := false
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() && !b.Brush.Active() {
+			hasBorderColorMix = b.Color.exprHandle() != 0
+			if hasOpCh && !hasBorderColorMix && (b.Position == BorderInside || b.Position == BorderOverlay) {
+				sides := borderSidesOrUniform(b)
+				leafSolidBorder = sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
+			}
 		}
 	}
-	leafOp := hasOpCh && (tr == nil || tr.chBorderOp.handle == 0) && !vis.Isolate && vis.Blend == BlendNormal && hdr.FirstChild == 0 && (!vis.HasBorder || leafSolidBorder) && !vis.HasShadow && !vis.HasBrush && !hasMat &&
+	leafOp := hasOpCh && !hasBorderColorMix && (tr == nil || tr.chBorderOp.handle == 0) && !vis.Isolate && vis.Blend == BlendNormal && hdr.FirstChild == 0 && (!vis.HasBorder || leafSolidBorder) && !vis.HasShadow && !vis.HasBrush && !hasMat &&
 		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
 		(vis.HasBg || leafSolidBorder) && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !interactiveOpacity && !animOpacity
 	pushedExport := vis.HasExport
@@ -415,6 +424,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	interactiveBorder := primaryInteractiveBorder(in, noHit)
 	bgItem, borderItem := v.emitBoxSurface(id, hdr, vis, rect, leafOp, opVal, interactiveBorder, ws.devOn)
+	borderEndSlot := uint32(v.enc.ItemCount())
 	if bgItem.Gen != 0 && !vis.HasBrush && (vis.HasBg || vis.HasBorder) {
 		col := vis.BgRGBA
 		if !vis.HasBg {
@@ -430,8 +440,8 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				}
 			}
 		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.exprHandle() != 0 {
-			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+			if ch, fromC, toC, mixOklab, okCh := v.resolveColorChannelSpace(cb.bg, &v.ctx); okCh {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, MixOklab: mixOklab, Bounds: rect})
 			}
 		}
 	}
@@ -463,10 +473,11 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			v.bindInteractiveBorder(id, hdr.Gen, borderItem.Slot, baseBorderCol, rect, in.interactive)
 		}
 	}
-	bindBorderDynChannels := func(bItem rt.ItemHandle) {
+	bindBorderDynChannels := func(bItem rt.ItemHandle, endSlot uint32) {
 		if exiting || bItem.Gen == 0 {
 			return
 		}
+		hasBorderOp := tr != nil && tr.chBorderOp.handle != 0
 		if tr != nil {
 			if tr.chRadius.handle != 0 && bItem.Slot != bgItem.Slot {
 				if rCh, _, okR := v.resolveFloatChannel(tr.chRadius, &v.ctx); okR {
@@ -480,11 +491,33 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetBorderWidth, Channel: bwCh, ItemSlot: bItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, Bounds: dmg})
 				}
 			}
-			if tr.chBorderOp.handle != 0 && vis.HasBorder {
+			if hasBorderOp && vis.HasBorder {
 				if bopCh, _, okBO := v.resolveFloatChannel(tr.chBorderOp, &v.ctx); okBO {
 					if b, ok := v.borders[id]; ok && b.active() {
 						dmg := v.expandVisualDamageBounds(id, vis, rect)
 						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetBorderColor, Channel: bopCh, ItemSlot: bItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, ToColor: b.Color.Premul(), Bounds: dmg})
+					}
+				}
+			}
+		}
+		if !leafOp && !hasBorderOp && hasBorderColorMix {
+			if b, ok := v.borders[id]; ok && b.active() && !b.Brush.Active() && b.Color.exprHandle() != 0 {
+				if bCh, fromC, toC, mixOklab, okCh := v.resolveColorChannelSpace(b.Color, &v.ctx); okCh {
+					dmg := v.expandVisualDamageBounds(id, vis, rect)
+					if bItem.Slot == bgItem.Slot || endSlot <= bItem.Slot+1 {
+						tk := rt.TargetBorderColor
+						if si := v.enc.ItemAt(bItem.Slot); si != nil && si.Param[0] == 0 {
+							tk = rt.TargetParamColor
+						}
+						v.enc.BindChannel(rt.ChannelBind{TargetKind: tk, Channel: bCh, ItemSlot: bItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, FromColor: fromC, ToColor: toC, MixOklab: mixOklab, Bounds: dmg})
+					} else {
+						for slot := bItem.Slot; slot < endSlot; slot++ {
+							tk := rt.TargetBorderColor
+							if si := v.enc.ItemAt(slot); si != nil && si.Param[0] == 0 {
+								tk = rt.TargetParamColor
+							}
+							v.enc.BindChannel(rt.ChannelBind{TargetKind: tk, Channel: bCh, ItemSlot: slot, NodeID: uint64(id), NodeGen: hdr.Gen, FromColor: fromC, ToColor: toC, MixOklab: mixOklab, Bounds: dmg})
+						}
 					}
 				}
 			}
@@ -496,7 +529,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetItemRadius, Channel: rCh, ItemSlot: bgItem.Slot, NodeID: uint64(id), NodeGen: hdr.Gen, Bounds: dmg})
 		}
 	}
-	bindBorderDynChannels(borderItem)
+	bindBorderDynChannels(borderItem, borderEndSlot)
 	animSize := hasAnim && animSpec.flags&rt.AnimFlagSize != 0
 	animRadius := hasAnim && animSpec.flags&rt.AnimFlagRadius != 0
 	var chW, chH rt.ChannelID
@@ -641,9 +674,9 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 		if textItemEnd > textItemStart {
 			if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
-				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
+				if ch, fromC, toC, mixOklab, okCh := v.resolveColorChannelSpace(cb.fg, &v.ctx); okCh {
 					for slot := textItemStart; slot < textItemEnd; slot++ {
-						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, MixOklab: mixOklab, Bounds: rect})
 					}
 				}
 			}
@@ -670,22 +703,23 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		var dynCh rt.ChannelID
 		var dynFrom, dynTo [4]float32
 		hasDynExpr := false
+		dynMixOklab := false
 		boundExplicitColor := false
 		if hasTint {
 			if sv.opts.Tint.exprHandle() != 0 {
-				if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.Tint, &v.ctx); okCh {
-					dynCh, dynFrom, dynTo, hasDynExpr, boundExplicitColor = ch, fromC, toC, true, true
+				if ch, fromC, toC, mixOklab, okCh := v.resolveColorChannelSpace(sv.opts.Tint, &v.ctx); okCh {
+					dynCh, dynFrom, dynTo, dynMixOklab, hasDynExpr, boundExplicitColor = ch, fromC, toC, mixOklab, true, true
 				}
 			}
 		} else if !sv.opts.CurrentColor.IsZero() {
 			if sv.opts.CurrentColor.exprHandle() != 0 {
-				if ch, fromC, toC, okCh := v.resolveColorChannel(sv.opts.CurrentColor, &v.ctx); okCh {
-					dynCh, dynFrom, dynTo, hasDynExpr, boundExplicitColor = ch, fromC, toC, true, true
+				if ch, fromC, toC, mixOklab, okCh := v.resolveColorChannelSpace(sv.opts.CurrentColor, &v.ctx); okCh {
+					dynCh, dynFrom, dynTo, dynMixOklab, hasDynExpr, boundExplicitColor = ch, fromC, toC, mixOklab, true, true
 				}
 			}
 		} else if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
-			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
-				dynCh, dynFrom, dynTo, hasDynExpr = ch, fromC, toC, true
+			if ch, fromC, toC, mixOklab, okCh := v.resolveColorChannelSpace(cb.fg, &v.ctx); okCh {
+				dynCh, dynFrom, dynTo, dynMixOklab, hasDynExpr = ch, fromC, toC, mixOklab, true
 			}
 		}
 		hasInterFg := !boundExplicitColor && !noHit && in != nil && in.hasInteractive &&
@@ -696,7 +730,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		if svgParamCount > 0 {
 			parXF := v.enc.CurrentTransform()
 			if hasDynExpr {
-				v.bindParamColorRange(dynCh, svgParamStart, svgParamCount, dynFrom, dynTo, parXF, rect)
+				v.bindParamColorRange(dynCh, svgParamStart, svgParamCount, dynFrom, dynTo, dynMixOklab, parXF, rect)
 			}
 			if hasInterFg {
 				baseFg := resolveSVGBaseColor(sv, vis)
@@ -902,6 +936,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	var ovBorder rt.ItemHandle
 	if ovBorder = v.emitBoxOverlayBorder(id, hdr, vis, rect, interactiveBorder, ws.devOn); ovBorder.Gen != 0 {
+		ovBorderEnd := uint32(v.enc.ItemCount())
 		if !noHit && in != nil && in.hasInteractive && interactiveBorder != nil {
 			baseBorderCol := [4]float32{}
 			if vis.HasBorder {
@@ -911,7 +946,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 			v.bindInteractiveBorder(id, hdr.Gen, ovBorder.Slot, baseBorderCol, rect, in.interactive)
 		}
-		bindBorderDynChannels(ovBorder)
+		bindBorderDynChannels(ovBorder, ovBorderEnd)
 		if !exiting && (okW || okH) {
 			bindSizeFor(ovBorder)
 		}
@@ -1034,12 +1069,20 @@ func (v *Root) emitAnimNode(
 	} else if cb, ok := v.colorBinds[id]; ok && cb.fg.exprHandle() != 0 {
 		flags &^= rt.AnimFlagFg
 	}
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() && !b.Brush.Active() && b.Color.exprHandle() != 0 {
+			flags &^= rt.AnimFlagBorder
+		}
+	}
 	if tr != nil {
 		if tr.chOpacity.handle != 0 {
 			flags &^= rt.AnimFlagOpacity
 		}
 		if tr.chRadius.handle != 0 {
 			flags &^= rt.AnimFlagRadius
+		}
+		if tr.chBorderOp.handle != 0 {
+			flags &^= rt.AnimFlagBorder
 		}
 		if tr.chX.handle != 0 {
 			flags &^= rt.AnimFlagTX
@@ -1274,7 +1317,19 @@ func scalePremulRGBA(c [4]float32, alpha float32) [4]float32 {
 	return [4]float32{c[0] * alpha, c[1] * alpha, c[2] * alpha, c[3] * alpha}
 }
 
-func (v *Root) bindParamColorRange(ch rt.ChannelID, start scene.ParamID, count uint16, fromC, toC [4]float32, parXF uint16, bounds geom.RectF) {
+func (v *Root) resolveColorChannelSpace(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, [4]float32, bool, bool) {
+	ch, fromC, toC, ok := v.resolveColorChannel(col, ctx)
+	if !ok {
+		return 0, fromC, toC, false, false
+	}
+	mixOklab := false
+	if ce, found := ctx.colorExprAt(col.exprHandle()); found && ce.kind == colorExprMix {
+		mixOklab = ce.space == MixOklab
+	}
+	return ch, fromC, toC, mixOklab, true
+}
+
+func (v *Root) bindParamColorRange(ch rt.ChannelID, start scene.ParamID, count uint16, fromC, toC [4]float32, mixOklab bool, parXF uint16, bounds geom.RectF) {
 	for i := uint16(0); i < count; i++ {
 		pid := start + scene.ParamID(i)
 		var alpha float32
@@ -1288,6 +1343,7 @@ func (v *Root) bindParamColorRange(ch rt.ChannelID, start scene.ParamID, count u
 			ParentXF:   parXF,
 			FromColor:  scalePremulRGBA(fromC, alpha),
 			ToColor:    scalePremulRGBA(toC, alpha),
+			MixOklab:   mixOklab,
 			Bounds:     bounds,
 		})
 	}

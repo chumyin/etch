@@ -34,6 +34,7 @@ func (c *Ctx) floatForChannel(ch rt.ChannelID) Channel {
 	return Channel{
 		val:    cur,
 		handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: cur}),
+		ch:     ch,
 	}
 }
 

@@ -33,6 +33,7 @@ type perfSnapshot struct {
 	xray        ctl.XrayBundle
 	l1          ctl.L1Bundle
 	tasks       ctl.TasksResult
+	warnings    ctl.DevWarningsResult
 	pixel       ctl.ExplainPixelResult
 	atlas       AtlasSnapshot
 	nodes       []ui.DevNodeInfo
@@ -115,6 +116,7 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 		xray:        st.Xray,
 		l1:          st.L1State,
 		tasks:       st.Tasks,
+		warnings:    st.Warnings,
 		pixel:       st.PixelExplain,
 		atlas:       st.Atlas,
 		nodes:       slices.Clone(st.Nodes),
@@ -168,6 +170,20 @@ func renderPerfTab(c *ui.Ctx, st *Store) {
 					})
 
 					ToolbarGroup(c, func() {
+						if warnCnt := max(len(snap.warnings.Warnings), int(snap.warnings.Total)); warnCnt > 0 {
+							DevButton(c, fmt.Sprintf("Warn %d", warnCnt), BtnToggle, DevButtonOpts{
+								Icon:      icon.AlertTriangle,
+								HasIcon:   !compact,
+								Compact:   true,
+								Active:    true,
+								Accent:    ColAmber,
+								Fill:      ColAmberFill,
+								TestID:    "devtools-perf-warn-badge",
+								AriaLabel: fmt.Sprintf("Inspect %d L2 warnings", warnCnt),
+							}, func() {
+								st.JumpToWarnings("Perf")
+							})
+						}
 						ico := icon.Pause
 						if !recording {
 							ico = icon.Play
@@ -266,7 +282,12 @@ func renderTimelineSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selFrameIdx 
 				renderInspectedFrameStrip(c, st, snap, hoveredAllIdx, selFrameIdx, vpW)
 				HairlineH(c)
 				ui.Box(c).W(ui.Fill).H(ui.Hug).Bg(ColWell).PadXY(10, 10).Body(func() {
-					renderJankTriageSection(c, st, snap)
+					ui.Col(c).W(ui.Fill).Gap(10).Body(func() {
+						if len(snap.warnings.Warnings) > 0 {
+							renderDevWarningsSection(c, st, snap.warnings, false)
+						}
+						renderJankTriageSection(c, st, snap)
+					})
 				})
 			})
 		}, pane.ScrollAreaOpts{

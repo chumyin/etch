@@ -341,8 +341,8 @@ func TestUnifiedMotionConstructorsWithOptionalFrom(t *testing.T) {
 		spFrom = Spring(c, 1, SpringSnappy(), 0)
 		trRest = Transition(c, 1, TransitionSpec{Duration: 100 * time.Millisecond})
 		trFrom = Transition(c, 1, TransitionSpec{Duration: 100 * time.Millisecond}, 0)
-		afRest = AnimateValue(c, 100, SpringSnappy().ForDIP())
-		afFrom = AnimateValue(c, 100, SpringSnappy().ForDIP(), 0)
+		afRest = Spring(c, 100, SpringSnappy().ForDIP()).Observe(c)
+		afFrom = Spring(c, 100, SpringSnappy().ForDIP(), 0).Observe(c)
 		Box(c).Size(Px(40), Px(40))
 	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
@@ -362,7 +362,7 @@ func TestUnifiedMotionConstructorsWithOptionalFrom(t *testing.T) {
 		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if afFrom < 95 {
-		t.Fatalf("AnimateFloat(..., from) did not settle toward 100, got %v", afFrom)
+		t.Fatalf("Spring(..., from).Observe(c) did not settle toward 100, got %v", afFrom)
 	}
 	bank := surf.ChannelBank()
 	if ch, _, ok := v.resolveFloatChannel(spFrom, &v.ctx); ok {
@@ -394,7 +394,7 @@ func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
 		t.Fatalf("ContextKey.Get = (%q, %q), want (fallback, static)", gotFallback, gotProvided)
 	}
 
-	// Verify 0 steady-state allocs for Use[Ref], Spring, Transition, AnimateFloat (both omitted and provided).
+	// Verify 0 steady-state allocs for Use[Ref], Spring, Transition, and Channel.Observe (both omitted and provided).
 	tick := NewState(0)
 	specS := SpringSnappy()
 	specT := TransitionSpec{Duration: 100 * time.Millisecond}
@@ -406,8 +406,8 @@ func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
 		_ = Spring(c, 1, specS, 0)
 		_ = Transition(c, 1, specT)
 		_ = Transition(c, 1, specT, 0)
-		_ = AnimateValue(c, 1, specS)
-		_ = AnimateValue(c, 1, specS, 0)
+		_ = Spring(c, 1, specS).Observe(c)
+		_ = Spring(c, 1, specS, 0).Observe(c)
 	}, RootOpts{DisableTasks: true})
 	defer vA.Detach()
 	vA.rebuildFrame()
@@ -419,7 +419,7 @@ func TestContextKeyGetAndVariadicZeroAllocs(t *testing.T) {
 		vA.rebuildFrame()
 	})
 	if allocs != 0 {
-		t.Fatalf("steady-state Use[Ref]/Spring/Transition/AnimateFloat allocs = %v, want 0", allocs)
+		t.Fatalf("steady-state Use[Ref]/Spring/Transition/Observe allocs = %v, want 0", allocs)
 	}
 }
 

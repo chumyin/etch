@@ -78,7 +78,7 @@ func TestRequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	v := newHeadlessView(sr, 128, 128, 1, func(c *Ctx) {
 		ctxRef = c
 		builds.Add(1)
-		lastAnim = AnimateValue(c, target.Get(c), SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+		lastAnim = Spring(c, target.Get(c), SpringSpec{Stiffness: 400, Damping: 35, Mass: 1}).Observe(c)
 		Box(c).Size(Px(32), Px(32)).Translate(lastAnim, 0)
 	}, RootOpts{DisableTasks: true})
 	defer v.Detach()
@@ -108,17 +108,17 @@ func TestRequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	now += 16 * time.Millisecond
 	_, _ = v.stepFrame(16*time.Millisecond, now)
 	if len(v.drivenChans) == 0 {
-		t.Fatal("expected AnimateFloat in motion to register driven channel")
+		t.Fatal("expected Channel.Observe to register driven channel")
 	}
 	if v.hasAsyncDirtyScopes() {
-		t.Fatal("AnimateFloat must not enqueue dirty scope continuously during build")
+		t.Fatal("Channel.Observe must not enqueue dirty scope continuously during build")
 	}
 	for range 4 {
 		now += 16 * time.Millisecond
 		_, _ = v.stepFrame(16*time.Millisecond, now)
 	}
 	if lastAnim <= 0 {
-		t.Fatalf("expected AnimateFloat to advance across VSync frames, got %v", lastAnim)
+		t.Fatalf("expected Channel.Observe to advance across VSync frames, got %v", lastAnim)
 	}
 }
 

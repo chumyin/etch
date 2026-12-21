@@ -60,6 +60,7 @@ const (
 	TargetClipRadius
 	TargetClipSize
 	TargetBorderWidth
+	TargetShaderUniform
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.
@@ -223,6 +224,8 @@ type AnimSpec struct {
 type ChannelBind struct {
 	TargetKind                                                           TargetKind
 	EventMask                                                            EventMask
+	UniformSlot                                                          uint8
+	MixOklab                                                             bool
 	HasScale, HasOrigin, HasRot, HasSticky, IndependentScale, HasBaseSRT bool
 	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot           ChannelID
 	ItemSlot, TargetSlot                                                 uint32

@@ -54,6 +54,7 @@ var overlayModes = []overlayModeSpec{
 
 type ctrlNavMem struct {
 	bodyY       float32
+	warnY       float32
 	auditY      float32
 	lastJumpRev uint64
 }
@@ -89,11 +90,16 @@ func renderControlsTabImpl(c *ui.Ctx, st *Store) {
 			st.mu.RUnlock()
 
 			wide := w >= 480
+			warnSpot := jumpFocus.Tab == TabControls && jumpFocus.TargetKey == "controls-warnings"
 			auditSpot := jumpFocus.Tab == TabControls && jumpFocus.TargetKey == "controls-audit"
-			if auditSpot && jumpFocus.Rev != navMem.lastJumpRev {
+			if (warnSpot || auditSpot) && jumpFocus.Rev != navMem.lastJumpRev {
 				navMem.lastJumpRev = jumpFocus.Rev
-				if navMem.auditY > navMem.bodyY {
-					ctrlScroll.ScrollTo(0, max(navMem.auditY-navMem.bodyY, 0))
+				targetY := navMem.auditY
+				if warnSpot && navMem.warnY > navMem.bodyY {
+					targetY = navMem.warnY
+				}
+				if targetY > navMem.bodyY {
+					ctrlScroll.ScrollTo(0, max(targetY-navMem.bodyY, 0))
 				}
 			}
 
@@ -117,7 +123,11 @@ func renderControlsTabImpl(c *ui.Ctx, st *Store) {
 						}).Body(func() {
 							ui.Col(c).W(ui.Fill).Gap(8).Body(func() {
 								if len(warnings.Warnings) > 0 {
-									renderDevWarningsSection(c, st, warnings, auditSpot)
+									ui.Box(c).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+										navMem.warnY = float32(b.Y)
+									}).Body(func() {
+										renderDevWarningsSection(c, st, warnings, warnSpot || auditSpot)
+									})
 								}
 								renderAuditIssuesSection(c, st, auditLayout, auditParity, auditSpot)
 							})
@@ -463,26 +473,42 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 }
 
 func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, spotlight bool) {
-	DevSpotlightCard(c, fmt.Sprintf("L2 WARNINGS (%d)", len(res.Warnings)), icon.AlertTriangle, true, spotlight, nil, func() {
-		ui.Col(c).W(ui.Fill).Gap(4).Access(ui.Access{Role: input.RoleList, Label: "L2 Warnings", TestID: "devtools-controls-warnings"}).Body(func() {
-			limit := min(len(res.Warnings), 6)
+	DevSpotlightCard(c, fmt.Sprintf("L2 WARNINGS (%d)", len(res.Warnings)), icon.AlertTriangle, true, spotlight, func() {
+		DevButton(c, "Clear", BtnQuiet, DevButtonOpts{
+			Icon:      icon.RotateCcw,
+			HasIcon:   true,
+			Compact:   true,
+			TestID:    "devtools-warnings-clear-btn",
+			AriaLabel: "Clear L2 warnings",
+		}, func() {
+			st.ClearWarnings()
+		})
+	}, func() {
+		ui.Col(c).W(ui.Fill).Gap(6).Access(ui.Access{Role: input.RoleList, Label: "L2 Warnings", TestID: "devtools-controls-warnings"}).Body(func() {
+			limit := min(len(res.Warnings), 8)
 			for i := range limit {
 				w := res.Warnings[i]
 				nid := w.NodeID
 				sid := w.ScopeID
 				ui.Key(c, i, func() {
-					row := ui.Row(c).
+					label := w.Code + " " + w.Message
+					if w.Callsite != "" {
+						label += " (" + w.Callsite + ")"
+					}
+					if w.Hint != "" {
+						label += " — " + w.Hint
+					}
+					card := ui.Col(c).
 						W(ui.Fill).
-						H(ui.Px(22)).
-						PadXY(8, 0).
-						Gap(6).
+						H(ui.Hug).
+						PadXY(8, 6).
+						Gap(3).
 						Radius(CtrlRadius).
 						Bg(ColWell).
-						Border(ui.Stroke(1, ColHairline)).
-						Align(ui.AlignSpaceBetween, ui.AlignCenter).
-						Access(ui.Access{Role: input.RoleListItem, Label: w.Code + " " + w.Message, TestID: fmt.Sprintf("devtools-warning-row-%d", i)})
+						Border(ui.Stroke(1, ColAmber.WithAlpha(0.45))).
+						Access(ui.Access{Role: input.RoleListItem, Label: label, TestID: fmt.Sprintf("devtools-warning-row-%d", i)})
 					if nid != 0 || sid != 0 {
-						row = row.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						card = card.Interactive(ui.Interactive{Hover: ui.Visual{}.Bg(ColHover), Spring: ui.SpringSnappy()}).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							if nid != 0 {
 								st.JumpToElement(nid)
 							} else if sid != 0 {
@@ -490,24 +516,28 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 							}
 						})
 					}
-					row.Body(func() {
-						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
-							ui.Text(c, w.Code, StyleMonoSmall()).Fg(ColAmber).NoWrap()
-							if nid != 0 {
-								ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
-							} else if sid != 0 {
-								ui.Text(c, fmt.Sprintf("S%d", sid), StyleMonoSmall()).Fg(ColIce).NoWrap()
-							}
-							detail := w.Message
-							if w.Callsite != "" {
-								detail = w.Callsite + " — " + detail
-							}
-							if detail != "" {
-								ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Truncate(ui.TruncateEnd)
+					card.Body(func() {
+						ui.Row(c).W(ui.Fill).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+							ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+								ui.Text(c, w.Code, StyleMonoSmall()).Fg(ColAmber).NoWrap()
+								if nid != 0 {
+									ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
+								} else if sid != 0 {
+									ui.Text(c, fmt.Sprintf("S%d", sid), StyleMonoSmall()).Fg(ColIce).NoWrap()
+								}
+								if w.Callsite != "" {
+									ui.Text(c, w.Callsite, StyleMonoSmall()).Fg(ColTextStrong).Truncate(ui.TruncateEnd)
+								}
+							})
+							if nid != 0 || sid != 0 {
+								icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
 							}
 						})
-						if nid != 0 || sid != 0 {
-							icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
+						if w.Message != "" {
+							ui.Text(c, w.Message, StyleMonoSmall()).W(ui.Fill).Fg(ColText)
+						}
+						if w.Hint != "" {
+							ui.Text(c, "Fix: "+w.Hint, StyleMonoSmall()).W(ui.Fill).Fg(ColAmber)
 						}
 					})
 				})

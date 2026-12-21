@@ -17,7 +17,7 @@ import (
 // Compile-time value-type size guardrails.
 var (
 	_ = [1]struct{}{}[unsafe.Sizeof(Node{})-16]
-	_ = [1]struct{}{}[unsafe.Sizeof(Channel{})-8]
+	_ = [1]struct{}{}[unsafe.Sizeof(Channel{})-12]
 	_ = [1]struct{}{}[unsafe.Sizeof(Color{})-20]
 	_ = [1]struct{}{}[unsafe.Sizeof(Size(0))-8]
 	_ = [1]struct{}{}[unsafe.Sizeof(Material{})-88]

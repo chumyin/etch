@@ -234,6 +234,9 @@ func (v *Root) freeScope(scID scopeID) {
 			ss.uses[i].dispose()
 		}
 	}
+	if ss.hasDrivenChans {
+		v.unregisterDrivenScope(scID)
+	}
 	for i := range ss.motions {
 		ch := ss.motions[i].ch
 		if ch.Valid() {

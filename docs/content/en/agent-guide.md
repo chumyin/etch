@@ -78,7 +78,7 @@ Do not invent React, Flutter, CSS, or Web API names.
 | `ui.OnUnmount(c, fn)` | `ui.Use[T](c, init...)` with `Dispose()` / `Close() error` | Runs deterministically in LIFO order on unmount or `Root.Detach()`. |
 | `ui.RGB(r, g, b)` | `ui.RGBA(r, g, b, 1)`, `ui.Hex(0xRRGGBB)`, `ui.HexA(0xRRGGBBAA)` | Floats are `0..1`. Also `ui.ParseHex`, `ui.DisplayP3`, `ui.Oklch`. |
 | `ui.Overlay(...)` | `h.Portal(ui.PortalOpts{...})`, `c.OpenFlyout(...)` | Prefer `kit/overlay` for accessible dialogs/menus/popovers. |
-| `ui.Motion(...)` | `h.Animate(ui.Anim{...})`, `h.Interactive(ui.Interactive{...})`, `ui.Presence`, `ui.Spring`/`Transition`/`Tween` + `h.Bind()` | Implicit L1 visual/FLIP animation + transient Hover/Press/Focus leases. |
+| `ui.Motion(...)` | `h.Animate(ui.Anim{...})`, `h.Interactive(ui.Interactive{...})`, `ui.Presence`, `ui.Spring`/`Transition`/`Tween` + `h.Bind()` / `ui.Mix` / `ShaderOpts.UniformChannels` | Implicit L1 visual/FLIP animation (optional selective `Props` mask), transient Hover/Press/Focus leases, L1 border `ui.Mix`, L1 shader uniforms; confine `Channel.Observe(c)` to a tiny `ui.Scope` only for layout/text/Draw. |
 | `ui.TextSelect(...)` | `h.Selectable(opts ...ui.SelectableOpts)` | Method on `ui.Node`. |
 | `etch.Flyout` type | `etch.NewFlyout(etch.FlyoutOptions{...}) (*etch.Window, error)` | L2 in-root equivalent: `c.OpenFlyout(...) *ui.Flyout`. |
 | `WindowProps.StateKey` | `etch.WindowOptions.StateKey` | Persists bounds/maximized state via `SetWindowStateStore`. |
@@ -239,6 +239,8 @@ go tool etch ctl --json --no-color --timeout 20s --addr "$ADDR" chain \
   'warnings' \
   'screenshot --out /tmp/check.png'
 
+go tool etch ctl --json --no-color --addr "$ADDR" status   # includes warnings_count, warning_codes, top_warning
+go tool etch ctl --json --no-color --addr "$ADDR" perf     # P50/P95/max + warnings_count
 go tool etch ctl --json --no-color --addr "$ADDR" tree --depth 4
 go tool etch ctl --json --no-color --addr "$ADDR" warnings
 go tool etch ctl --json --no-color --addr "$ADDR" pixel 180 120

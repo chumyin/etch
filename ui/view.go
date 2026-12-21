@@ -85,7 +85,7 @@ type Root struct {
 	inScopeBuild, nonScopeLayoutDirty, hasFocusTraps, viewportResized, focusVisible, windowFocused, clockSynced                    bool
 	hoverChainDirty, hasPointerPos, suppressNextTextInput, imeActive, hitOrderDirty, lastShortcutCaptureActive                     bool
 	hasLastTextInput, inFrameClock, nextFrameRoot, hasEmittedOnce, lastEmitAccess, pendingFullDamage                               bool
-	orderEmitDirty, nonLeafEmitDirty, deferClipActive, hasLastFit                                                                  bool
+	orderEmitDirty, nonLeafEmitDirty, deferClipActive, hasLastFit, hadInputSinceBuild, curBuildHadInputOrResize                    bool
 	scopes                                                                                                                         []scopeSlot
 	freeScopes, asyncDirtyScopes, dirtyScopes, rebuiltScopes, scopeRunBuf, viewportScopes, scaleScopes, envScopes, nextFrameScopes []scopeID
 	freeNodes, dirtyBoundaries, onLayoutNodes, customChildScratch, onLayoutScratch, hoverChain, pressedChain                       []NodeID
@@ -168,9 +168,12 @@ type glyphPathKey struct {
 }
 
 type drivenChanEntry struct {
-	ch      rt.ChannelID
-	scope   scopeID
-	lastVal float32
+	ch        rt.ChannelID
+	scope     scopeID
+	lastVal   float32
+	wasActive bool
+	used      bool
+	callsite  string
 }
 
 // Ctx is passed synchronously during UI scope execution.
@@ -340,21 +343,103 @@ func (c *Ctx) RequestFrame() {
 	v.nextFrameMu.Unlock()
 	v.wakeSurface()
 }
-func (v *Root) registerDrivenChan(ch rt.ChannelID, sc scopeID, curVal float32) {
+func (v *Root) registerDrivenChan(ch rt.ChannelID, sc scopeID, curVal float32, active bool) {
 	if v == nil || !ch.Valid() || sc == 0 {
 		return
+	}
+	if int(sc) < len(v.scopes) {
+		v.scopes[sc].hasDrivenChans = true
+	}
+	v.drivenMu.Lock()
+	for i := range v.drivenChans {
+		if v.drivenChans[i].ch == ch && v.drivenChans[i].scope == sc {
+			e := &v.drivenChans[i]
+			e.lastVal = curVal
+			e.wasActive = active
+			e.used = true
+			needCallsite := v.dev != nil && e.callsite == ""
+			v.drivenMu.Unlock()
+			if needCallsite {
+				loc := captureCallerLoc(3)
+				if loc != "" {
+					v.drivenMu.Lock()
+					for j := range v.drivenChans {
+						if v.drivenChans[j].ch == ch && v.drivenChans[j].scope == sc && v.drivenChans[j].callsite == "" {
+							v.drivenChans[j].callsite = loc
+							break
+						}
+					}
+					v.drivenMu.Unlock()
+				}
+			}
+			return
+		}
+	}
+	v.drivenMu.Unlock()
+
+	var loc string
+	if v.dev != nil {
+		loc = captureCallerLoc(3)
 	}
 	v.drivenMu.Lock()
 	for i := range v.drivenChans {
 		if v.drivenChans[i].ch == ch && v.drivenChans[i].scope == sc {
 			v.drivenChans[i].lastVal = curVal
+			v.drivenChans[i].wasActive = active
+			v.drivenChans[i].used = true
+			if v.drivenChans[i].callsite == "" {
+				v.drivenChans[i].callsite = loc
+			}
 			v.drivenMu.Unlock()
 			return
 		}
 	}
-	v.drivenChans = append(v.drivenChans, drivenChanEntry{ch: ch, scope: sc, lastVal: curVal})
+	v.drivenChans = append(v.drivenChans, drivenChanEntry{
+		ch:        ch,
+		scope:     sc,
+		lastVal:   curVal,
+		wasActive: active,
+		used:      true,
+		callsite:  loc,
+	})
 	v.drivenMu.Unlock()
 }
+
+func (v *Root) beginScopeDrivenChans(sc scopeID) {
+	if v == nil || sc == 0 {
+		return
+	}
+	v.drivenMu.Lock()
+	for i := range v.drivenChans {
+		if v.drivenChans[i].scope == sc {
+			v.drivenChans[i].used = false
+		}
+	}
+	v.drivenMu.Unlock()
+}
+
+func (v *Root) sweepScopeDrivenChans(sc scopeID) {
+	if v == nil || sc == 0 {
+		return
+	}
+	v.drivenMu.Lock()
+	v.drivenChans = slices.DeleteFunc(v.drivenChans, func(e drivenChanEntry) bool {
+		return e.scope == sc && !e.used
+	})
+	v.drivenMu.Unlock()
+}
+
+func (v *Root) unregisterDrivenScope(sc scopeID) {
+	if v == nil || sc == 0 {
+		return
+	}
+	v.drivenMu.Lock()
+	v.drivenChans = slices.DeleteFunc(v.drivenChans, func(e drivenChanEntry) bool {
+		return e.scope == sc
+	})
+	v.drivenMu.Unlock()
+}
+
 func (v *Root) unregisterDrivenChan(ch rt.ChannelID) {
 	if v == nil || !ch.Valid() {
 		return
@@ -362,6 +447,29 @@ func (v *Root) unregisterDrivenChan(ch rt.ChannelID) {
 	v.drivenMu.Lock()
 	v.drivenChans = slices.DeleteFunc(v.drivenChans, func(e drivenChanEntry) bool { return e.ch == ch })
 	v.drivenMu.Unlock()
+}
+
+func (v *Root) hasPendingDrivenUpdates() bool {
+	if v == nil || v.surf == nil || v.surf.ChannelBank() == nil {
+		return false
+	}
+	bank := v.surf.ChannelBank()
+	v.drivenMu.Lock()
+	defer v.drivenMu.Unlock()
+	for _, e := range v.drivenChans {
+		if e.scope == 0 || int(e.scope) >= len(v.scopes) || !v.scopes[e.scope].alive {
+			continue
+		}
+		val, ok := bank.Value(e.ch)
+		if !ok {
+			continue
+		}
+		active := bank.IsActive(e.ch)
+		if (val != e.lastVal && val == val) || (e.wasActive && !active) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *Root) promoteVSyncScopes() bool {
@@ -390,20 +498,31 @@ func (v *Root) promoteVSyncScopes() bool {
 		v.drivenMu.Lock()
 		out := v.drivenChans[:0]
 		for _, e := range v.drivenChans {
+			if e.scope == 0 || int(e.scope) >= len(v.scopes) || !v.scopes[e.scope].alive {
+				continue
+			}
 			val, ok := bank.Value(e.ch)
 			if !ok {
 				continue
 			}
 			active := bank.IsActive(e.ch)
-			if !almostEqual32(val, e.lastVal) || !active {
+			changed := val != e.lastVal && val == val
+			settledNow := e.wasActive && !active
+			if changed || settledNow {
 				e.lastVal = val
+				e.wasActive = active
 				if !slices.Contains(pSlice, e.scope) {
 					pSlice = append(pSlice, e.scope)
 				}
+				ss := &v.scopes[e.scope]
+				ss.drivenWake = true
+				if ss.drivenCallsite == "" && e.callsite != "" {
+					ss.drivenCallsite = e.callsite
+				}
+			} else if active && !e.wasActive {
+				e.wasActive = true
 			}
-			if active {
-				out = append(out, e)
-			}
+			out = append(out, e)
 		}
 		v.drivenChans = out
 		v.drivenMu.Unlock()
@@ -416,6 +535,9 @@ func (v *Root) promoteVSyncScopes() bool {
 		v.markScopeDirtyFlag(1)
 	}
 	for _, scID := range pSlice {
+		if v.dev != nil && int(scID) < len(v.scopes) && v.scopes[scID].drivenWake {
+			v.devSetScopeTrigger(scID, "channel.observe")
+		}
 		v.markScopeDirtyFlag(scID)
 	}
 	v.needsBuild.Store(true)
@@ -594,7 +716,7 @@ func (v *Root) stepFrame(dt, now time.Duration) (bool, error) {
 	}
 	if v.surf != nil {
 		v.surf.EndSyncFrame()
-		if !l2FollowUp && v.hasPendingFrameWork() {
+		if (!l2FollowUp && v.hasPendingFrameWork()) || v.hasPendingDrivenUpdates() {
 			v.surf.RequestPacedFrame()
 		}
 	}
@@ -643,6 +765,7 @@ func (v *Root) dispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		}
 		return input.OutcomeHandled
 	}
+	v.hadInputSinceBuild = true
 	prevOut, prevHas := v.dispatchL2Out, v.dispatchHasL2Out
 	v.dispatchL2Out, v.dispatchHasL2Out = input.OutcomeIgnored, false
 	out := v.surf.HandleEvent(ev, now)
@@ -768,6 +891,7 @@ func (v *Root) onEnvChanged(env input.Env, mask input.EnvMask) {
 		v.syncUIFont(env.UIFont, true)
 	}
 	if v.builtOnce.Load() && mask != 0 {
+		v.hadInputSinceBuild = true
 		v.markScopeDirtyFlag(1)
 		v.notifyEnvScopes(mask)
 		v.markBuildDirty()

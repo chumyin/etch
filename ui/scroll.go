@@ -67,6 +67,7 @@ func (s *ScrollState) releaseLocked() {
 		for _, arr := range [3][2]rt.ChannelID{s.ch, s.normCh, s.progCh} {
 			for _, ch := range arr {
 				if ch.Valid() {
+					s.v.unregisterDrivenChan(ch)
 					s.v.surf.ReleaseChannel(ch)
 				}
 			}
@@ -113,11 +114,23 @@ func (s *ScrollState) axisFloat(c *Ctx, ax int, isProg bool) Channel {
 		return Channel{val: val}
 	}
 	s.ensureChannels(c.v, isProg)
+	var ch rt.ChannelID
+	s.mu.Lock()
+	if isProg {
+		ch = s.progCh[ax]
+	} else {
+		ch = s.ch[ax]
+	}
+	s.mu.Unlock()
 	var hi float32
 	if isProg {
 		hi = 1
 	}
-	return Channel{val: val, handle: c.allocFloatExpr(floatExpr{kind: kind, bounded: isProg, scroll: s, val: val, hi: hi})}
+	return Channel{
+		val:    val,
+		handle: c.allocFloatExpr(floatExpr{kind: kind, bounded: isProg, scroll: s, ch: ch, val: val, hi: hi}),
+		ch:     ch,
+	}
 }
 
 func (s *ScrollState) OffsetX(c *Ctx) Channel   { return s.axisFloat(c, 0, false) }

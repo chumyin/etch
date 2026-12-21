@@ -621,3 +621,26 @@ func (s *Store) JumpToL1Section(section, sourceLabel string) {
 	}
 	s.JumpTo(TabL1, "", section, nonEmptyOr(sourceLabel, "Perf"))
 }
+
+func (s *Store) JumpToWarnings(sourceLabel string) {
+	if s == nil {
+		return
+	}
+	s.JumpTo(TabControls, "", "controls-warnings", nonEmptyOr(sourceLabel, "DevTools"))
+	s.RefreshMask(RefreshMaskControls)
+}
+
+func (s *Store) ClearWarnings() {
+	if s == nil {
+		return
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			var res ctl.DevWarningsResult
+			_ = cli.DoJSON(ctl.CmdWarnings+" clear", &res)
+			s.mu.Lock()
+			s.Warnings = res
+			s.mu.Unlock()
+		}
+	}, s.bump)
+}

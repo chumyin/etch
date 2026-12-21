@@ -140,6 +140,9 @@ func (h Node) Border(b Border) Node {
 			applyBoundBorderWidth(&b, v.transforms[h.id])
 		}
 		setNodeSparse(v, h.id, sparseBorder, &v.borders, b)
+		if b.Color.exprHandle() != 0 {
+			setNodeSparse(v, h.id, sparseColorBind, &v.colorBinds, v.colorBinds[h.id])
+		}
 		v.vis(h.id).HasBorder = b.active()
 		dirty := nodeDirtySubtreeEmit
 		if borderAffectsLayout(prev) || borderAffectsLayout(b) {

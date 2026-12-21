@@ -19,7 +19,7 @@ Etch ships a pure-Go CLI (`cmd/etch`), a two-process `--live` host with a GPU-re
 ::
 ::card{title="Testing with ui/uitest" href="/guides/tooling-and-testing/testing-with-uitest" badge="Headless" description="TestRoot, TestID/Role/Text queries, synthetic pointer/keyboard/IME/a11y input, virtual clock settling, MockFlyoutHost, and golden-image assertions."}
 ::
-::card{title="Troubleshooting and FAQ" href="/guides/tooling-and-testing/troubleshooting" badge="FAQ" description="Fixes for .Scroll() traps, 0px/overflow boxes, stale UI, state resets, blank windows, and all 6 runtime DevWarning codes."}
+::card{title="Troubleshooting and FAQ" href="/guides/tooling-and-testing/troubleshooting" badge="FAQ" description="Fixes for .Scroll() traps, 0px/overflow boxes, stale UI, state resets, blank windows, and all 8 runtime DevWarning codes."}
 ::
 :::
 

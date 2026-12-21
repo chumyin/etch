@@ -33,6 +33,7 @@ var (
 
 	regArenas        regList[ArenaStatsLookup]
 	regScopeMeta     regList[ScopeMetaLookup]
+	regWarnings      regList[WarningsLookup]
 	regMenuShortcuts regList[MenuShortcutHook]
 	regHookList      regList[Hooks]
 
@@ -84,6 +85,7 @@ func (l *regList[T]) snapshotRev() []T {
 type (
 	ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
 	ScopeMetaLookup  func(scopeID uint32) (ScopeMeta, bool)
+	WarningsLookup   func() (DevWarningsResult, bool)
 	MenuShortcutHook func(k input.Key, mods input.Modifiers, roles bool) bool
 )
 
@@ -97,6 +99,7 @@ var builtinCommandNames = []string{
 	CmdJank,
 	CmdL1,
 	"memory",
+	CmdPerf,
 	"ping",
 	CmdPixel,
 	CmdProbe,
@@ -282,7 +285,8 @@ var canonicalCommandCatalog = []CommandSpec{
 	},
 
 	// 5. Performance & Telemetry
-	{Name: "summary", Group: "perf", Summary: "Show P50/P95/max phase breakdown"},
+	{Name: CmdPerf, Group: "perf", Summary: "Show performance summary, frame timings, and active dev warnings"},
+	{Name: "summary", Group: "perf", Summary: "Show P50/P95/max phase breakdown and active dev warnings"},
 	{Name: "frames", Group: "perf", Summary: "Dump recent frame records (--since S, --limit N)", Flags: []string{"limit"}},
 	{Name: CmdJank, Group: "perf", Summary: "Dump jank outliers or correlated jank bundle", Flags: []string{"limit"}},
 	{Name: "scopes", Group: "perf", Summary: "Dump scope rebuild attributions (--since S, --limit N)", Flags: []string{"limit"}},
@@ -661,6 +665,37 @@ func LookupScopeMeta(scopeID uint32) (ScopeMeta, bool) {
 	return ScopeMeta{}, false
 }
 
+// RegisterWarningsLookup registers a thread-safe dev warnings provider used by
+// `ctl status`, `ctl perf`, and `ctl summary` to surface active L2 warnings.
+func RegisterWarningsLookup(fn WarningsLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	return regWarnings.add(fn)
+}
+
+// LookupWarnings aggregates active dev warnings across registered UI providers.
+func LookupWarnings() (DevWarningsResult, bool) {
+	var out DevWarningsResult
+	found := false
+	for _, fn := range regWarnings.snapshotRev() {
+		if fn == nil {
+			continue
+		}
+		res, ok := fn()
+		if !ok {
+			continue
+		}
+		found = true
+		n := max(res.Total, uint64(len(res.Warnings)))
+		out.Total += n
+		if len(res.Warnings) > 0 {
+			out.Warnings = append(out.Warnings, res.Warnings...)
+		}
+	}
+	return out, found
+}
+
 // RegisterMenuShortcutHook registers a menu accelerator matcher used by `ctl input key`
 // in standalone mode to trigger application/window menu shortcuts identically to native OS dispatch.
 func RegisterMenuShortcutHook(fn MenuShortcutHook) func() {
@@ -683,7 +718,7 @@ func TryRegisteredMenuShortcut(k input.Key, mods input.Modifiers, roles bool) bo
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory / L1 / Xray / Pixel / Jank hooks
 // used by the process-singleton control server, returning an idempotent unregister function.
 func RegisterHooks(h Hooks) func() {
-	if h.Info == nil && h.SnapshotMemory == nil && h.L1 == nil && h.Xray == nil && h.Pixel == nil && h.Jank == nil {
+	if h.Info == nil && h.SnapshotMemory == nil && h.L1 == nil && h.Xray == nil && h.Pixel == nil && h.Jank == nil && h.Warnings == nil {
 		return func() {}
 	}
 	return regHookList.add(h)
@@ -726,6 +761,17 @@ func dynamicHooks() Hooks {
 				}
 			}
 			return XrayBundle{}
+		},
+		Warnings: func() DevWarningsResult {
+			for _, h := range regHookList.snapshotRev() {
+				if h.Warnings != nil {
+					return h.Warnings()
+				}
+			}
+			if res, ok := LookupWarnings(); ok {
+				return res
+			}
+			return DevWarningsResult{}
 		},
 	}
 }

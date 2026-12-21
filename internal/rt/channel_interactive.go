@@ -420,12 +420,46 @@ func (b *ChannelBank) evalInteractiveTransformLocked(meta *SceneMeta, xfSlot uin
 	return evalNode, animating, bounds
 }
 
+func (b *ChannelBank) hasActiveInteractiveOnDirectBindLocked(meta *SceneMeta, cb *ChannelBind) bool {
+	if len(b.interactiveLeases) == 0 || meta == nil {
+		return false
+	}
+	if cb.TargetKind != TargetBorderColor && cb.TargetKind != TargetParamColor {
+		return false
+	}
+	for i := range b.interactiveLeases {
+		il := &b.interactiveLeases[i]
+		if il.targetKind != cb.TargetKind || il.bindIdx < 0 || il.bindIdx >= len(meta.ChannelBinds) {
+			continue
+		}
+		pendingRetire := il.target == 0 && !il.spring.Active() && il.spring.Value() <= 1e-4
+		if !il.spring.Active() && il.hasApplied && !pendingRetire {
+			continue
+		}
+		icb := &meta.ChannelBinds[il.bindIdx]
+		if cb.TargetKind == TargetBorderColor {
+			if icb.ItemSlot == cb.ItemSlot {
+				return true
+			}
+		} else if cb.TargetSlot != 0 {
+			if icb.TargetSlot == cb.TargetSlot {
+				return true
+			}
+		} else if icb.TargetSlot == 0 && icb.ItemSlot == cb.ItemSlot {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *ChannelBank) wasAnimMutItem(slot uint32) bool {
-	return len(b.animMutItems) > 0 && slices.Contains(b.animMutItems, slot)
+	return (len(b.animMutItems) > 0 && slices.Contains(b.animMutItems, slot)) ||
+		(len(b.directMutItems) > 0 && slices.Contains(b.directMutItems, slot))
 }
 
 func (b *ChannelBank) wasAnimMutParam(slot uint32) bool {
-	return len(b.animMutParams) > 0 && slices.Contains(b.animMutParams, slot)
+	return (len(b.animMutParams) > 0 && slices.Contains(b.animMutParams, slot)) ||
+		(len(b.directMutParams) > 0 && slices.Contains(b.directMutParams, slot))
 }
 
 func (b *ChannelBank) wasAnimMutLayer(slot uint32) bool {
