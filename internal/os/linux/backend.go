@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"cmp"
 	"fmt"
 	"runtime"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	wloutput "ekesti.dev/wlx/output"
 	"ekesti.dev/wlx/proto/core"
 	wlseat "ekesti.dev/wlx/seat"
+	wlshm "ekesti.dev/wlx/shm"
 	wlsurf "ekesti.dev/wlx/surface"
 	wlsys "ekesti.dev/wlx/sys"
 	wlxkb "ekesti.dev/wlx/xkb"
@@ -81,11 +83,16 @@ type Backend struct {
 	lastPressSerial      uint32
 	lastPressButtonMask  uint8
 	lastInputSerial      uint32
+	lastUserEventSerial  uint32
+	lastUserEventKind    uint8
+	keyEventSeq          uint64
 	repeatDelay          time.Duration
 	repeatRate           int
 	repeatKey            uint32
 	repeatActive         bool
 	imeComposing         bool
+	imeComposingClient   driver.TextInputClient
+	imeComposingGen      uint64
 	imeInDone            bool
 	hasChromeTouch       bool
 	chromeTouchSlot      int32
@@ -101,6 +108,13 @@ type Backend struct {
 	quitting             atomic.Bool
 	frameTimerArmed      bool
 	xdgInitWG            sync.WaitGroup
+
+	// Software cursor fallback for compositors without wp_cursor_shape_manager_v1.
+	cursorSurf          core.Surface
+	cursorShm           *wlshm.Ring
+	cursorRenderedKind  uint8
+	cursorRenderedScale int32
+	cursorCommitted     bool
 
 	// Theme & launcher state.
 	themeSource string
@@ -187,7 +201,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	}
 	b.initXDG()
 
-	wl, err := wlglobals.Bind(conn, b.outputs, b.seatMgr, b.dataDev, b.ime)
+	wl, err := wlglobals.Bind(conn, b.outputs, b.seatMgr, dataDeviceGlobalProxy{clip: b.clip, dev: b.dataDev}, b.ime)
 	if err != nil {
 		b.cleanup()
 		return err
@@ -230,15 +244,21 @@ func (b *Backend) initWayland() {
 	b.seatMgr = wlseat.New(b.conn, wlseat.Handler{
 		OnSeat: func(s core.Seat) {
 			b.dataDev.BindSeat(s)
+			if b.clip != nil {
+				b.clip.onSeatBound()
+			}
 			b.ime.BindSeat(s)
 		},
+		OnSeatRemoved: b.onSeatRemoved,
 		OnCapabilities: func(caps uint32) {
 			if caps&core.SeatCapabilityPointer == 0 {
-				b.pointerFocus = nil
+				b.resetPointerState()
 			}
 			if caps&core.SeatCapabilityKeyboard == 0 {
-				b.stopKeyRepeat()
-				b.keyboardFocus = nil
+				b.resetKeyboardState(true)
+			}
+			if caps&core.SeatCapabilityTouch == 0 {
+				b.resetTouchState()
 			}
 		},
 		PointerEnter:       b.onPointerEnter,
@@ -246,7 +266,7 @@ func (b *Backend) initWayland() {
 		PointerMotion:      b.onPointerMotion,
 		PointerButton:      b.onPointerButton,
 		PointerAxis:        b.onPointerAxis,
-		KeyboardKeymap:     b.xkb.SetKeymap,
+		KeyboardKeymap:     b.onKeyboardKeymap,
 		KeyboardEnter:      b.onKeyboardEnter,
 		KeyboardLeave:      b.onKeyboardLeave,
 		KeyboardKey:        b.onKeyboardKey,
@@ -316,6 +336,9 @@ func (b *Backend) initXDG() {
 	})
 	b.atspi = xdg.NewATSPI(b.bus, post, func(on bool) {
 		notify := func() {
+			if b.Stopping() {
+				return
+			}
 			kind := driver.AccessibilityOff
 			if on {
 				kind = driver.AccessibilityOn
@@ -344,14 +367,26 @@ func (b *Backend) startXDGWatchers() {
 	b.xdgInitWG.Add(1)
 	go func() {
 		defer b.xdgInitWG.Done()
+		if b.Stopping() {
+			return
+		}
 		if portal != nil {
 			portal.WatchSettings(b.onPortalSettingChanged)
+		}
+		if b.Stopping() {
+			return
 		}
 		if atspi != nil {
 			atspi.Watch()
 		}
+		if b.Stopping() {
+			return
+		}
 		if power != nil {
 			power.WatchShutdown(func() {
+				if b.Stopping() {
+					return
+				}
 				if b.h != nil {
 					b.h.Terminating()
 				}
@@ -380,6 +415,9 @@ func (b *Backend) onOutputUpdated(outID uint32, removed bool) {
 }
 
 func (b *Backend) onPortalSettingChanged(ns, key string, _ dbus.Variant) {
+	if b.Stopping() {
+		return
+	}
 	if ns != xdg.AppearanceSettingsNS && ns != xdg.GnomeInterfaceSettingsNS && ns != xdg.GnomeWMSettingsNS {
 		return
 	}
@@ -433,6 +471,9 @@ func (b *Backend) stepLoop() error {
 }
 
 func (b *Backend) grabSerial() uint32 {
+	if b.lastUserEventSerial != 0 {
+		return b.lastUserEventSerial
+	}
 	if b.lastPressSerial != 0 {
 		return b.lastPressSerial
 	}
@@ -467,10 +508,25 @@ func (b *Backend) Stopping() bool {
 }
 
 func (b *Backend) cleanup() {
+	b.quitting.Store(true)
+	// Stop portal/AT-SPI/D-Bus background watchers and wait for startup warmup
+	// before tearing down windows so no concurrent D-Bus/portal goroutine can
+	// race against window or chrome destruction.
+	if b.portal != nil {
+		b.portal.Close()
+	}
+	if b.atspi != nil {
+		b.atspi.Close()
+	}
+	if b.bus != nil {
+		b.bus.Close()
+	}
+	b.xdgInitWG.Wait()
+
 	b.abortActivePopup()
-	// Close child popups before their parent toplevel/layer surfaces so
-	// compositors never raise xdg_wm_base::not_the_topmost_popup or
-	// defunct_surfaces errors.
+	// Close child popups deepest-first before their parent toplevel/layer
+	// surfaces so compositors never raise xdg_wm_base::not_the_topmost_popup
+	// or defunct_surfaces errors.
 	var popups, others []*window
 	for _, w := range b.windows {
 		if !w.xdgPopup.IsZero() {
@@ -479,6 +535,12 @@ func (b *Backend) cleanup() {
 			others = append(others, w)
 		}
 	}
+	slices.SortFunc(popups, func(a, c *window) int {
+		if da, dc := a.popupDepth(), c.popupDepth(); da != dc {
+			return dc - da
+		}
+		return cmp.Compare(c.id, a.id)
+	})
 	for _, w := range popups {
 		w.Close()
 	}
@@ -495,16 +557,7 @@ func (b *Backend) cleanup() {
 	if b.clip != nil {
 		b.clip.Close()
 	}
-	if b.portal != nil {
-		b.portal.Close()
-	}
-	if b.atspi != nil {
-		b.atspi.Close()
-	}
-	if b.bus != nil {
-		b.bus.Close()
-	}
-	b.xdgInitWG.Wait()
+	b.destroyCursorSurface()
 	if b.xkb != nil {
 		b.xkb.Close()
 		b.xkb = nil

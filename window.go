@@ -319,9 +319,10 @@ type Window struct {
 	// for others. Main thread only.
 	fit *fitContent
 	// native is only accessed on the main thread; nil once destroyed.
-	content      bool
-	conn         atomic.Pointer[content.Conn]
-	invalidating atomic.Bool
+	content         bool
+	conn            atomic.Pointer[content.Conn]
+	invalidating    atomic.Bool
+	accessibilityOn atomic.Bool
 
 	// native is only accessed on the main thread; nil once destroyed.
 	native    driver.Window

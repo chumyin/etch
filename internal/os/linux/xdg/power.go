@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	screenSaverDest  = "org.freedesktop.ScreenSaver"
-	screenSaverPath  = dbus.ObjectPath("/org/freedesktop/ScreenSaver")
-	screenSaverIface = "org.freedesktop.ScreenSaver"
+	login1Dest           = "org.freedesktop.login1"
+	gnomeScreenSaverDest = "org.gnome.ScreenSaver"
+	screenSaverDest      = "org.freedesktop.ScreenSaver"
+	screenSaverPath      = dbus.ObjectPath("/org/freedesktop/ScreenSaver")
+	screenSaverIface     = "org.freedesktop.ScreenSaver"
 )
 
 // Power implements driver.Power over logind, ScreenSaver, Portal Inhibit, and
@@ -69,14 +71,16 @@ func (p *Power) Watch() {
 	}
 
 	_, _ = p.bus.subscribeSystem(signalFilter{
+		Sender: login1Dest,
 		Path:   "/org/freedesktop/login1",
 		Iface:  "org.freedesktop.login1.Manager",
 		Member: "PrepareForSleep",
 	}, emitBool("suspend", "resume"))
 
 	lockHandler := emitBool("lock-screen", "unlock-screen")
-	for _, iface := range [2]string{"org.gnome.ScreenSaver", screenSaverIface} {
+	for _, iface := range [2]string{gnomeScreenSaverDest, screenSaverIface} {
 		_, _ = p.bus.subscribeSession(signalFilter{
+			Sender: iface,
 			Iface:  iface,
 			Member: "ActiveChanged",
 		}, lockHandler)
@@ -98,6 +102,7 @@ func (p *Power) WatchShutdown(onShutdown func()) {
 	p.mu.Unlock()
 
 	_, _ = p.bus.subscribeSystem(signalFilter{
+		Sender: login1Dest,
 		Path:   "/org/freedesktop/login1",
 		Iface:  "org.freedesktop.login1.Manager",
 		Member: "PrepareForShutdown",

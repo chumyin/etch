@@ -113,9 +113,10 @@ func (b *Backend) emitTouchGestureEvents(w *window, ms uint32, ts time.Duration,
 }
 
 func (b *Backend) onTouchDown(serial, ms uint32, surf core.Surface, slot int32, x, y float64) {
-	b.lastInputSerial = serial
+	b.noteInputSerial(serial)
 	b.lastPressSerial = serial
 	b.lastPressButtonMask = 0
+	b.recordUserEventSerial(serial, userEventTouch)
 	surfID := surf.ID()
 	cs := b.chromeSurfaces[surfID]
 	if cs != nil && b.modalBlocksChrome(cs) {
@@ -132,7 +133,7 @@ func (b *Backend) onTouchDown(serial, ms uint32, surf core.Surface, slot int32, 
 			b.chromeTouchX = x
 			b.chromeTouchY = y
 			cs.onPointerMove(x, y)
-			cs.onPointerButton(etchMouseLeft, true, x, y)
+			cs.onPointerButton(etchMouseLeft, true, x, y, serial)
 		}
 		return
 	}
@@ -150,10 +151,10 @@ func (b *Backend) onTouchDown(serial, ms uint32, surf core.Surface, slot int32, 
 }
 
 func (b *Backend) onTouchUp(serial, ms uint32, slot int32) {
-	b.lastInputSerial = serial
+	b.noteInputSerial(serial)
 	if b.hasChromeTouch && slot == b.chromeTouchSlot {
 		if cs, x, y := b.clearChromeTouch(); cs != nil {
-			cs.onPointerButton(etchMouseLeft, false, x, y)
+			cs.onPointerButton(etchMouseLeft, false, x, y, serial)
 			cs.onPointerLeave()
 		}
 		return
@@ -198,5 +199,16 @@ func (b *Backend) onTouchCancel() {
 		}
 		b.sendTouchEvent(pt.win, driver.TouchCancel, pt.id, 0, 0, ts)
 		b.emitTouchGestureEvents(pt.win, 0, ts, pt.win.touch.End(uintptr(pt.id), pt.x, pt.y, 0, true))
+	}
+}
+
+func (b *Backend) resetTouchState() {
+	b.onTouchCancel()
+	if b.lastPressButtonMask == 0 {
+		b.lastPressSerial = 0
+	}
+	if b.lastUserEventKind == userEventTouch {
+		b.lastUserEventSerial = 0
+		b.lastUserEventKind = userEventNone
 	}
 }

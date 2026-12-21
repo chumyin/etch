@@ -187,15 +187,22 @@ func (*window) ShowsMaterial() bool               { return false }
 func (*window) SetFrameRate(float64)              {}
 func (*window) SetResidency(driver.ResidencyTier) {}
 func (*window) SetBackground(driver.Color)        {}
-func (w *window) FirstFrame()                     { w.firstFrameDone = true }
+func (w *window) FirstFrame() {
+	if w.visible && w.configured {
+		w.firstFrameDone = true
+		w.unmapped = false
+	}
+}
 
 // --- Frame pacing ---
 
 // canDeliverFrame reports whether it is legal under xdg-shell/layer-shell to
 // drive a frame for w. Already-mapped windows unmap on Hide(); attaching or
-// presenting while hidden/unconfigured triggers fatal xdg_surface error 3.
+// presenting while hidden/unconfigured triggers fatal xdg_surface error 3, and
+// committing a non-null buffer while !w.visible would map a hidden window
+// before Show().
 func (w *window) canDeliverFrame() bool {
-	return !w.closed && w.configured && (w.visible || !w.firstFrameDone)
+	return !w.closed && w.configured && w.visible
 }
 
 var _ driver.PresentNotifier = (*window)(nil)
@@ -358,17 +365,45 @@ func (w *window) PresentPixels(pix []byte, stride, width, height int) {
 	w.PresentDamage(pix, stride, width, height, nil)
 }
 
+func validateShmBuffer(pix []byte, stride, width, height int) (int, error) {
+	if width <= 0 || height <= 0 || width > math.MaxInt32 || height > math.MaxInt32 {
+		return 0, fmt.Errorf("wlx/shm: invalid dimensions %dx%d", width, height)
+	}
+	rowBytes64 := int64(width) * 4
+	if rowBytes64 > math.MaxInt32 || int64(stride) < rowBytes64 {
+		return 0, fmt.Errorf("wlx/shm: stride %d smaller than row width %d", stride, rowBytes64)
+	}
+	rowBytes := int(rowBytes64)
+	if height > 1 && stride > (math.MaxInt-rowBytes)/(height-1) {
+		return 0, fmt.Errorf("wlx/shm: stride %d overflows buffer size for height %d", stride, height)
+	}
+	if len(pix) < (height-1)*stride+rowBytes {
+		return 0, fmt.Errorf("wlx/shm: pixel buffer len %d smaller than required", len(pix))
+	}
+	return rowBytes, nil
+}
+
 func (w *window) PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle) {
 	if w.closed || !w.configured || w.surface.IsZero() || w.b.wl.Shm.IsZero() || width <= 0 || height <= 0 {
 		return
 	}
+	if _, err := validateShmBuffer(pix, stride, width, height); err != nil {
+		return
+	}
 	w.vulkanPresent = false
+	var mergeBuf [shmMaxInlineRects * 2]image.Rectangle
+	effDamage := w.mergePendingDamage(width, height, damage, mergeBuf[:0])
+	if !w.visible {
+		// Retain the latest software frame offscreen until Show(); attaching a
+		// non-null buffer while hidden maps the Wayland surface prematurely.
+		w.pendingShm = w.pendingShm.store(pix, stride, width, height, w.opaque, effDamage, int32(w.width), int32(w.height), w.scale)
+		w.hasPendingShm = true
+		return
+	}
 	if w.shm == nil {
 		w.shm = wlshm.NewRing(w.b.wl.Shm, shmRingSlots)
 		w.shm.SetOnRelease(w.flushPendingShm)
 	}
-	var mergeBuf [shmMaxInlineRects * 2]image.Rectangle
-	effDamage := w.mergePendingDamage(width, height, damage, mergeBuf[:0])
 	w.applyViewport()
 	err := w.presentShm(pix, stride, width, height, w.opaque, effDamage)
 	if errors.Is(err, wlshm.ErrBusy) {
@@ -398,7 +433,7 @@ func (w *window) mergePendingDamage(width, height int, damage, scratch []image.R
 }
 
 func (w *window) flushPendingShm() {
-	if !w.hasPendingShm || w.pendingShm == nil || w.closed || !w.configured || w.surface.IsZero() || w.shm == nil {
+	if !w.hasPendingShm || w.pendingShm == nil || w.closed || !w.configured || !w.visible || w.surface.IsZero() || w.b.wl.Shm.IsZero() {
 		return
 	}
 	p := w.pendingShm
@@ -407,6 +442,10 @@ func (w *window) flushPendingShm() {
 	if p.logW != int32(w.width) || p.logH != int32(w.height) || p.scale != w.scale {
 		w.dropPendingShm()
 		return
+	}
+	if w.shm == nil {
+		w.shm = wlshm.NewRing(w.b.wl.Shm, shmRingSlots)
+		w.shm.SetOnRelease(w.flushPendingShm)
 	}
 	var dmg []image.Rectangle
 	if !p.fullDirty {
@@ -422,19 +461,9 @@ func (w *window) flushPendingShm() {
 }
 
 func (w *window) presentShm(pix []byte, stride, width, height int, opaque bool, damage []image.Rectangle) error {
-	if width <= 0 || height <= 0 || width > math.MaxInt32 || height > math.MaxInt32 {
-		return fmt.Errorf("wlx/shm: invalid dimensions %dx%d", width, height)
-	}
-	rowBytes64 := int64(width) * 4
-	if rowBytes64 > math.MaxInt32 || int64(stride) < rowBytes64 {
-		return fmt.Errorf("wlx/shm: stride %d smaller than row width %d", stride, rowBytes64)
-	}
-	rowBytes := int(rowBytes64)
-	if height > 1 && stride > (math.MaxInt-rowBytes)/(height-1) {
-		return fmt.Errorf("wlx/shm: stride %d overflows buffer size for height %d", stride, height)
-	}
-	if len(pix) < (height-1)*stride+rowBytes {
-		return fmt.Errorf("wlx/shm: pixel buffer len %d smaller than required", len(pix))
+	rowBytes, err := validateShmBuffer(pix, stride, width, height)
+	if err != nil {
+		return err
 	}
 
 	format := uint32(core.ShmFormatArgb8888)
@@ -508,6 +537,8 @@ func (w *window) presentShm(pix []byte, stride, width, height int, opaque bool, 
 		w.shmState.reset()
 		return err
 	}
+	w.unmapped = false
+	w.firstFrameDone = true
 	w.shmState.setBufSeq(buf, curSeq)
 	return nil
 }
@@ -558,8 +589,17 @@ func (w *window) SetTextInput(t driver.TextInputState) {
 	prev := w.textInputState
 	switched := prev.Active && (!t.Active || prev.Client != t.Client || prev.Purpose != t.Purpose || t.NoInputMethod)
 	if switched {
+		if prev.Client != nil {
+			w.clientComposition.Cancel(prev.Client)
+		}
 		w.clientComposition.Reset()
 		w.hasLastIMESurr = false
+		if w.b.textInputFocus == w {
+			w.b.imeComposing = false
+		}
+	}
+	if switched || (!prev.Active && t.Active) {
+		w.textInputGen++
 	}
 	w.textInputState = t
 	if w.b.textInputFocus == w {
@@ -581,4 +621,10 @@ func (w *window) ApplyAccessibilityDelta(delta *driver.AccessDelta) {
 
 func (w *window) StartDataDrag(req driver.DragRequest) { w.b.clip.startDrag(w, req) }
 func (w *window) CancelDataDrag()                      { w.b.clip.cancelDrag(w) }
-func (*window) SetDropFormats([]transfer.Format)       {}
+func (w *window) SetDropFormats(formats []transfer.Format) {
+	if len(formats) == 0 {
+		w.dropFormats = nil
+		return
+	}
+	w.dropFormats = append([]transfer.Format(nil), formats...)
+}

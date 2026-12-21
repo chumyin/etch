@@ -7,6 +7,7 @@
 package xdg
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -27,14 +28,45 @@ const (
 type signalHandler func(*dbus.Signal)
 
 type signalFilter struct {
+	Sender string
 	Path   dbus.ObjectPath
 	Iface  string
 	Member string
 	Arg0   string
 }
 
+func isWellKnownBusName(name string) bool {
+	return name != "" && name != dbusDest && !strings.HasPrefix(name, ":")
+}
+
+func nameOwnerChangedFilter(dest string) signalFilter {
+	return signalFilter{
+		Sender: dbusDest,
+		Path:   dbusPath,
+		Iface:  dbusDest,
+		Member: "NameOwnerChanged",
+		Arg0:   dest,
+	}
+}
+
+func isDBusNameHasNoOwner(err error) bool {
+	var derr dbus.Error
+	return errors.As(err, &derr) && derr.Name == "org.freedesktop.DBus.Error.NameHasNoOwner"
+}
+
+func queryNameOwner(conn *dbus.Conn, name string) (string, error) {
+	var owner string
+	if err := conn.BusObject().Call(dbusDest+".GetNameOwner", 0, name).Store(&owner); err != nil {
+		return "", err
+	}
+	return owner, nil
+}
+
 func (f signalFilter) matchOptions() []dbus.MatchOption {
 	var opts []dbus.MatchOption
+	if f.Sender != "" {
+		opts = append(opts, dbus.WithMatchSender(f.Sender))
+	}
 	if f.Path != "" {
 		opts = append(opts, dbus.WithMatchObjectPath(f.Path))
 	}
@@ -50,13 +82,36 @@ func (f signalFilter) matchOptions() []dbus.MatchOption {
 	return opts
 }
 
+type ownerEntry struct {
+	owner string
+	seq   dbus.Sequence
+	refs  int
+}
+
 type signalSub struct {
 	filter  signalFilter
 	handler signalHandler
 }
 
 func (s signalSub) matches(sig *dbus.Signal) bool {
+	return s.matchesWithOwners(sig, nil)
+}
+
+func (s signalSub) matchesWithOwners(sig *dbus.Signal, owners map[string]ownerEntry) bool {
+	if sig == nil {
+		return false
+	}
 	f := s.filter
+	if f.Sender != "" {
+		if isWellKnownBusName(f.Sender) {
+			entry, ok := owners[f.Sender]
+			if !ok || entry.owner == "" || sig.Sender != entry.owner {
+				return false
+			}
+		} else if sig.Sender != f.Sender {
+			return false
+		}
+	}
 	if f.Path != "" && sig.Path != f.Path {
 		return false
 	}
@@ -84,7 +139,7 @@ func (s signalSub) matches(sig *dbus.Signal) bool {
 }
 
 func parseNameOwnerChanged(sig *dbus.Signal) (name, oldOwner, newOwner string, ok bool) {
-	if sig.Name != dbusDest+".NameOwnerChanged" || len(sig.Body) < 3 {
+	if sig == nil || sig.Sender != dbusDest || sig.Path != dbusPath || sig.Name != dbusDest+".NameOwnerChanged" || len(sig.Body) < 3 {
 		return "", "", "", false
 	}
 	name, ok1 := sig.Body[0].(string)
@@ -93,13 +148,16 @@ func parseNameOwnerChanged(sig *dbus.Signal) (name, oldOwner, newOwner string, o
 	return name, oldOwner, newOwner, ok1 && ok2 && ok3
 }
 
-// busEndpoint holds one lazily opened D-Bus connection (session or system) and
-// its active signal subscriptions.
+// busEndpoint holds one lazily opened D-Bus connection (session or system),
+// its active signal subscriptions, and tracked unique owners for well-known
+// bus names.
 type busEndpoint struct {
-	conn *dbus.Conn
-	done chan struct{}
-	ch   chan *dbus.Signal
-	subs map[uint64]signalSub
+	ownerMu sync.Mutex // serializes owner tracking setup/teardown; lock before Bus.mu
+	conn    *dbus.Conn
+	done    chan struct{}
+	ch      chan *dbus.Signal
+	subs    map[uint64]signalSub
+	owners  map[string]ownerEntry
 }
 
 // Bus manages shared lazy Session and System D-Bus connections and routes
@@ -119,9 +177,62 @@ type Bus struct {
 func NewBus(dispatch func(func())) *Bus {
 	return &Bus{
 		dispatch: dispatch,
-		session:  busEndpoint{subs: map[uint64]signalSub{}},
-		system:   busEndpoint{subs: map[uint64]signalSub{}},
+		session: busEndpoint{
+			subs:   map[uint64]signalSub{},
+			owners: map[string]ownerEntry{},
+		},
+		system: busEndpoint{
+			subs:   map[uint64]signalSub{},
+			owners: map[string]ownerEntry{},
+		},
 	}
+}
+
+func (b *Bus) isClosed() bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	return closed
+}
+
+// post schedules fn on the Bus's main-thread dispatcher (or runs it directly
+// when no dispatcher is installed), suppressing execution once the Bus closes.
+func (b *Bus) post(fn func()) {
+	if b == nil || fn == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	disp := b.dispatch
+	b.mu.Unlock()
+
+	run := func() {
+		if b.isClosed() {
+			return
+		}
+		fn()
+	}
+	if disp != nil {
+		disp(run)
+	} else {
+		run()
+	}
+}
+
+func (b *Bus) sessionOwner(name string) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	owner := b.session.owners[name].owner
+	b.mu.Unlock()
+	return owner
 }
 
 // SetAppName sets the human-readable application name used by notifications,
@@ -181,23 +292,38 @@ func (b *Bus) connect(ep *busEndpoint, system bool) (*dbus.Conn, error) {
 // Close closes any open session and system bus connections and stops signal
 // pumps.
 func (b *Bus) Close() {
+	type closingConn struct {
+		conn *dbus.Conn
+		ch   chan *dbus.Signal
+		done chan struct{}
+	}
+	var toClose [2]closingConn
+	nClose := 0
+
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return
 	}
 	b.closed = true
-	eps := [2]busEndpoint{b.session, b.system}
-	b.session = busEndpoint{subs: map[uint64]signalSub{}}
-	b.system = busEndpoint{subs: map[uint64]signalSub{}}
+	for _, ep := range [2]*busEndpoint{&b.session, &b.system} {
+		if ep.conn != nil {
+			toClose[nClose] = closingConn{conn: ep.conn, ch: ep.ch, done: ep.done}
+			nClose++
+		}
+		ep.conn = nil
+		ep.ch = nil
+		ep.done = nil
+		ep.subs = map[uint64]signalSub{}
+		ep.owners = map[string]ownerEntry{}
+	}
 	b.mu.Unlock()
 
-	for _, ep := range eps {
-		if ep.conn != nil {
-			ep.conn.RemoveSignal(ep.ch)
-			close(ep.done)
-			_ = ep.conn.Close()
-		}
+	for i := range nClose {
+		c := toClose[i]
+		c.conn.RemoveSignal(c.ch)
+		close(c.done)
+		_ = c.conn.Close()
 	}
 }
 
@@ -210,16 +336,99 @@ func (b *Bus) subscribeSystem(filter signalFilter, handler signalHandler) (func(
 }
 
 func (b *Bus) subscribeNameOwnerChanged(dest string, fn func(oldOwner, newOwner string)) (func(), error) {
-	return b.subscribeSession(signalFilter{
-		Path:   dbusPath,
-		Iface:  dbusDest,
-		Member: "NameOwnerChanged",
-		Arg0:   dest,
-	}, func(sig *dbus.Signal) {
+	return b.subscribeSession(nameOwnerChangedFilter(dest), func(sig *dbus.Signal) {
 		if _, oldOwner, newOwner, ok := parseNameOwnerChanged(sig); ok && oldOwner != newOwner {
 			fn(oldOwner, newOwner)
 		}
 	})
+}
+
+func (b *Bus) retainOwner(ep *busEndpoint, conn *dbus.Conn, name string) (func(), error) {
+	ep.ownerMu.Lock()
+	defer ep.ownerMu.Unlock()
+
+	b.mu.Lock()
+	if b.closed || ep.conn != conn {
+		b.mu.Unlock()
+		return func() {}, fmt.Errorf("xdg: bus closed")
+	}
+	if entry, ok := ep.owners[name]; ok {
+		entry.refs++
+		ep.owners[name] = entry
+		b.mu.Unlock()
+		return func() { b.releaseOwner(ep, conn, name) }, nil
+	}
+	b.mu.Unlock()
+
+	ownerOpts := nameOwnerChangedFilter(name).matchOptions()
+	if err := conn.AddMatchSignal(ownerOpts...); err != nil {
+		return func() {}, err
+	}
+
+	b.mu.Lock()
+	if b.closed || ep.conn != conn {
+		b.mu.Unlock()
+		_ = conn.RemoveMatchSignal(ownerOpts...)
+		return func() {}, fmt.Errorf("xdg: bus closed")
+	}
+	ep.owners[name] = ownerEntry{refs: 1}
+	b.mu.Unlock()
+
+	var curOwner string
+	call := conn.BusObject().Call(dbusDest+".GetNameOwner", 0, name)
+	if call.Err == nil {
+		_ = call.Store(&curOwner)
+	} else if !isDBusNameHasNoOwner(call.Err) {
+		b.releaseOwnerLocked(ep, conn, name)
+		return func() {}, call.Err
+	}
+
+	b.mu.Lock()
+	if !b.closed && ep.conn == conn {
+		if entry, ok := ep.owners[name]; ok {
+			if entry.seq == 0 || (call.ResponseSequence != 0 && call.ResponseSequence >= entry.seq) {
+				entry.owner = curOwner
+				if call.ResponseSequence != 0 {
+					entry.seq = call.ResponseSequence
+				}
+				ep.owners[name] = entry
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	return func() { b.releaseOwner(ep, conn, name) }, nil
+}
+
+func (b *Bus) releaseOwnerLocked(ep *busEndpoint, conn *dbus.Conn, name string) {
+	b.mu.Lock()
+	if b.closed || ep.conn != conn {
+		b.mu.Unlock()
+		return
+	}
+	entry, ok := ep.owners[name]
+	if !ok {
+		b.mu.Unlock()
+		return
+	}
+	entry.refs--
+	removeMatch := false
+	if entry.refs <= 0 {
+		delete(ep.owners, name)
+		removeMatch = true
+	} else {
+		ep.owners[name] = entry
+	}
+	b.mu.Unlock()
+	if removeMatch {
+		_ = conn.RemoveMatchSignal(nameOwnerChangedFilter(name).matchOptions()...)
+	}
+}
+
+func (b *Bus) releaseOwner(ep *busEndpoint, conn *dbus.Conn, name string) {
+	ep.ownerMu.Lock()
+	defer ep.ownerMu.Unlock()
+	b.releaseOwnerLocked(ep, conn, name)
 }
 
 func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handler signalHandler) (func(), error) {
@@ -227,14 +436,23 @@ func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handl
 	if err != nil {
 		return func() {}, err
 	}
+	releaseOwner := func() {}
+	if isWellKnownBusName(filter.Sender) {
+		releaseOwner, err = b.retainOwner(ep, conn, filter.Sender)
+		if err != nil {
+			return func() {}, err
+		}
+	}
 	opts := filter.matchOptions()
 	if err := conn.AddMatchSignal(opts...); err != nil {
+		releaseOwner()
 		return func() {}, err
 	}
 	b.mu.Lock()
-	if b.closed {
+	if b.closed || ep.conn != conn {
 		b.mu.Unlock()
 		_ = conn.RemoveMatchSignal(opts...)
+		releaseOwner()
 		return func() {}, fmt.Errorf("xdg: bus closed")
 	}
 	b.nextSub++
@@ -246,21 +464,40 @@ func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handl
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
-			closed := b.closed
+			closed := b.closed || ep.conn != conn
 			delete(ep.subs, id)
 			b.mu.Unlock()
 			if !closed {
 				_ = conn.RemoveMatchSignal(opts...)
 			}
+			releaseOwner()
 		})
 	}, nil
 }
 
 func (b *Bus) dispatchSignal(ep *busEndpoint, sig *dbus.Signal) {
+	if sig == nil {
+		return
+	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	if name, _, newOwner, ok := parseNameOwnerChanged(sig); ok {
+		if entry, tracked := ep.owners[name]; tracked {
+			if sig.Sequence == 0 || entry.seq == 0 || sig.Sequence >= entry.seq {
+				entry.owner = newOwner
+				if sig.Sequence != 0 {
+					entry.seq = sig.Sequence
+				}
+				ep.owners[name] = entry
+			}
+		}
+	}
 	var matched []signalHandler
 	for _, sub := range ep.subs {
-		if sub.matches(sig) {
+		if sub.matchesWithOwners(sig, ep.owners) {
 			matched = append(matched, sub.handler)
 		}
 	}
@@ -271,6 +508,9 @@ func (b *Bus) dispatchSignal(ep *busEndpoint, sig *dbus.Signal) {
 		return
 	}
 	run := func() {
+		if b.isClosed() {
+			return
+		}
 		for _, fn := range matched {
 			fn(sig)
 		}

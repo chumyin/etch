@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ekesti.dev/wlx/proto/core"
+	wlxkb "ekesti.dev/wlx/xkb"
 
 	"ekesti.dev/etch/internal/os/driver"
 )
@@ -63,12 +64,43 @@ func modSideBit(evdev uint32) (bit, pair uint8) {
 	}
 }
 
+func modsFromHeldSides(sides uint8) driver.Modifiers {
+	var m driver.Modifiers
+	if sides&modPairShift != 0 {
+		m |= driver.ModShift
+	}
+	if sides&modPairCtrl != 0 {
+		m |= driver.ModCtrl
+	}
+	if sides&modPairAlt != 0 {
+		m |= driver.ModAlt
+	}
+	if sides&modPairMeta != 0 {
+		m |= driver.ModSuper
+	}
+	return m
+}
+
+func (b *Backend) onKeyboardKeymap(raw []byte) {
+	if b.xkb != nil {
+		b.xkb.SetKeymap(raw)
+	}
+	if !b.xkb.Ready() {
+		b.mods = modsFromHeldSides(b.heldModSides)
+	}
+}
+
 func (b *Backend) onKeyboardEnter(_ uint32, surf core.Surface, keys []uint32) {
+	b.keyEventSeq++
+	b.xkb.ResetCompose()
 	b.heldModSides = 0
 	for _, code := range keys {
 		if side, _ := modSideBit(code); side != 0 {
 			b.heldModSides |= side
 		}
+	}
+	if !b.xkb.Ready() {
+		b.mods = modsFromHeldSides(b.heldModSides)
 	}
 	surfID := surf.ID()
 	if cs := b.chromeSurfaces[surfID]; cs != nil {
@@ -85,16 +117,52 @@ func (b *Backend) onKeyboardEnter(_ uint32, surf core.Surface, keys []uint32) {
 	}
 }
 
-func (b *Backend) onKeyboardLeave(_ uint32, _ core.Surface) {
+func (b *Backend) onKeyboardLeave(_ uint32, surf core.Surface) {
+	if surfID := surf.ID(); surfID != 0 {
+		if b.chromeKeyboard == nil && b.keyboardFocus != nil &&
+			!b.keyboardFocus.surface.IsZero() && b.keyboardFocus.surface.ID() != surfID {
+			return
+		}
+	}
+	b.clearKeyboardFocus(false)
+}
+
+func (b *Backend) resetKeyboardState(clearKeymap bool) {
+	b.clearKeyboardFocus(true)
+	if b.lastUserEventKind == userEventKeyboard {
+		b.lastUserEventSerial = 0
+		b.lastUserEventKind = userEventNone
+	}
+	if clearKeymap && b.xkb != nil {
+		b.xkb.SetKeymap(nil)
+	}
+}
+
+func (b *Backend) clearKeyboardFocus(emitModClear bool) {
+	b.keyEventSeq++
 	b.stopKeyRepeat()
+	b.xkb.ResetCompose()
 	prev := b.keyboardFocus
 	mods := b.mods
 	b.heldModSides = 0
 	b.mods = 0
 	b.chromeKeyboard = nil
 	b.keyboardFocus = nil
+	if b.clip != nil {
+		b.clip.onKeyboardLeave()
+	}
+	if b.dataDev != nil && !b.dataDev.HasDataControl() {
+		b.dataDev.InvalidateCoreSelection()
+	}
 	if prev != nil {
 		prev.held.LiftAll(mods, prev.send)
+		if emitModClear && mods != 0 && b.canDeliverInput(prev) {
+			prev.send(driver.SurfaceEvent{
+				Kind:      driver.ModifiersChanged,
+				Mods:      0,
+				Timestamp: driver.MonotonicNow(),
+			})
+		}
 		if prev.xdgToplevel.IsZero() {
 			prev.setFocused(false)
 		}
@@ -102,7 +170,12 @@ func (b *Backend) onKeyboardLeave(_ uint32, _ core.Surface) {
 }
 
 func (b *Backend) onKeyboardKey(serial, _, code uint32, pressed bool) {
-	b.lastInputSerial = serial
+	b.keyEventSeq++
+	seq := b.keyEventSeq
+	b.noteInputSerial(serial)
+	if pressed {
+		b.recordUserEventSerial(serial, userEventKeyboard)
+	}
 	if cs := b.chromeKeyboard; cs != nil {
 		if b.modalBlocksChrome(cs) {
 			return
@@ -114,17 +187,18 @@ func (b *Backend) onKeyboardKey(serial, _, code uint32, pressed bool) {
 	if !pressed && b.repeatKey == code {
 		b.stopKeyRepeat()
 	}
-	if !b.canDeliverInput(b.keyboardFocus) {
+	w := b.keyboardFocus
+	if !b.canDeliverInput(w) {
 		return
 	}
 	b.dispatchKey(code, pressed, false)
-	if pressed {
+	if pressed && b.keyEventSeq == seq && b.keyboardFocus == w && b.canDeliverInput(w) {
 		b.startKeyRepeat(code)
 	}
 }
 
 func (b *Backend) onKeyboardModifiers(_, depressed, latched, locked, group uint32) {
-	if b.xkb == nil {
+	if !b.xkb.Ready() {
 		return
 	}
 	b.xkb.UpdateModifiers(depressed, latched, locked, group)
@@ -156,6 +230,24 @@ func (b *Backend) dispatchKey(evdevCode uint32, pressed, repeat bool) {
 		return
 	}
 	sym, key, text := translateXKBKey(b.xkb, evdevCode)
+	if pressed && !b.imeComposing && b.xkb.Ready() && b.xkb.HasCompose() && sym != 0 && modifierKeysym(sym) == 0 {
+		if b.mods&(driver.ModCtrl|driver.ModAlt|driver.ModSuper) != 0 {
+			b.xkb.ResetCompose()
+		} else {
+			switch status, composedText, composedSym := b.xkb.ComposeFeed(sym); status {
+			case wlxkb.ComposeComposing, wlxkb.ComposeCancelled:
+				text = ""
+			case wlxkb.ComposeComposed:
+				text = filterPrintableUTF8(composedText)
+				if composedSym != 0 {
+					sym = composedSym
+					if ck := keysymToKey(composedSym, b.xkb); ck != driver.KeyUnknown {
+						key = ck
+					}
+				}
+			}
+		}
+	}
 	b.dispatchKeyEvent(w, evdevCode, sym, key, text, pressed, repeat)
 }
 

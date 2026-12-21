@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	wlime "ekesti.dev/wlx/ime"
@@ -18,6 +19,7 @@ import (
 type imeSyncCache struct {
 	valid  bool
 	win    *window
+	gen    uint64
 	state  wlime.State
 	raw    driver.TextInputState
 	hasRaw bool
@@ -26,13 +28,14 @@ type imeSyncCache struct {
 func (c *imeSyncCache) invalidate() {
 	c.valid = false
 	c.win = nil
+	c.gen = 0
 	c.state = wlime.State{}
 	c.raw = driver.TextInputState{}
 	c.hasRaw = false
 }
 
 func (c *imeSyncCache) matchesRaw(w *window, t driver.TextInputState) bool {
-	if !c.valid || !c.hasRaw || c.win != w || !c.state.Enabled {
+	if !c.valid || !c.hasRaw || c.win != w || c.gen != w.textInputGen || !c.state.Enabled {
 		return false
 	}
 	return t.Text == c.raw.Text &&
@@ -43,7 +46,7 @@ func (c *imeSyncCache) matchesRaw(w *window, t driver.TextInputState) bool {
 }
 
 func (c *imeSyncCache) matchesState(w *window, st wlime.State) bool {
-	if !c.valid || c.win != w {
+	if !c.valid || c.win != w || c.gen != w.textInputGen {
 		return false
 	}
 	prev := c.state
@@ -63,6 +66,7 @@ func (c *imeSyncCache) matchesState(w *window, st wlime.State) bool {
 func (c *imeSyncCache) record(w *window, st wlime.State, t driver.TextInputState) {
 	c.valid = true
 	c.win = w
+	c.gen = w.textInputGen
 	c.state = st
 	if st.Enabled && t.Client == nil {
 		c.raw = t
@@ -151,13 +155,23 @@ func applyDeleteSurrounding(w *window, beforeBytes, afterBytes uint32) {
 	}
 }
 
-func (b *Backend) clearIMEComposition(w *window, canceled bool) {
+func (b *Backend) clearIMEComposition(w *window, canceled, discardClient bool) {
 	if !b.imeComposing || w == nil {
+		b.imeComposing = false
+		b.imeComposingClient = nil
+		b.imeComposingGen = 0
 		return
 	}
+	prevClient := b.imeComposingClient
 	b.imeComposing = false
-	if c := w.textInputState.Client; c != nil {
-		if canceled {
+	b.imeComposingClient = nil
+	b.imeComposingGen = 0
+	c := w.textInputState.Client
+	if c == nil {
+		c = prevClient
+	}
+	if c != nil {
+		if canceled || discardClient {
 			w.clientComposition.Cancel(c)
 		} else {
 			w.clientComposition.End(c)
@@ -171,46 +185,76 @@ func (b *Backend) clearIMEComposition(w *window, canceled bool) {
 	})
 }
 
+func (b *Backend) retireStaleIMEClient(w *window) {
+	if !b.imeComposing {
+		return
+	}
+	if b.imeComposingClient != nil {
+		w.clientComposition.Cancel(b.imeComposingClient)
+	}
+	b.imeComposing = false
+	b.imeComposingClient = nil
+	b.imeComposingGen = 0
+}
+
 func (b *Backend) onTextInputEnter(surf core.Surface) {
 	w := b.windows[surf.ID()]
 	if b.textInputFocus != w {
-		b.clearIMEComposition(b.textInputFocus, true)
+		b.clearIMEComposition(b.textInputFocus, true, true)
 	}
 	b.imeSync.invalidate()
 	b.textInputFocus = w
 	b.imeComposing = false
+	b.imeComposingClient = nil
+	b.imeComposingGen = 0
 	if w != nil {
 		w.hasLastIMESurr = false
-		if w.textInputState.Active {
+		if w.textInputState.Active && !w.textInputState.NoInputMethod {
 			b.syncTextInput(w, true)
 		}
 	}
 }
 
 func (b *Backend) onTextInputLeave(_ core.Surface) {
-	b.clearIMEComposition(b.textInputFocus, true)
+	b.clearIMEComposition(b.textInputFocus, true, true)
 	b.imeSync.invalidate()
 	b.textInputFocus = nil
 }
 
 func (b *Backend) onTextInputDone(ev wlime.Event) {
 	w := b.textInputFocus
-	if !b.canDeliverInput(w) {
+	if !b.canDeliverInput(w) || !w.textInputState.Active || w.textInputState.NoInputMethod {
+		if b.imeComposing && w != nil {
+			b.clearIMEComposition(w, true, true)
+		}
 		return
 	}
+	if b.imeComposing && (b.imeComposingClient != w.textInputState.Client || b.imeComposingGen != w.textInputGen) {
+		b.retireStaleIMEClient(w)
+	}
+	b.xkb.ResetCompose()
 	b.imeInDone = true
 	defer func() { b.imeInDone = false }()
 
-	// zwp_text_input_v3 order: clear existing preedit before deleting
-	// surrounding text or committing text, then install the new preedit.
+	// zwp_text_input_v3 order:
+	//  1. Remove/end existing preedit (physically deleting marked text before
+	//     delete_surrounding_text or empty commits so preedit characters are
+	//     never deleted as surrounding text or left stranded in the document).
+	//  2. Apply delete_surrounding_text against the clean document.
+	//  3. Insert commit_string.
+	//  4. Install the new preedit_string.
 	hasNewPreedit := ev.HasPreedit && ev.Preedit != ""
 	hasNewCommit := ev.HasCommit && ev.Commit != ""
 	if b.imeComposing && (ev.HasDelete || hasNewCommit || !hasNewPreedit) {
-		canceled := !ev.HasCommit && !ev.HasDelete && !hasNewPreedit
-		b.clearIMEComposition(w, canceled)
+		canceled := !hasNewCommit && !ev.HasDelete && !hasNewPreedit
+		discardClient := ev.HasDelete || !hasNewCommit
+		b.clearIMEComposition(w, canceled, discardClient)
 	}
-	if ev.HasDelete && w.textInputState.Purpose != driver.TextPurposePassword {
-		applyDeleteSurrounding(w, ev.DeleteBefore, ev.DeleteAfter)
+	if ev.HasDelete {
+		w.clientComposition.Reset()
+		if w.textInputState.Purpose != driver.TextPurposePassword {
+			applyDeleteSurrounding(w, ev.DeleteBefore, ev.DeleteAfter)
+		}
 	}
 	if hasNewCommit {
 		w.commitText(ev.Commit)
@@ -220,6 +264,8 @@ func (b *Backend) onTextInputDone(ev wlime.Event) {
 	}
 
 	b.imeComposing = true
+	b.imeComposingClient = w.textInputState.Client
+	b.imeComposingGen = w.textInputGen
 	begByte := clampByteOffset(ev.Preedit, ev.PreeditBeg)
 	endByte := clampByteOffset(ev.Preedit, ev.PreeditEnd)
 	if endByte < begByte {
@@ -263,15 +309,15 @@ func textInputContentType(p driver.TextInputPurpose) (hint, purpose uint32) {
 	}
 }
 
-func (b *Backend) populateSurrounding(st *wlime.State, w *window, t driver.TextInputState) {
+func (b *Backend) populateSurrounding(st *wlime.State, w *window, t driver.TextInputState) (nextSurr string, nextCur, nextAnc int, hasNext bool) {
 	if t.Purpose == driver.TextPurposePassword {
-		w.hasLastIMESurr = false
-		return
+		return "", 0, 0, false
 	}
 	text, cur, anc, ok := surroundingForTextInput(t)
-	if !ok {
-		w.hasLastIMESurr = false
-		return
+	// Wayland wire strings are NUL-terminated; omit unrepresentable text so
+	// wlx/ime clears stale surrounding context cleanly instead of failing marshalling.
+	if !ok || strings.IndexByte(text, 0) >= 0 {
+		return "", 0, 0, false
 	}
 	st.HasSurrounding = true
 	st.Surrounding = text
@@ -281,19 +327,27 @@ func (b *Backend) populateSurrounding(st *wlime.State, w *window, t driver.TextI
 	if changed && !b.imeInDone {
 		st.ChangeCause = zwp.TextInputV3ChangeCauseOther
 	}
-	w.lastIMESurr, w.lastIMECur, w.lastIMEAnc, w.hasLastIMESurr = text, cur, anc, true
+	return text, cur, anc, true
 }
 
 func (b *Backend) syncTextInput(w *window, reset bool) {
 	t := w.textInputState
+	if b.imeComposing && (!t.Active || t.NoInputMethod || reset || b.imeComposingClient != t.Client || b.imeComposingGen != w.textInputGen) {
+		b.retireStaleIMEClient(w)
+	}
 	if !t.Active || t.NoInputMethod {
-		b.imeComposing = false
 		w.hasLastIMESurr = false
 		st := wlime.State{Enabled: false}
 		if !reset && b.imeSync.matchesState(w, st) {
 			return
 		}
-		b.ime.Sync(st)
+		if b.ime == nil {
+			return
+		}
+		if err := b.ime.SyncErr(st); err != nil {
+			b.imeSync.invalidate()
+			return
+		}
 		b.imeSync.record(w, st, t)
 		return
 	}
@@ -311,10 +365,18 @@ func (b *Backend) syncTextInput(w *window, reset bool) {
 		CursorW:        int32(t.Caret.W),
 		CursorH:        int32(t.Caret.H),
 	}
-	b.populateSurrounding(&st, w, t)
+	nextSurr, nextCur, nextAnc, hasNext := b.populateSurrounding(&st, w, t)
 	if !reset && b.imeSync.matchesState(w, st) {
 		return
 	}
-	b.ime.Sync(st)
+	if b.ime == nil {
+		return
+	}
+	if err := b.ime.SyncErr(st); err != nil {
+		b.imeSync.invalidate()
+		w.hasLastIMESurr = false
+		return
+	}
+	w.lastIMESurr, w.lastIMECur, w.lastIMEAnc, w.hasLastIMESurr = nextSurr, nextCur, nextAnc, hasNext
 	b.imeSync.record(w, st, t)
 }

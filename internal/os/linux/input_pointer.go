@@ -3,10 +3,13 @@
 package linux
 
 import (
+	"math"
+
 	"ekesti.dev/wlx/proto/core"
 	"ekesti.dev/wlx/proto/wp"
 	wlxdg "ekesti.dev/wlx/proto/xdg"
 	wlseat "ekesti.dev/wlx/seat"
+	wlshm "ekesti.dev/wlx/shm"
 
 	"ekesti.dev/etch/internal/os/driver"
 )
@@ -75,6 +78,236 @@ func cursorToShape(c driver.Cursor) uint32 {
 	return wp.CursorShapeDeviceV1ShapeDefault
 }
 
+const (
+	cursorFallbackArrow uint8 = iota + 1
+	cursorFallbackText
+	cursorFallbackCrosshair
+	cursorFallbackResizeEW
+	cursorFallbackResizeNS
+)
+
+type fallbackCursorSpec struct {
+	hotX, hotY int32
+	rows       []string
+}
+
+var fallbackCursorSpecs = [...]fallbackCursorSpec{
+	cursorFallbackArrow: {
+		hotX: 1, hotY: 1,
+		rows: []string{
+			"oo..............",
+			"o#o.............",
+			"o##o............",
+			"o###o...........",
+			"o####o..........",
+			"o#####o.........",
+			"o######o........",
+			"o#######o.......",
+			"o########o......",
+			"o#########o.....",
+			"o##########o....",
+			"o#####oooooo....",
+			"o##o##o.........",
+			"o#o.o##o........",
+			"oo..o##o........",
+			".....o##o.......",
+			".....o##o.......",
+			"......oo........",
+		},
+	},
+	cursorFallbackText: {
+		hotX: 4, hotY: 8,
+		rows: []string{
+			"ooooooooo",
+			"o###o###o",
+			"ooo#o#ooo",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"ooo#o#ooo",
+			"o###o###o",
+			"ooooooooo",
+		},
+	},
+	cursorFallbackCrosshair: {
+		hotX: 8, hotY: 8,
+		rows: []string{
+			".......ooo.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			"oooooooo#oooooooo",
+			"o###############o",
+			"oooooooo#oooooooo",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......o#o.......",
+			".......ooo.......",
+		},
+	},
+	cursorFallbackResizeEW: {
+		hotX: 9, hotY: 5,
+		rows: []string{
+			"....o.........o....",
+			"...oo.........oo...",
+			"..o#o.........o#o..",
+			".o##ooooooooooo##o.",
+			"o#################o",
+			".o##ooooooooooo##o.",
+			"..o#o.........o#o..",
+			"...oo.........oo...",
+			"....o.........o....",
+		},
+	},
+	cursorFallbackResizeNS: {
+		hotX: 4, hotY: 9,
+		rows: []string{
+			"....o....",
+			"...o#o...",
+			"..o###o..",
+			".o#####o.",
+			"ooo###ooo",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"...o#o...",
+			"ooo###ooo",
+			".o#####o.",
+			"..o###o..",
+			"...o#o...",
+			"....o....",
+		},
+	},
+}
+
+func fallbackCursorKind(c driver.Cursor) uint8 {
+	switch c {
+	case driver.CursorText, driver.CursorVerticalText:
+		return cursorFallbackText
+	case driver.CursorCrosshair, driver.CursorCell:
+		return cursorFallbackCrosshair
+	case driver.CursorResizeE, driver.CursorResizeW, driver.CursorResizeEW, driver.CursorResizeColumn:
+		return cursorFallbackResizeEW
+	case driver.CursorResizeN, driver.CursorResizeS, driver.CursorResizeNS, driver.CursorResizeRow:
+		return cursorFallbackResizeNS
+	default:
+		return cursorFallbackArrow
+	}
+}
+
+func renderFallbackCursor(kind uint8, scale int32) (pix []byte, pw, ph int, hotX, hotY int32) {
+	if int(kind) <= 0 || int(kind) >= len(fallbackCursorSpecs) {
+		kind = cursorFallbackArrow
+	}
+	spec := fallbackCursorSpecs[kind]
+	s := max(int(scale), 1)
+	lw := len(spec.rows[0])
+	lh := len(spec.rows)
+	pw, ph = lw*s, lh*s
+	pix = make([]byte, pw*ph*4)
+	for ly, row := range spec.rows {
+		for lx := 0; lx < lw; lx++ {
+			var b, g, r, a byte
+			switch row[lx] {
+			case '#':
+				b, g, r, a = 18, 18, 22, 255
+			case 'o':
+				b, g, r, a = 255, 255, 255, 255
+			default:
+				continue
+			}
+			for dy := range s {
+				py := ly*s + dy
+				for dx := range s {
+					off := (py*pw + lx*s + dx) * 4
+					pix[off], pix[off+1], pix[off+2], pix[off+3] = b, g, r, a
+				}
+			}
+		}
+	}
+	return pix, pw, ph, spec.hotX, spec.hotY
+}
+
+func (b *Backend) fallbackCursorScale() int32 {
+	if !b.cursorSurf.IsZero() && b.cursorSurf.Version() < 3 {
+		return 1
+	}
+	scale := int32(1)
+	if b.pointerFocus != nil && b.pointerFocus.scale > 1.0 {
+		scale = int32(math.Ceil(b.pointerFocus.scale))
+	} else if b.outputs != nil {
+		if ms := b.outputs.MaxScale(nil); ms > 1 {
+			scale = ms
+		}
+	}
+	return max(1, min(scale, 3))
+}
+
+func (b *Backend) applyFallbackCursor(c driver.Cursor) {
+	if b.wl == nil || b.wl.Compositor.IsZero() || b.wl.Shm.IsZero() {
+		return
+	}
+	if b.cursorSurf.IsZero() {
+		surf, err := b.wl.Compositor.CreateSurface()
+		if err != nil {
+			return
+		}
+		b.cursorSurf = surf
+		b.cursorShm = wlshm.NewRing(b.wl.Shm, 4)
+		b.cursorCommitted = false
+	}
+	if b.cursorShm == nil {
+		b.cursorShm = wlshm.NewRing(b.wl.Shm, 4)
+	}
+	kind := fallbackCursorKind(c)
+	scale := b.fallbackCursorScale()
+	spec := fallbackCursorSpecs[kind]
+	if !b.cursorCommitted || b.cursorRenderedKind != kind || b.cursorRenderedScale != scale {
+		pix, pw, ph, _, _ := renderFallbackCursor(kind, scale)
+		if b.cursorSurf.Version() >= 3 {
+			_ = b.cursorSurf.SetBufferScale(scale)
+		}
+		if err := b.cursorShm.Present(b.cursorSurf, pix, pw*4, pw, ph, false, nil); err == nil {
+			b.cursorRenderedKind = kind
+			b.cursorRenderedScale = scale
+			b.cursorCommitted = true
+		} else if !b.cursorCommitted {
+			return
+		}
+	}
+	_ = b.seatMgr.SetCursorSurface(b.lastEnterSerial, b.cursorSurf, spec.hotX, spec.hotY)
+}
+
+func (b *Backend) destroyCursorSurface() {
+	if b.cursorShm != nil {
+		b.cursorShm.Close()
+		b.cursorShm = nil
+	}
+	destroyProtocolObject(&b.cursorSurf)
+	b.cursorRenderedKind = 0
+	b.cursorRenderedScale = 0
+	b.cursorCommitted = false
+}
+
 func (b *Backend) applyCursor(c driver.Cursor) {
 	if b.seatMgr == nil || b.lastEnterSerial == 0 {
 		return
@@ -83,7 +316,11 @@ func (b *Backend) applyCursor(c driver.Cursor) {
 		_ = b.seatMgr.HideCursor(b.lastEnterSerial)
 		return
 	}
-	_ = b.seatMgr.SetCursorShape(b.lastEnterSerial, cursorToShape(c))
+	if b.seatMgr.HasCursorShape() {
+		_ = b.seatMgr.SetCursorShape(b.lastEnterSerial, cursorToShape(c))
+		return
+	}
+	b.applyFallbackCursor(c)
 }
 
 // evdevButtonToEtch maps primary/secondary/middle evdev mouse buttons to
@@ -167,6 +404,25 @@ func (b *Backend) onPointerEnter(serial uint32, surf core.Surface, x, y float64)
 }
 
 func (b *Backend) onPointerLeave(_ uint32, _ core.Surface) {
+	b.clearPointerFocus(false)
+}
+
+func (b *Backend) resetPointerState() {
+	b.clearPointerFocus(true)
+	b.lastEnterSerial = 0
+	b.lastButtonSerial = 0
+	if b.lastPressButtonMask != 0 {
+		b.lastPressButtonMask = 0
+		b.lastPressSerial = 0
+	}
+	if b.lastUserEventKind == userEventPointer {
+		b.lastUserEventSerial = 0
+		b.lastUserEventKind = userEventNone
+	}
+}
+
+func (b *Backend) clearPointerFocus(releaseButtons bool) {
+	pressed := b.pointerButtons &^ b.swallowedButtons
 	b.pointerButtons = 0
 	b.swallowedButtons = 0
 	if cs := b.chromePointer; cs != nil {
@@ -178,6 +434,26 @@ func (b *Backend) onPointerLeave(_ uint32, _ core.Surface) {
 	b.pointerFocus = nil
 	if w == nil {
 		return
+	}
+	if releaseButtons && pressed != 0 && b.canDeliverInput(w) {
+		rem := pressed
+		for _, btn := range [...]int{etchMouseLeft, etchMouseRight, etchMouseMiddle} {
+			mask := uint8(1 << btn)
+			if rem&mask == 0 {
+				continue
+			}
+			rem &^= mask
+			w.send(driver.SurfaceEvent{
+				Kind:      driver.PointerUp,
+				X:         b.pointerX,
+				Y:         b.pointerY,
+				Button:    btn,
+				Buttons:   rem,
+				Mods:      b.mods,
+				Pointer:   driver.PointerMouse,
+				Timestamp: driver.MonotonicNow(),
+			})
+		}
 	}
 	w.resetScroll()
 	w.resizeEdge = wlxdg.ToplevelResizeEdgeNone
@@ -206,9 +482,10 @@ func (b *Backend) onPointerMotion(_ uint32, x, y float64) {
 
 func (b *Backend) onPointerButton(serial, ms, evBtn uint32, pressed bool) {
 	b.lastButtonSerial = serial
-	b.lastInputSerial = serial
+	b.noteInputSerial(serial)
 	if pressed {
 		b.lastPressSerial = serial
+		b.recordUserEventSerial(serial, userEventPointer)
 	}
 
 	if key, ok := evdevSideButtonKey(evBtn); ok {
@@ -250,7 +527,7 @@ func (b *Backend) onPointerButton(serial, ms, evBtn uint32, pressed bool) {
 		return
 	}
 	if cs != nil {
-		cs.onPointerButton(btn, pressed, b.pointerX, b.pointerY)
+		cs.onPointerButton(btn, pressed, b.pointerX, b.pointerY, serial)
 		return
 	}
 
@@ -263,7 +540,7 @@ func (b *Backend) onPointerButton(serial, ms, evBtn uint32, pressed bool) {
 	if pressed {
 		if btn == etchMouseLeft && w.resizeEdge != wlxdg.ToplevelResizeEdgeNone {
 			b.swallowedButtons |= mask
-			w.startResize(w.resizeEdge)
+			w.startResize(w.resizeEdge, serial)
 			return
 		}
 		clicks = w.clicks.Press(btn, b.pointerX, b.pointerY, ms, b.doubleClick())

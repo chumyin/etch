@@ -179,14 +179,18 @@ func resolveWindowButtons(b *Backend) (buttons []string, leading bool) {
 	}
 }
 
-func (w *window) initTitleBarControls() {
+func (w *window) wantsTitleBarControls() bool {
 	if w.opts == nil || w.opts.HideWindowButtons || w.opts.Frameless || w.opts.Flyout != nil || w.opts.Panel {
-		return
+		return false
 	}
 	if w.opts.TitleBarStyle != "hidden" && w.opts.TitleBarStyle != "hiddenInset" {
-		return
+		return false
 	}
-	if isTilingDesktop() {
+	return !isTilingDesktop()
+}
+
+func (w *window) initTitleBarControls() {
+	if !w.wantsTitleBarControls() || w.surface.IsZero() {
 		return
 	}
 	btns, isLeading := resolveWindowButtons(w.b)
@@ -199,13 +203,14 @@ func (w *window) initTitleBarControls() {
 		h = titleBarDefaultHeight
 	}
 	ov := &windowButtonsOverlay{
-		w:          w,
-		buttons:    btns,
-		leading:    isLeading,
-		width:      stripWidth(len(btns)),
-		height:     h,
-		hoverIdx:   -1,
-		pressedIdx: -1,
+		w:           w,
+		buttons:     btns,
+		leading:     isLeading,
+		width:       stripWidth(len(btns)),
+		height:      h,
+		hoverIdx:    -1,
+		pressedIdx:  -1,
+		themeSource: w.buttonsTheme,
 	}
 	if !ov.layer.initSubsurface(w.b, w.surface, ov) {
 		return
@@ -215,7 +220,48 @@ func (w *window) initTitleBarControls() {
 		ov.setIgnoreMouse(true)
 	}
 	ov.reposition()
-	ov.render()
+	if w.visible && !w.fullscreen {
+		ov.render()
+	}
+}
+
+func (w *window) reconcileTitleBarControls() {
+	if w.closed {
+		return
+	}
+	want := w.wantsTitleBarControls()
+	var btns []string
+	if want {
+		btns, _ = resolveWindowButtons(w.b)
+	}
+	switch {
+	case !want || len(btns) == 0:
+		if w.controls == nil {
+			return
+		}
+		w.controls.destroy()
+		w.controls = nil
+		if w.h != nil {
+			w.h.TitleBarChanged()
+		}
+	case w.controls == nil:
+		w.initTitleBarControls()
+		if w.controls == nil {
+			return
+		}
+		if w.visible && w.configured && !w.surface.IsZero() {
+			_ = w.surface.Commit()
+			w.b.flush()
+		}
+		if w.h != nil {
+			w.h.TitleBarChanged()
+		}
+	default:
+		w.controls.reloadLayout()
+		if w.h != nil {
+			w.h.TitleBarChanged()
+		}
+	}
 }
 
 func (ov *windowButtonsOverlay) reposition() {
@@ -248,7 +294,7 @@ func (ov *windowButtonsOverlay) setIgnoreMouse(ignore bool) {
 	if !ignore {
 		wlsurf.ClearInputRegion(ov.layer.surface)
 	} else {
-		setInputRegion(ov.w.b.wl.Compositor, ov.layer.surface, nil)
+		wlsurf.SetInputRegion(ov.w.b.wl.Compositor, ov.layer.surface, nil)
 	}
 	ov.layer.commit()
 }
@@ -265,11 +311,13 @@ func (ov *windowButtonsOverlay) reloadLayout() {
 		return
 	}
 	ov.reposition()
-	ov.render()
-	if !ov.w.surface.IsZero() {
-		// wl_subsurface.set_position takes effect on the next parent commit.
-		_ = ov.w.surface.Commit()
-		ov.w.b.flush()
+	if ov.w.visible && !ov.w.fullscreen {
+		ov.render()
+		if ov.w.configured && !ov.w.surface.IsZero() {
+			// wl_subsurface.set_position takes effect on the next parent commit.
+			_ = ov.w.surface.Commit()
+			ov.w.b.flush()
+		}
 	}
 }
 
@@ -321,7 +369,7 @@ func (ov *windowButtonsOverlay) onPointerLeave() {
 	}
 }
 
-func (ov *windowButtonsOverlay) onPointerButton(btn int, pressed bool, x, y float64) {
+func (ov *windowButtonsOverlay) onPointerButton(btn int, pressed bool, x, y float64, _ uint32) {
 	if btn != etchMouseLeft {
 		return
 	}
@@ -553,15 +601,15 @@ func (bar *csdTitleBar) onPointerLeave() {
 	}
 }
 
-func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64) {
+func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64, serial uint32) {
 	w := bar.w
 	if w == nil || w.closed || w.xdgToplevel.IsZero() {
 		return
 	}
 	b := w.b
 	if btn == etchMouseRight {
-		if pressed && !b.seat().IsZero() && b.lastButtonSerial != 0 {
-			_ = w.xdgToplevel.ShowWindowMenu(b.seat(), b.lastButtonSerial, int32(x), int32(y)-int32(bar.height))
+		if pressed && !b.seat().IsZero() && serial != 0 {
+			_ = w.xdgToplevel.ShowWindowMenu(b.seat(), serial, int32(x), int32(y)-int32(bar.height))
 			b.flush()
 		}
 		return
@@ -579,7 +627,7 @@ func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64) {
 	}
 	bar.pressedKind = ""
 	if edge := bar.resizeEdgeAt(x, y); edge != wlxdg.ToplevelResizeEdgeNone {
-		w.startResize(edge)
+		w.startResize(edge, serial)
 		return
 	}
 	if kind := bar.buttonAt(x, y); kind != "" {
@@ -592,10 +640,7 @@ func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64) {
 		w.invokeControlButton(winBtnMaximize)
 		return
 	}
-	if w.movable && !b.seat().IsZero() && b.lastButtonSerial != 0 {
-		_ = w.xdgToplevel.Move(b.seat(), b.lastButtonSerial)
-		b.flush()
-	}
+	w.startMove(serial)
 }
 
 func (*csdTitleBar) onKey(driver.Key, bool) {}

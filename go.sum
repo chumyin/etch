@@ -4,6 +4,8 @@ ekesti.dev/wlx v0.0.0-20261220115927-4bad959390be h1:OhOjnqzDaSXw/z4wG6QUpcS3DHZ
 ekesti.dev/wlx v0.0.0-20261220115927-4bad959390be/go.mod h1:XlAOxvE31sMwKbwXHNYMFDBAM331HLpHtnovcj62//s=
 ekesti.dev/wlx v0.0.0-20261221130824-e94f73a2973f h1:jOBT0zqBYHmute5upvV07eZCDr+mU+kmyFyXMJ+c98s=
 ekesti.dev/wlx v0.0.0-20261221130824-e94f73a2973f/go.mod h1:XlAOxvE31sMwKbwXHNYMFDBAM331HLpHtnovcj62//s=
+ekesti.dev/wlx v0.0.0-20261221144515-789996baba29 h1:psP/jj/W9XExFHRhvFhYzlwwh6uGm5ha8j7d1W4YGjs=
+ekesti.dev/wlx v0.0.0-20261221144515-789996baba29/go.mod h1:XlAOxvE31sMwKbwXHNYMFDBAM331HLpHtnovcj62//s=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=

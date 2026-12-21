@@ -1,8 +1,8 @@
 package input
 
 import (
-	"fmt"
 	"ekesti.dev/etch/gfx/geom"
+	"fmt"
 	"testing"
 	"unicode/utf16"
 )
@@ -278,5 +278,123 @@ func TestTextContextDeleteRange(t *testing.T) {
 	d.sel = TextSelection{Range: TextRange{Start: 3, End: 3}} // after the first 𝕏
 	if got := ClientDeleteRange(d, -1, 1); got != (TextRange{Start: 1, End: 3}) {
 		t.Errorf("deleting an astral character = %v", got)
+	}
+}
+
+// mutatingTextDoc applies ReplaceText, SetMarkedText, and UnmarkText directly
+// to its UTF-16 backing buffer to model TextBuffer behavior during IME transactions.
+type mutatingTextDoc struct {
+	u16    []uint16
+	sel    TextSelection
+	mark   TextRange
+	marked bool
+}
+
+func newMutatingTextDoc(s string) *mutatingTextDoc {
+	u := utf16.Encode([]rune(s))
+	return &mutatingTextDoc{u16: u, sel: TextSelection{Range: TextRange{Start: len(u), End: len(u)}}}
+}
+
+func (d *mutatingTextDoc) text() string { return string(utf16.Decode(d.u16)) }
+
+func (d *mutatingTextDoc) TextForRange(r TextRange) (string, TextRange) {
+	r = NormalizeTextRange(r)
+	r.Start, r.End = min(r.Start, len(d.u16)), min(r.End, len(d.u16))
+	return string(utf16.Decode(d.u16[r.Start:r.End])), r
+}
+
+func (d *mutatingTextDoc) Selection() TextSelection       { return d.sel }
+func (d *mutatingTextDoc) MarkedRange() (TextRange, bool) { return d.mark, d.marked }
+func (d *mutatingTextDoc) UnmarkText()                    { d.marked = false; d.mark = TextRange{} }
+func (d *mutatingTextDoc) BoundsForRange(TextRange) (geom.RectF, TextRange, bool) {
+	return geom.RectF{}, TextRange{}, false
+}
+func (d *mutatingTextDoc) IndexForPoint(float64, float64) (int, bool) { return 0, false }
+
+func (d *mutatingTextDoc) splice(r TextRange, s string) int {
+	r = NormalizeTextRange(r)
+	a, e := min(r.Start, len(d.u16)), min(r.End, len(d.u16))
+	ins := utf16.Encode([]rune(s))
+	next := make([]uint16, 0, a+len(ins)+(len(d.u16)-e))
+	next = append(next, d.u16[:a]...)
+	next = append(next, ins...)
+	next = append(next, d.u16[e:]...)
+	d.u16 = next
+	return a + len(ins)
+}
+
+func (d *mutatingTextDoc) ReplaceText(r *TextRange, s string) {
+	rep := d.sel.Range
+	if r != nil {
+		rep = *r
+	} else if d.marked {
+		rep = d.mark
+	}
+	caret := d.splice(rep, s)
+	d.sel = TextSelection{Range: TextRange{Start: caret, End: caret}}
+	d.marked = false
+	d.mark = TextRange{}
+}
+
+func (d *mutatingTextDoc) SetMarkedText(r *TextRange, s string, sel TextRange) {
+	rep := d.sel.Range
+	if r != nil {
+		rep = *r
+	} else if d.marked {
+		rep = d.mark
+	}
+	rep = NormalizeTextRange(rep)
+	a := min(rep.Start, len(d.u16))
+	end := d.splice(rep, s)
+	if end > a {
+		d.marked = true
+		d.mark = TextRange{Start: a, End: end}
+	} else {
+		d.marked = false
+		d.mark = TextRange{}
+	}
+	d.sel = TextSelection{Range: TextRange{Start: a + sel.Start, End: a + sel.End}}
+}
+
+func TestInputCompositionCancelBeforeDeleteAndCommit(t *testing.T) {
+	t.Parallel()
+
+	// Nil-client safety.
+	var nilComp InputComposition
+	nilComp.End(nil)
+	nilComp.Cancel(nil)
+	nilComp.Replace(nil, nil, "x")
+
+	// Preedit "nihao" after "hello", then Wayland done transaction:
+	// 1. Physically remove old preedit -> "hello" with caret at 5.
+	// 2. Delete 2 surrounding runes before caret -> "hel" with caret at 3.
+	// 3. Commit "你好" -> "hel你好" with caret at 5.
+	// 4. Install new preedit "ma" -> "hel你好ma" with mark [5,7).
+	doc := newMutatingTextDoc("hello")
+	comp := &InputComposition{}
+	doc.SetMarkedText(nil, "nihao", TextRange{Start: 0, End: 5})
+	if doc.text() != "hellonihao" {
+		t.Fatalf("after SetMarkedText = %q", doc.text())
+	}
+
+	comp.Cancel(doc)
+	if doc.text() != "hello" || doc.marked || doc.sel.Caret() != 5 {
+		t.Fatalf("after Cancel: text=%q marked=%v caret=%d", doc.text(), doc.marked, doc.sel.Caret())
+	}
+
+	delRange := ClientDeleteRange(doc, -2, 2)
+	doc.ReplaceText(&delRange, "")
+	if doc.text() != "hel" || doc.sel.Caret() != 3 {
+		t.Fatalf("after delete surrounding: text=%q caret=%d", doc.text(), doc.sel.Caret())
+	}
+
+	comp.Replace(doc, nil, "你好")
+	if doc.text() != "hel你好" || doc.sel.Caret() != 5 {
+		t.Fatalf("after commit: text=%q caret=%d", doc.text(), doc.sel.Caret())
+	}
+
+	doc.SetMarkedText(nil, "ma", TextRange{Start: 0, End: 2})
+	if doc.text() != "hel你好ma" || !doc.marked || doc.mark != (TextRange{Start: 5, End: 7}) {
+		t.Fatalf("after new preedit: text=%q marked=%v mark=%v", doc.text(), doc.marked, doc.mark)
 	}
 }

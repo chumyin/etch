@@ -89,9 +89,86 @@ func xkbModsToDriver(m wlxkb.Modifiers) driver.Modifiers {
 	return out
 }
 
+func filterPrintableUTF8(s string) string {
+	if s == "" {
+		return ""
+	}
+	// Filter ASCII control characters (Ctrl+C, Enter, Backspace, etc.).
+	if r, size := utf8.DecodeRuneInString(s); size > 0 && r >= ' ' && r != asciiDEL {
+		return s
+	}
+	return ""
+}
+
+// evdevFallbackKey translates raw Linux evdev keycodes when no valid XKB keymap
+// is available (e.g. WL_KEYBOARD_KEYMAP_FORMAT_NO_KEYMAP or invalid keymap).
+func evdevFallbackKey(evdevKey uint32) (sym uint32, key driver.Key) {
+	switch evdevKey {
+	case evdevKeyLeftShift:
+		return xkbKeyShiftL, driver.KeyUnknown
+	case evdevKeyRightShift:
+		return xkbKeyShiftR, driver.KeyUnknown
+	case evdevKeyLeftCtrl:
+		return xkbKeyControlL, driver.KeyUnknown
+	case evdevKeyRightCtrl:
+		return xkbKeyControlR, driver.KeyUnknown
+	case evdevKeyLeftAlt:
+		return xkbKeyAltL, driver.KeyUnknown
+	case evdevKeyRightAlt:
+		return xkbKeyAltR, driver.KeyUnknown
+	case evdevKeyLeftMeta:
+		return xkbKeySuperL, driver.KeyUnknown
+	case evdevKeyRightMeta:
+		return xkbKeySuperR, driver.KeyUnknown
+	case 1: // KEY_ESC
+		return 0, driver.KeyEscape
+	case 14: // KEY_BACKSPACE
+		return 0, driver.KeyBackspace
+	case 15: // KEY_TAB
+		return 0, driver.KeyTab
+	case 28, 96: // KEY_ENTER, KEY_KPENTER
+		return 0, driver.KeyEnter
+	case 57: // KEY_SPACE
+		return 0, driver.KeySpace
+	case 102: // KEY_HOME
+		return 0, driver.KeyHome
+	case 103: // KEY_UP
+		return 0, driver.KeyUp
+	case 104: // KEY_PAGEUP
+		return 0, driver.KeyPageUp
+	case 105: // KEY_LEFT
+		return 0, driver.KeyLeft
+	case 106: // KEY_RIGHT
+		return 0, driver.KeyRight
+	case 107: // KEY_END
+		return 0, driver.KeyEnd
+	case 108: // KEY_DOWN
+		return 0, driver.KeyDown
+	case 109: // KEY_PAGEDOWN
+		return 0, driver.KeyPageDown
+	case 110: // KEY_INSERT
+		return 0, driver.KeyInsert
+	case 111: // KEY_DELETE
+		return 0, driver.KeyDelete
+	case 127: // KEY_COMPOSE / Menu
+		return 0, driver.KeyContextMenu
+	}
+	if evdevKey >= 59 && evdevKey <= 68 { // F1..F10
+		return 0, driver.KeyF1 + driver.Key(evdevKey-59)
+	}
+	if evdevKey == 87 {
+		return 0, driver.KeyF11
+	}
+	if evdevKey == 88 {
+		return 0, driver.KeyF12
+	}
+	return 0, driver.KeyForScancode(uint16(evdevKey))
+}
+
 func translateXKBKey(x *wlxkb.State, evdevKey uint32) (sym uint32, key driver.Key, text string) {
 	if !x.Ready() {
-		return 0, driver.KeyForScancode(uint16(evdevKey)), ""
+		sym, key = evdevFallbackKey(evdevKey)
+		return sym, key, ""
 	}
 	sym = x.KeySym(evdevKey)
 	key = keysymToKey(sym, x)
@@ -104,12 +181,7 @@ func translateXKBKey(x *wlxkb.State, evdevKey uint32) (sym uint32, key driver.Ke
 			key = keysymToKey(baseSym, x)
 		}
 	}
-	if s := x.UTF8(evdevKey); s != "" {
-		// Filter ASCII control characters (Ctrl+C, Enter, Backspace, etc.).
-		if r, size := utf8.DecodeRuneInString(s); size > 0 && r >= ' ' && r != asciiDEL {
-			text = s
-		}
-	}
+	text = filterPrintableUTF8(x.UTF8(evdevKey))
 	return sym, key, text
 }
 

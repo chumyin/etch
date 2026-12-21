@@ -81,11 +81,13 @@ func (n *Network) Watch() {
 		}
 	}
 	_, err1 := n.bus.subscribeSystem(signalFilter{
+		Sender: nmDest,
 		Path:   nmPath,
 		Iface:  nmIface,
 		Member: "StateChanged",
 	}, func(*dbus.Signal) { emitIfChanged() })
 	_, err2 := n.bus.subscribeSystem(signalFilter{
+		Sender: nmDest,
 		Path:   nmPath,
 		Iface:  dbusPropsIface,
 		Member: "PropertiesChanged",

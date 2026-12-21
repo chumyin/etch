@@ -3,6 +3,8 @@
 package xdg
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -57,6 +59,19 @@ var (
 
 type portalResponseFunc func(code uint32, results map[string]dbus.Variant)
 
+type portalRequest struct {
+	owner string
+	done  portalResponseFunc
+}
+
+func portalRandomToken(prefix string) (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(b[:]), nil
+}
+
 type portalDerivedSettings struct {
 	colorScheme   uint32
 	colorSchemeOK bool
@@ -87,15 +102,17 @@ type Portal struct {
 	ownerListening       bool
 	requestListening     bool
 	settingsWatchStarted bool
+	settingsLoading      bool
 	settingsListening    bool
 	settingsLoaded       bool
 	settingsAvailable    bool
+	settingsHadButtons   bool
 	settingsGen          uint64
+	settingsLoadGen      uint64
 	settingsCache        map[string]map[string]dbus.Variant
 	derived              portalDerivedSettings
 	unsubs               []func()
-	nextToken            int
-	requests             map[dbus.ObjectPath]portalResponseFunc
+	requests             map[dbus.ObjectPath]portalRequest
 	settingsListeners    []func(ns, key string, val dbus.Variant)
 
 	shortcuts portalShortcuts
@@ -105,7 +122,7 @@ type Portal struct {
 func NewPortal(bus *Bus) *Portal {
 	return &Portal{
 		bus:      bus,
-		requests: map[dbus.ObjectPath]portalResponseFunc{},
+		requests: map[dbus.ObjectPath]portalRequest{},
 	}
 }
 
@@ -235,6 +252,7 @@ func (p *Portal) ensureSettingsWatch() error {
 	}
 	return p.subscribeOnce(&p.settingsListening, func() ([]func(), error) {
 		unsub, err := p.bus.subscribeSession(signalFilter{
+			Sender: PortalDest,
 			Path:   PortalPath,
 			Iface:  SettingsPortalIface,
 			Member: "SettingChanged",
@@ -247,7 +265,7 @@ func (p *Portal) ensureSettingsWatch() error {
 }
 
 func (p *Portal) handleSettingChanged(sig *dbus.Signal) {
-	if len(sig.Body) < 3 {
+	if sig == nil || len(sig.Body) < 3 {
 		return
 	}
 	ns, ok1 := sig.Body[0].(string)
@@ -258,6 +276,10 @@ func (p *Portal) handleSettingChanged(sig *dbus.Signal) {
 	val, _ := sig.Body[2].(dbus.Variant)
 
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
 	p.settingsGen++
 	if p.settingsLoaded && isCachedSettingsNS(ns) {
 		if p.settingsCache == nil {
@@ -269,6 +291,7 @@ func (p *Portal) handleSettingChanged(sig *dbus.Signal) {
 		p.settingsCache[ns][key] = val
 		p.settingsAvailable = true
 		p.rebuildDerivedSettingsLocked()
+		p.settingsHadButtons = p.derived.buttonStart != "" || p.derived.buttonEnd != ""
 	}
 	listeners := slices.Clone(p.settingsListeners)
 	p.mu.Unlock()
@@ -278,7 +301,7 @@ func (p *Portal) handleSettingChanged(sig *dbus.Signal) {
 	}
 }
 
-func (p *Portal) loadSettingsCache() bool {
+func (p *Portal) loadSettingsCache(expectedLoadGen uint64) bool {
 	p.settingsLoadMu.Lock()
 	defer p.settingsLoadMu.Unlock()
 
@@ -288,11 +311,19 @@ func (p *Portal) loadSettingsCache() bool {
 			p.mu.Unlock()
 			return false
 		}
+		if expectedLoadGen != 0 && p.settingsLoadGen != expectedLoadGen {
+			p.mu.Unlock()
+			return false
+		}
 		if p.settingsLoaded {
+			if expectedLoadGen != 0 && p.settingsLoadGen == expectedLoadGen {
+				p.settingsLoading = false
+			}
 			p.mu.Unlock()
 			return true
 		}
 		gen := p.settingsGen
+		loadGen := p.settingsLoadGen
 		p.mu.Unlock()
 
 		_, obj, err := p.rawSessionObj()
@@ -303,17 +334,20 @@ func (p *Portal) loadSettingsCache() bool {
 		callErr := obj.Call(SettingsPortalIface+".ReadAll", 0, portalSettingsNamespaces).Store(&all)
 
 		p.mu.Lock()
-		if p.closed {
+		if p.closed || p.settingsLoadGen != loadGen {
 			p.mu.Unlock()
 			return false
 		}
 		if p.settingsGen != gen {
-			// A SettingChanged or NameOwnerChanged arrived while ReadAll was in flight;
+			// A SettingChanged arrived while ReadAll was in flight;
 			// retry once so we never overwrite newer values with a stale snapshot.
 			p.mu.Unlock()
 			continue
 		}
 		p.settingsLoaded = true
+		if expectedLoadGen != 0 {
+			p.settingsLoading = false
+		}
 		if callErr == nil {
 			p.settingsAvailable = true
 			p.settingsCache = all
@@ -329,13 +363,13 @@ func (p *Portal) loadSettingsCache() bool {
 }
 
 // settingsCachedOrPending reports whether the live portal settings cache is
-// ready to read, or whether WatchSettings is already warming it asynchronously
+// ready to read, or whether an async settings load is currently in flight
 // (in which case startup readers should return safe defaults without blocking
-// on D-Bus roundtrips; listeners are notified once async warmup finishes).
+// on D-Bus roundtrips; listeners are notified on the main thread once loaded).
 func (p *Portal) settingsCachedOrPending() (ready, pending bool) {
 	p.mu.Lock()
 	ready = p.settingsLoaded
-	pending = !ready && p.settingsWatchStarted && !p.closed
+	pending = !ready && p.settingsLoading && !p.closed
 	p.mu.Unlock()
 	return ready, pending
 }
@@ -354,7 +388,7 @@ func (p *Portal) ensureSettingsCached() bool {
 	if p.ensureSettingsWatch() != nil {
 		return false
 	}
-	return p.loadSettingsCache()
+	return p.loadSettingsCache(0)
 }
 
 func (p *Portal) rebuildDerivedSettingsLocked() {
@@ -460,6 +494,56 @@ func (p *Portal) readSettingString(namespace, key string) (string, bool) {
 	return toString(v)
 }
 
+func (p *Portal) startSettingsLoadLocked() (uint64, bool) {
+	if p.closed {
+		return 0, false
+	}
+	p.settingsLoadGen++
+	p.settingsLoading = true
+	p.bgWG.Add(1)
+	return p.settingsLoadGen, true
+}
+
+func (p *Portal) runSettingsLoad(loadGen uint64) {
+	defer p.bgWG.Done()
+	defer func() {
+		p.mu.Lock()
+		if p.settingsLoadGen == loadGen {
+			p.settingsLoading = false
+		}
+		p.mu.Unlock()
+	}()
+	if p.ensureSettingsWatch() != nil {
+		return
+	}
+	if !p.loadSettingsCache(loadGen) {
+		return
+	}
+	p.bus.post(func() {
+		p.notifySettingsLoaded(loadGen)
+	})
+}
+
+func (p *Portal) notifySettingsLoaded(loadGen uint64) {
+	p.mu.Lock()
+	if p.closed || p.settingsLoadGen != loadGen || !p.settingsLoaded || !p.settingsAvailable {
+		p.mu.Unlock()
+		return
+	}
+	hasButtons := p.derived.buttonStart != "" || p.derived.buttonEnd != ""
+	notifyButtons := hasButtons || p.settingsHadButtons
+	p.settingsHadButtons = hasButtons
+	listeners := slices.Clone(p.settingsListeners)
+	p.mu.Unlock()
+
+	for _, l := range listeners {
+		l(AppearanceSettingsNS, "color-scheme", dbus.Variant{})
+		if notifyButtons {
+			l(GnomeWMSettingsNS, "button-layout", dbus.Variant{})
+		}
+	}
+}
+
 // WatchSettings subscribes to SettingChanged signals from the Settings portal
 // and warms the live settings cache asynchronously so startup does not block on
 // D-Bus roundtrips.
@@ -473,32 +557,18 @@ func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 		return
 	}
 	p.settingsListeners = append(p.settingsListeners, fn)
-	start := !p.settingsWatchStarted
-	if start {
+	var (
+		start   bool
+		loadGen uint64
+	)
+	if !p.settingsWatchStarted {
 		p.settingsWatchStarted = true
-		p.bgWG.Add(1)
+		loadGen, start = p.startSettingsLoadLocked()
 	}
 	p.mu.Unlock()
 
 	if start {
-		go func() {
-			defer p.bgWG.Done()
-			if p.ensureSettingsWatch() == nil && p.loadSettingsCache() {
-				p.mu.Lock()
-				avail := p.settingsAvailable
-				hasButtons := p.derived.buttonStart != "" || p.derived.buttonEnd != ""
-				listeners := slices.Clone(p.settingsListeners)
-				p.mu.Unlock()
-				if avail && len(listeners) > 0 {
-					for _, l := range listeners {
-						l(AppearanceSettingsNS, "color-scheme", dbus.Variant{})
-						if hasButtons {
-							l(GnomeWMSettingsNS, "button-layout", dbus.Variant{})
-						}
-					}
-				}
-			}
-		}()
+		go p.runSettingsLoad(loadGen)
 	}
 }
 
@@ -739,20 +809,10 @@ func portalReducesMotion(all map[string]map[string]dbus.Variant) bool {
 func (p *Portal) ensureRequestListener() error {
 	if err := p.subscribeOnce(&p.requestListening, func() ([]func(), error) {
 		unsubResp, err := p.bus.subscribeSession(signalFilter{
+			Sender: PortalDest,
 			Iface:  PortalRequestIface,
 			Member: "Response",
-		}, func(sig *dbus.Signal) {
-			p.mu.Lock()
-			done := p.requests[sig.Path]
-			delete(p.requests, sig.Path)
-			p.mu.Unlock()
-			if done == nil || len(sig.Body) < 2 {
-				return
-			}
-			code, _ := toUint32(sig.Body[0])
-			results, _ := sig.Body[1].(map[string]dbus.Variant)
-			done(code, results)
-		})
+		}, p.handleRequestResponse)
 		if err != nil {
 			return nil, err
 		}
@@ -764,29 +824,83 @@ func (p *Portal) ensureRequestListener() error {
 	return nil
 }
 
-func (p *Portal) handlePortalOwnerChanged(_, newOwner string) {
+func (p *Portal) handleRequestResponse(sig *dbus.Signal) {
+	if sig == nil || sig.Sender == "" || len(sig.Body) < 2 {
+		return
+	}
+	code, ok1 := sig.Body[0].(uint32)
+	results, ok2 := sig.Body[1].(map[string]dbus.Variant)
+	if !ok1 || !ok2 {
+		return
+	}
+	p.mu.Lock()
+	req, ok := p.requests[sig.Path]
+	if !ok || (req.owner != "" && sig.Sender != req.owner) {
+		p.mu.Unlock()
+		return
+	}
+	delete(p.requests, sig.Path)
+	p.mu.Unlock()
+	if req.done != nil {
+		req.done(code, results)
+	}
+}
+
+func (p *Portal) handlePortalOwnerChanged(oldOwner, newOwner string) {
 	p.mu.Lock()
 	closed := p.closed
 	p.registered = false
 	p.settingsLoaded = false
+	p.settingsLoading = false
 	p.settingsAvailable = false
 	p.settingsCache = nil
+	p.derived = portalDerivedSettings{}
 	p.settingsGen++
-	pending := p.requests
-	p.requests = map[dbus.ObjectPath]portalResponseFunc{}
-	p.shortcuts.session = ""
-	p.shortcuts.busy = false
-	p.shortcuts.stale = false
-	p.shortcuts.gen++
-	hasShortcuts := len(p.shortcuts.shortcuts) > 0
-	p.mu.Unlock()
+	p.settingsLoadGen++
 
-	for _, done := range pending {
-		if done != nil {
-			done(portalRespOther, nil)
+	var pending []portalResponseFunc
+	if oldOwner != "" {
+		for path, req := range p.requests {
+			if req.owner == "" || req.owner == oldOwner || (newOwner != "" && req.owner != newOwner) {
+				if req.done != nil {
+					pending = append(pending, req.done)
+				}
+				delete(p.requests, path)
+			}
+		}
+	} else if newOwner != "" {
+		for path, req := range p.requests {
+			if req.owner == "" {
+				req.owner = newOwner
+				p.requests[path] = req
+			}
 		}
 	}
-	if !closed && newOwner != "" && hasShortcuts {
+
+	var (
+		reloadSettings bool
+		loadGen        uint64
+	)
+	if !closed && newOwner != "" && p.settingsWatchStarted {
+		loadGen, reloadSettings = p.startSettingsLoadLocked()
+	}
+
+	if oldOwner != "" {
+		p.shortcuts.session = ""
+		p.shortcuts.busy = false
+		p.shortcuts.stale = false
+		p.shortcuts.gen++
+	}
+	resyncShortcuts := !closed && newOwner != "" && len(p.shortcuts.shortcuts) > 0 && p.shortcuts.session == "" && !p.shortcuts.busy
+	p.mu.Unlock()
+
+	if reloadSettings {
+		go p.runSettingsLoad(loadGen)
+	}
+	for _, done := range pending {
+		done(portalRespOther, nil)
+	}
+	if resyncShortcuts {
 		if err := p.syncShortcuts(); err != nil {
 			log.Printf("etch: global shortcuts resync after portal restart: %v", err)
 		}
@@ -819,15 +933,19 @@ func (p *Portal) CallRequest(
 		return "", err
 	}
 
+	token, err := portalRandomToken("etch_")
+	if err != nil {
+		return "", err
+	}
+	owner := p.bus.sessionOwner(PortalDest)
+
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return "", errPortalClosed
 	}
-	p.nextToken++
-	token := "etch" + strconv.Itoa(p.nextToken)
 	expectedPath := dbus.ObjectPath(string(PortalPath) + "/request/" + portalSenderName(conn) + "/" + token)
-	p.requests[expectedPath] = done
+	p.requests[expectedPath] = portalRequest{owner: owner, done: done}
 	p.mu.Unlock()
 
 	opts := maps.Clone(options)
@@ -847,6 +965,9 @@ func (p *Portal) CallRequest(
 	if handle == "" {
 		handle = expectedPath
 	}
+	if owner == "" {
+		owner, _ = queryNameOwner(conn, PortalDest)
+	}
 
 	p.mu.Lock()
 	if p.closed {
@@ -855,10 +976,15 @@ func (p *Portal) CallRequest(
 		_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
 		return "", errPortalClosed
 	}
-	if handle != expectedPath {
-		if fn := p.requests[expectedPath]; fn != nil {
+	if req, ok := p.requests[expectedPath]; ok {
+		if req.owner == "" && owner != "" {
+			req.owner = owner
+		}
+		if handle != expectedPath {
 			delete(p.requests, expectedPath)
-			p.requests[handle] = fn
+			p.requests[handle] = req
+		} else {
+			p.requests[expectedPath] = req
 		}
 	}
 	p.mu.Unlock()
@@ -896,11 +1022,15 @@ func (p *Portal) Close() {
 	p.mu.Lock()
 	p.closed = true
 	pending := p.requests
-	p.requests = map[dbus.ObjectPath]portalResponseFunc{}
+	p.requests = map[dbus.ObjectPath]portalRequest{}
 	p.settingsListeners = nil
 	p.settingsLoaded = false
+	p.settingsLoading = false
 	p.settingsAvailable = false
 	p.settingsCache = nil
+	p.derived = portalDerivedSettings{}
+	p.settingsGen++
+	p.settingsLoadGen++
 	sess := p.shortcuts.session
 	p.shortcuts.session = ""
 	p.shortcuts.busy = false
@@ -917,12 +1047,16 @@ func (p *Portal) Close() {
 	}
 	if len(pending) > 0 {
 		conn, connErr := p.bus.Session()
-		for handle, done := range pending {
+		for handle, req := range pending {
 			if connErr == nil {
-				_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
+				dest := req.owner
+				if dest == "" {
+					dest = PortalDest
+				}
+				_ = conn.Object(dest, handle).Call(PortalRequestIface+".Close", 0).Err
 			}
-			if done != nil {
-				done(portalRespCanceled, nil)
+			if req.done != nil {
+				req.done(portalRespCanceled, nil)
 			}
 		}
 	}
@@ -1169,11 +1303,15 @@ func (p *Portal) SetHotkeyCallbacks(onPressed func(id int, activationToken strin
 }
 
 func (p *Portal) ensureShortcutsAvailable() error {
+	if err := p.ensurePortalOwnerWatch(); err != nil {
+		return err
+	}
 	return p.subscribeOnce(&p.shortcuts.available, func() ([]func(), error) {
 		if p.Version(GlobalShortcutsPortalIface) == 0 {
 			return nil, fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", driver.ErrUnsupported)
 		}
 		unsubAct, err := p.bus.subscribeSession(signalFilter{
+			Sender: PortalDest,
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
 			Member: "Activated",
@@ -1182,6 +1320,7 @@ func (p *Portal) ensureShortcutsAvailable() error {
 			return nil, err
 		}
 		unsubChange, err := p.bus.subscribeSession(signalFilter{
+			Sender: PortalDest,
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
 			Member: "ShortcutsChanged",
@@ -1260,13 +1399,8 @@ func (p *Portal) shortcutSpecsLocked() []portalShortcutSpec {
 	return out
 }
 
-func shortcutSessionToken() string {
-	return "etch_" + strings.Map(func(r rune) rune {
-		if r < 0x80 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
-			return r
-		}
-		return '_'
-	}, desktopAppID())
+func shortcutSessionToken() (string, error) {
+	return portalRandomToken("etch_session_")
 }
 
 func (p *Portal) completeShortcutSync(gen uint64, keys map[string]string, errMsg string) {
@@ -1318,11 +1452,21 @@ func (p *Portal) syncShortcuts() error {
 	p.mu.Unlock()
 
 	p.closeSession(oldSess)
+	sessToken, err := shortcutSessionToken()
+	if err != nil {
+		p.mu.Lock()
+		if p.shortcuts.gen == gen {
+			p.shortcuts.busy = false
+			p.shortcuts.stale = false
+		}
+		p.mu.Unlock()
+		return fmt.Errorf("etch: global shortcuts: %w", err)
+	}
 	options := map[string]dbus.Variant{
-		"session_handle_token": dbus.MakeVariant(shortcutSessionToken()),
+		"session_handle_token": dbus.MakeVariant(sessToken),
 		"shortcuts":            dbus.MakeVariant(specs),
 	}
-	_, err := p.CallRequest(GlobalShortcutsPortalIface, "CreateSession", nil, options,
+	_, err = p.CallRequest(GlobalShortcutsPortalIface, "CreateSession", nil, options,
 		func(code uint32, results map[string]dbus.Variant) {
 			p.onShortcutsSessionCreated(gen, code, results)
 		})

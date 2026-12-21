@@ -3,15 +3,38 @@
 package xdg
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+type trashTarget struct {
+	infoFD   int
+	filesFD  int
+	filesDir string
+	relTop   string
+}
+
+func (t *trashTarget) close() {
+	if t == nil {
+		return
+	}
+	if t.infoFD >= 0 {
+		_ = unix.Close(t.infoFD)
+		t.infoFD = -1
+	}
+	if t.filesFD >= 0 {
+		_ = unix.Close(t.filesFD)
+		t.filesFD = -1
+	}
+}
 
 // TrashItem moves path to the FreeDesktop trash without returning the
 // destination path.
@@ -32,98 +55,201 @@ func TrashItemResult(path string) (string, error) {
 		return "", err
 	}
 	base := filepath.Base(absPath)
-	if base == "" || base == "." || base == "/" {
+	if base == "" || base == "." || base == ".." || base == "/" {
 		return "", fmt.Errorf("etch: cannot trash %q", path)
 	}
-	var srcSt syscall.Stat_t
-	if err := syscall.Lstat(absPath, &srcSt); err != nil {
+
+	srcParent := filepath.Dir(absPath)
+	srcDirFD, err := unix.Open(srcParent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = unix.Close(srcDirFD) }()
+
+	var srcSt unix.Stat_t
+	if err := unix.Fstatat(srcDirFD, base, &srcSt, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return "", err
 	}
 
-	realParent := filepath.Dir(absPath)
-	if eval, err := filepath.EvalSymlinks(realParent); err == nil {
+	realParent := srcParent
+	if eval, err := filepath.EvalSymlinks(srcParent); err == nil {
 		realParent = eval
 	}
 	realPath := filepath.Join(realParent, base)
 
-	trashDir, relTop, err := selectTrashDir(srcSt.Dev, realParent)
+	euid := uint32(os.Geteuid())
+	trash, err := openTrashTarget(srcSt.Dev, realParent, euid)
 	if err != nil {
 		return "", err
 	}
-	infoDir := filepath.Join(trashDir, "info")
-	filesDir := filepath.Join(trashDir, "files")
-	if err := os.MkdirAll(infoDir, 0o700); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filesDir, 0o700); err != nil {
-		return "", err
-	}
+	defer trash.close()
 
 	storedPath := absPath
-	if relTop != "" {
-		if rel, err := filepath.Rel(relTop, realPath); err == nil && !strings.HasPrefix(rel, "..") {
+	if trash.relTop != "" {
+		if rel, err := filepath.Rel(trash.relTop, realPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			storedPath = rel
 		}
 	}
 
-	infoPath, dstPath, err := claimTrashSlot(infoDir, filesDir, base, storedPath)
-	if err != nil {
-		return "", err
-	}
-	if err := os.Rename(absPath, dstPath); err != nil {
-		_ = os.Remove(infoPath)
-		return "", err
-	}
-	return dstPath, nil
+	return moveToTrashSlot(srcDirFD, base, trash, storedPath)
 }
 
-func selectTrashDir(srcDev uint64, realParent string) (trashDir, relTop string, err error) {
-	homeTrash := ""
-	if dataHome := xdgDir("XDG_DATA_HOME", ".local/share"); dataHome != "" {
-		homeTrash = filepath.Join(dataHome, "Trash")
-		if err := os.MkdirAll(homeTrash, 0o700); err == nil {
-			var htSt syscall.Stat_t
-			if syscall.Stat(homeTrash, &htSt) == nil && htSt.Dev == srcDev {
-				return homeTrash, "", nil
-			}
-		}
+func openTrashTarget(srcDev uint64, realParent string, euid uint32) (*trashTarget, error) {
+	if target, sameDev, err := openHomeTrash(srcDev, euid); sameDev {
+		return target, err
 	}
-
 	top, ok := volumeTopDir(realParent)
 	if !ok {
-		if homeTrash == "" {
-			return "", "", fmt.Errorf("etch: cannot determine trash directory")
-		}
-		return homeTrash, "", nil
+		return nil, fmt.Errorf("etch: cannot determine trash directory")
 	}
-	uid := strconv.Itoa(os.Getuid())
+	return openVolumeTrash(top, srcDev, euid)
+}
 
-	// Method 1: $topdir/.Trash/$uid (only if $topdir/.Trash exists, is sticky, and not a symlink).
-	shared := filepath.Join(top, ".Trash")
-	if fi, err := os.Lstat(shared); err == nil && fi.IsDir() && fi.Mode()&os.ModeSymlink == 0 && fi.Mode()&os.ModeSticky != 0 {
-		dir := filepath.Join(shared, uid)
-		if err := os.MkdirAll(dir, 0o700); err == nil {
-			return dir, top, nil
+func openHomeTrash(srcDev uint64, euid uint32) (target *trashTarget, sameDev bool, err error) {
+	dataHome := xdgDir("XDG_DATA_HOME", ".local/share")
+	if dataHome == "" {
+		return nil, false, nil
+	}
+	if err := os.MkdirAll(dataHome, 0o700); err != nil {
+		return nil, false, nil
+	}
+	dataHomeFD, err := unix.Open(dataHome, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, nil
+	}
+	defer func() { _ = unix.Close(dataHomeFD) }()
+
+	var dhSt unix.Stat_t
+	if err := unix.Fstat(dataHomeFD, &dhSt); err != nil {
+		return nil, false, nil
+	}
+	trashPath := filepath.Join(dataHome, "Trash")
+	if dhSt.Dev == srcDev {
+		t, err := openTrashHierarchyAt(dataHomeFD, "Trash", trashPath, srcDev, euid, true, true)
+		return t, true, err
+	}
+	if t, err := openTrashHierarchyAt(dataHomeFD, "Trash", trashPath, srcDev, euid, true, false); err == nil {
+		return t, true, nil
+	}
+	return nil, false, nil
+}
+
+func openVolumeTrash(top string, srcDev uint64, euid uint32) (*trashTarget, error) {
+	topFD, err := unix.Open(top, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(topFD) }()
+
+	var topSt unix.Stat_t
+	if err := unix.Fstat(topFD, &topSt); err != nil {
+		return nil, err
+	}
+	if topSt.Dev != srcDev {
+		return nil, fmt.Errorf("etch: volume top %s is on a different device", top)
+	}
+
+	uid := strconv.FormatUint(uint64(euid), 10)
+
+	// Method 1: $topdir/.Trash/$uid (only if $topdir/.Trash exists, is not a
+	// symlink, stays on srcDev, has sticky bit set, and its per-user hierarchy
+	// passes ownership, no-symlink, and permission checks).
+	if sharedFD, err := unix.Openat(topFD, ".Trash", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0); err == nil {
+		var sharedSt unix.Stat_t
+		if unix.Fstat(sharedFD, &sharedSt) == nil &&
+			sharedSt.Mode&unix.S_IFMT == unix.S_IFDIR &&
+			sharedSt.Dev == srcDev &&
+			sharedSt.Mode&unix.S_ISVTX != 0 {
+			if t, err := openTrashHierarchyAt(sharedFD, uid, filepath.Join(top, ".Trash", uid), srcDev, euid, true, true); err == nil {
+				_ = unix.Close(sharedFD)
+				t.relTop = top
+				return t, nil
+			}
 		}
+		_ = unix.Close(sharedFD)
 	}
 
 	// Method 2: $topdir/.Trash-$uid.
-	perUser := filepath.Join(top, ".Trash-"+uid)
-	if err := os.MkdirAll(perUser, 0o700); err == nil {
-		return perUser, top, nil
+	t, err := openTrashHierarchyAt(topFD, ".Trash-"+uid, filepath.Join(top, ".Trash-"+uid), srcDev, euid, true, true)
+	if err == nil {
+		t.relTop = top
+		return t, nil
 	}
-	return "", "", fmt.Errorf("etch: cannot create trash directory for volume %s", top)
+	return nil, fmt.Errorf("etch: cannot open safe trash directory for volume %s: %w", top, err)
+}
+
+func openTrashHierarchyAt(parentFD int, name, trashPath string, wantDev uint64, euid uint32, checkDev, create bool) (*trashTarget, error) {
+	trashFD, trashSt, err := openOrCreateOwnedDirAt(parentFD, name, euid, wantDev, checkDev, create)
+	if err != nil {
+		return nil, fmt.Errorf("etch: unsafe trash directory %s: %w", trashPath, err)
+	}
+	defer func() { _ = unix.Close(trashFD) }()
+
+	infoFD, _, err := openOrCreateOwnedDirAt(trashFD, "info", euid, trashSt.Dev, true, true)
+	if err != nil {
+		return nil, fmt.Errorf("etch: unsafe trash info directory %s: %w", filepath.Join(trashPath, "info"), err)
+	}
+	filesFD, _, err := openOrCreateOwnedDirAt(trashFD, "files", euid, trashSt.Dev, true, true)
+	if err != nil {
+		_ = unix.Close(infoFD)
+		return nil, fmt.Errorf("etch: unsafe trash files directory %s: %w", filepath.Join(trashPath, "files"), err)
+	}
+	return &trashTarget{
+		infoFD:   infoFD,
+		filesFD:  filesFD,
+		filesDir: filepath.Join(trashPath, "files"),
+	}, nil
+}
+
+func openOrCreateOwnedDirAt(parentFD int, name string, euid uint32, wantDev uint64, checkDev, create bool) (int, unix.Stat_t, error) {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Openat(parentFD, name, flags, 0)
+	if errors.Is(err, unix.ENOENT) && create {
+		if mkerr := unix.Mkdirat(parentFD, name, 0o700); mkerr != nil && !errors.Is(mkerr, unix.EEXIST) {
+			return -1, unix.Stat_t{}, mkerr
+		}
+		fd, err = unix.Openat(parentFD, name, flags, 0)
+	}
+	if err != nil {
+		return -1, unix.Stat_t{}, err
+	}
+	st, err := verifyOwnedDir(fd, euid, wantDev, checkDev)
+	if err != nil {
+		_ = unix.Close(fd)
+		return -1, unix.Stat_t{}, err
+	}
+	return fd, st, nil
+}
+
+func verifyOwnedDir(fd int, euid uint32, wantDev uint64, checkDev bool) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return st, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return st, fmt.Errorf("not a directory")
+	}
+	if st.Uid != euid {
+		return st, fmt.Errorf("owned by uid %d, want %d", st.Uid, euid)
+	}
+	if st.Mode&0o022 != 0 {
+		return st, fmt.Errorf("writable by group or others (mode %#o)", st.Mode&0o7777)
+	}
+	if checkDev && st.Dev != wantDev {
+		return st, fmt.Errorf("cross-device directory")
+	}
+	return st, nil
 }
 
 func volumeTopDir(dir string) (string, bool) {
-	var st syscall.Stat_t
-	if syscall.Stat(dir, &st) != nil {
+	var st unix.Stat_t
+	if unix.Stat(dir, &st) != nil {
 		return "", false
 	}
 	for dir != "/" {
 		parent := filepath.Dir(dir)
-		var pst syscall.Stat_t
-		if syscall.Stat(parent, &pst) != nil {
+		var pst unix.Stat_t
+		if unix.Stat(parent, &pst) != nil {
 			return "", false
 		}
 		if pst.Dev != st.Dev {
@@ -134,44 +260,83 @@ func volumeTopDir(dir string) (string, bool) {
 	return dir, true
 }
 
-func claimTrashSlot(infoDir, filesDir, base, storedPath string) (infoPath, dstPath string, err error) {
+func moveToTrashSlot(srcDirFD int, srcBase string, trash *trashTarget, storedPath string) (string, error) {
 	content := formatTrashInfo(storedPath, time.Now())
-	ext := filepath.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
+	ext := filepath.Ext(srcBase)
+	stem := strings.TrimSuffix(srcBase, ext)
 	if stem == "" {
-		stem, ext = base, ""
+		stem, ext = srcBase, ""
 	}
 	for i := range 10000 {
-		name := base
+		name := srcBase
 		if i > 0 {
 			name = fmt.Sprintf("%s.%d%s", stem, i+1, ext)
 		}
-		ip := filepath.Join(infoDir, name+".trashinfo")
-		dp := filepath.Join(filesDir, name)
-		f, err := os.OpenFile(ip, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			if os.IsExist(err) {
+		infoName := name + ".trashinfo"
+		if err := createTrashInfoAt(trash.infoFD, infoName, content); err != nil {
+			if errors.Is(err, unix.EEXIST) {
 				continue
 			}
-			return "", "", err
+			return "", err
 		}
-		_, werr := f.WriteString(content)
-		cerr := f.Close()
-		if werr != nil || cerr != nil {
-			_ = os.Remove(ip)
-			if werr != nil {
-				return "", "", werr
-			}
-			return "", "", cerr
+		err := renameNoReplaceAt(srcDirFD, srcBase, trash.filesFD, name)
+		if err == nil {
+			return filepath.Join(trash.filesDir, name), nil
 		}
-		// Ensure target slot does not already exist in files/.
-		if _, serr := os.Lstat(dp); serr == nil {
-			_ = os.Remove(ip)
+		_ = unix.Unlinkat(trash.infoFD, infoName, 0)
+		if errors.Is(err, unix.EEXIST) {
 			continue
 		}
-		return ip, dp, nil
+		return "", err
 	}
-	return "", "", fmt.Errorf("etch: exhausted trash filenames for %q", base)
+	return "", fmt.Errorf("etch: exhausted trash filenames for %q", srcBase)
+}
+
+func createTrashInfoAt(infoFD int, infoName, content string) error {
+	fd, err := unix.Openat(infoFD, infoName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), infoName)
+	_, werr := f.WriteString(content)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = unix.Unlinkat(infoFD, infoName, 0)
+		if werr != nil {
+			return werr
+		}
+		return cerr
+	}
+	return nil
+}
+
+func renameNoReplaceAt(srcDirFD int, srcBase string, dstDirFD int, dstName string) error {
+	err := unix.Renameat2(srcDirFD, srcBase, dstDirFD, dstName, unix.RENAME_NOREPLACE)
+	if err == nil || (!errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.EOPNOTSUPP)) {
+		return err
+	}
+	var st unix.Stat_t
+	if serr := unix.Fstatat(srcDirFD, srcBase, &st, unix.AT_SYMLINK_NOFOLLOW); serr != nil {
+		return serr
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		if lerr := unix.Linkat(srcDirFD, srcBase, dstDirFD, dstName, 0); lerr == nil {
+			if uerr := unix.Unlinkat(srcDirFD, srcBase, 0); uerr != nil {
+				_ = unix.Unlinkat(dstDirFD, dstName, 0)
+				return uerr
+			}
+			return nil
+		} else if errors.Is(lerr, unix.EEXIST) {
+			return unix.EEXIST
+		}
+	}
+	var dstSt unix.Stat_t
+	if serr := unix.Fstatat(dstDirFD, dstName, &dstSt, unix.AT_SYMLINK_NOFOLLOW); serr == nil {
+		return unix.EEXIST
+	} else if !errors.Is(serr, unix.ENOENT) {
+		return serr
+	}
+	return unix.Renameat(srcDirFD, srcBase, dstDirFD, dstName)
 }
 
 func formatTrashInfo(storedPath string, when time.Time) string {

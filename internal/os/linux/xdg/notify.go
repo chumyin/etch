@@ -74,6 +74,11 @@ func encodeNotifyImage(raw []byte) (notifyImageData, bool) {
 	}, true
 }
 
+type notifyKey struct {
+	owner  string
+	dbusID uint32
+}
+
 // Notifications implements desktop notifications over org.freedesktop.Notifications.
 type Notifications struct {
 	bus       *Bus
@@ -83,8 +88,8 @@ type Notifications struct {
 	subscribed bool
 
 	mu       sync.Mutex
-	byDBusID map[uint32]string
-	byAppID  map[string]uint32
+	byDBusID map[notifyKey]string
+	byAppID  map[string]notifyKey
 }
 
 // NewNotifications creates a Notifications manager.
@@ -92,8 +97,8 @@ func NewNotifications(bus *Bus, onClicked func(id string)) *Notifications {
 	return &Notifications{
 		bus:       bus,
 		onClicked: onClicked,
-		byDBusID:  map[uint32]string{},
-		byAppID:   map[string]uint32{},
+		byDBusID:  map[notifyKey]string{},
+		byAppID:   map[string]notifyKey{},
 	}
 }
 
@@ -161,8 +166,11 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 
 	var replaceID uint32
 	if notif.ID != "" {
+		curOwner := n.bus.sessionOwner(notifyDest)
 		n.mu.Lock()
-		replaceID = n.byAppID[notif.ID]
+		if prev, ok := n.byAppID[notif.ID]; ok && curOwner != "" && prev.owner == curOwner {
+			replaceID = prev.dbusID
+		}
 		n.mu.Unlock()
 	}
 
@@ -183,15 +191,27 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 	}
 
 	if notif.ID != "" {
-		n.mu.Lock()
-		if prev, ok := n.byAppID[notif.ID]; ok && prev != dbusID {
-			delete(n.byDBusID, prev)
+		owner, err := queryNameOwner(conn, notifyDest)
+		if err != nil {
+			owner = n.bus.sessionOwner(notifyDest)
 		}
-		n.byDBusID[dbusID] = notif.ID
-		n.byAppID[notif.ID] = dbusID
-		n.mu.Unlock()
+		n.recordNotification(owner, dbusID, notif.ID)
 	}
 	return nil
+}
+
+func (n *Notifications) recordNotification(owner string, dbusID uint32, appID string) {
+	if appID == "" {
+		return
+	}
+	key := notifyKey{owner: owner, dbusID: dbusID}
+	n.mu.Lock()
+	if prev, ok := n.byAppID[appID]; ok && prev != key {
+		delete(n.byDBusID, prev)
+	}
+	n.byDBusID[key] = appID
+	n.byAppID[appID] = key
+	n.mu.Unlock()
 }
 
 // Remove closes the notification with id if active.
@@ -200,17 +220,21 @@ func (n *Notifications) Remove(id string) {
 		return
 	}
 	n.mu.Lock()
-	dbusID, ok := n.byAppID[id]
+	key, ok := n.byAppID[id]
 	if ok {
 		delete(n.byAppID, id)
-		delete(n.byDBusID, dbusID)
+		delete(n.byDBusID, key)
 	}
 	n.mu.Unlock()
 	if !ok {
 		return
 	}
 	if conn, err := n.bus.Session(); err == nil {
-		_ = conn.Object(notifyDest, notifyPath).Call(notifyIface+".CloseNotification", 0, dbusID).Err
+		dest := key.owner
+		if dest == "" {
+			dest = notifyDest
+		}
+		_ = conn.Object(dest, notifyPath).Call(notifyIface+".CloseNotification", 0, key.dbusID).Err
 	}
 }
 
@@ -220,24 +244,79 @@ func (n *Notifications) RemoveAll() {
 		return
 	}
 	n.mu.Lock()
-	dbusIDs := make([]uint32, 0, len(n.byDBusID))
-	for dbusID := range n.byDBusID {
-		dbusIDs = append(dbusIDs, dbusID)
+	keys := make([]notifyKey, 0, len(n.byDBusID))
+	for key := range n.byDBusID {
+		keys = append(keys, key)
 	}
 	clear(n.byDBusID)
 	clear(n.byAppID)
 	n.mu.Unlock()
-	if len(dbusIDs) == 0 {
+	if len(keys) == 0 {
 		return
 	}
 	conn, err := n.bus.Session()
 	if err != nil {
 		return
 	}
-	obj := conn.Object(notifyDest, notifyPath)
-	for _, dbusID := range dbusIDs {
-		_ = obj.Call(notifyIface+".CloseNotification", 0, dbusID).Err
+	for _, key := range keys {
+		dest := key.owner
+		if dest == "" {
+			dest = notifyDest
+		}
+		_ = conn.Object(dest, notifyPath).Call(notifyIface+".CloseNotification", 0, key.dbusID).Err
 	}
+}
+
+func (n *Notifications) handleActionInvoked(sig *dbus.Signal) {
+	if sig == nil || sig.Sender == "" || len(sig.Body) < 1 || n.onClicked == nil {
+		return
+	}
+	dbusID, ok := toUint32(sig.Body[0])
+	if !ok {
+		return
+	}
+	key := notifyKey{owner: sig.Sender, dbusID: dbusID}
+	n.mu.Lock()
+	id, found := n.byDBusID[key]
+	n.mu.Unlock()
+	if found {
+		n.onClicked(id)
+	}
+}
+
+func (n *Notifications) handleNotificationClosed(sig *dbus.Signal) {
+	if sig == nil || sig.Sender == "" || len(sig.Body) < 1 {
+		return
+	}
+	dbusID, ok := toUint32(sig.Body[0])
+	if !ok {
+		return
+	}
+	key := notifyKey{owner: sig.Sender, dbusID: dbusID}
+	n.mu.Lock()
+	if id, found := n.byDBusID[key]; found {
+		delete(n.byDBusID, key)
+		if n.byAppID[id] == key {
+			delete(n.byAppID, id)
+		}
+	}
+	n.mu.Unlock()
+}
+
+func (n *Notifications) handleOwnerChanged(oldOwner, newOwner string) {
+	if oldOwner == "" || oldOwner == newOwner {
+		return
+	}
+	n.mu.Lock()
+	for key, appID := range n.byDBusID {
+		if key.owner == oldOwner || key.owner == "" {
+			delete(n.byDBusID, key)
+			if n.byAppID[appID] == key {
+				delete(n.byAppID, appID)
+			}
+		}
+	}
+	n.mu.Unlock()
 }
 
 func (n *Notifications) ensureSubscribed() {
@@ -247,56 +326,33 @@ func (n *Notifications) ensureSubscribed() {
 		return
 	}
 
-	_, err1 := n.bus.subscribeSession(signalFilter{
+	unsubAct, err1 := n.bus.subscribeSession(signalFilter{
+		Sender: notifyDest,
 		Path:   notifyPath,
 		Iface:  notifyIface,
 		Member: "ActionInvoked",
-	}, func(sig *dbus.Signal) {
-		if len(sig.Body) < 1 || n.onClicked == nil {
-			return
-		}
-		dbusID, ok := toUint32(sig.Body[0])
-		if !ok {
-			return
-		}
-		n.mu.Lock()
-		id, found := n.byDBusID[dbusID]
-		n.mu.Unlock()
-		if found {
-			n.onClicked(id)
-		}
-	})
+	}, n.handleActionInvoked)
+	if err1 != nil {
+		return
+	}
 
-	_, err2 := n.bus.subscribeSession(signalFilter{
+	unsubClose, err2 := n.bus.subscribeSession(signalFilter{
+		Sender: notifyDest,
 		Path:   notifyPath,
 		Iface:  notifyIface,
 		Member: "NotificationClosed",
-	}, func(sig *dbus.Signal) {
-		if len(sig.Body) < 1 {
-			return
-		}
-		dbusID, ok := toUint32(sig.Body[0])
-		if !ok {
-			return
-		}
-		n.mu.Lock()
-		if id, found := n.byDBusID[dbusID]; found {
-			delete(n.byDBusID, dbusID)
-			if n.byAppID[id] == dbusID {
-				delete(n.byAppID, id)
-			}
-		}
-		n.mu.Unlock()
-	})
-
-	_, err3 := n.bus.subscribeNameOwnerChanged(notifyDest, func(_, _ string) {
-		n.mu.Lock()
-		clear(n.byDBusID)
-		clear(n.byAppID)
-		n.mu.Unlock()
-	})
-
-	if err1 == nil || err2 == nil || err3 == nil {
-		n.subscribed = true
+	}, n.handleNotificationClosed)
+	if err2 != nil {
+		unsubAct()
+		return
 	}
+
+	_, err3 := n.bus.subscribeNameOwnerChanged(notifyDest, n.handleOwnerChanged)
+	if err3 != nil {
+		unsubClose()
+		unsubAct()
+		return
+	}
+
+	n.subscribed = true
 }

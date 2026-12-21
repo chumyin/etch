@@ -159,6 +159,7 @@ func (a *ATSPI) Watch() {
 	}
 
 	unsubProps, _ := a.bus.subscribeSession(signalFilter{
+		Sender: atspiBusDest,
 		Path:   atspiBusPath,
 		Iface:  dbusPropsIface,
 		Member: "PropertiesChanged",

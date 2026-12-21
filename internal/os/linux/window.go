@@ -15,6 +15,16 @@ import (
 	wlsurf "ekesti.dev/wlx/surface"
 
 	"ekesti.dev/etch/internal/os/driver"
+	"ekesti.dev/etch/sys/transfer"
+)
+
+type windowRole uint8
+
+const (
+	roleNone windowRole = iota
+	roleToplevel
+	rolePopup
+	roleLayer
 )
 
 type window struct {
@@ -22,6 +32,7 @@ type window struct {
 	id   uint64
 	opts *driver.WindowOptions
 	h    driver.WindowHandler
+	role windowRole
 
 	// Wayland protocol objects.
 	surface         core.Surface
@@ -100,10 +111,15 @@ type window struct {
 	cursor           driver.Cursor
 	resizeEdge       uint32
 	textInputState   driver.TextInputState
+	textInputGen     uint64
 	lastIMESurr      string
 	lastIMECur       int
 	lastIMEAnc       int
 	hasLastIMESurr   bool
+	dropFormats      []transfer.Format
+	popupParent      *window
+	hasGrab          bool
+	grabSerial       uint32
 
 	// Software presentation fallback.
 	shm           *wlshm.Ring
@@ -126,8 +142,9 @@ type window struct {
 	frameHandler         wlx.EventHandler
 
 	// Optional hidden-titlebar window buttons overlay and fallback CSD titlebar.
-	controls *windowButtonsOverlay
-	csdBar   *csdTitleBar
+	controls     *windowButtonsOverlay
+	buttonsTheme string
+	csdBar       *csdTitleBar
 
 	// Input tracking state.
 	clicks            driver.ClickCounter
@@ -196,6 +213,7 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 		hasShadow:   opts.HasShadow,
 		opacity:     opts.Opacity,
 		opaque:      !opts.Transparent && opts.Flyout == nil,
+		unmapped:    true,
 		cursor:      driver.CursorDefault,
 		outputs:     map[uint32]bool{},
 	}
@@ -214,7 +232,7 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	}
 	w.initScaling()
 	if err := w.initRole(); err != nil {
-		w.Close()
+		w.close(false)
 		return nil, err
 	}
 
@@ -227,7 +245,7 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	if err := b.conn.Roundtrip(); err != nil {
 		err = fmt.Errorf("wayland: newWindow roundtrip: %w", err)
 		b.loopErr = err
-		w.Close()
+		w.close(false)
 		return nil, err
 	}
 
@@ -274,7 +292,12 @@ func (w *window) initSurface() error {
 }
 
 func (w *window) initScaling() {
-	if !w.b.wl.FractionalScaleMgr.IsZero() {
+	if !w.b.wl.Viewporter.IsZero() {
+		w.viewport, _ = w.b.wl.Viewporter.GetViewport(w.surface)
+	}
+	// Fractional rendering requires wp_viewport so physical buffer sizes map
+	// cleanly to logical DIP dimensions without triggering wl_surface.invalid_size.
+	if !w.viewport.IsZero() && !w.b.wl.FractionalScaleMgr.IsZero() {
 		if fs, err := w.b.wl.FractionalScaleMgr.GetFractionalScale(w.surface); err == nil {
 			w.fractionalScale = fs
 			fs.SetListener(wp.FractionalScaleV1Listener{
@@ -285,9 +308,6 @@ func (w *window) initScaling() {
 				},
 			})
 		}
-	}
-	if !w.b.wl.Viewporter.IsZero() {
-		w.viewport, _ = w.b.wl.Viewporter.GetViewport(w.surface)
 	}
 }
 
@@ -303,7 +323,9 @@ func (w *window) registerAccessibility() {
 	}
 }
 
-func (w *window) Close() {
+func (w *window) Close() { w.close(true) }
+
+func (w *window) close(notifyHandler bool) {
 	if w.closed {
 		return
 	}
@@ -311,7 +333,11 @@ func (w *window) Close() {
 
 	wasFocused := w.focused
 	w.focused = false
+	w.visible = false
 	w.closed = true
+	w.popupParent = nil
+	w.hasGrab = false
+	w.grabSerial = 0
 
 	for _, cancel := range w.pendingExports {
 		cancel()
@@ -339,13 +365,13 @@ func (w *window) Close() {
 		w.shm.Close()
 		w.shm = nil
 	}
-	if w.h != nil {
+	if notifyHandler && w.h != nil {
 		w.h.Closed()
 	}
 	w.destroyWaylandObjects()
 	w.b.flush()
 
-	if wasFocused && w.b.h != nil && !w.b.hasFocusedWindow() {
+	if notifyHandler && wasFocused && w.b.h != nil && !w.b.hasFocusedWindow() {
 		w.b.h.DidResignActive()
 	}
 }
@@ -448,7 +474,9 @@ func (w *window) csdHeight() int {
 }
 
 func (w *window) renderChrome() {
-	w.controls.render()
+	if w.visible {
+		w.controls.render()
+	}
 	w.csdBar.render()
 }
 
@@ -460,12 +488,7 @@ func (w *window) onSettingsChanged(buttonLayoutChanged bool) {
 		w.renderChrome()
 		return
 	}
-	if w.controls != nil {
-		w.controls.reloadLayout()
-		if w.h != nil {
-			w.h.TitleBarChanged()
-		}
-	}
+	w.reconcileTitleBarControls()
 	if w.csdBar != nil {
 		w.csdBar.reloadLayout()
 	}
@@ -497,7 +520,7 @@ func (w *window) setFocused(focused bool) {
 			}
 		}
 	}
-	if !focused && !w.closed && w.opts != nil && w.opts.Flyout != nil && w.opts.Flyout.Focusable && w.xdgPopup.IsZero() {
+	if !focused && !w.closed && w.opts != nil && w.opts.Flyout != nil && w.opts.Flyout.Focusable && w.role == roleToplevel {
 		if w.h == nil || w.h.ShouldClose() {
 			w.Close()
 		}
@@ -591,9 +614,12 @@ func (w *window) IgnoresMouseEvents() bool {
 }
 
 func (w *window) SetWindowButtonsTheme(source string) {
+	w.buttonsTheme = source
 	if w.controls != nil {
 		w.controls.themeSource = source
-		w.controls.render()
+		if w.visible {
+			w.controls.render()
+		}
 	}
 }
 
@@ -612,6 +638,14 @@ func (w *window) TitleBar() driver.TitleBar {
 
 func (w *window) SetProgressBar(state string, value float64) {
 	w.b.setProgress(state, value)
+}
+
+func (w *window) popupDepth() int {
+	depth := 0
+	for cur := w.popupParent; cur != nil && depth < 64; cur = cur.popupParent {
+		depth++
+	}
+	return depth
 }
 
 // Unsupported/no-op driver.Window hooks on Wayland.

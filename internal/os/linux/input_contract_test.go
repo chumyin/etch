@@ -757,19 +757,19 @@ func TestPopupMenuUpArrowPressDragAndScroll(t *testing.T) {
 		t.Fatalf("scrollY after scroll up = %d, want 0", pm.scrollY)
 	}
 	// Press inside row 0, release outside -> must NOT activate.
-	pm.onPointerButton(etchMouseLeft, true, 20, 15)
-	pm.onPointerButton(etchMouseLeft, false, 250, 15)
+	pm.onPointerButton(etchMouseLeft, true, 20, 15, 0)
+	pm.onPointerButton(etchMouseLeft, false, 250, 15, 0)
 	if pm.chosenID != 0 || pm.done {
 		t.Fatalf("outside release activated row: chosen=%d done=%v", pm.chosenID, pm.done)
 	}
 	// Release without press -> must NOT activate.
-	pm.onPointerButton(etchMouseLeft, false, 20, 15)
+	pm.onPointerButton(etchMouseLeft, false, 20, 15, 0)
 	if pm.chosenID != 0 || pm.done {
 		t.Fatalf("unmatched release activated row: chosen=%d done=%v", pm.chosenID, pm.done)
 	}
 	// Press and release on same row -> activates.
-	pm.onPointerButton(etchMouseLeft, true, 20, 15)
-	pm.onPointerButton(etchMouseLeft, false, 20, 15)
+	pm.onPointerButton(etchMouseLeft, true, 20, 15, 0)
+	pm.onPointerButton(etchMouseLeft, false, 20, 15, 0)
 	if pm.chosenID != 1 || !pm.done {
 		t.Fatalf("matching click result: chosen=%d done=%v, want 1/true", pm.chosenID, pm.done)
 	}

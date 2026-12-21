@@ -5,8 +5,6 @@ package linux
 import (
 	"math"
 
-	"ekesti.dev/wlx"
-	"ekesti.dev/wlx/proto/core"
 	wlsurf "ekesti.dev/wlx/surface"
 
 	"ekesti.dev/etch/internal/os/driver"
@@ -29,8 +27,25 @@ func (w *window) syncOutputScale() {
 	}
 }
 
+func (w *window) effectiveScale(s float64) float64 {
+	if s <= 0 {
+		return 1.0
+	}
+	if !w.viewport.IsZero() {
+		return s
+	}
+	if w.surface.IsZero() || w.surface.Version() < 3 {
+		return 1.0
+	}
+	return float64(max(int32(math.Round(s)), 1))
+}
+
 func (w *window) updateScale(s float64) {
-	if s <= 0 || math.Abs(s-w.scale) < scaleEpsilon {
+	if s <= 0 {
+		return
+	}
+	s = w.effectiveScale(s)
+	if math.Abs(s-w.scale) < scaleEpsilon {
 		return
 	}
 	w.scale = s
@@ -129,27 +144,31 @@ func (w *window) applyPendingConfigure() bool {
 	w.suspended = w.pendingSusp
 
 	resized := w.applyPendingSize(wasMax, wasFS)
+	w.pendingW, w.pendingH = 0, 0
 	w.notifyToplevelStateChanges(wasMax, wasFS)
 	w.setFocused(w.pendingAct)
 	return resized
 }
 
 func (w *window) applyPendingSize(wasMax, wasFS bool) bool {
-	if w.pendingW > 0 && w.pendingH > 0 {
-		contentW := w.pendingW
-		contentH := max(w.pendingH-w.csdHeight(), 1)
-		resized := contentW != w.width || contentH != w.height
-		w.width, w.height = contentW, contentH
+	restoring := (wasMax || wasFS) && !w.maximized && !w.fullscreen
+	newW, newH := w.width, w.height
+	if w.pendingW > 0 {
+		newW = w.pendingW
+	} else if restoring && w.normalW > 0 {
+		newW = w.normalW
+	}
+	if w.pendingH > 0 {
+		newH = max(w.pendingH-w.csdHeight(), 1)
+	} else if restoring && w.normalH > 0 {
+		newH = w.normalH
+	}
+	resized := newW != w.width || newH != w.height
+	w.width, w.height = newW, newH
+	if w.pendingW > 0 || w.pendingH > 0 {
 		w.recordNormalSize()
-		return resized
 	}
-	if (wasMax || wasFS) && !w.maximized && !w.fullscreen && w.normalW > 0 && w.normalH > 0 {
-		if w.normalW != w.width || w.normalH != w.height {
-			w.width, w.height = w.normalW, w.normalH
-			return true
-		}
-	}
-	return false
+	return resized
 }
 
 func (w *window) notifyToplevelStateChanges(wasMax, wasFS bool) {
@@ -191,12 +210,15 @@ func (w *window) handleLayerConfigure(serial, width, height uint32) {
 	_ = w.layerSurface.AckConfigure(serial)
 	first := !w.configured
 	w.configured = true
-	resized := false
-	cw, ch := int(width), int(height)
-	if cw > 0 && ch > 0 && (cw != w.width || ch != w.height) {
-		w.width, w.height = cw, ch
-		resized = true
+	newW, newH := w.width, w.height
+	if cw := int(width); cw > 0 {
+		newW = cw
 	}
+	if ch := int(height); ch > 0 {
+		newH = ch
+	}
+	resized := newW != w.width || newH != w.height
+	w.width, w.height = newW, newH
 	w.finishConfigure(first, resized)
 }
 
@@ -331,7 +353,7 @@ func (w *window) applyOpaqueRegion() {
 	if !w.opaque {
 		wlsurf.ClearOpaqueRegion(w.surface)
 	} else {
-		setOpaqueRegion(w.b.wl.Compositor, w.surface, int32(w.width), int32(w.height))
+		wlsurf.SetOpaqueRegion(w.b.wl.Compositor, w.surface, int32(w.width), int32(w.height))
 	}
 	w.opaqueApplied = true
 	w.appliedOpaque = w.opaque
@@ -379,57 +401,8 @@ func (w *window) applyInputRegion() {
 				rects = append(rects, wlsurf.Rect{X: int32(r.X), Y: int32(r.Y), W: int32(r.Width), H: int32(r.Height)})
 			}
 		}
-		setInputRegion(w.b.wl.Compositor, w.surface, rects)
+		wlsurf.SetInputRegion(w.b.wl.Compositor, w.surface, rects)
 	}
 	_ = w.surface.Commit()
 	w.b.flush()
-}
-
-// createRegion creates a wl_region clamped to version 1.
-// wlx's generated core.RegionInterface carries Wayland 1.25's version 7 while
-// older libwayland-client builds (e.g. Ubuntu 24.04's 1.22) expose wl_region v1,
-// causing wl_compositor.CreateRegion (which passes compositor.Version()) to fail
-// wlx/sys's core version check even though wl_region only defines v1 requests.
-func createRegion(comp core.Compositor) (core.Region, error) {
-	if comp.IsZero() {
-		return core.Region{}, wlx.ErrDestroyed
-	}
-	args := wlx.AcquireArgs()
-	args[0] = wlx.NewIDArg()
-	obj, err := comp.Marshal(1, &core.RegionInterface, 1, args[:1])
-	wlx.ReleaseArgs(args, 1)
-	if err != nil {
-		return core.Region{}, err
-	}
-	return core.RegionFromObject(obj), nil
-}
-
-func setOpaqueRegion(comp core.Compositor, surf core.Surface, w, h int32) {
-	if comp.IsZero() || surf.IsZero() {
-		return
-	}
-	reg, err := createRegion(comp)
-	if err != nil {
-		return
-	}
-	_ = reg.Add(0, 0, w, h)
-	_ = surf.SetOpaqueRegion(reg)
-	_ = reg.Destroy()
-}
-
-func setInputRegion(comp core.Compositor, surf core.Surface, rects []wlsurf.Rect) {
-	if comp.IsZero() || surf.IsZero() {
-		return
-	}
-	reg, err := createRegion(comp)
-	if err != nil {
-		return
-	}
-	for _, r := range rects {
-		if r.W > 0 && r.H > 0 {
-			_ = reg.Add(r.X, r.Y, r.W, r.H)
-		}
-	}
-	_ = surf.SetInputRegion(reg)
-	_ = reg.Destroy()
 }

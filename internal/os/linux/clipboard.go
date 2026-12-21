@@ -8,9 +8,12 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"ekesti.dev/wlx"
 	wldata "ekesti.dev/wlx/data"
+	"ekesti.dev/wlx/proto/core"
 
 	"ekesti.dev/etch/internal/os/driver"
 	"ekesti.dev/etch/sys/transfer"
@@ -24,6 +27,11 @@ const (
 	mimePNG             = "image/png"
 	mimeURIList         = "text/uri-list"
 	mimeKDEPasswordHint = "x-kde-passwordManagerHint"
+
+	maxTransferReadDuration = 2 * time.Second
+	maxTransferReadBytes    = int64(32 << 20)
+	maxWildcardClipboardFmt = 16
+	defaultDropInlineWait   = 25 * time.Millisecond
 )
 
 var (
@@ -36,35 +44,171 @@ var (
 type wlClipboard struct {
 	b *Backend
 
-	ownedData     map[string][]byte
-	ownedTransfer transfer.Data
-	ownedRel      func()
-	ownedGen      uint64
-	watchFn       func()
-	watchGen      uint64
+	ownedData        map[string][]byte
+	ownedTransfer    transfer.Data
+	ownedRel         func()
+	ownedGen         uint64
+	ownedPending     bool // core wl_data_device selection submitted, awaiting compositor echo
+	ownedStaleSerial bool // submitted without fresh in-focus post-selection serial
 
-	dndOffer        *wldata.Offer
-	dndWindow       *window
-	dndX            float64
-	dndY            float64
-	dndSerial       uint32
-	dndIsFile       bool
-	dndMIME         string
-	dndOp           transfer.Operation
-	dndSentOffer    bool
-	dndHasURIList   bool
-	dndFormats      []transfer.Format
-	dndFirstMIME    string
-	dndFallbackMIME string
-	dndDragEv       driver.DataDragEvent
+	coreSerialValid          bool
+	coreSerialAfterSelection bool
+
+	dataDevMgrName uint32
+	hasDataDevMgr  bool
+	dataDevMgrVer  uint32
+	dataDeviceVer  uint32
+
+	watchFn  func()
+	watchGen uint64
+
+	dndOffer           *wldata.Offer
+	dndWindow          *window
+	dndX               float64
+	dndY               float64
+	dndSerial          uint32
+	dndIsFile          bool
+	dndMIME            string
+	dndOp              transfer.Operation
+	dndAcceptedActions uint32
+	dndPrefAction      uint32
+	dndSentOffer       bool
+	dndHasURIList      bool
+	dndFormats         []transfer.Format
+	dndFirstMIME       string
+	dndFallbackMIME    string
+	dndDragEv          driver.DataDragEvent
+
+	pendingDrops   map[*pendingDrop]struct{}
+	dropWG         sync.WaitGroup
+	dropInlineWait time.Duration
 
 	drag *activeDrag
+}
+
+// dataDeviceGlobalProxy observes wl_data_device_manager version bindings and
+// removals while delegating directly to wldata.Device.
+type dataDeviceGlobalProxy struct {
+	clip *wlClipboard
+	dev  *wldata.Device
+}
+
+func (p dataDeviceGlobalProxy) HandleGlobal(reg core.Registry, name uint32, iface string, ver uint32) bool {
+	hadDev := p.dev.HasDataDevice()
+	handled := p.dev.HandleGlobal(reg, name, iface, ver)
+	if handled && p.clip != nil && iface == core.DataDeviceManagerInterface.Name {
+		p.clip.onDataDeviceManagerBound(name, ver, !hadDev && p.dev.HasDataDevice())
+	}
+	return handled
+}
+
+func (p dataDeviceGlobalProxy) HandleGlobalRemove(name uint32) {
+	p.dev.HandleGlobalRemove(name)
+	if p.clip != nil {
+		p.clip.onDataDeviceManagerRemoved(name)
+	}
 }
 
 var _ driver.Clipboard = (*wlClipboard)(nil)
 
 func newClipboard(b *Backend) *wlClipboard {
 	return &wlClipboard{b: b}
+}
+
+func (c *wlClipboard) onDataDeviceManagerBound(name, ver uint32, createdDevice bool) {
+	if c.hasDataDevMgr {
+		return
+	}
+	var conn wlx.Transport
+	if c.b != nil {
+		conn = c.b.conn
+	}
+	clamped := wlx.ClampVersion(conn, &core.DataDeviceManagerInterface, ver, 3)
+	c.dataDevMgrName = name
+	c.hasDataDevMgr = true
+	c.dataDevMgrVer = clamped
+	if createdDevice {
+		c.dataDeviceVer = clamped
+	}
+}
+
+func (c *wlClipboard) onDataDeviceManagerRemoved(name uint32) {
+	if c.hasDataDevMgr && c.dataDevMgrName == name {
+		c.dataDevMgrName = 0
+		c.hasDataDevMgr = false
+		c.dataDevMgrVer = 0
+	}
+}
+
+func (c *wlClipboard) onSeatBound() {
+	if c.b != nil && c.b.dataDev != nil && c.b.dataDev.HasDataDevice() && c.hasDataDevMgr {
+		c.dataDeviceVer = c.dataDevMgrVer
+	}
+}
+
+func (c *wlClipboard) onSeatRemoved() {
+	c.cancelDrag(nil)
+	c.clearDnDState()
+	c.cancelPendingDrops()
+	c.dataDeviceVer = 0
+	c.coreSerialValid = false
+	c.coreSerialAfterSelection = false
+}
+
+func (c *wlClipboard) noteInputSerial(serial uint32) {
+	if serial == 0 {
+		return
+	}
+	c.coreSerialValid = true
+	c.coreSerialAfterSelection = true
+}
+
+func (c *wlClipboard) onKeyboardLeave() {
+	c.coreSerialValid = false
+}
+
+func (c *wlClipboard) hasDataControl() bool {
+	return c.b != nil && c.b.dataDev != nil && c.b.dataDev.HasDataControl()
+}
+
+func (c *wlClipboard) hasEligibleCoreSerial() bool {
+	if c.b == nil {
+		return false
+	}
+	hasFocus := c.b.keyboardFocus != nil || c.b.chromeKeyboard != nil
+	return hasFocus && c.coreSerialValid && c.coreSerialAfterSelection && c.b.lastInputSerial != 0
+}
+
+func (c *wlClipboard) canUseOwnedCache() bool {
+	if c.ownedData == nil {
+		return false
+	}
+	if !c.ownedPending {
+		return true
+	}
+	return !c.ownedStaleSerial
+}
+
+func (c *wlClipboard) offerMatchesOwned(offer *wldata.Offer) bool {
+	if offer == nil || len(c.ownedData) == 0 {
+		return false
+	}
+	offered := offer.MIMEs()
+	if len(offered) == 0 {
+		return false
+	}
+	matched := 0
+	seen := make(map[string]struct{}, len(c.ownedData))
+	for _, m := range offered {
+		if _, ok := c.ownedData[m]; !ok {
+			return false
+		}
+		if _, dup := seen[m]; !dup {
+			seen[m] = struct{}{}
+			matched++
+		}
+	}
+	return matched == len(c.ownedData)
 }
 
 func (c *wlClipboard) selection() *wldata.Offer {
@@ -74,45 +218,84 @@ func (c *wlClipboard) selection() *wldata.Offer {
 	return c.b.dataDev.Selection()
 }
 
-func (c *wlClipboard) onSelectionChanged(_ *wldata.Offer) {
+func (c *wlClipboard) onSelectionChanged(offer *wldata.Offer) {
+	if !c.hasDataControl() {
+		if c.ownedData != nil {
+			if c.ownedPending {
+				if !c.ownedStaleSerial && offer != nil && c.offerMatchesOwned(offer) {
+					c.ownedPending = false
+				} else {
+					c.ownedStaleSerial = true
+					c.coreSerialAfterSelection = false
+				}
+			} else if offer != nil && !c.offerMatchesOwned(offer) {
+				// Another client replaced the selection before cancelled arrived.
+				c.ownedPending = true
+				c.ownedStaleSerial = true
+				c.coreSerialAfterSelection = false
+			}
+		} else if offer != nil {
+			c.coreSerialAfterSelection = false
+		}
+	}
 	if c.watchFn != nil {
 		c.watchFn()
 	}
 }
 
-// readMIMERaw returns the bytes for mime from the active selection without
-// cloning ownedData; callers returning []byte to user code must clone when
-// ownedData is active. Checks MIME advertisement before opening a pipe.
-func (c *wlClipboard) readMIMERaw(mime string) ([]byte, bool) {
-	if c.ownedData != nil {
+// readMIMERawBudget returns the bytes for mime from the active selection within
+// deadline and maxBytes without cloning ownedData; callers returning []byte to
+// user code must clone when ownedData is active.
+func (c *wlClipboard) readMIMERawBudget(mime string, deadline time.Time, maxBytes int64) ([]byte, error, bool) {
+	if c.canUseOwnedCache() {
 		b, ok := c.ownedData[mime]
-		return b, ok
+		return b, nil, ok
 	}
 	sel := c.selection()
 	if sel == nil || !sel.HasMIME(mime) {
-		return nil, false
+		return nil, nil, false
 	}
-	raw, err := sel.Read(mime, 0)
+	rem := time.Until(deadline)
+	if rem <= 0 || maxBytes <= 0 {
+		return nil, wldata.ErrOfferTooLarge, false
+	}
+	raw, err := sel.ReadLimited(mime, rem, maxBytes)
 	if err != nil {
-		return nil, false
+		return nil, err, false
 	}
-	return raw, true
+	return raw, nil, true
+}
+
+func (c *wlClipboard) readMIMERaw(mime string) ([]byte, bool) {
+	raw, _, ok := c.readMIMERawBudget(mime, time.Now().Add(maxTransferReadDuration), maxTransferReadBytes)
+	return raw, ok
 }
 
 func (c *wlClipboard) readFirstMIMERaw(mimes []string) ([]byte, bool) {
+	deadline := time.Now().Add(maxTransferReadDuration)
 	for _, m := range mimes {
-		if raw, ok := c.readMIMERaw(m); ok {
+		if raw, _, ok := c.readMIMERawBudget(m, deadline, maxTransferReadBytes); ok {
 			return raw, true
+		}
+		if !time.Now().Before(deadline) {
+			break
 		}
 	}
 	return nil, false
 }
 
-func (c *wlClipboard) releaseOwned() {
+func (c *wlClipboard) clearOwnedFields() func() {
 	c.ownedData = nil
 	c.ownedTransfer = transfer.Data{}
-	if rel := c.ownedRel; rel != nil {
-		c.ownedRel = nil
+	c.ownedPending = false
+	c.ownedStaleSerial = false
+	rel := c.ownedRel
+	c.ownedRel = nil
+	return rel
+}
+
+func (c *wlClipboard) releaseOwned() {
+	if rel := c.clearOwnedFields(); rel != nil {
 		rel()
 	}
 }
@@ -129,7 +312,11 @@ func (c *wlClipboard) WatchChanges(changed func()) (func(), error) {
 }
 
 func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error) {
-	if c.ownedData != nil {
+	return c.readDataBudget(formats, maxTransferReadDuration, maxTransferReadBytes)
+}
+
+func (c *wlClipboard) readDataBudget(formats []transfer.Format, timeout time.Duration, maxBytes int64) (transfer.Data, error) {
+	if c.canUseOwnedCache() {
 		if len(formats) == 0 {
 			formats = c.ownedTransfer.Formats()
 		}
@@ -137,35 +324,79 @@ func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error)
 	}
 	want := formats
 	if len(want) == 0 {
-		want = c.Formats()
+		want = prioritizedFormats(c.Formats(), maxWildcardClipboardFmt)
 	}
+	deadline := time.Now().Add(timeout)
+	remBytes := maxBytes
 	var reps []transfer.Representation
 	var cache map[string][]byte
+	var firstReadErr error
 	for _, f := range want {
+		if !time.Now().Before(deadline) || remBytes <= 0 {
+			break
+		}
 		for _, m := range mimesForFormat(f) {
 			if raw, ok := cache[m]; ok {
 				reps = append(reps, transfer.Bytes(f, raw))
 				break
 			}
-			if raw, ok := c.readMIMERaw(m); ok {
+			raw, err, ok := c.readMIMERawBudget(m, deadline, remBytes)
+			if ok {
 				if len(want) > 1 {
 					if cache == nil {
 						cache = make(map[string][]byte, len(want))
 					}
 					cache[m] = raw
 				}
+				remBytes -= int64(len(raw))
 				reps = append(reps, transfer.Bytes(f, raw))
+				break
+			}
+			if err != nil && firstReadErr == nil {
+				firstReadErr = err
+			}
+			if !time.Now().Before(deadline) {
 				break
 			}
 		}
 	}
 	if len(reps) == 0 {
+		if firstReadErr != nil && errors.Is(firstReadErr, wldata.ErrOfferTooLarge) {
+			return transfer.Data{}, firstReadErr
+		}
 		if len(formats) > 0 {
 			return transfer.Data{}, transfer.ErrFormat
 		}
 		return transfer.Data{}, nil
 	}
 	return transfer.New(transfer.NewItem(reps...)), nil
+}
+
+func prioritizedFormats(fmts []transfer.Format, limit int) []transfer.Format {
+	if len(fmts) <= limit || limit <= 0 {
+		return fmts
+	}
+	out := make([]transfer.Format, 0, limit)
+	for _, f := range fmts {
+		if isStandardTransferFormat(f) && len(out) < limit {
+			out = append(out, f)
+		}
+	}
+	for _, f := range fmts {
+		if !isStandardTransferFormat(f) && len(out) < limit {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func isStandardTransferFormat(f transfer.Format) bool {
+	switch f {
+	case transfer.Text, transfer.HTML, transfer.PNG, transfer.URIList, transfer.FileList:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released func()) error {
@@ -187,35 +418,66 @@ func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released fun
 		mimes[mimeKDEPasswordHint] = []byte("secret")
 	}
 
-	var gen uint64
+	var relOnce sync.Once
+	fireReleased := func() {
+		if released != nil {
+			relOnce.Do(released)
+		}
+	}
+
+	pending := !c.hasDataControl()
+	staleSerial := pending && !c.hasEligibleCoreSerial()
+
+	// Snapshot previous ownership so a SetSelection error restores it intact,
+	// while installing the new state before SetSelection so synchronous
+	// prevCancel / reentrant WriteData calls never clobber the newer write.
+	prevGen := c.ownedGen
+	prevData := c.ownedData
+	prevTransfer := c.ownedTransfer
+	prevRel := c.ownedRel
+	prevPending := c.ownedPending
+	prevStale := c.ownedStaleSerial
+
+	c.ownedGen++
+	gen := c.ownedGen
+	c.ownedData = mimes
+	c.ownedTransfer = data
+	c.ownedRel = fireReleased
+	c.ownedPending = pending
+	c.ownedStaleSerial = staleSerial
+
 	err = c.b.dataDev.SetSelection(mimes, c.b.lastInputSerial, func() {
 		if c.ownedGen == gen {
-			c.releaseOwned()
+			c.clearOwnedFields()
 		}
+		fireReleased()
 	})
 	if err != nil {
+		if c.ownedGen == gen {
+			c.ownedGen = prevGen
+			c.ownedData = prevData
+			c.ownedTransfer = prevTransfer
+			c.ownedRel = prevRel
+			c.ownedPending = prevPending
+			c.ownedStaleSerial = prevStale
+		}
 		if errors.Is(err, wlx.ErrUnsupported) {
 			return driver.ErrUnsupported
 		}
 		return err
 	}
-	c.ownedGen++
-	gen = c.ownedGen
-	c.ownedData = mimes
-	c.ownedTransfer = data
-	c.ownedRel = released
 	return nil
 }
 
 func (c *wlClipboard) Formats() []transfer.Format {
-	if c.ownedData != nil {
+	if c.canUseOwnedCache() {
 		return c.ownedTransfer.Formats()
 	}
 	return formatsFromMIMEs(c.AvailableFormats())
 }
 
 func (c *wlClipboard) Flush() error {
-	if c.ownedData == nil && (c.b == nil || c.b.dataDev == nil || !c.b.dataDev.OwnsSelection()) {
+	if !c.canUseOwnedCache() && (c.b == nil || c.b.dataDev == nil || !c.b.dataDev.OwnsSelection() || c.ownedStaleSerial) {
 		return nil
 	}
 	m, err := c.ownedTransfer.Materialize(c.ownedTransfer.Formats())
@@ -229,10 +491,12 @@ func (c *wlClipboard) Flush() error {
 func (c *wlClipboard) Close() {
 	c.cancelDrag(nil)
 	c.clearDnDState()
+	c.cancelPendingDrops()
 	if c.b != nil && c.b.dataDev != nil {
 		c.b.dataDev.Close()
 	}
 	c.releaseOwned()
+	c.dropWG.Wait()
 }
 
 func (c *wlClipboard) ReadText() string {
@@ -261,7 +525,7 @@ func (c *wlClipboard) ReadImage() []byte {
 	if !ok {
 		return nil
 	}
-	if c.ownedData != nil {
+	if c.canUseOwnedCache() {
 		return bytes.Clone(b)
 	}
 	return b
@@ -279,7 +543,7 @@ func (c *wlClipboard) Clear() {
 }
 
 func (c *wlClipboard) AvailableFormats() []string {
-	if c.ownedData != nil {
+	if c.canUseOwnedCache() {
 		out := make([]string, 0, len(c.ownedData))
 		for m := range c.ownedData {
 			out = append(out, m)

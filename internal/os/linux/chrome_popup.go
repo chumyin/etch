@@ -80,6 +80,7 @@ type popupMenu struct {
 
 	rows          []popupMenuRow
 	width         int
+	contentWidth  int
 	height        int
 	contentHeight int
 	scrollY       int
@@ -88,6 +89,7 @@ type popupMenu struct {
 	hoverIdx      int
 	pressedIdx    int
 	openSubIdx    int
+	hasGrab       bool
 	grabSerial    uint32
 	done          bool
 	chosenID      int
@@ -189,7 +191,7 @@ func (b *Backend) resolvePopupParent(pw driver.Window) *window {
 			}
 		}
 	}
-	if parent == nil || parent.xdgSurface.IsZero() {
+	if parent == nil || parent.closed || parent.xdgSurface.IsZero() {
 		return nil
 	}
 	return parent
@@ -248,7 +250,8 @@ func (pm *popupMenu) layoutRows(items []*driver.MenuItem) bool {
 	if len(pm.rows) == 0 {
 		return false
 	}
-	pm.width = min(maxW, popupMaxWidth)
+	pm.contentWidth = min(maxW, popupMaxWidth)
+	pm.width = pm.contentWidth
 	pm.contentHeight = y + popupPadY
 	pm.height = pm.contentHeight
 	return true
@@ -257,10 +260,23 @@ func (pm *popupMenu) layoutRows(items []*driver.MenuItem) bool {
 func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *window, parentMenu *popupMenu, anchor driver.Rect) *popupMenu {
 	isRoot := parentMenu == nil
 	parentXdgSurf := parent.xdgSurface
-	grabSerial := b.grabSerial()
+	var grabSerial uint32
+	canGrab := true
 	if !isRoot {
 		parentXdgSurf = parentMenu.layer.xdgSurf
-		grabSerial = parentMenu.rootMenu().grabSerial
+		canGrab = parentMenu.hasGrab
+		grabSerial = parentMenu.grabSerial
+		if grabSerial == 0 {
+			grabSerial = parentMenu.rootMenu().grabSerial
+		}
+	} else {
+		grabSerial = b.grabSerial()
+		if parent != nil && !parent.xdgPopup.IsZero() {
+			canGrab = parent.hasGrab
+			if grabSerial == 0 {
+				grabSerial = parent.grabSerial
+			}
+		}
 	}
 
 	pm := &popupMenu{
@@ -308,16 +324,21 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 		return nil
 	}
 	pm.xdgPop = xdgPop
-	// Grab both root and child submenus with the same serial so Mutter keeps
-	// the entire cascade in one valid grab tree.
-	if !b.seat().IsZero() && pm.grabSerial != 0 {
-		_ = pm.xdgPop.Grab(b.seat(), pm.grabSerial)
+	// Grab only when protocol-legal: root menus anchored to a non-popup parent
+	// or child popups whose popup parent itself obtained an explicit grab.
+	if canGrab && !b.seat().IsZero() && pm.grabSerial != 0 {
+		if err := pm.xdgPop.Grab(b.seat(), pm.grabSerial); err == nil {
+			pm.hasGrab = true
+		}
 	}
 	pm.xdgPop.SetListener(wlxdg.PopupListener{
-		Configure: func(_, _, _, h int32) {
+		Configure: func(_, _, w, h int32) {
+			if cw := int(w); cw > 0 {
+				pm.width = max(min(cw, pm.contentWidth), 1)
+			}
 			if ch := int(h); ch > 0 {
 				if ch < pm.contentHeight {
-					pm.height = max(ch, popupRowHeight+2*popupPadY)
+					pm.height = max(ch, 1)
 				} else {
 					pm.height = pm.contentHeight
 				}
@@ -459,11 +480,15 @@ func (pm *popupMenu) render() {
 			continue
 		}
 		if row.sep {
-			c.fillHairlineH(popupSepPadX, ry+row.h/2, pm.width-2*popupSepPadX, pal.separator)
+			if sepW := pm.width - 2*popupSepPadX; sepW > 0 {
+				c.fillHairlineH(popupSepPadX, ry+row.h/2, sepW, pal.separator)
+			}
 			continue
 		}
 		if i == pm.hoverIdx && row.clickable() {
-			c.fillRoundRect(popupHoverInsetX, ry+popupHoverInsetY, pm.width-2*popupHoverInsetX, row.h-2*popupHoverInsetY, popupHoverRadius, pal.hover)
+			if hoverW := pm.width - 2*popupHoverInsetX; hoverW > 0 {
+				c.fillRoundRect(popupHoverInsetX, ry+popupHoverInsetY, hoverW, row.h-2*popupHoverInsetY, popupHoverRadius, pal.hover)
+			}
 		}
 		tc := pal.text
 		if !row.clickable() {
@@ -478,19 +503,36 @@ func (pm *popupMenu) render() {
 			}
 		}
 
+		drawAccel := false
+		accelW := 0
+		rightReserve := popupRightPad
+		if row.accel != "" {
+			accelW = row.accelW
+			if accelW == 0 {
+				accelW = measureChromeLine(row.accel, true)
+			}
+			if pm.width-popupRightPad-accelW > textX+popupLabelTrailPad {
+				drawAccel = true
+				rightReserve = popupRightPad + accelW + popupLabelTrailPad
+			}
+		} else if row.hasSub && pm.width-popupRightPad > textX+popupRightColGap/2 {
+			rightReserve = popupRightPad + popupRightColGap
+		}
+
 		label := row.label
 		if label == "" {
 			label = row.item.Label
 		}
-		c.drawChromeTextCentered(textX, cy, label, false, tc)
-
-		if row.accel != "" {
-			aw := row.accelW
-			if aw == 0 {
-				aw = measureChromeLine(row.accel, true)
+		if avail := pm.width - textX - rightReserve; avail > 0 {
+			if measureChromeLine(label, false) > avail {
+				label = truncateChromeText(label, avail, false)
 			}
-			c.drawChromeTextCentered(pm.width-popupRightPad-aw, cy, row.accel, true, pal.muted)
-		} else if row.hasSub {
+			c.drawChromeTextCentered(textX, cy, label, false, tc)
+		}
+
+		if drawAccel {
+			c.drawChromeTextCentered(pm.width-popupRightPad-accelW, cy, row.accel, true, pal.muted)
+		} else if row.hasSub && pm.width > popupRightPad+4 {
 			c.drawSubmenuChevron(float64(pm.width-popupRightPad), cy, pal.muted)
 		}
 	}
@@ -557,7 +599,7 @@ func (pm *popupMenu) onPointerLeave() {
 	}
 }
 
-func (pm *popupMenu) onPointerButton(btn int, pressed bool, x, y float64) {
+func (pm *popupMenu) onPointerButton(btn int, pressed bool, x, y float64, _ uint32) {
 	if btn != etchMouseLeft {
 		return
 	}

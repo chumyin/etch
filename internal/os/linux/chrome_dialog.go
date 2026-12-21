@@ -221,10 +221,16 @@ func (mb *messageBox) initToplevel(title string) error {
 	}
 	mb.xdgTop.SetListener(wlxdg.ToplevelListener{
 		Configure: func(w, h int32, _ []byte) {
-			cw, ch := int(w), int(h)
-			if cw > 0 && ch > 0 && (cw != mb.width || ch != mb.height) {
-				widthChanged := cw != mb.width
-				mb.width, mb.height = cw, ch
+			newW, newH := mb.width, mb.height
+			if cw := int(w); cw > 0 {
+				newW = cw
+			}
+			if ch := int(h); ch > 0 {
+				newH = ch
+			}
+			if newW != mb.width || newH != mb.height {
+				widthChanged := newW != mb.width
+				mb.width, mb.height = newW, newH
 				if widthChanged {
 					mb.measureBody()
 				}
@@ -393,7 +399,7 @@ func (mb *messageBox) onPointerLeave() {
 	}
 }
 
-func (mb *messageBox) onPointerButton(btn int, pressed bool, x, y float64) {
+func (mb *messageBox) onPointerButton(btn int, pressed bool, x, y float64, _ uint32) {
 	if btn != etchMouseLeft {
 		return
 	}

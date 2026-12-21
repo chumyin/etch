@@ -73,7 +73,7 @@ func (p *pendingShmFrame) store(pix []byte, stride, width, height int, opaque bo
 type chromeSurface interface {
 	onPointerMove(x, y float64)
 	onPointerLeave()
-	onPointerButton(btn int, pressed bool, x, y float64)
+	onPointerButton(btn int, pressed bool, x, y float64, serial uint32)
 	onKey(key driver.Key, pressed bool)
 }
 
@@ -150,9 +150,21 @@ func (l *chromeLayer) canRender() bool {
 	return !l.surface.IsZero() && (l.xdgSurf.IsZero() || l.configured)
 }
 
+func (l *chromeLayer) effectiveScale(s float64) float64 {
+	s = max(1.0, min(s, chromeMaxScale))
+	if !l.viewport.IsZero() {
+		return s
+	}
+	if l.surface.IsZero() || l.surface.Version() < 3 {
+		return 1.0
+	}
+	return float64(max(int32(math.Round(s)), 1))
+}
+
 // acquireCanvas returns a reusable bgraCanvas sized for (w, h, scale).
 // When clearBuf is true, existing pixels are zeroed for transparent-background surfaces.
 func (l *chromeLayer) acquireCanvas(w, h int, scale float64, clearBuf bool) *bgraCanvas {
+	scale = l.effectiveScale(scale)
 	if l.canvas == nil {
 		l.canvas = newBGRACanvasScaled(w, h, scale)
 		return l.canvas
@@ -232,6 +244,13 @@ func (l *chromeLayer) destroy(cs chromeSurface) {
 	if b.chromeKeyboard == cs {
 		b.chromeKeyboard = nil
 	}
+	if cs != nil && b.chromeTouchSurf == cs {
+		b.hasChromeTouch = false
+		b.chromeTouchSlot = 0
+		b.chromeTouchSurf = nil
+		b.chromeTouchX = 0
+		b.chromeTouchY = 0
+	}
 	if l.shm != nil {
 		l.shm.Close()
 		l.shm = nil
@@ -263,7 +282,10 @@ func chromeScaleFor(b *Backend, parent *window) float64 {
 		s = float64(b.outputs.MaxScale(nil))
 	}
 	if b.wl.Viewporter.IsZero() {
-		s = math.Ceil(s)
+		if b.wl.Compositor.IsZero() || b.wl.Compositor.Version() < 3 {
+			return 1.0
+		}
+		s = math.Round(s)
 	}
 	return max(1.0, min(s, chromeMaxScale))
 }

@@ -3,7 +3,9 @@
 package linux
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ekesti.dev/wlx/proto/core"
@@ -41,11 +43,7 @@ func overlayWindow(opts *driver.WindowOptions) bool {
 		!opts.Panel && opts.Flyout == nil && opts.Parent == nil
 }
 
-func (w *window) initRole() error {
-	if (w.opts.Panel || overlayWindow(w.opts)) && !w.b.wl.LayerShell.IsZero() {
-		w.createLayerSurface()
-		return nil
-	}
+func (w *window) initXdgSurface() error {
 	xs, err := w.b.wl.XdgWmBase.GetXdgSurface(w.surface)
 	if err != nil {
 		return fmt.Errorf("wayland: xdg_wm_base.get_xdg_surface: %w", err)
@@ -54,22 +52,31 @@ func (w *window) initRole() error {
 	xs.SetListener(wlxdg.SurfaceListener{
 		Configure: w.handleXdgSurfaceConfigure,
 	})
-	if w.opts.Flyout != nil {
-		w.createPopup(*w.opts.Flyout)
-	} else {
-		w.createToplevel()
-	}
 	return nil
+}
+
+func (w *window) initRole() error {
+	if (w.opts.Panel || overlayWindow(w.opts)) && !w.b.wl.LayerShell.IsZero() {
+		return w.createLayerSurface()
+	}
+	if err := w.initXdgSurface(); err != nil {
+		return err
+	}
+	if w.opts.Flyout != nil {
+		return w.createPopup(*w.opts.Flyout, true)
+	}
+	return w.createToplevel()
 }
 
 // --- xdg_toplevel ---
 
-func (w *window) createToplevel() {
+func (w *window) createToplevel() error {
 	top, err := w.xdgSurface.GetToplevel()
 	if err != nil {
-		return
+		return fmt.Errorf("wayland: xdg_surface.get_toplevel: %w", err)
 	}
 	w.xdgToplevel = top
+	w.role = roleToplevel
 	top.SetListener(wlxdg.ToplevelListener{
 		Configure: w.handleToplevelConfigure,
 		Close: func() {
@@ -101,6 +108,7 @@ func (w *window) createToplevel() {
 	}
 
 	w.replayToplevelState(w.opts != nil && w.opts.Maximized, w.opts != nil && w.opts.FullScreen)
+	return nil
 }
 
 func (w *window) replayToplevelState(maximized, fullscreen bool) {
@@ -134,14 +142,15 @@ func (w *window) replayToplevelState(maximized, fullscreen bool) {
 
 // --- zwlr_layer_surface_v1 ---
 
-func (w *window) createLayerSurface() {
+func (w *window) createLayerSurface() error {
 	w.isOverlay = overlayWindow(w.opts)
 	// Layer overlay: above fullscreen windows, out of taskbar.
 	ls, err := w.b.wl.LayerShell.GetLayerSurface(w.surface, core.Output{}, wlr.LayerShellV1LayerOverlay, "etch-panel")
 	if err != nil {
-		return
+		return fmt.Errorf("wayland: zwlr_layer_shell_v1.get_layer_surface: %w", err)
 	}
 	w.layerSurface = ls
+	w.role = roleLayer
 	if w.opts != nil && !w.opts.Center && (w.opts.X != 0 || w.opts.Y != 0) {
 		w.layerX, w.layerY, w.hasLayerPos = w.opts.X, w.opts.Y, true
 	}
@@ -151,6 +160,7 @@ func (w *window) createLayerSurface() {
 		Configure: w.handleLayerConfigure,
 		Closed:    w.Close,
 	})
+	return nil
 }
 
 func (w *window) wantsLayerKeyboard(activate bool) bool {
@@ -189,7 +199,46 @@ func (w *window) applyLayerKeyboard(take bool) {
 
 // --- xdg_popup & xdg_positioner ---
 
-func (w *window) createPopup(f driver.Flyout) {
+// isAncestorOf reports whether cand is target or an ancestor of target in the
+// active xdg_popup ancestry chain.
+func isAncestorOf(cand, target *window) bool {
+	if cand == nil || target == nil {
+		return false
+	}
+	for cur, depth := target, 0; cur != nil && depth < 64; cur, depth = cur.popupParent, depth+1 {
+		if cur == cand {
+			return true
+		}
+	}
+	return false
+}
+
+// closeConflictingPopups dismisses active popups outside parent's ancestor
+// chain (including sibling/descendant branches under parent) in deepest-first
+// order so parent and its ancestors stay intact and xdg_popup destruction
+// obeys LIFO stack order.
+func (w *window) closeConflictingPopups(parent *window) {
+	var victims []*window
+	for _, other := range w.b.windows {
+		if other == w || other.closed || other.xdgPopup.IsZero() {
+			continue
+		}
+		if isAncestorOf(other, parent) {
+			continue
+		}
+		victims = append(victims, other)
+	}
+	slices.SortFunc(victims, func(a, b *window) int {
+		return cmp.Compare(b.popupDepth(), a.popupDepth())
+	})
+	for _, victim := range victims {
+		if !victim.closed {
+			victim.Close()
+		}
+	}
+}
+
+func (w *window) createPopup(f driver.Flyout, allowToplevelFallback bool) error {
 	parent := w.parentWindow()
 	var parentXdg wlxdg.Surface
 	var parentLayer wlr.LayerSurfaceV1
@@ -198,43 +247,70 @@ func (w *window) createPopup(f driver.Flyout) {
 		parentLayer = parent.layerSurface
 	}
 	if parentXdg.IsZero() && parentLayer.IsZero() {
+		if !allowToplevelFallback {
+			return errWayland("xdg_popup remap missing live parent surface")
+		}
 		// xdg_popup requires either an xdg_surface parent or a layer_surface
 		// parent; fall back to a toplevel rather than triggering a protocol error.
-		w.createToplevel()
-		return
+		return w.createToplevel()
 	}
 	w.b.abortActivePopup()
 	if f.Focusable {
-		for _, other := range w.b.windows {
-			if other != w && !other.closed && !other.xdgPopup.IsZero() &&
-				other.opts != nil && other.opts.Flyout != nil && other.opts.Flyout.Focusable {
-				other.Close()
-			}
-		}
+		w.closeConflictingPopups(parent)
 	}
-	if parent != nil {
-		f.Anchor.Y += parent.csdHeight()
+	// Re-check parent after dismissing conflicting popups in case a Close callback
+	// closed or unmapped the parent surface.
+	if parent.closed || (parent.xdgSurface.IsZero() && parent.layerSurface.IsZero()) {
+		return errWayland("xdg_popup parent closed before creation")
 	}
+	parentXdg = parent.xdgSurface
+	parentLayer = parent.layerSurface
+	f.Anchor.Y += parent.csdHeight()
+
 	pos, err := w.b.buildPositioner(f, w.width, w.height)
 	if err != nil {
-		return
+		return fmt.Errorf("wayland: xdg_wm_base.create_positioner: %w", err)
 	}
 	pop, err := w.xdgSurface.GetPopup(parentXdg, pos)
 	_ = pos.Destroy()
 	if err != nil {
-		return
+		return fmt.Errorf("wayland: xdg_surface.get_popup: %w", err)
+	}
+	if parentXdg.IsZero() && !parentLayer.IsZero() {
+		if err := parentLayer.GetPopup(pop); err != nil {
+			_ = pop.Destroy()
+			return fmt.Errorf("wayland: zwlr_layer_surface_v1.get_popup: %w", err)
+		}
 	}
 	w.xdgPopup = pop
-	if parentXdg.IsZero() && !parentLayer.IsZero() {
-		_ = parentLayer.GetPopup(w.xdgPopup)
-	}
-	if serial, seat := w.b.grabSerial(), w.b.seat(); f.Focusable && !seat.IsZero() && serial != 0 {
-		_ = w.xdgPopup.Grab(seat, serial)
+	w.role = rolePopup
+	w.popupParent = parent
+	w.hasGrab = false
+	w.grabSerial = 0
+
+	// xdg-shell only allows an explicit popup grab when the parent is either not
+	// a popup or is itself a popup that holds an explicit grab.
+	if f.Focusable {
+		seat := w.b.seat()
+		if !seat.IsZero() {
+			parentIsPopup := !parent.xdgPopup.IsZero()
+			canGrab := !parentIsPopup || parent.hasGrab
+			serial := w.b.grabSerial()
+			if serial == 0 && parentIsPopup {
+				serial = parent.grabSerial
+			}
+			if canGrab && serial != 0 {
+				if err := w.xdgPopup.Grab(seat, serial); err == nil {
+					w.hasGrab = true
+					w.grabSerial = serial
+				}
+			}
+		}
 	}
 	pop.SetListener(wlxdg.PopupListener{
 		Configure: func(_, _, width, height int32) {
 			pw, ph := int(width), int(height)
-			if pw > 0 && ph > 0 {
+			if pw > 0 || ph > 0 {
 				w.pendingW, w.pendingH = pw, ph
 				w.pendingConf = true
 			}
@@ -245,11 +321,33 @@ func (w *window) createPopup(f driver.Flyout) {
 			}
 			if w.h == nil || w.h.ShouldClose() {
 				w.Close()
-			} else {
+			} else if w.visible {
 				w.Hide()
+			} else {
+				w.teardownPopupRole()
 			}
 		},
 	})
+	return nil
+}
+
+// teardownPopupRole destroys an inactive popup's xdg_popup and xdg_surface in
+// strict protocol order and unmaps the underlying wl_surface so a later Show()
+// constructs a fresh xdg_surface + xdg_popup pair cleanly on Mutter and wlroots.
+func (w *window) teardownPopupRole() {
+	if w.closed || w.role != rolePopup {
+		return
+	}
+	w.closeChildPopups()
+	destroyProtocolObject(&w.xdgPopup)
+	w.popupParent = nil
+	w.hasGrab = false
+	w.grabSerial = 0
+	destroyProtocolObject(&w.xdgSurface)
+	w.configured = false
+	w.unmapped = true
+	w.b.unmapSurface(w.surface)
+	w.armUnmapSync()
 }
 
 func xdgPositionerAnchor(g driver.Gravity) uint32 {
@@ -280,18 +378,34 @@ func (b *Backend) buildPositioner(f driver.Flyout, width, height int) (wlxdg.Pos
 	if err != nil {
 		return wlxdg.Positioner{}, err
 	}
-	_ = pos.SetSize(int32(max(width, 1)), int32(max(height, 1)))
+	fail := func(err error) (wlxdg.Positioner, error) {
+		_ = pos.Destroy()
+		return wlxdg.Positioner{}, err
+	}
+	if err := pos.SetSize(int32(max(width, 1)), int32(max(height, 1))); err != nil {
+		return fail(err)
+	}
 	ax, ay := int32(f.Anchor.X), int32(f.Anchor.Y)
 	aw, ah := int32(max(f.Anchor.Width, 1)), int32(max(f.Anchor.Height, 1))
-	_ = pos.SetAnchorRect(ax, ay, aw, ah)
+	if err := pos.SetAnchorRect(ax, ay, aw, ah); err != nil {
+		return fail(err)
+	}
 	ra, wa, dx, dy := f.Gravities()
 	// xdg_positioner.gravity is the direction the popup extends toward, which is
 	// opposite the popup corner (wa) pinned to the anchor point (ra).
-	_ = pos.SetAnchor(xdgPositionerAnchor(ra))
-	_ = pos.SetGravity(xdgPositionerAnchor(driver.Gravity{X: -wa.X, Y: -wa.Y}))
-	_ = pos.SetConstraintAdjustment(xdgConstraintAll)
+	if err := pos.SetAnchor(xdgPositionerAnchor(ra)); err != nil {
+		return fail(err)
+	}
+	if err := pos.SetGravity(xdgPositionerAnchor(driver.Gravity{X: -wa.X, Y: -wa.Y})); err != nil {
+		return fail(err)
+	}
+	if err := pos.SetConstraintAdjustment(xdgConstraintAll); err != nil {
+		return fail(err)
+	}
 	if dx != 0 || dy != 0 {
-		_ = pos.SetOffset(int32(dx), int32(dy))
+		if err := pos.SetOffset(int32(dx), int32(dy)); err != nil {
+			return fail(err)
+		}
 	}
 	return pos, nil
 }
@@ -318,16 +432,28 @@ func (w *window) PlaceFlyout(f driver.Flyout, size driver.Size) {
 }
 
 // closeChildPopups tears down any context popup menu or child xdg_popup windows
-// parented to w in LIFO order so Wayland never sees a parent unmapped or
-// destroyed while a child xdg_popup is still alive.
+// parented to w in deepest-first LIFO order so Wayland never sees a parent
+// unmapped or destroyed while a child xdg_popup is still alive.
 func (w *window) closeChildPopups() {
-	if pm := w.b.activePopup; pm != nil && pm.parent == w {
+	if pm := w.b.activePopup; pm != nil && isAncestorOf(w, pm.parent) {
 		pm.abort()
+		w.b.activePopup = nil
 	}
+	var children []*window
 	for _, other := range w.b.windows {
-		if other != w && !other.closed && !other.xdgPopup.IsZero() &&
-			other.opts != nil && other.opts.Parent == driver.Window(w) {
-			other.Close()
+		if other == w || other.closed || other.xdgPopup.IsZero() {
+			continue
+		}
+		if other.popupParent == w || (other.popupParent == nil && other.opts != nil && other.opts.Parent == driver.Window(w)) {
+			children = append(children, other)
+		}
+	}
+	slices.SortFunc(children, func(a, b *window) int {
+		return cmp.Compare(b.popupDepth(), a.popupDepth())
+	})
+	for _, child := range children {
+		if !child.closed {
+			child.Close()
 		}
 	}
 }
@@ -369,11 +495,12 @@ func (w *window) show(activate bool) {
 		}
 		w.syncCSD()
 		w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+		w.flushPendingShm()
 	}
-	if activate {
+	if activate && !w.closed && w.visible {
 		w.b.activateWithPendingToken(w)
 	}
-	if w.frameRequested {
+	if !w.closed && w.visible && w.frameRequested {
 		w.armFrameCallback()
 	}
 }
@@ -382,15 +509,37 @@ func (w *window) completeRemap(activate, roundtrip bool) {
 	if w.closed || w.surface.IsZero() {
 		return
 	}
-	// Remapping an unmapped xdg_surface / layer_surface requires replaying
-	// desired role state and issuing a fresh bufferless commit + configure +
+	// Remapping an unmapped xdg_surface / layer_surface requires driving the
+	// actual established role (not opts.Flyout alone, since tray flyouts fall
+	// back to roleToplevel) and issuing a fresh bufferless commit + configure +
 	// ack_configure sequence before attaching a new buffer.
-	if w.opts != nil && w.opts.Flyout != nil && w.xdgPopup.IsZero() && !w.xdgSurface.IsZero() {
-		w.createPopup(*w.opts.Flyout)
-	} else if !w.xdgToplevel.IsZero() {
-		w.replayToplevelState(w.maximized, w.fullscreen)
-	} else if !w.layerSurface.IsZero() {
-		w.replayLayerState(w.wantsLayerKeyboard(activate))
+	switch w.role {
+	case roleToplevel:
+		if !w.xdgToplevel.IsZero() {
+			w.replayToplevelState(w.maximized, w.fullscreen)
+		}
+	case roleLayer:
+		if !w.layerSurface.IsZero() {
+			w.replayLayerState(w.wantsLayerKeyboard(activate))
+		}
+	case rolePopup:
+		if w.opts != nil && w.opts.Flyout != nil && w.xdgPopup.IsZero() {
+			createdXdg := false
+			if w.xdgSurface.IsZero() {
+				if err := w.initXdgSurface(); err != nil {
+					w.visible = false
+					return
+				}
+				createdXdg = true
+			}
+			if err := w.createPopup(*w.opts.Flyout, false); err != nil {
+				if createdXdg {
+					destroyProtocolObject(&w.xdgSurface)
+				}
+				w.visible = false
+				return
+			}
+		}
 	}
 	w.viewportApplied = false
 	w.opaqueApplied = false
@@ -400,6 +549,9 @@ func (w *window) completeRemap(activate, roundtrip bool) {
 		_ = w.b.conn.Roundtrip()
 	} else {
 		w.b.flush()
+	}
+	if w.closed || !w.visible {
+		return
 	}
 	if activate {
 		w.b.activateWithPendingToken(w)
@@ -429,17 +581,24 @@ func (w *window) Hide() {
 
 	w.controls.setVisible(false)
 	w.csdBar.setVisible(false)
-	if !w.xdgPopup.IsZero() {
-		// Destroy the xdg_popup role on Hide so a reusable flyout creates a
-		// fresh popup on Show() instead of remapping a defunct role.
+	wasPopup := w.role == rolePopup && (!w.xdgPopup.IsZero() || !w.xdgSurface.IsZero())
+	hadRoleSurface := !w.xdgSurface.IsZero() || !w.layerSurface.IsZero()
+	if w.role == rolePopup {
+		// Destroy both xdg_popup and xdg_surface in reverse dependency order on
+		// Hide so remapping creates a fresh xdg_surface + xdg_popup pair instead
+		// of calling get_popup twice on a constructed xdg_surface (fatal on Mutter).
 		destroyProtocolObject(&w.xdgPopup)
+		w.popupParent = nil
+		w.hasGrab = false
+		w.grabSerial = 0
+		destroyProtocolObject(&w.xdgSurface)
 		w.configured = false
 		w.unmapped = true
 	}
 	// Detach buffer to unmap surface on Wayland; once a buffer has been mapped,
 	// both xdg-shell and wlr-layer-shell reset configured state on unmap and
 	// require a fresh commit + configure + ack_configure before remapping.
-	needSync := (!w.xdgSurface.IsZero() || !w.layerSurface.IsZero()) && w.firstFrameDone
+	needSync := wasPopup || (hadRoleSurface && w.firstFrameDone)
 	if needSync {
 		w.configured = false
 		w.unmapped = true
@@ -600,22 +759,26 @@ func resizeEdgeCursor(edge uint32) driver.Cursor {
 	}
 }
 
-func (w *window) startResize(edge uint32) {
+func (w *window) startResize(edge, serial uint32) {
 	seat := w.b.seat()
-	if w.closed || w.xdgToplevel.IsZero() || edge == wlxdg.ToplevelResizeEdgeNone || seat.IsZero() || w.b.lastButtonSerial == 0 {
+	if w.closed || w.xdgToplevel.IsZero() || edge == wlxdg.ToplevelResizeEdgeNone || seat.IsZero() || serial == 0 {
 		return
 	}
-	_ = w.xdgToplevel.Resize(seat, w.b.lastButtonSerial, edge)
+	_ = w.xdgToplevel.Resize(seat, serial, edge)
+	w.b.flush()
+}
+
+func (w *window) startMove(serial uint32) {
+	seat := w.b.seat()
+	if w.closed || !w.movable || w.xdgToplevel.IsZero() || seat.IsZero() || serial == 0 {
+		return
+	}
+	_ = w.xdgToplevel.Move(seat, serial)
 	w.b.flush()
 }
 
 func (w *window) StartDrag() {
-	seat := w.b.seat()
-	if w.closed || !w.movable || w.xdgToplevel.IsZero() || seat.IsZero() || w.b.lastButtonSerial == 0 {
-		return
-	}
-	_ = w.xdgToplevel.Move(seat, w.b.lastButtonSerial)
-	w.b.flush()
+	w.startMove(w.b.lastPressSerial)
 }
 
 func (w *window) TitleBarDoubleClicked() {

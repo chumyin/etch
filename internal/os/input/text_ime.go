@@ -6,6 +6,10 @@ type InputComposition struct{ pending *TextRange }
 
 func (c *InputComposition) Reset() { c.pending = nil }
 func (c *InputComposition) End(client TextInputClient) {
+	if client == nil {
+		c.pending = nil
+		return
+	}
 	if r, ok := client.MarkedRange(); ok {
 		c.pending = &r
 	}
@@ -17,6 +21,9 @@ func (c *InputComposition) End(client TextInputClient) {
 // the selection included, stays as it is.
 func (c *InputComposition) Cancel(client TextInputClient) {
 	c.pending = nil
+	if client == nil {
+		return
+	}
 	if _, ok := client.MarkedRange(); ok {
 		client.SetMarkedText(nil, "", TextRange{})
 		client.UnmarkText()
@@ -27,9 +34,11 @@ func (c *InputComposition) Replace(client TextInputClient, r *TextRange, text st
 		r = c.pending
 	}
 	c.pending = nil
+	if client == nil {
+		return
+	}
 	client.ReplaceText(r, text)
 }
-
 
 // TextContext is a bounded window of a client document, with preedit removed
 // as GTK and IMM32 surrounding-text protocols expect. Positions in Text are

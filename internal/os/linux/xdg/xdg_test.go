@@ -869,26 +869,39 @@ func TestBusSignalSubPartialFilterAndATSPISubtreeExport(t *testing.T) {
 
 func TestAwaitSecretPromptSignal(t *testing.T) {
 	prompt := dbus.ObjectPath("/org/freedesktop/secrets/prompt/p1")
+	const owner = ":1.1"
 
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := make(chan *dbus.Signal, 1)
+	ch := make(chan *dbus.Signal, 4)
 	cancel()
-	if err := awaitSecretPromptSignal(ctx, ch, prompt); err == nil || !strings.Contains(err.Error(), "closed") {
+	if err := awaitSecretPromptSignal(ctx, ch, owner, prompt); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("canceled context: err = %v, want connection closed", err)
 	}
 
-	ch <- &dbus.Signal{Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{false}}
-	if err := awaitSecretPromptSignal(context.Background(), ch, prompt); err != nil {
+	// Spoofed Completed and spoofed NameOwnerChanged must be ignored until an
+	// authentic Completed signal arrives from expectedOwner.
+	ch <- &dbus.Signal{Sender: ":1.evil", Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{true}}
+	ch <- &dbus.Signal{Sender: ":1.evil", Path: dbusPath, Name: dbusDest + ".NameOwnerChanged", Body: []any{secretDest, owner, ""}}
+	ch <- &dbus.Signal{Sender: owner, Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{"malformed"}}
+	ch <- &dbus.Signal{Sender: owner, Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{false}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, owner, prompt); err != nil {
 		t.Fatalf("completed prompt: err = %v", err)
 	}
 
-	ch <- &dbus.Signal{Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{true}}
-	if err := awaitSecretPromptSignal(context.Background(), ch, prompt); err == nil || !strings.Contains(err.Error(), "dismissed") {
+	ch <- &dbus.Signal{Sender: owner, Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{true}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, owner, prompt); err == nil || !strings.Contains(err.Error(), "dismissed") {
 		t.Fatalf("dismissed prompt: err = %v, want dismissed", err)
 	}
 
-	ch <- &dbus.Signal{Path: dbusPath, Name: dbusDest + ".NameOwnerChanged", Body: []any{secretDest, ":1.1", ""}}
-	if err := awaitSecretPromptSignal(context.Background(), ch, prompt); err == nil || !strings.Contains(err.Error(), "daemon exited") {
+	// Delayed startup notification for our own owner must not abort the prompt.
+	ch <- &dbus.Signal{Sender: dbusDest, Path: dbusPath, Name: dbusDest + ".NameOwnerChanged", Body: []any{secretDest, "", owner}}
+	ch <- &dbus.Signal{Sender: owner, Path: prompt, Name: secretPromptIface + ".Completed", Body: []any{false}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, owner, prompt); err != nil {
+		t.Fatalf("own owner acquisition before completion: err = %v", err)
+	}
+
+	ch <- &dbus.Signal{Sender: dbusDest, Path: dbusPath, Name: dbusDest + ".NameOwnerChanged", Body: []any{secretDest, owner, ""}}
+	if err := awaitSecretPromptSignal(context.Background(), ch, owner, prompt); err == nil || !strings.Contains(err.Error(), "daemon exited") {
 		t.Fatalf("daemon exit: err = %v, want daemon exited", err)
 	}
 }

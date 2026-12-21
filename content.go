@@ -112,6 +112,7 @@ func (w *Window) attachContent(ct Content) {
 			RefreshPeriod:     refreshPeriod,
 			ContentCorners:    w.contentCorners(),
 			ShowsMaterial:     s.ShowsMaterial(),
+			AccessibilityOn:   w.accessibilityOn.Load(),
 		},
 		Clipboard:      backend().Clipboard(),
 		StartDataDrag:  w.startDataDrag,
@@ -397,8 +398,14 @@ func (h *windowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 
 func (h *windowHandler) dispatchSurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	resolveDataDrag(ev.Drag)
+	switch ev.Kind {
+	case driver.AccessibilityOn:
+		h.w.accessibilityOn.Store(true)
+	case driver.AccessibilityOff:
+		h.w.accessibilityOn.Store(false)
+	}
 	c := h.w.conn.Load()
-	if c == nil || c.Event == nil {
+	if c == nil {
 		return driver.OutcomeIgnored
 	}
 	switch ev.Kind {
@@ -432,6 +439,9 @@ func (h *windowHandler) dispatchSurfaceEvent(ev driver.SurfaceEvent) driver.Even
 		}
 	case driver.SurfaceResize:
 		h.w.syncSurfaceEnv()
+	}
+	if c.Event == nil {
+		return driver.OutcomeIgnored
 	}
 	if out := c.Event(ev); out.Consumed() {
 		return out
