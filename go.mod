@@ -6,7 +6,7 @@ tool ekesti.dev/etch/cmd/etch
 
 require (
 	ekesti.dev/c0 v0.0.0-20261220115839-eb4bcded2cf6
-	ekesti.dev/wlx v0.0.0-20261220115927-4bad959390be
+	ekesti.dev/wlx v0.0.0-20261221130824-e94f73a2973f
 	github.com/ebitengine/purego v0.11.1
 	github.com/go-text/typesetting v0.3.5
 	github.com/godbus/dbus/v5 v5.2.4
