@@ -28,6 +28,8 @@ var (
 	Unlock              func(sys any)
 	ShadeOf             func(r, g, b uint8) uint8
 	GlyphRetainedLocked func(sys any, font any, id uint32, scale float32, shade uint8, opaque bool) GlyphRaster
+	GlyphAtLocked       func(sys any, font any, id uint32, scale, penPx float32, shade uint8, opaque bool) GlyphRaster
+	BaselineLocked      func(sys any, yPx float32) float32
 	NewSystemWithPool      func(maxMaskPages, maxPageSize int) any
 	NewNonConcurrentSystem func() any
 	BeginPoolFrame         func(sys any)

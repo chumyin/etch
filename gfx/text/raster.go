@@ -384,6 +384,16 @@ func (s *System) glyphRetainedBatchLocked(f *Font, id uint32, scale float32, sha
 	return s.glyphRetainedLocked(eng, f, id, scale, shade, opaque)
 }
 
+// glyphAtBatchLocked rasterizes a glyph quantized to pen position x (in device pixels)
+// using the platform engine's subpixel phase placement, with Lock already held.
+func (s *System) glyphAtBatchLocked(f *Font, id uint32, scale, x float32, shade glyphShade, opaque bool) glyphImg {
+	eng := s.activeEngineLocked()
+	if eng == nil {
+		return glyphImg{}
+	}
+	return s.glyphLocked(eng, f, id, scale, x, shade, opaque, 0, 0, nil)
+}
+
 func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float32, shade glyphShade, opaque bool) glyphImg {
 	if f == nil || eng == nil || s.closed.Load() {
 		return glyphImg{}

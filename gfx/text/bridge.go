@@ -33,13 +33,7 @@ func init() {
 	textbridge.ShadeOf = func(r, g, b uint8) uint8 {
 		return uint8(shadeOf(r, g, b))
 	}
-	textbridge.GlyphRetainedLocked = func(sys any, font any, id uint32, scale float32, shade uint8, opaque bool) textbridge.GlyphRaster {
-		s, _ := sys.(*System)
-		f, _ := font.(*Font)
-		if s == nil || f == nil {
-			return textbridge.GlyphRaster{}
-		}
-		img := s.glyphRetainedBatchLocked(f, id, scale, glyphShade(shade), opaque)
+	packGlyph := func(s *System, img glyphImg) textbridge.GlyphRaster {
 		if !img.OK || img.W == 0 || img.H == 0 {
 			return textbridge.GlyphRaster{}
 		}
@@ -63,6 +57,29 @@ func init() {
 			Page: img.Page, AtlasKind: ak,
 			Colored: img.Colored, OK: true,
 		}
+	}
+	textbridge.GlyphRetainedLocked = func(sys any, font any, id uint32, scale float32, shade uint8, opaque bool) textbridge.GlyphRaster {
+		s, _ := sys.(*System)
+		f, _ := font.(*Font)
+		if s == nil || f == nil {
+			return textbridge.GlyphRaster{}
+		}
+		return packGlyph(s, s.glyphRetainedBatchLocked(f, id, scale, glyphShade(shade), opaque))
+	}
+	textbridge.GlyphAtLocked = func(sys any, font any, id uint32, scale, penPx float32, shade uint8, opaque bool) textbridge.GlyphRaster {
+		s, _ := sys.(*System)
+		f, _ := font.(*Font)
+		if s == nil || f == nil {
+			return textbridge.GlyphRaster{}
+		}
+		return packGlyph(s, s.glyphAtBatchLocked(f, id, scale, penPx, glyphShade(shade), opaque))
+	}
+	textbridge.BaselineLocked = func(sys any, yPx float32) float32 {
+		s, _ := sys.(*System)
+		if s == nil {
+			return yPx
+		}
+		return s.baselineLocked(yPx)
 	}
 	textbridge.NewSystemWithPool = func(maxMaskPages, maxPageSize int) any {
 		return newWithOptions(atlasPoolOptions{MaxMaskPages: maxMaskPages, MaxPageSize: maxPageSize})

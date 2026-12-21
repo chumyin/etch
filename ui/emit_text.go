@@ -24,6 +24,12 @@ func (v *Root) emitTextNode(id NodeID, ws *emitWalkState, box *layoutBox, st *la
 		insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
 	}
 	ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
+	if v.enc != nil {
+		if s := v.enc.Scale(); s > 0 {
+			ox = float32(math.Floor(float64(ox*s)+0.5)) / s
+			oy = float32(math.Floor(float64(oy*s)+0.5)) / s
+		}
+	}
 	contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
 	if tx.src != nil && tx.doc == nil && v.textSys != nil && len(tx.spans) == 0 && effectiveMaxLines(tx.opts) == 0 {
 		v.ensureDocLayout(tx, contentW, v.effectiveDir(id) == DirRTL)
@@ -169,7 +175,14 @@ func textShadeForColor(col [4]float32) uint8 {
 }
 
 func (v *Root) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade uint8, lineSeq uint32) []scene.GlyphPosInput {
-	img := textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, shade, false)
+	penPx := g.X * rasterScale
+	ix := float32(math.Floor(float64(penPx)))
+	var img textbridge.GlyphRaster
+	if textbridge.GlyphAtLocked != nil {
+		img = textbridge.GlyphAtLocked(v.textSys, g.Font, g.ID, rasterScale, penPx, shade, false)
+	} else {
+		img = textbridge.GlyphRetainedLocked(v.textSys, g.Font, g.ID, rasterScale, shade, false)
+	}
 	if !img.OK || img.W == 0 || img.H == 0 {
 		return buf
 	}
@@ -182,8 +195,13 @@ func (v *Root) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 	if img.Colored {
 		flags |= uint16(scene.FlagColorEmoji)
 	}
-	localX := g.X + img.Left/rasterScale
-	localY := lineBaseY + line.GlyphY(g) + img.Top/rasterScale
+	yPx := (lineBaseY + line.GlyphY(g)) * rasterScale
+	basePx := yPx
+	if textbridge.BaselineLocked != nil {
+		basePx = textbridge.BaselineLocked(v.textSys, yPx)
+	}
+	localX := (ix + img.Left) / rasterScale
+	localY := (basePx + img.Top) / rasterScale
 	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
 }
 
