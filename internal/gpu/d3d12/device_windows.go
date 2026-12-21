@@ -553,9 +553,70 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 	return pso, nil
 }
 
-func (d *Device) D3D12Device() uintptr  { return d.dev }
-func (d *Device) CommandQueue() uintptr { return d.queue }
-func (d *Device) Software() bool        { return d.isSoftware }
+func (d *Device) D3D12Device() uintptr {
+	if d == nil {
+		return 0
+	}
+	return d.dev
+}
+func (d *Device) CommandQueue() uintptr {
+	if d == nil {
+		return 0
+	}
+	return d.queue
+}
+func (d *Device) DXGIAdapter() uintptr {
+	if d == nil {
+		return 0
+	}
+	return d.adapter
+}
+func (d *Device) DXGIFactory() uintptr {
+	if d == nil {
+		return 0
+	}
+	return d.factory
+}
+func (d *Device) Software() bool { return d != nil && d.isSoftware }
+
+// CreateSharedTextureBGRA allocates a shared BGRA8 D3D12 Texture2D on Etch's
+// shared device along with its NT DXGI shared handle and stable monotonic UID.
+// Caller releases both handles via ReleaseSharedTexture.
+func CreateSharedTextureBGRA(width, height int) (res, sharedHandle, auxHandle uintptr) {
+	return createSharedTexture(dxgiFormatB8G8R8A8Unorm, width, height)
+}
+
+// CreateSharedTextureRGBA allocates a shared RGBA8 D3D12 Texture2D on Etch's
+// shared device along with its NT DXGI shared handle and stable monotonic UID.
+// Caller releases both handles via ReleaseSharedTexture.
+func CreateSharedTextureRGBA(width, height int) (res, sharedHandle, auxHandle uintptr) {
+	return createSharedTexture(dxgiFormatR8G8B8A8Unorm, width, height)
+}
+
+func createSharedTexture(pf uint32, width, height int) (res, sharedHandle, auxHandle uintptr) {
+	if width <= 0 || height <= 0 {
+		return 0, 0, 0
+	}
+	dev, err := SharedDevice()
+	if err != nil || dev == nil || dev.dev == 0 {
+		return 0, 0, 0
+	}
+	t := createTex2D(dev.dev, nil, nil, pf, width, height, d3d12ResFlagAllowRenderTarget, d3d12ResStateCommon, d3d12BarrierLayoutCommon, true, d3d12DefaultCompMap4)
+	if t.res == 0 || t.sharedHandle == 0 {
+		ReleaseSharedTexture(t.res, t.sharedHandle)
+		return 0, 0, 0
+	}
+	return t.res, t.sharedHandle, uintptr(t.uid)
+}
+
+// ReleaseSharedTexture closes the NT shared handle and releases the ID3D12Resource
+// returned by CreateSharedTextureBGRA or CreateSharedTextureRGBA.
+func ReleaseSharedTexture(res, sharedHandle uintptr) {
+	if sharedHandle != 0 && procCloseHandle != nil {
+		procCloseHandle.Call(sharedHandle)
+	}
+	releaseCOM(res)
+}
 func (d *Device) IsLost() bool {
 	return d == nil || d.closed.Load() || d.lost.Load() || d.DeviceRemovedReason() != 0
 }

@@ -60,5 +60,11 @@ func (*Device) MarkLost()                                                {}
 func (*Device) Software() bool                                           { return false }
 func (*Device) D3D12Device() uintptr                                     { return 0 }
 func (*Device) CommandQueue() uintptr                                    { return 0 }
+func (*Device) DXGIAdapter() uintptr                                     { return 0 }
+func (*Device) DXGIFactory() uintptr                                     { return 0 }
 func (*Device) DeviceRemovedReason() uintptr                             { return 0 }
 func (*Device) UploadToTexture2D(_ uintptr, _ []byte, _, _, _ int) error { return ErrUnsupported }
+
+func CreateSharedTextureBGRA(_, _ int) (uintptr, uintptr, uintptr) { return 0, 0, 0 }
+func CreateSharedTextureRGBA(_, _ int) (uintptr, uintptr, uintptr) { return 0, 0, 0 }
+func ReleaseSharedTexture(_, _ uintptr)                            {}
