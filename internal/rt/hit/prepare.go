@@ -24,7 +24,7 @@ func (x *Index) prepareRegions() {
 			x.nodeToIdx[r.NodeID] = i
 		}
 		x.maxXFIdx = max(x.maxXFIdx, r.XFIdx)
-		inert := r.Flags == 0 && !r.HasHandler && r.Cursor == 0 && r.ScrollChX == 0 && r.ScrollChY == 0 && r.CustomHitID == 0
+		inert := r.Flags&^FlagExplicitZ == 0 && !r.HasHandler && r.Cursor == 0 && r.ScrollChX == 0 && r.ScrollChY == 0 && r.CustomHitID == 0
 		lx0, ly0, lx1, ly1 := float32(r.Bounds.X)-r.HitSlop[3], float32(r.Bounds.Y)-r.HitSlop[0], float32(r.Bounds.X+r.Bounds.W)+r.HitSlop[1], float32(r.Bounds.Y+r.Bounds.H)+r.HitSlop[2]
 		w, h := float64(lx1-lx0), float64(ly1-ly0)
 		x.prepared = append(x.prepared, preparedRegion{lx0, ly0, lx1, ly1, r.XFIdx, r.Flags&FlagPassThrough != 0 || inert || !(w > 0 && h > 0) || math.IsInf(w+h, 0)})

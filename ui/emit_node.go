@@ -525,11 +525,12 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	// Register spatial Hit / Scroll regions BEFORE pushing this node's own border-inset
 	// clip or scroll content transform so border pixels and HitSlop work cleanly.
 	hitFlags := hit.NodeFlags(hdr.HitFlags)
-	if hdr.ZOrder != 0 || minZ != 0 {
-		hitFlags |= hit.FlagExplicitZ
-	}
 	if in != nil && in.hasInput && in.input.OnScroll != nil {
 		hitFlags |= hit.FlagScrollHandler
+	}
+	wantsHit := hitFlags&^hit.FlagPassThrough != 0 || in != nil
+	if hdr.ZOrder != 0 || minZ != 0 {
+		hitFlags |= hit.FlagExplicitZ
 	}
 	var scrollChX, scrollChY rt.ChannelID
 	var scrollNode *scrollNodeState
@@ -544,7 +545,7 @@ func (v *Root) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				})
 			}
 		}
-	} else if !noHit && (hitFlags != 0 || in != nil) {
+	} else if !noHit && wantsHit {
 		hasHandler := hdr.HitFlags&uint16(hit.FlagFocusable) != 0 || (in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil))
 		v.enc.AddHit(hit.Region{
 			NodeID: uint64(id), Gen: hdr.Gen, Bounds: rect, Radii: vis.Radii, HitSlop: box.HitSlop,

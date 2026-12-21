@@ -489,3 +489,42 @@ func TestEffectiveDirInheritanceMemoAndForN(t *testing.T) {
 		t.Fatalf("after EnvRightToLeft=true: memo=%v forN=%v, want DirRTL", memoDir, forNDir)
 	}
 }
+
+func TestInertChildUnderExplicitZDoesNotInterceptPointerDown(t *testing.T) {
+	editorDowns := 0
+	backClicks := 0
+
+	v := newView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+		Box(c).Fill().Body(func() {
+			// Earlier sibling: editor with an inert DrawOver child inside a ZOrder(1).PassThrough() wrapper.
+			Box(c).Fill().Input(Input{
+				OnPointerDown: func(ev *InputEvent) {
+					editorDowns++
+					ev.StopPropagation()
+				},
+			}).Body(func() {
+				Box(c).Absolute().Fill().ZOrder(1).PassThrough().Body(func() {
+					Box(c).Fill().DrawOver(func(*Canvas, geom.RectF) {})
+				})
+			})
+			// Later sibling at ZOrder(0): header button overlapping the top-left of the editor.
+			Box(c).Absolute().Pos(0, 0).Size(Px(400), Px(40)).DragWindow().Body(func() {
+				Box(c).Pos(20, 4).Size(Px(32), Px(32)).PreserveFocus().OnClick(func(*InputEvent) {
+					backClicks++
+				})
+			})
+		})
+	}, RootOpts{})
+	defer v.Detach()
+
+	v.stepFrame(16*time.Millisecond, 16*time.Millisecond)
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 36, Y: 20, Button: 0, Buttons: 1})
+	v.dispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 36, Y: 20, Button: 0})
+
+	if backClicks != 1 {
+		t.Fatalf("expected header button click=1, got %d", backClicks)
+	}
+	if editorDowns != 0 {
+		t.Fatalf("inert child under ZOrder(1) hijacked PointerDown into editor: editorDowns=%d", editorDowns)
+	}
+}

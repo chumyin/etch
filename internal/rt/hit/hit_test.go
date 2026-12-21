@@ -341,3 +341,16 @@ func TestRouterWalksHitStackForPressPreserveFocusAndSecondaryClick(t *testing.T)
 		t.Fatalf("secondary down over handler ancestor = %+v, want NeedsL2=true Hit=13", res)
 	}
 }
+
+func TestInertExplicitZOnlyRegionCulled(t *testing.T) {
+	idx := NewIndex()
+	vp := geom.RectF{X: 0, Y: 0, W: 200, H: 200}
+	idx.Load([]Region{
+		{NodeID: 1, Gen: 1, ClipIdx: -1, Bounds: geom.RectF{X: 0, Y: 0, W: 100, H: 100}, Flags: FlagPressable, HasHandler: true, Order: 1},
+		{NodeID: 2, Gen: 1, ClipIdx: -1, Bounds: geom.RectF{X: 0, Y: 0, W: 100, H: 100}, Flags: FlagExplicitZ, ZOrder: 10, Order: 2},
+	})
+	hits := idx.HitTest(50, 50, nil, nil, vp, nil)
+	if len(hits) != 1 || hits[0].NodeID != 1 {
+		t.Fatalf("expected inert FlagExplicitZ-only region to be culled, got %+v", hits)
+	}
+}
